@@ -17,9 +17,19 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        create("release") {
+            storeFile = file("release.keystore")
+            storePassword = System.getenv("RELEASE_STORE_PASSWORD") ?: "REDACTED_LEGACY_KEYSTORE_PASS"
+            keyAlias = System.getenv("RELEASE_KEY_ALIAS") ?: "gblkey"
+            keyPassword = System.getenv("RELEASE_KEY_PASSWORD") ?: "REDACTED_LEGACY_KEYSTORE_PASS"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
