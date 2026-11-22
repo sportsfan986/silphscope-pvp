@@ -10230,7 +10230,7 @@ class MainActivity : AppCompatActivity() {
 
                     val modalCleanId = entry.id.replace(Regex("[^a-zA-Z0-9_-]"), "")
                     val modalShareId = OverlayService.loadReplayVaultMapStatic(prefs, gson)[modalCleanId]?.shareId.orEmpty()
-                    var currentAuditInDialog = replayCoachAudit
+                    var currentAuditInDialog: OverlayService.BattleCoachAuditSummary = replayCoachAudit
                     val manualNotesWrap = LinearLayout(this@MainActivity).apply {
                         orientation = LinearLayout.VERTICAL
                     }
