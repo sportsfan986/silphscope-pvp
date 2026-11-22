@@ -6254,6 +6254,63 @@ class MainActivity : AppCompatActivity() {
             }
     }
 
+    private data class ReplayTimelineChipSpec(
+        val sec: Double,
+        val kind: String,
+        val actor: String,
+        val label: String,
+        val bgHex: Int,
+        val fgHex: Int
+    )
+
+    private val localDvrTimelineCache = HashMap<String, List<OverlayService.BattleTimelineEvent>>()
+
+    private fun readLocalDvrHeaderTimelineForBattle(
+        battleId: String,
+        timestampMs: Long = 0L
+    ): List<OverlayService.BattleTimelineEvent> {
+        localDvrTimelineCache[battleId]?.let { return it }
+        val cleanId = battleId.replace(Regex("[^a-zA-Z0-9_-]"), "")
+        if (cleanId.isEmpty()) return emptyList()
+        val replaysDir = File(filesDir, "dvr_replays")
+        var traceFile: File? = File(replaysDir, "${cleanId}_deep_trace.jsonl").takeIf { it.exists() && it.length() > 0L }
+            ?: File(cacheDir, "${cleanId}_deep_trace.jsonl").takeIf { it.exists() && it.length() > 0L }
+        if (traceFile == null && timestampMs > 0L && replaysDir.exists()) {
+            val candMp4 = replaysDir.listFiles { f -> f.isFile && f.name.endsWith("_video.mp4") }
+                ?.minByOrNull { kotlin.math.abs(it.lastModified() - timestampMs) }
+            if (candMp4 != null && kotlin.math.abs(candMp4.lastModified() - timestampMs) <= 120_000L) {
+                val base = candMp4.name.removeSuffix("_video.mp4")
+                traceFile = File(replaysDir, "${base}_deep_trace.jsonl").takeIf { it.exists() && it.length() > 0L }
+            }
+        }
+        val resolvedTrace = traceFile ?: return emptyList()
+        return try {
+            val firstLine = resolvedTrace.bufferedReader(Charsets.UTF_8).use { reader ->
+                var line: String?
+                var found: String? = null
+                while (reader.readLine().also { line = it } != null) {
+                    val t = line!!.trim()
+                    if (t.isNotEmpty()) {
+                        found = t
+                        break
+                    }
+                }
+                found
+            } ?: return emptyList()
+            if (!firstLine.startsWith("{\"recordType\":\"BATTLE_DVR_SUMMARY_HEADER\"")) return emptyList()
+            val root = com.google.gson.JsonParser.parseString(firstLine).asJsonObject
+            val summaryObj = root.getAsJsonObject("battleSummary") ?: return emptyList()
+            val parsed = gson.fromJson(summaryObj, OverlayService.Companion.AiTelemetryBattleRecordV510::class.java)
+            val evs = parsed?.timelineEvents.orEmpty()
+            if (evs.isNotEmpty()) {
+                localDvrTimelineCache[battleId] = evs
+            }
+            evs
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
     private fun saveAiTrainingLogs(logs: List<OverlayService.AiTrainingLogRecord>) {
         // v5.10: AI logs are stored in PREFS_KEY_PENDING_AI_TELEMETRY_V510 and purged automatically upon upload to GitHub.
         prefs.edit().remove(OverlayService.PREFS_KEY_AI_TRAINING_LOGS).apply()
@@ -8743,7 +8800,16 @@ class MainActivity : AppCompatActivity() {
         val activeTheme = getActiveAppTheme()
         val hasWatermark = prefs.getBoolean(OverlayService.PREFS_KEY_SHOW_THEME_WATERMARK, true) && activeTheme.emblemDrawableRes != null
         val aiLogsById = loadAiTrainingLogs().associateBy { it.battleId }
-        val aiTimelineLookup: Map<String, List<OverlayService.BattleTimelineEvent>> = aiLogsById.mapValues { it.value.timelineEvents }
+        val aiTimelineLookup: MutableMap<String, List<OverlayService.BattleTimelineEvent>> =
+            aiLogsById.mapValues { it.value.timelineEvents }.toMutableMap()
+        for (bEntry in filtered) {
+            if (bEntry.coachAudit == null && aiTimelineLookup[bEntry.id].isNullOrEmpty()) {
+                val dvrEvs = readLocalDvrHeaderTimelineForBattle(bEntry.id, bEntry.timestampMs)
+                if (dvrEvs.isNotEmpty()) {
+                    aiTimelineLookup[bEntry.id] = dvrEvs
+                }
+            }
+        }
         val presetSlotsLookup: Map<String, List<OverlayService.TeamMember>> = presets.associate { p ->
             p.id to p.pokemon.map {
                 OverlayService.TeamMember(
@@ -10028,8 +10094,6 @@ class MainActivity : AppCompatActivity() {
             } else ""
 
             val pendingTelemetry = OverlayService.loadPendingAiTelemetryLogsStatic(prefs, gson).find { it.battleId == entry.id }
-            val replayEvents = pendingTelemetry?.timelineEvents?.takeIf { it.isNotEmpty() } ?: entry.timelineEvents
-            val replayCoachAudit = OverlayService.resolveEntryCoachAuditStatic(entry, teamMembers, replayEvents)
             val effTierDialog = OverlayService.getEffectiveReplayTierStatic(prefs)
             val allGblLogsForSpotlight = loadBattleLogs()
             val isFreeSpotlightDialog = entry.id in OverlayService.computeFreeSetSpotlightBattleIdsStatic(allGblLogsForSpotlight)
@@ -10037,365 +10101,24 @@ class MainActivity : AppCompatActivity() {
             val uSh = entry.userShieldsRemaining ?: entry.quality?.userShieldsRemaining ?: 0
             val oSh = entry.oppShieldsRemaining ?: entry.quality?.oppShieldsRemaining ?: 0
             val swapInfoLine = "\n🛡️ End Shields: ${uSh}S vs ${oSh}S • 1st Swap: ${entry.firstSwapActor ?: "NONE"} (${entry.switchAdvantage ?: "NEUTRAL"})"
-            val anomalyCount = pendingTelemetry?.anomalies?.size ?: 0
-            val anomalySummary = if (anomalyCount > 0) " • ⚠️ $anomalyCount anomaly event(s) queued" else ""
-            val aiTimelineLine = if (replayEvents.isNotEmpty()) {
-                val sampleEvents = replayEvents.take(5).joinToString(" → ") { ev ->
-                    "t=${ev.t.toInt()}s ${ev.type}"
-                }
-                "\n🤖 Pending AI Timeline (${replayEvents.size} events$anomalySummary): $sampleEvents"
-            } else {
-                "\n📦 Summary Matrix Replay (AI telemetry uploaded & purged from device)"
+            val leadTxt = when (safeLeadMatchup.uppercase()) {
+                "FAVORABLE" -> "Lead: Favorable"
+                "NEGATIVE" -> "Lead: Negative"
+                else -> "Lead: Neutral"
             }
 
             val hintTv = TextView(this).apply {
-                val leadTxt = when (safeLeadMatchup.uppercase()) {
-                    "FAVORABLE" -> "Lead: Favorable"
-                    "NEGATIVE" -> "Lead: Negative"
-                    else -> "Lead: Neutral"
-                }
-                text = "🔍 Interactive Post-Game Overlay • $safeResult ($leadTxt)$qualityLine$swapInfoLine$aiTimelineLine\nTap any of your 3 Pokémon chips, opponent rows (1st/2nd/3rd), or Shadow/Form buttons to inspect matchup lines:"
+                text = "🔍 Interactive Post-Game Overlay • $safeResult ($leadTxt)$qualityLine$swapInfoLine\n📦 Loading Replay & Timeline..."
                 setTextColor(0xFF94A3B8.toInt())
                 textSize = 11f
                 setPadding((4 * density).toInt(), 0, (4 * density).toInt(), (6 * density).toInt())
             }
 
-            val coachAuditCard: LinearLayout? = if (replayCoachAudit != null && (replayCoachAudit.moveTiming.eligibleCount > 0 || replayCoachAudit.inflections.isNotEmpty() || replayCoachAudit.annotations.isNotEmpty() || dialogVis.canAddSelfNotes)) {
-                LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    background = android.graphics.drawable.GradientDrawable().apply {
-                        shape = android.graphics.drawable.GradientDrawable.RECTANGLE
-                        cornerRadius = 8f * density
-                        setColor(0xFF0B1526.toInt())
-                        setStroke((1f * density).toInt().coerceAtLeast(1), 0xFF1E3A5F.toInt())
-                    }
-                    val padH = (9 * density).toInt()
-                    val padV = (7 * density).toInt()
-                    setPadding(padH, padV, padH, padV)
-                    layoutParams = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT
-                    ).apply {
-                        bottomMargin = (6 * density).toInt()
-                    }
-                    val mt = replayCoachAudit.moveTiming
-                    val mtLine = if (mt.eligibleCount > 0) {
-                        if (dialogVis.showTimingGrade) {
-                            "⏱️ Move Timing: ${mt.grade} (${mt.optimalOrTacticalPct}% • ${mt.optimalCount} Opt, ${mt.tacticalOverrideCount} Tact, -${mt.avoidableTurnsLeaked}T Leaked / +${mt.freeTurnsDenied}T Denied)"
-                        } else {
-                            "🔒 Move Timing: ${if (mt.avoidableTurnsLeaked > 0) "${mt.avoidableTurnsLeaked}T Leaked" else "${mt.eligibleCount} Throws"} — Unlock in Lifetime Supporter (\$2)"
-                        }
-                    } else {
-                        "⏱️ Move Timing: No charged throws recorded"
-                    }
-                    addView(TextView(this@MainActivity).apply {
-                        text = mtLine
-                        setTextColor(if (dialogVis.showTimingGrade && mt.grade in listOf("S", "A")) 0xFF34D399.toInt() else if (dialogVis.showTimingGrade) 0xFFFBBF24.toInt() else 0xFF94A3B8.toInt())
-                        textSize = 10.5f
-                        setTypeface(typeface, android.graphics.Typeface.BOLD)
-                    })
-
-                    val shownInflections = if (dialogVis.maxInflections > 0) {
-                        replayCoachAudit.inflections
-                            .sortedByDescending { kotlin.math.max(kotlin.math.abs(it.deltaFog), kotlin.math.abs(it.deltaHind) * 0.85) }
-                            .take(dialogVis.maxInflections)
-                            .sortedBy { it.tSec }
-                    } else {
-                        emptyList()
-                    }
-                    if (shownInflections.isNotEmpty()) {
-                        for (inf in shownInflections) {
-                            val dFogPct = (inf.deltaFog * 100.0).roundToInt()
-                            val dHindPct = (inf.deltaHind * 100.0).roundToInt()
-                            val sFog = if (dFogPct >= 0) "+$dFogPct%" else "$dFogPct%"
-                            val sHind = if (dHindPct >= 0) "+$dHindPct%" else "$dHindPct%"
-                            val spotTag = if (dialogVis.isFreeSetSpotlight) "🎁 Spotlight • " else ""
-                            addView(TextView(this@MainActivity).apply {
-                                text = "$spotTag@${inf.tSec.roundToInt()}s ${inf.badge} $sFog EV (${sHind} Hind): ${inf.actualSummary} • Alt: ${inf.bestAltSummary}"
-                                setTextColor(
-                                    when {
-                                        inf.verdict == "SOUND_EV_PUNISH" -> 0xFFFDE68A.toInt()
-                                        inf.deltaFog < 0.0 -> 0xFFFDA4AF.toInt()
-                                        else -> 0xFF6EE7B7.toInt()
-                                    }
-                                )
-                                textSize = 10f
-                                setPadding(0, (3 * density).toInt(), 0, 0)
-                            })
-                            val snap = inf.stateSnapshot
-                            if (snap != null) {
-                                val actionRow = LinearLayout(this@MainActivity).apply {
-                                    orientation = LinearLayout.HORIZONTAL
-                                    setPadding(0, (3 * density).toInt(), 0, (2 * density).toInt())
-                                }
-                                fun makeActionChip(label: String, bgHex: Int, fgHex: Int = 0xFFE2E8F0.toInt()): TextView {
-                                    return TextView(this@MainActivity).apply {
-                                        text = label
-                                        textSize = 9.5f
-                                        setTextColor(fgHex)
-                                        setTypeface(typeface, android.graphics.Typeface.BOLD)
-                                        val h = (7 * density).toInt()
-                                        val v = (2.5f * density).toInt()
-                                        setPadding(h, v, h, v)
-                                        background = android.graphics.drawable.GradientDrawable().apply {
-                                            setColor(bgHex)
-                                            cornerRadius = 5f * density
-                                        }
-                                    }
-                                }
-                                if (dialogVis.canUseInteractiveWhatIf) {
-                                    val btnWhatIf = makeActionChip("🔀 What-If", 0x330284C7, 0xFFBAE6FD.toInt()).apply {
-                                        setOnClickListener {
-                                            val branches: List<OverlayService.WhatIfBranchOptionKt> =
-                                                OverlayService.evaluateCounterfactualWhatIfBranchesStatic(
-                                                    myTeam = teamMembers.map { it.name },
-                                                    oppTeam = replayOpponents,
-                                                    league = safeLeague,
-                                                    preState = snap,
-                                                    revealedOppCount = replayOpponents.size.coerceIn(1, 3),
-                                                    contextKind = inf.kind,
-                                                    myTeamSlots = teamMembers,
-                                                    oppObservedMoves = entry.oppObservedMoves
-                                                )
-                                            val msgText = branches.joinToString("\n\n") { b ->
-                                                val prefix = if (b.isRecommendedBest) "★ " else if (b.isActualChoice) "▶ " else "• "
-                                                val dF = ((b.deltaVsActualFog) * 100.0).roundToInt()
-                                                val dStr = if (dF >= 0) "+$dF%" else "$dF%"
-                                                "$prefix${b.label} — ${(b.wFog * 100.0).roundToInt()}% EV (${(b.wHind * 100.0).roundToInt()}% Hind, $dStr)\n   ${b.detail}"
-                                            }
-                                            val bestState = branches.firstOrNull()?.resultingState ?: snap
-                                            val dlg = AlertDialog.Builder(this@MainActivity)
-                                                .setTitle("🔀 What-If Branches @${inf.tSec.roundToInt()}s")
-                                                .setMessage(msgText)
-                                                .setPositiveButton("🧪 Open Best in Sim") { _, _ ->
-                                                    val url = OverlayService.buildOpenInSimulatorUrlStatic(
-                                                        league = safeLeague,
-                                                        myTeamSlots = teamMembers,
-                                                        oppTeam = replayOpponents,
-                                                        state = bestState,
-                                                        tSec = inf.tSec
-                                                    )
-                                                    startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)))
-                                                }
-                                                .setNegativeButton("Close", null)
-                                                .show()
-                                            styleThemedAlertDialog(dlg)
-                                        }
-                                    }
-                                    val btnOpenSim = makeActionChip("🧪 Open in Sim", 0x3310B981, 0xFFA7F3D0.toInt()).apply {
-                                        setOnClickListener {
-                                            val url = OverlayService.buildOpenInSimulatorUrlStatic(
-                                                league = safeLeague,
-                                                myTeamSlots = teamMembers,
-                                                oppTeam = replayOpponents,
-                                                state = snap,
-                                                tSec = inf.tSec
-                                            )
-                                            startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)))
-                                        }
-                                    }
-                                    actionRow.addView(btnWhatIf, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = (5 * density).toInt() })
-                                    actionRow.addView(btnOpenSim)
-                                } else {
-                                    val btnLocked = makeActionChip("🔒 What-If & Open in Sim (Legend Pro)", 0xFF1E293B.toInt(), 0xFFFBBF24.toInt()).apply {
-                                        setOnClickListener {
-                                            Toast.makeText(
-                                                this@MainActivity,
-                                                "🧪 Interactive What-If Sandbox & Open-in-Sim require Legend Pro (\$3/\$6)!",
-                                                Toast.LENGTH_LONG
-                                            ).show()
-                                        }
-                                    }
-                                    actionRow.addView(btnLocked)
-                                }
-                                addView(actionRow)
-                            }
-                        }
-                        if (replayCoachAudit.inflections.size > shownInflections.size) {
-                            addView(TextView(this@MainActivity).apply {
-                                text = "🔒 +${replayCoachAudit.inflections.size - shownInflections.size} more turning point(s) & Win-Prob curve in Legend Pro"
-                                setTextColor(0xFF94A3B8.toInt())
-                                textSize = 9.5f
-                                setPadding(0, (3 * density).toInt(), 0, 0)
-                            })
-                        }
-                    } else if (replayCoachAudit.inflections.isNotEmpty()) {
-                        addView(TextView(this@MainActivity).apply {
-                            text = "🔒 ${replayCoachAudit.inflections.size} Turning Point(s) detected — Unlock in Supporter (\$2) / Legend Pro (\$3+)"
-                            setTextColor(0xFF94A3B8.toInt())
-                            textSize = 10f
-                            setPadding(0, (3 * density).toInt(), 0, 0)
-                        })
-                    }
-
-                    val modalCleanId = entry.id.replace(Regex("[^a-zA-Z0-9_-]"), "")
-                    val modalShareId = OverlayService.loadReplayVaultMapStatic(prefs, gson)[modalCleanId]?.shareId.orEmpty()
-                    var currentAuditInDialog: OverlayService.BattleCoachAuditSummary = replayCoachAudit
-                    val manualNotesWrap = LinearLayout(this@MainActivity).apply {
-                        orientation = LinearLayout.VERTICAL
-                    }
-                    fun rebuildManualNotesUi() {
-                        manualNotesWrap.removeAllViews()
-                        val customList = OverlayService.resolveCoachAnnotationsStatic(currentAuditInDialog)
-                            .filter { it.authorRole != "auto_engine" }
-                        for (ann in customList) {
-                            val noteRow = LinearLayout(this@MainActivity).apply {
-                                orientation = LinearLayout.HORIZONTAL
-                                gravity = android.view.Gravity.CENTER_VERTICAL
-                                setPadding(0, (3 * density).toInt(), 0, 0)
-                            }
-                            noteRow.addView(TextView(this@MainActivity).apply {
-                                text = "${ann.headline} [${ann.category}]: ${ann.detail}"
-                                setTextColor(0xFFFDE68A.toInt())
-                                textSize = 9.5f
-                                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                            })
-                            if (dialogVis.canAddSelfNotes) {
-                                noteRow.addView(TextView(this@MainActivity).apply {
-                                    text = "🗑️"
-                                    textSize = 11f
-                                    setPadding((6 * density).toInt(), 0, 0, 0)
-                                    setOnClickListener {
-                                        val nextAudit = OverlayService.deleteManualReplayAnnotationStatic(currentAuditInDialog, ann.id)
-                                        currentAuditInDialog = nextAudit
-                                        val updatedAll = loadBattleLogs().map { b ->
-                                            if (b.id == entry.id) b.copy(coachAudit = nextAudit, updatedAt = System.currentTimeMillis()) else b
-                                        }
-                                        saveBattleLogs(updatedAll)
-                                        rebuildManualNotesUi()
-                                        renderBattleLogPage()
-                                    }
-                                })
-                            }
-                            manualNotesWrap.addView(noteRow)
-                        }
-                    }
-                    rebuildManualNotesUi()
-                    addView(manualNotesWrap)
-
-                    if (dialogVis.canAddSelfNotes || (effTierDialog == "vip" && modalShareId.isNotBlank())) {
-                        val noteBtnRow = LinearLayout(this@MainActivity).apply {
-                            orientation = LinearLayout.HORIZONTAL
-                            setPadding(0, (5 * density).toInt(), 0, 0)
-                        }
-                        if (dialogVis.canAddSelfNotes) {
-                            val btnAddNote = TextView(this@MainActivity).apply {
-                                text = "📝 + Note"
-                                textSize = 9.5f
-                                setTextColor(0xFFFDE68A.toInt())
-                                setTypeface(typeface, android.graphics.Typeface.BOLD)
-                                val nh = (7 * density).toInt()
-                                val nv = (2.5f * density).toInt()
-                                setPadding(nh, nv, nh, nv)
-                                background = android.graphics.drawable.GradientDrawable().apply {
-                                    setColor(0x26FACC15)
-                                    cornerRadius = 5f * density
-                                }
-                                layoutParams = LinearLayout.LayoutParams(
-                                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                                    LinearLayout.LayoutParams.WRAP_CONTENT
-                                ).apply { rightMargin = (5 * density).toInt() }
-                                setOnClickListener {
-                                    val box = LinearLayout(this@MainActivity).apply {
-                                        orientation = LinearLayout.VERTICAL
-                                        val p = (12 * density).toInt()
-                                        setPadding(p, p, p, p)
-                                    }
-                                    val defaultTSec = shownInflections.firstOrNull()?.tSec?.roundToInt()?.toString() ?: "0"
-                                    val secInput = EditText(this@MainActivity).apply {
-                                        hint = "Timestamp (seconds)"
-                                        setText(defaultTSec)
-                                        inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
-                                    }
-                                    val catOpts = arrayOf("GENERAL", "SHIELD", "SWAP", "TIMING")
-                                    val catSpinner = android.widget.Spinner(this@MainActivity).apply {
-                                        adapter = android.widget.ArrayAdapter(
-                                            this@MainActivity,
-                                            android.R.layout.simple_spinner_dropdown_item,
-                                            catOpts
-                                        )
-                                    }
-                                    val noteInput = EditText(this@MainActivity).apply {
-                                        hint = "Tactical takeaway or win-con note (max 200 chars)"
-                                        filters = arrayOf(android.text.InputFilter.LengthFilter(200))
-                                    }
-                                    box.addView(secInput)
-                                    box.addView(catSpinner)
-                                    box.addView(noteInput)
-                                    val addDlg = AlertDialog.Builder(this@MainActivity)
-                                        .setTitle("📝 Add Battle Self-Note")
-                                        .setView(box)
-                                        .setPositiveButton("Save") { _, _ ->
-                                            val txt = noteInput.text?.toString()?.trim().orEmpty()
-                                            if (txt.isBlank()) return@setPositiveButton
-                                            val tVal = secInput.text?.toString()?.toDoubleOrNull() ?: 0.0
-                                            val cat = catOpts.getOrElse(catSpinner.selectedItemPosition) { "GENERAL" }
-                                            val nextAudit = OverlayService.upsertManualReplayAnnotationStatic(
-                                                audit = currentAuditInDialog,
-                                                tSec = tVal,
-                                                authorRole = "trainer",
-                                                authorHandle = OverlayService.getRequiredScreenNameStatic(prefs).ifBlank { null },
-                                                category = cat,
-                                                detail = txt
-                                            )
-                                            currentAuditInDialog = nextAudit
-                                            val updatedAll = loadBattleLogs().map { b ->
-                                                if (b.id == entry.id) b.copy(coachAudit = nextAudit, updatedAt = System.currentTimeMillis()) else b
-                                            }
-                                            saveBattleLogs(updatedAll)
-                                            rebuildManualNotesUi()
-                                            renderBattleLogPage()
-                                        }
-                                        .setNegativeButton("Cancel", null)
-                                        .show()
-                                    styleThemedAlertDialog(addDlg)
-                                }
-                            }
-                            noteBtnRow.addView(btnAddNote)
-                        }
-                        if (effTierDialog == "vip" && modalShareId.isNotBlank()) {
-                            val btnCoachInvite = TextView(this@MainActivity).apply {
-                                text = "🎓 Coach Link"
-                                textSize = 9.5f
-                                setTextColor(0xFFE9D5FF.toInt())
-                                setTypeface(typeface, android.graphics.Typeface.BOLD)
-                                val nh = (7 * density).toInt()
-                                val nv = (2.5f * density).toInt()
-                                setPadding(nh, nv, nh, nv)
-                                background = android.graphics.drawable.GradientDrawable().apply {
-                                    setColor(0x26A855F7)
-                                    cornerRadius = 5f * density
-                                }
-                                setOnClickListener {
-                                    isEnabled = false
-                                    text = "⏳..."
-                                    lifecycleScope.launch(Dispatchers.IO) {
-                                        val (ok, resStr) = OverlayService.createCoachReviewLinkBlocking(prefs, gson, modalShareId)
-                                        withContext(Dispatchers.Main) {
-                                            isEnabled = true
-                                            text = "🎓 Coach Link"
-                                            if (ok) {
-                                                val clip = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                                                clip?.setPrimaryClip(android.content.ClipData.newPlainText("Coach Review Link", resStr))
-                                                Toast.makeText(this@MainActivity, "🎓 14-day Coach Review Link copied!", Toast.LENGTH_LONG).show()
-                                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                                    type = "text/plain"
-                                                    putExtra(Intent.EXTRA_TEXT, "Review & annotate my SilphScope Battle Replay (14-day coach link): $resStr")
-                                                }
-                                                startActivity(Intent.createChooser(sendIntent, "Send Coach Review Link"))
-                                            } else {
-                                                Toast.makeText(this@MainActivity, resStr, Toast.LENGTH_LONG).show()
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            noteBtnRow.addView(btnCoachInvite)
-                        }
-                        addView(noteBtnRow)
-                    }
-                }
-            } else null
+            val coachAuditWrap = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+            }
+            var currentDialogEntry: BattleLogEntry = entry
+            var hasBackfilledEntryAudit = false
 
             val replayWebView = android.webkit.WebView(this).apply {
                 settings.javaScriptEnabled = true
@@ -10492,8 +10215,11 @@ class MainActivity : AppCompatActivity() {
             var isShieldHudEnabled = true
             var hudAlphaPct = 50
             var onAsyncTraceLoadedCallback: (() -> Unit)? = null
+            var onTimelineAndCoachUiRefreshNeeded: (() -> Unit)? = null
 
             val traceFrames = mutableListOf<OverlayService.Companion.BattleDeepTraceFrame>()
+            val traceSummaryEvents = mutableListOf<OverlayService.BattleTimelineEvent>()
+            val traceSummaryAnomalies = mutableListOf<OverlayService.Companion.BattleAnomalyRecord>()
             val summaryOppTeamSpecs = mutableListOf<OverlayService.Companion.AiTelemetryOppSlotSpec>()
             var traceHeaderVersionCode = 0
             var traceSummaryDurationMs = 0L
@@ -10506,6 +10232,8 @@ class MainActivity : AppCompatActivity() {
             var refreshIssueBtnStyle: (() -> Unit)? = null
             fun parseTraceLines(text: String) {
                 traceFrames.clear()
+                traceSummaryEvents.clear()
+                traceSummaryAnomalies.clear()
                 summaryOppTeamSpecs.clear()
                 traceHeaderVersionCode = 0
                 traceSummaryDurationMs = 0L
@@ -10527,6 +10255,13 @@ class MainActivity : AppCompatActivity() {
                                     traceSummaryDurationMs = ((parsedSummary.battleDurationSec ?: 0.0) * 1000.0).toLong().coerceAtLeast(0L)
                                     if (parsedSummary.oppTeamSpecs.isNotEmpty()) {
                                         summaryOppTeamSpecs.addAll(parsedSummary.oppTeamSpecs)
+                                    }
+                                    if (parsedSummary.timelineEvents.isNotEmpty()) {
+                                        traceSummaryEvents.addAll(parsedSummary.timelineEvents)
+                                        localDvrTimelineCache[entry.id] = parsedSummary.timelineEvents
+                                    }
+                                    if (parsedSummary.anomalies.isNotEmpty()) {
+                                        traceSummaryAnomalies.addAll(parsedSummary.anomalies)
                                     }
                                     if (!isIssueFlagged && parsedSummary.anomalies.any { it.type == "USER_MANUAL_ISSUE_REPORT" }) {
                                         isIssueFlagged = true
@@ -10573,6 +10308,7 @@ class MainActivity : AppCompatActivity() {
                                     parseTraceLines(txt)
                                     refreshIssueBtnStyle?.invoke()
                                     onAsyncTraceLoadedCallback?.invoke()
+                                    onTimelineAndCoachUiRefreshNeeded?.invoke()
                                 }
                             }
                         }
@@ -10764,9 +10500,29 @@ class MainActivity : AppCompatActivity() {
             hudControlsRow.addView(btnHudPos, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = (4 * density).toInt() })
             hudControlsRow.addView(btnHudAlpha)
 
+            val timelineHeaderRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                setPadding(0, (4 * density).toInt(), 0, (1 * density).toInt())
+            }
+            val tvTimelineHeader = TextView(this).apply {
+                text = "⏭ Key Events Timeline"
+                setTextColor(0xFF94A3B8.toInt())
+                textSize = 9.5f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val tvTimelineHint = TextView(this).apply {
+                text = "Tap event to jump"
+                setTextColor(0xFF64748B.toInt())
+                textSize = 9f
+            }
+            timelineHeaderRow.addView(tvTimelineHeader)
+            timelineHeaderRow.addView(tvTimelineHint)
+
             val chipsScroll = android.widget.HorizontalScrollView(this).apply {
                 isHorizontalScrollBarEnabled = false
-                setPadding(0, (4 * density).toInt(), 0, 0)
+                setPadding(0, (3 * density).toInt(), 0, 0)
             }
             val chipsRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -10776,6 +10532,7 @@ class MainActivity : AppCompatActivity() {
             videoControlsBox.addView(seekBar)
             videoControlsBox.addView(transportRow)
             videoControlsBox.addView(hudControlsRow)
+            videoControlsBox.addView(timelineHeaderRow)
             videoControlsBox.addView(chipsScroll)
 
             videoFrameBox.addView(videoView)
@@ -11050,78 +10807,818 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            // Prepend Unlocked Turning-Point & Move-Timing Jump Chips (Phase 1 Coach)
-            if (replayCoachAudit != null) {
-                val coachJumpChips = mutableListOf<Triple<String, Long, Int>>()
-                val shownInfsForChips = if (dialogVis.maxInflections > 0) {
-                    replayCoachAudit.inflections
-                        .sortedByDescending { kotlin.math.max(kotlin.math.abs(it.deltaFog), kotlin.math.abs(it.deltaHind) * 0.85) }
-                        .take(dialogVis.maxInflections)
-                        .sortedBy { it.tSec }
-                } else emptyList()
-                for (inf in shownInfsForChips) {
-                    val dPct = (inf.deltaFog * 100.0).roundToInt()
-                    val sStr = if (dPct >= 0) "+$dPct%" else "$dPct%"
-                    val bgCol = when {
-                        inf.verdict == "SOUND_EV_PUNISH" -> 0xFF78350F.toInt()
-                        inf.deltaFog < 0.0 -> 0xFF881337.toInt()
-                        else -> 0xFF065F46.toInt()
-                    }
-                    coachJumpChips.add(Triple("${inf.badge} $sStr ${inf.tSec.roundToInt()}s", (inf.tSec * 1000.0).toLong(), bgCol))
-                }
-                if (dialogVis.showTimingGrade) {
-                    for (th in replayCoachAudit.moveTiming.throws) {
-                        if ((th.verdict == "ALIGNMENT_LEAK" || th.verdict == "SUBOPTIMAL") && th.avoidableTurnsLeaked > 0) {
-                            coachJumpChips.add(Triple("⏱️-${th.avoidableTurnsLeaked}T ${th.tSec.roundToInt()}s", (th.tSec * 1000.0).toLong(), 0xFF78350F.toInt()))
+            fun synthesizeFallbackEventsFromTrace(): List<OverlayService.BattleTimelineEvent> {
+                if (traceFrames.isEmpty()) return emptyList()
+                val out = mutableListOf<OverlayService.BattleTimelineEvent>()
+                var prevU = ""
+                var prevO = ""
+                var prevBanner = ""
+                var lastBannerSec = -10.0
+                var lastUSwapSec = -10.0
+                var lastOSwapSec = -10.0
+                var prevUSh = -1
+                var prevOSh = -1
+                val usedMoveRegex = Regex("used\\s+([^!|]+)", RegexOption.IGNORE_CASE)
+                val endBannerRegex = Regex("\\b(you win|good effort)\\b", RegexOption.IGNORE_CASE)
+                for (f in traceFrames) {
+                    val sec = f.videoElapsedMs / 1000.0
+                    if (sec < 0.0 || sec > 450.0) continue
+                    val banner = f.ocrMidBannerText.replace(Regex("\\s+"), " ").trim()
+                    if (sec > 5.0 && endBannerRegex.containsMatchIn(banner)) break
+                    val curU = f.activeUserSpecies.trim()
+                    val curO = f.activeOppSpecies.trim()
+                    val usedMatch = if (banner.isNotEmpty()) usedMoveRegex.find(banner) else null
+                    if (usedMatch != null && banner != prevBanner && (sec - lastBannerSec) > 2.5) {
+                        prevBanner = banner
+                        lastBannerSec = sec
+                        val mv = usedMatch.groupValues[1].trim().take(28)
+                        val isOpp = f.pendingChargeActor.equals("opp", ignoreCase = true) ||
+                            (curO.isNotEmpty() && banner.startsWith(curO, ignoreCase = true))
+                        if (mv.isNotEmpty()) {
+                            out.add(
+                                OverlayService.BattleTimelineEvent(
+                                    type = "CHARGED_ATTACK",
+                                    actor = if (isOpp) "opp" else "user",
+                                    t = sec,
+                                    inferredMoveName = mv,
+                                    activePokemon = if (isOpp) curO.ifEmpty { null } else curU.ifEmpty { null },
+                                    defenderPokemon = if (isOpp) curU.ifEmpty { null } else curO.ifEmpty { null },
+                                    userShieldsRemaining = f.userShields,
+                                    oppShieldsRemaining = f.oppShields,
+                                    userEnergy = f.userEnergy,
+                                    oppEnergy = f.oppEnergy,
+                                    playerSwapRemainingSec = f.playerSwapRemainingSec,
+                                    oppSwapRemainingSec = f.oppSwapRemainingSec,
+                                    userSlotHpPct = f.userSlotHpPct.takeIf { it.isNotEmpty() },
+                                    oppSlotHpPct = f.oppSlotHpPct.takeIf { it.isNotEmpty() }
+                                )
+                            )
                         }
                     }
+                    if (curU.isNotEmpty() && prevU.isNotEmpty() && !curU.equals(prevU, ignoreCase = true) && (sec - lastUSwapSec) > 2.0) {
+                        lastUSwapSec = sec
+                        out.add(
+                            OverlayService.BattleTimelineEvent(
+                                type = "SWAP",
+                                actor = "user",
+                                t = sec,
+                                pokemonIn = curU,
+                                pokemonOut = prevU,
+                                userShieldsRemaining = f.userShields,
+                                oppShieldsRemaining = f.oppShields,
+                                playerSwapRemainingSec = f.playerSwapRemainingSec,
+                                oppSwapRemainingSec = f.oppSwapRemainingSec,
+                                userSlotHpPct = f.userSlotHpPct.takeIf { it.isNotEmpty() },
+                                oppSlotHpPct = f.oppSlotHpPct.takeIf { it.isNotEmpty() }
+                            )
+                        )
+                    }
+                    if (curO.isNotEmpty() && prevO.isNotEmpty() && !curO.equals(prevO, ignoreCase = true) && (sec - lastOSwapSec) > 2.0) {
+                        lastOSwapSec = sec
+                        out.add(
+                            OverlayService.BattleTimelineEvent(
+                                type = "SWAP",
+                                actor = "opp",
+                                t = sec,
+                                pokemonIn = curO,
+                                pokemonOut = prevO,
+                                userShieldsRemaining = f.userShields,
+                                oppShieldsRemaining = f.oppShields,
+                                playerSwapRemainingSec = f.playerSwapRemainingSec,
+                                oppSwapRemainingSec = f.oppSwapRemainingSec,
+                                userSlotHpPct = f.userSlotHpPct.takeIf { it.isNotEmpty() },
+                                oppSlotHpPct = f.oppSlotHpPct.takeIf { it.isNotEmpty() }
+                            )
+                        )
+                    }
+                    if (prevUSh >= 0 && f.userShields in 0 until prevUSh) {
+                        val nearCh = out.any { it.type == "CHARGED_ATTACK" && kotlin.math.abs(it.t - sec) <= 2.5 }
+                        if (!nearCh) {
+                            out.add(
+                                OverlayService.BattleTimelineEvent(
+                                    type = "SHIELD",
+                                    actor = "user",
+                                    t = sec,
+                                    pokemonShielded = curU.ifEmpty { null },
+                                    userShieldsRemaining = f.userShields,
+                                    oppShieldsRemaining = f.oppShields
+                                )
+                            )
+                        }
+                    }
+                    if (prevOSh >= 0 && f.oppShields in 0 until prevOSh) {
+                        val nearCh = out.any { it.type == "CHARGED_ATTACK" && kotlin.math.abs(it.t - sec) <= 2.5 }
+                        if (!nearCh) {
+                            out.add(
+                                OverlayService.BattleTimelineEvent(
+                                    type = "SHIELD",
+                                    actor = "opp",
+                                    t = sec,
+                                    pokemonShielded = curO.ifEmpty { null },
+                                    userShieldsRemaining = f.userShields,
+                                    oppShieldsRemaining = f.oppShields
+                                )
+                            )
+                        }
+                    }
+                    prevUSh = f.userShields
+                    prevOSh = f.oppShields
+                    if (curU.isNotEmpty()) prevU = curU
+                    if (curO.isNotEmpty()) prevO = curO
                 }
-                for ((cLabel, cMs, cBg) in coachJumpChips.take(8)) {
-                    val chip = TextView(this).apply {
-                        text = cLabel
-                        styleMiniBtn(this, cBg, 0xFFF8FAFC.toInt())
+                return out
+            }
+
+            fun rebuildReplayTimelineAndCoachUi() {
+                val structuredEvents: List<OverlayService.BattleTimelineEvent> =
+                    pendingTelemetry?.timelineEvents?.takeIf { it.isNotEmpty() }
+                        ?: currentDialogEntry.timelineEvents.takeIf { it.isNotEmpty() }
+                        ?: traceSummaryEvents.takeIf { it.isNotEmpty() }
+                        ?: emptyList()
+                val effectiveReplayEvents: List<OverlayService.BattleTimelineEvent> =
+                    structuredEvents.takeIf { it.isNotEmpty() } ?: synthesizeFallbackEventsFromTrace()
+
+                val activeAnomalies = pendingTelemetry?.anomalies?.takeIf { it.isNotEmpty() } ?: traceSummaryAnomalies
+                val anomalyCount = activeAnomalies.size
+                val anomalySummary = if (anomalyCount > 0) " • ⚠️ $anomalyCount anomaly event(s)" else ""
+                val aiTimelineLine = when {
+                    effectiveReplayEvents.isNotEmpty() -> {
+                        val sampleEvents = effectiveReplayEvents.take(5).joinToString(" → ") { ev ->
+                            "t=${ev.t.toInt()}s ${ev.type}"
+                        }
+                        "\n🤖 Replay Timeline (${effectiveReplayEvents.size} events$anomalySummary): $sampleEvents"
+                    }
+                    traceFrames.isEmpty() && !vaultMeta?.traceStreamUrl.isNullOrBlank() ->
+                        "\n⏳ Fetching Cloud DVR trace & Key Events Timeline..."
+                    traceFrames.isNotEmpty() ->
+                        "\n🎬 DVR Trace Loaded (${traceFrames.size} frames$anomalySummary)"
+                    else ->
+                        "\n📦 Summary Matrix Replay (AI telemetry uploaded & purged from device)"
+                }
+                hintTv.text = "🔍 Interactive Post-Game Overlay • $safeResult ($leadTxt)$qualityLine$swapInfoLine$aiTimelineLine\nTap any of your 3 Pokémon chips, opponent rows (1st/2nd/3rd), or Shadow/Form buttons to inspect matchup lines:"
+
+                val resolvedCoachAudit = OverlayService.resolveEntryCoachAuditStatic(
+                    currentDialogEntry, teamMembers, effectiveReplayEvents
+                )
+                if (currentDialogEntry.coachAudit == null && resolvedCoachAudit != null && !hasBackfilledEntryAudit) {
+                    hasBackfilledEntryAudit = true
+                    currentDialogEntry = currentDialogEntry.copy(coachAudit = resolvedCoachAudit)
+                    val updatedBackfill = loadBattleLogs().map { b ->
+                        if (b.id == entry.id && b.coachAudit == null) b.copy(coachAudit = resolvedCoachAudit) else b
+                    }
+                    saveBattleLogs(updatedBackfill)
+                    renderBattleLogPage()
+                }
+
+                coachAuditWrap.removeAllViews()
+                if (resolvedCoachAudit != null && (resolvedCoachAudit.moveTiming.eligibleCount > 0 || resolvedCoachAudit.inflections.isNotEmpty() || resolvedCoachAudit.annotations.isNotEmpty() || dialogVis.canAddSelfNotes)) {
+                    val card = LinearLayout(this@MainActivity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        background = android.graphics.drawable.GradientDrawable().apply {
+                            shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                            cornerRadius = 8f * density
+                            setColor(0xFF0B1526.toInt())
+                            setStroke((1f * density).toInt().coerceAtLeast(1), 0xFF1E3A5F.toInt())
+                        }
+                        val padH = (9 * density).toInt()
+                        val padV = (7 * density).toInt()
+                        setPadding(padH, padV, padH, padV)
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        ).apply {
+                            bottomMargin = (6 * density).toInt()
+                        }
+                        val mt = resolvedCoachAudit.moveTiming
+                        val mtLine = if (mt.eligibleCount > 0) {
+                            if (dialogVis.showTimingGrade) {
+                                "⏱️ Move Timing: ${mt.grade} (${mt.optimalOrTacticalPct}% • ${mt.optimalCount} Opt, ${mt.tacticalOverrideCount} Tact, -${mt.avoidableTurnsLeaked}T Leaked / +${mt.freeTurnsDenied}T Denied)"
+                            } else {
+                                "🔒 Move Timing: ${if (mt.avoidableTurnsLeaked > 0) "${mt.avoidableTurnsLeaked}T Leaked" else "${mt.eligibleCount} Throws"} — Unlock in Lifetime Supporter (\$2)"
+                            }
+                        } else {
+                            "⏱️ Move Timing: No charged throws recorded"
+                        }
+                        addView(TextView(this@MainActivity).apply {
+                            text = mtLine
+                            setTextColor(if (dialogVis.showTimingGrade && mt.grade in listOf("S", "A")) 0xFF34D399.toInt() else if (dialogVis.showTimingGrade) 0xFFFBBF24.toInt() else 0xFF94A3B8.toInt())
+                            textSize = 10.5f
+                            setTypeface(typeface, android.graphics.Typeface.BOLD)
+                        })
+
+                        val shownInflections = if (dialogVis.maxInflections > 0) {
+                            resolvedCoachAudit.inflections
+                                .sortedByDescending { kotlin.math.max(kotlin.math.abs(it.deltaFog), kotlin.math.abs(it.deltaHind) * 0.85) }
+                                .take(dialogVis.maxInflections)
+                                .sortedBy { it.tSec }
+                        } else {
+                            emptyList()
+                        }
+                        if (shownInflections.isNotEmpty()) {
+                            for (inf in shownInflections) {
+                                val dFogPct = (inf.deltaFog * 100.0).roundToInt()
+                                val dHindPct = (inf.deltaHind * 100.0).roundToInt()
+                                val sFog = if (dFogPct >= 0) "+$dFogPct%" else "$dFogPct%"
+                                val sHind = if (dHindPct >= 0) "+$dHindPct%" else "$dHindPct%"
+                                val spotTag = if (dialogVis.isFreeSetSpotlight) "🎁 Spotlight • " else ""
+                                addView(TextView(this@MainActivity).apply {
+                                    text = "$spotTag@${inf.tSec.roundToInt()}s ${inf.badge} $sFog EV (${sHind} Hind): ${inf.actualSummary} • Alt: ${inf.bestAltSummary}"
+                                    setTextColor(
+                                        when {
+                                            inf.verdict == "SOUND_EV_PUNISH" -> 0xFFFDE68A.toInt()
+                                            inf.deltaFog < 0.0 -> 0xFFFDA4AF.toInt()
+                                            else -> 0xFF6EE7B7.toInt()
+                                        }
+                                    )
+                                    textSize = 10f
+                                    setPadding(0, (3 * density).toInt(), 0, 0)
+                                })
+                                val snap = inf.stateSnapshot
+                                if (snap != null) {
+                                    val actionRow = LinearLayout(this@MainActivity).apply {
+                                        orientation = LinearLayout.HORIZONTAL
+                                        setPadding(0, (3 * density).toInt(), 0, (2 * density).toInt())
+                                    }
+                                    fun makeActionChip(label: String, bgHex: Int, fgHex: Int = 0xFFE2E8F0.toInt()): TextView {
+                                        return TextView(this@MainActivity).apply {
+                                            text = label
+                                            textSize = 9.5f
+                                            setTextColor(fgHex)
+                                            setTypeface(typeface, android.graphics.Typeface.BOLD)
+                                            val h = (7 * density).toInt()
+                                            val v = (2.5f * density).toInt()
+                                            setPadding(h, v, h, v)
+                                            background = android.graphics.drawable.GradientDrawable().apply {
+                                                setColor(bgHex)
+                                                cornerRadius = 5f * density
+                                            }
+                                        }
+                                    }
+                                    if (dialogVis.canUseInteractiveWhatIf) {
+                                        val btnWhatIf = makeActionChip("🔀 What-If", 0x330284C7, 0xFFBAE6FD.toInt()).apply {
+                                            setOnClickListener {
+                                                val branches: List<OverlayService.WhatIfBranchOptionKt> =
+                                                    OverlayService.evaluateCounterfactualWhatIfBranchesStatic(
+                                                        myTeam = teamMembers.map { it.name },
+                                                        oppTeam = replayOpponents,
+                                                        league = safeLeague,
+                                                        preState = snap,
+                                                        revealedOppCount = replayOpponents.size.coerceIn(1, 3),
+                                                        contextKind = inf.kind,
+                                                        myTeamSlots = teamMembers,
+                                                        oppObservedMoves = currentDialogEntry.oppObservedMoves
+                                                    )
+                                                val msgText = branches.joinToString("\n\n") { b ->
+                                                    val prefix = if (b.isRecommendedBest) "★ " else if (b.isActualChoice) "▶ " else "• "
+                                                    val dF = ((b.deltaVsActualFog) * 100.0).roundToInt()
+                                                    val dStr = if (dF >= 0) "+$dF%" else "$dF%"
+                                                    "$prefix${b.label} — ${(b.wFog * 100.0).roundToInt()}% EV (${(b.wHind * 100.0).roundToInt()}% Hind, $dStr)\n   ${b.detail}"
+                                                }
+                                                val bestState = branches.firstOrNull()?.resultingState ?: snap
+                                                val dlg = AlertDialog.Builder(this@MainActivity)
+                                                    .setTitle("🔀 What-If Branches @${inf.tSec.roundToInt()}s")
+                                                    .setMessage(msgText)
+                                                    .setPositiveButton("🧪 Open Best in Sim") { _, _ ->
+                                                        val url = OverlayService.buildOpenInSimulatorUrlStatic(
+                                                            league = safeLeague,
+                                                            myTeamSlots = teamMembers,
+                                                            oppTeam = replayOpponents,
+                                                            state = bestState,
+                                                            tSec = inf.tSec
+                                                        )
+                                                        startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+                                                    }
+                                                    .setNegativeButton("Close", null)
+                                                    .show()
+                                                styleThemedAlertDialog(dlg)
+                                            }
+                                        }
+                                        val btnOpenSim = makeActionChip("🧪 Open in Sim", 0x3310B981, 0xFFA7F3D0.toInt()).apply {
+                                            setOnClickListener {
+                                                val url = OverlayService.buildOpenInSimulatorUrlStatic(
+                                                    league = safeLeague,
+                                                    myTeamSlots = teamMembers,
+                                                    oppTeam = replayOpponents,
+                                                    state = snap,
+                                                    tSec = inf.tSec
+                                                )
+                                                startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+                                            }
+                                        }
+                                        actionRow.addView(btnWhatIf, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = (5 * density).toInt() })
+                                        actionRow.addView(btnOpenSim)
+                                    } else {
+                                        val btnLocked = makeActionChip("🔒 What-If & Open in Sim (Legend Pro)", 0xFF1E293B.toInt(), 0xFFFBBF24.toInt()).apply {
+                                            setOnClickListener {
+                                                Toast.makeText(
+                                                    this@MainActivity,
+                                                    "🧪 Interactive What-If Sandbox & Open-in-Sim require Legend Pro (\$3/\$6)!",
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                            }
+                                        }
+                                        actionRow.addView(btnLocked)
+                                    }
+                                    addView(actionRow)
+                                }
+                            }
+                            if (resolvedCoachAudit.inflections.size > shownInflections.size) {
+                                addView(TextView(this@MainActivity).apply {
+                                    text = "🔒 +${resolvedCoachAudit.inflections.size - shownInflections.size} more turning point(s) & Win-Prob curve in Legend Pro"
+                                    setTextColor(0xFF94A3B8.toInt())
+                                    textSize = 9.5f
+                                    setPadding(0, (3 * density).toInt(), 0, 0)
+                                })
+                            }
+                        } else if (resolvedCoachAudit.inflections.isNotEmpty()) {
+                            addView(TextView(this@MainActivity).apply {
+                                text = "🔒 ${resolvedCoachAudit.inflections.size} Turning Point(s) detected — Unlock in Supporter (\$2) / Legend Pro (\$3+)"
+                                setTextColor(0xFF94A3B8.toInt())
+                                textSize = 10f
+                                setPadding(0, (3 * density).toInt(), 0, 0)
+                            })
+                        }
+
+                        val modalCleanId = entry.id.replace(Regex("[^a-zA-Z0-9_-]"), "")
+                        val modalShareId = OverlayService.loadReplayVaultMapStatic(prefs, gson)[modalCleanId]?.shareId.orEmpty()
+                        var currentAuditInDialog: OverlayService.BattleCoachAuditSummary = resolvedCoachAudit
+                        val manualNotesWrap = LinearLayout(this@MainActivity).apply {
+                            orientation = LinearLayout.VERTICAL
+                        }
+                        fun rebuildManualNotesUi() {
+                            manualNotesWrap.removeAllViews()
+                            val customList = OverlayService.resolveCoachAnnotationsStatic(currentAuditInDialog)
+                                .filter { it.authorRole != "auto_engine" }
+                            for (ann in customList) {
+                                val noteRow = LinearLayout(this@MainActivity).apply {
+                                    orientation = LinearLayout.HORIZONTAL
+                                    gravity = android.view.Gravity.CENTER_VERTICAL
+                                    setPadding(0, (3 * density).toInt(), 0, 0)
+                                }
+                                noteRow.addView(TextView(this@MainActivity).apply {
+                                    text = "${ann.headline} [${ann.category}]: ${ann.detail}"
+                                    setTextColor(0xFFFDE68A.toInt())
+                                    textSize = 9.5f
+                                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                                })
+                                if (dialogVis.canAddSelfNotes) {
+                                    noteRow.addView(TextView(this@MainActivity).apply {
+                                        text = "🗑️"
+                                        textSize = 11f
+                                        setPadding((6 * density).toInt(), 0, 0, 0)
+                                        setOnClickListener {
+                                            val nextAudit = OverlayService.deleteManualReplayAnnotationStatic(currentAuditInDialog, ann.id)
+                                            currentAuditInDialog = nextAudit
+                                            currentDialogEntry = currentDialogEntry.copy(coachAudit = nextAudit, updatedAt = System.currentTimeMillis())
+                                            val updatedAll = loadBattleLogs().map { b ->
+                                                if (b.id == entry.id) b.copy(coachAudit = nextAudit, updatedAt = System.currentTimeMillis()) else b
+                                            }
+                                            saveBattleLogs(updatedAll)
+                                            rebuildManualNotesUi()
+                                            renderBattleLogPage()
+                                        }
+                                    })
+                                }
+                                manualNotesWrap.addView(noteRow)
+                            }
+                        }
+                        rebuildManualNotesUi()
+                        addView(manualNotesWrap)
+
+                        if (dialogVis.canAddSelfNotes || (effTierDialog == "vip" && modalShareId.isNotBlank())) {
+                            val noteBtnRow = LinearLayout(this@MainActivity).apply {
+                                orientation = LinearLayout.HORIZONTAL
+                                setPadding(0, (5 * density).toInt(), 0, 0)
+                            }
+                            if (dialogVis.canAddSelfNotes) {
+                                val btnAddNote = TextView(this@MainActivity).apply {
+                                    text = "📝 + Note"
+                                    textSize = 9.5f
+                                    setTextColor(0xFFFDE68A.toInt())
+                                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                                    val nh = (7 * density).toInt()
+                                    val nv = (2.5f * density).toInt()
+                                    setPadding(nh, nv, nh, nv)
+                                    background = android.graphics.drawable.GradientDrawable().apply {
+                                        setColor(0x26FACC15)
+                                        cornerRadius = 5f * density
+                                    }
+                                    layoutParams = LinearLayout.LayoutParams(
+                                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                                        LinearLayout.LayoutParams.WRAP_CONTENT
+                                    ).apply { rightMargin = (5 * density).toInt() }
+                                    setOnClickListener {
+                                        val box = LinearLayout(this@MainActivity).apply {
+                                            orientation = LinearLayout.VERTICAL
+                                            val p = (12 * density).toInt()
+                                            setPadding(p, p, p, p)
+                                        }
+                                        val defaultTSec = shownInflections.firstOrNull()?.tSec?.roundToInt()?.toString() ?: "0"
+                                        val secInput = EditText(this@MainActivity).apply {
+                                            hint = "Timestamp (seconds)"
+                                            setText(defaultTSec)
+                                            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+                                        }
+                                        val catOpts = arrayOf("GENERAL", "SHIELD", "SWAP", "TIMING")
+                                        val catSpinner = android.widget.Spinner(this@MainActivity).apply {
+                                            adapter = android.widget.ArrayAdapter(
+                                                this@MainActivity,
+                                                android.R.layout.simple_spinner_dropdown_item,
+                                                catOpts
+                                            )
+                                        }
+                                        val noteInput = EditText(this@MainActivity).apply {
+                                            hint = "Tactical takeaway or win-con note (max 200 chars)"
+                                            filters = arrayOf(android.text.InputFilter.LengthFilter(200))
+                                        }
+                                        box.addView(secInput)
+                                        box.addView(catSpinner)
+                                        box.addView(noteInput)
+                                        val addDlg = AlertDialog.Builder(this@MainActivity)
+                                            .setTitle("📝 Add Battle Self-Note")
+                                            .setView(box)
+                                            .setPositiveButton("Save") { _, _ ->
+                                                val txt = noteInput.text?.toString()?.trim().orEmpty()
+                                                if (txt.isBlank()) return@setPositiveButton
+                                                val tVal = secInput.text?.toString()?.toDoubleOrNull() ?: 0.0
+                                                val cat = catOpts.getOrElse(catSpinner.selectedItemPosition) { "GENERAL" }
+                                                val nextAudit = OverlayService.upsertManualReplayAnnotationStatic(
+                                                    audit = currentAuditInDialog,
+                                                    tSec = tVal,
+                                                    authorRole = "trainer",
+                                                    authorHandle = OverlayService.getRequiredScreenNameStatic(prefs).ifBlank { null },
+                                                    category = cat,
+                                                    detail = txt
+                                                )
+                                                currentAuditInDialog = nextAudit
+                                                currentDialogEntry = currentDialogEntry.copy(coachAudit = nextAudit, updatedAt = System.currentTimeMillis())
+                                                val updatedAll = loadBattleLogs().map { b ->
+                                                    if (b.id == entry.id) b.copy(coachAudit = nextAudit, updatedAt = System.currentTimeMillis()) else b
+                                                }
+                                                saveBattleLogs(updatedAll)
+                                                rebuildManualNotesUi()
+                                                renderBattleLogPage()
+                                            }
+                                            .setNegativeButton("Cancel", null)
+                                            .show()
+                                        styleThemedAlertDialog(addDlg)
+                                    }
+                                }
+                                noteBtnRow.addView(btnAddNote)
+                            }
+                            if (effTierDialog == "vip" && modalShareId.isNotBlank()) {
+                                val btnCoachInvite = TextView(this@MainActivity).apply {
+                                    text = "🎓 Coach Link"
+                                    textSize = 9.5f
+                                    setTextColor(0xFFE9D5FF.toInt())
+                                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                                    val nh = (7 * density).toInt()
+                                    val nv = (2.5f * density).toInt()
+                                    setPadding(nh, nv, nh, nv)
+                                    background = android.graphics.drawable.GradientDrawable().apply {
+                                        setColor(0x26A855F7)
+                                        cornerRadius = 5f * density
+                                    }
+                                    setOnClickListener {
+                                        isEnabled = false
+                                        text = "⏳..."
+                                        lifecycleScope.launch(Dispatchers.IO) {
+                                            val (ok, resStr) = OverlayService.createCoachReviewLinkBlocking(prefs, gson, modalShareId)
+                                            withContext(Dispatchers.Main) {
+                                                isEnabled = true
+                                                text = "🎓 Coach Link"
+                                                if (ok) {
+                                                    val clip = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                                    clip?.setPrimaryClip(android.content.ClipData.newPlainText("Coach Review Link", resStr))
+                                                    Toast.makeText(this@MainActivity, "🎓 14-day Coach Review Link copied!", Toast.LENGTH_LONG).show()
+                                                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                                        type = "text/plain"
+                                                        putExtra(Intent.EXTRA_TEXT, "Review & annotate my SilphScope Battle Replay (14-day coach link): $resStr")
+                                                    }
+                                                    startActivity(Intent.createChooser(sendIntent, "Send Coach Review Link"))
+                                                } else {
+                                                    Toast.makeText(this@MainActivity, resStr, Toast.LENGTH_LONG).show()
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                noteBtnRow.addView(btnCoachInvite)
+                            }
+                            addView(noteBtnRow)
+                        }
+                    }
+                    coachAuditWrap.addView(card)
+                }
+
+                chipsRow.removeAllViews()
+
+                fun addJumpChip(label: String, sec: Double, bgHex: Int, fgHex: Int) {
+                    val tMs = (sec * 1000.0).toLong().coerceAtLeast(0L)
+                    val chip = TextView(this@MainActivity).apply {
+                        text = label
+                        styleMiniBtn(this, bgHex, fgHex)
                         setOnClickListener {
                             recalcMp4TimeCompression()
-                            val jumpRealMs = (cMs - 2000L).coerceAtLeast(0L)
+                            val jumpRealMs = (tMs - 2000L).coerceAtLeast(0L)
                             val jumpVidMs = (jumpRealMs.toFloat() / mp4TimeCompressionRatio).toInt().coerceAtLeast(0)
                             ensureVideoSourceLoaded()
                             videoView.seekTo(jumpVidMs)
+                            val dur = videoView.duration.takeIf { it > 0 }
+                                ?: ((traceFrames.lastOrNull()?.videoElapsedMs?.toFloat() ?: 0f) / mp4TimeCompressionRatio).toInt()
+                            if (dur > 0) {
+                                seekBar.progress = ((jumpVidMs.toLong() * 1000L) / dur).toInt().coerceIn(0, 1000)
+                            }
                             syncFrameAtMs(jumpRealMs)
                         }
                     }
-                    chipsRow.addView(chip, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = (4 * density).toInt() })
+                    chipsRow.addView(
+                        chip,
+                        LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        ).apply { rightMargin = (4 * density).toInt() }
+                    )
                 }
-            }
 
-            // Populate Timeline Event Jump Chips
-            val chipEvents = mutableListOf<Pair<String, Long>>()
-            for (ev in replayEvents) {
-                val tMs = (ev.t * 1000.0).toLong()
-                val icon = when {
-                    ev.type.contains("CHARGE", ignoreCase = true) -> "⚡"
-                    ev.type.contains("SWAP", ignoreCase = true) -> "🔄"
-                    ev.type.contains("FAINT", ignoreCase = true) || ev.type.contains("KO", ignoreCase = true) -> "💀"
-                    else -> "📌"
-                }
-                val detail = listOfNotNull(ev.inferredMoveName, ev.pokemonIn, ev.pokemonFainted, ev.activePokemon)
-                    .firstOrNull { it.isNotBlank() } ?: ev.type
-                chipEvents.add("$icon ${ev.t.toInt()}s ${ev.actor.uppercase()}: $detail" to tMs)
-            }
-            for ((label, tMs) in chipEvents.take(24)) {
-                val chip = TextView(this).apply {
-                    text = label
-                    styleMiniBtn(this, 0xFF1E293B.toInt(), 0xFFCBD5E1.toInt())
-                    setOnClickListener {
-                        recalcMp4TimeCompression()
-                        val jumpRealMs = (tMs - 2000L).coerceAtLeast(0L)
-                        val jumpVidMs = (jumpRealMs.toFloat() / mp4TimeCompressionRatio).toInt().coerceAtLeast(0)
-                        ensureVideoSourceLoaded()
-                        videoView.seekTo(jumpVidMs)
-                        syncFrameAtMs(jumpRealMs)
+                // 1. Unlocked Coach Turning-Point & Move-Timing Leak Jump Chips
+                if (resolvedCoachAudit != null) {
+                    val coachJumpChips = mutableListOf<Triple<String, Double, Int>>()
+                    val shownInfsForChips = if (dialogVis.maxInflections > 0) {
+                        resolvedCoachAudit.inflections
+                            .sortedByDescending { kotlin.math.max(kotlin.math.abs(it.deltaFog), kotlin.math.abs(it.deltaHind) * 0.85) }
+                            .take(dialogVis.maxInflections)
+                            .sortedBy { it.tSec }
+                    } else emptyList()
+                    for (inf in shownInfsForChips) {
+                        val dPct = (inf.deltaFog * 100.0).roundToInt()
+                        val sStr = if (dPct >= 0) "+$dPct%" else "$dPct%"
+                        val bgCol = when {
+                            inf.verdict == "SOUND_EV_PUNISH" -> 0xFF78350F.toInt()
+                            inf.deltaFog < 0.0 -> 0xFF881337.toInt()
+                            else -> 0xFF065F46.toInt()
+                        }
+                        coachJumpChips.add(Triple("${inf.badge} $sStr ${inf.tSec.roundToInt()}s", inf.tSec, bgCol))
+                    }
+                    if (dialogVis.showTimingGrade) {
+                        for (th in resolvedCoachAudit.moveTiming.throws) {
+                            if ((th.verdict == "ALIGNMENT_LEAK" || th.verdict == "SUBOPTIMAL") && th.avoidableTurnsLeaked > 0) {
+                                coachJumpChips.add(Triple("⏱️-${th.avoidableTurnsLeaked}T ${th.tSec.roundToInt()}s", th.tSec, 0xFF78350F.toInt()))
+                            }
+                        }
+                    }
+                    for ((cLabel, cSec, cBg) in coachJumpChips.take(8)) {
+                        addJumpChip(cLabel, cSec, cBg, 0xFFF8FAFC.toInt())
                     }
                 }
-                chipsRow.addView(chip, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = (4 * density).toInt() })
+
+                // 2. Key Events Timeline (1:1 parity with dvr.silphscopepvp.com buildEventChips)
+                val collected = mutableListOf<ReplayTimelineChipSpec>()
+                val maxDurSec = maxOf(
+                    currentDialogEntry.battleDurationSec ?: 0.0,
+                    traceSummaryDurationMs / 1000.0,
+                    (traceFrames.lastOrNull()?.videoElapsedMs ?: 0L) / 1000.0,
+                    180.0
+                ).coerceAtMost(450.0)
+                fun isWithinBattle(sec: Double): Boolean = sec >= 0.0 && sec <= 450.0 && sec <= maxDurSec + 2.0
+                fun hasNearbyEvent(kind: String, actorTag: String, sec: Double, winSec: Double): Boolean {
+                    return collected.any { e ->
+                        e.kind == kind &&
+                            (actorTag.isEmpty() || e.actor.isEmpty() || e.actor == actorTag) &&
+                            kotlin.math.abs(e.sec - sec) <= winSec
+                    }
+                }
+                fun shortActorTag(rawActor: String?): String {
+                    val a = rawActor.orEmpty().trim().uppercase()
+                    return when (a) {
+                        "USER", "U", "PLAYER" -> "U"
+                        "OPP", "OPPONENT", "O" -> "O"
+                        else -> a.take(3)
+                    }
+                }
+
+                var uKoSeen = 0
+                var oKoSeen = 0
+                for (ev in effectiveReplayEvents) {
+                    val sec = ev.t
+                    if (!isWithinBattle(sec)) continue
+                    val typeUpper = ev.type.uppercase()
+                    if (typeUpper.contains("BATTLE_END") || typeUpper.contains("MATCH_END")) break
+                    val actor = shortActorTag(ev.actor)
+                    when {
+                        typeUpper.contains("CHARGE") -> {
+                            val mv = ev.inferredMoveName?.takeIf { it.isNotBlank() } ?: "Charged Move"
+                            val shTag = if (ev.shielded == true) " 🛡️" else ""
+                            collected.add(
+                                ReplayTimelineChipSpec(
+                                    sec = sec,
+                                    kind = "charge",
+                                    actor = actor,
+                                    label = "⚡ ${String.format(java.util.Locale.US, "%.1fs", sec)} ${if (actor.isNotEmpty()) "$actor: " else ""}$mv$shTag",
+                                    bgHex = 0xFF0F2942.toInt(),
+                                    fgHex = 0xFF7DD3FC.toInt()
+                                )
+                            )
+                        }
+                        typeUpper.contains("SHIELD") -> {
+                            if (!hasNearbyEvent("charge", "", sec, 2.5)) {
+                                collected.add(
+                                    ReplayTimelineChipSpec(
+                                        sec = sec,
+                                        kind = "shield",
+                                        actor = actor,
+                                        label = "🛡️ ${String.format(java.util.Locale.US, "%.1fs", sec)} ${actor} Shield".trim(),
+                                        bgHex = 0xFF2E1065.toInt(),
+                                        fgHex = 0xFFE9D5FF.toInt()
+                                    )
+                                )
+                            }
+                        }
+                        typeUpper.contains("SWAP") || typeUpper.contains("SWITCH") -> {
+                            val pokeIn = ev.pokemonIn?.takeIf { it.isNotBlank() }
+                                ?: ev.activePokemon?.takeIf { it.isNotBlank() }
+                                ?: "Swap"
+                            collected.add(
+                                ReplayTimelineChipSpec(
+                                    sec = sec,
+                                    kind = "swap",
+                                    actor = actor,
+                                    label = "🔄 ${String.format(java.util.Locale.US, "%.1fs", sec)} ${if (actor.isNotEmpty()) "$actor→" else "→"}$pokeIn",
+                                    bgHex = 0xFF0C2D48.toInt(),
+                                    fgHex = 0xFFBAE6FD.toInt()
+                                )
+                            )
+                        }
+                        typeUpper.contains("FAINT") || typeUpper.contains("KO") -> {
+                            val pokeKo = ev.pokemonFainted?.takeIf { it.isNotBlank() }
+                                ?: ev.activePokemon?.takeIf { it.isNotBlank() }
+                                ?: "KO"
+                            collected.add(
+                                ReplayTimelineChipSpec(
+                                    sec = sec,
+                                    kind = "faint",
+                                    actor = actor,
+                                    label = "💀 ${String.format(java.util.Locale.US, "%.1fs", sec)} ${if (actor.isNotEmpty()) "$actor: " else ""}$pokeKo",
+                                    bgHex = 0xFF4C0519.toInt(),
+                                    fgHex = 0xFFFECDD3.toInt()
+                                )
+                            )
+                            if (actor == "U") uKoSeen++ else if (actor == "O") oKoSeen++
+                            if (uKoSeen >= 3 || oKoSeen >= 3) break
+                        }
+                        else -> {
+                            val detail = listOfNotNull(ev.inferredMoveName, ev.pokemonIn, ev.pokemonFainted, ev.activePokemon)
+                                .firstOrNull { it.isNotBlank() } ?: typeUpper
+                            collected.add(
+                                ReplayTimelineChipSpec(
+                                    sec = sec,
+                                    kind = "other",
+                                    actor = actor,
+                                    label = "📌 ${String.format(java.util.Locale.US, "%.1fs", sec)} ${if (actor.isNotEmpty()) "$actor: " else ""}$detail",
+                                    bgHex = 0xFF1E293B.toInt(),
+                                    fgHex = 0xFFCBD5E1.toInt()
+                                )
+                            )
+                        }
+                    }
+                }
+
+                for (an in activeAnomalies) {
+                    val sec = an.tSec
+                    if (sec <= 0.0 || !isWithinBattle(sec)) continue
+                    val desc = (an.moveName?.takeIf { it.isNotBlank() } ?: an.type.ifBlank { "Anomaly" }).take(22)
+                    if (!hasNearbyEvent("anomaly", "", sec, 2.0)) {
+                        collected.add(
+                            ReplayTimelineChipSpec(
+                                sec = sec,
+                                kind = "anomaly",
+                                actor = shortActorTag(an.actor),
+                                label = "⚠️ ${String.format(java.util.Locale.US, "%.1fs", sec)} $desc",
+                                bgHex = 0xFF451A03.toInt(),
+                                fgHex = 0xFFFDE68A.toInt()
+                            )
+                        )
+                    }
+                }
+
+                if (traceFrames.isNotEmpty()) {
+                    var prevU = ""
+                    var prevO = ""
+                    var prevBanner = ""
+                    var prevUSh = -1
+                    var prevOSh = -1
+                    var lastBannerSec = -10.0
+                    var lastUSwapSec = -10.0
+                    var lastOSwapSec = -10.0
+                    val usedMoveRegex = Regex("used\\s+([^!|]+)", RegexOption.IGNORE_CASE)
+                    val endBannerRegex = Regex("\\b(you win|good effort)\\b", RegexOption.IGNORE_CASE)
+                    for (f in traceFrames) {
+                        val sec = f.videoElapsedMs / 1000.0
+                        if (!isWithinBattle(sec)) {
+                            if (sec > maxDurSec) break
+                            continue
+                        }
+                        val banner = f.ocrMidBannerText.replace(Regex("\\s+"), " ").trim()
+                        if (sec > 5.0 && endBannerRegex.containsMatchIn(banner)) break
+                        val usedMatch = if (banner.isNotEmpty()) usedMoveRegex.find(banner) else null
+                        if (usedMatch != null && banner != prevBanner && (sec - lastBannerSec) > 2.5) {
+                            prevBanner = banner
+                            lastBannerSec = sec
+                            val shortBanner = usedMatch.groupValues[1].trim().take(26)
+                            if (shortBanner.isNotEmpty() && !hasNearbyEvent("charge", "", sec, 3.2)) {
+                                collected.add(
+                                    ReplayTimelineChipSpec(
+                                        sec = sec,
+                                        kind = "charge",
+                                        actor = "",
+                                        label = "⚡ ${String.format(java.util.Locale.US, "%.1fs", sec)} $shortBanner",
+                                        bgHex = 0xFF0F2942.toInt(),
+                                        fgHex = 0xFF7DD3FC.toInt()
+                                    )
+                                )
+                            }
+                        }
+                        val curU = f.activeUserSpecies.trim()
+                        if (curU.isNotEmpty() && prevU.isNotEmpty() && !curU.equals(prevU, ignoreCase = true) && (sec - lastUSwapSec) > 2.0) {
+                            lastUSwapSec = sec
+                            if (!hasNearbyEvent("swap", "U", sec, 3.0) && !hasNearbyEvent("faint", "U", sec, 3.0)) {
+                                collected.add(
+                                    ReplayTimelineChipSpec(
+                                        sec = sec,
+                                        kind = "swap",
+                                        actor = "U",
+                                        label = "🔄 ${String.format(java.util.Locale.US, "%.1fs", sec)} U→$curU",
+                                        bgHex = 0xFF0C2D48.toInt(),
+                                        fgHex = 0xFFBAE6FD.toInt()
+                                    )
+                                )
+                            }
+                        }
+                        val curO = f.activeOppSpecies.trim()
+                        if (curO.isNotEmpty() && prevO.isNotEmpty() && !curO.equals(prevO, ignoreCase = true) && (sec - lastOSwapSec) > 2.0) {
+                            lastOSwapSec = sec
+                            if (!hasNearbyEvent("swap", "O", sec, 3.0) && !hasNearbyEvent("faint", "O", sec, 3.0)) {
+                                collected.add(
+                                    ReplayTimelineChipSpec(
+                                        sec = sec,
+                                        kind = "swap",
+                                        actor = "O",
+                                        label = "🔄 ${String.format(java.util.Locale.US, "%.1fs", sec)} O→$curO",
+                                        bgHex = 0xFF0C2D48.toInt(),
+                                        fgHex = 0xFFBAE6FD.toInt()
+                                    )
+                                )
+                            }
+                        }
+                        if (prevUSh >= 0 && f.userShields in 0 until prevUSh) {
+                            if (!hasNearbyEvent("shield", "U", sec, 3.0) && !hasNearbyEvent("charge", "", sec, 2.5)) {
+                                collected.add(
+                                    ReplayTimelineChipSpec(
+                                        sec = sec,
+                                        kind = "shield",
+                                        actor = "U",
+                                        label = "🛡️ ${String.format(java.util.Locale.US, "%.1fs", sec)} U Shield",
+                                        bgHex = 0xFF2E1065.toInt(),
+                                        fgHex = 0xFFE9D5FF.toInt()
+                                    )
+                                )
+                            }
+                        }
+                        if (prevOSh >= 0 && f.oppShields in 0 until prevOSh) {
+                            if (!hasNearbyEvent("shield", "O", sec, 3.0) && !hasNearbyEvent("charge", "", sec, 2.5)) {
+                                collected.add(
+                                    ReplayTimelineChipSpec(
+                                        sec = sec,
+                                        kind = "shield",
+                                        actor = "O",
+                                        label = "🛡️ ${String.format(java.util.Locale.US, "%.1fs", sec)} O Shield",
+                                        bgHex = 0xFF2E1065.toInt(),
+                                        fgHex = 0xFFE9D5FF.toInt()
+                                    )
+                                )
+                            }
+                        }
+                        prevUSh = f.userShields
+                        prevOSh = f.oppShields
+                        if (curU.isNotEmpty()) prevU = curU
+                        if (curO.isNotEmpty()) prevO = curO
+                    }
+                }
+
+                collected.sortBy { it.sec }
+                tvTimelineHeader.text = when {
+                    collected.isNotEmpty() -> "⏭ Key Events Timeline (${collected.size})"
+                    traceFrames.isEmpty() && !vaultMeta?.traceStreamUrl.isNullOrBlank() -> "⏳ Loading Key Events Timeline from Cloud Vault..."
+                    else -> "⏭ Key Events Timeline (0)"
+                }
+                for (item in collected.take(40)) {
+                    addJumpChip(item.label, item.sec, item.bgHex, item.fgHex)
+                }
             }
+            onTimelineAndCoachUiRefreshNeeded = {
+                rebuildReplayTimelineAndCoachUi()
+            }
+            rebuildReplayTimelineAndCoachUi()
 
             var isSyncTickActive = true
             val syncTickRunnable = object : Runnable {
@@ -11268,6 +11765,7 @@ class MainActivity : AppCompatActivity() {
                                                     val txt = r.body?.string().orEmpty()
                                                     withContext(Dispatchers.Main) {
                                                         parseTraceLines(txt)
+                                                        rebuildReplayTimelineAndCoachUi()
                                                         if (isVideoMode && traceFrames.isNotEmpty()) {
                                                             syncFrameAtMs(0L)
                                                         }
@@ -11523,9 +12021,7 @@ class MainActivity : AppCompatActivity() {
 
             dialogContainer.addView(topToolbar)
             dialogContainer.addView(hintTv)
-            if (coachAuditCard != null) {
-                dialogContainer.addView(coachAuditCard)
-            }
+            dialogContainer.addView(coachAuditWrap)
             dialogContainer.addView(videoStageWrap)
             dialogContainer.addView(matrixStageWrap)
             attachWebViewToActiveStage()

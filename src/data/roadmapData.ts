@@ -23,9 +23,22 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v8.01',
+    codename: 'In-App DVR Key Events Timeline + Coach Backfill & Headless Replay Toast Crash Fix',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Restores interactive Key Events Timeline chips and Coach Audit backfill for post-upload local and Cloud R2 DVR replays inside the Android APK, and fixes an Android 17 NullPointerException when tapping Pokémon or opponent rows inside the headless In-App Replay HUD.',
+    icon: '🎬',
+    accentColor: '#38BDF8',
+    highlights: [
+      'Reads battleSummary.timelineEvents + anomalies from _deep_trace.jsonl headers plus traceFrames fallback transitions (used moves, swaps, shield drops) to rebuild timeline jump chips and Coach Audit cards inside the APK replay dialog',
+      'Backfills Coach Audit pills onto pre-v8.00 local DVR Battle Log cards via fast line-0 trace header inspection with in-memory caching',
+      'Fixed Android 17 UncaughtException NPE in OverlayService.showStatusBarToast when tapping Pokémon chips inside headless Replay HUD instances (isHeadlessReplayInstance + baseContext null guards)'
+    ]
+  },
+  {
     version: 'v8.00',
     codename: 'Deterministic Replay Coach, Fast-Move Timing Grades, Interactive What-If Sandbox & 5-Battle Set Highlight Reels',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Ships an offline 0-token deterministic Coaching & Replay Audit suite across Android, Web Simulator, and Cloudflare DVR Theater: S–D Fast-Move Timing Audits, Dual-Lens Fog-EV vs Hindsight Win-Probability Curves, Interactive Counterfactual What-If Branching with 1-Click Open Moment in Simulator, Automated 5-Battle Set Coach Audits, /watch/set Highlight Reels, Trainer Self-Notes, and 14-day ?reviewToken= External Coach Review links.',
     icon: '🎓',

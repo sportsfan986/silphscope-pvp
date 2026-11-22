@@ -2,6 +2,13 @@
 
 ---
 
+## v8.01 (2026-11-22) — In-App DVR Key Events Timeline + Coach Backfill & Headless Replay Toast Crash Fix
+
+- **Restored Local & Cloud DVR `⏭ Key Events Timeline` + Coach Audit Backfill (`MainActivity.kt`)**: Extracted `battleSummary.timelineEvents` and `anomalies` from `_deep_trace.jsonl` (`BATTLE_DVR_SUMMARY_HEADER`) alongside a 1:1 `traceFrames` transition fallback (`" used "` banners, swaps, and shield drops matching `dvr.silphscopepvp.com`), dynamically rebuilding both the color-coded timeline jump chips and the Replay Coach Audit card on local trace open and async Cloud R2 trace fetch, plus caching line-0 trace headers onto Battle Log cards for pre-`v8.00` DVRs.
+- **Headless Replay `showStatusBarToast` NPE Crash Fix (`OverlayService.kt`)**: Marked headless `OverlayService()` replay engines (`isHeadlessReplayInstance = true`), short-circuited `showBattleToast`, `showStatusBarToast`, and `recalculateAndPushBattleData` whenever `isHeadlessReplayInstance || baseContext == null`, and guarded `fireHapticWaveformStatic` and the `Toast.makeText` fallback against null `baseContext`, preventing Android 17 `ContextWrapper.getPackageName()` crashes when tapping Pokémon/opponent rows inside the In-App Replay HUD.
+
+---
+
 ## v8.00 (2026-11-22) — Deterministic Replay Coach, Fast-Move Timing Grades, Interactive What-If Sandbox & 5-Battle Set Highlight Reels
 
 - **Optimal Fast-Move Timing Audit (`S–D` Grade & Turn-Leak Breakdown) (`battleQuality.ts`, `TeamAndMetaEngine.kt`, `OverlayService.kt`, `worker.mjs`)**: Added exact deterministic fast-move throw-alignment grading over `(userFastTurns, oppFastTurns)` modular phases with 6 explicit tactical override exemptions (`LETHAL_KO_SECURED`, `CMP_OR_RACE_FORCED`, `SURVIVAL_FORCED_PRE_KO`, `ENERGY_OVERCAP_GUARD`, `SWITCH_CLOCK_URGENCY`, `POST_BUFF_DEBUFF_WINDOW`), `UNVERIFIED_VISION` safety gating, retroactive `[SHIELD]` deduplication, synthetic KO exclusions, and exact `phasePlayerTurnsAtThrow` / `phaseOppTurnsAtThrow` capture on live throws.

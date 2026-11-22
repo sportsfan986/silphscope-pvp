@@ -93,8 +93,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "8.00"
-        const val APP_VERSION_CODE = 1800
+        const val APP_VERSION = "8.01"
+        const val APP_VERSION_CODE = 1801
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -1659,6 +1659,7 @@ class OverlayService : LifecycleService() {
             bypassStealthForTest: Boolean = false
         ) {
             if (activeLogOnlyStealthMode && !bypassStealthForTest) return
+            if (context is android.content.ContextWrapper && context.baseContext == null) return
             try {
                 val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? android.os.VibratorManager
@@ -4694,6 +4695,7 @@ class OverlayService : LifecycleService() {
     internal var phaseStartPlayerEnergy: Int = 0
     internal var confirmedPhasePlayerTurns: Int = 0
     internal var lastConfirmedPlayerFastMoveMs: Long = 0L
+    internal var isHeadlessReplayInstance: Boolean = false
 
     // v7.15: Dual-Source Energy Tracking & Confidence Scoring (Meter-Based vs. HP-Drop Fast-Move Quantization)
     internal val userSlotEnergyMeter = IntArray(3) { 0 }
@@ -7033,13 +7035,14 @@ class OverlayService : LifecycleService() {
     }
 
     internal fun showBattleToast(message: String, duration: Int = Toast.LENGTH_SHORT) {
-        if (disableBattleToasts || isLogOnlyStealthMode || activeLogOnlyStealthMode) return
+        if (isHeadlessReplayInstance || baseContext == null || disableBattleToasts || isLogOnlyStealthMode || activeLogOnlyStealthMode) return
         showStatusBarToast(message, duration)
     }
 
     internal fun showStatusBarToast(message: String, duration: Int = Toast.LENGTH_SHORT) {
-        if (isLogOnlyStealthMode || activeLogOnlyStealthMode) return
+        if (isHeadlessReplayInstance || baseContext == null || isLogOnlyStealthMode || activeLogOnlyStealthMode) return
         mainToastHandler.post {
+            if (isHeadlessReplayInstance || baseContext == null || isLogOnlyStealthMode || activeLogOnlyStealthMode) return@post
             try {
                 val density = resources.displayMetrics.density
                 val themeAccentHex = when (normalizeAppThemeIdStatic(appThemeId)) {
@@ -7135,9 +7138,12 @@ class OverlayService : LifecycleService() {
                     }
                 }
             } catch (_: Exception) {
-                val toast = Toast.makeText(this, message, duration)
-                toast.setGravity(Gravity.TOP or Gravity.START, 16, 4)
-                toast.show()
+                try {
+                    val safeCtx = baseContext ?: return@post
+                    val toast = Toast.makeText(safeCtx, message, duration)
+                    toast.setGravity(Gravity.TOP or Gravity.START, 16, 4)
+                    toast.show()
+                } catch (_: Throwable) {}
             }
         }
     }
@@ -24555,6 +24561,7 @@ class OverlayService : LifecycleService() {
         enable4ChargedVal: Boolean = false,
         sharedPrefs: SharedPreferences? = null
     ) {
+        isHeadlessReplayInstance = true
         if (sharedPrefs != null) {
             prefs = sharedPrefs
         }
@@ -25237,6 +25244,7 @@ class OverlayService : LifecycleService() {
      * Calculates turn alignment, opponent incoming damage, and player outgoing damage ("My Dmg to [Opponent]")
      */
     internal fun recalculateAndPushBattleData() {
+        if (isHeadlessReplayInstance) return
         if ((coalescePushDepthTl.get() ?: 0) > 0) {
             coalescePushDirtyTl.set(true)
             return
