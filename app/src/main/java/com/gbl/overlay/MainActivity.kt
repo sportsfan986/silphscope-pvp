@@ -9852,7 +9852,10 @@ class MainActivity : AppCompatActivity() {
                     userFaints = existing?.userFaints,
                     oppFaints = existing?.oppFaints,
                     userShieldsRemaining = existing?.userShieldsRemaining,
-                    oppShieldsRemaining = existing?.oppShieldsRemaining
+                    oppShieldsRemaining = existing?.oppShieldsRemaining,
+                    gblSetSlotIndex = existing?.gblSetSlotIndex,
+                    gblSetGroupKey = existing?.gblSetGroupKey,
+                    coachAudit = existing?.coachAudit
                 )
 
                 val all = loadBattleLogs().toMutableList()

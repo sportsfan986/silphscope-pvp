@@ -2278,7 +2278,7 @@ internal fun OverlayService.Companion.evaluateCounterfactualWhatIfBranchesStatic
     val hasIncoming = contextKind == "SHIELD" || contextKind == "NO_SHIELD" || !incomingOppMoveName.isNullOrBlank() || baseSt.oE[oIdx] >= oSpec.cheapestChargedEnergy
 
     if (hasIncoming && baseSt.oHp[oIdx] > 0 && baseSt.uHp[uIdx] > 0) {
-        val oppCandidates: List<String> = (oObs?.confirmedChargedMoves.orEmpty() + listOf(oSpec.meta.chargedMove1, oSpec.meta.chargedMove2, oSpec.meta.chargedMove3))
+        val oppCandidates: List<String> = (oObs?.chargedMoves.orEmpty() + listOf(oSpec.meta.chargedMove1, oSpec.meta.chargedMove2, oSpec.meta.chargedMove3))
             .map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         val chosenIncoming = incomingOppMoveName?.takeIf { it.isNotBlank() }
             ?: oppCandidates.maxByOrNull { calculateChargedMoveDamagePctStatic(oSpec.meta, uSpec.meta, it, oSpec.isShadow, uSpec.isShadow) }
