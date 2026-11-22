@@ -2,6 +2,13 @@
 
 ---
 
+## v8.02 (2026-11-22) — Zero-Blocking Dispatchers.IO Replay Trace & Battle Log Coach Backfill (ANR Fix)
+
+- **Zero-Blocking Battle Log Rendering & Streaming Coach Backfill (`MainActivity.kt`)**: Guarded `renderBattleLogPage()` against off-tab startup rebuilds (`if (currentActivePage != "battle_log") return`), eliminated synchronous `loadAiTrainingLogs()`, per-card `loadReplayVaultMapStatic()` parses, per-card `File.exists()`/`listFiles()` scans, and uncached `computeBattleCoachAuditStatic()` simulations from `Looper.getMainLooper()`, and moved Coach Audit backfill onto a single-pass `Dispatchers.IO` pipeline using streaming `JsonReader` extraction over DVR `_deep_trace.jsonl` headers (batching up to 25 battles per pass with safe Main-thread persistence).
+- **Instant-Open Replay Dialog with Cancellable `Dispatchers.IO` Trace & Audit Pipeline (`MainActivity.kt`)**: Deferred pending telemetry lookup, `120s` DVR MP4 matching, `_deep_trace.jsonl` file/R2 trace reading and parsing (`parseTraceBundleOffMain`), fallback event synthesis (`synthesizeFallbackEventsFromFrames`), `btnModeToggle` cloud sync/trace hydration, DVR file deletion, and `resolveEntryCoachAuditStatic` off the main thread inside cancellable `replayAsyncLoadJob` coroutines cancelled cleanly in `setOnDismissListener`, preventing Android 17 `SILK` / ANR hangs.
+
+---
+
 ## v8.01 (2026-11-22) — In-App DVR Key Events Timeline + Coach Backfill & Headless Replay Toast Crash Fix
 
 - **Restored Local & Cloud DVR `⏭ Key Events Timeline` + Coach Audit Backfill (`MainActivity.kt`)**: Extracted `battleSummary.timelineEvents` and `anomalies` from `_deep_trace.jsonl` (`BATTLE_DVR_SUMMARY_HEADER`) alongside a 1:1 `traceFrames` transition fallback (`" used "` banners, swaps, and shield drops matching `dvr.silphscopepvp.com`), dynamically rebuilding both the color-coded timeline jump chips and the Replay Coach Audit card on local trace open and async Cloud R2 trace fetch, plus caching line-0 trace headers onto Battle Log cards for pre-`v8.00` DVRs.

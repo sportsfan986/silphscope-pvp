@@ -23,9 +23,22 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v8.02',
+    codename: 'Zero-Blocking Dispatchers.IO Replay Trace & Battle Log Coach Backfill (ANR Fix)',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Eliminates Android 17 cold-launch and Battles-tab ANR hangs by moving all DVR trace parsing, Coach Audit backfills, and Replay Dialog disk/network loading off the main thread onto Dispatchers.IO.',
+    icon: '⚡',
+    accentColor: '#34D399',
+    highlights: [
+      'Short-circuits renderBattleLogPage() when the Battles tab is not active and removes synchronous disk scans, per-card JSON parses, and uncached Coach simulations from the UI thread',
+      'Streams BATTLE_DVR_SUMMARY_HEADER timeline events via JsonReader in a single-pass Dispatchers.IO backfill worker (up to 25 un-audited battles per pass)',
+      'Opens the In-App Replay Dialog immediately from RAM metadata while resolving local/R2 DVR traces, timeline events, and Coach Audits in a cancellable replayAsyncLoadJob'
+    ]
+  },
+  {
     version: 'v8.01',
     codename: 'In-App DVR Key Events Timeline + Coach Backfill & Headless Replay Toast Crash Fix',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Restores interactive Key Events Timeline chips and Coach Audit backfill for post-upload local and Cloud R2 DVR replays inside the Android APK, and fixes an Android 17 NullPointerException when tapping Pokémon or opponent rows inside the headless In-App Replay HUD.',
     icon: '🎬',

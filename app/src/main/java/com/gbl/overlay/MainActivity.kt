@@ -6263,29 +6263,114 @@ class MainActivity : AppCompatActivity() {
         val fgHex: Int
     )
 
-    private val localDvrTimelineCache = HashMap<String, List<OverlayService.BattleTimelineEvent>>()
+    private data class ParsedReplayTraceBundle(
+        val traceFrames: List<OverlayService.Companion.BattleDeepTraceFrame>,
+        val traceSummaryEvents: List<OverlayService.BattleTimelineEvent>,
+        val traceSummaryAnomalies: List<OverlayService.Companion.BattleAnomalyRecord>,
+        val summaryOppTeamSpecs: List<OverlayService.Companion.AiTelemetryOppSlotSpec>,
+        val traceHeaderVersionCode: Int,
+        val traceSummaryDurationMs: Long,
+        val isIssueFlagged: Boolean,
+        val currentIssueNote: String
+    )
 
-    private fun readLocalDvrHeaderTimelineForBattle(
-        battleId: String,
-        timestampMs: Long = 0L
-    ): List<OverlayService.BattleTimelineEvent> {
-        localDvrTimelineCache[battleId]?.let { return it }
-        val cleanId = battleId.replace(Regex("[^a-zA-Z0-9_-]"), "")
-        if (cleanId.isEmpty()) return emptyList()
-        val replaysDir = File(filesDir, "dvr_replays")
-        var traceFile: File? = File(replaysDir, "${cleanId}_deep_trace.jsonl").takeIf { it.exists() && it.length() > 0L }
-            ?: File(cacheDir, "${cleanId}_deep_trace.jsonl").takeIf { it.exists() && it.length() > 0L }
-        if (traceFile == null && timestampMs > 0L && replaysDir.exists()) {
-            val candMp4 = replaysDir.listFiles { f -> f.isFile && f.name.endsWith("_video.mp4") }
-                ?.minByOrNull { kotlin.math.abs(it.lastModified() - timestampMs) }
-            if (candMp4 != null && kotlin.math.abs(candMp4.lastModified() - timestampMs) <= 120_000L) {
-                val base = candMp4.name.removeSuffix("_video.mp4")
-                traceFile = File(replaysDir, "${base}_deep_trace.jsonl").takeIf { it.exists() && it.length() > 0L }
+    private var coachBackfillJob: kotlinx.coroutines.Job? = null
+    private val attemptedCoachBackfillIds = mutableSetOf<String>()
+    private var knownPendingAiBattleIds: Set<String> = emptySet()
+    private var knownLocalMp4Ids: Set<String> = emptySet()
+    private var lastCoachMetaScanMs: Long = 0L
+
+    private fun parseTraceBundleOffMain(
+        text: String,
+        initialIssueFlagged: Boolean = false,
+        initialIssueNote: String = ""
+    ): ParsedReplayTraceBundle {
+        val frames = mutableListOf<OverlayService.Companion.BattleDeepTraceFrame>()
+        val summaryEvents = mutableListOf<OverlayService.BattleTimelineEvent>()
+        val summaryAnomalies = mutableListOf<OverlayService.Companion.BattleAnomalyRecord>()
+        val oppSpecs = mutableListOf<OverlayService.Companion.AiTelemetryOppSlotSpec>()
+        var hdrVersionCode = 0
+        var summaryDurMs = 0L
+        var flagged = initialIssueFlagged
+        var issueNote = initialIssueNote
+
+        for (line in text.lineSequence()) {
+            val trimmed = line.trim()
+            if (trimmed.isEmpty()) continue
+            if (trimmed.startsWith("{\"recordType\":\"BATTLE_DVR_SUMMARY_HEADER\"")) {
+                try {
+                    val root = com.google.gson.JsonParser.parseString(trimmed).asJsonObject
+                    hdrVersionCode = root.get("versionCode")?.takeIf { !it.isJsonNull }?.asInt ?: 0
+                    val mf = root.get("manuallyFlagged")?.takeIf { !it.isJsonNull }?.asBoolean == true
+                    val note = root.get("userIssueNote")?.takeIf { !it.isJsonNull }?.asString?.trim().orEmpty()
+                    if (mf || note.isNotEmpty()) {
+                        flagged = true
+                    }
+                    if (note.isNotEmpty()) {
+                        issueNote = note
+                    }
+                    val summaryObj = root.getAsJsonObject("battleSummary")
+                    if (summaryObj != null) {
+                        val parsedSummary = gson.fromJson(
+                            summaryObj,
+                            OverlayService.Companion.AiTelemetryBattleRecordV510::class.java
+                        )
+                        if (parsedSummary != null) {
+                            summaryDurMs = ((parsedSummary.battleDurationSec ?: 0.0) * 1000.0).toLong().coerceAtLeast(0L)
+                            if (parsedSummary.oppTeamSpecs.isNotEmpty()) {
+                                oppSpecs.addAll(parsedSummary.oppTeamSpecs)
+                            }
+                            if (parsedSummary.timelineEvents.isNotEmpty()) {
+                                summaryEvents.addAll(parsedSummary.timelineEvents)
+                            }
+                            if (parsedSummary.anomalies.isNotEmpty()) {
+                                summaryAnomalies.addAll(parsedSummary.anomalies)
+                            }
+                            if (!flagged && parsedSummary.anomalies.any { it.type == "USER_MANUAL_ISSUE_REPORT" }) {
+                                flagged = true
+                            }
+                        }
+                    }
+                } catch (_: Exception) {}
+                continue
+            }
+            try {
+                val f = gson.fromJson(trimmed, OverlayService.Companion.BattleDeepTraceFrame::class.java)
+                if (f != null && f.frameIdx > 0) frames.add(f)
+            } catch (_: Exception) {}
+        }
+
+        if (frames.size > 1) {
+            val span = frames.last().videoElapsedMs - frames.first().videoElapsedMs
+            if (span < 2000L) {
+                val battleSpanMs = (frames.last().battleElapsedMs - frames.first().battleElapsedMs).coerceAtLeast(0L)
+                val refDurMs = when {
+                    battleSpanMs >= 2000L -> battleSpanMs
+                    summaryDurMs >= 2000L -> summaryDurMs
+                    else -> frames.size * 100L
+                }
+                val stepMs = (refDurMs.toDouble() / (frames.size - 1).coerceAtLeast(1).toDouble()).coerceIn(16.0, 200.0)
+                for (i in frames.indices) {
+                    frames[i] = frames[i].copy(videoElapsedMs = (i * stepMs).toLong())
+                }
             }
         }
-        val resolvedTrace = traceFile ?: return emptyList()
+
+        return ParsedReplayTraceBundle(
+            traceFrames = frames,
+            traceSummaryEvents = summaryEvents,
+            traceSummaryAnomalies = summaryAnomalies,
+            summaryOppTeamSpecs = oppSpecs,
+            traceHeaderVersionCode = hdrVersionCode,
+            traceSummaryDurationMs = summaryDurMs,
+            isIssueFlagged = flagged,
+            currentIssueNote = issueNote
+        )
+    }
+
+    private fun extractTimelineEventsStreamingFromDvrHeader(traceFile: File): List<OverlayService.BattleTimelineEvent> {
         return try {
-            val firstLine = resolvedTrace.bufferedReader(Charsets.UTF_8).use { reader ->
+            val firstLine = traceFile.bufferedReader(Charsets.UTF_8).use { reader ->
                 var line: String?
                 var found: String? = null
                 while (reader.readLine().also { line = it } != null) {
@@ -6297,18 +6382,268 @@ class MainActivity : AppCompatActivity() {
                 }
                 found
             } ?: return emptyList()
-            if (!firstLine.startsWith("{\"recordType\":\"BATTLE_DVR_SUMMARY_HEADER\"")) return emptyList()
-            val root = com.google.gson.JsonParser.parseString(firstLine).asJsonObject
-            val summaryObj = root.getAsJsonObject("battleSummary") ?: return emptyList()
-            val parsed = gson.fromJson(summaryObj, OverlayService.Companion.AiTelemetryBattleRecordV510::class.java)
-            val evs = parsed?.timelineEvents.orEmpty()
-            if (evs.isNotEmpty()) {
-                localDvrTimelineCache[battleId] = evs
+            if (!firstLine.contains("\"BATTLE_DVR_SUMMARY_HEADER\"")) return emptyList()
+            val events = mutableListOf<OverlayService.BattleTimelineEvent>()
+            com.google.gson.stream.JsonReader(java.io.StringReader(firstLine)).use { jr ->
+                jr.isLenient = true
+                if (jr.peek() != com.google.gson.stream.JsonToken.BEGIN_OBJECT) return emptyList()
+                jr.beginObject()
+                while (jr.hasNext()) {
+                    val topKey = jr.nextName()
+                    if (topKey == "battleSummary" && jr.peek() == com.google.gson.stream.JsonToken.BEGIN_OBJECT) {
+                        jr.beginObject()
+                        while (jr.hasNext()) {
+                            val subKey = jr.nextName()
+                            if (subKey == "timelineEvents" && jr.peek() == com.google.gson.stream.JsonToken.BEGIN_ARRAY) {
+                                jr.beginArray()
+                                while (jr.hasNext()) {
+                                    try {
+                                        val ev = gson.fromJson<OverlayService.BattleTimelineEvent>(
+                                            jr,
+                                            OverlayService.BattleTimelineEvent::class.java
+                                        )
+                                        if (ev != null) events.add(ev)
+                                    } catch (_: Exception) {
+                                        try { jr.skipValue() } catch (_: Exception) { break }
+                                    }
+                                }
+                                jr.endArray()
+                            } else {
+                                jr.skipValue()
+                            }
+                        }
+                        jr.endObject()
+                        break
+                    } else {
+                        jr.skipValue()
+                    }
+                }
             }
-            evs
+            events
         } catch (_: Exception) {
             emptyList()
         }
+    }
+
+    private fun scheduleBackgroundCoachAuditBackfill(
+        entries: List<BattleLogEntry>,
+        presetSlotsLookup: Map<String, List<OverlayService.TeamMember>>
+    ) {
+        if (coachBackfillJob?.isActive == true) return
+        val missing = entries.filter { it.coachAudit == null && it.id !in attemptedCoachBackfillIds }.take(25)
+        val nowMs = System.currentTimeMillis()
+        val needsMetaRefresh = (nowMs - lastCoachMetaScanMs) > 3000L
+        if (missing.isEmpty() && !needsMetaRefresh) return
+
+        attemptedCoachBackfillIds.addAll(missing.map { it.id })
+        lastCoachMetaScanMs = nowMs
+
+        val replaysDir = File(filesDir, "dvr_replays")
+        val cacheDirRef = cacheDir
+        val deletedIdsSnapshot = try { loadDeletedLogIds().toSet() } catch (_: Exception) { emptySet() }
+        coachBackfillJob = lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val mp4Ids = mutableSetOf<String>()
+                val mp4FilesWithMtime = mutableListOf<Pair<File, Long>>()
+                val traceByBase = mutableMapOf<String, File>()
+                if (replaysDir.exists()) {
+                    val files = replaysDir.listFiles() ?: emptyArray()
+                    for (f in files) {
+                        if (!f.isFile) continue
+                        val name = f.name
+                        if (name.endsWith("_video.mp4") && f.length() > 0L) {
+                            val base = name.removeSuffix("_video.mp4")
+                            mp4Ids.add(base)
+                            mp4FilesWithMtime.add(f to f.lastModified())
+                        } else if (name.endsWith("_deep_trace.jsonl") && f.length() > 0L) {
+                            traceByBase[name.removeSuffix("_deep_trace.jsonl")] = f
+                        }
+                    }
+                }
+                val pendingList = try {
+                    OverlayService.loadPendingAiTelemetryLogsStatic(prefs, gson)
+                } catch (_: Exception) {
+                    emptyList()
+                }
+                val pendingById = pendingList
+                    .filter { it.battleId !in deletedIdsSnapshot }
+                    .associateBy { it.battleId }
+
+                val backfilledMap = mutableMapOf<String, OverlayService.BattleCoachAuditSummary>()
+                for (b in missing) {
+                    val cleanId = b.id.replace(Regex("[^a-zA-Z0-9_-]"), "")
+                    val pendingEvents = pendingById[b.id]?.timelineEvents
+                    val directEvents = b.timelineEvents.takeIf { it.isNotEmpty() } ?: pendingEvents?.takeIf { it.isNotEmpty() }
+                    val traceEvs = if (directEvents != null) {
+                        directEvents
+                    } else if (cleanId.isNotEmpty()) {
+                        var traceFile: File? = traceByBase[cleanId]
+                            ?: File(cacheDirRef, "${cleanId}_deep_trace.jsonl").takeIf { it.exists() && it.length() > 0L }
+                        if (traceFile == null && b.timestampMs > 0L && mp4FilesWithMtime.isNotEmpty()) {
+                            val cand = mp4FilesWithMtime.minByOrNull { kotlin.math.abs(it.second - b.timestampMs) }
+                            if (cand != null && kotlin.math.abs(cand.second - b.timestampMs) <= 120_000L) {
+                                val base = cand.first.name.removeSuffix("_video.mp4")
+                                traceFile = traceByBase[base]
+                            }
+                        }
+                        if (traceFile != null) extractTimelineEventsStreamingFromDvrHeader(traceFile) else emptyList()
+                    } else {
+                        emptyList()
+                    }
+
+                    val audit = OverlayService.resolveEntryCoachAuditStatic(
+                        entry = b,
+                        myTeamSlots = presetSlotsLookup[b.presetId],
+                        aiEvents = traceEvs
+                    )
+                    if (audit != null) {
+                        backfilledMap[b.id] = audit
+                    }
+                }
+
+                val nextPendingIds = pendingById.keys.toSet()
+                val nextMp4Ids = mp4Ids.toSet()
+                withContext(Dispatchers.Main) {
+                    if (backfilledMap.isNotEmpty()) {
+                        val updatedLogs = loadBattleLogs().map { log ->
+                            val a = backfilledMap[log.id]
+                            if (log.coachAudit == null && a != null) log.copy(coachAudit = a) else log
+                        }
+                        saveBattleLogs(updatedLogs)
+                    }
+                    val metaChanged = (nextPendingIds != knownPendingAiBattleIds) || (nextMp4Ids != knownLocalMp4Ids)
+                    knownPendingAiBattleIds = nextPendingIds
+                    knownLocalMp4Ids = nextMp4Ids
+                    if (currentActivePage == "battle_log" && (backfilledMap.isNotEmpty() || metaChanged)) {
+                        renderBattleLogPage()
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun synthesizeFallbackEventsFromFrames(
+        frames: List<OverlayService.Companion.BattleDeepTraceFrame>
+    ): List<OverlayService.BattleTimelineEvent> {
+        if (frames.isEmpty()) return emptyList()
+        val out = mutableListOf<OverlayService.BattleTimelineEvent>()
+        var prevU = ""
+        var prevO = ""
+        var prevBanner = ""
+        var lastBannerSec = -10.0
+        var lastUSwapSec = -10.0
+        var lastOSwapSec = -10.0
+        var prevUSh = -1
+        var prevOSh = -1
+        val usedMoveRegex = Regex("used\\s+([^!|]+)", RegexOption.IGNORE_CASE)
+        val endBannerRegex = Regex("\\b(you win|good effort)\\b", RegexOption.IGNORE_CASE)
+        for (f in frames) {
+            val sec = f.videoElapsedMs / 1000.0
+            if (sec < 0.0 || sec > 450.0) continue
+            val banner = f.ocrMidBannerText.replace(Regex("\\s+"), " ").trim()
+            if (sec > 5.0 && endBannerRegex.containsMatchIn(banner)) break
+            val curU = f.activeUserSpecies.trim()
+            val curO = f.activeOppSpecies.trim()
+            val usedMatch = if (banner.isNotEmpty()) usedMoveRegex.find(banner) else null
+            if (usedMatch != null && banner != prevBanner && (sec - lastBannerSec) > 2.5) {
+                prevBanner = banner
+                lastBannerSec = sec
+                val mv = usedMatch.groupValues[1].trim().take(28)
+                val isOpp = f.pendingChargeActor.equals("opp", ignoreCase = true) ||
+                    (curO.isNotEmpty() && banner.startsWith(curO, ignoreCase = true))
+                if (mv.isNotEmpty()) {
+                    out.add(
+                        OverlayService.BattleTimelineEvent(
+                            type = "CHARGED_ATTACK",
+                            actor = if (isOpp) "opp" else "user",
+                            t = sec,
+                            inferredMoveName = mv,
+                            activePokemon = if (isOpp) curO.ifEmpty { null } else curU.ifEmpty { null },
+                            defenderPokemon = if (isOpp) curU.ifEmpty { null } else curO.ifEmpty { null },
+                            userShieldsRemaining = f.userShields,
+                            oppShieldsRemaining = f.oppShields,
+                            userEnergy = f.userEnergy,
+                            oppEnergy = f.oppEnergy,
+                            playerSwapRemainingSec = f.playerSwapRemainingSec,
+                            oppSwapRemainingSec = f.oppSwapRemainingSec,
+                            userSlotHpPct = f.userSlotHpPct.takeIf { it.isNotEmpty() },
+                            oppSlotHpPct = f.oppSlotHpPct.takeIf { it.isNotEmpty() }
+                        )
+                    )
+                }
+            }
+            if (curU.isNotEmpty() && prevU.isNotEmpty() && !curU.equals(prevU, ignoreCase = true) && (sec - lastUSwapSec) > 2.0) {
+                lastUSwapSec = sec
+                out.add(
+                    OverlayService.BattleTimelineEvent(
+                        type = "SWAP",
+                        actor = "user",
+                        t = sec,
+                        pokemonIn = curU,
+                        pokemonOut = prevU,
+                        userShieldsRemaining = f.userShields,
+                        oppShieldsRemaining = f.oppShields,
+                        playerSwapRemainingSec = f.playerSwapRemainingSec,
+                        oppSwapRemainingSec = f.oppSwapRemainingSec,
+                        userSlotHpPct = f.userSlotHpPct.takeIf { it.isNotEmpty() },
+                        oppSlotHpPct = f.oppSlotHpPct.takeIf { it.isNotEmpty() }
+                    )
+                )
+            }
+            if (curO.isNotEmpty() && prevO.isNotEmpty() && !curO.equals(prevO, ignoreCase = true) && (sec - lastOSwapSec) > 2.0) {
+                lastOSwapSec = sec
+                out.add(
+                    OverlayService.BattleTimelineEvent(
+                        type = "SWAP",
+                        actor = "opp",
+                        t = sec,
+                        pokemonIn = curO,
+                        pokemonOut = prevO,
+                        userShieldsRemaining = f.userShields,
+                        oppShieldsRemaining = f.oppShields,
+                        playerSwapRemainingSec = f.playerSwapRemainingSec,
+                        oppSwapRemainingSec = f.oppSwapRemainingSec,
+                        userSlotHpPct = f.userSlotHpPct.takeIf { it.isNotEmpty() },
+                        oppSlotHpPct = f.oppSlotHpPct.takeIf { it.isNotEmpty() }
+                    )
+                )
+            }
+            if (prevUSh >= 0 && f.userShields in 0 until prevUSh) {
+                val nearCh = out.any { it.type == "CHARGED_ATTACK" && kotlin.math.abs(it.t - sec) <= 2.5 }
+                if (!nearCh) {
+                    out.add(
+                        OverlayService.BattleTimelineEvent(
+                            type = "SHIELD",
+                            actor = "user",
+                            t = sec,
+                            pokemonShielded = curU.ifEmpty { null },
+                            userShieldsRemaining = f.userShields,
+                            oppShieldsRemaining = f.oppShields
+                        )
+                    )
+                }
+            }
+            if (prevOSh >= 0 && f.oppShields in 0 until prevOSh) {
+                val nearCh = out.any { it.type == "CHARGED_ATTACK" && kotlin.math.abs(it.t - sec) <= 2.5 }
+                if (!nearCh) {
+                    out.add(
+                        OverlayService.BattleTimelineEvent(
+                            type = "SHIELD",
+                            actor = "opp",
+                            t = sec,
+                            pokemonShielded = curO.ifEmpty { null },
+                            userShieldsRemaining = f.userShields,
+                            oppShieldsRemaining = f.oppShields
+                        )
+                    )
+                }
+            }
+            prevUSh = f.userShields
+            prevOSh = f.oppShields
+            if (curU.isNotEmpty()) prevU = curU
+            if (curO.isNotEmpty()) prevO = curO
+        }
+        return out
     }
 
     private fun saveAiTrainingLogs(logs: List<OverlayService.AiTrainingLogRecord>) {
@@ -8638,6 +8973,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderBattleLogPage() {
+        if (currentActivePage != "battle_log") return
         updateTrashButtonsUi()
         val allLogs = loadBattleLogs()
         val filtered = filterBattleLogs(
@@ -8799,17 +9135,7 @@ class MainActivity : AppCompatActivity() {
 
         val activeTheme = getActiveAppTheme()
         val hasWatermark = prefs.getBoolean(OverlayService.PREFS_KEY_SHOW_THEME_WATERMARK, true) && activeTheme.emblemDrawableRes != null
-        val aiLogsById = loadAiTrainingLogs().associateBy { it.battleId }
-        val aiTimelineLookup: MutableMap<String, List<OverlayService.BattleTimelineEvent>> =
-            aiLogsById.mapValues { it.value.timelineEvents }.toMutableMap()
-        for (bEntry in filtered) {
-            if (bEntry.coachAudit == null && aiTimelineLookup[bEntry.id].isNullOrEmpty()) {
-                val dvrEvs = readLocalDvrHeaderTimelineForBattle(bEntry.id, bEntry.timestampMs)
-                if (dvrEvs.isNotEmpty()) {
-                    aiTimelineLookup[bEntry.id] = dvrEvs
-                }
-            }
-        }
+        val vaultMapForCards = OverlayService.loadReplayVaultMapStatic(prefs, gson)
         val presetSlotsLookup: Map<String, List<OverlayService.TeamMember>> = presets.associate { p ->
             p.id to p.pokemon.map {
                 OverlayService.TeamMember(
@@ -8820,9 +9146,13 @@ class MainActivity : AppCompatActivity() {
                 )
             }
         }
+        val cacheOnlyEntriesForRender: List<BattleLogEntry> = filtered.map { b ->
+            if ((b.coachAudit?.schemaVer ?: 0) >= 1) b else b.copy(coachAudit = null, timelineEvents = emptyList())
+        }
+        val cacheOnlyById: Map<String, BattleLogEntry> = cacheOnlyEntriesForRender.associateBy { it.id }
         val freeSpotlightIds: Set<String> = OverlayService.computeFreeSetSpotlightBattleIdsStatic(
-            logs = filtered,
-            aiTimelineLookup = aiTimelineLookup,
+            logs = cacheOnlyEntriesForRender,
+            aiTimelineLookup = emptyMap(),
             teamSlotsLookup = presetSlotsLookup
         )
         val effReplayTier = OverlayService.getEffectiveReplayTierStatic(prefs)
@@ -8982,13 +9312,15 @@ class MainActivity : AppCompatActivity() {
 
             val daySetVis = OverlayService.resolveCoachingVisibilityStatic(effReplayTier, false)
             if (daySetVis.canViewSetAudit || daySetVis.showSetAuditTeaser) {
-                val daySets = OverlayService.groupDayBattlesIntoCoachSetsStatic(dayEntries, dayStr)
+                val dayOriginalById = dayEntries.associateBy { it.id }
+                val dayCacheEntries = dayEntries.map { cacheOnlyById[it.id] ?: it }
+                val daySets = OverlayService.groupDayBattlesIntoCoachSetsStatic(dayCacheEntries, dayStr)
                 for ((setId, setNum, setChunk) in daySets) {
                     val rep = OverlayService.auditFiveBattleSetStatic(
                         setId = setId,
                         setNumberInDay = setNum,
                         entries = setChunk,
-                        aiTimelineLookup = aiTimelineLookup,
+                        aiTimelineLookup = emptyMap(),
                         teamSlotsLookup = presetSlotsLookup
                     ) ?: continue
                     if (daySetVis.canViewSetAudit) {
@@ -9037,24 +9369,33 @@ class MainActivity : AppCompatActivity() {
                             setOnClickListener {
                                 isEnabled = false
                                 text = "⏳..."
-                                val vaultMap = OverlayService.loadReplayVaultMapStatic(prefs, gson)
-                                val battlesPayload: List<Map<String, Any?>> = setChunk.map { ge ->
-                                    val cId = ge.id.replace(Regex("[^a-zA-Z0-9_-]"), "")
-                                    val bAudit = ge.coachAudit ?: OverlayService.resolveEntryCoachAuditStatic(
-                                        ge, presetSlotsLookup[ge.presetId], aiTimelineLookup[ge.id]
-                                    )
-                                    mapOf(
-                                        "battleId" to ge.id,
-                                        "shareId" to vaultMap[cId]?.shareId.orEmpty(),
-                                        "league" to ge.league,
-                                        "result" to ge.result,
-                                        "timestampMs" to ge.timestampMs,
-                                        "userPokemon" to ge.userPokemon.take(3),
-                                        "opponents" to ge.opponents.take(3),
-                                        "coachAudit" to bAudit
-                                    )
-                                }
+                                val setSnapshot = setChunk.map { dayOriginalById[it.id] ?: it }
                                 lifecycleScope.launch(Dispatchers.IO) {
+                                    val vaultMap = OverlayService.loadReplayVaultMapStatic(prefs, gson)
+                                    val pendingById = try {
+                                        OverlayService.loadPendingAiTelemetryLogsStatic(prefs, gson).associateBy { it.battleId }
+                                    } catch (_: Exception) {
+                                        emptyMap()
+                                    }
+                                    val battlesPayload: List<Map<String, Any?>> = setSnapshot.map { ge ->
+                                        val cId = ge.id.replace(Regex("[^a-zA-Z0-9_-]"), "")
+                                        val bAudit = ge.coachAudit?.takeIf { it.schemaVer >= 1 }
+                                            ?: OverlayService.resolveEntryCoachAuditStatic(
+                                                ge,
+                                                presetSlotsLookup[ge.presetId],
+                                                pendingById[ge.id]?.timelineEvents
+                                            )
+                                        mapOf(
+                                            "battleId" to ge.id,
+                                            "shareId" to vaultMap[cId]?.shareId.orEmpty(),
+                                            "league" to ge.league,
+                                            "result" to ge.result,
+                                            "timestampMs" to ge.timestampMs,
+                                            "userPokemon" to ge.userPokemon.take(3),
+                                            "opponents" to ge.opponents.take(3),
+                                            "coachAudit" to bAudit
+                                        )
+                                    }
                                     val (ok, msgOrUrl) = OverlayService.createSetReelShareLinkBlocking(
                                         prefs = prefs,
                                         gson = gson,
@@ -9469,17 +9810,7 @@ class MainActivity : AppCompatActivity() {
                     qualityRow.addView(spiceTv)
                 }
 
-                val cardSlots: List<OverlayService.TeamMember>? = presetSlotsLookup[entry.presetId] ?: presets.find {
-                    it.name.equals(entry.userTeamName, ignoreCase = true)
-                }?.pokemon?.map {
-                    OverlayService.TeamMember(
-                        it.name, it.cp, it.fastMove, it.chargedMove1, it.chargedMove2, it.ivs, it.plusMoveLevel,
-                        isBestBuddy = it.isBestBuddy,
-                        builtPokemonId = it.builtPokemonId,
-                        megaFormName = it.megaFormName
-                    )
-                }
-                val cardCoachAudit = OverlayService.resolveEntryCoachAuditStatic(entry, cardSlots, aiTimelineLookup[entry.id])
+                val cardCoachAudit = entry.coachAudit?.takeIf { it.schemaVer >= 1 }
                 val cardVis = OverlayService.resolveCoachingVisibilityStatic(effReplayTier, entry.id in freeSpotlightIds)
                 if (cardCoachAudit != null && (cardCoachAudit.moveTiming.eligibleCount > 0 || cardCoachAudit.inflections.isNotEmpty())) {
                     val coachPillsRow = LinearLayout(this).apply {
@@ -9591,12 +9922,11 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 val cleanEntryId = entry.id.replace(Regex("[^a-zA-Z0-9_-]"), "")
-                val localDvrMp4 = java.io.File(java.io.File(filesDir, "dvr_replays"), "${cleanEntryId}_video.mp4")
-                val vaultMetaForCard = OverlayService.loadReplayVaultMapStatic(prefs, gson)[cleanEntryId]
-                val hasDvrVideoForCard = (localDvrMp4.exists() && localDvrMp4.length() > 0L) ||
+                val vaultMetaForCard = vaultMapForCards[cleanEntryId]
+                val hasDvrVideoForCard = (cleanEntryId in knownLocalMp4Ids) ||
                     (vaultMetaForCard?.videoStreamUrl?.isNotBlank() == true)
                 val isPinnedForCard = vaultMetaForCard?.isPinned == true
-                val hasRecentAiLog = aiLogsById.containsKey(entry.id) || entry.timelineEvents.isNotEmpty()
+                val hasRecentAiLog = (entry.id in knownPendingAiBattleIds) || entry.timelineEvents.isNotEmpty()
                 val replayHintBtn = TextView(this).apply {
                     text = when {
                         hasDvrVideoForCard -> "🎥 Watch DVR Video + HUD Replay${if (isPinnedForCard) " ⭐" else ""}"
@@ -9675,6 +10005,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         applyCurrentAppThemeToSubtree(battleLogContainer)
+        scheduleBackgroundCoachAuditBackfill(filtered, presetSlotsLookup)
     }
 
     private fun dropOnlyAiTelemetryForBattle(entry: BattleLogEntry) {
@@ -10093,10 +10424,12 @@ class MainActivity : AppCompatActivity() {
                 "\n${entryQuality.badgeLabel} • BMF: ${bmfInt}% • Exec WAE: $waeStr"
             } else ""
 
-            val pendingTelemetry = OverlayService.loadPendingAiTelemetryLogsStatic(prefs, gson).find { it.battleId == entry.id }
+            var pendingTelemetry: OverlayService.Companion.AiTelemetryBattleRecordV510? = null
             val effTierDialog = OverlayService.getEffectiveReplayTierStatic(prefs)
-            val allGblLogsForSpotlight = loadBattleLogs()
-            val isFreeSpotlightDialog = entry.id in OverlayService.computeFreeSetSpotlightBattleIdsStatic(allGblLogsForSpotlight)
+            val cacheOnlySpotlightLogs = loadBattleLogs().map { b ->
+                if ((b.coachAudit?.schemaVer ?: 0) >= 1) b else b.copy(coachAudit = null, timelineEvents = emptyList())
+            }
+            val isFreeSpotlightDialog = entry.id in OverlayService.computeFreeSetSpotlightBattleIdsStatic(cacheOnlySpotlightLogs)
             val dialogVis = OverlayService.resolveCoachingVisibilityStatic(effTierDialog, isFreeSpotlightDialog)
             val uSh = entry.userShieldsRemaining ?: entry.quality?.userShieldsRemaining ?: 0
             val oSh = entry.oppShieldsRemaining ?: entry.quality?.oppShieldsRemaining ?: 0
@@ -10119,6 +10452,11 @@ class MainActivity : AppCompatActivity() {
             }
             var currentDialogEntry: BattleLogEntry = entry
             var hasBackfilledEntryAudit = false
+            var replayDialogAlive = true
+            var isReplayAsyncLoading = true
+            var userToggledVideoMode = false
+            var replayAsyncLoadJob: kotlinx.coroutines.Job? = null
+            var precomputedIoAudit: OverlayService.BattleCoachAuditSummary? = entry.coachAudit?.takeIf { it.schemaVer >= 1 }
 
             val replayWebView = android.webkit.WebView(this).apply {
                 settings.javaScriptEnabled = true
@@ -10190,24 +10528,12 @@ class MainActivity : AppCompatActivity() {
 
             val cleanBattleId = entry.id.replace(Regex("[^a-zA-Z0-9_-]"), "")
             val replaysDir = java.io.File(filesDir, "dvr_replays")
-            var localMp4File = java.io.File(replaysDir, "${cleanBattleId}_video.mp4").takeIf { it.exists() && it.length() > 0L }
-                ?: java.io.File(cacheDir, "${cleanBattleId}_video.mp4").takeIf { it.exists() && it.length() > 0L }
-            var localTraceFile = java.io.File(replaysDir, "${cleanBattleId}_deep_trace.jsonl").takeIf { it.exists() }
-                ?: java.io.File(cacheDir, "${cleanBattleId}_deep_trace.jsonl").takeIf { it.exists() }
+            var localMp4File: java.io.File? = null
+            var localTraceFile: java.io.File? = null
 
-            // Fallback: if this battle was logged within 120s of the newest local DVR file, match it
-            if (localMp4File == null && replaysDir.exists()) {
-                val candidate = replaysDir.listFiles { f -> f.isFile && f.name.endsWith("_video.mp4") }
-                    ?.minByOrNull { kotlin.math.abs(it.lastModified() - entry.timestampMs) }
-                if (candidate != null && kotlin.math.abs(candidate.lastModified() - entry.timestampMs) <= 120_000L) {
-                    localMp4File = candidate
-                    val base = candidate.name.removeSuffix("_video.mp4")
-                    localTraceFile = java.io.File(replaysDir, "${base}_deep_trace.jsonl").takeIf { it.exists() }
-                }
-            }
-
-            var vaultMeta = OverlayService.loadReplayVaultMapStatic(prefs, gson)[cleanBattleId]
-            var hasDvrVideoInitial = (localMp4File != null) || (vaultMeta?.videoStreamUrl?.isNotBlank() == true)
+            val vaultMapInit = OverlayService.loadReplayVaultMapStatic(prefs, gson)
+            var vaultMeta = vaultMapInit[cleanBattleId]
+            var hasDvrVideoInitial = (cleanBattleId in knownLocalMp4Ids) || (vaultMeta?.videoStreamUrl?.isNotBlank() == true)
 
             var isVideoMode = hasDvrVideoInitial
             var currentHudMode = "live" // "live" | "compact" | "diagnostic" | "off"
@@ -10224,96 +10550,22 @@ class MainActivity : AppCompatActivity() {
             var traceHeaderVersionCode = 0
             var traceSummaryDurationMs = 0L
             var isIssueFlagged = vaultMeta?.manuallyFlagged == true ||
-                vaultMeta?.userIssueNote?.isNotBlank() == true ||
-                pendingTelemetry?.anomalies?.any { it.type == "USER_MANUAL_ISSUE_REPORT" } == true
-            var currentIssueNote = vaultMeta?.userIssueNote?.takeIf { it.isNotBlank() }
-                ?: pendingTelemetry?.anomalies?.firstOrNull { it.type == "USER_MANUAL_ISSUE_REPORT" }?.detail?.removePrefix("User-flagged DVR issue report:")?.trim()
-                ?: ""
+                vaultMeta?.userIssueNote?.isNotBlank() == true
+            var currentIssueNote = vaultMeta?.userIssueNote?.takeIf { it.isNotBlank() } ?: ""
             var refreshIssueBtnStyle: (() -> Unit)? = null
-            fun parseTraceLines(text: String) {
+            fun applyParsedTraceBundleOnMain(bundle: ParsedReplayTraceBundle) {
                 traceFrames.clear()
+                traceFrames.addAll(bundle.traceFrames)
                 traceSummaryEvents.clear()
+                traceSummaryEvents.addAll(bundle.traceSummaryEvents)
                 traceSummaryAnomalies.clear()
+                traceSummaryAnomalies.addAll(bundle.traceSummaryAnomalies)
                 summaryOppTeamSpecs.clear()
-                traceHeaderVersionCode = 0
-                traceSummaryDurationMs = 0L
-                for (line in text.lineSequence()) {
-                    val trimmed = line.trim()
-                    if (trimmed.isEmpty()) continue
-                    if (trimmed.startsWith("{\"recordType\":\"BATTLE_DVR_SUMMARY_HEADER\"")) {
-                        try {
-                            val root = com.google.gson.JsonParser.parseString(trimmed).asJsonObject
-                            traceHeaderVersionCode = root.get("versionCode")?.takeIf { !it.isJsonNull }?.asInt ?: 0
-                            val mf = root.get("manuallyFlagged")?.takeIf { !it.isJsonNull }?.asBoolean == true
-                            val note = root.get("userIssueNote")?.takeIf { !it.isJsonNull }?.asString?.trim().orEmpty()
-                            isIssueFlagged = mf || note.isNotEmpty()
-                            currentIssueNote = note
-                            val summaryObj = root.getAsJsonObject("battleSummary")
-                            if (summaryObj != null) {
-                                val parsedSummary = gson.fromJson(summaryObj, OverlayService.Companion.AiTelemetryBattleRecordV510::class.java)
-                                if (parsedSummary != null) {
-                                    traceSummaryDurationMs = ((parsedSummary.battleDurationSec ?: 0.0) * 1000.0).toLong().coerceAtLeast(0L)
-                                    if (parsedSummary.oppTeamSpecs.isNotEmpty()) {
-                                        summaryOppTeamSpecs.addAll(parsedSummary.oppTeamSpecs)
-                                    }
-                                    if (parsedSummary.timelineEvents.isNotEmpty()) {
-                                        traceSummaryEvents.addAll(parsedSummary.timelineEvents)
-                                        localDvrTimelineCache[entry.id] = parsedSummary.timelineEvents
-                                    }
-                                    if (parsedSummary.anomalies.isNotEmpty()) {
-                                        traceSummaryAnomalies.addAll(parsedSummary.anomalies)
-                                    }
-                                    if (!isIssueFlagged && parsedSummary.anomalies.any { it.type == "USER_MANUAL_ISSUE_REPORT" }) {
-                                        isIssueFlagged = true
-                                    }
-                                }
-                            }
-                        } catch (_: Exception) {}
-                        continue
-                    }
-                    try {
-                        val f = gson.fromJson(trimmed, OverlayService.Companion.BattleDeepTraceFrame::class.java)
-                        if (f != null && f.frameIdx > 0) traceFrames.add(f)
-                    } catch (_: Exception) {}
-                }
-                if (traceFrames.size > 1) {
-                    val span = traceFrames.last().videoElapsedMs - traceFrames.first().videoElapsedMs
-                    if (span < 2000L) {
-                        val battleSpanMs = (traceFrames.last().battleElapsedMs - traceFrames.first().battleElapsedMs).coerceAtLeast(0L)
-                        val refDurMs = when {
-                            battleSpanMs >= 2000L -> battleSpanMs
-                            traceSummaryDurationMs >= 2000L -> traceSummaryDurationMs
-                            else -> traceFrames.size * 100L
-                        }
-                        val stepMs = (refDurMs.toDouble() / (traceFrames.size - 1).coerceAtLeast(1).toDouble()).coerceIn(16.0, 200.0)
-                        for (i in traceFrames.indices) {
-                            traceFrames[i] = traceFrames[i].copy(videoElapsedMs = (i * stepMs).toLong())
-                        }
-                    }
-                }
-            }
-            if (localTraceFile != null && localTraceFile!!.exists()) {
-                try {
-                    parseTraceLines(localTraceFile!!.readText(Charsets.UTF_8))
-                } catch (_: Exception) {}
-            } else if (vaultMeta?.traceStreamUrl?.isNotBlank() == true) {
-                val traceUrl = vaultMeta!!.traceStreamUrl
-                lifecycleScope.launch(Dispatchers.IO) {
-                    try {
-                        val client = OverlayService.buildTelemetryHttpClientStatic(15L, 30L, 20L)
-                        client.newCall(okhttp3.Request.Builder().url(traceUrl).get().build()).execute().use { r ->
-                            if (r.isSuccessful) {
-                                val txt = r.body?.string().orEmpty()
-                                withContext(Dispatchers.Main) {
-                                    parseTraceLines(txt)
-                                    refreshIssueBtnStyle?.invoke()
-                                    onAsyncTraceLoadedCallback?.invoke()
-                                    onTimelineAndCoachUiRefreshNeeded?.invoke()
-                                }
-                            }
-                        }
-                    } catch (_: Exception) {}
-                }
+                summaryOppTeamSpecs.addAll(bundle.summaryOppTeamSpecs)
+                traceHeaderVersionCode = bundle.traceHeaderVersionCode
+                traceSummaryDurationMs = bundle.traceSummaryDurationMs
+                if (bundle.isIssueFlagged) isIssueFlagged = true
+                if (bundle.currentIssueNote.isNotEmpty()) currentIssueNote = bundle.currentIssueNote
             }
 
             val topToolbar = LinearLayout(this).apply {
@@ -10798,7 +11050,7 @@ class MainActivity : AppCompatActivity() {
                 if (videoLoadedOnce) return
                 val mp4 = localMp4File
                 val streamUrl = vaultMeta?.videoStreamUrl
-                if (mp4 != null && mp4.exists()) {
+                if (mp4 != null) {
                     videoView.setVideoPath(mp4.absolutePath)
                     videoLoadedOnce = true
                 } else if (!streamUrl.isNullOrBlank()) {
@@ -10807,136 +11059,16 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            fun synthesizeFallbackEventsFromTrace(): List<OverlayService.BattleTimelineEvent> {
-                if (traceFrames.isEmpty()) return emptyList()
-                val out = mutableListOf<OverlayService.BattleTimelineEvent>()
-                var prevU = ""
-                var prevO = ""
-                var prevBanner = ""
-                var lastBannerSec = -10.0
-                var lastUSwapSec = -10.0
-                var lastOSwapSec = -10.0
-                var prevUSh = -1
-                var prevOSh = -1
-                val usedMoveRegex = Regex("used\\s+([^!|]+)", RegexOption.IGNORE_CASE)
-                val endBannerRegex = Regex("\\b(you win|good effort)\\b", RegexOption.IGNORE_CASE)
-                for (f in traceFrames) {
-                    val sec = f.videoElapsedMs / 1000.0
-                    if (sec < 0.0 || sec > 450.0) continue
-                    val banner = f.ocrMidBannerText.replace(Regex("\\s+"), " ").trim()
-                    if (sec > 5.0 && endBannerRegex.containsMatchIn(banner)) break
-                    val curU = f.activeUserSpecies.trim()
-                    val curO = f.activeOppSpecies.trim()
-                    val usedMatch = if (banner.isNotEmpty()) usedMoveRegex.find(banner) else null
-                    if (usedMatch != null && banner != prevBanner && (sec - lastBannerSec) > 2.5) {
-                        prevBanner = banner
-                        lastBannerSec = sec
-                        val mv = usedMatch.groupValues[1].trim().take(28)
-                        val isOpp = f.pendingChargeActor.equals("opp", ignoreCase = true) ||
-                            (curO.isNotEmpty() && banner.startsWith(curO, ignoreCase = true))
-                        if (mv.isNotEmpty()) {
-                            out.add(
-                                OverlayService.BattleTimelineEvent(
-                                    type = "CHARGED_ATTACK",
-                                    actor = if (isOpp) "opp" else "user",
-                                    t = sec,
-                                    inferredMoveName = mv,
-                                    activePokemon = if (isOpp) curO.ifEmpty { null } else curU.ifEmpty { null },
-                                    defenderPokemon = if (isOpp) curU.ifEmpty { null } else curO.ifEmpty { null },
-                                    userShieldsRemaining = f.userShields,
-                                    oppShieldsRemaining = f.oppShields,
-                                    userEnergy = f.userEnergy,
-                                    oppEnergy = f.oppEnergy,
-                                    playerSwapRemainingSec = f.playerSwapRemainingSec,
-                                    oppSwapRemainingSec = f.oppSwapRemainingSec,
-                                    userSlotHpPct = f.userSlotHpPct.takeIf { it.isNotEmpty() },
-                                    oppSlotHpPct = f.oppSlotHpPct.takeIf { it.isNotEmpty() }
-                                )
-                            )
-                        }
-                    }
-                    if (curU.isNotEmpty() && prevU.isNotEmpty() && !curU.equals(prevU, ignoreCase = true) && (sec - lastUSwapSec) > 2.0) {
-                        lastUSwapSec = sec
-                        out.add(
-                            OverlayService.BattleTimelineEvent(
-                                type = "SWAP",
-                                actor = "user",
-                                t = sec,
-                                pokemonIn = curU,
-                                pokemonOut = prevU,
-                                userShieldsRemaining = f.userShields,
-                                oppShieldsRemaining = f.oppShields,
-                                playerSwapRemainingSec = f.playerSwapRemainingSec,
-                                oppSwapRemainingSec = f.oppSwapRemainingSec,
-                                userSlotHpPct = f.userSlotHpPct.takeIf { it.isNotEmpty() },
-                                oppSlotHpPct = f.oppSlotHpPct.takeIf { it.isNotEmpty() }
-                            )
-                        )
-                    }
-                    if (curO.isNotEmpty() && prevO.isNotEmpty() && !curO.equals(prevO, ignoreCase = true) && (sec - lastOSwapSec) > 2.0) {
-                        lastOSwapSec = sec
-                        out.add(
-                            OverlayService.BattleTimelineEvent(
-                                type = "SWAP",
-                                actor = "opp",
-                                t = sec,
-                                pokemonIn = curO,
-                                pokemonOut = prevO,
-                                userShieldsRemaining = f.userShields,
-                                oppShieldsRemaining = f.oppShields,
-                                playerSwapRemainingSec = f.playerSwapRemainingSec,
-                                oppSwapRemainingSec = f.oppSwapRemainingSec,
-                                userSlotHpPct = f.userSlotHpPct.takeIf { it.isNotEmpty() },
-                                oppSlotHpPct = f.oppSlotHpPct.takeIf { it.isNotEmpty() }
-                            )
-                        )
-                    }
-                    if (prevUSh >= 0 && f.userShields in 0 until prevUSh) {
-                        val nearCh = out.any { it.type == "CHARGED_ATTACK" && kotlin.math.abs(it.t - sec) <= 2.5 }
-                        if (!nearCh) {
-                            out.add(
-                                OverlayService.BattleTimelineEvent(
-                                    type = "SHIELD",
-                                    actor = "user",
-                                    t = sec,
-                                    pokemonShielded = curU.ifEmpty { null },
-                                    userShieldsRemaining = f.userShields,
-                                    oppShieldsRemaining = f.oppShields
-                                )
-                            )
-                        }
-                    }
-                    if (prevOSh >= 0 && f.oppShields in 0 until prevOSh) {
-                        val nearCh = out.any { it.type == "CHARGED_ATTACK" && kotlin.math.abs(it.t - sec) <= 2.5 }
-                        if (!nearCh) {
-                            out.add(
-                                OverlayService.BattleTimelineEvent(
-                                    type = "SHIELD",
-                                    actor = "opp",
-                                    t = sec,
-                                    pokemonShielded = curO.ifEmpty { null },
-                                    userShieldsRemaining = f.userShields,
-                                    oppShieldsRemaining = f.oppShields
-                                )
-                            )
-                        }
-                    }
-                    prevUSh = f.userShields
-                    prevOSh = f.oppShields
-                    if (curU.isNotEmpty()) prevU = curU
-                    if (curO.isNotEmpty()) prevO = curO
-                }
-                return out
-            }
-
-            fun rebuildReplayTimelineAndCoachUi() {
+            fun rebuildReplayTimelineAndCoachUi(
+                precomputedAudit: OverlayService.BattleCoachAuditSummary? = precomputedIoAudit
+            ) {
                 val structuredEvents: List<OverlayService.BattleTimelineEvent> =
                     pendingTelemetry?.timelineEvents?.takeIf { it.isNotEmpty() }
                         ?: currentDialogEntry.timelineEvents.takeIf { it.isNotEmpty() }
                         ?: traceSummaryEvents.takeIf { it.isNotEmpty() }
                         ?: emptyList()
                 val effectiveReplayEvents: List<OverlayService.BattleTimelineEvent> =
-                    structuredEvents.takeIf { it.isNotEmpty() } ?: synthesizeFallbackEventsFromTrace()
+                    structuredEvents.takeIf { it.isNotEmpty() } ?: synthesizeFallbackEventsFromFrames(traceFrames)
 
                 val activeAnomalies = pendingTelemetry?.anomalies?.takeIf { it.isNotEmpty() } ?: traceSummaryAnomalies
                 val anomalyCount = activeAnomalies.size
@@ -10948,6 +11080,8 @@ class MainActivity : AppCompatActivity() {
                         }
                         "\n🤖 Replay Timeline (${effectiveReplayEvents.size} events$anomalySummary): $sampleEvents"
                     }
+                    isReplayAsyncLoading ->
+                        "\n⏳ Loading DVR Trace & Coach Audit..."
                     traceFrames.isEmpty() && !vaultMeta?.traceStreamUrl.isNullOrBlank() ->
                         "\n⏳ Fetching Cloud DVR trace & Key Events Timeline..."
                     traceFrames.isNotEmpty() ->
@@ -10957,9 +11091,10 @@ class MainActivity : AppCompatActivity() {
                 }
                 hintTv.text = "🔍 Interactive Post-Game Overlay • $safeResult ($leadTxt)$qualityLine$swapInfoLine$aiTimelineLine\nTap any of your 3 Pokémon chips, opponent rows (1st/2nd/3rd), or Shadow/Form buttons to inspect matchup lines:"
 
-                val resolvedCoachAudit = OverlayService.resolveEntryCoachAuditStatic(
-                    currentDialogEntry, teamMembers, effectiveReplayEvents
-                )
+                val resolvedCoachAudit = precomputedAudit ?: currentDialogEntry.coachAudit?.takeIf { it.schemaVer >= 1 }
+                if (resolvedCoachAudit != null) {
+                    precomputedIoAudit = resolvedCoachAudit
+                }
                 if (currentDialogEntry.coachAudit == null && resolvedCoachAudit != null && !hasBackfilledEntryAudit) {
                     hasBackfilledEntryAudit = true
                     currentDialogEntry = currentDialogEntry.copy(coachAudit = resolvedCoachAudit)
@@ -10967,7 +11102,9 @@ class MainActivity : AppCompatActivity() {
                         if (b.id == entry.id && b.coachAudit == null) b.copy(coachAudit = resolvedCoachAudit) else b
                     }
                     saveBattleLogs(updatedBackfill)
-                    renderBattleLogPage()
+                    if (currentActivePage == "battle_log") {
+                        renderBattleLogPage()
+                    }
                 }
 
                 coachAuditWrap.removeAllViews()
@@ -11139,8 +11276,7 @@ class MainActivity : AppCompatActivity() {
                             })
                         }
 
-                        val modalCleanId = entry.id.replace(Regex("[^a-zA-Z0-9_-]"), "")
-                        val modalShareId = OverlayService.loadReplayVaultMapStatic(prefs, gson)[modalCleanId]?.shareId.orEmpty()
+                        val modalShareId = vaultMeta?.shareId.orEmpty()
                         var currentAuditInDialog: OverlayService.BattleCoachAuditSummary = resolvedCoachAudit
                         val manualNotesWrap = LinearLayout(this@MainActivity).apply {
                             orientation = LinearLayout.VERTICAL
@@ -11608,6 +11744,7 @@ class MainActivity : AppCompatActivity() {
                 collected.sortBy { it.sec }
                 tvTimelineHeader.text = when {
                     collected.isNotEmpty() -> "⏭ Key Events Timeline (${collected.size})"
+                    isReplayAsyncLoading -> "⏳ Loading Key Events Timeline..."
                     traceFrames.isEmpty() && !vaultMeta?.traceStreamUrl.isNullOrBlank() -> "⏳ Loading Key Events Timeline from Cloud Vault..."
                     else -> "⏭ Key Events Timeline (0)"
                 }
@@ -11742,39 +11879,63 @@ class MainActivity : AppCompatActivity() {
             }
 
             btnModeToggle.setOnClickListener {
+                userToggledVideoMode = true
                 if (!isVideoMode && localMp4File == null && vaultMeta?.videoStreamUrl.isNullOrBlank()) {
                     Toast.makeText(this, "🔄 Checking Cloud Replay Vault for this battle...", Toast.LENGTH_SHORT).show()
                     lifecycleScope.launch(Dispatchers.IO) {
                         OverlayService.syncCloudReplayListBlocking(prefs, gson)
-                        vaultMeta = OverlayService.loadReplayVaultMapStatic(prefs, gson)[cleanBattleId]
+                        val latestVaultMeta = OverlayService.loadReplayVaultMapStatic(prefs, gson)[cleanBattleId]
+                        val traceUrl = latestVaultMeta?.traceStreamUrl.orEmpty()
+                        var parsedBundle: ParsedReplayTraceBundle? = null
+                        if (latestVaultMeta?.videoStreamUrl?.isNotBlank() == true && traceFrames.isEmpty() && traceUrl.isNotBlank()) {
+                            try {
+                                val client = OverlayService.buildTelemetryHttpClientStatic(15L, 30L, 20L)
+                                client.newCall(okhttp3.Request.Builder().url(traceUrl).get().build()).execute().use { r ->
+                                    if (r.isSuccessful) {
+                                        val txt = r.body?.string().orEmpty()
+                                        if (txt.isNotEmpty()) {
+                                            parsedBundle = parseTraceBundleOffMain(
+                                                text = txt,
+                                                initialIssueFlagged = isIssueFlagged,
+                                                initialIssueNote = currentIssueNote
+                                            )
+                                        }
+                                    }
+                                }
+                            } catch (_: Exception) {}
+                        }
+                        var ioAudit = precomputedIoAudit ?: currentDialogEntry.coachAudit?.takeIf { it.schemaVer >= 1 }
+                        if (ioAudit == null) {
+                            val evs = pendingTelemetry?.timelineEvents?.takeIf { it.isNotEmpty() }
+                                ?: currentDialogEntry.timelineEvents.takeIf { it.isNotEmpty() }
+                                ?: parsedBundle?.traceSummaryEvents?.takeIf { it.isNotEmpty() }
+                                ?: synthesizeFallbackEventsFromFrames(parsedBundle?.traceFrames.orEmpty())
+                            if (evs.isNotEmpty()) {
+                                ioAudit = OverlayService.resolveEntryCoachAuditStatic(currentDialogEntry, teamMembers, evs)
+                            }
+                        }
                         withContext(Dispatchers.Main) {
+                            if (!replayDialogAlive) return@withContext
+                            vaultMeta = latestVaultMeta
                             if (vaultMeta?.videoStreamUrl?.isNotBlank() == true) {
+                                hasDvrVideoInitial = true
                                 isVideoMode = true
                                 videoStageWrap.visibility = android.view.View.VISIBLE
                                 matrixStageWrap.visibility = android.view.View.GONE
                                 btnModeToggle.text = "📊 Matrix View"
+                                styleMiniBtn(btnModeToggle, 0xFF059669.toInt())
+                                btnDeleteDvr.visibility = android.view.View.VISIBLE
                                 attachWebViewToActiveStage()
                                 ensureVideoSourceLoaded()
-                                val traceUrl = vaultMeta?.traceStreamUrl.orEmpty()
-                                if (traceFrames.isEmpty() && traceUrl.isNotBlank()) {
-                                    lifecycleScope.launch(Dispatchers.IO) {
-                                        try {
-                                            val client = OverlayService.buildTelemetryHttpClientStatic(15L, 30L, 20L)
-                                            client.newCall(okhttp3.Request.Builder().url(traceUrl).get().build()).execute().use { r ->
-                                                if (r.isSuccessful) {
-                                                    val txt = r.body?.string().orEmpty()
-                                                    withContext(Dispatchers.Main) {
-                                                        parseTraceLines(txt)
-                                                        rebuildReplayTimelineAndCoachUi()
-                                                        if (isVideoMode && traceFrames.isNotEmpty()) {
-                                                            syncFrameAtMs(0L)
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        } catch (_: Exception) {}
-                                    }
-                                } else if (traceFrames.isNotEmpty()) {
+                                parsedBundle?.let {
+                                    applyParsedTraceBundleOnMain(it)
+                                    refreshIssueBtnStyle?.invoke()
+                                }
+                                if (ioAudit != null) {
+                                    precomputedIoAudit = ioAudit
+                                }
+                                rebuildReplayTimelineAndCoachUi(precomputedIoAudit)
+                                if (isVideoMode && traceFrames.isNotEmpty()) {
                                     syncFrameAtMs(0L)
                                 }
                             } else {
@@ -11893,9 +12054,16 @@ class MainActivity : AppCompatActivity() {
                         try {
                             if (videoView.isPlaying) videoView.stopPlayback()
                         } catch (_: Exception) {}
-                        try { localMp4File?.delete() } catch (_: Exception) {}
-                        try { localTraceFile?.delete() } catch (_: Exception) {}
-                        OverlayService.deleteBattleDvrRecordingStatic(filesDir, cacheDir, prefs, gson, cleanBattleId)
+                        val mp4ToDelete = localMp4File
+                        val traceToDelete = localTraceFile
+                        localMp4File = null
+                        localTraceFile = null
+                        knownLocalMp4Ids = knownLocalMp4Ids - cleanBattleId
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            try { mp4ToDelete?.delete() } catch (_: Exception) {}
+                            try { traceToDelete?.delete() } catch (_: Exception) {}
+                            OverlayService.deleteBattleDvrRecordingStatic(filesDir, cacheDir, prefs, gson, cleanBattleId)
+                        }
                         hasDvrVideoInitial = false
                         isVideoMode = false
                         videoStageWrap.visibility = android.view.View.GONE
@@ -12028,21 +12196,16 @@ class MainActivity : AppCompatActivity() {
             if (isVideoMode) {
                 currentHudMode = "live"
                 btnHudMode.text = "👁️ HUD: LIVE"
-                ensureVideoSourceLoaded()
-                if (traceFrames.isNotEmpty()) {
-                    syncFrameAtMs(0L)
-                } else {
-                    val leadOnly = replayOpponents.take(1)
-                    replayEngine.configureReplayState(
-                        preset = servicePreset,
-                        opponentsList = leadOnly,
-                        activeOppIdx = 0,
-                        activeUserIdx = 0,
-                        oppCountModeVal = oppCountModeVal,
-                        enable4ChargedVal = enable4Val,
-                        sharedPrefs = prefs
-                    )
-                }
+                val leadOnly = replayOpponents.take(1)
+                replayEngine.configureReplayState(
+                    preset = servicePreset,
+                    opponentsList = leadOnly,
+                    activeOppIdx = 0,
+                    activeUserIdx = 0,
+                    oppCountModeVal = oppCountModeVal,
+                    enable4ChargedVal = enable4Val,
+                    sharedPrefs = prefs
+                )
             }
             replayWebView.postDelayed(syncTickRunnable, 120L)
 
@@ -12062,6 +12225,8 @@ class MainActivity : AppCompatActivity() {
                 }
                 .show()
             dialog.setOnDismissListener {
+                replayDialogAlive = false
+                replayAsyncLoadJob?.cancel()
                 isSyncTickActive = false
                 try {
                     if (videoView.isPlaying) videoView.stopPlayback()
@@ -12073,6 +12238,116 @@ class MainActivity : AppCompatActivity() {
                 } catch (_: Exception) {}
             }
             styleThemedAlertDialog(dialog)
+
+            val cacheDirRef = cacheDir
+            replayAsyncLoadJob = lifecycleScope.launch(Dispatchers.IO) {
+                val loadedPending = try {
+                    OverlayService.loadPendingAiTelemetryLogsStatic(prefs, gson).find { it.battleId == entry.id }
+                } catch (_: Exception) {
+                    null
+                }
+
+                var resolvedMp4: java.io.File? = java.io.File(replaysDir, "${cleanBattleId}_video.mp4").takeIf { it.exists() && it.length() > 0L }
+                    ?: java.io.File(cacheDirRef, "${cleanBattleId}_video.mp4").takeIf { it.exists() && it.length() > 0L }
+                var resolvedTrace: java.io.File? = java.io.File(replaysDir, "${cleanBattleId}_deep_trace.jsonl").takeIf { it.exists() && it.length() > 0L }
+                    ?: java.io.File(cacheDirRef, "${cleanBattleId}_deep_trace.jsonl").takeIf { it.exists() && it.length() > 0L }
+
+                if (resolvedMp4 == null && replaysDir.exists()) {
+                    val candidate = replaysDir.listFiles { f -> f.isFile && f.name.endsWith("_video.mp4") && f.length() > 0L }
+                        ?.minByOrNull { kotlin.math.abs(it.lastModified() - entry.timestampMs) }
+                    if (candidate != null && kotlin.math.abs(candidate.lastModified() - entry.timestampMs) <= 120_000L) {
+                        resolvedMp4 = candidate
+                        val base = candidate.name.removeSuffix("_video.mp4")
+                        resolvedTrace = java.io.File(replaysDir, "${base}_deep_trace.jsonl").takeIf { it.exists() && it.length() > 0L }
+                    }
+                }
+
+                val initFlaggedFromVaultOrPending = vaultMeta?.manuallyFlagged == true ||
+                    vaultMeta?.userIssueNote?.isNotBlank() == true ||
+                    loadedPending?.anomalies?.any { it.type == "USER_MANUAL_ISSUE_REPORT" } == true
+                val initNoteFromVaultOrPending = vaultMeta?.userIssueNote?.takeIf { it.isNotBlank() }
+                    ?: loadedPending?.anomalies?.firstOrNull { it.type == "USER_MANUAL_ISSUE_REPORT" }?.detail?.removePrefix("User-flagged DVR issue report:")?.trim()
+                    ?: ""
+
+                var parsedBundle: ParsedReplayTraceBundle? = null
+                if (resolvedTrace != null && resolvedTrace.exists()) {
+                    try {
+                        val txt = resolvedTrace.readText(Charsets.UTF_8)
+                        if (txt.isNotEmpty()) {
+                            parsedBundle = parseTraceBundleOffMain(txt, initFlaggedFromVaultOrPending, initNoteFromVaultOrPending)
+                        }
+                    } catch (_: Exception) {}
+                } else if (vaultMeta?.traceStreamUrl?.isNotBlank() == true) {
+                    val traceUrl = vaultMeta!!.traceStreamUrl
+                    try {
+                        val client = OverlayService.buildTelemetryHttpClientStatic(15L, 30L, 20L)
+                        client.newCall(okhttp3.Request.Builder().url(traceUrl).get().build()).execute().use { r ->
+                            if (r.isSuccessful) {
+                                val txt = r.body?.string().orEmpty()
+                                if (txt.isNotEmpty()) {
+                                    parsedBundle = parseTraceBundleOffMain(txt, initFlaggedFromVaultOrPending, initNoteFromVaultOrPending)
+                                }
+                            }
+                        }
+                    } catch (_: Exception) {}
+                }
+
+                val finalBundle = parsedBundle
+                val structuredForAudit = loadedPending?.timelineEvents?.takeIf { it.isNotEmpty() }
+                    ?: entry.timelineEvents.takeIf { it.isNotEmpty() }
+                    ?: finalBundle?.traceSummaryEvents?.takeIf { it.isNotEmpty() }
+                    ?: emptyList()
+                val effectiveForAudit = if (structuredForAudit.isNotEmpty()) {
+                    structuredForAudit
+                } else if (finalBundle != null && finalBundle.traceFrames.isNotEmpty()) {
+                    synthesizeFallbackEventsFromFrames(finalBundle.traceFrames)
+                } else {
+                    emptyList()
+                }
+                val ioAudit = entry.coachAudit?.takeIf { it.schemaVer >= 1 }
+                    ?: OverlayService.resolveEntryCoachAuditStatic(entry, teamMembers, effectiveForAudit)
+
+                withContext(Dispatchers.Main) {
+                    if (!replayDialogAlive) return@withContext
+                    isReplayAsyncLoading = false
+                    pendingTelemetry = loadedPending
+                    localMp4File = resolvedMp4
+                    localTraceFile = resolvedTrace
+                    if (finalBundle != null) {
+                        applyParsedTraceBundleOnMain(finalBundle)
+                    } else {
+                        if (initFlaggedFromVaultOrPending) isIssueFlagged = true
+                        if (initNoteFromVaultOrPending.isNotEmpty()) currentIssueNote = initNoteFromVaultOrPending
+                    }
+                    refreshIssueBtnStyle?.invoke()
+
+                    val hasAnyVideo = (localMp4File != null) || (vaultMeta?.videoStreamUrl?.isNotBlank() == true)
+                    if (hasAnyVideo) {
+                        hasDvrVideoInitial = true
+                        btnDeleteDvr.visibility = android.view.View.VISIBLE
+                        styleMiniBtn(btnModeToggle, 0xFF059669.toInt())
+                        if (!userToggledVideoMode && !isVideoMode) {
+                            isVideoMode = true
+                            currentHudMode = "live"
+                            btnHudMode.text = "👁️ HUD: LIVE"
+                            videoStageWrap.visibility = android.view.View.VISIBLE
+                            matrixStageWrap.visibility = android.view.View.GONE
+                            btnModeToggle.text = "📊 Matrix View"
+                            attachWebViewToActiveStage()
+                        }
+                    }
+                    if (isVideoMode && hasAnyVideo) {
+                        ensureVideoSourceLoaded()
+                        if (traceFrames.isNotEmpty()) {
+                            syncFrameAtMs(0L)
+                        }
+                    }
+                    if (ioAudit != null) {
+                        precomputedIoAudit = ioAudit
+                    }
+                    rebuildReplayTimelineAndCoachUi(precomputedIoAudit)
+                }
+            }
         } catch (e: Exception) {
             Toast.makeText(this, "Error opening Battle Recap: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
         }
