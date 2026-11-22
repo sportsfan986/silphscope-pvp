@@ -64,6 +64,13 @@ internal fun MainActivity.showTeamSyncConflictResolutionDialog(
     ): String {
         val localName: String = TeamSyncReconciler.safeStr(conflict.localTeam?.name).trim().ifEmpty { "This Device" }
         val remoteName: String = TeamSyncReconciler.safeStr(conflict.remoteTeam?.name).trim().ifEmpty { "Cloud" }
+        if (conflict.kind == TeamSyncReconciler.TeamDeltaConflictKind.TEAM_ORDER_CONFLICT) {
+            return when (choice) {
+                TeamSyncReconciler.TeamDeltaResolutionChoice.USE_CLOUD -> "☁️ Use Cloud Team Order"
+                TeamSyncReconciler.TeamDeltaResolutionChoice.USE_LOCAL -> "📱 Use This Device's Team Order"
+                else -> choice.name
+            }
+        }
         return when (choice) {
             TeamSyncReconciler.TeamDeltaResolutionChoice.USE_CLOUD ->
                 "☁️ Use Cloud Version (\"$remoteName\")"
@@ -188,24 +195,31 @@ internal fun MainActivity.showTeamSyncConflictResolutionDialog(
             TeamSyncReconciler.TeamDeltaConflictKind.REMOTE_DELETED_LOCAL_ACTIVE -> "Deleted on Another Device"
             TeamSyncReconciler.TeamDeltaConflictKind.LOCAL_DELETED_REMOTE_ACTIVE -> "Deleted Locally vs Cloud"
             TeamSyncReconciler.TeamDeltaConflictKind.DUPLICATE_LINEUP_DIFF_ID -> "Duplicate Lineup (2 IDs)"
+            TeamSyncReconciler.TeamDeltaConflictKind.TEAM_ORDER_CONFLICT -> "Team Order Differs"
         }
         val badgeColor: Int = when (conflict.kind) {
             TeamSyncReconciler.TeamDeltaConflictKind.REMOTE_DELETED_LOCAL_ACTIVE,
             TeamSyncReconciler.TeamDeltaConflictKind.LOCAL_DELETED_REMOTE_ACTIVE -> 0xFFF87171.toInt()
             TeamSyncReconciler.TeamDeltaConflictKind.DUPLICATE_LINEUP_DIFF_ID -> 0xFFFBBF24.toInt()
+            TeamSyncReconciler.TeamDeltaConflictKind.TEAM_ORDER_CONFLICT -> 0xFF22D3EE.toInt()
             else -> 0xFF38BDF8.toInt()
         }
 
         val headerTv = TextView(this).apply {
-            val teamTitle: String = TeamSyncReconciler.safeStr(
-                conflict.remoteTeam?.name ?: conflict.localTeam?.name ?: conflict.deletedMeta?.name,
-                "Unnamed Team"
-            )
-            val leagueLabel: String = TeamSyncReconciler.safeStr(
-                conflict.remoteTeam?.league ?: conflict.localTeam?.league ?: conflict.deletedMeta?.league,
-                "GREAT LEAGUE"
-            )
-            text = "[$modeBadgeText • $kindBadgeText]\n$teamTitle • ${OverlayService.formatShortMetaBadgeStatic(leagueLabel)}"
+            if (conflict.kind == TeamSyncReconciler.TeamDeltaConflictKind.TEAM_ORDER_CONFLICT) {
+                val orderLabel = if (conflict.combatMode == "show6") "Show 6 Trio Order" else "Standard GBL Team Order"
+                text = "[$modeBadgeText • $kindBadgeText]\n$orderLabel (${conflict.localOrderIds.size} teams)"
+            } else {
+                val teamTitle: String = TeamSyncReconciler.safeStr(
+                    conflict.remoteTeam?.name ?: conflict.localTeam?.name ?: conflict.deletedMeta?.name,
+                    "Unnamed Team"
+                )
+                val leagueLabel: String = TeamSyncReconciler.safeStr(
+                    conflict.remoteTeam?.league ?: conflict.localTeam?.league ?: conflict.deletedMeta?.league,
+                    "GREAT LEAGUE"
+                )
+                text = "[$modeBadgeText • $kindBadgeText]\n$teamTitle • ${OverlayService.formatShortMetaBadgeStatic(leagueLabel)}"
+            }
             textSize = 13f
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(badgeColor)
@@ -213,19 +227,28 @@ internal fun MainActivity.showTeamSyncConflictResolutionDialog(
         card.addView(headerTv)
 
         val metaBuilder = StringBuilder()
-        if (conflict.localTeam != null) {
-            metaBuilder.append("📱 Local (${formatTs(conflict.localTeam.updatedAt)}): \"${conflict.localTeam.name}\"")
-            metaBuilder.append("\n   ${conflict.localTeam.pokemon.take(3).joinToString(" / ") { TeamSyncReconciler.safeStr(it.name) }}")
-        } else if (conflict.deletedMeta != null) {
-            metaBuilder.append("📱 Local: Deleted (${formatTs(conflict.deletedMeta.updatedAt)})")
-        }
-        if (conflict.remoteTeam != null) {
-            if (metaBuilder.isNotEmpty()) metaBuilder.append("\n")
-            metaBuilder.append("☁️ Cloud (${formatTs(conflict.remoteTeam.updatedAt)}): \"${conflict.remoteTeam.name}\"")
-            metaBuilder.append("\n   ${conflict.remoteTeam.pokemon.take(3).joinToString(" / ") { TeamSyncReconciler.safeStr(it.name) }}")
-        } else if (conflict.kind == TeamSyncReconciler.TeamDeltaConflictKind.REMOTE_DELETED_LOCAL_ACTIVE) {
-            if (metaBuilder.isNotEmpty()) metaBuilder.append("\n")
-            metaBuilder.append("☁️ Cloud: Deleted (${formatTs(conflict.deletedMeta?.updatedAt ?: 0L)})")
+        if (conflict.kind == TeamSyncReconciler.TeamDeltaConflictKind.TEAM_ORDER_CONFLICT) {
+            val localOrderTs = if (conflict.localOrderUpdatedAt > 1_000_000_000_000L) formatTs(conflict.localOrderUpdatedAt) else "Pre-v7.95 order"
+            val remoteOrderTs = if (conflict.remoteOrderUpdatedAt > 1_000_000_000_000L) formatTs(conflict.remoteOrderUpdatedAt) else "Pre-v7.95 order"
+            metaBuilder.append("📱 Local Order ($localOrderTs):")
+            conflict.localOrderPreview.forEach { metaBuilder.append("\n   $it") }
+            metaBuilder.append("\n☁️ Cloud Order ($remoteOrderTs):")
+            conflict.remoteOrderPreview.forEach { metaBuilder.append("\n   $it") }
+        } else {
+            if (conflict.localTeam != null) {
+                metaBuilder.append("📱 Local (${formatTs(conflict.localTeam.updatedAt)}): \"${conflict.localTeam.name}\"")
+                metaBuilder.append("\n   ${conflict.localTeam.pokemon.take(3).joinToString(" / ") { TeamSyncReconciler.safeStr(it.name) }}")
+            } else if (conflict.deletedMeta != null) {
+                metaBuilder.append("📱 Local: Deleted (${formatTs(conflict.deletedMeta.updatedAt)})")
+            }
+            if (conflict.remoteTeam != null) {
+                if (metaBuilder.isNotEmpty()) metaBuilder.append("\n")
+                metaBuilder.append("☁️ Cloud (${formatTs(conflict.remoteTeam.updatedAt)}): \"${conflict.remoteTeam.name}\"")
+                metaBuilder.append("\n   ${conflict.remoteTeam.pokemon.take(3).joinToString(" / ") { TeamSyncReconciler.safeStr(it.name) }}")
+            } else if (conflict.kind == TeamSyncReconciler.TeamDeltaConflictKind.REMOTE_DELETED_LOCAL_ACTIVE) {
+                if (metaBuilder.isNotEmpty()) metaBuilder.append("\n")
+                metaBuilder.append("☁️ Cloud: Deleted (${formatTs(conflict.deletedMeta?.updatedAt ?: 0L)})")
+            }
         }
         val summaryTv = TextView(this).apply {
             text = metaBuilder.toString()

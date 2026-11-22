@@ -3506,6 +3506,168 @@ internal fun OverlayService.Companion.getAvailableMovePoolForSpeciesStatic(
     return fastList to chargedList
 }
 
+internal data class MoveAutocompleteSuggestion(
+    val name: String,
+    val isFast: Boolean,
+    val moveType: String,
+    val isRecommended: Boolean,
+    val isLegalForSpecies: Boolean,
+    val summaryText: String
+)
+
+private fun titleCaseMoveDisplayNameStatic(rawKey: String): String {
+    return rawKey.trim().split(Regex("\\s+")).joinToString(" ") { word ->
+        when {
+            word.isEmpty() -> ""
+            word.startsWith("(") && word.length > 1 ->
+                "(" + word[1].uppercaseChar() + word.substring(2)
+            else -> word.split("-").joinToString("-") { part ->
+                if (part.isEmpty()) "" else part[0].uppercaseChar() + part.substring(1)
+            }
+        }
+    }
+}
+
+internal fun OverlayService.Companion.getMoveAutocompleteSuggestionsStatic(
+    speciesDisplay: String,
+    league: String,
+    isFast: Boolean,
+    rawQuery: String,
+    showAllLegal: Boolean = false
+): List<MoveAutocompleteSuggestion> {
+    val cleanSp: String = speciesDisplay.trim()
+    val (fastPool, chargedPool) = if (cleanSp.isNotEmpty()) {
+        getAvailableMovePoolForSpeciesStatic(cleanSp, league)
+    } else {
+        emptyList<String>() to emptyList()
+    }
+
+    fun buildSuggestion(moveName: String, rec: Boolean, legal: Boolean): MoveAutocompleteSuggestion {
+        return if (isFast) {
+            val t: Int = resolveFastTurnsStatic(moveName).coerceAtLeast(1)
+            val p: Int = resolveFastPowerStatic(moveName, t)
+            val e: Int = resolveFastEnergyStatic(moveName, t)
+            val tp: String = resolveFastTypeStatic(moveName, "normal").ifBlank { "normal" }
+            val dptStr: String = String.format(java.util.Locale.US, "%.1f", p.toDouble() / t)
+            val eptStr: String = String.format(java.util.Locale.US, "%.1f", e.toDouble() / t)
+            MoveAutocompleteSuggestion(
+                name = moveName,
+                isFast = true,
+                moveType = tp.lowercase(java.util.Locale.US),
+                isRecommended = rec,
+                isLegalForSpecies = legal,
+                summaryText = "${tp.uppercase(java.util.Locale.US)} • ${t}t • $dptStr DPT • $eptStr EPT"
+            )
+        } else {
+            val st: MoveStats = resolveChargedMoveStatsStatic(moveName, "normal")
+            val cost: Int = st.energyCost.coerceAtLeast(1)
+            val dpeStr: String = String.format(java.util.Locale.US, "%.2f", st.power.toDouble() / cost)
+            val tp: String = st.type.ifBlank { "normal" }
+            MoveAutocompleteSuggestion(
+                name = moveName,
+                isFast = false,
+                moveType = tp.lowercase(java.util.Locale.US),
+                isRecommended = rec,
+                isLegalForSpecies = legal,
+                summaryText = "${tp.uppercase(java.util.Locale.US)} • ${st.energyCost}E • ${st.power}D ($dpeStr DPE)"
+            )
+        }
+    }
+
+    val rawLegalNames: List<String> = if (isFast) fastPool else chargedPool
+    val legalSuggestions: List<MoveAutocompleteSuggestion> = rawLegalNames.mapIndexed { idx, mv ->
+        val isRec: Boolean = if (isFast) idx == 0 else idx <= 1
+        buildSuggestion(mv, rec = isRec, legal = true)
+    }
+
+    val query: String = rawQuery.trim().lowercase(java.util.Locale.US)
+    if (showAllLegal || query.isEmpty()) {
+        if (legalSuggestions.isNotEmpty()) return legalSuggestions
+    }
+
+    val prefixLegal = ArrayList<MoveAutocompleteSuggestion>()
+    val subLegal = ArrayList<MoveAutocompleteSuggestion>()
+    for (s in legalSuggestions) {
+        val nLow: String = s.name.lowercase(java.util.Locale.US)
+        val tLow: String = s.moveType.lowercase(java.util.Locale.US)
+        when {
+            nLow.startsWith(query) -> prefixLegal.add(s)
+            nLow.contains(query) || tLow.contains(query) -> subLegal.add(s)
+        }
+    }
+    val matchedLegal: MutableList<MoveAutocompleteSuggestion> = ArrayList(prefixLegal.size + subLegal.size)
+    matchedLegal.addAll(prefixLegal)
+    matchedLegal.addAll(subLegal)
+
+    if (matchedLegal.size >= 5 || (legalSuggestions.isNotEmpty() && query.length < 2)) {
+        return matchedLegal
+    }
+
+    val seenLower: HashSet<String> = matchedLegal.map { it.name.lowercase(java.util.Locale.US) }.toHashSet()
+    val prefixOther = ArrayList<MoveAutocompleteSuggestion>()
+    val subOther = ArrayList<MoveAutocompleteSuggestion>()
+
+    if (isFast) {
+        val allFastNames = LinkedHashMap<String, String>()
+        for (k in FAST_MOVE_TURNS.keys) {
+            val disp = titleCaseMoveDisplayNameStatic(k)
+            val lk = disp.lowercase(java.util.Locale.US)
+            if (!allFastNames.containsKey(lk)) allFastNames[lk] = disp
+        }
+        for (k in DYNAMIC_FAST_TURNS.keys) {
+            val disp = titleCaseMoveDisplayNameStatic(k)
+            val lk = disp.lowercase(java.util.Locale.US)
+            if (!allFastNames.containsKey(lk)) allFastNames[lk] = disp
+        }
+        for ((lk, disp) in allFastNames) {
+            if (lk in seenLower || lk == "struggle") continue
+            val s = buildSuggestion(disp, rec = false, legal = false)
+            if (query.isEmpty()) {
+                subOther.add(s)
+                if (subOther.size >= 25) break
+            } else if (lk.startsWith(query)) {
+                prefixOther.add(s)
+            } else if (lk.contains(query) || s.moveType.contains(query)) {
+                subOther.add(s)
+            }
+        }
+    } else {
+        val allChargedNames = LinkedHashMap<String, String>()
+        for (ms in DYNAMIC_MOVE_DATABASE.values) {
+            val lk = ms.name.trim().lowercase(java.util.Locale.US)
+            if (lk.isNotEmpty() && !allChargedNames.containsKey(lk)) allChargedNames[lk] = ms.name.trim()
+        }
+        for (ms in MOVE_DATABASE.values) {
+            val lk = ms.name.trim().lowercase(java.util.Locale.US)
+            if (lk.isNotEmpty() && !allChargedNames.containsKey(lk)) allChargedNames[lk] = ms.name.trim()
+        }
+        for ((lk, disp) in allChargedNames) {
+            if (lk in seenLower || lk.endsWith("+") || lk == "struggle" || lk == "frustration") continue
+            val s = buildSuggestion(disp, rec = false, legal = false)
+            if (query.isEmpty()) {
+                subOther.add(s)
+                if (subOther.size >= 25) break
+            } else if (lk.startsWith(query)) {
+                prefixOther.add(s)
+            } else if (lk.contains(query) || s.moveType.contains(query)) {
+                subOther.add(s)
+            }
+        }
+    }
+
+    val combined = ArrayList<MoveAutocompleteSuggestion>(25)
+    combined.addAll(matchedLegal)
+    for (o in prefixOther) {
+        if (combined.size >= 25) break
+        combined.add(o)
+    }
+    for (o in subOther) {
+        if (combined.size >= 25) break
+        combined.add(o)
+    }
+    return combined
+}
+
 /**
  * Phase 1: Evaluates discrete battle rating across all 9 shield permutations
  * (s_user v s_opp in {0, 1, 2}^2): 0v0, 0v1, 0v2, 1v0, 1v1, 1v2, 2v0, 2v1, 2v2

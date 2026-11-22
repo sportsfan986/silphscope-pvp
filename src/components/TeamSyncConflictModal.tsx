@@ -11,8 +11,8 @@ interface TeamSyncConflictModalProps {
   onDecideLater: () => void;
 }
 
-function formatTsLabel(ms?: number | null): string {
-  if (!ms || ms < 1_000_000_000_000) return 'Unknown time';
+function formatTsLabel(ms?: number | null, emptyFallback = 'Unknown time'): string {
+  if (!ms || ms < 1_000_000_000_000) return emptyFallback;
   return new Date(ms).toLocaleString([], {
     month: 'short',
     day: 'numeric',
@@ -27,6 +27,10 @@ function formatChoiceText(
 ): string {
   const localName = String(conflict.localTeam?.name || 'This Device').trim() || 'This Device';
   const remoteName = String(conflict.remoteTeam?.name || 'Cloud').trim() || 'Cloud';
+  if (conflict.kind === 'TEAM_ORDER_CONFLICT') {
+    if (choice === 'USE_CLOUD') return '☁️ Use Cloud Team Order';
+    if (choice === 'USE_LOCAL') return "📱 Use This Device's Team Order";
+  }
   switch (choice) {
     case 'USE_CLOUD':
       return `☁️ Use Cloud Version ("${remoteName}")`;
@@ -82,6 +86,11 @@ function getKindBadge(kind: TeamSyncDeltaConflict['kind']): {
       return {
         label: 'Duplicate Lineup (2 IDs)',
         className: 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+      };
+    case 'TEAM_ORDER_CONFLICT':
+      return {
+        label: 'Team Order Differs',
+        className: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40'
       };
   }
 }
@@ -175,8 +184,12 @@ export const TeamSyncConflictModal: React.FC<TeamSyncConflictModalProps> = ({
         <div className="overflow-y-auto space-y-3 pr-1 flex-1">
           {conflicts.map((c) => {
             const badge = getKindBadge(c.kind);
-            const title =
-              c.remoteTeam?.name || c.localTeam?.name || c.deletedMeta?.name || 'Unnamed Team';
+            const isOrderConflict = c.kind === 'TEAM_ORDER_CONFLICT';
+            const title = isOrderConflict
+              ? c.combatMode === 'show6'
+                ? 'Show 6 Trio Order'
+                : 'Standard GBL Team Order'
+              : c.remoteTeam?.name || c.localTeam?.name || c.deletedMeta?.name || 'Unnamed Team';
             const league =
               c.remoteTeam?.league || c.localTeam?.league || c.deletedMeta?.league || 'GREAT LEAGUE';
             const currentChoice = chosenMap[c.conflictKey] || c.recommendedChoice;
@@ -196,7 +209,7 @@ export const TeamSyncConflictModal: React.FC<TeamSyncConflictModalProps> = ({
                     {badge.label}
                   </span>
                   <span className="text-xs font-bold text-white truncate">{title}</span>
-                  <span className="text-[11px] text-slate-400">({league})</span>
+                  {!isOrderConflict && <span className="text-[11px] text-slate-400">({league})</span>}
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
@@ -204,10 +217,18 @@ export const TeamSyncConflictModal: React.FC<TeamSyncConflictModalProps> = ({
                     <div className="font-bold text-slate-200">
                       📱 This Device{' '}
                       <span className="text-slate-400 font-normal">
-                        ({formatTsLabel(c.localTeam?.updatedAt ?? c.deletedMeta?.updatedAt)})
+                        ({isOrderConflict
+                          ? formatTsLabel(c.localOrderUpdatedAt, 'Pre-v7.95 order')
+                          : formatTsLabel(c.localTeam?.updatedAt ?? c.deletedMeta?.updatedAt)})
                       </span>
                     </div>
-                    {c.localTeam ? (
+                    {isOrderConflict ? (
+                      <ol className="text-slate-300 mt-1 space-y-0.5">
+                        {(c.localOrderPreview || []).map((line, i) => (
+                          <li key={i} className="truncate font-mono text-[10.5px]">{line}</li>
+                        ))}
+                      </ol>
+                    ) : c.localTeam ? (
                       <div className="text-slate-300 mt-0.5">
                         <span className="font-semibold">"{c.localTeam.name}"</span>
                         <div className="text-slate-400">
@@ -223,10 +244,18 @@ export const TeamSyncConflictModal: React.FC<TeamSyncConflictModalProps> = ({
                     <div className="font-bold text-sky-300">
                       ☁️ Cloud{' '}
                       <span className="text-slate-400 font-normal">
-                        ({formatTsLabel(c.remoteTeam?.updatedAt ?? c.deletedMeta?.updatedAt)})
+                        ({isOrderConflict
+                          ? formatTsLabel(c.remoteOrderUpdatedAt, 'Pre-v7.95 order')
+                          : formatTsLabel(c.remoteTeam?.updatedAt ?? c.deletedMeta?.updatedAt)})
                       </span>
                     </div>
-                    {c.remoteTeam ? (
+                    {isOrderConflict ? (
+                      <ol className="text-slate-200 mt-1 space-y-0.5">
+                        {(c.remoteOrderPreview || []).map((line, i) => (
+                          <li key={i} className="truncate font-mono text-[10.5px]">{line}</li>
+                        ))}
+                      </ol>
+                    ) : c.remoteTeam ? (
                       <div className="text-slate-200 mt-0.5">
                         <span className="font-semibold">"{c.remoteTeam.name}"</span>
                         <div className="text-slate-400">

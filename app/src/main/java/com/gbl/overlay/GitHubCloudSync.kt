@@ -1044,6 +1044,9 @@ private data class AppliedVaultDeltaStats(
     val deletedBuiltPokemonIdsList: List<String>,
     val mutatedLocally: Boolean,
     val autoPushLocalTeams: List<SyncTeamPresetRecord> = emptyList(),
+    val shouldPushTeamOrderGbl: Boolean = false,
+    val shouldPushTeamOrderShow6: Boolean = false,
+    val updatedOrderState: TeamSyncReconciler.TeamOrderLocalState = TeamSyncReconciler.TeamOrderLocalState(),
     val conflicts: List<TeamSyncReconciler.TeamSyncDeltaConflict> = emptyList()
 )
 
@@ -1067,6 +1070,9 @@ private fun applyCloudflareVaultDeltasLocally(
     remoteDeletedTeamMeta: List<TeamSyncReconciler.DeletedTeamMetaRecord> = emptyList(),
     teamsSnapshotFull: Boolean = false,
     hasTeamBaseline: Boolean = false,
+    localOrderState: TeamSyncReconciler.TeamOrderLocalState = TeamSyncReconciler.TeamOrderLocalState(),
+    remoteTeamOrder: TeamSyncReconciler.TeamOrderWirePayload? = null,
+    teamOrderMismatch: Boolean = false,
     remoteUpsertedBuiltPokemon: List<BuiltPokemonEntry> = emptyList(),
     remoteDeletedBuiltPokemonIds: List<String> = emptyList(),
     remoteSettings: Map<String, String>?,
@@ -1130,15 +1136,22 @@ private fun applyCloudflareVaultDeltasLocally(
     val finalTeamsCount: Int
     val finalDeletedTeamsCombined: List<String>
     val autoPushLocalTeamsList: List<SyncTeamPresetRecord>
+    val shouldPushTeamOrderGblOut: Boolean
+    val shouldPushTeamOrderShow6Out: Boolean
+    val updatedOrderStateOut: TeamSyncReconciler.TeamOrderLocalState
     val detectedTeamConflicts: List<TeamSyncReconciler.TeamSyncDeltaConflict>
 
-    val shouldReconcileTeams = teamsSnapshotFull || !hasTeamBaseline ||
+    val shouldReconcileTeams = teamsSnapshotFull || !hasTeamBaseline || teamOrderMismatch ||
+        !localOrderState.hasOrderBaseline ||
         remoteUpsertedTeams.isNotEmpty() || remoteDeletedTeamIds.isNotEmpty()
 
     if (!shouldReconcileTeams) {
         finalTeamsCount = localPayload.teamPresets.count { it.id.isNotBlank() && it.id !in localDelTeams }
         finalDeletedTeamsCombined = localPayload.deletedTeamIds
         autoPushLocalTeamsList = emptyList()
+        shouldPushTeamOrderGblOut = false
+        shouldPushTeamOrderShow6Out = false
+        updatedOrderStateOut = localOrderState
         detectedTeamConflicts = pendingTeamSyncConflicts
     } else {
         val strListType = object : TypeToken<List<String>>() {}.type
@@ -1165,7 +1178,9 @@ private fun applyCloudflareVaultDeltasLocally(
             remoteUpsertedTeams = remoteUpsertedTeams,
             remoteDeletedTeamIds = remoteDeletedTeamIds,
             remoteDeletedMeta = remoteDelMetaMap,
-            isFullRemoteSnapshot = teamsSnapshotFull
+            isFullRemoteSnapshot = teamsSnapshotFull,
+            localOrderState = localOrderState,
+            remoteTeamOrder = remoteTeamOrder
         )
 
         newOrUpdatedTeams = recRes.newOrUpdatedCount
@@ -1174,11 +1189,14 @@ private fun applyCloudflareVaultDeltasLocally(
         finalTeamsCount = recRes.gblTeams.size + recRes.show6Teams.size
         finalDeletedTeamsCombined = (recRes.gblDeletedIds + recRes.show6DeletedIds).distinct()
         autoPushLocalTeamsList = recRes.autoPushLocalTeams
+        shouldPushTeamOrderGblOut = recRes.shouldPushTeamOrderGbl
+        shouldPushTeamOrderShow6Out = recRes.shouldPushTeamOrderShow6
+        updatedOrderStateOut = recRes.updatedOrderState
         detectedTeamConflicts = recRes.conflicts
         pendingTeamSyncConflicts = detectedTeamConflicts
 
         val tEd = prefs.edit()
-        if (recRes.mutatedLocally || !hasTeamBaseline) {
+        if (recRes.mutatedLocally || !hasTeamBaseline || !localOrderState.hasOrderBaseline) {
             if (recRes.gblTeams.isNotEmpty() || recRes.gblDeletedIds.isNotEmpty()) {
                 tEd.putString(PREFS_KEY_PERSISTENT_TEAMS, gson.toJson(recRes.gblTeams))
             }
@@ -1198,6 +1216,7 @@ private fun applyCloudflareVaultDeltasLocally(
         tEd.putString(PREFS_KEY_SHOW6_DELETED_TEAM_IDS, gson.toJson(recRes.show6DeletedIds))
         TeamSyncReconciler.saveTeamBaselines(tEd, gson, recRes.updatedBaselines)
         TeamSyncReconciler.saveDeletedTeamMeta(tEd, gson, recRes.updatedDeletedMeta)
+        TeamSyncReconciler.saveTeamOrderState(tEd, gson, recRes.updatedOrderState)
         tEd.apply()
     }
 
@@ -1276,6 +1295,9 @@ private fun applyCloudflareVaultDeltasLocally(
         deletedBuiltPokemonIdsList = delBuiltList,
         mutatedLocally = logsMutated || teamsMutated || builtMutated || settingsMutated,
         autoPushLocalTeams = autoPushLocalTeamsList,
+        shouldPushTeamOrderGbl = shouldPushTeamOrderGblOut,
+        shouldPushTeamOrderShow6 = shouldPushTeamOrderShow6Out,
+        updatedOrderState = updatedOrderStateOut,
         conflicts = detectedTeamConflicts
     )
 }
@@ -1287,7 +1309,8 @@ internal fun OverlayService.Companion.syncWithCloudflareVaultBlocking(
     forceFullPush: Boolean = false,
     explicitResolvedTeams: List<SyncTeamPresetRecord>? = null,
     explicitDeletedTeamIds: List<String>? = null,
-    explicitDeletedTeamTimestamps: Map<String, Long>? = null
+    explicitDeletedTeamTimestamps: Map<String, Long>? = null,
+    explicitResolvedTeamOrder: TeamSyncReconciler.TeamOrderWirePayload? = null
 ): Pair<Boolean, String> {
     lastCloudVaultSyncMutatedLocally = false
     val rawName = getRequiredScreenNameStatic(prefs)
@@ -1307,12 +1330,20 @@ internal fun OverlayService.Companion.syncWithCloudflareVaultBlocking(
     }
 
     val isInitialMigration = !alreadyMigrated
-    val hasExplicitResolution = explicitResolvedTeams != null || explicitDeletedTeamIds != null
+    val hasExplicitResolution = explicitResolvedTeams != null || explicitDeletedTeamIds != null || explicitResolvedTeamOrder != null
     val hasTeamBaseline = prefs.contains(OverlayService.PREFS_KEY_CLOUD_TEAM_BASELINES_V794)
     val teamBaselines = TeamSyncReconciler.loadTeamBaselines(prefs, gson)
     val localDelMetaMap = TeamSyncReconciler.loadDeletedTeamMeta(prefs, gson)
+    val localOrderState = TeamSyncReconciler.loadTeamOrderState(prefs, gson)
     val localPayload = buildLocalSyncVaultPayload(prefs, gson, isGitHubAuthenticatedSync = false)
     val clientTeamsDigest = TeamSyncReconciler.computeVaultTeamsDigest(localPayload.teamPresets)
+    val localGblIds = localPayload.teamPresets
+        .filter { TeamSyncReconciler.normTeamCombatMode(it.combatMode, it.id, it.league) != "show6" }
+        .map { it.id }
+    val localShow6Ids = localPayload.teamPresets
+        .filter { TeamSyncReconciler.normTeamCombatMode(it.combatMode, it.id, it.league) == "show6" }
+        .map { it.id }
+    val clientTeamOrderDigest = TeamSyncReconciler.computeTeamOrderDigest(localGblIds, localShow6Ids)
 
     val savedCursorMs = prefs.getLong(OverlayService.PREFS_KEY_CLOUD_SYNC_CURSOR_MS, 0L)
     // Auto-recover full history from Cloud if local battle logs were cleared while a cursor was cached
@@ -1379,6 +1410,22 @@ internal fun OverlayService.Companion.syncWithCloudflareVaultBlocking(
         hasExplicitResolution -> explicitDeletedTeamTimestamps.orEmpty()
         else -> delTeamsToPush.associateWith { tid -> localDelMetaMap[tid]?.updatedAt ?: System.currentTimeMillis() }
     }
+    val mainTeamOrderToPush: TeamSyncReconciler.TeamOrderWirePayload? = when {
+        explicitResolvedTeamOrder != null -> explicitResolvedTeamOrder
+        !localOrderState.hasOrderBaseline -> null
+        else -> {
+            val gblOrderChanged = localGblIds != localOrderState.gblBaselineOrder && localOrderState.gblLocalUpdatedAt > 0L
+            val s6OrderChanged = localShow6Ids != localOrderState.show6BaselineOrder && localOrderState.show6LocalUpdatedAt > 0L
+            if (gblOrderChanged || s6OrderChanged || forceFullPush) {
+                TeamSyncReconciler.TeamOrderWirePayload(
+                    gbl = if (gblOrderChanged || forceFullPush) localGblIds else emptyList(),
+                    gblUpdatedAt = if (gblOrderChanged || forceFullPush) max(localOrderState.gblLocalUpdatedAt, 1L) else 0L,
+                    show6 = if (s6OrderChanged || forceFullPush) localShow6Ids else emptyList(),
+                    show6UpdatedAt = if (s6OrderChanged || forceFullPush) max(localOrderState.show6LocalUpdatedAt, 1L) else 0L
+                )
+            } else null
+        }
+    }
     val delBuiltToPush = if (tombstonesChanged) localPayload.deletedBuiltPokemonIds.orEmpty() else emptyList()
     val shouldPushSettings = isInitialMigration || forceFullPush ||
         (localPayload.settingsUpdatedAt > lastPushedSettingsMs && localPayload.userSettings.isNotEmpty())
@@ -1399,9 +1446,13 @@ internal fun OverlayService.Companion.syncWithCloudflareVaultBlocking(
         reqMap["isInitialMigration"] = isInitialMigration
         reqMap["migratedFromGithub"] = isInitialMigration && legacyGhToken.isNotEmpty()
         reqMap["teamsDigest"] = clientTeamsDigest
+        reqMap["teamOrderDigest"] = clientTeamOrderDigest
         reqMap["requestFullTeamSnapshot"] = (!hasTeamBaseline || forceFullPull || hasExplicitResolution)
         reqMap["battleLogs"] = logsToPush
         reqMap["teamPresets"] = teamsToPush
+        if (mainTeamOrderToPush != null) {
+            reqMap["teamOrder"] = mainTeamOrderToPush
+        }
         reqMap["builtPokemon"] = builtToPush
         reqMap["deletedLogIds"] = delLogsToPush
         reqMap["deletedTeamIds"] = delTeamsToPush
@@ -1496,6 +1547,11 @@ internal fun OverlayService.Companion.syncWithCloudflareVaultBlocking(
                 rObj.get("deletedTeamMeta")?.takeIf { it.isJsonArray }?.let { gson.fromJson(it, delMetaListType) } ?: emptyList()
             } catch (_: Exception) { emptyList() }
             val teamsSnapshotFull = rObj.get("teamsSnapshotFull")?.takeIf { !it.isJsonNull }?.asBoolean ?: false
+            val remoteTeamOrder: TeamSyncReconciler.TeamOrderWirePayload? = try {
+                rObj.get("teamOrder")?.takeIf { it.isJsonObject }?.let { gson.fromJson(it, TeamSyncReconciler.TeamOrderWirePayload::class.java) }
+            } catch (_: Exception) { null }
+            val serverTeamOrderDigest = rObj.get("serverTeamOrderDigest")?.takeIf { !it.isJsonNull }?.asString.orEmpty()
+            val teamOrderMismatch = (serverTeamOrderDigest.isNotBlank() && serverTeamOrderDigest != clientTeamOrderDigest) || !localOrderState.hasOrderBaseline
             val upsertedBuilt: List<BuiltPokemonEntry> = try {
                 rObj.get("builtPokemon")?.takeIf { it.isJsonArray }?.let { gson.fromJson(it, builtType) } ?: emptyList()
             } catch (_: Exception) { emptyList() }
@@ -1518,6 +1574,9 @@ internal fun OverlayService.Companion.syncWithCloudflareVaultBlocking(
                 remoteDeletedTeamMeta = deletedTeamMetaList,
                 teamsSnapshotFull = teamsSnapshotFull,
                 hasTeamBaseline = hasTeamBaseline,
+                localOrderState = localOrderState,
+                remoteTeamOrder = remoteTeamOrder,
+                teamOrderMismatch = teamOrderMismatch,
                 remoteUpsertedBuiltPokemon = upsertedBuilt,
                 remoteDeletedBuiltPokemonIds = deletedBuilt,
                 remoteSettings = pulledSettings,
@@ -1525,8 +1584,8 @@ internal fun OverlayService.Companion.syncWithCloudflareVaultBlocking(
             )
             lastCloudVaultSyncMutatedLocally = applied.mutatedLocally
 
-            // Record baselines for teams we just explicitly pushed
-            if (teamsToPush.isNotEmpty() || delTeamsToPush.isNotEmpty()) {
+            // Record baselines for teams & team order we just explicitly pushed
+            if (teamsToPush.isNotEmpty() || delTeamsToPush.isNotEmpty() || mainTeamOrderToPush != null) {
                 val baseAfterPush = TeamSyncReconciler.loadTeamBaselines(prefs, gson)
                 val delMetaAfterPush = TeamSyncReconciler.loadDeletedTeamMeta(prefs, gson)
                 for (pt in teamsToPush) {
@@ -1546,13 +1605,28 @@ internal fun OverlayService.Companion.syncWithCloudflareVaultBlocking(
                 val bEd = prefs.edit()
                 TeamSyncReconciler.saveTeamBaselines(bEd, gson, baseAfterPush)
                 TeamSyncReconciler.saveDeletedTeamMeta(bEd, gson, delMetaAfterPush)
+                if (mainTeamOrderToPush != null && (serverTeamOrderDigest.isEmpty() || serverTeamOrderDigest == clientTeamOrderDigest)) {
+                    val ordAfterPush = TeamSyncReconciler.loadTeamOrderState(prefs, gson).copy(
+                        hasOrderBaseline = true,
+                        gblBaselineOrder = if (mainTeamOrderToPush.gbl.isNotEmpty()) localGblIds else localOrderState.gblBaselineOrder,
+                        show6BaselineOrder = if (mainTeamOrderToPush.show6.isNotEmpty()) localShow6Ids else localOrderState.show6BaselineOrder
+                    )
+                    TeamSyncReconciler.saveTeamOrderState(bEd, gson, ordAfterPush)
+                }
                 bEd.apply()
             }
 
             var finalCursorMs = serverSyncMs
-            if (applied.autoPushLocalTeams.isNotEmpty() && !hasExplicitResolution) {
+            val needsFollowUpOrder = (applied.shouldPushTeamOrderGbl || applied.shouldPushTeamOrderShow6) && !hasExplicitResolution
+            if ((applied.autoPushLocalTeams.isNotEmpty() || needsFollowUpOrder) && !hasExplicitResolution) {
                 try {
                     val refreshedPayload = buildLocalSyncVaultPayload(prefs, gson, isGitHubAuthenticatedSync = false)
+                    val refreshedGblIds = refreshedPayload.teamPresets
+                        .filter { TeamSyncReconciler.normTeamCombatMode(it.combatMode, it.id, it.league) != "show6" }
+                        .map { it.id }
+                    val refreshedShow6Ids = refreshedPayload.teamPresets
+                        .filter { TeamSyncReconciler.normTeamCombatMode(it.combatMode, it.id, it.league) == "show6" }
+                        .map { it.id }
                     val followMap = LinkedHashMap<String, Any?>()
                     followMap["screenName"] = safeUser
                     followMap["deviceHash"] = devHash
@@ -1560,7 +1634,19 @@ internal fun OverlayService.Companion.syncWithCloudflareVaultBlocking(
                     if (vaultSession.isNotBlank()) followMap["sessionToken"] = vaultSession
                     followMap["sinceServerMs"] = serverSyncMs
                     followMap["teamsDigest"] = TeamSyncReconciler.computeVaultTeamsDigest(refreshedPayload.teamPresets)
-                    followMap["teamPresets"] = applied.autoPushLocalTeams
+                    followMap["teamOrderDigest"] = TeamSyncReconciler.computeTeamOrderDigest(refreshedGblIds, refreshedShow6Ids)
+                    if (applied.autoPushLocalTeams.isNotEmpty()) {
+                        followMap["teamPresets"] = applied.autoPushLocalTeams
+                    }
+                    if (needsFollowUpOrder) {
+                        val nowFollowMs = System.currentTimeMillis()
+                        followMap["teamOrder"] = TeamSyncReconciler.TeamOrderWirePayload(
+                            gbl = if (applied.shouldPushTeamOrderGbl) refreshedGblIds else emptyList(),
+                            gblUpdatedAt = if (applied.shouldPushTeamOrderGbl) max(applied.updatedOrderState.gblLocalUpdatedAt, nowFollowMs) else 0L,
+                            show6 = if (applied.shouldPushTeamOrderShow6) refreshedShow6Ids else emptyList(),
+                            show6UpdatedAt = if (applied.shouldPushTeamOrderShow6) max(applied.updatedOrderState.show6LocalUpdatedAt, nowFollowMs) else 0L
+                        )
+                    }
                     val followReq = applyWorkerClientAuthHeaders(
                         Request.Builder()
                             .url("$CLOUDFLARE_TELEMETRY_WORKER_URL/v1/sync/vault")
@@ -1589,6 +1675,14 @@ internal fun OverlayService.Companion.syncWithCloudflareVaultBlocking(
                             }
                             val fEd = prefs.edit()
                             TeamSyncReconciler.saveTeamBaselines(fEd, gson, fBase)
+                            if (needsFollowUpOrder) {
+                                val fOrderState = TeamSyncReconciler.loadTeamOrderState(prefs, gson).copy(
+                                    hasOrderBaseline = true,
+                                    gblBaselineOrder = if (applied.shouldPushTeamOrderGbl) refreshedGblIds else applied.updatedOrderState.gblBaselineOrder,
+                                    show6BaselineOrder = if (applied.shouldPushTeamOrderShow6) refreshedShow6Ids else applied.updatedOrderState.show6BaselineOrder
+                                )
+                                TeamSyncReconciler.saveTeamOrderState(fEd, gson, fOrderState)
+                            }
                             fEd.apply()
                         }
                     }

@@ -33,6 +33,25 @@ internal object TeamSyncReconciler {
         val updatedAt: Long = 0L
     )
 
+    data class TeamOrderWirePayload(
+        val gbl: List<String> = emptyList(),
+        val gblUpdatedAt: Long = 0L,
+        val show6: List<String> = emptyList(),
+        val show6UpdatedAt: Long = 0L,
+        val forceGbl: Boolean = false,
+        val forceShow6: Boolean = false
+    )
+
+    data class TeamOrderLocalState(
+        val hasOrderBaseline: Boolean = false,
+        val gblBaselineOrder: List<String> = emptyList(),
+        val gblLocalUpdatedAt: Long = 0L,
+        val gblLastSyncedRemoteUpdatedAt: Long = 0L,
+        val show6BaselineOrder: List<String> = emptyList(),
+        val show6LocalUpdatedAt: Long = 0L,
+        val show6LastSyncedRemoteUpdatedAt: Long = 0L
+    )
+
     data class DeletedTeamMetaRecord(
         val id: String = "",
         val name: String = "",
@@ -46,7 +65,8 @@ internal object TeamSyncReconciler {
         AMBIGUOUS_DIFF,
         REMOTE_DELETED_LOCAL_ACTIVE,
         LOCAL_DELETED_REMOTE_ACTIVE,
-        DUPLICATE_LINEUP_DIFF_ID
+        DUPLICATE_LINEUP_DIFF_ID,
+        TEAM_ORDER_CONFLICT
     }
 
     enum class TeamDeltaResolutionChoice {
@@ -70,7 +90,13 @@ internal object TeamSyncReconciler {
         val deletedMeta: DeletedTeamMetaRecord?,
         val diffLines: List<String>,
         val availableChoices: List<TeamDeltaResolutionChoice>,
-        val recommendedChoice: TeamDeltaResolutionChoice
+        val recommendedChoice: TeamDeltaResolutionChoice,
+        val localOrderIds: List<String> = emptyList(),
+        val remoteOrderIds: List<String> = emptyList(),
+        val localOrderUpdatedAt: Long = 0L,
+        val remoteOrderUpdatedAt: Long = 0L,
+        val localOrderPreview: List<String> = emptyList(),
+        val remoteOrderPreview: List<String> = emptyList()
     )
 
     data class TeamReconcileResult(
@@ -80,16 +106,20 @@ internal object TeamSyncReconciler {
         val show6DeletedIds: List<String>,
         val updatedBaselines: Map<String, TeamSyncBaselineRecord>,
         val updatedDeletedMeta: Map<String, DeletedTeamMetaRecord>,
+        val updatedOrderState: TeamOrderLocalState,
         val newOrUpdatedCount: Int,
         val mutatedLocally: Boolean,
         val autoPushLocalTeams: List<OverlayService.Companion.SyncTeamPresetRecord>,
+        val shouldPushTeamOrderGbl: Boolean,
+        val shouldPushTeamOrderShow6: Boolean,
         val conflicts: List<TeamSyncDeltaConflict>
     )
 
     data class ResolvedTeamPushBatch(
         val teamsToPush: List<OverlayService.Companion.SyncTeamPresetRecord>,
         val deletedTeamIds: List<String>,
-        val deletedTeamTimestamps: Map<String, Long>
+        val deletedTeamTimestamps: Map<String, Long>,
+        val teamOrderToPush: TeamOrderWirePayload? = null
     )
 
     @Suppress("USELESS_ELVIS")
@@ -323,6 +353,316 @@ internal object TeamSyncReconciler {
         return choices to (remote.updatedAt >= local.updatedAt)
     }
 
+    private fun sanitizeOrderIdList(ids: List<String>?): List<String> {
+        if (ids == null) return emptyList()
+        val seen = LinkedHashSet<String>()
+        for (raw in ids) {
+            val id: String = safeStr(raw).trim()
+            if (id.isNotEmpty()) {
+                seen.add(id)
+                if (seen.size >= 400) break
+            }
+        }
+        return seen.toList()
+    }
+
+    internal fun computeTeamOrderDigest(gblIds: List<String>, show6Ids: List<String>): String {
+        val cleanGbl: List<String> = sanitizeOrderIdList(gblIds)
+        val cleanShow6: List<String> = sanitizeOrderIdList(show6Ids)
+        val payload: String = "${cleanGbl.joinToString(",")}|${cleanShow6.joinToString(",")}"
+        var h1: Int = 0x811c9dc5.toInt()
+        var h2: Int = 0x9e3779b9.toInt()
+        for (i in 0 until payload.length) {
+            val ch: Int = payload[i].code
+            h1 = (h1 xor ch) * 0x01000193
+            h2 = (h2 xor (ch + 1)) * 0x85ebca6b.toInt()
+        }
+        val hex1: String = String.format(Locale.US, "%08x", h1)
+        val hex2: String = String.format(Locale.US, "%08x", h2)
+        return "${cleanGbl.size}:${cleanShow6.size}:$hex1$hex2"
+    }
+
+    internal fun applyReferenceOrder(
+        teams: List<OverlayService.Companion.SyncTeamPresetRecord>,
+        primaryOrderIds: List<String>,
+        fallbackOrderIds: List<String> = emptyList()
+    ): List<OverlayService.Companion.SyncTeamPresetRecord> {
+        val byId = LinkedHashMap<String, OverlayService.Companion.SyncTeamPresetRecord>()
+        for (t in teams) {
+            if (t.id.isNotBlank() && !byId.containsKey(t.id)) {
+                byId[t.id] = t
+            }
+        }
+        val placedIds = ArrayList<String>()
+        val placedSet = HashSet<String>()
+        for (id in primaryOrderIds) {
+            if (byId.containsKey(id) && placedSet.add(id)) {
+                placedIds.add(id)
+            }
+        }
+        val orderedFallback = sanitizeOrderIdList(fallbackOrderIds + teams.map { it.id })
+        for (idx in orderedFallback.indices) {
+            val id = orderedFallback[idx]
+            if (!byId.containsKey(id) || placedSet.contains(id)) continue
+            var insertPos = placedIds.size
+            for (j in (idx + 1) until orderedFallback.size) {
+                val nextId = orderedFallback[j]
+                val foundPos = placedIds.indexOf(nextId)
+                if (foundPos >= 0) {
+                    insertPos = foundPos
+                    break
+                }
+            }
+            placedIds.add(insertPos, id)
+            placedSet.add(id)
+        }
+        return placedIds.mapNotNull { byId[it] }
+    }
+
+    private fun buildOrderPreviewList(
+        ids: List<String>,
+        teamById: Map<String, OverlayService.Companion.SyncTeamPresetRecord>
+    ): List<String> {
+        val top: MutableList<String> = ids.take(6).mapIndexed { idx, id ->
+            val t = teamById[id]
+            "#${idx + 1} ${safeStr(t?.name, id).ifEmpty { id }}"
+        }.toMutableList()
+        if (ids.size > 6) {
+            top.add("+${ids.size - 6} more")
+        }
+        return top
+    }
+
+    private fun describeOrderDiffLines(
+        localOrderedIds: List<String>,
+        remoteOrderedIds: List<String>,
+        teamById: Map<String, OverlayService.Companion.SyncTeamPresetRecord>
+    ): List<String> {
+        val lines = ArrayList<String>()
+        val maxLen = minOf(localOrderedIds.size, remoteOrderedIds.size)
+        for (i in 0 until maxLen) {
+            if (lines.size >= 4) break
+            val lid = localOrderedIds[i]
+            val rid = remoteOrderedIds[i]
+            if (lid != rid) {
+                val lName = safeStr(teamById[lid]?.name, lid).ifEmpty { lid }
+                val rName = safeStr(teamById[rid]?.name, rid).ifEmpty { rid }
+                lines.add("Position #${i + 1}: Local \"$lName\" vs Cloud \"$rName\"")
+            }
+        }
+        if (lines.isEmpty()) {
+            lines.add("Team positions differ between this device and Cloud.")
+        }
+        return lines
+    }
+
+    private data class ModeOrderReconcileOutcome(
+        val orderedTeams: List<OverlayService.Companion.SyncTeamPresetRecord>,
+        val nextBaseline: List<String>,
+        val nextLocalUpdatedAt: Long,
+        val nextLastSyncedRemoteUpdatedAt: Long,
+        val shouldPushOrder: Boolean,
+        val orderMutatedLocally: Boolean,
+        val conflict: TeamSyncDeltaConflict?
+    )
+
+    private fun reconcileSingleModeOrder(
+        localModeTeams: List<OverlayService.Companion.SyncTeamPresetRecord>,
+        finalModeTeams: List<OverlayService.Companion.SyncTeamPresetRecord>,
+        baselineOrder: List<String>,
+        hasOrderBaseline: Boolean,
+        localUpdatedAt: Long,
+        lastSyncedRemoteUpdatedAt: Long,
+        remoteOrderIds: List<String>,
+        remoteUpdatedAt: Long,
+        hasRemoteOrderPayload: Boolean,
+        mode: String,
+        nowMs: Long
+    ): ModeOrderReconcileOutcome {
+        val localRawIds: List<String> = localModeTeams.mapNotNull { it.id.takeIf { id -> id.isNotBlank() } }
+        val finalIds: List<String> = finalModeTeams.mapNotNull { it.id.takeIf { id -> id.isNotBlank() } }
+        val finalSet: Set<String> = finalIds.toHashSet()
+
+        if (!hasRemoteOrderPayload) {
+            val kept = applyReferenceOrder(finalModeTeams, localRawIds, finalIds)
+            val keptIds = kept.map { it.id }
+            return ModeOrderReconcileOutcome(
+                orderedTeams = kept,
+                nextBaseline = if (hasOrderBaseline) baselineOrder else keptIds,
+                nextLocalUpdatedAt = localUpdatedAt,
+                nextLastSyncedRemoteUpdatedAt = lastSyncedRemoteUpdatedAt,
+                shouldPushOrder = false,
+                orderMutatedLocally = false,
+                conflict = null
+            )
+        }
+
+        val teamById = finalModeTeams.associateBy { it.id }
+        val localInFinal = localRawIds.filter { it in finalSet }
+        val remoteInFinal = sanitizeOrderIdList(remoteOrderIds).filter { it in finalSet }
+        val remoteSet = remoteInFinal.toHashSet()
+        val commonSet = localInFinal.filter { it in remoteSet }.toHashSet()
+        val lCommon = localInFinal.filter { it in commonSet }
+        val rCommon = remoteInFinal.filter { it in commonSet }
+        val bCommon = sanitizeOrderIdList(baselineOrder).filter { it in commonSet }
+        val hasLocalOnlyAddition = finalIds.any { it !in remoteSet }
+        val allLocalFactory = localModeTeams.isEmpty() || localModeTeams.all { isUntouchedFactoryPreset(it) }
+
+        if (remoteInFinal.isEmpty()) {
+            val ordered = applyReferenceOrder(finalModeTeams, localInFinal, finalIds)
+            val orderedIds = ordered.map { it.id }
+            val needPush = orderedIds.isNotEmpty() && (localUpdatedAt > 0L || !hasOrderBaseline)
+            return ModeOrderReconcileOutcome(
+                orderedTeams = ordered,
+                nextBaseline = if (needPush && hasOrderBaseline) baselineOrder else orderedIds,
+                nextLocalUpdatedAt = if (needPush) max(localUpdatedAt, nowMs) else localUpdatedAt,
+                nextLastSyncedRemoteUpdatedAt = lastSyncedRemoteUpdatedAt,
+                shouldPushOrder = needPush,
+                orderMutatedLocally = orderedIds != localInFinal,
+                conflict = null
+            )
+        }
+
+        if (commonSet.size <= 1 || lCommon == rCommon) {
+            val ordered = applyReferenceOrder(finalModeTeams, remoteInFinal, localInFinal)
+            val orderedIds = ordered.map { it.id }
+            val pushForNew = hasLocalOnlyAddition && !allLocalFactory
+            return ModeOrderReconcileOutcome(
+                orderedTeams = ordered,
+                nextBaseline = if (pushForNew && hasOrderBaseline) baselineOrder else orderedIds,
+                nextLocalUpdatedAt = if (pushForNew) max(localUpdatedAt, nowMs) else max(localUpdatedAt, remoteUpdatedAt),
+                nextLastSyncedRemoteUpdatedAt = max(lastSyncedRemoteUpdatedAt, remoteUpdatedAt),
+                shouldPushOrder = pushForNew,
+                orderMutatedLocally = orderedIds != localInFinal,
+                conflict = null
+            )
+        }
+
+        val localOrdered = applyReferenceOrder(finalModeTeams, localInFinal, remoteInFinal)
+        val remoteOrdered = applyReferenceOrder(finalModeTeams, remoteInFinal, localInFinal)
+        val localOrderedIds = localOrdered.map { it.id }
+        val remoteOrderedIds = remoteOrdered.map { it.id }
+
+        if (hasOrderBaseline && bCommon.size >= 2) {
+            val localReordered = lCommon != bCommon
+            val remoteReordered = rCommon != bCommon
+
+            if (!localReordered && remoteReordered) {
+                return ModeOrderReconcileOutcome(
+                    orderedTeams = remoteOrdered,
+                    nextBaseline = remoteOrderedIds,
+                    nextLocalUpdatedAt = max(localUpdatedAt, remoteUpdatedAt),
+                    nextLastSyncedRemoteUpdatedAt = max(lastSyncedRemoteUpdatedAt, remoteUpdatedAt),
+                    shouldPushOrder = false,
+                    orderMutatedLocally = remoteOrderedIds != localInFinal,
+                    conflict = null
+                )
+            }
+
+            if (localReordered && !remoteReordered) {
+                return ModeOrderReconcileOutcome(
+                    orderedTeams = localOrdered,
+                    nextBaseline = baselineOrder,
+                    nextLocalUpdatedAt = max(localUpdatedAt, max(nowMs, remoteUpdatedAt + 1L)),
+                    nextLastSyncedRemoteUpdatedAt = max(lastSyncedRemoteUpdatedAt, remoteUpdatedAt),
+                    shouldPushOrder = true,
+                    orderMutatedLocally = localOrderedIds != localInFinal,
+                    conflict = null
+                )
+            }
+
+            return ModeOrderReconcileOutcome(
+                orderedTeams = localOrdered,
+                nextBaseline = baselineOrder,
+                nextLocalUpdatedAt = localUpdatedAt,
+                nextLastSyncedRemoteUpdatedAt = lastSyncedRemoteUpdatedAt,
+                shouldPushOrder = false,
+                orderMutatedLocally = false,
+                conflict = TeamSyncDeltaConflict(
+                    conflictKey = "team_order|$mode",
+                    kind = TeamDeltaConflictKind.TEAM_ORDER_CONFLICT,
+                    combatMode = mode,
+                    localTeam = null,
+                    remoteTeam = null,
+                    deletedMeta = null,
+                    diffLines = describeOrderDiffLines(localOrderedIds, remoteOrderedIds, teamById),
+                    availableChoices = listOf(
+                        TeamDeltaResolutionChoice.USE_CLOUD,
+                        TeamDeltaResolutionChoice.USE_LOCAL
+                    ),
+                    recommendedChoice = if (remoteUpdatedAt >= localUpdatedAt) {
+                        TeamDeltaResolutionChoice.USE_CLOUD
+                    } else {
+                        TeamDeltaResolutionChoice.USE_LOCAL
+                    },
+                    localOrderIds = localOrderedIds,
+                    remoteOrderIds = remoteOrderedIds,
+                    localOrderUpdatedAt = localUpdatedAt,
+                    remoteOrderUpdatedAt = remoteUpdatedAt,
+                    localOrderPreview = buildOrderPreviewList(localOrderedIds, teamById),
+                    remoteOrderPreview = buildOrderPreviewList(remoteOrderedIds, teamById)
+                )
+            )
+        }
+
+        if (allLocalFactory || (remoteUpdatedAt > 0L && localUpdatedAt == 0L)) {
+            return ModeOrderReconcileOutcome(
+                orderedTeams = remoteOrdered,
+                nextBaseline = remoteOrderedIds,
+                nextLocalUpdatedAt = max(localUpdatedAt, remoteUpdatedAt),
+                nextLastSyncedRemoteUpdatedAt = max(lastSyncedRemoteUpdatedAt, remoteUpdatedAt),
+                shouldPushOrder = false,
+                orderMutatedLocally = remoteOrderedIds != localInFinal,
+                conflict = null
+            )
+        }
+
+        if (localUpdatedAt > 0L && remoteUpdatedAt == 0L) {
+            return ModeOrderReconcileOutcome(
+                orderedTeams = localOrdered,
+                nextBaseline = baselineOrder,
+                nextLocalUpdatedAt = max(localUpdatedAt, nowMs),
+                nextLastSyncedRemoteUpdatedAt = lastSyncedRemoteUpdatedAt,
+                shouldPushOrder = true,
+                orderMutatedLocally = localOrderedIds != localInFinal,
+                conflict = null
+            )
+        }
+
+        return ModeOrderReconcileOutcome(
+            orderedTeams = localOrdered,
+            nextBaseline = baselineOrder,
+            nextLocalUpdatedAt = localUpdatedAt,
+            nextLastSyncedRemoteUpdatedAt = lastSyncedRemoteUpdatedAt,
+            shouldPushOrder = false,
+            orderMutatedLocally = false,
+            conflict = TeamSyncDeltaConflict(
+                conflictKey = "team_order|$mode",
+                kind = TeamDeltaConflictKind.TEAM_ORDER_CONFLICT,
+                combatMode = mode,
+                localTeam = null,
+                remoteTeam = null,
+                deletedMeta = null,
+                diffLines = describeOrderDiffLines(localOrderedIds, remoteOrderedIds, teamById),
+                availableChoices = listOf(
+                    TeamDeltaResolutionChoice.USE_CLOUD,
+                    TeamDeltaResolutionChoice.USE_LOCAL
+                ),
+                recommendedChoice = if (remoteUpdatedAt >= localUpdatedAt) {
+                    TeamDeltaResolutionChoice.USE_CLOUD
+                } else {
+                    TeamDeltaResolutionChoice.USE_LOCAL
+                },
+                localOrderIds = localOrderedIds,
+                remoteOrderIds = remoteOrderedIds,
+                localOrderUpdatedAt = localUpdatedAt,
+                remoteOrderUpdatedAt = remoteUpdatedAt,
+                localOrderPreview = buildOrderPreviewList(localOrderedIds, teamById),
+                remoteOrderPreview = buildOrderPreviewList(remoteOrderedIds, teamById)
+            )
+        )
+    }
+
     fun reconcileAllTeamsThreeWay(
         localGblTeams: List<OverlayService.Companion.SyncTeamPresetRecord>,
         localShow6Teams: List<OverlayService.Companion.SyncTeamPresetRecord>,
@@ -334,15 +674,20 @@ internal object TeamSyncReconciler {
         remoteUpsertedTeams: List<OverlayService.Companion.SyncTeamPresetRecord>,
         remoteDeletedTeamIds: List<String>,
         remoteDeletedMeta: Map<String, DeletedTeamMetaRecord>,
-        isFullRemoteSnapshot: Boolean
+        isFullRemoteSnapshot: Boolean,
+        localOrderState: TeamOrderLocalState? = null,
+        remoteTeamOrder: TeamOrderWirePayload? = null
     ): TeamReconcileResult {
         val normLocalAll: LinkedHashMap<String, OverlayService.Companion.SyncTeamPresetRecord> = LinkedHashMap()
         val localOrderIds: MutableList<String> = ArrayList()
+        val origLocalGbl: MutableList<OverlayService.Companion.SyncTeamPresetRecord> = ArrayList()
+        val origLocalShow6: MutableList<OverlayService.Companion.SyncTeamPresetRecord> = ArrayList()
         for (raw in localGblTeams) {
             val t = normalizeRecordMode(raw.copy(combatMode = "gbl"))
             if (t.id.isNotBlank() && !normLocalAll.containsKey(t.id)) {
                 normLocalAll[t.id] = t
                 localOrderIds.add(t.id)
+                origLocalGbl.add(t)
             }
         }
         for (raw in localShow6Teams) {
@@ -350,6 +695,7 @@ internal object TeamSyncReconciler {
             if (t.id.isNotBlank() && !normLocalAll.containsKey(t.id)) {
                 normLocalAll[t.id] = t
                 localOrderIds.add(t.id)
+                origLocalShow6.add(t)
             }
         }
 
@@ -720,19 +1066,70 @@ internal object TeamSyncReconciler {
             }
         }
 
-        val finalGbl = finalTeamsMap.values.filter { it.combatMode != "show6" }
-        val finalShow6 = finalTeamsMap.values.filter { it.combatMode == "show6" }
+        val rawFinalGbl = finalTeamsMap.values.filter { it.combatMode != "show6" }
+        val rawFinalShow6 = finalTeamsMap.values.filter { it.combatMode == "show6" }
+
+        val nowMs = System.currentTimeMillis()
+        val baseOrderState = localOrderState ?: TeamOrderLocalState()
+        val hasRemoteOrderPayload = remoteTeamOrder != null
+
+        val gblOrderRes = reconcileSingleModeOrder(
+            localModeTeams = origLocalGbl,
+            finalModeTeams = rawFinalGbl,
+            baselineOrder = baseOrderState.gblBaselineOrder.orEmpty(),
+            hasOrderBaseline = baseOrderState.hasOrderBaseline,
+            localUpdatedAt = baseOrderState.gblLocalUpdatedAt,
+            lastSyncedRemoteUpdatedAt = baseOrderState.gblLastSyncedRemoteUpdatedAt,
+            remoteOrderIds = remoteTeamOrder?.gbl.orEmpty(),
+            remoteUpdatedAt = remoteTeamOrder?.gblUpdatedAt ?: 0L,
+            hasRemoteOrderPayload = hasRemoteOrderPayload,
+            mode = "gbl",
+            nowMs = nowMs
+        )
+
+        val show6OrderRes = reconcileSingleModeOrder(
+            localModeTeams = origLocalShow6,
+            finalModeTeams = rawFinalShow6,
+            baselineOrder = baseOrderState.show6BaselineOrder.orEmpty(),
+            hasOrderBaseline = baseOrderState.hasOrderBaseline,
+            localUpdatedAt = baseOrderState.show6LocalUpdatedAt,
+            lastSyncedRemoteUpdatedAt = baseOrderState.show6LastSyncedRemoteUpdatedAt,
+            remoteOrderIds = remoteTeamOrder?.show6.orEmpty(),
+            remoteUpdatedAt = remoteTeamOrder?.show6UpdatedAt ?: 0L,
+            hasRemoteOrderPayload = hasRemoteOrderPayload,
+            mode = "show6",
+            nowMs = nowMs
+        )
+
+        if (gblOrderRes.orderMutatedLocally || show6OrderRes.orderMutatedLocally) {
+            mutatedLocally = true
+        }
+        gblOrderRes.conflict?.let { conflicts.add(it) }
+        show6OrderRes.conflict?.let { conflicts.add(it) }
+
+        val updatedOrderState = TeamOrderLocalState(
+            hasOrderBaseline = if (hasRemoteOrderPayload) true else baseOrderState.hasOrderBaseline,
+            gblBaselineOrder = gblOrderRes.nextBaseline,
+            gblLocalUpdatedAt = gblOrderRes.nextLocalUpdatedAt,
+            gblLastSyncedRemoteUpdatedAt = gblOrderRes.nextLastSyncedRemoteUpdatedAt,
+            show6BaselineOrder = show6OrderRes.nextBaseline,
+            show6LocalUpdatedAt = show6OrderRes.nextLocalUpdatedAt,
+            show6LastSyncedRemoteUpdatedAt = show6OrderRes.nextLastSyncedRemoteUpdatedAt
+        )
 
         return TeamReconcileResult(
-            gblTeams = finalGbl,
-            show6Teams = finalShow6,
+            gblTeams = gblOrderRes.orderedTeams,
+            show6Teams = show6OrderRes.orderedTeams,
             gblDeletedIds = localGblDelSet.toList(),
             show6DeletedIds = localShow6DelSet.toList(),
             updatedBaselines = nextBaselines,
             updatedDeletedMeta = nextDeletedMeta,
+            updatedOrderState = updatedOrderState,
             newOrUpdatedCount = newOrUpdatedCount,
             mutatedLocally = mutatedLocally,
             autoPushLocalTeams = autoPushTeams.distinctBy { it.id },
+            shouldPushTeamOrderGbl = gblOrderRes.shouldPushOrder,
+            shouldPushTeamOrderShow6 = show6OrderRes.shouldPushOrder,
             conflicts = conflicts
         )
     }
@@ -753,6 +1150,47 @@ internal object TeamSyncReconciler {
         baselines: Map<String, TeamSyncBaselineRecord>
     ) {
         editor.putString(OverlayService.PREFS_KEY_CLOUD_TEAM_BASELINES_V794, gson.toJson(baselines))
+    }
+
+    @Suppress("USELESS_ELVIS")
+    internal fun loadTeamOrderState(prefs: SharedPreferences, gson: Gson): TeamOrderLocalState {
+        val raw = prefs.getString(OverlayService.PREFS_KEY_CLOUD_TEAM_ORDER_STATE_V795, null) ?: return TeamOrderLocalState()
+        return try {
+            val parsed = gson.fromJson(raw, TeamOrderLocalState::class.java) ?: return TeamOrderLocalState()
+            parsed.copy(
+                gblBaselineOrder = sanitizeOrderIdList(parsed.gblBaselineOrder ?: emptyList()),
+                show6BaselineOrder = sanitizeOrderIdList(parsed.show6BaselineOrder ?: emptyList())
+            )
+        } catch (_: Exception) {
+            TeamOrderLocalState()
+        }
+    }
+
+    internal fun saveTeamOrderState(
+        editor: SharedPreferences.Editor,
+        gson: Gson,
+        state: TeamOrderLocalState
+    ) {
+        editor.putString(OverlayService.PREFS_KEY_CLOUD_TEAM_ORDER_STATE_V795, gson.toJson(state))
+    }
+
+    internal fun markLocalTeamOrderChangedStatic(
+        prefs: SharedPreferences,
+        gson: Gson,
+        combatMode: String,
+        changedAtMs: Long = System.currentTimeMillis()
+    ): TeamOrderLocalState {
+        val cur = loadTeamOrderState(prefs, gson)
+        val normMode = normTeamCombatMode(combatMode, null, null)
+        val next = if (normMode == "show6") {
+            cur.copy(show6LocalUpdatedAt = max(changedAtMs, cur.show6LocalUpdatedAt + 1L))
+        } else {
+            cur.copy(gblLocalUpdatedAt = max(changedAtMs, cur.gblLocalUpdatedAt + 1L))
+        }
+        val ed = prefs.edit()
+        saveTeamOrderState(ed, gson, next)
+        ed.apply()
+        return next
     }
 
     internal fun loadDeletedTeamMeta(prefs: SharedPreferences, gson: Gson): MutableMap<String, DeletedTeamMetaRecord> {
@@ -844,12 +1282,19 @@ internal object TeamSyncReconciler {
             return parsed.filter { it.isNotBlank() }.toCollection(LinkedHashSet())
         }
 
-        val gblTeams: MutableList<OverlayService.Companion.SyncTeamPresetRecord> = readTeams(OverlayService.PREFS_KEY_PERSISTENT_TEAMS, "gbl")
-        val show6Teams: MutableList<OverlayService.Companion.SyncTeamPresetRecord> = readTeams(OverlayService.PREFS_KEY_SHOW6_PRESETS_OF_3, "show6")
+        var gblTeams: MutableList<OverlayService.Companion.SyncTeamPresetRecord> = readTeams(OverlayService.PREFS_KEY_PERSISTENT_TEAMS, "gbl")
+        var show6Teams: MutableList<OverlayService.Companion.SyncTeamPresetRecord> = readTeams(OverlayService.PREFS_KEY_SHOW6_PRESETS_OF_3, "show6")
         val gblDelIds: MutableSet<String> = readIds(OverlayService.PREFS_KEY_DELETED_TEAM_IDS)
         val show6DelIds: MutableSet<String> = readIds(OverlayService.PREFS_KEY_SHOW6_DELETED_TEAM_IDS)
         val baselines: MutableMap<String, TeamSyncBaselineRecord> = loadTeamBaselines(prefs, gson)
         val delMetaMap: MutableMap<String, DeletedTeamMetaRecord> = loadDeletedTeamMeta(prefs, gson)
+        val loadedOrderState = loadTeamOrderState(prefs, gson)
+        var orderBaselineGbl = loadedOrderState.gblBaselineOrder
+        var orderUpdatedGbl = loadedOrderState.gblLocalUpdatedAt
+        var orderLastRemoteGbl = loadedOrderState.gblLastSyncedRemoteUpdatedAt
+        var orderBaselineShow6 = loadedOrderState.show6BaselineOrder
+        var orderUpdatedShow6 = loadedOrderState.show6LocalUpdatedAt
+        var orderLastRemoteShow6 = loadedOrderState.show6LastSyncedRemoteUpdatedAt
 
         val teamsToPush: MutableList<OverlayService.Companion.SyncTeamPresetRecord> = ArrayList()
         val deletedIdsToPush: LinkedHashSet<String> = LinkedHashSet()
@@ -869,7 +1314,10 @@ internal object TeamSyncReconciler {
             }
         }
 
-        for (c in conflicts) {
+        val itemConflicts = conflicts.filter { it.kind != TeamDeltaConflictKind.TEAM_ORDER_CONFLICT }
+        val orderConflicts = conflicts.filter { it.kind == TeamDeltaConflictKind.TEAM_ORDER_CONFLICT }
+
+        for (c in itemConflicts) {
             val choice = chosenMap[c.conflictKey] ?: c.recommendedChoice
             val mode = normTeamCombatMode(c.combatMode, c.localTeam?.id ?: c.remoteTeam?.id ?: c.deletedMeta?.id, c.localTeam?.league ?: c.remoteTeam?.league)
             val targetList = listFor(mode)
@@ -1068,6 +1516,80 @@ internal object TeamSyncReconciler {
             }
         }
 
+        var pushGblOrder = false
+        var forceGblOrder = false
+        var pushShow6Order = false
+        var forceShow6Order = false
+
+        for (c in orderConflicts) {
+            val choice = chosenMap[c.conflictKey] ?: c.recommendedChoice
+            val mode = normTeamCombatMode(c.combatMode, null, null)
+            val curList = if (mode == "show6") show6Teams else gblTeams
+            val curIds = curList.map { it.id }
+            val chosenPrimary = if (choice == TeamDeltaResolutionChoice.USE_LOCAL) c.localOrderIds else c.remoteOrderIds
+            val reordered = applyReferenceOrder(curList, chosenPrimary, curIds).toMutableList()
+            val reorderedIds = reordered.map { it.id }
+            if (mode == "show6") {
+                show6Teams = reordered
+                orderBaselineShow6 = reorderedIds
+                if (choice == TeamDeltaResolutionChoice.USE_LOCAL) {
+                    val bump = max(nowMs, max(c.localOrderUpdatedAt, c.remoteOrderUpdatedAt) + 1L)
+                    orderUpdatedShow6 = bump
+                    orderLastRemoteShow6 = max(orderLastRemoteShow6, c.remoteOrderUpdatedAt)
+                    pushShow6Order = true
+                    forceShow6Order = true
+                } else {
+                    val remUpd = c.remoteOrderUpdatedAt
+                    orderUpdatedShow6 = max(remUpd, nowMs)
+                    orderLastRemoteShow6 = max(orderLastRemoteShow6, remUpd)
+                    if (remUpd <= 0L) {
+                        pushShow6Order = true
+                        forceShow6Order = true
+                    }
+                }
+            } else {
+                gblTeams = reordered
+                orderBaselineGbl = reorderedIds
+                if (choice == TeamDeltaResolutionChoice.USE_LOCAL) {
+                    val bump = max(nowMs, max(c.localOrderUpdatedAt, c.remoteOrderUpdatedAt) + 1L)
+                    orderUpdatedGbl = bump
+                    orderLastRemoteGbl = max(orderLastRemoteGbl, c.remoteOrderUpdatedAt)
+                    pushGblOrder = true
+                    forceGblOrder = true
+                } else {
+                    val remUpd = c.remoteOrderUpdatedAt
+                    orderUpdatedGbl = max(remUpd, nowMs)
+                    orderLastRemoteGbl = max(orderLastRemoteGbl, remUpd)
+                    if (remUpd <= 0L) {
+                        pushGblOrder = true
+                        forceGblOrder = true
+                    }
+                }
+            }
+        }
+
+        val nextOrderState = TeamOrderLocalState(
+            hasOrderBaseline = true,
+            gblBaselineOrder = orderBaselineGbl,
+            gblLocalUpdatedAt = orderUpdatedGbl,
+            gblLastSyncedRemoteUpdatedAt = orderLastRemoteGbl,
+            show6BaselineOrder = orderBaselineShow6,
+            show6LocalUpdatedAt = orderUpdatedShow6,
+            show6LastSyncedRemoteUpdatedAt = orderLastRemoteShow6
+        )
+
+        val teamOrderToPush: TeamOrderWirePayload? =
+            if (pushGblOrder || pushShow6Order || teamsToPush.isNotEmpty() || deletedIdsToPush.isNotEmpty()) {
+                TeamOrderWirePayload(
+                    gbl = gblTeams.map { it.id },
+                    gblUpdatedAt = if (pushGblOrder) max(orderUpdatedGbl, nowMs) else orderUpdatedGbl,
+                    show6 = show6Teams.map { it.id },
+                    show6UpdatedAt = if (pushShow6Order) max(orderUpdatedShow6, nowMs) else orderUpdatedShow6,
+                    forceGbl = forceGblOrder,
+                    forceShow6 = forceShow6Order
+                )
+            } else null
+
         val editor = prefs.edit()
         editor.putString(OverlayService.PREFS_KEY_PERSISTENT_TEAMS, gson.toJson(gblTeams))
         editor.putString(OverlayService.PREFS_KEY_SHOW6_PRESETS_OF_3, gson.toJson(show6Teams))
@@ -1131,12 +1653,14 @@ internal object TeamSyncReconciler {
 
         saveTeamBaselines(editor, gson, baselines)
         saveDeletedTeamMeta(editor, gson, delMetaMap)
+        saveTeamOrderState(editor, gson, nextOrderState)
         editor.apply()
 
         return ResolvedTeamPushBatch(
             teamsToPush = teamsToPush.distinctBy { it.id },
             deletedTeamIds = deletedIdsToPush.toList(),
-            deletedTeamTimestamps = deletedTimestampsToPush
+            deletedTeamTimestamps = deletedTimestampsToPush,
+            teamOrderToPush = teamOrderToPush
         )
     }
 }

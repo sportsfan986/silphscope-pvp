@@ -590,7 +590,7 @@
                     android:layout_height="wrap_content"
                     android:orientation="horizontal">
 
-                    <EditText
+                    <AutoCompleteTextView
                         android:id="@+id/edit_p1_fast"
                         android:layout_width="0dp"
                         android:layout_height="36dp"
@@ -598,12 +598,16 @@
                         android:background="#0f172a"
                         android:paddingHorizontal="6dp"
                         android:layout_marginEnd="4dp"
+                        android:completionThreshold="1"
+                        android:dropDownWidth="250dp"
+                        android:inputType="textCapWords"
+                        android:singleLine="true"
                         android:textColor="#f8fafc"
                         android:textColorHint="#94a3b8"
                         android:textSize="11.5sp"
                         android:hint="Fast (auto)" />
 
-                    <EditText
+                    <AutoCompleteTextView
                         android:id="@+id/edit_p1_c1"
                         android:layout_width="0dp"
                         android:layout_height="36dp"
@@ -611,18 +615,26 @@
                         android:background="#0f172a"
                         android:paddingHorizontal="6dp"
                         android:layout_marginEnd="4dp"
+                        android:completionThreshold="1"
+                        android:dropDownWidth="250dp"
+                        android:inputType="textCapWords"
+                        android:singleLine="true"
                         android:textColor="#f8fafc"
                         android:textColorHint="#94a3b8"
                         android:textSize="11.5sp"
                         android:hint="Charged 1" />
 
-                    <EditText
+                    <AutoCompleteTextView
                         android:id="@+id/edit_p1_c2"
                         android:layout_width="0dp"
                         android:layout_height="36dp"
                         android:layout_weight="1"
                         android:background="#0f172a"
                         android:paddingHorizontal="6dp"
+                        android:completionThreshold="1"
+                        android:dropDownWidth="250dp"
+                        android:inputType="textCapWords"
+                        android:singleLine="true"
                         android:textColor="#f8fafc"
                         android:textColorHint="#94a3b8"
                         android:textSize="11.5sp"
@@ -955,7 +967,7 @@
                     android:layout_height="wrap_content"
                     android:orientation="horizontal">
 
-                    <EditText
+                    <AutoCompleteTextView
                         android:id="@+id/edit_p2_fast"
                         android:layout_width="0dp"
                         android:layout_height="36dp"
@@ -963,12 +975,16 @@
                         android:background="#0f172a"
                         android:paddingHorizontal="6dp"
                         android:layout_marginEnd="4dp"
+                        android:completionThreshold="1"
+                        android:dropDownWidth="250dp"
+                        android:inputType="textCapWords"
+                        android:singleLine="true"
                         android:textColor="#f8fafc"
                         android:textColorHint="#94a3b8"
                         android:textSize="11.5sp"
                         android:hint="Fast (auto)" />
 
-                    <EditText
+                    <AutoCompleteTextView
                         android:id="@+id/edit_p2_c1"
                         android:layout_width="0dp"
                         android:layout_height="36dp"
@@ -976,18 +992,26 @@
                         android:background="#0f172a"
                         android:paddingHorizontal="6dp"
                         android:layout_marginEnd="4dp"
+                        android:completionThreshold="1"
+                        android:dropDownWidth="250dp"
+                        android:inputType="textCapWords"
+                        android:singleLine="true"
                         android:textColor="#f8fafc"
                         android:textColorHint="#94a3b8"
                         android:textSize="11.5sp"
                         android:hint="Charged 1" />
 
-                    <EditText
+                    <AutoCompleteTextView
                         android:id="@+id/edit_p2_c2"
                         android:layout_width="0dp"
                         android:layout_height="36dp"
                         android:layout_weight="1"
                         android:background="#0f172a"
                         android:paddingHorizontal="6dp"
+                        android:completionThreshold="1"
+                        android:dropDownWidth="250dp"
+                        android:inputType="textCapWords"
+                        android:singleLine="true"
                         android:textColor="#f8fafc"
                         android:textColorHint="#94a3b8"
                         android:textSize="11.5sp"
@@ -1319,7 +1343,7 @@
                     android:layout_height="wrap_content"
                     android:orientation="horizontal">
 
-                    <EditText
+                    <AutoCompleteTextView
                         android:id="@+id/edit_p3_fast"
                         android:layout_width="0dp"
                         android:layout_height="36dp"
@@ -1327,12 +1351,16 @@
                         android:background="#0f172a"
                         android:paddingHorizontal="6dp"
                         android:layout_marginEnd="4dp"
+                        android:completionThreshold="1"
+                        android:dropDownWidth="250dp"
+                        android:inputType="textCapWords"
+                        android:singleLine="true"
                         android:textColor="#f8fafc"
                         android:textColorHint="#94a3b8"
                         android:textSize="11.5sp"
                         android:hint="Fast (auto)" />
 
-                    <EditText
+                    <AutoCompleteTextView
                         android:id="@+id/edit_p3_c1"
                         android:layout_width="0dp"
                         android:layout_height="36dp"
@@ -1340,18 +1368,26 @@
                         android:background="#0f172a"
                         android:paddingHorizontal="6dp"
                         android:layout_marginEnd="4dp"
+                        android:completionThreshold="1"
+                        android:dropDownWidth="250dp"
+                        android:inputType="textCapWords"
+                        android:singleLine="true"
                         android:textColor="#f8fafc"
                         android:textColorHint="#94a3b8"
                         android:textSize="11.5sp"
                         android:hint="Charged 1" />
 
-                    <EditText
+                    <AutoCompleteTextView
                         android:id="@+id/edit_p3_c2"
                         android:layout_width="0dp"
                         android:layout_height="36dp"
                         android:layout_weight="1"
                         android:background="#0f172a"
                         android:paddingHorizontal="6dp"
+                        android:completionThreshold="1"
+                        android:dropDownWidth="250dp"
+                        android:inputType="textCapWords"
+                        android:singleLine="true"
                         android:textColor="#f8fafc"
                         android:textColorHint="#94a3b8"
                         android:textSize="11.5sp"

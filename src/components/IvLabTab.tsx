@@ -47,6 +47,7 @@ import {
 } from "../data/gblData";
 import type { GblSeasonInfo, WebBattleLogEntry } from "./AppThemeAndModels";
 import { IvTripletInput, type IvTripletChangePayload } from "./IvTripletInput";
+import { MoveAutocompleteInput } from "./MoveAutocompleteInput";
 import { PokemonSprite } from "./PokemonSprite";
 
 export interface IvLabTabProps {
@@ -970,42 +971,37 @@ export function IvLabTab({
 
                       {/* Candidate Moveset */}
                       <div className="grid grid-cols-3 gap-1.5">
-                        <select
-                          aria-label="Fast Move"
+                        <MoveAutocompleteInput
+                          kind="fast"
+                          speciesName={formatSpeciesDisplayName(committedSpecies, cand.isShadow)}
+                          league={primaryLeague}
                           value={cand.fastMove || ""}
-                          onChange={(e) => updateCand({ fastMove: e.target.value })}
-                          className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-semibold text-slate-200 focus:outline-none"
-                        >
-                          {movePool.fastMoves.map((fm) => (
-                            <option key={fm.name} value={fm.name}>
-                              {fm.name}
-                            </option>
-                          ))}
-                        </select>
-                        <select
-                          aria-label="Charged Move 1"
+                          onChange={(mv) => updateCand({ fastMove: mv })}
+                          placeholder="Fast Move"
+                          ariaLabel="Fast Move"
+                          className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-semibold text-slate-200 focus:border-sky-400 focus:outline-none"
+                        />
+                        <MoveAutocompleteInput
+                          kind="charged"
+                          speciesName={formatSpeciesDisplayName(committedSpecies, cand.isShadow)}
+                          league={primaryLeague}
                           value={cand.chargedMove1 || ""}
-                          onChange={(e) => updateCand({ chargedMove1: e.target.value })}
-                          className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-semibold text-slate-200 focus:outline-none"
-                        >
-                          {movePool.chargedMoves.map((cm) => (
-                            <option key={cm.name} value={cm.name}>
-                              {cm.name}
-                            </option>
-                          ))}
-                        </select>
-                        <select
-                          aria-label="Charged Move 2"
+                          onChange={(mv) => updateCand({ chargedMove1: mv })}
+                          placeholder="Charged 1"
+                          ariaLabel="Charged Move 1"
+                          className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-semibold text-slate-200 focus:border-sky-400 focus:outline-none"
+                        />
+                        <MoveAutocompleteInput
+                          kind="charged"
+                          align="right"
+                          speciesName={formatSpeciesDisplayName(committedSpecies, cand.isShadow)}
+                          league={primaryLeague}
                           value={cand.chargedMove2 || ""}
-                          onChange={(e) => updateCand({ chargedMove2: e.target.value })}
-                          className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-semibold text-slate-200 focus:outline-none"
-                        >
-                          {movePool.chargedMoves.map((cm) => (
-                            <option key={cm.name} value={cm.name}>
-                              {cm.name}
-                            </option>
-                          ))}
-                        </select>
+                          onChange={(mv) => updateCand({ chargedMove2: mv })}
+                          placeholder="Charged 2"
+                          ariaLabel="Charged Move 2"
+                          className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-semibold text-slate-200 focus:border-sky-400 focus:outline-none"
+                        />
                       </div>
                     </div>
                   );
@@ -2071,42 +2067,36 @@ export function IvLabTab({
             />
 
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 items-center">
-              <select
-                aria-label="Built Fast Move"
+              <MoveAutocompleteInput
+                kind="fast"
+                speciesName={formatSpeciesDisplayName(builtSpeciesInput, builtIsShadow)}
+                league={builtLeague}
                 value={builtFastMove}
-                onChange={(e) => setBuiltFastMove(e.target.value)}
-                className="rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-semibold text-white"
-              >
-                {builtMovePool.fastMoves.map((fm) => (
-                  <option key={fm.name} value={fm.name}>
-                    {fm.name}
-                  </option>
-                ))}
-              </select>
-              <select
-                aria-label="Built Charged Move 1"
+                onChange={setBuiltFastMove}
+                placeholder="Fast Move"
+                ariaLabel="Built Fast Move"
+                className="rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-semibold text-white focus:border-indigo-400 focus:outline-none"
+              />
+              <MoveAutocompleteInput
+                kind="charged"
+                speciesName={formatSpeciesDisplayName(builtSpeciesInput, builtIsShadow)}
+                league={builtLeague}
                 value={builtC1Move}
-                onChange={(e) => setBuiltC1Move(e.target.value)}
-                className="rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-semibold text-white"
-              >
-                {builtMovePool.chargedMoves.map((cm) => (
-                  <option key={cm.name} value={cm.name}>
-                    {cm.name}
-                  </option>
-                ))}
-              </select>
-              <select
-                aria-label="Built Charged Move 2"
+                onChange={setBuiltC1Move}
+                placeholder="Charged Move 1"
+                ariaLabel="Built Charged Move 1"
+                className="rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-semibold text-white focus:border-indigo-400 focus:outline-none"
+              />
+              <MoveAutocompleteInput
+                kind="charged"
+                speciesName={formatSpeciesDisplayName(builtSpeciesInput, builtIsShadow)}
+                league={builtLeague}
                 value={builtC2Move}
-                onChange={(e) => setBuiltC2Move(e.target.value)}
-                className="rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-semibold text-white"
-              >
-                {builtMovePool.chargedMoves.map((cm) => (
-                  <option key={cm.name} value={cm.name}>
-                    {cm.name}
-                  </option>
-                ))}
-              </select>
+                onChange={setBuiltC2Move}
+                placeholder="Charged Move 2"
+                ariaLabel="Built Charged Move 2"
+                className="rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-semibold text-white focus:border-indigo-400 focus:outline-none"
+              />
 
               <div className="flex items-center gap-2">
                 <button

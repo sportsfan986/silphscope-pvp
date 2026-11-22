@@ -2,6 +2,7 @@ import type { TeamMember, TeamPreset } from './pokemonDb';
 
 export const TEAM_SYNC_BASELINES_STORAGE_KEY = 'gbl_d1_team_sync_baselines_v1';
 export const DELETED_TEAM_META_STORAGE_KEY = 'gbl_deleted_team_meta_v1';
+export const TEAM_ORDER_STATE_STORAGE_KEY = 'gbl_d1_team_order_state_v1';
 
 export const FACTORY_DEFAULT_TEAM_IDS = new Set<string>([
   'preset-ml-1',
@@ -22,6 +23,25 @@ export interface TeamSyncBaselineRecord {
   updatedAt: number;
 }
 
+export interface TeamOrderWirePayload {
+  gbl: string[];
+  gblUpdatedAt: number;
+  show6: string[];
+  show6UpdatedAt: number;
+  forceGbl?: boolean;
+  forceShow6?: boolean;
+}
+
+export interface TeamOrderLocalState {
+  hasOrderBaseline: boolean;
+  gblBaselineOrder: string[];
+  gblLocalUpdatedAt: number;
+  gblLastSyncedRemoteUpdatedAt: number;
+  show6BaselineOrder: string[];
+  show6LocalUpdatedAt: number;
+  show6LastSyncedRemoteUpdatedAt: number;
+}
+
 export interface DeletedTeamMetaRecord {
   id: string;
   name: string;
@@ -35,7 +55,8 @@ export type TeamDeltaConflictKind =
   | 'AMBIGUOUS_DIFF'
   | 'REMOTE_DELETED_LOCAL_ACTIVE'
   | 'LOCAL_DELETED_REMOTE_ACTIVE'
-  | 'DUPLICATE_LINEUP_DIFF_ID';
+  | 'DUPLICATE_LINEUP_DIFF_ID'
+  | 'TEAM_ORDER_CONFLICT';
 
 export type TeamDeltaResolutionChoice =
   | 'USE_CLOUD'
@@ -58,6 +79,12 @@ export interface TeamSyncDeltaConflict {
   diffLines: string[];
   availableChoices: TeamDeltaResolutionChoice[];
   recommendedChoice: TeamDeltaResolutionChoice;
+  localOrderIds?: string[];
+  remoteOrderIds?: string[];
+  localOrderUpdatedAt?: number;
+  remoteOrderUpdatedAt?: number;
+  localOrderPreview?: string[];
+  remoteOrderPreview?: string[];
 }
 
 export interface TeamReconcileResult {
@@ -66,9 +93,12 @@ export interface TeamReconcileResult {
   deletedTeamIds: string[];
   updatedBaselines: Record<string, TeamSyncBaselineRecord>;
   updatedDeletedMeta: Record<string, DeletedTeamMetaRecord>;
+  updatedOrderState: TeamOrderLocalState;
   newOrUpdatedCount: number;
   mutatedLocally: boolean;
   autoPushLocalTeams: TeamPreset[];
+  shouldPushTeamOrderGbl: boolean;
+  shouldPushTeamOrderShow6: boolean;
   conflicts: TeamSyncDeltaConflict[];
 }
 
@@ -293,6 +323,333 @@ function buildConcurrentEditChoices(
   };
 }
 
+function sanitizeOrderIdList(ids?: string[] | null): string[] {
+  if (!Array.isArray(ids)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of ids) {
+    const id = String(raw ?? '').trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+    if (out.length >= 400) break;
+  }
+  return out;
+}
+
+export function computeTeamOrderDigest(gblIds: string[], show6Ids: string[]): string {
+  const cleanGbl = sanitizeOrderIdList(gblIds);
+  const cleanShow6 = sanitizeOrderIdList(show6Ids);
+  const payload = `${cleanGbl.join(',')}|${cleanShow6.join(',')}`;
+  let h1 = 0x811c9dc5 | 0;
+  let h2 = 0x9e3779b9 | 0;
+  for (let i = 0; i < payload.length; i++) {
+    const ch = payload.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 0x01000193);
+    h2 = Math.imul(h2 ^ (ch + 1), 0x85ebca6b | 0);
+  }
+  const hex1 = (h1 >>> 0).toString(16).padStart(8, '0');
+  const hex2 = (h2 >>> 0).toString(16).padStart(8, '0');
+  return `${cleanGbl.length}:${cleanShow6.length}:${hex1}${hex2}`;
+}
+
+export function applyReferenceOrder(
+  teams: TeamPreset[],
+  primaryOrderIds: string[],
+  fallbackOrderIds: string[] = []
+): TeamPreset[] {
+  const byId = new Map<string, TeamPreset>();
+  for (const t of teams) {
+    if (t?.id && !byId.has(t.id)) byId.set(t.id, t);
+  }
+  const placedIds: string[] = [];
+  const placedSet = new Set<string>();
+  for (const id of primaryOrderIds) {
+    if (byId.has(id) && !placedSet.has(id)) {
+      placedSet.add(id);
+      placedIds.push(id);
+    }
+  }
+  const orderedFallback = sanitizeOrderIdList([...fallbackOrderIds, ...teams.map((t) => t.id)]);
+  for (let idx = 0; idx < orderedFallback.length; idx++) {
+    const id = orderedFallback[idx];
+    if (!byId.has(id) || placedSet.has(id)) continue;
+    let insertPos = placedIds.length;
+    for (let j = idx + 1; j < orderedFallback.length; j++) {
+      const nextId = orderedFallback[j];
+      const foundPos = placedIds.indexOf(nextId);
+      if (foundPos >= 0) {
+        insertPos = foundPos;
+        break;
+      }
+    }
+    placedIds.splice(insertPos, 0, id);
+    placedSet.add(id);
+  }
+  return placedIds.map((id) => byId.get(id)!).filter(Boolean);
+}
+
+function arraysEqualStr(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function buildOrderPreviewList(ids: string[], teamById: Map<string, TeamPreset>): string[] {
+  const top = ids.slice(0, 6).map((id, idx) => {
+    const t = teamById.get(id);
+    return `#${idx + 1} ${t?.name || id}`;
+  });
+  if (ids.length > 6) {
+    top.push(`+${ids.length - 6} more`);
+  }
+  return top;
+}
+
+function describeOrderDiffLines(
+  localOrderedIds: string[],
+  remoteOrderedIds: string[],
+  teamById: Map<string, TeamPreset>
+): string[] {
+  const lines: string[] = [];
+  const maxLen = Math.min(localOrderedIds.length, remoteOrderedIds.length);
+  for (let i = 0; i < maxLen && lines.length < 4; i++) {
+    const lid = localOrderedIds[i];
+    const rid = remoteOrderedIds[i];
+    if (lid !== rid) {
+      const lName = teamById.get(lid)?.name || lid;
+      const rName = teamById.get(rid)?.name || rid;
+      lines.push(`Position #${i + 1}: Local "${lName}" vs Cloud "${rName}"`);
+    }
+  }
+  if (lines.length === 0) {
+    lines.push('Team positions differ between this device and Cloud.');
+  }
+  return lines;
+}
+
+function defaultEmptyTeamOrderState(): TeamOrderLocalState {
+  return {
+    hasOrderBaseline: false,
+    gblBaselineOrder: [],
+    gblLocalUpdatedAt: 0,
+    gblLastSyncedRemoteUpdatedAt: 0,
+    show6BaselineOrder: [],
+    show6LocalUpdatedAt: 0,
+    show6LastSyncedRemoteUpdatedAt: 0
+  };
+}
+
+function reconcileSingleModeOrder({
+  localModeTeams,
+  finalModeTeams,
+  baselineOrder,
+  hasOrderBaseline,
+  localUpdatedAt,
+  lastSyncedRemoteUpdatedAt,
+  remoteOrderIds,
+  remoteUpdatedAt,
+  hasRemoteOrderPayload,
+  mode,
+  nowMs
+}: {
+  localModeTeams: TeamPreset[];
+  finalModeTeams: TeamPreset[];
+  baselineOrder: string[];
+  hasOrderBaseline: boolean;
+  localUpdatedAt: number;
+  lastSyncedRemoteUpdatedAt: number;
+  remoteOrderIds: string[];
+  remoteUpdatedAt: number;
+  hasRemoteOrderPayload: boolean;
+  mode: 'gbl' | 'show6';
+  nowMs: number;
+}): {
+  orderedTeams: TeamPreset[];
+  nextBaseline: string[];
+  nextLocalUpdatedAt: number;
+  nextLastSyncedRemoteUpdatedAt: number;
+  shouldPushOrder: boolean;
+  orderMutatedLocally: boolean;
+  conflict: TeamSyncDeltaConflict | null;
+} {
+  const localRawIds = localModeTeams.map((t) => t.id).filter(Boolean);
+  const finalIds = finalModeTeams.map((t) => t.id).filter(Boolean);
+  const finalSet = new Set(finalIds);
+
+  if (!hasRemoteOrderPayload) {
+    const kept = applyReferenceOrder(finalModeTeams, localRawIds, finalIds);
+    const keptIds = kept.map((t) => t.id);
+    return {
+      orderedTeams: kept,
+      nextBaseline: hasOrderBaseline ? baselineOrder : keptIds,
+      nextLocalUpdatedAt: localUpdatedAt,
+      nextLastSyncedRemoteUpdatedAt: lastSyncedRemoteUpdatedAt,
+      shouldPushOrder: false,
+      orderMutatedLocally: false,
+      conflict: null
+    };
+  }
+
+  const teamById = new Map<string, TeamPreset>(finalModeTeams.map((t) => [t.id, t]));
+  const L_inFinal = localRawIds.filter((id) => finalSet.has(id));
+  const R_inFinal = sanitizeOrderIdList(remoteOrderIds).filter((id) => finalSet.has(id));
+  const R_set = new Set(R_inFinal);
+  const L_set = new Set(L_inFinal);
+  const commonSet = new Set(L_inFinal.filter((id) => R_set.has(id)));
+  const L = L_inFinal.filter((id) => commonSet.has(id));
+  const R = R_inFinal.filter((id) => commonSet.has(id));
+  const B = sanitizeOrderIdList(baselineOrder).filter((id) => commonSet.has(id));
+  const hasLocalOnlyAddition = finalIds.some((id) => !R_set.has(id));
+  const allLocalFactory = localModeTeams.length === 0 || localModeTeams.every((t) => isUntouchedFactoryPreset(t));
+
+  if (R_inFinal.length === 0) {
+    const ordered = applyReferenceOrder(finalModeTeams, L_inFinal, finalIds);
+    const orderedIds = ordered.map((t) => t.id);
+    const needPush = orderedIds.length > 0 && (localUpdatedAt > 0 || !hasOrderBaseline);
+    return {
+      orderedTeams: ordered,
+      nextBaseline: needPush && hasOrderBaseline ? baselineOrder : orderedIds,
+      nextLocalUpdatedAt: needPush ? Math.max(localUpdatedAt, nowMs) : localUpdatedAt,
+      nextLastSyncedRemoteUpdatedAt: lastSyncedRemoteUpdatedAt,
+      shouldPushOrder: needPush,
+      orderMutatedLocally: !arraysEqualStr(orderedIds, L_inFinal),
+      conflict: null
+    };
+  }
+
+  if (commonSet.size <= 1 || arraysEqualStr(L, R)) {
+    const primary = L_set.size === 0 ? R_inFinal : R_inFinal;
+    const ordered = applyReferenceOrder(finalModeTeams, primary, L_inFinal);
+    const orderedIds = ordered.map((t) => t.id);
+    const pushForNew = hasLocalOnlyAddition && !allLocalFactory;
+    return {
+      orderedTeams: ordered,
+      nextBaseline: pushForNew && hasOrderBaseline ? baselineOrder : orderedIds,
+      nextLocalUpdatedAt: pushForNew ? Math.max(localUpdatedAt, nowMs) : Math.max(localUpdatedAt, remoteUpdatedAt),
+      nextLastSyncedRemoteUpdatedAt: Math.max(lastSyncedRemoteUpdatedAt, remoteUpdatedAt),
+      shouldPushOrder: pushForNew,
+      orderMutatedLocally: !arraysEqualStr(orderedIds, L_inFinal),
+      conflict: null
+    };
+  }
+
+  // Genuine order difference on 2+ common active teams (L !== R)
+  const localOrdered = applyReferenceOrder(finalModeTeams, L_inFinal, R_inFinal);
+  const remoteOrdered = applyReferenceOrder(finalModeTeams, R_inFinal, L_inFinal);
+  const localOrderedIds = localOrdered.map((t) => t.id);
+  const remoteOrderedIds = remoteOrdered.map((t) => t.id);
+
+  if (hasOrderBaseline && B.length >= 2) {
+    const localReordered = !arraysEqualStr(L, B);
+    const remoteReordered = !arraysEqualStr(R, B);
+
+    if (!localReordered && remoteReordered) {
+      return {
+        orderedTeams: remoteOrdered,
+        nextBaseline: remoteOrderedIds,
+        nextLocalUpdatedAt: Math.max(localUpdatedAt, remoteUpdatedAt),
+        nextLastSyncedRemoteUpdatedAt: Math.max(lastSyncedRemoteUpdatedAt, remoteUpdatedAt),
+        shouldPushOrder: false,
+        orderMutatedLocally: !arraysEqualStr(remoteOrderedIds, L_inFinal),
+        conflict: null
+      };
+    }
+
+    if (localReordered && !remoteReordered) {
+      return {
+        orderedTeams: localOrdered,
+        nextBaseline: baselineOrder,
+        nextLocalUpdatedAt: Math.max(localUpdatedAt, nowMs, remoteUpdatedAt + 1),
+        nextLastSyncedRemoteUpdatedAt: Math.max(lastSyncedRemoteUpdatedAt, remoteUpdatedAt),
+        shouldPushOrder: true,
+        orderMutatedLocally: !arraysEqualStr(localOrderedIds, L_inFinal),
+        conflict: null
+      };
+    }
+
+    // Both reordered independently -> TEAM_ORDER_CONFLICT
+    return {
+      orderedTeams: localOrdered,
+      nextBaseline: baselineOrder,
+      nextLocalUpdatedAt: localUpdatedAt,
+      nextLastSyncedRemoteUpdatedAt: lastSyncedRemoteUpdatedAt,
+      shouldPushOrder: false,
+      orderMutatedLocally: false,
+      conflict: {
+        conflictKey: `team_order|${mode}`,
+        kind: 'TEAM_ORDER_CONFLICT',
+        combatMode: mode,
+        localTeam: null,
+        remoteTeam: null,
+        deletedMeta: null,
+        diffLines: describeOrderDiffLines(localOrderedIds, remoteOrderedIds, teamById),
+        availableChoices: ['USE_CLOUD', 'USE_LOCAL'],
+        recommendedChoice: remoteUpdatedAt >= localUpdatedAt ? 'USE_CLOUD' : 'USE_LOCAL',
+        localOrderIds: localOrderedIds,
+        remoteOrderIds: remoteOrderedIds,
+        localOrderUpdatedAt: localUpdatedAt,
+        remoteOrderUpdatedAt: remoteUpdatedAt,
+        localOrderPreview: buildOrderPreviewList(localOrderedIds, teamById),
+        remoteOrderPreview: buildOrderPreviewList(remoteOrderedIds, teamById)
+      }
+    };
+  }
+
+  // First upgrade / no baseline with >= 2 common teams
+  if (allLocalFactory || (remoteUpdatedAt > 0 && localUpdatedAt === 0)) {
+    return {
+      orderedTeams: remoteOrdered,
+      nextBaseline: remoteOrderedIds,
+      nextLocalUpdatedAt: Math.max(localUpdatedAt, remoteUpdatedAt),
+      nextLastSyncedRemoteUpdatedAt: Math.max(lastSyncedRemoteUpdatedAt, remoteUpdatedAt),
+      shouldPushOrder: false,
+      orderMutatedLocally: !arraysEqualStr(remoteOrderedIds, L_inFinal),
+      conflict: null
+    };
+  }
+
+  if (localUpdatedAt > 0 && remoteUpdatedAt === 0) {
+    return {
+      orderedTeams: localOrdered,
+      nextBaseline: baselineOrder,
+      nextLocalUpdatedAt: Math.max(localUpdatedAt, nowMs),
+      nextLastSyncedRemoteUpdatedAt: lastSyncedRemoteUpdatedAt,
+      shouldPushOrder: true,
+      orderMutatedLocally: !arraysEqualStr(localOrderedIds, L_inFinal),
+      conflict: null
+    };
+  }
+
+  return {
+    orderedTeams: localOrdered,
+    nextBaseline: baselineOrder,
+    nextLocalUpdatedAt: localUpdatedAt,
+    nextLastSyncedRemoteUpdatedAt: lastSyncedRemoteUpdatedAt,
+    shouldPushOrder: false,
+    orderMutatedLocally: false,
+    conflict: {
+      conflictKey: `team_order|${mode}`,
+      kind: 'TEAM_ORDER_CONFLICT',
+      combatMode: mode,
+      localTeam: null,
+      remoteTeam: null,
+      deletedMeta: null,
+      diffLines: describeOrderDiffLines(localOrderedIds, remoteOrderedIds, teamById),
+      availableChoices: ['USE_CLOUD', 'USE_LOCAL'],
+      recommendedChoice: remoteUpdatedAt >= localUpdatedAt ? 'USE_CLOUD' : 'USE_LOCAL',
+      localOrderIds: localOrderedIds,
+      remoteOrderIds: remoteOrderedIds,
+      localOrderUpdatedAt: localUpdatedAt,
+      remoteOrderUpdatedAt: remoteUpdatedAt,
+      localOrderPreview: buildOrderPreviewList(localOrderedIds, teamById),
+      remoteOrderPreview: buildOrderPreviewList(remoteOrderedIds, teamById)
+    }
+  };
+}
+
 export function reconcileAllTeamsThreeWay({
   localGblTeams,
   localShow6Teams,
@@ -303,7 +660,9 @@ export function reconcileAllTeamsThreeWay({
   remoteUpsertedTeams,
   remoteDeletedTeamIds,
   remoteDeletedMeta,
-  isFullRemoteSnapshot
+  isFullRemoteSnapshot,
+  localOrderState = null,
+  remoteTeamOrder = null
 }: {
   localGblTeams: TeamPreset[];
   localShow6Teams: TeamPreset[];
@@ -315,14 +674,19 @@ export function reconcileAllTeamsThreeWay({
   remoteDeletedTeamIds: string[];
   remoteDeletedMeta: Record<string, DeletedTeamMetaRecord>;
   isFullRemoteSnapshot: boolean;
+  localOrderState?: TeamOrderLocalState | null;
+  remoteTeamOrder?: TeamOrderWirePayload | null;
 }): TeamReconcileResult {
   const normLocalAll = new Map<string, TeamPreset>();
   const localOrderIds: string[] = [];
+  const origLocalGbl: TeamPreset[] = [];
+  const origLocalShow6: TeamPreset[] = [];
   for (const raw of localGblTeams) {
     const t = normalizePresetRecord(raw, 'gbl');
     if (t.id && !normLocalAll.has(t.id)) {
       normLocalAll.set(t.id, t);
       localOrderIds.push(t.id);
+      origLocalGbl.push(t);
     }
   }
   for (const raw of localShow6Teams) {
@@ -330,6 +694,7 @@ export function reconcileAllTeamsThreeWay({
     if (t.id && !normLocalAll.has(t.id)) {
       normLocalAll.set(t.id, t);
       localOrderIds.push(t.id);
+      origLocalShow6.push(t);
     }
   }
 
@@ -653,15 +1018,69 @@ export function reconcileAllTeamsThreeWay({
   }
 
   const allFinal = Array.from(finalTeamsMap.values());
+  const rawFinalGbl = allFinal.filter((t) => t.combatMode !== 'show6');
+  const rawFinalShow6 = allFinal.filter((t) => t.combatMode === 'show6');
+
+  const nowMs = Date.now();
+  const baseOrderState = localOrderState || defaultEmptyTeamOrderState();
+  const hasRemoteOrderPayload = Boolean(remoteTeamOrder);
+
+  const gblOrderRes = reconcileSingleModeOrder({
+    localModeTeams: origLocalGbl,
+    finalModeTeams: rawFinalGbl,
+    baselineOrder: baseOrderState.gblBaselineOrder || [],
+    hasOrderBaseline: Boolean(baseOrderState.hasOrderBaseline),
+    localUpdatedAt: Number(baseOrderState.gblLocalUpdatedAt) || 0,
+    lastSyncedRemoteUpdatedAt: Number(baseOrderState.gblLastSyncedRemoteUpdatedAt) || 0,
+    remoteOrderIds: remoteTeamOrder?.gbl || [],
+    remoteUpdatedAt: Number(remoteTeamOrder?.gblUpdatedAt) || 0,
+    hasRemoteOrderPayload,
+    mode: 'gbl',
+    nowMs
+  });
+
+  const show6OrderRes = reconcileSingleModeOrder({
+    localModeTeams: origLocalShow6,
+    finalModeTeams: rawFinalShow6,
+    baselineOrder: baseOrderState.show6BaselineOrder || [],
+    hasOrderBaseline: Boolean(baseOrderState.hasOrderBaseline),
+    localUpdatedAt: Number(baseOrderState.show6LocalUpdatedAt) || 0,
+    lastSyncedRemoteUpdatedAt: Number(baseOrderState.show6LastSyncedRemoteUpdatedAt) || 0,
+    remoteOrderIds: remoteTeamOrder?.show6 || [],
+    remoteUpdatedAt: Number(remoteTeamOrder?.show6UpdatedAt) || 0,
+    hasRemoteOrderPayload,
+    mode: 'show6',
+    nowMs
+  });
+
+  if (gblOrderRes.orderMutatedLocally || show6OrderRes.orderMutatedLocally) {
+    mutatedLocally = true;
+  }
+  if (gblOrderRes.conflict) conflicts.push(gblOrderRes.conflict);
+  if (show6OrderRes.conflict) conflicts.push(show6OrderRes.conflict);
+
+  const updatedOrderState: TeamOrderLocalState = {
+    hasOrderBaseline: hasRemoteOrderPayload ? true : Boolean(baseOrderState.hasOrderBaseline),
+    gblBaselineOrder: gblOrderRes.nextBaseline,
+    gblLocalUpdatedAt: gblOrderRes.nextLocalUpdatedAt,
+    gblLastSyncedRemoteUpdatedAt: gblOrderRes.nextLastSyncedRemoteUpdatedAt,
+    show6BaselineOrder: show6OrderRes.nextBaseline,
+    show6LocalUpdatedAt: show6OrderRes.nextLocalUpdatedAt,
+    show6LastSyncedRemoteUpdatedAt: show6OrderRes.nextLastSyncedRemoteUpdatedAt
+  };
+
   return {
-    gblTeams: allFinal.filter((t) => t.combatMode !== 'show6'),
-    show6Teams: allFinal.filter((t) => t.combatMode === 'show6'),
+    gblTeams: gblOrderRes.orderedTeams,
+    show6Teams: show6OrderRes.orderedTeams,
     deletedTeamIds: Array.from(localDelSet),
     updatedBaselines: nextBaselines,
     updatedDeletedMeta: nextDeletedMeta,
+    updatedOrderState,
     newOrUpdatedCount,
     mutatedLocally,
     autoPushLocalTeams: Array.from(new Map(autoPushTeams.map((t) => [t.id, t])).values()),
+    shouldPushTeamOrderGbl: gblOrderRes.shouldPushOrder,
+    shouldPushTeamOrderShow6: show6OrderRes.shouldPushOrder,
     conflicts
   };
 }
@@ -672,6 +1091,7 @@ export function applyTeamSyncConflictResolutions<TLog extends { presetId?: strin
   localDeletedTeamIds,
   localBaselines,
   localDeletedMeta,
+  localOrderState,
   gblLogs,
   show6Logs,
   conflicts,
@@ -682,6 +1102,7 @@ export function applyTeamSyncConflictResolutions<TLog extends { presetId?: strin
   localDeletedTeamIds: string[];
   localBaselines: Record<string, TeamSyncBaselineRecord>;
   localDeletedMeta: Record<string, DeletedTeamMetaRecord>;
+  localOrderState?: TeamOrderLocalState;
   gblLogs: TLog[];
   show6Logs: TLog[];
   conflicts: TeamSyncDeltaConflict[];
@@ -692,12 +1113,14 @@ export function applyTeamSyncConflictResolutions<TLog extends { presetId?: strin
   nextDeletedIds: string[];
   nextBaselines: Record<string, TeamSyncBaselineRecord>;
   nextDeletedMeta: Record<string, DeletedTeamMetaRecord>;
+  nextOrderState: TeamOrderLocalState;
   nextGblLogs: TLog[];
   nextShow6Logs: TLog[];
   logsChanged: boolean;
   teamsToPush: TeamPreset[];
   deletedTeamIds: string[];
   deletedTeamTimestamps: Record<string, number>;
+  teamOrderToPush: TeamOrderWirePayload | null;
   trashedLocalTeams: TeamPreset[];
 } {
   const nowMs = Date.now();
@@ -706,6 +1129,10 @@ export function applyTeamSyncConflictResolutions<TLog extends { presetId?: strin
   const delSet = new Set<string>(localDeletedTeamIds);
   const baselines: Record<string, TeamSyncBaselineRecord> = { ...localBaselines };
   const delMeta: Record<string, DeletedTeamMetaRecord> = { ...localDeletedMeta };
+  const orderState: TeamOrderLocalState = {
+    ...(localOrderState || loadTeamOrderStateWeb()),
+    hasOrderBaseline: true
+  };
 
   const teamsToPush: TeamPreset[] = [];
   const delIdsToPush = new Set<string>();
@@ -723,7 +1150,10 @@ export function applyTeamSyncConflictResolutions<TLog extends { presetId?: strin
     }
   };
 
-  for (const c of conflicts) {
+  const itemConflicts = conflicts.filter((c) => c.kind !== 'TEAM_ORDER_CONFLICT');
+  const orderConflicts = conflicts.filter((c) => c.kind === 'TEAM_ORDER_CONFLICT');
+
+  for (const c of itemConflicts) {
     const choice = chosenMap[c.conflictKey] || c.recommendedChoice;
     const mode = c.combatMode;
     const local = c.localTeam;
@@ -899,6 +1329,70 @@ export function applyTeamSyncConflictResolutions<TLog extends { presetId?: strin
     }
   }
 
+  let pushGblOrder = false;
+  let forceGblOrder = false;
+  let pushShow6Order = false;
+  let forceShow6Order = false;
+
+  for (const c of orderConflicts) {
+    const choice = chosenMap[c.conflictKey] || c.recommendedChoice;
+    const mode = c.combatMode;
+    const curArr = mode === 'show6' ? show6 : gbl;
+    const curIds = curArr.map((p) => p.id);
+    const chosenPrimary = choice === 'USE_LOCAL' ? c.localOrderIds || [] : c.remoteOrderIds || [];
+    const reordered = applyReferenceOrder(curArr, chosenPrimary, curIds);
+    const reorderedIds = reordered.map((p) => p.id);
+    if (mode === 'show6') {
+      show6 = reordered;
+      orderState.show6BaselineOrder = reorderedIds;
+      if (choice === 'USE_LOCAL') {
+        const bump = Math.max(nowMs, (c.localOrderUpdatedAt || 0) + 1, (c.remoteOrderUpdatedAt || 0) + 1);
+        orderState.show6LocalUpdatedAt = bump;
+        orderState.show6LastSyncedRemoteUpdatedAt = Math.max(orderState.show6LastSyncedRemoteUpdatedAt, c.remoteOrderUpdatedAt || 0);
+        pushShow6Order = true;
+        forceShow6Order = true;
+      } else {
+        const remUpd = c.remoteOrderUpdatedAt || 0;
+        orderState.show6LocalUpdatedAt = Math.max(remUpd, nowMs);
+        orderState.show6LastSyncedRemoteUpdatedAt = Math.max(orderState.show6LastSyncedRemoteUpdatedAt, remUpd);
+        if (remUpd <= 0) {
+          pushShow6Order = true;
+          forceShow6Order = true;
+        }
+      }
+    } else {
+      gbl = reordered;
+      orderState.gblBaselineOrder = reorderedIds;
+      if (choice === 'USE_LOCAL') {
+        const bump = Math.max(nowMs, (c.localOrderUpdatedAt || 0) + 1, (c.remoteOrderUpdatedAt || 0) + 1);
+        orderState.gblLocalUpdatedAt = bump;
+        orderState.gblLastSyncedRemoteUpdatedAt = Math.max(orderState.gblLastSyncedRemoteUpdatedAt, c.remoteOrderUpdatedAt || 0);
+        pushGblOrder = true;
+        forceGblOrder = true;
+      } else {
+        const remUpd = c.remoteOrderUpdatedAt || 0;
+        orderState.gblLocalUpdatedAt = Math.max(remUpd, nowMs);
+        orderState.gblLastSyncedRemoteUpdatedAt = Math.max(orderState.gblLastSyncedRemoteUpdatedAt, remUpd);
+        if (remUpd <= 0) {
+          pushGblOrder = true;
+          forceGblOrder = true;
+        }
+      }
+    }
+  }
+
+  const teamOrderToPush: TeamOrderWirePayload | null =
+    pushGblOrder || pushShow6Order || teamsToPush.length > 0 || delIdsToPush.size > 0
+      ? {
+          gbl: gbl.map((p) => p.id),
+          gblUpdatedAt: pushGblOrder ? orderState.gblLocalUpdatedAt || nowMs : orderState.gblLocalUpdatedAt,
+          show6: show6.map((p) => p.id),
+          show6UpdatedAt: pushShow6Order ? orderState.show6LocalUpdatedAt || nowMs : orderState.show6LocalUpdatedAt,
+          forceGbl: forceGblOrder || undefined,
+          forceShow6: forceShow6Order || undefined
+        }
+      : null;
+
   let logsChanged = false;
   const remapLogs = (arr: TLog[], map: Record<string, string>): TLog[] => {
     if (Object.keys(map).length === 0) return arr;
@@ -917,12 +1411,14 @@ export function applyTeamSyncConflictResolutions<TLog extends { presetId?: strin
     nextDeletedIds: Array.from(delSet),
     nextBaselines: baselines,
     nextDeletedMeta: delMeta,
+    nextOrderState: orderState,
     nextGblLogs: remapLogs(gblLogs, redirectByMode.gbl),
     nextShow6Logs: remapLogs(show6Logs, redirectByMode.show6),
     logsChanged,
     teamsToPush: Array.from(new Map(teamsToPush.map((t) => [t.id, t])).values()),
     deletedTeamIds: Array.from(delIdsToPush),
     deletedTeamTimestamps: delTimestampsToPush,
+    teamOrderToPush,
     trashedLocalTeams
   };
 }
@@ -954,6 +1450,57 @@ export function clearTeamBaselinesWeb(): void {
   try {
     localStorage.removeItem(TEAM_SYNC_BASELINES_STORAGE_KEY);
   } catch {}
+}
+
+export function loadTeamOrderStateWeb(): TeamOrderLocalState {
+  try {
+    const raw = localStorage.getItem(TEAM_ORDER_STATE_STORAGE_KEY);
+    if (!raw) return defaultEmptyTeamOrderState();
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return defaultEmptyTeamOrderState();
+    return {
+      hasOrderBaseline: Boolean(parsed.hasOrderBaseline),
+      gblBaselineOrder: sanitizeOrderIdList(parsed.gblBaselineOrder),
+      gblLocalUpdatedAt: Number(parsed.gblLocalUpdatedAt) || 0,
+      gblLastSyncedRemoteUpdatedAt: Number(parsed.gblLastSyncedRemoteUpdatedAt) || 0,
+      show6BaselineOrder: sanitizeOrderIdList(parsed.show6BaselineOrder),
+      show6LocalUpdatedAt: Number(parsed.show6LocalUpdatedAt) || 0,
+      show6LastSyncedRemoteUpdatedAt: Number(parsed.show6LastSyncedRemoteUpdatedAt) || 0
+    };
+  } catch {
+    return defaultEmptyTeamOrderState();
+  }
+}
+
+export function saveTeamOrderStateWeb(state: TeamOrderLocalState): void {
+  try {
+    localStorage.setItem(TEAM_ORDER_STATE_STORAGE_KEY, JSON.stringify(state));
+  } catch {}
+}
+
+export function clearTeamOrderStateWeb(): void {
+  try {
+    localStorage.removeItem(TEAM_ORDER_STATE_STORAGE_KEY);
+  } catch {}
+}
+
+export function markLocalTeamOrderChangedWeb(
+  combatMode: 'gbl' | 'show6',
+  changedAtMs: number = Date.now()
+): TeamOrderLocalState {
+  const cur = loadTeamOrderStateWeb();
+  const next: TeamOrderLocalState =
+    combatMode === 'show6'
+      ? {
+          ...cur,
+          show6LocalUpdatedAt: Math.max(changedAtMs, cur.show6LocalUpdatedAt + 1)
+        }
+      : {
+          ...cur,
+          gblLocalUpdatedAt: Math.max(changedAtMs, cur.gblLocalUpdatedAt + 1)
+        };
+  saveTeamOrderStateWeb(next);
+  return next;
 }
 
 export function loadDeletedTeamMetaWeb(): Record<string, DeletedTeamMetaRecord> {

@@ -2594,6 +2594,7 @@ async function upsertVaultBatchIntoD1(
     deletedTeamIds = [],
     deletedTeamTimestamps = {},
     isFullTeamOrder = false,
+    teamOrder = null,
     builtPokemon = [],
     deletedBuiltPokemonIds = [],
     source = 'app_sync',
@@ -2614,13 +2615,42 @@ async function upsertVaultBatchIntoD1(
   const incomingDelTeams = Array.isArray(deletedTeamIds) ? deletedTeamIds : [];
   const incomingBuilt = Array.isArray(builtPokemon) ? builtPokemon : [];
   const incomingDelBuilt = Array.isArray(deletedBuiltPokemonIds) ? deletedBuiltPokemonIds : [];
-  const cleanIncomingSettings =
+  const rawCleanIncomingSettings =
     settingsMap && typeof settingsMap === 'object' ? sanitizeVaultSettingsForD1(settingsMap) : null;
+  if (rawCleanIncomingSettings) {
+    delete rawCleanIncomingSettings._v761_multi_meta_merged;
+    delete rawCleanIncomingSettings._teams_digest_v1;
+    delete rawCleanIncomingSettings._team_order_gbl_v1;
+    delete rawCleanIncomingSettings._team_order_gbl_updated_at_v1;
+    delete rawCleanIncomingSettings._team_order_show6_v1;
+    delete rawCleanIncomingSettings._team_order_show6_updated_at_v1;
+    delete rawCleanIncomingSettings._team_order_digest_v1;
+  }
+  const cleanIncomingSettings = rawCleanIncomingSettings;
   const hasSettingsIncoming =
     cleanIncomingSettings !== null && Object.keys(cleanIncomingSettings).length > 0;
 
+  const incomingOrderGbl = sanitizeOrderIdListD1(teamOrder?.gbl);
+  const incomingOrderShow6 = sanitizeOrderIdListD1(teamOrder?.show6);
+  const incomingOrderGblUpd = Math.trunc(Number(teamOrder?.gblUpdatedAt) || 0);
+  const incomingOrderShow6Upd = Math.trunc(Number(teamOrder?.show6UpdatedAt) || 0);
+  const forceOrderGbl = Boolean(teamOrder?.forceGbl);
+  const forceOrderShow6 = Boolean(teamOrder?.forceShow6);
+  const hasIncomingOrderGbl =
+    teamOrder &&
+    typeof teamOrder === 'object' &&
+    incomingOrderGbl.length > 0 &&
+    (incomingOrderGblUpd > 0 || forceOrderGbl);
+  const hasIncomingOrderShow6 =
+    teamOrder &&
+    typeof teamOrder === 'object' &&
+    incomingOrderShow6.length > 0 &&
+    (incomingOrderShow6Upd > 0 || forceOrderShow6);
+  const hasIncomingTeamOrder = Boolean(hasIncomingOrderGbl || hasIncomingOrderShow6);
+
   const hasAnyWrites =
     hasSettingsIncoming ||
+    hasIncomingTeamOrder ||
     incomingLogs.length > 0 ||
     incomingTeams.length > 0 ||
     incomingDelLogs.length > 0 ||
@@ -2634,6 +2664,8 @@ async function upsertVaultBatchIntoD1(
       wroteAnything: false,
       prevServerUpdatedMs: 0,
       serverUpdatedMs: 0,
+      serverTeamOrder: null,
+      serverTeamOrderDigest: '',
       logsUpserted: 0,
       teamsUpserted: 0,
       builtPokemonUpserted: 0,
@@ -2662,6 +2694,11 @@ async function upsertVaultBatchIntoD1(
   if (hasSettingsIncoming) {
     const prevV761Merged = mergedSettingsObj._v761_multi_meta_merged;
     const prevTeamsDigest = mergedSettingsObj._teams_digest_v1;
+    const prevOrderGbl = mergedSettingsObj._team_order_gbl_v1;
+    const prevOrderGblUpd = mergedSettingsObj._team_order_gbl_updated_at_v1;
+    const prevOrderShow6 = mergedSettingsObj._team_order_show6_v1;
+    const prevOrderShow6Upd = mergedSettingsObj._team_order_show6_updated_at_v1;
+    const prevOrderDigest = mergedSettingsObj._team_order_digest_v1;
     const incUpd = Number(settingsUpdatedAt) || 0;
     if (incUpd >= mergedSettingsUpdAt || Object.keys(mergedSettingsObj).length === 0) {
       mergedSettingsObj = { ...mergedSettingsObj, ...cleanIncomingSettings };
@@ -2671,6 +2708,31 @@ async function upsertVaultBatchIntoD1(
     }
     if (prevV761Merged === '1') mergedSettingsObj._v761_multi_meta_merged = '1';
     if (prevTeamsDigest) mergedSettingsObj._teams_digest_v1 = prevTeamsDigest;
+    if (prevOrderGbl) mergedSettingsObj._team_order_gbl_v1 = prevOrderGbl;
+    if (prevOrderGblUpd) mergedSettingsObj._team_order_gbl_updated_at_v1 = prevOrderGblUpd;
+    if (prevOrderShow6) mergedSettingsObj._team_order_show6_v1 = prevOrderShow6;
+    if (prevOrderShow6Upd) mergedSettingsObj._team_order_show6_updated_at_v1 = prevOrderShow6Upd;
+    if (prevOrderDigest) mergedSettingsObj._team_order_digest_v1 = prevOrderDigest;
+  }
+
+  let acceptedIncomingOrder = false;
+  if (hasIncomingOrderGbl) {
+    const curGblOrderUpd = Math.trunc(Number(mergedSettingsObj._team_order_gbl_updated_at_v1) || 0);
+    if (forceOrderGbl || incomingOrderGblUpd > curGblOrderUpd || (incomingOrderGblUpd > 0 && curGblOrderUpd === 0)) {
+      mergedSettingsObj._team_order_gbl_v1 = JSON.stringify(incomingOrderGbl);
+      const nextUpd = forceOrderGbl ? Math.max(nowMs, incomingOrderGblUpd, curGblOrderUpd + 1) : Math.max(incomingOrderGblUpd, 1);
+      mergedSettingsObj._team_order_gbl_updated_at_v1 = String(nextUpd);
+      acceptedIncomingOrder = true;
+    }
+  }
+  if (hasIncomingOrderShow6) {
+    const curShow6OrderUpd = Math.trunc(Number(mergedSettingsObj._team_order_show6_updated_at_v1) || 0);
+    if (forceOrderShow6 || incomingOrderShow6Upd > curShow6OrderUpd || (incomingOrderShow6Upd > 0 && curShow6OrderUpd === 0)) {
+      mergedSettingsObj._team_order_show6_v1 = JSON.stringify(incomingOrderShow6);
+      const nextUpd = forceOrderShow6 ? Math.max(nowMs, incomingOrderShow6Upd, curShow6OrderUpd + 1) : Math.max(incomingOrderShow6Upd, 1);
+      mergedSettingsObj._team_order_show6_updated_at_v1 = String(nextUpd);
+      acceptedIncomingOrder = true;
+    }
   }
 
   const migFlag = migratedFromGithub || Number(existingState?.migrated_from_github) === 1 ? 1 : 0;
@@ -2992,6 +3054,41 @@ async function upsertVaultBatchIntoD1(
     mergedSettingsObj._teams_digest_v1 = digestRes.digest;
   }
 
+  let canonicalOrderAfter = null;
+  if (
+    acceptedIncomingOrder ||
+    hasIncomingTeamOrder ||
+    incomingTeams.length > 0 ||
+    delTeamSet.size > 0 ||
+    !mergedSettingsObj._team_order_digest_v1
+  ) {
+    canonicalOrderAfter = await loadCanonicalTeamOrderFromD1(db, cleanUser, mergedSettingsObj);
+    mergedSettingsObj._team_order_gbl_v1 = JSON.stringify(canonicalOrderAfter.gbl);
+    mergedSettingsObj._team_order_show6_v1 = JSON.stringify(canonicalOrderAfter.show6);
+    mergedSettingsObj._team_order_digest_v1 = canonicalOrderAfter.digest;
+
+    if (acceptedIncomingOrder) {
+      const sortStatements = [];
+      for (let i = 0; i < canonicalOrderAfter.gbl.length; i++) {
+        sortStatements.push(
+          db
+            .prepare('UPDATE team_presets SET sort_order = ?1 WHERE screen_name = ?2 AND team_id = ?3')
+            .bind(i, cleanUser, canonicalOrderAfter.gbl[i])
+        );
+      }
+      for (let i = 0; i < canonicalOrderAfter.show6.length; i++) {
+        sortStatements.push(
+          db
+            .prepare('UPDATE team_presets SET sort_order = ?1 WHERE screen_name = ?2 AND team_id = ?3')
+            .bind(i, cleanUser, canonicalOrderAfter.show6[i])
+        );
+      }
+      for (let i = 0; i < sortStatements.length; i += CHUNK_SIZE) {
+        await db.batch(sortStatements.slice(i, i + CHUNK_SIZE));
+      }
+    }
+  }
+
   // Update user_vault_state summary + server_updated_ms
   const countsRow = await db
     .prepare(
@@ -3036,11 +3133,30 @@ async function upsertVaultBatchIntoD1(
     )
     .run();
 
+  const serverTeamOrderOut = canonicalOrderAfter
+    ? {
+        gbl: canonicalOrderAfter.gbl,
+        gblUpdatedAt: canonicalOrderAfter.gblUpdatedAt,
+        show6: canonicalOrderAfter.show6,
+        show6UpdatedAt: canonicalOrderAfter.show6UpdatedAt,
+      }
+    : {
+        gbl: parseStoredOrderIdsD1(mergedSettingsObj._team_order_gbl_v1),
+        gblUpdatedAt: Math.trunc(Number(mergedSettingsObj._team_order_gbl_updated_at_v1) || 0),
+        show6: parseStoredOrderIdsD1(mergedSettingsObj._team_order_show6_v1),
+        show6UpdatedAt: Math.trunc(Number(mergedSettingsObj._team_order_show6_updated_at_v1) || 0),
+      };
+
   return {
     wroteAnything: true,
     prevServerUpdatedMs,
     serverUpdatedMs: nowMs,
     serverTeamsDigest: String(mergedSettingsObj._teams_digest_v1 || ''),
+    serverTeamOrder: serverTeamOrderOut,
+    serverTeamOrderDigest: String(
+      mergedSettingsObj._team_order_digest_v1 ||
+        computeTeamOrderDigestD1(serverTeamOrderOut.gbl, serverTeamOrderOut.show6)
+    ),
     logsUpserted,
     teamsUpserted,
     builtPokemonUpserted,
@@ -3161,6 +3277,103 @@ async function computeVaultTeamsDigestFromD1(db, cleanUser) {
   return {
     digest: computeVaultTeamsDigestFromListD1(teams),
     activeCount: teams.length,
+  };
+}
+
+function sanitizeOrderIdListD1(rawList) {
+  if (!Array.isArray(rawList)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of rawList) {
+    const id = String(item || '').trim();
+    if (!id || id.length > 128 || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+    if (out.length >= 400) break;
+  }
+  return out;
+}
+
+function parseStoredOrderIdsD1(rawJsonStr) {
+  if (!rawJsonStr || typeof rawJsonStr !== 'string') return [];
+  try {
+    const parsed = JSON.parse(rawJsonStr);
+    return sanitizeOrderIdListD1(parsed);
+  } catch (_) {
+    return [];
+  }
+}
+
+function computeTeamOrderDigestD1(gblIds, show6Ids) {
+  const cleanGbl = sanitizeOrderIdListD1(gblIds);
+  const cleanShow6 = sanitizeOrderIdListD1(show6Ids);
+  const payload = `${cleanGbl.join(',')}|${cleanShow6.join(',')}`;
+  let h1 = 0x811c9dc5 | 0;
+  let h2 = 0x9e3779b9 | 0;
+  for (let i = 0; i < payload.length; i++) {
+    const ch = payload.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 0x01000193);
+    h2 = Math.imul(h2 ^ (ch + 1), 0x85ebca6b | 0);
+  }
+  const hex1 = (h1 >>> 0).toString(16).padStart(8, '0');
+  const hex2 = (h2 >>> 0).toString(16).padStart(8, '0');
+  return `${cleanGbl.length}:${cleanShow6.length}:${hex1}${hex2}`;
+}
+
+async function loadCanonicalTeamOrderFromD1(db, cleanUser, stateSettingsObj = {}) {
+  const rowsRes = await db
+    .prepare(
+      `SELECT team_id, combat_mode, league
+       FROM team_presets
+       WHERE screen_name = ?1 AND deleted = 0
+       ORDER BY sort_order ASC, updated_at DESC
+       LIMIT 500`
+    )
+    .bind(cleanUser)
+    .all();
+  const rows = rowsRes?.results || [];
+  const sqlGblIds = [];
+  const sqlShow6Ids = [];
+  for (const r of rows) {
+    const id = String(r?.team_id || '').trim();
+    if (!id) continue;
+    if (normCombatModeD1(r.combat_mode, id, r.league) === 'show6') {
+      sqlShow6Ids.push(id);
+    } else {
+      sqlGblIds.push(id);
+    }
+  }
+
+  const mergeStoredWithActive = (storedRawJson, sqlActiveIds) => {
+    const activeSet = new Set(sqlActiveIds);
+    const stored = parseStoredOrderIdsD1(storedRawJson);
+    const out = [];
+    const seen = new Set();
+    for (const id of stored) {
+      if (activeSet.has(id) && !seen.has(id)) {
+        seen.add(id);
+        out.push(id);
+      }
+    }
+    for (const id of sqlActiveIds) {
+      if (!seen.has(id)) {
+        seen.add(id);
+        out.push(id);
+      }
+    }
+    return out;
+  };
+
+  const gbl = mergeStoredWithActive(stateSettingsObj._team_order_gbl_v1, sqlGblIds);
+  const show6 = mergeStoredWithActive(stateSettingsObj._team_order_show6_v1, sqlShow6Ids);
+  const gblUpdatedAt = Math.trunc(Number(stateSettingsObj._team_order_gbl_updated_at_v1) || 0);
+  const show6UpdatedAt = Math.trunc(Number(stateSettingsObj._team_order_show6_updated_at_v1) || 0);
+  return {
+    gbl,
+    gblUpdatedAt,
+    show6,
+    show6UpdatedAt,
+    digest: computeTeamOrderDigestD1(gbl, show6),
   };
 }
 
@@ -3417,6 +3630,10 @@ async function maybeRunV761MultiMetaMergeInD1(db, screenName) {
   settingsObj._v761_multi_meta_merged = '1';
   const digestAfterMerge = await computeVaultTeamsDigestFromD1(db, cleanUser);
   settingsObj._teams_digest_v1 = digestAfterMerge.digest;
+  const orderAfterMerge = await loadCanonicalTeamOrderFromD1(db, cleanUser, settingsObj);
+  settingsObj._team_order_gbl_v1 = JSON.stringify(orderAfterMerge.gbl);
+  settingsObj._team_order_show6_v1 = JSON.stringify(orderAfterMerge.show6);
+  settingsObj._team_order_digest_v1 = orderAfterMerge.digest;
   const remainingTeams = Math.max(0, activeTeams.length - redirectMap.size);
   await db
     .prepare(
@@ -3445,6 +3662,7 @@ async function pullVaultDeltasFromD1(
     pushedBuiltPokemonIds = [],
     pushedSettings = false,
     clientTeamsDigest = '',
+    clientTeamOrderDigest = '',
     requestFullTeamSnapshot = false,
   } = {}
 ) {
@@ -3468,6 +3686,8 @@ async function pullVaultDeltasFromD1(
       shortCircuited: true,
       serverSyncMs: 0,
       serverTeamsDigest: '',
+      serverTeamOrderDigest: '',
+      teamOrder: { gbl: [], gblUpdatedAt: 0, show6: [], show6UpdatedAt: 0 },
       teamsSnapshotFull: Boolean(requestFullTeamSnapshot || sinceMs === 0),
       settings: {},
       settingsUpdatedAt: 0,
@@ -3495,14 +3715,43 @@ async function pullVaultDeltasFromD1(
   }
   let storedTeamsDigest = String(stateSettingsObj._teams_digest_v1 || '').trim();
   const activeTeamsCountHint = Number(stateRow.total_active_teams) || 0;
+  let stateBackfilled = false;
+  let backfilledCountHint = activeTeamsCountHint;
   if (!storedTeamsDigest) {
     const backfill = await computeVaultTeamsDigestFromD1(db, cleanUser);
     storedTeamsDigest = backfill.digest;
+    backfilledCountHint = backfill.activeCount;
     stateSettingsObj._teams_digest_v1 = storedTeamsDigest;
+    stateBackfilled = true;
+  }
+
+  let storedTeamOrderDigest = String(stateSettingsObj._team_order_digest_v1 || '').trim();
+  let serverTeamOrderPayload = {
+    gbl: parseStoredOrderIdsD1(stateSettingsObj._team_order_gbl_v1),
+    gblUpdatedAt: Math.trunc(Number(stateSettingsObj._team_order_gbl_updated_at_v1) || 0),
+    show6: parseStoredOrderIdsD1(stateSettingsObj._team_order_show6_v1),
+    show6UpdatedAt: Math.trunc(Number(stateSettingsObj._team_order_show6_updated_at_v1) || 0),
+  };
+  if (!storedTeamOrderDigest) {
+    const orderBackfill = await loadCanonicalTeamOrderFromD1(db, cleanUser, stateSettingsObj);
+    storedTeamOrderDigest = orderBackfill.digest;
+    stateSettingsObj._team_order_gbl_v1 = JSON.stringify(orderBackfill.gbl);
+    stateSettingsObj._team_order_show6_v1 = JSON.stringify(orderBackfill.show6);
+    stateSettingsObj._team_order_digest_v1 = storedTeamOrderDigest;
+    serverTeamOrderPayload = {
+      gbl: orderBackfill.gbl,
+      gblUpdatedAt: orderBackfill.gblUpdatedAt,
+      show6: orderBackfill.show6,
+      show6UpdatedAt: orderBackfill.show6UpdatedAt,
+    };
+    stateBackfilled = true;
+  }
+
+  if (stateBackfilled) {
     try {
       await db
         .prepare('UPDATE user_vault_state SET settings_json = ?1, total_active_teams = ?2 WHERE screen_name = ?3')
-        .bind(JSON.stringify(stateSettingsObj), backfill.activeCount, cleanUser)
+        .bind(JSON.stringify(stateSettingsObj), backfilledCountHint, cleanUser)
         .run();
     } catch (_) {}
   }
@@ -3513,24 +3762,55 @@ async function pullVaultDeltasFromD1(
     sinceMs === 0 ||
     (cleanClientDigest.length > 0 && cleanClientDigest !== storedTeamsDigest);
 
+  const cleanClientOrderDigest = String(clientTeamOrderDigest || '').trim();
+  const orderDigestMismatch =
+    cleanClientOrderDigest.length > 0 && cleanClientOrderDigest !== storedTeamOrderDigest;
+
   const serverUpdatedMs = Number(stateRow.server_updated_ms) || 0;
-  // Short-circuit only when both cursor is caught up AND the active team digest already matches!
-  if (
-    !teamsNeedFullSnapshot &&
+  const cursorCaughtUp =
     sinceMs > 0 &&
     (serverUpdatedMs <= sinceMs ||
-      (writeServerUpdatedMs > 0 && prevServerUpdatedMs <= sinceMs))
-  ) {
+      (writeServerUpdatedMs > 0 && prevServerUpdatedMs <= sinceMs));
+
+  // Short-circuit only when both cursor is caught up AND both team digests match!
+  if (!teamsNeedFullSnapshot && !orderDigestMismatch && cursorCaughtUp) {
     return {
       shortCircuited: true,
       serverSyncMs: serverUpdatedMs,
       serverTeamsDigest: storedTeamsDigest,
+      serverTeamOrderDigest: storedTeamOrderDigest,
+      teamOrder: serverTeamOrderPayload,
       teamsSnapshotFull: false,
       settings: null,
       settingsUpdatedAt: Number(stateRow.settings_updated_at) || 0,
       migratedFromGithub: Number(stateRow.migrated_from_github) === 1,
       totalActiveLogs: Number(stateRow.total_active_logs) || 0,
-      totalActiveTeams: activeTeamsCountHint,
+      totalActiveTeams: backfilledCountHint,
+      totalActiveBuiltPokemon: null,
+      upsertedLogs: [],
+      deletedLogIds: [],
+      upsertedTeams: [],
+      deletedTeamIds: [],
+      deletedTeamMeta: [],
+      upsertedBuiltPokemon: [],
+      deletedBuiltPokemonIds: [],
+    };
+  }
+
+  // Ultra-fast order-only response path (avoids scanning battle_logs when only order differs)
+  if (!teamsNeedFullSnapshot && orderDigestMismatch && cursorCaughtUp) {
+    return {
+      shortCircuited: false,
+      serverSyncMs: serverUpdatedMs,
+      serverTeamsDigest: storedTeamsDigest,
+      serverTeamOrderDigest: storedTeamOrderDigest,
+      teamOrder: serverTeamOrderPayload,
+      teamsSnapshotFull: false,
+      settings: null,
+      settingsUpdatedAt: Number(stateRow.settings_updated_at) || 0,
+      migratedFromGithub: Number(stateRow.migrated_from_github) === 1,
+      totalActiveLogs: Number(stateRow.total_active_logs) || 0,
+      totalActiveTeams: backfilledCountHint,
       totalActiveBuiltPokemon: null,
       upsertedLogs: [],
       deletedLogIds: [],
@@ -3701,6 +3981,8 @@ async function pullVaultDeltasFromD1(
     shortCircuited: false,
     serverSyncMs: serverUpdatedMs,
     serverTeamsDigest: storedTeamsDigest,
+    serverTeamOrderDigest: storedTeamOrderDigest,
+    teamOrder: serverTeamOrderPayload,
     teamsSnapshotFull: teamsNeedFullSnapshot,
     settings: parsedSettings,
     settingsUpdatedAt: stateSettingsUpdAt,
@@ -9496,7 +9778,7 @@ async function computeHmacSha256Hex(secret, payload) {
 }
 
 function renderDownloadLandingPage(origin, releaseInfo, apkDownloadUrl) {
-  const ver = escapeHtml(releaseInfo.versionName || 'v7.94');
+  const ver = escapeHtml(releaseInfo.versionName || 'v7.95');
   const size = escapeHtml(releaseInfo.assetSizeMb || '');
   const directHref = escapeHtml(apkDownloadUrl || '?direct=1');
   const dlWatermarkMap = buildWorkerWatermarkSvgMap();
@@ -10190,7 +10472,7 @@ self.addEventListener('fetch', (e) => {
           : 'https://api.github.com/repos/sportsfan986/silphscope-pvp/releases/latest';
         const ghHeaders = {
           Accept: 'application/vnd.github+json',
-          'User-Agent': 'SilphScope-PvP-Version-Check/7.94',
+          'User-Agent': 'SilphScope-PvP-Version-Check/7.95',
         };
         if (env.GITHUB_PUBLIC_READ_TOKEN) {
           ghHeaders.Authorization = `Bearer ${env.GITHUB_PUBLIC_READ_TOKEN}`;
@@ -10364,8 +10646,8 @@ self.addEventListener('fetch', (e) => {
         ? `https://github.com/sportsfan986/silphscope-pvp/releases/download/${encodeURIComponent(pinnedTag)}/silphscope-pvp-${encodeURIComponent(pinnedTag)}.apk`
         : 'https://github.com/sportsfan986/silphscope-pvp/releases/latest';
       const releaseInfo = {
-        versionName: 'v7.94',
-        releaseTitle: 'SilphScope PvP v7.94',
+        versionName: 'v7.95',
+        releaseTitle: 'SilphScope PvP v7.95',
         publishedAt: '',
         assetSizeMb: '',
       };
@@ -13002,6 +13284,7 @@ self.addEventListener('fetch', (e) => {
             deletedTeamIds: body.deletedTeamIds || [],
             deletedTeamTimestamps: body.deletedTeamTimestamps || {},
             isFullTeamOrder: Boolean(body.isFullTeamOrder),
+            teamOrder: body.teamOrder || null,
             deletedBuiltPokemonIds: body.deletedBuiltPokemonIds || [],
             source: body.isInitialMigration ? 'device_migration' : String(body.source || 'app_sync'),
             migratedFromGithub: Boolean(body.migratedFromGithub || body.isInitialMigration),
@@ -13028,6 +13311,9 @@ self.addEventListener('fetch', (e) => {
           pushedBuiltPokemonIds: writeStats.pushedBuiltPokemonIds || [],
           pushedSettings: Boolean(writeStats.pushedSettings),
           clientTeamsDigest: String(body.teamsDigest || url.searchParams.get('teamsDigest') || ''),
+          clientTeamOrderDigest: String(
+            body.teamOrderDigest || url.searchParams.get('teamOrderDigest') || ''
+          ),
           requestFullTeamSnapshot: Boolean(body.requestFullTeamSnapshot),
         });
 
@@ -13060,6 +13346,9 @@ self.addEventListener('fetch', (e) => {
               mergeRes.mergeServerMs || 0
             ),
             serverTeamsDigest: pulled.serverTeamsDigest || writeStats.serverTeamsDigest || '',
+            serverTeamOrderDigest:
+              pulled.serverTeamOrderDigest || writeStats.serverTeamOrderDigest || '',
+            teamOrder: pulled.teamOrder || writeStats.serverTeamOrder || null,
             teamsSnapshotFull: Boolean(pulled.teamsSnapshotFull),
             shortCircuited: Boolean(pulled.shortCircuited && !writeStats.wroteAnything),
             totalActiveLogs: pulled.totalActiveLogs,

@@ -2,6 +2,12 @@
 
 ---
 
+## v7.95 (2026-11-21) — Cross-Device Team Order Sync & Move Autocomplete Pop-Down Menus
+
+- **Cross-Device Team Order Sync (GBL + Show 6)**: Added decoupled `teamOrder` (`gbl`, `show6`, timestamps) and `teamOrderDigest` sync across Android (`OverlayService.kt`, `TeamSyncReconciler.kt`, `GitHubCloudSync.kt`, `MainActivity.kt`), Web Simulator (`teamSyncReconciler.ts`, `App.tsx`), and Cloudflare D1 (`worker.mjs`), updating only `team_presets.sort_order` without overwriting newer renames or movesets.
+- **3-Way Team Order Auto-Merge, Conflict Cards & Filtered-List Fixes**: Auto-applies clean one-sided Cloud reorders, auto-pushes clean one-sided Local reorders (debounced on Web, silent sync on Android), presents `TEAM_ORDER_CONFLICT` cards with numbered order previews in the conflict dialog (`TeamSyncConflictDialog.kt`, `TeamSyncConflictModal.tsx`) when both devices reorder concurrently, and fixes filtered-league reorder/clone/delete index bugs (`movePresetOrderById` / `handleMovePresetById` + `loadPresets()` guards).
+- **Move Autocomplete + Pop-Down Menus in Team Builder & IV Checker**: Replaced plain move text inputs and legacy pickers across the Team Builder Modal, Show 6 Roster of 6 Editor, IV Lab Candidates, and Built Pokémon Editor on Android (`PokemonDatabase.kt`, `dialog_create_preset.xml`, `MainActivity.kt`) and Web (`MoveAutocompleteInput.tsx`, `IvLabTab.tsx`, `App.tsx`) with inline autocomplete + instant pop-down menus listing all species-legal moves (PvPoke recommended first with `★`, current selection with `✓`, type accent, and move stats) plus live typing filter and global move DB fallback.
+
 ## v7.94 (2026-11-21) — Cross-Device Team Sync Parity (GBL + Show 6), 3-Way Auto-Merge & Interactive Delta Conflict Dialog
 
 - **Root-Cause Team Rename & Stale Overwrite Fixes**: Preserved historical `updatedAt` timestamps in `v7.61`/`v7.73` migrations (stopping secondary phones from stamping `nowMs` over newer cloud renames), deferred cold-launch migrations until after cloud sync, fixed Cloudflare Worker `teamUpsertSql` (`sort_order` diff no longer lets stale full-list pushes clobber newer renames; missing/`0` `updatedAt` normalizes to `1`), and added timestamp-guarded deletion tombstones.

@@ -93,8 +93,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "7.94"
-        const val APP_VERSION_CODE = 1794
+        const val APP_VERSION = "7.95"
+        const val APP_VERSION_CODE = 1795
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -1548,6 +1548,7 @@ class OverlayService : LifecycleService() {
         const val PREFS_KEY_CLOUD_LAST_PUSHED_TOMBSTONES_SIG = "gbl_cloud_last_pushed_tombstones_sig_v731"
         const val PREFS_KEY_CLOUD_TEAM_BASELINES_V794 = "gbl_cloud_team_baselines_v794"
         const val PREFS_KEY_DELETED_TEAM_META_V794 = "gbl_deleted_team_meta_v794"
+        const val PREFS_KEY_CLOUD_TEAM_ORDER_STATE_V795 = "gbl_cloud_team_order_state_v795"
         const val PREFS_KEY_REPLAY_LIST_SYNC_CURSOR_MS = "gbl_replay_list_sync_cursor_ms_v733"
         const val PREFS_KEY_REPLAY_LIST_SYNC_USER = "gbl_replay_list_sync_user_v733"
         const val PREFS_KEY_LAST_LICENSE_BG_VERIFY_MS = "gbl_last_license_bg_verify_ms_v733"

@@ -218,6 +218,7 @@ import {
 import { MetaTab } from './components/MetaTab';
 import { IvLabTab } from './components/IvLabTab';
 import { IvTripletInput } from './components/IvTripletInput';
+import { MoveAutocompleteInput } from './components/MoveAutocompleteInput';
 import { HelpTab } from './components/HelpTab';
 import { MathValidatorTab } from './components/MathValidatorTab';
 import { TrashBinModals } from './components/TrashBinModals';
@@ -225,19 +226,25 @@ import { DocumentationModals } from './components/DocumentationModals';
 import { TeamSyncConflictModal } from './components/TeamSyncConflictModal';
 import {
   applyTeamSyncConflictResolutions,
+  clearTeamOrderStateWeb,
   computeCanonicalTeamContentSig,
+  computeTeamOrderDigest,
   computeVaultTeamsDigest,
   isUntouchedFactoryPreset,
   loadDeletedTeamMetaWeb,
   loadTeamBaselinesWeb,
+  loadTeamOrderStateWeb,
+  markLocalTeamOrderChangedWeb,
   reconcileAllTeamsThreeWay,
   recordLocalTeamDeletionMetaWeb,
   removeLocalTeamDeletionMetaWeb,
   saveDeletedTeamMetaWeb,
   saveTeamBaselinesWeb,
+  saveTeamOrderStateWeb,
   clearTeamBaselinesWeb,
   type DeletedTeamMetaRecord,
   type TeamDeltaResolutionChoice,
+  type TeamOrderWirePayload,
   type TeamSyncDeltaConflict
 } from './data/teamSyncReconciler';
 import { MarketingWebsite, type MarketingSubpage } from './components/MarketingWebsite';
@@ -1621,8 +1628,83 @@ export default function App() {
   const latestThemeRef = useRef<string>(appThemeId);
   const latestWatermarkRef = useRef<boolean>(showThemeWatermark);
   const themeSyncTimerRef = useRef<number | null>(null);
+  const teamOrderSyncTimerRef = useRef<number | null>(null);
+  const latestGblOrderIdsRef = useRef<string[]>([]);
+  const latestShow6OrderIdsRef = useRef<string[]>([]);
   latestThemeRef.current = appThemeId;
   latestWatermarkRef.current = showThemeWatermark;
+
+  const scheduleD1TeamOrderPush = (mode: 'gbl' | 'show6', orderedIds: string[], updatedAtMs: number) => {
+    try {
+      const orderState = loadTeamOrderStateWeb();
+      if (!orderState.hasOrderBaseline) return;
+      const cleanName = (localStorage.getItem('gbl_web_screen_name_v700') || localStorage.getItem('sspvp_vault_user') || '')
+        .trim()
+        .replace(/[^a-zA-Z0-9_-]/g, '')
+        .slice(0, 24);
+      const sess = (localStorage.getItem('sspvp_vault_session') || readSharedThemeCookie('sspvp_vault_session') || '').trim();
+      const key = (localStorage.getItem('gbl_web_unlock_key_v700') || '').trim().toUpperCase();
+      if (cleanName.length < 3 || (!sess && !key)) return;
+      if (mode === 'show6') latestShow6OrderIdsRef.current = orderedIds;
+      else latestGblOrderIdsRef.current = orderedIds;
+      if (teamOrderSyncTimerRef.current) window.clearTimeout(teamOrderSyncTimerRef.current);
+      teamOrderSyncTimerRef.current = window.setTimeout(async () => {
+        try {
+          const curOrderState = loadTeamOrderStateWeb();
+          if (!curOrderState.hasOrderBaseline) return;
+          const devId = localStorage.getItem('gbl_sync_device_id') || `web-${cleanName}`;
+          const gblIds = latestGblOrderIdsRef.current;
+          const s6Ids = latestShow6OrderIdsRef.current;
+          const orderDigest = computeTeamOrderDigest(gblIds, s6Ids);
+          const gblChg = gblIds.join(',') !== curOrderState.gblBaselineOrder.join(',') && curOrderState.gblLocalUpdatedAt > 0;
+          const s6Chg = s6Ids.join(',') !== curOrderState.show6BaselineOrder.join(',') && curOrderState.show6LocalUpdatedAt > 0;
+          if (!gblChg && !s6Chg) return;
+          const hdrs: Record<string, string> = {
+            'Content-Type': 'application/json',
+            'X-SilphScope-Client-Key': CLIENT_INGEST_KEY_PUBLIC,
+            'X-Trainer-Screen-Name': cleanName,
+            'X-Device-Hash': devId
+          };
+          if (sess) hdrs['X-Vault-Session'] = sess;
+          if (key) hdrs['X-SilphScope-Unlock-Key'] = key;
+          const res = await fetch('https://api.silphscopepvp.com/v1/sync/vault', {
+            method: 'POST',
+            headers: hdrs,
+            body: JSON.stringify({
+              screenName: cleanName,
+              deviceHash: devId,
+              sessionToken: sess,
+              unlockKey: key,
+              sinceServerMs: Number(localStorage.getItem('gbl_d1_sync_cursor_ms_v1')) || 0,
+              teamOrderDigest: orderDigest,
+              teamOrder: {
+                gbl: gblChg ? gblIds : [],
+                gblUpdatedAt: gblChg ? Math.max(curOrderState.gblLocalUpdatedAt, updatedAtMs) : 0,
+                show6: s6Chg ? s6Ids : [],
+                show6UpdatedAt: s6Chg ? Math.max(curOrderState.show6LocalUpdatedAt, updatedAtMs) : 0
+              }
+            })
+          });
+          const j = await res.json().catch(() => null);
+          if (res.ok && j?.ok) {
+            if (j.serverTeamOrderDigest && j.serverTeamOrderDigest !== orderDigest) {
+              return;
+            }
+            saveTeamOrderStateWeb({
+              ...curOrderState,
+              hasOrderBaseline: true,
+              gblBaselineOrder: gblChg ? gblIds : curOrderState.gblBaselineOrder,
+              show6BaselineOrder: s6Chg ? s6Ids : curOrderState.show6BaselineOrder
+            });
+            if (j.serverSyncMs) {
+              localStorage.setItem('gbl_d1_sync_cursor_ms_v1', String(j.serverSyncMs));
+              localStorage.setItem('gbl_d1_sync_cursor_user_v1', cleanName);
+            }
+          }
+        } catch {}
+      }, 1500);
+    } catch {}
+  };
 
   const scheduleD1ThemeSettingsPush = (nextThemeId: string, nextWatermark: boolean, updatedAtMs: number) => {
     try {
@@ -1761,6 +1843,12 @@ export default function App() {
         }
         const cachedCursor = isSameUser ? Number(localStorage.getItem('gbl_d1_sync_cursor_ms_v1')) || 0 : 0;
         const baselineState = loadTeamBaselinesWeb();
+        const orderStateInit = isSameUser
+          ? loadTeamOrderStateWeb()
+          : (() => {
+              clearTeamOrderStateWeb();
+              return loadTeamOrderStateWeb();
+            })();
 
         const readStoredTeamBucket = (storageKey: string, fallback: TeamPreset[], mode: 'gbl' | 'show6'): TeamPreset[] => {
           try {
@@ -1777,6 +1865,10 @@ export default function App() {
         const initGbl = readStoredTeamBucket('gbl_user_teams_persistent', INITIAL_PRESETS, 'gbl');
         const initShow6 = readStoredTeamBucket('gbl_show6_presets_of_3_v1', INITIAL_SHOW6_PRESETS_OF_3, 'show6');
         const clientTeamsDigest = computeVaultTeamsDigest([...initGbl, ...initShow6]);
+        const clientTeamOrderDigest = computeTeamOrderDigest(
+          initGbl.map((p) => p.id),
+          initShow6.map((p) => p.id)
+        );
 
         const hdrs: Record<string, string> = {
           'Content-Type': 'application/json',
@@ -1796,6 +1888,7 @@ export default function App() {
             unlockKey: key,
             sinceServerMs: cachedCursor,
             teamsDigest: clientTeamsDigest,
+            teamOrderDigest: clientTeamOrderDigest,
             requestFullTeamSnapshot: !baselineState.hasBaseline
           })
         });
@@ -1815,8 +1908,20 @@ export default function App() {
 
         const remoteUpsertedTeams: TeamPreset[] = Array.isArray(j.teamPresets) ? j.teamPresets : [];
         const remoteDeletedTeams: string[] = Array.isArray(j.deletedTeamIds) ? j.deletedTeamIds : [];
+        const remoteTeamOrder: TeamOrderWirePayload | null =
+          j.teamOrder && typeof j.teamOrder === 'object' ? (j.teamOrder as TeamOrderWirePayload) : null;
+        const serverTeamOrderDigest = String(j.serverTeamOrderDigest || '').trim();
+        const teamOrderMismatch =
+          !orderStateInit.hasOrderBaseline ||
+          (serverTeamOrderDigest.length > 0 && serverTeamOrderDigest !== clientTeamOrderDigest);
         const teamsSnapshotFull = Boolean(j.teamsSnapshotFull);
-        if (teamsSnapshotFull || !baselineState.hasBaseline || remoteUpsertedTeams.length > 0 || remoteDeletedTeams.length > 0) {
+        if (
+          teamsSnapshotFull ||
+          !baselineState.hasBaseline ||
+          teamOrderMismatch ||
+          remoteUpsertedTeams.length > 0 ||
+          remoteDeletedTeams.length > 0
+        ) {
           const curGblNow = readStoredTeamBucket('gbl_user_teams_persistent', INITIAL_PRESETS, 'gbl');
           const curShow6Now = readStoredTeamBucket('gbl_show6_presets_of_3_v1', INITIAL_SHOW6_PRESETS_OF_3, 'show6');
           let curDelNow: string[] = [];
@@ -1840,11 +1945,14 @@ export default function App() {
             remoteUpsertedTeams,
             remoteDeletedTeamIds: remoteDeletedTeams,
             remoteDeletedMeta: remoteDelMetaMap,
-            isFullRemoteSnapshot: teamsSnapshotFull
+            isFullRemoteSnapshot: teamsSnapshotFull,
+            localOrderState: orderStateInit,
+            remoteTeamOrder
           });
           saveTeamBaselinesWeb(rec.updatedBaselines);
           saveDeletedTeamMetaWeb(rec.updatedDeletedMeta);
-          if (rec.mutatedLocally) {
+          saveTeamOrderStateWeb(rec.updatedOrderState);
+          if (rec.mutatedLocally || !orderStateInit.hasOrderBaseline) {
             setGblPresets(rec.gblTeams);
             setShow6Presets3(rec.show6Teams);
             setDeletedTeamIds(rec.deletedTeamIds);
@@ -1857,7 +1965,11 @@ export default function App() {
           if (rec.conflicts.length > 0) {
             setPendingTeamSyncConflicts(rec.conflicts);
           }
-          if (rec.autoPushLocalTeams.length > 0) {
+          const needsFollowOrder = rec.shouldPushTeamOrderGbl || rec.shouldPushTeamOrderShow6;
+          if (rec.autoPushLocalTeams.length > 0 || needsFollowOrder) {
+            const finalGblOrderIds = rec.gblTeams.map((p) => p.id);
+            const finalShow6OrderIds = rec.show6Teams.map((p) => p.id);
+            const followOrderDigest = computeTeamOrderDigest(finalGblOrderIds, finalShow6OrderIds);
             try {
               const fRes = await fetch('https://api.silphscopepvp.com/v1/sync/vault', {
                 method: 'POST',
@@ -1869,7 +1981,22 @@ export default function App() {
                   unlockKey: key,
                   sinceServerMs: Number(j.serverSyncMs) || cachedCursor,
                   teamsDigest: computeVaultTeamsDigest([...rec.gblTeams, ...rec.show6Teams]),
-                  teamPresets: rec.autoPushLocalTeams
+                  teamOrderDigest: followOrderDigest,
+                  ...(rec.autoPushLocalTeams.length > 0 ? { teamPresets: rec.autoPushLocalTeams } : {}),
+                  ...(needsFollowOrder
+                    ? {
+                        teamOrder: {
+                          gbl: rec.shouldPushTeamOrderGbl ? finalGblOrderIds : [],
+                          gblUpdatedAt: rec.shouldPushTeamOrderGbl
+                            ? Math.max(rec.updatedOrderState.gblLocalUpdatedAt, Date.now())
+                            : 0,
+                          show6: rec.shouldPushTeamOrderShow6 ? finalShow6OrderIds : [],
+                          show6UpdatedAt: rec.shouldPushTeamOrderShow6
+                            ? Math.max(rec.updatedOrderState.show6LocalUpdatedAt, Date.now())
+                            : 0
+                        }
+                      }
+                    : {})
                 })
               });
               const fJson = await fRes.json().catch(() => null);
@@ -1885,6 +2012,18 @@ export default function App() {
                   };
                 }
                 saveTeamBaselinesWeb(fBase);
+                if (needsFollowOrder) {
+                  saveTeamOrderStateWeb({
+                    ...rec.updatedOrderState,
+                    hasOrderBaseline: true,
+                    gblBaselineOrder: rec.shouldPushTeamOrderGbl
+                      ? finalGblOrderIds
+                      : rec.updatedOrderState.gblBaselineOrder,
+                    show6BaselineOrder: rec.shouldPushTeamOrderShow6
+                      ? finalShow6OrderIds
+                      : rec.updatedOrderState.show6BaselineOrder
+                  });
+                }
                 if (fJson.serverSyncMs) {
                   localStorage.setItem('gbl_d1_sync_cursor_ms_v1', String(fJson.serverSyncMs));
                   localStorage.setItem('gbl_d1_sync_cursor_user_v1', cleanName);
@@ -2404,10 +2543,17 @@ export default function App() {
       return next;
     });
     saveDeletedTeamsTrashToStorage(deletedTeamsTrash.filter((t) => !restoreIds.has(t.id)));
+    const activeMode: 'gbl' | 'show6' = appCombatMode === 'show6' ? 'show6' : 'gbl';
+    const nextOrderIds = [
+      ...presets.filter((p) => !restoreIds.has(p.id)).map((p) => p.id),
+      ...teamsToRestore.map((t) => t.id)
+    ];
     setPresets((prev) => {
       const filteredPrev = prev.filter((p) => !restoreIds.has(p.id));
       return [...filteredPrev, ...teamsToRestore.map((t) => ({ ...t, updatedAt: now }))];
     });
+    markLocalTeamOrderChangedWeb(activeMode, now);
+    scheduleD1TeamOrderPush(activeMode, nextOrderIds, now);
   };
 
   const handleDeleteSingleBattleLog = (entry: WebBattleLogEntry) => {
@@ -2650,6 +2796,8 @@ export default function App() {
     } catch {}
     return INITIAL_SHOW6_PRESETS_OF_3.map((p) => ({ ...p, combatMode: 'show6' as const }));
   });
+  latestGblOrderIdsRef.current = gblPresets.map((p) => p.id);
+  latestShow6OrderIdsRef.current = show6Presets3.map((p) => p.id);
 
   const [show6SelectedPreset3Id, setShow6SelectedPreset3Id] = useState<string>(() => {
     const saved = localStorage.getItem('gbl_show6_selected_preset3_id') || 'show6-preset3-spectral-1';
@@ -4048,13 +4196,14 @@ export default function App() {
         : 'GREAT LEAGUE';
     const rescaled = rescaleTeamMembersForLeague(bestTrio, targetGblLeague);
     const newId = `gbl-from-s6-${Date.now()}`;
+    const copyBlind3Now = Date.now();
     const basePreset: TeamPreset = {
       id: newId,
       name: `[From Show 6] ${rescaled.map((m) => m.name.split(' ')[0]).join(' / ')}`,
       league: targetGblLeague,
       pokemon: rescaled.map((m, idx) => ({ ...m, id: `p${idx + 1}` })),
       combatMode: 'gbl',
-      updatedAt: Date.now()
+      updatedAt: copyBlind3Now
     };
     const evaluated = evaluateTeamPresetMetrics(
       basePreset,
@@ -4063,7 +4212,11 @@ export default function App() {
       activeSeasonBounds.endMs,
       true
     );
+    const nextCopyGblIds = [evaluated.id, ...gblPresets.map((p) => p.id)];
+    latestGblOrderIdsRef.current = nextCopyGblIds;
     setGblPresets((prev) => [evaluated, ...prev]);
+    markLocalTeamOrderChangedWeb('gbl', copyBlind3Now);
+    scheduleD1TeamOrderPush('gbl', nextCopyGblIds, copyBlind3Now);
     setGblSelectedPresetId(newId);
     setEditingShow6RosterModal(null);
     setAppCombatModeState('gbl');
@@ -4203,6 +4356,7 @@ export default function App() {
   ) => {
     const newId = `show6-trio-${Date.now()}`;
     const monNames = members.map((m) => m.name.split(' ')[0]).join('/');
+    const equipNow = Date.now();
     const basePreset: TeamPreset = {
       id: newId,
       name: `Show 6 ${archetype}: ${monNames} (${labelSuffix})`,
@@ -4211,7 +4365,7 @@ export default function App() {
       archetype,
       isArchetypeManual: true,
       combatMode: 'show6',
-      updatedAt: Date.now()
+      updatedAt: equipNow
     };
     const evaluated = evaluateTeamPresetMetrics(
       basePreset,
@@ -4220,7 +4374,11 @@ export default function App() {
       activeSeasonBounds.endMs,
       false
     );
+    const nextEquipS6Ids = [evaluated.id, ...show6Presets3.map((p) => p.id)];
+    latestShow6OrderIdsRef.current = nextEquipS6Ids;
     setShow6Presets3((prev) => [evaluated, ...prev]);
+    markLocalTeamOrderChangedWeb('show6', equipNow);
+    scheduleD1TeamOrderPush('show6', nextEquipS6Ids, equipNow);
     setShow6SelectedPreset3Id(newId);
     if (appCombatMode !== 'show6') {
       setAppCombatModeState('show6');
@@ -4570,16 +4728,27 @@ export default function App() {
     }
   };
 
-  const handleMovePreset = (fromIndex: number, toIndex: number) => {
-    if (fromIndex === toIndex || fromIndex < 0 || toIndex < 0 || fromIndex >= presets.length || toIndex >= presets.length) {
-      return;
+  const handleMovePresetById = (fromId: string, toId: string) => {
+    if (!fromId || !toId || fromId === toId) return;
+    const activeMode: 'gbl' | 'show6' = appCombatMode === 'show6' ? 'show6' : 'gbl';
+    const currentList = activeMode === 'show6' ? show6Presets3 : gblPresets;
+    const fromIndex = currentList.findIndex((p) => p.id === fromId);
+    const toIndex = currentList.findIndex((p) => p.id === toId);
+    if (fromIndex < 0 || toIndex < 0 || fromIndex === toIndex) return;
+    const nextList = [...currentList];
+    const [moved] = nextList.splice(fromIndex, 1);
+    nextList.splice(toIndex, 0, moved);
+    const nextOrderIds = nextList.map((p) => p.id);
+    const now = Date.now();
+    if (activeMode === 'show6') {
+      latestShow6OrderIdsRef.current = nextOrderIds;
+      setShow6Presets3(nextList);
+    } else {
+      latestGblOrderIdsRef.current = nextOrderIds;
+      setGblPresets(nextList);
     }
-    setPresets((prev) => {
-      const updated = [...prev];
-      const [moved] = updated.splice(fromIndex, 1);
-      updated.splice(toIndex, 0, moved);
-      return updated;
-    });
+    markLocalTeamOrderChangedWeb(activeMode, now);
+    scheduleD1TeamOrderPush(activeMode, nextOrderIds, now);
   };
 
   // Preset Create / Edit Dialog State
@@ -6947,6 +7116,10 @@ export default function App() {
       false
     );
 
+    const createNow = savedPreset.updatedAt || Date.now();
+    const activeModeCreate: 'gbl' | 'show6' = appCombatMode === 'show6' ? 'show6' : 'gbl';
+    const isNewCreate = !presets.some((p) => p.id === targetId);
+    const nextCreateOrderIds = isNewCreate ? [...presets.map((p) => p.id), savedPreset.id] : presets.map((p) => p.id);
     setPresets(prev => {
       const idx = prev.findIndex(p => p.id === targetId);
       if (idx >= 0) {
@@ -6956,6 +7129,12 @@ export default function App() {
       }
       return [...prev, savedPreset];
     });
+    if (isNewCreate) {
+      if (activeModeCreate === 'show6') latestShow6OrderIdsRef.current = nextCreateOrderIds;
+      else latestGblOrderIdsRef.current = nextCreateOrderIds;
+      markLocalTeamOrderChangedWeb(activeModeCreate, createNow);
+      scheduleD1TeamOrderPush(activeModeCreate, nextCreateOrderIds, createNow);
+    }
     setSelectedPresetId(targetId);
     setIsNewPresetOpen(false);
     setEditingPresetId(null);
@@ -6975,6 +7154,7 @@ export default function App() {
       destLeague !== preset.league ? rescaleTeamMembersForLeague(rawMembers, destLeague) : rawMembers;
     const newId = `preset-clone-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const baseName = (isNewPresetOpen ? newPresetName.trim() : preset.name) || preset.name;
+    const cloneNow = Date.now();
     const clonedBase: TeamPreset = {
       ...preset,
       id: newId,
@@ -6982,7 +7162,7 @@ export default function App() {
       league: destLeague,
       pokemon: rescaled.map((p, idx) => ({ ...p, id: `p${idx + 1}` })),
       combatMode: appCombatMode,
-      updatedAt: Date.now()
+      updatedAt: cloneNow
     };
     const evaluated = evaluateTeamPresetMetrics(
       clonedBase,
@@ -6991,7 +7171,13 @@ export default function App() {
       activeSeasonBounds.endMs,
       false
     );
+    const activeModeClone: 'gbl' | 'show6' = appCombatMode === 'show6' ? 'show6' : 'gbl';
+    const nextCloneOrderIds = [evaluated.id, ...presets.map((p) => p.id)];
+    if (activeModeClone === 'show6') latestShow6OrderIdsRef.current = nextCloneOrderIds;
+    else latestGblOrderIdsRef.current = nextCloneOrderIds;
     setPresets((prev) => [evaluated, ...prev]);
+    markLocalTeamOrderChangedWeb(activeModeClone, cloneNow);
+    scheduleD1TeamOrderPush(activeModeClone, nextCloneOrderIds, cloneNow);
     setSelectedPresetId(newId);
     openEditPresetModal(evaluated);
     setStartBattleToast(`📋 Cloned as new team in ${destLeague} — now editing "${evaluated.name}"!`);
@@ -7027,6 +7213,7 @@ export default function App() {
           : defaultShow6Lg;
       const rescaled = rescaleTeamMembersForLeague(rawMembers, targetShow6League);
       const newId = `show6-from-gbl3-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const copyNow = Date.now();
       const basePreset: TeamPreset = {
         id: newId,
         name: `[From GBL] ${sourceName}`,
@@ -7035,7 +7222,7 @@ export default function App() {
         archetype: preset.archetype,
         isArchetypeManual: preset.isArchetypeManual,
         combatMode: 'show6',
-        updatedAt: Date.now()
+        updatedAt: copyNow
       };
       const evaluated = evaluateTeamPresetMetrics(
         basePreset,
@@ -7044,7 +7231,11 @@ export default function App() {
         activeSeasonBounds.endMs,
         false
       );
+      const nextS6Ids = [evaluated.id, ...show6Presets3.map((p) => p.id)];
+      latestShow6OrderIdsRef.current = nextS6Ids;
       setShow6Presets3((prev) => [evaluated, ...prev]);
+      markLocalTeamOrderChangedWeb('show6', copyNow);
+      scheduleD1TeamOrderPush('show6', nextS6Ids, copyNow);
       setShow6SelectedPreset3Id(newId);
       setAppCombatModeState('show6');
       try {
@@ -7126,6 +7317,7 @@ export default function App() {
     const targetGblLeague: LeagueType = targetLeagueOverride || defaultGblLg;
     const rescaled = rescaleTeamMembersForLeague(rawMembers, targetGblLeague);
     const newId = `gbl-from-s6trio-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const copyGblNow = Date.now();
     const basePreset: TeamPreset = {
       id: newId,
       name: `[From Show 6] ${sourceName.replace(/^Show 6\s+/i, '')}`,
@@ -7134,7 +7326,7 @@ export default function App() {
       archetype: preset.archetype,
       isArchetypeManual: preset.isArchetypeManual,
       combatMode: 'gbl',
-      updatedAt: Date.now()
+      updatedAt: copyGblNow
     };
     const evaluated = evaluateTeamPresetMetrics(
       basePreset,
@@ -7143,7 +7335,11 @@ export default function App() {
       activeSeasonBounds.endMs,
       false
     );
+    const nextGblIds = [evaluated.id, ...gblPresets.map((p) => p.id)];
+    latestGblOrderIdsRef.current = nextGblIds;
     setGblPresets((prev) => [evaluated, ...prev]);
+    markLocalTeamOrderChangedWeb('gbl', copyGblNow);
+    scheduleD1TeamOrderPush('gbl', nextGblIds, copyGblNow);
     setGblSelectedPresetId(newId);
     setAppCombatModeState('gbl');
     try {
@@ -7344,6 +7540,7 @@ export default function App() {
   const handleSelectAntiMetaTeamOption = (option: AntiMetaTeamOption) => {
     const newId = `preset-antimeta-${Date.now()}`;
     const defaultName = formatAntiMetaDefaultTeamName(option.league, new Date());
+    const createdNow = Date.now();
     const createdPreset: TeamPreset = evaluateTeamPresetMetrics(
       {
         id: newId,
@@ -7357,7 +7554,7 @@ export default function App() {
         isArchetypeManual: true,
         sharedWeaknesses: option.sharedWeaknesses,
         combatMode: appCombatMode,
-        updatedAt: Date.now()
+        updatedAt: createdNow
       },
       battleLogs,
       activeSeasonBounds.startMs,
@@ -7365,7 +7562,13 @@ export default function App() {
       false
     );
 
+    const activeModeAm: 'gbl' | 'show6' = appCombatMode === 'show6' ? 'show6' : 'gbl';
+    const nextAmOrderIds = [createdPreset.id, ...presets.map((p) => p.id)];
+    if (activeModeAm === 'show6') latestShow6OrderIdsRef.current = nextAmOrderIds;
+    else latestGblOrderIdsRef.current = nextAmOrderIds;
     setPresets((prev) => [createdPreset, ...prev]);
+    markLocalTeamOrderChangedWeb(activeModeAm, createdNow);
+    scheduleD1TeamOrderPush(activeModeAm, nextAmOrderIds, createdNow);
     setSelectedPresetId(newId);
     setStartBattleToast(`✨ Created "${defaultName}" — Opening Team Editor`);
     setTimeout(() => setStartBattleToast(null), 2600);
@@ -7378,8 +7581,9 @@ export default function App() {
       return;
     }
     const target = presets.find((p) => p.id === id);
+    const delNow = Date.now();
     if (target) {
-      recordLocalTeamDeletionMetaWeb(target, Date.now());
+      recordLocalTeamDeletionMetaWeb(target, delNow);
       saveDeletedTeamsTrashToStorage([target, ...deletedTeamsTrash.filter((t) => t.id !== id)]);
       setDeletedTeamIds((prev) => {
         const next = Array.from(new Set([...prev, id]));
@@ -7390,7 +7594,13 @@ export default function App() {
       });
     }
     const updated = presets.filter(p => p.id !== id);
+    const activeModeDel: 'gbl' | 'show6' = appCombatMode === 'show6' ? 'show6' : 'gbl';
+    const nextDelOrderIds = updated.map((p) => p.id);
+    if (activeModeDel === 'show6') latestShow6OrderIdsRef.current = nextDelOrderIds;
+    else latestGblOrderIdsRef.current = nextDelOrderIds;
     setPresets(updated);
+    markLocalTeamOrderChangedWeb(activeModeDel, delNow);
+    scheduleD1TeamOrderPush(activeModeDel, nextDelOrderIds, delNow);
     if (selectedPresetId === id) {
       setSelectedPresetId(updated[0].id);
     }
@@ -7410,23 +7620,30 @@ export default function App() {
     try {
       const baselineState = loadTeamBaselinesWeb();
       const delMetaState = loadDeletedTeamMetaWeb();
+      const orderState = loadTeamOrderStateWeb();
       const res = applyTeamSyncConflictResolutions({
         localGblTeams: gblPresets,
         localShow6Teams: show6Presets3,
         localDeletedTeamIds: deletedTeamIds,
         localBaselines: baselineState.baselines,
         localDeletedMeta: delMetaState,
+        localOrderState: orderState,
         gblLogs: gblBattleLogs,
         show6Logs: show6BattleLogs,
         conflicts: conflictsSnapshot,
         chosenMap
       });
 
+      const resolvedGblIds = res.nextGblTeams.map((p) => p.id);
+      const resolvedShow6Ids = res.nextShow6Teams.map((p) => p.id);
+      latestGblOrderIdsRef.current = resolvedGblIds;
+      latestShow6OrderIdsRef.current = resolvedShow6Ids;
       setGblPresets(res.nextGblTeams);
       setShow6Presets3(res.nextShow6Teams);
       setDeletedTeamIds(res.nextDeletedIds);
       saveTeamBaselinesWeb(res.nextBaselines);
       saveDeletedTeamMetaWeb(res.nextDeletedMeta);
+      saveTeamOrderStateWeb(res.nextOrderState);
       if (res.nextGblTeams.length > 0 && !res.nextGblTeams.some((p) => p.id === gblSelectedPresetId)) {
         setGblSelectedPresetId(res.nextGblTeams[0].id);
       }
@@ -7486,6 +7703,7 @@ export default function App() {
         if (sess) hdrs['X-Vault-Session'] = sess;
         if (key) hdrs['X-SilphScope-Unlock-Key'] = key;
 
+        const resolvedOrderDigest = computeTeamOrderDigest(resolvedGblIds, resolvedShow6Ids);
         const pushRes = await fetch('https://api.silphscopepvp.com/v1/sync/vault', {
           method: 'POST',
           headers: hdrs,
@@ -7496,14 +7714,32 @@ export default function App() {
             unlockKey: key,
             sinceServerMs: Number(localStorage.getItem('gbl_d1_sync_cursor_ms_v1') || '0') || 0,
             teamsDigest: computeVaultTeamsDigest([...res.nextGblTeams, ...res.nextShow6Teams]),
+            teamOrderDigest: resolvedOrderDigest,
             requestFullTeamSnapshot: true,
             teamPresets: res.teamsToPush,
             deletedTeamIds: res.deletedTeamIds,
-            deletedTeamTimestamps: res.deletedTeamTimestamps
+            deletedTeamTimestamps: res.deletedTeamTimestamps,
+            ...(res.teamOrderToPush ? { teamOrder: res.teamOrderToPush } : {})
           })
         });
         const pushJson = await pushRes.json().catch(() => null);
         if (pushRes.ok && pushJson?.ok && pushJson.serverSyncMs) {
+          if (!pushJson.serverTeamOrderDigest || pushJson.serverTeamOrderDigest === resolvedOrderDigest) {
+            saveTeamOrderStateWeb({
+              ...res.nextOrderState,
+              hasOrderBaseline: true,
+              gblBaselineOrder: resolvedGblIds,
+              show6BaselineOrder: resolvedShow6Ids,
+              gblLastSyncedRemoteUpdatedAt: Math.max(
+                res.nextOrderState.gblLastSyncedRemoteUpdatedAt,
+                Number(pushJson?.teamOrder?.gblUpdatedAt) || 0
+              ),
+              show6LastSyncedRemoteUpdatedAt: Math.max(
+                res.nextOrderState.show6LastSyncedRemoteUpdatedAt,
+                Number(pushJson?.teamOrder?.show6UpdatedAt) || 0
+              )
+            });
+          }
           try {
             localStorage.setItem('gbl_d1_sync_cursor_ms_v1', String(pushJson.serverSyncMs));
             localStorage.setItem('gbl_d1_sync_cursor_user_v1', cleanName);
@@ -7830,7 +8066,7 @@ export default function App() {
                     backgroundColor: `${activeTheme.accentHex}1A`
                   }}
                 >
-                  v7.94 • Android Native Overlay
+                  v7.95 • Android Native Overlay
                 </span>
                 {/* Main Banner Active Mode Emblem & Badge (GBL Shield vs Battle Frontier Star Emblem) */}
                 <button
@@ -13331,10 +13567,10 @@ export default function App() {
                     )
                   )
                 )
-                .map(({ preset, presetIdx }) => {
+                .map(({ preset, presetIdx }, visIdx, visibleList) => {
                 const isSelected = preset.id === selectedPresetId;
-                const isDragged = draggedPresetIndex === presetIdx;
-                const isDragOver = dragOverPresetIndex === presetIdx && draggedPresetIndex !== presetIdx;
+                const isDragged = draggedPresetIndex === visIdx;
+                const isDragOver = dragOverPresetIndex === visIdx && draggedPresetIndex !== visIdx;
                 const arch: TeamArchetype = preset.archetype || 'ABC';
                 const assignedMetas = getEffectiveAssignedLeagues(preset);
                 const pLogs = battleLogs.filter((b) => b.presetId === preset.id);
@@ -13381,30 +13617,30 @@ export default function App() {
                     key={preset.id}
                     draggable
                     onDragStart={(e) => {
-                      setDraggedPresetIndex(presetIdx);
+                      setDraggedPresetIndex(visIdx);
                       e.dataTransfer.effectAllowed = 'move';
-                      e.dataTransfer.setData('text/plain', String(presetIdx));
+                      e.dataTransfer.setData('text/plain', preset.id);
                     }}
                     onDragOver={(e) => {
                       e.preventDefault();
                       e.dataTransfer.dropEffect = 'move';
-                      if (dragOverPresetIndex !== presetIdx) {
-                        setDragOverPresetIndex(presetIdx);
+                      if (dragOverPresetIndex !== visIdx) {
+                        setDragOverPresetIndex(visIdx);
                       }
                     }}
                     onDragLeave={() => {
-                      if (dragOverPresetIndex === presetIdx) {
+                      if (dragOverPresetIndex === visIdx) {
                         setDragOverPresetIndex(null);
                       }
                     }}
                     onDrop={(e) => {
                       e.preventDefault();
-                      const fromIdx =
+                      const fromId =
                         draggedPresetIndex !== null
-                          ? draggedPresetIndex
-                          : parseInt(e.dataTransfer.getData('text/plain'), 10);
-                      if (!Number.isNaN(fromIdx) && fromIdx !== presetIdx) {
-                        handleMovePreset(fromIdx, presetIdx);
+                          ? visibleList[draggedPresetIndex]?.preset.id || ''
+                          : e.dataTransfer.getData('text/plain');
+                      if (fromId && fromId !== preset.id) {
+                        handleMovePresetById(fromId, preset.id);
                       }
                       setDraggedPresetIndex(null);
                       setDragOverPresetIndex(null);
@@ -13530,8 +13766,11 @@ export default function App() {
                         <div className="flex items-center gap-1 shrink-0 flex-wrap justify-end">
                           <button
                             type="button"
-                            disabled={presetIdx === 0}
-                            onClick={() => handleMovePreset(presetIdx, presetIdx - 1)}
+                            disabled={visIdx === 0}
+                            onClick={() => {
+                              const targetPrev = visibleList[visIdx - 1]?.preset;
+                              if (targetPrev) handleMovePresetById(preset.id, targetPrev.id);
+                            }}
                             className="p-1 rounded bg-slate-800/80 hover:bg-slate-700 text-slate-300 disabled:opacity-30 disabled:cursor-not-allowed transition"
                             title="Move Team Up"
                           >
@@ -13539,8 +13778,11 @@ export default function App() {
                           </button>
                           <button
                             type="button"
-                            disabled={presetIdx === presets.length - 1}
-                            onClick={() => handleMovePreset(presetIdx, presetIdx + 1)}
+                            disabled={visIdx === visibleList.length - 1}
+                            onClick={() => {
+                              const targetNext = visibleList[visIdx + 1]?.preset;
+                              if (targetNext) handleMovePresetById(preset.id, targetNext.id);
+                            }}
                             className="p-1 rounded bg-slate-800/80 hover:bg-slate-700 text-slate-300 disabled:opacity-30 disabled:cursor-not-allowed transition"
                             title="Move Team Down"
                           >
@@ -14554,26 +14796,36 @@ export default function App() {
                         }}
                       />
                       <div className="grid grid-cols-3 gap-2">
-                        <input
-                          type="text"
+                        <MoveAutocompleteInput
+                          kind="fast"
+                          speciesName={p1Name}
+                          league={newPresetLeague}
                           value={p1Fast}
-                          onChange={(e) => setP1Fast(e.target.value)}
+                          onChange={setP1Fast}
                           placeholder="Fast Move (Auto)"
-                          className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white"
+                          ariaLabel="Slot 1 Fast Move"
+                          className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white focus:border-sky-400 focus:outline-none"
                         />
-                        <input
-                          type="text"
+                        <MoveAutocompleteInput
+                          kind="charged"
+                          speciesName={p1Name}
+                          league={newPresetLeague}
                           value={p1C1}
-                          onChange={(e) => setP1C1(e.target.value)}
+                          onChange={setP1C1}
                           placeholder="Charged 1 (Auto)"
-                          className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white"
+                          ariaLabel="Slot 1 Charged Move 1"
+                          className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white focus:border-sky-400 focus:outline-none"
                         />
-                        <input
-                          type="text"
+                        <MoveAutocompleteInput
+                          kind="charged"
+                          align="right"
+                          speciesName={p1Name}
+                          league={newPresetLeague}
                           value={p1C2}
-                          onChange={(e) => setP1C2(e.target.value)}
+                          onChange={setP1C2}
                           placeholder="Charged 2 (Auto)"
-                          className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white"
+                          ariaLabel="Slot 1 Charged Move 2"
+                          className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white focus:border-sky-400 focus:outline-none"
                         />
                       </div>
                       {(() => {
@@ -14925,26 +15177,36 @@ export default function App() {
                         }}
                       />
                       <div className="grid grid-cols-3 gap-2">
-                        <input
-                          type="text"
+                        <MoveAutocompleteInput
+                          kind="fast"
+                          speciesName={p2Name}
+                          league={newPresetLeague}
                           value={p2Fast}
-                          onChange={(e) => setP2Fast(e.target.value)}
+                          onChange={setP2Fast}
                           placeholder="Fast Move (Auto)"
-                          className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white"
+                          ariaLabel="Slot 2 Fast Move"
+                          className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white focus:border-sky-400 focus:outline-none"
                         />
-                        <input
-                          type="text"
+                        <MoveAutocompleteInput
+                          kind="charged"
+                          speciesName={p2Name}
+                          league={newPresetLeague}
                           value={p2C1}
-                          onChange={(e) => setP2C1(e.target.value)}
+                          onChange={setP2C1}
                           placeholder="Charged 1 (Auto)"
-                          className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white"
+                          ariaLabel="Slot 2 Charged Move 1"
+                          className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white focus:border-sky-400 focus:outline-none"
                         />
-                        <input
-                          type="text"
+                        <MoveAutocompleteInput
+                          kind="charged"
+                          align="right"
+                          speciesName={p2Name}
+                          league={newPresetLeague}
                           value={p2C2}
-                          onChange={(e) => setP2C2(e.target.value)}
+                          onChange={setP2C2}
                           placeholder="Charged 2 (Auto)"
-                          className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white"
+                          ariaLabel="Slot 2 Charged Move 2"
+                          className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white focus:border-sky-400 focus:outline-none"
                         />
                       </div>
                       {(() => {
@@ -15296,26 +15558,36 @@ export default function App() {
                         }}
                       />
                       <div className="grid grid-cols-3 gap-2">
-                        <input
-                          type="text"
+                        <MoveAutocompleteInput
+                          kind="fast"
+                          speciesName={p3Name}
+                          league={newPresetLeague}
                           value={p3Fast}
-                          onChange={(e) => setP3Fast(e.target.value)}
+                          onChange={setP3Fast}
                           placeholder="Fast Move (Auto)"
-                          className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white"
+                          ariaLabel="Slot 3 Fast Move"
+                          className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white focus:border-sky-400 focus:outline-none"
                         />
-                        <input
-                          type="text"
+                        <MoveAutocompleteInput
+                          kind="charged"
+                          speciesName={p3Name}
+                          league={newPresetLeague}
                           value={p3C1}
-                          onChange={(e) => setP3C1(e.target.value)}
+                          onChange={setP3C1}
                           placeholder="Charged 1 (Auto)"
-                          className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white"
+                          ariaLabel="Slot 3 Charged Move 1"
+                          className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white focus:border-sky-400 focus:outline-none"
                         />
-                        <input
-                          type="text"
+                        <MoveAutocompleteInput
+                          kind="charged"
+                          align="right"
+                          speciesName={p3Name}
+                          league={newPresetLeague}
                           value={p3C2}
-                          onChange={(e) => setP3C2(e.target.value)}
+                          onChange={setP3C2}
                           placeholder="Charged 2 (Auto)"
-                          className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white"
+                          ariaLabel="Slot 3 Charged Move 2"
+                          className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white focus:border-sky-400 focus:outline-none"
                         />
                       </div>
                       {(() => {
@@ -17307,6 +17579,7 @@ export default function App() {
                       const isSameCursorUser = savedUserForCursor.toLowerCase() === cleanName.toLowerCase();
                       if (!isSameCursorUser) {
                         clearTeamBaselinesWeb();
+                        clearTeamOrderStateWeb();
                       }
                       const rawCursorMs = isSameCursorUser
                         ? Number(localStorage.getItem('gbl_d1_sync_cursor_ms_v1') || '0') || 0
@@ -17337,8 +17610,29 @@ export default function App() {
                         ? loadTeamBaselinesWeb()
                         : { hasBaseline: false, baselines: {} };
                       const localDelMetaMap = loadDeletedTeamMetaWeb();
+                      const orderState = loadTeamOrderStateWeb();
                       const allLocalTeams = [...mergedGblPresets, ...mergedShow6Presets];
                       const clientTeamsDigest = computeVaultTeamsDigest(allLocalTeams);
+                      const localGblIds = mergedGblPresets.map((p) => p.id);
+                      const localShow6Ids = mergedShow6Presets.map((p) => p.id);
+                      const clientTeamOrderDigest = computeTeamOrderDigest(localGblIds, localShow6Ids);
+                      const gblOrderChanged =
+                        orderState.hasOrderBaseline &&
+                        orderState.gblLocalUpdatedAt > 0 &&
+                        localGblIds.join(',') !== orderState.gblBaselineOrder.join(',');
+                      const show6OrderChanged =
+                        orderState.hasOrderBaseline &&
+                        orderState.show6LocalUpdatedAt > 0 &&
+                        localShow6Ids.join(',') !== orderState.show6BaselineOrder.join(',');
+                      const mainTeamOrderToPush =
+                        gblOrderChanged || show6OrderChanged
+                          ? {
+                              gbl: gblOrderChanged ? localGblIds : [],
+                              gblUpdatedAt: gblOrderChanged ? orderState.gblLocalUpdatedAt : 0,
+                              show6: show6OrderChanged ? localShow6Ids : [],
+                              show6UpdatedAt: show6OrderChanged ? orderState.show6LocalUpdatedAt : 0
+                            }
+                          : undefined;
 
                       const mergedBuiltDelSet = new Set<string>(deletedBuiltPokemonIds);
                       try {
@@ -17443,7 +17737,9 @@ export default function App() {
                           sinceServerMs,
                           isInitialMigration: !alreadyMigrated,
                           teamsDigest: clientTeamsDigest,
+                          teamOrderDigest: clientTeamOrderDigest,
                           requestFullTeamSnapshot: !baselineState.hasBaseline,
+                          ...(mainTeamOrderToPush ? { teamOrder: mainTeamOrderToPush } : {}),
                           ...(shouldPushUserSettings
                             ? {
                                 userSettings: outgoingUserSettings,
@@ -17497,6 +17793,14 @@ export default function App() {
                         });
                       }
                       const teamsSnapshotFull = Boolean(syncJson.teamsSnapshotFull);
+                      const remoteTeamOrder =
+                        syncJson?.teamOrder && typeof syncJson.teamOrder === 'object'
+                          ? syncJson.teamOrder
+                          : null;
+                      const serverTeamOrderDigest =
+                        typeof syncJson?.serverTeamOrderDigest === 'string'
+                          ? syncJson.serverTeamOrderDigest
+                          : '';
                       const remoteUpsertedBuilt: BuiltPokemonEntry[] = Array.isArray(syncJson.builtPokemon)
                         ? syncJson.builtPokemon
                         : [];
@@ -17512,6 +17816,8 @@ export default function App() {
                       const shouldReconcileTeams =
                         teamsSnapshotFull ||
                         !baselineState.hasBaseline ||
+                        (!orderState.hasOrderBaseline && Boolean(remoteTeamOrder)) ||
+                        (Boolean(serverTeamOrderDigest) && serverTeamOrderDigest !== clientTeamOrderDigest) ||
                         remoteUpsertedTeams.length > 0 ||
                         remoteDeletedTeams.length > 0;
                       const builtMutated =
@@ -17548,7 +17854,10 @@ export default function App() {
                       let teamTombArr = Array.from(new Set(deletedTeamIds));
                       let teamBaselinesNext = { ...baselineState.baselines };
                       let delMetaNext = { ...localDelMetaMap };
+                      let orderStateNext = orderState;
                       let autoPushLocalTeams: TeamPreset[] = [];
+                      let shouldPushGblOrder = false;
+                      let shouldPushShow6Order = false;
                       let detectedConflicts: TeamSyncDeltaConflict[] = [];
                       let teamsStateMutated = false;
 
@@ -17563,25 +17872,42 @@ export default function App() {
                           remoteUpsertedTeams,
                           remoteDeletedTeamIds: remoteDeletedTeams,
                           remoteDeletedMeta: remoteDeletedTeamMetaMap,
-                          isFullRemoteSnapshot: teamsSnapshotFull
+                          isFullRemoteSnapshot: teamsSnapshotFull,
+                          localOrderState: orderState,
+                          remoteTeamOrder
                         });
                         finalGblPresets = rec.gblTeams;
                         finalShow6Presets = rec.show6Teams;
                         teamTombArr = rec.deletedTeamIds;
                         teamBaselinesNext = rec.updatedBaselines;
                         delMetaNext = rec.updatedDeletedMeta;
+                        orderStateNext = rec.updatedOrderState;
                         pulledTeamsDeltaCount = rec.newOrUpdatedCount;
                         autoPushLocalTeams = rec.autoPushLocalTeams;
+                        shouldPushGblOrder = rec.shouldPushTeamOrderGbl;
+                        shouldPushShow6Order = rec.shouldPushTeamOrderShow6;
                         detectedConflicts = rec.conflicts;
                         teamsStateMutated = rec.mutatedLocally;
+                        latestGblOrderIdsRef.current = finalGblPresets.map((p) => p.id);
+                        latestShow6OrderIdsRef.current = finalShow6Presets.map((p) => p.id);
 
-                        if (rec.mutatedLocally || !baselineState.hasBaseline) {
+                        if (rec.mutatedLocally || !baselineState.hasBaseline || !orderState.hasOrderBaseline) {
                           setGblPresets(finalGblPresets);
                           setShow6Presets3(finalShow6Presets);
                         }
                         if (detectedConflicts.length > 0) {
                           setPendingTeamSyncConflicts(detectedConflicts);
                         }
+                      } else if (
+                        mainTeamOrderToPush &&
+                        (!serverTeamOrderDigest || serverTeamOrderDigest === clientTeamOrderDigest)
+                      ) {
+                        orderStateNext = {
+                          ...orderStateNext,
+                          hasOrderBaseline: true,
+                          gblBaselineOrder: gblOrderChanged ? localGblIds : orderStateNext.gblBaselineOrder,
+                          show6BaselineOrder: show6OrderChanged ? localShow6Ids : orderStateNext.show6BaselineOrder
+                        };
                       }
 
                       // Record baselines for teams we just pushed
@@ -17600,7 +17926,23 @@ export default function App() {
                       }
 
                       let finalSyncCursorMs = Number(syncJson.serverSyncMs) || 0;
-                      if (autoPushLocalTeams.length > 0) {
+                      const finalGblIds = finalGblPresets.map((p) => p.id);
+                      const finalShow6Ids = finalShow6Presets.map((p) => p.id);
+                      const finalOrderDigest = computeTeamOrderDigest(finalGblIds, finalShow6Ids);
+                      const followTeamOrder =
+                        shouldPushGblOrder || shouldPushShow6Order || autoPushLocalTeams.length > 0
+                          ? {
+                              gbl: finalGblIds,
+                              gblUpdatedAt: shouldPushGblOrder
+                                ? Math.max(orderStateNext.gblLocalUpdatedAt, Date.now())
+                                : orderStateNext.gblLocalUpdatedAt,
+                              show6: finalShow6Ids,
+                              show6UpdatedAt: shouldPushShow6Order
+                                ? Math.max(orderStateNext.show6LocalUpdatedAt, Date.now())
+                                : orderStateNext.show6LocalUpdatedAt
+                            }
+                          : undefined;
+                      if (autoPushLocalTeams.length > 0 || shouldPushGblOrder || shouldPushShow6Order) {
                         try {
                           const followRes = await fetch('https://api.silphscopepvp.com/v1/sync/vault', {
                             method: 'POST',
@@ -17612,13 +17954,40 @@ export default function App() {
                               unlockKey: webUnlockKey.trim().toUpperCase(),
                               sinceServerMs: finalSyncCursorMs || sinceServerMs,
                               teamsDigest: computeVaultTeamsDigest([...finalGblPresets, ...finalShow6Presets]),
-                              teamPresets: autoPushLocalTeams
+                              teamOrderDigest: finalOrderDigest,
+                              teamPresets: autoPushLocalTeams,
+                              ...(followTeamOrder ? { teamOrder: followTeamOrder } : {})
                             })
                           });
                           const followJson = await followRes.json().catch(() => null);
                           if (followRes.ok && followJson?.ok) {
                             if (Number(followJson.serverSyncMs) > finalSyncCursorMs) {
                               finalSyncCursorMs = Number(followJson.serverSyncMs);
+                            }
+                            if (
+                              !followJson.serverTeamOrderDigest ||
+                              followJson.serverTeamOrderDigest === finalOrderDigest
+                            ) {
+                              orderStateNext = {
+                                ...orderStateNext,
+                                hasOrderBaseline: true,
+                                gblBaselineOrder:
+                                  shouldPushGblOrder || !orderStateNext.hasOrderBaseline
+                                    ? finalGblIds
+                                    : orderStateNext.gblBaselineOrder,
+                                show6BaselineOrder:
+                                  shouldPushShow6Order || !orderStateNext.hasOrderBaseline
+                                    ? finalShow6Ids
+                                    : orderStateNext.show6BaselineOrder,
+                                gblLastSyncedRemoteUpdatedAt: Math.max(
+                                  orderStateNext.gblLastSyncedRemoteUpdatedAt,
+                                  Number(followJson?.teamOrder?.gblUpdatedAt) || 0
+                                ),
+                                show6LastSyncedRemoteUpdatedAt: Math.max(
+                                  orderStateNext.show6LastSyncedRemoteUpdatedAt,
+                                  Number(followJson?.teamOrder?.show6UpdatedAt) || 0
+                                )
+                              };
                             }
                             for (const pt of autoPushLocalTeams) {
                               teamBaselinesNext[pt.id] = {
@@ -17635,6 +18004,7 @@ export default function App() {
 
                       saveTeamBaselinesWeb(teamBaselinesNext);
                       saveDeletedTeamMetaWeb(delMetaNext);
+                      saveTeamOrderStateWeb(orderStateNext);
 
                       let finalBuiltRoster = mergedBuiltList;
                       if (builtMutated || builtToPush.length > 0) {
@@ -17682,7 +18052,7 @@ export default function App() {
                         if (shouldReconcileTeams || tombstonesChanged) {
                           localStorage.setItem('gbl_deleted_team_ids_v1', JSON.stringify(teamTombArr));
                         }
-                        if (teamsStateMutated) {
+                        if (teamsStateMutated || !baselineState.hasBaseline || !orderState.hasOrderBaseline) {
                           localStorage.setItem('gbl_user_teams_persistent', JSON.stringify(finalGblPresets));
                           localStorage.setItem('gbl_show6_presets_of_3_v1', JSON.stringify(finalShow6Presets));
                         }
@@ -20510,12 +20880,6 @@ export default function App() {
                   const autoSugs = isAutoFocused
                     ? getPokemonAutocompleteSuggestions(member.name, editingShow6RosterModal.roster.league, 8)
                     : [];
-                  const movePool = getAvailableMovePoolForPokemon(
-                    member.name,
-                    editingShow6RosterModal.roster.league
-                  );
-                  const fastPool: string[] = movePool.fastMoves.map((fm) => fm.name);
-                  const chargedPool: string[] = movePool.chargedMoves.map((cm) => cm.name);
                   const matchingBuilt =
                     editingShow6RosterModal.target === 'MY'
                       ? findMatchingBuiltPokemon(
@@ -20704,40 +21068,38 @@ export default function App() {
                       </div>
 
                       <div className="grid grid-cols-1 gap-1.5 text-[11px]">
-                        <select
-                          value={member.fastMove}
-                          onChange={(e) => updateSlotMember({ fastMove: e.target.value }, true)}
-                          className="w-full bg-slate-900 border border-slate-800 rounded px-2 py-1 text-slate-200 font-mono"
-                        >
-                          {Array.from(new Set([member.fastMove, ...fastPool])).map((fm) => (
-                            <option key={fm} value={fm}>
-                              Fast: {fm}
-                            </option>
-                          ))}
-                        </select>
+                        <MoveAutocompleteInput
+                          kind="fast"
+                          speciesName={member.name}
+                          league={editingShow6RosterModal.roster.league}
+                          value={member.fastMove || ''}
+                          onChange={(mv) => updateSlotMember({ fastMove: mv }, true)}
+                          placeholder="Fast Move"
+                          ariaLabel={`Slot ${sIdx + 1} Fast Move`}
+                          className="w-full bg-slate-900 border border-slate-800 rounded px-2 py-1 text-slate-200 font-mono text-[11px]"
+                        />
                         <div className="grid grid-cols-2 gap-1">
-                          <select
-                            value={member.chargedMove1}
-                            onChange={(e) => updateSlotMember({ chargedMove1: e.target.value }, true)}
+                          <MoveAutocompleteInput
+                            kind="charged"
+                            speciesName={member.name}
+                            league={editingShow6RosterModal.roster.league}
+                            value={member.chargedMove1 || ''}
+                            onChange={(mv) => updateSlotMember({ chargedMove1: mv }, true)}
+                            placeholder="Charged 1"
+                            ariaLabel={`Slot ${sIdx + 1} Charged Move 1`}
                             className="w-full bg-slate-900 border border-slate-800 rounded px-1.5 py-1 text-slate-200 font-mono text-[10px]"
-                          >
-                            {Array.from(new Set([member.chargedMove1, ...chargedPool])).map((cm) => (
-                              <option key={cm} value={cm}>
-                                C1: {cm}
-                              </option>
-                            ))}
-                          </select>
-                          <select
-                            value={member.chargedMove2}
-                            onChange={(e) => updateSlotMember({ chargedMove2: e.target.value }, true)}
+                          />
+                          <MoveAutocompleteInput
+                            kind="charged"
+                            align="right"
+                            speciesName={member.name}
+                            league={editingShow6RosterModal.roster.league}
+                            value={member.chargedMove2 || ''}
+                            onChange={(mv) => updateSlotMember({ chargedMove2: mv }, true)}
+                            placeholder="Charged 2"
+                            ariaLabel={`Slot ${sIdx + 1} Charged Move 2`}
                             className="w-full bg-slate-900 border border-slate-800 rounded px-1.5 py-1 text-slate-200 font-mono text-[10px]"
-                          >
-                            {Array.from(new Set([member.chargedMove2, ...chargedPool])).map((cm) => (
-                              <option key={cm} value={cm}>
-                                C2: {cm}
-                              </option>
-                            ))}
-                          </select>
+                          />
                         </div>
                       </div>
                     </div>
@@ -20949,7 +21311,7 @@ export default function App() {
           color: activeTheme.textSecondaryHex
         }}
       >
-        SilphScope PvP v7.94 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
+        SilphScope PvP v7.95 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
       </footer>
         </>
       )}

@@ -3510,6 +3510,7 @@ class MainActivity : AppCompatActivity() {
             .putLong(OverlayService.PREFS_KEY_CLOUD_LAST_PUSHED_SETTINGS_MS, 0L)
             .putString(OverlayService.PREFS_KEY_CLOUD_LAST_PUSHED_TOMBSTONES_SIG, "")
             .remove(OverlayService.PREFS_KEY_CLOUD_TEAM_BASELINES_V794)
+            .remove(OverlayService.PREFS_KEY_CLOUD_TEAM_ORDER_STATE_V795)
             .apply()
     }
 
@@ -5669,7 +5670,8 @@ class MainActivity : AppCompatActivity() {
                         gson = gson,
                         explicitResolvedTeams = pushBatch.teamsToPush,
                         explicitDeletedTeamIds = pushBatch.deletedTeamIds,
-                        explicitDeletedTeamTimestamps = pushBatch.deletedTeamTimestamps
+                        explicitDeletedTeamTimestamps = pushBatch.deletedTeamTimestamps,
+                        explicitResolvedTeamOrder = pushBatch.teamOrderToPush
                     )
                     withContext(Dispatchers.Main) {
                         if (isFinishing || isDestroyed) return@withContext
@@ -6738,6 +6740,12 @@ class MainActivity : AppCompatActivity() {
         currentPresets.removeAll { it.id == preset.id }
         currentPresets.add(preset.copy(updatedAt = nowMs))
         savePresets(currentPresets)
+        TeamSyncReconciler.markLocalTeamOrderChangedStatic(
+            prefs = prefs,
+            gson = gson,
+            combatMode = if (isShow6CombatMode()) "show6" else "gbl",
+            changedAtMs = nowMs
+        )
         refreshPresetsUi()
         setupBattleLogFilters()
         updateSyncStatusUi()
@@ -11751,13 +11759,23 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun movePresetOrder(fromIndex: Int, toIndex: Int) {
+    private fun movePresetOrderById(fromId: String, toId: String) {
+        if (fromId.isBlank() || toId.isBlank() || fromId == toId) return
         val list = loadPresets().toMutableList()
+        val fromIndex = list.indexOfFirst { it.id == fromId }
+        val toIndex = list.indexOfFirst { it.id == toId }
         if (fromIndex !in list.indices || toIndex !in list.indices || fromIndex == toIndex) return
         val item = list.removeAt(fromIndex)
         list.add(toIndex, item)
         savePresets(list)
+        TeamSyncReconciler.markLocalTeamOrderChangedStatic(
+            prefs = prefs,
+            gson = gson,
+            combatMode = if (isShow6CombatMode()) "show6" else "gbl",
+            changedAtMs = System.currentTimeMillis()
+        )
         refreshPresetsUi()
+        triggerTwoDeviceCloudSync(silent = true)
     }
 
     private fun getLeagueTop3Defaults(league: String): List<PokemonSlot> {
@@ -12380,20 +12398,20 @@ class MainActivity : AppCompatActivity() {
             btnMoveUp?.alpha = if (index == 0) 0.3f else 1.0f
             btnMoveDown?.alpha = if (index == presets.lastIndex) 0.3f else 1.0f
             btnMoveUp?.setOnClickListener {
-                if (index > 0) movePresetOrder(index, index - 1)
+                if (index > 0) movePresetOrderById(preset.id, presets[index - 1].id)
             }
             btnMoveDown?.setOnClickListener {
-                if (index < presets.lastIndex) movePresetOrder(index, index + 1)
+                if (index < presets.lastIndex) movePresetOrderById(preset.id, presets[index + 1].id)
             }
 
             val startDragAction = { v: android.view.View ->
-                val clipData = android.content.ClipData.newPlainText("preset_index", index.toString())
+                val clipData = android.content.ClipData.newPlainText("preset_id", preset.id)
                 val shadow = android.view.View.DragShadowBuilder(itemView)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                    v.startDragAndDrop(clipData, shadow, index, 0)
+                    v.startDragAndDrop(clipData, shadow, preset.id, 0)
                 } else {
                     @Suppress("DEPRECATION")
-                    v.startDrag(clipData, shadow, index, 0)
+                    v.startDrag(clipData, shadow, preset.id, 0)
                 }
                 true
             }
@@ -12414,10 +12432,10 @@ class MainActivity : AppCompatActivity() {
                     }
                     android.view.DragEvent.ACTION_DROP -> {
                         v.alpha = 1.0f
-                        val fromIdx = (event.localState as? Int)
-                            ?: event.clipData?.getItemAt(0)?.text?.toString()?.toIntOrNull()
-                        if (fromIdx != null && fromIdx != index) {
-                            movePresetOrder(fromIdx, index)
+                        val fromId = (event.localState as? String)
+                            ?: event.clipData?.getItemAt(0)?.text?.toString()
+                        if (!fromId.isNullOrBlank() && fromId != preset.id) {
+                            movePresetOrderById(fromId, preset.id)
                         }
                         true
                     }
@@ -12441,15 +12459,23 @@ class MainActivity : AppCompatActivity() {
             btnSwapOpp6?.visibility = if (show6ModeNow) android.view.View.VISIBLE else android.view.View.GONE
 
             btnClone?.setOnClickListener {
+                val nowMs = System.currentTimeMillis()
                 val cloned = preset.copy(
                     id = UUID.randomUUID().toString(),
                     name = "${preset.name} (Copy)",
                     isSelected = true,
-                    updatedAt = System.currentTimeMillis()
+                    updatedAt = nowMs
                 )
-                val updated = presets.map { it.copy(isSelected = false) }.toMutableList()
+                val allUnfiltered = loadPresets()
+                val updated = allUnfiltered.map { it.copy(isSelected = false) }.toMutableList()
                 updated.add(0, cloned)
                 savePresets(updated)
+                TeamSyncReconciler.markLocalTeamOrderChangedStatic(
+                    prefs = prefs,
+                    gson = gson,
+                    combatMode = if (isShow6CombatMode()) "show6" else "gbl",
+                    changedAtMs = nowMs
+                )
                 setSelectedPreset(cloned.id)
                 triggerTwoDeviceCloudSync(silent = true)
                 Toast.makeText(this, "📋 Cloned '${preset.name}' — choose League or edits below", Toast.LENGTH_SHORT).show()
@@ -12497,6 +12523,7 @@ class MainActivity : AppCompatActivity() {
                         .putString(OverlayService.PREFS_KEY_PERSISTENT_TEAMS, gson.toJson(gblList))
                         .putString("gbl_selected_preset_id", copied.id)
                         .apply()
+                    TeamSyncReconciler.markLocalTeamOrderChangedStatic(prefs, gson, "gbl", copied.updatedAt)
                     triggerTwoDeviceCloudSync(silent = true)
                     Toast.makeText(this, "🛡️ Copied '${preset.name}' to Standard GBL Blind 3 ($targetLg)!", Toast.LENGTH_LONG).show()
                 } else {
@@ -12547,6 +12574,7 @@ class MainActivity : AppCompatActivity() {
                                     .putString(OverlayService.PREFS_KEY_SHOW6_PRESETS_OF_3, gson.toJson(s6List))
                                     .putString(OverlayService.PREFS_KEY_SHOW6_SELECTED_PRESET_ID, copied.id)
                                     .apply()
+                                TeamSyncReconciler.markLocalTeamOrderChangedStatic(prefs, gson, "show6", copied.updatedAt)
                                 triggerTwoDeviceCloudSync(silent = true)
                                 Toast.makeText(this, "🏛️ Copied '${preset.name}' to Show 6 Trios ($targetShow6Lg)!", Toast.LENGTH_LONG).show()
                             } else {
@@ -12639,7 +12667,8 @@ class MainActivity : AppCompatActivity() {
             }
 
             btnDelete.setOnClickListener {
-                if (presets.size <= 1) {
+                val allUnfiltered = loadPresets()
+                if (allUnfiltered.size <= 1) {
                     Toast.makeText(this, "Must keep at least 1 team preset", Toast.LENGTH_SHORT).show()
                 } else {
                     val trash = loadDeletedTeamsTrash().toMutableList()
@@ -12659,9 +12688,15 @@ class MainActivity : AppCompatActivity() {
                         combatMode = if (isShow6CombatMode()) "show6" else preset.combatMode
                     )
 
-                    val updated = presets.filter { it.id != preset.id }
+                    val updated = allUnfiltered.filter { it.id != preset.id }
                     savePresets(updated)
-                    if (isCurrent) {
+                    TeamSyncReconciler.markLocalTeamOrderChangedStatic(
+                        prefs = prefs,
+                        gson = gson,
+                        combatMode = if (isShow6CombatMode()) "show6" else "gbl",
+                        changedAtMs = System.currentTimeMillis()
+                    )
+                    if (isCurrent && updated.isNotEmpty()) {
                         setSelectedPreset(updated.first().id)
                     } else {
                         refreshPresetsUi()
@@ -12805,6 +12840,224 @@ class MainActivity : AppCompatActivity() {
                     return (resultValue as? OverlayService.Companion.PokemonAutocompleteSuggestion)?.name ?: ""
                 }
             }
+        }
+    }
+
+    private fun createMoveChevronDrawable(tintColor: Int = 0xFF94A3B8.toInt()): android.graphics.drawable.Drawable {
+        val density = resources.displayMetrics.density
+        val w = (14 * density).roundToInt()
+        val h = (14 * density).roundToInt()
+        return object : android.graphics.drawable.Drawable() {
+            private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = tintColor
+                style = android.graphics.Paint.Style.FILL
+            }
+            override fun getIntrinsicWidth(): Int = w
+            override fun getIntrinsicHeight(): Int = h
+            override fun draw(canvas: android.graphics.Canvas) {
+                val b = bounds
+                val cx = b.centerX().toFloat()
+                val cy = b.centerY().toFloat()
+                val hw = 3.5f * density
+                val hh = 2.2f * density
+                val path = android.graphics.Path().apply {
+                    moveTo(cx - hw, cy - hh)
+                    lineTo(cx + hw, cy - hh)
+                    lineTo(cx, cy + hh)
+                    close()
+                }
+                canvas.drawPath(path, paint)
+            }
+            override fun setAlpha(alpha: Int) { paint.alpha = alpha }
+            override fun setColorFilter(colorFilter: android.graphics.ColorFilter?) { paint.colorFilter = colorFilter }
+            @Suppress("DEPRECATION")
+            override fun getOpacity(): Int = android.graphics.PixelFormat.TRANSLUCENT
+        }
+    }
+
+    private fun resolveMoveTypeAccentColor(moveType: String): Int {
+        return when (moveType.trim().lowercase(java.util.Locale.US)) {
+            "fire" -> 0xFFFB923C.toInt()
+            "water" -> 0xFF38BDF8.toInt()
+            "grass" -> 0xFF34D399.toInt()
+            "electric" -> 0xFFFACC15.toInt()
+            "ice" -> 0xFF67E8F9.toInt()
+            "fighting" -> 0xFFF87171.toInt()
+            "poison" -> 0xFFC084FC.toInt()
+            "ground" -> 0xFFFBBF24.toInt()
+            "flying" -> 0xFFA5B4FC.toInt()
+            "psychic" -> 0xFFF472B6.toInt()
+            "bug" -> 0xFFA3E635.toInt()
+            "rock" -> 0xFFD6D3D1.toInt()
+            "ghost" -> 0xFFA78BFA.toInt()
+            "dragon" -> 0xFF60A5FA.toInt()
+            "dark" -> 0xFF94A3B8.toInt()
+            "steel" -> 0xFFCBD5E1.toInt()
+            "fairy" -> 0xFFF0ABFC.toInt()
+            else -> 0xFFCBD5E1.toInt()
+        }
+    }
+
+    private inner class MoveAutocompleteAdapter(
+        private val speciesProvider: () -> String,
+        private val leagueProvider: () -> String,
+        private val isFast: Boolean,
+        private val currentValueProvider: () -> String
+    ) : BaseAdapter(), Filterable {
+
+        @Volatile
+        var forceShowAllOnce: Boolean = false
+        private var items: List<MoveAutocompleteSuggestion> = emptyList()
+
+        override fun getCount(): Int = items.size
+        override fun getItem(position: Int): MoveAutocompleteSuggestion = items[position]
+        override fun getItemId(position: Int): Long = position.toLong()
+
+        override fun getView(position: Int, convertView: android.view.View?, parent: android.view.ViewGroup?): android.view.View {
+            val density = resources.displayMetrics.density
+            val container = (convertView as? LinearLayout)?.also { it.removeAllViews() }
+                ?: LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setBackgroundColor(0xFF0F172A.toInt())
+                    val padH = (10 * density).toInt()
+                    val padV = (7 * density).toInt()
+                    setPadding(padH, padV, padH, padV)
+                }
+
+            val item = items[position]
+            val isSelectedNow = item.name.equals(currentValueProvider().trim(), ignoreCase = true)
+            if (isSelectedNow) {
+                container.setBackgroundColor(0xFF064E3B.toInt())
+            } else {
+                container.setBackgroundColor(0xFF0F172A.toInt())
+            }
+
+            val topRow = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+            }
+            val titlePrefix = buildString {
+                if (item.isRecommended) append("★ ")
+                append(item.name)
+                if (!item.isLegalForSpecies) append(" (Other)")
+                if (isSelectedNow) append(" ✓")
+            }
+            val nameTv = TextView(this@MainActivity).apply {
+                text = titlePrefix
+                textSize = 12f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setTextColor(if (item.isLegalForSpecies) 0xFFFFFFFF.toInt() else 0xFFCBD5E1.toInt())
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val badgeTv = TextView(this@MainActivity).apply {
+                text = item.moveType.uppercase(java.util.Locale.US)
+                textSize = 9.5f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setTextColor(resolveMoveTypeAccentColor(item.moveType))
+            }
+            topRow.addView(nameTv)
+            topRow.addView(badgeTv)
+
+            val subTv = TextView(this@MainActivity).apply {
+                text = item.summaryText
+                textSize = 10f
+                setTextColor(0xFF94A3B8.toInt())
+            }
+
+            container.addView(topRow)
+            container.addView(subTv)
+            applyCurrentAppThemeToSubtree(container)
+            return container
+        }
+
+        override fun getFilter(): Filter {
+            return object : Filter() {
+                override fun performFiltering(constraint: CharSequence?): FilterResults {
+                    val showAll = forceShowAllOnce
+                    forceShowAllOnce = false
+                    val query = if (showAll) "" else constraint?.toString().orEmpty()
+                    val suggestions = OverlayService.getMoveAutocompleteSuggestionsStatic(
+                        speciesDisplay = speciesProvider(),
+                        league = leagueProvider(),
+                        isFast = isFast,
+                        rawQuery = query,
+                        showAllLegal = showAll
+                    )
+                    return FilterResults().apply {
+                        values = suggestions
+                        count = suggestions.size
+                    }
+                }
+
+                @Suppress("UNCHECKED_CAST")
+                override fun publishResults(constraint: CharSequence?, results: FilterResults?) {
+                    items = (results?.values as? List<MoveAutocompleteSuggestion>) ?: emptyList()
+                    if (items.isNotEmpty()) {
+                        notifyDataSetChanged()
+                    } else {
+                        notifyDataSetInvalidated()
+                    }
+                }
+
+                override fun convertResultToString(resultValue: Any?): CharSequence {
+                    return (resultValue as? MoveAutocompleteSuggestion)?.name ?: ""
+                }
+            }
+        }
+    }
+
+    private fun bindMoveAutocompleteField(
+        field: AutoCompleteTextView,
+        speciesProvider: () -> String,
+        leagueProvider: () -> String,
+        isFast: Boolean,
+        onMoveCommitted: (String) -> Unit
+    ) {
+        val density = resources.displayMetrics.density
+        val adapter = MoveAutocompleteAdapter(
+            speciesProvider = speciesProvider,
+            leagueProvider = leagueProvider,
+            isFast = isFast,
+            currentValueProvider = { field.text?.toString().orEmpty() }
+        )
+        field.setAdapter(adapter)
+        field.threshold = 1
+        field.setSingleLine(true)
+        field.dropDownWidth = (250 * density).toInt()
+        field.compoundDrawablePadding = (4 * density).toInt()
+        field.setCompoundDrawablesWithIntrinsicBounds(null, null, createMoveChevronDrawable(), null)
+
+        fun triggerPopDownAll() {
+            field.post {
+                if (!field.isAttachedToWindow || field.windowToken == null) return@post
+                adapter.forceShowAllOnce = true
+                adapter.filter.filter(field.text ?: "") {
+                    if (field.isAttachedToWindow && field.windowToken != null && adapter.count > 0) {
+                        try {
+                            field.showDropDown()
+                        } catch (_: Exception) {}
+                    }
+                }
+            }
+        }
+
+        field.setOnClickListener {
+            triggerPopDownAll()
+        }
+        field.setOnFocusChangeListener { _, hasFocus ->
+            if (hasFocus) {
+                triggerPopDownAll()
+            } else {
+                onMoveCommitted(field.text?.toString()?.trim().orEmpty())
+            }
+        }
+        field.setOnItemClickListener { parent, _, position, _ ->
+            val chosen = parent.getItemAtPosition(position) as? MoveAutocompleteSuggestion
+                ?: return@setOnItemClickListener
+            field.setText(chosen.name, false)
+            field.setSelection(chosen.name.length)
+            try { field.dismissDropDown() } catch (_: Exception) {}
+            onMoveCommitted(chosen.name)
         }
     }
 
@@ -13377,9 +13630,9 @@ class MainActivity : AppCompatActivity() {
         data class SlotEditorViews(
             val nameEdit: AutoCompleteTextView,
             val cpEdit: EditText,
-            val fastEdit: EditText,
-            val c1Edit: EditText,
-            val c2Edit: EditText,
+            val fastEdit: AutoCompleteTextView,
+            val c1Edit: AutoCompleteTextView,
+            val c2Edit: AutoCompleteTextView,
             val ivCtrl: IvTripletController,
             val suggestBox: LinearLayout
         )
@@ -13569,8 +13822,8 @@ class MainActivity : AppCompatActivity() {
                     topMargin = (4 * density).toInt()
                 }
             }
-            val fastEdit = EditText(this).apply {
-                setText(initFast)
+            val fastEdit = AutoCompleteTextView(this).apply {
+                setText(initFast, false)
                 hint = "Fast Move"
                 setTextColor(0xFFCBD5E1.toInt())
                 setHintTextColor(0xFF64748B.toInt())
@@ -13583,8 +13836,8 @@ class MainActivity : AppCompatActivity() {
                     marginEnd = (4 * density).toInt()
                 }
             }
-            val c1Edit = EditText(this).apply {
-                setText(initC1)
+            val c1Edit = AutoCompleteTextView(this).apply {
+                setText(initC1, false)
                 hint = "Charged 1"
                 setTextColor(0xFFCBD5E1.toInt())
                 setHintTextColor(0xFF64748B.toInt())
@@ -13597,8 +13850,8 @@ class MainActivity : AppCompatActivity() {
                     marginEnd = (4 * density).toInt()
                 }
             }
-            val c2Edit = EditText(this).apply {
-                setText(initC2)
+            val c2Edit = AutoCompleteTextView(this).apply {
+                setText(initC2, false)
                 hint = "Charged 2"
                 setTextColor(0xFFCBD5E1.toInt())
                 setHintTextColor(0xFF64748B.toInt())
@@ -13609,6 +13862,9 @@ class MainActivity : AppCompatActivity() {
                 setPadding(iPad, iPad, iPad, iPad)
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             }
+            bindMoveAutocompleteField(fastEdit, { nameEdit.text?.toString()?.trim().orEmpty() }, currentLeagueProvider, isFast = true) {}
+            bindMoveAutocompleteField(c1Edit, { nameEdit.text?.toString()?.trim().orEmpty() }, currentLeagueProvider, isFast = false) {}
+            bindMoveAutocompleteField(c2Edit, { nameEdit.text?.toString()?.trim().orEmpty() }, currentLeagueProvider, isFast = false) {}
             movesRow.addView(fastEdit)
             movesRow.addView(c1Edit)
             movesRow.addView(c2Edit)
@@ -13631,9 +13887,9 @@ class MainActivity : AppCompatActivity() {
                 onMovesPickedFromBuilt = { f, c1, c2, resolvedName, pickedCp ->
                     if (!resolvedName.isNullOrBlank()) nameEdit.setText(resolvedName, false)
                     if (pickedCp > 0) cpEdit.setText(pickedCp.toString())
-                    if (f.isNotBlank()) fastEdit.setText(f)
-                    if (c1.isNotBlank()) c1Edit.setText(c1)
-                    if (c2.isNotBlank()) c2Edit.setText(c2)
+                    if (f.isNotBlank()) fastEdit.setText(f, false)
+                    if (c1.isNotBlank()) c1Edit.setText(c1, false)
+                    if (c2.isNotBlank()) c2Edit.setText(c2, false)
                 },
                 enableBuiltControls = !currentIsOpponent,
                 showPresetChips = true
@@ -13650,15 +13906,15 @@ class MainActivity : AppCompatActivity() {
                 if (matches.size == 1) {
                     val b = matches[0]
                     cpEdit.setText(b.cp.toString())
-                    fastEdit.setText(b.fastMove)
-                    c1Edit.setText(b.chargedMove1)
-                    c2Edit.setText(b.chargedMove2)
+                    fastEdit.setText(b.fastMove, false)
+                    c1Edit.setText(b.chargedMove1, false)
+                    c2Edit.setText(b.chargedMove2, false)
                     ivCtrl.setValues(b.atkIv, b.defIv, b.staIv, b.isBestBuddy, b.id, notify = true)
                     Toast.makeText(this@MainActivity, "📦 Auto-filled built ${b.speciesName} (${b.ivs} • CP ${b.cp})", Toast.LENGTH_SHORT).show()
                 } else {
-                    fastEdit.setText(chosen.fastMove)
-                    c1Edit.setText(chosen.chargedMove1)
-                    c2Edit.setText(chosen.chargedMove2)
+                    fastEdit.setText(chosen.fastMove, false)
+                    c1Edit.setText(chosen.chargedMove1, false)
+                    c2Edit.setText(chosen.chargedMove2, false)
                     ivCtrl.applySlotOrDefaults(null, lg)
                 }
             }
@@ -13724,14 +13980,14 @@ class MainActivity : AppCompatActivity() {
                                     if (builtMatchesSwap.size == 1) {
                                         val b = builtMatchesSwap[0]
                                         cpEdit.setText(b.cp.toString())
-                                        fastEdit.setText(b.fastMove)
-                                        c1Edit.setText(b.chargedMove1)
-                                        c2Edit.setText(b.chargedMove2)
+                                        fastEdit.setText(b.fastMove, false)
+                                        c1Edit.setText(b.chargedMove1, false)
+                                        c2Edit.setText(b.chargedMove2, false)
                                         ivCtrl.setValues(b.atkIv, b.defIv, b.staIv, b.isBestBuddy, b.id, notify = true)
                                     } else {
-                                        fastEdit.setText(u.candidate.fastMove)
-                                        c1Edit.setText(u.candidate.chargedMove1)
-                                        c2Edit.setText(u.candidate.chargedMove2)
+                                        fastEdit.setText(u.candidate.fastMove, false)
+                                        c1Edit.setText(u.candidate.chargedMove1, false)
+                                        c2Edit.setText(u.candidate.chargedMove2, false)
                                         ivCtrl.applySlotOrDefaults(null, lg)
                                     }
                                     suggestBox.visibility = android.view.View.GONE
@@ -13786,9 +14042,9 @@ class MainActivity : AppCompatActivity() {
                                 backgroundTintList = android.content.res.ColorStateList.valueOf(0xFFD97706.toInt())
                                 setTextColor(0xFF0F172A.toInt())
                                 setOnClickListener {
-                                    fastEdit.setText(m.fastMove)
-                                    c1Edit.setText(m.chargedMove1)
-                                    c2Edit.setText(m.chargedMove2)
+                                    fastEdit.setText(m.fastMove, false)
+                                    c1Edit.setText(m.chargedMove1, false)
+                                    c2Edit.setText(m.chargedMove2, false)
                                     suggestBox.visibility = android.view.View.GONE
                                 }
                             }
@@ -14001,12 +14257,14 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                 }
+                val copyS6Now = System.currentTimeMillis()
                 val newGblPreset = TeamPreset(
                     id = UUID.randomUUID().toString(),
                     name = "${nameInput.text?.toString()?.trim().orEmpty().ifEmpty { existingRoster.name }} (Top 3 → GBL)",
                     league = selectedTargetLg,
                     pokemon = slots,
                     isSelected = true,
+                    updatedAt = copyS6Now,
                     combatMode = "gbl"
                 )
                 val type = object : TypeToken<List<TeamPreset>>() {}.type
@@ -14017,6 +14275,8 @@ class MainActivity : AppCompatActivity() {
                     .putString(OverlayService.PREFS_KEY_PERSISTENT_TEAMS, gson.toJson(gblList))
                     .putString("gbl_selected_preset_id", newGblPreset.id)
                     .apply()
+                TeamSyncReconciler.markLocalTeamOrderChangedStatic(prefs, gson, "gbl", copyS6Now)
+                triggerTwoDeviceCloudSync(silent = true)
                 Toast.makeText(this@MainActivity, "🛡️ Copied Top 3 (${top3Names.joinToString("/")}) as separate GBL Blind 3 team ($selectedTargetLg)!", Toast.LENGTH_LONG).show()
             }
         }
@@ -14477,12 +14737,15 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+            val copyTop3Now = System.currentTimeMillis()
             val newGblPreset = TeamPreset(
                 id = UUID.randomUUID().toString(),
                 name = "${r.name} (Top 3 → GBL)",
                 league = targetGblLg,
                 pokemon = slots,
-                isSelected = true
+                isSelected = true,
+                updatedAt = copyTop3Now,
+                combatMode = "gbl"
             )
             val type = object : TypeToken<List<TeamPreset>>() {}.type
             val rawGbl = prefs.getString(OverlayService.PREFS_KEY_PERSISTENT_TEAMS, null)
@@ -14492,6 +14755,8 @@ class MainActivity : AppCompatActivity() {
                 .putString(OverlayService.PREFS_KEY_PERSISTENT_TEAMS, gson.toJson(gblList))
                 .putString("gbl_selected_preset_id", newGblPreset.id)
                 .apply()
+            TeamSyncReconciler.markLocalTeamOrderChangedStatic(prefs, gson, "gbl", copyTop3Now)
+            triggerTwoDeviceCloudSync(silent = true)
             Toast.makeText(this, "🛡️ Copied Top 3 (${top3Names.joinToString("/")}) to GBL Blind 3 ($targetGblLg)!", Toast.LENGTH_LONG).show()
         }
 
@@ -14982,6 +15247,12 @@ class MainActivity : AppCompatActivity() {
             val existing = loadPresets().toMutableList()
             existing.add(0, newPreset)
             savePresets(existing)
+            TeamSyncReconciler.markLocalTeamOrderChangedStatic(
+                prefs = prefs,
+                gson = gson,
+                combatMode = "show6",
+                changedAtMs = newPreset.updatedAt
+            )
             setSelectedPreset(newPreset.id)
             triggerTwoDeviceCloudSync(silent = true)
             Toast.makeText(
@@ -15202,19 +15473,29 @@ class MainActivity : AppCompatActivity() {
                                 setTextColor(0xFFFFFFFF.toInt())
                                 setOnClickListener {
                                     if (resolvedTrioSlots.size < 3) return@setOnClickListener
+                                    val cloneOppNow = System.currentTimeMillis()
                                     val newPreset = TeamPreset(
                                         id = UUID.randomUUID().toString(),
                                         name = "Opp ${oppTrio.archetype}: ${resolvedTrioSlots.joinToString("/") { it.name }}",
                                         league = lg,
                                         pokemon = resolvedTrioSlots,
                                         isSelected = true,
+                                        updatedAt = cloneOppNow,
                                         archetype = oppTrio.archetype,
-                                        machineAggBr = oppTrio.viabilityScore
+                                        machineAggBr = oppTrio.viabilityScore,
+                                        combatMode = "show6"
                                     )
                                     val existing = loadPresets().toMutableList()
                                     existing.add(0, newPreset)
                                     savePresets(existing)
+                                    TeamSyncReconciler.markLocalTeamOrderChangedStatic(
+                                        prefs = prefs,
+                                        gson = gson,
+                                        combatMode = "show6",
+                                        changedAtMs = cloneOppNow
+                                    )
                                     setSelectedPreset(newPreset.id)
+                                    triggerTwoDeviceCloudSync(silent = true)
                                     Toast.makeText(
                                         this@MainActivity,
                                         "📋 Cloned Opponent Trio (${resolvedTrioSlots.joinToString("/") { it.name }}) to Your Show 6 Trios!",
@@ -16107,6 +16388,12 @@ class MainActivity : AppCompatActivity() {
         val list = loadPresets().toMutableList()
         list.add(0, createdPreset)
         savePresets(list)
+        TeamSyncReconciler.markLocalTeamOrderChangedStatic(
+            prefs = prefs,
+            gson = gson,
+            combatMode = if (isShow6CombatMode()) "show6" else "gbl",
+            changedAtMs = createdPreset.updatedAt
+        )
         setSelectedPreset(createdPreset.id)
         setupBattleLogFilters()
         triggerTwoDeviceCloudSync(silent = true)
@@ -16129,23 +16416,23 @@ class MainActivity : AppCompatActivity() {
         val editP1 = dialogView.findViewById<AutoCompleteTextView>(R.id.edit_p1_name)
         val editP1Cp = dialogView.findViewById<EditText>(R.id.edit_p1_cp)
         val layoutP1IvTriplet = dialogView.findViewById<LinearLayout>(R.id.layout_p1_iv_triplet)
-        val editP1Fast = dialogView.findViewById<EditText>(R.id.edit_p1_fast)
-        val editP1C1 = dialogView.findViewById<EditText>(R.id.edit_p1_c1)
-        val editP1C2 = dialogView.findViewById<EditText>(R.id.edit_p1_c2)
+        val editP1Fast = dialogView.findViewById<AutoCompleteTextView>(R.id.edit_p1_fast)
+        val editP1C1 = dialogView.findViewById<AutoCompleteTextView>(R.id.edit_p1_c1)
+        val editP1C2 = dialogView.findViewById<AutoCompleteTextView>(R.id.edit_p1_c2)
 
         val editP2 = dialogView.findViewById<AutoCompleteTextView>(R.id.edit_p2_name)
         val editP2Cp = dialogView.findViewById<EditText>(R.id.edit_p2_cp)
         val layoutP2IvTriplet = dialogView.findViewById<LinearLayout>(R.id.layout_p2_iv_triplet)
-        val editP2Fast = dialogView.findViewById<EditText>(R.id.edit_p2_fast)
-        val editP2C1 = dialogView.findViewById<EditText>(R.id.edit_p2_c1)
-        val editP2C2 = dialogView.findViewById<EditText>(R.id.edit_p2_c2)
+        val editP2Fast = dialogView.findViewById<AutoCompleteTextView>(R.id.edit_p2_fast)
+        val editP2C1 = dialogView.findViewById<AutoCompleteTextView>(R.id.edit_p2_c1)
+        val editP2C2 = dialogView.findViewById<AutoCompleteTextView>(R.id.edit_p2_c2)
 
         val editP3 = dialogView.findViewById<AutoCompleteTextView>(R.id.edit_p3_name)
         val editP3Cp = dialogView.findViewById<EditText>(R.id.edit_p3_cp)
         val layoutP3IvTriplet = dialogView.findViewById<LinearLayout>(R.id.layout_p3_iv_triplet)
-        val editP3Fast = dialogView.findViewById<EditText>(R.id.edit_p3_fast)
-        val editP3C1 = dialogView.findViewById<EditText>(R.id.edit_p3_c1)
-        val editP3C2 = dialogView.findViewById<EditText>(R.id.edit_p3_c2)
+        val editP3Fast = dialogView.findViewById<AutoCompleteTextView>(R.id.edit_p3_fast)
+        val editP3C1 = dialogView.findViewById<AutoCompleteTextView>(R.id.edit_p3_c1)
+        val editP3C2 = dialogView.findViewById<AutoCompleteTextView>(R.id.edit_p3_c2)
 
         val baseLeagues = if (isShow6CombatMode()) {
             OverlayService.getEnabledShow6LeaguesStatic(prefs)
@@ -16338,9 +16625,9 @@ class MainActivity : AppCompatActivity() {
             container: LinearLayout?,
             nameEdit: AutoCompleteTextView,
             cpEdit: EditText,
-            fastEdit: EditText,
-            c1Edit: EditText,
-            c2Edit: EditText,
+            fastEdit: AutoCompleteTextView,
+            c1Edit: AutoCompleteTextView,
+            c2Edit: AutoCompleteTextView,
             initialSlot: PokemonSlot?
         ): IvTripletController {
             val initLg = existingPreset?.league ?: leagues.first()
@@ -16365,9 +16652,9 @@ class MainActivity : AppCompatActivity() {
                     suppressIvChangeCallback = true
                     if (!resolvedName.isNullOrBlank()) nameEdit.setText(resolvedName, false)
                     if (pickedCp > 0) cpEdit.setText(pickedCp.toString())
-                    if (f.isNotBlank()) fastEdit.setText(f)
-                    if (c1.isNotBlank()) c1Edit.setText(c1)
-                    if (c2.isNotBlank()) c2Edit.setText(c2)
+                    if (f.isNotBlank()) fastEdit.setText(f, false)
+                    if (c1.isNotBlank()) c1Edit.setText(c1, false)
+                    if (c2.isNotBlank()) c2Edit.setText(c2, false)
                     suppressIvChangeCallback = false
                     refreshEvaluationHook?.invoke()
                 },
@@ -16444,9 +16731,9 @@ class MainActivity : AppCompatActivity() {
             slots.getOrNull(0)?.let {
                 editP1.setText(it.name, false)
                 editP1Cp.setText(it.cp.toString())
-                editP1Fast.setText(it.fastMove)
-                editP1C1.setText(it.chargedMove1)
-                editP1C2.setText(it.chargedMove2)
+                editP1Fast.setText(it.fastMove, false)
+                editP1C1.setText(it.chargedMove1, false)
+                editP1C2.setText(it.chargedMove2, false)
                 p1PlusLevel = (it.plusMoveLevel ?: 4).coerceIn(0, 4)
                 p1MegaForm = it.megaFormName?.takeIf { m -> m.isNotBlank() }
                 ivCtrlP1.applySlotOrDefaults(it, lgNow)
@@ -16454,9 +16741,9 @@ class MainActivity : AppCompatActivity() {
             slots.getOrNull(1)?.let {
                 editP2.setText(it.name, false)
                 editP2Cp.setText(it.cp.toString())
-                editP2Fast.setText(it.fastMove)
-                editP2C1.setText(it.chargedMove1)
-                editP2C2.setText(it.chargedMove2)
+                editP2Fast.setText(it.fastMove, false)
+                editP2C1.setText(it.chargedMove1, false)
+                editP2C2.setText(it.chargedMove2, false)
                 p2PlusLevel = (it.plusMoveLevel ?: 4).coerceIn(0, 4)
                 p2MegaForm = it.megaFormName?.takeIf { m -> m.isNotBlank() }
                 ivCtrlP2.applySlotOrDefaults(it, lgNow)
@@ -16464,9 +16751,9 @@ class MainActivity : AppCompatActivity() {
             slots.getOrNull(2)?.let {
                 editP3.setText(it.name, false)
                 editP3Cp.setText(it.cp.toString())
-                editP3Fast.setText(it.fastMove)
-                editP3C1.setText(it.chargedMove1)
-                editP3C2.setText(it.chargedMove2)
+                editP3Fast.setText(it.fastMove, false)
+                editP3C1.setText(it.chargedMove1, false)
+                editP3C2.setText(it.chargedMove2, false)
                 p3PlusLevel = (it.plusMoveLevel ?: 4).coerceIn(0, 4)
                 p3MegaForm = it.megaFormName?.takeIf { m -> m.isNotBlank() }
                 ivCtrlP3.applySlotOrDefaults(it, lgNow)
@@ -16821,9 +17108,9 @@ class MainActivity : AppCompatActivity() {
             nameAuto: AutoCompleteTextView,
             cpEdit: EditText,
             ivCtrl: IvTripletController,
-            fastEdit: EditText,
-            c1Edit: EditText,
-            c2Edit: EditText
+            fastEdit: AutoCompleteTextView,
+            c1Edit: AutoCompleteTextView,
+            c2Edit: AutoCompleteTextView
         ) {
             val adapter = PokemonAutocompleteAdapter(currentLeagueProvider)
             nameAuto.setAdapter(adapter)
@@ -16837,21 +17124,21 @@ class MainActivity : AppCompatActivity() {
                 if (builtMatches.size == 1) {
                     val b = builtMatches[0]
                     cpEdit.setText(b.cp.toString())
-                    fastEdit.setText(b.fastMove)
-                    c1Edit.setText(b.chargedMove1)
-                    c2Edit.setText(b.chargedMove2)
+                    fastEdit.setText(b.fastMove, false)
+                    c1Edit.setText(b.chargedMove1, false)
+                    c2Edit.setText(b.chargedMove2, false)
                     ivCtrl.setValues(b.atkIv, b.defIv, b.staIv, b.isBestBuddy, b.id, notify = false)
                     Toast.makeText(this@MainActivity, "📦 Auto-filled built ${b.speciesName} (${b.ivs} • CP ${b.cp})", Toast.LENGTH_SHORT).show()
                 } else {
                     val rec = OverlayService.resolveRecommendedMovesForSpecies(chosen.name, curLg)
                     if (rec != null) {
-                        fastEdit.setText(rec.defaultFastMove)
-                        c1Edit.setText(rec.chargedMove1)
-                        c2Edit.setText(rec.chargedMove2)
+                        fastEdit.setText(rec.defaultFastMove, false)
+                        c1Edit.setText(rec.chargedMove1, false)
+                        c2Edit.setText(rec.chargedMove2, false)
                     } else {
-                        fastEdit.setText(chosen.fastMove)
-                        c1Edit.setText(chosen.chargedMove1)
-                        c2Edit.setText(chosen.chargedMove2)
+                        fastEdit.setText(chosen.fastMove, false)
+                        c1Edit.setText(chosen.chargedMove1, false)
+                        c2Edit.setText(chosen.chargedMove2, false)
                     }
                     ivCtrl.applySlotOrDefaults(null, curLg)
                 }
@@ -16864,6 +17151,23 @@ class MainActivity : AppCompatActivity() {
         bindSlotAutocomplete(editP2, editP2Cp, ivCtrlP2, editP2Fast, editP2C1, editP2C2)
         bindSlotAutocomplete(editP3, editP3Cp, ivCtrlP3, editP3Fast, editP3C1, editP3C2)
 
+        listOf(
+            Triple(editP1, Triple(editP1Fast, editP1C1, editP1C2), 1),
+            Triple(editP2, Triple(editP2Fast, editP2C1, editP2C2), 2),
+            Triple(editP3, Triple(editP3Fast, editP3C1, editP3C2), 3)
+        ).forEach { (nameAuto, movesTriple, _) ->
+            val spProvider = { nameAuto.text?.toString()?.trim().orEmpty() }
+            bindMoveAutocompleteField(movesTriple.first, spProvider, currentLeagueProvider, isFast = true) {
+                refreshDialogTeamEvaluation(autoReorder = false)
+            }
+            bindMoveAutocompleteField(movesTriple.second, spProvider, currentLeagueProvider, isFast = false) {
+                refreshDialogTeamEvaluation(autoReorder = false)
+            }
+            bindMoveAutocompleteField(movesTriple.third, spProvider, currentLeagueProvider, isFast = false) {
+                refreshDialogTeamEvaluation(autoReorder = false)
+            }
+        }
+
         fun updateLeagueTemplateHints(selectedLeague: String) {
             val top3 = getLeagueTop3Defaults(selectedLeague)
             editP1.hint = "Name (e.g. ${top3[0].name})"
@@ -16875,9 +17179,9 @@ class MainActivity : AppCompatActivity() {
             nameEdit: EditText,
             cpEdit: EditText,
             ivCtrl: IvTripletController,
-            fastEdit: EditText,
-            c1Edit: EditText,
-            c2Edit: EditText,
+            fastEdit: AutoCompleteTextView,
+            c1Edit: AutoCompleteTextView,
+            c2Edit: AutoCompleteTextView,
             forceOverwrite: Boolean = false
         ) {
             val enteredName = nameEdit.text.toString().trim()
@@ -16892,9 +17196,9 @@ class MainActivity : AppCompatActivity() {
                 if (matches.size == 1) {
                     val b = matches[0]
                     cpEdit.setText(b.cp.toString())
-                    fastEdit.setText(b.fastMove)
-                    c1Edit.setText(b.chargedMove1)
-                    c2Edit.setText(b.chargedMove2)
+                    fastEdit.setText(b.fastMove, false)
+                    c1Edit.setText(b.chargedMove1, false)
+                    c2Edit.setText(b.chargedMove2, false)
                     ivCtrl.setValues(b.atkIv, b.defIv, b.staIv, b.isBestBuddy, b.id, notify = false)
                     suppressIvChangeCallback = false
                     refreshDialogTeamEvaluation(autoReorder = false)
@@ -16906,16 +17210,16 @@ class MainActivity : AppCompatActivity() {
             val scaled = OverlayService.computeEffectiveCombatStats(rec, selectedLeague, null, customIvs, ivCtrl.isBestBuddy)
 
             if (forceOverwrite) {
-                nameEdit.setText(rec.name)
+                (nameEdit as? AutoCompleteTextView)?.setText(rec.name, false) ?: nameEdit.setText(rec.name)
             }
             if (forceOverwrite || fastEdit.text.toString().trim().isEmpty()) {
-                fastEdit.setText(scaled.defaultFastMove)
+                fastEdit.setText(scaled.defaultFastMove, false)
             }
             if (forceOverwrite || c1Edit.text.toString().trim().isEmpty()) {
-                c1Edit.setText(scaled.chargedMove1)
+                c1Edit.setText(scaled.chargedMove1, false)
             }
             if (forceOverwrite || c2Edit.text.toString().trim().isEmpty()) {
-                c2Edit.setText(scaled.chargedMove2)
+                c2Edit.setText(scaled.chargedMove2, false)
             }
             if (forceOverwrite || cpEdit.text.toString().trim().isEmpty()) {
                 ivCtrl.refreshFromSpeciesOrLeague(resetToLeagueDefault = false)
@@ -16938,9 +17242,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         listOf(
-            editP1Cp, editP1Fast, editP1C1, editP1C2,
-            editP2Cp, editP2Fast, editP2C1, editP2C2,
-            editP3Cp, editP3Fast, editP3C1, editP3C2
+            editP1Cp, editP2Cp, editP3Cp
         ).forEach { field ->
             field.setOnFocusChangeListener { _, hasFocus ->
                 if (!hasFocus) refreshDialogTeamEvaluation(autoReorder = false)
@@ -16998,18 +17300,18 @@ class MainActivity : AppCompatActivity() {
                     val nameEd = viewsList[0] as AutoCompleteTextView
                     val cpEd = viewsList[1] as EditText
                     val ivCtrl = viewsList[2] as IvTripletController
-                    val fastEd = viewsList[3] as EditText
-                    val c1Ed = viewsList[4] as EditText
-                    val c2Ed = viewsList[5] as EditText
+                    val fastEd = viewsList[3] as AutoCompleteTextView
+                    val c1Ed = viewsList[4] as AutoCompleteTextView
+                    val c2Ed = viewsList[5] as AutoCompleteTextView
                     val monName = nameEd.text?.toString()?.trim().orEmpty()
                     if (monName.isNotEmpty()) {
                         val builtM = IvMatrixEngine.findMatchingBuiltPokemon(builtRosterNow, monName, nextLg)
                         if (builtM.size == 1) {
                             val b = builtM[0]
                             cpEd.setText(b.cp.toString())
-                            if (b.fastMove.isNotBlank()) fastEd.setText(b.fastMove)
-                            if (b.chargedMove1.isNotBlank()) c1Ed.setText(b.chargedMove1)
-                            if (b.chargedMove2.isNotBlank()) c2Ed.setText(b.chargedMove2)
+                            if (b.fastMove.isNotBlank()) fastEd.setText(b.fastMove, false)
+                            if (b.chargedMove1.isNotBlank()) c1Ed.setText(b.chargedMove1, false)
+                            if (b.chargedMove2.isNotBlank()) c2Ed.setText(b.chargedMove2, false)
                             ivCtrl.setValues(b.atkIv, b.defIv, b.staIv, b.isBestBuddy, b.id, notify = false)
                         } else {
                             ivCtrl.applySlotOrDefaults(null, nextLg)
@@ -17513,19 +17815,19 @@ class MainActivity : AppCompatActivity() {
                                 btn?.setOnClickListener {
                                     when (slotIndex) {
                                         0 -> {
-                                            editP1Fast.setText(sug.proposedFastMove)
-                                            editP1C1.setText(sug.proposedCharged1)
-                                            editP1C2.setText(sug.proposedCharged2)
+                                            editP1Fast.setText(sug.proposedFastMove, false)
+                                            editP1C1.setText(sug.proposedCharged1, false)
+                                            editP1C2.setText(sug.proposedCharged2, false)
                                         }
                                         1 -> {
-                                            editP2Fast.setText(sug.proposedFastMove)
-                                            editP2C1.setText(sug.proposedCharged1)
-                                            editP2C2.setText(sug.proposedCharged2)
+                                            editP2Fast.setText(sug.proposedFastMove, false)
+                                            editP2C1.setText(sug.proposedCharged1, false)
+                                            editP2C2.setText(sug.proposedCharged2, false)
                                         }
                                         else -> {
-                                            editP3Fast.setText(sug.proposedFastMove)
-                                            editP3C1.setText(sug.proposedCharged1)
-                                            editP3C2.setText(sug.proposedCharged2)
+                                            editP3Fast.setText(sug.proposedFastMove, false)
+                                            editP3C1.setText(sug.proposedCharged1, false)
+                                            editP3C2.setText(sug.proposedCharged2, false)
                                         }
                                     }
                                     val evalAfter = refreshDialogTeamEvaluation(autoReorder = false)
@@ -17637,6 +17939,14 @@ class MainActivity : AppCompatActivity() {
                     list.add(savedPreset)
                 }
                 savePresets(list)
+                if (existingIdx < 0) {
+                    TeamSyncReconciler.markLocalTeamOrderChangedStatic(
+                        prefs = prefs,
+                        gson = gson,
+                        combatMode = if (isShow6CombatMode()) "show6" else "gbl",
+                        changedAtMs = savedPreset.updatedAt
+                    )
+                }
                 setSelectedPreset(savedPreset.id)
                 setupBattleLogFilters()
                 triggerTwoDeviceCloudSync(silent = true)
@@ -17699,13 +18009,14 @@ class MainActivity : AppCompatActivity() {
             val targetLg = spinnerModalCloneLeague?.selectedItem?.toString() ?: currentLeagueProvider()
             val slots = collectCurrentDialogSlotsForTargetLeague(targetLg) ?: return@setOnClickListener
             val baseName = editName.text.toString().trim().ifEmpty { existingPreset?.name ?: "Custom Team" }
+            val nowCloneMs = System.currentTimeMillis()
             val clonedRaw = TeamPreset(
                 id = UUID.randomUUID().toString(),
                 name = "$baseName (Copy)",
                 league = targetLg,
                 pokemon = slots,
                 isSelected = true,
-                updatedAt = System.currentTimeMillis(),
+                updatedAt = nowCloneMs,
                 archetype = dialogManualArchetypeOverride ?: "ABC",
                 isArchetypeManual = dialogManualArchetypeOverride != null,
                 combatMode = if (isShow6CombatMode()) "show6" else "gbl"
@@ -17714,6 +18025,12 @@ class MainActivity : AppCompatActivity() {
             val list = loadPresets().toMutableList()
             list.add(0, evaluated)
             savePresets(list)
+            TeamSyncReconciler.markLocalTeamOrderChangedStatic(
+                prefs = prefs,
+                gson = gson,
+                combatMode = if (isShow6CombatMode()) "show6" else "gbl",
+                changedAtMs = nowCloneMs
+            )
             setSelectedPreset(evaluated.id)
             triggerTwoDeviceCloudSync(silent = true)
             Toast.makeText(this, "📋 Cloned '${evaluated.name}' ($targetLg)!", Toast.LENGTH_SHORT).show()
@@ -17743,6 +18060,7 @@ class MainActivity : AppCompatActivity() {
                     .putString(OverlayService.PREFS_KEY_PERSISTENT_TEAMS, gson.toJson(gblList))
                     .putString("gbl_selected_preset_id", copied.id)
                     .apply()
+                TeamSyncReconciler.markLocalTeamOrderChangedStatic(prefs, gson, "gbl", copied.updatedAt)
                 triggerTwoDeviceCloudSync(silent = true)
                 Toast.makeText(this, "🛡️ Copied '${copied.name}' as separate GBL Blind 3 entry ($targetLg)!", Toast.LENGTH_LONG).show()
             } else {
@@ -17762,6 +18080,7 @@ class MainActivity : AppCompatActivity() {
                     .putString(OverlayService.PREFS_KEY_SHOW6_PRESETS_OF_3, gson.toJson(s6List))
                     .putString(OverlayService.PREFS_KEY_SHOW6_SELECTED_PRESET_ID, copied.id)
                     .apply()
+                TeamSyncReconciler.markLocalTeamOrderChangedStatic(prefs, gson, "show6", copied.updatedAt)
                 triggerTwoDeviceCloudSync(silent = true)
                 Toast.makeText(this, "🏛️ Copied '${copied.name}' as separate Show 6 Trio entry ($targetLg)!", Toast.LENGTH_LONG).show()
             }
@@ -20109,7 +20428,7 @@ class MainActivity : AppCompatActivity() {
             )
             candCard.addView(ivCtrl.rootView)
 
-            // Moveset pickers row
+            // Moveset pickers row (inline autocomplete + pop-down menu)
             val movesRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 layoutParams = LinearLayout.LayoutParams(
@@ -20117,37 +20436,45 @@ class MainActivity : AppCompatActivity() {
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 ).apply { setMargins(0, ivDp(4), 0, 0) }
             }
-            fun makeMoveBtn(prefix: String, curMove: String, isFast: Boolean, onUpdated: (String) -> Unit): Button {
-                return Button(this).apply {
-                    text = "$prefix ${curMove.ifBlank { "Auto" }} ▾"
+            val candSpeciesProvider = {
+                val cIdx = ivLabCandidates.indexOfFirst { it.id == cand.id }
+                if (cIdx >= 0) {
+                    IvMatrixEngine.formatSpeciesDisplayName(ivLabCandidates[cIdx].speciesName, ivLabCandidates[cIdx].isShadow)
+                } else {
+                    effSpecies
+                }
+            }
+            fun makeMoveField(hintLabel: String, curMove: String, isFast: Boolean, isLast: Boolean, onUpdated: (String) -> Unit): AutoCompleteTextView {
+                return AutoCompleteTextView(this).apply {
+                    setText(curMove, false)
+                    hint = hintLabel
                     textSize = 10f
-                    isAllCaps = false
-                    backgroundTintList = android.content.res.ColorStateList.valueOf(theme.bgColor)
+                    setSingleLine(true)
                     setTextColor(theme.primaryTextColor)
-                    setPadding(ivDp(6), ivDp(3), ivDp(6), ivDp(3))
-                    minWidth = 0
-                    minimumWidth = 0
-                    minHeight = 0
-                    minimumHeight = 0
-                    layoutParams = LinearLayout.LayoutParams(0, ivDp(30), 1f).apply { setMargins(0, 0, ivDp(4), 0) }
-                    setOnClickListener {
-                        openIvLabMovePicker(effSpecies, primaryLeague, isFast, curMove) { picked ->
-                            onUpdated(picked)
-                            ivLabLastResult = null
-                            refreshIvLabPageUi()
-                        }
+                    setHintTextColor(theme.secondaryTextColor)
+                    background = makeIvCardBg(theme.bgColor, theme.overlayBorderColor, radiusDp = 6)
+                    setPadding(ivDp(6), ivDp(4), ivDp(4), ivDp(4))
+                    minHeight = ivDp(30)
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        if (!isLast) setMargins(0, 0, ivDp(4), 0)
+                    }
+                    bindMoveAutocompleteField(this, candSpeciesProvider, { primaryLeague }, isFast) { mv ->
+                        onUpdated(mv)
+                        val hadResult = ivLabLastResult != null
+                        ivLabLastResult = null
+                        if (hadResult) refreshIvLabPageUi()
                     }
                 }
             }
-            movesRow.addView(makeMoveBtn("⚡", cand.fastMove, true) { mv ->
+            movesRow.addView(makeMoveField("Fast", cand.fastMove, true, false) { mv ->
                 val cIdx = ivLabCandidates.indexOfFirst { it.id == cand.id }
                 if (cIdx >= 0) ivLabCandidates[cIdx] = ivLabCandidates[cIdx].copy(fastMove = mv)
             })
-            movesRow.addView(makeMoveBtn("1️⃣", cand.chargedMove1, false) { mv ->
+            movesRow.addView(makeMoveField("C1", cand.chargedMove1, false, false) { mv ->
                 val cIdx = ivLabCandidates.indexOfFirst { it.id == cand.id }
                 if (cIdx >= 0) ivLabCandidates[cIdx] = ivLabCandidates[cIdx].copy(chargedMove1 = mv)
             })
-            movesRow.addView(makeMoveBtn("2️⃣", cand.chargedMove2, false) { mv ->
+            movesRow.addView(makeMoveField("C2", cand.chargedMove2, false, true) { mv ->
                 val cIdx = ivLabCandidates.indexOfFirst { it.id == cand.id }
                 if (cIdx >= 0) ivLabCandidates[cIdx] = ivLabCandidates[cIdx].copy(chargedMove2 = mv)
             })
@@ -21386,33 +21713,63 @@ class MainActivity : AppCompatActivity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { setMargins(0, ivDp(6), 0, 0) }
         }
-        val btnFast = Button(this).apply {
-            text = "⚡ ${fastMove.ifBlank { "Fast" }} ▾"
+        val editFast = AutoCompleteTextView(this).apply {
+            setText(fastMove, false)
+            hint = "Fast Move"
             textSize = 10.5f
-            isAllCaps = false
-            layoutParams = LinearLayout.LayoutParams(0, ivDp(34), 1f).apply { setMargins(0, 0, ivDp(4), 0) }
+            setSingleLine(true)
+            setTextColor(theme.primaryTextColor)
+            setHintTextColor(theme.secondaryTextColor)
+            background = makeIvCardBg(theme.bgColor, theme.overlayBorderColor, radiusDp = 6)
+            setPadding(ivDp(6), ivDp(5), ivDp(4), ivDp(5))
+            minHeight = ivDp(34)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(0, 0, ivDp(4), 0) }
         }
-        val btnC1 = Button(this).apply {
-            text = "1️⃣ ${c1Move.ifBlank { "C1" }} ▾"
+        val editC1 = AutoCompleteTextView(this).apply {
+            setText(c1Move, false)
+            hint = "Charged 1"
             textSize = 10.5f
-            isAllCaps = false
-            layoutParams = LinearLayout.LayoutParams(0, ivDp(34), 1f).apply { setMargins(0, 0, ivDp(4), 0) }
+            setSingleLine(true)
+            setTextColor(theme.primaryTextColor)
+            setHintTextColor(theme.secondaryTextColor)
+            background = makeIvCardBg(theme.bgColor, theme.overlayBorderColor, radiusDp = 6)
+            setPadding(ivDp(6), ivDp(5), ivDp(4), ivDp(5))
+            minHeight = ivDp(34)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(0, 0, ivDp(4), 0) }
         }
-        val btnC2 = Button(this).apply {
-            text = "2️⃣ ${c2Move.ifBlank { "C2" }} ▾"
+        val editC2 = AutoCompleteTextView(this).apply {
+            setText(c2Move, false)
+            hint = "Charged 2"
             textSize = 10.5f
-            isAllCaps = false
-            layoutParams = LinearLayout.LayoutParams(0, ivDp(34), 1f)
+            setSingleLine(true)
+            setTextColor(theme.primaryTextColor)
+            setHintTextColor(theme.secondaryTextColor)
+            background = makeIvCardBg(theme.bgColor, theme.overlayBorderColor, radiusDp = 6)
+            setPadding(ivDp(6), ivDp(5), ivDp(4), ivDp(5))
+            minHeight = ivDp(34)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
-        moveRow.addView(btnFast)
-        moveRow.addView(btnC1)
-        moveRow.addView(btnC2)
+        val builtSpeciesProvider = {
+            IvMatrixEngine.formatSpeciesDisplayName(spEdit.text?.toString()?.trim().orEmpty(), isShadow)
+        }
+        bindMoveAutocompleteField(editFast, builtSpeciesProvider, { selectedLeague }, isFast = true) { mv ->
+            fastMove = mv
+        }
+        bindMoveAutocompleteField(editC1, builtSpeciesProvider, { selectedLeague }, isFast = false) { mv ->
+            c1Move = mv
+        }
+        bindMoveAutocompleteField(editC2, builtSpeciesProvider, { selectedLeague }, isFast = false) { mv ->
+            c2Move = mv
+        }
+        moveRow.addView(editFast)
+        moveRow.addView(editC1)
+        moveRow.addView(editC2)
         root.addView(moveRow)
 
         fun refreshMovesText() {
-            btnFast.text = "⚡ ${fastMove.ifBlank { "Fast" }} ▾"
-            btnC1.text = "1️⃣ ${c1Move.ifBlank { "C1" }} ▾"
-            btnC2.text = "2️⃣ ${c2Move.ifBlank { "C2" }} ▾"
+            editFast.setText(fastMove, false)
+            editC1.setText(c1Move, false)
+            editC2.setText(c2Move, false)
         }
 
         spEdit.setOnItemClickListener { parent, _, pos, _ ->
@@ -21452,30 +21809,6 @@ class MainActivity : AppCompatActivity() {
             btnSh.setTextColor(if (isShadow) android.graphics.Color.WHITE else theme.secondaryTextColor)
             ivCtrl.refreshFromSpeciesOrLeague(resetToLeagueDefault = false)
         }
-        btnFast.setOnClickListener {
-            val sp = IvMatrixEngine.formatSpeciesDisplayName(spEdit.text?.toString()?.trim().orEmpty(), isShadow)
-            if (sp.isEmpty()) return@setOnClickListener
-            openIvLabMovePicker(sp, selectedLeague, true, fastMove) { picked ->
-                fastMove = picked
-                refreshMovesText()
-            }
-        }
-        btnC1.setOnClickListener {
-            val sp = IvMatrixEngine.formatSpeciesDisplayName(spEdit.text?.toString()?.trim().orEmpty(), isShadow)
-            if (sp.isEmpty()) return@setOnClickListener
-            openIvLabMovePicker(sp, selectedLeague, false, c1Move) { picked ->
-                c1Move = picked
-                refreshMovesText()
-            }
-        }
-        btnC2.setOnClickListener {
-            val sp = IvMatrixEngine.formatSpeciesDisplayName(spEdit.text?.toString()?.trim().orEmpty(), isShadow)
-            if (sp.isEmpty()) return@setOnClickListener
-            openIvLabMovePicker(sp, selectedLeague, false, c2Move) { picked ->
-                c2Move = picked
-                refreshMovesText()
-            }
-        }
 
         AlertDialog.Builder(this)
             .setTitle(if (existing == null) "📦 Add Built Pokémon" else "✏️ Edit Built Pokémon")
@@ -21494,6 +21827,9 @@ class MainActivity : AppCompatActivity() {
                     IvMatrixEngine.formatSpeciesDisplayName(cleanSp, finalSh),
                     selectedLeague
                 )
+                val typedFast = editFast.text?.toString()?.trim().orEmpty().ifBlank { fastMove }
+                val typedC1 = editC1.text?.toString()?.trim().orEmpty().ifBlank { c1Move }
+                val typedC2 = editC2.text?.toString()?.trim().orEmpty().ifBlank { c2Move }
                 upsertBuiltPokemonEntry(
                     BuiltPokemonEntry(
                         id = existing?.id ?: UUID.randomUUID().toString(),
@@ -21508,9 +21844,9 @@ class MainActivity : AppCompatActivity() {
                         cp = details?.cp ?: existing?.cp ?: 1500,
                         level = details?.level ?: existing?.level ?: 25.0,
                         isBestBuddy = ivCtrl.isBestBuddy,
-                        fastMove = fastMove.ifBlank { meta?.defaultFastMove.orEmpty() },
-                        chargedMove1 = c1Move.ifBlank { meta?.chargedMove1.orEmpty() },
-                        chargedMove2 = c2Move.ifBlank { meta?.chargedMove2.orEmpty() },
+                        fastMove = typedFast.ifBlank { meta?.defaultFastMove.orEmpty() },
+                        chargedMove1 = typedC1.ifBlank { meta?.chargedMove1.orEmpty() },
+                        chargedMove2 = typedC2.ifBlank { meta?.chargedMove2.orEmpty() },
                         plusMoveLevel = existing?.plusMoveLevel ?: 4,
                         label = lblEdit.text?.toString()?.trim()?.takeIf { it.isNotEmpty() },
                         statProductRank = details?.rank,

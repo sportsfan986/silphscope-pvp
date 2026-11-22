@@ -23,9 +23,22 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v7.95',
+    codename: 'Cross-Device Team Order Sync & Move Autocomplete Pop-Down Menus',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Synchronizes GBL and Show 6 team list order across Android, Web Simulator, and Cloudflare D1 with 3-way conflict resolution and filtered-league safety fixes, and adds inline Move Autocomplete + instant pop-down move menus across Team Builder, Show 6 Editor, and IV Lab.',
+    icon: '🧭',
+    accentColor: '#38BDF8',
+    highlights: [
+      'Decoupled versioned teamOrder + teamOrderDigest sync (GBL & Show 6) updating only sort_order in D1, with 3-way auto-merge, TEAM_ORDER_CONFLICT cards, debounced Web auto-push, and filtered-league reorder/clone/delete fixes',
+      'Added inline Move Autocomplete + pop-down menus across Team Builder Modal, Show 6 Roster of 6 Editor, IV Lab Candidates, and Built Pokémon Editor on both Android and Web',
+      'Shows all species-legal Fast/Charged moves immediately on tap/focus (PvPoke recommended first with ★, type badges, turns/DPT/EPT or energy/damage/DPE) with live typing filter and global move DB fallback'
+    ]
+  },
+  {
     version: 'v7.94',
     codename: 'Cross-Device Team Sync Parity & Interactive Conflict Dialog',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Fixes cross-device team rename and stale overwrite bugs across Android, Web Simulator, and Cloudflare D1, adds Show 6 Trio vault sync parity with canonical teamsDigest checks, and introduces 3-way auto-merge plus per-delta interactive conflict resolution dialogs.',
     icon: '🔄',
