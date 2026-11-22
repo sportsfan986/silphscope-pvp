@@ -9778,7 +9778,7 @@ async function computeHmacSha256Hex(secret, payload) {
 }
 
 function renderDownloadLandingPage(origin, releaseInfo, apkDownloadUrl) {
-  const ver = escapeHtml(releaseInfo.versionName || 'v7.96');
+  const ver = escapeHtml(releaseInfo.versionName || 'v7.97');
   const size = escapeHtml(releaseInfo.assetSizeMb || '');
   const directHref = escapeHtml(apkDownloadUrl || '?direct=1');
   const dlWatermarkMap = buildWorkerWatermarkSvgMap();
@@ -10472,7 +10472,7 @@ self.addEventListener('fetch', (e) => {
           : 'https://api.github.com/repos/sportsfan986/silphscope-pvp/releases/latest';
         const ghHeaders = {
           Accept: 'application/vnd.github+json',
-          'User-Agent': 'SilphScope-PvP-Version-Check/7.96',
+          'User-Agent': 'SilphScope-PvP-Version-Check/7.97',
         };
         if (env.GITHUB_PUBLIC_READ_TOKEN) {
           ghHeaders.Authorization = `Bearer ${env.GITHUB_PUBLIC_READ_TOKEN}`;
@@ -10646,8 +10646,8 @@ self.addEventListener('fetch', (e) => {
         ? `https://github.com/sportsfan986/silphscope-pvp/releases/download/${encodeURIComponent(pinnedTag)}/silphscope-pvp-${encodeURIComponent(pinnedTag)}.apk`
         : 'https://github.com/sportsfan986/silphscope-pvp/releases/latest';
       const releaseInfo = {
-        versionName: 'v7.96',
-        releaseTitle: 'SilphScope PvP v7.96',
+        versionName: 'v7.97',
+        releaseTitle: 'SilphScope PvP v7.97',
         publishedAt: '',
         assetSizeMb: '',
       };

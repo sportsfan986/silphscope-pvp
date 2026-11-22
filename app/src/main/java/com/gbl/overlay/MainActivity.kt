@@ -215,6 +215,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var viewSwatchAccent2: android.view.View
     private lateinit var viewSwatchOverlay: android.view.View
     private lateinit var switchShowThemeWatermark: Switch
+    private lateinit var switchUniversalOverlayTransparency: Switch
     private lateinit var switchHapticMaster: Switch
     private lateinit var switchHapticOppSwap: Switch
     private lateinit var seekbarHapticOppSwapSec: SeekBar
@@ -249,6 +250,7 @@ class MainActivity : AppCompatActivity() {
     private var currentActivePage: String = "teams"
     private var isUpdatingThemeSpinner = false
     private var isUpdatingThemeWatermarkSwitch = false
+    private var isUpdatingUniversalTransparencySwitch = false
     private var isHapticFineTuneExpanded = false
     private var layoutHapticsChildrenBody: LinearLayout? = null
     private var layoutHapticWarn2fRow: LinearLayout? = null
@@ -1510,6 +1512,13 @@ class MainActivity : AppCompatActivity() {
                 action = OverlayService.ACTION_UPDATE_SETTINGS
                 putExtra(OverlayService.EXTRA_APP_THEME_ID, theme.id)
                 putExtra(OverlayService.EXTRA_SHOW_THEME_WATERMARK, showWatermark)
+                putExtra(
+                    OverlayService.EXTRA_UNIVERSAL_OVERLAY_TRANSPARENCY,
+                    prefs.getBoolean(
+                        OverlayService.PREFS_KEY_UNIVERSAL_OVERLAY_TRANSPARENCY,
+                        OverlayService.DEFAULT_UNIVERSAL_OVERLAY_TRANSPARENCY
+                    )
+                )
             }
             startService(updateIntent)
         }
@@ -1611,6 +1620,7 @@ class MainActivity : AppCompatActivity() {
         seekbarOverlayTransparency = findViewById(R.id.seekbar_overlay_transparency)
         textOverlayTransparencyValue = findViewById(R.id.text_overlay_transparency_value)
         textOverlayTransparencyDefaultTick = findViewById(R.id.text_overlay_transparency_default_tick)
+        switchUniversalOverlayTransparency = findViewById(R.id.switch_universal_overlay_transparency)
         btnGithubLoginSettings = findViewById(R.id.btn_github_login_settings)
         editSyncGithubToken = findViewById(R.id.edit_sync_github_token)
         editSyncGistId = findViewById(R.id.edit_sync_gist_id)
@@ -2285,6 +2295,13 @@ class MainActivity : AppCompatActivity() {
         val savedTransparencyPct = prefs.getInt(PREFS_KEY_OVERLAY_TRANSPARENCY_PCT, DEFAULT_OVERLAY_TRANSPARENCY_PCT).coerceIn(0, 100)
         seekbarOverlayTransparency.progress = transparencyPctToProgress(savedTransparencyPct)
         updateOverlayTransparencyUi(progressToTransparencyPct(seekbarOverlayTransparency.progress))
+
+        isUpdatingUniversalTransparencySwitch = true
+        switchUniversalOverlayTransparency.isChecked = prefs.getBoolean(
+            OverlayService.PREFS_KEY_UNIVERSAL_OVERLAY_TRANSPARENCY,
+            OverlayService.DEFAULT_UNIVERSAL_OVERLAY_TRANSPARENCY
+        )
+        isUpdatingUniversalTransparencySwitch = false
 
         btnDonate.setOnClickListener {
             try {
@@ -3029,6 +3046,22 @@ class MainActivity : AppCompatActivity() {
         }
         textOverlayTransparencyDefaultTick.setOnClickListener { resetToDefaultTransparency() }
         textOverlayTransparencyValue.setOnClickListener { resetToDefaultTransparency() }
+
+        switchUniversalOverlayTransparency.setOnCheckedChangeListener { _, isChecked ->
+            if (isUpdatingUniversalTransparencySwitch) return@setOnCheckedChangeListener
+            prefs.edit()
+                .putBoolean(OverlayService.PREFS_KEY_UNIVERSAL_OVERLAY_TRANSPARENCY, isChecked)
+                .putLong(OverlayService.PREFS_KEY_USER_SETTINGS_UPDATED_AT, System.currentTimeMillis())
+                .apply()
+            if (isOverlayRunning) {
+                val updateIntent = Intent(this@MainActivity, OverlayService::class.java).apply {
+                    action = OverlayService.ACTION_UPDATE_SETTINGS
+                    putExtra(OverlayService.EXTRA_UNIVERSAL_OVERLAY_TRANSPARENCY, isChecked)
+                }
+                startService(updateIntent)
+            }
+            triggerTwoDeviceCloudSync(silent = true)
+        }
         } finally {
             isInitializingViews = false
         }
@@ -3408,6 +3441,10 @@ class MainActivity : AppCompatActivity() {
                     .putBoolean(OverlayService.PREFS_KEY_SHOW_THEME_WATERMARK, true)
                     .putInt(PREFS_KEY_OVERLAY_SCALE_PCT, DEFAULT_OVERLAY_SCALE_PCT)
                     .putInt(PREFS_KEY_OVERLAY_TRANSPARENCY_PCT, DEFAULT_OVERLAY_TRANSPARENCY_PCT)
+                    .putBoolean(
+                        OverlayService.PREFS_KEY_UNIVERSAL_OVERLAY_TRANSPARENCY,
+                        OverlayService.DEFAULT_UNIVERSAL_OVERLAY_TRANSPARENCY
+                    )
                     .putString(PREFS_KEY_OPP_COUNT_MODE, "my_fasts")
                     .putBoolean(PREFS_KEY_DISABLE_BATTLE_TOASTS, false)
                     .putBoolean(PREFS_KEY_SHOW_TACTICAL_RECOMMENDATIONS, true)
@@ -3471,6 +3508,11 @@ class MainActivity : AppCompatActivity() {
                 if (::seekbarOverlayTransparency.isInitialized) {
                     seekbarOverlayTransparency.progress = transparencyPctToProgress(DEFAULT_OVERLAY_TRANSPARENCY_PCT)
                     updateOverlayTransparencyUi(DEFAULT_OVERLAY_TRANSPARENCY_PCT)
+                }
+                if (::switchUniversalOverlayTransparency.isInitialized) {
+                    isUpdatingUniversalTransparencySwitch = true
+                    switchUniversalOverlayTransparency.isChecked = OverlayService.DEFAULT_UNIVERSAL_OVERLAY_TRANSPARENCY
+                    isUpdatingUniversalTransparencySwitch = false
                 }
                 if (::switchHapticMaster.isInitialized) {
                     switchHapticMaster.isChecked = OverlayService.DEFAULT_HAPTIC_MASTER_ENABLED
@@ -5594,6 +5636,14 @@ class MainActivity : AppCompatActivity() {
                         switchShowThemeWatermark.isChecked = prefs.getBoolean(OverlayService.PREFS_KEY_SHOW_THEME_WATERMARK, true)
                     }
                     isUpdatingThemeWatermarkSwitch = false
+                    isUpdatingUniversalTransparencySwitch = true
+                    if (::switchUniversalOverlayTransparency.isInitialized) {
+                        switchUniversalOverlayTransparency.isChecked = prefs.getBoolean(
+                            OverlayService.PREFS_KEY_UNIVERSAL_OVERLAY_TRANSPARENCY,
+                            OverlayService.DEFAULT_UNIVERSAL_OVERLAY_TRANSPARENCY
+                        )
+                    }
+                    isUpdatingUniversalTransparencySwitch = false
                     applyCurrentAppTheme(notifyOverlay = true)
                     refreshPresetsUi()
                     refreshPresetsAndBattleLogsIfVisible()
@@ -9748,9 +9798,14 @@ class MainActivity : AppCompatActivity() {
                     val activeThemeId = getActiveAppTheme().id
                     val showWatermark = prefs.getBoolean(OverlayService.PREFS_KEY_SHOW_THEME_WATERMARK, true) && getActiveAppTheme().emblemDrawableRes != null
                     val replayTransPct = if (showWatermark) 42 else 18
+                    val universalTrans = prefs.getBoolean(
+                        OverlayService.PREFS_KEY_UNIVERSAL_OVERLAY_TRANSPARENCY,
+                        OverlayService.DEFAULT_UNIVERSAL_OVERLAY_TRANSPARENCY
+                    )
                     replayWebView.post {
                         try {
                             replayWebView.evaluateJavascript("if (window.setOverlayTransparencyPct) setOverlayTransparencyPct($replayTransPct);", null)
+                            replayWebView.evaluateJavascript("if (window.setUniversalOverlayTransparency) setUniversalOverlayTransparency($universalTrans);", null)
                             replayWebView.evaluateJavascript("if (window.setOverlayTheme) setOverlayTheme('$activeThemeId');", null)
                             replayWebView.evaluateJavascript("if (window.setOverlayWatermark) setOverlayWatermark($showWatermark);", null)
                             replayWebView.evaluateJavascript("if (window.updateBattleData) updateBattleData($payloadJson);", null)
@@ -11643,6 +11698,13 @@ class MainActivity : AppCompatActivity() {
             )
             putExtra(OverlayService.EXTRA_OVERLAY_SCALE_PCT, prefs.getInt(PREFS_KEY_OVERLAY_SCALE_PCT, DEFAULT_OVERLAY_SCALE_PCT))
             putExtra(OverlayService.EXTRA_OVERLAY_TRANSPARENCY_PCT, prefs.getInt(PREFS_KEY_OVERLAY_TRANSPARENCY_PCT, DEFAULT_OVERLAY_TRANSPARENCY_PCT))
+            putExtra(
+                OverlayService.EXTRA_UNIVERSAL_OVERLAY_TRANSPARENCY,
+                prefs.getBoolean(
+                    OverlayService.PREFS_KEY_UNIVERSAL_OVERLAY_TRANSPARENCY,
+                    OverlayService.DEFAULT_UNIVERSAL_OVERLAY_TRANSPARENCY
+                )
+            )
             putExtra(OverlayService.EXTRA_APP_THEME_ID, OverlayService.normalizeAppThemeIdStatic(prefs.getString(OverlayService.PREFS_KEY_APP_THEME_ID, OverlayService.DEFAULT_APP_THEME_ID)))
                 putExtra(OverlayService.EXTRA_SHOW_THEME_WATERMARK, prefs.getBoolean(OverlayService.PREFS_KEY_SHOW_THEME_WATERMARK, true))
         }

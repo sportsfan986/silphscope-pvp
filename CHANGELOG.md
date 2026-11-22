@@ -2,6 +2,11 @@
 
 ---
 
+## v7.97 (2026-11-22) — Universal Overlay Transparency Mode
+
+- **Universal Overlay Transparency Toggle (`overlay.html`, `OverlayService.kt`, `MainActivity.kt`, `activity_main.xml`)**: Added a **Universal Overlay Transparency** switch (`default: OFF`) directly below the **Overlay Background Transparency** slider in Settings Card 1 (and wired live broadcast, startup extras, Reset Settings, and DVR Replay WebView parity). When enabled, inner shaded regions (Opp/My Attacks move rows, Action Toolbar, 3v3 Matchup Matrix & active lead row, Compact Pacing Strip, Idle Team Banner & party preview, Active Damage Column fill, fainted column fills, and non-alert AI Tactical Coach bar fill) flatten to `transparent` so the outer glass transparency slider controls transparency uniformly while borders, urgent blinking alerts, and highlighted pills (move count bars, HP/Energy/Stat/CMP/Swap/Shield/OCR/Shadow/BP/Confirmed/KO badges, tier dots) remain vivid.
+- **Cross-Device Cloud Vault Sync & Web Simulator Parity (`GitHubCloudSync.kt`, `App.tsx`)**: Synced `universal_overlay_transparency` (`B:universal_overlay_transparency`) across Android and Web via Cloudflare D1 Cloud Vault Sync, and mirrored the toggle and live flattened HUD preview styling in both the Web Simulator panel and Web Settings Card 1.
+
 ## v7.96 (2026-11-21) — GitHub Pages CI Two-Job Pipeline Fix & Web Simulator Release
 
 - **GitHub Pages CI Pipeline Reliability (`.github/workflows/deploy-pages.yml`)**: Split `Deploy Web Simulator to GitHub Pages` into dedicated `build` (`actions/upload-pages-artifact@v5`) and `deploy` (`needs: build`, `actions/deploy-pages@v5`) jobs with `cancel-in-progress: false`, eliminating the intermittent single-job artifact-metadata race (`No artifacts named "github-pages" were found`) and publishing the `v7.95`–`v7.96` Web Simulator (Cross-Device Team Order Sync + Move Autocomplete Pop-Down Menus) cleanly to `silphscopepvp.com`.

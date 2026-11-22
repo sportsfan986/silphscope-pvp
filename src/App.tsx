@@ -1560,6 +1560,14 @@ export default function App() {
     } catch {}
   };
 
+  // App-Level Setting: Universal Overlay Transparency (Default OFF)
+  const [universalOverlayTransparency, setUniversalOverlayTransparency] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('gbl_universal_overlay_transparency') === 'true';
+    } catch {}
+    return false;
+  });
+
   // Cross-subdomain theme cookies (.silphscopepvp.com) for signed-in continuity across App, Marketing & Cloud Vault
   const readSharedThemeCookie = (name: string): string => {
     try {
@@ -1627,12 +1635,14 @@ export default function App() {
 
   const latestThemeRef = useRef<string>(appThemeId);
   const latestWatermarkRef = useRef<boolean>(showThemeWatermark);
+  const latestUniversalTransparencyRef = useRef<boolean>(universalOverlayTransparency);
   const themeSyncTimerRef = useRef<number | null>(null);
   const teamOrderSyncTimerRef = useRef<number | null>(null);
   const latestGblOrderIdsRef = useRef<string[]>([]);
   const latestShow6OrderIdsRef = useRef<string[]>([]);
   latestThemeRef.current = appThemeId;
   latestWatermarkRef.current = showThemeWatermark;
+  latestUniversalTransparencyRef.current = universalOverlayTransparency;
 
   const scheduleD1TeamOrderPush = (mode: 'gbl' | 'show6', orderedIds: string[], updatedAtMs: number) => {
     try {
@@ -1706,7 +1716,12 @@ export default function App() {
     } catch {}
   };
 
-  const scheduleD1ThemeSettingsPush = (nextThemeId: string, nextWatermark: boolean, updatedAtMs: number) => {
+  const scheduleD1ThemeSettingsPush = (
+    nextThemeId: string,
+    nextWatermark: boolean,
+    updatedAtMs: number,
+    nextUniversalTransparency: boolean = latestUniversalTransparencyRef.current
+  ) => {
     try {
       const cleanName = (localStorage.getItem('gbl_web_screen_name_v700') || localStorage.getItem('sspvp_vault_user') || '')
         .trim()
@@ -1741,6 +1756,7 @@ export default function App() {
               userSettings: {
                 'S:gbl_app_theme_id': nextThemeId,
                 'B:gbl_show_theme_watermark': nextWatermark ? 'true' : 'false',
+                'B:universal_overlay_transparency': nextUniversalTransparency ? 'true' : 'false',
                 [`S:${CURRENT_USER_ELO_STORAGE_KEY}`]: curElo !== null ? String(curElo) : ''
               },
               settingsUpdatedAt: updatedAtMs
@@ -1786,6 +1802,15 @@ export default function App() {
       } catch {}
       changed = true;
     }
+    if (Object.prototype.hasOwnProperty.call(pulledSettings, 'B:universal_overlay_transparency')) {
+      const rawUt = String(pulledSettings['B:universal_overlay_transparency'] || '').trim().toLowerCase();
+      const nextUt = rawUt === 'true' || rawUt === '1';
+      setUniversalOverlayTransparency(nextUt);
+      try {
+        localStorage.setItem('gbl_universal_overlay_transparency', String(nextUt));
+      } catch {}
+      changed = true;
+    }
     if (changed) {
       writeSharedThemeCookies(nextT, nextWm);
       if (pulledSettingsUpdAt > 0) {
@@ -1816,6 +1841,16 @@ export default function App() {
       localStorage.setItem(USER_SETTINGS_UPDATED_AT_STORAGE_KEY, String(nowMs));
     } catch {}
     scheduleD1ThemeSettingsPush(latestThemeRef.current, show, nowMs);
+  };
+
+  const handleSetUniversalOverlayTransparency = (enabled: boolean) => {
+    const nowMs = Date.now();
+    setUniversalOverlayTransparency(enabled);
+    try {
+      localStorage.setItem('gbl_universal_overlay_transparency', String(enabled));
+      localStorage.setItem(USER_SETTINGS_UPDATED_AT_STORAGE_KEY, String(nowMs));
+    } catch {}
+    scheduleD1ThemeSettingsPush(latestThemeRef.current, latestWatermarkRef.current, nowMs, enabled);
   };
 
   const activeTheme = useMemo(
@@ -8066,7 +8101,7 @@ export default function App() {
                     backgroundColor: `${activeTheme.accentHex}1A`
                   }}
                 >
-                  v7.96 • Android Native Overlay
+                  v7.97 • Android Native Overlay
                 </span>
                 {/* Main Banner Active Mode Emblem & Badge (GBL Shield vs Battle Frontier Star Emblem) */}
                 <button
@@ -8992,7 +9027,11 @@ export default function App() {
                         scannedOpponents.length > 0 &&
                         compactHudConfig.showPacing &&
                         (!compactHudConfig.showOppAttacks || !compactHudConfig.showMyAttacks) && (
-                          <div className="flex items-center justify-between gap-1 px-1.5 py-0.5 my-0.5 rounded bg-slate-950/65 border border-white/10 font-mono text-[6.8px] font-extrabold">
+                          <div
+                            className={`flex items-center justify-between gap-1 px-1.5 py-0.5 my-0.5 rounded border border-white/10 font-mono text-[6.8px] font-extrabold ${
+                              universalOverlayTransparency ? 'bg-transparent' : 'bg-slate-950/65'
+                            }`}
+                          >
                             <div className="flex items-center gap-1">
                               <span
                                 className={`px-1 py-0.2 rounded border leading-none ${
@@ -9101,12 +9140,12 @@ export default function App() {
                                 : timingState === 'WARN_2_FASTS'
                                 ? 'bg-amber-950/90 border-amber-400 text-amber-100'
                                 : activeTacticalRec.urgencyColor === 'emerald' || timingState === 'FARM_DOWN_SAFE'
-                                ? 'bg-emerald-950/80 border-emerald-400/60 text-emerald-200'
+                                ? `${universalOverlayTransparency ? 'bg-transparent' : 'bg-emerald-950/80'} border-emerald-400/60 text-emerald-200`
                                 : activeTacticalRec.urgencyColor === 'sky'
-                                ? 'bg-sky-950/80 border-sky-400/60 text-sky-200'
+                                ? `${universalOverlayTransparency ? 'bg-transparent' : 'bg-sky-950/80'} border-sky-400/60 text-sky-200`
                                 : activeTacticalRec.urgencyColor === 'rose'
-                                ? 'bg-rose-950/80 border-rose-400/60 text-rose-200'
-                                : 'bg-amber-950/80 border-amber-400/60 text-amber-200'
+                                ? `${universalOverlayTransparency ? 'bg-transparent' : 'bg-rose-950/80'} border-rose-400/60 text-rose-200`
+                                : `${universalOverlayTransparency ? 'bg-transparent' : 'bg-amber-950/80'} border-amber-400/60 text-amber-200`
                             }`}
                           >
                             <div className="flex items-center justify-between gap-1 min-w-0">
@@ -9144,7 +9183,9 @@ export default function App() {
                       <div
                         className="flex items-stretch justify-between gap-0.5 p-1 rounded border border-white/10 my-1"
                         style={{
-                          background: `rgba(0, 0, 0, ${(((100 - overlayTransparencyPct) / 100) * 0.65).toFixed(3)})`
+                          background: universalOverlayTransparency
+                            ? 'transparent'
+                            : `rgba(0, 0, 0, ${(((100 - overlayTransparencyPct) / 100) * 0.65).toFixed(3)})`
                         }}
                       >
                         <div className="flex items-stretch gap-0.5">
@@ -9262,7 +9303,11 @@ export default function App() {
 
                       {/* Idle (Waiting...) Screen Banner: Selected Team Pokémon & League Display across Full and Compact HUD modes */}
                       {(isWaitingOpponent || scannedOpponents.length === 0) && (
-                        <div className="my-1 px-1.5 py-1 rounded bg-slate-950/75 border border-sky-400/35 flex flex-col gap-1 text-[7.5px]">
+                        <div
+                          className={`my-1 px-1.5 py-1 rounded border border-sky-400/35 flex flex-col gap-1 text-[7.5px] ${
+                            universalOverlayTransparency ? 'bg-transparent' : 'bg-slate-950/75'
+                          }`}
+                        >
                           <div className="flex items-center justify-between gap-1 border-b border-white/10 pb-0.5">
                             <div className="flex items-center gap-1 min-w-0">
                               <span className="px-1 py-0.2 rounded bg-sky-500/20 border border-sky-400/55 text-sky-300 font-extrabold font-mono text-[6.8px] uppercase shrink-0">
@@ -9320,7 +9365,11 @@ export default function App() {
                       {(overlayHudMode !== 'compact' ||
                         compactHudConfig.toolbarMode === 'always' ||
                         (compactHudConfig.toolbarMode === 'auto' && ((isWaitingOpponent || scannedOpponents.length === 0) && !isBattleActive))) && (
-                      <div className="flex flex-col gap-0.5 px-1 py-0.5 bg-black/35 rounded border border-white/10 text-[7px] font-mono my-0.5">
+                      <div
+                        className={`flex flex-col gap-0.5 px-1 py-0.5 rounded border border-white/10 text-[7px] font-mono my-0.5 ${
+                          universalOverlayTransparency ? 'bg-transparent' : 'bg-black/35'
+                        }`}
+                      >
                         <div className="flex items-center justify-between gap-1">
                           <div className="flex items-center gap-1">
                             <span className="text-slate-400 font-bold">You:</span>
@@ -9589,7 +9638,11 @@ export default function App() {
 
                       {/* 3v3 Matchup Matrix Dots (FIXED Discovery Order: #1 1st seen, #2 2nd seen, #3 3rd seen) */}
                       {!(isWaitingOpponent || scannedOpponents.length === 0) && (overlayHudMode !== 'compact' || compactHudShowMatrix) && (
-                      <div className="my-1 py-1 px-1.5 bg-black/20 rounded flex flex-col gap-0.5 text-[9.5px]">
+                      <div
+                        className={`my-1 py-1 px-1.5 rounded flex flex-col gap-0.5 text-[9.5px] ${
+                          universalOverlayTransparency ? 'bg-transparent' : 'bg-black/20'
+                        }`}
+                      >
                         <>
                             <div className="flex items-center justify-between gap-1.5 px-1.5 pb-1 mb-0.5 border-b border-white/10">
                               <span className="text-[7.5px] font-bold text-slate-400 tracking-tight truncate">
@@ -9656,9 +9709,9 @@ export default function App() {
                                   onClick={() => handleSwapActiveOpponent(oppName)}
                                   className={`flex items-center justify-between gap-1.5 px-1.5 py-0.5 rounded cursor-pointer transition ${
                                     isOppFainted
-                                      ? 'opacity-35 line-through bg-black/20'
+                                      ? `opacity-35 line-through ${universalOverlayTransparency ? 'bg-transparent' : 'bg-black/20'}`
                                       : isActiveSlot
-                                      ? 'bg-sky-500/25 border border-sky-400/50 shadow-[0_0_8px_rgba(56,189,248,0.25)]'
+                                      ? `${universalOverlayTransparency ? 'bg-transparent border border-sky-400/50' : 'bg-sky-500/25 border border-sky-400/50 shadow-[0_0_8px_rgba(56,189,248,0.25)]'}`
                                       : 'hover:bg-white/10 border border-transparent'
                                   }`}
                                   title={isOppFainted ? `#${idx + 1} Seen: ${oppName} (Fainted)` : isActiveSlot ? `#${idx + 1} Seen: ${oppName} (Active on field • ${slotEnergyLabel})` : `Click to set #${idx + 1} (${oppName}) as active opponent (${slotEnergyLabel})`}
@@ -9863,7 +9916,7 @@ export default function App() {
                                       isFainted
                                         ? 'opacity-35 text-[#5A6577] line-through'
                                         : isActv
-                                        ? 'bg-sky-500/25 text-sky-200 border-t border-x border-sky-400/80 rounded-t shadow-[0_0_6px_rgba(56,189,248,0.25)]'
+                                        ? `${universalOverlayTransparency ? 'bg-transparent text-sky-200 border-t border-x border-sky-400/80 rounded-t' : 'bg-sky-500/25 text-sky-200 border-t border-x border-sky-400/80 rounded-t shadow-[0_0_6px_rgba(56,189,248,0.25)]'}`
                                         : 'text-slate-400'
                                     }`}
                                     title={isFainted ? `${memberName} (Fainted)` : `${memberName} (${slotHp}% HP)`}
@@ -9903,7 +9956,7 @@ export default function App() {
                               return (
                                 <div
                                   key={row.name}
-                                  className="bg-slate-950/55 border border-slate-400/20 rounded px-1 py-0.5 grid grid-cols-[44px_1fr_84px] items-center gap-1 tabular-nums"
+                                  className={`${universalOverlayTransparency ? 'bg-transparent' : 'bg-slate-950/55'} border border-slate-400/20 rounded px-1 py-0.5 grid grid-cols-[44px_1fr_84px] items-center gap-1 tabular-nums`}
                                 >
                                   {/* Left: <=5 Char Move Name (Top, inside theme-aware badge if confirmed used) & Energy/Turns (Bottom) */}
                                   <div
@@ -9939,7 +9992,11 @@ export default function App() {
                                   </div>
 
                                   {/* Center: Turn-Aligned Proportional Multi-Cycle Segmented Bar */}
-                                  <div className="flex items-center justify-start min-w-0 w-full bg-slate-900/45 rounded p-[1px]">
+                                  <div
+                                    className={`flex items-center justify-start min-w-0 w-full rounded p-[1px] ${
+                                      universalOverlayTransparency ? 'bg-transparent' : 'bg-slate-900/45'
+                                    }`}
+                                  >
                                     <div className="flex items-center justify-start w-full">
                                       {(row.cycles || []).map((cycle) => (
                                         <div
@@ -9997,13 +10054,15 @@ export default function App() {
                                           key={cIdx}
                                           className={`py-0.5 text-[7.5px] font-extrabold leading-tight ${textCls} ${
                                             isFainted
-                                              ? 'bg-slate-950/40 opacity-35'
+                                              ? `${universalOverlayTransparency ? 'bg-transparent' : 'bg-slate-950/40'} opacity-35`
                                               : isKoRange
                                               ? 'bg-rose-600/35 border border-rose-400/80 rounded-xs'
                                               : isActv
-                                              ? `bg-sky-500/25 border-x border-sky-400/80 shadow-[inset_0_0_6px_rgba(56,189,248,0.25)] ${
+                                              ? `${universalOverlayTransparency ? 'bg-transparent' : 'bg-sky-500/25 shadow-[inset_0_0_6px_rgba(56,189,248,0.25)]'} border-x border-sky-400/80 ${
                                                   isLastRow ? 'border-b rounded-b' : ''
                                                 }`
+                                              : universalOverlayTransparency
+                                              ? 'bg-transparent'
                                               : 'bg-slate-900/40'
                                           }`}
                                           title={
@@ -10153,7 +10212,7 @@ export default function App() {
                                       isFainted
                                         ? 'opacity-35 text-[#5A6577] line-through'
                                         : oppName && isActv
-                                        ? 'bg-sky-500/25 text-sky-200 border-t border-x border-sky-400/80 rounded-t shadow-[0_0_6px_rgba(56,189,248,0.25)]'
+                                        ? `${universalOverlayTransparency ? 'bg-transparent text-sky-200 border-t border-x border-sky-400/80 rounded-t' : 'bg-sky-500/25 text-sky-200 border-t border-x border-sky-400/80 rounded-t shadow-[0_0_6px_rgba(56,189,248,0.25)]'}`
                                         : 'text-slate-400'
                                     }`}
                                     title={isFainted ? `${oppName} (Fainted)` : oppName ? `${oppName} (${oppHp}% HP)` : 'Unscanned slot'}
@@ -10186,7 +10245,7 @@ export default function App() {
                               return (
                                 <div
                                   key={row.name}
-                                  className="bg-slate-950/55 border border-slate-400/20 rounded px-1 py-0.5 grid grid-cols-[44px_1fr_84px] items-center gap-1 tabular-nums"
+                                  className={`${universalOverlayTransparency ? 'bg-transparent' : 'bg-slate-950/55'} border border-slate-400/20 rounded px-1 py-0.5 grid grid-cols-[44px_1fr_84px] items-center gap-1 tabular-nums`}
                                 >
                                   {/* Left: <=5 Char Move Name (Top) & Energy/Turns (Bottom) */}
                                   <div className="flex flex-col leading-tight min-w-0">
@@ -10199,7 +10258,11 @@ export default function App() {
                                   </div>
 
                                   {/* Center: Turn-Aligned Proportional Multi-Cycle Bar with Leak-Free Safe Throw Numbers */}
-                                  <div className="flex items-center justify-start min-w-0 w-full bg-slate-900/45 rounded p-[1px]">
+                                  <div
+                                    className={`flex items-center justify-start min-w-0 w-full rounded p-[1px] ${
+                                      universalOverlayTransparency ? 'bg-transparent' : 'bg-slate-900/45'
+                                    }`}
+                                  >
                                     <div className="flex items-center justify-start w-full">
                                       {(row.cycles || []).map((cycle) => (
                                         <div
@@ -10273,13 +10336,15 @@ export default function App() {
                                           key={cIdx}
                                           className={`py-0.5 text-[7.5px] font-extrabold leading-tight ${textCls} ${
                                             isFainted
-                                              ? 'bg-slate-950/40 opacity-35'
+                                              ? `${universalOverlayTransparency ? 'bg-transparent' : 'bg-slate-950/40'} opacity-35`
                                               : isKoRange
                                               ? 'bg-emerald-600/35 border border-emerald-400/80 rounded-xs shadow-[0_0_6px_rgba(16,185,129,0.3)]'
                                               : isActv
-                                              ? `bg-sky-500/25 border-x border-sky-400/80 shadow-[inset_0_0_6px_rgba(56,189,248,0.25)] ${
+                                              ? `${universalOverlayTransparency ? 'bg-transparent' : 'bg-sky-500/25 shadow-[inset_0_0_6px_rgba(56,189,248,0.25)]'} border-x border-sky-400/80 ${
                                                   isLastRow ? 'border-b rounded-b' : ''
                                                 }`
+                                              : universalOverlayTransparency
+                                              ? 'bg-transparent'
                                               : 'bg-slate-900/40'
                                           }`}
                                           title={
@@ -10365,12 +10430,12 @@ export default function App() {
                                 : timingState === 'WARN_2_FASTS'
                                 ? 'bg-amber-950/90 border-amber-400 text-amber-100'
                                 : activeTacticalRec.urgencyColor === 'emerald' || timingState === 'FARM_DOWN_SAFE'
-                                ? 'bg-emerald-950/80 border-emerald-400/60 text-emerald-200'
+                                ? `${universalOverlayTransparency ? 'bg-transparent' : 'bg-emerald-950/80'} border-emerald-400/60 text-emerald-200`
                                 : activeTacticalRec.urgencyColor === 'sky'
-                                ? 'bg-sky-950/80 border-sky-400/60 text-sky-200'
+                                ? `${universalOverlayTransparency ? 'bg-transparent' : 'bg-sky-950/80'} border-sky-400/60 text-sky-200`
                                 : activeTacticalRec.urgencyColor === 'rose'
-                                ? 'bg-rose-950/80 border-rose-400/60 text-rose-200'
-                                : 'bg-amber-950/80 border-amber-400/60 text-amber-200'
+                                ? `${universalOverlayTransparency ? 'bg-transparent' : 'bg-rose-950/80'} border-rose-400/60 text-rose-200`
+                                : `${universalOverlayTransparency ? 'bg-transparent' : 'bg-amber-950/80'} border-amber-400/60 text-amber-200`
                             }`}
                           >
                             <div className="flex items-center justify-between gap-1 min-w-0">
@@ -10845,6 +10910,28 @@ export default function App() {
                       ▲ 50% Default
                     </button>
                     <span className="absolute right-0">100% (Clear)</span>
+                  </div>
+
+                  <div className="pt-2.5 border-t border-slate-800/80 flex items-center justify-between gap-3">
+                    <div>
+                      <span className="text-[11px] font-bold text-slate-200 block">
+                        Universal Overlay Transparency
+                      </span>
+                      <span className="text-[10px] text-slate-400">
+                        Flattens Opp/My Attacks rows, Toolbar, Matrix, Active Column &amp; Coach bar to match overall transparency while keeping highlighted pills vivid
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleSetUniversalOverlayTransparency(!universalOverlayTransparency)}
+                      className={`px-3 py-1 rounded-lg text-[11px] font-bold border transition shrink-0 ${
+                        universalOverlayTransparency
+                          ? 'bg-sky-500/25 border-sky-400 text-sky-300'
+                          : 'bg-slate-900 border-slate-700 text-slate-400'
+                      }`}
+                    >
+                      {universalOverlayTransparency ? 'Universal ON' : 'Universal OFF'}
+                    </button>
                   </div>
                 </div>
 
@@ -16102,6 +16189,28 @@ export default function App() {
                   </button>
                   <span className="absolute right-0">100% (Clear)</span>
                 </div>
+
+                <div className="pt-3 border-t border-slate-800/80 flex items-center justify-between gap-3">
+                  <div>
+                    <span className="text-xs font-bold text-white block">
+                      Universal Overlay Transparency
+                    </span>
+                    <span className="text-[11px] text-slate-400">
+                      Flattens Opp/My Attacks rows, Toolbar, Matrix, Active Column &amp; Coach bar to match overall transparency while keeping highlighted pills vivid.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleSetUniversalOverlayTransparency(!universalOverlayTransparency)}
+                    className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition shrink-0 ${
+                      universalOverlayTransparency
+                        ? 'bg-sky-500/25 border-sky-400 text-sky-300'
+                        : 'bg-slate-900 border-slate-700 text-slate-400'
+                    }`}
+                  >
+                    {universalOverlayTransparency ? 'Universal ON' : 'Universal OFF'}
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -17721,6 +17830,7 @@ export default function App() {
                         ? {
                             'S:gbl_app_theme_id': appThemeId,
                             'B:gbl_show_theme_watermark': showThemeWatermark ? 'true' : 'false',
+                            'B:universal_overlay_transparency': universalOverlayTransparency ? 'true' : 'false',
                             [`S:${CURRENT_USER_ELO_STORAGE_KEY}`]:
                               currentUserElo !== null ? String(currentUserElo) : ''
                           }
@@ -21311,7 +21421,7 @@ export default function App() {
           color: activeTheme.textSecondaryHex
         }}
       >
-        SilphScope PvP v7.96 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
+        SilphScope PvP v7.97 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
       </footer>
         </>
       )}

@@ -1736,6 +1736,24 @@
         .hidden {
             display: none !important;
         }
+
+        /* Universal Overlay Transparency: flatten inner shaded regions so outer .glass-panel transparency is uniform outside highlighted pills */
+        body.universal-transparency .move-timing-row,
+        body.universal-transparency .action-toolbar,
+        body.universal-transparency .matrix-container,
+        body.universal-transparency .matrix-row.active-lead,
+        body.universal-transparency .compact-pacing-strip,
+        body.universal-transparency .idle-team-banner,
+        body.universal-transparency .idle-party-preview-row,
+        body.universal-transparency .dmg-col-hdr.active-col,
+        body.universal-transparency .dmg-cell.active-col,
+        body.universal-transparency .tactical-rec-row:not(.timing-warn-2):not(.timing-blink-1):not(.timing-immediate-0) {
+            background: transparent;
+        }
+
+        body.universal-transparency .col-fainted {
+            background: transparent !important;
+        }
     </style>
 </head>
 <body>
@@ -2355,6 +2373,16 @@
                 root.style.setProperty("--panel-blur", pct >= 96 ? "0px" : "3px");
             } catch (e) {}
         }
+
+        let universalOverlayTransparency = false;
+        window.setUniversalOverlayTransparency = function(enabled) {
+            try {
+                universalOverlayTransparency = !!enabled;
+                if (document.body) {
+                    document.body.classList.toggle("universal-transparency", universalOverlayTransparency);
+                }
+            } catch (e) {}
+        };
 
         const DEFAULT_OVERLAY_THEME_ID = "duel_scope_midnight";
         const OVERLAY_THEME_PRESETS = {
@@ -3696,6 +3724,9 @@
                 }
                 if (data.overlayTransparencyPct !== undefined) {
                     setOverlayTransparencyPct(data.overlayTransparencyPct);
+                }
+                if (typeof data.universalOverlayTransparency === "boolean") {
+                    window.setUniversalOverlayTransparency(data.universalOverlayTransparency);
                 }
                 if (data.appThemeId) {
                     window.setOverlayTheme(data.appThemeId);

@@ -23,9 +23,22 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v7.97',
+    codename: 'Universal Overlay Transparency Mode',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Adds an opt-in Universal Overlay Transparency toggle across Android HUD, Cloud Vault Sync, and Web Simulator that flattens shaded inner regions so overall transparency is uniform outside highlighted pills and urgent alerts.',
+    icon: '🪟',
+    accentColor: '#38BDF8',
+    highlights: [
+      'Added Universal Overlay Transparency toggle (default OFF) right beneath the Overlay Background Transparency slider in Android Settings Card 1, Web Settings Card 1, and the live Web Simulator',
+      'Flattens Opp/My Attacks rows, Action Toolbar, 3v3 Matchup Matrix, Compact Pacing Strip, Idle Team Banner, Active Damage Column fill, and non-alert AI Coach bar to match outer glass transparency while keeping borders, urgent blinking alerts, and highlighted pills vivid',
+      'Synced universal_overlay_transparency across Android and Web via Cloudflare D1 Cloud Vault Sync with full DVR Replay WebView parity'
+    ]
+  },
+  {
     version: 'v7.96',
     codename: 'GitHub Pages CI Two-Job Pipeline Fix & Web Simulator Release',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Splits Deploy Web Simulator to GitHub Pages into dedicated build and deploy jobs with cancel-in-progress disabled to prevent artifact-metadata propagation races, and publishes the v7.95–v7.96 Web Simulator cleanly.',
     icon: '🚀',

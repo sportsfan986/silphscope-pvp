@@ -93,8 +93,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "7.96"
-        const val APP_VERSION_CODE = 1796
+        const val APP_VERSION = "7.97"
+        const val APP_VERSION_CODE = 1797
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -134,6 +134,7 @@ class OverlayService : LifecycleService() {
         const val EXTRA_OPP_COUNT_MODE = "extra_opp_count_mode"
         const val EXTRA_OVERLAY_SCALE_PCT = "extra_overlay_scale_pct"
         const val EXTRA_OVERLAY_TRANSPARENCY_PCT = "extra_overlay_transparency_pct"
+        const val EXTRA_UNIVERSAL_OVERLAY_TRANSPARENCY = "extra_universal_overlay_transparency"
         const val EXTRA_APP_THEME_ID = "extra_app_theme_id"
         const val EXTRA_SHOW_THEME_WATERMARK = "extra_show_theme_watermark"
         const val EXTRA_ENABLE_4_CHARGED_MOVES = "extra_enable_4_charged_moves"
@@ -203,6 +204,8 @@ class OverlayService : LifecycleService() {
         const val PREFS_KEY_INSTALLED_VERSION_CODE = "gbl_last_installed_version_code"
         const val PREFS_KEY_OVERLAY_TRANSPARENCY_PCT = "overlay_transparency_pct"
         const val PREFS_KEY_V702_OVERLAY_TRANSPARENCY_MIGRATED = "gbl_v702_overlay_transparency_50_migrated"
+        const val PREFS_KEY_UNIVERSAL_OVERLAY_TRANSPARENCY = "universal_overlay_transparency"
+        const val DEFAULT_UNIVERSAL_OVERLAY_TRANSPARENCY = false
         const val PREFS_KEY_APP_THEME_ID = "gbl_app_theme_id"
         const val PREFS_KEY_SHOW_THEME_WATERMARK = "gbl_show_theme_watermark"
         const val DEFAULT_APP_THEME_ID = "duel_scope_midnight"
@@ -4020,6 +4023,7 @@ class OverlayService : LifecycleService() {
     }
     internal var overlayScalePct = 78
     internal var overlayTransparencyPct = 50
+    internal var universalOverlayTransparency = DEFAULT_UNIVERSAL_OVERLAY_TRANSPARENCY
     internal var appThemeId = DEFAULT_APP_THEME_ID
     internal var showThemeWatermark = true
     internal var isLogOnlyStealthMode = false
@@ -6774,6 +6778,7 @@ class OverlayService : LifecycleService() {
         autoTeamScanEnabled = prefs.getBoolean(PREFS_KEY_AUTO_TEAM_SCAN_ENABLED, true)
         overlayScalePct = prefs.getInt("overlay_scale_pct", 78).coerceIn(50, 100)
         overlayTransparencyPct = prefs.getInt(PREFS_KEY_OVERLAY_TRANSPARENCY_PCT, 50).coerceIn(0, 100)
+        universalOverlayTransparency = prefs.getBoolean(PREFS_KEY_UNIVERSAL_OVERLAY_TRANSPARENCY, DEFAULT_UNIVERSAL_OVERLAY_TRANSPARENCY)
         appThemeId = normalizeAppThemeIdStatic(prefs.getString(PREFS_KEY_APP_THEME_ID, DEFAULT_APP_THEME_ID))
         showThemeWatermark = prefs.getBoolean(PREFS_KEY_SHOW_THEME_WATERMARK, true)
         syncTierThresholdsFromPrefs(prefs)
@@ -6804,8 +6809,13 @@ class OverlayService : LifecycleService() {
                     withContext(Dispatchers.Main) {
                         appThemeId = normalizeAppThemeIdStatic(prefs.getString(PREFS_KEY_APP_THEME_ID, DEFAULT_APP_THEME_ID))
                         showThemeWatermark = prefs.getBoolean(PREFS_KEY_SHOW_THEME_WATERMARK, true)
+                        universalOverlayTransparency = prefs.getBoolean(
+                            PREFS_KEY_UNIVERSAL_OVERLAY_TRANSPARENCY,
+                            DEFAULT_UNIVERSAL_OVERLAY_TRANSPARENCY
+                        )
                         applyOverlayTheme(appThemeId)
                         applyOverlayWatermark(showThemeWatermark)
+                        applyUniversalOverlayTransparency(universalOverlayTransparency)
                         setupDefaultPresetsIfNeeded()
                         loadInitialDataIntoOverlay()
                     }
@@ -7887,6 +7897,18 @@ class OverlayService : LifecycleService() {
         }
     }
 
+    internal fun applyUniversalOverlayTransparency(enabled: Boolean) {
+        universalOverlayTransparency = enabled
+        Handler(Looper.getMainLooper()).post {
+            try {
+                overlayView?.evaluateJavascript(
+                    "if (window.setUniversalOverlayTransparency) setUniversalOverlayTransparency($enabled);",
+                    null
+                )
+            } catch (_: Exception) {}
+        }
+    }
+
     internal fun applyOverlayTheme(themeId: String) {
         appThemeId = normalizeAppThemeIdStatic(themeId)
         Handler(Looper.getMainLooper()).post {
@@ -8026,6 +8048,15 @@ class OverlayService : LifecycleService() {
                     prefs.getInt(PREFS_KEY_OVERLAY_TRANSPARENCY_PCT, 50)
                 ) ?: prefs.getInt(PREFS_KEY_OVERLAY_TRANSPARENCY_PCT, 50)
                 applyOverlayTransparency(startTransparencyPct)
+
+                val startUniversalTransparency = if (intent?.hasExtra(EXTRA_UNIVERSAL_OVERLAY_TRANSPARENCY) == true) {
+                    intent.getBooleanExtra(EXTRA_UNIVERSAL_OVERLAY_TRANSPARENCY, DEFAULT_UNIVERSAL_OVERLAY_TRANSPARENCY)
+                } else if (::prefs.isInitialized) {
+                    prefs.getBoolean(PREFS_KEY_UNIVERSAL_OVERLAY_TRANSPARENCY, DEFAULT_UNIVERSAL_OVERLAY_TRANSPARENCY)
+                } else {
+                    DEFAULT_UNIVERSAL_OVERLAY_TRANSPARENCY
+                }
+                applyUniversalOverlayTransparency(startUniversalTransparency)
 
                 val startThemeId = intent?.getStringExtra(EXTRA_APP_THEME_ID)
                     ?: prefs.getString(PREFS_KEY_APP_THEME_ID, DEFAULT_APP_THEME_ID)
@@ -8312,6 +8343,15 @@ class OverlayService : LifecycleService() {
                     prefs.getInt(PREFS_KEY_OVERLAY_TRANSPARENCY_PCT, overlayTransparencyPct)
                 ) ?: prefs.getInt(PREFS_KEY_OVERLAY_TRANSPARENCY_PCT, overlayTransparencyPct)
                 applyOverlayTransparency(updatedTransparencyPct)
+
+                val updatedUniversalTransparency = if (intent?.hasExtra(EXTRA_UNIVERSAL_OVERLAY_TRANSPARENCY) == true) {
+                    intent.getBooleanExtra(EXTRA_UNIVERSAL_OVERLAY_TRANSPARENCY, universalOverlayTransparency)
+                } else if (::prefs.isInitialized) {
+                    prefs.getBoolean(PREFS_KEY_UNIVERSAL_OVERLAY_TRANSPARENCY, universalOverlayTransparency)
+                } else {
+                    universalOverlayTransparency
+                }
+                applyUniversalOverlayTransparency(updatedUniversalTransparency)
 
                 val updatedThemeId = intent?.getStringExtra(EXTRA_APP_THEME_ID)
                     ?: prefs.getString(PREFS_KEY_APP_THEME_ID, appThemeId)
@@ -24624,6 +24664,7 @@ class OverlayService : LifecycleService() {
                 "isBattleActive" to isBattleActive,
                 "isReplayMode" to isReplayMode,
                 "overlayTransparencyPct" to overlayTransparencyPct,
+                "universalOverlayTransparency" to universalOverlayTransparency,
                 "appThemeId" to appThemeId,
                 "showOverlayWatermark" to showThemeWatermark,
                 "isLogOnlyStealthMode" to isLogOnlyStealthMode,
@@ -26681,6 +26722,7 @@ class OverlayService : LifecycleService() {
             "enable4ChargedMoves" to enable4ChargedMoves,
             "fastDetectTurnOffset" to fastDetectTurnOffset,
             "overlayTransparencyPct" to overlayTransparencyPct,
+            "universalOverlayTransparency" to universalOverlayTransparency,
             "appThemeId" to appThemeId,
             "showOverlayWatermark" to showThemeWatermark,
             "aiAdviceHudPosition" to aiAdviceHudPosition,
@@ -27530,6 +27572,7 @@ class OverlayService : LifecycleService() {
         fun onOverlayReady() {
             Handler(Looper.getMainLooper()).post {
                 applyOverlayTransparency(overlayTransparencyPct)
+                applyUniversalOverlayTransparency(universalOverlayTransparency)
                 applyOverlayTheme(appThemeId)
                 applyOverlayWatermark(showThemeWatermark)
                 overlayView?.evaluateJavascript(
