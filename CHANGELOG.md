@@ -2,6 +2,10 @@
 
 ---
 
+## v7.96 (2026-11-21) — GitHub Pages CI Two-Job Pipeline Fix & Web Simulator Release
+
+- **GitHub Pages CI Pipeline Reliability (`.github/workflows/deploy-pages.yml`)**: Split `Deploy Web Simulator to GitHub Pages` into dedicated `build` (`actions/upload-pages-artifact@v5`) and `deploy` (`needs: build`, `actions/deploy-pages@v5`) jobs with `cancel-in-progress: false`, eliminating the intermittent single-job artifact-metadata race (`No artifacts named "github-pages" were found`) and publishing the `v7.95`–`v7.96` Web Simulator (Cross-Device Team Order Sync + Move Autocomplete Pop-Down Menus) cleanly to `silphscopepvp.com`.
+
 ## v7.95 (2026-11-21) — Cross-Device Team Order Sync & Move Autocomplete Pop-Down Menus
 
 - **Cross-Device Team Order Sync (GBL + Show 6)**: Added decoupled `teamOrder` (`gbl`, `show6`, timestamps) and `teamOrderDigest` sync across Android (`OverlayService.kt`, `TeamSyncReconciler.kt`, `GitHubCloudSync.kt`, `MainActivity.kt`), Web Simulator (`teamSyncReconciler.ts`, `App.tsx`), and Cloudflare D1 (`worker.mjs`), updating only `team_presets.sort_order` without overwriting newer renames or movesets.

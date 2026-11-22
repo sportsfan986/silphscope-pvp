@@ -23,9 +23,22 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v7.96',
+    codename: 'GitHub Pages CI Two-Job Pipeline Fix & Web Simulator Release',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Splits Deploy Web Simulator to GitHub Pages into dedicated build and deploy jobs with cancel-in-progress disabled to prevent artifact-metadata propagation races, and publishes the v7.95–v7.96 Web Simulator cleanly.',
+    icon: '🚀',
+    accentColor: '#38BDF8',
+    highlights: [
+      'Split deploy-pages.yml into dedicated build (upload-pages-artifact@v5) and deploy (needs: build, deploy-pages@v5) jobs with cancel-in-progress: false',
+      'Eliminates the intermittent single-job GitHub Pages artifact-metadata race across releases',
+      'Publishes Cross-Device Team Order Sync (GBL + Show 6) and Move Autocomplete Pop-Down Menus live on silphscopepvp.com'
+    ]
+  },
+  {
     version: 'v7.95',
     codename: 'Cross-Device Team Order Sync & Move Autocomplete Pop-Down Menus',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Synchronizes GBL and Show 6 team list order across Android, Web Simulator, and Cloudflare D1 with 3-way conflict resolution and filtered-league safety fixes, and adds inline Move Autocomplete + instant pop-down move menus across Team Builder, Show 6 Editor, and IV Lab.',
     icon: '🧭',
