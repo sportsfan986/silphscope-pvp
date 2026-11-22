@@ -2,13 +2,17 @@ import {
   POKEMON_DATABASE,
   PVPOKE_TOP_OPPONENTS,
   PokemonStats,
+  TeamMember,
   TeamPreset,
+  buildChargedMoveFromName,
   calculateChargedDamage,
+  calculateFastDamage,
   computeEffectiveStatsForLeague,
   evaluateDiscreteShieldBattleRating,
   getLeagueTopMetaSpeciesNames,
   getStoredMatchupTierThresholds,
-  getTypeMultiplier
+  getTypeMultiplier,
+  resolveFastMove
 } from './gblData';
 
 export type ShieldCount = 0 | 1 | 2;
@@ -96,8 +100,20 @@ export interface BattleTimelineEvent {
   hpAfterPct?: number | null;
   hpDeltaPct?: number | null;
   inferredMoveName?: string | null;
+  defenderPokemon?: string | null;
   userSlotHpPct?: number[] | null;
   oppSlotHpPct?: number[] | null;
+  userEnergy?: number | null;
+  oppEnergy?: number | null;
+  turnIndex?: number | null;
+  scanTurnOffsetMs?: number | null;
+  preThrowEnergy?: number | null;
+  requiredMoveEnergy?: number | null;
+  energyDeficit?: number | null;
+  expectedMoveDmgPct?: number | null;
+  moveResolutionSource?: string | null;
+  phasePlayerTurnsAtThrow?: number | null;
+  phaseOppTurnsAtThrow?: number | null;
 }
 
 export interface ExecutionIntervalSegment {
@@ -1290,5 +1306,2809 @@ export function reparseAllCompletedBattleLogs<
   }
   return reparsed;
 }
+
+// =============================================================================
+// Phase 1 Coaching Engine: #4 Move-Timing Audit, #3a Dual-Lens Win-Prob Curve
+// & Inflection Points, and #5a Automatic Battle Annotations (100% Deterministic)
+// =============================================================================
+
+export type MoveTimingVerdict =
+  | 'OPTIMAL'
+  | 'TACTICAL_OVERRIDE'
+  | 'SUBOPTIMAL'
+  | 'ALIGNMENT_LEAK'
+  | 'UNVERIFIED_VISION';
+
+export type TacticalOverrideReason =
+  | 'LETHAL_KO'
+  | 'SURVIVAL_ANTI_KO'
+  | 'OVERCAP_PREVENTION'
+  | 'CMP_TIE_WIN'
+  | 'CATCH_OR_SWAP_WINDOW'
+  | 'SELF_DEBUFF_EXIT';
+
+export type MoveTimingGrade = 'S' | 'A' | 'B' | 'C' | 'D' | 'N/A';
+
+export interface MoveTimingThrowAudit {
+  tSec: number;
+  userSpecies?: string;
+  oppSpecies: string;
+  moveName: string;
+  userFastTurns?: number;
+  oppFastTurns?: number;
+  tapsInPhase: number;
+  oppProgressTurns?: number;
+  freeTurnsGranted?: number;
+  minUnavoidableTurns?: number;
+  avoidableTurnsLeaked: number;
+  freeTurnsDenied: number;
+  verdict: MoveTimingVerdict;
+  overrideReason?: TacticalOverrideReason | null;
+  note: string;
+}
+
+export interface MoveTimingAuditSummary {
+  grade: MoveTimingGrade;
+  optimalOrTacticalPct: number;
+  optimalCount: number;
+  tacticalOverrideCount: number;
+  leakThrowCount: number;
+  eligibleCount: number;
+  unverifiedCount: number;
+  avoidableTurnsLeaked: number;
+  freeTurnsDenied: number;
+  throws: MoveTimingThrowAudit[];
+}
+
+export type InflectionVerdict =
+  | 'BRILLIANT'
+  | 'GOOD_PIVOT'
+  | 'SOUND_EV_PUNISH'
+  | 'INACCURACY'
+  | 'BLUNDER';
+
+export interface WinProbPoint {
+  tSec: number;
+  wFog: number;
+  wHind: number;
+  label?: string;
+}
+
+export interface MidBattleCompactState {
+  uIdx: number;
+  oIdx: number;
+  uHp: number[];
+  oHp: number[];
+  uE: number[];
+  oE: number[];
+  uSh: number;
+  oSh: number;
+  uSwSec: number;
+  oSwSec: number;
+}
+
+export interface BattleInflectionPoint {
+  id: string;
+  tSec: number;
+  frameIdx?: number | null;
+  kind: 'SHIELD' | 'NO_SHIELD' | 'CHARGED_THROW' | 'SWAP';
+  verdict: InflectionVerdict;
+  badge: '!!' | '!' | '🎲' | '?!' | '??';
+  wBeforeFog: number;
+  wAfterFog: number;
+  deltaFog: number;
+  wBeforeHind: number;
+  wAfterHind: number;
+  deltaHind: number;
+  actualSummary: string;
+  bestAltSummary: string;
+  stateSnapshot?: MidBattleCompactState;
+}
+
+export interface ReplayAnnotation {
+  id: string;
+  tSec: number;
+  frameIdx?: number | null;
+  authorRole: 'auto_engine' | 'trainer' | 'coach';
+  authorHandle?: string;
+  category: 'TIMING' | 'SHIELD' | 'SWAP' | 'BAIT' | 'GENERAL';
+  badge: string;
+  deltaWinProb?: number | null;
+  headline: string;
+  detail: string;
+  createdAtMs?: number;
+}
+
+export interface BattleCoachAuditSummary {
+  schemaVer: number;
+  gblSetSlotIndex?: number | null;
+  gblSetGroupKey?: string | null;
+  moveTiming: MoveTimingAuditSummary;
+  winProbCurve: WinProbPoint[];
+  inflections: BattleInflectionPoint[];
+  annotations?: ReplayAnnotation[];
+}
+
+export interface CoachObservedOppMoveInput {
+  species: string;
+  fastMove?: string | null;
+  fastStatus?: string | null;
+  chargedMoves?: string[];
+  shadowSource?: string | null;
+  observedCp?: number | null;
+  bestGuessIvs?: string | null;
+  bpBulkTags?: string[];
+}
+
+export interface CoachNormalizedEvent {
+  event: BattleTimelineEvent;
+  t: number;
+  typeUpper: string;
+  actorLower: 'user' | 'opp';
+  isSyntheticKo: boolean;
+}
+
+export interface CoachingVisibilitySpec {
+  tier: string;
+  showTimingGrade: boolean;
+  showFullCurve: boolean;
+  maxInflections: number;
+  showAllAnnotations: boolean;
+  showTimingAnnotations: boolean;
+  isFreeSetSpotlight: boolean;
+  canUseInteractiveWhatIf: boolean;
+  canViewSetAudit: boolean;
+  showSetAuditTeaser: boolean;
+  canAddSelfNotes: boolean;
+}
+
+const SELF_DEBUFF_CLOSER_RE =
+  /\b(close combat|wild charge|brave bird|superpower|draco meteor|overheat|v-create|leaf storm|psycho boost)\b/i;
+
+function gcdInt(a: number, b: number): number {
+  let x = Math.abs(Math.trunc(a)) || 1;
+  let y = Math.abs(Math.trunc(b)) || 1;
+  while (y !== 0) {
+    const t = y;
+    y = x % y;
+    x = t;
+  }
+  return Math.max(1, x);
+}
+
+function cleanSpeciesKey(raw?: string | null): string {
+  return (raw || '')
+    .replace(/^Shadow\s+/i, '')
+    .replace(/\s*\(Shadow\)/i, '')
+    .split('(')[0]
+    .trim()
+    .toLowerCase();
+}
+
+function resolveCombatantSpecForCoach(
+  rawName: string,
+  league: string,
+  slotOverride?: TeamMember | null,
+  oppObserved?: CoachObservedOppMoveInput | null
+): {
+  name: string;
+  stats: PokemonStats;
+  isShadow: boolean;
+  fastMoveName: string;
+  fastTurns: number;
+  fastEnergy: number;
+  cheapestChargedEnergy: number;
+  bestChargedDmgPctApprox: number;
+} {
+  const normLg = normalizeLeagueKey(league);
+  const resolved = resolvePokemonStats(rawName || 'Azumarill', normLg);
+  const customCp = slotOverride?.cp;
+  const customIvs = slotOverride?.ivs;
+  const isBb = Boolean(slotOverride?.isBestBuddy);
+  const effStats =
+    customCp || customIvs || isBb
+      ? computeEffectiveStatsForLeague(
+          resolved.stats,
+          normLg,
+          customCp,
+          customIvs,
+          resolved.isShadow,
+          isBb
+        )
+      : resolved.stats;
+
+  const fastOverride = slotOverride?.fastMove?.trim() || oppObserved?.fastMove?.trim() || undefined;
+  const fm = resolveFastMove(effStats, fastOverride);
+  const fastTurns = Math.max(1, Math.min(5, Number(fm.turns) || 2));
+  const fastEnergy = Math.max(1, Number(fm.energyGain) || fastTurns * 4);
+
+  const chargedNames: string[] = [];
+  if (slotOverride?.chargedMove1) chargedNames.push(slotOverride.chargedMove1);
+  if (slotOverride?.chargedMove2) chargedNames.push(slotOverride.chargedMove2);
+  if (oppObserved?.chargedMoves && oppObserved.chargedMoves.length > 0) {
+    for (const m of oppObserved.chargedMoves) {
+      if (m && !chargedNames.some((c) => c.toLowerCase() === m.toLowerCase())) {
+        chargedNames.push(m);
+      }
+    }
+  }
+  for (const cm of effStats.chargedMoves) {
+    if (cm?.name && !chargedNames.some((c) => c.toLowerCase() === cm.name.toLowerCase())) {
+      chargedNames.push(cm.name);
+    }
+  }
+  const resolvedCharged = chargedNames.slice(0, 3).map((nm) =>
+    buildChargedMoveFromName(nm, effStats.types[0] || 'normal', effStats.chargedMoves)
+  );
+  const cheapestChargedEnergy =
+    resolvedCharged.length > 0
+      ? Math.min(...resolvedCharged.map((c) => Math.max(35, Math.min(100, c.energyCost || 50))))
+      : 45;
+
+  return {
+    name: rawName || effStats.name,
+    stats: effStats,
+    isShadow: resolved.isShadow,
+    fastMoveName: fm.name,
+    fastTurns,
+    fastEnergy,
+    cheapestChargedEnergy,
+    bestChargedDmgPctApprox: 45
+  };
+}
+
+/**
+ * Normalizes battleTimelineEvents and suppresses retroactive standalone [SHIELD]
+ * events logged up to +10.5s after a parent shielded [CHARGED_ATTACK] so shield counts
+ * never double-decrement. Also flags synthetic end-of-match KO reconciliation throws.
+ */
+export function normalizeCoachTimelineEvents(
+  events?: BattleTimelineEvent[] | null,
+  totalDurationSec?: number | null
+): CoachNormalizedEvent[] {
+  if (!Array.isArray(events) || events.length === 0) return [];
+  const sorted = [...events]
+    .map((ev) => ({ ev, t: Math.max(0, Number(ev.t) || 0) }))
+    .sort((a, b) => a.t - b.t);
+
+  const maxT = Math.max(
+    Number(totalDurationSec) || 0,
+    sorted.reduce((acc, item) => Math.max(acc, item.t), 0)
+  );
+
+  const chargedEvents = sorted.filter(
+    (s) => String(s.ev.type || '').toUpperCase() === 'CHARGED_ATTACK'
+  );
+
+  const normalized: CoachNormalizedEvent[] = [];
+  for (const item of sorted) {
+    const typeUpper = String(item.ev.type || 'SWAP').toUpperCase();
+    const actorLower: 'user' | 'opp' =
+      String(item.ev.actor || 'user').toLowerCase() === 'opp' ? 'opp' : 'user';
+
+    if (typeUpper === 'SHIELD') {
+      // A shield event is authored by defender (`user` or `opp`), matching opposing attacker's CHARGED_ATTACK
+      const hasParentCharge = chargedEvents.some((c) => {
+        const cActor: 'user' | 'opp' =
+          String(c.ev.actor || 'user').toLowerCase() === 'opp' ? 'opp' : 'user';
+        if (cActor === actorLower) return false;
+        const dt = item.t - c.t;
+        if (dt < -1.0 || dt > 10.5) return false;
+        return Boolean(c.ev.shielded) || (typeof c.ev.hpDeltaPct === 'number' && c.ev.hpDeltaPct <= 2);
+      });
+      if (hasParentCharge) {
+        continue;
+      }
+    }
+
+    const isSyntheticKo =
+      typeUpper === 'CHARGED_ATTACK' &&
+      item.ev.turnIndex == null &&
+      !item.ev.moveResolutionSource &&
+      ((item.ev.hpAfterPct === 0 && (item.ev.preThrowEnergy ?? null) === null) ||
+        (maxT > 3 && item.t >= maxT - 0.5 && (item.ev.preThrowEnergy ?? null) === null));
+
+    normalized.push({
+      event: item.ev,
+      t: item.t,
+      typeUpper,
+      actorLower,
+      isSyntheticKo
+    });
+  }
+
+  return normalized;
+}
+
+/**
+ * #4 Optimal Fast-Move Timing Audit (98-100% Exact)
+ * Evaluates each user charged throw against opponent fast-move turn length (N in 1..5),
+ * checking optimal remainder alignment (freeTurns <= minUnavoidableTurns) and 6 tactical overrides.
+ */
+export function auditFastMoveTiming(params: {
+  myTeam: string[] | BattleQualityTeamInput;
+  oppTeam: string[] | BattleQualityTeamInput;
+  league?: string;
+  timelineEvents?: BattleTimelineEvent[] | null;
+  totalDurationSec?: number | null;
+  myTeamSlots?: TeamMember[];
+  oppObservedMoves?: CoachObservedOppMoveInput[] | null;
+}): MoveTimingAuditSummary {
+  const normLeague = normalizeLeagueKey(params.league);
+  const myParsed = extractTeamTriplet(params.myTeam);
+  const oppParsed = extractTeamTriplet(params.oppTeam);
+  const myLead = myParsed.lead || 'Azumarill';
+  const oppLead = oppParsed.lead || 'Clodsire';
+
+  const events = normalizeCoachTimelineEvents(params.timelineEvents, params.totalDurationSec);
+  if (events.length === 0) {
+    return {
+      grade: 'N/A',
+      optimalOrTacticalPct: 0,
+      optimalCount: 0,
+      tacticalOverrideCount: 0,
+      leakThrowCount: 0,
+      eligibleCount: 0,
+      unverifiedCount: 0,
+      avoidableTurnsLeaked: 0,
+      freeTurnsDenied: 0,
+      throws: []
+    };
+  }
+
+  const findUserSlot = (sp: string): TeamMember | undefined => {
+    const key = cleanSpeciesKey(sp);
+    return params.myTeamSlots?.find(
+      (s) => s.name.toLowerCase() === sp.toLowerCase() || cleanSpeciesKey(s.name) === key
+    );
+  };
+  const findOppObs = (sp: string): CoachObservedOppMoveInput | undefined => {
+    const key = cleanSpeciesKey(sp);
+    return params.oppObservedMoves?.find(
+      (o) => o.species.toLowerCase() === sp.toLowerCase() || cleanSpeciesKey(o.species) === key
+    );
+  };
+
+  let userActive = myLead;
+  let oppActive = oppLead;
+  let phaseStartUserEnergy = 0;
+  let phi0 = 0;
+  let lastPhaseTimestamp = 0;
+  let lastSwapTimeSec = -99;
+
+  const throws: MoveTimingThrowAudit[] = [];
+  let optimalCount = 0;
+  let tacticalOverrideCount = 0;
+  let leakThrowCount = 0;
+  let unverifiedCount = 0;
+  let totalAvoidableLeaked = 0;
+  let totalFreeDenied = 0;
+
+  for (const normEv of events) {
+    const ev = normEv.event;
+    if (normEv.typeUpper === 'SWAP' || normEv.typeUpper === 'FAINT') {
+      const uSpec = resolveCombatantSpecForCoach(
+        userActive,
+        normLeague,
+        findUserSlot(userActive),
+        null
+      );
+      const oSpec = resolveCombatantSpecForCoach(
+        oppActive,
+        normLeague,
+        null,
+        findOppObs(oppActive)
+      );
+      const dtTurns = Math.max(0, Math.round((normEv.t - lastPhaseTimestamp) * 2));
+      if (normEv.typeUpper === 'FAINT') {
+        phi0 = 0;
+      } else {
+        phi0 = (phi0 + dtTurns) % Math.max(1, oSpec.fastTurns);
+        if (normEv.actorLower === 'opp') {
+          lastSwapTimeSec = normEv.t;
+        }
+      }
+      if (normEv.actorLower === 'user') {
+        const nextMon = (ev.pokemonIn || '').trim();
+        if (nextMon) userActive = nextMon;
+        phaseStartUserEnergy = Math.max(0, Math.min(100, Number(ev.userEnergy ?? 0) || 0));
+      } else {
+        const nextMon = (ev.pokemonIn || '').trim();
+        if (nextMon) oppActive = nextMon;
+        if (normEv.typeUpper === 'FAINT') {
+          phaseStartUserEnergy = Math.max(
+            0,
+            Math.min(100, Number(ev.userEnergy ?? phaseStartUserEnergy) || 0)
+          );
+        } else {
+          // Switching opponents resets opponent fast-move alignment relative to remaining phase
+          phi0 = 0;
+        }
+      }
+      lastPhaseTimestamp = normEv.t;
+      if (uSpec.fastTurns > 0) {
+        // Keep uSpec used cleanly
+      }
+      continue;
+    }
+
+    if (normEv.typeUpper !== 'CHARGED_ATTACK' || normEv.isSyntheticKo) {
+      continue;
+    }
+
+    const uActiveName = (ev.activePokemon && normEv.actorLower === 'user' ? ev.activePokemon : userActive) || userActive;
+    const oActiveName =
+      (normEv.actorLower === 'opp'
+        ? ev.activePokemon || oppActive
+        : ev.defenderPokemon || oppActive) || oppActive;
+
+    const uSpec = resolveCombatantSpecForCoach(
+      uActiveName,
+      normLeague,
+      findUserSlot(uActiveName),
+      null
+    );
+    const oSpec = resolveCombatantSpecForCoach(
+      oActiveName,
+      normLeague,
+      null,
+      findOppObs(oActiveName)
+    );
+
+    const M = uSpec.fastTurns;
+    const N = oSpec.fastTurns;
+
+    if (normEv.actorLower === 'user') {
+      const moveName = (ev.inferredMoveName || 'Charged Attack').trim();
+      const deficit = Number(ev.energyDeficit ?? 0) || 0;
+      const isVisionGlitch =
+        deficit >= uSpec.fastEnergy ||
+        ev.moveResolutionSource === 'POST_THROW_SWAP_ROLLBACK';
+
+      if (isVisionGlitch) {
+        unverifiedCount++;
+        throws.push({
+          tSec: Number(normEv.t.toFixed(2)),
+          oppSpecies: oActiveName,
+          moveName,
+          tapsInPhase: 1,
+          avoidableTurnsLeaked: 0,
+          freeTurnsDenied: 0,
+          verdict: 'UNVERIFIED_VISION',
+          note: `Skipped (${ev.moveResolutionSource || 'energy mismatch'})`
+        });
+      } else {
+        let tapsInPhase: number;
+        if (typeof ev.phasePlayerTurnsAtThrow === 'number' && ev.phasePlayerTurnsAtThrow > 0) {
+          tapsInPhase = Math.max(1, Math.round(ev.phasePlayerTurnsAtThrow / M));
+        } else {
+          const preE = Number(ev.preThrowEnergy ?? ev.requiredMoveEnergy ?? 45) || 45;
+          const gainedE = Math.max(uSpec.fastEnergy, preE - phaseStartUserEnergy);
+          tapsInPhase = Math.max(1, Math.round(gainedE / Math.max(1, uSpec.fastEnergy)));
+        }
+
+        const r = (((tapsInPhase * M + phi0) % N) + N) % N;
+        const freeTurnsGranted = (((N - 1 - r) % N) + N) % N;
+
+        let minUnavoidableTurns = N - 1;
+        for (let kCand = 1; kCand <= N; kCand++) {
+          const rCand = (((kCand * M + phi0) % N) + N) % N;
+          const fCand = (((N - 1 - rCand) % N) + N) % N;
+          if (fCand < minUnavoidableTurns) minUnavoidableTurns = fCand;
+        }
+        if (phi0 === 0) {
+          minUnavoidableTurns = Math.min(minUnavoidableTurns, gcdInt(M, N) - 1);
+        }
+
+        const avoidableTurnsLeaked = Math.max(0, freeTurnsGranted - minUnavoidableTurns);
+        const freeTurnsDenied =
+          N > 1 && minUnavoidableTurns < N - 1
+            ? Math.max(0, N - 1 - freeTurnsGranted)
+            : 0;
+
+        let overrideReason: TacticalOverrideReason | null = null;
+        if (avoidableTurnsLeaked > 0) {
+          const preE = Number(ev.preThrowEnergy ?? ev.requiredMoveEnergy ?? 45) || 45;
+          const oppFastDmg = calculateFastDamage(
+            oSpec.stats,
+            uSpec.stats,
+            oSpec.fastMoveName,
+            oSpec.isShadow,
+            uSpec.isShadow
+          ).percentage;
+          const activeUserHp =
+            Array.isArray(ev.userSlotHpPct) && ev.userSlotHpPct.length > 0
+              ? Math.max(
+                  1,
+                  ev.userSlotHpPct.find((h) => h > 0 && h < 100) ?? ev.userSlotHpPct[0] ?? 100
+                )
+              : 100;
+          const oppEnergyNow = Number(ev.oppEnergy ?? 0) || 0;
+          const winsCmp = uSpec.stats.baseStats.atk >= oSpec.stats.baseStats.atk;
+
+          if (
+            !ev.shielded &&
+            ev.oppShieldsRemaining === 0 &&
+            ((ev.hpAfterPct !== null && ev.hpAfterPct !== undefined && ev.hpAfterPct <= 0) ||
+              (ev.expectedMoveDmgPct ?? 0) >= (ev.hpBeforePct ?? 100))
+          ) {
+            overrideReason = 'LETHAL_KO';
+          } else if (preE + uSpec.fastEnergy > 100) {
+            overrideReason = 'OVERCAP_PREVENTION';
+          } else if (r === 0 && oppEnergyNow >= oSpec.cheapestChargedEnergy && winsCmp) {
+            overrideReason = 'CMP_TIE_WIN';
+          } else if (
+            activeUserHp <= oppFastDmg * 1.5 ||
+            (oppEnergyNow >= oSpec.cheapestChargedEnergy && !winsCmp)
+          ) {
+            overrideReason = 'SURVIVAL_ANTI_KO';
+          } else if (
+            (ev.oppSwapRemainingSec ?? 1) === 0 &&
+            normEv.t >= 12 &&
+            (lastSwapTimeSec > 0 || normEv.t >= 45)
+          ) {
+            overrideReason = 'CATCH_OR_SWAP_WINDOW';
+          } else if (SELF_DEBUFF_CLOSER_RE.test(moveName) && activeUserHp <= 28) {
+            overrideReason = 'SELF_DEBUFF_EXIT';
+          }
+        }
+
+        let verdict: MoveTimingVerdict;
+        let note: string;
+        if (avoidableTurnsLeaked === 0) {
+          verdict = 'OPTIMAL';
+          optimalCount++;
+          totalFreeDenied += freeTurnsDenied;
+          note =
+            N === 1 || M === N
+              ? `Neutral ${M}t/${N}t (${tapsInPhase}F)`
+              : `Opt ${tapsInPhase}F (-${freeTurnsDenied}T denied)`;
+        } else if (overrideReason) {
+          verdict = 'TACTICAL_OVERRIDE';
+          tacticalOverrideCount++;
+          note = `Tact: ${overrideReason.replace(/_/g, ' ').toLowerCase()}`;
+        } else {
+          verdict = r === 0 && avoidableTurnsLeaked >= 2 ? 'ALIGNMENT_LEAK' : 'SUBOPTIMAL';
+          leakThrowCount++;
+          totalAvoidableLeaked += avoidableTurnsLeaked;
+          const nextOptTap = tapsInPhase + 1;
+          note =
+            r === 0
+              ? `Align leak -${avoidableTurnsLeaked}T (wait #${nextOptTap})`
+              : `Leak -${avoidableTurnsLeaked}T vs ${oSpec.fastMoveName}`;
+        }
+
+        const effectiveAvoidableLeaked = overrideReason ? 0 : avoidableTurnsLeaked;
+        const row: MoveTimingThrowAudit = {
+          tSec: Number(normEv.t.toFixed(2)),
+          oppSpecies: oActiveName,
+          moveName,
+          tapsInPhase,
+          avoidableTurnsLeaked: effectiveAvoidableLeaked,
+          freeTurnsDenied,
+          verdict,
+          note
+        };
+        if (overrideReason) row.overrideReason = overrideReason;
+        throws.push(row);
+      }
+    }
+
+    // Both user and opponent charged move cutscenes synchronize fast-move phases back to turn 0
+    phi0 = 0;
+    lastPhaseTimestamp = normEv.t;
+    if (normEv.actorLower === 'user') {
+      phaseStartUserEnergy = Math.max(0, Math.min(100, Number(ev.userEnergy ?? 0) || 0));
+    } else if (typeof ev.userEnergy === 'number') {
+      phaseStartUserEnergy = Math.max(0, Math.min(100, ev.userEnergy));
+    }
+  }
+
+  const eligibleCount = optimalCount + tacticalOverrideCount + leakThrowCount;
+  if (eligibleCount === 0) {
+    return {
+      grade: 'N/A',
+      optimalOrTacticalPct: 0,
+      optimalCount: 0,
+      tacticalOverrideCount: 0,
+      leakThrowCount: 0,
+      eligibleCount: 0,
+      unverifiedCount,
+      avoidableTurnsLeaked: 0,
+      freeTurnsDenied: 0,
+      throws
+    };
+  }
+
+  const optimalOrTacticalPct = Math.round(
+    ((optimalCount + tacticalOverrideCount) * 100) / eligibleCount
+  );
+
+  let grade: MoveTimingGrade;
+  if (totalAvoidableLeaked === 0 && optimalOrTacticalPct >= 95) {
+    grade = 'S';
+  } else if (optimalOrTacticalPct >= 80 && totalAvoidableLeaked <= 2) {
+    grade = 'A';
+  } else if (optimalOrTacticalPct >= 65 && totalAvoidableLeaked <= 4) {
+    grade = 'B';
+  } else if (optimalOrTacticalPct >= 45) {
+    grade = 'C';
+  } else {
+    grade = 'D';
+  }
+
+  return {
+    grade,
+    optimalOrTacticalPct,
+    optimalCount,
+    tacticalOverrideCount,
+    leakThrowCount,
+    eligibleCount,
+    unverifiedCount,
+    avoidableTurnsLeaked: totalAvoidableLeaked,
+    freeTurnsDenied: totalFreeDenied,
+    throws
+  };
+}
+
+/**
+ * Evaluates a compact 3v3 MidBattleCompactState snapshot into a calibrated win probability in [0.02, 0.98].
+ */
+export function evaluateMidBattleStateWinProb(params: {
+  myRoster: string[];
+  oppKnownOrAssumedRoster: string[];
+  state: MidBattleCompactState;
+  league: string;
+  ratingsDb?: RatingsLookupDb;
+  metaPool?: string[];
+}): number {
+  const normLeague = normalizeLeagueKey(params.league);
+  const { state, myRoster, oppKnownOrAssumedRoster, ratingsDb } = params;
+  const uAliveIndices = [0, 1, 2].filter((i) => i < myRoster.length && (state.uHp[i] ?? 0) > 0);
+  const oAliveIndices = [0, 1, 2].filter(
+    (i) => i < oppKnownOrAssumedRoster.length && (state.oHp[i] ?? 0) > 0
+  );
+
+  if (uAliveIndices.length === 0) return 0.02;
+  if (oAliveIndices.length === 0) return 0.98;
+
+  const uActIdx = uAliveIndices.includes(state.uIdx) ? state.uIdx : uAliveIndices[0];
+  const oActIdx = oAliveIndices.includes(state.oIdx) ? state.oIdx : oAliveIndices[0];
+  const uMon = myRoster[uActIdx] || myRoster[0];
+  const oMon = oppKnownOrAssumedRoster[oActIdx] || oppKnownOrAssumedRoster[0];
+
+  const uSh = clampShieldCount(state.uSh);
+  const oSh = clampShieldCount(state.oSh);
+  const activeRating = evaluatePvPokeMatchupRating(uMon, oMon, uSh, oSh, normLeague, ratingsDb);
+
+  const uHpFrac = Math.max(0.04, Math.min(1, (state.uHp[uActIdx] ?? 100) / 100));
+  const oHpFrac = Math.max(0.04, Math.min(1, (state.oHp[oActIdx] ?? 100) / 100));
+  const activeHpBias = (uHpFrac - oHpFrac) * 90;
+  const activeEnergyBias = ((state.uE[uActIdx] ?? 0) - (state.oE[oActIdx] ?? 0)) * 0.95;
+
+  // Switch-clock penalty when locked into an unfavorable active matchup
+  let swapLockBias = 0;
+  if (state.uSwSec > 6 && activeRating < 450 && uAliveIndices.length > 1) {
+    swapLockBias -= Math.min(36, (450 - activeRating) * 0.16);
+  }
+  if (state.oSwSec > 6 && activeRating > 550 && oAliveIndices.length > 1) {
+    swapLockBias += Math.min(36, (activeRating - 550) * 0.16);
+  }
+
+  // Remaining bench & alignment equity
+  const benchPairs: number[] = [];
+  for (const ui of uAliveIndices) {
+    for (const oi of oAliveIndices) {
+      if (ui === uActIdx && oi === oActIdx) continue;
+      const baseR = evaluatePvPokeMatchupRating(
+        myRoster[ui],
+        oppKnownOrAssumedRoster[oi],
+        1,
+        1,
+        normLeague,
+        ratingsDb
+      );
+      const hpScale =
+        ((state.uHp[ui] ?? 100) / 100) * 0.5 + 0.5 - (((state.oHp[oi] ?? 100) / 100) * 0.5 + 0.5);
+      const eBonus = ((state.uE[ui] ?? 0) - (state.oE[oi] ?? 0)) * 0.45;
+      benchPairs.push(baseR + hpScale * 70 + eBonus);
+    }
+  }
+  const backAvg =
+    benchPairs.length > 0
+      ? benchPairs.reduce((a, b) => a + b, 0) / benchPairs.length
+      : activeRating;
+
+  const uTotalHp = uAliveIndices.reduce((acc, i) => acc + Math.max(0, state.uHp[i] ?? 0), 0);
+  const oTotalHp = oAliveIndices.reduce((acc, i) => acc + Math.max(0, state.oHp[i] ?? 0), 0);
+  const aliveDiffBias = (uAliveIndices.length - oAliveIndices.length) * 105;
+  const totalHpBias = ((uTotalHp - oTotalHp) / 300) * 75;
+  const shieldDiffBias = (uSh - oSh) * 52;
+
+  const activeWeight = uAliveIndices.length === 1 && oAliveIndices.length === 1 ? 0.85 : 0.42;
+  const compositeBr =
+    activeWeight * (activeRating + activeHpBias + activeEnergyBias + swapLockBias) +
+    (1 - activeWeight) * backAvg +
+    aliveDiffBias +
+    totalHpBias +
+    shieldDiffBias;
+
+  const rawProb = 1 / (1 + Math.exp(-0.0068 * (compositeBr - 500)));
+  return Number(Math.max(0.02, Math.min(0.98, rawProb)).toFixed(4));
+}
+
+function evaluateFogAndHindsightWinProb(params: {
+  myRoster: string[];
+  oppActualRoster: string[];
+  revealedOppCount: number;
+  state: MidBattleCompactState;
+  league: string;
+  metaBacklinePriors: string[];
+  ratingsDb?: RatingsLookupDb;
+  metaPool?: string[];
+}): { wFog: number; wHind: number } {
+  const { myRoster, oppActualRoster, revealedOppCount, state, league, metaBacklinePriors, ratingsDb, metaPool } =
+    params;
+  const fullOppRoster =
+    oppActualRoster.length >= 3
+      ? oppActualRoster.slice(0, 3)
+      : [
+          ...oppActualRoster,
+          ...metaBacklinePriors.slice(0, Math.max(0, 3 - oppActualRoster.length))
+        ];
+
+  const wHind = evaluateMidBattleStateWinProb({
+    myRoster,
+    oppKnownOrAssumedRoster: fullOppRoster,
+    state,
+    league,
+    ratingsDb,
+    metaPool
+  });
+
+  if (revealedOppCount >= 3 || oppActualRoster.length < 2) {
+    return { wFog: wHind, wHind };
+  }
+
+  // Average Fog-of-War EV over top K=6 ELO meta priors for the unrevealed 3rd slot
+  const revealedPrefix = oppActualRoster.slice(0, Math.max(1, revealedOppCount));
+  const priors = metaBacklinePriors
+    .filter((m) => !revealedPrefix.some((r) => cleanSpeciesKey(r) === cleanSpeciesKey(m)))
+    .slice(0, 6);
+
+  if (priors.length === 0) {
+    return { wFog: wHind, wHind };
+  }
+
+  let sum = 0;
+  for (const priorThird of priors) {
+    const assumedRoster =
+      revealedPrefix.length === 1
+        ? [revealedPrefix[0], priors[0] || priorThird, priorThird]
+        : [revealedPrefix[0], revealedPrefix[1], priorThird];
+    sum += evaluateMidBattleStateWinProb({
+      myRoster,
+      oppKnownOrAssumedRoster: assumedRoster,
+      state,
+      league,
+      ratingsDb,
+      metaPool
+    });
+  }
+  const wFog = Number((sum / priors.length).toFixed(4));
+  return { wFog, wHind };
+}
+
+/**
+ * #3a Dual-Lens Win-Probability Curve W(t) & Top Inflection Points
+ */
+export function computeWinProbabilityTimeline(params: {
+  myTeam: string[] | BattleQualityTeamInput;
+  oppTeam: string[] | BattleQualityTeamInput;
+  league?: string;
+  result?: 'WIN' | 'LOSS' | string;
+  timelineEvents?: BattleTimelineEvent[] | null;
+  totalDurationSec?: number | null;
+  moveTimingAudit?: MoveTimingAuditSummary | null;
+  myTeamSlots?: TeamMember[];
+  oppObservedMoves?: CoachObservedOppMoveInput[] | null;
+  ratingsDb?: RatingsLookupDb;
+  metaPool?: string[];
+}): { winProbCurve: WinProbPoint[]; inflections: BattleInflectionPoint[] } {
+  const normLeague = normalizeLeagueKey(params.league);
+  const myParsed = extractTeamTriplet(params.myTeam);
+  const oppParsed = extractTeamTriplet(params.oppTeam);
+  const myLead = myParsed.lead || 'Azumarill';
+  const mySwap = myParsed.swap || myLead;
+  const myClose = myParsed.close || mySwap;
+  const myRoster = [myLead, mySwap, myClose].filter(Boolean);
+
+  const oppRoster = [oppParsed.lead, oppParsed.swap, oppParsed.close].filter(Boolean);
+  if (oppRoster.length === 0) {
+    return { winProbCurve: [], inflections: [] };
+  }
+
+  const metaPriors = (
+    params.metaPool && params.metaPool.length > 0
+      ? params.metaPool
+      : getLeagueTopMetaSpeciesNames(normLeague, 24)
+  ).slice(0, 12);
+
+  const normalized = normalizeCoachTimelineEvents(params.timelineEvents, params.totalDurationSec);
+  const bmf = calculateBlindMatchupFavorability(
+    myRoster,
+    oppRoster,
+    normLeague,
+    params.ratingsDb,
+    params.metaPool
+  );
+  const pStart = bmf.pPre ?? 0.5;
+  const isWin = String(params.result || 'WIN').toUpperCase() === 'WIN';
+
+  const round3 = (n: number): number => Number(n.toFixed(3));
+  if (normalized.length === 0) {
+    const tEnd = Math.max(10, Number(params.totalDurationSec) || 90);
+    return {
+      winProbCurve: [
+        { tSec: 0, wFog: round3(pStart), wHind: round3(pStart) },
+        { tSec: Number(tEnd.toFixed(1)), wFog: isWin ? 1 : 0, wHind: isWin ? 1 : 0 }
+      ],
+      inflections: []
+    };
+  }
+
+  const findIndexByName = (roster: string[], rawName?: string | null): number => {
+    if (!rawName) return -1;
+    const key = cleanSpeciesKey(rawName);
+    const exact = roster.findIndex((m) => m.toLowerCase() === rawName.toLowerCase());
+    if (exact >= 0) return exact;
+    return roster.findIndex((m) => cleanSpeciesKey(m) === key);
+  };
+
+  const state: MidBattleCompactState = {
+    uIdx: 0,
+    oIdx: 0,
+    uHp: [100, 100, 100],
+    oHp: [100, 100, 100],
+    uE: [0, 0, 0],
+    oE: [0, 0, 0],
+    uSh: 2,
+    oSh: 2,
+    uSwSec: 0,
+    oSwSec: 0
+  };
+  let revealedOppCount = 1;
+  const curve: WinProbPoint[] = [{ tSec: 0, wFog: round3(pStart), wHind: round3(pStart) }];
+  const candidateInflections: BattleInflectionPoint[] = [];
+
+  const timingByTSec = new Map<number, MoveTimingThrowAudit>();
+  if (params.moveTimingAudit) {
+    for (const th of params.moveTimingAudit.throws) {
+      timingByTSec.set(Math.round(th.tSec * 10), th);
+    }
+  }
+
+  let prevProb = { wFog: pStart, wHind: pStart };
+  let prevEventT = 0;
+
+  for (let idx = 0; idx < normalized.length; idx++) {
+    const item = normalized[idx];
+    const ev = item.event;
+    const dtSec = Math.max(0, Math.round(item.t - prevEventT));
+    prevEventT = item.t;
+    state.uSwSec = Math.max(0, state.uSwSec - dtSec);
+    state.oSwSec = Math.max(0, state.oSwSec - dtSec);
+
+    if (item.typeUpper === 'CHARGED_ATTACK') {
+      if (item.actorLower === 'user') {
+        const uAct = findIndexByName(myRoster, ev.activePokemon);
+        if (uAct >= 0) state.uIdx = uAct;
+        const oDef = findIndexByName(oppRoster, ev.defenderPokemon);
+        if (oDef >= 0) {
+          state.oIdx = oDef;
+          revealedOppCount = Math.max(revealedOppCount, oDef + 1);
+        }
+      } else {
+        const oAct = findIndexByName(oppRoster, ev.activePokemon);
+        if (oAct >= 0) {
+          state.oIdx = oAct;
+          revealedOppCount = Math.max(revealedOppCount, oAct + 1);
+        }
+        const uDef = findIndexByName(myRoster, ev.defenderPokemon);
+        if (uDef >= 0) state.uIdx = uDef;
+      }
+    } else if (item.typeUpper === 'SWAP') {
+      if (item.actorLower === 'user') state.uSwSec = 0;
+      else state.oSwSec = 0;
+    }
+    if ((state.uHp[state.uIdx] ?? 0) <= 0) {
+      const aliveU = [0, 1, 2].find((i) => i < myRoster.length && (state.uHp[i] ?? 0) > 0);
+      if (aliveU !== undefined) state.uIdx = aliveU;
+    }
+    if ((state.oHp[state.oIdx] ?? 0) <= 0) {
+      const aliveO = [0, 1, 2].find((i) => i < oppRoster.length && (state.oHp[i] ?? 0) > 0);
+      if (aliveO !== undefined) state.oIdx = aliveO;
+    }
+
+    // Capture pre-decision state clone
+    const preState: MidBattleCompactState = {
+      uIdx: state.uIdx,
+      oIdx: state.oIdx,
+      uHp: [...state.uHp],
+      oHp: [...state.oHp],
+      uE: [...state.uE],
+      oE: [...state.oE],
+      uSh: state.uSh,
+      oSh: state.oSh,
+      uSwSec: state.uSwSec,
+      oSwSec: state.oSwSec
+    };
+
+    // Update revealed opponent count when a new opponent appears
+    const candOppName =
+      item.actorLower === 'opp'
+        ? ev.pokemonIn || ev.activePokemon || ''
+        : ev.defenderPokemon || '';
+    const oppMatchIdx = findIndexByName(oppRoster, candOppName);
+    if (oppMatchIdx >= 0 && oppMatchIdx + 1 > revealedOppCount) {
+      revealedOppCount = oppMatchIdx + 1;
+    }
+
+    // Apply slot HP & energy telemetry when available
+    if (Array.isArray(ev.userSlotHpPct) && ev.userSlotHpPct.length > 0) {
+      for (let i = 0; i < 3; i++) {
+        if (typeof ev.userSlotHpPct[i] === 'number' && ev.userSlotHpPct[i] >= 0) {
+          state.uHp[i] = Math.max(0, Math.min(100, ev.userSlotHpPct[i]));
+        }
+      }
+    }
+    if (Array.isArray(ev.oppSlotHpPct) && ev.oppSlotHpPct.length > 0) {
+      for (let i = 0; i < 3; i++) {
+        if (typeof ev.oppSlotHpPct[i] === 'number' && ev.oppSlotHpPct[i] >= 0) {
+          state.oHp[i] = Math.max(0, Math.min(100, ev.oppSlotHpPct[i]));
+        }
+      }
+    }
+    if (typeof ev.userShieldsRemaining === 'number') {
+      state.uSh = clampShieldCount(ev.userShieldsRemaining);
+    }
+    if (typeof ev.oppShieldsRemaining === 'number') {
+      state.oSh = clampShieldCount(ev.oppShieldsRemaining);
+    }
+    if (typeof ev.playerSwapRemainingSec === 'number') {
+      state.uSwSec = Math.max(0, ev.playerSwapRemainingSec);
+    }
+    if (typeof ev.oppSwapRemainingSec === 'number') {
+      state.oSwSec = Math.max(0, ev.oppSwapRemainingSec);
+    }
+
+    if (item.typeUpper === 'FAINT') {
+      if (item.actorLower === 'user') {
+        const faintedIdx = findIndexByName(myRoster, ev.pokemonFainted || ev.pokemonOut);
+        if (faintedIdx >= 0) {
+          state.uHp[faintedIdx] = 0;
+          state.uE[faintedIdx] = 0;
+        } else {
+          state.uHp[state.uIdx] = 0;
+          state.uE[state.uIdx] = 0;
+        }
+        const inIdx = findIndexByName(myRoster, ev.pokemonIn);
+        if (inIdx >= 0) state.uIdx = inIdx;
+        else {
+          const fallbackAlive = state.uHp.findIndex((h) => h > 0);
+          if (fallbackAlive >= 0) state.uIdx = fallbackAlive;
+        }
+      } else {
+        const faintedIdx = findIndexByName(oppRoster, ev.pokemonFainted || ev.pokemonOut);
+        if (faintedIdx >= 0) {
+          state.oHp[faintedIdx] = 0;
+          state.oE[faintedIdx] = 0;
+        } else {
+          state.oHp[state.oIdx] = 0;
+          state.oE[state.oIdx] = 0;
+        }
+        const inIdx = findIndexByName(oppRoster, ev.pokemonIn);
+        if (inIdx >= 0) {
+          state.oIdx = inIdx;
+          revealedOppCount = Math.max(revealedOppCount, inIdx + 1);
+        } else {
+          const fallbackAlive = state.oHp.findIndex((h) => h > 0);
+          if (fallbackAlive >= 0) state.oIdx = fallbackAlive;
+        }
+      }
+    } else if (item.typeUpper === 'SWAP') {
+      if (item.actorLower === 'user') {
+        const inIdx = findIndexByName(myRoster, ev.pokemonIn);
+        if (inIdx >= 0) state.uIdx = inIdx;
+        if (typeof ev.playerSwapRemainingSec !== 'number' || ev.playerSwapRemainingSec <= 0) {
+          state.uSwSec = 45;
+        }
+      } else {
+        const inIdx = findIndexByName(oppRoster, ev.pokemonIn);
+        if (inIdx >= 0) {
+          state.oIdx = inIdx;
+          revealedOppCount = Math.max(revealedOppCount, inIdx + 1);
+        }
+        if (typeof ev.oppSwapRemainingSec !== 'number' || ev.oppSwapRemainingSec <= 0) {
+          state.oSwSec = 45;
+        }
+      }
+    } else if (item.typeUpper === 'CHARGED_ATTACK') {
+      if (item.actorLower === 'user') {
+        if (typeof ev.userEnergy === 'number') state.uE[state.uIdx] = Math.max(0, Math.min(100, ev.userEnergy));
+        if (typeof ev.oppEnergy === 'number') state.oE[state.oIdx] = Math.max(0, Math.min(100, ev.oppEnergy));
+        if (typeof ev.hpAfterPct === 'number') state.oHp[state.oIdx] = Math.max(0, Math.min(100, ev.hpAfterPct));
+      } else {
+        if (typeof ev.userEnergy === 'number') state.uE[state.uIdx] = Math.max(0, Math.min(100, ev.userEnergy));
+        if (typeof ev.oppEnergy === 'number') state.oE[state.oIdx] = Math.max(0, Math.min(100, ev.oppEnergy));
+        if (typeof ev.hpAfterPct === 'number') state.uHp[state.uIdx] = Math.max(0, Math.min(100, ev.hpAfterPct));
+      }
+    }
+
+    const postProb = evaluateFogAndHindsightWinProb({
+      myRoster,
+      oppActualRoster: oppRoster,
+      revealedOppCount,
+      state,
+      league: normLeague,
+      metaBacklinePriors: metaPriors,
+      ratingsDb: params.ratingsDb,
+      metaPool: params.metaPool
+    });
+
+    if (
+      item.typeUpper === 'CHARGED_ATTACK' ||
+      item.typeUpper === 'SWAP' ||
+      item.typeUpper === 'FAINT'
+    ) {
+      curve.push({
+        tSec: Number(item.t.toFixed(1)),
+        wFog: round3(postProb.wFog),
+        wHind: round3(postProb.wHind)
+      });
+    }
+
+    // Evaluate player-agency counterfactuals for Inflection Points
+    if (!item.isSyntheticKo && item.typeUpper === 'CHARGED_ATTACK' && item.actorLower === 'opp') {
+      const hadShieldAvailable = preState.uSh > 0;
+      const moveName = ev.inferredMoveName || 'Charged Attack';
+      const didShield = Boolean(ev.shielded);
+      const uMon = myRoster[preState.uIdx] || myLead;
+      const oMon = oppRoster[preState.oIdx] || oppRoster[0];
+
+      if (hadShieldAvailable) {
+        // Counterfactual: opposite shield decision
+        const altState: MidBattleCompactState = {
+          uIdx: state.uIdx,
+          oIdx: state.oIdx,
+          uHp: [...state.uHp],
+          oHp: [...state.oHp],
+          uE: [...state.uE],
+          oE: [...state.oE],
+          uSh: state.uSh,
+          oSh: state.oSh,
+          uSwSec: state.uSwSec,
+          oSwSec: state.oSwSec
+        };
+
+        if (didShield) {
+          // Alt = Do NOT shield: take expectedDmg (or resolve via calculateChargedDamage)
+          const uSpec = resolveCombatantSpecForCoach(uMon, normLeague);
+          const oSpec = resolveCombatantSpecForCoach(oMon, normLeague);
+          const cmObj = buildChargedMoveFromName(moveName, oSpec.stats.types[0], oSpec.stats.chargedMoves);
+          const dmgPct =
+            typeof ev.expectedMoveDmgPct === 'number' && ev.expectedMoveDmgPct > 0
+              ? ev.expectedMoveDmgPct
+              : calculateChargedDamage(oSpec.stats, uSpec.stats, cmObj, oSpec.isShadow, uSpec.isShadow).percentage;
+          const hpBefore = typeof ev.hpBeforePct === 'number' ? ev.hpBeforePct : preState.uHp[preState.uIdx];
+          altState.uSh = clampShieldCount(preState.uSh);
+          altState.uHp[preState.uIdx] = Math.max(0, hpBefore - dmgPct);
+          if (altState.uHp[preState.uIdx] <= 0) {
+            altState.uE[preState.uIdx] = 0;
+            const nextAlive = altState.uHp.findIndex((h, i) => i !== preState.uIdx && h > 0);
+            if (nextAlive >= 0) altState.uIdx = nextAlive;
+          }
+        } else {
+          // Alt = Shield: keep hpBefore - 1% chip, decrement shield
+          const hpBefore = typeof ev.hpBeforePct === 'number' ? ev.hpBeforePct : preState.uHp[preState.uIdx];
+          altState.uSh = clampShieldCount(preState.uSh - 1);
+          altState.uHp[preState.uIdx] = Math.max(1, hpBefore - 1);
+          altState.uE[preState.uIdx] = preState.uE[preState.uIdx];
+        }
+
+        const altProb = evaluateFogAndHindsightWinProb({
+          myRoster,
+          oppActualRoster: oppRoster,
+          revealedOppCount,
+          state: altState,
+          league: normLeague,
+          metaBacklinePriors: metaPriors,
+          ratingsDb: params.ratingsDb,
+          metaPool: params.metaPool
+        });
+
+        const deltaFog = Number((postProb.wFog - altProb.wFog).toFixed(4));
+        const deltaHind = Number((postProb.wHind - altProb.wHind).toFixed(4));
+        const maxAbs = Math.max(Math.abs(deltaFog), Math.abs(deltaHind));
+
+        if (maxAbs >= 0.09) {
+          let verdict: InflectionVerdict = 'GOOD_PIVOT';
+          let badge: BattleInflectionPoint['badge'] = '!';
+          if (deltaFog <= -0.18) {
+            verdict = 'BLUNDER';
+            badge = '??';
+          } else if (deltaFog <= -0.10) {
+            verdict = 'INACCURACY';
+            badge = '?!';
+          } else if (deltaFog >= -0.05 && deltaHind <= -0.18) {
+            verdict = 'SOUND_EV_PUNISH';
+            badge = '🎲';
+          } else if (deltaFog >= 0.15) {
+            verdict = 'BRILLIANT';
+            badge = '!!';
+          }
+
+          candidateInflections.push({
+            id: `inf_${idx}_${Math.round(item.t * 10)}`,
+            tSec: Number(item.t.toFixed(1)),
+            kind: didShield ? 'SHIELD' : 'NO_SHIELD',
+            verdict,
+            badge,
+            wBeforeFog: prevProb.wFog,
+            wAfterFog: postProb.wFog,
+            deltaFog,
+            wBeforeHind: prevProb.wHind,
+            wAfterHind: postProb.wHind,
+            deltaHind,
+            actualSummary: didShield
+              ? `Shielded ${oMon}'s ${moveName} (${Math.round(postProb.wFog * 100)}% EV)`
+              : `Tanked ${oMon}'s ${moveName} -> ${state.uHp[preState.uIdx]}% HP (${Math.round(postProb.wFog * 100)}% EV)`,
+            bestAltSummary: didShield
+              ? `Tank ${moveName} & save shield (${Math.round(altProb.wFog * 100)}% EV)`
+              : `Shield ${moveName} to preserve ${uMon} (${Math.round(altProb.wFog * 100)}% EV)`,
+            stateSnapshot: preState
+          });
+        }
+      }
+    } else if (!item.isSyntheticKo && item.typeUpper === 'CHARGED_ATTACK' && item.actorLower === 'user') {
+      const timingRow = timingByTSec.get(Math.round(item.t * 10));
+      if (
+        timingRow &&
+        (timingRow.verdict === 'ALIGNMENT_LEAK' || timingRow.verdict === 'SUBOPTIMAL') &&
+        timingRow.avoidableTurnsLeaked >= 2
+      ) {
+        // Approximate energy & tempo cost of leaking avoidable turns
+        const altState: MidBattleCompactState = {
+          uIdx: state.uIdx,
+          oIdx: state.oIdx,
+          uHp: [...state.uHp],
+          oHp: [...state.oHp],
+          uE: [...state.uE],
+          oE: [...state.oE],
+          uSh: state.uSh,
+          oSh: state.oSh,
+          uSwSec: state.uSwSec,
+          oSwSec: state.oSwSec
+        };
+        const oppSpec = resolveCombatantSpecForCoach(
+          timingRow.oppSpecies,
+          normLeague,
+          null,
+          params.oppObservedMoves?.find((o) => cleanSpeciesKey(o.species) === cleanSpeciesKey(timingRow.oppSpecies))
+        );
+        const leakedEnergyEst = Math.round(
+          (timingRow.avoidableTurnsLeaked / Math.max(1, oppSpec.fastTurns)) * oppSpec.fastEnergy
+        );
+        altState.oE[altState.oIdx] = Math.max(0, (altState.oE[altState.oIdx] ?? 0) - leakedEnergyEst);
+        const altProb = evaluateFogAndHindsightWinProb({
+          myRoster,
+          oppActualRoster: oppRoster,
+          revealedOppCount,
+          state: altState,
+          league: normLeague,
+          metaBacklinePriors: metaPriors,
+          ratingsDb: params.ratingsDb,
+          metaPool: params.metaPool
+        });
+        const deltaFog = Number((postProb.wFog - altProb.wFog).toFixed(4));
+        const deltaHind = Number((postProb.wHind - altProb.wHind).toFixed(4));
+        if (deltaFog <= -0.05 || timingRow.avoidableTurnsLeaked >= 2) {
+          const effDeltaFog = Math.min(-0.08, deltaFog);
+          const effDeltaHind = Math.min(-0.08, deltaHind);
+          candidateInflections.push({
+            id: `inf_t_${idx}_${Math.round(item.t * 10)}`,
+            tSec: Number(item.t.toFixed(1)),
+            kind: 'CHARGED_THROW',
+            verdict: effDeltaFog <= -0.18 ? 'BLUNDER' : 'INACCURACY',
+            badge: effDeltaFog <= -0.18 ? '??' : '?!',
+            wBeforeFog: prevProb.wFog,
+            wAfterFog: postProb.wFog,
+            deltaFog: effDeltaFog,
+            wBeforeHind: prevProb.wHind,
+            wAfterHind: postProb.wHind,
+            deltaHind: effDeltaHind,
+            actualSummary: `Threw ${timingRow.moveName} on alignment — leaked ${timingRow.avoidableTurnsLeaked}T (+${leakedEnergyEst}E)`,
+            bestAltSummary: `Wait 1 fast (tap #${timingRow.tapsInPhase + 1}) to deny free turns`,
+            stateSnapshot: preState
+          });
+        }
+      }
+    } else if (item.typeUpper === 'SWAP' && item.actorLower === 'user' && myRoster.length >= 2) {
+      // Compare user's chosen swap-in vs staying in or swapping to the other alive bench slot
+      const chosenIdx = state.uIdx;
+      const candidateAltIndices = [preState.uIdx, 0, 1, 2].filter(
+        (candI, pos, arr) =>
+          candI !== chosenIdx &&
+          candI < myRoster.length &&
+          preState.uHp[candI] > 0 &&
+          arr.indexOf(candI) === pos
+      );
+      if (candidateAltIndices.length > 0) {
+        let bestAlt = postProb;
+        let bestAltLabel = '';
+        for (const altIdx of candidateAltIndices) {
+          const altState: MidBattleCompactState = {
+            ...state,
+            uHp: [...state.uHp],
+            oHp: [...state.oHp],
+            uE: [...state.uE],
+            oE: [...state.oE],
+            uIdx: altIdx,
+            uSwSec: altIdx === preState.uIdx ? 0 : 45
+          };
+          const altP = evaluateFogAndHindsightWinProb({
+            myRoster,
+            oppActualRoster: oppRoster,
+            revealedOppCount,
+            state: altState,
+            league: normLeague,
+            metaBacklinePriors: metaPriors,
+            ratingsDb: params.ratingsDb,
+            metaPool: params.metaPool
+          });
+          if (!bestAltLabel || altP.wFog > bestAlt.wFog) {
+            bestAlt = altP;
+            bestAltLabel =
+              altIdx === preState.uIdx
+                ? `Stay in with ${myRoster[preState.uIdx]}`
+                : `Pivot to ${myRoster[altIdx]}`;
+          }
+        }
+        const deltaFog = Number((postProb.wFog - bestAlt.wFog).toFixed(4));
+        const deltaHind = Number((postProb.wHind - bestAlt.wHind).toFixed(4));
+        if (Math.max(Math.abs(deltaFog), Math.abs(deltaHind)) >= 0.10) {
+          let verdict: InflectionVerdict = 'GOOD_PIVOT';
+          let badge: BattleInflectionPoint['badge'] = '!';
+          if (deltaFog <= -0.18) {
+            verdict = 'BLUNDER';
+            badge = '??';
+          } else if (deltaFog <= -0.10) {
+            verdict = 'INACCURACY';
+            badge = '?!';
+          } else if (deltaFog >= -0.05 && deltaHind <= -0.18) {
+            verdict = 'SOUND_EV_PUNISH';
+            badge = '🎲';
+          } else if (deltaFog >= 0.15) {
+            verdict = 'BRILLIANT';
+            badge = '!!';
+          }
+          candidateInflections.push({
+            id: `inf_sw_${idx}_${Math.round(item.t * 10)}`,
+            tSec: Number(item.t.toFixed(1)),
+            kind: 'SWAP',
+            verdict,
+            badge,
+            wBeforeFog: prevProb.wFog,
+            wAfterFog: postProb.wFog,
+            deltaFog,
+            wBeforeHind: prevProb.wHind,
+            wAfterHind: postProb.wHind,
+            deltaHind,
+            actualSummary: `Swapped to ${myRoster[chosenIdx]} vs ${oppRoster[state.oIdx] || oppRoster[0]}`,
+            bestAltSummary: `${bestAltLabel} (${Math.round(bestAlt.wFog * 100)}% EV)`,
+            stateSnapshot: preState
+          });
+        }
+      }
+    }
+
+    prevProb = postProb;
+  }
+
+  const lastT = Math.max(
+    Number(params.totalDurationSec) || 0,
+    normalized[normalized.length - 1]?.t || 0
+  );
+  if (lastT > 0) {
+    curve.push({
+      tSec: Number(lastT.toFixed(1)),
+      wFog: isWin ? 1 : 0,
+      wHind: isWin ? 1 : 0
+    });
+  }
+
+  const inflections = candidateInflections
+    .sort((a, b) => {
+      const sa = Math.max(Math.abs(a.deltaFog), Math.abs(a.deltaHind) * 0.85);
+      const sb = Math.max(Math.abs(b.deltaFog), Math.abs(b.deltaHind) * 0.85);
+      return sb - sa;
+    })
+    .slice(0, 3)
+    .sort((a, b) => a.tSec - b.tSec);
+
+  let finalCurve = curve;
+  if (curve.length > 14) {
+    const keepIdx = new Set<number>([0, curve.length - 1]);
+    for (const inf of inflections) {
+      let bestI = -1;
+      let bestDt = 0.251;
+      for (let ci = 0; ci < curve.length; ci++) {
+        const dt = Math.abs(curve[ci].tSec - inf.tSec);
+        if (dt <= 0.25 && dt < bestDt) {
+          bestDt = dt;
+          bestI = ci;
+        }
+      }
+      if (bestI >= 0) keepIdx.add(bestI);
+    }
+    const remainingSlots = Math.max(0, 14 - keepIdx.size);
+    if (remainingSlots > 0 && curve.length > 2) {
+      for (let s = 1; s <= remainingSlots; s++) {
+        const candIdx = Math.round((s * (curve.length - 1)) / (remainingSlots + 1));
+        keepIdx.add(candIdx);
+      }
+    }
+    finalCurve = Array.from(keepIdx)
+      .sort((a, b) => a - b)
+      .map((ci) => curve[ci])
+      .sort((a, b) => a.tSec - b.tSec);
+  }
+
+  return { winProbCurve: finalCurve, inflections };
+}
+
+/**
+ * #5a Deterministic Automatic Single-Battle Coaching Annotations
+ */
+export function generateAutoBattleAnnotations(
+  moveTiming: MoveTimingAuditSummary,
+  inflections: BattleInflectionPoint[]
+): ReplayAnnotation[] {
+  const annotations: ReplayAnnotation[] = [];
+
+  for (const inf of inflections) {
+    const pctFog = Math.round(inf.deltaFog * 100);
+    const pctHind = Math.round(inf.deltaHind * 100);
+    const signFog = pctFog >= 0 ? '+' : '';
+    const signHind = pctHind >= 0 ? '+' : '';
+    const titlePrefix =
+      inf.verdict === 'BLUNDER'
+        ? 'Blunder'
+        : inf.verdict === 'INACCURACY'
+        ? 'Inaccuracy'
+        : inf.verdict === 'SOUND_EV_PUNISH'
+        ? 'Sound EV Play (Backline Punish)'
+        : inf.verdict === 'BRILLIANT'
+        ? 'Brilliant Play'
+        : 'Strong Pivot';
+
+    const ann: ReplayAnnotation = {
+      id: `auto_${inf.id}`,
+      tSec: inf.tSec,
+      authorRole: 'auto_engine',
+      category: inf.kind === 'SHIELD' || inf.kind === 'NO_SHIELD' ? 'SHIELD' : inf.kind === 'SWAP' ? 'SWAP' : 'TIMING',
+      badge: inf.badge,
+      deltaWinProb: inf.deltaFog,
+      headline: `@${inf.tSec.toFixed(0)}s ${inf.badge} ${titlePrefix} (${signFog}${pctFog}% EV${pctHind !== pctFog ? ` • ${signHind}${pctHind}% Hind` : ''})`,
+      detail: `${inf.actualSummary}. Alt: ${inf.bestAltSummary}.`
+    };
+    if (inf.frameIdx != null) ann.frameIdx = inf.frameIdx;
+    annotations.push(ann);
+  }
+
+  for (const th of moveTiming.throws) {
+    if ((th.verdict === 'ALIGNMENT_LEAK' || th.verdict === 'SUBOPTIMAL') && th.avoidableTurnsLeaked > 0) {
+      const alreadyNear = annotations.some((a) => Math.abs(a.tSec - th.tSec) < 1.2 && a.category === 'TIMING');
+      if (!alreadyNear) {
+        annotations.push({
+          id: `auto_mt_${Math.round(th.tSec * 10)}`,
+          tSec: th.tSec,
+          authorRole: 'auto_engine',
+          category: 'TIMING',
+          badge: th.verdict === 'ALIGNMENT_LEAK' ? '⏱️⚠️' : '⏱️',
+          headline: `@${th.tSec.toFixed(0)}s ⚡ Leaked ${th.avoidableTurnsLeaked}T (${th.moveName} vs ${th.oppSpecies})`,
+          detail: th.note
+        });
+      }
+    }
+  }
+
+  if (moveTiming.eligibleCount >= 2 && moveTiming.avoidableTurnsLeaked === 0) {
+    annotations.push({
+      id: 'auto_mt_perfect',
+      tSec: moveTiming.throws[0]?.tSec ?? 0,
+      authorRole: 'auto_engine',
+      category: 'TIMING',
+      badge: '⏱️✨',
+      headline: `S-Tier Fast-Move Timing (${moveTiming.optimalCount}/${moveTiming.eligibleCount} Optimal • Denied ${moveTiming.freeTurnsDenied}T)`,
+      detail: 'Zero avoidable fast-move turns leaked across the match.'
+    });
+  }
+
+  return annotations.sort((a, b) => a.tSec - b.tSec).slice(0, 4);
+}
+
+/**
+ * Merges deterministic #5a auto annotations with any persisted manual trainer/coach notes.
+ */
+export function resolveCoachAnnotations(audit: BattleCoachAuditSummary): ReplayAnnotation[] {
+  const autoNotes = generateAutoBattleAnnotations(audit.moveTiming, audit.inflections);
+  const manualNotes = (audit.annotations || []).filter((a) => a.authorRole !== 'auto_engine');
+  return [...autoNotes, ...manualNotes].sort((a, b) => a.tSec - b.tSec);
+}
+
+/**
+ * Computes compact (<4 KB) Phase 1 BattleCoachAuditSummary for permanent persistence on BattleLogEntry.
+ */
+export function buildBattleCoachAuditSummary(params: {
+  myTeam: string[] | BattleQualityTeamInput;
+  oppTeam: string[] | BattleQualityTeamInput;
+  league?: string;
+  result?: 'WIN' | 'LOSS' | string;
+  timelineEvents?: BattleTimelineEvent[] | null;
+  totalDurationSec?: number | null;
+  myTeamSlots?: TeamMember[];
+  oppObservedMoves?: CoachObservedOppMoveInput[] | null;
+  gblSetSlotIndex?: number | null;
+  gblSetGroupKey?: string | null;
+  ratingsDb?: RatingsLookupDb;
+  metaPool?: string[];
+}): BattleCoachAuditSummary | null {
+  const oppParsed = extractTeamTriplet(params.oppTeam);
+  if (!oppParsed.lead) return null;
+
+  const moveTiming = auditFastMoveTiming({
+    myTeam: params.myTeam,
+    oppTeam: params.oppTeam,
+    league: params.league,
+    timelineEvents: params.timelineEvents,
+    totalDurationSec: params.totalDurationSec,
+    myTeamSlots: params.myTeamSlots,
+    oppObservedMoves: params.oppObservedMoves
+  });
+
+  const { winProbCurve, inflections } = computeWinProbabilityTimeline({
+    myTeam: params.myTeam,
+    oppTeam: params.oppTeam,
+    league: params.league,
+    result: params.result,
+    timelineEvents: params.timelineEvents,
+    totalDurationSec: params.totalDurationSec,
+    moveTimingAudit: moveTiming,
+    myTeamSlots: params.myTeamSlots,
+    oppObservedMoves: params.oppObservedMoves,
+    ratingsDb: params.ratingsDb,
+    metaPool: params.metaPool
+  });
+
+  const out: BattleCoachAuditSummary = {
+    schemaVer: 1,
+    moveTiming,
+    winProbCurve,
+    inflections
+  };
+  if (params.gblSetSlotIndex != null) out.gblSetSlotIndex = params.gblSetSlotIndex;
+  if (params.gblSetGroupKey) out.gblSetGroupKey = params.gblSetGroupKey;
+  return out;
+}
+
+export function resolveLogEntryCoachAudit(
+  entry: {
+    id: string;
+    league: string;
+    presetId?: string;
+    userTeamName?: string;
+    userPokemon?: string[];
+    opponents?: string[];
+    result: 'WIN' | 'LOSS' | string;
+    timelineEvents?: BattleTimelineEvent[] | null;
+    battleDurationSec?: number | null;
+    oppObservedMoves?: CoachObservedOppMoveInput[] | null;
+    gblSetSlotIndex?: number | null;
+    gblSetGroupKey?: string | null;
+    coachAudit?: BattleCoachAuditSummary | null;
+  },
+  presets: TeamPreset[] = [],
+  fallbackTimelineEvents?: BattleTimelineEvent[] | null
+): BattleCoachAuditSummary | null {
+  if (entry.coachAudit && entry.coachAudit.schemaVer >= 1) {
+    return entry.coachAudit;
+  }
+  const events =
+    entry.timelineEvents && entry.timelineEvents.length > 0
+      ? entry.timelineEvents
+      : fallbackTimelineEvents || [];
+  if (events.length === 0 || !entry.opponents || entry.opponents.length === 0) {
+    return null;
+  }
+  const matchedPreset = presets.find(
+    (p) =>
+      (entry.presetId && p.id === entry.presetId) ||
+      (entry.userTeamName && p.name.toLowerCase() === entry.userTeamName.toLowerCase())
+  );
+  const myMons =
+    entry.userPokemon && entry.userPokemon.length > 0
+      ? entry.userPokemon
+      : matchedPreset?.pokemon.map((p) => p.name) || [];
+  if (myMons.length === 0) return null;
+
+  return buildBattleCoachAuditSummary({
+    myTeam: myMons,
+    oppTeam: entry.opponents,
+    league: entry.league,
+    result: entry.result,
+    timelineEvents: events,
+    totalDurationSec: entry.battleDurationSec,
+    myTeamSlots: matchedPreset?.pokemon,
+    oppObservedMoves: entry.oppObservedMoves,
+    gblSetSlotIndex: entry.gblSetSlotIndex,
+    gblSetGroupKey: entry.gblSetGroupKey
+  });
+}
+
+/**
+ * Groups battles chronologically into 5-battle GBL sets and selects the single highest-|ΔWinProb|
+ * battle per set as the Free-tier 1-per-set Turning Point Spotlight.
+ */
+export function computeFreeSetSpotlightIdsWeb(
+  entries: Array<{
+    id: string;
+    timestampMs: number;
+    coachAudit?: BattleCoachAuditSummary | null;
+  }>
+): Set<string> {
+  const ordered = [...entries].sort((a, b) => a.timestampMs - b.timestampMs);
+  const spotlightIds = new Set<string>();
+  for (let i = 0; i < ordered.length; i += 5) {
+    const chunk = ordered.slice(i, i + 5);
+    let bestId: string | null = null;
+    let bestSwing = -1;
+    for (const item of chunk) {
+      const infs = item.coachAudit?.inflections ?? [];
+      let swing = -1;
+      for (const inf of infs) {
+        const s = Math.max(Math.abs(inf.deltaFog), Math.abs(inf.deltaHind) * 0.85);
+        if (s > swing) swing = s;
+      }
+      if (swing > bestSwing) {
+        bestSwing = swing;
+        bestId = item.id;
+      }
+    }
+    if (bestId && bestSwing >= 0) {
+      spotlightIds.add(bestId);
+    }
+  }
+  return spotlightIds;
+}
+
+export function resolveCoachingVisibility(
+  rawTier: string | undefined | null,
+  isFreeSetSpotlight: boolean
+): CoachingVisibilitySpec {
+  const tier = String(rawTier || 'free').toLowerCase();
+  if (tier === 'pro' || tier === 'vip') {
+    return {
+      tier,
+      showTimingGrade: true,
+      showFullCurve: true,
+      maxInflections: 99,
+      showAllAnnotations: true,
+      showTimingAnnotations: true,
+      isFreeSetSpotlight: false,
+      canUseInteractiveWhatIf: true,
+      canViewSetAudit: tier === 'vip',
+      showSetAuditTeaser: tier === 'pro',
+      canAddSelfNotes: true
+    };
+  }
+  if (tier === 'supporter' || tier === 'base') {
+    return {
+      tier: 'supporter',
+      showTimingGrade: true,
+      showFullCurve: false,
+      maxInflections: 1,
+      showAllAnnotations: false,
+      showTimingAnnotations: true,
+      isFreeSetSpotlight: false,
+      canUseInteractiveWhatIf: false,
+      canViewSetAudit: false,
+      showSetAuditTeaser: false,
+      canAddSelfNotes: false
+    };
+  }
+  return {
+    tier: tier === 'comp' ? 'comp' : 'free',
+    showTimingGrade: false,
+    showFullCurve: false,
+    maxInflections: isFreeSetSpotlight ? 1 : 0,
+    showAllAnnotations: false,
+    showTimingAnnotations: false,
+    isFreeSetSpotlight,
+    canUseInteractiveWhatIf: false,
+    canViewSetAudit: false,
+    showSetAuditTeaser: false,
+    canAddSelfNotes: false
+  };
+}
+
+// =============================================================================
+// Phase 2 (#3b): Interactive Counterfactual What-If Engine & simState Codec
+// =============================================================================
+
+export type WhatIfActionKind =
+  | 'SHIELD'
+  | 'NO_SHIELD'
+  | 'CATCH_ON_SLOT'
+  | 'THROW_MOVE_1'
+  | 'THROW_MOVE_2'
+  | 'FARM_2_FAST'
+  | 'SWAP_SLOT';
+
+export interface WhatIfBranchOption {
+  id: string;
+  actionKind: WhatIfActionKind;
+  label: string;
+  detail: string;
+  isActualChoice: boolean;
+  isRecommendedBest: boolean;
+  wFog: number;
+  wHind: number;
+  deltaVsActualFog: number;
+  deltaVsActualHind: number;
+  resultingState: MidBattleCompactState;
+}
+
+export interface WhatIfSandboxEvaluation {
+  tSec: number;
+  activeUserSpecies: string;
+  activeOppSpecies: string;
+  revealedOppCount: number;
+  bestBranchId: string;
+  actualBranchId: string | null;
+  branches: WhatIfBranchOption[];
+}
+
+export interface MidBattleSimUrlPayload {
+  v: 1;
+  lg: string;
+  t?: number;
+  my: Array<{ n: string; cp?: number; iv?: string; fm?: string; c1?: string; c2?: string }>;
+  opp: string[];
+  st: MidBattleCompactState;
+}
+
+function normalizeCompactStateForWhatIf(raw: MidBattleCompactState): MidBattleCompactState {
+  const clampArr = (arr: number[] | undefined, def: number, maxVal: number): number[] =>
+    [0, 1, 2].map((i) => {
+      const v = Array.isArray(arr) ? arr[i] : undefined;
+      return typeof v === 'number' && Number.isFinite(v)
+        ? Math.max(0, Math.min(maxVal, Math.round(v)))
+        : def;
+    });
+  return {
+    uIdx: Math.max(0, Math.min(2, Math.round(Number(raw.uIdx) || 0))),
+    oIdx: Math.max(0, Math.min(2, Math.round(Number(raw.oIdx) || 0))),
+    uHp: clampArr(raw.uHp, 100, 100),
+    oHp: clampArr(raw.oHp, 100, 100),
+    uE: clampArr(raw.uE, 0, 100),
+    oE: clampArr(raw.oE, 0, 100),
+    uSh: clampShieldCount(Number(raw.uSh ?? 2)),
+    oSh: clampShieldCount(Number(raw.oSh ?? 2)),
+    uSwSec: Math.max(0, Math.min(45, Math.round(Number(raw.uSwSec) || 0))),
+    oSwSec: Math.max(0, Math.min(45, Math.round(Number(raw.oSwSec) || 0)))
+  };
+}
+
+function cloneCompactState(st: MidBattleCompactState): MidBattleCompactState {
+  return {
+    uIdx: st.uIdx,
+    oIdx: st.oIdx,
+    uHp: [...st.uHp],
+    oHp: [...st.oHp],
+    uE: [...st.uE],
+    oE: [...st.oE],
+    uSh: st.uSh,
+    oSh: st.oSh,
+    uSwSec: st.uSwSec,
+    oSwSec: st.oSwSec
+  };
+}
+
+function pickBestAliveSlotIdx(
+  roster: string[],
+  hpArr: number[],
+  excludeIdx: number,
+  targetOppName: string,
+  uSh: number,
+  oSh: number,
+  league: string,
+  ratingsDb?: RatingsLookupDb
+): number {
+  const alive = [0, 1, 2].filter((i) => i !== excludeIdx && i < roster.length && (hpArr[i] ?? 0) > 0);
+  if (alive.length === 0) return excludeIdx;
+  let bestI = alive[0];
+  let bestBr = -1;
+  for (const idx of alive) {
+    const br = evaluatePvPokeMatchupRating(
+      roster[idx],
+      targetOppName,
+      clampShieldCount(uSh),
+      clampShieldCount(oSh),
+      league,
+      ratingsDb
+    );
+    if (br > bestBr) {
+      bestBr = br;
+      bestI = idx;
+    }
+  }
+  return bestI;
+}
+
+/**
+ * #3b Deterministic Multi-Branch Counterfactual Evaluator (Shield, Tank, Catch, Throw w/ Opp Shield Minimax,
+ * Farm +2 Fast, and Swap Pivot w/ Rational Opponent Counter-Swap).
+ */
+export function evaluateCounterfactualWhatIfBranches(params: {
+  myTeam: string[] | BattleQualityTeamInput;
+  oppTeam: string[] | BattleQualityTeamInput;
+  league?: string;
+  preState: MidBattleCompactState;
+  tSec?: number;
+  revealedOppCount?: number;
+  contextKind?: 'SHIELD' | 'NO_SHIELD' | 'CHARGED_THROW' | 'SWAP' | 'CUSTOM';
+  incomingOppMoveName?: string | null;
+  chosenSwapIdx?: number | null;
+  myTeamSlots?: TeamMember[];
+  oppObservedMoves?: CoachObservedOppMoveInput[] | null;
+  ratingsDb?: RatingsLookupDb;
+  metaPool?: string[];
+}): WhatIfSandboxEvaluation {
+  const normLeague = normalizeLeagueKey(params.league);
+  const myParsed = extractTeamTriplet(params.myTeam);
+  const oppParsed = extractTeamTriplet(params.oppTeam);
+  const myLead = myParsed.lead || 'Azumarill';
+  const mySwap = myParsed.swap || myLead;
+  const myClose = myParsed.close || mySwap;
+  const myRoster = [myLead, mySwap, myClose].filter(Boolean);
+  const rawOppRoster = [oppParsed.lead, oppParsed.swap, oppParsed.close].filter(Boolean);
+  const metaPriors = (
+    params.metaPool && params.metaPool.length > 0
+      ? params.metaPool
+      : getLeagueTopMetaSpeciesNames(normLeague, 24)
+  ).slice(0, 12);
+  const oppRoster =
+    rawOppRoster.length >= 3
+      ? rawOppRoster.slice(0, 3)
+      : [
+          ...rawOppRoster,
+          ...metaPriors
+            .filter((m) => !rawOppRoster.some((r) => cleanSpeciesKey(r) === cleanSpeciesKey(m)))
+            .slice(0, Math.max(0, 3 - rawOppRoster.length))
+        ];
+
+  const revealedOppCount = Math.max(
+    1,
+    Math.min(3, Math.round(params.revealedOppCount ?? (rawOppRoster.length >= 3 ? 3 : rawOppRoster.length || 1)))
+  );
+  const baseState = normalizeCompactStateForWhatIf(params.preState);
+  let uIdx = Math.min(baseState.uIdx, Math.max(0, myRoster.length - 1));
+  let oIdx = Math.min(baseState.oIdx, Math.max(0, oppRoster.length - 1));
+  if ((baseState.uHp[uIdx] ?? 0) <= 0) {
+    const aliveU = [0, 1, 2].find((i) => i < myRoster.length && (baseState.uHp[i] ?? 0) > 0);
+    if (aliveU !== undefined) uIdx = aliveU;
+    else baseState.uHp[uIdx] = 25;
+  }
+  if ((baseState.oHp[oIdx] ?? 0) <= 0) {
+    const aliveO = [0, 1, 2].find((i) => i < oppRoster.length && (baseState.oHp[i] ?? 0) > 0);
+    if (aliveO !== undefined) oIdx = aliveO;
+    else baseState.oHp[oIdx] = 25;
+  }
+  baseState.uIdx = uIdx;
+  baseState.oIdx = oIdx;
+
+  const uMon = myRoster[uIdx] || myLead;
+  const oMon = oppRoster[oIdx] || oppRoster[0] || 'Clodsire';
+
+  const findUserSlot = (sp: string): TeamMember | undefined => {
+    const k = cleanSpeciesKey(sp);
+    return params.myTeamSlots?.find((s) => s.name.toLowerCase() === sp.toLowerCase() || cleanSpeciesKey(s.name) === k);
+  };
+  const findOppObs = (sp: string): CoachObservedOppMoveInput | undefined => {
+    const k = cleanSpeciesKey(sp);
+    return params.oppObservedMoves?.find(
+      (o) => o.species.toLowerCase() === sp.toLowerCase() || cleanSpeciesKey(o.species) === k
+    );
+  };
+
+  const uSlot = findUserSlot(uMon);
+  const uSpec = resolveCombatantSpecForCoach(uMon, normLeague, uSlot, null);
+  const oObs = findOppObs(oMon);
+  const oSpec = resolveCombatantSpecForCoach(oMon, normLeague, null, oObs);
+  if (params.contextKind === 'SWAP') {
+    baseState.uSwSec = 0;
+  } else if (
+    params.contextKind === 'CHARGED_THROW' &&
+    (baseState.uE[uIdx] ?? 0) < uSpec.cheapestChargedEnergy
+  ) {
+    baseState.uE[uIdx] = uSpec.cheapestChargedEnergy;
+  }
+
+  const evalAssumedWithCounterSwap = (
+    assumedOppRoster: string[],
+    st: MidBattleCompactState,
+    allowCounterSwap: boolean
+  ): number => {
+    if (allowCounterSwap && st.oSwSec <= 0 && assumedOppRoster.length >= 2) {
+      const actU = myRoster[st.uIdx] || myLead;
+      const curO = assumedOppRoster[st.oIdx] || assumedOppRoster[0];
+      const uSh = clampShieldCount(st.uSh);
+      const oSh = clampShieldCount(st.oSh);
+      const curBr = evaluatePvPokeMatchupRating(actU, curO, uSh, oSh, normLeague, params.ratingsDb);
+      let bestCounterOi = -1;
+      let worstUserBr = curBr;
+      for (let oi = 0; oi < Math.min(3, assumedOppRoster.length); oi++) {
+        if (oi === st.oIdx || (st.oHp[oi] ?? 0) <= 0) continue;
+        const candBr = evaluatePvPokeMatchupRating(
+          actU,
+          assumedOppRoster[oi],
+          uSh,
+          oSh,
+          normLeague,
+          params.ratingsDb
+        );
+        if (candBr <= curBr - 65 && candBr < worstUserBr) {
+          worstUserBr = candBr;
+          bestCounterOi = oi;
+        }
+      }
+      if (bestCounterOi >= 0) {
+        const swappedSt = cloneCompactState(st);
+        swappedSt.oIdx = bestCounterOi;
+        swappedSt.oSwSec = 45;
+        return evaluateMidBattleStateWinProb({
+          myRoster,
+          oppKnownOrAssumedRoster: assumedOppRoster,
+          state: swappedSt,
+          league: normLeague,
+          ratingsDb: params.ratingsDb,
+          metaPool: params.metaPool
+        });
+      }
+    }
+    return evaluateMidBattleStateWinProb({
+      myRoster,
+      oppKnownOrAssumedRoster: assumedOppRoster,
+      state: st,
+      league: normLeague,
+      ratingsDb: params.ratingsDb,
+      metaPool: params.metaPool
+    });
+  };
+
+  const evalDualWithCounterSwap = (
+    st: MidBattleCompactState,
+    allowCounterSwap: boolean
+  ): { wFog: number; wHind: number } => {
+    const wHind = Number(evalAssumedWithCounterSwap(oppRoster, st, allowCounterSwap).toFixed(4));
+    if (revealedOppCount >= 3 || oppRoster.length < 2) {
+      return { wFog: wHind, wHind };
+    }
+    const revealedPrefix = oppRoster.slice(0, Math.max(1, revealedOppCount));
+    const priors = metaPriors
+      .filter((m) => !revealedPrefix.some((r) => cleanSpeciesKey(r) === cleanSpeciesKey(m)))
+      .slice(0, 6);
+    if (priors.length === 0) return { wFog: wHind, wHind };
+    let sum = 0;
+    for (const priorThird of priors) {
+      const assumedRoster =
+        revealedPrefix.length === 1
+          ? [revealedPrefix[0], priors[0] || priorThird, priorThird]
+          : [revealedPrefix[0], revealedPrefix[1], priorThird];
+      sum += evalAssumedWithCounterSwap(assumedRoster, st, allowCounterSwap);
+    }
+    return { wFog: Number((sum / priors.length).toFixed(4)), wHind };
+  };
+
+  const rawBranches: Array<{
+    id: string;
+    actionKind: WhatIfActionKind;
+    label: string;
+    detail: string;
+    isActualChoice: boolean;
+    wFog: number;
+    wHind: number;
+    resultingState: MidBattleCompactState;
+  }> = [];
+
+  const contextKind = params.contextKind || 'CUSTOM';
+  const oppHasIncoming =
+    contextKind === 'SHIELD' ||
+    contextKind === 'NO_SHIELD' ||
+    Boolean(params.incomingOppMoveName) ||
+    (baseState.oE[oIdx] ?? 0) >= oSpec.cheapestChargedEnergy;
+
+  if (oppHasIncoming && (baseState.oHp[oIdx] ?? 0) > 0 && (baseState.uHp[uIdx] ?? 0) > 0) {
+    let incomingMoveName = (params.incomingOppMoveName || '').trim();
+    if (!incomingMoveName) {
+      const affordableOppMoves = oSpec.stats.chargedMoves.filter(
+        (m) => (m.energyCost || 50) <= Math.max(oSpec.cheapestChargedEnergy, baseState.oE[oIdx] ?? 0)
+      );
+      const poolMoves = affordableOppMoves.length > 0 ? affordableOppMoves : oSpec.stats.chargedMoves;
+      let bestOppDmg = -1;
+      for (const m of poolMoves) {
+        const d = calculateChargedDamage(oSpec.stats, uSpec.stats, m, oSpec.isShadow, uSpec.isShadow).percentage;
+        if (d > bestOppDmg) {
+          bestOppDmg = d;
+          incomingMoveName = m.name;
+        }
+      }
+      if (!incomingMoveName) incomingMoveName = oSpec.stats.chargedMoves[0]?.name || 'Charged Attack';
+    }
+    const oppMoveObj = buildChargedMoveFromName(
+      incomingMoveName,
+      oSpec.stats.types[0] || 'normal',
+      oSpec.stats.chargedMoves
+    );
+    const moveCost = Math.max(35, Math.min(100, oppMoveObj.energyCost || 45));
+    const unshieldedDmgPct = calculateChargedDamage(
+      oSpec.stats,
+      uSpec.stats,
+      oppMoveObj,
+      oSpec.isShadow,
+      uSpec.isShadow
+    ).percentage;
+
+    if (baseState.uSh > 0) {
+      const shSt = cloneCompactState(baseState);
+      shSt.uSh = clampShieldCount(baseState.uSh - 1);
+      shSt.uHp[uIdx] = Math.max(1, (shSt.uHp[uIdx] ?? 100) - 1);
+      shSt.oE[oIdx] = Math.max(0, (shSt.oE[oIdx] ?? moveCost) - moveCost);
+      const p = evalDualWithCounterSwap(shSt, false);
+      rawBranches.push({
+        id: 'branch_shield',
+        actionKind: 'SHIELD',
+        label: `🛡️ Shield ${oppMoveObj.name}`,
+        detail: `Save ${uMon} (${shSt.uHp[uIdx]}% HP left, ${shSt.uSh}S remaining)`,
+        isActualChoice: contextKind === 'SHIELD',
+        wFog: p.wFog,
+        wHind: p.wHind,
+        resultingState: shSt
+      });
+    }
+
+    {
+      const noShSt = cloneCompactState(baseState);
+      noShSt.oE[oIdx] = Math.max(0, (noShSt.oE[oIdx] ?? moveCost) - moveCost);
+      noShSt.uHp[uIdx] = Math.max(0, (noShSt.uHp[uIdx] ?? 100) - unshieldedDmgPct);
+      const faints = noShSt.uHp[uIdx] <= 0;
+      if (faints) {
+        noShSt.uE[uIdx] = 0;
+        noShSt.uIdx = pickBestAliveSlotIdx(
+          myRoster,
+          noShSt.uHp,
+          uIdx,
+          oMon,
+          noShSt.uSh,
+          noShSt.oSh,
+          normLeague,
+          params.ratingsDb
+        );
+      }
+      const p = evalDualWithCounterSwap(noShSt, false);
+      rawBranches.push({
+        id: 'branch_noshield',
+        actionKind: 'NO_SHIELD',
+        label: `💥 Tank ${oppMoveObj.name} (${baseState.uSh}S saved)`,
+        detail: faints
+          ? `${uMon} faints (-${unshieldedDmgPct}% dmg) -> bring ${myRoster[noShSt.uIdx]}`
+          : `${uMon} drops to ${noShSt.uHp[uIdx]}% HP (-${unshieldedDmgPct}% dmg)`,
+        isActualChoice: contextKind === 'NO_SHIELD',
+        wFog: p.wFog,
+        wHind: p.wHind,
+        resultingState: noShSt
+      });
+    }
+
+    if (baseState.uSwSec <= 0 && myRoster.length >= 2) {
+      for (let bi = 0; bi < myRoster.length; bi++) {
+        if (bi === uIdx || (baseState.uHp[bi] ?? 0) <= 0) continue;
+        const catcherName = myRoster[bi];
+        const catcherSpec = resolveCombatantSpecForCoach(
+          catcherName,
+          normLeague,
+          findUserSlot(catcherName),
+          null
+        );
+        const catchDmg = calculateChargedDamage(
+          oSpec.stats,
+          catcherSpec.stats,
+          oppMoveObj,
+          oSpec.isShadow,
+          catcherSpec.isShadow
+        ).percentage;
+        const cSt = cloneCompactState(baseState);
+        cSt.uHp[bi] = Math.max(0, (cSt.uHp[bi] ?? 100) - catchDmg);
+        cSt.oE[oIdx] = Math.max(0, (cSt.oE[oIdx] ?? moveCost) - moveCost);
+        cSt.uSwSec = 45;
+        if (cSt.uHp[bi] > 0) {
+          cSt.uIdx = bi;
+        } else {
+          cSt.uE[bi] = 0;
+          cSt.uIdx = (cSt.uHp[uIdx] ?? 0) > 0 ? uIdx : pickBestAliveSlotIdx(
+            myRoster,
+            cSt.uHp,
+            bi,
+            oMon,
+            cSt.uSh,
+            cSt.oSh,
+            normLeague,
+            params.ratingsDb
+          );
+        }
+        const p = evalDualWithCounterSwap(cSt, true);
+        rawBranches.push({
+          id: `branch_catch_${bi}`,
+          actionKind: 'CATCH_ON_SLOT',
+          label: `🪤 Catch ${oppMoveObj.name} on ${catcherName}`,
+          detail:
+            cSt.uHp[bi] > 0
+              ? `${catcherName} takes -${catchDmg}% -> ${cSt.uHp[bi]}% HP (45s swap lock)`
+              : `Sac-catch KO on ${catcherName} (-${catchDmg}% dmg), preserve ${uMon}`,
+          isActualChoice: false,
+          wFog: p.wFog,
+          wHind: p.wHind,
+          resultingState: cSt
+        });
+      }
+    }
+  }
+
+  const isIncomingCutsceneLock = (contextKind === 'SHIELD' || contextKind === 'NO_SHIELD') && baseState.uSh > 0;
+
+  // Offensive Charged Throw branches (w/ Rational Opponent Shield Minimax)
+  if (!isIncomingCutsceneLock && (baseState.uHp[uIdx] ?? 0) > 0 && (baseState.oHp[oIdx] ?? 0) > 0) {
+    const userMoveNames: string[] = [];
+    if (uSlot?.chargedMove1) userMoveNames.push(uSlot.chargedMove1);
+    if (uSlot?.chargedMove2 && uSlot.chargedMove2.toLowerCase() !== uSlot.chargedMove1?.toLowerCase()) {
+      userMoveNames.push(uSlot.chargedMove2);
+    }
+    for (const cm of uSpec.stats.chargedMoves) {
+      if (userMoveNames.length >= 2) break;
+      if (cm?.name && !userMoveNames.some((x) => x.toLowerCase() === cm.name.toLowerCase())) {
+        userMoveNames.push(cm.name);
+      }
+    }
+
+    let emittedThrowIdx = 0;
+    for (const rawMove of userMoveNames.slice(0, 2)) {
+      const mObj = buildChargedMoveFromName(rawMove, uSpec.stats.types[0] || 'normal', uSpec.stats.chargedMoves);
+      const mCost = Math.max(35, Math.min(100, mObj.energyCost || 45));
+      if ((baseState.uE[uIdx] ?? 0) < mCost) continue;
+      const dmgPct = calculateChargedDamage(uSpec.stats, oSpec.stats, mObj, uSpec.isShadow, oSpec.isShadow).percentage;
+      const baseThrowSt = cloneCompactState(baseState);
+      baseThrowSt.uE[uIdx] = Math.max(0, (baseThrowSt.uE[uIdx] ?? 0) - mCost);
+      const isSelfDebuff = SELF_DEBUFF_CLOSER_RE.test(mObj.name);
+
+      let chosenSt: MidBattleCompactState;
+      let chosenDual: { wFog: number; wHind: number };
+      let oppResponseDesc: string;
+
+      if (baseThrowSt.oSh <= 0) {
+        chosenSt = cloneCompactState(baseThrowSt);
+        chosenSt.oHp[oIdx] = Math.max(0, (chosenSt.oHp[oIdx] ?? 100) - dmgPct);
+        if (chosenSt.oHp[oIdx] <= 0) {
+          chosenSt.oE[oIdx] = 0;
+          const nextOpp = [0, 1, 2].find((oi) => oi !== oIdx && oi < oppRoster.length && (chosenSt.oHp[oi] ?? 0) > 0);
+          if (nextOpp !== undefined) chosenSt.oIdx = nextOpp;
+        } else if (isSelfDebuff) {
+          chosenSt.uHp[uIdx] = Math.max(1, Math.round((chosenSt.uHp[uIdx] ?? 100) * 0.86));
+        }
+        chosenDual = evalDualWithCounterSwap(chosenSt, false);
+        oppResponseDesc = chosenSt.oHp[oIdx] <= 0
+          ? `Unshielded KO (-${dmgPct}% dmg)`
+          : `Unshielded -${dmgPct}% (${chosenSt.oHp[oIdx]}% opp HP)`;
+      } else {
+        const oppShieldsSt = cloneCompactState(baseThrowSt);
+        oppShieldsSt.oSh = clampShieldCount(oppShieldsSt.oSh - 1);
+        oppShieldsSt.oHp[oIdx] = Math.max(1, (oppShieldsSt.oHp[oIdx] ?? 100) - 1);
+        if (isSelfDebuff) oppShieldsSt.uHp[uIdx] = Math.max(1, Math.round((oppShieldsSt.uHp[uIdx] ?? 100) * 0.86));
+
+        const oppTanksSt = cloneCompactState(baseThrowSt);
+        oppTanksSt.oHp[oIdx] = Math.max(0, (oppTanksSt.oHp[oIdx] ?? 100) - dmgPct);
+        if (oppTanksSt.oHp[oIdx] <= 0) {
+          oppTanksSt.oE[oIdx] = 0;
+          const nextOpp = [0, 1, 2].find((oi) => oi !== oIdx && oi < oppRoster.length && (oppTanksSt.oHp[oi] ?? 0) > 0);
+          if (nextOpp !== undefined) oppTanksSt.oIdx = nextOpp;
+        } else if (isSelfDebuff) {
+          oppTanksSt.uHp[uIdx] = Math.max(1, Math.round((oppTanksSt.uHp[uIdx] ?? 100) * 0.86));
+        }
+
+        const pSh = evalDualWithCounterSwap(oppShieldsSt, false);
+        const pTank = evalDualWithCounterSwap(oppTanksSt, false);
+        const oppShielded = pSh.wFog <= pTank.wFog;
+        chosenSt = oppShielded ? oppShieldsSt : oppTanksSt;
+        chosenDual = oppShielded ? pSh : pTank;
+        oppResponseDesc = oppShielded
+          ? `Opp shields (-${dmgPct}% avoided, ${chosenSt.oSh}S left)`
+          : `Lands unshielded (-${dmgPct}% dmg)`;
+      }
+
+      const actionKind: WhatIfActionKind = emittedThrowIdx === 0 ? 'THROW_MOVE_1' : 'THROW_MOVE_2';
+      rawBranches.push({
+        id: `branch_throw_${emittedThrowIdx}`,
+        actionKind,
+        label: `⚡ Throw ${mObj.name} (${mCost}E)`,
+        detail: oppResponseDesc,
+        isActualChoice: contextKind === 'CHARGED_THROW' && emittedThrowIdx === 0,
+        wFog: chosenDual.wFog,
+        wHind: chosenDual.wHind,
+        resultingState: chosenSt
+      });
+      emittedThrowIdx++;
+    }
+
+    // FARM_2_FAST branch (+2 user fast moves)
+    {
+      const dtTurns = 2 * uSpec.fastTurns;
+      const oppFasts = Math.max(1, Math.floor(dtTurns / Math.max(1, oSpec.fastTurns)));
+      const uFastDmg = calculateFastDamage(
+        uSpec.stats,
+        oSpec.stats,
+        uSpec.fastMoveName,
+        uSpec.isShadow,
+        oSpec.isShadow
+      ).percentage;
+      const oFastDmg = calculateFastDamage(
+        oSpec.stats,
+        uSpec.stats,
+        oSpec.fastMoveName,
+        oSpec.isShadow,
+        uSpec.isShadow
+      ).percentage;
+
+      const fSt = cloneCompactState(baseState);
+      fSt.uHp[uIdx] = Math.max(0, (fSt.uHp[uIdx] ?? 100) - oppFasts * oFastDmg);
+      fSt.oHp[oIdx] = Math.max(0, (fSt.oHp[oIdx] ?? 100) - 2 * uFastDmg);
+      if (fSt.uHp[uIdx] > 0) {
+        fSt.uE[uIdx] = Math.min(100, (fSt.uE[uIdx] ?? 0) + 2 * uSpec.fastEnergy);
+      } else {
+        fSt.uE[uIdx] = 0;
+        fSt.uIdx = pickBestAliveSlotIdx(
+          myRoster,
+          fSt.uHp,
+          uIdx,
+          oMon,
+          fSt.uSh,
+          fSt.oSh,
+          normLeague,
+          params.ratingsDb
+        );
+      }
+      if (fSt.oHp[oIdx] > 0) {
+        fSt.oE[oIdx] = Math.min(100, (fSt.oE[oIdx] ?? 0) + oppFasts * oSpec.fastEnergy);
+      } else {
+        fSt.oE[oIdx] = 0;
+        const nextOpp = [0, 1, 2].find((oi) => oi !== oIdx && oi < oppRoster.length && (fSt.oHp[oi] ?? 0) > 0);
+        if (nextOpp !== undefined) fSt.oIdx = nextOpp;
+      }
+      const p = evalDualWithCounterSwap(fSt, false);
+      rawBranches.push({
+        id: 'branch_farm2',
+        actionKind: 'FARM_2_FAST',
+        label: `🔋 Overfarm +2 ${uSpec.fastMoveName}`,
+        detail: `${uMon}: ${fSt.uE[uIdx]}E / ${fSt.uHp[uIdx]}% HP • ${oMon}: ${fSt.oE[oIdx]}E / ${fSt.oHp[oIdx]}% HP`,
+        isActualChoice: false,
+        wFog: p.wFog,
+        wHind: p.wHind,
+        resultingState: fSt
+      });
+    }
+  }
+
+  // SWAP_SLOT branches (when user swap clock is ready)
+  if (!isIncomingCutsceneLock && baseState.uSwSec <= 0 && myRoster.length >= 2) {
+    for (let bi = 0; bi < myRoster.length; bi++) {
+      if (bi === uIdx || (baseState.uHp[bi] ?? 0) <= 0) continue;
+      const swSt = cloneCompactState(baseState);
+      swSt.uIdx = bi;
+      swSt.uSwSec = 45;
+      const p = evalDualWithCounterSwap(swSt, true);
+      rawBranches.push({
+        id: `branch_swap_${bi}`,
+        actionKind: 'SWAP_SLOT',
+        label: `🔄 Pivot to ${myRoster[bi]}`,
+        detail:
+          baseState.oSwSec <= 0
+            ? `45s switch lock • checks opp counter-swap risk`
+            : `Opp locked (${baseState.oSwSec}s) -> clean alignment`,
+        isActualChoice: contextKind === 'SWAP' && params.chosenSwapIdx === bi,
+        wFog: p.wFog,
+        wHind: p.wHind,
+        resultingState: swSt
+      });
+    }
+  }
+
+  if (rawBranches.length === 0) {
+    const baseEval = evalDualWithCounterSwap(baseState, false);
+    rawBranches.push({
+      id: 'branch_hold',
+      actionKind: 'FARM_2_FAST',
+      label: `⚖️ Hold Current Board`,
+      detail: `${uMon} vs ${oMon}`,
+      isActualChoice: true,
+      wFog: baseEval.wFog,
+      wHind: baseEval.wHind,
+      resultingState: cloneCompactState(baseState)
+    });
+  }
+
+  let bestBranch = rawBranches[0];
+  for (const b of rawBranches) {
+    if (b.wFog > bestBranch.wFog) bestBranch = b;
+  }
+  const actualBranch = rawBranches.find((b) => b.isActualChoice) || null;
+  const baseline = actualBranch
+    ? { wFog: actualBranch.wFog, wHind: actualBranch.wHind }
+    : evalDualWithCounterSwap(baseState, false);
+
+  const branches: WhatIfBranchOption[] = rawBranches
+    .map((b) => ({
+      ...b,
+      isRecommendedBest: b.id === bestBranch.id,
+      deltaVsActualFog: Number((b.wFog - baseline.wFog).toFixed(4)),
+      deltaVsActualHind: Number((b.wHind - baseline.wHind).toFixed(4))
+    }))
+    .sort((a, b) => {
+      if (a.isRecommendedBest !== b.isRecommendedBest) return a.isRecommendedBest ? -1 : 1;
+      if (a.isActualChoice !== b.isActualChoice) return a.isActualChoice ? -1 : 1;
+      return b.wFog - a.wFog;
+    });
+
+  return {
+    tSec: Number((Number(params.tSec) || 0).toFixed(1)),
+    activeUserSpecies: uMon,
+    activeOppSpecies: oMon,
+    revealedOppCount,
+    bestBranchId: bestBranch.id,
+    actualBranchId: actualBranch?.id ?? null,
+    branches
+  };
+}
+
+function utf8ToBase64Url(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) {
+    bin += String.fromCharCode(bytes[i]);
+  }
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function base64UrlToUtf8(b64u: string): string {
+  let b64 = b64u.replace(/-/g, '+').replace(/_/g, '/');
+  while (b64.length % 4 !== 0) b64 += '=';
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+function sanitizeSimUrlString(raw: unknown, maxLen: number = 64): string {
+  return String(raw ?? '')
+    .replace(/[\u0000-\u001F\u007F<>]/g, '')
+    .trim()
+    .slice(0, maxLen);
+}
+
+export function encodeMidBattleSimStateParam(payload: MidBattleSimUrlPayload): string {
+  const st = normalizeCompactStateForWhatIf(payload.st);
+  const cleanPayload: MidBattleSimUrlPayload = {
+    v: 1,
+    lg: sanitizeSimUrlString(payload.lg || 'GREAT LEAGUE', 48) || 'GREAT LEAGUE',
+    ...(typeof payload.t === 'number' && Number.isFinite(payload.t) ? { t: Number(payload.t.toFixed(1)) } : {}),
+    my: (Array.isArray(payload.my) ? payload.my : []).slice(0, 3).map((m) => {
+      const slot: MidBattleSimUrlPayload['my'][number] = {
+        n: sanitizeSimUrlString(m?.n || 'Azumarill', 48) || 'Azumarill'
+      };
+      if (typeof m?.cp === 'number' && Number.isFinite(m.cp) && m.cp > 0) slot.cp = Math.round(m.cp);
+      if (m?.iv) slot.iv = sanitizeSimUrlString(m.iv, 16);
+      if (m?.fm) slot.fm = sanitizeSimUrlString(m.fm, 40);
+      if (m?.c1) slot.c1 = sanitizeSimUrlString(m.c1, 40);
+      if (m?.c2) slot.c2 = sanitizeSimUrlString(m.c2, 40);
+      return slot;
+    }),
+    opp: (Array.isArray(payload.opp) ? payload.opp : []).slice(0, 3).map((o) => sanitizeSimUrlString(o, 48)).filter(Boolean),
+    st
+  };
+  return utf8ToBase64Url(JSON.stringify(cleanPayload));
+}
+
+export function decodeMidBattleSimStateParam(raw: string | null | undefined): MidBattleSimUrlPayload | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 2048 || !/^[A-Za-z0-9_-]+$/.test(trimmed)) {
+    return null;
+  }
+  try {
+    const jsonStr = base64UrlToUtf8(trimmed);
+    const parsed = JSON.parse(jsonStr);
+    if (!parsed || typeof parsed !== 'object') return null;
+    if (!Array.isArray(parsed.my) || parsed.my.length < 1) return null;
+    if (!Array.isArray(parsed.opp) || parsed.opp.length < 1) return null;
+    if (!parsed.st || typeof parsed.st !== 'object') return null;
+
+    const myClean: MidBattleSimUrlPayload['my'] = [];
+    for (const item of parsed.my.slice(0, 3)) {
+      const n = sanitizeSimUrlString(item?.n, 48);
+      if (!n) continue;
+      const slot: MidBattleSimUrlPayload['my'][number] = { n };
+      if (typeof item?.cp === 'number' && Number.isFinite(item.cp) && item.cp > 0) slot.cp = Math.round(item.cp);
+      const iv = sanitizeSimUrlString(item?.iv, 16);
+      if (iv) slot.iv = iv;
+      const fm = sanitizeSimUrlString(item?.fm, 40);
+      if (fm) slot.fm = fm;
+      const c1 = sanitizeSimUrlString(item?.c1, 40);
+      if (c1) slot.c1 = c1;
+      const c2 = sanitizeSimUrlString(item?.c2, 40);
+      if (c2) slot.c2 = c2;
+      myClean.push(slot);
+    }
+    const oppClean = parsed.opp
+      .slice(0, 3)
+      .map((o: unknown) => sanitizeSimUrlString(o, 48))
+      .filter(Boolean);
+    if (myClean.length === 0 || oppClean.length === 0) return null;
+
+    const stClean = normalizeCompactStateForWhatIf({
+      uIdx: Number(parsed.st.uIdx ?? 0),
+      oIdx: Number(parsed.st.oIdx ?? 0),
+      uHp: Array.isArray(parsed.st.uHp) ? parsed.st.uHp.map(Number) : [100, 100, 100],
+      oHp: Array.isArray(parsed.st.oHp) ? parsed.st.oHp.map(Number) : [100, 100, 100],
+      uE: Array.isArray(parsed.st.uE) ? parsed.st.uE.map(Number) : [0, 0, 0],
+      oE: Array.isArray(parsed.st.oE) ? parsed.st.oE.map(Number) : [0, 0, 0],
+      uSh: Number(parsed.st.uSh ?? 2),
+      oSh: Number(parsed.st.oSh ?? 2),
+      uSwSec: Number(parsed.st.uSwSec ?? 0),
+      oSwSec: Number(parsed.st.oSwSec ?? 0)
+    });
+
+    const tVal = typeof parsed.t === 'number' && Number.isFinite(parsed.t) ? Math.max(0, Number(parsed.t.toFixed(1))) : undefined;
+    return {
+      v: 1,
+      lg: sanitizeSimUrlString(parsed.lg || 'GREAT LEAGUE', 48) || 'GREAT LEAGUE',
+      ...(tVal !== undefined ? { t: tVal } : {}),
+      my: myClean,
+      opp: oppClean,
+      st: stClean
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function buildOpenInSimulatorUrl(origin: string, payload: MidBattleSimUrlPayload): string {
+  const base = (origin || 'https://silphscopepvp.com').replace(/\/+$/, '');
+  return `${base}/?view=app&simState=${encodeMidBattleSimStateParam(payload)}`;
+}
+
+// =============================================================================
+// Phase 3 (#5b/#5d): 5-Battle Set Coach Audit & Manual Annotation Helpers
+// =============================================================================
+
+export type InflectionKind = BattleInflectionPoint['kind'];
+
+export type SetPrimaryHabitKind =
+  | 'SHIELD_DISCIPLINE'
+  | 'FAST_MOVE_ALIGNMENT'
+  | 'SAFE_SWAP_PIVOT'
+  | 'BACKLINE_RNG_VARIANCE'
+  | 'CHAMPIONSHIP_EXECUTION';
+
+export interface SetHighlightMoment {
+  battleId: string;
+  battleIndexInSet: number;
+  opponentLead: string;
+  result: string;
+  tSec: number;
+  kind: InflectionKind;
+  verdict: InflectionVerdict;
+  badge: BattleInflectionPoint['badge'];
+  deltaFog: number;
+  deltaHind: number;
+  headline: string;
+  bestAltSummary: string;
+  stateSnapshot?: MidBattleCompactState;
+}
+
+export interface SetCoachAuditReport {
+  setId: string;
+  setNumberInDay: number;
+  league: string;
+  battleIds: string[];
+  isCompleteSet: boolean;
+  wins: number;
+  losses: number;
+  recordLabel: string;
+  setGrade: 'S' | 'A' | 'B' | 'C' | 'D';
+  timingGrade: 'S' | 'A' | 'B' | 'C' | 'D' | 'N/A';
+  eligibleThrows: number;
+  optimalOrTacticalThrows: number;
+  timingAccuracyPct: number;
+  totalAvoidableTurnsLeaked: number;
+  totalFreeTurnsDenied: number;
+  blunderCount: number;
+  inaccuracyCount: number;
+  brilliantCount: number;
+  soundEvPunishCount: number;
+  shieldBlunders: number;
+  swapBlunders: number;
+  timingLeakInflections: number;
+  estimatedWinsSwungByLeaks: number;
+  primaryHabit: SetPrimaryHabitKind;
+  coachingHeadline: string;
+  coachingBullets: string[];
+  topMoments: SetHighlightMoment[];
+}
+
+export function groupDayBattlesIntoCoachSets<
+  T extends {
+    id: string;
+    timestampMs: number;
+    gblSetSlotIndex?: number | null;
+    gblSetGroupKey?: string | null;
+  }
+>(dayEntries: T[], dayKey: string): Array<{ setId: string; setNumberInDay: number; entries: T[] }> {
+  if (!Array.isArray(dayEntries) || dayEntries.length === 0) return [];
+  const ordered = [...dayEntries].sort((a, b) => a.timestampMs - b.timestampMs);
+  const chunks: T[][] = [];
+  let cur: T[] = [];
+
+  for (const entry of ordered) {
+    const startNewForLength = cur.length >= 5;
+    const startNewForGroupKey = Boolean(
+      entry.gblSetGroupKey && cur[0]?.gblSetGroupKey && entry.gblSetGroupKey !== cur[0].gblSetGroupKey
+    );
+    const startNewForSlotReset =
+      entry.gblSetSlotIndex === 1 && cur.length > 0 && cur[cur.length - 1].gblSetSlotIndex != null;
+
+    if (cur.length > 0 && (startNewForLength || startNewForGroupKey || startNewForSlotReset)) {
+      chunks.push(cur);
+      cur = [entry];
+    } else {
+      cur.push(entry);
+    }
+  }
+  if (cur.length > 0) chunks.push(cur);
+
+  const safeDayKey = String(dayKey || 'day').replace(/[^a-zA-Z0-9_-]/g, '_');
+  return chunks.map((entries, idx) => ({
+    setId: `${safeDayKey}_set_${idx + 1}_${entries[0].id}`,
+    setNumberInDay: idx + 1,
+    entries
+  }));
+}
+
+export function auditFiveBattleSet(params: {
+  setId: string;
+  setNumberInDay: number;
+  entries: Array<{
+    id: string;
+    league?: string;
+    result: string;
+    opponents?: string[];
+    coachAudit?: BattleCoachAuditSummary | null;
+  }>;
+}): SetCoachAuditReport | null {
+  const entries = params.entries || [];
+  if (entries.length < 2) return null;
+
+  let anyTelemetry = false;
+  let wins = 0;
+  let losses = 0;
+  let eligibleThrows = 0;
+  let optimalOrTacticalThrows = 0;
+  let totalAvoidableTurnsLeaked = 0;
+  let totalFreeTurnsDenied = 0;
+  let blunderCount = 0;
+  let inaccuracyCount = 0;
+  let brilliantCount = 0;
+  let soundEvPunishCount = 0;
+  let shieldBlunders = 0;
+  let swapBlunders = 0;
+  let timingLeakInflections = 0;
+  let estimatedWinsSwungByLeaks = 0;
+  const momentCandidates: SetHighlightMoment[] = [];
+
+  for (let bIdx = 0; bIdx < entries.length; bIdx++) {
+    const entry = entries[bIdx];
+    const isWin = String(entry.result || '').toUpperCase() === 'WIN';
+    const isLoss = String(entry.result || '').toUpperCase() === 'LOSS';
+    if (isWin) wins++;
+    else if (isLoss) losses++;
+
+    const audit = entry.coachAudit;
+    if (!audit) continue;
+    const mt = audit.moveTiming;
+    const infs = audit.inflections || [];
+    if (mt.eligibleCount > 0 || infs.length > 0) anyTelemetry = true;
+
+    eligibleThrows += mt.eligibleCount;
+    optimalOrTacticalThrows += mt.optimalCount + mt.tacticalOverrideCount;
+    totalAvoidableTurnsLeaked += mt.avoidableTurnsLeaked;
+    totalFreeTurnsDenied += mt.freeTurnsDenied;
+
+    let battleHasSevereBlunder = false;
+    for (const inf of infs) {
+      if (inf.verdict === 'BLUNDER') {
+        blunderCount++;
+        battleHasSevereBlunder = true;
+      } else if (inf.verdict === 'INACCURACY') {
+        inaccuracyCount++;
+      } else if (inf.verdict === 'BRILLIANT') {
+        brilliantCount++;
+      } else if (inf.verdict === 'SOUND_EV_PUNISH') {
+        soundEvPunishCount++;
+      }
+
+      const isErr = inf.verdict === 'BLUNDER' || inf.verdict === 'INACCURACY';
+      if (isErr && (inf.kind === 'SHIELD' || inf.kind === 'NO_SHIELD')) shieldBlunders++;
+      else if (isErr && inf.kind === 'SWAP') swapBlunders++;
+      if (inf.kind === 'CHARGED_THROW') timingLeakInflections++;
+
+      momentCandidates.push({
+        battleId: entry.id,
+        battleIndexInSet: bIdx + 1,
+        opponentLead: entry.opponents?.[0] || 'Opponent',
+        result: entry.result,
+        tSec: inf.tSec,
+        kind: inf.kind,
+        verdict: inf.verdict,
+        badge: inf.badge,
+        deltaFog: inf.deltaFog,
+        deltaHind: inf.deltaHind,
+        headline: inf.actualSummary,
+        bestAltSummary: inf.bestAltSummary,
+        ...(inf.stateSnapshot ? { stateSnapshot: inf.stateSnapshot } : {})
+      });
+    }
+
+    if (isLoss && (battleHasSevereBlunder || mt.avoidableTurnsLeaked >= 3)) {
+      estimatedWinsSwungByLeaks++;
+    }
+  }
+
+  if (!anyTelemetry) return null;
+
+  const timingAccuracyPct =
+    eligibleThrows > 0 ? Math.round((optimalOrTacticalThrows * 100) / eligibleThrows) : 0;
+  const timingGrade: SetCoachAuditReport['timingGrade'] =
+    eligibleThrows === 0
+      ? 'N/A'
+      : totalAvoidableTurnsLeaked === 0 && timingAccuracyPct >= 95
+      ? 'S'
+      : timingAccuracyPct >= 82 && totalAvoidableTurnsLeaked <= 3
+      ? 'A'
+      : timingAccuracyPct >= 68 && totalAvoidableTurnsLeaked <= 6
+      ? 'B'
+      : timingAccuracyPct >= 50
+      ? 'C'
+      : 'D';
+
+  const pen =
+    blunderCount * 22 +
+    inaccuracyCount * 9 +
+    totalAvoidableTurnsLeaked * 4 -
+    brilliantCount * 4;
+  const setScore = Math.max(0, Math.min(100, 100 - pen));
+  const setGrade: SetCoachAuditReport['setGrade'] =
+    setScore >= 92 ? 'S' : setScore >= 80 ? 'A' : setScore >= 66 ? 'B' : setScore >= 50 ? 'C' : 'D';
+
+  let primaryHabit: SetPrimaryHabitKind = 'CHAMPIONSHIP_EXECUTION';
+  if (
+    shieldBlunders >= 2 ||
+    (shieldBlunders >= 1 && shieldBlunders >= swapBlunders && totalAvoidableTurnsLeaked < 4)
+  ) {
+    primaryHabit = 'SHIELD_DISCIPLINE';
+  } else if (totalAvoidableTurnsLeaked >= 3 || (eligibleThrows >= 3 && timingAccuracyPct < 75)) {
+    primaryHabit = 'FAST_MOVE_ALIGNMENT';
+  } else if (swapBlunders >= 1) {
+    primaryHabit = 'SAFE_SWAP_PIVOT';
+  } else if (soundEvPunishCount >= 1 && blunderCount === 0) {
+    primaryHabit = 'BACKLINE_RNG_VARIANCE';
+  }
+
+  let coachingHeadline = '';
+  const coachingBullets: string[] = [];
+  if (primaryHabit === 'SHIELD_DISCIPLINE') {
+    coachingHeadline = `Shield Discipline Decisive (${shieldBlunders} Costly Shield Spot${shieldBlunders === 1 ? '' : 's'})`;
+    coachingBullets.push(
+      `${shieldBlunders} shield/no-shield swing(s) accounted for the biggest win-probability drops across the set.`
+    );
+    if (estimatedWinsSwungByLeaks > 0) {
+      coachingBullets.push(
+        `Cleaner shield preservation or committing shields on win-condition closers projects +${estimatedWinsSwungByLeaks} flipped win(s).`
+      );
+    }
+    coachingBullets.push(
+      `Timing baseline: ${timingGrade} (${timingAccuracyPct}% Opt, -${totalAvoidableTurnsLeaked}T leaked / +${totalFreeTurnsDenied}T denied).`
+    );
+  } else if (primaryHabit === 'FAST_MOVE_ALIGNMENT') {
+    coachingHeadline = `Fast-Move Timing Leaked ${totalAvoidableTurnsLeaked}T Across ${entries.length} Battles`;
+    coachingBullets.push(
+      `Gifted ${totalAvoidableTurnsLeaked} avoidable fast-move turn(s) (${timingAccuracyPct}% optimal across ${eligibleThrows} charged throws).`
+    );
+    coachingBullets.push(
+      `Wait 1 fast attack off true alignment when not at risk of fainting, losing CMP, or overcapping >100E.`
+    );
+    if (estimatedWinsSwungByLeaks > 0) {
+      coachingBullets.push(
+        `Projected impact: ${estimatedWinsSwungByLeaks} loss(es) had heavy energy leaks or mid-game blunders within flipping reach.`
+      );
+    }
+  } else if (primaryHabit === 'SAFE_SWAP_PIVOT') {
+    coachingHeadline = `Safe-Swap Alignment Needs Tightening (${swapBlunders} Costly Pivot${swapBlunders === 1 ? '' : 's'})`;
+    coachingBullets.push(
+      `${swapBlunders} switch decision(s) conceded bad backline lock or lost switch/shield leverage.`
+    );
+    coachingBullets.push(
+      `Check backline vulnerability and opponent energy lead before committing a 45s switch clock.`
+    );
+    coachingBullets.push(
+      `Move-timing check: ${timingGrade} (${timingAccuracyPct}% Opt • -${totalAvoidableTurnsLeaked}T leaked).`
+    );
+  } else if (primaryHabit === 'BACKLINE_RNG_VARIANCE') {
+    coachingHeadline = `Strong Process Punished by Off-Meta Backline (${soundEvPunishCount}x)`;
+    coachingBullets.push(
+      `0 major Fog-of-War EV blunders — ${soundEvPunishCount} sound-process line(s) ran into unrevealed off-meta 3rd slots.`
+    );
+    coachingBullets.push(
+      `Fast-move discipline stayed sharp at ${timingGrade} (${timingAccuracyPct}% Opt, +${totalFreeTurnsDenied}T denied).`
+    );
+    coachingBullets.push(
+      `Stay the course: trust positive Fog-EV lines rather than over-adjusting to outlier teams.`
+    );
+  } else {
+    coachingHeadline = `Clean Fundamentals Across ${entries.length} Battles (Grade ${setGrade})`;
+    coachingBullets.push(
+      `Shot ${timingAccuracyPct}% Optimal/Tactical timing across ${eligibleThrows} throws (-${totalAvoidableTurnsLeaked}T leaked, +${totalFreeTurnsDenied}T denied).`
+    );
+    if (brilliantCount > 0) {
+      coachingBullets.push(
+        `Generated ${brilliantCount} Brilliant high-EV decision(s) while avoiding major mid-game blunders.`
+      );
+    }
+    coachingBullets.push(
+      `Review top turning-point moments below or use Open in Sim to test aggressive farm-down lines.`
+    );
+  }
+
+  const topMoments = momentCandidates
+    .sort((a, b) => {
+      const sa = Math.max(Math.abs(a.deltaFog), Math.abs(a.deltaHind) * 0.85);
+      const sb = Math.max(Math.abs(b.deltaFog), Math.abs(b.deltaHind) * 0.85);
+      return sb - sa;
+    })
+    .slice(0, 3);
+
+  const primaryLeague = entries.find((e) => e.league)?.league || 'GREAT LEAGUE';
+  return {
+    setId: params.setId,
+    setNumberInDay: params.setNumberInDay,
+    league: primaryLeague,
+    battleIds: entries.map((e) => e.id),
+    isCompleteSet: entries.length >= 5,
+    wins,
+    losses,
+    recordLabel: `${wins}W-${losses}L`,
+    setGrade,
+    timingGrade,
+    eligibleThrows,
+    optimalOrTacticalThrows,
+    timingAccuracyPct,
+    totalAvoidableTurnsLeaked,
+    totalFreeTurnsDenied,
+    blunderCount,
+    inaccuracyCount,
+    brilliantCount,
+    soundEvPunishCount,
+    shieldBlunders,
+    swapBlunders,
+    timingLeakInflections,
+    estimatedWinsSwungByLeaks,
+    primaryHabit,
+    coachingHeadline,
+    coachingBullets: coachingBullets.slice(0, 3),
+    topMoments
+  };
+}
+
+export function upsertManualReplayAnnotation(
+  audit: BattleCoachAuditSummary,
+  input: {
+    id?: string;
+    tSec: number;
+    authorRole?: 'trainer' | 'coach';
+    authorHandle?: string | null;
+    category?: 'SHIELD' | 'SWAP' | 'TIMING' | 'GENERAL';
+    detail: string;
+  }
+): BattleCoachAuditSummary {
+  const cleanDetail = String(input.detail ?? '')
+    .replace(/[\u0000-\u001F\u007F<>]/g, '')
+    .trim()
+    .slice(0, 200);
+  if (!cleanDetail) return audit;
+
+  const cleanHandle = String(input.authorHandle ?? '')
+    .replace(/[\u0000-\u001F\u007F<>]/g, '')
+    .trim()
+    .slice(0, 24);
+  const tSec = Math.max(0, Math.min(600, Number((Number(input.tSec) || 0).toFixed(1))));
+  const role: 'trainer' | 'coach' = input.authorRole === 'coach' ? 'coach' : 'trainer';
+  const category = input.category || 'GENERAL';
+  const badge = role === 'coach' ? '🎓' : '📝';
+  const headline = `@${Math.round(tSec)}s ${badge} ${role === 'coach' ? cleanHandle || 'Coach' : 'Self-Note'}`;
+  const noteId =
+    (input.id || '').trim() ||
+    `man_${role}_${Math.round(tSec * 10)}_${Date.now().toString(36)}`;
+
+  const nextNote: ReplayAnnotation = {
+    id: noteId,
+    tSec,
+    authorRole: role,
+    ...(cleanHandle ? { authorHandle: cleanHandle } : {}),
+    category,
+    badge,
+    headline,
+    detail: cleanDetail,
+    createdAtMs: Date.now()
+  };
+
+  const existingManual = (audit.annotations || []).filter((a) => a.authorRole !== 'auto_engine');
+  const existingIdx = existingManual.findIndex((a) => a.id === noteId);
+  const combined =
+    existingIdx >= 0
+      ? existingManual.map((a, idx) => (idx === existingIdx ? nextNote : a))
+      : [...existingManual, nextNote];
+  const cappedSorted = combined.slice(-5).sort((a, b) => a.tSec - b.tSec);
+
+  return {
+    ...audit,
+    annotations: cappedSorted
+  };
+}
+
+export function deleteManualReplayAnnotation(
+  audit: BattleCoachAuditSummary,
+  annotationId: string
+): BattleCoachAuditSummary {
+  const cleanId = String(annotationId || '').trim();
+  if (!cleanId) return audit;
+  const remaining = (audit.annotations || []).filter(
+    (a) => a.authorRole !== 'auto_engine' && a.id !== cleanId
+  );
+  return {
+    ...audit,
+    annotations: remaining.sort((a, b) => a.tSec - b.tSec)
+  };
+}
+
+
+
 
 

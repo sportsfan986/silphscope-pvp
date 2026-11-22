@@ -1428,7 +1428,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                       backgroundColor: `rgba(${mkAccent2Rgb}, 0.12)`
                     }}
                   >
-                    v7.98 • Latest Release
+                    v8.00 • Latest Release
                   </span>
                 </div>
                 <p className="text-[11px] hidden sm:block" style={{ color: activeTheme.textSecondaryHex }}>
@@ -1684,7 +1684,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                         Download Android APK
                       </div>
                       <div className="text-[11px] font-medium text-slate-300">
-                        Instant 1-Click Direct Release (v7.98)
+                        Instant 1-Click Direct Release (v8.00)
                       </div>
                     </div>
                   </div>
@@ -2159,7 +2159,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                   style={{ backgroundColor: 'var(--mk-accent)', color: 'var(--mk-cta-text)' }}
                 >
                   <span>📱</span>
-                  <span>Download APK (v7.98)</span>
+                  <span>Download APK (v8.00)</span>
                 </a>
                 <button
                   type="button"
@@ -2488,7 +2488,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                   Free Auto-Logger, Replay Viewer &amp; Team Builder Forever. Upgrade for Cloud DVR Vault &amp; All-Cup Anti-Meta.
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-300 mt-1 max-w-3xl">
-                  Subscribing to <strong>Legend Pro</strong> or <strong>VIP</strong> even once permanently grants you <strong className="text-amber-300">🏅 Lifetime Supporter (Alumni)</strong> status forever—keeping the <strong>🛡️ Attack Incoming! Shield Decision Overlay</strong>, <strong>🧠 Compact AI Coach</strong>, Unlimited Lifetime Battle Logs, and <strong>25 Local DVR Videos (+ 5 ⭐ Local Pins)</strong> unlocked even if your seasonal pass expires.
+                  Subscribing to <strong>Legend Pro</strong> or <strong>VIP</strong> even once permanently grants you <strong className="text-amber-300">🏅 Lifetime Supporter (Alumni)</strong> status forever—keeping the <strong>🛡️ Attack Incoming! Shield Decision Overlay</strong>, <strong>🧠 Compact AI Coach</strong>, <strong>⏱️ Fast-Move Timing Grades (S–D) &amp; 🎯 Top-1 Turning Points</strong>, Unlimited Lifetime Battle Logs, and <strong>25 Local DVR Videos (+ 5 ⭐ Local Pins)</strong> unlocked even if your seasonal pass expires.
                 </p>
               </div>
 
@@ -2540,6 +2540,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                     <li>✅ <strong>Great &amp; Master League Anti-Meta Builder + Web 3v3 Simulator</strong></li>
                     <li>✅ <strong>Customizable Compact HUD (AI Coach OFF) &amp; 9-Shield Matrix</strong></li>
                     <li>✅ <strong>Synchronized Haptics &amp; Open-League Backline Estimates</strong></li>
+                    <li>🎁 <strong>1 Free Turning-Point Spotlight per 5-Battle Set</strong> + Timing Leak Teaser</li>
                   </ul>
                 </div>
                 <a
@@ -2570,6 +2571,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                     <li>📜 <strong>Unlimited Lifetime Battle Log History</strong></li>
                     <li>🎥 <strong>25 Local DVR Videos + 5 ⭐ Local Pins (1 Full Day)</strong></li>
                     <li>⚔️ <strong>Core 3 Open Leagues</strong> (GL + UL + ML) Anti-Meta</li>
+                    <li>⏱️ <strong>Fast-Move Timing Grade (S–D) + Top-1 Turning Point Unlocked Forever</strong></li>
                     <li>🛠️ <strong>P3 Supporter Diagnostic Priority Badge</strong></li>
                   </ul>
                 </div>
@@ -2620,6 +2622,8 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                     <li>🎥 <strong>50 Local DVR Battles + 10 ⭐ Local Pins (10 GBL Sets)</strong></li>
                     <li>🏆 <strong>All Limited, Mega &amp; Show 6 Specialty Cups</strong></li>
                     <li>⚡ <strong>Top 5 Teams/Arch + Alt Moveset Synthesis</strong></li>
+                    <li>📈 <strong>Dual-Lens Win-Prob Curve (Fog EV vs Hindsight) &amp; All Turning Points</strong></li>
+                    <li>🔀 <strong>Interactive What-If Sandbox, 1-Click Open Moment in Sim &amp; 📝 Self-Notes</strong></li>
                     <li>🛠️ <strong>P2 Priority Bug &amp; OCR Diagnostic Queue</strong></li>
                     <li>🏅 <strong>Includes Permanent Supporter Alumni Status</strong></li>
                   </ul>
@@ -2676,6 +2680,8 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                     <li>🎥 <strong>30 FPS Smooth Hardware DVR</strong> (Decoupled 900 kbps CBR)</li>
                     <li>☁️ <strong>150 Rolling (365d) + 25 Starred Replays (4 GB R2)</strong></li>
                     <li>📱 <strong>Up to 200 Local DVR Battles (25–200 Slider) + 25 ⭐ Local</strong></li>
+                    <li>🎓 <strong>Automated 5-Battle Set Coach Audits &amp; /watch/set Highlight Reels</strong></li>
+                    <li>🔗 <strong>14-Day ?reviewToken= External Coach Review Links + All Pro What-If Tools</strong></li>
                     <li>🚨 <strong>P1 Highest-Priority Direct Telegram Diagnostic Queue</strong></li>
                     <li>🏅 <strong>Includes Permanent Supporter Alumni Status</strong></li>
                   </ul>
@@ -2909,6 +2915,12 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                     '✅ Full BMF, WAE & Safe-Swap MVP Grades',
                     '❌ None',
                     '❌ Win/Loss Count Only'
+                  ],
+                  [
+                    'Post-Battle Move-Timing Grade (S–D), Win-Prob Curve & What-If Sandbox',
+                    '✅ Auto-Graded Per Battle & 5-Battle Set + 1-Click Sim Hydration',
+                    'Manual 1v1 Setup Only',
+                    '❌ None'
                   ],
                   [
                     'ELO-Adaptive Anti-Meta Team Builder',

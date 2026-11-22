@@ -189,13 +189,28 @@ import {
 import { PokemonSprite } from './components/PokemonSprite';
 import { MegaMetaText } from './components/MegaBadge';
 import {
+  type BattleCoachAuditSummary,
   BattleQualityMetadata,
   BattleTimelineEvent,
+  type MidBattleCompactState,
+  type MidBattleSimUrlPayload,
+  type SetCoachAuditReport,
+  auditFiveBattleSet,
+  buildOpenInSimulatorUrl,
   calculateBattleQuality,
   calculateAggregateWAE,
+  computeFreeSetSpotlightIdsWeb,
+  decodeMidBattleSimStateParam,
+  deleteManualReplayAnnotation,
+  evaluateCounterfactualWhatIfBranches,
+  groupDayBattlesIntoCoachSets,
   migrateExistingBattleLogs,
   reparseAllCompletedBattleLogs,
-  resolveLogEntryQuality
+  resolveCoachAnnotations,
+  resolveCoachingVisibility,
+  resolveLogEntryCoachAudit,
+  resolveLogEntryQuality,
+  upsertManualReplayAnnotation
 } from './data/battleQuality';
 
 import {
@@ -301,7 +316,7 @@ export default function App() {
       const isMarketingExplicit =
         view === 'vault' || view === 'home' || view === 'guide' || view === 'compare' || view === 'live' ||
         path.endsWith('/vault') || path.endsWith('/home') || path.endsWith('/guide') || path.endsWith('/compare') || path.endsWith('/live');
-      if (path.endsWith('/app') || view === 'app' || view === 'simulator' || view === 'teams' || view === 'logs' || (!isMarketingExplicit && hasHudConfigUrlParams(params))) {
+      if (path.endsWith('/app') || view === 'app' || view === 'simulator' || view === 'teams' || view === 'logs' || params.has('simState') || (!isMarketingExplicit && hasHudConfigUrlParams(params))) {
         return 'app';
       }
     } catch {}
@@ -2390,6 +2405,27 @@ export default function App() {
   const [replayUserIdx, setReplayUserIdx] = useState<number>(0);
   const [replayOppIdx, setReplayOppIdx] = useState<number>(0);
   const [replayOppShadow, setReplayOppShadow] = useState<boolean>(false);
+  const [ephemeralSimPreset, setEphemeralSimPreset] = useState<TeamPreset | null>(null);
+  const [hydratedSimBanner, setHydratedSimBanner] = useState<string | null>(null);
+  const [activeWhatIfInflectionId, setActiveWhatIfInflectionId] = useState<string | null>(null);
+  const [whatIfCustomState, setWhatIfCustomState] = useState<MidBattleCompactState | null>(null);
+  const [selfNoteOpen, setSelfNoteOpen] = useState(false);
+  const [selfNoteSec, setSelfNoteSec] = useState('0');
+  const [selfNoteCategory, setSelfNoteCategory] = useState<'GENERAL' | 'SHIELD' | 'SWAP' | 'TIMING'>('GENERAL');
+  const [selfNoteText, setSelfNoteText] = useState('');
+  const [setShareStatusMsg, setSetShareStatusMsg] = useState<Record<string, string>>({});
+  const [pendingUrlSimState, setPendingUrlSimState] = useState<MidBattleSimUrlPayload | null>(() => {
+    try {
+      return decodeMidBattleSimStateParam(new URLSearchParams(window.location.search).get('simState'));
+    } catch {
+      return null;
+    }
+  });
+
+  useEffect(() => {
+    setActiveWhatIfInflectionId(null);
+    setWhatIfCustomState(null);
+  }, [replayLogEntry?.id]);
   const [showHelpMetricGuideModal, setShowHelpMetricGuideModal] = useState<boolean>(false);
   const [helpMetricGuideTopic, setHelpMetricGuideTopic] = useState<'wae' | 'bmf' | 'badges'>('wae');
   const [showOverlayQuickHelpModal, setShowOverlayQuickHelpModal] = useState<boolean>(false);
@@ -2403,13 +2439,23 @@ export default function App() {
   const [importBundleText, setImportBundleText] = useState<string>('');
 
   const saveBattleLogsToStorage = (logs: WebBattleLogEntry[]) => {
-    // Keep Main Battle Logs permanently compact (timelineEvents live in 7-day AI Training Logs)
+    // Keep Main Battle Logs permanently compact (timelineEvents live in 7-day AI Training Logs),
+    // while retaining <1 KB coachAudit summary so #4/#3a/#5a work offline & permanently.
     const compact = logs
-      .map((entry) =>
-        entry.timelineEvents && entry.timelineEvents.length > 0
-          ? { ...entry, timelineEvents: [] }
-          : entry
-      )
+      .map((entry) => {
+        const computedCoach =
+          entry.coachAudit ||
+          (entry.timelineEvents && entry.timelineEvents.length > 0
+            ? resolveLogEntryCoachAudit(entry, presets, entry.timelineEvents)
+            : null);
+        const stripped =
+          entry.timelineEvents && entry.timelineEvents.length > 0
+            ? { ...entry, timelineEvents: [] }
+            : entry;
+        return computedCoach && !stripped.coachAudit
+          ? { ...stripped, coachAudit: computedCoach }
+          : stripped;
+      })
       .sort((a, b) => b.timestampMs - a.timestampMs);
     setBattleLogs(compact);
     try {
@@ -2505,13 +2551,20 @@ export default function App() {
           ? [0, 0, 0]
           : [0, 35, 100];
 
+      const computedCoach =
+        entry.coachAudit ||
+        (eventsForDerive.length > 0
+          ? resolveLogEntryCoachAudit(entry, presets, eventsForDerive)
+          : null);
+
       return {
         ...entry,
         timelineEvents: [],
         finalUserHpPct: finalUserHp,
         finalOppHpPct: finalOppHp,
         firstSwapActor: derived.firstSwapActor,
-        switchAdvantage: derived.switchAdvantage
+        switchAdvantage: derived.switchAdvantage,
+        coachAudit: computedCoach ?? entry.coachAudit ?? null
       };
     });
 
@@ -2955,17 +3008,25 @@ export default function App() {
   const setPresets: React.Dispatch<React.SetStateAction<TeamPreset[]>> =
     appCombatMode === 'show6' ? setShow6Presets3 : setGblPresets;
   const selectedPresetId = appCombatMode === 'show6' ? show6SelectedPreset3Id : gblSelectedPresetId;
-  const setSelectedPresetId: React.Dispatch<React.SetStateAction<string>> =
+  const rawSetSelectedPresetId: React.Dispatch<React.SetStateAction<string>> =
     appCombatMode === 'show6' ? setShow6SelectedPreset3Id : setGblSelectedPresetId;
+  const setSelectedPresetId: React.Dispatch<React.SetStateAction<string>> = (action) => {
+    setEphemeralSimPreset(null);
+    setHydratedSimBanner(null);
+    rawSetSelectedPresetId(action);
+  };
 
   const activePreset = useMemo(() => {
-    const raw = presets.find((p) => p.id === selectedPresetId) || presets[0] || INITIAL_PRESETS[0];
+    const raw =
+      ephemeralSimPreset && appCombatMode === 'gbl'
+        ? ephemeralSimPreset
+        : presets.find((p) => p.id === selectedPresetId) || presets[0] || INITIAL_PRESETS[0];
     if (!raw || !Array.isArray(raw.pokemon)) return raw;
     return {
       ...raw,
       pokemon: raw.pokemon.map((m) => resolveEffectiveMemberForLeague(m, raw.league))
     };
-  }, [presets, selectedPresetId]);
+  }, [presets, selectedPresetId, ephemeralSimPreset, appCombatMode]);
 
   const getEffectiveAssignedLeagues = (preset: TeamPreset): LeagueType[] => {
     const raw = [preset.league, ...(Array.isArray(preset.assignedLeagues) ? preset.assignedLeagues : [])];
@@ -4649,6 +4710,159 @@ export default function App() {
   const [manualLeadMatchupOverride, setManualLeadMatchupOverride] = useState<'FAVORABLE' | 'NEUTRAL' | 'NEGATIVE' | null>(null);
   const [startBattleToast, setStartBattleToast] = useState<string | null>(null);
   const [selectedOpponentLeague, setSelectedOpponentLeague] = useState<'AUTO' | LeagueType>('AUTO');
+
+  const hydrateLiveSimulatorFromSnapshot = (
+    payload: MidBattleSimUrlPayload,
+    bannerLabel?: string
+  ): boolean => {
+    const isProOrVip = webMembershipTier === 'pro' || webMembershipTier === 'vip';
+    if (!isProOrVip) {
+      setShowMembershipModal(true);
+      setMembershipStatusMsg(
+        '🧪 Interactive What-If Sandbox & Open-Moment-in-Simulator require Legend Pro ($3/$6)!'
+      );
+      return false;
+    }
+
+    const normLg = normalizeLeagueName(payload.lg);
+    const reqNames = payload.my.slice(0, 3).map((m) => m.n.trim().toLowerCase());
+    const matchedPreset = gblPresets.find((p) => {
+      if (normalizeLeagueName(p.league) !== normLg || p.pokemon.length < reqNames.length) return false;
+      const pNames = p.pokemon.map((m) => m.name.trim().toLowerCase());
+      return reqNames.every((rn, idx) => pNames[idx] === rn);
+    });
+
+    if (matchedPreset) {
+      setEphemeralSimPreset(null);
+      setGblSelectedPresetId(matchedPreset.id);
+    } else {
+      const members: TeamMember[] = payload.my.slice(0, 3).map((slot, sIdx) => {
+        const rec = getRecommendedMovesForPokemon(slot.n, normLg, slot.iv);
+        const resolved = findPokemonByName(slot.n);
+        const isShad = /^shadow\s+/i.test(slot.n) || slot.n.toLowerCase().includes('(shadow)');
+        const baseName = resolved?.name || slot.n;
+        const finalName = isShad && !/shadow/i.test(baseName) ? `Shadow ${baseName}` : baseName;
+        const fallbackStats = resolved || Object.values(POKEMON_DATABASE)[0];
+        const effCp =
+          slot.cp ||
+          rec?.cp ||
+          computeEffectiveStatsForLeague(fallbackStats, normLg, undefined, slot.iv, isShad).resolvedCp ||
+          1500;
+        const fmObj = resolveFastMove(fallbackStats, slot.fm || rec?.fastMove);
+        return {
+          id: `ephemeral-slot-${sIdx}`,
+          name: finalName,
+          cp: effCp,
+          fastMove: slot.fm || rec?.fastMove || fmObj.name,
+          chargedMove1: slot.c1 || rec?.chargedMove1 || fallbackStats.chargedMoves[0]?.name || 'Body Slam',
+          chargedMove2: slot.c2 || rec?.chargedMove2 || fallbackStats.chargedMoves[1]?.name || 'Return',
+          ivs: slot.iv || rec?.defaultIvs || '0/15/15'
+        };
+      });
+      setEphemeralSimPreset({
+        id: 'ephemeral-sim-snapshot',
+        name: 'Replay Snapshot Team',
+        league: normLg,
+        combatMode: 'gbl',
+        pokemon: members
+      });
+    }
+
+    if (appCombatMode !== 'gbl') {
+      setAppCombatModeState('gbl');
+      try {
+        localStorage.setItem('gbl_app_combat_mode', 'gbl');
+      } catch {}
+    }
+
+    const oppArr = payload.opp.slice(0, 3);
+    const safeUIdx = Math.min(payload.st.uIdx, Math.max(0, payload.my.length - 1));
+    const safeOIdx = Math.min(payload.st.oIdx, Math.max(0, oppArr.length - 1));
+    const actOppName = oppArr[safeOIdx] || oppArr[0] || 'Azumarill';
+    const cleanOppKey = actOppName
+      .replace(/^Shadow\s+/i, '')
+      .replace(/\s*\(Shadow\)/i, '')
+      .trim();
+
+    setSelectedOpponentLeague(normLg);
+    setScannedOpponents(oppArr);
+    setActiveUserSlotIndex(safeUIdx);
+    setActiveOpponentSlotIndex(safeOIdx);
+    setActiveOpponentKey(cleanOppKey);
+    setIsOpponentShadow(/shadow/i.test(actOppName));
+    setUserSlotHpPct([...payload.st.uHp]);
+    setOppSlotHpPct([...payload.st.oHp]);
+    setPlayerFaintedSlots(payload.st.uHp.map((h) => h <= 0));
+    setOppFaintedSlots(payload.st.oHp.map((h) => h <= 0));
+    setPlayerPokeballCount(Math.max(1, payload.st.uHp.filter((h) => h > 0).length));
+    setOppPokeballCount(Math.max(1, payload.st.oHp.filter((h) => h > 0).length));
+    setUserSlotEnergy([...payload.st.uE]);
+    setOppSlotEnergy([...payload.st.oE]);
+    setUserEnergy(payload.st.uE[safeUIdx] ?? 0);
+    setOppEnergy(payload.st.oE[safeOIdx] ?? 0);
+    setPlayerSlotEverOnField(
+      [0, 1, 2].map(
+        (i) => i === safeUIdx || (payload.st.uHp[i] ?? 100) < 100 || (payload.st.uE[i] ?? 0) > 0
+      )
+    );
+    setUserShields(payload.st.uSh);
+    setOppShields(payload.st.oSh);
+    const now = Date.now();
+    setNowMs(now);
+    setPlayerSwapEndTimeMs(payload.st.uSwSec > 0 ? now + payload.st.uSwSec * 1000 : 0);
+    setOppSwapEndTimeMs(payload.st.oSwSec > 0 ? now + payload.st.oSwSec * 1000 : 0);
+    setIsWaitingOpponent(false);
+    setIsBattleActive(true);
+    setReplayLogEntry(null);
+    setSiteView('app');
+    setActiveTab('simulator');
+    setHydratedSimBanner(
+      bannerLabel ||
+        `🧪 Loaded Replay Moment${payload.t != null ? ` (@${Math.round(payload.t)}s)` : ''} — Live What-If Arena Ready!`
+    );
+    return true;
+  };
+
+  useEffect(() => {
+    if (!pendingUrlSimState) return;
+    const isProOrVip = webMembershipTier === 'pro' || webMembershipTier === 'vip';
+    const cleanSimUrlParam = () => {
+      try {
+        const u = new URL(window.location.href);
+        if (u.searchParams.has('simState')) {
+          u.searchParams.delete('simState');
+          window.history.replaceState(null, '', `${u.pathname}${u.search}${u.hash}`);
+        }
+      } catch {}
+    };
+    if (isProOrVip) {
+      hydrateLiveSimulatorFromSnapshot(pendingUrlSimState);
+      setPendingUrlSimState(null);
+      cleanSimUrlParam();
+      return;
+    }
+    const hasCreds = Boolean(
+      localStorage.getItem('sspvp_vault_session') || localStorage.getItem('gbl_web_unlock_key_v700')
+    );
+    if (!hasCreds) {
+      setShowMembershipModal(true);
+      setMembershipStatusMsg(
+        '🧪 Interactive What-If Sandbox & Open-Moment-in-Simulator require Legend Pro ($3/$6)!'
+      );
+      setPendingUrlSimState(null);
+      cleanSimUrlParam();
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setShowMembershipModal(true);
+      setMembershipStatusMsg(
+        '🧪 Interactive What-If Sandbox & Open-Moment-in-Simulator require Legend Pro ($3/$6)!'
+      );
+      setPendingUrlSimState(null);
+      cleanSimUrlParam();
+    }, 2500);
+    return () => window.clearTimeout(timer);
+  }, [pendingUrlSimState, webMembershipTier]);
 
   // Scrape GBL Season dates from ScrapedDuck API on startup
   useEffect(() => {
@@ -8101,7 +8315,7 @@ export default function App() {
                     backgroundColor: `${activeTheme.accentHex}1A`
                   }}
                 >
-                  v7.98 • Android Native Overlay
+                  v8.00 • Android Native Overlay
                 </span>
                 {/* Main Banner Active Mode Emblem & Badge (GBL Shield vs Battle Frontier Star Emblem) */}
                 <button
@@ -8398,6 +8612,34 @@ export default function App() {
             TAB 1: INTERACTIVE BATTLE ARENA & FLOATING OVERLAY SIMULATOR
            ========================================================================= */}
         {activeTab === 'simulator' && (
+          <>
+          {hydratedSimBanner && (
+            <div className="mb-4 px-3.5 py-2 rounded-xl bg-sky-500/15 border border-sky-400/45 text-sky-100 text-xs flex items-center justify-between gap-2 flex-wrap">
+              <span className="font-bold">{hydratedSimBanner}</span>
+              <div className="flex items-center gap-2">
+                {ephemeralSimPreset && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEphemeralSimPreset(null);
+                      setHydratedSimBanner(null);
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-600 text-slate-200 font-bold text-[11px]"
+                  >
+                    ↺ Restore Saved Team
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setHydratedSimBanner(null)}
+                  className="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 font-bold text-[11px]"
+                  title="Dismiss banner"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+          )}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             
             {/* Left: Phone Screen Canvas with Floating HUD */}
@@ -11229,6 +11471,7 @@ export default function App() {
 
             </div>
           </div>
+          </>
         )}
 
         {/* =========================================================================
@@ -18680,6 +18923,28 @@ export default function App() {
           const negCount = filteredLogs.filter((e) => e.leadMatchup === 'NEGATIVE').length;
           const aggregateWae = calculateAggregateWAE(filteredLogs, presets);
 
+          const aiTimelineByBattleId = new Map<string, BattleTimelineEvent[]>();
+          aiTrainingLogs.forEach((rec) => {
+            if (rec?.battleId && Array.isArray(rec.timelineEvents) && rec.timelineEvents.length > 0) {
+              aiTimelineByBattleId.set(rec.battleId, rec.timelineEvents);
+            }
+          });
+          const coachAuditByEntryId = new Map<string, BattleCoachAuditSummary>();
+          const spotlightInputs = filteredLogs.map((entry) => {
+            const audit =
+              entry.coachAudit ||
+              resolveLogEntryCoachAudit(entry, presets, aiTimelineByBattleId.get(entry.id) || null);
+            if (audit) {
+              coachAuditByEntryId.set(entry.id, audit);
+            }
+            return {
+              id: entry.id,
+              timestampMs: entry.timestampMs,
+              coachAudit: audit
+            };
+          });
+          const freeSpotlightIds = computeFreeSetSpotlightIdsWeb(spotlightInputs);
+
           // Group filtered logs by day for daily section headers with WAE
           const groupedByDay: Array<{ dayLabel: string; entries: WebBattleLogEntry[] }> = [];
           const dayMap = new Map<string, WebBattleLogEntry[]>();
@@ -19766,6 +20031,218 @@ export default function App() {
                             </span>
                           </div>
 
+                          {(() => {
+                            const daySetVis = resolveCoachingVisibility(webMembershipTier, false);
+                            if (!daySetVis.canViewSetAudit && !daySetVis.showSetAuditTeaser) return null;
+                            const daySets: Array<{
+                              grp: { setId: string; setNumberInDay: number; entries: WebBattleLogEntry[] };
+                              entriesWithAudit: WebBattleLogEntry[];
+                              report: SetCoachAuditReport;
+                            }> = groupDayBattlesIntoCoachSets(dayGroup.entries, dayGroup.dayLabel).flatMap((grp) => {
+                              const entriesWithAudit: WebBattleLogEntry[] = grp.entries.map((ge) => ({
+                                ...ge,
+                                coachAudit: coachAuditByEntryId.get(ge.id) || ge.coachAudit || null
+                              }));
+                              const report = auditFiveBattleSet({
+                                setId: grp.setId,
+                                setNumberInDay: grp.setNumberInDay,
+                                entries: entriesWithAudit
+                              });
+                              return report ? [{ grp, entriesWithAudit, report }] : [];
+                            });
+                            if (daySets.length === 0) return null;
+
+                            if (daySetVis.canViewSetAudit) {
+                              return (
+                                <div className="space-y-2">
+                                  {daySets.map(({ grp, entriesWithAudit, report: rep }) => {
+                                    const shareMsg = setShareStatusMsg[rep.setId];
+                                    return (
+                                      <div
+                                        key={rep.setId}
+                                        className="rounded-xl border border-amber-400/35 bg-slate-950/90 p-3 space-y-2 text-xs shadow-lg"
+                                      >
+                                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                                          <div className="flex items-center gap-2 flex-wrap">
+                                            <span className="px-2 py-0.5 rounded-md font-extrabold text-[10.5px] bg-amber-500/20 text-amber-200 border border-amber-400/40">
+                                              🎓 Set #{rep.setNumberInDay} Audit ({rep.recordLabel}) • Grade {rep.setGrade}
+                                            </span>
+                                            <span
+                                              className={`px-2 py-0.5 rounded-md font-bold text-[10px] border ${
+                                                rep.timingGrade === 'S' || rep.timingGrade === 'A'
+                                                  ? 'bg-emerald-500/15 text-emerald-300 border-emerald-400/40'
+                                                  : rep.timingGrade === 'B' || rep.timingGrade === 'C'
+                                                  ? 'bg-amber-500/15 text-amber-200 border-amber-400/40'
+                                                  : 'bg-rose-500/15 text-rose-300 border-rose-400/40'
+                                              }`}
+                                            >
+                                              ⏱️ Timing {rep.timingGrade} ({rep.timingAccuracyPct}% • -{rep.totalAvoidableTurnsLeaked}T)
+                                            </span>
+                                            {rep.estimatedWinsSwungByLeaks > 0 && (
+                                              <span className="px-2 py-0.5 rounded-md font-bold text-[10px] bg-rose-500/15 text-rose-200 border border-rose-400/40">
+                                                🔥 {rep.estimatedWinsSwungByLeaks} Flip-Eligible Loss
+                                              </span>
+                                            )}
+                                          </div>
+                                          <button
+                                            type="button"
+                                            onClick={async () => {
+                                              if (!webScreenName.trim() && !webUnlockKey.trim() && !webSessionToken.trim()) {
+                                                setShowMembershipModal(true);
+                                                setMembershipStatusMsg('🎬 Sign in with your VIP Vault account to publish /watch/set/ Highlight Reels!');
+                                                return;
+                                              }
+                                              setSetShareStatusMsg((prev) => ({
+                                                ...prev,
+                                                [rep.setId]: '⏳ Creating Reel...'
+                                              }));
+                                              try {
+                                                const cleanName = webScreenName.trim() || 'Trainer';
+                                                const res = await fetch('https://dvr.silphscopepvp.com/v1/replays/share-set', {
+                                                  method: 'POST',
+                                                  credentials: 'include',
+                                                  headers: {
+                                                    'Content-Type': 'application/json',
+                                                    'X-SilphScope-Client-Key': CLIENT_INGEST_KEY_PUBLIC,
+                                                    'X-Trainer-Screen-Name': cleanName,
+                                                    ...(webSessionToken ? { 'X-Vault-Session': webSessionToken } : {}),
+                                                    ...(webUnlockKey.trim()
+                                                      ? { 'X-SilphScope-Unlock-Key': webUnlockKey.trim().toUpperCase() }
+                                                      : {})
+                                                  },
+                                                  body: JSON.stringify({
+                                                    league: rep.league,
+                                                    screenName: cleanName,
+                                                    unlockKey: webUnlockKey.trim().toUpperCase(),
+                                                    sessionToken: webSessionToken,
+                                                    setAudit: rep,
+                                                    battles: grp.entries.map((ge, bIdx) => {
+                                                      const matchedP = presets.find(
+                                                        (p) =>
+                                                          (ge.presetId && p.id === ge.presetId) ||
+                                                          (ge.userTeamName &&
+                                                            p.name.toLowerCase() === ge.userTeamName.toLowerCase())
+                                                      );
+                                                      const myMons =
+                                                        ge.userPokemon && ge.userPokemon.length > 0
+                                                          ? ge.userPokemon
+                                                          : matchedP?.pokemon.map((p) => p.name) || [];
+                                                      const bAudit = entriesWithAudit[bIdx]?.coachAudit || null;
+                                                      return {
+                                                        battleId: ge.id,
+                                                        league: ge.league,
+                                                        result: ge.result,
+                                                        timestampMs: ge.timestampMs,
+                                                        userPokemon: myMons.slice(0, 3),
+                                                        opponents: (ge.opponents || []).slice(0, 3),
+                                                        coachAudit: bAudit
+                                                      };
+                                                    })
+                                                  })
+                                                });
+                                                const data = await res.json().catch(() => null);
+                                                if (res.ok && data?.ok && data.shareUrl) {
+                                                  navigator.clipboard?.writeText(data.shareUrl).catch(() => {});
+                                                  setSetShareStatusMsg((prev) => ({
+                                                    ...prev,
+                                                    [rep.setId]: '✅ Copied Set Reel!'
+                                                  }));
+                                                  setStartBattleToast(`🎬 Set Reel created & copied: ${data.shareUrl}`);
+                                                  window.setTimeout(() => setStartBattleToast(null), 3500);
+                                                } else {
+                                                  setSetShareStatusMsg((prev) => ({
+                                                    ...prev,
+                                                    [rep.setId]: `❌ ${data?.error || `HTTP ${res.status}`}`
+                                                  }));
+                                                }
+                                              } catch {
+                                                setSetShareStatusMsg((prev) => ({
+                                                  ...prev,
+                                                  [rep.setId]: '⚠️ Network error'
+                                                }));
+                                              }
+                                            }}
+                                            className="px-2.5 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/50 text-sky-200 font-extrabold text-[10.5px] transition"
+                                          >
+                                            {shareMsg || '🎬 Share Set Reel'}
+                                          </button>
+                                        </div>
+
+                                        <div className="font-bold text-slate-100 text-[11.5px]">
+                                          {rep.coachingHeadline}
+                                        </div>
+                                        <ul className="space-y-0.5 text-[10.5px] text-slate-300 list-disc list-inside">
+                                          {rep.coachingBullets.map((b, bi) => (
+                                            <li key={bi}>{b}</li>
+                                          ))}
+                                        </ul>
+
+                                        {rep.topMoments.length > 0 && (
+                                          <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+                                            <span className="text-[10px] font-bold text-slate-400 uppercase">
+                                              Top Moments:
+                                            </span>
+                                            {rep.topMoments.map((m, mi) => (
+                                              <button
+                                                key={`${m.battleId}-${m.tSec}-${mi}`}
+                                                type="button"
+                                                onClick={() => {
+                                                  const target = dayGroup.entries.find((e) => e.id === m.battleId);
+                                                  if (target) {
+                                                    setReplayLogEntry(target);
+                                                    setReplayUserIdx(0);
+                                                    setReplayOppIdx(0);
+                                                    setReplayOppShadow(false);
+                                                  }
+                                                }}
+                                                title={`${m.headline} • Alt: ${m.bestAltSummary}`}
+                                                className={`px-2 py-0.5 rounded-md text-[10px] font-bold border transition ${
+                                                  m.verdict === 'SOUND_EV_PUNISH'
+                                                    ? 'bg-amber-500/15 border-amber-400/40 text-amber-200 hover:bg-amber-500/25'
+                                                    : m.deltaFog < 0
+                                                    ? 'bg-rose-500/15 border-rose-400/40 text-rose-200 hover:bg-rose-500/25'
+                                                    : 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/25'
+                                                }`}
+                                              >
+                                                #{m.battleIndexInSet} vs {m.opponentLead} @{Math.round(m.tSec)}s {m.badge}
+                                              </button>
+                                            ))}
+                                          </div>
+                                        )}
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              );
+                            }
+
+                            return (
+                              <div className="space-y-1.5">
+                                {daySets.map(({ report: rep }) => (
+                                  <button
+                                    key={rep.setId}
+                                    type="button"
+                                    onClick={() => {
+                                      setShowMembershipModal(true);
+                                      setMembershipStatusMsg(
+                                        '🎓 Unlock Automated 5-Battle Set Coach Audits, /watch/set Highlight Reels & External Coach ?reviewToken= Links in VIP / Coach!'
+                                      );
+                                    }}
+                                    className="w-full text-left px-3 py-2 rounded-xl bg-slate-950/85 border border-amber-400/35 hover:border-amber-400/70 text-[11px] font-bold text-amber-200 flex items-center justify-between gap-2 flex-wrap transition"
+                                  >
+                                    <span>
+                                      🔒 Set #{rep.setNumberInDay} ({rep.recordLabel}) Coach Audit Ready: Grade {rep.setGrade} •{' '}
+                                      {rep.topMoments.length} Key Moments
+                                    </span>
+                                    <span className="text-[10px] text-sky-300">
+                                      Unlock VIP / Coach Set Audits &amp; /watch/set Reels ↗
+                                    </span>
+                                  </button>
+                                ))}
+                              </div>
+                            );
+                          })()}
+
                           {dayGroup.entries.map((entry) => {
                             const isWin = entry.result === 'WIN';
                             const leadLabel =
@@ -20014,6 +20491,80 @@ export default function App() {
                                       </span>
                                     )}
                                   </div>
+                                  {(() => {
+                                    const entryAudit = coachAuditByEntryId.get(entry.id);
+                                    if (!entryAudit) return null;
+                                    const mt = entryAudit.moveTiming;
+                                    if (mt.eligibleCount === 0 && entryAudit.inflections.length === 0) return null;
+                                    const vis = resolveCoachingVisibility(webMembershipTier, freeSpotlightIds.has(entry.id));
+                                    const topInf = entryAudit.inflections.slice().sort((a, b) => {
+                                      const sa = Math.max(Math.abs(a.deltaFog), Math.abs(a.deltaHind) * 0.85);
+                                      const sb = Math.max(Math.abs(b.deltaFog), Math.abs(b.deltaHind) * 0.85);
+                                      return sb - sa;
+                                    })[0];
+                                    return (
+                                      <div className="pt-0.5 flex items-center gap-1.5 flex-wrap">
+                                        {mt.eligibleCount > 0 && (
+                                          vis.showTimingGrade ? (
+                                            <span
+                                              className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold border ${
+                                                mt.grade === 'S' || mt.grade === 'A'
+                                                  ? 'bg-emerald-500/15 text-emerald-300 border-emerald-400/40'
+                                                  : mt.grade === 'B' || mt.grade === 'C'
+                                                  ? 'bg-amber-500/15 text-amber-300 border-amber-400/40'
+                                                  : 'bg-rose-500/15 text-rose-300 border-rose-400/40'
+                                              }`}
+                                              title={`Optimal: ${mt.optimalCount}/${mt.eligibleCount} • Tactical: ${mt.tacticalOverrideCount} • Free Turns Denied: ${mt.freeTurnsDenied}`}
+                                            >
+                                              ⏱️ Timing: {mt.grade} ({mt.optimalOrTacticalPct}% • -{mt.avoidableTurnsLeaked}T)
+                                            </span>
+                                          ) : (
+                                            <button
+                                              type="button"
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                setShowMembershipModal(true);
+                                                setMembershipStatusMsg('⏱️ Optimal Fast-Move Timing Grades (S–D) & Leak Breakdown unlock permanently with Lifetime Supporter ($2 one-time) or Alumni status!');
+                                              }}
+                                              className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-900/90 text-slate-300 border border-slate-700 hover:border-amber-400/50 transition"
+                                            >
+                                              🔒 Timing: {mt.avoidableTurnsLeaked > 0 ? `${mt.avoidableTurnsLeaked}T Leaked` : `${mt.eligibleCount} Throws`} ($2 Supporter)
+                                            </button>
+                                          )
+                                        )}
+                                        {entryAudit.inflections.length > 0 && (
+                                          vis.maxInflections > 0 && topInf ? (
+                                            <span
+                                              className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold border ${
+                                                topInf.verdict === 'SOUND_EV_PUNISH'
+                                                  ? 'bg-amber-500/15 text-amber-200 border-amber-400/40'
+                                                  : topInf.deltaFog < 0
+                                                  ? 'bg-rose-500/15 text-rose-300 border-rose-400/40'
+                                                  : 'bg-emerald-500/15 text-emerald-300 border-emerald-400/40'
+                                              }`}
+                                              title={`${topInf.actualSummary} • Alt: ${topInf.bestAltSummary}`}
+                                            >
+                                              {vis.isFreeSetSpotlight ? '🎁 Set Spotlight • ' : ''}
+                                              {topInf.badge} {topInf.deltaFog >= 0 ? '+' : ''}
+                                              {Math.round(topInf.deltaFog * 100)}% EV @{Math.round(topInf.tSec)}s
+                                            </span>
+                                          ) : (
+                                            <button
+                                              type="button"
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                setShowMembershipModal(true);
+                                                setMembershipStatusMsg('📈 Per-Battle Top Inflection unlocks in Lifetime Supporter ($2), and Full Win-Probability Curves + All Turning Points unlock in Legend Pro ($3 Intro / $6 Season)!');
+                                              }}
+                                              className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-900/90 text-slate-300 border border-slate-700 hover:border-sky-400/50 transition"
+                                            >
+                                              🔒 {entryAudit.inflections.length} Turning Point(s)
+                                            </button>
+                                          )
+                                        )}
+                                      </div>
+                                    );
+                                  })()}
                                   {/* v3.50 Permanent Main Log Summary Badges: Final HP/Shields + First Swap Actor & Switch Advantage */}
                                   <div className="pt-0.5 flex items-center gap-2 flex-wrap text-[10.5px] text-slate-300 font-mono">
                                     <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-800">
@@ -20486,6 +21037,692 @@ export default function App() {
                           </button>
                         </div>
                       )}
+
+                      {/* Phase 1 Coach Review Panel (#4 Move Timing + #3a Dual-Lens Win-Prob Sparkline + #5a Auto Annotations) */}
+                      {(() => {
+                        const modalAiEvs =
+                          aiTrainingLogs.find((a) => a.battleId === replayLogEntry.id)?.timelineEvents || null;
+                        const modalAudit = resolveLogEntryCoachAudit(replayLogEntry, presets, modalAiEvs);
+                        if (!modalAudit) return null;
+                        const modalSpotlightIds = computeFreeSetSpotlightIdsWeb(
+                          battleLogs.map((b) => ({
+                            id: b.id,
+                            timestampMs: b.timestampMs,
+                            coachAudit:
+                              b.coachAudit ||
+                              resolveLogEntryCoachAudit(
+                                b,
+                                presets,
+                                aiTrainingLogs.find((a) => a.battleId === b.id)?.timelineEvents || null
+                              )
+                          }))
+                        );
+                        const modalVis = resolveCoachingVisibility(
+                          webMembershipTier,
+                          modalSpotlightIds.has(replayLogEntry.id)
+                        );
+                        const mt = modalAudit.moveTiming;
+                        const curve = modalAudit.winProbCurve;
+                        const maxCurveT = Math.max(10, curve[curve.length - 1]?.tSec || 90);
+                        const svgW = 420;
+                        const svgH = 56;
+                        const toX = (t: number) => Math.max(4, Math.min(svgW - 4, 4 + (t / maxCurveT) * (svgW - 8)));
+                        const toY = (w: number) => Math.max(4, Math.min(svgH - 4, 4 + (1 - w) * (svgH - 8)));
+                        const fogPath =
+                          curve.length >= 2
+                            ? curve.map((pt, i) => `${i === 0 ? 'M' : 'L'}${toX(pt.tSec).toFixed(1)},${toY(pt.wFog).toFixed(1)}`).join(' ')
+                            : '';
+                        const hindPath =
+                          curve.length >= 2
+                            ? curve.map((pt, i) => `${i === 0 ? 'M' : 'L'}${toX(pt.tSec).toFixed(1)},${toY(pt.wHind).toFixed(1)}`).join(' ')
+                            : '';
+                        const unlockedInfs =
+                          modalVis.maxInflections > 0
+                            ? modalAudit.inflections
+                                .slice()
+                                .sort((a, b) => {
+                                  const sa = Math.max(Math.abs(a.deltaFog), Math.abs(a.deltaHind) * 0.85);
+                                  const sb = Math.max(Math.abs(b.deltaFog), Math.abs(b.deltaHind) * 0.85);
+                                  return sb - sa;
+                                })
+                                .slice(0, modalVis.maxInflections)
+                                .sort((a, b) => a.tSec - b.tSec)
+                            : [];
+
+                        return (
+                          <div className="relative z-10 rounded-xl border border-slate-800 bg-slate-950/85 p-3 space-y-2 text-xs">
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                              <span className="font-extrabold text-sky-300 text-[11px] uppercase tracking-wide">
+                                🧠 Coach Review &amp; Move-Timing Audit
+                              </span>
+                              {mt.eligibleCount > 0 && (
+                                modalVis.showTimingGrade ? (
+                                  <span
+                                    className={`px-2 py-0.5 rounded font-extrabold text-[10.5px] border ${
+                                      mt.grade === 'S' || mt.grade === 'A'
+                                        ? 'bg-emerald-500/15 text-emerald-300 border-emerald-400/40'
+                                        : mt.grade === 'B' || mt.grade === 'C'
+                                        ? 'bg-amber-500/15 text-amber-300 border-amber-400/40'
+                                        : 'bg-rose-500/15 text-rose-300 border-rose-400/40'
+                                    }`}
+                                  >
+                                    ⏱️ Grade {mt.grade} • {mt.optimalOrTacticalPct}% Opt ({mt.optimalCount}+{mt.tacticalOverrideCount}/{mt.eligibleCount}) • -{mt.avoidableTurnsLeaked}T / +{mt.freeTurnsDenied}T Denied
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setShowMembershipModal(true);
+                                      setMembershipStatusMsg('⏱️ Unlock Move-Timing Grades & per-throw leak breakdown forever in Lifetime Supporter ($2 one-time)!');
+                                    }}
+                                    className="px-2 py-0.5 rounded font-bold text-[10px] bg-slate-900 border border-slate-700 text-amber-300 hover:border-amber-400"
+                                  >
+                                    🔒 Timing: {mt.avoidableTurnsLeaked > 0 ? `${mt.avoidableTurnsLeaked}T Leaked` : `${mt.eligibleCount} Throws`} — Unlock ($2 Supporter)
+                                  </button>
+                                )
+                              )}
+                            </div>
+
+                            {modalVis.showTimingGrade && mt.throws.length > 0 && (
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                {mt.throws.map((th, idx) => (
+                                  <span
+                                    key={`${th.tSec}-${idx}`}
+                                    title={th.note}
+                                    className={`px-1.5 py-0.5 rounded font-mono text-[9.5px] border ${
+                                      th.verdict === 'OPTIMAL'
+                                        ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-200'
+                                        : th.verdict === 'TACTICAL_OVERRIDE'
+                                        ? 'bg-sky-500/15 border-sky-500/35 text-sky-200'
+                                        : th.verdict === 'UNVERIFIED_VISION'
+                                        ? 'bg-slate-800 border-slate-700 text-slate-400'
+                                        : 'bg-rose-500/15 border-rose-500/40 text-rose-200'
+                                    }`}
+                                  >
+                                    @{Math.round(th.tSec)}s {th.moveName.slice(0, 12)} (
+                                    {th.verdict === 'OPTIMAL'
+                                      ? `Opt ${th.tapsInPhase}F`
+                                      : th.verdict === 'TACTICAL_OVERRIDE'
+                                      ? 'Tact OK'
+                                      : th.verdict === 'UNVERIFIED_VISION'
+                                      ? 'Unverif'
+                                      : `-${th.avoidableTurnsLeaked}T`}
+                                    )
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+
+                            {modalVis.showFullCurve && curve.length >= 2 && (
+                              <div className="space-y-1">
+                                <div className="flex items-center justify-between text-[10px] text-slate-400">
+                                  <span>📈 Win-Prob Curve (Solid: Fog EV • Dashed: Hindsight)</span>
+                                  <span>50% Neutral</span>
+                                </div>
+                                <svg
+                                  viewBox={`0 0 ${svgW} ${svgH}`}
+                                  className="w-full h-14 rounded-lg bg-slate-900/90 border border-slate-800"
+                                >
+                                  <line
+                                    x1="4"
+                                    y1={svgH / 2}
+                                    x2={svgW - 4}
+                                    y2={svgH / 2}
+                                    stroke="#334155"
+                                    strokeDasharray="3 3"
+                                    strokeWidth="1"
+                                  />
+                                  {hindPath && (
+                                    <path d={hindPath} fill="none" stroke="#94a3b8" strokeWidth="1.25" strokeDasharray="4 3" opacity="0.7" />
+                                  )}
+                                  {fogPath && (
+                                    <path d={fogPath} fill="none" stroke="#38bdf8" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                                  )}
+                                  {unlockedInfs.map((inf) => (
+                                    <circle
+                                      key={inf.id}
+                                      cx={toX(inf.tSec)}
+                                      cy={toY(inf.wAfterFog)}
+                                      r="4"
+                                      fill={
+                                        inf.verdict === 'SOUND_EV_PUNISH'
+                                          ? '#facc15'
+                                          : inf.deltaFog < 0
+                                          ? '#f43f5e'
+                                          : '#34d399'
+                                      }
+                                      stroke="#020617"
+                                      strokeWidth="1.2"
+                                    >
+                                      <title>{`${inf.badge} @${inf.tSec}s: ${inf.actualSummary}`}</title>
+                                    </circle>
+                                  ))}
+                                </svg>
+                              </div>
+                            )}
+
+                            {unlockedInfs.length > 0 ? (
+                              <div className="space-y-1.5">
+                                {(() => {
+                                  const matchedPresetForWhatIf = presets.find(
+                                    (p) =>
+                                      (replayLogEntry.presetId && p.id === replayLogEntry.presetId) ||
+                                      (replayLogEntry.userTeamName &&
+                                        p.name.toLowerCase() === replayLogEntry.userTeamName.toLowerCase())
+                                  );
+                                  const modalMyMonsForWhatIf =
+                                    replayLogEntry.userPokemon && replayLogEntry.userPokemon.length > 0
+                                      ? replayLogEntry.userPokemon
+                                      : matchedPresetForWhatIf?.pokemon.map((p) => p.name) || [];
+                                  const rawEvsForWhatIf =
+                                    replayLogEntry.timelineEvents && replayLogEntry.timelineEvents.length > 0
+                                      ? replayLogEntry.timelineEvents
+                                      : modalAiEvs || [];
+                                  const buildSimPayload = (
+                                    st: MidBattleCompactState,
+                                    tSecVal: number
+                                  ): MidBattleSimUrlPayload => ({
+                                    v: 1,
+                                    lg: replayLogEntry.league,
+                                    t: tSecVal,
+                                    my: modalMyMonsForWhatIf.slice(0, 3).map((nm, idx) => {
+                                      const slot = matchedPresetForWhatIf?.pokemon?.[idx];
+                                      return {
+                                        n: nm,
+                                        ...(slot?.cp ? { cp: slot.cp } : {}),
+                                        ...(slot?.ivs ? { iv: slot.ivs } : {}),
+                                        ...(slot?.fastMove ? { fm: slot.fastMove } : {}),
+                                        ...(slot?.chargedMove1 ? { c1: slot.chargedMove1 } : {}),
+                                        ...(slot?.chargedMove2 ? { c2: slot.chargedMove2 } : {})
+                                      };
+                                    }),
+                                    opp: (replayLogEntry.opponents || []).slice(0, 3),
+                                    st
+                                  });
+
+                                  return unlockedInfs.map((inf) => {
+                                    const isSandboxOpen =
+                                      modalVis.canUseInteractiveWhatIf && activeWhatIfInflectionId === inf.id;
+                                    const nearestEv = rawEvsForWhatIf.find(
+                                      (ev) => Math.abs((Number(ev.t) || 0) - inf.tSec) <= 1.0
+                                    );
+                                    const revealedOppAtT = Math.max(
+                                      1,
+                                      Math.min(
+                                        3,
+                                        (replayLogEntry.opponents || []).length >= 3 ? 2 : (replayLogEntry.opponents || []).length || 1
+                                      )
+                                    );
+                                    const whatIfEval =
+                                      isSandboxOpen && whatIfCustomState
+                                        ? evaluateCounterfactualWhatIfBranches({
+                                            myTeam: modalMyMonsForWhatIf,
+                                            oppTeam: replayLogEntry.opponents || [],
+                                            league: replayLogEntry.league,
+                                            preState: whatIfCustomState,
+                                            tSec: inf.tSec,
+                                            revealedOppCount: revealedOppAtT,
+                                            contextKind: inf.kind,
+                                            incomingOppMoveName:
+                                              inf.kind === 'SHIELD' || inf.kind === 'NO_SHIELD'
+                                                ? nearestEv?.inferredMoveName || null
+                                                : null,
+                                            myTeamSlots: matchedPresetForWhatIf?.pokemon,
+                                            oppObservedMoves: replayLogEntry.oppObservedMoves
+                                          })
+                                        : null;
+
+                                    return (
+                                      <div
+                                        key={inf.id}
+                                        className={`px-2 py-1.5 rounded-lg border text-[10.5px] space-y-1.5 ${
+                                          inf.verdict === 'SOUND_EV_PUNISH'
+                                            ? 'bg-amber-500/10 border-amber-400/35 text-amber-100'
+                                            : inf.deltaFog < 0
+                                            ? 'bg-rose-500/10 border-rose-400/35 text-rose-100'
+                                            : 'bg-emerald-500/10 border-emerald-400/35 text-emerald-100'
+                                        }`}
+                                      >
+                                        <div className="font-bold flex items-center justify-between gap-2">
+                                          <span>
+                                            {modalVis.isFreeSetSpotlight ? '🎁 Set Spotlight • ' : ''}@{Math.round(inf.tSec)}s{' '}
+                                            {inf.badge} {inf.actualSummary}
+                                          </span>
+                                          <span className="font-mono shrink-0">
+                                            {inf.deltaFog >= 0 ? '+' : ''}
+                                            {Math.round(inf.deltaFog * 100)}% EV
+                                            {Math.round(inf.deltaHind * 100) !== Math.round(inf.deltaFog * 100)
+                                              ? ` (${inf.deltaHind >= 0 ? '+' : ''}${Math.round(inf.deltaHind * 100)}% Hind)`
+                                              : ''}
+                                          </span>
+                                        </div>
+                                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                                          <span className="text-[10px] text-slate-300">Alt: {inf.bestAltSummary}</span>
+                                          {inf.stateSnapshot && (
+                                            modalVis.canUseInteractiveWhatIf ? (
+                                              <div className="flex items-center gap-1 flex-wrap">
+                                                <button
+                                                  type="button"
+                                                  onClick={() => {
+                                                    if (isSandboxOpen) {
+                                                      setActiveWhatIfInflectionId(null);
+                                                      setWhatIfCustomState(null);
+                                                    } else if (inf.stateSnapshot) {
+                                                      setActiveWhatIfInflectionId(inf.id);
+                                                      setWhatIfCustomState({
+                                                        ...inf.stateSnapshot,
+                                                        uHp: [...inf.stateSnapshot.uHp],
+                                                        oHp: [...inf.stateSnapshot.oHp],
+                                                        uE: [...inf.stateSnapshot.uE],
+                                                        oE: [...inf.stateSnapshot.oE]
+                                                      });
+                                                    }
+                                                  }}
+                                                  className="px-2 py-0.5 rounded bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/50 text-sky-200 font-bold text-[10px]"
+                                                >
+                                                  🔀 {isSandboxOpen ? 'Hide What-If' : 'Explore What-If'}
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => {
+                                                    if (!inf.stateSnapshot) return;
+                                                    hydrateLiveSimulatorFromSnapshot(
+                                                      buildSimPayload(inf.stateSnapshot, inf.tSec),
+                                                      `🧪 Loaded @${Math.round(inf.tSec)}s Turning Point vs ${
+                                                        replayLogEntry.opponents?.[inf.stateSnapshot.oIdx] || 'Opp'
+                                                      }`
+                                                    );
+                                                  }}
+                                                  className="px-2 py-0.5 rounded bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/50 text-emerald-200 font-bold text-[10px]"
+                                                >
+                                                  🧪 Open in Sim
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => {
+                                                    if (!inf.stateSnapshot) return;
+                                                    const origin =
+                                                      typeof window !== 'undefined'
+                                                        ? window.location.origin
+                                                        : 'https://silphscopepvp.com';
+                                                    const simUrl = buildOpenInSimulatorUrl(
+                                                      origin,
+                                                      buildSimPayload(inf.stateSnapshot, inf.tSec)
+                                                    );
+                                                    navigator.clipboard?.writeText(simUrl).catch(() => {});
+                                                    setStartBattleToast('🔗 Copied deep Simulator snapshot link!');
+                                                    window.setTimeout(() => setStartBattleToast(null), 2200);
+                                                  }}
+                                                  className="px-1.5 py-0.5 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 font-bold text-[10px]"
+                                                  title="Copy shareable Legend Pro Simulator snapshot link"
+                                                >
+                                                  🔗
+                                                </button>
+                                              </div>
+                                            ) : (
+                                              <button
+                                                type="button"
+                                                onClick={() => {
+                                                  setShowMembershipModal(true);
+                                                  setMembershipStatusMsg(
+                                                    '🧪 Unlock Interactive What-If Branching & Open-Moment-in-Simulator in Legend Pro ($3/$6)!'
+                                                  );
+                                                }}
+                                                className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-amber-300 hover:border-amber-400 font-bold text-[10px]"
+                                              >
+                                                🔒 Interactive What-If &amp; Open in Sim (Legend Pro)
+                                              </button>
+                                            )
+                                          )}
+                                        </div>
+
+                                        {isSandboxOpen && whatIfCustomState && whatIfEval && (
+                                          <div className="mt-1.5 p-2 rounded-lg bg-slate-950/90 border border-sky-500/35 space-y-2 text-[10px]">
+                                            <div className="flex items-center justify-between gap-1.5 flex-wrap pb-1.5 border-b border-slate-800">
+                                              <div className="flex items-center gap-1 flex-wrap">
+                                                <span className="text-slate-400 font-bold">You S:</span>
+                                                {[0, 1, 2].map((sVal) => (
+                                                  <button
+                                                    key={`ys-${sVal}`}
+                                                    type="button"
+                                                    onClick={() =>
+                                                      setWhatIfCustomState((prev) =>
+                                                        prev ? { ...prev, uSh: sVal } : prev
+                                                      )
+                                                    }
+                                                    className={`px-1.5 py-0.5 rounded font-mono font-bold border ${
+                                                      whatIfCustomState.uSh === sVal
+                                                        ? 'bg-sky-500/30 border-sky-400 text-white'
+                                                        : 'bg-slate-900 border-slate-700 text-slate-400'
+                                                    }`}
+                                                  >
+                                                    {sVal}
+                                                  </button>
+                                                ))}
+                                                <span className="text-slate-400 font-bold ml-1">Opp S:</span>
+                                                {[0, 1, 2].map((sVal) => (
+                                                  <button
+                                                    key={`os-${sVal}`}
+                                                    type="button"
+                                                    onClick={() =>
+                                                      setWhatIfCustomState((prev) =>
+                                                        prev ? { ...prev, oSh: sVal } : prev
+                                                      )
+                                                    }
+                                                    className={`px-1.5 py-0.5 rounded font-mono font-bold border ${
+                                                      whatIfCustomState.oSh === sVal
+                                                        ? 'bg-amber-500/30 border-amber-400 text-white'
+                                                        : 'bg-slate-900 border-slate-700 text-slate-400'
+                                                    }`}
+                                                  >
+                                                    {sVal}
+                                                  </button>
+                                                ))}
+                                              </div>
+                                              <div className="flex items-center gap-1 flex-wrap">
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    setWhatIfCustomState((prev) => {
+                                                      if (!prev) return prev;
+                                                      const nextHp = [...prev.uHp];
+                                                      nextHp[prev.uIdx] = Math.max(5, (nextHp[prev.uIdx] ?? 100) - 10);
+                                                      return { ...prev, uHp: nextHp };
+                                                    })
+                                                  }
+                                                  className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-200 font-mono"
+                                                >
+                                                  HP-10
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    setWhatIfCustomState((prev) => {
+                                                      if (!prev) return prev;
+                                                      const nextHp = [...prev.uHp];
+                                                      nextHp[prev.uIdx] = Math.min(100, (nextHp[prev.uIdx] ?? 100) + 10);
+                                                      return { ...prev, uHp: nextHp };
+                                                    })
+                                                  }
+                                                  className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-200 font-mono"
+                                                >
+                                                  HP+10
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    setWhatIfCustomState((prev) => {
+                                                      if (!prev) return prev;
+                                                      const nextE = [...prev.uE];
+                                                      nextE[prev.uIdx] = Math.min(100, (nextE[prev.uIdx] ?? 0) + 10);
+                                                      return { ...prev, uE: nextE };
+                                                    })
+                                                  }
+                                                  className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-sky-200 font-mono"
+                                                >
+                                                  E+10
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    setWhatIfCustomState((prev) => {
+                                                      if (!prev) return prev;
+                                                      const nextE = [...prev.oE];
+                                                      nextE[prev.oIdx] = Math.min(100, (nextE[prev.oIdx] ?? 0) + 10);
+                                                      return { ...prev, oE: nextE };
+                                                    })
+                                                  }
+                                                  className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-amber-200 font-mono"
+                                                >
+                                                  OppE+10
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    inf.stateSnapshot &&
+                                                    setWhatIfCustomState({
+                                                      ...inf.stateSnapshot,
+                                                      uHp: [...inf.stateSnapshot.uHp],
+                                                      oHp: [...inf.stateSnapshot.oHp],
+                                                      uE: [...inf.stateSnapshot.uE],
+                                                      oE: [...inf.stateSnapshot.oE]
+                                                    })
+                                                  }
+                                                  className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300 font-bold"
+                                                >
+                                                  ↺ Reset
+                                                </button>
+                                              </div>
+                                            </div>
+                                            <div className="space-y-1">
+                                              {whatIfEval.branches.map((br) => (
+                                                <div
+                                                  key={br.id}
+                                                  className={`px-2 py-1 rounded border flex items-center justify-between gap-2 ${
+                                                    br.isRecommendedBest
+                                                      ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-100'
+                                                      : br.isActualChoice
+                                                      ? 'bg-sky-500/15 border-sky-400/45 text-sky-100'
+                                                      : 'bg-slate-900/75 border-slate-800 text-slate-200'
+                                                  }`}
+                                                >
+                                                  <div className="min-w-0 flex-1">
+                                                    <div className="font-bold flex items-center gap-1.5 flex-wrap">
+                                                      <span>{br.label}</span>
+                                                      {br.isRecommendedBest && (
+                                                        <span className="px-1 rounded bg-emerald-500/30 text-emerald-200 text-[9px]">
+                                                          ★ Best EV
+                                                        </span>
+                                                      )}
+                                                      {br.isActualChoice && (
+                                                        <span className="px-1 rounded bg-sky-500/30 text-sky-200 text-[9px]">
+                                                          ▶ Actual
+                                                        </span>
+                                                      )}
+                                                    </div>
+                                                    <div className="text-[9.5px] text-slate-300 truncate">{br.detail}</div>
+                                                  </div>
+                                                  <div className="flex items-center gap-1.5 shrink-0 font-mono">
+                                                    <div className="text-right">
+                                                      <div className="font-extrabold">
+                                                        {Math.round(br.wFog * 100)}% EV
+                                                      </div>
+                                                      <div className="text-[9px] text-slate-400">
+                                                        {Math.round(br.wHind * 100)}% Hind ({br.deltaVsActualFog >= 0 ? '+' : ''}
+                                                        {Math.round(br.deltaVsActualFog * 100)}%)
+                                                      </div>
+                                                    </div>
+                                                    <button
+                                                      type="button"
+                                                      onClick={() =>
+                                                        hydrateLiveSimulatorFromSnapshot(
+                                                          buildSimPayload(br.resultingState, inf.tSec),
+                                                          `🧪 Simulated What-If Branch: ${br.label}`
+                                                        )
+                                                      }
+                                                      className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-sky-600 border border-slate-600 text-white font-bold text-[9.5px]"
+                                                    >
+                                                      🧪 Sim
+                                                    </button>
+                                                  </div>
+                                                </div>
+                                              ))}
+                                            </div>
+                                          </div>
+                                        )}
+                                      </div>
+                                    );
+                                  });
+                                })()}
+                                {!modalVis.showFullCurve && modalAudit.inflections.length > unlockedInfs.length && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setShowMembershipModal(true);
+                                      setMembershipStatusMsg('📈 Unlock full Win-Probability curves, all battle turning points & Interactive What-If in Legend Pro!');
+                                    }}
+                                    className="w-full text-center py-1 rounded bg-slate-900 border border-slate-700 text-[10px] font-bold text-sky-300 hover:border-sky-400"
+                                  >
+                                    🔒 +{modalAudit.inflections.length - unlockedInfs.length} more turning point(s) &amp; full Win-Prob curve in Legend Pro
+                                  </button>
+                                )}
+                              </div>
+                            ) : (
+                              modalAudit.inflections.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setShowMembershipModal(true);
+                                    setMembershipStatusMsg('📈 Supporter unlocks Top-1 Inflection on every battle; Legend Pro unlocks full Win-Probability curves & all turning points!');
+                                  }}
+                                  className="w-full text-center py-1.5 rounded bg-slate-900 border border-slate-700 text-[10.5px] font-bold text-amber-300 hover:border-amber-400"
+                                >
+                                  🔒 {modalAudit.inflections.length} Turning Point(s) detected — Unlock in Supporter ($2) / Legend Pro ($3+)
+                                </button>
+                              )
+                            )}
+
+                            {(() => {
+                              const modalManualNotes = resolveCoachAnnotations(modalAudit).filter(
+                                (a) => a.authorRole !== 'auto_engine'
+                              );
+                              if (modalManualNotes.length === 0 && !modalVis.canAddSelfNotes) return null;
+                              return (
+                                <div className="pt-2 border-t border-slate-800/80 space-y-1.5">
+                                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                      📝 Self &amp; Coach Annotations ({modalManualNotes.length}/5)
+                                    </span>
+                                    {modalVis.canAddSelfNotes && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          const nextOpen = !selfNoteOpen;
+                                          setSelfNoteOpen(nextOpen);
+                                          if (nextOpen && unlockedInfs[0]) {
+                                            setSelfNoteSec(String(Math.round(unlockedInfs[0].tSec)));
+                                          }
+                                        }}
+                                        className="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/45 text-amber-200 font-bold text-[10px]"
+                                      >
+                                        {selfNoteOpen ? '✖ Cancel Note' : '📝 + Self-Note'}
+                                      </button>
+                                    )}
+                                  </div>
+
+                                  {modalManualNotes.map((ann) => (
+                                    <div
+                                      key={ann.id}
+                                      className="px-2.5 py-1.5 rounded-lg bg-slate-900/90 border border-slate-700/80 flex items-start justify-between gap-2 text-[10.5px]"
+                                    >
+                                      <div className="min-w-0 flex-1">
+                                        <div className="font-bold text-amber-200">
+                                          {ann.headline}{' '}
+                                          <span className="text-[9px] font-mono text-slate-400 uppercase">
+                                            [{ann.category}]
+                                          </span>
+                                        </div>
+                                        <div className="text-slate-200 break-words">{ann.detail}</div>
+                                      </div>
+                                      {modalVis.canAddSelfNotes && (
+                                        <button
+                                          type="button"
+                                          title="Delete Note"
+                                          onClick={() => {
+                                            const nextAudit = deleteManualReplayAnnotation(modalAudit, ann.id);
+                                            const updatedEntry: WebBattleLogEntry = {
+                                              ...replayLogEntry,
+                                              coachAudit: nextAudit,
+                                              updatedAt: Date.now()
+                                            };
+                                            setReplayLogEntry(updatedEntry);
+                                            saveBattleLogsToStorage(
+                                              battleLogs.map((b) => (b.id === updatedEntry.id ? updatedEntry : b))
+                                            );
+                                          }}
+                                          className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-rose-500/30 border border-slate-700 text-slate-300 text-[10px] shrink-0"
+                                        >
+                                          🗑️
+                                        </button>
+                                      )}
+                                    </div>
+                                  ))}
+
+                                  {modalVis.canAddSelfNotes && selfNoteOpen && (
+                                    <div className="p-2.5 rounded-lg bg-slate-900 border border-amber-400/40 space-y-2 text-[10.5px]">
+                                      <div className="flex items-center gap-2 flex-wrap">
+                                        <label className="text-slate-300 font-bold">
+                                          Time (s):
+                                          <input
+                                            type="number"
+                                            min={0}
+                                            max={600}
+                                            step={0.5}
+                                            value={selfNoteSec}
+                                            onChange={(e) => setSelfNoteSec(e.target.value)}
+                                            className="ml-1.5 w-16 bg-slate-950 border border-slate-700 rounded px-1.5 py-0.5 text-white font-mono"
+                                          />
+                                        </label>
+                                        <select
+                                          value={selfNoteCategory}
+                                          onChange={(e) =>
+                                            setSelfNoteCategory(
+                                              e.target.value as 'GENERAL' | 'SHIELD' | 'SWAP' | 'TIMING'
+                                            )
+                                          }
+                                          className="bg-slate-950 border border-slate-700 rounded px-2 py-0.5 text-white font-bold"
+                                        >
+                                          <option value="GENERAL">GENERAL</option>
+                                          <option value="SHIELD">SHIELD</option>
+                                          <option value="SWAP">SWAP</option>
+                                          <option value="TIMING">TIMING</option>
+                                        </select>
+                                      </div>
+                                      <div className="flex items-center gap-2">
+                                        <input
+                                          type="text"
+                                          maxLength={200}
+                                          value={selfNoteText}
+                                          onChange={(e) => setSelfNoteText(e.target.value)}
+                                          placeholder="Write your tactical takeaway or win-con note (max 200 chars)..."
+                                          className="flex-1 bg-slate-950 border border-slate-700 rounded px-2.5 py-1 text-white"
+                                        />
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            if (!selfNoteText.trim()) return;
+                                            const nextAudit = upsertManualReplayAnnotation(modalAudit, {
+                                              tSec: Number(selfNoteSec) || 0,
+                                              authorRole: 'trainer',
+                                              authorHandle: webScreenName || null,
+                                              category: selfNoteCategory,
+                                              detail: selfNoteText
+                                            });
+                                            const updatedEntry: WebBattleLogEntry = {
+                                              ...replayLogEntry,
+                                              coachAudit: nextAudit,
+                                              updatedAt: Date.now()
+                                            };
+                                            setReplayLogEntry(updatedEntry);
+                                            saveBattleLogsToStorage(
+                                              battleLogs.map((b) => (b.id === updatedEntry.id ? updatedEntry : b))
+                                            );
+                                            setSelfNoteText('');
+                                            setSelfNoteOpen(false);
+                                          }}
+                                          className="px-3 py-1 rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold shrink-0"
+                                        >
+                                          Save
+                                        </button>
+                                      </div>
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })()}
+                          </div>
+                        );
+                      })()}
 
                       {/* Interactive Overlay HUD Replica */}
                       <div
@@ -21421,7 +22658,7 @@ export default function App() {
           color: activeTheme.textSecondaryHex
         }}
       >
-        SilphScope PvP v7.98 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
+        SilphScope PvP v8.00 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
       </footer>
         </>
       )}

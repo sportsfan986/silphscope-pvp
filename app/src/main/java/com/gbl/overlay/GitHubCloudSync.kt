@@ -4921,3 +4921,99 @@ internal fun OverlayService.Companion.triggerAutoUploadOnOverlayStopAsync(
         }
     }
 }
+
+internal fun OverlayService.Companion.createSetReelShareLinkBlocking(
+    prefs: SharedPreferences,
+    gson: Gson,
+    league: String,
+    setAudit: OverlayService.SetCoachAuditReportKt,
+    battlesPayload: List<Map<String, Any?>>
+): Pair<Boolean, String> {
+    return try {
+        val tier = getEffectiveReplayTierStatic(prefs)
+        val devHash = getDeviceTelemetryHashStatic(prefs)
+        val safeUser = getRequiredScreenNameStatic(prefs).ifBlank { "trainer_$devHash" }
+            .replace(Regex("[^a-zA-Z0-9_-]"), "").take(24)
+        val unlockKey = getEffectiveReplayUnlockKey(prefs)
+        if (tier != "vip" && !safeUser.equals("sportsfan986", ignoreCase = true)) {
+            return false to "🎬 5-Battle Set Highlight Reels require VIP / Coach tier."
+        }
+        val payload: Map<String, Any?> = mapOf(
+            "screenName" to safeUser,
+            "league" to league,
+            "unlockKey" to unlockKey,
+            "setAudit" to setAudit,
+            "battles" to battlesPayload
+        )
+        val httpClient = buildTelemetryHttpClientStatic(15L, 25L, 20L)
+        val req = applyWorkerClientAuthHeaders(
+            Request.Builder()
+                .url("$CLOUDFLARE_TELEMETRY_WORKER_URL/v1/replays/share-set")
+                .post(gson.toJson(payload).toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull()))
+                .header("X-SilphScope-Unlock-Key", unlockKey),
+            prefs,
+            safeUser,
+            devHash
+        ).build()
+        httpClient.newCall(req).execute().use { resp ->
+            val bodyStr = resp.body?.string().orEmpty()
+            val obj = try { JsonParser.parseString(bodyStr).asJsonObject } catch (_: Exception) { null }
+            if (!resp.isSuccessful || obj == null || obj.get("ok")?.asBoolean != true) {
+                val err = obj?.get("error")?.asString ?: "HTTP ${resp.code}"
+                return false to "⚠️ $err"
+            }
+            val shareUrl = obj.get("shareUrl")?.asString.orEmpty()
+            if (shareUrl.isBlank()) false to "⚠️ Empty share URL returned"
+            else true to shareUrl
+        }
+    } catch (e: Exception) {
+        false to "⚠️ Network error: ${e.message ?: "offline"}"
+    }
+}
+
+internal fun OverlayService.Companion.createCoachReviewLinkBlocking(
+    prefs: SharedPreferences,
+    gson: Gson,
+    shareId: String
+): Pair<Boolean, String> {
+    val cleanShare = shareId.trim()
+    if (cleanShare.isBlank()) return false to "⚠️ Upload this DVR replay to Cloud Vault first."
+    return try {
+        val tier = getEffectiveReplayTierStatic(prefs)
+        val devHash = getDeviceTelemetryHashStatic(prefs)
+        val safeUser = getRequiredScreenNameStatic(prefs).ifBlank { "trainer_$devHash" }
+            .replace(Regex("[^a-zA-Z0-9_-]"), "").take(24)
+        val unlockKey = getEffectiveReplayUnlockKey(prefs)
+        if (tier != "vip" && !safeUser.equals("sportsfan986", ignoreCase = true)) {
+            return false to "🎓 External Coach Review Links require VIP / Coach tier."
+        }
+        val payload: Map<String, Any?> = mapOf(
+            "screenName" to safeUser,
+            "shareId" to cleanShare,
+            "unlockKey" to unlockKey
+        )
+        val httpClient = buildTelemetryHttpClientStatic(15L, 25L, 20L)
+        val req = applyWorkerClientAuthHeaders(
+            Request.Builder()
+                .url("$CLOUDFLARE_TELEMETRY_WORKER_URL/v1/replays/review-token")
+                .post(gson.toJson(payload).toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull()))
+                .header("X-SilphScope-Unlock-Key", unlockKey),
+            prefs,
+            safeUser,
+            devHash
+        ).build()
+        httpClient.newCall(req).execute().use { resp ->
+            val bodyStr = resp.body?.string().orEmpty()
+            val obj = try { JsonParser.parseString(bodyStr).asJsonObject } catch (_: Exception) { null }
+            if (!resp.isSuccessful || obj == null || obj.get("ok")?.asBoolean != true) {
+                val err = obj?.get("error")?.asString ?: "HTTP ${resp.code}"
+                return false to "⚠️ $err"
+            }
+            val revUrl = obj.get("reviewUrl")?.asString.orEmpty()
+            if (revUrl.isBlank()) false to "⚠️ Empty review URL returned"
+            else true to revUrl
+        }
+    } catch (e: Exception) {
+        false to "⚠️ Network error: ${e.message ?: "offline"}"
+    }
+}

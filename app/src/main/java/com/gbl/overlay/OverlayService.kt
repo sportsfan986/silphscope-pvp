@@ -93,8 +93,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "7.98"
-        const val APP_VERSION_CODE = 1798
+        const val APP_VERSION = "8.00"
+        const val APP_VERSION_CODE = 1800
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -2428,7 +2428,10 @@ class OverlayService : LifecycleService() {
             val firstSwapActor: String? = null, // "USER" | "OPP" | "NONE"
             val switchAdvantage: String? = null, // "WON" | "LOST" | "NEUTRAL"
             val userElo: Int? = null,
-            val oppObservedMoves: List<OpponentObservedMoves>? = null
+            val oppObservedMoves: List<OpponentObservedMoves>? = null,
+            val gblSetSlotIndex: Int? = null,
+            val gblSetGroupKey: String? = null,
+            val coachAudit: BattleCoachAuditSummary? = null
         )
 
 
@@ -6654,7 +6657,9 @@ class OverlayService : LifecycleService() {
         val leftCircleFillAfterPct: Int? = null,
         val rightCircleFillAfterPct: Int? = null,
         val moveResolutionSource: String? = null,
-        val hudThumbnailWebpBase64: String? = null
+        val hudThumbnailWebpBase64: String? = null,
+        val phasePlayerTurnsAtThrow: Int? = null,
+        val phaseOppTurnsAtThrow: Int? = null
     )
 
     data class AiTrainingLogRecord(
@@ -6743,6 +6748,166 @@ class OverlayService : LifecycleService() {
         val oppFaints: Int = 0,
         val userShieldsRemaining: Int = 2,
         val oppShieldsRemaining: Int = 2
+    )
+
+    data class MoveTimingThrowAudit(
+        val tSec: Double = 0.0,
+        val oppSpecies: String = "",
+        val moveName: String = "",
+        val tapsInPhase: Int = 1,
+        val avoidableTurnsLeaked: Int = 0,
+        val freeTurnsDenied: Int = 0,
+        val verdict: String = "OPTIMAL",
+        val overrideReason: String? = null,
+        val note: String = ""
+    )
+
+    data class MoveTimingAuditSummary(
+        val grade: String = "N/A",
+        val optimalOrTacticalPct: Int = 0,
+        val optimalCount: Int = 0,
+        val tacticalOverrideCount: Int = 0,
+        val leakThrowCount: Int = 0,
+        val eligibleCount: Int = 0,
+        val unverifiedCount: Int = 0,
+        val avoidableTurnsLeaked: Int = 0,
+        val freeTurnsDenied: Int = 0,
+        val throws: List<MoveTimingThrowAudit> = emptyList()
+    )
+
+    data class WinProbPoint(
+        val tSec: Double = 0.0,
+        val wFog: Double = 0.5,
+        val wHind: Double = 0.5,
+        val label: String? = null
+    )
+
+    data class MidBattleCompactState(
+        val uIdx: Int = 0,
+        val oIdx: Int = 0,
+        val uHp: List<Int> = emptyList(),
+        val oHp: List<Int> = emptyList(),
+        val uE: List<Int> = emptyList(),
+        val oE: List<Int> = emptyList(),
+        val uSh: Int = 2,
+        val oSh: Int = 2,
+        val uSwSec: Int = 0,
+        val oSwSec: Int = 0
+    )
+
+    data class BattleInflectionPoint(
+        val id: String = "",
+        val tSec: Double = 0.0,
+        val frameIdx: Int? = null,
+        val kind: String = "SHIELD",
+        val verdict: String = "GOOD_PIVOT",
+        val badge: String = "!",
+        val wBeforeFog: Double = 0.5,
+        val wAfterFog: Double = 0.5,
+        val deltaFog: Double = 0.0,
+        val wBeforeHind: Double = 0.5,
+        val wAfterHind: Double = 0.5,
+        val deltaHind: Double = 0.0,
+        val actualSummary: String = "",
+        val bestAltSummary: String = "",
+        val stateSnapshot: MidBattleCompactState? = null
+    )
+
+    data class ReplayAnnotation(
+        val id: String = "",
+        val tSec: Double = 0.0,
+        val frameIdx: Int? = null,
+        val authorRole: String = "auto_engine",
+        val authorHandle: String? = null,
+        val category: String = "GENERAL",
+        val badge: String = "",
+        val deltaWinProb: Double? = null,
+        val headline: String = "",
+        val detail: String = "",
+        val createdAtMs: Long? = null
+    )
+
+    data class BattleCoachAuditSummary(
+        val schemaVer: Int = 1,
+        val gblSetSlotIndex: Int? = null,
+        val gblSetGroupKey: String? = null,
+        val moveTiming: MoveTimingAuditSummary = MoveTimingAuditSummary(),
+        val winProbCurve: List<WinProbPoint> = emptyList(),
+        val inflections: List<BattleInflectionPoint> = emptyList(),
+        val annotations: List<ReplayAnnotation> = emptyList()
+    )
+
+    data class CoachVisibilitySpec(
+        val tier: String = "free",
+        val showTimingGrade: Boolean = false,
+        val showFullCurve: Boolean = false,
+        val maxInflections: Int = 0,
+        val showAllAnnotations: Boolean = false,
+        val showTimingAnnotations: Boolean = false,
+        val isFreeSetSpotlight: Boolean = false,
+        val canUseInteractiveWhatIf: Boolean = false,
+        val canViewSetAudit: Boolean = false,
+        val showSetAuditTeaser: Boolean = false,
+        val canAddSelfNotes: Boolean = false
+    )
+
+    data class WhatIfBranchOptionKt(
+        val id: String = "",
+        val actionKind: String = "",
+        val label: String = "",
+        val detail: String = "",
+        val isActualChoice: Boolean = false,
+        val isRecommendedBest: Boolean = false,
+        val wFog: Double = 0.5,
+        val wHind: Double = 0.5,
+        val deltaVsActualFog: Double = 0.0,
+        val resultingState: MidBattleCompactState = MidBattleCompactState()
+    )
+
+    data class SetHighlightMomentKt(
+        val battleId: String = "",
+        val battleIndexInSet: Int = 1,
+        val opponentLead: String = "",
+        val result: String = "WIN",
+        val tSec: Double = 0.0,
+        val kind: String = "SHIELD",
+        val verdict: String = "GOOD_PIVOT",
+        val badge: String = "!",
+        val deltaFog: Double = 0.0,
+        val deltaHind: Double = 0.0,
+        val headline: String = "",
+        val bestAltSummary: String = "",
+        val stateSnapshot: MidBattleCompactState? = null
+    )
+
+    data class SetCoachAuditReportKt(
+        val setId: String = "",
+        val setNumberInDay: Int = 1,
+        val league: String = "GREAT LEAGUE",
+        val battleIds: List<String> = emptyList(),
+        val isCompleteSet: Boolean = false,
+        val wins: Int = 0,
+        val losses: Int = 0,
+        val recordLabel: String = "0W-0L",
+        val setGrade: String = "A",
+        val timingGrade: String = "N/A",
+        val eligibleThrows: Int = 0,
+        val optimalOrTacticalThrows: Int = 0,
+        val timingAccuracyPct: Int = 0,
+        val totalAvoidableTurnsLeaked: Int = 0,
+        val totalFreeTurnsDenied: Int = 0,
+        val blunderCount: Int = 0,
+        val inaccuracyCount: Int = 0,
+        val brilliantCount: Int = 0,
+        val soundEvPunishCount: Int = 0,
+        val shieldBlunders: Int = 0,
+        val swapBlunders: Int = 0,
+        val timingLeakInflections: Int = 0,
+        val estimatedWinsSwungByLeaks: Int = 0,
+        val primaryHabit: String = "CHAMPIONSHIP_EXECUTION",
+        val coachingHeadline: String = "",
+        val coachingBullets: List<String> = emptyList(),
+        val topMoments: List<SetHighlightMomentKt> = emptyList()
     )
 
     data class AggregateWAEResult(
@@ -18677,6 +18842,8 @@ class OverlayService : LifecycleService() {
         }
 
         // Re-index turn offset and reset fast-move phase to Turn 0 after user charged move
+        val preResetPlayerTurns = confirmedPhasePlayerTurns.takeIf { it > 0 } ?: phasePlayerTurns
+        val preResetOppTurns = phaseOppTurns
         scanTurnOffsetMs = ((nowMs - battleClockAnchorMs).coerceAtLeast(0L)) % 500L
         turnPhaseAnchorMs = captureAnchorMs
         lastTurnTickTimeMs = System.currentTimeMillis()
@@ -18788,7 +18955,9 @@ class OverlayService : LifecycleService() {
                 leftCircleFillAfterPct = sampledLeftChargeBtnFillPct.takeIf { it >= 0 },
                 rightCircleFillAfterPct = sampledRightChargeBtnFillPct.takeIf { it >= 0 },
                 moveResolutionSource = userMoveSource,
-                hudThumbnailWebpBase64 = pendingChargedAttackHudThumbB64
+                hudThumbnailWebpBase64 = pendingChargedAttackHudThumbB64,
+                phasePlayerTurnsAtThrow = preResetPlayerTurns,
+                phaseOppTurnsAtThrow = preResetOppTurns
             )
         )
         pendingChargedAttackHudThumbB64 = null
@@ -22801,6 +22970,30 @@ class OverlayService : LifecycleService() {
         } else {
             OverlayService.activeCurrentUserElo
         }
+        val isShow6CombatMode = ::prefs.isInitialized && prefs.getString(PREFS_KEY_APP_COMBAT_MODE, "gbl") == "show6"
+        val currentSetSlotIdx: Int? = if (::prefs.isInitialized && !isShow6CombatMode) {
+            val prevCount = prefs.getInt(PREFS_KEY_GBL_BATTLES_SINCE_ELO_CHECK, 0)
+            if (prevCount in 0..4) prevCount + 1 else null
+        } else null
+        val gblDayGroupKey: String = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(nowMs))
+        val coachAuditSummary: BattleCoachAuditSummary? = if (formattedOpponents.isNotEmpty() && finalTimelineEvents.isNotEmpty()) {
+            try {
+                OverlayService.computeBattleCoachAuditStatic(
+                    myTeam = userMons,
+                    oppTeam = formattedOpponents,
+                    league = league,
+                    result = normalizedResult,
+                    timelineEvents = finalTimelineEvents,
+                    totalDurationSec = durationSec,
+                    myTeamSlots = preset?.pokemon,
+                    oppObservedMoves = snapOppObserved.takeIf { it.isNotEmpty() },
+                    gblSetSlotIndex = currentSetSlotIdx,
+                    gblSetGroupKey = gblDayGroupKey
+                )
+            } catch (_: Exception) {
+                null
+            }
+        } else null
 
         // v3.50: Main Battle Logs store compact permanent summary fields (timelineEvents = emptyList());
         // detailed timestamped timeline events are written to the separate 7-day AI Training Log store.
@@ -22836,10 +23029,12 @@ class OverlayService : LifecycleService() {
             firstSwapActor = firstSwapActor,
             switchAdvantage = switchAdvantage,
             userElo = currentEloSnap,
-            oppObservedMoves = snapOppObserved.takeIf { it.isNotEmpty() }
+            oppObservedMoves = snapOppObserved.takeIf { it.isNotEmpty() },
+            gblSetSlotIndex = currentSetSlotIdx,
+            gblSetGroupKey = gblDayGroupKey,
+            coachAudit = coachAuditSummary
         )
 
-        val isShow6CombatMode = prefs.getString(PREFS_KEY_APP_COMBAT_MODE, "gbl") == "show6"
         val targetBattleLogsPrefKey = if (isShow6CombatMode) PREFS_KEY_SHOW6_BATTLE_LOGS else PREFS_KEY_BATTLE_LOGS
 
         val logsType = object : TypeToken<List<SyncBattleLogRecord>>() {}.type

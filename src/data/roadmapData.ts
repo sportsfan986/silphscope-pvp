@@ -23,9 +23,23 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v8.00',
+    codename: 'Deterministic Replay Coach, Fast-Move Timing Grades, Interactive What-If Sandbox & 5-Battle Set Highlight Reels',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Ships an offline 0-token deterministic Coaching & Replay Audit suite across Android, Web Simulator, and Cloudflare DVR Theater: S–D Fast-Move Timing Audits, Dual-Lens Fog-EV vs Hindsight Win-Probability Curves, Interactive Counterfactual What-If Branching with 1-Click Open Moment in Simulator, Automated 5-Battle Set Coach Audits, /watch/set Highlight Reels, Trainer Self-Notes, and 14-day ?reviewToken= External Coach Review links.',
+    icon: '🎓',
+    accentColor: '#38BDF8',
+    highlights: [
+      'Fast-Move Timing Grade (S–D) & Turn-Leak Audit: modular (userFastTurns, oppFastTurns) alignment grading with 6 tactical override exemptions, UNVERIFIED_VISION safety gates, and phase-turn capture on every battle log',
+      'Dual-Lens Win-Prob Curve (W_fog vs W_hind) & Inflection Grader: Fog-of-War EV over top K=6 meta backline priors + Hindsight truth tagging ??, ?!, !!, and 🎲 SOUND_EV_PUNISH variance',
+      'Interactive What-If Sandbox & 1-Click Open Moment in Simulator: rational shield/counter-swap branching (Shield, Tank, Catch, Charged 1/2, Overfarm +2 Fast, Swap Pivot) and live /?view=app&simState=... hydration across Android, Web, and /watch/:shareId',
+      '5-Battle Set Coach Audits, Shareable /watch/set Highlight Reels, 📝 Self-Notes & 🎓 14-Day ?reviewToken= Coach Review Links across the 4 community tiers'
+    ]
+  },
+  {
     version: 'v7.98',
     codename: 'Provisional Shield & CMP Settle Hardening, Swap-In HP Carry, Lobby Auto-Close & Preset Mismatch Auto-Switch',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Hardens live pixel shield refund guards and 15s CMP settle scoping, adds 1-frame HP miss grace plus corroborated pre-banner swap-in HP carry, commits 1-frame end banners with GBL lobby auto-close, and auto-switches or flags mismatched saved team presets/leagues.',
     icon: '🛡️',

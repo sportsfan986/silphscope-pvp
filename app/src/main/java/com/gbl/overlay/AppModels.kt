@@ -126,7 +126,10 @@ data class BattleLogEntry(
     val recommendationsIssuedCount: Int? = null,
     val recommendationsFollowedCount: Int? = null,
     val userElo: Int? = null,
-    val oppObservedMoves: List<OpponentObservedMoves>? = null
+    val oppObservedMoves: List<OpponentObservedMoves>? = null,
+    val gblSetSlotIndex: Int? = null,
+    val gblSetGroupKey: String? = null,
+    val coachAudit: OverlayService.BattleCoachAuditSummary? = null
 )
 
 data class GblSeasonInfo(

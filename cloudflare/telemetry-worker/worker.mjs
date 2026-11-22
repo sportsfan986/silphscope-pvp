@@ -92,13 +92,18 @@ function buildSecurityHeaders(extraHeaders = {}, isHtml = false) {
 }
 
 function jsonResponse(data, status = 200, request = null, restrictCors = false) {
+  const corsOrigin = resolveAllowedCorsOrigin(request, restrictCors);
+  const headers = {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Access-Control-Allow-Origin': corsOrigin,
+    Vary: 'Origin',
+  };
+  if (restrictCors && corsOrigin !== '*') {
+    headers['Access-Control-Allow-Credentials'] = 'true';
+  }
   return new Response(JSON.stringify(data, null, 2), {
     status,
-    headers: buildSecurityHeaders({
-      'Content-Type': 'application/json; charset=utf-8',
-      'Access-Control-Allow-Origin': resolveAllowedCorsOrigin(request, restrictCors),
-      Vary: 'Origin',
-    }),
+    headers: buildSecurityHeaders(headers),
   });
 }
 
@@ -1147,6 +1152,104 @@ async function verifyVaultSessionToken(env, token, kv = null) {
     }
   }
   return { valid: true, screenName, tier, expiresMs, sessionEpoch: Number(epochStr) || 1 };
+}
+
+function extractCookieSessionToken(request) {
+  try {
+    const cookieHdr = request.headers.get('Cookie') || '';
+    const pair = cookieHdr
+      .split(';')
+      .map((p) => p.trim())
+      .find((p) => p.startsWith('sspvp_vault_session='));
+    return pair ? decodeURIComponent(pair.slice('sspvp_vault_session='.length)).trim() : '';
+  } catch (_) {
+    return '';
+  }
+}
+
+function sanitizeReplayAnnotationText(raw, maxLen = 200) {
+  return String(raw ?? '')
+    .replace(/[\u0000-\u001F\u007F<>]/g, '')
+    .trim()
+    .slice(0, maxLen);
+}
+
+async function signReplayReviewToken(env, shareId, expiresMs) {
+  const cleanShareId = sanitizeId(shareId, '');
+  const expMs = Math.max(Date.now() + 60000, Math.round(Number(expiresMs) || 0));
+  if (!cleanShareId) throw new Error('Invalid shareId for review token');
+  const payload = `rev1.${cleanShareId}.${expMs}`;
+  const secret = getSessionHmacSecret(env);
+  const enc = new TextEncoder();
+  const cryptoKey = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const sigBuf = await crypto.subtle.sign('HMAC', cryptoKey, enc.encode(payload));
+  const sigHex = Array.from(new Uint8Array(sigBuf))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+  return `${expMs}.${sigHex}`;
+}
+
+async function verifyReplayReviewToken(env, shareId, rawToken) {
+  const cleanShareId = sanitizeId(shareId, '');
+  if (!cleanShareId || !rawToken || typeof rawToken !== 'string') return { valid: false };
+  const parts = rawToken.trim().split('.');
+  if (parts.length !== 2) return { valid: false };
+  const expMs = Number(parts[0]) || 0;
+  const sigHex = parts[1].trim().toLowerCase();
+  if (expMs < Date.now() || !/^[0-9a-f]{64}$/.test(sigHex)) {
+    return { valid: false, expired: expMs > 0 && expMs < Date.now() };
+  }
+  const payload = `rev1.${cleanShareId}.${expMs}`;
+  let secret;
+  try {
+    secret = getSessionHmacSecret(env);
+  } catch (_) {
+    return { valid: false };
+  }
+  const enc = new TextEncoder();
+  const cryptoKey = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const sigBuf = await crypto.subtle.sign('HMAC', cryptoKey, enc.encode(payload));
+  const expectedHex = Array.from(new Uint8Array(sigBuf))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+  if (!timingSafeEqualStr(expectedHex, sigHex)) return { valid: false };
+  return { valid: true, expiresMs: expMs };
+}
+
+async function loadReplayCustomAnnotations(kv, shareId) {
+  if (!kv || !shareId) return [];
+  const cleanId = sanitizeId(shareId, '');
+  if (!cleanId) return [];
+  try {
+    const raw = await kv.get(`replay_annotations/${cleanId}`, { type: 'text' });
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+async function saveReplayCustomAnnotations(kv, shareId, list) {
+  if (!kv || !shareId) return [];
+  const cleanId = sanitizeId(shareId, '');
+  if (!cleanId) return [];
+  const cleanList = (Array.isArray(list) ? list : [])
+    .slice(-20)
+    .sort((a, b) => (Number(a?.tSec) || 0) - (Number(b?.tSec) || 0));
+  await kv.put(`replay_annotations/${cleanId}`, JSON.stringify(cleanList));
+  return cleanList;
 }
 
 async function verifyGitHubTokenIdentity(githubToken) {
@@ -5030,6 +5133,341 @@ function buildWorkerWatermarkSvgMap() {
   return out;
 }
 
+function renderWatchSetReelPage(origin, setInfo) {
+  const setShareId = escapeHtml(setInfo.setShareId || '');
+  const trainerDisplay = escapeHtml(setInfo.screenName || 'Trainer');
+  const leagueDisplay = escapeHtml(cleanDvrLeagueName(setInfo.league || 'Great League'));
+  const rep = setInfo.setAudit || {};
+  const battles = Array.isArray(setInfo.battles) ? setInfo.battles : [];
+  const recordLabel = escapeHtml(String(rep.recordLabel || (battles.length + ' Battles')));
+  const setGrade = escapeHtml(String(rep.setGrade || 'A'));
+  const timingGrade = escapeHtml(String(rep.timingGrade || 'N/A'));
+  const headline = escapeHtml(String(rep.coachingHeadline || 'Automated 5-Battle Set Coach Audit'));
+  const bullets = Array.isArray(rep.coachingBullets) ? rep.coachingBullets.slice(0, 3) : [];
+  const topMoments = Array.isArray(rep.topMoments) ? rep.topMoments.slice(0, 3) : [];
+  const shareUrl = `${origin}/watch/set/${encodeURIComponent(setInfo.setShareId || '')}`;
+  const pageTitle = `SilphScope Set Coach Reel • ${trainerDisplay} • ${leagueDisplay} (${recordLabel})`;
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>${pageTitle}</title>
+  <meta property="og:title" content="${pageTitle}" />
+  <meta property="og:description" content="${headline}" />
+  <meta name="theme-color" content="#050810" />
+  <style>
+    :root {
+      --bg: #050810;
+      --card: #0b1526;
+      --card-alt: #0f172a;
+      --border: #1e293b;
+      --accent: #38bdf8;
+      --amber: #facc15;
+      --emerald: #34d399;
+      --rose: #fb7185;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: radial-gradient(circle at 15% 10%, rgba(56,189,248,0.12) 0%, transparent 45%), #050810;
+      color: var(--text);
+      padding: 14px;
+    }
+    .wm-bg {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      opacity: 0.16;
+      z-index: 0;
+    }
+    .theme-watermark-svg { width: 500px; height: 500px; max-width: 90vw; max-height: 90vh; }
+    .reel-shell {
+      position: relative;
+      z-index: 1;
+      max-width: 1120px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .scorecard {
+      background: rgba(11, 21, 38, 0.92);
+      border: 1px solid rgba(250, 204, 21, 0.35);
+      border-radius: 14px;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+    }
+    .sc-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .badges { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .pill {
+      padding: 3px 9px;
+      border-radius: 7px;
+      font-size: 11.5px;
+      font-weight: 800;
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      background: rgba(15, 23, 42, 0.85);
+    }
+    .pill-amber { border-color: rgba(250, 204, 21, 0.45); background: rgba(250, 204, 21, 0.14); color: #fde68a; }
+    .pill-emerald { border-color: rgba(52, 211, 153, 0.45); background: rgba(16, 185, 129, 0.15); color: #a7f3d0; }
+    .pill-rose { border-color: rgba(251, 113, 133, 0.45); background: rgba(244, 63, 94, 0.15); color: #fecdd3; }
+    .btn {
+      cursor: pointer;
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1px solid rgba(56, 189, 248, 0.5);
+      background: rgba(14, 116, 144, 0.28);
+      color: #bae6fd;
+      font-size: 11.5px;
+      font-weight: 800;
+    }
+    .btn:hover { background: rgba(56, 189, 248, 0.32); color: #fff; }
+    .bullets { margin: 0; padding-left: 18px; color: #cbd5e1; font-size: 12px; line-height: 1.5; }
+    .tabs-bar, .moments-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+    .tab-btn {
+      cursor: pointer;
+      padding: 6px 11px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--muted);
+      font-size: 11.5px;
+      font-weight: 800;
+    }
+    .tab-btn.active { border-color: var(--accent); background: rgba(56, 189, 248, 0.22); color: #fff; }
+    .moment-chip {
+      cursor: pointer;
+      padding: 4px 9px;
+      border-radius: 7px;
+      border: 1px solid rgba(250, 204, 21, 0.4);
+      background: rgba(15, 23, 42, 0.9);
+      color: #fde68a;
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .moment-chip:hover { border-color: var(--amber); background: rgba(250, 204, 21, 0.16); }
+    .stage-card {
+      background: rgba(11, 21, 38, 0.92);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      overflow: hidden;
+      min-height: 540px;
+      display: flex;
+      flex-direction: column;
+    }
+    #set-reel-iframe {
+      width: 100%;
+      height: 76vh;
+      min-height: 540px;
+      border: none;
+      background: #020617;
+    }
+    .non-dvr-panel {
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .inf-row {
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: rgba(15, 23, 42, 0.85);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      font-size: 12px;
+    }
+  </style>
+</head>
+<body>
+  <div class="wm-bg" aria-hidden="true">${renderWorkerWatermarkSvg(DEFAULT_WORKER_THEME_ID)}</div>
+  <div class="reel-shell">
+    <div class="scorecard">
+      <div class="sc-top">
+        <div class="badges">
+          <span class="pill pill-amber">🎓 Set Reel • @${trainerDisplay}</span>
+          <span class="pill">${leagueDisplay} (${recordLabel})</span>
+          <span class="pill pill-emerald">Set Grade ${setGrade} • Timing ${timingGrade} (${Math.round(Number(rep.timingAccuracyPct) || 0)}% Opt / -${Math.round(Number(rep.totalAvoidableTurnsLeaked) || 0)}T)</span>
+          ${Number(rep.estimatedWinsSwungByLeaks) > 0 ? `<span class="pill pill-rose">🔥 ${Number(rep.estimatedWinsSwungByLeaks)} Flip-Eligible Loss</span>` : ''}
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button type="button" class="btn" id="btn-copy-set-link">🔗 Copy Set Link</button>
+          <a class="btn" style="text-decoration:none" href="/vault?user=${encodeURIComponent(setInfo.screenName || '')}">☁️ Vault</a>
+        </div>
+      </div>
+      <div style="font-size:14px;font-weight:800;color:#fff">${headline}</div>
+      <ul class="bullets">
+        ${bullets.map((b) => `<li>${escapeHtml(String(b || ''))}</li>`).join('')}
+      </ul>
+      ${topMoments.length > 0 ? `
+      <div class="moments-bar">
+        <span style="font-size:10.5px;font-weight:800;color:#94a3b8;text-transform:uppercase">Top Moments:</span>
+        ${topMoments.map((m, idx) => `<button type="button" class="moment-chip" data-moment-idx="${idx}">#${Number(m.battleIndexInSet) || (idx + 1)} vs ${escapeHtml(String(m.opponentLead || 'Opp'))} @${Math.round(Number(m.tSec) || 0)}s ${escapeHtml(String(m.badge || '!'))}</button>`).join('')}
+      </div>` : ''}
+    </div>
+
+    <div class="tabs-bar" id="set-battle-tabs"></div>
+    <div class="stage-card" id="set-stage-card"></div>
+  </div>
+
+  <script>
+    const SET_SHARE_ID = ${safeJsonForScript(setShareId)};
+    const SET_SHARE_URL = ${safeJsonForScript(shareUrl)};
+    const SET_LEAGUE = ${safeJsonForScript(cleanDvrLeagueName(setInfo.league || 'GREAT LEAGUE'))};
+    const SET_BATTLES = ${safeJsonForScript(battles)};
+    const SET_TOP_MOMENTS = ${safeJsonForScript(topMoments)};
+    let activeBattleIdx = 0;
+
+    function esc(s) {
+      return String(s == null ? '' : s).replace(/[&<>"']/g, function(ch) {
+        return ch === '&' ? '&amp;' : ch === '<' ? '&lt;' : ch === '>' ? '&gt;' : ch === '"' ? '&quot;' : '&#39;';
+      });
+    }
+
+    function encodeSimParam(payload) {
+      const jsonStr = JSON.stringify(payload);
+      const bytes = new TextEncoder().encode(jsonStr);
+      let bin = '';
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      return btoa(bin).split('+').join('-').split('/').join('_').replace(/=+$/, '');
+    }
+
+    function selectBattle(idx, seekSec) {
+      if (!SET_BATTLES.length) return;
+      activeBattleIdx = Math.max(0, Math.min(SET_BATTLES.length - 1, idx));
+      renderTabs();
+      renderStage(seekSec);
+    }
+
+    function renderTabs() {
+      const row = document.getElementById('set-battle-tabs');
+      if (!row) return;
+      row.innerHTML = '';
+      SET_BATTLES.forEach(function(b, idx) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'tab-btn' + (idx === activeBattleIdx ? ' active' : '');
+        const opp1 = (Array.isArray(b.opponents) && b.opponents[0]) || 'Opp';
+        const dvrTag = b.shareId ? ' 🎥' : '';
+        btn.textContent = '#' + (idx + 1) + ' ' + (b.result === 'WIN' ? '🏆 W' : '💀 L') + ' vs ' + opp1 + dvrTag;
+        btn.onclick = function() { selectBattle(idx, 0); };
+        row.appendChild(btn);
+      });
+    }
+
+    function renderStage(seekSec) {
+      const stage = document.getElementById('set-stage-card');
+      if (!stage) return;
+      const b = SET_BATTLES[activeBattleIdx];
+      if (!b) {
+        stage.innerHTML = '<div class="non-dvr-panel">No battles found in this set reel.</div>';
+        return;
+      }
+      if (b.shareId) {
+        const tQ = seekSec && Number(seekSec) > 0 ? ('&t=' + Math.max(0, Number(seekSec)).toFixed(1)) : '';
+        const iframeSrc = '/watch/' + encodeURIComponent(b.shareId) + '?embed=1' + tQ;
+        stage.innerHTML = '<iframe id="set-reel-iframe" title="Battle Replay"></iframe>';
+        const fr = document.getElementById('set-reel-iframe');
+        if (fr) fr.src = iframeSrc;
+        return;
+      }
+      const audit = b.coachAudit || {};
+      const infs = Array.isArray(audit.inflections) ? audit.inflections : [];
+      const mt = audit.moveTiming || {};
+      const myTxt = Array.isArray(b.userPokemon) && b.userPokemon.length ? b.userPokemon.join(' / ') : 'User Team';
+      const oppTxt = Array.isArray(b.opponents) && b.opponents.length ? b.opponents.join(' / ') : 'Opponents';
+      let html = '<div class="non-dvr-panel">';
+      html += '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">';
+      html += '<div><div style="font-size:15px;font-weight:900">' + esc(b.result || 'BATTLE') + ' • ' + esc(myTxt) + ' vs ' + esc(oppTxt) + '</div>';
+      html += '<div style="font-size:11.5px;color:#94a3b8;margin-top:2px">Non-DVR Telemetry Battle Log • Move Timing: ' + esc(mt.grade || 'N/A') + ' (' + (Number(mt.optimalOrTacticalPct) || 0) + '% Opt)</div></div>';
+      html += '</div>';
+      if (infs.length === 0) {
+        html += '<div class="inf-row"><span>No major win-probability blunders or swings detected in this battle.</span></div>';
+      } else {
+        infs.forEach(function(inf, ii) {
+          const dp = Math.round((Number(inf.deltaFog) || 0) * 100);
+          html += '<div class="inf-row"><div><strong>@' + Math.round(Number(inf.tSec) || 0) + 's ' + esc(inf.badge || '') + ' ' + esc(inf.actualSummary || '') + '</strong><div style="font-size:11px;color:#94a3b8;margin-top:2px">Alt: ' + esc(inf.bestAltSummary || '') + '</div></div>';
+          html += '<div style="display:flex;align-items:center;gap:8px"><span style="font-family:monospace;font-weight:800">' + (dp >= 0 ? '+' : '') + dp + '% EV</span>';
+          if (inf.stateSnapshot) {
+            html += '<button type="button" class="btn" data-sim-inf="' + ii + '">🧪 Open in Sim</button>';
+          }
+          html += '</div></div>';
+        });
+      }
+      html += '</div>';
+      stage.innerHTML = html;
+      stage.querySelectorAll('[data-sim-inf]').forEach(function(btnEl) {
+        btnEl.addEventListener('click', function() {
+          const ii = Number(btnEl.getAttribute('data-sim-inf'));
+          const inf = infs[ii];
+          if (!inf || !inf.stateSnapshot) return;
+          const payload = {
+            v: 1,
+            lg: String(b.league || SET_LEAGUE || 'GREAT LEAGUE'),
+            t: Number(inf.tSec || 0),
+            my: (Array.isArray(b.userPokemon) ? b.userPokemon : ['Azumarill']).slice(0, 3).map(function(n) { return { n: String(n) }; }),
+            opp: (Array.isArray(b.opponents) ? b.opponents : ['Clodsire']).slice(0, 3).map(String),
+            st: inf.stateSnapshot
+          };
+          window.open('https://silphscopepvp.com/?view=app&simState=' + encodeSimParam(payload), '_blank', 'noopener');
+        });
+      });
+    }
+
+    document.querySelectorAll('[data-moment-idx]').forEach(function(btnEl) {
+      btnEl.addEventListener('click', function() {
+        const mi = Number(btnEl.getAttribute('data-moment-idx'));
+        const m = SET_TOP_MOMENTS[mi];
+        if (!m) return;
+        let bIdx = SET_BATTLES.findIndex(function(b) { return b.battleId && b.battleId === m.battleId; });
+        if (bIdx < 0) bIdx = Math.max(0, (Number(m.battleIndexInSet) || 1) - 1);
+        selectBattle(bIdx, Math.max(0, (Number(m.tSec) || 0) - 3.0));
+      });
+    });
+
+    const copyBtn = document.getElementById('btn-copy-set-link');
+    if (copyBtn) {
+      copyBtn.addEventListener('click', function() {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(SET_SHARE_URL).then(function() {
+            copyBtn.textContent = '✅ Copied Set Link';
+            setTimeout(function() { copyBtn.textContent = '🔗 Copy Set Link'; }, 2000);
+          }).catch(function() {});
+        }
+      });
+    }
+
+    selectBattle(0, 0);
+  </script>
+</body>
+</html>`;
+}
+
 function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
   const shareId = escapeHtml(shareInfo.shareId || '');
   const hideNamesDefault = Boolean(shareInfo.hideNames);
@@ -5476,6 +5914,101 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
     .event-chip.chip-shield { border-color: rgba(168, 85, 247, 0.45); color: #e9d5ff; }
     .event-chip.chip-faint { border-color: rgba(244, 63, 94, 0.45); color: #fecdd3; }
     .event-chip.chip-anomaly { border-color: rgba(var(--amber-rgb), 0.5); color: var(--amber); }
+    .event-chip.chip-blunder { border-color: rgba(244, 63, 94, 0.72); background: rgba(136, 19, 55, 0.55); color: #fecdd3; }
+    .event-chip.chip-brilliant { border-color: rgba(52, 211, 153, 0.72); background: rgba(6, 95, 70, 0.55); color: #a7f3d0; }
+    .event-chip.chip-timing { border-color: rgba(250, 204, 21, 0.65); background: rgba(120, 53, 15, 0.52); color: #fde68a; }
+    .watch-coach-strip {
+      display: none;
+      flex-direction: column;
+      gap: 3px;
+      width: 100%;
+    }
+    .watch-coach-strip.visible { display: flex; }
+    .watch-coach-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 10px;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-radius: 6px;
+      background: rgba(15, 23, 42, 0.88);
+      border: 1px solid rgba(56, 189, 248, 0.32);
+      color: var(--text);
+      min-height: 20px;
+      overflow: hidden;
+    }
+    .watch-coach-callout {
+      flex: 1;
+      min-width: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      color: var(--cyan);
+    }
+    .watch-timing-pill {
+      flex-shrink: 0;
+      font-size: 9.5px;
+      font-weight: 800;
+      padding: 1px 6px;
+      border-radius: 999px;
+      border: 1px solid rgba(52, 211, 153, 0.45);
+      background: rgba(16, 185, 129, 0.16);
+      color: #6ee7b7;
+    }
+    .watch-timing-pill.warn { border-color: rgba(250, 204, 21, 0.5); background: rgba(245, 158, 11, 0.16); color: #fde68a; }
+    .watch-timing-pill.bad { border-color: rgba(244, 63, 94, 0.55); background: rgba(244, 63, 94, 0.18); color: #fda4af; }
+    .watch-timing-pill.locked { border-color: rgba(148, 163, 184, 0.4); background: rgba(51, 65, 85, 0.45); color: #cbd5e1; }
+    .winprob-sparkline-box {
+      position: relative;
+      width: 100%;
+      height: 28px;
+      background: rgba(2, 6, 23, 0.85);
+      border: 1px solid rgba(30, 41, 59, 0.9);
+      border-radius: 6px;
+      cursor: pointer;
+      overflow: hidden;
+    }
+    .winprob-sparkline-box svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    .watch-sim-btn {
+      flex-shrink: 0;
+      font-size: 9.5px;
+      font-weight: 800;
+      padding: 1px 6px;
+      border-radius: 5px;
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      background: rgba(14, 116, 144, 0.25);
+      color: #bae6fd;
+      cursor: pointer;
+    }
+    .watch-sim-btn:hover { background: rgba(56, 189, 248, 0.35); color: #fff; }
+    .watch-whatif-drawer {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: 5px 7px;
+      border-radius: 6px;
+      background: rgba(2, 6, 23, 0.92);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      font-size: 10px;
+      color: var(--text);
+    }
+    .watch-whatif-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 3px 5px;
+      border-radius: 5px;
+      background: rgba(15, 23, 42, 0.8);
+      border: 1px solid rgba(51, 65, 85, 0.65);
+    }
+    .watch-whatif-row.best { border-color: rgba(52, 211, 153, 0.6); background: rgba(6, 78, 59, 0.32); }
     .event-chip:hover, .event-chip.active-chip {
       border-color: var(--accent);
       color: var(--text);
@@ -5566,6 +6099,19 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       </div>
 
       <div class="controls-bar">
+        <div id="watch-coach-strip" class="watch-coach-strip">
+          <div id="winprob-sparkline-box" class="winprob-sparkline-box" style="display:none" title="Click anywhere on Win-Probability Curve to seek replay"></div>
+          <div id="live-coach-banner" class="watch-coach-banner" style="display:none">
+            <span id="live-coach-callout" class="watch-coach-callout"></span>
+            <span id="watch-timing-pill" class="watch-timing-pill"></span>
+            <button type="button" id="btn-watch-whatif" class="watch-sim-btn" onclick="toggleWatchWhatIfDrawer()" title="Explore Counterfactual What-If Branches at Current Moment">🔀 What-If</button>
+            <button type="button" id="btn-watch-open-sim" class="watch-sim-btn" onclick="openWatchMomentInSimulator(null)" title="Open this exact replay moment in SilphScope Live Simulator">🧪 Sim</button>
+            <button type="button" id="btn-watch-note" class="watch-sim-btn" style="display:none;border-color:rgba(250,204,21,0.5);color:#fde68a" onclick="toggleWatchNoteDrawer()" title="Add Trainer or Coach Note at Current Replay Time">🎓 Note</button>
+            <button type="button" id="btn-watch-invite-coach" class="watch-sim-btn" style="display:none;border-color:rgba(168,85,247,0.5);color:#e9d5ff" onclick="copyWatchCoachInviteLink()" title="Copy 14-Day External Coach Review Link (?reviewToken=)">🔗 Coach Link</button>
+          </div>
+          <div id="watch-whatif-drawer" class="watch-whatif-drawer" style="display:none"></div>
+          <div id="watch-note-drawer" class="watch-whatif-drawer" style="display:none"></div>
+        </div>
         <div style="display:flex;align-items:center;gap:6px;width:100%">
           <input type="range" id="video-scrubber" min="0" max="1000" value="0" style="flex:1;height:16px;accent-color:var(--accent);cursor:pointer;margin:0" oninput="scrubVideo(this.value)" />
           <span id="time-readout" style="font-size:10.5px;font-family:monospace;font-weight:700;color:var(--muted);min-width:74px;text-align:right">0.0s / 0.0s</span>
@@ -5689,6 +6235,19 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
     const IS_EMBED = ${safeJsonForScript(Boolean(isEmbed))};
     let hideNames = DEFAULT_HIDE_NAMES;
     const rawTrainerName = ${safeJsonForScript(shareInfo.screenName || 'Trainer')};
+    const IS_FEATURED_SHARE = String(SHARE_ID || '').startsWith('f_') || String(rawTrainerName || '').toLowerCase() === 'featured';
+    const EFFECTIVE_SHARER_TIER = IS_FEATURED_SHARE ? 'vip' : String(SHARE_USER_TIER || 'free').toLowerCase();
+    const HAS_SHARER_TIMING = EFFECTIVE_SHARER_TIER === 'supporter' || EFFECTIVE_SHARER_TIER === 'base' || EFFECTIVE_SHARER_TIER === 'pro' || EFFECTIVE_SHARER_TIER === 'vip';
+    const HAS_SHARER_FULL_COACH = EFFECTIVE_SHARER_TIER === 'pro' || EFFECTIVE_SHARER_TIER === 'vip';
+    const VIEWER_OWN_TIER = ${safeJsonForScript(String(shareInfo.viewerTier || 'free').toLowerCase())};
+    const CAN_VIEWER_USE_WHATIF = VIEWER_OWN_TIER === 'pro' || VIEWER_OWN_TIER === 'vip';
+    let customWatchAnnotations = ${safeJsonForScript(Array.isArray(shareInfo.customAnnotations) ? shareInfo.customAnnotations : [])};
+    const HAS_VALID_REVIEW_TOKEN = ${safeJsonForScript(Boolean(shareInfo.hasValidReviewToken))};
+    const ACTIVE_REVIEW_TOKEN = ${safeJsonForScript(String(shareInfo.activeReviewToken || ''))};
+    const IS_REPLAY_OWNER = ${safeJsonForScript(Boolean(shareInfo.isReplayOwner))};
+    let watchCoachAudit = null;
+    let isWatchWhatIfOpen = false;
+    let isWatchNoteDrawerOpen = false;
     let frames = [];
     let summaryHeader = null;
     let hudMode = 'live';
@@ -7780,6 +8339,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
         console.error('syncHudFrame error:', e);
       }
       updateActiveEventChip(effectiveRealSec);
+      updateLiveCoachBanner(effectiveRealSec);
     }
 
     function scrubVideo(val) {
@@ -7942,12 +8502,831 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
         }
         frames = parsed;
         recalcMp4TimeCompression();
+        computeWatchCoachAudit();
+        renderWatchCoachStrip();
         applyInitialUrlSeekIfNeeded();
         buildEventChips();
         syncHudFrame();
       } catch (e) {
         console.error('Trace load error:', e);
       }
+    }
+
+    function watchGcdInt(a, b) {
+      let x = Math.abs(Math.trunc(a)) || 1;
+      let y = Math.abs(Math.trunc(b)) || 1;
+      while (y !== 0) { const t = y; y = x % y; x = t; }
+      return Math.max(1, x);
+    }
+
+    function calcWatchMatchupBr(uSpec, oSpec, uSh, oSh) {
+      const uFast = lookupFastStats(uSpec.fastMove, uSpec.fastTurns);
+      const oFast = lookupFastStats(oSpec.fastMove, oSpec.fastTurns);
+      const uFastEff = getTypeEff(uFast.type, oSpec.meta.types);
+      const oFastEff = getTypeEff(oFast.type, uSpec.meta.types);
+      const uC1 = calcChargedDmgPct(uSpec.meta, oSpec.meta, uSpec.c1, uSpec.isShadow, oSpec.isShadow, 0, 0).pct;
+      const uC2 = calcChargedDmgPct(uSpec.meta, oSpec.meta, uSpec.c2, uSpec.isShadow, oSpec.isShadow, 0, 0).pct;
+      const oC1 = calcChargedDmgPct(oSpec.meta, uSpec.meta, oSpec.c1, oSpec.isShadow, uSpec.isShadow, 0, 0).pct;
+      const oC2 = calcChargedDmgPct(oSpec.meta, uSpec.meta, oSpec.c2, oSpec.isShadow, uSpec.isShadow, 0, 0).pct;
+      const uBest = Math.max(uC1, uC2);
+      const oBest = Math.max(oC1, oC2);
+      const uEpt = uFast.energy / Math.max(1, uFast.turns);
+      const oEpt = oFast.energy / Math.max(1, oFast.turns);
+      const avgSh = (uSh + oSh) * 0.5;
+      const cWeight = avgSh <= 0.5 ? 1.8 : avgSh <= 1.5 ? 1.3 : 0.85;
+      const fWeight = avgSh <= 0.5 ? 95 : avgSh <= 1.5 ? 120 : 155;
+      const shBias = (uSh - oSh) * (85 + 0.65 * ((uBest + oBest) * 0.5));
+      const delta = (uBest * (uEpt / 3.5) - oBest * (oEpt / 3.5)) * cWeight + (uFastEff - oFastEff) * fWeight + shBias;
+      return Math.max(150, Math.min(850, Math.round(500 + delta)));
+    }
+
+    function evalWatchStateWinProb(uSpecs, oppPoolSpecs, st) {
+      const uAlive = [0, 1, 2].filter(i => i < uSpecs.length && (st.uHp[i] || 0) > 0);
+      const oAlive = [0, 1, 2].filter(i => i < oppPoolSpecs.length && (st.oHp[i] || 0) > 0);
+      if (uAlive.length === 0) return 0.02;
+      if (oAlive.length === 0) return 0.98;
+      const uIdx = uAlive.includes(st.uIdx) ? st.uIdx : uAlive[0];
+      const oIdx = oAlive.includes(st.oIdx) ? st.oIdx : oAlive[0];
+      const actRating = calcWatchMatchupBr(uSpecs[uIdx], oppPoolSpecs[oIdx], st.uSh, st.oSh);
+      const uHpF = Math.max(0.04, Math.min(1, (st.uHp[uIdx] || 100) / 100));
+      const oHpF = Math.max(0.04, Math.min(1, (st.oHp[oIdx] || 100) / 100));
+      const hpBias = (uHpF - oHpF) * 90;
+      const eBias = ((st.uE[uIdx] || 0) - (st.oE[oIdx] || 0)) * 0.95;
+      let swBias = 0;
+      if (st.uSwSec > 6 && actRating < 450 && uAlive.length > 1) swBias -= Math.min(36, (450 - actRating) * 0.16);
+      if (st.oSwSec > 6 && actRating > 550 && oAlive.length > 1) swBias += Math.min(36, (actRating - 550) * 0.16);
+      const bench = [];
+      for (const ui of uAlive) {
+        for (const oi of oAlive) {
+          if (ui === uIdx && oi === oIdx) continue;
+          const bR = calcWatchMatchupBr(uSpecs[ui], oppPoolSpecs[oi], 1, 1);
+          const hpS = (((st.uHp[ui] || 100) / 100) * 0.5 + 0.5) - (((st.oHp[oi] || 100) / 100) * 0.5 + 0.5);
+          bench.push(bR + hpS * 70 + ((st.uE[ui] || 0) - (st.oE[oi] || 0)) * 0.45);
+        }
+      }
+      const backAvg = bench.length ? bench.reduce((a, b) => a + b, 0) / bench.length : actRating;
+      const uTotHp = uAlive.reduce((a, i) => a + Math.max(0, st.uHp[i] || 0), 0);
+      const oTotHp = oAlive.reduce((a, i) => a + Math.max(0, st.oHp[i] || 0), 0);
+      const aliveDiff = (uAlive.length - oAlive.length) * 105;
+      const totHpBias = ((uTotHp - oTotHp) / 300) * 75;
+      const shDiff = (st.uSh - st.oSh) * 52;
+      const actW = (uAlive.length === 1 && oAlive.length === 1) ? 0.85 : 0.42;
+      const compBr = actW * (actRating + hpBias + eBias + swBias) + (1 - actW) * backAvg + aliveDiff + totHpBias + shDiff;
+      return Number(Math.max(0.02, Math.min(0.98, 1 / (1 + Math.exp(-0.0068 * (compBr - 500))))).toFixed(4));
+    }
+
+    function computeWatchCoachAudit() {
+      watchCoachAudit = null;
+      const rawEvents = (summaryHeader && Array.isArray(summaryHeader.timelineEvents)) ? summaryHeader.timelineEvents : [];
+      if (!rawEvents.length && !frames.length) return;
+      const uSpecs = getResolvedUserSpecs();
+      const oSpecs = getAllResolvedOppSpecs();
+      if (!uSpecs.length || !oSpecs.length) return;
+      const lg = cleanWatchLg((summaryHeader && summaryHeader.league) || SHARE_LEAGUE);
+      const endSec = getEffectiveBattleEndSec();
+      const sorted = rawEvents
+        .map(ev => ({ ev, t: Math.max(0, Number(ev && ev.t) || 0) }))
+        .filter(x => x.t <= endSec + 0.5)
+        .sort((a, b) => a.t - b.t);
+      const maxT = Math.max(endSec, sorted.length ? sorted[sorted.length - 1].t : 0);
+      const charges = sorted.filter(s => String((s.ev && s.ev.type) || '').toUpperCase() === 'CHARGED_ATTACK');
+      const norm = [];
+      for (const item of sorted) {
+        const tU = String((item.ev && item.ev.type) || 'SWAP').toUpperCase();
+        const aL = String((item.ev && item.ev.actor) || 'user').toLowerCase() === 'opp' ? 'opp' : 'user';
+        if (tU === 'SHIELD') {
+          const hasParent = charges.some(c => {
+            const cA = String((c.ev && c.ev.actor) || 'user').toLowerCase() === 'opp' ? 'opp' : 'user';
+            if (cA === aL) return false;
+            const dt = item.t - c.t;
+            return dt >= -1.0 && dt <= 10.5 && (Boolean(c.ev.shielded) || (typeof c.ev.hpDeltaPct === 'number' && c.ev.hpDeltaPct <= 2));
+          });
+          if (hasParent) continue;
+        }
+        const isSynthKo = tU === 'CHARGED_ATTACK' && item.ev.turnIndex == null && !item.ev.moveResolutionSource && item.ev.preThrowEnergy == null && ((item.ev.hpAfterPct === 0) || (maxT > 3 && item.t >= maxT - 0.5));
+        norm.push({ ev: item.ev, t: item.t, tU, aL, isSynthKo });
+      }
+
+      const findSpec = (list, nm) => {
+        if (!nm) return list[0];
+        const k = cleanBaseSpeciesKey(nm);
+        return list.find(s => cleanBaseSpeciesKey(s.name) === k) || list[0];
+      };
+      const findIdx = (list, nm) => {
+        if (!nm) return -1;
+        const k = cleanBaseSpeciesKey(nm);
+        return list.findIndex(s => cleanBaseSpeciesKey(s.name) === k);
+      };
+
+      // #4 Fast-Move Timing Audit
+      let uActSpec = uSpecs[0], oActSpec = oSpecs[0];
+      let phaseStartUE = 0, phi0 = 0, lastPhaseT = 0, lastOppSwT = -99;
+      let optCnt = 0, tactCnt = 0, leakCnt = 0, unvCnt = 0, totLeaked = 0, totDenied = 0;
+      const throws = [];
+      for (const it of norm) {
+        const ev = it.ev;
+        if (it.tU === 'SWAP' || it.tU === 'FAINT') {
+          const dtT = Math.max(0, Math.round((it.t - lastPhaseT) * 2));
+          phi0 = it.tU === 'FAINT' ? 0 : (phi0 + dtT) % Math.max(1, oActSpec.fastTurns || 2);
+          if (it.tU === 'SWAP' && it.aL === 'opp') lastOppSwT = it.t;
+          if (it.aL === 'user') {
+            if (ev.pokemonIn) uActSpec = findSpec(uSpecs, ev.pokemonIn);
+            phaseStartUE = Math.max(0, Math.min(100, Number(ev.userEnergy ?? 0) || 0));
+          } else {
+            if (ev.pokemonIn) oActSpec = findSpec(oSpecs, ev.pokemonIn);
+            if (it.tU === 'FAINT') phaseStartUE = Math.max(0, Math.min(100, Number(ev.userEnergy ?? phaseStartUE) || 0));
+            else phi0 = 0;
+          }
+          lastPhaseT = it.t;
+          continue;
+        }
+        if (it.tU !== 'CHARGED_ATTACK' || it.isSynthKo) continue;
+        const uSp = it.aL === 'user' && ev.activePokemon ? findSpec(uSpecs, ev.activePokemon) : uActSpec;
+        const oSp = it.aL === 'opp' ? findSpec(oSpecs, ev.activePokemon || oActSpec.name) : findSpec(oSpecs, ev.defenderPokemon || oActSpec.name);
+        const M = Math.max(1, uSp.fastTurns || 2), N = Math.max(1, oSp.fastTurns || 2);
+        if (it.aL === 'user') {
+          const mvNm = String(ev.inferredMoveName || 'Charged Attack').trim();
+          const defE = Number(ev.energyDeficit ?? 0) || 0;
+          if (defE >= uSp.fastEnergy || ev.moveResolutionSource === 'POST_THROW_SWAP_ROLLBACK') {
+            unvCnt++;
+          } else {
+            const taps = (typeof ev.phasePlayerTurnsAtThrow === 'number' && ev.phasePlayerTurnsAtThrow > 0)
+              ? Math.max(1, Math.round(ev.phasePlayerTurnsAtThrow / M))
+              : Math.max(1, Math.round(Math.max(uSp.fastEnergy, (Number(ev.preThrowEnergy ?? ev.requiredMoveEnergy ?? 45) || 45) - phaseStartUE) / Math.max(1, uSp.fastEnergy)));
+            const r = (((taps * M + phi0) % N) + N) % N;
+            const freeT = (((N - 1 - r) % N) + N) % N;
+            let minUnav = N - 1;
+            for (let kc = 1; kc <= N; kc++) {
+              const rc = (((kc * M + phi0) % N) + N) % N;
+              const fc = (((N - 1 - rc) % N) + N) % N;
+              if (fc < minUnav) minUnav = fc;
+            }
+            if (phi0 === 0) minUnav = Math.min(minUnav, watchGcdInt(M, N) - 1);
+            const leaked = Math.max(0, freeT - minUnav);
+            const denied = (N > 1 && minUnav < N - 1) ? Math.max(0, N - 1 - freeT) : 0;
+            let ovr = null;
+            if (leaked > 0) {
+              const preE = Number(ev.preThrowEnergy ?? ev.requiredMoveEnergy ?? 45) || 45;
+              const oCheap = Math.min(lookupChargedStats(oSp.c1, oSp.meta.types[0]).energy || 45, lookupChargedStats(oSp.c2, oSp.meta.types[0]).energy || 55);
+              const oppE = Number(ev.oppEnergy ?? 0) || 0;
+              const winsCmp = uSp.meta.effAtk >= oSp.meta.effAtk;
+              const actHp = Array.isArray(ev.userSlotHpPct) ? (ev.userSlotHpPct.find(h => h > 0 && h < 100) ?? ev.userSlotHpPct[0] ?? 100) : 100;
+              const mvLow = mvNm.toLowerCase();
+              const isSelfDebuff = mvLow.includes('close combat') || mvLow.includes('wild charge') || mvLow.includes('brave bird') || mvLow.includes('superpower') || mvLow.includes('draco meteor') || mvLow.includes('overheat');
+              if (!ev.shielded && ev.oppShieldsRemaining === 0 && ((ev.hpAfterPct !== null && ev.hpAfterPct <= 0) || (ev.expectedMoveDmgPct ?? 0) >= (ev.hpBeforePct ?? 100))) ovr = 'LETHAL_KO';
+              else if (preE + uSp.fastEnergy > 100) ovr = 'OVERCAP_PREVENTION';
+              else if (r === 0 && oppE >= oCheap && winsCmp) ovr = 'CMP_TIE_WIN';
+              else if (actHp <= 12 || (oppE >= oCheap && !winsCmp)) ovr = 'SURVIVAL_ANTI_KO';
+              else if ((ev.oppSwapRemainingSec ?? 1) === 0 && it.t >= 12 && (lastOppSwT > 0 || it.t >= 45)) ovr = 'CATCH_OR_SWAP_WINDOW';
+              else if (isSelfDebuff && actHp <= 28) ovr = 'SELF_DEBUFF_EXIT';
+            }
+            let verdict = 'OPTIMAL';
+            if (leaked === 0) { optCnt++; totDenied += denied; }
+            else if (ovr) { verdict = 'TACTICAL_OVERRIDE'; tactCnt++; }
+            else { verdict = (r === 0 && leaked >= 2) ? 'ALIGNMENT_LEAK' : 'SUBOPTIMAL'; leakCnt++; totLeaked += leaked; }
+            const effLeaked = ovr ? 0 : leaked;
+            throws.push({ tSec: it.t, moveName: mvNm, oppSpecies: oSp.name, tapsInPhase: taps, avoidableTurnsLeaked: effLeaked, freeTurnsDenied: denied, verdict, overrideReason: ovr });
+          }
+        }
+        phi0 = 0; lastPhaseT = it.t;
+        if (it.aL === 'user') phaseStartUE = Math.max(0, Math.min(100, Number(ev.userEnergy ?? 0) || 0));
+        else if (typeof ev.userEnergy === 'number') phaseStartUE = Math.max(0, Math.min(100, ev.userEnergy));
+      }
+      const elig = optCnt + tactCnt + leakCnt;
+      const pct = elig > 0 ? Math.round(((optCnt + tactCnt) * 100) / elig) : 0;
+      const grade = elig === 0 ? 'N/A' : (totLeaked === 0 && pct >= 95 ? 'S' : pct >= 80 && totLeaked <= 2 ? 'A' : pct >= 65 && totLeaked <= 4 ? 'B' : pct >= 45 ? 'C' : 'D');
+
+      // #3a Win-Prob Curve & Inflection Points
+      const metaKeys = Object.keys((PVP_DB && PVP_DB.species) || {}).slice(0, 12);
+      const metaPriors = metaKeys.map((k, i) => buildSingleOppSpec({ species: PVP_DB.species[k].name }, i, lg)).slice(0, 6);
+      const st = { uIdx: 0, oIdx: 0, uHp: [100, 100, 100], oHp: [100, 100, 100], uE: [0, 0, 0], oE: [0, 0, 0], uSh: 2, oSh: 2, uSwSec: 0, oSwSec: 0 };
+      let revOpp = 1;
+      const evalDual = (curSt) => {
+        const fullPool = oSpecs.length >= 3 ? oSpecs.slice(0, 3) : [...oSpecs, ...metaPriors.slice(0, Math.max(0, 3 - oSpecs.length))];
+        const wHind = evalWatchStateWinProb(uSpecs, fullPool, curSt);
+        if (revOpp >= 3 || oSpecs.length < 2 || !metaPriors.length) return { wFog: wHind, wHind };
+        const pref = oSpecs.slice(0, Math.max(1, revOpp));
+        const candP = metaPriors.filter(m => !pref.some(p => cleanBaseSpeciesKey(p.name) === cleanBaseSpeciesKey(m.name))).slice(0, 5);
+        if (!candP.length) return { wFog: wHind, wHind };
+        let sum = 0;
+        for (const p3 of candP) {
+          const assm = pref.length === 1 ? [pref[0], candP[0] || p3, p3] : [pref[0], pref[1], p3];
+          sum += evalWatchStateWinProb(uSpecs, assm, curSt);
+        }
+        return { wFog: Number((sum / candP.length).toFixed(4)), wHind };
+      };
+      const initP = evalDual(st);
+      const curve = [{ tSec: 0, wFog: initP.wFog, wHind: initP.wHind }];
+      const infs = [];
+      let prevP = initP;
+      let prevEvT = 0;
+      const timingByT = new Map(throws.map(th => [Math.round(th.tSec * 10), th]));
+
+      for (let i = 0; i < norm.length; i++) {
+        const it = norm[i], ev = it.ev;
+        const dtSec = Math.max(0, Math.round(it.t - prevEvT));
+        prevEvT = it.t;
+        st.uSwSec = Math.max(0, st.uSwSec - dtSec);
+        st.oSwSec = Math.max(0, st.oSwSec - dtSec);
+        if (it.tU === 'CHARGED_ATTACK') {
+          if (it.aL === 'user') {
+            const uAct = findIdx(uSpecs, ev.activePokemon);
+            if (uAct >= 0) st.uIdx = uAct;
+            const oDef = findIdx(oSpecs, ev.defenderPokemon);
+            if (oDef >= 0) { st.oIdx = oDef; revOpp = Math.max(revOpp, oDef + 1); }
+          } else {
+            const oAct = findIdx(oSpecs, ev.activePokemon);
+            if (oAct >= 0) { st.oIdx = oAct; revOpp = Math.max(revOpp, oAct + 1); }
+            const uDef = findIdx(uSpecs, ev.defenderPokemon);
+            if (uDef >= 0) st.uIdx = uDef;
+          }
+        } else if (it.tU === 'SWAP') {
+          if (it.aL === 'user') st.uSwSec = 0;
+          else st.oSwSec = 0;
+        }
+        if ((st.uHp[st.uIdx] || 0) <= 0) {
+          const aliveU = [0, 1, 2].find(ui => ui < uSpecs.length && (st.uHp[ui] || 0) > 0);
+          if (aliveU !== undefined) st.uIdx = aliveU;
+        }
+        if ((st.oHp[st.oIdx] || 0) <= 0) {
+          const aliveO = [0, 1, 2].find(oi => oi < oSpecs.length && (st.oHp[oi] || 0) > 0);
+          if (aliveO !== undefined) st.oIdx = aliveO;
+        }
+        const preSt = { uIdx: st.uIdx, oIdx: st.oIdx, uHp: [...st.uHp], oHp: [...st.oHp], uE: [...st.uE], oE: [...st.oE], uSh: st.uSh, oSh: st.oSh, uSwSec: st.uSwSec, oSwSec: st.oSwSec };
+        const candOpp = it.aL === 'opp' ? (ev.pokemonIn || ev.activePokemon || '') : (ev.defenderPokemon || '');
+        const oM = findIdx(oSpecs, candOpp);
+        if (oM >= 0 && oM + 1 > revOpp) revOpp = oM + 1;
+        if (Array.isArray(ev.userSlotHpPct)) for (let k = 0; k < 3; k++) if (typeof ev.userSlotHpPct[k] === 'number' && ev.userSlotHpPct[k] >= 0) st.uHp[k] = ev.userSlotHpPct[k];
+        if (Array.isArray(ev.oppSlotHpPct)) for (let k = 0; k < 3; k++) if (typeof ev.oppSlotHpPct[k] === 'number' && ev.oppSlotHpPct[k] >= 0) st.oHp[k] = ev.oppSlotHpPct[k];
+        if (typeof ev.userShieldsRemaining === 'number') st.uSh = Math.max(0, Math.min(2, ev.userShieldsRemaining));
+        if (typeof ev.oppShieldsRemaining === 'number') st.oSh = Math.max(0, Math.min(2, ev.oppShieldsRemaining));
+        if (typeof ev.playerSwapRemainingSec === 'number') st.uSwSec = Math.max(0, ev.playerSwapRemainingSec);
+        if (typeof ev.oppSwapRemainingSec === 'number') st.oSwSec = Math.max(0, ev.oppSwapRemainingSec);
+        if (it.tU === 'FAINT') {
+          if (it.aL === 'user') { const fi = findIdx(uSpecs, ev.pokemonFainted || ev.pokemonOut); st.uHp[fi >= 0 ? fi : st.uIdx] = 0; const ini = findIdx(uSpecs, ev.pokemonIn); st.uIdx = ini >= 0 ? ini : Math.max(0, st.uHp.findIndex(h => h > 0)); }
+          else { const fi = findIdx(oSpecs, ev.pokemonFainted || ev.pokemonOut); st.oHp[fi >= 0 ? fi : st.oIdx] = 0; const ini = findIdx(oSpecs, ev.pokemonIn); if (ini >= 0) { st.oIdx = ini; revOpp = Math.max(revOpp, ini + 1); } else { const nx = st.oHp.findIndex(h => h > 0); if (nx >= 0) st.oIdx = nx; } }
+        } else if (it.tU === 'SWAP') {
+          const ini = findIdx(it.aL === 'user' ? uSpecs : oSpecs, ev.pokemonIn);
+          if (it.aL === 'user') {
+            if (ini >= 0) st.uIdx = ini;
+            if (typeof ev.playerSwapRemainingSec !== 'number' || ev.playerSwapRemainingSec <= 0) st.uSwSec = 45;
+          } else {
+            if (ini >= 0) { st.oIdx = ini; revOpp = Math.max(revOpp, ini + 1); }
+            if (typeof ev.oppSwapRemainingSec !== 'number' || ev.oppSwapRemainingSec <= 0) st.oSwSec = 45;
+          }
+        } else if (it.tU === 'CHARGED_ATTACK') {
+          if (typeof ev.userEnergy === 'number') st.uE[st.uIdx] = ev.userEnergy;
+          if (typeof ev.oppEnergy === 'number') st.oE[st.oIdx] = ev.oppEnergy;
+          if (typeof ev.hpAfterPct === 'number') { if (it.aL === 'user') st.oHp[st.oIdx] = ev.hpAfterPct; else st.uHp[st.uIdx] = ev.hpAfterPct; }
+        }
+        const postP = evalDual(st);
+        if (it.tU === 'CHARGED_ATTACK' || it.tU === 'SWAP' || it.tU === 'FAINT') {
+          curve.push({ tSec: Number(it.t.toFixed(1)), wFog: postP.wFog, wHind: postP.wHind });
+        }
+        if (!it.isSynthKo && it.tU === 'CHARGED_ATTACK' && it.aL === 'opp' && preSt.uSh > 0) {
+          const mvNm = ev.inferredMoveName || 'Charged Move', didSh = Boolean(ev.shielded);
+          const altSt = { ...st, uHp: [...st.uHp], oHp: [...st.oHp], uE: [...st.uE], oE: [...st.oE] };
+          const hpB = typeof ev.hpBeforePct === 'number' ? ev.hpBeforePct : preSt.uHp[preSt.uIdx];
+          if (didSh) {
+            const dPct = (typeof ev.expectedMoveDmgPct === 'number' && ev.expectedMoveDmgPct > 0) ? ev.expectedMoveDmgPct : calcChargedDmgPct(oSpecs[preSt.oIdx].meta, uSpecs[preSt.uIdx].meta, mvNm, oSpecs[preSt.oIdx].isShadow, uSpecs[preSt.uIdx].isShadow, 0, 0).pct;
+            altSt.uSh = preSt.uSh;
+            altSt.uHp[preSt.uIdx] = Math.max(0, hpB - dPct);
+            if (altSt.uHp[preSt.uIdx] <= 0) { const nx = altSt.uHp.findIndex((h, k) => k !== preSt.uIdx && h > 0); if (nx >= 0) altSt.uIdx = nx; }
+          } else {
+            altSt.uSh = Math.max(0, preSt.uSh - 1);
+            altSt.uHp[preSt.uIdx] = Math.max(1, hpB - 1);
+          }
+          const altP = evalDual(altSt);
+          const dFog = Number((postP.wFog - altP.wFog).toFixed(4));
+          const dHind = Number((postP.wHind - altP.wHind).toFixed(4));
+          if (Math.max(Math.abs(dFog), Math.abs(dHind)) >= 0.09) {
+            const verdict = dFog <= -0.18 ? 'BLUNDER' : dFog <= -0.10 ? 'INACCURACY' : (dFog >= -0.05 && dHind <= -0.18) ? 'SOUND_EV_PUNISH' : dFog >= 0.15 ? 'BRILLIANT' : 'GOOD_PIVOT';
+            const badge = verdict === 'BLUNDER' ? '??' : verdict === 'INACCURACY' ? '?!' : verdict === 'SOUND_EV_PUNISH' ? '🎲' : verdict === 'BRILLIANT' ? '!!' : '!';
+            infs.push({ id: 'inf_' + i, tSec: Number(it.t.toFixed(1)), kind: didSh ? 'SHIELD' : 'NO_SHIELD', verdict, badge, deltaFog: dFog, deltaHind: dHind, wAfterFog: postP.wFog, actualSummary: (didSh ? 'Shielded ' : 'Tanked ') + mvNm, bestAltSummary: didSh ? 'Save shield (' + Math.round(altP.wFog * 100) + '% EV)' : 'Shield (' + Math.round(altP.wFog * 100) + '% EV)' });
+          }
+        } else if (!it.isSynthKo && it.tU === 'CHARGED_ATTACK' && it.aL === 'user') {
+          const th = timingByT.get(Math.round(it.t * 10));
+          if (th && (th.verdict === 'ALIGNMENT_LEAK' || th.verdict === 'SUBOPTIMAL') && th.avoidableTurnsLeaked >= 2) {
+            const oSp = findSpec(oSpecs, th.oppSpecies);
+            const lkE = Math.round((th.avoidableTurnsLeaked / Math.max(1, oSp.fastTurns)) * oSp.fastEnergy);
+            const altSt = { ...st, uHp: [...st.uHp], oHp: [...st.oHp], uE: [...st.uE], oE: [...st.oE] };
+            altSt.oE[altSt.oIdx] = Math.max(0, (altSt.oE[altSt.oIdx] || 0) - lkE);
+            const altP = evalDual(altSt);
+            const dFog = Math.min(-0.08, Number((postP.wFog - altP.wFog).toFixed(4)));
+            const dHind = Math.min(-0.08, Number((postP.wHind - altP.wHind).toFixed(4)));
+            infs.push({ id: 'inft_' + i, tSec: Number(it.t.toFixed(1)), kind: 'CHARGED_THROW', verdict: dFog <= -0.18 ? 'BLUNDER' : 'INACCURACY', badge: dFog <= -0.18 ? '??' : '?!', deltaFog: dFog, deltaHind: dHind, wAfterFog: postP.wFog, actualSummary: 'Threw ' + th.moveName + ' on align (-' + th.avoidableTurnsLeaked + 'T)', bestAltSummary: 'Wait 1 fast (#' + (th.tapsInPhase + 1) + ')' });
+          }
+        } else if (it.tU === 'SWAP' && it.aL === 'user' && uSpecs.length >= 2) {
+          const chosenIdx = st.uIdx;
+          const candAlts = [preSt.uIdx, 0, 1, 2].filter((candI, pos, arr) => candI !== chosenIdx && candI < uSpecs.length && (preSt.uHp[candI] || 0) > 0 && arr.indexOf(candI) === pos);
+          if (candAlts.length > 0) {
+            let bestAlt = postP, bestAltLbl = '';
+            for (const altIdx of candAlts) {
+              const altSt = { ...st, uHp: [...st.uHp], oHp: [...st.oHp], uE: [...st.uE], oE: [...st.oE], uIdx: altIdx, uSwSec: altIdx === preSt.uIdx ? 0 : 45 };
+              const altP = evalDual(altSt);
+              if (!bestAltLbl || altP.wFog > bestAlt.wFog) {
+                bestAlt = altP;
+                bestAltLbl = altIdx === preSt.uIdx ? ('Stay in with ' + uSpecs[preSt.uIdx].name) : ('Pivot to ' + uSpecs[altIdx].name);
+              }
+            }
+            const dFog = Number((postP.wFog - bestAlt.wFog).toFixed(4));
+            const dHind = Number((postP.wHind - bestAlt.wHind).toFixed(4));
+            if (Math.max(Math.abs(dFog), Math.abs(dHind)) >= 0.10) {
+              const verdict = dFog <= -0.18 ? 'BLUNDER' : dFog <= -0.10 ? 'INACCURACY' : (dFog >= -0.05 && dHind <= -0.18) ? 'SOUND_EV_PUNISH' : dFog >= 0.15 ? 'BRILLIANT' : 'GOOD_PIVOT';
+              const badge = verdict === 'BLUNDER' ? '??' : verdict === 'INACCURACY' ? '?!' : verdict === 'SOUND_EV_PUNISH' ? '🎲' : verdict === 'BRILLIANT' ? '!!' : '!';
+              infs.push({ id: 'infsw_' + i, tSec: Number(it.t.toFixed(1)), kind: 'SWAP', verdict, badge, deltaFog: dFog, deltaHind: dHind, wAfterFog: postP.wFog, actualSummary: 'Swapped to ' + uSpecs[chosenIdx].name + ' vs ' + (oSpecs[st.oIdx] || oSpecs[0]).name, bestAltSummary: bestAltLbl + ' (' + Math.round(bestAlt.wFog * 100) + '% EV)' });
+            }
+          }
+        }
+        prevP = postP;
+      }
+      const isWinRes = String((summaryHeader && summaryHeader.result) || '${result}').toUpperCase().includes('WIN');
+      curve.push({ tSec: Number(maxT.toFixed(1)), wFog: isWinRes ? 1 : 0, wHind: isWinRes ? 1 : 0 });
+      const topInfs = infs.sort((a, b) => Math.max(Math.abs(b.deltaFog), Math.abs(b.deltaHind) * 0.85) - Math.max(Math.abs(a.deltaFog), Math.abs(a.deltaHind) * 0.85)).slice(0, 3).sort((a, b) => a.tSec - b.tSec);
+      const annotations = [];
+      for (const inf of topInfs) {
+        const dp = Math.round(inf.deltaFog * 100);
+        const annCat = inf.kind === 'CHARGED_THROW' ? 'TIMING' : (inf.kind === 'SWAP' ? 'SWAP' : 'SHIELD');
+        annotations.push({ tSec: inf.tSec, category: annCat, badge: inf.badge, headline: '@' + inf.tSec.toFixed(0) + 's ' + inf.badge + ' ' + inf.actualSummary + ' (' + (dp >= 0 ? '+' : '') + dp + '% EV)', detail: 'Alt: ' + inf.bestAltSummary, deltaFog: inf.deltaFog });
+      }
+      for (const th of throws) {
+        if ((th.verdict === 'ALIGNMENT_LEAK' || th.verdict === 'SUBOPTIMAL') && th.avoidableTurnsLeaked > 0 && !annotations.some(a => Math.abs(a.tSec - th.tSec) < 1.2 && a.category === 'TIMING')) {
+          annotations.push({ tSec: th.tSec, category: 'TIMING', badge: '⚡', headline: '@' + th.tSec.toFixed(0) + 's ⚡ Leaked ' + th.avoidableTurnsLeaked + 'T (' + th.moveName + ' vs ' + th.oppSpecies + ')', detail: 'Wait 1 fast', deltaFog: 0 });
+        }
+      }
+      annotations.sort((a, b) => a.tSec - b.tSec);
+      watchCoachAudit = { moveTiming: { grade, pct, optimalCount: optCnt, tacticalCount: tactCnt, eligibleCount: elig, avoidableTurnsLeaked: totLeaked, freeTurnsDenied: totDenied, throws }, winProbCurve: curve, inflections: topInfs, annotations, maxT };
+    }
+
+    function watchInfSwing(inf) {
+      return Math.max(Math.abs(Number(inf && inf.deltaFog) || 0), Math.abs(Number(inf && inf.deltaHind) || 0) * 0.85);
+    }
+    function getWatchMaxUnlockedInfs() {
+      if (HAS_SHARER_FULL_COACH) return 4;
+      if (HAS_SHARER_TIMING) return 1;
+      return (summaryHeader && Number(summaryHeader.gblSetSlotIndex) === 1) ? 1 : 0;
+    }
+
+    function renderWatchCoachStrip() {
+      const strip = document.getElementById('watch-coach-strip');
+      const sparkBox = document.getElementById('winprob-sparkline-box');
+      const banner = document.getElementById('live-coach-banner');
+      const pill = document.getElementById('watch-timing-pill');
+      const noteBtn = document.getElementById('btn-watch-note');
+      const inviteBtn = document.getElementById('btn-watch-invite-coach');
+      const whatIfBtn = document.getElementById('btn-watch-whatif');
+      if (noteBtn) noteBtn.style.display = (HAS_VALID_REVIEW_TOKEN || IS_REPLAY_OWNER) ? 'inline-flex' : 'none';
+      if (inviteBtn) inviteBtn.style.display = (IS_REPLAY_OWNER && EFFECTIVE_SHARER_TIER === 'vip') ? 'inline-flex' : 'none';
+      if (!strip || !sparkBox || !banner || !pill) return;
+      const hasAudit = Boolean(watchCoachAudit && (watchCoachAudit.moveTiming.eligibleCount > 0 || watchCoachAudit.inflections.length > 0));
+      const hasNoteTools = HAS_VALID_REVIEW_TOKEN || IS_REPLAY_OWNER || (Array.isArray(customWatchAnnotations) && customWatchAnnotations.length > 0);
+      if (whatIfBtn) whatIfBtn.style.display = hasAudit ? 'inline-flex' : 'none';
+      if (!hasAudit && !hasNoteTools) {
+        strip.classList.remove('visible');
+        return;
+      }
+      strip.classList.add('visible');
+      banner.style.display = 'flex';
+      const mt = (watchCoachAudit && watchCoachAudit.moveTiming) || { eligibleCount: 0, avoidableTurnsLeaked: 0, optimalCount: 0, grade: 'N/A', pct: 0 };
+      if (mt.eligibleCount > 0) {
+        pill.style.display = '';
+        if (HAS_SHARER_TIMING) {
+          pill.className = 'watch-timing-pill' + (mt.grade === 'D' ? ' bad' : (mt.grade === 'B' || mt.grade === 'C') ? ' warn' : '');
+          pill.textContent = '⏱️ ' + mt.grade + ' (' + mt.pct + '% • -' + mt.avoidableTurnsLeaked + 'T)';
+        } else {
+          pill.className = 'watch-timing-pill locked';
+          pill.textContent = '🔒 Timing (' + (mt.avoidableTurnsLeaked > 0 ? mt.avoidableTurnsLeaked + 'T Leaked' : mt.eligibleCount + ' Throws') + ')';
+        }
+      } else {
+        pill.style.display = 'none';
+      }
+      const curve = (watchCoachAudit && watchCoachAudit.winProbCurve) || [];
+      const infList = (watchCoachAudit && watchCoachAudit.inflections) || [];
+      const maxT = Math.max(10, (watchCoachAudit && watchCoachAudit.maxT) || 90);
+      const maxInfs = getWatchMaxUnlockedInfs();
+      const shownInfs = infList.slice().sort((a, b) => watchInfSwing(b) - watchInfSwing(a)).slice(0, maxInfs);
+      if (HAS_SHARER_FULL_COACH && curve.length >= 2) {
+        sparkBox.style.display = 'block';
+        const W = 400, H = 28;
+        const tx = t => Math.max(3, Math.min(W - 3, (t / maxT) * W));
+        const ty = w => Math.max(3, Math.min(H - 3, 3 + (1 - w) * (H - 6)));
+        const fPath = curve.map((p, i) => (i === 0 ? 'M' : 'L') + tx(p.tSec).toFixed(1) + ',' + ty(p.wFog).toFixed(1)).join(' ');
+        const hPath = curve.map((p, i) => (i === 0 ? 'M' : 'L') + tx(p.tSec).toFixed(1) + ',' + ty(p.wHind).toFixed(1)).join(' ');
+        const dots = shownInfs.map(inf => {
+          const col = inf.verdict === 'SOUND_EV_PUNISH' ? '#facc15' : inf.deltaFog < 0 ? '#f43f5e' : '#34d399';
+          return '<circle cx="' + tx(inf.tSec).toFixed(1) + '" cy="' + ty(inf.wAfterFog).toFixed(1) + '" r="3.4" fill="' + col + '" stroke="#020617" stroke-width="1"><title>' + escapeHtmlText(inf.badge + ' @' + inf.tSec + 's ' + inf.actualSummary) + '</title></circle>';
+        }).join('');
+        sparkBox.innerHTML = '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none"><line x1="0" y1="14" x2="' + W + '" y2="14" stroke="#1e293b" stroke-dasharray="3 3" stroke-width="1"/><path d="' + hPath + '" fill="none" stroke="#64748b" stroke-width="1" stroke-dasharray="3 3" opacity="0.7"/><path d="' + fPath + '" fill="none" stroke="#38bdf8" stroke-width="1.8"/>' + dots + '</svg>';
+        sparkBox.onclick = (ev) => {
+          const rect = sparkBox.getBoundingClientRect();
+          const frac = Math.max(0, Math.min(1, (ev.clientX - rect.left) / Math.max(1, rect.width)));
+          const vDur = Number(video.duration) || (maxT / mp4TimeCompressionRatio);
+          video.currentTime = frac * vDur;
+          syncHudFrame();
+        };
+      } else if (shownInfs.length > 0) {
+        sparkBox.style.display = 'block';
+        const W = 400, H = 20;
+        const tx = t => Math.max(6, Math.min(W - 6, (t / maxT) * W));
+        const inf = shownInfs[0];
+        const col = inf.verdict === 'SOUND_EV_PUNISH' ? '#facc15' : inf.deltaFog < 0 ? '#f43f5e' : '#34d399';
+        sparkBox.style.height = '20px';
+        sparkBox.innerHTML = '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none"><line x1="0" y1="10" x2="' + W + '" y2="10" stroke="#334155" stroke-width="1.5"/><circle cx="' + tx(inf.tSec).toFixed(1) + '" cy="10" r="4" fill="' + col + '" stroke="#020617" stroke-width="1"/></svg>';
+        sparkBox.onclick = () => {
+          video.currentTime = Math.max(0, inf.tSec - 2.0) / mp4TimeCompressionRatio;
+          syncHudFrame();
+        };
+      } else {
+        sparkBox.style.display = 'none';
+      }
+      updateLiveCoachBanner(0);
+      if (isWatchNoteDrawerOpen) renderWatchNoteDrawer();
+    }
+
+    function updateLiveCoachBanner(curSec) {
+      const callout = document.getElementById('live-coach-callout');
+      if (!callout) return;
+      const maxUnlocked = watchCoachAudit ? getWatchMaxUnlockedInfs() : 0;
+      const infList = (watchCoachAudit && watchCoachAudit.inflections) || [];
+      const unlockedInfs = infList
+        .slice()
+        .sort((a, b) => watchInfSwing(b) - watchInfSwing(a))
+        .slice(0, maxUnlocked);
+      const autoAnns = watchCoachAudit
+        ? (watchCoachAudit.annotations || []).filter(a => {
+            if (HAS_SHARER_FULL_COACH) return true;
+            if (HAS_SHARER_TIMING) {
+              return a.category === 'TIMING' || unlockedInfs.some(inf => Math.abs(a.tSec - inf.tSec) < 0.5);
+            }
+            return unlockedInfs.some(inf => Math.abs(a.tSec - inf.tSec) < 0.5);
+          })
+        : [];
+      const customAnns = Array.isArray(customWatchAnnotations) ? customWatchAnnotations : [];
+      const merged = customAnns.concat(autoAnns);
+      const active = merged.find(a => Math.abs(curSec - Number(a.tSec || 0)) <= 3.5);
+      if (active) {
+        callout.textContent = (active.headline || '') + (active.detail ? (' · ' + active.detail) : '');
+      } else if (customAnns.length > 0 && autoAnns.length === 0) {
+        callout.textContent = (customAnns[0].headline || 'Note') + (customAnns[0].detail ? (' · ' + customAnns[0].detail) : '');
+      } else if (autoAnns.length > 0) {
+        callout.textContent = (maxUnlocked === 1 && !HAS_SHARER_TIMING ? '🎁 Set Spotlight: ' : '🎯 Top Moment: ') + autoAnns[0].headline;
+      } else if (maxUnlocked === 0 && infList.length > 0) {
+        callout.textContent = '🔒 ' + infList.length + ' Turning Point(s) detected — Unlock in Supporter ($2) / Legend Pro';
+      } else if (watchCoachAudit && HAS_SHARER_TIMING && watchCoachAudit.moveTiming.eligibleCount > 0) {
+        callout.textContent = '⏱️ Optimal Timing: ' + watchCoachAudit.moveTiming.optimalCount + '/' + watchCoachAudit.moveTiming.eligibleCount + ' throws';
+      } else if (HAS_VALID_REVIEW_TOKEN || IS_REPLAY_OWNER) {
+        callout.textContent = '🎓 Review Mode Ready • Tap Note to annotate current timestamp';
+      } else {
+        callout.textContent = '📊 Deterministic Replay Coach Active';
+      }
+    }
+
+    function encodeWatchSimStateB64Url(payload) {
+      const jsonStr = JSON.stringify(payload);
+      const bytes = new TextEncoder().encode(jsonStr);
+      let bin = '';
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      return btoa(bin).split('+').join('-').split('/').join('_').replace(/=+$/, '');
+    }
+
+    function buildCurrentWatchMidBattleState() {
+      const vidEl = document.getElementById('replay-video');
+      const effSec = (vidEl ? (Number(vidEl.currentTime) || 0) : 0) * mp4TimeCompressionRatio;
+      const curF = (typeof findFrameAtSec === 'function' ? findFrameAtSec(effSec) : null) || frames[0] || {};
+      const uSpecs = getResolvedUserSpecs();
+      const oSpecs = getAllResolvedOppSpecs();
+      const uIdx = Math.max(0, Math.min(2, Number(manualUserSlotOverride !== null ? manualUserSlotOverride : (curF.userActiveIndex ?? curF.activeUserIdx ?? 0)) || 0));
+      let oIdx = Math.max(0, Math.min(Math.max(0, oSpecs.length - 1), Number(manualOppSlotOverride !== null ? manualOppSlotOverride : (curF.oppActiveIndex ?? curF.activeOppIdx ?? 0)) || 0));
+      if (curF.oppActiveSpecies && manualOppSlotOverride === null && oSpecs.length > 0) {
+        const fBase = cleanBaseSpeciesKey(curF.oppActiveSpecies);
+        const mi = oSpecs.findIndex(o => cleanBaseSpeciesKey(o.name) === fBase);
+        if (mi >= 0) oIdx = mi;
+      }
+      const clampHp = (v) => (typeof v === 'number' && v >= 0 ? Math.max(0, Math.min(100, Math.round(v))) : 100);
+      const clampE = (v) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(100, Math.round(v))) : 0);
+      const uHp = [0, 1, 2].map(i => clampHp((curF.userSlotHpPct && curF.userSlotHpPct[i] !== undefined) ? curF.userSlotHpPct[i] : (i === uIdx ? curF.userHpPct : 100)));
+      const oHp = [0, 1, 2].map(i => clampHp((curF.oppSlotHpPct && curF.oppSlotHpPct[i] !== undefined) ? curF.oppSlotHpPct[i] : (i === oIdx ? curF.oppHpPct : 100)));
+      const uE = [0, 1, 2].map(i => clampE((curF.userSlotEnergy && curF.userSlotEnergy[i] !== undefined) ? curF.userSlotEnergy[i] : (i === uIdx ? curF.userEnergy : 0)));
+      const oE = [0, 1, 2].map(i => clampE((curF.oppSlotEnergy && curF.oppSlotEnergy[i] !== undefined) ? curF.oppSlotEnergy[i] : (i === oIdx ? curF.oppEnergy : 0)));
+      const uSh = Math.max(0, Math.min(2, Number(manualUserShieldsOverride !== null ? manualUserShieldsOverride : (curF.userShields ?? 2))));
+      const oSh = Math.max(0, Math.min(2, Number(manualOppShieldsOverride !== null ? manualOppShieldsOverride : (curF.oppShields ?? 2))));
+      const uSwSec = Math.max(0, Math.min(45, Math.round(Number(curF.playerSwapRemainingSec ?? Math.ceil((curF.userSwitchClockMs || 0) / 1000)) || 0)));
+      const oSwSec = Math.max(0, Math.min(45, Math.round(Number(curF.oppSwapRemainingSec ?? Math.ceil((curF.oppSwitchClockMs || 0) / 1000)) || 0)));
+      const revOpp = Math.max(1, Math.min(3, (Array.isArray(curF.revealedOppSpecies) && curF.revealedOppSpecies.length) || oSpecs.length || 1));
+      return { effSec, uSpecs, oSpecs, revOpp, st: { uIdx, oIdx, uHp, oHp, uE, oE, uSh, oSh, uSwSec, oSwSec } };
+    }
+
+    function openWatchMomentInSimulator(overrideSt) {
+      const snap = buildCurrentWatchMidBattleState();
+      const lg = cleanWatchLg((summaryHeader && summaryHeader.league) || SHARE_LEAGUE);
+      const formatWithShadow = (spec) => (spec.isShadow && spec.name.toLowerCase().indexOf('shadow ') !== 0 ? ('Shadow ' + spec.name) : spec.name);
+      const payload = {
+        v: 1,
+        lg,
+        t: Number((snap.effSec || 0).toFixed(1)),
+        my: snap.uSpecs.slice(0, 3).map(u => ({
+          n: formatWithShadow(u),
+          cp: u.cp,
+          fm: u.fastMove,
+          c1: u.c1,
+          c2: u.c2
+        })),
+        opp: snap.oSpecs.slice(0, 3).map(formatWithShadow),
+        st: overrideSt || snap.st
+      };
+      const simUrl = 'https://silphscopepvp.com/?view=app&simState=' + encodeWatchSimStateB64Url(payload);
+      window.open(simUrl, '_blank', 'noopener');
+    }
+
+    function evaluateWatchWhatIfBranches(snap) {
+      const { uSpecs, oSpecs, revOpp } = snap;
+      if (!uSpecs.length || !oSpecs.length) return [];
+      const lg = cleanWatchLg((summaryHeader && summaryHeader.league) || SHARE_LEAGUE);
+      const metaKeys = Object.keys((PVP_DB && PVP_DB.species) || {}).slice(0, 12);
+      const metaPriors = metaKeys.map((k, i) => buildSingleOppSpec({ species: PVP_DB.species[k].name }, i, lg)).slice(0, 6);
+      const fullPool = oSpecs.length >= 3 ? oSpecs.slice(0, 3) : [...oSpecs, ...metaPriors.slice(0, Math.max(0, 3 - oSpecs.length))];
+      const cloneSt = (s) => ({ uIdx: s.uIdx, oIdx: s.oIdx, uHp: [...s.uHp], oHp: [...s.oHp], uE: [...s.uE], oE: [...s.oE], uSh: s.uSh, oSh: s.oSh, uSwSec: s.uSwSec, oSwSec: s.oSwSec });
+      const st = cloneSt(snap.st);
+      let uIdx = Math.min(st.uIdx, Math.max(0, uSpecs.length - 1));
+      let oIdx = Math.min(st.oIdx, Math.max(0, fullPool.length - 1));
+      if ((st.uHp[uIdx] || 0) <= 0) {
+        const aliveU = [0, 1, 2].find(ui => ui < uSpecs.length && (st.uHp[ui] || 0) > 0);
+        if (aliveU !== undefined) uIdx = aliveU;
+        else st.uHp[uIdx] = 25;
+      }
+      if ((st.oHp[oIdx] || 0) <= 0) {
+        const aliveO = [0, 1, 2].find(oi => oi < fullPool.length && (st.oHp[oi] || 0) > 0);
+        if (aliveO !== undefined) oIdx = aliveO;
+        else st.oHp[oIdx] = 25;
+      }
+      st.uIdx = uIdx;
+      st.oIdx = oIdx;
+      const uMon = uSpecs[uIdx], oMon = fullPool[oIdx];
+
+      const evalPoolWithCounter = (oppPool, curSt, allowCounter) => {
+        if (allowCounter && curSt.oSwSec <= 0 && oppPool.length >= 2) {
+          const curBr = calcWatchMatchupBr(uSpecs[curSt.uIdx] || uMon, oppPool[curSt.oIdx] || oMon, curSt.uSh, curSt.oSh);
+          let bestOi = -1, worstBr = curBr;
+          for (let oi = 0; oi < Math.min(3, oppPool.length); oi++) {
+            if (oi === curSt.oIdx || (curSt.oHp[oi] || 0) <= 0) continue;
+            const cBr = calcWatchMatchupBr(uSpecs[curSt.uIdx] || uMon, oppPool[oi], curSt.uSh, curSt.oSh);
+            if (cBr <= curBr - 65 && cBr < worstBr) { worstBr = cBr; bestOi = oi; }
+          }
+          if (bestOi >= 0) {
+            const sw = cloneSt(curSt); sw.oIdx = bestOi; sw.oSwSec = 45;
+            return evalWatchStateWinProb(uSpecs, oppPool, sw);
+          }
+        }
+        return evalWatchStateWinProb(uSpecs, oppPool, curSt);
+      };
+
+      const evalDual = (curSt, allowCounter) => {
+        const wHind = Number(evalPoolWithCounter(fullPool, curSt, allowCounter).toFixed(4));
+        if (revOpp >= 3 || oSpecs.length < 2 || !metaPriors.length) return { wFog: wHind, wHind };
+        const pref = oSpecs.slice(0, Math.max(1, revOpp));
+        const candP = metaPriors.filter(m => !pref.some(p => cleanBaseSpeciesKey(p.name) === cleanBaseSpeciesKey(m.name))).slice(0, 5);
+        if (!candP.length) return { wFog: wHind, wHind };
+        let sum = 0;
+        for (const p3 of candP) {
+          const assm = pref.length === 1 ? [pref[0], candP[0] || p3, p3] : [pref[0], pref[1], p3];
+          sum += evalPoolWithCounter(assm, curSt, allowCounter);
+        }
+        return { wFog: Number((sum / candP.length).toFixed(4)), wHind };
+      };
+
+      const pickAlive = (hpArr, exc) => {
+        const al = [0, 1, 2].filter(i => i !== exc && i < uSpecs.length && (hpArr[i] || 0) > 0);
+        return al.length ? al[0] : exc;
+      };
+      const out = [];
+      const oCheap = Math.min(lookupChargedStats(oMon.c1, oMon.meta.types[0]).energy || 45, lookupChargedStats(oMon.c2, oMon.meta.types[0]).energy || 55);
+      if ((st.oE[oIdx] || 0) >= oCheap && st.uHp[uIdx] > 0 && st.oHp[oIdx] > 0) {
+        const oMv = oMon.c1 || 'Charged Attack';
+        const cSt = lookupChargedStats(oMv, oMon.meta.types[0]);
+        const cCost = Math.max(35, Math.min(100, cSt.energy || 45));
+        const dPct = calcChargedDmgPct(oMon.meta, uMon.meta, oMv, oMon.isShadow, uMon.isShadow, 0, 0).pct;
+        if (st.uSh > 0) {
+          const sSt = cloneSt(st); sSt.uSh = Math.max(0, st.uSh - 1); sSt.uHp[uIdx] = Math.max(1, sSt.uHp[uIdx] - 1); sSt.oE[oIdx] = Math.max(0, sSt.oE[oIdx] - cCost);
+          const p = evalDual(sSt, false);
+          out.push({ label: '🛡️ Shield ' + oMv, detail: uMon.name + ' (' + sSt.uHp[uIdx] + '% HP, ' + sSt.uSh + 'S left)', wFog: p.wFog, wHind: p.wHind, st: sSt });
+        }
+        const nSt = cloneSt(st); nSt.oE[oIdx] = Math.max(0, nSt.oE[oIdx] - cCost); nSt.uHp[uIdx] = Math.max(0, nSt.uHp[uIdx] - dPct);
+        if (nSt.uHp[uIdx] <= 0) { nSt.uE[uIdx] = 0; nSt.uIdx = pickAlive(nSt.uHp, uIdx); }
+        const np = evalDual(nSt, false);
+        out.push({ label: '💥 Tank ' + oMv + ' (' + st.uSh + 'S saved)', detail: nSt.uHp[uIdx] <= 0 ? (uMon.name + ' faints') : (nSt.uHp[uIdx] + '% HP left'), wFog: np.wFog, wHind: np.wHind, st: nSt });
+      }
+      if (st.uHp[uIdx] > 0 && st.oHp[oIdx] > 0) {
+        for (const mv of [uMon.c1, uMon.c2].filter(Boolean)) {
+          const ms = lookupChargedStats(mv, uMon.meta.types[0]);
+          const mc = Math.max(35, Math.min(100, ms.energy || 45));
+          if ((st.uE[uIdx] || 0) < mc) continue;
+          const d = calcChargedDmgPct(uMon.meta, oMon.meta, mv, uMon.isShadow, oMon.isShadow, 0, 0).pct;
+          const baseT = cloneSt(st); baseT.uE[uIdx] = Math.max(0, baseT.uE[uIdx] - mc);
+          let chSt = baseT, chP, desc;
+          if (baseT.oSh <= 0) {
+            baseT.oHp[oIdx] = Math.max(0, baseT.oHp[oIdx] - d);
+            chP = evalDual(baseT, false);
+            desc = 'Unshielded (-' + d + '%)';
+          } else {
+            const sS = cloneSt(baseT); sS.oSh = Math.max(0, sS.oSh - 1); sS.oHp[oIdx] = Math.max(1, sS.oHp[oIdx] - 1);
+            const tS = cloneSt(baseT); tS.oHp[oIdx] = Math.max(0, tS.oHp[oIdx] - d);
+            const pS = evalDual(sS, false), pT = evalDual(tS, false);
+            const oppSh = pS.wFog <= pT.wFog;
+            chSt = oppSh ? sS : tS; chP = oppSh ? pS : pT;
+            desc = oppSh ? ('Opp shields (' + chSt.oSh + 'S left)') : ('Lands unshielded (-' + d + '%)');
+          }
+          out.push({ label: '⚡ Throw ' + mv, detail: desc, wFog: chP.wFog, wHind: chP.wHind, st: chSt });
+        }
+        const fSt = cloneSt(st);
+        fSt.uE[uIdx] = Math.min(100, (fSt.uE[uIdx] || 0) + 2 * (uMon.fastEnergy || 7));
+        const fp = evalDual(fSt, false);
+        out.push({ label: '🔋 Farm +2 ' + uMon.fastMove, detail: uMon.name + ' reaches ' + fSt.uE[uIdx] + 'E', wFog: fp.wFog, wHind: fp.wHind, st: fSt });
+      }
+      if (st.uSwSec <= 0 && uSpecs.length >= 2) {
+        for (let bi = 0; bi < Math.min(3, uSpecs.length); bi++) {
+          if (bi === uIdx || (st.uHp[bi] || 0) <= 0) continue;
+          const swSt = cloneSt(st); swSt.uIdx = bi; swSt.uSwSec = 45;
+          const sp = evalDual(swSt, true);
+          out.push({ label: '🔄 Pivot to ' + uSpecs[bi].name, detail: st.oSwSec <= 0 ? 'Checks opp counter-swap' : 'Opp locked', wFog: sp.wFog, wHind: sp.wHind, st: swSt });
+        }
+      }
+      return out.sort((a, b) => b.wFog - a.wFog);
+    }
+
+    let lastWatchWhatIfBranches = [];
+    function renderWatchWhatIfDrawer() {
+      const box = document.getElementById('watch-whatif-drawer');
+      if (!box) return;
+      if (!isWatchWhatIfOpen) { box.style.display = 'none'; return; }
+      box.style.display = 'flex';
+      if (!CAN_VIEWER_USE_WHATIF) {
+        box.innerHTML = '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap"><span style="color:#fde68a;font-weight:700">🔒 Interactive What-If Branching requires a signed-in Legend Pro / VIP account</span><button type="button" class="watch-sim-btn" id="btn-watch-open-locked-sim">🧪 Open Moment on SilphScopePvP.com</button></div>';
+        const lockedBtn = document.getElementById('btn-watch-open-locked-sim');
+        if (lockedBtn) lockedBtn.onclick = () => openWatchMomentInSimulator(null);
+        return;
+      }
+      const snap = buildCurrentWatchMidBattleState();
+      const branches = evaluateWatchWhatIfBranches(snap);
+      lastWatchWhatIfBranches = branches.slice(0, 5);
+      if (!lastWatchWhatIfBranches.length) {
+        box.innerHTML = '<div style="color:#94a3b8">No active branch candidates at this timestamp.</div>';
+        return;
+      }
+      box.innerHTML = lastWatchWhatIfBranches.map((b, idx) => {
+        const cls = idx === 0 ? 'watch-whatif-row best' : 'watch-whatif-row';
+        return '<div class="' + cls + '"><div style="min-width:0;flex:1"><div style="font-weight:800">' + (idx === 0 ? '★ ' : '') + escapeHtmlText(b.label) + '</div><div style="font-size:9px;color:#94a3b8">' + escapeHtmlText(b.detail) + '</div></div><div style="display:flex;align-items:center;gap:6px;flex-shrink:0;font-family:monospace"><span style="font-weight:800;color:#7dd3fc">' + Math.round(b.wFog * 100) + '% EV</span><span style="font-size:9px;color:#94a3b8">' + Math.round(b.wHind * 100) + '% Hind</span><button type="button" class="watch-sim-btn" data-whatif-idx="' + idx + '">🧪 Sim</button></div></div>';
+      }).join('');
+      box.querySelectorAll('[data-whatif-idx]').forEach((btnEl) => {
+        btnEl.addEventListener('click', () => {
+          const bIdx = Number(btnEl.getAttribute('data-whatif-idx'));
+          const br = lastWatchWhatIfBranches[bIdx];
+          if (br && br.st) openWatchMomentInSimulator(br.st);
+        });
+      });
+    }
+
+    function toggleWatchWhatIfDrawer() {
+      isWatchWhatIfOpen = !isWatchWhatIfOpen;
+      renderWatchWhatIfDrawer();
+    }
+
+    function renderWatchNoteDrawer() {
+      const box = document.getElementById('watch-note-drawer');
+      if (!box) return;
+      if (!isWatchNoteDrawerOpen) { box.style.display = 'none'; return; }
+      box.style.display = 'flex';
+      const notes = Array.isArray(customWatchAnnotations) ? customWatchAnnotations : [];
+      const vidEl = document.getElementById('replay-video');
+      const curSec = Math.max(0, Math.round(((vidEl ? (Number(vidEl.currentTime) || 0) : 0) * mp4TimeCompressionRatio) * 10) / 10);
+      let rowsHtml = '';
+      if (notes.length > 0) {
+        rowsHtml = notes.map((n, idx) => {
+          const canDel = IS_REPLAY_OWNER || (HAS_VALID_REVIEW_TOKEN && n.authorRole === 'coach');
+          return '<div class="watch-whatif-row"><div style="min-width:0;flex:1"><div style="font-weight:800;color:#fde68a">' + escapeHtmlText(n.headline || '') + ' [' + escapeHtmlText(n.category || 'GENERAL') + ']</div><div style="font-size:9.5px;color:#e2e8f0">' + escapeHtmlText(n.detail || '') + '</div></div><div style="display:flex;align-items:center;gap:4px;flex-shrink:0"><button type="button" class="watch-sim-btn" data-jump-note="' + Number(n.tSec || 0) + '">▶ ' + Number(n.tSec || 0).toFixed(0) + 's</button>' + (canDel ? '<button type="button" class="watch-sim-btn" style="border-color:rgba(244,63,94,0.5);color:#fda4af" data-del-ann-id="' + escapeHtmlText(n.id || String(idx)) + '">🗑️</button>' : '') + '</div></div>';
+        }).join('');
+      }
+      const canCompose = HAS_VALID_REVIEW_TOKEN || IS_REPLAY_OWNER;
+      let formHtml = '';
+      if (canCompose) {
+        formHtml = '<div style="display:flex;flex-wrap:wrap;gap:4px;align-items:center">' +
+          '<input id="watch-note-tsec" type="number" min="0" max="600" step="0.5" value="' + curSec + '" style="width:52px;background:#020617;border:1px solid #334155;border-radius:4px;color:#fff;font-size:10px;padding:2px 4px" title="Timestamp (sec)" />' +
+          '<select id="watch-note-cat" style="background:#020617;border:1px solid #334155;border-radius:4px;color:#fff;font-size:10px;padding:2px 4px"><option value="GENERAL">GENERAL</option><option value="SHIELD">SHIELD</option><option value="SWAP">SWAP</option><option value="TIMING">TIMING</option></select>' +
+          (HAS_VALID_REVIEW_TOKEN && !IS_REPLAY_OWNER ? '<input id="watch-note-handle" type="text" maxlength="24" placeholder="Coach name" style="width:82px;background:#020617;border:1px solid #334155;border-radius:4px;color:#fff;font-size:10px;padding:2px 4px" />' : '') +
+          '<input id="watch-note-text" type="text" maxlength="220" placeholder="Add timestamp note..." style="flex:1;min-width:120px;background:#020617;border:1px solid #334155;border-radius:4px;color:#fff;font-size:10px;padding:2px 6px" />' +
+          '<button type="button" id="btn-watch-note-submit" class="watch-sim-btn" style="background:rgba(16,185,129,0.28);border-color:rgba(52,211,153,0.6);color:#a7f3d0">Post</button>' +
+          '</div>';
+      }
+      box.innerHTML = rowsHtml + formHtml;
+      box.querySelectorAll('[data-jump-note]').forEach((el) => {
+        el.addEventListener('click', () => {
+          const ts = Number(el.getAttribute('data-jump-note')) || 0;
+          video.currentTime = Math.max(0, ts - 1.5) / mp4TimeCompressionRatio;
+          syncHudFrame();
+        });
+      });
+      box.querySelectorAll('[data-del-ann-id]').forEach((el) => {
+        el.addEventListener('click', () => {
+          const aid = el.getAttribute('data-del-ann-id');
+          if (aid) deleteWatchCoachAnnotation(aid);
+        });
+      });
+      const subBtn = document.getElementById('btn-watch-note-submit');
+      if (subBtn) subBtn.onclick = submitWatchCoachAnnotation;
+    }
+
+    function toggleWatchNoteDrawer() {
+      isWatchNoteDrawerOpen = !isWatchNoteDrawerOpen;
+      renderWatchNoteDrawer();
+    }
+
+    async function submitWatchCoachAnnotation() {
+      const tInput = document.getElementById('watch-note-tsec');
+      const catInput = document.getElementById('watch-note-cat');
+      const hInput = document.getElementById('watch-note-handle');
+      const txtInput = document.getElementById('watch-note-text');
+      const detail = txtInput ? String(txtInput.value || '').trim() : '';
+      if (!detail) return;
+      const tSec = Math.max(0, Math.min(600, Number(tInput && tInput.value) || 0));
+      const category = (catInput && catInput.value) || 'GENERAL';
+      const authorHandle = hInput ? String(hInput.value || '').trim() : '';
+      try {
+        const res = await fetch('/v1/replays/annotations', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'add',
+            shareId: SHARE_ID,
+            reviewToken: ACTIVE_REVIEW_TOKEN,
+            tSec,
+            category,
+            authorHandle,
+            detail
+          })
+        });
+        const data = await res.json().catch(() => null);
+        if (res.ok && data && data.ok && Array.isArray(data.annotations)) {
+          customWatchAnnotations = data.annotations;
+          if (txtInput) txtInput.value = '';
+          renderWatchNoteDrawer();
+          buildEventChips();
+          syncHudFrame();
+        } else {
+          alert((data && data.error) || 'Failed to save annotation.');
+        }
+      } catch (e) {
+        alert('Annotation error: ' + (e && e.message ? e.message : 'offline'));
+      }
+    }
+
+    async function deleteWatchCoachAnnotation(annotationId) {
+      try {
+        const res = await fetch('/v1/replays/annotations', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'delete',
+            shareId: SHARE_ID,
+            reviewToken: ACTIVE_REVIEW_TOKEN,
+            annotationId
+          })
+        });
+        const data = await res.json().catch(() => null);
+        if (res.ok && data && data.ok && Array.isArray(data.annotations)) {
+          customWatchAnnotations = data.annotations;
+          renderWatchNoteDrawer();
+          buildEventChips();
+          syncHudFrame();
+        }
+      } catch (_) {}
+    }
+
+    async function copyWatchCoachInviteLink() {
+      const btn = document.getElementById('btn-watch-invite-coach');
+      try {
+        const res = await fetch('/v1/replays/review-token', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ shareId: SHARE_ID })
+        });
+        const data = await res.json().catch(() => null);
+        if (res.ok && data && data.ok && data.reviewUrl) {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(data.reviewUrl).catch(() => {});
+          } else {
+            prompt('Copy 14-Day Coach Review Link:', data.reviewUrl);
+          }
+          if (btn) {
+            const orig = btn.textContent;
+            btn.textContent = '✅ Copied!';
+            setTimeout(() => { btn.textContent = orig; }, 2000);
+          }
+        } else {
+          alert((data && data.error) || 'Could not mint Coach Review link.');
+        }
+      } catch (_) {}
     }
 
     function shareCurrentReplayMoment(triggerBtn) {
@@ -8195,6 +9574,47 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       const hdrLabel = document.getElementById('chips-count-label');
       if (hdrLabel) {
         hdrLabel.textContent = collected.length > 0 ? ('⏭ Key Events Timeline (' + collected.length + ')') : '⏭ Key Events Timeline';
+      }
+
+      if (watchCoachAudit) {
+        const coachChips = [];
+        const maxInfs = getWatchMaxUnlockedInfs();
+        const topInfs = (watchCoachAudit.inflections || [])
+          .slice()
+          .sort((a, b) => watchInfSwing(b) - watchInfSwing(a))
+          .slice(0, maxInfs)
+          .sort((a, b) => a.tSec - b.tSec);
+        for (const inf of topInfs) {
+          const dp = Math.round(inf.deltaFog * 100);
+          const chipKind = inf.verdict === 'SOUND_EV_PUNISH' ? 'timing' : inf.deltaFog < 0 ? 'blunder' : 'brilliant';
+          coachChips.push({
+            sec: inf.tSec,
+            kind: chipKind,
+            label: inf.badge + ' ' + inf.tSec.toFixed(1) + 's (' + (dp >= 0 ? '+' : '') + dp + '% EV)'
+          });
+        }
+        if (HAS_SHARER_TIMING) {
+          for (const th of (watchCoachAudit.moveTiming && watchCoachAudit.moveTiming.throws) || []) {
+            if ((th.verdict === 'ALIGNMENT_LEAK' || th.verdict === 'SUBOPTIMAL') && th.avoidableTurnsLeaked > 0) {
+              coachChips.push({
+                sec: th.tSec,
+                kind: 'timing',
+                label: '⏱️-' + th.avoidableTurnsLeaked + 'T ' + th.tSec.toFixed(1) + 's ' + th.moveName
+              });
+            }
+          }
+        }
+        for (const cc of coachChips.slice(0, 8)) {
+          addChip(container, cc.label, Math.max(0, cc.sec - 2.0), cc.sec, cc.kind);
+        }
+      }
+
+      if (Array.isArray(customWatchAnnotations) && customWatchAnnotations.length > 0) {
+        for (const ca of customWatchAnnotations.slice(0, 12)) {
+          const ts = Number(ca.tSec) || 0;
+          const lbl = (ca.badge || '📝') + ' ' + ts.toFixed(1) + 's ' + String(ca.authorHandle || (ca.authorRole === 'coach' ? 'Coach' : 'Note')).slice(0, 18);
+          addChip(container, lbl, Math.max(0, ts - 1.5), ts, 'timing');
+        }
       }
 
       if (collected.length === 0) {
@@ -9778,7 +11198,7 @@ async function computeHmacSha256Hex(secret, payload) {
 }
 
 function renderDownloadLandingPage(origin, releaseInfo, apkDownloadUrl) {
-  const ver = escapeHtml(releaseInfo.versionName || 'v7.98');
+  const ver = escapeHtml(releaseInfo.versionName || 'v8.00');
   const size = escapeHtml(releaseInfo.assetSizeMb || '');
   const directHref = escapeHtml(apkDownloadUrl || '?direct=1');
   const dlWatermarkMap = buildWorkerWatermarkSvgMap();
@@ -10342,16 +11762,21 @@ export default {
         path === '/v1/meta/crowd-elo' ||
         path === '/v1/version/latest' ||
         path === '/overlay.html';
+      const corsOrigin = resolveAllowedCorsOrigin(request, !isPublicStreamOrAsset);
+      const optHeaders = {
+        'Access-Control-Allow-Origin': corsOrigin,
+        Vary: 'Origin',
+        'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+        'Access-Control-Allow-Headers':
+          'Content-Type, Authorization, X-SilphScope-Client-Key, X-Trainer-Screen-Name, X-SilphScope-Unlock-Key, X-Vault-Session, X-Vault-Password, X-GitHub-Token, X-Device-Hash, X-Device-Ingest-Token, X-Claim-Email, X-GitHub-Username, X-GitHub-User-Id, Range',
+        'Access-Control-Expose-Headers': 'Content-Range, Accept-Ranges, Content-Length',
+      };
+      if (!isPublicStreamOrAsset && corsOrigin !== '*') {
+        optHeaders['Access-Control-Allow-Credentials'] = 'true';
+      }
       return new Response(null, {
         status: 204,
-        headers: buildSecurityHeaders({
-          'Access-Control-Allow-Origin': resolveAllowedCorsOrigin(request, !isPublicStreamOrAsset),
-          Vary: 'Origin',
-          'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-          'Access-Control-Allow-Headers':
-            'Content-Type, Authorization, X-SilphScope-Client-Key, X-Trainer-Screen-Name, X-SilphScope-Unlock-Key, X-Vault-Session, X-Vault-Password, X-GitHub-Token, X-Device-Hash, X-Device-Ingest-Token, X-Claim-Email, X-GitHub-Username, X-GitHub-User-Id, Range',
-          'Access-Control-Expose-Headers': 'Content-Range, Accept-Ranges, Content-Length',
-        }),
+        headers: buildSecurityHeaders(optHeaders),
       });
     }
 
@@ -10472,7 +11897,7 @@ self.addEventListener('fetch', (e) => {
           : 'https://api.github.com/repos/sportsfan986/silphscope-pvp/releases/latest';
         const ghHeaders = {
           Accept: 'application/vnd.github+json',
-          'User-Agent': 'SilphScope-PvP-Version-Check/7.98',
+          'User-Agent': 'SilphScope-PvP-Version-Check/8.00',
         };
         if (env.GITHUB_PUBLIC_READ_TOKEN) {
           ghHeaders.Authorization = `Bearer ${env.GITHUB_PUBLIC_READ_TOKEN}`;
@@ -10646,8 +12071,8 @@ self.addEventListener('fetch', (e) => {
         ? `https://github.com/sportsfan986/silphscope-pvp/releases/download/${encodeURIComponent(pinnedTag)}/silphscope-pvp-${encodeURIComponent(pinnedTag)}.apk`
         : 'https://github.com/sportsfan986/silphscope-pvp/releases/latest';
       const releaseInfo = {
-        versionName: 'v7.98',
-        releaseTitle: 'SilphScope PvP v7.98',
+        versionName: 'v8.00',
+        releaseTitle: 'SilphScope PvP v8.00',
         publishedAt: '',
         assetSizeMb: '',
       };
@@ -14297,6 +15722,250 @@ self.addEventListener('fetch', (e) => {
       return jsonResponse(result, 200, request, true);
     }
 
+    // 9c. Mint 14-Day External Coach Review Token (`POST /v1/replays/review-token`) — VIP Owner Only
+    if (request.method === 'POST' && path === '/v1/replays/review-token') {
+      const isAdminBearer = verifyAdminAuth(request, env).ok;
+      let body = {};
+      try { body = await request.json(); } catch (_) {}
+      const shareId = sanitizeId(String(body.shareId || url.searchParams.get('shareId') || ''), '');
+      if (!shareId) return jsonResponse({ ok: false, error: 'Missing shareId.' }, 400, request, true);
+
+      const rawLookup = await env.TELEMETRY_KV.get(`share_lookup/${shareId}`);
+      if (!rawLookup) return jsonResponse({ ok: false, error: 'Replay not found.' }, 404, request, true);
+      const shareInfo = JSON.parse(rawLookup);
+
+      let resolvedOwner = String(shareInfo.screenName || '').trim();
+      if (!isAdminBearer) {
+        const providedKey = (
+          request.headers.get('X-SilphScope-Client-Key') ||
+          request.headers.get('X-Device-Ingest-Token') ||
+          ''
+        ).trim();
+        let reqUser = sanitizeScreenName(
+          body.screenName ||
+          request.headers.get('X-Trainer-Screen-Name') ||
+          ''
+        );
+        if (providedKey) {
+          const auth = await verifyClientAuth(request, env, false, true);
+          if (!auth.ok) return jsonResponse({ ok: false, error: auth.error }, auth.status, request, true);
+          reqUser = auth.screenName || reqUser;
+        }
+        const ownerAuth = await authenticateVaultOwner(
+          request,
+          env,
+          env.TELEMETRY_KV,
+          reqUser,
+          { ...body, sessionToken: body.sessionToken || extractCookieSessionToken(request) }
+        );
+        if (!ownerAuth.isOwner) {
+          return jsonResponse({ ok: false, error: 'Owner authentication required.' }, 403, request, true);
+        }
+        resolvedOwner = ownerAuth.screenName || reqUser;
+        const isOwnerMatch =
+          resolvedOwner.toLowerCase() === 'sportsfan986' ||
+          (shareInfo.screenName && resolvedOwner.toLowerCase() === String(shareInfo.screenName).toLowerCase());
+        if (!isOwnerMatch) {
+          return jsonResponse({ ok: false, error: 'Only the replay owner can mint a Coach Review Link.' }, 403, request, true);
+        }
+        const tierSum = await resolveUserPaidTierSummary(env.TELEMETRY_KV, resolvedOwner);
+        if (String(tierSum?.tier || '').toLowerCase() !== 'vip') {
+          return jsonResponse({ ok: false, error: 'External Coach Review Links require VIP / Coach tier.' }, 403, request, true);
+        }
+      }
+
+      const expMs = Date.now() + 14 * 86400 * 1000;
+      const reviewToken = await signReplayReviewToken(env, shareId, expMs);
+      const dvrShareOrigin = url.hostname === 'api.silphscopepvp.com' ? 'https://dvr.silphscopepvp.com' : url.origin;
+      return jsonResponse(
+        {
+          ok: true,
+          shareId,
+          reviewToken,
+          expiresAtMs: expMs,
+          reviewUrl: `${dvrShareOrigin}/watch/${encodeURIComponent(shareId)}?reviewToken=${encodeURIComponent(reviewToken)}`,
+        },
+        200,
+        request,
+        true
+      );
+    }
+
+    // 9d. Add / Delete Trainer or Coach Replay Annotations (`POST /v1/replays/annotations`)
+    if (request.method === 'POST' && path === '/v1/replays/annotations') {
+      let body = {};
+      try { body = await request.json(); } catch (_) {
+        return jsonResponse({ ok: false, error: 'Invalid JSON body.' }, 400, request, true);
+      }
+      const shareId = sanitizeId(String(body.shareId || ''), '');
+      if (!shareId) return jsonResponse({ ok: false, error: 'Missing shareId.' }, 400, request, true);
+
+      const rawLookup = await env.TELEMETRY_KV.get(`share_lookup/${shareId}`);
+      if (!rawLookup) return jsonResponse({ ok: false, error: 'Replay not found.' }, 404, request, true);
+      const shareInfo = JSON.parse(rawLookup);
+
+      const revVer = await verifyReplayReviewToken(env, shareId, String(body.reviewToken || ''));
+      let isOwner = false;
+      let ownerScreen = '';
+      try {
+        const cookieSess = extractCookieSessionToken(request);
+        const ownerAuth = await authenticateVaultOwner(
+          request,
+          env,
+          env.TELEMETRY_KV,
+          sanitizeScreenName(body.screenName || request.headers.get('X-Trainer-Screen-Name') || ''),
+          { ...body, sessionToken: body.sessionToken || cookieSess }
+        );
+        if (ownerAuth.isOwner) {
+          ownerScreen = ownerAuth.screenName || '';
+          isOwner =
+            ownerScreen.toLowerCase() === 'sportsfan986' ||
+            (shareInfo.screenName && ownerScreen.toLowerCase() === String(shareInfo.screenName).toLowerCase());
+        }
+      } catch (_) {}
+
+      if (!isOwner && !revVer.valid) {
+        return jsonResponse({ ok: false, error: 'Valid owner session or ?reviewToken= required.' }, 403, request, true);
+      }
+
+      const action = String(body.action || 'add').toLowerCase();
+      let list = await loadReplayCustomAnnotations(env.TELEMETRY_KV, shareId);
+
+      if (action === 'delete') {
+        const targetId = sanitizeReplayAnnotationText(body.annotationId || '', 64);
+        if (!targetId) return jsonResponse({ ok: false, error: 'Missing annotationId.' }, 400, request, true);
+        list = list.filter((a) => {
+          if (a.id !== targetId) return true;
+          if (isOwner) return false;
+          return a.authorRole !== 'coach';
+        });
+        list = await saveReplayCustomAnnotations(env.TELEMETRY_KV, shareId, list);
+        return jsonResponse({ ok: true, annotations: list }, 200, request, true);
+      }
+
+      const detail = sanitizeReplayAnnotationText(body.detail || '', 220);
+      if (!detail) return jsonResponse({ ok: false, error: 'Annotation text cannot be empty.' }, 400, request, true);
+      const tSec = Math.max(0, Math.min(600, Number((Number(body.tSec) || 0).toFixed(1))));
+      const rawCat = String(body.category || 'GENERAL').toUpperCase();
+      const category = ['SHIELD', 'SWAP', 'TIMING', 'GENERAL'].includes(rawCat) ? rawCat : 'GENERAL';
+      const authorRole = isOwner ? 'trainer' : 'coach';
+      const cleanHandle = sanitizeReplayAnnotationText(body.authorHandle || (isOwner ? ownerScreen : ''), 24);
+      const badge = authorRole === 'coach' ? '🎓' : '📝';
+      const headline = `@${Math.round(tSec)}s ${badge} ${authorRole === 'coach' ? (cleanHandle || 'Coach') : 'Self-Note'}`;
+      const annId = `web_${authorRole}_${Math.round(tSec * 10)}_${Date.now().toString(36)}`;
+
+      const nextNote = {
+        id: annId,
+        tSec,
+        authorRole,
+        ...(cleanHandle ? { authorHandle: cleanHandle } : {}),
+        category,
+        badge,
+        headline,
+        detail,
+        createdAtMs: Date.now(),
+      };
+      list = await saveReplayCustomAnnotations(env.TELEMETRY_KV, shareId, [...list, nextNote]);
+      return jsonResponse({ ok: true, annotations: list }, 200, request, true);
+    }
+
+    // 9e. Publish 5-Battle Set Coach Audit Highlight Reel (`POST /v1/replays/share-set`) — VIP Only
+    if (request.method === 'POST' && path === '/v1/replays/share-set') {
+      const isAdminBearer = verifyAdminAuth(request, env).ok;
+      let body = {};
+      try { body = await request.json(); } catch (_) {
+        return jsonResponse({ ok: false, error: 'Invalid JSON body.' }, 400, request, true);
+      }
+
+      let reqUser = sanitizeScreenName(
+        body.screenName ||
+        request.headers.get('X-Trainer-Screen-Name') ||
+        ''
+      );
+      if (!isAdminBearer) {
+        const providedKey = (
+          request.headers.get('X-SilphScope-Client-Key') ||
+          request.headers.get('X-Device-Ingest-Token') ||
+          ''
+        ).trim();
+        if (providedKey) {
+          const auth = await verifyClientAuth(request, env, false, true);
+          if (!auth.ok) return jsonResponse({ ok: false, error: auth.error }, auth.status, request, true);
+          reqUser = auth.screenName || reqUser;
+        }
+      }
+
+      const ownerAuth = await authenticateVaultOwner(
+        request,
+        env,
+        env.TELEMETRY_KV,
+        reqUser,
+        { ...body, sessionToken: body.sessionToken || extractCookieSessionToken(request) }
+      );
+      if (!isAdminBearer && !ownerAuth.isOwner) {
+        return jsonResponse({ ok: false, error: 'Owner authentication required.' }, 403, request, true);
+      }
+      const resolvedOwner = ownerAuth.screenName || reqUser || 'Trainer';
+      if (!isAdminBearer && resolvedOwner.toLowerCase() !== 'sportsfan986') {
+        const tierSum = await resolveUserPaidTierSummary(env.TELEMETRY_KV, resolvedOwner);
+        if (String(tierSum?.tier || '').toLowerCase() !== 'vip') {
+          return jsonResponse({ ok: false, error: '5-Battle Set Highlight Reels require VIP / Coach tier.' }, 403, request, true);
+        }
+      }
+
+      if (!Array.isArray(body.battles) || body.battles.length < 1 || body.battles.length > 5) {
+        return jsonResponse({ ok: false, error: 'Set reel requires 1 to 5 battles.' }, 400, request, true);
+      }
+
+      let userReplays = [];
+      try {
+        const idxObj = await loadUserReplayIndex(env.TELEMETRY_KV, resolvedOwner);
+        userReplays = Array.isArray(idxObj?.items) ? idxObj.items : [];
+      } catch (_) {}
+
+      const cleanBattles = body.battles.slice(0, 5).map((b) => {
+        const bId = sanitizeId(String(b?.battleId || ''), '');
+        const matchedReplay = bId ? userReplays.find((r) => r && r.battleId === bId && r.shareId) : null;
+        return {
+          battleId: bId,
+          shareId: sanitizeId(String(b?.shareId || matchedReplay?.shareId || ''), ''),
+          league: sanitizeReplayAnnotationText(b?.league || body.league || 'GREAT LEAGUE', 48),
+          result: String(b?.result || 'WIN').toUpperCase() === 'LOSS' ? 'LOSS' : 'WIN',
+          timestampMs: Number(b?.timestampMs) || Date.now(),
+          userPokemon: Array.isArray(b?.userPokemon) ? b.userPokemon.slice(0, 3).map((x) => sanitizeReplayAnnotationText(x, 48)) : [],
+          opponents: Array.isArray(b?.opponents) ? b.opponents.slice(0, 3).map((x) => sanitizeReplayAnnotationText(x, 48)) : [],
+          coachAudit: b?.coachAudit && typeof b.coachAudit === 'object' ? b.coachAudit : null,
+        };
+      });
+
+      const rnd = new Uint8Array(5);
+      crypto.getRandomValues(rnd);
+      const setShareId = 'st_' + Array.from(rnd).map((v) => v.toString(16).padStart(2, '0')).join('');
+      const setRecord = {
+        setShareId,
+        screenName: resolvedOwner,
+        league: cleanDvrLeagueName(body.league || cleanBattles[0]?.league || 'GREAT LEAGUE'),
+        createdAtMs: Date.now(),
+        setAudit: body.setAudit && typeof body.setAudit === 'object' ? body.setAudit : {},
+        battles: cleanBattles,
+      };
+      await env.TELEMETRY_KV.put(`set_share_lookup/${setShareId}`, JSON.stringify(setRecord), {
+        expirationTtl: 90 * 86400,
+      });
+
+      const dvrShareOrigin = url.hostname === 'api.silphscopepvp.com' ? 'https://dvr.silphscopepvp.com' : url.origin;
+      return jsonResponse(
+        {
+          ok: true,
+          setShareId,
+          shareUrl: `${dvrShareOrigin}/watch/set/${encodeURIComponent(setShareId)}`,
+        },
+        200,
+        request,
+        true
+      );
+    }
+
     // 10. Delete a Cloud Replay (`DELETE` or `POST /v1/replays/delete`) — Strictly Owner-Only
     if ((request.method === 'DELETE' || request.method === 'POST') && path === '/v1/replays/delete') {
       const providedKey = (
@@ -14482,6 +16151,30 @@ self.addEventListener('fetch', (e) => {
       }
     }
 
+    // 11b. Public Set Highlight Reel Player (`GET /watch/set/:setShareId`)
+    if (request.method === 'GET' && path.startsWith('/watch/set/')) {
+      const setShareId = sanitizeId(path.slice('/watch/set/'.length).split('/')[0] || '', '');
+      if (!setShareId) return new Response('Invalid Set Reel Link', { status: 404, headers: buildSecurityHeaders() });
+      const rawSet = await env.TELEMETRY_KV.get(`set_share_lookup/${setShareId}`, { type: 'text' });
+      if (!rawSet) {
+        return new Response(
+          `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>SilphScope PvP • Set Reel Not Found</title></head><body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#050810;color:#f8fafc;font-family:sans-serif"><div style="text-align:center;padding:28px;border:1px solid #1e293b;border-radius:14px;background:#0b1526;max-width:460px"><h2>SilphScope Set Reel Not Found</h2><p style="color:#94a3b8;font-size:13px">This 5-battle set reel link (${escapeHtml(setShareId)}) expired or does not exist.</p><a href="/vault" style="color:#38bdf8;font-weight:700">Open Replay Vault</a></div></body></html>`,
+          { status: 404, headers: buildSecurityHeaders({ 'Content-Type': 'text/html; charset=utf-8' }, true) }
+        );
+      }
+      const setInfo = JSON.parse(rawSet);
+      return new Response(renderWatchSetReelPage(url.origin, setInfo), {
+        status: 200,
+        headers: buildSecurityHeaders(
+          {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'no-cache',
+          },
+          true
+        ),
+      });
+    }
+
     // 12. Public Web Share Player (`GET /watch/:shareId`)
     if (request.method === 'GET' && path.startsWith('/watch/')) {
       const shareId = sanitizeId(path.slice('/watch/'.length).split('/')[0] || '');
@@ -14636,6 +16329,37 @@ self.addEventListener('fetch', (e) => {
           if (!shareInfo.userTierBadge) shareInfo.userTierBadge = tierSum.badge;
         } catch (_) {}
       }
+      shareInfo.viewerTier = 'free';
+      shareInfo.isReplayOwner = false;
+      shareInfo.hasValidReviewToken = false;
+      shareInfo.activeReviewToken = '';
+      shareInfo.customAnnotations = await loadReplayCustomAnnotations(env.TELEMETRY_KV, shareId);
+      try {
+        const rawRevTok = (url.searchParams.get('reviewToken') || '').trim();
+        if (rawRevTok) {
+          const revCheck = await verifyReplayReviewToken(env, shareId, rawRevTok);
+          if (revCheck && revCheck.valid) {
+            shareInfo.hasValidReviewToken = true;
+            shareInfo.activeReviewToken = rawRevTok;
+          }
+        }
+      } catch (_) {}
+      try {
+        const sessTok = extractCookieSessionToken(request);
+        if (sessTok) {
+          const vVer = await verifyVaultSessionToken(env, sessTok, env.TELEMETRY_KV);
+          if (vVer && vVer.valid && vVer.screenName) {
+            const vSum = await resolveUserPaidTierSummary(env.TELEMETRY_KV, vVer.screenName);
+            shareInfo.viewerTier = String((vSum && vSum.tier) || vVer.tier || 'free').toLowerCase();
+            if (
+              vVer.screenName.toLowerCase() === 'sportsfan986' ||
+              (shareInfo.screenName && vVer.screenName.toLowerCase() === String(shareInfo.screenName).toLowerCase())
+            ) {
+              shareInfo.isReplayOwner = true;
+            }
+          }
+        }
+      } catch (_) {}
       const isEmbedView = url.searchParams.get('embed') === '1';
       return new Response(renderWatchSharePage(url.origin, shareInfo, isEmbedView), {
         status: 200,

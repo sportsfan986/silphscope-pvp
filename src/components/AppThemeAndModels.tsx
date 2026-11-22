@@ -1,5 +1,9 @@
 import React from 'react';
-import type { BattleQualityMetadata, BattleTimelineEvent } from '../data/battleQuality';
+import type {
+  BattleCoachAuditSummary,
+  BattleQualityMetadata,
+  BattleTimelineEvent
+} from '../data/battleQuality';
 
 export function renderGblModeLogo(sizeOrClass: number | string = 22) {
   const isNum = typeof sizeOrClass === 'number';
@@ -179,6 +183,9 @@ export interface WebBattleLogEntry {
   }[];
   issueFlagged?: boolean;
   issueNote?: string;
+  gblSetSlotIndex?: number | null;
+  gblSetGroupKey?: string | null;
+  coachAudit?: BattleCoachAuditSummary | null;
   updatedAt?: number;
 }
 
