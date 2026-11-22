@@ -404,6 +404,19 @@ function classifyAnomalyLocally(anomaly, record) {
     };
   }
 
+  if (record?.teamLeagueMismatch === true) {
+    return {
+      category: "USER_WRONG_TEAM_OR_LEAGUE_MISMATCH",
+      confidence: "HIGH",
+      isFalsePositive: true,
+      rootCause:
+        record.teamLeagueMismatchDetail ||
+        `User entered battle with a mismatched team preset/league (${record.league || "unknown"}).`,
+      suggestedFix:
+        "Excluded from engine regression counts; v7.98 auto-switches matching saved presets and warns the trainer on mismatch.",
+    };
+  }
+
   // 1. Check for CMP Tie Dual CHARGED_ATTACK collision (two charged moves within <= 0.35s)
   const nearbyCharged = chargedEvents.filter((e) => Math.abs(Number(e.t ?? e.tSec ?? 0) - t) <= 0.35);
   if (nearbyCharged.length >= 2) {

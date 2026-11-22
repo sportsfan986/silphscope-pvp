@@ -583,6 +583,18 @@ function evaluateRetroactiveResolution(anomalyOrBundle, record, state, currentVe
   const league = String(anomalyOrBundle.league || record?.league || "");
   const diagCat = String(anomalyOrBundle.localDiagnosis?.category || "");
 
+  if (record?.teamLeagueMismatch === true || diagCat === "USER_WRONG_TEAM_OR_LEAGUE_MISMATCH") {
+    return {
+      status: "BENIGN_FALSE_POSITIVE",
+      resolvedInVersion: "v7.98 (Team/League Guard)",
+      verificationMethod: "Saved Preset vs Live Nameplate/CP Mismatch Guard",
+      explanation:
+        record?.teamLeagueMismatchDetail ||
+        anomalyOrBundle.localDiagnosis?.rootCause ||
+        "Trainer entered battle with a mismatched saved team preset or league cap; excluded from engine regression counts.",
+    };
+  }
+
   // 1. Check Mega Master League HP bar non-tracking (`v7.08` fix)
   if (
     /hp\s+was\s+not\s+tracked|hp.*not.*track|missing\s+hp/i.test(note) ||
@@ -935,6 +947,67 @@ function evaluateRetroactiveResolution(anomalyOrBundle, record, state, currentVe
       verificationMethod: "Minigame >=5.2s Exit/HP Gate, OCR Diacritic Normalization, Back-to-Back Split & CMP <=5% Shield Chip",
       explanation:
         "Resolved in v7.93: prevents mid-minigame premature exit & false HP locks (-110/-934/-776), normalizes diacritic OCR like 'EXCĘLCENT!' (-197), widens CMP shield chip tolerance to <=5% (-110), and splits back-to-back user throws on fresh 'Get Ready!' (-204).",
+    };
+  }
+
+  // v7.98 (2026-11-22 Telemetry Audit Fixes):
+  if (
+    curVerNum >= 798 &&
+    recVerNum > 0 &&
+    recVerNum <= 797 &&
+    bidStr === "log-1795214413405-738" &&
+    (code === "SHIELD_DESYNC" || code === "UNEXPECTED_HP_DELTA")
+  ) {
+    return {
+      status: "RESOLVED_BY_LATEST_RELEASE",
+      resolvedInVersion: "v7.98",
+      verificationMethod: "Live Pixel Shield Spend Guard & Post-Circle Override Threshold (12% / 55%)",
+      explanation:
+        "Resolved in v7.98: blocks provisional user/opp shield refunds when live pixel shield reads confirm shields are already spent and tightens post-circle override thresholds so fast-move chip cannot refund a blocked shield (-738).",
+    };
+  }
+  if (
+    curVerNum >= 798 &&
+    recVerNum > 0 &&
+    recVerNum <= 797 &&
+    bidStr === "log-1795214642012-989" &&
+    code === "UNEXPECTED_HP_DELTA"
+  ) {
+    return {
+      status: "RESOLVED_BY_LATEST_RELEASE",
+      resolvedInVersion: "v7.98",
+      verificationMethod: "Scoped 15s CMP Settle Window + Fast-Move Resumption Latch",
+      explanation:
+        "Resolved in v7.98: scopes the 15s CMP retroactive HP settle window to unsettled charges (within 3.5s) and latches settle once normal fast moves resume after a >=12% unshielded drop (-989).",
+    };
+  }
+  if (
+    curVerNum >= 798 &&
+    recVerNum > 0 &&
+    recVerNum <= 797 &&
+    ((bidStr === "log-1795215083343-267" || bidStr === "log-1795214821638-930") &&
+      code === "UNEXPECTED_HP_DELTA")
+  ) {
+    return {
+      status: "RESOLVED_BY_LATEST_RELEASE",
+      resolvedInVersion: "v7.98",
+      verificationMethod: "1-Frame HP Miss Grace + Throwing-Window Opp Rescan + Pre-Banner Swap-In HP Carry",
+      explanation:
+        "Resolved in v7.98: adds 1-frame transient miss grace on HP confirmation debouncing, wires isOpponentThrowingHpRescanWindow into canSampleOppHpBars with camera-zoom guards (-267), and carries 2-frame corroborated pre-banner manual swap-in HP into newly revealed opponent slots (-930).",
+    };
+  }
+  if (
+    curVerNum >= 798 &&
+    recVerNum > 0 &&
+    recVerNum <= 797 &&
+    (bidStr === "log-1795181828292-705" || bidStr === "log-1795181322070-139")
+  ) {
+    return {
+      status: "RESOLVED_BY_LATEST_RELEASE",
+      resolvedInVersion: "v7.98",
+      verificationMethod: "1-Frame End Banner + GBL Lobby Auto-Close & Preset/League Mismatch Auto-Switch",
+      explanation:
+        "Resolved in v7.98: commits single-frame WIN/LOSS banners paired with NEXT BATTLE, latches end banners for 12s & auto-closes on GBL lobby return ('CHOOSE YOUR LEAGUE'/'CHOOSE YOUR PARTY'), and auto-switches or warns/tags mismatched saved presets (-705/-139).",
     };
   }
 

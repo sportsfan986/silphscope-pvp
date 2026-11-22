@@ -23,9 +23,22 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v7.98',
+    codename: 'Provisional Shield & CMP Settle Hardening, Swap-In HP Carry, Lobby Auto-Close & Preset Mismatch Auto-Switch',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Hardens live pixel shield refund guards and 15s CMP settle scoping, adds 1-frame HP miss grace plus corroborated pre-banner swap-in HP carry, commits 1-frame end banners with GBL lobby auto-close, and auto-switches or flags mismatched saved team presets/leagues.',
+    icon: '🛡️',
+    accentColor: '#38BDF8',
+    highlights: [
+      'Blocked provisional user/opponent shield refunds when live pixel shield reads confirm shields already spent and tightened post-circle fast-move override thresholds (12% / 55%)',
+      'Scoped extended 15s CMP retroactive HP settle windows strictly to unsettled charges (<= 3.5s CMP overlap) and latched settle when fast moves resume after >= 12% unshielded drops',
+      'Added 1-frame HP miss grace, wired isOpponentThrowingHpRescanWindow into canSampleOppHpBars with camera-zoom guards, carried corroborated pre-banner swap-in HP into manual swaps, enabled 1-frame end banners + GBL lobby auto-close, and added wrong-team/league auto-switch + telemetry tagging'
+    ]
+  },
+  {
     version: 'v7.97',
     codename: 'Universal Overlay Transparency Mode',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Adds an opt-in Universal Overlay Transparency toggle across Android HUD, Cloud Vault Sync, and Web Simulator that flattens shaded inner regions so overall transparency is uniform outside highlighted pills and urgent alerts.',
     icon: '🪟',
