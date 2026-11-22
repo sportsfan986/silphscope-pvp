@@ -5133,6 +5133,96 @@ function buildWorkerWatermarkSvgMap() {
   return out;
 }
 
+function formatWorkerInflectionShortAction(kind, verdict, actualSummary, deltaFog) {
+  const sum = String(actualSummary || '').trim();
+  const extractAfter = function(needle) {
+    const idx = sum.indexOf(needle);
+    return idx >= 0 ? sum.slice(idx + needle.length) : '';
+  };
+  const stripTail = function(raw) {
+    return String(raw || '')
+      .split(' ->')[0]
+      .split(' (')[0]
+      .split(' on align')[0]
+      .trim();
+  };
+  const dF = Number(deltaFog) || 0;
+  if (kind === 'SHIELD') {
+    const rawMove = extractAfter("'s ") || extractAfter('Shielded ');
+    const moveName = stripTail(rawMove) || 'Charged Move';
+    if (verdict === 'SOUND_EV_PUNISH') return '🟡 Backline Punish: Shielded ' + moveName;
+    if (dF < 0) return verdict === 'INACCURACY' ? ('🟠 Over-Shielded: ' + moveName) : ('🔴 Wasted Shield: ' + moveName);
+    return '🟢 Smart Shield: ' + moveName;
+  }
+  if (kind === 'NO_SHIELD') {
+    const rawMove = extractAfter("'s ") || extractAfter('Tanked ');
+    const moveName = stripTail(rawMove) || 'Charged Move';
+    if (verdict === 'SOUND_EV_PUNISH') return '🟡 Backline Punish: Tanked ' + moveName;
+    if (dF < 0) return '🔴 Missed Shield: ' + moveName;
+    return '🟢 Good Tank: ' + moveName;
+  }
+  if (kind === 'SWAP') {
+    const rawAfter = extractAfter('Swapped to ');
+    const species = (rawAfter.split(' vs ')[0] || '').split(' (')[0].trim() || 'Swap';
+    if (verdict === 'SOUND_EV_PUNISH') return '🟡 Unlucky Swap → ' + species;
+    if (dF < 0) return '🔴 Risky Swap → ' + species;
+    if (verdict === 'BRILLIANT') return '🟢 Clutch Swap → ' + species;
+    return '🟢 Good Swap → ' + species;
+  }
+  const rawMove = extractAfter('Threw ');
+  const moveName = stripTail(rawMove) || 'Charged Move';
+  return '🟠 Leaked Turns: ' + moveName;
+}
+
+function buildWorkerColorWinProbSvgHtml(curve, shownInfs, maxT, gradSuffix, heightPx, includePlayhead, escFn) {
+  const W = 400;
+  const H = Number(heightPx) || 36;
+  const tx = function(t) { return Math.max(3, Math.min(W - 3, (Number(t || 0) / Math.max(10, Number(maxT) || 90)) * W)); };
+  const ty = function(w) { return Math.max(3, Math.min(H - 3, 3 + (1 - Number(w || 0.5)) * (H - 6))); };
+  const midY = ty(0.5).toFixed(1);
+  const yTop = ty(1).toFixed(1);
+  const yBot = ty(0).toFixed(1);
+  const sgId = 'wpStroke_' + String(gradSuffix || 'main');
+  const agId = 'wpArea_' + String(gradSuffix || 'main');
+  const fPath = curve.map(function(p, i) { return (i === 0 ? 'M' : 'L') + tx(p.tSec).toFixed(1) + ',' + ty(p.wFog).toFixed(1); }).join(' ');
+  const hPath = curve.map(function(p, i) { return (i === 0 ? 'M' : 'L') + tx(p.tSec).toFixed(1) + ',' + ty(p.wHind).toFixed(1); }).join(' ');
+  const areaPath = 'M' + tx(curve[0].tSec).toFixed(1) + ',' + midY + ' ' +
+    curve.map(function(p) { return 'L' + tx(p.tSec).toFixed(1) + ',' + ty(p.wFog).toFixed(1); }).join(' ') +
+    ' L' + tx(curve[curve.length - 1].tSec).toFixed(1) + ',' + midY + ' Z';
+  const dots = (Array.isArray(shownInfs) ? shownInfs : []).map(function(inf) {
+    const col = inf.verdict === 'SOUND_EV_PUNISH' ? '#facc15' : Number(inf.deltaFog) < 0 ? '#f43f5e' : '#34d399';
+    const act = formatWorkerInflectionShortAction(inf.kind, inf.verdict, inf.actualSummary || inf.headline, inf.deltaFog);
+    const tip = act + ' @' + Math.round(Number(inf.tSec) || 0) + 's — ' + (inf.actualSummary || '');
+    return '<circle cx="' + tx(inf.tSec).toFixed(1) + '" cy="' + ty(inf.wAfterFog).toFixed(1) + '" r="3.5" fill="' + col + '" stroke="#020617" stroke-width="1.1"><title>' + (escFn ? escFn(tip) : tip) + '</title></circle>';
+  }).join('');
+  const defs = '<defs>' +
+    '<linearGradient id="' + sgId + '" gradientUnits="userSpaceOnUse" x1="0" y1="' + yTop + '" x2="0" y2="' + yBot + '">' +
+      '<stop offset="0%" stop-color="#10b981"/>' +
+      '<stop offset="43%" stop-color="#34d399"/>' +
+      '<stop offset="47%" stop-color="#38bdf8"/>' +
+      '<stop offset="53%" stop-color="#38bdf8"/>' +
+      '<stop offset="57%" stop-color="#fb7185"/>' +
+      '<stop offset="100%" stop-color="#f43f5e"/>' +
+    '</linearGradient>' +
+    '<linearGradient id="' + agId + '" gradientUnits="userSpaceOnUse" x1="0" y1="' + yTop + '" x2="0" y2="' + yBot + '">' +
+      '<stop offset="0%" stop-color="#10b981" stop-opacity="0.30"/>' +
+      '<stop offset="48%" stop-color="#38bdf8" stop-opacity="0.05"/>' +
+      '<stop offset="52%" stop-color="#38bdf8" stop-opacity="0.05"/>' +
+      '<stop offset="100%" stop-color="#f43f5e" stop-opacity="0.30"/>' +
+    '</linearGradient>' +
+  '</defs>';
+  const playhead = includePlayhead
+    ? ('<line id="winprob-playhead" x1="3" y1="0" x2="3" y2="' + H + '" stroke="#f8fafc" stroke-width="1.5" opacity="0.9"/>')
+    : '';
+  return '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none">' +
+    defs +
+    '<path d="' + areaPath + '" fill="url(#' + agId + ')" stroke="none"/>' +
+    '<line x1="0" y1="' + midY + '" x2="' + W + '" y2="' + midY + '" stroke="#475569" stroke-dasharray="3 3" stroke-width="1"/>' +
+    '<path d="' + hPath + '" fill="none" stroke="#c084fc" stroke-width="1.35" stroke-dasharray="4 3" opacity="0.85"/>' +
+    '<path d="' + fPath + '" fill="none" stroke="url(#' + sgId + ')" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>' +
+    dots + playhead + '</svg>';
+}
+
 function renderWatchSetReelPage(origin, setInfo) {
   const setShareId = escapeHtml(setInfo.setShareId || '');
   const trainerDisplay = escapeHtml(setInfo.screenName || 'Trainer');
@@ -5268,6 +5358,25 @@ function renderWatchSetReelPage(origin, setInfo) {
       font-weight: 700;
     }
     .moment-chip:hover { border-color: var(--amber); background: rgba(250, 204, 21, 0.16); }
+    .set-wp-card {
+      background: rgba(2, 6, 23, 0.85);
+      border: 1px solid #1e293b;
+      border-radius: 10px;
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .set-wp-legend {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 6px;
+      font-size: 10px;
+      color: #cbd5e1;
+    }
+    .set-wp-svg-wrap svg { width: 100%; height: 56px; display: block; }
     .stage-card {
       background: rgba(11, 21, 38, 0.92);
       border: 1px solid var(--border);
@@ -5327,7 +5436,11 @@ function renderWatchSetReelPage(origin, setInfo) {
       ${topMoments.length > 0 ? `
       <div class="moments-bar">
         <span style="font-size:10.5px;font-weight:800;color:#94a3b8;text-transform:uppercase">Top Moments:</span>
-        ${topMoments.map((m, idx) => `<button type="button" class="moment-chip" data-moment-idx="${idx}">#${Number(m.battleIndexInSet) || (idx + 1)} vs ${escapeHtml(String(m.opponentLead || 'Opp'))} @${Math.round(Number(m.tSec) || 0)}s ${escapeHtml(String(m.badge || '!'))}</button>`).join('')}
+        ${topMoments.map((m, idx) => {
+          const mAction = formatWorkerInflectionShortAction(m.kind, m.verdict, m.headline, m.deltaFog);
+          const mPct = Math.round((m.verdict === 'SOUND_EV_PUNISH' ? Number(m.deltaHind || 0) : Number(m.deltaFog || 0)) * 100);
+          return `<button type="button" class="moment-chip" data-moment-idx="${idx}">#${Number(m.battleIndexInSet) || (idx + 1)} vs ${escapeHtml(String(m.opponentLead || 'Opp'))} @${Math.round(Number(m.tSec) || 0)}s • ${escapeHtml(mAction)} (${mPct >= 0 ? '+' : ''}${mPct}%)</button>`;
+        }).join('')}
       </div>` : ''}
     </div>
 
@@ -5348,6 +5461,8 @@ function renderWatchSetReelPage(origin, setInfo) {
         return ch === '&' ? '&amp;' : ch === '<' ? '&lt;' : ch === '>' ? '&gt;' : ch === '"' ? '&quot;' : '&#39;';
       });
     }
+    ${formatWorkerInflectionShortAction.toString()}
+    ${buildWorkerColorWinProbSvgHtml.toString()}
 
     function encodeSimParam(payload) {
       const jsonStr = JSON.stringify(payload);
@@ -5398,20 +5513,32 @@ function renderWatchSetReelPage(origin, setInfo) {
       }
       const audit = b.coachAudit || {};
       const infs = Array.isArray(audit.inflections) ? audit.inflections : [];
+      const curve = Array.isArray(audit.winProbCurve) ? audit.winProbCurve : [];
       const mt = audit.moveTiming || {};
       const myTxt = Array.isArray(b.userPokemon) && b.userPokemon.length ? b.userPokemon.join(' / ') : 'User Team';
       const oppTxt = Array.isArray(b.opponents) && b.opponents.length ? b.opponents.join(' / ') : 'Opponents';
       let html = '<div class="non-dvr-panel">';
       html += '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">';
       html += '<div><div style="font-size:15px;font-weight:900">' + esc(b.result || 'BATTLE') + ' • ' + esc(myTxt) + ' vs ' + esc(oppTxt) + '</div>';
-      html += '<div style="font-size:11.5px;color:#94a3b8;margin-top:2px">Non-DVR Telemetry Battle Log • Move Timing: ' + esc(mt.grade || 'N/A') + ' (' + (Number(mt.optimalOrTacticalPct) || 0) + '% Opt)</div></div>';
+      html += '<div style="font-size:11.5px;color:#94a3b8;margin-top:2px">Non-DVR Telemetry Battle Log • Move Timing: ' + esc(mt.grade || 'N/A') + ' (' + (Number(mt.optimalOrTacticalPct) || 0) + '% Optimal)</div></div>';
       html += '</div>';
+      if (curve.length >= 2) {
+        const setMaxT = Math.max(10, Number((curve[curve.length - 1] && curve[curve.length - 1].tSec) || 90));
+        html += '<div class="set-wp-card">';
+        html += '<div class="set-wp-legend">' +
+          '<span><strong>📈 Win Prob:</strong> <span style="color:#34d399">● &gt;55% Ahead</span> · <span style="color:#38bdf8">● 45–55% Even</span> · <span style="color:#fb7185">● &lt;45% Behind</span> · <span style="color:#c084fc">┈┈ Hindsight</span></span>' +
+          '<span><span style="color:#34d399">● Good</span> <span style="color:#f43f5e">● Leak</span> <span style="color:#facc15">● RNG</span></span>' +
+          '</div>';
+        html += '<div class="set-wp-svg-wrap">' + buildWorkerColorWinProbSvgHtml(curve, infs, setMaxT, 'set_' + activeBattleIdx, 56, false, esc) + '</div>';
+        html += '</div>';
+      }
       if (infs.length === 0) {
         html += '<div class="inf-row"><span>No major win-probability blunders or swings detected in this battle.</span></div>';
       } else {
         infs.forEach(function(inf, ii) {
           const dp = Math.round((Number(inf.deltaFog) || 0) * 100);
-          html += '<div class="inf-row"><div><strong>@' + Math.round(Number(inf.tSec) || 0) + 's ' + esc(inf.badge || '') + ' ' + esc(inf.actualSummary || '') + '</strong><div style="font-size:11px;color:#94a3b8;margin-top:2px">Alt: ' + esc(inf.bestAltSummary || '') + '</div></div>';
+          const shortAct = formatWorkerInflectionShortAction(inf.kind, inf.verdict, inf.actualSummary, inf.deltaFog);
+          html += '<div class="inf-row"><div><strong>' + esc(shortAct) + ' @' + Math.round(Number(inf.tSec) || 0) + 's • ' + esc(inf.actualSummary || '') + '</strong><div style="font-size:11px;color:#94a3b8;margin-top:2px">Alt: ' + esc(inf.bestAltSummary || '') + '</div></div>';
           html += '<div style="display:flex;align-items:center;gap:8px"><span style="font-family:monospace;font-weight:800">' + (dp >= 0 ? '+' : '') + dp + '% EV</span>';
           if (inf.stateSnapshot) {
             html += '<button type="button" class="btn" data-sim-inf="' + ii + '">🧪 Open in Sim</button>';
@@ -5960,11 +6087,21 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
     .watch-timing-pill.warn { border-color: rgba(250, 204, 21, 0.5); background: rgba(245, 158, 11, 0.16); color: #fde68a; }
     .watch-timing-pill.bad { border-color: rgba(244, 63, 94, 0.55); background: rgba(244, 63, 94, 0.18); color: #fda4af; }
     .watch-timing-pill.locked { border-color: rgba(148, 163, 184, 0.4); background: rgba(51, 65, 85, 0.45); color: #cbd5e1; }
+    .winprob-legend-row {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 6px;
+      font-size: 9px;
+      color: #cbd5e1;
+      padding: 0 2px;
+    }
     .winprob-sparkline-box {
       position: relative;
       width: 100%;
-      height: 28px;
-      background: rgba(2, 6, 23, 0.85);
+      height: 36px;
+      background: rgba(2, 6, 23, 0.9);
       border: 1px solid rgba(30, 41, 59, 0.9);
       border-radius: 6px;
       cursor: pointer;
@@ -6100,6 +6237,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
 
       <div class="controls-bar">
         <div id="watch-coach-strip" class="watch-coach-strip">
+          <div id="winprob-legend-row" class="winprob-legend-row" style="display:none"></div>
           <div id="winprob-sparkline-box" class="winprob-sparkline-box" style="display:none" title="Click anywhere on Win-Probability Curve to seek replay"></div>
           <div id="live-coach-banner" class="watch-coach-banner" style="display:none">
             <span id="live-coach-callout" class="watch-coach-callout"></span>
@@ -6163,10 +6301,17 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
             <button id="btn-unflag-issue-hdr" onclick="unflagCurrentIssue()" style="display:${shareInfo.userIssueNote || shareInfo.manuallyFlagged ? 'inline-flex' : 'none'}">↩️ Unflag</button>
             <button id="btn-export" onclick="exportWithHud()">💾 Export</button>
           </div>
+          <div class="timeline-section" id="turning-points-section" style="display:none">
+            <div class="chips-header">
+              <span id="turning-points-label">🎯 Key Turning Points</span>
+              <span style="font-size:9px;color:var(--text-dim);text-transform:none;font-weight:600">Coach moments &amp; notes</span>
+            </div>
+            <div class="chips-row" id="turning-points-chips"></div>
+          </div>
           <div class="timeline-section" id="timeline-section">
             <div class="chips-header">
-              <span id="chips-count-label">⏭ Key Events Timeline</span>
-              <span style="font-size:9px;color:var(--text-dim);text-transform:none;font-weight:600">Tap event to jump</span>
+              <span id="chips-count-label">⏭ Battle Timeline</span>
+              <span style="font-size:9px;color:var(--text-dim);text-transform:none;font-weight:600">0s → End • Tap to jump</span>
             </div>
             <div class="chips-row" id="event-chips"></div>
           </div>
@@ -8285,6 +8430,10 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       };
     }
 
+    ${formatWorkerInflectionShortAction.toString()}
+    ${buildWorkerColorWinProbSvgHtml.toString()}
+    let watchSparkMaxT = 90;
+
     function findFrameAtSec(sec) {
       if (!frames.length) return null;
       const targetMs = sec * 1000;
@@ -8340,6 +8489,12 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       }
       updateActiveEventChip(effectiveRealSec);
       updateLiveCoachBanner(effectiveRealSec);
+      const ph = document.getElementById('winprob-playhead');
+      if (ph) {
+        const px = Math.max(3, Math.min(397, (effectiveRealSec / Math.max(10, watchSparkMaxT)) * 400)).toFixed(1);
+        ph.setAttribute('x1', px);
+        ph.setAttribute('x2', px);
+      }
     }
 
     function scrubVideo(val) {
@@ -8846,12 +9001,17 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       const annotations = [];
       for (const inf of topInfs) {
         const dp = Math.round(inf.deltaFog * 100);
+        const dh = Math.round(inf.deltaHind * 100);
+        const shortAct = formatWorkerInflectionShortAction(inf.kind, inf.verdict, inf.actualSummary, inf.deltaFog);
+        const pctStr = inf.verdict === 'SOUND_EV_PUNISH'
+          ? ((dh >= 0 ? '+' : '') + dh + '% Hind • ' + (dp >= 0 ? '+' : '') + dp + '% EV')
+          : ((dp >= 0 ? '+' : '') + dp + '% EV');
         const annCat = inf.kind === 'CHARGED_THROW' ? 'TIMING' : (inf.kind === 'SWAP' ? 'SWAP' : 'SHIELD');
-        annotations.push({ tSec: inf.tSec, category: annCat, badge: inf.badge, headline: '@' + inf.tSec.toFixed(0) + 's ' + inf.badge + ' ' + inf.actualSummary + ' (' + (dp >= 0 ? '+' : '') + dp + '% EV)', detail: 'Alt: ' + inf.bestAltSummary, deltaFog: inf.deltaFog });
+        annotations.push({ tSec: inf.tSec, category: annCat, badge: inf.badge, headline: '@' + inf.tSec.toFixed(0) + 's ' + shortAct + ' (' + pctStr + ')', detail: 'Alt: ' + inf.bestAltSummary, deltaFog: inf.deltaFog });
       }
       for (const th of throws) {
         if ((th.verdict === 'ALIGNMENT_LEAK' || th.verdict === 'SUBOPTIMAL') && th.avoidableTurnsLeaked > 0 && !annotations.some(a => Math.abs(a.tSec - th.tSec) < 1.2 && a.category === 'TIMING')) {
-          annotations.push({ tSec: th.tSec, category: 'TIMING', badge: '⚡', headline: '@' + th.tSec.toFixed(0) + 's ⚡ Leaked ' + th.avoidableTurnsLeaked + 'T (' + th.moveName + ' vs ' + th.oppSpecies + ')', detail: 'Wait 1 fast', deltaFog: 0 });
+          annotations.push({ tSec: th.tSec, category: 'TIMING', badge: '⚡', headline: '@' + th.tSec.toFixed(0) + 's ⏱️ Leaked ' + th.avoidableTurnsLeaked + ' Turn' + (th.avoidableTurnsLeaked === 1 ? '' : 's') + ': ' + th.moveName + ' vs ' + th.oppSpecies, detail: 'Wait 1 fast', deltaFog: 0 });
         }
       }
       annotations.sort((a, b) => a.tSec - b.tSec);
@@ -8900,23 +9060,21 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       } else {
         pill.style.display = 'none';
       }
+      const legendRow = document.getElementById('winprob-legend-row');
       const curve = (watchCoachAudit && watchCoachAudit.winProbCurve) || [];
       const infList = (watchCoachAudit && watchCoachAudit.inflections) || [];
       const maxT = Math.max(10, (watchCoachAudit && watchCoachAudit.maxT) || 90);
+      watchSparkMaxT = maxT;
       const maxInfs = getWatchMaxUnlockedInfs();
       const shownInfs = infList.slice().sort((a, b) => watchInfSwing(b) - watchInfSwing(a)).slice(0, maxInfs);
       if (HAS_SHARER_FULL_COACH && curve.length >= 2) {
+        if (legendRow) {
+          legendRow.style.display = 'flex';
+          legendRow.innerHTML = '<span><strong>📈 Win Prob:</strong> <span style="color:#34d399">● &gt;55% Ahead</span> · <span style="color:#38bdf8">● 45–55% Even</span> · <span style="color:#fb7185">● &lt;45% Behind</span> · <span style="color:#c084fc">┈┈ Hindsight</span></span><span><span style="color:#34d399">● Good</span> <span style="color:#f43f5e">● Leak</span> <span style="color:#facc15">● RNG</span></span>';
+        }
         sparkBox.style.display = 'block';
-        const W = 400, H = 28;
-        const tx = t => Math.max(3, Math.min(W - 3, (t / maxT) * W));
-        const ty = w => Math.max(3, Math.min(H - 3, 3 + (1 - w) * (H - 6)));
-        const fPath = curve.map((p, i) => (i === 0 ? 'M' : 'L') + tx(p.tSec).toFixed(1) + ',' + ty(p.wFog).toFixed(1)).join(' ');
-        const hPath = curve.map((p, i) => (i === 0 ? 'M' : 'L') + tx(p.tSec).toFixed(1) + ',' + ty(p.wHind).toFixed(1)).join(' ');
-        const dots = shownInfs.map(inf => {
-          const col = inf.verdict === 'SOUND_EV_PUNISH' ? '#facc15' : inf.deltaFog < 0 ? '#f43f5e' : '#34d399';
-          return '<circle cx="' + tx(inf.tSec).toFixed(1) + '" cy="' + ty(inf.wAfterFog).toFixed(1) + '" r="3.4" fill="' + col + '" stroke="#020617" stroke-width="1"><title>' + escapeHtmlText(inf.badge + ' @' + inf.tSec + 's ' + inf.actualSummary) + '</title></circle>';
-        }).join('');
-        sparkBox.innerHTML = '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none"><line x1="0" y1="14" x2="' + W + '" y2="14" stroke="#1e293b" stroke-dasharray="3 3" stroke-width="1"/><path d="' + hPath + '" fill="none" stroke="#64748b" stroke-width="1" stroke-dasharray="3 3" opacity="0.7"/><path d="' + fPath + '" fill="none" stroke="#38bdf8" stroke-width="1.8"/>' + dots + '</svg>';
+        sparkBox.style.height = '36px';
+        sparkBox.innerHTML = buildWorkerColorWinProbSvgHtml(curve, shownInfs, maxT, 'watch', 36, true, escapeHtmlText);
         sparkBox.onclick = (ev) => {
           const rect = sparkBox.getBoundingClientRect();
           const frac = Math.max(0, Math.min(1, (ev.clientX - rect.left) / Math.max(1, rect.width)));
@@ -8925,18 +9083,23 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
           syncHudFrame();
         };
       } else if (shownInfs.length > 0) {
+        if (legendRow) {
+          legendRow.style.display = 'flex';
+          legendRow.innerHTML = '<span><strong>🎯 Turning Point Spotlight:</strong> <span style="color:#34d399">● Good</span> · <span style="color:#f43f5e">● Leak</span> · <span style="color:#facc15">● RNG</span></span><span style="color:#94a3b8">Tap bar to jump</span>';
+        }
         sparkBox.style.display = 'block';
         const W = 400, H = 20;
         const tx = t => Math.max(6, Math.min(W - 6, (t / maxT) * W));
         const inf = shownInfs[0];
         const col = inf.verdict === 'SOUND_EV_PUNISH' ? '#facc15' : inf.deltaFog < 0 ? '#f43f5e' : '#34d399';
         sparkBox.style.height = '20px';
-        sparkBox.innerHTML = '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none"><line x1="0" y1="10" x2="' + W + '" y2="10" stroke="#334155" stroke-width="1.5"/><circle cx="' + tx(inf.tSec).toFixed(1) + '" cy="10" r="4" fill="' + col + '" stroke="#020617" stroke-width="1"/></svg>';
+        sparkBox.innerHTML = '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none"><line x1="0" y1="10" x2="' + W + '" y2="10" stroke="#334155" stroke-width="1.5"/><circle cx="' + tx(inf.tSec).toFixed(1) + '" cy="10" r="4" fill="' + col + '" stroke="#020617" stroke-width="1"/><line id="winprob-playhead" x1="3" y1="0" x2="3" y2="20" stroke="#f8fafc" stroke-width="1.5" opacity="0.9"/></svg>';
         sparkBox.onclick = () => {
           video.currentTime = Math.max(0, inf.tSec - 2.0) / mp4TimeCompressionRatio;
           syncHudFrame();
         };
       } else {
+        if (legendRow) legendRow.style.display = 'none';
         sparkBox.style.display = 'none';
       }
       updateLiveCoachBanner(0);
@@ -9392,10 +9555,20 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       return a ? a.slice(0, 3) : '';
     }
 
+    function actorDisplayLabel(actorTag) {
+      if (actorTag === 'U') return 'You';
+      if (actorTag === 'O') return 'Opp';
+      return actorTag || '';
+    }
+
     function buildEventChips() {
       const container = document.getElementById('event-chips');
+      const tpContainer = document.getElementById('turning-points-chips');
+      const tpSection = document.getElementById('turning-points-section');
+      const tpLabel = document.getElementById('turning-points-label');
       if (!container) return;
       container.innerHTML = '';
+      if (tpContainer) tpContainer.innerHTML = '';
       renderedEventChipList = [];
       const collected = [];
       const battleEndSec = getEffectiveBattleEndSec();
@@ -9422,14 +9595,15 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
           const typeStr = String(ev.type || '').toUpperCase();
           if (typeStr.includes('BATTLE_END') || typeStr.includes('MATCH_END')) break;
           const actor = shortActorTag(ev.actor);
+          const actLabel = actorDisplayLabel(actor);
           if (typeStr.includes('CHARGE')) {
             const mv = ev.inferredMoveName || ev.move || 'Charged Move';
-            const shTag = ev.shielded ? ' 🛡️' : '';
+            const shTag = ev.shielded ? ' (Shielded 🛡️)' : '';
             collected.push({
               sec,
               kind: 'charge',
               actor,
-              label: '⚡ ' + sec.toFixed(1) + 's ' + (actor ? actor + ': ' : '') + mv + shTag
+              label: '⚡ ' + sec.toFixed(1) + 's ' + (actLabel ? actLabel + ': ' : '') + mv + shTag
             });
           } else if (typeStr.includes('SHIELD')) {
             if (!hasNearbyEvent('charge', '', sec, 2.5)) {
@@ -9437,24 +9611,26 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
                 sec,
                 kind: 'shield',
                 actor,
-                label: '🛡️ ' + sec.toFixed(1) + 's ' + (actor || '') + ' Shield'
+                label: '🛡️ ' + sec.toFixed(1) + 's ' + (actLabel || 'Trainer') + ' Shielded'
               });
             }
           } else if (typeStr.includes('SWAP') || typeStr.includes('SWITCH')) {
+            if (sec < 2.5) continue;
             const pokeIn = ev.pokemonIn || ev.activePokemon || ev.species || 'Swap';
             collected.push({
               sec,
               kind: 'swap',
               actor,
-              label: '🔄 ' + sec.toFixed(1) + 's ' + (actor ? actor + '→' : '→') + pokeIn
+              label: '🔄 ' + sec.toFixed(1) + 's ' + (actLabel ? actLabel + ' → ' : '→ ') + pokeIn
             });
           } else if (typeStr.includes('FAINT') || typeStr.includes('KO')) {
-            const pokeKo = ev.pokemonFainted || ev.activePokemon || ev.species || 'KO';
+            const pokeKo = ev.pokemonFainted || ev.activePokemon || ev.species || 'Pokémon';
+            const sideKo = actor === 'U' ? 'Your ' : actor === 'O' ? 'Opp ' : '';
             collected.push({
               sec,
               kind: 'faint',
               actor,
-              label: '💀 ' + sec.toFixed(1) + 's ' + (actor ? actor + ': ' : '') + pokeKo
+              label: '💀 ' + sec.toFixed(1) + 's ' + sideKo + pokeKo + ' KO'
             });
             if (actor === 'U') uKoSeen++;
             else if (actor === 'O') oKoSeen++;
@@ -9465,7 +9641,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
               sec,
               kind: 'other',
               actor,
-              label: '📌 ' + sec.toFixed(1) + 's ' + (actor ? actor + ': ' : '') + detail
+              label: '📌 ' + sec.toFixed(1) + 's ' + (actLabel ? actLabel + ': ' : '') + detail
             });
           }
         }
@@ -9476,7 +9652,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
         for (const an of summaryHeader.anomalies) {
           const sec = Number(an.t ?? (an.elapsedMs ? an.elapsedMs / 1000 : 0)) || 0;
           if (sec <= 0 || !isWithinBattle(sec)) continue;
-          const desc = String(an.move || an.type || an.reason || 'Anomaly').slice(0, 22);
+          const desc = String(an.move || an.type || an.reason || 'Anomaly').slice(0, 24);
           if (!hasNearbyEvent('anomaly', '', sec, 2.0)) {
             collected.push({
               sec,
@@ -9505,36 +9681,39 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
           prevBanner = banner;
           lastBannerSec = sec;
           const shortBanner = usedMatch[1].trim().slice(0, 26);
+          const bLow = banner.toLowerCase();
+          const fU = String(f.userActiveSpecies || '').trim().toLowerCase();
+          const bActor = bLow.includes('opposing') ? 'Opp' : (fU && bLow.startsWith(fU) ? 'You' : '');
           if (shortBanner && !hasNearbyEvent('charge', '', sec, 3.2)) {
             collected.push({
               sec,
               kind: 'charge',
               actor: '',
-              label: '⚡ ' + sec.toFixed(1) + 's ' + shortBanner
+              label: '⚡ ' + sec.toFixed(1) + 's ' + (bActor ? bActor + ': ' : '') + shortBanner
             });
           }
         }
         const curU = String(f.userActiveSpecies || '').trim();
-        if (curU && prevU && curU !== prevU && (sec - lastUSwapSec) > 2.0) {
+        if (sec >= 2.5 && curU && prevU && curU !== prevU && (sec - lastUSwapSec) > 2.0) {
           lastUSwapSec = sec;
           if (!hasNearbyEvent('swap', 'U', sec, 3.0) && !hasNearbyEvent('faint', 'U', sec, 3.0)) {
             collected.push({
               sec,
               kind: 'swap',
               actor: 'U',
-              label: '🔄 ' + sec.toFixed(1) + 's U→' + curU
+              label: '🔄 ' + sec.toFixed(1) + 's You → ' + curU
             });
           }
         }
         const curO = String(f.oppActiveSpecies || '').trim();
-        if (curO && prevO && curO !== prevO && (sec - lastOSwapSec) > 2.0) {
+        if (sec >= 2.5 && curO && prevO && curO !== prevO && (sec - lastOSwapSec) > 2.0) {
           lastOSwapSec = sec;
           if (!hasNearbyEvent('swap', 'O', sec, 3.0) && !hasNearbyEvent('faint', 'O', sec, 3.0)) {
             collected.push({
               sec,
               kind: 'swap',
               actor: 'O',
-              label: '🔄 ' + sec.toFixed(1) + 's O→' + curO
+              label: '🔄 ' + sec.toFixed(1) + 's Opp → ' + curO
             });
           }
         }
@@ -9545,7 +9724,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
                 sec,
                 kind: 'shield',
                 actor: 'U',
-                label: '🛡️ ' + sec.toFixed(1) + 's U Shield'
+                label: '🛡️ ' + sec.toFixed(1) + 's You Shielded'
               });
             }
           }
@@ -9558,7 +9737,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
                 sec,
                 kind: 'shield',
                 actor: 'O',
-                label: '🛡️ ' + sec.toFixed(1) + 's O Shield'
+                label: '🛡️ ' + sec.toFixed(1) + 's Opp Shielded'
               });
             }
           }
@@ -9571,50 +9750,63 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       collected.sort((a, b) => a.sec - b.sec);
       totalTimelineEventCount = collected.length;
       updateToolsToggleLabel();
-      const hdrLabel = document.getElementById('chips-count-label');
-      if (hdrLabel) {
-        hdrLabel.textContent = collected.length > 0 ? ('⏭ Key Events Timeline (' + collected.length + ')') : '⏭ Key Events Timeline';
-      }
 
-      if (watchCoachAudit) {
-        const coachChips = [];
-        const maxInfs = getWatchMaxUnlockedInfs();
-        const topInfs = (watchCoachAudit.inflections || [])
-          .slice()
-          .sort((a, b) => watchInfSwing(b) - watchInfSwing(a))
-          .slice(0, maxInfs)
-          .sort((a, b) => a.tSec - b.tSec);
-        for (const inf of topInfs) {
-          const dp = Math.round(inf.deltaFog * 100);
-          const chipKind = inf.verdict === 'SOUND_EV_PUNISH' ? 'timing' : inf.deltaFog < 0 ? 'blunder' : 'brilliant';
-          coachChips.push({
-            sec: inf.tSec,
-            kind: chipKind,
-            label: inf.badge + ' ' + inf.tSec.toFixed(1) + 's (' + (dp >= 0 ? '+' : '') + dp + '% EV)'
-          });
-        }
-        if (HAS_SHARER_TIMING) {
-          for (const th of (watchCoachAudit.moveTiming && watchCoachAudit.moveTiming.throws) || []) {
-            if ((th.verdict === 'ALIGNMENT_LEAK' || th.verdict === 'SUBOPTIMAL') && th.avoidableTurnsLeaked > 0) {
-              coachChips.push({
-                sec: th.tSec,
-                kind: 'timing',
-                label: '⏱️-' + th.avoidableTurnsLeaked + 'T ' + th.tSec.toFixed(1) + 's ' + th.moveName
-              });
+      let tpCount = 0;
+      if (tpContainer && tpSection) {
+        if (watchCoachAudit) {
+          const coachChips = [];
+          const maxInfs = getWatchMaxUnlockedInfs();
+          const topInfs = (watchCoachAudit.inflections || [])
+            .slice()
+            .sort((a, b) => watchInfSwing(b) - watchInfSwing(a))
+            .slice(0, maxInfs)
+            .sort((a, b) => a.tSec - b.tSec);
+          for (const inf of topInfs) {
+            const isSound = inf.verdict === 'SOUND_EV_PUNISH';
+            const pct = Math.round((isSound ? inf.deltaHind : inf.deltaFog) * 100);
+            const chipKind = isSound ? 'timing' : inf.deltaFog < 0 ? 'blunder' : 'brilliant';
+            const shortAct = formatWorkerInflectionShortAction(inf.kind, inf.verdict, inf.actualSummary, inf.deltaFog);
+            coachChips.push({
+              sec: inf.tSec,
+              kind: chipKind,
+              label: shortAct + ' @' + Math.round(inf.tSec) + 's (' + (pct >= 0 ? '+' : '') + pct + '%' + (isSound ? ' Hind' : '') + ')'
+            });
+          }
+          if (HAS_SHARER_TIMING) {
+            for (const th of (watchCoachAudit.moveTiming && watchCoachAudit.moveTiming.throws) || []) {
+              if ((th.verdict === 'ALIGNMENT_LEAK' || th.verdict === 'SUBOPTIMAL') && th.avoidableTurnsLeaked > 0) {
+                coachChips.push({
+                  sec: th.tSec,
+                  kind: 'timing',
+                  label: '⏱️ ' + Math.round(th.tSec) + 's Leaked ' + th.avoidableTurnsLeaked + ' Turn' + (th.avoidableTurnsLeaked === 1 ? '' : 's') + ': ' + th.moveName
+                });
+              }
             }
           }
+          coachChips.sort((a, b) => a.sec - b.sec);
+          for (const cc of coachChips.slice(0, 8)) {
+            addChip(tpContainer, cc.label, Math.max(0, cc.sec - 2.0), cc.sec, cc.kind, false);
+            tpCount++;
+          }
         }
-        for (const cc of coachChips.slice(0, 8)) {
-          addChip(container, cc.label, Math.max(0, cc.sec - 2.0), cc.sec, cc.kind);
+        if (Array.isArray(customWatchAnnotations) && customWatchAnnotations.length > 0) {
+          for (const ca of customWatchAnnotations.slice(0, 12)) {
+            const ts = Number(ca.tSec) || 0;
+            const author = String(ca.authorHandle || (ca.authorRole === 'coach' ? 'Coach' : 'Note')).slice(0, 18);
+            const lbl = '📝 @' + Math.round(ts) + 's ' + author + (ca.detail ? (': ' + String(ca.detail).slice(0, 28)) : '');
+            addChip(tpContainer, lbl, Math.max(0, ts - 1.5), ts, 'timing', false);
+            tpCount++;
+          }
+        }
+        tpSection.style.display = tpCount > 0 ? 'flex' : 'none';
+        if (tpLabel) {
+          tpLabel.textContent = '🎯 Key Turning Points (' + tpCount + ')';
         }
       }
 
-      if (Array.isArray(customWatchAnnotations) && customWatchAnnotations.length > 0) {
-        for (const ca of customWatchAnnotations.slice(0, 12)) {
-          const ts = Number(ca.tSec) || 0;
-          const lbl = (ca.badge || '📝') + ' ' + ts.toFixed(1) + 's ' + String(ca.authorHandle || (ca.authorRole === 'coach' ? 'Coach' : 'Note')).slice(0, 18);
-          addChip(container, lbl, Math.max(0, ts - 1.5), ts, 'timing');
-        }
+      const hdrLabel = document.getElementById('chips-count-label');
+      if (hdrLabel) {
+        hdrLabel.textContent = collected.length > 0 ? ('⏭ Battle Timeline (' + collected.length + ')') : '⏭ Battle Timeline';
       }
 
       if (collected.length === 0) {
@@ -9627,11 +9819,11 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
 
       for (const item of collected) {
         const jumpSec = Math.max(0, item.sec - 1.5);
-        addChip(container, item.label, jumpSec, item.sec, item.kind);
+        addChip(container, item.label, jumpSec, item.sec, item.kind, true);
       }
     }
 
-    function addChip(container, label, jumpSec, eventSec = 0, kind = 'other') {
+    function addChip(container, label, jumpSec, eventSec = 0, kind = 'other', trackTimeline = true) {
       const chip = document.createElement('span');
       chip.className = 'event-chip chip-' + kind;
       chip.textContent = label;
@@ -9641,7 +9833,9 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
         syncHudFrame();
       };
       container.appendChild(chip);
-      renderedEventChipList.push({ el: chip, eventSec: eventSec || jumpSec });
+      if (trackTimeline) {
+        renderedEventChipList.push({ el: chip, eventSec: eventSec || jumpSec });
+      }
     }
 
     async function exportWithHud() {
@@ -11198,7 +11392,7 @@ async function computeHmacSha256Hex(secret, payload) {
 }
 
 function renderDownloadLandingPage(origin, releaseInfo, apkDownloadUrl) {
-  const ver = escapeHtml(releaseInfo.versionName || 'v8.02');
+  const ver = escapeHtml(releaseInfo.versionName || 'v8.03');
   const size = escapeHtml(releaseInfo.assetSizeMb || '');
   const directHref = escapeHtml(apkDownloadUrl || '?direct=1');
   const dlWatermarkMap = buildWorkerWatermarkSvgMap();
@@ -11897,7 +12091,7 @@ self.addEventListener('fetch', (e) => {
           : 'https://api.github.com/repos/sportsfan986/silphscope-pvp/releases/latest';
         const ghHeaders = {
           Accept: 'application/vnd.github+json',
-          'User-Agent': 'SilphScope-PvP-Version-Check/8.02',
+          'User-Agent': 'SilphScope-PvP-Version-Check/8.03',
         };
         if (env.GITHUB_PUBLIC_READ_TOKEN) {
           ghHeaders.Authorization = `Bearer ${env.GITHUB_PUBLIC_READ_TOKEN}`;
@@ -12071,8 +12265,8 @@ self.addEventListener('fetch', (e) => {
         ? `https://github.com/sportsfan986/silphscope-pvp/releases/download/${encodeURIComponent(pinnedTag)}/silphscope-pvp-${encodeURIComponent(pinnedTag)}.apk`
         : 'https://github.com/sportsfan986/silphscope-pvp/releases/latest';
       const releaseInfo = {
-        versionName: 'v8.02',
-        releaseTitle: 'SilphScope PvP v8.02',
+        versionName: 'v8.03',
+        releaseTitle: 'SilphScope PvP v8.03',
         publishedAt: '',
         assetSizeMb: '',
       };

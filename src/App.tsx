@@ -203,6 +203,8 @@ import {
   decodeMidBattleSimStateParam,
   deleteManualReplayAnnotation,
   evaluateCounterfactualWhatIfBranches,
+  formatCoachTurningPointChipLabel,
+  formatInflectionShortAction,
   groupDayBattlesIntoCoachSets,
   migrateExistingBattleLogs,
   reparseAllCompletedBattleLogs,
@@ -8315,7 +8317,7 @@ export default function App() {
                     backgroundColor: `${activeTheme.accentHex}1A`
                   }}
                 >
-                  v8.02 • Android Native Overlay
+                  v8.03 • Android Native Overlay
                 </span>
                 {/* Main Banner Active Mode Emblem & Badge (GBL Shield vs Battle Frontier Star Emblem) */}
                 <button
@@ -20182,31 +20184,45 @@ export default function App() {
                                             <span className="text-[10px] font-bold text-slate-400 uppercase">
                                               Top Moments:
                                             </span>
-                                            {rep.topMoments.map((m, mi) => (
-                                              <button
-                                                key={`${m.battleId}-${m.tSec}-${mi}`}
-                                                type="button"
-                                                onClick={() => {
-                                                  const target = dayGroup.entries.find((e) => e.id === m.battleId);
-                                                  if (target) {
-                                                    setReplayLogEntry(target);
-                                                    setReplayUserIdx(0);
-                                                    setReplayOppIdx(0);
-                                                    setReplayOppShadow(false);
-                                                  }
-                                                }}
-                                                title={`${m.headline} • Alt: ${m.bestAltSummary}`}
-                                                className={`px-2 py-0.5 rounded-md text-[10px] font-bold border transition ${
-                                                  m.verdict === 'SOUND_EV_PUNISH'
-                                                    ? 'bg-amber-500/15 border-amber-400/40 text-amber-200 hover:bg-amber-500/25'
-                                                    : m.deltaFog < 0
-                                                    ? 'bg-rose-500/15 border-rose-400/40 text-rose-200 hover:bg-rose-500/25'
-                                                    : 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/25'
-                                                }`}
-                                              >
-                                                #{m.battleIndexInSet} vs {m.opponentLead} @{Math.round(m.tSec)}s {m.badge}
-                                              </button>
-                                            ))}
+                                            {rep.topMoments.map((m, mi) => {
+                                              const mPct = Math.round(
+                                                (m.verdict === 'SOUND_EV_PUNISH' ? m.deltaHind : m.deltaFog) * 100
+                                              );
+                                              const mSign = mPct >= 0 ? '+' : '';
+                                              const mAction = formatInflectionShortAction(
+                                                m.kind,
+                                                m.verdict,
+                                                m.headline,
+                                                m.deltaFog
+                                              );
+                                              return (
+                                                <button
+                                                  key={`${m.battleId}-${m.tSec}-${mi}`}
+                                                  type="button"
+                                                  onClick={() => {
+                                                    const target = dayGroup.entries.find((e) => e.id === m.battleId);
+                                                    if (target) {
+                                                      setReplayLogEntry(target);
+                                                      setReplayUserIdx(0);
+                                                      setReplayOppIdx(0);
+                                                      setReplayOppShadow(false);
+                                                    }
+                                                  }}
+                                                  title={`${m.headline} • Alt: ${m.bestAltSummary}`}
+                                                  className={`px-2 py-0.5 rounded-md text-[10px] font-bold border transition ${
+                                                    m.verdict === 'SOUND_EV_PUNISH'
+                                                      ? 'bg-amber-500/15 border-amber-400/40 text-amber-200 hover:bg-amber-500/25'
+                                                      : m.deltaFog < 0
+                                                      ? 'bg-rose-500/15 border-rose-400/40 text-rose-200 hover:bg-rose-500/25'
+                                                      : 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/25'
+                                                  }`}
+                                                >
+                                                  #{m.battleIndexInSet} vs {m.opponentLead} @{Math.round(m.tSec)}s •{' '}
+                                                  {mAction} ({mSign}
+                                                  {mPct}%)
+                                                </button>
+                                              );
+                                            })}
                                           </div>
                                         )}
                                       </div>
@@ -20533,22 +20549,33 @@ export default function App() {
                                           )
                                         )}
                                         {entryAudit.inflections.length > 0 && (
-                                          vis.maxInflections > 0 && topInf ? (
-                                            <span
-                                              className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold border ${
-                                                topInf.verdict === 'SOUND_EV_PUNISH'
-                                                  ? 'bg-amber-500/15 text-amber-200 border-amber-400/40'
-                                                  : topInf.deltaFog < 0
-                                                  ? 'bg-rose-500/15 text-rose-300 border-rose-400/40'
-                                                  : 'bg-emerald-500/15 text-emerald-300 border-emerald-400/40'
-                                              }`}
-                                              title={`${topInf.actualSummary} • Alt: ${topInf.bestAltSummary}`}
-                                            >
-                                              {vis.isFreeSetSpotlight ? '🎁 Set Spotlight • ' : ''}
-                                              {topInf.badge} {topInf.deltaFog >= 0 ? '+' : ''}
-                                              {Math.round(topInf.deltaFog * 100)}% EV @{Math.round(topInf.tSec)}s
-                                            </span>
-                                          ) : (
+                                          vis.maxInflections > 0 && topInf ? (() => {
+                                            const topInfShort = formatInflectionShortAction(
+                                              topInf.kind,
+                                              topInf.verdict,
+                                              topInf.actualSummary,
+                                              topInf.deltaFog
+                                            );
+                                            const topPct = Math.round(
+                                              (topInf.verdict === 'SOUND_EV_PUNISH' ? topInf.deltaHind : topInf.deltaFog) * 100
+                                            );
+                                            const topSign = `${topPct >= 0 ? '+' : ''}${topPct}`;
+                                            return (
+                                              <span
+                                                className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold border ${
+                                                  topInf.verdict === 'SOUND_EV_PUNISH'
+                                                    ? 'bg-amber-500/15 text-amber-200 border-amber-400/40'
+                                                    : topInf.deltaFog < 0
+                                                    ? 'bg-rose-500/15 text-rose-300 border-rose-400/40'
+                                                    : 'bg-emerald-500/15 text-emerald-300 border-emerald-400/40'
+                                                }`}
+                                                title={`${topInf.actualSummary} • Alt: ${topInf.bestAltSummary}`}
+                                              >
+                                                {vis.isFreeSetSpotlight ? '🎁 Set Spotlight • ' : ''}
+                                                {topInfShort} ({topSign}% @{Math.round(topInf.tSec)}s)
+                                              </span>
+                                            );
+                                          })() : (
                                             <button
                                               type="button"
                                               onClick={(e) => {
@@ -21065,12 +21092,22 @@ export default function App() {
                         const curve = modalAudit.winProbCurve;
                         const maxCurveT = Math.max(10, curve[curve.length - 1]?.tSec || 90);
                         const svgW = 420;
-                        const svgH = 56;
+                        const svgH = 64;
                         const toX = (t: number) => Math.max(4, Math.min(svgW - 4, 4 + (t / maxCurveT) * (svgW - 8)));
                         const toY = (w: number) => Math.max(4, Math.min(svgH - 4, 4 + (1 - w) * (svgH - 8)));
+                        const midY = toY(0.5);
+                        const safeGradKey = String(replayLogEntry.id || 'modal').replace(/[^a-zA-Z0-9_-]/g, '');
+                        const strokeGradId = `wp-stroke-grad-${safeGradKey}`;
+                        const areaGradId = `wp-area-grad-${safeGradKey}`;
                         const fogPath =
                           curve.length >= 2
                             ? curve.map((pt, i) => `${i === 0 ? 'M' : 'L'}${toX(pt.tSec).toFixed(1)},${toY(pt.wFog).toFixed(1)}`).join(' ')
+                            : '';
+                        const fogAreaPath =
+                          curve.length >= 2
+                            ? `M${toX(curve[0].tSec).toFixed(1)},${midY.toFixed(1)} ${curve
+                                .map((pt) => `L${toX(pt.tSec).toFixed(1)},${toY(pt.wFog).toFixed(1)}`)
+                                .join(' ')} L${toX(curve[curve.length - 1].tSec).toFixed(1)},${midY.toFixed(1)} Z`
                             : '';
                         const hindPath =
                           curve.length >= 2
@@ -21139,15 +21176,13 @@ export default function App() {
                                         : 'bg-rose-500/15 border-rose-500/40 text-rose-200'
                                     }`}
                                   >
-                                    @{Math.round(th.tSec)}s {th.moveName.slice(0, 12)} (
                                     {th.verdict === 'OPTIMAL'
-                                      ? `Opt ${th.tapsInPhase}F`
+                                      ? `@${Math.round(th.tSec)}s ${th.moveName.slice(0, 14)} (Optimal • ${th.tapsInPhase} Fast)`
                                       : th.verdict === 'TACTICAL_OVERRIDE'
-                                      ? 'Tact OK'
+                                      ? `@${Math.round(th.tSec)}s ${th.moveName.slice(0, 14)} (Tactical Timing)`
                                       : th.verdict === 'UNVERIFIED_VISION'
-                                      ? 'Unverif'
-                                      : `-${th.avoidableTurnsLeaked}T`}
-                                    )
+                                      ? `@${Math.round(th.tSec)}s ${th.moveName.slice(0, 14)} (Unverified)`
+                                      : `⏱️ ${Math.round(th.tSec)}s Leaked ${th.avoidableTurnsLeaked} Turn${th.avoidableTurnsLeaked === 1 ? '' : 's'}: ${th.moveName}`}
                                   </span>
                                 ))}
                               </div>
@@ -21155,28 +21190,83 @@ export default function App() {
 
                             {modalVis.showFullCurve && curve.length >= 2 && (
                               <div className="space-y-1">
-                                <div className="flex items-center justify-between text-[10px] text-slate-400">
-                                  <span>📈 Win-Prob Curve (Solid: Fog EV • Dashed: Hindsight)</span>
-                                  <span>50% Neutral</span>
+                                <div className="flex items-center justify-between gap-2 flex-wrap text-[9.5px] text-slate-300">
+                                  <span className="flex items-center gap-1.5 flex-wrap font-semibold">
+                                    <span className="text-slate-400 font-bold">📈 Win Prob:</span>
+                                    <span className="text-emerald-400">● &gt;55% Ahead</span>
+                                    <span className="text-sky-400">● 45–55% Even</span>
+                                    <span className="text-rose-400">● &lt;45% Behind</span>
+                                    <span className="text-purple-400">┈┈ Hindsight</span>
+                                  </span>
+                                  <span className="flex items-center gap-1.5 text-slate-400 font-semibold">
+                                    <span className="text-emerald-400">● Good</span>
+                                    <span className="text-rose-400">● Leak</span>
+                                    <span className="text-amber-300">● RNG</span>
+                                  </span>
                                 </div>
                                 <svg
                                   viewBox={`0 0 ${svgW} ${svgH}`}
-                                  className="w-full h-14 rounded-lg bg-slate-900/90 border border-slate-800"
+                                  className="w-full h-16 rounded-lg bg-slate-950/95 border border-slate-800"
                                 >
+                                  <defs>
+                                    <linearGradient
+                                      id={strokeGradId}
+                                      gradientUnits="userSpaceOnUse"
+                                      x1="0"
+                                      y1={toY(1)}
+                                      x2="0"
+                                      y2={toY(0)}
+                                    >
+                                      <stop offset="0%" stopColor="#10b981" />
+                                      <stop offset="43%" stopColor="#34d399" />
+                                      <stop offset="47%" stopColor="#38bdf8" />
+                                      <stop offset="53%" stopColor="#38bdf8" />
+                                      <stop offset="57%" stopColor="#fb7185" />
+                                      <stop offset="100%" stopColor="#f43f5e" />
+                                    </linearGradient>
+                                    <linearGradient
+                                      id={areaGradId}
+                                      gradientUnits="userSpaceOnUse"
+                                      x1="0"
+                                      y1={toY(1)}
+                                      x2="0"
+                                      y2={toY(0)}
+                                    >
+                                      <stop offset="0%" stopColor="#10b981" stopOpacity="0.30" />
+                                      <stop offset="48%" stopColor="#38bdf8" stopOpacity="0.05" />
+                                      <stop offset="52%" stopColor="#38bdf8" stopOpacity="0.05" />
+                                      <stop offset="100%" stopColor="#f43f5e" stopOpacity="0.30" />
+                                    </linearGradient>
+                                  </defs>
+                                  {fogAreaPath && <path d={fogAreaPath} fill={`url(#${areaGradId})`} stroke="none" />}
                                   <line
                                     x1="4"
-                                    y1={svgH / 2}
+                                    y1={midY}
                                     x2={svgW - 4}
-                                    y2={svgH / 2}
-                                    stroke="#334155"
+                                    y2={midY}
+                                    stroke="#475569"
                                     strokeDasharray="3 3"
                                     strokeWidth="1"
                                   />
                                   {hindPath && (
-                                    <path d={hindPath} fill="none" stroke="#94a3b8" strokeWidth="1.25" strokeDasharray="4 3" opacity="0.7" />
+                                    <path
+                                      d={hindPath}
+                                      fill="none"
+                                      stroke="#c084fc"
+                                      strokeWidth="1.35"
+                                      strokeDasharray="4 3"
+                                      opacity="0.85"
+                                    />
                                   )}
                                   {fogPath && (
-                                    <path d={fogPath} fill="none" stroke="#38bdf8" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                                    <path
+                                      d={fogPath}
+                                      fill="none"
+                                      stroke={`url(#${strokeGradId})`}
+                                      strokeWidth="2.2"
+                                      strokeLinecap="round"
+                                      strokeLinejoin="round"
+                                    />
                                   )}
                                   {unlockedInfs.map((inf) => (
                                     <circle
@@ -21194,7 +21284,7 @@ export default function App() {
                                       stroke="#020617"
                                       strokeWidth="1.2"
                                     >
-                                      <title>{`${inf.badge} @${inf.tSec}s: ${inf.actualSummary}`}</title>
+                                      <title>{`${formatCoachTurningPointChipLabel(inf)} — ${inf.actualSummary}`}</title>
                                     </circle>
                                   ))}
                                 </svg>
@@ -21285,8 +21375,8 @@ export default function App() {
                                       >
                                         <div className="font-bold flex items-center justify-between gap-2">
                                           <span>
-                                            {modalVis.isFreeSetSpotlight ? '🎁 Set Spotlight • ' : ''}@{Math.round(inf.tSec)}s{' '}
-                                            {inf.badge} {inf.actualSummary}
+                                            {modalVis.isFreeSetSpotlight ? '🎁 Set Spotlight • ' : ''}
+                                            {formatCoachTurningPointChipLabel(inf)} — {inf.actualSummary}
                                           </span>
                                           <span className="font-mono shrink-0">
                                             {inf.deltaFog >= 0 ? '+' : ''}
@@ -21717,6 +21807,131 @@ export default function App() {
                                       </div>
                                     </div>
                                   )}
+                                </div>
+                              );
+                            })()}
+
+                            {(() => {
+                              const rawEvsForTimeline =
+                                (replayLogEntry.timelineEvents && replayLogEntry.timelineEvents.length > 0
+                                  ? replayLogEntry.timelineEvents
+                                  : modalAiEvs) || [];
+                              const sortedTimelineEvs = rawEvsForTimeline
+                                .slice()
+                                .filter((ev) => Number.isFinite(Number(ev.t)) && Number(ev.t) >= 0)
+                                .sort((a, b) => Number(a.t) - Number(b.t));
+                              const chips: Array<{
+                                label: string;
+                                tSec: number;
+                                actorLower: string;
+                                speciesHint?: string | null;
+                                cls: string;
+                              }> = [];
+                              let lastSwapUserT = -10;
+                              let lastSwapOppT = -10;
+                              for (const ev of sortedTimelineEvs) {
+                                const sec = Number(ev.t) || 0;
+                                const typeUp = String(ev.type || '').toUpperCase();
+                                if (typeUp.includes('BATTLE_END') || typeUp.includes('MATCH_END')) break;
+                                const actUp = String(ev.actor || '').trim().toUpperCase();
+                                const actLower =
+                                  actUp === 'USER' || actUp === 'U' || actUp === 'PLAYER'
+                                    ? 'user'
+                                    : actUp === 'OPP' || actUp === 'OPPONENT' || actUp === 'O'
+                                    ? 'opp'
+                                    : '';
+                                const actorLabel = actLower === 'user' ? 'You' : actLower === 'opp' ? 'Opp' : '';
+                                if (typeUp.includes('CHARGE')) {
+                                  const mv = ev.inferredMoveName || 'Charged Move';
+                                  const shTag = ev.shielded ? ' (Shielded 🛡️)' : '';
+                                  chips.push({
+                                    label: `⚡ ${sec.toFixed(1)}s ${actorLabel ? `${actorLabel}: ` : ''}${mv}${shTag}`,
+                                    tSec: sec,
+                                    actorLower: actLower,
+                                    speciesHint: ev.activePokemon,
+                                    cls: 'bg-sky-500/15 border-sky-500/35 text-sky-200'
+                                  });
+                                } else if (typeUp.includes('SHIELD')) {
+                                  const hasNearCharge = chips.some(
+                                    (c) => c.label.startsWith('⚡') && Math.abs(c.tSec - sec) <= 2.5
+                                  );
+                                  if (!hasNearCharge) {
+                                    chips.push({
+                                      label: `🛡️ ${sec.toFixed(1)}s ${actorLabel || 'Trainer'} Shielded`,
+                                      tSec: sec,
+                                      actorLower: actLower,
+                                      speciesHint: ev.pokemonShielded || ev.activePokemon,
+                                      cls: 'bg-purple-500/15 border-purple-500/35 text-purple-200'
+                                    });
+                                  }
+                                } else if (typeUp.includes('SWAP') || typeUp.includes('SWITCH')) {
+                                  if (sec < 2.5) continue;
+                                  if (actLower === 'user') {
+                                    if (sec - lastSwapUserT < 2.0) continue;
+                                    lastSwapUserT = sec;
+                                  } else if (actLower === 'opp') {
+                                    if (sec - lastSwapOppT < 2.0) continue;
+                                    lastSwapOppT = sec;
+                                  }
+                                  const pokeIn = ev.pokemonIn || ev.activePokemon || 'Swap';
+                                  chips.push({
+                                    label: `🔄 ${sec.toFixed(1)}s ${actorLabel ? `${actorLabel} → ` : '→ '}${pokeIn}`,
+                                    tSec: sec,
+                                    actorLower: actLower,
+                                    speciesHint: pokeIn,
+                                    cls: 'bg-cyan-500/15 border-cyan-500/35 text-cyan-200'
+                                  });
+                                } else if (typeUp.includes('FAINT') || typeUp.includes('KO')) {
+                                  const pokeKo = ev.pokemonFainted || ev.activePokemon || 'Pokémon';
+                                  const sideKo = actLower === 'user' ? 'Your ' : actLower === 'opp' ? 'Opp ' : '';
+                                  chips.push({
+                                    label: `💀 ${sec.toFixed(1)}s ${sideKo}${pokeKo} KO`,
+                                    tSec: sec,
+                                    actorLower: actLower,
+                                    speciesHint: pokeKo,
+                                    cls: 'bg-rose-500/15 border-rose-500/35 text-rose-200'
+                                  });
+                                }
+                              }
+                              if (chips.length === 0) return null;
+                              return (
+                                <div className="pt-2 border-t border-slate-800/80 space-y-1.5">
+                                  <div className="flex items-center justify-between text-[10px] font-bold text-slate-400">
+                                    <span className="uppercase tracking-wider">
+                                      ⏭ Battle Timeline ({chips.length}) • 0s → End
+                                    </span>
+                                    <span>Tap event to focus Pokémon in Matrix</span>
+                                  </div>
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    {chips.slice(0, 40).map((ch, ci) => (
+                                      <button
+                                        key={`${ch.tSec}-${ci}`}
+                                        type="button"
+                                        onClick={() => {
+                                          if (!ch.speciesHint) return;
+                                          const cleanHint = ch.speciesHint
+                                            .replace(/^Shadow\s+/i, '')
+                                            .replace(/\s*\(Shadow\)/i, '')
+                                            .trim()
+                                            .toLowerCase();
+                                          if (ch.actorLower === 'user') {
+                                            const idx = replayTeamNames.findIndex((n) =>
+                                              n.toLowerCase().includes(cleanHint)
+                                            );
+                                            if (idx >= 0) setReplayUserIdx(idx);
+                                          } else if (ch.actorLower === 'opp') {
+                                            const idx = replayOpps.findIndex((n) =>
+                                              n.toLowerCase().includes(cleanHint)
+                                            );
+                                            if (idx >= 0) setReplayOppIdx(idx);
+                                          }
+                                        }}
+                                        className={`px-2 py-0.5 rounded-md border text-[10px] font-bold transition hover:brightness-125 ${ch.cls}`}
+                                      >
+                                        {ch.label}
+                                      </button>
+                                    ))}
+                                  </div>
                                 </div>
                               );
                             })()}
@@ -22658,7 +22873,7 @@ export default function App() {
           color: activeTheme.textSecondaryHex
         }}
       >
-        SilphScope PvP v8.02 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
+        SilphScope PvP v8.03 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
       </footer>
         </>
       )}

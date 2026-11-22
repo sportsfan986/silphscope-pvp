@@ -6260,8 +6260,278 @@ class MainActivity : AppCompatActivity() {
         val actor: String,
         val label: String,
         val bgHex: Int,
-        val fgHex: Int
+        val fgHex: Int,
+        val speciesHint: String? = null
     )
+
+    private class WrapChipGroup(context: Context) : android.view.ViewGroup(context) {
+        private val hSpacingPx = (5 * context.resources.displayMetrics.density).toInt()
+        private val vSpacingPx = (5 * context.resources.displayMetrics.density).toInt()
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val widthMode = MeasureSpec.getMode(widthMeasureSpec)
+            val widthLimit = if (widthMode == MeasureSpec.UNSPECIFIED) Int.MAX_VALUE else MeasureSpec.getSize(widthMeasureSpec)
+            val usableW = (widthLimit - paddingLeft - paddingRight).coerceAtLeast(1)
+            val childWSpec = MeasureSpec.makeMeasureSpec(usableW, MeasureSpec.AT_MOST)
+            val childHSpec = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+
+            var curX = 0
+            var curY = paddingTop
+            var lineH = 0
+            var maxLineW = 0
+
+            for (i in 0 until childCount) {
+                val child = getChildAt(i)
+                if (child.visibility == android.view.View.GONE) continue
+                child.measure(childWSpec, childHSpec)
+                val cw = child.measuredWidth
+                val ch = child.measuredHeight
+                if (curX > 0 && curX + cw > usableW) {
+                    maxLineW = maxOf(maxLineW, curX - hSpacingPx)
+                    curY += lineH + vSpacingPx
+                    curX = cw + hSpacingPx
+                    lineH = ch
+                } else {
+                    curX += cw + hSpacingPx
+                    lineH = maxOf(lineH, ch)
+                }
+            }
+            if (curX > 0) {
+                maxLineW = maxOf(maxLineW, curX - hSpacingPx)
+                curY += lineH
+            }
+            val desiredW = (maxLineW + paddingLeft + paddingRight).coerceAtLeast(suggestedMinimumWidth)
+            val desiredH = (curY + paddingBottom).coerceAtLeast(suggestedMinimumHeight)
+            setMeasuredDimension(
+                resolveSize(desiredW, widthMeasureSpec),
+                resolveSize(desiredH, heightMeasureSpec)
+            )
+        }
+
+        override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+            val availW = (r - l - paddingLeft - paddingRight).coerceAtLeast(1)
+            var curX = paddingLeft
+            var curY = paddingTop
+            var lineH = 0
+
+            for (i in 0 until childCount) {
+                val child = getChildAt(i)
+                if (child.visibility == android.view.View.GONE) continue
+                val cw = child.measuredWidth
+                val ch = child.measuredHeight
+                if (curX > paddingLeft && (curX - paddingLeft) + cw > availW) {
+                    curX = paddingLeft
+                    curY += lineH + vSpacingPx
+                    lineH = 0
+                }
+                child.layout(curX, curY, curX + cw, curY + ch)
+                curX += cw + hSpacingPx
+                lineH = maxOf(lineH, ch)
+            }
+        }
+    }
+
+    private class WinProbSparklineView(context: Context) : android.view.View(context) {
+        private val density = context.resources.displayMetrics.density
+        private val cornerRadius = 6f * density
+        private val padH = 6f * density
+        private val padV = 5f * density
+
+        private val bgPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF020617.toInt()
+            style = android.graphics.Paint.Style.FILL
+        }
+        private val borderPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF1E293B.toInt()
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = (1f * density).coerceAtLeast(1f)
+        }
+        private val midPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF475569.toInt()
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = 1f * density
+            pathEffect = android.graphics.DashPathEffect(floatArrayOf(4f * density, 3f * density), 0f)
+        }
+        private val hindPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFC084FC.toInt()
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = 1.4f * density
+            alpha = 215
+            pathEffect = android.graphics.DashPathEffect(floatArrayOf(4f * density, 3f * density), 0f)
+        }
+        private val fogPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = 2.2f * density
+            strokeCap = android.graphics.Paint.Cap.ROUND
+            strokeJoin = android.graphics.Paint.Join.ROUND
+        }
+        private val areaPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            style = android.graphics.Paint.Style.FILL
+        }
+        private val dotPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            style = android.graphics.Paint.Style.FILL
+        }
+        private val dotStrokePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF020617.toInt()
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = 1.3f * density
+        }
+        private val playheadPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFF8FAFC.toInt()
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = 1.6f * density
+            alpha = 230
+        }
+
+        private val rectF = android.graphics.RectF()
+        private val fogPath = android.graphics.Path()
+        private val areaPath = android.graphics.Path()
+        private val hindPath = android.graphics.Path()
+
+        private var curve: List<OverlayService.WinProbPoint> = emptyList()
+        private var inflections: List<OverlayService.BattleInflectionPoint> = emptyList()
+        private var maxT: Double = 90.0
+        private var showFullCurve: Boolean = true
+        private var playheadSec: Double = -1.0
+
+        var onScrubToSec: ((Double) -> Unit)? = null
+
+        fun setGraphData(
+            newCurve: List<OverlayService.WinProbPoint>,
+            newInfs: List<OverlayService.BattleInflectionPoint>,
+            newMaxT: Double,
+            fullCurve: Boolean
+        ) {
+            curve = newCurve
+            inflections = newInfs
+            maxT = newMaxT.coerceAtLeast(10.0)
+            showFullCurve = fullCurve
+            invalidate()
+        }
+
+        fun setPlayheadSec(sec: Double) {
+            if (kotlin.math.abs(sec - playheadSec) < 0.12 && sec >= 0.0) return
+            playheadSec = sec
+            invalidate()
+        }
+
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            if (h <= 0) return
+            val yTop = padV
+            val yBot = (h - padV).coerceAtLeast(yTop + 1f)
+            fogPaint.shader = android.graphics.LinearGradient(
+                0f, yTop, 0f, yBot,
+                intArrayOf(
+                    0xFF10B981.toInt(),
+                    0xFF34D399.toInt(),
+                    0xFF38BDF8.toInt(),
+                    0xFF38BDF8.toInt(),
+                    0xFFFB7185.toInt(),
+                    0xFFF43F5E.toInt()
+                ),
+                floatArrayOf(0f, 0.43f, 0.47f, 0.53f, 0.57f, 1f),
+                android.graphics.Shader.TileMode.CLAMP
+            )
+            areaPaint.shader = android.graphics.LinearGradient(
+                0f, yTop, 0f, yBot,
+                intArrayOf(0x4D10B981, 0x0D38BDF8, 0x0D38BDF8, 0x4DF43F5E),
+                floatArrayOf(0f, 0.48f, 0.52f, 1f),
+                android.graphics.Shader.TileMode.CLAMP
+            )
+        }
+
+        override fun onDraw(canvas: android.graphics.Canvas) {
+            super.onDraw(canvas)
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 4f || h <= 4f) return
+
+            rectF.set(0.5f, 0.5f, w - 0.5f, h - 0.5f)
+            canvas.drawRoundRect(rectF, cornerRadius, cornerRadius, bgPaint)
+            canvas.drawRoundRect(rectF, cornerRadius, cornerRadius, borderPaint)
+
+            val usableW = (w - 2f * padH).coerceAtLeast(1f)
+            val usableH = (h - 2f * padV).coerceAtLeast(1f)
+            fun tx(sec: Double): Float = padH + ((sec / maxT).coerceIn(0.0, 1.0)).toFloat() * usableW
+            fun ty(prob: Double): Float = padV + (1f - prob.coerceIn(0.0, 1.0).toFloat()) * usableH
+            val midY = ty(0.5)
+
+            if (showFullCurve && curve.size >= 2) {
+                fogPath.reset()
+                areaPath.reset()
+                hindPath.reset()
+
+                areaPath.moveTo(tx(curve.first().tSec), midY)
+                for (i in curve.indices) {
+                    val pt = curve[i]
+                    val px = tx(pt.tSec)
+                    val pyFog = ty(pt.wFog)
+                    val pyHind = ty(pt.wHind)
+                    if (i == 0) {
+                        fogPath.moveTo(px, pyFog)
+                        hindPath.moveTo(px, pyHind)
+                    } else {
+                        fogPath.lineTo(px, pyFog)
+                        hindPath.lineTo(px, pyHind)
+                    }
+                    areaPath.lineTo(px, pyFog)
+                }
+                areaPath.lineTo(tx(curve.last().tSec), midY)
+                areaPath.close()
+
+                canvas.drawPath(areaPath, areaPaint)
+                canvas.drawLine(padH, midY, w - padH, midY, midPaint)
+                canvas.drawPath(hindPath, hindPaint)
+                canvas.drawPath(fogPath, fogPaint)
+
+                val dotR = 3.8f * density
+                for (inf in inflections) {
+                    val cx = tx(inf.tSec)
+                    val cy = ty(inf.wAfterFog)
+                    dotPaint.color = when {
+                        inf.verdict == "SOUND_EV_PUNISH" -> 0xFFFACC15.toInt()
+                        inf.deltaFog < 0.0 -> 0xFFF43F5E.toInt()
+                        else -> 0xFF34D399.toInt()
+                    }
+                    canvas.drawCircle(cx, cy, dotR, dotPaint)
+                    canvas.drawCircle(cx, cy, dotR, dotStrokePaint)
+                }
+            } else if (inflections.isNotEmpty()) {
+                canvas.drawLine(padH, midY, w - padH, midY, midPaint)
+                val inf = inflections.first()
+                val cx = tx(inf.tSec)
+                val dotR = 4.2f * density
+                dotPaint.color = when {
+                    inf.verdict == "SOUND_EV_PUNISH" -> 0xFFFACC15.toInt()
+                    inf.deltaFog < 0.0 -> 0xFFF43F5E.toInt()
+                    else -> 0xFF34D399.toInt()
+                }
+                canvas.drawCircle(cx, midY, dotR, dotPaint)
+                canvas.drawCircle(cx, midY, dotR, dotStrokePaint)
+            }
+
+            if (playheadSec >= 0.0) {
+                val px = tx(playheadSec)
+                canvas.drawLine(px, padV * 0.5f, px, h - padV * 0.5f, playheadPaint)
+            }
+        }
+
+        override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
+            if (onScrubToSec == null || width <= 0) return super.onTouchEvent(event)
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN,
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    val usableW = (width.toFloat() - 2f * padH).coerceAtLeast(1f)
+                    val frac = ((event.x - padH) / usableW).coerceIn(0f, 1f).toDouble()
+                    onScrubToSec?.invoke(frac * maxT)
+                    return true
+                }
+            }
+            return super.onTouchEvent(event)
+        }
+    }
 
     private data class ParsedReplayTraceBundle(
         val traceFrames: List<OverlayService.Companion.BattleDeepTraceFrame>,
@@ -6297,7 +6567,7 @@ class MainActivity : AppCompatActivity() {
         for (line in text.lineSequence()) {
             val trimmed = line.trim()
             if (trimmed.isEmpty()) continue
-            if (trimmed.startsWith("{\"recordType\":\"BATTLE_DVR_SUMMARY_HEADER\"")) {
+            if (trimmed.contains("\"BATTLE_DVR_SUMMARY_HEADER\"")) {
                 try {
                     val root = com.google.gson.JsonParser.parseString(trimmed).asJsonObject
                     hdrVersionCode = root.get("versionCode")?.takeIf { !it.isJsonNull }?.asInt ?: 0
@@ -6322,6 +6592,29 @@ class MainActivity : AppCompatActivity() {
                             }
                             if (parsedSummary.timelineEvents.isNotEmpty()) {
                                 summaryEvents.addAll(parsedSummary.timelineEvents)
+                            } else if (summaryObj.has("postCutsceneHpAudits") && summaryObj.get("postCutsceneHpAudits").isJsonArray) {
+                                for (el in summaryObj.getAsJsonArray("postCutsceneHpAudits")) {
+                                    if (!el.isJsonObject) continue
+                                    val ao = el.asJsonObject
+                                    val tSecVal = ao.get("tSec")?.takeIf { !it.isJsonNull }?.asDouble ?: continue
+                                    if (tSecVal <= 0.0 || tSecVal > 450.0) continue
+                                    val actVal = ao.get("actor")?.takeIf { !it.isJsonNull }?.asString?.trim().orEmpty()
+                                    val mvVal = ao.get("moveName")?.takeIf { !it.isJsonNull }?.asString?.trim().orEmpty()
+                                    val shVal = ao.get("shielded")?.takeIf { !it.isJsonNull }?.asBoolean == true
+                                    val atkSp = ao.get("attackerSpecies")?.takeIf { !it.isJsonNull }?.asString?.trim()?.takeIf { it.isNotEmpty() }
+                                    val defSp = ao.get("defenderSpecies")?.takeIf { !it.isJsonNull }?.asString?.trim()?.takeIf { it.isNotEmpty() }
+                                    summaryEvents.add(
+                                        OverlayService.BattleTimelineEvent(
+                                            type = "CHARGED_ATTACK",
+                                            actor = actVal.ifBlank { "user" },
+                                            t = tSecVal,
+                                            inferredMoveName = mvVal.ifBlank { "Charged Move" },
+                                            shielded = shVal,
+                                            activePokemon = atkSp,
+                                            defenderPokemon = defSp
+                                        )
+                                    )
+                                }
                             }
                             if (parsedSummary.anomalies.isNotEmpty()) {
                                 summaryAnomalies.addAll(parsedSummary.anomalies)
@@ -6335,7 +6628,35 @@ class MainActivity : AppCompatActivity() {
                 continue
             }
             try {
-                val f = gson.fromJson(trimmed, OverlayService.Companion.BattleDeepTraceFrame::class.java)
+                var f = gson.fromJson(trimmed, OverlayService.Companion.BattleDeepTraceFrame::class.java)
+                if (f != null && (
+                    trimmed.contains("\"relTimeMs\"") ||
+                        trimmed.contains("\"userActiveSpecies\"") ||
+                        trimmed.contains("\"moveBannerText\"") ||
+                        trimmed.contains("\"userHpPct\"") ||
+                        trimmed.contains("\"oppHpPct\"") ||
+                        trimmed.contains("\"circleFillPct\"")
+                    )
+                ) {
+                    val obj = com.google.gson.JsonParser.parseString(trimmed).asJsonObject
+                    val legElapsed = obj.get("relTimeMs")?.takeIf { !it.isJsonNull }?.asLong ?: 0L
+                    val legU = obj.get("userActiveSpecies")?.takeIf { !it.isJsonNull }?.asString?.trim().orEmpty()
+                    val legO = obj.get("oppActiveSpecies")?.takeIf { !it.isJsonNull }?.asString?.trim().orEmpty()
+                    val legBanner = obj.get("moveBannerText")?.takeIf { !it.isJsonNull }?.asString?.trim().orEmpty()
+                    val legUHp = if (!obj.has("committedUserHpPct")) obj.get("userHpPct")?.takeIf { !it.isJsonNull }?.asInt else null
+                    val legOHp = if (!obj.has("committedOppHpPct")) obj.get("oppHpPct")?.takeIf { !it.isJsonNull }?.asInt else null
+                    val legCircle = obj.get("circleFillPct")?.takeIf { !it.isJsonNull }?.asInt
+                    f = f.copy(
+                        frameIdx = if (f.frameIdx > 0) f.frameIdx else (frames.size + 1),
+                        videoElapsedMs = if (f.videoElapsedMs > 0L) f.videoElapsedMs else legElapsed,
+                        activeUserSpecies = f.activeUserSpecies.ifBlank { legU },
+                        activeOppSpecies = f.activeOppSpecies.ifBlank { legO },
+                        ocrMidBannerText = f.ocrMidBannerText.ifBlank { legBanner },
+                        committedUserHpPct = legUHp ?: f.committedUserHpPct,
+                        committedOppHpPct = legOHp ?: f.committedOppHpPct,
+                        leftCircleFillPct = if (f.leftCircleFillPct >= 0) f.leftCircleFillPct else (legCircle ?: -1)
+                    )
+                }
                 if (f != null && f.frameIdx > 0) frames.add(f)
             } catch (_: Exception) {}
         }
@@ -6550,6 +6871,7 @@ class MainActivity : AppCompatActivity() {
                 lastBannerSec = sec
                 val mv = usedMatch.groupValues[1].trim().take(28)
                 val isOpp = f.pendingChargeActor.equals("opp", ignoreCase = true) ||
+                    banner.contains("opposing", ignoreCase = true) ||
                     (curO.isNotEmpty() && banner.startsWith(curO, ignoreCase = true))
                 if (mv.isNotEmpty()) {
                     out.add(
@@ -6572,7 +6894,7 @@ class MainActivity : AppCompatActivity() {
                     )
                 }
             }
-            if (curU.isNotEmpty() && prevU.isNotEmpty() && !curU.equals(prevU, ignoreCase = true) && (sec - lastUSwapSec) > 2.0) {
+            if (sec >= 2.5 && curU.isNotEmpty() && prevU.isNotEmpty() && !curU.equals(prevU, ignoreCase = true) && (sec - lastUSwapSec) > 2.0) {
                 lastUSwapSec = sec
                 out.add(
                     OverlayService.BattleTimelineEvent(
@@ -6590,7 +6912,7 @@ class MainActivity : AppCompatActivity() {
                     )
                 )
             }
-            if (curO.isNotEmpty() && prevO.isNotEmpty() && !curO.equals(prevO, ignoreCase = true) && (sec - lastOSwapSec) > 2.0) {
+            if (sec >= 2.5 && curO.isNotEmpty() && prevO.isNotEmpty() && !curO.equals(prevO, ignoreCase = true) && (sec - lastOSwapSec) > 2.0) {
                 lastOSwapSec = sec
                 out.add(
                     OverlayService.BattleTimelineEvent(
@@ -9437,8 +9759,16 @@ class MainActivity : AppCompatActivity() {
                             }
                             val momRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
                             for (m in rep.topMoments) {
+                                val shortAct = OverlayService.formatInflectionShortActionStatic(
+                                    m.kind,
+                                    m.verdict,
+                                    m.headline,
+                                    m.deltaFog
+                                )
+                                val mPct = ((if (m.verdict == "SOUND_EV_PUNISH") m.deltaHind else m.deltaFog) * 100.0).roundToInt()
+                                val mSign = if (mPct >= 0) "+" else ""
                                 val mTv = TextView(this).apply {
-                                    text = "#${m.battleIndexInSet} vs ${m.opponentLead} @${m.tSec.roundToInt()}s ${m.badge}"
+                                    text = "#${m.battleIndexInSet} vs ${m.opponentLead} @${m.tSec.roundToInt()}s • $shortAct ($mSign$mPct%)"
                                     textSize = 9.5f
                                     setTextColor(if (m.deltaFog < 0) 0xFFFDA4AF.toInt() else 0xFFA7F3D0.toInt())
                                     setTypeface(typeface, android.graphics.Typeface.BOLD)
@@ -9859,7 +10189,13 @@ class MainActivity : AppCompatActivity() {
                             kotlin.math.max(kotlin.math.abs(it.deltaFog), kotlin.math.abs(it.deltaHind) * 0.85)
                         }
                         val (infText, infFg, infBg) = if (cardVis.maxInflections > 0 && topInf != null) {
-                            val dPct = (topInf.deltaFog * 100.0).roundToInt()
+                            val shortAct = OverlayService.formatInflectionShortActionStatic(
+                                topInf.kind,
+                                topInf.verdict,
+                                topInf.actualSummary,
+                                topInf.deltaFog
+                            )
+                            val dPct = ((if (topInf.verdict == "SOUND_EV_PUNISH") topInf.deltaHind else topInf.deltaFog) * 100.0).roundToInt()
                             val signStr = if (dPct >= 0) "+$dPct" else "$dPct"
                             val spotPref = if (cardVis.isFreeSetSpotlight) "🎁 Set Spotlight • " else ""
                             val (fg, bg) = when {
@@ -9867,7 +10203,7 @@ class MainActivity : AppCompatActivity() {
                                 topInf.deltaFog < 0 -> 0xFFFB7185.toInt() to 0x26F43F5E
                                 else -> 0xFF34D399.toInt() to 0x2610B981
                             }
-                            Triple("$spotPref${topInf.badge} $signStr% EV @${topInf.tSec.roundToInt()}s", fg, bg)
+                            Triple("$spotPref$shortAct ($signStr% @${topInf.tSec.roundToInt()}s)", fg, bg)
                         } else {
                             Triple("🔒 ${cardCoachAudit.inflections.size} Turning Point(s)", 0xFF94A3B8.toInt(), 0x26334155)
                         }
@@ -10752,44 +11088,120 @@ class MainActivity : AppCompatActivity() {
             hudControlsRow.addView(btnHudPos, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = (4 * density).toInt() })
             hudControlsRow.addView(btnHudAlpha)
 
+            videoControlsBox.visibility = if (isVideoMode) android.view.View.VISIBLE else android.view.View.GONE
+            videoControlsBox.addView(seekBar)
+            videoControlsBox.addView(transportRow)
+            videoControlsBox.addView(hudControlsRow)
+
+            videoFrameBox.addView(videoView)
+            videoStageWrap.addView(videoFrameBox)
+
+            val winProbGraphSection = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                visibility = android.view.View.GONE
+                setPadding((2 * density).toInt(), (4 * density).toInt(), (2 * density).toInt(), (4 * density).toInt())
+            }
+            val tvWinProbLegend = TextView(this).apply {
+                textSize = 9.5f
+                setTextColor(0xFFCBD5E1.toInt())
+                setPadding(0, 0, 0, (3 * density).toInt())
+            }
+            val winProbSparklineView = WinProbSparklineView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    (46 * density).toInt()
+                )
+            }
+            winProbGraphSection.addView(tvWinProbLegend)
+            winProbGraphSection.addView(winProbSparklineView)
+
+            val turningPointsSection = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                visibility = android.view.View.GONE
+                setPadding((2 * density).toInt(), (4 * density).toInt(), (2 * density).toInt(), (2 * density).toInt())
+            }
+            val turningPointsHeaderRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                setPadding(0, 0, 0, (3 * density).toInt())
+            }
+            val tvTurningPointsHeader = TextView(this).apply {
+                text = "🎯 Key Turning Points"
+                setTextColor(0xFFBAE6FD.toInt())
+                textSize = 10f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val tvTurningPointsHint = TextView(this).apply {
+                text = "Tap moment to jump"
+                setTextColor(0xFF64748B.toInt())
+                textSize = 9f
+            }
+            turningPointsHeaderRow.addView(tvTurningPointsHeader)
+            turningPointsHeaderRow.addView(tvTurningPointsHint)
+            val turningPointsGroup = WrapChipGroup(this)
+            turningPointsSection.addView(turningPointsHeaderRow)
+            turningPointsSection.addView(turningPointsGroup)
+
+            val battleTimelineSection = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                visibility = android.view.View.VISIBLE
+                setPadding((2 * density).toInt(), (4 * density).toInt(), (2 * density).toInt(), (4 * density).toInt())
+            }
             val timelineHeaderRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = android.view.Gravity.CENTER_VERTICAL
-                setPadding(0, (4 * density).toInt(), 0, (1 * density).toInt())
+                setPadding(0, 0, 0, (3 * density).toInt())
             }
             val tvTimelineHeader = TextView(this).apply {
-                text = "⏭ Key Events Timeline"
+                text = "⏳ Loading Battle Timeline..."
                 setTextColor(0xFF94A3B8.toInt())
-                textSize = 9.5f
+                textSize = 10f
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             }
             val tvTimelineHint = TextView(this).apply {
-                text = "Tap event to jump"
+                text = "0s → End • Tap to jump"
                 setTextColor(0xFF64748B.toInt())
                 textSize = 9f
             }
             timelineHeaderRow.addView(tvTimelineHeader)
             timelineHeaderRow.addView(tvTimelineHint)
+            val battleTimelineGroup = WrapChipGroup(this)
+            battleTimelineSection.addView(timelineHeaderRow)
+            battleTimelineSection.addView(battleTimelineGroup)
 
-            val chipsScroll = android.widget.HorizontalScrollView(this).apply {
-                isHorizontalScrollBarEnabled = false
-                setPadding(0, (3 * density).toInt(), 0, 0)
+            val renderedBattleTimelineViews = mutableListOf<Triple<Double, TextView, Pair<Int, Int>>>()
+            var lastHighlightedTimelineIdx = -1
+            fun updateActiveTimelineHighlight(curSec: Double) {
+                if (renderedBattleTimelineViews.isEmpty()) return
+                var bestIdx = -1
+                var bestDist = Double.MAX_VALUE
+                for (i in renderedBattleTimelineViews.indices) {
+                    val d = kotlin.math.abs(curSec - renderedBattleTimelineViews[i].first)
+                    if (d <= 3.5 && d < bestDist) {
+                        bestDist = d
+                        bestIdx = i
+                    }
+                }
+                if (bestIdx == lastHighlightedTimelineIdx) return
+                if (lastHighlightedTimelineIdx in renderedBattleTimelineViews.indices) {
+                    val (_, prevTv, cols) = renderedBattleTimelineViews[lastHighlightedTimelineIdx]
+                    prevTv.background = android.graphics.drawable.GradientDrawable().apply {
+                        setColor(cols.first)
+                        cornerRadius = 6f * density
+                    }
+                }
+                if (bestIdx in renderedBattleTimelineViews.indices) {
+                    val (_, nextTv, cols) = renderedBattleTimelineViews[bestIdx]
+                    nextTv.background = android.graphics.drawable.GradientDrawable().apply {
+                        setColor(cols.first)
+                        cornerRadius = 6f * density
+                        setStroke((1.5f * density).toInt().coerceAtLeast(1), 0xFF38BDF8.toInt())
+                    }
+                }
+                lastHighlightedTimelineIdx = bestIdx
             }
-            val chipsRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-            }
-            chipsScroll.addView(chipsRow)
-
-            videoControlsBox.addView(seekBar)
-            videoControlsBox.addView(transportRow)
-            videoControlsBox.addView(hudControlsRow)
-            videoControlsBox.addView(timelineHeaderRow)
-            videoControlsBox.addView(chipsScroll)
-
-            videoFrameBox.addView(videoView)
-            videoStageWrap.addView(videoFrameBox)
-            videoStageWrap.addView(videoControlsBox)
 
             val matrixStageWrap = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -10843,6 +11255,9 @@ class MainActivity : AppCompatActivity() {
             }
 
             fun syncFrameAtMs(posMs: Long) {
+                val curSecNow = posMs / 1000.0
+                winProbSparklineView.setPlayheadSec(curSecNow)
+                updateActiveTimelineHighlight(curSecNow)
                 if (traceFrames.isEmpty()) return
                 var lo = 0
                 var hi = traceFrames.size - 1
@@ -11157,9 +11572,15 @@ class MainActivity : AppCompatActivity() {
                                 val dHindPct = (inf.deltaHind * 100.0).roundToInt()
                                 val sFog = if (dFogPct >= 0) "+$dFogPct%" else "$dFogPct%"
                                 val sHind = if (dHindPct >= 0) "+$dHindPct%" else "$dHindPct%"
+                                val shortAct = OverlayService.formatInflectionShortActionStatic(
+                                    inf.kind,
+                                    inf.verdict,
+                                    inf.actualSummary,
+                                    inf.deltaFog
+                                )
                                 val spotTag = if (dialogVis.isFreeSetSpotlight) "🎁 Spotlight • " else ""
                                 addView(TextView(this@MainActivity).apply {
-                                    text = "$spotTag@${inf.tSec.roundToInt()}s ${inf.badge} $sFog EV (${sHind} Hind): ${inf.actualSummary} • Alt: ${inf.bestAltSummary}"
+                                    text = "$spotTag$shortAct @${inf.tSec.roundToInt()}s ($sFog EV, $sHind Hind): ${inf.actualSummary} • Alt: ${inf.bestAltSummary}"
                                     setTextColor(
                                         when {
                                             inf.verdict == "SOUND_EV_PUNISH" -> 0xFFFDE68A.toInt()
@@ -11305,12 +11726,13 @@ class MainActivity : AppCompatActivity() {
                                         setOnClickListener {
                                             val nextAudit = OverlayService.deleteManualReplayAnnotationStatic(currentAuditInDialog, ann.id)
                                             currentAuditInDialog = nextAudit
+                                            precomputedIoAudit = nextAudit
                                             currentDialogEntry = currentDialogEntry.copy(coachAudit = nextAudit, updatedAt = System.currentTimeMillis())
                                             val updatedAll = loadBattleLogs().map { b ->
                                                 if (b.id == entry.id) b.copy(coachAudit = nextAudit, updatedAt = System.currentTimeMillis()) else b
                                             }
                                             saveBattleLogs(updatedAll)
-                                            rebuildManualNotesUi()
+                                            rebuildReplayTimelineAndCoachUi(nextAudit)
                                             renderBattleLogPage()
                                         }
                                     })
@@ -11387,12 +11809,13 @@ class MainActivity : AppCompatActivity() {
                                                     detail = txt
                                                 )
                                                 currentAuditInDialog = nextAudit
+                                                precomputedIoAudit = nextAudit
                                                 currentDialogEntry = currentDialogEntry.copy(coachAudit = nextAudit, updatedAt = System.currentTimeMillis())
                                                 val updatedAll = loadBattleLogs().map { b ->
                                                     if (b.id == entry.id) b.copy(coachAudit = nextAudit, updatedAt = System.currentTimeMillis()) else b
                                                 }
                                                 saveBattleLogs(updatedAll)
-                                                rebuildManualNotesUi()
+                                                rebuildReplayTimelineAndCoachUi(nextAudit)
                                                 renderBattleLogPage()
                                             }
                                             .setNegativeButton("Cancel", null)
@@ -11447,68 +11870,178 @@ class MainActivity : AppCompatActivity() {
                     coachAuditWrap.addView(card)
                 }
 
-                chipsRow.removeAllViews()
-
-                fun addJumpChip(label: String, sec: Double, bgHex: Int, fgHex: Int) {
-                    val tMs = (sec * 1000.0).toLong().coerceAtLeast(0L)
-                    val chip = TextView(this@MainActivity).apply {
-                        text = label
-                        styleMiniBtn(this, bgHex, fgHex)
-                        setOnClickListener {
-                            recalcMp4TimeCompression()
-                            val jumpRealMs = (tMs - 2000L).coerceAtLeast(0L)
-                            val jumpVidMs = (jumpRealMs.toFloat() / mp4TimeCompressionRatio).toInt().coerceAtLeast(0)
-                            ensureVideoSourceLoaded()
-                            videoView.seekTo(jumpVidMs)
-                            val dur = videoView.duration.takeIf { it > 0 }
-                                ?: ((traceFrames.lastOrNull()?.videoElapsedMs?.toFloat() ?: 0f) / mp4TimeCompressionRatio).toInt()
-                            if (dur > 0) {
-                                seekBar.progress = ((jumpVidMs.toLong() * 1000L) / dur).toInt().coerceIn(0, 1000)
+                fun seekOrFocusAtSec(targetSec: Double, item: ReplayTimelineChipSpec? = null) {
+                    val hasAnyVideo = (localMp4File != null) || (vaultMeta?.videoStreamUrl?.isNotBlank() == true)
+                    if (hasAnyVideo) {
+                        if (!isVideoMode) {
+                            userToggledVideoMode = true
+                            isVideoMode = true
+                            videoStageWrap.visibility = android.view.View.VISIBLE
+                            videoControlsBox.visibility = android.view.View.VISIBLE
+                            matrixStageWrap.visibility = android.view.View.GONE
+                            btnModeToggle.text = "📊 Matrix View"
+                            attachWebViewToActiveStage()
+                        }
+                        recalcMp4TimeCompression()
+                        val jumpRealMs = (targetSec * 1000.0).toLong().coerceAtLeast(0L)
+                        val jumpVidMs = (jumpRealMs.toFloat() / mp4TimeCompressionRatio).toInt().coerceAtLeast(0)
+                        ensureVideoSourceLoaded()
+                        videoView.seekTo(jumpVidMs)
+                        val dur = videoView.duration.takeIf { it > 0 }
+                            ?: ((traceFrames.lastOrNull()?.videoElapsedMs?.toFloat() ?: 0f) / mp4TimeCompressionRatio).toInt()
+                        if (dur > 0) {
+                            seekBar.progress = ((jumpVidMs.toLong() * 1000L) / dur).toInt().coerceIn(0, 1000)
+                        }
+                        syncFrameAtMs(jumpRealMs)
+                    } else {
+                        val focusSec = item?.sec ?: targetSec
+                        winProbSparklineView.setPlayheadSec(focusSec)
+                        updateActiveTimelineHighlight(focusSec)
+                        tvTimelineHint.text = "Focused @${String.format(java.util.Locale.US, "%.1fs", focusSec)}"
+                        val cleanSp = item?.speciesHint
+                            ?.replace(Regex("^Shadow\\s+", RegexOption.IGNORE_CASE), "")
+                            ?.replace(Regex("\\s*\\(Shadow\\)", RegexOption.IGNORE_CASE), "")
+                            ?.trim()
+                            .orEmpty()
+                        if (cleanSp.isNotEmpty()) {
+                            if (item?.actor == "U") {
+                                val matchU = teamMembers.firstOrNull { it.name.contains(cleanSp, ignoreCase = true) }?.name
+                                if (matchU != null) replayEngine.selectActiveUserPokemon(matchU)
+                            } else if (item?.actor == "O") {
+                                val matchO = replayOpponents.firstOrNull { it.contains(cleanSp, ignoreCase = true) }
+                                if (matchO != null) replayEngine.swapActiveOpponent(matchO)
                             }
-                            syncFrameAtMs(jumpRealMs)
+                            pushReplayStateToWeb()
                         }
                     }
-                    chipsRow.addView(
-                        chip,
-                        LinearLayout.LayoutParams(
-                            LinearLayout.LayoutParams.WRAP_CONTENT,
-                            LinearLayout.LayoutParams.WRAP_CONTENT
-                        ).apply { rightMargin = (4 * density).toInt() }
-                    )
                 }
 
-                // 1. Unlocked Coach Turning-Point & Move-Timing Leak Jump Chips
+                // 0. Interactive Color-Coded Win-Probability Graph (visible in both Video & Matrix views)
+                val graphCurve = resolvedCoachAudit?.winProbCurve ?: emptyList()
+                val shownInfsForCoach = if (resolvedCoachAudit != null && dialogVis.maxInflections > 0) {
+                    resolvedCoachAudit.inflections
+                        .sortedByDescending { kotlin.math.max(kotlin.math.abs(it.deltaFog), kotlin.math.abs(it.deltaHind) * 0.85) }
+                        .take(dialogVis.maxInflections)
+                        .sortedBy { it.tSec }
+                } else {
+                    emptyList()
+                }
+                val maxGraphT = maxOf(
+                    graphCurve.lastOrNull()?.tSec ?: 0.0,
+                    traceSummaryDurationMs / 1000.0,
+                    (traceFrames.lastOrNull()?.videoElapsedMs ?: 0L) / 1000.0,
+                    currentDialogEntry.battleDurationSec ?: 0.0,
+                    10.0
+                )
+                if (resolvedCoachAudit != null && dialogVis.showFullCurve && graphCurve.size >= 2) {
+                    winProbGraphSection.visibility = android.view.View.VISIBLE
+                    tvWinProbLegend.text = android.text.Html.fromHtml(
+                        "<b>📈 Win Prob:</b> <font color='#34D399'>● &gt;55% Ahead</font> · <font color='#38BDF8'>● 45–55% Even</font> · <font color='#FB7185'>● &lt;45% Behind</font> · <font color='#C084FC'>┈┈ Hindsight</font>",
+                        android.text.Html.FROM_HTML_MODE_LEGACY
+                    )
+                    winProbSparklineView.layoutParams.height = (46 * density).toInt()
+                    winProbSparklineView.requestLayout()
+                    winProbSparklineView.setGraphData(graphCurve, shownInfsForCoach, maxGraphT, true)
+                } else if (resolvedCoachAudit != null && shownInfsForCoach.isNotEmpty()) {
+                    winProbGraphSection.visibility = android.view.View.VISIBLE
+                    tvWinProbLegend.text = android.text.Html.fromHtml(
+                        "<b>🎯 Turning Point:</b> <font color='#34D399'>● Good</font> · <font color='#F43F5E'>● Leak</font> · <font color='#FACC15'>● RNG</font> · Tap bar to jump",
+                        android.text.Html.FROM_HTML_MODE_LEGACY
+                    )
+                    winProbSparklineView.layoutParams.height = (26 * density).toInt()
+                    winProbSparklineView.requestLayout()
+                    winProbSparklineView.setGraphData(emptyList(), shownInfsForCoach, maxGraphT, false)
+                } else {
+                    winProbGraphSection.visibility = android.view.View.GONE
+                }
+                winProbSparklineView.onScrubToSec = { targetSec ->
+                    seekOrFocusAtSec(targetSec, null)
+                }
+
+                // 1. Split Key Turning Points & Move-Timing Chips (multi-row wrapped grid)
+                turningPointsGroup.removeAllViews()
+                val tpSpecs = mutableListOf<ReplayTimelineChipSpec>()
                 if (resolvedCoachAudit != null) {
-                    val coachJumpChips = mutableListOf<Triple<String, Double, Int>>()
-                    val shownInfsForChips = if (dialogVis.maxInflections > 0) {
-                        resolvedCoachAudit.inflections
-                            .sortedByDescending { kotlin.math.max(kotlin.math.abs(it.deltaFog), kotlin.math.abs(it.deltaHind) * 0.85) }
-                            .take(dialogVis.maxInflections)
-                            .sortedBy { it.tSec }
-                    } else emptyList()
-                    for (inf in shownInfsForChips) {
-                        val dPct = (inf.deltaFog * 100.0).roundToInt()
-                        val sStr = if (dPct >= 0) "+$dPct%" else "$dPct%"
+                    for (inf in shownInfsForCoach) {
+                        val isSound = inf.verdict == "SOUND_EV_PUNISH"
+                        val pct = ((if (isSound) inf.deltaHind else inf.deltaFog) * 100.0).roundToInt()
+                        val sStr = if (pct >= 0) "+$pct%" else "$pct%"
+                        val shortAct = OverlayService.formatInflectionShortActionStatic(
+                            inf.kind,
+                            inf.verdict,
+                            inf.actualSummary,
+                            inf.deltaFog
+                        )
                         val bgCol = when {
-                            inf.verdict == "SOUND_EV_PUNISH" -> 0xFF78350F.toInt()
+                            isSound -> 0xFF78350F.toInt()
                             inf.deltaFog < 0.0 -> 0xFF881337.toInt()
                             else -> 0xFF065F46.toInt()
                         }
-                        coachJumpChips.add(Triple("${inf.badge} $sStr ${inf.tSec.roundToInt()}s", inf.tSec, bgCol))
+                        tpSpecs.add(
+                            ReplayTimelineChipSpec(
+                                sec = inf.tSec,
+                                kind = "tp",
+                                actor = "",
+                                label = "$shortAct @${inf.tSec.roundToInt()}s ($sStr${if (isSound) " Hind" else ""})",
+                                bgHex = bgCol,
+                                fgHex = 0xFFF8FAFC.toInt()
+                            )
+                        )
                     }
                     if (dialogVis.showTimingGrade) {
                         for (th in resolvedCoachAudit.moveTiming.throws) {
                             if ((th.verdict == "ALIGNMENT_LEAK" || th.verdict == "SUBOPTIMAL") && th.avoidableTurnsLeaked > 0) {
-                                coachJumpChips.add(Triple("⏱️-${th.avoidableTurnsLeaked}T ${th.tSec.roundToInt()}s", th.tSec, 0xFF78350F.toInt()))
+                                val turns = th.avoidableTurnsLeaked
+                                tpSpecs.add(
+                                    ReplayTimelineChipSpec(
+                                        sec = th.tSec,
+                                        kind = "timing",
+                                        actor = "U",
+                                        label = "⏱️ ${th.tSec.roundToInt()}s Leaked $turns Turn${if (turns == 1) "" else "s"}: ${th.moveName}",
+                                        bgHex = 0xFF78350F.toInt(),
+                                        fgHex = 0xFFFDE68A.toInt()
+                                    )
+                                )
                             }
                         }
                     }
-                    for ((cLabel, cSec, cBg) in coachJumpChips.take(8)) {
-                        addJumpChip(cLabel, cSec, cBg, 0xFFF8FAFC.toInt())
+                    val customNotes = OverlayService.resolveCoachAnnotationsStatic(resolvedCoachAudit)
+                        .filter { it.authorRole != "auto_engine" }
+                    for (ann in customNotes.take(8)) {
+                        val author = ann.authorHandle?.takeIf { it.isNotBlank() }
+                            ?: if (ann.authorRole == "coach") "Coach" else "Note"
+                        val detailSnippet = ann.detail.trim().take(24)
+                        tpSpecs.add(
+                            ReplayTimelineChipSpec(
+                                sec = ann.tSec,
+                                kind = "note",
+                                actor = "",
+                                label = "📝 @${ann.tSec.roundToInt()}s $author${if (detailSnippet.isNotEmpty()) ": $detailSnippet" else ""}",
+                                bgHex = 0xFF451A03.toInt(),
+                                fgHex = 0xFFFDE68A.toInt()
+                            )
+                        )
                     }
                 }
+                tpSpecs.sortBy { it.sec }
+                for (tp in tpSpecs.take(12)) {
+                    val chip = TextView(this@MainActivity).apply {
+                        text = tp.label
+                        styleMiniBtn(this, tp.bgHex, tp.fgHex)
+                        setOnClickListener {
+                            seekOrFocusAtSec((tp.sec - 2.0).coerceAtLeast(0.0), tp)
+                        }
+                    }
+                    turningPointsGroup.addView(chip)
+                }
+                turningPointsSection.visibility = if (tpSpecs.isNotEmpty()) android.view.View.VISIBLE else android.view.View.GONE
+                tvTurningPointsHeader.text = "🎯 Key Turning Points (${tpSpecs.size})"
 
-                // 2. Key Events Timeline (1:1 parity with dvr.silphscopepvp.com buildEventChips)
+                // 2. Strictly Chronological Battle Timeline (0s -> End, multi-row wrapped grid)
+                battleTimelineGroup.removeAllViews()
+                renderedBattleTimelineViews.clear()
+                lastHighlightedTimelineIdx = -1
+
                 val collected = mutableListOf<ReplayTimelineChipSpec>()
                 val maxDurSec = maxOf(
                     currentDialogEntry.battleDurationSec ?: 0.0,
@@ -11532,6 +12065,13 @@ class MainActivity : AppCompatActivity() {
                         else -> a.take(3)
                     }
                 }
+                fun actorSideLabel(actorTag: String): String {
+                    return when (actorTag) {
+                        "U" -> "You"
+                        "O" -> "Opp"
+                        else -> actorTag
+                    }
+                }
 
                 var uKoSeen = 0
                 var oKoSeen = 0
@@ -11541,18 +12081,20 @@ class MainActivity : AppCompatActivity() {
                     val typeUpper = ev.type.uppercase()
                     if (typeUpper.contains("BATTLE_END") || typeUpper.contains("MATCH_END")) break
                     val actor = shortActorTag(ev.actor)
+                    val actLbl = actorSideLabel(actor)
                     when {
                         typeUpper.contains("CHARGE") -> {
                             val mv = ev.inferredMoveName?.takeIf { it.isNotBlank() } ?: "Charged Move"
-                            val shTag = if (ev.shielded == true) " 🛡️" else ""
+                            val shTag = if (ev.shielded == true) " (Shielded 🛡️)" else ""
                             collected.add(
                                 ReplayTimelineChipSpec(
                                     sec = sec,
                                     kind = "charge",
                                     actor = actor,
-                                    label = "⚡ ${String.format(java.util.Locale.US, "%.1fs", sec)} ${if (actor.isNotEmpty()) "$actor: " else ""}$mv$shTag",
+                                    label = "⚡ ${String.format(java.util.Locale.US, "%.1fs", sec)} ${if (actLbl.isNotEmpty()) "$actLbl: " else ""}$mv$shTag",
                                     bgHex = 0xFF0F2942.toInt(),
-                                    fgHex = 0xFF7DD3FC.toInt()
+                                    fgHex = 0xFF7DD3FC.toInt(),
+                                    speciesHint = ev.activePokemon
                                 )
                             )
                         }
@@ -11563,14 +12105,16 @@ class MainActivity : AppCompatActivity() {
                                         sec = sec,
                                         kind = "shield",
                                         actor = actor,
-                                        label = "🛡️ ${String.format(java.util.Locale.US, "%.1fs", sec)} ${actor} Shield".trim(),
+                                        label = "🛡️ ${String.format(java.util.Locale.US, "%.1fs", sec)} ${if (actLbl.isNotEmpty()) actLbl else "Trainer"} Shielded",
                                         bgHex = 0xFF2E1065.toInt(),
-                                        fgHex = 0xFFE9D5FF.toInt()
+                                        fgHex = 0xFFE9D5FF.toInt(),
+                                        speciesHint = ev.pokemonShielded ?: ev.activePokemon
                                     )
                                 )
                             }
                         }
                         typeUpper.contains("SWAP") || typeUpper.contains("SWITCH") -> {
+                            if (sec < 2.5) continue
                             val pokeIn = ev.pokemonIn?.takeIf { it.isNotBlank() }
                                 ?: ev.activePokemon?.takeIf { it.isNotBlank() }
                                 ?: "Swap"
@@ -11579,24 +12123,31 @@ class MainActivity : AppCompatActivity() {
                                     sec = sec,
                                     kind = "swap",
                                     actor = actor,
-                                    label = "🔄 ${String.format(java.util.Locale.US, "%.1fs", sec)} ${if (actor.isNotEmpty()) "$actor→" else "→"}$pokeIn",
+                                    label = "🔄 ${String.format(java.util.Locale.US, "%.1fs", sec)} ${if (actLbl.isNotEmpty()) "$actLbl → " else "→ "}$pokeIn",
                                     bgHex = 0xFF0C2D48.toInt(),
-                                    fgHex = 0xFFBAE6FD.toInt()
+                                    fgHex = 0xFFBAE6FD.toInt(),
+                                    speciesHint = pokeIn
                                 )
                             )
                         }
                         typeUpper.contains("FAINT") || typeUpper.contains("KO") -> {
                             val pokeKo = ev.pokemonFainted?.takeIf { it.isNotBlank() }
                                 ?: ev.activePokemon?.takeIf { it.isNotBlank() }
-                                ?: "KO"
+                                ?: "Pokémon"
+                            val sidePrefix = when (actor) {
+                                "U" -> "Your "
+                                "O" -> "Opp "
+                                else -> ""
+                            }
                             collected.add(
                                 ReplayTimelineChipSpec(
                                     sec = sec,
                                     kind = "faint",
                                     actor = actor,
-                                    label = "💀 ${String.format(java.util.Locale.US, "%.1fs", sec)} ${if (actor.isNotEmpty()) "$actor: " else ""}$pokeKo",
+                                    label = "💀 ${String.format(java.util.Locale.US, "%.1fs", sec)} $sidePrefix$pokeKo KO",
                                     bgHex = 0xFF4C0519.toInt(),
-                                    fgHex = 0xFFFECDD3.toInt()
+                                    fgHex = 0xFFFECDD3.toInt(),
+                                    speciesHint = pokeKo
                                 )
                             )
                             if (actor == "U") uKoSeen++ else if (actor == "O") oKoSeen++
@@ -11610,9 +12161,10 @@ class MainActivity : AppCompatActivity() {
                                     sec = sec,
                                     kind = "other",
                                     actor = actor,
-                                    label = "📌 ${String.format(java.util.Locale.US, "%.1fs", sec)} ${if (actor.isNotEmpty()) "$actor: " else ""}$detail",
+                                    label = "📌 ${String.format(java.util.Locale.US, "%.1fs", sec)} ${if (actLbl.isNotEmpty()) "$actLbl: " else ""}$detail",
                                     bgHex = 0xFF1E293B.toInt(),
-                                    fgHex = 0xFFCBD5E1.toInt()
+                                    fgHex = 0xFFCBD5E1.toInt(),
+                                    speciesHint = ev.activePokemon
                                 )
                             )
                         }
@@ -11622,7 +12174,7 @@ class MainActivity : AppCompatActivity() {
                 for (an in activeAnomalies) {
                     val sec = an.tSec
                     if (sec <= 0.0 || !isWithinBattle(sec)) continue
-                    val desc = (an.moveName?.takeIf { it.isNotBlank() } ?: an.type.ifBlank { "Anomaly" }).take(22)
+                    val desc = (an.moveName?.takeIf { it.isNotBlank() } ?: an.type.ifBlank { "Anomaly" }).take(24)
                     if (!hasNearbyEvent("anomaly", "", sec, 2.0)) {
                         collected.add(
                             ReplayTimelineChipSpec(
@@ -11656,26 +12208,35 @@ class MainActivity : AppCompatActivity() {
                         }
                         val banner = f.ocrMidBannerText.replace(Regex("\\s+"), " ").trim()
                         if (sec > 5.0 && endBannerRegex.containsMatchIn(banner)) break
+                        val curU = f.activeUserSpecies.trim()
+                        val curO = f.activeOppSpecies.trim()
                         val usedMatch = if (banner.isNotEmpty()) usedMoveRegex.find(banner) else null
                         if (usedMatch != null && banner != prevBanner && (sec - lastBannerSec) > 2.5) {
                             prevBanner = banner
                             lastBannerSec = sec
                             val shortBanner = usedMatch.groupValues[1].trim().take(26)
+                            val bActor = when {
+                                banner.contains("opposing", ignoreCase = true) -> "O"
+                                curU.isNotEmpty() && banner.startsWith(curU, ignoreCase = true) -> "U"
+                                curO.isNotEmpty() && banner.startsWith(curO, ignoreCase = true) -> "O"
+                                else -> ""
+                            }
+                            val bActLbl = actorSideLabel(bActor)
                             if (shortBanner.isNotEmpty() && !hasNearbyEvent("charge", "", sec, 3.2)) {
                                 collected.add(
                                     ReplayTimelineChipSpec(
                                         sec = sec,
                                         kind = "charge",
-                                        actor = "",
-                                        label = "⚡ ${String.format(java.util.Locale.US, "%.1fs", sec)} $shortBanner",
+                                        actor = bActor,
+                                        label = "⚡ ${String.format(java.util.Locale.US, "%.1fs", sec)} ${if (bActLbl.isNotEmpty()) "$bActLbl: " else ""}$shortBanner",
                                         bgHex = 0xFF0F2942.toInt(),
-                                        fgHex = 0xFF7DD3FC.toInt()
+                                        fgHex = 0xFF7DD3FC.toInt(),
+                                        speciesHint = if (bActor == "U") curU.ifEmpty { null } else if (bActor == "O") curO.ifEmpty { null } else null
                                     )
                                 )
                             }
                         }
-                        val curU = f.activeUserSpecies.trim()
-                        if (curU.isNotEmpty() && prevU.isNotEmpty() && !curU.equals(prevU, ignoreCase = true) && (sec - lastUSwapSec) > 2.0) {
+                        if (sec >= 2.5 && curU.isNotEmpty() && prevU.isNotEmpty() && !curU.equals(prevU, ignoreCase = true) && (sec - lastUSwapSec) > 2.0) {
                             lastUSwapSec = sec
                             if (!hasNearbyEvent("swap", "U", sec, 3.0) && !hasNearbyEvent("faint", "U", sec, 3.0)) {
                                 collected.add(
@@ -11683,15 +12244,15 @@ class MainActivity : AppCompatActivity() {
                                         sec = sec,
                                         kind = "swap",
                                         actor = "U",
-                                        label = "🔄 ${String.format(java.util.Locale.US, "%.1fs", sec)} U→$curU",
+                                        label = "🔄 ${String.format(java.util.Locale.US, "%.1fs", sec)} You → $curU",
                                         bgHex = 0xFF0C2D48.toInt(),
-                                        fgHex = 0xFFBAE6FD.toInt()
+                                        fgHex = 0xFFBAE6FD.toInt(),
+                                        speciesHint = curU
                                     )
                                 )
                             }
                         }
-                        val curO = f.activeOppSpecies.trim()
-                        if (curO.isNotEmpty() && prevO.isNotEmpty() && !curO.equals(prevO, ignoreCase = true) && (sec - lastOSwapSec) > 2.0) {
+                        if (sec >= 2.5 && curO.isNotEmpty() && prevO.isNotEmpty() && !curO.equals(prevO, ignoreCase = true) && (sec - lastOSwapSec) > 2.0) {
                             lastOSwapSec = sec
                             if (!hasNearbyEvent("swap", "O", sec, 3.0) && !hasNearbyEvent("faint", "O", sec, 3.0)) {
                                 collected.add(
@@ -11699,9 +12260,10 @@ class MainActivity : AppCompatActivity() {
                                         sec = sec,
                                         kind = "swap",
                                         actor = "O",
-                                        label = "🔄 ${String.format(java.util.Locale.US, "%.1fs", sec)} O→$curO",
+                                        label = "🔄 ${String.format(java.util.Locale.US, "%.1fs", sec)} Opp → $curO",
                                         bgHex = 0xFF0C2D48.toInt(),
-                                        fgHex = 0xFFBAE6FD.toInt()
+                                        fgHex = 0xFFBAE6FD.toInt(),
+                                        speciesHint = curO
                                     )
                                 )
                             }
@@ -11713,9 +12275,10 @@ class MainActivity : AppCompatActivity() {
                                         sec = sec,
                                         kind = "shield",
                                         actor = "U",
-                                        label = "🛡️ ${String.format(java.util.Locale.US, "%.1fs", sec)} U Shield",
+                                        label = "🛡️ ${String.format(java.util.Locale.US, "%.1fs", sec)} You Shielded",
                                         bgHex = 0xFF2E1065.toInt(),
-                                        fgHex = 0xFFE9D5FF.toInt()
+                                        fgHex = 0xFFE9D5FF.toInt(),
+                                        speciesHint = curU.ifEmpty { null }
                                     )
                                 )
                             }
@@ -11727,9 +12290,10 @@ class MainActivity : AppCompatActivity() {
                                         sec = sec,
                                         kind = "shield",
                                         actor = "O",
-                                        label = "🛡️ ${String.format(java.util.Locale.US, "%.1fs", sec)} O Shield",
+                                        label = "🛡️ ${String.format(java.util.Locale.US, "%.1fs", sec)} Opp Shielded",
                                         bgHex = 0xFF2E1065.toInt(),
-                                        fgHex = 0xFFE9D5FF.toInt()
+                                        fgHex = 0xFFE9D5FF.toInt(),
+                                        speciesHint = curO.ifEmpty { null }
                                     )
                                 )
                             }
@@ -11743,13 +12307,21 @@ class MainActivity : AppCompatActivity() {
 
                 collected.sortBy { it.sec }
                 tvTimelineHeader.text = when {
-                    collected.isNotEmpty() -> "⏭ Key Events Timeline (${collected.size})"
-                    isReplayAsyncLoading -> "⏳ Loading Key Events Timeline..."
-                    traceFrames.isEmpty() && !vaultMeta?.traceStreamUrl.isNullOrBlank() -> "⏳ Loading Key Events Timeline from Cloud Vault..."
-                    else -> "⏭ Key Events Timeline (0)"
+                    collected.isNotEmpty() -> "⏭ Battle Timeline (${collected.size})"
+                    isReplayAsyncLoading -> "⏳ Loading Battle Timeline..."
+                    traceFrames.isEmpty() && !vaultMeta?.traceStreamUrl.isNullOrBlank() -> "⏳ Loading Battle Timeline from Cloud Vault..."
+                    else -> "⏭ Battle Timeline (0 — No discrete turn log for this battle)"
                 }
-                for (item in collected.take(40)) {
-                    addJumpChip(item.label, item.sec, item.bgHex, item.fgHex)
+                for (item in collected.take(60)) {
+                    val chip = TextView(this@MainActivity).apply {
+                        text = item.label
+                        styleMiniBtn(this, item.bgHex, item.fgHex)
+                        setOnClickListener {
+                            seekOrFocusAtSec((item.sec - 1.5).coerceAtLeast(0.0), item)
+                        }
+                    }
+                    battleTimelineGroup.addView(chip)
+                    renderedBattleTimelineViews.add(Triple(item.sec, chip, item.bgHex to item.fgHex))
                 }
             }
             onTimelineAndCoachUiRefreshNeeded = {
@@ -11921,6 +12493,7 @@ class MainActivity : AppCompatActivity() {
                                 hasDvrVideoInitial = true
                                 isVideoMode = true
                                 videoStageWrap.visibility = android.view.View.VISIBLE
+                                videoControlsBox.visibility = android.view.View.VISIBLE
                                 matrixStageWrap.visibility = android.view.View.GONE
                                 btnModeToggle.text = "📊 Matrix View"
                                 styleMiniBtn(btnModeToggle, 0xFF059669.toInt())
@@ -11951,6 +12524,7 @@ class MainActivity : AppCompatActivity() {
                     btnPlayPause.text = "▶️ Play"
                 }
                 videoStageWrap.visibility = if (isVideoMode) android.view.View.VISIBLE else android.view.View.GONE
+                videoControlsBox.visibility = if (isVideoMode) android.view.View.VISIBLE else android.view.View.GONE
                 matrixStageWrap.visibility = if (isVideoMode) android.view.View.GONE else android.view.View.VISIBLE
                 btnModeToggle.text = if (isVideoMode) "📊 Matrix View" else "🎥 Watch DVR Video"
                 attachWebViewToActiveStage()
@@ -12067,9 +12641,10 @@ class MainActivity : AppCompatActivity() {
                         hasDvrVideoInitial = false
                         isVideoMode = false
                         videoStageWrap.visibility = android.view.View.GONE
+                        videoControlsBox.visibility = android.view.View.GONE
                         matrixStageWrap.visibility = android.view.View.VISIBLE
                         btnDeleteDvr.visibility = android.view.View.GONE
-                        btnModeToggle.text = "📊 Matrix View"
+                        btnModeToggle.text = "🎥 Watch DVR Video"
                         styleMiniBtn(btnModeToggle, 0xFF334155.toInt())
                         attachWebViewToActiveStage()
                         restoreStaticMatrixReplayState()
@@ -12192,6 +12767,10 @@ class MainActivity : AppCompatActivity() {
             dialogContainer.addView(coachAuditWrap)
             dialogContainer.addView(videoStageWrap)
             dialogContainer.addView(matrixStageWrap)
+            dialogContainer.addView(winProbGraphSection)
+            dialogContainer.addView(videoControlsBox)
+            dialogContainer.addView(turningPointsSection)
+            dialogContainer.addView(battleTimelineSection)
             attachWebViewToActiveStage()
             if (isVideoMode) {
                 currentHudMode = "live"
@@ -12262,10 +12841,19 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
-                val initFlaggedFromVaultOrPending = vaultMeta?.manuallyFlagged == true ||
-                    vaultMeta?.userIssueNote?.isNotBlank() == true ||
+                var syncedVaultMeta: OverlayService.Companion.ReplayVaultEntryMeta? = null
+                if (resolvedMp4 == null && resolvedTrace == null && vaultMeta == null && cleanBattleId.isNotEmpty()) {
+                    try {
+                        OverlayService.syncCloudReplayListBlocking(prefs, gson)
+                        syncedVaultMeta = OverlayService.loadReplayVaultMapStatic(prefs, gson)[cleanBattleId]
+                    } catch (_: Exception) {}
+                }
+                val effectiveVaultMeta = syncedVaultMeta ?: vaultMeta
+
+                val initFlaggedFromVaultOrPending = effectiveVaultMeta?.manuallyFlagged == true ||
+                    effectiveVaultMeta?.userIssueNote?.isNotBlank() == true ||
                     loadedPending?.anomalies?.any { it.type == "USER_MANUAL_ISSUE_REPORT" } == true
-                val initNoteFromVaultOrPending = vaultMeta?.userIssueNote?.takeIf { it.isNotBlank() }
+                val initNoteFromVaultOrPending = effectiveVaultMeta?.userIssueNote?.takeIf { it.isNotBlank() }
                     ?: loadedPending?.anomalies?.firstOrNull { it.type == "USER_MANUAL_ISSUE_REPORT" }?.detail?.removePrefix("User-flagged DVR issue report:")?.trim()
                     ?: ""
 
@@ -12277,8 +12865,8 @@ class MainActivity : AppCompatActivity() {
                             parsedBundle = parseTraceBundleOffMain(txt, initFlaggedFromVaultOrPending, initNoteFromVaultOrPending)
                         }
                     } catch (_: Exception) {}
-                } else if (vaultMeta?.traceStreamUrl?.isNotBlank() == true) {
-                    val traceUrl = vaultMeta!!.traceStreamUrl
+                } else if (effectiveVaultMeta?.traceStreamUrl?.isNotBlank() == true) {
+                    val traceUrl = effectiveVaultMeta.traceStreamUrl
                     try {
                         val client = OverlayService.buildTelemetryHttpClientStatic(15L, 30L, 20L)
                         client.newCall(okhttp3.Request.Builder().url(traceUrl).get().build()).execute().use { r ->
@@ -12313,6 +12901,9 @@ class MainActivity : AppCompatActivity() {
                     pendingTelemetry = loadedPending
                     localMp4File = resolvedMp4
                     localTraceFile = resolvedTrace
+                    if (syncedVaultMeta != null) {
+                        vaultMeta = syncedVaultMeta
+                    }
                     if (finalBundle != null) {
                         applyParsedTraceBundleOnMain(finalBundle)
                     } else {
@@ -12331,6 +12922,7 @@ class MainActivity : AppCompatActivity() {
                             currentHudMode = "live"
                             btnHudMode.text = "👁️ HUD: LIVE"
                             videoStageWrap.visibility = android.view.View.VISIBLE
+                            videoControlsBox.visibility = android.view.View.VISIBLE
                             matrixStageWrap.visibility = android.view.View.GONE
                             btnModeToggle.text = "📊 Matrix View"
                             attachWebViewToActiveStage()

@@ -2,6 +2,14 @@
 
 ---
 
+## v8.03 (2026-11-22) — Color-Coded Win-Probability Curves, Split Multi-Row Replay Timelines & Plain-English Event Naming
+
+- **Interactive Color-Coded Win-Probability Curves & Shaded Zones (`MainActivity.kt`, `worker.mjs`, `App.tsx`)**: Added vertical threshold-gradient line coloring (`🟢 >55% Ahead` • `🔵 45–55% Even` • `🔴 <45% Behind` • `🟣┈┈ Hindsight`), shaded advantage/deficit regions above and below 50%, dot legends (`● Good / ● Leak / ● RNG`), and live playhead tracking across `dvr.silphscopepvp.com` (`/watch/:shareId` and non-DVR `/watch/set/:setShareId`), `silphscopepvp.com`, and the Android APK Replay Dialog (mounted directly above the scrubber in Video Mode and below the Matrix in Matrix Mode, with drag-to-scrub support).
+- **Split Multi-Row Timelines & Legacy Cloud DVR Discovery (`MainActivity.kt`, `worker.mjs`, `App.tsx`)**: Split Coach Moments into **`🎯 Key Turning Points`** above a wrapping chronological **`⏭ Battle Timeline (0s → End)`** grid visible in both Video and Matrix views (`WrapChipGroup` on Android, multi-row wrap on Web & DVR Theater), filtered `<2.5s` initial lead-OCR lock false swaps, added legacy frame schema fallbacks (`relTimeMs`, `userActiveSpecies`, `oppActiveSpecies`, `moveBannerText`, `userHpPct`, `oppHpPct`, `postCutsceneHpAudits`), and auto-synced Cloud Vault metadata on `Dispatchers.IO` for legacy DVRs.
+- **Plain-English Key Event & Turning-Point Labels (`battleQuality.ts`, `TeamAndMetaEngine.kt`, `MainActivity.kt`, `worker.mjs`, `App.tsx`)**: Replaced cryptic chess punctuation (`??`, `?!`, `!!`, `!`) and terse actor tags (`U:`, `O:`, `-2T`) with plain-English labels (`🟢 Smart Shield: ...`, `🔴 Missed Shield: ...`, `⏱️ 37s Leaked 2 Turns: ...`, `⚡ 18.2s You: Bulldoze (Shielded 🛡️)`, `🔄 49.9s You → Mimikyu`, `💀 41.4s Opp Jellicent KO`) across all Battle Log cards, Coach annotations, 5-Battle Set Top Moments, and Replay timelines.
+
+---
+
 ## v8.02 (2026-11-22) — Zero-Blocking Dispatchers.IO Replay Trace & Battle Log Coach Backfill (ANR Fix)
 
 - **Zero-Blocking Battle Log Rendering & Streaming Coach Backfill (`MainActivity.kt`)**: Guarded `renderBattleLogPage()` against off-tab startup rebuilds (`if (currentActivePage != "battle_log") return`), eliminated synchronous `loadAiTrainingLogs()`, per-card `loadReplayVaultMapStatic()` parses, per-card `File.exists()`/`listFiles()` scans, and uncached `computeBattleCoachAuditStatic()` simulations from `Looper.getMainLooper()`, and moved Coach Audit backfill onto a single-pass `Dispatchers.IO` pipeline using streaming `JsonReader` extraction over DVR `_deep_trace.jsonl` headers (batching up to 25 battles per pass with safe Main-thread persistence).

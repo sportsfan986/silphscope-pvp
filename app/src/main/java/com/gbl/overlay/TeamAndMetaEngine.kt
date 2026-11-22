@@ -1872,6 +1872,61 @@ internal fun OverlayService.Companion.computeWinProbabilityTimelineStatic(
     return finalCurve to topInflections
 }
 
+internal fun OverlayService.Companion.formatInflectionShortActionStatic(
+    kind: String,
+    verdict: String,
+    actualSummary: String,
+    deltaFog: Double
+): String {
+    val sum = actualSummary.trim()
+    fun extractAfter(needle: String): String {
+        val idx = sum.indexOf(needle)
+        return if (idx >= 0) sum.substring(idx + needle.length) else ""
+    }
+    fun stripTail(raw: String): String {
+        return raw
+            .substringBefore(" ->")
+            .substringBefore(" (")
+            .substringBefore(" on align")
+            .trim()
+    }
+    return when (kind) {
+        "SHIELD" -> {
+            val rawMove = extractAfter("'s ").ifEmpty { extractAfter("Shielded ") }
+            val moveName = stripTail(rawMove).ifEmpty { "Charged Move" }
+            when {
+                verdict == "SOUND_EV_PUNISH" -> "🟡 Backline Punish: Shielded $moveName"
+                deltaFog < 0.0 -> if (verdict == "INACCURACY") "🟠 Over-Shielded: $moveName" else "🔴 Wasted Shield: $moveName"
+                else -> "🟢 Smart Shield: $moveName"
+            }
+        }
+        "NO_SHIELD" -> {
+            val rawMove = extractAfter("'s ").ifEmpty { extractAfter("Tanked ") }
+            val moveName = stripTail(rawMove).ifEmpty { "Charged Move" }
+            when {
+                verdict == "SOUND_EV_PUNISH" -> "🟡 Backline Punish: Tanked $moveName"
+                deltaFog < 0.0 -> "🔴 Missed Shield: $moveName"
+                else -> "🟢 Good Tank: $moveName"
+            }
+        }
+        "SWAP" -> {
+            val rawAfter = extractAfter("Swapped to ")
+            val species = rawAfter.substringBefore(" vs ").substringBefore(" (").trim().ifEmpty { "Swap" }
+            when {
+                verdict == "SOUND_EV_PUNISH" -> "🟡 Unlucky Swap → $species"
+                deltaFog < 0.0 -> "🔴 Risky Swap → $species"
+                verdict == "BRILLIANT" -> "🟢 Clutch Swap → $species"
+                else -> "🟢 Good Swap → $species"
+            }
+        }
+        else -> {
+            val rawMove = extractAfter("Threw ")
+            val moveName = stripTail(rawMove).ifEmpty { "Charged Move" }
+            "🟠 Leaked Turns: $moveName"
+        }
+    }
+}
+
 internal fun OverlayService.Companion.generateAutoBattleAnnotationsStatic(
     moveTiming: MoveTimingAuditSummary,
     inflections: List<BattleInflectionPoint>
@@ -1882,19 +1937,17 @@ internal fun OverlayService.Companion.generateAutoBattleAnnotationsStatic(
         val pctHind = (inf.deltaHind * 100.0).roundToInt()
         val sFog = if (pctFog >= 0) "+$pctFog" else "$pctFog"
         val sHind = if (pctHind >= 0) "+$pctHind" else "$pctHind"
-        val titlePrefix = when (inf.verdict) {
-            "BLUNDER" -> "Blunder"
-            "INACCURACY" -> "Inaccuracy"
-            "SOUND_EV_PUNISH" -> "Sound EV Play (Backline Punish)"
-            "BRILLIANT" -> "Brilliant Play"
-            else -> "Strong Pivot"
+        val shortAction = formatInflectionShortActionStatic(inf.kind, inf.verdict, inf.actualSummary, inf.deltaFog)
+        val pctStr = if (inf.verdict == "SOUND_EV_PUNISH") {
+            "$sHind% Hind • $sFog% EV"
+        } else {
+            "$sFog% EV${if (pctHind != pctFog) " • $sHind% Hind" else ""}"
         }
         val cat = when (inf.kind) {
             "SHIELD", "NO_SHIELD" -> "SHIELD"
             "SWAP" -> "SWAP"
             else -> "TIMING"
         }
-        val hindSuffix = if (pctHind != pctFog) " • $sHind% Hind" else ""
         notes.add(
             ReplayAnnotation(
                 id = "auto_${inf.id}",
@@ -1905,7 +1958,7 @@ internal fun OverlayService.Companion.generateAutoBattleAnnotationsStatic(
                 category = cat,
                 badge = inf.badge,
                 deltaWinProb = inf.deltaFog,
-                headline = "@${inf.tSec.roundToInt()}s ${inf.badge} $titlePrefix ($sFog% EV$hindSuffix)",
+                headline = "@${inf.tSec.roundToInt()}s $shortAction ($pctStr)",
                 detail = "${inf.actualSummary}. Alt: ${inf.bestAltSummary}."
             )
         )
@@ -1914,6 +1967,7 @@ internal fun OverlayService.Companion.generateAutoBattleAnnotationsStatic(
         if ((th.verdict == "ALIGNMENT_LEAK" || th.verdict == "SUBOPTIMAL") && th.avoidableTurnsLeaked > 0) {
             val near = notes.any { kotlin.math.abs(it.tSec - th.tSec) < 1.2 && it.category == "TIMING" }
             if (!near) {
+                val turns = th.avoidableTurnsLeaked
                 notes.add(
                     ReplayAnnotation(
                         id = "auto_mt_${(th.tSec * 10.0).roundToInt()}",
@@ -1923,7 +1977,7 @@ internal fun OverlayService.Companion.generateAutoBattleAnnotationsStatic(
                         category = "TIMING",
                         badge = if (th.verdict == "ALIGNMENT_LEAK") "⏱️⚠️" else "⏱️",
                         deltaWinProb = null,
-                        headline = "@${th.tSec.roundToInt()}s ⚡ Leaked ${th.avoidableTurnsLeaked}T (${th.moveName} vs ${th.oppSpecies})",
+                        headline = "@${th.tSec.roundToInt()}s ⏱️ Leaked $turns Turn${if (turns == 1) "" else "s"}: ${th.moveName} vs ${th.oppSpecies}",
                         detail = th.note
                     )
                 )

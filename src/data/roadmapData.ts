@@ -23,9 +23,23 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v8.03',
+    codename: 'Color-Coded Win-Probability Curves, Split Multi-Row Replay Timelines & Plain-English Event Naming',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Upgrades Win-Probability graphs with threshold-gradient color zones (Ahead/Even/Behind + purple dashed Hindsight), splits Key Turning Points from a wrapping chronological Battle Timeline across APK, Web & DVR Theater with legacy Cloud DVR auto-sync, and replaces cryptic chess/actor notation with plain-English labels.',
+    icon: '📈',
+    accentColor: '#38BDF8',
+    highlights: [
+      'Threshold-gradient Win-Probability curve (>55% Green, 45–55% Cyan, <45% Red, purple dashed Hindsight, live playhead, and inline legend) across dvr.silphscopepvp.com, silphscopepvp.com, and Android APK Replay Dialog',
+      'Split 🎯 Key Turning Points and multi-row chronological ⏭ Battle Timeline (0s -> End) visible in both Video and Matrix views, with <2.5s lead-OCR swap filtering and auto-sync for legacy Cloud DVRs',
+      'Legacy _deep_trace.jsonl frame field fallbacks (relTimeMs, userActiveSpecies, oppActiveSpecies, moveBannerText, postCutsceneHpAudits) inside Android Replay trace parser',
+      'Plain-English turning-point, move-timing leak, and event labels across Battle Cards, 5-Battle Set Reels, and Replay timelines'
+    ]
+  },
+  {
     version: 'v8.02',
     codename: 'Zero-Blocking Dispatchers.IO Replay Trace & Battle Log Coach Backfill (ANR Fix)',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Eliminates Android 17 cold-launch and Battles-tab ANR hangs by moving all DVR trace parsing, Coach Audit backfills, and Replay Dialog disk/network loading off the main thread onto Dispatchers.IO.',
     icon: '⚡',

@@ -2667,6 +2667,73 @@ export function computeWinProbabilityTimeline(params: {
   return { winProbCurve: finalCurve, inflections };
 }
 
+export function formatInflectionShortAction(
+  kind: string,
+  verdict: string,
+  actualSummary: string,
+  deltaFog: number
+): string {
+  const sum = String(actualSummary || '').trim();
+  const extractAfter = (needle: string): string => {
+    const idx = sum.indexOf(needle);
+    return idx >= 0 ? sum.slice(idx + needle.length) : '';
+  };
+  const stripTail = (raw: string): string =>
+    raw
+      .split(' ->')[0]
+      .split(' (')[0]
+      .split(' on align')[0]
+      .trim();
+
+  if (kind === 'SHIELD') {
+    const rawMove = extractAfter("'s ") || extractAfter('Shielded ');
+    const moveName = stripTail(rawMove) || 'Charged Move';
+    if (verdict === 'SOUND_EV_PUNISH') return `🟡 Backline Punish: Shielded ${moveName}`;
+    if (deltaFog < 0) {
+      return verdict === 'INACCURACY'
+        ? `🟠 Over-Shielded: ${moveName}`
+        : `🔴 Wasted Shield: ${moveName}`;
+    }
+    return `🟢 Smart Shield: ${moveName}`;
+  }
+  if (kind === 'NO_SHIELD') {
+    const rawMove = extractAfter("'s ") || extractAfter('Tanked ');
+    const moveName = stripTail(rawMove) || 'Charged Move';
+    if (verdict === 'SOUND_EV_PUNISH') return `🟡 Backline Punish: Tanked ${moveName}`;
+    if (deltaFog < 0) return `🔴 Missed Shield: ${moveName}`;
+    return `🟢 Good Tank: ${moveName}`;
+  }
+  if (kind === 'SWAP') {
+    const rawAfter = extractAfter('Swapped to ');
+    const species = (rawAfter.split(' vs ')[0] || '').split(' (')[0].trim() || 'Swap';
+    if (verdict === 'SOUND_EV_PUNISH') return `🟡 Unlucky Swap → ${species}`;
+    if (deltaFog < 0) return `🔴 Risky Swap → ${species}`;
+    if (verdict === 'BRILLIANT') return `🟢 Clutch Swap → ${species}`;
+    return `🟢 Good Swap → ${species}`;
+  }
+  const rawMove = extractAfter('Threw ');
+  const moveName = stripTail(rawMove) || 'Charged Move';
+  return `🟠 Leaked Turns: ${moveName}`;
+}
+
+export function formatCoachTurningPointChipLabel(inf: {
+  tSec: number;
+  kind: string;
+  verdict: string;
+  actualSummary: string;
+  deltaFog: number;
+  deltaHind: number;
+}): string {
+  const shortAction = formatInflectionShortAction(inf.kind, inf.verdict, inf.actualSummary, inf.deltaFog);
+  const t = Math.round(Number(inf.tSec) || 0);
+  if (inf.verdict === 'SOUND_EV_PUNISH') {
+    const hPct = Math.round((Number(inf.deltaHind) || 0) * 100);
+    return `${shortAction} @${t}s (${hPct >= 0 ? '+' : ''}${hPct}% Hind)`;
+  }
+  const fPct = Math.round((Number(inf.deltaFog) || 0) * 100);
+  return `${shortAction} @${t}s (${fPct >= 0 ? '+' : ''}${fPct}%)`;
+}
+
 /**
  * #5a Deterministic Automatic Single-Battle Coaching Annotations
  */
@@ -2681,16 +2748,16 @@ export function generateAutoBattleAnnotations(
     const pctHind = Math.round(inf.deltaHind * 100);
     const signFog = pctFog >= 0 ? '+' : '';
     const signHind = pctHind >= 0 ? '+' : '';
-    const titlePrefix =
-      inf.verdict === 'BLUNDER'
-        ? 'Blunder'
-        : inf.verdict === 'INACCURACY'
-        ? 'Inaccuracy'
-        : inf.verdict === 'SOUND_EV_PUNISH'
-        ? 'Sound EV Play (Backline Punish)'
-        : inf.verdict === 'BRILLIANT'
-        ? 'Brilliant Play'
-        : 'Strong Pivot';
+    const shortAction = formatInflectionShortAction(
+      inf.kind,
+      inf.verdict,
+      inf.actualSummary,
+      inf.deltaFog
+    );
+    const pctStr =
+      inf.verdict === 'SOUND_EV_PUNISH'
+        ? `${signHind}${pctHind}% Hind • ${signFog}${pctFog}% EV`
+        : `${signFog}${pctFog}% EV${pctHind !== pctFog ? ` • ${signHind}${pctHind}% Hind` : ''}`;
 
     const ann: ReplayAnnotation = {
       id: `auto_${inf.id}`,
@@ -2699,7 +2766,7 @@ export function generateAutoBattleAnnotations(
       category: inf.kind === 'SHIELD' || inf.kind === 'NO_SHIELD' ? 'SHIELD' : inf.kind === 'SWAP' ? 'SWAP' : 'TIMING',
       badge: inf.badge,
       deltaWinProb: inf.deltaFog,
-      headline: `@${inf.tSec.toFixed(0)}s ${inf.badge} ${titlePrefix} (${signFog}${pctFog}% EV${pctHind !== pctFog ? ` • ${signHind}${pctHind}% Hind` : ''})`,
+      headline: `@${inf.tSec.toFixed(0)}s ${shortAction} (${pctStr})`,
       detail: `${inf.actualSummary}. Alt: ${inf.bestAltSummary}.`
     };
     if (inf.frameIdx != null) ann.frameIdx = inf.frameIdx;
@@ -2710,13 +2777,14 @@ export function generateAutoBattleAnnotations(
     if ((th.verdict === 'ALIGNMENT_LEAK' || th.verdict === 'SUBOPTIMAL') && th.avoidableTurnsLeaked > 0) {
       const alreadyNear = annotations.some((a) => Math.abs(a.tSec - th.tSec) < 1.2 && a.category === 'TIMING');
       if (!alreadyNear) {
+        const turns = th.avoidableTurnsLeaked;
         annotations.push({
           id: `auto_mt_${Math.round(th.tSec * 10)}`,
           tSec: th.tSec,
           authorRole: 'auto_engine',
           category: 'TIMING',
           badge: th.verdict === 'ALIGNMENT_LEAK' ? '⏱️⚠️' : '⏱️',
-          headline: `@${th.tSec.toFixed(0)}s ⚡ Leaked ${th.avoidableTurnsLeaked}T (${th.moveName} vs ${th.oppSpecies})`,
+          headline: `@${th.tSec.toFixed(0)}s ⏱️ Leaked ${turns} Turn${turns === 1 ? '' : 's'}: ${th.moveName} vs ${th.oppSpecies}`,
           detail: th.note
         });
       }
