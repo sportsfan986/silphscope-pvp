@@ -3800,6 +3800,11 @@ export interface SetHighlightMoment {
   deltaHind: number;
   headline: string;
   bestAltSummary: string;
+  userPokemonName?: string;
+  oppPokemonName?: string;
+  userHpBeforePct?: number | null;
+  userShieldsBefore?: number | null;
+  moveName?: string;
   stateSnapshot?: MidBattleCompactState;
 }
 
@@ -3824,13 +3829,31 @@ export interface SetCoachAuditReport {
   brilliantCount: number;
   soundEvPunishCount: number;
   shieldBlunders: number;
+  overShieldCount: number;
+  missedShieldCount: number;
   swapBlunders: number;
   timingLeakInflections: number;
   estimatedWinsSwungByLeaks: number;
   primaryHabit: SetPrimaryHabitKind;
   coachingHeadline: string;
   coachingBullets: string[];
+  setDeltaSummary?: string;
+  nextSetCue?: string;
   topMoments: SetHighlightMoment[];
+}
+
+export interface TeamStrategyPlaybook {
+  totalBattles: number;
+  wins: number;
+  losses: number;
+  recentBattlesCount: number;
+  recentRecordLabel: string;
+  auditedBattlesCount: number;
+  nextSetCue: string;
+  shieldRuleLine: string;
+  leadPlanLine: string;
+  setTrendLine: string;
+  timingAndThreatsLine: string;
 }
 
 export function groupDayBattlesIntoCoachSets<
@@ -3871,6 +3894,47 @@ export function groupDayBattlesIntoCoachSets<
   }));
 }
 
+function extractCleanMoveNameFromSummary(rawSummary?: string | null): string {
+  const sum = String(rawSummary || '').trim();
+  const afterPoss = sum.indexOf("'s ") >= 0 ? sum.slice(sum.indexOf("'s ") + 3) : '';
+  const afterSh = sum.indexOf('Shielded ') >= 0 ? sum.slice(sum.indexOf('Shielded ') + 9) : '';
+  const afterTk = sum.indexOf('Tanked ') >= 0 ? sum.slice(sum.indexOf('Tanked ') + 7) : '';
+  const afterTh = sum.indexOf('Threw ') >= 0 ? sum.slice(sum.indexOf('Threw ') + 6) : '';
+  const cand = afterPoss || afterSh || afterTk || afterTh;
+  return (
+    cand
+      .split(' ->')[0]
+      .split(' (')[0]
+      .split(' —')[0]
+      .split(' on align')[0]
+      .trim() || 'Charged Move'
+  );
+}
+
+export function formatSetMomentChipLabel(m: SetHighlightMoment): string {
+  const isL = String(m.result || '').toUpperCase() === 'LOSS' ? ' Loss' : '';
+  const t = Math.round(Number(m.tSec) || 0);
+  const pct = Math.round((m.verdict === 'SOUND_EV_PUNISH' ? m.deltaHind : m.deltaFog) * 100);
+  const sign = pct >= 0 ? '+' : '';
+  const uMon = (m.userPokemonName || '').trim() || 'Active';
+  const mv = (m.moveName || '').trim() || extractCleanMoveNameFromSummary(m.headline);
+  const hpTag = m.userHpBeforePct != null ? ` (${m.userHpBeforePct}% HP)` : '';
+  const shTag = m.userShieldsBefore != null ? ` (${m.userShieldsBefore}S)` : '';
+  if (m.kind === 'SHIELD' && m.deltaFog < 0) {
+    return `🟠 #${m.battleIndexInSet}${isL}: ${uMon}${hpTag} over-shielded ${mv} @${t}s (${pct}%)`;
+  }
+  if (m.kind === 'NO_SHIELD' && m.deltaFog < 0) {
+    return `🔴 #${m.battleIndexInSet}${isL}: ${uMon}${shTag} didn't shield ${mv} @${t}s (${pct}%)`;
+  }
+  if (m.kind === 'SWAP' && m.deltaFog < 0) {
+    return `🔴 #${m.battleIndexInSet}${isL}: ${formatInflectionShortAction(m.kind, m.verdict, m.headline, m.deltaFog).replace(/^🔴\s*/, '')} @${t}s (${pct}%)`;
+  }
+  if (m.kind === 'CHARGED_THROW' && m.deltaFog < 0) {
+    return `⏱️ #${m.battleIndexInSet}${isL}: ${m.userPokemonName ? `${m.userPokemonName} ` : ''}leaked turns (${mv}) @${t}s (${pct}%)`;
+  }
+  return `#${m.battleIndexInSet} vs ${m.opponentLead} @${t}s • ${formatInflectionShortAction(m.kind, m.verdict, m.headline, m.deltaFog)} (${sign}${pct}%)`;
+}
+
 export function auditFiveBattleSet(params: {
   setId: string;
   setNumberInDay: number;
@@ -3878,9 +3942,11 @@ export function auditFiveBattleSet(params: {
     id: string;
     league?: string;
     result: string;
+    userPokemon?: string[];
     opponents?: string[];
     coachAudit?: BattleCoachAuditSummary | null;
   }>;
+  previousSetReport?: SetCoachAuditReport | null;
 }): SetCoachAuditReport | null {
   const entries = params.entries || [];
   if (entries.length < 2) return null;
@@ -3897,9 +3963,29 @@ export function auditFiveBattleSet(params: {
   let brilliantCount = 0;
   let soundEvPunishCount = 0;
   let shieldBlunders = 0;
+  let overShieldCount = 0;
+  let missedShieldCount = 0;
   let swapBlunders = 0;
   let timingLeakInflections = 0;
   let estimatedWinsSwungByLeaks = 0;
+
+  interface DirectionalSpot {
+    bNum: number;
+    isLoss: boolean;
+    tSec: number;
+    uMon: string;
+    oMon: string;
+    uHpBefore: number | null;
+    uShBefore: number | null;
+    moveName: string;
+    deltaFog: number;
+    headline: string;
+    bestAltSummary: string;
+  }
+  const overShieldSpots: DirectionalSpot[] = [];
+  const missedShieldSpots: DirectionalSpot[] = [];
+  const swapErrSpots: DirectionalSpot[] = [];
+  const timingLeakExamples: Array<{ turns: number; label: string }> = [];
   const momentCandidates: SetHighlightMoment[] = [];
 
   for (let bIdx = 0; bIdx < entries.length; bIdx++) {
@@ -3920,6 +4006,15 @@ export function auditFiveBattleSet(params: {
     totalAvoidableTurnsLeaked += mt.avoidableTurnsLeaked;
     totalFreeTurnsDenied += mt.freeTurnsDenied;
 
+    for (const th of mt.throws || []) {
+      if ((th.verdict === 'ALIGNMENT_LEAK' || th.verdict === 'SUBOPTIMAL') && th.avoidableTurnsLeaked > 0) {
+        timingLeakExamples.push({
+          turns: th.avoidableTurnsLeaked,
+          label: `#${bIdx + 1} vs ${th.oppSpecies} (-${th.avoidableTurnsLeaked}T)`
+        });
+      }
+    }
+
     let battleHasSevereBlunder = false;
     for (const inf of infs) {
       if (inf.verdict === 'BLUNDER') {
@@ -3933,9 +4028,65 @@ export function auditFiveBattleSet(params: {
         soundEvPunishCount++;
       }
 
+      const snap = inf.stateSnapshot;
+      const uMon = (snap && entry.userPokemon?.[snap.uIdx]) || entry.userPokemon?.[0] || '';
+      const oMon = (snap && entry.opponents?.[snap.oIdx]) || entry.opponents?.[0] || 'Opponent';
+      const uHpBefore =
+        snap && Array.isArray(snap.uHp) && typeof snap.uHp[snap.uIdx] === 'number'
+          ? Math.round(snap.uHp[snap.uIdx])
+          : null;
+      const uShBefore = snap && typeof snap.uSh === 'number' ? snap.uSh : null;
+      const moveName = extractCleanMoveNameFromSummary(inf.actualSummary);
+
       const isErr = inf.verdict === 'BLUNDER' || inf.verdict === 'INACCURACY';
-      if (isErr && (inf.kind === 'SHIELD' || inf.kind === 'NO_SHIELD')) shieldBlunders++;
-      else if (isErr && inf.kind === 'SWAP') swapBlunders++;
+      if (isErr && inf.kind === 'SHIELD') {
+        shieldBlunders++;
+        overShieldCount++;
+        overShieldSpots.push({
+          bNum: bIdx + 1,
+          isLoss,
+          tSec: inf.tSec,
+          uMon,
+          oMon,
+          uHpBefore,
+          uShBefore,
+          moveName,
+          deltaFog: inf.deltaFog,
+          headline: inf.actualSummary,
+          bestAltSummary: inf.bestAltSummary
+        });
+      } else if (isErr && inf.kind === 'NO_SHIELD') {
+        shieldBlunders++;
+        missedShieldCount++;
+        missedShieldSpots.push({
+          bNum: bIdx + 1,
+          isLoss,
+          tSec: inf.tSec,
+          uMon,
+          oMon,
+          uHpBefore,
+          uShBefore,
+          moveName,
+          deltaFog: inf.deltaFog,
+          headline: inf.actualSummary,
+          bestAltSummary: inf.bestAltSummary
+        });
+      } else if (isErr && inf.kind === 'SWAP') {
+        swapBlunders++;
+        swapErrSpots.push({
+          bNum: bIdx + 1,
+          isLoss,
+          tSec: inf.tSec,
+          uMon,
+          oMon,
+          uHpBefore,
+          uShBefore,
+          moveName,
+          deltaFog: inf.deltaFog,
+          headline: inf.actualSummary,
+          bestAltSummary: inf.bestAltSummary
+        });
+      }
       if (inf.kind === 'CHARGED_THROW') timingLeakInflections++;
 
       momentCandidates.push({
@@ -3951,6 +4102,11 @@ export function auditFiveBattleSet(params: {
         deltaHind: inf.deltaHind,
         headline: inf.actualSummary,
         bestAltSummary: inf.bestAltSummary,
+        userPokemonName: uMon || undefined,
+        oppPokemonName: oMon || undefined,
+        userHpBeforePct: uHpBefore,
+        userShieldsBefore: uShBefore,
+        moveName,
         ...(inf.stateSnapshot ? { stateSnapshot: inf.stateSnapshot } : {})
       });
     }
@@ -3961,6 +4117,11 @@ export function auditFiveBattleSet(params: {
   }
 
   if (!anyTelemetry) return null;
+
+  overShieldSpots.sort((a, b) => a.deltaFog - b.deltaFog);
+  missedShieldSpots.sort((a, b) => a.deltaFog - b.deltaFog);
+  swapErrSpots.sort((a, b) => a.deltaFog - b.deltaFog);
+  timingLeakExamples.sort((a, b) => b.turns - a.turns);
 
   const timingAccuracyPct =
     eligibleThrows > 0 ? Math.round((optimalOrTacticalThrows * 100) / eligibleThrows) : 0;
@@ -4002,76 +4163,114 @@ export function auditFiveBattleSet(params: {
 
   let coachingHeadline = '';
   const coachingBullets: string[] = [];
-  if (primaryHabit === 'SHIELD_DISCIPLINE') {
-    coachingHeadline = `Shield Discipline Decisive (${shieldBlunders} Costly Shield Spot${shieldBlunders === 1 ? '' : 's'})`;
-    coachingBullets.push(
-      `${shieldBlunders} shield/no-shield swing(s) accounted for the biggest win-probability drops across the set.`
-    );
-    if (estimatedWinsSwungByLeaks > 0) {
-      coachingBullets.push(
-        `Cleaner shield preservation or committing shields on win-condition closers projects +${estimatedWinsSwungByLeaks} flipped win(s).`
-      );
-    }
-    coachingBullets.push(
-      `Timing baseline: ${timingGrade} (${timingAccuracyPct}% Opt, -${totalAvoidableTurnsLeaked}T leaked / +${totalFreeTurnsDenied}T denied).`
-    );
+  if (overShieldCount > 0 && missedShieldCount > 0) {
+    coachingHeadline = `🛡️ ${overShieldCount} Over-Shield${overShieldCount === 1 ? '' : 's'} & ${missedShieldCount} Missed Shield${missedShieldCount === 1 ? '' : 's'} (${wins}W-${losses}L)`;
+  } else if (overShieldCount > 0) {
+    coachingHeadline = `🛡️ Used Shield & Shouldn't ${overShieldCount}x (${wins}W-${losses}L)`;
+  } else if (missedShieldCount > 0) {
+    coachingHeadline = `💥 Held Shield & Needed It ${missedShieldCount}x (${wins}W-${losses}L)`;
   } else if (primaryHabit === 'FAST_MOVE_ALIGNMENT') {
-    coachingHeadline = `Fast-Move Timing Leaked ${totalAvoidableTurnsLeaked}T Across ${entries.length} Battles`;
-    coachingBullets.push(
-      `Gifted ${totalAvoidableTurnsLeaked} avoidable fast-move turn(s) (${timingAccuracyPct}% optimal across ${eligibleThrows} charged throws).`
-    );
-    coachingBullets.push(
-      `Wait 1 fast attack off true alignment when not at risk of fainting, losing CMP, or overcapping >100E.`
-    );
-    if (estimatedWinsSwungByLeaks > 0) {
-      coachingBullets.push(
-        `Projected impact: ${estimatedWinsSwungByLeaks} loss(es) had heavy energy leaks or mid-game blunders within flipping reach.`
-      );
-    }
+    coachingHeadline = `⏱️ Fast-Move Timing Leaked ${totalAvoidableTurnsLeaked}T Across ${entries.length} Battles (${wins}W-${losses}L)`;
   } else if (primaryHabit === 'SAFE_SWAP_PIVOT') {
-    coachingHeadline = `Safe-Swap Alignment Needs Tightening (${swapBlunders} Costly Pivot${swapBlunders === 1 ? '' : 's'})`;
-    coachingBullets.push(
-      `${swapBlunders} switch decision(s) conceded bad backline lock or lost switch/shield leverage.`
-    );
-    coachingBullets.push(
-      `Check backline vulnerability and opponent energy lead before committing a 45s switch clock.`
-    );
-    coachingBullets.push(
-      `Move-timing check: ${timingGrade} (${timingAccuracyPct}% Opt • -${totalAvoidableTurnsLeaked}T leaked).`
-    );
+    coachingHeadline = `🔄 Safe-Swap Alignment Cost ${swapBlunders} Pivot${swapBlunders === 1 ? '' : 's'} (${wins}W-${losses}L)`;
   } else if (primaryHabit === 'BACKLINE_RNG_VARIANCE') {
-    coachingHeadline = `Strong Process Punished by Off-Meta Backline (${soundEvPunishCount}x)`;
-    coachingBullets.push(
-      `0 major Fog-of-War EV blunders — ${soundEvPunishCount} sound-process line(s) ran into unrevealed off-meta 3rd slots.`
-    );
-    coachingBullets.push(
-      `Fast-move discipline stayed sharp at ${timingGrade} (${timingAccuracyPct}% Opt, +${totalFreeTurnsDenied}T denied).`
-    );
-    coachingBullets.push(
-      `Stay the course: trust positive Fog-EV lines rather than over-adjusting to outlier teams.`
-    );
+    coachingHeadline = `🎲 Strong Process Punished by Off-Meta Backline (${soundEvPunishCount}x • ${wins}W-${losses}L)`;
   } else {
-    coachingHeadline = `Clean Fundamentals Across ${entries.length} Battles (Grade ${setGrade})`;
+    coachingHeadline = `✅ Clean Fundamentals Across ${entries.length} Battles (${wins}W-${losses}L • Grade ${setGrade})`;
+  }
+
+  if (overShieldSpots.length > 0) {
+    const topStr = overShieldSpots
+      .slice(0, 2)
+      .map(
+        (s) =>
+          `${s.uMon || 'Active'}${s.uHpBefore != null ? ` (${s.uHpBefore}% HP)` : ''} shielded ${s.oMon}'s ${s.moveName} (#${s.bNum} @${Math.round(s.tSec)}s, ${Math.round(s.deltaFog * 100)}%)`
+      )
+      .join(' · ');
     coachingBullets.push(
-      `Shot ${timingAccuracyPct}% Optimal/Tactical timing across ${eligibleThrows} throws (-${totalAvoidableTurnsLeaked}T leaked, +${totalFreeTurnsDenied}T denied).`
+      `Used Shield & Shouldn't (${overShieldCount}x): ${topStr}${overShieldCount > 2 ? ` +${overShieldCount - 2} more` : ''}`
     );
-    if (brilliantCount > 0) {
-      coachingBullets.push(
-        `Generated ${brilliantCount} Brilliant high-EV decision(s) while avoiding major mid-game blunders.`
-      );
-    }
+  }
+  if (missedShieldSpots.length > 0) {
+    const topStr = missedShieldSpots
+      .slice(0, 2)
+      .map(
+        (s) =>
+          `${s.uMon || 'Active'}${s.uShBefore != null ? ` (${s.uShBefore}S held)` : ''} tanked ${s.oMon}'s ${s.moveName} (#${s.bNum}${s.isLoss ? ' Loss' : ''} @${Math.round(s.tSec)}s, ${Math.round(s.deltaFog * 100)}%)`
+      )
+      .join(' · ');
     coachingBullets.push(
-      `Review top turning-point moments below or use Open in Sim to test aggressive farm-down lines.`
+      `Held Shield & Needed It (${missedShieldCount}x): ${topStr}${missedShieldCount > 2 ? ` +${missedShieldCount - 2} more` : ''}`
+    );
+  }
+  if (swapErrSpots.length > 0) {
+    const topStr = swapErrSpots
+      .slice(0, 2)
+      .map(
+        (s) =>
+          `#${s.bNum}${s.isLoss ? ' Loss' : ''} @${Math.round(s.tSec)}s ${s.headline} (${Math.round(s.deltaFog * 100)}%) → ${s.bestAltSummary}`
+      )
+      .join(' · ');
+    coachingBullets.push(`Costly Swap (${swapBlunders}x): ${topStr}`);
+  }
+  if (eligibleThrows > 0) {
+    const exStr =
+      timingLeakExamples.length > 0
+        ? `: ${timingLeakExamples
+            .slice(0, 2)
+            .map((x) => x.label)
+            .join(', ')}`
+        : '';
+    coachingBullets.push(
+      `Timing ${timingGrade} (${timingAccuracyPct}% Opt, -${totalAvoidableTurnsLeaked}T leaked${exStr} / +${totalFreeTurnsDenied}T denied).`
+    );
+  }
+  if (soundEvPunishCount > 0 && coachingBullets.length < 3) {
+    coachingBullets.push(
+      `Backline Variance (${soundEvPunishCount}x): Solid Fog-of-War plays were punished by unrevealed off-meta 3rds.`
+    );
+  }
+  if (brilliantCount > 0 && coachingBullets.length < 4 && overShieldCount === 0 && missedShieldCount === 0) {
+    coachingBullets.push(
+      `Generated ${brilliantCount} clutch high-EV decision${brilliantCount === 1 ? '' : 's'} with zero costly shield blunders.`
     );
   }
 
-  const topMoments = momentCandidates
+  let setDeltaSummary: string | undefined;
+  const prev = params.previousSetReport;
+  if (prev) {
+    const tTrend = totalAvoidableTurnsLeaked <= prev.totalAvoidableTurnsLeaked ? '✅' : '⚠️';
+    setDeltaSummary = `📈 vs Set #${prev.setNumberInDay}: Timing ${prev.timingAccuracyPct}%→${timingAccuracyPct}% (-${prev.totalAvoidableTurnsLeaked}T→-${totalAvoidableTurnsLeaked}T ${tTrend}) · Over-Shields ${prev.overShieldCount}→${overShieldCount} · Missed ${prev.missedShieldCount}→${missedShieldCount}`;
+  }
+
+  let nextSetCue = '🎯 Next-Set Cue: Keep matching this shield & fast-move discipline.';
+  if (overShieldCount >= missedShieldCount && overShieldSpots.length > 0) {
+    const s0 = overShieldSpots[0];
+    nextSetCue = `🎯 Next-Set Cue: Let ${s0.uMon || 'your Lead'} tank non-lethal hits${s0.uHpBefore != null && s0.uHpBefore >= 45 ? ' above 45% HP' : ''} so your closer keeps ≥1 shield.`;
+  } else if (missedShieldSpots.length > 0) {
+    const m0 = missedShieldSpots[0];
+    nextSetCue = `🎯 Next-Set Cue: Respect ${m0.moveName} on ${m0.uMon || 'your win-con'} — spend shields before fainting with shields unused.`;
+  } else if (swapErrSpots.length > 0) {
+    nextSetCue = `🎯 Next-Set Cue: ${swapErrSpots[0].bestAltSummary} instead of locking a fragile counter-swap clock.`;
+  } else if (totalAvoidableTurnsLeaked >= 3) {
+    nextSetCue =
+      '🎯 Next-Set Cue: Pause 1 extra fast attack off alignment before throwing charged moves unless lethal or anti-KO.';
+  }
+
+  const leaksFirst = momentCandidates
+    .filter((m) => m.verdict === 'BLUNDER' || m.verdict === 'INACCURACY')
+    .sort((a, b) => a.deltaFog - b.deltaFog);
+  const positives = momentCandidates
+    .filter((m) => m.verdict !== 'BLUNDER' && m.verdict !== 'INACCURACY')
     .sort((a, b) => {
       const sa = Math.max(Math.abs(a.deltaFog), Math.abs(a.deltaHind) * 0.85);
       const sb = Math.max(Math.abs(b.deltaFog), Math.abs(b.deltaHind) * 0.85);
       return sb - sa;
-    })
-    .slice(0, 3);
+    });
+  const topMoments = [
+    ...leaksFirst.slice(0, Math.max(4, 5 - positives.length)),
+    ...positives
+  ].slice(0, 5);
 
   const primaryLeague = entries.find((e) => e.league)?.league || 'GREAT LEAGUE';
   return {
@@ -4095,13 +4294,315 @@ export function auditFiveBattleSet(params: {
     brilliantCount,
     soundEvPunishCount,
     shieldBlunders,
+    overShieldCount,
+    missedShieldCount,
     swapBlunders,
     timingLeakInflections,
     estimatedWinsSwungByLeaks,
     primaryHabit,
     coachingHeadline,
-    coachingBullets: coachingBullets.slice(0, 3),
+    coachingBullets: coachingBullets.slice(0, 4),
+    setDeltaSummary,
+    nextSetCue,
     topMoments
+  };
+}
+
+export function computeTeamStrategyPlaybook(params: {
+  teamSlots: string[];
+  archetype?: string;
+  safeSwapBr?: number;
+  entries: Array<{
+    id: string;
+    timestampMs: number;
+    league?: string;
+    result: string;
+    leadMatchup?: string;
+    userPokemon?: string[];
+    opponents?: string[];
+    gblSetSlotIndex?: number | null;
+    gblSetGroupKey?: string | null;
+    coachAudit?: BattleCoachAuditSummary | null;
+  }>;
+}): TeamStrategyPlaybook | null {
+  const rawEntries = params.entries || [];
+  if (rawEntries.length < 2) return null;
+
+  const slotNames = [
+    (params.teamSlots[0] || '').trim() || 'Lead',
+    (params.teamSlots[1] || '').trim() || 'Safe Swap',
+    (params.teamSlots[2] || '').trim() || 'Closer'
+  ];
+  const slotKeys = slotNames.map((n) => cleanSpeciesKey(n));
+  const arch = (params.archetype || 'ABC').toUpperCase();
+
+  const newestFirst = [...rawEntries].sort((a, b) => (b.timestampMs || 0) - (a.timestampMs || 0));
+  const oldestFirst = [...newestFirst].reverse();
+  const newestTs = newestFirst[0]?.timestampMs || Date.now();
+
+  let wins = 0;
+  let losses = 0;
+  let recentW = 0;
+  let recentL = 0;
+  let auditedBattlesCount = 0;
+
+  let favW = 0,
+    favL = 0,
+    neuW = 0,
+    neuL = 0,
+    negW = 0,
+    negL = 0;
+  let earlySwapBadW = 0,
+    earlySwapGoodW = 0;
+
+  const slotStats = [0, 1, 2].map(() => ({
+    overW: 0,
+    missedW: 0,
+    smartW: 0,
+    overRaw: 0,
+    missedRaw: 0,
+    overHpWSum: 0
+  }));
+
+  let timingOptW = 0;
+  let timingEligW = 0;
+  let timingLeakedW = 0;
+  const timingLeakBySpot = new Map<string, { w: number; opp: string; mon: string; turns: number }>();
+  const oppStats = new Map<string, { name: string; w: number; l: number; lossW: number }>();
+
+  const recentSlice = newestFirst.slice(0, Math.min(10, newestFirst.length));
+  recentSlice.forEach((b) => {
+    const r = String(b.result || '').toUpperCase();
+    if (r === 'WIN') recentW++;
+    else if (r === 'LOSS') recentL++;
+  });
+
+  const findSlotIdx = (monName?: string | null, fallbackIdx = 0): number => {
+    const k = cleanSpeciesKey(monName);
+    if (k) {
+      const idx = slotKeys.findIndex((sk) => sk && (sk === k || sk.includes(k) || k.includes(sk)));
+      if (idx >= 0) return idx;
+    }
+    return fallbackIdx >= 0 && fallbackIdx <= 2 ? fallbackIdx : 0;
+  };
+
+  newestFirst.forEach((entry, i) => {
+    const setLag = Math.floor(i / 5);
+    const daysAgo = Math.max(0, (newestTs - (entry.timestampMs || newestTs)) / 86400000);
+    const w = Math.pow(0.65, setLag) * Math.pow(0.88, Math.min(14, daysAgo));
+
+    const resU = String(entry.result || '').toUpperCase();
+    const isWin = resU === 'WIN';
+    const isLoss = resU === 'LOSS';
+    if (isWin) wins++;
+    else if (isLoss) losses++;
+
+    const lmU = String(entry.leadMatchup || 'NEUTRAL').toUpperCase();
+    if (lmU === 'FAVORABLE') {
+      if (isWin) favW++;
+      else if (isLoss) favL++;
+    } else if (lmU === 'NEGATIVE') {
+      if (isWin) negW++;
+      else if (isLoss) negL++;
+    } else {
+      if (isWin) neuW++;
+      else if (isLoss) neuL++;
+    }
+
+    const seenOpps = new Set<string>();
+    for (const rawOpp of entry.opponents || []) {
+      const oppK = cleanSpeciesKey(rawOpp);
+      if (!oppK || seenOpps.has(oppK)) continue;
+      seenOpps.add(oppK);
+      const cur = oppStats.get(oppK) || { name: rawOpp.trim(), w: 0, l: 0, lossW: 0 };
+      if (isWin) cur.w++;
+      else if (isLoss) {
+        cur.l++;
+        cur.lossW += w;
+      }
+      oppStats.set(oppK, cur);
+    }
+
+    const audit = entry.coachAudit;
+    if (!audit) return;
+    auditedBattlesCount++;
+
+    const mt = audit.moveTiming;
+    if (mt.eligibleCount > 0) {
+      timingEligW += mt.eligibleCount * w;
+      timingOptW += (mt.optimalCount + mt.tacticalOverrideCount) * w;
+      timingLeakedW += mt.avoidableTurnsLeaked * w;
+      for (const th of mt.throws || []) {
+        if ((th.verdict === 'ALIGNMENT_LEAK' || th.verdict === 'SUBOPTIMAL') && th.avoidableTurnsLeaked > 0) {
+          const k = `${th.oppSpecies}_${th.moveName}`;
+          const prevT = timingLeakBySpot.get(k) || {
+            w: 0,
+            opp: th.oppSpecies || 'Opp',
+            mon: th.moveName || 'Charged',
+            turns: 0
+          };
+          prevT.w += th.avoidableTurnsLeaked * w;
+          prevT.turns += th.avoidableTurnsLeaked;
+          timingLeakBySpot.set(k, prevT);
+        }
+      }
+    }
+
+    for (const inf of audit.inflections || []) {
+      const snap = inf.stateSnapshot;
+      const monFromEntry = snap ? entry.userPokemon?.[snap.uIdx] : entry.userPokemon?.[0];
+      const sIdx = findSlotIdx(monFromEntry, snap ? snap.uIdx : 0);
+      const st = slotStats[sIdx];
+      const isErr = inf.verdict === 'BLUNDER' || inf.verdict === 'INACCURACY';
+      if (inf.kind === 'SHIELD') {
+        if (isErr) {
+          st.overW += w;
+          st.overRaw++;
+          const hpB = snap && typeof snap.uHp?.[snap.uIdx] === 'number' ? snap.uHp[snap.uIdx] : 50;
+          st.overHpWSum += hpB * w;
+        } else if (inf.deltaFog >= 0.08) {
+          st.smartW += w;
+        }
+      } else if (inf.kind === 'NO_SHIELD' && isErr) {
+        st.missedW += w;
+        st.missedRaw++;
+      } else if (inf.kind === 'SWAP' && inf.tSec <= 35) {
+        if (isErr && String(inf.bestAltSummary || '').toLowerCase().includes('stay in')) {
+          earlySwapBadW += w;
+        } else if (!isErr && inf.deltaFog >= 0.10) {
+          earlySwapGoodW += w;
+        }
+      }
+    }
+  });
+
+  // Module 1: Shield Allocation Rule
+  let overIdx = 0;
+  let missedIdx = 2;
+  for (let s = 0; s < 3; s++) {
+    if (slotStats[s].overW > slotStats[overIdx].overW) overIdx = s;
+    if (slotStats[s].missedW > slotStats[missedIdx].missedW) missedIdx = s;
+  }
+  const overSt = slotStats[overIdx];
+  const missSt = slotStats[missedIdx];
+  let shieldRuleLine = '';
+  if (overSt.overW > 0 || missSt.missedW > 0) {
+    const parts: string[] = [];
+    if (overSt.overW > 0) {
+      const avgHp = Math.round(overSt.overHpWSum / Math.max(0.01, overSt.overW));
+      parts.push(
+        `${slotNames[overIdx]} over-shielded ${overSt.overRaw}x (avg ${avgHp}% HP) — cap at 0–1S`
+      );
+    }
+    if (missSt.missedW > 0) {
+      parts.push(
+        `${slotNames[missedIdx]} dropped ${missSt.missedRaw}x holding unused shields — prioritize shields for ${slotNames[missedIdx]}`
+      );
+    }
+    shieldRuleLine = parts.join('; ') + '.';
+  } else if (auditedBattlesCount > 0) {
+    shieldRuleLine = `Clean shield discipline (${auditedBattlesCount} audited battles): keep letting ${slotNames[0]} tank non-lethal hits and preserve ≥1S for ${slotNames[2]}.`;
+  } else {
+    shieldRuleLine = `${arch} baseline: let ${slotNames[0]} absorb early neutral hits so ${slotNames[2]} (${arch === 'ABB' ? 'Sweeper' : 'Closer'}) enters endgame with shield advantage.`;
+  }
+
+  // Module 2: Lead-Alignment Gameplan
+  const favTot = favW + favL;
+  const favPct = favTot > 0 ? Math.round((favW * 100) / favTot) : 0;
+  const negTot = negW + negL;
+  const negPct = negTot > 0 ? Math.round((negW * 100) / negTot) : 0;
+  let leadActionTip = `Preserve ${slotNames[0]} → ${slotNames[1]} energy-catch rhythm on neutral/bad leads.`;
+  if (favTot >= 3 && favPct < 65) {
+    leadActionTip = `Only converting ${favPct}% of winning leads — avoid burning 2S early on ${slotNames[0]} or letting opponents farm into a closer sweep.`;
+  } else if (negTot >= 2 && earlySwapBadW > earlySwapGoodW) {
+    leadActionTip = `Charging energy / catching with ${slotNames[0]} beat blind instant swaps to ${slotNames[1]} (${negPct}% recovery on bad leads).`;
+  } else if (negTot >= 2 && negPct >= 50) {
+    leadActionTip = `Strong ${negPct}% recovery on lost leads via ${slotNames[1]} pivot — keep leveraging switch advantage.`;
+  } else if (negTot >= 2) {
+    leadActionTip = `On lost leads, pivot promptly to ${slotNames[1]} (${Math.round(params.safeSwapBr || 500)} Swap BR) before surrendering two moves of energy.`;
+  }
+  const leadPlanLine = `Fav ${favW}-${favL} (${favPct}%) · Neu ${neuW}-${neuL} · Bad ${negW}-${negL} — ${leadActionTip}`;
+
+  // Module 3: Set-Over-Set Progress Delta & Next-Set Cue
+  const setChunks: Array<typeof oldestFirst> = [];
+  let curChunk: typeof oldestFirst = [];
+  for (const entry of oldestFirst) {
+    const startForLen = curChunk.length >= 5;
+    const startForGroup = Boolean(
+      entry.gblSetGroupKey && curChunk[0]?.gblSetGroupKey && entry.gblSetGroupKey !== curChunk[0].gblSetGroupKey
+    );
+    const startForSlot =
+      entry.gblSetSlotIndex === 1 && curChunk.length > 0 && curChunk[curChunk.length - 1].gblSetSlotIndex != null;
+    if (curChunk.length > 0 && (startForLen || startForGroup || startForSlot)) {
+      setChunks.push(curChunk);
+      curChunk = [entry];
+    } else {
+      curChunk.push(entry);
+    }
+  }
+  if (curChunk.length > 0) setChunks.push(curChunk);
+
+  const auditedSetReports: SetCoachAuditReport[] = [];
+  let prevAuditSet: SetCoachAuditReport | null = null;
+  setChunks.slice(-5).forEach((chunk, idx) => {
+    const rep = auditFiveBattleSet({
+      setId: `pb_${idx}`,
+      setNumberInDay: idx + 1,
+      entries: chunk,
+      previousSetReport: prevAuditSet
+    });
+    if (rep) {
+      auditedSetReports.push(rep);
+      prevAuditSet = rep;
+    }
+  });
+
+  let setTrendLine = `Recent ${recentSlice.length}G: ${recentW}W-${recentL}L across ${setChunks.length} set${setChunks.length === 1 ? '' : 's'} (total ${wins}W-${losses}L).`;
+  let nextSetCue =
+    favTot >= 3 && favPct < 65
+      ? `🎯 Next-Set Cue: Convert winning leads by capping ${slotNames[0]} at ≤1 shield.`
+      : `🎯 Next-Set Cue: Anchor shields for ${slotNames[2]} (${overSt.overW > 0 ? `let ${slotNames[overIdx]} tank above 45% HP` : 'track opponent fast-move timing'}).`;
+
+  if (auditedSetReports.length >= 2) {
+    const pSet = auditedSetReports[auditedSetReports.length - 2];
+    const cSet = auditedSetReports[auditedSetReports.length - 1];
+    const tArrow = cSet.totalAvoidableTurnsLeaked <= pSet.totalAvoidableTurnsLeaked ? '✅' : '⚠️';
+    setTrendLine = `Latest (${cSet.recordLabel}, Grade ${cSet.setGrade}) vs Prior (${pSet.recordLabel}, Grade ${pSet.setGrade}): Timing ${pSet.timingAccuracyPct}%→${cSet.timingAccuracyPct}% (-${cSet.totalAvoidableTurnsLeaked}T ${tArrow}) · Over-Shields ${pSet.overShieldCount}→${cSet.overShieldCount} · Missed ${pSet.missedShieldCount}→${cSet.missedShieldCount}`;
+    if (cSet.nextSetCue) nextSetCue = cSet.nextSetCue;
+  } else if (auditedSetReports.length === 1) {
+    const cSet = auditedSetReports[0];
+    setTrendLine = `Latest Set (${cSet.recordLabel}, Grade ${cSet.setGrade}): Timing ${cSet.timingGrade} (${cSet.timingAccuracyPct}%) · ${cSet.overShieldCount} Over-Shields · ${cSet.missedShieldCount} Missed`;
+    if (cSet.nextSetCue) nextSetCue = cSet.nextSetCue;
+  }
+
+  // Module 4: Team Timing & Trouble-Core Cheat-Sheet
+  const topThreats = Array.from(oppStats.values())
+    .filter((o) => o.l > 0)
+    .sort((a, b) => b.lossW - a.lossW || b.l - a.l)
+    .slice(0, 3)
+    .map((o) => `${o.name} (${o.w}-${o.l})`);
+  const topTimingLeak = Array.from(timingLeakBySpot.values()).sort((a, b) => b.w - a.w)[0];
+  const weightedTimingPct = timingEligW > 0 ? Math.round((timingOptW * 100) / timingEligW) : 0;
+  const timingPart =
+    timingEligW > 0
+      ? `Timing ${weightedTimingPct}% Opt${topTimingLeak ? ` (most leaked vs ${topTimingLeak.opp} on ${topTimingLeak.mon})` : ' (clean throw alignment)'}`
+      : 'Run HUD overlay in battle for weighted fast-move timing audit';
+  const threatPart =
+    topThreats.length > 0 ? `Toughest Opponents: ${topThreats.join(', ')}` : 'No repeat loss threats yet';
+  const timingAndThreatsLine = `${timingPart} · ${threatPart}.`;
+
+  return {
+    totalBattles: rawEntries.length,
+    wins,
+    losses,
+    recentBattlesCount: recentSlice.length,
+    recentRecordLabel: `${recentW}W-${recentL}L`,
+    auditedBattlesCount,
+    nextSetCue,
+    shieldRuleLine,
+    leadPlanLine,
+    setTrendLine,
+    timingAndThreatsLine
   };
 }
 

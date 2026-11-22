@@ -2,6 +2,14 @@
 
 ---
 
+## v8.04 (2026-11-22) — Directional Set Coach Breakdowns, Teams-Tab Strategy Playbooks & Web DVR Graph Fixes
+
+- **Directional 5-Battle Set Coach Cards & Direct Leak Jumping (`battleQuality.ts`, `TeamAndMetaEngine.kt`, `OverlayService.kt`, `MainActivity.kt`, `App.tsx`, `worker.mjs`)**: Replaced generic shield counts with explicit **`Used Shield & Shouldn't`** vs. **`Held Shield & Needed It`** summaries naming the exact Pokémon, opponent charged move, HP%/shields held, and battle number; added **Set-Over-Set Progress Deltas** (`📈 vs Set #N`), an actionable **`🎯 Next-Set Cue`**, and wrapping leak-first moment chips (`formatSetMomentChipLabel`) that seek the Android APK replay directly to `(tSec - 2.0s)`.
+- **Recency-Weighted `📋 Strategy Playbook` on Teams Tab Preset Cards (`item_team_preset.xml`, `MainActivity.kt`, `App.tsx`, `battleQuality.ts`, `TeamAndMetaEngine.kt`)**: Added collapsible per-team strategy playbooks weighted heavily toward recent sets (`0.65^setLag × 0.88^daysAgo`) covering **Slot Shield Allocation (`🛡️`)**, **Lead-Alignment Gameplans (`🧭`)**, **Set-Over-Set Trend + Next-Set Cue (`📈`/`🎯`)**, and **Timing Leaks + Toughest Opponents (`⏱️`)**, backed by non-blocking `Dispatchers.IO` audit hydration.
+- **Web DVR `dvr.silphscopepvp.com` Graph, Hindsight Visibility & Mobile Turning Points Fix (`worker.mjs`, `MainActivity.kt`, `App.tsx`)**: Replaced `Function.prototype.toString()` interpolations in `worker.mjs` with static `CLIENT_WINPROB_HELPERS_JS` to eliminate `ReferenceError: __name is not defined`, surfaced `🎯 Key Turning Points` outside the collapsible mobile drawer, added frame-transition fallbacks and league-accurate backline priors (`getWatchLeagueMetaPriors`), and synced Web, Web DVR, and Android `WinProbSparklineView` so the purple dashed **Hindsight (Full Team)** line and violet divergence band draw cleanly on top of the solid FoW Win % curve.
+
+---
+
 ## v8.03 (2026-11-22) — Color-Coded Win-Probability Curves, Split Multi-Row Replay Timelines & Plain-English Event Naming
 
 - **Interactive Color-Coded Win-Probability Curves & Shaded Zones (`MainActivity.kt`, `worker.mjs`, `App.tsx`)**: Added vertical threshold-gradient line coloring (`🟢 >55% Ahead` • `🔵 45–55% Even` • `🔴 <45% Behind` • `🟣┈┈ Hindsight`), shaded advantage/deficit regions above and below 50%, dot legends (`● Good / ● Leak / ● RNG`), and live playhead tracking across `dvr.silphscopepvp.com` (`/watch/:shareId` and non-DVR `/watch/set/:setShareId`), `silphscopepvp.com`, and the Android APK Replay Dialog (mounted directly above the scrubber in Video Mode and below the Matrix in Matrix Mode, with drag-to-scrub support).

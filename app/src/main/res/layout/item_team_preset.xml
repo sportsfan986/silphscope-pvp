@@ -119,6 +119,14 @@
             android:layout_marginTop="3dp" />
 
         <LinearLayout
+            android:id="@+id/container_preset_playbook"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:layout_marginTop="6dp"
+            android:visibility="gone" />
+
+        <LinearLayout
             android:id="@+id/layout_outer_preset_clone_row"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

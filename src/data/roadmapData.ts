@@ -23,9 +23,23 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v8.04',
+    codename: 'Directional Set Coach Breakdowns, Teams-Tab Strategy Playbooks & Web DVR Hindsight Fixes',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Splits 5-Battle Set cards into actionable Over-Shield vs. Missed-Shield breakdowns with Set-Over-Set deltas and leak-first timestamp jumps, adds a recency-weighted Strategy Playbook to Teams Tab cards, and fixes Web DVR graph rendering & Purple Hindsight curve layering across all platforms.',
+    icon: '🧭',
+    accentColor: '#34D399',
+    highlights: [
+      'Directional 5-Battle Set cards ("Used Shield & Shouldn\'t" vs. "Held Shield & Needed It" with Pokémon, move, HP%/shields, battle #), 📈 vs Prior Set delta, 🎯 Next-Set Cue, and wrapping leak-first chips that jump directly to the mistake timestamp',
+      'Collapsible 📋 Strategy Playbook on every Team Preset card (heavy recency weighting: Shield Allocation Rule, Lead-Alignment Gameplan, Set-Over-Set Trend, and Timing & Toughest Opponents)',
+      'Synced purple dashed Hindsight (Full Team) z-order + violet FoW↔Hindsight divergence shading across Web DVR Theater, Web Simulator Replay Modal, and Android WinProbSparklineView',
+      'Fixed live Web DVR script execution (__name bundle leak removal), surfaced 🎯 Key Turning Points above mobile tools drawer, and added league-accurate meta priors'
+    ]
+  },
+  {
     version: 'v8.03',
     codename: 'Color-Coded Win-Probability Curves, Split Multi-Row Replay Timelines & Plain-English Event Naming',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Upgrades Win-Probability graphs with threshold-gradient color zones (Ahead/Even/Behind + purple dashed Hindsight), splits Key Turning Points from a wrapping chronological Battle Timeline across APK, Web & DVR Theater with legacy Cloud DVR auto-sync, and replaces cryptic chess/actor notation with plain-English labels.',
     icon: '📈',

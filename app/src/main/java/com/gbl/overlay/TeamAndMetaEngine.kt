@@ -2596,12 +2596,61 @@ internal fun OverlayService.Companion.groupDayBattlesIntoCoachSetsStatic(
     }
 }
 
+private fun coachExtractCleanMoveNameKt(rawSummary: String?): String {
+    val sum = (rawSummary ?: "").trim()
+    val cand = when {
+        sum.contains("'s ") -> sum.substring(sum.indexOf("'s ") + 3)
+        sum.contains("Shielded ") -> sum.substring(sum.indexOf("Shielded ") + 9)
+        sum.contains("Tanked ") -> sum.substring(sum.indexOf("Tanked ") + 7)
+        sum.contains("Threw ") -> sum.substring(sum.indexOf("Threw ") + 6)
+        else -> ""
+    }
+    return cand
+        .substringBefore(" ->")
+        .substringBefore(" (")
+        .substringBefore(" —")
+        .substringBefore(" on align")
+        .trim()
+        .ifEmpty { "Charged Move" }
+}
+
+internal fun OverlayService.Companion.formatSetMomentChipLabelStatic(m: OverlayService.SetHighlightMomentKt): String {
+    val isL = if (m.result.equals("LOSS", ignoreCase = true)) " Loss" else ""
+    val t = m.tSec.roundToInt()
+    val pct = ((if (m.verdict == "SOUND_EV_PUNISH") m.deltaHind else m.deltaFog) * 100.0).roundToInt()
+    val sign = if (pct >= 0) "+" else ""
+    val uMon = m.userPokemonName.trim().ifEmpty { "Active" }
+    val mv = m.moveName.trim().ifEmpty { coachExtractCleanMoveNameKt(m.headline) }
+    val hpTag = m.userHpBeforePct?.let { " (${it}% HP)" } ?: ""
+    val shTag = m.userShieldsBefore?.let { " (${it}S)" } ?: ""
+    return when {
+        m.kind == "SHIELD" && m.deltaFog < 0.0 ->
+            "🟠 #${m.battleIndexInSet}$isL: $uMon$hpTag over-shielded $mv @${t}s ($pct%)"
+        m.kind == "NO_SHIELD" && m.deltaFog < 0.0 ->
+            "🔴 #${m.battleIndexInSet}$isL: $uMon$shTag didn't shield $mv @${t}s ($pct%)"
+        m.kind == "SWAP" && m.deltaFog < 0.0 -> {
+            val shortAct = formatInflectionShortActionStatic(m.kind, m.verdict, m.headline, m.deltaFog).removePrefix("🔴 ").trim()
+            "🔴 #${m.battleIndexInSet}$isL: $shortAct @${t}s ($pct%)"
+        }
+        m.kind == "CHARGED_THROW" && m.deltaFog < 0.0 -> {
+            val uPref = if (m.userPokemonName.isNotBlank()) "${m.userPokemonName.trim()} " else ""
+            "⏱️ #${m.battleIndexInSet}$isL: ${uPref}leaked turns ($mv) @${t}s ($pct%)"
+        }
+        else -> {
+            val shortAct = formatInflectionShortActionStatic(m.kind, m.verdict, m.headline, m.deltaFog)
+            "#${m.battleIndexInSet} vs ${m.opponentLead} @${t}s • $shortAct ($sign$pct%)"
+        }
+    }
+}
+
 internal fun OverlayService.Companion.auditFiveBattleSetStatic(
     setId: String,
     setNumberInDay: Int,
     entries: List<BattleLogEntry>,
     aiTimelineLookup: Map<String, List<BattleTimelineEvent>> = emptyMap(),
-    teamSlotsLookup: Map<String, List<TeamMember>> = emptyMap()
+    teamSlotsLookup: Map<String, List<TeamMember>> = emptyMap(),
+    previousSetReport: OverlayService.SetCoachAuditReportKt? = null,
+    useCachedAuditOnly: Boolean = false
 ): OverlayService.SetCoachAuditReportKt? {
     if (entries.size < 2) return null
     var anyTelemetry = false
@@ -2616,9 +2665,29 @@ internal fun OverlayService.Companion.auditFiveBattleSetStatic(
     var brilliantCount = 0
     var soundEvPunishCount = 0
     var shieldBlunders = 0
+    var overShieldCount = 0
+    var missedShieldCount = 0
     var swapBlunders = 0
     var timingLeakInflections = 0
     var estimatedWinsSwungByLeaks = 0
+
+    data class DirectionalSpotKt(
+        val bNum: Int,
+        val isLoss: Boolean,
+        val tSec: Double,
+        val uMon: String,
+        val oMon: String,
+        val uHpBefore: Int?,
+        val uShBefore: Int?,
+        val moveName: String,
+        val deltaFog: Double,
+        val headline: String,
+        val bestAltSummary: String
+    )
+    val overShieldSpots: MutableList<DirectionalSpotKt> = mutableListOf()
+    val missedShieldSpots: MutableList<DirectionalSpotKt> = mutableListOf()
+    val swapErrSpots: MutableList<DirectionalSpotKt> = mutableListOf()
+    val timingLeakExamples: MutableList<Pair<Int, String>> = mutableListOf()
     val momentCandidates: MutableList<OverlayService.SetHighlightMomentKt> = mutableListOf()
 
     for ((bIdx, entry) in entries.withIndex()) {
@@ -2626,11 +2695,15 @@ internal fun OverlayService.Companion.auditFiveBattleSetStatic(
         val isLoss = entry.result.equals("LOSS", ignoreCase = true)
         if (isWin) wins++ else if (isLoss) losses++
 
-        val audit: BattleCoachAuditSummary = entry.coachAudit ?: resolveEntryCoachAuditStatic(
-            entry = entry,
-            myTeamSlots = teamSlotsLookup[entry.presetId],
-            aiEvents = aiTimelineLookup[entry.id]
-        ) ?: continue
+        val audit: OverlayService.BattleCoachAuditSummary = entry.coachAudit?.takeIf { it.schemaVer >= 1 }
+            ?: (if (!useCachedAuditOnly) {
+                resolveEntryCoachAuditStatic(
+                    entry = entry,
+                    myTeamSlots = teamSlotsLookup[entry.presetId],
+                    aiEvents = aiTimelineLookup[entry.id]
+                )
+            } else null)
+            ?: continue
         val mt = audit.moveTiming
         val infs = audit.inflections
         if (mt.eligibleCount > 0 || infs.isNotEmpty()) anyTelemetry = true
@@ -2640,6 +2713,12 @@ internal fun OverlayService.Companion.auditFiveBattleSetStatic(
         totalAvoidableTurnsLeaked += mt.avoidableTurnsLeaked
         totalFreeTurnsDenied += mt.freeTurnsDenied
 
+        for (th in mt.throws) {
+            if ((th.verdict == "ALIGNMENT_LEAK" || th.verdict == "SUBOPTIMAL") && th.avoidableTurnsLeaked > 0) {
+                timingLeakExamples.add(th.avoidableTurnsLeaked to "#${bIdx + 1} vs ${th.oppSpecies} (-${th.avoidableTurnsLeaked}T)")
+            }
+        }
+
         var hasSevereBlunder = false
         for (inf in infs) {
             when (inf.verdict) {
@@ -2648,9 +2727,36 @@ internal fun OverlayService.Companion.auditFiveBattleSetStatic(
                 "BRILLIANT" -> brilliantCount++
                 "SOUND_EV_PUNISH" -> soundEvPunishCount++
             }
+            val snap = inf.stateSnapshot
+            val uMon = (if (snap != null) entry.userPokemon.getOrNull(snap.uIdx) else null)
+                ?.trim()?.ifEmpty { null }
+                ?: entry.userPokemon.firstOrNull().orEmpty().trim()
+            val oMon = (if (snap != null) entry.opponents.getOrNull(snap.oIdx) else null)
+                ?.trim()?.ifEmpty { null }
+                ?: entry.opponents.firstOrNull().orEmpty().ifBlank { "Opponent" }
+            val uHpBefore: Int? = snap?.uHp?.getOrNull(snap.uIdx)
+            val uShBefore: Int? = snap?.uSh
+            val moveName = coachExtractCleanMoveNameKt(inf.actualSummary)
+
             val isErr = inf.verdict == "BLUNDER" || inf.verdict == "INACCURACY"
-            if (isErr && (inf.kind == "SHIELD" || inf.kind == "NO_SHIELD")) shieldBlunders++
-            else if (isErr && inf.kind == "SWAP") swapBlunders++
+            if (isErr && inf.kind == "SHIELD") {
+                shieldBlunders++
+                overShieldCount++
+                overShieldSpots.add(
+                    DirectionalSpotKt(bIdx + 1, isLoss, inf.tSec, uMon, oMon, uHpBefore, uShBefore, moveName, inf.deltaFog, inf.actualSummary, inf.bestAltSummary)
+                )
+            } else if (isErr && inf.kind == "NO_SHIELD") {
+                shieldBlunders++
+                missedShieldCount++
+                missedShieldSpots.add(
+                    DirectionalSpotKt(bIdx + 1, isLoss, inf.tSec, uMon, oMon, uHpBefore, uShBefore, moveName, inf.deltaFog, inf.actualSummary, inf.bestAltSummary)
+                )
+            } else if (isErr && inf.kind == "SWAP") {
+                swapBlunders++
+                swapErrSpots.add(
+                    DirectionalSpotKt(bIdx + 1, isLoss, inf.tSec, uMon, oMon, uHpBefore, uShBefore, moveName, inf.deltaFog, inf.actualSummary, inf.bestAltSummary)
+                )
+            }
             if (inf.kind == "CHARGED_THROW") timingLeakInflections++
 
             momentCandidates.add(
@@ -2667,6 +2773,11 @@ internal fun OverlayService.Companion.auditFiveBattleSetStatic(
                     deltaHind = inf.deltaHind,
                     headline = inf.actualSummary,
                     bestAltSummary = inf.bestAltSummary,
+                    userPokemonName = uMon,
+                    oppPokemonName = oMon,
+                    userHpBeforePct = uHpBefore,
+                    userShieldsBefore = uShBefore,
+                    moveName = moveName,
                     stateSnapshot = inf.stateSnapshot
                 )
             )
@@ -2677,6 +2788,11 @@ internal fun OverlayService.Companion.auditFiveBattleSetStatic(
     }
 
     if (!anyTelemetry) return null
+    overShieldSpots.sortBy { it.deltaFog }
+    missedShieldSpots.sortBy { it.deltaFog }
+    swapErrSpots.sortBy { it.deltaFog }
+    timingLeakExamples.sortByDescending { it.first }
+
     val timingAccuracyPct = if (eligibleThrows > 0) ((optimalOrTacticalThrows * 100.0) / eligibleThrows).roundToInt() else 0
     val timingGrade = when {
         eligibleThrows == 0 -> "N/A"
@@ -2704,49 +2820,95 @@ internal fun OverlayService.Companion.auditFiveBattleSetStatic(
         else -> "CHAMPIONSHIP_EXECUTION"
     }
 
-    val bullets: MutableList<String> = mutableListOf()
-    val coachingHeadline = when (primaryHabit) {
-        "SHIELD_DISCIPLINE" -> {
-            bullets.add("$shieldBlunders shield/no-shield swing(s) accounted for the biggest win-prob drops across the set.")
-            if (estimatedWinsSwungByLeaks > 0) {
-                bullets.add("Cleaner shield discipline on win-condition closers projects +$estimatedWinsSwungByLeaks flipped win(s).")
-            }
-            bullets.add("Timing baseline: $timingGrade ($timingAccuracyPct% Opt, -${totalAvoidableTurnsLeaked}T leaked / +${totalFreeTurnsDenied}T denied).")
-            "Shield Discipline Decisive ($shieldBlunders Costly Shield Spot${if (shieldBlunders == 1) "" else "s"})"
-        }
-        "FAST_MOVE_ALIGNMENT" -> {
-            bullets.add("Gifted $totalAvoidableTurnsLeaked avoidable fast-move turn(s) ($timingAccuracyPct% optimal across $eligibleThrows throws).")
-            bullets.add("Wait 1 fast attack off true alignment unless at risk of fainting, losing CMP, or overcapping >100E.")
-            if (estimatedWinsSwungByLeaks > 0) {
-                bullets.add("Projected impact: $estimatedWinsSwungByLeaks loss(es) had heavy energy leaks or mid-game blunders within flipping reach.")
-            }
-            "Fast-Move Timing Leaked ${totalAvoidableTurnsLeaked}T Across ${entries.size} Battles"
-        }
-        "SAFE_SWAP_PIVOT" -> {
-            bullets.add("$swapBlunders switch decision(s) conceded bad backline lock or lost switch/shield leverage.")
-            bullets.add("Check backline vulnerability and opponent energy lead before committing a 45s switch clock.")
-            bullets.add("Move-timing check: $timingGrade ($timingAccuracyPct% Opt • -${totalAvoidableTurnsLeaked}T leaked).")
-            "Safe-Swap Alignment Needs Tightening ($swapBlunders Costly Pivot${if (swapBlunders == 1) "" else "s"})"
-        }
-        "BACKLINE_RNG_VARIANCE" -> {
-            bullets.add("0 major Fog-of-War EV blunders — $soundEvPunishCount sound-process line(s) hit off-meta 3rds.")
-            bullets.add("Fast-move discipline stayed sharp at $timingGrade ($timingAccuracyPct% Opt, +${totalFreeTurnsDenied}T denied).")
-            bullets.add("Stay the course: trust high-EV reads rather than over-adjusting to outlier teams.")
-            "Strong Process Punished by Off-Meta Backline (${soundEvPunishCount}x)"
-        }
-        else -> {
-            bullets.add("Shot $timingAccuracyPct% Optimal timing across $eligibleThrows throws (-${totalAvoidableTurnsLeaked}T leaked, +${totalFreeTurnsDenied}T denied).")
-            if (brilliantCount > 0) {
-                bullets.add("Generated $brilliantCount Brilliant high-EV decision(s) with minimal mid-game errors.")
-            }
-            bullets.add("Review top turning-point moments or use Open in Sim to stress-test lines.")
-            "Clean Fundamentals Across ${entries.size} Battles (Grade $setGrade)"
-        }
+    val coachingHeadline = when {
+        overShieldCount > 0 && missedShieldCount > 0 ->
+            "🛡️ $overShieldCount Over-Shield${if (overShieldCount == 1) "" else "s"} & $missedShieldCount Missed Shield${if (missedShieldCount == 1) "" else "s"} (${wins}W-${losses}L)"
+        overShieldCount > 0 ->
+            "🛡️ Used Shield & Shouldn't ${overShieldCount}x (${wins}W-${losses}L)"
+        missedShieldCount > 0 ->
+            "💥 Held Shield & Needed It ${missedShieldCount}x (${wins}W-${losses}L)"
+        primaryHabit == "FAST_MOVE_ALIGNMENT" ->
+            "⏱️ Fast-Move Timing Leaked ${totalAvoidableTurnsLeaked}T Across ${entries.size} Battles (${wins}W-${losses}L)"
+        primaryHabit == "SAFE_SWAP_PIVOT" ->
+            "🔄 Safe-Swap Alignment Cost $swapBlunders Pivot${if (swapBlunders == 1) "" else "s"} (${wins}W-${losses}L)"
+        primaryHabit == "BACKLINE_RNG_VARIANCE" ->
+            "🎲 Strong Process Punished by Off-Meta Backline (${soundEvPunishCount}x • ${wins}W-${losses}L)"
+        else ->
+            "✅ Clean Fundamentals Across ${entries.size} Battles (${wins}W-${losses}L • Grade $setGrade)"
     }
 
-    val topMoments: List<OverlayService.SetHighlightMomentKt> = momentCandidates
+    val bullets: MutableList<String> = mutableListOf()
+    if (overShieldSpots.isNotEmpty()) {
+        val topStr = overShieldSpots.take(2).joinToString(" · ") { s ->
+            val monLbl = s.uMon.ifEmpty { "Active" }
+            val hpTag = s.uHpBefore?.let { " ($it% HP)" } ?: ""
+            "$monLbl$hpTag shielded ${s.oMon}'s ${s.moveName} (#${s.bNum} @${s.tSec.roundToInt()}s, ${(s.deltaFog * 100.0).roundToInt()}%)"
+        }
+        val extra = if (overShieldCount > 2) " +${overShieldCount - 2} more" else ""
+        bullets.add("Used Shield & Shouldn't (${overShieldCount}x): $topStr$extra")
+    }
+    if (missedShieldSpots.isNotEmpty()) {
+        val topStr = missedShieldSpots.take(2).joinToString(" · ") { s ->
+            val monLbl = s.uMon.ifEmpty { "Active" }
+            val shTag = s.uShBefore?.let { " (${it}S held)" } ?: ""
+            val lTag = if (s.isLoss) " Loss" else ""
+            "$monLbl$shTag tanked ${s.oMon}'s ${s.moveName} (#${s.bNum}$lTag @${s.tSec.roundToInt()}s, ${(s.deltaFog * 100.0).roundToInt()}%)"
+        }
+        val extra = if (missedShieldCount > 2) " +${missedShieldCount - 2} more" else ""
+        bullets.add("Held Shield & Needed It (${missedShieldCount}x): $topStr$extra")
+    }
+    if (swapErrSpots.isNotEmpty()) {
+        val topStr = swapErrSpots.take(2).joinToString(" · ") { s ->
+            val lTag = if (s.isLoss) " Loss" else ""
+            "#${s.bNum}$lTag @${s.tSec.roundToInt()}s ${s.headline} (${(s.deltaFog * 100.0).roundToInt()}%) → ${s.bestAltSummary}"
+        }
+        bullets.add("Costly Swap (${swapBlunders}x): $topStr")
+    }
+    if (eligibleThrows > 0) {
+        val exStr = if (timingLeakExamples.isNotEmpty()) {
+            ": " + timingLeakExamples.take(2).joinToString(", ") { it.second }
+        } else ""
+        bullets.add("Timing $timingGrade ($timingAccuracyPct% Opt, -${totalAvoidableTurnsLeaked}T leaked$exStr / +${totalFreeTurnsDenied}T denied).")
+    }
+    if (soundEvPunishCount > 0 && bullets.size < 3) {
+        bullets.add("Backline Variance (${soundEvPunishCount}x): Solid Fog-of-War plays were punished by unrevealed off-meta 3rds.")
+    }
+    if (brilliantCount > 0 && bullets.size < 4 && overShieldCount == 0 && missedShieldCount == 0) {
+        bullets.add("Generated $brilliantCount clutch high-EV decision${if (brilliantCount == 1) "" else "s"} with zero costly shield blunders.")
+    }
+
+    val setDeltaSummary = if (previousSetReport != null) {
+        val tTrend = if (totalAvoidableTurnsLeaked <= previousSetReport.totalAvoidableTurnsLeaked) "✅" else "⚠️"
+        "📈 vs Set #${previousSetReport.setNumberInDay}: Timing ${previousSetReport.timingAccuracyPct}%→${timingAccuracyPct}% (-${previousSetReport.totalAvoidableTurnsLeaked}T→-${totalAvoidableTurnsLeaked}T $tTrend) · Over-Shields ${previousSetReport.overShieldCount}→$overShieldCount · Missed ${previousSetReport.missedShieldCount}→$missedShieldCount"
+    } else ""
+
+    val nextSetCue = when {
+        overShieldCount >= missedShieldCount && overShieldSpots.isNotEmpty() -> {
+            val s0 = overShieldSpots.first()
+            val monLbl = s0.uMon.ifEmpty { "your Lead" }
+            val hpPhrase = if ((s0.uHpBefore ?: 0) >= 45) " above 45% HP" else ""
+            "🎯 Next-Set Cue: Let $monLbl tank non-lethal hits$hpPhrase so your closer keeps ≥1 shield."
+        }
+        missedShieldSpots.isNotEmpty() -> {
+            val m0 = missedShieldSpots.first()
+            "🎯 Next-Set Cue: Respect ${m0.moveName} on ${m0.uMon.ifEmpty { "your win-con" }} — spend shields before fainting with shields unused."
+        }
+        swapErrSpots.isNotEmpty() ->
+            "🎯 Next-Set Cue: ${swapErrSpots.first().bestAltSummary} instead of locking a fragile counter-swap clock."
+        totalAvoidableTurnsLeaked >= 3 ->
+            "🎯 Next-Set Cue: Pause 1 extra fast attack off alignment before throwing charged moves unless lethal or anti-KO."
+        else ->
+            "🎯 Next-Set Cue: Keep matching this shield & fast-move discipline."
+    }
+
+    val leaksFirst: List<OverlayService.SetHighlightMomentKt> = momentCandidates
+        .filter { it.verdict == "BLUNDER" || it.verdict == "INACCURACY" }
+        .sortedBy { it.deltaFog }
+    val positives: List<OverlayService.SetHighlightMomentKt> = momentCandidates
+        .filter { it.verdict != "BLUNDER" && it.verdict != "INACCURACY" }
         .sortedByDescending { max(kotlin.math.abs(it.deltaFog), kotlin.math.abs(it.deltaHind) * 0.85) }
-        .take(3)
+    val topMoments: List<OverlayService.SetHighlightMomentKt> =
+        (leaksFirst.take(maxOf(4, 5 - positives.size)) + positives).take(5)
 
     return OverlayService.SetCoachAuditReportKt(
         setId = setId,
@@ -2769,13 +2931,264 @@ internal fun OverlayService.Companion.auditFiveBattleSetStatic(
         brilliantCount = brilliantCount,
         soundEvPunishCount = soundEvPunishCount,
         shieldBlunders = shieldBlunders,
+        overShieldCount = overShieldCount,
+        missedShieldCount = missedShieldCount,
         swapBlunders = swapBlunders,
         timingLeakInflections = timingLeakInflections,
         estimatedWinsSwungByLeaks = estimatedWinsSwungByLeaks,
         primaryHabit = primaryHabit,
         coachingHeadline = coachingHeadline,
-        coachingBullets = bullets.take(3),
+        coachingBullets = bullets.take(4),
+        setDeltaSummary = setDeltaSummary,
+        nextSetCue = nextSetCue,
         topMoments = topMoments
+    )
+}
+
+internal fun OverlayService.Companion.computeTeamStrategyPlaybookStatic(
+    teamSlots: List<String>,
+    archetype: String,
+    safeSwapBr: Int,
+    matchedEntries: List<BattleLogEntry>
+): OverlayService.TeamStrategyPlaybookKt? {
+    if (matchedEntries.size < 2) return null
+
+    val slotNames: List<String> = listOf(
+        teamSlots.getOrNull(0)?.trim().orEmpty().ifBlank { "Lead" },
+        teamSlots.getOrNull(1)?.trim().orEmpty().ifBlank { "Safe Swap" },
+        teamSlots.getOrNull(2)?.trim().orEmpty().ifBlank { "Closer" }
+    )
+    val slotKeys: List<String> = slotNames.map { coachCleanSpeciesKeyKt(it) }
+    val arch = archetype.uppercase().ifBlank { "ABC" }
+
+    val newestFirst: List<BattleLogEntry> = matchedEntries.sortedByDescending { it.timestampMs }
+    val oldestFirst: List<BattleLogEntry> = newestFirst.reversed()
+    val newestTs = newestFirst.firstOrNull()?.timestampMs ?: System.currentTimeMillis()
+
+    var wins = 0
+    var losses = 0
+    var recentW = 0
+    var recentL = 0
+    var auditedBattlesCount = 0
+
+    var favW = 0; var favL = 0; var neuW = 0; var neuL = 0; var negW = 0; var negL = 0
+    var earlySwapBadW = 0.0; var earlySwapGoodW = 0.0
+
+    val overW = DoubleArray(3); val missedW = DoubleArray(3); val smartW = DoubleArray(3)
+    val overRaw = IntArray(3); val missedRaw = IntArray(3); val overHpWSum = DoubleArray(3)
+
+    var timingOptW = 0.0; var timingEligW = 0.0
+    data class TimingSpotAccumKt(var w: Double, val opp: String, val mon: String, var turns: Int)
+    val timingLeakBySpot: MutableMap<String, TimingSpotAccumKt> = mutableMapOf()
+    data class OppThreatAccumKt(val name: String, var w: Int, var l: Int, var lossW: Double)
+    val oppStats: MutableMap<String, OppThreatAccumKt> = mutableMapOf()
+
+    val recentSlice: List<BattleLogEntry> = newestFirst.take(minOf(10, newestFirst.size))
+    for (b in recentSlice) {
+        if (b.result.equals("WIN", ignoreCase = true)) recentW++
+        else if (b.result.equals("LOSS", ignoreCase = true)) recentL++
+    }
+
+    fun findSlotIdx(monName: String?, fallbackIdx: Int): Int {
+        val k = coachCleanSpeciesKeyKt(monName)
+        if (k.isNotEmpty()) {
+            val idx = slotKeys.indexOfFirst { sk -> sk.isNotEmpty() && (sk == k || sk.contains(k) || k.contains(sk)) }
+            if (idx >= 0) return idx
+        }
+        return fallbackIdx.coerceIn(0, 2)
+    }
+
+    for ((i, entry) in newestFirst.withIndex()) {
+        val setLag = i / 5
+        val daysAgo = ((newestTs - entry.timestampMs).coerceAtLeast(0L).toDouble() / 86400000.0).coerceIn(0.0, 14.0)
+        val w = Math.pow(0.65, setLag.toDouble()) * Math.pow(0.88, daysAgo)
+
+        val isWin = entry.result.equals("WIN", ignoreCase = true)
+        val isLoss = entry.result.equals("LOSS", ignoreCase = true)
+        if (isWin) wins++ else if (isLoss) losses++
+
+        when (entry.leadMatchup.uppercase()) {
+            "FAVORABLE" -> if (isWin) favW++ else if (isLoss) favL++
+            "NEGATIVE" -> if (isWin) negW++ else if (isLoss) negL++
+            else -> if (isWin) neuW++ else if (isLoss) neuL++
+        }
+
+        val seenOpps: MutableSet<String> = mutableSetOf()
+        for (rawOpp in entry.opponents) {
+            val oppK = coachCleanSpeciesKeyKt(rawOpp)
+            if (oppK.isEmpty() || !seenOpps.add(oppK)) continue
+            val cur = oppStats.getOrPut(oppK) { OppThreatAccumKt(rawOpp.trim(), 0, 0, 0.0) }
+            if (isWin) cur.w++ else if (isLoss) { cur.l++; cur.lossW += w }
+        }
+
+        // ANR GUARD: Read ONLY cached coachAudit (never compute synchronously on UI thread)
+        val audit = entry.coachAudit?.takeIf { it.schemaVer >= 1 } ?: continue
+        auditedBattlesCount++
+
+        val mt = audit.moveTiming
+        if (mt.eligibleCount > 0) {
+            timingEligW += mt.eligibleCount.toDouble() * w
+            timingOptW += (mt.optimalCount + mt.tacticalOverrideCount).toDouble() * w
+            for (th in mt.throws) {
+                if ((th.verdict == "ALIGNMENT_LEAK" || th.verdict == "SUBOPTIMAL") && th.avoidableTurnsLeaked > 0) {
+                    val k = "${th.oppSpecies}_${th.moveName}"
+                    val acc = timingLeakBySpot.getOrPut(k) { TimingSpotAccumKt(0.0, th.oppSpecies.ifBlank { "Opp" }, th.moveName.ifBlank { "Charged" }, 0) }
+                    acc.w += th.avoidableTurnsLeaked.toDouble() * w
+                    acc.turns += th.avoidableTurnsLeaked
+                }
+            }
+        }
+
+        for (inf in audit.inflections) {
+            val snap = inf.stateSnapshot
+            val monFromEntry = if (snap != null) entry.userPokemon.getOrNull(snap.uIdx) else entry.userPokemon.firstOrNull()
+            val sIdx = findSlotIdx(monFromEntry, snap?.uIdx ?: 0)
+            val isErr = inf.verdict == "BLUNDER" || inf.verdict == "INACCURACY"
+            when {
+                inf.kind == "SHIELD" && isErr -> {
+                    overW[sIdx] += w
+                    overRaw[sIdx]++
+                    val hpB = snap?.uHp?.getOrNull(snap.uIdx)?.toDouble() ?: 50.0
+                    overHpWSum[sIdx] += hpB * w
+                }
+                inf.kind == "SHIELD" && inf.deltaFog >= 0.08 -> smartW[sIdx] += w
+                inf.kind == "NO_SHIELD" && isErr -> {
+                    missedW[sIdx] += w
+                    missedRaw[sIdx]++
+                }
+                inf.kind == "SWAP" && inf.tSec <= 35.0 -> {
+                    if (isErr && inf.bestAltSummary.contains("stay in", ignoreCase = true)) earlySwapBadW += w
+                    else if (!isErr && inf.deltaFog >= 0.10) earlySwapGoodW += w
+                }
+            }
+        }
+    }
+
+    var overIdx = 0
+    var missedIdx = 2
+    for (s in 0..2) {
+        if (overW[s] > overW[overIdx]) overIdx = s
+        if (missedW[s] > missedW[missedIdx]) missedIdx = s
+    }
+    val shieldRuleLine = when {
+        overW[overIdx] > 0.0 || missedW[missedIdx] > 0.0 -> {
+            val parts: MutableList<String> = mutableListOf()
+            if (overW[overIdx] > 0.0) {
+                val avgHp = (overHpWSum[overIdx] / max(0.01, overW[overIdx])).roundToInt()
+                parts.add("${slotNames[overIdx]} over-shielded ${overRaw[overIdx]}x (avg $avgHp% HP) — cap at 0–1S")
+            }
+            if (missedW[missedIdx] > 0.0) {
+                parts.add("${slotNames[missedIdx]} dropped ${missedRaw[missedIdx]}x holding unused shields — prioritize shields for ${slotNames[missedIdx]}")
+            }
+            parts.joinToString("; ") + "."
+        }
+        auditedBattlesCount > 0 ->
+            "Clean shield discipline ($auditedBattlesCount audited battles): keep letting ${slotNames[0]} tank non-lethal hits and save ≥1S for ${slotNames[2]}."
+        else ->
+            "$arch baseline: let ${slotNames[0]} absorb early neutral hits so ${slotNames[2]} enters endgame with shield advantage."
+    }
+
+    val favTot = favW + favL
+    val favPct = if (favTot > 0) ((favW * 100.0) / favTot).roundToInt() else 0
+    val negTot = negW + negL
+    val negPct = if (negTot > 0) ((negW * 100.0) / negTot).roundToInt() else 0
+    val leadActionTip = when {
+        favTot >= 3 && favPct < 65 ->
+            "Only converting $favPct% of winning leads — avoid burning 2S early on ${slotNames[0]} or letting opponents farm into a closer sweep."
+        negTot >= 2 && earlySwapBadW > earlySwapGoodW ->
+            "Charging energy / catching with ${slotNames[0]} beat blind instant swaps to ${slotNames[1]} ($negPct% recovery on bad leads)."
+        negTot >= 2 && negPct >= 50 ->
+            "Strong $negPct% recovery on lost leads via ${slotNames[1]} pivot — keep leveraging switch advantage."
+        negTot >= 2 ->
+            "On lost leads, pivot promptly to ${slotNames[1]} ($safeSwapBr Swap BR) before surrendering two moves of energy."
+        else ->
+            "Preserve ${slotNames[0]} → ${slotNames[1]} energy-catch rhythm on neutral/bad leads."
+    }
+    val leadPlanLine = "Fav $favW-$favL ($favPct%) · Neu $neuW-$neuL · Bad $negW-$negL — $leadActionTip"
+
+    val setChunks: MutableList<List<BattleLogEntry>> = mutableListOf()
+    var curChunk: MutableList<BattleLogEntry> = mutableListOf()
+    for (entry in oldestFirst) {
+        val startLen = curChunk.size >= 5
+        val startGrp = !entry.gblSetGroupKey.isNullOrBlank() &&
+            !curChunk.firstOrNull()?.gblSetGroupKey.isNullOrBlank() &&
+            entry.gblSetGroupKey != curChunk.first().gblSetGroupKey
+        val startSlot = entry.gblSetSlotIndex == 1 && curChunk.isNotEmpty() && curChunk.last().gblSetSlotIndex != null
+        if (curChunk.isNotEmpty() && (startLen || startGrp || startSlot)) {
+            setChunks.add(curChunk.toList())
+            curChunk = mutableListOf(entry)
+        } else {
+            curChunk.add(entry)
+        }
+    }
+    if (curChunk.isNotEmpty()) setChunks.add(curChunk.toList())
+
+    val auditedSetReports: MutableList<OverlayService.SetCoachAuditReportKt> = mutableListOf()
+    var prevSetRep: OverlayService.SetCoachAuditReportKt? = null
+    setChunks.takeLast(5).forEachIndexed { idx, chunk ->
+        val rep = auditFiveBattleSetStatic(
+            setId = "pb_kt_$idx",
+            setNumberInDay = idx + 1,
+            entries = chunk,
+            previousSetReport = prevSetRep,
+            useCachedAuditOnly = true
+        )
+        if (rep != null) {
+            auditedSetReports.add(rep)
+            prevSetRep = rep
+        }
+    }
+
+    var setTrendLine = "Recent ${recentSlice.size}G: ${recentW}W-${recentL}L across ${setChunks.size} set${if (setChunks.size == 1) "" else "s"} (total ${wins}W-${losses}L)."
+    var nextSetCue = if (favTot >= 3 && favPct < 65) {
+        "🎯 Next-Set Cue: Convert winning leads by capping ${slotNames[0]} at ≤1 shield."
+    } else {
+        "🎯 Next-Set Cue: Anchor shields for ${slotNames[2]} (${if (overW[overIdx] > 0.0) "let ${slotNames[overIdx]} tank above 45% HP" else "track opponent fast-move timing"})."
+    }
+
+    if (auditedSetReports.size >= 2) {
+        val pSet = auditedSetReports[auditedSetReports.size - 2]
+        val cSet = auditedSetReports[auditedSetReports.size - 1]
+        val tArrow = if (cSet.totalAvoidableTurnsLeaked <= pSet.totalAvoidableTurnsLeaked) "✅" else "⚠️"
+        setTrendLine = "Latest (${cSet.recordLabel}, Grade ${cSet.setGrade}) vs Prior (${pSet.recordLabel}, Grade ${pSet.setGrade}): Timing ${pSet.timingAccuracyPct}%→${cSet.timingAccuracyPct}% (-${cSet.totalAvoidableTurnsLeaked}T $tArrow) · Over-Shields ${pSet.overShieldCount}→${cSet.overShieldCount} · Missed ${pSet.missedShieldCount}→${cSet.missedShieldCount}"
+        if (cSet.nextSetCue.isNotBlank()) nextSetCue = cSet.nextSetCue
+    } else if (auditedSetReports.size == 1) {
+        val cSet = auditedSetReports.first()
+        setTrendLine = "Latest Set (${cSet.recordLabel}, Grade ${cSet.setGrade}): Timing ${cSet.timingGrade} (${cSet.timingAccuracyPct}%) · ${cSet.overShieldCount} Over-Shields · ${cSet.missedShieldCount} Missed"
+        if (cSet.nextSetCue.isNotBlank()) nextSetCue = cSet.nextSetCue
+    }
+
+    val topThreats = oppStats.values
+        .filter { it.l > 0 }
+        .sortedWith(compareByDescending<OppThreatAccumKt> { it.lossW }.thenByDescending { it.l })
+        .take(3)
+        .map { "${it.name} (${it.w}-${it.l})" }
+    val topTimingLeak = timingLeakBySpot.values.maxByOrNull { it.w }
+    val weightedTimingPct = if (timingEligW > 0.0) ((timingOptW * 100.0) / timingEligW).roundToInt() else 0
+    val timingPart = if (timingEligW > 0.0) {
+        val tail = if (topTimingLeak != null) " (most leaked vs ${topTimingLeak.opp} on ${topTimingLeak.mon})" else " (clean throw alignment)"
+        "Timing $weightedTimingPct% Opt$tail"
+    } else {
+        "Run HUD overlay in battle for weighted fast-move timing audit"
+    }
+    val threatPart = if (topThreats.isNotEmpty()) {
+        "Toughest Opponents: ${topThreats.joinToString(", ")}"
+    } else {
+        "No repeat loss threats yet"
+    }
+
+    return OverlayService.TeamStrategyPlaybookKt(
+        totalBattles = matchedEntries.size,
+        wins = wins,
+        losses = losses,
+        recentBattlesCount = recentSlice.size,
+        recentRecordLabel = "${recentW}W-${recentL}L",
+        auditedBattlesCount = auditedBattlesCount,
+        nextSetCue = nextSetCue,
+        shieldRuleLine = shieldRuleLine,
+        leadPlanLine = leadPlanLine,
+        setTrendLine = setTrendLine,
+        timingAndThreatsLine = "$timingPart · $threatPart."
     )
 }
 

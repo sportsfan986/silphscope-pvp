@@ -562,6 +562,8 @@ class MainActivity : AppCompatActivity() {
 
     private var isBattleLogMultiSelectMode: Boolean = false
     private var skipInitialResumeRedundantUiRebuild: Boolean = false
+    private val playbookExpandedOverrides = mutableMapOf<String, Boolean>()
+    private var teamsPlaybookHydrationLaunched: Boolean = false
 
     private fun refreshPresetsAndBattleLogsIfVisible() {
         setupBattleLogFilters()
@@ -6352,20 +6354,31 @@ class MainActivity : AppCompatActivity() {
             strokeWidth = 1f * density
             pathEffect = android.graphics.DashPathEffect(floatArrayOf(4f * density, 3f * density), 0f)
         }
-        private val hindPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFFC084FC.toInt()
+        private val hindHaloPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF020617.toInt()
             style = android.graphics.Paint.Style.STROKE
-            strokeWidth = 1.4f * density
-            alpha = 215
-            pathEffect = android.graphics.DashPathEffect(floatArrayOf(4f * density, 3f * density), 0f)
+            strokeWidth = 2.6f * density
+            alpha = 140
+            pathEffect = android.graphics.DashPathEffect(floatArrayOf(5f * density, 5f * density), 0f)
+        }
+        private val hindPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFD8B4FE.toInt()
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = 1.85f * density
+            alpha = 250
+            pathEffect = android.graphics.DashPathEffect(floatArrayOf(5f * density, 5f * density), 0f)
         }
         private val fogPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             style = android.graphics.Paint.Style.STROKE
-            strokeWidth = 2.2f * density
+            strokeWidth = 2.4f * density
             strokeCap = android.graphics.Paint.Cap.ROUND
             strokeJoin = android.graphics.Paint.Join.ROUND
         }
         private val areaPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            style = android.graphics.Paint.Style.FILL
+        }
+        private val gapPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0x2EC084FC
             style = android.graphics.Paint.Style.FILL
         }
         private val dotPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
@@ -6386,6 +6399,7 @@ class MainActivity : AppCompatActivity() {
         private val rectF = android.graphics.RectF()
         private val fogPath = android.graphics.Path()
         private val areaPath = android.graphics.Path()
+        private val gapPath = android.graphics.Path()
         private val hindPath = android.graphics.Path()
 
         private var curve: List<OverlayService.WinProbPoint> = emptyList()
@@ -6460,6 +6474,7 @@ class MainActivity : AppCompatActivity() {
             if (showFullCurve && curve.size >= 2) {
                 fogPath.reset()
                 areaPath.reset()
+                gapPath.reset()
                 hindPath.reset()
 
                 areaPath.moveTo(tx(curve.first().tSec), midY)
@@ -6471,19 +6486,28 @@ class MainActivity : AppCompatActivity() {
                     if (i == 0) {
                         fogPath.moveTo(px, pyFog)
                         hindPath.moveTo(px, pyHind)
+                        gapPath.moveTo(px, pyFog)
                     } else {
                         fogPath.lineTo(px, pyFog)
                         hindPath.lineTo(px, pyHind)
+                        gapPath.lineTo(px, pyFog)
                     }
                     areaPath.lineTo(px, pyFog)
                 }
+                for (i in curve.indices.reversed()) {
+                    val pt = curve[i]
+                    gapPath.lineTo(tx(pt.tSec), ty(pt.wHind))
+                }
+                gapPath.close()
                 areaPath.lineTo(tx(curve.last().tSec), midY)
                 areaPath.close()
 
                 canvas.drawPath(areaPath, areaPaint)
+                canvas.drawPath(gapPath, gapPaint)
                 canvas.drawLine(padH, midY, w - padH, midY, midPaint)
-                canvas.drawPath(hindPath, hindPaint)
                 canvas.drawPath(fogPath, fogPaint)
+                canvas.drawPath(hindPath, hindHaloPaint)
+                canvas.drawPath(hindPath, hindPaint)
 
                 val dotR = 3.8f * density
                 for (inf in inflections) {
@@ -9637,14 +9661,18 @@ class MainActivity : AppCompatActivity() {
                 val dayOriginalById = dayEntries.associateBy { it.id }
                 val dayCacheEntries = dayEntries.map { cacheOnlyById[it.id] ?: it }
                 val daySets = OverlayService.groupDayBattlesIntoCoachSetsStatic(dayCacheEntries, dayStr)
+                var prevDaySetReport: OverlayService.SetCoachAuditReportKt? = null
                 for ((setId, setNum, setChunk) in daySets) {
                     val rep = OverlayService.auditFiveBattleSetStatic(
                         setId = setId,
                         setNumberInDay = setNum,
                         entries = setChunk,
                         aiTimelineLookup = emptyMap(),
-                        teamSlotsLookup = presetSlotsLookup
+                        teamSlotsLookup = presetSlotsLookup,
+                        previousSetReport = prevDaySetReport,
+                        useCachedAuditOnly = true
                     ) ?: continue
+                    prevDaySetReport = rep
                     if (daySetVis.canViewSetAudit) {
                         val setCard = LinearLayout(this).apply {
                             orientation = LinearLayout.VERTICAL
@@ -9746,52 +9774,90 @@ class MainActivity : AppCompatActivity() {
                         }
                         hdrRow.addView(btnReel)
                         setCard.addView(hdrRow)
+                        if (rep.setDeltaSummary.isNotBlank()) {
+                            setCard.addView(TextView(this).apply {
+                                text = rep.setDeltaSummary
+                                setTextColor(0xFF7DD3FC.toInt())
+                                textSize = 9.5f
+                                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                                setPadding(0, (3 * density).toInt(), 0, (1 * density).toInt())
+                            })
+                        }
                         setCard.addView(TextView(this).apply {
                             text = rep.coachingHeadline + "\n• " + rep.coachingBullets.joinToString("\n• ")
                             setTextColor(0xFFE2E8F0.toInt())
                             textSize = 10f
                             setPadding(0, (4 * density).toInt(), 0, (2 * density).toInt())
                         })
+                        if (rep.nextSetCue.isNotBlank()) {
+                            setCard.addView(TextView(this).apply {
+                                text = rep.nextSetCue
+                                setTextColor(0xFFFDE68A.toInt())
+                                textSize = 9.8f
+                                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                                val cpH = (7 * density).toInt()
+                                val cpV = (4 * density).toInt()
+                                setPadding(cpH, cpV, cpH, cpV)
+                                background = android.graphics.drawable.GradientDrawable().apply {
+                                    cornerRadius = 5f * density
+                                    setColor(0xFF172554.toInt())
+                                    setStroke((1f * density).toInt().coerceAtLeast(1), 0x4DFACC15)
+                                }
+                                layoutParams = LinearLayout.LayoutParams(
+                                    LinearLayout.LayoutParams.MATCH_PARENT,
+                                    LinearLayout.LayoutParams.WRAP_CONTENT
+                                ).apply {
+                                    topMargin = (3 * density).toInt()
+                                    bottomMargin = (2 * density).toInt()
+                                }
+                            })
+                        }
                         if (rep.topMoments.isNotEmpty()) {
-                            val momScroll = android.widget.HorizontalScrollView(this).apply {
-                                isHorizontalScrollBarEnabled = false
-                                setPadding(0, (3 * density).toInt(), 0, 0)
+                            val momGroup = WrapChipGroup(this).apply {
+                                setPadding(0, (4 * density).toInt(), 0, 0)
                             }
-                            val momRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
                             for (m in rep.topMoments) {
-                                val shortAct = OverlayService.formatInflectionShortActionStatic(
-                                    m.kind,
-                                    m.verdict,
-                                    m.headline,
-                                    m.deltaFog
-                                )
-                                val mPct = ((if (m.verdict == "SOUND_EV_PUNISH") m.deltaHind else m.deltaFog) * 100.0).roundToInt()
-                                val mSign = if (mPct >= 0) "+" else ""
                                 val mTv = TextView(this).apply {
-                                    text = "#${m.battleIndexInSet} vs ${m.opponentLead} @${m.tSec.roundToInt()}s • $shortAct ($mSign$mPct%)"
+                                    text = OverlayService.formatSetMomentChipLabelStatic(m)
                                     textSize = 9.5f
-                                    setTextColor(if (m.deltaFog < 0) 0xFFFDA4AF.toInt() else 0xFFA7F3D0.toInt())
+                                    setTextColor(
+                                        when {
+                                            m.verdict == "SOUND_EV_PUNISH" -> 0xFFFDE68A.toInt()
+                                            m.deltaFog < 0.0 -> 0xFFFDA4AF.toInt()
+                                            else -> 0xFFA7F3D0.toInt()
+                                        }
+                                    )
                                     setTypeface(typeface, android.graphics.Typeface.BOLD)
-                                    val mpH = (6 * density).toInt()
-                                    val mpV = (2.5f * density).toInt()
+                                    val mpH = (7 * density).toInt()
+                                    val mpV = (3 * density).toInt()
                                     setPadding(mpH, mpV, mpH, mpV)
                                     background = android.graphics.drawable.GradientDrawable().apply {
-                                        cornerRadius = 4f * density
-                                        setColor(if (m.deltaFog < 0) 0x26F43F5E else 0x2610B981)
+                                        cornerRadius = 5f * density
+                                        setColor(
+                                            when {
+                                                m.verdict == "SOUND_EV_PUNISH" -> 0x26FACC15
+                                                m.deltaFog < 0.0 -> 0x26F43F5E
+                                                else -> 0x2610B981
+                                            }
+                                        )
                                     }
-                                    layoutParams = LinearLayout.LayoutParams(
-                                        LinearLayout.LayoutParams.WRAP_CONTENT,
-                                        LinearLayout.LayoutParams.WRAP_CONTENT
-                                    ).apply { rightMargin = (5 * density).toInt() }
+                                    layoutParams = android.view.ViewGroup.LayoutParams(
+                                        android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                                        android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+                                    )
                                     setOnClickListener {
                                         val targetB = dayEntries.find { it.id == m.battleId }
-                                        if (targetB != null) showInteractiveBattleReplayDialog(targetB)
+                                        if (targetB != null) {
+                                            showInteractiveBattleReplayDialog(
+                                                targetB,
+                                                (m.tSec - 2.0).coerceAtLeast(0.0)
+                                            )
+                                        }
                                     }
                                 }
-                                momRow.addView(mTv)
+                                momGroup.addView(mTv)
                             }
-                            momScroll.addView(momRow)
-                            setCard.addView(momScroll)
+                            setCard.addView(momGroup)
                         }
                         battleLogContainer.addView(setCard)
                     } else {
@@ -10676,8 +10742,11 @@ class MainActivity : AppCompatActivity() {
 
     @Suppress("USELESS_ELVIS")
     @android.annotation.SuppressLint("SetJavaScriptEnabled")
-    private fun showInteractiveBattleReplayDialog(entry: BattleLogEntry) {
+    private fun showInteractiveBattleReplayDialog(entry: BattleLogEntry, initialSeekSec: Double = 0.0) {
         try {
+            var pendingInitialSeekSec = initialSeekSec.coerceAtLeast(0.0)
+            var onPreparedSeekHook: (() -> Unit)? = null
+            var seekHookForNonVideo: ((Double) -> Unit)? = null
             OverlayService.syncTierThresholdsFromPrefs(prefs)
             val presets = loadPresets()
             val safePresetId = entry.presetId ?: ""
@@ -11040,6 +11109,7 @@ class MainActivity : AppCompatActivity() {
                 mediaPlayerRef = mp
                 mp.isLooping = false
                 recalcMp4TimeCompression()
+                onPreparedSeekHook?.invoke()
                 if (videoView.isPlaying) {
                     applyCurrentPlaybackSpeed()
                 }
@@ -11936,7 +12006,7 @@ class MainActivity : AppCompatActivity() {
                 if (resolvedCoachAudit != null && dialogVis.showFullCurve && graphCurve.size >= 2) {
                     winProbGraphSection.visibility = android.view.View.VISIBLE
                     tvWinProbLegend.text = android.text.Html.fromHtml(
-                        "<b>📈 Win Prob:</b> <font color='#34D399'>● &gt;55% Ahead</font> · <font color='#38BDF8'>● 45–55% Even</font> · <font color='#FB7185'>● &lt;45% Behind</font> · <font color='#C084FC'>┈┈ Hindsight</font>",
+                        "<b>📈 FoW Win %:</b> <font color='#34D399'>● &gt;55%</font> · <font color='#38BDF8'>● 45–55%</font> · <font color='#FB7185'>● &lt;45%</font> · <font color='#D8B4FE'><b>┈┈ Hindsight (Full Team)</b></font>",
                         android.text.Html.FROM_HTML_MODE_LEGACY
                     )
                     winProbSparklineView.layoutParams.height = (46 * density).toInt()
@@ -11956,6 +12026,24 @@ class MainActivity : AppCompatActivity() {
                 }
                 winProbSparklineView.onScrubToSec = { targetSec ->
                     seekOrFocusAtSec(targetSec, null)
+                }
+                seekHookForNonVideo = { targetSec ->
+                    seekOrFocusAtSec(targetSec, null)
+                }
+                onPreparedSeekHook = {
+                    val seekTarget = pendingInitialSeekSec
+                    if (seekTarget > 0.0) {
+                        pendingInitialSeekSec = 0.0
+                        val jumpRealMs = (seekTarget * 1000.0).toLong().coerceAtLeast(0L)
+                        val jumpVidMs = (jumpRealMs.toFloat() / mp4TimeCompressionRatio).toInt().coerceAtLeast(0)
+                        videoView.seekTo(jumpVidMs)
+                        val dur = videoView.duration.takeIf { it > 0 }
+                            ?: ((traceFrames.lastOrNull()?.videoElapsedMs?.toFloat() ?: 0f) / mp4TimeCompressionRatio).toInt()
+                        if (dur > 0) {
+                            seekBar.progress = ((jumpVidMs.toLong() * 1000L) / dur).toInt().coerceIn(0, 1000)
+                        }
+                        syncFrameAtMs(jumpRealMs)
+                    }
                 }
 
                 // 1. Split Key Turning Points & Move-Timing Chips (multi-row wrapped grid)
@@ -12931,13 +13019,20 @@ class MainActivity : AppCompatActivity() {
                     if (isVideoMode && hasAnyVideo) {
                         ensureVideoSourceLoaded()
                         if (traceFrames.isNotEmpty()) {
-                            syncFrameAtMs(0L)
+                            syncFrameAtMs(
+                                if (pendingInitialSeekSec > 0.0) (pendingInitialSeekSec * 1000.0).toLong() else 0L
+                            )
                         }
                     }
                     if (ioAudit != null) {
                         precomputedIoAudit = ioAudit
                     }
                     rebuildReplayTimelineAndCoachUi(precomputedIoAudit)
+                    if (!hasAnyVideo && pendingInitialSeekSec > 0.0) {
+                        val sTarget = pendingInitialSeekSec
+                        pendingInitialSeekSec = 0.0
+                        seekHookForNonVideo?.invoke(sTarget)
+                    }
                 }
             }
         } catch (e: Exception) {
@@ -14166,6 +14261,57 @@ class MainActivity : AppCompatActivity() {
             }
         }
         val allBattleLogsForCards = loadBattleLogs()
+        if (!teamsPlaybookHydrationLaunched && allBattleLogsForCards.any { (it.coachAudit?.schemaVer ?: 0) < 1 }) {
+            teamsPlaybookHydrationLaunched = true
+            val presetsSnapshot = allPresets.toList()
+            val logsSnapshot = allBattleLogsForCards.sortedByDescending { it.timestampMs }
+            lifecycleScope.launch(Dispatchers.IO) {
+                try {
+                    val pendingById = try {
+                        OverlayService.loadPendingAiTelemetryLogsStatic(prefs, gson).associateBy { it.battleId }
+                    } catch (_: Exception) {
+                        emptyMap()
+                    }
+                    val slotMap: Map<String, List<OverlayService.TeamMember>> = presetsSnapshot.associate { pr ->
+                        pr.id to pr.pokemon.map {
+                            OverlayService.TeamMember(
+                                it.name, it.cp, it.fastMove, it.chargedMove1, it.chargedMove2, it.ivs, it.plusMoveLevel,
+                                isBestBuddy = it.isBestBuddy,
+                                builtPokemonId = it.builtPokemonId,
+                                megaFormName = it.megaFormName
+                            )
+                        }
+                    }
+                    val computedAudits: MutableMap<String, OverlayService.BattleCoachAuditSummary> = mutableMapOf()
+                    for (b in logsSnapshot) {
+                        if (computedAudits.size >= 30) break
+                        if ((b.coachAudit?.schemaVer ?: 0) >= 1) continue
+                        val evs = pendingById[b.id]?.timelineEvents?.takeIf { it.isNotEmpty() }
+                            ?: b.timelineEvents.takeIf { it.isNotEmpty() }
+                        if (evs != null) {
+                            OverlayService.resolveEntryCoachAuditStatic(b, slotMap[b.presetId], evs)?.let {
+                                computedAudits[b.id] = it
+                            }
+                        }
+                    }
+                    if (computedAudits.isNotEmpty()) {
+                        withContext(Dispatchers.Main) {
+                            if (isFinishing || isDestroyed) return@withContext
+                            val mergedLogs = loadBattleLogs().map { b ->
+                                val freshAudit = computedAudits[b.id]
+                                if (freshAudit != null && (b.coachAudit?.schemaVer ?: 0) < 1) {
+                                    b.copy(coachAudit = freshAudit)
+                                } else b
+                            }
+                            saveBattleLogs(mergedLogs)
+                            if (currentActivePage == "teams") {
+                                refreshPresetsUi()
+                            }
+                        }
+                    }
+                } catch (_: Exception) {}
+            }
+        }
 
         var hasUncomputedMetrics = false
 
@@ -14188,6 +14334,7 @@ class MainActivity : AppCompatActivity() {
             val textSingleMetaSubline = itemView.findViewById<TextView>(R.id.text_preset_single_meta_subline)
             val containerMetaPools = itemView.findViewById<LinearLayout>(R.id.container_preset_meta_pools)
             val textPokemon = itemView.findViewById<TextView>(R.id.text_preset_pokemon)
+            val containerPlaybook = itemView.findViewById<LinearLayout>(R.id.container_preset_playbook)
             val radioSelected = itemView.findViewById<RadioButton>(R.id.radio_selected)
             val btnMoveUp = itemView.findViewById<TextView>(R.id.btn_move_preset_up)
             val btnMoveDown = itemView.findViewById<TextView>(R.id.btn_move_preset_down)
@@ -14284,7 +14431,16 @@ class MainActivity : AppCompatActivity() {
                 ""
             }
 
-            val pLogs = allBattleLogsForCards.filter { it.presetId == preset.id }
+            val pLogs = allBattleLogsForCards.filter { b ->
+                b.presetId == preset.id || (
+                    b.presetId.isBlank() &&
+                        b.userPokemon.size >= 3 &&
+                        preset.pokemon.size >= 3 &&
+                        b.userPokemon.take(3).zip(preset.pokemon.take(3)).all { (a, p) ->
+                            a.equals(p.name, ignoreCase = true)
+                        }
+                    )
+            }
             val wlPrefixHtml = if (pLogs.isNotEmpty()) {
                 val wCount = pLogs.count { it.result.equals("WIN", ignoreCase = true) }
                 val lCount = pLogs.count { it.result.equals("LOSS", ignoreCase = true) }
@@ -14470,6 +14626,99 @@ class MainActivity : AppCompatActivity() {
                 android.text.Html.fromHtml(pokemonRowsHtml + summaryBlockHtml, android.text.Html.FROM_HTML_MODE_LEGACY),
                 10.5f
             )
+
+            val teamPlaybook = OverlayService.computeTeamStrategyPlaybookStatic(
+                teamSlots = preset.pokemon.take(3).map { it.name },
+                archetype = preset.archetype,
+                safeSwapBr = preset.safeSwapBr,
+                matchedEntries = pLogs
+            )
+            if (containerPlaybook != null) {
+                containerPlaybook.removeAllViews()
+                if (teamPlaybook != null) {
+                    containerPlaybook.visibility = android.view.View.VISIBLE
+                    var isPbExpanded = playbookExpandedOverrides[preset.id]
+                        ?: (isCurrent && teamPlaybook.totalBattles >= 3)
+
+                    val pbCard = LinearLayout(this).apply {
+                        orientation = LinearLayout.VERTICAL
+                        background = android.graphics.drawable.GradientDrawable().apply {
+                            cornerRadius = 7f * density
+                            setColor(0xFF0B1526.toInt())
+                            setStroke((1f * density).toInt().coerceAtLeast(1), 0x4D38BDF8)
+                        }
+                        val ppH = (8 * density).toInt()
+                        val ppV = (6 * density).toInt()
+                        setPadding(ppH, ppV, ppH, ppV)
+                    }
+
+                    val pbHeaderRow = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = android.view.Gravity.CENTER_VERTICAL
+                    }
+                    pbHeaderRow.addView(TextView(this).apply {
+                        text = "📋 Strategy Playbook (${teamPlaybook.totalBattles}G · Last ${teamPlaybook.recentBattlesCount}: ${teamPlaybook.recentRecordLabel})"
+                        setTextColor(0xFF38BDF8.toInt())
+                        textSize = 10f
+                        setTypeface(typeface, android.graphics.Typeface.BOLD)
+                        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    })
+                    val tvPbToggle = TextView(this).apply {
+                        text = if (isPbExpanded) "Hide ▴" else "Show ▾"
+                        setTextColor(0xFFCBD5E1.toInt())
+                        textSize = 9.5f
+                        setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    }
+                    pbHeaderRow.addView(tvPbToggle)
+                    pbCard.addView(pbHeaderRow)
+
+                    val tvCueCompact = TextView(this).apply {
+                        text = teamPlaybook.nextSetCue
+                        setTextColor(0xFFFDE68A.toInt())
+                        textSize = 9.5f
+                        setTypeface(typeface, android.graphics.Typeface.BOLD)
+                        setPadding(0, (3 * density).toInt(), 0, 0)
+                        visibility = if (isPbExpanded) android.view.View.GONE else android.view.View.VISIBLE
+                    }
+                    pbCard.addView(tvCueCompact)
+
+                    val pbBody = LinearLayout(this).apply {
+                        orientation = LinearLayout.VERTICAL
+                        setPadding(0, (4 * density).toInt(), 0, 0)
+                        visibility = if (isPbExpanded) android.view.View.VISIBLE else android.view.View.GONE
+                    }
+                    pbBody.addView(TextView(this).apply {
+                        text = teamPlaybook.nextSetCue
+                        setTextColor(0xFFFDE68A.toInt())
+                        textSize = 9.8f
+                        setTypeface(typeface, android.graphics.Typeface.BOLD)
+                        setPadding(0, 0, 0, (4 * density).toInt())
+                    })
+                    val moduleHtml = listOf(
+                        "<font color='#6ee7b7'><b>🛡️ Shield Rule:</b></font> ${android.text.TextUtils.htmlEncode(teamPlaybook.shieldRuleLine)}",
+                        "<font color='#7dd3fc'><b>🧭 Lead Plan:</b></font> ${android.text.TextUtils.htmlEncode(teamPlaybook.leadPlanLine)}",
+                        "<font color='#c4b5fd'><b>📈 Set Trend:</b></font> ${android.text.TextUtils.htmlEncode(teamPlaybook.setTrendLine)}",
+                        "<font color='#fca5a5'><b>⏱️ Timing & Threats:</b></font> ${android.text.TextUtils.htmlEncode(teamPlaybook.timingAndThreatsLine)}"
+                    ).joinToString("<br>")
+                    pbBody.addView(TextView(this).apply {
+                        text = android.text.Html.fromHtml(moduleHtml, android.text.Html.FROM_HTML_MODE_LEGACY)
+                        setTextColor(0xFFE2E8F0.toInt())
+                        textSize = 9.6f
+                    })
+                    pbCard.addView(pbBody)
+
+                    pbCard.setOnClickListener {
+                        isPbExpanded = !isPbExpanded
+                        playbookExpandedOverrides[preset.id] = isPbExpanded
+                        tvPbToggle.text = if (isPbExpanded) "Hide ▴" else "Show ▾"
+                        tvCueCompact.visibility = if (isPbExpanded) android.view.View.GONE else android.view.View.VISIBLE
+                        pbBody.visibility = if (isPbExpanded) android.view.View.VISIBLE else android.view.View.GONE
+                    }
+                    containerPlaybook.addView(pbCard)
+                } else {
+                    containerPlaybook.visibility = android.view.View.GONE
+                }
+            }
 
             textArchetype?.setTextColor(
                 when {

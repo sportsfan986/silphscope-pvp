@@ -195,16 +195,19 @@ import {
   type MidBattleCompactState,
   type MidBattleSimUrlPayload,
   type SetCoachAuditReport,
+  type TeamStrategyPlaybook,
   auditFiveBattleSet,
   buildOpenInSimulatorUrl,
   calculateBattleQuality,
   calculateAggregateWAE,
   computeFreeSetSpotlightIdsWeb,
+  computeTeamStrategyPlaybook,
   decodeMidBattleSimStateParam,
   deleteManualReplayAnnotation,
   evaluateCounterfactualWhatIfBranches,
   formatCoachTurningPointChipLabel,
   formatInflectionShortAction,
+  formatSetMomentChipLabel,
   groupDayBattlesIntoCoachSets,
   migrateExistingBattleLogs,
   reparseAllCompletedBattleLogs,
@@ -2410,6 +2413,7 @@ export default function App() {
   const [ephemeralSimPreset, setEphemeralSimPreset] = useState<TeamPreset | null>(null);
   const [hydratedSimBanner, setHydratedSimBanner] = useState<string | null>(null);
   const [activeWhatIfInflectionId, setActiveWhatIfInflectionId] = useState<string | null>(null);
+  const [playbookExpandedByPreset, setPlaybookExpandedByPreset] = useState<Record<string, boolean>>({});
   const [whatIfCustomState, setWhatIfCustomState] = useState<MidBattleCompactState | null>(null);
   const [selfNoteOpen, setSelfNoteOpen] = useState(false);
   const [selfNoteSec, setSelfNoteSec] = useState('0');
@@ -8317,7 +8321,7 @@ export default function App() {
                     backgroundColor: `${activeTheme.accentHex}1A`
                   }}
                 >
-                  v8.03 • Android Native Overlay
+                  v8.04 • Android Native Overlay
                 </span>
                 {/* Main Banner Active Mode Emblem & Badge (GBL Shield vs Battle Frontier Star Emblem) */}
                 <button
@@ -13887,25 +13891,64 @@ export default function App() {
 
             {/* Presets Grid (Unified Anti-Meta Generator Look & Feel + Key Wins / Threats / Core Breakers Summary) */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-              {presets
-                .map((preset, presetIdx) => ({ preset, presetIdx }))
-                .filter(({ preset }) =>
-                  getEffectiveAssignedLeagues(preset).some((lg) =>
-                    matchesTwoTierLeagueFilter(
-                      lg,
-                      activeTeamsCpTierFilter,
-                      activeTeamsLeagueFilter,
-                      appCombatMode
+              {(() => {
+                const presetsAiTimelineById = new Map<string, BattleTimelineEvent[]>();
+                aiTrainingLogs.forEach((rec) => {
+                  if (rec?.battleId && Array.isArray(rec.timelineEvents) && rec.timelineEvents.length > 0) {
+                    presetsAiTimelineById.set(rec.battleId, rec.timelineEvents);
+                  }
+                });
+                return presets
+                  .map((preset, presetIdx) => ({ preset, presetIdx }))
+                  .filter(({ preset }) =>
+                    getEffectiveAssignedLeagues(preset).some((lg) =>
+                      matchesTwoTierLeagueFilter(
+                        lg,
+                        activeTeamsCpTierFilter,
+                        activeTeamsLeagueFilter,
+                        appCombatMode
+                      )
                     )
                   )
-                )
-                .map(({ preset, presetIdx }, visIdx, visibleList) => {
+                  .map(({ preset, presetIdx }, visIdx, visibleList) => {
                 const isSelected = preset.id === selectedPresetId;
                 const isDragged = draggedPresetIndex === visIdx;
                 const isDragOver = dragOverPresetIndex === visIdx && draggedPresetIndex !== visIdx;
                 const arch: TeamArchetype = preset.archetype || 'ABC';
                 const assignedMetas = getEffectiveAssignedLeagues(preset);
-                const pLogs = battleLogs.filter((b) => b.presetId === preset.id);
+                const pLogs = battleLogs.filter(
+                  (b) =>
+                    b.presetId === preset.id ||
+                    (!b.presetId &&
+                      Array.isArray(b.userPokemon) &&
+                      b.userPokemon.length >= 3 &&
+                      preset.pokemon.length >= 3 &&
+                      b.userPokemon
+                        .slice(0, 3)
+                        .every((nm, idx) => nm.toLowerCase() === preset.pokemon[idx].name.toLowerCase()))
+                );
+                const teamPlaybook: TeamStrategyPlaybook | null =
+                  pLogs.length >= 2
+                    ? computeTeamStrategyPlaybook({
+                        teamSlots: preset.pokemon.slice(0, 3).map((m) => m.name),
+                        archetype: arch,
+                        safeSwapBr: preset.safeSwapBr ?? 500,
+                        entries: [...pLogs]
+                          .sort((a, b) => (b.timestampMs || 0) - (a.timestampMs || 0))
+                          .map((b, bIdx) => ({
+                            ...b,
+                            coachAudit:
+                              b.coachAudit ||
+                              (bIdx < 25
+                                ? resolveLogEntryCoachAudit(
+                                    b,
+                                    presets,
+                                    presetsAiTimelineById.get(b.id) || null
+                                  )
+                                : null)
+                          }))
+                      })
+                    : null;
                 const wlSummary = (() => {
                   if (pLogs.length === 0) return null;
                   const wins = pLogs.filter((b) => String(b.result || '').toUpperCase() === 'WIN').length;
@@ -14393,10 +14436,65 @@ export default function App() {
                           </div>
                         </div>
                       </div>
+
+                      {teamPlaybook && (() => {
+                        const isPbExpanded =
+                          playbookExpandedByPreset[preset.id] ??
+                          (isSelected && teamPlaybook.totalBattles >= 3);
+                        return (
+                          <div className="rounded-lg border border-sky-500/35 bg-slate-950/90 p-2.5 space-y-1.5 text-[10px]">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setPlaybookExpandedByPreset((prev) => ({
+                                  ...prev,
+                                  [preset.id]: !isPbExpanded
+                                }));
+                              }}
+                              className="w-full flex items-center justify-between gap-2 text-left"
+                            >
+                              <span className="font-extrabold text-sky-300">
+                                📋 Strategy Playbook ({teamPlaybook.totalBattles}G · Last{' '}
+                                {teamPlaybook.recentBattlesCount}: {teamPlaybook.recentRecordLabel})
+                              </span>
+                              <span className="text-[9.5px] font-bold text-slate-300 shrink-0">
+                                {isPbExpanded ? 'Hide ▴' : 'Show ▾'}
+                              </span>
+                            </button>
+                            {!isPbExpanded ? (
+                              <div className="font-bold text-amber-200 leading-snug">
+                                {teamPlaybook.nextSetCue}
+                              </div>
+                            ) : (
+                              <div className="space-y-1 pt-1 border-t border-slate-800/80 leading-snug">
+                                <div className="font-bold text-amber-200">{teamPlaybook.nextSetCue}</div>
+                                <div className="text-slate-200">
+                                  <span className="font-extrabold text-emerald-300">🛡️ Shield Rule:</span>{' '}
+                                  {teamPlaybook.shieldRuleLine}
+                                </div>
+                                <div className="text-slate-200">
+                                  <span className="font-extrabold text-sky-300">🧭 Lead Plan:</span>{' '}
+                                  {teamPlaybook.leadPlanLine}
+                                </div>
+                                <div className="text-slate-200">
+                                  <span className="font-extrabold text-purple-300">📈 Set Trend:</span>{' '}
+                                  {teamPlaybook.setTrendLine}
+                                </div>
+                                <div className="text-slate-200">
+                                  <span className="font-extrabold text-rose-300">⏱️ Timing &amp; Threats:</span>{' '}
+                                  {teamPlaybook.timingAndThreatsLine}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </div>
                   </div>
                 );
-              })}
+              });
+              })()}
             </div>
 
             {/* Modal Dialog for Creating or Editing Preset & Moves (Team Builder UI with Pop-Down Autocomplete) */}
@@ -20036,6 +20134,7 @@ export default function App() {
                           {(() => {
                             const daySetVis = resolveCoachingVisibility(webMembershipTier, false);
                             if (!daySetVis.canViewSetAudit && !daySetVis.showSetAuditTeaser) return null;
+                            let prevDaySetReport: SetCoachAuditReport | null = null;
                             const daySets: Array<{
                               grp: { setId: string; setNumberInDay: number; entries: WebBattleLogEntry[] };
                               entriesWithAudit: WebBattleLogEntry[];
@@ -20048,8 +20147,10 @@ export default function App() {
                               const report = auditFiveBattleSet({
                                 setId: grp.setId,
                                 setNumberInDay: grp.setNumberInDay,
-                                entries: entriesWithAudit
+                                entries: entriesWithAudit,
+                                previousSetReport: prevDaySetReport
                               });
+                              if (report) prevDaySetReport = report;
                               return report ? [{ grp, entriesWithAudit, report }] : [];
                             });
                             if (daySets.length === 0) return null;
@@ -20170,6 +20271,12 @@ export default function App() {
                                           </button>
                                         </div>
 
+                                        {rep.setDeltaSummary && (
+                                          <div className="text-[10px] font-bold text-sky-300">
+                                            {rep.setDeltaSummary}
+                                          </div>
+                                        )}
+
                                         <div className="font-bold text-slate-100 text-[11.5px]">
                                           {rep.coachingHeadline}
                                         </div>
@@ -20178,6 +20285,11 @@ export default function App() {
                                             <li key={bi}>{b}</li>
                                           ))}
                                         </ul>
+                                        {rep.nextSetCue && (
+                                          <div className="px-2.5 py-1 rounded-md bg-blue-950/70 border border-amber-400/35 text-amber-200 font-bold text-[10.5px]">
+                                            {rep.nextSetCue}
+                                          </div>
+                                        )}
 
                                         {rep.topMoments.length > 0 && (
                                           <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
@@ -20185,16 +20297,7 @@ export default function App() {
                                               Top Moments:
                                             </span>
                                             {rep.topMoments.map((m, mi) => {
-                                              const mPct = Math.round(
-                                                (m.verdict === 'SOUND_EV_PUNISH' ? m.deltaHind : m.deltaFog) * 100
-                                              );
-                                              const mSign = mPct >= 0 ? '+' : '';
-                                              const mAction = formatInflectionShortAction(
-                                                m.kind,
-                                                m.verdict,
-                                                m.headline,
-                                                m.deltaFog
-                                              );
+                                              const chipLabel = formatSetMomentChipLabel(m);
                                               return (
                                                 <button
                                                   key={`${m.battleId}-${m.tSec}-${mi}`}
@@ -20217,9 +20320,7 @@ export default function App() {
                                                       : 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/25'
                                                   }`}
                                                 >
-                                                  #{m.battleIndexInSet} vs {m.opponentLead} @{Math.round(m.tSec)}s •{' '}
-                                                  {mAction} ({mSign}
-                                                  {mPct}%)
+                                                  {chipLabel}
                                                 </button>
                                               );
                                             })}
@@ -21113,6 +21214,16 @@ export default function App() {
                           curve.length >= 2
                             ? curve.map((pt, i) => `${i === 0 ? 'M' : 'L'}${toX(pt.tSec).toFixed(1)},${toY(pt.wHind).toFixed(1)}`).join(' ')
                             : '';
+                        const gapPath =
+                          curve.length >= 2
+                            ? `${curve
+                                .map((pt, i) => `${i === 0 ? 'M' : 'L'}${toX(pt.tSec).toFixed(1)},${toY(pt.wFog).toFixed(1)}`)
+                                .join(' ')} ${curve
+                                .slice()
+                                .reverse()
+                                .map((pt) => `L${toX(pt.tSec).toFixed(1)},${toY(pt.wHind).toFixed(1)}`)
+                                .join(' ')} Z`
+                            : '';
                         const unlockedInfs =
                           modalVis.maxInflections > 0
                             ? modalAudit.inflections
@@ -21192,11 +21303,11 @@ export default function App() {
                               <div className="space-y-1">
                                 <div className="flex items-center justify-between gap-2 flex-wrap text-[9.5px] text-slate-300">
                                   <span className="flex items-center gap-1.5 flex-wrap font-semibold">
-                                    <span className="text-slate-400 font-bold">📈 Win Prob:</span>
-                                    <span className="text-emerald-400">● &gt;55% Ahead</span>
-                                    <span className="text-sky-400">● 45–55% Even</span>
-                                    <span className="text-rose-400">● &lt;45% Behind</span>
-                                    <span className="text-purple-400">┈┈ Hindsight</span>
+                                    <span className="text-slate-400 font-bold">📈 FoW Win %:</span>
+                                    <span className="text-emerald-400">● &gt;55%</span>
+                                    <span className="text-sky-400">● 45–55%</span>
+                                    <span className="text-rose-400">● &lt;45%</span>
+                                    <span className="text-purple-300 font-extrabold">┈┈ Hindsight (Full Team)</span>
                                   </span>
                                   <span className="flex items-center gap-1.5 text-slate-400 font-semibold">
                                     <span className="text-emerald-400">● Good</span>
@@ -21239,6 +21350,7 @@ export default function App() {
                                     </linearGradient>
                                   </defs>
                                   {fogAreaPath && <path d={fogAreaPath} fill={`url(#${areaGradId})`} stroke="none" />}
+                                  {gapPath && <path d={gapPath} fill="rgba(192, 132, 252, 0.18)" stroke="none" />}
                                   <line
                                     x1="4"
                                     y1={midY}
@@ -21248,25 +21360,35 @@ export default function App() {
                                     strokeDasharray="3 3"
                                     strokeWidth="1"
                                   />
-                                  {hindPath && (
-                                    <path
-                                      d={hindPath}
-                                      fill="none"
-                                      stroke="#c084fc"
-                                      strokeWidth="1.35"
-                                      strokeDasharray="4 3"
-                                      opacity="0.85"
-                                    />
-                                  )}
                                   {fogPath && (
                                     <path
                                       d={fogPath}
                                       fill="none"
                                       stroke={`url(#${strokeGradId})`}
-                                      strokeWidth="2.2"
+                                      strokeWidth="2.5"
                                       strokeLinecap="round"
                                       strokeLinejoin="round"
                                     />
+                                  )}
+                                  {hindPath && (
+                                    <>
+                                      <path
+                                        d={hindPath}
+                                        fill="none"
+                                        stroke="#020617"
+                                        strokeWidth="2.8"
+                                        strokeDasharray="5 5"
+                                        opacity="0.55"
+                                      />
+                                      <path
+                                        d={hindPath}
+                                        fill="none"
+                                        stroke="#d8b4fe"
+                                        strokeWidth="1.9"
+                                        strokeDasharray="5 5"
+                                        opacity="0.98"
+                                      />
+                                    </>
                                   )}
                                   {unlockedInfs.map((inf) => (
                                     <circle
@@ -22873,7 +22995,7 @@ export default function App() {
           color: activeTheme.textSecondaryHex
         }}
       >
-        SilphScope PvP v8.03 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
+        SilphScope PvP v8.04 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
       </footer>
         </>
       )}

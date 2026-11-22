@@ -93,8 +93,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "8.03"
-        const val APP_VERSION_CODE = 1803
+        const val APP_VERSION = "8.04"
+        const val APP_VERSION_CODE = 1804
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -6879,6 +6879,11 @@ class OverlayService : LifecycleService() {
         val deltaHind: Double = 0.0,
         val headline: String = "",
         val bestAltSummary: String = "",
+        val userPokemonName: String = "",
+        val oppPokemonName: String = "",
+        val userHpBeforePct: Int? = null,
+        val userShieldsBefore: Int? = null,
+        val moveName: String = "",
         val stateSnapshot: MidBattleCompactState? = null
     )
 
@@ -6903,13 +6908,31 @@ class OverlayService : LifecycleService() {
         val brilliantCount: Int = 0,
         val soundEvPunishCount: Int = 0,
         val shieldBlunders: Int = 0,
+        val overShieldCount: Int = 0,
+        val missedShieldCount: Int = 0,
         val swapBlunders: Int = 0,
         val timingLeakInflections: Int = 0,
         val estimatedWinsSwungByLeaks: Int = 0,
         val primaryHabit: String = "CHAMPIONSHIP_EXECUTION",
         val coachingHeadline: String = "",
         val coachingBullets: List<String> = emptyList(),
+        val setDeltaSummary: String = "",
+        val nextSetCue: String = "",
         val topMoments: List<SetHighlightMomentKt> = emptyList()
+    )
+
+    data class TeamStrategyPlaybookKt(
+        val totalBattles: Int = 0,
+        val wins: Int = 0,
+        val losses: Int = 0,
+        val recentBattlesCount: Int = 0,
+        val recentRecordLabel: String = "0W-0L",
+        val auditedBattlesCount: Int = 0,
+        val nextSetCue: String = "",
+        val shieldRuleLine: String = "",
+        val leadPlanLine: String = "",
+        val setTrendLine: String = "",
+        val timingAndThreatsLine: String = ""
     )
 
     data class AggregateWAEResult(
