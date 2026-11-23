@@ -23,9 +23,24 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v8.08',
+    codename: 'Post-Cutscene Zoom HP Corridors, Type-Effectiveness Fast-Move Lock & OCR Hardening',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Overhauls post-cutscene camera-zoom floating HP scanning with cross-side ownership arbitration and 1-sample expected-damage drain commits, ships sub-2.5s left-ROI type-effectiveness fast-move filtering, hardens opponent nameplate matching against clipped fuzzy hallucinations and false stat-callout mirroring, and adds conservative opponent AFK energy pausing.',
+    icon: '🎯',
+    accentColor: '#38BDF8',
+    highlights: [
+      'Post-Cutscene Zoom HP Corridors & Ownership Arbitrator (PixelScannerEngine.kt, OverlayService.kt, GitHubCloudSync.kt): Prevents zoomed defender HP bars from healing the attacker, catches transient 1-frame unshielded charged-move drains, and separates 0-shield scan misses from SHIELD_DESYNC',
+      'Type-Effectiveness Fast-Move Filter & Fast-Lock: Reads left-half Super Effective / Not Very Effective banners in fast combat to prune legal fast moves immediately across swaps',
+      'Nameplate Hardening & Slot-3 Rollback: Exact-over-fuzzy species priority, 1-edit active suffix matching, Lv51 Max CP feasibility gating, and complete provisional rollback restoration',
+      'Horizontal-First Stat-Stage Attribution, Single-Target Mirror Suppression & Shadow Alolan Muk Fast-Confirm',
+      'Conservative Opponent AFK Fast-Energy Pause (zero rollback) & Nightly Semver v8+ Tag Discovery Fix'
+    ]
+  },
+  {
     version: 'v8.07',
     codename: '25-Battle Exponential-Weighted Strategy Playbook, Habit Trajectory Coaching & 2-Set Trend Baseline',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Focuses Team Strategy Playbooks and Pre-Battle Lead scouting strictly on the newest 25 battles weighted via smooth 0.88^i exponential decay (~75% weight on the 2 most recent sets), introduces Habit Trajectory Awareness that celebrates resolved leaks instead of repeating stale advice, and upgrades Set Trends to Last 2 Sets vs. Prior 3 Sets per-set baselines.',
     icon: '🧭',

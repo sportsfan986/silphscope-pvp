@@ -2,6 +2,16 @@
 
 ---
 
+## v8.08 (2026-11-23) — Post-Cutscene Zoom HP Corridor Overhaul, Type-Effectiveness Fast-Move Lock & Telemetry Hardening
+
+- **Post-Cutscene Camera-Zoom HP Corridors, Cross-Side Ownership Arbitration & 1-Sample Drain Commit (`PixelScannerEngine.kt`, `OverlayService.kt`, `GitHubCloudSync.kt`)**: Dynamically expands ONLY the active defender's floating HP corridor/left-anchor during post-charge camera zoom/pan windows (`0.310w–0.715w` / `0.555h` for Opp, `0.018w–0.480w` / `0.760w` for Player), adds `arbitratePostCutsceneZoomHpOwnership()` so a zoomed defender HP bar cannot falsely overwrite the attacker's HP (e.g., Dragonite `5% → 59%`), enables 1-sample fast-commit when the post-cutscene drop matches unshielded expected charged damage, and classifies 0-shield zero-drop misses as `POST_CUTSCENE_HP_SCAN_MISS` instead of `SHIELD_DESYNC`.
+- **Left-ROI Type-Effectiveness Fast-Move Filter & Fast-Lock (`OverlayService.kt`)**: Adds debounced left-half (`screenXNorm <= 0.48f`) OCR detection of `"SUPER EFFECTIVE!"` / `"NOT VERY EFFECTIVE..."` combat banners outside charged-move cutscenes (`handleOcrFastEffectivenessLines`) and prunes incompatible opponent fast moves immediately (locking unique candidates such as `Rollout` or ruling out `Waterfall` in `<2.5s` across swaps).
+- **Opponent Nameplate Exact-Match Priority, Clipped-Suffix Guard & Slot-3 Rollback (`OverlayService.kt`)**: Prioritizes exact active-species matches over same-frame fuzzy OCR fragments in `handleOpponentLines`, upgrades `findPokemonInText` Step 3.5 to catch 1-edit clipped suffixes (`"rselia" → "cresselia"`), gates 4th-species/slot-3 overwrites on Lv51 Max CP feasibility, and restores `detectedOpponents[slotIdx]` on provisional 2-frame rollback.
+- **Horizontal-First Stat Callout Attribution, Mirror Suppression & Shadow Alolan Muk Fast-Confirm (`OverlayService.kt`, `PixelScannerEngine.kt`)**: Disambiguates stat-stage OCR callouts primarily by horizontal `screenXNorm` (preventing left-side `Acid Spray` `-2 DEF` banners from flipping onto the opponent), blocks spurious Layer-2 mirroring of recent single-target Layer-1 moves, and excludes Shadow Alolan Muk from purple-confounder gating with clean high-intensity early Aura lock.
+- **Conservative Opponent AFK Energy Pause & `v8+` Semver Tag Audit Fix (`OverlayService.kt`, `scripts/nightly-telemetry-audit.mjs`)**: Pauses further opponent fast-energy accumulation after `>= 8.0%` expected incoming damage with `<= 1%` observed HP drop (using a 4s 1%-noise decay window with zero rollback), and fixes nightly tag discovery from `git tag -l "v7*"` to semver-sorted `v[0-9]*`.
+
+---
+
 ## v8.07 (2026-11-22) — 25-Battle Exponential-Weighted Strategy Playbook, Habit Trajectory Coaching & 2-Set Trend Baseline
 
 - **25-Battle Window & Smooth `0.88^i` Weighting (`battleQuality.ts`, `TeamAndMetaEngine.kt`)**: Caps Teams-Tab `📋 Strategy Playbook` evaluation to the most recent **25 battles** (up to 5 GBL sets) using smooth per-battle exponential decay (`0.88^i`, concentrating `~75%` of total weight on the 2 most recent sets / 10 battles without artificial set-boundary cliffs) and updates playbook headers cleanly (`Last 25: 14W-11L · Last 2 Sets: 7W-3L`).

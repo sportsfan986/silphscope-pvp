@@ -2329,14 +2329,19 @@ internal fun OverlayService.detectFloatingHpBarPct(
     screen: Bitmap,
     searchRect: Rect,
     fullScreenWidth: Int,
-    isOpponent: Boolean = true
+    isOpponent: Boolean = true,
+    postCutsceneDefenderZoom: Boolean = false
 ): Int {
     if (isOpponent) {
         sampledOppHasPendingDmg = false
         sampledOppPendingDmgPct = 0
+        sampledOppHpLeftX = -1
+        sampledOppHpRightX = -1
     } else {
         sampledPlayerHasPendingDmg = false
         sampledPlayerPendingDmgPct = 0
+        sampledPlayerHpLeftX = -1
+        sampledPlayerHpRightX = -1
     }
     return try {
         val left = searchRect.left.coerceIn(0, screen.width - 1)
@@ -2357,17 +2362,17 @@ internal fun OverlayService.detectFloatingHpBarPct(
         val maxFillH = max(26, (fullScreenWidth * 0.028f).toInt())
 
         // Expected left-edge X anchor in full-screen coordinates (relX = absX - left)
-        // v7.05: Expanded absAnchorMaxX for Mega Master League pulled-back camera angles where opponent
-        // HP bars start up to 0.665w (e.g. Keldeo vs Dialga-O/Lugia) and player bars start up to 0.230w (Primal Kyogre).
+        // v7.05 / v8.08: Expanded absAnchorMaxX/MinX during post-cutscene camera zoom pans so zoomed defender HP bars
+        // shifting across center-screen (e.g. player bar at 0.394w..0.676w, opp bar at 0.363w..0.647w) remain detectable.
         val absAnchorMinX = if (isOpponent) {
-            (fullScreenWidth * 0.400f).toInt()
+            (fullScreenWidth * if (postCutsceneDefenderZoom) 0.310f else 0.400f).toInt()
         } else {
             (fullScreenWidth * 0.018f).toInt()
         }
         val absAnchorMaxX = if (isOpponent) {
             (fullScreenWidth * 0.715f).toInt()
         } else {
-            (fullScreenWidth * 0.260f).toInt()
+            (fullScreenWidth * if (postCutsceneDefenderZoom) 0.480f else 0.260f).toInt()
         }
         val relAnchorMinX = (absAnchorMinX - left).coerceIn(0, cw - 1)
         val relAnchorMaxX = (absAnchorMaxX - left).coerceIn(relAnchorMinX, cw - 1)
@@ -2971,14 +2976,22 @@ internal fun OverlayService.detectFloatingHpBarPct(
             ((medianPendingW.toFloat() / medianFullInteriorW.toFloat()) * 100f).roundToInt().coerceIn(1, 35)
         } else 0
         val medianRowY = top + validCluster[validCluster.size / 2].ry
+        val sortedValidLb: List<Int> = validCluster.map { it.leftBorderX }.sorted()
+        val sortedValidRb: List<Int> = validCluster.map { it.rightBorderX }.sorted()
+        val medianAbsLeftX = left + sortedValidLb[sortedValidLb.size / 2]
+        val medianAbsRightX = left + sortedValidRb[sortedValidRb.size / 2]
         if (isOpponent) {
             sampledOppHasPendingDmg = hasPendingDmg
             sampledOppPendingDmgPct = pendingPct
             sampledOppHpRowY = medianRowY
+            sampledOppHpLeftX = medianAbsLeftX
+            sampledOppHpRightX = medianAbsRightX
         } else {
             sampledPlayerHasPendingDmg = hasPendingDmg
             sampledPlayerPendingDmgPct = pendingPct
             sampledPlayerHpRowY = medianRowY
+            sampledPlayerHpLeftX = medianAbsLeftX
+            sampledPlayerHpRightX = medianAbsRightX
         }
         return ((medianWFill.toFloat() / medianFullInteriorW.toFloat()) * 100f).roundToInt().coerceIn(1, 100)
         }
@@ -3004,7 +3017,15 @@ internal fun OverlayService.detectFloatingHpBarPct(
         }
         fullHp
     } catch (_: Exception) {
-        if (isOpponent) sampledOppHpRowY = -1 else sampledPlayerHpRowY = -1
+        if (isOpponent) {
+            sampledOppHpRowY = -1
+            sampledOppHpLeftX = -1
+            sampledOppHpRightX = -1
+        } else {
+            sampledPlayerHpRowY = -1
+            sampledPlayerHpLeftX = -1
+            sampledPlayerHpRightX = -1
+        }
         -1
     }
 }
@@ -3100,10 +3121,13 @@ internal fun OverlayService.scanOpponent3dShadowAura(
     oppBaseSpecies: String,
     isUserActiveShadow: Boolean,
     userFastMoveName: String,
-    nowMs: Long
+    nowMs: Long,
+    oppDisplayName: String = ""
 ): ShadowAuraScanSample {
     val normSpecies = oppBaseSpecies.trim().lowercase()
-    val isPurpleConf = normSpecies in PURPLE_OR_SHADOW_CONF_SPECIES
+    val displayLower = oppDisplayName.trim().lowercase()
+    val isAlolanMuk = normSpecies == "muk" && displayLower.contains("alolan")
+    val isPurpleConf = (normSpecies in PURPLE_OR_SHADOW_CONF_SPECIES) && !isAlolanMuk
 
     val activeUserLower = (activeUserPokemonName ?: "").lowercase()
     val isFgGalarianMoltres = activeUserLower.contains("moltres") && activeUserLower.contains("galarian")

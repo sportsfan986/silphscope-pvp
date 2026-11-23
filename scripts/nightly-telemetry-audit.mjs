@@ -1533,16 +1533,22 @@ async function main() {
     commits: [],
   };
   try {
-    const tagListRes = spawnSync("git", ["tag", "-l", "v7*"], { cwd: ROOT_DIR, encoding: "utf8", windowsHide: true });
-    const allTags = (tagListRes.stdout || "").split(/\r?\n/).map((t) => t.trim()).filter(Boolean);
+    const tagListRes = spawnSync("git", ["tag", "-l", "v[0-9]*"], { cwd: ROOT_DIR, encoding: "utf8", windowsHide: true });
+    const allTags = (tagListRes.stdout || "")
+      .split(/\r?\n/)
+      .map((t) => t.trim())
+      .filter((t) => /^v\d+\.\d+$/i.test(t));
     const sortedTags = allTags.sort((a, b) => parseVersionNum(b) - parseVersionNum(a));
     const highestTag = sortedTags[0] || `v${currentVersion}`;
     unreleasedCommitsAudit.latestReleaseTag = highestTag;
 
     const baseVerStr = highestTag.replace(/^v/i, "");
     const [majStr, minStr] = baseVerStr.split(".");
-    const nextMin = (parseInt(minStr || "0", 10) + 1).toString().padStart(2, "0");
-    unreleasedCommitsAudit.suggestedNextVersion = `v${majStr || "7"}.${nextMin}`;
+    const parsedMaj = parseInt(majStr || "8", 10);
+    const parsedMin = parseInt(minStr || "0", 10);
+    const nextMaj = parsedMin >= 99 ? parsedMaj + 1 : parsedMaj;
+    const nextMin = parsedMin >= 99 ? "00" : (parsedMin + 1).toString().padStart(2, "0");
+    unreleasedCommitsAudit.suggestedNextVersion = `v${nextMaj}.${nextMin}`;
 
     const logRes = spawnSync("git", ["log", `${highestTag}..HEAD`, "--pretty=format:%h|%an|%s|%cI"], {
       cwd: ROOT_DIR,

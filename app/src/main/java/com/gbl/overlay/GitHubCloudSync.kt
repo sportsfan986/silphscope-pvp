@@ -2252,29 +2252,52 @@ internal fun OverlayService.Companion.detectBattleAnomaliesStatic(
             val wasShielded = ev.shielded == true
 
             if (hpBefore != null && hpAfter != null && actualDrop != null) {
+                val defShieldsBefore = if (isUser) prevOppShields else prevUserShields
+                val defShieldsAfter = if (isUser) ev.oppShieldsRemaining else ev.userShieldsRemaining
                 if (!wasShielded && hpBefore >= 20 && (expectedDmg == null || expectedDmg >= 15) && actualDrop <= 2) {
-                    val thumb = if (attachedHighScreenshots < 3 && !ev.hudThumbnailWebpBase64.isNullOrBlank()) {
-                        attachedHighScreenshots++
-                        ev.hudThumbnailWebpBase64
-                    } else null
-                    anomalies.add(
-                        BattleAnomalyRecord(
-                            type = "SHIELD_DESYNC",
-                            severity = "HIGH",
-                            tSec = ev.t,
-                            actor = ev.actor,
-                            species = attackerSpecies,
-                            moveName = moveName,
-                            hpBeforePct = hpBefore,
-                            hpAfterPct = hpAfter,
-                            actualHpDropPct = actualDrop,
-                            expectedDmgPct = expectedDmg,
-                            shieldsBefore = if (isUser) prevOppShields else prevUserShields,
-                            shieldsAfter = if (isUser) ev.oppShieldsRemaining else ev.userShieldsRemaining,
-                            detail = "Unshielded $moveName from ${ev.actor.uppercase()} $attackerSpecies caused only ${actualDrop}% HP drop (${hpBefore}% -> ${hpAfter}%, expected ~${expectedDmg ?: "?"}%) without shield decrement",
-                            screenshotWebpBase64 = thumb
+                    val zeroShieldsAvailable = defShieldsBefore != null && defShieldsBefore <= 0
+                    if (zeroShieldsAvailable) {
+                        anomalies.add(
+                            BattleAnomalyRecord(
+                                type = "POST_CUTSCENE_HP_SCAN_MISS",
+                                severity = "WARN",
+                                tSec = ev.t,
+                                actor = ev.actor,
+                                species = attackerSpecies,
+                                moveName = moveName,
+                                hpBeforePct = hpBefore,
+                                hpAfterPct = hpAfter,
+                                actualHpDropPct = actualDrop,
+                                expectedDmgPct = expectedDmg,
+                                shieldsBefore = defShieldsBefore,
+                                shieldsAfter = defShieldsAfter,
+                                detail = "Unshielded $moveName from ${ev.actor.uppercase()} $attackerSpecies logged ${actualDrop}% HP drop (${hpBefore}% -> ${hpAfter}%, expected ~${expectedDmg ?: "?"}%) with 0 shields remaining (post-cutscene HP bar scan miss)"
+                            )
                         )
-                    )
+                    } else {
+                        val thumb = if (attachedHighScreenshots < 3 && !ev.hudThumbnailWebpBase64.isNullOrBlank()) {
+                            attachedHighScreenshots++
+                            ev.hudThumbnailWebpBase64
+                        } else null
+                        anomalies.add(
+                            BattleAnomalyRecord(
+                                type = "SHIELD_DESYNC",
+                                severity = "HIGH",
+                                tSec = ev.t,
+                                actor = ev.actor,
+                                species = attackerSpecies,
+                                moveName = moveName,
+                                hpBeforePct = hpBefore,
+                                hpAfterPct = hpAfter,
+                                actualHpDropPct = actualDrop,
+                                expectedDmgPct = expectedDmg,
+                                shieldsBefore = defShieldsBefore,
+                                shieldsAfter = defShieldsAfter,
+                                detail = "Unshielded $moveName from ${ev.actor.uppercase()} $attackerSpecies caused only ${actualDrop}% HP drop (${hpBefore}% -> ${hpAfter}%, expected ~${expectedDmg ?: "?"}%) without shield decrement",
+                                screenshotWebpBase64 = thumb
+                            )
+                        )
+                    }
                 } else if (wasShielded && actualDrop >= 12 && hpAfter > 0) {
                     anomalies.add(
                         BattleAnomalyRecord(
