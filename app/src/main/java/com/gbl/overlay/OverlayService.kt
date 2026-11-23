@@ -93,8 +93,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "8.06"
-        const val APP_VERSION_CODE = 1806
+        const val APP_VERSION = "8.07"
+        const val APP_VERSION_CODE = 1807
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -6941,10 +6941,13 @@ class OverlayService : LifecycleService() {
 
     data class TeamStrategyPlaybookKt(
         val totalBattles: Int = 0,
+        val windowBattlesCount: Int = 0,
         val wins: Int = 0,
         val losses: Int = 0,
+        val windowRecordLabel: String = "0W-0L",
         val recentBattlesCount: Int = 0,
         val recentRecordLabel: String = "0W-0L",
+        val headerSummaryLabel: String = "",
         val auditedBattlesCount: Int = 0,
         val nextSetCue: String = "",
         val shieldRuleLine: String = "",
@@ -25415,16 +25418,28 @@ class OverlayService : LifecycleService() {
                     } catch (_: Exception) {
                         emptyList()
                     }
-                    val matchedEntries: List<BattleLogEntry> = allEntries.filter { b ->
-                        b.presetId == p.id || (
-                            b.presetId.isBlank() &&
-                                b.userPokemon.size >= 3 &&
-                                p.pokemon.size >= 3 &&
-                                b.userPokemon.take(3).zip(p.pokemon.take(3)).all { (a, m) ->
-                                    a.equals(m.name, ignoreCase = true)
-                                }
-                            )
-                    }
+                    val matchedEntries: List<BattleLogEntry> = allEntries
+                        .filter { b ->
+                            b.presetId == p.id || (
+                                b.presetId.isBlank() &&
+                                    b.userPokemon.size >= 3 &&
+                                    p.pokemon.size >= 3 &&
+                                    b.userPokemon.take(3).zip(p.pokemon.take(3)).all { (a, m) ->
+                                        a.equals(m.name, ignoreCase = true)
+                                    }
+                                )
+                        }
+                        .sortedByDescending { it.timestampMs }
+                        .take(25)
+                        .map { b ->
+                            if (b.coachAudit == null && b.timelineEvents.isNotEmpty()) {
+                                resolveEntryCoachAuditStatic(b, p.pokemon, b.timelineEvents)?.let { audit ->
+                                    b.copy(coachAudit = audit)
+                                } ?: b
+                            } else {
+                                b
+                            }
+                        }
                     val card = OverlayService.computePreBattleLeadAdviceCardStatic(
                         preset = p,
                         activeUserSlotIdx = activeUserSlotIdx,

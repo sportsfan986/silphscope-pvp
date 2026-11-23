@@ -6577,15 +6577,15 @@ export function computePreBattleLeadAdviceCard(params: {
     string,
     { displayName: string; w: number; l: number; winW: number; lossW: number }
   >();
-  const sortedPresetLogs = [...(params.matchedPresetLogs || [])].sort(
-    (a, b) => (b.timestampMs || 0) - (a.timestampMs || 0)
-  );
+  const sortedPresetLogs = [...(params.matchedPresetLogs || [])]
+    .sort((a, b) => (b.timestampMs || 0) - (a.timestampMs || 0))
+    .slice(0, 25);
   sortedPresetLogs.forEach((entry, idx) => {
     const rawLead = (entry.opponents?.[0] || "").trim();
     const low = rawLead.toLowerCase();
     if (!rawLead || low === "waiting..." || low === "unknown" || low === "opponent") return;
     const baseKey = extractBaseSpeciesKey(rawLead).toLowerCase() || low;
-    const weight = Math.pow(0.85, Math.min(30, idx));
+    const weight = Math.pow(0.88, idx);
     const rec = leadRecByBase.get(baseKey) || {
       displayName: rawLead,
       w: 0,
@@ -6608,7 +6608,9 @@ export function computePreBattleLeadAdviceCard(params: {
   const troubleEntry = Array.from(leadRecByBase.entries())
     .filter(
       ([baseK, st]) =>
-        !topMetaKeys.has(baseK) && (st.l > st.w || (st.l === st.w && st.l >= 2 && st.lossW >= st.winW))
+        !topMetaKeys.has(baseK) &&
+        st.lossW > st.winW &&
+        (st.l > st.w || (st.l === st.w && st.l >= 2 && st.lossW >= st.winW * 1.15))
     )
     .sort((a, b) => (b[1].lossW - b[1].winW * 0.85) - (a[1].lossW - a[1].winW * 0.85))[0];
 

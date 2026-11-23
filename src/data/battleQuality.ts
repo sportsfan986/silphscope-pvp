@@ -4427,10 +4427,13 @@ export interface SetCoachAuditReport {
 
 export interface TeamStrategyPlaybook {
   totalBattles: number;
+  windowBattlesCount: number;
   wins: number;
   losses: number;
+  windowRecordLabel: string;
   recentBattlesCount: number;
   recentRecordLabel: string;
+  headerSummaryLabel: string;
   auditedBattlesCount: number;
   nextSetCue: string;
   shieldRuleLine: string;
@@ -4946,13 +4949,99 @@ export function computeTeamStrategyPlaybook(params: {
   const arch = (params.archetype || 'ABC').toUpperCase();
 
   const newestFirst = [...rawEntries].sort((a, b) => (b.timestampMs || 0) - (a.timestampMs || 0));
-  const oldestFirst = [...newestFirst].reverse();
-  const newestTs = newestFirst[0]?.timestampMs || Date.now();
+  const windowEntries = newestFirst.slice(0, 25);
+  const windowCount = windowEntries.length;
+  const recentEntries = windowEntries.slice(0, Math.min(10, windowCount));
+  const priorEntries = windowEntries.slice(10);
+  const latest5Entries = windowEntries.slice(0, Math.min(5, windowCount));
+
+  type PlaybookEntry = (typeof windowEntries)[number];
+  const summarizePlaybookBlock = (block: PlaybookEntry[]) => {
+    let bWins = 0;
+    let bLosses = 0;
+    let auditedBattles = 0;
+    let eligibleThrows = 0;
+    let optThrows = 0;
+    let avoidableTurnsLeaked = 0;
+    let blunders = 0;
+    let inaccuracies = 0;
+    let brilliants = 0;
+    let overShields = 0;
+    let missedShields = 0;
+    let swapBlunders = 0;
+
+    for (const b of block) {
+      const r = String(b.result || '').toUpperCase();
+      if (r === 'WIN') bWins++;
+      else if (r === 'LOSS') bLosses++;
+
+      const audit = b.coachAudit;
+      if (!audit) continue;
+      auditedBattles++;
+
+      const mt = audit.moveTiming;
+      if (mt.eligibleCount > 0) {
+        eligibleThrows += mt.eligibleCount;
+        optThrows += mt.optimalCount + mt.tacticalOverrideCount;
+      }
+      avoidableTurnsLeaked += mt.avoidableTurnsLeaked || 0;
+
+      for (const inf of audit.inflections || []) {
+        const isErr = inf.verdict === 'BLUNDER' || inf.verdict === 'INACCURACY';
+        if (inf.verdict === 'BLUNDER') blunders++;
+        else if (inf.verdict === 'INACCURACY') inaccuracies++;
+        else if (inf.verdict === 'BRILLIANT') brilliants++;
+
+        if (inf.kind === 'SHIELD' && isErr) overShields++;
+        else if (inf.kind === 'NO_SHIELD' && isErr) missedShields++;
+        else if (inf.kind === 'SWAP' && isErr) swapBlunders++;
+      }
+    }
+
+    const timingPct = eligibleThrows > 0 ? Math.round((optThrows * 100) / eligibleThrows) : -1;
+    let grade: 'S' | 'A' | 'B' | 'C' | 'D' | 'N/A' = 'N/A';
+    if (auditedBattles > 0) {
+      const penPer5 =
+        ((blunders * 22 + inaccuracies * 9 + avoidableTurnsLeaked * 4 - brilliants * 4) * 5) /
+        auditedBattles;
+      const score = Math.max(0, Math.min(100, Math.round(100 - penPer5)));
+      grade = score >= 92 ? 'S' : score >= 80 ? 'A' : score >= 66 ? 'B' : score >= 50 ? 'C' : 'D';
+    }
+    const overPerSet = auditedBattles > 0 ? (overShields * 5) / auditedBattles : 0;
+    const missedPerSet = auditedBattles > 0 ? (missedShields * 5) / auditedBattles : 0;
+    const leakedPerSet = auditedBattles > 0 ? (avoidableTurnsLeaked * 5) / auditedBattles : 0;
+
+    return {
+      count: block.length,
+      wins: bWins,
+      losses: bLosses,
+      auditedBattles,
+      eligibleThrows,
+      optThrows,
+      avoidableTurnsLeaked,
+      timingPct,
+      grade,
+      overShields,
+      missedShields,
+      swapBlunders,
+      overPerSet,
+      missedPerSet,
+      leakedPerSet
+    };
+  };
+
+  const recentBlock = summarizePlaybookBlock(recentEntries);
+  const priorBlock = summarizePlaybookBlock(priorEntries);
+  const latest5Block = summarizePlaybookBlock(latest5Entries);
+  const priorMidBlock = summarizePlaybookBlock(windowEntries.slice(5));
+  const winBlock = summarizePlaybookBlock(windowEntries);
 
   let wins = 0;
   let losses = 0;
-  let recentW = 0;
-  let recentL = 0;
+  const recentW = recentBlock.wins;
+  const recentL = recentBlock.losses;
+  const latest5W = latest5Block.wins;
+  const latest5L = latest5Block.losses;
   let auditedBattlesCount = 0;
 
   let favW = 0,
@@ -4961,6 +5050,12 @@ export function computeTeamStrategyPlaybook(params: {
     neuL = 0,
     negW = 0,
     negL = 0;
+  let favWinW = 0,
+    favLossW = 0,
+    negWinW = 0,
+    negLossW = 0;
+  let recentFavW = 0,
+    recentFavL = 0;
   let earlySwapBadW = 0,
     earlySwapGoodW = 0;
 
@@ -4970,6 +5065,10 @@ export function computeTeamStrategyPlaybook(params: {
     smartW: 0,
     overRaw: 0,
     missedRaw: 0,
+    overRecentRaw: 0,
+    overPriorRaw: 0,
+    missedRecentRaw: 0,
+    missedPriorRaw: 0,
     overHpWSum: 0,
     missedHpWSum: 0
   }));
@@ -4979,16 +5078,14 @@ export function computeTeamStrategyPlaybook(params: {
 
   let timingOptW = 0;
   let timingEligW = 0;
-  let timingLeakedW = 0;
-  const timingLeakBySpot = new Map<string, { w: number; opp: string; mon: string; turns: number }>();
-  const oppStats = new Map<string, { name: string; w: number; l: number; winW: number; lossW: number }>();
-
-  const recentSlice = newestFirst.slice(0, Math.min(10, newestFirst.length));
-  recentSlice.forEach((b) => {
-    const r = String(b.result || '').toUpperCase();
-    if (r === 'WIN') recentW++;
-    else if (r === 'LOSS') recentL++;
-  });
+  const timingLeakBySpot = new Map<
+    string,
+    { w: number; recentW: number; opp: string; mon: string; turns: number; recentTurns: number }
+  >();
+  const oppStats = new Map<
+    string,
+    { name: string; w: number; l: number; recentW: number; recentL: number; winW: number; lossW: number }
+  >();
 
   const findSlotIdx = (monName?: string | null, fallbackIdx = 0): number => {
     const k = cleanSpeciesKey(monName);
@@ -4999,10 +5096,9 @@ export function computeTeamStrategyPlaybook(params: {
     return fallbackIdx >= 0 && fallbackIdx <= 2 ? fallbackIdx : 0;
   };
 
-  newestFirst.forEach((entry, i) => {
-    const setLag = Math.floor(i / 5);
-    const daysAgo = Math.max(0, (newestTs - (entry.timestampMs || newestTs)) / 86400000);
-    const w = Math.pow(0.65, setLag) * Math.pow(0.88, Math.min(14, daysAgo));
+  windowEntries.forEach((entry, i) => {
+    const isRecent2Sets = i < 10;
+    const w = Math.pow(0.88, i);
 
     const resU = String(entry.result || '').toUpperCase();
     const isWin = resU === 'WIN';
@@ -5012,11 +5108,23 @@ export function computeTeamStrategyPlaybook(params: {
 
     const lmU = String(entry.leadMatchup || 'NEUTRAL').toUpperCase();
     if (lmU === 'FAVORABLE') {
-      if (isWin) favW++;
-      else if (isLoss) favL++;
+      if (isWin) {
+        favW++;
+        favWinW += w;
+        if (isRecent2Sets) recentFavW++;
+      } else if (isLoss) {
+        favL++;
+        favLossW += w;
+        if (isRecent2Sets) recentFavL++;
+      }
     } else if (lmU === 'NEGATIVE') {
-      if (isWin) negW++;
-      else if (isLoss) negL++;
+      if (isWin) {
+        negW++;
+        negWinW += w;
+      } else if (isLoss) {
+        negL++;
+        negLossW += w;
+      }
     } else {
       if (isWin) neuW++;
       else if (isLoss) neuL++;
@@ -5027,13 +5135,23 @@ export function computeTeamStrategyPlaybook(params: {
       const oppK = cleanSpeciesKey(rawOpp);
       if (!oppK || seenOpps.has(oppK)) continue;
       seenOpps.add(oppK);
-      const cur = oppStats.get(oppK) || { name: rawOpp.trim(), w: 0, l: 0, winW: 0, lossW: 0 };
+      const cur = oppStats.get(oppK) || {
+        name: rawOpp.trim(),
+        w: 0,
+        l: 0,
+        recentW: 0,
+        recentL: 0,
+        winW: 0,
+        lossW: 0
+      };
       if (isWin) {
         cur.w++;
         cur.winW += w;
+        if (isRecent2Sets) cur.recentW++;
       } else if (isLoss) {
         cur.l++;
         cur.lossW += w;
+        if (isRecent2Sets) cur.recentL++;
       }
       oppStats.set(oppK, cur);
     }
@@ -5046,18 +5164,23 @@ export function computeTeamStrategyPlaybook(params: {
     if (mt.eligibleCount > 0) {
       timingEligW += mt.eligibleCount * w;
       timingOptW += (mt.optimalCount + mt.tacticalOverrideCount) * w;
-      timingLeakedW += mt.avoidableTurnsLeaked * w;
       for (const th of mt.throws || []) {
         if ((th.verdict === 'ALIGNMENT_LEAK' || th.verdict === 'SUBOPTIMAL') && th.avoidableTurnsLeaked > 0) {
           const k = `${th.oppSpecies}_${th.moveName}`;
           const prevT = timingLeakBySpot.get(k) || {
             w: 0,
+            recentW: 0,
             opp: th.oppSpecies || 'Opp',
             mon: th.moveName || 'Charged',
-            turns: 0
+            turns: 0,
+            recentTurns: 0
           };
           prevT.w += th.avoidableTurnsLeaked * w;
           prevT.turns += th.avoidableTurnsLeaked;
+          if (isRecent2Sets) {
+            prevT.recentW += th.avoidableTurnsLeaked * w;
+            prevT.recentTurns += th.avoidableTurnsLeaked;
+          }
           timingLeakBySpot.set(k, prevT);
         }
       }
@@ -5073,6 +5196,8 @@ export function computeTeamStrategyPlaybook(params: {
         if (isErr) {
           st.overW += w;
           st.overRaw++;
+          if (isRecent2Sets) st.overRecentRaw++;
+          else st.overPriorRaw++;
           const hpB = snap && typeof snap.uHp?.[snap.uIdx] === 'number' ? snap.uHp[snap.uIdx] : 50;
           st.overHpWSum += hpB * w;
           if (lmU === 'FAVORABLE' && isLoss) favLossOverSlotW[sIdx] += w;
@@ -5082,6 +5207,8 @@ export function computeTeamStrategyPlaybook(params: {
       } else if (inf.kind === 'NO_SHIELD' && isErr) {
         st.missedW += w;
         st.missedRaw++;
+        if (isRecent2Sets) st.missedRecentRaw++;
+        else st.missedPriorRaw++;
         const hpM = snap && typeof snap.uHp?.[snap.uIdx] === 'number' ? snap.uHp[snap.uIdx] : 35;
         st.missedHpWSum += hpM * w;
         if (lmU === 'FAVORABLE' && isLoss) favLossMissedSlotW[sIdx] += w;
@@ -5100,12 +5227,46 @@ export function computeTeamStrategyPlaybook(params: {
     }
   });
 
-  // Module 1: Shield Allocation Rule
+  // Habit Trajectory Awareness (compare i < 10 vs i >= 10 when both sides have audited battles)
+  const hasPriorAudited =
+    windowCount > 10 && recentBlock.auditedBattles >= 3 && priorBlock.auditedBattles >= 2;
+  const isOverCleaned = (s: number): boolean =>
+    hasPriorAudited &&
+    ((slotStats[s].overRecentRaw === 0 && slotStats[s].overPriorRaw >= 2) ||
+      (slotStats[s].overRecentRaw <= 1 && recentBlock.auditedBattles >= 6 && slotStats[s].overPriorRaw >= 4));
+  const isMissCleaned = (s: number): boolean =>
+    hasPriorAudited &&
+    ((slotStats[s].missedRecentRaw === 0 && slotStats[s].missedPriorRaw >= 2) ||
+      (slotStats[s].missedRecentRaw <= 1 && recentBlock.auditedBattles >= 6 && slotStats[s].missedPriorRaw >= 4));
+
+  const activeOverScore = [0, 1, 2].map((s) => (isOverCleaned(s) ? 0 : slotStats[s].overW));
+  const activeMissScore = [0, 1, 2].map((s) => (isMissCleaned(s) ? 0 : slotStats[s].missedW));
+
+  let bestCleanedPrior = 0;
+  let bestCleanedNote = '';
+  for (let s = 0; s < 3; s++) {
+    if (isOverCleaned(s) && slotStats[s].overPriorRaw > bestCleanedPrior) {
+      bestCleanedPrior = slotStats[s].overPriorRaw;
+      bestCleanedNote = `${slotNames[s]} over-shielding cleaned up (${slotStats[s].overRecentRaw}x last 2 sets vs ${slotStats[s].overPriorRaw}x prior)`;
+    }
+    if (isMissCleaned(s) && slotStats[s].missedPriorRaw > bestCleanedPrior) {
+      bestCleanedPrior = slotStats[s].missedPriorRaw;
+      bestCleanedNote = `${slotNames[s]} missed shields cleaned up (${slotStats[s].missedRecentRaw}x last 2 sets vs ${slotStats[s].missedPriorRaw}x prior)`;
+    }
+  }
+  const anyShieldCleaned = bestCleanedNote.length > 0;
+  const isTimingCleaned =
+    hasPriorAudited &&
+    priorBlock.leakedPerSet >= 2.5 &&
+    recentBlock.leakedPerSet <= 0.8 &&
+    recentBlock.timingPct >= 0;
+
+  // Module 1: Shield Allocation Rule (Active-Habit Prioritized)
   let overIdx = 0;
   let missedIdx = 2;
   for (let s = 0; s < 3; s++) {
-    if (slotStats[s].overW > slotStats[overIdx].overW) overIdx = s;
-    if (slotStats[s].missedW > slotStats[missedIdx].missedW) missedIdx = s;
+    if (activeOverScore[s] > activeOverScore[overIdx]) overIdx = s;
+    if (activeMissScore[s] > activeMissScore[missedIdx]) missedIdx = s;
   }
   const overSt = slotStats[overIdx];
   const missSt = slotStats[missedIdx];
@@ -5113,73 +5274,120 @@ export function computeTeamStrategyPlaybook(params: {
   for (let s = 0; s < 3; s++) {
     if (
       s !== overIdx &&
-      slotStats[s].missedRaw >= 2 &&
-      (altMissIdx < 0 || slotStats[s].missedW > slotStats[altMissIdx].missedW)
+      !isMissCleaned(s) &&
+      activeMissScore[s] > 0 &&
+      (slotStats[s].missedRecentRaw >= 1 || slotStats[s].missedRaw >= 2) &&
+      (altMissIdx < 0 || activeMissScore[s] > activeMissScore[altMissIdx])
     ) {
       altMissIdx = s;
     }
   }
+
+  const fmtLeakCount = (recentCnt: number, totalCnt: number): string =>
+    windowCount > 10 && recentCnt >= 2
+      ? `🔥 ${recentCnt}x in last 2 sets (${totalCnt}x/${windowCount}G)`
+      : `${totalCnt}x`;
+  const cleanedTail = anyShieldCleaned ? ` · ✅ ${bestCleanedNote}` : '';
+
   let shieldRuleLine = '';
-  if (overSt.overW > 0 && missSt.missedW > 0 && overIdx === missedIdx) {
+  if (activeOverScore[overIdx] > 0 && activeMissScore[missedIdx] > 0 && overIdx === missedIdx) {
     const avgOverHp = Math.round(overSt.overHpWSum / Math.max(0.01, overSt.overW));
     const avgMissHp = Math.round(missSt.missedHpWSum / Math.max(0.01, missSt.missedW));
+    const overLbl = fmtLeakCount(overSt.overRecentRaw, overSt.overRaw);
+    const missLbl = fmtLeakCount(missSt.missedRecentRaw, missSt.missedRaw);
     const altSuffix =
       altMissIdx >= 0
         ? `; also keep ≥1S for ${slotNames[altMissIdx]} (${slotStats[altMissIdx].missedRaw}x missed)`
         : '';
     if (avgOverHp > avgMissHp + 8) {
-      shieldRuleLine = `${slotNames[overIdx]} shield-timing flip: tank early hits while healthy (${overSt.overRaw}x over-shielded at avg ${avgOverHp}% HP) so you save that shield for KO range (${missSt.missedRaw}x dropped holding shields at avg ${avgMissHp}% HP)${altSuffix}.`;
+      shieldRuleLine = `${slotNames[overIdx]} shield-timing flip: tank early hits while healthy (${overLbl} at avg ${avgOverHp}% HP) so you save that shield for KO range (${missLbl} dropped holding shields at avg ${avgMissHp}% HP)${altSuffix}${cleanedTail}.`;
     } else {
       const altShort = altMissIdx >= 0 ? `; also keep ≥1S for ${slotNames[altMissIdx]}` : '';
-      shieldRuleLine = `${slotNames[overIdx]} shield selection (${overSt.overRaw}x bait/chip shields at avg ${avgOverHp}% HP vs ${missSt.missedRaw}x unshielded nukes holding shields): tank low-threat moves above ~55% HP and shield nuke move counts${altShort}.`;
+      shieldRuleLine = `${slotNames[overIdx]} shield selection (${overLbl} bait/chip shields at avg ${avgOverHp}% HP vs ${missLbl} unshielded nukes holding shields): tank low-threat moves above ~55% HP and shield nuke move counts${altShort}${cleanedTail}.`;
     }
-  } else if (overSt.overW > 0 && missSt.missedW > 0) {
+  } else if (activeOverScore[overIdx] > 0 && activeMissScore[missedIdx] > 0) {
     const avgOverHp = Math.round(overSt.overHpWSum / Math.max(0.01, overSt.overW));
-    shieldRuleLine = `Cap ${slotNames[overIdx]} at 0–1S (${overSt.overRaw}x over-shielded, avg ${avgOverHp}% HP) and reserve shields for ${slotNames[missedIdx]} (${missSt.missedRaw}x dropped holding shields).`;
-  } else if (overSt.overW > 0) {
+    const overLbl = fmtLeakCount(overSt.overRecentRaw, overSt.overRaw);
+    const missLbl = fmtLeakCount(missSt.missedRecentRaw, missSt.missedRaw);
+    shieldRuleLine = `Cap ${slotNames[overIdx]} at 0–1S (${overLbl}, avg ${avgOverHp}% HP) and reserve shields for ${slotNames[missedIdx]} (${missLbl} dropped holding shields)${cleanedTail}.`;
+  } else if (activeOverScore[overIdx] > 0) {
     const avgOverHp = Math.round(overSt.overHpWSum / Math.max(0.01, overSt.overW));
+    const overLbl = fmtLeakCount(overSt.overRecentRaw, overSt.overRaw);
     const beneficiary = overIdx === 2 ? slotNames[1] : slotNames[2];
-    shieldRuleLine = `${slotNames[overIdx]} over-shielded ${overSt.overRaw}x (avg ${avgOverHp}% HP) — tank non-lethal hits above 45% HP so ${beneficiary} keeps ≥1S.`;
-  } else if (missSt.missedW > 0) {
+    shieldRuleLine = `${slotNames[overIdx]} over-shielded ${overLbl} (avg ${avgOverHp}% HP) — tank non-lethal hits above 45% HP so ${beneficiary} keeps ≥1S${cleanedTail}.`;
+  } else if (activeMissScore[missedIdx] > 0) {
     const avgMissHp = Math.round(missSt.missedHpWSum / Math.max(0.01, missSt.missedW));
-    shieldRuleLine = `${slotNames[missedIdx]} dropped ${missSt.missedRaw}x holding unused shields (avg ${avgMissHp}% HP) — spend shields before fainting with shields left.`;
+    const missLbl = fmtLeakCount(missSt.missedRecentRaw, missSt.missedRaw);
+    shieldRuleLine = `${slotNames[missedIdx]} dropped ${missLbl} holding unused shields (avg ${avgMissHp}% HP) — spend shields before fainting with shields left${cleanedTail}.`;
+  } else if (
+    anyShieldCleaned ||
+    (hasPriorAudited &&
+      priorBlock.overShields + priorBlock.missedShields >= 2 &&
+      recentBlock.overShields + recentBlock.missedShields <= 1)
+  ) {
+    const priorTotSh = priorBlock.overShields + priorBlock.missedShields;
+    const recentTotSh = recentBlock.overShields + recentBlock.missedShields;
+    const cleanHead = bestCleanedNote || `Shield leaks cleaned up (${recentTotSh}x last 2 sets vs ${priorTotSh}x prior)`;
+    shieldRuleLine = `✅ ${cleanHead} — keep letting ${slotNames[0]} tank non-lethal hits above 45% HP so ${slotNames[2]} holds ≥1S.`;
   } else if (auditedBattlesCount > 0) {
-    shieldRuleLine = `Clean shield discipline (${auditedBattlesCount} audited battles): keep letting ${slotNames[0]} tank non-lethal hits and preserve ≥1S for ${slotNames[2]}.`;
+    shieldRuleLine = `Clean shield discipline (${auditedBattlesCount} audited in last ${windowCount}G): keep letting ${slotNames[0]} tank non-lethal hits and preserve ≥1S for ${slotNames[2]}.`;
   } else {
     shieldRuleLine = `${arch} baseline: let ${slotNames[0]} absorb early neutral hits so ${slotNames[2]} (${arch === 'ABB' ? 'Sweeper' : 'Closer'}) enters endgame with shield advantage.`;
   }
 
-  // Module 2: Lead-Alignment Gameplan
+  // Module 2: 25-Battle Capped & 0.88^i-Weighted Lead-Alignment Gameplan
   const favTot = favW + favL;
   const favPct = favTot > 0 ? Math.round((favW * 100) / favTot) : 0;
+  const favWTot = favWinW + favLossW;
+  const favWeightedPct = favWTot > 0 ? Math.round((favWinW * 100) / favWTot) : 0;
   const neuTot = neuW + neuL;
   const neuPct = neuTot > 0 ? Math.round((neuW * 100) / neuTot) : 0;
   const negTot = negW + negL;
   const negPct = negTot > 0 ? Math.round((negW * 100) / negTot) : 0;
+  const negWTot = negWinW + negLossW;
+  const negWeightedPct = negWTot > 0 ? Math.round((negWinW * 100) / negWTot) : 0;
+  const recentFavTot = recentFavW + recentFavL;
+  const recentFavPct = recentFavTot > 0 ? Math.round((recentFavW * 100) / recentFavTot) : 0;
+
   let leadActionTip = `Preserve ${slotNames[0]} → ${slotNames[1]} energy-catch rhythm on neutral/bad leads.`;
   const flagFavConversion =
-    favTot >= 4 && (favPct < 55 || (favPct < 62 && (negTot < 3 || negPct >= 45)));
-  const maxFavOverW = Math.max(...favLossOverSlotW);
-  const maxFavMissedW = Math.max(...favLossMissedSlotW);
-  if (flagFavConversion) {
+    favTot >= 3 &&
+    favWeightedPct < 58 &&
+    !(windowCount > 10 && recentFavTot >= 3 && recentFavPct >= 66);
+  const maxFavOverW = Math.max(...[0, 1, 2].map((s) => (isOverCleaned(s) ? 0 : favLossOverSlotW[s])));
+  const maxFavMissedW = Math.max(...[0, 1, 2].map((s) => (isMissCleaned(s) ? 0 : favLossMissedSlotW[s])));
+
+  if (
+    windowCount > 10 &&
+    favTot >= 4 &&
+    favPct < 60 &&
+    (favWeightedPct >= 66 || (recentFavTot >= 3 && recentFavPct >= 68)) &&
+    recentFavW >= 3
+  ) {
+    leadActionTip = `✅ Winning-lead conversion surged to ${recentFavW}-${recentFavL} (${recentFavPct}%) in last 2 sets — keep protecting switch alignment and endgame shields.`;
+  } else if (flagFavConversion) {
     if (favLossSwapW > Math.max(maxFavOverW, maxFavMissedW)) {
-      leadActionTip = `Only converting ${favPct}% of winning leads — protect switch alignment instead of counter-swapping into hard punishes.`;
+      leadActionTip = `Converting ${favWeightedPct}% recent-weighted of winning leads — protect switch alignment instead of counter-swapping into hard punishes.`;
     } else if (maxFavOverW >= maxFavMissedW && maxFavOverW > 0) {
       let fOverIdx = 0;
       for (let s = 1; s < 3; s++) {
-        if (favLossOverSlotW[s] > favLossOverSlotW[fOverIdx]) fOverIdx = s;
+        const curScore = isOverCleaned(s) ? 0 : favLossOverSlotW[s];
+        const bestScore = isOverCleaned(fOverIdx) ? 0 : favLossOverSlotW[fOverIdx];
+        if (curScore > bestScore) fOverIdx = s;
       }
-      leadActionTip = `Only converting ${favPct}% of winning leads — avoid early over-shields on ${slotNames[fOverIdx]} so ${slotNames[fOverIdx === 2 ? 0 : 2]} keeps endgame shields.`;
+      leadActionTip = `Converting ${favWeightedPct}% recent-weighted of winning leads — avoid early over-shields on ${slotNames[fOverIdx]} so ${slotNames[fOverIdx === 2 ? 0 : 2]} keeps endgame shields.`;
     } else if (maxFavMissedW > 0) {
       let fMissIdx = 0;
       for (let s = 1; s < 3; s++) {
-        if (favLossMissedSlotW[s] > favLossMissedSlotW[fMissIdx]) fMissIdx = s;
+        const curScore = isMissCleaned(s) ? 0 : favLossMissedSlotW[s];
+        const bestScore = isMissCleaned(fMissIdx) ? 0 : favLossMissedSlotW[fMissIdx];
+        if (curScore > bestScore) fMissIdx = s;
       }
-      leadActionTip = `Only converting ${favPct}% of winning leads — spend shields on ${slotNames[fMissIdx]} before dropping with shields unused.`;
+      leadActionTip = `Converting ${favWeightedPct}% recent-weighted of winning leads — spend shields on ${slotNames[fMissIdx]} before dropping with shields unused.`;
     } else {
-      leadActionTip = `Only converting ${favPct}% of winning leads — preserve switch timer or ≥1 shield after winning the 1v1.`;
+      leadActionTip = `Converting ${favWeightedPct}% recent-weighted of winning leads — preserve switch timer or ≥1 shield after winning the 1v1.`;
     }
-  } else if (negTot >= 3 && negPct < 45) {
+  } else if (negTot >= 3 && negWeightedPct < 45) {
     if (earlySwapBadW > earlySwapGoodW) {
       leadActionTip = `Solid Fav/Neu (${favPct}%/${neuPct}%) — main climb lever is Bad leads (${negPct}%): build chip/catch energy on ${slotNames[0]} before pivoting ${slotNames[1]}.`;
     } else {
@@ -5187,99 +5395,158 @@ export function computeTeamStrategyPlaybook(params: {
     }
   } else if (negTot >= 2 && earlySwapBadW > earlySwapGoodW) {
     leadActionTip = `Charging energy / catching with ${slotNames[0]} beat blind instant swaps to ${slotNames[1]} (${negPct}% recovery on bad leads).`;
-  } else if (negTot >= 2 && negPct >= 50) {
+  } else if (negTot >= 2 && negWeightedPct >= 50) {
     leadActionTip = `Strong ${negPct}% recovery on lost leads via ${slotNames[1]} pivot — keep leveraging switch advantage.`;
   } else if (negTot >= 2) {
     leadActionTip = `On lost leads, pivot promptly to ${slotNames[1]} (${Math.round(params.safeSwapBr || 500)} Swap BR) before surrendering two moves of energy.`;
   }
   const leadPlanLine = `Fav ${favW}-${favL}${favTot > 0 ? ` (${favPct}%)` : ''} · Neu ${neuW}-${neuL}${neuTot > 0 ? ` (${neuPct}%)` : ''} · Bad ${negW}-${negL}${negTot > 0 ? ` (${negPct}%)` : ''} — ${leadActionTip}`;
 
-  // Module 3: Set-Over-Set Progress Delta & Next-Set Cue
-  const setChunks: Array<typeof oldestFirst> = [];
-  let curChunk: typeof oldestFirst = [];
-  for (const entry of oldestFirst) {
-    const startForLen = curChunk.length >= 5;
-    const startForGroup = Boolean(
-      entry.gblSetGroupKey && curChunk[0]?.gblSetGroupKey && entry.gblSetGroupKey !== curChunk[0].gblSetGroupKey
-    );
-    const startForSlot =
-      entry.gblSetSlotIndex === 1 && curChunk.length > 0 && curChunk[curChunk.length - 1].gblSetSlotIndex != null;
-    if (curChunk.length > 0 && (startForLen || startForGroup || startForSlot)) {
-      setChunks.push(curChunk);
-      curChunk = [entry];
+  // Module 3: 2-Set vs Prior-3-Set Trend & Active-Habit Next-Set Cue
+  const fmtRate = (v: number): string =>
+    Math.abs(v - Math.round(v)) < 0.05 ? `${Math.round(v)}` : v.toFixed(1);
+
+  let setTrendLine = '';
+  if (windowCount > 10) {
+    const priorLabel =
+      priorBlock.count > 10
+        ? `Prior 3 Sets (${priorBlock.count}G)`
+        : priorBlock.count > 5
+        ? `Prior 2 Sets (${priorBlock.count}G)`
+        : `Prior ${priorBlock.count}G`;
+    const recGradeStr = recentBlock.auditedBattles > 0 ? `, Grade ${recentBlock.grade}` : '';
+    const priGradeStr = priorBlock.auditedBattles > 0 ? `, Grade ${priorBlock.grade}` : '';
+    if (recentBlock.auditedBattles > 0 && priorBlock.auditedBattles > 0) {
+      const recTimingStr = recentBlock.timingPct >= 0 ? `${recentBlock.timingPct}%` : 'N/A';
+      const priTimingStr = priorBlock.timingPct >= 0 ? `${priorBlock.timingPct}%` : 'N/A';
+      const tArrow = recentBlock.leakedPerSet <= priorBlock.leakedPerSet + 0.05 ? '✅' : '⚠️';
+      setTrendLine = `Last 2 Sets (${recentBlock.wins}W-${recentBlock.losses}L${recGradeStr}) vs ${priorLabel} (${priorBlock.wins}W-${priorBlock.losses}L${priGradeStr}): Timing ${priTimingStr}→${recTimingStr} (-${fmtRate(recentBlock.leakedPerSet)}T/set ${tArrow}) · Over ${fmtRate(priorBlock.overPerSet)}→${fmtRate(recentBlock.overPerSet)}/set · Missed ${fmtRate(priorBlock.missedPerSet)}→${fmtRate(recentBlock.missedPerSet)}/set`;
+    } else if (recentBlock.auditedBattles > 0) {
+      const recTimingStr = recentBlock.timingPct >= 0 ? `${recentBlock.timingPct}%` : 'N/A';
+      setTrendLine = `Last 2 Sets (${recentBlock.wins}W-${recentBlock.losses}L${recGradeStr}): Timing ${recTimingStr} (-${fmtRate(recentBlock.leakedPerSet)}T/set) · ${recentBlock.overShields} Over-Shields · ${recentBlock.missedShields} Missed vs ${priorLabel} (${priorBlock.wins}W-${priorBlock.losses}L)`;
     } else {
-      curChunk.push(entry);
+      setTrendLine = `Last 2 Sets (${recentBlock.wins}W-${recentBlock.losses}L) vs ${priorLabel} (${priorBlock.wins}W-${priorBlock.losses}L) · Run HUD overlay in battle for Coach Grade & Timing trends.`;
     }
-  }
-  if (curChunk.length > 0) setChunks.push(curChunk);
-
-  const auditedSetReports: SetCoachAuditReport[] = [];
-  let prevAuditSet: SetCoachAuditReport | null = null;
-  setChunks.slice(-5).forEach((chunk, idx) => {
-    const rep = auditFiveBattleSet({
-      setId: `pb_${idx}`,
-      setNumberInDay: idx + 1,
-      entries: chunk,
-      previousSetReport: prevAuditSet
-    });
-    if (rep) {
-      auditedSetReports.push(rep);
-      prevAuditSet = rep;
+  } else if (windowCount > 5) {
+    const recGradeStr = latest5Block.auditedBattles > 0 ? `, Grade ${latest5Block.grade}` : '';
+    const priGradeStr = priorMidBlock.auditedBattles > 0 ? `, Grade ${priorMidBlock.grade}` : '';
+    if (latest5Block.auditedBattles > 0 && priorMidBlock.auditedBattles > 0) {
+      const recTimingStr = latest5Block.timingPct >= 0 ? `${latest5Block.timingPct}%` : 'N/A';
+      const priTimingStr = priorMidBlock.timingPct >= 0 ? `${priorMidBlock.timingPct}%` : 'N/A';
+      const tArrow = latest5Block.leakedPerSet <= priorMidBlock.leakedPerSet + 0.05 ? '✅' : '⚠️';
+      setTrendLine = `Latest Set (${latest5Block.wins}W-${latest5Block.losses}L${recGradeStr}) vs Prior ${priorMidBlock.count}G (${priorMidBlock.wins}W-${priorMidBlock.losses}L${priGradeStr}): Timing ${priTimingStr}→${recTimingStr} (-${fmtRate(latest5Block.leakedPerSet)}T/set ${tArrow}) · Over ${latest5Block.overShields} · Missed ${latest5Block.missedShields}`;
+    } else if (latest5Block.auditedBattles > 0) {
+      const recTimingStr = latest5Block.timingPct >= 0 ? `${latest5Block.timingPct}%` : 'N/A';
+      setTrendLine = `Latest Set (${latest5Block.wins}W-${latest5Block.losses}L${recGradeStr}): Timing ${recTimingStr} · ${latest5Block.overShields} Over-Shields · ${latest5Block.missedShields} Missed vs Prior ${priorMidBlock.count}G (${priorMidBlock.wins}W-${priorMidBlock.losses}L)`;
+    } else {
+      setTrendLine = `Latest Set (${latest5Block.wins}W-${latest5Block.losses}L) vs Prior ${priorMidBlock.count}G (${priorMidBlock.wins}W-${priorMidBlock.losses}L).`;
     }
-  });
-
-  let setTrendLine = `Recent ${recentSlice.length}G: ${recentW}W-${recentL}L across ${setChunks.length} set${setChunks.length === 1 ? '' : 's'} (total ${wins}W-${losses}L).`;
-  let nextSetCue = flagFavConversion
-    ? `🎯 Next-Set Cue: Convert winning leads by preserving switch or shielding cleanly in endgame.`
-    : `🎯 Next-Set Cue: Anchor shields for ${slotNames[2]} (${overSt.overW > 0 ? `let ${slotNames[overIdx]} tank above 45% HP` : 'track opponent fast-move timing'}).`;
-
-  const latestAuditSet = auditedSetReports.length > 0 ? auditedSetReports[auditedSetReports.length - 1] : null;
-  if (auditedSetReports.length >= 2) {
-    const pSet = auditedSetReports[auditedSetReports.length - 2];
-    const cSet = auditedSetReports[auditedSetReports.length - 1];
-    const cRec = cSet.isCompleteSet ? cSet.recordLabel : `${cSet.recordLabel} so far`;
-    const tArrow = cSet.totalAvoidableTurnsLeaked <= pSet.totalAvoidableTurnsLeaked ? '✅' : '⚠️';
-    setTrendLine = `Latest (${cRec}, Grade ${cSet.setGrade}) vs Prior (${pSet.recordLabel}, Grade ${pSet.setGrade}): Timing ${pSet.timingAccuracyPct}%→${cSet.timingAccuracyPct}% (-${cSet.totalAvoidableTurnsLeaked}T ${tArrow}) · Over-Shields ${pSet.overShieldCount}→${cSet.overShieldCount} · Missed ${pSet.missedShieldCount}→${cSet.missedShieldCount}`;
-    if (cSet.nextSetCue) nextSetCue = cSet.nextSetCue;
-  } else if (auditedSetReports.length === 1) {
-    const cSet = auditedSetReports[0];
-    const cRec = cSet.isCompleteSet ? cSet.recordLabel : `${cSet.recordLabel} so far`;
-    setTrendLine = `Latest Set (${cRec}, Grade ${cSet.setGrade}): Timing ${cSet.timingGrade} (${cSet.timingAccuracyPct}%) · ${cSet.overShieldCount} Over-Shields · ${cSet.missedShieldCount} Missed`;
-    if (cSet.nextSetCue) nextSetCue = cSet.nextSetCue;
+  } else if (winBlock.auditedBattles > 0) {
+    const tStr = winBlock.timingPct >= 0 ? `${winBlock.timingPct}%` : 'N/A';
+    setTrendLine = `Current Set (${winBlock.wins}W-${winBlock.losses}L so far, Grade ${winBlock.grade}): Timing ${tStr} · ${winBlock.overShields} Over-Shields · ${winBlock.missedShields} Missed`;
+  } else {
+    setTrendLine = `Current Set (${winBlock.wins}W-${winBlock.losses}L across ${windowCount} battles).`;
   }
 
-  if (
-    overIdx === missedIdx &&
-    overSt.overW > 0 &&
-    missSt.missedW > 0 &&
-    (!latestAuditSet || latestAuditSet.overShieldCount > 0 || latestAuditSet.missedShieldCount > 0)
+  const topActiveTimingSpot = Array.from(timingLeakBySpot.values())
+    .filter((t) => (windowCount > 10 ? t.recentW > 0 : t.w > 0))
+    .sort((a, b) => (windowCount > 10 ? b.recentW - a.recentW : b.w - a.w))[0];
+  const maxActiveShieldScore = Math.max(activeOverScore[overIdx], activeMissScore[missedIdx]);
+  const hasHotOver = activeOverScore[overIdx] > 0 && (windowCount <= 10 || overSt.overRecentRaw >= 2);
+  const hasHotMiss = activeMissScore[missedIdx] > 0 && (windowCount <= 10 || missSt.missedRecentRaw >= 2);
+  const totalLeakedTurns = Array.from(timingLeakBySpot.values()).reduce((acc, s) => acc + s.turns, 0);
+
+  let nextSetCue = '';
+  if (activeOverScore[overIdx] > 0 && activeMissScore[missedIdx] > 0 && overIdx === missedIdx) {
+    const thresh = Math.min(65, Math.max(45, Math.round(overSt.overHpWSum / Math.max(0.01, overSt.overW) - 15)));
+    const hotTag = windowCount > 10 && overSt.overRecentRaw + missSt.missedRecentRaw >= 2 ? '🔥 ' : '';
+    nextSetCue = `🎯 Next-Set Cue: ${hotTag}Delay shielding on ${slotNames[overIdx]} — tank hits above ${thresh}% HP and save shields for KO range${altMissIdx >= 0 ? ` or ${slotNames[altMissIdx]}` : ''}.`;
+  } else if (
+    activeOverScore[overIdx] >= activeMissScore[missedIdx] &&
+    activeOverScore[overIdx] > 0 &&
+    (hasHotOver || recentBlock.avoidableTurnsLeaked < 4)
   ) {
     const thresh = Math.min(65, Math.max(45, Math.round(overSt.overHpWSum / Math.max(0.01, overSt.overW) - 15)));
-    nextSetCue = `🎯 Next-Set Cue: Delay shielding on ${slotNames[overIdx]} — tank hits above ${thresh}% HP and save shields for KO range${altMissIdx >= 0 ? ` or ${slotNames[altMissIdx]}` : ''}.`;
+    const beneficiary = overIdx === 2 ? slotNames[1] : slotNames[2];
+    const hotTag = windowCount > 10 && overSt.overRecentRaw >= 2 ? '🔥 ' : '';
+    nextSetCue = `🎯 Next-Set Cue: ${hotTag}Let ${slotNames[overIdx]} tank hits above ${thresh}% HP so ${beneficiary} keeps ≥1S.`;
+  } else if (
+    activeMissScore[missedIdx] > 0 &&
+    (hasHotMiss || recentBlock.avoidableTurnsLeaked < 4)
+  ) {
+    const avgMissHp = Math.round(missSt.missedHpWSum / Math.max(0.01, missSt.missedW));
+    const hotTag = windowCount > 10 && missSt.missedRecentRaw >= 2 ? '🔥 ' : '';
+    nextSetCue = `🎯 Next-Set Cue: ${hotTag}Spend a shield on ${slotNames[missedIdx]} before KO range (${avgMissHp}% HP) instead of dropping holding unused shields.`;
+  } else if (
+    topActiveTimingSpot &&
+    (recentBlock.avoidableTurnsLeaked >= 3 || (windowCount <= 10 && totalLeakedTurns >= 2))
+  ) {
+    const hotTag = windowCount > 10 && topActiveTimingSpot.recentTurns >= 2 ? '🔥 ' : '';
+    nextSetCue = `🎯 Next-Set Cue: ${hotTag}Pause 1 extra fast move before throwing ${topActiveTimingSpot.mon} vs ${topActiveTimingSpot.opp} (stop leaking free turns).`;
+  } else if (maxActiveShieldScore > 0) {
+    if (activeOverScore[overIdx] >= activeMissScore[missedIdx] && activeOverScore[overIdx] > 0) {
+      const thresh = Math.min(65, Math.max(45, Math.round(overSt.overHpWSum / Math.max(0.01, overSt.overW) - 15)));
+      const beneficiary = overIdx === 2 ? slotNames[1] : slotNames[2];
+      nextSetCue = `🎯 Next-Set Cue: Let ${slotNames[overIdx]} tank hits above ${thresh}% HP so ${beneficiary} keeps ≥1S.`;
+    } else {
+      const avgMissHp = Math.round(missSt.missedHpWSum / Math.max(0.01, missSt.missedW));
+      nextSetCue = `🎯 Next-Set Cue: Spend a shield on ${slotNames[missedIdx]} before KO range (${avgMissHp}% HP) instead of dropping holding unused shields.`;
+    }
+  } else if (flagFavConversion) {
+    nextSetCue = `🎯 Next-Set Cue: Convert winning leads — preserve switch timer or ≥1S for ${slotNames[2]} after winning the 1v1.`;
+  } else if (hasPriorAudited && (anyShieldCleaned || isTimingCleaned)) {
+    nextSetCue = `🎯 Next-Set Cue: ✅ Habits locked in over last 2 sets (${recentW}W-${recentL}L) — keep anchoring ≥1S for ${slotNames[2]}.`;
+  } else if (auditedBattlesCount > 0) {
+    nextSetCue = `🎯 Next-Set Cue: Solid fundamentals (${recentW}W-${recentL}L recently) — keep anchoring ≥1S for ${slotNames[2]} and tracking fast-move timing.`;
+  } else {
+    nextSetCue = `🎯 Next-Set Cue: Anchor shields for ${slotNames[2]} and track opponent fast-move timing.`;
   }
 
-  // Module 4: Team Timing & Trouble-Core Cheat-Sheet
+  // Module 4: 25-Battle Capped Timing & Trouble-Core Cheat-Sheet
   const topThreats = Array.from(oppStats.values())
-    .filter((o) => o.l > o.w || (o.l === o.w && o.l >= 2 && o.lossW >= o.winW))
+    .filter((o) => o.lossW > o.winW && (o.l > o.w || (o.l === o.w && o.l >= 2 && o.lossW >= o.winW * 1.15)))
     .sort((a, b) => (b.lossW - b.winW * 0.85) - (a.lossW - a.winW * 0.85) || (b.l - b.w) - (a.l - a.w))
     .slice(0, 3)
-    .map((o) => `${o.name} (${o.w}-${o.l})`);
-  const topTimingLeak = Array.from(timingLeakBySpot.values()).sort((a, b) => b.w - a.w)[0];
+    .map((o) =>
+      windowCount > 10 && o.recentL >= 2 && o.recentW === 0 && o.w > 0
+        ? `${o.name} (${o.w}-${o.l}, 🔥0-${o.recentL} recent)`
+        : `${o.name} (${o.w}-${o.l})`
+    );
+  const topTimingLeak = Array.from(timingLeakBySpot.values()).sort(
+    (a, b) => (b.recentW > 0 ? 1 : 0) - (a.recentW > 0 ? 1 : 0) || b.w - a.w
+  )[0];
   const weightedTimingPct = timingEligW > 0 ? Math.round((timingOptW * 100) / timingEligW) : 0;
-  const timingPart =
-    timingEligW > 0
-      ? `Timing ${weightedTimingPct}% Opt${topTimingLeak ? ` (most leaked throwing ${topTimingLeak.mon} vs ${topTimingLeak.opp})` : ' (clean throw alignment)'}`
-      : 'Run HUD overlay in battle for weighted fast-move timing audit';
+  let timingPart = 'Run HUD overlay in battle for weighted fast-move timing audit';
+  if (timingEligW > 0) {
+    if (isTimingCleaned) {
+      timingPart = `Timing ${weightedTimingPct}% Opt (✅ cleaned up to ${recentBlock.timingPct}% in last 2 sets vs ${priorBlock.timingPct}% prior)`;
+    } else if (topTimingLeak && (windowCount <= 10 || topTimingLeak.recentW > 0 || recentBlock.avoidableTurnsLeaked > 0)) {
+      const recNote = windowCount > 10 && topTimingLeak.recentTurns >= 2 ? `, 🔥 ${topTimingLeak.recentTurns}T recent` : '';
+      timingPart = `Timing ${weightedTimingPct}% Opt (most leaked throwing ${topTimingLeak.mon} vs ${topTimingLeak.opp}${recNote})`;
+    } else {
+      timingPart = `Timing ${weightedTimingPct}% Opt (clean throw alignment)`;
+    }
+  }
   const threatPart =
     topThreats.length > 0 ? `Toughest Opponents: ${topThreats.join(', ')}` : 'No losing opponent matchups yet';
   const timingAndThreatsLine = `${timingPart} · ${threatPart}.`;
 
+  const headerSummaryLabel =
+    windowCount > 10
+      ? `📋 Strategy Playbook (Last ${windowCount}: ${wins}W-${losses}L · Last 2 Sets: ${recentW}W-${recentL}L)`
+      : windowCount >= 6
+      ? `📋 Strategy Playbook (Last ${windowCount}: ${wins}W-${losses}L · Latest Set: ${latest5W}W-${latest5L}L)`
+      : `📋 Strategy Playbook (Last ${windowCount}: ${wins}W-${losses}L)`;
+
   return {
     totalBattles: rawEntries.length,
+    windowBattlesCount: windowCount,
     wins,
     losses,
-    recentBattlesCount: recentSlice.length,
+    windowRecordLabel: `${wins}W-${losses}L`,
+    recentBattlesCount: recentEntries.length,
     recentRecordLabel: `${recentW}W-${recentL}L`,
+    headerSummaryLabel,
     auditedBattlesCount,
     nextSetCue,
     shieldRuleLine,

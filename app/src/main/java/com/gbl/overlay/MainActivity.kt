@@ -14514,14 +14514,43 @@ class MainActivity : AppCompatActivity() {
                             )
                         }
                     }
+                    val orderedPresets: List<TeamPreset> = presetsSnapshot.sortedByDescending { it.isSelected }
+                    val candidateLogs: MutableList<BattleLogEntry> = mutableListOf()
+                    val seenCandidateIds: MutableSet<String> = mutableSetOf()
+                    for (pr in orderedPresets) {
+                        var countForPr = 0
+                        for (b in logsSnapshot) {
+                            if (countForPr >= 25) break
+                            val matches = b.presetId == pr.id || (
+                                b.presetId.isBlank() &&
+                                    b.userPokemon.size >= 3 &&
+                                    pr.pokemon.size >= 3 &&
+                                    b.userPokemon.take(3).zip(pr.pokemon.take(3)).all { (a, m) ->
+                                        a.equals(m.name, ignoreCase = true)
+                                    }
+                                )
+                            if (!matches) continue
+                            countForPr++
+                            if ((b.coachAudit?.schemaVer ?: 0) < 1 && seenCandidateIds.add(b.id)) {
+                                candidateLogs.add(b)
+                            }
+                        }
+                    }
                     val computedAudits: MutableMap<String, OverlayService.BattleCoachAuditSummary> = mutableMapOf()
-                    for (b in logsSnapshot) {
-                        if (computedAudits.size >= 30) break
-                        if ((b.coachAudit?.schemaVer ?: 0) >= 1) continue
+                    for (b in candidateLogs) {
+                        if (computedAudits.size >= 60) break
                         val evs = pendingById[b.id]?.timelineEvents?.takeIf { it.isNotEmpty() }
                             ?: b.timelineEvents.takeIf { it.isNotEmpty() }
                         if (evs != null) {
-                            OverlayService.resolveEntryCoachAuditStatic(b, slotMap[b.presetId], evs)?.let {
+                            val fallbackPresetId = b.presetId.ifBlank {
+                                orderedPresets.firstOrNull { pr ->
+                                    b.userPokemon.size >= 3 && pr.pokemon.size >= 3 &&
+                                        b.userPokemon.take(3).zip(pr.pokemon.take(3)).all { (a, m) ->
+                                            a.equals(m.name, ignoreCase = true)
+                                        }
+                                }?.id.orEmpty()
+                            }
+                            OverlayService.resolveEntryCoachAuditStatic(b, slotMap[fallbackPresetId], evs)?.let {
                                 computedAudits[b.id] = it
                             }
                         }
@@ -14870,7 +14899,7 @@ class MainActivity : AppCompatActivity() {
                 if (teamPlaybook != null) {
                     containerPlaybook.visibility = android.view.View.VISIBLE
                     var isPbExpanded = playbookExpandedOverrides[preset.id]
-                        ?: (isCurrent && teamPlaybook.totalBattles >= 3)
+                        ?: (isCurrent && teamPlaybook.windowBattlesCount >= 3)
 
                     val pbCard = LinearLayout(this).apply {
                         orientation = LinearLayout.VERTICAL
@@ -14889,7 +14918,7 @@ class MainActivity : AppCompatActivity() {
                         gravity = android.view.Gravity.CENTER_VERTICAL
                     }
                     pbHeaderRow.addView(TextView(this).apply {
-                        text = "📋 Strategy Playbook (${teamPlaybook.totalBattles}G · Last ${teamPlaybook.recentBattlesCount}: ${teamPlaybook.recentRecordLabel})"
+                        text = teamPlaybook.headerSummaryLabel
                         setTextColor(0xFF38BDF8.toInt())
                         textSize = 10f
                         setTypeface(typeface, android.graphics.Typeface.BOLD)

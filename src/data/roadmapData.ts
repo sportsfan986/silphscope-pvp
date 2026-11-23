@@ -23,9 +23,23 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v8.07',
+    codename: '25-Battle Exponential-Weighted Strategy Playbook, Habit Trajectory Coaching & 2-Set Trend Baseline',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Focuses Team Strategy Playbooks and Pre-Battle Lead scouting strictly on the newest 25 battles weighted via smooth 0.88^i exponential decay (~75% weight on the 2 most recent sets), introduces Habit Trajectory Awareness that celebrates resolved leaks instead of repeating stale advice, and upgrades Set Trends to Last 2 Sets vs. Prior 3 Sets per-set baselines.',
+    icon: '🧭',
+    accentColor: '#38BDF8',
+    highlights: [
+      '25-Battle Strategy Playbook Window & Smooth 0.88^i Exponential Decay (battleQuality.ts, TeamAndMetaEngine.kt): Purges stale lifetime counts and allocates ~75.2% of signal to your Last 2 Sets (10G) with clean Last-25 / Last-2-Sets headers',
+      'Habit Trajectory Awareness: Suppresses resolved Sets 3–5 habits (✅ Cleaned Up) from active shield & timing prompts and highlights persistent 🔥 recent leaks across 🎯 Next-Set Cue, 🛡️ Shield Rule, and ⏱️ Timing & Threats',
+      '2-Set vs. Prior-3-Set Coach Trend: Replaces noisy single-set swings with per-5-battle normalized Grade, Timing %, leaked turns/set, Over-Shields/set, and Missed/set comparisons',
+      'Synced 25-Battle Pre-Battle Common Lead HUD Card & Coach Audit Hydration (teamAndMetaEngine.ts, TeamAndMetaEngine.kt, OverlayService.kt, MainActivity.kt, App.tsx)'
+    ]
+  },
+  {
     version: 'v8.06',
     codename: 'Party-Scanned Lead Gate, In-Graph What-If Projection, 3-Line Blind/FoW/Hindsight Curve & DVR Clear HUD',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Gates the Pre-Battle Common Lead Advice HUD card on scanning the "CHOOSE YOUR PARTY" screen, adds deterministic in-app Gold What-If trajectory curves directly onto Replay Win-Prob graphs, introduces a 3-line Pure Blind vs. Meta-Predicted FoW vs. Full Hindsight graph calibration, and defaults Universal Overlay Transparency ON across Android and Web DVR.',
     icon: '📈',

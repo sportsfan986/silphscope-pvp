@@ -6030,7 +6030,7 @@ export default function App() {
           .sort((a, b) => (b.timestampMs || 0) - (a.timestampMs || 0))
           .map((b, bIdx) => ({
             ...b,
-            coachAudit: b.coachAudit || (bIdx < 20 ? resolveLogEntryCoachAudit(b, presets, null) : null)
+            coachAudit: b.coachAudit || (bIdx < 25 ? resolveLogEntryCoachAudit(b, presets, null) : null)
           }))
       });
       nextCue = pb?.nextSetCue || null;
@@ -8364,7 +8364,7 @@ export default function App() {
                     backgroundColor: `${activeTheme.accentHex}1A`
                   }}
                 >
-                  v8.06 • Android Native Overlay
+                  v8.07 • Android Native Overlay
                 </span>
                 {/* Main Banner Active Mode Emblem & Badge (GBL Shield vs Battle Frontier Star Emblem) */}
                 <button
@@ -14569,7 +14569,7 @@ export default function App() {
                       {teamPlaybook && (() => {
                         const isPbExpanded =
                           playbookExpandedByPreset[preset.id] ??
-                          (isSelected && teamPlaybook.totalBattles >= 3);
+                          (isSelected && teamPlaybook.windowBattlesCount >= 3);
                         return (
                           <div className="rounded-lg border border-sky-500/35 bg-slate-950/90 p-2.5 space-y-1.5 text-[10px]">
                             <button
@@ -14584,8 +14584,7 @@ export default function App() {
                               className="w-full flex items-center justify-between gap-2 text-left"
                             >
                               <span className="font-extrabold text-sky-300">
-                                📋 Strategy Playbook ({teamPlaybook.totalBattles}G · Last{' '}
-                                {teamPlaybook.recentBattlesCount}: {teamPlaybook.recentRecordLabel})
+                                {teamPlaybook.headerSummaryLabel}
                               </span>
                               <span className="text-[9.5px] font-bold text-slate-300 shrink-0">
                                 {isPbExpanded ? 'Hide ▴' : 'Show ▾'}
@@ -23224,7 +23223,7 @@ export default function App() {
           color: activeTheme.textSecondaryHex
         }}
       >
-        SilphScope PvP v8.06 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
+        SilphScope PvP v8.07 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
       </footer>
         </>
       )}

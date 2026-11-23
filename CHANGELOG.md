@@ -2,6 +2,15 @@
 
 ---
 
+## v8.07 (2026-11-22) — 25-Battle Exponential-Weighted Strategy Playbook, Habit Trajectory Coaching & 2-Set Trend Baseline
+
+- **25-Battle Window & Smooth `0.88^i` Weighting (`battleQuality.ts`, `TeamAndMetaEngine.kt`)**: Caps Teams-Tab `📋 Strategy Playbook` evaluation to the most recent **25 battles** (up to 5 GBL sets) using smooth per-battle exponential decay (`0.88^i`, concentrating `~75%` of total weight on the 2 most recent sets / 10 battles without artificial set-boundary cliffs) and updates playbook headers cleanly (`Last 25: 14W-11L · Last 2 Sets: 7W-3L`).
+- **Habit Trajectory Awareness (`battleQuality.ts`, `TeamAndMetaEngine.kt`)**: Compares the Last 2 Sets (`i < 10`) against Prior Sets (`i >= 10`) when audited depth allows; suppresses resolved prior habits (`✅ Cleaned Up`) from active shield/timing selection so `🎯 Next-Set Cue` and `🛡️ Shield Rule` praise fixed leaks instead of repeating stale warnings, while flagging persistent recent leaks (`🔥 Nx in last 2 sets`).
+- **2-Set vs. Prior-3-Set Trend & Capped Lead/Threat Rankings (`battleQuality.ts`, `TeamAndMetaEngine.kt`, `MainActivity.kt`, `App.tsx`)**: Upgrades noisy 1-set comparisons to per-5-battle normalized **Last 2 Sets vs. Prior 3 Sets** Coach Grade, Timing %, leaked `T/set`, Over-Shields `/set`, and Missed `/set` deltas; caps `Fav`/`Neu`/`Bad` lead records and net-loss `Toughest Opponents` to the 25-battle window with `0.88^i` weighting.
+- **Synced Pre-Battle Common Lead HUD Card (`teamAndMetaEngine.ts`, `TeamAndMetaEngine.kt`, `OverlayService.kt`, `App.tsx`, `MainActivity.kt`)**: Aligns personal lead records and Trouble Lead selection to the same 25-battle / `0.88^i` window and expands `Dispatchers.Default` / `Dispatchers.IO` Coach audit hydration to cover up to 25 battles per team preset (prioritizing the active team).
+
+---
+
 ## v8.06 (2026-11-22) — Party-Scanned Pre-Battle Lead Gate, In-App What-If Graph Delta, 3-Line Blind/FoW/Hindsight Curve & DVR Clear HUD
 
 - **Party-Scanned Gate for Pre-Battle Lead Advice Card (`OverlayService.kt`, `overlay.html`)**: Gates `#sky-prebattle-lead-card` (`🧭 COMMON LEADS vs ★ <Lead>`) behind a per-battle `hasScannedPartyForUpcomingBattle` latch that activates only after scanning your 3-Pokémon party on the `"CHOOSE YOUR PARTY"` screen, clearing automatically on lobby back-out, Pokémon inspection UI, `3... 2... 1...` countdown, or match end.
