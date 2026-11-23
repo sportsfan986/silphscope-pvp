@@ -6447,6 +6447,7 @@ export interface PreBattleLeadAdviceRow {
   recordLabel: string;
   verdict: "WIN" | "NEU" | "BAD";
   isTroubleLead: boolean;
+  fastCadenceLabel: string;
   moveCountLabel: string;
   actionLabel: string;
   shieldLabel: string;
@@ -6454,10 +6455,56 @@ export interface PreBattleLeadAdviceRow {
 
 export interface PreBattleLeadAdviceCard {
   activeLeadName: string;
+  activeLeadFastTurns: number;
   leagueShort: string;
   nextSetCue: string;
   teamReminders?: string[];
   rows: PreBattleLeadAdviceRow[];
+}
+
+const KNOWN_SHORT_CHARGED_MOVES: Record<string, string> = {
+  earthquake: "EQ",
+  superpower: "SP",
+  overheat: "OH",
+  moonblast: "MB",
+  flamethrower: "FT",
+  thunderbolt: "TB",
+  megahorn: "MH",
+  aeroblast: "AB",
+  psystrike: "Pst",
+  psyshock: "Psh",
+  outrage: "Out",
+  avalanche: "Ava",
+  blizzard: "Blz",
+  hurricane: "Hur",
+  crunch: "Crn",
+  psychic: "Psy",
+  surf: "Srf",
+  swift: "Swf",
+  scald: "Scl",
+  sludge: "Slg",
+  thunder: "Thd",
+  return: "Ret",
+  frustration: "Fru",
+  bulldoze: "Bdz",
+  dig: "Dig",
+  fly: "Fly",
+  hex: "Hex"
+};
+
+function abbrMoveInitialsWeb(moveName: string): string {
+  const trimmed = String(moveName || "").trim();
+  if (!trimmed) return "Chg";
+  const lower = trimmed.toLowerCase();
+  if (KNOWN_SHORT_CHARGED_MOVES[lower]) return KNOWN_SHORT_CHARGED_MOVES[lower];
+  const words = trimmed.split(/[\s-]+/).filter(Boolean);
+  if (words.length >= 2) {
+    return words
+      .slice(0, 3)
+      .map((w) => w.charAt(0).toUpperCase())
+      .join("");
+  }
+  return trimmed.slice(0, 3).charAt(0).toUpperCase() + trimmed.slice(1, 3);
 }
 
 function abbrPokeCompactWeb(name: string): string {
@@ -6639,6 +6686,8 @@ export function computePreBattleLeadAdviceCard(params: {
 
   const myLeadResolved = resolveCombatPokemonForEngine(myLead, normLeague);
   const myLeadTypes = myLeadResolved.stats.types || [];
+  const myLeadFastObj = resolveFastMove(myLeadResolved.stats, myLead.fastMove || myLeadResolved.fastMove.name);
+  const myLeadFastTurns = Math.max(1, Number(myLeadFastObj.turns || myLeadResolved.fastMove?.turns || 2));
 
   const rows: PreBattleLeadAdviceRow[] = candidates.map((cand) => {
     const oppSp = cand.species;
@@ -6650,7 +6699,11 @@ export function computePreBattleLeadAdviceCard(params: {
     const oppStats = oppResolved.stats;
     const moveset = resolveBlendedSpeciesMoveset(oppSp, normLeague, params.seasonBattleLogs, crowdSnap, userElo);
     const fastObj = resolveFastMove(oppStats, moveset.primaryFastMove || oppResolved.fastMove.name);
-    const fastEnergy = Math.max(1, fastObj.energyGain || (fastObj.turns || 2) * 3.5);
+    const oppFastTurns = Math.max(1, Number(fastObj.turns || oppResolved.fastMove?.turns || 2));
+    const fastEnergy = Math.max(1, fastObj.energyGain || oppFastTurns * 3.5);
+    const fastShort = abbrMove5(fastObj.name || "Fast");
+    const cadenceMismatch = myLeadFastTurns !== oppFastTurns ? ` (${myLeadFastTurns}v${oppFastTurns}t)` : "";
+    const fastCadenceLabel = `${oppFastTurns}t ${fastShort}${cadenceMismatch}`;
     const oppFastEffVsLead = getTypeMultiplier(fastObj.type || "normal", myLeadTypes);
 
     const cNames = [moveset.primaryCharged1, moveset.primaryCharged2].filter(
@@ -6665,8 +6718,8 @@ export function computePreBattleLeadAdviceCard(params: {
     const moveCountLabel =
       cMoves
         .slice(0, 2)
-        .map((cm) => `${Math.max(1, Math.ceil((cm.energyCost || 50) / fastEnergy))}f ${abbrMove5(cm.name)}`)
-        .join("/") || "5f Chg";
+        .map((cm) => `${Math.max(1, Math.ceil((cm.energyCost || 50) / fastEnergy))}f ${abbrMoveInitialsWeb(cm.name)}`)
+        .join(" / ") || "5f Chg";
 
     const cheapestMove = cMoves[0];
     const fCheapest = cheapestMove
@@ -6748,6 +6801,7 @@ export function computePreBattleLeadAdviceCard(params: {
       recordLabel,
       verdict,
       isTroubleLead: cand.isTrouble,
+      fastCadenceLabel,
       moveCountLabel,
       actionLabel,
       shieldLabel
@@ -6760,6 +6814,7 @@ export function computePreBattleLeadAdviceCard(params: {
 
   return {
     activeLeadName: myLead.name,
+    activeLeadFastTurns: myLeadFastTurns,
     leagueShort,
     nextSetCue,
     teamReminders,

@@ -1153,7 +1153,7 @@ private fun normalizeCoachTimelineEventsKt(
 
 internal const val COACH_AUDIT_SCHEMA_VER_KT: Int = 4
 
-internal fun condenseCoachTextKt(raw: String, maxLen: Int = 120): String {
+internal fun condenseCoachTextKt(raw: String, maxLen: Int = 155): String {
     val compact = raw.trim()
         .replace(Regex("\\bShadow\\s+", RegexOption.IGNORE_CASE), "Sh.")
         .replace(Regex("\\(\\s*Shadow\\s*\\)", RegexOption.IGNORE_CASE), "(Sh)")
@@ -1164,6 +1164,13 @@ internal fun condenseCoachTextKt(raw: String, maxLen: Int = 120): String {
         .replace(Regex("\\(\\s*Origin\\s*\\)", RegexOption.IGNORE_CASE), "(O)")
         .replace(Regex("\\(\\s*Altered\\s*\\)", RegexOption.IGNORE_CASE), "(Alt)")
         .replace(Regex("\\(\\s*Crowned\\s*\\)", RegexOption.IGNORE_CASE), "(Cr)")
+        .replace(Regex("\\s+in\\s+last\\s+2\\s+sets", RegexOption.IGNORE_CASE), " recent")
+        .replace(Regex("\\s+dropped\\s+holding\\s+unused\\s+shields", RegexOption.IGNORE_CASE), " fainted w/ shields")
+        .replace(Regex("reserve\\s+shields\\s+for\\s+", RegexOption.IGNORE_CASE), "save shields for ")
+        .replace(Regex("\\s+—\\s+Solid\\s+Fav/Neu\\s*\\(", RegexOption.IGNORE_CASE), " · Solid Fav/Neu (")
+        .replace(Regex("\\s+—\\s+main\\s+climb\\s+lever\\s+is\\s+", RegexOption.IGNORE_CASE), "; fix ")
+        .replace(Regex("most\\s+leaked\\s+throwing\\s+", RegexOption.IGNORE_CASE), "leaked ")
+        .replace(Regex("Toughest\\s+Opponents:\\s*", RegexOption.IGNORE_CASE), "Threats: ")
     if (compact.length <= maxLen) return compact
     val clipped = compact.take(maxLen - 1)
     val lastSpace = clipped.lastIndexOf(' ')
@@ -4557,15 +4564,15 @@ internal fun OverlayService.Companion.computePreBattleLeadAdviceCardStatic(
         if (playbook != null) {
             playbook.shieldRuleLine.trim().takeIf { it.isNotEmpty() }?.let { raw ->
                 val clean = raw.replace(Regex("^(?:🛡️|🛡)?\\s*(Shield\\s*Rule:\\s*)?", RegexOption.IGNORE_CASE), "")
-                if (clean.isNotEmpty()) add("🛡️ Shield: ${condenseCoachTextKt(clean, 118)}")
+                if (clean.isNotEmpty()) add("🛡️ Shield: ${condenseCoachTextKt(clean, 155)}")
             }
             playbook.leadPlanLine.trim().takeIf { it.isNotEmpty() }?.let { raw ->
                 val clean = raw.replace(Regex("^(?:🧭)?\\s*(Lead\\s*Plan:\\s*)?", RegexOption.IGNORE_CASE), "")
-                if (clean.isNotEmpty()) add("🧭 Plan: ${condenseCoachTextKt(clean, 118)}")
+                if (clean.isNotEmpty()) add("🧭 Plan: ${condenseCoachTextKt(clean, 155)}")
             }
             playbook.timingAndThreatsLine.trim().takeIf { it.isNotEmpty() }?.let { raw ->
                 val clean = raw.replace(Regex("^(?:⏱️|⏱)?\\s*(Timing\\s*&\\s*Threats:\\s*)?", RegexOption.IGNORE_CASE), "")
-                if (clean.isNotEmpty()) add("⏱️ Watch: ${condenseCoachTextKt(clean, 118)}")
+                if (clean.isNotEmpty()) add("⏱️ Watch: ${condenseCoachTextKt(clean, 155)}")
             }
         }
     }.take(3)
@@ -4667,6 +4674,8 @@ internal fun OverlayService.Companion.computePreBattleLeadAdviceCardStatic(
 
     val myLeadMeta = resolveRecommendedMovesForSpecies(myLead.name, normLeague)
     val myLeadTypes: List<String> = myLeadMeta?.types ?: emptyList()
+    val myLeadFastName = myLead.fastMove.ifBlank { myLeadMeta?.defaultFastMove.orEmpty() }
+    val myLeadFastTurns = resolveFastTurnsStatic(myLeadFastName, myLeadMeta?.fastTurns ?: 2).coerceAtLeast(1)
 
     fun evalMemberBr(member: OverlayService.TeamMember, oppName: String, uS: Int, oS: Int): Int {
         return getOverlayRealtimeMatchupRatingStatic(
@@ -4709,6 +4718,9 @@ internal fun OverlayService.Companion.computePreBattleLeadAdviceCardStatic(
         val fastType = resolveFastTypeStatic(fastName, oppPriType)
         val fastTurns = resolveFastTurnsStatic(fastName, oppMeta?.fastTurns ?: 2).coerceAtLeast(1)
         val fastEnergy = resolveFastEnergyStatic(fastName, fastTurns).coerceAtLeast(1)
+        val fastShort = abbrMoveCompactStatic(fastName.ifBlank { "Fast" })
+        val cadenceMismatch = if (myLeadFastTurns != fastTurns) " (${myLeadFastTurns}v${fastTurns}t)" else ""
+        val fastCadenceLabel = "${fastTurns}t $fastShort$cadenceMismatch"
         val oppFastEffVsLead = getTypeEffectivenessStatic(fastType, myLeadTypes)
 
         val c1Raw = moveset.primaryCharged1.ifBlank { oppMeta?.chargedMove1.orEmpty() }
@@ -4721,9 +4733,9 @@ internal fun OverlayService.Companion.computePreBattleLeadAdviceCardStatic(
 
         val moveParts: List<String> = cStatsList.take(2).map { ms ->
             val cnt = kotlin.math.ceil(ms.energyCost.toDouble() / fastEnergy.toDouble()).toInt().coerceAtLeast(1)
-            "${cnt}f ${abbrMoveCompactStatic(ms.name)}"
+            "${cnt}f ${abbrMoveInitialsStatic(ms.name)}"
         }
-        val moveCountLabel = moveParts.joinToString("/").ifBlank { "5f Chg" }
+        val moveCountLabel = moveParts.joinToString(" / ").ifBlank { "5f Chg" }
 
         val cheapestMove = cStatsList.firstOrNull()
         val fCheapest = if (cheapestMove != null) {
@@ -4811,6 +4823,7 @@ internal fun OverlayService.Companion.computePreBattleLeadAdviceCardStatic(
             recordLabel = recordLabel,
             verdict = verdict,
             isTroubleLead = cand.isTrouble,
+            fastCadenceLabel = fastCadenceLabel,
             moveCountLabel = moveCountLabel,
             actionLabel = actionLabel,
             shieldLabel = shieldLabel
@@ -4819,6 +4832,7 @@ internal fun OverlayService.Companion.computePreBattleLeadAdviceCardStatic(
 
     return OverlayService.PreBattleLeadAdviceCardKt(
         activeLeadName = myLead.name,
+        activeLeadFastTurns = myLeadFastTurns,
         leagueShort = leagueShort,
         nextSetCue = nextSetCue,
         teamReminders = teamReminders,
@@ -6297,6 +6311,48 @@ internal fun OverlayService.Companion.abbrPokeCompactStatic(name: String, isShad
     } else {
         mapped.take(5)
     }
+}
+
+internal fun OverlayService.Companion.abbrMoveInitialsStatic(moveName: String): String {
+    val trimmed = moveName.trim()
+    if (trimmed.isEmpty()) return "Chg"
+    val lower = trimmed.lowercase()
+    val known = when (lower) {
+        "earthquake" -> "EQ"
+        "superpower" -> "SP"
+        "overheat" -> "OH"
+        "moonblast" -> "MB"
+        "flamethrower" -> "FT"
+        "thunderbolt" -> "TB"
+        "megahorn" -> "MH"
+        "aeroblast" -> "AB"
+        "psystrike" -> "Pst"
+        "psyshock" -> "Psh"
+        "outrage" -> "Out"
+        "avalanche" -> "Ava"
+        "blizzard" -> "Blz"
+        "hurricane" -> "Hur"
+        "crunch" -> "Crn"
+        "psychic" -> "Psy"
+        "surf" -> "Srf"
+        "swift" -> "Swf"
+        "scald" -> "Scl"
+        "sludge" -> "Slg"
+        "thunder" -> "Thd"
+        "return" -> "Ret"
+        "frustration" -> "Fru"
+        "bulldoze" -> "Bdz"
+        "dig" -> "Dig"
+        "fly" -> "Fly"
+        "hex" -> "Hex"
+        else -> null
+    }
+    if (known != null) return known
+    val words = trimmed.split(Regex("[\\s-]+")).filter { it.isNotBlank() }
+    if (words.size >= 2) {
+        return words.take(3).joinToString("") { it.first().uppercaseChar().toString() }
+    }
+    return trimmed.take(3).replaceFirstChar { it.uppercaseChar() }
 }
 
 internal fun OverlayService.Companion.abbrMoveCompactStatic(moveName: String): String {

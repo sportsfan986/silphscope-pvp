@@ -93,8 +93,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "8.11"
-        const val APP_VERSION_CODE = 1811
+        const val APP_VERSION = "8.12"
+        const val APP_VERSION_CODE = 1812
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -7121,6 +7121,7 @@ class OverlayService : LifecycleService() {
         val recordLabel: String = "",
         val verdict: String = "NEU",
         val isTroubleLead: Boolean = false,
+        val fastCadenceLabel: String = "",
         val moveCountLabel: String = "",
         val actionLabel: String = "",
         val shieldLabel: String = "0S"
@@ -7128,6 +7129,7 @@ class OverlayService : LifecycleService() {
 
     data class PreBattleLeadAdviceCardKt(
         val activeLeadName: String = "",
+        val activeLeadFastTurns: Int = 2,
         val leagueShort: String = "",
         val nextSetCue: String = "",
         val teamReminders: List<String> = emptyList(),
@@ -26172,6 +26174,7 @@ class OverlayService : LifecycleService() {
                     if (card != null) {
                         val map: Map<String, Any?> = mapOf(
                             "activeLeadName" to card.activeLeadName,
+                            "activeLeadFastTurns" to card.activeLeadFastTurns,
                             "leagueShort" to card.leagueShort,
                             "nextSetCue" to card.nextSetCue,
                             "teamReminders" to card.teamReminders,
@@ -26182,6 +26185,7 @@ class OverlayService : LifecycleService() {
                                     "recordLabel" to r.recordLabel,
                                     "verdict" to r.verdict,
                                     "isTroubleLead" to r.isTroubleLead,
+                                    "fastCadenceLabel" to r.fastCadenceLabel,
                                     "moveCountLabel" to r.moveCountLabel,
                                     "actionLabel" to r.actionLabel,
                                     "shieldLabel" to r.shieldLabel

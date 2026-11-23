@@ -2,6 +2,14 @@
 
 ---
 
+## v8.12 (2026-11-23) — Pre-Battle Common Leads Two-Line Card, Fast-Move Turn Cadence & 3-Line Strategy Reminders
+
+- **Two-Line Pre-Battle Common Leads Layout (`overlay.html`, `App.tsx`, `TeamAndMetaEngine.kt`, `teamAndMetaEngine.ts`)**: Redesigns `#sky-prebattle-lead-card` and Web Pre-Battle Lead rows into a clean two-line structure (`Line 1`: verdict badge, non-wrapping priority Pokémon name, and opening action/shield pill; `Line 2`: opponent fast-move turn duration & alignment mismatch plus initialed charged-move counts, e.g. `3t DraTai (2v3t) · 4f UH / 4f CS`, with personal W–L record right-aligned and redundant meta share `%` removed).
+- **Short Initials Charged-Move Abbreviation & Lead Turn Cadence (`TeamAndMetaEngine.kt`, `OverlayService.kt`, `teamAndMetaEngine.ts`)**: Adds `abbrMoveInitialsStatic` / `abbrMoveInitialsWeb` (`UH`, `CS`, `HC`, `BB`, `DIB`, `EQ`, `SP`, etc.) and `activeLeadFastTurns` / `fastCadenceLabel` (`2t · UL` header pill + matchup turn comparison).
+- **Condensed 3-Line Pre-Battle Strategy Reminders (`TeamAndMetaEngine.kt`, `App.tsx`, `overlay.html`)**: Tightens verbose `🛡️ Shield`, `🧭 Plan`, and `⏱️ Watch` reminder copy (`condenseCoachTextKt` / `condenseWebCoachText`, `155` chars) and expands wrapping capacity to 3 lines (`.pb-team-rem-line`, `line-clamp-3`) so trailing words no longer clip mid-sentence.
+
+---
+
 ## v8.11 (2026-11-23) — Two-Column Replay What-If View, Wrapped FoW Overlay Polish, Compact Battle Log Select & Counterfactual Accuracy
 
 - **Two-Column Replay Turning Points (`MainActivity.kt`, `App.tsx`, `worker.mjs`)**: Converts Key Turning Points across Android Replay, Web Replay Modal, and Cloud DVR `/watch/:shareId` into a clean two-column layout (`What Happened (Tap to Jump)` | `Alternate Option(s)`), displaying the single top `🔀 Alt` toggle first with an expandable `+More (N) ▾` drawer for remaining legal options and wrapping cleanly without truncation.

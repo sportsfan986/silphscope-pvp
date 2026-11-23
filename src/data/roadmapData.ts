@@ -23,9 +23,22 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v8.12',
+    codename: 'Pre-Battle Common Leads Two-Line Card, Fast-Move Turn Cadence & 3-Line Strategy Reminders',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Redesigns Pre-Battle Common Leads into a clean two-line layout prioritizing readable Pokémon names on Line 1 and fast-move turn cadence + alignment mismatch + initialed charged-move counts with personal W-L record on Line 2 (dropping redundant meta %), while tightening Strategy Reminders and expanding them to 3 lines.',
+    icon: '🧭',
+    accentColor: '#38BDF8',
+    highlights: [
+      'Two-Line Pre-Battle Common Leads Row: Line 1 shows verdict badge, full non-wrapping Pokémon name, and plan/shield pill; Line 2 displays fast-move cadence & turn mismatch (e.g., 3t DraTai (2v3t) · 4f UH / 4f CS) plus personal W-L record only',
+      'Compact Charged-Move Initials & Card Header Cadence: Added abbrMoveInitialsStatic / abbrMoveInitialsWeb (EQ, SP, UH, CS, HC, DIB, etc.) and activeLeadFastTurns header turn tag',
+      'Condensed 3-Line Team Strategy Reminders: Expanded 🛡️ Shield / 🧭 Plan / ⏱️ Watch line budget to 3 lines with tighter phrasing so trailing tactical cues never clip'
+    ]
+  },
+  {
     version: 'v8.11',
     codename: 'Two-Column Replay What-If View, Wrapped FoW Overlay Polish, Compact Battle Log Select & Counterfactual Accuracy',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Converts Key Turning Points across Android, Web, and Cloud DVR Watch into a wrapped two-column What Happened vs Alternate Option(s) view with +More expansion, fixes shield/swap/overfarm counterfactual matching & zero-agency faint inflections under schemaVer=4, wraps Pre-Battle reminders & Common Leads while streamlining the live Post-Battle Overlay to FoW + Gold What-If only, and compacts Battle Log Multi-Select into the top action row.',
     icon: '🔀',

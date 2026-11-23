@@ -6075,7 +6075,7 @@ export default function App() {
           }))
       });
       nextCue = pb?.nextSetCue || null;
-      const condenseWebCoachText = (raw: string, maxLen: number = 118): string => {
+      const condenseWebCoachText = (raw: string, maxLen: number = 155): string => {
         const comp = raw
           .trim()
           .replace(/\bShadow\s+/gi, 'Sh.')
@@ -6083,7 +6083,14 @@ export default function App() {
           .replace(/\(\s*Galarian\s*\)/gi, '(G)')
           .replace(/\(\s*Alolan\s*\)/gi, '(A)')
           .replace(/\(\s*Hisuian\s*\)/gi, '(H)')
-          .replace(/\(\s*Paldean\s*\)/gi, '(P)');
+          .replace(/\(\s*Paldean\s*\)/gi, '(P)')
+          .replace(/\s+in\s+last\s+2\s+sets/gi, ' recent')
+          .replace(/\s+dropped\s+holding\s+unused\s+shields/gi, ' fainted w/ shields')
+          .replace(/reserve\s+shields\s+for\s+/gi, 'save shields for ')
+          .replace(/\s+—\s+Solid\s+Fav\/Neu\s*\(/gi, ' · Solid Fav/Neu (')
+          .replace(/\s+—\s+main\s+climb\s+lever\s+is\s+/gi, '; fix ')
+          .replace(/most\s+leaked\s+throwing\s+/gi, 'leaked ')
+          .replace(/Toughest\s+Opponents:\s*/gi, 'Threats: ');
         if (comp.length <= maxLen) return comp;
         const cut = comp.slice(0, maxLen - 1);
         const sp = cut.lastIndexOf(' ');
@@ -6092,15 +6099,15 @@ export default function App() {
       if (pb) {
         if (pb.shieldRuleLine?.trim()) {
           const c = pb.shieldRuleLine.trim().replace(/^(?:🛡️|🛡)?\s*(Shield\s*Rule:\s*)?/i, '');
-          if (c) teamReminders.push(`🛡️ Shield: ${condenseWebCoachText(c, 118)}`);
+          if (c) teamReminders.push(`🛡️ Shield: ${condenseWebCoachText(c, 155)}`);
         }
         if (pb.leadPlanLine?.trim()) {
           const c = pb.leadPlanLine.trim().replace(/^(?:🧭)?\s*(Lead\s*Plan:\s*)?/i, '');
-          if (c) teamReminders.push(`🧭 Plan: ${condenseWebCoachText(c, 118)}`);
+          if (c) teamReminders.push(`🧭 Plan: ${condenseWebCoachText(c, 155)}`);
         }
         if (pb.timingAndThreatsLine?.trim()) {
           const c = pb.timingAndThreatsLine.trim().replace(/^(?:⏱️|⏱)?\s*(Timing\s*&\s*Threats:\s*)?/i, '');
-          if (c) teamReminders.push(`⏱️ Watch: ${condenseWebCoachText(c, 118)}`);
+          if (c) teamReminders.push(`⏱️ Watch: ${condenseWebCoachText(c, 155)}`);
         }
       }
     }
@@ -8485,7 +8492,7 @@ export default function App() {
                     backgroundColor: `${activeTheme.accentHex}1A`
                   }}
                 >
-                  v8.11 • Android Native Overlay
+                  v8.12 • Android Native Overlay
                 </span>
                 {/* Main Banner Active Mode Emblem & Badge (GBL Shield vs Battle Frontier Star Emblem) */}
                 <button
@@ -9790,7 +9797,11 @@ export default function App() {
                         >
                           <div className="flex items-center justify-between gap-1">
                             <span className="font-black text-sky-200 truncate">
-                              🧭 COMMON LEADS vs ★ {preBattleLeadAdviceCard.activeLeadName} ({preBattleLeadAdviceCard.leagueShort})
+                              🧭 COMMON LEADS vs ★ {preBattleLeadAdviceCard.activeLeadName} (
+                              {preBattleLeadAdviceCard.activeLeadFastTurns
+                                ? `${preBattleLeadAdviceCard.activeLeadFastTurns}t · `
+                                : ''}
+                              {preBattleLeadAdviceCard.leagueShort})
                             </span>
                             <button
                               type="button"
@@ -9811,7 +9822,7 @@ export default function App() {
                                 preBattleLeadAdviceCard.teamReminders.length > 0 && (
                                   <div className="flex flex-col gap-0.5 px-1.5 py-0.5 rounded bg-indigo-950/35 border border-indigo-400/30 text-indigo-100 text-[6.5px] leading-tight">
                                     {preBattleLeadAdviceCard.teamReminders.map((rem, remIdx) => (
-                                      <div key={`pb-rem-${remIdx}`} className="line-clamp-2 whitespace-normal break-words font-semibold">
+                                      <div key={`pb-rem-${remIdx}`} className="line-clamp-3 whitespace-normal break-words font-semibold">
                                         {rem}
                                       </div>
                                     ))}
@@ -9826,9 +9837,7 @@ export default function App() {
                                     .replace(/\(\s*Alolan\s*\)/gi, '(A)')
                                     .replace(/\(\s*Hisuian\s*\)/gi, '(H)')
                                     .replace(/\(\s*Paldean\s*\)/gi, '(P)');
-                                  const metaTag = [r.shareLabel, !r.isTroubleLead ? r.recordLabel : '']
-                                    .filter(Boolean)
-                                    .join('·');
+                                  const recTag = !r.isTroubleLead ? r.recordLabel : '';
                                   const verdictBadgeCls = r.isTroubleLead
                                     ? 'bg-orange-950/85 border-orange-400/80 text-orange-200'
                                     : r.verdict === 'WIN'
@@ -9847,31 +9856,41 @@ export default function App() {
                                       type="button"
                                       onClick={() => handleSelectOpponent(r.species)}
                                       title={`Click to practice ${r.species} lead matchup`}
-                                      className={`w-full grid grid-cols-[minmax(0,1.48fr)_auto_auto] items-center gap-1 px-1.5 py-0.5 rounded border text-left transition hover:brightness-125 ${
+                                      className={`w-full flex flex-col gap-0.5 px-1.5 py-0.5 rounded border text-left transition hover:brightness-125 ${
                                         r.isTroubleLead
                                           ? 'bg-rose-950/30 border-rose-400/45'
                                           : 'bg-slate-900/65 border-white/10'
                                       }`}
                                     >
-                                      <span className="flex items-center gap-1 min-w-0">
-                                        <span className={`px-1 py-0.2 rounded border font-mono font-black text-[6.3px] shrink-0 ${verdictBadgeCls}`}>
-                                          {r.isTroubleLead ? `⚠️ ${r.recordLabel || 'TRBL'}` : r.verdict}
+                                      <div className="flex items-center justify-between gap-1.5 w-full">
+                                        <span className="flex items-center gap-1 min-w-0 flex-1">
+                                          <span className={`px-1 py-0.2 rounded border font-mono font-black text-[6.3px] shrink-0 ${verdictBadgeCls}`}>
+                                            {r.isTroubleLead ? `⚠️ ${r.recordLabel || 'TRBL'}` : r.verdict}
+                                          </span>
+                                          <span className="font-extrabold text-slate-100 text-[7.3px] truncate">
+                                            {compactSp}
+                                          </span>
                                         </span>
-                                        <span className="font-extrabold text-slate-100 whitespace-normal leading-tight break-words">
-                                          {compactSp}
+                                        <span className={`px-1 py-0.2 rounded border font-mono font-black text-[6.4px] shrink-0 ${actCls}`}>
+                                          {r.actionLabel} [{r.shieldLabel}]
                                         </span>
-                                        {metaTag && (
-                                          <span className="text-[6.2px] font-mono text-slate-400 shrink-0">
-                                            {metaTag}
+                                      </div>
+                                      <div className="flex items-center justify-between gap-2 w-full pl-0.5 text-[6.3px] font-mono">
+                                        <span className="truncate min-w-0 text-slate-300 font-bold">
+                                          {r.fastCadenceLabel && (
+                                            <>
+                                              <span className="text-sky-200">{r.fastCadenceLabel}</span>
+                                              <span className="text-slate-500"> · </span>
+                                            </>
+                                          )}
+                                          {r.moveCountLabel}
+                                        </span>
+                                        {recTag && (
+                                          <span className="text-slate-400 font-bold shrink-0">
+                                            {recTag}
                                           </span>
                                         )}
-                                      </span>
-                                      <span className="text-[6.5px] font-mono font-bold text-slate-300 shrink-0">
-                                        {r.moveCountLabel}
-                                      </span>
-                                      <span className={`px-1 py-0.2 rounded border font-mono font-black text-[6.4px] shrink-0 ${actCls}`}>
-                                        {r.actionLabel} [{r.shieldLabel}]
-                                      </span>
+                                      </div>
                                     </button>
                                   );
                                 })}
@@ -23563,7 +23582,7 @@ export default function App() {
           color: activeTheme.textSecondaryHex
         }}
       >
-        SilphScope PvP v8.11 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
+        SilphScope PvP v8.12 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
       </footer>
         </>
       )}

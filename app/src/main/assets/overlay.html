@@ -1830,7 +1830,7 @@
             line-height: 1.18;
             word-break: break-word;
             display: -webkit-box;
-            -webkit-line-clamp: 2;
+            -webkit-line-clamp: 3;
             -webkit-box-orient: vertical;
             overflow: hidden;
         }
@@ -1977,11 +1977,10 @@
             gap: 1.5px;
         }
         .pb-lead-row {
-            display: grid;
-            grid-template-columns: minmax(0, 1.48fr) auto auto;
-            align-items: center;
-            gap: 3px;
-            padding: 1.5px 3.5px;
+            display: flex;
+            flex-direction: column;
+            gap: 1.5px;
+            padding: 2px 4px;
             border-radius: 3px;
             background: rgba(2, 6, 23, 0.42);
             border: 1px solid rgba(255, 255, 255, 0.06);
@@ -1992,10 +1991,18 @@
             border-color: rgba(251, 113, 133, 0.45);
             background: rgba(136, 19, 55, 0.22);
         }
+        .pb-lead-top {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 4px;
+            width: 100%;
+        }
         .pb-lead-left {
             display: flex;
             align-items: center;
             gap: 3px;
+            flex: 1 1 auto;
             min-width: 0;
             overflow: hidden;
         }
@@ -2032,29 +2039,45 @@
         .pb-species {
             font-weight: 800;
             color: #f8fafc;
-            white-space: normal;
-            line-height: 1.12;
-            word-break: break-word;
+            font-size: 7.3px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            line-height: 1.15;
             min-width: 0;
         }
+        .pb-lead-sub {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 4px;
+            width: 100%;
+            padding-left: 1px;
+        }
+        .pb-cadence {
+            color: #7dd3fc;
+            font-weight: 800;
+        }
         .pb-meta-tag {
-            font-size: 6.4px;
-            font-weight: 700;
+            font-size: 6.3px;
+            font-weight: 800;
             color: #94a3b8;
             font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
             white-space: nowrap;
             flex-shrink: 0;
         }
         .pb-move-cnt {
-            font-size: 6.6px;
+            font-size: 6.4px;
             font-weight: 700;
             font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
             color: #cbd5e1;
             white-space: nowrap;
-            flex-shrink: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            min-width: 0;
         }
         .pb-act-badge {
-            font-size: 6.5px;
+            font-size: 6.4px;
             font-weight: 900;
             font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
             padding: 0.5px 3.5px;
@@ -5067,7 +5090,8 @@
                         const wasPbHidden = pbCardEl.classList.contains("hidden");
                         pbCardEl.classList.remove("hidden");
                         const toggleLbl = window.preBattleCardCollapsed ? "▸ Show" : "▾ Hide";
-                        const hdrHtml = `<div class="pb-lead-hdr"><span class="pb-lead-title">🧭 COMMON LEADS vs ★ ${escapeHtml(pbData.activeLeadName || "Lead")} (${escapeHtml(pbData.leagueShort || "GBL")})</span><button type="button" class="pb-collapse-btn" onclick="togglePreBattleLeadCard(event)">${toggleLbl}</button></div>`;
+                        const turnTag = pbData.activeLeadFastTurns ? `${pbData.activeLeadFastTurns}t · ` : "";
+                        const hdrHtml = `<div class="pb-lead-hdr"><span class="pb-lead-title">🧭 COMMON LEADS vs ★ ${escapeHtml(pbData.activeLeadName || "Lead")} (${escapeHtml(turnTag)}${escapeHtml(pbData.leagueShort || "GBL")})</span><button type="button" class="pb-collapse-btn" onclick="togglePreBattleLeadCard(event)">${toggleLbl}</button></div>`;
                         let bodyHtml = "";
                         if (!window.preBattleCardCollapsed) {
                             const cueHtml = pbData.nextSetCue ? `<div class="pb-lead-cue">${escapeHtml(pbData.nextSetCue)}</div>` : "";
@@ -5086,13 +5110,15 @@
                                 const vStr = String(r.verdict || "NEU").toUpperCase();
                                 const vCls = r.isTroubleLead ? "trouble" : (vStr === "WIN" ? "win" : (vStr === "BAD" ? "bad" : "neu"));
                                 const vText = r.isTroubleLead ? ("⚠️ " + (r.recordLabel || "TRBL")) : vStr;
-                                const metaTag = [r.shareLabel || "", !r.isTroubleLead ? (r.recordLabel || "") : ""].filter(Boolean).join("·");
+                                const recTag = !r.isTroubleLead ? (r.recordLabel || "") : "";
                                 const actStr = String(r.actionLabel || "STAY");
                                 const actCls = actStr.startsWith("STAY") ? "stay" : ((actStr.includes("CATCH") || actStr.includes("CHIP")) ? "catch" : "swap");
                                 const shStr = r.shieldLabel || "0S";
                                 const rowCls = r.isTroubleLead ? "pb-lead-row is-trouble" : "pb-lead-row";
                                 const spDisp = formatCompactLeadSp(r.species || "");
-                                return `<div class="${rowCls}" title="${escapeHtml(r.species || "")}: ${escapeHtml(actStr)} [${escapeHtml(shStr)}] (${escapeHtml(r.moveCountLabel || "")})"><div class="pb-lead-left"><span class="pb-verdict-badge ${vCls}">${escapeHtml(vText)}</span><span class="pb-species">${escapeHtml(spDisp)}</span>${metaTag ? `<span class="pb-meta-tag">${escapeHtml(metaTag)}</span>` : ""}</div><span class="pb-move-cnt">${escapeHtml(r.moveCountLabel || "")}</span><span class="pb-act-badge ${actCls}">${escapeHtml(actStr)} [${escapeHtml(shStr)}]</span></div>`;
+                                const cadStr = String(r.fastCadenceLabel || "").trim();
+                                const subLeftHtml = (cadStr ? `<span class="pb-cadence">${escapeHtml(cadStr)}</span> · ` : "") + escapeHtml(r.moveCountLabel || "");
+                                return `<div class="${rowCls}" title="${escapeHtml(r.species || "")}: ${escapeHtml(actStr)} [${escapeHtml(shStr)}] (${escapeHtml(cadStr ? cadStr + " · " : "")}${escapeHtml(r.moveCountLabel || "")})"><div class="pb-lead-top"><div class="pb-lead-left"><span class="pb-verdict-badge ${vCls}">${escapeHtml(vText)}</span><span class="pb-species">${escapeHtml(spDisp)}</span></div><span class="pb-act-badge ${actCls}">${escapeHtml(actStr)} [${escapeHtml(shStr)}]</span></div><div class="pb-lead-sub"><span class="pb-move-cnt">${subLeftHtml}</span>${recTag ? `<span class="pb-meta-tag">${escapeHtml(recTag)}</span>` : ""}</div></div>`;
                             }).join("");
                             bodyHtml = `${cueHtml}${remHtml}<div class="pb-lead-rows">${rowsHtml}</div>`;
                         }
