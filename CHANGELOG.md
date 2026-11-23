@@ -2,6 +2,15 @@
 
 ---
 
+## v8.11 (2026-11-23) — Two-Column Replay What-If View, Wrapped FoW Overlay Polish, Compact Battle Log Select & Counterfactual Accuracy
+
+- **Two-Column Replay Turning Points (`MainActivity.kt`, `App.tsx`, `worker.mjs`)**: Converts Key Turning Points across Android Replay, Web Replay Modal, and Cloud DVR `/watch/:shareId` into a clean two-column layout (`What Happened (Tap to Jump)` | `Alternate Option(s)`), displaying the single top `🔀 Alt` toggle first with an expandable `+More (N) ▾` drawer for remaining legal options and wrapping cleanly without truncation.
+- **Accurate What-If Branch Matching & `schemaVer = 4` Silent Reparse (`battleQuality.ts`, `TeamAndMetaEngine.kt`, `worker.mjs`, `MainActivity.kt`, `App.tsx`)**: Fixes `SHIELD`/`NO_SHIELD` incoming-cutscene locking and attack move extraction, marks actual swap/stay-in decisions (`STAY_IN` vs `chosenSwapIdx`), anchors counterfactual deltas against `actualWAfterFog`, restricts `FARM_2_FAST` (`Overfarm +2`) suggestions strictly to actual user charged throws, raises non-user-throw sharp-inflection gating to `>= 8%` (excluding zero-agency `FAINT` swings), and upgrades one-time timeline re-auditing to `schemaVer = 4` (preserving manual coach/self notes).
+- **Wrapped Overlay Reminders & FoW-Only Post-Battle Summary (`overlay.html`, `TeamAndMetaEngine.kt`, `App.tsx`)**: Enables clean 2-line word wrapping for Pre-Battle Team Strategy reminders (`🛡️ Shield`, `🧭 Plan`, `⏱️ Watch`) with condensed species prefixes/tags (`Sh.`, `(G)`, `(A)`, `(H)`, `(P)`), streamlines `#sky-postbattle-summary-card` to **FoW Win % + Gold What-If** only, ranks the top 3 highest-impact moments in a wrapped 2-column grid, and expands Common Leads species wrapping.
+- **Compact Battle Log Action Row (`activity_main.xml`, `MainActivity.kt`, `App.tsx`)**: Moves `☑️ Select` inline into the top Battle Log action row (`+ Log · ☁️ Sync · ☑️ Select · 🗑️ Trash · Clear`), revealing the batch reassignment bar only when multi-select mode is active and shortening Web's toggle to `☑️ Select` / `☑️ Done`.
+
+---
+
 ## v8.10 (2026-11-23) — Key Turning Point What-If Curves, Post-Battle HUD Coach, Leaked-Combo Timing & Cross-Midnight Set Audits
 
 - **What-If Inside Key Turning Points (`MainActivity.kt`, `App.tsx`, `battleQuality.ts`, `TeamAndMetaEngine.kt`, `worker.mjs`)**: Integrates counterfactual What-If branching directly inside **`🎯 Key Turning Points`** across Android Replay, Web Replay Modal, and Cloud DVR Theater (`/watch/:shareId`), complete with 1-tap `🔀 Alt: <Best Choice> (±Δ%)` curve toggles, **Overfarm / Farm-Down** counterfactuals (`🔋 Farm Down & Bank Energy`), **Optimal Fast-Move Tap** counterfactuals (`⏱️ Optimal Tap`), and **Best Unused-Shield Spot** promotion when ending with unused shields.

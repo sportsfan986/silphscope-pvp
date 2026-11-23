@@ -175,6 +175,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var textBattleLogLuck: TextView
     private lateinit var btnLogManualBattle: Button
     private lateinit var btnSyncBattleLog: Button
+    private lateinit var btnBattleLogMultiSelect: Button
     private lateinit var btnClearBattleLog: Button
     private lateinit var spinnerLogFilterCpTier: Spinner
     private lateinit var spinnerLogFilterLeague: Spinner
@@ -1417,6 +1418,10 @@ class MainActivity : AppCompatActivity() {
             btnSyncBattleLog.backgroundTintList = secondaryBtnTint
             btnSyncBattleLog.setTextColor(secondaryBtnInk)
         }
+        if (::btnBattleLogMultiSelect.isInitialized) {
+            btnBattleLogMultiSelect.backgroundTintList = if (isBattleLogMultiSelectMode) primaryBtnTint else surfaceBtnTint
+            btnBattleLogMultiSelect.setTextColor(if (isBattleLogMultiSelectMode) primaryBtnInk else theme.accentColor)
+        }
         if (::btnTrashBattleLog.isInitialized) {
             btnTrashBattleLog.backgroundTintList = elevatedBtnTint
             btnTrashBattleLog.setTextColor(theme.secondaryAccentColor)
@@ -1663,6 +1668,7 @@ class MainActivity : AppCompatActivity() {
         textBattleLogLuck = findViewById(R.id.text_battle_log_luck)
         btnLogManualBattle = findViewById(R.id.btn_log_manual_battle)
         btnSyncBattleLog = findViewById(R.id.btn_sync_battle_log)
+        btnBattleLogMultiSelect = findViewById(R.id.btn_battle_log_multi_select)
         btnClearBattleLog = findViewById(R.id.btn_clear_battle_log)
         spinnerLogFilterCpTier = findViewById(R.id.spinner_log_filter_cp_tier)
         spinnerLogFilterLeague = findViewById(R.id.spinner_log_filter_league)
@@ -1944,6 +1950,13 @@ class MainActivity : AppCompatActivity() {
         }
         btnTrashBattleLog.setOnClickListener {
             showBattleLogsTrashBinDialog()
+        }
+        btnBattleLogMultiSelect.setOnClickListener {
+            isBattleLogMultiSelectMode = !isBattleLogMultiSelectMode
+            if (!isBattleLogMultiSelectMode) {
+                selectedBattleLogIds.clear()
+            }
+            renderBattleLogPage()
         }
 
         btnNavTeams.setOnClickListener { switchMainPage("teams") }
@@ -6865,7 +6878,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun runOneTimeCoachSchemaV3ReparseAsync() {
-        if (prefs.getBoolean("coach_audit_schema_v3_reparsed", false)) return
+        if (prefs.getBoolean("coach_audit_schema_v4_reparsed", false)) return
         lifecycleScope.launch(Dispatchers.IO) {
             try {
                 val allPresetsRaw = prefs.getString(PREFS_KEY_PRESETS, null)
@@ -6941,7 +6954,7 @@ class MainActivity : AppCompatActivity() {
                         prefs.edit().putString(lKey, gson.toJson(compact)).apply()
                     }
                 }
-                prefs.edit().putBoolean("coach_audit_schema_v3_reparsed", true).apply()
+                prefs.edit().putBoolean("coach_audit_schema_v4_reparsed", true).apply()
                 if (anyMutated) {
                     withContext(Dispatchers.Main) {
                         cachedBattleLogsRawRef = null
@@ -9712,44 +9725,34 @@ class MainActivity : AppCompatActivity() {
         val effReplayTier = OverlayService.getEffectiveReplayTierStatic(prefs)
         val nowRenderMs = System.currentTimeMillis()
 
-        // Multi-Select Battle Log Reassignment Toolbar (allows moving mislogged battles to another cup/league)
+        // Multi-Select Battle Log Reassignment Toolbar (inline top Select button toggles action bar)
         selectedBattleLogIds.retainAll(filtered.map { it.id }.toSet())
-        val multiSelectBar = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = android.graphics.drawable.GradientDrawable().apply {
-                shape = android.graphics.drawable.GradientDrawable.RECTANGLE
-                cornerRadius = 8f * density
-                setColor(if (isBattleLogMultiSelectMode) 0xFF0F172A.toInt() else 0xFF1E293B.toInt())
-                setStroke(
-                    (1.5f * density).toInt().coerceAtLeast(1),
-                    if (isBattleLogMultiSelectMode) 0xFF38BDF8.toInt() else 0xFF334155.toInt()
-                )
-            }
-            val pad = (8 * density).toInt()
-            setPadding(pad, pad, pad, pad)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = (8 * density).toInt()
-            }
+        if (::btnBattleLogMultiSelect.isInitialized) {
+            btnBattleLogMultiSelect.text = if (isBattleLogMultiSelectMode) "☑️ Done" else "☑️ Select"
+            val selBg = if (isBattleLogMultiSelectMode) 0xFF059669.toInt() else 0xFF1E293B.toInt()
+            btnBattleLogMultiSelect.backgroundTintList = android.content.res.ColorStateList.valueOf(selBg)
+            btnBattleLogMultiSelect.setTextColor(
+                if (isBattleLogMultiSelectMode) 0xFFFFFFFF.toInt() else activeTheme.accentColor
+            )
         }
-
-        if (!isBattleLogMultiSelectMode) {
-            val toggleBtn = Button(this).apply {
-                text = "☑️ Multi-Select Battles to Reassign League / Cup"
-                isAllCaps = false
-                textSize = 11.5f
-                setTextColor(contrastingInkColor(activeTheme.secondaryButtonColor))
-                backgroundTintList = android.content.res.ColorStateList.valueOf(activeTheme.secondaryButtonColor)
-                setOnClickListener {
-                    isBattleLogMultiSelectMode = true
-                    selectedBattleLogIds.clear()
-                    renderBattleLogPage()
+        if (isBattleLogMultiSelectMode) {
+            val multiSelectBar = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                    cornerRadius = 8f * density
+                    setColor(0xFF0F172A.toInt())
+                    setStroke((1.5f * density).toInt().coerceAtLeast(1), 0xFF38BDF8.toInt())
+                }
+                val pad = (8 * density).toInt()
+                setPadding(pad, pad, pad, pad)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    bottomMargin = (8 * density).toInt()
                 }
             }
-            multiSelectBar.addView(toggleBtn)
-        } else {
             val statusTv = TextView(this).apply {
                 text = "☑️ Multi-Select Mode: ${selectedBattleLogIds.size} of ${filtered.size} battle(s) selected — tap cards below to toggle"
                 setTextColor(0xFF38BDF8.toInt())
@@ -9822,8 +9825,8 @@ class MainActivity : AppCompatActivity() {
             btnRow.addView(btnDone)
             multiSelectBar.addView(statusTv)
             multiSelectBar.addView(btnRow)
+            battleLogContainer.addView(multiSelectBar)
         }
-        battleLogContainer.addView(multiSelectBar)
 
         for ((dayStr, dayEntries) in groupedByDay) {
             val dWins = dayEntries.count { it.result.equals("WIN", ignoreCase = true) }
@@ -11438,8 +11441,14 @@ class MainActivity : AppCompatActivity() {
             }
             turningPointsHeaderRow.addView(tvTurningPointsHeader)
             turningPointsHeaderRow.addView(tvTurningPointsHint)
+            val expandedReplayTpMoreIds = mutableSetOf<String>()
+            val turningPointsTable = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                visibility = android.view.View.GONE
+            }
             val turningPointsGroup = WrapChipGroup(this)
             turningPointsSection.addView(turningPointsHeaderRow)
+            turningPointsSection.addView(turningPointsTable)
             turningPointsSection.addView(turningPointsGroup)
 
             val battleTimelineSection = LinearLayout(this).apply {
@@ -12202,13 +12211,50 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
-                // 1. Key Turning Points & Alternate What-If (plus timing leaks & manual notes)
+                // 1. Two-Column Key Turning Points & Alternate What-If (plus timing leaks & manual notes below)
+                turningPointsTable.removeAllViews()
                 turningPointsGroup.removeAllViews()
                 val tpSpecs = mutableListOf<ReplayTimelineChipSpec>()
-                val tpDrawerByInfId = mutableMapOf<String, WrapChipGroup>()
-                val tpAltBtnByInfId = mutableMapOf<String, TextView>()
+                val tpRowRefreshByInfId = mutableMapOf<String, () -> Unit>()
+                fun styleWrappedTpCell(btn: TextView, bgHex: Int, fgHex: Int = 0xFFF8FAFC.toInt()) {
+                    val pH = (7 * density).toInt()
+                    val pV = (4 * density).toInt()
+                    btn.setPadding(pH, pV, pH, pV)
+                    btn.textSize = 10f
+                    btn.isSingleLine = false
+                    btn.maxLines = 3
+                    btn.setTextColor(fgHex)
+                    btn.setTypeface(btn.typeface, android.graphics.Typeface.BOLD)
+                    btn.background = android.graphics.drawable.GradientDrawable().apply {
+                        setColor(bgHex)
+                        cornerRadius = 6f * density
+                    }
+                }
                 if (resolvedCoachAudit != null) {
                     val revOppCnt = replayOpponents.size.coerceIn(1, 3)
+                    if (shownInfsForCoach.isNotEmpty()) {
+                        val hdrRow = LinearLayout(this@MainActivity).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            setPadding((2 * density).toInt(), 0, (2 * density).toInt(), (4 * density).toInt())
+                        }
+                        hdrRow.addView(TextView(this@MainActivity).apply {
+                            text = "WHAT HAPPENED (TAP TO SEEK)"
+                            textSize = 9f
+                            setTextColor(0xFF94A3B8.toInt())
+                            setTypeface(typeface, android.graphics.Typeface.BOLD)
+                            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.05f).apply {
+                                marginEnd = (5 * density).toInt()
+                            }
+                        })
+                        hdrRow.addView(TextView(this@MainActivity).apply {
+                            text = "ALTERNATE OPTION(S)"
+                            textSize = 9f
+                            setTextColor(0xFFFBBF24.toInt())
+                            setTypeface(typeface, android.graphics.Typeface.BOLD)
+                            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.95f)
+                        })
+                        turningPointsTable.addView(hdrRow)
+                    }
                     for (inf in shownInfsForCoach) {
                         val isSound = inf.verdict == "SOUND_EV_PUNISH"
                         val pct = ((if (isSound) inf.deltaHind else inf.deltaFog) * 100.0).roundToInt()
@@ -12233,49 +12279,64 @@ class MainActivity : AppCompatActivity() {
                             fgHex = 0xFFF8FAFC.toInt()
                         )
                         tpSpecs.add(spec)
+
+                        val rowLayout = LinearLayout(this@MainActivity).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = android.view.Gravity.TOP
+                            layoutParams = LinearLayout.LayoutParams(
+                                LinearLayout.LayoutParams.MATCH_PARENT,
+                                LinearLayout.LayoutParams.WRAP_CONTENT
+                            ).apply {
+                                bottomMargin = (5 * density).toInt()
+                            }
+                        }
                         val seekChip = TextView(this@MainActivity).apply {
                             text = spec.label
-                            styleMiniBtn(this, spec.bgHex, spec.fgHex)
+                            styleWrappedTpCell(this, spec.bgHex, spec.fgHex)
+                            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.05f).apply {
+                                marginEnd = (5 * density).toInt()
+                            }
                             setOnClickListener {
                                 seekOrFocusAtSec((spec.sec - 2.0).coerceAtLeast(0.0), spec)
                             }
                         }
-                        turningPointsGroup.addView(seekChip)
+                        rowLayout.addView(seekChip)
+
+                        val rightCol = LinearLayout(this@MainActivity).apply {
+                            orientation = LinearLayout.VERTICAL
+                            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.95f)
+                        }
 
                         val snap = inf.stateSnapshot
                         if (snap != null) {
                             if (dialogVis.canUseInteractiveWhatIf) {
-                                val ctxKind = when {
-                                    inf.kind == "SWAP" -> "SWAP"
-                                    inf.kind == "THROW" || inf.kind == "CHARGED_THROW" || inf.actualSummary.contains("farm", ignoreCase = true) -> "THROW"
-                                    inf.kind == "SHIELD" || inf.kind == "NO_SHIELD" -> "OPP_CHARGED"
-                                    else -> "CUSTOM"
-                                }
+                                val infMeta = OverlayService.extractInflectionWhatIfMetaStatic(inf, teamMembers.map { it.name })
                                 val branches = OverlayService.evaluateCounterfactualWhatIfBranchesStatic(
                                     myTeam = teamMembers.map { it.name },
                                     oppTeam = replayOpponents,
                                     league = safeLeague,
                                     preState = snap,
                                     revealedOppCount = revOppCnt,
-                                    contextKind = ctxKind,
+                                    contextKind = infMeta.contextKind,
+                                    incomingOppMoveName = infMeta.incomingOppMoveName,
+                                    chosenSwapIdx = infMeta.chosenSwapIdx,
+                                    actualWAfterFog = inf.wAfterFog,
                                     myTeamSlots = teamMembers,
                                     oppObservedMoves = currentDialogEntry.oppObservedMoves
                                 )
-                                val bestAlt = branches.filter { !it.isActualChoice }.maxByOrNull { it.deltaVsActualFog }
-                                    ?: branches.firstOrNull { it.isRecommendedBest }
-                                    ?: branches.firstOrNull()
+                                val allowFarm2Row = inf.kind == "CHARGED_THROW"
+                                val altBranches = branches
+                                    .filter { !it.isActualChoice && (allowFarm2Row || it.actionKind != "FARM_2_FAST") }
+                                    .sortedByDescending { it.deltaVsActualFog }
+                                val bestAlt = altBranches.firstOrNull()
                                 if (bestAlt != null) {
+                                    val extraAlts = altBranches.drop(1).take(4)
                                     val bestDf = (bestAlt.deltaVsActualFog * 100.0).roundToInt()
                                     val bestDStr = if (bestDf >= 0) "+$bestDf%" else "$bestDf%"
-                                    val tpDrawer = WrapChipGroup(this@MainActivity).apply {
-                                        visibility = if (activeReplayWhatIfInfId == inf.id) android.view.View.VISIBLE else android.view.View.GONE
-                                        setPadding(0, (2 * density).toInt(), 0, (4 * density).toInt())
-                                        layoutParams = android.view.ViewGroup.LayoutParams(
-                                            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                                            android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-                                        )
+                                    val moreContainer = LinearLayout(this@MainActivity).apply {
+                                        orientation = LinearLayout.VERTICAL
+                                        setPadding(0, (3 * density).toInt(), 0, 0)
                                     }
-                                    tpDrawerByInfId[inf.id] = tpDrawer
                                     fun applyBranchToTpGraph(b: OverlayService.WhatIfBranchOptionKt) {
                                         val pts = OverlayService.simulateWhatIfForwardCurveStatic(
                                             myTeam = teamMembers.map { it.name },
@@ -12301,90 +12362,129 @@ class MainActivity : AppCompatActivity() {
                                         winProbSparklineView.setWhatIfOverlay(activeReplayWhatIfCurvePts, activeReplayWhatIfPositive)
                                         refreshReplayLegendHook?.invoke()
                                     }
-                                    fun rebuildTpDrawer() {
-                                        tpDrawer.removeAllViews()
-                                        for (b in branches.take(5)) {
-                                            val dF = (b.deltaVsActualFog * 100.0).roundToInt()
-                                            val dStr = if (dF >= 0) "+$dF%" else "$dF%"
-                                            val isSel = activeReplayWhatIfInfId == inf.id && activeReplayWhatIfBranchId == b.id
-                                            val bBg = when {
-                                                isSel -> 0xFFD97706.toInt()
-                                                b.isRecommendedBest -> 0x33059669
-                                                b.isActualChoice -> 0x330284C7
-                                                else -> 0xFF1E293B.toInt()
-                                            }
-                                            val bFg = if (isSel) 0xFFFEF3C7.toInt() else 0xFFE2E8F0.toInt()
-                                            val bChip = TextView(this@MainActivity).apply {
-                                                text = "${if (b.isRecommendedBest) "★ " else if (b.isActualChoice) "▶ " else ""}${b.label} (${(b.wFog * 100.0).roundToInt()}% • $dStr)"
-                                                styleMiniBtn(this, bBg, bFg)
-                                                setOnClickListener {
-                                                    applyBranchToTpGraph(b)
-                                                    rebuildTpDrawer()
-                                                }
-                                            }
-                                            tpDrawer.addView(bChip)
-                                        }
-                                        val clrChip = TextView(this@MainActivity).apply {
-                                            text = "✕ Clear"
-                                            styleMiniBtn(this, 0xFF334155.toInt(), 0xFFFCA5A5.toInt())
-                                            setOnClickListener {
-                                                activeReplayWhatIfInfId = null
-                                                activeReplayWhatIfBranchId = null
-                                                activeReplayWhatIfCurvePts = emptyList()
-                                                activeReplayWhatIfSummary = null
-                                                tpDrawer.visibility = android.view.View.GONE
-                                                tpAltBtnByInfId[inf.id]?.let { ab ->
-                                                    styleMiniBtn(ab, 0xFF78350F.toInt(), 0xFFFDE68A.toInt())
-                                                }
-                                                winProbSparklineView.setWhatIfOverlay(emptyList(), true)
-                                                refreshReplayLegendHook?.invoke()
-                                            }
-                                        }
-                                        tpDrawer.addView(clrChip)
+                                    fun clearActiveTpGraph() {
+                                        activeReplayWhatIfInfId = null
+                                        activeReplayWhatIfBranchId = null
+                                        activeReplayWhatIfCurvePts = emptyList()
+                                        activeReplayWhatIfSummary = null
+                                        winProbSparklineView.setWhatIfOverlay(emptyList(), true)
+                                        refreshReplayLegendHook?.invoke()
                                     }
-                                    val isActTp = activeReplayWhatIfInfId == inf.id
                                     val altBtn = TextView(this@MainActivity).apply {
-                                        text = "🔀 Alt: ${bestAlt.label} ($bestDStr)"
-                                        styleMiniBtn(
-                                            this,
-                                            if (isActTp) 0xFFD97706.toInt() else 0xFF78350F.toInt(),
+                                        text = "🔀 ${bestAlt.label} ($bestDStr)"
+                                        layoutParams = LinearLayout.LayoutParams(
+                                            LinearLayout.LayoutParams.MATCH_PARENT,
+                                            LinearLayout.LayoutParams.WRAP_CONTENT
+                                        )
+                                    }
+                                    val moreBtn: TextView? = if (extraAlts.isNotEmpty()) {
+                                        TextView(this@MainActivity).apply {
+                                            layoutParams = LinearLayout.LayoutParams(
+                                                LinearLayout.LayoutParams.WRAP_CONTENT,
+                                                LinearLayout.LayoutParams.WRAP_CONTENT
+                                            ).apply {
+                                                topMargin = (3 * density).toInt()
+                                            }
+                                        }
+                                    } else null
+                                    lateinit var refreshRowUi: () -> Unit
+                                    refreshRowUi = {
+                                        val isBestSel = activeReplayWhatIfInfId == inf.id &&
+                                            (activeReplayWhatIfBranchId == bestAlt.id || activeReplayWhatIfBranchId == null)
+                                        styleWrappedTpCell(
+                                            altBtn,
+                                            if (isBestSel) 0xFFD97706.toInt() else 0xFF78350F.toInt(),
                                             0xFFFEF3C7.toInt()
                                         )
-                                        setOnClickListener {
-                                            if (activeReplayWhatIfInfId == inf.id) {
-                                                activeReplayWhatIfInfId = null
-                                                activeReplayWhatIfBranchId = null
-                                                activeReplayWhatIfCurvePts = emptyList()
-                                                activeReplayWhatIfSummary = null
-                                                tpDrawer.visibility = android.view.View.GONE
-                                                styleMiniBtn(this, 0xFF78350F.toInt(), 0xFFFEF3C7.toInt())
-                                                winProbSparklineView.setWhatIfOverlay(emptyList(), true)
-                                                refreshReplayLegendHook?.invoke()
-                                            } else {
-                                                for ((otherId, od) in tpDrawerByInfId) {
-                                                    if (otherId != inf.id) {
-                                                        od.visibility = android.view.View.GONE
-                                                        tpAltBtnByInfId[otherId]?.let { ob ->
-                                                            styleMiniBtn(ob, 0xFF78350F.toInt(), 0xFFFEF3C7.toInt())
+                                        val extraSelected = activeReplayWhatIfInfId == inf.id &&
+                                            extraAlts.any { it.id == activeReplayWhatIfBranchId }
+                                        val isExp = (inf.id in expandedReplayTpMoreIds) || extraSelected
+                                        moreBtn?.let { mb ->
+                                            mb.text = if (isExp) "Hide ▴" else "+More (${extraAlts.size}) ▾"
+                                            styleWrappedTpCell(mb, 0xFF1E293B.toInt(), 0xFFCBD5E1.toInt())
+                                            mb.textSize = 9.5f
+                                        }
+                                        moreContainer.visibility = if (isExp && extraAlts.isNotEmpty()) android.view.View.VISIBLE else android.view.View.GONE
+                                        if (isExp && extraAlts.isNotEmpty()) {
+                                            moreContainer.removeAllViews()
+                                            for (extB in extraAlts) {
+                                                val eDf = (extB.deltaVsActualFog * 100.0).roundToInt()
+                                                val eDStr = if (eDf >= 0) "+$eDf%" else "$eDf%"
+                                                val isExtSel = activeReplayWhatIfInfId == inf.id && activeReplayWhatIfBranchId == extB.id
+                                                val extBtn = TextView(this@MainActivity).apply {
+                                                    text = "↳ ${extB.label} ($eDStr)"
+                                                    styleWrappedTpCell(
+                                                        this,
+                                                        if (isExtSel) 0xFFD97706.toInt() else 0xFF1E293B.toInt(),
+                                                        if (isExtSel) 0xFFFEF3C7.toInt() else 0xFFE2E8F0.toInt()
+                                                    )
+                                                    textSize = 9.5f
+                                                    layoutParams = LinearLayout.LayoutParams(
+                                                        LinearLayout.LayoutParams.MATCH_PARENT,
+                                                        LinearLayout.LayoutParams.WRAP_CONTENT
+                                                    ).apply {
+                                                        bottomMargin = (3 * density).toInt()
+                                                    }
+                                                    setOnClickListener {
+                                                        if (activeReplayWhatIfInfId == inf.id && activeReplayWhatIfBranchId == extB.id) {
+                                                            clearActiveTpGraph()
+                                                        } else {
+                                                            applyBranchToTpGraph(extB)
                                                         }
+                                                        for (fn in tpRowRefreshByInfId.values) fn()
                                                     }
                                                 }
-                                                applyBranchToTpGraph(bestAlt)
-                                                rebuildTpDrawer()
-                                                tpDrawer.visibility = android.view.View.VISIBLE
-                                                styleMiniBtn(this, 0xFFD97706.toInt(), 0xFFFEF3C7.toInt())
+                                                moreContainer.addView(extBtn)
+                                            }
+                                            if (activeReplayWhatIfInfId == inf.id) {
+                                                val clrBtn = TextView(this@MainActivity).apply {
+                                                    text = "✕ Clear"
+                                                    styleWrappedTpCell(this, 0xFF334155.toInt(), 0xFFFCA5A5.toInt())
+                                                    textSize = 9.5f
+                                                    setOnClickListener {
+                                                        clearActiveTpGraph()
+                                                        for (fn in tpRowRefreshByInfId.values) fn()
+                                                    }
+                                                }
+                                                moreContainer.addView(clrBtn)
                                             }
                                         }
                                     }
-                                    tpAltBtnByInfId[inf.id] = altBtn
-                                    turningPointsGroup.addView(altBtn)
-                                    if (isActTp) rebuildTpDrawer()
-                                    turningPointsGroup.addView(tpDrawer)
+                                    tpRowRefreshByInfId[inf.id] = refreshRowUi
+                                    altBtn.setOnClickListener {
+                                        if (activeReplayWhatIfInfId == inf.id &&
+                                            (activeReplayWhatIfBranchId == bestAlt.id || activeReplayWhatIfBranchId == null)
+                                        ) {
+                                            clearActiveTpGraph()
+                                        } else {
+                                            applyBranchToTpGraph(bestAlt)
+                                        }
+                                        for (fn in tpRowRefreshByInfId.values) fn()
+                                    }
+                                    moreBtn?.setOnClickListener {
+                                        if (inf.id in expandedReplayTpMoreIds) {
+                                            expandedReplayTpMoreIds.remove(inf.id)
+                                        } else {
+                                            expandedReplayTpMoreIds.add(inf.id)
+                                        }
+                                        refreshRowUi()
+                                    }
+                                    refreshRowUi()
+                                    rightCol.addView(altBtn)
+                                    if (moreBtn != null) {
+                                        rightCol.addView(moreBtn)
+                                        rightCol.addView(moreContainer)
+                                    }
+                                } else {
+                                    rightCol.addView(TextView(this@MainActivity).apply {
+                                        text = "— No alternate play"
+                                        styleWrappedTpCell(this, 0xFF0F172A.toInt(), 0xFF64748B.toInt())
+                                    })
                                 }
                             } else {
-                                val lockChip = TextView(this@MainActivity).apply {
+                                rightCol.addView(TextView(this@MainActivity).apply {
                                     text = "🔒 What-If (Pro)"
-                                    styleMiniBtn(this, 0xFF1E293B.toInt(), 0xFFFBBF24.toInt())
+                                    styleWrappedTpCell(this, 0xFF1E293B.toInt(), 0xFFFBBF24.toInt())
                                     setOnClickListener {
                                         Toast.makeText(
                                             this@MainActivity,
@@ -12392,10 +12492,16 @@ class MainActivity : AppCompatActivity() {
                                             Toast.LENGTH_LONG
                                         ).show()
                                     }
-                                }
-                                turningPointsGroup.addView(lockChip)
+                                })
                             }
+                        } else {
+                            rightCol.addView(TextView(this@MainActivity).apply {
+                                text = "—"
+                                styleWrappedTpCell(this, 0xFF0F172A.toInt(), 0xFF64748B.toInt())
+                            })
                         }
+                        rowLayout.addView(rightCol)
+                        turningPointsTable.addView(rowLayout)
                     }
                     if (dialogVis.showTimingGrade) {
                         for (th in resolvedCoachAudit.moveTiming.throws) {
@@ -12440,6 +12546,8 @@ class MainActivity : AppCompatActivity() {
                         })
                     }
                 }
+                turningPointsTable.visibility = if (turningPointsTable.childCount > 0) android.view.View.VISIBLE else android.view.View.GONE
+                turningPointsGroup.visibility = if (turningPointsGroup.childCount > 0) android.view.View.VISIBLE else android.view.View.GONE
                 turningPointsSection.visibility = if (tpSpecs.isNotEmpty()) android.view.View.VISIBLE else android.view.View.GONE
                 tvTurningPointsHeader.text = "🎯 Key Turning Points & What-If (${tpSpecs.size})"
 

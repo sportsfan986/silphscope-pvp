@@ -10,7 +10,7 @@ export const VersionRoadmapInfographic: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'timeline' | 'roadmap'>('timeline');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
 
-  const latestVersionLabel = VERSION_EVOLUTION_HISTORY[0]?.version || 'v8.10';
+  const latestVersionLabel = VERSION_EVOLUTION_HISTORY[0]?.version || 'v8.11';
   const categories = [
     'all',
     ...Array.from(new Set(ACTIVE_ROADMAP_ITEMS.map((item: RoadmapItem) => item.category)))

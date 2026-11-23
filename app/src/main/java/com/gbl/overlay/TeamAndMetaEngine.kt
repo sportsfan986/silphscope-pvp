@@ -1151,7 +1151,75 @@ private fun normalizeCoachTimelineEventsKt(
     return out
 }
 
-internal const val COACH_AUDIT_SCHEMA_VER_KT: Int = 3
+internal const val COACH_AUDIT_SCHEMA_VER_KT: Int = 4
+
+internal fun condenseCoachTextKt(raw: String, maxLen: Int = 120): String {
+    val compact = raw.trim()
+        .replace(Regex("\\bShadow\\s+", RegexOption.IGNORE_CASE), "Sh.")
+        .replace(Regex("\\(\\s*Shadow\\s*\\)", RegexOption.IGNORE_CASE), "(Sh)")
+        .replace(Regex("\\(\\s*Galarian\\s*\\)", RegexOption.IGNORE_CASE), "(G)")
+        .replace(Regex("\\(\\s*Alolan\\s*\\)", RegexOption.IGNORE_CASE), "(A)")
+        .replace(Regex("\\(\\s*Hisuian\\s*\\)", RegexOption.IGNORE_CASE), "(H)")
+        .replace(Regex("\\(\\s*Paldean\\s*\\)", RegexOption.IGNORE_CASE), "(P)")
+        .replace(Regex("\\(\\s*Origin\\s*\\)", RegexOption.IGNORE_CASE), "(O)")
+        .replace(Regex("\\(\\s*Altered\\s*\\)", RegexOption.IGNORE_CASE), "(Alt)")
+        .replace(Regex("\\(\\s*Crowned\\s*\\)", RegexOption.IGNORE_CASE), "(Cr)")
+    if (compact.length <= maxLen) return compact
+    val clipped = compact.take(maxLen - 1)
+    val lastSpace = clipped.lastIndexOf(' ')
+    return if (lastSpace >= (maxLen / 2)) clipped.substring(0, lastSpace).trimEnd(',', ';', ':', '-', '·') else clipped
+}
+
+internal data class WhatIfInflectionContextMetaKt(
+    val contextKind: String,
+    val incomingOppMoveName: String?,
+    val chosenSwapIdx: Int?
+)
+
+internal fun OverlayService.Companion.extractInflectionWhatIfMetaStatic(
+    inf: OverlayService.BattleInflectionPoint,
+    myTeam: List<String>
+): WhatIfInflectionContextMetaKt {
+    val sum = inf.actualSummary.trim()
+    if (inf.kind == "SHIELD" || inf.kind == "NO_SHIELD") {
+        var mv: String? = null
+        for (marker in listOf("'s ", "Shielded ", "Tanked ")) {
+            val idx = sum.indexOf(marker)
+            if (idx >= 0) {
+                mv = sum.substring(idx + marker.length)
+                    .substringBefore(" holding shield")
+                    .substringBefore(" ->")
+                    .substringBefore(" (")
+                    .trim()
+                    .takeIf { it.isNotEmpty() }
+                break
+            }
+        }
+        return WhatIfInflectionContextMetaKt(inf.kind, mv, null)
+    }
+    if (inf.kind == "SWAP") {
+        if (sum.startsWith("Stayed in w/")) {
+            return WhatIfInflectionContextMetaKt("SWAP", null, -1)
+        }
+        var chosenIdx: Int? = null
+        val swIdx = sum.indexOf("Swapped to ")
+        if (swIdx >= 0) {
+            val spRaw = sum.substring(swIdx + "Swapped to ".length)
+                .substringBefore(" vs ")
+                .substringBefore(" (")
+                .trim()
+            val idx = myTeam.indexOfFirst {
+                it.equals(spRaw, ignoreCase = true) || coachCleanSpeciesKeyKt(it) == coachCleanSpeciesKeyKt(spRaw)
+            }
+            if (idx >= 0) chosenIdx = idx
+        }
+        return WhatIfInflectionContextMetaKt("SWAP", null, chosenIdx)
+    }
+    if (inf.kind == "CHARGED_THROW") {
+        return WhatIfInflectionContextMetaKt("CHARGED_THROW", null, null)
+    }
+    return WhatIfInflectionContextMetaKt("CUSTOM", null, null)
+}
 
 internal fun OverlayService.Companion.getOptimalThrowTapSequenceStatic(
     userFastTurns: Int,
@@ -2086,8 +2154,9 @@ internal fun OverlayService.Companion.computeWinProbabilityTimelineStatic(
             val isOppSwapTurn = item.typeUpper == "SWAP" && item.actorLower == "opp"
             val decisionState = if (isOppSwapTurn) curState else preState
             val evalCtx = when {
-                item.typeUpper == "SWAP" && item.actorLower == "user" -> "SWAP"
+                item.typeUpper == "SWAP" -> "SWAP"
                 item.typeUpper == "CHARGED_ATTACK" && item.actorLower == "opp" -> if (ev.shielded == true) "SHIELD" else "NO_SHIELD"
+                item.typeUpper == "CHARGED_ATTACK" && item.actorLower == "user" -> "CHARGED_THROW"
                 else -> "CUSTOM"
             }
             val sharpBranches: List<OverlayService.WhatIfBranchOptionKt> = evaluateCounterfactualWhatIfBranchesStatic(
@@ -2098,16 +2167,21 @@ internal fun OverlayService.Companion.computeWinProbabilityTimelineStatic(
                 revealedOppCount = revealedOppCount,
                 contextKind = evalCtx,
                 incomingOppMoveName = if (item.typeUpper == "CHARGED_ATTACK" && item.actorLower == "opp") ev.inferredMoveName else null,
-                chosenSwapIdx = if (item.typeUpper == "SWAP" && item.actorLower == "user") curState.uIdx else null,
+                chosenSwapIdx = if (item.typeUpper == "SWAP") (if (item.actorLower == "user") curState.uIdx else -1) else null,
+                actualWAfterFog = postProb.wFog,
                 myTeamSlots = myTeamSlots,
                 oppObservedMoves = oppObservedMoves
             )
-            val altBranches: List<OverlayService.WhatIfBranchOptionKt> = sharpBranches.filter { !it.isActualChoice }
+            val allowFarm2Branch = item.typeUpper == "CHARGED_ATTACK" && item.actorLower == "user"
+            val altBranches: List<OverlayService.WhatIfBranchOptionKt> = sharpBranches.filter {
+                !it.isActualChoice && (allowFarm2Branch || it.actionKind != "FARM_2_FAST")
+            }
             val bestAlt = altBranches.firstOrNull()
-            val worstAlt = sharpBranches.lastOrNull()
+            val worstCandidates = sharpBranches.filter { allowFarm2Branch || it.actionKind != "FARM_2_FAST" }
+            val worstAlt = worstCandidates.lastOrNull()
             val bestGain = if (bestAlt != null) ((bestAlt.wFog - postProb.wFog) * 10000.0).roundToInt() / 10000.0 else 0.0
             val posEdge = if (worstAlt != null) ((postProb.wFog - worstAlt.wFog) * 10000.0).roundToInt() / 10000.0 else 0.0
-            if (bestAlt != null && bestGain >= 0.06) {
+            if (bestAlt != null && bestGain >= 0.08) {
                 val heldEnergyFaint = item.typeUpper == "FAINT" && item.actorLower == "user" && preState.uE[preState.uIdx] >= 35
                 val uMonS = myRoster.getOrElse(decisionState.uIdx) { myLead }
                 val oMonS = oppRoster.getOrElse(decisionState.oIdx) { oppRoster.first() }
@@ -2141,7 +2215,13 @@ internal fun OverlayService.Companion.computeWinProbabilityTimelineStatic(
                         stateSnapshot = decisionState
                     )
                 )
-            } else if ((postProb.wFog - prevProb.wFog) >= 0.12 && posEdge >= 0.06 && worstAlt != null) {
+            } else if (
+                item.typeUpper != "FAINT" &&
+                (item.typeUpper == "SWAP" || item.typeUpper == "CHARGED_ATTACK") &&
+                (postProb.wFog - prevProb.wFog) >= 0.12 &&
+                posEdge >= 0.08 &&
+                worstAlt != null
+            ) {
                 val uMonS = myRoster.getOrElse(decisionState.uIdx) { myLead }
                 val oMonS = oppRoster.getOrElse(decisionState.oIdx) { oppRoster.first() }
                 val infKind = when {
@@ -2577,7 +2657,8 @@ internal fun OverlayService.Companion.evaluateCounterfactualWhatIfBranchesStatic
     incomingOppMoveName: String? = null,
     myTeamSlots: List<TeamMember>? = null,
     oppObservedMoves: List<OpponentObservedMoves>? = null,
-    chosenSwapIdx: Int? = null
+    chosenSwapIdx: Int? = null,
+    actualWAfterFog: Double? = null
 ): List<OverlayService.WhatIfBranchOptionKt> {
     val normLeague = normalizeLeagueKeyStatic(league)
     val fallbackMons: List<String> = getTopMetaPoolForLeagueStatic(normLeague).take(3)
@@ -2788,7 +2869,7 @@ internal fun OverlayService.Companion.evaluateCounterfactualWhatIfBranchesStatic
         }
     }
 
-    val isIncomingCutsceneLock = (contextKind == "SHIELD" || contextKind == "NO_SHIELD") && baseSt.uSh > 0
+    val isIncomingCutsceneLock = contextKind == "SHIELD" || contextKind == "NO_SHIELD"
     if (!isIncomingCutsceneLock && baseSt.uHp[uIdx] > 0 && baseSt.oHp[oIdx] > 0) {
         val uMoves: List<String> = listOfNotNull(uSlot?.chargedMove1, uSlot?.chargedMove2, uSpec.meta.chargedMove1, uSpec.meta.chargedMove2)
             .map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(2)
@@ -2981,10 +3062,10 @@ internal fun OverlayService.Companion.evaluateCounterfactualWhatIfBranchesStatic
             raw.add(
                 OverlayService.WhatIfBranchOptionKt(
                     id = "branch_stay_in",
-                    actionKind = "FARM_2_FAST",
+                    actionKind = "STAY_IN",
                     label = "⚖️ Stay in w/ $uMon",
                     detail = "Hold switch vs $oMon",
-                    isActualChoice = false,
+                    isActualChoice = chosenSwapIdx == -1,
                     wFog = stf,
                     wHind = sth,
                     resultingState = staySt
@@ -3012,7 +3093,11 @@ internal fun OverlayService.Companion.evaluateCounterfactualWhatIfBranchesStatic
 
     val bestBranch = raw.maxByOrNull { it.wFog }
     val actualBranch = raw.firstOrNull { it.isActualChoice }
-    val baseProb = if (actualBranch != null) actualBranch.wFog to actualBranch.wHind else evalDual(baseSt, false)
+    val baseProb = when {
+        actualBranch != null -> actualBranch.wFog to actualBranch.wHind
+        actualWAfterFog != null -> actualWAfterFog to actualWAfterFog
+        else -> evalDual(baseSt, false)
+    }
 
     return raw.map { b ->
         b.copy(
@@ -4472,15 +4557,15 @@ internal fun OverlayService.Companion.computePreBattleLeadAdviceCardStatic(
         if (playbook != null) {
             playbook.shieldRuleLine.trim().takeIf { it.isNotEmpty() }?.let { raw ->
                 val clean = raw.replace(Regex("^(?:🛡️|🛡)?\\s*(Shield\\s*Rule:\\s*)?", RegexOption.IGNORE_CASE), "")
-                if (clean.isNotEmpty()) add("🛡️ Shield: ${clean.take(96)}")
+                if (clean.isNotEmpty()) add("🛡️ Shield: ${condenseCoachTextKt(clean, 118)}")
             }
             playbook.leadPlanLine.trim().takeIf { it.isNotEmpty() }?.let { raw ->
                 val clean = raw.replace(Regex("^(?:🧭)?\\s*(Lead\\s*Plan:\\s*)?", RegexOption.IGNORE_CASE), "")
-                if (clean.isNotEmpty()) add("🧭 Plan: ${clean.take(96)}")
+                if (clean.isNotEmpty()) add("🧭 Plan: ${condenseCoachTextKt(clean, 118)}")
             }
             playbook.timingAndThreatsLine.trim().takeIf { it.isNotEmpty() }?.let { raw ->
                 val clean = raw.replace(Regex("^(?:⏱️|⏱)?\\s*(Timing\\s*&\\s*Threats:\\s*)?", RegexOption.IGNORE_CASE), "")
-                if (clean.isNotEmpty()) add("⏱️ Watch: ${clean.take(96)}")
+                if (clean.isNotEmpty()) add("⏱️ Watch: ${condenseCoachTextKt(clean, 118)}")
             }
         }
     }.take(3)
@@ -8754,64 +8839,72 @@ internal fun OverlayService.Companion.buildPostBattleHudSummaryMapStatic(
     )
     val revOpp = entry.opponents.count { it.isNotBlank() && !it.equals("Unknown", ignoreCase = true) }.coerceIn(1, 3)
 
-    val topInfs: List<OverlayService.BattleInflectionPoint> = coachAudit.inflections
-        .sortedByDescending { kotlin.math.abs(it.deltaFog) }
-        .take(3)
-        .sortedBy { it.tSec }
-
-    val turningPointMaps: List<Map<String, Any?>> = topInfs.map { inf ->
-        val snap = inf.stateSnapshot
-        val branches: List<OverlayService.WhatIfBranchOptionKt> = if (snap != null) {
-            val ctxKind = when {
-                inf.kind == "SWAP" -> "SWAP"
-                inf.kind == "THROW" || inf.actualSummary.contains("farm", ignoreCase = true) -> "THROW"
-                inf.kind == "SHIELD" || inf.kind == "NO_SHIELD" -> "OPP_CHARGED"
-                else -> "CUSTOM"
-            }
-            evaluateCounterfactualWhatIfBranchesStatic(
-                myTeam = entry.userPokemon,
-                oppTeam = entry.opponents,
-                league = entry.league,
-                preState = snap,
-                revealedOppCount = revOpp,
-                contextKind = ctxKind,
-                incomingOppMoveName = null,
-                myTeamSlots = presetSlots,
-                oppObservedMoves = entry.oppObservedMoves
-            )
-        } else emptyList()
-
-        val bestAlt: OverlayService.WhatIfBranchOptionKt? = branches
-            .filter { !it.isActualChoice }
-            .maxByOrNull { it.deltaVsActualFog }
-        val whatIfCurvePts: List<Map<String, Any>> = if (bestAlt != null && snap != null) {
-            simulateWhatIfForwardCurveStatic(
-                myTeam = entry.userPokemon,
-                oppTeam = entry.opponents,
-                league = entry.league,
-                startSec = inf.tSec,
-                endSec = endTSec,
-                anchorActualWFog = inf.wBeforeFog,
-                anchorActualWHind = inf.wBeforeHind,
-                branchState = bestAlt.resultingState,
-                revealedOppCount = revOpp,
-                myTeamSlots = presetSlots,
-                oppObservedMoves = entry.oppObservedMoves
-            ).map { pt ->
-                mapOf(
-                    "t" to ((pt.tSec * 10.0).roundToInt() / 10.0),
-                    "w" to ((pt.wFog * 1000.0).roundToInt() / 1000.0)
+    val evaluatedAll: List<Triple<OverlayService.BattleInflectionPoint, OverlayService.WhatIfBranchOptionKt?, List<Map<String, Any>>>> =
+        coachAudit.inflections.map { inf ->
+            val snap = inf.stateSnapshot
+            val meta = extractInflectionWhatIfMetaStatic(inf, entry.userPokemon)
+            val branches: List<OverlayService.WhatIfBranchOptionKt> = if (snap != null) {
+                evaluateCounterfactualWhatIfBranchesStatic(
+                    myTeam = entry.userPokemon,
+                    oppTeam = entry.opponents,
+                    league = entry.league,
+                    preState = snap,
+                    revealedOppCount = revOpp,
+                    contextKind = meta.contextKind,
+                    incomingOppMoveName = meta.incomingOppMoveName,
+                    chosenSwapIdx = meta.chosenSwapIdx,
+                    actualWAfterFog = inf.wAfterFog,
+                    myTeamSlots = presetSlots,
+                    oppObservedMoves = entry.oppObservedMoves
                 )
-            }
-        } else emptyList()
+            } else emptyList()
 
+            val allowFarm2 = inf.kind == "CHARGED_THROW"
+            val bestAlt: OverlayService.WhatIfBranchOptionKt? = branches
+                .filter { !it.isActualChoice && (allowFarm2 || it.actionKind != "FARM_2_FAST") }
+                .maxByOrNull { it.deltaVsActualFog }
+            val whatIfCurvePts: List<Map<String, Any>> = if (bestAlt != null && snap != null) {
+                simulateWhatIfForwardCurveStatic(
+                    myTeam = entry.userPokemon,
+                    oppTeam = entry.opponents,
+                    league = entry.league,
+                    startSec = inf.tSec,
+                    endSec = endTSec,
+                    anchorActualWFog = inf.wBeforeFog,
+                    anchorActualWHind = inf.wBeforeHind,
+                    branchState = bestAlt.resultingState,
+                    revealedOppCount = revOpp,
+                    myTeamSlots = presetSlots,
+                    oppObservedMoves = entry.oppObservedMoves
+                ).map { pt ->
+                    mapOf(
+                        "t" to ((pt.tSec * 10.0).roundToInt() / 10.0),
+                        "w" to ((pt.wFog * 1000.0).roundToInt() / 1000.0)
+                    )
+                }
+            } else emptyList()
+            Triple(inf, bestAlt, whatIfCurvePts)
+        }
+
+    val topEval = evaluatedAll
+        .sortedByDescending { (inf, alt, _) ->
+            val swing = max(kotlin.math.abs(inf.deltaFog), kotlin.math.abs(alt?.deltaVsActualFog ?: 0.0))
+            val nonTrivialBonus = if (alt != null && kotlin.math.abs((alt.deltaVsActualFog * 100.0).roundToInt()) >= 4) 0.5 else 0.0
+            swing + nonTrivialBonus
+        }
+        .take(3)
+        .sortedBy { it.first.tSec }
+
+    val turningPointMaps: List<Map<String, Any?>> = topEval.map { (inf, bestAlt, whatIfCurvePts) ->
+        val rawShort = formatInflectionShortActionStatic(inf.kind, inf.verdict, inf.actualSummary, inf.deltaFog)
+        val rawAlt = bestAlt?.label ?: ""
         mapOf(
             "id" to inf.id,
             "tSec" to inf.tSec,
-            "shortLabel" to formatInflectionShortActionStatic(inf.kind, inf.verdict, inf.actualSummary, inf.deltaFog),
+            "shortLabel" to condenseCoachTextKt(rawShort, 56),
             "verdict" to inf.verdict,
             "deltaFogPct" to (inf.deltaFog * 100.0).roundToInt(),
-            "altLabel" to (bestAlt?.label ?: ""),
+            "altLabel" to condenseCoachTextKt(rawAlt, 44),
             "altDeltaPct" to ((bestAlt?.deltaVsActualFog ?: 0.0) * 100.0).roundToInt(),
             "altEndPct" to ((bestAlt?.wFog ?: inf.wAfterFog) * 100.0).roundToInt(),
             "whatIfCurve" to whatIfCurvePts

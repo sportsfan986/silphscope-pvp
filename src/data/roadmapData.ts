@@ -23,9 +23,23 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v8.11',
+    codename: 'Two-Column Replay What-If View, Wrapped FoW Overlay Polish, Compact Battle Log Select & Counterfactual Accuracy',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Converts Key Turning Points across Android, Web, and Cloud DVR Watch into a wrapped two-column What Happened vs Alternate Option(s) view with +More expansion, fixes shield/swap/overfarm counterfactual matching & zero-agency faint inflections under schemaVer=4, wraps Pre-Battle reminders & Common Leads while streamlining the live Post-Battle Overlay to FoW + Gold What-If only, and compacts Battle Log Multi-Select into the top action row.',
+    icon: '🔀',
+    accentColor: '#38BDF8',
+    highlights: [
+      'Two-Column Key Turning Points Across All 3 Viewers: Left = What Happened (Tap to Seek) | Right = Top 🔀 Alt + expandable +More (N) ▾ options across Android Replay, Web Replay Modal, and Cloud DVR /watch/:shareId',
+      'Counterfactual Branch Accuracy & Schema v4 Reparse: Proper incoming-move shield/tank locking, Stay-In vs Chosen-Swap matching, actualWAfterFog baselines, FARM_2_FAST restricted to user charged throws, and zero-agency FAINT/swing suppression',
+      'Wrapped Overlay Polish & FoW-Only Post-Battle Card: 2-line wrapped Team Strategy reminders, condensed Shadow/Regional names, wrapped Common Leads, top-3 high-impact post-battle rows, and clean FoW + Gold What-If sparkline',
+      'Compact Inline Battle Log Multi-Select: Moves ☑️ Select inline alongside + Log, Sync, Trash & Clear in Android and shortens Web toggle to ☑️ Select / ☑️ Done'
+    ]
+  },
+  {
     version: 'v8.10',
     codename: 'Key Turning Point What-If Curves, Post-Battle HUD Coach & Cross-Midnight Set Audits',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Moves interactive What-If curve branching directly into Key Turning Points across Android, Web, and Cloud DVR Watch, adds a transparent Post-Battle Summary HUD card with inline Gold What-If trajectories and teachable insights (auto-hiding on party scan), captures Overfarm/Optimal-Timing/Sharp-Inflection moments in a one-time schemaVer=3 reparse, adds live leaked-combo timing coaching and Pre-Battle Team Strategy reminders, and defaults Daily Set cards collapsed with cross-midnight spanning and cushioned Set Grades.',
     icon: '🔀',

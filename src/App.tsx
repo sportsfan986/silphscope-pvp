@@ -219,6 +219,7 @@ import {
   resolveCoachingVisibility,
   resolveLogEntryCoachAudit,
   resolveLogEntryQuality,
+  resolveWhatIfContextFromInflection,
   simulateWhatIfForwardCurve,
   upsertManualReplayAnnotation
 } from './data/battleQuality';
@@ -2419,6 +2420,7 @@ export default function App() {
   const [hydratedSimBanner, setHydratedSimBanner] = useState<string | null>(null);
   const [activeWhatIfInflectionId, setActiveWhatIfInflectionId] = useState<string | null>(null);
   const [selectedWhatIfBranchId, setSelectedWhatIfBranchId] = useState<string | null>(null);
+  const [expandedMoreAltInfIds, setExpandedMoreAltInfIds] = useState<Record<string, boolean>>({});
   const [replayUniversalTrans, setReplayUniversalTrans] = useState<boolean>(true);
   const [playbookExpandedByPreset, setPlaybookExpandedByPreset] = useState<Record<string, boolean>>({});
   const [expandedSetAuditIds, setExpandedSetAuditIds] = useState<Record<string, boolean>>({});
@@ -2439,6 +2441,7 @@ export default function App() {
   useEffect(() => {
     setActiveWhatIfInflectionId(null);
     setSelectedWhatIfBranchId(null);
+    setExpandedMoreAltInfIds({});
     setWhatIfCustomState(null);
   }, [replayLogEntry?.id]);
   const [showHelpMetricGuideModal, setShowHelpMetricGuideModal] = useState<boolean>(false);
@@ -4642,8 +4645,8 @@ export default function App() {
       return;
     }
     try {
-      if (battleLogs.length > 0 && localStorage.getItem('silphscope_coach_schema_v3_reparsed') !== '1') {
-        localStorage.setItem('silphscope_coach_schema_v3_reparsed', '1');
+      if (battleLogs.length > 0 && localStorage.getItem('silphscope_coach_schema_v4_reparsed') !== '1') {
+        localStorage.setItem('silphscope_coach_schema_v4_reparsed', '1');
         handleReparseAllCompletedBattles(true);
         return;
       }
@@ -6072,18 +6075,32 @@ export default function App() {
           }))
       });
       nextCue = pb?.nextSetCue || null;
+      const condenseWebCoachText = (raw: string, maxLen: number = 118): string => {
+        const comp = raw
+          .trim()
+          .replace(/\bShadow\s+/gi, 'Sh.')
+          .replace(/\(\s*Shadow\s*\)/gi, '(Sh)')
+          .replace(/\(\s*Galarian\s*\)/gi, '(G)')
+          .replace(/\(\s*Alolan\s*\)/gi, '(A)')
+          .replace(/\(\s*Hisuian\s*\)/gi, '(H)')
+          .replace(/\(\s*Paldean\s*\)/gi, '(P)');
+        if (comp.length <= maxLen) return comp;
+        const cut = comp.slice(0, maxLen - 1);
+        const sp = cut.lastIndexOf(' ');
+        return sp >= maxLen / 2 ? cut.slice(0, sp).replace(/[,;:\-·]+$/, '') : cut;
+      };
       if (pb) {
         if (pb.shieldRuleLine?.trim()) {
           const c = pb.shieldRuleLine.trim().replace(/^(?:🛡️|🛡)?\s*(Shield\s*Rule:\s*)?/i, '');
-          if (c) teamReminders.push(`🛡️ Shield: ${c.slice(0, 96)}`);
+          if (c) teamReminders.push(`🛡️ Shield: ${condenseWebCoachText(c, 118)}`);
         }
         if (pb.leadPlanLine?.trim()) {
           const c = pb.leadPlanLine.trim().replace(/^(?:🧭)?\s*(Lead\s*Plan:\s*)?/i, '');
-          if (c) teamReminders.push(`🧭 Plan: ${c.slice(0, 96)}`);
+          if (c) teamReminders.push(`🧭 Plan: ${condenseWebCoachText(c, 118)}`);
         }
         if (pb.timingAndThreatsLine?.trim()) {
           const c = pb.timingAndThreatsLine.trim().replace(/^(?:⏱️|⏱)?\s*(Timing\s*&\s*Threats:\s*)?/i, '');
-          if (c) teamReminders.push(`⏱️ Watch: ${c.slice(0, 96)}`);
+          if (c) teamReminders.push(`⏱️ Watch: ${condenseWebCoachText(c, 118)}`);
         }
       }
     }
@@ -8468,7 +8485,7 @@ export default function App() {
                     backgroundColor: `${activeTheme.accentHex}1A`
                   }}
                 >
-                  v8.10 • Android Native Overlay
+                  v8.11 • Android Native Overlay
                 </span>
                 {/* Main Banner Active Mode Emblem & Badge (GBL Shield vs Battle Frontier Star Emblem) */}
                 <button
@@ -9794,7 +9811,7 @@ export default function App() {
                                 preBattleLeadAdviceCard.teamReminders.length > 0 && (
                                   <div className="flex flex-col gap-0.5 px-1.5 py-0.5 rounded bg-indigo-950/35 border border-indigo-400/30 text-indigo-100 text-[6.5px] leading-tight">
                                     {preBattleLeadAdviceCard.teamReminders.map((rem, remIdx) => (
-                                      <div key={`pb-rem-${remIdx}`} className="truncate font-semibold">
+                                      <div key={`pb-rem-${remIdx}`} className="line-clamp-2 whitespace-normal break-words font-semibold">
                                         {rem}
                                       </div>
                                     ))}
@@ -9802,6 +9819,13 @@ export default function App() {
                                 )}
                               <div className="flex flex-col gap-0.5">
                                 {preBattleLeadAdviceCard.rows.map((r, rIdx) => {
+                                  const compactSp = String(r.species || '')
+                                    .replace(/\bShadow\s+/gi, 'Sh.')
+                                    .replace(/\(\s*Shadow\s*\)/gi, '(Sh)')
+                                    .replace(/\(\s*Galarian\s*\)/gi, '(G)')
+                                    .replace(/\(\s*Alolan\s*\)/gi, '(A)')
+                                    .replace(/\(\s*Hisuian\s*\)/gi, '(H)')
+                                    .replace(/\(\s*Paldean\s*\)/gi, '(P)');
                                   const metaTag = [r.shareLabel, !r.isTroubleLead ? r.recordLabel : '']
                                     .filter(Boolean)
                                     .join('·');
@@ -9823,7 +9847,7 @@ export default function App() {
                                       type="button"
                                       onClick={() => handleSelectOpponent(r.species)}
                                       title={`Click to practice ${r.species} lead matchup`}
-                                      className={`w-full grid grid-cols-[minmax(0,1.32fr)_auto_auto] items-center gap-1.5 px-1.5 py-0.5 rounded border text-left transition hover:brightness-125 ${
+                                      className={`w-full grid grid-cols-[minmax(0,1.48fr)_auto_auto] items-center gap-1 px-1.5 py-0.5 rounded border text-left transition hover:brightness-125 ${
                                         r.isTroubleLead
                                           ? 'bg-rose-950/30 border-rose-400/45'
                                           : 'bg-slate-900/65 border-white/10'
@@ -9833,8 +9857,8 @@ export default function App() {
                                         <span className={`px-1 py-0.2 rounded border font-mono font-black text-[6.3px] shrink-0 ${verdictBadgeCls}`}>
                                           {r.isTroubleLead ? `⚠️ ${r.recordLabel || 'TRBL'}` : r.verdict}
                                         </span>
-                                        <span className="font-extrabold text-slate-100 truncate">
-                                          {r.species}
+                                        <span className="font-extrabold text-slate-100 whitespace-normal leading-tight break-words">
+                                          {compactSp}
                                         </span>
                                         {metaTag && (
                                           <span className="text-[6.2px] font-mono text-slate-400 shrink-0">
@@ -20015,7 +20039,7 @@ export default function App() {
                           : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-emerald-300'
                       }`}
                     >
-                      <span>{isBattleLogMultiSelectMode ? `☑️ Exit Multi-Select (${selectedBattleLogIds.length})` : '☑️ Multi-Select Battles'}</span>
+                      <span>{isBattleLogMultiSelectMode ? `☑️ Done (${selectedBattleLogIds.length})` : '☑️ Select'}</span>
                     </button>
                     <button
                       type="button"
@@ -21575,6 +21599,9 @@ export default function App() {
                           modalVis.canUseInteractiveWhatIf && activeWhatIfInflectionId && whatIfCustomState
                             ? unlockedInfs.find((x) => x.id === activeWhatIfInflectionId) || null
                             : null;
+                        const activeWhatIfCtx = activeWhatIfInf
+                          ? resolveWhatIfContextFromInflection(activeWhatIfInf, modalMyMonsForWhatIf)
+                          : null;
                         const activeWhatIfNearestEv = activeWhatIfInf
                           ? rawEvsForWhatIf.find((ev) => Math.abs((Number(ev.t) || 0) - activeWhatIfInf.tSec) <= 1.0)
                           : undefined;
@@ -21586,7 +21613,7 @@ export default function App() {
                           )
                         );
                         const activeWhatIfEval =
-                          activeWhatIfInf && whatIfCustomState
+                          activeWhatIfInf && whatIfCustomState && activeWhatIfCtx
                             ? evaluateCounterfactualWhatIfBranches({
                                 myTeam: modalMyMonsForWhatIf,
                                 oppTeam: replayLogEntry.opponents || [],
@@ -21594,11 +21621,14 @@ export default function App() {
                                 preState: whatIfCustomState,
                                 tSec: activeWhatIfInf.tSec,
                                 revealedOppCount: activeWhatIfRevOpp,
-                                contextKind: activeWhatIfInf.kind,
+                                contextKind: activeWhatIfCtx.contextKind,
                                 incomingOppMoveName:
-                                  activeWhatIfInf.kind === 'SHIELD' || activeWhatIfInf.kind === 'NO_SHIELD'
+                                  activeWhatIfCtx.incomingOppMoveName ||
+                                  (activeWhatIfInf.kind === 'SHIELD' || activeWhatIfInf.kind === 'NO_SHIELD'
                                     ? activeWhatIfNearestEv?.inferredMoveName || null
-                                    : null,
+                                    : null),
+                                chosenSwapIdx: activeWhatIfCtx.chosenSwapIdx,
+                                actualWAfterFog: activeWhatIfInf.wAfterFog,
                                 myTeamSlots: matchedPresetForWhatIf?.pokemon,
                                 oppObservedMoves: replayLogEntry.oppObservedMoves
                               })
@@ -21905,11 +21935,39 @@ export default function App() {
                                 <div className="text-[10.5px] font-extrabold text-amber-300 uppercase tracking-wide">
                                   🎯 Key Turning Points &amp; Alternate What-If ({unlockedInfs.length})
                                 </div>
+                                <div className="grid grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)] gap-1.5 px-1 text-[9.5px] font-extrabold uppercase tracking-wider">
+                                  <span className="text-slate-400">What Happened</span>
+                                  <span className="text-amber-300">Alternate Option(s)</span>
+                                </div>
                                 {(() => {
+                                  const applyTpBranch = (inf: (typeof unlockedInfs)[number], branchId: string | null) => {
+                                    if (!inf.stateSnapshot) return;
+                                    setActiveWhatIfInflectionId(inf.id);
+                                    setSelectedWhatIfBranchId(branchId);
+                                    setWhatIfCustomState({
+                                      ...inf.stateSnapshot,
+                                      uHp: [...inf.stateSnapshot.uHp],
+                                      oHp: [...inf.stateSnapshot.oHp],
+                                      uE: [...inf.stateSnapshot.uE],
+                                      oE: [...inf.stateSnapshot.oE]
+                                    });
+                                  };
+                                  const clearTpBranch = () => {
+                                    setActiveWhatIfInflectionId(null);
+                                    setSelectedWhatIfBranchId(null);
+                                    setWhatIfCustomState(null);
+                                  };
                                   return unlockedInfs.map((inf) => {
                                     const isSandboxOpen =
                                       modalVis.canUseInteractiveWhatIf && activeWhatIfInflectionId === inf.id;
                                     const whatIfEval = isSandboxOpen ? activeWhatIfEval : null;
+                                    const infCtx = resolveWhatIfContextFromInflection(inf, modalMyMonsForWhatIf);
+                                    const nearestOppEvMove =
+                                      infCtx.incomingOppMoveName ||
+                                      (inf.kind === 'SHIELD' || inf.kind === 'NO_SHIELD'
+                                        ? rawEvsForWhatIf.find((ev) => Math.abs((Number(ev.t) || 0) - inf.tSec) <= 1.0)
+                                            ?.inferredMoveName || null
+                                        : null);
                                     const preEvalInf =
                                       modalVis.canUseInteractiveWhatIf && inf.stateSnapshot
                                         ? evaluateCounterfactualWhatIfBranches({
@@ -21919,129 +21977,176 @@ export default function App() {
                                             preState: inf.stateSnapshot,
                                             tSec: inf.tSec,
                                             revealedOppCount: activeWhatIfRevOpp,
-                                            contextKind: inf.kind,
-                                            incomingOppMoveName:
-                                              inf.kind === 'SHIELD' || inf.kind === 'NO_SHIELD'
-                                                ? rawEvsForWhatIf.find((ev) => Math.abs((Number(ev.t) || 0) - inf.tSec) <= 1.0)
-                                                    ?.inferredMoveName || null
-                                                : null,
+                                            contextKind: infCtx.contextKind,
+                                            incomingOppMoveName: nearestOppEvMove,
+                                            chosenSwapIdx: infCtx.chosenSwapIdx,
+                                            actualWAfterFog: inf.wAfterFog,
                                             myTeamSlots: matchedPresetForWhatIf?.pokemon,
                                             oppObservedMoves: replayLogEntry.oppObservedMoves
                                           })
                                         : null;
-                                    const bestAltOpt = preEvalInf
+                                    const allowFarm2Row = inf.kind === 'CHARGED_THROW';
+                                    const altBranches = preEvalInf
                                       ? [...preEvalInf.branches]
-                                          .filter((b) => !b.isActualChoice)
-                                          .sort((a, b) => b.deltaVsActualFog - a.deltaVsActualFog)[0] ||
-                                        preEvalInf.branches[0] ||
-                                        null
-                                      : null;
-                                    const isAltActiveNow =
-                                      isSandboxOpen && bestAltOpt != null && (selectedWhatIfBranchId === bestAltOpt.id || (!selectedWhatIfBranchId && bestAltOpt.isRecommendedBest));
+                                          .filter((b) => !b.isActualChoice && (allowFarm2Row || b.actionKind !== 'FARM_2_FAST'))
+                                          .sort((a, b) => b.deltaVsActualFog - a.deltaVsActualFog)
+                                      : [];
+                                    const bestAltOpt = altBranches[0] || null;
+                                    const extraAltOpts = altBranches.slice(1, 5);
+                                    const isBestActiveNow =
+                                      isSandboxOpen &&
+                                      bestAltOpt != null &&
+                                      (selectedWhatIfBranchId === bestAltOpt.id || (!selectedWhatIfBranchId && bestAltOpt.isRecommendedBest));
+                                    const isExtraSelected =
+                                      isSandboxOpen &&
+                                      extraAltOpts.some(
+                                        (b) => b.id === (chosenWhatIfBranch?.id || selectedWhatIfBranchId)
+                                      );
+                                    const isMoreOpen = Boolean(expandedMoreAltInfIds[inf.id]) || isExtraSelected;
                                     const bestAltDeltaPct = bestAltOpt ? Math.round(bestAltOpt.deltaVsActualFog * 100) : 0;
 
                                     return (
-                                      <div
-                                        key={inf.id}
-                                        className={`px-2 py-1.5 rounded-lg border text-[10.5px] space-y-1.5 ${
-                                          inf.verdict === 'SOUND_EV_PUNISH'
-                                            ? 'bg-amber-500/10 border-amber-400/35 text-amber-100'
-                                            : inf.deltaFog < 0
-                                            ? 'bg-rose-500/10 border-rose-400/35 text-rose-100'
-                                            : 'bg-emerald-500/10 border-emerald-400/35 text-emerald-100'
-                                        }`}
-                                      >
-                                        <div className="font-bold flex items-center justify-between gap-2">
-                                          <span>
-                                            {modalVis.isFreeSetSpotlight ? '🎁 Set Spotlight • ' : ''}
-                                            {formatCoachTurningPointChipLabel(inf)} — {inf.actualSummary}
-                                          </span>
-                                          <span className="font-mono shrink-0">
-                                            {inf.deltaFog >= 0 ? '+' : ''}
-                                            {Math.round(inf.deltaFog * 100)}% EV
-                                            {Math.round(inf.deltaHind * 100) !== Math.round(inf.deltaFog * 100)
-                                              ? ` (${inf.deltaHind >= 0 ? '+' : ''}${Math.round(inf.deltaHind * 100)}% Hind)`
-                                              : ''}
-                                          </span>
-                                        </div>
-                                        <div className="flex items-center justify-between gap-2 flex-wrap">
-                                          <span className="text-[10px] text-slate-300">Alt: {inf.bestAltSummary}</span>
-                                          {inf.stateSnapshot && (
-                                            modalVis.canUseInteractiveWhatIf ? (
-                                              <div className="flex items-center gap-1 flex-wrap">
-                                                {bestAltOpt && (
-                                                  <button
-                                                    type="button"
-                                                    onClick={() => {
-                                                      if (isAltActiveNow) {
-                                                        setActiveWhatIfInflectionId(null);
-                                                        setSelectedWhatIfBranchId(null);
-                                                        setWhatIfCustomState(null);
-                                                      } else if (inf.stateSnapshot) {
-                                                        setActiveWhatIfInflectionId(inf.id);
-                                                        setSelectedWhatIfBranchId(bestAltOpt.id);
-                                                        setWhatIfCustomState({
-                                                          ...inf.stateSnapshot,
-                                                          uHp: [...inf.stateSnapshot.uHp],
-                                                          oHp: [...inf.stateSnapshot.oHp],
-                                                          uE: [...inf.stateSnapshot.uE],
-                                                          oE: [...inf.stateSnapshot.oE]
-                                                        });
-                                                      }
-                                                    }}
-                                                    className={`px-2 py-0.5 rounded border font-bold text-[10px] ${
-                                                      isAltActiveNow
-                                                        ? 'bg-amber-500/35 border-amber-300 text-amber-100'
-                                                        : 'bg-amber-500/15 hover:bg-amber-500/30 border-amber-400/50 text-amber-200'
-                                                    }`}
-                                                  >
-                                                    🔀 Alt: {bestAltOpt.label} ({bestAltDeltaPct >= 0 ? '+' : ''}
-                                                    {bestAltDeltaPct}%)
-                                                  </button>
-                                                )}
+                                      <div key={inf.id} className="space-y-1">
+                                        <div className="grid grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)] gap-1.5 items-stretch">
+                                          <div
+                                            className={`px-2 py-1.5 rounded-lg border text-[10px] space-y-0.5 flex flex-col justify-between ${
+                                              inf.verdict === 'SOUND_EV_PUNISH'
+                                                ? 'bg-amber-500/10 border-amber-400/35 text-amber-100'
+                                                : inf.deltaFog < 0
+                                                ? 'bg-rose-500/10 border-rose-400/35 text-rose-100'
+                                                : 'bg-emerald-500/10 border-emerald-400/35 text-emerald-100'
+                                            }`}
+                                          >
+                                            <div className="font-bold flex items-start justify-between gap-1.5">
+                                              <span className="whitespace-normal break-words leading-snug">
+                                                {modalVis.isFreeSetSpotlight ? '🎁 ' : ''}
+                                                {formatCoachTurningPointChipLabel(inf)}
+                                              </span>
+                                              <span className="font-mono shrink-0 text-[9.5px]">
+                                                {inf.deltaFog >= 0 ? '+' : ''}
+                                                {Math.round(inf.deltaFog * 100)}%
+                                              </span>
+                                            </div>
+                                            <div className="text-[9.5px] opacity-85 whitespace-normal break-words leading-tight">
+                                              {inf.actualSummary}
+                                            </div>
+                                          </div>
+                                          <div className="flex flex-col gap-1 justify-center min-w-0">
+                                            {inf.stateSnapshot ? (
+                                              modalVis.canUseInteractiveWhatIf ? (
+                                                <>
+                                                  <div className="flex items-stretch gap-1 min-w-0">
+                                                    {bestAltOpt ? (
+                                                      <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                          if (isBestActiveNow) clearTpBranch();
+                                                          else applyTpBranch(inf, bestAltOpt.id);
+                                                        }}
+                                                        className={`flex-1 min-w-0 px-2 py-1 rounded-lg border font-bold text-[10px] text-left whitespace-normal break-words leading-snug ${
+                                                          isBestActiveNow
+                                                            ? 'bg-amber-500/35 border-amber-300 text-amber-100'
+                                                            : 'bg-amber-500/15 hover:bg-amber-500/30 border-amber-400/50 text-amber-200'
+                                                        }`}
+                                                      >
+                                                        🔀 {bestAltOpt.label} ({bestAltDeltaPct >= 0 ? '+' : ''}
+                                                        {bestAltDeltaPct}%)
+                                                      </button>
+                                                    ) : (
+                                                      <div className="flex-1 min-w-0 px-2 py-1 rounded-lg border border-slate-800 bg-slate-900/60 text-slate-400 text-[9.5px]">
+                                                        — No higher-agency alt
+                                                      </div>
+                                                    )}
+                                                    <button
+                                                      type="button"
+                                                      title="Open custom HP/Shield What-If tuner"
+                                                      onClick={() => {
+                                                        if (isSandboxOpen) clearTpBranch();
+                                                        else applyTpBranch(inf, bestAltOpt?.id || null);
+                                                      }}
+                                                      className={`px-1.5 py-1 rounded-lg border font-bold text-[10px] shrink-0 ${
+                                                        isSandboxOpen
+                                                          ? 'bg-sky-500/30 border-sky-300 text-sky-100'
+                                                          : 'bg-sky-500/15 hover:bg-sky-500/30 border-sky-400/45 text-sky-200'
+                                                      }`}
+                                                    >
+                                                      ⚙️
+                                                    </button>
+                                                  </div>
+                                                  {extraAltOpts.length > 0 && (
+                                                    <div className="flex items-center gap-1 flex-wrap">
+                                                      <button
+                                                        type="button"
+                                                        onClick={() =>
+                                                          setExpandedMoreAltInfIds((prev) => ({
+                                                            ...prev,
+                                                            [inf.id]: !isMoreOpen
+                                                          }))
+                                                        }
+                                                        className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300 hover:border-slate-500 font-bold text-[9px]"
+                                                      >
+                                                        {isMoreOpen ? 'Hide options ▴' : `+More (${extraAltOpts.length}) ▾`}
+                                                      </button>
+                                                      {isSandboxOpen && (
+                                                        <button
+                                                          type="button"
+                                                          onClick={clearTpBranch}
+                                                          className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-rose-300 font-bold text-[9px]"
+                                                        >
+                                                          ✕ Clear
+                                                        </button>
+                                                      )}
+                                                    </div>
+                                                  )}
+                                                  {isMoreOpen && extraAltOpts.length > 0 && (
+                                                    <div className="flex flex-col gap-1 pt-0.5">
+                                                      {extraAltOpts.map((extOpt) => {
+                                                        const extDelta = Math.round(extOpt.deltaVsActualFog * 100);
+                                                        const isExtActive =
+                                                          isSandboxOpen &&
+                                                          (chosenWhatIfBranch?.id || selectedWhatIfBranchId) === extOpt.id;
+                                                        return (
+                                                          <button
+                                                            key={extOpt.id}
+                                                            type="button"
+                                                            onClick={() => {
+                                                              if (isExtActive) clearTpBranch();
+                                                              else applyTpBranch(inf, extOpt.id);
+                                                            }}
+                                                            className={`px-2 py-1 rounded border text-[9.5px] font-bold text-left whitespace-normal break-words leading-snug ${
+                                                              isExtActive
+                                                                ? 'bg-amber-500/30 border-amber-300 text-amber-100'
+                                                                : 'bg-slate-900/85 hover:bg-slate-800 border-slate-700 text-slate-200'
+                                                            }`}
+                                                          >
+                                                            ↳ {extOpt.label} ({extDelta >= 0 ? '+' : ''}
+                                                            {extDelta}%)
+                                                          </button>
+                                                        );
+                                                      })}
+                                                    </div>
+                                                  )}
+                                                </>
+                                              ) : (
                                                 <button
                                                   type="button"
                                                   onClick={() => {
-                                                    if (isSandboxOpen) {
-                                                      setActiveWhatIfInflectionId(null);
-                                                      setSelectedWhatIfBranchId(null);
-                                                      setWhatIfCustomState(null);
-                                                    } else if (inf.stateSnapshot) {
-                                                      setActiveWhatIfInflectionId(inf.id);
-                                                      setSelectedWhatIfBranchId(bestAltOpt?.id || null);
-                                                      setWhatIfCustomState({
-                                                        ...inf.stateSnapshot,
-                                                        uHp: [...inf.stateSnapshot.uHp],
-                                                        oHp: [...inf.stateSnapshot.oHp],
-                                                        uE: [...inf.stateSnapshot.uE],
-                                                        oE: [...inf.stateSnapshot.oE]
-                                                      });
-                                                    }
+                                                    setShowMembershipModal(true);
+                                                    setMembershipStatusMsg(
+                                                      '🧪 Unlock Interactive In-Graph What-If Branching in Legend Pro ($3/$6)!'
+                                                    );
                                                   }}
-                                                  className={`px-2 py-0.5 rounded border font-bold text-[10px] ${
-                                                    isSandboxOpen
-                                                      ? 'bg-sky-500/30 border-sky-300 text-sky-100'
-                                                      : 'bg-sky-500/15 hover:bg-sky-500/30 border-sky-400/45 text-sky-200'
-                                                  }`}
+                                                  className="px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-amber-300 hover:border-amber-400 font-bold text-[10px] text-left whitespace-normal break-words"
                                                 >
-                                                  ⚙️ {isSandboxOpen ? 'Hide' : 'Branches'}
+                                                  🔒 Interactive What-If (Legend Pro)
                                                 </button>
-                                              </div>
+                                              )
                                             ) : (
-                                              <button
-                                                type="button"
-                                                onClick={() => {
-                                                  setShowMembershipModal(true);
-                                                  setMembershipStatusMsg(
-                                                    '🧪 Unlock Interactive In-Graph What-If Branching in Legend Pro ($3/$6)!'
-                                                  );
-                                                }}
-                                                className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-amber-300 hover:border-amber-400 font-bold text-[10px]"
-                                              >
-                                                🔒 Interactive What-If (Legend Pro)
-                                              </button>
-                                            )
-                                          )}
+                                              <div className="px-2 py-1 rounded-lg border border-slate-800/70 bg-slate-900/40 text-slate-500 text-[9.5px]">
+                                                —
+                                              </div>
+                                            )}
+                                          </div>
                                         </div>
 
                                         {isSandboxOpen && whatIfCustomState && whatIfEval && (
@@ -22165,7 +22270,9 @@ export default function App() {
                                               </div>
                                             </div>
                                             <div className="space-y-1">
-                                              {whatIfEval.branches.map((br) => {
+                                              {whatIfEval.branches
+                                                .filter((br) => allowFarm2Row || br.actionKind !== 'FARM_2_FAST')
+                                                .map((br) => {
                                                 const isProjected = chosenWhatIfBranch?.id === br.id;
                                                 return (
                                                   <div
@@ -22195,7 +22302,7 @@ export default function App() {
                                                           </span>
                                                         )}
                                                       </div>
-                                                      <div className="text-[9.5px] text-slate-300 truncate">{br.detail}</div>
+                                                      <div className="text-[9.5px] text-slate-300 whitespace-normal break-words">{br.detail}</div>
                                                     </div>
                                                     <div className="flex items-center gap-1.5 shrink-0 font-mono">
                                                       <div className="text-right">
@@ -23456,7 +23563,7 @@ export default function App() {
           color: activeTheme.textSecondaryHex
         }}
       >
-        SilphScope PvP v8.10 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
+        SilphScope PvP v8.11 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
       </footer>
         </>
       )}

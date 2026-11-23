@@ -1650,7 +1650,7 @@ export function normalizeCoachTimelineEvents(
   return normalized;
 }
 
-export const COACH_AUDIT_SCHEMA_VER = 3;
+export const COACH_AUDIT_SCHEMA_VER = 4;
 
 export function getOptimalThrowTapSequence(
   userFastTurns: number,
@@ -2948,12 +2948,14 @@ export function computeWinProbabilityTimeline(params: {
       const isOppSwapTurn = item.typeUpper === 'SWAP' && item.actorLower === 'opp';
       const decisionState = isOppSwapTurn ? cloneCompactState(state) : cloneCompactState(preState);
       const evalCtx: 'SHIELD' | 'NO_SHIELD' | 'CHARGED_THROW' | 'SWAP' | 'CUSTOM' =
-        item.typeUpper === 'SWAP' && item.actorLower === 'user'
+        item.typeUpper === 'SWAP'
           ? 'SWAP'
           : item.typeUpper === 'CHARGED_ATTACK' && item.actorLower === 'opp'
           ? ev.shielded
             ? 'SHIELD'
             : 'NO_SHIELD'
+          : item.typeUpper === 'CHARGED_ATTACK' && item.actorLower === 'user'
+          ? 'CHARGED_THROW'
           : 'CUSTOM';
       const sharpEval = evaluateCounterfactualWhatIfBranches({
         myTeam: myRoster,
@@ -2965,18 +2967,26 @@ export function computeWinProbabilityTimeline(params: {
         contextKind: evalCtx,
         incomingOppMoveName:
           item.typeUpper === 'CHARGED_ATTACK' && item.actorLower === 'opp' ? ev.inferredMoveName : null,
-        chosenSwapIdx: item.typeUpper === 'SWAP' && item.actorLower === 'user' ? state.uIdx : null,
+        chosenSwapIdx:
+          item.typeUpper === 'SWAP' ? (item.actorLower === 'user' ? state.uIdx : -1) : null,
+        actualWAfterFog: postProb.wFog,
         myTeamSlots: params.myTeamSlots,
         oppObservedMoves: params.oppObservedMoves,
         ratingsDb: params.ratingsDb,
         metaPool: params.metaPool
       });
-      const altBranches = sharpEval.branches.filter((b) => !b.isActualChoice);
+      const allowFarm2Branch = item.typeUpper === 'CHARGED_ATTACK' && item.actorLower === 'user';
+      const altBranches = sharpEval.branches.filter(
+        (b) => !b.isActualChoice && (allowFarm2Branch || b.actionKind !== 'FARM_2_FAST')
+      );
       const bestAlt = altBranches[0];
-      const worstAlt = sharpEval.branches[sharpEval.branches.length - 1];
+      const worstAltCandidates = sharpEval.branches.filter(
+        (b) => allowFarm2Branch || b.actionKind !== 'FARM_2_FAST'
+      );
+      const worstAlt = worstAltCandidates[worstAltCandidates.length - 1];
       const bestGain = bestAlt ? Number((bestAlt.wFog - postProb.wFog).toFixed(4)) : 0;
       const posEdge = worstAlt ? Number((postProb.wFog - worstAlt.wFog).toFixed(4)) : 0;
-      if (bestAlt && bestGain >= 0.06) {
+      if (bestAlt && bestGain >= 0.08) {
         const heldEnergyBeforeFaint =
           item.typeUpper === 'FAINT' &&
           item.actorLower === 'user' &&
@@ -3013,7 +3023,13 @@ export function computeWinProbabilityTimeline(params: {
           bestAltSummary: `${bestAlt.label} (${Math.round(bestAlt.wFog * 100)}% odds)`,
           stateSnapshot: decisionState
         });
-      } else if (postProb.wFog - prevProb.wFog >= 0.12 && posEdge >= 0.06 && worstAlt) {
+      } else if (
+        item.typeUpper !== 'FAINT' &&
+        (item.typeUpper === 'SWAP' || item.typeUpper === 'CHARGED_ATTACK') &&
+        postProb.wFog - prevProb.wFog >= 0.12 &&
+        posEdge >= 0.08 &&
+        worstAlt
+      ) {
         const uMonS = myRoster[decisionState.uIdx] || myLead;
         const oMonS = oppRoster[decisionState.oIdx] || oppRoster[0];
         const infKind: BattleInflectionPoint['kind'] =
@@ -3497,7 +3513,59 @@ export type WhatIfActionKind =
   | 'OPTIMAL_TIMING'
   | 'FARM_2_FAST'
   | 'FARM_DOWN'
+  | 'STAY_IN'
   | 'SWAP_SLOT';
+
+export function resolveWhatIfContextFromInflection(
+  inf: BattleInflectionPoint,
+  myTeam: string[]
+): {
+  contextKind: 'SHIELD' | 'NO_SHIELD' | 'CHARGED_THROW' | 'SWAP' | 'CUSTOM';
+  incomingOppMoveName: string | null;
+  chosenSwapIdx: number | null;
+} {
+  const sum = String(inf.actualSummary || '').trim();
+  if (inf.kind === 'SHIELD' || inf.kind === 'NO_SHIELD') {
+    let mv: string | null = null;
+    for (const marker of ["'s ", 'Shielded ', 'Tanked ']) {
+      const mIdx = sum.indexOf(marker);
+      if (mIdx >= 0) {
+        mv = sum
+          .slice(mIdx + marker.length)
+          .split(' holding shield')[0]
+          .split(' ->')[0]
+          .split(' (')[0]
+          .trim() || null;
+        break;
+      }
+    }
+    return { contextKind: inf.kind, incomingOppMoveName: mv, chosenSwapIdx: null };
+  }
+  if (inf.kind === 'SWAP') {
+    if (sum.startsWith('Stayed in w/')) {
+      return { contextKind: 'SWAP', incomingOppMoveName: null, chosenSwapIdx: -1 };
+    }
+    let chosenIdx: number | null = null;
+    const swIdx = sum.indexOf('Swapped to ');
+    if (swIdx >= 0) {
+      const spRaw = sum
+        .slice(swIdx + 'Swapped to '.length)
+        .split(' vs ')[0]
+        .split(' (')[0]
+        .trim()
+        .toLowerCase();
+      const idx = myTeam.findIndex(
+        (m) => m.toLowerCase().trim() === spRaw || cleanSpeciesKey(m) === cleanSpeciesKey(spRaw)
+      );
+      if (idx >= 0) chosenIdx = idx;
+    }
+    return { contextKind: 'SWAP', incomingOppMoveName: null, chosenSwapIdx: chosenIdx };
+  }
+  if (inf.kind === 'CHARGED_THROW') {
+    return { contextKind: 'CHARGED_THROW', incomingOppMoveName: null, chosenSwapIdx: null };
+  }
+  return { contextKind: 'CUSTOM', incomingOppMoveName: null, chosenSwapIdx: null };
+}
 
 export interface WhatIfBranchOption {
   id: string;
@@ -3614,6 +3682,7 @@ export function evaluateCounterfactualWhatIfBranches(params: {
   contextKind?: 'SHIELD' | 'NO_SHIELD' | 'CHARGED_THROW' | 'SWAP' | 'CUSTOM';
   incomingOppMoveName?: string | null;
   chosenSwapIdx?: number | null;
+  actualWAfterFog?: number | null;
   myTeamSlots?: TeamMember[];
   oppObservedMoves?: CoachObservedOppMoveInput[] | null;
   ratingsDb?: RatingsLookupDb;
@@ -3922,7 +3991,7 @@ export function evaluateCounterfactualWhatIfBranches(params: {
     }
   }
 
-  const isIncomingCutsceneLock = (contextKind === 'SHIELD' || contextKind === 'NO_SHIELD') && baseState.uSh > 0;
+  const isIncomingCutsceneLock = contextKind === 'SHIELD' || contextKind === 'NO_SHIELD';
 
   // Offensive Charged Throw branches (w/ Rational Opponent Shield Minimax)
   if (!isIncomingCutsceneLock && (baseState.uHp[uIdx] ?? 0) > 0 && (baseState.oHp[oIdx] ?? 0) > 0) {
@@ -4141,10 +4210,10 @@ export function evaluateCounterfactualWhatIfBranches(params: {
       const pStay = evalDualWithCounterSwap(staySt, false);
       rawBranches.push({
         id: 'branch_stay_in',
-        actionKind: 'FARM_2_FAST',
+        actionKind: 'STAY_IN',
         label: `⚖️ Stay in w/ ${uMon}`,
         detail: `Hold switch vs ${oMon}`,
-        isActualChoice: false,
+        isActualChoice: contextKind === 'SWAP' && params.chosenSwapIdx === -1,
         wFog: pStay.wFog,
         wHind: pStay.wHind,
         resultingState: staySt
@@ -4193,6 +4262,8 @@ export function evaluateCounterfactualWhatIfBranches(params: {
   const actualBranch = rawBranches.find((b) => b.isActualChoice) || null;
   const baseline = actualBranch
     ? { wFog: actualBranch.wFog, wHind: actualBranch.wHind }
+    : typeof params.actualWAfterFog === 'number'
+    ? { wFog: params.actualWAfterFog, wHind: params.actualWAfterFog }
     : evalDualWithCounterSwap(baseState, false);
 
   const branches: WhatIfBranchOption[] = rawBranches

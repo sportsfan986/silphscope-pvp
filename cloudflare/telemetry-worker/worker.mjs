@@ -6160,8 +6160,42 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       flex: 0 0 auto;
     }
     #turning-points-chips {
-      max-height: 52px;
+      max-height: 220px;
       overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      flex-wrap: nowrap;
+      align-items: stretch;
+      gap: 5px;
+    }
+    .tp-two-col-hdr {
+      display: grid;
+      grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+      gap: 6px;
+      font-size: 9px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: #94a3b8;
+      padding: 0 2px;
+    }
+    .tp-two-col-row {
+      display: grid;
+      grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+      gap: 6px;
+      align-items: start;
+      width: 100%;
+    }
+    .tp-alt-btn {
+      white-space: normal;
+      word-break: break-word;
+      line-height: 1.25;
+      text-align: left;
+    }
+    .tp-more-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
     }
     .event-chip {
       font-size: 10px;
@@ -6547,6 +6581,8 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
     let activeWatchWhatIfSummary = '';
     let activeWatchWhatIfIdx = 0;
     let activeWatchWhatIfTpId = null;
+    let activeWatchWhatIfBranchKey = '';
+    const expandedWatchTpMoreIds = new Set();
     let watchUniversalTransparency = true;
     let isWatchNoteDrawerOpen = false;
     let frames = [];
@@ -9375,13 +9411,13 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
           const dHind = Number((postP.wHind - altP.wHind).toFixed(4));
           if (!didSh && (Math.abs(dFog) < 0.09 || dFog < -0.02)) {
             if (!bestSubUnsh || dFog < bestSubUnsh.deltaFog) {
-              bestSubUnsh = { id: 'infsh_' + (infCounter++), tSec: Number(it.t.toFixed(1)), kind: 'NO_SHIELD', verdict: 'INACCURACY', badge: '?!', deltaFog: Math.min(-0.08, dFog), deltaHind: Math.min(-0.08, dHind), wAfterFog: postP.wFog, actualSummary: 'Tanked ' + mvNm + ' holding shield', bestAltSummary: 'Shield (' + Math.round(altP.wFog * 100) + '% EV)', preSt: cloneWatchSt(preSt, revOpp) };
+              bestSubUnsh = { id: 'infsh_' + (infCounter++), tSec: Number(it.t.toFixed(1)), kind: 'NO_SHIELD', verdict: 'INACCURACY', badge: '?!', deltaFog: Math.min(-0.08, dFog), deltaHind: Math.min(-0.08, dHind), wAfterFog: postP.wFog, actualSummary: 'Tanked ' + mvNm + ' holding shield', bestAltSummary: 'Shield (' + Math.round(altP.wFog * 100) + '% EV)', preSt: Object.assign(cloneWatchSt(preSt, revOpp), { contextKind: 'NO_SHIELD', incomingOppMoveName: mvNm }) };
             }
           }
           if (Math.max(Math.abs(dFog), Math.abs(dHind)) >= 0.09) {
             const verdict = dFog <= -0.18 ? 'BLUNDER' : dFog <= -0.10 ? 'INACCURACY' : (dFog >= -0.05 && dHind <= -0.18) ? 'SOUND_EV_PUNISH' : dFog >= 0.15 ? 'BRILLIANT' : 'GOOD_PIVOT';
             const badge = verdict === 'BLUNDER' ? '??' : verdict === 'INACCURACY' ? '?!' : verdict === 'SOUND_EV_PUNISH' ? '🎲' : verdict === 'BRILLIANT' ? '!!' : '!';
-            infs.push({ id: 'inf_' + (infCounter++), tSec: Number(it.t.toFixed(1)), kind: didSh ? 'SHIELD' : 'NO_SHIELD', verdict, badge, deltaFog: dFog, deltaHind: dHind, wAfterFog: postP.wFog, actualSummary: (didSh ? 'Shielded ' : 'Tanked ') + mvNm, bestAltSummary: didSh ? 'Save shield (' + Math.round(altP.wFog * 100) + '% EV)' : 'Shield (' + Math.round(altP.wFog * 100) + '% EV)', preSt: cloneWatchSt(preSt, revOpp) });
+            infs.push({ id: 'inf_' + (infCounter++), tSec: Number(it.t.toFixed(1)), kind: didSh ? 'SHIELD' : 'NO_SHIELD', verdict, badge, deltaFog: dFog, deltaHind: dHind, wAfterFog: postP.wFog, actualSummary: (didSh ? 'Shielded ' : 'Tanked ') + mvNm, bestAltSummary: didSh ? 'Save shield (' + Math.round(altP.wFog * 100) + '% EV)' : 'Shield (' + Math.round(altP.wFog * 100) + '% EV)', preSt: Object.assign(cloneWatchSt(preSt, revOpp), { contextKind: didSh ? 'SHIELD' : 'NO_SHIELD', incomingOppMoveName: mvNm }) });
           }
         } else if (!it.isSynthKo && it.tU === 'CHARGED_ATTACK' && it.aL === 'user') {
           const th = timingByT.get(Math.round(it.t * 10));
@@ -9432,23 +9468,36 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
             if (Math.max(Math.abs(dFog), Math.abs(dHind)) >= 0.10) {
               const verdict = dFog <= -0.18 ? 'BLUNDER' : dFog <= -0.10 ? 'INACCURACY' : (dFog >= -0.05 && dHind <= -0.18) ? 'SOUND_EV_PUNISH' : dFog >= 0.15 ? 'BRILLIANT' : 'GOOD_PIVOT';
               const badge = verdict === 'BLUNDER' ? '??' : verdict === 'INACCURACY' ? '?!' : verdict === 'SOUND_EV_PUNISH' ? '🎲' : verdict === 'BRILLIANT' ? '!!' : '!';
-              infs.push({ id: 'infsw_' + (infCounter++), tSec: Number(it.t.toFixed(1)), kind: 'SWAP', verdict, badge, deltaFog: dFog, deltaHind: dHind, wAfterFog: postP.wFog, actualSummary: 'Swapped to ' + uSpecs[chosenIdx].name + ' vs ' + (oSpecs[st.oIdx] || oSpecs[0]).name, bestAltSummary: bestAltLbl + ' (' + Math.round(bestAlt.wFog * 100) + '% EV)', preSt: cloneWatchSt(preSt, revOpp) });
+              infs.push({ id: 'infsw_' + (infCounter++), tSec: Number(it.t.toFixed(1)), kind: 'SWAP', verdict, badge, deltaFog: dFog, deltaHind: dHind, wAfterFog: postP.wFog, actualSummary: 'Swapped to ' + uSpecs[chosenIdx].name + ' vs ' + (oSpecs[st.oIdx] || oSpecs[0]).name, bestAltSummary: bestAltLbl + ' (' + Math.round(bestAlt.wFog * 100) + '% EV)', preSt: Object.assign(cloneWatchSt(preSt, revOpp), { contextKind: 'SWAP', chosenSwapIdx: chosenIdx }) });
             }
           }
         }
         const curveJump = Math.abs(postP.wFog - prevP.wFog);
         if (infs.length === infAddedStart && !it.isSynthKo && curveJump >= 0.10) {
-          const decSt = (it.tU === 'SWAP' && it.aL === 'opp') ? cloneWatchSt(st, revOpp) : cloneWatchSt(preSt, revOpp);
-          const ctxK = it.tU === 'SWAP' ? 'SWAP' : (it.aL === 'opp' ? 'OPP_CHARGED' : 'CHARGED_THROW');
-          const candBr = evaluateWatchWhatIfBranches({ uSpecs, oSpecs, revOpp: decSt.revOpp || revOpp, st: decSt, effSec: it.t, contextKind: ctxK });
-          const topBr = candBr[0];
+          const isOppSwTurn = it.tU === 'SWAP' && it.aL === 'opp';
+          const decSt = isOppSwTurn ? cloneWatchSt(st, revOpp) : cloneWatchSt(preSt, revOpp);
+          const allowFarm2W = it.tU === 'CHARGED_ATTACK' && it.aL === 'user';
+          const ctxK = it.tU === 'SWAP' ? 'SWAP' : ((it.tU === 'CHARGED_ATTACK' && it.aL === 'opp') ? (ev.shielded ? 'SHIELD' : 'NO_SHIELD') : (allowFarm2W ? 'CHARGED_THROW' : 'CUSTOM'));
+          const inMvW = (it.tU === 'CHARGED_ATTACK' && it.aL === 'opp') ? (ev.inferredMoveName || null) : null;
+          const chSwIdxW = it.tU === 'SWAP' ? (it.aL === 'user' ? st.uIdx : -1) : null;
+          const candBr = evaluateWatchWhatIfBranches({ uSpecs, oSpecs, revOpp: decSt.revOpp || revOpp, st: decSt, effSec: it.t, contextKind: ctxK, incomingOppMoveName: inMvW, chosenSwapIdx: chSwIdxW });
+          const altBrList = candBr.filter(b => !b.isActual && (allowFarm2W || b.actionKind !== 'FARM_2_FAST'));
+          const topBr = altBrList[0];
           const altGap = topBr ? (topBr.wFog - postP.wFog) : 0;
-          if (topBr && Math.abs(altGap) >= 0.06) {
-            const isDrop = postP.wFog < prevP.wFog && altGap >= 0.06;
+          const isDrop = postP.wFog < prevP.wFog && altGap >= 0.08;
+          const canPosSwingW = it.tU === 'SWAP' || it.tU === 'CHARGED_ATTACK';
+          if (topBr && (isDrop || (canPosSwingW && Math.abs(altGap) >= 0.08))) {
             const dFogS = isDrop ? Number((-altGap).toFixed(4)) : Number((postP.wFog - prevP.wFog).toFixed(4));
             const vS = isDrop ? (altGap >= 0.16 ? 'BLUNDER' : 'INACCURACY') : (dFogS >= 0.15 ? 'BRILLIANT' : 'GOOD_PIVOT');
             const bS = vS === 'BLUNDER' ? '??' : vS === 'INACCURACY' ? '?!' : vS === 'BRILLIANT' ? '!!' : '!';
-            infs.push({ id: 'infshrp_' + (infCounter++), tSec: Number(it.t.toFixed(1)), kind: it.tU === 'SWAP' ? 'SWAP' : 'CHARGED_THROW', verdict: vS, badge: bS, deltaFog: dFogS, deltaHind: dFogS, wAfterFog: postP.wFog, actualSummary: (isDrop ? 'Sharp EV drop (' : 'Sharp momentum swing (') + Math.round(prevP.wFog * 100) + '%→' + Math.round(postP.wFog * 100) + '%)', bestAltSummary: topBr.label + ' (' + Math.round(topBr.wFog * 100) + '% EV)', preSt: decSt });
+            const infKindW = topBr.actionKind === 'SHIELD'
+              ? 'NO_SHIELD'
+              : (topBr.actionKind === 'NO_SHIELD'
+                ? 'SHIELD'
+                : ((topBr.actionKind === 'SWAP_SLOT' || topBr.actionKind === 'CATCH_ON_SLOT' || it.tU === 'SWAP')
+                  ? 'SWAP'
+                  : (allowFarm2W ? 'CHARGED_THROW' : 'SWAP')));
+            infs.push({ id: 'infshrp_' + (infCounter++), tSec: Number(it.t.toFixed(1)), kind: infKindW, verdict: vS, badge: bS, deltaFog: dFogS, deltaHind: dFogS, wAfterFog: postP.wFog, actualSummary: (isDrop ? 'Sharp EV drop (' : 'Sharp momentum swing (') + Math.round(prevP.wFog * 100) + '%→' + Math.round(postP.wFog * 100) + '%)', bestAltSummary: topBr.label + ' (' + Math.round(topBr.wFog * 100) + '% EV)', preSt: Object.assign(decSt, { contextKind: ctxK, incomingOppMoveName: inMvW, chosenSwapIdx: chSwIdxW }) });
           }
         }
         prevP = postP;
@@ -9743,23 +9792,39 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
         return al.length ? al[0] : exc;
       };
       const out = [];
+      const ctxKind = (snap && snap.contextKind) || 'CUSTOM';
+      const isIncomingLock = ctxKind === 'SHIELD' || ctxKind === 'NO_SHIELD';
       const oCheap = Math.min(lookupChargedStats(oMon.c1, oMon.meta.types[0]).energy || 45, lookupChargedStats(oMon.c2, oMon.meta.types[0]).energy || 55);
-      if ((st.oE[oIdx] || 0) >= oCheap && st.uHp[uIdx] > 0 && st.oHp[oIdx] > 0) {
-        const oMv = oMon.c1 || 'Charged Attack';
+      if ((isIncomingLock || (st.oE[oIdx] || 0) >= oCheap) && st.uHp[uIdx] > 0 && st.oHp[oIdx] > 0) {
+        const oMv = (snap && snap.incomingOppMoveName) || oMon.c1 || 'Charged Attack';
         const cSt = lookupChargedStats(oMv, oMon.meta.types[0]);
         const cCost = Math.max(35, Math.min(100, cSt.energy || 45));
         const dPct = calcChargedDmgPct(oMon.meta, uMon.meta, oMv, oMon.isShadow, uMon.isShadow, 0, 0).pct;
         if (st.uSh > 0) {
           const sSt = cloneSt(st); sSt.uSh = Math.max(0, st.uSh - 1); sSt.uHp[uIdx] = Math.max(1, sSt.uHp[uIdx] - 1); sSt.oE[oIdx] = Math.max(0, sSt.oE[oIdx] - cCost);
           const p = evalDual(sSt, false);
-          out.push({ label: '🛡️ Shield ' + oMv, detail: uMon.name + ' (' + sSt.uHp[uIdx] + '% HP, ' + sSt.uSh + 'S left)', wFog: p.wFog, wHind: p.wHind, st: sSt });
+          out.push({ actionKind: 'SHIELD', isActual: ctxKind === 'SHIELD', label: '🛡️ Shield ' + oMv, detail: uMon.name + ' (' + sSt.uHp[uIdx] + '% HP, ' + sSt.uSh + 'S left)', wFog: p.wFog, wHind: p.wHind, st: sSt });
         }
         const nSt = cloneSt(st); nSt.oE[oIdx] = Math.max(0, nSt.oE[oIdx] - cCost); nSt.uHp[uIdx] = Math.max(0, nSt.uHp[uIdx] - dPct);
         if (nSt.uHp[uIdx] <= 0) { nSt.uE[uIdx] = 0; nSt.uIdx = pickAlive(nSt.uHp, uIdx); }
         const np = evalDual(nSt, false);
-        out.push({ label: '💥 Tank ' + oMv + ' (' + st.uSh + 'S saved)', detail: nSt.uHp[uIdx] <= 0 ? (uMon.name + ' faints') : (nSt.uHp[uIdx] + '% HP left'), wFog: np.wFog, wHind: np.wHind, st: nSt });
+        out.push({ actionKind: 'NO_SHIELD', isActual: ctxKind === 'NO_SHIELD', label: '💥 Tank ' + oMv + ' (' + st.uSh + 'S saved)', detail: nSt.uHp[uIdx] <= 0 ? (uMon.name + ' faints') : (nSt.uHp[uIdx] + '% HP left'), wFog: np.wFog, wHind: np.wHind, st: nSt });
+        if (st.uSwSec <= 0 && uSpecs.length >= 2) {
+          for (let ci = 0; ci < Math.min(3, uSpecs.length); ci++) {
+            if (ci === uIdx || (st.uHp[ci] || 0) <= 0) continue;
+            const cSpec = uSpecs[ci];
+            const cDmg = calcChargedDmgPct(oMon.meta, cSpec.meta, oMv, oMon.isShadow, cSpec.isShadow, 0, 0).pct;
+            const caSt = cloneSt(st); caSt.oE[oIdx] = Math.max(0, (caSt.oE[oIdx] || 0) - cCost);
+            caSt.uHp[ci] = Math.max(0, (caSt.uHp[ci] || 100) - cDmg);
+            caSt.uSwSec = 45;
+            if (caSt.uHp[ci] > 0) caSt.uIdx = ci; else { caSt.uE[ci] = 0; caSt.uIdx = pickAlive(caSt.uHp, ci); }
+            const cap = evalDual(caSt, true);
+            out.push({ actionKind: 'CATCH_ON_SLOT', isActual: false, label: '🪤 Catch ' + oMv + ' on ' + cSpec.name, detail: caSt.uHp[ci] > 0 ? (cSpec.name + ' (' + caSt.uHp[ci] + '% HP)') : ('Sac-catch on ' + cSpec.name), wFog: cap.wFog, wHind: cap.wHind, st: caSt });
+          }
+        }
       }
-      if (st.uHp[uIdx] > 0 && st.oHp[oIdx] > 0) {
+      if (!isIncomingLock && st.uHp[uIdx] > 0 && st.oHp[oIdx] > 0) {
+        let wtIdx = 0;
         for (const mv of [uMon.c1, uMon.c2].filter(Boolean)) {
           const ms = lookupChargedStats(mv, uMon.meta.types[0]);
           const mc = Math.max(35, Math.min(100, ms.energy || 45));
@@ -9779,12 +9844,13 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
             chSt = oppSh ? sS : tS; chP = oppSh ? pS : pT;
             desc = oppSh ? ('Opp shields (' + chSt.oSh + 'S left)') : ('Lands unshielded (-' + d + '%)');
           }
-          out.push({ label: '⚡ Throw ' + mv, detail: desc, wFog: chP.wFog, wHind: chP.wHind, st: chSt });
+          out.push({ actionKind: 'THROW', isActual: ctxKind === 'CHARGED_THROW' && wtIdx === 0, label: '⚡ Throw ' + mv, detail: desc, wFog: chP.wFog, wHind: chP.wHind, st: chSt });
+          wtIdx++;
         }
         const fSt = cloneSt(st);
         fSt.uE[uIdx] = Math.min(100, (fSt.uE[uIdx] || 0) + 2 * (uMon.fastEnergy || 7));
         const fp = evalDual(fSt, false);
-        out.push({ label: '🔋 Farm +2 ' + uMon.fastMove, detail: uMon.name + ' reaches ' + fSt.uE[uIdx] + 'E', wFog: fp.wFog, wHind: fp.wHind, st: fSt });
+        out.push({ actionKind: 'FARM_2_FAST', isActual: false, label: '🔋 Farm +2 ' + uMon.fastMove, detail: uMon.name + ' reaches ' + fSt.uE[uIdx] + 'E', wFog: fp.wFog, wHind: fp.wHind, st: fSt });
         if ((st.oHp[oIdx] || 0) <= 32) {
           const fdSt = cloneSt(st);
           fdSt.oHp[oIdx] = 0;
@@ -9793,7 +9859,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
           if (nxO >= 0) fdSt.oIdx = nxO;
           fdSt.uE[uIdx] = Math.min(100, (fdSt.uE[uIdx] || 0) + 2 * (uMon.fastEnergy || 7));
           const fdp = evalDual(fdSt, false);
-          out.push({ label: '🔋 Farm Down & Bank Energy', detail: 'Save energy -> ' + fdSt.uE[uIdx] + 'E into next Opp', wFog: fdp.wFog, wHind: fdp.wHind, st: fdSt });
+          out.push({ actionKind: 'FARM_DOWN', isActual: false, label: '🔋 Farm Down & Bank Energy', detail: 'Save energy -> ' + fdSt.uE[uIdx] + 'E into next Opp', wFog: fdp.wFog, wHind: fdp.wHind, st: fdSt });
         }
         if ((uMon.fastTurns || 2) !== (oMon.fastTurns || 2)) {
           const optMv = uMon.c1 || 'Charged Attack';
@@ -9807,20 +9873,20 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
             if (optSt.oSh <= 0) optSt.oHp[oIdx] = Math.max(0, optSt.oHp[oIdx] - optD);
             else { optSt.oSh = Math.max(0, optSt.oSh - 1); optSt.oHp[oIdx] = Math.max(1, optSt.oHp[oIdx] - 1); }
             const optP = evalDual(optSt, false);
-            out.push({ label: '⏱️ Optimal Tap (Deny Sneak)', detail: optMv + ' on clean alignment', wFog: optP.wFog, wHind: optP.wHind, st: optSt });
+            out.push({ actionKind: 'OPTIMAL_TIMING', isActual: false, label: '⏱️ Optimal Tap (Deny Sneak)', detail: optMv + ' on clean alignment', wFog: optP.wFog, wHind: optP.wHind, st: optSt });
           }
         }
       }
-      if (snap && snap.contextKind === 'SWAP') {
+      if (!isIncomingLock && ctxKind === 'SWAP') {
         const stayP = evalDual(st, false);
-        out.push({ label: '🛑 Stay in with ' + uMon.name, detail: 'Hold switch clock & pressure', wFog: stayP.wFog, wHind: stayP.wHind, st: cloneSt(st) });
+        out.push({ actionKind: 'STAY_IN', isActual: snap && snap.chosenSwapIdx === -1, label: '⚖️ Stay in w/ ' + uMon.name, detail: 'Hold switch clock vs ' + oMon.name, wFog: stayP.wFog, wHind: stayP.wHind, st: cloneSt(st) });
       }
-      if (st.uSwSec <= 0 && uSpecs.length >= 2) {
+      if (!isIncomingLock && st.uSwSec <= 0 && uSpecs.length >= 2) {
         for (let bi = 0; bi < Math.min(3, uSpecs.length); bi++) {
           if (bi === uIdx || (st.uHp[bi] || 0) <= 0) continue;
           const swSt = cloneSt(st); swSt.uIdx = bi; swSt.uSwSec = 45;
           const sp = evalDual(swSt, true);
-          out.push({ label: '🔄 Pivot to ' + uSpecs[bi].name, detail: st.oSwSec <= 0 ? 'Checks opp counter-swap' : 'Opp locked', wFog: sp.wFog, wHind: sp.wHind, st: swSt });
+          out.push({ actionKind: 'SWAP_SLOT', isActual: ctxKind === 'SWAP' && snap && snap.chosenSwapIdx === bi, label: '🔄 Pivot to ' + uSpecs[bi].name, detail: st.oSwSec <= 0 ? 'Checks opp counter-swap' : 'Opp locked', wFog: sp.wFog, wHind: sp.wHind, st: swSt });
         }
       }
       const sortedOut = out.sort((a, b) => b.wFog - a.wFog);
@@ -9994,6 +10060,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
     function clearWatchWhatIfOverlay() {
       isWatchWhatIfOpen = false;
       activeWatchWhatIfTpId = null;
+      activeWatchWhatIfBranchKey = '';
       activeWatchWhatIfCurve = [];
       activeWatchWhatIfSummary = '';
       renderWatchWhatIfDrawer();
@@ -10484,63 +10551,161 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
             }
           }
           coachChips.sort((a, b) => a.sec - b.sec);
-          for (const cc of coachChips.slice(0, 10)) {
-            if (cc.kind !== 'timing' && cc.inf && cc.inf.preSt && CAN_VIEWER_USE_WHATIF && watchCoachAudit.uSpecs) {
-              const tpSnap = { uSpecs: watchCoachAudit.uSpecs, oSpecs: watchCoachAudit.oSpecs, revOpp: cc.inf.preSt.revOpp || 2, st: cc.inf.preSt, effSec: cc.inf.tSec, contextKind: cc.inf.kind };
-              const tpBranches = evaluateWatchWhatIfBranches(tpSnap);
-              const actLower = String(cc.inf.actualSummary || '').toLowerCase();
-              const bestAlt = tpBranches.find(b => !actLower.includes(String(b.label || '').toLowerCase().slice(2, 10))) || tpBranches[0] || null;
-              if (bestAlt && bestAlt.st) {
-                const wrap = document.createElement('span');
-                wrap.style.cssText = 'display:inline-flex;align-items:center;gap:3px;flex-wrap:wrap;';
-                addChip(wrap, cc.label, Math.max(0, cc.sec - 2.0), cc.sec, cc.kind, false);
-                const altBtn = document.createElement('button');
-                altBtn.type = 'button';
-                altBtn.className = 'watch-sim-btn';
-                const isActTp = activeWatchWhatIfTpId === cc.inf.id;
-                const dPct = Math.round((bestAlt.wFog - (cc.inf.wAfterFog || 0.5)) * 100);
-                const dStr = (dPct >= 0 ? '+' : '') + dPct + '%';
-                altBtn.style.cssText = isActTp
-                  ? 'background:rgba(217,119,6,0.92);border-color:#fde68a;color:#fef3c7;font-size:10px;padding:2px 6px;'
-                  : 'background:rgba(120,53,15,0.55);border-color:rgba(251,191,36,0.5);color:#fde68a;font-size:10px;padding:2px 6px;';
-                altBtn.textContent = '🔀 Alt: ' + bestAlt.label + ' (' + dStr + ')';
-                altBtn.onclick = () => {
-                  if (activeWatchWhatIfTpId === cc.inf.id) {
-                    activeWatchWhatIfTpId = null;
-                    activeWatchWhatIfCurve = [];
-                    activeWatchWhatIfSummary = '';
-                  } else {
-                    const simR = simulateWatchWhatIfForwardCurve(tpSnap, bestAlt.st, watchSparkMaxT || 90, cc.inf.wAfterFog || bestAlt.wFog);
-                    activeWatchWhatIfTpId = cc.inf.id;
-                    activeWatchWhatIfCurve = simR.points;
-                    activeWatchWhatIfPositive = dPct >= 0;
-                    activeWatchWhatIfSummary = bestAlt.label + ' (' + dStr + ' → Proj ' + Math.round(simR.endW * 100) + '%)';
-                  }
-                  renderWatchCoachStrip();
-                  buildEventChips();
-                };
-                wrap.appendChild(altBtn);
-                tpContainer.appendChild(wrap);
-                tpCount++;
-                continue;
-              }
+          const cappedCoach = coachChips.slice(0, 10);
+          const tpRows = cappedCoach.filter(cc => cc.kind !== 'timing');
+          const timingCoach = cappedCoach.filter(cc => cc.kind === 'timing');
+          if (tpRows.length > 0) {
+            const hdr = document.createElement('div');
+            hdr.className = 'tp-two-col-hdr';
+            hdr.innerHTML = '<span>What Happened (Tap to Jump)</span><span style="color:#fbbf24;">Alternate Option(s)</span>';
+            tpContainer.appendChild(hdr);
+          }
+          for (const cc of tpRows) {
+            const row = document.createElement('div');
+            row.className = 'tp-two-col-row';
+            const leftCol = document.createElement('div');
+            leftCol.style.cssText = 'min-width:0;display:flex;align-items:flex-start;';
+            addChip(leftCol, cc.label, Math.max(0, cc.sec - 2.0), cc.sec, cc.kind, false);
+            if (leftCol.firstElementChild) {
+              leftCol.firstElementChild.style.whiteSpace = 'normal';
+              leftCol.firstElementChild.style.wordBreak = 'break-word';
+              leftCol.firstElementChild.style.lineHeight = '1.25';
+              leftCol.firstElementChild.style.width = '100%';
             }
-            addChip(tpContainer, cc.label, Math.max(0, cc.sec - 2.0), cc.sec, cc.kind, false);
+            const rightCol = document.createElement('div');
+            rightCol.style.cssText = 'min-width:0;display:flex;flex-direction:column;gap:4px;align-items:stretch;';
+            if (cc.inf && cc.inf.preSt && CAN_VIEWER_USE_WHATIF && watchCoachAudit.uSpecs) {
+              const tpSnap = {
+                uSpecs: watchCoachAudit.uSpecs,
+                oSpecs: watchCoachAudit.oSpecs,
+                revOpp: cc.inf.preSt.revOpp || 2,
+                st: cc.inf.preSt,
+                effSec: cc.inf.tSec,
+                contextKind: cc.inf.preSt.contextKind || cc.inf.kind,
+                incomingOppMoveName: cc.inf.preSt.incomingOppMoveName || null,
+                chosenSwapIdx: cc.inf.preSt.chosenSwapIdx !== undefined ? cc.inf.preSt.chosenSwapIdx : null
+              };
+              const tpBranches = evaluateWatchWhatIfBranches(tpSnap);
+              const actualBr = tpBranches.find(b => b.isActual);
+              const baseWFog = (typeof cc.inf.wAfterFog === 'number') ? cc.inf.wAfterFog : (actualBr ? actualBr.wFog : 0.5);
+              const allowFarm2W = (cc.inf.preSt.contextKind || cc.inf.kind) === 'CHARGED_THROW';
+              const altList = tpBranches
+                .filter(b => !b.isActual && b.st && (allowFarm2W || b.actionKind !== 'FARM_2_FAST'))
+                .sort((a, b) => b.wFog - a.wFog);
+              const bestAlt = altList[0] || null;
+              if (bestAlt) {
+                const mkBranchBtn = (br, brIdx, isTop) => {
+                  const bKey = String(cc.inf.id) + ':' + brIdx;
+                  const isActBr = activeWatchWhatIfTpId === cc.inf.id && (activeWatchWhatIfBranchKey ? activeWatchWhatIfBranchKey === bKey : isTop);
+                  const dPct = Math.round((br.wFog - baseWFog) * 100);
+                  const dStr = (dPct >= 0 ? '+' : '') + dPct + '%';
+                  const btn = document.createElement('button');
+                  btn.type = 'button';
+                  btn.className = 'watch-sim-btn tp-alt-btn';
+                  btn.style.cssText = isActBr
+                    ? 'background:rgba(217,119,6,0.92);border-color:#fde68a;color:#fef3c7;font-size:10px;padding:3px 6px;'
+                    : (isTop
+                      ? 'background:rgba(120,53,15,0.55);border-color:rgba(251,191,36,0.5);color:#fde68a;font-size:10px;padding:3px 6px;'
+                      : 'background:rgba(30,41,59,0.9);border-color:rgba(148,163,184,0.4);color:#e2e8f0;font-size:9.5px;padding:2.5px 6px;');
+                  btn.textContent = (isTop ? '🔀 ' : '↳ ') + br.label + ' (' + dStr + ')';
+                  btn.onclick = () => {
+                    if (activeWatchWhatIfTpId === cc.inf.id && activeWatchWhatIfBranchKey === bKey) {
+                      activeWatchWhatIfTpId = null;
+                      activeWatchWhatIfBranchKey = '';
+                      activeWatchWhatIfCurve = [];
+                      activeWatchWhatIfSummary = '';
+                    } else {
+                      const simR = simulateWatchWhatIfForwardCurve(tpSnap, br.st, watchSparkMaxT || 90, baseWFog);
+                      activeWatchWhatIfTpId = cc.inf.id;
+                      activeWatchWhatIfBranchKey = bKey;
+                      activeWatchWhatIfCurve = simR.points;
+                      activeWatchWhatIfPositive = dPct >= 0;
+                      activeWatchWhatIfSummary = br.label + ' (' + dStr + ' → Proj ' + Math.round(simR.endW * 100) + '%)';
+                    }
+                    renderWatchCoachStrip();
+                    buildEventChips();
+                  };
+                  return btn;
+                };
+                rightCol.appendChild(mkBranchBtn(bestAlt, 0, true));
+                const extraAlts = altList.slice(1, 5);
+                const extraSelected = extraAlts.some((_, exIdx) => activeWatchWhatIfTpId === cc.inf.id && activeWatchWhatIfBranchKey === (String(cc.inf.id) + ':' + (exIdx + 1)));
+                const isExpanded = expandedWatchTpMoreIds.has(cc.inf.id) || extraSelected;
+                if (extraAlts.length > 0) {
+                  const moreBtn = document.createElement('button');
+                  moreBtn.type = 'button';
+                  moreBtn.className = 'watch-sim-btn';
+                  moreBtn.style.cssText = 'align-self:flex-start;background:rgba(15,23,42,0.85);border-color:rgba(148,163,184,0.35);color:#cbd5e1;font-size:9px;padding:1.5px 6px;';
+                  moreBtn.textContent = isExpanded ? 'Hide options ▴' : ('+More (' + extraAlts.length + ') ▾');
+                  moreBtn.onclick = () => {
+                    if (expandedWatchTpMoreIds.has(cc.inf.id)) expandedWatchTpMoreIds.delete(cc.inf.id);
+                    else expandedWatchTpMoreIds.add(cc.inf.id);
+                    buildEventChips();
+                  };
+                  rightCol.appendChild(moreBtn);
+                  if (isExpanded) {
+                    const moreWrap = document.createElement('div');
+                    moreWrap.className = 'tp-more-wrap';
+                    extraAlts.forEach((exBr, exIdx) => moreWrap.appendChild(mkBranchBtn(exBr, exIdx + 1, false)));
+                    if (activeWatchWhatIfTpId === cc.inf.id) {
+                      const clrBtn = document.createElement('button');
+                      clrBtn.type = 'button';
+                      clrBtn.className = 'watch-sim-btn';
+                      clrBtn.style.cssText = 'align-self:flex-start;background:#334155;border-color:#64748b;color:#fca5a5;font-size:9px;padding:1.5px 6px;';
+                      clrBtn.textContent = '✕ Clear';
+                      clrBtn.onclick = () => { clearWatchWhatIfOverlay(); buildEventChips(); };
+                      moreWrap.appendChild(clrBtn);
+                    }
+                    rightCol.appendChild(moreWrap);
+                  }
+                }
+              } else {
+                const noneSp = document.createElement('span');
+                noneSp.style.cssText = 'font-size:9.5px;color:#64748b;padding:3px 4px;';
+                noneSp.textContent = '— No alternate play';
+                rightCol.appendChild(noneSp);
+              }
+            } else if (cc.inf && cc.inf.preSt && !CAN_VIEWER_USE_WHATIF) {
+              const lockSp = document.createElement('span');
+              lockSp.style.cssText = 'font-size:9.5px;color:#fbbf24;background:#1e293b;border:1px solid #334155;border-radius:5px;padding:3px 6px;';
+              lockSp.textContent = '🔒 What-If (Legend Pro)';
+              rightCol.appendChild(lockSp);
+            } else {
+              const naSp = document.createElement('span');
+              naSp.style.cssText = 'font-size:9.5px;color:#64748b;padding:3px 4px;';
+              naSp.textContent = '—';
+              rightCol.appendChild(naSp);
+            }
+            row.appendChild(leftCol);
+            row.appendChild(rightCol);
+            tpContainer.appendChild(row);
             tpCount++;
+          }
+          const extraTpChipsRow = document.createElement('div');
+          extraTpChipsRow.style.cssText = 'display:flex;flex-wrap:wrap;gap:4px;align-items:center;';
+          for (const cc of timingCoach) {
+            addChip(extraTpChipsRow, cc.label, Math.max(0, cc.sec - 2.0), cc.sec, cc.kind, false);
+            tpCount++;
+          }
+          if (extraTpChipsRow.childElementCount > 0) {
+            tpContainer.appendChild(extraTpChipsRow);
           }
         }
         if (Array.isArray(customWatchAnnotations) && customWatchAnnotations.length > 0) {
+          const notesRow = document.createElement('div');
+          notesRow.style.cssText = 'display:flex;flex-wrap:wrap;gap:4px;align-items:center;';
           for (const ca of customWatchAnnotations.slice(0, 12)) {
             const ts = Number(ca.tSec) || 0;
             const author = String(ca.authorHandle || (ca.authorRole === 'coach' ? 'Coach' : 'Note')).slice(0, 18);
             const lbl = '📝 @' + Math.round(ts) + 's ' + author + (ca.detail ? (': ' + String(ca.detail).slice(0, 28)) : '');
-            addChip(tpContainer, lbl, Math.max(0, ts - 1.5), ts, 'timing', false);
+            addChip(notesRow, lbl, Math.max(0, ts - 1.5), ts, 'timing', false);
             tpCount++;
           }
+          tpContainer.appendChild(notesRow);
         }
         tpSection.style.display = tpCount > 0 ? 'flex' : 'none';
         if (tpLabel) {
-          tpLabel.textContent = '🎯 Key Turning Points (' + tpCount + ')';
+          tpLabel.textContent = '🎯 Key Turning Points & What-If (' + tpCount + ')';
         }
       }
 
@@ -12132,7 +12297,7 @@ async function computeHmacSha256Hex(secret, payload) {
 }
 
 function renderDownloadLandingPage(origin, releaseInfo, apkDownloadUrl) {
-  const ver = escapeHtml(releaseInfo.versionName || 'v8.10');
+  const ver = escapeHtml(releaseInfo.versionName || 'v8.11');
   const size = escapeHtml(releaseInfo.assetSizeMb || '');
   const directHref = escapeHtml(apkDownloadUrl || '?direct=1');
   const dlWatermarkMap = buildWorkerWatermarkSvgMap();
@@ -12831,7 +12996,7 @@ self.addEventListener('fetch', (e) => {
           : 'https://api.github.com/repos/sportsfan986/silphscope-pvp/releases/latest';
         const ghHeaders = {
           Accept: 'application/vnd.github+json',
-          'User-Agent': 'SilphScope-PvP-Version-Check/8.10',
+          'User-Agent': 'SilphScope-PvP-Version-Check/8.11',
         };
         if (env.GITHUB_PUBLIC_READ_TOKEN) {
           ghHeaders.Authorization = `Bearer ${env.GITHUB_PUBLIC_READ_TOKEN}`;
@@ -13005,8 +13170,8 @@ self.addEventListener('fetch', (e) => {
         ? `https://github.com/sportsfan986/silphscope-pvp/releases/download/${encodeURIComponent(pinnedTag)}/silphscope-pvp-${encodeURIComponent(pinnedTag)}.apk`
         : 'https://github.com/sportsfan986/silphscope-pvp/releases/latest';
       const releaseInfo = {
-        versionName: 'v8.10',
-        releaseTitle: 'SilphScope PvP v8.10',
+        versionName: 'v8.11',
+        releaseTitle: 'SilphScope PvP v8.11',
         publishedAt: '',
         assetSizeMb: '',
       };
