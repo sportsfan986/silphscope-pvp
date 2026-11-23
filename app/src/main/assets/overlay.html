@@ -1745,6 +1745,7 @@
         body.universal-transparency .compact-pacing-strip,
         body.universal-transparency .idle-team-banner,
         body.universal-transparency .idle-party-preview-row,
+        body.universal-transparency .prebattle-lead-card,
         body.universal-transparency .dmg-col-hdr.active-col,
         body.universal-transparency .dmg-cell.active-col,
         body.universal-transparency .tactical-rec-row:not(.timing-warn-2):not(.timing-blink-1):not(.timing-immediate-0) {
@@ -1753,6 +1754,165 @@
 
         body.universal-transparency .col-fainted {
             background: transparent !important;
+        }
+
+        /* v8.05: Pre-Battle Common Lead Advice Card (auto-hides on 3-2-1 countdown detection) */
+        .prebattle-lead-card {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+            margin-top: 2px;
+            padding: 3.5px 5px;
+            border-radius: 4px;
+            background: rgba(15, 23, 42, var(--subpanel-bg-alpha, 0.58));
+            border: 1px solid rgba(var(--panel-border-rgb, 56, 189, 248), 0.34);
+        }
+        .pb-lead-hdr {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 4px;
+            font-size: 7.4px;
+            font-weight: 900;
+            color: #e2e8f0;
+            letter-spacing: 0.1px;
+        }
+        .pb-lead-title {
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            min-width: 0;
+            color: #bae6fd;
+        }
+        .pb-collapse-btn {
+            background: rgba(148, 163, 184, 0.18);
+            border: 1px solid rgba(148, 163, 184, 0.38);
+            color: #cbd5e1;
+            border-radius: 3px;
+            padding: 0.5px 4px;
+            font-size: 6.9px;
+            font-weight: 800;
+            cursor: pointer;
+            flex-shrink: 0;
+        }
+        .pb-lead-cue {
+            font-size: 7.0px;
+            font-weight: 800;
+            color: #fde68a;
+            background: rgba(120, 53, 15, 0.28);
+            border: 1px solid rgba(251, 191, 36, 0.28);
+            border-radius: 3px;
+            padding: 1.5px 4px;
+            line-height: 1.22;
+            white-space: normal;
+            word-break: break-word;
+        }
+        .pb-lead-rows {
+            display: flex;
+            flex-direction: column;
+            gap: 1.5px;
+        }
+        .pb-lead-row {
+            display: grid;
+            grid-template-columns: minmax(0, 1.32fr) auto auto;
+            align-items: center;
+            gap: 4px;
+            padding: 1.5px 3.5px;
+            border-radius: 3px;
+            background: rgba(2, 6, 23, 0.42);
+            border: 1px solid rgba(255, 255, 255, 0.06);
+            font-size: 7.1px;
+            line-height: 1.15;
+        }
+        .pb-lead-row.is-trouble {
+            border-color: rgba(251, 113, 133, 0.45);
+            background: rgba(136, 19, 55, 0.22);
+        }
+        .pb-lead-left {
+            display: flex;
+            align-items: center;
+            gap: 3px;
+            min-width: 0;
+            overflow: hidden;
+        }
+        .pb-verdict-badge {
+            font-size: 6.4px;
+            font-weight: 900;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            padding: 0.5px 3px;
+            border-radius: 2.5px;
+            flex-shrink: 0;
+            text-transform: uppercase;
+            text-shadow: none;
+        }
+        .pb-verdict-badge.win {
+            background: rgba(6, 95, 70, 0.85);
+            border: 1px solid rgba(52, 211, 153, 0.72);
+            color: #6ee7b7;
+        }
+        .pb-verdict-badge.neu {
+            background: rgba(12, 74, 110, 0.85);
+            border: 1px solid rgba(56, 189, 248, 0.65);
+            color: #bae6fd;
+        }
+        .pb-verdict-badge.bad {
+            background: rgba(136, 19, 55, 0.85);
+            border: 1px solid rgba(251, 113, 133, 0.75);
+            color: #fecdd3;
+        }
+        .pb-verdict-badge.trouble {
+            background: rgba(154, 52, 18, 0.90);
+            border: 1px solid rgba(251, 146, 60, 0.85);
+            color: #fed7aa;
+        }
+        .pb-species {
+            font-weight: 800;
+            color: #f8fafc;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            min-width: 0;
+        }
+        .pb-meta-tag {
+            font-size: 6.4px;
+            font-weight: 700;
+            color: #94a3b8;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            white-space: nowrap;
+            flex-shrink: 0;
+        }
+        .pb-move-cnt {
+            font-size: 6.6px;
+            font-weight: 700;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            color: #cbd5e1;
+            white-space: nowrap;
+            flex-shrink: 0;
+        }
+        .pb-act-badge {
+            font-size: 6.5px;
+            font-weight: 900;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            padding: 0.5px 3.5px;
+            border-radius: 2.5px;
+            white-space: nowrap;
+            flex-shrink: 0;
+            text-shadow: none;
+        }
+        .pb-act-badge.stay {
+            background: rgba(6, 78, 59, 0.78);
+            border: 1px solid rgba(52, 211, 153, 0.6);
+            color: #a7f3d0;
+        }
+        .pb-act-badge.catch {
+            background: rgba(120, 53, 15, 0.82);
+            border: 1px solid rgba(251, 191, 36, 0.7);
+            color: #fde68a;
+        }
+        .pb-act-badge.swap {
+            background: rgba(30, 58, 138, 0.78);
+            border: 1px solid rgba(96, 165, 250, 0.7);
+            color: #dbeafe;
         }
     </style>
 </head>
@@ -1916,6 +2076,9 @@
                 <div id="auto-logged-tuning-btns" style="display:flex; gap:2.5px; align-items:center; flex-shrink:0;"></div>
             </div>
         </div>
+
+        <!-- v8.05: Pre-Battle Common Lead Advice Card (auto-dismissed on 3-2-1 countdown) -->
+        <div id="sky-prebattle-lead-card" class="prebattle-lead-card hidden"></div>
 
         <!-- 3v3 Matchup Matrix Dots (Full Opponent Names, Fixed 1st/2nd/3rd Order) -->
         <div class="matrix-container hidden" id="sky-matrix-body"></div>
@@ -3286,6 +3449,8 @@
             battleData.throwHorizonText = "—";
             battleData.tacticalRec = null;
             battleData.tacticalRecommendation = null;
+            battleData.isBattleIntroCountdownActive = false;
+            battleData.preBattleCountdownDismissed = false;
             if (preservedAvgMs > 0) {
                 battleData.lastBattleAvgScanMs = preservedAvgMs;
                 battleData.lastScanDurationMs = preservedAvgMs;
@@ -3295,6 +3460,19 @@
                 battleData.lastHpScanDurationMs = preservedAvgHpMs;
             }
             render();
+        }
+
+        window.preBattleCardCollapsed = false;
+        function togglePreBattleLeadCard(e) {
+            if (e) {
+                e.preventDefault();
+                e.stopPropagation();
+            }
+            window.preBattleCardCollapsed = !window.preBattleCardCollapsed;
+            render();
+            if (typeof scheduleNotifyHeight === "function") {
+                scheduleNotifyHeight(true);
+            }
         }
 
         function handleBattleButtonClick() {
@@ -3323,6 +3501,7 @@
                 const menuEl = document.getElementById("start-battle-menu");
                 if (menuEl) menuEl.classList.remove("hidden");
                 updateLeadMatchupButtonUi();
+                render();
                 setTimeout(notifyHeight, 25);
             }
         }
@@ -4580,7 +4759,50 @@
                     setHtmlIfChanged(matrixBody, "");
                     matrixBody.classList.add("hidden");
                 }
+
+                const pbCardEl = document.getElementById("sky-prebattle-lead-card");
+                if (pbCardEl) {
+                    const isPreCountdownWaiting = !isReplay && !battleData.isBattleIntroCountdownActive && !battleData.preBattleCountdownDismissed;
+                    const pbData = battleData.preBattleLeadAdvice;
+                    const canShowPbCard = isPreCountdownWaiting && !guidedActiveVal && !startBattleMenuOpen && pbData && Array.isArray(pbData.rows) && pbData.rows.length > 0;
+                    if (canShowPbCard) {
+                        const wasPbHidden = pbCardEl.classList.contains("hidden");
+                        pbCardEl.classList.remove("hidden");
+                        const toggleLbl = window.preBattleCardCollapsed ? "▸ Show" : "▾ Hide";
+                        const hdrHtml = `<div class="pb-lead-hdr"><span class="pb-lead-title">🧭 COMMON LEADS vs ★ ${escapeHtml(pbData.activeLeadName || "Lead")} (${escapeHtml(pbData.leagueShort || "GBL")})</span><button type="button" class="pb-collapse-btn" onclick="togglePreBattleLeadCard(event)">${toggleLbl}</button></div>`;
+                        let bodyHtml = "";
+                        if (!window.preBattleCardCollapsed) {
+                            const cueHtml = pbData.nextSetCue ? `<div class="pb-lead-cue">${escapeHtml(pbData.nextSetCue)}</div>` : "";
+                            const rowsHtml = pbData.rows.map((r) => {
+                                const vStr = String(r.verdict || "NEU").toUpperCase();
+                                const vCls = r.isTroubleLead ? "trouble" : (vStr === "WIN" ? "win" : (vStr === "BAD" ? "bad" : "neu"));
+                                const vText = r.isTroubleLead ? ("⚠️ " + (r.recordLabel || "TRBL")) : vStr;
+                                const metaTag = [r.shareLabel || "", !r.isTroubleLead ? (r.recordLabel || "") : ""].filter(Boolean).join("·");
+                                const actStr = String(r.actionLabel || "STAY");
+                                const actCls = actStr.startsWith("STAY") ? "stay" : ((actStr.includes("CATCH") || actStr.includes("CHIP")) ? "catch" : "swap");
+                                const shStr = r.shieldLabel || "0S";
+                                const rowCls = r.isTroubleLead ? "pb-lead-row is-trouble" : "pb-lead-row";
+                                return `<div class="${rowCls}" title="${escapeHtml(r.species || "")}: ${escapeHtml(actStr)} [${escapeHtml(shStr)}] (${escapeHtml(r.moveCountLabel || "")})"><div class="pb-lead-left"><span class="pb-verdict-badge ${vCls}">${escapeHtml(vText)}</span><span class="pb-species">${escapeHtml(r.species || "")}</span>${metaTag ? `<span class="pb-meta-tag">${escapeHtml(metaTag)}</span>` : ""}</div><span class="pb-move-cnt">${escapeHtml(r.moveCountLabel || "")}</span><span class="pb-act-badge ${actCls}">${escapeHtml(actStr)} [${escapeHtml(shStr)}]</span></div>`;
+                            }).join("");
+                            bodyHtml = `${cueHtml}<div class="pb-lead-rows">${rowsHtml}</div>`;
+                        }
+                        const pbChanged = setHtmlIfChanged(pbCardEl, hdrHtml + bodyHtml);
+                        if (wasPbHidden || pbChanged) scheduleNotifyHeight(true);
+                    } else {
+                        const wasPbShown = !pbCardEl.classList.contains("hidden");
+                        pbCardEl.classList.add("hidden");
+                        setHtmlIfChanged(pbCardEl, "");
+                        if (wasPbShown) scheduleNotifyHeight(true);
+                    }
+                }
             } else {
+                const pbCardHideEl = document.getElementById("sky-prebattle-lead-card");
+                if (pbCardHideEl) {
+                    const wasPbShown = !pbCardHideEl.classList.contains("hidden");
+                    pbCardHideEl.classList.add("hidden");
+                    setHtmlIfChanged(pbCardHideEl, "");
+                    if (wasPbShown) scheduleNotifyHeight(true);
+                }
                 if (idleTeamBannerEl) {
                     const wasIdleBannerShown = !idleTeamBannerEl.classList.contains("hidden");
                     idleTeamBannerEl.classList.add("hidden");
@@ -5284,6 +5506,7 @@
                 toolbarMode: "auto"
             };
             const isBattleActive = !!(battleData && battleData.isBattleActive);
+            const hidePreCountdownEmptyBoxes = !isReplay && isWaitingState && !(battleData && (battleData.isBattleIntroCountdownActive || battleData.preBattleCountdownDismissed));
 
             // 1. DVR / Action Toolbar visibility
             let hideToolbar = isGuidedEloScan;
@@ -5304,14 +5527,14 @@
 
             // 2. Opponent Attacks & Player Attacks tables
             if (oppAttacksEl) {
-                oppAttacksEl.style.display = (isDiag || isGuidedEloScan) ? "none" : (isCompact ? (cfg.showOppAttacks ? "" : "none") : "");
+                oppAttacksEl.style.display = (isDiag || isGuidedEloScan || hidePreCountdownEmptyBoxes) ? "none" : (isCompact ? (cfg.showOppAttacks ? "" : "none") : "");
             }
             if (myAttacksEl) {
-                myAttacksEl.style.display = (isDiag || isGuidedEloScan) ? "none" : (isCompact ? (cfg.showMyAttacks ? "" : "none") : "");
+                myAttacksEl.style.display = (isDiag || isGuidedEloScan || hidePreCountdownEmptyBoxes) ? "none" : (isCompact ? (cfg.showMyAttacks ? "" : "none") : "");
             }
 
             // 3. 2-Line AI Tactical Coach slots
-            const hideCoach = isDiag || isGuidedEloScan || (isCompact && !cfg.showCoach);
+            const hideCoach = isDiag || isGuidedEloScan || hidePreCountdownEmptyBoxes || (isCompact && !cfg.showCoach);
             if (recTopSlot) recTopSlot.style.display = hideCoach ? "none" : "";
             if (recBotSlot) recBotSlot.style.display = hideCoach ? "none" : "";
 

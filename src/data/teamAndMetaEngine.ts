@@ -1,4 +1,4 @@
-import { type FastMove, type TeamMember, type LeagueType, type OpponentObservedMovesInput, getPinnedShow6LimitedMetas, getEnabledShow6Leagues, getLimitedMetaSheetAliases, getLeagueCpCap, isMegaOrPrimalSpecies, hasMultipleMegas, isMegaAllowedInLeague, isBattleFrontierLeague, normalizeLeagueName, stripMegaOrPrimalToBaseName, resolveEffectiveMemberForLeague, type TeamPreset, type MetaPoolBrSnapshot, getTypeMultiplier, POKEMON_DATABASE, findPokemonByName, calculateChargedDamage, computeEffectiveStatsForLeague, LIVE_RANKINGS_MAP, DYNAMIC_SHADOW_ELIGIBLE_KEYS, isSpeciesShadowEligibleWeb, isDominatedSameTypeChargedPair, simulateTurnByTurnChargedCycle, buildChargedMoveFromName, extractBaseSpeciesKey, getRecommendedMovesForPokemon, getLeagueTop3Template, resolveMegaPlusMove, registerPokemonDbEngineHooks } from "./pokemonDb";
+import { type FastMove, type TeamMember, type LeagueType, type OpponentObservedMovesInput, getPinnedShow6LimitedMetas, getEnabledShow6Leagues, getLimitedMetaSheetAliases, getLeagueCpCap, isMegaOrPrimalSpecies, hasMultipleMegas, isMegaAllowedInLeague, isBattleFrontierLeague, normalizeLeagueName, stripMegaOrPrimalToBaseName, resolveEffectiveMemberForLeague, type TeamPreset, type MetaPoolBrSnapshot, getTypeMultiplier, POKEMON_DATABASE, findPokemonByName, calculateChargedDamage, computeEffectiveStatsForLeague, LIVE_RANKINGS_MAP, DYNAMIC_SHADOW_ELIGIBLE_KEYS, isSpeciesShadowEligibleWeb, isDominatedSameTypeChargedPair, simulateTurnByTurnChargedCycle, buildChargedMoveFromName, resolveFastMove, abbrMove5, extractBaseSpeciesKey, getRecommendedMovesForPokemon, getLeagueTop3Template, resolveMegaPlusMove, registerPokemonDbEngineHooks } from "./pokemonDb";
 import { type MatchupTierThresholds, getStoredMatchupTierThresholds, ALL_18_TYPES, resolveCombatPokemonForEngine, buildCombatantCacheKey, getAvailableMovePoolForPokemon, evaluateDiscreteShieldBattleRating, type PositionWeightedMatchupRatings, evaluatePositionWeightedBr, registerCombatSimulatorMetaHooks } from "./combatSimulator";
 
 export interface BlendedSeasonMetaDistribution {
@@ -6439,5 +6439,322 @@ export function computeTacticalLeadAndSwapRecommendation(params: {
     null,
     candidateScores
   );
+}
+
+export interface PreBattleLeadAdviceRow {
+  species: string;
+  shareLabel: string;
+  recordLabel: string;
+  verdict: "WIN" | "NEU" | "BAD";
+  isTroubleLead: boolean;
+  moveCountLabel: string;
+  actionLabel: string;
+  shieldLabel: string;
+}
+
+export interface PreBattleLeadAdviceCard {
+  activeLeadName: string;
+  leagueShort: string;
+  nextSetCue: string;
+  rows: PreBattleLeadAdviceRow[];
+}
+
+function abbrPokeCompactWeb(name: string): string {
+  if (!name) return "OPP";
+  const sh = /^Shadow\s+/i.test(name) || /\(Shadow\)/i.test(name);
+  const clean = name
+    .replace(/^Shadow\s+/i, "")
+    .replace(/\s*\(Shadow\)/i, "")
+    .trim();
+  const lower = clean.toLowerCase();
+  let mapped = "";
+  if (lower.includes("palkia") && lower.includes("origin")) mapped = "PAL-O";
+  else if (lower.includes("dialga") && lower.includes("origin")) mapped = "DIA-O";
+  else if (lower.includes("giratina") && lower.includes("origin")) mapped = "GIR-O";
+  else if (lower.includes("giratina") && lower.includes("altered")) mapped = "GIR-A";
+  else if (lower.includes("zacian") && lower.includes("crowned")) mapped = "ZAC-C";
+  else if (lower.includes("zamazenta") && lower.includes("crowned")) mapped = "ZAM-C";
+  else if (lower.includes("necrozma") && lower.includes("dusk")) mapped = "NDM";
+  else if (lower.includes("necrozma") && lower.includes("dawn")) mapped = "NDW";
+  else if (lower.includes("moltres") && lower.includes("galar")) mapped = "GMOLT";
+  else if (lower.includes("corsola") && lower.includes("galar")) mapped = "GCORS";
+  else if (lower.includes("weezing") && lower.includes("galar")) mapped = "GWEEZ";
+  else if (lower.includes("stunfisk") && lower.includes("galar")) mapped = "GFISK";
+  else if (lower.includes("ninetales") && lower.includes("alola")) mapped = "A9T";
+  else if (lower.includes("marowak") && lower.includes("alola")) mapped = "AWAK";
+  else if (lower.includes("feraligatr")) mapped = "FERAL";
+  else if (lower.includes("clodsire")) mapped = "CLOD";
+  else if (lower.includes("annihilape")) mapped = "APE";
+  else if (lower.includes("azumarill")) mapped = "AZU";
+  else if (lower.includes("mandibuzz")) mapped = "MANDI";
+  else if (lower.includes("rhyperior")) mapped = "RHYP";
+  else if (lower.includes("florges")) mapped = "FLRG";
+  else if (lower.includes("primarina")) mapped = "PRIM";
+  else if (lower.includes("ho-oh") || lower === "ho oh") mapped = "HO-OH";
+  else {
+    const base = clean
+      .replace(/^(Kanto|Alolan|Galarian|Hisuian|Paldean|Mega|Primal)\s+/i, "")
+      .split(/[\s(]+/)[0]
+      .toUpperCase();
+    mapped = (base || "MON").slice(0, 5);
+  }
+  return sh ? `S${mapped.replace(/-/g, "").slice(0, 4)}` : mapped.slice(0, 5);
+}
+
+export function computePreBattleLeadAdviceCard(params: {
+  preset: TeamPreset;
+  activeUserSlotIdx: number;
+  seasonBattleLogs?: Array<{
+    timestampMs: number;
+    league: string;
+    opponents: string[];
+    oppObservedMoves?: OpponentObservedMovesInput[];
+  }>;
+  matchedPresetLogs?: Array<{
+    timestampMs: number;
+    result: string;
+    opponents: string[];
+  }>;
+  nextSetCue?: string | null;
+  crowdSnapshot?: CrowdEloMetaSnapshotWeb | null;
+  userElo?: number | null;
+}): PreBattleLeadAdviceCard | null {
+  const { preset } = params;
+  if (!preset || !Array.isArray(preset.pokemon) || preset.pokemon.length === 0) return null;
+
+  const normLeague = normalizeLeagueName(preset.league);
+  const leagueShort = getLeagueAbbreviation(normLeague);
+  const safeLeadIdx = Math.max(0, Math.min(preset.pokemon.length - 1, Math.round(params.activeUserSlotIdx || 0)));
+  const myLead = preset.pokemon[safeLeadIdx];
+  if (!myLead) return null;
+
+  const benchIndices = preset.pokemon.map((_, i) => i).filter((i) => i !== safeLeadIdx);
+  const pivotIdx = benchIndices.includes(1) ? 1 : (benchIndices[0] ?? safeLeadIdx);
+  const closerSlot = preset.pokemon[2] || myLead;
+  const arch = (preset.archetype || "ABC").toUpperCase();
+
+  const rawCue = (params.nextSetCue || "").trim();
+  const nextSetCue = rawCue
+    ? rawCue.replace(/^🎯\s*Next-Set Cue:\s*/i, "🎯 ")
+    : `🎯 [${arch}] Keep ≥1S for ${closerSlot.name} · Pause 1 extra fast off alignment.`;
+
+  const userElo = params.userElo !== undefined ? params.userElo : getCurrentUserEloWeb();
+  const crowdSnap = params.crowdSnapshot ?? getCachedCrowdEloMetaForLeague(normLeague, userElo);
+  const dist = computeBlendedSeasonMeta(
+    normLeague,
+    params.seasonBattleLogs,
+    undefined,
+    undefined,
+    crowdSnap
+  );
+
+  interface FamLeadCand {
+    bestSpecies: string;
+    bestWeight: number;
+    totalWeight: number;
+  }
+  const famLeadMap = new Map<string, FamLeadCand>();
+  for (const [sp, wVal] of dist.leadProbabilities.entries()) {
+    if (wVal <= 0.0005) continue;
+    const baseKey = extractBaseSpeciesKey(sp).toLowerCase() || sp.trim().toLowerCase();
+    const cur = famLeadMap.get(baseKey);
+    if (!cur) {
+      famLeadMap.set(baseKey, { bestSpecies: sp, bestWeight: wVal, totalWeight: wVal });
+    } else {
+      cur.totalWeight += wVal;
+      if (wVal > cur.bestWeight) {
+        cur.bestSpecies = sp;
+        cur.bestWeight = wVal;
+      }
+    }
+  }
+
+  const topMetaFamilies = Array.from(famLeadMap.entries())
+    .sort((a, b) => b[1].totalWeight - a[1].totalWeight)
+    .slice(0, 5);
+
+  const leadRecByBase = new Map<
+    string,
+    { displayName: string; w: number; l: number; winW: number; lossW: number }
+  >();
+  const sortedPresetLogs = [...(params.matchedPresetLogs || [])].sort(
+    (a, b) => (b.timestampMs || 0) - (a.timestampMs || 0)
+  );
+  sortedPresetLogs.forEach((entry, idx) => {
+    const rawLead = (entry.opponents?.[0] || "").trim();
+    const low = rawLead.toLowerCase();
+    if (!rawLead || low === "waiting..." || low === "unknown" || low === "opponent") return;
+    const baseKey = extractBaseSpeciesKey(rawLead).toLowerCase() || low;
+    const weight = Math.pow(0.85, Math.min(30, idx));
+    const rec = leadRecByBase.get(baseKey) || {
+      displayName: rawLead,
+      w: 0,
+      l: 0,
+      winW: 0,
+      lossW: 0
+    };
+    const resU = String(entry.result || "").toUpperCase();
+    if (resU === "WIN") {
+      rec.w++;
+      rec.winW += weight;
+    } else if (resU === "LOSS") {
+      rec.l++;
+      rec.lossW += weight;
+    }
+    leadRecByBase.set(baseKey, rec);
+  });
+
+  const topMetaKeys = new Set(topMetaFamilies.map(([k]) => k));
+  const troubleEntry = Array.from(leadRecByBase.entries())
+    .filter(
+      ([baseK, st]) =>
+        !topMetaKeys.has(baseK) && (st.l > st.w || (st.l === st.w && st.l >= 2 && st.lossW >= st.winW))
+    )
+    .sort((a, b) => (b[1].lossW - b[1].winW * 0.85) - (a[1].lossW - a[1].winW * 0.85))[0];
+
+  const candidates: Array<{
+    baseKey: string;
+    species: string;
+    share: number;
+    isTrouble: boolean;
+  }> = topMetaFamilies.map(([bKey, fam]) => ({
+    baseKey: bKey,
+    species: fam.bestSpecies,
+    share: fam.totalWeight,
+    isTrouble: false
+  }));
+  if (troubleEntry) {
+    const [tBaseKey, tRec] = troubleEntry;
+    candidates.push({
+      baseKey: tBaseKey,
+      species: tRec.displayName,
+      share: famLeadMap.get(tBaseKey)?.totalWeight || 0,
+      isTrouble: true
+    });
+  }
+
+  const myLeadResolved = resolveCombatPokemonForEngine(myLead, normLeague);
+  const myLeadTypes = myLeadResolved.stats.types || [];
+
+  const rows: PreBattleLeadAdviceRow[] = candidates.map((cand) => {
+    const oppSp = cand.species;
+    const curBr = evaluateFastRoughShieldBattleRating(myLead, oppSp, 1, 1, normLeague);
+    const br0s = evaluateFastRoughShieldBattleRating(myLead, oppSp, 0, 0, normLeague);
+    const verdict: "WIN" | "NEU" | "BAD" = curBr >= 525 ? "WIN" : curBr <= 470 ? "BAD" : "NEU";
+
+    const oppResolved = resolveCombatPokemonForEngine(oppSp, normLeague);
+    const oppStats = oppResolved.stats;
+    const moveset = resolveBlendedSpeciesMoveset(oppSp, normLeague, params.seasonBattleLogs, crowdSnap, userElo);
+    const fastObj = resolveFastMove(oppStats, moveset.primaryFastMove || oppResolved.fastMove.name);
+    const fastEnergy = Math.max(1, fastObj.energyGain || (fastObj.turns || 2) * 3.5);
+    const oppFastEffVsLead = getTypeMultiplier(fastObj.type || "normal", myLeadTypes);
+
+    const cNames = [moveset.primaryCharged1, moveset.primaryCharged2].filter(
+      (mv, i, arr) => Boolean(mv && mv.trim()) && arr.findIndex((x) => x?.toLowerCase() === mv.toLowerCase()) === i
+    );
+    const cMoves = (
+      cNames.length > 0
+        ? cNames.map((nm) => buildChargedMoveFromName(nm, oppStats.types[0], oppStats.chargedMoves))
+        : oppResolved.chargedMoves.slice(0, 2)
+    ).sort((a, b) => (a.energyCost || 50) - (b.energyCost || 50));
+
+    const moveCountLabel =
+      cMoves
+        .slice(0, 2)
+        .map((cm) => `${Math.max(1, Math.ceil((cm.energyCost || 50) / fastEnergy))}f ${abbrMove5(cm.name)}`)
+        .join("/") || "5f Chg";
+
+    const cheapestMove = cMoves[0];
+    const fCheapest = cheapestMove
+      ? Math.max(1, Math.ceil((cheapestMove.energyCost || 50) / fastEnergy))
+      : 5;
+
+    let bestCatchIdx: number | null = null;
+    let bestCatchScore = 0;
+    if (cheapestMove && benchIndices.length > 0) {
+      const leadThreatEff = getTypeMultiplier(cheapestMove.type || "normal", myLeadTypes);
+      for (const bIdx of benchIndices) {
+        const bMember = preset.pokemon[bIdx];
+        const bResolved = resolveCombatPokemonForEngine(bMember, normLeague);
+        const bCatchEff = getTypeMultiplier(cheapestMove.type || "normal", bResolved.stats.types || []);
+        if (bCatchEff <= 0.65 && leadThreatEff >= 1.0) {
+          const bBr = evaluateFastRoughShieldBattleRating(bMember, oppSp, 1, 1, normLeague);
+          const score = (bCatchEff <= 0.45 ? 100 : 60) + (bBr - 450) * 0.25;
+          if (bBr >= 460 && score > bestCatchScore) {
+            bestCatchScore = score;
+            bestCatchIdx = bIdx;
+          }
+        }
+      }
+    }
+
+    let actionLabel = "STAY";
+    let shieldLabel = "0S";
+    if (verdict === "WIN") {
+      actionLabel = br0s >= 545 ? "STAY·FARM" : "STAY";
+      shieldLabel = br0s >= 515 ? "0S" : "1S";
+    } else if (verdict === "NEU") {
+      const pivotBr = evaluateFastRoughShieldBattleRating(preset.pokemon[pivotIdx], oppSp, 1, 1, normLeague);
+      if (arch === "ABB" && benchIndices.length > 0 && pivotIdx !== safeLeadIdx && pivotBr >= 485) {
+        actionLabel = `CHIP→${abbrPokeCompactWeb(preset.pokemon[pivotIdx].name)}`;
+        shieldLabel = "0S";
+      } else if (bestCatchIdx !== null && curBr < 495 && fCheapest >= 3 && fCheapest <= 8) {
+        actionLabel = `CATCH@${fCheapest}F→${abbrPokeCompactWeb(preset.pokemon[bestCatchIdx].name)}`;
+        shieldLabel = "0S";
+      } else {
+        actionLabel = "STAY·PLAY";
+        shieldLabel = br0s >= 490 ? "0S" : "1S";
+      }
+    } else {
+      if (bestCatchIdx !== null && oppFastEffVsLead <= 1.05 && fCheapest >= 3 && fCheapest <= 8) {
+        actionLabel = `CATCH@${fCheapest}F→${abbrPokeCompactWeb(preset.pokemon[bestCatchIdx].name)}`;
+        shieldLabel = "0S";
+      } else if (benchIndices.length > 0) {
+        let bestBenchIdx = benchIndices[0];
+        let bestBenchBr = evaluateFastRoughShieldBattleRating(preset.pokemon[bestBenchIdx], oppSp, 1, 1, normLeague);
+        for (const bIdx of benchIndices.slice(1)) {
+          const bBr = evaluateFastRoughShieldBattleRating(preset.pokemon[bIdx], oppSp, 1, 1, normLeague);
+          if (bBr > bestBenchBr) {
+            bestBenchBr = bBr;
+            bestBenchIdx = bIdx;
+          }
+        }
+        const pivotBr = evaluateFastRoughShieldBattleRating(preset.pokemon[pivotIdx], oppSp, 1, 1, normLeague);
+        const chosenSwapIdx =
+          pivotIdx !== safeLeadIdx && (arch === "ABB" || pivotBr >= bestBenchBr - 35)
+            ? pivotIdx
+            : bestBenchIdx;
+        actionLabel = `SWAP→${abbrPokeCompactWeb(preset.pokemon[chosenSwapIdx].name)}`;
+        shieldLabel = "0S";
+      } else {
+        actionLabel = "STAY";
+        shieldLabel = "0S";
+      }
+    }
+
+    const sharePct = Math.round(cand.share * 100);
+    const shareLabel = sharePct >= 1 ? `${sharePct}%` : "";
+    const personalRec = leadRecByBase.get(cand.baseKey);
+    const recordLabel =
+      personalRec && personalRec.w + personalRec.l > 0 ? `${personalRec.w}-${personalRec.l}` : "";
+
+    return {
+      species: oppSp,
+      shareLabel,
+      recordLabel,
+      verdict,
+      isTroubleLead: cand.isTrouble,
+      moveCountLabel,
+      actionLabel,
+      shieldLabel
+    };
+  });
+
+  return {
+    activeLeadName: myLead.name,
+    leagueShort,
+    nextSetCue,
+    rows
+  };
 }
 

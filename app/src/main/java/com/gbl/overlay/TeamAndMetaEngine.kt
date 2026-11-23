@@ -2677,6 +2677,8 @@ internal fun OverlayService.Companion.auditFiveBattleSetStatic(
         val tSec: Double,
         val uMon: String,
         val oMon: String,
+        val uSlotIdx: Int,
+        val closerName: String,
         val uHpBefore: Int?,
         val uShBefore: Int?,
         val moveName: String,
@@ -2728,6 +2730,8 @@ internal fun OverlayService.Companion.auditFiveBattleSetStatic(
                 "SOUND_EV_PUNISH" -> soundEvPunishCount++
             }
             val snap = inf.stateSnapshot
+            val uSlotIdx = snap?.uIdx ?: 0
+            val closerName = entry.userPokemon.getOrNull(2)?.trim().orEmpty()
             val uMon = (if (snap != null) entry.userPokemon.getOrNull(snap.uIdx) else null)
                 ?.trim()?.ifEmpty { null }
                 ?: entry.userPokemon.firstOrNull().orEmpty().trim()
@@ -2743,18 +2747,18 @@ internal fun OverlayService.Companion.auditFiveBattleSetStatic(
                 shieldBlunders++
                 overShieldCount++
                 overShieldSpots.add(
-                    DirectionalSpotKt(bIdx + 1, isLoss, inf.tSec, uMon, oMon, uHpBefore, uShBefore, moveName, inf.deltaFog, inf.actualSummary, inf.bestAltSummary)
+                    DirectionalSpotKt(bIdx + 1, isLoss, inf.tSec, uMon, oMon, uSlotIdx, closerName, uHpBefore, uShBefore, moveName, inf.deltaFog, inf.actualSummary, inf.bestAltSummary)
                 )
             } else if (isErr && inf.kind == "NO_SHIELD") {
                 shieldBlunders++
                 missedShieldCount++
                 missedShieldSpots.add(
-                    DirectionalSpotKt(bIdx + 1, isLoss, inf.tSec, uMon, oMon, uHpBefore, uShBefore, moveName, inf.deltaFog, inf.actualSummary, inf.bestAltSummary)
+                    DirectionalSpotKt(bIdx + 1, isLoss, inf.tSec, uMon, oMon, uSlotIdx, closerName, uHpBefore, uShBefore, moveName, inf.deltaFog, inf.actualSummary, inf.bestAltSummary)
                 )
             } else if (isErr && inf.kind == "SWAP") {
                 swapBlunders++
                 swapErrSpots.add(
-                    DirectionalSpotKt(bIdx + 1, isLoss, inf.tSec, uMon, oMon, uHpBefore, uShBefore, moveName, inf.deltaFog, inf.actualSummary, inf.bestAltSummary)
+                    DirectionalSpotKt(bIdx + 1, isLoss, inf.tSec, uMon, oMon, uSlotIdx, closerName, uHpBefore, uShBefore, moveName, inf.deltaFog, inf.actualSummary, inf.bestAltSummary)
                 )
             }
             if (inf.kind == "CHARGED_THROW") timingLeakInflections++
@@ -2882,12 +2886,26 @@ internal fun OverlayService.Companion.auditFiveBattleSetStatic(
         "📈 vs Set #${previousSetReport.setNumberInDay}: Timing ${previousSetReport.timingAccuracyPct}%→${timingAccuracyPct}% (-${previousSetReport.totalAvoidableTurnsLeaked}T→-${totalAvoidableTurnsLeaked}T $tTrend) · Over-Shields ${previousSetReport.overShieldCount}→$overShieldCount · Missed ${previousSetReport.missedShieldCount}→$missedShieldCount"
     } else ""
 
+    val sameMonOver = overShieldSpots.firstOrNull { o ->
+        o.uMon.isNotBlank() && missedShieldSpots.any { m -> coachCleanSpeciesKeyKt(m.uMon) == coachCleanSpeciesKeyKt(o.uMon) }
+    }
     val nextSetCue = when {
+        sameMonOver != null -> {
+            val sameMonMiss = missedShieldSpots.first { m -> coachCleanSpeciesKeyKt(m.uMon) == coachCleanSpeciesKeyKt(sameMonOver.uMon) }
+            val hpB = sameMonOver.uHpBefore
+            val hpThresh = if (hpB != null && hpB >= 55) " above ${(hpB - 15).coerceIn(45, 65)}% HP" else " while healthy"
+            "🎯 Next-Set Cue: Delay shielding on ${sameMonOver.uMon} — tank early hits$hpThresh so you keep a shield for KO range (${sameMonMiss.moveName})."
+        }
         overShieldCount >= missedShieldCount && overShieldSpots.isNotEmpty() -> {
             val s0 = overShieldSpots.first()
-            val monLbl = s0.uMon.ifEmpty { "your Lead" }
             val hpPhrase = if ((s0.uHpBefore ?: 0) >= 45) " above 45% HP" else ""
-            "🎯 Next-Set Cue: Let $monLbl tank non-lethal hits$hpPhrase so your closer keeps ≥1 shield."
+            if (s0.uSlotIdx == 2) {
+                "🎯 Next-Set Cue: Let ${s0.uMon.ifEmpty { "your closer" }} tank non-lethal baits$hpPhrase and save shields for lethal nuke counts."
+            } else {
+                val monLbl = s0.uMon.ifEmpty { "your Lead" }
+                val closerLbl = s0.closerName.ifBlank { "your closer" }
+                "🎯 Next-Set Cue: Let $monLbl tank non-lethal hits$hpPhrase so $closerLbl keeps ≥1 shield."
+            }
         }
         missedShieldSpots.isNotEmpty() -> {
             val m0 = missedShieldSpots.first()
@@ -2975,12 +2993,13 @@ internal fun OverlayService.Companion.computeTeamStrategyPlaybookStatic(
     var earlySwapBadW = 0.0; var earlySwapGoodW = 0.0
 
     val overW = DoubleArray(3); val missedW = DoubleArray(3); val smartW = DoubleArray(3)
-    val overRaw = IntArray(3); val missedRaw = IntArray(3); val overHpWSum = DoubleArray(3)
+    val overRaw = IntArray(3); val missedRaw = IntArray(3); val overHpWSum = DoubleArray(3); val missedHpWSum = DoubleArray(3)
+    val favLossOverSlotW = DoubleArray(3); val favLossMissedSlotW = DoubleArray(3); var favLossSwapW = 0.0
 
     var timingOptW = 0.0; var timingEligW = 0.0
     data class TimingSpotAccumKt(var w: Double, val opp: String, val mon: String, var turns: Int)
     val timingLeakBySpot: MutableMap<String, TimingSpotAccumKt> = mutableMapOf()
-    data class OppThreatAccumKt(val name: String, var w: Int, var l: Int, var lossW: Double)
+    data class OppThreatAccumKt(val name: String, var w: Int, var l: Int, var winW: Double, var lossW: Double)
     val oppStats: MutableMap<String, OppThreatAccumKt> = mutableMapOf()
 
     val recentSlice: List<BattleLogEntry> = newestFirst.take(minOf(10, newestFirst.size))
@@ -3007,7 +3026,8 @@ internal fun OverlayService.Companion.computeTeamStrategyPlaybookStatic(
         val isLoss = entry.result.equals("LOSS", ignoreCase = true)
         if (isWin) wins++ else if (isLoss) losses++
 
-        when (entry.leadMatchup.uppercase()) {
+        val lmU = entry.leadMatchup.uppercase()
+        when (lmU) {
             "FAVORABLE" -> if (isWin) favW++ else if (isLoss) favL++
             "NEGATIVE" -> if (isWin) negW++ else if (isLoss) negL++
             else -> if (isWin) neuW++ else if (isLoss) neuL++
@@ -3017,8 +3037,8 @@ internal fun OverlayService.Companion.computeTeamStrategyPlaybookStatic(
         for (rawOpp in entry.opponents) {
             val oppK = coachCleanSpeciesKeyKt(rawOpp)
             if (oppK.isEmpty() || !seenOpps.add(oppK)) continue
-            val cur = oppStats.getOrPut(oppK) { OppThreatAccumKt(rawOpp.trim(), 0, 0, 0.0) }
-            if (isWin) cur.w++ else if (isLoss) { cur.l++; cur.lossW += w }
+            val cur = oppStats.getOrPut(oppK) { OppThreatAccumKt(rawOpp.trim(), 0, 0, 0.0, 0.0) }
+            if (isWin) { cur.w++; cur.winW += w } else if (isLoss) { cur.l++; cur.lossW += w }
         }
 
         // ANR GUARD: Read ONLY cached coachAudit (never compute synchronously on UI thread)
@@ -3050,15 +3070,22 @@ internal fun OverlayService.Companion.computeTeamStrategyPlaybookStatic(
                     overRaw[sIdx]++
                     val hpB = snap?.uHp?.getOrNull(snap.uIdx)?.toDouble() ?: 50.0
                     overHpWSum[sIdx] += hpB * w
+                    if (lmU == "FAVORABLE" && isLoss) favLossOverSlotW[sIdx] += w
                 }
                 inf.kind == "SHIELD" && inf.deltaFog >= 0.08 -> smartW[sIdx] += w
                 inf.kind == "NO_SHIELD" && isErr -> {
                     missedW[sIdx] += w
                     missedRaw[sIdx]++
+                    val hpM = snap?.uHp?.getOrNull(snap.uIdx)?.toDouble() ?: 35.0
+                    missedHpWSum[sIdx] += hpM * w
+                    if (lmU == "FAVORABLE" && isLoss) favLossMissedSlotW[sIdx] += w
                 }
-                inf.kind == "SWAP" && inf.tSec <= 35.0 -> {
-                    if (isErr && inf.bestAltSummary.contains("stay in", ignoreCase = true)) earlySwapBadW += w
-                    else if (!isErr && inf.deltaFog >= 0.10) earlySwapGoodW += w
+                inf.kind == "SWAP" -> {
+                    if (isErr && lmU == "FAVORABLE" && isLoss) favLossSwapW += w
+                    if (inf.tSec <= 35.0) {
+                        if (isErr && inf.bestAltSummary.contains("stay in", ignoreCase = true)) earlySwapBadW += w
+                        else if (!isErr && inf.deltaFog >= 0.10) earlySwapGoodW += w
+                    }
                 }
             }
         }
@@ -3070,31 +3097,77 @@ internal fun OverlayService.Companion.computeTeamStrategyPlaybookStatic(
         if (overW[s] > overW[overIdx]) overIdx = s
         if (missedW[s] > missedW[missedIdx]) missedIdx = s
     }
+    var altMissIdx = -1
+    for (s in 0..2) {
+        if (s != overIdx && missedRaw[s] >= 2 && (altMissIdx < 0 || missedW[s] > missedW[altMissIdx])) {
+            altMissIdx = s
+        }
+    }
     val shieldRuleLine = when {
-        overW[overIdx] > 0.0 || missedW[missedIdx] > 0.0 -> {
-            val parts: MutableList<String> = mutableListOf()
-            if (overW[overIdx] > 0.0) {
-                val avgHp = (overHpWSum[overIdx] / max(0.01, overW[overIdx])).roundToInt()
-                parts.add("${slotNames[overIdx]} over-shielded ${overRaw[overIdx]}x (avg $avgHp% HP) — cap at 0–1S")
+        overW[overIdx] > 0.0 && missedW[missedIdx] > 0.0 && overIdx == missedIdx -> {
+            val avgOverHp = (overHpWSum[overIdx] / max(0.01, overW[overIdx])).roundToInt()
+            val avgMissHp = (missedHpWSum[missedIdx] / max(0.01, missedW[missedIdx])).roundToInt()
+            val altSuffix = if (altMissIdx >= 0) "; also keep ≥1S for ${slotNames[altMissIdx]} (${missedRaw[altMissIdx]}x missed)" else ""
+            if (avgOverHp > avgMissHp + 8) {
+                "${slotNames[overIdx]} shield-timing flip: tank early hits while healthy (${overRaw[overIdx]}x over-shielded at avg $avgOverHp% HP) so you save that shield for KO range (${missedRaw[missedIdx]}x dropped holding shields at avg $avgMissHp% HP)$altSuffix."
+            } else {
+                val altShort = if (altMissIdx >= 0) "; also keep ≥1S for ${slotNames[altMissIdx]}" else ""
+                "${slotNames[overIdx]} shield selection (${overRaw[overIdx]}x bait/chip shields at avg $avgOverHp% HP vs ${missedRaw[missedIdx]}x unshielded nukes holding shields): tank low-threat moves above ~55% HP and shield nuke move counts$altShort."
             }
-            if (missedW[missedIdx] > 0.0) {
-                parts.add("${slotNames[missedIdx]} dropped ${missedRaw[missedIdx]}x holding unused shields — prioritize shields for ${slotNames[missedIdx]}")
-            }
-            parts.joinToString("; ") + "."
+        }
+        overW[overIdx] > 0.0 && missedW[missedIdx] > 0.0 -> {
+            val avgOverHp = (overHpWSum[overIdx] / max(0.01, overW[overIdx])).roundToInt()
+            "Cap ${slotNames[overIdx]} at 0–1S (${overRaw[overIdx]}x over-shielded, avg $avgOverHp% HP) and reserve shields for ${slotNames[missedIdx]} (${missedRaw[missedIdx]}x dropped holding shields)."
+        }
+        overW[overIdx] > 0.0 -> {
+            val avgOverHp = (overHpWSum[overIdx] / max(0.01, overW[overIdx])).roundToInt()
+            val beneficiary = if (overIdx == 2) slotNames[1] else slotNames[2]
+            "${slotNames[overIdx]} over-shielded ${overRaw[overIdx]}x (avg $avgOverHp% HP) — tank non-lethal hits above 45% HP so $beneficiary keeps ≥1S."
+        }
+        missedW[missedIdx] > 0.0 -> {
+            val avgMissHp = (missedHpWSum[missedIdx] / max(0.01, missedW[missedIdx])).roundToInt()
+            "${slotNames[missedIdx]} dropped ${missedRaw[missedIdx]}x holding unused shields (avg $avgMissHp% HP) — spend shields before fainting with shields left."
         }
         auditedBattlesCount > 0 ->
-            "Clean shield discipline ($auditedBattlesCount audited battles): keep letting ${slotNames[0]} tank non-lethal hits and save ≥1S for ${slotNames[2]}."
-        else ->
-            "$arch baseline: let ${slotNames[0]} absorb early neutral hits so ${slotNames[2]} enters endgame with shield advantage."
+            "Clean shield discipline ($auditedBattlesCount audited battles): keep letting ${slotNames[0]} tank non-lethal hits and preserve ≥1S for ${slotNames[2]}."
+        else -> {
+            val roleLbl = if (arch == "ABB") "Sweeper" else "Closer"
+            "$arch baseline: let ${slotNames[0]} absorb early neutral hits so ${slotNames[2]} ($roleLbl) enters endgame with shield advantage."
+        }
     }
 
     val favTot = favW + favL
     val favPct = if (favTot > 0) ((favW * 100.0) / favTot).roundToInt() else 0
+    val neuTot = neuW + neuL
+    val neuPct = if (neuTot > 0) ((neuW * 100.0) / neuTot).roundToInt() else 0
     val negTot = negW + negL
     val negPct = if (negTot > 0) ((negW * 100.0) / negTot).roundToInt() else 0
+    val flagFavConversion = favTot >= 4 && (favPct < 55 || (favPct < 62 && (negTot < 3 || negPct >= 45)))
+    val maxFavOverW = favLossOverSlotW.maxOrNull() ?: 0.0
+    val maxFavMissedW = favLossMissedSlotW.maxOrNull() ?: 0.0
     val leadActionTip = when {
-        favTot >= 3 && favPct < 65 ->
-            "Only converting $favPct% of winning leads — avoid burning 2S early on ${slotNames[0]} or letting opponents farm into a closer sweep."
+        flagFavConversion -> when {
+            favLossSwapW > max(maxFavOverW, maxFavMissedW) ->
+                "Only converting $favPct% of winning leads — protect switch alignment instead of counter-swapping into hard punishes."
+            maxFavOverW >= maxFavMissedW && maxFavOverW > 0.0 -> {
+                var fOverIdx = 0
+                for (s in 1..2) if (favLossOverSlotW[s] > favLossOverSlotW[fOverIdx]) fOverIdx = s
+                val keepIdx = if (fOverIdx == 2) 0 else 2
+                "Only converting $favPct% of winning leads — avoid early over-shields on ${slotNames[fOverIdx]} so ${slotNames[keepIdx]} keeps endgame shields."
+            }
+            maxFavMissedW > 0.0 -> {
+                var fMissIdx = 0
+                for (s in 1..2) if (favLossMissedSlotW[s] > favLossMissedSlotW[fMissIdx]) fMissIdx = s
+                "Only converting $favPct% of winning leads — spend shields on ${slotNames[fMissIdx]} before dropping with shields unused."
+            }
+            else ->
+                "Only converting $favPct% of winning leads — preserve switch timer or ≥1 shield after winning the 1v1."
+        }
+        negTot >= 3 && negPct < 45 -> if (earlySwapBadW > earlySwapGoodW) {
+            "Solid Fav/Neu ($favPct%/$neuPct%) — main climb lever is Bad leads ($negPct%): build chip/catch energy on ${slotNames[0]} before pivoting ${slotNames[1]}."
+        } else {
+            "Solid Fav/Neu ($favPct%/$neuPct%) — main climb lever is Bad leads ($negPct%): pivot ${slotNames[1]} ($safeSwapBr Swap BR) promptly to flip switch or win shield advantage for ${slotNames[2]}."
+        }
         negTot >= 2 && earlySwapBadW > earlySwapGoodW ->
             "Charging energy / catching with ${slotNames[0]} beat blind instant swaps to ${slotNames[1]} ($negPct% recovery on bad leads)."
         negTot >= 2 && negPct >= 50 ->
@@ -3104,7 +3177,10 @@ internal fun OverlayService.Companion.computeTeamStrategyPlaybookStatic(
         else ->
             "Preserve ${slotNames[0]} → ${slotNames[1]} energy-catch rhythm on neutral/bad leads."
     }
-    val leadPlanLine = "Fav $favW-$favL ($favPct%) · Neu $neuW-$neuL · Bad $negW-$negL — $leadActionTip"
+    val favTag = if (favTot > 0) " ($favPct%)" else ""
+    val neuTag = if (neuTot > 0) " ($neuPct%)" else ""
+    val negTag = if (negTot > 0) " ($negPct%)" else ""
+    val leadPlanLine = "Fav $favW-$favL$favTag · Neu $neuW-$neuL$neuTag · Bad $negW-$negL$negTag — $leadActionTip"
 
     val setChunks: MutableList<List<BattleLogEntry>> = mutableListOf()
     var curChunk: MutableList<BattleLogEntry> = mutableListOf()
@@ -3140,33 +3216,51 @@ internal fun OverlayService.Companion.computeTeamStrategyPlaybookStatic(
     }
 
     var setTrendLine = "Recent ${recentSlice.size}G: ${recentW}W-${recentL}L across ${setChunks.size} set${if (setChunks.size == 1) "" else "s"} (total ${wins}W-${losses}L)."
-    var nextSetCue = if (favTot >= 3 && favPct < 65) {
-        "🎯 Next-Set Cue: Convert winning leads by capping ${slotNames[0]} at ≤1 shield."
+    var nextSetCue = if (flagFavConversion) {
+        "🎯 Next-Set Cue: Convert winning leads by preserving switch or shielding cleanly in endgame."
     } else {
         "🎯 Next-Set Cue: Anchor shields for ${slotNames[2]} (${if (overW[overIdx] > 0.0) "let ${slotNames[overIdx]} tank above 45% HP" else "track opponent fast-move timing"})."
     }
 
+    val latestAuditSet = auditedSetReports.lastOrNull()
     if (auditedSetReports.size >= 2) {
         val pSet = auditedSetReports[auditedSetReports.size - 2]
         val cSet = auditedSetReports[auditedSetReports.size - 1]
+        val cRec = if (cSet.isCompleteSet) cSet.recordLabel else "${cSet.recordLabel} so far"
         val tArrow = if (cSet.totalAvoidableTurnsLeaked <= pSet.totalAvoidableTurnsLeaked) "✅" else "⚠️"
-        setTrendLine = "Latest (${cSet.recordLabel}, Grade ${cSet.setGrade}) vs Prior (${pSet.recordLabel}, Grade ${pSet.setGrade}): Timing ${pSet.timingAccuracyPct}%→${cSet.timingAccuracyPct}% (-${cSet.totalAvoidableTurnsLeaked}T $tArrow) · Over-Shields ${pSet.overShieldCount}→${cSet.overShieldCount} · Missed ${pSet.missedShieldCount}→${cSet.missedShieldCount}"
+        setTrendLine = "Latest ($cRec, Grade ${cSet.setGrade}) vs Prior (${pSet.recordLabel}, Grade ${pSet.setGrade}): Timing ${pSet.timingAccuracyPct}%→${cSet.timingAccuracyPct}% (-${cSet.totalAvoidableTurnsLeaked}T $tArrow) · Over-Shields ${pSet.overShieldCount}→${cSet.overShieldCount} · Missed ${pSet.missedShieldCount}→${cSet.missedShieldCount}"
         if (cSet.nextSetCue.isNotBlank()) nextSetCue = cSet.nextSetCue
     } else if (auditedSetReports.size == 1) {
         val cSet = auditedSetReports.first()
-        setTrendLine = "Latest Set (${cSet.recordLabel}, Grade ${cSet.setGrade}): Timing ${cSet.timingGrade} (${cSet.timingAccuracyPct}%) · ${cSet.overShieldCount} Over-Shields · ${cSet.missedShieldCount} Missed"
+        val cRec = if (cSet.isCompleteSet) cSet.recordLabel else "${cSet.recordLabel} so far"
+        setTrendLine = "Latest Set ($cRec, Grade ${cSet.setGrade}): Timing ${cSet.timingGrade} (${cSet.timingAccuracyPct}%) · ${cSet.overShieldCount} Over-Shields · ${cSet.missedShieldCount} Missed"
         if (cSet.nextSetCue.isNotBlank()) nextSetCue = cSet.nextSetCue
     }
 
-    val topThreats = oppStats.values
-        .filter { it.l > 0 }
-        .sortedWith(compareByDescending<OppThreatAccumKt> { it.lossW }.thenByDescending { it.l })
+    if (
+        overIdx == missedIdx &&
+        overW[overIdx] > 0.0 &&
+        missedW[missedIdx] > 0.0 &&
+        (latestAuditSet == null || latestAuditSet.overShieldCount > 0 || latestAuditSet.missedShieldCount > 0)
+    ) {
+        val avgOverHp = (overHpWSum[overIdx] / max(0.01, overW[overIdx])).roundToInt()
+        val thresh = (avgOverHp - 15).coerceIn(45, 65)
+        val altTail = if (altMissIdx >= 0) " or ${slotNames[altMissIdx]}" else ""
+        nextSetCue = "🎯 Next-Set Cue: Delay shielding on ${slotNames[overIdx]} — tank hits above $thresh% HP and save shields for KO range$altTail."
+    }
+
+    val topThreats: List<String> = oppStats.values
+        .filter { it.l > it.w || (it.l == it.w && it.l >= 2 && it.lossW >= it.winW) }
+        .sortedWith(
+            compareByDescending<OppThreatAccumKt> { it.lossW - it.winW * 0.85 }
+                .thenByDescending { it.l - it.w }
+        )
         .take(3)
         .map { "${it.name} (${it.w}-${it.l})" }
     val topTimingLeak = timingLeakBySpot.values.maxByOrNull { it.w }
     val weightedTimingPct = if (timingEligW > 0.0) ((timingOptW * 100.0) / timingEligW).roundToInt() else 0
     val timingPart = if (timingEligW > 0.0) {
-        val tail = if (topTimingLeak != null) " (most leaked vs ${topTimingLeak.opp} on ${topTimingLeak.mon})" else " (clean throw alignment)"
+        val tail = if (topTimingLeak != null) " (most leaked throwing ${topTimingLeak.mon} vs ${topTimingLeak.opp})" else " (clean throw alignment)"
         "Timing $weightedTimingPct% Opt$tail"
     } else {
         "Run HUD overlay in battle for weighted fast-move timing audit"
@@ -3174,7 +3268,7 @@ internal fun OverlayService.Companion.computeTeamStrategyPlaybookStatic(
     val threatPart = if (topThreats.isNotEmpty()) {
         "Toughest Opponents: ${topThreats.joinToString(", ")}"
     } else {
-        "No repeat loss threats yet"
+        "No losing opponent matchups yet"
     }
 
     return OverlayService.TeamStrategyPlaybookKt(
@@ -3238,6 +3332,293 @@ internal fun OverlayService.Companion.deleteManualReplayAnnotationStatic(
     if (cleanId.isEmpty()) return audit
     val rem: List<ReplayAnnotation> = audit.annotations.filter { it.authorRole != "auto_engine" && it.id != cleanId }.sortedBy { it.tSec }
     return audit.copy(annotations = rem)
+}
+
+internal fun OverlayService.Companion.computePreBattleLeadAdviceCardStatic(
+    preset: OverlayService.TeamPreset,
+    activeUserSlotIdx: Int,
+    seasonSyncLogs: List<SyncBattleLogRecord>,
+    crowdSnapshot: CrowdEloMetaSnapshot?,
+    matchedPresetEntries: List<BattleLogEntry>,
+    prefs: SharedPreferences?,
+    userElo: Int?,
+    isShow6: Boolean
+): OverlayService.PreBattleLeadAdviceCardKt? {
+    if (preset.pokemon.isEmpty()) return null
+    val normLeague = normalizeLeagueKeyStatic(preset.league)
+    val leagueShort = getLeagueAbbreviationStatic(normLeague)
+    val safeLeadIdx = activeUserSlotIdx.coerceIn(0, max(0, preset.pokemon.size - 1))
+    val myLead = preset.pokemon.getOrNull(safeLeadIdx) ?: return null
+    val benchIndices: List<Int> = preset.pokemon.indices.filter { it != safeLeadIdx }
+    val pivotIdx = if (1 in benchIndices) 1 else (benchIndices.firstOrNull() ?: safeLeadIdx)
+    val closerSlot = preset.pokemon.getOrNull(2) ?: myLead
+    val arch = preset.archetype.uppercase().ifBlank { "ABC" }
+    val safeSwapBrEst = if (preset.safeSwapBr > 0) preset.safeSwapBr else 500
+
+    val playbook = computeTeamStrategyPlaybookStatic(
+        teamSlots = preset.pokemon.take(3).map { it.name },
+        archetype = arch,
+        safeSwapBr = safeSwapBrEst,
+        matchedEntries = matchedPresetEntries
+    )
+    val nextSetCue = playbook?.nextSetCue
+        ?.takeIf { it.isNotBlank() }
+        ?.replace(Regex("^🎯\\s*Next-Set Cue:\\s*"), "🎯 ")
+        ?: "🎯 [$arch] Keep ≥1S for ${closerSlot.name} · Pause 1 extra fast off alignment."
+
+    val seasonPairs: List<Pair<Long, List<String>>> = seasonSyncLogs.map { it.timestampMs to it.opponents }
+    val dist = computeBlendedSeasonMetaStatic(
+        league = preset.league,
+        seasonLogs = seasonPairs,
+        isShow6 = isShow6,
+        crowdSnapshot = crowdSnapshot
+    )
+
+    data class FamLeadCandKt(var bestSpecies: String, var bestWeight: Double, var totalWeight: Double)
+    val famLeadMap: LinkedHashMap<String, FamLeadCandKt> = linkedMapOf()
+    for ((sp, wVal) in dist.leadWeights) {
+        if (wVal <= 0.0005) continue
+        val baseKey = FormResolver.extractBaseSpecies(sp).lowercase().ifBlank { sp.trim().lowercase() }
+        val cur = famLeadMap[baseKey]
+        if (cur == null) {
+            famLeadMap[baseKey] = FamLeadCandKt(sp, wVal, wVal)
+        } else {
+            cur.totalWeight += wVal
+            if (wVal > cur.bestWeight) {
+                cur.bestSpecies = sp
+                cur.bestWeight = wVal
+            }
+        }
+    }
+
+    val topMetaFamilies: List<Pair<String, FamLeadCandKt>> = famLeadMap.entries
+        .sortedByDescending { it.value.totalWeight }
+        .take(5)
+        .map { it.key to it.value }
+
+    data class LeadRecordAccumKt(
+        var displayName: String,
+        var w: Int = 0,
+        var l: Int = 0,
+        var winW: Double = 0.0,
+        var lossW: Double = 0.0
+    )
+    val leadRecByBase: LinkedHashMap<String, LeadRecordAccumKt> = linkedMapOf()
+    val sortedPresetLogs: List<BattleLogEntry> = matchedPresetEntries.sortedByDescending { it.timestampMs }
+    sortedPresetLogs.forEachIndexed { idx, entry ->
+        val rawLead = entry.opponents.firstOrNull()?.trim().orEmpty()
+        if (rawLead.isEmpty() ||
+            rawLead.equals("Waiting...", ignoreCase = true) ||
+            rawLead.equals("Unknown", ignoreCase = true) ||
+            rawLead.equals("Opponent", ignoreCase = true)
+        ) return@forEachIndexed
+        val baseKey = FormResolver.extractBaseSpecies(rawLead).lowercase().ifBlank { rawLead.lowercase() }
+        val weight = Math.pow(0.85, idx.toDouble().coerceAtMost(30.0))
+        val rec = leadRecByBase.getOrPut(baseKey) { LeadRecordAccumKt(rawLead) }
+        val isWin = entry.result.equals("WIN", ignoreCase = true)
+        val isLoss = entry.result.equals("LOSS", ignoreCase = true)
+        if (isWin) {
+            rec.w++
+            rec.winW += weight
+        } else if (isLoss) {
+            rec.l++
+            rec.lossW += weight
+        }
+    }
+
+    val topMetaKeys: Set<String> = topMetaFamilies.map { it.first }.toSet()
+    val troubleEntry = leadRecByBase.entries
+        .filter { (baseK, st) ->
+            baseK !in topMetaKeys && (st.l > st.w || (st.l == st.w && st.l >= 2 && st.lossW >= st.winW))
+        }
+        .maxByOrNull { (_, st) -> (st.lossW - st.winW * 0.85) }
+
+    data class CandidateSpecKt(
+        val baseKey: String,
+        val species: String,
+        val share: Double,
+        val isTrouble: Boolean
+    )
+    val candidates: MutableList<CandidateSpecKt> = topMetaFamilies.map { (bKey, fam) ->
+        CandidateSpecKt(
+            baseKey = bKey,
+            species = fam.bestSpecies,
+            share = fam.totalWeight,
+            isTrouble = false
+        )
+    }.toMutableList()
+    if (troubleEntry != null) {
+        val tBaseKey = troubleEntry.key
+        val tDisplay = troubleEntry.value.displayName
+        val famShare = famLeadMap[tBaseKey]?.totalWeight ?: 0.0
+        candidates.add(
+            CandidateSpecKt(
+                baseKey = tBaseKey,
+                species = tDisplay,
+                share = famShare,
+                isTrouble = true
+            )
+        )
+    }
+
+    val myLeadMeta = resolveRecommendedMovesForSpecies(myLead.name, normLeague)
+    val myLeadTypes: List<String> = myLeadMeta?.types ?: emptyList()
+
+    fun evalMemberBr(member: OverlayService.TeamMember, oppName: String, uS: Int, oS: Int): Int {
+        return getOverlayRealtimeMatchupRatingStatic(
+            myName = member.name,
+            oppName = oppName,
+            userShields = uS,
+            oppShields = oS,
+            league = normLeague,
+            myFastMove = member.fastMove,
+            myCharged1 = member.chargedMove1,
+            myCharged2 = member.chargedMove2,
+            myCp = member.cp,
+            myIvs = member.ivs,
+            myPlusMoveLevel = member.plusMoveLevel
+        )
+    }
+
+    val rows: List<OverlayService.PreBattleLeadAdviceRowKt> = candidates.map { cand ->
+        val oppSp = cand.species
+        val curBr = evalMemberBr(myLead, oppSp, 1, 1)
+        val br0s = evalMemberBr(myLead, oppSp, 0, 0)
+        val verdict = when {
+            curBr >= 525 -> "WIN"
+            curBr <= 470 -> "BAD"
+            else -> "NEU"
+        }
+
+        val oppMeta = resolveRecommendedMovesForSpecies(oppSp, normLeague)
+        val oppTypes: List<String> = oppMeta?.types ?: emptyList()
+        val oppPriType = oppTypes.firstOrNull() ?: "normal"
+        val moveset = resolveBlendedSpeciesMovesetStatic(
+            oppName = oppSp,
+            league = normLeague,
+            seasonSyncLogs = seasonSyncLogs,
+            crowdSnapshot = crowdSnapshot,
+            prefs = prefs,
+            userElo = userElo
+        )
+        val fastName = moveset.primaryFastMove.ifBlank { oppMeta?.defaultFastMove.orEmpty() }
+        val fastType = resolveFastTypeStatic(fastName, oppPriType)
+        val fastTurns = resolveFastTurnsStatic(fastName, oppMeta?.fastTurns ?: 2).coerceAtLeast(1)
+        val fastEnergy = resolveFastEnergyStatic(fastName, fastTurns).coerceAtLeast(1)
+        val oppFastEffVsLead = getTypeEffectivenessStatic(fastType, myLeadTypes)
+
+        val c1Raw = moveset.primaryCharged1.ifBlank { oppMeta?.chargedMove1.orEmpty() }
+        val c2Raw = moveset.primaryCharged2.ifBlank { oppMeta?.chargedMove2.orEmpty() }
+        val cStatsList: List<OverlayService.Companion.MoveStats> = listOf(c1Raw, c2Raw)
+            .filter { it.isNotBlank() }
+            .distinctBy { it.lowercase() }
+            .map { mv -> resolveChargedMoveStatsStatic(mv, oppPriType) }
+            .sortedBy { it.energyCost }
+
+        val moveParts: List<String> = cStatsList.take(2).map { ms ->
+            val cnt = kotlin.math.ceil(ms.energyCost.toDouble() / fastEnergy.toDouble()).toInt().coerceAtLeast(1)
+            "${cnt}f ${abbrMoveCompactStatic(ms.name)}"
+        }
+        val moveCountLabel = moveParts.joinToString("/").ifBlank { "5f Chg" }
+
+        val cheapestMove = cStatsList.firstOrNull()
+        val fCheapest = if (cheapestMove != null) {
+            kotlin.math.ceil(cheapestMove.energyCost.toDouble() / fastEnergy.toDouble()).toInt().coerceAtLeast(1)
+        } else 5
+
+        var bestCatchIdx: Int? = null
+        var bestCatchScore = 0.0
+        if (cheapestMove != null && benchIndices.isNotEmpty()) {
+            val leadThreatEff = getTypeEffectivenessStatic(cheapestMove.type, myLeadTypes)
+            for (bIdx in benchIndices) {
+                val bMember = preset.pokemon[bIdx]
+                val bTypes = resolveRecommendedMovesForSpecies(bMember.name, normLeague)?.types ?: emptyList()
+                val bCatchEff = getTypeEffectivenessStatic(cheapestMove.type, bTypes)
+                if (bCatchEff <= 0.65 && leadThreatEff >= 1.0) {
+                    val bBr = evalMemberBr(bMember, oppSp, 1, 1)
+                    val score = (if (bCatchEff <= 0.45) 100.0 else 60.0) + (bBr - 450.0) * 0.25
+                    if (bBr >= 460 && score > bestCatchScore) {
+                        bestCatchScore = score
+                        bestCatchIdx = bIdx
+                    }
+                }
+            }
+        }
+
+        val actionLabel: String
+        val shieldLabel: String
+        when (verdict) {
+            "WIN" -> {
+                actionLabel = if (br0s >= 545) "STAY·FARM" else "STAY"
+                shieldLabel = if (br0s >= 515) "0S" else "1S"
+            }
+            "NEU" -> {
+                val pivotBr = evalMemberBr(preset.pokemon[pivotIdx], oppSp, 1, 1)
+                if (arch == "ABB" && benchIndices.isNotEmpty() && pivotIdx != safeLeadIdx && pivotBr >= 485) {
+                    actionLabel = "CHIP→${abbrPokeCompactStatic(preset.pokemon[pivotIdx].name)}"
+                    shieldLabel = "0S"
+                } else if (bestCatchIdx != null && curBr < 495 && fCheapest in 3..8) {
+                    actionLabel = "CATCH@${fCheapest}F→${abbrPokeCompactStatic(preset.pokemon[bestCatchIdx].name)}"
+                    shieldLabel = "0S"
+                } else {
+                    actionLabel = "STAY·PLAY"
+                    shieldLabel = if (br0s >= 490) "0S" else "1S"
+                }
+            }
+            else -> {
+                if (bestCatchIdx != null && oppFastEffVsLead <= 1.05 && fCheapest in 3..8) {
+                    actionLabel = "CATCH@${fCheapest}F→${abbrPokeCompactStatic(preset.pokemon[bestCatchIdx].name)}"
+                    shieldLabel = "0S"
+                } else if (benchIndices.isNotEmpty()) {
+                    var bestBenchIdx = benchIndices.first()
+                    var bestBenchBr = evalMemberBr(preset.pokemon[bestBenchIdx], oppSp, 1, 1)
+                    for (bIdx in benchIndices.drop(1)) {
+                        val bBr = evalMemberBr(preset.pokemon[bIdx], oppSp, 1, 1)
+                        if (bBr > bestBenchBr) {
+                            bestBenchBr = bBr
+                            bestBenchIdx = bIdx
+                        }
+                    }
+                    val pivotBr = evalMemberBr(preset.pokemon[pivotIdx], oppSp, 1, 1)
+                    val chosenSwapIdx = if (pivotIdx != safeLeadIdx && (arch == "ABB" || pivotBr >= bestBenchBr - 35)) {
+                        pivotIdx
+                    } else {
+                        bestBenchIdx
+                    }
+                    actionLabel = "SWAP→${abbrPokeCompactStatic(preset.pokemon[chosenSwapIdx].name)}"
+                    shieldLabel = "0S"
+                } else {
+                    actionLabel = "STAY"
+                    shieldLabel = "0S"
+                }
+            }
+        }
+
+        val sharePct = (cand.share * 100.0).roundToInt()
+        val shareLabel = if (sharePct >= 1) "${sharePct}%" else ""
+        val personalRec = leadRecByBase[cand.baseKey]
+        val recordLabel = if (personalRec != null && (personalRec.w + personalRec.l) > 0) {
+            "${personalRec.w}-${personalRec.l}"
+        } else ""
+
+        OverlayService.PreBattleLeadAdviceRowKt(
+            species = oppSp,
+            shareLabel = shareLabel,
+            recordLabel = recordLabel,
+            verdict = verdict,
+            isTroubleLead = cand.isTrouble,
+            moveCountLabel = moveCountLabel,
+            actionLabel = actionLabel,
+            shieldLabel = shieldLabel
+        )
+    }
+
+    return OverlayService.PreBattleLeadAdviceCardKt(
+        activeLeadName = myLead.name,
+        leagueShort = leagueShort,
+        nextSetCue = nextSetCue,
+        rows = rows
+    )
 }
 
 internal fun OverlayService.Companion.isLimitedCupFormatStatic(league: String): Boolean {

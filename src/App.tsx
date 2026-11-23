@@ -184,7 +184,9 @@ import {
   BuiltPokemonEntry,
   findMatchingBuiltPokemon,
   teamMemberToBuiltPokemon,
-  getAvailableMovePoolForPokemon
+  getAvailableMovePoolForPokemon,
+  type PreBattleLeadAdviceCard,
+  computePreBattleLeadAdviceCard
 } from './data/gblData';
 import { PokemonSprite } from './components/PokemonSprite';
 import { MegaMetaText } from './components/MegaBadge';
@@ -6001,6 +6003,44 @@ export default function App() {
     );
   }, [appCombatMode, activePreset, show6Opponent6, isWaitingOpponent, scannedOpponents]);
 
+  const [preBattleCardCollapsed, setPreBattleCardCollapsed] = useState<boolean>(false);
+  const preBattleLeadAdviceCard: PreBattleLeadAdviceCard | null = useMemo(() => {
+    if (!activePreset || !(isWaitingOpponent || scannedOpponents.length === 0)) return null;
+    const pLogs = battleLogs.filter(
+      (b) =>
+        b.presetId === activePreset.id ||
+        (!b.presetId &&
+          Array.isArray(b.userPokemon) &&
+          b.userPokemon.length >= 3 &&
+          activePreset.pokemon.length >= 3 &&
+          b.userPokemon
+            .slice(0, 3)
+            .every((nm, idx) => nm.toLowerCase() === activePreset.pokemon[idx].name.toLowerCase()))
+    );
+    let nextCue: string | null = null;
+    if (pLogs.length >= 2) {
+      const pb = computeTeamStrategyPlaybook({
+        teamSlots: activePreset.pokemon.slice(0, 3).map((m) => m.name),
+        archetype: activePreset.archetype || 'ABC',
+        safeSwapBr: activePreset.safeSwapBr ?? 500,
+        entries: [...pLogs]
+          .sort((a, b) => (b.timestampMs || 0) - (a.timestampMs || 0))
+          .map((b, bIdx) => ({
+            ...b,
+            coachAudit: b.coachAudit || (bIdx < 20 ? resolveLogEntryCoachAudit(b, presets, null) : null)
+          }))
+      });
+      nextCue = pb?.nextSetCue || null;
+    }
+    return computePreBattleLeadAdviceCard({
+      preset: activePreset,
+      activeUserSlotIdx: activeUserSlotIndex,
+      seasonBattleLogs: battleLogs,
+      matchedPresetLogs: pLogs,
+      nextSetCue: nextCue
+    });
+  }, [activePreset, activeUserSlotIndex, battleLogs, presets, isWaitingOpponent, scannedOpponents.length]);
+
   // Resolve an Opponent Charged Attack (either Shielded 1S or Unshielded Tank with conservative move inference)
   const handleResolveOppChargedAttack = (useShield: boolean, simulatedMoveIdx: number = 0) => {
     const activeMon = activePreset?.pokemon[activeUserSlotIndex]?.name || 'Lead';
@@ -8321,7 +8361,7 @@ export default function App() {
                     backgroundColor: `${activeTheme.accentHex}1A`
                   }}
                 >
-                  v8.04 • Android Native Overlay
+                  v8.05 • Android Native Overlay
                 </span>
                 {/* Main Banner Active Mode Emblem & Badge (GBL Shield vs Battle Frontier Star Emblem) */}
                 <button
@@ -9606,6 +9646,92 @@ export default function App() {
                               );
                             })}
                           </div>
+                        </div>
+                      )}
+
+                      {/* v8.05: Pre-Battle Common Lead Advice Card (clicks spawn lead & dismiss card) */}
+                      {(isWaitingOpponent || scannedOpponents.length === 0) &&
+                        !showStartBattleMenu &&
+                        preBattleLeadAdviceCard &&
+                        preBattleLeadAdviceCard.rows.length > 0 && (
+                        <div
+                          className={`my-1 px-1.5 py-1 rounded border border-sky-400/35 flex flex-col gap-1 text-[7.2px] ${
+                            universalOverlayTransparency ? 'bg-transparent' : 'bg-slate-950/80'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="font-black text-sky-200 truncate">
+                              🧭 COMMON LEADS vs ★ {preBattleLeadAdviceCard.activeLeadName} ({preBattleLeadAdviceCard.leagueShort})
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setPreBattleCardCollapsed((prev) => !prev)}
+                              className="px-1.5 py-0.2 rounded bg-slate-800/80 hover:bg-slate-700 border border-slate-500/40 text-slate-200 font-bold text-[6.6px] shrink-0"
+                            >
+                              {preBattleCardCollapsed ? '▸ Show' : '▾ Hide'}
+                            </button>
+                          </div>
+                          {!preBattleCardCollapsed && (
+                            <>
+                              {preBattleLeadAdviceCard.nextSetCue && (
+                                <div className="px-1.5 py-0.5 rounded bg-amber-950/35 border border-amber-400/30 text-amber-200 font-bold text-[6.8px] leading-tight">
+                                  {preBattleLeadAdviceCard.nextSetCue}
+                                </div>
+                              )}
+                              <div className="flex flex-col gap-0.5">
+                                {preBattleLeadAdviceCard.rows.map((r, rIdx) => {
+                                  const metaTag = [r.shareLabel, !r.isTroubleLead ? r.recordLabel : '']
+                                    .filter(Boolean)
+                                    .join('·');
+                                  const verdictBadgeCls = r.isTroubleLead
+                                    ? 'bg-orange-950/85 border-orange-400/80 text-orange-200'
+                                    : r.verdict === 'WIN'
+                                    ? 'bg-emerald-950/85 border-emerald-400/75 text-emerald-300'
+                                    : r.verdict === 'BAD'
+                                    ? 'bg-rose-950/85 border-rose-400/75 text-rose-200'
+                                    : 'bg-sky-950/85 border-sky-400/70 text-sky-200';
+                                  const actCls = r.actionLabel.startsWith('STAY')
+                                    ? 'bg-emerald-950/80 border-emerald-400/60 text-emerald-200'
+                                    : r.actionLabel.includes('CATCH') || r.actionLabel.includes('CHIP')
+                                    ? 'bg-amber-950/80 border-amber-400/70 text-amber-200'
+                                    : 'bg-blue-950/80 border-blue-400/70 text-blue-100';
+                                  return (
+                                    <button
+                                      key={`pb-lead-${r.species}-${rIdx}`}
+                                      type="button"
+                                      onClick={() => handleSelectOpponent(r.species)}
+                                      title={`Click to practice ${r.species} lead matchup`}
+                                      className={`w-full grid grid-cols-[minmax(0,1.32fr)_auto_auto] items-center gap-1.5 px-1.5 py-0.5 rounded border text-left transition hover:brightness-125 ${
+                                        r.isTroubleLead
+                                          ? 'bg-rose-950/30 border-rose-400/45'
+                                          : 'bg-slate-900/65 border-white/10'
+                                      }`}
+                                    >
+                                      <span className="flex items-center gap-1 min-w-0">
+                                        <span className={`px-1 py-0.2 rounded border font-mono font-black text-[6.3px] shrink-0 ${verdictBadgeCls}`}>
+                                          {r.isTroubleLead ? `⚠️ ${r.recordLabel || 'TRBL'}` : r.verdict}
+                                        </span>
+                                        <span className="font-extrabold text-slate-100 truncate">
+                                          {r.species}
+                                        </span>
+                                        {metaTag && (
+                                          <span className="text-[6.2px] font-mono text-slate-400 shrink-0">
+                                            {metaTag}
+                                          </span>
+                                        )}
+                                      </span>
+                                      <span className="text-[6.5px] font-mono font-bold text-slate-300 shrink-0">
+                                        {r.moveCountLabel}
+                                      </span>
+                                      <span className={`px-1 py-0.2 rounded border font-mono font-black text-[6.4px] shrink-0 ${actCls}`}>
+                                        {r.actionLabel} [{r.shieldLabel}]
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </>
+                          )}
                         </div>
                       )}
 
@@ -15368,6 +15494,7 @@ export default function App() {
                           </div>
                         </div>
                       )}
+
                       {modalRoleRecommendations && (
                         <div className="pt-1.5 border-t border-slate-800/80 space-y-1.5">
                           <div className="flex items-center justify-between text-[10px] font-bold text-emerald-300">
@@ -15749,6 +15876,7 @@ export default function App() {
                           </div>
                         </div>
                       )}
+
                       {modalRoleRecommendations && (
                         <div className="pt-1.5 border-t border-slate-800/80 space-y-1.5">
                           <div className="flex items-center justify-between text-[10px] font-bold text-emerald-300">
@@ -16130,6 +16258,7 @@ export default function App() {
                           </div>
                         </div>
                       )}
+
                       {modalRoleRecommendations && (
                         <div className="pt-1.5 border-t border-slate-800/80 space-y-1.5">
                           <div className="flex items-center justify-between text-[10px] font-bold text-emerald-300">
@@ -22995,7 +23124,7 @@ export default function App() {
           color: activeTheme.textSecondaryHex
         }}
       >
-        SilphScope PvP v8.04 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
+        SilphScope PvP v8.05 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
       </footer>
         </>
       )}

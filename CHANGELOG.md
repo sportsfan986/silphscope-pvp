@@ -2,6 +2,13 @@
 
 ---
 
+## v8.05 (2026-11-22) — Pre-Battle Common Lead Advice HUD Card & Strategy Playbook Precision Fixes
+
+- **Pre-Battle Common Lead Advice HUD Card (`OverlayService.kt`, `TeamAndMetaEngine.kt`, `overlay.html`, `teamAndMetaEngine.ts`, `App.tsx`)**: Replaces empty pre-battle `Opp Attacks / My Attacks` boxes with a compact, collapsible **`🧭 COMMON LEADS vs ★ <Lead>`** card displaying the **Top 5 Blended Meta Leads** (consolidated by base species family) plus the **#1 Personal Trouble Lead** (`⚠️ W-L`), complete with `WIN`/`NEU`/`BAD` badges, personal W-L record, blended lead %, fast-move charged counts (`5f HC/7f IB`), opening play (`STAY·FARM`, `CHIP→Swap`, `CATCH@NF→Teammate`, `SWAP→Pivot`) + shield plan (`0S`/`1S`), and the team's `🎯 Next-Set Cue`. Automatically dismisses the instant Pokémon GO's **`3... 2... 1... BATTLE!`** countdown is detected (staying active across all 5 battles via non-blocking `Dispatchers.Default` background caching and pausing cleanly while the post-battle Win/Loss bar is open).
+- **Strategy Playbook & 5-Battle Set Cue Precision Fixes (`battleQuality.ts`, `TeamAndMetaEngine.kt`)**: Resolved contradictory same-Pokémon shield advice (`overIdx === missedIdx`) into a unified **shield-timing flip / HP-threshold rule** paired with a synchronized `🎯 Next-Set Cue` (and role-aware closer protection); filtered `Toughest Opponents` strictly to true losing / negative-EV matchups (`lossW - winW * 0.85`) so winning records like `10-5` are never listed as trouble threats; replaced hardcoded Lead Plan blame with data-driven culprit attribution across `Fav` / `Neu` / `Bad` buckets; clarified throw-timing wording (`most leaked throwing <Move> vs <Opp>`); and labeled partial sets under 5 battles as `so far`.
+
+---
+
 ## v8.04 (2026-11-22) — Directional Set Coach Breakdowns, Teams-Tab Strategy Playbooks & Web DVR Graph Fixes
 
 - **Directional 5-Battle Set Coach Cards & Direct Leak Jumping (`battleQuality.ts`, `TeamAndMetaEngine.kt`, `OverlayService.kt`, `MainActivity.kt`, `App.tsx`, `worker.mjs`)**: Replaced generic shield counts with explicit **`Used Shield & Shouldn't`** vs. **`Held Shield & Needed It`** summaries naming the exact Pokémon, opponent charged move, HP%/shields held, and battle number; added **Set-Over-Set Progress Deltas** (`📈 vs Set #N`), an actionable **`🎯 Next-Set Cue`**, and wrapping leak-first moment chips (`formatSetMomentChipLabel`) that seek the Android APK replay directly to `(tSec - 2.0s)`.

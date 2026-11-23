@@ -93,8 +93,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "8.04"
-        const val APP_VERSION_CODE = 1804
+        const val APP_VERSION = "8.05"
+        const val APP_VERSION_CODE = 1805
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -3940,6 +3940,9 @@ class OverlayService : LifecycleService() {
     internal val liveMovesetProfileCache = HashMap<String, BlendedSpeciesMovesetProfile>()
     @Volatile internal var battleResetEpoch: Long = 0L
     @Volatile internal var lastBattleResetTimeMs: Long = 0L
+    @Volatile private var cachedPreBattleAdviceSig: String = ""
+    @Volatile private var cachedPreBattleAdviceMap: Map<String, Any?>? = null
+    private val preBattleAdviceRefreshInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
 
     internal var currentLayoutMode = "option1"
     internal var oppCountMode = "my_fasts"
@@ -4908,6 +4911,7 @@ class OverlayService : LifecycleService() {
     internal var introCountdownConfirmFrames: Int = 0
     internal var introCountdownMissingFrames: Int = 0
     internal var introCountdownStartMs: Long = 0L
+    @Volatile internal var hasIntroCountdownFiredInCurrentBattle: Boolean = false
 
     /**
      * v7.26: Multi-modal detector for Pokémon GO's "3... 2... 1... BATTLE!" intro countdown screen.
@@ -4979,6 +4983,7 @@ class OverlayService : LifecycleService() {
                     isBattleIntroCountdownActive = true
                     introCountdownStartMs = now
                 }
+                hasIntroCountdownFiredInCurrentBattle = true
 
                 // Auto-Start DVR is active for all tiers when enabled, in Log-Only Stealth Mode, or if manually armed for 1 battle
                 val isAutoDvr = activeAlwaysOnDvrEnabled || (activeDvrRecordingMode == DVR_MODE_VIP_AUTO) || isLogOnlyStealthMode
@@ -4990,8 +4995,8 @@ class OverlayService : LifecycleService() {
                     } else {
                         showBattleToast("🎥 1-Battle DVR: Recording Battle")
                     }
-                    recalculateAndPushBattleData()
                 }
+                recalculateAndPushBattleData()
             }
         } else {
             introCountdownConfirmFrames = 0
@@ -6933,6 +6938,24 @@ class OverlayService : LifecycleService() {
         val leadPlanLine: String = "",
         val setTrendLine: String = "",
         val timingAndThreatsLine: String = ""
+    )
+
+    data class PreBattleLeadAdviceRowKt(
+        val species: String = "",
+        val shareLabel: String = "",
+        val recordLabel: String = "",
+        val verdict: String = "NEU",
+        val isTroubleLead: Boolean = false,
+        val moveCountLabel: String = "",
+        val actionLabel: String = "",
+        val shieldLabel: String = "0S"
+    )
+
+    data class PreBattleLeadAdviceCardKt(
+        val activeLeadName: String = "",
+        val leagueShort: String = "",
+        val nextSetCue: String = "",
+        val rows: List<PreBattleLeadAdviceRowKt> = emptyList()
     )
 
     data class AggregateWAEResult(
@@ -22209,6 +22232,7 @@ class OverlayService : LifecycleService() {
         battleClockAnchorMs = 0L
         battleTimelineEvents.clear()
         isBattleIntroCountdownActive = false
+        hasIntroCountdownFiredInCurrentBattle = false
         introCountdownConfirmFrames = 0
         introCountdownMissingFrames = 0
         introCountdownStartMs = 0L
@@ -22524,6 +22548,7 @@ class OverlayService : LifecycleService() {
         topCountdownCircleMissingFrames = 0
         isTopCountdownCircleActive = false
         isBattleIntroCountdownActive = false
+        hasIntroCountdownFiredInCurrentBattle = false
         introCountdownConfirmFrames = 0
         introCountdownMissingFrames = 0
         introCountdownStartMs = 0L
@@ -22761,6 +22786,7 @@ class OverlayService : LifecycleService() {
         topCountdownCircleMissingFrames = 0
         isTopCountdownCircleActive = false
         isBattleIntroCountdownActive = false
+        hasIntroCountdownFiredInCurrentBattle = false
         introCountdownConfirmFrames = 0
         introCountdownMissingFrames = 0
         introCountdownStartMs = 0L
@@ -22820,14 +22846,10 @@ class OverlayService : LifecycleService() {
         lastSeenEndBannerResult = ""
         lastSeenEndBannerTimeMs = 0L
         lobbyReturnAutoEndFrames = 0
-        val shouldKeepLoopForAutoStart = activeAlwaysOnDvrEnabled ||
-            (activeDvrRecordingMode == DVR_MODE_VIP_AUTO) ||
-            activeOneBattleDvrArmed ||
-            isLogOnlyStealthMode
-        if (!shouldKeepLoopForAutoStart) {
-            stopBattleOcrLoop()
-        } else {
+        if (mediaProjection != null && isInstanceRunning) {
             startBattleOcrLoop()
+        } else {
+            stopBattleOcrLoop()
         }
         recalculateAndPushBattleData()
         showBattleToast("🛑 Battle Stopped — Log Win/Loss or Start Next")
@@ -23346,19 +23368,17 @@ class OverlayService : LifecycleService() {
         }
         isWaitingForOpponent = true
         isBattleActive = false
+        isBattleIntroCountdownActive = false
+        hasIntroCountdownFiredInCurrentBattle = false
         activeOpponentName = "Waiting..."
         activeOpponentSpecies = ""
         isOpponentShadow = false
         availableOpponentForms = emptyList()
         currentFormIndex = 0
-        val shouldKeepLoopForAutoStart = activeAlwaysOnDvrEnabled ||
-            (activeDvrRecordingMode == DVR_MODE_VIP_AUTO) ||
-            activeOneBattleDvrArmed ||
-            isLogOnlyStealthMode
-        if (!shouldKeepLoopForAutoStart) {
-            stopBattleOcrLoop()
-        } else {
+        if (mediaProjection != null && isInstanceRunning) {
             startBattleOcrLoop()
+        } else {
+            stopBattleOcrLoop()
         }
         recalculateAndPushBattleData()
         Handler(Looper.getMainLooper()).post {
@@ -25327,6 +25347,88 @@ class OverlayService : LifecycleService() {
         return computed
     }
 
+    internal fun getCachedPreBattleLeadAdviceMapForHud(
+        activePlayerName: String,
+        activeUserSlotIdx: Int
+    ): Map<String, Any?>? {
+        if (isHeadlessReplayInstance) return null
+        val p = currentPreset ?: return null
+        if (p.pokemon.isEmpty() || DYNAMIC_POKEMON_DATABASE.isEmpty()) return null
+        val hasPrefs = isPrefsInitialized
+        val isShow6 = hasPrefs && prefs.getString(PREFS_KEY_APP_COMBAT_MODE, "gbl") == "show6"
+        val logKey = if (isShow6) PREFS_KEY_SHOW6_BATTLE_LOGS else PREFS_KEY_BATTLE_LOGS
+        val rawLogsStr = if (hasPrefs) (prefs.getString(logKey, "[]") ?: "[]") else "[]"
+        val sig = "${p.id}|${p.pokemon.joinToString(",") { it.name }}|$activePlayerName|$activeUserSlotIdx|${p.league}|$activeCurrentUserElo|$lastLoggedBattleId|${rawLogsStr.length}|${DYNAMIC_POKEMON_DATABASE.size}"
+        val cached = cachedPreBattleAdviceMap
+        if (sig == cachedPreBattleAdviceSig && cached != null) {
+            return cached
+        }
+        if (preBattleAdviceRefreshInFlight.compareAndSet(false, true)) {
+            lifecycleScope.launch(Dispatchers.Default) {
+                try {
+                    val prefsOrNull = if (isPrefsInitialized) prefs else null
+                    val normLg = normalizeLeagueKeyStatic(p.league)
+                    val syncLogs = getCachedSeasonSyncLogsForLiveHud(normLg)
+                    val crowdSnap = if (prefsOrNull != null) {
+                        loadCrowdEloMetaForLeagueStatic(prefsOrNull, normLg, activeCurrentUserElo)
+                    } else null
+                    val allEntries: List<BattleLogEntry> = try {
+                        val listType = object : TypeToken<List<BattleLogEntry>>() {}.type
+                        gson.fromJson<List<BattleLogEntry>>(rawLogsStr, listType) ?: emptyList()
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                    val matchedEntries: List<BattleLogEntry> = allEntries.filter { b ->
+                        b.presetId == p.id || (
+                            b.presetId.isBlank() &&
+                                b.userPokemon.size >= 3 &&
+                                p.pokemon.size >= 3 &&
+                                b.userPokemon.take(3).zip(p.pokemon.take(3)).all { (a, m) ->
+                                    a.equals(m.name, ignoreCase = true)
+                                }
+                            )
+                    }
+                    val card = OverlayService.computePreBattleLeadAdviceCardStatic(
+                        preset = p,
+                        activeUserSlotIdx = activeUserSlotIdx,
+                        seasonSyncLogs = syncLogs,
+                        crowdSnapshot = crowdSnap,
+                        matchedPresetEntries = matchedEntries,
+                        prefs = prefsOrNull,
+                        userElo = activeCurrentUserElo,
+                        isShow6 = isShow6
+                    )
+                    if (card != null) {
+                        val map: Map<String, Any?> = mapOf(
+                            "activeLeadName" to card.activeLeadName,
+                            "leagueShort" to card.leagueShort,
+                            "nextSetCue" to card.nextSetCue,
+                            "rows" to card.rows.map { r ->
+                                mapOf(
+                                    "species" to r.species,
+                                    "shareLabel" to r.shareLabel,
+                                    "recordLabel" to r.recordLabel,
+                                    "verdict" to r.verdict,
+                                    "isTroubleLead" to r.isTroubleLead,
+                                    "moveCountLabel" to r.moveCountLabel,
+                                    "actionLabel" to r.actionLabel,
+                                    "shieldLabel" to r.shieldLabel
+                                )
+                            }
+                        )
+                        cachedPreBattleAdviceMap = map
+                        cachedPreBattleAdviceSig = sig
+                        recalculateAndPushBattleData()
+                    }
+                } catch (_: Exception) {
+                } finally {
+                    preBattleAdviceRefreshInFlight.set(false)
+                }
+            }
+        }
+        return cached
+    }
+
     fun buildBattlePayloadJson(isReplayMode: Boolean = false): String {
         val p1 = currentPreset?.pokemon?.getOrNull(0)
         val p2 = currentPreset?.pokemon?.getOrNull(1)
@@ -25465,6 +25567,8 @@ class OverlayService : LifecycleService() {
                 "alwaysOnDvrEnabled" to activeAlwaysOnDvrEnabled,
                 "dvrRecordingMode" to activeDvrRecordingMode,
                 "isBattleIntroCountdownActive" to isBattleIntroCountdownActive,
+                "preBattleCountdownDismissed" to (isBattleIntroCountdownActive || hasIntroCountdownFiredInCurrentBattle),
+                "preBattleLeadAdvice" to (if (!isReplayMode) getCachedPreBattleLeadAdviceMapForHud(activePlayerName, activeUserSlotIndex) else null),
                 "isOneBattleDvrArmed" to activeOneBattleDvrArmed,
                 "isOneBattleDvrRecording" to activeOneBattleDvrRecording,
                 "oneBattleDvrFrames" to activeOneBattleDvrFrames,

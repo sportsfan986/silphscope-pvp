@@ -23,9 +23,23 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v8.05',
+    codename: 'Pre-Battle Common Lead Advice HUD Card & Strategy Playbook Precision Fixes',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Replaces empty pre-battle HUD attack boxes with a collapsible Top-5 Blended Meta Leads + #1 Trouble Lead scouting card that vanishes automatically on the 3-2-1 countdown, and eliminates contradictory same-Pokémon shield advice and winning-record "Toughest Opponent" labels in Team Strategy Playbooks.',
+    icon: '🧭',
+    accentColor: '#38BDF8',
+    highlights: [
+      'Pre-Battle Common Lead Advice HUD Card across Android Floating HUD and Web Simulator (Top 5 Blended Meta Leads + #1 Personal Trouble Lead, move counts, STAY/CHIP/CATCH/SWAP + 0S/1S calls, and 🎯 Next-Set Cue)',
+      'Instant auto-dismissal on multi-modal "3... 2... 1... BATTLE!" countdown detection with zero UI-thread blocking (Dispatchers.Default cache) across all 5 battles in a set',
+      'Unified same-Pokémon shield-timing flip rules & role-aware 🎯 Next-Set Cues in Strategy Playbook and 5-Battle Set reports (no longer says to both cap and prioritize shields on the same Pokémon)',
+      'Net-loss Toughest Opponents filter (lossW - winW * 0.85), data-driven Fav/Neu/Bad Lead Plan attribution, "so far" partial-set labels, and clearer throw-timing leak text'
+    ]
+  },
+  {
     version: 'v8.04',
     codename: 'Directional Set Coach Breakdowns, Teams-Tab Strategy Playbooks & Web DVR Hindsight Fixes',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Splits 5-Battle Set cards into actionable Over-Shield vs. Missed-Shield breakdowns with Set-Over-Set deltas and leak-first timestamp jumps, adds a recency-weighted Strategy Playbook to Teams Tab cards, and fixes Web DVR graph rendering & Purple Hindsight curve layering across all platforms.',
     icon: '🧭',
