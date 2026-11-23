@@ -93,8 +93,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "8.08"
-        const val APP_VERSION_CODE = 1808
+        const val APP_VERSION = "8.10"
+        const val APP_VERSION_CODE = 1810
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -3951,6 +3951,18 @@ class OverlayService : LifecycleService() {
     internal val liveMovesetProfileCache = HashMap<String, BlendedSpeciesMovesetProfile>()
     @Volatile internal var battleResetEpoch: Long = 0L
     @Volatile internal var lastBattleResetTimeMs: Long = 0L
+    data class LeakedTimingComboStat(
+        val key: String,
+        val userFastTurns: Int,
+        val oppFastTurns: Int,
+        val totalLeakedTurns: Int,
+        val leakedMatchCount: Int,
+        val sampleUserMon: String,
+        val sampleOppMon: String
+    )
+    @Volatile private var cachedLeakedTimingCombos: Map<String, LeakedTimingComboStat> = emptyMap()
+    private val leakedTimingToastFiredInBattle: MutableSet<String> = mutableSetOf()
+    @Volatile private var lastPostBattleHudSummaryMap: Map<String, Any?>? = null
     @Volatile private var cachedPreBattleAdviceSig: String = ""
     @Volatile private var cachedPreBattleAdviceMap: Map<String, Any?>? = null
     private val preBattleAdviceRefreshInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -6915,8 +6927,11 @@ class OverlayService : LifecycleService() {
 
     data class MoveTimingThrowAudit(
         val tSec: Double = 0.0,
+        val userSpecies: String = "",
         val oppSpecies: String = "",
         val moveName: String = "",
+        val userFastTurns: Int = 2,
+        val oppFastTurns: Int = 2,
         val tapsInPhase: Int = 1,
         val avoidableTurnsLeaked: Int = 0,
         val freeTurnsDenied: Int = 0,
@@ -7115,6 +7130,7 @@ class OverlayService : LifecycleService() {
         val activeLeadName: String = "",
         val leagueShort: String = "",
         val nextSetCue: String = "",
+        val teamReminders: List<String> = emptyList(),
         val rows: List<PreBattleLeadAdviceRowKt> = emptyList()
     )
 
@@ -7218,6 +7234,7 @@ class OverlayService : LifecycleService() {
         loadOrFetchGamemasterInBackground()
         setupOverlayView()
         startBattleOcrLoop()
+        refreshLeakedTimingCombosCacheAsync()
         lifecycleScope.launch(Dispatchers.IO) {
             try {
                 val (ok, _) = OverlayService.syncWithCloudflareVaultBlocking(prefs, gson)
@@ -10187,6 +10204,7 @@ class OverlayService : LifecycleService() {
         if (!source.equals("BATTLE_START", ignoreCase = true)) {
             hasScannedPartyForUpcomingBattle = true
             partyScannedForBattleAtMs = System.currentTimeMillis()
+            lastPostBattleHudSummaryMap = null
         }
         val metaSuffix = if (getEffectiveAssignedLeaguesStatic(chosen).size > 1) " [${formatShortMetaBadgeStatic(targetLeague)}]" else ""
         val megaTag = if (preview.detectedMegaActive == true) " 🧬Mega" else ""
@@ -10328,6 +10346,10 @@ class OverlayService : LifecycleService() {
         }
 
         lastFrameWasChoosePartyScreen = true
+        if (lastPostBattleHudSummaryMap != null) {
+            lastPostBattleHudSummaryMap = null
+            recalculateAndPushBattleData()
+        }
         if (!autoTeamScanEnabled && obsDoneMs >= forcePartyScanUntilMs) return
 
         val (explicitLeagueKey, explicitCpCap) = parsePartyScreenLeagueAndCpCap(nonSelfLines, cropLeft, cropTop, scale, fullW, fullH)
@@ -10616,6 +10638,7 @@ class OverlayService : LifecycleService() {
                 unmatchedPartyUntilMs = 0L
                 hasScannedPartyForUpcomingBattle = true
                 partyScannedForBattleAtMs = obsDoneMs
+                lastPostBattleHudSummaryMap = null
                 schedulePartyBannerExpiryPush(5100L)
                 recalculateAndPushBattleData()
             } else if (dismissedPartySignature != signature) {
@@ -10639,6 +10662,7 @@ class OverlayService : LifecycleService() {
                 unmatchedPartyUntilMs = 0L
                 hasScannedPartyForUpcomingBattle = true
                 partyScannedForBattleAtMs = obsDoneMs
+                lastPostBattleHudSummaryMap = null
                 recalculateAndPushBattleData()
             }
         } else {
@@ -10650,6 +10674,7 @@ class OverlayService : LifecycleService() {
                 unmatchedPartyUntilMs = obsDoneMs + 5000L
                 hasScannedPartyForUpcomingBattle = true
                 partyScannedForBattleAtMs = obsDoneMs
+                lastPostBattleHudSummaryMap = null
                 schedulePartyBannerExpiryPush(5100L)
                 recalculateAndPushBattleData()
             }
@@ -22997,6 +23022,8 @@ class OverlayService : LifecycleService() {
         autoEndCandidateFrames = 0
         lastLoggedBattleId = ""
         lastLoggedBattleWasAuto = false
+        lastPostBattleHudSummaryMap = null
+        leakedTimingToastFiredInBattle.clear()
         hadHpPromotedShieldCallInBattle = false
         lastLoggedBattleTuningQuestionType = "haptic_timing"
         lastLoggedBattleTuningFeedback.clear()
@@ -23637,11 +23664,32 @@ class OverlayService : LifecycleService() {
             OverlayService.activeCurrentUserElo
         }
         val isShow6CombatMode = ::prefs.isInitialized && prefs.getString(PREFS_KEY_APP_COMBAT_MODE, "gbl") == "show6"
+        val targetBattleLogsPrefKey = if (isShow6CombatMode) PREFS_KEY_SHOW6_BATTLE_LOGS else PREFS_KEY_BATTLE_LOGS
+        val logsType = object : TypeToken<List<SyncBattleLogRecord>>() {}.type
+        val existingLogs: MutableList<SyncBattleLogRecord> = try {
+            gson.fromJson<List<SyncBattleLogRecord>>(prefs.getString(targetBattleLogsPrefKey, "[]"), logsType)?.toMutableList()
+                ?: mutableListOf()
+        } catch (_: Exception) {
+            mutableListOf()
+        }
+
         val currentSetSlotIdx: Int? = if (::prefs.isInitialized && !isShow6CombatMode) {
             val prevCount = prefs.getInt(PREFS_KEY_GBL_BATTLES_SINCE_ELO_CHECK, 0)
             if (prevCount in 0..4) prevCount + 1 else null
         } else null
-        val gblDayGroupKey: String = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(nowMs))
+        val prevSetContinuationKey = if (currentSetSlotIdx != null && currentSetSlotIdx > 1) {
+            existingLogs.firstOrNull()?.let { prevEntry ->
+                if ((nowMs - prevEntry.timestampMs) in 0L..(6L * 3600_000L) &&
+                    prevEntry.gblSetSlotIndex != null &&
+                    prevEntry.gblSetSlotIndex < currentSetSlotIdx &&
+                    !prevEntry.gblSetGroupKey.isNullOrBlank()
+                ) {
+                    prevEntry.gblSetGroupKey
+                } else null
+            }
+        } else null
+        val gblDayGroupKey: String = prevSetContinuationKey
+            ?: java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(nowMs))
         val coachAuditSummary: BattleCoachAuditSummary? = if (formattedOpponents.isNotEmpty() && finalTimelineEvents.isNotEmpty()) {
             try {
                 OverlayService.computeBattleCoachAuditStatic(
@@ -23700,16 +23748,6 @@ class OverlayService : LifecycleService() {
             gblSetGroupKey = gblDayGroupKey,
             coachAudit = coachAuditSummary
         )
-
-        val targetBattleLogsPrefKey = if (isShow6CombatMode) PREFS_KEY_SHOW6_BATTLE_LOGS else PREFS_KEY_BATTLE_LOGS
-
-        val logsType = object : TypeToken<List<SyncBattleLogRecord>>() {}.type
-        val existingLogs: MutableList<SyncBattleLogRecord> = try {
-            gson.fromJson<List<SyncBattleLogRecord>>(prefs.getString(targetBattleLogsPrefKey, "[]"), logsType)?.toMutableList()
-                ?: mutableListOf()
-        } catch (_: Exception) {
-            mutableListOf()
-        }
         existingLogs.add(0, newEntry)
 
         // v5.10: Build rich AI Training & Anomaly Telemetry record and queue for GitHub `ai-telemetry-logs` upload
@@ -23918,6 +23956,25 @@ class OverlayService : LifecycleService() {
         hadHpPromotedShieldCallInBattle = false
         lastLoggedBattleTuningFeedback.clear()
         lastLoggedBattleSummaryRecord = v510Record
+        val presetSlotsSnap = preset?.pokemon
+        lifecycleScope.launch(Dispatchers.Default) {
+            try {
+                val summaryMap = OverlayService.buildPostBattleHudSummaryMapStatic(
+                    entry = newEntry,
+                    presetSlots = presetSlotsSnap,
+                    coachAudit = coachAuditSummary
+                )
+                if (battleId == lastLoggedBattleId && !isBattleActive) {
+                    lastPostBattleHudSummaryMap = summaryMap
+                    withContext(Dispatchers.Main) {
+                        if (battleId == lastLoggedBattleId && !isBattleActive) {
+                            recalculateAndPushBattleData()
+                        }
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+        refreshLeakedTimingCombosCacheAsync()
         stoppedBattleDiscardDvr = false
         stoppedBattleFlagBugReport = false
         stoppedBattleBugReportNote = ""
@@ -24495,6 +24552,9 @@ class OverlayService : LifecycleService() {
             prefs.edit().putString(targetBattleLogsPrefKey, gson.toJson(existingLogs)).apply()
             if (targetId == lastLoggedBattleId) {
                 lastLoggedBattleResult = flipped
+                lastPostBattleHudSummaryMap = lastPostBattleHudSummaryMap?.toMutableMap()?.apply {
+                    put("result", flipped)
+                }
             }
             val pendingQueue = OverlayService.loadPendingAiTelemetryLogsStatic(prefs, gson).toMutableList()
             val pIdx = pendingQueue.indexOfFirst { it.battleId == targetId }
@@ -24535,6 +24595,7 @@ class OverlayService : LifecycleService() {
             lastLoggedBattleHasDvr = false
             lastLoggedBattleDvrDeleted = true
             lastLoggedBattleDvrUploadStatus = "DELETED"
+            lastPostBattleHudSummaryMap = null
         }
         recalculateAndPushBattleData()
         showBattleToast("↩️ Undid Auto-Logged Battle & Deleted DVR Clip")
@@ -24965,7 +25026,68 @@ class OverlayService : LifecycleService() {
         dismissPostBattleBugReportDialogOverlay()
         lastLoggedBattleId = ""
         lastLoggedBattleWasAuto = false
+        lastPostBattleHudSummaryMap = null
         recalculateAndPushBattleData()
+    }
+
+    fun dismissPostBattleSummary() {
+        lastPostBattleHudSummaryMap = null
+        recalculateAndPushBattleData()
+    }
+
+    internal fun refreshLeakedTimingCombosCacheAsync() {
+        if (!::prefs.isInitialized) return
+        lifecycleScope.launch(Dispatchers.Default) {
+            try {
+                val isShow6 = prefs.getString(PREFS_KEY_APP_COMBAT_MODE, "gbl") == "show6"
+                val key = if (isShow6) PREFS_KEY_SHOW6_BATTLE_LOGS else PREFS_KEY_BATTLE_LOGS
+                val raw = prefs.getString(key, "[]") ?: "[]"
+                val logsType = object : TypeToken<List<SyncBattleLogRecord>>() {}.type
+                val logs: List<SyncBattleLogRecord> = gson.fromJson<List<SyncBattleLogRecord>>(raw, logsType) ?: emptyList()
+                val accum = HashMap<String, LeakedTimingComboStat>()
+                val newest25 = logs.sortedByDescending { it.timestampMs }.take(25)
+                for (b in newest25) {
+                    val throws = b.coachAudit?.moveTiming?.throws ?: continue
+                    val seenKeysInBattle = HashSet<String>()
+                    for (th in throws) {
+                        if (th.avoidableTurnsLeaked <= 0) continue
+                        if (th.userFastTurns <= 0 || th.oppFastTurns <= 0 || th.userFastTurns == th.oppFastTurns) continue
+                        val tKey = "turns:${th.userFastTurns}v${th.oppFastTurns}"
+                        val prevT = accum[tKey]
+                        val matchIncT = if (seenKeysInBattle.add(tKey)) 1 else 0
+                        accum[tKey] = LeakedTimingComboStat(
+                            key = tKey,
+                            userFastTurns = th.userFastTurns,
+                            oppFastTurns = th.oppFastTurns,
+                            totalLeakedTurns = (prevT?.totalLeakedTurns ?: 0) + th.avoidableTurnsLeaked,
+                            leakedMatchCount = (prevT?.leakedMatchCount ?: 0) + matchIncT,
+                            sampleUserMon = th.userSpecies.ifBlank { prevT?.sampleUserMon.orEmpty() },
+                            sampleOppMon = th.oppSpecies.ifBlank { prevT?.sampleOppMon.orEmpty() }
+                        )
+                        val uSp = th.userSpecies.trim().lowercase()
+                        val oSp = th.oppSpecies.trim().lowercase()
+                        if (uSp.isNotEmpty() && oSp.isNotEmpty()) {
+                            val mKey = "mons:$uSp|$oSp"
+                            val prevM = accum[mKey]
+                            val matchIncM = if (seenKeysInBattle.add(mKey)) 1 else 0
+                            accum[mKey] = LeakedTimingComboStat(
+                                key = mKey,
+                                userFastTurns = th.userFastTurns,
+                                oppFastTurns = th.oppFastTurns,
+                                totalLeakedTurns = (prevM?.totalLeakedTurns ?: 0) + th.avoidableTurnsLeaked,
+                                leakedMatchCount = (prevM?.leakedMatchCount ?: 0) + matchIncM,
+                                sampleUserMon = th.userSpecies,
+                                sampleOppMon = th.oppSpecies
+                            )
+                        }
+                    }
+                }
+                val filtered: Map<String, LeakedTimingComboStat> = accum.filter { (k, v) ->
+                    if (k.startsWith("mons:")) v.totalLeakedTurns >= 1 else v.totalLeakedTurns >= 2
+                }
+                cachedLeakedTimingCombos = filtered
+            } catch (_: Exception) {}
+        }
     }
 
     fun toggleShadowModifier() {
@@ -26029,7 +26151,7 @@ class OverlayService : LifecycleService() {
                         .sortedByDescending { it.timestampMs }
                         .take(25)
                         .map { b ->
-                            if (b.coachAudit == null && b.timelineEvents.isNotEmpty()) {
+                            if ((b.coachAudit?.schemaVer ?: 0) < COACH_AUDIT_SCHEMA_VER_KT && b.timelineEvents.isNotEmpty()) {
                                 resolveEntryCoachAuditStatic(b, p.pokemon, b.timelineEvents)?.let { audit ->
                                     b.copy(coachAudit = audit)
                                 } ?: b
@@ -26052,6 +26174,7 @@ class OverlayService : LifecycleService() {
                             "activeLeadName" to card.activeLeadName,
                             "leagueShort" to card.leagueShort,
                             "nextSetCue" to card.nextSetCue,
+                            "teamReminders" to card.teamReminders,
                             "rows" to card.rows.map { r ->
                                 mapOf(
                                     "species" to r.species,
@@ -26270,6 +26393,7 @@ class OverlayService : LifecycleService() {
                     "tuningFeedback" to lastLoggedBattleTuningFeedback.toMap(),
                     "predictiveGuiHapticLeadMs" to activePredictiveGuiHapticLeadMs
                 ) else null,
+                "postBattleSummary" to if (!isBattleActive && !isReplayMode && !lastFrameWasChoosePartyScreen && !hasScannedPartyForUpcomingBattle && activePartyPreview == null && (nowMs - lastLoggedBattleTimeMs) <= 300_000L) lastPostBattleHudSummaryMap else null,
                 "teamArchetype" to (currentPreset?.archetype ?: "ABC"),
                 "activeLeague" to (currentPreset?.league ?: "MASTER LEAGUE"),
                 "activeTeamName" to (currentPreset?.name ?: ""),
@@ -27914,7 +28038,41 @@ class OverlayService : LifecycleService() {
         }
 
         // Line 2: Persistent Condensed Opponent Backline Prediction (or Revealed Bench Status if all 3 revealed)
-        val recBacklineText = when {
+        val activeOppSpeciesForTiming = (displayList.getOrNull(activeOppSlotSafe) ?: activeOpponentName).trim()
+        var timingCoachHint = ""
+        if (isBattleActive && !isReplayMode && activeOppSpeciesForTiming.isNotEmpty() && !activeOppSpeciesForTiming.equals("Waiting...", ignoreCase = true) && userFastTurns != oppFastTurns && userFastTurns > 0 && oppFastTurns > 0) {
+            val leakComboMap = cachedLeakedTimingCombos
+            val mKey = "mons:${activePlayerName.trim().lowercase()}|${activeOppSpeciesForTiming.lowercase()}"
+            val tKey = "turns:${userFastTurns}v${oppFastTurns}"
+            val matchedLeak = leakComboMap[mKey] ?: leakComboMap[tKey]
+            if (matchedLeak != null) {
+                val optTaps = OverlayService.getOptimalThrowTapSequenceStatic(
+                    userFastTurns = userFastTurns,
+                    oppFastTurns = oppFastTurns,
+                    phi0 = 0,
+                    maxCount = 2
+                )
+                if (optTaps.isNotEmpty()) {
+                    val tapsStr = optTaps.joinToString("/#")
+                    timingCoachHint = "⏱️ THROW ON #$tapsStr"
+                    val toastBattleKey = "${activePlayerName.trim().lowercase()}|${activeOppSpeciesForTiming.lowercase()}|${userFastTurns}v${oppFastTurns}"
+                    if (!disableBattleToasts && !isWaitingForOpponent && leakedTimingToastFiredInBattle.add(toastBattleKey)) {
+                        showBattleToast(
+                            "⏱️ Timing Coach (${userFastTurns}T vs ${oppFastTurns}T): Throw on tap #$tapsStr (-${matchedLeak.totalLeakedTurns}T leaked in last 25)",
+                            Toast.LENGTH_LONG
+                        )
+                    }
+                }
+            }
+        }
+        val injectTimingIntoRec = timingCoachHint.isNotEmpty() &&
+            recPhase !in setOf("SHIELD_CALL", "POST_FAINT_SWAP", "FARM_DOWN")
+        val recGoalWithTiming = if (injectTimingIntoRec && !recGoal.contains("⏱️")) {
+            "$recGoal · $timingCoachHint"
+        } else {
+            recGoal
+        }
+        val rawBacklineText = when {
             backlinePred.hudLine2Text.isNotEmpty() -> backlinePred.hudLine2Text
             revealedBenchOpponents.isNotEmpty() -> {
                 val benchParts = displayList.mapIndexedNotNull { idx, oName ->
@@ -27928,7 +28086,12 @@ class OverlayService : LifecycleService() {
                 }
                 "📋 Opp Bench: ${benchParts.joinToString(" · ")}"
             }
-            else -> "🎯 $recGoal"
+            else -> "🎯 $recGoalWithTiming"
+        }
+        val recBacklineText = if (injectTimingIntoRec && !rawBacklineText.contains("⏱️")) {
+            "$rawBacklineText · $timingCoachHint"
+        } else {
+            rawBacklineText
         }
 
         val recUrgencyColor = when {
@@ -27948,7 +28111,7 @@ class OverlayService : LifecycleService() {
         val recLine1Text = "$recActionLabel · [$shieldPlanStr]"
 
         lastRecommendedAction = recActionLabel
-        lastRecommendedGoal = "$recGoal | $recBacklineText"
+        lastRecommendedGoal = "$recGoalWithTiming | $recBacklineText"
         lastRecommendedPhase = recPhase
         lastRecommendedSwapSlotIdx = recSwapIdx
         lastRecommendedCandidateScores = candidateScoreMap
@@ -27961,7 +28124,8 @@ class OverlayService : LifecycleService() {
             "shieldPlan" to shieldPlanStr,
             "goal" to recBacklineText,
             "goalText" to recBacklineText,
-            "tacticalSubGoal" to recGoal,
+            "tacticalSubGoal" to recGoalWithTiming,
+            "timingCoachHint" to timingCoachHint,
             "line1Text" to recLine1Text,
             "line2Text" to recBacklineText,
             "backlineText" to recBacklineText,
@@ -28347,6 +28511,7 @@ class OverlayService : LifecycleService() {
                 "tuningFeedback" to lastLoggedBattleTuningFeedback.toMap(),
                 "predictiveGuiHapticLeadMs" to activePredictiveGuiHapticLeadMs
             ) else null,
+            "postBattleSummary" to if (!isBattleActive && !isReplayMode && !lastFrameWasChoosePartyScreen && !hasScannedPartyForUpcomingBattle && activePartyPreview == null && (nowMs - lastLoggedBattleTimeMs) <= 300_000L) lastPostBattleHudSummaryMap else null,
             "activeUserEnergy" to playerSlotEnergy.getOrElse(activeSlotIdxSafe) { 0 }.coerceIn(0, 100),
             "activeOppEnergy" to oppSlotEnergy.getOrElse(activeOppSlotSafe) { 0 }.coerceIn(0, 100),
             "userEnergyMeter" to userSlotEnergyMeter.getOrElse(activeSlotIdxSafe) { 0 }.coerceIn(0, 100),
@@ -28823,6 +28988,13 @@ class OverlayService : LifecycleService() {
         fun dismissAutoLoggedBanner() {
             Handler(Looper.getMainLooper()).post {
                 this@OverlayService.dismissAutoLoggedBanner()
+            }
+        }
+
+        @JavascriptInterface
+        fun dismissPostBattleSummary() {
+            Handler(Looper.getMainLooper()).post {
+                this@OverlayService.dismissPostBattleSummary()
             }
         }
 

@@ -1254,13 +1254,22 @@ export function reparseAllCompletedBattleLogs<
     quality?: BattleQualityMetadata | null;
     timelineEvents?: BattleTimelineEvent[] | null;
     battleDurationSec?: number | null;
+    oppObservedMoves?: CoachObservedOppMoveInput[] | null;
+    gblSetSlotIndex?: number | null;
+    gblSetGroupKey?: string | null;
+    coachAudit?: BattleCoachAuditSummary | null;
     userFaints?: number | null;
     oppFaints?: number | null;
     userShieldsRemaining?: number | null;
     oppShieldsRemaining?: number | null;
     updatedAt?: number;
   }
->(logs: T[], presets: TeamPreset[] = [], storageKey: string = 'gbl_battle_logs_v1'): T[] {
+>(
+  logs: T[],
+  presets: TeamPreset[] = [],
+  storageKey: string = 'gbl_battle_logs_v1',
+  aiTimelineById?: Map<string, BattleTimelineEvent[]> | null
+): T[] {
   const now = Date.now();
   const reparsed = logs.map((entry): T => {
     const matchedPreset = presets.find(
@@ -1286,6 +1295,18 @@ export function reparseAllCompletedBattleLogs<
             presets
           );
 
+    const fallbackEvs = aiTimelineById?.get(entry.id) || null;
+    const freshAudit = resolveLogEntryCoachAudit(
+      {
+        ...entry,
+        userPokemon: myMons,
+        opponents: opps,
+        coachAudit: entry.coachAudit ? { ...entry.coachAudit, schemaVer: 0 } : null
+      },
+      presets,
+      fallbackEvs
+    );
+
     return {
       ...entry,
       userPokemon: myMons.length > 0 ? myMons : entry.userPokemon,
@@ -1295,6 +1316,7 @@ export function reparseAllCompletedBattleLogs<
       badges: freshQuality ? [freshQuality.badgeLabel] : [],
       flags: freshQuality ? freshQuality.contextualFlags : [],
       quality: freshQuality,
+      ...(freshAudit ? { coachAudit: freshAudit } : {}),
       updatedAt: now
     };
   });
@@ -1628,6 +1650,37 @@ export function normalizeCoachTimelineEvents(
   return normalized;
 }
 
+export const COACH_AUDIT_SCHEMA_VER = 3;
+
+export function getOptimalThrowTapSequence(
+  userFastTurns: number,
+  oppFastTurns: number,
+  phi0: number = 0,
+  maxCount: number = 3
+): number[] {
+  const M = Math.max(1, Math.min(5, Math.round(Number(userFastTurns) || 2)));
+  const N = Math.max(1, Math.min(5, Math.round(Number(oppFastTurns) || 2)));
+  const phi = ((Math.round(Number(phi0) || 0) % N) + N) % N;
+  if (N <= 1 || M === N) return [];
+  let minUnavoidable = N - 1;
+  for (let kCand = 1; kCand <= N; kCand++) {
+    const rCand = (((kCand * M + phi) % N) + N) % N;
+    const fCand = (((N - 1 - rCand) % N) + N) % N;
+    if (fCand < minUnavoidable) minUnavoidable = fCand;
+  }
+  if (phi === 0) {
+    minUnavoidable = Math.min(minUnavoidable, gcdInt(M, N) - 1);
+  }
+  if (minUnavoidable >= N - 1) return [];
+  const out: number[] = [];
+  for (let k = 1; k <= 15 && out.length < maxCount; k++) {
+    const r = (((k * M + phi) % N) + N) % N;
+    const f = (((N - 1 - r) % N) + N) % N;
+    if (f === minUnavoidable) out.push(k);
+  }
+  return out;
+}
+
 /**
  * #4 Optimal Fast-Move Timing Audit (98-100% Exact)
  * Evaluates each user charged throw against opponent fast-move turn length (N in 1..5),
@@ -1879,18 +1932,24 @@ export function auditFastMoveTiming(params: {
           verdict = r === 0 && avoidableTurnsLeaked >= 2 ? 'ALIGNMENT_LEAK' : 'SUBOPTIMAL';
           leakThrowCount++;
           totalAvoidableLeaked += avoidableTurnsLeaked;
-          const nextOptTap = tapsInPhase + 1;
+          const optSeq = getOptimalThrowTapSequence(M, N, phi0, 3);
+          const nextOptTap = optSeq.find((k) => k > tapsInPhase) ?? optSeq[0] ?? tapsInPhase + 1;
+          const tapPairStr =
+            optSeq.length >= 2 ? `#${optSeq[0]}/#${optSeq[1]}` : `#${nextOptTap}`;
           note =
             r === 0
-              ? `Align leak -${avoidableTurnsLeaked}T (wait #${nextOptTap})`
-              : `Leak -${avoidableTurnsLeaked}T vs ${oSpec.fastMoveName}`;
+              ? `Align leak -${avoidableTurnsLeaked}T (throw ${tapPairStr})`
+              : `Leak -${avoidableTurnsLeaked}T vs ${oSpec.fastMoveName} (${tapPairStr})`;
         }
 
         const effectiveAvoidableLeaked = overrideReason ? 0 : avoidableTurnsLeaked;
         const row: MoveTimingThrowAudit = {
           tSec: Number(normEv.t.toFixed(2)),
+          userSpecies: uActiveName,
           oppSpecies: oActiveName,
           moveName,
+          userFastTurns: M,
+          oppFastTurns: N,
           tapsInPhase,
           avoidableTurnsLeaked: effectiveAvoidableLeaked,
           freeTurnsDenied,
@@ -2323,6 +2382,18 @@ export function computeWinProbabilityTimeline(params: {
 
   let prevProb = initProb;
   let prevEventT = 0;
+  let bestSubThresholdUnshielded: { swing: number; inf: BattleInflectionPoint } | null = null;
+
+  const findUserSlotForTimeline = (sp: string): TeamMember | undefined => {
+    const k = cleanSpeciesKey(sp);
+    return params.myTeamSlots?.find((s) => s.name.toLowerCase() === sp.toLowerCase() || cleanSpeciesKey(s.name) === k);
+  };
+  const findOppObsForTimeline = (sp: string): CoachObservedOppMoveInput | undefined => {
+    const k = cleanSpeciesKey(sp);
+    return params.oppObservedMoves?.find(
+      (o) => o.species.toLowerCase() === sp.toLowerCase() || cleanSpeciesKey(o.species) === k
+    );
+  };
 
   for (let idx = 0; idx < normalized.length; idx++) {
     const item = normalized[idx];
@@ -2376,6 +2447,19 @@ export function computeWinProbabilityTimeline(params: {
       uSwSec: state.uSwSec,
       oSwSec: state.oSwSec
     };
+    if (item.typeUpper === 'CHARGED_ATTACK') {
+      if (item.actorLower === 'user') {
+        const preE = Number(ev.preThrowEnergy ?? ev.requiredMoveEnergy ?? 0) || 0;
+        if (preE > preState.uE[preState.uIdx]) {
+          preState.uE[preState.uIdx] = Math.min(100, preE);
+        }
+        if (typeof ev.hpBeforePct === 'number' && ev.hpBeforePct > 0) {
+          preState.oHp[preState.oIdx] = Math.max(1, Math.min(100, ev.hpBeforePct));
+        }
+      } else if (typeof ev.hpBeforePct === 'number' && ev.hpBeforePct > 0) {
+        preState.uHp[preState.uIdx] = Math.max(1, Math.min(100, ev.hpBeforePct));
+      }
+    }
 
     // Update revealed opponent count when a new opponent appears
     const candOppName =
@@ -2602,10 +2686,34 @@ export function computeWinProbabilityTimeline(params: {
               : `Shield ${moveName} to preserve ${uMon} (${Math.round(altProb.wFog * 100)}% EV)`,
             stateSnapshot: preState
           });
+        } else if (!didShield && altProb.wFog - postProb.wFog >= 0.025) {
+          const swing = Number((altProb.wFog - postProb.wFog).toFixed(4));
+          if (!bestSubThresholdUnshielded || swing > bestSubThresholdUnshielded.swing) {
+            bestSubThresholdUnshielded = {
+              swing,
+              inf: {
+                id: `inf_unsh_${idx}_${Math.round(item.t * 10)}`,
+                tSec: Number(item.t.toFixed(1)),
+                kind: 'NO_SHIELD',
+                verdict: 'INACCURACY',
+                badge: '?!',
+                wBeforeFog: prevProb.wFog,
+                wAfterFog: postProb.wFog,
+                deltaFog: -swing,
+                wBeforeHind: prevProb.wHind,
+                wAfterHind: postProb.wHind,
+                deltaHind: Number((postProb.wHind - altProb.wHind).toFixed(4)),
+                actualSummary: `Tanked ${oMon}'s ${moveName} holding shield (${Math.round(postProb.wFog * 100)}% EV)`,
+                bestAltSummary: `Best unused-shield spot: Shield ${moveName} (+${Math.round(swing * 100)}% odds)`,
+                stateSnapshot: preState
+              }
+            };
+          }
         }
       }
     } else if (!item.isSyntheticKo && item.typeUpper === 'CHARGED_ATTACK' && item.actorLower === 'user') {
       const timingRow = timingByTSec.get(Math.round(item.t * 10));
+      let userChargeEmitted = false;
       if (
         timingRow &&
         (timingRow.verdict === 'ALIGNMENT_LEAK' || timingRow.verdict === 'SUBOPTIMAL') &&
@@ -2628,7 +2736,7 @@ export function computeWinProbabilityTimeline(params: {
           timingRow.oppSpecies,
           normLeague,
           null,
-          params.oppObservedMoves?.find((o) => cleanSpeciesKey(o.species) === cleanSpeciesKey(timingRow.oppSpecies))
+          findOppObsForTimeline(timingRow.oppSpecies)
         );
         const leakedEnergyEst = Math.round(
           (timingRow.avoidableTurnsLeaked / Math.max(1, oppSpec.fastTurns)) * oppSpec.fastEnergy
@@ -2649,6 +2757,11 @@ export function computeWinProbabilityTimeline(params: {
         if (deltaFog <= -0.05 || timingRow.avoidableTurnsLeaked >= 2) {
           const effDeltaFog = Math.min(-0.08, deltaFog);
           const effDeltaHind = Math.min(-0.08, deltaHind);
+          const uFastT = timingRow.userFastTurns ?? 2;
+          const oFastT = timingRow.oppFastTurns ?? oppSpec.fastTurns ?? 2;
+          const optTaps = getOptimalThrowTapSequence(uFastT, oFastT, 0, 3);
+          const nextOpt = optTaps.find((k) => k > timingRow.tapsInPhase) ?? optTaps[0] ?? timingRow.tapsInPhase + 1;
+          const tapHint = optTaps.length >= 2 ? `#${optTaps[0]} or #${optTaps[1]}` : `#${nextOpt}`;
           candidateInflections.push({
             id: `inf_t_${idx}_${Math.round(item.t * 10)}`,
             tSec: Number(item.t.toFixed(1)),
@@ -2662,9 +2775,84 @@ export function computeWinProbabilityTimeline(params: {
             wAfterHind: postProb.wHind,
             deltaHind: effDeltaHind,
             actualSummary: `Threw ${timingRow.moveName} on alignment — leaked ${timingRow.avoidableTurnsLeaked}T (+${leakedEnergyEst}E)`,
-            bestAltSummary: `Wait 1 fast (tap #${timingRow.tapsInPhase + 1}) to deny free turns`,
+            bestAltSummary: `Throw on tap ${tapHint} (deny -${timingRow.avoidableTurnsLeaked}T leak)`,
             stateSnapshot: preState
           });
+          userChargeEmitted = true;
+        }
+      }
+      if (!userChargeEmitted && (preState.oHp[preState.oIdx] ?? 0) > 0 && (preState.uHp[preState.uIdx] ?? 0) > 0) {
+        // Missed Farm-Down or +2 Overfarm check before firing charged attack
+        const mvName = (ev.inferredMoveName || 'Charged Move').trim();
+        const uMonO = myRoster[preState.uIdx] || myLead;
+        const oMonO = oppRoster[preState.oIdx] || oppRoster[0];
+        const uSpO = resolveCombatantSpecForCoach(uMonO, normLeague, findUserSlotForTimeline(uMonO), null);
+        const oSpO = resolveCombatantSpecForCoach(oMonO, normLeague, null, findOppObsForTimeline(oMonO));
+        const uFastDmgO = calculateFastDamage(uSpO.stats, oSpO.stats, uSpO.fastMoveName, uSpO.isShadow, oSpO.isShadow).percentage;
+        const oFastDmgO = calculateFastDamage(oSpO.stats, uSpO.stats, oSpO.fastMoveName, oSpO.isShadow, uSpO.isShadow).percentage;
+        const fastsToKoOpp = Math.ceil((preState.oHp[preState.oIdx] ?? 100) / Math.max(1, uFastDmgO));
+        let farmCandSt: MidBattleCompactState | null = null;
+        let farmLabel = '';
+        let isFarmDownSpot = false;
+        if (fastsToKoOpp >= 1 && fastsToKoOpp <= 3) {
+          const oppFastsDur = Math.floor((fastsToKoOpp * uSpO.fastTurns) / Math.max(1, oSpO.fastTurns));
+          const uHpEnd = Math.round((preState.uHp[preState.uIdx] ?? 100) - oppFastsDur * oFastDmgO);
+          if (uHpEnd > 8) {
+            isFarmDownSpot = true;
+            farmCandSt = cloneCompactState(preState);
+            farmCandSt.uHp[preState.uIdx] = uHpEnd;
+            farmCandSt.uE[preState.uIdx] = Math.min(100, (farmCandSt.uE[preState.uIdx] ?? 0) + fastsToKoOpp * uSpO.fastEnergy);
+            farmCandSt.oHp[preState.oIdx] = 0;
+            farmCandSt.oE[preState.oIdx] = 0;
+            const nxtO = [0, 1, 2].find((oi) => oi !== preState.oIdx && oi < oppRoster.length && (farmCandSt!.oHp[oi] ?? 0) > 0);
+            if (nxtO !== undefined) farmCandSt.oIdx = nxtO;
+            farmLabel = `Farm down (+${fastsToKoOpp}F) & bank ${farmCandSt.uE[preState.uIdx]}E`;
+          }
+        } else if ((preState.uHp[preState.uIdx] ?? 0) > 35 && (state.oHp[state.oIdx] ?? 0) > 15 && (state.oSh ?? 0) > 0) {
+          const oppFastsDur = Math.max(1, Math.floor((2 * uSpO.fastTurns) / Math.max(1, oSpO.fastTurns)));
+          const uHpEnd = Math.max(0, Math.round((preState.uHp[preState.uIdx] ?? 100) - oppFastsDur * oFastDmgO));
+          const oHpEnd = Math.max(0, Math.round((preState.oHp[preState.oIdx] ?? 100) - 2 * uFastDmgO));
+          if (uHpEnd > 12 && oHpEnd > 0) {
+            farmCandSt = cloneCompactState(preState);
+            farmCandSt.uHp[preState.uIdx] = uHpEnd;
+            farmCandSt.uE[preState.uIdx] = Math.min(100, (farmCandSt.uE[preState.uIdx] ?? 0) + 2 * uSpO.fastEnergy);
+            farmCandSt.oHp[preState.oIdx] = oHpEnd;
+            farmCandSt.oE[preState.oIdx] = Math.min(100, (farmCandSt.oE[preState.oIdx] ?? 0) + oppFastsDur * oSpO.fastEnergy);
+            farmLabel = `Overfarm +2 ${uSpO.fastMoveName} before throwing`;
+          }
+        }
+        if (farmCandSt) {
+          const farmProb = evaluateFogAndHindsightWinProb({
+            myRoster,
+            oppActualRoster: oppRoster,
+            revealedOppCount,
+            state: farmCandSt,
+            league: normLeague,
+            metaBacklinePriors: metaPriors,
+            ratingsDb: params.ratingsDb,
+            metaPool: params.metaPool
+          });
+          const farmGain = Number((farmProb.wFog - postProb.wFog).toFixed(4));
+          if (farmGain >= (isFarmDownSpot ? 0.065 : 0.08)) {
+            candidateInflections.push({
+              id: `inf_ovf_${idx}_${Math.round(item.t * 10)}`,
+              tSec: Number(item.t.toFixed(1)),
+              kind: 'CHARGED_THROW',
+              verdict: farmGain >= 0.16 ? 'BLUNDER' : 'INACCURACY',
+              badge: farmGain >= 0.16 ? '??' : '?!',
+              wBeforeFog: prevProb.wFog,
+              wAfterFog: postProb.wFog,
+              deltaFog: -farmGain,
+              wBeforeHind: prevProb.wHind,
+              wAfterHind: postProb.wHind,
+              deltaHind: Number((postProb.wHind - farmProb.wHind).toFixed(4)),
+              actualSummary: isFarmDownSpot
+                ? `Threw ${mvName} vs low-HP ${oMonO} — missed Farm-Down`
+                : `Threw ${mvName} early vs ${oMonO} — missed overfarm`,
+              bestAltSummary: `${farmLabel} (+${Math.round(farmGain * 100)}% odds)`,
+              stateSnapshot: preState
+            });
+          }
         }
       }
     } else if (item.typeUpper === 'SWAP' && item.actorLower === 'user' && myRoster.length >= 2) {
@@ -2746,7 +2934,126 @@ export function computeWinProbabilityTimeline(params: {
       }
     }
 
+    // Universal Sharp-Graph-Inflection Guarantee (captured iff an alternative legal choice shifts battle odds >= 6%)
+    const curveJump = Math.max(
+      Math.abs(postProb.wFog - prevProb.wFog),
+      Math.abs(postProb.wHind - prevProb.wHind)
+    );
+    const alreadyNear = candidateInflections.some((c) => Math.abs(c.tSec - item.t) < 1.2);
+    if (
+      curveJump >= 0.10 &&
+      !alreadyNear &&
+      (item.typeUpper === 'CHARGED_ATTACK' || item.typeUpper === 'SWAP' || item.typeUpper === 'FAINT')
+    ) {
+      const isOppSwapTurn = item.typeUpper === 'SWAP' && item.actorLower === 'opp';
+      const decisionState = isOppSwapTurn ? cloneCompactState(state) : cloneCompactState(preState);
+      const evalCtx: 'SHIELD' | 'NO_SHIELD' | 'CHARGED_THROW' | 'SWAP' | 'CUSTOM' =
+        item.typeUpper === 'SWAP' && item.actorLower === 'user'
+          ? 'SWAP'
+          : item.typeUpper === 'CHARGED_ATTACK' && item.actorLower === 'opp'
+          ? ev.shielded
+            ? 'SHIELD'
+            : 'NO_SHIELD'
+          : 'CUSTOM';
+      const sharpEval = evaluateCounterfactualWhatIfBranches({
+        myTeam: myRoster,
+        oppTeam: oppRoster,
+        league: normLeague,
+        preState: decisionState,
+        tSec: item.t,
+        revealedOppCount,
+        contextKind: evalCtx,
+        incomingOppMoveName:
+          item.typeUpper === 'CHARGED_ATTACK' && item.actorLower === 'opp' ? ev.inferredMoveName : null,
+        chosenSwapIdx: item.typeUpper === 'SWAP' && item.actorLower === 'user' ? state.uIdx : null,
+        myTeamSlots: params.myTeamSlots,
+        oppObservedMoves: params.oppObservedMoves,
+        ratingsDb: params.ratingsDb,
+        metaPool: params.metaPool
+      });
+      const altBranches = sharpEval.branches.filter((b) => !b.isActualChoice);
+      const bestAlt = altBranches[0];
+      const worstAlt = sharpEval.branches[sharpEval.branches.length - 1];
+      const bestGain = bestAlt ? Number((bestAlt.wFog - postProb.wFog).toFixed(4)) : 0;
+      const posEdge = worstAlt ? Number((postProb.wFog - worstAlt.wFog).toFixed(4)) : 0;
+      if (bestAlt && bestGain >= 0.06) {
+        const heldEnergyBeforeFaint =
+          item.typeUpper === 'FAINT' &&
+          item.actorLower === 'user' &&
+          (preState.uE[preState.uIdx] ?? 0) >= 35;
+        const uMonS = myRoster[decisionState.uIdx] || myLead;
+        const oMonS = oppRoster[decisionState.oIdx] || oppRoster[0];
+        const infKind: BattleInflectionPoint['kind'] =
+          bestAlt.actionKind === 'SHIELD'
+            ? 'NO_SHIELD'
+            : bestAlt.actionKind === 'NO_SHIELD'
+            ? 'SHIELD'
+            : bestAlt.actionKind === 'SWAP_SLOT' || bestAlt.actionKind === 'CATCH_ON_SLOT'
+            ? 'SWAP'
+            : 'CHARGED_THROW';
+        const actualSum = heldEnergyBeforeFaint
+          ? `${uMonS} fainted holding ${preState.uE[preState.uIdx]}E vs ${oMonS} (${Math.round(postProb.wFog * 100)}% EV)`
+          : isOppSwapTurn
+          ? `Stayed in w/ ${uMonS} vs swapped-in ${oMonS} (${Math.round(postProb.wFog * 100)}% EV)`
+          : `${uMonS} vs ${oMonS} @${Math.round(item.t)}s drop (${Math.round(postProb.wFog * 100)}% EV)`;
+        const dF = -bestGain;
+        candidateInflections.push({
+          id: `inf_sh_${idx}_${Math.round(item.t * 10)}`,
+          tSec: Number(item.t.toFixed(1)),
+          kind: infKind,
+          verdict: dF <= -0.18 ? 'BLUNDER' : 'INACCURACY',
+          badge: dF <= -0.18 ? '??' : '?!',
+          wBeforeFog: prevProb.wFog,
+          wAfterFog: postProb.wFog,
+          deltaFog: dF,
+          wBeforeHind: prevProb.wHind,
+          wAfterHind: postProb.wHind,
+          deltaHind: Number((postProb.wHind - bestAlt.wHind).toFixed(4)),
+          actualSummary: actualSum,
+          bestAltSummary: `${bestAlt.label} (${Math.round(bestAlt.wFog * 100)}% odds)`,
+          stateSnapshot: decisionState
+        });
+      } else if (postProb.wFog - prevProb.wFog >= 0.12 && posEdge >= 0.06 && worstAlt) {
+        const uMonS = myRoster[decisionState.uIdx] || myLead;
+        const oMonS = oppRoster[decisionState.oIdx] || oppRoster[0];
+        const infKind: BattleInflectionPoint['kind'] =
+          item.typeUpper === 'SWAP'
+            ? 'SWAP'
+            : item.typeUpper === 'CHARGED_ATTACK' && item.actorLower === 'opp'
+            ? ev.shielded
+              ? 'SHIELD'
+              : 'NO_SHIELD'
+            : 'CHARGED_THROW';
+        const dF = Number(posEdge.toFixed(4));
+        candidateInflections.push({
+          id: `inf_shp_${idx}_${Math.round(item.t * 10)}`,
+          tSec: Number(item.t.toFixed(1)),
+          kind: infKind,
+          verdict: dF >= 0.16 ? 'BRILLIANT' : 'GOOD_PIVOT',
+          badge: dF >= 0.16 ? '!!' : '!',
+          wBeforeFog: prevProb.wFog,
+          wAfterFog: postProb.wFog,
+          deltaFog: dF,
+          wBeforeHind: prevProb.wHind,
+          wAfterHind: postProb.wHind,
+          deltaHind: Number((postProb.wHind - worstAlt.wHind).toFixed(4)),
+          actualSummary: `${uMonS} momentum swing vs ${oMonS} (${Math.round(postProb.wFog * 100)}% EV)`,
+          bestAltSummary: `vs ${worstAlt.label} (${Math.round(worstAlt.wFog * 100)}% odds)`,
+          stateSnapshot: decisionState
+        });
+      }
+    }
+
     prevProb = postProb;
+  }
+
+  // Promote Best Unused-Shield Spot when ending battle with >= 1 unused shield & no missed-shield inflection
+  if (
+    state.uSh >= 1 &&
+    bestSubThresholdUnshielded &&
+    !candidateInflections.some((c) => c.kind === 'NO_SHIELD' && c.deltaFog < 0)
+  ) {
+    candidateInflections.push(bestSubThresholdUnshielded.inf);
   }
 
   const lastT = Math.max(
@@ -2768,11 +3075,11 @@ export function computeWinProbabilityTimeline(params: {
       const sb = Math.max(Math.abs(b.deltaFog), Math.abs(b.deltaHind) * 0.85);
       return sb - sa;
     })
-    .slice(0, 3)
+    .slice(0, 6)
     .sort((a, b) => a.tSec - b.tSec);
 
   let finalCurve = curve;
-  if (curve.length > 18) {
+  if (curve.length > 20) {
     const keepIdx = new Set<number>([0, curve.length - 1]);
     for (const inf of inflections) {
       let bestI = -1;
@@ -2786,7 +3093,7 @@ export function computeWinProbabilityTimeline(params: {
       }
       if (bestI >= 0) keepIdx.add(bestI);
     }
-    const remainingSlots = Math.max(0, 18 - keepIdx.size);
+    const remainingSlots = Math.max(0, 20 - keepIdx.size);
     if (remainingSlots > 0 && curve.length > 2) {
       for (let s = 1; s <= remainingSlots; s++) {
         const candIdx = Math.round((s * (curve.length - 1)) / (remainingSlots + 1));
@@ -2835,16 +3142,41 @@ export function formatInflectionShortAction(
     const rawMove = extractAfter("'s ") || extractAfter('Tanked ');
     const moveName = stripTail(rawMove) || 'Charged Move';
     if (verdict === 'SOUND_EV_PUNISH') return `🟡 Backline Punish: Tanked ${moveName}`;
-    if (deltaFog < 0) return `🔴 Missed Shield: ${moveName}`;
+    if (deltaFog < 0) {
+      if (sum.includes('holding shield')) return `🛡️ Unused Shield vs ${moveName}`;
+      return `🔴 Missed Shield: ${moveName}`;
+    }
     return `🟢 Good Tank: ${moveName}`;
   }
   if (kind === 'SWAP') {
+    if (sum.startsWith('Stayed in w/')) {
+      const oppMon = sum.split('vs swapped-in ')[1]?.split(' (')[0]?.trim() || 'Opp';
+      return `🔴 Stayed vs Swap-In: ${oppMon}`;
+    }
+    if (sum.includes('fainted holding')) {
+      return `⚡ Faint Holding Energy`;
+    }
     const rawAfter = extractAfter('Swapped to ');
     const species = (rawAfter.split(' vs ')[0] || '').split(' (')[0].trim() || 'Swap';
     if (verdict === 'SOUND_EV_PUNISH') return `🟡 Unlucky Swap → ${species}`;
     if (deltaFog < 0) return `🔴 Risky Swap → ${species}`;
     if (verdict === 'BRILLIANT') return `🟢 Clutch Swap → ${species}`;
     return `🟢 Good Swap → ${species}`;
+  }
+  if (sum.includes('missed Farm-Down')) {
+    return `🔋 Missed Farm-Down`;
+  }
+  if (sum.includes('missed overfarm')) {
+    return `🔋 Early Throw (Overfarm)`;
+  }
+  if (sum.includes('fainted holding')) {
+    return `⚡ Fainted Holding Energy`;
+  }
+  if (sum.includes('momentum swing')) {
+    return `🟢 Momentum Swing`;
+  }
+  if (sum.includes('drop (')) {
+    return `🔴 Critical Turn`;
   }
   const rawMove = extractAfter('Threw ');
   const moveName = stripTail(rawMove) || 'Charged Move';
@@ -2995,7 +3327,7 @@ export function buildBattleCoachAuditSummary(params: {
   });
 
   const out: BattleCoachAuditSummary = {
-    schemaVer: 2,
+    schemaVer: COACH_AUDIT_SCHEMA_VER,
     moveTiming,
     winProbCurve,
     inflections
@@ -3024,7 +3356,7 @@ export function resolveLogEntryCoachAudit(
   presets: TeamPreset[] = [],
   fallbackTimelineEvents?: BattleTimelineEvent[] | null
 ): BattleCoachAuditSummary | null {
-  if (entry.coachAudit && entry.coachAudit.schemaVer >= 2) {
+  if (entry.coachAudit && entry.coachAudit.schemaVer >= COACH_AUDIT_SCHEMA_VER) {
     return entry.coachAudit;
   }
   const events =
@@ -3162,7 +3494,9 @@ export type WhatIfActionKind =
   | 'CATCH_ON_SLOT'
   | 'THROW_MOVE_1'
   | 'THROW_MOVE_2'
+  | 'OPTIMAL_TIMING'
   | 'FARM_2_FAST'
+  | 'FARM_DOWN'
   | 'SWAP_SLOT';
 
 export interface WhatIfBranchOption {
@@ -3659,23 +3993,63 @@ export function evaluateCounterfactualWhatIfBranches(params: {
       }
 
       const actionKind: WhatIfActionKind = emittedThrowIdx === 0 ? 'THROW_MOVE_1' : 'THROW_MOVE_2';
-      rawBranches.push({
-        id: `branch_throw_${emittedThrowIdx}`,
-        actionKind,
-        label: `⚡ Throw ${mObj.name} (${mCost}E)`,
-        detail: oppResponseDesc,
-        isActualChoice: contextKind === 'CHARGED_THROW' && emittedThrowIdx === 0,
-        wFog: chosenDual.wFog,
-        wHind: chosenDual.wHind,
-        resultingState: chosenSt
-      });
+      if (contextKind === 'CHARGED_THROW' && emittedThrowIdx === 0 && uSpec.fastTurns !== oSpec.fastTurns && oSpec.fastTurns > 1) {
+        const optSeq = getOptimalThrowTapSequence(uSpec.fastTurns, oSpec.fastTurns, 0, 2);
+        const optLbl = optSeq.length >= 2 ? `#${optSeq[0]}/#${optSeq[1]}` : `#${optSeq[0] ?? 2}`;
+        const optSt = cloneCompactState(chosenSt);
+        const leakSt = cloneCompactState(chosenSt);
+        const oFastDmgTk = calculateFastDamage(
+          oSpec.stats,
+          uSpec.stats,
+          oSpec.fastMoveName,
+          oSpec.isShadow,
+          uSpec.isShadow
+        ).percentage;
+        if (leakSt.oHp[leakSt.oIdx] > 0) {
+          leakSt.oE[leakSt.oIdx] = Math.min(100, (leakSt.oE[leakSt.oIdx] ?? 0) + oSpec.fastEnergy);
+        }
+        if (leakSt.uHp[leakSt.uIdx] > 0) {
+          leakSt.uHp[leakSt.uIdx] = Math.max(1, leakSt.uHp[leakSt.uIdx] - Math.round(oFastDmgTk));
+        }
+        const optDual = evalDualWithCounterSwap(optSt, false);
+        const leakDual = evalDualWithCounterSwap(leakSt, false);
+        rawBranches.push({
+          id: 'branch_opt_timing',
+          actionKind: 'OPTIMAL_TIMING',
+          label: `⏱️ Optimal Tap (${optLbl}) -> ${mObj.name}`,
+          detail: `Deny free opp ${oSpec.fastMoveName} • ${oppResponseDesc}`,
+          isActualChoice: false,
+          wFog: optDual.wFog,
+          wHind: optDual.wHind,
+          resultingState: optSt
+        });
+        rawBranches.push({
+          id: `branch_throw_${emittedThrowIdx}`,
+          actionKind,
+          label: `▶ Off-Sync ${mObj.name} (Leaked)`,
+          detail: `Opp gains +${oSpec.fastEnergy}E free fast move`,
+          isActualChoice: true,
+          wFog: leakDual.wFog,
+          wHind: leakDual.wHind,
+          resultingState: leakSt
+        });
+      } else {
+        rawBranches.push({
+          id: `branch_throw_${emittedThrowIdx}`,
+          actionKind,
+          label: `⚡ Throw ${mObj.name} (${mCost}E)`,
+          detail: oppResponseDesc,
+          isActualChoice: contextKind === 'CHARGED_THROW' && emittedThrowIdx === 0,
+          wFog: chosenDual.wFog,
+          wHind: chosenDual.wHind,
+          resultingState: chosenSt
+        });
+      }
       emittedThrowIdx++;
     }
 
-    // FARM_2_FAST branch (+2 user fast moves)
+    // FARM_DOWN / FARM_2_FAST branch (+1..3 fasts KO Farm-Down, or +2 Overfarm)
     {
-      const dtTurns = 2 * uSpec.fastTurns;
-      const oppFasts = Math.max(1, Math.floor(dtTurns / Math.max(1, oSpec.fastTurns)));
       const uFastDmg = calculateFastDamage(
         uSpec.stats,
         oSpec.stats,
@@ -3690,48 +4064,92 @@ export function evaluateCounterfactualWhatIfBranches(params: {
         oSpec.isShadow,
         uSpec.isShadow
       ).percentage;
+      const fastsToKoOpp = Math.ceil((baseState.oHp[oIdx] ?? 100) / Math.max(1, uFastDmg));
+      const fdOppFasts = Math.floor((fastsToKoOpp * uSpec.fastTurns) / Math.max(1, oSpec.fastTurns));
+      const canCleanFarmDown =
+        fastsToKoOpp >= 1 &&
+        fastsToKoOpp <= 3 &&
+        (baseState.uHp[uIdx] ?? 100) - fdOppFasts * oFastDmg > 5;
 
-      const fSt = cloneCompactState(baseState);
-      fSt.uHp[uIdx] = Math.max(0, (fSt.uHp[uIdx] ?? 100) - oppFasts * oFastDmg);
-      fSt.oHp[oIdx] = Math.max(0, (fSt.oHp[oIdx] ?? 100) - 2 * uFastDmg);
-      if (fSt.uHp[uIdx] > 0) {
-        fSt.uE[uIdx] = Math.min(100, (fSt.uE[uIdx] ?? 0) + 2 * uSpec.fastEnergy);
+      if (canCleanFarmDown) {
+        const fdSt = cloneCompactState(baseState);
+        fdSt.uHp[uIdx] = Math.max(1, Math.round((fdSt.uHp[uIdx] ?? 100) - fdOppFasts * oFastDmg));
+        fdSt.uE[uIdx] = Math.min(100, (fdSt.uE[uIdx] ?? 0) + fastsToKoOpp * uSpec.fastEnergy);
+        fdSt.oHp[oIdx] = 0;
+        fdSt.oE[oIdx] = 0;
+        const nextOpp = [0, 1, 2].find((oi) => oi !== oIdx && oi < oppRoster.length && (fdSt.oHp[oi] ?? 0) > 0);
+        if (nextOpp !== undefined) fdSt.oIdx = nextOpp;
+        const pFd = evalDualWithCounterSwap(fdSt, false);
+        rawBranches.push({
+          id: 'branch_farm_down',
+          actionKind: 'FARM_DOWN',
+          label: `🔋 Farm Down & Bank ${fdSt.uE[uIdx]}E`,
+          detail: `Save energy (${fastsToKoOpp}x ${uSpec.fastMoveName}) -> ${fdSt.uHp[uIdx]}% HP vs next`,
+          isActualChoice: false,
+          wFog: pFd.wFog,
+          wHind: pFd.wHind,
+          resultingState: fdSt
+        });
       } else {
-        fSt.uE[uIdx] = 0;
-        fSt.uIdx = pickBestAliveSlotIdx(
-          myRoster,
-          fSt.uHp,
-          uIdx,
-          oMon,
-          fSt.uSh,
-          fSt.oSh,
-          normLeague,
-          params.ratingsDb
-        );
+        const dtTurns = 2 * uSpec.fastTurns;
+        const oppFasts = Math.max(1, Math.floor(dtTurns / Math.max(1, oSpec.fastTurns)));
+        const fSt = cloneCompactState(baseState);
+        fSt.uHp[uIdx] = Math.max(0, (fSt.uHp[uIdx] ?? 100) - oppFasts * oFastDmg);
+        fSt.oHp[oIdx] = Math.max(0, (fSt.oHp[oIdx] ?? 100) - 2 * uFastDmg);
+        if (fSt.uHp[uIdx] > 0) {
+          fSt.uE[uIdx] = Math.min(100, (fSt.uE[uIdx] ?? 0) + 2 * uSpec.fastEnergy);
+        } else {
+          fSt.uE[uIdx] = 0;
+          fSt.uIdx = pickBestAliveSlotIdx(
+            myRoster,
+            fSt.uHp,
+            uIdx,
+            oMon,
+            fSt.uSh,
+            fSt.oSh,
+            normLeague,
+            params.ratingsDb
+          );
+        }
+        if (fSt.oHp[oIdx] > 0) {
+          fSt.oE[oIdx] = Math.min(100, (fSt.oE[oIdx] ?? 0) + oppFasts * oSpec.fastEnergy);
+        } else {
+          fSt.oE[oIdx] = 0;
+          const nextOpp = [0, 1, 2].find((oi) => oi !== oIdx && oi < oppRoster.length && (fSt.oHp[oi] ?? 0) > 0);
+          if (nextOpp !== undefined) fSt.oIdx = nextOpp;
+        }
+        const p = evalDualWithCounterSwap(fSt, false);
+        rawBranches.push({
+          id: 'branch_farm2',
+          actionKind: 'FARM_2_FAST',
+          label: `🔋 Overfarm +2 ${uSpec.fastMoveName}`,
+          detail: `${uMon}: ${fSt.uE[uIdx]}E / ${fSt.uHp[uIdx]}% HP • ${oMon}: ${fSt.oE[oIdx]}E / ${fSt.oHp[oIdx]}% HP`,
+          isActualChoice: false,
+          wFog: p.wFog,
+          wHind: p.wHind,
+          resultingState: fSt
+        });
       }
-      if (fSt.oHp[oIdx] > 0) {
-        fSt.oE[oIdx] = Math.min(100, (fSt.oE[oIdx] ?? 0) + oppFasts * oSpec.fastEnergy);
-      } else {
-        fSt.oE[oIdx] = 0;
-        const nextOpp = [0, 1, 2].find((oi) => oi !== oIdx && oi < oppRoster.length && (fSt.oHp[oi] ?? 0) > 0);
-        if (nextOpp !== undefined) fSt.oIdx = nextOpp;
-      }
-      const p = evalDualWithCounterSwap(fSt, false);
-      rawBranches.push({
-        id: 'branch_farm2',
-        actionKind: 'FARM_2_FAST',
-        label: `🔋 Overfarm +2 ${uSpec.fastMoveName}`,
-        detail: `${uMon}: ${fSt.uE[uIdx]}E / ${fSt.uHp[uIdx]}% HP • ${oMon}: ${fSt.oE[oIdx]}E / ${fSt.oHp[oIdx]}% HP`,
-        isActualChoice: false,
-        wFog: p.wFog,
-        wHind: p.wHind,
-        resultingState: fSt
-      });
     }
   }
 
   // SWAP_SLOT branches (when user swap clock is ready)
   if (!isIncomingCutsceneLock && baseState.uSwSec <= 0 && myRoster.length >= 2) {
+    if (contextKind === 'SWAP') {
+      const staySt = cloneCompactState(baseState);
+      staySt.uSwSec = 0;
+      const pStay = evalDualWithCounterSwap(staySt, false);
+      rawBranches.push({
+        id: 'branch_stay_in',
+        actionKind: 'FARM_2_FAST',
+        label: `⚖️ Stay in w/ ${uMon}`,
+        detail: `Hold switch vs ${oMon}`,
+        isActualChoice: false,
+        wFog: pStay.wFog,
+        wHind: pStay.wHind,
+        resultingState: staySt
+      });
+    }
     for (let bi = 0; bi < myRoster.length; bi++) {
       if (bi === uIdx || (baseState.uHp[bi] ?? 0) <= 0) continue;
       const swSt = cloneCompactState(baseState);
@@ -4480,6 +4898,82 @@ export function groupDayBattlesIntoCoachSets<
   }));
 }
 
+export function groupBattlesIntoCoachSetsAcrossDays<
+  T extends {
+    id: string;
+    timestampMs: number;
+    gblSetSlotIndex?: number | null;
+    gblSetGroupKey?: string | null;
+  }
+>(
+  allEntries: T[],
+  getDayKeyFn: (entry: T) => string
+): Array<{
+  setId: string;
+  entries: T[];
+  dayKeys: string[];
+  spansMultipleDays: boolean;
+  setNumberByDay: Record<string, number>;
+}> {
+  if (!Array.isArray(allEntries) || allEntries.length === 0) return [];
+  const ordered = [...allEntries].sort((a, b) => a.timestampMs - b.timestampMs);
+  const chunks: T[][] = [];
+  let cur: T[] = [];
+
+  for (const entry of ordered) {
+    const prev = cur[cur.length - 1];
+    const startNewForLength = cur.length >= 5;
+    const startNewForSlotReset =
+      entry.gblSetSlotIndex === 1 && cur.length > 0 && prev?.gblSetSlotIndex != null;
+    const gapMs = prev ? entry.timestampMs - prev.timestampMs : 0;
+    const startNewForGap = cur.length > 0 && gapMs > 6 * 3600 * 1000;
+    const keysDiffer = Boolean(
+      entry.gblSetGroupKey && cur[0]?.gblSetGroupKey && entry.gblSetGroupKey !== cur[0].gblSetGroupKey
+    );
+    const isMidnightContinuation = Boolean(
+      prev &&
+        entry.gblSetSlotIndex != null &&
+        prev.gblSetSlotIndex != null &&
+        entry.gblSetSlotIndex > prev.gblSetSlotIndex &&
+        gapMs >= 0 &&
+        gapMs <= 6 * 3600 * 1000
+    );
+    const startNewForGroupKey = keysDiffer && !isMidnightContinuation;
+
+    if (cur.length > 0 && (startNewForLength || startNewForSlotReset || startNewForGap || startNewForGroupKey)) {
+      chunks.push(cur);
+      cur = [entry];
+    } else {
+      cur.push(entry);
+    }
+  }
+  if (cur.length > 0) chunks.push(cur);
+
+  const countPerDay = new Map<string, number>();
+  return chunks.map((entries) => {
+    const dayKeys: string[] = [];
+    for (const e of entries) {
+      const dk = getDayKeyFn(e);
+      if (dk && !dayKeys.includes(dk)) dayKeys.push(dk);
+    }
+    const setNumberByDay: Record<string, number> = {};
+    for (const dk of dayKeys) {
+      const nextNum = (countPerDay.get(dk) || 0) + 1;
+      countPerDay.set(dk, nextNum);
+      setNumberByDay[dk] = nextNum;
+    }
+    const anchorDay = dayKeys[0] || 'day';
+    const safeDay = anchorDay.replace(/[^a-zA-Z0-9_-]/g, '_');
+    return {
+      setId: `gset_${safeDay}_${entries[0].id}`,
+      entries,
+      dayKeys,
+      spansMultipleDays: dayKeys.length > 1,
+      setNumberByDay
+    };
+  });
+}
+
 function extractCleanMoveNameFromSummary(rawSummary?: string | null): string {
   const sum = String(rawSummary || '').trim();
   const afterPoss = sum.indexOf("'s ") >= 0 ? sum.slice(sum.indexOf("'s ") + 3) : '';
@@ -4575,6 +5069,7 @@ export function auditFiveBattleSet(params: {
   const swapErrSpots: DirectionalSpot[] = [];
   const timingLeakExamples: Array<{ turns: number; label: string }> = [];
   const momentCandidates: SetHighlightMoment[] = [];
+  let totalBattlePen = 0;
 
   for (let bIdx = 0; bIdx < entries.length; bIdx++) {
     const entry = entries[bIdx];
@@ -4594,6 +5089,13 @@ export function auditFiveBattleSet(params: {
     totalAvoidableTurnsLeaked += mt.avoidableTurnsLeaked;
     totalFreeTurnsDenied += mt.freeTurnsDenied;
 
+    let battlePen = 0;
+    const minCurveFog = (audit.winProbCurve || []).reduce(
+      (minW, pt) => Math.min(minW, Number(pt.wFog) ?? 0.5),
+      1
+    );
+    battlePen += (mt.avoidableTurnsLeaked || 0) * 4 * (isWin && minCurveFog >= 0.70 ? 0.5 : 1.0);
+
     for (const th of mt.throws || []) {
       if ((th.verdict === 'ALIGNMENT_LEAK' || th.verdict === 'SUBOPTIMAL') && th.avoidableTurnsLeaked > 0) {
         timingLeakExamples.push({
@@ -4605,13 +5107,17 @@ export function auditFiveBattleSet(params: {
 
     let battleHasSevereBlunder = false;
     for (const inf of infs) {
+      const cushionMult = isWin && (Number(inf.wAfterFog) || 0) >= 0.70 ? 0.5 : 1.0;
       if (inf.verdict === 'BLUNDER') {
         blunderCount++;
         battleHasSevereBlunder = true;
+        battlePen += 22 * cushionMult;
       } else if (inf.verdict === 'INACCURACY') {
         inaccuracyCount++;
+        battlePen += 9 * cushionMult;
       } else if (inf.verdict === 'BRILLIANT') {
         brilliantCount++;
+        battlePen -= 4;
       } else if (inf.verdict === 'SOUND_EV_PUNISH') {
         soundEvPunishCount++;
       }
@@ -4710,6 +5216,7 @@ export function auditFiveBattleSet(params: {
     if (isLoss && (battleHasSevereBlunder || mt.avoidableTurnsLeaked >= 3)) {
       estimatedWinsSwungByLeaks++;
     }
+    totalBattlePen += Math.min(30, Math.max(-8, Math.round(battlePen)));
   }
 
   if (!anyTelemetry) return null;
@@ -4734,12 +5241,7 @@ export function auditFiveBattleSet(params: {
       ? 'C'
       : 'D';
 
-  const pen =
-    blunderCount * 22 +
-    inaccuracyCount * 9 +
-    totalAvoidableTurnsLeaked * 4 -
-    brilliantCount * 4;
-  const setScore = Math.max(0, Math.min(100, 100 - pen));
+  const setScore = Math.max(0, Math.min(100, Math.round(100 - totalBattlePen)));
   const setGrade: SetCoachAuditReport['setGrade'] =
     setScore >= 92 ? 'S' : setScore >= 80 ? 'A' : setScore >= 66 ? 'B' : setScore >= 50 ? 'C' : 'D';
 
@@ -4970,9 +5472,12 @@ export function computeTeamStrategyPlaybook(params: {
     let missedShields = 0;
     let swapBlunders = 0;
 
+    let totalBattlePen = 0;
+
     for (const b of block) {
       const r = String(b.result || '').toUpperCase();
-      if (r === 'WIN') bWins++;
+      const bIsWin = r === 'WIN';
+      if (bIsWin) bWins++;
       else if (r === 'LOSS') bLosses++;
 
       const audit = b.coachAudit;
@@ -4986,24 +5491,38 @@ export function computeTeamStrategyPlaybook(params: {
       }
       avoidableTurnsLeaked += mt.avoidableTurnsLeaked || 0;
 
+      let bPen = 0;
+      const minCurveFog = (audit.winProbCurve || []).reduce(
+        (minW, pt) => Math.min(minW, Number(pt.wFog) ?? 0.5),
+        1
+      );
+      bPen += (mt.avoidableTurnsLeaked || 0) * 4 * (bIsWin && minCurveFog >= 0.70 ? 0.5 : 1.0);
+
       for (const inf of audit.inflections || []) {
         const isErr = inf.verdict === 'BLUNDER' || inf.verdict === 'INACCURACY';
-        if (inf.verdict === 'BLUNDER') blunders++;
-        else if (inf.verdict === 'INACCURACY') inaccuracies++;
-        else if (inf.verdict === 'BRILLIANT') brilliants++;
+        const cushionMult = bIsWin && (Number(inf.wAfterFog) || 0) >= 0.70 ? 0.5 : 1.0;
+        if (inf.verdict === 'BLUNDER') {
+          blunders++;
+          bPen += 22 * cushionMult;
+        } else if (inf.verdict === 'INACCURACY') {
+          inaccuracies++;
+          bPen += 9 * cushionMult;
+        } else if (inf.verdict === 'BRILLIANT') {
+          brilliants++;
+          bPen -= 4;
+        }
 
         if (inf.kind === 'SHIELD' && isErr) overShields++;
         else if (inf.kind === 'NO_SHIELD' && isErr) missedShields++;
         else if (inf.kind === 'SWAP' && isErr) swapBlunders++;
       }
+      totalBattlePen += Math.min(30, Math.max(-8, Math.round(bPen)));
     }
 
     const timingPct = eligibleThrows > 0 ? Math.round((optThrows * 100) / eligibleThrows) : -1;
     let grade: 'S' | 'A' | 'B' | 'C' | 'D' | 'N/A' = 'N/A';
     if (auditedBattles > 0) {
-      const penPer5 =
-        ((blunders * 22 + inaccuracies * 9 + avoidableTurnsLeaked * 4 - brilliants * 4) * 5) /
-        auditedBattles;
+      const penPer5 = (totalBattlePen * 5) / auditedBattles;
       const score = Math.max(0, Math.min(100, Math.round(100 - penPer5)));
       grade = score >= 92 ? 'S' : score >= 80 ? 'A' : score >= 66 ? 'B' : score >= 50 ? 'C' : 'D';
     }

@@ -23,9 +23,24 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v8.10',
+    codename: 'Key Turning Point What-If Curves, Post-Battle HUD Coach & Cross-Midnight Set Audits',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Moves interactive What-If curve branching directly into Key Turning Points across Android, Web, and Cloud DVR Watch, adds a transparent Post-Battle Summary HUD card with inline Gold What-If trajectories and teachable insights (auto-hiding on party scan), captures Overfarm/Optimal-Timing/Sharp-Inflection moments in a one-time schemaVer=3 reparse, adds live leaked-combo timing coaching and Pre-Battle Team Strategy reminders, and defaults Daily Set cards collapsed with cross-midnight spanning and cushioned Set Grades.',
+    icon: '🔀',
+    accentColor: '#FBBF24',
+    highlights: [
+      'Key Turning Points Interactive What-If + 1-Tap Alt Curves: Embedded 1-tap 🔀 Alt (±Δ% odds) buttons directly inside 🎯 Key Turning Points across Android Replay, Web Modal, and Cloud Watch Theater, adding Overfarm / Farm-Down, Optimal Fast-Move Tap, and Unused-Shield Spot counterfactuals',
+      'Transparent Post-Battle HUD Summary Card: Glassmorphic post-battle card on Android overlay featuring Grade/Timing header, 52px 3-line + Gold What-If SVG sparkline, 0ms turning-point toggles, and teachable flips/shield/tap insights until CHOOSE YOUR PARTY scan',
+      'One-Time Schema v3 Reparse & Sharp-Inflection Guarantee: Retroactively upgrades timeline-backed battles (preserving manual notes) and promotes every >=10% Win-Prob jump with >=6% legal alternate swing into a Key Turning Point',
+      'Live Leaked-Combo Timing Coach & Pre-Battle Team Reminders: Live #sky-tactical-rec-row cycle throw hints + 1x matchup Toast alerts for recently leaked fast-move combinations, plus Shield/Plan/Watch playbook reminders on Pre-Battle Lead cards',
+      'Collapsed Daily Set Cards & Cross-Midnight Spanning: Defaults Set Audit cards collapsed (Show ▾ / Hide ▴), displays sets spanning midnight across every participating day (🌙 Spans), and adds a 0.5x cushioned grade curve on dominant wins'
+    ]
+  },
+  {
     version: 'v8.08',
     codename: 'Post-Cutscene Zoom HP Corridors, Type-Effectiveness Fast-Move Lock & OCR Hardening',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Overhauls post-cutscene camera-zoom floating HP scanning with cross-side ownership arbitration and 1-sample expected-damage drain commits, ships sub-2.5s left-ROI type-effectiveness fast-move filtering, hardens opponent nameplate matching against clipped fuzzy hallucinations and false stat-callout mirroring, and adds conservative opponent AFK energy pausing.',
     icon: '🎯',

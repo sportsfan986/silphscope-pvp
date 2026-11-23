@@ -5158,10 +5158,14 @@ function formatWorkerInflectionShortAction(kind, verdict, actualSummary, deltaFo
     const rawMove = extractAfter("'s ") || extractAfter('Tanked ');
     const moveName = stripTail(rawMove) || 'Charged Move';
     if (verdict === 'SOUND_EV_PUNISH') return '🟡 Backline Punish: Tanked ' + moveName;
-    if (dF < 0) return '🔴 Missed Shield: ' + moveName;
+    if (dF < 0) return sum.includes('holding shield') ? ('🛡️ Unused Shield vs ' + moveName) : ('🔴 Missed Shield: ' + moveName);
     return '🟢 Good Tank: ' + moveName;
   }
   if (kind === 'SWAP') {
+    if (sum.startsWith('Stayed in w/')) {
+      const oppMon = (sum.split('vs swapped-in ')[1] || 'Opp').split(' (')[0].trim() || 'Opp';
+      return '🔴 Stayed vs Swap-In: ' + oppMon;
+    }
     const rawAfter = extractAfter('Swapped to ');
     const species = (rawAfter.split(' vs ')[0] || '').split(' (')[0].trim() || 'Swap';
     if (verdict === 'SOUND_EV_PUNISH') return '🟡 Unlucky Swap → ' + species;
@@ -5169,6 +5173,10 @@ function formatWorkerInflectionShortAction(kind, verdict, actualSummary, deltaFo
     if (verdict === 'BRILLIANT') return '🟢 Clutch Swap → ' + species;
     return '🟢 Good Swap → ' + species;
   }
+  if (sum.includes('missed Farm-Down')) return '🔋 Missed Farm-Down';
+  if (sum.includes('missed overfarm')) return '🔋 Early Throw (Overfarm)';
+  if (sum.includes('momentum swing')) return '🟢 Momentum Swing';
+  if (sum.includes('drop (')) return '🔴 Critical Turn';
   const rawMove = extractAfter('Threw ');
   const moveName = stripTail(rawMove) || 'Charged Move';
   return '🟠 Leaked Turns: ' + moveName;
@@ -5191,10 +5199,14 @@ const CLIENT_WINPROB_HELPERS_JS = [
   "    const rawMove = extractAfter(\"'s \") || extractAfter('Tanked ');",
   "    const moveName = stripTail(rawMove) || 'Charged Move';",
   "    if (verdict === 'SOUND_EV_PUNISH') return '🟡 Backline Punish: Tanked ' + moveName;",
-  "    if (dF < 0) return '🔴 Missed Shield: ' + moveName;",
+  "    if (dF < 0) return sum.includes('holding shield') ? ('🛡️ Unused Shield vs ' + moveName) : ('🔴 Missed Shield: ' + moveName);",
   "    return '🟢 Good Tank: ' + moveName;",
   '  }',
   "  if (kind === 'SWAP') {",
+  "    if (sum.startsWith('Stayed in w/')) {",
+  "      const oppMon = (sum.split('vs swapped-in ')[1] || 'Opp').split(' (')[0].trim() || 'Opp';",
+  "      return '🔴 Stayed vs Swap-In: ' + oppMon;",
+  '    }',
   "    const rawAfter = extractAfter('Swapped to ');",
   "    const species = (rawAfter.split(' vs ')[0] || '').split(' (')[0].trim() || 'Swap';",
   "    if (verdict === 'SOUND_EV_PUNISH') return '🟡 Unlucky Swap → ' + species;",
@@ -5202,6 +5214,10 @@ const CLIENT_WINPROB_HELPERS_JS = [
   "    if (verdict === 'BRILLIANT') return '🟢 Clutch Swap → ' + species;",
   "    return '🟢 Good Swap → ' + species;",
   '  }',
+  "  if (sum.includes('missed Farm-Down')) return '🔋 Missed Farm-Down';",
+  "  if (sum.includes('missed overfarm')) return '🔋 Early Throw (Overfarm)';",
+  "  if (sum.includes('momentum swing')) return '🟢 Momentum Swing';",
+  "  if (sum.includes('drop (')) return '🔴 Critical Turn';",
   "  const rawMove = extractAfter('Threw ');",
   "  const moveName = stripTail(rawMove) || 'Charged Move';",
   "  return '🟠 Leaked Turns: ' + moveName;",
@@ -6530,6 +6546,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
     let activeWatchWhatIfPositive = true;
     let activeWatchWhatIfSummary = '';
     let activeWatchWhatIfIdx = 0;
+    let activeWatchWhatIfTpId = null;
     let watchUniversalTransparency = true;
     let isWatchNoteDrawerOpen = false;
     let frames = [];
@@ -9267,6 +9284,10 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       let prevEvT = 0;
       const timingByT = new Map(throws.map(th => [Math.round(th.tSec * 10), th]));
 
+      const cloneWatchSt = (s, ro) => ({ uIdx: s.uIdx, oIdx: s.oIdx, uHp: [...s.uHp], oHp: [...s.oHp], uE: [...s.uE], oE: [...s.oE], uSh: s.uSh, oSh: s.oSh, uSwSec: s.uSwSec, oSwSec: s.oSwSec, revOpp: ro });
+      let bestSubUnsh = null;
+      let infCounter = 0;
+
       for (let i = 0; i < norm.length; i++) {
         const it = norm[i], ev = it.ev;
         const dtSec = Math.max(0, Math.round(it.t - prevEvT));
@@ -9281,7 +9302,9 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
             if (oDef >= 0) { st.oIdx = oDef; revOpp = Math.max(revOpp, oDef + 1); }
           } else {
             const oAct = findIdx(oSpecs, ev.activePokemon);
-            if (oAct >= 0) { st.oIdx = oAct; revOpp = Math.max(revOpp, oAct + 1); }
+            if (oAct >= 0) st.oIdx = oAct;
+            const oDefRev = oAct;
+            if (oDefRev >= 0) revOpp = Math.max(revOpp, oDefRev + 1);
             const uDef = findIdx(uSpecs, ev.defenderPokemon);
             if (uDef >= 0) st.uIdx = uDef;
           }
@@ -9297,7 +9320,12 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
           const aliveO = [0, 1, 2].find(oi => oi < oSpecs.length && (st.oHp[oi] || 0) > 0);
           if (aliveO !== undefined) st.oIdx = aliveO;
         }
-        const preSt = { uIdx: st.uIdx, oIdx: st.oIdx, uHp: [...st.uHp], oHp: [...st.oHp], uE: [...st.uE], oE: [...st.oE], uSh: st.uSh, oSh: st.oSh, uSwSec: st.uSwSec, oSwSec: st.oSwSec };
+        const preSt = cloneWatchSt(st, revOpp);
+        if (it.tU === 'CHARGED_ATTACK') {
+          if (it.aL === 'user' && typeof ev.preThrowEnergy === 'number') preSt.uE[preSt.uIdx] = ev.preThrowEnergy;
+          if (it.aL === 'opp' && typeof ev.hpBeforePct === 'number') preSt.uHp[preSt.uIdx] = ev.hpBeforePct;
+          if (it.aL === 'user' && typeof ev.hpBeforePct === 'number') preSt.oHp[preSt.oIdx] = ev.hpBeforePct;
+        }
         const candOpp = it.aL === 'opp' ? (ev.pokemonIn || ev.activePokemon || '') : (ev.defenderPokemon || '');
         const oM = findIdx(oSpecs, candOpp);
         if (oM >= 0 && oM + 1 > revOpp) revOpp = oM + 1;
@@ -9328,9 +9356,10 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
         if (it.tU === 'CHARGED_ATTACK' || it.tU === 'SWAP' || it.tU === 'FAINT') {
           curve.push({ tSec: Number(it.t.toFixed(1)), wBlind: postP.wBlind, wFog: postP.wFog, wHind: postP.wHind });
         }
+        const infAddedStart = infs.length;
         if (!it.isSynthKo && it.tU === 'CHARGED_ATTACK' && it.aL === 'opp' && preSt.uSh > 0) {
           const mvNm = ev.inferredMoveName || 'Charged Move', didSh = Boolean(ev.shielded);
-          const altSt = { ...st, uHp: [...st.uHp], oHp: [...st.oHp], uE: [...st.uE], oE: [...st.oE] };
+          const altSt = cloneWatchSt(st, revOpp);
           const hpB = typeof ev.hpBeforePct === 'number' ? ev.hpBeforePct : preSt.uHp[preSt.uIdx];
           if (didSh) {
             const dPct = (typeof ev.expectedMoveDmgPct === 'number' && ev.expectedMoveDmgPct > 0) ? ev.expectedMoveDmgPct : calcChargedDmgPct(oSpecs[preSt.oIdx].meta, uSpecs[preSt.uIdx].meta, mvNm, oSpecs[preSt.oIdx].isShadow, uSpecs[preSt.uIdx].isShadow, 0, 0).pct;
@@ -9344,22 +9373,46 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
           const altP = evalDual(altSt);
           const dFog = Number((postP.wFog - altP.wFog).toFixed(4));
           const dHind = Number((postP.wHind - altP.wHind).toFixed(4));
+          if (!didSh && (Math.abs(dFog) < 0.09 || dFog < -0.02)) {
+            if (!bestSubUnsh || dFog < bestSubUnsh.deltaFog) {
+              bestSubUnsh = { id: 'infsh_' + (infCounter++), tSec: Number(it.t.toFixed(1)), kind: 'NO_SHIELD', verdict: 'INACCURACY', badge: '?!', deltaFog: Math.min(-0.08, dFog), deltaHind: Math.min(-0.08, dHind), wAfterFog: postP.wFog, actualSummary: 'Tanked ' + mvNm + ' holding shield', bestAltSummary: 'Shield (' + Math.round(altP.wFog * 100) + '% EV)', preSt: cloneWatchSt(preSt, revOpp) };
+            }
+          }
           if (Math.max(Math.abs(dFog), Math.abs(dHind)) >= 0.09) {
             const verdict = dFog <= -0.18 ? 'BLUNDER' : dFog <= -0.10 ? 'INACCURACY' : (dFog >= -0.05 && dHind <= -0.18) ? 'SOUND_EV_PUNISH' : dFog >= 0.15 ? 'BRILLIANT' : 'GOOD_PIVOT';
             const badge = verdict === 'BLUNDER' ? '??' : verdict === 'INACCURACY' ? '?!' : verdict === 'SOUND_EV_PUNISH' ? '🎲' : verdict === 'BRILLIANT' ? '!!' : '!';
-            infs.push({ id: 'inf_' + i, tSec: Number(it.t.toFixed(1)), kind: didSh ? 'SHIELD' : 'NO_SHIELD', verdict, badge, deltaFog: dFog, deltaHind: dHind, wAfterFog: postP.wFog, actualSummary: (didSh ? 'Shielded ' : 'Tanked ') + mvNm, bestAltSummary: didSh ? 'Save shield (' + Math.round(altP.wFog * 100) + '% EV)' : 'Shield (' + Math.round(altP.wFog * 100) + '% EV)' });
+            infs.push({ id: 'inf_' + (infCounter++), tSec: Number(it.t.toFixed(1)), kind: didSh ? 'SHIELD' : 'NO_SHIELD', verdict, badge, deltaFog: dFog, deltaHind: dHind, wAfterFog: postP.wFog, actualSummary: (didSh ? 'Shielded ' : 'Tanked ') + mvNm, bestAltSummary: didSh ? 'Save shield (' + Math.round(altP.wFog * 100) + '% EV)' : 'Shield (' + Math.round(altP.wFog * 100) + '% EV)', preSt: cloneWatchSt(preSt, revOpp) });
           }
         } else if (!it.isSynthKo && it.tU === 'CHARGED_ATTACK' && it.aL === 'user') {
           const th = timingByT.get(Math.round(it.t * 10));
-          if (th && (th.verdict === 'ALIGNMENT_LEAK' || th.verdict === 'SUBOPTIMAL') && th.avoidableTurnsLeaked >= 2) {
+          const mvNmU = ev.inferredMoveName || 'Charged Attack';
+          const oHpB = typeof ev.hpBeforePct === 'number' ? ev.hpBeforePct : (preSt.oHp[preSt.oIdx] || 100);
+          let pushedOverfarm = false;
+          if (oHpB <= 28 && preSt.oHp[preSt.oIdx] > 0) {
+            const uSpF = uSpecs[preSt.uIdx] || uSpecs[0];
+            const farmSt = cloneWatchSt(preSt, revOpp);
+            farmSt.uE[farmSt.uIdx] = Math.min(100, (farmSt.uE[farmSt.uIdx] || 0) + 2 * (uSpF.fastEnergy || 7));
+            farmSt.oHp[farmSt.oIdx] = 0;
+            farmSt.oE[farmSt.oIdx] = 0;
+            const nxO = farmSt.oHp.findIndex((h, oi) => oi !== farmSt.oIdx && h > 0);
+            if (nxO >= 0) farmSt.oIdx = nxO;
+            const farmP = evalDual(farmSt);
+            if (farmP.wFog - postP.wFog >= 0.08) {
+              const dfFarm = Number((postP.wFog - farmP.wFog).toFixed(4));
+              const dhFarm = Number((postP.wHind - farmP.wFog).toFixed(4));
+              infs.push({ id: 'inffm_' + (infCounter++), tSec: Number(it.t.toFixed(1)), kind: 'CHARGED_THROW', verdict: dfFarm <= -0.15 ? 'BLUNDER' : 'INACCURACY', badge: dfFarm <= -0.15 ? '??' : '?!', deltaFog: dfFarm, deltaHind: dhFarm, wAfterFog: postP.wFog, actualSummary: 'Threw ' + mvNmU + ' (' + oHpB + '% HP Opp) — missed Farm-Down', bestAltSummary: 'Farm Down & bank energy (' + Math.round(farmP.wFog * 100) + '% EV)', preSt: cloneWatchSt(preSt, revOpp) });
+              pushedOverfarm = true;
+            }
+          }
+          if (!pushedOverfarm && th && (th.verdict === 'ALIGNMENT_LEAK' || th.verdict === 'SUBOPTIMAL') && th.avoidableTurnsLeaked >= 2) {
             const oSp = findSpec(oSpecs, th.oppSpecies);
             const lkE = Math.round((th.avoidableTurnsLeaked / Math.max(1, oSp.fastTurns)) * oSp.fastEnergy);
-            const altSt = { ...st, uHp: [...st.uHp], oHp: [...st.oHp], uE: [...st.uE], oE: [...st.oE] };
+            const altSt = cloneWatchSt(st, revOpp);
             altSt.oE[altSt.oIdx] = Math.max(0, (altSt.oE[altSt.oIdx] || 0) - lkE);
             const altP = evalDual(altSt);
             const dFog = Math.min(-0.08, Number((postP.wFog - altP.wFog).toFixed(4)));
             const dHind = Math.min(-0.08, Number((postP.wHind - altP.wHind).toFixed(4)));
-            infs.push({ id: 'inft_' + i, tSec: Number(it.t.toFixed(1)), kind: 'CHARGED_THROW', verdict: dFog <= -0.18 ? 'BLUNDER' : 'INACCURACY', badge: dFog <= -0.18 ? '??' : '?!', deltaFog: dFog, deltaHind: dHind, wAfterFog: postP.wFog, actualSummary: 'Threw ' + th.moveName + ' on align (-' + th.avoidableTurnsLeaked + 'T)', bestAltSummary: 'Wait 1 fast (#' + (th.tapsInPhase + 1) + ')' });
+            infs.push({ id: 'inft_' + (infCounter++), tSec: Number(it.t.toFixed(1)), kind: 'CHARGED_THROW', verdict: dFog <= -0.18 ? 'BLUNDER' : 'INACCURACY', badge: dFog <= -0.18 ? '??' : '?!', deltaFog: dFog, deltaHind: dHind, wAfterFog: postP.wFog, actualSummary: 'Threw ' + th.moveName + ' on align (-' + th.avoidableTurnsLeaked + 'T)', bestAltSummary: 'Optimal tap #' + (th.tapsInPhase + 1) + ' (' + Math.round(altP.wFog * 100) + '% EV)', preSt: cloneWatchSt(preSt, revOpp) });
           }
         } else if (it.tU === 'SWAP' && it.aL === 'user' && uSpecs.length >= 2) {
           const chosenIdx = st.uIdx;
@@ -9379,15 +9432,33 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
             if (Math.max(Math.abs(dFog), Math.abs(dHind)) >= 0.10) {
               const verdict = dFog <= -0.18 ? 'BLUNDER' : dFog <= -0.10 ? 'INACCURACY' : (dFog >= -0.05 && dHind <= -0.18) ? 'SOUND_EV_PUNISH' : dFog >= 0.15 ? 'BRILLIANT' : 'GOOD_PIVOT';
               const badge = verdict === 'BLUNDER' ? '??' : verdict === 'INACCURACY' ? '?!' : verdict === 'SOUND_EV_PUNISH' ? '🎲' : verdict === 'BRILLIANT' ? '!!' : '!';
-              infs.push({ id: 'infsw_' + i, tSec: Number(it.t.toFixed(1)), kind: 'SWAP', verdict, badge, deltaFog: dFog, deltaHind: dHind, wAfterFog: postP.wFog, actualSummary: 'Swapped to ' + uSpecs[chosenIdx].name + ' vs ' + (oSpecs[st.oIdx] || oSpecs[0]).name, bestAltSummary: bestAltLbl + ' (' + Math.round(bestAlt.wFog * 100) + '% EV)' });
+              infs.push({ id: 'infsw_' + (infCounter++), tSec: Number(it.t.toFixed(1)), kind: 'SWAP', verdict, badge, deltaFog: dFog, deltaHind: dHind, wAfterFog: postP.wFog, actualSummary: 'Swapped to ' + uSpecs[chosenIdx].name + ' vs ' + (oSpecs[st.oIdx] || oSpecs[0]).name, bestAltSummary: bestAltLbl + ' (' + Math.round(bestAlt.wFog * 100) + '% EV)', preSt: cloneWatchSt(preSt, revOpp) });
             }
+          }
+        }
+        const curveJump = Math.abs(postP.wFog - prevP.wFog);
+        if (infs.length === infAddedStart && !it.isSynthKo && curveJump >= 0.10) {
+          const decSt = (it.tU === 'SWAP' && it.aL === 'opp') ? cloneWatchSt(st, revOpp) : cloneWatchSt(preSt, revOpp);
+          const ctxK = it.tU === 'SWAP' ? 'SWAP' : (it.aL === 'opp' ? 'OPP_CHARGED' : 'CHARGED_THROW');
+          const candBr = evaluateWatchWhatIfBranches({ uSpecs, oSpecs, revOpp: decSt.revOpp || revOpp, st: decSt, effSec: it.t, contextKind: ctxK });
+          const topBr = candBr[0];
+          const altGap = topBr ? (topBr.wFog - postP.wFog) : 0;
+          if (topBr && Math.abs(altGap) >= 0.06) {
+            const isDrop = postP.wFog < prevP.wFog && altGap >= 0.06;
+            const dFogS = isDrop ? Number((-altGap).toFixed(4)) : Number((postP.wFog - prevP.wFog).toFixed(4));
+            const vS = isDrop ? (altGap >= 0.16 ? 'BLUNDER' : 'INACCURACY') : (dFogS >= 0.15 ? 'BRILLIANT' : 'GOOD_PIVOT');
+            const bS = vS === 'BLUNDER' ? '??' : vS === 'INACCURACY' ? '?!' : vS === 'BRILLIANT' ? '!!' : '!';
+            infs.push({ id: 'infshrp_' + (infCounter++), tSec: Number(it.t.toFixed(1)), kind: it.tU === 'SWAP' ? 'SWAP' : 'CHARGED_THROW', verdict: vS, badge: bS, deltaFog: dFogS, deltaHind: dFogS, wAfterFog: postP.wFog, actualSummary: (isDrop ? 'Sharp EV drop (' : 'Sharp momentum swing (') + Math.round(prevP.wFog * 100) + '%→' + Math.round(postP.wFog * 100) + '%)', bestAltSummary: topBr.label + ' (' + Math.round(topBr.wFog * 100) + '% EV)', preSt: decSt });
           }
         }
         prevP = postP;
       }
+      if (st.uSh >= 1 && bestSubUnsh && !infs.some(x => x.kind === 'NO_SHIELD' && Math.abs(x.tSec - bestSubUnsh.tSec) < 1.0)) {
+        infs.push(bestSubUnsh);
+      }
       const isWinRes = String((summaryHeader && summaryHeader.result) || '${result}').toUpperCase().includes('WIN');
       curve.push({ tSec: Number(maxT.toFixed(1)), wBlind: isWinRes ? 1 : 0, wFog: isWinRes ? 1 : 0, wHind: isWinRes ? 1 : 0 });
-      const topInfs = infs.sort((a, b) => Math.max(Math.abs(b.deltaFog), Math.abs(b.deltaHind) * 0.85) - Math.max(Math.abs(a.deltaFog), Math.abs(a.deltaHind) * 0.85)).slice(0, 3).sort((a, b) => a.tSec - b.tSec);
+      const topInfs = infs.sort((a, b) => Math.max(Math.abs(b.deltaFog), Math.abs(b.deltaHind) * 0.85) - Math.max(Math.abs(a.deltaFog), Math.abs(a.deltaHind) * 0.85)).slice(0, 6).sort((a, b) => a.tSec - b.tSec);
       const annotations = [];
       for (const inf of topInfs) {
         const dp = Math.round(inf.deltaFog * 100);
@@ -9405,14 +9476,14 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
         }
       }
       annotations.sort((a, b) => a.tSec - b.tSec);
-      watchCoachAudit = { moveTiming: { grade, pct, optimalCount: optCnt, tacticalCount: tactCnt, eligibleCount: elig, avoidableTurnsLeaked: totLeaked, freeTurnsDenied: totDenied, throws }, winProbCurve: curve, inflections: topInfs, annotations, maxT };
+      watchCoachAudit = { moveTiming: { grade, pct, optimalCount: optCnt, tacticalCount: tactCnt, eligibleCount: elig, avoidableTurnsLeaked: totLeaked, freeTurnsDenied: totDenied, throws }, winProbCurve: curve, inflections: topInfs, annotations, maxT, uSpecs, oSpecs };
     }
 
     function watchInfSwing(inf) {
       return Math.max(Math.abs(Number(inf && inf.deltaFog) || 0), Math.abs(Number(inf && inf.deltaHind) || 0) * 0.85);
     }
     function getWatchMaxUnlockedInfs() {
-      if (HAS_SHARER_FULL_COACH) return 4;
+      if (HAS_SHARER_FULL_COACH) return 6;
       if (HAS_SHARER_TIMING) return 1;
       return (summaryHeader && Number(summaryHeader.gblSetSlotIndex) === 1) ? 1 : 0;
     }
@@ -9714,6 +9785,35 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
         fSt.uE[uIdx] = Math.min(100, (fSt.uE[uIdx] || 0) + 2 * (uMon.fastEnergy || 7));
         const fp = evalDual(fSt, false);
         out.push({ label: '🔋 Farm +2 ' + uMon.fastMove, detail: uMon.name + ' reaches ' + fSt.uE[uIdx] + 'E', wFog: fp.wFog, wHind: fp.wHind, st: fSt });
+        if ((st.oHp[oIdx] || 0) <= 32) {
+          const fdSt = cloneSt(st);
+          fdSt.oHp[oIdx] = 0;
+          fdSt.oE[oIdx] = 0;
+          const nxO = fdSt.oHp.findIndex((h, oi) => oi !== oIdx && oi < fullPool.length && h > 0);
+          if (nxO >= 0) fdSt.oIdx = nxO;
+          fdSt.uE[uIdx] = Math.min(100, (fdSt.uE[uIdx] || 0) + 2 * (uMon.fastEnergy || 7));
+          const fdp = evalDual(fdSt, false);
+          out.push({ label: '🔋 Farm Down & Bank Energy', detail: 'Save energy -> ' + fdSt.uE[uIdx] + 'E into next Opp', wFog: fdp.wFog, wHind: fdp.wHind, st: fdSt });
+        }
+        if ((uMon.fastTurns || 2) !== (oMon.fastTurns || 2)) {
+          const optMv = uMon.c1 || 'Charged Attack';
+          const optMStats = lookupChargedStats(optMv, uMon.meta.types[0]);
+          const optCost = Math.max(35, Math.min(100, optMStats.energy || 45));
+          if ((st.uE[uIdx] || 0) >= optCost) {
+            const optSt = cloneSt(st);
+            optSt.uE[uIdx] = Math.max(0, (optSt.uE[uIdx] || 0) - optCost);
+            optSt.oE[oIdx] = Math.max(0, (optSt.oE[oIdx] || 0) - (oMon.fastEnergy || 7));
+            const optD = calcChargedDmgPct(uMon.meta, oMon.meta, optMv, uMon.isShadow, oMon.isShadow, 0, 0).pct;
+            if (optSt.oSh <= 0) optSt.oHp[oIdx] = Math.max(0, optSt.oHp[oIdx] - optD);
+            else { optSt.oSh = Math.max(0, optSt.oSh - 1); optSt.oHp[oIdx] = Math.max(1, optSt.oHp[oIdx] - 1); }
+            const optP = evalDual(optSt, false);
+            out.push({ label: '⏱️ Optimal Tap (Deny Sneak)', detail: optMv + ' on clean alignment', wFog: optP.wFog, wHind: optP.wHind, st: optSt });
+          }
+        }
+      }
+      if (snap && snap.contextKind === 'SWAP') {
+        const stayP = evalDual(st, false);
+        out.push({ label: '🛑 Stay in with ' + uMon.name, detail: 'Hold switch clock & pressure', wFog: stayP.wFog, wHind: stayP.wHind, st: cloneSt(st) });
       }
       if (st.uSwSec <= 0 && uSpecs.length >= 2) {
         for (let bi = 0; bi < Math.min(3, uSpecs.length); bi++) {
@@ -9893,6 +9993,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
     }
     function clearWatchWhatIfOverlay() {
       isWatchWhatIfOpen = false;
+      activeWatchWhatIfTpId = null;
       activeWatchWhatIfCurve = [];
       activeWatchWhatIfSummary = '';
       renderWatchWhatIfDrawer();
@@ -10367,6 +10468,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
             coachChips.push({
               sec: inf.tSec,
               kind: chipKind,
+              inf,
               label: shortAct + ' @' + Math.round(inf.tSec) + 's (' + (pct >= 0 ? '+' : '') + pct + '%' + (isSound ? ' Hind' : '') + ')'
             });
           }
@@ -10382,7 +10484,47 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
             }
           }
           coachChips.sort((a, b) => a.sec - b.sec);
-          for (const cc of coachChips.slice(0, 8)) {
+          for (const cc of coachChips.slice(0, 10)) {
+            if (cc.kind !== 'timing' && cc.inf && cc.inf.preSt && CAN_VIEWER_USE_WHATIF && watchCoachAudit.uSpecs) {
+              const tpSnap = { uSpecs: watchCoachAudit.uSpecs, oSpecs: watchCoachAudit.oSpecs, revOpp: cc.inf.preSt.revOpp || 2, st: cc.inf.preSt, effSec: cc.inf.tSec, contextKind: cc.inf.kind };
+              const tpBranches = evaluateWatchWhatIfBranches(tpSnap);
+              const actLower = String(cc.inf.actualSummary || '').toLowerCase();
+              const bestAlt = tpBranches.find(b => !actLower.includes(String(b.label || '').toLowerCase().slice(2, 10))) || tpBranches[0] || null;
+              if (bestAlt && bestAlt.st) {
+                const wrap = document.createElement('span');
+                wrap.style.cssText = 'display:inline-flex;align-items:center;gap:3px;flex-wrap:wrap;';
+                addChip(wrap, cc.label, Math.max(0, cc.sec - 2.0), cc.sec, cc.kind, false);
+                const altBtn = document.createElement('button');
+                altBtn.type = 'button';
+                altBtn.className = 'watch-sim-btn';
+                const isActTp = activeWatchWhatIfTpId === cc.inf.id;
+                const dPct = Math.round((bestAlt.wFog - (cc.inf.wAfterFog || 0.5)) * 100);
+                const dStr = (dPct >= 0 ? '+' : '') + dPct + '%';
+                altBtn.style.cssText = isActTp
+                  ? 'background:rgba(217,119,6,0.92);border-color:#fde68a;color:#fef3c7;font-size:10px;padding:2px 6px;'
+                  : 'background:rgba(120,53,15,0.55);border-color:rgba(251,191,36,0.5);color:#fde68a;font-size:10px;padding:2px 6px;';
+                altBtn.textContent = '🔀 Alt: ' + bestAlt.label + ' (' + dStr + ')';
+                altBtn.onclick = () => {
+                  if (activeWatchWhatIfTpId === cc.inf.id) {
+                    activeWatchWhatIfTpId = null;
+                    activeWatchWhatIfCurve = [];
+                    activeWatchWhatIfSummary = '';
+                  } else {
+                    const simR = simulateWatchWhatIfForwardCurve(tpSnap, bestAlt.st, watchSparkMaxT || 90, cc.inf.wAfterFog || bestAlt.wFog);
+                    activeWatchWhatIfTpId = cc.inf.id;
+                    activeWatchWhatIfCurve = simR.points;
+                    activeWatchWhatIfPositive = dPct >= 0;
+                    activeWatchWhatIfSummary = bestAlt.label + ' (' + dStr + ' → Proj ' + Math.round(simR.endW * 100) + '%)';
+                  }
+                  renderWatchCoachStrip();
+                  buildEventChips();
+                };
+                wrap.appendChild(altBtn);
+                tpContainer.appendChild(wrap);
+                tpCount++;
+                continue;
+              }
+            }
             addChip(tpContainer, cc.label, Math.max(0, cc.sec - 2.0), cc.sec, cc.kind, false);
             tpCount++;
           }
@@ -11990,7 +12132,7 @@ async function computeHmacSha256Hex(secret, payload) {
 }
 
 function renderDownloadLandingPage(origin, releaseInfo, apkDownloadUrl) {
-  const ver = escapeHtml(releaseInfo.versionName || 'v8.08');
+  const ver = escapeHtml(releaseInfo.versionName || 'v8.10');
   const size = escapeHtml(releaseInfo.assetSizeMb || '');
   const directHref = escapeHtml(apkDownloadUrl || '?direct=1');
   const dlWatermarkMap = buildWorkerWatermarkSvgMap();
@@ -12689,7 +12831,7 @@ self.addEventListener('fetch', (e) => {
           : 'https://api.github.com/repos/sportsfan986/silphscope-pvp/releases/latest';
         const ghHeaders = {
           Accept: 'application/vnd.github+json',
-          'User-Agent': 'SilphScope-PvP-Version-Check/8.08',
+          'User-Agent': 'SilphScope-PvP-Version-Check/8.10',
         };
         if (env.GITHUB_PUBLIC_READ_TOKEN) {
           ghHeaders.Authorization = `Bearer ${env.GITHUB_PUBLIC_READ_TOKEN}`;
@@ -12863,8 +13005,8 @@ self.addEventListener('fetch', (e) => {
         ? `https://github.com/sportsfan986/silphscope-pvp/releases/download/${encodeURIComponent(pinnedTag)}/silphscope-pvp-${encodeURIComponent(pinnedTag)}.apk`
         : 'https://github.com/sportsfan986/silphscope-pvp/releases/latest';
       const releaseInfo = {
-        versionName: 'v8.08',
-        releaseTitle: 'SilphScope PvP v8.08',
+        versionName: 'v8.10',
+        releaseTitle: 'SilphScope PvP v8.10',
         publishedAt: '',
         assetSizeMb: '',
       };

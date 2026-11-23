@@ -1756,6 +1756,11 @@
             background: transparent !important;
         }
 
+        body.universal-transparency .postbattle-summary-card {
+            background: rgba(2, 6, 23, 0.34);
+            text-shadow: 0 1px 2px rgba(0, 0, 0, 0.92);
+        }
+
         /* v8.05: Pre-Battle Common Lead Advice Card (auto-hides on 3-2-1 countdown detection) */
         .prebattle-lead-card {
             display: flex;
@@ -1806,6 +1811,158 @@
             line-height: 1.22;
             white-space: normal;
             word-break: break-word;
+        }
+        .pb-team-rem-box {
+            display: flex;
+            flex-direction: column;
+            gap: 1px;
+            padding: 1.5px 4px;
+            border-radius: 3px;
+            background: rgba(30, 27, 75, 0.38);
+            border: 1px solid rgba(129, 140, 248, 0.32);
+            font-size: 6.6px;
+            font-weight: 700;
+            color: #c7d2fe;
+            line-height: 1.2;
+        }
+        .pb-team-rem-line {
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .postbattle-summary-card {
+            display: flex;
+            flex-direction: column;
+            gap: 2.5px;
+            margin-top: 2px;
+            padding: 4px 5px;
+            border-radius: 5px;
+            background: rgba(2, 6, 23, var(--subpanel-bg-alpha, 0.72));
+            border: 1px solid rgba(var(--panel-border-rgb, 56, 189, 248), 0.42);
+        }
+        .pbs-hdr {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 4px;
+            font-size: 7.4px;
+            font-weight: 900;
+        }
+        .pbs-hdr-left {
+            display: flex;
+            align-items: center;
+            gap: 3px;
+            min-width: 0;
+            overflow: hidden;
+        }
+        .pbs-res-badge {
+            padding: 0.5px 3.5px;
+            border-radius: 3px;
+            font-size: 6.8px;
+            font-weight: 900;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            flex-shrink: 0;
+        }
+        .pbs-res-badge.win { background: rgba(6, 95, 70, 0.88); color: #6ee7b7; border: 1px solid rgba(52, 211, 153, 0.75); }
+        .pbs-res-badge.loss { background: rgba(136, 19, 55, 0.88); color: #fecdd3; border: 1px solid rgba(251, 113, 133, 0.75); }
+        .pbs-meta {
+            color: #e2e8f0;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .pbs-grade-pill {
+            font-size: 6.7px;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            color: #fde68a;
+            white-space: nowrap;
+            flex-shrink: 0;
+        }
+        .pbs-close-btn {
+            background: rgba(148, 163, 184, 0.18);
+            border: 1px solid rgba(148, 163, 184, 0.35);
+            color: #cbd5e1;
+            border-radius: 3px;
+            padding: 0 4px;
+            font-size: 7px;
+            font-weight: 800;
+            cursor: pointer;
+            flex-shrink: 0;
+        }
+        .pbs-chart-wrap {
+            position: relative;
+            width: 100%;
+            height: 52px;
+            border-radius: 3px;
+            background: rgba(2, 6, 23, 0.35);
+            border: 1px solid rgba(148, 163, 184, 0.16);
+            overflow: hidden;
+        }
+        .pbs-chart-legend {
+            position: absolute;
+            top: 1px;
+            left: 3px;
+            right: 3px;
+            display: flex;
+            justify-content: space-between;
+            font-size: 5.8px;
+            font-weight: 800;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            pointer-events: none;
+        }
+        .pbs-tp-list {
+            display: flex;
+            flex-direction: column;
+            gap: 1.5px;
+        }
+        .pbs-tp-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 3px;
+            padding: 1.5px 3.5px;
+            border-radius: 3px;
+            background: rgba(15, 23, 42, 0.48);
+            border: 1px solid rgba(148, 163, 184, 0.16);
+            font-size: 6.8px;
+        }
+        .pbs-tp-lbl {
+            color: #f1f5f9;
+            font-weight: 800;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            min-width: 0;
+        }
+        .pbs-alt-btn {
+            background: rgba(120, 53, 15, 0.45);
+            border: 1px solid rgba(251, 191, 36, 0.52);
+            color: #fde68a;
+            border-radius: 3px;
+            padding: 1px 4px;
+            font-size: 6.4px;
+            font-weight: 900;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            white-space: nowrap;
+            cursor: pointer;
+            flex-shrink: 0;
+        }
+        .pbs-alt-btn.active {
+            background: rgba(245, 158, 11, 0.85);
+            border-color: #fef08a;
+            color: #020617;
+        }
+        .pbs-bullets {
+            display: flex;
+            flex-direction: column;
+            gap: 1px;
+            padding-top: 1px;
+        }
+        .pbs-bullet {
+            font-size: 6.6px;
+            font-weight: 700;
+            color: #bae6fd;
+            line-height: 1.22;
         }
         .pb-lead-rows {
             display: flex;
@@ -2076,6 +2233,9 @@
                 <div id="auto-logged-tuning-btns" style="display:flex; gap:2.5px; align-items:center; flex-shrink:0;"></div>
             </div>
         </div>
+
+        <!-- v8.10: Transparent Post-Battle Summary + Inline What-If Sparkline (auto-hides on CHOOSE YOUR PARTY) -->
+        <div id="sky-postbattle-summary-card" class="postbattle-summary-card hidden"></div>
 
         <!-- v8.05: Pre-Battle Common Lead Advice Card (auto-dismissed on 3-2-1 countdown) -->
         <div id="sky-prebattle-lead-card" class="prebattle-lead-card hidden"></div>
@@ -3787,6 +3947,7 @@
         function undoAutoLoggedResult() {
             const bId = (battleData.autoLoggedBanner && battleData.autoLoggedBanner.battleId) ? battleData.autoLoggedBanner.battleId : "";
             battleData.autoLoggedBanner = null;
+            battleData.postBattleSummary = null;
             render();
             if (window.AndroidOverlay && window.AndroidOverlay.undoAutoLoggedBattle) {
                 window.AndroidOverlay.undoAutoLoggedBattle(bId);
@@ -3796,11 +3957,85 @@
 
         function dismissAutoLoggedBar() {
             battleData.autoLoggedBanner = null;
+            battleData.postBattleSummary = null;
             render();
             if (window.AndroidOverlay && window.AndroidOverlay.dismissAutoLoggedBanner) {
                 window.AndroidOverlay.dismissAutoLoggedBanner();
             }
             setTimeout(notifyHeight, 25);
+        }
+
+        window.postBattleSummaryState = { battleId: "", activeTpIdx: -1, dismissedBattleId: "" };
+
+        function selectPostBattleWhatIfTp(idx, ev) {
+            if (ev && ev.stopPropagation) ev.stopPropagation();
+            const cur = window.postBattleSummaryState.activeTpIdx;
+            window.postBattleSummaryState.activeTpIdx = (cur === idx) ? -1 : idx;
+            render();
+        }
+
+        function dismissPostBattleSummaryCard(ev) {
+            if (ev && ev.stopPropagation) ev.stopPropagation();
+            const curId = (battleData.postBattleSummary && battleData.postBattleSummary.battleId) ? String(battleData.postBattleSummary.battleId) : "";
+            window.postBattleSummaryState.dismissedBattleId = curId;
+            battleData.postBattleSummary = null;
+            render();
+            if (window.AndroidOverlay && window.AndroidOverlay.dismissPostBattleSummary) {
+                window.AndroidOverlay.dismissPostBattleSummary();
+            }
+            setTimeout(notifyHeight, 25);
+        }
+
+        function buildPostBattleSparklineSvgHtml(curve, turningPoints, activeTpIdx) {
+            const W = 220;
+            const H = 52;
+            const PAD_X = 4;
+            const PAD_Y = 5;
+            const pts = Array.isArray(curve) ? curve : [];
+            if (pts.length < 2) return "";
+            const tMin = Number(pts[0].t || 0);
+            const tMax = Math.max(tMin + 1, Number(pts[pts.length - 1].t || 1));
+            const xOf = (t) => (PAD_X + ((Number(t || 0) - tMin) / (tMax - tMin)) * (W - PAD_X * 2)).toFixed(1);
+            const yOf = (p) => (PAD_Y + (1 - Math.max(0, Math.min(1, Number(p || 0.5)))) * (H - PAD_Y * 2)).toFixed(1);
+
+            const blindPts = pts.filter((p) => typeof p.b === "number");
+            const blindPoly = blindPts.length >= 2
+                ? `<polyline fill="none" stroke="#94a3b8" stroke-opacity="0.58" stroke-width="1.1" stroke-dasharray="2,2" points="${blindPts.map((p) => `${xOf(p.t)},${yOf(p.b)}`).join(" ")}" />`
+                : "";
+            const hindPoly = `<polyline fill="none" stroke="#c084fc" stroke-opacity="0.82" stroke-width="1.3" points="${pts.map((p) => `${xOf(p.t)},${yOf(p.h)}`).join(" ")}" />`;
+
+            let fogSegs = "";
+            for (let i = 1; i < pts.length; i++) {
+                const a = pts[i - 1];
+                const b = pts[i];
+                const avg = (Number(a.f || 0.5) + Number(b.f || 0.5)) * 0.5;
+                const col = avg >= 0.60 ? "#34d399" : (avg >= 0.40 ? "#38bdf8" : "#fb7185");
+                fogSegs += `<line x1="${xOf(a.t)}" y1="${yOf(a.f)}" x2="${xOf(b.t)}" y2="${yOf(b.f)}" stroke="${col}" stroke-width="1.9" stroke-linecap="round" />`;
+            }
+
+            const activeTp = (Array.isArray(turningPoints) && activeTpIdx >= 0 && activeTpIdx < turningPoints.length)
+                ? turningPoints[activeTpIdx]
+                : null;
+            const wiPts = (activeTp && Array.isArray(activeTp.whatIfCurve)) ? activeTp.whatIfCurve : [];
+            const wiPoly = wiPts.length >= 2
+                ? `<polyline fill="none" stroke="#fbbf24" stroke-width="1.8" stroke-dasharray="3,2" points="${wiPts.map((p) => `${xOf(p.t)},${yOf(p.w)}`).join(" ")}" />`
+                : "";
+
+            const dotsHtml = (Array.isArray(turningPoints) ? turningPoints : []).map((tp, idx) => {
+                const tVal = Number(tp.tSec || 0);
+                let near = pts[0];
+                for (let j = 1; j < pts.length; j++) {
+                    if (Math.abs(Number(pts[j].t || 0) - tVal) < Math.abs(Number(near.t || 0) - tVal)) near = pts[j];
+                }
+                const isSel = idx === activeTpIdx;
+                const fill = isSel ? "#fbbf24" : ((tp.deltaFogPct || 0) < 0 ? "#fb7185" : "#34d399");
+                return `<circle cx="${xOf(tVal)}" cy="${yOf(near.f)}" r="${isSel ? 3.0 : 2.1}" fill="${fill}" stroke="#020617" stroke-width="0.8" />`;
+            }).join("");
+
+            return `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" preserveAspectRatio="none" style="display:block;">` +
+                `<line x1="0" y1="${(H * 0.5).toFixed(1)}" x2="${W}" y2="${(H * 0.5).toFixed(1)}" stroke="rgba(148,163,184,0.32)" stroke-width="0.8" stroke-dasharray="2,2" />` +
+                blindPoly + hindPoly + fogSegs + wiPoly + dotsHtml +
+                `</svg>`;
         }
 
         function onBattleLoggedToast(resultStr, leadStr) {
@@ -4321,6 +4556,65 @@
                 }
             }
 
+            const pbsCardEl = document.getElementById("sky-postbattle-summary-card");
+            if (pbsCardEl) {
+                const pbs = (!isBattleActive && !isReplay && !startBattleMenuOpen && !battleData.partyScannedForUpcomingBattle && battleData.postBattleSummary)
+                    ? battleData.postBattleSummary
+                    : null;
+                const pbsId = pbs ? String(pbs.battleId || "") : "";
+                if (pbs && pbsId && pbsId !== window.postBattleSummaryState.dismissedBattleId) {
+                    if (window.postBattleSummaryState.battleId !== pbsId) {
+                        window.postBattleSummaryState.battleId = pbsId;
+                        window.postBattleSummaryState.activeTpIdx = typeof pbs.defaultActiveTpIdx === "number" ? pbs.defaultActiveTpIdx : 0;
+                    }
+                    const wasPbsHidden = pbsCardEl.classList.contains("hidden");
+                    pbsCardEl.classList.remove("hidden");
+                    const resUpper = String(pbs.result || "WIN").toUpperCase();
+                    const resCls = resUpper === "WIN" ? "win" : "loss";
+                    const tpList = Array.isArray(pbs.turningPoints) ? pbs.turningPoints.slice(0, 3) : [];
+                    const actTpIdx = (window.postBattleSummaryState.activeTpIdx >= 0 && window.postBattleSummaryState.activeTpIdx < tpList.length)
+                        ? window.postBattleSummaryState.activeTpIdx
+                        : -1;
+                    const activeTpObj = actTpIdx >= 0 ? tpList[actTpIdx] : null;
+                    const svgHtml = buildPostBattleSparklineSvgHtml(pbs.curve, tpList, actTpIdx);
+                    const hasAltPlotted = !!(activeTpObj && Array.isArray(activeTpObj.whatIfCurve) && activeTpObj.whatIfCurve.length >= 2);
+                    const wiLegend = hasAltPlotted
+                        ? `<span style="color:#fbbf24;">--- Alt ${escapeHtml(String(activeTpObj.altLabel || ""))} (${Number(activeTpObj.altDeltaPct || 0) >= 0 ? "+" : ""}${Number(activeTpObj.altDeltaPct || 0)}%)</span>`
+                        : `<span style="color:#94a3b8;">Tap Alt below</span>`;
+                    const tpRowsHtml = tpList.map((tp, tIdx) => {
+                        const tSecInt = Math.round(Number(tp.tSec || 0));
+                        const dFog = Number(tp.deltaFogPct || 0);
+                        const dFogStr = `${dFog >= 0 ? "+" : ""}${dFog}%`;
+                        const altLbl = String(tp.altLabel || "");
+                        const altD = Number(tp.altDeltaPct || 0);
+                        const altDStr = `${altD >= 0 ? "+" : ""}${altD}%`;
+                        const hasWi = Array.isArray(tp.whatIfCurve) && tp.whatIfCurve.length >= 2;
+                        const btnHtml = (altLbl && hasWi)
+                            ? `<button type="button" class="pbs-alt-btn${actTpIdx === tIdx ? " active" : ""}" onclick="selectPostBattleWhatIfTp(${tIdx}, event)">🔀 ${escapeHtml(altLbl)} (${altDStr})</button>`
+                            : "";
+                        return `<div class="pbs-tp-row"><span class="pbs-tp-lbl">@${tSecInt}s ${escapeHtml(String(tp.shortLabel || "Key Turn"))} (${dFogStr})</span>${btnHtml}</div>`;
+                    }).join("");
+                    const bulletsHtml = (Array.isArray(pbs.teachableBullets) ? pbs.teachableBullets.slice(0, 2) : [])
+                        .map((b) => `<div class="pbs-bullet">${escapeHtml(String(b || ""))}</div>`)
+                        .join("");
+                    const pbsHtml =
+                        `<div class="pbs-hdr">` +
+                        `<div class="pbs-hdr-left"><span class="pbs-res-badge ${resCls}">${resUpper}</span><span class="pbs-meta">vs ${escapeHtml(String(pbs.oppSummary || "Opponent"))}</span></div>` +
+                        `<div style="display:flex;align-items:center;gap:4px;"><span class="pbs-grade-pill">Grd ${escapeHtml(String(pbs.battleGrade || "B"))} · ⏱️ ${escapeHtml(String(pbs.timingGrade || "N/A"))} (${Number(pbs.timingPct || 0)}%)</span><button type="button" class="pbs-close-btn" onclick="dismissPostBattleSummaryCard(event)" title="Hide Summary">✕</button></div>` +
+                        `</div>` +
+                        `<div class="pbs-chart-wrap">${svgHtml}<div class="pbs-chart-legend"><span style="color:#cbd5e1;"><span style="color:#34d399;">●</span>Fog <span style="color:#c084fc;">●</span>Hind <span style="color:#94a3b8;">--</span>Blind</span>${wiLegend}</div></div>` +
+                        (tpRowsHtml ? `<div class="pbs-tp-list">${tpRowsHtml}</div>` : "") +
+                        (bulletsHtml ? `<div class="pbs-bullets">${bulletsHtml}</div>` : "");
+                    const pbsChanged = setHtmlIfChanged(pbsCardEl, pbsHtml);
+                    if (wasPbsHidden || pbsChanged) scheduleNotifyHeight(true);
+                } else {
+                    const wasPbsShown = !pbsCardEl.classList.contains("hidden");
+                    pbsCardEl.classList.add("hidden");
+                    setHtmlIfChanged(pbsCardEl, "");
+                    if (wasPbsShown) scheduleNotifyHeight(true);
+                }
+            }
+
             const pSlotAtkArr = Array.isArray(battleData.playerSlotAtkStage) ? battleData.playerSlotAtkStage : [0, 0, 0];
             const pSlotDefArr = Array.isArray(battleData.playerSlotDefStage) ? battleData.playerSlotDefStage : [0, 0, 0];
             const pSlotDisgArr = Array.isArray(battleData.playerSlotDisguiseBusted) ? battleData.playerSlotDisguiseBusted : [false, false, false];
@@ -4776,6 +5070,10 @@
                         let bodyHtml = "";
                         if (!window.preBattleCardCollapsed) {
                             const cueHtml = pbData.nextSetCue ? `<div class="pb-lead-cue">${escapeHtml(pbData.nextSetCue)}</div>` : "";
+                            const remList = Array.isArray(pbData.teamReminders) ? pbData.teamReminders.filter(Boolean).slice(0, 3) : [];
+                            const remHtml = remList.length > 0
+                                ? `<div class="pb-team-rem-box">${remList.map((rm) => `<div class="pb-team-rem-line">${escapeHtml(rm)}</div>`).join("")}</div>`
+                                : "";
                             const rowsHtml = pbData.rows.map((r) => {
                                 const vStr = String(r.verdict || "NEU").toUpperCase();
                                 const vCls = r.isTroubleLead ? "trouble" : (vStr === "WIN" ? "win" : (vStr === "BAD" ? "bad" : "neu"));
@@ -4787,7 +5085,7 @@
                                 const rowCls = r.isTroubleLead ? "pb-lead-row is-trouble" : "pb-lead-row";
                                 return `<div class="${rowCls}" title="${escapeHtml(r.species || "")}: ${escapeHtml(actStr)} [${escapeHtml(shStr)}] (${escapeHtml(r.moveCountLabel || "")})"><div class="pb-lead-left"><span class="pb-verdict-badge ${vCls}">${escapeHtml(vText)}</span><span class="pb-species">${escapeHtml(r.species || "")}</span>${metaTag ? `<span class="pb-meta-tag">${escapeHtml(metaTag)}</span>` : ""}</div><span class="pb-move-cnt">${escapeHtml(r.moveCountLabel || "")}</span><span class="pb-act-badge ${actCls}">${escapeHtml(actStr)} [${escapeHtml(shStr)}]</span></div>`;
                             }).join("");
-                            bodyHtml = `${cueHtml}<div class="pb-lead-rows">${rowsHtml}</div>`;
+                            bodyHtml = `${cueHtml}${remHtml}<div class="pb-lead-rows">${rowsHtml}</div>`;
                         }
                         const pbChanged = setHtmlIfChanged(pbCardEl, hdrHtml + bodyHtml);
                         if (wasPbHidden || pbChanged) scheduleNotifyHeight(true);

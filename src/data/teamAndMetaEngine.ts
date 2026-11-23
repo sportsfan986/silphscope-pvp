@@ -6456,6 +6456,7 @@ export interface PreBattleLeadAdviceCard {
   activeLeadName: string;
   leagueShort: string;
   nextSetCue: string;
+  teamReminders?: string[];
   rows: PreBattleLeadAdviceRow[];
 }
 
@@ -6516,6 +6517,7 @@ export function computePreBattleLeadAdviceCard(params: {
     opponents: string[];
   }>;
   nextSetCue?: string | null;
+  teamReminders?: string[] | null;
   crowdSnapshot?: CrowdEloMetaSnapshotWeb | null;
   userElo?: number | null;
 }): PreBattleLeadAdviceCard | null {
@@ -6752,10 +6754,15 @@ export function computePreBattleLeadAdviceCard(params: {
     };
   });
 
+  const teamReminders: string[] = Array.isArray(params.teamReminders)
+    ? params.teamReminders.map((s) => String(s || "").trim()).filter(Boolean).slice(0, 3)
+    : [];
+
   return {
     activeLeadName: myLead.name,
     leagueShort,
     nextSetCue,
+    teamReminders,
     rows
   };
 }

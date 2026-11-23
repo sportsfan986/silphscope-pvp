@@ -193,7 +193,8 @@ import { MegaMetaText } from './components/MegaBadge';
 import {
   type BattleCoachAuditSummary,
   BattleQualityMetadata,
-  BattleTimelineEvent,
+  COACH_AUDIT_SCHEMA_VER,
+  type BattleTimelineEvent,
   type MidBattleCompactState,
   type MidBattleSimUrlPayload,
   type SetCoachAuditReport,
@@ -209,6 +210,8 @@ import {
   formatCoachTurningPointChipLabel,
   formatInflectionShortAction,
   formatSetMomentChipLabel,
+  getOptimalThrowTapSequence,
+  groupBattlesIntoCoachSetsAcrossDays,
   groupDayBattlesIntoCoachSets,
   migrateExistingBattleLogs,
   reparseAllCompletedBattleLogs,
@@ -2418,6 +2421,7 @@ export default function App() {
   const [selectedWhatIfBranchId, setSelectedWhatIfBranchId] = useState<string | null>(null);
   const [replayUniversalTrans, setReplayUniversalTrans] = useState<boolean>(true);
   const [playbookExpandedByPreset, setPlaybookExpandedByPreset] = useState<Record<string, boolean>>({});
+  const [expandedSetAuditIds, setExpandedSetAuditIds] = useState<Record<string, boolean>>({});
   const [whatIfCustomState, setWhatIfCustomState] = useState<MidBattleCompactState | null>(null);
   const [selfNoteOpen, setSelfNoteOpen] = useState(false);
   const [selfNoteSec, setSelfNoteSec] = useState('0');
@@ -4587,9 +4591,30 @@ export default function App() {
   );
 
   const handleReparseAllCompletedBattles = (silent: boolean = false) => {
-    const reparsedActive = reparseAllCompletedBattleLogs(battleLogs, presets, activeBattleLogStorageKey);
+    const aiTimelineMap = new Map<string, BattleTimelineEvent[]>();
+    try {
+      const addRecords = (recs: Array<{ battleId?: string; timelineEvents?: BattleTimelineEvent[] }>) => {
+        recs.forEach((r) => {
+          if (r?.battleId && Array.isArray(r.timelineEvents) && r.timelineEvents.length > 0) {
+            aiTimelineMap.set(r.battleId, r.timelineEvents);
+          }
+        });
+      };
+      addRecords(aiTrainingLogs);
+      const rawLocalAi = localStorage.getItem('gbl_ai_training_logs_v1');
+      if (rawLocalAi) {
+        const parsed = JSON.parse(rawLocalAi);
+        if (Array.isArray(parsed)) addRecords(parsed);
+      }
+    } catch {}
+    const reparsedActive = reparseAllCompletedBattleLogs(battleLogs, presets, activeBattleLogStorageKey, aiTimelineMap);
     setBattleLogs(reparsedActive);
-    const reparsedTrash = reparseAllCompletedBattleLogs(deletedBattlesTrash, presets, activeDeletedBattlesTrashStorageKey);
+    const reparsedTrash = reparseAllCompletedBattleLogs(
+      deletedBattlesTrash,
+      presets,
+      activeDeletedBattlesTrashStorageKey,
+      aiTimelineMap
+    );
     saveDeletedBattlesTrashToStorage(reparsedTrash);
     const agg = calculateAggregateWAE(reparsedActive, presets);
     const timeStr = new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
@@ -4616,6 +4641,13 @@ export default function App() {
       } catch {}
       return;
     }
+    try {
+      if (battleLogs.length > 0 && localStorage.getItem('silphscope_coach_schema_v3_reparsed') !== '1') {
+        localStorage.setItem('silphscope_coach_schema_v3_reparsed', '1');
+        handleReparseAllCompletedBattles(true);
+        return;
+      }
+    } catch {}
     const migActive = migrateExistingBattleLogs(battleLogs, presets, activeBattleLogStorageKey);
     if (migActive.didMigrate) {
       setBattleLogs(migActive.logs);
@@ -6021,6 +6053,7 @@ export default function App() {
             .every((nm, idx) => nm.toLowerCase() === activePreset.pokemon[idx].name.toLowerCase()))
     );
     let nextCue: string | null = null;
+    const teamReminders: string[] = [];
     if (pLogs.length >= 2) {
       const pb = computeTeamStrategyPlaybook({
         teamSlots: activePreset.pokemon.slice(0, 3).map((m) => m.name),
@@ -6030,17 +6063,37 @@ export default function App() {
           .sort((a, b) => (b.timestampMs || 0) - (a.timestampMs || 0))
           .map((b, bIdx) => ({
             ...b,
-            coachAudit: b.coachAudit || (bIdx < 25 ? resolveLogEntryCoachAudit(b, presets, null) : null)
+            coachAudit:
+              b.coachAudit && b.coachAudit.schemaVer >= COACH_AUDIT_SCHEMA_VER
+                ? b.coachAudit
+                : bIdx < 25
+                ? resolveLogEntryCoachAudit(b, presets, null)
+                : b.coachAudit || null
           }))
       });
       nextCue = pb?.nextSetCue || null;
+      if (pb) {
+        if (pb.shieldRuleLine?.trim()) {
+          const c = pb.shieldRuleLine.trim().replace(/^(?:🛡️|🛡)?\s*(Shield\s*Rule:\s*)?/i, '');
+          if (c) teamReminders.push(`🛡️ Shield: ${c.slice(0, 96)}`);
+        }
+        if (pb.leadPlanLine?.trim()) {
+          const c = pb.leadPlanLine.trim().replace(/^(?:🧭)?\s*(Lead\s*Plan:\s*)?/i, '');
+          if (c) teamReminders.push(`🧭 Plan: ${c.slice(0, 96)}`);
+        }
+        if (pb.timingAndThreatsLine?.trim()) {
+          const c = pb.timingAndThreatsLine.trim().replace(/^(?:⏱️|⏱)?\s*(Timing\s*&\s*Threats:\s*)?/i, '');
+          if (c) teamReminders.push(`⏱️ Watch: ${c.slice(0, 96)}`);
+        }
+      }
     }
     return computePreBattleLeadAdviceCard({
       preset: activePreset,
       activeUserSlotIdx: activeUserSlotIndex,
       seasonBattleLogs: battleLogs,
       matchedPresetLogs: pLogs,
-      nextSetCue: nextCue
+      nextSetCue: nextCue,
+      teamReminders: teamReminders.slice(0, 3)
     });
   }, [activePreset, activeUserSlotIndex, battleLogs, presets, isWaitingOpponent, scannedOpponents.length]);
 
@@ -6603,6 +6656,57 @@ export default function App() {
       isOpponentShadow
     );
   }, [userActivePokemon, activeOpponent, userFastMoveName, isUserShadow, isOpponentShadow]);
+
+  const activeWebTimingCoachHint: string | null = useMemo(() => {
+    if (
+      isWaitingOpponent ||
+      scannedOpponents.length === 0 ||
+      !userActivePokemon?.name ||
+      !activeOpponent?.name ||
+      userFastTurns === oppFastTurns ||
+      userFastTurns <= 0 ||
+      oppFastTurns <= 0
+    ) {
+      return null;
+    }
+    const curU = userActivePokemon.name.toLowerCase().trim();
+    const curO = activeOpponent.name.toLowerCase().trim();
+    const recent25 = [...battleLogs]
+      .sort((a, b) => (b.timestampMs || 0) - (a.timestampMs || 0))
+      .slice(0, 25);
+    let monLeaked = 0;
+    let turnLeaked = 0;
+    for (const b of recent25) {
+      const ths = b.coachAudit?.moveTiming?.throws || [];
+      for (const th of ths) {
+        if ((th.avoidableTurnsLeaked || 0) <= 0) continue;
+        const uT = th.userFastTurns || 0;
+        const oT = th.oppFastTurns || 0;
+        if (uT <= 0 || oT <= 0 || uT === oT) continue;
+        if (uT === userFastTurns && oT === oppFastTurns) {
+          turnLeaked += th.avoidableTurnsLeaked;
+        }
+        const uS = (th.userSpecies || '').toLowerCase().trim();
+        const oS = (th.oppSpecies || '').toLowerCase().trim();
+        if (uS && oS && uS === curU && oS === curO) {
+          monLeaked += th.avoidableTurnsLeaked;
+        }
+      }
+    }
+    const leaked = monLeaked >= 1 ? monLeaked : turnLeaked >= 2 ? turnLeaked : 0;
+    if (leaked <= 0) return null;
+    const optTaps = getOptimalThrowTapSequence(userFastTurns, oppFastTurns, 0, 2);
+    if (optTaps.length === 0) return null;
+    return `⏱️ Timing Coach (${userFastTurns}T vs ${oppFastTurns}T): Throw #${optTaps.join('/#')} (-${leaked}T leaked)`;
+  }, [
+    isWaitingOpponent,
+    scannedOpponents.length,
+    userActivePokemon,
+    activeOpponent,
+    userFastTurns,
+    oppFastTurns,
+    battleLogs
+  ]);
 
   const myCustomChargedMoves = useMemo(() => {
     return [
@@ -8364,7 +8468,7 @@ export default function App() {
                     backgroundColor: `${activeTheme.accentHex}1A`
                   }}
                 >
-                  v8.08 • Android Native Overlay
+                  v8.10 • Android Native Overlay
                 </span>
                 {/* Main Banner Active Mode Emblem & Badge (GBL Shield vs Battle Frontier Star Emblem) */}
                 <button
@@ -9463,6 +9567,11 @@ export default function App() {
                             <div className="text-[6.8px] text-cyan-200/95 font-bold truncate border-t border-white/10 pt-0.5">
                               {backlineLine2}
                             </div>
+                            {activeWebTimingCoachHint && timingState !== 'SHIELD_CALL' && timingState !== 'FARM_DOWN_SAFE' && (
+                              <div className="text-[6.6px] text-amber-300 font-extrabold truncate border-t border-amber-400/20 pt-0.5">
+                                {activeWebTimingCoachHint}
+                              </div>
+                            )}
                           </div>
                         );
                       })()}
@@ -9681,6 +9790,16 @@ export default function App() {
                                   {preBattleLeadAdviceCard.nextSetCue}
                                 </div>
                               )}
+                              {Array.isArray(preBattleLeadAdviceCard.teamReminders) &&
+                                preBattleLeadAdviceCard.teamReminders.length > 0 && (
+                                  <div className="flex flex-col gap-0.5 px-1.5 py-0.5 rounded bg-indigo-950/35 border border-indigo-400/30 text-indigo-100 text-[6.5px] leading-tight">
+                                    {preBattleLeadAdviceCard.teamReminders.map((rem, remIdx) => (
+                                      <div key={`pb-rem-${remIdx}`} className="truncate font-semibold">
+                                        {rem}
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
                               <div className="flex flex-col gap-0.5">
                                 {preBattleLeadAdviceCard.rows.map((r, rIdx) => {
                                   const metaTag = [r.shareLabel, !r.isTroubleLead ? r.recordLabel : '']
@@ -10839,6 +10958,11 @@ export default function App() {
                             <div className="text-[6.8px] text-cyan-200/95 font-bold truncate border-t border-white/10 pt-0.5">
                               {backlineLine2}
                             </div>
+                            {activeWebTimingCoachHint && timingState !== 'SHIELD_CALL' && timingState !== 'FARM_DOWN_SAFE' && (
+                              <div className="text-[6.6px] text-amber-300 font-extrabold truncate border-t border-amber-400/20 pt-0.5">
+                                {activeWebTimingCoachHint}
+                              </div>
+                            )}
                           </div>
                         );
                       })()}
@@ -14067,14 +14191,15 @@ export default function App() {
                           .map((b, bIdx) => ({
                             ...b,
                             coachAudit:
-                              b.coachAudit ||
-                              (bIdx < 25
+                              b.coachAudit && b.coachAudit.schemaVer >= COACH_AUDIT_SCHEMA_VER
+                                ? b.coachAudit
+                                : bIdx < 25
                                 ? resolveLogEntryCoachAudit(
                                     b,
                                     presets,
                                     presetsAiTimelineById.get(b.id) || null
-                                  )
-                                : null)
+                                  ) || b.coachAudit || null
+                                : b.coachAudit || null
                           }))
                       })
                     : null;
@@ -19163,8 +19288,11 @@ export default function App() {
           const coachAuditByEntryId = new Map<string, BattleCoachAuditSummary>();
           const spotlightInputs = filteredLogs.map((entry) => {
             const audit =
-              entry.coachAudit ||
-              resolveLogEntryCoachAudit(entry, presets, aiTimelineByBattleId.get(entry.id) || null);
+              entry.coachAudit && entry.coachAudit.schemaVer >= COACH_AUDIT_SCHEMA_VER
+                ? entry.coachAudit
+                : resolveLogEntryCoachAudit(entry, presets, aiTimelineByBattleId.get(entry.id) || null) ||
+                  entry.coachAudit ||
+                  null;
             if (audit) {
               coachAuditByEntryId.set(entry.id, audit);
             }
@@ -19175,6 +19303,33 @@ export default function App() {
             };
           });
           const freeSpotlightIds = computeFreeSetSpotlightIdsWeb(spotlightInputs);
+
+          // Group filtered logs into 5-battle Coach Sets globally so sets spanning midnight appear on each day
+          const globalCrossDaySets = groupBattlesIntoCoachSetsAcrossDays(filteredLogs, (e) =>
+            new Date(e.timestampMs).toLocaleDateString('en-US', {
+              month: 'short',
+              day: 'numeric',
+              year: 'numeric'
+            })
+          );
+          let prevGlobalSetReportWeb: SetCoachAuditReport | null = null;
+          const globalAuditedSets = globalCrossDaySets.flatMap((grp) => {
+            const entriesWithAudit: WebBattleLogEntry[] = grp.entries.map((ge) => ({
+              ...ge,
+              coachAudit: coachAuditByEntryId.get(ge.id) || ge.coachAudit || null
+            }));
+            const report = auditFiveBattleSet({
+              setId: grp.setId,
+              setNumberInDay: grp.setNumberByDay[grp.dayKeys[0] || ''] || 1,
+              entries: entriesWithAudit,
+              previousSetReport: prevGlobalSetReportWeb
+            });
+            if (report) {
+              prevGlobalSetReportWeb = report;
+              return [{ grp, entriesWithAudit, report }];
+            }
+            return [];
+          });
 
           // Group filtered logs by day for daily section headers with WAE
           const groupedByDay: Array<{ dayLabel: string; entries: WebBattleLogEntry[] }> = [];
@@ -20265,25 +20420,7 @@ export default function App() {
                           {(() => {
                             const daySetVis = resolveCoachingVisibility(webMembershipTier, false);
                             if (!daySetVis.canViewSetAudit && !daySetVis.showSetAuditTeaser) return null;
-                            let prevDaySetReport: SetCoachAuditReport | null = null;
-                            const daySets: Array<{
-                              grp: { setId: string; setNumberInDay: number; entries: WebBattleLogEntry[] };
-                              entriesWithAudit: WebBattleLogEntry[];
-                              report: SetCoachAuditReport;
-                            }> = groupDayBattlesIntoCoachSets(dayGroup.entries, dayGroup.dayLabel).flatMap((grp) => {
-                              const entriesWithAudit: WebBattleLogEntry[] = grp.entries.map((ge) => ({
-                                ...ge,
-                                coachAudit: coachAuditByEntryId.get(ge.id) || ge.coachAudit || null
-                              }));
-                              const report = auditFiveBattleSet({
-                                setId: grp.setId,
-                                setNumberInDay: grp.setNumberInDay,
-                                entries: entriesWithAudit,
-                                previousSetReport: prevDaySetReport
-                              });
-                              if (report) prevDaySetReport = report;
-                              return report ? [{ grp, entriesWithAudit, report }] : [];
-                            });
+                            const daySets = globalAuditedSets.filter(({ grp }) => grp.dayKeys.includes(dayGroup.dayLabel));
                             if (daySets.length === 0) return null;
 
                             if (daySetVis.canViewSetAudit) {
@@ -20291,16 +20428,27 @@ export default function App() {
                                 <div className="space-y-2">
                                   {daySets.map(({ grp, entriesWithAudit, report: rep }) => {
                                     const shareMsg = setShareStatusMsg[rep.setId];
+                                    const setNumForDay = grp.setNumberByDay[dayGroup.dayLabel] || rep.setNumberInDay;
+                                    const isSetExpanded = !!expandedSetAuditIds[rep.setId];
+                                    const spanBadgeText =
+                                      grp.spansMultipleDays && grp.dayKeys.length >= 2
+                                        ? `🌙 Spans ${grp.dayKeys[0].split(',')[0]}–${grp.dayKeys[grp.dayKeys.length - 1].split(',')[0]}`
+                                        : '';
                                     return (
                                       <div
-                                        key={rep.setId}
+                                        key={`${dayGroup.dayLabel}_${rep.setId}`}
                                         className="rounded-xl border border-amber-400/35 bg-slate-950/90 p-3 space-y-2 text-xs shadow-lg"
                                       >
                                         <div className="flex items-center justify-between gap-2 flex-wrap">
                                           <div className="flex items-center gap-2 flex-wrap">
                                             <span className="px-2 py-0.5 rounded-md font-extrabold text-[10.5px] bg-amber-500/20 text-amber-200 border border-amber-400/40">
-                                              🎓 Set #{rep.setNumberInDay} Audit ({rep.recordLabel}) • Grade {rep.setGrade}
+                                              🎓 Set #{setNumForDay} Audit ({rep.recordLabel}) • Grade {rep.setGrade}
                                             </span>
+                                            {spanBadgeText && (
+                                              <span className="px-2 py-0.5 rounded-md font-bold text-[10px] bg-indigo-500/20 text-indigo-200 border border-indigo-400/40">
+                                                {spanBadgeText}
+                                              </span>
+                                            )}
                                             <span
                                               className={`px-2 py-0.5 rounded-md font-bold text-[10px] border ${
                                                 rep.timingGrade === 'S' || rep.timingGrade === 'A'
@@ -20318,9 +20466,22 @@ export default function App() {
                                               </span>
                                             )}
                                           </div>
-                                          <button
-                                            type="button"
-                                            onClick={async () => {
+                                          <div className="flex items-center gap-1.5">
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                setExpandedSetAuditIds((prev) => ({
+                                                  ...prev,
+                                                  [rep.setId]: !prev[rep.setId]
+                                                }))
+                                              }
+                                              className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 font-bold text-[10.5px] transition"
+                                            >
+                                              {isSetExpanded ? 'Hide ▴' : 'Show ▾'}
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={async () => {
                                               if (!webScreenName.trim() && !webUnlockKey.trim() && !webSessionToken.trim()) {
                                                 setShowMembershipModal(true);
                                                 setMembershipStatusMsg('🎬 Sign in with your VIP Vault account to publish /watch/set/ Highlight Reels!');
@@ -20396,65 +20557,72 @@ export default function App() {
                                                 }));
                                               }
                                             }}
-                                            className="px-2.5 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/50 text-sky-200 font-extrabold text-[10.5px] transition"
-                                          >
-                                            {shareMsg || '🎬 Share Set Reel'}
-                                          </button>
+                                              className="px-2.5 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/50 text-sky-200 font-extrabold text-[10.5px] transition"
+                                            >
+                                              {shareMsg || '🎬 Share Set Reel'}
+                                            </button>
+                                          </div>
                                         </div>
 
-                                        {rep.setDeltaSummary && (
-                                          <div className="text-[10px] font-bold text-sky-300">
-                                            {rep.setDeltaSummary}
-                                          </div>
-                                        )}
+                                        {isSetExpanded && (
+                                          <div className="space-y-2 pt-1 border-t border-slate-800/70">
+                                            {rep.setDeltaSummary && (
+                                              <div className="text-[10px] font-bold text-sky-300">
+                                                {rep.setDeltaSummary}
+                                              </div>
+                                            )}
 
-                                        <div className="font-bold text-slate-100 text-[11.5px]">
-                                          {rep.coachingHeadline}
-                                        </div>
-                                        <ul className="space-y-0.5 text-[10.5px] text-slate-300 list-disc list-inside">
-                                          {rep.coachingBullets.map((b, bi) => (
-                                            <li key={bi}>{b}</li>
-                                          ))}
-                                        </ul>
-                                        {rep.nextSetCue && (
-                                          <div className="px-2.5 py-1 rounded-md bg-blue-950/70 border border-amber-400/35 text-amber-200 font-bold text-[10.5px]">
-                                            {rep.nextSetCue}
-                                          </div>
-                                        )}
+                                            <div className="font-bold text-slate-100 text-[11.5px]">
+                                              {rep.coachingHeadline}
+                                            </div>
+                                            <ul className="space-y-0.5 text-[10.5px] text-slate-300 list-disc list-inside">
+                                              {rep.coachingBullets.map((b, bi) => (
+                                                <li key={bi}>{b}</li>
+                                              ))}
+                                            </ul>
+                                            {rep.nextSetCue && (
+                                              <div className="px-2.5 py-1 rounded-md bg-blue-950/70 border border-amber-400/35 text-amber-200 font-bold text-[10.5px]">
+                                                {rep.nextSetCue}
+                                              </div>
+                                            )}
 
-                                        {rep.topMoments.length > 0 && (
-                                          <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
-                                            <span className="text-[10px] font-bold text-slate-400 uppercase">
-                                              Top Moments:
-                                            </span>
-                                            {rep.topMoments.map((m, mi) => {
-                                              const chipLabel = formatSetMomentChipLabel(m);
-                                              return (
-                                                <button
-                                                  key={`${m.battleId}-${m.tSec}-${mi}`}
-                                                  type="button"
-                                                  onClick={() => {
-                                                    const target = dayGroup.entries.find((e) => e.id === m.battleId);
-                                                    if (target) {
-                                                      setReplayLogEntry(target);
-                                                      setReplayUserIdx(0);
-                                                      setReplayOppIdx(0);
-                                                      setReplayOppShadow(false);
-                                                    }
-                                                  }}
-                                                  title={`${m.headline} • Alt: ${m.bestAltSummary}`}
-                                                  className={`px-2 py-0.5 rounded-md text-[10px] font-bold border transition ${
-                                                    m.verdict === 'SOUND_EV_PUNISH'
-                                                      ? 'bg-amber-500/15 border-amber-400/40 text-amber-200 hover:bg-amber-500/25'
-                                                      : m.deltaFog < 0
-                                                      ? 'bg-rose-500/15 border-rose-400/40 text-rose-200 hover:bg-rose-500/25'
-                                                      : 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/25'
-                                                  }`}
-                                                >
-                                                  {chipLabel}
-                                                </button>
-                                              );
-                                            })}
+                                            {rep.topMoments.length > 0 && (
+                                              <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+                                                <span className="text-[10px] font-bold text-slate-400 uppercase">
+                                                  Top Moments:
+                                                </span>
+                                                {rep.topMoments.map((m, mi) => {
+                                                  const chipLabel = formatSetMomentChipLabel(m);
+                                                  return (
+                                                    <button
+                                                      key={`${m.battleId}-${m.tSec}-${mi}`}
+                                                      type="button"
+                                                      onClick={() => {
+                                                        const target =
+                                                          filteredLogs.find((e) => e.id === m.battleId) ||
+                                                          dayGroup.entries.find((e) => e.id === m.battleId);
+                                                        if (target) {
+                                                          setReplayLogEntry(target);
+                                                          setReplayUserIdx(0);
+                                                          setReplayOppIdx(0);
+                                                          setReplayOppShadow(false);
+                                                        }
+                                                      }}
+                                                      title={`${m.headline} • Alt: ${m.bestAltSummary}`}
+                                                      className={`px-2 py-0.5 rounded-md text-[10px] font-bold border transition ${
+                                                        m.verdict === 'SOUND_EV_PUNISH'
+                                                          ? 'bg-amber-500/15 border-amber-400/40 text-amber-200 hover:bg-amber-500/25'
+                                                          : m.deltaFog < 0
+                                                          ? 'bg-rose-500/15 border-rose-400/40 text-rose-200 hover:bg-rose-500/25'
+                                                          : 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/25'
+                                                      }`}
+                                                    >
+                                                      {chipLabel}
+                                                    </button>
+                                                  );
+                                                })}
+                                              </div>
+                                            )}
                                           </div>
                                         )}
                                       </div>
@@ -20466,27 +20634,30 @@ export default function App() {
 
                             return (
                               <div className="space-y-1.5">
-                                {daySets.map(({ report: rep }) => (
-                                  <button
-                                    key={rep.setId}
-                                    type="button"
-                                    onClick={() => {
-                                      setShowMembershipModal(true);
-                                      setMembershipStatusMsg(
-                                        '🎓 Unlock Automated 5-Battle Set Coach Audits, /watch/set Highlight Reels & External Coach ?reviewToken= Links in VIP / Coach!'
-                                      );
-                                    }}
-                                    className="w-full text-left px-3 py-2 rounded-xl bg-slate-950/85 border border-amber-400/35 hover:border-amber-400/70 text-[11px] font-bold text-amber-200 flex items-center justify-between gap-2 flex-wrap transition"
-                                  >
-                                    <span>
-                                      🔒 Set #{rep.setNumberInDay} ({rep.recordLabel}) Coach Audit Ready: Grade {rep.setGrade} •{' '}
-                                      {rep.topMoments.length} Key Moments
-                                    </span>
-                                    <span className="text-[10px] text-sky-300">
-                                      Unlock VIP / Coach Set Audits &amp; /watch/set Reels ↗
-                                    </span>
-                                  </button>
-                                ))}
+                                {daySets.map(({ grp, report: rep }) => {
+                                  const setNumForDay = grp.setNumberByDay[dayGroup.dayLabel] || rep.setNumberInDay;
+                                  return (
+                                    <button
+                                      key={`${dayGroup.dayLabel}_${rep.setId}`}
+                                      type="button"
+                                      onClick={() => {
+                                        setShowMembershipModal(true);
+                                        setMembershipStatusMsg(
+                                          '🎓 Unlock Automated 5-Battle Set Coach Audits, /watch/set Highlight Reels & External Coach ?reviewToken= Links in VIP / Coach!'
+                                        );
+                                      }}
+                                      className="w-full text-left px-3 py-2 rounded-xl bg-slate-950/85 border border-amber-400/35 hover:border-amber-400/70 text-[11px] font-bold text-amber-200 flex items-center justify-between gap-2 flex-wrap transition"
+                                    >
+                                      <span>
+                                        🔒 Set #{setNumForDay} ({rep.recordLabel}) Coach Audit Ready: Grade {rep.setGrade} •{' '}
+                                        {rep.topMoments.length} Key Moments
+                                      </span>
+                                      <span className="text-[10px] text-sky-300">
+                                        Unlock VIP / Coach Set Audits &amp; /watch/set Reels ↗
+                                      </span>
+                                    </button>
+                                  );
+                                })}
                               </div>
                             );
                           })()}
@@ -21731,11 +21902,43 @@ export default function App() {
 
                             {unlockedInfs.length > 0 ? (
                               <div className="space-y-1.5">
+                                <div className="text-[10.5px] font-extrabold text-amber-300 uppercase tracking-wide">
+                                  🎯 Key Turning Points &amp; Alternate What-If ({unlockedInfs.length})
+                                </div>
                                 {(() => {
                                   return unlockedInfs.map((inf) => {
                                     const isSandboxOpen =
                                       modalVis.canUseInteractiveWhatIf && activeWhatIfInflectionId === inf.id;
                                     const whatIfEval = isSandboxOpen ? activeWhatIfEval : null;
+                                    const preEvalInf =
+                                      modalVis.canUseInteractiveWhatIf && inf.stateSnapshot
+                                        ? evaluateCounterfactualWhatIfBranches({
+                                            myTeam: modalMyMonsForWhatIf,
+                                            oppTeam: replayLogEntry.opponents || [],
+                                            league: replayLogEntry.league,
+                                            preState: inf.stateSnapshot,
+                                            tSec: inf.tSec,
+                                            revealedOppCount: activeWhatIfRevOpp,
+                                            contextKind: inf.kind,
+                                            incomingOppMoveName:
+                                              inf.kind === 'SHIELD' || inf.kind === 'NO_SHIELD'
+                                                ? rawEvsForWhatIf.find((ev) => Math.abs((Number(ev.t) || 0) - inf.tSec) <= 1.0)
+                                                    ?.inferredMoveName || null
+                                                : null,
+                                            myTeamSlots: matchedPresetForWhatIf?.pokemon,
+                                            oppObservedMoves: replayLogEntry.oppObservedMoves
+                                          })
+                                        : null;
+                                    const bestAltOpt = preEvalInf
+                                      ? [...preEvalInf.branches]
+                                          .filter((b) => !b.isActualChoice)
+                                          .sort((a, b) => b.deltaVsActualFog - a.deltaVsActualFog)[0] ||
+                                        preEvalInf.branches[0] ||
+                                        null
+                                      : null;
+                                    const isAltActiveNow =
+                                      isSandboxOpen && bestAltOpt != null && (selectedWhatIfBranchId === bestAltOpt.id || (!selectedWhatIfBranchId && bestAltOpt.isRecommendedBest));
+                                    const bestAltDeltaPct = bestAltOpt ? Math.round(bestAltOpt.deltaVsActualFog * 100) : 0;
 
                                     return (
                                       <div
@@ -21766,6 +21969,36 @@ export default function App() {
                                           {inf.stateSnapshot && (
                                             modalVis.canUseInteractiveWhatIf ? (
                                               <div className="flex items-center gap-1 flex-wrap">
+                                                {bestAltOpt && (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                      if (isAltActiveNow) {
+                                                        setActiveWhatIfInflectionId(null);
+                                                        setSelectedWhatIfBranchId(null);
+                                                        setWhatIfCustomState(null);
+                                                      } else if (inf.stateSnapshot) {
+                                                        setActiveWhatIfInflectionId(inf.id);
+                                                        setSelectedWhatIfBranchId(bestAltOpt.id);
+                                                        setWhatIfCustomState({
+                                                          ...inf.stateSnapshot,
+                                                          uHp: [...inf.stateSnapshot.uHp],
+                                                          oHp: [...inf.stateSnapshot.oHp],
+                                                          uE: [...inf.stateSnapshot.uE],
+                                                          oE: [...inf.stateSnapshot.oE]
+                                                        });
+                                                      }
+                                                    }}
+                                                    className={`px-2 py-0.5 rounded border font-bold text-[10px] ${
+                                                      isAltActiveNow
+                                                        ? 'bg-amber-500/35 border-amber-300 text-amber-100'
+                                                        : 'bg-amber-500/15 hover:bg-amber-500/30 border-amber-400/50 text-amber-200'
+                                                    }`}
+                                                  >
+                                                    🔀 Alt: {bestAltOpt.label} ({bestAltDeltaPct >= 0 ? '+' : ''}
+                                                    {bestAltDeltaPct}%)
+                                                  </button>
+                                                )}
                                                 <button
                                                   type="button"
                                                   onClick={() => {
@@ -21775,7 +22008,7 @@ export default function App() {
                                                       setWhatIfCustomState(null);
                                                     } else if (inf.stateSnapshot) {
                                                       setActiveWhatIfInflectionId(inf.id);
-                                                      setSelectedWhatIfBranchId(null);
+                                                      setSelectedWhatIfBranchId(bestAltOpt?.id || null);
                                                       setWhatIfCustomState({
                                                         ...inf.stateSnapshot,
                                                         uHp: [...inf.stateSnapshot.uHp],
@@ -21787,11 +22020,11 @@ export default function App() {
                                                   }}
                                                   className={`px-2 py-0.5 rounded border font-bold text-[10px] ${
                                                     isSandboxOpen
-                                                      ? 'bg-amber-500/25 border-amber-400 text-amber-200'
-                                                      : 'bg-sky-500/20 hover:bg-sky-500/35 border-sky-400/50 text-sky-200'
+                                                      ? 'bg-sky-500/30 border-sky-300 text-sky-100'
+                                                      : 'bg-sky-500/15 hover:bg-sky-500/30 border-sky-400/45 text-sky-200'
                                                   }`}
                                                 >
-                                                  🔀 {isSandboxOpen ? 'Hide What-If' : 'What-If on Graph'}
+                                                  ⚙️ {isSandboxOpen ? 'Hide' : 'Branches'}
                                                 </button>
                                               </div>
                                             ) : (
@@ -23223,7 +23456,7 @@ export default function App() {
           color: activeTheme.textSecondaryHex
         }}
       >
-        SilphScope PvP v8.08 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
+        SilphScope PvP v8.10 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
       </footer>
         </>
       )}
