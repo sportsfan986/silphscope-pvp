@@ -1109,7 +1109,7 @@ internal fun OverlayService.applyDeepTraceFrameForReplay(
         }
     }
 
-    if (frame.recommendedPhase.isNotBlank()) lastRecommendedPhase = frame.recommendedPhase
-    if (frame.recommendedAction.isNotBlank()) lastRecommendedAction = frame.recommendedAction
-    if (frame.recommendedGoal.isNotBlank()) lastRecommendedGoal = frame.recommendedGoal
+    replayFrameLegacyPhase = frame.recommendedPhase
+    replayFrameLegacyAction = frame.recommendedAction
+    replayFrameLegacyGoal = frame.recommendedGoal
 }

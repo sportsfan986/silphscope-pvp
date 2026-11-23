@@ -93,8 +93,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "8.21"
-        const val APP_VERSION_CODE = 1821
+        const val APP_VERSION = "8.22"
+        const val APP_VERSION_CODE = 1822
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -154,6 +154,8 @@ class OverlayService : LifecycleService() {
         const val EXTRA_COMPACT_HUD_SHOW_OPP_ATTACKS = "extra_compact_hud_show_opp_attacks"
         const val EXTRA_COMPACT_HUD_SHOW_MY_ATTACKS = "extra_compact_hud_show_my_attacks"
         const val EXTRA_COMPACT_HUD_SHOW_COACH = "extra_compact_hud_show_coach"
+        const val EXTRA_COMPACT_HUD_SHOW_STRIP_PACING = "extra_compact_hud_show_strip_pacing"
+        const val EXTRA_COMPACT_HUD_SHOW_BACKLINE = "extra_compact_hud_show_backline"
         const val EXTRA_COMPACT_HUD_SHOW_PACING = "extra_compact_hud_show_pacing"
         const val EXTRA_COMPACT_HUD_TOOLBAR_MODE = "extra_compact_hud_toolbar_mode"
         const val EXTRA_LOG_ONLY_STEALTH_MODE = "extra_log_only_stealth_mode"
@@ -169,7 +171,7 @@ class OverlayService : LifecycleService() {
         const val PREFS_KEY_AI_ADVICE_HUD_POSITION = "ai_advice_hud_position"
         const val DEFAULT_AI_ADVICE_HUD_POSITION = "bottom" // "bottom" (new v6.00 default) | "top"
         const val PREFS_KEY_OVERLAY_HUD_MODE = "gbl_overlay_hud_mode"
-        const val DEFAULT_OVERLAY_HUD_MODE = "compact" // "compact" (default, Moves preset, Coach OFF) | "full"
+        const val DEFAULT_OVERLAY_HUD_MODE = "compact" // "compact" (default, Moves preset, Pacing Strip OFF) | "full"
         const val PREFS_KEY_COMPACT_HUD_SHOW_MATRIX = "gbl_compact_hud_show_matrix"
         const val DEFAULT_COMPACT_HUD_SHOW_MATRIX = false
         const val PREFS_KEY_COMPACT_HUD_SHOW_OPP_ATTACKS = "gbl_compact_hud_show_opp_attacks"
@@ -178,6 +180,10 @@ class OverlayService : LifecycleService() {
         const val DEFAULT_COMPACT_HUD_SHOW_MY_ATTACKS = true
         const val PREFS_KEY_COMPACT_HUD_SHOW_COACH = "gbl_compact_hud_show_coach"
         const val DEFAULT_COMPACT_HUD_SHOW_COACH = false
+        const val PREFS_KEY_COMPACT_HUD_SHOW_STRIP_PACING = "gbl_compact_hud_show_strip_pacing"
+        const val DEFAULT_COMPACT_HUD_SHOW_STRIP_PACING = false
+        const val PREFS_KEY_COMPACT_HUD_SHOW_BACKLINE = "gbl_compact_hud_show_backline"
+        const val DEFAULT_COMPACT_HUD_SHOW_BACKLINE = false
         const val PREFS_KEY_COMPACT_HUD_SHOW_PACING = "gbl_compact_hud_show_pacing"
         const val DEFAULT_COMPACT_HUD_SHOW_PACING = true
         const val PREFS_KEY_COMPACT_HUD_TOOLBAR_MODE = "gbl_compact_hud_toolbar_mode"
@@ -1747,20 +1753,67 @@ class OverlayService : LifecycleService() {
         @Volatile var activeCompactHudShowOppAttacks: Boolean = DEFAULT_COMPACT_HUD_SHOW_OPP_ATTACKS
         @Volatile var activeCompactHudShowMyAttacks: Boolean = DEFAULT_COMPACT_HUD_SHOW_MY_ATTACKS
         @Volatile var activeCompactHudShowCoach: Boolean = DEFAULT_COMPACT_HUD_SHOW_COACH
+        @Volatile var activeCompactHudShowStripPacing: Boolean = DEFAULT_COMPACT_HUD_SHOW_STRIP_PACING
+        @Volatile var activeCompactHudShowBackline: Boolean = DEFAULT_COMPACT_HUD_SHOW_BACKLINE
         @Volatile var activeCompactHudShowPacing: Boolean = DEFAULT_COMPACT_HUD_SHOW_PACING
         @Volatile var activeCompactHudToolbarMode: String = DEFAULT_COMPACT_HUD_TOOLBAR_MODE
         @Volatile var activeHideDamagePercents: Boolean = DEFAULT_HIDE_DAMAGE_PERCENTS
 
+        fun resolveCompactStripSubFlagsStatic(prefs: SharedPreferences): Pair<Boolean, Boolean> {
+            val legacyCoach = prefs.getBoolean(PREFS_KEY_COMPACT_HUD_SHOW_COACH, DEFAULT_COMPACT_HUD_SHOW_COACH)
+            val stripPace = if (prefs.contains(PREFS_KEY_COMPACT_HUD_SHOW_STRIP_PACING)) {
+                prefs.getBoolean(PREFS_KEY_COMPACT_HUD_SHOW_STRIP_PACING, DEFAULT_COMPACT_HUD_SHOW_STRIP_PACING)
+            } else {
+                legacyCoach
+            }
+            val backline = if (prefs.contains(PREFS_KEY_COMPACT_HUD_SHOW_BACKLINE)) {
+                prefs.getBoolean(PREFS_KEY_COMPACT_HUD_SHOW_BACKLINE, DEFAULT_COMPACT_HUD_SHOW_BACKLINE)
+            } else {
+                legacyCoach
+            }
+            return stripPace to backline
+        }
+
+        fun isLegacyAiCoachFrameStatic(phase: String?, action: String?): Boolean {
+            val p = phase.orEmpty().trim().uppercase()
+            if (p in setOf("LEAD", "MIDGAME", "ENDGAME", "POST_FAINT_SWAP", "OPP_SWAP", "FAINT_ENTRY", "SHIELD_CALL")) {
+                return true
+            }
+            val a = action.orEmpty().trim().uppercase()
+            if (a.isEmpty()) return false
+            return a.startsWith("[ABC]") ||
+                a.startsWith("[ABB]") ||
+                a.startsWith("[ABA]") ||
+                a.startsWith("[SHIELD]") ||
+                a.contains("STAY IN") ||
+                a.contains("SOFT LOSE") ||
+                a.contains("SEND ->") ||
+                a.contains("PUNISH LOCK") ||
+                a.contains("SAFE PIVOT") ||
+                a.contains("COUNTER ->") ||
+                a.contains("CLOSE 1V1") ||
+                a.contains("1V1 ") ||
+                a.contains("2V1 ") ||
+                a.contains("1V2 ") ||
+                a.contains("ABB BAIT") ||
+                a.contains("CHIP ->") ||
+                a.contains("SWAP ->") ||
+                a.contains("AWAITING LEAD")
+        }
+
         fun buildCompactHudConfigJsonStatic(prefs: SharedPreferences): String {
             val showOpp = prefs.getBoolean(PREFS_KEY_COMPACT_HUD_SHOW_OPP_ATTACKS, DEFAULT_COMPACT_HUD_SHOW_OPP_ATTACKS)
             val showMy = prefs.getBoolean(PREFS_KEY_COMPACT_HUD_SHOW_MY_ATTACKS, DEFAULT_COMPACT_HUD_SHOW_MY_ATTACKS)
-            val showCoach = prefs.getBoolean(PREFS_KEY_COMPACT_HUD_SHOW_COACH, DEFAULT_COMPACT_HUD_SHOW_COACH) &&
-                isPaidOrAlumniTierStatic(prefs)
+            val unlocked = isPaidOrAlumniTierStatic(prefs)
+            val (rawStripPacing, rawBackline) = resolveCompactStripSubFlagsStatic(prefs)
+            val showStripPacing = rawStripPacing && unlocked
+            val showBackline = rawBackline && unlocked
+            val showCoach = showStripPacing || showBackline
             val showMatrix = prefs.getBoolean(PREFS_KEY_COMPACT_HUD_SHOW_MATRIX, DEFAULT_COMPACT_HUD_SHOW_MATRIX)
             val showPacing = prefs.getBoolean(PREFS_KEY_COMPACT_HUD_SHOW_PACING, DEFAULT_COMPACT_HUD_SHOW_PACING)
             val tbRaw = (prefs.getString(PREFS_KEY_COMPACT_HUD_TOOLBAR_MODE, DEFAULT_COMPACT_HUD_TOOLBAR_MODE) ?: DEFAULT_COMPACT_HUD_TOOLBAR_MODE).lowercase()
             val tb = if (tbRaw == "always" || tbRaw == "hidden") tbRaw else "auto"
-            return "{\"showOppAttacks\":$showOpp,\"showMyAttacks\":$showMy,\"showCoach\":$showCoach,\"showMatrix\":$showMatrix,\"showPacing\":$showPacing,\"toolbarMode\":\"$tb\"}"
+            return "{\"showOppAttacks\":$showOpp,\"showMyAttacks\":$showMy,\"showCoach\":$showCoach,\"showStripPacing\":$showStripPacing,\"showBackline\":$showBackline,\"showMatrix\":$showMatrix,\"showPacing\":$showPacing,\"toolbarMode\":\"$tb\"}"
         }
         @Volatile var activeGblMetaLogWeightPct: Int = DEFAULT_GBL_META_LOG_WEIGHT_PCT
         @Volatile var activeShow6MetaLogWeightPct: Int = DEFAULT_SHOW6_META_LOG_WEIGHT_PCT
@@ -1869,8 +1922,11 @@ class OverlayService : LifecycleService() {
             activeCompactHudShowMatrix = prefs.getBoolean(PREFS_KEY_COMPACT_HUD_SHOW_MATRIX, DEFAULT_COMPACT_HUD_SHOW_MATRIX)
             activeCompactHudShowOppAttacks = prefs.getBoolean(PREFS_KEY_COMPACT_HUD_SHOW_OPP_ATTACKS, DEFAULT_COMPACT_HUD_SHOW_OPP_ATTACKS)
             activeCompactHudShowMyAttacks = prefs.getBoolean(PREFS_KEY_COMPACT_HUD_SHOW_MY_ATTACKS, DEFAULT_COMPACT_HUD_SHOW_MY_ATTACKS)
-            activeCompactHudShowCoach = prefs.getBoolean(PREFS_KEY_COMPACT_HUD_SHOW_COACH, DEFAULT_COMPACT_HUD_SHOW_COACH) &&
-                isPaidOrAlumniTierStatic(prefs)
+            val unlockedCoachTier = isPaidOrAlumniTierStatic(prefs)
+            val (rawStripPacing, rawBackline) = resolveCompactStripSubFlagsStatic(prefs)
+            activeCompactHudShowStripPacing = rawStripPacing && unlockedCoachTier
+            activeCompactHudShowBackline = rawBackline && unlockedCoachTier
+            activeCompactHudShowCoach = activeCompactHudShowStripPacing || activeCompactHudShowBackline
             activeCompactHudShowPacing = prefs.getBoolean(PREFS_KEY_COMPACT_HUD_SHOW_PACING, DEFAULT_COMPACT_HUD_SHOW_PACING)
             activeCompactHudToolbarMode = (prefs.getString(PREFS_KEY_COMPACT_HUD_TOOLBAR_MODE, DEFAULT_COMPACT_HUD_TOOLBAR_MODE) ?: DEFAULT_COMPACT_HUD_TOOLBAR_MODE)
                 .lowercase().let { if (it == "always" || it == "hidden") it else "auto" }
@@ -3959,7 +4015,8 @@ class OverlayService : LifecycleService() {
         val totalLeakedTurns: Int,
         val leakedMatchCount: Int,
         val sampleUserMon: String,
-        val sampleOppMon: String
+        val sampleOppMon: String,
+        val maxSingleLeakTurns: Int = 0
     )
     @Volatile private var cachedLeakedTimingCombos: Map<String, LeakedTimingComboStat> = emptyMap()
     private val leakedTimingToastFiredInBattle: MutableSet<String> = mutableSetOf()
@@ -4003,22 +4060,34 @@ class OverlayService : LifecycleService() {
     internal var compactHudShowOppAttacks = DEFAULT_COMPACT_HUD_SHOW_OPP_ATTACKS
     internal var compactHudShowMyAttacks = DEFAULT_COMPACT_HUD_SHOW_MY_ATTACKS
     internal var compactHudShowCoach = DEFAULT_COMPACT_HUD_SHOW_COACH
+    internal var compactHudShowStripPacing = DEFAULT_COMPACT_HUD_SHOW_STRIP_PACING
+    internal var compactHudShowBackline = DEFAULT_COMPACT_HUD_SHOW_BACKLINE
     internal var compactHudShowPacing = DEFAULT_COMPACT_HUD_SHOW_PACING
     internal var compactHudToolbarMode = DEFAULT_COMPACT_HUD_TOOLBAR_MODE
 
-    internal fun buildCompactHudConfigMap(): Map<String, Any> = mapOf(
-        "showOppAttacks" to compactHudShowOppAttacks,
-        "showMyAttacks" to compactHudShowMyAttacks,
-        "showCoach" to (compactHudShowCoach && isCompactAiCoachUnlockedByTier()),
-        "showMatrix" to compactHudShowMatrix,
-        "showPacing" to compactHudShowPacing,
-        "toolbarMode" to compactHudToolbarMode
-    )
+    internal fun buildCompactHudConfigMap(): Map<String, Any> {
+        val unlocked = isCompactAiCoachUnlockedByTier()
+        val effStripPacing = compactHudShowStripPacing && unlocked
+        val effBackline = compactHudShowBackline && unlocked
+        return mapOf(
+            "showOppAttacks" to compactHudShowOppAttacks,
+            "showMyAttacks" to compactHudShowMyAttacks,
+            "showCoach" to (effStripPacing || effBackline),
+            "showStripPacing" to effStripPacing,
+            "showBackline" to effBackline,
+            "showMatrix" to compactHudShowMatrix,
+            "showPacing" to compactHudShowPacing,
+            "toolbarMode" to compactHudToolbarMode
+        )
+    }
 
     internal fun buildCompactHudEvalJs(): String {
         val tb = if (compactHudToolbarMode == "always" || compactHudToolbarMode == "hidden") compactHudToolbarMode else "auto"
-        val effShowCoach = compactHudShowCoach && isCompactAiCoachUnlockedByTier()
-        val json = "{\"showOppAttacks\":$compactHudShowOppAttacks,\"showMyAttacks\":$compactHudShowMyAttacks,\"showCoach\":$effShowCoach,\"showMatrix\":$compactHudShowMatrix,\"showPacing\":$compactHudShowPacing,\"toolbarMode\":\"$tb\"}"
+        val unlocked = isCompactAiCoachUnlockedByTier()
+        val effStripPacing = compactHudShowStripPacing && unlocked
+        val effBackline = compactHudShowBackline && unlocked
+        val effShowCoach = effStripPacing || effBackline
+        val json = "{\"showOppAttacks\":$compactHudShowOppAttacks,\"showMyAttacks\":$compactHudShowMyAttacks,\"showCoach\":$effShowCoach,\"showStripPacing\":$effStripPacing,\"showBackline\":$effBackline,\"showMatrix\":$compactHudShowMatrix,\"showPacing\":$compactHudShowPacing,\"toolbarMode\":\"$tb\"}"
         return "if (window.setLiveHudMode) setLiveHudMode('$overlayHudMode'); if (window.setCompactHudShowMatrix) setCompactHudShowMatrix($compactHudShowMatrix); if (window.setCompactHudConfig) setCompactHudConfig($json); if (window.setHideDamagePercents) setHideDamagePercents($hideDamagePercents);"
     }
 
@@ -4038,10 +4107,25 @@ class OverlayService : LifecycleService() {
         } else {
             prefs.getBoolean(PREFS_KEY_COMPACT_HUD_SHOW_MY_ATTACKS, DEFAULT_COMPACT_HUD_SHOW_MY_ATTACKS)
         }
+        val (prefStripPacing, prefBackline) = resolveCompactStripSubFlagsStatic(prefs)
+        compactHudShowStripPacing = if (intent?.hasExtra(EXTRA_COMPACT_HUD_SHOW_STRIP_PACING) == true) {
+            intent.getBooleanExtra(EXTRA_COMPACT_HUD_SHOW_STRIP_PACING, DEFAULT_COMPACT_HUD_SHOW_STRIP_PACING)
+        } else if (intent?.hasExtra(EXTRA_COMPACT_HUD_SHOW_COACH) == true) {
+            intent.getBooleanExtra(EXTRA_COMPACT_HUD_SHOW_COACH, DEFAULT_COMPACT_HUD_SHOW_COACH)
+        } else {
+            prefStripPacing
+        }
+        compactHudShowBackline = if (intent?.hasExtra(EXTRA_COMPACT_HUD_SHOW_BACKLINE) == true) {
+            intent.getBooleanExtra(EXTRA_COMPACT_HUD_SHOW_BACKLINE, DEFAULT_COMPACT_HUD_SHOW_BACKLINE)
+        } else if (intent?.hasExtra(EXTRA_COMPACT_HUD_SHOW_COACH) == true) {
+            intent.getBooleanExtra(EXTRA_COMPACT_HUD_SHOW_COACH, DEFAULT_COMPACT_HUD_SHOW_COACH)
+        } else {
+            prefBackline
+        }
         compactHudShowCoach = if (intent?.hasExtra(EXTRA_COMPACT_HUD_SHOW_COACH) == true) {
             intent.getBooleanExtra(EXTRA_COMPACT_HUD_SHOW_COACH, DEFAULT_COMPACT_HUD_SHOW_COACH)
         } else {
-            prefs.getBoolean(PREFS_KEY_COMPACT_HUD_SHOW_COACH, DEFAULT_COMPACT_HUD_SHOW_COACH)
+            compactHudShowStripPacing || compactHudShowBackline
         }
         compactHudShowPacing = if (intent?.hasExtra(EXTRA_COMPACT_HUD_SHOW_PACING) == true) {
             intent.getBooleanExtra(EXTRA_COMPACT_HUD_SHOW_PACING, DEFAULT_COMPACT_HUD_SHOW_PACING)
@@ -4284,11 +4368,15 @@ class OverlayService : LifecycleService() {
     internal var isPostFaintSwitchPromptActive: Boolean = false
     internal var lastRecommendedAction: String = ""
     internal var lastRecommendedGoal: String = ""
-    internal var lastRecommendedPhase: String = "LEAD"
+    internal var lastRecommendedPhase: String = "PACING"
     internal var lastRecommendedSwapSlotIdx: Int = -1
     internal var lastRecommendedCandidateScores: Map<String, Int> = emptyMap()
     internal var recommendationsIssuedInBattle: Int = 0
     internal var recommendationsFollowedInBattle: Int = 0
+    internal var replayUseLegacyCoachMode: Boolean = false
+    internal var replayFrameLegacyPhase: String = ""
+    internal var replayFrameLegacyAction: String = ""
+    internal var replayFrameLegacyGoal: String = ""
 
     // v3.44: Persistent Per-Slot HP Memory (0..100%), 2-Frame Confirmed HP for Shield Calls & Bidirectional Charged Attack State Machine
     internal val playerSlotHpPct = IntArray(3) { 100 }
@@ -23261,7 +23349,7 @@ class OverlayService : LifecycleService() {
         pendingUserChargeConfirmedByOcr = false
         lastRecommendedAction = ""
         lastRecommendedGoal = ""
-        lastRecommendedPhase = "LEAD"
+        lastRecommendedPhase = "PACING"
         lastRecommendedSwapSlotIdx = -1
         lastRecommendedCandidateScores = emptyMap()
         recommendationsIssuedInBattle = 0
@@ -25068,7 +25156,8 @@ class OverlayService : LifecycleService() {
                             totalLeakedTurns = (prevT?.totalLeakedTurns ?: 0) + th.avoidableTurnsLeaked,
                             leakedMatchCount = (prevT?.leakedMatchCount ?: 0) + matchIncT,
                             sampleUserMon = th.userSpecies.ifBlank { prevT?.sampleUserMon.orEmpty() },
-                            sampleOppMon = th.oppSpecies.ifBlank { prevT?.sampleOppMon.orEmpty() }
+                            sampleOppMon = th.oppSpecies.ifBlank { prevT?.sampleOppMon.orEmpty() },
+                            maxSingleLeakTurns = max(prevT?.maxSingleLeakTurns ?: 0, th.avoidableTurnsLeaked)
                         )
                         val uSp = th.userSpecies.trim().lowercase()
                         val oSp = th.oppSpecies.trim().lowercase()
@@ -25083,13 +25172,31 @@ class OverlayService : LifecycleService() {
                                 totalLeakedTurns = (prevM?.totalLeakedTurns ?: 0) + th.avoidableTurnsLeaked,
                                 leakedMatchCount = (prevM?.leakedMatchCount ?: 0) + matchIncM,
                                 sampleUserMon = th.userSpecies,
-                                sampleOppMon = th.oppSpecies
+                                sampleOppMon = th.oppSpecies,
+                                maxSingleLeakTurns = max(prevM?.maxSingleLeakTurns ?: 0, th.avoidableTurnsLeaked)
                             )
+                            val uBase = FormResolver.extractBaseSpecies(th.userSpecies).lowercase()
+                            val oBase = FormResolver.extractBaseSpecies(th.oppSpecies).lowercase()
+                            if (uBase.isNotEmpty() && oBase.isNotEmpty()) {
+                                val mBaseKey = "mons_base:$uBase|$oBase"
+                                val prevBase = accum[mBaseKey]
+                                val matchIncBase = if (seenKeysInBattle.add(mBaseKey)) 1 else 0
+                                accum[mBaseKey] = LeakedTimingComboStat(
+                                    key = mBaseKey,
+                                    userFastTurns = th.userFastTurns,
+                                    oppFastTurns = th.oppFastTurns,
+                                    totalLeakedTurns = (prevBase?.totalLeakedTurns ?: 0) + th.avoidableTurnsLeaked,
+                                    leakedMatchCount = (prevBase?.leakedMatchCount ?: 0) + matchIncBase,
+                                    sampleUserMon = th.userSpecies,
+                                    sampleOppMon = th.oppSpecies,
+                                    maxSingleLeakTurns = max(prevBase?.maxSingleLeakTurns ?: 0, th.avoidableTurnsLeaked)
+                                )
+                            }
                         }
                     }
                 }
                 val filtered: Map<String, LeakedTimingComboStat> = accum.filter { (k, v) ->
-                    if (k.startsWith("mons:")) v.totalLeakedTurns >= 1 else v.totalLeakedTurns >= 2
+                    if (k.startsWith("mons:") || k.startsWith("mons_base:")) v.totalLeakedTurns >= 1 else v.totalLeakedTurns >= 2
                 }
                 cachedLeakedTimingCombos = filtered
             } catch (_: Exception) {}
@@ -26481,12 +26588,12 @@ class OverlayService : LifecycleService() {
                 "tacticalRec" to if (isBattleActive || isReplayMode) mapOf(
                     "phase" to "WAITING",
                     "archetype" to (currentPreset?.archetype ?: "ABC"),
-                    "action" to "AWAITING LEAD",
-                    "actionLabel" to "[${(currentPreset?.archetype ?: "ABC").uppercase()}] AWAITING LEAD",
-                    "shieldPlan" to "2S",
+                    "action" to "⏱️ Safe farm: Awaiting opponent lead...",
+                    "actionLabel" to "⏱️ Safe farm: Awaiting opponent lead...",
+                    "shieldPlan" to "",
                     "goal" to "🔮 Back: Scanning opponent lead...",
                     "goalText" to "🔮 Back: Scanning opponent lead...",
-                    "line1Text" to "[${(currentPreset?.archetype ?: "ABC").uppercase()}] AWAITING LEAD · [2S]",
+                    "line1Text" to "⏱️ Safe farm: Awaiting opponent lead...",
                     "line2Text" to "🔮 Back: Scanning opponent lead...",
                     "backlineText" to "🔮 Back: Scanning opponent lead...",
                     "timingAlertLevel" to "NORMAL",
@@ -26497,12 +26604,12 @@ class OverlayService : LifecycleService() {
                 "tacticalRecommendation" to if (isBattleActive || isReplayMode) mapOf(
                     "phase" to "WAITING",
                     "archetype" to (currentPreset?.archetype ?: "ABC"),
-                    "action" to "AWAITING LEAD",
-                    "actionLabel" to "[${(currentPreset?.archetype ?: "ABC").uppercase()}] AWAITING LEAD",
-                    "shieldPlan" to "2S",
+                    "action" to "⏱️ Safe farm: Awaiting opponent lead...",
+                    "actionLabel" to "⏱️ Safe farm: Awaiting opponent lead...",
+                    "shieldPlan" to "",
                     "goal" to "🔮 Back: Scanning opponent lead...",
                     "goalText" to "🔮 Back: Scanning opponent lead...",
-                    "line1Text" to "[${(currentPreset?.archetype ?: "ABC").uppercase()}] AWAITING LEAD · [2S]",
+                    "line1Text" to "⏱️ Safe farm: Awaiting opponent lead...",
                     "line2Text" to "🔮 Back: Scanning opponent lead...",
                     "backlineText" to "🔮 Back: Scanning opponent lead...",
                     "timingAlertLevel" to "NORMAL",
@@ -27604,15 +27711,12 @@ class OverlayService : LifecycleService() {
             sameCpStandardLogs = sameCpStdLogsForAi
         )
 
-        var recPhase = if (isLeadPhase) "LEAD" else "MIDGAME"
-        var recAction = "STAY IN"
-        var recGoal = "Hold Switch Adv"
-        var recTone = "stay"
+        var recPhase = "PACING"
+        var recAction = "Safe farm: 0F pre-Move"
+        var recGoal = ""
+        var recTone = "neutral"
         var recSwapIdx = -1
         var timingAlertLevel = "NORMAL" // "NORMAL" | "WARN_2_FASTS" | "BLINK_1_FAST" | "IMMEDIATE_0_FAST"
-
-        val oppSwitchLockActive = !lastOppSwitchWasFaint && oppSwapRemainingSec >= 12
-        val oppCanCounterSwap = lastOppSwitchWasFaint || oppSwapRemainingSec <= 8
 
         // v6.00 Pillar 3 & Pillar 4 Live Fast-Move / Energy / Catch Timing Math
         val activeUserEnergyNow = playerSlotEnergy.getOrElse(activeSlotIdxSafe) { 0 }.coerceIn(0, 100)
@@ -27753,72 +27857,10 @@ class OverlayService : LifecycleService() {
             }
         }
 
-        // Pillar 4 math for Incoming Charged Move prompt (Tank & Reach Next Charged Move Before Fainting)
-        val postHitHpAfterPrimaryMove = (confirmedUserHp - minOppMoveDmgPct).coerceAtLeast(0)
-        val oppFastsSurvivedAfterHit = if (postHitHpAfterPrimaryMove <= 1) {
-            0
-        } else {
-            kotlin.math.floor((postHitHpAfterPrimaryMove - 1).toDouble() / oppFastExactDmgPct).toInt().coerceAtLeast(0)
-        }
-        val turnsSurvivedAfterHit = oppFastsSurvivedAfterHit * oppFastTurns
-        val canTankAndReachNextMove = postHitHpAfterPrimaryMove >= 8 &&
-            !oppNukeKosActive &&
-            (myFastsNeededForNextMove == 0 || turnsSurvivedAfterHit >= myFastsNeededForNextMove * userFastTurns)
-        val fastsShortAfterTank = if (canTankAndReachNextMove) {
-            0
-        } else {
-            kotlin.math.ceil(((myFastsNeededForNextMove * userFastTurns) - turnsSurvivedAfterHit).toDouble() / userFastTurns.toDouble()).toInt().coerceAtLeast(1)
-        }
-
-        if (isAttackIncomingPromptActive && playerShieldsRemaining >= 1 && !isPostFaintSwitchPromptActive) {
-            // Pillar 4: INSTANT "ATTACK INCOMING!" SHIELD CALLOUT + Tank-to-Reach-Next-Move Evaluation
-            recPhase = "SHIELD_CALL"
-            val maxMoveKos = maxOppMoveDmgPct >= confirmedUserHp - 8
-            val minMoveKos = minOppMoveDmgPct >= confirmedUserHp - 5
-            val healthyBenchExists = aliveBenchIndices.any { confirmedPlayerSlotHpPct[it] >= 55 && slotBr(it, playerShieldsRemaining, oppShieldsRemaining) >= activeTierWMin }
-            if (minMoveKos || (maxMoveKos && (curBr >= activeTierLMax || !healthyBenchExists || playerAliveCount == 1))) {
-                recAction = "SHIELD (1S) · KO RISK"
-                shieldPlanStr = "1S"
-                recTone = "swap"
-                recGoal = "${oppNextMoveShort} KOs (${maxOppMoveDmgPct}% vs ${confirmedUserHp}% HP)"
-            } else if (!minMoveKos && !canTankAndReachNextMove && activeOppHp > 20 && (curBr >= activeTierSlMax || playerAliveCount == 1)) {
-                recAction = "SHIELD (1S) -> DIES ${fastsShortAfterTank}F SHORT OF $myBestMoveShort!"
-                shieldPlanStr = "1S"
-                recTone = "swap"
-                recGoal = "Tank leaves ${postHitHpAfterPrimaryMove}% HP (Farmed before $myBestMoveShort)"
-            } else {
-                val reachStr = if (myFastsNeededForNextMove == 0) "$myBestMoveShort RDY" else "$myBestMoveShort IN ${myFastsNeededForNextMove}F"
-                recAction = if (hasAltMoveKoRisk) "TANK (0S) · ⚠️${topAltKo?.first ?: "M3"} KO" else "TANK (0S) -> $reachStr"
-                shieldPlanStr = "0S"
-                recTone = if (hasAltMoveKoRisk) "bait" else "stay"
-                recGoal = "Survives at ${postHitHpAfterPrimaryMove}% HP & fires $myBestMoveShort"
-            }
-        } else if (isPostFaintSwitchPromptActive && aliveBenchIndices.isNotEmpty()) {
-            // 1. POST-FAINT "Switch in a new Pokémon?" Replacement Recommendation
-            recPhase = "POST_FAINT_SWAP"
-            val sortedBench = aliveBenchIndices.sortedByDescending { idx ->
-                candidateScoreMap[teamNames.getOrElse(idx) { "" }] ?: slotBr(idx, playerShieldsRemaining, oppShieldsRemaining)
-            }
-            val bestIdx = sortedBench.first()
-            val secondIdx = sortedBench.getOrNull(1)
-            val bestCode = OverlayService.abbrPokeCompactStatic(teamNames[bestIdx])
-            val bestBr = slotBr(bestIdx, playerShieldsRemaining, oppShieldsRemaining)
-            val bestHp = playerSlotHpPct[bestIdx].coerceIn(1, 100)
-            val holdText = if (secondIdx != null) " (HOLD ${OverlayService.abbrPokeCompactStatic(teamNames[secondIdx])})" else ""
-            recAction = "SEND -> $bestCode$holdText"
-            recSwapIdx = bestIdx
-            recTone = if (bestBr >= activeTierWMin) "stay" else "counter"
-            shieldPlanStr = if (playerShieldsRemaining > 0) "${playerShieldsRemaining}S" else "0S"
-            recGoal = when {
-                oppSwapRemainingSec >= 12 -> "Punish ${oppSwapRemainingSec}s Lock ($bestCode ${bestHp}%)"
-                oppAliveCount == 1 -> "Close Last Opp ($bestCode ${bestHp}%)"
-                else -> "Best Entry ($bestCode ${bestHp}% vs ${activeOppHp}%)"
-            }
-        } else if (canFarmDownBeforeOppMove) {
-            // Pillar 3A: Exact Fast-Move Farm-Down Before Opponent Reaches Next Charged Move
+        // v8.20+: Persistent Neutral Line-1 Pacing Strip (Safe Farm, Farm-Down, Throw/Catch Timing Countdown)
+        if (canFarmDownBeforeOppMove) {
             recPhase = "FARM_DOWN"
-            recAction = "FARM DOWN: ${myFastsToKoOpp}F TO KO"
-            shieldPlanStr = "0S"
+            recAction = "FARM DOWN: ${myFastsToKoOpp}F TO KO (Pre-$oppNextMoveShort)"
             recGoal = "No Throw · Opp ${oppFastsToNextMove}F (${turnsUntilOppCharged}T) to $oppNextMoveShort"
             recTone = "stay"
             timingAlertLevel = "NORMAL"
@@ -27828,7 +27870,7 @@ class OverlayService : LifecycleService() {
             activeOppHp > 12 &&
             (myFastsNeededForNextMove <= safeMyFastsBeforeOppMove || bestCatchBenchIdx in 0..2)
         ) {
-            // Pillar 3B: Unified Throw & Catch Timing Countdown (2F Highlight -> 1F Blink -> 0F Immediate)
+            // Unified Throw & Catch Timing Countdown (2F Highlight -> 1F Blink -> 0F Immediate)
             // v6.06: Tie BLINK_1_FAST & double vibration alert to configurable `activeHapticChargeTimingFasts` (1 or 2 fast moves)
             recPhase = "THROW_CATCH_TIMING"
             val canThrowMineBeforeOpp = myFastsNeededForNextMove <= safeMyFastsBeforeOppMove
@@ -27836,7 +27878,6 @@ class OverlayService : LifecycleService() {
                 (bestCatchBenchIdx in 0..2 && oppShieldsRemaining > 0 && curBr <= activeTierLMax)
             val chargeWarnBlinkThreshold = activeHapticChargeTimingFasts.coerceIn(1, 2)
             if (useCatchCall && bestCatchBenchIdx in 0..2) {
-                recSwapIdx = bestCatchBenchIdx
                 when {
                     safeMyFastsBeforeOppMove in 1..chargeWarnBlinkThreshold -> {
                         timingAlertLevel = "BLINK_1_FAST"
@@ -27883,176 +27924,30 @@ class OverlayService : LifecycleService() {
                 }
                 recGoal = "Beat Opp $oppNextMoveShort (${activeOppEnergyNow}E/${oppNextMoveCost}E)"
             }
-        } else if (playerAliveCount == 1 && oppAliveCount == 1) {
-            // 2A. 1v1 ENDGAME AWARENESS
-            recPhase = "ENDGAME"
-            if (playerShieldsRemaining > 0 && oppShieldsRemaining == 0) {
-                recAction = "CLOSE 1v1 (BURN ${playerShieldsRemaining}S)"
-                shieldPlanStr = "${playerShieldsRemaining}S"
-                recGoal = "Shield 1st Move to Close (${activeUserHp}% vs ${activeOppHp}%)"
-                recTone = if (curBr >= 500) "stay" else "bait"
-            } else if (playerShieldsRemaining > 0 && oppShieldsRemaining > 0) {
-                val needBait = br0s < 480 && br1s >= 500
-                recAction = if (needBait) "1v1 BAIT -> NUKE" else "1v1 COMMIT ${playerShieldsRemaining}S"
-                shieldPlanStr = "${playerShieldsRemaining}S"
-                recGoal = "Out-Pace 1v1 ($myBestMoveShort in ${myFastsNeededForNextMove}F)"
-                recTone = if (curBr >= 500) "stay" else "bait"
-            } else {
-                recAction = if (myFastsToKoOpp <= safeMyFastsBeforeOppMove) "1v1 FARM (${myFastsToKoOpp}F)" else "1v1 RACE -> $myBestMoveShort"
-                shieldPlanStr = "0S"
-                recGoal = "You ${myFastsNeededForNextMove}F to $myBestMoveShort vs Opp ${oppFastsToNextMove}F to $oppNextMoveShort"
-                recTone = if (br0s >= 500) "stay" else "swap"
-            }
-        } else if (playerAliveCount >= 2 && oppAliveCount == 1) {
-            // 2B. 2v1 ENDGAME AWARENESS
-            recPhase = "ENDGAME"
-            val bestBenchIdx = aliveBenchIndices.maxByOrNull { slotBr(it, playerShieldsRemaining, oppShieldsRemaining) }
-            val bestBenchBr = if (bestBenchIdx != null) slotBr(bestBenchIdx, playerShieldsRemaining, oppShieldsRemaining) else curBr
-            val bestBenchCode = if (bestBenchIdx != null) OverlayService.abbrPokeCompactStatic(teamNames[bestBenchIdx]) else "BACK"
-            if (canPlayerSwap && bestBenchIdx != null && bestBenchBr >= curBr + 75 && curBr < 475) {
-                recAction = "SWAP -> $bestBenchCode TO CLOSE"
-                recSwapIdx = bestBenchIdx
-                recTone = "stay"
-                recGoal = "Last Opp at ${activeOppHp}% HP"
-            } else {
-                recAction = if (curBr >= activeTierWMin) "2v1 PRESS -> FINISH" else "2v1 CHIP FOR $bestBenchCode"
-                recTone = "stay"
-                recGoal = "Last Opp at ${activeOppHp}% HP (${playerAliveCount}v1 Adv)"
-            }
-        } else if (playerAliveCount == 1 && oppAliveCount >= 2) {
-            // 2C. 1v2 ENDGAME AWARENESS
-            recPhase = "ENDGAME"
-            val backOppCode = revealedBenchOpponents.firstOrNull()?.let { OverlayService.abbrPokeCompactStatic(it) }
-                ?: backlinePred.candidates.firstOrNull()?.code
-                ?: "BACK"
-            recAction = if (playerShieldsRemaining > 0) "1v2 FARM FOR $backOppCode" else "1v2 OVERFARM & NUKE"
-            shieldPlanStr = if (playerShieldsRemaining > 0) "Hold 1S" else "0S"
-            recGoal = "Bank E Before $backOppCode Enters"
-            recTone = if (curBr >= 500) "bait" else "swap"
-        } else if (isLeadPhase) {
-            // Pillar 2: Lead Swap / Stay Advice Conditioned on Backline Hard-Counter Risk
-            val pivotIdx = if (1 in aliveBenchIndices) 1 else aliveBenchIndices.firstOrNull()
-            val pivotCode = if (pivotIdx != null) OverlayService.abbrPokeCompactStatic(teamNames[pivotIdx]) else "SWAP"
-            val backlineWeakToLead = (1..2).any { bIdx -> slotBr(bIdx, curEqS, curEqS) <= activeTierLMax }
-            val highBacklinePunishRisk = backlinePred.swapPunishRiskPct >= 45
-
-            if (curBr >= activeTierSwMin) {
-                recAction = "STAY IN (WIN LEAD)"
-                recGoal = "Dominate & Hold Switch"
-                recTone = "stay"
-            } else if (curBr >= activeTierWMin) {
-                recAction = "STAY IN"
-                recGoal = if (br0s >= activeTierWMin && !oppNukeKosActive) "Win 0S & Bank Energy" else "Commit $shieldPlanStr for Switch"
-                recTone = "stay"
-            } else if (teamArchetype == "ABB" && backlineWeakToLead && curBr >= activeTierSlMax) {
-                recAction = "STAY IN (ABB LEAD)"
-                recGoal = "Chip Backline Threat"
-                recTone = "stay"
-            } else if (curBr > activeTierLMax) {
-                if (teamArchetype == "ABB" && pivotIdx != null && canPlayerSwap && !highBacklinePunishRisk) {
-                    recAction = "CHIP -> SWAP $pivotCode"
-                    recGoal = "Lure Threat (SwpRsk ${backlinePred.swapPunishRiskPct}%)"
-                    recTone = "bait"
-                    recSwapIdx = pivotIdx
-                } else {
-                    recAction = "STAY / SOFT LOSE"
-                    recGoal = "Play +1S or Farm Down"
-                    recTone = "bait"
-                }
-            } else {
-                // Negative Lead: Pillar 2 checks whether blind-swapping gets hard-countered by predicted backline
-                if (canPlayerSwap && pivotIdx != null) {
-                    if (highBacklinePunishRisk && teamArchetype != "ABB") {
-                        recAction = if (bestCatchBenchIdx in 0..2) {
-                            recSwapIdx = bestCatchBenchIdx
-                            "CHIP -> CATCH ON $bestCatchBenchCode"
-                        } else {
-                            "STAY · CHIP (SwpRsk:${backlinePred.swapPunishThreatCode})"
-                        }
-                        recGoal = "High Swap Punish (${backlinePred.swapPunishThreatCode} ${backlinePred.swapPunishRiskPct}%)"
-                        recTone = "bait"
-                    } else {
-                        recAction = if (teamArchetype == "ABB") "ABB BAIT -> $pivotCode" else "SWAP -> $pivotCode"
-                        recGoal = "Low Punish Rsk (${backlinePred.swapPunishRiskPct}%) · Flip Switch"
-                        recTone = "swap"
-                        recSwapIdx = pivotIdx
-                    }
-                } else {
-                    recAction = "SOFT LOSE 0S"
-                    recGoal = "Save Shields -> Farm w/ Backline"
-                    recTone = "bait"
-                }
-            }
-        } else if (curBr <= activeTierLMax && aliveBenchIndices.isNotEmpty()) {
-            // 3. COUNTER-SWAP MINIMAX + Backline Punish Risk
-            val bestCounterIdx = aliveBenchIndices.maxByOrNull { idx ->
-                candidateScoreMap[teamNames.getOrElse(idx) { "" }] ?: slotBr(idx, playerShieldsRemaining, oppShieldsRemaining)
-            } ?: aliveBenchIndices.first()
-            val bestCounterBr = slotBr(bestCounterIdx, playerShieldsRemaining, oppShieldsRemaining)
-            val bestCounterHp = playerSlotHpPct[bestCounterIdx].coerceIn(1, 100)
-            val bestCounterCode = OverlayService.abbrPokeCompactStatic(teamNames[bestCounterIdx])
-
-            if (!canPlayerSwap && playerSwapRemainingSec > 0) {
-                recAction = "LOCKED (${playerSwapRemainingSec}s) · CHIP"
-                shieldPlanStr = if (oppNukeKosActive && playerShieldsRemaining > 0 && playerAliveCount <= 2) "1S" else "0S"
-                recGoal = "Wait ${playerSwapRemainingSec}s or Faint -> $bestCounterCode"
-                recTone = "swap"
-            } else if (bestCounterHp < 25 && activeOppHp > 25 && activeUserHp >= 35) {
-                recAction = "STAY / CHIP (SAVE $bestCounterCode)"
-                shieldPlanStr = "0S"
-                recGoal = "$bestCounterCode at ${bestCounterHp}% HP"
-                recTone = "bait"
-            } else if (oppSwitchLockActive && bestCounterBr > curBr + 45) {
-                recPhase = "OPP_SWAP"
-                recAction = "PUNISH LOCK -> $bestCounterCode"
-                recGoal = "Opp Locked ${oppSwapRemainingSec}s • Farm w/ $bestCounterCode"
-                recTone = "counter"
-                recSwapIdx = bestCounterIdx
-            } else if (oppCanCounterSwap && oppAliveCount > 1 && bestCounterBr > curBr + 45) {
-                val worstRespBr = candidateWorstRespMap[bestCounterIdx] ?: 440
-                val branchAScore = (bestCounterBr * 0.35 + worstRespBr * 0.65 - 45.0).roundToInt()
-                val branchBScore = (br0s * 0.45 + bestCounterBr * 0.55).roundToInt()
-                if ((branchBScore >= branchAScore || backlinePred.swapPunishRiskPct >= 50) && curBr >= 355) {
-                    recPhase = "FAINT_ENTRY"
-                    recAction = "STAY & CHIP (HOLD $bestCounterCode)"
-                    shieldPlanStr = "0S"
-                    recGoal = "Avoid Counter-Swap (Rsk ${backlinePred.swapPunishRiskPct}%)"
-                    recTone = "bait"
-                } else {
-                    recPhase = "OPP_SWAP"
-                    recAction = "SAFE PIVOT -> $bestCounterCode"
-                    recGoal = "Flip Tempo w/ $bestCounterCode (${bestCounterHp}%)"
-                    recTone = "counter"
-                    recSwapIdx = bestCounterIdx
-                }
-            } else if (bestCounterBr > curBr + 45) {
-                recAction = "COUNTER -> $bestCounterCode"
-                recGoal = "Punish w/ $bestCounterCode (${bestCounterHp}% HP)"
-                recTone = "counter"
-                recSwapIdx = bestCounterIdx
-            } else {
-                recAction = "STAY / CHIP 0S"
-                recGoal = "Soft Lose -> Farm w/ Backline"
-                recTone = "bait"
-            }
         } else {
-            recAction = if (curBr >= activeTierWMin) "STAY IN ($myBestMoveShort)" else "SOFT LOSE 0S"
-            recGoal = if (curBr >= activeTierWMin) {
-                if (oppSwitchLockActive) "Farm Locked Opp (${oppSwapRemainingSec}s)" else "Throw $myBestMoveShort pre-$oppNextMoveShort"
+            recPhase = "PACING"
+            recAction = if (enableEnergyTracking) {
+                "Safe farm: ${safeMyFastsBeforeOppMove}F pre-$oppNextMoveShort"
             } else {
-                "Chip 0S -> Setup Backline"
+                "Cadence: ${userFastTurns}t vs ${oppFastTurns}t ($oppNextMoveShort)"
             }
-            recTone = if (curBr >= activeTierWMin) "stay" else "bait"
+            recGoal = "Opp ${activeOppEnergyNow}E/${oppNextMoveCost}E ($oppNextMoveShort)"
+            recTone = "neutral"
+            timingAlertLevel = "NORMAL"
         }
 
-        // Line 2: Persistent Condensed Opponent Backline Prediction (or Revealed Bench Status if all 3 revealed)
+        // Line 1 Timing Hint + Matchup-Scoped Bad Leak Toast; Line 2 Dedicated Opponent Backline Prediction / Bench Status
         val activeOppSpeciesForTiming = (displayList.getOrNull(activeOppSlotSafe) ?: activeOpponentName).trim()
         var timingCoachHint = ""
-        if (isBattleActive && !isReplayMode && activeOppSpeciesForTiming.isNotEmpty() && !activeOppSpeciesForTiming.equals("Waiting...", ignoreCase = true) && userFastTurns != oppFastTurns && userFastTurns > 0 && oppFastTurns > 0) {
+        if (isBattleActive && activeOppSpeciesForTiming.isNotEmpty() && !activeOppSpeciesForTiming.equals("Waiting...", ignoreCase = true) && userFastTurns != oppFastTurns && userFastTurns > 0 && oppFastTurns > 0) {
             val leakComboMap = cachedLeakedTimingCombos
             val mKey = "mons:${activePlayerName.trim().lowercase()}|${activeOppSpeciesForTiming.lowercase()}"
+            val uBaseForLeak = FormResolver.extractBaseSpecies(activePlayerName).lowercase()
+            val oBaseForLeak = FormResolver.extractBaseSpecies(activeOppSpeciesForTiming).lowercase()
+            val mBaseKey = "mons_base:$uBaseForLeak|$oBaseForLeak"
             val tKey = "turns:${userFastTurns}v${oppFastTurns}"
-            val matchedLeak = leakComboMap[mKey] ?: leakComboMap[tKey]
+            val exactMatchupLeak = leakComboMap[mKey] ?: leakComboMap[mBaseKey]
+            val matchedLeak = exactMatchupLeak ?: leakComboMap[tKey]
             if (matchedLeak != null) {
                 val optTaps = OverlayService.getOptimalThrowTapSequenceStatic(
                     userFastTurns = userFastTurns,
@@ -28064,23 +27959,26 @@ class OverlayService : LifecycleService() {
                     val tapsStr = optTaps.joinToString("/#")
                     timingCoachHint = "⏱️ THROW ON #$tapsStr"
                     val toastBattleKey = "${activePlayerName.trim().lowercase()}|${activeOppSpeciesForTiming.lowercase()}|${userFastTurns}v${oppFastTurns}"
-                    if (!disableBattleToasts && !isWaitingForOpponent && leakedTimingToastFiredInBattle.add(toastBattleKey)) {
+                    val hasBadRecentMatchupLeak = exactMatchupLeak != null &&
+                        (exactMatchupLeak.maxSingleLeakTurns >= 2 || exactMatchupLeak.totalLeakedTurns >= 3)
+                    if (!isReplayMode && hasBadRecentMatchupLeak && !disableBattleToasts && !isWaitingForOpponent && leakedTimingToastFiredInBattle.add(toastBattleKey)) {
                         showBattleToast(
-                            "⏱️ Timing Coach (${userFastTurns}T vs ${oppFastTurns}T): Throw on tap #$tapsStr (-${matchedLeak.totalLeakedTurns}T leaked in last 25)",
+                            "⏱️ Timing Alert (${OverlayService.abbrPokeCompactStatic(activePlayerName)} vs ${OverlayService.abbrPokeCompactStatic(activeOppSpeciesForTiming)}): Throw on tap #$tapsStr (-${exactMatchupLeak!!.totalLeakedTurns}T leaked recently)",
                             Toast.LENGTH_LONG
                         )
                     }
                 }
             }
         }
-        val injectTimingIntoRec = timingCoachHint.isNotEmpty() &&
-            recPhase !in setOf("SHIELD_CALL", "POST_FAINT_SWAP", "FARM_DOWN")
-        val recGoalWithTiming = if (injectTimingIntoRec && !recGoal.contains("⏱️")) {
+        val injectTimingOnLine1 = timingCoachHint.isNotEmpty() &&
+            recPhase != "FARM_DOWN" &&
+            !recAction.contains("CATCH")
+        val recGoalWithTiming = if (injectTimingOnLine1 && !recGoal.contains("⏱️")) {
             "$recGoal · $timingCoachHint"
         } else {
             recGoal
         }
-        val rawBacklineText = when {
+        val recBacklineText = when {
             backlinePred.hudLine2Text.isNotEmpty() -> backlinePred.hudLine2Text
             revealedBenchOpponents.isNotEmpty() -> {
                 val benchParts = displayList.mapIndexedNotNull { idx, oName ->
@@ -28094,12 +27992,7 @@ class OverlayService : LifecycleService() {
                 }
                 "📋 Opp Bench: ${benchParts.joinToString(" · ")}"
             }
-            else -> "🎯 $recGoalWithTiming"
-        }
-        val recBacklineText = if (injectTimingIntoRec && !rawBacklineText.contains("⏱️")) {
-            "$rawBacklineText · $timingCoachHint"
-        } else {
-            rawBacklineText
+            else -> "🔮 Back: Scanning opponent backline..."
         }
 
         val recUrgencyColor = when {
@@ -28111,45 +28004,101 @@ class OverlayService : LifecycleService() {
             recTone == "bait" -> "amber"
             else -> "sky"
         }
-        val recActionLabel = when (recPhase) {
-            "SHIELD_CALL" -> "[SHIELD] $recAction"
-            "THROW_CATCH_TIMING", "FARM_DOWN" -> recAction
-            else -> "[$teamArchetype] $recAction"
+        val recActionLabel = if (injectTimingOnLine1 && !recAction.contains("⏱️")) {
+            "$recAction · $timingCoachHint"
+        } else {
+            recAction
         }
-        val recLine1Text = "$recActionLabel · [$shieldPlanStr]"
+        val recLine1Text = recActionLabel
+        shieldPlanStr = ""
 
-        lastRecommendedAction = recActionLabel
-        lastRecommendedGoal = "$recGoalWithTiming | $recBacklineText"
-        lastRecommendedPhase = recPhase
-        lastRecommendedSwapSlotIdx = recSwapIdx
-        lastRecommendedCandidateScores = candidateScoreMap
+        if (!isReplayMode) {
+            lastRecommendedAction = recActionLabel
+            lastRecommendedGoal = "$recGoalWithTiming | $recBacklineText"
+            lastRecommendedPhase = recPhase
+            lastRecommendedSwapSlotIdx = recSwapIdx
+            lastRecommendedCandidateScores = candidateScoreMap
+        }
 
-        val tacticalRecommendation = mapOf(
-            "phase" to recPhase,
-            "archetype" to teamArchetype,
-            "action" to recAction,
-            "actionLabel" to recActionLabel,
-            "shieldPlan" to shieldPlanStr,
-            "goal" to recBacklineText,
-            "goalText" to recBacklineText,
-            "tacticalSubGoal" to recGoalWithTiming,
-            "timingCoachHint" to timingCoachHint,
-            "line1Text" to recLine1Text,
-            "line2Text" to recBacklineText,
-            "backlineText" to recBacklineText,
-            "timingAlertLevel" to timingAlertLevel,
-            "swapPunishRiskPct" to backlinePred.swapPunishRiskPct,
-            "tone" to recTone,
-            "urgencyColor" to recUrgencyColor,
-            "recommendedSwapSlotIndex" to recSwapIdx,
-            "activeBr" to curBr,
-            "activeUserHpPct" to activeUserHp,
-            "confirmedUserHpPct" to confirmedUserHp,
-            "isHpExtraFrameConfirmed" to isPlayerHpExtraFrameConfirmed,
-            "altMoveKoWarning" to altKoGoalWarning,
-            "activeOppHpPct" to activeOppHp,
-            "candidateScores" to candidateScoreMap
-        )
+        val useLegacyReplayPayload = isReplayMode && replayUseLegacyCoachMode && replayFrameLegacyAction.isNotBlank()
+        val tacticalRecommendation: Map<String, Any?> = if (useLegacyReplayPayload) {
+            val legGoalParts = replayFrameLegacyGoal.split(" | ").map { it.trim() }.filter { it.isNotEmpty() }
+            val legSubGoal = legGoalParts.firstOrNull().orEmpty().ifBlank { recGoalWithTiming }
+            val legBackline = if (legGoalParts.size > 1) {
+                legGoalParts.drop(1).joinToString(" | ")
+            } else if (replayFrameLegacyGoal.isNotBlank()) {
+                replayFrameLegacyGoal
+            } else {
+                recBacklineText
+            }
+            val legShield = if (playerShieldsRemaining > 0 && maxOppMoveDmgPct >= activeUserHp) {
+                "1S"
+            } else {
+                "${playerShieldsRemaining}S"
+            }
+            val legActionUpper = replayFrameLegacyAction.uppercase()
+            val legUrgency = when {
+                timingAlertLevel == "IMMEDIATE_0_FAST" || timingAlertLevel == "BLINK_1_FAST" -> "rose"
+                timingAlertLevel == "WARN_2_FASTS" -> "amber"
+                legActionUpper.contains("STAY") || legActionUpper.contains("FARM") -> "emerald"
+                legActionUpper.contains("SWAP") || legActionUpper.contains("SHIELD") || legActionUpper.contains("CATCH") || legActionUpper.contains("COUNTER") || legActionUpper.contains("PUNISH") -> "rose"
+                legActionUpper.contains("CHIP") || legActionUpper.contains("SOFT") || legActionUpper.contains("BAIT") -> "amber"
+                else -> "sky"
+            }
+            mapOf(
+                "phase" to replayFrameLegacyPhase.ifBlank { "MIDGAME" },
+                "archetype" to teamArchetype,
+                "action" to replayFrameLegacyAction,
+                "actionLabel" to replayFrameLegacyAction,
+                "shieldPlan" to legShield,
+                "goal" to legBackline,
+                "goalText" to legBackline,
+                "tacticalSubGoal" to legSubGoal,
+                "timingCoachHint" to timingCoachHint,
+                "line1Text" to replayFrameLegacyAction,
+                "line2Text" to legBackline,
+                "backlineText" to legBackline,
+                "timingAlertLevel" to timingAlertLevel,
+                "swapPunishRiskPct" to backlinePred.swapPunishRiskPct,
+                "tone" to recTone,
+                "urgencyColor" to legUrgency,
+                "recommendedSwapSlotIndex" to -1,
+                "activeBr" to curBr,
+                "activeUserHpPct" to activeUserHp,
+                "confirmedUserHpPct" to confirmedUserHp,
+                "isHpExtraFrameConfirmed" to isPlayerHpExtraFrameConfirmed,
+                "altMoveKoWarning" to altKoGoalWarning,
+                "activeOppHpPct" to activeOppHp,
+                "candidateScores" to candidateScoreMap
+            )
+        } else {
+            mapOf(
+                "phase" to recPhase,
+                "archetype" to teamArchetype,
+                "action" to recAction,
+                "actionLabel" to recActionLabel,
+                "shieldPlan" to shieldPlanStr,
+                "goal" to recBacklineText,
+                "goalText" to recBacklineText,
+                "tacticalSubGoal" to recGoalWithTiming,
+                "timingCoachHint" to timingCoachHint,
+                "line1Text" to recLine1Text,
+                "line2Text" to recBacklineText,
+                "backlineText" to recBacklineText,
+                "timingAlertLevel" to timingAlertLevel,
+                "swapPunishRiskPct" to backlinePred.swapPunishRiskPct,
+                "tone" to recTone,
+                "urgencyColor" to recUrgencyColor,
+                "recommendedSwapSlotIndex" to recSwapIdx,
+                "activeBr" to curBr,
+                "activeUserHpPct" to activeUserHp,
+                "confirmedUserHpPct" to confirmedUserHp,
+                "isHpExtraFrameConfirmed" to isPlayerHpExtraFrameConfirmed,
+                "altMoveKoWarning" to altKoGoalWarning,
+                "activeOppHpPct" to activeOppHp,
+                "candidateScores" to candidateScoreMap
+            )
+        }
 
         // v6.06 / v7.29: 4-Tier Synchronized Tactile Haptics
         // 1. Swap Clock Alert -> Smooth Unlock Buzz (220ms sustained)

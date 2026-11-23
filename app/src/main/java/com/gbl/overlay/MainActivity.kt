@@ -89,7 +89,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnCompactPresetFullLite: Button
     private lateinit var btnCompactChipOppAttacks: Button
     private lateinit var btnCompactChipMyAttacks: Button
-    private lateinit var btnCompactChipCoach: Button
+    private lateinit var btnCompactChipStripPacing: Button
+    private lateinit var btnCompactChipBackline: Button
     private lateinit var btnCompactChipPacing: Button
     private lateinit var btnCompactChipToolbar: Button
     private lateinit var btnToggleShieldDecisionOverlay: Button
@@ -1577,7 +1578,8 @@ class MainActivity : AppCompatActivity() {
         btnCompactPresetFullLite = findViewById(R.id.btn_compact_preset_full_lite)
         btnCompactChipOppAttacks = findViewById(R.id.btn_compact_chip_opp_attacks)
         btnCompactChipMyAttacks = findViewById(R.id.btn_compact_chip_my_attacks)
-        btnCompactChipCoach = findViewById(R.id.btn_compact_chip_coach)
+        btnCompactChipStripPacing = findViewById(R.id.btn_compact_chip_strip_pacing)
+        btnCompactChipBackline = findViewById(R.id.btn_compact_chip_backline)
         btnCompactChipPacing = findViewById(R.id.btn_compact_chip_pacing)
         btnCompactChipToolbar = findViewById(R.id.btn_compact_chip_toolbar)
         btnToggleShieldDecisionOverlay = findViewById(R.id.btn_toggle_shield_decision_overlay)
@@ -2575,6 +2577,7 @@ class MainActivity : AppCompatActivity() {
             updateCompactHudMatrixUi()
 
             if (isOverlayRunning) {
+                val (stripPaceFlag, backlineFlag) = OverlayService.resolveCompactStripSubFlagsStatic(prefs)
                 val updateIntent = Intent(this, OverlayService::class.java).apply {
                     action = OverlayService.ACTION_UPDATE_SETTINGS
                     putExtra(
@@ -2589,10 +2592,9 @@ class MainActivity : AppCompatActivity() {
                         OverlayService.EXTRA_COMPACT_HUD_SHOW_MY_ATTACKS,
                         prefs.getBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_MY_ATTACKS, OverlayService.DEFAULT_COMPACT_HUD_SHOW_MY_ATTACKS)
                     )
-                    putExtra(
-                        OverlayService.EXTRA_COMPACT_HUD_SHOW_COACH,
-                        prefs.getBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_COACH, OverlayService.DEFAULT_COMPACT_HUD_SHOW_COACH)
-                    )
+                    putExtra(OverlayService.EXTRA_COMPACT_HUD_SHOW_STRIP_PACING, stripPaceFlag)
+                    putExtra(OverlayService.EXTRA_COMPACT_HUD_SHOW_BACKLINE, backlineFlag)
+                    putExtra(OverlayService.EXTRA_COMPACT_HUD_SHOW_COACH, stripPaceFlag || backlineFlag)
                     putExtra(
                         OverlayService.EXTRA_COMPACT_HUD_SHOW_PACING,
                         prefs.getBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_PACING, OverlayService.DEFAULT_COMPACT_HUD_SHOW_PACING)
@@ -2610,6 +2612,8 @@ class MainActivity : AppCompatActivity() {
             commitAndBroadcastCompactHudPrefs {
                 putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_OPP_ATTACKS, true)
                 putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_MY_ATTACKS, true)
+                putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_STRIP_PACING, false)
+                putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_BACKLINE, false)
                 putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_COACH, false)
                 putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_MATRIX, false)
                 putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_PACING, true)
@@ -2625,6 +2629,8 @@ class MainActivity : AppCompatActivity() {
             commitAndBroadcastCompactHudPrefs {
                 putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_OPP_ATTACKS, false)
                 putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_MY_ATTACKS, false)
+                putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_STRIP_PACING, true)
+                putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_BACKLINE, true)
                 putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_COACH, true)
                 putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_MATRIX, false)
                 putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_PACING, true)
@@ -2640,6 +2646,8 @@ class MainActivity : AppCompatActivity() {
             commitAndBroadcastCompactHudPrefs {
                 putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_OPP_ATTACKS, true)
                 putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_MY_ATTACKS, false)
+                putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_STRIP_PACING, true)
+                putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_BACKLINE, true)
                 putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_COACH, true)
                 putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_MATRIX, false)
                 putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_PACING, true)
@@ -2652,6 +2660,8 @@ class MainActivity : AppCompatActivity() {
             commitAndBroadcastCompactHudPrefs {
                 putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_OPP_ATTACKS, true)
                 putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_MY_ATTACKS, true)
+                putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_STRIP_PACING, isPaid)
+                putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_BACKLINE, isPaid)
                 putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_COACH, isPaid)
                 putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_MATRIX, true)
                 putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_PACING, true)
@@ -2660,7 +2670,7 @@ class MainActivity : AppCompatActivity() {
             if (!isPaid) {
                 Toast.makeText(
                     this,
-                    "Applied Full-Lite layout (🧠 AI Coach unlocks in Lifetime Supporter $2)",
+                    "Applied Full-Lite layout (🎯 Pacing & Backline Strip unlocks in Lifetime Supporter $2)",
                     Toast.LENGTH_SHORT
                 ).show()
             }
@@ -2676,13 +2686,32 @@ class MainActivity : AppCompatActivity() {
             commitAndBroadcastCompactHudPrefs { putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_MY_ATTACKS, !cur) }
         }
 
-        btnCompactChipCoach.setOnClickListener {
+        btnCompactChipStripPacing.setOnClickListener {
             if (!OverlayService.isPaidOrAlumniTierStatic(prefs)) {
                 showCompactAiCoachSupporterDialog()
                 return@setOnClickListener
             }
-            val cur = prefs.getBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_COACH, OverlayService.DEFAULT_COMPACT_HUD_SHOW_COACH)
-            commitAndBroadcastCompactHudPrefs { putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_COACH, !cur) }
+            val (curStrip, curBack) = OverlayService.resolveCompactStripSubFlagsStatic(prefs)
+            val nextStrip = !curStrip
+            commitAndBroadcastCompactHudPrefs {
+                putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_STRIP_PACING, nextStrip)
+                putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_BACKLINE, curBack)
+                putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_COACH, nextStrip || curBack)
+            }
+        }
+
+        btnCompactChipBackline.setOnClickListener {
+            if (!OverlayService.isPaidOrAlumniTierStatic(prefs)) {
+                showCompactAiCoachSupporterDialog()
+                return@setOnClickListener
+            }
+            val (curStrip, curBack) = OverlayService.resolveCompactStripSubFlagsStatic(prefs)
+            val nextBack = !curBack
+            commitAndBroadcastCompactHudPrefs {
+                putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_STRIP_PACING, curStrip)
+                putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_BACKLINE, nextBack)
+                putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_COACH, curStrip || nextBack)
+            }
         }
 
         btnToggleCompactHudMatrix.setOnClickListener {
@@ -3189,6 +3218,8 @@ class MainActivity : AppCompatActivity() {
                     putString(OverlayService.PREFS_KEY_OVERLAY_HUD_MODE, "compact")
                     putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_OPP_ATTACKS, true)
                     putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_MY_ATTACKS, true)
+                    putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_STRIP_PACING, false)
+                    putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_BACKLINE, false)
                     putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_COACH, false)
                     putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_MATRIX, false)
                     putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_PACING, true)
@@ -3211,11 +3242,13 @@ class MainActivity : AppCompatActivity() {
                     showCompactAiCoachSupporterDialog()
                     return@setOnClickListener
                 }
-                applyPlaystylePreset("🧠 Coach Only Minimalist preset applied") {
+                applyPlaystylePreset("🎯 Strip Only Minimalist preset applied") {
                     putBoolean(OverlayService.PREFS_KEY_LOG_ONLY_STEALTH_MODE, false)
                     putString(OverlayService.PREFS_KEY_OVERLAY_HUD_MODE, "compact")
                     putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_OPP_ATTACKS, false)
                     putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_MY_ATTACKS, false)
+                    putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_STRIP_PACING, true)
+                    putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_BACKLINE, true)
                     putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_COACH, true)
                     putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_MATRIX, false)
                     putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_PACING, false)
@@ -3285,15 +3318,17 @@ class MainActivity : AppCompatActivity() {
             val isCompact = hudMode == "compact"
             val showOpp = prefs.getBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_OPP_ATTACKS, OverlayService.DEFAULT_COMPACT_HUD_SHOW_OPP_ATTACKS)
             val showMy = prefs.getBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_MY_ATTACKS, OverlayService.DEFAULT_COMPACT_HUD_SHOW_MY_ATTACKS)
-            val rawCoach = prefs.getBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_COACH, OverlayService.DEFAULT_COMPACT_HUD_SHOW_COACH)
+            val (rawStrip, rawBack) = OverlayService.resolveCompactStripSubFlagsStatic(prefs)
+            val anyStrip = rawStrip || rawBack
+            val bothStrip = rawStrip && rawBack
             val showMatrix = prefs.getBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_MATRIX, OverlayService.DEFAULT_COMPACT_HUD_SHOW_MATRIX)
             val showPacing = prefs.getBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_PACING, OverlayService.DEFAULT_COMPACT_HUD_SHOW_PACING)
             val tbMode = (prefs.getString(OverlayService.PREFS_KEY_COMPACT_HUD_TOOLBAR_MODE, OverlayService.DEFAULT_COMPACT_HUD_TOOLBAR_MODE) ?: "auto").lowercase()
 
             val isStealthPreset = stealthActive
-            val isCompactPreset = !stealthActive && isCompact && showOpp && showMy && !rawCoach && !showMatrix && showPacing && tbMode == "auto"
+            val isCompactPreset = !stealthActive && isCompact && showOpp && showMy && !anyStrip && !showMatrix && showPacing && tbMode == "auto"
             val isStandardPreset = !stealthActive && !isCompact
-            val isMinimalistPreset = !stealthActive && isCompact && canCoach && !showOpp && !showMy && rawCoach && !showMatrix
+            val isMinimalistPreset = !stealthActive && isCompact && canCoach && !showOpp && !showMy && bothStrip && !showMatrix
 
             fun stylePreset(btn: Button, active: Boolean, label: String, locked: Boolean = false, warnAmber: Boolean = false) {
                 btn.text = label
@@ -3319,15 +3354,15 @@ class MainActivity : AppCompatActivity() {
 
             stylePreset(btnCompact, isCompactPreset, "📱 Compact (Def)")
             stylePreset(btnStandard, isStandardPreset, "📊 Standard Full")
-            stylePreset(btnMinimalist, isMinimalistPreset, if (canCoach) "🧠 Coach Only" else "🔒 Coach Only ($2)", locked = !canCoach)
+            stylePreset(btnMinimalist, isMinimalistPreset, if (canCoach) "🎯 Strip Only" else "🔒 Strip Only ($2)", locked = !canCoach)
             stylePreset(btnStealth, isStealthPreset, if (isStealthPreset) "🔕 Stealth ON" else "🔕 Stealth Log", warnAmber = true)
 
             val hintTv = findViewById<TextView>(R.id.tv_settings_active_preset_hint)
             hintTv?.text = when {
                 isStealthPreset -> "Active: Stealth Log (HUD hidden, headless OCR + DVR)"
                 isCompactPreset -> "Active: Compact Default (Moves + Pacing + Auto Bar)"
-                isStandardPreset -> "Active: Standard Full HUD (3x3 Matrix + Moves + Coach)"
-                isMinimalistPreset -> "Active: Coach Only Minimalist (2-Line AI Coach + Auto Bar)"
+                isStandardPreset -> "Active: Standard Full HUD (3x3 Matrix + Moves + Pacing Strip)"
+                isMinimalistPreset -> "Active: Strip Only Minimalist (2-Line Pacing & Backline + Auto Bar)"
                 else -> "Active: Custom Modular Layout"
             }
         } catch (t: Throwable) {
@@ -3348,15 +3383,15 @@ class MainActivity : AppCompatActivity() {
             ) ?: OverlayService.DEFAULT_OVERLAY_HUD_MODE).lowercase()
             val isCompact = hudMode == "compact"
             val showFullRecs = prefs.getBoolean(PREFS_KEY_SHOW_TACTICAL_RECOMMENDATIONS, true)
-            val showCompactCoach = OverlayService.isPaidOrAlumniTierStatic(prefs) &&
-                prefs.getBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_COACH, OverlayService.DEFAULT_COMPACT_HUD_SHOW_COACH)
+            val (sp, bl) = OverlayService.resolveCompactStripSubFlagsStatic(prefs)
+            val showCompactStrip = OverlayService.isPaidOrAlumniTierStatic(prefs) && (sp || bl)
 
             findViewById<android.view.View>(R.id.layout_compact_hud_customizer_card)?.visibility =
                 if (!stealthActive && isCompact) android.view.View.VISIBLE else android.view.View.GONE
             findViewById<android.view.View>(R.id.row_settings_tactical_recs)?.visibility =
                 if (!stealthActive && !isCompact) android.view.View.VISIBLE else android.view.View.GONE
             findViewById<android.view.View>(R.id.row_settings_ai_advice_position)?.visibility =
-                if (!stealthActive && ((isCompact && showCompactCoach) || (!isCompact && showFullRecs))) {
+                if (!stealthActive && ((isCompact && showCompactStrip) || (!isCompact && showFullRecs))) {
                     android.view.View.VISIBLE
                 } else {
                     android.view.View.GONE
@@ -3470,6 +3505,8 @@ class MainActivity : AppCompatActivity() {
                     .putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_MATRIX, OverlayService.DEFAULT_COMPACT_HUD_SHOW_MATRIX)
                     .putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_OPP_ATTACKS, OverlayService.DEFAULT_COMPACT_HUD_SHOW_OPP_ATTACKS)
                     .putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_MY_ATTACKS, OverlayService.DEFAULT_COMPACT_HUD_SHOW_MY_ATTACKS)
+                    .putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_STRIP_PACING, OverlayService.DEFAULT_COMPACT_HUD_SHOW_STRIP_PACING)
+                    .putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_BACKLINE, OverlayService.DEFAULT_COMPACT_HUD_SHOW_BACKLINE)
                     .putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_COACH, OverlayService.DEFAULT_COMPACT_HUD_SHOW_COACH)
                     .putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_PACING, OverlayService.DEFAULT_COMPACT_HUD_SHOW_PACING)
                     .putString(OverlayService.PREFS_KEY_COMPACT_HUD_TOOLBAR_MODE, OverlayService.DEFAULT_COMPACT_HUD_TOOLBAR_MODE)
@@ -4402,7 +4439,7 @@ class MainActivity : AppCompatActivity() {
             }
             val subTv = TextView(this).apply {
                 text = "1️⃣ First tap '🛡️ Step 1: Verify & Lock Unique Trainer ID' so your handle is locked to your device.\n" +
-                    "2️⃣ Upgrade via Stripe or Buy Me a Coffee: First 14 days of a GBL Season = Full Season ($6 Pro / $10 VIP). Day 15+ First-Time Promo = 1-Month Rate ($3 Pro / $5 VIP) for the entire remainder of the season! Plus any Pro/VIP pass permanently unlocks Lifetime Supporter (Alumni: 🛡️ Shield Decision HUD + 🧠 Compact AI Coach + 25 Local Videos + 5 ⭐ Local Pins + Core 3 Leagues + Lifetime Battle Logs) forever.\n" +
+                    "2️⃣ Upgrade via Stripe or Buy Me a Coffee: First 14 days of a GBL Season = Full Season ($6 Pro / $10 VIP). Day 15+ First-Time Promo = 1-Month Rate ($3 Pro / $5 VIP) for the entire remainder of the season! Plus any Pro/VIP pass permanently unlocks Lifetime Supporter (Alumni: 🛡️ Shield Decision HUD + 🎯 Compact Pacing Strip + 25 Local Videos + 5 ⭐ Local Pins + Core 3 Leagues + Lifetime Battle Logs) forever.\n" +
                     "3️⃣ One-time online verification caches an offline cryptographic token so HUD, DVR & Anti-Meta work 100% offline."
                 setTextColor(0xFF94A3B8.toInt())
                 textSize = 10.5f
@@ -4882,9 +4919,9 @@ class MainActivity : AppCompatActivity() {
         val compExpPart = if (compExpRaw.length >= 10) " • Exp ${compExpRaw.take(10)}" else " • 30d"
         val compCloudPart = if (maxCloudRolling > 0) " • $maxCloudRolling Rolling Cloud" else ""
         val tierBadge = when (tier) {
-            "vip" -> "👑 VIP / Coach Pass Active (🎥 Auto-Start Hands-Free • ${effFps} FPS DVR • 🛡️ Shield HUD + 🧠 AI Coach • $maxLocal Local Slider + $maxLocalPins ⭐ Local • 150 Cloud + 25 ⭐ Pinned • 365d • All Cups + Alt Moves)"
-            "pro" -> "🏅 Legend Pro Pass Active (15 FPS DVR • 🛡️ Shield HUD + 🧠 AI Coach • 50 Local + 10 ⭐ Local • 50 Cloud + 10 ⭐ Pinned • 30d • All Cups + ⚡ Alt Movesets)"
-            "supporter" -> "🛡️ Lifetime Supporter / Alumni Active (🛡️ Shield HUD + 🧠 Compact AI Coach • 25 Local + 5 ⭐ Local (15 FPS) • 365d Past Pinned Cloud • Core 3 Leagues • Lifetime Battle Logs)"
+            "vip" -> "👑 VIP / Coach Pass Active (🎥 Auto-Start Hands-Free • ${effFps} FPS DVR • 🛡️ Shield HUD + 🎯 Pacing Strip • $maxLocal Local Slider + $maxLocalPins ⭐ Local • 150 Cloud + 25 ⭐ Pinned • 365d • All Cups + Alt Moves)"
+            "pro" -> "🏅 Legend Pro Pass Active (15 FPS DVR • 🛡️ Shield HUD + 🎯 Pacing Strip • 50 Local + 10 ⭐ Local • 50 Cloud + 10 ⭐ Pinned • 30d • All Cups + ⚡ Alt Movesets)"
+            "supporter" -> "🛡️ Lifetime Supporter / Alumni Active (🛡️ Shield HUD + 🎯 Compact Pacing Strip • 25 Local + 5 ⭐ Local (15 FPS) • 365d Past Pinned Cloud • Core 3 Leagues • Lifetime Battle Logs)"
             "comp" -> "🎁 Comp DVR Pass Active ($maxLocal Local + $maxLocalPins ⭐ Local Pins$compCloudPart$compExpPart • All Metas)"
             else -> "🆓 Free / Community Tier (5 Local Videos + 2 ⭐ Local Pins (15 FPS) • GL & ML 1-Team Anti-Meta • Current Season + 14d Grace)"
         }
@@ -11190,6 +11227,7 @@ class MainActivity : AppCompatActivity() {
                 vaultMeta?.userIssueNote?.isNotBlank() == true
             var currentIssueNote = vaultMeta?.userIssueNote?.takeIf { it.isNotBlank() } ?: ""
             var refreshIssueBtnStyle: (() -> Unit)? = null
+            var refreshLegacyCoachBtnVisibility: (() -> Unit)? = null
             fun applyParsedTraceBundleOnMain(bundle: ParsedReplayTraceBundle) {
                 traceFrames.clear()
                 traceFrames.addAll(bundle.traceFrames)
@@ -11203,6 +11241,7 @@ class MainActivity : AppCompatActivity() {
                 traceSummaryDurationMs = bundle.traceSummaryDurationMs
                 if (bundle.isIssueFlagged) isIssueFlagged = true
                 if (bundle.currentIssueNote.isNotEmpty()) currentIssueNote = bundle.currentIssueNote
+                refreshLegacyCoachBtnVisibility?.invoke()
             }
 
             val topToolbar = LinearLayout(this).apply {
@@ -11384,11 +11423,27 @@ class MainActivity : AppCompatActivity() {
             val btnHudPos = TextView(this).apply { text = "⬆️ Pos: Top"; styleMiniBtn(this, 0xFF1E293B.toInt()) }
             val btnHudAlpha = TextView(this).apply { text = "🔆 50%"; styleMiniBtn(this, 0xFF1E293B.toInt()) }
             val btnClearBg = TextView(this).apply { text = "🪟 Clear: ON"; styleMiniBtn(this, 0xFF0F766E.toInt()) }
+            val btnLegacyCoach = TextView(this).apply {
+                text = "🕰️ Legacy AI: OFF"
+                visibility = android.view.View.GONE
+                styleMiniBtn(this, 0xFF334155.toInt())
+            }
+            refreshLegacyCoachBtnVisibility = {
+                val hasLeg = traceFrames.any { OverlayService.isLegacyAiCoachFrameStatic(it.recommendedPhase, it.recommendedAction) }
+                btnLegacyCoach.visibility = if (hasLeg) android.view.View.VISIBLE else android.view.View.GONE
+                if (!hasLeg && replayEngine.replayUseLegacyCoachMode) {
+                    replayEngine.replayUseLegacyCoachMode = false
+                    btnLegacyCoach.text = "🕰️ Legacy AI: OFF"
+                    styleMiniBtn(btnLegacyCoach, 0xFF334155.toInt())
+                }
+            }
+            refreshLegacyCoachBtnVisibility?.invoke()
             hudControlsRow.addView(btnHudMode)
             hudControlsRow.addView(btnShieldHud)
             hudControlsRow.addView(btnHudPos)
             hudControlsRow.addView(btnHudAlpha)
             hudControlsRow.addView(btnClearBg)
+            hudControlsRow.addView(btnLegacyCoach)
 
             videoControlsBox.visibility = if (isVideoMode) android.view.View.VISIBLE else android.view.View.GONE
             videoControlsBox.addView(seekBar)
@@ -12969,6 +13024,14 @@ class MainActivity : AppCompatActivity() {
                 styleMiniBtn(btnClearBg, if (replayUniversalTrans) 0xFF0F766E.toInt() else 0xFF334155.toInt())
                 replayWebView.evaluateJavascript("if (window.setUniversalOverlayTransparency) setUniversalOverlayTransparency($replayUniversalTrans);", null)
             }
+            btnLegacyCoach.setOnClickListener {
+                replayEngine.replayUseLegacyCoachMode = !replayEngine.replayUseLegacyCoachMode
+                val legOn = replayEngine.replayUseLegacyCoachMode
+                btnLegacyCoach.text = if (legOn) "🕰️ Legacy AI: ON" else "🕰️ Legacy AI: OFF"
+                styleMiniBtn(btnLegacyCoach, if (legOn) 0xFF7C3AED.toInt() else 0xFF334155.toInt())
+                recalcMp4TimeCompression()
+                syncFrameAtMs((videoView.currentPosition.toFloat() * mp4TimeCompressionRatio).toLong().coerceAtLeast(0L))
+            }
 
             btnModeToggle.setOnClickListener {
                 userToggledVideoMode = true
@@ -13544,15 +13607,15 @@ class MainActivity : AppCompatActivity() {
         val showRecs = prefs.getBoolean(PREFS_KEY_SHOW_TACTICAL_RECOMMENDATIONS, true)
         val theme = if (::prefs.isInitialized) getActiveAppTheme() else APP_THEME_COLLECTION.first()
         if (showRecs) {
-            btnToggleTacticalRec.text = "Recs On"
+            btnToggleTacticalRec.text = "Strip On"
             btnToggleTacticalRec.backgroundTintList = android.content.res.ColorStateList.valueOf(theme.buttonAccentColor)
             btnToggleTacticalRec.setTextColor(contrastingInkColor(theme.buttonAccentColor))
-            textTacticalRecDesc.text = "Default: Shows 2-Line 4-Pillar AI Tactical Coach & Backline Prediction in Overlay"
+            textTacticalRecDesc.text = "Default: Shows 2-Line Neutral Pacing (Safe Farm / Throw / Catch) & Backline Prediction"
         } else {
-            btnToggleTacticalRec.text = "Recs Off"
+            btnToggleTacticalRec.text = "Strip Off"
             btnToggleTacticalRec.backgroundTintList = android.content.res.ColorStateList.valueOf(theme.elevatedColor)
             btnToggleTacticalRec.setTextColor(theme.primaryTextColor)
-            textTacticalRecDesc.text = "Active: 2-Line AI Tactical Coach row hidden in Overlay"
+            textTacticalRecDesc.text = "Active: 2-Line Pacing & Backline Strip hidden in Overlay"
         }
         updateSettingsDependentVisibility()
         updateSettingsAccordionSummaries()
@@ -13590,12 +13653,12 @@ class MainActivity : AppCompatActivity() {
             btnToggleOverlayHudMode.text = "Compact HUD (Def)"
             btnToggleOverlayHudMode.backgroundTintList = android.content.res.ColorStateList.valueOf(theme.buttonAccentColor)
             btnToggleOverlayHudMode.setTextColor(contrastingInkColor(theme.buttonAccentColor))
-            textOverlayHudModeDesc.text = "Default: Compact HUD (Header [Shields/E] + Move Counts + Shield Card, AI Coach OFF • Tap emblem for Full HUD • Hold 2s for Stealth)"
+            textOverlayHudModeDesc.text = "Default: Compact HUD (Header [Shields/E] + Move Counts + Shield Card, Pacing Strip OFF • Tap emblem for Full HUD • Hold 2s for Stealth)"
         } else {
             btnToggleOverlayHudMode.text = "Full HUD"
             btnToggleOverlayHudMode.backgroundTintList = android.content.res.ColorStateList.valueOf(theme.secondaryAccentColor)
             btnToggleOverlayHudMode.setTextColor(contrastingInkColor(theme.secondaryAccentColor))
-            textOverlayHudModeDesc.text = "Active: Full HUD (3x3 Matrix + Move Counts + 2-Line AI Coach • Tap emblem for Compact HUD • Hold 2s for Stealth)"
+            textOverlayHudModeDesc.text = "Active: Full HUD (3x3 Matrix + Move Counts + 2-Line Pacing & Backline Strip • Tap emblem for Compact HUD • Hold 2s for Stealth)"
         }
         updateSettingsDependentVisibility()
         updateSettingsAccordionSummaries()
@@ -13629,7 +13692,7 @@ class MainActivity : AppCompatActivity() {
         AlertDialog.Builder(this)
             .setTitle("🏅 Lifetime Supporter Required")
             .setMessage(
-                "The 🧠 2-Line Compact AI Coach module (including Minimal and Coach + Opp presets) is unlocked permanently in the Lifetime Supporter ($2 one-time) tier — or unlocked forever automatically when you subscribe to Legend Pro or VIP even once!\n\n" +
+                "The 🎯 2-Line Compact Pacing & Backline Strip (including Minimal and Strip + Opp presets, plus independent Pace Line / Backline toggles) is unlocked permanently in the Lifetime Supporter ($2 one-time) tier — or unlocked forever automatically when you subscribe to Legend Pro or VIP even once!\n\n" +
                     "Compact HUD Moves (Def), Opp Moves, My Moves, 3x3 Matrix, Swap/CMP Pacing, and Bar customizations remain 100% Free forever."
             )
             .setPositiveButton("💳 Unlock ($2 Supporter)") { _, _ ->
@@ -13659,11 +13722,11 @@ class MainActivity : AppCompatActivity() {
             OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_MY_ATTACKS,
             OverlayService.DEFAULT_COMPACT_HUD_SHOW_MY_ATTACKS
         )
-        val rawShowCoach = prefs.getBoolean(
-            OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_COACH,
-            OverlayService.DEFAULT_COMPACT_HUD_SHOW_COACH
-        )
-        val showCoach = rawShowCoach && canUseCoach
+        val (rawStripPacing, rawBackline) = OverlayService.resolveCompactStripSubFlagsStatic(prefs)
+        val showStripPacing = rawStripPacing && canUseCoach
+        val showBackline = rawBackline && canUseCoach
+        val showCoach = showStripPacing || showBackline
+        val bothCoachLines = showStripPacing && showBackline
         val showMatrix = prefs.getBoolean(
             OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_MATRIX,
             OverlayService.DEFAULT_COMPACT_HUD_SHOW_MATRIX
@@ -13698,17 +13761,25 @@ class MainActivity : AppCompatActivity() {
         if (::btnCompactChipMyAttacks.isInitialized) {
             styleChipBtn(btnCompactChipMyAttacks, showMy, if (showMy) "⚡ Mine: ON" else "⚡ Mine: OFF")
         }
-        if (::btnCompactChipCoach.isInitialized) {
+        if (::btnCompactChipStripPacing.isInitialized) {
             styleChipBtn(
-                btnCompactChipCoach,
-                showCoach,
-                if (!canUseCoach) "🔒 🧠 Coach ($2)" else if (showCoach) "🧠 Coach: ON" else "🧠 Coach: OFF",
+                btnCompactChipStripPacing,
+                showStripPacing,
+                if (!canUseCoach) "🔒 🎯 Pace Line ($2)" else if (showStripPacing) "🎯 Pace Line: ON" else "🎯 Pace Line: OFF",
+                locked = !canUseCoach
+            )
+        }
+        if (::btnCompactChipBackline.isInitialized) {
+            styleChipBtn(
+                btnCompactChipBackline,
+                showBackline,
+                if (!canUseCoach) "🔒 🔮 Backline ($2)" else if (showBackline) "🔮 Backline: ON" else "🔮 Backline: OFF",
                 locked = !canUseCoach
             )
         }
         styleChipBtn(btnToggleCompactHudMatrix, showMatrix, if (showMatrix) "📊 Matrix: ON" else "📊 Matrix: OFF")
         if (::btnCompactChipPacing.isInitialized) {
-            styleChipBtn(btnCompactChipPacing, showPacing, if (showPacing) "⏱️ Pacing: ON" else "⏱️ Pacing: OFF")
+            styleChipBtn(btnCompactChipPacing, showPacing, if (showPacing) "⏱️ Swap/CMP: ON" else "⏱️ Swap/CMP: OFF")
         }
         if (::btnCompactChipToolbar.isInitialized) {
             val tbLabel = when (tbMode) {
@@ -13720,9 +13791,9 @@ class MainActivity : AppCompatActivity() {
         }
 
         val isMovesDefault = showOpp && showMy && !showCoach && !showMatrix && showPacing && tbMode == "auto"
-        val isMinimal = canUseCoach && !showOpp && !showMy && showCoach && !showMatrix && showPacing && tbMode == "auto"
-        val isCoachMoves = canUseCoach && showOpp && !showMy && showCoach && !showMatrix && showPacing && tbMode == "auto"
-        val isFullLite = showOpp && showMy && (showCoach == canUseCoach) && showMatrix && showPacing && tbMode == "auto"
+        val isMinimal = canUseCoach && !showOpp && !showMy && bothCoachLines && !showMatrix && showPacing && tbMode == "auto"
+        val isCoachMoves = canUseCoach && showOpp && !showMy && bothCoachLines && !showMatrix && showPacing && tbMode == "auto"
+        val isFullLite = showOpp && showMy && (bothCoachLines == canUseCoach) && showMatrix && showPacing && tbMode == "auto"
 
         if (::btnCompactPresetMovesDefault.isInitialized) {
             styleChipBtn(btnCompactPresetMovesDefault, isMovesDefault, "Moves (Def)")
@@ -13739,7 +13810,7 @@ class MainActivity : AppCompatActivity() {
             styleChipBtn(
                 btnCompactPresetCoachMoves,
                 isCoachMoves,
-                if (canUseCoach) "Coach + Opp" else "🔒 Coach + Opp",
+                if (canUseCoach) "Strip + Opp" else "🔒 Strip + Opp",
                 locked = !canUseCoach
             )
         }
@@ -13750,16 +13821,17 @@ class MainActivity : AppCompatActivity() {
         val presetName = when {
             isMovesDefault -> "Moves (Def)"
             isMinimal -> "Minimal"
-            isCoachMoves -> "Coach + Opp Moves"
-            isFullLite -> if (canUseCoach) "Tactical Full-Lite" else "Full-Lite (No Coach)"
+            isCoachMoves -> "Strip + Opp Moves"
+            isFullLite -> if (canUseCoach) "Full-Lite" else "Full-Lite (No Strip)"
             else -> "✨ Custom"
         }
         val activeParts = mutableListOf("Header (Shields/E)")
         if (showOpp) activeParts.add("Opp Moves")
         if (showMy) activeParts.add("My Moves")
-        if (showCoach) activeParts.add("2-Line Coach")
+        if (showStripPacing) activeParts.add("Pace Line")
+        if (showBackline) activeParts.add("Backline")
         if (showMatrix) activeParts.add("3x3 Matrix")
-        if (showPacing) activeParts.add("Pacing")
+        if (showPacing) activeParts.add("Swap/CMP")
         val showShieldOverlay = OverlayService.isPaidOrAlumniTierStatic(prefs) &&
             prefs.getBoolean(PREFS_KEY_SHOW_SHIELD_DECISION_OVERLAY, true)
         if (showShieldOverlay) activeParts.add("Shield Call")
@@ -14207,10 +14279,10 @@ class MainActivity : AppCompatActivity() {
                 OverlayService.EXTRA_COMPACT_HUD_SHOW_MY_ATTACKS,
                 prefs.getBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_MY_ATTACKS, OverlayService.DEFAULT_COMPACT_HUD_SHOW_MY_ATTACKS)
             )
-            putExtra(
-                OverlayService.EXTRA_COMPACT_HUD_SHOW_COACH,
-                prefs.getBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_COACH, OverlayService.DEFAULT_COMPACT_HUD_SHOW_COACH)
-            )
+            val (stripPaceStart, backlineStart) = OverlayService.resolveCompactStripSubFlagsStatic(prefs)
+            putExtra(OverlayService.EXTRA_COMPACT_HUD_SHOW_STRIP_PACING, stripPaceStart)
+            putExtra(OverlayService.EXTRA_COMPACT_HUD_SHOW_BACKLINE, backlineStart)
+            putExtra(OverlayService.EXTRA_COMPACT_HUD_SHOW_COACH, stripPaceStart || backlineStart)
             putExtra(
                 OverlayService.EXTRA_COMPACT_HUD_SHOW_PACING,
                 prefs.getBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_PACING, OverlayService.DEFAULT_COMPACT_HUD_SHOW_PACING)
@@ -15952,7 +16024,7 @@ class MainActivity : AppCompatActivity() {
                 .setTitle("🔒 Unlock $displayLg in Anti-Meta Generator")
                 .setMessage(
                     "Free tier includes Open Great League & Master League (1 team per archetype).\n\n" +
-                        "• Lifetime Supporter ($2 one-time): Unlocks 🛡️ Shield Decision HUD + 🧠 Compact AI Coach + Open Ultra League + 2 teams per archetype + 25 Local DVR Videos (+5 ⭐) + Unlimited Lifetime Battle Log History!\n" +
+                        "• Lifetime Supporter ($2 one-time): Unlocks 🛡️ Shield Decision HUD + 🎯 Compact Pacing Strip + Open Ultra League + 2 teams per archetype + 25 Local DVR Videos (+5 ⭐) + Unlimited Lifetime Battle Log History!\n" +
                         "• Legend Pro ($3 Intro / $6 Season Pass): Unlocks ALL Limited/Mega/Specialty Cups, Top 5 teams per archetype, ⚡ Alternate Moveset Role Synthesis (+BR Deltas), 50 Local DVR, and 50 Cloud Replay Vault slots!"
                 )
                 .setPositiveButton("💳 Unlock via Stripe") { _, _ ->

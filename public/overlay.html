@@ -474,6 +474,11 @@
             border-top: 1px solid rgba(255, 255, 255, 0.12);
             padding-top: 1px;
         }
+        .tactical-rec-row.line1-hidden .tactical-rec-line2 {
+            border-top: none;
+            padding-top: 0;
+            margin-top: 0;
+        }
         .tactical-rec-backline {
             font-weight: 800;
             font-size: 7.1px;
@@ -2347,14 +2352,14 @@
             <div id="sky-my-move-timing-rows" style="display:flex; flex-direction:column; gap:1px;"></div>
         </div>
 
-        <!-- v6.00: Bottom slot anchor (Default) for Condensed 2-Line 4-Pillar AI Tactical Coach -->
+        <!-- v8.20+: Bottom slot anchor (Default) for 2-Line Neutral Pacing & Backline Strip -->
         <div id="sky-tactical-rec-bottom-slot">
             <div id="sky-tactical-rec-row" class="tactical-rec-row hidden">
-                <div class="tactical-rec-line1">
+                <div id="sky-rec-line1-wrap" class="tactical-rec-line1">
                     <div class="tactical-rec-left">
                         <span class="tactical-rec-badges">
-                            <span id="sky-rec-action" class="tactical-rec-action">STAY · CHIP</span>
-                            <span id="sky-rec-shield" class="tactical-rec-shield">[1S]</span>
+                            <span id="sky-rec-action" class="tactical-rec-action">Safe farm: Pacing...</span>
+                            <span id="sky-rec-shield" class="tactical-rec-shield hidden"></span>
                         </span>
                         <span id="sky-rec-goal" class="tactical-rec-goal hidden"></span>
                     </div>
@@ -3056,6 +3061,8 @@
             showOppAttacks: true,
             showMyAttacks: true,
             showCoach: false,
+            showStripPacing: false,
+            showBackline: false,
             showMatrix: false,
             showPacing: true,
             toolbarMode: "auto"
@@ -3065,7 +3072,17 @@
             if (!rawCfg || typeof rawCfg !== "object") return;
             if (rawCfg.showOppAttacks !== undefined) window.compactHudConfig.showOppAttacks = !!rawCfg.showOppAttacks;
             if (rawCfg.showMyAttacks !== undefined) window.compactHudConfig.showMyAttacks = !!rawCfg.showMyAttacks;
-            if (rawCfg.showCoach !== undefined) window.compactHudConfig.showCoach = !!rawCfg.showCoach;
+            if (rawCfg.showStripPacing !== undefined) {
+                window.compactHudConfig.showStripPacing = !!rawCfg.showStripPacing;
+            } else if (rawCfg.showCoach !== undefined) {
+                window.compactHudConfig.showStripPacing = !!rawCfg.showCoach;
+            }
+            if (rawCfg.showBackline !== undefined) {
+                window.compactHudConfig.showBackline = !!rawCfg.showBackline;
+            } else if (rawCfg.showCoach !== undefined) {
+                window.compactHudConfig.showBackline = !!rawCfg.showCoach;
+            }
+            window.compactHudConfig.showCoach = !!(window.compactHudConfig.showStripPacing || window.compactHudConfig.showBackline);
             if (rawCfg.showMatrix !== undefined) {
                 window.compactHudConfig.showMatrix = !!rawCfg.showMatrix;
                 window.compactHudShowMatrix = !!rawCfg.showMatrix;
@@ -3260,11 +3277,16 @@
             try {
                 const recRowEl = document.getElementById("sky-tactical-rec-row");
                 if (!recRowEl || recRowEl.classList.contains("hidden")) return;
+                const line1WrapEl = document.getElementById("sky-rec-line1-wrap");
+                const line2WrapEl = document.getElementById("sky-rec-line2-wrap");
                 const actEl = document.getElementById("sky-rec-action");
                 const shEl = document.getElementById("sky-rec-shield");
                 const backEl = document.getElementById("sky-rec-backline");
-                const line1Len = ((actEl && actEl.textContent) || "").length + ((shEl && shEl.textContent) || "").length;
-                const line2Len = ((backEl && backEl.textContent) || "").length;
+                const l1Hidden = line1WrapEl && line1WrapEl.style.display === "none";
+                const l2Hidden = line2WrapEl && line2WrapEl.style.display === "none";
+                const shHidden = !shEl || shEl.classList.contains("hidden");
+                const line1Len = l1Hidden ? 0 : (((actEl && actEl.textContent) || "").length + (shHidden ? 0 : ((shEl && shEl.textContent) || "").length));
+                const line2Len = l2Hidden ? 0 : ((backEl && backEl.textContent) || "").length;
                 const maxLineChars = Math.max(line1Len, line2Len);
 
                 let baseFont = 7.4;
@@ -5080,15 +5102,17 @@
                 const showRecWait = (isBattleActive || isReplay) && battleData.showTacticalRec !== false && battleData.showTacticalRecommendations !== false;
                 if (recRowWait) {
                     if (showRecWait) {
-                        const archWait = String(battleData.teamArchetype || "ABC").toUpperCase();
                         recRowWait.className = "tactical-rec-row rec-sky";
                         const actEl = document.getElementById("sky-rec-action");
                         const shEl = document.getElementById("sky-rec-shield");
                         const goalEl = document.getElementById("sky-rec-goal");
                         const backEl = document.getElementById("sky-rec-backline");
                         const swBtn = document.getElementById("sky-rec-swap-btn");
-                        if (actEl) actEl.textContent = `[${archWait}] AWAITING LEAD`;
-                        if (shEl) shEl.textContent = "[2S]";
+                        if (actEl) actEl.textContent = "⏱️ Safe farm: Awaiting opponent lead...";
+                        if (shEl) {
+                            shEl.textContent = "";
+                            shEl.classList.add("hidden");
+                        }
                         if (goalEl) {
                             goalEl.textContent = "";
                             goalEl.classList.add("hidden");
@@ -5246,7 +5270,7 @@
                     compactMyCmpEl.title = winsCmp ? "Your Pokémon wins CMP tie" : "Your Pokémon loses CMP tie";
                 }
 
-                // v6.00: Render 2-Line 4-Pillar AI Tactical Coach + Backline Prediction & Throw/Catch Timing Blink
+                // v8.20+: Render 2-Line Neutral Pacing & Backline Strip (plus legacy replay playback if enabled)
                 try {
                     if (battleData.aiAdviceHudPosition && battleData.aiAdviceHudPosition !== activeAiAdviceHudPosition) {
                         window.setAiAdviceHudPosition(battleData.aiAdviceHudPosition);
@@ -5254,10 +5278,9 @@
                     const recRowEl = document.getElementById("sky-tactical-rec-row");
                     const showRec = (isBattleActive || isReplay) && battleData.showTacticalRec !== false && battleData.showTacticalRecommendations !== false;
                     const rawRec = battleData.tacticalRec || battleData.tacticalRecommendation;
-                    const arch = String((rawRec && rawRec.archetype) || battleData.teamArchetype || "ABC").toUpperCase();
 
                     let line1Display = "";
-                    let shieldPlan = "1S";
+                    let shieldPlan = "";
                     let line2Display = "";
                     let urg = "sky";
                     let timingAlertLevel = "NONE";
@@ -5266,7 +5289,7 @@
                     if (rawRec && (rawRec.line1Text || rawRec.actionLabel || rawRec.action)) {
                         const rawAct = String(rawRec.line1Text || rawRec.actionLabel || rawRec.action);
                         line1Display = rawAct;
-                        shieldPlan = String(rawRec.shieldPlan || "1S");
+                        shieldPlan = rawRec.shieldPlan ? String(rawRec.shieldPlan).trim() : "";
                         line2Display = String(rawRec.backlineText || rawRec.line2Text || rawRec.goalText || rawRec.goal || "🔮 Back: Analyzing meta cores...");
                         timingAlertLevel = String(rawRec.timingAlertLevel || "NONE").toUpperCase();
                         if (rawRec.urgencyColor) {
@@ -5284,40 +5307,20 @@
                             recSlot = rawRec.recommendedSwapSlotIndex;
                         }
                     } else {
-                        // Client-side fallback from 3v3 matrix if payload only provided scannedOpponents
-                        const activeOppIdx = typeof battleData.activeOpponentSlotIndex === "number" ? battleData.activeOpponentSlotIndex : 0;
-                        const oppEntry = (battleData.scannedOpponents && battleData.scannedOpponents[activeOppIdx])
-                            || (battleData.scannedOpponents && battleData.scannedOpponents[0]);
-                        const slotKey = activeSlotIdx === 1 ? "p2" : (activeSlotIdx === 2 ? "p3" : "p1");
-                        const codeStr = (oppEntry && oppEntry.matrix && oppEntry.matrix[slotKey]) ? String(oppEntry.matrix[slotKey]) : "W,N,L";
-                        const tiers = codeStr.split(",").map(s => s.trim());
-                        const pShields = typeof battleData.player_shields_remaining === "number" ? battleData.player_shields_remaining : 2;
-                        const oShields = typeof battleData.opponent_shields_remaining === "number" ? battleData.opponent_shields_remaining : 2;
-                        const eqIdx = Math.max(0, Math.min(2, Math.min(pShields, oShields)));
-                        const curTier = tiers[eqIdx] || "N";
-                        const isWin = curTier === "SW" || curTier === "W";
-                        const isNeutral = curTier === "N";
-                        shieldPlan = tiers[0] === "SW" || tiers[0] === "W" ? "0S" : (tiers[1] === "SW" || tiers[1] === "W" ? "1S" : (pShields >= 2 && (tiers[2] === "SW" || tiers[2] === "W") ? "2S" : "0S"));
-                        if (isWin) {
-                            line1Display = curTier === "SW" ? "FARM DOWN / HOLD SWITCH" : "STAY · WIN ALIGNMENT";
-                            urg = "emerald";
-                        } else if (isNeutral) {
-                            line1Display = "STAY · PACE 0-SNEAK THROW";
-                            urg = "amber";
-                        } else {
-                            const pivotSlot = activeSlotIdx === 0 ? 1 : 0;
-                            const pivotMon = (teamList[pivotSlot] && (teamList[pivotSlot].code || abbrPoke(teamList[pivotSlot].name, false))) || "SWAP";
-                            line1Display = `SWAP -> ${pivotMon}`;
-                            urg = "rose";
-                            recSlot = pivotSlot;
-                        }
-                        line2Display = `🔮 [${arch}] Back: Core pred active`;
+                        // Neutral fallback when payload omits tacticalRec
+                        line1Display = "Safe farm: Pacing active";
+                        shieldPlan = "";
+                        urg = "sky";
+                        recSlot = -1;
+                        line2Display = "🔮 Back: Core pred active";
                     }
 
                     if (recRowEl) {
                         if (showRec && line1Display) {
                             const effHudNow = isReplay ? (window.replayHudMode || "live") : (window.liveHudMode || "full");
-                            const allowPacingBlink = (effHudNow !== "compact") || (window.compactHudConfig && window.compactHudConfig.showPacing !== false);
+                            const cfgForBlink = window.compactHudConfig || {};
+                            const cmpLine1On = (cfgForBlink.showStripPacing !== undefined) ? !!cfgForBlink.showStripPacing : !!cfgForBlink.showCoach;
+                            const allowPacingBlink = (effHudNow !== "compact") || (cmpLine1On && cfgForBlink.showPacing !== false);
                             let timingCls = "";
                             if (allowPacingBlink) {
                                 if (timingAlertLevel === "IMMEDIATE_0_FAST") {
@@ -5335,7 +5338,15 @@
                             const backEl = document.getElementById("sky-rec-backline");
                             const swBtn = document.getElementById("sky-rec-swap-btn");
                             if (actEl) actEl.textContent = line1Display;
-                            if (shEl) shEl.textContent = `[${shieldPlan}]`;
+                            if (shEl) {
+                                if (shieldPlan && !line1Display.includes(`[${shieldPlan}]`)) {
+                                    shEl.textContent = `[${shieldPlan}]`;
+                                    shEl.classList.remove("hidden");
+                                } else {
+                                    shEl.textContent = "";
+                                    shEl.classList.add("hidden");
+                                }
+                            }
                             if (goalEl) {
                                 goalEl.textContent = "";
                                 goalEl.classList.add("hidden");
@@ -5344,14 +5355,7 @@
                                 backEl.textContent = line2Display;
                             }
                             if (swBtn) {
-                                const isPostFaint = !!(battleData.isPostFaintSwitchPromptActive || (rawRec && rawRec.phase === "POST_FAINT_SWAP"));
-                                if (recSlot >= 0 && recSlot <= 2 && (isPostFaint || recSlot !== activeSlotIdx)) {
-                                    swBtn.classList.remove("hidden");
-                                    swBtn.setAttribute("data-swap-slot", String(recSlot));
-                                    swBtn.textContent = isPostFaint ? "Send ➔" : "Swap ➔";
-                                } else {
-                                    swBtn.classList.add("hidden");
-                                }
+                                swBtn.classList.add("hidden");
                             }
                             fitTacticalRecRow();
                         } else {
@@ -5866,6 +5870,8 @@
                 showOppAttacks: true,
                 showMyAttacks: true,
                 showCoach: false,
+                showStripPacing: false,
+                showBackline: false,
                 showMatrix: !!window.compactHudShowMatrix,
                 showPacing: true,
                 toolbarMode: "auto"
@@ -5898,10 +5904,23 @@
                 myAttacksEl.style.display = (isDiag || isGuidedEloScan || hidePreCountdownEmptyBoxes) ? "none" : (isCompact ? (cfg.showMyAttacks ? "" : "none") : "");
             }
 
-            // 3. 2-Line AI Tactical Coach slots
-            const hideCoach = isDiag || isGuidedEloScan || hidePreCountdownEmptyBoxes || (isCompact && !cfg.showCoach);
-            if (recTopSlot) recTopSlot.style.display = hideCoach ? "none" : "";
-            if (recBotSlot) recBotSlot.style.display = hideCoach ? "none" : "";
+            // 3. 2-Line Pacing & Backline Strip slots (with independent Compact Line 1 / Line 2 visibility)
+            const cmpShowLine1 = (cfg.showStripPacing !== undefined) ? !!cfg.showStripPacing : !!cfg.showCoach;
+            const cmpShowLine2 = (cfg.showBackline !== undefined) ? !!cfg.showBackline : !!cfg.showCoach;
+            const hideStripAll = isDiag || isGuidedEloScan || hidePreCountdownEmptyBoxes || (isCompact && !cmpShowLine1 && !cmpShowLine2);
+            if (recTopSlot) recTopSlot.style.display = hideStripAll ? "none" : "";
+            if (recBotSlot) recBotSlot.style.display = hideStripAll ? "none" : "";
+            const line1WrapEl = document.getElementById("sky-rec-line1-wrap");
+            const line2WrapEl = document.getElementById("sky-rec-line2-wrap");
+            const recRowDom = document.getElementById("sky-tactical-rec-row");
+            const showLine1Now = !isCompact || cmpShowLine1;
+            const showLine2Now = !isCompact || cmpShowLine2;
+            if (line1WrapEl) line1WrapEl.style.display = showLine1Now ? "" : "none";
+            if (line2WrapEl) line2WrapEl.style.display = showLine2Now ? "" : "none";
+            if (recRowDom) {
+                recRowDom.classList.toggle("line1-hidden", !showLine1Now);
+                fitTacticalRecRow();
+            }
 
             // 4. Move Pacing Strip & Attack-Header Swap/CMP Badges
             const showPacingInCompact = (cfg.showPacing !== false);

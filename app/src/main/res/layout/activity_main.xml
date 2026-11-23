@@ -1653,7 +1653,7 @@
                         android:layout_height="34dp"
                         android:layout_weight="1"
                         android:layout_marginEnd="4dp"
-                        android:text="🧠 Coach Only"
+                        android:text="🎯 Strip Only"
                         android:textSize="10.5sp"
                         android:textStyle="bold"
                         android:singleLine="true"
@@ -2284,7 +2284,7 @@
                                     <TextView
                                         android:layout_width="wrap_content"
                                         android:layout_height="wrap_content"
-                                        android:text="Flattens Opp/My Attacks rows, Toolbar, Matrix, Active Column &amp; Coach bar to match overall transparency while keeping highlighted pills vivid"
+                                        android:text="Flattens Opp/My Attacks rows, Toolbar, Matrix, Active Column &amp; Pacing Strip to match overall transparency while keeping highlighted pills vivid"
                                         android:textColor="#94a3b8"
                                         android:textSize="10sp" />
                                 </LinearLayout>
@@ -2397,7 +2397,7 @@
                                 android:id="@+id/text_overlay_hud_mode_desc"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:text="Default: Compact HUD (Move Counts + Shields/E, AI Coach OFF) • Tap top-left emblem to switch Compact ↔ Full • Hold 2s for Log-Only Stealth Mode"
+                                android:text="Default: Compact HUD (Move Counts + Shields/E, Pacing Strip OFF) • Tap top-left emblem to switch Compact ↔ Full • Hold 2s for Log-Only Stealth Mode"
                                 android:textColor="#94a3b8"
                                 android:textSize="10sp" />
                         </LinearLayout>
@@ -2495,7 +2495,7 @@
                                 android:insetTop="0dp"
                                 android:insetBottom="0dp"
                                 android:paddingHorizontal="4dp"
-                                android:text="Coach + Opp"
+                                android:text="Strip + Opp"
                                 android:textAllCaps="false"
                                 android:textSize="10sp"
                                 android:textStyle="bold"
@@ -2518,7 +2518,7 @@
                                 android:textColor="#ffffff" />
                         </LinearLayout>
 
-                        <!-- 6 Independent Element Chips Row 1: Opp Attacks | My Attacks | 2-Line Coach -->
+                        <!-- Independent Element Chips Row 1: Opp Attacks | My Attacks | 3x3 Matrix -->
                         <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
@@ -2558,34 +2558,10 @@
                                 android:textColor="#ffffff" />
 
                             <Button
-                                android:id="@+id/btn_compact_chip_coach"
-                                android:layout_width="0dp"
-                                android:layout_height="34dp"
-                                android:layout_weight="1"
-                                android:insetTop="0dp"
-                                android:insetBottom="0dp"
-                                android:paddingHorizontal="3dp"
-                                android:text="🧠 Coach: OFF"
-                                android:textAllCaps="false"
-                                android:textSize="9.8sp"
-                                android:textStyle="bold"
-                                android:backgroundTint="#334155"
-                                android:textColor="#ffffff" />
-                        </LinearLayout>
-
-                        <!-- 6 Independent Element Chips Row 2: 3x3 Matrix | Move Pacing | DVR / Action Bar -->
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:orientation="horizontal"
-                            android:layout_marginTop="4dp">
-
-                            <Button
                                 android:id="@+id/btn_toggle_compact_hud_matrix"
                                 android:layout_width="0dp"
                                 android:layout_height="34dp"
                                 android:layout_weight="1"
-                                android:layout_marginEnd="4dp"
                                 android:insetTop="0dp"
                                 android:insetBottom="0dp"
                                 android:paddingHorizontal="3dp"
@@ -2595,6 +2571,53 @@
                                 android:textStyle="bold"
                                 android:backgroundTint="#334155"
                                 android:textColor="#ffffff" />
+                        </LinearLayout>
+
+                        <!-- Independent Element Chips Row 2: Line 1 Pace Line | Line 2 Backline -->
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="horizontal"
+                            android:layout_marginTop="4dp">
+
+                            <Button
+                                android:id="@+id/btn_compact_chip_strip_pacing"
+                                android:layout_width="0dp"
+                                android:layout_height="34dp"
+                                android:layout_weight="1"
+                                android:layout_marginEnd="4dp"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:paddingHorizontal="3dp"
+                                android:text="🎯 Pace Line: OFF"
+                                android:textAllCaps="false"
+                                android:textSize="9.8sp"
+                                android:textStyle="bold"
+                                android:backgroundTint="#334155"
+                                android:textColor="#ffffff" />
+
+                            <Button
+                                android:id="@+id/btn_compact_chip_backline"
+                                android:layout_width="0dp"
+                                android:layout_height="34dp"
+                                android:layout_weight="1"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:paddingHorizontal="3dp"
+                                android:text="🔮 Backline: OFF"
+                                android:textAllCaps="false"
+                                android:textSize="9.8sp"
+                                android:textStyle="bold"
+                                android:backgroundTint="#334155"
+                                android:textColor="#ffffff" />
+                        </LinearLayout>
+
+                        <!-- Independent Element Chips Row 3: Swap/CMP Pacing | DVR / Action Bar -->
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="horizontal"
+                            android:layout_marginTop="4dp">
 
                             <Button
                                 android:id="@+id/btn_compact_chip_pacing"
@@ -2605,7 +2628,7 @@
                                 android:insetTop="0dp"
                                 android:insetBottom="0dp"
                                 android:paddingHorizontal="3dp"
-                                android:text="⏱️ Pacing: ON"
+                                android:text="⏱️ Swap/CMP: ON"
                                 android:textAllCaps="false"
                                 android:textSize="9.8sp"
                                 android:textStyle="bold"
@@ -2696,7 +2719,7 @@
                             <TextView
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:text="🧠 2-Line 4-Pillar AI Tactical Coach &amp; Backline HUD"
+                                android:text="🎯 2-Line Pacing &amp; Backline Strip"
                                 android:textColor="#34d399"
                                 android:textSize="12sp"
                                 android:textStyle="bold" />
@@ -2705,7 +2728,7 @@
                                 android:id="@+id/text_tactical_rec_desc"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:text="Default: Enabled — 2-line Action/Throw/Catch Alert + Backline Prediction"
+                                android:text="Default: Enabled — Safe-Farm / Throw / Catch Pacing + Opponent Backline Prediction"
                                 android:textColor="#94a3b8"
                                 android:textSize="10sp" />
                         </LinearLayout>
@@ -2714,7 +2737,7 @@
                             android:id="@+id/btn_toggle_tactical_rec"
                             android:layout_width="wrap_content"
                             android:layout_height="36dp"
-                            android:text="Recs On"
+                            android:text="Strip On"
                             android:textSize="11sp"
                             android:backgroundTint="#059669"
                             android:textColor="#ffffff" />
@@ -2742,7 +2765,7 @@
                             <TextView
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:text="📍 AI Advice HUD Position (Bottom vs Top)"
+                                android:text="📍 Pacing &amp; Backline Strip Position (Bottom vs Top)"
                                 android:textColor="#38bdf8"
                                 android:textSize="12sp"
                                 android:textStyle="bold" />

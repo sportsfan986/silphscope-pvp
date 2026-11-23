@@ -2,6 +2,15 @@
 
 ---
 
+## v8.22 (2026-11-23) — Neutral Live Pacing & Backline Strip, Independent Compact Line Toggles & Legacy Replay Toggle
+
+- **Neutral Live Pacing & Backline Strip (`OverlayService.kt`, `overlay.html`, `public/overlay.html`, `overlay-asset.mjs`)**: Retires real-time strategic macro directives (`STAY IN`, `SOFT LOSE`, `SEND ->`, `PUNISH LOCK`, `SAFE PIVOT`, `COUNTER`, `ABB BAIT`, `CLOSE 1v1`, `[ABC]` archetype tags, and Line-1 `[SHIELD]`/`[0S–2S]` pills) in favor of a persistent neutral **Line 1 Pacing Strip** (`Safe farm: XF pre-<OppMove>`, escalating to `2F/1F/0F` Throw/Catch countdowns, `FARM DOWN: XF TO KO`, and inline `⏱️ THROW ON #...` optimal-tap cues) and a dedicated **Line 2 Opponent Backline / Bench Strip**, while keeping `#sky-shield-decision-card`, `#sky-prebattle-lead-card`, all 4 live haptic alerts, and post-match `candidateScores` telemetry intact.
+- **Matchup-Scoped Bad Energy-Leak Toast (`OverlayService.kt`)**: Tracks `maxSingleLeakTurns` and base-species matchup keys (`mons_base:`) across recent battles so mid-battle `Toast.LENGTH_LONG` timing alerts fire strictly on specific matchups with bad recent energy leaks (`>= 2T` single leak or `>= 3T` total), keeping generic turn-ratio hints non-intrusively inline on Line 1.
+- **Renamed Settings & Independent Compact Line Toggles (`MainActivity.kt`, `activity_main.xml`, `OverlayService.kt`, `GitHubCloudSync.kt`, `overlay.html`, `worker.mjs`)**: Updates HUD Settings, Playstyle Quick Presets, and Supporter copy to **2-Line Pacing & Backline Strip** (`Strip On` / `Strip Off`, `🎯 Strip Only`, `Strip + Opp`) and splits Compact Mode into independent **`🎯 Pace Line`** (Line 1) and **`🔮 Backline`** (Line 2) toggles synced across Cloudflare D1 Vault and `?cmp=lp,bl` replay URLs (backward-compatible with `?cmp=coach`).
+- **Non-Destructive Legacy Replay Toggle (`BattleDvrEngine.kt`, `OverlayService.kt`, `MainActivity.kt`, `worker.mjs`)**: Leaves existing `.mp4` and `_deep_trace.jsonl` recordings untouched, renders legacy videos in the new neutral Pacing & Backline format by default across Android In-App DVR, Cloud `/watch/:shareId`, and MP4 exports, and surfaces a **`🕰️ Legacy AI`** toggle (`?leg=1`) exclusively on older videos that contain legacy AI Tactical Coach calls.
+
+---
+
 ## v8.21 (2026-11-23) — Universal `S_` Shadow Notation, Full-Move Common Leads, All-Time Lead Stats & Companion Cleanup
 
 - **Universal Move-Safe `S_` Shadow Notation (`TeamAndMetaEngine.kt`, `battleQuality.ts`, `overlay.html`, `App.tsx`, `worker.mjs`)**: Standardizes Shadow Pokémon display formatting to **`S_`** (e.g. `S_Typhlosion`, `S_Ampharos`, `S_Moltres (G)`) across Android Strategy Playbook, Pre-Battle/Post-Battle cards, live HUD opponent banners, Web Replay headers, and Cloud DVR `/watch/:shareId` turning points, while keeping move names (`Shadow Ball`, `Shadow Claw`, `Shadow Sneak`, `Shadow Punch`, `Shadow Force`, `Shadow Bone`) untouched.

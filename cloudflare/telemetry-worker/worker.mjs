@@ -6456,18 +6456,20 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
         </div>
         <div id="compact-customizer-bar" class="compact-customizer-bar">
           <span id="cmp-summary-label" style="font-size:9.5px;font-weight:800;color:var(--accent);margin-right:2px">🧩 Compact: Moves (Def)</span>
-          <button type="button" id="cmp-pre-moves-def" onclick="applyReplayCompactPreset('moves_default')" title="Header (Shields/E) + Opp Moves + My Moves + Pacing + Shield Call">Moves (Def)</button>
-          <button type="button" id="cmp-pre-minimal" onclick="applyReplayCompactPreset('minimal')" title="Header + 2-Line AI Coach + Pacing + Shield Call">Minimal</button>
-          <button type="button" id="cmp-pre-moves" onclick="applyReplayCompactPreset('coach_moves')" title="Header + Opp Moves + 2-Line AI Coach + Pacing + Shield Call">Coach+Opp</button>
+          <button type="button" id="cmp-pre-moves-def" onclick="applyReplayCompactPreset('moves_default')" title="Header (Shields/E) + Opp Moves + My Moves + Swap/CMP + Shield Call">Moves (Def)</button>
+          <button type="button" id="cmp-pre-minimal" onclick="applyReplayCompactPreset('minimal')" title="Header + 2-Line Pacing &amp; Backline Strip + Swap/CMP + Shield Call">Minimal</button>
+          <button type="button" id="cmp-pre-moves" onclick="applyReplayCompactPreset('coach_moves')" title="Header + Opp Moves + 2-Line Pacing &amp; Backline Strip + Swap/CMP + Shield Call">Strip+Opp</button>
           <button type="button" id="cmp-pre-full" onclick="applyReplayCompactPreset('full_lite')" title="All Compact HUD Modules Enabled">Full-Lite</button>
           <span style="color:#475569;font-size:10px">|</span>
           <button type="button" id="cmp-chip-opp" onclick="toggleReplayCompactChip('showOppAttacks')" title="Toggle Opponent Charged Moves & Timing Bars">⚔️ Opp</button>
           <button type="button" id="cmp-chip-my" onclick="toggleReplayCompactChip('showMyAttacks')" title="Toggle Your Charged Moves & Timing Bars">⚡ Mine</button>
-          <button type="button" id="cmp-chip-coach" onclick="toggleReplayCompactChip('showCoach')" title="Toggle 2-Line AI Tactical Coach">🧠 Coach</button>
+          <button type="button" id="cmp-chip-strip-pace" onclick="toggleReplayCompactChip('showStripPacing')" title="Toggle Line 1 Neutral Safe-Farm / Throw / Catch Pacing">🎯 Pace Line</button>
+          <button type="button" id="cmp-chip-backline" onclick="toggleReplayCompactChip('showBackline')" title="Toggle Line 2 Opponent Backline Prediction">🔮 Backline</button>
           <button type="button" id="cmp-chip-matrix" onclick="toggleReplayCompactChip('showMatrix')" title="Toggle 3x3 Asymmetric Matchup Matrix">📊 Matrix</button>
-          <button type="button" id="cmp-chip-pacing" onclick="toggleReplayCompactChip('showPacing')" title="Toggle Swap Clocks & CMP Pacing Badges">⏱️ Pacing</button>
+          <button type="button" id="cmp-chip-pacing" onclick="toggleReplayCompactChip('showPacing')" title="Toggle Swap Clocks & CMP Pacing Badges">⏱️ Swap/CMP</button>
           <button type="button" id="cmp-chip-toolbar" onclick="cycleReplayCompactToolbar()" title="Cycle Action Toolbar Mode (Auto / Always / Hidden)">🎥 Bar: Auto</button>
           <button type="button" id="cmp-chip-shield" onclick="toggleShieldHud()" class="${(shareInfo.userTier || 'pro') !== 'free' && (shareInfo.userTier || 'pro') !== 'comp' ? 'active' : ''}" title="Toggle Attack Incoming! Shield Decision Card">${(shareInfo.userTier || 'pro') !== 'free' && (shareInfo.userTier || 'pro') !== 'comp' ? '🛡️ Shield' : '🔒 Shield'}</button>
+          <button type="button" id="cmp-chip-legacy" onclick="toggleLegacyCoachReplay()" style="display:none" title="Toggle original recorded AI Tactical Coach calls from this legacy replay">🕰️ Legacy AI</button>
           <button type="button" id="cmp-btn-share" onclick="shareCurrentReplayMoment(this)" style="border-color:rgba(56,189,248,0.55);color:#bae6fd" title="Copy Shareable Link with This Real-Time Compact HUD Config">🔗 Share HUD</button>
         </div>
         <div class="timeline-section" id="turning-points-section" style="display:none">
@@ -6486,6 +6488,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
             <button onclick="toggleHudPos()" id="btn-pos" title="Move HUD Top/Bottom">⬆️ Top</button>
             <button onclick="setSpeed(0.25)" id="spd-025">0.25x</button>
             <button onclick="toggleShieldHud()" id="btn-shield-hud" class="${(shareInfo.userTier || 'pro') !== 'free' && (shareInfo.userTier || 'pro') !== 'comp' ? 'active' : ''}">${(shareInfo.userTier || 'pro') !== 'free' && (shareInfo.userTier || 'pro') !== 'comp' ? '🛡️ Shield: ON' : '🔒 Shield'}</button>
+            <button type="button" id="btn-legacy-coach" onclick="toggleLegacyCoachReplay()" style="display:none" title="Show original recorded AI Tactical Coach calls from this legacy video">🕰️ Legacy AI: OFF</button>
             <button id="btn-layout" onclick="toggleLayout()">📐 Side-by-Side: OFF</button>
             <div style="display:inline-flex;align-items:center;gap:4px;background:var(--card-alt);border:1px solid var(--border);border-radius:7px;padding:2px 6px">
               <span style="font-size:9.5px;color:var(--muted);font-weight:700">HUD</span>
@@ -6681,10 +6684,14 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
     const IS_CLEAN_STAGE = initParams.get('cleanStage') === '1';
     if (IS_CLEAN_STAGE) document.documentElement.classList.add('clean-stage');
     let currentHudTransparencyPct = 50;
+    let hasLegacyCoachTrace = false;
+    let useLegacyCoachReplay = false;
     let compactHudConfig = {
       showOppAttacks: true,
       showMyAttacks: true,
       showCoach: false,
+      showStripPacing: false,
+      showBackline: false,
       showMatrix: false,
       showPacing: true,
       toolbarMode: 'auto'
@@ -6694,7 +6701,17 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       if (savedCmp && typeof savedCmp === 'object') {
         if (savedCmp.showOppAttacks !== undefined) compactHudConfig.showOppAttacks = !!savedCmp.showOppAttacks;
         if (savedCmp.showMyAttacks !== undefined) compactHudConfig.showMyAttacks = !!savedCmp.showMyAttacks;
-        if (savedCmp.showCoach !== undefined) compactHudConfig.showCoach = !!savedCmp.showCoach;
+        if (savedCmp.showStripPacing !== undefined) {
+          compactHudConfig.showStripPacing = !!savedCmp.showStripPacing;
+        } else if (savedCmp.showCoach !== undefined) {
+          compactHudConfig.showStripPacing = !!savedCmp.showCoach;
+        }
+        if (savedCmp.showBackline !== undefined) {
+          compactHudConfig.showBackline = !!savedCmp.showBackline;
+        } else if (savedCmp.showCoach !== undefined) {
+          compactHudConfig.showBackline = !!savedCmp.showCoach;
+        }
+        compactHudConfig.showCoach = !!(compactHudConfig.showStripPacing || compactHudConfig.showBackline);
         if (savedCmp.showMatrix !== undefined) compactHudConfig.showMatrix = !!savedCmp.showMatrix;
         if (savedCmp.showPacing !== undefined) compactHudConfig.showPacing = !!savedCmp.showPacing;
         if (savedCmp.toolbarMode === 'always' || savedCmp.toolbarMode === 'hidden' || savedCmp.toolbarMode === 'auto') {
@@ -6714,7 +6731,8 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       const rawHud = (initParams.get('hud') || '').trim().toLowerCase();
       const hasCompactParam =
         initParams.has('cmp') || initParams.has('opp') || initParams.has('my') ||
-        initParams.has('coach') || initParams.has('matrix') || initParams.has('mtx') ||
+        initParams.has('coach') || initParams.has('lp') || initParams.has('bl') ||
+        initParams.has('matrix') || initParams.has('mtx') ||
         initParams.has('pace') || initParams.has('pacing') || initParams.has('tb');
       if (rawHud === 'compact') {
         hudMode = 'compact';
@@ -6732,6 +6750,8 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
         if (cmpRaw === 'none' || cmpRaw === '') {
           compactHudConfig.showOppAttacks = false;
           compactHudConfig.showMyAttacks = false;
+          compactHudConfig.showStripPacing = false;
+          compactHudConfig.showBackline = false;
           compactHudConfig.showCoach = false;
           compactHudConfig.showMatrix = false;
           compactHudConfig.showPacing = false;
@@ -6739,7 +6759,10 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
           const tokens = new Set(cmpRaw.split(',').map(s => s.trim()).filter(Boolean));
           compactHudConfig.showOppAttacks = tokens.has('opp');
           compactHudConfig.showMyAttacks = tokens.has('my') || tokens.has('mine');
-          compactHudConfig.showCoach = tokens.has('coach');
+          const hasLegacyCoachTok = tokens.has('coach');
+          compactHudConfig.showStripPacing = tokens.has('lp') || hasLegacyCoachTok;
+          compactHudConfig.showBackline = tokens.has('bl') || hasLegacyCoachTok;
+          compactHudConfig.showCoach = !!(compactHudConfig.showStripPacing || compactHudConfig.showBackline);
           compactHudConfig.showMatrix = tokens.has('matrix') || tokens.has('mtx');
           compactHudConfig.showPacing = tokens.has('pace') || tokens.has('pacing');
         }
@@ -6749,7 +6772,17 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       const myOvr = parseBoolQueryParam('my');
       if (myOvr !== null) compactHudConfig.showMyAttacks = myOvr;
       const coachOvr = parseBoolQueryParam('coach');
-      if (coachOvr !== null) compactHudConfig.showCoach = coachOvr;
+      if (coachOvr !== null) {
+        compactHudConfig.showStripPacing = coachOvr;
+        compactHudConfig.showBackline = coachOvr;
+      }
+      const lpOvr = parseBoolQueryParam('lp');
+      if (lpOvr !== null) compactHudConfig.showStripPacing = lpOvr;
+      const blOvr = parseBoolQueryParam('bl');
+      if (blOvr !== null) compactHudConfig.showBackline = blOvr;
+      compactHudConfig.showCoach = !!(compactHudConfig.showStripPacing || compactHudConfig.showBackline);
+      const legOvr = parseBoolQueryParam('leg');
+      if (legOvr !== null) useLegacyCoachReplay = legOvr;
       const mtxOvr = parseBoolQueryParam('matrix') ?? parseBoolQueryParam('mtx');
       if (mtxOvr !== null) compactHudConfig.showMatrix = mtxOvr;
       const paceOvr = parseBoolQueryParam('pace') ?? parseBoolQueryParam('pacing');
@@ -6925,7 +6958,8 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
         const cmpList = [];
         if (compactHudConfig.showOppAttacks) cmpList.push('opp');
         if (compactHudConfig.showMyAttacks) cmpList.push('my');
-        if (compactHudConfig.showCoach) cmpList.push('coach');
+        if (compactHudConfig.showStripPacing) cmpList.push('lp');
+        if (compactHudConfig.showBackline) cmpList.push('bl');
         if (compactHudConfig.showMatrix) cmpList.push('matrix');
         if (compactHudConfig.showPacing) cmpList.push('pace');
         qs.set('cmp', cmpList.length > 0 ? cmpList.join(',') : 'none');
@@ -6938,6 +6972,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       } else if (!showShieldHud && IS_SHIELD_HUD_UNLOCKED) {
         qs.set('sh', '0');
       }
+      if (useLegacyCoachReplay && hasLegacyCoachTrace) qs.set('leg', '1');
       if (!hudTop) qs.set('pos', 'bottom');
       if (aiAdvicePos === 'top') qs.set('adv', 'top');
       if (currentHudTransparencyPct !== 50) qs.set('op', String(currentHudTransparencyPct));
@@ -6974,15 +7009,68 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
         cmpShield.textContent = !IS_SHIELD_HUD_UNLOCKED ? '🔒 Shield' : (showShieldHud ? '🛡️ Shield' : '🛡️ Shield: OFF');
       }
     }
+    function isLegacyCoachFrame(f) {
+      if (!f) return false;
+      const p = String(f.recommendedPhase || '').trim().toUpperCase();
+      if (p === 'LEAD' || p === 'MIDGAME' || p === 'ENDGAME' || p === 'POST_FAINT_SWAP' || p === 'OPP_SWAP' || p === 'FAINT_ENTRY' || p === 'SHIELD_CALL') {
+        return true;
+      }
+      const a = String(f.recommendedAction || '').trim().toUpperCase();
+      if (!a) return false;
+      return a.startsWith('[ABC]') ||
+        a.startsWith('[ABB]') ||
+        a.startsWith('[ABA]') ||
+        a.startsWith('[SHIELD]') ||
+        a.includes('STAY IN') ||
+        a.includes('SOFT LOSE') ||
+        a.includes('SEND ->') ||
+        a.includes('PUNISH LOCK') ||
+        a.includes('SAFE PIVOT') ||
+        a.includes('COUNTER ->') ||
+        a.includes('CLOSE 1V1') ||
+        a.includes('1V1 ') ||
+        a.includes('2V1 ') ||
+        a.includes('1V2 ') ||
+        a.includes('ABB BAIT') ||
+        a.includes('CHIP ->') ||
+        a.includes('SWAP ->') ||
+        a.includes('AWAITING LEAD');
+    }
+    function refreshLegacyCoachReplayButtonsUi() {
+      const drawerBtn = document.getElementById('btn-legacy-coach');
+      const cmpBtn = document.getElementById('cmp-chip-legacy');
+      const showLegacyBtn = Boolean(hasLegacyCoachTrace);
+      const isLegOn = Boolean(showLegacyBtn && useLegacyCoachReplay);
+      if (drawerBtn) {
+        drawerBtn.style.display = showLegacyBtn ? '' : 'none';
+        drawerBtn.classList.toggle('active', isLegOn);
+        drawerBtn.textContent = isLegOn ? '🕰️ Legacy AI: ON' : '🕰️ Legacy AI: OFF';
+      }
+      if (cmpBtn) {
+        cmpBtn.style.display = showLegacyBtn ? '' : 'none';
+        cmpBtn.classList.toggle('active', isLegOn);
+        cmpBtn.textContent = isLegOn ? '🕰️ Legacy: ON' : '🕰️ Legacy AI';
+      }
+    }
+    function toggleLegacyCoachReplay() {
+      if (!hasLegacyCoachTrace) return;
+      useLegacyCoachReplay = !useLegacyCoachReplay;
+      refreshLegacyCoachReplayButtonsUi();
+      syncUrlStateToAddressBar();
+      syncHudFrame();
+    }
     function refreshCompactCustomizerUi() {
       const bar = document.getElementById('compact-customizer-bar');
       if (bar) bar.style.display = hudMode === 'compact' ? 'flex' : 'none';
       const c = compactHudConfig;
       const tbMode = c.toolbarMode === 'always' || c.toolbarMode === 'hidden' ? c.toolbarMode : 'auto';
+      const hasStrip = !!(c.showStripPacing || c.showBackline);
+      const bothStrip = !!(c.showStripPacing && c.showBackline);
       const chipMap = [
         ['cmp-chip-opp', c.showOppAttacks],
         ['cmp-chip-my', c.showMyAttacks],
-        ['cmp-chip-coach', c.showCoach],
+        ['cmp-chip-strip-pace', c.showStripPacing],
+        ['cmp-chip-backline', c.showBackline],
         ['cmp-chip-matrix', c.showMatrix],
         ['cmp-chip-pacing', c.showPacing]
       ];
@@ -6995,10 +7083,10 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
         tbBtn.classList.toggle('active', tbMode !== 'hidden');
         tbBtn.textContent = tbMode === 'always' ? '🎥 Bar: On' : tbMode === 'hidden' ? '🎥 Bar: Off' : '🎥 Bar: Auto';
       }
-      const isMovesDef = c.showOppAttacks && c.showMyAttacks && !c.showCoach && !c.showMatrix && c.showPacing && tbMode === 'auto';
-      const isMinimal = !c.showOppAttacks && !c.showMyAttacks && c.showCoach && !c.showMatrix && c.showPacing && tbMode === 'auto';
-      const isCoachMoves = c.showOppAttacks && !c.showMyAttacks && c.showCoach && !c.showMatrix && c.showPacing && tbMode === 'auto';
-      const isFullLite = c.showOppAttacks && c.showMyAttacks && c.showCoach && c.showMatrix && c.showPacing && tbMode === 'auto';
+      const isMovesDef = c.showOppAttacks && c.showMyAttacks && !hasStrip && !c.showMatrix && c.showPacing && tbMode === 'auto';
+      const isMinimal = !c.showOppAttacks && !c.showMyAttacks && bothStrip && !c.showMatrix && c.showPacing && tbMode === 'auto';
+      const isCoachMoves = c.showOppAttacks && !c.showMyAttacks && bothStrip && !c.showMatrix && c.showPacing && tbMode === 'auto';
+      const isFullLite = c.showOppAttacks && c.showMyAttacks && bothStrip && c.showMatrix && c.showPacing && tbMode === 'auto';
       const pDef = document.getElementById('cmp-pre-moves-def');
       const pMin = document.getElementById('cmp-pre-minimal');
       const pMov = document.getElementById('cmp-pre-moves');
@@ -7009,12 +7097,14 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       if (pFul) pFul.classList.toggle('active', isFullLite);
       const sumLbl = document.getElementById('cmp-summary-label');
       if (sumLbl) {
-        const pName = isMovesDef ? 'Moves (Def)' : isMinimal ? 'Minimal' : isCoachMoves ? 'Coach+Opp' : isFullLite ? 'Full-Lite' : 'Custom';
+        const pName = isMovesDef ? 'Moves (Def)' : isMinimal ? 'Minimal' : isCoachMoves ? 'Strip+Opp' : isFullLite ? 'Full-Lite' : 'Custom';
         sumLbl.textContent = '🧩 Compact: ' + pName;
       }
       refreshShieldButtonsUi();
+      refreshLegacyCoachReplayButtonsUi();
     }
     function persistAndPushCompactHudConfig() {
+      compactHudConfig.showCoach = !!(compactHudConfig.showStripPacing || compactHudConfig.showBackline);
       try { localStorage.setItem('sspvp_compact_hud_cfg_v2', JSON.stringify(compactHudConfig)); } catch (_) {}
       refreshCompactCustomizerUi();
       syncUrlStateToAddressBar();
@@ -7036,13 +7126,13 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
     }
     function applyReplayCompactPreset(preset) {
       if (preset === 'minimal') {
-        compactHudConfig = { showOppAttacks: false, showMyAttacks: false, showCoach: true, showMatrix: false, showPacing: true, toolbarMode: 'auto' };
+        compactHudConfig = { showOppAttacks: false, showMyAttacks: false, showCoach: true, showStripPacing: true, showBackline: true, showMatrix: false, showPacing: true, toolbarMode: 'auto' };
       } else if (preset === 'coach_moves') {
-        compactHudConfig = { showOppAttacks: true, showMyAttacks: false, showCoach: true, showMatrix: false, showPacing: true, toolbarMode: 'auto' };
+        compactHudConfig = { showOppAttacks: true, showMyAttacks: false, showCoach: true, showStripPacing: true, showBackline: true, showMatrix: false, showPacing: true, toolbarMode: 'auto' };
       } else if (preset === 'full_lite') {
-        compactHudConfig = { showOppAttacks: true, showMyAttacks: true, showCoach: true, showMatrix: true, showPacing: true, toolbarMode: 'auto' };
+        compactHudConfig = { showOppAttacks: true, showMyAttacks: true, showCoach: true, showStripPacing: true, showBackline: true, showMatrix: true, showPacing: true, toolbarMode: 'auto' };
       } else {
-        compactHudConfig = { showOppAttacks: true, showMyAttacks: true, showCoach: false, showMatrix: false, showPacing: true, toolbarMode: 'auto' };
+        compactHudConfig = { showOppAttacks: true, showMyAttacks: true, showCoach: false, showStripPacing: false, showBackline: false, showMatrix: false, showPacing: true, toolbarMode: 'auto' };
       }
       persistAndPushCompactHudConfig();
     }
@@ -7806,12 +7896,12 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
           tacticalRec: {
             phase: 'WAITING',
             archetype: 'ABC',
-            action: 'AWAITING LEAD',
-            actionLabel: '[ABC] AWAITING LEAD',
-            shieldPlan: '2S',
+            action: '⏱️ Safe farm: Awaiting opponent lead...',
+            actionLabel: '⏱️ Safe farm: Awaiting opponent lead...',
+            shieldPlan: '',
             goal: '🔮 Back: Scanning opponent lead...',
             goalText: '🔮 Back: Scanning opponent lead...',
-            line1Text: '[ABC] AWAITING LEAD · [2S]',
+            line1Text: '⏱️ Safe farm: Awaiting opponent lead...',
             line2Text: '🔮 Back: Scanning opponent lead...',
             backlineText: '🔮 Back: Scanning opponent lead...',
             timingAlertLevel: 'NORMAL',
@@ -7822,12 +7912,12 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
           tacticalRecommendation: {
             phase: 'WAITING',
             archetype: 'ABC',
-            action: 'AWAITING LEAD',
-            actionLabel: '[ABC] AWAITING LEAD',
-            shieldPlan: '2S',
+            action: '⏱️ Safe farm: Awaiting opponent lead...',
+            actionLabel: '⏱️ Safe farm: Awaiting opponent lead...',
+            shieldPlan: '',
             goal: '🔮 Back: Scanning opponent lead...',
             goalText: '🔮 Back: Scanning opponent lead...',
-            line1Text: '[ABC] AWAITING LEAD · [2S]',
+            line1Text: '⏱️ Safe farm: Awaiting opponent lead...',
             line2Text: '🔮 Back: Scanning opponent lead...',
             backlineText: '🔮 Back: Scanning opponent lead...',
             timingAlertLevel: 'NORMAL',
@@ -8377,21 +8467,12 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
         };
       });
 
-      // Build 2-Line 4-Pillar AI Tactical Coach
+      // Compute opponent & user fast-move telemetry + Shield Decision math
       const cheapestOppRow = oppMoveTimingRows.reduce((best, r) => (!best || r.energy < best.energy ? r : best), null);
       const nextOppCost = cheapestOppRow ? cheapestOppRow.energy : 45;
       const curOppE = oSlotE[oIdx] || 0;
       const oppFastsToMove = curOppE >= nextOppCost ? 0 : Math.ceil((nextOppCost - curOppE) / Math.max(1, actOpp.fastEnergy));
-      const timingAlertLevel = oppFastsToMove === 0 ? 'IMMEDIATE_0_FAST' : oppFastsToMove === 1 ? 'BLINK_1_FAST' : oppFastsToMove === 2 ? 'WARN_2_FASTS' : 'NORMAL';
-
-      const recAction = f.recommendedAction || (f.moveBannerText ? ('⚡ ' + f.moveBannerText) : 'STAY IN · PACE');
-      const rawGoalStr = String(f.recommendedGoal || '').trim();
-      const goalParts = rawGoalStr.split(' | ').map(s => s.trim()).filter(Boolean);
-      const recSubGoal = goalParts[0] || ('Opp ' + (cheapestOppRow ? cheapestOppRow.shortName : 'Move') + ' in ' + oppFastsToMove + 'F (' + curOppE + 'E/' + nextOppCost + 'E)');
-      const recBackline = goalParts.length > 1
-        ? goalParts.slice(1).join(' | ')
-        : (rawGoalStr.startsWith('🔮') || rawGoalStr.startsWith('📋') || rawGoalStr.startsWith('🎯') ? rawGoalStr : ('🎯 ' + recSubGoal));
-      const shieldPlan = uShields > 0 && cheapestOppRow && cheapestOppRow.activeDmgPct >= pSlotHp[uIdx] ? '1S (KO Risk)' : (uShields + 'S');
+      const baseTimingAlertLevel = oppFastsToMove === 0 ? 'IMMEDIATE_0_FAST' : oppFastsToMove === 1 ? 'BLINK_1_FAST' : oppFastsToMove === 2 ? 'WARN_2_FASTS' : 'NORMAL';
 
       const oppFastTelemetry = abbrMove5(actOpp.fastMove) + ' ' + actOpp.fastTurns + 't(' + (actOpp.fastTurns * 0.5).toFixed(1) + 's)/+' + actOpp.fastEnergy + 'e';
       const userFastTelemetry = abbrMove5(actUser.fastMove) + ' ' + actUser.fastTurns + 't(' + (actUser.fastTurns * 0.5).toFixed(1) + 's)/+' + actUser.fastEnergy + 'e';
@@ -8408,6 +8489,110 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       const oFastEff = getTypeEff(oFastStats.type, actUser.meta.types);
       const oFastRaw = Math.floor(0.5 * oFastStats.power * ((actOpp.meta.effAtk * (actOpp.isShadow ? 1.2 : 1.0) * stageMult(oAtkStg[oIdx] || 0)) / Math.max(10, actUser.meta.effDef * (actUser.isShadow ? 0.8333333 : 1.0) * stageMult(pDefStg[uIdx] || 0))) * oFastStab * oFastEff * 1.3) + 1;
       const oppFastExactDmgPct = Math.max(0.5, (oFastRaw / Math.max(20, actUser.meta.effHp)) * 100);
+
+      // v8.20+: Neutral Pacing & Backline Strip (or Legacy Replay AI Coach when explicitly toggled on legacy videos)
+      const uFastStats = lookupFastStats(actUser.fastMove, actUser.fastTurns);
+      const uFastStab = actUser.meta.types.includes(uFastStats.type) ? 1.2 : 1.0;
+      const uFastEff = getTypeEff(uFastStats.type, actOpp.meta.types);
+      const uFastRaw = Math.floor(0.5 * uFastStats.power * ((actUser.meta.effAtk * (actUser.isShadow ? 1.2 : 1.0) * stageMult(pAtkStg[uIdx] || 0)) / Math.max(10, actOpp.meta.effDef * (actOpp.isShadow ? 0.8333333 : 1.0) * stageMult(oDefStg[oIdx] || 0))) * uFastStab * uFastEff * 1.3) + 1;
+      const userFastExactDmgPct = Math.max(0.5, (uFastRaw / Math.max(20, actOpp.meta.effHp)) * 100);
+      const oHpNow = Math.max(0, Math.min(100, Number(oSlotHp[oIdx] ?? 100)));
+      const myFastsToKoOpp = oHpNow <= 0 ? 0 : Math.max(1, Math.ceil(oHpNow / userFastExactDmgPct));
+      const oppFastsToKoMe = uHpNow <= 0 ? 0 : Math.max(1, Math.ceil(uHpNow / oppFastExactDmgPct));
+      const oppNextShort = cheapestOppRow ? cheapestOppRow.shortName : abbrMove5(actOpp.c1 || 'Move');
+      const turnsUntilOppCharged = oppFastsToMove <= 0 ? 0 : Math.max(1, oppFastsToMove * Math.max(1, actOpp.fastTurns));
+      const safeMyFastsBeforeOpp = oppFastsToMove <= 0
+        ? 0
+        : (winsCmp
+          ? Math.floor(turnsUntilOppCharged / Math.max(1, actUser.fastTurns))
+          : Math.floor(Math.max(0, turnsUntilOppCharged - 1) / Math.max(1, actUser.fastTurns)));
+      const canFarmDownReplay = oHpNow >= 1 && oHpNow <= 38 &&
+        myFastsToKoOpp <= safeMyFastsBeforeOpp &&
+        myFastsToKoOpp < oppFastsToKoMe &&
+        myFastsToKoOpp <= 6;
+
+      let replayTimingHint = '';
+      if (actUser.fastTurns !== actOpp.fastTurns && actUser.fastTurns > 0 && actOpp.fastTurns > 0) {
+        const auditThrows = (watchCoachAudit && watchCoachAudit.moveTiming && Array.isArray(watchCoachAudit.moveTiming.throws))
+          ? watchCoachAudit.moveTiming.throws
+          : [];
+        const hasAuditLeak = auditThrows.some(th =>
+          th && th.avoidableTurnsLeaked > 0 &&
+          (
+            (cleanBaseSpeciesKey(th.userSpecies) === cleanBaseSpeciesKey(actUser.name) && cleanBaseSpeciesKey(th.oppSpecies) === cleanBaseSpeciesKey(actOpp.name)) ||
+            (Number(th.userFastTurns) === actUser.fastTurns && Number(th.oppFastTurns) === actOpp.fastTurns)
+          )
+        );
+        if (hasAuditLeak) {
+          const optTaps = getWorkerOptimalThrowTaps(actUser.fastTurns, actOpp.fastTurns, 2);
+          if (optTaps.length > 0) replayTimingHint = '⏱️ THROW ON #' + optTaps.join('/#');
+        }
+      }
+
+      const rawGoalStr = String(f.recommendedGoal || '').trim();
+      const goalParts = rawGoalStr.split(' | ').map(s => s.trim()).filter(Boolean);
+      const backlinePartFromTrace = goalParts.find(p => p.startsWith('🔮') || p.startsWith('📋')) || '';
+      const cleanBackline = backlinePartFromTrace || (oSpecs.length > 1
+        ? ('📋 Opp Bench: ' + oSpecs.map((o, idx) => idx === oIdx ? null : (o.code + ':' + (oSlotHp[idx] <= 0 ? 'KO' : (oSlotHp[idx] + '%/' + (oSlotE[idx] || 0) + 'E')))).filter(Boolean).join(' · '))
+        : '🔮 Back: Core pred active');
+
+      const rawRecActionStr = String(f.recommendedAction || '').trim();
+      const isCatchReplayFrame = rawRecActionStr.toUpperCase().includes('CATCH') && safeMyFastsBeforeOpp <= 2;
+      let neutralPhase = 'PACING';
+      let neutralLine1 = '';
+      let neutralUrgency = 'sky';
+      let neutralAlertLevel = 'NORMAL';
+      if (isCatchReplayFrame) {
+        neutralPhase = 'THROW_CATCH_TIMING';
+        neutralLine1 = rawRecActionStr;
+        neutralAlertLevel = safeMyFastsBeforeOpp === 0 ? 'IMMEDIATE_0_FAST' : (safeMyFastsBeforeOpp === 1 ? 'BLINK_1_FAST' : 'WARN_2_FASTS');
+        neutralUrgency = neutralAlertLevel === 'WARN_2_FASTS' ? 'amber' : 'rose';
+      } else if (canFarmDownReplay) {
+        neutralPhase = 'FARM_DOWN';
+        neutralLine1 = 'FARM DOWN: ' + myFastsToKoOpp + 'F TO KO (Pre-' + oppNextShort + ')';
+        neutralUrgency = 'emerald';
+        neutralAlertLevel = 'NORMAL';
+      } else if (safeMyFastsBeforeOpp <= 2 && oHpNow > 12 && myFastsNeededForNext <= safeMyFastsBeforeOpp) {
+        neutralPhase = 'THROW_CATCH_TIMING';
+        if (safeMyFastsBeforeOpp === 0) {
+          neutralLine1 = '🛑 0F LEFT -> THROW ' + myTargetMoveShort + ' NOW!';
+          neutralAlertLevel = 'IMMEDIATE_0_FAST';
+          neutralUrgency = 'rose';
+        } else if (safeMyFastsBeforeOpp === 1) {
+          neutralLine1 = '🚨 1 LAST FAST -> THROW ' + myTargetMoveShort + ' NOW!';
+          neutralAlertLevel = 'BLINK_1_FAST';
+          neutralUrgency = 'rose';
+        } else {
+          neutralLine1 = '⚠️ 2F -> THROW ' + myTargetMoveShort + ' (Pre-' + oppNextShort + ')';
+          neutralAlertLevel = 'WARN_2_FASTS';
+          neutralUrgency = 'amber';
+        }
+      } else {
+        neutralPhase = 'PACING';
+        neutralLine1 = 'Safe farm: ' + safeMyFastsBeforeOpp + 'F pre-' + oppNextShort;
+        neutralUrgency = 'sky';
+        neutralAlertLevel = 'NORMAL';
+      }
+      if (replayTimingHint && neutralPhase !== 'FARM_DOWN' && !neutralLine1.includes('CATCH') && !neutralLine1.includes('⏱️')) {
+        neutralLine1 = neutralLine1 + ' · ' + replayTimingHint;
+      }
+
+      const legacyModeActive = Boolean(useLegacyCoachReplay && hasLegacyCoachTrace && rawRecActionStr);
+      const recAction = legacyModeActive ? rawRecActionStr : neutralLine1;
+      const recSubGoal = legacyModeActive
+        ? (goalParts[0] || ('Opp ' + oppNextShort + ' in ' + oppFastsToMove + 'F (' + curOppE + 'E/' + nextOppCost + 'E)'))
+        : ('Opp ' + oppNextShort + ' in ' + oppFastsToMove + 'F (' + curOppE + 'E/' + nextOppCost + 'E)');
+      const recBackline = legacyModeActive
+        ? (goalParts.length > 1 ? goalParts.slice(1).join(' | ') : (rawGoalStr.startsWith('🔮') || rawGoalStr.startsWith('📋') || rawGoalStr.startsWith('🎯') ? rawGoalStr : ('🎯 ' + recSubGoal)))
+        : cleanBackline;
+      const shieldPlan = legacyModeActive
+        ? (uShields > 0 && cheapestOppRow && cheapestOppRow.activeDmgPct >= pSlotHp[uIdx] ? '1S (KO Risk)' : (uShields + 'S'))
+        : '';
+      const timingAlertLevel = legacyModeActive ? baseTimingAlertLevel : neutralAlertLevel;
+      const effPhase = legacyModeActive ? (f.recommendedPhase || 'MIDGAME') : neutralPhase;
+      const effUrgency = legacyModeActive
+        ? (timingAlertLevel === 'BLINK_1_FAST' || timingAlertLevel === 'IMMEDIATE_0_FAST' ? 'rose' : (timingAlertLevel === 'WARN_2_FASTS' ? 'amber' : 'sky'))
+        : neutralUrgency;
 
       const twoMovesLocked = Boolean(activeOppSelection.isTwoMovesLocked);
 
@@ -8598,7 +8783,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
         enableHpTracking: true,
         enableEnergyTracking: true,
         tacticalRec: {
-          phase: f.recommendedPhase || 'MIDGAME',
+          phase: effPhase,
           archetype: 'ABC',
           action: recAction,
           actionLabel: recAction,
@@ -8612,6 +8797,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
           timingAlertLevel,
           swapPunishRiskPct: 25,
           tone: timingAlertLevel === 'BLINK_1_FAST' || timingAlertLevel === 'IMMEDIATE_0_FAST' ? 'shield' : 'stay',
+          urgencyColor: effUrgency,
           recommendedSwapSlotIndex: -1,
           activeBr: 500,
           activeUserHpPct: pSlotHp[uIdx],
@@ -8621,7 +8807,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
           activeOppHpPct: oSlotHp[oIdx]
         },
         tacticalRecommendation: {
-          phase: f.recommendedPhase || 'MIDGAME',
+          phase: effPhase,
           archetype: 'ABC',
           action: recAction,
           actionLabel: recAction,
@@ -8635,6 +8821,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
           timingAlertLevel,
           swapPunishRiskPct: 25,
           tone: timingAlertLevel === 'BLINK_1_FAST' || timingAlertLevel === 'IMMEDIATE_0_FAST' ? 'shield' : 'stay',
+          urgencyColor: effUrgency,
           recommendedSwapSlotIndex: -1,
           activeBr: 500,
           activeUserHpPct: pSlotHp[uIdx],
@@ -8891,9 +9078,12 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
           }
         }
         frames = parsed;
+        hasLegacyCoachTrace = Array.isArray(frames) && frames.some(isLegacyCoachFrame);
+        if (!hasLegacyCoachTrace) useLegacyCoachReplay = false;
         recalcMp4TimeCompression();
         computeWatchCoachAudit();
         renderWatchCoachStrip();
+        refreshLegacyCoachReplayButtonsUi();
         applyInitialUrlSeekIfNeeded();
         buildEventChips();
         syncHudFrame();
@@ -8907,6 +9097,25 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       let y = Math.abs(Math.trunc(b)) || 1;
       while (y !== 0) { const t = y; y = x % y; x = t; }
       return Math.max(1, x);
+    }
+
+    function getWorkerOptimalThrowTaps(uTurns, oTurns, maxCount = 2) {
+      const M = Math.max(1, Number(uTurns) || 2);
+      const N = Math.max(1, Number(oTurns) || 2);
+      if (M === N) return [];
+      let minUnav = N - 1;
+      for (let kc = 1; kc <= N; kc++) {
+        const rc = (kc * M) % N;
+        const fc = (N - 1 - rc) % N;
+        if (fc < minUnav) minUnav = fc;
+      }
+      const out = [];
+      for (let k = 1; k <= N * 3 && out.length < maxCount; k++) {
+        const r = (k * M) % N;
+        const fc = (N - 1 - r) % N;
+        if (fc === minUnav) out.push(k);
+      }
+      return out;
     }
 
     const WATCH_BLIND_SPEC = { isBlindSlot: true, name: '__BLIND__', code: '???', isShadow: false, meta: { types: ['normal'] } };
@@ -10776,7 +10985,10 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
               ctx.fillText((f.userActiveSpecies || 'User') + ' ' + (f.userHpPct ?? '--') + '% (' + (f.userEnergy ?? 0) + 'E)  vs  ' + (f.oppActiveSpecies || 'Opp') + ' ' + (f.oppHpPct ?? '--') + '% (' + (f.oppEnergy ?? 0) + 'E)', 24, y + 32);
               ctx.fillStyle = expHudAccent;
               ctx.font = 'bold 14px sans-serif';
-              ctx.fillText(String(f.recommendedAction || f.moveBannerText || 'SilphScope PvP').slice(0, 62), 24, y + 66);
+              const expLine1 = (useLegacyCoachReplay && hasLegacyCoachTrace && f.recommendedAction)
+                ? f.recommendedAction
+                : ((payload && payload.tacticalRec && payload.tacticalRec.line1Text) || (f.moveBannerText ? ('⚡ ' + f.moveBannerText) : 'SilphScope PvP'));
+              ctx.fillText(String(expLine1).slice(0, 62), 24, y + 66);
               ctx.fillStyle = expHudAccent2;
               ctx.font = '12px monospace';
               ctx.fillText('F#' + String(f.frameIdx || 0).padStart(4, '0') + ' ' + ((f.relTimeMs || 0) / 1000).toFixed(1) + 's • ✨ SilphScope Replay', 24, y + 94);
@@ -12279,7 +12491,7 @@ async function computeHmacSha256Hex(secret, payload) {
 }
 
 function renderDownloadLandingPage(origin, releaseInfo, apkDownloadUrl) {
-  const ver = escapeHtml(releaseInfo.versionName || 'v8.21');
+  const ver = escapeHtml(releaseInfo.versionName || 'v8.22');
   const size = escapeHtml(releaseInfo.assetSizeMb || '');
   const directHref = escapeHtml(apkDownloadUrl || '?direct=1');
   const dlWatermarkMap = buildWorkerWatermarkSvgMap();
@@ -12978,7 +13190,7 @@ self.addEventListener('fetch', (e) => {
           : 'https://api.github.com/repos/sportsfan986/silphscope-pvp/releases/latest';
         const ghHeaders = {
           Accept: 'application/vnd.github+json',
-          'User-Agent': 'SilphScope-PvP-Version-Check/8.21',
+          'User-Agent': 'SilphScope-PvP-Version-Check/8.22',
         };
         if (env.GITHUB_PUBLIC_READ_TOKEN) {
           ghHeaders.Authorization = `Bearer ${env.GITHUB_PUBLIC_READ_TOKEN}`;
@@ -13152,8 +13364,8 @@ self.addEventListener('fetch', (e) => {
         ? `https://github.com/sportsfan986/silphscope-pvp/releases/download/${encodeURIComponent(pinnedTag)}/silphscope-pvp-${encodeURIComponent(pinnedTag)}.apk`
         : 'https://github.com/sportsfan986/silphscope-pvp/releases/latest';
       const releaseInfo = {
-        versionName: 'v8.21',
-        releaseTitle: 'SilphScope PvP v8.21',
+        versionName: 'v8.22',
+        releaseTitle: 'SilphScope PvP v8.22',
         publishedAt: '',
         assetSizeMb: '',
       };

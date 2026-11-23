@@ -23,9 +23,23 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v8.22',
+    codename: 'Neutral Live Pacing & Backline Strip, Independent Compact Line Toggles & Legacy Replay Toggle',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Shifts live gameplay from real-time macro strategy calls to a clean, persistent neutral Pacing & Backline Strip (Safe Farm countdowns, Farm-Down alerts, 2F/1F/0F Throw & Catch timing, inline optimal-tap cues, and matchup-scoped leak Toasts), adds independent Compact Line 1 / Line 2 toggles, and renders legacy DVR replays in the new format by default with an optional Legacy AI toggle.',
+    icon: '🎯',
+    accentColor: '#34D399',
+    highlights: [
+      'Persistent Neutral Line 1 Pacing Strip (OverlayService.kt, overlay.html): Always shows Safe farm: XF pre-<OppMove>, Farm-Down countdowns, 2F/1F/0F Throw & Catch alerts, and inline ⏱️ THROW ON #... cues while #sky-shield-decision-card owns incoming shield calls',
+      'Matchup-Scoped Leak Toast (OverlayService.kt): Fires the 1x mid-battle timing Toast only on specific species matchups with recent severe energy leaks (>=2T single or >=3T cumulative)',
+      'Independent Compact Line 1 / Line 2 Toggles (MainActivity.kt, activity_main.xml, GitHubCloudSync.kt, overlay.html, worker.mjs): Renamed to Pacing & Backline Strip (Strip On/Off) with separate 🎯 Pace Line and 🔮 Backline Compact chips synced via D1 & ?cmp=lp,bl',
+      'Non-Destructive Legacy Replay Toggle (BattleDvrEngine.kt, MainActivity.kt, worker.mjs): Leaves legacy DVR traces untouched, defaults /watch/:shareId & In-App Replay to neutral pacing, and shows a 🕰️ Legacy AI toggle only on older videos'
+    ]
+  },
+  {
     version: 'v8.21',
     codename: 'Universal S_ Shadow Notation, Full-Move Common Leads, All-Time Lead Stats & Companion Cleanup',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Standardizes Shadow Pokémon display prefixes to move-safe S_ notation (preserving Shadow Sneak/Ball/Claw etc.), places all-time % + last-5-sets W-L lead records on Line 1 and expands Line 2 to full fast & charged move names unless >58 chars on Pre-Battle Common Leads, and polishes PC & Web Companion landing links and TypeScript strict cleanup.',
     icon: '🧭',
