@@ -5216,12 +5216,39 @@ const CLIENT_WINPROB_HELPERS_JS = [
   '  const yBot = ty(0).toFixed(1);',
   "  const sgId = 'wpStroke_' + String(gradSuffix || 'main');",
   "  const agId = 'wpArea_' + String(gradSuffix || 'main');",
+  "  const bPath = curve.some(function(p) { return typeof p.wBlind === 'number'; })",
+  "    ? curve.map(function(p, i) { return (i === 0 ? 'M' : 'L') + tx(p.tSec).toFixed(1) + ',' + ty(typeof p.wBlind === 'number' ? p.wBlind : p.wFog).toFixed(1); }).join(' ')",
+  "    : '';",
   "  const fPath = curve.map(function(p, i) { return (i === 0 ? 'M' : 'L') + tx(p.tSec).toFixed(1) + ',' + ty(p.wFog).toFixed(1); }).join(' ');",
   "  const hPath = curve.map(function(p, i) { return (i === 0 ? 'M' : 'L') + tx(p.tSec).toFixed(1) + ',' + ty(p.wHind).toFixed(1); }).join(' ');",
   "  const gapFwd = curve.map(function(p, i) { return (i === 0 ? 'M' : 'L') + tx(p.tSec).toFixed(1) + ',' + ty(p.wFog).toFixed(1); }).join(' ');",
   '  const gapBwd = [];',
   "  for (let gi = curve.length - 1; gi >= 0; gi--) { const gp = curve[gi]; gapBwd.push('L' + tx(gp.tSec).toFixed(1) + ',' + ty(gp.wHind).toFixed(1)); }",
   "  const gapPath = curve.length >= 2 ? (gapFwd + ' ' + gapBwd.join(' ') + ' Z') : '';",
+  '  const wPts = arguments.length >= 8 && Array.isArray(arguments[7]) ? arguments[7] : [];',
+  '  const wIsPos = arguments.length >= 9 ? arguments[8] !== false : true;',
+  '  const interpFogAt = function(tVal) {',
+  '    if (!curve.length) return 0.5;',
+  '    if (tVal <= curve[0].tSec) return curve[0].wFog;',
+  '    if (tVal >= curve[curve.length - 1].tSec) return curve[curve.length - 1].wFog;',
+  '    for (let ci = 1; ci < curve.length; ci++) {',
+  '      if (curve[ci].tSec >= tVal) {',
+  '        const p0 = curve[ci - 1], p1 = curve[ci];',
+  '        const sp = Math.max(0.01, p1.tSec - p0.tSec);',
+  '        return p0.wFog + ((tVal - p0.tSec) / sp) * (p1.wFog - p0.wFog);',
+  '      }',
+  '    }',
+  '    return curve[curve.length - 1].wFog;',
+  '  };',
+  "  const wPath = wPts.length >= 2 ? wPts.map(function(p, i) { return (i === 0 ? 'M' : 'L') + tx(p.tSec).toFixed(1) + ',' + ty(p.wFog).toFixed(1); }).join(' ') : '';",
+  '  let wDeltaPath = \'\';',
+  '  if (wPts.length >= 2 && curve.length >= 2) {',
+  "    const wFwd = wPts.map(function(p, i) { return (i === 0 ? 'M' : 'L') + tx(p.tSec).toFixed(1) + ',' + ty(p.wFog).toFixed(1); }).join(' ');",
+  '    const wBwd = [];',
+  "    for (let wi = wPts.length - 1; wi >= 0; wi--) { wBwd.push('L' + tx(wPts[wi].tSec).toFixed(1) + ',' + ty(interpFogAt(wPts[wi].tSec)).toFixed(1)); }",
+  "    wDeltaPath = wFwd + ' ' + wBwd.join(' ') + ' Z';",
+  '  }',
+  "  const wEndDot = wPts.length >= 2 ? ('<circle cx=\"' + tx(wPts[wPts.length - 1].tSec).toFixed(1) + '\" cy=\"' + ty(wPts[wPts.length - 1].wFog).toFixed(1) + '\" r=\"3.6\" fill=\"#fbbf24\" stroke=\"#020617\" stroke-width=\"1.1\"/>') : '';",
   "  let convDot = '';",
   '  for (let ci = 1; ci < curve.length - 1; ci++) {',
   '    const diffNow = Math.abs(Number(curve[ci].wHind) - Number(curve[ci].wFog));',
@@ -5267,10 +5294,13 @@ const CLIENT_WINPROB_HELPERS_JS = [
   '    defs +',
   "    '<path d=\"' + areaPath + '\" fill=\"url(#' + agId + ')\" stroke=\"none\"/>' +",
   "    (gapPath ? ('<path d=\"' + gapPath + '\" fill=\"rgba(192, 132, 252, 0.18)\" stroke=\"none\"/>') : '') +",
+  "    (wDeltaPath ? ('<path d=\"' + wDeltaPath + '\" fill=\"' + (wIsPos ? 'rgba(251, 191, 36, 0.25)' : 'rgba(251, 113, 133, 0.22)') + '\" stroke=\"none\"/>') : '') +",
   "    '<line x1=\"0\" y1=\"' + midY + '\" x2=\"' + W + '\" y2=\"' + midY + '\" stroke=\"#475569\" stroke-dasharray=\"3 3\" stroke-width=\"1\" vector-effect=\"non-scaling-stroke\"/>' +",
+  "    (bPath ? ('<path d=\"' + bPath + '\" fill=\"none\" stroke=\"#94a3b8\" stroke-width=\"1.5\" stroke-dasharray=\"2 3\" opacity=\"0.88\" vector-effect=\"non-scaling-stroke\"/>') : '') +",
   "    '<path d=\"' + fPath + '\" fill=\"none\" stroke=\"url(#' + sgId + ')\" stroke-width=\"2.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" vector-effect=\"non-scaling-stroke\"/>' +",
   "    '<path d=\"' + hPath + '\" fill=\"none\" stroke=\"#020617\" stroke-width=\"2.8\" stroke-dasharray=\"5 5\" opacity=\"0.55\" vector-effect=\"non-scaling-stroke\"/>' +",
   "    '<path d=\"' + hPath + '\" fill=\"none\" stroke=\"#d8b4fe\" stroke-width=\"1.9\" stroke-dasharray=\"5 5\" opacity=\"0.98\" vector-effect=\"non-scaling-stroke\"/>' +",
+  "    (wPath ? ('<path d=\"' + wPath + '\" fill=\"none\" stroke=\"#020617\" stroke-width=\"3.2\" stroke-dasharray=\"5 3\" opacity=\"0.65\" vector-effect=\"non-scaling-stroke\"/>' + '<path d=\"' + wPath + '\" fill=\"none\" stroke=\"#fbbf24\" stroke-width=\"2.2\" stroke-dasharray=\"5 3\" opacity=\"0.98\" vector-effect=\"non-scaling-stroke\"/>' + wEndDot) : '') +",
   "    convDot + dots + playhead + '</svg>';",
   '}',
 ].join('\n');
@@ -5598,8 +5628,9 @@ function renderWatchSetReelPage(origin, setInfo) {
       if (curve.length >= 2) {
         const setMaxT = Math.max(10, Number((curve[curve.length - 1] && curve[curve.length - 1].tSec) || 90));
         html += '<div class="set-wp-card">';
+        const hasBlindSet = curve.some(function(pt) { return typeof pt.wBlind === 'number'; });
         html += '<div class="set-wp-legend">' +
-          '<span><strong>📈 FoW Win %:</strong> <span style="color:#34d399">● &gt;55%</span> · <span style="color:#38bdf8">● 45–55%</span> · <span style="color:#fb7185">● &lt;45%</span> · <span style="color:#d8b4fe;font-weight:800">┈┈ Hindsight (Full Team)</span></span>' +
+          '<span><strong>📈 FoW Win %:</strong> <span style="color:#34d399">● &gt;55%</span> · <span style="color:#38bdf8">● 45–55%</span> · <span style="color:#fb7185">● &lt;45%</span>' + (hasBlindSet ? ' · <span style="color:#94a3b8;font-weight:700">┈┈ Blind</span>' : '') + ' · <span style="color:#d8b4fe;font-weight:800">┈┈ Hindsight</span></span>' +
           '<span><span style="color:#34d399">● Good</span> <span style="color:#f43f5e">● Leak</span> <span style="color:#facc15">● RNG</span></span>' +
           '</div>';
         html += '<div class="set-wp-svg-wrap">' + buildWorkerColorWinProbSvgHtml(curve, infs, setMaxT, 'set_' + activeBattleIdx, 56, false, esc) + '</div>';
@@ -5614,27 +5645,42 @@ function renderWatchSetReelPage(origin, setInfo) {
           html += '<div class="inf-row"><div><strong>' + esc(shortAct) + ' @' + Math.round(Number(inf.tSec) || 0) + 's • ' + esc(inf.actualSummary || '') + '</strong><div style="font-size:11px;color:#94a3b8;margin-top:2px">Alt: ' + esc(inf.bestAltSummary || '') + '</div></div>';
           html += '<div style="display:flex;align-items:center;gap:8px"><span style="font-family:monospace;font-weight:800">' + (dp >= 0 ? '+' : '') + dp + '% EV</span>';
           if (inf.stateSnapshot) {
-            html += '<button type="button" class="btn" data-sim-inf="' + ii + '">🧪 Open in Sim</button>';
+            html += '<button type="button" class="btn" data-sim-inf="' + ii + '">🔀 What-If on Graph</button>';
           }
           html += '</div></div>';
         });
       }
       html += '</div>';
       stage.innerHTML = html;
+      let activeSetWhatIfIdx = -1;
       stage.querySelectorAll('[data-sim-inf]').forEach(function(btnEl) {
         btnEl.addEventListener('click', function() {
           const ii = Number(btnEl.getAttribute('data-sim-inf'));
           const inf = infs[ii];
-          if (!inf || !inf.stateSnapshot) return;
-          const payload = {
-            v: 1,
-            lg: String(b.league || SET_LEAGUE || 'GREAT LEAGUE'),
-            t: Number(inf.tSec || 0),
-            my: (Array.isArray(b.userPokemon) ? b.userPokemon : ['Azumarill']).slice(0, 3).map(function(n) { return { n: String(n) }; }),
-            opp: (Array.isArray(b.opponents) ? b.opponents : ['Clodsire']).slice(0, 3).map(String),
-            st: inf.stateSnapshot
-          };
-          window.open('https://silphscopepvp.com/?view=app&simState=' + encodeSimParam(payload), '_blank', 'noopener');
+          const svgWrap = stage.querySelector('.set-wp-svg-wrap');
+          if (!inf || !svgWrap || curve.length < 2) return;
+          const setMaxT = Math.max(10, Number((curve[curve.length - 1] && curve[curve.length - 1].tSec) || 90));
+          if (activeSetWhatIfIdx === ii) {
+            activeSetWhatIfIdx = -1;
+            btnEl.textContent = '🔀 What-If on Graph';
+            svgWrap.innerHTML = buildWorkerColorWinProbSvgHtml(curve, infs, setMaxT, 'set_' + activeBattleIdx, 56, false, esc);
+            return;
+          }
+          activeSetWhatIfIdx = ii;
+          stage.querySelectorAll('[data-sim-inf]').forEach(function(ob) {
+            ob.textContent = Number(ob.getAttribute('data-sim-inf')) === ii ? '✕ Clear Graph' : '🔀 What-If on Graph';
+          });
+          const t0 = Number(inf.tSec || 0);
+          const dF = Number(inf.deltaFog || 0);
+          const altMid = Math.max(0.02, Math.min(0.98, Number(inf.wAfterFog ?? 0.5) - dF));
+          const actEnd = Number((curve[curve.length - 1] && curve[curve.length - 1].wFog) ?? 0.5);
+          const altEnd = Math.max(0.02, Math.min(0.98, actEnd - dF * 1.15));
+          const wPts = [
+            { tSec: t0, wFog: Number(inf.wBeforeFog ?? inf.wAfterFog ?? 0.5) },
+            { tSec: Math.min(setMaxT, t0 + 0.6), wFog: altMid },
+            { tSec: setMaxT, wFog: altEnd }
+          ];
+          svgWrap.innerHTML = buildWorkerColorWinProbSvgHtml(curve, infs, setMaxT, 'set_' + activeBattleIdx, 56, false, esc, wPts, dF <= 0);
         });
       });
     }
@@ -6330,8 +6376,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
           <div id="live-coach-banner" class="watch-coach-banner" style="display:none">
             <span id="live-coach-callout" class="watch-coach-callout"></span>
             <span id="watch-timing-pill" class="watch-timing-pill"></span>
-            <button type="button" id="btn-watch-whatif" class="watch-sim-btn" onclick="toggleWatchWhatIfDrawer()" title="Explore Counterfactual What-If Branches at Current Moment">🔀 What-If</button>
-            <button type="button" id="btn-watch-open-sim" class="watch-sim-btn" onclick="openWatchMomentInSimulator(null)" title="Open this exact replay moment in SilphScope Live Simulator">🧪 Sim</button>
+            <button type="button" id="btn-watch-whatif" class="watch-sim-btn" onclick="toggleWatchWhatIfDrawer()" title="Project Counterfactual What-If Trajectory Directly Onto Graph">🔀 What-If</button>
             <button type="button" id="btn-watch-note" class="watch-sim-btn" style="display:none;border-color:rgba(250,204,21,0.5);color:#fde68a" onclick="toggleWatchNoteDrawer()" title="Add Trainer or Coach Note at Current Replay Time">🎓 Note</button>
             <button type="button" id="btn-watch-invite-coach" class="watch-sim-btn" style="display:none;border-color:rgba(168,85,247,0.5);color:#e9d5ff" onclick="copyWatchCoachInviteLink()" title="Copy 14-Day External Coach Review Link (?reviewToken=)">🔗 Coach Link</button>
           </div>
@@ -6390,6 +6435,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
               <span style="font-size:9.5px;color:var(--muted);font-weight:700">HUD</span>
               <input type="range" id="hud-opacity" min="25" max="100" value="50" style="width:52px;height:12px;accent-color:var(--accent);margin:0" title="HUD Opacity (50% Default)" oninput="updateOpacity(this.value)" />
             </div>
+            <button id="btn-clear-bg" class="active" onclick="toggleWatchClearBg()" title="Toggle Universal Transparent HUD Card Backgrounds">🪟 Clear: ON</button>
             <button id="btn-privacy" onclick="togglePrivacy()">🕵️ ${hideNamesDefault ? 'Hidden' : 'Names'}</button>
             <button onclick="shareCurrentReplayMoment(this)" id="btn-share-moment" title="Share Replay Link with Active HUD Config">📤 Share</button>
             <button id="btn-flag-issue-hdr" onclick="flagOrEditCurrentIssue()" style="border-color:${shareInfo.userIssueNote || shareInfo.manuallyFlagged ? '#f59e0b' : '#b91c1c'};color:${shareInfo.userIssueNote || shareInfo.manuallyFlagged ? '#fbbf24' : '#fca5a5'}">🚩 ${shareInfo.userIssueNote || shareInfo.manuallyFlagged ? 'Flagged ✓' : 'Flag'}</button>
@@ -6480,6 +6526,11 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
     const IS_REPLAY_OWNER = ${safeJsonForScript(Boolean(shareInfo.isReplayOwner))};
     let watchCoachAudit = null;
     let isWatchWhatIfOpen = false;
+    let activeWatchWhatIfCurve = [];
+    let activeWatchWhatIfPositive = true;
+    let activeWatchWhatIfSummary = '';
+    let activeWatchWhatIfIdx = 0;
+    let watchUniversalTransparency = true;
     let isWatchNoteDrawerOpen = false;
     let frames = [];
     let summaryHeader = null;
@@ -6668,6 +6719,8 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       if (sbsOvr !== null) sideBySide = sbsOvr;
       const anonOvr = parseBoolQueryParam('anon');
       if (anonOvr !== null) hideNames = anonOvr;
+      const utOvr = parseBoolQueryParam('ut');
+      if (utOvr !== null) watchUniversalTransparency = utOvr;
     })();
 
     function updateEffectivePlaybackRate() {
@@ -6714,6 +6767,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
         if (!win) return;
         if (win.setOverlayTheme) win.setOverlayTheme(activeWatchThemeId);
         if (win.setOverlayWatermark) win.setOverlayWatermark(watchShowWatermark);
+        if (typeof win.setUniversalOverlayTransparency === 'function') win.setUniversalOverlayTransparency(watchUniversalTransparency);
         win.AndroidOverlay = {
           updateContentHeight(h) {
             const px = Math.max(48, Math.ceil(Number(h) || 340));
@@ -6830,6 +6884,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       if (currentHudTransparencyPct !== 50) qs.set('op', String(currentHudTransparencyPct));
       if (sideBySide) qs.set('sbs', '1');
       if (hideNames !== DEFAULT_HIDE_NAMES) qs.set('anon', hideNames ? '1' : '0');
+      if (!watchUniversalTransparency) qs.set('ut', '0');
       return qs;
     }
     function buildCurrentReplayShareUrl(includeTimestamp) {
@@ -6974,6 +7029,21 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       syncUrlStateToAddressBar();
       syncHudFrame();
     }
+    function toggleWatchClearBg() {
+      watchUniversalTransparency = !watchUniversalTransparency;
+      const cb = document.getElementById('btn-clear-bg');
+      if (cb) {
+        cb.classList.toggle('active', watchUniversalTransparency);
+        cb.textContent = watchUniversalTransparency ? '🪟 Clear: ON' : '🪟 Clear: OFF';
+      }
+      try {
+        if (hudIframe.contentWindow && typeof hudIframe.contentWindow.setUniversalOverlayTransparency === 'function') {
+          hudIframe.contentWindow.setUniversalOverlayTransparency(watchUniversalTransparency);
+        }
+      } catch (_) {}
+      syncUrlStateToAddressBar();
+      syncHudFrame();
+    }
     function toggleLayout() {
       sideBySide = !sideBySide;
       stageWrap.classList.toggle('side-by-side', sideBySide);
@@ -6998,6 +7068,11 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       if (trSpan) trSpan.textContent = hideNames ? 'Trainer' : rawTrainerName;
       const privBtn = document.getElementById('btn-privacy');
       if (privBtn) privBtn.textContent = hideNames ? '🕵️ Names Hidden' : '🕵️ Hide Names';
+      const clrBtn = document.getElementById('btn-clear-bg');
+      if (clrBtn) {
+        clrBtn.classList.toggle('active', watchUniversalTransparency);
+        clrBtn.textContent = watchUniversalTransparency ? '🪟 Clear: ON' : '🪟 Clear: OFF';
+      }
       stageWrap.classList.toggle('side-by-side', sideBySide);
       if (sideBySide) {
         stageWrap.appendChild(hudLayer);
@@ -7314,6 +7389,17 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
     function stageMult(stg) {
       const s = Math.max(-4, Math.min(4, Number(stg) || 0));
       return s >= 0 ? (4 + s) / 4 : 4 / (4 - s);
+    }
+
+    function calcFastDmgPct(atkMeta, defMeta, fastMoveName, isAtkShadow, isDefShadow) {
+      const fStats = lookupFastStats(fastMoveName, 2);
+      const stab = atkMeta.types.includes(fStats.type) ? 1.2 : 1.0;
+      const eff = getTypeEff(fStats.type, defMeta.types);
+      const eAtk = atkMeta.effAtk * (isAtkShadow ? 1.2 : 1.0);
+      const eDef = defMeta.effDef * (isDefShadow ? 0.8333333 : 1.0);
+      const raw = Math.floor(0.5 * fStats.power * (eAtk / Math.max(10, eDef)) * stab * eff * 1.3) + 1;
+      const pct = Math.round((raw / Math.max(20, defMeta.effHp)) * 100);
+      return Math.max(1, Math.min(40, pct));
     }
 
     function calcChargedDmgPct(atkMeta, defMeta, moveName, isAtkShadow, isDefShadow, atkStg, defStg) {
@@ -8545,6 +8631,9 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
         if (typeof win.setReplayShieldOverlayEnabled === 'function') {
           win.setReplayShieldOverlayEnabled(showShieldHud);
         }
+        if (typeof win.setUniversalOverlayTransparency === 'function') {
+          win.setUniversalOverlayTransparency(watchUniversalTransparency);
+        }
         if (typeof win.setCompactHudConfig === 'function') {
           win.setCompactHudConfig(compactHudConfig);
         }
@@ -8761,7 +8850,38 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       return Math.max(1, x);
     }
 
+    const WATCH_BLIND_SPEC = { isBlindSlot: true, name: '__BLIND__', code: '???', isShadow: false, meta: { types: ['normal'] } };
+    const WATCH_PRIOR_WEIGHTS = [0.3, 0.24, 0.19, 0.15, 0.12];
+    const WATCH_CHECK_TYPES = ['water', 'fire', 'grass', 'electric', 'ice', 'fighting', 'poison', 'ground', 'flying', 'psychic', 'bug', 'rock', 'ghost', 'dragon', 'dark', 'steel', 'fairy'];
+
+    function selectWatchCorrelatedPriors(revealedSpecs, metaPriors) {
+      const candidates = (metaPriors || []).filter(m => !revealedSpecs.some(p => cleanBaseSpeciesKey(p.name) === cleanBaseSpeciesKey(m.name)));
+      if (candidates.length <= 1 || !revealedSpecs.length) return candidates.slice(0, 5);
+      const leadTypes = (revealedSpecs[0] && revealedSpecs[0].meta && revealedSpecs[0].meta.types) || ['normal'];
+      const swapTypes = (revealedSpecs.length >= 2 && revealedSpecs[1] && revealedSpecs[1].meta && revealedSpecs[1].meta.types) || null;
+      const leadWeak = WATCH_CHECK_TYPES.filter(t => getTypeEff(t, leadTypes) >= 1.59);
+      const swapWeak = swapTypes ? WATCH_CHECK_TYPES.filter(t => getTypeEff(t, swapTypes) >= 1.59) : [];
+      return candidates
+        .map((c, idx) => {
+          const cTypes = (c && c.meta && c.meta.types) || ['normal'];
+          let score = (candidates.length - idx) * 8;
+          if (String(cTypes[0] || '').toLowerCase() !== String(leadTypes[0] || '').toLowerCase()) score += 28;
+          const covLead = leadWeak.filter(wt => getTypeEff(wt, cTypes) <= 0.63).length;
+          score += Math.min(84, covLead * 42);
+          if (swapTypes) {
+            if (String(cTypes[0] || '').toLowerCase() !== String(swapTypes[0] || '').toLowerCase()) score += 14;
+            const covSwap = swapWeak.filter(wt => getTypeEff(wt, cTypes) <= 0.63).length;
+            score += Math.min(48, covSwap * 24);
+          }
+          return { c, idx, score };
+        })
+        .sort((a, b) => (b.score - a.score) || (a.idx - b.idx))
+        .slice(0, 5)
+        .map(x => x.c);
+    }
+
     function calcWatchMatchupBr(uSpec, oSpec, uSh, oSh) {
+      if (!uSpec || !oSpec || uSpec.isBlindSlot || oSpec.isBlindSlot) return 500;
       const uFast = lookupFastStats(uSpec.fastMove, uSpec.fastTurns);
       const oFast = lookupFastStats(oSpec.fastMove, oSpec.fastTurns);
       const uFastEff = getTypeEff(uFast.type, oSpec.meta.types);
@@ -8795,26 +8915,40 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       const hpBias = (uHpF - oHpF) * 90;
       const eBias = ((st.uE[uIdx] || 0) - (st.oE[oIdx] || 0)) * 0.95;
       let swBias = 0;
-      if (st.uSwSec > 6 && actRating < 450 && uAlive.length > 1) swBias -= Math.min(36, (450 - actRating) * 0.16);
-      if (st.oSwSec > 6 && actRating > 550 && oAlive.length > 1) swBias += Math.min(36, (actRating - 550) * 0.16);
-      const bench = [];
-      for (const ui of uAlive) {
-        for (const oi of oAlive) {
-          if (ui === uIdx && oi === oIdx) continue;
-          const bR = calcWatchMatchupBr(uSpecs[ui], oppPoolSpecs[oi], 1, 1);
-          const hpS = (((st.uHp[ui] || 100) / 100) * 0.5 + 0.5) - (((st.oHp[oi] || 100) / 100) * 0.5 + 0.5);
-          bench.push(bR + hpS * 70 + ((st.uE[ui] || 0) - (st.oE[oi] || 0)) * 0.45);
+      if (st.uSwSec > 6 && actRating < 450 && uAlive.length > 1) swBias -= Math.min(42, (450 - actRating) * 0.18);
+      if (st.oSwSec > 6 && actRating > 550 && oAlive.length > 1) swBias += Math.min(42, (actRating - 550) * 0.18);
+      const pairScore = (ui, oi) => {
+        const bR = calcWatchMatchupBr(uSpecs[ui], oppPoolSpecs[oi], 1, 1);
+        const hpS = (((st.uHp[ui] || 100) / 100) * 0.5 + 0.5) - (((st.oHp[oi] || 100) / 100) * 0.5 + 0.5);
+        return bR + hpS * 70 + ((st.uE[ui] || 0) - (st.oE[oi] || 0)) * 0.45;
+      };
+      const oBench = oAlive.filter(oi => oi !== oIdx);
+      let backAvg = actRating;
+      if (oBench.length > 0) {
+        const sScores = [];
+        for (const oi of oBench) {
+          const ans = uAlive.map(ui => pairScore(ui, oi));
+          const bestA = Math.max(...ans);
+          const worstA = Math.min(...ans);
+          const avgA = ans.reduce((a, b) => a + b, 0) / ans.length;
+          sScores.push(st.uSwSec <= st.oSwSec + 4 ? (0.62 * bestA + 0.38 * avgA) : (0.35 * bestA + 0.65 * worstA));
+        }
+        backAvg = sScores.reduce((a, b) => a + b, 0) / sScores.length;
+      } else {
+        const uBench = uAlive.filter(ui => ui !== uIdx);
+        if (uBench.length > 0) {
+          const ans = uBench.map(ui => pairScore(ui, oIdx));
+          backAvg = 0.65 * Math.max(...ans) + 0.35 * (ans.reduce((a, b) => a + b, 0) / ans.length);
         }
       }
-      const backAvg = bench.length ? bench.reduce((a, b) => a + b, 0) / bench.length : actRating;
       const uTotHp = uAlive.reduce((a, i) => a + Math.max(0, st.uHp[i] || 0), 0);
       const oTotHp = oAlive.reduce((a, i) => a + Math.max(0, st.oHp[i] || 0), 0);
       const aliveDiff = (uAlive.length - oAlive.length) * 105;
       const totHpBias = ((uTotHp - oTotHp) / 300) * 75;
       const shDiff = (st.uSh - st.oSh) * 52;
-      const actW = (uAlive.length === 1 && oAlive.length === 1) ? 0.85 : 0.42;
+      const actW = (uAlive.length === 1 && oAlive.length === 1) ? 0.85 : 0.40;
       const compBr = actW * (actRating + hpBias + eBias + swBias) + (1 - actW) * backAvg + aliveDiff + totHpBias + shDiff;
-      return Number(Math.max(0.02, Math.min(0.98, 1 / (1 + Math.exp(-0.0068 * (compBr - 500))))).toFixed(4));
+      return Number(Math.max(0.02, Math.min(0.98, 1 / (1 + Math.exp(-0.0082 * (compBr - 500))))).toFixed(4));
     }
 
     function synthesizeWatchFallbackEventsFromFrames(framesList, battleEndSec) {
@@ -9109,21 +9243,25 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       const evalDual = (curSt) => {
         const fullPool = oSpecs.length >= 3 ? oSpecs.slice(0, 3) : [...oSpecs, ...metaPriors.slice(0, Math.max(0, 3 - oSpecs.length))];
         const wHind = evalWatchStateWinProb(uSpecs, fullPool, curSt);
-        if (revOpp >= 3 || oSpecs.length < 2 || !metaPriors.length) return { wFog: wHind, wHind };
+        if (revOpp >= 3 || oSpecs.length < 2 || !metaPriors.length) return { wBlind: wHind, wFog: wHind, wHind };
         const pref = oSpecs.slice(0, Math.max(1, revOpp));
-        const candP = metaPriors.filter(m => !pref.some(p => cleanBaseSpeciesKey(p.name) === cleanBaseSpeciesKey(m.name))).slice(0, 6);
-        if (!candP.length) return { wFog: wHind, wHind };
-        let sum = 0;
+        const blindPool = pref.length === 1 ? [pref[0], WATCH_BLIND_SPEC, WATCH_BLIND_SPEC] : [pref[0], pref[1], WATCH_BLIND_SPEC];
+        const wBlind = evalWatchStateWinProb(uSpecs, blindPool, curSt);
+        const candP = selectWatchCorrelatedPriors(pref, metaPriors);
+        if (!candP.length) return { wBlind, wFog: wHind, wHind };
+        let wSum = 0, wTot = 0;
         for (let pi = 0; pi < candP.length; pi++) {
           const p3 = candP[pi];
-          const p2 = candP[(pi + 2) % candP.length] || p3;
+          const p2 = candP[(pi + 1) % candP.length] || p3;
+          const wt = WATCH_PRIOR_WEIGHTS[pi] ?? 0.12;
           const assm = pref.length === 1 ? [pref[0], p2, p3] : [pref[0], pref[1], p3];
-          sum += evalWatchStateWinProb(uSpecs, assm, curSt);
+          wSum += wt * evalWatchStateWinProb(uSpecs, assm, curSt);
+          wTot += wt;
         }
-        return { wFog: Number((sum / candP.length).toFixed(4)), wHind };
+        return { wBlind, wFog: Number((wSum / Math.max(0.01, wTot)).toFixed(4)), wHind };
       };
       const initP = evalDual(st);
-      const curve = [{ tSec: 0, wFog: initP.wFog, wHind: initP.wHind }];
+      const curve = [{ tSec: 0, wBlind: initP.wBlind, wFog: initP.wFog, wHind: initP.wHind }];
       const infs = [];
       let prevP = initP;
       let prevEvT = 0;
@@ -9188,7 +9326,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
         }
         const postP = evalDual(st);
         if (it.tU === 'CHARGED_ATTACK' || it.tU === 'SWAP' || it.tU === 'FAINT') {
-          curve.push({ tSec: Number(it.t.toFixed(1)), wFog: postP.wFog, wHind: postP.wHind });
+          curve.push({ tSec: Number(it.t.toFixed(1)), wBlind: postP.wBlind, wFog: postP.wFog, wHind: postP.wHind });
         }
         if (!it.isSynthKo && it.tU === 'CHARGED_ATTACK' && it.aL === 'opp' && preSt.uSh > 0) {
           const mvNm = ev.inferredMoveName || 'Charged Move', didSh = Boolean(ev.shielded);
@@ -9248,7 +9386,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
         prevP = postP;
       }
       const isWinRes = String((summaryHeader && summaryHeader.result) || '${result}').toUpperCase().includes('WIN');
-      curve.push({ tSec: Number(maxT.toFixed(1)), wFog: isWinRes ? 1 : 0, wHind: isWinRes ? 1 : 0 });
+      curve.push({ tSec: Number(maxT.toFixed(1)), wBlind: isWinRes ? 1 : 0, wFog: isWinRes ? 1 : 0, wHind: isWinRes ? 1 : 0 });
       const topInfs = infs.sort((a, b) => Math.max(Math.abs(b.deltaFog), Math.abs(b.deltaHind) * 0.85) - Math.max(Math.abs(a.deltaFog), Math.abs(a.deltaHind) * 0.85)).slice(0, 3).sort((a, b) => a.tSec - b.tSec);
       const annotations = [];
       for (const inf of topInfs) {
@@ -9326,13 +9464,17 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       const maxInfs = getWatchMaxUnlockedInfs();
       const shownInfs = infList.slice().sort((a, b) => watchInfSwing(b) - watchInfSwing(a)).slice(0, maxInfs);
       if (HAS_SHARER_FULL_COACH && curve.length >= 2) {
+        const hasBlindWatch = curve.some(p => typeof p.wBlind === 'number');
+        const whatIfTag = (Array.isArray(activeWatchWhatIfCurve) && activeWatchWhatIfCurve.length >= 2 && activeWatchWhatIfSummary)
+          ? (' · <span style="color:#fbbf24;font-weight:800">┈┈ ✨ What-If: ' + escapeHtmlText(activeWatchWhatIfSummary) + '</span>')
+          : '';
         if (legendRow) {
           legendRow.style.display = 'flex';
-          legendRow.innerHTML = '<span><strong>📈 FoW Win %:</strong> <span style="color:#34d399">● &gt;55%</span> · <span style="color:#38bdf8">● 45–55%</span> · <span style="color:#fb7185">● &lt;45%</span> · <span style="color:#d8b4fe;font-weight:800">┈┈ Hindsight (Full Team)</span></span><span><span style="color:#34d399">● Good</span> <span style="color:#f43f5e">● Leak</span> <span style="color:#facc15">● RNG</span></span>';
+          legendRow.innerHTML = '<span><strong>📈 FoW Win %:</strong> <span style="color:#34d399">● &gt;55%</span> · <span style="color:#38bdf8">● 45–55%</span> · <span style="color:#fb7185">● &lt;45%</span>' + (hasBlindWatch ? ' · <span style="color:#94a3b8;font-weight:700">┈┈ Blind</span>' : '') + ' · <span style="color:#d8b4fe;font-weight:800">┈┈ Hindsight</span>' + whatIfTag + '</span><span><span style="color:#34d399">● Good</span> <span style="color:#f43f5e">● Leak</span> <span style="color:#facc15">● RNG</span></span>';
         }
         sparkBox.style.display = 'block';
         sparkBox.style.height = '48px';
-        sparkBox.innerHTML = buildWorkerColorWinProbSvgHtml(curve, shownInfs, maxT, 'watch', 48, true, escapeHtmlText);
+        sparkBox.innerHTML = buildWorkerColorWinProbSvgHtml(curve, shownInfs, maxT, 'watch', 48, true, escapeHtmlText, activeWatchWhatIfCurve, activeWatchWhatIfPositive);
         sparkBox.onclick = (ev) => {
           const rect = sparkBox.getBoundingClientRect();
           const frac = Math.max(0, Math.min(1, (ev.clientX - rect.left) / Math.max(1, rect.width)));
@@ -9340,6 +9482,13 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
           video.currentTime = frac * vDur;
           syncHudFrame();
         };
+        const phSync = document.getElementById('winprob-playhead');
+        if (phSync && video) {
+          const curPlayS = (Number(video.currentTime) || 0) * mp4TimeCompressionRatio;
+          const pxS = Math.max(3, Math.min(397, (curPlayS / Math.max(10, maxT)) * 400)).toFixed(1);
+          phSync.setAttribute('x1', pxS);
+          phSync.setAttribute('x2', pxS);
+        }
       } else if (shownInfs.length > 0) {
         if (legendRow) {
           legendRow.style.display = 'flex';
@@ -9504,16 +9653,18 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
         const wHind = Number(evalPoolWithCounter(fullPool, curSt, allowCounter).toFixed(4));
         if (revOpp >= 3 || oSpecs.length < 2 || !metaPriors.length) return { wFog: wHind, wHind };
         const pref = oSpecs.slice(0, Math.max(1, revOpp));
-        const candP = metaPriors.filter(m => !pref.some(p => cleanBaseSpeciesKey(p.name) === cleanBaseSpeciesKey(m.name))).slice(0, 6);
+        const candP = selectWatchCorrelatedPriors(pref, metaPriors);
         if (!candP.length) return { wFog: wHind, wHind };
-        let sum = 0;
+        let wSum = 0, wTot = 0;
         for (let pi = 0; pi < candP.length; pi++) {
           const p3 = candP[pi];
-          const p2 = candP[(pi + 2) % candP.length] || p3;
+          const p2 = candP[(pi + 1) % candP.length] || p3;
+          const wt = WATCH_PRIOR_WEIGHTS[pi] ?? 0.12;
           const assm = pref.length === 1 ? [pref[0], p2, p3] : [pref[0], pref[1], p3];
-          sum += evalPoolWithCounter(assm, curSt, allowCounter);
+          wSum += wt * evalPoolWithCounter(assm, curSt, allowCounter);
+          wTot += wt;
         }
-        return { wFog: Number((sum / candP.length).toFixed(4)), wHind };
+        return { wFog: Number((wSum / Math.max(0.01, wTot)).toFixed(4)), wHind };
       };
 
       const pickAlive = (hpArr, exc) => {
@@ -9572,44 +9723,232 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
           out.push({ label: '🔄 Pivot to ' + uSpecs[bi].name, detail: st.oSwSec <= 0 ? 'Checks opp counter-swap' : 'Opp locked', wFog: sp.wFog, wHind: sp.wHind, st: swSt });
         }
       }
-      return out.sort((a, b) => b.wFog - a.wFog);
+      const sortedOut = out.sort((a, b) => b.wFog - a.wFog);
+      const baseHold = evalDual(st, false);
+      return sortedOut.map(b => ({ ...b, deltaVsBase: Number((b.wFog - baseHold.wFog).toFixed(4)) }));
+    }
+
+    function simulateWatchWhatIfForwardCurve(snap, branchSt, maxT, anchorWFog) {
+      const uSpecs = (snap && snap.uSpecs) || getResolvedUserSpecs();
+      const oSpecs = (snap && snap.oSpecs) || getAllResolvedOppSpecs();
+      if (!uSpecs.length || !oSpecs.length) return { points: [], endW: 0.5 };
+      const lg = cleanWatchLg((summaryHeader && summaryHeader.league) || SHARE_LEAGUE);
+      const metaPriors = getWatchLeagueMetaPriors(lg);
+      const fullPool = oSpecs.length >= 3 ? oSpecs.slice(0, 3) : [...oSpecs, ...metaPriors.slice(0, Math.max(0, 3 - oSpecs.length))];
+      const st = branchSt || snap.st || { uIdx: 0, oIdx: 0, uHp: [100,100,100], oHp: [100,100,100], uE: [0,0,0], oE: [0,0,0], uSh: 2, oSh: 2, uSwSec: 0, oSwSec: 0 };
+      let uIdx = Math.max(0, Math.min(uSpecs.length - 1, Number(st.uIdx) || 0));
+      let oIdx = Math.max(0, Math.min(fullPool.length - 1, Number(st.oIdx) || 0));
+      let revOpp = Math.max(1, Math.min(3, Number(snap && snap.revOpp) || 1));
+      const uHpF = [0, 1, 2].map(i => (i < uSpecs.length ? Math.max(0, Math.min(100, Number(st.uHp && st.uHp[i] !== undefined ? st.uHp[i] : 100))) : 0));
+      const oHpF = [0, 1, 2].map(i => (i < fullPool.length ? Math.max(0, Math.min(100, Number(st.oHp && st.oHp[i] !== undefined ? st.oHp[i] : 100))) : 0));
+      const uEF = [0, 1, 2].map(i => (uHpF[i] > 0 ? Math.max(0, Math.min(100, Number(st.uE && st.uE[i] !== undefined ? st.uE[i] : 0))) : 0));
+      const oEF = [0, 1, 2].map(i => (oHpF[i] > 0 ? Math.max(0, Math.min(100, Number(st.oE && st.oE[i] !== undefined ? st.oE[i] : 0))) : 0));
+      let uSh = Math.max(0, Math.min(2, Number(st.uSh ?? 2)));
+      let oSh = Math.max(0, Math.min(2, Number(st.oSh ?? 2)));
+      let uSwSec = Math.max(0, Math.min(45, Number(st.uSwSec) || 0));
+      let oSwSec = Math.max(0, Math.min(45, Number(st.oSwSec) || 0));
+
+      const pickReplU = (exc) => {
+        const al = [0, 1, 2].filter(i => i !== exc && i < uSpecs.length && uHpF[i] > 0);
+        if (!al.length) return exc;
+        let bI = al[0], bR = -1;
+        for (const i of al) { const r = calcWatchMatchupBr(uSpecs[i], fullPool[oIdx], uSh, oSh); if (r > bR) { bR = r; bI = i; } }
+        return bI;
+      };
+      const pickReplO = (exc) => {
+        const al = [0, 1, 2].filter(i => i !== exc && i < fullPool.length && oHpF[i] > 0);
+        if (!al.length) return exc;
+        let bI = al[0], lR = 9999;
+        for (const i of al) { const r = calcWatchMatchupBr(uSpecs[uIdx], fullPool[i], uSh, oSh); if (r < lR) { lR = r; bI = i; } }
+        return bI;
+      };
+      if (uHpF[uIdx] <= 0) uIdx = pickReplU(uIdx);
+      if (oHpF[oIdx] <= 0) { const no = [0,1,2].find(i => i < fullPool.length && oHpF[i] > 0); if (no !== undefined) { oIdx = no; revOpp = Math.max(revOpp, oIdx + 1); } }
+
+      const evalCurDual = () => {
+        const curS = { uIdx, oIdx, uHp: uHpF.map(x => Math.round(x)), oHp: oHpF.map(x => Math.round(x)), uE: uEF.map(x => Math.round(x)), oE: oEF.map(x => Math.round(x)), uSh, oSh, uSwSec: Math.round(uSwSec), oSwSec: Math.round(oSwSec) };
+        const wH = evalWatchStateWinProb(uSpecs, fullPool, curS);
+        if (revOpp >= 3 || oSpecs.length < 2 || !metaPriors.length) return { wFog: wH, wHind: wH };
+        const pref = oSpecs.slice(0, Math.max(1, revOpp));
+        const candP = selectWatchCorrelatedPriors(pref, metaPriors);
+        if (!candP.length) return { wFog: wH, wHind: wH };
+        let wSum = 0, wTot = 0;
+        for (let pi = 0; pi < candP.length; pi++) {
+          const wt = WATCH_PRIOR_WEIGHTS[pi] ?? 0.12;
+          const assm = pref.length === 1 ? [pref[0], candP[(pi + 1) % candP.length] || candP[pi], candP[pi]] : [pref[0], pref[1], candP[pi]];
+          wSum += wt * evalWatchStateWinProb(uSpecs, assm, curS);
+          wTot += wt;
+        }
+        return { wFog: Number((wSum / Math.max(0.01, wTot)).toFixed(3)), wHind: Number(wH.toFixed(3)) };
+      };
+
+      const startS = Math.max(0, Number(snap && snap.effSec) || 0);
+      const endS = Math.max(startS + 1, Number(maxT) || startS + 30);
+      const imm = evalCurDual();
+      const pts = [
+        { tSec: Number(startS.toFixed(1)), wFog: typeof anchorWFog === 'number' ? Number(anchorWFog.toFixed(3)) : imm.wFog, wHind: imm.wHind },
+        { tSec: Number(Math.min(endS, startS + 0.5).toFixed(1)), wFog: imm.wFog, wHind: imm.wHind }
+      ];
+      const simSpan = Math.max(24, endS - startS);
+      const dtSec = 2.5, dtTurns = 5;
+      const maxSteps = Math.min(48, Math.ceil(simSpan / dtSec));
+      const mapT = (el) => Number((startS + 0.5 + Math.max(0, Math.min(1, el / simSpan)) * Math.max(0.5, endS - startS - 0.5)).toFixed(1));
+      const cntAlive = (arr, len) => { let c = 0; for (let i = 0; i < len; i++) if (arr[i] > 0) c++; return c; };
+
+      for (let step = 1; step <= maxSteps; step++) {
+        if (cntAlive(uHpF, uSpecs.length) === 0 || cntAlive(oHpF, fullPool.length) === 0) break;
+        uSwSec = Math.max(0, uSwSec - dtSec); oSwSec = Math.max(0, oSwSec - dtSec);
+        const uS = uSpecs[uIdx] || uSpecs[0], oS = fullPool[oIdx] || fullPool[0];
+        const uFD = Math.max(0.6, calcFastDmgPct(uS.meta, oS.meta, uS.fastMove, uS.isShadow, oS.isShadow));
+        const oFD = Math.max(0.6, calcFastDmgPct(oS.meta, uS.meta, oS.fastMove, oS.isShadow, uS.isShadow));
+        const uH = dtTurns / Math.max(1, uS.fastTurns || 2), oH = dtTurns / Math.max(1, oS.fastTurns || 2);
+        oHpF[oIdx] = Math.max(0, oHpF[oIdx] - uFD * uH);
+        uHpF[uIdx] = Math.max(0, uHpF[uIdx] - oFD * oH);
+        uEF[uIdx] = Math.min(100, uEF[uIdx] + (uS.fastEnergy || 7) * uH);
+        oEF[oIdx] = Math.min(100, oEF[oIdx] + (oS.fastEnergy || 7) * oH);
+        let evStep = false;
+        if (uHpF[uIdx] <= 0 && oHpF[oIdx] > 0) { uEF[uIdx] = 0; uIdx = pickReplU(uIdx); evStep = true; }
+        else if (oHpF[oIdx] <= 0 && uHpF[uIdx] > 0) { oEF[oIdx] = 0; oIdx = pickReplO(oIdx); revOpp = Math.max(revOpp, oIdx + 1); evStep = true; }
+        else if (uHpF[uIdx] <= 0 && oHpF[oIdx] <= 0) { uEF[uIdx] = 0; oEF[oIdx] = 0; uIdx = pickReplU(uIdx); oIdx = pickReplO(oIdx); revOpp = Math.max(revOpp, oIdx + 1); evStep = true; }
+        if (cntAlive(uHpF, uSpecs.length) === 0 || cntAlive(oHpF, fullPool.length) === 0) {
+          const kw = cntAlive(oHpF, fullPool.length) === 0 ? 0.99 : 0.01;
+          pts.push({ tSec: mapT(step * dtSec), wFog: kw, wHind: kw });
+          break;
+        }
+        const curB = calcWatchMatchupBr(uSpecs[uIdx], fullPool[oIdx], uSh, oSh);
+        if (uSwSec <= 0 && curB < 385 && cntAlive(uHpF, uSpecs.length) > 1) {
+          const bu = pickReplU(uIdx);
+          if (bu !== uIdx && calcWatchMatchupBr(uSpecs[bu], fullPool[oIdx], uSh, oSh) >= curB + 95) { uIdx = bu; uSwSec = 45; evStep = true; }
+        } else if (oSwSec <= 0 && curB > 615 && cntAlive(oHpF, fullPool.length) > 1) {
+          const bo = pickReplO(oIdx);
+          if (bo !== oIdx && calcWatchMatchupBr(uSpecs[uIdx], fullPool[bo], uSh, oSh) <= curB - 95) { oIdx = bo; oSwSec = 45; revOpp = Math.max(revOpp, oIdx + 1); evStep = true; }
+        }
+        const fireCharged = (isUsr) => {
+          const aS = isUsr ? uSpecs[uIdx] : fullPool[oIdx], dS = isUsr ? fullPool[oIdx] : uSpecs[uIdx];
+          const aE = isUsr ? uEF[uIdx] : oEF[oIdx];
+          let bC = 45, bD = 0;
+          for (const mv of [aS.c1, aS.c2, aS.c3].filter(Boolean)) {
+            const ms = lookupChargedStats(mv, aS.meta.types[0]);
+            const mc = Math.max(35, Math.min(100, ms.energy || 45));
+            if (mc <= aE + 0.01) {
+              const d = calcChargedDmgPct(aS.meta, dS.meta, mv, aS.isShadow, dS.isShadow, 0, 0).pct;
+              if (d > bD) { bD = d; bC = mc; }
+            }
+          }
+          if (bD <= 0) return;
+          if (isUsr) {
+            uEF[uIdx] = Math.max(0, uEF[uIdx] - bC);
+            if (oSh > 0 && (bD >= oHpF[oIdx] * 0.68 || bD >= 42)) { oSh = Math.max(0, oSh - 1); oHpF[oIdx] = Math.max(1, oHpF[oIdx] - 1); }
+            else { oHpF[oIdx] = Math.max(0, oHpF[oIdx] - bD); if (oHpF[oIdx] <= 0) { oEF[oIdx] = 0; oIdx = pickReplO(oIdx); revOpp = Math.max(revOpp, oIdx + 1); } }
+          } else {
+            oEF[oIdx] = Math.max(0, oEF[oIdx] - bC);
+            if (uSh > 0 && (bD >= uHpF[uIdx] * 0.68 || bD >= 42)) { uSh = Math.max(0, uSh - 1); uHpF[uIdx] = Math.max(1, uHpF[uIdx] - 1); }
+            else { uHpF[uIdx] = Math.max(0, uHpF[uIdx] - bD); if (uHpF[uIdx] <= 0) { uEF[uIdx] = 0; uIdx = pickReplU(uIdx); } }
+          }
+          evStep = true;
+        };
+        const uMvs = [uSpecs[uIdx].c1, uSpecs[uIdx].c2].filter(Boolean);
+        const oMvs = [fullPool[oIdx].c1, fullPool[oIdx].c2].filter(Boolean);
+        const uCh = Math.min(...uMvs.map(m => lookupChargedStats(m, uSpecs[uIdx].meta.types[0]).energy || 45), 55);
+        const oCh = Math.min(...oMvs.map(m => lookupChargedStats(m, fullPool[oIdx].meta.types[0]).energy || 45), 55);
+        const uR = uEF[uIdx] >= uCh && uHpF[uIdx] > 0 && oHpF[oIdx] > 0;
+        const oR = oEF[oIdx] >= oCh && uHpF[uIdx] > 0 && oHpF[oIdx] > 0;
+        if (uR && oR) {
+          if (uSpecs[uIdx].meta.effAtk >= fullPool[oIdx].meta.effAtk) { fireCharged(true); if (uHpF[uIdx] > 0 && oHpF[oIdx] > 0 && oEF[oIdx] >= oCh) fireCharged(false); }
+          else { fireCharged(false); if (uHpF[uIdx] > 0 && oHpF[oIdx] > 0 && uEF[uIdx] >= uCh) fireCharged(true); }
+        } else if (uR) fireCharged(true);
+        else if (oR) fireCharged(false);
+        if (cntAlive(uHpF, uSpecs.length) === 0 || cntAlive(oHpF, fullPool.length) === 0) {
+          const kw = cntAlive(oHpF, fullPool.length) === 0 ? 0.99 : 0.01;
+          pts.push({ tSec: mapT(step * dtSec), wFog: kw, wHind: kw });
+          break;
+        }
+        if (evStep || step % 2 === 0 || step === maxSteps) {
+          const tp = mapT(step * dtSec);
+          if (tp > pts[pts.length - 1].tSec + 0.1) { const pr = evalCurDual(); pts.push({ tSec: tp, wFog: pr.wFog, wHind: pr.wHind }); }
+        }
+      }
+      const endU = cntAlive(uHpF, uSpecs.length), endO = cntAlive(oHpF, fullPool.length);
+      const endW = endO === 0 ? 1 : (endU === 0 ? 0 : evalCurDual().wFog);
+      if (pts[pts.length - 1].tSec < endS - 0.15) pts.push({ tSec: Number(endS.toFixed(1)), wFog: endW, wHind: endW });
+      else pts[pts.length - 1] = { tSec: Number(endS.toFixed(1)), wFog: endW, wHind: endW };
+      return { points: pts, endW };
     }
 
     let lastWatchWhatIfBranches = [];
+    function applyWatchWhatIfBranchToGraph(bIdx, snap) {
+      const br = lastWatchWhatIfBranches[bIdx];
+      if (!br || !br.st) return;
+      activeWatchWhatIfIdx = bIdx;
+      const curve = (watchCoachAudit && watchCoachAudit.winProbCurve) || [];
+      let anchorF = br.wFog;
+      for (const pt of curve) { if (pt.tSec <= (snap.effSec || 0) + 0.2) anchorF = pt.wFog; }
+      const simRes = simulateWatchWhatIfForwardCurve(snap, br.st, watchSparkMaxT, anchorF);
+      activeWatchWhatIfCurve = simRes.points;
+      activeWatchWhatIfPositive = (br.deltaVsBase ?? 0) >= 0;
+      const dPct = Math.round((br.deltaVsBase || 0) * 100);
+      const dStr = (dPct >= 0 ? '+' : '') + dPct + '%';
+      activeWatchWhatIfSummary = br.label + ' (' + dStr + ' → Proj ' + Math.round(simRes.endW * 100) + '%)';
+      renderWatchCoachStrip();
+    }
+    function clearWatchWhatIfOverlay() {
+      isWatchWhatIfOpen = false;
+      activeWatchWhatIfCurve = [];
+      activeWatchWhatIfSummary = '';
+      renderWatchWhatIfDrawer();
+      renderWatchCoachStrip();
+    }
     function renderWatchWhatIfDrawer() {
       const box = document.getElementById('watch-whatif-drawer');
       if (!box) return;
       if (!isWatchWhatIfOpen) { box.style.display = 'none'; return; }
       box.style.display = 'flex';
       if (!CAN_VIEWER_USE_WHATIF) {
-        box.innerHTML = '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap"><span style="color:#fde68a;font-weight:700">🔒 Interactive What-If Branching requires a signed-in Legend Pro / VIP account</span><button type="button" class="watch-sim-btn" id="btn-watch-open-locked-sim">🧪 Open Moment on SilphScopePvP.com</button></div>';
-        const lockedBtn = document.getElementById('btn-watch-open-locked-sim');
-        if (lockedBtn) lockedBtn.onclick = () => openWatchMomentInSimulator(null);
+        box.innerHTML = '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap"><span style="color:#fde68a;font-weight:700">🔒 Interactive In-Graph What-If requires a signed-in Legend Pro / VIP account</span><button type="button" class="watch-sim-btn" id="btn-watch-clear-whatif">✕ Close</button></div>';
+        const clrBtn = document.getElementById('btn-watch-clear-whatif');
+        if (clrBtn) clrBtn.onclick = () => clearWatchWhatIfOverlay();
         return;
       }
       const snap = buildCurrentWatchMidBattleState();
       const branches = evaluateWatchWhatIfBranches(snap);
       lastWatchWhatIfBranches = branches.slice(0, 5);
       if (!lastWatchWhatIfBranches.length) {
-        box.innerHTML = '<div style="color:#94a3b8">No active branch candidates at this timestamp.</div>';
+        box.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px"><span style="color:#94a3b8">No active branch candidates at this timestamp.</span><button type="button" class="watch-sim-btn" id="btn-watch-clear-whatif">✕ Close</button></div>';
+        const clrBtn = document.getElementById('btn-watch-clear-whatif');
+        if (clrBtn) clrBtn.onclick = () => clearWatchWhatIfOverlay();
         return;
       }
-      box.innerHTML = lastWatchWhatIfBranches.map((b, idx) => {
-        const cls = idx === 0 ? 'watch-whatif-row best' : 'watch-whatif-row';
-        return '<div class="' + cls + '"><div style="min-width:0;flex:1"><div style="font-weight:800">' + (idx === 0 ? '★ ' : '') + escapeHtmlText(b.label) + '</div><div style="font-size:9px;color:#94a3b8">' + escapeHtmlText(b.detail) + '</div></div><div style="display:flex;align-items:center;gap:6px;flex-shrink:0;font-family:monospace"><span style="font-weight:800;color:#7dd3fc">' + Math.round(b.wFog * 100) + '% EV</span><span style="font-size:9px;color:#94a3b8">' + Math.round(b.wHind * 100) + '% Hind</span><button type="button" class="watch-sim-btn" data-whatif-idx="' + idx + '">🧪 Sim</button></div></div>';
+      if (activeWatchWhatIfIdx >= lastWatchWhatIfBranches.length) activeWatchWhatIfIdx = 0;
+      if (!activeWatchWhatIfCurve.length) {
+        applyWatchWhatIfBranchToGraph(activeWatchWhatIfIdx, snap);
+      }
+      const hdrBar = '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding-bottom:3px;border-bottom:1px solid rgba(51,65,85,0.6)"><span style="font-weight:800;color:#fde68a">✨ In-App What-If Trajectory @' + Math.round(snap.effSec || 0) + 's</span><button type="button" class="watch-sim-btn" id="btn-watch-clear-whatif" style="border-color:rgba(248,113,113,0.45);color:#fca5a5">✕ Clear Graph</button></div>';
+      box.innerHTML = hdrBar + lastWatchWhatIfBranches.map((b, idx) => {
+        const isSel = idx === activeWatchWhatIfIdx;
+        const cls = isSel ? 'watch-whatif-row best' : 'watch-whatif-row';
+        const borderSty = isSel ? ' style="border-color:#fbbf24;background:rgba(245,158,11,0.18)"' : '';
+        return '<div class="' + cls + '"' + borderSty + ' data-whatif-idx="' + idx + '" style="cursor:pointer"><div style="min-width:0;flex:1"><div style="font-weight:800">' + (idx === 0 ? '★ ' : '') + escapeHtmlText(b.label) + '</div><div style="font-size:9px;color:#94a3b8">' + escapeHtmlText(b.detail) + '</div></div><div style="display:flex;align-items:center;gap:6px;flex-shrink:0;font-family:monospace"><span style="font-weight:800;color:#7dd3fc">' + Math.round(b.wFog * 100) + '% EV</span><span style="font-size:9px;color:#94a3b8">' + Math.round(b.wHind * 100) + '% Hind</span><span class="watch-sim-btn" style="' + (isSel ? 'background:#f59e0b;color:#020617;border-color:#fde68a' : '') + '">' + (isSel ? '📈 Shown' : '📈 Graph') + '</span></div></div>';
       }).join('');
-      box.querySelectorAll('[data-whatif-idx]').forEach((btnEl) => {
-        btnEl.addEventListener('click', () => {
-          const bIdx = Number(btnEl.getAttribute('data-whatif-idx'));
-          const br = lastWatchWhatIfBranches[bIdx];
-          if (br && br.st) openWatchMomentInSimulator(br.st);
+      const clrBtn = document.getElementById('btn-watch-clear-whatif');
+      if (clrBtn) clrBtn.onclick = () => clearWatchWhatIfOverlay();
+      box.querySelectorAll('[data-whatif-idx]').forEach((rowEl) => {
+        rowEl.addEventListener('click', () => {
+          const bIdx = Number(rowEl.getAttribute('data-whatif-idx'));
+          applyWatchWhatIfBranchToGraph(bIdx, snap);
+          renderWatchWhatIfDrawer();
         });
       });
     }
 
     function toggleWatchWhatIfDrawer() {
       isWatchWhatIfOpen = !isWatchWhatIfOpen;
-      renderWatchWhatIfDrawer();
+      if (isWatchWhatIfOpen) {
+        activeWatchWhatIfIdx = 0;
+        activeWatchWhatIfCurve = [];
+        renderWatchWhatIfDrawer();
+      } else {
+        clearWatchWhatIfOverlay();
+      }
     }
 
     function renderWatchNoteDrawer() {
@@ -11651,7 +11990,7 @@ async function computeHmacSha256Hex(secret, payload) {
 }
 
 function renderDownloadLandingPage(origin, releaseInfo, apkDownloadUrl) {
-  const ver = escapeHtml(releaseInfo.versionName || 'v8.05');
+  const ver = escapeHtml(releaseInfo.versionName || 'v8.06');
   const size = escapeHtml(releaseInfo.assetSizeMb || '');
   const directHref = escapeHtml(apkDownloadUrl || '?direct=1');
   const dlWatermarkMap = buildWorkerWatermarkSvgMap();
@@ -12350,7 +12689,7 @@ self.addEventListener('fetch', (e) => {
           : 'https://api.github.com/repos/sportsfan986/silphscope-pvp/releases/latest';
         const ghHeaders = {
           Accept: 'application/vnd.github+json',
-          'User-Agent': 'SilphScope-PvP-Version-Check/8.05',
+          'User-Agent': 'SilphScope-PvP-Version-Check/8.06',
         };
         if (env.GITHUB_PUBLIC_READ_TOKEN) {
           ghHeaders.Authorization = `Bearer ${env.GITHUB_PUBLIC_READ_TOKEN}`;
@@ -12524,8 +12863,8 @@ self.addEventListener('fetch', (e) => {
         ? `https://github.com/sportsfan986/silphscope-pvp/releases/download/${encodeURIComponent(pinnedTag)}/silphscope-pvp-${encodeURIComponent(pinnedTag)}.apk`
         : 'https://github.com/sportsfan986/silphscope-pvp/releases/latest';
       const releaseInfo = {
-        versionName: 'v8.05',
-        releaseTitle: 'SilphScope PvP v8.05',
+        versionName: 'v8.06',
+        releaseTitle: 'SilphScope PvP v8.06',
         publishedAt: '',
         assetSizeMb: '',
       };

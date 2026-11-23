@@ -93,8 +93,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "8.05"
-        const val APP_VERSION_CODE = 1805
+        const val APP_VERSION = "8.06"
+        const val APP_VERSION_CODE = 1806
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -3923,7 +3923,18 @@ class OverlayService : LifecycleService() {
     @Volatile internal var autoTeamScanEnabled: Boolean = true
     @Volatile internal var forcePartyScanUntilMs: Long = 0L
     @Volatile internal var lastFrameWasChoosePartyScreen: Boolean = false
+    @Volatile internal var hasScannedPartyForUpcomingBattle: Boolean = false
+    @Volatile internal var partyScannedForBattleAtMs: Long = 0L
     @Volatile internal var pendingPartySettleObs: PendingPartyCandidateObs? = null
+
+    internal fun clearScannedPartyBattleLatch(pushUpdate: Boolean = false) {
+        val changed = hasScannedPartyForUpcomingBattle || partyScannedForBattleAtMs != 0L
+        hasScannedPartyForUpcomingBattle = false
+        partyScannedForBattleAtMs = 0L
+        if (pushUpdate && changed) {
+            recalculateAndPushBattleData()
+        }
+    }
     @Volatile internal var activePartyPreview: MatchedPartyPreviewState? = null
     @Volatile internal var alreadyActivePartyName: String = ""
     @Volatile internal var alreadyActivePartyUntilMs: Long = 0L
@@ -4984,6 +4995,7 @@ class OverlayService : LifecycleService() {
                     introCountdownStartMs = now
                 }
                 hasIntroCountdownFiredInCurrentBattle = true
+                clearScannedPartyBattleLatch(pushUpdate = false)
 
                 // Auto-Start DVR is active for all tiers when enabled, in Log-Only Stealth Mode, or if manually armed for 1 battle
                 val isAutoDvr = activeAlwaysOnDvrEnabled || (activeDvrRecordingMode == DVR_MODE_VIP_AUTO) || isLogOnlyStealthMode
@@ -6786,7 +6798,8 @@ class OverlayService : LifecycleService() {
         val tSec: Double = 0.0,
         val wFog: Double = 0.5,
         val wHind: Double = 0.5,
-        val label: String? = null
+        val label: String? = null,
+        val wBlind: Double? = null
     )
 
     data class MidBattleCompactState(
@@ -10024,6 +10037,10 @@ class OverlayService : LifecycleService() {
         alreadyActivePartyUntilMs = 0L
         unmatchedPartyUntilMs = 0L
         dismissedPartySignature = ""
+        if (!source.equals("BATTLE_START", ignoreCase = true)) {
+            hasScannedPartyForUpcomingBattle = true
+            partyScannedForBattleAtMs = System.currentTimeMillis()
+        }
         val metaSuffix = if (getEffectiveAssignedLeaguesStatic(chosen).size > 1) " [${formatShortMetaBadgeStatic(targetLeague)}]" else ""
         val megaTag = if (preview.detectedMegaActive == true) " 🧬Mega" else ""
         lastLockedPartyBannerText = "✅ Team Locked: ${chosen.name}$metaSuffix$megaTag"
@@ -10076,10 +10093,11 @@ class OverlayService : LifecycleService() {
         if (isNonPartyPokemonUi) {
             lastFrameWasChoosePartyScreen = false
             pendingPartySettleObs = null
-            if (activePartyPreview != null || alreadyActivePartyUntilMs > 0L || unmatchedPartyUntilMs > 0L) {
+            if (activePartyPreview != null || alreadyActivePartyUntilMs > 0L || unmatchedPartyUntilMs > 0L || hasScannedPartyForUpcomingBattle) {
                 activePartyPreview = null
                 alreadyActivePartyUntilMs = 0L
                 unmatchedPartyUntilMs = 0L
+                clearScannedPartyBattleLatch(pushUpdate = false)
                 recalculateAndPushBattleData()
             }
             return
@@ -10121,21 +10139,29 @@ class OverlayService : LifecycleService() {
         if (!isChoosePartyScreen) {
             lastFrameWasChoosePartyScreen = false
             pendingPartySettleObs = null
-            val preview = activePartyPreview ?: return
-            if ((obsDoneMs - preview.lastSeenOnPartyScreenMs) !in 0L..45_000L) {
-                activePartyPreview = null
-                recalculateAndPushBattleData()
-                return
-            }
+            val preview = activePartyPreview
             val hasLobbyBackOut = joinedLower.contains("battles played") ||
                 joinedLower.contains("current season") ||
                 joinedLower.contains("schedule") ||
                 joinedLower.contains("rewards") ||
                 joinedLower.contains("train")
-            if (hasLobbyBackOut) {
+            if (hasLobbyBackOut && (preview != null || alreadyActivePartyUntilMs > 0L || unmatchedPartyUntilMs > 0L || hasScannedPartyForUpcomingBattle)) {
                 activePartyPreview = null
                 alreadyActivePartyUntilMs = 0L
                 unmatchedPartyUntilMs = 0L
+                clearScannedPartyBattleLatch(pushUpdate = false)
+                recalculateAndPushBattleData()
+                return
+            }
+            if (preview == null) {
+                if (hasScannedPartyForUpcomingBattle && (obsDoneMs - partyScannedForBattleAtMs) !in 0L..180_000L) {
+                    clearScannedPartyBattleLatch(pushUpdate = true)
+                }
+                return
+            }
+            if ((obsDoneMs - preview.lastSeenOnPartyScreenMs) !in 0L..45_000L) {
+                activePartyPreview = null
+                clearScannedPartyBattleLatch(pushUpdate = false)
                 recalculateAndPushBattleData()
                 return
             }
@@ -10441,6 +10467,8 @@ class OverlayService : LifecycleService() {
                 alreadyActivePartyName = "${bestPreset.name}$multiMetaTag"
                 alreadyActivePartyUntilMs = obsDoneMs + 5000L
                 unmatchedPartyUntilMs = 0L
+                hasScannedPartyForUpcomingBattle = true
+                partyScannedForBattleAtMs = obsDoneMs
                 schedulePartyBannerExpiryPush(5100L)
                 recalculateAndPushBattleData()
             } else if (dismissedPartySignature != signature) {
@@ -10462,6 +10490,8 @@ class OverlayService : LifecycleService() {
                 )
                 alreadyActivePartyUntilMs = 0L
                 unmatchedPartyUntilMs = 0L
+                hasScannedPartyForUpcomingBattle = true
+                partyScannedForBattleAtMs = obsDoneMs
                 recalculateAndPushBattleData()
             }
         } else {
@@ -10471,6 +10501,8 @@ class OverlayService : LifecycleService() {
             if (allResolved && dismissedPartySignature != signature) {
                 unmatchedPartySummaryText = slotDisplayNames.joinToString(" / ")
                 unmatchedPartyUntilMs = obsDoneMs + 5000L
+                hasScannedPartyForUpcomingBattle = true
+                partyScannedForBattleAtMs = obsDoneMs
                 schedulePartyBannerExpiryPush(5100L)
                 recalculateAndPushBattleData()
             }
@@ -22159,6 +22191,7 @@ class OverlayService : LifecycleService() {
             abortOneBattleDvrAsync(disarm = false)
         }
         commitPendingPartyScanIfEligible("BATTLE_START")
+        clearScannedPartyBattleLatch(pushUpdate = false)
         stoppedBattleDiscardDvr = false
         stoppedBattleFlagBugReport = false
         oppMegaDetectedInBattle = false
@@ -22233,6 +22266,7 @@ class OverlayService : LifecycleService() {
         battleTimelineEvents.clear()
         isBattleIntroCountdownActive = false
         hasIntroCountdownFiredInCurrentBattle = false
+        clearScannedPartyBattleLatch(pushUpdate = false)
         introCountdownConfirmFrames = 0
         introCountdownMissingFrames = 0
         introCountdownStartMs = 0L
@@ -22549,6 +22583,7 @@ class OverlayService : LifecycleService() {
         isTopCountdownCircleActive = false
         isBattleIntroCountdownActive = false
         hasIntroCountdownFiredInCurrentBattle = false
+        clearScannedPartyBattleLatch(pushUpdate = false)
         introCountdownConfirmFrames = 0
         introCountdownMissingFrames = 0
         introCountdownStartMs = 0L
@@ -22787,6 +22822,7 @@ class OverlayService : LifecycleService() {
         isTopCountdownCircleActive = false
         isBattleIntroCountdownActive = false
         hasIntroCountdownFiredInCurrentBattle = false
+        clearScannedPartyBattleLatch(pushUpdate = false)
         introCountdownConfirmFrames = 0
         introCountdownMissingFrames = 0
         introCountdownStartMs = 0L
@@ -23370,6 +23406,7 @@ class OverlayService : LifecycleService() {
         isBattleActive = false
         isBattleIntroCountdownActive = false
         hasIntroCountdownFiredInCurrentBattle = false
+        clearScannedPartyBattleLatch(pushUpdate = false)
         activeOpponentName = "Waiting..."
         activeOpponentSpecies = ""
         isOpponentShadow = false
@@ -25568,7 +25605,8 @@ class OverlayService : LifecycleService() {
                 "dvrRecordingMode" to activeDvrRecordingMode,
                 "isBattleIntroCountdownActive" to isBattleIntroCountdownActive,
                 "preBattleCountdownDismissed" to (isBattleIntroCountdownActive || hasIntroCountdownFiredInCurrentBattle),
-                "preBattleLeadAdvice" to (if (!isReplayMode) getCachedPreBattleLeadAdviceMapForHud(activePlayerName, activeUserSlotIndex) else null),
+                "partyScannedForUpcomingBattle" to (!isReplayMode && hasScannedPartyForUpcomingBattle && !isBattleIntroCountdownActive && !hasIntroCountdownFiredInCurrentBattle && (nowMs - partyScannedForBattleAtMs) in 0L..180_000L),
+                "preBattleLeadAdvice" to (if (!isReplayMode && hasScannedPartyForUpcomingBattle && !isBattleIntroCountdownActive && !hasIntroCountdownFiredInCurrentBattle && (nowMs - partyScannedForBattleAtMs) in 0L..180_000L) getCachedPreBattleLeadAdviceMapForHud(activePlayerName, activeUserSlotIndex) else null),
                 "isOneBattleDvrArmed" to activeOneBattleDvrArmed,
                 "isOneBattleDvrRecording" to activeOneBattleDvrRecording,
                 "oneBattleDvrFrames" to activeOneBattleDvrFrames,
@@ -28518,6 +28556,7 @@ class OverlayService : LifecycleService() {
                     alreadyActivePartyUntilMs = 0L
                     unmatchedPartyUntilMs = 0L
                     lastFrameWasChoosePartyScreen = false
+                    clearScannedPartyBattleLatch(pushUpdate = false)
                     recalculateAndPushBattleData()
                     showBattleToast("🔍 Auto Team Scan: OFF")
                 }

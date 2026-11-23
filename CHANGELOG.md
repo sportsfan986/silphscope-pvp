@@ -2,6 +2,15 @@
 
 ---
 
+## v8.06 (2026-11-22) — Party-Scanned Pre-Battle Lead Gate, In-App What-If Graph Delta, 3-Line Blind/FoW/Hindsight Curve & DVR Clear HUD
+
+- **Party-Scanned Gate for Pre-Battle Lead Advice Card (`OverlayService.kt`, `overlay.html`)**: Gates `#sky-prebattle-lead-card` (`🧭 COMMON LEADS vs ★ <Lead>`) behind a per-battle `hasScannedPartyForUpcomingBattle` latch that activates only after scanning your 3-Pokémon party on the `"CHOOSE YOUR PARTY"` screen, clearing automatically on lobby back-out, Pokémon inspection UI, `3... 2... 1...` countdown, or match end.
+- **In-App Forward What-If Trajectory Projection Directly on Win-Prob Graphs (`battleQuality.ts`, `TeamAndMetaEngine.kt`, `MainActivity.kt`, `App.tsx`, `worker.mjs`)**: Replaces external Simulator redirects with deterministic forward multi-turn rollout from remaining HP, shields, energy, and team rosters (`simulateWhatIfForwardCurve`), plotting a glowing **Gold dashed What-If curve + shaded `±Δ%` delta zone** directly onto Android `WinProbSparklineView`, Web Replay Modal SVG, and Cloud DVR `/watch/:shareId` & `/watch/set/:setShareId` graphs via inline clickable branch pills.
+- **3-Line Pure Blind / Meta-Predicted FoW / Full Hindsight Curve Calibration (`battleQuality.ts`, `TeamAndMetaEngine.kt`, `MainActivity.kt`, `App.tsx`, `worker.mjs`)**: Fixed `t = 0s` Fog-of-War initialization to evaluate `revealedOppCount = 1` instead of full-team hindsight `pPre`, added lead-correlated meta backline priors (`selectCorrelatedBacklinePriors`) and per-slot minimax bench alignment (`0.0082` slope) for realistic mid-game separation, and added a **Slate-Gray Dotted `Pure Blind` (`wBlind`)** baseline showing the edge gained from meta backline prediction before the opponent's backline is revealed (`schemaVer = 2`).
+- **Default Universal Overlay Transparency ON in DVR Replay (`overlay.html`, `MainActivity.kt`, `App.tsx`, `worker.mjs`)**: Defaults Universal Transparency (`Clear: ON`) across Android APK Replay, Cloud DVR Theater (`/watch/:shareId`), and the Web Simulator Replay Modal, paired with one-tap `🪟 Clear: ON / OFF` toggles in DVR controls.
+
+---
+
 ## v8.05 (2026-11-22) — Pre-Battle Common Lead Advice HUD Card & Strategy Playbook Precision Fixes
 
 - **Pre-Battle Common Lead Advice HUD Card (`OverlayService.kt`, `TeamAndMetaEngine.kt`, `overlay.html`, `teamAndMetaEngine.ts`, `App.tsx`)**: Replaces empty pre-battle `Opp Attacks / My Attacks` boxes with a compact, collapsible **`🧭 COMMON LEADS vs ★ <Lead>`** card displaying the **Top 5 Blended Meta Leads** (consolidated by base species family) plus the **#1 Personal Trouble Lead** (`⚠️ W-L`), complete with `WIN`/`NEU`/`BAD` badges, personal W-L record, blended lead %, fast-move charged counts (`5f HC/7f IB`), opening play (`STAY·FARM`, `CHIP→Swap`, `CATCH@NF→Teammate`, `SWAP→Pivot`) + shield plan (`0S`/`1S`), and the team's `🎯 Next-Set Cue`. Automatically dismisses the instant Pokémon GO's **`3... 2... 1... BATTLE!`** countdown is detected (staying active across all 5 battles via non-blocking `Dispatchers.Default` background caching and pausing cleanly while the post-battle Win/Loss bar is open).

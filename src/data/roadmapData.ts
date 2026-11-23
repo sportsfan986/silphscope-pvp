@@ -23,9 +23,23 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v8.06',
+    codename: 'Party-Scanned Lead Gate, In-Graph What-If Projection, 3-Line Blind/FoW/Hindsight Curve & DVR Clear HUD',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Gates the Pre-Battle Common Lead Advice HUD card on scanning the "CHOOSE YOUR PARTY" screen, adds deterministic in-app Gold What-If trajectory curves directly onto Replay Win-Prob graphs, introduces a 3-line Pure Blind vs. Meta-Predicted FoW vs. Full Hindsight graph calibration, and defaults Universal Overlay Transparency ON across Android and Web DVR.',
+    icon: '📈',
+    accentColor: '#FBBF24',
+    highlights: [
+      'Party-Scanned Pre-Battle Lead Card Latch (OverlayService.kt, overlay.html): Shows Top-5 Blended Meta Leads + #1 Trouble Lead strictly after scanning CHOOSE YOUR PARTY and resets cleanly across countdown, lobby back-out, and battle end',
+      'In-App Forward What-If Trajectory Simulation (battleQuality.ts, TeamAndMetaEngine.kt, MainActivity.kt, App.tsx, worker.mjs): Inline branch chips simulate remaining HP/shields/energy forward and plot a Gold dashed counterfactual curve + delta band directly on Replay Win-Prob graphs without launching external Simulator tabs',
+      '3-Line Blind / Meta-Predicted FoW / Full Hindsight Curves (schemaVer = 2): Fixes t=0s FoW initialization, upgrades lead-correlated meta priors & minimax bench weighting, and adds a Gray dotted Pure Blind baseline',
+      'Universal Overlay Transparency Default ON across Android APK DVR, Cloud DVR Theater (?ut=), and Web Replay Modal with 🪟 Clear: ON/OFF toggle'
+    ]
+  },
+  {
     version: 'v8.05',
     codename: 'Pre-Battle Common Lead Advice HUD Card & Strategy Playbook Precision Fixes',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Replaces empty pre-battle HUD attack boxes with a collapsible Top-5 Blended Meta Leads + #1 Trouble Lead scouting card that vanishes automatically on the 3-2-1 countdown, and eliminates contradictory same-Pokémon shield advice and winning-record "Toughest Opponent" labels in Team Strategy Playbooks.',
     icon: '🧭',

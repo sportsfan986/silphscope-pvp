@@ -199,7 +199,6 @@ import {
   type SetCoachAuditReport,
   type TeamStrategyPlaybook,
   auditFiveBattleSet,
-  buildOpenInSimulatorUrl,
   calculateBattleQuality,
   calculateAggregateWAE,
   computeFreeSetSpotlightIdsWeb,
@@ -217,6 +216,7 @@ import {
   resolveCoachingVisibility,
   resolveLogEntryCoachAudit,
   resolveLogEntryQuality,
+  simulateWhatIfForwardCurve,
   upsertManualReplayAnnotation
 } from './data/battleQuality';
 
@@ -2415,6 +2415,8 @@ export default function App() {
   const [ephemeralSimPreset, setEphemeralSimPreset] = useState<TeamPreset | null>(null);
   const [hydratedSimBanner, setHydratedSimBanner] = useState<string | null>(null);
   const [activeWhatIfInflectionId, setActiveWhatIfInflectionId] = useState<string | null>(null);
+  const [selectedWhatIfBranchId, setSelectedWhatIfBranchId] = useState<string | null>(null);
+  const [replayUniversalTrans, setReplayUniversalTrans] = useState<boolean>(true);
   const [playbookExpandedByPreset, setPlaybookExpandedByPreset] = useState<Record<string, boolean>>({});
   const [whatIfCustomState, setWhatIfCustomState] = useState<MidBattleCompactState | null>(null);
   const [selfNoteOpen, setSelfNoteOpen] = useState(false);
@@ -2432,6 +2434,7 @@ export default function App() {
 
   useEffect(() => {
     setActiveWhatIfInflectionId(null);
+    setSelectedWhatIfBranchId(null);
     setWhatIfCustomState(null);
   }, [replayLogEntry?.id]);
   const [showHelpMetricGuideModal, setShowHelpMetricGuideModal] = useState<boolean>(false);
@@ -8361,7 +8364,7 @@ export default function App() {
                     backgroundColor: `${activeTheme.accentHex}1A`
                   }}
                 >
-                  v8.05 • Android Native Overlay
+                  v8.06 • Android Native Overlay
                 </span>
                 {/* Main Banner Active Mode Emblem & Badge (GBL Shield vs Battle Frontier Star Emblem) */}
                 <button
@@ -21219,9 +21222,11 @@ export default function App() {
                 return (
                   <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
                     <div
-                      className="relative overflow-hidden border rounded-2xl max-w-lg w-full p-5 shadow-2xl space-y-3"
+                      className={`relative overflow-hidden border rounded-2xl max-w-lg w-full p-5 shadow-2xl space-y-3 ${
+                        replayUniversalTrans ? 'backdrop-blur-md' : ''
+                      }`}
                       style={{
-                        backgroundColor: activeTheme.bgHex,
+                        backgroundColor: replayUniversalTrans ? 'rgba(5, 8, 16, 0.72)' : activeTheme.bgHex,
                         borderColor: activeTheme.accentHex
                       }}
                     >
@@ -21252,6 +21257,18 @@ export default function App() {
                           </p>
                         </div>
                         <div className="flex items-center gap-1.5 flex-wrap">
+                          <button
+                            type="button"
+                            onClick={() => setReplayUniversalTrans((v) => !v)}
+                            className={`px-2 py-1 rounded-lg text-xs font-bold border transition ${
+                              replayUniversalTrans
+                                ? 'bg-teal-500/20 border-teal-400/60 text-teal-200'
+                                : 'bg-slate-800 border-slate-600 text-slate-300'
+                            }`}
+                            title="Toggle Universal Overlay Card Transparency in Replay"
+                          >
+                            🪟 Clear: {replayUniversalTrans ? 'ON' : 'OFF'}
+                          </button>
                           <button
                             type="button"
                             onClick={() => handleFlagBattleLogIssue(replayLogEntry)}
@@ -21322,13 +21339,17 @@ export default function App() {
                         const curve = modalAudit.winProbCurve;
                         const maxCurveT = Math.max(10, curve[curve.length - 1]?.tSec || 90);
                         const svgW = 420;
-                        const svgH = 64;
+                        const svgH = 68;
                         const toX = (t: number) => Math.max(4, Math.min(svgW - 4, 4 + (t / maxCurveT) * (svgW - 8)));
                         const toY = (w: number) => Math.max(4, Math.min(svgH - 4, 4 + (1 - w) * (svgH - 8)));
                         const midY = toY(0.5);
                         const safeGradKey = String(replayLogEntry.id || 'modal').replace(/[^a-zA-Z0-9_-]/g, '');
                         const strokeGradId = `wp-stroke-grad-${safeGradKey}`;
                         const areaGradId = `wp-area-grad-${safeGradKey}`;
+                        const hasBlindCurve = curve.length >= 2 && curve.some((pt) => typeof pt.wBlind === 'number');
+                        const blindPath = hasBlindCurve
+                          ? curve.map((pt, i) => `${i === 0 ? 'M' : 'L'}${toX(pt.tSec).toFixed(1)},${toY(pt.wBlind ?? pt.wFog).toFixed(1)}`).join(' ')
+                          : '';
                         const fogPath =
                           curve.length >= 2
                             ? curve.map((pt, i) => `${i === 0 ? 'M' : 'L'}${toX(pt.tSec).toFixed(1)},${toY(pt.wFog).toFixed(1)}`).join(' ')
@@ -21366,8 +21387,111 @@ export default function App() {
                                 .sort((a, b) => a.tSec - b.tSec)
                             : [];
 
+                        const matchedPresetForWhatIf = presets.find(
+                          (p) =>
+                            (replayLogEntry.presetId && p.id === replayLogEntry.presetId) ||
+                            (replayLogEntry.userTeamName &&
+                              p.name.toLowerCase() === replayLogEntry.userTeamName.toLowerCase())
+                        );
+                        const modalMyMonsForWhatIf =
+                          replayLogEntry.userPokemon && replayLogEntry.userPokemon.length > 0
+                            ? replayLogEntry.userPokemon
+                            : matchedPresetForWhatIf?.pokemon.map((p) => p.name) || [];
+                        const rawEvsForWhatIf =
+                          replayLogEntry.timelineEvents && replayLogEntry.timelineEvents.length > 0
+                            ? replayLogEntry.timelineEvents
+                            : modalAiEvs || [];
+                        const activeWhatIfInf =
+                          modalVis.canUseInteractiveWhatIf && activeWhatIfInflectionId && whatIfCustomState
+                            ? unlockedInfs.find((x) => x.id === activeWhatIfInflectionId) || null
+                            : null;
+                        const activeWhatIfNearestEv = activeWhatIfInf
+                          ? rawEvsForWhatIf.find((ev) => Math.abs((Number(ev.t) || 0) - activeWhatIfInf.tSec) <= 1.0)
+                          : undefined;
+                        const activeWhatIfRevOpp = Math.max(
+                          1,
+                          Math.min(
+                            3,
+                            (replayLogEntry.opponents || []).length >= 3 ? 2 : (replayLogEntry.opponents || []).length || 1
+                          )
+                        );
+                        const activeWhatIfEval =
+                          activeWhatIfInf && whatIfCustomState
+                            ? evaluateCounterfactualWhatIfBranches({
+                                myTeam: modalMyMonsForWhatIf,
+                                oppTeam: replayLogEntry.opponents || [],
+                                league: replayLogEntry.league,
+                                preState: whatIfCustomState,
+                                tSec: activeWhatIfInf.tSec,
+                                revealedOppCount: activeWhatIfRevOpp,
+                                contextKind: activeWhatIfInf.kind,
+                                incomingOppMoveName:
+                                  activeWhatIfInf.kind === 'SHIELD' || activeWhatIfInf.kind === 'NO_SHIELD'
+                                    ? activeWhatIfNearestEv?.inferredMoveName || null
+                                    : null,
+                                myTeamSlots: matchedPresetForWhatIf?.pokemon,
+                                oppObservedMoves: replayLogEntry.oppObservedMoves
+                              })
+                            : null;
+                        const chosenWhatIfBranch = activeWhatIfEval
+                          ? activeWhatIfEval.branches.find((b) => b.id === selectedWhatIfBranchId) ||
+                            activeWhatIfEval.branches.find((b) => b.isRecommendedBest) ||
+                            activeWhatIfEval.branches[0] ||
+                            null
+                          : null;
+                        const whatIfProjection =
+                          activeWhatIfInf && chosenWhatIfBranch
+                            ? simulateWhatIfForwardCurve({
+                                myTeam: modalMyMonsForWhatIf,
+                                oppTeam: replayLogEntry.opponents || [],
+                                league: replayLogEntry.league,
+                                startSec: activeWhatIfInf.tSec,
+                                endSec: maxCurveT,
+                                anchorActualWFog: activeWhatIfInf.wBeforeFog,
+                                anchorActualWHind: activeWhatIfInf.wBeforeHind,
+                                branchState: chosenWhatIfBranch.resultingState,
+                                revealedOppCount: activeWhatIfRevOpp,
+                                myTeamSlots: matchedPresetForWhatIf?.pokemon,
+                                oppObservedMoves: replayLogEntry.oppObservedMoves
+                              })
+                            : null;
+                        const interpActualWFog = (tVal: number): number => {
+                          if (curve.length === 0) return 0.5;
+                          if (tVal <= curve[0].tSec) return curve[0].wFog;
+                          if (tVal >= curve[curve.length - 1].tSec) return curve[curve.length - 1].wFog;
+                          for (let ci = 1; ci < curve.length; ci++) {
+                            if (curve[ci].tSec >= tVal) {
+                              const p0 = curve[ci - 1];
+                              const p1 = curve[ci];
+                              const span = Math.max(0.01, p1.tSec - p0.tSec);
+                              return p0.wFog + ((tVal - p0.tSec) / span) * (p1.wFog - p0.wFog);
+                            }
+                          }
+                          return curve[curve.length - 1].wFog;
+                        };
+                        const whatIfPts = whatIfProjection?.points || [];
+                        const whatIfPath =
+                          whatIfPts.length >= 2
+                            ? whatIfPts.map((pt, i) => `${i === 0 ? 'M' : 'L'}${toX(pt.tSec).toFixed(1)},${toY(pt.wFog).toFixed(1)}`).join(' ')
+                            : '';
+                        const whatIfDeltaPath =
+                          whatIfPts.length >= 2 && curve.length >= 2
+                            ? `${whatIfPts
+                                .map((pt, i) => `${i === 0 ? 'M' : 'L'}${toX(pt.tSec).toFixed(1)},${toY(pt.wFog).toFixed(1)}`)
+                                .join(' ')} ${whatIfPts
+                                .slice()
+                                .reverse()
+                                .map((pt) => `L${toX(pt.tSec).toFixed(1)},${toY(interpActualWFog(pt.tSec)).toFixed(1)}`)
+                                .join(' ')} Z`
+                            : '';
+                        const whatIfIsPositive = chosenWhatIfBranch ? chosenWhatIfBranch.deltaVsActualFog >= 0 : true;
+
                         return (
-                          <div className="relative z-10 rounded-xl border border-slate-800 bg-slate-950/85 p-3 space-y-2 text-xs">
+                          <div
+                            className={`relative z-10 rounded-xl border border-slate-800 p-3 space-y-2 text-xs ${
+                              replayUniversalTrans ? 'bg-slate-950/60 backdrop-blur-sm' : 'bg-slate-950/90'
+                            }`}
+                          >
                             <div className="flex items-center justify-between gap-2 flex-wrap">
                               <span className="font-extrabold text-sky-300 text-[11px] uppercase tracking-wide">
                                 🧠 Coach Review &amp; Move-Timing Audit
@@ -21436,7 +21560,8 @@ export default function App() {
                                     <span className="text-emerald-400">● &gt;55%</span>
                                     <span className="text-sky-400">● 45–55%</span>
                                     <span className="text-rose-400">● &lt;45%</span>
-                                    <span className="text-purple-300 font-extrabold">┈┈ Hindsight (Full Team)</span>
+                                    {hasBlindCurve && <span className="text-slate-400 font-bold">┈┈ Blind</span>}
+                                    <span className="text-purple-300 font-extrabold">┈┈ Hindsight</span>
                                   </span>
                                   <span className="flex items-center gap-1.5 text-slate-400 font-semibold">
                                     <span className="text-emerald-400">● Good</span>
@@ -21444,6 +21569,24 @@ export default function App() {
                                     <span className="text-amber-300">● RNG</span>
                                   </span>
                                 </div>
+                                {chosenWhatIfBranch && whatIfProjection && (
+                                  <div className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-amber-500/15 border border-amber-400/45 text-[9.5px] text-amber-200 font-bold">
+                                    <span className="truncate">
+                                      ✨ What-If @{Math.round(activeWhatIfInf?.tSec || 0)}s: {chosenWhatIfBranch.label} ({chosenWhatIfBranch.deltaVsActualFog >= 0 ? '+' : ''}{Math.round(chosenWhatIfBranch.deltaVsActualFog * 100)}% EV → Proj {Math.round(whatIfProjection.projectedEndWinProb * 100)}% Win)
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setActiveWhatIfInflectionId(null);
+                                        setSelectedWhatIfBranchId(null);
+                                        setWhatIfCustomState(null);
+                                      }}
+                                      className="px-1.5 py-0.5 rounded bg-slate-900/90 hover:bg-slate-800 border border-amber-400/50 text-amber-200 shrink-0"
+                                    >
+                                      ✕ Clear
+                                    </button>
+                                  </div>
+                                )}
                                 <svg
                                   viewBox={`0 0 ${svgW} ${svgH}`}
                                   className="w-full h-16 rounded-lg bg-slate-950/95 border border-slate-800"
@@ -21480,6 +21623,13 @@ export default function App() {
                                   </defs>
                                   {fogAreaPath && <path d={fogAreaPath} fill={`url(#${areaGradId})`} stroke="none" />}
                                   {gapPath && <path d={gapPath} fill="rgba(192, 132, 252, 0.18)" stroke="none" />}
+                                  {whatIfDeltaPath && (
+                                    <path
+                                      d={whatIfDeltaPath}
+                                      fill={whatIfIsPositive ? 'rgba(251, 191, 36, 0.25)' : 'rgba(251, 113, 133, 0.22)'}
+                                      stroke="none"
+                                    />
+                                  )}
                                   <line
                                     x1="4"
                                     y1={midY}
@@ -21489,6 +21639,16 @@ export default function App() {
                                     strokeDasharray="3 3"
                                     strokeWidth="1"
                                   />
+                                  {blindPath && (
+                                    <path
+                                      d={blindPath}
+                                      fill="none"
+                                      stroke="#94a3b8"
+                                      strokeWidth="1.5"
+                                      strokeDasharray="2 3"
+                                      opacity="0.88"
+                                    />
+                                  )}
                                   {fogPath && (
                                     <path
                                       d={fogPath}
@@ -21519,6 +21679,34 @@ export default function App() {
                                       />
                                     </>
                                   )}
+                                  {whatIfPath && whatIfPts.length >= 2 && (
+                                    <>
+                                      <path
+                                        d={whatIfPath}
+                                        fill="none"
+                                        stroke="#020617"
+                                        strokeWidth="3.2"
+                                        strokeDasharray="5 3"
+                                        opacity="0.65"
+                                      />
+                                      <path
+                                        d={whatIfPath}
+                                        fill="none"
+                                        stroke="#fbbf24"
+                                        strokeWidth="2.2"
+                                        strokeDasharray="5 3"
+                                        opacity="0.98"
+                                      />
+                                      <circle
+                                        cx={toX(whatIfPts[whatIfPts.length - 1].tSec)}
+                                        cy={toY(whatIfPts[whatIfPts.length - 1].wFog)}
+                                        r="3.8"
+                                        fill="#fbbf24"
+                                        stroke="#020617"
+                                        strokeWidth="1.2"
+                                      />
+                                    </>
+                                  )}
                                   {unlockedInfs.map((inf) => (
                                     <circle
                                       key={inf.id}
@@ -21545,73 +21733,10 @@ export default function App() {
                             {unlockedInfs.length > 0 ? (
                               <div className="space-y-1.5">
                                 {(() => {
-                                  const matchedPresetForWhatIf = presets.find(
-                                    (p) =>
-                                      (replayLogEntry.presetId && p.id === replayLogEntry.presetId) ||
-                                      (replayLogEntry.userTeamName &&
-                                        p.name.toLowerCase() === replayLogEntry.userTeamName.toLowerCase())
-                                  );
-                                  const modalMyMonsForWhatIf =
-                                    replayLogEntry.userPokemon && replayLogEntry.userPokemon.length > 0
-                                      ? replayLogEntry.userPokemon
-                                      : matchedPresetForWhatIf?.pokemon.map((p) => p.name) || [];
-                                  const rawEvsForWhatIf =
-                                    replayLogEntry.timelineEvents && replayLogEntry.timelineEvents.length > 0
-                                      ? replayLogEntry.timelineEvents
-                                      : modalAiEvs || [];
-                                  const buildSimPayload = (
-                                    st: MidBattleCompactState,
-                                    tSecVal: number
-                                  ): MidBattleSimUrlPayload => ({
-                                    v: 1,
-                                    lg: replayLogEntry.league,
-                                    t: tSecVal,
-                                    my: modalMyMonsForWhatIf.slice(0, 3).map((nm, idx) => {
-                                      const slot = matchedPresetForWhatIf?.pokemon?.[idx];
-                                      return {
-                                        n: nm,
-                                        ...(slot?.cp ? { cp: slot.cp } : {}),
-                                        ...(slot?.ivs ? { iv: slot.ivs } : {}),
-                                        ...(slot?.fastMove ? { fm: slot.fastMove } : {}),
-                                        ...(slot?.chargedMove1 ? { c1: slot.chargedMove1 } : {}),
-                                        ...(slot?.chargedMove2 ? { c2: slot.chargedMove2 } : {})
-                                      };
-                                    }),
-                                    opp: (replayLogEntry.opponents || []).slice(0, 3),
-                                    st
-                                  });
-
                                   return unlockedInfs.map((inf) => {
                                     const isSandboxOpen =
                                       modalVis.canUseInteractiveWhatIf && activeWhatIfInflectionId === inf.id;
-                                    const nearestEv = rawEvsForWhatIf.find(
-                                      (ev) => Math.abs((Number(ev.t) || 0) - inf.tSec) <= 1.0
-                                    );
-                                    const revealedOppAtT = Math.max(
-                                      1,
-                                      Math.min(
-                                        3,
-                                        (replayLogEntry.opponents || []).length >= 3 ? 2 : (replayLogEntry.opponents || []).length || 1
-                                      )
-                                    );
-                                    const whatIfEval =
-                                      isSandboxOpen && whatIfCustomState
-                                        ? evaluateCounterfactualWhatIfBranches({
-                                            myTeam: modalMyMonsForWhatIf,
-                                            oppTeam: replayLogEntry.opponents || [],
-                                            league: replayLogEntry.league,
-                                            preState: whatIfCustomState,
-                                            tSec: inf.tSec,
-                                            revealedOppCount: revealedOppAtT,
-                                            contextKind: inf.kind,
-                                            incomingOppMoveName:
-                                              inf.kind === 'SHIELD' || inf.kind === 'NO_SHIELD'
-                                                ? nearestEv?.inferredMoveName || null
-                                                : null,
-                                            myTeamSlots: matchedPresetForWhatIf?.pokemon,
-                                            oppObservedMoves: replayLogEntry.oppObservedMoves
-                                          })
-                                        : null;
+                                    const whatIfEval = isSandboxOpen ? activeWhatIfEval : null;
 
                                     return (
                                       <div
@@ -21647,9 +21772,11 @@ export default function App() {
                                                   onClick={() => {
                                                     if (isSandboxOpen) {
                                                       setActiveWhatIfInflectionId(null);
+                                                      setSelectedWhatIfBranchId(null);
                                                       setWhatIfCustomState(null);
                                                     } else if (inf.stateSnapshot) {
                                                       setActiveWhatIfInflectionId(inf.id);
+                                                      setSelectedWhatIfBranchId(null);
                                                       setWhatIfCustomState({
                                                         ...inf.stateSnapshot,
                                                         uHp: [...inf.stateSnapshot.uHp],
@@ -21659,45 +21786,13 @@ export default function App() {
                                                       });
                                                     }
                                                   }}
-                                                  className="px-2 py-0.5 rounded bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/50 text-sky-200 font-bold text-[10px]"
+                                                  className={`px-2 py-0.5 rounded border font-bold text-[10px] ${
+                                                    isSandboxOpen
+                                                      ? 'bg-amber-500/25 border-amber-400 text-amber-200'
+                                                      : 'bg-sky-500/20 hover:bg-sky-500/35 border-sky-400/50 text-sky-200'
+                                                  }`}
                                                 >
-                                                  🔀 {isSandboxOpen ? 'Hide What-If' : 'Explore What-If'}
-                                                </button>
-                                                <button
-                                                  type="button"
-                                                  onClick={() => {
-                                                    if (!inf.stateSnapshot) return;
-                                                    hydrateLiveSimulatorFromSnapshot(
-                                                      buildSimPayload(inf.stateSnapshot, inf.tSec),
-                                                      `🧪 Loaded @${Math.round(inf.tSec)}s Turning Point vs ${
-                                                        replayLogEntry.opponents?.[inf.stateSnapshot.oIdx] || 'Opp'
-                                                      }`
-                                                    );
-                                                  }}
-                                                  className="px-2 py-0.5 rounded bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/50 text-emerald-200 font-bold text-[10px]"
-                                                >
-                                                  🧪 Open in Sim
-                                                </button>
-                                                <button
-                                                  type="button"
-                                                  onClick={() => {
-                                                    if (!inf.stateSnapshot) return;
-                                                    const origin =
-                                                      typeof window !== 'undefined'
-                                                        ? window.location.origin
-                                                        : 'https://silphscopepvp.com';
-                                                    const simUrl = buildOpenInSimulatorUrl(
-                                                      origin,
-                                                      buildSimPayload(inf.stateSnapshot, inf.tSec)
-                                                    );
-                                                    navigator.clipboard?.writeText(simUrl).catch(() => {});
-                                                    setStartBattleToast('🔗 Copied deep Simulator snapshot link!');
-                                                    window.setTimeout(() => setStartBattleToast(null), 2200);
-                                                  }}
-                                                  className="px-1.5 py-0.5 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 font-bold text-[10px]"
-                                                  title="Copy shareable Legend Pro Simulator snapshot link"
-                                                >
-                                                  🔗
+                                                  🔀 {isSandboxOpen ? 'Hide What-If' : 'What-If on Graph'}
                                                 </button>
                                               </div>
                                             ) : (
@@ -21706,12 +21801,12 @@ export default function App() {
                                                 onClick={() => {
                                                   setShowMembershipModal(true);
                                                   setMembershipStatusMsg(
-                                                    '🧪 Unlock Interactive What-If Branching & Open-Moment-in-Simulator in Legend Pro ($3/$6)!'
+                                                    '🧪 Unlock Interactive In-Graph What-If Branching in Legend Pro ($3/$6)!'
                                                   );
                                                 }}
                                                 className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-amber-300 hover:border-amber-400 font-bold text-[10px]"
                                               >
-                                                🔒 Interactive What-If &amp; Open in Sim (Legend Pro)
+                                                🔒 Interactive What-If (Legend Pro)
                                               </button>
                                             )
                                           )}
@@ -21819,16 +21914,18 @@ export default function App() {
                                                 </button>
                                                 <button
                                                   type="button"
-                                                  onClick={() =>
-                                                    inf.stateSnapshot &&
-                                                    setWhatIfCustomState({
-                                                      ...inf.stateSnapshot,
-                                                      uHp: [...inf.stateSnapshot.uHp],
-                                                      oHp: [...inf.stateSnapshot.oHp],
-                                                      uE: [...inf.stateSnapshot.uE],
-                                                      oE: [...inf.stateSnapshot.oE]
-                                                    })
-                                                  }
+                                                  onClick={() => {
+                                                    setSelectedWhatIfBranchId(null);
+                                                    if (inf.stateSnapshot) {
+                                                      setWhatIfCustomState({
+                                                        ...inf.stateSnapshot,
+                                                        uHp: [...inf.stateSnapshot.uHp],
+                                                        oHp: [...inf.stateSnapshot.oHp],
+                                                        uE: [...inf.stateSnapshot.uE],
+                                                        oE: [...inf.stateSnapshot.oE]
+                                                      });
+                                                    }
+                                                  }}
                                                   className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300 font-bold"
                                                 >
                                                   ↺ Reset
@@ -21836,58 +21933,61 @@ export default function App() {
                                               </div>
                                             </div>
                                             <div className="space-y-1">
-                                              {whatIfEval.branches.map((br) => (
-                                                <div
-                                                  key={br.id}
-                                                  className={`px-2 py-1 rounded border flex items-center justify-between gap-2 ${
-                                                    br.isRecommendedBest
-                                                      ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-100'
-                                                      : br.isActualChoice
-                                                      ? 'bg-sky-500/15 border-sky-400/45 text-sky-100'
-                                                      : 'bg-slate-900/75 border-slate-800 text-slate-200'
-                                                  }`}
-                                                >
-                                                  <div className="min-w-0 flex-1">
-                                                    <div className="font-bold flex items-center gap-1.5 flex-wrap">
-                                                      <span>{br.label}</span>
-                                                      {br.isRecommendedBest && (
-                                                        <span className="px-1 rounded bg-emerald-500/30 text-emerald-200 text-[9px]">
-                                                          ★ Best EV
-                                                        </span>
-                                                      )}
-                                                      {br.isActualChoice && (
-                                                        <span className="px-1 rounded bg-sky-500/30 text-sky-200 text-[9px]">
-                                                          ▶ Actual
-                                                        </span>
-                                                      )}
-                                                    </div>
-                                                    <div className="text-[9.5px] text-slate-300 truncate">{br.detail}</div>
-                                                  </div>
-                                                  <div className="flex items-center gap-1.5 shrink-0 font-mono">
-                                                    <div className="text-right">
-                                                      <div className="font-extrabold">
-                                                        {Math.round(br.wFog * 100)}% EV
+                                              {whatIfEval.branches.map((br) => {
+                                                const isProjected = chosenWhatIfBranch?.id === br.id;
+                                                return (
+                                                  <div
+                                                    key={br.id}
+                                                    onClick={() => setSelectedWhatIfBranchId(br.id)}
+                                                    className={`px-2 py-1 rounded border flex items-center justify-between gap-2 cursor-pointer transition ${
+                                                      isProjected
+                                                        ? 'bg-amber-500/20 border-amber-400 text-amber-100'
+                                                        : br.isRecommendedBest
+                                                        ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-100'
+                                                        : br.isActualChoice
+                                                        ? 'bg-sky-500/15 border-sky-400/45 text-sky-100'
+                                                        : 'bg-slate-900/75 border-slate-800 text-slate-200'
+                                                    }`}
+                                                  >
+                                                    <div className="min-w-0 flex-1">
+                                                      <div className="font-bold flex items-center gap-1.5 flex-wrap">
+                                                        <span>{br.label}</span>
+                                                        {br.isRecommendedBest && (
+                                                          <span className="px-1 rounded bg-emerald-500/30 text-emerald-200 text-[9px]">
+                                                            ★ Best EV
+                                                          </span>
+                                                        )}
+                                                        {br.isActualChoice && (
+                                                          <span className="px-1 rounded bg-sky-500/30 text-sky-200 text-[9px]">
+                                                            ▶ Actual
+                                                          </span>
+                                                        )}
                                                       </div>
-                                                      <div className="text-[9px] text-slate-400">
-                                                        {Math.round(br.wHind * 100)}% Hind ({br.deltaVsActualFog >= 0 ? '+' : ''}
-                                                        {Math.round(br.deltaVsActualFog * 100)}%)
-                                                      </div>
+                                                      <div className="text-[9.5px] text-slate-300 truncate">{br.detail}</div>
                                                     </div>
-                                                    <button
-                                                      type="button"
-                                                      onClick={() =>
-                                                        hydrateLiveSimulatorFromSnapshot(
-                                                          buildSimPayload(br.resultingState, inf.tSec),
-                                                          `🧪 Simulated What-If Branch: ${br.label}`
-                                                        )
-                                                      }
-                                                      className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-sky-600 border border-slate-600 text-white font-bold text-[9.5px]"
-                                                    >
-                                                      🧪 Sim
-                                                    </button>
+                                                    <div className="flex items-center gap-1.5 shrink-0 font-mono">
+                                                      <div className="text-right">
+                                                        <div className="font-extrabold">
+                                                          {Math.round(br.wFog * 100)}% EV
+                                                        </div>
+                                                        <div className="text-[9px] text-slate-400">
+                                                          {Math.round(br.wHind * 100)}% Hind ({br.deltaVsActualFog >= 0 ? '+' : ''}
+                                                          {Math.round(br.deltaVsActualFog * 100)}%)
+                                                        </div>
+                                                      </div>
+                                                      <span
+                                                        className={`px-1.5 py-0.5 rounded border font-bold text-[9.5px] ${
+                                                          isProjected
+                                                            ? 'bg-amber-500 text-slate-950 border-amber-300'
+                                                            : 'bg-slate-800 border-slate-600 text-amber-200'
+                                                        }`}
+                                                      >
+                                                        {isProjected ? '📈 Shown' : '📈 Graph'}
+                                                      </span>
+                                                    </div>
                                                   </div>
-                                                </div>
-                                              ))}
+                                                );
+                                              })}
                                             </div>
                                           </div>
                                         )}
@@ -23124,7 +23224,7 @@ export default function App() {
           color: activeTheme.textSecondaryHex
         }}
       >
-        SilphScope PvP v8.05 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
+        SilphScope PvP v8.06 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
       </footer>
         </>
       )}

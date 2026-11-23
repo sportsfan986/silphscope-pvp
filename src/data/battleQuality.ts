@@ -1371,6 +1371,14 @@ export interface WinProbPoint {
   tSec: number;
   wFog: number;
   wHind: number;
+  wBlind?: number;
+  label?: string;
+}
+
+export interface WhatIfProjectedPoint {
+  tSec: number;
+  wFog: number;
+  wHind: number;
   label?: string;
 }
 
@@ -1951,6 +1959,72 @@ export function auditFastMoveTiming(params: {
   };
 }
 
+const BLIND_SLOT_SENTINEL = '__BLIND__';
+const CORRELATED_PRIOR_WEIGHTS = [0.3, 0.24, 0.19, 0.15, 0.12];
+const CORE_CHECK_TYPES = [
+  'water',
+  'fire',
+  'grass',
+  'electric',
+  'ice',
+  'fighting',
+  'poison',
+  'ground',
+  'flying',
+  'psychic',
+  'bug',
+  'rock',
+  'ghost',
+  'dragon',
+  'dark',
+  'steel',
+  'fairy'
+];
+
+function selectCorrelatedBacklinePriors(
+  revealedPrefix: string[],
+  metaPool: string[],
+  league: string
+): string[] {
+  const candidates = metaPool.filter(
+    (m) => !revealedPrefix.some((r) => cleanSpeciesKey(r) === cleanSpeciesKey(m))
+  );
+  if (candidates.length <= 1 || revealedPrefix.length === 0) return candidates.slice(0, 5);
+
+  const leadStats = resolvePokemonStats(revealedPrefix[0], league)?.stats;
+  const swapStats = revealedPrefix.length >= 2 ? resolvePokemonStats(revealedPrefix[1], league)?.stats : undefined;
+  const leadWeakTypes = leadStats
+    ? CORE_CHECK_TYPES.filter((t) => getTypeMultiplier(t, leadStats.types) >= 1.59)
+    : [];
+  const swapWeakTypes = swapStats
+    ? CORE_CHECK_TYPES.filter((t) => getTypeMultiplier(t, swapStats.types) >= 1.59)
+    : [];
+
+  return candidates
+    .map((cand, rankIdx) => {
+      const cStats = resolvePokemonStats(cand, league)?.stats;
+      let score = (candidates.length - rankIdx) * 8;
+      if (cStats && leadStats) {
+        if (cStats.types[0]?.toLowerCase() !== leadStats.types[0]?.toLowerCase()) {
+          score += 28;
+        }
+        const coveredLead = leadWeakTypes.filter((wt) => getTypeMultiplier(wt, cStats.types) <= 0.63).length;
+        score += Math.min(84, coveredLead * 42);
+        if (swapStats) {
+          if (cStats.types[0]?.toLowerCase() !== swapStats.types[0]?.toLowerCase()) {
+            score += 14;
+          }
+          const coveredSwap = swapWeakTypes.filter((wt) => getTypeMultiplier(wt, cStats.types) <= 0.63).length;
+          score += Math.min(48, coveredSwap * 24);
+        }
+      }
+      return { cand, rankIdx, score };
+    })
+    .sort((a, b) => b.score - a.score || a.rankIdx - b.rankIdx)
+    .slice(0, 5)
+    .map((x) => x.cand);
+}
+
 /**
  * Evaluates a compact 3v3 MidBattleCompactState snapshot into a calibrated win probability in [0.02, 0.98].
  */
@@ -1977,9 +2051,21 @@ export function evaluateMidBattleStateWinProb(params: {
   const uMon = myRoster[uActIdx] || myRoster[0];
   const oMon = oppKnownOrAssumedRoster[oActIdx] || oppKnownOrAssumedRoster[0];
 
+  const evalRating = (uSp: string, oSp: string, uS: number, oS: number): number => {
+    if (uSp === BLIND_SLOT_SENTINEL || oSp === BLIND_SLOT_SENTINEL) return 500;
+    return evaluatePvPokeMatchupRating(
+      uSp,
+      oSp,
+      clampShieldCount(uS),
+      clampShieldCount(oS),
+      normLeague,
+      ratingsDb
+    );
+  };
+
   const uSh = clampShieldCount(state.uSh);
   const oSh = clampShieldCount(state.oSh);
-  const activeRating = evaluatePvPokeMatchupRating(uMon, oMon, uSh, oSh, normLeague, ratingsDb);
+  const activeRating = evalRating(uMon, oMon, uSh, oSh);
 
   const uHpFrac = Math.max(0.04, Math.min(1, (state.uHp[uActIdx] ?? 100) / 100));
   const oHpFrac = Math.max(0.04, Math.min(1, (state.oHp[oActIdx] ?? 100) / 100));
@@ -1989,35 +2075,46 @@ export function evaluateMidBattleStateWinProb(params: {
   // Switch-clock penalty when locked into an unfavorable active matchup
   let swapLockBias = 0;
   if (state.uSwSec > 6 && activeRating < 450 && uAliveIndices.length > 1) {
-    swapLockBias -= Math.min(36, (450 - activeRating) * 0.16);
+    swapLockBias -= Math.min(42, (450 - activeRating) * 0.18);
   }
   if (state.oSwSec > 6 && activeRating > 550 && oAliveIndices.length > 1) {
-    swapLockBias += Math.min(36, (activeRating - 550) * 0.16);
+    swapLockBias += Math.min(42, (activeRating - 550) * 0.18);
   }
 
-  // Remaining bench & alignment equity
-  const benchPairs: number[] = [];
-  for (const ui of uAliveIndices) {
-    for (const oi of oAliveIndices) {
-      if (ui === uActIdx && oi === oActIdx) continue;
-      const baseR = evaluatePvPokeMatchupRating(
-        myRoster[ui],
-        oppKnownOrAssumedRoster[oi],
-        1,
-        1,
-        normLeague,
-        ratingsDb
+  const pairScore = (ui: number, oi: number): number => {
+    const baseR = evalRating(myRoster[ui], oppKnownOrAssumedRoster[oi], 1, 1);
+    const hpScale =
+      ((state.uHp[ui] ?? 100) / 100) * 0.5 + 0.5 - (((state.oHp[oi] ?? 100) / 100) * 0.5 + 0.5);
+    const eBonus = ((state.uE[ui] ?? 0) - (state.oE[oi] ?? 0)) * 0.45;
+    return baseR + hpScale * 70 + eBonus;
+  };
+
+  // Minimax per-slot bench alignment (avoids 8-pair dilution so backline hard-counters matter realistically)
+  const oBenchIndices = oAliveIndices.filter((oi) => oi !== oActIdx);
+  let backAvg = activeRating;
+  if (oBenchIndices.length > 0) {
+    const slotScores: number[] = [];
+    for (const oi of oBenchIndices) {
+      const answers = uAliveIndices.map((ui) => pairScore(ui, oi));
+      const bestAns = Math.max(...answers);
+      const worstAns = Math.min(...answers);
+      const avgAns = answers.reduce((a, b) => a + b, 0) / answers.length;
+      slotScores.push(
+        state.uSwSec <= state.oSwSec + 4
+          ? 0.62 * bestAns + 0.38 * avgAns
+          : 0.35 * bestAns + 0.65 * worstAns
       );
-      const hpScale =
-        ((state.uHp[ui] ?? 100) / 100) * 0.5 + 0.5 - (((state.oHp[oi] ?? 100) / 100) * 0.5 + 0.5);
-      const eBonus = ((state.uE[ui] ?? 0) - (state.oE[oi] ?? 0)) * 0.45;
-      benchPairs.push(baseR + hpScale * 70 + eBonus);
+    }
+    backAvg = slotScores.reduce((a, b) => a + b, 0) / slotScores.length;
+  } else {
+    const uBenchIndices = uAliveIndices.filter((ui) => ui !== uActIdx);
+    if (uBenchIndices.length > 0) {
+      const answers = uBenchIndices.map((ui) => pairScore(ui, oActIdx));
+      const bestAns = Math.max(...answers);
+      const avgAns = answers.reduce((a, b) => a + b, 0) / answers.length;
+      backAvg = 0.65 * bestAns + 0.35 * avgAns;
     }
   }
-  const backAvg =
-    benchPairs.length > 0
-      ? benchPairs.reduce((a, b) => a + b, 0) / benchPairs.length
-      : activeRating;
 
   const uTotalHp = uAliveIndices.reduce((acc, i) => acc + Math.max(0, state.uHp[i] ?? 0), 0);
   const oTotalHp = oAliveIndices.reduce((acc, i) => acc + Math.max(0, state.oHp[i] ?? 0), 0);
@@ -2025,7 +2122,7 @@ export function evaluateMidBattleStateWinProb(params: {
   const totalHpBias = ((uTotalHp - oTotalHp) / 300) * 75;
   const shieldDiffBias = (uSh - oSh) * 52;
 
-  const activeWeight = uAliveIndices.length === 1 && oAliveIndices.length === 1 ? 0.85 : 0.42;
+  const activeWeight = uAliveIndices.length === 1 && oAliveIndices.length === 1 ? 0.85 : 0.40;
   const compositeBr =
     activeWeight * (activeRating + activeHpBias + activeEnergyBias + swapLockBias) +
     (1 - activeWeight) * backAvg +
@@ -2033,7 +2130,7 @@ export function evaluateMidBattleStateWinProb(params: {
     totalHpBias +
     shieldDiffBias;
 
-  const rawProb = 1 / (1 + Math.exp(-0.0068 * (compositeBr - 500)));
+  const rawProb = 1 / (1 + Math.exp(-0.0082 * (compositeBr - 500)));
   return Number(Math.max(0.02, Math.min(0.98, rawProb)).toFixed(4));
 }
 
@@ -2046,7 +2143,7 @@ function evaluateFogAndHindsightWinProb(params: {
   metaBacklinePriors: string[];
   ratingsDb?: RatingsLookupDb;
   metaPool?: string[];
-}): { wFog: number; wHind: number } {
+}): { wBlind: number; wFog: number; wHind: number } {
   const { myRoster, oppActualRoster, revealedOppCount, state, league, metaBacklinePriors, ratingsDb, metaPool } =
     params;
   const fullOppRoster =
@@ -2067,36 +2164,52 @@ function evaluateFogAndHindsightWinProb(params: {
   });
 
   if (revealedOppCount >= 3 || oppActualRoster.length < 2) {
-    return { wFog: wHind, wHind };
+    return { wBlind: wHind, wFog: wHind, wHind };
   }
 
-  // Average Fog-of-War EV over top K=6 ELO meta priors for the unrevealed 3rd slot
   const revealedPrefix = oppActualRoster.slice(0, Math.max(1, revealedOppCount));
-  const priors = metaBacklinePriors
-    .filter((m) => !revealedPrefix.some((r) => cleanSpeciesKey(r) === cleanSpeciesKey(m)))
-    .slice(0, 6);
+  const blindRoster =
+    revealedPrefix.length === 1
+      ? [revealedPrefix[0], BLIND_SLOT_SENTINEL, BLIND_SLOT_SENTINEL]
+      : [revealedPrefix[0], revealedPrefix[1], BLIND_SLOT_SENTINEL];
+  const wBlind = evaluateMidBattleStateWinProb({
+    myRoster,
+    oppKnownOrAssumedRoster: blindRoster,
+    state,
+    league,
+    ratingsDb,
+    metaPool
+  });
 
+  const priors = selectCorrelatedBacklinePriors(revealedPrefix, metaBacklinePriors, league);
   if (priors.length === 0) {
-    return { wFog: wHind, wHind };
+    return { wBlind, wFog: wHind, wHind };
   }
 
-  let sum = 0;
-  for (const priorThird of priors) {
+  let wSum = 0;
+  let wTot = 0;
+  for (let pi = 0; pi < priors.length; pi++) {
+    const priorThird = priors[pi];
+    const priorSecond = priors[(pi + 1) % priors.length] || priorThird;
+    const wt = CORRELATED_PRIOR_WEIGHTS[pi] ?? 0.12;
     const assumedRoster =
       revealedPrefix.length === 1
-        ? [revealedPrefix[0], priors[0] || priorThird, priorThird]
+        ? [revealedPrefix[0], priorSecond, priorThird]
         : [revealedPrefix[0], revealedPrefix[1], priorThird];
-    sum += evaluateMidBattleStateWinProb({
-      myRoster,
-      oppKnownOrAssumedRoster: assumedRoster,
-      state,
-      league,
-      ratingsDb,
-      metaPool
-    });
+    wSum +=
+      wt *
+      evaluateMidBattleStateWinProb({
+        myRoster,
+        oppKnownOrAssumedRoster: assumedRoster,
+        state,
+        league,
+        ratingsDb,
+        metaPool
+      });
+    wTot += wt;
   }
-  const wFog = Number((sum / priors.length).toFixed(4));
-  return { wFog, wHind };
+  const wFog = Number((wSum / Math.max(0.01, wTot)).toFixed(4));
+  return { wBlind, wFog, wHind };
 }
 
 /**
@@ -2135,14 +2248,28 @@ export function computeWinProbabilityTimeline(params: {
   ).slice(0, 12);
 
   const normalized = normalizeCoachTimelineEvents(params.timelineEvents, params.totalDurationSec);
-  const bmf = calculateBlindMatchupFavorability(
+  const initialState: MidBattleCompactState = {
+    uIdx: 0,
+    oIdx: 0,
+    uHp: [100, 100, 100],
+    oHp: [100, 100, 100],
+    uE: [0, 0, 0],
+    oE: [0, 0, 0],
+    uSh: 2,
+    oSh: 2,
+    uSwSec: 0,
+    oSwSec: 0
+  };
+  const initProb = evaluateFogAndHindsightWinProb({
     myRoster,
-    oppRoster,
-    normLeague,
-    params.ratingsDb,
-    params.metaPool
-  );
-  const pStart = bmf.pPre ?? 0.5;
+    oppActualRoster: oppRoster,
+    revealedOppCount: 1,
+    state: initialState,
+    league: normLeague,
+    metaBacklinePriors: metaPriors,
+    ratingsDb: params.ratingsDb,
+    metaPool: params.metaPool
+  });
   const isWin = String(params.result || 'WIN').toUpperCase() === 'WIN';
 
   const round3 = (n: number): number => Number(n.toFixed(3));
@@ -2150,8 +2277,18 @@ export function computeWinProbabilityTimeline(params: {
     const tEnd = Math.max(10, Number(params.totalDurationSec) || 90);
     return {
       winProbCurve: [
-        { tSec: 0, wFog: round3(pStart), wHind: round3(pStart) },
-        { tSec: Number(tEnd.toFixed(1)), wFog: isWin ? 1 : 0, wHind: isWin ? 1 : 0 }
+        {
+          tSec: 0,
+          wBlind: round3(initProb.wBlind),
+          wFog: round3(initProb.wFog),
+          wHind: round3(initProb.wHind)
+        },
+        {
+          tSec: Number(tEnd.toFixed(1)),
+          wBlind: isWin ? 1 : 0,
+          wFog: isWin ? 1 : 0,
+          wHind: isWin ? 1 : 0
+        }
       ],
       inflections: []
     };
@@ -2165,20 +2302,16 @@ export function computeWinProbabilityTimeline(params: {
     return roster.findIndex((m) => cleanSpeciesKey(m) === key);
   };
 
-  const state: MidBattleCompactState = {
-    uIdx: 0,
-    oIdx: 0,
-    uHp: [100, 100, 100],
-    oHp: [100, 100, 100],
-    uE: [0, 0, 0],
-    oE: [0, 0, 0],
-    uSh: 2,
-    oSh: 2,
-    uSwSec: 0,
-    oSwSec: 0
-  };
+  const state: MidBattleCompactState = cloneCompactState(initialState);
   let revealedOppCount = 1;
-  const curve: WinProbPoint[] = [{ tSec: 0, wFog: round3(pStart), wHind: round3(pStart) }];
+  const curve: WinProbPoint[] = [
+    {
+      tSec: 0,
+      wBlind: round3(initProb.wBlind),
+      wFog: round3(initProb.wFog),
+      wHind: round3(initProb.wHind)
+    }
+  ];
   const candidateInflections: BattleInflectionPoint[] = [];
 
   const timingByTSec = new Map<number, MoveTimingThrowAudit>();
@@ -2188,7 +2321,7 @@ export function computeWinProbabilityTimeline(params: {
     }
   }
 
-  let prevProb = { wFog: pStart, wHind: pStart };
+  let prevProb = initProb;
   let prevEventT = 0;
 
   for (let idx = 0; idx < normalized.length; idx++) {
@@ -2363,6 +2496,7 @@ export function computeWinProbabilityTimeline(params: {
     ) {
       curve.push({
         tSec: Number(item.t.toFixed(1)),
+        wBlind: round3(postProb.wBlind),
         wFog: round3(postProb.wFog),
         wHind: round3(postProb.wHind)
       });
@@ -2622,6 +2756,7 @@ export function computeWinProbabilityTimeline(params: {
   if (lastT > 0) {
     curve.push({
       tSec: Number(lastT.toFixed(1)),
+      wBlind: isWin ? 1 : 0,
       wFog: isWin ? 1 : 0,
       wHind: isWin ? 1 : 0
     });
@@ -2637,7 +2772,7 @@ export function computeWinProbabilityTimeline(params: {
     .sort((a, b) => a.tSec - b.tSec);
 
   let finalCurve = curve;
-  if (curve.length > 14) {
+  if (curve.length > 18) {
     const keepIdx = new Set<number>([0, curve.length - 1]);
     for (const inf of inflections) {
       let bestI = -1;
@@ -2651,7 +2786,7 @@ export function computeWinProbabilityTimeline(params: {
       }
       if (bestI >= 0) keepIdx.add(bestI);
     }
-    const remainingSlots = Math.max(0, 14 - keepIdx.size);
+    const remainingSlots = Math.max(0, 18 - keepIdx.size);
     if (remainingSlots > 0 && curve.length > 2) {
       for (let s = 1; s <= remainingSlots; s++) {
         const candIdx = Math.round((s * (curve.length - 1)) / (remainingSlots + 1));
@@ -2860,7 +2995,7 @@ export function buildBattleCoachAuditSummary(params: {
   });
 
   const out: BattleCoachAuditSummary = {
-    schemaVer: 1,
+    schemaVer: 2,
     moveTiming,
     winProbCurve,
     inflections
@@ -2889,7 +3024,7 @@ export function resolveLogEntryCoachAudit(
   presets: TeamPreset[] = [],
   fallbackTimelineEvents?: BattleTimelineEvent[] | null
 ): BattleCoachAuditSummary | null {
-  if (entry.coachAudit && entry.coachAudit.schemaVer >= 1) {
+  if (entry.coachAudit && entry.coachAudit.schemaVer >= 2) {
     return entry.coachAudit;
   }
   const events =
@@ -2897,7 +3032,7 @@ export function resolveLogEntryCoachAudit(
       ? entry.timelineEvents
       : fallbackTimelineEvents || [];
   if (events.length === 0 || !entry.opponents || entry.opponents.length === 0) {
-    return null;
+    return entry.coachAudit && entry.coachAudit.schemaVer >= 1 ? entry.coachAudit : null;
   }
   const matchedPreset = presets.find(
     (p) =>
@@ -2908,9 +3043,11 @@ export function resolveLogEntryCoachAudit(
     entry.userPokemon && entry.userPokemon.length > 0
       ? entry.userPokemon
       : matchedPreset?.pokemon.map((p) => p.name) || [];
-  if (myMons.length === 0) return null;
+  if (myMons.length === 0) {
+    return entry.coachAudit && entry.coachAudit.schemaVer >= 1 ? entry.coachAudit : null;
+  }
 
-  return buildBattleCoachAuditSummary({
+  const rebuilt = buildBattleCoachAuditSummary({
     myTeam: myMons,
     oppTeam: entry.opponents,
     league: entry.league,
@@ -2922,6 +3059,11 @@ export function resolveLogEntryCoachAudit(
     gblSetSlotIndex: entry.gblSetSlotIndex,
     gblSetGroupKey: entry.gblSetGroupKey
   });
+  if (rebuilt && entry.coachAudit?.annotations?.length) {
+    const manualNotes = entry.coachAudit.annotations.filter((a) => a.authorRole !== 'auto_engine');
+    if (manualNotes.length > 0) rebuilt.annotations = manualNotes;
+  }
+  return rebuilt;
 }
 
 /**
@@ -3274,19 +3416,22 @@ export function evaluateCounterfactualWhatIfBranches(params: {
       return { wFog: wHind, wHind };
     }
     const revealedPrefix = oppRoster.slice(0, Math.max(1, revealedOppCount));
-    const priors = metaPriors
-      .filter((m) => !revealedPrefix.some((r) => cleanSpeciesKey(r) === cleanSpeciesKey(m)))
-      .slice(0, 6);
+    const priors = selectCorrelatedBacklinePriors(revealedPrefix, metaPriors, normLeague);
     if (priors.length === 0) return { wFog: wHind, wHind };
-    let sum = 0;
-    for (const priorThird of priors) {
+    let wSum = 0;
+    let wTot = 0;
+    for (let pi = 0; pi < priors.length; pi++) {
+      const priorThird = priors[pi];
+      const priorSecond = priors[(pi + 1) % priors.length] || priorThird;
+      const wt = CORRELATED_PRIOR_WEIGHTS[pi] ?? 0.12;
       const assumedRoster =
         revealedPrefix.length === 1
-          ? [revealedPrefix[0], priors[0] || priorThird, priorThird]
+          ? [revealedPrefix[0], priorSecond, priorThird]
           : [revealedPrefix[0], revealedPrefix[1], priorThird];
-      sum += evalAssumedWithCounterSwap(assumedRoster, st, allowCounterSwap);
+      wSum += wt * evalAssumedWithCounterSwap(assumedRoster, st, allowCounterSwap);
+      wTot += wt;
     }
-    return { wFog: Number((sum / priors.length).toFixed(4)), wHind };
+    return { wFog: Number((wSum / Math.max(0.01, wTot)).toFixed(4)), wHind };
   };
 
   const rawBranches: Array<{
@@ -3653,6 +3798,444 @@ export function evaluateCounterfactualWhatIfBranches(params: {
     bestBranchId: bestBranch.id,
     actualBranchId: actualBranch?.id ?? null,
     branches
+  };
+}
+
+/**
+ * Deterministic in-app forward battle simulator for a What-If counterfactual state.
+ * Rolls forward remaining HP, shields, energy, fast/charged cadence & KOs from startSec -> endSec
+ * so callers can draw the delta directly onto the Win-Probability graph without leaving the app.
+ */
+export function simulateWhatIfForwardCurve(params: {
+  myTeam: string[] | BattleQualityTeamInput;
+  oppTeam: string[] | BattleQualityTeamInput;
+  league?: string;
+  startSec: number;
+  endSec: number;
+  anchorActualWFog?: number;
+  anchorActualWHind?: number;
+  branchState: MidBattleCompactState;
+  revealedOppCount?: number;
+  myTeamSlots?: TeamMember[];
+  oppObservedMoves?: CoachObservedOppMoveInput[] | null;
+  ratingsDb?: RatingsLookupDb;
+  metaPool?: string[];
+}): {
+  points: WhatIfProjectedPoint[];
+  projectedEndWinProb: number;
+  immediateWFog: number;
+  immediateWHind: number;
+} {
+  const normLeague = normalizeLeagueKey(params.league);
+  const myParsed = extractTeamTriplet(params.myTeam);
+  const oppParsed = extractTeamTriplet(params.oppTeam);
+  const myLead = myParsed.lead || 'Azumarill';
+  const mySwap = myParsed.swap || myLead;
+  const myClose = myParsed.close || mySwap;
+  const myRoster = [myLead, mySwap, myClose].filter(Boolean);
+  const rawOppRoster = [oppParsed.lead, oppParsed.swap, oppParsed.close].filter(Boolean);
+  const metaPriors = (
+    params.metaPool && params.metaPool.length > 0
+      ? params.metaPool
+      : getLeagueTopMetaSpeciesNames(normLeague, 24)
+  ).slice(0, 12);
+  const oppRoster =
+    rawOppRoster.length >= 3
+      ? rawOppRoster.slice(0, 3)
+      : [
+          ...rawOppRoster,
+          ...metaPriors
+            .filter((m) => !rawOppRoster.some((r) => cleanSpeciesKey(r) === cleanSpeciesKey(m)))
+            .slice(0, Math.max(0, 3 - rawOppRoster.length))
+        ];
+
+  let revOpp = Math.max(
+    1,
+    Math.min(3, Math.round(params.revealedOppCount ?? (rawOppRoster.length >= 3 ? 2 : rawOppRoster.length || 1)))
+  );
+  const startSec = Math.max(0, Number(params.startSec) || 0);
+  const endSec = Math.max(startSec + 1, Number(params.endSec) || startSec + 30);
+
+  const findUserSlot = (sp: string): TeamMember | undefined => {
+    const k = cleanSpeciesKey(sp);
+    return params.myTeamSlots?.find((s) => s.name.toLowerCase() === sp.toLowerCase() || cleanSpeciesKey(s.name) === k);
+  };
+  const findOppObs = (sp: string): CoachObservedOppMoveInput | undefined => {
+    const k = cleanSpeciesKey(sp);
+    return params.oppObservedMoves?.find(
+      (o) => o.species.toLowerCase() === sp.toLowerCase() || cleanSpeciesKey(o.species) === k
+    );
+  };
+
+  const uSpecs = myRoster.map((nm) => resolveCombatantSpecForCoach(nm, normLeague, findUserSlot(nm), null));
+  const oSpecs = oppRoster.map((nm) => resolveCombatantSpecForCoach(nm, normLeague, null, findOppObs(nm)));
+
+  const initSt = normalizeCompactStateForWhatIf(params.branchState);
+  let uIdx = Math.min(initSt.uIdx, Math.max(0, myRoster.length - 1));
+  let oIdx = Math.min(initSt.oIdx, Math.max(0, oppRoster.length - 1));
+  const uHpF = [0, 1, 2].map((i) => (i < myRoster.length ? Math.max(0, Math.min(100, initSt.uHp[i] ?? 0)) : 0));
+  const oHpF = [0, 1, 2].map((i) => (i < oppRoster.length ? Math.max(0, Math.min(100, initSt.oHp[i] ?? 0)) : 0));
+  const uEF = [0, 1, 2].map((i) => (uHpF[i] > 0 ? Math.max(0, Math.min(100, initSt.uE[i] ?? 0)) : 0));
+  const oEF = [0, 1, 2].map((i) => (oHpF[i] > 0 ? Math.max(0, Math.min(100, initSt.oE[i] ?? 0)) : 0));
+  let uSh = clampShieldCount(initSt.uSh);
+  let oSh = clampShieldCount(initSt.oSh);
+  let uSwSec = Math.max(0, initSt.uSwSec);
+  let oSwSec = Math.max(0, initSt.oSwSec);
+
+  if (uHpF[uIdx] <= 0) {
+    uIdx = pickBestAliveSlotIdx(
+      myRoster,
+      uHpF,
+      uIdx,
+      oppRoster[oIdx] || oppRoster[0],
+      uSh,
+      oSh,
+      normLeague,
+      params.ratingsDb
+    );
+  }
+  if (oHpF[oIdx] <= 0) {
+    const aliveO = [0, 1, 2].find((i) => i < oppRoster.length && oHpF[i] > 0);
+    if (aliveO !== undefined) {
+      oIdx = aliveO;
+      revOpp = Math.max(revOpp, oIdx + 1);
+    }
+  }
+
+  const snapshotSt = (): MidBattleCompactState => ({
+    uIdx,
+    oIdx,
+    uHp: uHpF.map((h) => Math.max(0, Math.min(100, Math.round(h)))),
+    oHp: oHpF.map((h) => Math.max(0, Math.min(100, Math.round(h)))),
+    uE: uEF.map((e) => Math.max(0, Math.min(100, Math.round(e)))),
+    oE: oEF.map((e) => Math.max(0, Math.min(100, Math.round(e)))),
+    uSh,
+    oSh,
+    uSwSec: Math.round(uSwSec),
+    oSwSec: Math.round(oSwSec)
+  });
+
+  const round3 = (n: number): number => Number(n.toFixed(3));
+  const evalNow = (st: MidBattleCompactState) =>
+    evaluateFogAndHindsightWinProb({
+      myRoster,
+      oppActualRoster: oppRoster,
+      revealedOppCount: revOpp,
+      state: st,
+      league: normLeague,
+      metaBacklinePriors: metaPriors,
+      ratingsDb: params.ratingsDb,
+      metaPool: params.metaPool
+    });
+
+  const immProb = evalNow(snapshotSt());
+  const points: WhatIfProjectedPoint[] = [
+    {
+      tSec: Number(startSec.toFixed(1)),
+      wFog: round3(
+        typeof params.anchorActualWFog === 'number' && Number.isFinite(params.anchorActualWFog)
+          ? params.anchorActualWFog
+          : immProb.wFog
+      ),
+      wHind: round3(
+        typeof params.anchorActualWHind === 'number' && Number.isFinite(params.anchorActualWHind)
+          ? params.anchorActualWHind
+          : immProb.wHind
+      )
+    },
+    {
+      tSec: Number(Math.min(endSec, startSec + 0.5).toFixed(1)),
+      wFog: round3(immProb.wFog),
+      wHind: round3(immProb.wHind)
+    }
+  ];
+
+  const simSpan = Math.max(24, endSec - startSec);
+  const dtSec = 2.5;
+  const dtTurns = 5;
+  const maxSteps = Math.min(48, Math.ceil(simSpan / dtSec));
+  const mapPlotT = (simEl: number): number => {
+    const plotFrac = Math.max(0, Math.min(1, simEl / simSpan));
+    return Number((startSec + 0.5 + plotFrac * Math.max(0.5, endSec - startSec - 0.5)).toFixed(1));
+  };
+
+  const countAlive = (arr: number[], len: number): number => {
+    let c = 0;
+    for (let i = 0; i < len; i++) if ((arr[i] ?? 0) > 0) c++;
+    return c;
+  };
+  const pickBestOppReplacement = (userMonName: string): number => {
+    const alive = [0, 1, 2].filter((oi) => oi !== oIdx && oi < oppRoster.length && oHpF[oi] > 0);
+    if (alive.length === 0) return oIdx;
+    let bestOi = alive[0];
+    let lowestUserBr = 9999;
+    for (const oi of alive) {
+      const uBr = evaluatePvPokeMatchupRating(
+        userMonName,
+        oppRoster[oi],
+        uSh,
+        oSh,
+        normLeague,
+        params.ratingsDb
+      );
+      if (uBr < lowestUserBr) {
+        lowestUserBr = uBr;
+        bestOi = oi;
+      }
+    }
+    return bestOi;
+  };
+
+  for (let step = 1; step <= maxSteps; step++) {
+    const uAliveCnt = countAlive(uHpF, myRoster.length);
+    const oAliveCnt = countAlive(oHpF, oppRoster.length);
+    if (uAliveCnt === 0 || oAliveCnt === 0) break;
+
+    uSwSec = Math.max(0, uSwSec - dtSec);
+    oSwSec = Math.max(0, oSwSec - dtSec);
+
+    const uSp = uSpecs[uIdx] || uSpecs[0];
+    const oSp = oSpecs[oIdx] || oSpecs[0];
+
+    // Fast-move exchange
+    const uFastDmg = calculateFastDamage(uSp.stats, oSp.stats, uSp.fastMoveName, uSp.isShadow, oSp.isShadow).percentage;
+    const oFastDmg = calculateFastDamage(oSp.stats, uSp.stats, oSp.fastMoveName, oSp.isShadow, uSp.isShadow).percentage;
+    const uHits = dtTurns / Math.max(1, uSp.fastTurns);
+    const oHits = dtTurns / Math.max(1, oSp.fastTurns);
+
+    oHpF[oIdx] = Math.max(0, oHpF[oIdx] - Math.max(0.6, uFastDmg) * uHits);
+    uHpF[uIdx] = Math.max(0, uHpF[uIdx] - Math.max(0.6, oFastDmg) * oHits);
+    uEF[uIdx] = Math.min(100, uEF[uIdx] + uSp.fastEnergy * uHits);
+    oEF[oIdx] = Math.min(100, oEF[oIdx] + oSp.fastEnergy * oHits);
+
+    let eventThisStep = false;
+    if (uHpF[uIdx] <= 0 && oHpF[oIdx] > 0) {
+      uEF[uIdx] = 0;
+      uIdx = pickBestAliveSlotIdx(
+        myRoster,
+        uHpF.map((h) => Math.round(h)),
+        uIdx,
+        oppRoster[oIdx] || oppRoster[0],
+        uSh,
+        oSh,
+        normLeague,
+        params.ratingsDb
+      );
+      eventThisStep = true;
+    } else if (oHpF[oIdx] <= 0 && uHpF[uIdx] > 0) {
+      oEF[oIdx] = 0;
+      oIdx = pickBestOppReplacement(myRoster[uIdx] || myLead);
+      revOpp = Math.max(revOpp, oIdx + 1);
+      eventThisStep = true;
+    } else if (uHpF[uIdx] <= 0 && oHpF[oIdx] <= 0) {
+      uEF[uIdx] = 0;
+      oEF[oIdx] = 0;
+      const nxU = pickBestAliveSlotIdx(
+        myRoster,
+        uHpF.map((h) => Math.round(h)),
+        uIdx,
+        oppRoster[oIdx] || oppRoster[0],
+        uSh,
+        oSh,
+        normLeague,
+        params.ratingsDb
+      );
+      const nxO = pickBestOppReplacement(myRoster[nxU] || myLead);
+      uIdx = nxU;
+      oIdx = nxO;
+      revOpp = Math.max(revOpp, oIdx + 1);
+      eventThisStep = true;
+    }
+
+    if (countAlive(uHpF, myRoster.length) === 0 || countAlive(oHpF, oppRoster.length) === 0) {
+      const koWin = countAlive(oHpF, oppRoster.length) === 0;
+      points.push({
+        tSec: mapPlotT(step * dtSec),
+        wFog: koWin ? 0.99 : 0.01,
+        wHind: koWin ? 0.99 : 0.01
+      });
+      break;
+    }
+
+    // Rational swap/counter-swap if hard-countered & clock ready
+    const curBrNow = evaluatePvPokeMatchupRating(
+      myRoster[uIdx] || myLead,
+      oppRoster[oIdx] || oppRoster[0],
+      uSh,
+      oSh,
+      normLeague,
+      params.ratingsDb
+    );
+    if (uSwSec <= 0 && curBrNow < 385 && countAlive(uHpF, myRoster.length) > 1) {
+      const bestSwapU = pickBestAliveSlotIdx(
+        myRoster,
+        uHpF.map((h) => Math.round(h)),
+        uIdx,
+        oppRoster[oIdx] || oppRoster[0],
+        uSh,
+        oSh,
+        normLeague,
+        params.ratingsDb
+      );
+      if (bestSwapU !== uIdx) {
+        const swBr = evaluatePvPokeMatchupRating(
+          myRoster[bestSwapU],
+          oppRoster[oIdx] || oppRoster[0],
+          uSh,
+          oSh,
+          normLeague,
+          params.ratingsDb
+        );
+        if (swBr >= curBrNow + 95) {
+          uIdx = bestSwapU;
+          uSwSec = 45;
+          eventThisStep = true;
+        }
+      }
+    } else if (oSwSec <= 0 && curBrNow > 615 && countAlive(oHpF, oppRoster.length) > 1) {
+      const bestSwapO = pickBestOppReplacement(myRoster[uIdx] || myLead);
+      if (bestSwapO !== oIdx) {
+        const swBr = evaluatePvPokeMatchupRating(
+          myRoster[uIdx] || myLead,
+          oppRoster[bestSwapO],
+          uSh,
+          oSh,
+          normLeague,
+          params.ratingsDb
+        );
+        if (swBr <= curBrNow - 95) {
+          oIdx = bestSwapO;
+          oSwSec = 45;
+          revOpp = Math.max(revOpp, oIdx + 1);
+          eventThisStep = true;
+        }
+      }
+    }
+
+    // Charged attack resolution (CMP order by effective attack)
+    const uActSp = uSpecs[uIdx] || uSpecs[0];
+    const oActSp = oSpecs[oIdx] || oSpecs[0];
+    const uReady = uEF[uIdx] >= uActSp.cheapestChargedEnergy && uHpF[uIdx] > 0 && oHpF[oIdx] > 0;
+    const oReady = oEF[oIdx] >= oActSp.cheapestChargedEnergy && uHpF[uIdx] > 0 && oHpF[oIdx] > 0;
+    const resolveChargedStrike = (actor: 'user' | 'opp') => {
+      const aSp = actor === 'user' ? uSpecs[uIdx] || uSpecs[0] : oSpecs[oIdx] || oSpecs[0];
+      const dSp = actor === 'user' ? oSpecs[oIdx] || oSpecs[0] : uSpecs[uIdx] || uSpecs[0];
+      const aE = actor === 'user' ? uEF[uIdx] : oEF[oIdx];
+      const affordable = aSp.stats.chargedMoves.filter((m) => (m.energyCost || 50) <= aE);
+      if (affordable.length === 0) return;
+      let chosenMv = affordable[0];
+      let chosenDmg = calculateChargedDamage(aSp.stats, dSp.stats, chosenMv, aSp.isShadow, dSp.isShadow).percentage;
+      for (const mv of affordable) {
+        const dmg = calculateChargedDamage(aSp.stats, dSp.stats, mv, aSp.isShadow, dSp.isShadow).percentage;
+        if (dmg > chosenDmg) {
+          chosenDmg = dmg;
+          chosenMv = mv;
+        }
+      }
+      const mCost = Math.max(35, Math.min(100, chosenMv.energyCost || 45));
+      if (actor === 'user') {
+        uEF[uIdx] = Math.max(0, uEF[uIdx] - mCost);
+        if (oSh > 0 && (chosenDmg >= oHpF[oIdx] * 0.68 || chosenDmg >= 42)) {
+          oSh = clampShieldCount(oSh - 1);
+          oHpF[oIdx] = Math.max(1, oHpF[oIdx] - 1);
+        } else {
+          oHpF[oIdx] = Math.max(0, oHpF[oIdx] - chosenDmg);
+          if (oHpF[oIdx] <= 0) {
+            oEF[oIdx] = 0;
+            oIdx = pickBestOppReplacement(myRoster[uIdx] || myLead);
+            revOpp = Math.max(revOpp, oIdx + 1);
+          }
+        }
+      } else {
+        oEF[oIdx] = Math.max(0, oEF[oIdx] - mCost);
+        if (uSh > 0 && (chosenDmg >= uHpF[uIdx] * 0.68 || chosenDmg >= 42)) {
+          uSh = clampShieldCount(uSh - 1);
+          uHpF[uIdx] = Math.max(1, uHpF[uIdx] - 1);
+        } else {
+          uHpF[uIdx] = Math.max(0, uHpF[uIdx] - chosenDmg);
+          if (uHpF[uIdx] <= 0) {
+            uEF[uIdx] = 0;
+            uIdx = pickBestAliveSlotIdx(
+              myRoster,
+              uHpF.map((h) => Math.round(h)),
+              uIdx,
+              oppRoster[oIdx] || oppRoster[0],
+              uSh,
+              oSh,
+              normLeague,
+              params.ratingsDb
+            );
+          }
+        }
+      }
+      eventThisStep = true;
+    };
+
+    if (uReady && oReady) {
+      const userFirst = (uActSp.stats.baseStats?.atk || 120) >= (oActSp.stats.baseStats?.atk || 120);
+      if (userFirst) {
+        resolveChargedStrike('user');
+        if (uHpF[uIdx] > 0 && oHpF[oIdx] > 0 && oEF[oIdx] >= (oSpecs[oIdx] || oSpecs[0]).cheapestChargedEnergy) {
+          resolveChargedStrike('opp');
+        }
+      } else {
+        resolveChargedStrike('opp');
+        if (uHpF[uIdx] > 0 && oHpF[oIdx] > 0 && uEF[uIdx] >= (uSpecs[uIdx] || uSpecs[0]).cheapestChargedEnergy) {
+          resolveChargedStrike('user');
+        }
+      }
+    } else if (uReady) {
+      resolveChargedStrike('user');
+    } else if (oReady) {
+      resolveChargedStrike('opp');
+    }
+
+    if (countAlive(uHpF, myRoster.length) === 0 || countAlive(oHpF, oppRoster.length) === 0) {
+      const koWin = countAlive(oHpF, oppRoster.length) === 0;
+      points.push({
+        tSec: mapPlotT(step * dtSec),
+        wFog: koWin ? 0.99 : 0.01,
+        wHind: koWin ? 0.99 : 0.01
+      });
+      break;
+    }
+
+    if (eventThisStep || step % 2 === 0 || step === maxSteps) {
+      const ptProb = evalNow(snapshotSt());
+      const tP = mapPlotT(step * dtSec);
+      if (tP > (points[points.length - 1]?.tSec ?? -1) + 0.1) {
+        points.push({
+          tSec: tP,
+          wFog: round3(ptProb.wFog),
+          wHind: round3(ptProb.wHind)
+        });
+      }
+    }
+  }
+
+  const endUAlive = countAlive(uHpF, myRoster.length);
+  const endOAlive = countAlive(oHpF, oppRoster.length);
+  let endProb = immProb.wFog;
+  if (endOAlive === 0) endProb = 1;
+  else if (endUAlive === 0) endProb = 0;
+  else endProb = evalNow(snapshotSt()).wFog;
+
+  const roundedEnd = round3(endProb);
+  if ((points[points.length - 1]?.tSec ?? 0) < endSec - 0.15) {
+    points.push({ tSec: Number(endSec.toFixed(1)), wFog: roundedEnd, wHind: roundedEnd });
+  } else if (points.length > 0) {
+    points[points.length - 1] = {
+      tSec: Number(endSec.toFixed(1)),
+      wFog: roundedEnd,
+      wHind: roundedEnd
+    };
+  }
+
+  return {
+    points,
+    projectedEndWinProb: roundedEnd,
+    immediateWFog: round3(immProb.wFog),
+    immediateWHind: round3(immProb.wHind)
   };
 }
 

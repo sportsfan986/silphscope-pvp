@@ -2537,7 +2537,7 @@
             } catch (e) {}
         }
 
-        let universalOverlayTransparency = false;
+        let universalOverlayTransparency = window.location.search.indexOf("replay=1") !== -1;
         window.setUniversalOverlayTransparency = function(enabled) {
             try {
                 universalOverlayTransparency = !!enabled;
@@ -2546,6 +2546,9 @@
                 }
             } catch (e) {}
         };
+        if (universalOverlayTransparency && document.body) {
+            document.body.classList.add("universal-transparency");
+        }
 
         const DEFAULT_OVERLAY_THEME_ID = "duel_scope_midnight";
         const OVERLAY_THEME_PRESETS = {
@@ -4764,7 +4767,7 @@
                 if (pbCardEl) {
                     const isPreCountdownWaiting = !isReplay && !battleData.isBattleIntroCountdownActive && !battleData.preBattleCountdownDismissed;
                     const pbData = battleData.preBattleLeadAdvice;
-                    const canShowPbCard = isPreCountdownWaiting && !guidedActiveVal && !startBattleMenuOpen && pbData && Array.isArray(pbData.rows) && pbData.rows.length > 0;
+                    const canShowPbCard = isPreCountdownWaiting && !!battleData.partyScannedForUpcomingBattle && !guidedActiveVal && !startBattleMenuOpen && pbData && Array.isArray(pbData.rows) && pbData.rows.length > 0;
                     if (canShowPbCard) {
                         const wasPbHidden = pbCardEl.classList.contains("hidden");
                         pbCardEl.classList.remove("hidden");

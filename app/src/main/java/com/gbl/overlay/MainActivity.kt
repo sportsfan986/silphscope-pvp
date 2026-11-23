@@ -6368,6 +6368,35 @@ class MainActivity : AppCompatActivity() {
             alpha = 250
             pathEffect = android.graphics.DashPathEffect(floatArrayOf(5f * density, 5f * density), 0f)
         }
+        private val blindPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF94A3B8.toInt()
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = 1.45f * density
+            alpha = 225
+            pathEffect = android.graphics.DashPathEffect(floatArrayOf(2.5f * density, 3f * density), 0f)
+        }
+        private val whatIfAreaPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0x3DFBBF24.toInt()
+            style = android.graphics.Paint.Style.FILL
+        }
+        private val whatIfHaloPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF020617.toInt()
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = 3.2f * density
+            alpha = 165
+            pathEffect = android.graphics.DashPathEffect(floatArrayOf(5.5f * density, 3.2f * density), 0f)
+        }
+        private val whatIfLinePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFFBBF24.toInt()
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = 2.2f * density
+            alpha = 255
+            pathEffect = android.graphics.DashPathEffect(floatArrayOf(5.5f * density, 3.2f * density), 0f)
+        }
+        private val whatIfDotPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFFBBF24.toInt()
+            style = android.graphics.Paint.Style.FILL
+        }
         private val fogPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             style = android.graphics.Paint.Style.STROKE
             strokeWidth = 2.4f * density
@@ -6401,9 +6430,13 @@ class MainActivity : AppCompatActivity() {
         private val areaPath = android.graphics.Path()
         private val gapPath = android.graphics.Path()
         private val hindPath = android.graphics.Path()
+        private val blindPath = android.graphics.Path()
+        private val whatIfPath = android.graphics.Path()
+        private val whatIfAreaPath = android.graphics.Path()
 
         private var curve: List<OverlayService.WinProbPoint> = emptyList()
         private var inflections: List<OverlayService.BattleInflectionPoint> = emptyList()
+        private var whatIfCurve: List<OverlayService.WinProbPoint> = emptyList()
         private var maxT: Double = 90.0
         private var showFullCurve: Boolean = true
         private var playheadSec: Double = -1.0
@@ -6420,6 +6453,12 @@ class MainActivity : AppCompatActivity() {
             inflections = newInfs
             maxT = newMaxT.coerceAtLeast(10.0)
             showFullCurve = fullCurve
+            invalidate()
+        }
+
+        fun setWhatIfOverlay(newWhatIfCurve: List<OverlayService.WinProbPoint>, isPositive: Boolean = true) {
+            whatIfCurve = newWhatIfCurve
+            whatIfAreaPaint.color = if (isPositive) 0x3DFBBF24.toInt() else 0x36FB7185.toInt()
             invalidate()
         }
 
@@ -6476,20 +6515,27 @@ class MainActivity : AppCompatActivity() {
                 areaPath.reset()
                 gapPath.reset()
                 hindPath.reset()
+                blindPath.reset()
+                whatIfPath.reset()
+                whatIfAreaPath.reset()
 
+                val hasBlind = curve.any { it.wBlind != null }
                 areaPath.moveTo(tx(curve.first().tSec), midY)
                 for (i in curve.indices) {
                     val pt = curve[i]
                     val px = tx(pt.tSec)
                     val pyFog = ty(pt.wFog)
                     val pyHind = ty(pt.wHind)
+                    val pyBlind = ty(pt.wBlind ?: pt.wFog)
                     if (i == 0) {
                         fogPath.moveTo(px, pyFog)
                         hindPath.moveTo(px, pyHind)
+                        if (hasBlind) blindPath.moveTo(px, pyBlind)
                         gapPath.moveTo(px, pyFog)
                     } else {
                         fogPath.lineTo(px, pyFog)
                         hindPath.lineTo(px, pyHind)
+                        if (hasBlind) blindPath.lineTo(px, pyBlind)
                         gapPath.lineTo(px, pyFog)
                     }
                     areaPath.lineTo(px, pyFog)
@@ -6502,12 +6548,58 @@ class MainActivity : AppCompatActivity() {
                 areaPath.lineTo(tx(curve.last().tSec), midY)
                 areaPath.close()
 
+                fun interpActualFog(tVal: Double): Double {
+                    if (tVal <= curve.first().tSec) return curve.first().wFog
+                    if (tVal >= curve.last().tSec) return curve.last().wFog
+                    for (ci in 1 until curve.size) {
+                        if (curve[ci].tSec >= tVal) {
+                            val p0 = curve[ci - 1]
+                            val p1 = curve[ci]
+                            val span = (p1.tSec - p0.tSec).coerceAtLeast(0.01)
+                            return p0.wFog + ((tVal - p0.tSec) / span) * (p1.wFog - p0.wFog)
+                        }
+                    }
+                    return curve.last().wFog
+                }
+                if (whatIfCurve.size >= 2) {
+                    for (i in whatIfCurve.indices) {
+                        val pt = whatIfCurve[i]
+                        val wx = tx(pt.tSec)
+                        val wy = ty(pt.wFog)
+                        if (i == 0) {
+                            whatIfPath.moveTo(wx, wy)
+                            whatIfAreaPath.moveTo(wx, wy)
+                        } else {
+                            whatIfPath.lineTo(wx, wy)
+                            whatIfAreaPath.lineTo(wx, wy)
+                        }
+                    }
+                    for (i in whatIfCurve.indices.reversed()) {
+                        val pt = whatIfCurve[i]
+                        whatIfAreaPath.lineTo(tx(pt.tSec), ty(interpActualFog(pt.tSec)))
+                    }
+                    whatIfAreaPath.close()
+                }
+
                 canvas.drawPath(areaPath, areaPaint)
                 canvas.drawPath(gapPath, gapPaint)
+                if (whatIfCurve.size >= 2) {
+                    canvas.drawPath(whatIfAreaPath, whatIfAreaPaint)
+                }
                 canvas.drawLine(padH, midY, w - padH, midY, midPaint)
+                if (hasBlind) {
+                    canvas.drawPath(blindPath, blindPaint)
+                }
                 canvas.drawPath(fogPath, fogPaint)
                 canvas.drawPath(hindPath, hindHaloPaint)
                 canvas.drawPath(hindPath, hindPaint)
+                if (whatIfCurve.size >= 2) {
+                    canvas.drawPath(whatIfPath, whatIfHaloPaint)
+                    canvas.drawPath(whatIfPath, whatIfLinePaint)
+                    val endPt = whatIfCurve.last()
+                    canvas.drawCircle(tx(endPt.tSec), ty(endPt.wFog), 3.6f * density, whatIfDotPaint)
+                    canvas.drawCircle(tx(endPt.tSec), ty(endPt.wFog), 3.6f * density, dotStrokePaint)
+                }
 
                 val dotR = 3.8f * density
                 for (inf in inflections) {
@@ -10829,6 +10921,13 @@ class MainActivity : AppCompatActivity() {
                 "\n${entryQuality.badgeLabel} • BMF: ${bmfInt}% • Exec WAE: $waeStr"
             } else ""
 
+            var replayUniversalTrans = true
+            var activeReplayWhatIfSummary: String? = null
+            var activeReplayWhatIfCurvePts: List<OverlayService.WinProbPoint> = emptyList()
+            var activeReplayWhatIfPositive = true
+            var activeReplayWhatIfInfId: String? = null
+            var activeReplayWhatIfBranchId: String? = null
+            var refreshReplayLegendHook: (() -> Unit)? = null
             var pendingTelemetry: OverlayService.Companion.AiTelemetryBattleRecordV510? = null
             val effTierDialog = OverlayService.getEffectiveReplayTierStatic(prefs)
             val cacheOnlySpotlightLogs = loadBattleLogs().map { b ->
@@ -10861,7 +10960,7 @@ class MainActivity : AppCompatActivity() {
             var isReplayAsyncLoading = true
             var userToggledVideoMode = false
             var replayAsyncLoadJob: kotlinx.coroutines.Job? = null
-            var precomputedIoAudit: OverlayService.BattleCoachAuditSummary? = entry.coachAudit?.takeIf { it.schemaVer >= 1 }
+            var precomputedIoAudit: OverlayService.BattleCoachAuditSummary? = entry.coachAudit?.takeIf { it.schemaVer >= 2 }
 
             val replayWebView = android.webkit.WebView(this).apply {
                 settings.javaScriptEnabled = true
@@ -10885,10 +10984,7 @@ class MainActivity : AppCompatActivity() {
                     val activeThemeId = getActiveAppTheme().id
                     val showWatermark = prefs.getBoolean(OverlayService.PREFS_KEY_SHOW_THEME_WATERMARK, true) && getActiveAppTheme().emblemDrawableRes != null
                     val replayTransPct = if (showWatermark) 42 else 18
-                    val universalTrans = prefs.getBoolean(
-                        OverlayService.PREFS_KEY_UNIVERSAL_OVERLAY_TRANSPARENCY,
-                        OverlayService.DEFAULT_UNIVERSAL_OVERLAY_TRANSPARENCY
-                    )
+                    val universalTrans = replayUniversalTrans
                     replayWebView.post {
                         try {
                             replayWebView.evaluateJavascript("if (window.setOverlayTransparencyPct) setOverlayTransparencyPct($replayTransPct);", null)
@@ -11144,19 +11240,19 @@ class MainActivity : AppCompatActivity() {
             transportRow.addView(btnSpeed, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = (4 * density).toInt() })
             transportRow.addView(tvFrameClock)
 
-            val hudControlsRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = android.view.Gravity.CENTER_VERTICAL
+            val hudControlsRow = WrapChipGroup(this).apply {
                 setPadding(0, (5 * density).toInt(), 0, (4 * density).toInt())
             }
             val btnHudMode = TextView(this).apply { text = "👁️ HUD: LIVE"; styleMiniBtn(this, 0xFF0F766E.toInt()) }
             val btnShieldHud = TextView(this).apply { text = "🛡️ Shield: ON"; styleMiniBtn(this, 0xFF059669.toInt()) }
             val btnHudPos = TextView(this).apply { text = "⬆️ Pos: Top"; styleMiniBtn(this, 0xFF1E293B.toInt()) }
             val btnHudAlpha = TextView(this).apply { text = "🔆 50%"; styleMiniBtn(this, 0xFF1E293B.toInt()) }
-            hudControlsRow.addView(btnHudMode, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = (4 * density).toInt() })
-            hudControlsRow.addView(btnShieldHud, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = (4 * density).toInt() })
-            hudControlsRow.addView(btnHudPos, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = (4 * density).toInt() })
+            val btnClearBg = TextView(this).apply { text = "🪟 Clear: ON"; styleMiniBtn(this, 0xFF0F766E.toInt()) }
+            hudControlsRow.addView(btnHudMode)
+            hudControlsRow.addView(btnShieldHud)
+            hudControlsRow.addView(btnHudPos)
             hudControlsRow.addView(btnHudAlpha)
+            hudControlsRow.addView(btnClearBg)
 
             videoControlsBox.visibility = if (isVideoMode) android.view.View.VISIBLE else android.view.View.GONE
             videoControlsBox.addView(seekBar)
@@ -11512,6 +11608,7 @@ class MainActivity : AppCompatActivity() {
                             replayWebView.evaluateJavascript("if (window.setCompactHudShowMatrix) setCompactHudShowMatrix($showMatrixInCompact); if (window.setCompactHudConfig) setCompactHudConfig($cmpJson);", null)
                             replayWebView.evaluateJavascript("if (window.setReplayHudMode) setReplayHudMode('$currentHudMode');", null)
                             replayWebView.evaluateJavascript("if (window.setReplayShieldOverlayEnabled) setReplayShieldOverlayEnabled($isShieldHudEnabled);", null)
+                            replayWebView.evaluateJavascript("if (window.setUniversalOverlayTransparency) setUniversalOverlayTransparency($replayUniversalTrans);", null)
                         } catch (_: Exception) {}
                     }
                 } else {
@@ -11525,6 +11622,7 @@ class MainActivity : AppCompatActivity() {
                         try {
                             replayWebView.evaluateJavascript("if (window.setReplayHudMode) setReplayHudMode('live');", null)
                             replayWebView.evaluateJavascript("if (window.setReplayShieldOverlayEnabled) setReplayShieldOverlayEnabled($isShieldHudEnabled);", null)
+                            replayWebView.evaluateJavascript("if (window.setUniversalOverlayTransparency) setUniversalOverlayTransparency($replayUniversalTrans);", null)
                         } catch (_: Exception) {}
                     }
                 }
@@ -11580,11 +11678,11 @@ class MainActivity : AppCompatActivity() {
                 if (resolvedCoachAudit != null) {
                     precomputedIoAudit = resolvedCoachAudit
                 }
-                if (currentDialogEntry.coachAudit == null && resolvedCoachAudit != null && !hasBackfilledEntryAudit) {
+                if ((currentDialogEntry.coachAudit?.schemaVer ?: 0) < (resolvedCoachAudit?.schemaVer ?: 0) && resolvedCoachAudit != null && !hasBackfilledEntryAudit) {
                     hasBackfilledEntryAudit = true
                     currentDialogEntry = currentDialogEntry.copy(coachAudit = resolvedCoachAudit)
                     val updatedBackfill = loadBattleLogs().map { b ->
-                        if (b.id == entry.id && b.coachAudit == null) b.copy(coachAudit = resolvedCoachAudit) else b
+                        if (b.id == entry.id && (b.coachAudit?.schemaVer ?: 0) < resolvedCoachAudit.schemaVer) b.copy(coachAudit = resolvedCoachAudit) else b
                     }
                     saveBattleLogs(updatedBackfill)
                     if (currentActivePage == "battle_log") {
@@ -11637,6 +11735,22 @@ class MainActivity : AppCompatActivity() {
                             emptyList()
                         }
                         if (shownInflections.isNotEmpty()) {
+                            val inlineDrawerMap = mutableMapOf<String, WrapChipGroup>()
+                            val toggleBtnMap = mutableMapOf<String, TextView>()
+                            val maxCardGraphT = maxOf(
+                                resolvedCoachAudit.winProbCurve.lastOrNull()?.tSec ?: 0.0,
+                                traceSummaryDurationMs / 1000.0,
+                                (traceFrames.lastOrNull()?.videoElapsedMs ?: 0L) / 1000.0,
+                                currentDialogEntry.battleDurationSec ?: 0.0,
+                                10.0
+                            )
+                            fun setChipLook(tv: TextView, bgHex: Int, fgHex: Int) {
+                                tv.setTextColor(fgHex)
+                                tv.background = android.graphics.drawable.GradientDrawable().apply {
+                                    setColor(bgHex)
+                                    cornerRadius = 5f * density
+                                }
+                            }
                             for (inf in shownInflections) {
                                 val dFogPct = (inf.deltaFog * 100.0).roundToInt()
                                 val dHindPct = (inf.deltaHind * 100.0).roundToInt()
@@ -11682,65 +11796,165 @@ class MainActivity : AppCompatActivity() {
                                             }
                                         }
                                     }
-                                    if (dialogVis.canUseInteractiveWhatIf) {
-                                        val btnWhatIf = makeActionChip("🔀 What-If", 0x330284C7, 0xFFBAE6FD.toInt()).apply {
-                                            setOnClickListener {
-                                                val branches: List<OverlayService.WhatIfBranchOptionKt> =
-                                                    OverlayService.evaluateCounterfactualWhatIfBranchesStatic(
+                                    val branchDrawer = WrapChipGroup(this@MainActivity).apply {
+                                        visibility = if (activeReplayWhatIfInfId == inf.id) android.view.View.VISIBLE else android.view.View.GONE
+                                        setPadding(0, (3 * density).toInt(), 0, (2 * density).toInt())
+                                    }
+                                    inlineDrawerMap[inf.id] = branchDrawer
+
+                                    fun renderInlineBranchesForInf(branches: List<OverlayService.WhatIfBranchOptionKt>) {
+                                        branchDrawer.removeAllViews()
+                                        for (b in branches.take(5)) {
+                                            val dF = ((b.deltaVsActualFog) * 100.0).roundToInt()
+                                            val dStr = if (dF >= 0) "+$dF%" else "$dF%"
+                                            val isSel = activeReplayWhatIfInfId == inf.id && activeReplayWhatIfBranchId == b.id
+                                            val bBg = when {
+                                                isSel -> 0xFFD97706.toInt()
+                                                b.isRecommendedBest -> 0x33059669
+                                                b.isActualChoice -> 0x330284C7
+                                                else -> 0xFF1E293B.toInt()
+                                            }
+                                            val bFg = if (isSel) 0xFFFEF3C7.toInt() else 0xFFE2E8F0.toInt()
+                                            val chipLbl = "${if (b.isRecommendedBest) "★ " else if (b.isActualChoice) "▶ " else ""}${b.label} (${(b.wFog * 100.0).roundToInt()}% • $dStr)"
+                                            val bChip = makeActionChip(chipLbl, bBg, bFg).apply {
+                                                setOnClickListener {
+                                                    val pts = OverlayService.simulateWhatIfForwardCurveStatic(
                                                         myTeam = teamMembers.map { it.name },
                                                         oppTeam = replayOpponents,
                                                         league = safeLeague,
-                                                        preState = snap,
+                                                        startSec = inf.tSec,
+                                                        endSec = maxCardGraphT,
+                                                        anchorActualWFog = inf.wBeforeFog,
+                                                        anchorActualWHind = inf.wBeforeHind,
+                                                        branchState = b.resultingState,
                                                         revealedOppCount = replayOpponents.size.coerceIn(1, 3),
-                                                        contextKind = inf.kind,
                                                         myTeamSlots = teamMembers,
                                                         oppObservedMoves = currentDialogEntry.oppObservedMoves
                                                     )
-                                                val msgText = branches.joinToString("\n\n") { b ->
-                                                    val prefix = if (b.isRecommendedBest) "★ " else if (b.isActualChoice) "▶ " else "• "
-                                                    val dF = ((b.deltaVsActualFog) * 100.0).roundToInt()
-                                                    val dStr = if (dF >= 0) "+$dF%" else "$dF%"
-                                                    "$prefix${b.label} — ${(b.wFog * 100.0).roundToInt()}% EV (${(b.wHind * 100.0).roundToInt()}% Hind, $dStr)\n   ${b.detail}"
+                                                    val projEndPct = ((pts.lastOrNull()?.wFog ?: b.wFog) * 100.0).roundToInt()
+                                                    activeReplayWhatIfInfId = inf.id
+                                                    activeReplayWhatIfBranchId = b.id
+                                                    activeReplayWhatIfCurvePts = pts
+                                                    activeReplayWhatIfPositive = b.deltaVsActualFog >= 0.0
+                                                    activeReplayWhatIfSummary = "${b.label} ($dStr → Proj ${projEndPct}%)"
+                                                    winProbSparklineView.setWhatIfOverlay(activeReplayWhatIfCurvePts, activeReplayWhatIfPositive)
+                                                    refreshReplayLegendHook?.invoke()
+                                                    renderInlineBranchesForInf(branches)
                                                 }
-                                                val bestState = branches.firstOrNull()?.resultingState ?: snap
-                                                val dlg = AlertDialog.Builder(this@MainActivity)
-                                                    .setTitle("🔀 What-If Branches @${inf.tSec.roundToInt()}s")
-                                                    .setMessage(msgText)
-                                                    .setPositiveButton("🧪 Open Best in Sim") { _, _ ->
-                                                        val url = OverlayService.buildOpenInSimulatorUrlStatic(
-                                                            league = safeLeague,
-                                                            myTeamSlots = teamMembers,
-                                                            oppTeam = replayOpponents,
-                                                            state = bestState,
-                                                            tSec = inf.tSec
-                                                        )
-                                                        startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)))
-                                                    }
-                                                    .setNegativeButton("Close", null)
-                                                    .show()
-                                                styleThemedAlertDialog(dlg)
                                             }
+                                            branchDrawer.addView(bChip)
                                         }
-                                        val btnOpenSim = makeActionChip("🧪 Open in Sim", 0x3310B981, 0xFFA7F3D0.toInt()).apply {
+                                        val clearChip = makeActionChip("✕ Clear", 0xFF334155.toInt(), 0xFFFCA5A5.toInt()).apply {
                                             setOnClickListener {
-                                                val url = OverlayService.buildOpenInSimulatorUrlStatic(
-                                                    league = safeLeague,
-                                                    myTeamSlots = teamMembers,
-                                                    oppTeam = replayOpponents,
-                                                    state = snap,
-                                                    tSec = inf.tSec
-                                                )
-                                                startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+                                                activeReplayWhatIfInfId = null
+                                                activeReplayWhatIfBranchId = null
+                                                activeReplayWhatIfCurvePts = emptyList()
+                                                activeReplayWhatIfSummary = null
+                                                branchDrawer.visibility = android.view.View.GONE
+                                                toggleBtnMap[inf.id]?.let { btn ->
+                                                    btn.text = "🔀 What-If on Graph"
+                                                    setChipLook(btn, 0x330284C7, 0xFFBAE6FD.toInt())
+                                                }
+                                                winProbSparklineView.setWhatIfOverlay(emptyList(), true)
+                                                refreshReplayLegendHook?.invoke()
                                             }
                                         }
-                                        actionRow.addView(btnWhatIf, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = (5 * density).toInt() })
-                                        actionRow.addView(btnOpenSim)
+                                        branchDrawer.addView(clearChip)
+                                    }
+
+                                    if (dialogVis.canUseInteractiveWhatIf) {
+                                        val isOpenNow = activeReplayWhatIfInfId == inf.id
+                                        val btnWhatIf = makeActionChip(
+                                            if (isOpenNow) "🔀 Hide What-If" else "🔀 What-If on Graph",
+                                            if (isOpenNow) 0x4DF59E0B else 0x330284C7,
+                                            if (isOpenNow) 0xFFFDE68A.toInt() else 0xFFBAE6FD.toInt()
+                                        ).apply {
+                                            setOnClickListener {
+                                                if (activeReplayWhatIfInfId == inf.id) {
+                                                    activeReplayWhatIfInfId = null
+                                                    activeReplayWhatIfBranchId = null
+                                                    activeReplayWhatIfCurvePts = emptyList()
+                                                    activeReplayWhatIfSummary = null
+                                                    branchDrawer.visibility = android.view.View.GONE
+                                                    text = "🔀 What-If on Graph"
+                                                    setChipLook(this, 0x330284C7, 0xFFBAE6FD.toInt())
+                                                    winProbSparklineView.setWhatIfOverlay(emptyList(), true)
+                                                    refreshReplayLegendHook?.invoke()
+                                                } else {
+                                                    for ((otherId, otherDrawer) in inlineDrawerMap) {
+                                                        if (otherId != inf.id) {
+                                                            otherDrawer.visibility = android.view.View.GONE
+                                                            toggleBtnMap[otherId]?.let { ob ->
+                                                                ob.text = "🔀 What-If on Graph"
+                                                                setChipLook(ob, 0x330284C7, 0xFFBAE6FD.toInt())
+                                                            }
+                                                        }
+                                                    }
+                                                    val branches: List<OverlayService.WhatIfBranchOptionKt> =
+                                                        OverlayService.evaluateCounterfactualWhatIfBranchesStatic(
+                                                            myTeam = teamMembers.map { it.name },
+                                                            oppTeam = replayOpponents,
+                                                            league = safeLeague,
+                                                            preState = snap,
+                                                            revealedOppCount = replayOpponents.size.coerceIn(1, 3),
+                                                            contextKind = inf.kind,
+                                                            myTeamSlots = teamMembers,
+                                                            oppObservedMoves = currentDialogEntry.oppObservedMoves
+                                                        )
+                                                    val bestB = branches.firstOrNull { it.isRecommendedBest } ?: branches.firstOrNull()
+                                                    if (bestB != null) {
+                                                        val pts = OverlayService.simulateWhatIfForwardCurveStatic(
+                                                            myTeam = teamMembers.map { it.name },
+                                                            oppTeam = replayOpponents,
+                                                            league = safeLeague,
+                                                            startSec = inf.tSec,
+                                                            endSec = maxCardGraphT,
+                                                            anchorActualWFog = inf.wBeforeFog,
+                                                            anchorActualWHind = inf.wBeforeHind,
+                                                            branchState = bestB.resultingState,
+                                                            revealedOppCount = replayOpponents.size.coerceIn(1, 3),
+                                                            myTeamSlots = teamMembers,
+                                                            oppObservedMoves = currentDialogEntry.oppObservedMoves
+                                                        )
+                                                        val dF = ((bestB.deltaVsActualFog) * 100.0).roundToInt()
+                                                        val dStr = if (dF >= 0) "+$dF%" else "$dF%"
+                                                        val projEndPct = ((pts.lastOrNull()?.wFog ?: bestB.wFog) * 100.0).roundToInt()
+                                                        activeReplayWhatIfInfId = inf.id
+                                                        activeReplayWhatIfBranchId = bestB.id
+                                                        activeReplayWhatIfCurvePts = pts
+                                                        activeReplayWhatIfPositive = bestB.deltaVsActualFog >= 0.0
+                                                        activeReplayWhatIfSummary = "${bestB.label} ($dStr → Proj ${projEndPct}%)"
+                                                        winProbSparklineView.setWhatIfOverlay(activeReplayWhatIfCurvePts, activeReplayWhatIfPositive)
+                                                    }
+                                                    branchDrawer.visibility = android.view.View.VISIBLE
+                                                    text = "🔀 Hide What-If"
+                                                    setChipLook(this, 0x4DF59E0B, 0xFFFDE68A.toInt())
+                                                    renderInlineBranchesForInf(branches)
+                                                    refreshReplayLegendHook?.invoke()
+                                                }
+                                            }
+                                        }
+                                        toggleBtnMap[inf.id] = btnWhatIf
+                                        actionRow.addView(btnWhatIf)
+                                        if (isOpenNow) {
+                                            val branchesOpen = OverlayService.evaluateCounterfactualWhatIfBranchesStatic(
+                                                myTeam = teamMembers.map { it.name },
+                                                oppTeam = replayOpponents,
+                                                league = safeLeague,
+                                                preState = snap,
+                                                revealedOppCount = replayOpponents.size.coerceIn(1, 3),
+                                                contextKind = inf.kind,
+                                                myTeamSlots = teamMembers,
+                                                oppObservedMoves = currentDialogEntry.oppObservedMoves
+                                            )
+                                            renderInlineBranchesForInf(branchesOpen)
+                                        }
                                     } else {
-                                        val btnLocked = makeActionChip("🔒 What-If & Open in Sim (Legend Pro)", 0xFF1E293B.toInt(), 0xFFFBBF24.toInt()).apply {
+                                        val btnLocked = makeActionChip("🔒 Interactive What-If (Legend Pro)", 0xFF1E293B.toInt(), 0xFFFBBF24.toInt()).apply {
                                             setOnClickListener {
                                                 Toast.makeText(
                                                     this@MainActivity,
-                                                    "🧪 Interactive What-If Sandbox & Open-in-Sim require Legend Pro (\$3/\$6)!",
+                                                    "🧪 Interactive In-Graph What-If requires Legend Pro (\$3/\$6)!",
                                                     Toast.LENGTH_LONG
                                                 ).show()
                                             }
@@ -11748,6 +11962,7 @@ class MainActivity : AppCompatActivity() {
                                         actionRow.addView(btnLocked)
                                     }
                                     addView(actionRow)
+                                    addView(branchDrawer)
                                 }
                             }
                             if (resolvedCoachAudit.inflections.size > shownInflections.size) {
@@ -12003,21 +12218,34 @@ class MainActivity : AppCompatActivity() {
                     currentDialogEntry.battleDurationSec ?: 0.0,
                     10.0
                 )
+                refreshReplayLegendHook = {
+                    if (resolvedCoachAudit != null && dialogVis.showFullCurve && graphCurve.size >= 2) {
+                        val hasBlind = graphCurve.any { it.wBlind != null }
+                        val blindTag = if (hasBlind) " · <font color='#94A3B8'>┈┈ Blind</font>" else ""
+                        val whatIfTag = activeReplayWhatIfSummary?.let { s ->
+                            " · <font color='#FBBF24'><b>┈┈ ✨ What-If: ${android.text.Html.escapeHtml(s)}</b></font>"
+                        } ?: ""
+                        tvWinProbLegend.text = android.text.Html.fromHtml(
+                            "<b>📈 FoW Win %:</b> <font color='#34D399'>● &gt;55%</font> · <font color='#38BDF8'>● 45–55%</font> · <font color='#FB7185'>● &lt;45%</font>$blindTag · <font color='#D8B4FE'><b>┈┈ Hindsight</b></font>$whatIfTag",
+                            android.text.Html.FROM_HTML_MODE_LEGACY
+                        )
+                    } else if (resolvedCoachAudit != null && shownInfsForCoach.isNotEmpty()) {
+                        tvWinProbLegend.text = android.text.Html.fromHtml(
+                            "<b>🎯 Turning Point:</b> <font color='#34D399'>● Good</font> · <font color='#F43F5E'>● Leak</font> · <font color='#FACC15'>● RNG</font> · Tap bar to jump",
+                            android.text.Html.FROM_HTML_MODE_LEGACY
+                        )
+                    }
+                }
                 if (resolvedCoachAudit != null && dialogVis.showFullCurve && graphCurve.size >= 2) {
                     winProbGraphSection.visibility = android.view.View.VISIBLE
-                    tvWinProbLegend.text = android.text.Html.fromHtml(
-                        "<b>📈 FoW Win %:</b> <font color='#34D399'>● &gt;55%</font> · <font color='#38BDF8'>● 45–55%</font> · <font color='#FB7185'>● &lt;45%</font> · <font color='#D8B4FE'><b>┈┈ Hindsight (Full Team)</b></font>",
-                        android.text.Html.FROM_HTML_MODE_LEGACY
-                    )
-                    winProbSparklineView.layoutParams.height = (46 * density).toInt()
+                    refreshReplayLegendHook?.invoke()
+                    winProbSparklineView.layoutParams.height = (48 * density).toInt()
                     winProbSparklineView.requestLayout()
                     winProbSparklineView.setGraphData(graphCurve, shownInfsForCoach, maxGraphT, true)
+                    winProbSparklineView.setWhatIfOverlay(activeReplayWhatIfCurvePts, activeReplayWhatIfPositive)
                 } else if (resolvedCoachAudit != null && shownInfsForCoach.isNotEmpty()) {
                     winProbGraphSection.visibility = android.view.View.VISIBLE
-                    tvWinProbLegend.text = android.text.Html.fromHtml(
-                        "<b>🎯 Turning Point:</b> <font color='#34D399'>● Good</font> · <font color='#F43F5E'>● Leak</font> · <font color='#FACC15'>● RNG</font> · Tap bar to jump",
-                        android.text.Html.FROM_HTML_MODE_LEGACY
-                    )
+                    refreshReplayLegendHook?.invoke()
                     winProbSparklineView.layoutParams.height = (26 * density).toInt()
                     winProbSparklineView.requestLayout()
                     winProbSparklineView.setGraphData(emptyList(), shownInfsForCoach, maxGraphT, false)
@@ -12537,6 +12765,12 @@ class MainActivity : AppCompatActivity() {
                 btnHudAlpha.text = "🔆 $hudAlphaPct%"
                 replayWebView.alpha = hudAlphaPct / 100f
             }
+            btnClearBg.setOnClickListener {
+                replayUniversalTrans = !replayUniversalTrans
+                btnClearBg.text = if (replayUniversalTrans) "🪟 Clear: ON" else "🪟 Clear: OFF"
+                styleMiniBtn(btnClearBg, if (replayUniversalTrans) 0xFF0F766E.toInt() else 0xFF334155.toInt())
+                replayWebView.evaluateJavascript("if (window.setUniversalOverlayTransparency) setUniversalOverlayTransparency($replayUniversalTrans);", null)
+            }
 
             btnModeToggle.setOnClickListener {
                 userToggledVideoMode = true
@@ -12564,15 +12798,13 @@ class MainActivity : AppCompatActivity() {
                                 }
                             } catch (_: Exception) {}
                         }
-                        var ioAudit = precomputedIoAudit ?: currentDialogEntry.coachAudit?.takeIf { it.schemaVer >= 1 }
+                        var ioAudit = precomputedIoAudit ?: currentDialogEntry.coachAudit?.takeIf { it.schemaVer >= 2 }
                         if (ioAudit == null) {
                             val evs = pendingTelemetry?.timelineEvents?.takeIf { it.isNotEmpty() }
                                 ?: currentDialogEntry.timelineEvents.takeIf { it.isNotEmpty() }
                                 ?: parsedBundle?.traceSummaryEvents?.takeIf { it.isNotEmpty() }
                                 ?: synthesizeFallbackEventsFromFrames(parsedBundle?.traceFrames.orEmpty())
-                            if (evs.isNotEmpty()) {
-                                ioAudit = OverlayService.resolveEntryCoachAuditStatic(currentDialogEntry, teamMembers, evs)
-                            }
+                            ioAudit = OverlayService.resolveEntryCoachAuditStatic(currentDialogEntry, teamMembers, evs)
                         }
                         withContext(Dispatchers.Main) {
                             if (!replayDialogAlive) return@withContext
@@ -12980,7 +13212,7 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     emptyList()
                 }
-                val ioAudit = entry.coachAudit?.takeIf { it.schemaVer >= 1 }
+                val ioAudit = entry.coachAudit?.takeIf { it.schemaVer >= 2 }
                     ?: OverlayService.resolveEntryCoachAuditStatic(entry, teamMembers, effectiveForAudit)
 
                 withContext(Dispatchers.Main) {
