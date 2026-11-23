@@ -135,7 +135,7 @@ export function computeSharedHorizonTurns(
   userStats: PokemonStats,
   userCustomChargedMoves: string[] | undefined,
   userFastMove: FastMove,
-  enable4ChargedMoves: boolean = false
+  _enable4ChargedMoves: boolean = false
 ): number {
   const oppFastMove = resolveFastMove(oppStats);
   const oppFastTurns = oppFastMove.turns || 2;
@@ -1292,14 +1292,8 @@ export function evaluateDiscreteShieldBattleRating(
   const userSpeciesLower = (myStats.baseSpecies || myStats.speciesId || myStats.name).toLowerCase();
   const oppSpeciesLower = (oppStats.baseSpecies || oppStats.speciesId || oppStats.name).toLowerCase();
 
-  const isUserMorpeko = userSpeciesLower.includes("morpeko");
-  const isOppMorpeko = oppSpeciesLower.includes("morpeko");
   const isUserMimikyu = userSpeciesLower.includes("mimikyu");
   const isOppMimikyu = oppSpeciesLower.includes("mimikyu");
-  const isUserAegislash = userSpeciesLower.includes("aegislash");
-  const isOppAegislash = oppSpeciesLower.includes("aegislash");
-  const isUserCramorant = userSpeciesLower.includes("cramorant");
-  const isOppCramorant = oppSpeciesLower.includes("cramorant");
 
   // Standardized fast move factors matching PvPoke mechanics (no artificial multiplier compounding)
   const computeFastMoveFactors = (

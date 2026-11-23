@@ -23,7 +23,6 @@ import {
   formatFlipCode,
   formatLeagueDisplayLabel,
   formatSpeciesDisplayName,
-  getAvailableMovePoolForPokemon,
   getLeagueCpCap,
   getOpponentShieldFlips,
   getOpponentTierOutliers,
@@ -250,14 +249,6 @@ export function IvLabTab({
     if (!showSpeciesSuggestions) return [];
     return getPokemonAutocompleteSuggestions(speciesQuery, primaryLeague, 16);
   }, [showSpeciesSuggestions, speciesQuery, primaryLeague]);
-
-  const movePool = useMemo(() => {
-    const display = formatSpeciesDisplayName(
-      committedSpecies,
-      candidates[0]?.isShadow ?? false
-    );
-    return getAvailableMovePoolForPokemon(display, primaryLeague);
-  }, [committedSpecies, candidates, primaryLeague]);
 
   const selectSpeciesForMatrix = (rawName: string, targetLeagueOverride?: LeagueType) => {
     const { cleanName, isShadow } = cleanSpeciesNameWithoutShadow(rawName);
@@ -502,13 +493,6 @@ export function IvLabTab({
     if (!showBuiltSuggestions) return [];
     return getPokemonAutocompleteSuggestions(builtSpeciesInput, builtLeague, 14);
   }, [showBuiltSuggestions, builtSpeciesInput, builtLeague]);
-
-  const builtMovePool = useMemo(() => {
-    return getAvailableMovePoolForPokemon(
-      formatSpeciesDisplayName(builtSpeciesInput, builtIsShadow),
-      builtLeague
-    );
-  }, [builtSpeciesInput, builtIsShadow, builtLeague]);
 
   const applyBuiltSpeciesChoice = (rawName: string) => {
     const { cleanName, isShadow } = cleanSpeciesNameWithoutShadow(rawName);

@@ -93,8 +93,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "8.20"
-        const val APP_VERSION_CODE = 1820
+        const val APP_VERSION = "8.21"
+        const val APP_VERSION_CODE = 1821
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -26155,9 +26155,8 @@ class OverlayService : LifecycleService() {
                                 )
                         }
                         .sortedByDescending { it.timestampMs }
-                        .take(25)
-                        .map { b ->
-                            if ((b.coachAudit?.schemaVer ?: 0) < COACH_AUDIT_SCHEMA_VER_KT && b.timelineEvents.isNotEmpty()) {
+                        .mapIndexed { idx, b ->
+                            if (idx < 25 && (b.coachAudit?.schemaVer ?: 0) < COACH_AUDIT_SCHEMA_VER_KT && b.timelineEvents.isNotEmpty()) {
                                 resolveEntryCoachAuditStatic(b, p.pokemon, b.timelineEvents)?.let { audit ->
                                     b.copy(coachAudit = audit)
                                 } ?: b

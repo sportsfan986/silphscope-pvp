@@ -2,6 +2,14 @@
 
 ---
 
+## v8.21 (2026-11-23) — Universal `S_` Shadow Notation, Full-Move Common Leads, All-Time Lead Stats & Companion Cleanup
+
+- **Universal Move-Safe `S_` Shadow Notation (`TeamAndMetaEngine.kt`, `battleQuality.ts`, `overlay.html`, `App.tsx`, `worker.mjs`)**: Standardizes Shadow Pokémon display formatting to **`S_`** (e.g. `S_Typhlosion`, `S_Ampharos`, `S_Moltres (G)`) across Android Strategy Playbook, Pre-Battle/Post-Battle cards, live HUD opponent banners, Web Replay headers, and Cloud DVR `/watch/:shareId` turning points, while keeping move names (`Shadow Ball`, `Shadow Claw`, `Shadow Sneak`, `Shadow Punch`, `Shadow Force`, `Shadow Bone`) untouched.
+- **Pre-Battle Common Leads Line 1 All-Time Stats & Line 2 Adaptive Full Move Names (`OverlayService.kt`, `TeamAndMetaEngine.kt`, `teamAndMetaEngine.ts`, `overlay.html`)**: Passes full matched preset history to compute **all-time overall win % + newest 25-battle (`5`-set) W–L** on Line 1 alongside the priority Pokémon name (e.g., `67% · 2-1`), and frees Line 2 across the full row width (`<= 58` chars) for full fast & charged move names before progressively abbreviating only when needed.
+- **PC & Web Companion Landing/TypeScript Cleanup (`MarketingWebsite.tsx`, `worker.mjs`, `CompanionShell.tsx`, `App.tsx`, `IvLabTab.tsx`, `MathValidatorTab.tsx`, `MetaTab.tsx`)**: Updates download landing & marketing copy for the PC & Web Companion (`?view=teams`) and removes dead browser-overlay/unused symbol references cleanly for zero `tsc` lint issues.
+
+---
+
 ## v8.20 (2026-11-23) — Web PC & Mobile Companion Overhaul, Unified D1 Sync, Built Roster Integration & Custom Coaching Advice
 
 - **DVR-Inspired Companion Shell & Clean Workspace Navigation (`CompanionShell.tsx`, `App.tsx`, `MarketingWebsite.tsx`, `worker.mjs`)**: Overhauls the Web Simulator into the **SilphScope Companion** mirroring `dvr.silphscopepvp.com` with a sticky glass header (`Main Site`, `DVR Vault`, `Help`, collapsible Account/Sync/Theme/ELO/Delta-Bundle drawer), 5 primary tabs (**Teams** default, **Battle Log**, **Meta**, **IV Lab**, **Math Validator**), and a **⚔️ Companion** link on the DVR Vault banner.

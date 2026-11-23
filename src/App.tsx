@@ -1,34 +1,18 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
-  Shield,
-  Zap,
   Target,
   Layers,
-  Settings,
-  Download,
-  Copy,
   Check,
   Plus,
   Trash2,
-  Play,
-  RotateCcw,
-  Smartphone,
-  Eye,
-  Scan,
   Sparkles,
   Info,
-  ChevronDown,
   Swords,
   GripVertical,
   RefreshCw,
   ArrowUp,
   ArrowDown,
-  ArrowLeftRight,
-  BarChart2,
-  Calculator,
-  CheckCircle2,
-  AlertTriangle,
-  Scale
+  ArrowLeftRight
 } from 'lucide-react';
 import {
   POKEMON_DATABASE,
@@ -37,26 +21,14 @@ import {
   TeamMember,
   TeamArchetype,
   LeagueType,
-  GBL_LEAGUES,
-  SHOW6_LEAGUES,
   isBattleFrontierLeague,
   normalizeLeagueName,
   formatLeagueDisplayLabel,
-  calculateTurnAlignment,
   resolveFastMove,
-  resolveChargedMove,
-  calculateFastDamage,
-  calculateChargedDamage,
   calculateShieldMatrix,
   calculateOpponentMoveTimingRows,
   calculateMyMoveTimingRows,
-  getAvailableFormsForPokemon,
-  resolveBestDefaultFormAndShadow,
-  abbrMove5,
   OppCountMode,
-  PokemonStats,
-  PVPOKE_TOP_OPPONENTS,
-  TopOpponentInfo,
   computeEffectiveStatsForLeague,
   getRecommendedMovesForPokemon,
   getLeagueTop3Template,
@@ -65,12 +37,8 @@ import {
   getPokemonAutocompleteSuggestions,
   PokemonAutocompleteOption,
   MatchupTierThresholds,
-  DEFAULT_MATCHUP_TIER_THRESHOLDS,
-  MATCHUP_TIER_THRESHOLDS_STORAGE_KEY,
   getStoredMatchupTierThresholds,
   MachineBrThresholds,
-  DEFAULT_MACHINE_BR_THRESHOLDS,
-  MACHINE_BR_THRESHOLDS_STORAGE_KEY,
   getStoredMachineBrThresholds,
   getSingleSlotBrTierInfo,
   getMachineBrTierInfo,
@@ -83,38 +51,19 @@ import {
   AlternateMovesetSuggestion,
   TeamMovesetOptimizationResult,
   recommendTop3AlternateMovesetsForTeam,
-  evaluateSingleSlotAgainstBlendedMeta,
-  computeBlendedSeasonMeta,
-  getLiveRankingsForLeague,
-  FORM_CHANGE_SPECIAL_POKEMON,
-  getPvPokeStyleKeyMatchupsForPokemon,
-  AEGISLASH_DOUBLE_BONUS_AUDIT,
-  TOP_5_LEAGUE_SPECIES,
-  PvPokeMatchupCardData,
-  KeyMatchupItem,
-  FormChangeComparisonGroup,
-  precomputeTeam9x9ShieldMatrixAgainstMeta,
-  getOverlayRealtime9x9Matchup,
-  PrecomputedTeam9x9State,
   generateAntiMetaTeamOptions,
   formatAntiMetaDefaultTeamName,
   parseFeaturedRankRangeQuery,
   AntiMetaTeamOption,
   AntiMetaTeamBuilderResult,
   COMPETITIVE_ARCHETYPE_PLAYBOOKS,
-  computeTacticalLeadAndSwapRecommendation,
-  TacticalRecommendationResult,
-  scaleBrByHpRatio,
-  inferUnshieldedChargedMoveName,
   AppCombatMode,
   Show6RosterOf6Preset,
   Show6Pick3MatchupResult,
   BlindShow6RosterResult,
-  Show6LiveBacklinePredictionResult,
   parsePokemonListInput,
   evaluateShow6Pick3Matchup,
   generateBlindShow6Roster,
-  predictShow6UnrevealedBackline,
   getDefaultShow6RosterNames,
   INITIAL_SHOW6_ROSTERS_OF_6,
   INITIAL_SHOW6_OPPONENT_ROSTERS_OF_6,
@@ -150,13 +99,10 @@ import {
   setShow6UsageAndCoreWeightPct,
   syncBattleFrontierUsageAndCores,
   getBattleFrontierCountsSummary,
-  BATTLE_FRONTIER_USAGE_MAP,
-  BATTLE_FRONTIER_CORES_MAP,
   recommendShow6RosterSlotUpgrades,
   recommendShow6RosterSlotMovesets,
   Show6SlotUpgradeSuggestion,
   Show6MovesetSuggestion,
-  MostLikelyFormatOpponent6Info,
   getMostLikelyMetaOpponent6ForFormat,
   getAllFormatsMostLikelyMetaOpponent6,
   rescaleTeamMembersForLeague,
@@ -170,36 +116,28 @@ import {
   getEnabledShow6Leagues,
   getForcedGblLeagues,
   getForcedShow6Leagues,
-  isBattleFrontierCupTitle,
-  isCurrentBattleFrontierCup,
   resolveLeagueCpTier,
   matchesTwoTierLeagueFilter,
   getLimitedMetaSheetAliases,
   setLimitedMetaSheetAlias,
   getLeagueCpCap,
-  isExpiredLimitedMeta,
   isOldCupForMode,
   syncLimitedMetaRankings,
   fetchPvPokeLimitedMetasFromGitHub,
   BuiltPokemonEntry,
   findMatchingBuiltPokemon,
-  teamMemberToBuiltPokemon,
-  getAvailableMovePoolForPokemon,
-  type PreBattleLeadAdviceCard,
-  computePreBattleLeadAdviceCard
+  teamMemberToBuiltPokemon
 } from './data/gblData';
 import { PokemonSprite } from './components/PokemonSprite';
 import { MegaMetaText } from './components/MegaBadge';
 import {
   type BattleCoachAuditSummary,
-  BattleQualityMetadata,
   COACH_AUDIT_SCHEMA_VER,
   type BattleTimelineEvent,
   type MidBattleCompactState,
   type SetCoachAuditReport,
   type TeamStrategyPlaybook,
   auditFiveBattleSet,
-  calculateBattleQuality,
   calculateAggregateWAE,
   computeFreeSetSpotlightIdsWeb,
   computeTeamStrategyPlaybook,
@@ -208,9 +146,7 @@ import {
   formatCoachTurningPointChipLabel,
   formatInflectionShortAction,
   formatSetMomentChipLabel,
-  getOptimalThrowTapSequence,
   groupBattlesIntoCoachSetsAcrossDays,
-  groupDayBattlesIntoCoachSets,
   migrateExistingBattleLogs,
   reparseAllCompletedBattleLogs,
   resolveCoachAnnotations,
@@ -225,7 +161,6 @@ import { CompanionShell, type CompanionTabId } from './components/CompanionShell
 import { CLIENT_INGEST_KEY_PUBLIC, executeUnifiedD1VaultSync } from './data/d1VaultSync';
 
 import {
-  renderGblModeLogo,
   renderBattleFrontierLogo,
   renderTierDots,
   type WebBattleLogEntry,
@@ -238,7 +173,6 @@ import {
   WEB_APP_THEMES,
   DEFAULT_APP_THEME_ID,
   normalizeAppThemeId,
-  renderThemeOverlayIcon,
   renderThemeWatermarkSvg
 } from './components/AppThemeAndModels';
 import { MetaTab } from './components/MetaTab';
@@ -252,70 +186,60 @@ import { DocumentationModals } from './components/DocumentationModals';
 import { TeamSyncConflictModal } from './components/TeamSyncConflictModal';
 import {
   applyTeamSyncConflictResolutions,
-  clearTeamOrderStateWeb,
-  computeCanonicalTeamContentSig,
   computeTeamOrderDigest,
   computeVaultTeamsDigest,
-  isUntouchedFactoryPreset,
   loadDeletedTeamMetaWeb,
   loadTeamBaselinesWeb,
   loadTeamOrderStateWeb,
   markLocalTeamOrderChangedWeb,
-  reconcileAllTeamsThreeWay,
   recordLocalTeamDeletionMetaWeb,
   removeLocalTeamDeletionMetaWeb,
   saveDeletedTeamMetaWeb,
   saveTeamBaselinesWeb,
   saveTeamOrderStateWeb,
-  clearTeamBaselinesWeb,
-  type DeletedTeamMetaRecord,
   type TeamDeltaResolutionChoice,
-  type TeamOrderWirePayload,
   type TeamSyncDeltaConflict
 } from './data/teamSyncReconciler';
 import { MarketingWebsite, type MarketingSubpage } from './components/MarketingWebsite';
 export type { WebBattleLogEntry, WebAiTrainingLogRecord, GblSeasonInfo, WebAppThemePalette };
 export { WEB_APP_THEMES, DEFAULT_APP_THEME_ID, normalizeAppThemeId };
-export interface CompactHudConfig {
-  showOppAttacks: boolean;
-  showMyAttacks: boolean;
-  showCoach: boolean;
-  showMatrix: boolean;
-  showPacing: boolean;
-  toolbarMode: 'auto' | 'always' | 'hidden';
-}
-
-const DEFAULT_COMPACT_HUD_CONFIG: CompactHudConfig = {
-  showOppAttacks: true,
-  showMyAttacks: true,
-  showCoach: false,
-  showMatrix: false,
-  showPacing: true,
-  toolbarMode: 'auto'
+// Shared Fast Move Turn Lookup (respecting live PvPoke GameMaster FAST_MOVE_STATS)
+const FAST_MOVE_TURN_LOOKUP: Record<string, number> = {
+  'dragon breath': 1,
+  'sand attack': 1,
+  'quick attack': 2,
+  'lock-on': 1,
+  'lock on': 1,
+  'scratch': 1,
+  'bite': 1,
+  'tackle': 1,
+  'water gun': 1,
+  'lick': 1,
+  'fury cutter': 1,
+  'bug bite': 1,
+  'psywave': 1,
+  'psycho cut': 2,
+  'mud shot': 2,
+  'shadow claw': 2,
+  'counter': 2,
+  'powder snow': 2,
+  'wing attack': 2,
+  'peck': 2,
+  'poison sting': 2,
+  'thunder shock': 2,
+  'metal claw': 2,
+  'fire fang': 2,
+  'dragon tail': 3,
+  'waterfall': 3,
+  'fire spin': 3,
+  'snarl': 3,
+  'charm': 3,
+  'double kick': 3,
+  'gust': 4,
+  'confusion': 4,
+  'volt switch': 4,
+  'incinerate': 5
 };
-
-function parseBoolParam(params: URLSearchParams, key: string): boolean | null {
-  if (!params.has(key)) return null;
-  const v = (params.get(key) || '').trim().toLowerCase();
-  if (v === '1' || v === 'true' || v === 'yes' || v === 'on') return true;
-  if (v === '0' || v === 'false' || v === 'no' || v === 'off') return false;
-  return null;
-}
-
-function hasHudConfigUrlParams(params: URLSearchParams): boolean {
-  return (
-    params.has('hud') ||
-    params.has('cmp') ||
-    params.has('opp') ||
-    params.has('my') ||
-    params.has('coach') ||
-    params.has('matrix') ||
-    params.has('mtx') ||
-    params.has('pace') ||
-    params.has('pacing') ||
-    params.has('tb')
-  );
-}
 
 export default function App() {
   // Site View Router ('marketing' for DVR Vault / Overview / Guide vs 'app' for PC & Mobile Companion)
@@ -324,14 +248,11 @@ export default function App() {
       const path = window.location.pathname.toLowerCase();
       const params = new URLSearchParams(window.location.search);
       const view = (params.get('view') || '').toLowerCase();
-      const isMarketingExplicit =
-        view === 'vault' || view === 'home' || view === 'guide' || view === 'compare' || view === 'live' ||
-        path.endsWith('/vault') || path.endsWith('/home') || path.endsWith('/guide') || path.endsWith('/compare') || path.endsWith('/live');
       const isCompanionView =
         view === 'app' || view === 'simulator' || view === 'teams' || view === 'presets' ||
         view === 'logs' || view === 'battle_log' || view === 'meta' || view === 'iv_lab' ||
         view === 'math' || view === 'math_validator' || view === 'help' || view === 'settings';
-      if (path.endsWith('/app') || isCompanionView || (!isMarketingExplicit && hasHudConfigUrlParams(params))) {
+      if (path.endsWith('/app') || isCompanionView) {
         return 'app';
       }
     } catch {}
@@ -481,7 +402,6 @@ export default function App() {
   };
   const [validatorLeague, setValidatorLeague] = useState<LeagueType>('GREAT LEAGUE');
   const [validatorSubTab, setValidatorSubTab] = useState<'matrix_cards' | 'form_changes' | 'aegislash_audit' | 'cross_validation'>('matrix_cards');
-  const [selectedCardSpecies, setSelectedCardSpecies] = useState<string>('Melmetal');
   const [expandedFormId, setExpandedFormId] = useState<string>('morpeko-forms');
 
   // v7.00 Web Membership Tier, License Unlock & Cloud Vault Theater State
@@ -1137,218 +1057,6 @@ export default function App() {
     } catch {}
   };
 
-  // v6.00 AI Advice HUD Position ("bottom" default for higher visibility vs "top")
-  const [aiAdviceHudPosition, setAiAdviceHudPositionState] = useState<'bottom' | 'top'>(() => {
-    try {
-      const adv = (new URLSearchParams(window.location.search).get('adv') || '').trim().toLowerCase();
-      if (adv === 'top') return 'top';
-      if (adv === 'bottom' || adv === 'bot') return 'bottom';
-      return localStorage.getItem('gbl_ai_advice_hud_position') === 'top' ? 'top' : 'bottom';
-    } catch {
-      return 'bottom';
-    }
-  });
-
-  // Overlay HUD Mode ("compact" default vs "full") & Modular 6-Toggle Compact HUD Customizer
-  const [overlayHudMode, setOverlayHudModeState] = useState<'full' | 'compact'>(() => {
-    try {
-      const params = new URLSearchParams(window.location.search);
-      const rawHud = (params.get('hud') || '').trim().toLowerCase();
-      if (rawHud === 'compact') return 'compact';
-      if (rawHud === 'full' || rawHud === 'live') return 'full';
-      if (
-        params.has('cmp') || params.has('opp') || params.has('my') ||
-        params.has('coach') || params.has('matrix') || params.has('mtx') ||
-        params.has('pace') || params.has('pacing') || params.has('tb')
-      ) {
-        return 'compact';
-      }
-      return localStorage.getItem('gbl_overlay_hud_mode') === 'full' ? 'full' : 'compact';
-    } catch {
-      return 'compact';
-    }
-  });
-
-  const [compactHudConfig, setCompactHudConfigState] = useState<CompactHudConfig>(() => {
-    const cfg: CompactHudConfig = { ...DEFAULT_COMPACT_HUD_CONFIG };
-    try {
-      const savedRaw = localStorage.getItem('gbl_compact_hud_cfg_v2');
-      if (savedRaw) {
-        const parsed = JSON.parse(savedRaw);
-        if (parsed && typeof parsed === 'object') {
-          if (parsed.showOppAttacks !== undefined) cfg.showOppAttacks = !!parsed.showOppAttacks;
-          if (parsed.showMyAttacks !== undefined) cfg.showMyAttacks = !!parsed.showMyAttacks;
-          if (parsed.showCoach !== undefined) cfg.showCoach = !!parsed.showCoach;
-          if (parsed.showMatrix !== undefined) cfg.showMatrix = !!parsed.showMatrix;
-          if (parsed.showPacing !== undefined) cfg.showPacing = !!parsed.showPacing;
-          if (parsed.toolbarMode === 'always' || parsed.toolbarMode === 'hidden' || parsed.toolbarMode === 'auto') {
-            cfg.toolbarMode = parsed.toolbarMode;
-          }
-        }
-      }
-      const params = new URLSearchParams(window.location.search);
-      if (params.has('cmp')) {
-        const cmpRaw = (params.get('cmp') || '').trim().toLowerCase();
-        if (cmpRaw === 'none' || cmpRaw === '') {
-          cfg.showOppAttacks = false;
-          cfg.showMyAttacks = false;
-          cfg.showCoach = false;
-          cfg.showMatrix = false;
-          cfg.showPacing = false;
-        } else {
-          const tokens = new Set(cmpRaw.split(',').map((s) => s.trim()).filter(Boolean));
-          cfg.showOppAttacks = tokens.has('opp');
-          cfg.showMyAttacks = tokens.has('my') || tokens.has('mine');
-          cfg.showCoach = tokens.has('coach');
-          cfg.showMatrix = tokens.has('matrix') || tokens.has('mtx');
-          cfg.showPacing = tokens.has('pace') || tokens.has('pacing');
-        }
-      }
-      const oppOvr = parseBoolParam(params, 'opp');
-      if (oppOvr !== null) cfg.showOppAttacks = oppOvr;
-      const myOvr = parseBoolParam(params, 'my');
-      if (myOvr !== null) cfg.showMyAttacks = myOvr;
-      const coachOvr = parseBoolParam(params, 'coach');
-      if (coachOvr !== null) cfg.showCoach = coachOvr;
-      const mtxOvr = parseBoolParam(params, 'matrix') ?? parseBoolParam(params, 'mtx');
-      if (mtxOvr !== null) cfg.showMatrix = mtxOvr;
-      const paceOvr = parseBoolParam(params, 'pace') ?? parseBoolParam(params, 'pacing');
-      if (paceOvr !== null) cfg.showPacing = paceOvr;
-      const tbParam = (params.get('tb') || '').trim().toLowerCase();
-      if (tbParam === 'auto' || tbParam === 'always' || tbParam === 'hidden') {
-        cfg.toolbarMode = tbParam;
-      }
-    } catch {}
-    return cfg;
-  });
-
-  const [showShieldDecisionOverlay, setShowShieldDecisionOverlayState] = useState<boolean>(() => {
-    try {
-      const shOvr = parseBoolParam(new URLSearchParams(window.location.search), 'sh');
-      if (shOvr !== null) return shOvr;
-      const saved = localStorage.getItem('gbl_show_shield_decision_overlay');
-      return saved === null ? true : saved === 'true';
-    } catch {
-      return true;
-    }
-  });
-  const [simHudShareCopied, setSimHudShareCopied] = useState<boolean>(false);
-
-  const buildSimHudQueryString = (
-    modeVal: 'full' | 'compact',
-    cmpVal: CompactHudConfig,
-    shieldVal: boolean,
-    advVal: 'bottom' | 'top'
-  ) => {
-    const qs = new URLSearchParams();
-    qs.set('view', 'app');
-    if (modeVal === 'compact') {
-      qs.set('hud', 'compact');
-      const cmpList: string[] = [];
-      if (cmpVal.showOppAttacks) cmpList.push('opp');
-      if (cmpVal.showMyAttacks) cmpList.push('my');
-      if (cmpVal.showCoach) cmpList.push('coach');
-      if (cmpVal.showMatrix) cmpList.push('matrix');
-      if (cmpVal.showPacing) cmpList.push('pace');
-      qs.set('cmp', cmpList.length > 0 ? cmpList.join(',') : 'none');
-      if (cmpVal.toolbarMode !== 'auto') qs.set('tb', cmpVal.toolbarMode);
-      qs.set('sh', shieldVal ? '1' : '0');
-    } else {
-      qs.set('hud', 'full');
-      if (!shieldVal) qs.set('sh', '0');
-    }
-    if (advVal === 'top') qs.set('adv', 'top');
-    return qs.toString();
-  };
-
-  const syncSimHudAddressBar = (
-    modeVal: 'full' | 'compact',
-    cmpVal: CompactHudConfig,
-    shieldVal: boolean,
-    advVal: 'bottom' | 'top'
-  ) => {
-    if (siteView !== 'app') return;
-    try {
-      const qStr = buildSimHudQueryString(modeVal, cmpVal, shieldVal, advVal);
-      window.history.replaceState(null, '', `${window.location.pathname}?${qStr}`);
-    } catch {}
-  };
-
-  const handleSetAiAdviceHudPosition = (pos: 'bottom' | 'top') => {
-    setAiAdviceHudPositionState(pos);
-    try {
-      localStorage.setItem('gbl_ai_advice_hud_position', pos);
-    } catch {}
-    syncSimHudAddressBar(overlayHudMode, compactHudConfig, showShieldDecisionOverlay, pos);
-  };
-
-  const handleSetOverlayHudMode = (mode: 'full' | 'compact') => {
-    setOverlayHudModeState(mode);
-    try {
-      localStorage.setItem('gbl_overlay_hud_mode', mode);
-    } catch {}
-    syncSimHudAddressBar(mode, compactHudConfig, showShieldDecisionOverlay, aiAdviceHudPosition);
-  };
-
-  const updateCompactHudConfig = (updater: CompactHudConfig | ((prev: CompactHudConfig) => CompactHudConfig)) => {
-    setCompactHudConfigState((prev) => {
-      const next = typeof updater === 'function' ? updater(prev) : updater;
-      try {
-        localStorage.setItem('gbl_compact_hud_cfg_v2', JSON.stringify(next));
-      } catch {}
-      syncSimHudAddressBar(overlayHudMode, next, showShieldDecisionOverlay, aiAdviceHudPosition);
-      return next;
-    });
-  };
-
-  const applySimulatorCompactPreset = (preset: 'moves_default' | 'minimal' | 'coach_moves' | 'full_lite') => {
-    const next: CompactHudConfig =
-      preset === 'minimal'
-        ? { showOppAttacks: false, showMyAttacks: false, showCoach: true, showMatrix: false, showPacing: true, toolbarMode: 'auto' }
-        : preset === 'coach_moves'
-        ? { showOppAttacks: true, showMyAttacks: false, showCoach: true, showMatrix: false, showPacing: true, toolbarMode: 'auto' }
-        : preset === 'full_lite'
-        ? { showOppAttacks: true, showMyAttacks: true, showCoach: true, showMatrix: true, showPacing: true, toolbarMode: 'auto' }
-        : { ...DEFAULT_COMPACT_HUD_CONFIG };
-    updateCompactHudConfig(next);
-  };
-
-  const handleSetCompactHudShowMatrix = (show: boolean) => {
-    updateCompactHudConfig((prev) => ({ ...prev, showMatrix: show }));
-  };
-
-  const handleSetShowShieldDecisionOverlay = (show: boolean) => {
-    setShowShieldDecisionOverlayState(show);
-    try {
-      localStorage.setItem('gbl_show_shield_decision_overlay', String(show));
-    } catch {}
-    syncSimHudAddressBar(overlayHudMode, compactHudConfig, show, aiAdviceHudPosition);
-  };
-
-  const buildSimulatorHudShareUrl = () => {
-    const origin = typeof window !== 'undefined' ? window.location.origin : 'https://silphscopepvp.com';
-    const path = typeof window !== 'undefined' ? window.location.pathname : '/';
-    const qStr = buildSimHudQueryString(overlayHudMode, compactHudConfig, showShieldDecisionOverlay, aiAdviceHudPosition);
-    return `${origin}${path}?${qStr}`;
-  };
-
-  const handleShareSimulatorHudConfig = () => {
-    const url = buildSimulatorHudShareUrl();
-    try {
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(url).then(() => {
-          setSimHudShareCopied(true);
-          window.setTimeout(() => setSimHudShareCopied(false), 1800);
-        }).catch(() => {
-          window.prompt('Copy HUD Share Link:', url);
-        });
-        return;
-      }
-    } catch {}
-    window.prompt('Copy HUD Share Link:', url);
-  };
-
-  const compactHudShowMatrix = compactHudConfig.showMatrix;
 
   // v6.00 📊 Meta Tab State (Mode-Independent League Selectors, Scope Toggle & Collapsible Drawer Default Collapsed)
   const [metaTabGblLeague, setMetaTabGblLeague] = useState<LeagueType>(() => {
@@ -1406,24 +1114,6 @@ export default function App() {
     } catch {}
     return 0.10;
   });
-  const [limitedStdBlendPctShow6, setLimitedStdBlendPctShow6] = useState<number>(() => {
-    try {
-      const saved = localStorage.getItem('gbl_limited_std_blend_pct_show6');
-      if (saved !== null) {
-        const n = Number(saved);
-        if (!Number.isNaN(n) && n >= 0 && n <= 100) return n;
-      }
-    } catch {}
-    return 25;
-  });
-  const [limitedStdDecayShow6, setLimitedStdDecayShow6] = useState<0.03 | 0.06 | 0.10>(() => {
-    try {
-      const saved = Number(localStorage.getItem('gbl_limited_std_decay_show6'));
-      if (saved === 0.03 || saved === 0.06 || saved === 0.10) return saved;
-    } catch {}
-    return 0.06;
-  });
-
   // Anti-Meta Team Builder State (Team Presets Page: 0, 1, or 2 Featured Pokémon + Multi-Cup -> 5 ABB, 5 ABC & 5 Duo-Core Teams)
   const [showAntiMetaBuilder, setShowAntiMetaBuilder] = useState<boolean>(true);
   const [antiMetaLeague, setAntiMetaLeague] = useState<LeagueType>('GREAT LEAGUE');
@@ -1488,10 +1178,6 @@ export default function App() {
     });
   };
 
-  // Floating Overlay Visibility & Competitive Log-Only Stealth Mode State
-  const [isOverlayVisible, setIsOverlayVisible] = useState(true);
-  const [isLogOnlyStealthMode, setIsLogOnlyStealthMode] = useState(false);
-
   // PvPoke Gamemaster + League Rankings Sync State
   const [isSyncingPvPoke, setIsSyncingPvPoke] = useState(false);
   const [pvPokeSyncStatus, setPvPokeSyncStatus] = useState<string>('Syncing GameMaster & 4 League Rankings...');
@@ -1513,7 +1199,7 @@ export default function App() {
   const [autocompleteHighlightIdx, setAutocompleteHighlightIdx] = useState<number>(0);
 
   // App Setting (Not in Overlay): Opponent Fast Move Count Basis ("my_fasts" default vs "opp_fasts")
-  const [oppCountMode, setOppCountMode] = useState<OppCountMode>(() => {
+  const [oppCountMode] = useState<OppCountMode>(() => {
     try {
       const saved = localStorage.getItem('gbl_opp_count_mode');
       return saved === 'opp_fasts' ? 'opp_fasts' : 'my_fasts';
@@ -1522,15 +1208,9 @@ export default function App() {
     }
   });
 
-  const handleSetOppCountMode = (mode: OppCountMode) => {
-    setOppCountMode(mode);
-    try {
-      localStorage.setItem('gbl_opp_count_mode', mode);
-    } catch {}
-  };
 
   // App Setting: Enable 4 Charged Moves in Overlay (Default: false -> 3 moves)
-  const [enable4ChargedMoves, setEnable4ChargedMoves] = useState<boolean>(() => {
+  const [enable4ChargedMoves] = useState<boolean>(() => {
     try {
       return localStorage.getItem('gbl_enable_4_charged_moves') === 'true';
     } catch {
@@ -1538,349 +1218,8 @@ export default function App() {
     }
   });
 
-  const handleSetEnable4ChargedMoves = (enabled: boolean) => {
-    setEnable4ChargedMoves(enabled);
-    try {
-      localStorage.setItem('gbl_enable_4_charged_moves', String(enabled));
-    } catch {}
-  };
-
-  // App Setting: Disable Battle Toast Messages (Default: false -> Toasts Enabled)
-  const [disableBattleToasts, setDisableBattleToasts] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('gbl_disable_battle_toasts') === 'true';
-    } catch {
-      return false;
-    }
-  });
-
-  const handleSetDisableBattleToasts = (disabled: boolean) => {
-    setDisableBattleToasts(disabled);
-    try {
-      localStorage.setItem('gbl_disable_battle_toasts', String(disabled));
-    } catch {}
-  };
-
-  // App Setting: Show Lead & Swap Tactical Recommendations GUI Row in Overlay (Default: true -> Enabled)
-  const [showTacticalRec, setShowTacticalRec] = useState<boolean>(() => {
-    try {
-      const saved = localStorage.getItem('gbl_show_tactical_rec');
-      return saved === null ? true : saved !== 'false';
-    } catch {
-      return true;
-    }
-  });
-
-  const handleSetShowTacticalRec = (show: boolean) => {
-    setShowTacticalRec(show);
-    try {
-      localStorage.setItem('gbl_show_tactical_rec', String(show));
-    } catch {}
-  };
-
-  // v6.02 One-Time Optimal Scanner Defaults Migration (HP = ON, Energy = ON, 2 Samples, ±2% Tol, 200ms Lead, +1t Offset, Strict Alt Fast, 8% Chip Tol, 4.0s Swap Rollback)
-  const [enableHpTracking, setEnableHpTracking] = useState<boolean>(() => {
-    try {
-      const migrated602 = localStorage.getItem('gbl_v602_scanner_defaults_migrated') === 'true';
-      if (!migrated602) {
-        localStorage.setItem('gbl_v602_scanner_defaults_migrated', 'true');
-        localStorage.setItem('gbl_installed_version_code', '1602');
-        localStorage.setItem('gbl_enable_hp_tracking', 'true');
-        localStorage.setItem('gbl_enable_energy_tracking', 'true');
-        localStorage.setItem('gbl_hp_debounce_samples', '2');
-        localStorage.setItem('gbl_energy_debounce_samples', '2');
-        localStorage.setItem('gbl_proactive_energy_lead_ms', '200');
-        localStorage.setItem('gbl_fast_detect_turn_offset', '1');
-        localStorage.setItem('gbl_alt_fast_detect_strictness', 'strict');
-        localStorage.setItem('gbl_shield_chip_tolerance_pct', '8');
-        localStorage.setItem('gbl_swap_throw_rollback_window_ms', '4000');
-        return true;
-      }
-      const saved = localStorage.getItem('gbl_enable_hp_tracking');
-      return saved === null ? true : saved === 'true';
-    } catch {
-      return true;
-    }
-  });
-
-  const handleSetEnableHpTracking = (enabled: boolean) => {
-    setEnableHpTracking(enabled);
-    try {
-      localStorage.setItem('gbl_enable_hp_tracking', String(enabled));
-    } catch {}
-  };
-
-  const [enableEnergyTracking, setEnableEnergyTracking] = useState<boolean>(() => {
-    try {
-      const saved = localStorage.getItem('gbl_enable_energy_tracking');
-      return saved === null ? true : saved === 'true';
-    } catch {
-      return true;
-    }
-  });
-
-  const handleSetEnableEnergyTracking = (enabled: boolean) => {
-    setEnableEnergyTracking(enabled);
-    try {
-      localStorage.setItem('gbl_enable_energy_tracking', String(enabled));
-    } catch {}
-  };
-
-  // v3.89 Settings: Independent HP Bar Meter Debounce (2..4 matching samples, ±2% HP tolerance)
-  const [hpDebounceSamples, setHpDebounceSamples] = useState<2 | 3 | 4>(() => {
-    try {
-      const saved = Number(localStorage.getItem('gbl_hp_debounce_samples'));
-      if (saved === 2 || saved === 3 || saved === 4) return saved;
-    } catch {}
-    return 2;
-  });
-
-  const updateHpDebounceSamples = (samples: 2 | 3 | 4) => {
-    setHpDebounceSamples(samples);
-    try {
-      localStorage.setItem('gbl_hp_debounce_samples', String(samples));
-    } catch {}
-  };
-
-  // v3.86 Settings: Low-Latency Energy Meter Debounce (2..4 matching samples, ±2% circle fill tolerance) & Live Energy Update Toasts
-  const [energyDebounceSamples, setEnergyDebounceSamples] = useState<2 | 3 | 4>(() => {
-    try {
-      const saved = Number(localStorage.getItem('gbl_energy_debounce_samples'));
-      if (saved === 2 || saved === 3 || saved === 4) return saved;
-    } catch {}
-    return 2;
-  });
-
-  const updateEnergyDebounceSamples = (samples: 2 | 3 | 4) => {
-    setEnergyDebounceSamples(samples);
-    try {
-      localStorage.setItem('gbl_energy_debounce_samples', String(samples));
-    } catch {}
-  };
-
-  // v6.02 Settings: Proactive Fast-Move Energy Lead Time (0ms Off, 200ms Default, 300ms, 400ms) with >500ms 1-Turn Lag Rollback
-  const [proactiveEnergyLeadMs, setProactiveEnergyLeadMs] = useState<0 | 200 | 300 | 400>(() => {
-    try {
-      const saved = localStorage.getItem('gbl_proactive_energy_lead_ms');
-      if (saved !== null) {
-        const num = Number(saved);
-        if (num === 0 || num === 200 || num === 300 || num === 400) return num;
-      }
-    } catch {}
-    return 200;
-  });
-
-  const updateProactiveEnergyLeadMs = (leadMs: 0 | 200 | 300 | 400) => {
-    setProactiveEnergyLeadMs(leadMs);
-    try {
-      localStorage.setItem('gbl_proactive_energy_lead_ms', String(leadMs));
-    } catch {}
-  };
-
-  const [energyUpdateToasts, setEnergyUpdateToasts] = useState<boolean>(() => {
-    try {
-      const saved = localStorage.getItem('gbl_energy_update_toasts');
-      if (saved !== null) return saved === 'true';
-    } catch {}
-    return true;
-  });
-
-  const toggleEnergyUpdateToasts = () => {
-    setEnergyUpdateToasts((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem('gbl_energy_update_toasts', String(next));
-      } catch {}
-      return next;
-    });
-  };
-
-  const [fastDetectTurnOffset, setFastDetectTurnOffset] = useState<0 | 1 | 2 | 3>(() => {
-    try {
-      const saved = localStorage.getItem('gbl_fast_detect_turn_offset');
-      if (saved !== null) {
-        const num = Number(saved);
-        if (num === 0 || num === 1 || num === 2 || num === 3) return num;
-      }
-    } catch {}
-    return 1;
-  });
-
-  const handleSetFastDetectTurnOffset = (offset: 0 | 1 | 2 | 3) => {
-    setFastDetectTurnOffset(offset);
-    try {
-      localStorage.setItem('gbl_fast_detect_turn_offset', String(offset));
-    } catch {}
-  };
-
-  // v6.02 New Scanner Tuning Controls: Alt Fast Strictness, Pre-Zoom Shield Chip Tolerance, Swap-Throw Rollback Window
-  const [altFastDetectStrictness, setAltFastDetectStrictness] = useState<'strict' | 'balanced' | 'aggressive'>(() => {
-    try {
-      const saved = localStorage.getItem('gbl_alt_fast_detect_strictness');
-      if (saved === 'strict' || saved === 'balanced' || saved === 'aggressive') return saved;
-    } catch {}
-    return 'strict';
-  });
-
-  const handleSetAltFastDetectStrictness = (mode: 'strict' | 'balanced' | 'aggressive') => {
-    setAltFastDetectStrictness(mode);
-    try {
-      localStorage.setItem('gbl_alt_fast_detect_strictness', mode);
-    } catch {}
-  };
-
-  const [shieldChipTolerancePct, setShieldChipTolerancePct] = useState<3 | 6 | 8 | 10>(() => {
-    try {
-      const saved = Number(localStorage.getItem('gbl_shield_chip_tolerance_pct'));
-      if (saved === 3 || saved === 6 || saved === 8 || saved === 10) return saved;
-    } catch {}
-    return 8;
-  });
-
-  const handleSetShieldChipTolerancePct = (tol: 3 | 6 | 8 | 10) => {
-    setShieldChipTolerancePct(tol);
-    try {
-      localStorage.setItem('gbl_shield_chip_tolerance_pct', String(tol));
-    } catch {}
-  };
-
-  const [swapThrowRollbackWindowMs, setSwapThrowRollbackWindowMs] = useState<0 | 3000 | 4000 | 5000>(() => {
-    try {
-      const saved = localStorage.getItem('gbl_swap_throw_rollback_window_ms');
-      if (saved !== null) {
-        const num = Number(saved);
-        if (num === 0 || num === 3000 || num === 4000 || num === 5000) return num;
-      }
-    } catch {}
-    return 4000;
-  });
-
-  // v6.06: Haptics & Tactical Vibration Alerts (Synchronized with Swap Clock & Charged Move Blink Indicators)
-  const [hapticMasterEnabled, setHapticMasterEnabled] = useState<boolean>(() => {
-    try {
-      const saved = localStorage.getItem('gbl_haptic_master_enabled');
-      if (saved !== null) return saved === 'true';
-    } catch {}
-    return true;
-  });
-  const [hapticOppSwapEnabled, setHapticOppSwapEnabled] = useState<boolean>(() => {
-    try {
-      const saved = localStorage.getItem('gbl_haptic_opp_swap_enabled');
-      if (saved !== null) return saved === 'true';
-    } catch {}
-    return true;
-  });
-  const [hapticOppSwapWarnSec, setHapticOppSwapWarnSec] = useState<number>(() => {
-    try {
-      const saved = Number(localStorage.getItem('gbl_haptic_opp_swap_warn_sec'));
-      if (saved >= 2 && saved <= 10) return saved;
-    } catch {}
-    return 5;
-  });
-  const [hapticOppChargeWarnEnabled, setHapticOppChargeWarnEnabled] = useState<boolean>(() => {
-    try {
-      const saved = localStorage.getItem('gbl_haptic_opp_charge_warn_enabled');
-      if (saved !== null) return saved === 'true';
-    } catch {}
-    return true;
-  });
-  const [hapticChargeTimingFasts, setHapticChargeTimingFasts] = useState<1 | 2>(() => {
-    try {
-      const saved = Number(localStorage.getItem('gbl_haptic_charge_timing_fasts'));
-      if (saved === 1 || saved === 2) return saved;
-    } catch {}
-    return 1;
-  });
-
-  const triggerWebSinglePulse = () => {
-    try {
-      if (typeof navigator !== 'undefined' && navigator.vibrate) {
-        navigator.vibrate(80);
-      }
-    } catch {}
-  };
-
-  const triggerWebDoublePulse = () => {
-    try {
-      if (typeof navigator !== 'undefined' && navigator.vibrate) {
-        navigator.vibrate([80, 80, 80]);
-      }
-    } catch {}
-  };
-
-  const handleSetSwapThrowRollbackWindowMs = (winMs: 0 | 3000 | 4000 | 5000) => {
-    setSwapThrowRollbackWindowMs(winMs);
-    try {
-      localStorage.setItem('gbl_swap_throw_rollback_window_ms', String(winMs));
-    } catch {}
-  };
-
-  // v3.80 Simulator Interactive State: Opponent Fast Move Confirmation Status & Confirmed Used Opponent Charged Moves
-  const [simOppFastMoveStatus, setSimOppFastMoveStatus] = useState<'unconfirmed' | 'confirmed_standard' | 'confirmed_non_standard'>('unconfirmed');
-  const [simConfirmedOppMoves, setSimConfirmedOppMoves] = useState<string[]>([]);
-
-  const minimizeHoldTimerRef = useRef<number | null>(null);
-  const minimizeHoldTriggeredRef = useRef<boolean>(false);
 
   const [showArchetypePlaybook, setShowArchetypePlaybook] = useState<boolean>(false);
-
-  // App-Level Setting: Overlay Screen Width Scale (50% - 100%, Default 78%, step 2%)
-  const [overlayScalePct, setOverlayScalePct] = useState<number>(() => {
-    try {
-      const saved = Number(localStorage.getItem('gbl_overlay_scale_pct'));
-      if (!Number.isNaN(saved) && saved >= 50 && saved <= 100) {
-        return Math.round(saved / 2) * 2;
-      }
-    } catch {}
-    return 78;
-  });
-
-  const handleSetOverlayScalePct = (pct: number) => {
-    const clamped = Math.max(50, Math.min(100, Math.round(pct / 2) * 2));
-    setOverlayScalePct(clamped);
-    try {
-      localStorage.setItem('gbl_overlay_scale_pct', String(clamped));
-    } catch {}
-  };
-
-  // App-Level Setting: Overlay Background Transparency (0% - 100%, Default 50%, step 2%)
-  const [overlayTransparencyPct, setOverlayTransparencyPct] = useState<number>(() => {
-    try {
-      const migrated = localStorage.getItem('gbl_v702_overlay_transparency_50_migrated');
-      const saved = localStorage.getItem('gbl_overlay_transparency_pct');
-      if (!migrated) {
-        localStorage.setItem('gbl_v702_overlay_transparency_50_migrated', '1');
-        if (saved === null || saved === '72') {
-          localStorage.setItem('gbl_overlay_transparency_pct', '50');
-          return 50;
-        }
-      }
-      if (saved !== null) {
-        const num = Number(saved);
-        if (!Number.isNaN(num) && num >= 0 && num <= 100) {
-          return Math.round(num / 2) * 2;
-        }
-      }
-    } catch {}
-    return 50;
-  });
-
-  const handleSetOverlayTransparencyPct = (pct: number) => {
-    const clamped = Math.max(0, Math.min(100, Math.round(pct / 2) * 2));
-    setOverlayTransparencyPct(clamped);
-    try {
-      localStorage.setItem('gbl_overlay_transparency_pct', String(clamped));
-    } catch {}
-  };
-
-  // App-Level Setting: Universal Overlay Transparency (Default OFF)
-  const [universalOverlayTransparency, setUniversalOverlayTransparency] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('gbl_universal_overlay_transparency') === 'true';
-    } catch {}
-    return false;
-  });
-
   // Cross-subdomain theme cookies (.silphscopepvp.com) for signed-in continuity across App, Marketing & Cloud Vault
   const readSharedThemeCookie = (name: string): string => {
     try {
@@ -1948,12 +1287,10 @@ export default function App() {
 
   const latestThemeRef = useRef<string>(appThemeId);
   const latestWatermarkRef = useRef<boolean>(showThemeWatermark);
-  const latestUniversalTransparencyRef = useRef<boolean>(universalOverlayTransparency);
   const latestGblOrderIdsRef = useRef<string[]>([]);
   const latestShow6OrderIdsRef = useRef<string[]>([]);
   latestThemeRef.current = appThemeId;
   latestWatermarkRef.current = showThemeWatermark;
-  latestUniversalTransparencyRef.current = universalOverlayTransparency;
 
   const scheduleD1TeamOrderPush = (mode: 'gbl' | 'show6', orderedIds: string[], _updatedAtMs: number) => {
     try {
@@ -1966,8 +1303,7 @@ export default function App() {
   const scheduleD1ThemeSettingsPush = (
     nextThemeId: string,
     nextWatermark: boolean,
-    _updatedAtMs: number,
-    _nextUniversalTransparency: boolean = latestUniversalTransparencyRef.current
+    _updatedAtMs: number
   ) => {
     try {
       writeSharedThemeCookies(nextThemeId, nextWatermark);
@@ -2006,15 +1342,6 @@ export default function App() {
       } catch {}
       changed = true;
     }
-    if (Object.prototype.hasOwnProperty.call(pulledSettings, 'B:universal_overlay_transparency')) {
-      const rawUt = String(pulledSettings['B:universal_overlay_transparency'] || '').trim().toLowerCase();
-      const nextUt = rawUt === 'true' || rawUt === '1';
-      setUniversalOverlayTransparency(nextUt);
-      try {
-        localStorage.setItem('gbl_universal_overlay_transparency', String(nextUt));
-      } catch {}
-      changed = true;
-    }
     if (changed) {
       writeSharedThemeCookies(nextT, nextWm);
       if (pulledSettingsUpdAt > 0) {
@@ -2047,15 +1374,6 @@ export default function App() {
     scheduleD1ThemeSettingsPush(latestThemeRef.current, show, nowMs);
   };
 
-  const handleSetUniversalOverlayTransparency = (enabled: boolean) => {
-    const nowMs = Date.now();
-    setUniversalOverlayTransparency(enabled);
-    try {
-      localStorage.setItem('gbl_universal_overlay_transparency', String(enabled));
-      localStorage.setItem(USER_SETTINGS_UPDATED_AT_STORAGE_KEY, String(nowMs));
-    } catch {}
-    scheduleD1ThemeSettingsPush(latestThemeRef.current, latestWatermarkRef.current, nowMs, enabled);
-  };
 
   const activeTheme = useMemo(
     () => WEB_APP_THEMES.find((t) => t.id === appThemeId) || WEB_APP_THEMES[0],
@@ -2106,15 +1424,9 @@ export default function App() {
       const defShow6: LeagueType = 'Battle Frontier (Spectral)';
       setAntiMetaSelectedLeagues([defShow6]);
       setAntiMetaLeague(defShow6);
-      if (selectedOpponentLeague !== 'AUTO' && !isShow6EligibleLeague(selectedOpponentLeague)) {
-        setSelectedOpponentLeague('AUTO');
-      }
     } else {
       setAntiMetaSelectedLeagues(['GREAT LEAGUE']);
       setAntiMetaLeague('GREAT LEAGUE');
-      if (selectedOpponentLeague !== 'AUTO' && isBattleFrontierLeague(selectedOpponentLeague)) {
-        setSelectedOpponentLeague('AUTO');
-      }
     }
     setActiveTeamsCpTierFilter('ALL');
     setActiveTeamsLeagueFilter('ALL');
@@ -2285,31 +1597,8 @@ export default function App() {
   const [showBattlesTrashModal, setShowBattlesTrashModal] = useState<boolean>(false);
   const [showTeamsTrashModal, setShowTeamsTrashModal] = useState<boolean>(false);
   const [undoBanner, setUndoBanner] = useState<{ message: string; onUndo: () => void } | null>(null);
-  const [exportFormatMode, setExportFormatMode] = useState<'GO_BATTLE_LOG' | 'STANDARD'>('GO_BATTLE_LOG');
-  const [tierThresholds, setTierThresholds] = useState<MatchupTierThresholds>(() => getStoredMatchupTierThresholds());
-  const [machineBrThresholds, setMachineBrThresholds] = useState<MachineBrThresholds>(() => getStoredMachineBrThresholds());
-
-  const updateTierThresholds = (next: MatchupTierThresholds) => {
-    setTierThresholds(next);
-    try {
-      localStorage.setItem(MATCHUP_TIER_THRESHOLDS_STORAGE_KEY, JSON.stringify(next));
-    } catch {}
-  };
-
-  const restoreDefaultTierThresholds = () => {
-    updateTierThresholds({ ...DEFAULT_MATCHUP_TIER_THRESHOLDS });
-  };
-
-  const updateMachineBrThresholds = (next: MachineBrThresholds) => {
-    setMachineBrThresholds(next);
-    try {
-      localStorage.setItem(MACHINE_BR_THRESHOLDS_STORAGE_KEY, JSON.stringify(next));
-    } catch {}
-  };
-
-  const restoreDefaultMachineBrThresholds = () => {
-    updateMachineBrThresholds({ ...DEFAULT_MACHINE_BR_THRESHOLDS });
-  };
+  const [tierThresholds] = useState<MatchupTierThresholds>(() => getStoredMatchupTierThresholds());
+  const [machineBrThresholds] = useState<MachineBrThresholds>(() => getStoredMachineBrThresholds());
 
   const triggerUndoBanner = (message: string, onUndo: () => void) => {
     setUndoBanner({ message, onUndo });
@@ -2385,8 +1674,6 @@ export default function App() {
   const [replayUserIdx, setReplayUserIdx] = useState<number>(0);
   const [replayOppIdx, setReplayOppIdx] = useState<number>(0);
   const [replayOppShadow, setReplayOppShadow] = useState<boolean>(false);
-  const [ephemeralSimPreset, setEphemeralSimPreset] = useState<TeamPreset | null>(null);
-  const [hydratedSimBanner, setHydratedSimBanner] = useState<string | null>(null);
   const [activeWhatIfInflectionId, setActiveWhatIfInflectionId] = useState<string | null>(null);
   const [selectedWhatIfBranchId, setSelectedWhatIfBranchId] = useState<string | null>(null);
   const [expandedMoreAltInfIds, setExpandedMoreAltInfIds] = useState<Record<string, boolean>>({});
@@ -2743,52 +2030,6 @@ export default function App() {
     });
   };
 
-  // Overlay Custom Position (Positioned below top header: y=118px, x=8px so it never obscures top opponent HP bar)
-  const [overlayPos, setOverlayPos] = useState<{ x: number; y: number }>({ x: 8, y: 118 });
-
-  // Mouse & Touch drag handling for moving overlay or minimized bubble in simulator
-  const [isDragging, setIsDragging] = useState(false);
-  const [didMoveDuringDrag, setDidMoveDuringDrag] = useState(false);
-  const [dragStart, setDragStart] = useState<{ x: number; y: number; initialOverlayX: number; initialOverlayY: number }>({
-    x: 0,
-    y: 0,
-    initialOverlayX: 8,
-    initialOverlayY: 118
-  });
-
-  const onDragStart = (e: React.MouseEvent | React.TouchEvent) => {
-    const clientX = 'touches' in e ? e.touches[0].clientX : e.clientX;
-    const clientY = 'touches' in e ? e.touches[0].clientY : e.clientY;
-    setIsDragging(true);
-    setDidMoveDuringDrag(false);
-    setDragStart({
-      x: clientX,
-      y: clientY,
-      initialOverlayX: overlayPos.x,
-      initialOverlayY: overlayPos.y
-    });
-  };
-
-  const onDragMove = (e: React.MouseEvent | React.TouchEvent) => {
-    if (!isDragging) return;
-    const clientX = 'touches' in e ? e.touches[0].clientX : e.clientX;
-    const clientY = 'touches' in e ? e.touches[0].clientY : e.clientY;
-    const deltaX = clientX - dragStart.x;
-    const deltaY = clientY - dragStart.y;
-    if (Math.abs(deltaX) > 6 || Math.abs(deltaY) > 6) {
-      setDidMoveDuringDrag(true);
-    }
-    const maxX = 110;
-    const maxY = 440;
-    const newX = Math.max(0, Math.min(dragStart.initialOverlayX + deltaX, maxX));
-    const newY = Math.max(22, Math.min(dragStart.initialOverlayY + deltaY, maxY));
-    setOverlayPos({ x: newX, y: newY });
-  };
-
-  const onDragEnd = () => {
-    setIsDragging(false);
-  };
-
   // Standard GBL Team Presets State (persisted in 'gbl_user_teams_persistent' — strictly Blind 3 PvP teams)
   const [gblPresets, setGblPresets] = useState<TeamPreset[]>(() => {
     const sanitizeGblList = (arr: any[]): TeamPreset[] =>
@@ -2992,22 +2233,17 @@ export default function App() {
   const rawSetSelectedPresetId: React.Dispatch<React.SetStateAction<string>> =
     appCombatMode === 'show6' ? setShow6SelectedPreset3Id : setGblSelectedPresetId;
   const setSelectedPresetId: React.Dispatch<React.SetStateAction<string>> = (action) => {
-    setEphemeralSimPreset(null);
-    setHydratedSimBanner(null);
     rawSetSelectedPresetId(action);
   };
 
   const activePreset = useMemo(() => {
-    const raw =
-      ephemeralSimPreset && appCombatMode === 'gbl'
-        ? ephemeralSimPreset
-        : presets.find((p) => p.id === selectedPresetId) || presets[0] || INITIAL_PRESETS[0];
+    const raw = presets.find((p) => p.id === selectedPresetId) || presets[0] || INITIAL_PRESETS[0];
     if (!raw || !Array.isArray(raw.pokemon)) return raw;
     return {
       ...raw,
       pokemon: raw.pokemon.map((m) => resolveEffectiveMemberForLeague(m, raw.league))
     };
-  }, [presets, selectedPresetId, ephemeralSimPreset, appCombatMode]);
+  }, [presets, selectedPresetId]);
 
   const getEffectiveAssignedLeagues = (preset: TeamPreset): LeagueType[] => {
     const raw = [preset.league, ...(Array.isArray(preset.assignedLeagues) ? preset.assignedLeagues : [])];
@@ -3994,20 +3230,6 @@ export default function App() {
       return getBattleFrontierCountsSummary('Pre-loaded Season 3 Cycle 1');
     }
   });
-  const [showOneBattleDvrBtn, setShowOneBattleDvrBtn] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('gbl_show_one_battle_dvr_btn') === 'true';
-    } catch {
-      return false;
-    }
-  });
-  const [isOneBattleDvrArmed, setIsOneBattleDvrArmed] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('gbl_arm_one_battle_dvr') === 'true';
-    } catch {
-      return false;
-    }
-  });
 
   const handleChangeShow6UsageWeightPct = (val: number) => {
     const clamped = Math.max(0, Math.min(100, Math.round(val)));
@@ -4552,10 +3774,6 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [siteView, appCombatMode, battleLogs.length, activeSeasonBounds.startMs, activeSeasonBounds.endMs]);
 
-  const [reparseBattlesStatus, setReparseBattlesStatus] = useState<string>(
-    'Re-evaluates all logged battles with latest 2.56x dual-type & Shadow 1.2x damage + Win Quality (WAE) metrics'
-  );
-
   const handleReparseAllCompletedBattles = (silent: boolean = false) => {
     const aiTimelineMap = new Map<string, BattleTimelineEvent[]>();
     try {
@@ -4582,11 +3800,6 @@ export default function App() {
       aiTimelineMap
     );
     saveDeletedBattlesTrashToStorage(reparsedTrash);
-    const agg = calculateAggregateWAE(reparsedActive, presets);
-    const timeStr = new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-    setReparseBattlesStatus(
-      `✅ Reparsed ${reparsedActive.length} completed battle(s) at ${timeStr} • Ranked: ${agg.rankedCount} • Exec WAE: ${agg.formatted} • Luck: ${agg.luckFormatted}`
-    );
     if (!silent) {
       try {
         localStorage.setItem('gbl_damage_reparse_version', '500');
@@ -4629,96 +3842,7 @@ export default function App() {
     } catch {}
   }, [presets, appCombatMode]);
 
-  // Battle Simulation State (Fixed Opponent Discovery Order: [1st seen, 2nd seen, 3rd seen])
-  const [activeOpponentKey, setActiveOpponentKey] = useState<string>('Zacian (Crowned)');
-  const [isOpponentShadow, setIsOpponentShadow] = useState<boolean>(false);
-  const [activeUserSlotIndex, setActiveUserSlotIndex] = useState<number>(0);
-  const [userTurnsElapsed, setUserTurnsElapsed] = useState<number>(0);
-  const [oppTurnsElapsed, setOppTurnsElapsed] = useState<number>(0);
-  const [userEnergy, setUserEnergy] = useState<number>(36);
-  const [oppEnergy, setOppEnergy] = useState<number>(40);
-  const [userSlotEnergy, setUserSlotEnergy] = useState<number[]>([36, 0, 0]);
-  const [oppSlotEnergy, setOppSlotEnergy] = useState<number[]>([40, 0, 0]);
-  const [playerSlotEverOnField, setPlayerSlotEverOnField] = useState<boolean[]>([true, false, false]);
-  const [scanHzMode, setScanHzMode] = useState<'2Hz' | '1Hz'>('2Hz');
-  const [scanTurnOffsetMs, setScanTurnOffsetMs] = useState<number>(120);
-  const [userShields, setUserShields] = useState<number>(2);
-  const [oppShields, setOppShields] = useState<number>(2);
-
-  // v2.33 & v3.34: Dual 50s Countdown State Machines, Midpoint Swap Clock, 1st-Frame Provisional / 2nd-Frame Validity Bit & Post-Faint Prompt
-  const [playerSwapEndTimeMs, setPlayerSwapEndTimeMs] = useState<number>(0);
-  const [oppSwapEndTimeMs, setOppSwapEndTimeMs] = useState<number>(0);
-  const [playerPokeballCount, setPlayerPokeballCount] = useState<number>(3);
-  const [oppPokeballCount, setOppPokeballCount] = useState<number>(3);
-  const [playerFaintedSlots, setPlayerFaintedSlots] = useState<boolean[]>([false, false, false]);
-  const [oppFaintedSlots, setOppFaintedSlots] = useState<boolean[]>([false, false, false]);
-  const [userSlotHpPct, setUserSlotHpPct] = useState<number[]>([100, 100, 100]);
-  const [oppSlotHpPct, setOppSlotHpPct] = useState<number[]>([100, 100, 100]);
-  const [isAttackIncomingPrompt, setIsAttackIncomingPrompt] = useState<boolean>(false);
-  const [isPlayerTurnOne, setIsPlayerTurnOne] = useState<boolean>(true);
-  const [isOppTurnOne, setIsOppTurnOne] = useState<boolean>(true);
-  const [isPostFaintPromptActive, setIsPostFaintPromptActive] = useState<boolean>(false);
-  const [lastOppSwitchWasFaint, setLastOppSwitchWasFaint] = useState<boolean>(false);
-  const [lastPlayerSwitchWasFaint, setLastPlayerSwitchWasFaint] = useState<boolean>(false);
-  const [oppSwitchValidityLatched, setOppSwitchValidityLatched] = useState<boolean>(true);
-  const [playerSwitchValidityLatched, setPlayerSwitchValidityLatched] = useState<boolean>(true);
-  const [lastConfirmedOppFrameTimeMs, setLastConfirmedOppFrameTimeMs] = useState<number>(() => Date.now());
-  const [lastConfirmedPlayerFrameTimeMs, setLastConfirmedPlayerFrameTimeMs] = useState<number>(() => Date.now());
-  const [provisionalOppPrevState, setProvisionalOppPrevState] = useState<{
-    prevOppName: string;
-    prevSlotIdx: number;
-    prevSwapEndTimeMs: number;
-    prevLastOppSwitchWasFaint: boolean;
-  } | null>(null);
-  const [nowMs, setNowMs] = useState<number>(() => Date.now());
-  // Phase 2: Clock Synchronization (t_0) & Live Timeline Event Logger
-  const [battleClockAnchorMs, setBattleClockAnchorMs] = useState<number>(() => Date.now());
-  const [battleTimelineEvents, setBattleTimelineEvents] = useState<BattleTimelineEvent[]>([]);
-  const [lastClearedTimelineEvents, setLastClearedTimelineEvents] = useState<BattleTimelineEvent[]>([]);
-  const [lastClearedBattleDurationSec, setLastClearedBattleDurationSec] = useState<number | undefined>(undefined);
-
-  const getRelativeBattleSeconds = (anchorOverrideMs?: number) => {
-    const t0 = anchorOverrideMs ?? battleClockAnchorMs;
-    if (!t0 || t0 <= 0) return 0.0;
-    return Number((Math.max(0, Date.now() - t0) / 1000.0).toFixed(2));
-  };
-
-  const getMidpointSwapStartTimeMs = (lastOldFrameMs: number, firstNewFrameMs: number) => {
-    if (lastOldFrameMs <= 0 || firstNewFrameMs <= lastOldFrameMs || firstNewFrameMs - lastOldFrameMs > 6000) {
-      return firstNewFrameMs;
-    }
-    return Math.round((lastOldFrameMs + firstNewFrameMs) / 2);
-  };
-
-  useEffect(() => {
-    const now = Date.now();
-    if (playerSwapEndTimeMs <= now && oppSwapEndTimeMs <= now) return;
-    setNowMs(now);
-    const timer = setInterval(() => {
-      const tick = Date.now();
-      setNowMs(tick);
-      if (playerSwapEndTimeMs <= tick && oppSwapEndTimeMs <= tick) {
-        clearInterval(timer);
-      }
-    }, 250);
-    return () => clearInterval(timer);
-  }, [playerSwapEndTimeMs, oppSwapEndTimeMs]);
-
-  const playerSwapRemainingSec = Math.max(0, Math.ceil((playerSwapEndTimeMs - nowMs) / 1000));
-  const oppSwapRemainingSec = Math.max(0, Math.ceil((oppSwapEndTimeMs - nowMs) / 1000));
-
-  // Scanned Opponents (Fixed Discovery Order: Slot 0 = 1st Seen, Slot 1 = 2nd Seen, Slot 2 = 3rd Seen)
-  const [scannedOpponents, setScannedOpponents] = useState<string[]>(['Zacian (Crowned)', 'Yveltal', 'Entei']);
-  const [lastClearedOpponents, setLastClearedOpponents] = useState<string[]>([]);
-  const [lastClearedLeadMatchup, setLastClearedLeadMatchup] = useState<'FAVORABLE' | 'NEUTRAL' | 'NEGATIVE'>('NEUTRAL');
-  const [activeOpponentSlotIndex, setActiveOpponentSlotIndex] = useState<number>(0);
-  const [isWaitingOpponent, setIsWaitingOpponent] = useState<boolean>(false);
-  const [isBattleActive, setIsBattleActive] = useState<boolean>(true);
-  const [showOpponentPicker, setShowOpponentPicker] = useState<boolean>(false);
-  const [showStartBattleMenu, setShowStartBattleMenu] = useState<boolean>(false);
-  const [manualLeadMatchupOverride, setManualLeadMatchupOverride] = useState<'FAVORABLE' | 'NEUTRAL' | 'NEGATIVE' | null>(null);
   const [startBattleToast, setStartBattleToast] = useState<string | null>(null);
-  const [selectedOpponentLeague, setSelectedOpponentLeague] = useState<'AUTO' | LeagueType>('AUTO');
 
   // Scrape GBL Season dates from ScrapedDuck API on startup
   useEffect(() => {
@@ -4899,1778 +4023,6 @@ export default function App() {
 
   // Clipboard Copy State
   const [copiedFile, setCopiedFile] = useState(false);
-
-  const getBaseSpeciesKey = (name: string) => {
-    const dbEntry = POKEMON_DATABASE[name];
-    if (dbEntry?.baseSpecies) return dbEntry.baseSpecies.toLowerCase();
-    return name
-      .replace(/^Shadow\s+/i, '')
-      .replace(/^Kanto\s+/i, '')
-      .replace(/^Alolan\s+/i, '')
-      .split(' ')[0]
-      .toLowerCase();
-  };
-
-  // Actions for Overlay: Start Battle (clears opponents & matrix immediately, activates 1 Hz OCR, switches button to Stop Battle)
-  const handleStartBattle = () => {
-    setLastClearedOpponents([]);
-    setLastClearedTimelineEvents([]);
-    setLastClearedBattleDurationSec(undefined);
-    setScannedOpponents([]);
-    setActiveOpponentSlotIndex(0);
-    setIsWaitingOpponent(true);
-    setIsBattleActive(true);
-    setActiveOpponentKey('Waiting...');
-    setIsOpponentShadow(false);
-    setManualLeadMatchupOverride(null);
-    setShowStartBattleMenu(false);
-    setShowOpponentPicker(false);
-    setUserTurnsElapsed(0);
-    setOppTurnsElapsed(0);
-    setUserEnergy(0);
-    setOppEnergy(0);
-    // Phase 2: Reset clock anchor (initialized when opponent lead is recognized) & timeline events
-    setBattleClockAnchorMs(0);
-    setBattleTimelineEvents([]);
-    // v2.33: Reset swap timers, shields, and Pokéball faint state to initial (0s Ready, 3 balls, 2 shields)
-    setPlayerSwapEndTimeMs(0);
-    setOppSwapEndTimeMs(0);
-    setPlayerPokeballCount(3);
-    setOppPokeballCount(3);
-    setUserShields(2);
-    setOppShields(2);
-    setPlayerFaintedSlots([false, false, false]);
-    setOppFaintedSlots([false, false, false]);
-    setUserSlotHpPct([100, 100, 100]);
-    setOppSlotHpPct([100, 100, 100]);
-    setIsAttackIncomingPrompt(false);
-    setIsPlayerTurnOne(true);
-    setIsOppTurnOne(true);
-    setIsPostFaintPromptActive(false);
-    setLastOppSwitchWasFaint(false);
-    setLastPlayerSwitchWasFaint(false);
-    setOppSwitchValidityLatched(true);
-    setPlayerSwitchValidityLatched(true);
-    setProvisionalOppPrevState(null);
-    setLastConfirmedOppFrameTimeMs(Date.now());
-    setLastConfirmedPlayerFrameTimeMs(Date.now());
-  };
-
-  // Stop Battle: pauses battle & opens the Win/Loss log option bar
-  const handleStopBattle = () => {
-    setShowOpponentPicker(false);
-    if (!isWaitingOpponent && scannedOpponents.length > 0) {
-      setLastClearedOpponents([...scannedOpponents]);
-      setLastClearedLeadMatchup(currentLeadMatchup);
-      setLastClearedTimelineEvents([...battleTimelineEvents]);
-      setLastClearedBattleDurationSec(getRelativeBattleSeconds());
-    }
-    setIsBattleActive(false);
-    setShowStartBattleMenu(true);
-  };
-
-  // Dismiss post-stop log bar without logging
-  const handleSkipLoggingStoppedBattle = () => {
-    setShowStartBattleMenu(false);
-    setIsBattleActive(false);
-    setLastClearedOpponents([]);
-    setLastClearedTimelineEvents([]);
-    setLastClearedBattleDurationSec(undefined);
-    setScannedOpponents([]);
-    setActiveOpponentSlotIndex(0);
-    setIsWaitingOpponent(true);
-    setActiveOpponentKey('Waiting...');
-    setIsOpponentShadow(false);
-    setManualLeadMatchupOverride(null);
-    setUserTurnsElapsed(0);
-    setOppTurnsElapsed(0);
-    setUserEnergy(0);
-    setOppEnergy(0);
-    setBattleClockAnchorMs(0);
-    setBattleTimelineEvents([]);
-    setPlayerSwapEndTimeMs(0);
-    setOppSwapEndTimeMs(0);
-    setPlayerPokeballCount(3);
-    setOppPokeballCount(3);
-    setUserShields(2);
-    setOppShields(2);
-    setPlayerFaintedSlots([false, false, false]);
-    setOppFaintedSlots([false, false, false]);
-    setUserSlotHpPct([100, 100, 100]);
-    setOppSlotHpPct([100, 100, 100]);
-    setIsAttackIncomingPrompt(false);
-    setIsPostFaintPromptActive(false);
-    setLastOppSwitchWasFaint(false);
-    setLastPlayerSwitchWasFaint(false);
-    setOppSwitchValidityLatched(true);
-    setPlayerSwitchValidityLatched(true);
-    setProvisionalOppPrevState(null);
-  };
-
-  // Fixed Opponent Discovery Order: [1st seen, 2nd seen, 3rd seen] NEVER reorders when swapping active opponent!
-  const handleSwapActiveOpponent = (rawInputName: string, markProvisionalFrame1: boolean = false) => {
-    const currentLeagueForDefault: LeagueType =
-      selectedOpponentLeague === 'AUTO' ? (activePreset?.league || 'MASTER LEAGUE') : selectedOpponentLeague;
-    const resolvedDefault = resolveBestDefaultFormAndShadow(rawInputName, currentLeagueForDefault);
-    const name = resolvedDefault.formName;
-    setIsOpponentShadow(resolvedDefault.isShadow);
-
-    const nowFrameMs = Date.now();
-    const wasWaiting = isWaitingOpponent;
-    const prevBase = getBaseSpeciesKey(activeOpponentKey);
-    const targetBase = getBaseSpeciesKey(name);
-
-    setActiveOpponentKey(name);
-    setIsWaitingOpponent(false);
-    setIsBattleActive(true);
-    setShowOpponentPicker(false);
-    setShowStartBattleMenu(false);
-    setLastClearedOpponents([]);
-    setOppTurnsElapsed(0);
-    setOppEnergy(0);
-
-    // State Machine:
-    // Turn 1 lead spawn (wasWaiting) starts at 0s Ready and initializes Clock Anchor t_0 = 0.00s.
-    // Subsequent True Tactical Swap (!wasWaiting && species changed && prior slot not fainted) starts at Midpoint(lastOldFrameMs, firstNewFrameMs) + 45s.
-    if (wasWaiting) {
-      setBattleClockAnchorMs(nowFrameMs);
-      setBattleTimelineEvents([]);
-      setOppSwapEndTimeMs(0);
-      setOppPokeballCount(3);
-      setOppFaintedSlots([false, false, false]);
-      setUserSlotHpPct([100, 100, 100]);
-      setOppSlotHpPct([100, 100, 100]);
-      setIsAttackIncomingPrompt(false);
-      setLastOppSwitchWasFaint(false);
-      setOppSwitchValidityLatched(true);
-      setProvisionalOppPrevState(null);
-      setLastConfirmedOppFrameTimeMs(nowFrameMs);
-    } else if (targetBase !== prevBase) {
-      const prevOppMon = scannedOpponents[activeOpponentSlotIndex] || activeOpponentKey;
-      const isFaintSwitch = !!oppFaintedSlots[activeOpponentSlotIndex];
-      const relT = getRelativeBattleSeconds();
-      const midpointStartMs = getMidpointSwapStartTimeMs(lastConfirmedOppFrameTimeMs, nowFrameMs);
-      const userAliveCount = Math.max(1, 3 - playerFaintedSlots.filter(Boolean).length);
-      const oppAliveCount = Math.max(1, 3 - oppFaintedSlots.filter(Boolean).length);
-
-      setProvisionalOppPrevState({
-        prevOppName: prevOppMon,
-        prevSlotIdx: activeOpponentSlotIndex,
-        prevSwapEndTimeMs: oppSwapEndTimeMs,
-        prevLastOppSwitchWasFaint: lastOppSwitchWasFaint
-      });
-      setOppSwitchValidityLatched(!markProvisionalFrame1);
-
-      if (!isFaintSwitch) {
-        const nextEndMs = midpointStartMs + 45000;
-        const nextOppRemSec = Math.max(0, Math.ceil((nextEndMs - nowFrameMs) / 1000));
-        setOppSwapEndTimeMs(nextEndMs);
-        setLastOppSwitchWasFaint(false);
-        setBattleTimelineEvents((prevEv) => [
-          ...prevEv,
-          {
-            type: 'SWAP',
-            actor: 'opp',
-            t: relT,
-            pokemonIn: name,
-            pokemonOut: prevOppMon,
-            userShieldsRemaining: userShields,
-            oppShieldsRemaining: oppShields,
-            recommendedAction: activeTacticalRec?.actionLabel || null,
-            recommendedGoal: activeTacticalRec?.goalText || null,
-            decisionPhase: activeTacticalRec?.phaseBadge || 'OPP_SWAP',
-            recommendedTargetPokemon: activeTacticalRec?.recommendedSwapPokemon || null,
-            playerSwapRemainingSec,
-            oppSwapRemainingSec: nextOppRemSec,
-            userAliveCount,
-            oppAliveCount,
-            lastPlayerSwitchWasFaint,
-            lastOppSwitchWasFaint: false,
-            candidateScores: activeTacticalRec?.candidateScores || null,
-            validityLatched: !markProvisionalFrame1
-          }
-        ]);
-      } else {
-        setLastOppSwitchWasFaint(true);
-        setBattleTimelineEvents((prevEv) => [
-          ...prevEv,
-          {
-            type: 'FAINT',
-            actor: 'opp',
-            t: relT,
-            pokemonFainted: prevOppMon,
-            pokemonIn: name,
-            pokemonOut: prevOppMon,
-            userShieldsRemaining: userShields,
-            oppShieldsRemaining: oppShields,
-            recommendedAction: activeTacticalRec?.actionLabel || null,
-            recommendedGoal: activeTacticalRec?.goalText || null,
-            decisionPhase: 'OPP_FAINT_ENTRY',
-            recommendedTargetPokemon: activeTacticalRec?.recommendedSwapPokemon || null,
-            playerSwapRemainingSec,
-            oppSwapRemainingSec,
-            userAliveCount,
-            oppAliveCount,
-            lastPlayerSwitchWasFaint,
-            lastOppSwitchWasFaint: true,
-            candidateScores: activeTacticalRec?.candidateScores || null,
-            validityLatched: !markProvisionalFrame1
-          }
-        ]);
-      }
-      setLastConfirmedOppFrameTimeMs(nowFrameMs);
-    } else {
-      setOppSwitchValidityLatched(true);
-      setLastConfirmedOppFrameTimeMs(nowFrameMs);
-    }
-    setIsOppTurnOne(false);
-
-    setScannedOpponents((prev) => {
-      const existingIdx = prev.findIndex((n) => getBaseSpeciesKey(n) === targetBase);
-      let resolvedSlot = 0;
-      let nextList = prev;
-      if (existingIdx >= 0) {
-        const updated = [...prev];
-        updated[existingIdx] = name;
-        resolvedSlot = existingIdx;
-        nextList = updated;
-      } else if (prev.length < 3) {
-        const appended = [...prev, name];
-        resolvedSlot = appended.length - 1;
-        nextList = appended;
-      } else {
-        const replaced = [...prev];
-        const targetSlot = Math.max(0, Math.min(activeOpponentSlotIndex, 2));
-        replaced[targetSlot] = name;
-        resolvedSlot = targetSlot;
-        nextList = replaced;
-      }
-      setActiveOpponentSlotIndex(resolvedSlot);
-      setOppFaintedSlots((prevFainted) => {
-        if (!prevFainted[resolvedSlot]) return prevFainted;
-        const nextFainted = [...prevFainted];
-        nextFainted[resolvedSlot] = false;
-        setOppPokeballCount(Math.max(1, 3 - nextFainted.filter(Boolean).length));
-        return nextFainted;
-      });
-      return nextList;
-    });
-  };
-
-  // Latch or Revert a 1st-Frame Provisional Opponent Swap (Frame 2 OCR validation)
-  const handleLatchOrRevertProvisionalOppSwap = (confirmLatch: boolean) => {
-    if (confirmLatch) {
-      setOppSwitchValidityLatched(true);
-      setProvisionalOppPrevState(null);
-      setBattleTimelineEvents((prevEv) => {
-        if (prevEv.length === 0) return prevEv;
-        const updated = [...prevEv];
-        updated[updated.length - 1] = {
-          ...updated[updated.length - 1],
-          validityLatched: true
-        };
-        return updated;
-      });
-      setStartBattleToast('✓ Frame 2 OCR Confirmed: Swap Validity Latched');
-      setTimeout(() => setStartBattleToast(null), 1600);
-    } else if (provisionalOppPrevState) {
-      setActiveOpponentKey(provisionalOppPrevState.prevOppName);
-      setActiveOpponentSlotIndex(provisionalOppPrevState.prevSlotIdx);
-      setOppSwapEndTimeMs(provisionalOppPrevState.prevSwapEndTimeMs);
-      setLastOppSwitchWasFaint(provisionalOppPrevState.prevLastOppSwitchWasFaint);
-      setOppSwitchValidityLatched(true);
-      setProvisionalOppPrevState(null);
-      setBattleTimelineEvents((prevEv) => prevEv.slice(0, -1));
-      setStartBattleToast('↩ Frame 2 OCR Reverted 1-Frame Glitch (Timer Restored)');
-      setTimeout(() => setStartBattleToast(null), 1800);
-    }
-  };
-
-  // Player Lead/Roster Switch with Resurrection Guard & Recommendation Adherence Tracking
-  const handleSelectUserSlot = (slotIdx: number) => {
-    const nowFrameMs = Date.now();
-    if (playerFaintedSlots[slotIdx]) {
-      setPlayerFaintedSlots((prev) => {
-        const next = [...prev];
-        next[slotIdx] = false;
-        setPlayerPokeballCount(Math.max(1, 3 - next.filter(Boolean).length));
-        return next;
-      });
-    }
-    if (slotIdx === activeUserSlotIndex && !isPostFaintPromptActive) return;
-    const isPrevFainted = isPostFaintPromptActive || !!playerFaintedSlots[activeUserSlotIndex];
-    const prevUserMon = activePreset?.pokemon[activeUserSlotIndex]?.name || '';
-    const nextUserMon = activePreset?.pokemon[slotIdx]?.name || '';
-    const recSlot = activeTacticalRec?.recommendedSwapSlotIndex;
-    const followedRec =
-      recSlot !== null && recSlot !== undefined
-        ? recSlot === slotIdx
-        : activeTacticalRec?.actionLabel?.toUpperCase().includes('SWAP') ||
-          activeTacticalRec?.actionLabel?.toUpperCase().includes('SEND IN')
-        ? true
-        : false;
-    const userAliveCount = Math.max(1, 3 - playerFaintedSlots.filter(Boolean).length);
-    const oppAliveCount = Math.max(1, 3 - oppFaintedSlots.filter(Boolean).length);
-
-    if (!isWaitingOpponent) {
-      const relT = getRelativeBattleSeconds();
-      if (!isPrevFainted) {
-        const midpointStartMs = getMidpointSwapStartTimeMs(lastConfirmedPlayerFrameTimeMs, nowFrameMs);
-        const nextEndMs = midpointStartMs + 45000;
-        const nextPlayerRemSec = Math.max(0, Math.ceil((nextEndMs - nowFrameMs) / 1000));
-        setPlayerSwapEndTimeMs(nextEndMs);
-        setLastPlayerSwitchWasFaint(false);
-        setBattleTimelineEvents((prevEv) => [
-          ...prevEv,
-          {
-            type: 'SWAP',
-            actor: 'user',
-            t: relT,
-            pokemonIn: nextUserMon,
-            pokemonOut: prevUserMon,
-            userShieldsRemaining: userShields,
-            oppShieldsRemaining: oppShields,
-            recommendedAction: activeTacticalRec?.actionLabel || null,
-            recommendedGoal: activeTacticalRec?.goalText || null,
-            decisionPhase: activeTacticalRec?.phaseBadge || 'MID_GAME',
-            recommendedTargetPokemon: activeTacticalRec?.recommendedSwapPokemon || null,
-            playerSwapRemainingSec: nextPlayerRemSec,
-            oppSwapRemainingSec,
-            userAliveCount,
-            oppAliveCount,
-            lastPlayerSwitchWasFaint: false,
-            lastOppSwitchWasFaint,
-            candidateScores: activeTacticalRec?.candidateScores || null,
-            followedRecommendation: followedRec,
-            validityLatched: true
-          }
-        ]);
-      } else {
-        setLastPlayerSwitchWasFaint(true);
-        setBattleTimelineEvents((prevEv) => [
-          ...prevEv,
-          {
-            type: 'FAINT',
-            actor: 'user',
-            t: relT,
-            pokemonFainted: prevUserMon,
-            pokemonIn: nextUserMon,
-            pokemonOut: prevUserMon,
-            userShieldsRemaining: userShields,
-            oppShieldsRemaining: oppShields,
-            recommendedAction: activeTacticalRec?.actionLabel || null,
-            recommendedGoal: activeTacticalRec?.goalText || null,
-            decisionPhase: isPostFaintPromptActive ? 'POST_FAINT_SWAP' : activeTacticalRec?.phaseBadge || 'POST_FAINT_SWAP',
-            recommendedTargetPokemon: activeTacticalRec?.recommendedSwapPokemon || null,
-            playerSwapRemainingSec,
-            oppSwapRemainingSec,
-            userAliveCount,
-            oppAliveCount,
-            lastPlayerSwitchWasFaint: true,
-            lastOppSwitchWasFaint,
-            candidateScores: activeTacticalRec?.candidateScores || null,
-            followedRecommendation: followedRec,
-            validityLatched: true
-          }
-        ]);
-      }
-    }
-    setLastConfirmedPlayerFrameTimeMs(nowFrameMs);
-    setPlayerSwitchValidityLatched(true);
-    setIsPostFaintPromptActive(false);
-    setIsPlayerTurnOne(false);
-    setPlayerSlotEverOnField((prev) => {
-      if (prev[slotIdx]) return prev;
-      const next = [...prev];
-      next[slotIdx] = true;
-      return next;
-    });
-    setActiveUserSlotIndex(slotIdx);
-  };
-
-  const handleSimulatePlayerSwap = () => {
-    const nowFrameMs = Date.now();
-    const liveNext = [1, 2].map((offset) => (activeUserSlotIndex + offset) % 3).find((idx) => !playerFaintedSlots[idx]);
-    const nextSlot = liveNext !== undefined ? liveNext : (activeUserSlotIndex + 1) % 3;
-    const prevUserMon = activePreset?.pokemon[activeUserSlotIndex]?.name || 'Lead';
-    const nextUserMon = activePreset?.pokemon[nextSlot]?.name || 'Swap';
-    const midpointStartMs = getMidpointSwapStartTimeMs(lastConfirmedPlayerFrameTimeMs, nowFrameMs);
-    const nextEndMs = midpointStartMs + 45000;
-    const followedRec = activeTacticalRec?.recommendedSwapSlotIndex === nextSlot;
-
-    setPlayerFaintedSlots((prev) => {
-      if (!prev[nextSlot] && !prev[activeUserSlotIndex]) return prev;
-      const next = [...prev];
-      next[nextSlot] = false;
-      next[activeUserSlotIndex] = false;
-      setPlayerPokeballCount(Math.max(1, 3 - next.filter(Boolean).length));
-      return next;
-    });
-    if (!isWaitingOpponent) {
-      const relT = getRelativeBattleSeconds();
-      setBattleTimelineEvents((prevEv) => [
-        ...prevEv,
-        {
-          type: 'SWAP',
-          actor: 'user',
-          t: relT,
-          pokemonIn: nextUserMon,
-          pokemonOut: prevUserMon,
-          userShieldsRemaining: userShields,
-          oppShieldsRemaining: oppShields,
-          recommendedAction: activeTacticalRec?.actionLabel || null,
-          recommendedGoal: activeTacticalRec?.goalText || null,
-          decisionPhase: activeTacticalRec?.phaseBadge || 'MID_GAME',
-          recommendedTargetPokemon: activeTacticalRec?.recommendedSwapPokemon || null,
-          playerSwapRemainingSec: 45,
-          oppSwapRemainingSec,
-          userAliveCount: Math.max(1, 3 - playerFaintedSlots.filter(Boolean).length),
-          oppAliveCount: Math.max(1, 3 - oppFaintedSlots.filter(Boolean).length),
-          lastPlayerSwitchWasFaint: false,
-          lastOppSwitchWasFaint,
-          candidateScores: activeTacticalRec?.candidateScores || null,
-          followedRecommendation: followedRec,
-          validityLatched: true
-        }
-      ]);
-    }
-    setPlayerSwapEndTimeMs(nextEndMs);
-    setLastConfirmedPlayerFrameTimeMs(nowFrameMs);
-    setLastPlayerSwitchWasFaint(false);
-    setIsPostFaintPromptActive(false);
-    setIsPlayerTurnOne(false);
-    setActiveUserSlotIndex(nextSlot);
-    setStartBattleToast(`Player Tactical Swap -> ${nextUserMon} (Midpoint 45s timer)`);
-    setTimeout(() => setStartBattleToast(null), 1800);
-  };
-
-  const handleSimulateOpponentSwap = (provisionalFrame1Only: boolean = false) => {
-    const nowFrameMs = Date.now();
-    const midpointStartMs = getMidpointSwapStartTimeMs(lastConfirmedOppFrameTimeMs, nowFrameMs);
-    const nextEndMs = midpointStartMs + 45000;
-    if (scannedOpponents.length > 1) {
-      const len = scannedOpponents.length;
-      const liveNext = [1, 2]
-        .map((offset) => (activeOpponentSlotIndex + offset) % len)
-        .find((idx) => !oppFaintedSlots[idx]);
-      const nextSlot = liveNext !== undefined ? liveNext : (activeOpponentSlotIndex + 1) % len;
-      const prevOppMon = scannedOpponents[activeOpponentSlotIndex] || activeOpponentKey;
-      const nextOppMon = scannedOpponents[nextSlot];
-      setProvisionalOppPrevState({
-        prevOppName: prevOppMon,
-        prevSlotIdx: activeOpponentSlotIndex,
-        prevSwapEndTimeMs: oppSwapEndTimeMs,
-        prevLastOppSwitchWasFaint: lastOppSwitchWasFaint
-      });
-      setOppSwitchValidityLatched(!provisionalFrame1Only);
-      setOppFaintedSlots((prev) => {
-        if (!prev[nextSlot] && !prev[activeOpponentSlotIndex]) return prev;
-        const next = [...prev];
-        next[nextSlot] = false;
-        next[activeOpponentSlotIndex] = false;
-        setOppPokeballCount(Math.max(1, 3 - next.filter(Boolean).length));
-        return next;
-      });
-      if (!isWaitingOpponent) {
-        const relT = getRelativeBattleSeconds();
-        setBattleTimelineEvents((prevEv) => [
-          ...prevEv,
-          {
-            type: 'SWAP',
-            actor: 'opp',
-            t: relT,
-            pokemonIn: nextOppMon,
-            pokemonOut: prevOppMon,
-            userShieldsRemaining: userShields,
-            oppShieldsRemaining: oppShields,
-            recommendedAction: activeTacticalRec?.actionLabel || null,
-            recommendedGoal: activeTacticalRec?.goalText || null,
-            decisionPhase: activeTacticalRec?.phaseBadge || 'OPP_SWAP',
-            recommendedTargetPokemon: activeTacticalRec?.recommendedSwapPokemon || null,
-            playerSwapRemainingSec,
-            oppSwapRemainingSec: 45,
-            userAliveCount: Math.max(1, 3 - playerFaintedSlots.filter(Boolean).length),
-            oppAliveCount: Math.max(1, 3 - oppFaintedSlots.filter(Boolean).length),
-            lastPlayerSwitchWasFaint,
-            lastOppSwitchWasFaint: false,
-            candidateScores: activeTacticalRec?.candidateScores || null,
-            validityLatched: !provisionalFrame1Only
-          }
-        ]);
-      }
-      setActiveOpponentSlotIndex(nextSlot);
-      setActiveOpponentKey(nextOppMon);
-    }
-    setOppSwapEndTimeMs(nextEndMs);
-    setLastConfirmedOppFrameTimeMs(nowFrameMs);
-    setLastOppSwitchWasFaint(false);
-    setIsOppTurnOne(false);
-    setStartBattleToast(
-      provisionalFrame1Only
-        ? `Frame 1 Provisional Swap Detected ([1F] Midpoint Clock Started)`
-        : `Opponent Tactical Swap (45s Midpoint Timer Reset)`
-    );
-    setTimeout(() => setStartBattleToast(null), 1800);
-  };
-
-  // Trigger "Switch in a new Pokémon?" Post-Faint Prompt so user can see the multi-factor replacement recommendation
-  const handleSimulatePlayerFaint = () => {
-    const faintedMon = activePreset?.pokemon[activeUserSlotIndex]?.name || 'Lead';
-    const nextFainted = [...playerFaintedSlots];
-    nextFainted[activeUserSlotIndex] = true;
-    const nextUserHp = [...userSlotHpPct];
-    nextUserHp[activeUserSlotIndex] = 0;
-    setUserSlotHpPct(nextUserHp);
-    setIsAttackIncomingPrompt(false);
-    const aliveRemaining = [0, 1, 2].filter((idx) => !nextFainted[idx]);
-    setPlayerFaintedSlots(nextFainted);
-    setPlayerPokeballCount(Math.max(1, aliveRemaining.length));
-    setLastPlayerSwitchWasFaint(true);
-
-    if (aliveRemaining.length >= 2) {
-      // Open "Switch in a new Pokémon?" prompt mode so the recommendation banner ranks the 2 remaining bench options!
-      setIsPostFaintPromptActive(true);
-      if (!isWaitingOpponent) {
-        const relT = getRelativeBattleSeconds();
-        setBattleTimelineEvents((prevEv) => [
-          ...prevEv,
-          {
-            type: 'POST_FAINT_PROMPT',
-            actor: 'user',
-            t: relT,
-            pokemonFainted: faintedMon,
-            pokemonOut: faintedMon,
-            userShieldsRemaining: userShields,
-            oppShieldsRemaining: oppShields,
-            decisionPhase: 'POST_FAINT_SWAP',
-            playerSwapRemainingSec,
-            oppSwapRemainingSec,
-            userAliveCount: aliveRemaining.length,
-            oppAliveCount: Math.max(1, 3 - oppFaintedSlots.filter(Boolean).length),
-            lastPlayerSwitchWasFaint: true,
-            lastOppSwitchWasFaint,
-            userSlotHpPct: nextUserHp,
-            oppSlotHpPct
-          }
-        ]);
-      }
-      setStartBattleToast(`"Switch in a new Pokémon?" Active — See SEND IN Recommendation!`);
-      setTimeout(() => setStartBattleToast(null), 2400);
-    } else {
-      const lastIdx = aliveRemaining[0] ?? 0;
-      const nextMon = activePreset?.pokemon[lastIdx]?.name || null;
-      setIsPostFaintPromptActive(false);
-      setActiveUserSlotIndex(lastIdx);
-      if (!isWaitingOpponent) {
-        const relT = getRelativeBattleSeconds();
-        setBattleTimelineEvents((prevEv) => [
-          ...prevEv,
-          {
-            type: 'FAINT',
-            actor: 'user',
-            t: relT,
-            pokemonFainted: faintedMon,
-            pokemonIn: nextMon,
-            pokemonOut: faintedMon,
-            userShieldsRemaining: userShields,
-            oppShieldsRemaining: oppShields,
-            decisionPhase: 'END_GAME',
-            playerSwapRemainingSec,
-            oppSwapRemainingSec,
-            userAliveCount: 1,
-            oppAliveCount: Math.max(1, 3 - oppFaintedSlots.filter(Boolean).length),
-            lastPlayerSwitchWasFaint: true,
-            lastOppSwitchWasFaint,
-            userSlotHpPct: nextUserHp,
-            oppSlotHpPct
-          }
-        ]);
-      }
-      setStartBattleToast(`Player Faint -> Last Pokémon ${nextMon} Sent In (Timer Preserved)`);
-      setTimeout(() => setStartBattleToast(null), 2000);
-    }
-  };
-
-  const handleSimulateOpponentFaint = () => {
-    const faintedOpp = scannedOpponents[activeOpponentSlotIndex] || activeOpponentKey;
-    const nextFainted = [...oppFaintedSlots];
-    nextFainted[activeOpponentSlotIndex] = true;
-    const nextOppHp = [...oppSlotHpPct];
-    nextOppHp[activeOpponentSlotIndex] = 0;
-    setOppSlotHpPct(nextOppHp);
-    setOppFaintedSlots(nextFainted);
-    setOppPokeballCount(Math.max(1, 3 - nextFainted.filter(Boolean).length));
-    setLastOppSwitchWasFaint(true);
-    const nextLiveIdx = scannedOpponents.findIndex((_, idx) => idx !== activeOpponentSlotIndex && !nextFainted[idx]);
-    const nextOpp = nextLiveIdx >= 0 ? scannedOpponents[nextLiveIdx] : null;
-    if (nextLiveIdx >= 0) {
-      setActiveOpponentSlotIndex(nextLiveIdx);
-      setActiveOpponentKey(scannedOpponents[nextLiveIdx]);
-    }
-    if (!isWaitingOpponent) {
-      const relT = getRelativeBattleSeconds();
-      setBattleTimelineEvents((prevEv) => [
-        ...prevEv,
-        {
-          type: 'FAINT',
-          actor: 'opp',
-          t: relT,
-          pokemonFainted: faintedOpp,
-          pokemonIn: nextOpp,
-          pokemonOut: faintedOpp,
-          userShieldsRemaining: userShields,
-          oppShieldsRemaining: oppShields,
-          recommendedAction: activeTacticalRec?.actionLabel || null,
-          recommendedGoal: activeTacticalRec?.goalText || null,
-          decisionPhase: 'OPP_FAINT_ENTRY',
-          playerSwapRemainingSec,
-          oppSwapRemainingSec,
-          userAliveCount: Math.max(1, 3 - playerFaintedSlots.filter(Boolean).length),
-          oppAliveCount: Math.max(1, 3 - nextFainted.filter(Boolean).length),
-          lastPlayerSwitchWasFaint,
-          lastOppSwitchWasFaint: true,
-          userSlotHpPct,
-          oppSlotHpPct: nextOppHp
-        }
-      ]);
-    }
-    // Faint Replacement: Do NOT reset swap clock (preserve existing timer)
-    setStartBattleToast(`Opponent Faint Replacement (-1 Pokéball, Opp Swap Clock Preserved)`);
-    setTimeout(() => setStartBattleToast(null), 2000);
-  };
-
-  const handleUsePlayerShield = () => {
-    const nextShields = Math.max(0, userShields - 1);
-    const shieldNum = userShields >= 2 ? 1 : 2;
-    const activeMon = activePreset?.pokemon[activeUserSlotIndex]?.name || 'Lead';
-    const recPlan = (activeTacticalRec?.shieldPlan || '').toUpperCase();
-    const followedShieldPlan =
-      recPlan.includes('0S') || recPlan.includes('DO NOT') || recPlan.includes('NEVER')
-        ? false
-        : recPlan.includes('1S') || recPlan.includes('2S') || recPlan.includes('SHIELD') || recPlan.includes('COMMIT')
-        ? true
-        : null;
-    if (!isWaitingOpponent && userShields > 0) {
-      const relT = getRelativeBattleSeconds();
-      setBattleTimelineEvents((prevEv) => [
-        ...prevEv,
-        {
-          type: 'SHIELD',
-          actor: 'user',
-          t: relT,
-          shieldNumber: shieldNum,
-          activePokemon: activeMon,
-          pokemonShielded: activeMon,
-          userShieldsRemaining: nextShields,
-          oppShieldsRemaining: oppShields,
-          recommendedAction: activeTacticalRec?.actionLabel || null,
-          recommendedGoal: activeTacticalRec?.goalText || null,
-          decisionPhase: activeTacticalRec?.phaseBadge || 'MID_GAME',
-          playerSwapRemainingSec,
-          oppSwapRemainingSec,
-          userAliveCount: Math.max(1, 3 - playerFaintedSlots.filter(Boolean).length),
-          oppAliveCount: Math.max(1, 3 - oppFaintedSlots.filter(Boolean).length),
-          lastPlayerSwitchWasFaint,
-          lastOppSwitchWasFaint,
-          followedRecommendation: followedShieldPlan
-        }
-      ]);
-    }
-    setUserShields(nextShields);
-    setStartBattleToast(`🛡️ Player Shield Used (${nextShields} left)`);
-    setTimeout(() => setStartBattleToast(null), 1800);
-  };
-
-  const handleUseOpponentShield = () => {
-    const nextShields = Math.max(0, oppShields - 1);
-    const shieldNum = oppShields >= 2 ? 1 : 2;
-    const activeOppMon = scannedOpponents[activeOpponentSlotIndex] || activeOpponentKey;
-    if (!isWaitingOpponent && oppShields > 0) {
-      const relT = getRelativeBattleSeconds();
-      setBattleTimelineEvents((prevEv) => [
-        ...prevEv,
-        {
-          type: 'SHIELD',
-          actor: 'opp',
-          t: relT,
-          shieldNumber: shieldNum,
-          activePokemon: activeOppMon,
-          pokemonShielded: activeOppMon,
-          userShieldsRemaining: userShields,
-          oppShieldsRemaining: nextShields,
-          recommendedAction: activeTacticalRec?.actionLabel || null,
-          recommendedGoal: activeTacticalRec?.goalText || null,
-          decisionPhase: activeTacticalRec?.phaseBadge || 'MID_GAME',
-          playerSwapRemainingSec,
-          oppSwapRemainingSec,
-          userAliveCount: Math.max(1, 3 - playerFaintedSlots.filter(Boolean).length),
-          oppAliveCount: Math.max(1, 3 - oppFaintedSlots.filter(Boolean).length),
-          lastPlayerSwitchWasFaint,
-          lastOppSwitchWasFaint
-        }
-      ]);
-    }
-    setOppShields(nextShields);
-    setStartBattleToast(`🛡️ Opponent Shield Used (${nextShields} left)`);
-    setTimeout(() => setStartBattleToast(null), 1800);
-  };
-
-  const handleResetTimersAndBalls = () => {
-    const nowFrameMs = Date.now();
-    setBattleClockAnchorMs(nowFrameMs);
-    setBattleTimelineEvents([]);
-    setPlayerSwapEndTimeMs(0);
-    setOppSwapEndTimeMs(0);
-    setPlayerPokeballCount(3);
-    setOppPokeballCount(3);
-    setUserShields(2);
-    setOppShields(2);
-    setPlayerFaintedSlots([false, false, false]);
-    setOppFaintedSlots([false, false, false]);
-    setUserSlotHpPct([100, 100, 100]);
-    setOppSlotHpPct([100, 100, 100]);
-    setIsAttackIncomingPrompt(false);
-    setIsPlayerTurnOne(true);
-    setIsOppTurnOne(true);
-    setIsPostFaintPromptActive(false);
-    setLastOppSwitchWasFaint(false);
-    setLastPlayerSwitchWasFaint(false);
-    setOppSwitchValidityLatched(true);
-    setPlayerSwitchValidityLatched(true);
-    setProvisionalOppPrevState(null);
-    setLastConfirmedOppFrameTimeMs(nowFrameMs);
-    setLastConfirmedPlayerFrameTimeMs(nowFrameMs);
-    setStartBattleToast(`Match Reset (100% HP, 3 Balls, 2 Shields, t_0 = 0.00s)`);
-    setTimeout(() => setStartBattleToast(null), 1800);
-  };
-
-  // Update active player slot's persistent HP%
-  const handleUpdateUserActiveHp = (newHpPct: number) => {
-    const clamped = Math.max(0, Math.min(100, Math.round(newHpPct)));
-    setUserSlotHpPct((prev) => {
-      const next = [...prev];
-      next[activeUserSlotIndex] = clamped;
-      return next;
-    });
-    if (clamped <= 0 && !playerFaintedSlots[activeUserSlotIndex]) {
-      handleSimulatePlayerFaint();
-    }
-  };
-
-  // Update active opponent slot's persistent HP%
-  const handleUpdateOppActiveHp = (newHpPct: number) => {
-    const targetIdx = Math.max(0, Math.min(activeOpponentSlotIndex, 2));
-    const clamped = Math.max(0, Math.min(100, Math.round(newHpPct)));
-    setOppSlotHpPct((prev) => {
-      const next = [...prev];
-      next[targetIdx] = clamped;
-      return next;
-    });
-    if (clamped <= 0 && !oppFaintedSlots[targetIdx]) {
-      handleSimulateOpponentFaint();
-    }
-  };
-
-  const handleSelectOpponent = (name: string) => {
-    handleSwapActiveOpponent(name);
-  };
-
-  const handleSwapNextBenchOpponent = () => {
-    if (scannedOpponents.length <= 1) return;
-    const nextSlot = (activeOpponentSlotIndex + 1) % scannedOpponents.length;
-    const nextActive = scannedOpponents[nextSlot];
-    setActiveOpponentSlotIndex(nextSlot);
-    setActiveOpponentKey(nextActive);
-    setIsWaitingOpponent(false);
-    setOppTurnsElapsed(0);
-    setOppEnergy(0);
-  };
-
-  const activeOpponentLeague = selectedOpponentLeague === 'AUTO' ? (activePreset?.league || 'MASTER LEAGUE') : selectedOpponentLeague;
-  const currentTopOpponents: TopOpponentInfo[] = PVPOKE_TOP_OPPONENTS[activeOpponentLeague] || PVPOKE_TOP_OPPONENTS['MASTER LEAGUE'] || [];
-
-  // Active Pokémon stats scaled for the active League CP and user IVs (auto-defaulting to PvPoke IVs if blank)
-  const safeActiveOppSlot = Math.max(0, Math.min(activeOpponentSlotIndex, Math.max(0, scannedOpponents.length - 1)));
-  const activeOpponentName = (!isWaitingOpponent && scannedOpponents.length > 0)
-    ? (scannedOpponents[safeActiveOppSlot] || scannedOpponents[0])
-    : activeOpponentKey;
-  const rawActiveOpponent = POKEMON_DATABASE[activeOpponentName] || POKEMON_DATABASE[activeOpponentKey] || POKEMON_DATABASE['Zacian (Crowned)'];
-  const activeOpponent = useMemo(() => {
-    return computeEffectiveStatsForLeague(rawActiveOpponent, activeOpponentLeague, undefined, undefined, isOpponentShadow);
-  }, [rawActiveOpponent, activeOpponentLeague, isOpponentShadow, pvPokeSyncStatus]);
-
-  // Precompute 9x9 Shield Matrix for Active Team vs Top 200 League Meta before launching/running Overlay
-  const precomputed9x9State: PrecomputedTeam9x9State = useMemo(() => {
-    if (siteView !== 'app') {
-      return {
-        teamSignature: 'deferred',
-        league: activePreset?.league || 'GREAT LEAGUE',
-        teamNames: ['Clodsire', 'Feraligatr', 'Mandibuzz'],
-        opponentsMap: new Map(),
-        metaDepth: 0,
-        totalCellsComputed: 0,
-        elapsedMs: 0,
-        computedAt: 0
-      };
-    }
-    const metaDepth = 12;
-    return precomputeTeam9x9ShieldMatrixAgainstMeta(
-      activePreset?.pokemon || [],
-      activePreset?.league || 'GREAT LEAGUE',
-      tierThresholds,
-      metaDepth
-    );
-  }, [siteView, activeTab, activePreset, tierThresholds, lastSyncedAt]);
-
-  const activeRealtime9x9Lookup = useMemo(() => {
-    return getOverlayRealtime9x9Matchup(
-      activeOpponentName,
-      activePreset?.pokemon || [],
-      isOpponentShadow,
-      activePreset?.league || 'GREAT LEAGUE'
-    );
-  }, [activeOpponentName, activePreset, isOpponentShadow, precomputed9x9State]);
-
-  // Compute opponent charged move damage bounds against active player Pokémon for Shield vs No-Shield callout
-  const activeOppChargedMoveBounds = useMemo(() => {
-    const mySlot = activePreset?.pokemon[activeUserSlotIndex] || activePreset?.pokemon[0];
-    const myName = mySlot?.name || 'Palkia (Origin)';
-    const myShad = myName.toLowerCase().includes('shadow');
-    const rawMyStats = POKEMON_DATABASE[myName] || POKEMON_DATABASE['Palkia (Origin)'];
-    const myEffStats = computeEffectiveStatsForLeague(
-      rawMyStats,
-      activePreset?.league || activeOpponentLeague,
-      mySlot?.cp,
-      mySlot?.ivs,
-      myShad,
-      mySlot?.isBestBuddy
-    );
-    const candidateMoves: Array<{ name: string; damagePct: number }> = (activeOpponent?.chargedMoves || []).map((cm) => {
-      const dmg = calculateChargedDamage(activeOpponent, myEffStats, cm, isOpponentShadow, myShad);
-      return { name: cm.name, damagePct: dmg.percentage };
-    });
-    if (candidateMoves.length === 0) {
-      return {
-        maxDmgPct: 55,
-        minDmgPct: 30,
-        maxMoveName: 'Charged Move',
-        minMoveName: 'Bait Move',
-        thirdDmgPct: 0,
-        thirdMoveName: '',
-        fourthDmgPct: 0,
-        fourthMoveName: '',
-        candidateMoves: [] as Array<{ name: string; damagePct: number }>
-      };
-    }
-    // Primary Shield Callouts are strictly based on the top 2 charged attacks (moves 1 & 2)
-    // Moves 3 & 4 are checked separately to append a KO warning if they can KO
-    const topTwo = candidateMoves.slice(0, 2);
-    const sortedTopTwoDesc = [...topTwo].sort((a, b) => b.damagePct - a.damagePct);
-    const move3 = candidateMoves[2];
-    const move4 = candidateMoves[3];
-    return {
-      maxDmgPct: sortedTopTwoDesc[0].damagePct,
-      minDmgPct: sortedTopTwoDesc[sortedTopTwoDesc.length - 1].damagePct,
-      maxMoveName: sortedTopTwoDesc[0].name,
-      minMoveName: sortedTopTwoDesc[sortedTopTwoDesc.length - 1].name,
-      thirdDmgPct: move3?.damagePct ?? 0,
-      thirdMoveName: move3?.name ?? '',
-      fourthDmgPct: move4?.damagePct ?? 0,
-      fourthMoveName: move4?.name ?? '',
-      candidateMoves
-    };
-  }, [activeOpponent, activePreset, activeUserSlotIndex, activeOpponentLeague, isOpponentShadow]);
-
-  // Lead, Swap, Post-Faint, Persistent-HP & Shield Callout Tactical Recommendation (v5.00 Show 6 Known-Opponent-6 Aware)
-  const activeTacticalRec: TacticalRecommendationResult | null = useMemo(() => {
-    if (isWaitingOpponent || scannedOpponents.length === 0 || !activePreset?.pokemon?.length) {
-      return null;
-    }
-    const rec = computeTacticalLeadAndSwapRecommendation({
-      team: activePreset.pokemon,
-      archetype: activePreset.archetype || 'ABC',
-      activeUserIdx: activeUserSlotIndex,
-      scannedOpponents,
-      activeOppName: activeOpponentName,
-      userShields,
-      oppShields,
-      userFaintedSlots: playerFaintedSlots,
-      oppFaintedSlots,
-      userSlotHpPct,
-      oppSlotHpPct,
-      activeOppSlotIdx: safeActiveOppSlot,
-      playerSwapRemainingSec,
-      oppSwapRemainingSec,
-      lastOppSwitchWasFaint,
-      isPostFaintPrompt: isPostFaintPromptActive,
-      isAttackIncomingPrompt,
-      maxOppMoveDmgPct: activeOppChargedMoveBounds.maxDmgPct,
-      minOppMoveDmgPct: activeOppChargedMoveBounds.minDmgPct,
-      maxOppMoveName: activeOppChargedMoveBounds.maxMoveName,
-      minOppMoveName: activeOppChargedMoveBounds.minMoveName,
-      thirdOppMoveDmgPct: activeOppChargedMoveBounds.thirdDmgPct,
-      thirdOppMoveName: activeOppChargedMoveBounds.thirdMoveName,
-      fourthOppMoveDmgPct: activeOppChargedMoveBounds.fourthDmgPct,
-      fourthOppMoveName: activeOppChargedMoveBounds.fourthMoveName,
-      league: activePreset.league,
-      knownOpponent6: appCombatMode === 'show6' ? show6Opponent6 : undefined
-    });
-    return rec && rec.visible ? rec : null;
-  }, [
-    isWaitingOpponent,
-    scannedOpponents,
-    activePreset,
-    activeUserSlotIndex,
-    safeActiveOppSlot,
-    playerFaintedSlots,
-    oppFaintedSlots,
-    userSlotHpPct,
-    oppSlotHpPct,
-    isAttackIncomingPrompt,
-    activeOppChargedMoveBounds,
-    battleTimelineEvents,
-    activeOpponentName,
-    isOpponentShadow,
-    userShields,
-    oppShields,
-    playerSwapRemainingSec,
-    oppSwapRemainingSec,
-    lastOppSwitchWasFaint,
-    isPostFaintPromptActive,
-    appCombatMode,
-    show6Opponent6
-  ]);
-
-  const show6LiveBacklinePrediction: Show6LiveBacklinePredictionResult | null = useMemo(() => {
-    if (appCombatMode !== 'show6') return null;
-    return predictShow6UnrevealedBackline(
-      activePreset?.league || 'GREAT LEAGUE',
-      show6Opponent6,
-      isWaitingOpponent ? [] : scannedOpponents,
-      activePreset?.pokemon || []
-    );
-  }, [appCombatMode, activePreset, show6Opponent6, isWaitingOpponent, scannedOpponents]);
-
-  const [preBattleCardCollapsed, setPreBattleCardCollapsed] = useState<boolean>(false);
-  const preBattleLeadAdviceCard: PreBattleLeadAdviceCard | null = useMemo(() => {
-    if (!activePreset || !(isWaitingOpponent || scannedOpponents.length === 0)) return null;
-    const pLogs = battleLogs.filter(
-      (b) =>
-        b.presetId === activePreset.id ||
-        (!b.presetId &&
-          Array.isArray(b.userPokemon) &&
-          b.userPokemon.length >= 3 &&
-          activePreset.pokemon.length >= 3 &&
-          b.userPokemon
-            .slice(0, 3)
-            .every((nm, idx) => nm.toLowerCase() === activePreset.pokemon[idx].name.toLowerCase()))
-    );
-    let nextCue: string | null = null;
-    const teamReminders: string[] = [];
-    if (pLogs.length >= 2) {
-      const pb = computeTeamStrategyPlaybook({
-        teamSlots: activePreset.pokemon.slice(0, 3).map((m) => m.name),
-        archetype: activePreset.archetype || 'ABC',
-        safeSwapBr: activePreset.safeSwapBr ?? 500,
-        entries: [...pLogs]
-          .sort((a, b) => (b.timestampMs || 0) - (a.timestampMs || 0))
-          .map((b, bIdx) => ({
-            ...b,
-            coachAudit:
-              b.coachAudit && b.coachAudit.schemaVer >= COACH_AUDIT_SCHEMA_VER
-                ? b.coachAudit
-                : bIdx < 25
-                ? resolveLogEntryCoachAudit(b, presets, null)
-                : b.coachAudit || null
-          }))
-      });
-      nextCue = pb?.nextSetCue || null;
-      const condenseWebCoachText = (raw: string, maxLen: number = 155): string => {
-        const comp = raw
-          .trim()
-          .replace(/\bShadow\s+/gi, 'Sh.')
-          .replace(/\(\s*Shadow\s*\)/gi, '(Sh)')
-          .replace(/\(\s*Galarian\s*\)/gi, '(G)')
-          .replace(/\(\s*Alolan\s*\)/gi, '(A)')
-          .replace(/\(\s*Hisuian\s*\)/gi, '(H)')
-          .replace(/\(\s*Paldean\s*\)/gi, '(P)')
-          .replace(/\s+in\s+last\s+2\s+sets/gi, ' recent')
-          .replace(/\s+dropped\s+holding\s+unused\s+shields/gi, ' fainted w/ shields')
-          .replace(/reserve\s+shields\s+for\s+/gi, 'save shields for ')
-          .replace(/\s+—\s+Solid\s+Fav\/Neu\s*\(/gi, ' · Solid Fav/Neu (')
-          .replace(/\s+—\s+main\s+climb\s+lever\s+is\s+/gi, '; fix ')
-          .replace(/most\s+leaked\s+throwing\s+/gi, 'leaked ')
-          .replace(/Toughest\s+Opponents:\s*/gi, 'Threats: ');
-        if (comp.length <= maxLen) return comp;
-        const cut = comp.slice(0, maxLen - 1);
-        const sp = cut.lastIndexOf(' ');
-        return sp >= maxLen / 2 ? cut.slice(0, sp).replace(/[,;:\-·]+$/, '') : cut;
-      };
-      if (pb) {
-        if (pb.shieldRuleLine?.trim()) {
-          const c = pb.shieldRuleLine.trim().replace(/^(?:🛡️|🛡)?\s*(Shield\s*Rule:\s*)?/i, '');
-          if (c) teamReminders.push(`🛡️ Shield: ${condenseWebCoachText(c, 155)}`);
-        }
-        if (pb.leadPlanLine?.trim()) {
-          const c = pb.leadPlanLine.trim().replace(/^(?:🧭)?\s*(Lead\s*Plan:\s*)?/i, '');
-          if (c) teamReminders.push(`🧭 Plan: ${condenseWebCoachText(c, 155)}`);
-        }
-        if (pb.timingAndThreatsLine?.trim()) {
-          const c = pb.timingAndThreatsLine.trim().replace(/^(?:⏱️|⏱)?\s*(Timing\s*&\s*Threats:\s*)?/i, '');
-          if (c) teamReminders.push(`⏱️ Watch: ${condenseWebCoachText(c, 155)}`);
-        }
-      }
-    }
-    return computePreBattleLeadAdviceCard({
-      preset: activePreset,
-      activeUserSlotIdx: activeUserSlotIndex,
-      seasonBattleLogs: battleLogs,
-      matchedPresetLogs: pLogs,
-      nextSetCue: nextCue,
-      teamReminders: teamReminders.slice(0, 3)
-    });
-  }, [activePreset, activeUserSlotIndex, battleLogs, presets, isWaitingOpponent, scannedOpponents.length]);
-
-  // Resolve an Opponent Charged Attack (either Shielded 1S or Unshielded Tank with conservative move inference)
-  const handleResolveOppChargedAttack = (useShield: boolean, simulatedMoveIdx: number = 0) => {
-    const activeMon = activePreset?.pokemon[activeUserSlotIndex]?.name || 'Lead';
-    const activeOppMon = scannedOpponents[safeActiveOppSlot] || activeOpponentName;
-    const hpBefore = userSlotHpPct[activeUserSlotIndex] ?? 100;
-    const shouldShield = useShield && userShields > 0;
-    const recActionUpper = (activeTacticalRec?.actionLabel || '').toUpperCase();
-    const recWantedShield = recActionUpper.includes('SHIELD (1S)');
-    const recWantedTank = recActionUpper.includes('NO SHIELD') || recActionUpper.includes('TANK');
-    const followedShieldCall =
-      recWantedShield ? shouldShield : recWantedTank ? !shouldShield : null;
-
-    if (shouldShield) {
-      const nextShields = Math.max(0, userShields - 1);
-      setUserShields(nextShields);
-      setIsAttackIncomingPrompt(false);
-      // v3.50: Deduct cheapest charged move energy cost when opponent charged move is shielded
-      const cheapestOppCost = Math.min(
-        ...activeOpponent.chargedMoves.map((m) => resolveChargedMove(m.name, activeOpponent.types[0]).energyCost || m.energyCost || 40),
-        45
-      );
-      const nextOppE = Math.max(0, (oppSlotEnergy[safeActiveOppSlot] ?? oppEnergy) - cheapestOppCost);
-      setOppEnergy(nextOppE);
-      setOppSlotEnergy((prev) => {
-        const next = [...prev];
-        next[safeActiveOppSlot] = nextOppE;
-        return next;
-      });
-      setScanTurnOffsetMs(Date.now() % 500);
-      if (!isWaitingOpponent) {
-        const relT = getRelativeBattleSeconds();
-        setBattleTimelineEvents((prevEv) => [
-          ...prevEv,
-          {
-            type: 'CHARGED_ATTACK',
-            actor: 'opp',
-            t: relT,
-            activePokemon: activeOppMon,
-            pokemonShielded: activeMon,
-            shieldNumber: userShields >= 2 ? 1 : 2,
-            userShieldsRemaining: nextShields,
-            oppShieldsRemaining: oppShields,
-            recommendedAction: activeTacticalRec?.actionLabel || null,
-            recommendedGoal: activeTacticalRec?.goalText || null,
-            decisionPhase: 'SHIELD_CALL',
-            playerSwapRemainingSec,
-            oppSwapRemainingSec,
-            userAliveCount: Math.max(1, 3 - playerFaintedSlots.filter(Boolean).length),
-            oppAliveCount: Math.max(1, 3 - oppFaintedSlots.filter(Boolean).length),
-            lastPlayerSwitchWasFaint,
-            lastOppSwitchWasFaint,
-            followedRecommendation: followedShieldCall,
-            shielded: true,
-            hpBeforePct: hpBefore,
-            hpAfterPct: hpBefore,
-            hpDeltaPct: 0,
-            inferredMoveName: null,
-            userSlotHpPct,
-            oppSlotHpPct
-          }
-        ]);
-      }
-      setStartBattleToast(`🛡️ Shielded ${activeOppMon} (-${cheapestOppCost}E cheapest • ${nextOppE}E left)`);
-      setTimeout(() => setStartBattleToast(null), 2000);
-      return;
-    }
-
-    // Unshielded: apply damage from chosen opponent charged move
-    const chosenMove =
-      activeOppChargedMoveBounds.candidateMoves[simulatedMoveIdx] ||
-      activeOppChargedMoveBounds.candidateMoves[0] || {
-        name: activeOppChargedMoveBounds.maxMoveName,
-        damagePct: activeOppChargedMoveBounds.maxDmgPct
-      };
-    const hpAfter = Math.max(0, hpBefore - chosenMove.damagePct);
-    const actualDelta = hpBefore - hpAfter;
-    const inferredMove = inferUnshieldedChargedMoveName(
-      actualDelta,
-      false,
-      activeOppChargedMoveBounds.candidateMoves
-    );
-    // v3.50: Deduct exact move energy if identified by damage delta, or cheapest move energy if unknown
-    const matchedMoveObj = activeOpponent.chargedMoves.find(
-      (m) => inferredMove && m.name.toLowerCase() === inferredMove.toLowerCase()
-    );
-    const resolvedInferredCost = inferredMove ? resolveChargedMove(inferredMove, activeOpponent.types[0]).energyCost : undefined;
-    const cheapestOppCost = Math.min(
-      ...activeOpponent.chargedMoves.map((m) => resolveChargedMove(m.name, activeOpponent.types[0]).energyCost || m.energyCost || 40),
-      45
-    );
-    const deductedEnergy = resolvedInferredCost || matchedMoveObj?.energyCost || cheapestOppCost;
-    const nextOppE = Math.max(0, (oppSlotEnergy[safeActiveOppSlot] ?? oppEnergy) - deductedEnergy);
-    setOppEnergy(nextOppE);
-    setOppSlotEnergy((prev) => {
-      const next = [...prev];
-      next[safeActiveOppSlot] = nextOppE;
-      return next;
-    });
-    setScanTurnOffsetMs(Date.now() % 500);
-    const nextUserHp = [...userSlotHpPct];
-    nextUserHp[activeUserSlotIndex] = hpAfter;
-    setUserSlotHpPct(nextUserHp);
-    setIsAttackIncomingPrompt(false);
-
-    if (!isWaitingOpponent) {
-      const relT = getRelativeBattleSeconds();
-      setBattleTimelineEvents((prevEv) => [
-        ...prevEv,
-        {
-          type: 'CHARGED_ATTACK',
-          actor: 'opp',
-          t: relT,
-          activePokemon: activeOppMon,
-          userShieldsRemaining: userShields,
-          oppShieldsRemaining: oppShields,
-          recommendedAction: activeTacticalRec?.actionLabel || null,
-          recommendedGoal: activeTacticalRec?.goalText || null,
-          decisionPhase: 'SHIELD_CALL',
-          playerSwapRemainingSec,
-          oppSwapRemainingSec,
-          userAliveCount: Math.max(1, 3 - playerFaintedSlots.filter(Boolean).length),
-          oppAliveCount: Math.max(1, 3 - oppFaintedSlots.filter(Boolean).length),
-          lastPlayerSwitchWasFaint,
-          lastOppSwitchWasFaint,
-          followedRecommendation: followedShieldCall,
-          shielded: false,
-          hpBeforePct: hpBefore,
-          hpAfterPct: hpAfter,
-          hpDeltaPct: actualDelta,
-          inferredMoveName: inferredMove,
-          userSlotHpPct: nextUserHp,
-          oppSlotHpPct
-        }
-      ]);
-    }
-
-    if (hpAfter <= 0) {
-      handleSimulatePlayerFaint();
-    } else {
-      const moveSuffix = inferredMove ? ` • ${inferredMove}` : '';
-      setStartBattleToast(`⚡ Opp Charged Attack (-${actualDelta}% HP -> ${hpAfter}% HP${moveSuffix})`);
-      setTimeout(() => setStartBattleToast(null), 2200);
-    }
-  };
-
-  // Simulate or log Player throwing a Charged Attack
-  const handleThrowMyChargedAttack = (moveIdx: number = 0, forceOppShield: boolean = false) => {
-    const activeMon = activePreset?.pokemon[activeUserSlotIndex]?.name || 'Lead';
-    const activeOppMon = scannedOpponents[safeActiveOppSlot] || activeOpponentName;
-    const hpBefore = oppSlotHpPct[safeActiveOppSlot] ?? 100;
-    const myRows = myMoveTimingInfo || [];
-    const chosenRow = myRows[moveIdx] || myRows[0];
-    const dmgPct = chosenRow?.oppDamages?.[safeActiveOppSlot]?.dmgPct ?? chosenRow?.dmgPct ?? 45;
-    const oppUsesShield = forceOppShield && oppShields > 0;
-
-    if (oppUsesShield) {
-      const nextOppShields = Math.max(0, oppShields - 1);
-      setOppShields(nextOppShields);
-      if (!isWaitingOpponent) {
-        const relT = getRelativeBattleSeconds();
-        setBattleTimelineEvents((prevEv) => [
-          ...prevEv,
-          {
-            type: 'CHARGED_ATTACK',
-            actor: 'user',
-            t: relT,
-            activePokemon: activeMon,
-            pokemonShielded: activeOppMon,
-            shieldNumber: oppShields >= 2 ? 1 : 2,
-            userShieldsRemaining: userShields,
-            oppShieldsRemaining: nextOppShields,
-            recommendedAction: activeTacticalRec?.actionLabel || null,
-            recommendedGoal: activeTacticalRec?.goalText || null,
-            decisionPhase: activeTacticalRec?.phaseBadge || 'MID_GAME',
-            playerSwapRemainingSec,
-            oppSwapRemainingSec,
-            userAliveCount: Math.max(1, 3 - playerFaintedSlots.filter(Boolean).length),
-            oppAliveCount: Math.max(1, 3 - oppFaintedSlots.filter(Boolean).length),
-            lastPlayerSwitchWasFaint,
-            lastOppSwitchWasFaint,
-            shielded: true,
-            hpBeforePct: hpBefore,
-            hpAfterPct: hpBefore,
-            hpDeltaPct: 0,
-            inferredMoveName: null,
-            userSlotHpPct,
-            oppSlotHpPct
-          }
-        ]);
-      }
-      setStartBattleToast(`⚡ ${activeMon} Charged Attack (Blocked by Opp Shield • ${nextOppShields}S left)`);
-      setTimeout(() => setStartBattleToast(null), 2000);
-      return;
-    }
-
-    const hpAfter = Math.max(0, hpBefore - dmgPct);
-    const actualDelta = hpBefore - hpAfter;
-    const myCandidateMoves = myRows.map((r) => ({
-      name: r.name,
-      damagePct: r.oppDamages?.[safeActiveOppSlot]?.dmgPct ?? r.dmgPct
-    }));
-    const inferredMove = inferUnshieldedChargedMoveName(actualDelta, false, myCandidateMoves);
-    const nextOppHp = [...oppSlotHpPct];
-    nextOppHp[safeActiveOppSlot] = hpAfter;
-    setOppSlotHpPct(nextOppHp);
-
-    if (!isWaitingOpponent) {
-      const relT = getRelativeBattleSeconds();
-      setBattleTimelineEvents((prevEv) => [
-        ...prevEv,
-        {
-          type: 'CHARGED_ATTACK',
-          actor: 'user',
-          t: relT,
-          activePokemon: activeMon,
-          userShieldsRemaining: userShields,
-          oppShieldsRemaining: oppShields,
-          recommendedAction: activeTacticalRec?.actionLabel || null,
-          recommendedGoal: activeTacticalRec?.goalText || null,
-          decisionPhase: activeTacticalRec?.phaseBadge || 'MID_GAME',
-          playerSwapRemainingSec,
-          oppSwapRemainingSec,
-          userAliveCount: Math.max(1, 3 - playerFaintedSlots.filter(Boolean).length),
-          oppAliveCount: Math.max(1, 3 - oppFaintedSlots.filter(Boolean).length),
-          lastPlayerSwitchWasFaint,
-          lastOppSwitchWasFaint,
-          shielded: false,
-          hpBeforePct: hpBefore,
-          hpAfterPct: hpAfter,
-          hpDeltaPct: actualDelta,
-          inferredMoveName: inferredMove,
-          userSlotHpPct,
-          oppSlotHpPct: nextOppHp
-        }
-      ]);
-    }
-
-    if (hpAfter <= 0) {
-      handleSimulateOpponentFaint();
-    } else {
-      const moveSuffix = inferredMove ? ` • ${inferredMove}` : '';
-      setStartBattleToast(`⚡ ${activeMon} Charged Attack (-${actualDelta}% Opp HP -> ${hpAfter}% HP${moveSuffix})`);
-      setTimeout(() => setStartBattleToast(null), 2200);
-    }
-  };
-
-  // Auto-calculated Lead Matchup (Slot 0 1st-seen opponent vs Your Lead p1)
-  const currentLeadMatchup: 'FAVORABLE' | 'NEUTRAL' | 'NEGATIVE' = useMemo(() => {
-    if (manualLeadMatchupOverride) return manualLeadMatchupOverride;
-    if (isWaitingOpponent || scannedOpponents.length === 0) return lastClearedLeadMatchup || 'NEUTRAL';
-    const firstSeenOpp = scannedOpponents[0];
-    const m = calculateShieldMatrix(
-      firstSeenOpp,
-      activePreset.pokemon,
-      safeActiveOppSlot === 0 && isOpponentShadow,
-      activePreset.league
-    );
-    const tokens = (m.p1 || 'W,N,L').split(',');
-    const oneShield = (tokens[1] || tokens[0] || 'N').trim().toUpperCase();
-    if (oneShield === 'SW' || oneShield === 'W') return 'FAVORABLE';
-    if (oneShield === 'SL' || oneShield === 'L') return 'NEGATIVE';
-    return 'NEUTRAL';
-  }, [manualLeadMatchupOverride, isWaitingOpponent, scannedOpponents, activePreset, safeActiveOppSlot, isOpponentShadow, lastClearedLeadMatchup]);
-
-  const handleCycleLeadMatchup = () => {
-    const next =
-      currentLeadMatchup === 'FAVORABLE'
-        ? 'NEUTRAL'
-        : currentLeadMatchup === 'NEUTRAL'
-        ? 'NEGATIVE'
-        : 'FAVORABLE';
-    setManualLeadMatchupOverride(next);
-  };
-
-  const handleLogBattleFromOverlay = (result: 'WIN' | 'LOSS') => {
-    const now = Date.now();
-    const oppsToLog = (!isWaitingOpponent && scannedOpponents.length > 0)
-      ? [...scannedOpponents]
-      : [...lastClearedOpponents];
-    const eventsToLog = (!isWaitingOpponent && battleTimelineEvents.length > 0)
-      ? [...battleTimelineEvents]
-      : [...lastClearedTimelineEvents];
-    const durationSec = (!isWaitingOpponent && battleClockAnchorMs > 0)
-      ? getRelativeBattleSeconds()
-      : lastClearedBattleDurationSec;
-    const userFaintsCount = Math.max(
-      playerFaintedSlots.filter(Boolean).length,
-      eventsToLog.filter((e) => e.type === 'FAINT' && e.actor === 'user').length
-    );
-    const oppFaintsCount = Math.max(
-      oppFaintedSlots.filter(Boolean).length,
-      eventsToLog.filter((e) => e.type === 'FAINT' && e.actor === 'opp').length
-    );
-    const userMons = activePreset.pokemon.map((p) => p.name);
-    const qualityMeta = calculateBattleQuality(
-      userMons,
-      oppsToLog,
-      activePreset.league,
-      undefined,
-      undefined,
-      result,
-      eventsToLog.length > 0 ? eventsToLog : undefined,
-      oppsToLog.length > 0
-        ? {
-            totalDurationSec: durationSec,
-            userFaints: userFaintsCount,
-            oppFaints: oppFaintsCount,
-            userShieldsRemaining: userShields,
-            oppShieldsRemaining: oppShields
-          }
-        : undefined
-    );
-    const evalEvents = eventsToLog.filter(
-      (e) => e.followedRecommendation === true || e.followedRecommendation === false
-    );
-    const recsIssued = evalEvents.length;
-    const recsFollowed = evalEvents.filter((e) => e.followedRecommendation === true).length;
-    const adherencePct = recsIssued > 0 ? Math.round((recsFollowed * 100) / recsIssued) : null;
-
-    const { firstSwapActor, switchAdvantage } = deriveFirstSwapAndSwitchAdvantageWeb(
-      eventsToLog,
-      currentLeadMatchup,
-      result,
-      oppsToLog.length
-    );
-    const finalUserHpSnapshot = userSlotHpPct.map((hp, idx) =>
-      playerFaintedSlots[idx] ? 0 : Math.max(0, Math.min(100, Math.round(hp)))
-    );
-    const finalOppHpSnapshot = oppSlotHpPct.map((hp, idx) =>
-      oppFaintedSlots[idx] ? 0 : Math.max(0, Math.min(100, Math.round(hp)))
-    );
-    const battleId = `log-${now}-${Math.random().toString(36).slice(2, 7)}`;
-
-    const newEntry: WebBattleLogEntry = {
-      id: battleId,
-      timestampMs: now,
-      league: activePreset.league,
-      presetId: activePreset.id,
-      userTeamName: activePreset.name,
-      userPokemon: userMons,
-      opponents: oppsToLog,
-      result,
-      leadMatchup: currentLeadMatchup,
-      userElo: currentUserElo,
-      bmfScore: qualityMeta ? qualityMeta.pPre : null,
-      execWae: qualityMeta ? qualityMeta.execWae : null,
-      badges: qualityMeta ? [qualityMeta.badgeLabel] : [],
-      flags: qualityMeta ? qualityMeta.contextualFlags : [],
-      quality: qualityMeta,
-      timelineEvents: [],
-      battleDurationSec: durationSec,
-      userFaints: userFaintsCount,
-      oppFaints: oppFaintsCount,
-      userShieldsRemaining: userShields,
-      oppShieldsRemaining: oppShields,
-      finalUserHpPct: finalUserHpSnapshot,
-      finalOppHpPct: finalOppHpSnapshot,
-      firstSwapActor,
-      switchAdvantage,
-      adherenceRatePct: adherencePct,
-      recommendationsIssuedCount: recsIssued,
-      recommendationsFollowedCount: recsFollowed,
-      deviceId,
-      updatedAt: now
-    };
-    saveBattleLogsToStorage([newEntry, ...battleLogs]);
-    if (eventsToLog.length > 0) {
-      saveAiTrainingLogsToStorage([
-        {
-          battleId,
-          timestampMs: now,
-          league: activePreset.league,
-          userTeamName: activePreset.name,
-          userPokemon: userMons,
-          opponents: oppsToLog,
-          leadMatchup: currentLeadMatchup,
-          result,
-          battleDurationSec: durationSec,
-          adherenceRatePct: adherencePct,
-          recommendationsIssuedCount: recsIssued,
-          recommendationsFollowedCount: recsFollowed,
-          timelineEvents: eventsToLog
-        },
-        ...aiTrainingLogs
-      ]);
-    }
-    setLastClearedOpponents([]);
-    setLastClearedTimelineEvents([]);
-    setLastClearedBattleDurationSec(undefined);
-    setLastClearedLeadMatchup('NEUTRAL');
-    if (!disableBattleToasts) {
-      setStartBattleToast(result === 'WIN' ? '🏆 Win Logged!' : '💀 Loss Logged!');
-      setTimeout(() => setStartBattleToast(null), 1100);
-    }
-    handleSkipLoggingStoppedBattle();
-  };
-
-  const buildAiTrainingDatasetJsonl = (entries: WebBattleLogEntry[] = battleLogs) => {
-    const aiMap = new Map<string, WebAiTrainingLogRecord>();
-    aiTrainingLogs.forEach((rec) => aiMap.set(rec.battleId, rec));
-    return entries
-      .map((b) => {
-        const aiRec = aiMap.get(b.id);
-        const sourceEvents =
-          aiRec && aiRec.timelineEvents.length > 0
-            ? aiRec.timelineEvents
-            : b.timelineEvents || [];
-        const events = sourceEvents.map((ev) => ({
-          t: ev.t,
-          actor: ev.actor,
-          type: ev.type,
-          pokemonIn: ev.pokemonIn || null,
-          pokemonOut: ev.pokemonOut || null,
-          pokemonFainted: ev.pokemonFainted || null,
-          shieldNumber: ev.shieldNumber ?? null,
-          userShieldsRemaining: ev.userShieldsRemaining,
-          oppShieldsRemaining: ev.oppShieldsRemaining,
-          decisionPhase: ev.decisionPhase || null,
-          recommendedAction: ev.recommendedAction || null,
-          recommendedGoal: ev.recommendedGoal || null,
-          recommendedTargetPokemon: ev.recommendedTargetPokemon || null,
-          playerSwapRemainingSec: ev.playerSwapRemainingSec ?? null,
-          oppSwapRemainingSec: ev.oppSwapRemainingSec ?? null,
-          userAliveCount: ev.userAliveCount ?? null,
-          oppAliveCount: ev.oppAliveCount ?? null,
-          lastPlayerSwitchWasFaint: ev.lastPlayerSwitchWasFaint ?? null,
-          lastOppSwitchWasFaint: ev.lastOppSwitchWasFaint ?? null,
-          candidateScores: ev.candidateScores || null,
-          followedRecommendation: ev.followedRecommendation ?? null,
-          validityLatched: ev.validityLatched ?? true,
-          shielded: ev.shielded ?? null,
-          hpBeforePct: ev.hpBeforePct ?? null,
-          hpAfterPct: ev.hpAfterPct ?? null,
-          hpDeltaPct: ev.hpDeltaPct ?? null,
-          inferredMoveName: ev.inferredMoveName ?? null,
-          userSlotHpPct: ev.userSlotHpPct ?? null,
-          oppSlotHpPct: ev.oppSlotHpPct ?? null
-        }));
-        return JSON.stringify({
-          schemaVersion: '3.50-ai-decision-tree',
-          battleId: b.id,
-          timestampMs: b.timestampMs,
-          league: b.league,
-          userTeamName: b.userTeamName,
-          userTeam: b.userPokemon,
-          opponentsRevealed: b.opponents,
-          leadMatchup: b.leadMatchup,
-          outcome: b.result,
-          bmfScore: b.bmfScore ?? null,
-          execWae: b.execWae ?? null,
-          battleDurationSec: b.battleDurationSec ?? aiRec?.battleDurationSec ?? null,
-          userFaints: b.userFaints ?? null,
-          oppFaints: b.oppFaints ?? null,
-          userShieldsRemaining: b.userShieldsRemaining ?? null,
-          oppShieldsRemaining: b.oppShieldsRemaining ?? null,
-          finalUserHpPct: b.finalUserHpPct ?? null,
-          finalOppHpPct: b.finalOppHpPct ?? null,
-          firstSwapActor: b.firstSwapActor ?? null,
-          switchAdvantage: b.switchAdvantage ?? null,
-          recommendationsIssuedCount: b.recommendationsIssuedCount ?? aiRec?.recommendationsIssuedCount ?? 0,
-          recommendationsFollowedCount: b.recommendationsFollowedCount ?? aiRec?.recommendationsFollowedCount ?? 0,
-          adherenceRatePct: b.adherenceRatePct ?? aiRec?.adherenceRatePct ?? null,
-          aiLogRetentionStatus: aiRec ? 'ACTIVE_7D' : 'PURGED_OVER_7D',
-          decisionNodes: events
-        });
-      })
-      .join('\n');
-  };
-
-  const activeUserSlot = activePreset?.pokemon[activeUserSlotIndex] || activePreset?.pokemon[0];
-  const userLeadName = activeUserSlot?.name || 'Palkia (Origin)';
-  const isUserShadow = userLeadName.toLowerCase().includes('shadow');
-  const rawUserActivePokemon = POKEMON_DATABASE[userLeadName] || POKEMON_DATABASE['Palkia (Origin)'] || POKEMON_DATABASE['Dialga (Origin)'];
-  const userActivePokemon = useMemo(() => {
-    return computeEffectiveStatsForLeague(
-      rawUserActivePokemon,
-      activePreset?.league || activeOpponentLeague,
-      activeUserSlot?.cp,
-      activeUserSlot?.ivs,
-      isUserShadow,
-      activeUserSlot?.isBestBuddy
-    );
-  }, [rawUserActivePokemon, activePreset?.league, activeOpponentLeague, activeUserSlot?.cp, activeUserSlot?.ivs, activeUserSlot?.isBestBuddy, isUserShadow, pvPokeSyncStatus]);
-
-  const availableForms = useMemo(() => {
-    return getAvailableFormsForPokemon(activeOpponent.name);
-  }, [activeOpponent.name]);
-
-  const handleCycleForm = () => {
-    if (availableForms.length <= 1) return;
-    const idx = availableForms.indexOf(activeOpponent.name);
-    const nextForm = availableForms[(idx + 1) % availableForms.length];
-    handleSelectOpponent(nextForm);
-  };
-
-  // Calculations (respecting live PvPoke GameMaster FAST_MOVE_STATS and custom fast move turns if edited)
-  const FAST_MOVE_TURN_LOOKUP: Record<string, number> = {
-    'dragon breath': 1,
-    'sand attack': 1,
-    'quick attack': 2,
-    'lock-on': 1,
-    'lock on': 1,
-    'scratch': 1,
-    'bite': 1,
-    'tackle': 1,
-    'water gun': 1,
-    'lick': 1,
-    'fury cutter': 1,
-    'bug bite': 1,
-    'psywave': 1,
-    'psycho cut': 2,
-    'mud shot': 2,
-    'shadow claw': 2,
-    'counter': 2,
-    'powder snow': 2,
-    'wing attack': 2,
-    'peck': 2,
-    'poison sting': 2,
-    'thunder shock': 2,
-    'metal claw': 2,
-    'fire fang': 2,
-    'dragon tail': 3,
-    'waterfall': 3,
-    'fire spin': 3,
-    'snarl': 3,
-    'charm': 3,
-    'double kick': 3,
-    'gust': 4,
-    'confusion': 4,
-    'volt switch': 4,
-    'incinerate': 5
-  };
-
-  const userFastMoveName = activeUserSlot?.fastMove || userActivePokemon?.defaultFastMove?.name || 'Fast Move';
-  const resolvedUserFastMove = resolveFastMove(userActivePokemon, userFastMoveName);
-  const resolvedOppFastMove = resolveFastMove(activeOpponent);
-  const userFastTurns = resolvedUserFastMove?.turns || FAST_MOVE_TURN_LOOKUP[userFastMoveName.toLowerCase().trim()] || userActivePokemon?.defaultFastMove?.turns || 2;
-  const oppFastTurns = resolvedOppFastMove?.turns || activeOpponent?.defaultFastMove?.turns || 2;
-  const turnAlignInfo = calculateTurnAlignment(userFastTurns, oppFastTurns);
-
-  const oppFastInfo = useMemo(() => {
-    return calculateFastDamage(
-      activeOpponent,
-      userActivePokemon,
-      undefined,
-      isOpponentShadow,
-      isUserShadow
-    );
-  }, [activeOpponent, userActivePokemon, isOpponentShadow, isUserShadow]);
-
-  const userFastInfo = useMemo(() => {
-    return calculateFastDamage(
-      userActivePokemon,
-      activeOpponent,
-      userFastMoveName,
-      isUserShadow,
-      isOpponentShadow
-    );
-  }, [userActivePokemon, activeOpponent, userFastMoveName, isUserShadow, isOpponentShadow]);
-
-  const activeWebTimingCoachHint: string | null = useMemo(() => {
-    if (
-      isWaitingOpponent ||
-      scannedOpponents.length === 0 ||
-      !userActivePokemon?.name ||
-      !activeOpponent?.name ||
-      userFastTurns === oppFastTurns ||
-      userFastTurns <= 0 ||
-      oppFastTurns <= 0
-    ) {
-      return null;
-    }
-    const curU = userActivePokemon.name.toLowerCase().trim();
-    const curO = activeOpponent.name.toLowerCase().trim();
-    const recent25 = [...battleLogs]
-      .sort((a, b) => (b.timestampMs || 0) - (a.timestampMs || 0))
-      .slice(0, 25);
-    let monLeaked = 0;
-    let turnLeaked = 0;
-    for (const b of recent25) {
-      const ths = b.coachAudit?.moveTiming?.throws || [];
-      for (const th of ths) {
-        if ((th.avoidableTurnsLeaked || 0) <= 0) continue;
-        const uT = th.userFastTurns || 0;
-        const oT = th.oppFastTurns || 0;
-        if (uT <= 0 || oT <= 0 || uT === oT) continue;
-        if (uT === userFastTurns && oT === oppFastTurns) {
-          turnLeaked += th.avoidableTurnsLeaked;
-        }
-        const uS = (th.userSpecies || '').toLowerCase().trim();
-        const oS = (th.oppSpecies || '').toLowerCase().trim();
-        if (uS && oS && uS === curU && oS === curO) {
-          monLeaked += th.avoidableTurnsLeaked;
-        }
-      }
-    }
-    const leaked = monLeaked >= 1 ? monLeaked : turnLeaked >= 2 ? turnLeaked : 0;
-    if (leaked <= 0) return null;
-    const optTaps = getOptimalThrowTapSequence(userFastTurns, oppFastTurns, 0, 2);
-    if (optTaps.length === 0) return null;
-    return `⏱️ Timing Coach (${userFastTurns}T vs ${oppFastTurns}T): Throw #${optTaps.join('/#')} (-${leaked}T leaked)`;
-  }, [
-    isWaitingOpponent,
-    scannedOpponents.length,
-    userActivePokemon,
-    activeOpponent,
-    userFastTurns,
-    oppFastTurns,
-    battleLogs
-  ]);
-
-  const myCustomChargedMoves = useMemo(() => {
-    return [
-      activeUserSlot?.chargedMove1 || userActivePokemon.chargedMoves[0]?.name || 'Move 1',
-      activeUserSlot?.chargedMove2 || userActivePokemon.chargedMoves[1]?.name || 'Move 2'
-    ];
-  }, [activeUserSlot, userActivePokemon]);
-
-  const oppMoveTimingInfo = useMemo(() => {
-    return calculateOpponentMoveTimingRows(
-      activeOpponent,
-      userLeadName,
-      activePreset.pokemon.map(p => p.name),
-      isOpponentShadow,
-      userFastTurns,
-      userFastMoveName,
-      myCustomChargedMoves,
-      oppCountMode,
-      activePreset?.league || activeOpponentLeague,
-      activePreset.pokemon,
-      enable4ChargedMoves
-    );
-  }, [activeOpponent, userLeadName, activePreset, isOpponentShadow, userFastTurns, userFastMoveName, myCustomChargedMoves, oppCountMode, activeOpponentLeague, enable4ChargedMoves]);
-
-  const oppReadyTaps = useMemo(() => {
-    return oppMoveTimingInfo.rows.map(r => r.myTapAtReady);
-  }, [oppMoveTimingInfo]);
-
-  const myMoveTimingInfo = useMemo(() => {
-    return calculateMyMoveTimingRows(
-      userLeadName,
-      activeOpponent,
-      myCustomChargedMoves,
-      oppReadyTaps,
-      isOpponentShadow,
-      userFastTurns,
-      userFastMoveName,
-      scannedOpponents,
-      oppMoveTimingInfo.maxHorizonTurns,
-      activePreset?.league || activeOpponentLeague,
-      activeUserSlot,
-      enable4ChargedMoves
-    );
-  }, [userLeadName, activeOpponent, myCustomChargedMoves, oppReadyTaps, isOpponentShadow, userFastTurns, userFastMoveName, scannedOpponents, oppMoveTimingInfo.maxHorizonTurns, activePreset?.league, activeOpponentLeague, activeUserSlot, enable4ChargedMoves]);
-
-  const abbrPoke3 = (name: string, isShad: boolean = false) => {
-    const clean = name
-      .replace(/^Shadow\s+/i, '')
-      .replace(/^Kanto\s+/i, '')
-      .replace(/^Alolan\s+/i, '')
-      .split(' ')[0]
-      .slice(0, 3);
-    const prefix = isShad || /^Shadow\s+/i.test(name) ? 'S-' : '';
-    return prefix + clean;
-  };
-
-  const abbrMoveName = (name: string) => {
-    return abbrMove5(name);
-  };
-
-  // Damage Calculations (Opponent -> Player & Player -> Opponent with Shadow modifiers & custom moves)
-  const oppDamageData = useMemo(() => {
-    const oppFastGain = resolveFastMove(activeOpponent)?.energyGain || activeOpponent.defaultFastMove.energyGain || 8;
-    return activeOpponent.chargedMoves.map(move => {
-      const calc = calculateChargedDamage(activeOpponent, userActivePokemon, move, isOpponentShadow, isUserShadow);
-      const tapsNeeded = Math.max(0, Math.ceil((move.energyCost - oppEnergy) / oppFastGain));
-      return {
-        move,
-        ...calc,
-        tapsNeeded,
-        isReady: oppEnergy >= move.energyCost
-      };
-    });
-  }, [activeOpponent, userActivePokemon, oppEnergy, isOpponentShadow, isUserShadow]);
-
-  const myDamageData = useMemo(() => {
-    const customMoveNames = [
-      activeUserSlot?.chargedMove1 || userActivePokemon.chargedMoves[0]?.name || 'Move 1',
-      activeUserSlot?.chargedMove2 || userActivePokemon.chargedMoves[1]?.name || 'Move 2'
-    ];
-    const CUSTOM_MOVE_STATS: Record<string, { type: string; power: number }> = {
-      'Twister': { type: 'dragon', power: 50 },
-      'Brave Bird': { type: 'flying', power: 130 },
-      'Feather Dance': { type: 'flying', power: 35 },
-      'Weather Ball': { type: 'fire', power: 55 },
-      'Scorching Sands': { type: 'ground', power: 80 },
-      'Sky Attack': { type: 'flying', power: 75 },
-      'Drill Run': { type: 'ground', power: 80 },
-      'Crunch': { type: 'dark', power: 70 },
-      'Earthquake': { type: 'ground', power: 110 },
-      'Iron Head': { type: 'steel', power: 70 },
-      'Play Rough': { type: 'fairy', power: 90 },
-      'Shadow Sneak': { type: 'ghost', power: 50 },
-      'Roar of Time': { type: 'dragon', power: 150 },
-      'Aeroblast': { type: 'flying', power: 170 },
-      'Surf': { type: 'water', power: 65 },
-      'Origin Pulse': { type: 'water', power: 130 }
-    };
-    return customMoveNames.map((mName, idx) => {
-      const existingMove = userActivePokemon.chargedMoves.find(m => m.name.toLowerCase() === mName.toLowerCase()) ||
-        userActivePokemon.chargedMoves[idx];
-      const override = CUSTOM_MOVE_STATS[mName];
-      const resolved = resolveChargedMove(mName, userActivePokemon.types[0] || 'normal');
-      const moveObj = {
-        name: mName,
-        code: resolved.code || mName.slice(0, 2).toUpperCase(),
-        type: override?.type || resolved.type || existingMove?.type || userActivePokemon.types[0] || 'normal',
-        power: override?.power || resolved.power || existingMove?.power || 80,
-        energyCost: resolved.energyCost || existingMove?.energyCost || 50
-      };
-      const calc = calculateChargedDamage(userActivePokemon, activeOpponent, moveObj, isUserShadow, isOpponentShadow);
-      return {
-        move: moveObj,
-        ...calc
-      };
-    });
-  }, [userActivePokemon, activeOpponent, isUserShadow, isOpponentShadow, activeUserSlot]);
-
-  // Fast move click handler in simulator
-  const handleFastAttack = () => {
-    const newTurns = userTurnsElapsed + 1;
-    setUserTurnsElapsed(newTurns);
-    const uFastGain = resolveFastMove(userActivePokemon, activeUserSlot?.fastMove)?.energyGain || userActivePokemon.defaultFastMove.energyGain || 8;
-    const oFastGain = resolveFastMove(activeOpponent)?.energyGain || activeOpponent.defaultFastMove.energyGain || 8;
-    setUserEnergy(prev => Math.min(100, prev + uFastGain));
-
-    // Opponent also attacks
-    setOppTurnsElapsed(prev => prev + 1);
-    setOppEnergy(prev => Math.min(100, prev + oFastGain));
-  };
 
   const applyLeagueTop3TemplateToForm = (league: LeagueType) => {
     const top3 = getLeagueTop3Template(league);
@@ -8327,7 +5679,6 @@ export default function App() {
           webMembershipTier={webMembershipTier}
           activeTheme={marketingTheme}
           showThemeWatermark={isWebSignedIn ? showThemeWatermark : true}
-          isSignedIn={isWebSignedIn}
           onApplySyncedTheme={(tid, wm) => {
             const norm = normalizeAppThemeId(tid);
             setAppThemeId(norm);
@@ -14076,7 +11427,6 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => {
-                        setExportFormatMode('STANDARD');
                         setExportPromptAction('SHARE');
                       }}
                       className="px-3 py-1.5 rounded-xl bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-400/50 text-emerald-200 text-xs font-bold transition"
@@ -16738,7 +14088,7 @@ export default function App() {
                         <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-800">
                           <div className="flex items-center gap-1.5">
                             <span className="font-extrabold text-amber-300">
-                              VS #{safeOppSlot + 1} {replayOppShadow ? 'S-' : ''}{activeReplayOppMon}
+                              VS #{safeOppSlot + 1} {replayOppShadow ? 'S_' : ''}{activeReplayOppMon}
                             </span>
                             <button
                               type="button"
@@ -17078,7 +14428,6 @@ export default function App() {
             setValidatorSubTab={setValidatorSubTab}
             expandedFormId={expandedFormId}
             setExpandedFormId={setExpandedFormId}
-            setSelectedCardSpecies={setSelectedCardSpecies}
           />
         )}
 
@@ -17700,7 +15049,7 @@ export default function App() {
           color: activeTheme.textSecondaryHex
         }}
       >
-        SilphScope PvP v8.20 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
+        SilphScope PvP v8.21 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
       </footer>
         </>
       )}

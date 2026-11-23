@@ -1153,10 +1153,22 @@ private fun normalizeCoachTimelineEventsKt(
 
 internal const val COACH_AUDIT_SCHEMA_VER_KT: Int = 4
 
+internal fun formatShadowNotationKt(raw: String): String {
+    if (raw.isBlank()) return raw
+    return raw
+        .replace(
+            Regex("([A-Za-z0-9'.-]+(?:\\s+\\((?!Shadow\\))[^)]+\\))?)\\s*\\(\\s*Shadow\\s*\\)", RegexOption.IGNORE_CASE),
+            "S_$1"
+        )
+        .replace(
+            Regex("\\bShadow\\s+(?!(?:Ball|Claw|Sneak|Punch|Force|Bone)\\b)", RegexOption.IGNORE_CASE),
+            "S_"
+        )
+        .replace(Regex("\\bS_S_", RegexOption.IGNORE_CASE), "S_")
+}
+
 internal fun condenseCoachTextKt(raw: String, maxLen: Int = 155): String {
-    val compact = raw.trim()
-        .replace(Regex("\\bShadow\\s+", RegexOption.IGNORE_CASE), "Sh.")
-        .replace(Regex("\\(\\s*Shadow\\s*\\)", RegexOption.IGNORE_CASE), "(Sh)")
+    val compact = formatShadowNotationKt(raw.trim())
         .replace(Regex("\\(\\s*Galarian\\s*\\)", RegexOption.IGNORE_CASE), "(G)")
         .replace(Regex("\\(\\s*Alolan\\s*\\)", RegexOption.IGNORE_CASE), "(A)")
         .replace(Regex("\\(\\s*Hisuian\\s*\\)", RegexOption.IGNORE_CASE), "(H)")
@@ -4473,11 +4485,11 @@ internal fun OverlayService.Companion.computeTeamStrategyPlaybookStatic(
         recentRecordLabel = "${recentW}W-${recentL}L",
         headerSummaryLabel = headerSummaryLabel,
         auditedBattlesCount = auditedBattlesCount,
-        nextSetCue = nextSetCue,
-        shieldRuleLine = shieldRuleLine,
-        leadPlanLine = leadPlanLine,
-        setTrendLine = setTrendLine,
-        timingAndThreatsLine = "$timingPart · $threatPart."
+        nextSetCue = formatShadowNotationKt(nextSetCue),
+        shieldRuleLine = formatShadowNotationKt(shieldRuleLine),
+        leadPlanLine = formatShadowNotationKt(leadPlanLine),
+        setTrendLine = formatShadowNotationKt(setTrendLine),
+        timingAndThreatsLine = formatShadowNotationKt("$timingPart · $threatPart.")
     )
 }
 
@@ -4609,13 +4621,15 @@ internal fun OverlayService.Companion.computePreBattleLeadAdviceCardStatic(
 
     data class LeadRecordAccumKt(
         var displayName: String,
-        var w: Int = 0,
-        var l: Int = 0,
+        var allW: Int = 0,
+        var allL: Int = 0,
+        var recentW: Int = 0,
+        var recentL: Int = 0,
         var winW: Double = 0.0,
         var lossW: Double = 0.0
     )
     val leadRecByBase: LinkedHashMap<String, LeadRecordAccumKt> = linkedMapOf()
-    val sortedPresetLogs: List<BattleLogEntry> = matchedPresetEntries.sortedByDescending { it.timestampMs }.take(25)
+    val sortedPresetLogs: List<BattleLogEntry> = matchedPresetEntries.sortedByDescending { it.timestampMs }
     sortedPresetLogs.forEachIndexed { idx, entry ->
         val rawLead = entry.opponents.firstOrNull()?.trim().orEmpty()
         if (rawLead.isEmpty() ||
@@ -4624,23 +4638,28 @@ internal fun OverlayService.Companion.computePreBattleLeadAdviceCardStatic(
             rawLead.equals("Opponent", ignoreCase = true)
         ) return@forEachIndexed
         val baseKey = FormResolver.extractBaseSpecies(rawLead).lowercase().ifBlank { rawLead.lowercase() }
-        val weight = Math.pow(0.88, idx.toDouble())
         val rec = leadRecByBase.getOrPut(baseKey) { LeadRecordAccumKt(rawLead) }
         val isWin = entry.result.equals("WIN", ignoreCase = true)
         val isLoss = entry.result.equals("LOSS", ignoreCase = true)
         if (isWin) {
-            rec.w++
-            rec.winW += weight
+            rec.allW++
+            if (idx < 25) {
+                rec.recentW++
+                rec.winW += Math.pow(0.88, idx.toDouble())
+            }
         } else if (isLoss) {
-            rec.l++
-            rec.lossW += weight
+            rec.allL++
+            if (idx < 25) {
+                rec.recentL++
+                rec.lossW += Math.pow(0.88, idx.toDouble())
+            }
         }
     }
 
     val topMetaKeys: Set<String> = topMetaFamilies.map { it.first }.toSet()
     val troubleEntry = leadRecByBase.entries
         .filter { (baseK, st) ->
-            baseK !in topMetaKeys && st.lossW > st.winW && (st.l > st.w || (st.l == st.w && st.l >= 2 && st.lossW >= st.winW * 1.15))
+            baseK !in topMetaKeys && st.lossW > st.winW && (st.recentL > st.recentW || (st.recentL == st.recentW && st.recentL >= 2 && st.lossW >= st.winW * 1.15))
         }
         .maxByOrNull { (_, st) -> (st.lossW - st.winW * 0.85) }
 
@@ -4718,9 +4737,9 @@ internal fun OverlayService.Companion.computePreBattleLeadAdviceCardStatic(
         val fastType = resolveFastTypeStatic(fastName, oppPriType)
         val fastTurns = resolveFastTurnsStatic(fastName, oppMeta?.fastTurns ?: 2).coerceAtLeast(1)
         val fastEnergy = resolveFastEnergyStatic(fastName, fastTurns).coerceAtLeast(1)
-        val fastShort = abbrMoveCompactStatic(fastName.ifBlank { "Fast" })
+        val fullFast = fastName.ifBlank { "Fast" }
+        val shortFast = abbrMoveCompactStatic(fullFast)
         val cadenceMismatch = if (myLeadFastTurns != fastTurns) " (${myLeadFastTurns}v${fastTurns}t)" else ""
-        val fastCadenceLabel = "${fastTurns}t $fastShort$cadenceMismatch"
         val oppFastEffVsLead = getTypeEffectivenessStatic(fastType, myLeadTypes)
 
         val c1Raw = moveset.primaryCharged1.ifBlank { oppMeta?.chargedMove1.orEmpty() }
@@ -4731,11 +4750,38 @@ internal fun OverlayService.Companion.computePreBattleLeadAdviceCardStatic(
             .map { mv -> resolveChargedMoveStatsStatic(mv, oppPriType) }
             .sortedBy { it.energyCost }
 
-        val moveParts: List<String> = cStatsList.take(2).map { ms ->
+        val fullChargedParts: List<String> = cStatsList.take(2).map { ms ->
+            val cnt = kotlin.math.ceil(ms.energyCost.toDouble() / fastEnergy.toDouble()).toInt().coerceAtLeast(1)
+            "${cnt}f ${ms.name}"
+        }
+        val compactChargedParts: List<String> = cStatsList.take(2).map { ms ->
+            val cnt = kotlin.math.ceil(ms.energyCost.toDouble() / fastEnergy.toDouble()).toInt().coerceAtLeast(1)
+            "${cnt}f ${abbrMoveCompactStatic(ms.name)}"
+        }
+        val initChargedParts: List<String> = cStatsList.take(2).map { ms ->
             val cnt = kotlin.math.ceil(ms.energyCost.toDouble() / fastEnergy.toDouble()).toInt().coerceAtLeast(1)
             "${cnt}f ${abbrMoveInitialsStatic(ms.name)}"
         }
-        val moveCountLabel = moveParts.joinToString(" / ").ifBlank { "5f Chg" }
+        val fullFastLabel = "${fastTurns}t $fullFast$cadenceMismatch"
+        val shortFastLabel = "${fastTurns}t $shortFast$cadenceMismatch"
+        val fullChargedStr = fullChargedParts.joinToString(" / ").ifBlank { "5f Charged" }
+        val compactChargedStr = compactChargedParts.joinToString(" / ").ifBlank { "5f Chg" }
+        val initChargedStr = initChargedParts.joinToString(" / ").ifBlank { "5f Chg" }
+        val fastCadenceLabel: String
+        val moveCountLabel: String
+        if ("$fullFastLabel · $fullChargedStr".length <= 58) {
+            fastCadenceLabel = fullFastLabel
+            moveCountLabel = fullChargedStr
+        } else if ("$shortFastLabel · $fullChargedStr".length <= 58) {
+            fastCadenceLabel = shortFastLabel
+            moveCountLabel = fullChargedStr
+        } else if ("$shortFastLabel · $compactChargedStr".length <= 58) {
+            fastCadenceLabel = shortFastLabel
+            moveCountLabel = compactChargedStr
+        } else {
+            fastCadenceLabel = shortFastLabel
+            moveCountLabel = initChargedStr
+        }
 
         val cheapestMove = cStatsList.firstOrNull()
         val fCheapest = if (cheapestMove != null) {
@@ -4813,8 +4859,10 @@ internal fun OverlayService.Companion.computePreBattleLeadAdviceCardStatic(
         val sharePct = (cand.share * 100.0).roundToInt()
         val shareLabel = if (sharePct >= 1) "${sharePct}%" else ""
         val personalRec = leadRecByBase[cand.baseKey]
-        val recordLabel = if (personalRec != null && (personalRec.w + personalRec.l) > 0) {
-            "${personalRec.w}-${personalRec.l}"
+        val allTotal = (personalRec?.allW ?: 0) + (personalRec?.allL ?: 0)
+        val allPct = if (allTotal > 0) ((personalRec!!.allW.toDouble() / allTotal.toDouble()) * 100.0).roundToInt() else -1
+        val recordLabel = if (allTotal > 0) {
+            "$allPct% · ${personalRec!!.recentW}-${personalRec.recentL}"
         } else ""
 
         OverlayService.PreBattleLeadAdviceRowKt(
@@ -4830,13 +4878,15 @@ internal fun OverlayService.Companion.computePreBattleLeadAdviceCardStatic(
         )
     }
 
-    val customNoteTrimmed: String = preset.customCoachingAdvice.orEmpty().trim().replace(Regex("\\s+"), " ").take(320)
+    val customNoteTrimmed: String = formatShadowNotationKt(
+        preset.customCoachingAdvice.orEmpty().trim().replace(Regex("\\s+"), " ").take(320)
+    )
 
     return OverlayService.PreBattleLeadAdviceCardKt(
         activeLeadName = myLead.name,
         activeLeadFastTurns = myLeadFastTurns,
         leagueShort = leagueShort,
-        nextSetCue = nextSetCue,
+        nextSetCue = formatShadowNotationKt(nextSetCue),
         teamReminders = teamReminders,
         rows = rows,
         customCoachingAdvice = customNoteTrimmed

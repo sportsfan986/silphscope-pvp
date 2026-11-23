@@ -10527,6 +10527,10 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
             }
           }
           coachChips.sort((a, b) => a.sec - b.sec);
+          const formatWatchShadowName = (s) => String(s || '')
+            .replace(/([A-Za-z0-9'.-]+(?:\\s+\\((?!Shadow\\))[^)]+\\))?)\\s*\\(\\s*Shadow\\s*\\)/gi, 'S_$1')
+            .replace(/\\bShadow\\s+(?!(?:Ball|Claw|Sneak|Punch|Force|Bone)\\b)/gi, 'S_')
+            .replace(/\\bS_S_/gi, 'S_');
           const cappedCoach = coachChips.slice(0, 10);
           const tpRows = cappedCoach.filter(cc => cc.kind !== 'timing');
           const timingCoach = cappedCoach.filter(cc => cc.kind === 'timing');
@@ -10541,7 +10545,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
             row.className = 'tp-two-col-row';
             const leftCol = document.createElement('div');
             leftCol.style.cssText = 'min-width:0;display:flex;align-items:flex-start;';
-            addChip(leftCol, cc.label, Math.max(0, cc.sec - 2.0), cc.sec, cc.kind, false);
+            addChip(leftCol, formatWatchShadowName(cc.label), Math.max(0, cc.sec - 2.0), cc.sec, cc.kind, false);
             if (leftCol.firstElementChild) {
               leftCol.firstElementChild.style.whiteSpace = 'normal';
               leftCol.firstElementChild.style.wordBreak = 'break-word';
@@ -10583,7 +10587,8 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
                     : (isTop
                       ? 'background:rgba(120,53,15,0.55);border-color:rgba(251,191,36,0.5);color:#fde68a;font-size:10px;padding:3px 6px;'
                       : 'background:rgba(30,41,59,0.9);border-color:rgba(148,163,184,0.4);color:#e2e8f0;font-size:9.5px;padding:2.5px 6px;');
-                  btn.textContent = (isTop ? '🔀 ' : '↳ ') + br.label + ' (' + dStr + ')';
+                  const brDisp = formatWatchShadowName(br.label);
+                  btn.textContent = (isTop ? '🔀 ' : '↳ ') + brDisp + ' (' + dStr + ')';
                   btn.onclick = () => {
                     if (activeWatchWhatIfTpId === cc.inf.id && activeWatchWhatIfBranchKey === bKey) {
                       activeWatchWhatIfTpId = null;
@@ -10596,7 +10601,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
                       activeWatchWhatIfBranchKey = bKey;
                       activeWatchWhatIfCurve = simR.points;
                       activeWatchWhatIfPositive = dPct >= 0;
-                      activeWatchWhatIfSummary = br.label + ' (' + dStr + ' → Proj ' + Math.round(simR.endW * 100) + '%)';
+                      activeWatchWhatIfSummary = brDisp + ' (' + dStr + ' → Proj ' + Math.round(simR.endW * 100) + '%)';
                     }
                     renderWatchCoachStrip();
                     buildEventChips();
@@ -12274,7 +12279,7 @@ async function computeHmacSha256Hex(secret, payload) {
 }
 
 function renderDownloadLandingPage(origin, releaseInfo, apkDownloadUrl) {
-  const ver = escapeHtml(releaseInfo.versionName || 'v8.20');
+  const ver = escapeHtml(releaseInfo.versionName || 'v8.21');
   const size = escapeHtml(releaseInfo.assetSizeMb || '');
   const directHref = escapeHtml(apkDownloadUrl || '?direct=1');
   const dlWatermarkMap = buildWorkerWatermarkSvgMap();
@@ -12605,9 +12610,9 @@ function renderDownloadLandingPage(origin, releaseInfo, apkDownloadUrl) {
           <span>📱 Download Android APK (${ver})</span>
           <span class="btn-subtext">${size ? size + ' • ' : ''}Direct Signed Build (minSdk 31)</span>
         </a>
-        <a href="https://silphscopepvp.com" class="btn-web">
-          <span>🌐 Try Web Simulator First</span>
-          <span class="btn-subtext">Zero Install • Runs in Mobile Browser</span>
+        <a href="https://silphscopepvp.com/?view=teams" class="btn-web">
+          <span>⚔️ Open PC &amp; Web Companion</span>
+          <span class="btn-subtext">Zero Install • Team Builder, Logs, Meta &amp; IV Lab</span>
         </a>
       </div>
       <div style="text-align: center; font-size: 12px; color: var(--text-dim);">
@@ -12973,7 +12978,7 @@ self.addEventListener('fetch', (e) => {
           : 'https://api.github.com/repos/sportsfan986/silphscope-pvp/releases/latest';
         const ghHeaders = {
           Accept: 'application/vnd.github+json',
-          'User-Agent': 'SilphScope-PvP-Version-Check/8.20',
+          'User-Agent': 'SilphScope-PvP-Version-Check/8.21',
         };
         if (env.GITHUB_PUBLIC_READ_TOKEN) {
           ghHeaders.Authorization = `Bearer ${env.GITHUB_PUBLIC_READ_TOKEN}`;
@@ -13147,8 +13152,8 @@ self.addEventListener('fetch', (e) => {
         ? `https://github.com/sportsfan986/silphscope-pvp/releases/download/${encodeURIComponent(pinnedTag)}/silphscope-pvp-${encodeURIComponent(pinnedTag)}.apk`
         : 'https://github.com/sportsfan986/silphscope-pvp/releases/latest';
       const releaseInfo = {
-        versionName: 'v8.20',
-        releaseTitle: 'SilphScope PvP v8.20',
+        versionName: 'v8.21',
+        releaseTitle: 'SilphScope PvP v8.21',
         publishedAt: '',
         assetSizeMb: '',
       };

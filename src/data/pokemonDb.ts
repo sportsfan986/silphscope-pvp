@@ -1207,7 +1207,7 @@ export function registerDynamicShadowEligibleKey(speciesId?: string, displayName
   }
 }
 
-export function resolveMegaPlusMove(name: string | undefined, league: string | undefined): string | null {
+export function resolveMegaPlusMove(name: string | undefined, _league: string | undefined): string | null {
   if (!name) return null;
   if (!isMegaOrPrimalSpecies(name)) return null;
   const clean = name.trim().toLowerCase();

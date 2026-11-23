@@ -1834,6 +1834,22 @@
             -webkit-box-orient: vertical;
             overflow: hidden;
         }
+        .pb-custom-note {
+            padding: 2px 4px;
+            border-radius: 3px;
+            background: rgba(120, 53, 15, 0.38);
+            border: 1px solid rgba(251, 191, 36, 0.45);
+            font-size: 6.7px;
+            font-weight: 700;
+            color: #fde68a;
+            line-height: 1.2;
+            white-space: normal;
+            word-break: break-word;
+            display: -webkit-box;
+            -webkit-line-clamp: 3;
+            -webkit-box-orient: vertical;
+            overflow: hidden;
+        }
         .postbattle-summary-card {
             display: flex;
             flex-direction: column;
@@ -2607,6 +2623,15 @@
                 .replace(/>/g, "&gt;")
                 .replace(/"/g, "&quot;")
                 .replace(/'/g, "&#39;");
+        }
+
+        function formatShadowDisplayName(nm) {
+            const s = String(nm || "");
+            if (!s) return "";
+            return s
+                .replace(/([A-Za-z0-9'.-]+(?:\s+\((?!Shadow\))[^)]+\))?)\s*\(\s*Shadow\s*\)/gi, "S_$1")
+                .replace(/\bShadow\s+(?!(?:Ball|Claw|Sneak|Punch|Force|Bone)\b)/gi, "S_")
+                .replace(/\bS_S_/gi, "S_");
         }
 
         function abbrPoke(name, isShadow) {
@@ -4603,27 +4628,27 @@
                     const svgHtml = buildPostBattleSparklineSvgHtml(pbs.curve, tpList, actTpIdx);
                     const hasAltPlotted = !!(activeTpObj && Array.isArray(activeTpObj.whatIfCurve) && activeTpObj.whatIfCurve.length >= 2);
                     const wiLegend = hasAltPlotted
-                        ? `<span style="color:#fbbf24;">--- Alt ${escapeHtml(String(activeTpObj.altLabel || ""))} (${Number(activeTpObj.altDeltaPct || 0) >= 0 ? "+" : ""}${Number(activeTpObj.altDeltaPct || 0)}%)</span>`
+                        ? `<span style="color:#fbbf24;">--- Alt ${escapeHtml(formatShadowDisplayName(String(activeTpObj.altLabel || "")))} (${Number(activeTpObj.altDeltaPct || 0) >= 0 ? "+" : ""}${Number(activeTpObj.altDeltaPct || 0)}%)</span>`
                         : `<span style="color:#94a3b8;">Tap Alt below</span>`;
                     const tpRowsHtml = tpList.map((tp, tIdx) => {
                         const tSecInt = Math.round(Number(tp.tSec || 0));
                         const dFog = Number(tp.deltaFogPct || 0);
                         const dFogStr = `${dFog >= 0 ? "+" : ""}${dFog}%`;
-                        const altLbl = String(tp.altLabel || "");
+                        const altLbl = formatShadowDisplayName(String(tp.altLabel || ""));
                         const altD = Number(tp.altDeltaPct || 0);
                         const altDStr = `${altD >= 0 ? "+" : ""}${altD}%`;
                         const hasWi = Array.isArray(tp.whatIfCurve) && tp.whatIfCurve.length >= 2;
                         const btnHtml = (altLbl && hasWi)
                             ? `<button type="button" class="pbs-alt-btn${actTpIdx === tIdx ? " active" : ""}" onclick="selectPostBattleWhatIfTp(${tIdx}, event)">🔀 ${escapeHtml(altLbl)} (${altDStr})</button>`
                             : "";
-                        return `<div class="pbs-tp-row"><span class="pbs-tp-lbl">@${tSecInt}s ${escapeHtml(String(tp.shortLabel || "Key Turn"))} (${dFogStr})</span>${btnHtml}</div>`;
+                        return `<div class="pbs-tp-row"><span class="pbs-tp-lbl">@${tSecInt}s ${escapeHtml(formatShadowDisplayName(String(tp.shortLabel || "Key Turn")))} (${dFogStr})</span>${btnHtml}</div>`;
                     }).join("");
                     const bulletsHtml = (Array.isArray(pbs.teachableBullets) ? pbs.teachableBullets.slice(0, 2) : [])
-                        .map((b) => `<div class="pbs-bullet">${escapeHtml(String(b || ""))}</div>`)
+                        .map((b) => `<div class="pbs-bullet">${escapeHtml(formatShadowDisplayName(String(b || "")))}</div>`)
                         .join("");
                     const pbsHtml =
                         `<div class="pbs-hdr">` +
-                        `<div class="pbs-hdr-left"><span class="pbs-res-badge ${resCls}">${resUpper}</span><span class="pbs-meta">vs ${escapeHtml(String(pbs.oppSummary || "Opponent"))}</span></div>` +
+                        `<div class="pbs-hdr-left"><span class="pbs-res-badge ${resCls}">${resUpper}</span><span class="pbs-meta">vs ${escapeHtml(formatShadowDisplayName(String(pbs.oppSummary || "Opponent")))}</span></div>` +
                         `<div style="display:flex;align-items:center;gap:4px;"><span class="pbs-grade-pill">Grd ${escapeHtml(String(pbs.battleGrade || "B"))} · ⏱️ ${escapeHtml(String(pbs.timingGrade || "N/A"))} (${Number(pbs.timingPct || 0)}%)</span><button type="button" class="pbs-close-btn" onclick="dismissPostBattleSummaryCard(event)" title="Hide Summary">✕</button></div>` +
                         `</div>` +
                         `<div class="pbs-chart-wrap">${svgHtml}<div class="pbs-chart-legend"><span style="color:#cbd5e1;"><span style="color:#34d399;">●</span>FoW Win %</span>${wiLegend}</div></div>` +
@@ -5091,26 +5116,28 @@
                         pbCardEl.classList.remove("hidden");
                         const toggleLbl = window.preBattleCardCollapsed ? "▸ Show" : "▾ Hide";
                         const turnTag = pbData.activeLeadFastTurns ? `${pbData.activeLeadFastTurns}t · ` : "";
-                        const hdrHtml = `<div class="pb-lead-hdr"><span class="pb-lead-title">🧭 COMMON LEADS vs ★ ${escapeHtml(pbData.activeLeadName || "Lead")} (${escapeHtml(turnTag)}${escapeHtml(pbData.leagueShort || "GBL")})</span><button type="button" class="pb-collapse-btn" onclick="togglePreBattleLeadCard(event)">${toggleLbl}</button></div>`;
+                        const hdrHtml = `<div class="pb-lead-hdr"><span class="pb-lead-title">🧭 COMMON LEADS vs ★ ${escapeHtml(formatShadowDisplayName(pbData.activeLeadName || "Lead"))} (${escapeHtml(turnTag)}${escapeHtml(pbData.leagueShort || "GBL")})</span><button type="button" class="pb-collapse-btn" onclick="togglePreBattleLeadCard(event)">${toggleLbl}</button></div>`;
                         let bodyHtml = "";
                         if (!window.preBattleCardCollapsed) {
-                            const cueHtml = pbData.nextSetCue ? `<div class="pb-lead-cue">${escapeHtml(pbData.nextSetCue)}</div>` : "";
+                            const cueHtml = pbData.nextSetCue ? `<div class="pb-lead-cue">${escapeHtml(formatShadowDisplayName(pbData.nextSetCue))}</div>` : "";
+                            const customNoteStr = formatShadowDisplayName(String(pbData.customCoachingAdvice || "").trim());
+                            const customNoteHtml = customNoteStr
+                                ? `<div class="pb-custom-note">📝 ${escapeHtml(customNoteStr)}</div>`
+                                : "";
                             const remList = Array.isArray(pbData.teamReminders) ? pbData.teamReminders.filter(Boolean).slice(0, 3) : [];
                             const remHtml = remList.length > 0
-                                ? `<div class="pb-team-rem-box">${remList.map((rm) => `<div class="pb-team-rem-line">${escapeHtml(rm)}</div>`).join("")}</div>`
+                                ? `<div class="pb-team-rem-box">${remList.map((rm) => `<div class="pb-team-rem-line">${escapeHtml(formatShadowDisplayName(rm))}</div>`).join("")}</div>`
                                 : "";
-                            const formatCompactLeadSp = (nm) => String(nm || "")
-                                .replace(/\bShadow\s+/gi, "Sh.")
-                                .replace(/\(\s*Shadow\s*\)/gi, "(Sh)")
+                            const formatCompactLeadSp = (nm) => formatShadowDisplayName(String(nm || "")
                                 .replace(/\(\s*Galarian\s*\)/gi, "(G)")
                                 .replace(/\(\s*Alolan\s*\)/gi, "(A)")
                                 .replace(/\(\s*Hisuian\s*\)/gi, "(H)")
-                                .replace(/\(\s*Paldean\s*\)/gi, "(P)");
+                                .replace(/\(\s*Paldean\s*\)/gi, "(P)"));
                             const rowsHtml = pbData.rows.map((r) => {
                                 const vStr = String(r.verdict || "NEU").toUpperCase();
                                 const vCls = r.isTroubleLead ? "trouble" : (vStr === "WIN" ? "win" : (vStr === "BAD" ? "bad" : "neu"));
-                                const vText = r.isTroubleLead ? ("⚠️ " + (r.recordLabel || "TRBL")) : vStr;
-                                const recTag = !r.isTroubleLead ? (r.recordLabel || "") : "";
+                                const vText = r.isTroubleLead ? "⚠️" : vStr;
+                                const recTag = String(r.recordLabel || "").trim();
                                 const actStr = String(r.actionLabel || "STAY");
                                 const actCls = actStr.startsWith("STAY") ? "stay" : ((actStr.includes("CATCH") || actStr.includes("CHIP")) ? "catch" : "swap");
                                 const shStr = r.shieldLabel || "0S";
@@ -5118,9 +5145,9 @@
                                 const spDisp = formatCompactLeadSp(r.species || "");
                                 const cadStr = String(r.fastCadenceLabel || "").trim();
                                 const subLeftHtml = (cadStr ? `<span class="pb-cadence">${escapeHtml(cadStr)}</span> · ` : "") + escapeHtml(r.moveCountLabel || "");
-                                return `<div class="${rowCls}" title="${escapeHtml(r.species || "")}: ${escapeHtml(actStr)} [${escapeHtml(shStr)}] (${escapeHtml(cadStr ? cadStr + " · " : "")}${escapeHtml(r.moveCountLabel || "")})"><div class="pb-lead-top"><div class="pb-lead-left"><span class="pb-verdict-badge ${vCls}">${escapeHtml(vText)}</span><span class="pb-species">${escapeHtml(spDisp)}</span></div><span class="pb-act-badge ${actCls}">${escapeHtml(actStr)} [${escapeHtml(shStr)}]</span></div><div class="pb-lead-sub"><span class="pb-move-cnt">${subLeftHtml}</span>${recTag ? `<span class="pb-meta-tag">${escapeHtml(recTag)}</span>` : ""}</div></div>`;
+                                return `<div class="${rowCls}" title="${escapeHtml(spDisp)}: ${escapeHtml(actStr)} [${escapeHtml(shStr)}] (${escapeHtml(cadStr ? cadStr + " · " : "")}${escapeHtml(r.moveCountLabel || "")})"><div class="pb-lead-top"><div class="pb-lead-left"><span class="pb-verdict-badge ${vCls}">${escapeHtml(vText)}</span><span class="pb-species">${escapeHtml(spDisp)}</span>${recTag ? `<span class="pb-meta-tag">${escapeHtml(recTag)}</span>` : ""}</div><span class="pb-act-badge ${actCls}">${escapeHtml(actStr)} [${escapeHtml(shStr)}]</span></div><div class="pb-lead-sub"><span class="pb-move-cnt">${subLeftHtml}</span></div></div>`;
                             }).join("");
-                            bodyHtml = `${cueHtml}${remHtml}<div class="pb-lead-rows">${rowsHtml}</div>`;
+                            bodyHtml = `${cueHtml}${customNoteHtml}${remHtml}<div class="pb-lead-rows">${rowsHtml}</div>`;
                         }
                         const pbChanged = setHtmlIfChanged(pbCardEl, hdrHtml + bodyHtml);
                         if (wasPbHidden || pbChanged) scheduleNotifyHeight(true);
@@ -5150,8 +5177,9 @@
                     setHtmlIfChanged(eloBannerEl, "");
                     if (wasShown) scheduleNotifyHeight();
                 }
-                const shadPrefix = battleData.isOpponentShadow ? "SHADOW " : "";
-                if (oppNameEl) oppNameEl.textContent = "VS " + shadPrefix + (battleData.activeOpponent || "").toUpperCase();
+                const oppCleanRaw = formatShadowDisplayName(battleData.activeOpponent || "");
+                const shadPrefix = (battleData.isOpponentShadow && !/^S_/i.test(oppCleanRaw)) ? "S_" : "";
+                if (oppNameEl) oppNameEl.textContent = "VS " + shadPrefix + oppCleanRaw.toUpperCase();
 
                 const opp3Letter = abbrPoke(battleData.activeOpponent || "Opp", false);
                 const rawOppFastTelemetry = battleData.oppFastTelemetry
@@ -5375,7 +5403,8 @@
                         setHtmlIfChanged(matrixBody, matrixHeaderHtml + battleData.scannedOpponents.map((opp, idx) => {
                             const isActiveOpp = (opp.isActive !== undefined) ? !!opp.isActive : (idx === activeOppSlotIdx);
                             const isOppShad = (opp.isShadow !== undefined) ? !!opp.isShadow : (isActiveOpp && battleData.isOpponentShadow);
-                            const fullOppDisplay = (isOppShad ? "S-" : "") + (opp.name || opp.code);
+                            const rawOppName = opp.name || opp.code || "";
+                            const fullOppDisplay = formatShadowDisplayName((isOppShad && !/^Shadow\s+/i.test(rawOppName) && !/^S_/i.test(rawOppName) ? "S_" : "") + rawOppName);
                             const rawOppHp = typeof opp.hpPct === "number" ? opp.hpPct : (typeof oSlotHpArr[idx] === "number" ? oSlotHpArr[idx] : 100);
                             const oppFainted = (rawOppHp <= 0) || !!(battleData.oppFaintedSlots && battleData.oppFaintedSlots[idx]);
                             const oppSlotHp = oppFainted ? 0 : Math.max(0, Math.min(100, Math.round(rawOppHp)));

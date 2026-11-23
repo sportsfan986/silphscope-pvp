@@ -195,9 +195,6 @@ export function MetaTab(props: MetaTabProps) {
             }
           };
           const availableMetaLeagues = appCombatMode === 'show6' ? enabledShow6Leagues : enabledGblLeagues;
-          const isLimitedCup =
-            appCombatMode !== 'show6' &&
-            !['GREAT LEAGUE', 'ULTRA LEAGUE', 'MASTER LEAGUE'].includes(normalizeLeagueName(activeMetaLg));
           const cpCap = getLeagueCpCap(activeMetaLg);
           const sameCpStdLeague = cpCap <= 1500 ? 'GREAT LEAGUE' : cpCap <= 2500 ? 'ULTRA LEAGUE' : 'MASTER LEAGUE';
           const activeStdBlendPct = limitedStdBlendPctGbl;

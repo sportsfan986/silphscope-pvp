@@ -2,7 +2,6 @@ import React, { useState, useEffect } from 'react';
 import { VersionRoadmapInfographic } from './VersionRoadmapInfographic';
 import {
   type WebAppThemePalette,
-  DEFAULT_APP_THEME_ID,
   renderThemeWatermarkSvg
 } from './AppThemeAndModels';
 
@@ -28,7 +27,6 @@ export interface MarketingWebsiteProps {
   webMembershipTier: 'free' | 'comp' | 'supporter' | 'pro' | 'vip';
   activeTheme: WebAppThemePalette;
   showThemeWatermark: boolean;
-  isSignedIn: boolean;
   onApplySyncedTheme?: (themeId: string, showWatermark?: boolean) => void;
   onVaultLogout?: () => void;
   onVaultSessionRestored?: (screenName: string, sessionToken: string) => void;
@@ -295,7 +293,6 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
   webMembershipTier,
   activeTheme,
   showThemeWatermark,
-  isSignedIn,
   onApplySyncedTheme,
   onVaultLogout,
   onVaultSessionRestored
@@ -1142,7 +1139,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
   }, [webScreenName]);
 
   // Live View Simulation & Stream State
-  const [streamCode, setStreamCode] = useState<string>('SSPVP-LIVE-9042');
+  const [streamCode] = useState<string>('SSPVP-LIVE-9042');
   const [isLiveConnected, setIsLiveConnected] = useState<boolean>(false);
   const [isSimulatingLive, setIsSimulatingLive] = useState<boolean>(false);
   const [simTurn, setSimTurn] = useState<number>(0);
@@ -1430,7 +1427,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                       backgroundColor: `rgba(${mkAccent2Rgb}, 0.12)`
                     }}
                   >
-                    v8.20 • Latest Release
+                    v8.21 • Latest Release
                   </span>
                 </div>
                 <p className="text-[11px] hidden sm:block" style={{ color: activeTheme.textSecondaryHex }}>
@@ -1694,7 +1691,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                         Download Android APK
                       </div>
                       <div className="text-[11px] font-medium text-slate-300">
-                        Instant 1-Click Direct Release (v8.20)
+                        Instant 1-Click Direct Release (v8.21)
                       </div>
                     </div>
                   </div>
@@ -1756,7 +1753,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                   { k: 'Log-Only', v: 'Zero-HUD Stealth Recording', c: activeTheme.isLight ? '#047857' : '#34D399' },
                   { k: 'Auto-Log', v: 'Free 1-Click GOBattleLog Export', c: 'var(--mk-accent)' },
                   { k: 'ELO Meta', v: 'Personal + PvPoke Anti-Meta', c: 'var(--mk-accent2)' },
-                  { k: 'Web + iOS', v: 'Browser DVR & 3v3 Simulator', c: 'var(--mk-accent)' }
+                  { k: 'Web + iOS', v: 'Browser DVR & PC Companion', c: 'var(--mk-accent)' }
                 ].map((stat) => (
                   <div
                     key={stat.k}
@@ -2169,7 +2166,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                   style={{ backgroundColor: 'var(--mk-accent)', color: 'var(--mk-cta-text)' }}
                 >
                   <span>📱</span>
-                  <span>Download APK (v8.20)</span>
+                  <span>Download APK (v8.21)</span>
                 </a>
                 <button
                   type="button"
@@ -2218,7 +2215,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                 </div>
                 <h3 className="font-black text-sm text-white">Zero-Install Web &amp; iOS</h3>
                 <p className="text-xs text-slate-300 leading-relaxed">
-                  On iPhone or desktop? Open the interactive Browser Replay Vault, 3v3 Simulator, and ELO Anti-Meta Team Builder in Safari or Chrome with zero downloads.
+                  On iPhone or desktop? Open the interactive Browser Replay Vault, PC & Mobile Companion, and ELO Anti-Meta Team Builder in Safari or Chrome with zero downloads.
                 </p>
               </div>
             </div>
@@ -2547,7 +2544,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                   <ul className="text-xs text-slate-300 space-y-1.5">
                     <li>✅ <strong>Current Season Auto-Logs + Free 1-Click GOBattleLog Export</strong></li>
                     <li>✅ <strong>Log-Only Stealth Mode + 5 Local DVR Videos + 2 ⭐ Local Pins</strong> (15 FPS)</li>
-                    <li>✅ <strong>Great &amp; Master League Anti-Meta Builder + Web 3v3 Simulator</strong></li>
+                    <li>✅ <strong>Great &amp; Master League Anti-Meta Builder + PC &amp; Web Companion</strong></li>
                     <li>✅ <strong>Customizable Compact HUD (AI Coach OFF) &amp; 9-Shield Matrix</strong></li>
                     <li>✅ <strong>Synchronized Haptics &amp; Open-League Backline Estimates</strong></li>
                     <li>🎁 <strong>1 Free Turning-Point Spotlight per 5-Battle Set</strong> + Timing Leak Teaser</li>

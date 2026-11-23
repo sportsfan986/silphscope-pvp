@@ -23,9 +23,22 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v8.21',
+    codename: 'Universal S_ Shadow Notation, Full-Move Common Leads, All-Time Lead Stats & Companion Cleanup',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Standardizes Shadow Pokémon display prefixes to move-safe S_ notation (preserving Shadow Sneak/Ball/Claw etc.), places all-time % + last-5-sets W-L lead records on Line 1 and expands Line 2 to full fast & charged move names unless >58 chars on Pre-Battle Common Leads, and polishes PC & Web Companion landing links and TypeScript strict cleanup.',
+    icon: '🧭',
+    accentColor: '#38BDF8',
+    highlights: [
+      'Universal Move-Safe S_ Shadow Notation (TeamAndMetaEngine.kt, battleQuality.ts, overlay.html, App.tsx, worker.mjs): Converts Sh./(Sh)/S-/SHADOW Pokemon prefixes to S_ across Android Playbooks, Overlay Cards, Live Opp Banners, Web Replay & DVR Watch without modifying Shadow moves',
+      'Line 1 All-Time % + 5-Set W-L & Line 2 Adaptive Full Move Names (OverlayService.kt, TeamAndMetaEngine.kt, teamAndMetaEngine.ts, overlay.html): Shows full-history win % + last-25G W-L beside the lead name on Line 1 and gives Line 2 full width for un-abbreviated move names (abbreviating only >58 chars)',
+      'PC & Web Companion Copy & Strict TypeScript Cleanup (MarketingWebsite.tsx, worker.mjs, App.tsx, IvLabTab.tsx, MathValidatorTab.tsx, MetaTab.tsx)'
+    ]
+  },
+  {
     version: 'v8.20',
     codename: 'Web PC & Mobile Companion Overhaul, Unified D1 Sync, Built Roster Integration & Custom Coaching Advice',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Transforms the web simulator into a DVR-styled PC & Mobile Companion to the Android overlay: removes redundant Overlay Simulator and Settings tabs, embeds clickable GBL <-> Show 6 toggles in page headers, fixes Cloudflare D1 Battle Log & Built Pokémon sync, adds 5-zone Team Cards with bidirectionally synced Custom Coaching Advice (Web + D1 + Android HUD), and surfaces Built Pokémon badges and filters directly inside the Meta Tab.',
     icon: '⚔️',

@@ -3591,15 +3591,6 @@ export interface WhatIfSandboxEvaluation {
   branches: WhatIfBranchOption[];
 }
 
-export interface MidBattleSimUrlPayload {
-  v: 1;
-  lg: string;
-  t?: number;
-  my: Array<{ n: string; cp?: number; iv?: string; fm?: string; c1?: string; c2?: string }>;
-  opp: string[];
-  st: MidBattleCompactState;
-}
-
 function normalizeCompactStateForWhatIf(raw: MidBattleCompactState): MidBattleCompactState {
   const clampArr = (arr: number[] | undefined, def: number, maxVal: number): number[] =>
     [0, 1, 2].map((i) => {
@@ -4726,124 +4717,6 @@ export function simulateWhatIfForwardCurve(params: {
     immediateWFog: round3(immProb.wFog),
     immediateWHind: round3(immProb.wHind)
   };
-}
-
-function utf8ToBase64Url(text: string): string {
-  const bytes = new TextEncoder().encode(text);
-  let bin = '';
-  for (let i = 0; i < bytes.length; i++) {
-    bin += String.fromCharCode(bytes[i]);
-  }
-  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
-function base64UrlToUtf8(b64u: string): string {
-  let b64 = b64u.replace(/-/g, '+').replace(/_/g, '/');
-  while (b64.length % 4 !== 0) b64 += '=';
-  const bin = atob(b64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) {
-    bytes[i] = bin.charCodeAt(i);
-  }
-  return new TextDecoder().decode(bytes);
-}
-
-function sanitizeSimUrlString(raw: unknown, maxLen: number = 64): string {
-  return String(raw ?? '')
-    .replace(/[\u0000-\u001F\u007F<>]/g, '')
-    .trim()
-    .slice(0, maxLen);
-}
-
-export function encodeMidBattleSimStateParam(payload: MidBattleSimUrlPayload): string {
-  const st = normalizeCompactStateForWhatIf(payload.st);
-  const cleanPayload: MidBattleSimUrlPayload = {
-    v: 1,
-    lg: sanitizeSimUrlString(payload.lg || 'GREAT LEAGUE', 48) || 'GREAT LEAGUE',
-    ...(typeof payload.t === 'number' && Number.isFinite(payload.t) ? { t: Number(payload.t.toFixed(1)) } : {}),
-    my: (Array.isArray(payload.my) ? payload.my : []).slice(0, 3).map((m) => {
-      const slot: MidBattleSimUrlPayload['my'][number] = {
-        n: sanitizeSimUrlString(m?.n || 'Azumarill', 48) || 'Azumarill'
-      };
-      if (typeof m?.cp === 'number' && Number.isFinite(m.cp) && m.cp > 0) slot.cp = Math.round(m.cp);
-      if (m?.iv) slot.iv = sanitizeSimUrlString(m.iv, 16);
-      if (m?.fm) slot.fm = sanitizeSimUrlString(m.fm, 40);
-      if (m?.c1) slot.c1 = sanitizeSimUrlString(m.c1, 40);
-      if (m?.c2) slot.c2 = sanitizeSimUrlString(m.c2, 40);
-      return slot;
-    }),
-    opp: (Array.isArray(payload.opp) ? payload.opp : []).slice(0, 3).map((o) => sanitizeSimUrlString(o, 48)).filter(Boolean),
-    st
-  };
-  return utf8ToBase64Url(JSON.stringify(cleanPayload));
-}
-
-export function decodeMidBattleSimStateParam(raw: string | null | undefined): MidBattleSimUrlPayload | null {
-  if (!raw || typeof raw !== 'string') return null;
-  const trimmed = raw.trim();
-  if (!trimmed || trimmed.length > 2048 || !/^[A-Za-z0-9_-]+$/.test(trimmed)) {
-    return null;
-  }
-  try {
-    const jsonStr = base64UrlToUtf8(trimmed);
-    const parsed = JSON.parse(jsonStr);
-    if (!parsed || typeof parsed !== 'object') return null;
-    if (!Array.isArray(parsed.my) || parsed.my.length < 1) return null;
-    if (!Array.isArray(parsed.opp) || parsed.opp.length < 1) return null;
-    if (!parsed.st || typeof parsed.st !== 'object') return null;
-
-    const myClean: MidBattleSimUrlPayload['my'] = [];
-    for (const item of parsed.my.slice(0, 3)) {
-      const n = sanitizeSimUrlString(item?.n, 48);
-      if (!n) continue;
-      const slot: MidBattleSimUrlPayload['my'][number] = { n };
-      if (typeof item?.cp === 'number' && Number.isFinite(item.cp) && item.cp > 0) slot.cp = Math.round(item.cp);
-      const iv = sanitizeSimUrlString(item?.iv, 16);
-      if (iv) slot.iv = iv;
-      const fm = sanitizeSimUrlString(item?.fm, 40);
-      if (fm) slot.fm = fm;
-      const c1 = sanitizeSimUrlString(item?.c1, 40);
-      if (c1) slot.c1 = c1;
-      const c2 = sanitizeSimUrlString(item?.c2, 40);
-      if (c2) slot.c2 = c2;
-      myClean.push(slot);
-    }
-    const oppClean = parsed.opp
-      .slice(0, 3)
-      .map((o: unknown) => sanitizeSimUrlString(o, 48))
-      .filter(Boolean);
-    if (myClean.length === 0 || oppClean.length === 0) return null;
-
-    const stClean = normalizeCompactStateForWhatIf({
-      uIdx: Number(parsed.st.uIdx ?? 0),
-      oIdx: Number(parsed.st.oIdx ?? 0),
-      uHp: Array.isArray(parsed.st.uHp) ? parsed.st.uHp.map(Number) : [100, 100, 100],
-      oHp: Array.isArray(parsed.st.oHp) ? parsed.st.oHp.map(Number) : [100, 100, 100],
-      uE: Array.isArray(parsed.st.uE) ? parsed.st.uE.map(Number) : [0, 0, 0],
-      oE: Array.isArray(parsed.st.oE) ? parsed.st.oE.map(Number) : [0, 0, 0],
-      uSh: Number(parsed.st.uSh ?? 2),
-      oSh: Number(parsed.st.oSh ?? 2),
-      uSwSec: Number(parsed.st.uSwSec ?? 0),
-      oSwSec: Number(parsed.st.oSwSec ?? 0)
-    });
-
-    const tVal = typeof parsed.t === 'number' && Number.isFinite(parsed.t) ? Math.max(0, Number(parsed.t.toFixed(1))) : undefined;
-    return {
-      v: 1,
-      lg: sanitizeSimUrlString(parsed.lg || 'GREAT LEAGUE', 48) || 'GREAT LEAGUE',
-      ...(tVal !== undefined ? { t: tVal } : {}),
-      my: myClean,
-      opp: oppClean,
-      st: stClean
-    };
-  } catch {
-    return null;
-  }
-}
-
-export function buildOpenInSimulatorUrl(origin: string, payload: MidBattleSimUrlPayload): string {
-  const base = (origin || 'https://silphscopepvp.com').replace(/\/+$/, '');
-  return `${base}/?view=app&simState=${encodeMidBattleSimStateParam(payload)}`;
 }
 
 // =============================================================================
@@ -6138,12 +6011,27 @@ export function computeTeamStrategyPlaybook(params: {
     recentRecordLabel: `${recentW}W-${recentL}L`,
     headerSummaryLabel,
     auditedBattlesCount,
-    nextSetCue,
-    shieldRuleLine,
-    leadPlanLine,
-    setTrendLine,
-    timingAndThreatsLine
+    nextSetCue: formatShadowDisplayName(nextSetCue),
+    shieldRuleLine: formatShadowDisplayName(shieldRuleLine),
+    leadPlanLine: formatShadowDisplayName(leadPlanLine),
+    setTrendLine: formatShadowDisplayName(setTrendLine),
+    timingAndThreatsLine: formatShadowDisplayName(timingAndThreatsLine)
   };
+}
+
+export function formatShadowDisplayName(raw: string): string {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  return s
+    .replace(
+      /([A-Za-z0-9'.-]+(?:\s+\((?!Shadow\))[^)]+\))?)\s*\(\s*Shadow\s*\)/gi,
+      'S_$1'
+    )
+    .replace(
+      /\bShadow\s+(?!(?:Ball|Claw|Sneak|Punch|Force|Bone)\b)/gi,
+      'S_'
+    )
+    .replace(/\bS_S_/gi, 'S_');
 }
 
 export function upsertManualReplayAnnotation(

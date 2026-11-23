@@ -2092,7 +2092,6 @@ export function evaluateOrAutoOrderTeam(
 
   for (const [k, i, j] of indexTriples) {
     const wI = new Set(evals[i].weaknesses);
-    const wJ = new Set(evals[j].weaknesses);
     const rI = new Set(evals[i].resistances);
     const rJ = new Set(evals[j].resistances);
     const shared = evals[j].weaknesses.filter((w) => wI.has(w));
@@ -4444,7 +4443,6 @@ export function generateAntiMetaTeamOptions(
   });
 
   const topMetaPool = fullRankedPool.slice(0, 50);
-  const top25MetaThreats = roleMeta.top25Threats;
   const top50MetaThreats = roleMeta.top50Threats;
   const targetAuditTotal = top50MetaThreats.length || 50;
 
@@ -6624,31 +6622,37 @@ export function computePreBattleLeadAdviceCard(params: {
 
   const leadRecByBase = new Map<
     string,
-    { displayName: string; w: number; l: number; winW: number; lossW: number }
+    { displayName: string; allW: number; allL: number; recentW: number; recentL: number; winW: number; lossW: number }
   >();
   const sortedPresetLogs = [...(params.matchedPresetLogs || [])]
-    .sort((a, b) => (b.timestampMs || 0) - (a.timestampMs || 0))
-    .slice(0, 25);
+    .sort((a, b) => (b.timestampMs || 0) - (a.timestampMs || 0));
   sortedPresetLogs.forEach((entry, idx) => {
     const rawLead = (entry.opponents?.[0] || "").trim();
     const low = rawLead.toLowerCase();
     if (!rawLead || low === "waiting..." || low === "unknown" || low === "opponent") return;
     const baseKey = extractBaseSpeciesKey(rawLead).toLowerCase() || low;
-    const weight = Math.pow(0.88, idx);
     const rec = leadRecByBase.get(baseKey) || {
       displayName: rawLead,
-      w: 0,
-      l: 0,
+      allW: 0,
+      allL: 0,
+      recentW: 0,
+      recentL: 0,
       winW: 0,
       lossW: 0
     };
     const resU = String(entry.result || "").toUpperCase();
     if (resU === "WIN") {
-      rec.w++;
-      rec.winW += weight;
+      rec.allW++;
+      if (idx < 25) {
+        rec.recentW++;
+        rec.winW += Math.pow(0.88, idx);
+      }
     } else if (resU === "LOSS") {
-      rec.l++;
-      rec.lossW += weight;
+      rec.allL++;
+      if (idx < 25) {
+        rec.recentL++;
+        rec.lossW += Math.pow(0.88, idx);
+      }
     }
     leadRecByBase.set(baseKey, rec);
   });
@@ -6659,7 +6663,7 @@ export function computePreBattleLeadAdviceCard(params: {
       ([baseK, st]) =>
         !topMetaKeys.has(baseK) &&
         st.lossW > st.winW &&
-        (st.l > st.w || (st.l === st.w && st.l >= 2 && st.lossW >= st.winW * 1.15))
+        (st.recentL > st.recentW || (st.recentL === st.recentW && st.recentL >= 2 && st.lossW >= st.winW * 1.15))
     )
     .sort((a, b) => (b[1].lossW - b[1].winW * 0.85) - (a[1].lossW - a[1].winW * 0.85))[0];
 
@@ -6701,9 +6705,9 @@ export function computePreBattleLeadAdviceCard(params: {
     const fastObj = resolveFastMove(oppStats, moveset.primaryFastMove || oppResolved.fastMove.name);
     const oppFastTurns = Math.max(1, Number(fastObj.turns || oppResolved.fastMove?.turns || 2));
     const fastEnergy = Math.max(1, fastObj.energyGain || oppFastTurns * 3.5);
-    const fastShort = abbrMove5(fastObj.name || "Fast");
+    const fullFast = String(fastObj.name || "Fast").trim() || "Fast";
+    const shortFast = abbrMove5(fullFast);
     const cadenceMismatch = myLeadFastTurns !== oppFastTurns ? ` (${myLeadFastTurns}v${oppFastTurns}t)` : "";
-    const fastCadenceLabel = `${oppFastTurns}t ${fastShort}${cadenceMismatch}`;
     const oppFastEffVsLead = getTypeMultiplier(fastObj.type || "normal", myLeadTypes);
 
     const cNames = [moveset.primaryCharged1, moveset.primaryCharged2].filter(
@@ -6715,11 +6719,35 @@ export function computePreBattleLeadAdviceCard(params: {
         : oppResolved.chargedMoves.slice(0, 2)
     ).sort((a, b) => (a.energyCost || 50) - (b.energyCost || 50));
 
-    const moveCountLabel =
+    const fullChargedStr =
+      cMoves
+        .slice(0, 2)
+        .map((cm) => `${Math.max(1, Math.ceil((cm.energyCost || 50) / fastEnergy))}f ${cm.name}`)
+        .join(" / ") || "5f Charged";
+    const compactChargedStr =
+      cMoves
+        .slice(0, 2)
+        .map((cm) => `${Math.max(1, Math.ceil((cm.energyCost || 50) / fastEnergy))}f ${abbrMove5(cm.name)}`)
+        .join(" / ") || "5f Chg";
+    const initChargedStr =
       cMoves
         .slice(0, 2)
         .map((cm) => `${Math.max(1, Math.ceil((cm.energyCost || 50) / fastEnergy))}f ${abbrMoveInitialsWeb(cm.name)}`)
         .join(" / ") || "5f Chg";
+    const fullFastLabel = `${oppFastTurns}t ${fullFast}${cadenceMismatch}`;
+    const shortFastLabel = `${oppFastTurns}t ${shortFast}${cadenceMismatch}`;
+    let fastCadenceLabel = shortFastLabel;
+    let moveCountLabel = initChargedStr;
+    if (`${fullFastLabel} · ${fullChargedStr}`.length <= 58) {
+      fastCadenceLabel = fullFastLabel;
+      moveCountLabel = fullChargedStr;
+    } else if (`${shortFastLabel} · ${fullChargedStr}`.length <= 58) {
+      fastCadenceLabel = shortFastLabel;
+      moveCountLabel = fullChargedStr;
+    } else if (`${shortFastLabel} · ${compactChargedStr}`.length <= 58) {
+      fastCadenceLabel = shortFastLabel;
+      moveCountLabel = compactChargedStr;
+    }
 
     const cheapestMove = cMoves[0];
     const fCheapest = cheapestMove
@@ -6792,8 +6820,10 @@ export function computePreBattleLeadAdviceCard(params: {
     const sharePct = Math.round(cand.share * 100);
     const shareLabel = sharePct >= 1 ? `${sharePct}%` : "";
     const personalRec = leadRecByBase.get(cand.baseKey);
+    const allTotal = (personalRec?.allW || 0) + (personalRec?.allL || 0);
+    const allPct = allTotal > 0 ? Math.round(((personalRec!.allW || 0) / allTotal) * 100) : -1;
     const recordLabel =
-      personalRec && personalRec.w + personalRec.l > 0 ? `${personalRec.w}-${personalRec.l}` : "";
+      allTotal > 0 ? `${allPct}% · ${personalRec!.recentW}-${personalRec!.recentL}` : "";
 
     return {
       species: oppSp,

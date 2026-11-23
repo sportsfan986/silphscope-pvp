@@ -24,7 +24,6 @@ export interface MathValidatorTabProps {
   setValidatorSubTab: React.Dispatch<React.SetStateAction<'matrix_cards' | 'form_changes' | 'aegislash_audit' | 'cross_validation'>>;
   expandedFormId: string;
   setExpandedFormId: React.Dispatch<React.SetStateAction<string>>;
-  setSelectedCardSpecies: React.Dispatch<React.SetStateAction<string>>;
 }
 
 export function MathValidatorTab({
@@ -35,8 +34,7 @@ export function MathValidatorTab({
   validatorSubTab,
   setValidatorSubTab,
   expandedFormId,
-  setExpandedFormId,
-  setSelectedCardSpecies
+  setExpandedFormId
 }: MathValidatorTabProps) {
           const getRowColorByType = (t: string): string => {
             const lower = (t || 'normal').toLowerCase();
@@ -222,7 +220,6 @@ export function MathValidatorTab({
                       <button
                         type="button"
                         onClick={() => {
-                          setSelectedCardSpecies(card.pokemonName);
                           setValidatorSubTab('cross_validation');
                         }}
                         className="px-6 py-2 rounded-full bg-gradient-to-b from-yellow-300 to-amber-500 hover:from-yellow-200 hover:to-amber-400 text-slate-950 font-bold text-xs border-2 border-slate-950 shadow-md transition"
