@@ -1834,6 +1834,22 @@
             -webkit-box-orient: vertical;
             overflow: hidden;
         }
+        .pb-custom-note {
+            padding: 2px 4px;
+            border-radius: 3px;
+            background: rgba(120, 53, 15, 0.38);
+            border: 1px solid rgba(251, 191, 36, 0.45);
+            font-size: 6.7px;
+            font-weight: 700;
+            color: #fde68a;
+            line-height: 1.2;
+            white-space: normal;
+            word-break: break-word;
+            display: -webkit-box;
+            -webkit-line-clamp: 3;
+            -webkit-box-orient: vertical;
+            overflow: hidden;
+        }
         .postbattle-summary-card {
             display: flex;
             flex-direction: column;
@@ -5095,6 +5111,10 @@
                         let bodyHtml = "";
                         if (!window.preBattleCardCollapsed) {
                             const cueHtml = pbData.nextSetCue ? `<div class="pb-lead-cue">${escapeHtml(pbData.nextSetCue)}</div>` : "";
+                            const customNoteStr = String(pbData.customCoachingAdvice || "").trim();
+                            const customNoteHtml = customNoteStr
+                                ? `<div class="pb-custom-note">📝 ${escapeHtml(customNoteStr)}</div>`
+                                : "";
                             const remList = Array.isArray(pbData.teamReminders) ? pbData.teamReminders.filter(Boolean).slice(0, 3) : [];
                             const remHtml = remList.length > 0
                                 ? `<div class="pb-team-rem-box">${remList.map((rm) => `<div class="pb-team-rem-line">${escapeHtml(rm)}</div>`).join("")}</div>`
@@ -5120,7 +5140,7 @@
                                 const subLeftHtml = (cadStr ? `<span class="pb-cadence">${escapeHtml(cadStr)}</span> · ` : "") + escapeHtml(r.moveCountLabel || "");
                                 return `<div class="${rowCls}" title="${escapeHtml(r.species || "")}: ${escapeHtml(actStr)} [${escapeHtml(shStr)}] (${escapeHtml(cadStr ? cadStr + " · " : "")}${escapeHtml(r.moveCountLabel || "")})"><div class="pb-lead-top"><div class="pb-lead-left"><span class="pb-verdict-badge ${vCls}">${escapeHtml(vText)}</span><span class="pb-species">${escapeHtml(spDisp)}</span></div><span class="pb-act-badge ${actCls}">${escapeHtml(actStr)} [${escapeHtml(shStr)}]</span></div><div class="pb-lead-sub"><span class="pb-move-cnt">${subLeftHtml}</span>${recTag ? `<span class="pb-meta-tag">${escapeHtml(recTag)}</span>` : ""}</div></div>`;
                             }).join("");
-                            bodyHtml = `${cueHtml}${remHtml}<div class="pb-lead-rows">${rowsHtml}</div>`;
+                            bodyHtml = `${cueHtml}${customNoteHtml}${remHtml}<div class="pb-lead-rows">${rowsHtml}</div>`;
                         }
                         const pbChanged = setHtmlIfChanged(pbCardEl, hdrHtml + bodyHtml);
                         if (wasPbHidden || pbChanged) scheduleNotifyHeight(true);

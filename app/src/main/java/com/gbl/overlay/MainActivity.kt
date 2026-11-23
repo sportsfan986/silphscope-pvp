@@ -15092,88 +15092,119 @@ class MainActivity : AppCompatActivity() {
                 safeSwapBr = preset.safeSwapBr,
                 matchedEntries = pLogs
             )
+            val customCoachingNote = preset.customCoachingAdvice.orEmpty().trim()
             if (containerPlaybook != null) {
                 containerPlaybook.removeAllViews()
-                if (teamPlaybook != null) {
+                if (teamPlaybook != null || customCoachingNote.isNotEmpty()) {
                     containerPlaybook.visibility = android.view.View.VISIBLE
-                    var isPbExpanded = playbookExpandedOverrides[preset.id]
-                        ?: (isCurrent && teamPlaybook.windowBattlesCount >= 3)
+                    if (teamPlaybook != null) {
+                        var isPbExpanded = playbookExpandedOverrides[preset.id]
+                            ?: (isCurrent && teamPlaybook.windowBattlesCount >= 3)
 
-                    val pbCard = LinearLayout(this).apply {
-                        orientation = LinearLayout.VERTICAL
-                        background = android.graphics.drawable.GradientDrawable().apply {
-                            cornerRadius = 7f * density
-                            setColor(0xFF0B1526.toInt())
-                            setStroke((1f * density).toInt().coerceAtLeast(1), 0x4D38BDF8)
+                        val pbCard = LinearLayout(this).apply {
+                            orientation = LinearLayout.VERTICAL
+                            background = android.graphics.drawable.GradientDrawable().apply {
+                                cornerRadius = 7f * density
+                                setColor(0xFF0B1526.toInt())
+                                setStroke((1f * density).toInt().coerceAtLeast(1), 0x4D38BDF8)
+                            }
+                            val ppH = (8 * density).toInt()
+                            val ppV = (6 * density).toInt()
+                            setPadding(ppH, ppV, ppH, ppV)
                         }
-                        val ppH = (8 * density).toInt()
-                        val ppV = (6 * density).toInt()
-                        setPadding(ppH, ppV, ppH, ppV)
-                    }
 
-                    val pbHeaderRow = LinearLayout(this).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        gravity = android.view.Gravity.CENTER_VERTICAL
-                    }
-                    pbHeaderRow.addView(TextView(this).apply {
-                        text = teamPlaybook.headerSummaryLabel
-                        setTextColor(0xFF38BDF8.toInt())
-                        textSize = 10f
-                        setTypeface(typeface, android.graphics.Typeface.BOLD)
-                        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                    })
-                    val tvPbToggle = TextView(this).apply {
-                        text = if (isPbExpanded) "Hide ▴" else "Show ▾"
-                        setTextColor(0xFFCBD5E1.toInt())
-                        textSize = 9.5f
-                        setTypeface(typeface, android.graphics.Typeface.BOLD)
-                    }
-                    pbHeaderRow.addView(tvPbToggle)
-                    pbCard.addView(pbHeaderRow)
+                        val pbHeaderRow = LinearLayout(this).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = android.view.Gravity.CENTER_VERTICAL
+                        }
+                        pbHeaderRow.addView(TextView(this).apply {
+                            text = teamPlaybook.headerSummaryLabel
+                            setTextColor(0xFF38BDF8.toInt())
+                            textSize = 10f
+                            setTypeface(typeface, android.graphics.Typeface.BOLD)
+                            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                        })
+                        val tvPbToggle = TextView(this).apply {
+                            text = if (isPbExpanded) "Hide ▴" else "Show ▾"
+                            setTextColor(0xFFCBD5E1.toInt())
+                            textSize = 9.5f
+                            setTypeface(typeface, android.graphics.Typeface.BOLD)
+                        }
+                        pbHeaderRow.addView(tvPbToggle)
+                        pbCard.addView(pbHeaderRow)
 
-                    val tvCueCompact = TextView(this).apply {
-                        text = teamPlaybook.nextSetCue
-                        setTextColor(0xFFFDE68A.toInt())
-                        textSize = 9.5f
-                        setTypeface(typeface, android.graphics.Typeface.BOLD)
-                        setPadding(0, (3 * density).toInt(), 0, 0)
-                        visibility = if (isPbExpanded) android.view.View.GONE else android.view.View.VISIBLE
-                    }
-                    pbCard.addView(tvCueCompact)
+                        val tvCueCompact = TextView(this).apply {
+                            text = teamPlaybook.nextSetCue
+                            setTextColor(0xFFFDE68A.toInt())
+                            textSize = 9.5f
+                            setTypeface(typeface, android.graphics.Typeface.BOLD)
+                            setPadding(0, (3 * density).toInt(), 0, 0)
+                            visibility = if (isPbExpanded) android.view.View.GONE else android.view.View.VISIBLE
+                        }
+                        pbCard.addView(tvCueCompact)
 
-                    val pbBody = LinearLayout(this).apply {
-                        orientation = LinearLayout.VERTICAL
-                        setPadding(0, (4 * density).toInt(), 0, 0)
-                        visibility = if (isPbExpanded) android.view.View.VISIBLE else android.view.View.GONE
-                    }
-                    pbBody.addView(TextView(this).apply {
-                        text = teamPlaybook.nextSetCue
-                        setTextColor(0xFFFDE68A.toInt())
-                        textSize = 9.8f
-                        setTypeface(typeface, android.graphics.Typeface.BOLD)
-                        setPadding(0, 0, 0, (4 * density).toInt())
-                    })
-                    val moduleHtml = listOf(
-                        "<font color='#6ee7b7'><b>🛡️ Shield Rule:</b></font> ${android.text.TextUtils.htmlEncode(teamPlaybook.shieldRuleLine)}",
-                        "<font color='#7dd3fc'><b>🧭 Lead Plan:</b></font> ${android.text.TextUtils.htmlEncode(teamPlaybook.leadPlanLine)}",
-                        "<font color='#c4b5fd'><b>📈 Set Trend:</b></font> ${android.text.TextUtils.htmlEncode(teamPlaybook.setTrendLine)}",
-                        "<font color='#fca5a5'><b>⏱️ Timing & Threats:</b></font> ${android.text.TextUtils.htmlEncode(teamPlaybook.timingAndThreatsLine)}"
-                    ).joinToString("<br>")
-                    pbBody.addView(TextView(this).apply {
-                        text = android.text.Html.fromHtml(moduleHtml, android.text.Html.FROM_HTML_MODE_LEGACY)
-                        setTextColor(0xFFE2E8F0.toInt())
-                        textSize = 9.6f
-                    })
-                    pbCard.addView(pbBody)
+                        val pbBody = LinearLayout(this).apply {
+                            orientation = LinearLayout.VERTICAL
+                            setPadding(0, (4 * density).toInt(), 0, 0)
+                            visibility = if (isPbExpanded) android.view.View.VISIBLE else android.view.View.GONE
+                        }
+                        pbBody.addView(TextView(this).apply {
+                            text = teamPlaybook.nextSetCue
+                            setTextColor(0xFFFDE68A.toInt())
+                            textSize = 9.8f
+                            setTypeface(typeface, android.graphics.Typeface.BOLD)
+                            setPadding(0, 0, 0, (4 * density).toInt())
+                        })
+                        val moduleHtml = listOf(
+                            "<font color='#6ee7b7'><b>🛡️ Shield Rule:</b></font> ${android.text.TextUtils.htmlEncode(teamPlaybook.shieldRuleLine)}",
+                            "<font color='#7dd3fc'><b>🧭 Lead Plan:</b></font> ${android.text.TextUtils.htmlEncode(teamPlaybook.leadPlanLine)}",
+                            "<font color='#c4b5fd'><b>📈 Set Trend:</b></font> ${android.text.TextUtils.htmlEncode(teamPlaybook.setTrendLine)}",
+                            "<font color='#fca5a5'><b>⏱️ Timing & Threats:</b></font> ${android.text.TextUtils.htmlEncode(teamPlaybook.timingAndThreatsLine)}"
+                        ).joinToString("<br>")
+                        pbBody.addView(TextView(this).apply {
+                            text = android.text.Html.fromHtml(moduleHtml, android.text.Html.FROM_HTML_MODE_LEGACY)
+                            setTextColor(0xFFE2E8F0.toInt())
+                            textSize = 9.6f
+                        })
+                        pbCard.addView(pbBody)
 
-                    pbCard.setOnClickListener {
-                        isPbExpanded = !isPbExpanded
-                        playbookExpandedOverrides[preset.id] = isPbExpanded
-                        tvPbToggle.text = if (isPbExpanded) "Hide ▴" else "Show ▾"
-                        tvCueCompact.visibility = if (isPbExpanded) android.view.View.GONE else android.view.View.VISIBLE
-                        pbBody.visibility = if (isPbExpanded) android.view.View.VISIBLE else android.view.View.GONE
+                        pbCard.setOnClickListener {
+                            isPbExpanded = !isPbExpanded
+                            playbookExpandedOverrides[preset.id] = isPbExpanded
+                            tvPbToggle.text = if (isPbExpanded) "Hide ▴" else "Show ▾"
+                            tvCueCompact.visibility = if (isPbExpanded) android.view.View.GONE else android.view.View.VISIBLE
+                            pbBody.visibility = if (isPbExpanded) android.view.View.VISIBLE else android.view.View.GONE
+                        }
+                        containerPlaybook.addView(pbCard)
                     }
-                    containerPlaybook.addView(pbCard)
+                    if (customCoachingNote.isNotEmpty()) {
+                        val noteCard = LinearLayout(this).apply {
+                            orientation = LinearLayout.VERTICAL
+                            background = android.graphics.drawable.GradientDrawable().apply {
+                                cornerRadius = 7f * density
+                                setColor(0xFF1A140B.toInt())
+                                setStroke((1f * density).toInt().coerceAtLeast(1), 0x66FBBF24)
+                            }
+                            val npH = (8 * density).toInt()
+                            val npV = (6 * density).toInt()
+                            setPadding(npH, npV, npH, npV)
+                            layoutParams = LinearLayout.LayoutParams(
+                                LinearLayout.LayoutParams.MATCH_PARENT,
+                                LinearLayout.LayoutParams.WRAP_CONTENT
+                            ).apply {
+                                if (teamPlaybook != null) topMargin = (5 * density).toInt()
+                            }
+                        }
+                        noteCard.addView(TextView(this).apply {
+                            val encodedNote = android.text.TextUtils.htmlEncode(customCoachingNote)
+                            text = android.text.Html.fromHtml(
+                                "<font color='#fbbf24'><b>📝 Coach Note:</b></font> <font color='#fef3c7'>$encodedNote</font>",
+                                android.text.Html.FROM_HTML_MODE_LEGACY
+                            )
+                            textSize = 9.8f
+                        })
+                        containerPlaybook.addView(noteCard)
+                    }
                 } else {
                     containerPlaybook.visibility = android.view.View.GONE
                 }
@@ -19211,6 +19242,7 @@ class MainActivity : AppCompatActivity() {
     private fun showPresetEditorDialog(existingPreset: TeamPreset?) {
         val dialogView = layoutInflater.inflate(R.layout.dialog_create_preset, null)
         val editName = dialogView.findViewById<EditText>(R.id.edit_preset_name)
+        val editCustomCoachingAdvice = dialogView.findViewById<EditText>(R.id.edit_preset_custom_coaching_advice)
         val spinnerLeague = dialogView.findViewById<Spinner>(R.id.spinner_league)
 
         val editP1 = dialogView.findViewById<AutoCompleteTextView>(R.id.edit_p1_name)
@@ -20061,6 +20093,7 @@ class MainActivity : AppCompatActivity() {
 
         if (existingPreset != null) {
             editName.setText(existingPreset.name)
+            editCustomCoachingAdvice?.setText(existingPreset.customCoachingAdvice.orEmpty())
             val leagueIdx = leagues.indexOfFirst { existingPreset.league.equals(it, ignoreCase = true) }
                 .takeIf { it >= 0 } ?: 0
             spinnerLeague.setSelection(leagueIdx, false)
@@ -20717,6 +20750,12 @@ class MainActivity : AppCompatActivity() {
                         OverlayService.getLeagueCpCapStatic(it, prefs) == primaryCap
                 }).map { OverlayService.normalizeLeagueKeyStatic(it) }.distinct()
 
+                val cleanCustomAdvice = editCustomCoachingAdvice?.text?.toString()
+                    ?.trim()
+                    ?.replace(Regex("\\s+"), " ")
+                    ?.take(500)
+                    ?.ifBlank { null }
+
                 val rawPreset = TeamPreset(
                     id = existingPreset?.id ?: UUID.randomUUID().toString(),
                     name = name,
@@ -20727,7 +20766,8 @@ class MainActivity : AppCompatActivity() {
                     updatedAt = System.currentTimeMillis(),
                     archetype = dialogManualArchetypeOverride ?: "ABC",
                     isArchetypeManual = dialogManualArchetypeOverride != null,
-                    combatMode = if (isShow6CombatMode()) "show6" else "gbl"
+                    combatMode = if (isShow6CombatMode()) "show6" else "gbl",
+                    customCoachingAdvice = cleanCustomAdvice
                 )
                 val savedPreset = evaluatePresetMetrics(rawPreset, autoReorder = false)
 
@@ -20809,6 +20849,7 @@ class MainActivity : AppCompatActivity() {
             val targetLg = spinnerModalCloneLeague?.selectedItem?.toString() ?: currentLeagueProvider()
             val slots = collectCurrentDialogSlotsForTargetLeague(targetLg) ?: return@setOnClickListener
             val baseName = editName.text.toString().trim().ifEmpty { existingPreset?.name ?: "Custom Team" }
+            val noteForClone = editCustomCoachingAdvice?.text?.toString()?.trim()?.replace(Regex("\\s+"), " ")?.take(500)?.ifBlank { null }
             val nowCloneMs = System.currentTimeMillis()
             val clonedRaw = TeamPreset(
                 id = UUID.randomUUID().toString(),
@@ -20819,7 +20860,8 @@ class MainActivity : AppCompatActivity() {
                 updatedAt = nowCloneMs,
                 archetype = dialogManualArchetypeOverride ?: "ABC",
                 isArchetypeManual = dialogManualArchetypeOverride != null,
-                combatMode = if (isShow6CombatMode()) "show6" else "gbl"
+                combatMode = if (isShow6CombatMode()) "show6" else "gbl",
+                customCoachingAdvice = noteForClone
             )
             val evaluated = evaluatePresetMetrics(clonedRaw, autoReorder = false)
             val list = loadPresets().toMutableList()
@@ -20842,6 +20884,7 @@ class MainActivity : AppCompatActivity() {
             val targetLg = spinnerModalCloneLeague?.selectedItem?.toString() ?: currentLeagueProvider()
             val slots = collectCurrentDialogSlotsForTargetLeague(targetLg) ?: return@setOnClickListener
             val baseName = editName.text.toString().trim().ifEmpty { existingPreset?.name ?: "Custom Team" }
+            val noteForCopy = editCustomCoachingAdvice?.text?.toString()?.trim()?.replace(Regex("\\s+"), " ")?.take(500)?.ifBlank { null }
             val type = object : TypeToken<List<TeamPreset>>() {}.type
             if (isShow6CombatMode()) {
                 val copied = TeamPreset(
@@ -20851,7 +20894,8 @@ class MainActivity : AppCompatActivity() {
                     pokemon = slots,
                     isSelected = true,
                     updatedAt = System.currentTimeMillis(),
-                    combatMode = "gbl"
+                    combatMode = "gbl",
+                    customCoachingAdvice = noteForCopy
                 )
                 val rawGbl = prefs.getString(OverlayService.PREFS_KEY_PERSISTENT_TEAMS, null)
                 val gblList = (try { gson.fromJson<List<TeamPreset>>(rawGbl, type) } catch (_: Exception) { null }).orEmpty().toMutableList()
@@ -20871,7 +20915,8 @@ class MainActivity : AppCompatActivity() {
                     pokemon = slots,
                     isSelected = true,
                     updatedAt = System.currentTimeMillis(),
-                    combatMode = "show6"
+                    combatMode = "show6",
+                    customCoachingAdvice = noteForCopy
                 )
                 val rawS6 = prefs.getString(OverlayService.PREFS_KEY_SHOW6_PRESETS_OF_3, null)
                 val s6List = (try { gson.fromJson<List<TeamPreset>>(rawS6, type) } catch (_: Exception) { null }).orEmpty().toMutableList()

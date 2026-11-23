@@ -4830,13 +4830,16 @@ internal fun OverlayService.Companion.computePreBattleLeadAdviceCardStatic(
         )
     }
 
+    val customNoteTrimmed: String = preset.customCoachingAdvice.orEmpty().trim().replace(Regex("\\s+"), " ").take(320)
+
     return OverlayService.PreBattleLeadAdviceCardKt(
         activeLeadName = myLead.name,
         activeLeadFastTurns = myLeadFastTurns,
         leagueShort = leagueShort,
         nextSetCue = nextSetCue,
         teamReminders = teamReminders,
-        rows = rows
+        rows = rows,
+        customCoachingAdvice = customNoteTrimmed
     )
 }
 

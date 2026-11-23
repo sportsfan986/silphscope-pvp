@@ -136,7 +136,7 @@ if (errors.length === 0) {
     errors.push(`package.json: failed to parse JSON (${err.message})`);
   }
 
-  checkContains('src/App.tsx', `${tag} • Android Native Overlay`, 'header version badge');
+  checkContains('src/components/CompanionShell.tsx', `${tag}`, 'companion shell header version badge');
   checkContains('src/App.tsx', `SilphScope PvP ${tag} Overlay`, 'footer version label');
   checkContains('src/components/MarketingWebsite.tsx', `${tag} • Latest Release`, 'website header release badge');
   checkContains(

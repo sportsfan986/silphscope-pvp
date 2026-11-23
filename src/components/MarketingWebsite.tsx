@@ -14,12 +14,14 @@ function hexToRgbTriplet(hex: string, fallback: string = '5, 8, 16'): string {
   return `${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}`;
 }
 
+import type { CompanionTabId } from './CompanionShell';
+
 export type MarketingSubpage = 'vault' | 'home' | 'live' | 'guide' | 'compare';
 
 export interface MarketingWebsiteProps {
   activeSubpage: MarketingSubpage;
   onSelectSubpage: (page: MarketingSubpage) => void;
-  onLaunchWebApp: (initialTab?: 'simulator' | 'presets' | 'battle_log' | 'settings' | 'meta' | 'iv_lab' | 'help' | 'math_validator') => void;
+  onLaunchWebApp: (initialTab?: CompanionTabId) => void;
   onOpenMembershipModal: () => void;
   webScreenName: string;
   onChangeWebScreenName: (name: string) => void;
@@ -1428,7 +1430,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                       backgroundColor: `rgba(${mkAccent2Rgb}, 0.12)`
                     }}
                   >
-                    v8.12 • Latest Release
+                    v8.20 • Latest Release
                   </span>
                 </div>
                 <p className="text-[11px] hidden sm:block" style={{ color: activeTheme.textSecondaryHex }}>
@@ -1440,7 +1442,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
             </button>
           </div>
 
-          {/* DVR Vault Subpage Streamlined Banner: ONLY links to Main Site, Download APK, Live View */}
+          {/* DVR Vault Subpage Streamlined Banner: Main Site, Companion, Download APK, Live View */}
           {activeSubpage === 'vault' ? (
             <div className="flex items-center gap-2 flex-wrap">
               <button
@@ -1450,6 +1452,14 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
               >
                 <span>🏠</span>
                 <span>Main Site</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onLaunchWebApp('presets')}
+                className="px-3.5 py-1.5 rounded-xl font-extrabold text-xs border border-amber-400/40 bg-amber-500/15 text-amber-300 hover:text-white hover:bg-amber-500/25 transition cursor-pointer flex items-center gap-1.5 shadow"
+              >
+                <span>⚔️</span>
+                <span>Companion</span>
               </button>
               <a
                 href="https://dl.silphscopepvp.com"
@@ -1542,10 +1552,10 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => onLaunchWebApp('simulator')}
+                  onClick={() => onLaunchWebApp('presets')}
                   className="px-3 py-1.5 rounded-lg text-amber-300 hover:bg-amber-400/15 border border-amber-400/30 transition cursor-pointer font-black"
                 >
-                  🧮 Launch Web Simulator &amp; Team Builder
+                  ⚔️ Launch PC Companion &amp; Team Builder
                 </button>
               </nav>
 
@@ -1684,7 +1694,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                         Download Android APK
                       </div>
                       <div className="text-[11px] font-medium text-slate-300">
-                        Instant 1-Click Direct Release (v8.12)
+                        Instant 1-Click Direct Release (v8.20)
                       </div>
                     </div>
                   </div>
@@ -2159,7 +2169,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                   style={{ backgroundColor: 'var(--mk-accent)', color: 'var(--mk-cta-text)' }}
                 >
                   <span>📱</span>
-                  <span>Download APK (v8.12)</span>
+                  <span>Download APK (v8.20)</span>
                 </a>
                 <button
                   type="button"
@@ -2423,10 +2433,10 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => onLaunchWebApp('simulator')}
+                  onClick={() => onLaunchWebApp('presets')}
                   className="px-4 py-2.5 rounded-xl font-bold text-xs bg-slate-900/90 hover:bg-slate-800 text-amber-300 border border-amber-400/40 transition cursor-pointer"
                 >
-                  🧮 Preview Compact &amp; Full Layouts in Web Simulator →
+                  ⚔️ Open Team Builder &amp; PC Companion →
                 </button>
               </div>
             </div>
@@ -2742,10 +2752,10 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
             </div>
             <button
               type="button"
-              onClick={() => onLaunchWebApp('simulator')}
+              onClick={() => onLaunchWebApp('presets')}
               className="px-4 py-2.5 rounded-xl font-black text-xs bg-teal-400 text-slate-950 cursor-pointer shrink-0 shadow-lg"
             >
-              🧮 Practice in Interactive Simulator →
+              ⚔️ Open PC Companion →
             </button>
           </div>
 
@@ -3609,8 +3619,8 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
               onClick={() => onLaunchWebApp('presets')}
               className="px-4 py-2 rounded-xl bg-amber-400/20 hover:bg-amber-400/30 border border-amber-400/40 text-amber-300 font-black text-xs transition cursor-pointer flex items-center gap-1.5"
             >
-              <span>🧮</span>
-              <span>Launch Web Simulator</span>
+              <span>⚔️</span>
+              <span>Launch PC Companion</span>
             </button>
           </div>
         </main>
@@ -3937,8 +3947,8 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
               onClick={() => onLaunchWebApp('presets')}
               className="px-4 py-2 rounded-xl bg-amber-400/20 hover:bg-amber-400/30 border border-amber-400/40 text-amber-300 font-black text-xs transition cursor-pointer flex items-center gap-1.5"
             >
-              <span>🧮</span>
-              <span>Web Battle Simulator</span>
+              <span>⚔️</span>
+              <span>PC Companion</span>
             </button>
           </div>
         </main>

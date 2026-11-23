@@ -196,7 +196,6 @@ import {
   COACH_AUDIT_SCHEMA_VER,
   type BattleTimelineEvent,
   type MidBattleCompactState,
-  type MidBattleSimUrlPayload,
   type SetCoachAuditReport,
   type TeamStrategyPlaybook,
   auditFiveBattleSet,
@@ -204,7 +203,6 @@ import {
   calculateAggregateWAE,
   computeFreeSetSpotlightIdsWeb,
   computeTeamStrategyPlaybook,
-  decodeMidBattleSimStateParam,
   deleteManualReplayAnnotation,
   evaluateCounterfactualWhatIfBranches,
   formatCoachTurningPointChipLabel,
@@ -223,6 +221,8 @@ import {
   simulateWhatIfForwardCurve,
   upsertManualReplayAnnotation
 } from './data/battleQuality';
+import { CompanionShell, type CompanionTabId } from './components/CompanionShell';
+import { CLIENT_INGEST_KEY_PUBLIC, executeUnifiedD1VaultSync } from './data/d1VaultSync';
 
 import {
   renderGblModeLogo,
@@ -318,7 +318,7 @@ function hasHudConfigUrlParams(params: URLSearchParams): boolean {
 }
 
 export default function App() {
-  // Site View Router ('marketing' for Landing Page / Guide / Compare vs 'app' for Web Simulator & Team Builder)
+  // Site View Router ('marketing' for DVR Vault / Overview / Guide vs 'app' for PC & Mobile Companion)
   const [siteView, setSiteView] = useState<'marketing' | 'app'>(() => {
     try {
       const path = window.location.pathname.toLowerCase();
@@ -327,7 +327,11 @@ export default function App() {
       const isMarketingExplicit =
         view === 'vault' || view === 'home' || view === 'guide' || view === 'compare' || view === 'live' ||
         path.endsWith('/vault') || path.endsWith('/home') || path.endsWith('/guide') || path.endsWith('/compare') || path.endsWith('/live');
-      if (path.endsWith('/app') || view === 'app' || view === 'simulator' || view === 'teams' || view === 'logs' || params.has('simState') || (!isMarketingExplicit && hasHudConfigUrlParams(params))) {
+      const isCompanionView =
+        view === 'app' || view === 'simulator' || view === 'teams' || view === 'presets' ||
+        view === 'logs' || view === 'battle_log' || view === 'meta' || view === 'iv_lab' ||
+        view === 'math' || view === 'math_validator' || view === 'help' || view === 'settings';
+      if (path.endsWith('/app') || isCompanionView || (!isMarketingExplicit && hasHudConfigUrlParams(params))) {
         return 'app';
       }
     } catch {}
@@ -347,14 +351,55 @@ export default function App() {
     return 'vault';
   });
 
+  // Navigation tabs (Teams default • Battle Log • Meta • IV Lab • Math Validator • Help)
+  const [activeTab, setActiveTab] = useState<CompanionTabId>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const view = (params.get('view') || '').toLowerCase();
+      if (view === 'logs' || view === 'battle_log') return 'battle_log';
+      if (view === 'meta') return 'meta';
+      if (view === 'iv_lab') return 'iv_lab';
+      if (view === 'math' || view === 'math_validator') return 'math_validator';
+      if (view === 'help') return 'help';
+    } catch {}
+    return 'presets';
+  });
+
+  const [isAccountDrawerOpen, setIsAccountDrawerOpen] = useState<boolean>(() => {
+    try {
+      return (new URLSearchParams(window.location.search).get('view') || '').toLowerCase() === 'settings';
+    } catch {
+      return false;
+    }
+  });
+  const [ivLabFocusRequest, setIvLabFocusRequest] = useState<{
+    species: string;
+    league?: LeagueType;
+    nonce: number;
+  } | null>(null);
+  const [newPresetCustomCoachingAdvice, setNewPresetCustomCoachingAdvice] = useState<string>('');
+  const [editingCoachNotePresetId, setEditingCoachNotePresetId] = useState<string | null>(null);
+  const [editingCoachNoteDraft, setEditingCoachNoteDraft] = useState<string>('');
+
   // Browser History & Popstate listener for seamless in-tab back/forward navigation
   useEffect(() => {
     const handlePopState = () => {
       try {
         const params = new URLSearchParams(window.location.search);
         const view = (params.get('view') || '').toLowerCase();
-        if (view === 'app' || view === 'simulator') {
+        if (
+          view === 'app' || view === 'simulator' || view === 'teams' || view === 'presets' ||
+          view === 'logs' || view === 'battle_log' || view === 'meta' || view === 'iv_lab' ||
+          view === 'math' || view === 'math_validator' || view === 'help' || view === 'settings'
+        ) {
           setSiteView('app');
+          if (view === 'logs' || view === 'battle_log') setActiveTab('battle_log');
+          else if (view === 'meta') setActiveTab('meta');
+          else if (view === 'iv_lab') setActiveTab('iv_lab');
+          else if (view === 'math' || view === 'math_validator') setActiveTab('math_validator');
+          else if (view === 'help') setActiveTab('help');
+          else setActiveTab('presets');
+          if (view === 'settings') setIsAccountDrawerOpen(true);
         } else {
           setSiteView('marketing');
           if (view === 'home') setMarketingSubpage('home');
@@ -368,17 +413,6 @@ export default function App() {
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
-
-  // Navigation tabs (reordered: Teams, Battle Logs, Settings, Meta, IV Lab, Help, Math Validator)
-  const [activeTab, setActiveTab] = useState<'simulator' | 'presets' | 'battle_log' | 'settings' | 'meta' | 'iv_lab' | 'help' | 'math_validator'>(() => {
-    try {
-      const params = new URLSearchParams(window.location.search);
-      const view = (params.get('view') || '').toLowerCase();
-      if (view === 'teams') return 'presets';
-      if (view === 'logs') return 'battle_log';
-    } catch {}
-    return 'simulator';
-  });
 
   // Roadmap #7: Built Pokemon Personal IV Roster (persisted in localStorage + synced via Cloudflare D1 Vault)
   const [builtPokemonRoster, setBuiltPokemonRoster] = useState<BuiltPokemonEntry[]>(() => {
@@ -436,12 +470,14 @@ export default function App() {
         setBuiltSaveFlashSlot((prev) => (prev === flashKey ? null : prev));
       }, 1800);
     }
+    scheduleDebouncedD1Sync();
   };
 
   const deleteBuiltPokemonEntry = (id: string) => {
     if (!id) return;
     setBuiltPokemonRoster((prev) => prev.filter((p) => p.id !== id));
     setDeletedBuiltPokemonIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+    scheduleDebouncedD1Sync();
   };
   const [validatorLeague, setValidatorLeague] = useState<LeagueType>('GREAT LEAGUE');
   const [validatorSubTab, setValidatorSubTab] = useState<'matrix_cards' | 'form_changes' | 'aegislash_audit' | 'cross_validation'>('matrix_cards');
@@ -513,8 +549,287 @@ export default function App() {
   const ghPollTimerRef = useRef<number | null>(null);
   const lastGhPollMsRef = useRef<number>(0);
   const pendingGhLinkTokenRef = useRef<string>('');
+  const d1SyncCtxRef = useRef<any>(null);
+  const d1SyncInFlightRef = useRef<boolean>(false);
+  const d1SyncPendingRef = useRef<boolean>(false);
+  const d1SyncDebounceRef = useRef<number | null>(null);
 
-  const CLIENT_INGEST_KEY_PUBLIC = 'ssk_client_v615_telemetry_ingest_9f8a7b6c5d4e3f2a1b0c';
+  const runUnifiedD1VaultSync = async (opts?: {
+    forceFullPull?: boolean;
+    silent?: boolean;
+    trainerOverride?: string;
+    sessionOverride?: string;
+    unlockKeyOverride?: string;
+    passwordOverride?: string;
+  }) => {
+    const ctx = d1SyncCtxRef.current;
+    if (!ctx) return null;
+
+    const cleanName = String(
+      opts?.trainerOverride ??
+        ctx.webScreenName ??
+        localStorage.getItem('gbl_web_screen_name_v700') ??
+        localStorage.getItem('sspvp_vault_user') ??
+        ''
+    )
+      .trim()
+      .replace(/[^a-zA-Z0-9_-]/g, '')
+      .slice(0, 24);
+    const sess = String(
+      opts?.sessionOverride ?? ctx.webSessionToken ?? localStorage.getItem('sspvp_vault_session') ?? ''
+    ).trim();
+    const key = String(
+      opts?.unlockKeyOverride ?? ctx.webUnlockKey ?? localStorage.getItem('gbl_web_unlock_key_v700') ?? ''
+    )
+      .trim()
+      .toUpperCase();
+    const pw = String(opts?.passwordOverride ?? ctx.vaultSyncPasswordInput ?? '').trim();
+
+    if (opts?.silent && (cleanName.length < 3 || (!sess && !key && !pw))) {
+      return null;
+    }
+
+    if (d1SyncInFlightRef.current) {
+      d1SyncPendingRef.current = true;
+      return null;
+    }
+
+    d1SyncInFlightRef.current = true;
+    if (!opts?.silent) ctx.setIsSyncingCloud(true);
+
+    try {
+      let localSettingsUpdatedAtMs = 0;
+      try {
+        localSettingsUpdatedAtMs = Number(localStorage.getItem(USER_SETTINGS_UPDATED_AT_STORAGE_KEY)) || 0;
+      } catch {}
+
+      const result = await executeUnifiedD1VaultSync({
+        screenName: cleanName,
+        sessionToken: sess,
+        unlockKey: key,
+        vaultPassword: pw || undefined,
+        deviceId: ctx.deviceId || `web-${cleanName}`,
+        gblBattleLogs: ctx.gblBattleLogs || [],
+        show6BattleLogs: ctx.show6BattleLogs || [],
+        deletedLogIds: ctx.deletedLogIds || [],
+        gblPresets: ctx.gblPresets || [],
+        show6Presets3: ctx.show6Presets3 || [],
+        deletedTeamIds: ctx.deletedTeamIds || [],
+        builtPokemonRoster: ctx.builtPokemonRoster || [],
+        deletedBuiltPokemonIds: ctx.deletedBuiltPokemonIds || [],
+        appThemeId: ctx.appThemeId || DEFAULT_APP_THEME_ID,
+        showThemeWatermark: Boolean(ctx.showThemeWatermark),
+        currentUserElo: ctx.currentUserElo ?? null,
+        localSettingsUpdatedAtMs,
+        forceFullPull: Boolean(opts?.forceFullPull)
+      });
+
+      if (!result.ok) {
+        if (result.requiresPassword) {
+          ctx.setVaultSyncHasPassword(true);
+        }
+        if (!opts?.silent) {
+          ctx.setLastCloudSyncStatus(result.statusMessage);
+        }
+        return result;
+      }
+
+      if (result.sessionToken && result.sessionToken !== ctx.webSessionToken) {
+        ctx.setWebSessionToken(result.sessionToken);
+      }
+      if (result.screenName && result.screenName !== ctx.webScreenName) {
+        ctx.setWebScreenName(result.screenName);
+      }
+      ctx.setVaultSyncHasPassword(result.hasPassword);
+      if (pw && result.sessionToken) {
+        ctx.setVaultSyncPasswordInput('');
+      }
+
+      ctx.setGblBattleLogs(result.gblBattleLogs);
+      ctx.setShow6BattleLogs(result.show6BattleLogs);
+      ctx.setDeletedLogIds(result.deletedLogIds);
+      ctx.setGblPresets(result.gblPresets);
+      ctx.setShow6Presets3(result.show6Presets3);
+      ctx.setDeletedTeamIds(result.deletedTeamIds);
+      ctx.setBuiltPokemonRoster(result.builtPokemonRoster);
+      ctx.setDeletedBuiltPokemonIds(result.deletedBuiltPokemonIds);
+
+      if (ctx.latestGblOrderIdsRef) {
+        ctx.latestGblOrderIdsRef.current = result.gblPresets.map((p) => p.id);
+      }
+      if (ctx.latestShow6OrderIdsRef) {
+        ctx.latestShow6OrderIdsRef.current = result.show6Presets3.map((p) => p.id);
+      }
+
+      if (
+        result.gblPresets.length > 0 &&
+        !result.gblPresets.some((p) => p.id === ctx.gblSelectedPresetId)
+      ) {
+        ctx.setGblSelectedPresetId(result.gblPresets[0].id);
+      }
+      if (
+        result.show6Presets3.length > 0 &&
+        !result.show6Presets3.some((p) => p.id === ctx.show6SelectedPreset3Id)
+      ) {
+        ctx.setShow6SelectedPreset3Id(result.show6Presets3[0].id);
+      }
+
+      if (result.pulledSettings) {
+        ctx.applyPulledD1ThemeSettings(result.pulledSettings, result.pulledSettingsUpdatedAt, false);
+        if (
+          Object.prototype.hasOwnProperty.call(
+            result.pulledSettings,
+            `S:${CURRENT_USER_ELO_STORAGE_KEY}`
+          ) &&
+          (localSettingsUpdatedAtMs === 0 || result.pulledSettingsUpdatedAt > localSettingsUpdatedAtMs)
+        ) {
+          const syncedElo = setCurrentUserEloWeb(
+            result.pulledSettings[`S:${CURRENT_USER_ELO_STORAGE_KEY}`],
+            { touchUpdatedAt: false }
+          );
+          ctx.setCurrentUserElo(syncedElo);
+          ctx.setEloHeaderDraft(syncedElo !== null ? String(syncedElo) : '');
+        }
+      }
+
+      if (result.conflicts.length > 0) {
+        ctx.setPendingTeamSyncConflicts(result.conflicts);
+      }
+      ctx.setLastCloudSyncStatus(result.statusMessage);
+      return result;
+    } catch (err: any) {
+      if (!opts?.silent) {
+        ctx.setLastCloudSyncStatus(`⚠️ Cloud sync failed: ${err?.message || 'network error'}`);
+      }
+      return null;
+    } finally {
+      d1SyncInFlightRef.current = false;
+      if (!opts?.silent && d1SyncCtxRef.current) {
+        d1SyncCtxRef.current.setIsSyncingCloud(false);
+      }
+      if (d1SyncPendingRef.current) {
+        d1SyncPendingRef.current = false;
+        window.setTimeout(() => {
+          runUnifiedD1VaultSync({ silent: true });
+        }, 250);
+      }
+    }
+  };
+
+  const scheduleDebouncedD1Sync = (delayMs: number = 1500) => {
+    if (d1SyncDebounceRef.current) {
+      window.clearTimeout(d1SyncDebounceRef.current);
+    }
+    d1SyncDebounceRef.current = window.setTimeout(() => {
+      d1SyncDebounceRef.current = null;
+      runUnifiedD1VaultSync({ silent: true });
+    }, delayMs);
+  };
+
+  const handleSetOrSignInVaultPassword = async () => {
+    const ctx = d1SyncCtxRef.current;
+    if (!ctx) return;
+    const cleanName = (ctx.webScreenName || '').trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24);
+    const pw = (ctx.vaultSyncPasswordInput || '').trim();
+    if (cleanName.length < 3) {
+      ctx.setLastCloudSyncStatus('⚠️ Enter your Trainer ID (3–24 chars) first.');
+      return;
+    }
+    if (pw.length < 8 || pw.length > 128) {
+      ctx.setLastCloudSyncStatus('⚠️ Enter an 8–128 character password above to lock or unlock your vault.');
+      return;
+    }
+    ctx.setIsSyncingCloud(true);
+    try {
+      if (vaultSyncHasPassword && !ctx.webSessionToken) {
+        const loginResp = await fetch('https://api.silphscopepvp.com/v1/auth/login', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-SilphScope-Client-Key': CLIENT_INGEST_KEY_PUBLIC,
+            'X-Trainer-Screen-Name': cleanName
+          },
+          body: JSON.stringify({
+            screenName: cleanName,
+            password: pw,
+            deviceHash: ctx.deviceId || `web-${cleanName}`
+          })
+        });
+        const loginData = await loginResp.json().catch(() => ({}));
+        if (loginResp.ok && loginData?.ok && loginData.sessionToken) {
+          ctx.setWebSessionToken(loginData.sessionToken);
+          ctx.setVaultSyncPasswordInput('');
+          ctx.setVaultSyncHasPassword(true);
+          try {
+            localStorage.setItem('sspvp_vault_session', loginData.sessionToken);
+            localStorage.setItem('sspvp_vault_user', loginData.screenName || cleanName);
+            localStorage.setItem('gbl_d1_vault_has_pw_v1', '1');
+          } catch {}
+          await runUnifiedD1VaultSync({
+            forceFullPull: true,
+            trainerOverride: loginData.screenName || cleanName,
+            sessionOverride: loginData.sessionToken
+          });
+          return;
+        }
+      }
+      const cleanKey = (ctx.webUnlockKey || '').trim().toUpperCase();
+      const setResp = await fetch('https://api.silphscopepvp.com/v1/auth/set-password', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-SilphScope-Client-Key': CLIENT_INGEST_KEY_PUBLIC,
+          'X-Trainer-Screen-Name': cleanName,
+          'X-Device-Hash': ctx.deviceId || `web-${cleanName}`,
+          'X-Vault-Session': ctx.webSessionToken || '',
+          'X-SilphScope-Unlock-Key': cleanKey
+        },
+        body: JSON.stringify({
+          screenName: cleanName,
+          newPassword: pw,
+          deviceHash: ctx.deviceId || `web-${cleanName}`,
+          sessionToken: ctx.webSessionToken || '',
+          unlockKey: cleanKey
+        })
+      });
+      const setData = await setResp.json().catch(() => ({}));
+      if (setResp.ok && setData?.ok) {
+        if (setData.sessionToken) {
+          ctx.setWebSessionToken(setData.sessionToken);
+          try {
+            localStorage.setItem('sspvp_vault_session', setData.sessionToken);
+          } catch {}
+        }
+        try {
+          localStorage.setItem('sspvp_vault_user', cleanName);
+          localStorage.setItem('gbl_d1_vault_has_pw_v1', '1');
+        } catch {}
+        ctx.setVaultSyncHasPassword(true);
+        ctx.setVaultSyncPasswordInput('');
+        ctx.setLastCloudSyncStatus(`🔐 Vault Password saved! @${cleanName}'s Cloudflare D1 Vault is now locked & protected.`);
+      } else {
+        ctx.setLastCloudSyncStatus(`⚠️ ${setData?.error || 'Could not set password (if already set, sign in first).'}`);
+      }
+    } catch (err: any) {
+      ctx.setLastCloudSyncStatus(`⚠️ Error: ${err?.message || 'network error'}`);
+    } finally {
+      ctx.setIsSyncingCloud(false);
+    }
+  };
+
+  const handleLogoutCloudVault = () => {
+    setWebSessionToken('');
+    setWebUnlockKey('');
+    setVaultSyncPasswordInput('');
+    try {
+      localStorage.removeItem('sspvp_vault_session');
+      localStorage.removeItem('gbl_web_unlock_key_v700');
+      localStorage.removeItem('gbl_d1_sync_cursor_ms_v1');
+      localStorage.removeItem('gbl_d1_sync_cursor_user_v1');
+    } catch {}
+    clearSharedThemeCookies();
+    setLastCloudSyncStatus('🚪 Signed out of Cloudflare D1 session on this browser.');
+  };
 
   const handleVerifyWebMembership = async () => {
     const cleanName = webScreenName.trim();
@@ -588,27 +903,13 @@ export default function App() {
         if (data.settings?.publicVisibility) {
           setWebVaultVisibility(data.settings.publicVisibility);
         }
-        try {
-          const syncRes = await fetch('https://api.silphscopepvp.com/v1/sync/vault', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'X-SilphScope-Client-Key': CLIENT_INGEST_KEY_PUBLIC,
-              'X-Trainer-Screen-Name': data.screenName || cleanName,
-              ...(data.sessionToken ? { 'X-Vault-Session': data.sessionToken } : {})
-            },
-            body: JSON.stringify({
-              screenName: data.screenName || cleanName,
-              sessionToken: data.sessionToken || '',
-              unlockKey: cleanKey,
-              sinceServerMs: 0
-            })
-          });
-          const sj = await syncRes.json().catch(() => null);
-          if (syncRes.ok && sj?.ok && sj.userSettings) {
-            applyPulledD1ThemeSettings(sj.userSettings, Number(sj.settingsUpdatedAt) || 0, true);
-          }
-        } catch {}
+        await runUnifiedD1VaultSync({
+          silent: true,
+          forceFullPull: true,
+          trainerOverride: data.screenName || cleanName,
+          sessionOverride: data.sessionToken || '',
+          unlockKeyOverride: cleanKey
+        });
         setMembershipStatusMsg(
           `✅ Signed in as @${data.screenName || cleanName} (${t.toUpperCase()} Tier)${data.githubUsername ? ` • GitHub: @${data.githubUsername}` : ''}!`
         );
@@ -695,26 +996,12 @@ export default function App() {
           }
           document.cookie = `sspvp_vault_session=${encodeURIComponent(pollData.sessionToken)}; path=/; max-age=31536000; SameSite=Lax${dom}${sec}`;
         } catch {}
-        try {
-          const syncRes = await fetch('https://api.silphscopepvp.com/v1/sync/vault', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'X-SilphScope-Client-Key': CLIENT_INGEST_KEY_PUBLIC,
-              'X-Trainer-Screen-Name': pollData.screenName || webScreenName,
-              'X-Vault-Session': pollData.sessionToken
-            },
-            body: JSON.stringify({
-              screenName: pollData.screenName || webScreenName,
-              sessionToken: pollData.sessionToken,
-              sinceServerMs: 0
-            })
-          });
-          const sj = await syncRes.json().catch(() => null);
-          if (syncRes.ok && sj?.ok && sj.userSettings) {
-            applyPulledD1ThemeSettings(sj.userSettings, Number(sj.settingsUpdatedAt) || 0, true);
-          }
-        } catch {}
+        await runUnifiedD1VaultSync({
+          silent: true,
+          forceFullPull: true,
+          trainerOverride: pollData.screenName || webScreenName,
+          sessionOverride: pollData.sessionToken
+        });
         setMembershipStatusMsg(
           `✅ Signed in via GitHub (@${pollData.githubUsername}) -> Trainer @${pollData.screenName} (${t.toUpperCase()})!`
         );
@@ -1662,138 +1949,29 @@ export default function App() {
   const latestThemeRef = useRef<string>(appThemeId);
   const latestWatermarkRef = useRef<boolean>(showThemeWatermark);
   const latestUniversalTransparencyRef = useRef<boolean>(universalOverlayTransparency);
-  const themeSyncTimerRef = useRef<number | null>(null);
-  const teamOrderSyncTimerRef = useRef<number | null>(null);
   const latestGblOrderIdsRef = useRef<string[]>([]);
   const latestShow6OrderIdsRef = useRef<string[]>([]);
   latestThemeRef.current = appThemeId;
   latestWatermarkRef.current = showThemeWatermark;
   latestUniversalTransparencyRef.current = universalOverlayTransparency;
 
-  const scheduleD1TeamOrderPush = (mode: 'gbl' | 'show6', orderedIds: string[], updatedAtMs: number) => {
+  const scheduleD1TeamOrderPush = (mode: 'gbl' | 'show6', orderedIds: string[], _updatedAtMs: number) => {
     try {
-      const orderState = loadTeamOrderStateWeb();
-      if (!orderState.hasOrderBaseline) return;
-      const cleanName = (localStorage.getItem('gbl_web_screen_name_v700') || localStorage.getItem('sspvp_vault_user') || '')
-        .trim()
-        .replace(/[^a-zA-Z0-9_-]/g, '')
-        .slice(0, 24);
-      const sess = (localStorage.getItem('sspvp_vault_session') || readSharedThemeCookie('sspvp_vault_session') || '').trim();
-      const key = (localStorage.getItem('gbl_web_unlock_key_v700') || '').trim().toUpperCase();
-      if (cleanName.length < 3 || (!sess && !key)) return;
       if (mode === 'show6') latestShow6OrderIdsRef.current = orderedIds;
       else latestGblOrderIdsRef.current = orderedIds;
-      if (teamOrderSyncTimerRef.current) window.clearTimeout(teamOrderSyncTimerRef.current);
-      teamOrderSyncTimerRef.current = window.setTimeout(async () => {
-        try {
-          const curOrderState = loadTeamOrderStateWeb();
-          if (!curOrderState.hasOrderBaseline) return;
-          const devId = localStorage.getItem('gbl_sync_device_id') || `web-${cleanName}`;
-          const gblIds = latestGblOrderIdsRef.current;
-          const s6Ids = latestShow6OrderIdsRef.current;
-          const orderDigest = computeTeamOrderDigest(gblIds, s6Ids);
-          const gblChg = gblIds.join(',') !== curOrderState.gblBaselineOrder.join(',') && curOrderState.gblLocalUpdatedAt > 0;
-          const s6Chg = s6Ids.join(',') !== curOrderState.show6BaselineOrder.join(',') && curOrderState.show6LocalUpdatedAt > 0;
-          if (!gblChg && !s6Chg) return;
-          const hdrs: Record<string, string> = {
-            'Content-Type': 'application/json',
-            'X-SilphScope-Client-Key': CLIENT_INGEST_KEY_PUBLIC,
-            'X-Trainer-Screen-Name': cleanName,
-            'X-Device-Hash': devId
-          };
-          if (sess) hdrs['X-Vault-Session'] = sess;
-          if (key) hdrs['X-SilphScope-Unlock-Key'] = key;
-          const res = await fetch('https://api.silphscopepvp.com/v1/sync/vault', {
-            method: 'POST',
-            headers: hdrs,
-            body: JSON.stringify({
-              screenName: cleanName,
-              deviceHash: devId,
-              sessionToken: sess,
-              unlockKey: key,
-              sinceServerMs: Number(localStorage.getItem('gbl_d1_sync_cursor_ms_v1')) || 0,
-              teamOrderDigest: orderDigest,
-              teamOrder: {
-                gbl: gblChg ? gblIds : [],
-                gblUpdatedAt: gblChg ? Math.max(curOrderState.gblLocalUpdatedAt, updatedAtMs) : 0,
-                show6: s6Chg ? s6Ids : [],
-                show6UpdatedAt: s6Chg ? Math.max(curOrderState.show6LocalUpdatedAt, updatedAtMs) : 0
-              }
-            })
-          });
-          const j = await res.json().catch(() => null);
-          if (res.ok && j?.ok) {
-            if (j.serverTeamOrderDigest && j.serverTeamOrderDigest !== orderDigest) {
-              return;
-            }
-            saveTeamOrderStateWeb({
-              ...curOrderState,
-              hasOrderBaseline: true,
-              gblBaselineOrder: gblChg ? gblIds : curOrderState.gblBaselineOrder,
-              show6BaselineOrder: s6Chg ? s6Ids : curOrderState.show6BaselineOrder
-            });
-            if (j.serverSyncMs) {
-              localStorage.setItem('gbl_d1_sync_cursor_ms_v1', String(j.serverSyncMs));
-              localStorage.setItem('gbl_d1_sync_cursor_user_v1', cleanName);
-            }
-          }
-        } catch {}
-      }, 1500);
+      scheduleDebouncedD1Sync(1500);
     } catch {}
   };
 
   const scheduleD1ThemeSettingsPush = (
     nextThemeId: string,
     nextWatermark: boolean,
-    updatedAtMs: number,
-    nextUniversalTransparency: boolean = latestUniversalTransparencyRef.current
+    _updatedAtMs: number,
+    _nextUniversalTransparency: boolean = latestUniversalTransparencyRef.current
   ) => {
     try {
-      const cleanName = (localStorage.getItem('gbl_web_screen_name_v700') || localStorage.getItem('sspvp_vault_user') || '')
-        .trim()
-        .replace(/[^a-zA-Z0-9_-]/g, '')
-        .slice(0, 24);
-      const sess = (localStorage.getItem('sspvp_vault_session') || readSharedThemeCookie('sspvp_vault_session') || '').trim();
-      const key = (localStorage.getItem('gbl_web_unlock_key_v700') || '').trim().toUpperCase();
-      if (cleanName.length < 3 || (!sess && !key)) return;
       writeSharedThemeCookies(nextThemeId, nextWatermark);
-      if (themeSyncTimerRef.current) window.clearTimeout(themeSyncTimerRef.current);
-      themeSyncTimerRef.current = window.setTimeout(async () => {
-        try {
-          const devId = localStorage.getItem('gbl_sync_device_id') || `web-${cleanName}`;
-          const curElo = getCurrentUserEloWeb();
-          const hdrs: Record<string, string> = {
-            'Content-Type': 'application/json',
-            'X-SilphScope-Client-Key': CLIENT_INGEST_KEY_PUBLIC,
-            'X-Trainer-Screen-Name': cleanName,
-            'X-Device-Hash': devId
-          };
-          if (sess) hdrs['X-Vault-Session'] = sess;
-          if (key) hdrs['X-SilphScope-Unlock-Key'] = key;
-          const res = await fetch('https://api.silphscopepvp.com/v1/sync/vault', {
-            method: 'POST',
-            headers: hdrs,
-            body: JSON.stringify({
-              screenName: cleanName,
-              deviceHash: devId,
-              sessionToken: sess,
-              unlockKey: key,
-              sinceServerMs: Number(localStorage.getItem('gbl_d1_sync_cursor_ms_v1')) || 0,
-              userSettings: {
-                'S:gbl_app_theme_id': nextThemeId,
-                'B:gbl_show_theme_watermark': nextWatermark ? 'true' : 'false',
-                'B:universal_overlay_transparency': nextUniversalTransparency ? 'true' : 'false',
-                [`S:${CURRENT_USER_ELO_STORAGE_KEY}`]: curElo !== null ? String(curElo) : ''
-              },
-              settingsUpdatedAt: updatedAtMs
-            })
-          });
-          const j = await res.json().catch(() => null);
-          if (res.ok && j?.ok) {
-            localStorage.setItem('gbl_d1_last_pushed_settings_ms_v1', String(updatedAtMs));
-          }
-        } catch {}
-      }, 650);
+      scheduleDebouncedD1Sync(1200);
     } catch {}
   };
 
@@ -1884,226 +2062,13 @@ export default function App() {
     [appThemeId]
   );
 
-  // Silent startup pull of synced theme, ELO & multi-device team deltas from Cloudflare D1 when signed in
+  // Silent startup pull of synced logs, teams, custom coaching notes, built roster & preferences from Cloudflare D1
   useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const cleanName = (localStorage.getItem('gbl_web_screen_name_v700') || localStorage.getItem('sspvp_vault_user') || '')
-          .trim()
-          .replace(/[^a-zA-Z0-9_-]/g, '')
-          .slice(0, 24);
-        const sess = (localStorage.getItem('sspvp_vault_session') || readSharedThemeCookie('sspvp_vault_session') || '').trim();
-        const key = (localStorage.getItem('gbl_web_unlock_key_v700') || '').trim().toUpperCase();
-        if (cleanName.length < 3 || (!sess && !key)) return;
-        const devId = localStorage.getItem('gbl_sync_device_id') || `web-${cleanName}`;
-        const savedUserForCursor = (localStorage.getItem('gbl_d1_sync_cursor_user_v1') || '').trim();
-        const isSameUser = !savedUserForCursor || savedUserForCursor.toLowerCase() === cleanName.toLowerCase();
-        if (!isSameUser) {
-          clearTeamBaselinesWeb();
-        }
-        const cachedCursor = isSameUser ? Number(localStorage.getItem('gbl_d1_sync_cursor_ms_v1')) || 0 : 0;
-        const baselineState = loadTeamBaselinesWeb();
-        const orderStateInit = isSameUser
-          ? loadTeamOrderStateWeb()
-          : (() => {
-              clearTeamOrderStateWeb();
-              return loadTeamOrderStateWeb();
-            })();
-
-        const readStoredTeamBucket = (storageKey: string, fallback: TeamPreset[], mode: 'gbl' | 'show6'): TeamPreset[] => {
-          try {
-            const raw = localStorage.getItem(storageKey);
-            if (raw) {
-              const parsed = JSON.parse(raw);
-              if (Array.isArray(parsed) && parsed.length > 0) {
-                return parsed.map((p: any) => ({ ...p, combatMode: mode }));
-              }
-            }
-          } catch {}
-          return fallback.map((p) => ({ ...p, combatMode: mode }));
-        };
-        const initGbl = readStoredTeamBucket('gbl_user_teams_persistent', INITIAL_PRESETS, 'gbl');
-        const initShow6 = readStoredTeamBucket('gbl_show6_presets_of_3_v1', INITIAL_SHOW6_PRESETS_OF_3, 'show6');
-        const clientTeamsDigest = computeVaultTeamsDigest([...initGbl, ...initShow6]);
-        const clientTeamOrderDigest = computeTeamOrderDigest(
-          initGbl.map((p) => p.id),
-          initShow6.map((p) => p.id)
-        );
-
-        const hdrs: Record<string, string> = {
-          'Content-Type': 'application/json',
-          'X-SilphScope-Client-Key': CLIENT_INGEST_KEY_PUBLIC,
-          'X-Trainer-Screen-Name': cleanName,
-          'X-Device-Hash': devId
-        };
-        if (sess) hdrs['X-Vault-Session'] = sess;
-        if (key) hdrs['X-SilphScope-Unlock-Key'] = key;
-        const res = await fetch('https://api.silphscopepvp.com/v1/sync/vault', {
-          method: 'POST',
-          headers: hdrs,
-          body: JSON.stringify({
-            screenName: cleanName,
-            deviceHash: devId,
-            sessionToken: sess,
-            unlockKey: key,
-            sinceServerMs: cachedCursor,
-            teamsDigest: clientTeamsDigest,
-            teamOrderDigest: clientTeamOrderDigest,
-            requestFullTeamSnapshot: !baselineState.hasBaseline
-          })
-        });
-        const j = await res.json().catch(() => null);
-        if (cancelled || !res.ok || !j?.ok) return;
-        const pulledSettings = j.userSettings && typeof j.userSettings === 'object' ? (j.userSettings as Record<string, string>) : null;
-        const pulledUpd = Number(j.settingsUpdatedAt) || 0;
-        applyPulledD1ThemeSettings(pulledSettings, pulledUpd, false);
-        if (pulledSettings && Object.prototype.hasOwnProperty.call(pulledSettings, `S:${CURRENT_USER_ELO_STORAGE_KEY}`)) {
-          const localUpd = Number(localStorage.getItem(USER_SETTINGS_UPDATED_AT_STORAGE_KEY)) || 0;
-          if (localUpd === 0 || pulledUpd > localUpd) {
-            const syncedElo = setCurrentUserEloWeb(pulledSettings[`S:${CURRENT_USER_ELO_STORAGE_KEY}`], { touchUpdatedAt: false });
-            setCurrentUserElo(syncedElo);
-            setEloHeaderDraft(syncedElo !== null ? String(syncedElo) : '');
-          }
-        }
-
-        const remoteUpsertedTeams: TeamPreset[] = Array.isArray(j.teamPresets) ? j.teamPresets : [];
-        const remoteDeletedTeams: string[] = Array.isArray(j.deletedTeamIds) ? j.deletedTeamIds : [];
-        const remoteTeamOrder: TeamOrderWirePayload | null =
-          j.teamOrder && typeof j.teamOrder === 'object' ? (j.teamOrder as TeamOrderWirePayload) : null;
-        const serverTeamOrderDigest = String(j.serverTeamOrderDigest || '').trim();
-        const teamOrderMismatch =
-          !orderStateInit.hasOrderBaseline ||
-          (serverTeamOrderDigest.length > 0 && serverTeamOrderDigest !== clientTeamOrderDigest);
-        const teamsSnapshotFull = Boolean(j.teamsSnapshotFull);
-        if (
-          teamsSnapshotFull ||
-          !baselineState.hasBaseline ||
-          teamOrderMismatch ||
-          remoteUpsertedTeams.length > 0 ||
-          remoteDeletedTeams.length > 0
-        ) {
-          const curGblNow = readStoredTeamBucket('gbl_user_teams_persistent', INITIAL_PRESETS, 'gbl');
-          const curShow6Now = readStoredTeamBucket('gbl_show6_presets_of_3_v1', INITIAL_SHOW6_PRESETS_OF_3, 'show6');
-          let curDelNow: string[] = [];
-          try {
-            const parsedDel = JSON.parse(localStorage.getItem('gbl_deleted_team_ids_v1') || '[]');
-            if (Array.isArray(parsedDel)) curDelNow = parsedDel;
-          } catch {}
-          const remoteDelMetaMap: Record<string, DeletedTeamMetaRecord> = {};
-          if (Array.isArray(j.deletedTeamMeta)) {
-            for (const m of j.deletedTeamMeta) {
-              if (m?.id) remoteDelMetaMap[String(m.id)] = m;
-            }
-          }
-          const rec = reconcileAllTeamsThreeWay({
-            localGblTeams: curGblNow,
-            localShow6Teams: curShow6Now,
-            localDeletedTeamIds: curDelNow,
-            localDeletedMeta: loadDeletedTeamMetaWeb(),
-            baselines: baselineState.baselines,
-            hasExistingBaseline: baselineState.hasBaseline,
-            remoteUpsertedTeams,
-            remoteDeletedTeamIds: remoteDeletedTeams,
-            remoteDeletedMeta: remoteDelMetaMap,
-            isFullRemoteSnapshot: teamsSnapshotFull,
-            localOrderState: orderStateInit,
-            remoteTeamOrder
-          });
-          saveTeamBaselinesWeb(rec.updatedBaselines);
-          saveDeletedTeamMetaWeb(rec.updatedDeletedMeta);
-          saveTeamOrderStateWeb(rec.updatedOrderState);
-          if (rec.mutatedLocally || !orderStateInit.hasOrderBaseline) {
-            setGblPresets(rec.gblTeams);
-            setShow6Presets3(rec.show6Teams);
-            setDeletedTeamIds(rec.deletedTeamIds);
-            try {
-              localStorage.setItem('gbl_user_teams_persistent', JSON.stringify(rec.gblTeams));
-              localStorage.setItem('gbl_show6_presets_of_3_v1', JSON.stringify(rec.show6Teams));
-              localStorage.setItem('gbl_deleted_team_ids_v1', JSON.stringify(rec.deletedTeamIds));
-            } catch {}
-          }
-          if (rec.conflicts.length > 0) {
-            setPendingTeamSyncConflicts(rec.conflicts);
-          }
-          const needsFollowOrder = rec.shouldPushTeamOrderGbl || rec.shouldPushTeamOrderShow6;
-          if (rec.autoPushLocalTeams.length > 0 || needsFollowOrder) {
-            const finalGblOrderIds = rec.gblTeams.map((p) => p.id);
-            const finalShow6OrderIds = rec.show6Teams.map((p) => p.id);
-            const followOrderDigest = computeTeamOrderDigest(finalGblOrderIds, finalShow6OrderIds);
-            try {
-              const fRes = await fetch('https://api.silphscopepvp.com/v1/sync/vault', {
-                method: 'POST',
-                headers: hdrs,
-                body: JSON.stringify({
-                  screenName: cleanName,
-                  deviceHash: devId,
-                  sessionToken: sess,
-                  unlockKey: key,
-                  sinceServerMs: Number(j.serverSyncMs) || cachedCursor,
-                  teamsDigest: computeVaultTeamsDigest([...rec.gblTeams, ...rec.show6Teams]),
-                  teamOrderDigest: followOrderDigest,
-                  ...(rec.autoPushLocalTeams.length > 0 ? { teamPresets: rec.autoPushLocalTeams } : {}),
-                  ...(needsFollowOrder
-                    ? {
-                        teamOrder: {
-                          gbl: rec.shouldPushTeamOrderGbl ? finalGblOrderIds : [],
-                          gblUpdatedAt: rec.shouldPushTeamOrderGbl
-                            ? Math.max(rec.updatedOrderState.gblLocalUpdatedAt, Date.now())
-                            : 0,
-                          show6: rec.shouldPushTeamOrderShow6 ? finalShow6OrderIds : [],
-                          show6UpdatedAt: rec.shouldPushTeamOrderShow6
-                            ? Math.max(rec.updatedOrderState.show6LocalUpdatedAt, Date.now())
-                            : 0
-                        }
-                      }
-                    : {})
-                })
-              });
-              const fJson = await fRes.json().catch(() => null);
-              if (fRes.ok && fJson?.ok) {
-                const fBase = { ...rec.updatedBaselines };
-                for (const pt of rec.autoPushLocalTeams) {
-                  fBase[pt.id] = {
-                    id: pt.id,
-                    sig: computeCanonicalTeamContentSig(pt),
-                    name: pt.name,
-                    combatMode: pt.combatMode === 'show6' ? 'show6' : 'gbl',
-                    updatedAt: Number(pt.updatedAt) || 0
-                  };
-                }
-                saveTeamBaselinesWeb(fBase);
-                if (needsFollowOrder) {
-                  saveTeamOrderStateWeb({
-                    ...rec.updatedOrderState,
-                    hasOrderBaseline: true,
-                    gblBaselineOrder: rec.shouldPushTeamOrderGbl
-                      ? finalGblOrderIds
-                      : rec.updatedOrderState.gblBaselineOrder,
-                    show6BaselineOrder: rec.shouldPushTeamOrderShow6
-                      ? finalShow6OrderIds
-                      : rec.updatedOrderState.show6BaselineOrder
-                  });
-                }
-                if (fJson.serverSyncMs) {
-                  localStorage.setItem('gbl_d1_sync_cursor_ms_v1', String(fJson.serverSyncMs));
-                  localStorage.setItem('gbl_d1_sync_cursor_user_v1', cleanName);
-                }
-              }
-            } catch {}
-          }
-        }
-        if (j.serverSyncMs) {
-          try {
-            localStorage.setItem('gbl_d1_sync_cursor_ms_v1', String(j.serverSyncMs));
-            localStorage.setItem('gbl_d1_sync_cursor_user_v1', cleanName);
-          } catch {}
-        }
-      } catch {}
-    })();
-    return () => {
-      cancelled = true;
-    };
+    const timer = window.setTimeout(() => {
+      runUnifiedD1VaultSync({ silent: true });
+    }, 60);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Provisioned Battle Log State (Page 3) + Tombstones + Seasons + 2-Device Sync
@@ -2179,6 +2144,10 @@ export default function App() {
     setEloHeaderDraft(parsed !== null ? String(parsed) : '');
     setAntiMetaResult(null);
     setAntiMetaResultsList([]);
+    try {
+      localStorage.setItem(USER_SETTINGS_UPDATED_AT_STORAGE_KEY, String(Date.now()));
+    } catch {}
+    scheduleDebouncedD1Sync(1200);
     return parsed;
   };
 
@@ -2430,13 +2399,6 @@ export default function App() {
   const [selfNoteCategory, setSelfNoteCategory] = useState<'GENERAL' | 'SHIELD' | 'SWAP' | 'TIMING'>('GENERAL');
   const [selfNoteText, setSelfNoteText] = useState('');
   const [setShareStatusMsg, setSetShareStatusMsg] = useState<Record<string, string>>({});
-  const [pendingUrlSimState, setPendingUrlSimState] = useState<MidBattleSimUrlPayload | null>(() => {
-    try {
-      return decodeMidBattleSimStateParam(new URLSearchParams(window.location.search).get('simState'));
-    } catch {
-      return null;
-    }
-  });
 
   useEffect(() => {
     setActiveWhatIfInflectionId(null);
@@ -2479,6 +2441,7 @@ export default function App() {
     try {
       localStorage.setItem(activeBattleLogStorageKey, JSON.stringify(compact));
     } catch {}
+    scheduleDebouncedD1Sync();
   };
 
   const saveAiTrainingLogsToStorage = (logs: WebAiTrainingLogRecord[]) => {
@@ -4757,159 +4720,6 @@ export default function App() {
   const [startBattleToast, setStartBattleToast] = useState<string | null>(null);
   const [selectedOpponentLeague, setSelectedOpponentLeague] = useState<'AUTO' | LeagueType>('AUTO');
 
-  const hydrateLiveSimulatorFromSnapshot = (
-    payload: MidBattleSimUrlPayload,
-    bannerLabel?: string
-  ): boolean => {
-    const isProOrVip = webMembershipTier === 'pro' || webMembershipTier === 'vip';
-    if (!isProOrVip) {
-      setShowMembershipModal(true);
-      setMembershipStatusMsg(
-        '🧪 Interactive What-If Sandbox & Open-Moment-in-Simulator require Legend Pro ($3/$6)!'
-      );
-      return false;
-    }
-
-    const normLg = normalizeLeagueName(payload.lg);
-    const reqNames = payload.my.slice(0, 3).map((m) => m.n.trim().toLowerCase());
-    const matchedPreset = gblPresets.find((p) => {
-      if (normalizeLeagueName(p.league) !== normLg || p.pokemon.length < reqNames.length) return false;
-      const pNames = p.pokemon.map((m) => m.name.trim().toLowerCase());
-      return reqNames.every((rn, idx) => pNames[idx] === rn);
-    });
-
-    if (matchedPreset) {
-      setEphemeralSimPreset(null);
-      setGblSelectedPresetId(matchedPreset.id);
-    } else {
-      const members: TeamMember[] = payload.my.slice(0, 3).map((slot, sIdx) => {
-        const rec = getRecommendedMovesForPokemon(slot.n, normLg, slot.iv);
-        const resolved = findPokemonByName(slot.n);
-        const isShad = /^shadow\s+/i.test(slot.n) || slot.n.toLowerCase().includes('(shadow)');
-        const baseName = resolved?.name || slot.n;
-        const finalName = isShad && !/shadow/i.test(baseName) ? `Shadow ${baseName}` : baseName;
-        const fallbackStats = resolved || Object.values(POKEMON_DATABASE)[0];
-        const effCp =
-          slot.cp ||
-          rec?.cp ||
-          computeEffectiveStatsForLeague(fallbackStats, normLg, undefined, slot.iv, isShad).resolvedCp ||
-          1500;
-        const fmObj = resolveFastMove(fallbackStats, slot.fm || rec?.fastMove);
-        return {
-          id: `ephemeral-slot-${sIdx}`,
-          name: finalName,
-          cp: effCp,
-          fastMove: slot.fm || rec?.fastMove || fmObj.name,
-          chargedMove1: slot.c1 || rec?.chargedMove1 || fallbackStats.chargedMoves[0]?.name || 'Body Slam',
-          chargedMove2: slot.c2 || rec?.chargedMove2 || fallbackStats.chargedMoves[1]?.name || 'Return',
-          ivs: slot.iv || rec?.defaultIvs || '0/15/15'
-        };
-      });
-      setEphemeralSimPreset({
-        id: 'ephemeral-sim-snapshot',
-        name: 'Replay Snapshot Team',
-        league: normLg,
-        combatMode: 'gbl',
-        pokemon: members
-      });
-    }
-
-    if (appCombatMode !== 'gbl') {
-      setAppCombatModeState('gbl');
-      try {
-        localStorage.setItem('gbl_app_combat_mode', 'gbl');
-      } catch {}
-    }
-
-    const oppArr = payload.opp.slice(0, 3);
-    const safeUIdx = Math.min(payload.st.uIdx, Math.max(0, payload.my.length - 1));
-    const safeOIdx = Math.min(payload.st.oIdx, Math.max(0, oppArr.length - 1));
-    const actOppName = oppArr[safeOIdx] || oppArr[0] || 'Azumarill';
-    const cleanOppKey = actOppName
-      .replace(/^Shadow\s+/i, '')
-      .replace(/\s*\(Shadow\)/i, '')
-      .trim();
-
-    setSelectedOpponentLeague(normLg);
-    setScannedOpponents(oppArr);
-    setActiveUserSlotIndex(safeUIdx);
-    setActiveOpponentSlotIndex(safeOIdx);
-    setActiveOpponentKey(cleanOppKey);
-    setIsOpponentShadow(/shadow/i.test(actOppName));
-    setUserSlotHpPct([...payload.st.uHp]);
-    setOppSlotHpPct([...payload.st.oHp]);
-    setPlayerFaintedSlots(payload.st.uHp.map((h) => h <= 0));
-    setOppFaintedSlots(payload.st.oHp.map((h) => h <= 0));
-    setPlayerPokeballCount(Math.max(1, payload.st.uHp.filter((h) => h > 0).length));
-    setOppPokeballCount(Math.max(1, payload.st.oHp.filter((h) => h > 0).length));
-    setUserSlotEnergy([...payload.st.uE]);
-    setOppSlotEnergy([...payload.st.oE]);
-    setUserEnergy(payload.st.uE[safeUIdx] ?? 0);
-    setOppEnergy(payload.st.oE[safeOIdx] ?? 0);
-    setPlayerSlotEverOnField(
-      [0, 1, 2].map(
-        (i) => i === safeUIdx || (payload.st.uHp[i] ?? 100) < 100 || (payload.st.uE[i] ?? 0) > 0
-      )
-    );
-    setUserShields(payload.st.uSh);
-    setOppShields(payload.st.oSh);
-    const now = Date.now();
-    setNowMs(now);
-    setPlayerSwapEndTimeMs(payload.st.uSwSec > 0 ? now + payload.st.uSwSec * 1000 : 0);
-    setOppSwapEndTimeMs(payload.st.oSwSec > 0 ? now + payload.st.oSwSec * 1000 : 0);
-    setIsWaitingOpponent(false);
-    setIsBattleActive(true);
-    setReplayLogEntry(null);
-    setSiteView('app');
-    setActiveTab('simulator');
-    setHydratedSimBanner(
-      bannerLabel ||
-        `🧪 Loaded Replay Moment${payload.t != null ? ` (@${Math.round(payload.t)}s)` : ''} — Live What-If Arena Ready!`
-    );
-    return true;
-  };
-
-  useEffect(() => {
-    if (!pendingUrlSimState) return;
-    const isProOrVip = webMembershipTier === 'pro' || webMembershipTier === 'vip';
-    const cleanSimUrlParam = () => {
-      try {
-        const u = new URL(window.location.href);
-        if (u.searchParams.has('simState')) {
-          u.searchParams.delete('simState');
-          window.history.replaceState(null, '', `${u.pathname}${u.search}${u.hash}`);
-        }
-      } catch {}
-    };
-    if (isProOrVip) {
-      hydrateLiveSimulatorFromSnapshot(pendingUrlSimState);
-      setPendingUrlSimState(null);
-      cleanSimUrlParam();
-      return;
-    }
-    const hasCreds = Boolean(
-      localStorage.getItem('sspvp_vault_session') || localStorage.getItem('gbl_web_unlock_key_v700')
-    );
-    if (!hasCreds) {
-      setShowMembershipModal(true);
-      setMembershipStatusMsg(
-        '🧪 Interactive What-If Sandbox & Open-Moment-in-Simulator require Legend Pro ($3/$6)!'
-      );
-      setPendingUrlSimState(null);
-      cleanSimUrlParam();
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      setShowMembershipModal(true);
-      setMembershipStatusMsg(
-        '🧪 Interactive What-If Sandbox & Open-Moment-in-Simulator require Legend Pro ($3/$6)!'
-      );
-      setPendingUrlSimState(null);
-      cleanSimUrlParam();
-    }, 2500);
-    return () => window.clearTimeout(timer);
-  }, [pendingUrlSimState, webMembershipTier]);
-
   // Scrape GBL Season dates from ScrapedDuck API on startup
   useEffect(() => {
     fetch('https://raw.githubusercontent.com/bigfoott/ScrapedDuck/data/events.min.json')
@@ -5903,7 +5713,7 @@ export default function App() {
         computedAt: 0
       };
     }
-    const metaDepth = activeTab === 'simulator' ? 120 : 12;
+    const metaDepth = 12;
     return precomputeTeam9x9ShieldMatrixAgainstMeta(
       activePreset?.pokemon || [],
       activePreset?.league || 'GREAT LEAGUE',
@@ -7075,6 +6885,7 @@ export default function App() {
     setNewPresetLeague(defaultLeague);
     setNewPresetExtraLeagues([]);
     setManualArchetypeOverride(undefined);
+    setNewPresetCustomCoachingAdvice('');
     setModalAutoDetectSummary(null);
     setModalRoleRecommendations(null);
     setModalMovesetRecommendations(null);
@@ -7090,6 +6901,7 @@ export default function App() {
       getEffectiveAssignedLeagues(preset).filter((lg) => lg.toLowerCase() !== preset.league.toLowerCase())
     );
     setManualArchetypeOverride(preset.isArchetypeManual ? preset.archetype : undefined);
+    setNewPresetCustomCoachingAdvice(preset.customCoachingAdvice || '');
     setModalAutoDetectSummary(null);
     setModalRoleRecommendations(null);
     setModalMovesetRecommendations(null);
@@ -7479,6 +7291,7 @@ export default function App() {
         );
       })
     );
+    scheduleDebouncedD1Sync();
   };
 
   const handleSwapSavedPresetSlots = (presetId: string, idxA: number, idxB: number) => {
@@ -7498,6 +7311,27 @@ export default function App() {
         );
       })
     );
+    scheduleDebouncedD1Sync();
+  };
+
+  const handleSaveTeamCustomCoachingAdvice = (presetId: string, nextNoteRaw: string) => {
+    const cleanNote = nextNoteRaw.trim().replace(/\s+/g, ' ').slice(0, 500);
+    const now = Date.now();
+    setGblPresets((prev) =>
+      prev.map((p) =>
+        p.id === presetId ? { ...p, customCoachingAdvice: cleanNote || undefined, updatedAt: now } : p
+      )
+    );
+    setShow6Presets3((prev) =>
+      prev.map((p) =>
+        p.id === presetId ? { ...p, customCoachingAdvice: cleanNote || undefined, updatedAt: now } : p
+      )
+    );
+    setStartBattleToast(
+      cleanNote ? '📝 Saved custom coaching note — syncing to D1 & Android HUD...' : '🧹 Cleared custom coaching note — syncing...'
+    );
+    setTimeout(() => setStartBattleToast(null), 2200);
+    scheduleDebouncedD1Sync(900);
   };
 
   // Handle Preset Creation or Editing (auto-fills any blank moves or CP from PvPoke recommendations)
@@ -7522,6 +7356,7 @@ export default function App() {
       ])
     );
 
+    const cleanCustomAdvice = newPresetCustomCoachingAdvice.trim().replace(/\s+/g, ' ').slice(0, 500);
     const basePreset: TeamPreset = {
       id: targetId,
       name: newPresetName.trim() || `${newPresetLeague} Custom`,
@@ -7530,6 +7365,7 @@ export default function App() {
       pokemon: members,
       archetype: manualArchetypeOverride,
       isArchetypeManual: !!manualArchetypeOverride,
+      customCoachingAdvice: cleanCustomAdvice || undefined,
       combatMode: appCombatMode,
       updatedAt: Date.now()
     };
@@ -7560,10 +7396,13 @@ export default function App() {
       else latestGblOrderIdsRef.current = nextCreateOrderIds;
       markLocalTeamOrderChangedWeb(activeModeCreate, createNow);
       scheduleD1TeamOrderPush(activeModeCreate, nextCreateOrderIds, createNow);
+    } else {
+      scheduleDebouncedD1Sync();
     }
     setSelectedPresetId(targetId);
     setIsNewPresetOpen(false);
     setEditingPresetId(null);
+    setNewPresetCustomCoachingAdvice('');
     setModalAutoDetectSummary(null);
   };
 
@@ -8187,10 +8026,54 @@ export default function App() {
   };
 
 
-  const modeBannerWord = appCombatMode === 'show6' ? 'Show 6' : 'GBL';
   const isWebSignedIn = Boolean(webSessionToken || readSharedThemeCookie('sspvp_vault_session'));
   const marketingTheme = isWebSignedIn ? activeTheme : WEB_APP_THEMES[0];
   const effectiveSurfaceTheme = siteView === 'marketing' ? marketingTheme : activeTheme;
+
+  d1SyncCtxRef.current = {
+    webScreenName,
+    webSessionToken,
+    webUnlockKey,
+    vaultSyncPasswordInput,
+    deviceId,
+    gblBattleLogs,
+    show6BattleLogs,
+    deletedLogIds,
+    gblPresets,
+    show6Presets3,
+    deletedTeamIds,
+    builtPokemonRoster,
+    deletedBuiltPokemonIds,
+    appThemeId,
+    showThemeWatermark,
+    currentUserElo,
+    gblSelectedPresetId,
+    show6SelectedPreset3Id,
+    latestGblOrderIdsRef,
+    latestShow6OrderIdsRef,
+    setWebScreenName,
+    setWebSessionToken,
+    setWebUnlockKey,
+    setVaultSyncHasPassword,
+    setVaultSyncPasswordInput,
+    setLastCloudSyncStatus,
+    setIsSyncingCloud,
+    setGblBattleLogs,
+    setShow6BattleLogs,
+    setDeletedLogIds,
+    setGblPresets,
+    setShow6Presets3,
+    setDeletedTeamIds,
+    setBuiltPokemonRoster,
+    setDeletedBuiltPokemonIds,
+    setGblSelectedPresetId,
+    setShow6SelectedPreset3Id,
+    setCurrentUserElo,
+    setEloHeaderDraft,
+    setPendingTeamSyncConflicts,
+    applyPulledD1ThemeSettings,
+    clearSharedThemeCookies
+  };
 
   return (
     <div
@@ -8429,7 +8312,13 @@ export default function App() {
             setSiteView('app');
             try {
               window.scrollTo({ top: 0, behavior: 'smooth' });
-              window.history.pushState({}, '', '/?view=app');
+              const slug =
+                initialTab === 'battle_log'
+                  ? 'logs'
+                  : initialTab === 'presets'
+                  ? 'teams'
+                  : initialTab || 'teams';
+              window.history.pushState({}, '', `/?view=${slug}`);
             } catch {}
           }}
           onOpenMembershipModal={() => setShowMembershipModal(true)}
@@ -8453,311 +8342,103 @@ export default function App() {
             }
           }}
           onVaultLogout={() => {
-            setWebSessionToken('');
-            clearSharedThemeCookies();
+            handleLogoutCloudVault();
           }}
           onVaultSessionRestored={(sn, tok) => {
             if (sn) setWebScreenName(sn);
             if (tok) setWebSessionToken(tok);
+            runUnifiedD1VaultSync({ silent: true, trainerOverride: sn, sessionOverride: tok });
           }}
         />
       ) : (
         <>
-      {/* Top Application Navbar */}
-      <header
-        className="border-b backdrop-blur sticky top-0 z-50 px-4 py-3 transition-colors"
-        style={{
-          backgroundColor: activeTheme.cardHex,
-          borderColor: activeTheme.borderHex
+      {/* DVR-Style Sticky Companion Header, Account Drawer & Workspace Strip */}
+      <CompanionShell
+        activeTab={activeTab}
+        setActiveTab={setActiveTab}
+        appCombatMode={appCombatMode}
+        onToggleCombatMode={() => handleSetAppCombatMode(appCombatMode === 'show6' ? 'gbl' : 'show6')}
+        activeTheme={activeTheme}
+        appThemeId={appThemeId}
+        onChangeThemeId={handleSetAppThemeId}
+        showThemeWatermark={showThemeWatermark}
+        onToggleWatermark={() => handleSetShowThemeWatermark(!showThemeWatermark)}
+        onGoHome={() => {
+          setSiteView('marketing');
+          setMarketingSubpage('home');
+          try {
+            window.history.pushState({}, '', '/?view=home');
+          } catch {}
         }}
-      >
-        <div className="max-w-7xl mx-auto flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <img
-              src={`${import.meta.env.BASE_URL}favicon.svg`}
-              alt="SilphScope PvP Icon"
-              className="w-10 h-10 rounded-xl shadow-lg border"
-              style={{ borderColor: activeTheme.accentHex }}
-            />
-            <div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <h1 className="font-bold text-base md:text-lg tracking-tight" style={{ color: activeTheme.textPrimaryHex }}>
-                  SilphScope PvP
-                </h1>
-                <span
-                  className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded border"
-                  style={{
-                    color: activeTheme.accentHex,
-                    borderColor: activeTheme.accentHex,
-                    backgroundColor: `${activeTheme.accentHex}1A`
-                  }}
-                >
-                  v8.12 • Android Native Overlay
-                </span>
-                {/* Main Banner Active Mode Emblem & Badge (GBL Shield vs Battle Frontier Star Emblem) */}
-                <button
-                  type="button"
-                  onClick={() => handleSetAppCombatMode(appCombatMode === 'show6' ? 'gbl' : 'show6')}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg text-[10.5px] font-extrabold uppercase tracking-wider border transition shadow-sm ${
-                    appCombatMode === 'show6'
-                      ? 'bg-amber-500/20 border-amber-400 text-amber-200 hover:bg-amber-500/30'
-                      : 'bg-sky-500/20 border-sky-400 text-sky-200 hover:bg-sky-500/30'
-                  }`}
-                  title="Active Combat Mode (Click to toggle between Standard GBL Blind 3 Mode and Show 6 BF Mode, or configure in Settings)"
-                >
-                  {appCombatMode === 'show6' ? renderBattleFrontierLogo(16) : renderGblModeLogo(16)}
-                  <span>
-                    {appCombatMode === 'show6'
-                      ? 'SHOW 6 MODE • BF (PICK 3)'
-                      : 'GBL MODE • BLIND 3 PVP'}
-                  </span>
-                </button>
-              </div>
-              <p className="text-xs hidden sm:block" style={{ color: activeTheme.textSecondaryHex }}>
-                {appCombatMode === 'show6'
-                  ? 'Show 6 Tournament & BF Pick-3 Mode • Known Opponent 6 AI Backline Predictor, 6v6 Pick-3 & Blind Show 6 Meta Builders'
-                  : 'Standard GBL Blind 3 PvP Mode • 4-Pillar 2-Line AI Tactical Coach, Personalized Meta Cores & Anti-Meta Team Builder'}
-              </p>
-            </div>
-          </div>
-
-          {/* Navigation Tabs & In-Tab Return Buttons */}
-          <div className="flex items-center gap-2 flex-wrap justify-end">
-            <button
-              type="button"
-              onClick={() => {
-                setSiteView('marketing');
-                setMarketingSubpage('vault');
-                try {
-                  window.history.pushState({}, '', '/');
-                } catch {}
-              }}
-              className="px-3 py-1.5 rounded-xl bg-teal-400/20 hover:bg-teal-400/30 border border-teal-400 text-teal-300 font-extrabold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-[0_0_12px_rgba(45,212,191,0.25)]"
-              title="Return to Cloud DVR Replay Vault"
-            >
-              <span>🎬 DVR Vault</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setSiteView('marketing');
-                setMarketingSubpage('home');
-                try {
-                  window.history.pushState({}, '', '/?view=home');
-                } catch {}
-              }}
-              className="px-2.5 py-1.5 rounded-xl hover:bg-slate-800/60 border border-slate-700/60 text-slate-300 font-bold text-xs flex items-center gap-1.5 transition cursor-pointer"
-              title="Return to SilphScope Overview & Pitch"
-            >
-              <span>🏠 Overview</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setSiteView('marketing');
-                setMarketingSubpage('live');
-                try {
-                  window.history.pushState({}, '', '/?view=live');
-                } catch {}
-              }}
-              className="px-2.5 py-1.5 rounded-xl hover:bg-cyan-950/60 border border-cyan-500/40 text-cyan-300 font-bold text-xs flex items-center gap-1.5 transition cursor-pointer"
-              title="Preview Live View Secondary Screen HUD (Coming Soon)"
-            >
-              <span>📡 Live View (Coming Soon)</span>
-            </button>
-            <nav className="flex items-center gap-1 bg-slate-950/70 p-1 rounded-xl border border-slate-800 text-xs font-semibold flex-wrap">
-              <button
-                onClick={() => setActiveTab('simulator')}
-                className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition ${
-                  activeTab === 'simulator'
-                    ? 'bg-sky-500 text-white shadow-sm'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
-                }`}
-              >
-                <Smartphone className="w-3.5 h-3.5" />
-                <span>Overlay Simulator</span>
-              </button>
-              <button
-                onClick={() => setActiveTab('presets')}
-                className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition ${
-                  activeTab === 'presets'
-                    ? 'bg-sky-500 text-white shadow-sm'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
-                }`}
-              >
-                <Layers className="w-3.5 h-3.5" />
-                <span>{appCombatMode === 'show6' ? '🏛️ Show 6 Teams' : '⚔️ Teams'}</span>
-                <span className="ml-0.5 px-1.5 py-0.2 rounded-full bg-slate-800 text-[10px] text-sky-400 border border-slate-700">
-                  {appCombatMode === 'show6' ? `${show6Rosters6.length}×6 · ${presets.length}×3` : presets.length}
-                </span>
-              </button>
-              <button
-                onClick={() => setActiveTab('battle_log')}
-                className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition ${
-                  activeTab === 'battle_log'
-                    ? 'bg-sky-500 text-white shadow-sm'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
-                }`}
-              >
-                <Target className="w-3.5 h-3.5" />
-                <span>{appCombatMode === 'show6' ? '📜 Show 6 Log' : '📜 Battle Log'}</span>
-                <span className="ml-0.5 px-1.5 py-0.2 rounded-full bg-slate-800 text-[10px] text-amber-300 border border-slate-700">
-                  {battleLogs.length}
-                </span>
-              </button>
-              <button
-                onClick={() => setActiveTab('settings')}
-                className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition ${
-                  activeTab === 'settings'
-                    ? 'bg-sky-500 text-white shadow-sm'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
-                }`}
-              >
-                <Settings className="w-3.5 h-3.5" />
-                <span>⚙️ Settings</span>
-              </button>
-              <button
-                onClick={() => setActiveTab('meta')}
-                className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition ${
-                  activeTab === 'meta'
-                    ? 'bg-sky-500 text-white shadow-sm'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
-                }`}
-              >
-                <BarChart2 className="w-3.5 h-3.5" />
-                <span>📊 Meta</span>
-              </button>
-              <button
-                onClick={() => setActiveTab('iv_lab')}
-                className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition ${
-                  activeTab === 'iv_lab'
-                    ? 'bg-cyan-500 text-white shadow-sm'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
-                }`}
-              >
-                <Scale className="w-3.5 h-3.5" />
-                <span>⚖️ IV Lab</span>
-              </button>
-              <button
-                onClick={() => setActiveTab('math_validator')}
-                className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition ${
-                  activeTab === 'math_validator'
-                    ? 'bg-amber-600 text-white shadow-sm'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
-                }`}
-              >
-                <BarChart2 className="w-3.5 h-3.5" />
-                <span>📊 Math Validator</span>
-              </button>
-            </nav>
-
-            <button
-              type="button"
-              onClick={() => setShowMembershipModal(true)}
-              className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold text-xs flex items-center gap-1.5 shadow-lg shadow-indigo-600/20 transition"
-              title="Manage SilphScope PvP Membership Tier, Unlock Key & Cloud Vault"
-            >
-              <span>
-                {webMembershipTier === 'vip'
-                  ? '👑 VIP Active'
-                  : webMembershipTier === 'pro'
-                  ? '🏆 Pro Active'
-                  : webMembershipTier === 'supporter'
-                  ? '🏅 Supporter'
-                  : webMembershipTier === 'comp'
-                  ? '🎁 Comp DVR'
-                  : '🔑 Unlock Pro / Tiers'}
-              </span>
-            </button>
-
-            <a
-              href="https://buymeacoffee.com/silphscopepvp"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs flex items-center gap-1.5 shadow-lg shadow-amber-500/20 transition"
-              title="Support SilphScope PvP on Buy Me a Coffee (PokéCoins & Season Passes)"
-            >
-              <span>☕ Buy Me a Coffee</span>
-            </a>
-          </div>
-        </div>
-      </header>
+        onOpenDvrVault={() => {
+          setSiteView('marketing');
+          setMarketingSubpage('vault');
+          try {
+            window.history.pushState({}, '', '/');
+          } catch {}
+        }}
+        webMembershipTier={webMembershipTier}
+        webMembershipEmail={webClaimEmail}
+        webSessionToken={webSessionToken}
+        cloudSyncTrainerName={webScreenName}
+        onChangeCloudSyncTrainerName={(name) => {
+          setWebScreenName(name);
+          try {
+            localStorage.setItem('gbl_web_screen_name_v700', name);
+          } catch {}
+        }}
+        vaultSyncPasswordInput={vaultSyncPasswordInput}
+        onChangeVaultSyncPasswordInput={setVaultSyncPasswordInput}
+        vaultSyncHasPassword={vaultSyncHasPassword}
+        isSyncingCloud={isSyncingCloud}
+        lastCloudSyncStatus={lastCloudSyncStatus}
+        onTriggerManualD1Sync={() => runUnifiedD1VaultSync({ forceFullPull: true })}
+        onSetOrSignInVaultPassword={handleSetOrSignInVaultPassword}
+        onOpenMembershipModal={() => setShowMembershipModal(true)}
+        onLogoutCloudVault={handleLogoutCloudVault}
+        currentUserElo={currentUserElo}
+        onChangeCurrentUserElo={handleUpdateCurrentUserElo}
+        onCopyDeltaBundle={() => {
+          const bundle = JSON.stringify(
+            {
+              schemaVersion: 2,
+              exportedAt: Date.now(),
+              deviceId,
+              teamPresets: presets,
+              battleLogs,
+              deletedLogIds
+            },
+            null,
+            2
+          );
+          navigator.clipboard.writeText(bundle);
+          setLastCloudSyncStatus('Delta Sync Bundle copied to clipboard!');
+        }}
+        onOpenImportBundleModal={() => {
+          setImportBundleText('');
+          setShowImportBundleModal(true);
+        }}
+        presetsCount={gblPresets.length + show6Presets3.length}
+        battleLogsCount={gblBattleLogs.length + show6BattleLogs.length}
+        builtPokemonCount={builtPokemonRoster.length}
+        isDrawerOpen={isAccountDrawerOpen}
+        onToggleDrawer={setIsAccountDrawerOpen}
+      />
 
       {/* Main Content Area */}
-      <main className="flex-1 max-w-7xl w-full mx-auto p-4 md:p-6">
-        {/* Persistent Overlay Launch, Mode Banner Logo, Status & Help Button Bar (Mirrors Android Top Region) */}
-        <div className="mb-5 p-3.5 rounded-2xl bg-slate-900 border border-slate-800 shadow-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2.5 text-xs sm:text-sm font-bold text-sky-400">
-            <span className="inline-flex items-center gap-2 px-2.5 py-1 rounded-xl bg-slate-950 border border-slate-800">
-              {appCombatMode === 'show6' ? renderBattleFrontierLogo(20) : renderGblModeLogo(20)}
-              <span className={appCombatMode === 'show6' ? 'text-amber-300 font-extrabold' : 'text-sky-300 font-extrabold'}>
-                {isOverlayVisible
-                  ? isBattleActive
-                    ? `Status: ${modeBannerWord} Battle Active`
-                    : `Status: ${modeBannerWord} Overlay Active`
-                  : `Status: ${modeBannerWord} Idle`}
-              </span>
-            </span>
-            <span className="px-2 py-0.5 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[10px] font-mono">
-              ⚡ Precomputed 9x9 Matrix: Top {precomputed9x9State.metaDepth} {precomputed9x9State.league} Meta ({precomputed9x9State.totalCellsComputed} cells • {precomputed9x9State.elapsedMs}ms)
-            </span>
-            {appCombatMode === 'show6' && (
-              <span className="px-2 py-0.5 rounded-lg bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[10px] font-mono">
-                🏛️ Show 6 AI Constrained to Known Opponent 6 ({show6Opponent6.slice(0, 3).map((n) => n.split(' ')[0]).join('/')}...)
-              </span>
-            )}
-            <span
-              className={`px-2 py-0.5 rounded-lg text-[10px] font-mono border ${
-                activeRealtime9x9Lookup.source === 'PRECOMPUTED_TOP200'
-                  ? 'bg-sky-500/15 border-sky-500/40 text-sky-300'
-                  : 'bg-amber-500/15 border-amber-500/40 text-amber-300'
-              }`}
-            >
-              {activeRealtime9x9Lookup.source === 'PRECOMPUTED_TOP200'
-                ? `🎯 ${activeOpponentName}: O(1) Precomputed 9x9 Hit`
-                : `⚙️ ${activeOpponentName}: Real-Time Rough Math Fallback`}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
+      <main className="flex-1 max-w-7xl w-full mx-auto p-3 sm:p-5 md:p-6">
+        {startBattleToast && (
+          <div className="mb-4 px-4 py-2.5 rounded-xl bg-sky-950/90 border border-sky-400/60 shadow-lg text-xs font-bold text-sky-200 flex items-center justify-between gap-2">
+            <span>{startBattleToast}</span>
             <button
               type="button"
-              onClick={() => setActiveTab('help')}
-              className={`px-3.5 py-2 rounded-xl font-bold text-xs flex items-center gap-1.5 transition shadow-sm border ${
-                activeTab === 'help'
-                  ? 'bg-sky-500 border-sky-400 text-white'
-                  : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-sky-300'
-              }`}
-              title="Open the complete Help & Overlay Guide page"
+              onClick={() => setStartBattleToast(null)}
+              className="text-slate-400 hover:text-white font-bold"
             >
-              <span>❓ Help</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                const nextVisible = !isOverlayVisible;
-                if (nextVisible) {
-                  precomputeTeam9x9ShieldMatrixAgainstMeta(
-                    activePreset?.pokemon || [],
-                    activePreset?.league || 'GREAT LEAGUE',
-                    tierThresholds,
-                    200
-                  );
-                  setIsLogOnlyStealthMode(false);
-                  recalculateAllPresetsWithSeasonMeta(presets, battleLogs);
-                }
-                setIsOverlayVisible(nextVisible);
-              }}
-              className={`px-4 py-2 rounded-xl font-bold text-xs text-white transition shadow-lg ${
-                isOverlayVisible
-                  ? 'bg-blue-600 hover:bg-blue-500 shadow-blue-600/20'
-                  : 'bg-emerald-600 hover:bg-emerald-500 shadow-emerald-600/20'
-              }`}
-            >
-              {isOverlayVisible ? 'Stop Battle Overlay' : 'Start Battle Overlay'}
+              ✕
             </button>
           </div>
-        </div>
+        )}
         {/* Interactive Quick Undo Toast Banner */}
         {undoBanner && (
           <div className="mb-4 px-4 py-2.5 rounded-xl bg-amber-950/90 border border-amber-400/60 shadow-lg flex items-center justify-between gap-3">
@@ -8783,2997 +8464,6 @@ export default function App() {
               </button>
             </div>
           </div>
-        )}
-
-        {/* =========================================================================
-            TAB 1: INTERACTIVE BATTLE ARENA & FLOATING OVERLAY SIMULATOR
-           ========================================================================= */}
-        {activeTab === 'simulator' && (
-          <>
-          {hydratedSimBanner && (
-            <div className="mb-4 px-3.5 py-2 rounded-xl bg-sky-500/15 border border-sky-400/45 text-sky-100 text-xs flex items-center justify-between gap-2 flex-wrap">
-              <span className="font-bold">{hydratedSimBanner}</span>
-              <div className="flex items-center gap-2">
-                {ephemeralSimPreset && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEphemeralSimPreset(null);
-                      setHydratedSimBanner(null);
-                    }}
-                    className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-600 text-slate-200 font-bold text-[11px]"
-                  >
-                    ↺ Restore Saved Team
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setHydratedSimBanner(null)}
-                  className="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 font-bold text-[11px]"
-                  title="Dismiss banner"
-                >
-                  ✕
-                </button>
-              </div>
-            </div>
-          )}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            
-            {/* Left: Phone Screen Canvas with Floating HUD */}
-            <div className="lg:col-span-7 flex flex-col items-center">
-              <div className="w-full flex items-center justify-between mb-3 px-1 text-xs">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="font-semibold text-slate-300">Overlay HUD:</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (isLogOnlyStealthMode) {
-                        setIsLogOnlyStealthMode(false);
-                      } else {
-                        handleSetOverlayHudMode(overlayHudMode === 'compact' ? 'full' : 'compact');
-                      }
-                    }}
-                    className={`px-2.5 py-1 rounded-lg text-xs font-extrabold border transition flex items-center gap-1.5 ${
-                      overlayHudMode === 'compact'
-                        ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/50 hover:bg-emerald-500/30'
-                        : 'bg-sky-500/20 text-sky-300 border-sky-400/40 hover:bg-sky-500/30'
-                    }`}
-                    title="Click to toggle between Full HUD and Compact HUD (or tap the top-left emblem on the overlay)"
-                  >
-                    <span>{overlayHudMode === 'compact' ? '⚡ Compact HUD' : '📐 Full HUD'}</span>
-                    {overlayHudMode === 'compact' && (
-                      <span className="text-[10px] font-mono opacity-80">
-                        ({(() => {
-                          const c = compactHudConfig;
-                          if (c.showOppAttacks && c.showMyAttacks && !c.showCoach && !c.showMatrix && c.showPacing && c.toolbarMode === 'auto') return 'Moves (Def)';
-                          if (!c.showOppAttacks && !c.showMyAttacks && c.showCoach && !c.showMatrix && c.showPacing && c.toolbarMode === 'auto') return 'Minimal';
-                          if (c.showOppAttacks && !c.showMyAttacks && c.showCoach && !c.showMatrix && c.showPacing && c.toolbarMode === 'auto') return 'Coach+Opp';
-                          if (c.showOppAttacks && c.showMyAttacks && c.showCoach && c.showMatrix && c.showPacing && c.toolbarMode === 'auto') return 'Full-Lite';
-                          return 'Custom';
-                        })()})
-                      </span>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setIsLogOnlyStealthMode((prev) => !prev)}
-                    className={`px-2.5 py-1 rounded-lg text-xs font-extrabold border transition flex items-center gap-1 ${
-                      isLogOnlyStealthMode
-                        ? 'bg-amber-500/25 text-amber-200 border-amber-400/70 hover:bg-amber-500/35'
-                        : 'bg-slate-900 text-slate-400 border-slate-700 hover:text-slate-200'
-                    }`}
-                    title="Competitive Mode: Log-Only — Hides HUD completely & suppresses haptics while recording Battle Logs & DVR (or hold overlay emblem 2.0s)"
-                  >
-                    <span>{isLogOnlyStealthMode ? '🔕 Stealth ON (Exit)' : '🔕 Log-Only Stealth'}</span>
-                  </button>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => setIsOverlayVisible(!isOverlayVisible)}
-                    className="flex items-center gap-1 text-xs text-slate-400 hover:text-slate-200 px-2 py-1 rounded bg-slate-900 border border-slate-800"
-                  >
-                    <Eye className="w-3.5 h-3.5" />
-                    <span>{isOverlayVisible ? 'Hide HUD' : 'Show HUD'}</span>
-                  </button>
-                  <button
-                    onClick={() => {
-                      setUserTurnsElapsed(0);
-                      setOppTurnsElapsed(0);
-                      setUserEnergy(36);
-                      setOppEnergy(40);
-                    }}
-                    className="flex items-center gap-1 text-xs text-slate-400 hover:text-slate-200 px-2 py-1 rounded bg-slate-900 border border-slate-800"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    <span>Reset Turns</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Granular Compact HUD Customizer & Shareable URL Config Strip */}
-              {overlayHudMode === 'compact' && (() => {
-                const c = compactHudConfig;
-                const tb = c.toolbarMode;
-                const isMovesDef = c.showOppAttacks && c.showMyAttacks && !c.showCoach && !c.showMatrix && c.showPacing && tb === 'auto';
-                const isMinimal = !c.showOppAttacks && !c.showMyAttacks && c.showCoach && !c.showMatrix && c.showPacing && tb === 'auto';
-                const isCoachOpp = c.showOppAttacks && !c.showMyAttacks && c.showCoach && !c.showMatrix && c.showPacing && tb === 'auto';
-                const isFullLite = c.showOppAttacks && c.showMyAttacks && c.showCoach && c.showMatrix && c.showPacing && tb === 'auto';
-                const activeChipCls = 'bg-emerald-500/20 border-emerald-400/70 text-emerald-200';
-                const idleChipCls = 'bg-slate-950/90 border-slate-700 text-slate-400 hover:text-slate-200';
-                return (
-                  <div className="w-full mb-2.5 p-2 rounded-xl bg-slate-900/95 border border-emerald-500/35 space-y-1.5 shadow-md text-[10.5px]">
-                    <div className="flex flex-wrap items-center gap-1">
-                      <span className="text-[10px] font-extrabold text-emerald-300 mr-1">🧩 Compact:</span>
-                      <button
-                        type="button"
-                        onClick={() => applySimulatorCompactPreset('moves_default')}
-                        className={`px-2 py-0.5 rounded-md border font-bold transition ${isMovesDef ? activeChipCls : idleChipCls}`}
-                        title="Header (Shields/E) + Opp Moves + My Moves + Pacing + Shield Call"
-                      >
-                        Moves (Def)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => applySimulatorCompactPreset('minimal')}
-                        className={`px-2 py-0.5 rounded-md border font-bold transition ${isMinimal ? activeChipCls : idleChipCls}`}
-                      >
-                        Minimal
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => applySimulatorCompactPreset('coach_moves')}
-                        className={`px-2 py-0.5 rounded-md border font-bold transition ${isCoachOpp ? activeChipCls : idleChipCls}`}
-                      >
-                        Coach+Opp
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => applySimulatorCompactPreset('full_lite')}
-                        className={`px-2 py-0.5 rounded-md border font-bold transition ${isFullLite ? activeChipCls : idleChipCls}`}
-                      >
-                        Full-Lite
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleShareSimulatorHudConfig}
-                        className="ml-auto px-2 py-0.5 rounded-md border border-sky-400/55 bg-sky-500/15 hover:bg-sky-500/25 text-sky-200 font-bold transition"
-                        title="Copy Shareable Link with This Real-Time Compact HUD Config"
-                      >
-                        {simHudShareCopied ? '✅ Copied!' : '📤 Share HUD'}
-                      </button>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => updateCompactHudConfig((prev) => ({ ...prev, showOppAttacks: !prev.showOppAttacks }))}
-                        className={`px-2 py-0.5 rounded-md border font-bold transition ${c.showOppAttacks ? activeChipCls : idleChipCls}`}
-                      >
-                        ⚔️ Opp
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => updateCompactHudConfig((prev) => ({ ...prev, showMyAttacks: !prev.showMyAttacks }))}
-                        className={`px-2 py-0.5 rounded-md border font-bold transition ${c.showMyAttacks ? activeChipCls : idleChipCls}`}
-                      >
-                        ⚡ Mine
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => updateCompactHudConfig((prev) => ({ ...prev, showCoach: !prev.showCoach }))}
-                        className={`px-2 py-0.5 rounded-md border font-bold transition ${c.showCoach ? activeChipCls : idleChipCls}`}
-                      >
-                        🧠 Coach
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => updateCompactHudConfig((prev) => ({ ...prev, showMatrix: !prev.showMatrix }))}
-                        className={`px-2 py-0.5 rounded-md border font-bold transition ${c.showMatrix ? activeChipCls : idleChipCls}`}
-                      >
-                        📊 Matrix
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => updateCompactHudConfig((prev) => ({ ...prev, showPacing: !prev.showPacing }))}
-                        className={`px-2 py-0.5 rounded-md border font-bold transition ${c.showPacing ? activeChipCls : idleChipCls}`}
-                      >
-                        ⏱️ Pacing
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          updateCompactHudConfig((prev) => ({
-                            ...prev,
-                            toolbarMode: prev.toolbarMode === 'auto' ? 'always' : prev.toolbarMode === 'always' ? 'hidden' : 'auto'
-                          }))
-                        }
-                        className={`px-2 py-0.5 rounded-md border font-bold transition ${tb !== 'hidden' ? activeChipCls : idleChipCls}`}
-                      >
-                        {tb === 'always' ? '🎥 Bar: On' : tb === 'hidden' ? '🎥 Bar: Off' : '🎥 Bar: Auto'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleSetShowShieldDecisionOverlay(!showShieldDecisionOverlay)}
-                        className={`px-2 py-0.5 rounded-md border font-bold transition ${showShieldDecisionOverlay ? activeChipCls : idleChipCls}`}
-                      >
-                        {showShieldDecisionOverlay ? '🛡️ Shield: ON' : '🛡️ Shield: OFF'}
-                      </button>
-                    </div>
-                  </div>
-                );
-              })()}
-
-              {/* Real-time Overlay Placement & Nudge Control Bar */}
-              <div className="w-full max-w-[390px] mb-2.5 px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-between text-xs shadow-md">
-                <div className="flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                  <span className="font-semibold text-slate-300">HUD Pos:</span>
-                  <span className="font-mono text-sky-400 font-bold bg-slate-950 px-1.5 py-0.5 rounded border border-slate-800">
-                    X:{overlayPos.x} Y:{overlayPos.y}
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-1.5">
-                  <span className="text-[10px] text-emerald-400 font-semibold px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/20">
-                    Clear of Opponent HP ✅
-                  </span>
-                  
-                  {/* Quick Nudge Buttons */}
-                  <div className="flex items-center gap-0.5 ml-1">
-                    <button
-                      onClick={() => setOverlayPos(prev => ({ ...prev, y: Math.max(20, prev.y - 8) }))}
-                      className="w-5 h-5 rounded bg-slate-800 hover:bg-slate-700 active:scale-95 text-white font-bold flex items-center justify-center text-[10px]"
-                      title="Nudge Up"
-                    >
-                      ▲
-                    </button>
-                    <button
-                      onClick={() => setOverlayPos(prev => ({ ...prev, y: Math.min(420, prev.y + 8) }))}
-                      className="w-5 h-5 rounded bg-slate-800 hover:bg-slate-700 active:scale-95 text-white font-bold flex items-center justify-center text-[10px]"
-                      title="Nudge Down"
-                    >
-                      ▼
-                    </button>
-                    <button
-                      onClick={() => setOverlayPos(prev => ({ ...prev, x: Math.max(0, prev.x - 6) }))}
-                      className="w-5 h-5 rounded bg-slate-800 hover:bg-slate-700 active:scale-95 text-white font-bold flex items-center justify-center text-[10px]"
-                      title="Nudge Left"
-                    >
-                      ◄
-                    </button>
-                    <button
-                      onClick={() => setOverlayPos(prev => ({ ...prev, x: Math.min(105, prev.x + 6) }))}
-                      className="w-5 h-5 rounded bg-slate-800 hover:bg-slate-700 active:scale-95 text-white font-bold flex items-center justify-center text-[10px]"
-                      title="Nudge Right"
-                    >
-                      ►
-                    </button>
-                    <button
-                      onClick={() => setOverlayPos({ x: 8, y: 118 })}
-                      className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-sky-600 text-[10px] text-slate-300 hover:text-white font-semibold transition ml-0.5"
-                      title="Reset to Default Position"
-                    >
-                      Reset
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              {/* Mobile Device Frame simulating Pokémon GO Screen (with drag event listeners) */}
-              <div 
-                onMouseMove={onDragMove}
-                onMouseUp={onDragEnd}
-                onMouseLeave={onDragEnd}
-                onTouchMove={onDragMove}
-                onTouchEnd={onDragEnd}
-                className="overlay-hud-preserve relative w-full max-w-[390px] h-[780px] rounded-[38px] border-[6px] border-slate-800 bg-slate-900 shadow-2xl overflow-hidden flex flex-col justify-between select-none"
-              >
-                
-                {/* Pokémon GO Battle Background with Sky & Rain Atmosphere */}
-                <div 
-                  className="absolute inset-0 bg-cover bg-center pointer-events-none"
-                  style={{
-                    backgroundImage: `linear-gradient(to bottom, rgba(15, 23, 42, 0.45) 0%, rgba(30, 41, 59, 0.25) 45%, rgba(15, 23, 42, 0.85) 100%), radial-gradient(circle at 50% 30%, #334155 0%, #0f172a 100%)`
-                  }}
-                >
-                  {/* Subtle animated battle atmosphere grid */}
-                  <div className="absolute inset-0 opacity-20 bg-[radial-gradient(#38bdf8_1px,transparent_1px)] [background-size:16px_16px]" />
-                </div>
-
-                {/* Status Bar / Notch */}
-                <div className="relative z-10 pt-2.5 px-6 flex justify-between items-center text-[11px] font-semibold text-slate-300">
-                  <span>10:40</span>
-                  <div className="w-4 h-4 rounded-full bg-black/60 border border-slate-700/60" />
-                  <div className="flex items-center gap-1.5">
-                    <span>5G</span>
-                    <div className="w-4 h-2 border border-slate-400 rounded-sm flex items-center p-0.5">
-                      <div className="h-full w-full bg-slate-300 rounded-2xs" />
-                    </div>
-                  </div>
-                </div>
-
-                {/* Top Opponent & Player Headers (Matching Pokémon GO Battle HUD) */}
-                <div className="relative z-10 px-4 pt-1 flex justify-between items-start">
-                  {/* Player Header */}
-                  <div className="bg-slate-900/80 backdrop-blur-md rounded-xl p-2.5 border border-slate-700/60 shadow-lg w-[145px]">
-                    <div className="flex justify-between items-center text-[10.5px]">
-                      <span className="font-bold text-slate-200 truncate">{userActivePokemon.name.split(' ')[0]}*</span>
-                      <span className="font-semibold text-slate-400">CP 4624</span>
-                    </div>
-                    {/* Pokeballs & Shields */}
-                    <div className="flex items-center justify-between mt-1.5 text-[9px] text-slate-400">
-                      <div className="flex gap-1">
-                        <span className="text-red-500">🔴</span>
-                        <span className="text-red-500">🔴</span>
-                        <span className="text-red-500">🔴</span>
-                      </div>
-                      <div className="flex gap-0.5">
-                        <span className="text-purple-400">🛡️</span>
-                        <span className="text-purple-400">🛡️</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Opponent Header (Target of ML Kit OCR) */}
-                  <div 
-                    id="ocr-opponent-header-crop"
-                    className="relative bg-slate-900/80 backdrop-blur-md rounded-xl p-2.5 border border-sky-400/50 shadow-lg w-[145px]"
-                  >
-                    {/* Bounding box indicator showing OCR scan region */}
-                    <span className="absolute -top-2 -right-1 text-[8px] bg-sky-500 text-white font-bold px-1 rounded shadow">
-                      ML Kit OCR
-                    </span>
-                    <div className="flex justify-between items-center text-[10.5px]">
-                      <span className="font-semibold text-slate-400">CP 4108</span>
-                      <span className="font-bold text-amber-300">{activeOpponent.name}</span>
-                    </div>
-                    {/* Pokeballs & Shields */}
-                    <div className="flex items-center justify-between mt-1.5 text-[9px] text-slate-400">
-                      <div className="flex gap-0.5">
-                        <span className="text-purple-400">🛡️</span>
-                        <span className="text-purple-400">🛡️</span>
-                      </div>
-                      <div className="flex gap-1">
-                        <span className="text-red-500">🔴</span>
-                        <span className="text-red-500">🔴</span>
-                        <span className="text-red-500">🔴</span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Center 3D Battle Arena (Opponent Sprite & Player Sprite) */}
-                <div className="relative flex-1 flex flex-col justify-between py-6 px-4">
-                  
-                  {/* Opponent Pokémon Sprite & Trainer */}
-                  <div className="flex justify-end pr-8 pt-6">
-                    <div className="relative flex flex-col items-center">
-                      <div className="w-32 h-32 rounded-full bg-amber-500/10 filter blur-xl absolute" />
-                      <PokemonSprite
-                        name={activeOpponent.name}
-                        size={112}
-                        variant="arena"
-                        animateFloat
-                      />
-                      <div className="mt-1 text-center font-bold text-sm text-amber-200 [text-shadow:0_2px_4px_#000]">
-                        {activeOpponent.name}
-                      </div>
-                      <div className="text-[10px] text-slate-300 font-semibold font-mono [text-shadow:0_1px_2px_#000]">
-                        {oppFastInfo.telemetry}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Player Pokémon Sprite */}
-                  <div className="flex justify-start pl-6 pb-6">
-                    <div className="relative flex flex-col items-center">
-                      <div className="w-36 h-36 rounded-full bg-sky-500/10 filter blur-xl absolute" />
-                      <PokemonSprite
-                        name={userActivePokemon.name}
-                        size={128}
-                        variant="arena"
-                        flipX
-                        animateFloat
-                        floatDelay
-                      />
-                      <div className="mt-1 text-center font-bold text-sm text-sky-200 [text-shadow:0_2px_4px_#000]">
-                        {userActivePokemon.name}
-                      </div>
-                      <div className="text-[10px] text-slate-300 font-semibold font-mono [text-shadow:0_1px_2px_#000]">
-                        {userFastInfo.telemetry}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* =========================================================================
-                      FLOATING OVERLAY: Full / Compact HUD OR Invisible Log-Only Stealth Mode
-                     ========================================================================= */}
-                  {isOverlayVisible && isLogOnlyStealthMode && (
-                    <div
-                      onPointerDown={(e) => {
-                        e.stopPropagation();
-                        minimizeHoldTriggeredRef.current = false;
-                        if (minimizeHoldTimerRef.current) {
-                          window.clearTimeout(minimizeHoldTimerRef.current);
-                        }
-                        minimizeHoldTimerRef.current = window.setTimeout(() => {
-                          minimizeHoldTriggeredRef.current = true;
-                          setIsLogOnlyStealthMode(false);
-                          setStartBattleToast('👁️ Exited Log-Only Stealth Mode • Live HUD restored');
-                          setTimeout(() => setStartBattleToast(null), 2200);
-                        }, 2000);
-                      }}
-                      onPointerUp={(e) => {
-                        e.stopPropagation();
-                        if (minimizeHoldTimerRef.current) {
-                          window.clearTimeout(minimizeHoldTimerRef.current);
-                          minimizeHoldTimerRef.current = null;
-                        }
-                        minimizeHoldTriggeredRef.current = false;
-                      }}
-                      onPointerCancel={() => {
-                        if (minimizeHoldTimerRef.current) {
-                          window.clearTimeout(minimizeHoldTimerRef.current);
-                          minimizeHoldTimerRef.current = null;
-                        }
-                        minimizeHoldTriggeredRef.current = false;
-                      }}
-                      title="Log-Only Stealth Mode Active (Invisible on Android • Hold this 32×32 emblem spot for 2.0s to exit Stealth Mode)"
-                      style={{
-                        top: `${overlayPos.y}px`,
-                        left: `${overlayPos.x}px`
-                      }}
-                      className="absolute z-30 w-8 h-8 rounded cursor-pointer border border-dashed border-amber-400/25 hover:border-amber-400/70 flex items-center justify-center transition"
-                    >
-                      <span className="sr-only">Hold 2s to exit Log-Only Stealth Mode</span>
-                    </div>
-                  )}
-
-                  {isOverlayVisible && !isLogOnlyStealthMode && (
-                    <div 
-                      className={`absolute z-30 rounded-lg p-1.5 shadow-lg transition-all ${
-                        isDragging ? 'ring-2 ring-amber-400' : ''
-                      }`}
-                      style={{
-                        top: `${overlayPos.y}px`,
-                        left: `${overlayPos.x}px`,
-                        width: '286px',
-                        transform: `scale(${(overlayScalePct / 78).toFixed(4)})`,
-                        transformOrigin: 'top left',
-                        background: `rgba(${activeTheme.overlayBgRgb}, ${((100 - overlayTransparencyPct) / 100).toFixed(3)})`,
-                        borderColor: `rgba(${activeTheme.overlayBorderRgb}, ${Math.max(0.08, ((100 - overlayTransparencyPct) / 100) * 0.65).toFixed(3)})`,
-                        borderWidth: '1px',
-                        borderStyle: 'solid',
-                        backdropFilter: overlayTransparencyPct >= 96 ? 'none' : 'blur(3px)',
-                        WebkitBackdropFilter: overlayTransparencyPct >= 96 ? 'none' : 'blur(3px)',
-                        textShadow: '0 1px 2px rgba(0, 0, 0, 0.98), 0 0 4px rgba(0, 0, 0, 0.95)'
-                      }}
-                    >
-                      {/* v7.30 Header row: Emblem (Tap: Full <-> Compact • Hold 2s: Log-Only Stealth) + OCR:101/495ms badge + Mirrored [CP, HP, Energy, Shield] | [Shield, Energy, HP, CP] */}
-                      <div
-                        className="flex items-center justify-between gap-1 px-0.5 py-0.5 mb-0.5"
-                      >
-                        <div className="flex items-center gap-1 shrink-0 font-mono text-[7px] font-extrabold">
-                          <button
-                            type="button"
-                            onPointerDown={(e) => {
-                              e.stopPropagation();
-                              minimizeHoldTriggeredRef.current = false;
-                              if (minimizeHoldTimerRef.current) {
-                                window.clearTimeout(minimizeHoldTimerRef.current);
-                              }
-                              minimizeHoldTimerRef.current = window.setTimeout(() => {
-                                minimizeHoldTriggeredRef.current = true;
-                                setIsLogOnlyStealthMode(true);
-                              }, 2000);
-                            }}
-                            onPointerUp={(e) => {
-                              e.stopPropagation();
-                              if (minimizeHoldTimerRef.current) {
-                                window.clearTimeout(minimizeHoldTimerRef.current);
-                                minimizeHoldTimerRef.current = null;
-                              }
-                              if (!minimizeHoldTriggeredRef.current) {
-                                handleSetOverlayHudMode(overlayHudMode === 'compact' ? 'full' : 'compact');
-                              }
-                              minimizeHoldTriggeredRef.current = false;
-                            }}
-                            onPointerCancel={() => {
-                              if (minimizeHoldTimerRef.current) {
-                                window.clearTimeout(minimizeHoldTimerRef.current);
-                                minimizeHoldTimerRef.current = null;
-                              }
-                              minimizeHoldTriggeredRef.current = false;
-                            }}
-                            className="px-1 py-0.5 rounded text-white text-[10px] leading-tight shrink-0 shadow-sm active:scale-90 transition border flex items-center justify-center"
-                            style={{
-                              backgroundColor: `rgba(${activeTheme.overlayHeaderRgb}, 0.28)`,
-                              borderColor: `rgba(${activeTheme.overlayHeaderRgb}, 0.75)`
-                            }}
-                            title="Tap: Alternate Full ↔ Compact HUD • Hold 2.0s: Activate Log-Only Stealth Mode"
-                          >
-                            {renderThemeOverlayIcon(activeTheme.id, 13)}
-                          </button>
-                          <span
-                            className={`px-1 py-0.5 rounded border leading-none shrink-0 transition ${
-                              isBattleActive
-                                ? 'border-cyan-400/65 bg-cyan-950/85 text-cyan-200 shadow-sm'
-                                : 'border-slate-500/40 bg-slate-900/60 text-slate-400'
-                            }`}
-                            title={
-                              isBattleActive
-                                ? 'Active Battle Scanning — Pixel HP: 101ms • ML Kit OCR: 495ms'
-                                : 'Inactive (1 Hz Standby) — Pixel HP & ML Kit OCR rates'
-                            }
-                          >
-                            {isBattleActive
-                              ? `OCR:101/${scanHzMode === '2Hz' ? '495' : '820'}ms`
-                              : scannedOpponents.length > 0
-                              ? `OCR:101/${scanHzMode === '2Hz' ? '495' : '820'}ms`
-                              : 'OCR:---/---ms'}
-                          </span>
-                        </div>
-
-                        {/* Right-aligned cluster: Mirrored My [CP, Health, Energy, Shield] | Opp [Shield, Energy, Health, CP] */}
-                        <div className="flex items-center justify-end gap-0.5 ml-auto shrink-0 font-mono text-[7px] font-extrabold">
-                          {/* My CP, Health, Energy, Shield badges */}
-                          {(activePreset.pokemon[activeUserSlotIndex]?.cp ?? 1500) > 0 && (
-                            <span
-                              className="px-1 py-0.5 rounded border border-slate-400/45 bg-slate-800/85 text-slate-200 leading-none shrink-0"
-                              title={`My Active Pokémon CP: ${activePreset.pokemon[activeUserSlotIndex]?.cp ?? 1500}`}
-                            >
-                              CP{activePreset.pokemon[activeUserSlotIndex]?.cp ?? 1500}
-                            </span>
-                          )}
-                          {enableHpTracking && (
-                            <span
-                              className={`px-1 py-0.5 rounded border leading-none shrink-0 ${
-                                (userSlotHpPct[activeUserSlotIndex] ?? 100) <= 0
-                                  ? 'text-slate-400 bg-slate-900/60 border-slate-700 line-through'
-                                  : (userSlotHpPct[activeUserSlotIndex] ?? 100) <= 22
-                                  ? 'text-rose-200 bg-rose-950/70 border-rose-400/70'
-                                  : (userSlotHpPct[activeUserSlotIndex] ?? 100) <= 50
-                                  ? 'text-amber-200 bg-amber-950/70 border-amber-400/70'
-                                  : 'text-emerald-200 bg-emerald-950/70 border-emerald-400/70'
-                              }`}
-                              title={`My Active Pokémon HP: ${userSlotHpPct[activeUserSlotIndex] ?? 100}%`}
-                            >
-                              {userSlotHpPct[activeUserSlotIndex] ?? 100}%
-                            </span>
-                          )}
-                          {enableEnergyTracking && (
-                            <span
-                              className="px-1 py-0.5 rounded border border-sky-400/60 bg-sky-950/75 text-sky-200 leading-none shrink-0"
-                              title={`My Active Pokémon Energy: ${userSlotEnergy[activeUserSlotIndex] ?? userEnergy}E`}
-                            >
-                              {userSlotEnergy[activeUserSlotIndex] ?? userEnergy}E
-                            </span>
-                          )}
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              const next = userShields > 0 ? userShields - 1 : 2;
-                              setUserShields(next);
-                            }}
-                            className={`px-1 py-0.5 rounded border leading-none transition-all flex items-center gap-0.5 active:scale-95 cursor-pointer shrink-0 ${
-                              userShields === 0
-                                ? 'opacity-50 text-slate-400 bg-slate-900/60 border-slate-700 line-through'
-                                : 'text-sky-200 border-sky-400/50 hover:bg-sky-900/50'
-                            }`}
-                            style={{
-                              borderColor: userShields > 0 ? `rgba(${activeTheme.overlayHeaderRgb}, 0.65)` : undefined,
-                              backgroundColor: userShields > 0 ? `rgba(${activeTheme.overlayHeaderRgb}, 0.22)` : undefined,
-                              color: userShields > 0 ? activeTheme.accentHex : undefined
-                            }}
-                            title={`Your Shields: ${userShields}/2 remaining (Tap to cycle 2->1->0->2)`}
-                          >
-                            <span className="text-[7px]">🛡️</span>
-                            <span>{userShields}</span>
-                          </button>
-
-                          {/* Small vertical bar separator between My badges and Opponent badges */}
-                          <span className="text-slate-400/75 px-0.5 select-none leading-none font-bold">|</span>
-
-                          {/* Opp Shield, Energy, Health, CP badges (mirrored symmetry) */}
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              const next = oppShields > 0 ? oppShields - 1 : 2;
-                              setOppShields(next);
-                            }}
-                            className={`px-1 py-0.5 rounded border leading-none transition-all flex items-center gap-0.5 active:scale-95 cursor-pointer shrink-0 ${
-                              oppShields === 0
-                                ? 'opacity-50 text-slate-400 bg-slate-900/60 border-slate-700 line-through'
-                                : 'text-pink-300 bg-pink-950/60 border-pink-500/50 hover:bg-pink-900/50'
-                            }`}
-                            title={`Opponent Shields: ${oppShields}/2 remaining (Tap to cycle 2->1->0->2)`}
-                          >
-                            <span className="text-[7px]">🛡️</span>
-                            <span>{oppShields}</span>
-                          </button>
-                          {enableEnergyTracking && (() => {
-                            const activeOppE = oppSlotEnergy[safeActiveOppSlot] ?? oppEnergy;
-                            const cheapestOppCost = Math.min(
-                              ...activeOpponent.chargedMoves.map((m) => resolveChargedMove(m.name, activeOpponent.types[0]).energyCost || m.energyCost || 40),
-                              45
-                            );
-                            const oppRdy = activeOppE >= cheapestOppCost;
-                            return (
-                              <span
-                                className={`px-1 py-0.5 rounded border leading-none shrink-0 ${
-                                  oppRdy
-                                    ? 'text-yellow-200 bg-amber-700/75 border-yellow-300/90'
-                                    : 'text-amber-200 bg-amber-950/75 border-amber-400/60'
-                                }`}
-                                title={`Active Opponent Energy: ${activeOppE}E${oppRdy ? ' (Move Ready)' : ''}`}
-                              >
-                                {activeOppE}E{oppRdy ? '!' : ''}
-                              </span>
-                            );
-                          })()}
-                          {enableHpTracking && (
-                            <span
-                              className={`px-1 py-0.5 rounded border leading-none shrink-0 ${
-                                (oppSlotHpPct[safeActiveOppSlot] ?? 100) <= 0
-                                  ? 'text-slate-400 bg-slate-900/60 border-slate-700 line-through'
-                                  : (oppSlotHpPct[safeActiveOppSlot] ?? 100) <= 22
-                                  ? 'text-rose-200 bg-rose-950/70 border-rose-400/70'
-                                  : (oppSlotHpPct[safeActiveOppSlot] ?? 100) <= 50
-                                  ? 'text-amber-200 bg-amber-950/70 border-amber-400/70'
-                                  : 'text-emerald-200 bg-emerald-950/70 border-emerald-400/70'
-                              }`}
-                              title={`Active Opponent Pokémon HP: ${oppSlotHpPct[safeActiveOppSlot] ?? 100}%`}
-                            >
-                              {oppSlotHpPct[safeActiveOppSlot] ?? 100}%
-                            </span>
-                          )}
-                          {!isWaitingOpponent && (
-                            <span
-                              className="px-1 py-0.5 rounded border border-slate-400/45 bg-slate-800/85 text-slate-200 leading-none shrink-0"
-                              title="Opponent Active Pokémon CP (scanned via OCR)"
-                            >
-                              CP{activeOpponentLeague.includes('ULTRA') ? 2498 : activeOpponentLeague.includes('MASTER') ? 4280 : 1498}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* v7.32 Standalone Compact Pacing Strip (shown when Compact HUD has Pacing ON & either Attack table hidden) */}
-                      {overlayHudMode === 'compact' &&
-                        !isWaitingOpponent &&
-                        scannedOpponents.length > 0 &&
-                        compactHudConfig.showPacing &&
-                        (!compactHudConfig.showOppAttacks || !compactHudConfig.showMyAttacks) && (
-                          <div
-                            className={`flex items-center justify-between gap-1 px-1.5 py-0.5 my-0.5 rounded border border-white/10 font-mono text-[6.8px] font-extrabold ${
-                              universalOverlayTransparency ? 'bg-transparent' : 'bg-slate-950/65'
-                            }`}
-                          >
-                            <div className="flex items-center gap-1">
-                              <span
-                                className={`px-1 py-0.2 rounded border leading-none ${
-                                  playerSwapRemainingSec <= 0
-                                    ? 'text-[#00FF00] bg-emerald-950/60 border-emerald-500/60'
-                                    : playerSwapRemainingSec < 10
-                                    ? 'text-[#FFD700] bg-amber-950/60 border-amber-400/60'
-                                    : 'text-white bg-black/45 border-white/30'
-                                }`}
-                              >
-                                Swap: {playerSwapRemainingSec}s
-                              </span>
-                              <span
-                                className={`px-1 py-0.2 rounded border leading-none ${
-                                  oppMoveTimingInfo.winsCmp
-                                    ? 'bg-emerald-500/25 border-emerald-400/80 text-slate-100'
-                                    : 'bg-red-500/25 border-red-400/80 text-slate-100'
-                                }`}
-                              >
-                                CMP {oppMoveTimingInfo.winsCmp ? '✓' : '✗'}
-                              </span>
-                            </div>
-                            <div className="flex items-center gap-1">
-                              <span
-                                className={`px-1 py-0.2 rounded border leading-none ${
-                                  !oppMoveTimingInfo.winsCmp
-                                    ? 'bg-emerald-500/25 border-emerald-400/80 text-slate-100'
-                                    : 'bg-red-500/25 border-red-400/80 text-slate-100'
-                                }`}
-                              >
-                                CMP {!oppMoveTimingInfo.winsCmp ? '✓' : '✗'}
-                              </span>
-                              <span
-                                className={`px-1 py-0.2 rounded border leading-none ${
-                                  oppSwapRemainingSec <= 0
-                                    ? 'text-[#FF3B30] bg-red-950/60 border-red-500/60'
-                                    : oppSwapRemainingSec < 10
-                                    ? 'text-[#FFD700] bg-amber-950/60 border-amber-400/60'
-                                    : 'text-white bg-black/45 border-white/30'
-                                }`}
-                              >
-                                Swap: {oppSwapRemainingSec}s
-                              </span>
-                            </div>
-                          </div>
-                        )}
-
-                      {/* v6.00 Top Placement Option: 4-Pillar Condensed 2-Line AI Tactical Coach (when aiAdviceHudPosition === 'top') */}
-                      {showTacticalRec && activeTacticalRec && aiAdviceHudPosition === 'top' && (overlayHudMode !== 'compact' || compactHudConfig.showCoach) && (() => {
-                        const oppFastGain = resolveFastMove(activeOpponent)?.energyGain || activeOpponent.defaultFastMove?.energyGain || 8;
-                        const cheapestOppCost = Math.min(
-                          ...activeOpponent.chargedMoves.map((m) => resolveChargedMove(m.name, activeOpponent.types[0]).energyCost || m.energyCost || 40),
-                          45
-                        );
-                        const curOppE = oppSlotEnergy[safeActiveOppSlot] ?? oppEnergy;
-                        const oppFastsToMove = Math.max(0, Math.ceil((cheapestOppCost - curOppE) / Math.max(1, oppFastGain)));
-                        const myFastDmg = Math.max(1, Math.round(userFastInfo.percentage || 4));
-                        const curOppHp = oppSlotHpPct[safeActiveOppSlot] ?? 100;
-                        const fastsToKoOpp = Math.max(1, Math.ceil(curOppHp / myFastDmg));
-                        const canFarmDown = fastsToKoOpp <= oppFastsToMove && curOppHp <= 32;
-                        const myShortMove = abbrMove5(myMoveTimingInfo?.[0]?.name || 'Move');
-                        const oppShortMove = abbrMove5(activeOppChargedMoveBounds.minMoveName || 'Move');
-                        const timingState =
-                          isAttackIncomingPrompt
-                            ? 'SHIELD_CALL'
-                            : canFarmDown
-                            ? 'FARM_DOWN_SAFE'
-                            : oppFastsToMove === 0
-                            ? 'IMMEDIATE_0_FAST'
-                            : oppFastsToMove >= 1 && oppFastsToMove <= hapticChargeTimingFasts
-                            ? 'BLINK_1_FAST'
-                            : oppFastsToMove === 2
-                            ? 'WARN_2_FASTS'
-                            : 'NORMAL';
-                        const line1Text =
-                          timingState === 'FARM_DOWN_SAFE'
-                            ? `FARM DOWN: ${fastsToKoOpp}F TO KO (Pre-${oppShortMove})`
-                            : timingState === 'IMMEDIATE_0_FAST'
-                            ? `🛑 0F LEFT -> THROW ${myShortMove} NOW!`
-                            : timingState === 'BLINK_1_FAST'
-                            ? oppFastsToMove === 1
-                              ? `🚨 1 LAST FAST -> THROW ${myShortMove} NOW!`
-                              : `🚨 ${oppFastsToMove}F -> THROW ${myShortMove} (Pre-${oppShortMove})!`
-                            : timingState === 'WARN_2_FASTS'
-                            ? `⚠️ 2F -> THROW ${myShortMove} (Pre-${oppShortMove})`
-                            : `${activeTacticalRec.actionLabel || activeTacticalRec.actionText} [${activeTacticalRec.shieldPlan}] · ${(activeTacticalRec.goalText || '').slice(0, 22)}`;
-                        const s6PairsTop =
-                          show6LiveBacklinePrediction?.mostLikelyPairs ||
-                          show6LiveBacklinePrediction?.predictions ||
-                          [];
-                        const backlineLine2 =
-                          appCombatMode === 'show6' && show6LiveBacklinePrediction
-                            ? s6PairsTop.length > 0
-                              ? `🔮 S6: ${s6PairsTop.slice(0, 2).map((p) => `${(p.backlineNames || []).map((n) => abbrPoke3(n)).join('+')} ${p.probabilityPct}%`).join(' · ')}`
-                              : `🔮 S6: ${show6LiveBacklinePrediction.tacticalSummary.slice(0, 42)}`
-                            : scannedOpponents.length <= 2
-                            ? `🔮 Back: HO-OH 64% · PAL-O 52% | Rsk:MED`
-                            : `🔮 All 3 Opponents Revealed`;
-                        return (
-                          <div
-                            className={`flex flex-col gap-0.5 px-1.5 py-1 rounded border my-0.5 font-mono text-[7.1px] leading-tight transition-all ${
-                              timingState === 'IMMEDIATE_0_FAST'
-                                ? 'bg-red-950/90 border-red-400 text-white animate-pulse shadow-[0_0_8px_rgba(239,68,68,0.65)]'
-                                : timingState === 'BLINK_1_FAST'
-                                ? 'bg-rose-950/90 border-amber-300 text-amber-100 animate-pulse shadow-[0_0_8px_rgba(251,191,36,0.55)]'
-                                : timingState === 'WARN_2_FASTS'
-                                ? 'bg-amber-950/90 border-amber-400 text-amber-100'
-                                : activeTacticalRec.urgencyColor === 'emerald' || timingState === 'FARM_DOWN_SAFE'
-                                ? `${universalOverlayTransparency ? 'bg-transparent' : 'bg-emerald-950/80'} border-emerald-400/60 text-emerald-200`
-                                : activeTacticalRec.urgencyColor === 'sky'
-                                ? `${universalOverlayTransparency ? 'bg-transparent' : 'bg-sky-950/80'} border-sky-400/60 text-sky-200`
-                                : activeTacticalRec.urgencyColor === 'rose'
-                                ? `${universalOverlayTransparency ? 'bg-transparent' : 'bg-rose-950/80'} border-rose-400/60 text-rose-200`
-                                : `${universalOverlayTransparency ? 'bg-transparent' : 'bg-amber-950/80'} border-amber-400/60 text-amber-200`
-                            }`}
-                          >
-                            <div className="flex items-center justify-between gap-1 min-w-0">
-                              <span className="font-extrabold truncate">{line1Text}</span>
-                              {isAttackIncomingPrompt && userShields > 0 && (
-                                <div className="flex items-center gap-0.5 shrink-0">
-                                  <button
-                                    type="button"
-                                    onClick={() => handleResolveOppChargedAttack(true, 0)}
-                                    className="px-1 py-0.2 rounded bg-pink-500/40 text-pink-100 font-extrabold text-[6.5px] border border-pink-300/60"
-                                  >
-                                    🛡️1S
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleResolveOppChargedAttack(false, 0)}
-                                    className="px-1 py-0.2 rounded bg-sky-500/35 text-sky-100 font-extrabold text-[6.5px] border border-sky-300/60"
-                                  >
-                                    0S
-                                  </button>
-                                </div>
-                              )}
-                            </div>
-                            <div className="text-[6.8px] text-cyan-200/95 font-bold truncate border-t border-white/10 pt-0.5">
-                              {backlineLine2}
-                            </div>
-                            {activeWebTimingCoachHint && timingState !== 'SHIELD_CALL' && timingState !== 'FARM_DOWN_SAFE' && (
-                              <div className="text-[6.6px] text-amber-300 font-extrabold truncate border-t border-amber-400/20 pt-0.5">
-                                {activeWebTimingCoachHint}
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })()}
-
-                      {/* Action Toolbar: 2-Row Compact Buttons (Visible in Full HUD, or in Compact HUD when idle Waiting...) */}
-                      {(overlayHudMode !== 'compact' ||
-                        compactHudConfig.toolbarMode === 'always' ||
-                        (compactHudConfig.toolbarMode === 'auto' && ((isWaitingOpponent || scannedOpponents.length === 0) && !isBattleActive))) && (
-                      <div
-                        className="flex items-stretch justify-between gap-0.5 p-1 rounded border border-white/10 my-1"
-                        style={{
-                          background: universalOverlayTransparency
-                            ? 'transparent'
-                            : `rgba(0, 0, 0, ${(((100 - overlayTransparencyPct) / 100) * 0.65).toFixed(3)})`
-                        }}
-                      >
-                        <div className="flex items-stretch gap-0.5">
-                          <button
-                            onClick={() => {
-                              if (isBattleActive) {
-                                handleStopBattle();
-                              } else {
-                                handleStartBattle();
-                              }
-                            }}
-                            className={`font-bold text-[7px] leading-[1.05] px-1 py-0.5 rounded border transition active:scale-95 flex flex-col items-center justify-center text-center whitespace-pre-line ${
-                              isBattleActive
-                                ? 'bg-red-600/60 hover:bg-red-600/75 text-white border-red-300 shadow-[0_0_5px_rgba(239,68,68,0.5)]'
-                                : 'bg-emerald-500/35 hover:bg-emerald-500/50 text-emerald-100 border-emerald-400/75'
-                            }`}
-                            title={
-                              isBattleActive
-                                ? 'Stop current battle and open option to log Win/Loss'
-                                : 'Immediately reset opponent list & empty matrix to start a new battle'
-                            }
-                          >
-                            {startBattleToast ? (
-                              <span>{startBattleToast}</span>
-                            ) : isBattleActive ? (
-                              <span>{'🛑 Stop\nBattle'}</span>
-                            ) : (
-                              <span>{'Start\nBattle'}</span>
-                            )}
-                          </button>
-                          <button
-                            onClick={() => {
-                              setShowStartBattleMenu(false);
-                              setShowOpponentPicker(!showOpponentPicker);
-                            }}
-                            className={`font-bold text-[7px] leading-[1.05] px-1 py-0.5 rounded border transition active:scale-95 flex flex-col items-center justify-center text-center whitespace-pre-line ${
-                              showOpponentPicker
-                                ? 'bg-amber-500/60 text-white border-amber-300 shadow-[0_0_5px_rgba(245,158,11,0.5)]'
-                                : 'bg-emerald-500/30 text-emerald-200 border-emerald-400/50 hover:bg-emerald-500/45'
-                            }`}
-                            title="Swap opponent from PvPoke Top 10 Meta"
-                          >
-                            {'🔄\nSwap ▾'}
-                          </button>
-                          <button
-                            onClick={() => setIsOpponentShadow(!isOpponentShadow)}
-                            className={`font-bold text-[7px] leading-[1.05] px-1 py-0.5 rounded border transition active:scale-95 flex flex-col items-center justify-center text-center whitespace-pre-line ${
-                              isOpponentShadow
-                                ? 'bg-purple-600/60 text-white border-purple-300 shadow-[0_0_5px_rgba(168,85,247,0.5)]'
-                                : 'bg-purple-500/25 text-purple-200 border-purple-400/50 hover:bg-purple-500/35'
-                            }`}
-                            title="Toggle 1.2x Attack / 0.833x Defense Shadow modifier"
-                          >
-                            {`Shadow:\n${isOpponentShadow ? 'ON' : 'OFF'}`}
-                          </button>
-                          <button
-                            onClick={handleCycleForm}
-                            disabled={availableForms.length <= 1 || isWaitingOpponent}
-                            className={`font-bold text-[7px] leading-[1.05] px-1 py-0.5 rounded border transition flex flex-col items-center justify-center text-center whitespace-pre-line ${
-                              availableForms.length > 1 && !isWaitingOpponent
-                                ? 'bg-sky-500/30 hover:bg-sky-500/45 text-sky-100 border-sky-300/60 active:scale-95 cursor-pointer'
-                                : 'bg-slate-800/30 text-slate-500 border-slate-700/40 opacity-50 cursor-not-allowed'
-                            }`}
-                            title="Cycle regional or alternate form"
-                          >
-                            {`Form:\n${(activeOpponent.formLabel || 'Base').slice(0, 6)}`}
-                          </button>
-                        </div>
-                        <div className="flex items-stretch gap-0.5">
-                          {activePreset.pokemon.map((member, idx) => {
-                            const slotHp = playerFaintedSlots[idx] ? 0 : (userSlotHpPct[idx] ?? 100);
-                            const cleanCode = member.name
-                              .replace(/^Shadow\s+/i, '')
-                              .replace(/^Kanto\s+/i, '')
-                              .replace(/^Alolan\s+/i, '')
-                              .replace(/^Galarian\s+/i, '')
-                              .replace(/^Hisuian\s+/i, '')
-                              .replace(/^Paldean\s+/i, '')
-                              .replace(/[^a-zA-Z0-9]/g, '')
-                              .slice(0, 3)
-                              .toUpperCase();
-                            return (
-                              <button
-                                key={member.id}
-                                onClick={() => handleSelectUserSlot(idx)}
-                                className={`text-[7.5px] leading-[1.05] font-bold px-1 py-0.5 rounded border transition flex flex-col items-center justify-center text-center min-w-[27px] ${
-                                  activeUserSlotIndex === idx && !playerFaintedSlots[idx]
-                                    ? 'bg-emerald-500/40 text-white border-emerald-400'
-                                    : playerFaintedSlots[idx]
-                                    ? 'bg-slate-900/30 text-slate-500 border-white/10 opacity-35 line-through'
-                                    : 'bg-slate-900/50 text-slate-200 border-white/20 hover:bg-slate-800'
-                                }`}
-                                title={`${member.name} (${playerFaintedSlots[idx] ? 'Fainted' : `${slotHp}% HP anchored`})`}
-                              >
-                                <span>{cleanCode}:</span>
-                                <span
-                                  className={`text-[6.5px] font-mono ${
-                                    playerFaintedSlots[idx]
-                                      ? 'text-slate-500'
-                                      : slotHp > 50
-                                      ? 'text-emerald-300'
-                                      : slotHp > 20
-                                      ? 'text-amber-300'
-                                      : 'text-rose-300'
-                                  }`}
-                                >
-                                  {slotHp}%
-                                </span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                      )}
-
-                      {/* Idle (Waiting...) Screen Banner: Selected Team Pokémon & League Display across Full and Compact HUD modes */}
-                      {(isWaitingOpponent || scannedOpponents.length === 0) && (
-                        <div
-                          className={`my-1 px-1.5 py-1 rounded border border-sky-400/35 flex flex-col gap-1 text-[7.5px] ${
-                            universalOverlayTransparency ? 'bg-transparent' : 'bg-slate-950/75'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-1 border-b border-white/10 pb-0.5">
-                            <div className="flex items-center gap-1 min-w-0">
-                              <span className="px-1 py-0.2 rounded bg-sky-500/20 border border-sky-400/55 text-sky-300 font-extrabold font-mono text-[6.8px] uppercase shrink-0">
-                                {activePreset.league}
-                              </span>
-                              <span className="text-slate-300 font-bold truncate" title={activePreset.name}>
-                                {activePreset.name}
-                              </span>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => handleSetOverlayHudMode(overlayHudMode === 'compact' ? 'full' : 'compact')}
-                              className={`px-1 py-0.2 rounded border font-mono font-extrabold text-[6.5px] uppercase shrink-0 transition ${
-                                overlayHudMode === 'compact'
-                                  ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-300 hover:bg-emerald-500/35'
-                                  : 'bg-sky-500/20 border-sky-400/60 text-sky-300 hover:bg-sky-500/35'
-                              }`}
-                              title="Tap to toggle Full HUD vs Compact HUD"
-                            >
-                              {overlayHudMode === 'compact' ? '⚡ COMPACT HUD' : '📐 FULL HUD'}
-                            </button>
-                          </div>
-                          <div className="grid grid-cols-3 gap-1">
-                            {activePreset.pokemon.map((member, idx) => {
-                              const isActv = idx === activeUserSlotIndex;
-                              return (
-                                <button
-                                  key={`idle-pill-${member.id}`}
-                                  type="button"
-                                  onClick={() => handleSelectUserSlot(idx)}
-                                  className={`px-1 py-0.5 rounded border text-left transition flex items-center justify-between gap-0.5 min-w-0 ${
-                                    isActv
-                                      ? 'bg-emerald-500/25 border-emerald-400/80 text-white font-extrabold shadow-[0_0_5px_rgba(16,185,129,0.25)]'
-                                      : 'bg-slate-900/70 border-white/15 text-slate-200 hover:bg-slate-800 font-bold'
-                                  }`}
-                                  title={`Select ${member.name} as active Lead`}
-                                >
-                                  <span className="truncate text-[7px]">
-                                    <span className="text-sky-400 mr-0.5">#{idx + 1}</span>
-                                    {member.name}
-                                  </span>
-                                  {member.cp > 0 && (
-                                    <span className="text-[6px] font-mono text-slate-400 shrink-0">
-                                      {member.cp}
-                                    </span>
-                                  )}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      )}
-
-                      {/* v8.05: Pre-Battle Common Lead Advice Card (clicks spawn lead & dismiss card) */}
-                      {(isWaitingOpponent || scannedOpponents.length === 0) &&
-                        !showStartBattleMenu &&
-                        preBattleLeadAdviceCard &&
-                        preBattleLeadAdviceCard.rows.length > 0 && (
-                        <div
-                          className={`my-1 px-1.5 py-1 rounded border border-sky-400/35 flex flex-col gap-1 text-[7.2px] ${
-                            universalOverlayTransparency ? 'bg-transparent' : 'bg-slate-950/80'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="font-black text-sky-200 truncate">
-                              🧭 COMMON LEADS vs ★ {preBattleLeadAdviceCard.activeLeadName} (
-                              {preBattleLeadAdviceCard.activeLeadFastTurns
-                                ? `${preBattleLeadAdviceCard.activeLeadFastTurns}t · `
-                                : ''}
-                              {preBattleLeadAdviceCard.leagueShort})
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => setPreBattleCardCollapsed((prev) => !prev)}
-                              className="px-1.5 py-0.2 rounded bg-slate-800/80 hover:bg-slate-700 border border-slate-500/40 text-slate-200 font-bold text-[6.6px] shrink-0"
-                            >
-                              {preBattleCardCollapsed ? '▸ Show' : '▾ Hide'}
-                            </button>
-                          </div>
-                          {!preBattleCardCollapsed && (
-                            <>
-                              {preBattleLeadAdviceCard.nextSetCue && (
-                                <div className="px-1.5 py-0.5 rounded bg-amber-950/35 border border-amber-400/30 text-amber-200 font-bold text-[6.8px] leading-tight">
-                                  {preBattleLeadAdviceCard.nextSetCue}
-                                </div>
-                              )}
-                              {Array.isArray(preBattleLeadAdviceCard.teamReminders) &&
-                                preBattleLeadAdviceCard.teamReminders.length > 0 && (
-                                  <div className="flex flex-col gap-0.5 px-1.5 py-0.5 rounded bg-indigo-950/35 border border-indigo-400/30 text-indigo-100 text-[6.5px] leading-tight">
-                                    {preBattleLeadAdviceCard.teamReminders.map((rem, remIdx) => (
-                                      <div key={`pb-rem-${remIdx}`} className="line-clamp-3 whitespace-normal break-words font-semibold">
-                                        {rem}
-                                      </div>
-                                    ))}
-                                  </div>
-                                )}
-                              <div className="flex flex-col gap-0.5">
-                                {preBattleLeadAdviceCard.rows.map((r, rIdx) => {
-                                  const compactSp = String(r.species || '')
-                                    .replace(/\bShadow\s+/gi, 'Sh.')
-                                    .replace(/\(\s*Shadow\s*\)/gi, '(Sh)')
-                                    .replace(/\(\s*Galarian\s*\)/gi, '(G)')
-                                    .replace(/\(\s*Alolan\s*\)/gi, '(A)')
-                                    .replace(/\(\s*Hisuian\s*\)/gi, '(H)')
-                                    .replace(/\(\s*Paldean\s*\)/gi, '(P)');
-                                  const recTag = !r.isTroubleLead ? r.recordLabel : '';
-                                  const verdictBadgeCls = r.isTroubleLead
-                                    ? 'bg-orange-950/85 border-orange-400/80 text-orange-200'
-                                    : r.verdict === 'WIN'
-                                    ? 'bg-emerald-950/85 border-emerald-400/75 text-emerald-300'
-                                    : r.verdict === 'BAD'
-                                    ? 'bg-rose-950/85 border-rose-400/75 text-rose-200'
-                                    : 'bg-sky-950/85 border-sky-400/70 text-sky-200';
-                                  const actCls = r.actionLabel.startsWith('STAY')
-                                    ? 'bg-emerald-950/80 border-emerald-400/60 text-emerald-200'
-                                    : r.actionLabel.includes('CATCH') || r.actionLabel.includes('CHIP')
-                                    ? 'bg-amber-950/80 border-amber-400/70 text-amber-200'
-                                    : 'bg-blue-950/80 border-blue-400/70 text-blue-100';
-                                  return (
-                                    <button
-                                      key={`pb-lead-${r.species}-${rIdx}`}
-                                      type="button"
-                                      onClick={() => handleSelectOpponent(r.species)}
-                                      title={`Click to practice ${r.species} lead matchup`}
-                                      className={`w-full flex flex-col gap-0.5 px-1.5 py-0.5 rounded border text-left transition hover:brightness-125 ${
-                                        r.isTroubleLead
-                                          ? 'bg-rose-950/30 border-rose-400/45'
-                                          : 'bg-slate-900/65 border-white/10'
-                                      }`}
-                                    >
-                                      <div className="flex items-center justify-between gap-1.5 w-full">
-                                        <span className="flex items-center gap-1 min-w-0 flex-1">
-                                          <span className={`px-1 py-0.2 rounded border font-mono font-black text-[6.3px] shrink-0 ${verdictBadgeCls}`}>
-                                            {r.isTroubleLead ? `⚠️ ${r.recordLabel || 'TRBL'}` : r.verdict}
-                                          </span>
-                                          <span className="font-extrabold text-slate-100 text-[7.3px] truncate">
-                                            {compactSp}
-                                          </span>
-                                        </span>
-                                        <span className={`px-1 py-0.2 rounded border font-mono font-black text-[6.4px] shrink-0 ${actCls}`}>
-                                          {r.actionLabel} [{r.shieldLabel}]
-                                        </span>
-                                      </div>
-                                      <div className="flex items-center justify-between gap-2 w-full pl-0.5 text-[6.3px] font-mono">
-                                        <span className="truncate min-w-0 text-slate-300 font-bold">
-                                          {r.fastCadenceLabel && (
-                                            <>
-                                              <span className="text-sky-200">{r.fastCadenceLabel}</span>
-                                              <span className="text-slate-500"> · </span>
-                                            </>
-                                          )}
-                                          {r.moveCountLabel}
-                                        </span>
-                                        {recTag && (
-                                          <span className="text-slate-400 font-bold shrink-0">
-                                            {recTag}
-                                          </span>
-                                        )}
-                                      </div>
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            </>
-                          )}
-                        </div>
-                      )}
-
-                      {/* v3.40: Pokéball Counts, Shield Counts, Persistent Floating HP% & Charged Attack Simulator Controls */}
-                      {(overlayHudMode !== 'compact' ||
-                        compactHudConfig.toolbarMode === 'always' ||
-                        (compactHudConfig.toolbarMode === 'auto' && ((isWaitingOpponent || scannedOpponents.length === 0) && !isBattleActive))) && (
-                      <div
-                        className={`flex flex-col gap-0.5 px-1 py-0.5 rounded border border-white/10 text-[7px] font-mono my-0.5 ${
-                          universalOverlayTransparency ? 'bg-transparent' : 'bg-black/35'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-1">
-                          <div className="flex items-center gap-1">
-                            <span className="text-slate-400 font-bold">You:</span>
-                            <span className="flex items-center tracking-tighter" title={`Player Pokéballs: ${playerPokeballCount}/3 remaining`}>
-                              {[0, 1, 2].map((i) => (
-                                <span key={i} className={i < playerPokeballCount ? 'text-red-500' : 'text-slate-600 opacity-40'}>●</span>
-                              ))}
-                            </span>
-                            <span className="text-pink-400 font-bold ml-0.5" title={`Player Shields: ${userShields}/2 remaining`}>
-                              🛡️{userShields}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={handleSimulatePlayerSwap}
-                              className="px-1 py-0.2 rounded bg-sky-500/20 hover:bg-sky-500/40 text-sky-200 border border-sky-400/30"
-                              title="Simulate True Swap for Player (resets to 45s, preserves current slot HP%)"
-                            >
-                              Swap P
-                            </button>
-                            <button
-                              type="button"
-                              onClick={handleSimulatePlayerFaint}
-                              className="px-1 py-0.2 rounded bg-red-500/20 hover:bg-red-500/40 text-red-200 border border-red-400/30"
-                              title="Simulate Player Faint (-1 ball, dims column, preserves swap timer)"
-                            >
-                              Faint P
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleThrowMyChargedAttack(0, false)}
-                              className="px-1 py-0.2 rounded bg-amber-500/25 hover:bg-amber-500/45 text-amber-200 border border-amber-400/40"
-                              title="Simulate throwing your Charged Move 1 (unshielded HP drop + logs CHARGED_ATTACK)"
-                            >
-                              ⚡My Atk
-                            </button>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={handleResetTimersAndBalls}
-                            className="px-1 py-0.2 rounded bg-slate-700/50 hover:bg-slate-600 text-slate-300 border border-slate-500/30 ml-auto"
-                            title="Reset all swap clocks to 0s (Ready), restore 100% HP, 3 Pokéballs and 2 Shields"
-                          >
-                            ↺
-                          </button>
-                        </div>
-                        <div className="flex items-center justify-between gap-1">
-                          <div className="flex items-center gap-1">
-                            <span className="text-slate-400 font-bold">Opp:</span>
-                            <span className="flex items-center tracking-tighter" title={`Opponent Pokéballs: ${oppPokeballCount}/3 remaining`}>
-                              {[0, 1, 2].map((i) => (
-                                <span key={i} className={i < oppPokeballCount ? 'text-red-500' : 'text-slate-600 opacity-40'}>●</span>
-                              ))}
-                            </span>
-                            <span className="text-pink-400 font-bold ml-0.5" title={`Opponent Shields: ${oppShields}/2 remaining`}>
-                              🛡️{oppShields}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => handleSimulateOpponentSwap(false)}
-                              className="px-1 py-0.2 rounded bg-sky-500/20 hover:bg-sky-500/40 text-sky-200 border border-sky-400/30"
-                              title="Simulate True Swap for Opponent (resets to 45s, preserves current slot HP%)"
-                            >
-                              Swap Opp
-                            </button>
-                            <button
-                              type="button"
-                              onClick={handleSimulateOpponentFaint}
-                              className="px-1 py-0.2 rounded bg-red-500/20 hover:bg-red-500/40 text-red-200 border border-red-400/30"
-                              title="Simulate Opponent Faint (-1 ball, dims column, preserves swap timer)"
-                            >
-                              Faint Opp
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setIsAttackIncomingPrompt((prev) => !prev)}
-                              className={`px-1 py-0.2 rounded border transition ${
-                                isAttackIncomingPrompt
-                                  ? 'bg-rose-500/50 text-white border-rose-300 animate-pulse'
-                                  : 'bg-rose-500/20 hover:bg-rose-500/40 text-rose-200 border-rose-400/40'
-                              }`}
-                              title='Simulate "Attack incoming! Use a Protect Shield?" prompt to trigger instant Shield vs No-Shield recommendation'
-                            >
-                              ⚡Opp Atk
-                            </button>
-                          </div>
-                        </div>
-                        {/* Persistent Floating HP% & Energy Controls + 2Hz/1Hz Turn-Offset Telemetry */}
-                        <div className="grid grid-cols-2 gap-1.5 pt-0.5 border-t border-white/10 items-center">
-                          <div className="flex items-center gap-1" title="Adjust Active Player Pokémon HP% (persists when swapped to bench)">
-                            <span className="text-emerald-300 font-bold shrink-0">
-                              HP:{userSlotHpPct[activeUserSlotIndex] ?? 100}%
-                            </span>
-                            <input
-                              type="range"
-                              min={5}
-                              max={100}
-                              step={5}
-                              value={userSlotHpPct[activeUserSlotIndex] ?? 100}
-                              onChange={(e) => handleUpdateUserActiveHp(Number(e.target.value))}
-                              className="w-full h-1 accent-emerald-400 cursor-pointer"
-                            />
-                          </div>
-                          <div className="flex items-center gap-1" title="Adjust Active Opponent Pokémon HP% (persists when swapped to bench)">
-                            <span className="text-amber-300 font-bold shrink-0">
-                              Opp:{oppSlotHpPct[safeActiveOppSlot] ?? 100}%
-                            </span>
-                            <input
-                              type="range"
-                              min={5}
-                              max={100}
-                              step={5}
-                              value={oppSlotHpPct[safeActiveOppSlot] ?? 100}
-                              onChange={(e) => handleUpdateOppActiveHp(Number(e.target.value))}
-                              className="w-full h-1 accent-amber-400 cursor-pointer"
-                            />
-                          </div>
-                        </div>
-                        <div className="flex items-center justify-between gap-1 pt-0.5 border-t border-white/10">
-                          <button
-                            type="button"
-                            onClick={() => setScanHzMode((prev) => (prev === '2Hz' ? '1Hz' : '2Hz'))}
-                            className="px-1 py-0.2 rounded bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-200 border border-emerald-400/40"
-                            title="Toggle Locked 2.00 Hz (500ms = 1 turn) vs 1.00 Hz (1000ms = 2 turns with 0.5s mid-turn extrapolation)"
-                          >
-                            ⏱️ {scanHzMode} Lock ({scanHzMode === '2Hz' ? '500ms/1t' : '1000ms/2t'}) • Δt={scanTurnOffsetMs}ms
-                          </button>
-                          <div className="flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const gain = resolveFastMove(activeOpponent)?.energyGain || activeOpponent.defaultFastMove?.energyGain || 8;
-                                const nextE = Math.min(100, (oppSlotEnergy[safeActiveOppSlot] ?? oppEnergy) + gain);
-                                setOppEnergy(nextE);
-                                setOppSlotEnergy((prev) => {
-                                  const next = [...prev];
-                                  next[safeActiveOppSlot] = nextE;
-                                  return next;
-                                });
-                                const fDmg = Math.max(1, Math.round(oppFastInfo.percentage || 3));
-                                const curMyHp = userSlotHpPct[activeUserSlotIndex] ?? 100;
-                                const nextHp = Math.max(1, curMyHp - fDmg);
-                                handleUpdateUserActiveHp(nextHp);
-                                if (100 - nextHp >= 10 && simOppFastMoveStatus === 'unconfirmed') {
-                                  setSimOppFastMoveStatus('confirmed_standard');
-                                }
-                                setScanTurnOffsetMs(Date.now() % 500);
-                              }}
-                              className="px-1 py-0.2 rounded bg-cyan-500/25 hover:bg-cyan-500/40 text-cyan-200 border border-cyan-400/40"
-                              title="Simulate 1 Opponent Fast Move (+Energy & >=10% HP Fast Move Confirmation)"
-                            >
-                              +1 Opp Fast ({oppSlotEnergy[safeActiveOppSlot] ?? oppEnergy}E)
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setSimOppFastMoveStatus((prev) =>
-                                  prev === 'unconfirmed'
-                                    ? 'confirmed_standard'
-                                    : prev === 'confirmed_standard'
-                                    ? 'confirmed_non_standard'
-                                    : 'unconfirmed'
-                                )
-                              }
-                              className="px-1 py-0.2 rounded bg-amber-500/25 hover:bg-amber-500/40 text-amber-200 border border-amber-400/40"
-                              title="Cycle v3.80 Opponent Fast Move Status: Unconfirmed (Italic) -> Confirmed Standard (Bold) -> Confirmed Non-Standard (Theme Badge)"
-                            >
-                              {simOppFastMoveStatus === 'confirmed_non_standard'
-                                ? 'Fast: Non-Std'
-                                : simOppFastMoveStatus === 'confirmed_standard'
-                                ? 'Fast: Std ✓'
-                                : 'Fast: Unconf'}
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                      )}
-
-                      {/* In-Overlay Post-Stop Log Result Action Menu (Lead Matchup + Win/Loss/Skip) */}
-                      {showStartBattleMenu && (
-                        <div className="flex items-center justify-between gap-1 bg-slate-950/95 border border-sky-400/75 rounded p-1 my-1 shadow-xl text-[7.5px]">
-                          <button
-                            type="button"
-                            onClick={handleCycleLeadMatchup}
-                            className={`px-1.5 py-0.5 rounded font-extrabold border transition ${
-                              currentLeadMatchup === 'FAVORABLE'
-                                ? 'bg-emerald-600/35 border-emerald-400 text-emerald-200'
-                                : currentLeadMatchup === 'NEGATIVE'
-                                ? 'bg-red-600/35 border-red-400 text-red-200'
-                                : 'bg-slate-700/50 border-slate-400 text-slate-200'
-                            }`}
-                            title="Tap to cycle Lead Matchup (Auto-detected from 1st-seen opponent vs your Lead)"
-                          >
-                            Lead: {currentLeadMatchup === 'FAVORABLE' ? 'Fav' : currentLeadMatchup === 'NEGATIVE' ? 'Neg' : 'Neu'}
-                          </button>
-                          <div className="flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => handleLogBattleFromOverlay('WIN')}
-                              className="px-1.5 py-0.5 rounded font-extrabold bg-emerald-600/45 hover:bg-emerald-500/60 border border-emerald-300 text-emerald-100"
-                            >
-                              🏆 Win
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleLogBattleFromOverlay('LOSS')}
-                              className="px-1.5 py-0.5 rounded font-extrabold bg-red-600/45 hover:bg-red-500/60 border border-red-300 text-red-100"
-                            >
-                              💀 Loss
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setShowStartBattleMenu(false);
-                                setIsOverlayVisible(false);
-                                setActiveTab('battle_log');
-                              }}
-                              className="px-1.5 py-0.5 rounded font-extrabold bg-sky-600/35 hover:bg-sky-500/50 border border-sky-400/75 text-sky-100"
-                              title="Stop overlay and open Battle Log"
-                            >
-                              📊 Battle Log
-                            </button>
-                            <button
-                              type="button"
-                              onClick={handleSkipLoggingStoppedBattle}
-                              className="px-1.5 py-0.5 rounded font-bold bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-300 hover:text-white"
-                              title="Dismiss without logging"
-                            >
-                              ✕ Skip
-                            </button>
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Floating PvPoke Top 10 Opponent Swap Popover in Overlay */}
-                      {showOpponentPicker && (
-                        <div className="bg-slate-950/95 border border-sky-400/50 rounded-lg p-2 my-1 shadow-2xl backdrop-blur-md z-40 text-[8px]">
-                          <div className="flex items-center justify-between pb-1 border-b border-white/10 mb-1.5">
-                            <span className="font-bold text-amber-200">
-                              Top 10 Opponents ({activeOpponentLeague.split(' ')[0]}):
-                            </span>
-                            <button
-                              onClick={() => setShowOpponentPicker(false)}
-                              className="text-slate-400 hover:text-white px-1 text-[9px] font-bold"
-                            >
-                              ✕
-                            </button>
-                          </div>
-                          <div className="grid grid-cols-2 gap-1 max-h-[140px] overflow-y-auto scrollbar-none">
-                            {currentTopOpponents.map((topMon) => (
-                              <button
-                                key={topMon.name}
-                                onClick={() => handleSelectOpponent(topMon.name)}
-                                className={`px-1.5 py-1 rounded text-left font-semibold border flex items-center justify-between transition ${
-                                  activeOpponent.name === topMon.name
-                                    ? 'bg-sky-500/35 border-sky-400 text-sky-100 font-bold'
-                                    : 'bg-slate-900/80 border-slate-700/60 text-slate-200 hover:bg-slate-800'
-                                }`}
-                              >
-                                <span className="truncate">#{topMon.rank} {topMon.name.split(' ')[0]}</span>
-                                <span className="text-[7px] text-amber-300 shrink-0 ml-1 font-mono">{topMon.fastTurns}t</span>
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
-                      {/* 3v3 Matchup Matrix Dots (FIXED Discovery Order: #1 1st seen, #2 2nd seen, #3 3rd seen) */}
-                      {!(isWaitingOpponent || scannedOpponents.length === 0) && (overlayHudMode !== 'compact' || compactHudShowMatrix) && (
-                      <div
-                        className={`my-1 py-1 px-1.5 rounded flex flex-col gap-0.5 text-[9.5px] ${
-                          universalOverlayTransparency ? 'bg-transparent' : 'bg-black/20'
-                        }`}
-                      >
-                        <>
-                            <div className="flex items-center justify-between gap-1.5 px-1.5 pb-1 mb-0.5 border-b border-white/10">
-                              <span className="text-[7.5px] font-bold text-slate-400 tracking-tight truncate">
-                                OPP / MY BANKED E
-                              </span>
-                              <div className="flex items-center gap-[1px] text-[8.5px] font-mono shrink-0">
-                                {[0, 1, 2].map((slotIdx) => {
-                                  const pMon = activePreset.pokemon[slotIdx];
-                                  const pInit = pMon?.name.charAt(0).toUpperCase() || `P${slotIdx + 1}`;
-                                  const isFainted = !!playerFaintedSlots[slotIdx] || (userSlotHpPct[slotIdx] ?? 100) <= 0;
-                                  const slotE = isFainted
-                                    ? 0
-                                    : slotIdx === activeUserSlotIndex
-                                    ? userSlotEnergy[slotIdx] ?? userEnergy
-                                    : userSlotEnergy[slotIdx] ?? 0;
-                                  const hasEntered = !!playerSlotEverOnField[slotIdx] || slotIdx === activeUserSlotIndex || slotE > 0 || isFainted;
-                                  const eSuffix = isFainted ? '0E' : hasEntered ? `${slotE}E` : '-E';
-                                  return (
-                                    <React.Fragment key={`banked-hdr-${slotIdx}`}>
-                                      {slotIdx > 0 && <span className="text-white/25 mx-[1.5px] text-[8px]">|</span>}
-                                      <span
-                                        className={`w-[34px] inline-flex items-center justify-center font-extrabold tracking-tighter ${
-                                          eSuffix === '-E'
-                                            ? 'text-slate-400'
-                                            : slotE > 0 && !isFainted
-                                            ? 'text-yellow-300'
-                                            : 'text-slate-300'
-                                        }`}
-                                        title={`${pMon?.name || pInit}: ${eSuffix === '-E' ? 'Never entered field (-E)' : `Banked Energy ${eSuffix}`}`}
-                                      >
-                                        {pInit}:{eSuffix}
-                                      </span>
-                                    </React.Fragment>
-                                  );
-                                })}
-                              </div>
-                            </div>
-                            {scannedOpponents.map((oppName, idx) => {
-                              const isActiveSlot = idx === safeActiveOppSlot;
-                              const matrix = calculateShieldMatrix(
-                                oppName,
-                                activePreset.pokemon,
-                                isActiveSlot && isOpponentShadow,
-                                activePreset.league
-                              );
-                              const fullOppDisplay = (isActiveSlot && isOpponentShadow ? 'S-' : '') + oppName;
-
-                              const isOppFainted = !!oppFaintedSlots[idx];
-                              const slotOppStats = POKEMON_DATABASE[oppName] || activeOpponent;
-                              const cheapestMoveE = Math.min(
-                                ...(slotOppStats?.chargedMoves || []).map((m) => resolveChargedMove(m.name, slotOppStats?.types?.[0] || 'normal').energyCost || m.energyCost || 40),
-                                45
-                              );
-                              const slotOppE = isOppFainted
-                                ? 0
-                                : idx === safeActiveOppSlot
-                                ? oppSlotEnergy[idx] ?? oppEnergy
-                                : oppSlotEnergy[idx] ?? 0;
-                              const isSlotMoveReady = !isOppFainted && slotOppE >= cheapestMoveE;
-                              const slotEnergyLabel = isSlotMoveReady ? `${slotOppE}E READY` : `${slotOppE}E`;
-                              return (
-                                <div
-                                  key={`${oppName}-${idx}`}
-                                  onClick={() => handleSwapActiveOpponent(oppName)}
-                                  className={`flex items-center justify-between gap-1.5 px-1.5 py-0.5 rounded cursor-pointer transition ${
-                                    isOppFainted
-                                      ? `opacity-35 line-through ${universalOverlayTransparency ? 'bg-transparent' : 'bg-black/20'}`
-                                      : isActiveSlot
-                                      ? `${universalOverlayTransparency ? 'bg-transparent border border-sky-400/50' : 'bg-sky-500/25 border border-sky-400/50 shadow-[0_0_8px_rgba(56,189,248,0.25)]'}`
-                                      : 'hover:bg-white/10 border border-transparent'
-                                  }`}
-                                  title={isOppFainted ? `#${idx + 1} Seen: ${oppName} (Fainted)` : isActiveSlot ? `#${idx + 1} Seen: ${oppName} (Active on field • ${slotEnergyLabel})` : `Click to set #${idx + 1} (${oppName}) as active opponent (${slotEnergyLabel})`}
-                                >
-                                  <div className="flex items-center gap-1 min-w-[114px] max-w-[146px] flex-1 overflow-hidden">
-                                    <span className={`text-[8px] font-bold shrink-0 ${isOppFainted ? 'text-slate-500' : isActiveSlot ? 'text-sky-300' : 'text-slate-400'}`}>
-                                      #{idx + 1}
-                                    </span>
-                                    <span className={`font-bold truncate text-[9.5px] ${isOppFainted ? 'text-slate-400 line-through' : 'text-slate-100'}`} title={fullOppDisplay}>
-                                      {fullOppDisplay}
-                                    </span>
-                                    <span
-                                      className={`text-[7px] font-mono font-bold shrink-0 ${
-                                        isOppFainted
-                                          ? 'text-slate-500 line-through'
-                                          : (oppSlotHpPct[idx] ?? 100) > 50
-                                          ? 'text-emerald-300'
-                                          : (oppSlotHpPct[idx] ?? 100) > 20
-                                          ? 'text-amber-300'
-                                          : 'text-rose-300'
-                                      }`}
-                                      title={`Persisted Opponent HP: ${isOppFainted ? 0 : (oppSlotHpPct[idx] ?? 100)}%`}
-                                    >
-                                      {isOppFainted ? 0 : (oppSlotHpPct[idx] ?? 100)}%
-                                    </span>
-                                    {!isOppFainted && (
-                                      <span
-                                        className={`text-[6.5px] font-mono font-black px-1 py-0.2 rounded border shrink-0 leading-none ${
-                                          isSlotMoveReady
-                                            ? 'text-yellow-200 bg-amber-700/75 border-yellow-300/90 shadow-[0_0_4px_rgba(250,204,21,0.5)]'
-                                            : 'text-sky-200 bg-sky-950/70 border-sky-400/50'
-                                        }`}
-                                        title={`Opponent Energy: ${slotOppE}E (Cheapest Move: ${cheapestMoveE}E)`}
-                                      >
-                                        {slotEnergyLabel}
-                                      </span>
-                                    )}
-                                  </div>
-                                  <div className="flex items-center gap-[1px] text-[9px] font-mono shrink-0">
-                                    <span className="w-[34px] inline-flex items-center justify-center">{renderTierDots(matrix.p1)}</span>
-                                    <span className="text-white/25 mx-[1.5px] text-[8px]">|</span>
-                                    <span className="w-[34px] inline-flex items-center justify-center">{renderTierDots(matrix.p2)}</span>
-                                    <span className="text-white/25 mx-[1.5px] text-[8px]">|</span>
-                                    <span className="w-[34px] inline-flex items-center justify-center">{renderTierDots(matrix.p3)}</span>
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </>
-                      </div>
-                      )}
-
-                      {/* Opponent Attacks & My Attacks (Segmented Range Bars + 3-Column Damage Matrices with Vertical Highlight) */}
-                      {(overlayHudMode !== 'compact' || compactHudConfig.showOppAttacks || compactHudConfig.showMyAttacks) && !isWaitingOpponent && scannedOpponents.length > 0 && (
-                        <div className="flex flex-col gap-0.5 my-1">
-                          {(overlayHudMode !== 'compact' || compactHudConfig.showOppAttacks) && (
-                          <>
-                          {/* Opponent Attacks Section Header (2-Line) + 3-Team Column Headers & Opponent Swap Clock */}
-                          <div className="grid grid-cols-[minmax(0,1fr)_84px] items-stretch gap-1 px-1 pt-0.5">
-                            <div className="flex flex-col justify-between gap-0.5 pr-1 min-w-0">
-                              <div className="text-[7.5px] font-extrabold text-slate-400 uppercase tracking-wider flex items-center justify-between gap-1 min-w-0">
-                                <span className="flex items-center gap-1 min-w-0 shrink-0">
-                                  <span className="shrink-0">Opp Attacks</span>
-                                  <span
-                                    className={`text-[7px] font-mono font-extrabold px-1 py-0.2 rounded border leading-none shrink-0 ${
-                                      (oppSlotHpPct[safeActiveOppSlot] ?? 100) <= 0
-                                        ? 'text-slate-400 bg-slate-900/60 border-slate-700 line-through'
-                                        : (oppSlotHpPct[safeActiveOppSlot] ?? 100) <= 22
-                                        ? 'text-rose-200 bg-rose-950/70 border-rose-400/70'
-                                        : (oppSlotHpPct[safeActiveOppSlot] ?? 100) <= 50
-                                        ? 'text-amber-200 bg-amber-950/70 border-amber-400/70'
-                                        : 'text-emerald-200 bg-emerald-950/70 border-emerald-400/70'
-                                    }`}
-                                    title={`Active Opponent HP: ${oppSlotHpPct[safeActiveOppSlot] ?? 100}%`}
-                                  >
-                                    {oppSlotHpPct[safeActiveOppSlot] ?? 100}%
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      const next = oppShields > 0 ? oppShields - 1 : 2;
-                                      setOppShields(next);
-                                    }}
-                                    className={`px-1 py-0.2 rounded border text-[7px] font-mono font-extrabold leading-none transition-all flex items-center gap-0.5 active:scale-95 cursor-pointer shrink-0 ${
-                                      oppShields === 0
-                                        ? 'opacity-50 text-slate-400 bg-slate-900/60 border-slate-700 line-through'
-                                        : 'text-amber-300 bg-amber-950/60 border-amber-400/60 hover:bg-amber-900/50'
-                                    }`}
-                                    title={`Opponent Shields: ${oppShields}/2 remaining (Tap to cycle 2->1->0->2)`}
-                                  >
-                                    <span className="text-[7px]">🛡️</span>
-                                    <span>{oppShields}</span>
-                                  </button>
-                                </span>
-                                {(overlayHudMode !== 'compact' || compactHudConfig.showPacing) && (
-                                <span className="flex items-center gap-1 shrink-0">
-                                  <span
-                                    className={`text-[7px] font-mono font-black px-1 py-0.2 rounded border leading-none ${
-                                      !oppMoveTimingInfo.winsCmp
-                                        ? 'bg-emerald-500/25 border-emerald-400/80 text-slate-100'
-                                        : 'bg-red-500/25 border-red-400/80 text-slate-100'
-                                    }`}
-                                    title={!oppMoveTimingInfo.winsCmp ? 'Opponent wins CMP tie' : 'Opponent loses CMP tie'}
-                                  >
-                                    CMP
-                                    <span className={!oppMoveTimingInfo.winsCmp ? 'text-emerald-400 ml-0.5' : 'text-red-400 ml-0.5'}>
-                                      {!oppMoveTimingInfo.winsCmp ? '✓' : '✗'}
-                                    </span>
-                                  </span>
-                                  <span
-                                    className={`font-mono font-extrabold text-[7px] px-1 py-0.2 rounded border leading-none transition-colors shrink-0 ${
-                                      !oppSwitchValidityLatched
-                                        ? 'text-cyan-300 bg-cyan-950/70 border-cyan-400/80 animate-pulse'
-                                        : oppSwapRemainingSec <= 0
-                                        ? 'text-[#FF3B30] bg-red-950/60 border-red-500/60 shadow-[0_0_6px_rgba(255,59,48,0.35)]'
-                                        : oppSwapRemainingSec <= hapticOppSwapWarnSec
-                                        ? 'text-white bg-rose-600/90 border-rose-300 animate-pulse shadow-[0_0_7px_rgba(244,63,94,0.85)]'
-                                        : oppSwapRemainingSec < 10
-                                        ? 'text-[#FFD700] bg-amber-950/60 border-amber-400/60'
-                                        : 'text-white bg-black/45 border-white/40'
-                                    }`}
-                                    title={
-                                      !oppSwitchValidityLatched
-                                        ? 'Frame 1 Provisional Swap Detected — Awaiting Frame 2 OCR Validity Latch'
-                                        : 'Opponent Swap Countdown (45s midpoint countdown, resets on Manual Swap)'
-                                    }
-                                  >
-                                    Swap: {oppSwapRemainingSec}s{!oppSwitchValidityLatched ? ' [1F]' : ''}
-                                  </span>
-                                </span>
-                                )}
-                              </div>
-                              <div className="flex items-center justify-between gap-1 min-w-0 leading-tight">
-                                <span className="text-amber-300 font-extrabold text-[7.5px] font-mono normal-case truncate min-w-0 flex-1">
-                                  {abbrPoke3(activeOpponent.name, false)} {oppSlotHpPct[safeActiveOppSlot] ?? 100}% ·{' '}
-                                  {simOppFastMoveStatus === 'confirmed_non_standard' ? (
-                                    <span
-                                      className="inline-block font-black not-italic rounded px-1 py-0"
-                                      style={{
-                                        backgroundColor: `${activeTheme.accentSecondaryHex}3D`,
-                                        border: `1px solid ${activeTheme.accentSecondaryHex}`,
-                                        color: activeTheme.accentSecondaryHex
-                                      }}
-                                      title="Confirmed Non-Standard Fast Move (>=10% HP damage check)"
-                                    >
-                                      {oppFastInfo.telemetry}
-                                    </span>
-                                  ) : simOppFastMoveStatus === 'confirmed_standard' ? (
-                                    <span className="font-black not-italic" title="Confirmed Standard Fast Move (>=10% HP damage check)">
-                                      {oppFastInfo.telemetry}
-                                    </span>
-                                  ) : (
-                                    <span className="italic font-bold opacity-90" title="Unconfirmed Standard Fast Move (awaiting >=10% HP damage check)">
-                                      {oppFastInfo.telemetry}
-                                    </span>
-                                  )}
-                                </span>
-                                {(() => {
-                                  const activeOppE = oppSlotEnergy[safeActiveOppSlot] ?? oppEnergy;
-                                  const cheapestOppCost = Math.min(
-                                    ...activeOpponent.chargedMoves.map((m) => resolveChargedMove(m.name, activeOpponent.types[0]).energyCost || m.energyCost || 40),
-                                    45
-                                  );
-                                  const oppRdy = activeOppE >= cheapestOppCost;
-                                  return (
-                                    <span
-                                      className={`text-[6.8px] font-mono font-black px-1 py-0.2 rounded border shrink-0 leading-none ${
-                                        oppRdy
-                                          ? 'text-yellow-200 bg-amber-700/75 border-yellow-300/90 shadow-[0_0_4px_rgba(250,204,21,0.5)]'
-                                          : 'text-sky-200 bg-sky-950/70 border-sky-400/50'
-                                      }`}
-                                      title={`Opponent Energy: ${activeOppE}E (Cheapest Charged Move: ${cheapestOppCost}E)`}
-                                    >
-                                      {activeOppE}E{oppRdy ? ' READY' : ''}
-                                    </span>
-                                  );
-                                })()}
-                              </div>
-                            </div>
-                            <div className="grid grid-cols-3 w-[84px] text-center font-mono text-[7.5px] font-extrabold items-stretch">
-                              {[0, 1, 2].map((slotIdx) => {
-                                const memberName = activePreset.pokemon[slotIdx]?.name || '';
-                                const code = memberName
-                                  ? abbrPoke3(memberName, false).toUpperCase().slice(0, 3)
-                                  : '---';
-                                const isActv = slotIdx === activeUserSlotIndex;
-                                const isFainted = !isActv && !!playerFaintedSlots[slotIdx];
-                                const slotHp = isFainted ? 0 : (userSlotHpPct[slotIdx] ?? 100);
-                                const hpColorCls = isFainted
-                                  ? 'text-slate-500'
-                                  : slotHp > 50
-                                  ? 'text-emerald-300'
-                                  : slotHp > 20
-                                  ? 'text-amber-300'
-                                  : 'text-rose-300';
-                                return (
-                                  <span
-                                    key={slotIdx}
-                                    onClick={() => handleSelectUserSlot(slotIdx)}
-                                    className={`py-0.5 leading-[1.05] transition flex flex-col items-center justify-between cursor-pointer ${
-                                      isFainted
-                                        ? 'opacity-35 text-[#5A6577] line-through'
-                                        : isActv
-                                        ? `${universalOverlayTransparency ? 'bg-transparent text-sky-200 border-t border-x border-sky-400/80 rounded-t' : 'bg-sky-500/25 text-sky-200 border-t border-x border-sky-400/80 rounded-t shadow-[0_0_6px_rgba(56,189,248,0.25)]'}`
-                                        : 'text-slate-400'
-                                    }`}
-                                    title={isFainted ? `${memberName} (Fainted)` : `${memberName} (${slotHp}% HP)`}
-                                  >
-                                    <span>{code}</span>
-                                    <span className={`text-[6.8px] font-mono ${hpColorCls}`}>{slotHp}%</span>
-                                  </span>
-                                );
-                              })}
-                            </div>
-                          </div>
-
-                          {/* Opponent Attack Rows (Turn-Aligned Proportional Bars + Multi-Cycle Support) */}
-                          <div className="flex flex-col gap-[2px]">
-                            {(oppMoveTimingInfo?.rows || [])
-                              .filter((row) =>
-                                simConfirmedOppMoves.length >= 2
-                                  ? simConfirmedOppMoves.includes(row.name)
-                                  : true
-                              )
-                              .map((row, rIdx, rowArr) => {
-                              const isLastRow = rIdx === rowArr.length - 1;
-                              const isConfirmedUsed = simConfirmedOppMoves.includes(row.name);
-                              const threatLevel =
-                                row.activeDmgPct >= 60 || row.activeEff >= 1.5
-                                  ? 'high'
-                                  : row.activeDmgPct <= 30 || (row.activeEff <= 0.65 && row.activeDmgPct < 45)
-                                  ? 'low'
-                                  : 'mid';
-                              const titleColor =
-                                threatLevel === 'high'
-                                  ? 'text-red-300'
-                                  : threatLevel === 'low'
-                                  ? 'text-emerald-300'
-                                  : 'text-amber-300';
-
-                              return (
-                                <div
-                                  key={row.name}
-                                  className={`${universalOverlayTransparency ? 'bg-transparent' : 'bg-slate-950/55'} border border-slate-400/20 rounded px-1 py-0.5 grid grid-cols-[44px_1fr_84px] items-center gap-1 tabular-nums`}
-                                >
-                                  {/* Left: <=5 Char Move Name (Top, inside theme-aware badge if confirmed used) & Energy/Turns (Bottom) */}
-                                  <div
-                                    className="flex flex-col leading-tight min-w-0 cursor-pointer"
-                                    onClick={() =>
-                                      setSimConfirmedOppMoves((prev) =>
-                                        prev.includes(row.name)
-                                          ? prev.filter((m) => m !== row.name)
-                                          : [...prev, row.name].slice(0, 2)
-                                      )
-                                    }
-                                    title={`${row.name}${isConfirmedUsed ? ' (Confirmed Used — Tap to toggle)' : ' (Tap to simulate "' + activeOpponent.name + ' used ' + row.name + '!" OCR confirmation)'}`}
-                                  >
-                                    <span
-                                      className={`text-[8.5px] font-extrabold truncate self-start max-w-full ${titleColor} ${
-                                        isConfirmedUsed ? 'px-1 rounded' : ''
-                                      }`}
-                                      style={
-                                        isConfirmedUsed
-                                          ? {
-                                              backgroundColor: `rgba(${activeTheme.overlayHeaderRgb}, 0.24)`,
-                                              border: `1px solid ${activeTheme.accentHex}`,
-                                              boxShadow: `0 0 4px rgba(${activeTheme.overlayHeaderRgb}, 0.35)`
-                                            }
-                                          : undefined
-                                      }
-                                    >
-                                      {row.shortName}
-                                    </span>
-                                    <span className="text-[7.5px] text-slate-300 font-mono truncate">
-                                      {row.energy}e/{row.displayReadyCount}f
-                                    </span>
-                                  </div>
-
-                                  {/* Center: Turn-Aligned Proportional Multi-Cycle Segmented Bar */}
-                                  <div
-                                    className={`flex items-center justify-start min-w-0 w-full rounded p-[1px] ${
-                                      universalOverlayTransparency ? 'bg-transparent' : 'bg-slate-900/45'
-                                    }`}
-                                  >
-                                    <div className="flex items-center justify-start w-full">
-                                      {(row.cycles || []).map((cycle) => (
-                                        <div
-                                          key={cycle.cycleIndex}
-                                          style={{ width: `${cycle.widthPct}%` }}
-                                          className="flex items-center gap-[1.5px] pr-[1.5px] last:pr-0 min-w-0 shrink-0"
-                                        >
-                                          {cycle.rangeLabel ? (
-                                            <span
-                                              className="flex-1 min-w-0 text-center rounded px-1 py-0.5 text-[7px] font-extrabold truncate bg-sky-600/35 border border-sky-400/70 text-sky-200 leading-none"
-                                              title={`Throw ${cycle.cycleIndex} charging taps: ${cycle.rangeLabel} (Turns ${cycle.startTurn + 1}–${cycle.readyTurn})`}
-                                            >
-                                              {cycle.rangeLabel}
-                                            </span>
-                                          ) : null}
-                                          {cycle.readyState === 'cmp' ? (
-                                            <span
-                                              className="rounded px-1 py-0.5 text-[7px] font-extrabold whitespace-nowrap bg-green-600/55 border border-green-300 text-white leading-none shrink-0"
-                                              title={`Throw #${cycle.cycleIndex} ready at Turn ${cycle.readyTurn} (Tap ${cycle.readyLabel} · CMP Win)`}
-                                            >
-                                              {cycle.readyLabel}
-                                            </span>
-                                          ) : (
-                                            <span
-                                              className="rounded px-1 py-0.5 text-[7px] font-extrabold whitespace-nowrap bg-red-600/55 border border-red-300 text-white leading-none shrink-0"
-                                              title={`Throw #${cycle.cycleIndex} ready at Turn ${cycle.readyTurn} (Tap ${cycle.readyLabel} · Catch/CMP)`}
-                                            >
-                                              {cycle.readyLabel}
-                                            </span>
-                                          )}
-                                        </div>
-                                      ))}
-                                    </div>
-                                  </div>
-
-                                  {/* Right: 3-Pokemon Team Damage % Columns with Vertical Active Highlight, Faint Dimming & KO Range Highlighting */}
-                                  <div className="grid grid-cols-3 w-[84px] items-center text-center font-mono shrink-0">
-                                    {(row.teamDamages || []).map((cell, cIdx) => {
-                                      const isActv = cIdx === activeUserSlotIndex;
-                                      const isFainted = !isActv && !!playerFaintedSlots[cIdx];
-                                      const targetUserHp = isFainted ? 0 : (userSlotHpPct[cIdx] ?? 100);
-                                      const isKoRange = !isFainted && !cell.isEmpty && cell.dmgPct >= targetUserHp;
-                                      const textCls =
-                                        isFainted
-                                          ? 'text-[#5A6577] opacity-35'
-                                          : isKoRange
-                                          ? 'text-rose-200 font-black'
-                                          : cell.tier === 'resist'
-                                          ? 'text-emerald-300'
-                                          : cell.tier === 'weak'
-                                          ? 'text-red-300'
-                                          : 'text-amber-200';
-                                      return (
-                                        <div
-                                          key={cIdx}
-                                          className={`py-0.5 text-[7.5px] font-extrabold leading-tight ${textCls} ${
-                                            isFainted
-                                              ? `${universalOverlayTransparency ? 'bg-transparent' : 'bg-slate-950/40'} opacity-35`
-                                              : isKoRange
-                                              ? 'bg-rose-600/35 border border-rose-400/80 rounded-xs'
-                                              : isActv
-                                              ? `${universalOverlayTransparency ? 'bg-transparent' : 'bg-sky-500/25 shadow-[inset_0_0_6px_rgba(56,189,248,0.25)]'} border-x border-sky-400/80 ${
-                                                  isLastRow ? 'border-b rounded-b' : ''
-                                                }`
-                                              : universalOverlayTransparency
-                                              ? 'bg-transparent'
-                                              : 'bg-slate-900/40'
-                                          }`}
-                                          title={
-                                            isFainted
-                                              ? `${cell.name} (Fainted)`
-                                              : `${cell.name} (${targetUserHp}% HP): ${cell.dmgPct}%${isKoRange ? ' — LETHAL KO RANGE!' : ''}`
-                                          }
-                                        >
-                                          {cell.isEmpty ? '—' : isKoRange ? `KO ${cell.dmgPct}%` : `${cell.dmgPct}%`}
-                                        </div>
-                                      );
-                                    })}
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                          </>
-                          )}
-
-                          {(overlayHudMode !== 'compact' || compactHudConfig.showMyAttacks) && (
-                          <>
-                          {/* My Attacks Section Header (2-Line) + 3-Opponent Column Headers & Player Swap Clock */}
-                          <div className="grid grid-cols-[minmax(0,1fr)_84px] items-stretch gap-1 px-1 pt-1">
-                            <div className="flex flex-col justify-between gap-0.5 pr-1 min-w-0">
-                              <div className="text-[7.5px] font-extrabold text-slate-400 uppercase tracking-wider flex items-center justify-between gap-1 min-w-0">
-                                <span className="flex items-center gap-1 min-w-0 shrink-0">
-                                  <span className="shrink-0">My Attacks</span>
-                                  <span
-                                    className={`text-[7px] font-mono font-extrabold px-1 py-0.2 rounded border leading-none shrink-0 ${
-                                      (userSlotHpPct[activeUserSlotIndex] ?? 100) <= 0
-                                        ? 'text-slate-400 bg-slate-900/60 border-slate-700 line-through'
-                                        : (userSlotHpPct[activeUserSlotIndex] ?? 100) <= 22
-                                        ? 'text-rose-200 bg-rose-950/70 border-rose-400/70'
-                                        : (userSlotHpPct[activeUserSlotIndex] ?? 100) <= 50
-                                        ? 'text-amber-200 bg-amber-950/70 border-amber-400/70'
-                                        : 'text-emerald-200 bg-emerald-950/70 border-emerald-400/70'
-                                    }`}
-                                    title={`Active Player Pokémon HP: ${userSlotHpPct[activeUserSlotIndex] ?? 100}%`}
-                                  >
-                                    {userSlotHpPct[activeUserSlotIndex] ?? 100}%
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      const next = userShields > 0 ? userShields - 1 : 2;
-                                      setUserShields(next);
-                                    }}
-                                    className={`px-1 py-0.2 rounded border text-[7px] font-mono font-extrabold leading-none transition-all flex items-center gap-0.5 active:scale-95 cursor-pointer shrink-0 ${
-                                      userShields === 0
-                                        ? 'opacity-50 text-slate-400 bg-slate-900/60 border-slate-700 line-through'
-                                        : 'text-sky-200 border-sky-400/50 hover:bg-sky-900/50'
-                                    }`}
-                                    style={{
-                                      borderColor: userShields > 0 ? `rgba(${activeTheme.overlayHeaderRgb}, 0.65)` : undefined,
-                                      backgroundColor: userShields > 0 ? `rgba(${activeTheme.overlayHeaderRgb}, 0.22)` : undefined,
-                                      color: userShields > 0 ? activeTheme.accentHex : undefined
-                                    }}
-                                    title={`Your Shields: ${userShields}/2 remaining (Tap to cycle 2->1->0->2)`}
-                                  >
-                                    <span className="text-[7px]">🛡️</span>
-                                    <span>{userShields}</span>
-                                  </button>
-                                </span>
-                                {(overlayHudMode !== 'compact' || compactHudConfig.showPacing) && (
-                                <span className="flex items-center gap-1 shrink-0">
-                                  <span
-                                    className={`text-[7px] font-mono font-black px-1 py-0.2 rounded border leading-none ${
-                                      oppMoveTimingInfo.winsCmp
-                                        ? 'bg-emerald-500/25 border-emerald-400/80 text-slate-100'
-                                        : 'bg-red-500/25 border-red-400/80 text-slate-100'
-                                    }`}
-                                    title={oppMoveTimingInfo.winsCmp ? 'Your Pokémon wins CMP tie' : 'Your Pokémon loses CMP tie'}
-                                  >
-                                    CMP
-                                    <span className={oppMoveTimingInfo.winsCmp ? 'text-emerald-400 ml-0.5' : 'text-red-400 ml-0.5'}>
-                                      {oppMoveTimingInfo.winsCmp ? '✓' : '✗'}
-                                    </span>
-                                  </span>
-                                  <span
-                                    className={`font-mono font-extrabold text-[7px] px-1 py-0.2 rounded border leading-none transition-colors shrink-0 ${
-                                      !playerSwitchValidityLatched
-                                        ? 'text-cyan-300 bg-cyan-950/70 border-cyan-400/80 animate-pulse'
-                                        : playerSwapRemainingSec <= 0
-                                        ? 'text-[#00FF00] bg-emerald-950/60 border-emerald-500/60 shadow-[0_0_6px_rgba(0,255,0,0.35)]'
-                                        : playerSwapRemainingSec < 10
-                                        ? 'text-[#FFD700] bg-amber-950/60 border-amber-400/60'
-                                        : 'text-white bg-black/45 border-white/40'
-                                    }`}
-                                    title="Player Swap Countdown (45s midpoint countdown, resets on Manual Swap)"
-                                  >
-                                    Swap: {playerSwapRemainingSec}s{!playerSwitchValidityLatched ? ' [1F]' : ''}
-                                  </span>
-                                </span>
-                                )}
-                              </div>
-                              <div className="flex items-center justify-between gap-1 min-w-0 leading-tight">
-                                <span className="text-sky-300 font-extrabold text-[7.5px] font-mono normal-case truncate min-w-0 flex-1">
-                                  {abbrPoke3(userLeadName, false)} {userSlotHpPct[activeUserSlotIndex] ?? 100}% · {userFastInfo.telemetry}
-                                </span>
-                                {(() => {
-                                  const activeUserE = userSlotEnergy[activeUserSlotIndex] ?? userEnergy;
-                                  const cheapestUserCost = Math.min(
-                                    ...(myMoveTimingInfo || []).map((r) => r.energy || 50),
-                                    45
-                                  );
-                                  const userRdy = (myMoveTimingInfo || []).length > 0 && activeUserE >= cheapestUserCost;
-                                  return (
-                                    <span
-                                      className={`text-[6.8px] font-mono font-black px-1 py-0.2 rounded border shrink-0 leading-none ${
-                                        userRdy
-                                          ? 'text-yellow-200 bg-amber-700/75 border-yellow-300/90 shadow-[0_0_4px_rgba(250,204,21,0.5)]'
-                                          : 'text-sky-200 bg-sky-950/70 border-sky-400/50'
-                                      }`}
-                                      title={`Your Active Pokémon Energy: ${activeUserE}E`}
-                                    >
-                                      {activeUserE}E{userRdy ? ' READY' : ''}
-                                    </span>
-                                  );
-                                })()}
-                              </div>
-                            </div>
-                            <div className="grid grid-cols-3 w-[84px] text-center font-mono text-[7.5px] font-extrabold items-stretch">
-                              {[0, 1, 2].map((oppIdx) => {
-                                const oppName = scannedOpponents[oppIdx] || '';
-                                const code = oppName
-                                  ? abbrPoke3(oppName, false).toUpperCase().slice(0, 3)
-                                  : '---';
-                                const isActv = oppIdx === safeActiveOppSlot;
-                                const isFainted = !isActv && !!oppFaintedSlots[oppIdx];
-                                const oppHp = oppName ? (isFainted ? 0 : (oppSlotHpPct[oppIdx] ?? 100)) : null;
-                                const hpColorCls = !oppName
-                                  ? 'text-slate-600'
-                                  : isFainted
-                                  ? 'text-slate-500'
-                                  : (oppHp ?? 100) > 50
-                                  ? 'text-emerald-300'
-                                  : (oppHp ?? 100) > 20
-                                  ? 'text-amber-300'
-                                  : 'text-rose-300';
-                                return (
-                                  <span
-                                    key={oppIdx}
-                                    onClick={() => oppName && handleSwapActiveOpponent(oppName)}
-                                    className={`py-0.5 leading-[1.05] transition flex flex-col items-center justify-between ${oppName ? 'cursor-pointer' : ''} ${
-                                      isFainted
-                                        ? 'opacity-35 text-[#5A6577] line-through'
-                                        : oppName && isActv
-                                        ? `${universalOverlayTransparency ? 'bg-transparent text-sky-200 border-t border-x border-sky-400/80 rounded-t' : 'bg-sky-500/25 text-sky-200 border-t border-x border-sky-400/80 rounded-t shadow-[0_0_6px_rgba(56,189,248,0.25)]'}`
-                                        : 'text-slate-400'
-                                    }`}
-                                    title={isFainted ? `${oppName} (Fainted)` : oppName ? `${oppName} (${oppHp}% HP)` : 'Unscanned slot'}
-                                  >
-                                    <span>{code}</span>
-                                    <span className={`text-[6.8px] font-mono ${hpColorCls}`}>{oppHp !== null ? `${oppHp}%` : '—'}</span>
-                                  </span>
-                                );
-                              })}
-                            </div>
-                          </div>
-
-                          {/* My Attack Rows (Turn-Aligned Proportional Bars + Multi-Cycle & Safe Throw Numbers) */}
-                          <div className="flex flex-col gap-[2px]">
-                            {(myMoveTimingInfo || []).map((row, rIdx, rowArr) => {
-                              const isLastRow = rIdx === rowArr.length - 1;
-                              const threatLevel =
-                                row.dmgPct >= 60 || row.eff >= 1.5
-                                  ? 'high'
-                                  : row.dmgPct <= 35 || row.eff <= 0.65
-                                  ? 'low'
-                                  : 'mid';
-                              const titleColor =
-                                threatLevel === 'high'
-                                  ? 'text-emerald-300'
-                                  : threatLevel === 'low'
-                                  ? 'text-red-300'
-                                  : 'text-amber-300';
-
-                              return (
-                                <div
-                                  key={row.name}
-                                  className={`${universalOverlayTransparency ? 'bg-transparent' : 'bg-slate-950/55'} border border-slate-400/20 rounded px-1 py-0.5 grid grid-cols-[44px_1fr_84px] items-center gap-1 tabular-nums`}
-                                >
-                                  {/* Left: <=5 Char Move Name (Top) & Energy/Turns (Bottom) */}
-                                  <div className="flex flex-col leading-tight min-w-0">
-                                    <span className={`text-[8.5px] font-extrabold truncate ${titleColor}`} title={row.name}>
-                                      {row.shortName}
-                                    </span>
-                                    <span className="text-[7.5px] text-slate-300 font-mono truncate">
-                                      {row.energy}e/{row.myTapsNeeded}f
-                                    </span>
-                                  </div>
-
-                                  {/* Center: Turn-Aligned Proportional Multi-Cycle Bar with Leak-Free Safe Throw Numbers */}
-                                  <div
-                                    className={`flex items-center justify-start min-w-0 w-full rounded p-[1px] ${
-                                      universalOverlayTransparency ? 'bg-transparent' : 'bg-slate-900/45'
-                                    }`}
-                                  >
-                                    <div className="flex items-center justify-start w-full">
-                                      {(row.cycles || []).map((cycle) => (
-                                        <div
-                                          key={cycle.cycleIndex}
-                                          style={{ width: `${cycle.widthPct}%` }}
-                                          className="flex items-center gap-[1.5px] pr-[1.5px] last:pr-0 min-w-0 shrink-0"
-                                        >
-                                          {cycle.rangeLabel ? (
-                                            <span
-                                              className={`flex-1 min-w-0 text-center rounded px-1 py-0.5 text-[7px] font-extrabold truncate leading-none ${
-                                                cycle.hasZeroSneak
-                                                  ? 'bg-sky-600/35 border border-sky-400/70 text-sky-200'
-                                                  : 'bg-slate-700/45 border border-slate-400/40 text-slate-300'
-                                              }`}
-                                              title={
-                                                cycle.hasZeroSneak
-                                                  ? `Leak-free (zero-sneak) throw taps: ${cycle.rangeLabel} (Turns ${cycle.startTurn + 1}–${cycle.readyTurn})`
-                                                  : `Co-aligned charging taps (Turns ${cycle.startTurn + 1}–${cycle.readyTurn})`
-                                              }
-                                            >
-                                              {cycle.rangeLabel}
-                                            </span>
-                                          ) : null}
-                                          {cycle.readyState === 'cmp' ? (
-                                            <span
-                                              className="rounded px-1 py-0.5 text-[7px] font-extrabold whitespace-nowrap bg-green-600/55 border border-green-300 text-white leading-none shrink-0"
-                                              title={`Throw #${cycle.cycleIndex} ready at Turn ${cycle.readyTurn} (${cycle.readyLabel} · CMP Win)`}
-                                            >
-                                              {cycle.readyLabel}
-                                            </span>
-                                          ) : cycle.readyState === 'cmp-loss' ? (
-                                            <span
-                                              className="rounded px-1 py-0.5 text-[7px] font-extrabold whitespace-nowrap bg-red-600/55 border border-red-300 text-white leading-none shrink-0"
-                                              title={`Throw #${cycle.cycleIndex} ready at Turn ${cycle.readyTurn} (${cycle.readyLabel} · CMP Loss)`}
-                                            >
-                                              {cycle.readyLabel}
-                                            </span>
-                                          ) : (
-                                            <span
-                                              className="rounded px-1 py-0.5 text-[7px] font-extrabold whitespace-nowrap bg-sky-600/35 border border-sky-400/70 text-sky-200 leading-none shrink-0"
-                                              title={`Throw #${cycle.cycleIndex} ready at Turn ${cycle.readyTurn} (${cycle.readyLabel})`}
-                                            >
-                                              {cycle.readyLabel}
-                                            </span>
-                                          )}
-                                        </div>
-                                      ))}
-                                    </div>
-                                  </div>
-
-                                  {/* Right: 3-Opponent Outgoing Damage % Columns with Vertical Active Highlight, Faint Dimming & KO Range Highlighting */}
-                                  <div className="grid grid-cols-3 w-[84px] items-center text-center font-mono shrink-0">
-                                    {(row.oppDamages || []).map((cell, cIdx) => {
-                                      const isActv = cIdx === safeActiveOppSlot;
-                                      const isFainted = !isActv && !!oppFaintedSlots[cIdx];
-                                      const targetOppHp = isFainted ? 0 : (oppSlotHpPct[cIdx] ?? 100);
-                                      const isKoRange = !isFainted && !cell.isEmpty && cell.dmgPct >= targetOppHp;
-                                      const textCls = isFainted
-                                        ? 'text-[#5A6577] opacity-35'
-                                        : cell.isEmpty
-                                        ? 'text-slate-500'
-                                        : isKoRange
-                                        ? 'text-emerald-200 font-black'
-                                        : cell.tier === 'resist'
-                                        ? 'text-emerald-300'
-                                        : cell.tier === 'weak'
-                                        ? 'text-red-300'
-                                        : 'text-amber-200';
-                                      return (
-                                        <div
-                                          key={cIdx}
-                                          className={`py-0.5 text-[7.5px] font-extrabold leading-tight ${textCls} ${
-                                            isFainted
-                                              ? `${universalOverlayTransparency ? 'bg-transparent' : 'bg-slate-950/40'} opacity-35`
-                                              : isKoRange
-                                              ? 'bg-emerald-600/35 border border-emerald-400/80 rounded-xs shadow-[0_0_6px_rgba(16,185,129,0.3)]'
-                                              : isActv
-                                              ? `${universalOverlayTransparency ? 'bg-transparent' : 'bg-sky-500/25 shadow-[inset_0_0_6px_rgba(56,189,248,0.25)]'} border-x border-sky-400/80 ${
-                                                  isLastRow ? 'border-b rounded-b' : ''
-                                                }`
-                                              : universalOverlayTransparency
-                                              ? 'bg-transparent'
-                                              : 'bg-slate-900/40'
-                                          }`}
-                                          title={
-                                            isFainted
-                                              ? `${cell.name} (Fainted)`
-                                              : cell.isEmpty
-                                              ? 'Unscanned opponent slot'
-                                              : `${cell.name} (${targetOppHp}% HP): ${cell.dmgPct}%${isKoRange ? ' — IN KO RANGE!' : ''}`
-                                          }
-                                        >
-                                          {cell.isEmpty ? '—' : isKoRange ? `KO ${cell.dmgPct}%` : `${cell.dmgPct}%`}
-                                        </div>
-                                      );
-                                    })}
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                          </>
-                          )}
-                        </div>
-                      )}
-
-                      {/* v6.00 Bottom Placement (New Default): 4-Pillar Condensed 2-Line AI Tactical Coach */}
-                      {showTacticalRec && activeTacticalRec && aiAdviceHudPosition === 'bottom' && (overlayHudMode !== 'compact' || compactHudConfig.showCoach) && (() => {
-                        const oppFastGain = resolveFastMove(activeOpponent)?.energyGain || activeOpponent.defaultFastMove?.energyGain || 8;
-                        const cheapestOppCost = Math.min(
-                          ...activeOpponent.chargedMoves.map((m) => resolveChargedMove(m.name, activeOpponent.types[0]).energyCost || m.energyCost || 40),
-                          45
-                        );
-                        const curOppE = oppSlotEnergy[safeActiveOppSlot] ?? oppEnergy;
-                        const oppFastsToMove = Math.max(0, Math.ceil((cheapestOppCost - curOppE) / Math.max(1, oppFastGain)));
-                        const myFastDmg = Math.max(1, Math.round(userFastInfo.percentage || 4));
-                        const curOppHp = oppSlotHpPct[safeActiveOppSlot] ?? 100;
-                        const fastsToKoOpp = Math.max(1, Math.ceil(curOppHp / myFastDmg));
-                        const canFarmDown = fastsToKoOpp <= oppFastsToMove && curOppHp <= 32;
-                        const myShortMove = abbrMove5(myMoveTimingInfo?.[0]?.name || 'Move');
-                        const oppShortMove = abbrMove5(activeOppChargedMoveBounds.minMoveName || 'Move');
-                        const timingState =
-                          isAttackIncomingPrompt
-                            ? 'SHIELD_CALL'
-                            : canFarmDown
-                            ? 'FARM_DOWN_SAFE'
-                            : oppFastsToMove === 0
-                            ? 'IMMEDIATE_0_FAST'
-                            : oppFastsToMove >= 1 && oppFastsToMove <= hapticChargeTimingFasts
-                            ? 'BLINK_1_FAST'
-                            : oppFastsToMove === 2
-                            ? 'WARN_2_FASTS'
-                            : 'NORMAL';
-                        const line1Text =
-                          timingState === 'FARM_DOWN_SAFE'
-                            ? `FARM DOWN: ${fastsToKoOpp}F TO KO (Pre-${oppShortMove})`
-                            : timingState === 'IMMEDIATE_0_FAST'
-                            ? `🛑 0F LEFT -> THROW ${myShortMove} NOW!`
-                            : timingState === 'BLINK_1_FAST'
-                            ? oppFastsToMove === 1
-                              ? `🚨 1 LAST FAST -> THROW ${myShortMove} NOW!`
-                              : `🚨 ${oppFastsToMove}F -> THROW ${myShortMove} (Pre-${oppShortMove})!`
-                            : timingState === 'WARN_2_FASTS'
-                            ? `⚠️ 2F -> THROW ${myShortMove} (Pre-${oppShortMove})`
-                            : `${activeTacticalRec.actionLabel || activeTacticalRec.actionText} [${activeTacticalRec.shieldPlan}] · ${(activeTacticalRec.goalText || '').slice(0, 22)}`;
-                        const s6PairsBot =
-                          show6LiveBacklinePrediction?.mostLikelyPairs ||
-                          show6LiveBacklinePrediction?.predictions ||
-                          [];
-                        const backlineLine2 =
-                          appCombatMode === 'show6' && show6LiveBacklinePrediction
-                            ? s6PairsBot.length > 0
-                              ? `🔮 S6: ${s6PairsBot.slice(0, 2).map((p) => `${(p.backlineNames || []).map((n) => abbrPoke3(n)).join('+')} ${p.probabilityPct}%`).join(' · ')}`
-                              : `🔮 S6: ${show6LiveBacklinePrediction.tacticalSummary.slice(0, 42)}`
-                            : scannedOpponents.length <= 2
-                            ? `🔮 Back: HO-OH 64% · PAL-O 52% | Rsk:MED`
-                            : `🔮 All 3 Opponents Revealed`;
-                        return (
-                          <div
-                            className={`flex flex-col gap-0.5 px-1.5 py-1 rounded border mt-1 font-mono text-[7.1px] leading-tight transition-all ${
-                              timingState === 'IMMEDIATE_0_FAST'
-                                ? 'bg-red-950/90 border-red-400 text-white animate-pulse shadow-[0_0_8px_rgba(239,68,68,0.65)]'
-                                : timingState === 'BLINK_1_FAST'
-                                ? 'bg-rose-950/90 border-amber-300 text-amber-100 animate-pulse shadow-[0_0_8px_rgba(251,191,36,0.55)]'
-                                : timingState === 'WARN_2_FASTS'
-                                ? 'bg-amber-950/90 border-amber-400 text-amber-100'
-                                : activeTacticalRec.urgencyColor === 'emerald' || timingState === 'FARM_DOWN_SAFE'
-                                ? `${universalOverlayTransparency ? 'bg-transparent' : 'bg-emerald-950/80'} border-emerald-400/60 text-emerald-200`
-                                : activeTacticalRec.urgencyColor === 'sky'
-                                ? `${universalOverlayTransparency ? 'bg-transparent' : 'bg-sky-950/80'} border-sky-400/60 text-sky-200`
-                                : activeTacticalRec.urgencyColor === 'rose'
-                                ? `${universalOverlayTransparency ? 'bg-transparent' : 'bg-rose-950/80'} border-rose-400/60 text-rose-200`
-                                : `${universalOverlayTransparency ? 'bg-transparent' : 'bg-amber-950/80'} border-amber-400/60 text-amber-200`
-                            }`}
-                          >
-                            <div className="flex items-center justify-between gap-1 min-w-0">
-                              <span className="font-extrabold truncate">{line1Text}</span>
-                              {isAttackIncomingPrompt && userShields > 0 && (
-                                <div className="flex items-center gap-0.5 shrink-0">
-                                  <button
-                                    type="button"
-                                    onClick={() => handleResolveOppChargedAttack(true, 0)}
-                                    className="px-1 py-0.2 rounded bg-pink-500/40 text-pink-100 font-extrabold text-[6.5px] border border-pink-300/60"
-                                  >
-                                    🛡️1S
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleResolveOppChargedAttack(false, 0)}
-                                    className="px-1 py-0.2 rounded bg-sky-500/35 text-sky-100 font-extrabold text-[6.5px] border border-sky-300/60"
-                                  >
-                                    0S
-                                  </button>
-                                </div>
-                              )}
-                            </div>
-                            <div className="text-[6.8px] text-cyan-200/95 font-bold truncate border-t border-white/10 pt-0.5">
-                              {backlineLine2}
-                            </div>
-                            {activeWebTimingCoachHint && timingState !== 'SHIELD_CALL' && timingState !== 'FARM_DOWN_SAFE' && (
-                              <div className="text-[6.6px] text-amber-300 font-extrabold truncate border-t border-amber-400/20 pt-0.5">
-                                {activeWebTimingCoachHint}
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })()}
-
-                      {/* Bottom-Attached Shield Decision Overlay Card (matches Android #sky-shield-decision-card) */}
-                      {showShieldDecisionOverlay && isAttackIncomingPrompt && !isWaitingOpponent && scannedOpponents.length > 0 && (() => {
-                        const curUserHp = Math.max(1, userSlotHpPct[activeUserSlotIndex] ?? 100);
-                        const curOppE = oppSlotEnergy[safeActiveOppSlot] ?? oppEnergy;
-                        const candRows = (activeOppChargedMoveBounds.candidateMoves || []).map((cm) => {
-                          const cost = Math.max(35, Math.min(100, resolveChargedMove(cm.name, activeOpponent.types[0]).energyCost || 50));
-                          const dmg = Math.max(1, Math.round(cm.damagePct));
-                          const remHp = Math.max(0, curUserHp - dmg);
-                          const isKo = dmg >= curUserHp;
-                          return {
-                            name: cm.name,
-                            shortName: abbrMove5(cm.name),
-                            cost,
-                            dmg,
-                            remHp,
-                            isKo,
-                            isFunded: curOppE >= cost
-                          };
-                        });
-                        const fundedRows = candRows.filter((r) => r.isFunded).sort((a, b) => Number(b.isKo) - Number(a.isKo) || b.dmg - a.dmg);
-                        const unfundedRows = candRows.filter((r) => !r.isFunded).sort((a, b) => Number(b.isKo) - Number(a.isKo) || b.dmg - a.dmg);
-                        const allFundedKo = fundedRows.length > 0 && fundedRows.every((r) => r.isKo);
-                        const someFundedKo = fundedRows.some((r) => r.isKo) && fundedRows.some((r) => !r.isKo);
-                        const unfundedKo = !fundedRows.some((r) => r.isKo) && unfundedRows.some((r) => r.isKo);
-                        const cardColors = allFundedKo
-                          ? 'bg-red-950/95 border-red-500'
-                          : someFundedKo
-                          ? 'bg-orange-950/95 border-orange-500'
-                          : unfundedKo
-                          ? 'bg-yellow-950/95 border-yellow-500'
-                          : 'bg-emerald-950/95 border-emerald-500';
-                        const verdict = allFundedKo
-                          ? '🛡️ SHIELD (1S): ALL FUNDED KO!'
-                          : someFundedKo
-                          ? '🛡️ SHIELD / BAIT MIX: NUKE KOs!'
-                          : unfundedKo
-                          ? '🛡️ TANK (0S) • Unfunded KO'
-                          : '🛡️ TANK (0S): SURVIVES MOVE';
-                        return (
-                          <div className={`mt-1 px-2 py-1.5 rounded-lg border-2 shadow-lg font-mono text-[7.5px] leading-tight space-y-1 ${cardColors}`}>
-                            <div className="flex items-center justify-between gap-1 border-b border-yellow-300/30 pb-0.5">
-                              <span className="font-black text-yellow-200 truncate">
-                                {verdict} • {abbrPoke3(activeOpponent.name, isOpponentShadow)}({curOppE}e) vs {curUserHp}%
-                              </span>
-                              <div className="flex items-center gap-1 shrink-0">
-                                {userShields > 0 && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleResolveOppChargedAttack(true, 0)}
-                                    className="px-1.5 py-0.2 rounded bg-pink-500/45 hover:bg-pink-500/65 text-pink-100 font-extrabold text-[6.8px] border border-pink-300/70"
-                                  >
-                                    🛡️ 1S
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={() => handleResolveOppChargedAttack(false, 0)}
-                                  className="px-1.5 py-0.2 rounded bg-sky-500/40 hover:bg-sky-500/60 text-sky-100 font-extrabold text-[6.8px] border border-sky-300/70"
-                                >
-                                  0S
-                                </button>
-                              </div>
-                            </div>
-                            <div className="space-y-0.5">
-                              {fundedRows.slice(0, 4).map((m) => (
-                                <div key={`sd-f-${m.name}`} className="flex items-center justify-between gap-1 text-[7.2px] font-bold">
-                                  <span className={m.isKo ? 'text-rose-200' : 'text-sky-200'}>
-                                    ⚡ {m.shortName} ({m.cost}e)
-                                  </span>
-                                  <span
-                                    className={`px-1.5 py-0.2 rounded-full border font-extrabold text-[6.8px] ${
-                                      m.isKo || m.remHp < 10
-                                        ? 'bg-red-900 border-red-400 text-rose-200'
-                                        : m.remHp < 20
-                                        ? 'bg-orange-900 border-orange-400 text-orange-200'
-                                        : m.remHp <= 50
-                                        ? 'bg-yellow-900 border-yellow-400 text-yellow-200'
-                                        : 'bg-emerald-900 border-emerald-400 text-emerald-200'
-                                    }`}
-                                  >
-                                    {m.isKo ? `💥 KO! (-${m.dmg}%)` : `✓ ${m.remHp}% left (-${m.dmg}%)`}
-                                  </span>
-                                </div>
-                              ))}
-                              {unfundedRows.slice(0, 2).map((m) => (
-                                <div key={`sd-u-${m.name}`} className="flex items-center justify-between gap-1 text-[6.8px] italic opacity-85 text-slate-300">
-                                  <span>• {m.name} ({curOppE}e/{m.cost}e)</span>
-                                  <span>{m.isKo ? '💥 would KO' : `${m.remHp}% left`} (-{m.dmg}%)</span>
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-                        );
-                      })()}
-                    </div>
-                  )}
-
-                  {/* Switch Pokémon Bench Icons */}
-                  <div className="absolute right-3 bottom-24 flex flex-col gap-2">
-                    <button className="w-11 h-11 rounded-full bg-slate-900/80 border border-slate-700 shadow-lg flex flex-col items-center justify-center p-0.5 active:scale-95">
-                      <span className="text-xs">🕊️</span>
-                      <span className="text-[7.5px] font-bold text-slate-300">CP 4179</span>
-                    </button>
-                    <button className="w-11 h-11 rounded-full bg-slate-900/80 border border-slate-700 shadow-lg flex flex-col items-center justify-center p-0.5 active:scale-95">
-                      <span className="text-xs">🐋</span>
-                      <span className="text-[7.5px] font-bold text-slate-300">CP 4652</span>
-                    </button>
-                  </div>
-
-                </div>
-
-                {/* Bottom Charge Attack Circles & Tap Controls */}
-                <div className="relative z-10 px-4 pb-5 pt-2 bg-gradient-to-t from-slate-950 via-slate-950/80 to-transparent flex items-center justify-center gap-4">
-                  {/* Charge Move 1 */}
-                  <div className="relative flex flex-col items-center">
-                    <button 
-                      onClick={() => handleThrowMyChargedAttack(0, false)}
-                      className="w-16 h-16 rounded-full bg-gradient-to-tr from-amber-600 to-amber-400 border-2 border-amber-300 shadow-lg shadow-amber-500/30 flex items-center justify-center active:scale-90 transition transform"
-                      title={`Throw ${userActivePokemon.chargedMoves[0]?.name || 'Charge Move 1'} (applies damage to active opponent HP% & logs CHARGED_ATTACK)`}
-                    >
-                      <Zap className="w-7 h-7 text-white fill-white" />
-                    </button>
-                    <span className="text-[9px] font-bold text-amber-200 mt-1 uppercase">
-                      {userActivePokemon.chargedMoves[0]?.name.split(' ')[0] || 'MOVE 1'}
-                    </span>
-                  </div>
-
-                  {/* Charge Move 2 */}
-                  {userActivePokemon.chargedMoves[1] && (
-                    <div className="relative flex flex-col items-center">
-                      <button 
-                        onClick={() => handleThrowMyChargedAttack(1, false)}
-                        className="w-16 h-16 rounded-full bg-gradient-to-tr from-sky-600 to-sky-400 border-2 border-sky-300 shadow-lg shadow-sky-500/30 flex items-center justify-center active:scale-90 transition transform"
-                        title={`Throw ${userActivePokemon.chargedMoves[1]?.name || 'Charge Move 2'} (applies damage to active opponent HP% & logs CHARGED_ATTACK)`}
-                      >
-                        <Shield className="w-7 h-7 text-white" />
-                      </button>
-                      <span className="text-[9px] font-bold text-sky-200 mt-1 uppercase">
-                        {userActivePokemon.chargedMoves[1]?.name.split(' ')[0]}
-                      </span>
-                    </div>
-                  )}
-                </div>
-
-              </div>
-            </div>
-
-            {/* Right: Live Battle Simulation Controller & Presets Quick Switcher */}
-            <div className="lg:col-span-5 flex flex-col gap-5">
-              
-              {/* Battle Simulation Controls Card */}
-              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl">
-                <div className="flex items-center justify-between mb-4">
-                  <h3 className="font-bold text-sm text-white flex items-center gap-2">
-                    <Play className="w-4 h-4 text-sky-400" />
-                    <span>Live Battle Tap & Turn Simulator</span>
-                  </h3>
-                  <span className="text-xs px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
-                    Turn Count: <strong>{userTurnsElapsed}</strong>
-                  </span>
-                </div>
-
-                <p className="text-xs text-slate-400 mb-4">
-                  Tap the button below to simulate Fast Attacks in real-time. Watch how the overlay highlights when you reach the exact zero-sneak window!
-                </p>
-
-                <div className="grid grid-cols-2 gap-3 mb-4">
-                  <button
-                    onClick={handleFastAttack}
-                    className="col-span-2 py-3 px-4 rounded-xl bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 active:scale-[0.98] font-bold text-sm text-white shadow-lg shadow-sky-500/25 flex items-center justify-center gap-2 transition"
-                  >
-                    <Zap className="w-4 h-4" />
-                    <span>Tap Fast Attack ({userActivePokemon.defaultFastMove?.name || 'Fast'})</span>
-                  </button>
-
-                  <button
-                    onClick={() => setUserShields(prev => (prev > 0 ? prev - 1 : 2))}
-                    className="py-2 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-300 flex items-center justify-center gap-1.5"
-                  >
-                    <Shield className="w-3.5 h-3.5 text-purple-400" />
-                    <span>Your Shields: {userShields}</span>
-                  </button>
-
-                  <button
-                    onClick={() => setOppShields(prev => (prev > 0 ? prev - 1 : 2))}
-                    className="py-2 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-300 flex items-center justify-center gap-1.5"
-                  >
-                    <Shield className="w-3.5 h-3.5 text-red-400" />
-                    <span>Opp Shields: {oppShields}</span>
-                  </button>
-                </div>
-
-                {/* v3.34: Post-Faint Prompt, Counter-Swap Minimax & 1st-Frame / 2nd-Frame Validity Simulator */}
-                <div className="mb-3 p-3 rounded-xl bg-slate-950/75 border border-slate-800 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-slate-200">
-                      v3.34 Swap Clock, Faint &amp; 2-Frame Validity Simulator
-                    </span>
-                    <span className="text-[10px] font-mono text-emerald-400">
-                      Midpoint Clock + Minimax
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-2 gap-1.5 text-[11px] font-bold">
-                    <button
-                      type="button"
-                      onClick={handleSimulatePlayerFaint}
-                      className="py-1.5 px-2 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-200 transition"
-                      title="Simulate your active Pokémon fainting to trigger the 'Switch in a new Pokémon?' multi-factor recommendation"
-                    >
-                      💀 My Mon Faints (Prompt)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleSimulateOpponentFaint}
-                      className="py-1.5 px-2 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 transition"
-                      title="Simulate opponent faint replacement (Opp Swap Clock does NOT reset — triggers Counter-Swap Minimax)"
-                    >
-                      💀 Opp Faints (No Clock Reset)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleSimulateOpponentSwap(true)}
-                      className="py-1.5 px-2 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/40 text-cyan-200 transition"
-                      title="Simulate Frame 1 OCR Opponent Swap (updates HUD immediately with [1F] validity bit & midpoint swap clock)"
-                    >
-                      ⚡ Opp Swap (Frame 1 [1F])
-                    </button>
-                    {!oppSwitchValidityLatched ? (
-                      <div className="grid grid-cols-2 gap-1">
-                        <button
-                          type="button"
-                          onClick={() => handleLatchOrRevertProvisionalOppSwap(true)}
-                          className="py-1.5 px-1.5 rounded-lg bg-emerald-500/25 hover:bg-emerald-500/35 border border-emerald-400/60 text-emerald-200 text-[10px] transition"
-                        >
-                          ✓ Latch F2
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleLatchOrRevertProvisionalOppSwap(false)}
-                          className="py-1.5 px-1.5 rounded-lg bg-red-500/25 hover:bg-red-500/35 border border-red-400/60 text-red-200 text-[10px] transition"
-                        >
-                          ↩ Revert F2
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={handleResetTimersAndBalls}
-                        className="py-1.5 px-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 transition"
-                      >
-                        🔄 Reset Clocks &amp; Balls
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {/* App Setting (Not on Overlay): Opponent Fast Move Count Basis */}
-                <div className="mb-3 p-3 rounded-xl bg-slate-950/70 border border-slate-800 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-slate-200">
-                      Opponent Move Count Basis
-                    </span>
-                    <span className="text-[10px] font-mono text-sky-400">
-                      App Setting · Turn-Aligned
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-900 rounded-lg border border-slate-800">
-                    <button
-                      onClick={() => handleSetOppCountMode('my_fasts')}
-                      className={`py-1.5 px-2 rounded-md text-xs font-bold transition ${
-                        oppCountMode === 'my_fasts'
-                          ? 'bg-sky-500/25 border border-sky-400/70 text-sky-200 shadow-sm'
-                          : 'text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      My Fast Moves (Default)
-                    </button>
-                    <button
-                      onClick={() => handleSetOppCountMode('opp_fasts')}
-                      className={`py-1.5 px-2 rounded-md text-xs font-bold transition ${
-                        oppCountMode === 'opp_fasts'
-                          ? 'bg-sky-500/25 border border-sky-400/70 text-sky-200 shadow-sm'
-                          : 'text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      Opponent Fast Moves
-                    </button>
-                  </div>
-                </div>
-
-                {/* App Setting: Opponent Charged Moves Shown in Overlay (3 vs 4 Charged Moves) */}
-                <div className="mb-3 p-3 rounded-xl bg-slate-950/70 border border-slate-800 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-slate-200">
-                      Opponent Charged Moves in Overlay
-                    </span>
-                    <span className="text-[10px] font-mono text-sky-400">
-                      {enable4ChargedMoves ? 'Official + Top 2 Usage' : 'Official + Top Usage'}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-900 rounded-lg border border-slate-800">
-                    <button
-                      onClick={() => handleSetEnable4ChargedMoves(false)}
-                      className={`py-1.5 px-2 rounded-md text-xs font-bold transition ${
-                        !enable4ChargedMoves
-                          ? 'bg-sky-500/25 border border-sky-400/70 text-sky-200 shadow-sm'
-                          : 'text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      3 Charged Moves (Default)
-                    </button>
-                    <button
-                      onClick={() => handleSetEnable4ChargedMoves(true)}
-                      className={`py-1.5 px-2 rounded-md text-xs font-bold transition ${
-                        enable4ChargedMoves
-                          ? 'bg-sky-500/25 border border-sky-400/70 text-sky-200 shadow-sm'
-                          : 'text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      4 Charged Moves
-                    </button>
-                  </div>
-                </div>
-
-                {/* Live PvPoke GameMaster & Selected League Rankings Status Card */}
-                <div className="mb-4 p-3 rounded-xl bg-slate-950/70 border border-slate-800 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <span className="text-xs font-bold text-slate-200 block">
-                        PvPoke Live Database &amp; Selected League Status ({dbTelemetry.selectedLeagues.length} Leagues)
-                      </span>
-                      <span className="text-[10px] text-slate-400 font-mono">
-                        Last Updated: <strong className="text-emerald-400">{lastSyncedAt}</strong>
-                      </span>
-                    </div>
-                    <button
-                      onClick={handleManualPvPokeSync}
-                      disabled={isSyncingPvPoke}
-                      className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sky-300 text-[11px] font-bold flex items-center gap-1 transition shrink-0"
-                    >
-                      <RefreshCw className={`w-3 h-3 ${isSyncingPvPoke ? 'animate-spin' : ''}`} />
-                      <span>{isSyncingPvPoke ? 'Syncing...' : 'Sync PvPoke'}</span>
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-center text-[10px] font-mono">
-                    <div className="p-1.5 rounded bg-slate-900 border border-slate-800">
-                      <span className="text-slate-400 block text-[9px]">GameMaster</span>
-                      <strong className="text-white">{dbTelemetry.gmCount}</strong>
-                    </div>
-                    {dbTelemetry.selectedLeagues.map((lg) => (
-                      <div key={lg.key} className="p-1.5 rounded bg-slate-900 border border-slate-800">
-                        <span className="text-sky-400 block text-[9px] truncate" title={lg.key}>
-                          <MegaMetaText text={lg.shortLabel} iconHeightPx={10} />
-                        </span>
-                        <strong className="text-white">{lg.count}</strong>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                {/* App Setting (Not on Overlay): Overlay Screen Width Scale (50% - 100%, Default 78%) */}
-                <div className="mb-4 p-3 rounded-xl bg-slate-950/70 border border-slate-800 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-slate-200">
-                      Overlay Size (% of Screen Width)
-                    </span>
-                    <button
-                      onClick={() => handleSetOverlayScalePct(78)}
-                      className="text-xs font-mono font-bold text-sky-400 hover:text-sky-300 transition"
-                      title="Click to reset to 78% Default"
-                    >
-                      {overlayScalePct === 78 ? '78% (Default)' : `${overlayScalePct}%`}
-                    </button>
-                  </div>
-
-                  <input
-                    type="range"
-                    min={50}
-                    max={100}
-                    step={2}
-                    value={overlayScalePct}
-                    onChange={(e) => handleSetOverlayScalePct(Number(e.target.value))}
-                    className="w-full accent-sky-400 cursor-pointer h-1.5 bg-slate-800 rounded-lg"
-                  />
-
-                  {/* Scale Bounds & 78% Default Tick Mark (56% along 50-100 range) */}
-                  <div className="relative h-4 text-[10px] font-mono text-slate-400">
-                    <span className="absolute left-0">50%</span>
-                    <button
-                      type="button"
-                      onClick={() => handleSetOverlayScalePct(78)}
-                      style={{ left: '56%', transform: 'translateX(-50%)' }}
-                      className="absolute text-sky-400 hover:text-sky-300 font-bold transition"
-                      title="Reset to 78% Default"
-                    >
-                      ▲ 78% Default
-                    </button>
-                    <span className="absolute right-0">100%</span>
-                  </div>
-                </div>
-
-                {/* App Setting: Overlay Background Transparency (0% - 100%, Default 50%) */}
-                <div className="mb-4 p-3 rounded-xl bg-slate-950/70 border border-slate-800 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <span className="text-xs font-bold text-slate-200 block">
-                        Overlay Background Transparency
-                      </span>
-                      <span className="text-[10px] text-slate-400">
-                        Adjusts background panel only — text &amp; move bars stay 100% readable
-                      </span>
-                    </div>
-                    <button
-                      onClick={() => handleSetOverlayTransparencyPct(50)}
-                      className="text-xs font-mono font-bold text-sky-400 hover:text-sky-300 transition shrink-0"
-                      title="Click to reset to 50% Default"
-                    >
-                      {overlayTransparencyPct === 50 ? '50% (Default)' : `${overlayTransparencyPct}%`}
-                    </button>
-                  </div>
-
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    step={2}
-                    value={overlayTransparencyPct}
-                    onChange={(e) => handleSetOverlayTransparencyPct(Number(e.target.value))}
-                    className="w-full accent-sky-400 cursor-pointer h-1.5 bg-slate-800 rounded-lg"
-                  />
-
-                  {/* Transparency Bounds & 50% Default Tick Mark */}
-                  <div className="relative h-4 text-[10px] font-mono text-slate-400">
-                    <span className="absolute left-0">0% (Solid)</span>
-                    <button
-                      type="button"
-                      onClick={() => handleSetOverlayTransparencyPct(50)}
-                      style={{ left: '50%', transform: 'translateX(-50%)' }}
-                      className="absolute text-sky-400 hover:text-sky-300 font-bold transition"
-                      title="Reset to 50% Default"
-                    >
-                      ▲ 50% Default
-                    </button>
-                    <span className="absolute right-0">100% (Clear)</span>
-                  </div>
-
-                  <div className="pt-2.5 border-t border-slate-800/80 flex items-center justify-between gap-3">
-                    <div>
-                      <span className="text-[11px] font-bold text-slate-200 block">
-                        Universal Overlay Transparency
-                      </span>
-                      <span className="text-[10px] text-slate-400">
-                        Flattens Opp/My Attacks rows, Toolbar, Matrix, Active Column &amp; Coach bar to match overall transparency while keeping highlighted pills vivid
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => handleSetUniversalOverlayTransparency(!universalOverlayTransparency)}
-                      className={`px-3 py-1 rounded-lg text-[11px] font-bold border transition shrink-0 ${
-                        universalOverlayTransparency
-                          ? 'bg-sky-500/25 border-sky-400 text-sky-300'
-                          : 'bg-slate-900 border-slate-700 text-slate-400'
-                      }`}
-                    >
-                      {universalOverlayTransparency ? 'Universal ON' : 'Universal OFF'}
-                    </button>
-                  </div>
-                </div>
-
-                {/* Swap In Opponent Pokémon (PvPoke Top 10 Meta & OCR Switch Simulator) */}
-                <div className="pt-4 border-t border-slate-800 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <Swords className="w-4 h-4 text-amber-400" />
-                      <div>
-                        <h4 className="text-xs font-bold text-white uppercase tracking-wider">
-                          Swap In Opponent (PvPoke Top 10)
-                        </h4>
-                        <p className="text-[10px] text-slate-400">
-                          Simulate in-battle swaps or OCR detection to test battle matrix & move timing updates.
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* League Switcher Tabs */}
-                  <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-[11px] scrollbar-none">
-                    <button
-                      onClick={() => setSelectedOpponentLeague('AUTO')}
-                      className={`px-2.5 py-1 rounded-lg font-bold border transition shrink-0 ${
-                        selectedOpponentLeague === 'AUTO'
-                          ? 'bg-sky-500/20 border-sky-400 text-sky-200 shadow-[0_0_8px_rgba(56,189,248,0.25)]'
-                          : 'bg-slate-950/60 border-slate-800 text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      Auto ({activePreset.league.includes('Spectral') ? 'Spectral' : activePreset.league.includes('Cauldron') ? 'Cauldron' : isBattleFrontierLeague(activePreset.league) ? 'BF Master' : activePreset.league.split(' ')[0]})
-                    </button>
-                    {(appCombatMode === 'show6' ? enabledShow6Leagues : enabledGblLeagues).map((lg) => (
-                      <button
-                        key={lg}
-                        onClick={() => setSelectedOpponentLeague(lg)}
-                        className={`px-2.5 py-1 rounded-lg font-bold border transition shrink-0 inline-flex items-center ${
-                          selectedOpponentLeague === lg
-                            ? 'bg-sky-500/20 border-sky-400 text-sky-200 shadow-[0_0_8px_rgba(56,189,248,0.25)]'
-                            : 'bg-slate-950/60 border-slate-800 text-slate-400 hover:text-slate-200'
-                        }`}
-                      >
-                        <MegaMetaText
-                          text={lg === 'MEGA MASTER LEAGUE' ? 'Mega ML' : formatLeagueDisplayLabel(lg)}
-                          iconHeightPx={11}
-                        />
-                      </button>
-                    ))}
-                  </div>
-
-                  {/* Quick Action Simulation Buttons */}
-                  <div className="flex items-center gap-2">
-                    <button
-                      onClick={handleStartBattle}
-                      className="flex-1 py-1.5 px-2 rounded-lg bg-red-500/20 hover:bg-red-500/30 border border-red-500/40 text-red-200 text-xs font-bold flex items-center justify-center gap-1.5 transition active:scale-[0.98]"
-                      title="Reset opponent team to test 1 Hz OCR scanning standby"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                      <span>Reset Opp (Test 1 Hz OCR)</span>
-                    </button>
-                    <button
-                      onClick={handleSwapNextBenchOpponent}
-                      disabled={scannedOpponents.length <= 1}
-                      className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition active:scale-[0.98] ${
-                        scannedOpponents.length > 1
-                          ? 'bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200'
-                          : 'bg-slate-800/40 border border-slate-700/40 text-slate-500 opacity-50 cursor-not-allowed'
-                      }`}
-                      title={scannedOpponents.length > 1 ? `Swap to bench: ${scannedOpponents[1]}` : 'Need >=2 scanned opponents to rotate'}
-                    >
-                      <Swords className="w-3.5 h-3.5" />
-                      <span>Swap Bench Opponent</span>
-                    </button>
-                  </div>
-
-                  {/* Top 10 PvPoke Opponents Grid */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-[310px] overflow-y-auto pr-1">
-                    {currentTopOpponents.map((mon) => {
-                      const isActiveLead = !isWaitingOpponent && scannedOpponents[0] === mon.name;
-                      const benchIdx = !isWaitingOpponent ? scannedOpponents.indexOf(mon.name) : -1;
-                      const isBench = benchIdx > 0;
-
-                      return (
-                        <button
-                          key={mon.name}
-                          onClick={() => handleSwapActiveOpponent(mon.name)}
-                          className={`p-2.5 rounded-xl border text-left transition flex flex-col justify-between gap-1.5 relative group ${
-                            isActiveLead
-                              ? 'bg-sky-500/20 border-sky-400 shadow-[0_0_12px_rgba(56,189,248,0.25)] ring-1 ring-sky-400/50'
-                              : isBench
-                              ? 'bg-amber-500/15 border-amber-400/50 hover:bg-amber-500/25'
-                              : 'bg-slate-950/60 border-slate-800/90 hover:border-slate-700 hover:bg-slate-900/80'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between w-full gap-1">
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <span className="text-[10px] font-black px-1.5 py-0.5 rounded bg-slate-800 text-amber-400 font-mono">
-                                #{mon.rank}
-                              </span>
-                              <span className="font-bold text-xs text-white truncate">
-                                {mon.name}
-                              </span>
-                            </div>
-                            {isActiveLead ? (
-                              <span className="text-[9px] font-extrabold bg-sky-400 text-slate-950 px-1.5 py-0.5 rounded uppercase tracking-wider shrink-0 animate-pulse">
-                                Active Lead
-                              </span>
-                            ) : isBench ? (
-                              <span className="text-[9px] font-bold bg-amber-400/30 text-amber-200 border border-amber-400/50 px-1.5 py-0.5 rounded shrink-0">
-                                Bench #{benchIdx + 1}
-                              </span>
-                            ) : (
-                              <span className="text-[9px] font-semibold text-slate-400 group-hover:text-sky-300 transition shrink-0">
-                                Swap In ▾
-                              </span>
-                            )}
-                          </div>
-
-                          <div className="flex items-center justify-between text-[10px] text-slate-300 w-full pt-1 border-t border-white/5">
-                            <span className="font-semibold text-amber-300">
-                              ⚡ {mon.fastTurns}t {mon.fastMove}
-                            </span>
-                            <span className="text-slate-400 truncate max-w-[125px] font-mono text-[9px]">
-                              {mon.chargedMoves.join(' + ')}
-                            </span>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-
-              {/* Show 6 Live Overlay AI: Known Opponent 6 Backline Predictor & Swap Picker (Strictly Constrained to Known Opponent 6) */}
-              {appCombatMode === 'show6' && show6LiveBacklinePrediction && (
-                <div className="bg-slate-900 border border-amber-500/50 rounded-2xl p-5 shadow-xl space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      {renderBattleFrontierLogo(20)}
-                      <div>
-                        <h3 className="font-extrabold text-sm text-amber-300">
-                          Show 6 AI • Known Opponent 6 Backline Predictor
-                        </h3>
-                        <p className="text-[10.5px] text-slate-400">
-                          AI predictions &amp; tactical swap/shield callouts are strictly constrained to the unrevealed Pokémon in Opponent&apos;s Known 6.
-                        </p>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('presets')}
-                      className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/50 text-amber-200 text-[10.5px] font-bold shrink-0"
-                    >
-                      Edit Opp 6 →
-                    </button>
-                  </div>
-
-                  {/* Known Opponent 6 Quick Swap-In Strip */}
-                  <div>
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
-                      Opponent&apos;s Known 6 Roster (Tap to Swap In / Reveal in Battle)
-                    </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-                      {show6LiveBacklinePrediction.knownOpponent6.map((monName, idx) => {
-                        const isRevealed =
-                          !isWaitingOpponent &&
-                          scannedOpponents.some((s) => s.toLowerCase() === monName.toLowerCase());
-                        const isActiveNow =
-                          !isWaitingOpponent && activeOpponentName.toLowerCase() === monName.toLowerCase();
-                        return (
-                          <button
-                            key={`${monName}-${idx}`}
-                            type="button"
-                            onClick={() => handleSwapActiveOpponent(monName)}
-                            className={`px-2.5 py-1.5 rounded-xl border text-left text-xs font-bold transition flex items-center justify-between gap-1 ${
-                              isActiveNow
-                                ? 'bg-sky-500/25 border-sky-400 text-sky-200 shadow-sm'
-                                : isRevealed
-                                ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200'
-                                : 'bg-slate-950/80 border-slate-800 text-slate-300 hover:border-amber-400/60 hover:text-amber-200'
-                            }`}
-                          >
-                            <span className="truncate">
-                              #{idx + 1} {monName}
-                            </span>
-                            <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-slate-900 shrink-0">
-                              {isActiveNow ? 'ACTIVE' : isRevealed ? 'SEEN' : 'UNSEEN'}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* AI Unrevealed Backline Pair Predictions */}
-                  <div className="p-3 rounded-xl bg-slate-950/90 border border-amber-500/30 space-y-2">
-                    <div className="text-[11px] font-bold text-amber-200">
-                      {show6LiveBacklinePrediction.tacticalSummary}
-                    </div>
-                    {show6LiveBacklinePrediction.mostLikelyPairs.length > 0 && (
-                      <div className="space-y-1.5 pt-1">
-                        {show6LiveBacklinePrediction.mostLikelyPairs.slice(0, 3).map((pair, pIdx) => (
-                          <div
-                            key={`${pair.backlineNames.join('-')}-${pIdx}`}
-                            className="p-2 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-between gap-2 text-[11px]"
-                          >
-                            <div>
-                              <span className="font-extrabold text-white">
-                                #{pIdx + 1} Predicted Backline: {pair.backlineNames.join(' + ')}
-                              </span>
-                              <span className="block text-[10px] text-slate-400">{pair.rationale}</span>
-                            </div>
-                            <span className="px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-400/50 text-amber-300 font-mono font-extrabold text-xs shrink-0">
-                              {pair.probabilityPct}%
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* Active Team Preset Summary Card */}
-              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl">
-                <div className="flex items-center justify-between mb-3">
-                  <div className="flex items-center gap-2">
-                    <Layers className="w-4 h-4 text-emerald-400" />
-                    <h3 className="font-bold text-sm text-white">
-                      {appCombatMode === 'show6' ? 'Active Show 6 Overlay Trio (Team of 3)' : 'Active Team Preset'}
-                    </h3>
-                  </div>
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                    {activePreset.league}
-                  </span>
-                </div>
-
-                <div className="text-xs font-semibold text-slate-200 mb-3">
-                  {activePreset.name}
-                </div>
-
-                <div className="space-y-2">
-                  {activePreset.pokemon.map((poke, index) => (
-                    <div
-                      key={poke.id || index}
-                      className="flex items-center justify-between p-2 rounded-xl bg-slate-950/60 border border-slate-800/80 text-xs"
-                    >
-                      <div className="flex items-center gap-2">
-                        <span className="w-5 h-5 rounded-full bg-slate-800 flex items-center justify-center font-bold text-[10px] text-slate-400">
-                          {index + 1}
-                        </span>
-                        <div>
-                          <span className="font-bold text-slate-200">{poke.name}</span>
-                          <span className="text-[10px] text-slate-400 ml-1.5 font-mono">CP {poke.cp}</span>
-                        </div>
-                      </div>
-                      <div className="text-[11px] text-slate-400 text-right">
-                        <span>{poke.fastMove}</span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                <div className="mt-4 pt-3 border-t border-slate-800 flex justify-between items-center text-xs">
-                  <span className="text-slate-400">Want to add more teams?</span>
-                  <button
-                    onClick={() => setActiveTab('presets')}
-                    className="text-sky-400 hover:text-sky-300 font-semibold flex items-center gap-1"
-                  >
-                    <span>Manage Presets</span>
-                    <span>→</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Real-time Math Breakdown Card */}
-              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl text-xs space-y-3">
-                <h4 className="font-bold text-slate-200 flex items-center gap-1.5">
-                  <Info className="w-4 h-4 text-sky-400" />
-                  <span>Calculated Overlay Values</span>
-                </h4>
-                <div className="grid grid-cols-2 gap-2 text-slate-300">
-                  <div className="p-2 rounded bg-slate-950/60 border border-slate-800">
-                    <span className="text-[10px] text-slate-400 block">Fast Move Alignment</span>
-                    <strong className="text-white text-xs">{userFastTurns}t vs {oppFastTurns}t</strong>
-                  </div>
-                  <div className="p-2 rounded bg-slate-950/60 border border-slate-800">
-                    <span className="text-[10px] text-slate-400 block">Optimal Zero-Sneak Throws</span>
-                    <strong className="text-emerald-400 text-xs">{turnAlignInfo.optimalThrowText}</strong>
-                  </div>
-                </div>
-                <p className="text-[11px] text-slate-400 leading-relaxed">
-                  {turnAlignInfo.explanation}
-                </p>
-              </div>
-
-            </div>
-          </div>
-          </>
         )}
 
         {/* =========================================================================
@@ -13135,24 +9825,34 @@ export default function App() {
               </div>
             )}
 
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xl">
               <div>
-                <h2 className="text-xl font-bold text-white flex items-center gap-2">
-                  <Layers className="w-5 h-5 text-sky-400" />
+                <h2 className="text-lg sm:text-xl font-bold text-white flex items-center gap-2 flex-wrap">
+                  <Layers className="w-5 h-5 text-sky-400 shrink-0" />
                   <span>
                     {appCombatMode === 'show6'
-                      ? 'Show 6 Overlay Trios (Saved Teams of 3 for Floating HUD)'
+                      ? 'Show 6 Overlay Trios'
                       : 'Custom GBL Team Presets'}
                   </span>
+                  <button
+                    type="button"
+                    onClick={() => handleSetAppCombatMode(appCombatMode === 'show6' ? 'gbl' : 'show6')}
+                    title="Click to switch between Standard GBL (Blind 3) and Show 6 (Battle Frontier)"
+                    className={`px-2.5 py-0.5 rounded-xl border text-[11px] font-extrabold inline-flex items-center gap-1 transition cursor-pointer ${
+                      appCombatMode === 'show6'
+                        ? 'bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/60 text-amber-200'
+                        : 'bg-sky-500/20 hover:bg-sky-500/30 border-sky-400/60 text-sky-200'
+                    }`}
+                  >
+                    <span>{appCombatMode === 'show6' ? '🏛️ Show 6 Mode' : '🛡️ GBL Blind 3 Mode'}</span>
+                    <ArrowLeftRight className="w-3 h-3 opacity-80" />
+                  </button>
                 </h2>
                 <p className="text-xs text-slate-400 mt-1">
-                  Drag cards by the grip handle (or use ↑/↓) to rearrange team order. Type any Pokémon base name in the Team Builder to autocomplete Base, Shadow, and Alternate Forms with PvPoke rankings moves!
+                  Drag cards or use ↑/↓ to reorder teams synced across Android &amp; PC. Add custom coaching notes directly on any Team Card or in the Team Editor.
                 </p>
                 <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-emerald-400 font-semibold">
                   <span>✓ {pvPokeSyncStatus}</span>
-                  <span className="px-2 py-0.5 rounded-md bg-sky-500/15 border border-sky-500/40 text-sky-300 font-mono">
-                    ⚡ Precomputed 9x9 Matrix: Top {precomputed9x9State.metaDepth} {precomputed9x9State.league} Meta ({precomputed9x9State.totalCellsComputed} cells in {precomputed9x9State.elapsedMs}ms)
-                  </span>
                 </div>
               </div>
               <div className="flex items-center gap-2 shrink-0 flex-wrap">
@@ -13164,7 +9864,7 @@ export default function App() {
                       handleGenerateAntiMetaTeams();
                     }
                   }}
-                  className={`py-2.5 px-3.5 rounded-xl border font-bold text-xs flex items-center gap-1.5 transition ${
+                  className={`py-2 px-3 rounded-xl border font-bold text-xs flex items-center gap-1.5 transition cursor-pointer ${
                     showAntiMetaBuilder
                       ? 'bg-purple-600/25 border-purple-400 text-purple-200 shadow-lg shadow-purple-500/10'
                       : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-purple-300'
@@ -13172,11 +9872,11 @@ export default function App() {
                   title="Generate Best 5 ABB and Best 5 ABC Anti-Meta Teams featuring 0, 1, or 2 Pokémon"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
-                  <span>Anti-Meta Team Builder</span>
+                  <span>Anti-Meta Builder</span>
                 </button>
                 <button
                   onClick={() => setShowTeamsTrashModal(true)}
-                  className="py-2.5 px-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-amber-300 font-bold text-xs flex items-center gap-1.5 transition"
+                  className="py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-amber-300 font-bold text-xs flex items-center gap-1.5 transition cursor-pointer"
                   title="Restore accidentally deleted team presets"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
@@ -13191,18 +9891,18 @@ export default function App() {
                 <button
                   onClick={handleManualPvPokeSync}
                   disabled={isSyncingPvPoke}
-                  className="py-2.5 px-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sky-300 font-bold text-xs flex items-center gap-1.5 transition"
+                  className="py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sky-300 font-bold text-xs flex items-center gap-1.5 transition cursor-pointer"
                   title="Fetch latest PvPoke gamemaster.json + selected league rankings JSONs"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${isSyncingPvPoke ? 'animate-spin' : ''}`} />
-                  <span>{isSyncingPvPoke ? 'Syncing Rankings...' : 'Sync PvPoke + Rankings'}</span>
+                  <span>{isSyncingPvPoke ? 'Syncing...' : 'Sync PvPoke'}</span>
                 </button>
                 <button
                   onClick={openCreatePresetModal}
-                  className="py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-bold text-xs flex items-center gap-2 shadow-lg shadow-emerald-600/25 transition shrink-0"
+                  className="py-2 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-bold text-xs flex items-center gap-1.5 shadow-lg shadow-emerald-600/25 transition shrink-0 cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
-                  <span>Create New Preset</span>
+                  <span>New Preset</span>
                 </button>
               </div>
             </div>
@@ -14107,10 +10807,13 @@ export default function App() {
                     </div>
                     <button
                       type="button"
-                      onClick={() => setActiveTab('settings')}
-                      className="text-[11px] font-bold text-purple-300 hover:text-purple-200 underline shrink-0"
+                      onClick={() => {
+                        setIsMetaSettingsOpen(true);
+                        setActiveTab('meta');
+                      }}
+                      className="text-[11px] font-bold text-purple-300 hover:text-purple-200 underline shrink-0 cursor-pointer"
                     >
-                      ⚙️ + Pin PvPoke Limited Metas in Settings
+                      ⚙️ + Pin PvPoke Limited Metas in Meta
                     </button>
                   </div>
 
@@ -14185,8 +10888,8 @@ export default function App() {
               );
             })()}
 
-            {/* Presets Grid (Unified Anti-Meta Generator Look & Feel + Key Wins / Threats / Core Breakers Summary) */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            {/* Presets Grid (5-Zone DVR-Style Responsive Card + Custom Coaching Advice) */}
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
               {(() => {
                 const presetsAiTimelineById = new Map<string, BattleTimelineEvent[]>();
                 aiTrainingLogs.forEach((rec) => {
@@ -14321,7 +11024,7 @@ export default function App() {
                       setDraggedPresetIndex(null);
                       setDragOverPresetIndex(null);
                     }}
-                    className={`rounded-2xl p-5 border transition-all flex flex-col justify-between cursor-grab active:cursor-grabbing space-y-3 ${
+                    className={`rounded-2xl p-4 sm:p-5 border transition-all flex flex-col justify-between gap-3 ${
                       isDragged ? 'opacity-45 scale-[0.98]' : ''
                     } ${
                       isDragOver
@@ -14332,14 +11035,45 @@ export default function App() {
                     }`}
                   >
                     <div className="space-y-3">
-                      <div className="flex items-start justify-between gap-2">
+                      {/* ZONE 1: Clean Card Header (Grip + Title + Sprites + Meta/BR Pills) */}
+                      <div className="space-y-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className="text-slate-500 hover:text-slate-300 cursor-grab active:cursor-grabbing p-0.5 rounded shrink-0"
+                              title="Drag to rearrange team preset order"
+                            >
+                              <GripVertical className="w-4 h-4" />
+                            </span>
+                            <h3 className="font-extrabold text-sm sm:text-base text-white truncate" title={preset.name}>
+                              {preset.name}
+                            </h3>
+                            {isSelected && (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-300 bg-emerald-500/15 px-2 py-0.5 rounded-full border border-emerald-500/40 shrink-0">
+                                <Check className="w-3 h-3" />
+                                <span>Active</span>
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <div className="hidden sm:flex items-center gap-0.5" aria-label="Team Pokémon Sprites">
+                              {preset.pokemon.slice(0, 3).map((member, sIdx) => (
+                                <PokemonSprite
+                                  key={member.id || `${preset.id}-spr-${sIdx}-${member.name}`}
+                                  name={member.name}
+                                  size={22}
+                                />
+                              ))}
+                            </div>
+                            <span
+                              className={`text-[10px] font-mono font-extrabold px-2 py-0.5 rounded border ${leadTierInfo.colorClass}`}
+                            >
+                              Lead {leadBr}
+                            </span>
+                          </div>
+                        </div>
+
                         <div className="flex items-center gap-1.5 flex-wrap">
-                          <span
-                            className="text-slate-500 hover:text-slate-300 cursor-grab active:cursor-grabbing p-0.5 rounded"
-                            title="Drag to rearrange team preset order"
-                          >
-                            <GripVertical className="w-4 h-4" />
-                          </span>
                           {assignedMetas.length > 1 ? (
                             <button
                               type="button"
@@ -14378,7 +11112,7 @@ export default function App() {
                                 setPresets((prev) => prev.map((p) => (p.id === preset.id ? nextPreset : p)));
                               }}
                               title="Click to cycle active meta for this multi-meta team"
-                              className={`text-[10px] font-bold px-2 py-0.5 rounded border uppercase transition hover:brightness-125 ${
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded border uppercase transition hover:brightness-125 cursor-pointer ${
                                 preset.league === 'MEGA MASTER LEAGUE'
                                   ? 'bg-fuchsia-500/15 text-fuchsia-300 border-fuchsia-500/30'
                                   : preset.league === 'MASTER LEAGUE'
@@ -14405,7 +11139,7 @@ export default function App() {
                                   : 'bg-sky-500/15 text-sky-300 border-sky-400/30'
                               }`}
                             >
-                              <MegaMetaText text={preset.league} iconHeightPx={11} />
+                              <MegaMetaText text={formatLeagueDisplayLabel(preset.league)} iconHeightPx={11} />
                             </span>
                           )}
                           <span
@@ -14423,7 +11157,7 @@ export default function App() {
                             Core BR {machBr}
                           </span>
                           <span className="text-[10px] text-emerald-400 font-semibold">
-                            Beats {topWinsCount}/{totalMetaDepth} Top Meta
+                            Beats {topWinsCount}/{totalMetaDepth}
                           </span>
                           {wlSummary && (
                             <span className="text-[10px] font-bold px-2 py-0.5 rounded border bg-sky-500/15 text-sky-300 border-sky-400/30 inline-flex items-center gap-1 flex-wrap">
@@ -14433,100 +11167,6 @@ export default function App() {
                               )}
                             </span>
                           )}
-                        </div>
-
-                        <div className="flex items-center gap-1 shrink-0 flex-wrap justify-end">
-                          <button
-                            type="button"
-                            disabled={visIdx === 0}
-                            onClick={() => {
-                              const targetPrev = visibleList[visIdx - 1]?.preset;
-                              if (targetPrev) handleMovePresetById(preset.id, targetPrev.id);
-                            }}
-                            className="p-1 rounded bg-slate-800/80 hover:bg-slate-700 text-slate-300 disabled:opacity-30 disabled:cursor-not-allowed transition"
-                            title="Move Team Up"
-                          >
-                            <ArrowUp className="w-3 h-3" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={visIdx === visibleList.length - 1}
-                            onClick={() => {
-                              const targetNext = visibleList[visIdx + 1]?.preset;
-                              if (targetNext) handleMovePresetById(preset.id, targetNext.id);
-                            }}
-                            className="p-1 rounded bg-slate-800/80 hover:bg-slate-700 text-slate-300 disabled:opacity-30 disabled:cursor-not-allowed transition"
-                            title="Move Team Down"
-                          >
-                            <ArrowDown className="w-3 h-3" />
-                          </button>
-                          {isSelected ? (
-                            <span className="flex items-center gap-1 text-[11px] font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
-                              <Check className="w-3 h-3" />
-                              <span>Active</span>
-                            </span>
-                          ) : (
-                            <button
-                              onClick={() => setSelectedPresetId(preset.id)}
-                              className="text-xs text-sky-400 hover:text-white font-semibold px-2 py-0.5 rounded bg-slate-800 hover:bg-sky-600 border border-slate-700 transition"
-                            >
-                              Select
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => handleAutoDetectSavedPreset(preset.id)}
-                            className="text-[11px] text-amber-300 hover:text-slate-950 font-bold px-2 py-0.5 rounded bg-amber-500/15 hover:bg-amber-400 border border-amber-500/40 transition"
-                            title="Auto-Detect Style (ABB/ABC/DUO), move Safe Swap to Slot 2, and refresh Key Wins / Threats / Core Breakers summary"
-                          >
-                            ⚡ Auto-Detect
-                          </button>
-                          {arch === 'DUO' && (
-                            <button
-                              type="button"
-                              onClick={() => handleSwapSavedPresetSlots(preset.id, 0, 2)}
-                              className="text-[11px] text-emerald-300 hover:text-slate-950 font-bold px-2 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-400 border border-emerald-500/40 transition"
-                              title="Duo-Core Yin & Yang Swap: Swap Slot 1 (Core 1 Lead) and Slot 3 (Core 2 Co-Core) to adapt to meta changes"
-                            >
-                              ☯️ Swap 1⇄3
-                            </button>
-                          )}
-                          <button
-                            onClick={() => openEditPresetModal(preset)}
-                            className="text-xs text-white font-bold px-2.5 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 transition"
-                            title="Edit Team, Moves, IVs, CP, or Clone / Cross-Mode Copy inside the Editor"
-                          >
-                            ✎ Edit / Clone
-                          </button>
-                          <button
-                            onClick={() => handleDeletePreset(preset.id)}
-                            className="text-slate-400 hover:text-rose-400 p-1 rounded hover:bg-rose-500/10 transition"
-                            title="Delete Preset"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <h3 className="font-bold text-base text-white">
-                          {preset.name}
-                        </h3>
-                        <div className="flex items-center gap-2 shrink-0">
-                          <div className="flex items-center gap-1 shrink-0" aria-label="Team Pokémon Sprites">
-                            {preset.pokemon.slice(0, 3).map((member, sIdx) => (
-                              <PokemonSprite
-                                key={member.id || `${preset.id}-spr-${sIdx}-${member.name}`}
-                                name={member.name}
-                                size={26}
-                              />
-                            ))}
-                          </div>
-                          <span
-                            className={`text-[10px] font-mono font-extrabold px-2 py-0.5 rounded border ${leadTierInfo.colorClass}`}
-                          >
-                            Lead BR: {leadBr} ({leadTierInfo.tier})
-                          </span>
                         </div>
                       </div>
 
@@ -14623,7 +11263,7 @@ export default function App() {
                         </div>
                       )}
 
-                      {/* 3 Team Slots (Clean Summary: Role, Pokemon Name & IVs/CP only) */}
+                      {/* ZONE 2: 3 Team Slots */}
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                         {preset.pokemon.map((member, index) => {
                           const roleTag =
@@ -14655,7 +11295,7 @@ export default function App() {
                           return (
                             <div
                               key={member.id || index}
-                              className="p-2.5 rounded-lg border bg-slate-900/90 border-slate-800"
+                              className="p-2.5 rounded-xl border bg-slate-900/90 border-slate-800"
                             >
                               <div className="flex items-center justify-between gap-1">
                                 <span className="text-[10px] font-bold text-slate-400">{roleTag}</span>
@@ -14663,27 +11303,30 @@ export default function App() {
                                   {slotMetricBr} BR
                                 </span>
                               </div>
-                              <div className="font-bold text-xs text-white mt-1 truncate">
-                                <MegaMetaText text={effMember.name} iconHeightPx={11} />
-                                {megaBadgeTxt && (
-                                  <span
-                                    className={`ml-1 text-[9px] font-mono font-bold ${
-                                      isMegaActivePool ? 'text-fuchsia-300' : 'text-purple-300'
-                                    }`}
-                                  >
-                                    [<MegaMetaText text={megaBadgeTxt} iconHeightPx={9} />]
-                                  </span>
-                                )}
-                                {slotPlusMove && (
-                                  <span
-                                    className={`ml-1 text-[9px] font-mono font-bold ${
-                                      (member.plusMoveLevel ?? 4) <= 0 ? 'text-slate-400' : 'text-amber-300'
-                                    }`}
-                                  >
-                                    [+ {slotPlusMove}{' '}
-                                    {(member.plusMoveLevel ?? 4) <= 0 ? 'Off' : `Lv${member.plusMoveLevel ?? 4}`}]
-                                  </span>
-                                )}
+                              <div className="font-bold text-xs text-white mt-1 flex items-center gap-1.5 min-w-0">
+                                <PokemonSprite name={effMember.name} size={20} />
+                                <span className="truncate">
+                                  <MegaMetaText text={effMember.name} iconHeightPx={11} />
+                                  {megaBadgeTxt && (
+                                    <span
+                                      className={`ml-1 text-[9px] font-mono font-bold ${
+                                        isMegaActivePool ? 'text-fuchsia-300' : 'text-purple-300'
+                                      }`}
+                                    >
+                                      [<MegaMetaText text={megaBadgeTxt} iconHeightPx={9} />]
+                                    </span>
+                                  )}
+                                  {slotPlusMove && (
+                                    <span
+                                      className={`ml-1 text-[9px] font-mono font-bold ${
+                                        (member.plusMoveLevel ?? 4) <= 0 ? 'text-slate-400' : 'text-amber-300'
+                                      }`}
+                                    >
+                                      [+ {slotPlusMove}{' '}
+                                      {(member.plusMoveLevel ?? 4) <= 0 ? 'Off' : `Lv${member.plusMoveLevel ?? 4}`}]
+                                    </span>
+                                  )}
+                                </span>
                               </div>
                               <div className="flex items-center justify-between gap-1 mt-1 pt-1 border-t border-slate-800/60 text-[9.5px] font-mono">
                                 {member.ivs ? (
@@ -14698,7 +11341,7 @@ export default function App() {
                         })}
                       </div>
 
-                      {/* Key Wins, Key Threats & Core Breakers Summary Breakdown (No moveset/description clutter) */}
+                      {/* ZONE 3: Key Wins, Key Threats & Core Breakers */}
                       <div className="text-[10px] pt-1.5 border-t border-slate-900">
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
                           <div className="bg-emerald-950/25 border border-emerald-500/30 rounded-lg px-2 py-1">
@@ -14734,12 +11377,13 @@ export default function App() {
                         </div>
                       </div>
 
+                      {/* ZONE 4: Auto Strategy Playbook + Custom Coaching Advice */}
                       {teamPlaybook && (() => {
                         const isPbExpanded =
                           playbookExpandedByPreset[preset.id] ??
                           (isSelected && teamPlaybook.windowBattlesCount >= 3);
                         return (
-                          <div className="rounded-lg border border-sky-500/35 bg-slate-950/90 p-2.5 space-y-1.5 text-[10px]">
+                          <div className="rounded-xl border border-sky-500/35 bg-slate-950/90 p-2.5 space-y-1.5 text-[10px]">
                             <button
                               type="button"
                               onClick={(e) => {
@@ -14749,7 +11393,7 @@ export default function App() {
                                   [preset.id]: !isPbExpanded
                                 }));
                               }}
-                              className="w-full flex items-center justify-between gap-2 text-left"
+                              className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
                             >
                               <span className="font-extrabold text-sky-300">
                                 {teamPlaybook.headerSummaryLabel}
@@ -14786,6 +11430,169 @@ export default function App() {
                           </div>
                         );
                       })()}
+
+                      {/* Inline Custom Coaching Advice (Bidirectionally Synced with Android Team Card & Pre-Battle HUD) */}
+                      <div className="rounded-xl border border-amber-500/30 bg-slate-900/70 p-2.5 space-y-1.5 text-[10.5px]">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-extrabold text-amber-300">
+                            📝 Custom Coaching Advice
+                          </span>
+                          {editingCoachNotePresetId !== preset.id && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setEditingCoachNotePresetId(preset.id);
+                                setEditingCoachNoteDraft(preset.customCoachingAdvice || '');
+                              }}
+                              className="px-2 py-0.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 text-amber-200 text-[10px] font-bold transition cursor-pointer"
+                            >
+                              {preset.customCoachingAdvice?.trim() ? '✏️ Edit Note' : '+ Add Note'}
+                            </button>
+                          )}
+                        </div>
+                        {editingCoachNotePresetId === preset.id ? (
+                          <div className="space-y-1.5" onClick={(e) => e.stopPropagation()}>
+                            <textarea
+                              rows={2}
+                              maxLength={500}
+                              value={editingCoachNoteDraft}
+                              onChange={(e) => setEditingCoachNoteDraft(e.target.value)}
+                              placeholder="Type custom lead strategy, bait rules, shield plan..."
+                              className="w-full bg-slate-950 border border-amber-400/60 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-slate-500 outline-none resize-y"
+                            />
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                              <span className="text-[9.5px] font-mono text-slate-400">
+                                {editingCoachNoteDraft.length}/500 • Syncs to D1 &amp; Android HUD
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                {editingCoachNoteDraft.trim() && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      handleSaveTeamCustomCoachingAdvice(preset.id, '');
+                                      setEditingCoachNotePresetId(null);
+                                      setEditingCoachNoteDraft('');
+                                    }}
+                                    className="px-2 py-1 rounded-lg bg-rose-950/70 hover:bg-rose-900 border border-rose-500/40 text-rose-200 text-[10px] font-bold cursor-pointer"
+                                  >
+                                    Clear
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingCoachNotePresetId(null);
+                                    setEditingCoachNoteDraft('');
+                                  }}
+                                  className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[10px] font-bold cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    handleSaveTeamCustomCoachingAdvice(preset.id, editingCoachNoteDraft);
+                                    setEditingCoachNotePresetId(null);
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-[10px] font-extrabold cursor-pointer"
+                                >
+                                  Save Note
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        ) : preset.customCoachingAdvice?.trim() ? (
+                          <p className="text-[11px] text-slate-200 leading-relaxed whitespace-pre-wrap break-words">
+                            {preset.customCoachingAdvice}
+                          </p>
+                        ) : (
+                          <p className="text-[10px] text-slate-500 italic">
+                            No custom coaching note yet — tap + Add Note to pin tactics to this Team Card &amp; Android Pre-Battle HUD.
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* ZONE 5: Dedicated Footer Action Bar */}
+                    <div className="pt-2.5 border-t border-slate-800/80 flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-1">
+                        {isSelected ? (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-400 bg-emerald-500/10 px-2.5 py-1 rounded-lg border border-emerald-500/25">
+                            <Check className="w-3 h-3" />
+                            <span>Active</span>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedPresetId(preset.id)}
+                            className="text-xs text-sky-300 hover:text-white font-bold px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-sky-600 border border-slate-700 transition cursor-pointer"
+                          >
+                            Select
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={visIdx === 0}
+                          onClick={() => {
+                            const targetPrev = visibleList[visIdx - 1]?.preset;
+                            if (targetPrev) handleMovePresetById(preset.id, targetPrev.id);
+                          }}
+                          className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 disabled:opacity-30 disabled:cursor-not-allowed transition cursor-pointer"
+                          title="Move Team Up"
+                        >
+                          <ArrowUp className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={visIdx === visibleList.length - 1}
+                          onClick={() => {
+                            const targetNext = visibleList[visIdx + 1]?.preset;
+                            if (targetNext) handleMovePresetById(preset.id, targetNext.id);
+                          }}
+                          className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 disabled:opacity-30 disabled:cursor-not-allowed transition cursor-pointer"
+                          title="Move Team Down"
+                        >
+                          <ArrowDown className="w-3 h-3" />
+                        </button>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <button
+                          type="button"
+                          onClick={() => handleAutoDetectSavedPreset(preset.id)}
+                          className="text-[11px] text-amber-300 hover:text-slate-950 font-bold px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-400 border border-amber-500/40 transition cursor-pointer"
+                          title="Auto-Detect Style (ABB/ABC/DUO), move Safe Swap to Slot 2, and refresh summary"
+                        >
+                          ⚡ Auto-Detect
+                        </button>
+                        {arch === 'DUO' && (
+                          <button
+                            type="button"
+                            onClick={() => handleSwapSavedPresetSlots(preset.id, 0, 2)}
+                            className="text-[11px] text-emerald-300 hover:text-slate-950 font-bold px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-400 border border-emerald-500/40 transition cursor-pointer"
+                            title="Duo-Core Swap: Swap Slot 1 (Lead) and Slot 3 (Co-Core)"
+                          >
+                            ☯️ Swap 1⇄3
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => openEditPresetModal(preset)}
+                          className="text-xs text-white font-bold px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 transition cursor-pointer"
+                          title="Edit Team, Moves, IVs, CP, Custom Advice, or Clone / Cross-Mode Copy"
+                        >
+                          ✎ Edit / Clone
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeletePreset(preset.id)}
+                          className="text-slate-400 hover:text-rose-400 p-1.5 rounded-lg bg-slate-900 hover:bg-rose-500/10 border border-slate-800 transition cursor-pointer"
+                          title="Delete Preset"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
                   </div>
                 );
@@ -16510,6 +13317,25 @@ export default function App() {
                       )}
                     </div>
 
+                    <div className="pt-2 border-t border-slate-800 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="text-xs font-bold text-amber-300">
+                          📝 Custom Coaching Advice (Synced to Android HUD &amp; Pre-Battle Card)
+                        </label>
+                        <span className="text-[10px] font-mono text-slate-400">
+                          {newPresetCustomCoachingAdvice.length}/500
+                        </span>
+                      </div>
+                      <textarea
+                        rows={2}
+                        maxLength={500}
+                        value={newPresetCustomCoachingAdvice}
+                        onChange={(e) => setNewPresetCustomCoachingAdvice(e.target.value)}
+                        placeholder="Optional custom notes: lead alignment rules, safe-swap bait sequence, shield conditions..."
+                        className="w-full bg-slate-950 border border-slate-700 focus:border-amber-400 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 outline-none resize-y"
+                      />
+                    </div>
+
                     <div className="flex justify-end gap-3 pt-3 border-t border-slate-800">
                       <button
                         type="button"
@@ -16533,2729 +13359,6 @@ export default function App() {
                 </div>
               </div>
             )}
-          </div>
-        )}
-
-        {/* =========================================================================
-            PAGE 2: DEDICATED OVERLAY & DATABASE SETTINGS PAGE
-           ========================================================================= */}
-        {activeTab === 'settings' && (
-          <div className="max-w-3xl mx-auto space-y-5">
-            {/* 3-Page Quick Switcher Banner (Teams • Battle Log • Settings) */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-xl">
-              <div>
-                <h2 className="text-lg font-bold text-white flex items-center gap-2">
-                  <Settings className="w-5 h-5 text-sky-400" />
-                  <span>Overlay &amp; Database Settings</span>
-                </h2>
-                <p className="text-xs text-slate-400">
-                  Reorganized v3.02 layout: Theme, Overlay Size &amp; Background Transparency grouped at the top.
-                </p>
-              </div>
-              <div className="flex items-center gap-1.5 bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs font-bold shrink-0">
-                <button
-                  onClick={() => setActiveTab('presets')}
-                  className="px-3 py-1.5 rounded-lg text-slate-400 hover:text-white transition"
-                >
-                  ⚔️ Teams
-                </button>
-                <button
-                  onClick={() => setActiveTab('battle_log')}
-                  className="px-3 py-1.5 rounded-lg text-slate-400 hover:text-white transition"
-                >
-                  📜 Battle Log
-                </button>
-                <button
-                  onClick={() => setActiveTab('settings')}
-                  className="px-3 py-1.5 rounded-lg bg-sky-500 text-white shadow-sm"
-                >
-                  ⚙️ Settings
-                </button>
-              </div>
-            </div>
-
-            {/* ===================================================================
-                CARD 0 (v5.00): APP COMBAT MODE TOGGLE (STANDARD GBL vs SHOW 6)
-               =================================================================== */}
-            <div
-              className={`border rounded-2xl p-5 shadow-xl space-y-4 ${
-                appCombatMode === 'show6'
-                  ? 'bg-gradient-to-br from-amber-950/60 via-slate-900 to-slate-950 border-amber-500/50'
-                  : 'bg-slate-900 border-slate-800'
-              }`}
-            >
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-3">
-                <div>
-                  <span className="text-sm font-extrabold text-amber-300 flex items-center gap-2">
-                    <span>{appCombatMode === 'show6' ? '🏛️' : '🛡️'} App Combat Mode (Standard GBL vs. Show 6 BF)</span>
-                    <span className="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-amber-200 text-[10px] font-mono">
-                      v6.26
-                    </span>
-                  </span>
-                  <span className="text-xs text-slate-400 block mt-0.5">
-                    Switch between <strong>Standard GBL (Blind 3 PvP)</strong> and <strong>Show 6 (BF / Pick-3)</strong>. Show 6 Mode features its own independent Battle Logs, Teams of 6 &amp; Teams of 3 storage, Dual Show 6 Team Builders, and Known-Opponent-6 AI backline constraints.
-                  </span>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  {appCombatMode === 'show6'
-                    ? renderBattleFrontierLogo('w-8 h-8 shrink-0')
-                    : renderGblModeLogo('w-8 h-8 shrink-0')}
-                  <span
-                    className={`px-2.5 py-1 rounded-xl text-xs font-extrabold border font-mono ${
-                      appCombatMode === 'show6'
-                        ? 'bg-amber-500/20 border-amber-400/60 text-amber-200'
-                        : 'bg-sky-500/20 border-sky-400/60 text-sky-200'
-                    }`}
-                  >
-                    {appCombatMode === 'show6' ? 'SHOW 6 ACTIVE' : 'STANDARD GBL ACTIVE'}
-                  </span>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <button
-                  type="button"
-                  onClick={() => handleSetAppCombatMode('gbl')}
-                  className={`p-3.5 rounded-xl border text-left transition flex items-start gap-3 ${
-                    appCombatMode === 'gbl'
-                      ? 'bg-sky-950/70 border-sky-400 text-white shadow-lg shadow-sky-900/20'
-                      : 'bg-slate-950/80 border-slate-800 text-slate-400 hover:text-slate-200 hover:border-slate-700'
-                  }`}
-                >
-                  {renderGblModeLogo('w-8 h-8 shrink-0 mt-0.5')}
-                  <div>
-                    <div className="text-xs font-extrabold text-sky-300 flex items-center gap-1.5">
-                      <span>🛡️ Standard GBL Mode (Blind 3 PvP)</span>
-                      {appCombatMode === 'gbl' && (
-                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-sky-500/30 text-sky-200 font-mono">ACTIVE</span>
-                      )}
-                    </div>
-                    <p className="text-[11px] text-slate-400 mt-1">
-                      Standard GO Battle League blind 3v3 teams, Top-50 meta backline predictor, and standard GBL battle logs.
-                    </p>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleSetAppCombatMode('show6')}
-                  className={`p-3.5 rounded-xl border text-left transition flex items-start gap-3 ${
-                    appCombatMode === 'show6'
-                      ? 'bg-amber-950/70 border-amber-400 text-white shadow-lg shadow-amber-900/20'
-                      : 'bg-slate-950/80 border-slate-800 text-slate-400 hover:text-slate-200 hover:border-slate-700'
-                  }`}
-                >
-                  {renderBattleFrontierLogo('w-8 h-8 shrink-0 mt-0.5')}
-                  <div>
-                    <div className="text-xs font-extrabold text-amber-300 flex items-center gap-1.5">
-                      <span>🏛️ Show 6 Mode (BF / Pick-3)</span>
-                      {appCombatMode === 'show6' && (
-                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-500/30 text-amber-200 font-mono">ACTIVE</span>
-                      )}
-                    </div>
-                    <p className="text-[11px] text-slate-400 mt-1">
-                      Stores Teams of 6 &amp; Teams of 3, 6v6 Pick-3 Optimizer (3 ABB / 3 ABC / 3 Duo-Core), Blind Show 6 Roster Builder, independent Show 6 logs, and Known-Opponent-6 AI predictions.
-                    </p>
-                  </div>
-                </button>
-              </div>
-            </div>
-
-            {/* ===================================================================
-                CARD 1 (TOP): APP & OVERLAY THEME, SIZE & TRANSPARENCY
-               =================================================================== */}
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl space-y-5">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-3">
-                <div>
-                  <span className="text-sm font-bold text-sky-400 block">
-                    🎨 App &amp; Overlay Theme, Size &amp; Transparency
-                  </span>
-                  <span className="text-xs text-slate-400">
-                    Themes the main app and subtly accents the floating HUD border &amp; header while keeping all tactical damage, shield, and timer colors untouched.
-                  </span>
-                </div>
-                {/* 5-Dot Live Theme Swatch Preview */}
-                <div className="flex items-center gap-1.5 shrink-0 bg-slate-950 px-3 py-1.5 rounded-xl border border-slate-800">
-                  <span
-                    className="w-4 h-4 rounded-full border border-white/25"
-                    style={{ backgroundColor: activeTheme.bgHex }}
-                    title="App Background"
-                  />
-                  <span
-                    className="w-4 h-4 rounded-full border border-white/25"
-                    style={{ backgroundColor: activeTheme.cardHex }}
-                    title="Card Surface"
-                  />
-                  <span
-                    className="w-4 h-4 rounded-full border border-white/25"
-                    style={{ backgroundColor: activeTheme.accentHex }}
-                    title="Primary Accent"
-                  />
-                  <span
-                    className="w-4 h-4 rounded-full border border-white/25"
-                    style={{ backgroundColor: activeTheme.accentSecondaryHex }}
-                    title="Secondary Accent"
-                  />
-                  <span
-                    className="w-4 h-4 rounded-full border border-white/25"
-                    style={{ backgroundColor: activeTheme.textPrimaryHex }}
-                    title="Primary Text"
-                  />
-                </div>
-              </div>
-
-              {/* Theme Selector Dropdown + Quick Grid */}
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-bold text-white">
-                    Select Theme (11 Curated WCAG-AA Themes • Syncs Across All Devices)
-                  </label>
-                  <span className="text-[11px] font-mono font-bold" style={{ color: activeTheme.accentHex }}>
-                    {activeTheme.name}
-                  </span>
-                </div>
-                <select
-                  value={appThemeId}
-                  onChange={(e) => handleSetAppThemeId(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-xs font-bold text-white cursor-pointer"
-                >
-                  {WEB_APP_THEMES.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name}
-                    </option>
-                  ))}
-                </select>
-                <p className="text-[11px] text-slate-400 font-mono">{activeTheme.description}</p>
-              </div>
-
-              {/* Background Emblem Watermark Toggle */}
-              <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-950 border border-slate-800">
-                <div>
-                  <span className="text-xs font-bold text-white block">
-                    Show Transparent HUD Emblem Watermark
-                  </span>
-                  <span className="text-[11px] text-slate-400">
-                    Displays a translucent tactical HUD reticle &amp; theme crest watermark (including the Duel Scope multi-logo overlay emblem) behind semi-transparent app cards.
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handleSetShowThemeWatermark(!showThemeWatermark)}
-                  className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition shrink-0 ${
-                    showThemeWatermark
-                      ? 'bg-sky-500/25 border-sky-400 text-sky-300'
-                      : 'bg-slate-900 border-slate-700 text-slate-400'
-                  }`}
-                >
-                  {showThemeWatermark ? 'Watermark ON' : 'Watermark OFF'}
-                </button>
-              </div>
-
-              {/* Overlay Size Slider (Grouped inside Card 1) */}
-              <div className="pt-2 border-t border-slate-800 space-y-2">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <span className="text-xs font-bold text-white block">
-                      Overlay Size (% of Screen Width)
-                    </span>
-                    <span className="text-[11px] text-slate-400">
-                      Proportionally scales the floating overlay container, fonts, and move timing bars (50%–100%).
-                    </span>
-                  </div>
-                  <button
-                    onClick={() => handleSetOverlayScalePct(78)}
-                    className="text-xs font-mono font-bold text-sky-400 hover:text-sky-300 transition"
-                  >
-                    {overlayScalePct === 78 ? '78% (Default)' : `${overlayScalePct}%`}
-                  </button>
-                </div>
-                <input
-                  type="range"
-                  min={50}
-                  max={100}
-                  step={2}
-                  value={overlayScalePct}
-                  onChange={(e) => handleSetOverlayScalePct(Number(e.target.value))}
-                  className="w-full accent-sky-400 cursor-pointer h-2 bg-slate-800 rounded-lg"
-                />
-                <div className="relative h-4 text-[10px] font-mono text-slate-400">
-                  <span className="absolute left-0">50%</span>
-                  <button
-                    type="button"
-                    onClick={() => handleSetOverlayScalePct(78)}
-                    style={{ left: '56%', transform: 'translateX(-50%)' }}
-                    className="absolute text-sky-400 hover:text-sky-300 font-bold transition"
-                  >
-                    ▲ 78% Default
-                  </button>
-                  <span className="absolute right-0">100%</span>
-                </div>
-              </div>
-
-              {/* Overlay Background Transparency Slider (Grouped inside Card 1) */}
-              <div className="pt-2 border-t border-slate-800 space-y-2">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <span className="text-xs font-bold text-white block">
-                      Overlay Background Transparency
-                    </span>
-                    <span className="text-[11px] text-slate-400">
-                      Adjusts only the background panel opacity while keeping text, shield dots, and move bars 100% readable.
-                    </span>
-                  </div>
-                  <button
-                    onClick={() => handleSetOverlayTransparencyPct(50)}
-                    className="text-xs font-mono font-bold text-sky-400 hover:text-sky-300 transition"
-                  >
-                    {overlayTransparencyPct === 50 ? '50% (Default)' : `${overlayTransparencyPct}%`}
-                  </button>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  step={2}
-                  value={overlayTransparencyPct}
-                  onChange={(e) => handleSetOverlayTransparencyPct(Number(e.target.value))}
-                  className="w-full accent-sky-400 cursor-pointer h-2 bg-slate-800 rounded-lg"
-                />
-                <div className="relative h-4 text-[10px] font-mono text-slate-400">
-                  <span className="absolute left-0">0% (Solid)</span>
-                  <button
-                    type="button"
-                    onClick={() => handleSetOverlayTransparencyPct(50)}
-                    style={{ left: '50%', transform: 'translateX(-50%)' }}
-                    className="absolute text-sky-400 hover:text-sky-300 font-bold transition"
-                  >
-                    ▲ 50% Default
-                  </button>
-                  <span className="absolute right-0">100% (Clear)</span>
-                </div>
-
-                <div className="pt-3 border-t border-slate-800/80 flex items-center justify-between gap-3">
-                  <div>
-                    <span className="text-xs font-bold text-white block">
-                      Universal Overlay Transparency
-                    </span>
-                    <span className="text-[11px] text-slate-400">
-                      Flattens Opp/My Attacks rows, Toolbar, Matrix, Active Column &amp; Coach bar to match overall transparency while keeping highlighted pills vivid.
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleSetUniversalOverlayTransparency(!universalOverlayTransparency)}
-                    className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition shrink-0 ${
-                      universalOverlayTransparency
-                        ? 'bg-sky-500/25 border-sky-400 text-sky-300'
-                        : 'bg-slate-900 border-slate-700 text-slate-400'
-                    }`}
-                  >
-                    {universalOverlayTransparency ? 'Universal ON' : 'Universal OFF'}
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {/* ===================================================================
-                1B. HAPTICS & TACTICAL VIBRATION ALERTS (v6.06)
-               =================================================================== */}
-            <div className="p-5 rounded-2xl bg-slate-900 border border-sky-500/35 shadow-xl space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-3">
-                <div>
-                  <span className="text-sm font-extrabold text-sky-400">
-                    📳 Haptics &amp; Tactical Vibration Alerts (v6.06)
-                  </span>
-                  <p className="text-xs text-slate-400 mt-1 leading-relaxed">
-                    Distinct short pulses synchronized with the visual blink indicators on the floating overlay: <strong className="text-amber-300">80ms single pulse</strong> when Opponent Swap Clock reaches the warning threshold, and <strong className="text-rose-300">80ms double pulse</strong> when Opponent is 1 (or 2) fast moves away from throwing.
-                  </p>
-                </div>
-                <label className="inline-flex items-center gap-2 cursor-pointer shrink-0 bg-slate-950 border border-slate-800 px-3 py-2 rounded-xl">
-                  <span className="text-xs font-bold text-slate-200">Master Haptics</span>
-                  <input
-                    type="checkbox"
-                    checked={hapticMasterEnabled}
-                    onChange={(e) => {
-                      const next = e.target.checked;
-                      setHapticMasterEnabled(next);
-                      try { localStorage.setItem('gbl_haptic_master_enabled', String(next)); } catch {}
-                    }}
-                    className="w-4 h-4 accent-sky-400 rounded cursor-pointer"
-                  />
-                </label>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {/* 1. Opponent Swap Clock Alert */}
-                <div className="p-4 rounded-xl bg-slate-950/90 border border-slate-800 space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <div className="text-xs font-bold text-white">Opponent Swap Clock Alert (80ms Single Pulse)</div>
-                      <div className="text-[10px] text-slate-400">Tied to Swap Clock warning blink threshold</div>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        onClick={triggerWebSinglePulse}
-                        className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-400 font-mono font-bold text-[10px] border border-slate-700 transition"
-                      >
-                        Test 1x
-                      </button>
-                      <input
-                        type="checkbox"
-                        checked={hapticOppSwapEnabled}
-                        onChange={(e) => {
-                          const next = e.target.checked;
-                          setHapticOppSwapEnabled(next);
-                          try { localStorage.setItem('gbl_haptic_opp_swap_enabled', String(next)); } catch {}
-                        }}
-                        className="w-4 h-4 accent-amber-400 rounded cursor-pointer"
-                      />
-                    </div>
-                  </div>
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-slate-300">Blink &amp; Vibration Threshold:</span>
-                      <span className="font-mono font-bold text-amber-400">
-                        ≤ {hapticOppSwapWarnSec}s {hapticOppSwapWarnSec === 5 ? '(Default)' : ''}
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={2}
-                      max={10}
-                      step={1}
-                      value={hapticOppSwapWarnSec}
-                      onChange={(e) => {
-                        const sec = Number(e.target.value);
-                        setHapticOppSwapWarnSec(sec);
-                        try { localStorage.setItem('gbl_haptic_opp_swap_warn_sec', String(sec)); } catch {}
-                      }}
-                      className="w-full accent-amber-400 cursor-pointer h-2 bg-slate-800 rounded-lg"
-                    />
-                  </div>
-                </div>
-
-                {/* 2. Opponent Charged Move Warning */}
-                <div className="p-4 rounded-xl bg-slate-950/90 border border-slate-800 space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <div className="text-xs font-bold text-white">Opp Charged Move Alert (80ms Double Pulse)</div>
-                      <div className="text-[10px] text-slate-400">Tied to Tactical Recommendation blinking throw/catch warning</div>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        onClick={triggerWebDoublePulse}
-                        className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-rose-400 font-mono font-bold text-[10px] border border-slate-700 transition"
-                      >
-                        Test 2x
-                      </button>
-                      <input
-                        type="checkbox"
-                        checked={hapticOppChargeWarnEnabled}
-                        onChange={(e) => {
-                          const next = e.target.checked;
-                          setHapticOppChargeWarnEnabled(next);
-                          try { localStorage.setItem('gbl_haptic_opp_charge_warn_enabled', String(next)); } catch {}
-                        }}
-                        className="w-4 h-4 accent-rose-500 rounded cursor-pointer"
-                      />
-                    </div>
-                  </div>
-                  <div className="flex items-center justify-between gap-2 pt-1">
-                    <span className="text-[11px] text-slate-300">Blink &amp; Double-Pulse Lead:</span>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setHapticChargeTimingFasts(1);
-                          try { localStorage.setItem('gbl_haptic_charge_timing_fasts', '1'); } catch {}
-                        }}
-                        className={`px-2.5 py-1 rounded-lg text-[10px] font-bold transition ${
-                          hapticChargeTimingFasts === 1
-                            ? 'bg-rose-600 text-white shadow'
-                            : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                        }`}
-                      >
-                        1 Fast Away (Default)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setHapticChargeTimingFasts(2);
-                          try { localStorage.setItem('gbl_haptic_charge_timing_fasts', '2'); } catch {}
-                        }}
-                        className={`px-2.5 py-1 rounded-lg text-[10px] font-bold transition ${
-                          hapticChargeTimingFasts === 2
-                            ? 'bg-rose-600 text-white shadow'
-                            : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                        }`}
-                      >
-                        2 Fasts Away
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* ===================================================================
-                PVPOKE GITHUB LIMITED METAS IMPORTER & DUAL SELECTOR (GBL + SHOW 6)
-               =================================================================== */}
-            <div className="p-5 rounded-2xl bg-slate-900 border border-purple-500/40 shadow-xl space-y-4">
-              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-800 pb-3">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-sm font-extrabold text-white">
-                      🌐 PvPoke GitHub Limited Metas Selector (Dedicated GBL &amp; BF Formats)
-                    </span>
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-500/20 text-purple-300 border border-purple-500/40 font-mono">
-                      GBL Pinned: {pinnedGblMetas.length} • Show 6 Pinned: {pinnedShow6Metas.length}
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-400 leading-relaxed">
-                    Pulls verified ranked formats directly from the official <code className="text-purple-300 font-mono">pvpoke/pvpoke</code> GitHub repository (<code className="text-sky-300 font-mono">formats.json</code> + active <code className="text-sky-300 font-mono">cups/*.json</code> + verified <code className="text-sky-300 font-mono">rankings-&#123;cp&#125;.json</code>). Automatically groups metas into <strong className="text-emerald-300">🟢 Current</strong>, <strong className="text-sky-300">🔜 Upcoming</strong>, and <strong className="text-amber-300">🕒 Recent (This Season)</strong> while hiding obsolete archived formats. Pin any number of Limited Metas independently for <strong className="text-sky-300">Standard GBL (Blind 3)</strong> and <strong className="text-amber-300">BF (Show 6)</strong>!
-                  </p>
-                  <div className="text-[11px] font-mono text-emerald-400">{pvPokeMetasSyncStatus}</div>
-                </div>
-                <div className="flex items-center gap-2 shrink-0 flex-wrap">
-                  <input
-                    type="text"
-                    value={limitedMetaSearchQuery}
-                    onChange={(e) => setLimitedMetaSearchQuery(e.target.value)}
-                    placeholder="Search cup (e.g. Fantasy, Retro, Kanto)..."
-                    className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white w-56"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleSyncPvPokeLimitedMetasFromGitHub}
-                    disabled={isSyncingPvPokeMetas}
-                    className="px-3.5 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-white font-extrabold text-xs transition shadow-lg flex items-center gap-1.5"
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 ${isSyncingPvPokeMetas ? 'animate-spin' : ''}`} />
-                    <span>{isSyncingPvPokeMetas ? 'Syncing PvPoke GitHub...' : '🔄 Sync Metas from PvPoke GitHub'}</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* LOCKED FORCED DEFAULT LEAGUES AT TOP OF SELECT METAS */}
-              <div className="p-3.5 rounded-xl bg-slate-950/90 border border-sky-500/40 space-y-2.5">
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <span className="text-xs font-extrabold text-white flex items-center gap-1.5">
-                    🔒 Forced Default Leagues (Locked Active &amp; Auto-Downloaded at Top of Mode Lists)
-                  </span>
-                  <span className="text-[10.5px] font-mono text-slate-400">
-                    Forced cups use ALL CAPS • Optional selectable cups use PvPoke Title Case (CP)
-                  </span>
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  <div className="p-2.5 rounded-lg bg-slate-900/90 border border-sky-500/30 space-y-1.5">
-                    <div className="text-[11px] font-extrabold text-sky-300">
-                      🌍 Blind 3 PvP (Standard GBL) — Forced Top Defaults:
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {forcedGblLeagues.map((lg) => (
-                        <span
-                          key={lg}
-                          className="px-2.5 py-1 rounded-md bg-sky-500/20 border border-sky-400/50 text-sky-200 text-[10.5px] font-black font-mono flex items-center gap-1"
-                        >
-                          <span>🔒</span>
-                          <span>{formatLeagueDisplayLabel(lg)}</span>
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                  <div className="p-2.5 rounded-lg bg-slate-900/90 border border-amber-500/30 space-y-1.5">
-                    <div className="text-[11px] font-extrabold text-amber-300">
-                      🏛️ Show 6 Pick 3 (BF) — Forced Top Defaults (All &quot;BF&quot; Cups):
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {forcedShow6Leagues.map((lg) => (
-                        <span
-                          key={lg}
-                          className="px-2.5 py-1 rounded-md bg-amber-500/20 border border-amber-400/50 text-amber-200 text-[10.5px] font-black font-mono flex items-center gap-1"
-                        >
-                          <span>🔒</span>
-                          <span>{formatLeagueDisplayLabel(lg)}</span>
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {(['CURRENT', 'UPCOMING', 'RECENT'] as const).map((statusGroup) => {
-                const q = limitedMetaSearchQuery.trim().toLowerCase();
-                const groupFormats = limitedMetaCatalog.filter(
-                  (f) =>
-                    f.lifecycle === statusGroup &&
-                    (!q ||
-                      f.id.toLowerCase().includes(q) ||
-                      f.title.toLowerCase().includes(q) ||
-                      f.cupKey.toLowerCase().includes(q))
-                );
-                if (groupFormats.length === 0) return null;
-
-                const groupHeader =
-                  statusGroup === 'CURRENT'
-                    ? {
-                        badge: '🟢 CURRENT ROTATION',
-                        desc: 'Live in PvPoke formats.json with active rankings (hideRankings != true)',
-                        cls: 'text-emerald-300 border-emerald-500/40 bg-emerald-500/10'
-                      }
-                    : statusGroup === 'UPCOMING'
-                    ? {
-                        badge: '🔜 UPCOMING / SCHEDULED',
-                        desc: 'Pre-staged in PvPoke active cups/ with verified rankings-{cp}.json',
-                        cls: 'text-sky-300 border-sky-500/40 bg-sky-500/10'
-                      }
-                    : {
-                        badge: '🕒 RECENT (≤ 4 WEEKS)',
-                        desc: 'Selectable for 4 weeks after last seen on PvPoke (expired >4w cups auto-delete when unchecked)',
-                        cls: 'text-amber-300 border-amber-500/40 bg-amber-500/10'
-                      };
-
-                return (
-                  <div key={statusGroup} className="space-y-2.5">
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <div className="flex items-center gap-2">
-                        <span className={`px-2.5 py-0.5 rounded-md text-[10.5px] font-black border ${groupHeader.cls}`}>
-                          {groupHeader.badge} ({groupFormats.length})
-                        </span>
-                        <span className="text-[11px] text-slate-400">{groupHeader.desc}</span>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                      {groupFormats.map((fmt) => {
-                        const isForcedShow6BF =
-                          isCurrentBattleFrontierCup(fmt.title || fmt.label, fmt.cup) && fmt.status === 'CURRENT';
-                        const isStandardOpenCup = fmt.cup === 'all';
-                        const isPinnedGbl = isStandardOpenCup || pinnedGblMetas.includes(fmt.id);
-                        const isPinnedShow6 = isForcedShow6BF || pinnedShow6Metas.includes(fmt.id);
-                        const sheetAlias = limitedMetaSheetAliases[fmt.id] || '';
-                        const isExpired4w = isExpiredLimitedMeta(fmt);
-                        const daysAgo = fmt.lastSeenAt
-                          ? Math.max(0, Math.floor((Date.now() - fmt.lastSeenAt) / (24 * 60 * 60 * 1000)))
-                          : 0;
-                        return (
-                          <div
-                            key={fmt.id}
-                            className={`p-3 rounded-xl border transition space-y-2 ${
-                              isExpired4w
-                                ? 'bg-rose-950/25 border-rose-500/60 shadow-md'
-                                : isPinnedGbl || isPinnedShow6
-                                ? 'bg-slate-950 border-purple-400/60 shadow-md'
-                                : 'bg-slate-950/60 border-slate-800 hover:border-slate-700'
-                            }`}
-                          >
-                            <div className="flex items-start justify-between gap-2">
-                              <div className="min-w-0">
-                                <div className="font-extrabold text-xs text-white truncate" title={formatLeagueDisplayLabel(fmt.id)}>
-                                  {formatLeagueDisplayLabel(fmt.id)}
-                                </div>
-                                <div className="text-[10px] font-mono text-slate-400">
-                                  cup: <span className="text-purple-300">{fmt.cupKey}</span> • tier:{' '}
-                                  <span className="text-sky-300">{fmt.cp <= 500 ? 'Little' : fmt.cp <= 1500 ? 'GL' : fmt.cp <= 2500 ? 'UL' : 'ML'}</span>
-                                  {fmt.allowMegas ? ' • 🧬 Max 1 Mega/Primal' : ''}
-                                  {fmt.lifecycle === 'RECENT' && !isExpired4w ? ` • 🕒 ${daysAgo}d ago` : ''}
-                                </div>
-                                {isExpired4w && (
-                                  <div className="text-[10px] font-extrabold text-rose-300 mt-0.5">
-                                    ⚠️ Expired (&gt;4w, {daysAgo}d ago) — kept while pinned; uncheck to delete
-                                  </div>
-                                )}
-                              </div>
-                            </div>
-
-                            <div className="grid grid-cols-2 gap-1.5 pt-1">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (isStandardOpenCup) {
-                                    setStartBattleToast(`🔒 ${fmt.title.toUpperCase()} is a forced default in Blind 3 PvP.`);
-                                    return;
-                                  }
-                                  handleTogglePinnedGblMeta(fmt.id);
-                                }}
-                                className={`px-2 py-1.5 rounded-lg text-[10.5px] font-extrabold border transition flex items-center justify-center gap-1 ${
-                                  isStandardOpenCup
-                                    ? 'bg-sky-900/50 text-sky-200 border-sky-400/60 cursor-default'
-                                    : isPinnedGbl
-                                    ? 'bg-sky-500 text-slate-950 border-sky-300 shadow'
-                                    : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-sky-500/50'
-                                }`}
-                              >
-                                <span>
-                                  {isStandardOpenCup ? '🔒 GBL Forced' : isPinnedGbl ? '✓ GBL Pinned' : '+ Pin to GBL'}
-                                </span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (isForcedShow6BF) {
-                                    setStartBattleToast(`🔒 ${formatLeagueDisplayLabel(fmt.id)} is a forced BF default in Show 6.`);
-                                    return;
-                                  }
-                                  handleTogglePinnedShow6Meta(fmt.id);
-                                }}
-                                className={`px-2 py-1.5 rounded-lg text-[10.5px] font-extrabold border transition flex items-center justify-center gap-1 ${
-                                  isForcedShow6BF
-                                    ? 'bg-amber-900/50 text-amber-200 border-amber-400/60 cursor-default'
-                                    : isPinnedShow6
-                                    ? 'bg-amber-500 text-slate-950 border-amber-300 shadow'
-                                    : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-amber-500/50'
-                                }`}
-                              >
-                                <span>
-                                  {isForcedShow6BF
-                                    ? '🔒 Show 6 Forced'
-                                    : isPinnedShow6
-                                    ? '✓ Show 6 Pinned'
-                                    : '+ Pin to Show 6'}
-                                </span>
-                              </button>
-                            </div>
-
-                            {isPinnedShow6 && (
-                              <div className="pt-1.5 border-t border-slate-800/80 space-y-1">
-                                <label className="block text-[9.5px] font-bold text-amber-300">
-                                  Optional BF Sheet Tab/Column Keyword (blank = 100% PvPoke Rankings):
-                                </label>
-                                <input
-                                  type="text"
-                                  value={sheetAlias}
-                                  onChange={(e) => handleUpdateLimitedMetaSheetAlias(fmt.id, e.target.value)}
-                                  placeholder="e.g. Retro, Fantasy, Great..."
-                                  className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-[10.5px] text-white font-mono"
-                                />
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* ===================================================================
-                CARD 2: OVERLAY HUD BEHAVIOR & 5-TIER MATCHUP THRESHOLDS
-               =================================================================== */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-bold text-white">Opponent Move Count Basis</span>
-                  <span className="text-[10px] font-mono text-sky-400">Turn-Aligned</span>
-                </div>
-                <p className="text-xs text-slate-400">
-                  Choose whether opponent move bars count your fast attacks or the opponent&apos;s fast attacks.
-                </p>
-                <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-950 rounded-xl border border-slate-800">
-                  <button
-                    onClick={() => handleSetOppCountMode('my_fasts')}
-                    className={`py-2 px-2 rounded-lg text-xs font-bold transition ${
-                      oppCountMode === 'my_fasts'
-                        ? 'bg-sky-500/25 border border-sky-400/70 text-sky-200'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    My Fasts (Default)
-                  </button>
-                  <button
-                    onClick={() => handleSetOppCountMode('opp_fasts')}
-                    className={`py-2 px-2 rounded-lg text-xs font-bold transition ${
-                      oppCountMode === 'opp_fasts'
-                        ? 'bg-sky-500/25 border border-sky-400/70 text-sky-200'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    Their Fasts
-                  </button>
-                </div>
-              </div>
-
-              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-bold text-white">Opponent Charged Moves</span>
-                  <span className="text-[10px] font-mono text-sky-400">
-                    {enable4ChargedMoves ? '4 Moves Shown' : '3 Moves (Default)'}
-                  </span>
-                </div>
-                <p className="text-xs text-slate-400">
-                  Show PvPoke&apos;s 2 official moves + top 1 usage move (3 Moves) or top 2 usage moves (4 Moves).
-                </p>
-                <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-950 rounded-xl border border-slate-800">
-                  <button
-                    onClick={() => handleSetEnable4ChargedMoves(false)}
-                    className={`py-2 px-2 rounded-lg text-xs font-bold transition ${
-                      !enable4ChargedMoves
-                        ? 'bg-sky-500/25 border border-sky-400/70 text-sky-200'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    3 Moves (Default)
-                  </button>
-                  <button
-                    onClick={() => handleSetEnable4ChargedMoves(true)}
-                    className={`py-2 px-2 rounded-lg text-xs font-bold transition ${
-                      enable4ChargedMoves
-                        ? 'bg-sky-500/25 border border-sky-400/70 text-sky-200'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    4 Moves
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {/* Battle Toast Messages Setting */}
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl space-y-2.5">
-              <div className="flex items-center justify-between">
-                <span className="text-sm font-bold text-white">Battle Toast Messages</span>
-                <span className="text-[10px] font-mono text-sky-400">
-                  {disableBattleToasts ? 'Toasts Off' : 'Toasts On (Default)'}
-                </span>
-              </div>
-              <p className="text-xs text-slate-400">
-                Enable or disable floating toast popups during battle (Battle Start/Stop, Switches &amp; Logs).
-              </p>
-              <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-950 rounded-xl border border-slate-800">
-                <button
-                  onClick={() => handleSetDisableBattleToasts(false)}
-                  className={`py-2 px-2 rounded-lg text-xs font-bold transition ${
-                    !disableBattleToasts
-                      ? 'bg-sky-500/25 border border-sky-400/70 text-sky-200'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  Toasts On (Default)
-                </button>
-                <button
-                  onClick={() => handleSetDisableBattleToasts(true)}
-                  className={`py-2 px-2 rounded-lg text-xs font-bold transition ${
-                    disableBattleToasts
-                      ? 'bg-sky-500/25 border border-sky-400/70 text-sky-200'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  Toasts Off
-                </button>
-              </div>
-            </div>
-
-            {/* Lead & Swap Tactical Recommendations GUI Toggle + v6.00 Bottom (Default) vs Top Position Card */}
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-bold text-emerald-400 flex items-center gap-2">
-                  <Swords className="w-4 h-4" />
-                  <span>🧠 4-Pillar 2-Line AI Tactical Coach &amp; HUD Position (v6.02)</span>
-                </h3>
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/40 text-emerald-300">
-                  {showTacticalRec ? `Enabled • ${aiAdviceHudPosition === 'bottom' ? 'Bottom (Def)' : 'Top'}` : 'Disabled'}
-                </span>
-              </div>
-              <p className="text-xs text-slate-400">
-                Displays a condensed <strong>2-line AI Tactical Coach</strong> (Line 1: Primary Action + Color-Coded Farm-Down / Throw &amp; Catch Timing Alerts; Line 2: Learned + Meta Core Opponent Backline Prediction). Default position is <strong>Bottom of HUD</strong> for maximum visibility near your charge move buttons.
-              </p>
-              <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-950 rounded-xl border border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => handleSetShowTacticalRec(true)}
-                  className={`py-2 px-2 rounded-lg text-xs font-bold transition ${
-                    showTacticalRec
-                      ? 'bg-emerald-500/25 border border-emerald-400/70 text-emerald-200'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  Recommendations On (Default)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSetShowTacticalRec(false)}
-                  className={`py-2 px-2 rounded-lg text-xs font-bold transition ${
-                    !showTacticalRec
-                      ? 'bg-slate-800 border border-slate-600 text-slate-200'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  Recommendations Off
-                </button>
-              </div>
-              <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-950 rounded-xl border border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => handleSetAiAdviceHudPosition('bottom')}
-                  className={`py-2 px-2 rounded-lg text-xs font-bold transition ${
-                    aiAdviceHudPosition === 'bottom'
-                      ? 'bg-sky-500/25 border border-sky-400/70 text-sky-200'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  ⬇️ AI Advice: Bottom of HUD (Default)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSetAiAdviceHudPosition('top')}
-                  className={`py-2 px-2 rounded-lg text-xs font-bold transition ${
-                    aiAdviceHudPosition === 'top'
-                      ? 'bg-sky-500/25 border border-sky-400/70 text-sky-200'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  ⬆️ AI Advice: Top of HUD
-                </button>
-              </div>
-            </div>
-
-            {/* Overlay HUD Mode (Full vs. Compact) & Modular Compact HUD Customizer */}
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-bold text-sky-400 flex items-center gap-2">
-                  <span>📐 Overlay HUD Mode (Full vs. Compact) &amp; Modular Customizer</span>
-                </h3>
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-sky-500/15 border border-sky-500/40 text-sky-300">
-                  {(() => {
-                    if (overlayHudMode !== 'compact') return 'Full HUD';
-                    const c = compactHudConfig;
-                    const p =
-                      c.showOppAttacks && c.showMyAttacks && !c.showCoach && !c.showMatrix && c.showPacing && c.toolbarMode === 'auto'
-                        ? 'Moves (Def)'
-                        : !c.showOppAttacks && !c.showMyAttacks && c.showCoach && !c.showMatrix && c.showPacing && c.toolbarMode === 'auto'
-                        ? 'Minimal'
-                        : c.showOppAttacks && !c.showMyAttacks && c.showCoach && !c.showMatrix && c.showPacing && c.toolbarMode === 'auto'
-                        ? 'Coach+Opp'
-                        : c.showOppAttacks && c.showMyAttacks && c.showCoach && c.showMatrix && c.showPacing && c.toolbarMode === 'auto'
-                        ? 'Full-Lite'
-                        : 'Custom';
-                    return `Compact HUD • ${p}`;
-                  })()}
-                </span>
-              </div>
-              <p className="text-xs text-slate-400">
-                <strong>Compact HUD</strong> keeps the Mirrored Header (HP%, Energy &amp; Shields) plus the modules you choose below (defaulting to{' '}
-                <code>Moves (Def)</code>: Header + Opp Attacks + My Attacks + Pacing + Shield Call). Tapping the top-left emblem strictly alternates{' '}
-                <strong>Full ↔ Compact HUD</strong>, holding for <strong>2.0s</strong> activates <strong>Log-Only Stealth Mode</strong>, and{' '}
-                <strong>📤 Share HUD</strong> encodes your live layout as URL query parameters.
-              </p>
-              <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-950 rounded-xl border border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => handleSetOverlayHudMode('full')}
-                  className={`py-2 px-2 rounded-lg text-xs font-bold transition ${
-                    overlayHudMode === 'full'
-                      ? 'bg-sky-500/25 border border-sky-400/70 text-sky-200'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  📐 Full HUD
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSetOverlayHudMode('compact')}
-                  className={`py-2 px-2 rounded-lg text-xs font-bold transition ${
-                    overlayHudMode === 'compact'
-                      ? 'bg-emerald-500/25 border border-emerald-400/70 text-emerald-200'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  ⚡ Compact HUD (Default)
-                </button>
-              </div>
-
-              {/* Modular 4-Preset + 6-Toggle Compact HUD Customizer */}
-              {(() => {
-                const c = compactHudConfig;
-                const tb = c.toolbarMode;
-                const isMovesDef = c.showOppAttacks && c.showMyAttacks && !c.showCoach && !c.showMatrix && c.showPacing && tb === 'auto';
-                const isMinimal = !c.showOppAttacks && !c.showMyAttacks && c.showCoach && !c.showMatrix && c.showPacing && tb === 'auto';
-                const isCoachOpp = c.showOppAttacks && !c.showMyAttacks && c.showCoach && !c.showMatrix && c.showPacing && tb === 'auto';
-                const isFullLite = c.showOppAttacks && c.showMyAttacks && c.showCoach && c.showMatrix && c.showPacing && tb === 'auto';
-                const activeCls = 'bg-emerald-500/25 border-emerald-400/70 text-emerald-200';
-                const offCls = 'bg-slate-950 border-slate-700 text-slate-400 hover:text-slate-200';
-                return (
-                  <div className="space-y-2.5 pt-2 border-t border-slate-800/80">
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="font-bold text-emerald-300">🧩 Modular Compact HUD Customizer</span>
-                      <button
-                        type="button"
-                        onClick={handleShareSimulatorHudConfig}
-                        className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/60 text-sky-200 transition"
-                      >
-                        {simHudShareCopied ? '✅ Copied HUD Link!' : '📤 Share HUD URL'}
-                      </button>
-                    </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => applySimulatorCompactPreset('moves_default')}
-                        className={`py-2 px-2 rounded-lg border text-xs font-bold transition ${isMovesDef ? activeCls : offCls}`}
-                      >
-                        Moves (Def)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => applySimulatorCompactPreset('minimal')}
-                        className={`py-2 px-2 rounded-lg border text-xs font-bold transition ${isMinimal ? activeCls : offCls}`}
-                      >
-                        Minimal
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => applySimulatorCompactPreset('coach_moves')}
-                        className={`py-2 px-2 rounded-lg border text-xs font-bold transition ${isCoachOpp ? activeCls : offCls}`}
-                      >
-                        Coach + Opp
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => applySimulatorCompactPreset('full_lite')}
-                        className={`py-2 px-2 rounded-lg border text-xs font-bold transition ${isFullLite ? activeCls : offCls}`}
-                      >
-                        Full-Lite
-                      </button>
-                    </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => updateCompactHudConfig((prev) => ({ ...prev, showOppAttacks: !prev.showOppAttacks }))}
-                        className={`py-2 px-2 rounded-lg border text-xs font-bold transition ${c.showOppAttacks ? activeCls : offCls}`}
-                      >
-                        {c.showOppAttacks ? '⚔️ Opp Attacks: ON' : '⚔️ Opp Attacks: OFF'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => updateCompactHudConfig((prev) => ({ ...prev, showMyAttacks: !prev.showMyAttacks }))}
-                        className={`py-2 px-2 rounded-lg border text-xs font-bold transition ${c.showMyAttacks ? activeCls : offCls}`}
-                      >
-                        {c.showMyAttacks ? '⚡ My Attacks: ON' : '⚡ My Attacks: OFF'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => updateCompactHudConfig((prev) => ({ ...prev, showCoach: !prev.showCoach }))}
-                        className={`py-2 px-2 rounded-lg border text-xs font-bold transition ${c.showCoach ? activeCls : offCls}`}
-                      >
-                        {c.showCoach ? '🧠 AI Coach: ON' : '🧠 AI Coach: OFF'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => updateCompactHudConfig((prev) => ({ ...prev, showMatrix: !prev.showMatrix }))}
-                        className={`py-2 px-2 rounded-lg border text-xs font-bold transition ${c.showMatrix ? activeCls : offCls}`}
-                      >
-                        {c.showMatrix ? '📊 3×3 Matrix: ON' : '📊 3×3 Matrix: OFF'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => updateCompactHudConfig((prev) => ({ ...prev, showPacing: !prev.showPacing }))}
-                        className={`py-2 px-2 rounded-lg border text-xs font-bold transition ${c.showPacing ? activeCls : offCls}`}
-                      >
-                        {c.showPacing ? '⏱️ Pacing: ON' : '⏱️ Pacing: OFF'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          updateCompactHudConfig((prev) => ({
-                            ...prev,
-                            toolbarMode: prev.toolbarMode === 'auto' ? 'always' : prev.toolbarMode === 'always' ? 'hidden' : 'auto'
-                          }))
-                        }
-                        className={`py-2 px-2 rounded-lg border text-xs font-bold transition ${tb !== 'hidden' ? activeCls : offCls}`}
-                      >
-                        {tb === 'always' ? '🎥 Toolbar: Always' : tb === 'hidden' ? '🎥 Toolbar: Hidden' : '🎥 Toolbar: Auto'}
-                      </button>
-                    </div>
-                  </div>
-                );
-              })()}
-
-              {/* Shield Decision Overlay Card Toggle */}
-              <div className="space-y-1.5 pt-2 border-t border-slate-800/80">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-bold text-slate-300">🛡️ Attack Incoming! Shield Decision Overlay</span>
-                  <span className="text-[10px] font-mono text-emerald-300">
-                    {showShieldDecisionOverlay ? 'Enabled (Default)' : 'Disabled'}
-                  </span>
-                </div>
-                <p className="text-[11px] text-slate-400">
-                  Shows the Red/Orange/Yellow/Green KO &amp; Tank survival verdict attached to the bottom of the main overlay during incoming charged attacks.
-                </p>
-                <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-950 rounded-xl border border-slate-800">
-                  <button
-                    type="button"
-                    onClick={() => handleSetShowShieldDecisionOverlay(true)}
-                    className={`py-2 px-2 rounded-lg text-xs font-bold transition ${
-                      showShieldDecisionOverlay
-                        ? 'bg-emerald-500/25 border border-emerald-400/70 text-emerald-200'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    🛡️ Shield Call: ON (Default)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleSetShowShieldDecisionOverlay(false)}
-                    className={`py-2 px-2 rounded-lg text-xs font-bold transition ${
-                      !showShieldDecisionOverlay
-                        ? 'bg-slate-800 border border-slate-600 text-slate-200'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    🛡️ Shield Call: OFF
-                  </button>
-                </div>
-              </div>
-
-              <div className="space-y-1.5 pt-2 border-t border-slate-800/80">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-bold text-slate-300">🔕 Competitive Mode: Log-Only</span>
-                  <span className="text-[10px] font-mono text-amber-300">
-                    {isLogOnlyStealthMode ? 'Stealth ON (HUD Hidden • Haptics Off)' : 'HUD Active (Default)'}
-                  </span>
-                </div>
-                <p className="text-[11px] text-slate-400">
-                  Tournament-compliant stealth logging: completely hides the floating HUD and suppresses all haptics &amp; toasts while running OCR, DVR, deep trace <code>.jsonl</code>, and auto-logging headlessly in the background.
-                </p>
-                <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-950 rounded-xl border border-slate-800">
-                  <button
-                    type="button"
-                    onClick={() => setIsLogOnlyStealthMode(false)}
-                    className={`py-2 px-2 rounded-lg text-xs font-bold transition ${
-                      !isLogOnlyStealthMode
-                        ? 'bg-slate-800 border border-slate-600 text-slate-200'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    👁️ Live HUD On (Default)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setIsLogOnlyStealthMode(true)}
-                    className={`py-2 px-2 rounded-lg text-xs font-bold transition ${
-                      isLogOnlyStealthMode
-                        ? 'bg-amber-500/25 border border-amber-400/70 text-amber-200'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    🔕 Log-Only Stealth ON
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {/* v6.02 Default ON Settings: Live HP Bar Tracking & Live Energy Counting */}
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-bold text-emerald-400 flex items-center gap-2">
-                  <span>❤️ Live HP Bar Tracking (Overlay • v6.02 Default ON)</span>
-                </h3>
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/40 text-emerald-300">
-                  {enableHpTracking ? 'ON (Default)' : 'OFF'}
-                </span>
-              </div>
-              <p className="text-xs text-slate-400">
-                <strong>Enabled by default in v6.02</strong>. Displays live Player &amp; Opponent HP% badges on the floating overlay header, 3v3 matrix rows, and team buttons, and powers 25s faint KO sync and swap-throw attribution.
-              </p>
-              <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-950 rounded-xl border border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => handleSetEnableHpTracking(true)}
-                  className={`py-2 px-2 rounded-lg text-xs font-bold transition ${
-                    enableHpTracking
-                      ? 'bg-emerald-500/25 border border-emerald-400/70 text-emerald-200'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  HP Tracking: ON (Default)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSetEnableHpTracking(false)}
-                  className={`py-2 px-2 rounded-lg text-xs font-bold transition ${
-                    !enableHpTracking
-                      ? 'bg-slate-800 border border-slate-600 text-slate-200'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  HP Tracking: OFF
-                </button>
-              </div>
-            </div>
-
-            {/* v3.89 HP Bar Meter Debounce & Upward Self-Correction Card */}
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-sm font-bold text-emerald-400 flex items-center gap-2">
-                    <span>❤️ HP Bar Meter Debounce &amp; Upward Self-Correction (v6.02)</span>
-                  </h3>
-                  <p className="text-xs text-slate-400 mt-1">
-                    Requires <strong>N consecutive matching HP bar samples</strong> (<code>±2%</code> default tolerance) before updating, detects lethal disappearing HP bar KOs, and immediately <strong>self-corrects upward</strong> on clean stable HP bars.
-                  </p>
-                </div>
-              </div>
-
-              <div className="bg-slate-950/90 border border-slate-800 rounded-xl p-3 font-mono text-[11px] text-emerald-200 space-y-1">
-                <div>
-                  • Active: {hpDebounceSamples} Matching Samples ({hpDebounceSamples === 2 ? 'Default • Fastest Response' : hpDebounceSamples === 3 ? 'Balanced Noise Rejection' : 'Strict Filtering'}, ±2% HP Tolerance)
-                </div>
-                <div>• Lethal Disappearing HP Bar KO Sync: Enabled (25s faint-to-throw retroactive window)</div>
-                <div>• Shield Call Prompts: Always corrects with clean stable HP meters</div>
-              </div>
-
-              <div className="space-y-2">
-                <label className="text-xs font-bold text-slate-300 block">
-                  Matching HP Samples Required (±2% Tolerance)
-                </label>
-                <div className="grid grid-cols-3 gap-2">
-                  {([2, 3, 4] as const).map((cnt) => (
-                    <button
-                      key={cnt}
-                      type="button"
-                      onClick={() => updateHpDebounceSamples(cnt)}
-                      className={`py-2 px-3 rounded-xl text-xs font-bold border transition ${
-                        hpDebounceSamples === cnt
-                          ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200 shadow'
-                          : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      {cnt} Samples {cnt === 2 ? '(Def)' : ''}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-bold text-sky-400 flex items-center gap-2">
-                  <span>⚡ Live Energy &amp; Fast-Move Counting (Overlay • v6.02 Default ON)</span>
-                </h3>
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-sky-500/15 border border-sky-500/40 text-sky-300">
-                  {enableEnergyTracking ? 'ON (Default)' : 'OFF'}
-                </span>
-              </div>
-              <p className="text-xs text-slate-400">
-                <strong>Enabled by default in v6.02</strong>. Runs the predictive + self-correcting fast-move energy loop with 2nd-move tap lag compensation and displays live Energy &amp; Charged Move READY badges on the overlay.
-              </p>
-              <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-950 rounded-xl border border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => handleSetEnableEnergyTracking(true)}
-                  className={`py-2 px-2 rounded-lg text-xs font-bold transition ${
-                    enableEnergyTracking
-                      ? 'bg-sky-500/25 border border-sky-400/70 text-sky-200'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  Energy Counting: ON (Default)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSetEnableEnergyTracking(false)}
-                  className={`py-2 px-2 rounded-lg text-xs font-bold transition ${
-                    !enableEnergyTracking
-                      ? 'bg-slate-800 border border-slate-600 text-slate-200'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  Energy Counting: OFF
-                </button>
-              </div>
-            </div>
-
-            {/* v6.02 Energy Meter Debounce, Proactive ~200ms Lead & Slowest Move Snap Card */}
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-sm font-bold text-sky-400 flex items-center gap-2">
-                    <span>⚡ Energy Meter Debounce &amp; Proactive Lead (v6.02)</span>
-                  </h3>
-                  <p className="text-xs text-slate-400 mt-1">
-                    Combines a low-latency <strong>circle fill debounce</strong> (<code>±2%</code> tolerance) on your slowest charge move (<code>max(cost1, cost2)</code>) with <strong>Proactive Fast-Move Energy Lead</strong> (default <code>200ms</code> early, matching 2-sample debounce latency at 10Hz).
-                  </p>
-                </div>
-              </div>
-
-              <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 font-mono text-xs text-slate-300 space-y-1">
-                <div>• <strong className="text-sky-400">Active Debounce</strong> = {energyDebounceSamples} Matching Samples <span className="text-slate-500">(Default: 2 • ±2% Circle Fill Tolerance)</span></div>
-                <div>• <strong className="text-cyan-300">Proactive Energy Lead</strong> = {proactiveEnergyLeadMs === 0 ? 'Off (0ms)' : `${proactiveEnergyLeadMs}ms Early`} <span className="text-slate-500">(Default: 200ms • Auto-rollback if circle lags &gt; 500ms)</span></div>
-                <div>• <strong className="text-emerald-300">2nd-Move Tap Lag Credit</strong> = Credits +1 in-flight fast move when circle peak + 1 fast move covers 2nd move cost</div>
-                <div>• <strong className="text-amber-300">ENERGY_CAP_DRIFT Filter</strong> = Suppresses false cap-drift logs when tracked energy already covers thrown move</div>
-                <div>• <strong className="text-violet-300">Live Energy Update Toasts</strong> = {energyUpdateToasts ? 'Enabled (⚡ [Move] ([Cost]E) • Circle [X]% → [Y]E)' : 'Muted'}</div>
-              </div>
-
-              <div className="grid grid-cols-3 gap-2">
-                {([2, 3, 4] as const).map((cnt) => (
-                  <button
-                    key={cnt}
-                    type="button"
-                    onClick={() => updateEnergyDebounceSamples(cnt)}
-                    className={`px-3 py-2.5 rounded-xl text-xs font-bold border transition whitespace-nowrap ${
-                      energyDebounceSamples === cnt
-                        ? 'bg-sky-600 border-sky-400 text-white shadow-lg shadow-sky-900/30'
-                        : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200 hover:border-slate-700'
-                    }`}
-                  >
-                    {cnt === 2 ? '2 Samples (Default)' : cnt === 3 ? '3 Samples (Balanced)' : '4 Samples (Strict)'}
-                  </button>
-                ))}
-              </div>
-
-              {/* v6.02 Proactive Fast-Move Energy Lead Selector */}
-              <div className="space-y-2 pt-2 border-t border-slate-800">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-bold text-sky-300">
-                    ⚡ Proactive Fast-Move Energy Lead Time (v6.02 Default: 200ms)
-                  </label>
-                  <span className="text-[10px] font-mono text-sky-400">
-                    {proactiveEnergyLeadMs === 0 ? 'Off (0ms)' : `${proactiveEnergyLeadMs}ms Early • >500ms Lag Rollback`}
-                  </span>
-                </div>
-                <p className="text-[11px] text-slate-400">
-                  Applies Player &amp; Opponent fast-move energy and turn counts early before the 200ms debounce finishes so energy transitions right on the turn boundary without phantom pre-turn ticks.
-                </p>
-                <div className="grid grid-cols-4 gap-2">
-                  {([0, 200, 300, 400] as const).map((leadVal) => (
-                    <button
-                      key={leadVal}
-                      type="button"
-                      onClick={() => updateProactiveEnergyLeadMs(leadVal)}
-                      className={`px-2.5 py-2 rounded-xl text-xs font-bold border transition whitespace-nowrap ${
-                        proactiveEnergyLeadMs === leadVal
-                          ? 'bg-sky-600 border-sky-400 text-white shadow-lg shadow-sky-900/30'
-                          : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200 hover:border-slate-700'
-                      }`}
-                    >
-                      {leadVal === 0 ? 'Off (0ms)' : leadVal === 200 ? '200ms (Def)' : `${leadVal}ms`}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-800">
-                <div>
-                  <div className="text-xs font-bold text-slate-200">⚡ Live Energy &amp; Circle % Battle Toasts</div>
-                  <div className="text-[11px] text-slate-400">
-                    {energyUpdateToasts
-                      ? 'Active: Displays ⚡ [Move] ([Cost]E) • Circle [X]% → [Y]E on every energy change'
-                      : 'Muted: Hides diagnostic energy update toasts during battle'}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={toggleEnergyUpdateToasts}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition shrink-0 whitespace-nowrap ${
-                    energyUpdateToasts
-                      ? 'bg-emerald-600 border-emerald-400 text-white'
-                      : 'bg-slate-800 border-slate-700 text-slate-400'
-                  }`}
-                >
-                  {energyUpdateToasts ? 'Toasts On' : 'Toasts Off'}
-                </button>
-              </div>
-            </div>
-
-            {/* v6.02 Non-Standard Opponent Fast Move Detection Turn Offset (0 / +1 Default / +2 / +3 Turns) & Strictness */}
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl space-y-4">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-bold text-amber-400 flex items-center gap-2">
-                  <span>🔍 Non-Standard Fast Move Detection Offset &amp; Strictness (v6.02)</span>
-                </h3>
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-amber-300">
-                  +{fastDetectTurnOffset}t {fastDetectTurnOffset === 1 ? '(Def)' : ''} • {altFastDetectStrictness.toUpperCase()}
-                </span>
-              </div>
-              <p className="text-xs text-slate-400">
-                Default <code>+1 Turn</code> waits <code>500ms</code> after a multi-turn fast move hits so the player&apos;s HP bar animation finishes draining before comparing standard vs. non-standard fast move damage. <strong>Strict (Default)</strong> requires <code>&ge; 10</code> elapsed turns, <code>&ge; 3</code> completed cycles, <code>&ge; 12%</code> cumulative fast damage, and blocks un-inferable <code>Hidden Power (*)</code> overrides.
-              </p>
-              <div className="grid grid-cols-4 gap-1.5 p-1 bg-slate-950 rounded-xl border border-slate-800">
-                {([0, 1, 2, 3] as const).map((offsetVal) => (
-                  <button
-                    key={offsetVal}
-                    type="button"
-                    onClick={() => handleSetFastDetectTurnOffset(offsetVal)}
-                    className={`py-2 px-2 rounded-lg text-xs font-bold transition ${
-                      fastDetectTurnOffset === offsetVal
-                        ? 'bg-amber-500/25 border border-amber-400/70 text-amber-200'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    +{offsetVal} {offsetVal === 1 ? 'Turn (Def)' : offsetVal === 0 ? 'Turns' : 'Turns'}
-                  </button>
-                ))}
-              </div>
-              <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-950 rounded-xl border border-slate-800">
-                {(['strict', 'balanced', 'aggressive'] as const).map((mode) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    onClick={() => handleSetAltFastDetectStrictness(mode)}
-                    className={`py-2 px-2 rounded-lg text-xs font-bold transition ${
-                      altFastDetectStrictness === mode
-                        ? 'bg-emerald-500/25 border border-emerald-400/70 text-emerald-200'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    {mode === 'strict' ? 'Strict (Def • ≥3 Cyc)' : mode === 'balanced' ? 'Balanced (≥2 Cyc)' : 'Aggressive (1 Cyc)'}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* v6.02 Swap-Throw Rollback, Pre-Zoom Shield Chip Tolerance & 5-Profile Shadow Telemetry Card */}
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl space-y-4">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-bold text-cyan-400 flex items-center gap-2">
-                  <span>🔄 Swap-Throw Attribution Rollback, Shield Chip Tolerance &amp; Shadow Telemetry (v6.02)</span>
-                </h3>
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-cyan-500/15 border border-cyan-500/40 text-cyan-300">
-                  Chip ≤{shieldChipTolerancePct}% • Rollback {swapThrowRollbackWindowMs === 0 ? 'Off' : `${(swapThrowRollbackWindowMs / 1000).toFixed(1)}s`}
-                </span>
-              </div>
-              <p className="text-xs text-slate-400">
-                Matches <code>&quot;&lt;Pokemon&gt; used &lt;Move&gt;!&quot;</code> against all 3 user slots, known opponent bench slots, and the full PvPoke database when a Pokémon swaps in and immediately throws before nameplate OCR updates. If top nameplate OCR reveals a new Pokémon within the rollback window whose moveset owns the move, SilphScope refunds the previous slot&apos;s energy and transfers move lock + deduction to the newly swapped Pokémon.
-              </p>
-
-              <div className="space-y-2">
-                <label className="text-xs font-bold text-slate-300 block">
-                  🛡️ Pre-Zoom Fast-Move Chip Shield Tolerance (Treats ≤X% HP drop during charged move zoom as Shielded + 1 fast move)
-                </label>
-                <div className="grid grid-cols-4 gap-2">
-                  {([3, 6, 8, 10] as const).map((tol) => (
-                    <button
-                      key={tol}
-                      type="button"
-                      onClick={() => handleSetShieldChipTolerancePct(tol)}
-                      className={`py-2 px-2 rounded-xl text-xs font-bold border transition ${
-                        shieldChipTolerancePct === tol
-                          ? 'bg-sky-500/25 border-sky-400 text-sky-200'
-                          : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      ≤{tol}%{tol === 8 ? ' (Def)' : ''}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="space-y-2 pt-2 border-t border-slate-800">
-                <label className="text-xs font-bold text-slate-300 block">
-                  🔄 Post-Throw Nameplate Swap Rollback Window (Refunds old slot &amp; transfers energy/move lock on late swap OCR)
-                </label>
-                <div className="grid grid-cols-4 gap-2">
-                  {([0, 3000, 4000, 5000] as const).map((winMs) => (
-                    <button
-                      key={winMs}
-                      type="button"
-                      onClick={() => handleSetSwapThrowRollbackWindowMs(winMs)}
-                      className={`py-2 px-2 rounded-xl text-xs font-bold border transition ${
-                        swapThrowRollbackWindowMs === winMs
-                          ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200'
-                          : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      {winMs === 0 ? 'Off (0s)' : winMs === 4000 ? '4.0s (Def)' : `${(winMs / 1000).toFixed(1)}s`}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 font-mono text-[11px] text-slate-300 space-y-1">
-                <div className="text-cyan-300 font-bold">📊 Zero-Lag Post-Battle 5-Profile Shadow Telemetry (0% Active Combat CPU Overhead):</div>
-                <div>• Records lightweight scalar ticks during battle and replays 5 candidate profiles once after battle ends:</div>
-                <div className="text-slate-400 pl-2">1. <strong className="text-emerald-300">ACTIVE_USER</strong> (Your live GUI settings) vs. 2. <strong className="text-sky-300">V602_RECOMMENDED</strong> (2-sample, ±2%, 200ms, +1t, Strict)</div>
-                <div className="text-slate-400 pl-2">3. <strong className="text-amber-300">ULTRA_FAST_150MS</strong> vs. 4. <strong className="text-violet-300">CONSERVATIVE_3_SAMPLE</strong> vs. 5. <strong className="text-rose-300">AGGRESSIVE_ALT_FAST</strong></div>
-              </div>
-            </div>
-
-            {/* 5-Tier 0s/1s/2s Matchup Rating Thresholds Card */}
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-sm font-bold text-sky-400 flex items-center gap-2">
-                    <Target className="w-4 h-4" />
-                    <span>🎯 5-Tier 0s/1s/2s Matchup Thresholds (SW, W, N, L, SL)</span>
-                  </h3>
-                  <p className="text-xs text-slate-400 mt-1">
-                    Configure rating cutoffs used to compute 0s/1s/2s matchup codes and lead classifications. Defaults shown in ().
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={restoreDefaultTierThresholds}
-                  className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold transition shrink-0"
-                >
-                  ↺ Restore Defaults (620 / 530 / 470 / 380)
-                </button>
-              </div>
-
-              <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 font-mono text-xs text-slate-300 space-y-1">
-                <div>• <strong className="text-emerald-400">SW</strong> = Strong Win (rating &gt;= {tierThresholds.swMin}) <span className="text-slate-500">(Default: 620)</span></div>
-                <div>• <strong className="text-green-300">W</strong>  = Win ({tierThresholds.wMin} &lt;= rating &lt; {tierThresholds.swMin}) <span className="text-slate-500">(Default: 530 &lt;= rating &lt; 620)</span></div>
-                <div>• <strong className="text-slate-400">N</strong>  = Neutral / Grey ({tierThresholds.lMax} &lt; rating &lt; {tierThresholds.wMin}) <span className="text-slate-500">(Default: 470 &lt; rating &lt; 530)</span></div>
-                <div>• <strong className="text-rose-300">L</strong>  = Loss ({tierThresholds.slMax} &lt; rating &lt;= {tierThresholds.lMax}) <span className="text-slate-500">(Default: 380 &lt; rating &lt;= 470)</span></div>
-                <div>• <strong className="text-rose-500">SL</strong> = Strong Loss (rating &lt;= {tierThresholds.slMax}) <span className="text-slate-500">(Default: &lt;= 380)</span></div>
-              </div>
-
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div>
-                  <label className="block text-[11px] font-bold text-emerald-400 mb-1">
-                    SW Strong Win &gt;= (620)
-                  </label>
-                  <input
-                    type="number"
-                    value={tierThresholds.swMin}
-                    placeholder="(620)"
-                    onChange={(e) => {
-                      const val = Number(e.target.value);
-                      if (!Number.isNaN(val)) {
-                        updateTierThresholds({ ...tierThresholds, swMin: val });
-                      }
-                    }}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-bold text-green-300 mb-1">
-                    W Win &gt;= (530)
-                  </label>
-                  <input
-                    type="number"
-                    value={tierThresholds.wMin}
-                    placeholder="(530)"
-                    onChange={(e) => {
-                      const val = Number(e.target.value);
-                      if (!Number.isNaN(val)) {
-                        updateTierThresholds({ ...tierThresholds, wMin: val });
-                      }
-                    }}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-bold text-rose-300 mb-1">
-                    L Loss &lt;= (470)
-                  </label>
-                  <input
-                    type="number"
-                    value={tierThresholds.lMax}
-                    placeholder="(470)"
-                    onChange={(e) => {
-                      const val = Number(e.target.value);
-                      if (!Number.isNaN(val)) {
-                        updateTierThresholds({ ...tierThresholds, lMax: val });
-                      }
-                    }}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-bold text-rose-500 mb-1">
-                    SL Strong Loss &lt;= (380)
-                  </label>
-                  <input
-                    type="number"
-                    value={tierThresholds.slMax}
-                    placeholder="(380)"
-                    onChange={(e) => {
-                      const val = Number(e.target.value);
-                      if (!Number.isNaN(val)) {
-                        updateTierThresholds({ ...tierThresholds, slMax: val });
-                      }
-                    }}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white font-mono"
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* Core Coverage BR (Core BR) Thresholds Card (Dedicated 3-Mon Core Coverage Scale) */}
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-sm font-bold text-emerald-400 flex items-center gap-2">
-                    <Shield className="w-4 h-4" />
-                    <span>🛡️ Core Coverage BR Thresholds (Core BR — 3-Mon Team Ceiling)</span>
-                  </h3>
-                  <p className="text-xs text-slate-400 mt-1">
-                    Because Core Coverage BR (Core BR) takes the best counter across all 3 team members against the Top-100 blended season field, it naturally scores higher than single-mon Lead/Swap BR. Customize its 5-tier color scale below.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={restoreDefaultMachineBrThresholds}
-                  className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold transition shrink-0"
-                >
-                  ↺ Restore Defaults (650 / 610 / 580 / 540)
-                </button>
-              </div>
-
-              <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 font-mono text-xs text-slate-300 space-y-1">
-                <div>• <strong className="text-emerald-400">Elite Core</strong> = Dominant 3-Mon Coverage (Core BR &gt;= {machineBrThresholds.eliteMin}) <span className="text-slate-500">(Default: 650)</span></div>
-                <div>• <strong className="text-green-300">Solid Core</strong> = Well-Rounded Coverage ({machineBrThresholds.solidMin} &lt;= Core BR &lt; {machineBrThresholds.eliteMin}) <span className="text-slate-500">(Default: 610–649)</span></div>
-                <div>• <strong className="text-amber-300">Playable</strong> = Manageable Coverage ({machineBrThresholds.playableMin} &lt;= Core BR &lt; {machineBrThresholds.solidMin}) <span className="text-slate-500">(Default: 580–609)</span></div>
-                <div>• <strong className="text-rose-300">Risky</strong> = Core Blindspot Warning ({machineBrThresholds.riskyMin} &lt;= Core BR &lt; {machineBrThresholds.playableMin}) <span className="text-slate-500">(Default: 540–579)</span></div>
-                <div>• <strong className="text-rose-500">Severe Blindspot</strong> = Triple/Core Weakness (Core BR &lt; {machineBrThresholds.riskyMin}) <span className="text-slate-500">(Default: &lt; 540)</span></div>
-              </div>
-
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div>
-                  <label className="block text-[11px] font-bold text-emerald-400 mb-1">
-                    Elite Core &gt;= (650)
-                  </label>
-                  <input
-                    type="number"
-                    value={machineBrThresholds.eliteMin}
-                    placeholder="(650)"
-                    onChange={(e) => {
-                      const val = Number(e.target.value);
-                      if (!Number.isNaN(val)) {
-                        updateMachineBrThresholds({ ...machineBrThresholds, eliteMin: val });
-                      }
-                    }}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-bold text-green-300 mb-1">
-                    Solid Core &gt;= (610)
-                  </label>
-                  <input
-                    type="number"
-                    value={machineBrThresholds.solidMin}
-                    placeholder="(610)"
-                    onChange={(e) => {
-                      const val = Number(e.target.value);
-                      if (!Number.isNaN(val)) {
-                        updateMachineBrThresholds({ ...machineBrThresholds, solidMin: val });
-                      }
-                    }}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-bold text-amber-300 mb-1">
-                    Playable &gt;= (580)
-                  </label>
-                  <input
-                    type="number"
-                    value={machineBrThresholds.playableMin}
-                    placeholder="(580)"
-                    onChange={(e) => {
-                      const val = Number(e.target.value);
-                      if (!Number.isNaN(val)) {
-                        updateMachineBrThresholds({ ...machineBrThresholds, playableMin: val });
-                      }
-                    }}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-bold text-rose-300 mb-1">
-                    Risky &gt;= (540)
-                  </label>
-                  <input
-                    type="number"
-                    value={machineBrThresholds.riskyMin}
-                    placeholder="(540)"
-                    onChange={(e) => {
-                      const val = Number(e.target.value);
-                      if (!Number.isNaN(val)) {
-                        updateMachineBrThresholds({ ...machineBrThresholds, riskyMin: val });
-                      }
-                    }}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white font-mono"
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* ===================================================================
-                CARD 3: MULTI-DEVICE CLOUDFLARE D1 VAULT & DELTA SYNC (v7.31)
-               =================================================================== */}
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <span className="text-sm font-bold text-white block">
-                    ☁️ SilphScope Cloud Vault Sync (Battle Logs &amp; Teams)
-                  </span>
-                  <span className="text-xs text-slate-400">
-                    Sync Battle Logs &amp; Team Presets across Android and Web via Cloudflare D1 — no GitHub account or token required. Secure your vault with an 8+ character Vault Password.
-                  </span>
-                </div>
-                <span className="text-[10px] font-mono text-sky-300 bg-sky-500/10 px-2 py-0.5 rounded border border-sky-500/20 shrink-0">
-                  {webSessionToken ? '🔒 Vault Unlocked' : vaultSyncHasPassword ? '🔑 Password Protected' : '☁️ Cloudflare D1'}
-                </span>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <input
-                  type="text"
-                  value={webScreenName}
-                  onChange={(e) => {
-                    const clean = e.target.value.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24);
-                    setWebScreenName(clean);
-                    try {
-                      localStorage.setItem('gbl_web_screen_name_v700', clean);
-                    } catch {}
-                  }}
-                  placeholder="Trainer ID (e.g. sportsfan986)"
-                  className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 font-mono"
-                />
-                <input
-                  type="password"
-                  value={vaultSyncPasswordInput}
-                  onChange={(e) => setVaultSyncPasswordInput(e.target.value)}
-                  placeholder="Vault Password (8–128 chars to sign in or lock vault)"
-                  className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500"
-                />
-              </div>
-
-              {!vaultSyncHasPassword && webScreenName.trim().length >= 3 && (
-                <div className="text-[11px] bg-amber-500/10 border border-amber-500/30 rounded-xl px-3 py-2 text-amber-200">
-                  🔐 <strong>Secure Your Cloud Vault:</strong> Initial migrations work without a password, then enter an 8–128 character password above and click <strong>Set Vault Password</strong> to lock @{webScreenName.trim()}.
-                </div>
-              )}
-
-              <div className="text-[11px] font-mono text-emerald-400">
-                Status: {lastCloudSyncStatus}
-              </div>
-
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  disabled={isSyncingCloud}
-                  onClick={async () => {
-                    const cleanName = webScreenName.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24);
-                    if (cleanName.length < 3) {
-                      setLastCloudSyncStatus('⚠️ Enter your custom Trainer ID (3–24 chars) above first.');
-                      return;
-                    }
-                    setIsSyncingCloud(true);
-                    setLastCloudSyncStatus(`Syncing @${cleanName} deltas with Cloudflare D1 Vault...`);
-                    try {
-                      let activeSession = webSessionToken;
-                      const pwCandidate = vaultSyncPasswordInput.trim();
-                      if (!activeSession && pwCandidate) {
-                        const loginResp = await fetch('https://api.silphscopepvp.com/v1/auth/login', {
-                          method: 'POST',
-                          headers: {
-                            'Content-Type': 'application/json',
-                            'X-SilphScope-Client-Key': CLIENT_INGEST_KEY_PUBLIC,
-                            'X-Trainer-Screen-Name': cleanName
-                          },
-                          body: JSON.stringify({
-                            screenName: cleanName,
-                            password: pwCandidate,
-                            deviceHash: deviceId || `web-${cleanName}`
-                          })
-                        });
-                        const loginJson = await loginResp.json().catch(() => ({}));
-                        if (loginResp.ok && loginJson?.ok && loginJson.sessionToken) {
-                          activeSession = String(loginJson.sessionToken);
-                          setWebSessionToken(activeSession);
-                          setVaultSyncPasswordInput('');
-                          setVaultSyncHasPassword(true);
-                          try {
-                            localStorage.setItem('sspvp_vault_session', activeSession);
-                            localStorage.setItem('sspvp_vault_user', loginJson.screenName || cleanName);
-                            localStorage.setItem('gbl_d1_vault_has_pw_v1', '1');
-                          } catch {}
-                        }
-                      }
-
-                      let mergedLogs = [...battleLogs];
-                      let mergedGblPresets: TeamPreset[] = gblPresets.map((p) => ({ ...p, combatMode: 'gbl' as const }));
-                      let mergedShow6Presets: TeamPreset[] = show6Presets3.map((p) => ({ ...p, combatMode: 'show6' as const }));
-                      const mergedTombstones = new Set<string>(deletedLogIds);
-
-                      // One-time read-only legacy GitHub Gist import if present in localStorage
-                      const legacyGhTok = (localStorage.getItem('gbl_sync_github_token') || '').trim();
-                      const legacyGistId = (localStorage.getItem('gbl_sync_github_gist_id') || '').trim();
-                      const alreadyMigrated = localStorage.getItem('gbl_d1_vault_migrated_v1') === '1';
-                      if (!alreadyMigrated && legacyGhTok && legacyGistId) {
-                        try {
-                          const getRes = await fetch(`https://api.github.com/gists/${legacyGistId}`, {
-                            headers: {
-                              Authorization: `Bearer ${legacyGhTok}`,
-                              Accept: 'application/vnd.github+json'
-                            }
-                          });
-                          if (getRes.ok) {
-                            const gistJson = await getRes.json();
-                            const content = gistJson?.files?.['gbl_delta_sync_v2.json']?.content;
-                            if (content) {
-                              const remote = JSON.parse(content);
-                              if (Array.isArray(remote.deletedLogIds)) {
-                                remote.deletedLogIds.forEach((id: string) => mergedTombstones.add(id));
-                              }
-                              if (Array.isArray(remote.battleLogs)) {
-                                const logMap = new Map<string, WebBattleLogEntry>();
-                                mergedLogs.forEach((l) => {
-                                  if (!mergedTombstones.has(l.id)) logMap.set(l.id, l);
-                                });
-                                remote.battleLogs.forEach((r: WebBattleLogEntry) => {
-                                  if (!r?.id || mergedTombstones.has(r.id)) return;
-                                  const existing = logMap.get(r.id);
-                                  if (!existing || (r.updatedAt || r.timestampMs) > (existing.updatedAt || existing.timestampMs)) {
-                                    logMap.set(r.id, r);
-                                  }
-                                });
-                                mergedLogs = Array.from(logMap.values()).sort((a, b) => b.timestampMs - a.timestampMs);
-                              }
-                              if (Array.isArray(remote.teamPresets)) {
-                                const gMap = new Map<string, TeamPreset>();
-                                const s6Map = new Map<string, TeamPreset>();
-                                mergedGblPresets.forEach((p) => gMap.set(p.id, p));
-                                mergedShow6Presets.forEach((p) => s6Map.set(p.id, p));
-                                remote.teamPresets.forEach((rp: TeamPreset) => {
-                                  if (!rp?.id) return;
-                                  if (rp.combatMode === 'show6' || String(rp.id).startsWith('show6-preset3-')) {
-                                    s6Map.set(rp.id, { ...rp, combatMode: 'show6' });
-                                  } else {
-                                    gMap.set(rp.id, { ...rp, combatMode: 'gbl' });
-                                  }
-                                });
-                                mergedGblPresets = Array.from(gMap.values());
-                                mergedShow6Presets = Array.from(s6Map.values());
-                              }
-                            }
-                          }
-                        } catch {}
-                      }
-
-                      const savedUserForCursor = localStorage.getItem('gbl_d1_sync_cursor_user_v1') || '';
-                      const isSameCursorUser = savedUserForCursor.toLowerCase() === cleanName.toLowerCase();
-                      if (!isSameCursorUser) {
-                        clearTeamBaselinesWeb();
-                        clearTeamOrderStateWeb();
-                      }
-                      const rawCursorMs = isSameCursorUser
-                        ? Number(localStorage.getItem('gbl_d1_sync_cursor_ms_v1') || '0') || 0
-                        : 0;
-                      // If local storage was cleared while cursor remained, reset pull cursor to 0 to recover full history
-                      const sinceServerMs = mergedLogs.length === 0 && rawCursorMs > 0 ? 0 : rawCursorMs;
-                      const lastPushedMs =
-                        isSameCursorUser && alreadyMigrated
-                          ? Number(localStorage.getItem('gbl_d1_last_pushed_ms_v1') || '0') || 0
-                          : 0;
-                      const tombSig = [
-                        Array.from(mergedTombstones).sort().join(','),
-                        Array.from(new Set(deletedBuiltPokemonIds)).sort().join(','),
-                        Array.from(new Set(deletedTeamIds)).sort().join(',')
-                      ].join('|');
-                      const prevTombSig = isSameCursorUser
-                        ? localStorage.getItem('gbl_d1_last_pushed_tombstones_sig_v1') || ''
-                        : '';
-                      const tombstonesChanged =
-                        !alreadyMigrated ||
-                        (tombSig !== prevTombSig &&
-                          (mergedTombstones.size > 0 ||
-                            deletedBuiltPokemonIds.length > 0 ||
-                            deletedTeamIds.length > 0));
-
-                      const pushStartedAtMs = Date.now();
-                      const baselineState = isSameCursorUser
-                        ? loadTeamBaselinesWeb()
-                        : { hasBaseline: false, baselines: {} };
-                      const localDelMetaMap = loadDeletedTeamMetaWeb();
-                      const orderState = loadTeamOrderStateWeb();
-                      const allLocalTeams = [...mergedGblPresets, ...mergedShow6Presets];
-                      const clientTeamsDigest = computeVaultTeamsDigest(allLocalTeams);
-                      const localGblIds = mergedGblPresets.map((p) => p.id);
-                      const localShow6Ids = mergedShow6Presets.map((p) => p.id);
-                      const clientTeamOrderDigest = computeTeamOrderDigest(localGblIds, localShow6Ids);
-                      const gblOrderChanged =
-                        orderState.hasOrderBaseline &&
-                        orderState.gblLocalUpdatedAt > 0 &&
-                        localGblIds.join(',') !== orderState.gblBaselineOrder.join(',');
-                      const show6OrderChanged =
-                        orderState.hasOrderBaseline &&
-                        orderState.show6LocalUpdatedAt > 0 &&
-                        localShow6Ids.join(',') !== orderState.show6BaselineOrder.join(',');
-                      const mainTeamOrderToPush =
-                        gblOrderChanged || show6OrderChanged
-                          ? {
-                              gbl: gblOrderChanged ? localGblIds : [],
-                              gblUpdatedAt: gblOrderChanged ? orderState.gblLocalUpdatedAt : 0,
-                              show6: show6OrderChanged ? localShow6Ids : [],
-                              show6UpdatedAt: show6OrderChanged ? orderState.show6LocalUpdatedAt : 0
-                            }
-                          : undefined;
-
-                      const mergedBuiltDelSet = new Set<string>(deletedBuiltPokemonIds);
-                      try {
-                        const rawDelBuilt = JSON.parse(localStorage.getItem('gbl_deleted_built_pokemon_ids_v1') || '[]');
-                        if (Array.isArray(rawDelBuilt)) {
-                          rawDelBuilt.forEach((id) => {
-                            if (typeof id === 'string' && id) mergedBuiltDelSet.add(id);
-                          });
-                        }
-                      } catch {}
-
-                      const mergedBuiltMap = new Map<string, BuiltPokemonEntry>();
-                      try {
-                        const rawStoredBuilt = JSON.parse(localStorage.getItem('gbl_built_pokemon_roster_v1') || '[]');
-                        if (Array.isArray(rawStoredBuilt)) {
-                          rawStoredBuilt.forEach((b: BuiltPokemonEntry) => {
-                            if (b?.id && !mergedBuiltDelSet.has(b.id)) mergedBuiltMap.set(b.id, b);
-                          });
-                        }
-                      } catch {}
-                      builtPokemonRoster.forEach((b) => {
-                        if (!b?.id || mergedBuiltDelSet.has(b.id)) return;
-                        const prev = mergedBuiltMap.get(b.id);
-                        if (!prev || (Number(b.updatedAt) || 0) >= (Number(prev.updatedAt) || 0)) {
-                          mergedBuiltMap.set(b.id, b);
-                        }
-                      });
-                      const mergedBuiltList = Array.from(mergedBuiltMap.values());
-
-                      const builtToPush = (!alreadyMigrated || lastPushedMs === 0
-                        ? mergedBuiltList
-                        : mergedBuiltList.filter((b) => (Number(b.updatedAt) || 0) > lastPushedMs)
-                      ).map((b) => ({
-                        ...b,
-                        updatedAt: Math.max(Number(b.updatedAt) || 0, pushStartedAtMs)
-                      }));
-                      const delBuiltToPush = tombstonesChanged ? Array.from(mergedBuiltDelSet) : [];
-
-                      const logsToPush = !alreadyMigrated || lastPushedMs === 0
-                        ? mergedLogs
-                        : mergedLogs.filter(
-                            (l) => Math.max(Number(l.updatedAt) || 0, Number(l.timestampMs) || 0) > lastPushedMs
-                          );
-                      // Pull-before-push guard: when no baseline exists yet, pull Cloud snapshot first without pushing stale local teams
-                      const teamsToPush = !baselineState.hasBaseline
-                        ? []
-                        : allLocalTeams
-                            .filter(
-                              (p) =>
-                                !isUntouchedFactoryPreset(p) &&
-                                computeCanonicalTeamContentSig(p) !== baselineState.baselines[p.id]?.sig
-                            )
-                            .map((p) => ({
-                              ...p,
-                              updatedAt: Number(p.updatedAt) || pushStartedAtMs
-                            }));
-                      const delLogsToPush = tombstonesChanged ? Array.from(mergedTombstones) : [];
-                      const delTeamsToPush = !baselineState.hasBaseline
-                        ? []
-                        : Array.from(new Set(deletedTeamIds)).filter((tid) =>
-                            Object.prototype.hasOwnProperty.call(localDelMetaMap, tid) &&
-                            (tombstonesChanged || (localDelMetaMap[tid]?.updatedAt || 0) > lastPushedMs)
-                          );
-                      const delTeamTimestampsToPush: Record<string, number> = {};
-                      delTeamsToPush.forEach((tid) => {
-                        delTeamTimestampsToPush[tid] = localDelMetaMap[tid]?.updatedAt || pushStartedAtMs;
-                      });
-
-                      const headers: Record<string, string> = {
-                        'Content-Type': 'application/json',
-                        'X-SilphScope-Client-Key': CLIENT_INGEST_KEY_PUBLIC,
-                        'X-Trainer-Screen-Name': cleanName,
-                        'X-Device-Hash': deviceId || `web-${cleanName}`
-                      };
-                      if (activeSession) headers['X-Vault-Session'] = activeSession;
-                      if (webUnlockKey.trim()) headers['X-SilphScope-Unlock-Key'] = webUnlockKey.trim().toUpperCase();
-
-                      let localSettingsUpdAt = 0;
-                      let lastPushedSettingsMs = 0;
-                      try {
-                        localSettingsUpdAt = Number(localStorage.getItem(USER_SETTINGS_UPDATED_AT_STORAGE_KEY)) || 0;
-                        lastPushedSettingsMs = Number(localStorage.getItem('gbl_d1_last_pushed_settings_ms_v1')) || 0;
-                      } catch {}
-                      const shouldPushUserSettings = localSettingsUpdAt > lastPushedSettingsMs;
-                      const outgoingUserSettings = shouldPushUserSettings
-                        ? {
-                            'S:gbl_app_theme_id': appThemeId,
-                            'B:gbl_show_theme_watermark': showThemeWatermark ? 'true' : 'false',
-                            'B:universal_overlay_transparency': universalOverlayTransparency ? 'true' : 'false',
-                            [`S:${CURRENT_USER_ELO_STORAGE_KEY}`]:
-                              currentUserElo !== null ? String(currentUserElo) : ''
-                          }
-                        : undefined;
-
-                      const syncRes = await fetch('https://api.silphscopepvp.com/v1/sync/vault', {
-                        method: 'POST',
-                        headers,
-                        body: JSON.stringify({
-                          screenName: cleanName,
-                          deviceHash: deviceId || `web-${cleanName}`,
-                          sessionToken: activeSession,
-                          unlockKey: webUnlockKey.trim().toUpperCase(),
-                          sinceServerMs,
-                          isInitialMigration: !alreadyMigrated,
-                          teamsDigest: clientTeamsDigest,
-                          teamOrderDigest: clientTeamOrderDigest,
-                          requestFullTeamSnapshot: !baselineState.hasBaseline,
-                          ...(mainTeamOrderToPush ? { teamOrder: mainTeamOrderToPush } : {}),
-                          ...(shouldPushUserSettings
-                            ? {
-                                userSettings: outgoingUserSettings,
-                                settingsUpdatedAt: localSettingsUpdAt
-                              }
-                            : {}),
-                          battleLogs: logsToPush,
-                          teamPresets: teamsToPush,
-                          builtPokemon: builtToPush,
-                          deletedLogIds: delLogsToPush,
-                          deletedTeamIds: delTeamsToPush,
-                          ...(Object.keys(delTeamTimestampsToPush).length > 0
-                            ? { deletedTeamTimestamps: delTeamTimestampsToPush }
-                            : {}),
-                          deletedBuiltPokemonIds: delBuiltToPush
-                        })
-                      });
-
-                      const syncJson = await syncRes.json().catch(() => ({}));
-                      if (syncRes.status === 401 || syncJson?.requiresPassword) {
-                        setVaultSyncHasPassword(true);
-                        try {
-                          localStorage.setItem('gbl_d1_vault_has_pw_v1', '1');
-                        } catch {}
-                        setLastCloudSyncStatus(
-                          `🔒 @${cleanName}'s Cloud Vault is password-protected. Enter your Vault Password above and click Sync Now.`
-                        );
-                        return;
-                      }
-                      if (!syncRes.ok || !syncJson?.ok) {
-                        setLastCloudSyncStatus(`⚠️ Sync failed: ${syncJson?.error || `HTTP ${syncRes.status}`}`);
-                        return;
-                      }
-
-                      const remoteUpsertedLogs: WebBattleLogEntry[] = Array.isArray(syncJson.battleLogs)
-                        ? syncJson.battleLogs
-                        : [];
-                      const remoteDeletedLogs: string[] = Array.isArray(syncJson.deletedLogIds)
-                        ? syncJson.deletedLogIds
-                        : [];
-                      const remoteUpsertedTeams: TeamPreset[] = Array.isArray(syncJson.teamPresets)
-                        ? syncJson.teamPresets
-                        : [];
-                      const remoteDeletedTeams: string[] = Array.isArray(syncJson.deletedTeamIds)
-                        ? syncJson.deletedTeamIds
-                        : [];
-                      const remoteDeletedTeamMetaMap: Record<string, DeletedTeamMetaRecord> = {};
-                      if (Array.isArray(syncJson.deletedTeamMeta)) {
-                        syncJson.deletedTeamMeta.forEach((m: DeletedTeamMetaRecord) => {
-                          if (m?.id) remoteDeletedTeamMetaMap[m.id] = m;
-                        });
-                      }
-                      const teamsSnapshotFull = Boolean(syncJson.teamsSnapshotFull);
-                      const remoteTeamOrder =
-                        syncJson?.teamOrder && typeof syncJson.teamOrder === 'object'
-                          ? syncJson.teamOrder
-                          : null;
-                      const serverTeamOrderDigest =
-                        typeof syncJson?.serverTeamOrderDigest === 'string'
-                          ? syncJson.serverTeamOrderDigest
-                          : '';
-                      const remoteUpsertedBuilt: BuiltPokemonEntry[] = Array.isArray(syncJson.builtPokemon)
-                        ? syncJson.builtPokemon
-                        : [];
-                      const remoteDeletedBuilt: string[] = Array.isArray(syncJson.deletedBuiltPokemonIds)
-                        ? syncJson.deletedBuiltPokemonIds
-                        : [];
-
-                      let pulledLogsDeltaCount = 0;
-                      let pulledTeamsDeltaCount = 0;
-                      let pulledBuiltDeltaCount = 0;
-                      const logsMutated =
-                        !alreadyMigrated || remoteUpsertedLogs.length > 0 || remoteDeletedLogs.length > 0;
-                      const shouldReconcileTeams =
-                        teamsSnapshotFull ||
-                        !baselineState.hasBaseline ||
-                        (!orderState.hasOrderBaseline && Boolean(remoteTeamOrder)) ||
-                        (Boolean(serverTeamOrderDigest) && serverTeamOrderDigest !== clientTeamOrderDigest) ||
-                        remoteUpsertedTeams.length > 0 ||
-                        remoteDeletedTeams.length > 0;
-                      const builtMutated =
-                        !alreadyMigrated || remoteUpsertedBuilt.length > 0 || remoteDeletedBuilt.length > 0;
-
-                      remoteDeletedLogs.forEach((id: string) => mergedTombstones.add(id));
-                      remoteDeletedBuilt.forEach((id: string) => {
-                        if (id) mergedBuiltDelSet.add(id);
-                      });
-
-                      let finalLogs = mergedLogs;
-                      if (logsMutated) {
-                        const finalLogMap = new Map<string, WebBattleLogEntry>();
-                        mergedLogs.forEach((l) => {
-                          if (l?.id && !mergedTombstones.has(l.id)) finalLogMap.set(l.id, l);
-                        });
-                        remoteUpsertedLogs.forEach((r: WebBattleLogEntry) => {
-                          if (!r?.id || mergedTombstones.has(r.id)) return;
-                          const existing = finalLogMap.get(r.id);
-                          if (
-                            !existing ||
-                            (r.updatedAt || r.timestampMs || 0) > (existing.updatedAt || existing.timestampMs || 0)
-                          ) {
-                            finalLogMap.set(r.id, r);
-                            pulledLogsDeltaCount++;
-                          }
-                        });
-                        finalLogs = Array.from(finalLogMap.values()).sort((a, b) => b.timestampMs - a.timestampMs);
-                        saveBattleLogsToStorage(finalLogs);
-                      }
-
-                      let finalGblPresets: TeamPreset[] = mergedGblPresets;
-                      let finalShow6Presets: TeamPreset[] = mergedShow6Presets;
-                      let teamTombArr = Array.from(new Set(deletedTeamIds));
-                      let teamBaselinesNext = { ...baselineState.baselines };
-                      let delMetaNext = { ...localDelMetaMap };
-                      let orderStateNext = orderState;
-                      let autoPushLocalTeams: TeamPreset[] = [];
-                      let shouldPushGblOrder = false;
-                      let shouldPushShow6Order = false;
-                      let detectedConflicts: TeamSyncDeltaConflict[] = [];
-                      let teamsStateMutated = false;
-
-                      if (shouldReconcileTeams) {
-                        const rec = reconcileAllTeamsThreeWay({
-                          localGblTeams: mergedGblPresets,
-                          localShow6Teams: mergedShow6Presets,
-                          localDeletedTeamIds: teamTombArr,
-                          localDeletedMeta: localDelMetaMap,
-                          baselines: baselineState.baselines,
-                          hasExistingBaseline: baselineState.hasBaseline,
-                          remoteUpsertedTeams,
-                          remoteDeletedTeamIds: remoteDeletedTeams,
-                          remoteDeletedMeta: remoteDeletedTeamMetaMap,
-                          isFullRemoteSnapshot: teamsSnapshotFull,
-                          localOrderState: orderState,
-                          remoteTeamOrder
-                        });
-                        finalGblPresets = rec.gblTeams;
-                        finalShow6Presets = rec.show6Teams;
-                        teamTombArr = rec.deletedTeamIds;
-                        teamBaselinesNext = rec.updatedBaselines;
-                        delMetaNext = rec.updatedDeletedMeta;
-                        orderStateNext = rec.updatedOrderState;
-                        pulledTeamsDeltaCount = rec.newOrUpdatedCount;
-                        autoPushLocalTeams = rec.autoPushLocalTeams;
-                        shouldPushGblOrder = rec.shouldPushTeamOrderGbl;
-                        shouldPushShow6Order = rec.shouldPushTeamOrderShow6;
-                        detectedConflicts = rec.conflicts;
-                        teamsStateMutated = rec.mutatedLocally;
-                        latestGblOrderIdsRef.current = finalGblPresets.map((p) => p.id);
-                        latestShow6OrderIdsRef.current = finalShow6Presets.map((p) => p.id);
-
-                        if (rec.mutatedLocally || !baselineState.hasBaseline || !orderState.hasOrderBaseline) {
-                          setGblPresets(finalGblPresets);
-                          setShow6Presets3(finalShow6Presets);
-                        }
-                        if (detectedConflicts.length > 0) {
-                          setPendingTeamSyncConflicts(detectedConflicts);
-                        }
-                      } else if (
-                        mainTeamOrderToPush &&
-                        (!serverTeamOrderDigest || serverTeamOrderDigest === clientTeamOrderDigest)
-                      ) {
-                        orderStateNext = {
-                          ...orderStateNext,
-                          hasOrderBaseline: true,
-                          gblBaselineOrder: gblOrderChanged ? localGblIds : orderStateNext.gblBaselineOrder,
-                          show6BaselineOrder: show6OrderChanged ? localShow6Ids : orderStateNext.show6BaselineOrder
-                        };
-                      }
-
-                      // Record baselines for teams we just pushed
-                      for (const pt of teamsToPush) {
-                        teamBaselinesNext[pt.id] = {
-                          id: pt.id,
-                          sig: computeCanonicalTeamContentSig(pt),
-                          name: pt.name,
-                          combatMode: pt.combatMode === 'show6' ? 'show6' : 'gbl',
-                          updatedAt: Number(pt.updatedAt) || 0
-                        };
-                        delete delMetaNext[pt.id];
-                      }
-                      for (const dtId of delTeamsToPush) {
-                        delete teamBaselinesNext[dtId];
-                      }
-
-                      let finalSyncCursorMs = Number(syncJson.serverSyncMs) || 0;
-                      const finalGblIds = finalGblPresets.map((p) => p.id);
-                      const finalShow6Ids = finalShow6Presets.map((p) => p.id);
-                      const finalOrderDigest = computeTeamOrderDigest(finalGblIds, finalShow6Ids);
-                      const followTeamOrder =
-                        shouldPushGblOrder || shouldPushShow6Order || autoPushLocalTeams.length > 0
-                          ? {
-                              gbl: finalGblIds,
-                              gblUpdatedAt: shouldPushGblOrder
-                                ? Math.max(orderStateNext.gblLocalUpdatedAt, Date.now())
-                                : orderStateNext.gblLocalUpdatedAt,
-                              show6: finalShow6Ids,
-                              show6UpdatedAt: shouldPushShow6Order
-                                ? Math.max(orderStateNext.show6LocalUpdatedAt, Date.now())
-                                : orderStateNext.show6LocalUpdatedAt
-                            }
-                          : undefined;
-                      if (autoPushLocalTeams.length > 0 || shouldPushGblOrder || shouldPushShow6Order) {
-                        try {
-                          const followRes = await fetch('https://api.silphscopepvp.com/v1/sync/vault', {
-                            method: 'POST',
-                            headers,
-                            body: JSON.stringify({
-                              screenName: cleanName,
-                              deviceHash: deviceId || `web-${cleanName}`,
-                              sessionToken: activeSession,
-                              unlockKey: webUnlockKey.trim().toUpperCase(),
-                              sinceServerMs: finalSyncCursorMs || sinceServerMs,
-                              teamsDigest: computeVaultTeamsDigest([...finalGblPresets, ...finalShow6Presets]),
-                              teamOrderDigest: finalOrderDigest,
-                              teamPresets: autoPushLocalTeams,
-                              ...(followTeamOrder ? { teamOrder: followTeamOrder } : {})
-                            })
-                          });
-                          const followJson = await followRes.json().catch(() => null);
-                          if (followRes.ok && followJson?.ok) {
-                            if (Number(followJson.serverSyncMs) > finalSyncCursorMs) {
-                              finalSyncCursorMs = Number(followJson.serverSyncMs);
-                            }
-                            if (
-                              !followJson.serverTeamOrderDigest ||
-                              followJson.serverTeamOrderDigest === finalOrderDigest
-                            ) {
-                              orderStateNext = {
-                                ...orderStateNext,
-                                hasOrderBaseline: true,
-                                gblBaselineOrder:
-                                  shouldPushGblOrder || !orderStateNext.hasOrderBaseline
-                                    ? finalGblIds
-                                    : orderStateNext.gblBaselineOrder,
-                                show6BaselineOrder:
-                                  shouldPushShow6Order || !orderStateNext.hasOrderBaseline
-                                    ? finalShow6Ids
-                                    : orderStateNext.show6BaselineOrder,
-                                gblLastSyncedRemoteUpdatedAt: Math.max(
-                                  orderStateNext.gblLastSyncedRemoteUpdatedAt,
-                                  Number(followJson?.teamOrder?.gblUpdatedAt) || 0
-                                ),
-                                show6LastSyncedRemoteUpdatedAt: Math.max(
-                                  orderStateNext.show6LastSyncedRemoteUpdatedAt,
-                                  Number(followJson?.teamOrder?.show6UpdatedAt) || 0
-                                )
-                              };
-                            }
-                            for (const pt of autoPushLocalTeams) {
-                              teamBaselinesNext[pt.id] = {
-                                id: pt.id,
-                                sig: computeCanonicalTeamContentSig(pt),
-                                name: pt.name,
-                                combatMode: pt.combatMode === 'show6' ? 'show6' : 'gbl',
-                                updatedAt: Number(pt.updatedAt) || 0
-                              };
-                            }
-                          }
-                        } catch {}
-                      }
-
-                      saveTeamBaselinesWeb(teamBaselinesNext);
-                      saveDeletedTeamMetaWeb(delMetaNext);
-                      saveTeamOrderStateWeb(orderStateNext);
-
-                      let finalBuiltRoster = mergedBuiltList;
-                      if (builtMutated || builtToPush.length > 0) {
-                        const finalBuiltMap = new Map<string, BuiltPokemonEntry>();
-                        mergedBuiltList.forEach((b) => {
-                          if (b?.id && !mergedBuiltDelSet.has(b.id)) finalBuiltMap.set(b.id, b);
-                        });
-                        remoteUpsertedBuilt.forEach((rb: BuiltPokemonEntry) => {
-                          if (!rb?.id) return;
-                          if (mergedBuiltDelSet.has(rb.id) && !(Number(rb.updatedAt) > pushStartedAtMs)) return;
-                          mergedBuiltDelSet.delete(rb.id);
-                          const prev = finalBuiltMap.get(rb.id);
-                          if (!prev || (Number(rb.updatedAt) || 0) > (Number(prev.updatedAt) || 0)) {
-                            finalBuiltMap.set(rb.id, rb);
-                            pulledBuiltDeltaCount++;
-                          }
-                        });
-                        finalBuiltRoster = Array.from(finalBuiltMap.values()).sort(
-                          (a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0)
-                        );
-                        setBuiltPokemonRoster(finalBuiltRoster);
-                        try {
-                          localStorage.setItem('gbl_built_pokemon_roster_v1', JSON.stringify(finalBuiltRoster));
-                        } catch {}
-                      }
-
-                      const tombArr = Array.from(mergedTombstones);
-                      const builtTombArr = Array.from(mergedBuiltDelSet);
-                      if (logsMutated || tombstonesChanged) {
-                        setDeletedLogIds(tombArr);
-                      }
-                      if (shouldReconcileTeams || tombstonesChanged) {
-                        setDeletedTeamIds(teamTombArr);
-                      }
-                      if (builtMutated || tombstonesChanged) {
-                        setDeletedBuiltPokemonIds(builtTombArr);
-                      }
-
-                      const hasPwNow = Boolean(syncJson.hasPassword);
-                      setVaultSyncHasPassword(hasPwNow);
-                      try {
-                        if (logsMutated || tombstonesChanged) {
-                          localStorage.setItem('gbl_deleted_log_ids_v1', JSON.stringify(tombArr));
-                        }
-                        if (shouldReconcileTeams || tombstonesChanged) {
-                          localStorage.setItem('gbl_deleted_team_ids_v1', JSON.stringify(teamTombArr));
-                        }
-                        if (teamsStateMutated || !baselineState.hasBaseline || !orderState.hasOrderBaseline) {
-                          localStorage.setItem('gbl_user_teams_persistent', JSON.stringify(finalGblPresets));
-                          localStorage.setItem('gbl_show6_presets_of_3_v1', JSON.stringify(finalShow6Presets));
-                        }
-                        if (builtMutated || tombstonesChanged) {
-                          localStorage.setItem('gbl_deleted_built_pokemon_ids_v1', JSON.stringify(builtTombArr));
-                        }
-                        localStorage.setItem('gbl_d1_vault_migrated_v1', '1');
-                        localStorage.setItem('gbl_d1_vault_has_pw_v1', hasPwNow ? '1' : '0');
-                        localStorage.setItem('gbl_d1_last_pushed_ms_v1', String(pushStartedAtMs));
-                        localStorage.setItem(
-                          'gbl_d1_last_pushed_tombstones_sig_v1',
-                          [
-                            tombArr.slice().sort().join(','),
-                            builtTombArr.slice().sort().join(','),
-                            teamTombArr.slice().sort().join(',')
-                          ].join('|')
-                        );
-                        localStorage.removeItem('gbl_sync_github_token');
-                        localStorage.removeItem('gbl_sync_github_gist_id');
-                        if (finalSyncCursorMs) {
-                          localStorage.setItem('gbl_d1_sync_cursor_ms_v1', String(finalSyncCursorMs));
-                          localStorage.setItem('gbl_d1_sync_cursor_user_v1', cleanName);
-                        }
-                        const pulledUserSettings =
-                          syncJson?.userSettings && typeof syncJson.userSettings === 'object'
-                            ? (syncJson.userSettings as Record<string, string>)
-                            : null;
-                        const pulledSettingsUpdAt = Number(syncJson?.settingsUpdatedAt) || 0;
-                        applyPulledD1ThemeSettings(pulledUserSettings, pulledSettingsUpdAt, false);
-                        if (
-                          pulledUserSettings &&
-                          Object.prototype.hasOwnProperty.call(
-                            pulledUserSettings,
-                            `S:${CURRENT_USER_ELO_STORAGE_KEY}`
-                          ) &&
-                          (localSettingsUpdAt === 0 || pulledSettingsUpdAt > localSettingsUpdAt)
-                        ) {
-                          const syncedElo = setCurrentUserEloWeb(
-                            pulledUserSettings[`S:${CURRENT_USER_ELO_STORAGE_KEY}`],
-                            { touchUpdatedAt: false }
-                          );
-                          setCurrentUserElo(syncedElo);
-                          setEloHeaderDraft(syncedElo !== null ? String(syncedElo) : '');
-                          setAntiMetaResult(null);
-                          setAntiMetaResultsList([]);
-                          if (pulledSettingsUpdAt > 0) {
-                            localStorage.setItem(
-                              USER_SETTINGS_UPDATED_AT_STORAGE_KEY,
-                              String(pulledSettingsUpdAt)
-                            );
-                          }
-                        }
-                        if (shouldPushUserSettings) {
-                          localStorage.setItem(
-                            'gbl_d1_last_pushed_settings_ms_v1',
-                            String(Math.max(localSettingsUpdAt, pushStartedAtMs))
-                          );
-                        }
-                      } catch {}
-
-                      const totalTeamsCount = finalGblPresets.length + finalShow6Presets.length;
-                      const conflictSuffix =
-                        detectedConflicts.length > 0
-                          ? ` • ⚠️ ${detectedConflicts.length} team delta(s) need review`
-                          : '';
-                      const ts = `${new Date().toLocaleTimeString()} • @${cleanName}: ${finalLogs.length} battles (+${pulledLogsDeltaCount} pulled, ${logsToPush.length} pushed), ${totalTeamsCount} teams (+${pulledTeamsDeltaCount} pulled), ${finalBuiltRoster.length} built (+${pulledBuiltDeltaCount} pulled)${hasPwNow ? ' (🔒 Secured)' : ' (⚠️ Set Vault Password above)'}${conflictSuffix}`;
-                      setLastCloudSyncStatus(`Delta Synced ${ts}`);
-                      try {
-                        localStorage.setItem('gbl_last_cloud_sync_ts', `Delta Synced ${ts}`);
-                      } catch {}
-                    } catch (err: any) {
-                      setLastCloudSyncStatus(`Sync error: ${err?.message || 'failed'}`);
-                    } finally {
-                      setIsSyncingCloud(false);
-                    }
-                  }}
-                  className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition"
-                >
-                  {isSyncingCloud ? 'Syncing...' : '🔄 Sync Now'}
-                </button>
-                <button
-                  type="button"
-                  disabled={isSyncingCloud}
-                  onClick={async () => {
-                    const cleanName = webScreenName.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24);
-                    const pw = vaultSyncPasswordInput.trim();
-                    if (cleanName.length < 3) {
-                      setLastCloudSyncStatus('⚠️ Enter your Trainer ID (3–24 chars) first.');
-                      return;
-                    }
-                    if (pw.length < 8 || pw.length > 128) {
-                      setLastCloudSyncStatus('⚠️ Enter an 8–128 character password above to lock or unlock your vault.');
-                      return;
-                    }
-                    setIsSyncingCloud(true);
-                    try {
-                      if (vaultSyncHasPassword && !webSessionToken) {
-                        const loginResp = await fetch('https://api.silphscopepvp.com/v1/auth/login', {
-                          method: 'POST',
-                          headers: {
-                            'Content-Type': 'application/json',
-                            'X-SilphScope-Client-Key': CLIENT_INGEST_KEY_PUBLIC,
-                            'X-Trainer-Screen-Name': cleanName
-                          },
-                          body: JSON.stringify({
-                            screenName: cleanName,
-                            password: pw,
-                            deviceHash: deviceId || `web-${cleanName}`
-                          })
-                        });
-                        const loginData = await loginResp.json().catch(() => ({}));
-                        if (loginResp.ok && loginData?.ok && loginData.sessionToken) {
-                          setWebSessionToken(loginData.sessionToken);
-                          setVaultSyncPasswordInput('');
-                          setVaultSyncHasPassword(true);
-                          localStorage.setItem('sspvp_vault_session', loginData.sessionToken);
-                          localStorage.setItem('sspvp_vault_user', loginData.screenName || cleanName);
-                          localStorage.setItem('gbl_d1_vault_has_pw_v1', '1');
-                          setLastCloudSyncStatus(`✅ Signed in to @${cleanName} Cloud Vault! Click Sync Now to pull/push deltas.`);
-                          return;
-                        }
-                      }
-                      const setResp = await fetch('https://api.silphscopepvp.com/v1/auth/set-password', {
-                        method: 'POST',
-                        headers: {
-                          'Content-Type': 'application/json',
-                          'X-SilphScope-Client-Key': CLIENT_INGEST_KEY_PUBLIC,
-                          'X-Trainer-Screen-Name': cleanName,
-                          'X-Device-Hash': deviceId || `web-${cleanName}`,
-                          'X-Vault-Session': webSessionToken,
-                          'X-SilphScope-Unlock-Key': webUnlockKey.trim().toUpperCase()
-                        },
-                        body: JSON.stringify({
-                          screenName: cleanName,
-                          newPassword: pw,
-                          deviceHash: deviceId || `web-${cleanName}`,
-                          sessionToken: webSessionToken,
-                          unlockKey: webUnlockKey.trim().toUpperCase()
-                        })
-                      });
-                      const setData = await setResp.json().catch(() => ({}));
-                      if (setResp.ok && setData?.ok) {
-                        if (setData.sessionToken) {
-                          setWebSessionToken(setData.sessionToken);
-                          localStorage.setItem('sspvp_vault_session', setData.sessionToken);
-                        }
-                        localStorage.setItem('sspvp_vault_user', cleanName);
-                        localStorage.setItem('gbl_d1_vault_has_pw_v1', '1');
-                        setVaultSyncHasPassword(true);
-                        setVaultSyncPasswordInput('');
-                        setLastCloudSyncStatus(`🔐 Vault Password saved! @${cleanName}'s Cloudflare D1 Vault is now locked & protected.`);
-                      } else {
-                        setLastCloudSyncStatus(`⚠️ ${setData?.error || 'Could not set password (if already set, sign in first).'}`);
-                      }
-                    } catch (err: any) {
-                      setLastCloudSyncStatus(`⚠️ Error: ${err?.message || 'network error'}`);
-                    } finally {
-                      setIsSyncingCloud(false);
-                    }
-                  }}
-                  className="px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold transition"
-                >
-                  {vaultSyncHasPassword && !webSessionToken ? '🔑 Sign In with Password' : '🔐 Set Vault Password'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const bundle = JSON.stringify(
-                      {
-                        schemaVersion: 2,
-                        exportedAt: Date.now(),
-                        deviceId,
-                        teamPresets: presets,
-                        battleLogs,
-                        deletedLogIds
-                      },
-                      null,
-                      2
-                    );
-                    navigator.clipboard.writeText(bundle);
-                    setLastCloudSyncStatus('Delta Sync Bundle copied to clipboard!');
-                  }}
-                  className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sky-300 text-xs font-bold transition"
-                >
-                  📤 Copy Delta Bundle
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setImportBundleText('');
-                    setShowImportBundleModal(true);
-                  }}
-                  className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-amber-300 text-xs font-bold transition"
-                >
-                  📥 Import &amp; Reconcile Bundle
-                </button>
-              </div>
-            </div>
-
-            {/* ===================================================================
-                CARD 3B: 1-BATTLE FULL-SCREEN DVR & ENHANCED ENERGY/HP DIAGNOSTICS (v6.42)
-               =================================================================== */}
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl space-y-3">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-3">
-                <div>
-                  <span className="text-sm font-bold text-white block">
-                    🎥 1-Battle Full-Screen DVR + Deep Frame Trace &amp; Energy/HP Diagnostics (v6.42)
-                  </span>
-                  <span className="text-xs text-slate-400">
-                    Zero-lag hardware H.264 544×1184 recording reusing existing OCR frames with burned-in timestamp header (<code className="text-amber-300">F#0042 T+14.35s U:88%(88%)/35E O:23%(23%)/7E</code>) + frame-by-frame <code className="text-sky-300">_deep_trace.jsonl</code>. Requires a custom (non-random) Debug ID; the overlay DVR button appears immediately when the overlay or battle starts so you can arm before combat begins.
-                  </span>
-                </div>
-                <span
-                  className={`px-2.5 py-1 rounded-xl text-[10px] font-bold font-mono shrink-0 border ${
-                    isOneBattleDvrArmed
-                      ? 'bg-rose-500/20 border-rose-500/50 text-rose-300'
-                      : 'bg-slate-950 border-slate-800 text-slate-400'
-                  }`}
-                >
-                  {isOneBattleDvrArmed ? '🔴 ARMED (1 BATTLE)' : '⚪ DISARMED'}
-                </span>
-              </div>
-
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const next = !showOneBattleDvrBtn;
-                    setShowOneBattleDvrBtn(next);
-                    try {
-                      localStorage.setItem('gbl_show_one_battle_dvr_btn', String(next));
-                    } catch {}
-                  }}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition ${
-                    showOneBattleDvrBtn
-                      ? 'bg-sky-600 border-sky-400 text-white'
-                      : 'bg-slate-950 border-slate-800 text-slate-300'
-                  }`}
-                >
-                  🎥 Overlay 1-Battle DVR Btn: {showOneBattleDvrBtn ? 'ON' : 'OFF'}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    const next = !isOneBattleDvrArmed;
-                    setIsOneBattleDvrArmed(next);
-                    try {
-                      localStorage.setItem('gbl_arm_one_battle_dvr', String(next));
-                    } catch {}
-                  }}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition ${
-                    isOneBattleDvrArmed
-                      ? 'bg-rose-600 border-rose-400 text-white shadow-lg shadow-rose-600/25'
-                      : 'bg-amber-600 hover:bg-amber-500 border-amber-400 text-white'
-                  }`}
-                >
-                  {isOneBattleDvrArmed ? '🔴 DVR ARMED (Tap to Disarm)' : '🔴 Arm 1-Battle DVR'}
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] font-mono pt-1">
-                <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
-                  <span className="text-sky-400 font-bold block">1. Raw vs. Committed HP% + Row Y</span>
-                  <span className="text-slate-400">Logs raw pixel fill, committed debounced HP%, and locked scan row Y every tick.</span>
-                </div>
-                <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
-                  <span className="text-amber-400 font-bold block">2. Post-Cutscene Dual-HP Audit</span>
-                  <span className="text-slate-400">Audits +220ms, +650ms &amp; +1200ms HP rescans for both players after every charged move.</span>
-                </div>
-                <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
-                  <span className="text-emerald-400 font-bold block">3. Energy Mutation Ledger</span>
-                  <span className="text-slate-400">Tracks FAST_CADENCE, CIRCLE_FILL_SYNC, POST_THROW_DEDUCT, SWAP_BANK &amp; RETRO_FIX.</span>
-                </div>
-              </div>
-            </div>
-
-            {/* ===================================================================
-                CARD 4: PVPOKE DATABASE & RETROACTIVE REPARSE MAINTENANCE
-               =================================================================== */}
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <span className="text-sm font-bold text-white block">
-                    PvPoke Live Database &amp; Selected League Rankings ({dbTelemetry.selectedLeagues.length} Leagues)
-                  </span>
-                  <span className="text-xs text-slate-400 font-mono">
-                    Last Updated: <strong className="text-emerald-400">{lastSyncedAt}</strong>
-                  </span>
-                </div>
-                <button
-                  onClick={handleManualPvPokeSync}
-                  disabled={isSyncingPvPoke}
-                  className="px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold flex items-center gap-1.5 transition shrink-0 shadow-lg shadow-sky-600/20"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${isSyncingPvPoke ? 'animate-spin' : ''}`} />
-                  <span>{isSyncingPvPoke ? 'Syncing...' : 'Sync PvPoke'}</span>
-                </button>
-              </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 gap-2 text-center text-xs font-mono">
-                <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
-                  <span className="text-slate-400 block text-[10px]">GameMaster</span>
-                  <strong className="text-white text-sm">{dbTelemetry.gmCount}</strong>
-                </div>
-                {dbTelemetry.selectedLeagues.map((lg) => (
-                  <div key={lg.key} className="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
-                    <span className="text-sky-400 block text-[10px] truncate" title={lg.key}>
-                      <MegaMetaText text={lg.shortLabel} iconHeightPx={10.5} />
-                    </span>
-                    <strong className="text-white text-sm">{lg.count}</strong>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* ===================================================================
-                CARD 4B: BATTLE FRONTIER META USAGE & MOST-USED CORES GOOGLE SHEETS + WEIGHTING SLIDER
-               =================================================================== */}
-            <div className="bg-slate-900 border border-amber-500/40 rounded-2xl p-5 shadow-xl space-y-4">
-              {(() => {
-                const glMons = (BATTLE_FRONTIER_USAGE_MAP['GREAT LEAGUE'] || []).length;
-                const glCores = (BATTLE_FRONTIER_CORES_MAP['GREAT LEAGUE'] || []).length;
-                const specMons = (BATTLE_FRONTIER_USAGE_MAP['Battle Frontier (Spectral)'] || []).length;
-                const specCores = (BATTLE_FRONTIER_CORES_MAP['Battle Frontier (Spectral)'] || []).length;
-                const caulMons = (BATTLE_FRONTIER_USAGE_MAP['Battle Frontier (Cauldron)'] || []).length;
-                const caulCores = (BATTLE_FRONTIER_CORES_MAP['Battle Frontier (Cauldron)'] || []).length;
-                const mlMons = (BATTLE_FRONTIER_USAGE_MAP['Battle Frontier (Master)'] || []).length;
-                const mlCores = (BATTLE_FRONTIER_CORES_MAP['Battle Frontier (Master)'] || []).length;
-                const totalMons = glMons + specMons + caulMons + mlMons;
-                const totalCores = glCores + specCores + caulCores + mlCores;
-                return (
-                  <>
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-3">
-                      <div>
-                        <span className="text-sm font-extrabold text-amber-300 block">
-                          🏛️ BF Show 6 Meta Usage (Week - All) &amp; Most-Used Cores Sync
-                        </span>
-                        <span className="text-xs text-slate-400 font-mono">
-                          Status: <strong className="text-emerald-400">{bfSheetSyncStatus}</strong>
-                        </span>
-                      </div>
-                      <span className="px-2.5 py-1 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-200 text-[10px] font-bold font-mono shrink-0">
-                        Total: {totalMons} Mons • {totalCores} Cores (4 Leagues)
-                      </span>
-                    </div>
-
-                    {/* Per-League & Total Count Breakdown Grid */}
-                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center font-mono text-xs">
-                      <div className="p-2 rounded-xl bg-slate-950 border border-slate-800">
-                        <span className="text-sky-400 block text-[10px] font-bold">Great League</span>
-                        <strong className="text-white text-xs">{glMons} Mons • {glCores} Cores</strong>
-                      </div>
-                      <div className="p-2 rounded-xl bg-slate-950 border border-slate-800">
-                        <span className="text-purple-400 block text-[10px] font-bold">Spectral Cup</span>
-                        <strong className="text-white text-xs">{specMons} Mons • {specCores} Cores</strong>
-                      </div>
-                      <div className="p-2 rounded-xl bg-slate-950 border border-slate-800">
-                        <span className="text-amber-400 block text-[10px] font-bold">Cauldron Cup</span>
-                        <strong className="text-white text-xs">{caulMons} Mons • {caulCores} Cores</strong>
-                      </div>
-                      <div className="p-2 rounded-xl bg-slate-950 border border-slate-800">
-                        <span className="text-rose-400 block text-[10px] font-bold">Master League</span>
-                        <strong className="text-white text-xs">{mlMons} Mons • {mlCores} Cores</strong>
-                      </div>
-                      <div className="p-2 rounded-xl bg-amber-500/10 border border-amber-500/30 col-span-2 sm:col-span-1">
-                        <span className="text-amber-300 block text-[10px] font-bold">All 4 Leagues</span>
-                        <strong className="text-emerald-300 text-xs">{totalMons} Mons • {totalCores} Cores</strong>
-                      </div>
-                    </div>
-                  </>
-                );
-              })()}
-
-              <div className="space-y-3 text-xs">
-                <div>
-                  <label className="block font-bold text-slate-300 mb-1">
-                    1. BF Meta Usage Sheet Link (Week - All / Cumulative Tab):
-                  </label>
-                  <input
-                    type="text"
-                    value={bfUsageSheetUrl}
-                    onChange={(e) => setBfUsageSheetUrl(e.target.value)}
-                    placeholder="https://docs.google.com/spreadsheets/d/.../edit?gid=466174368"
-                    className="w-full bg-slate-950 border border-slate-700 focus:border-amber-400 rounded-xl px-3 py-2 text-xs text-white font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-300 mb-1">
-                    2. BF Most-Used Cores Sheet Link:
-                  </label>
-                  <input
-                    type="text"
-                    value={bfCoresSheetUrl}
-                    onChange={(e) => setBfCoresSheetUrl(e.target.value)}
-                    placeholder="https://docs.google.com/spreadsheets/d/.../edit?gid=94099054"
-                    className="w-full bg-slate-950 border border-slate-700 focus:border-amber-400 rounded-xl px-3 py-2 text-xs text-white font-mono"
-                  />
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={handleSyncBattleFrontierSheets}
-                    disabled={isSyncingBfSheets}
-                    className="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs flex items-center gap-2 shadow-lg transition"
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 ${isSyncingBfSheets ? 'animate-spin' : ''}`} />
-                    <span>
-                      {isSyncingBfSheets
-                        ? 'Importing BF Sheets...'
-                        : '📥 Save Links & Import BF Usage + Cores'}
-                    </span>
-                  </button>
-                  <span className="text-[11px] text-slate-400 font-mono">
-                    {getBattleFrontierCountsSummary('Loaded')}
-                  </span>
-                </div>
-              </div>
-
-              {/* Show 6 Meta Fusion Weighting Slider (Default 65% Usage & Cores / 35% PvPoke Rankings) */}
-              <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-bold text-white">
-                    ⚖️ Show 6 Meta &amp; Core Weighting vs. Straight PvPoke Rankings
-                  </span>
-                  <span className="font-mono font-extrabold text-amber-300">
-                    {show6UsageWeightPct}% Imported Usage &amp; Cores / {100 - show6UsageWeightPct}% PvPoke Rankings
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  step={5}
-                  value={show6UsageWeightPct}
-                  onChange={(e) => handleChangeShow6UsageWeightPct(Number(e.target.value))}
-                  className="w-full accent-amber-500 cursor-pointer"
-                />
-                <div className="flex justify-between items-center text-[10px] text-slate-400">
-                  <span>0% (100% Straight PvPoke)</span>
-                  <button
-                    type="button"
-                    onClick={() => handleChangeShow6UsageWeightPct(65)}
-                    className="text-amber-300 hover:underline font-bold"
-                  >
-                    Reset Default (65% Usage &amp; Cores / 35% PvPoke)
-                  </button>
-                  <span>100% (Pure BF Usage &amp; Cores)</span>
-                </div>
-              </div>
-            </div>
           </div>
         )}
 
@@ -19733,53 +13836,50 @@ export default function App() {
           };
 
           return (
-            <div className="max-w-4xl mx-auto space-y-5">
-              {/* 4-Page Quick Switcher Banner (Teams • Battle Logs • Settings • Help) */}
+            <div className="max-w-5xl mx-auto space-y-5">
+              {/* Battle Log Header + Clickable GBL / Show 6 Mode Button */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-xl">
                 <div>
                   <h2 className="text-lg font-bold text-white flex items-center gap-2 flex-wrap">
-                    <Target className="w-5 h-5 text-sky-400" />
+                    <Target className="w-5 h-5 text-sky-400 shrink-0" />
                     <span>
                       {appCombatMode === 'show6'
-                        ? '🏛️ Show 6 Battle Logs, Season Export & Interactive Replay'
-                        : '📜 GBL Battle Logs, Season Export & Interactive Replay'}
+                        ? '🏛️ Show 6 Battle Logs & Replay'
+                        : '📜 GBL Battle Logs & Replay'}
                     </span>
-                    <span
-                      className={`text-[10px] font-mono px-2 py-0.5 rounded border ${
+                    <button
+                      type="button"
+                      onClick={() => handleSetAppCombatMode(appCombatMode === 'show6' ? 'gbl' : 'show6')}
+                      title="Click to switch between Standard GBL (Blind 3) and Show 6 (Battle Frontier)"
+                      className={`text-[11px] font-extrabold px-2.5 py-0.5 rounded-xl border inline-flex items-center gap-1 transition cursor-pointer ${
                         appCombatMode === 'show6'
-                          ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
-                          : 'bg-sky-500/20 border-sky-400/50 text-sky-200'
+                          ? 'bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/60 text-amber-200'
+                          : 'bg-sky-500/20 hover:bg-sky-500/30 border-sky-400/60 text-sky-200'
                       }`}
                     >
-                      {appCombatMode === 'show6'
-                        ? `Independent Show 6 Vault (${show6BattleLogs.length} Battles)`
-                        : `Standard GBL Vault (${gblBattleLogs.length} Battles)`}
-                    </span>
+                      <span>
+                        {appCombatMode === 'show6'
+                          ? `🏛️ Show 6 Vault (${show6BattleLogs.length})`
+                          : `🛡️ GBL Vault (${gblBattleLogs.length})`}
+                      </span>
+                      <ArrowLeftRight className="w-3 h-3 opacity-80" />
+                    </button>
                   </h2>
-                  <p className="text-xs text-slate-400">
+                  <p className="text-xs text-slate-400 mt-0.5">
                     {appCombatMode === 'show6'
-                      ? 'Independent Show 6 Mode battle history! Click any battle card (or 🔍 Replay) to inspect the 3v3 matrix.'
-                      : 'Standard GBL Mode battle history! Click any battle card (or 🔍 Replay) to inspect the interactive 3v3 overlay matrix.'}
+                      ? 'Synced Show 6 battle history across PC & Android. Click any battle card (or 🔍 Replay) to inspect.'
+                      : 'Synced Standard GBL battle history across PC & Android. Click any battle card (or 🔍 Replay) to inspect.'}
                   </p>
                 </div>
-                <div className="flex items-center gap-1.5 bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs font-bold shrink-0">
+                <div className="flex items-center gap-2 shrink-0 flex-wrap">
                   <button
-                    onClick={() => setActiveTab('presets')}
-                    className="px-3 py-1.5 rounded-lg text-slate-400 hover:text-white transition"
+                    type="button"
+                    onClick={() => runUnifiedD1VaultSync({ forceFullPull: true })}
+                    disabled={isSyncingCloud}
+                    className="px-3 py-1.5 rounded-xl bg-sky-600/25 hover:bg-sky-600/40 border border-sky-400/50 text-sky-200 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
                   >
-                    ⚔️ Teams
-                  </button>
-                  <button
-                    onClick={() => setActiveTab('battle_log')}
-                    className="px-3 py-1.5 rounded-lg bg-sky-500 text-white shadow-sm"
-                  >
-                    📜 Battle Log
-                  </button>
-                  <button
-                    onClick={() => setActiveTab('settings')}
-                    className="px-3 py-1.5 rounded-lg text-slate-400 hover:text-white transition"
-                  >
-                    ⚙️ Settings
+                    <RefreshCw className={`w-3.5 h-3.5 ${isSyncingCloud ? 'animate-spin' : ''}`} />
+                    <span>{isSyncingCloud ? 'Syncing Logs...' : '🔄 Sync Vault Logs'}</span>
                   </button>
                 </div>
               </div>
@@ -19985,8 +14085,13 @@ export default function App() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => setActiveTab('settings')}
-                      className="px-3 py-1.5 rounded-xl bg-purple-600/25 hover:bg-purple-600/40 border border-purple-400/50 text-purple-200 text-xs font-bold transition"
+                      onClick={() => {
+                        setIsAccountDrawerOpen(true);
+                        try {
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        } catch {}
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-purple-600/25 hover:bg-purple-600/40 border border-purple-400/50 text-purple-200 text-xs font-bold transition cursor-pointer"
                     >
                       ☁️ Multi-Device Cloud Sync
                     </button>
@@ -21092,32 +15197,6 @@ export default function App() {
                                     title="Open Cloud DVR Video & Frame-by-Frame Trace Theater (Pro / VIP)"
                                   >
                                     🎥 Cloud DVR
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      if (webMembershipTier !== 'pro' && webMembershipTier !== 'vip') {
-                                        setShowMembershipModal(true);
-                                        setMembershipStatusMsg('🌿 "What-If" Mid-Battle Simulator Branching requires Legend Pro ($3 Intro / $6 Season) or VIP!');
-                                        return;
-                                      }
-                                      if (entry.opponents?.length) {
-                                        setScannedOpponents(entry.opponents.slice(0, 3));
-                                        setActiveOpponentSlotIndex(0);
-                                        setActiveOpponentKey(entry.opponents[0]);
-                                        setIsWaitingOpponent(false);
-                                      }
-                                      setUserShields(entry.userShieldsRemaining ?? 1);
-                                      setOppShields(entry.oppShieldsRemaining ?? 1);
-                                      setActiveTab('simulator');
-                                      setIsOverlayVisible(true);
-                                      setStartBattleToast(`🌿 Branched Battle vs ${entry.opponents.join('/')} into Live Simulator!`);
-                                      setTimeout(() => setStartBattleToast(null), 2600);
-                                    }}
-                                    className="px-2.5 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/50 text-emerald-200 font-bold text-[11px] transition"
-                                    title='Branch this battle into the Interactive Overlay Simulator ("What-If" Mode — Pro / VIP)'
-                                  >
-                                    🌿 What-If Sim
                                   </button>
                                   <button
                                     type="button"
@@ -22879,6 +16958,7 @@ export default function App() {
         {activeTab === 'meta' && (
           <MetaTab
             appCombatMode={appCombatMode}
+            onToggleCombatMode={() => handleSetAppCombatMode(appCombatMode === 'show6' ? 'gbl' : 'show6')}
             metaTabShow6League={metaTabShow6League}
             setMetaTabShow6League={setMetaTabShow6League}
             metaTabGblLeague={metaTabGblLeague}
@@ -22907,6 +16987,40 @@ export default function App() {
             onOpenMembershipModal={() => setShowMembershipModal(true)}
             currentUserElo={currentUserElo}
             onChangeCurrentUserElo={handleUpdateCurrentUserElo}
+            builtPokemonRoster={builtPokemonRoster}
+            onInspectBuiltInIvLab={(speciesName, lg) => {
+              setIvLabFocusRequest({ species: speciesName, league: lg, nonce: Date.now() });
+              setActiveTab('iv_lab');
+            }}
+            limitedMetaCatalog={limitedMetaCatalog}
+            pinnedGblMetas={pinnedGblMetas}
+            pinnedShow6Metas={pinnedShow6Metas}
+            forcedGblLeagues={forcedGblLeagues}
+            forcedShow6Leagues={forcedShow6Leagues}
+            limitedMetaSearchQuery={limitedMetaSearchQuery}
+            setLimitedMetaSearchQuery={setLimitedMetaSearchQuery}
+            limitedMetaSheetAliases={limitedMetaSheetAliases}
+            isSyncingPvPokeMetas={isSyncingPvPokeMetas}
+            pvPokeMetasSyncStatus={pvPokeMetasSyncStatus}
+            onSyncPvPokeLimitedMetas={handleSyncPvPokeLimitedMetasFromGitHub}
+            onTogglePinnedGblMeta={handleTogglePinnedGblMeta}
+            onTogglePinnedShow6Meta={handleTogglePinnedShow6Meta}
+            onUpdateLimitedMetaSheetAlias={handleUpdateLimitedMetaSheetAlias}
+            bfUsageSheetUrl={bfUsageSheetUrl}
+            setBfUsageSheetUrl={setBfUsageSheetUrl}
+            bfCoresSheetUrl={bfCoresSheetUrl}
+            setBfCoresSheetUrl={setBfCoresSheetUrl}
+            bfSheetSyncStatus={bfSheetSyncStatus}
+            isSyncingBfSheets={isSyncingBfSheets}
+            onSyncBattleFrontierSheets={handleSyncBattleFrontierSheets}
+            dbTelemetry={dbTelemetry}
+            lastSyncedAt={lastSyncedAt}
+            isSyncingPvPoke={isSyncingPvPoke}
+            onManualPvPokeSync={handleManualPvPokeSync}
+            onNotify={(msg) => {
+              setStartBattleToast(msg);
+              setTimeout(() => setStartBattleToast(null), 2200);
+            }}
             onBuildAntiNemesisTeam={(lg) => {
               const cp = resolveLeagueCpTier(lg);
               const mappedTier: 'GL' | 'UL' | 'ML' = cp === 'ULTRA' ? 'UL' : cp === 'MASTER' ? 'ML' : 'GL';
@@ -22925,6 +17039,8 @@ export default function App() {
         {activeTab === 'iv_lab' && (
           <IvLabTab
             appCombatMode={appCombatMode}
+            onToggleCombatMode={() => handleSetAppCombatMode(appCombatMode === 'show6' ? 'gbl' : 'show6')}
+            focusSpeciesRequest={ivLabFocusRequest}
             enabledGblLeagues={enabledGblLeagues}
             enabledShow6Leagues={enabledShow6Leagues}
             battleLogs={battleLogs}
@@ -22954,6 +17070,8 @@ export default function App() {
            ========================================================================= */}
         {activeTab === 'math_validator' && (
           <MathValidatorTab
+            appCombatMode={appCombatMode}
+            onToggleCombatMode={() => handleSetAppCombatMode(appCombatMode === 'show6' ? 'gbl' : 'show6')}
             validatorLeague={validatorLeague}
             setValidatorLeague={setValidatorLeague}
             validatorSubTab={validatorSubTab}
@@ -23582,7 +17700,7 @@ export default function App() {
           color: activeTheme.textSecondaryHex
         }}
       >
-        SilphScope PvP v8.12 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
+        SilphScope PvP v8.20 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
       </footer>
         </>
       )}

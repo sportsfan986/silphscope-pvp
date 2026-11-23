@@ -2,6 +2,16 @@
 
 ---
 
+## v8.20 (2026-11-23) — Web PC & Mobile Companion Overhaul, Unified D1 Sync, Built Roster Integration & Custom Coaching Advice
+
+- **DVR-Inspired Companion Shell & Clean Workspace Navigation (`CompanionShell.tsx`, `App.tsx`, `MarketingWebsite.tsx`, `worker.mjs`)**: Overhauls the Web Simulator into the **SilphScope Companion** mirroring `dvr.silphscopepvp.com` with a sticky glass header (`Main Site`, `DVR Vault`, `Help`, collapsible Account/Sync/Theme/ELO/Delta-Bundle drawer), 5 primary tabs (**Teams** default, **Battle Log**, **Meta**, **IV Lab**, **Math Validator**), and a **⚔️ Companion** link on the DVR Vault banner.
+- **Removed Overlay Simulator & Dedicated Settings Pages (`App.tsx`, `MetaTab.tsx`, `IvLabTab.tsx`, `MathValidatorTab.tsx`, `HelpTab.tsx`, `worker.mjs`)**: Removes redundant browser Overlay Simulator & Settings views while preserving interactive Battle Log Replay, places clickable **GBL ↔ Show 6** toggle pills directly inside page headers and the top workspace strip, and rehomes Limited Metas Pinning, BF Google Sheets Importer, and PvPoke Live Database Status inside **Meta Tab's** collapsible drawer.
+- **Fixed Unified Cloudflare D1 Vault Sync (`d1VaultSync.ts`, `App.tsx`)**: Replaces split/partial `/v1/sync/vault` calls with `executeUnifiedD1VaultSync` (atomic 4-domain cursor gating, self-healing `sinceServerMs = 0` recovery pull when local logs or built rosters are missing, mode-partitioned GBL & Show 6 battle logs via `resolveBattleLogCombatMode`, and debounced auto-sync on team, coaching note, battle log, built Pokémon, theme, and ELO edits), restoring synced Battle Logs, Built Pokémon, and Team Card Auto Strategy Playbooks on Web.
+- **5-Zone Responsive Team Cards & Bidirectionally Synced Custom Coaching Advice (`App.tsx`, `teamSyncReconciler.ts`, `worker.mjs`, `AppModels.kt`, `OverlayService.kt`, `TeamSyncReconciler.kt`, `TeamAndMetaEngine.kt`, `dialog_create_preset.xml`, `MainActivity.kt`, `overlay.html`)**: Redesigns Team Cards with clean 5-zone structure (`grid-cols-1 xl:grid-cols-2`) and a dedicated footer action bar, adds inline & modal **`📝 Custom Coaching Advice`** editing (up to 500 chars) synced across Web, Cloudflare D1, Android Team Editor, Android Team Cards, and the Pre-Battle Common Leads HUD card.
+- **Built Pokémon Integration Across Meta Tab & IV Lab (`MetaTab.tsx`, `IvLabTab.tsx`, `App.tsx`)**: Surfaces **`📦 Built`** badges (showing best IV/CP spread, clickable to jump directly into IV Lab's Multi-IV Matrix) on Top Meta Pokémon and Top Meta Cores alongside a **`📦 Built Only`** filter toggle.
+
+---
+
 ## v8.12 (2026-11-23) — Pre-Battle Common Leads Two-Line Card, Fast-Move Turn Cadence & 3-Line Strategy Reminders
 
 - **Two-Line Pre-Battle Common Leads Layout (`overlay.html`, `App.tsx`, `TeamAndMetaEngine.kt`, `teamAndMetaEngine.ts`)**: Redesigns `#sky-prebattle-lead-card` and Web Pre-Battle Lead rows into a clean two-line structure (`Line 1`: verdict badge, non-wrapping priority Pokémon name, and opening action/shield pill; `Line 2`: opponent fast-move turn duration & alignment mismatch plus initialed charged-move counts, e.g. `3t DraTai (2v3t) · 4f UH / 4f CS`, with personal W–L record right-aligned and redundant meta share `%` removed).

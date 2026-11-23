@@ -1359,6 +1359,7 @@ export interface TeamPreset {
   coreBreakers?: string[];
   altMovesetSlots?: AntiMetaAltMovesetInfo[];
   synergySummary?: string;
+  customCoachingAdvice?: string;
   metaPoolMetrics?: Record<string, MetaPoolBrSnapshot>;
   metricsUpdatedAt?: number;
   updatedAt?: number;

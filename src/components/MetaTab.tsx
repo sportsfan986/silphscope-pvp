@@ -1,12 +1,20 @@
 import React, { useState, useEffect } from 'react';
-import { BarChart2 } from 'lucide-react';
+import { ArrowLeftRight, BarChart2, RefreshCw } from 'lucide-react';
 import {
   type AppCombatMode,
+  type BuiltPokemonEntry,
   type LeagueType,
+  type LimitedMetaFormat,
   type CrowdEloMetaSnapshotWeb,
+  BATTLE_FRONTIER_CORES_MAP,
+  BATTLE_FRONTIER_USAGE_MAP,
+  findMatchingBuiltPokemon,
   normalizeLeagueName,
   formatLeagueDisplayLabel,
   getLeagueCpCap,
+  getPvPokeDatabaseTelemetry,
+  isCurrentBattleFrontierCup,
+  isExpiredLimitedMeta,
   computeBlendedSeasonMeta,
   getCurrentUserEloWeb,
   setCurrentUserEloWeb,
@@ -14,10 +22,12 @@ import {
   fetchCrowdEloMetaForLeague
 } from '../data/gblData';
 import type { WebBattleLogEntry, GblSeasonInfo } from './AppThemeAndModels';
+import { MegaMetaText } from './MegaBadge';
 import { PokemonSprite } from './PokemonSprite';
 
 export interface MetaTabProps {
   appCombatMode: AppCombatMode;
+  onToggleCombatMode?: () => void;
   metaTabShow6League: LeagueType;
   setMetaTabShow6League: React.Dispatch<React.SetStateAction<LeagueType>>;
   metaTabGblLeague: LeagueType;
@@ -47,11 +57,42 @@ export interface MetaTabProps {
   onOpenMembershipModal?: () => void;
   currentUserElo?: number | null;
   onChangeCurrentUserElo?: (nextElo: number | null) => void;
+  // Built Pokémon Roster & IV Lab bridge
+  builtPokemonRoster?: BuiltPokemonEntry[];
+  onInspectBuiltInIvLab?: (speciesName: string, league: LeagueType) => void;
+  // Rehomed Limited Metas, BF Sheets & PvPoke Live DB Controls
+  limitedMetaCatalog?: LimitedMetaFormat[];
+  pinnedGblMetas?: string[];
+  pinnedShow6Metas?: string[];
+  forcedGblLeagues?: LeagueType[];
+  forcedShow6Leagues?: LeagueType[];
+  limitedMetaSearchQuery?: string;
+  setLimitedMetaSearchQuery?: (q: string) => void;
+  limitedMetaSheetAliases?: Record<string, string>;
+  isSyncingPvPokeMetas?: boolean;
+  pvPokeMetasSyncStatus?: string;
+  onSyncPvPokeLimitedMetas?: () => void;
+  onTogglePinnedGblMeta?: (id: string) => void;
+  onTogglePinnedShow6Meta?: (id: string) => void;
+  onUpdateLimitedMetaSheetAlias?: (id: string, alias: string) => void;
+  bfUsageSheetUrl?: string;
+  setBfUsageSheetUrl?: (url: string) => void;
+  bfCoresSheetUrl?: string;
+  setBfCoresSheetUrl?: (url: string) => void;
+  bfSheetSyncStatus?: string;
+  isSyncingBfSheets?: boolean;
+  onSyncBattleFrontierSheets?: () => void;
+  dbTelemetry?: ReturnType<typeof getPvPokeDatabaseTelemetry>;
+  lastSyncedAt?: string;
+  isSyncingPvPoke?: boolean;
+  onManualPvPokeSync?: () => void;
+  onNotify?: (msg: string) => void;
 }
 
 export function MetaTab(props: MetaTabProps) {
   const {
     appCombatMode,
+    onToggleCombatMode,
     metaTabShow6League,
     setMetaTabShow6League,
     metaTabGblLeague,
@@ -80,7 +121,35 @@ export function MetaTab(props: MetaTabProps) {
     onBuildAntiNemesisTeam,
     onOpenMembershipModal,
     currentUserElo,
-    onChangeCurrentUserElo
+    onChangeCurrentUserElo,
+    builtPokemonRoster = [],
+    onInspectBuiltInIvLab,
+    limitedMetaCatalog = [],
+    pinnedGblMetas = [],
+    pinnedShow6Metas = [],
+    forcedGblLeagues = ['GREAT LEAGUE', 'ULTRA LEAGUE', 'MASTER LEAGUE'],
+    forcedShow6Leagues = [],
+    limitedMetaSearchQuery = '',
+    setLimitedMetaSearchQuery,
+    limitedMetaSheetAliases = {},
+    isSyncingPvPokeMetas = false,
+    pvPokeMetasSyncStatus = '',
+    onSyncPvPokeLimitedMetas,
+    onTogglePinnedGblMeta,
+    onTogglePinnedShow6Meta,
+    onUpdateLimitedMetaSheetAlias,
+    bfUsageSheetUrl = '',
+    setBfUsageSheetUrl,
+    bfCoresSheetUrl = '',
+    setBfCoresSheetUrl,
+    bfSheetSyncStatus = '',
+    isSyncingBfSheets = false,
+    onSyncBattleFrontierSheets,
+    dbTelemetry,
+    lastSyncedAt = '',
+    isSyncingPvPoke = false,
+    onManualPvPokeSync,
+    onNotify
   } = props;
   const isProOrVip = webMembershipTier === 'pro' || webMembershipTier === 'vip';
   const [localUserElo, setLocalUserElo] = useState<number | null>(() => getCurrentUserEloWeb());
@@ -88,6 +157,7 @@ export function MetaTab(props: MetaTabProps) {
   const [eloEditorOpen, setEloEditorOpen] = useState(false);
   const [eloDraft, setEloDraft] = useState<string>(() => (effectiveUserElo !== null ? String(effectiveUserElo) : ''));
   const [crowdSnapshot, setCrowdSnapshot] = useState<CrowdEloMetaSnapshotWeb | null>(null);
+  const [showBuiltOnly, setShowBuiltOnly] = useState(false);
 
   useEffect(() => {
     setEloDraft(effectiveUserElo !== null ? String(effectiveUserElo) : '');
@@ -198,14 +268,23 @@ export function MetaTab(props: MetaTabProps) {
               <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-xl space-y-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
-                    <h2 className="text-lg font-bold text-white flex items-center gap-2">
-                      <BarChart2 className="w-5 h-5 text-sky-400" />
-                      <span>
-                        📊 Personalized Meta &amp; Top Cores ({appCombatMode === 'show6' ? 'Show 6 Mode' : 'GBL Blind 3 Mode'})
-                      </span>
-                      <span className="px-2 py-0.5 rounded bg-sky-500/20 border border-sky-400/50 text-sky-300 text-[10px] font-mono">
-                        v7.00
-                      </span>
+                    <h2 className="text-lg font-bold text-white flex items-center gap-2 flex-wrap">
+                      <BarChart2 className="w-5 h-5 text-sky-400 shrink-0" />
+                      <span>📊 Personalized Meta &amp; Top Cores</span>
+                      <button
+                        type="button"
+                        onClick={onToggleCombatMode}
+                        disabled={!onToggleCombatMode}
+                        title="Click to switch between Standard GBL (Blind 3) and Show 6 (Battle Frontier)"
+                        className={`px-2.5 py-0.5 rounded-xl border text-[11px] font-extrabold inline-flex items-center gap-1 transition cursor-pointer ${
+                          appCombatMode === 'show6'
+                            ? 'bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/60 text-amber-200'
+                            : 'bg-sky-500/20 hover:bg-sky-500/30 border-sky-400/60 text-sky-200'
+                        }`}
+                      >
+                        <span>{appCombatMode === 'show6' ? '🏛️ Show 6 Mode' : '🛡️ GBL Blind 3 Mode'}</span>
+                        {onToggleCombatMode && <ArrowLeftRight className="w-3 h-3 opacity-80" />}
+                      </button>
                     </h2>
                     <p className="text-xs text-slate-400 mt-0.5">
                       <strong>Current Season</strong> drives both the Team Builder and Live AI Backline Predictor. Switch to <strong>Last 25</strong> or <strong>Last 50</strong> for personal micro-meta inspection.
@@ -516,6 +595,346 @@ export function MetaTab(props: MetaTabProps) {
                       </div>
                     )}
                   </div>
+
+                  {/* SUBSECTION A: PvPoke GitHub Limited Metas Selector */}
+                  <div className="p-4 rounded-xl bg-slate-950/90 border border-purple-500/40 space-y-4">
+                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-800 pb-3">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-xs sm:text-sm font-extrabold text-white">
+                            🌐 PvPoke GitHub Limited Metas Selector
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-500/20 text-purple-300 border border-purple-500/40 font-mono">
+                            GBL Pinned: {pinnedGblMetas.length} • Show 6 Pinned: {pinnedShow6Metas.length}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-400 leading-relaxed">
+                          Pin formats independently for <strong className="text-sky-300">Standard GBL (Blind 3)</strong> and <strong className="text-amber-300">BF (Show 6)</strong>.
+                        </p>
+                        {pvPokeMetasSyncStatus && (
+                          <div className="text-[11px] font-mono text-emerald-400">{pvPokeMetasSyncStatus}</div>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                        <input
+                          type="text"
+                          value={limitedMetaSearchQuery}
+                          onChange={(e) => setLimitedMetaSearchQuery?.(e.target.value)}
+                          placeholder="Search cup (e.g. Fantasy, Retro)..."
+                          className="bg-slate-900 border border-slate-700 rounded-xl px-3 py-1.5 text-xs text-white w-48 sm:w-56"
+                        />
+                        {onSyncPvPokeLimitedMetas && (
+                          <button
+                            type="button"
+                            onClick={onSyncPvPokeLimitedMetas}
+                            disabled={isSyncingPvPokeMetas}
+                            className="px-3 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-white font-extrabold text-xs transition flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <RefreshCw className={`w-3.5 h-3.5 ${isSyncingPvPokeMetas ? 'animate-spin' : ''}`} />
+                            <span>{isSyncingPvPokeMetas ? 'Syncing Metas...' : '🔄 Sync Metas'}</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Forced Default Leagues */}
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      <div className="p-2.5 rounded-lg bg-slate-900/90 border border-sky-500/30 space-y-1.5">
+                        <div className="text-[11px] font-extrabold text-sky-300">
+                          🌍 Blind 3 PvP (GBL) — Forced Defaults:
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {forcedGblLeagues.map((lg) => (
+                            <span
+                              key={lg}
+                              className="px-2 py-0.5 rounded-md bg-sky-500/20 border border-sky-400/50 text-sky-200 text-[10px] font-black font-mono inline-flex items-center gap-1"
+                            >
+                              <span>🔒</span>
+                              <span>{formatLeagueDisplayLabel(lg)}</span>
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="p-2.5 rounded-lg bg-slate-900/90 border border-amber-500/30 space-y-1.5">
+                        <div className="text-[11px] font-extrabold text-amber-300">
+                          🏛️ Show 6 Pick 3 (BF) — Forced Defaults:
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {forcedShow6Leagues.map((lg) => (
+                            <span
+                              key={lg}
+                              className="px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-400/50 text-amber-200 text-[10px] font-black font-mono inline-flex items-center gap-1"
+                            >
+                              <span>🔒</span>
+                              <span>{formatLeagueDisplayLabel(lg)}</span>
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    {(['CURRENT', 'UPCOMING', 'RECENT'] as const).map((statusGroup) => {
+                      const q = limitedMetaSearchQuery.trim().toLowerCase();
+                      const groupFormats = limitedMetaCatalog.filter(
+                        (f) =>
+                          f.lifecycle === statusGroup &&
+                          (!q ||
+                            f.id.toLowerCase().includes(q) ||
+                            f.title.toLowerCase().includes(q) ||
+                            f.cupKey.toLowerCase().includes(q))
+                      );
+                      if (groupFormats.length === 0) return null;
+
+                      const groupHeader =
+                        statusGroup === 'CURRENT'
+                          ? {
+                              badge: '🟢 CURRENT ROTATION',
+                              cls: 'text-emerald-300 border-emerald-500/40 bg-emerald-500/10'
+                            }
+                          : statusGroup === 'UPCOMING'
+                          ? {
+                              badge: '🔜 UPCOMING / SCHEDULED',
+                              cls: 'text-sky-300 border-sky-500/40 bg-sky-500/10'
+                            }
+                          : {
+                              badge: '🕒 RECENT (≤ 4 WEEKS)',
+                              cls: 'text-amber-300 border-amber-500/40 bg-amber-500/10'
+                            };
+
+                      return (
+                        <div key={statusGroup} className="space-y-2">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className={`px-2 py-0.5 rounded-md text-[10px] font-black border ${groupHeader.cls}`}>
+                              {groupHeader.badge} ({groupFormats.length})
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2">
+                            {groupFormats.map((fmt) => {
+                              const isForcedShow6BF =
+                                isCurrentBattleFrontierCup(fmt.title || fmt.label, fmt.cup) && fmt.status === 'CURRENT';
+                              const isStandardOpenCup = fmt.cup === 'all';
+                              const isPinnedGbl = isStandardOpenCup || pinnedGblMetas.includes(fmt.id);
+                              const isPinnedShow6 = isForcedShow6BF || pinnedShow6Metas.includes(fmt.id);
+                              const sheetAlias = limitedMetaSheetAliases[fmt.id] || '';
+                              const isExpired4w = isExpiredLimitedMeta(fmt);
+                              const daysAgo = fmt.lastSeenAt
+                                ? Math.max(0, Math.floor((Date.now() - fmt.lastSeenAt) / (24 * 60 * 60 * 1000)))
+                                : 0;
+                              return (
+                                <div
+                                  key={fmt.id}
+                                  className={`p-2.5 rounded-xl border transition space-y-2 ${
+                                    isExpired4w
+                                      ? 'bg-rose-950/25 border-rose-500/60'
+                                      : isPinnedGbl || isPinnedShow6
+                                      ? 'bg-slate-900 border-purple-400/60'
+                                      : 'bg-slate-900/60 border-slate-800 hover:border-slate-700'
+                                  }`}
+                                >
+                                  <div className="min-w-0">
+                                    <div className="font-extrabold text-xs text-white truncate" title={formatLeagueDisplayLabel(fmt.id)}>
+                                      <MegaMetaText text={formatLeagueDisplayLabel(fmt.id)} iconHeightPx={11} />
+                                    </div>
+                                    <div className="text-[10px] font-mono text-slate-400">
+                                      cup: <span className="text-purple-300">{fmt.cupKey}</span> • tier:{' '}
+                                      <span className="text-sky-300">
+                                        {fmt.cp <= 500 ? 'Little' : fmt.cp <= 1500 ? 'GL' : fmt.cp <= 2500 ? 'UL' : 'ML'}
+                                      </span>
+                                      {fmt.allowMegas ? ' • 🧬 Max 1 Mega' : ''}
+                                      {fmt.lifecycle === 'RECENT' && !isExpired4w ? ` • 🕒 ${daysAgo}d ago` : ''}
+                                    </div>
+                                    {isExpired4w && (
+                                      <div className="text-[10px] font-bold text-rose-300 mt-0.5">
+                                        ⚠️ Expired (&gt;4w, {daysAgo}d ago) — uncheck to remove
+                                      </div>
+                                    )}
+                                  </div>
+
+                                  <div className="grid grid-cols-2 gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        if (isStandardOpenCup) {
+                                          onNotify?.(`🔒 ${fmt.title.toUpperCase()} is a forced default in Blind 3 PvP.`);
+                                          return;
+                                        }
+                                        onTogglePinnedGblMeta?.(fmt.id);
+                                      }}
+                                      className={`px-2 py-1 rounded-lg text-[10px] font-extrabold border transition cursor-pointer ${
+                                        isStandardOpenCup
+                                          ? 'bg-sky-900/50 text-sky-200 border-sky-400/60 cursor-default'
+                                          : isPinnedGbl
+                                          ? 'bg-sky-500 text-slate-950 border-sky-300'
+                                          : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-sky-500/50'
+                                      }`}
+                                    >
+                                      {isStandardOpenCup ? '🔒 GBL Forced' : isPinnedGbl ? '✓ GBL Pinned' : '+ Pin GBL'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        if (isForcedShow6BF) {
+                                          onNotify?.(`🔒 ${formatLeagueDisplayLabel(fmt.id)} is a forced BF default in Show 6.`);
+                                          return;
+                                        }
+                                        onTogglePinnedShow6Meta?.(fmt.id);
+                                      }}
+                                      className={`px-2 py-1 rounded-lg text-[10px] font-extrabold border transition cursor-pointer ${
+                                        isForcedShow6BF
+                                          ? 'bg-amber-900/50 text-amber-200 border-amber-400/60 cursor-default'
+                                          : isPinnedShow6
+                                          ? 'bg-amber-500 text-slate-950 border-amber-300'
+                                          : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-amber-500/50'
+                                      }`}
+                                    >
+                                      {isForcedShow6BF
+                                        ? '🔒 Show 6 Forced'
+                                        : isPinnedShow6
+                                        ? '✓ Show 6 Pinned'
+                                        : '+ Pin Show 6'}
+                                    </button>
+                                  </div>
+
+                                  {isPinnedShow6 && (
+                                    <div className="pt-1 border-t border-slate-800/80 space-y-1">
+                                      <label className="block text-[9.5px] font-bold text-amber-300">
+                                        Optional BF Sheet Keyword:
+                                      </label>
+                                      <input
+                                        type="text"
+                                        value={sheetAlias}
+                                        onChange={(e) => onUpdateLimitedMetaSheetAlias?.(fmt.id, e.target.value)}
+                                        placeholder="e.g. Retro, Fantasy, Great..."
+                                        className="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-[10px] text-white font-mono"
+                                      />
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* SUBSECTION B: BF Show 6 Google Sheets Importer & PvPoke Live DB Status */}
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    {/* BF Show 6 Google Sheets Importer */}
+                    {(() => {
+                      const glMons = (BATTLE_FRONTIER_USAGE_MAP['Battle Frontier (Great)'] || []).length;
+                      const glCores = (BATTLE_FRONTIER_CORES_MAP['Battle Frontier (Great)'] || []).length;
+                      const specMons = (BATTLE_FRONTIER_USAGE_MAP['Battle Frontier (Spectral)'] || []).length;
+                      const specCores = (BATTLE_FRONTIER_CORES_MAP['Battle Frontier (Spectral)'] || []).length;
+                      const caulMons = (BATTLE_FRONTIER_USAGE_MAP['Battle Frontier (Cauldron)'] || []).length;
+                      const caulCores = (BATTLE_FRONTIER_CORES_MAP['Battle Frontier (Cauldron)'] || []).length;
+                      const mlMons = (BATTLE_FRONTIER_USAGE_MAP['Battle Frontier (Master)'] || []).length;
+                      const mlCores = (BATTLE_FRONTIER_CORES_MAP['Battle Frontier (Master)'] || []).length;
+                      const totalMons = glMons + specMons + caulMons + mlMons;
+                      const totalCores = glCores + specCores + caulCores + mlCores;
+                      return (
+                        <div className="p-4 rounded-xl bg-slate-950/90 border border-amber-500/35 space-y-3">
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <div>
+                              <span className="text-xs font-extrabold text-amber-300 block">
+                                🏛️ BF Show 6 Meta Usage &amp; Cores Google Sheets
+                              </span>
+                              {bfSheetSyncStatus && (
+                                <span className="text-[10.5px] text-emerald-400 font-mono block">
+                                  {bfSheetSyncStatus}
+                                </span>
+                              )}
+                            </div>
+                            <span className="px-2 py-0.5 rounded-lg bg-amber-500/15 border border-amber-500/40 text-amber-200 text-[10px] font-bold font-mono shrink-0">
+                              {totalMons} Mons • {totalCores} Cores
+                            </span>
+                          </div>
+                          <div className="space-y-2 text-xs">
+                            <div>
+                              <label className="block text-[10px] font-bold text-slate-400 mb-1">
+                                1. BF Meta Usage Sheet Link:
+                              </label>
+                              <input
+                                type="text"
+                                value={bfUsageSheetUrl}
+                                onChange={(e) => setBfUsageSheetUrl?.(e.target.value)}
+                                placeholder="https://docs.google.com/spreadsheets/d/.../edit?gid=..."
+                                className="w-full bg-slate-900 border border-slate-700 focus:border-amber-400 rounded-xl px-2.5 py-1.5 text-[11px] text-white font-mono"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] font-bold text-slate-400 mb-1">
+                                2. BF Most-Used Cores Sheet Link:
+                              </label>
+                              <input
+                                type="text"
+                                value={bfCoresSheetUrl}
+                                onChange={(e) => setBfCoresSheetUrl?.(e.target.value)}
+                                placeholder="https://docs.google.com/spreadsheets/d/.../edit?gid=..."
+                                className="w-full bg-slate-900 border border-slate-700 focus:border-amber-400 rounded-xl px-2.5 py-1.5 text-[11px] text-white font-mono"
+                              />
+                            </div>
+                            {onSyncBattleFrontierSheets && (
+                              <button
+                                type="button"
+                                onClick={onSyncBattleFrontierSheets}
+                                disabled={isSyncingBfSheets}
+                                className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 font-extrabold text-xs flex items-center gap-1.5 transition cursor-pointer"
+                              >
+                                <RefreshCw className={`w-3.5 h-3.5 ${isSyncingBfSheets ? 'animate-spin' : ''}`} />
+                                <span>
+                                  {isSyncingBfSheets ? 'Importing BF Sheets...' : '📥 Save Links & Import BF Sheets'}
+                                </span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })()}
+
+                    {/* PvPoke Live Database Status */}
+                    {dbTelemetry && (
+                      <div className="p-4 rounded-xl bg-slate-950/90 border border-sky-500/35 space-y-3">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <div>
+                            <span className="text-xs font-extrabold text-sky-300 block">
+                              🌐 PvPoke Live Database &amp; Rankings ({dbTelemetry.selectedLeagues.length} Leagues)
+                            </span>
+                            {lastSyncedAt && (
+                              <span className="text-[10.5px] font-mono text-emerald-400 block">
+                                Last Synced: {lastSyncedAt}
+                              </span>
+                            )}
+                          </div>
+                          {onManualPvPokeSync && (
+                            <button
+                              type="button"
+                              onClick={onManualPvPokeSync}
+                              disabled={isSyncingPvPoke}
+                              className="px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white text-xs font-extrabold flex items-center gap-1.5 transition cursor-pointer shrink-0"
+                            >
+                              <RefreshCw className={`w-3.5 h-3.5 ${isSyncingPvPoke ? 'animate-spin' : ''}`} />
+                              <span>{isSyncingPvPoke ? 'Syncing...' : 'Sync PvPoke'}</span>
+                            </button>
+                          )}
+                        </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 text-center text-[10px] font-mono">
+                          <div className="p-2 rounded-lg bg-slate-900 border border-slate-800">
+                            <span className="text-slate-400 block text-[9px]">GameMaster</span>
+                            <strong className="text-white text-xs">{dbTelemetry.gmCount}</strong>
+                          </div>
+                          {dbTelemetry.selectedLeagues.map((lg) => (
+                            <div key={lg.key} className="p-2 rounded-lg bg-slate-900 border border-slate-800">
+                              <span className="text-sky-400 block text-[9px] truncate" title={lg.key}>
+                                <MegaMetaText text={lg.shortLabel} iconHeightPx={10} />
+                              </span>
+                              <strong className="text-white text-xs">{lg.count}</strong>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -615,62 +1034,142 @@ export function MetaTab(props: MetaTabProps) {
                     </span>
                   </div>
                   <div className="space-y-1.5">
-                    {topCores.map((core, idx) => (
-                      <div
-                        key={`${core.monA}-${core.monB}`}
-                        className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="font-mono font-bold text-amber-400">#{idx + 1}</span>
-                          <span className="inline-flex items-center gap-0.5 shrink-0">
-                            <PokemonSprite name={core.monA} size={20} />
-                            <PokemonSprite name={core.monB} size={20} />
-                          </span>
-                          <span className="font-extrabold text-white truncate">
-                            {core.monA} + {core.monB}
-                          </span>
+                    {topCores.map((core, idx) => {
+                      const matchesA = findMatchingBuiltPokemon(builtPokemonRoster, core.monA, activeMetaLg);
+                      const matchesB = findMatchingBuiltPokemon(builtPokemonRoster, core.monB, activeMetaLg);
+                      const coreBuiltCount = (matchesA.length > 0 ? 1 : 0) + (matchesB.length > 0 ? 1 : 0);
+                      return (
+                        <div
+                          key={`${core.monA}-${core.monB}`}
+                          className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="font-mono font-bold text-amber-400">#{idx + 1}</span>
+                            <span className="inline-flex items-center gap-0.5 shrink-0">
+                              <PokemonSprite name={core.monA} size={20} />
+                              <PokemonSprite name={core.monB} size={20} />
+                            </span>
+                            <span className="font-extrabold text-white truncate">
+                              {core.monA} + {core.monB}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {coreBuiltCount > 0 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onInspectBuiltInIvLab?.(matchesA.length > 0 ? core.monA : core.monB, activeMetaLg)
+                                }
+                                title={`Click to inspect built ${matchesA.length > 0 ? core.monA : core.monB} in IV Lab`}
+                                className={`px-1.5 py-0.5 rounded text-[9.5px] font-extrabold border transition cursor-pointer ${
+                                  coreBuiltCount === 2
+                                    ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-300 hover:bg-emerald-500/30'
+                                    : 'bg-indigo-500/20 border-indigo-400/50 text-indigo-200 hover:bg-indigo-500/30'
+                                }`}
+                              >
+                                📦 {coreBuiltCount}/2 Built
+                              </button>
+                            )}
+                            <span className="text-[10.5px] font-mono text-sky-300">
+                              {core.count > 0 ? `Seen ${core.count}×` : 'Blended Core'}
+                            </span>
+                          </div>
                         </div>
-                        <span className="text-[10.5px] font-mono text-sky-300 shrink-0">
-                          {core.count > 0 ? `Seen ${core.count}×` : 'Blended Core'}
-                        </span>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
 
                 {/* Right 7 Cols: Top Personalized Meta Pokémon */}
-                <div className="lg:col-span-7 bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-xl space-y-3">
-                  <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
-                    <div>
-                      <h3 className="text-sm font-extrabold text-sky-300">
-                        👑 Top Personalized Meta Pokémon ({activeMetaLg})
-                      </h3>
-                      <p className="text-[11px] text-slate-400">
-                        Ranked by {metaTabScope === 'season' ? 'Current Season Blended Meta Share (Logs + Same-CP Std + PvPoke)' : 'Empirical Appearance Frequency'}
-                      </p>
-                    </div>
-                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-sky-500/15 border border-sky-400/40 text-sky-200">
-                      {scopedLogs.length} Logged Battles
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-[520px] overflow-y-auto pr-1">
-                    {blendedMetaList.map((entry, idx) => (
-                      <div
-                        key={entry.name}
-                        className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="font-mono font-bold text-sky-400">#{idx + 1}</span>
-                          <PokemonSprite name={entry.name} size={22} />
-                          <span className="font-extrabold text-white truncate">{entry.name}</span>
+                {(() => {
+                  const builtMatchesMap = new Map<string, BuiltPokemonEntry[]>();
+                  let totalBuiltInMeta = 0;
+                  blendedMetaList.forEach((entry) => {
+                    const matches = findMatchingBuiltPokemon(builtPokemonRoster, entry.name, activeMetaLg);
+                    builtMatchesMap.set(entry.name, matches);
+                    if (matches.length > 0) totalBuiltInMeta++;
+                  });
+                  const indexedMetaRows = blendedMetaList
+                    .map((entry, idx) => ({ entry, idx, builtMatches: builtMatchesMap.get(entry.name) || [] }))
+                    .filter((row) => !showBuiltOnly || row.builtMatches.length > 0);
+                  return (
+                    <div className="lg:col-span-7 bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-xl space-y-3">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
+                        <div>
+                          <h3 className="text-sm font-extrabold text-sky-300">
+                            👑 Top Personalized Meta Pokémon ({activeMetaLg})
+                          </h3>
+                          <p className="text-[11px] text-slate-400">
+                            Ranked by{' '}
+                            {metaTabScope === 'season'
+                              ? 'Current Season Blended Meta Share (Logs + Same-CP Std + PvPoke)'
+                              : 'Empirical Appearance Frequency'}
+                          </p>
                         </div>
-                        <span className="text-[10.5px] font-mono text-emerald-300 shrink-0">
-                          {(entry.weight * 100).toFixed(1)}% Share
-                        </span>
+                        <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setShowBuiltOnly((prev) => !prev)}
+                            title="Filter meta rankings to species you have built & synced in IV Lab"
+                            className={`px-2 py-0.5 rounded-lg text-[10px] font-extrabold border transition cursor-pointer ${
+                              showBuiltOnly
+                                ? 'bg-emerald-500 text-slate-950 border-emerald-300 shadow'
+                                : 'bg-slate-950 hover:bg-slate-800 border-indigo-400/50 text-indigo-200'
+                            }`}
+                          >
+                            📦 {showBuiltOnly ? 'Built Only ON' : 'Built Only'} ({totalBuiltInMeta})
+                          </button>
+                          <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-sky-500/15 border border-sky-400/40 text-sky-200">
+                            {scopedLogs.length} Logged Battles
+                          </span>
+                        </div>
                       </div>
-                    ))}
-                  </div>
-                </div>
+                      {indexedMetaRows.length === 0 ? (
+                        <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-400 text-center">
+                          No built Pokémon matched in {activeMetaLg} yet. Save your built copies in <strong>⚖️ IV Lab</strong> or disable <strong>📦 Built Only</strong>.
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-[520px] overflow-y-auto pr-1">
+                          {indexedMetaRows.map(({ entry, idx, builtMatches }) => {
+                            const bestBuilt = builtMatches[0] || null;
+                            return (
+                              <div
+                                key={entry.name}
+                                className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-xs ${
+                                  bestBuilt
+                                    ? 'bg-slate-950 border-emerald-500/35'
+                                    : 'bg-slate-950 border-slate-800'
+                                }`}
+                              >
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <span className="font-mono font-bold text-sky-400">#{idx + 1}</span>
+                                  <PokemonSprite name={entry.name} size={22} />
+                                  <div className="min-w-0">
+                                    <span className="font-extrabold text-white truncate block">{entry.name}</span>
+                                    {bestBuilt && (
+                                      <button
+                                        type="button"
+                                        onClick={() => onInspectBuiltInIvLab?.(entry.name, activeMetaLg)}
+                                        title={`Inspect ${entry.name} (${bestBuilt.ivs} • ${bestBuilt.cp} CP) in IV Lab`}
+                                        className="mt-0.5 px-1.5 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-[9.5px] font-mono font-bold text-emerald-300 transition cursor-pointer truncate max-w-full block text-left"
+                                      >
+                                        📦 {bestBuilt.ivs} • {bestBuilt.cp} CP
+                                        {builtMatches.length > 1 ? ` (+${builtMatches.length - 1})` : ''}
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                                <span className="text-[10.5px] font-mono text-emerald-300 shrink-0">
+                                  {(entry.weight * 100).toFixed(1)}% Share
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             </div>
           );

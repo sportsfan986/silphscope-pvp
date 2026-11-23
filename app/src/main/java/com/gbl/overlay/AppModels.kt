@@ -80,7 +80,8 @@ data class TeamPreset(
     val altMovesetSlots: List<OverlayService.Companion.AntiMetaAltMovesetInfo> = emptyList(),
     val synergySummary: String = "",
     val combatMode: String = "gbl",
-    val metaPoolMetrics: Map<String, MetaPoolBrSnapshot>? = null
+    val metaPoolMetrics: Map<String, MetaPoolBrSnapshot>? = null,
+    val customCoachingAdvice: String? = null
 )
 
 data class OpponentObservedMoves(

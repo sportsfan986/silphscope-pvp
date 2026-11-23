@@ -93,8 +93,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "8.12"
-        const val APP_VERSION_CODE = 1812
+        const val APP_VERSION = "8.20"
+        const val APP_VERSION_CODE = 1820
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -2473,7 +2473,8 @@ class OverlayService : LifecycleService() {
             val altMovesetSlots: List<AntiMetaAltMovesetInfo> = emptyList(),
             val synergySummary: String = "",
             val combatMode: String = "gbl",
-            val metaPoolMetrics: Map<String, MetaPoolBrSnapshot>? = null
+            val metaPoolMetrics: Map<String, MetaPoolBrSnapshot>? = null,
+            val customCoachingAdvice: String? = null
         )
 
         data class SyncVaultPayload(
@@ -7133,7 +7134,8 @@ class OverlayService : LifecycleService() {
         val leagueShort: String = "",
         val nextSetCue: String = "",
         val teamReminders: List<String> = emptyList(),
-        val rows: List<PreBattleLeadAdviceRowKt> = emptyList()
+        val rows: List<PreBattleLeadAdviceRowKt> = emptyList(),
+        val customCoachingAdvice: String = ""
     )
 
     data class AggregateWAEResult(
@@ -7175,7 +7177,8 @@ class OverlayService : LifecycleService() {
         val sharedWeaknesses: List<String> = emptyList(),
         val combatMode: String = "gbl",
         val assignedLeagues: List<String>? = null,
-        val metaPoolMetrics: Map<String, MetaPoolBrSnapshot>? = null
+        val metaPoolMetrics: Map<String, MetaPoolBrSnapshot>? = null,
+        val customCoachingAdvice: String? = null
     )
 
     override fun onCreate() {
@@ -10129,7 +10132,8 @@ class OverlayService : LifecycleService() {
                 sharedWeaknesses = updated.sharedWeaknesses,
                 combatMode = updated.combatMode,
                 assignedLeagues = updated.assignedLeagues,
-                metaPoolMetrics = updated.metaPoolMetrics
+                metaPoolMetrics = updated.metaPoolMetrics,
+                customCoachingAdvice = updated.customCoachingAdvice
             )
         } catch (_: Exception) {
             null
@@ -26119,7 +26123,7 @@ class OverlayService : LifecycleService() {
         val isShow6 = hasPrefs && prefs.getString(PREFS_KEY_APP_COMBAT_MODE, "gbl") == "show6"
         val logKey = if (isShow6) PREFS_KEY_SHOW6_BATTLE_LOGS else PREFS_KEY_BATTLE_LOGS
         val rawLogsStr = if (hasPrefs) (prefs.getString(logKey, "[]") ?: "[]") else "[]"
-        val sig = "${p.id}|${p.pokemon.joinToString(",") { it.name }}|$activePlayerName|$activeUserSlotIdx|${p.league}|$activeCurrentUserElo|$lastLoggedBattleId|${rawLogsStr.length}|${DYNAMIC_POKEMON_DATABASE.size}"
+        val sig = "${p.id}|${p.pokemon.joinToString(",") { it.name }}|$activePlayerName|$activeUserSlotIdx|${p.league}|$activeCurrentUserElo|$lastLoggedBattleId|${rawLogsStr.length}|${DYNAMIC_POKEMON_DATABASE.size}|${p.customCoachingAdvice.orEmpty().trim()}"
         val cached = cachedPreBattleAdviceMap
         if (sig == cachedPreBattleAdviceSig && cached != null) {
             return cached
@@ -26178,6 +26182,7 @@ class OverlayService : LifecycleService() {
                             "leagueShort" to card.leagueShort,
                             "nextSetCue" to card.nextSetCue,
                             "teamReminders" to card.teamReminders,
+                            "customCoachingAdvice" to card.customCoachingAdvice,
                             "rows" to card.rows.map { r ->
                                 mapOf(
                                     "species" to r.species,

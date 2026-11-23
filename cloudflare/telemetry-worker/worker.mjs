@@ -3324,7 +3324,13 @@ function computeCanonicalTeamContentSigD1(rawTeam, fallbackLeague = 'GREAT LEAGU
       return `${sName}~${cpVal}~${fast}~${c1}~${c2}~${ivs}~${plusLvl}~${bb}~${mega}`;
     })
     .join('||');
-  return `${mode}|${name}|${league}|${assigned}|${archetype}|${slots}`;
+  const customNote = String(rawTeam?.customCoachingAdvice ?? '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .slice(0, 500);
+  return customNote
+    ? `${mode}|${name}|${league}|${assigned}|${archetype}|${slots}|${customNote}`
+    : `${mode}|${name}|${league}|${assigned}|${archetype}|${slots}`;
 }
 
 function computeVaultTeamsDigestFromListD1(activeTeams) {
@@ -9671,14 +9677,6 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       }
     }
 
-    function encodeWatchSimStateB64Url(payload) {
-      const jsonStr = JSON.stringify(payload);
-      const bytes = new TextEncoder().encode(jsonStr);
-      let bin = '';
-      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-      return btoa(bin).split('+').join('-').split('/').join('_').replace(/=+$/, '');
-    }
-
     function buildCurrentWatchMidBattleState() {
       const vidEl = document.getElementById('replay-video');
       const effSec = (vidEl ? (Number(vidEl.currentTime) || 0) : 0) * mp4TimeCompressionRatio;
@@ -9704,28 +9702,6 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       const oSwSec = Math.max(0, Math.min(45, Math.round(Number(curF.oppSwapRemainingSec ?? Math.ceil((curF.oppSwitchClockMs || 0) / 1000)) || 0)));
       const revOpp = Math.max(1, Math.min(3, (Array.isArray(curF.revealedOppSpecies) && curF.revealedOppSpecies.length) || oSpecs.length || 1));
       return { effSec, uSpecs, oSpecs, revOpp, st: { uIdx, oIdx, uHp, oHp, uE, oE, uSh, oSh, uSwSec, oSwSec } };
-    }
-
-    function openWatchMomentInSimulator(overrideSt) {
-      const snap = buildCurrentWatchMidBattleState();
-      const lg = cleanWatchLg((summaryHeader && summaryHeader.league) || SHARE_LEAGUE);
-      const formatWithShadow = (spec) => (spec.isShadow && spec.name.toLowerCase().indexOf('shadow ') !== 0 ? ('Shadow ' + spec.name) : spec.name);
-      const payload = {
-        v: 1,
-        lg,
-        t: Number((snap.effSec || 0).toFixed(1)),
-        my: snap.uSpecs.slice(0, 3).map(u => ({
-          n: formatWithShadow(u),
-          cp: u.cp,
-          fm: u.fastMove,
-          c1: u.c1,
-          c2: u.c2
-        })),
-        opp: snap.oSpecs.slice(0, 3).map(formatWithShadow),
-        st: overrideSt || snap.st
-      };
-      const simUrl = 'https://silphscopepvp.com/?view=app&simState=' + encodeWatchSimStateB64Url(payload);
-      window.open(simUrl, '_blank', 'noopener');
     }
 
     function evaluateWatchWhatIfBranches(snap) {
@@ -11274,9 +11250,10 @@ function renderVaultDashboardPage(origin, clientIngestKey) {
         </a>
       </div>
 
-      <!-- DVR Top Banner: ONLY links to Main Site, Download APK, Live View -->
+      <!-- DVR Top Banner: Main Site, Companion, Download APK, Live View -->
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
         <a href="https://silphscopepvp.com/?view=home" class="btn-cta" style="background:var(--card-alt);border:1px solid var(--border);color:var(--text)">🏠 Main Site</a>
+        <a href="https://silphscopepvp.com/?view=teams" class="btn-cta" style="background:var(--card-alt);border:1px solid var(--border);color:var(--amber)">⚔️ Companion</a>
         <a href="https://dl.silphscopepvp.com" class="btn-cta btn-cta-download">📱 Download APK</a>
         <a href="https://silphscopepvp.com/?view=live" class="btn-cta" style="background:var(--card-alt);border:1px solid var(--border);color:var(--accent)">📡 Live View</a>
       </div>
@@ -12297,7 +12274,7 @@ async function computeHmacSha256Hex(secret, payload) {
 }
 
 function renderDownloadLandingPage(origin, releaseInfo, apkDownloadUrl) {
-  const ver = escapeHtml(releaseInfo.versionName || 'v8.12');
+  const ver = escapeHtml(releaseInfo.versionName || 'v8.20');
   const size = escapeHtml(releaseInfo.assetSizeMb || '');
   const directHref = escapeHtml(apkDownloadUrl || '?direct=1');
   const dlWatermarkMap = buildWorkerWatermarkSvgMap();
@@ -12996,7 +12973,7 @@ self.addEventListener('fetch', (e) => {
           : 'https://api.github.com/repos/sportsfan986/silphscope-pvp/releases/latest';
         const ghHeaders = {
           Accept: 'application/vnd.github+json',
-          'User-Agent': 'SilphScope-PvP-Version-Check/8.12',
+          'User-Agent': 'SilphScope-PvP-Version-Check/8.20',
         };
         if (env.GITHUB_PUBLIC_READ_TOKEN) {
           ghHeaders.Authorization = `Bearer ${env.GITHUB_PUBLIC_READ_TOKEN}`;
@@ -13170,8 +13147,8 @@ self.addEventListener('fetch', (e) => {
         ? `https://github.com/sportsfan986/silphscope-pvp/releases/download/${encodeURIComponent(pinnedTag)}/silphscope-pvp-${encodeURIComponent(pinnedTag)}.apk`
         : 'https://github.com/sportsfan986/silphscope-pvp/releases/latest';
       const releaseInfo = {
-        versionName: 'v8.12',
-        releaseTitle: 'SilphScope PvP v8.12',
+        versionName: 'v8.20',
+        releaseTitle: 'SilphScope PvP v8.20',
         publishedAt: '',
         assetSizeMb: '',
       };

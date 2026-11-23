@@ -1,8 +1,9 @@
 import React from 'react';
 import { Info } from 'lucide-react';
+import type { CompanionTabId } from './CompanionShell';
 
 export interface HelpTabProps {
-  setActiveTab: (tab: 'simulator' | 'presets' | 'battle_log' | 'settings' | 'meta' | 'iv_lab' | 'help' | 'math_validator') => void;
+  setActiveTab: (tab: CompanionTabId) => void;
   setShowOverlayQuickHelpModal: (show: boolean) => void;
   setShowHelpMetricGuideModal: (show: boolean) => void;
   setHelpMetricGuideTopic: React.Dispatch<React.SetStateAction<'wae' | 'bmf' | 'badges'>>;
@@ -11,35 +12,41 @@ export interface HelpTabProps {
 export function HelpTab({ setActiveTab, setShowOverlayQuickHelpModal, setShowHelpMetricGuideModal, setHelpMetricGuideTopic }: HelpTabProps) {
   return (
           <div className="max-w-4xl mx-auto space-y-5">
-            {/* 3-Page Quick Switcher Banner (Teams • Battle Log • Settings) */}
+            {/* Quick Switcher Banner (Teams • Battle Log • Meta • IV Lab) */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-xl">
               <div>
                 <h2 className="text-lg font-bold text-white flex items-center gap-2">
                   <Info className="w-5 h-5 text-sky-400" />
-                  <span>📖 Complete Help, HUD Instructions, Tips &amp; Tactics Guide (v3.20)</span>
+                  <span>📖 Complete Help, HUD Instructions, Tips &amp; Tactics Guide (v8.20)</span>
                 </h2>
                 <p className="text-xs text-slate-400">
-                  Everything you need to master the floating PvP overlay, 3x3 matchup &amp; shield matrix, bottom 3-column damage grid, 45s swap clocks, move pacing, Battle Log analytics, and Tasker automation.
+                  Everything you need to master the Android floating PvP overlay, 3x3 matchup &amp; shield matrix, bottom 3-column damage grid, 45s swap clocks, move pacing, Battle Log analytics, and PC Companion tools.
                 </p>
               </div>
-              <div className="flex items-center gap-1.5 bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs font-bold shrink-0">
+              <div className="flex items-center gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs font-bold shrink-0 flex-wrap">
                 <button
                   onClick={() => setActiveTab('presets')}
-                  className="px-3 py-1.5 rounded-lg text-slate-400 hover:text-white transition"
+                  className="px-2.5 py-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800/70 transition cursor-pointer"
                 >
                   ⚔️ Teams
                 </button>
                 <button
                   onClick={() => setActiveTab('battle_log')}
-                  className="px-3 py-1.5 rounded-lg text-slate-400 hover:text-white transition"
+                  className="px-2.5 py-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800/70 transition cursor-pointer"
                 >
                   📜 Battle Log
                 </button>
                 <button
-                  onClick={() => setActiveTab('settings')}
-                  className="px-3 py-1.5 rounded-lg text-slate-400 hover:text-white transition"
+                  onClick={() => setActiveTab('meta')}
+                  className="px-2.5 py-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800/70 transition cursor-pointer"
                 >
-                  ⚙️ Settings
+                  📊 Meta
+                </button>
+                <button
+                  onClick={() => setActiveTab('iv_lab')}
+                  className="px-2.5 py-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800/70 transition cursor-pointer"
+                >
+                  ⚖️ IV Lab
                 </button>
               </div>
             </div>
@@ -143,7 +150,7 @@ export function HelpTab({ setActiveTab, setShowOverlayQuickHelpModal, setShowHel
                   <strong className="text-white">0S / 1S / 2S Shield Scenario Flip Tags:</strong> Below the rating number, each cell displays compact shield-scenario tags (e.g., <code>1S 2S✓</code> or <code>0S✗ 1S✓</code>) whenever spending or saving shields flips the matchup outcome between 0-Shield, 1-Shield, and 2-Shield scenarios.
                 </li>
                 <li>
-                  <strong className="text-white">Customizing Thresholds &amp; 9-State Engine:</strong> Customize the exact SW / W / L / SL rating cutoffs anytime in <strong>⚙️ Settings → 5-Tier Matchup Rating Thresholds</strong>. Under the hood, SilphScope evaluates all 9 discrete shield permutations (<code>0v0</code> through <code>2v2</code>) as shields are spent.
+                  <strong className="text-white">Customizing Thresholds &amp; 9-State Engine:</strong> Customize the exact SW / W / L / SL rating cutoffs anytime in <strong>Android App Settings → 5-Tier Matchup Rating Thresholds</strong>. Under the hood, SilphScope evaluates all 9 discrete shield permutations (<code>0v0</code> through <code>2v2</code>) as shields are spent.
                 </li>
               </ul>
             </div>
@@ -158,7 +165,7 @@ export function HelpTab({ setActiveTab, setShowOverlayQuickHelpModal, setShowHel
                   <strong className="text-white">Bottom 3-Column Opponent Attacks Grid:</strong> Below the 3x3 matchup matrix, the <strong>Opponent Attacks (vs Active Pokémon)</strong> section displays a 3-column grid aligned with Opponent 1, Opponent 2, and Opponent 3 against your currently active on-field Pokémon.
                 </li>
                 <li>
-                  <strong className="text-white">Exact Charged Move Damage % &amp; KO! Badge:</strong> Each opponent column lists their Fast Move (with turn duration) and their Charged Moves (2 moves by default, or up to 4 when <strong>4 Charged Moves</strong> mode is enabled in Settings). Each charged move row shows its move-type color dot, abbreviated name, energy cost, fast move count, and the <strong>exact percentage of HP it deals to your active Pokémon</strong> (e.g., <code>42%</code> or <code>88% KO!</code>), accounting for League CP stat scaling, dual-type effectiveness (up to <code>2.56x</code>), STAB (<code>1.2x</code>), and Shadow modifiers (<code>+20% ATK / -16.7% DEF</code>).
+                  <strong className="text-white">Exact Charged Move Damage % &amp; KO! Badge:</strong> Each opponent column lists their Fast Move (with turn duration) and their Charged Moves (2 moves by default, or up to 4 when <strong>4 Charged Moves</strong> mode is enabled in Android App Settings). Each charged move row shows its move-type color dot, abbreviated name, energy cost, fast move count, and the <strong>exact percentage of HP it deals to your active Pokémon</strong> (e.g., <code>42%</code> or <code>88% KO!</code>), accounting for League CP stat scaling, dual-type effectiveness (up to <code>2.56x</code>), STAB (<code>1.2x</code>), and Shadow modifiers (<code>+20% ATK / -16.7% DEF</code>).
                 </li>
                 <li>
                   <strong className="text-white">Tactical Tank vs. Shield Decisions:</strong> Glance at the damage percentage in the active opponent&apos;s column before committing a shield — if a charged move deals <code>36%</code>, you know you can comfortably tank it and farm energy; if it shows <code>84% KO!</code>, you know immediately that you must shield.
@@ -187,7 +194,7 @@ export function HelpTab({ setActiveTab, setShowOverlayQuickHelpModal, setShowHel
                   <strong className="text-white">Automatic Pokéball (3→2→1) &amp; Shield (2→1→0) Tracking:</strong> Samples the top HUD lobes to track remaining Pokémon and shields for both players. When an opponent Pokémon faints, its column in the 3x3 matrix automatically dims so you can focus on surviving threats.
                 </li>
                 <li>
-                  <strong className="text-white">Top Statusbar / Clock Strip Battle Toasts:</strong> Real-time alerts for Swaps, Faint Swaps, and Shields Used appear in the top statusbar/clock area of the phone so they never block your charged move buttons (toggleable in <strong>⚙️ Settings</strong>).
+                  <strong className="text-white">Top Statusbar / Clock Strip Battle Toasts:</strong> Real-time alerts for Swaps, Faint Swaps, and Shields Used appear in the top statusbar/clock area of the phone so they never block your charged move buttons (toggleable in <strong>Android App Settings</strong>).
                 </li>
               </ul>
             </div>
@@ -202,13 +209,13 @@ export function HelpTab({ setActiveTab, setShowOverlayQuickHelpModal, setShowHel
                   <strong className="text-white">Multi-Cycle Move Counts (C1-C2-C3):</strong> Each charged move row in the bottom damage grid shows the exact fast moves required across 3 consecutive cycles, automatically accounting for leftover residual energy (e.g., <code>7-6-7</code>).
                 </li>
                 <li>
-                  <strong className="text-white">Count Basis (&apos;My Fasts&apos; vs. &apos;Their Fasts&apos;):</strong> In <strong>⚙️ Settings</strong>, choose whether opponent move counts are displayed in units of your own fast move taps (<strong>My Fasts</strong>) or the opponent&apos;s fast move animations (<strong>Their Fasts</strong>).
+                  <strong className="text-white">Count Basis (&apos;My Fasts&apos; vs. &apos;Their Fasts&apos;):</strong> In <strong>Android App Settings</strong>, choose whether opponent move counts are displayed in units of your own fast move taps (<strong>My Fasts</strong>) or the opponent&apos;s fast move animations (<strong>Their Fasts</strong>).
                 </li>
                 <li>
                   <strong className="text-white">Optimal Throw Timing (Sneak Prevention):</strong> At the bottom of each opponent&apos;s attack column, the HUD shows <code>Throw on: 1, 4, 7</code> (or <code>Aligned (Any)</code> when fast move durations match) so you can throw your charged move without giving the opponent a free fast move sneak.
                 </li>
                 <li>
-                  <strong className="text-white">4 Charged Moves Mode, Scale &amp; Transparency:</strong> Enable 4 Charged Moves in <strong>⚙️ Settings</strong> for unpredictable move-roulette opponents, and fine-tune Overlay Size (50%–100%) and Background Transparency (0%–100%).
+                  <strong className="text-white">4 Charged Moves Mode, Scale &amp; Transparency:</strong> Enable 4 Charged Moves in <strong>Android App Settings</strong> for unpredictable move-roulette opponents, and fine-tune Overlay Size (50%–100%) and Background Transparency (0%–100%).
                 </li>
               </ul>
             </div>
@@ -234,17 +241,20 @@ export function HelpTab({ setActiveTab, setShowOverlayQuickHelpModal, setShowHel
             {/* Section 7: Multi-Device Cloud Sync, Trash Bin & Tasker Automation */}
             <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl space-y-2.5 text-xs text-slate-300 leading-relaxed">
               <h3 className="text-sm font-bold text-emerald-400">
-                7. Multi-Device Cloud Sync, Trash Bin &amp; Tasker Automation Hooks
+                7. Multi-Device Cloud Sync, Meta/IV Tools &amp; Tasker Automation Hooks
               </h3>
               <ul className="list-disc list-inside space-y-1.5">
                 <li>
-                  <strong className="text-white">Multi-Device Cloudflare D1 Vault Sync:</strong> Sign in with your Trainer ID and Vault Password (or License Key) under <strong>⚙️ Settings → Multi-Device Cloud Sync</strong>. Your Team Presets, App Settings, and Battle Logs automatically reconcile across devices on app open and after every logged battle.
+                  <strong className="text-white">Multi-Device Cloudflare D1 Vault Sync:</strong> Sign in with your Trainer ID and Vault Password (or License Key) in the Companion&apos;s top-bar <strong>Account &amp; Sync Drawer</strong> or <strong>Android App Settings</strong>. Your Team Presets, Custom Coaching Notes, Built Pokémon Roster, Preferences, and Battle Logs automatically reconcile across devices.
+                </li>
+                <li>
+                  <strong className="text-white">Limited Cups, BF Sheets &amp; PvPoke Rankings:</strong> Manage pinned cups, Battle Frontier Google Sheet imports, and PvPoke Live DB sync inside the <strong>📊 Meta → Meta Tuning &amp; Importer</strong> drawer.
                 </li>
                 <li>
                   <strong className="text-white">Trash Bin &amp; Instant Undo:</strong> Deleted teams or battles move to the <strong>🗑️ Trash Bin</strong> with an instant <strong>♻️ UNDO</strong> toast so nothing is ever lost by accident.
                 </li>
                 <li>
-                  <strong className="text-white">Tasker Automation Hooks:</strong> Start or stop the overlay from Tasker without switching apps using <code>com.gbl.overlay.ACTION_START_OVERLAY</code> and <code>com.gbl.overlay.ACTION_STOP_OVERLAY</code>, or launch straight to <strong>📜 Battle Logs</strong> with <code>com.gbl.overlay.ACTION_OPEN_BATTLE_LOG</code> (1-tap copy buttons available in <strong>⚙️ Settings</strong>).
+                  <strong className="text-white">Tasker Automation Hooks:</strong> Start or stop the overlay from Tasker without switching apps using <code>com.gbl.overlay.ACTION_START_OVERLAY</code> and <code>com.gbl.overlay.ACTION_STOP_OVERLAY</code>, or launch straight to <strong>📜 Battle Logs</strong> with <code>com.gbl.overlay.ACTION_OPEN_BATTLE_LOG</code> (1-tap copy buttons available in Android App Settings).
                 </li>
               </ul>
             </div>

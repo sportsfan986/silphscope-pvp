@@ -145,6 +145,7 @@ export interface WebBattleLogEntry {
   id: string;
   timestampMs: number;
   league: string;
+  combatMode?: 'gbl' | 'show6';
   presetId?: string;
   userTeamName: string;
   userPokemon: string[];

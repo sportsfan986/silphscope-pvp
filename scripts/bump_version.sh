@@ -39,10 +39,11 @@ sed -i "s/versionName = \"[^\"]*\"/versionName = \"${NEW_NUM}\"/g" app/build.gra
 sed -i "s/const val APP_VERSION = \"[^\"]*\"/const val APP_VERSION = \"${NEW_NUM}\"/g" app/src/main/java/com/gbl/overlay/OverlayService.kt
 sed -i "s/const val APP_VERSION_CODE = [0-9]\+/const val APP_VERSION_CODE = ${VERSION_CODE}/g" app/src/main/java/com/gbl/overlay/OverlayService.kt
 
-# 3. Web package.json & App.tsx
+# 3. Web package.json, App.tsx, CompanionShell.tsx & HelpTab.tsx
 sed -i "s/\"version\": \"[^\"]*\"/\"version\": \"${NEW_NUM}.0\"/g" package.json
-sed -i "s/v[0-9]\+\.[0-9]\+ • Android Native Overlay/${NEW_TAG} • Android Native Overlay/g" src/App.tsx
 sed -i "s/SilphScope PvP v[0-9]\+\.[0-9]\+ Overlay/SilphScope PvP ${NEW_TAG} Overlay/g" src/App.tsx
+sed -i "s/^\(\s*\)v[0-9]\+\.[0-9]\+\$/\1${NEW_TAG}/g" src/components/CompanionShell.tsx
+sed -i "s/Tips &amp; Tactics Guide (v[0-9]\+\.[0-9]\+)/Tips \&amp; Tactics Guide (${NEW_TAG})/g" src/components/HelpTab.tsx
 
 # 4. Documentation headers
 sed -i "s/(v[0-9]\+\.[0-9]\+)/(${NEW_TAG})/g" README.md

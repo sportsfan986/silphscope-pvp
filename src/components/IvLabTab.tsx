@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
+  ArrowLeftRight,
   Scale,
   Plus,
   Trash2,
@@ -52,6 +53,8 @@ import { PokemonSprite } from "./PokemonSprite";
 
 export interface IvLabTabProps {
   appCombatMode: AppCombatMode;
+  onToggleCombatMode?: () => void;
+  focusSpeciesRequest?: { species: string; league?: LeagueType; nonce: number } | null;
   enabledGblLeagues: LeagueType[];
   enabledShow6Leagues: LeagueType[];
   battleLogs: WebBattleLogEntry[];
@@ -125,6 +128,8 @@ function makeDefaultCandidates(speciesName: string, league: string): IvCandidate
 
 export function IvLabTab({
   appCombatMode,
+  onToggleCombatMode,
+  focusSpeciesRequest,
   enabledGblLeagues,
   enabledShow6Leagues,
   battleLogs,
@@ -254,12 +259,13 @@ export function IvLabTab({
     return getAvailableMovePoolForPokemon(display, primaryLeague);
   }, [committedSpecies, candidates, primaryLeague]);
 
-  const selectSpeciesForMatrix = (rawName: string) => {
+  const selectSpeciesForMatrix = (rawName: string, targetLeagueOverride?: LeagueType) => {
     const { cleanName, isShadow } = cleanSpeciesNameWithoutShadow(rawName);
     const hit = findPokemonByName(cleanName);
     const canonical = hit?.name || cleanName;
     if (!canonical) return;
 
+    const effLeague = targetLeagueOverride || primaryLeague;
     setSpeciesQuery(canonical);
     setCommittedSpecies(canonical);
     setShowSpeciesSuggestions(false);
@@ -267,13 +273,13 @@ export function IvLabTab({
 
     const nextCands = makeDefaultCandidates(
       formatSpeciesDisplayName(canonical, isShadow),
-      primaryLeague
+      effLeague
     );
     // Auto-inject matching Built Pokemon specimens into Candidate #1 if owned
     const matchingBuilt = builtPokemonRoster.filter(
       (b) =>
         b.speciesName.toLowerCase() === canonical.toLowerCase() &&
-        b.cpCap === getLeagueCpCap(primaryLeague)
+        b.cpCap === getLeagueCpCap(effLeague)
     );
     if (matchingBuilt.length > 0) {
       const b0 = matchingBuilt[0];
@@ -294,6 +300,21 @@ export function IvLabTab({
     setCandidates(nextCands);
     setInspectedCandidateId(nextCands[0].id);
   };
+
+  useEffect(() => {
+    if (!focusSpeciesRequest?.species) return;
+    setSubTab("matrix");
+    const reqLg = focusSpeciesRequest.league;
+    if (reqLg) {
+      const cpTier = resolveLeagueCpTier(reqLg);
+      setSelectedCpTier(
+        cpTier === "GREAT" ? "GL" : cpTier === "ULTRA" ? "UL" : cpTier === "MASTER" ? "ML" : "ALL"
+      );
+      setSelectedLeagues([reqLg]);
+    }
+    selectSpeciesForMatrix(focusSpeciesRequest.species, reqLg);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusSpeciesRequest?.nonce]);
 
   const toggleLeagueSelection = (lg: LeagueType) => {
     const norm = normalizeLeagueName(lg);
@@ -583,19 +604,35 @@ export function IvLabTab({
 
   return (
     <div className="max-w-6xl mx-auto space-y-5">
-      {/* Header + Sub-Tab Switcher */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-xl">
+      {/* Header + Mode Pill + Sub-Tab Switcher */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-xl">
         <div>
-          <h2 className="text-lg font-extrabold text-white flex items-center gap-2">
-            <Scale className="w-5 h-5 text-cyan-400" />
-            <span>⚖️ IV Lab — Multi-IV Matrix &amp; Built Roster</span>
-          </h2>
-          <p className="text-xs text-slate-400">
+          <div className="flex items-center gap-2 flex-wrap">
+            <Scale className="w-5 h-5 text-cyan-400 shrink-0" />
+            <h2 className="text-lg font-extrabold text-white">
+              ⚖️ IV Lab — Multi-IV Matrix &amp; Built Roster
+            </h2>
+            <button
+              type="button"
+              onClick={onToggleCombatMode}
+              disabled={!onToggleCombatMode}
+              title="Click to switch between Standard GBL (Blind 3) and Show 6 (Battle Frontier)"
+              className={`px-2.5 py-0.5 rounded-xl border text-[11px] font-extrabold inline-flex items-center gap-1 transition cursor-pointer ${
+                appCombatMode === "show6"
+                  ? "bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/60 text-amber-200"
+                  : "bg-sky-500/20 hover:bg-sky-500/30 border-sky-400/60 text-sky-200"
+              }`}
+            >
+              <span>{appCombatMode === "show6" ? "🏛️ Show 6 Mode" : "🛡️ GBL Blind 3 Mode"}</span>
+              {onToggleCombatMode && <ArrowLeftRight className="w-3 h-3 opacity-80" />}
+            </button>
+          </div>
+          <p className="text-xs text-slate-400 mt-1">
             Compare IV spreads head-to-head against <strong className="text-amber-300">🏆 Rank #1 Stat Product</strong> or any candidate across Breakpoints, Bulkpoints, CMP ties &amp; save your built Pokémon for 1-tap Team Builder linking &amp; D1 cloud sync.
           </p>
         </div>
 
-        <div className="flex items-center gap-1.5 bg-slate-950 p-1 rounded-xl border border-slate-800 shrink-0">
+        <div className="flex items-center gap-1.5 bg-slate-950 p-1 rounded-xl border border-slate-800 shrink-0 flex-wrap">
           <button
             type="button"
             onClick={() => setSubTab("matrix")}

@@ -1,6 +1,7 @@
 import React from 'react';
-import { BarChart2, Swords, Sparkles, CheckCircle2, Calculator, AlertTriangle } from 'lucide-react';
+import { ArrowLeftRight, BarChart2, Swords, Sparkles, CheckCircle2, Calculator, AlertTriangle } from 'lucide-react';
 import {
+  type AppCombatMode,
   type LeagueType,
   type TeamMember,
   type PvPokeMatchupCardData,
@@ -15,6 +16,8 @@ import {
 } from '../data/gblData';
 
 export interface MathValidatorTabProps {
+  appCombatMode?: AppCombatMode;
+  onToggleCombatMode?: () => void;
   validatorLeague: LeagueType;
   setValidatorLeague: React.Dispatch<React.SetStateAction<LeagueType>>;
   validatorSubTab: 'matrix_cards' | 'form_changes' | 'aegislash_audit' | 'cross_validation';
@@ -25,6 +28,8 @@ export interface MathValidatorTabProps {
 }
 
 export function MathValidatorTab({
+  appCombatMode = 'gbl',
+  onToggleCombatMode,
   validatorLeague,
   setValidatorLeague,
   validatorSubTab,
@@ -236,15 +241,29 @@ export function MathValidatorTab({
           return (
             <div className="space-y-6">
               {/* Top Header & League Selector */}
-              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-6 shadow-xl">
                 <div>
-                  <div className="flex items-center gap-2">
-                    <BarChart2 className="w-5 h-5 text-amber-400" />
-                    <h2 className="text-xl font-bold text-white">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <BarChart2 className="w-5 h-5 text-amber-400 shrink-0" />
+                    <h2 className="text-lg sm:text-xl font-bold text-white">
                       PvPoke Rankings &amp; Overlay Shield Matrix Math Validator
                     </h2>
+                    <button
+                      type="button"
+                      onClick={onToggleCombatMode}
+                      disabled={!onToggleCombatMode}
+                      title="Click to switch between Standard GBL (Blind 3) and Show 6 (Battle Frontier)"
+                      className={`px-2.5 py-0.5 rounded-xl border text-[11px] font-extrabold inline-flex items-center gap-1 transition cursor-pointer ${
+                        appCombatMode === 'show6'
+                          ? 'bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/60 text-amber-200'
+                          : 'bg-sky-500/20 hover:bg-sky-500/30 border-sky-400/60 text-sky-200'
+                      }`}
+                    >
+                      <span>{appCombatMode === 'show6' ? '🏛️ Show 6 Mode' : '🛡️ GBL Blind 3 Mode'}</span>
+                      {onToggleCombatMode && <ArrowLeftRight className="w-3 h-3 opacity-80" />}
+                    </button>
                     <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[10px] font-bold">
-                      Live Rankings-1500/2500/10000 Sourced
+                      Live Rankings Sourced
                     </span>
                   </div>
                   <p className="text-xs text-slate-400 mt-1">

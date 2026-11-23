@@ -159,7 +159,9 @@ export function computeCanonicalTeamContentSig(team: TeamPreset): string {
       return `${sName}~${cpVal}~${fast}~${c1}~${c2}~${ivs}~${plusLvl}~${bb}~${mega}`;
     })
     .join('||');
-  return `${mode}|${name}|${league}|${assigned}|${archetype}|${slots}`;
+  const baseSig = `${mode}|${name}|${league}|${assigned}|${archetype}|${slots}`;
+  const customNote = String(team.customCoachingAdvice ?? '').trim().slice(0, 500);
+  return customNote ? `${baseSig}|${customNote}` : baseSig;
 }
 
 export function computeLineupCpCap(rawLeague?: string | null): number {
@@ -269,6 +271,13 @@ export function describeTeamFieldDiffs(local: TeamPreset, remote: TeamPreset): s
       lines.push(`Slot ${i + 1}: Local [${lDesc}] vs Cloud [${rDesc}]`);
     }
   }
+  const lNote = String(local.customCoachingAdvice ?? '').trim();
+  const rNote = String(remote.customCoachingAdvice ?? '').trim();
+  if (lNote !== rNote) {
+    const lPreview = lNote ? `"${lNote.slice(0, 60)}${lNote.length > 60 ? '…' : ''}"` : 'Empty';
+    const rPreview = rNote ? `"${rNote.slice(0, 60)}${rNote.length > 60 ? '…' : ''}"` : 'Empty';
+    lines.push(`📝 Coach Note: Local ${lPreview} vs Cloud ${rPreview}`);
+  }
   if (lines.length === 0) {
     lines.push(`Metadata updated (${lName || rName})`);
   }
@@ -297,6 +306,7 @@ function mergeMetricsPreserveSelected(preferred: TeamPreset, other: TeamPreset, 
     isSelected: preserveSelected,
     metaPoolMetrics: prefMetaCount >= otherMetaCount ? preferred.metaPoolMetrics || other.metaPoolMetrics : other.metaPoolMetrics,
     synergySummary: preferred.synergySummary || other.synergySummary,
+    customCoachingAdvice: preferred.customCoachingAdvice?.trim().replace(/\s+/g, ' ').slice(0, 500) || undefined,
     leadAggBr: preferred.leadAggBr || other.leadAggBr,
     machineAggBr: preferred.machineAggBr || other.machineAggBr,
     safeSwapBr: preferred.safeSwapBr || other.safeSwapBr,

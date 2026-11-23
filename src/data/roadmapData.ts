@@ -23,9 +23,23 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v8.20',
+    codename: 'Web PC & Mobile Companion Overhaul, Unified D1 Sync, Built Roster Integration & Custom Coaching Advice',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Transforms the web simulator into a DVR-styled PC & Mobile Companion to the Android overlay: removes redundant Overlay Simulator and Settings tabs, embeds clickable GBL <-> Show 6 toggles in page headers, fixes Cloudflare D1 Battle Log & Built Pokémon sync, adds 5-zone Team Cards with bidirectionally synced Custom Coaching Advice (Web + D1 + Android HUD), and surfaces Built Pokémon badges and filters directly inside the Meta Tab.',
+    icon: '⚔️',
+    accentColor: '#F59E0B',
+    highlights: [
+      'DVR-Template Companion Shell & Navigation (CompanionShell.tsx, MarketingWebsite.tsx, worker.mjs): Sticky glass header, collapsible Account/Sync/Theme/ELO drawer, 5 primary tabs (Teams default, Battle Log, Meta, IV Lab, Math Validator), clickable GBL <-> Show 6 pills across headers, and a DVR Vault Companion link',
+      'Fixed Unified Cloudflare D1 Vault Sync (d1VaultSync.ts, App.tsx): Eliminates startup/login cursor poisoning with atomic 4-domain sync, self-healing full-pull recovery, mode-partitioned GBL & Show 6 battle logs, and debounced mutation auto-sync',
+      '5-Zone Team Cards & Synced Custom Coaching Advice (App.tsx, teamSyncReconciler.ts, worker.mjs, MainActivity.kt, OverlayService.kt, TeamSyncReconciler.kt, overlay.html): Inline & modal custom coaching notes (500 chars) synced bidirectionally to Android Team Cards and Pre-Battle Common Leads HUD',
+      'Meta Tab Built Pokémon Badges & Rehomed Tools (MetaTab.tsx, IvLabTab.tsx): Clickable 📦 Built badges and 📦 Built Only filter linking straight to IV Lab, plus Limited Metas, BF Google Sheets Importer, and PvPoke Live DB Status inside the Meta drawer'
+    ]
+  },
+  {
     version: 'v8.12',
     codename: 'Pre-Battle Common Leads Two-Line Card, Fast-Move Turn Cadence & 3-Line Strategy Reminders',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Redesigns Pre-Battle Common Leads into a clean two-line layout prioritizing readable Pokémon names on Line 1 and fast-move turn cadence + alignment mismatch + initialed charged-move counts with personal W-L record on Line 2 (dropping redundant meta %), while tightening Strategy Reminders and expanding them to 3 lines.',
     icon: '🧭',

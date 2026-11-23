@@ -108,6 +108,34 @@
                         android:orientation="vertical" />
                 </LinearLayout>
 
+                <!-- Custom Coaching Advice (Bidirectionally Synced to Web Companion & HUD Pre-Battle Card) -->
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="📝 Custom Coaching Advice (Optional • Synced to Web &amp; Pre-Battle HUD)"
+                    android:textColor="#fbbf24"
+                    android:textStyle="bold"
+                    android:textSize="11.5sp"
+                    android:layout_marginTop="2dp"
+                    android:layout_marginBottom="4dp" />
+
+                <EditText
+                    android:id="@+id/edit_preset_custom_coaching_advice"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:minLines="2"
+                    android:maxLines="4"
+                    android:maxLength="500"
+                    android:gravity="top|start"
+                    android:inputType="textMultiLine|textCapSentences"
+                    android:hint="Optional notes: lead strategy, safe swap plan, shield rules..."
+                    android:textColor="#f8fafc"
+                    android:textColorHint="#64748b"
+                    android:textSize="12sp"
+                    android:background="#0f172a"
+                    android:padding="8dp"
+                    android:layout_marginBottom="8dp" />
+
                 <!-- Relocated Clone & Cross-Mode Copy Panel Inside Edit Team Card -->
                 <LinearLayout
                     android:id="@+id/layout_edit_modal_clone_panel"

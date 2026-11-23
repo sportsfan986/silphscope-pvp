@@ -177,7 +177,15 @@ internal object TeamSyncReconciler {
             val mega: String = safeStr(s.megaFormName).trim()
             "$sName~${s.cp}~$fast~$c1~$c2~$ivs~$plusLvl~$bb~$mega"
         }
-        return "$mode|$name|$league|$assigned|$archetype|$slots"
+        val customNote: String = safeStr(team.customCoachingAdvice)
+            .trim()
+            .replace(Regex("\\s+"), " ")
+            .take(500)
+        return if (customNote.isNotEmpty()) {
+            "$mode|$name|$league|$assigned|$archetype|$slots|$customNote"
+        } else {
+            "$mode|$name|$league|$assigned|$archetype|$slots"
+        }
     }
 
     internal fun computeLineupCpCap(rawLeague: String?): Int {
@@ -252,6 +260,13 @@ internal object TeamSyncReconciler {
         if (lArch != rArch) {
             lines.add("Archetype: Local $lArch vs Cloud $rArch")
         }
+        val lNote: String = safeStr(local.customCoachingAdvice).trim().replace(Regex("\\s+"), " ").take(500)
+        val rNote: String = safeStr(remote.customCoachingAdvice).trim().replace(Regex("\\s+"), " ").take(500)
+        if (lNote != rNote) {
+            lines.add(
+                "Coach Note: Local \"${if (lNote.isEmpty()) "(none)" else lNote.take(40)}\" vs Cloud \"${if (rNote.isEmpty()) "(none)" else rNote.take(40)}\""
+            )
+        }
         val lPokes: List<OverlayService.Companion.SyncTeamSlot> = safePokemonList(local)
         val rPokes: List<OverlayService.Companion.SyncTeamSlot> = safePokemonList(remote)
         val maxSlots: Int = max(lPokes.size, rPokes.size).coerceAtMost(3)
@@ -306,7 +321,8 @@ internal object TeamSyncReconciler {
             keyThreats = team.keyThreats ?: emptyList(),
             coreBreakers = team.coreBreakers ?: emptyList(),
             altMovesetSlots = team.altMovesetSlots ?: emptyList(),
-            synergySummary = safeStr(team.synergySummary)
+            synergySummary = safeStr(team.synergySummary),
+            customCoachingAdvice = team.customCoachingAdvice?.trim()?.replace(Regex("\\s+"), " ")?.take(500)?.ifBlank { null }
         )
     }
 
@@ -321,10 +337,16 @@ internal object TeamSyncReconciler {
             other.metaPoolMetrics
         }
         val richSynergy = safeStr(preferred.synergySummary).ifBlank { safeStr(other.synergySummary) }
+        val resolvedCustomNote: String? = safeStr(preferred.customCoachingAdvice)
+            .trim()
+            .replace(Regex("\\s+"), " ")
+            .take(500)
+            .ifBlank { null }
         return preferred.copy(
             isSelected = preserveSelected,
             metaPoolMetrics = richMeta,
             synergySummary = richSynergy,
+            customCoachingAdvice = resolvedCustomNote,
             leadAggBr = if (preferred.leadAggBr > 0) preferred.leadAggBr else other.leadAggBr,
             machineAggBr = if (preferred.machineAggBr > 0) preferred.machineAggBr else other.machineAggBr,
             safeSwapBr = if (preferred.safeSwapBr > 0) preferred.safeSwapBr else other.safeSwapBr,

@@ -1,5 +1,6 @@
 import React from 'react';
 import { Info } from 'lucide-react';
+import type { CompanionTabId } from './CompanionShell';
 
 export interface DocumentationModalsProps {
   showHelpMetricGuideModal: boolean;
@@ -8,7 +9,7 @@ export interface DocumentationModalsProps {
   setHelpMetricGuideTopic: React.Dispatch<React.SetStateAction<'wae' | 'bmf' | 'badges'>>;
   showOverlayQuickHelpModal: boolean;
   setShowOverlayQuickHelpModal: React.Dispatch<React.SetStateAction<boolean>>;
-  setActiveTab: (tab: 'simulator' | 'presets' | 'battle_log' | 'settings' | 'meta' | 'iv_lab' | 'help' | 'math_validator') => void;
+  setActiveTab: (tab: CompanionTabId) => void;
 }
 
 export function DocumentationModals({
