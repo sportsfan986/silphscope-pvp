@@ -11337,6 +11337,20 @@ class MainActivity : AppCompatActivity() {
             var isVideoMode = hasDvrVideoInitial
             var currentHudMode = "live" // "live" | "compact" | "diagnostic" | "off"
             var currentDmgMode = OverlayService.resolveHudDamageDisplayModeStatic(prefs)
+            val initLeakPlace = OverlayService.resolveLeakGraphPlacementStatic(prefs)
+            val initLeakLeadOnly = prefs.getBoolean(OverlayService.PREFS_KEY_LEAK_GRAPH_LEAD_ONLY, OverlayService.DEFAULT_LEAK_GRAPH_LEAD_ONLY)
+            var currentLeakGraphMode = when {
+                initLeakPlace == OverlayService.LEAK_GRAPH_PLACEMENT_OFF -> "off"
+                initLeakPlace == OverlayService.LEAK_GRAPH_PLACEMENT_BELOW -> "below_all"
+                !initLeakLeadOnly -> "between_all"
+                else -> "between_lead"
+            }
+            fun resolveReplayLeakPlacement(mode: String): String = when (mode) {
+                "off" -> OverlayService.LEAK_GRAPH_PLACEMENT_OFF
+                "below_all" -> OverlayService.LEAK_GRAPH_PLACEMENT_BELOW
+                else -> OverlayService.LEAK_GRAPH_PLACEMENT_BETWEEN
+            }
+            fun resolveReplayLeakLeadOnly(mode: String): Boolean = (mode == "between_lead")
             var isHudTop = true
             var isShieldHudEnabled = true
             var hudAlphaPct = 50
@@ -11554,10 +11568,25 @@ class MainActivity : AppCompatActivity() {
                 OverlayService.HUD_DAMAGE_MODE_COUNTS -> 0xFF334155.toInt()
                 else -> 0xFF0F766E.toInt()
             }
+            fun formatReplayLeakBtnText(mode: String): String = when (mode) {
+                "between_all" -> "📈 Leak: All"
+                "below_all" -> "📈 Leak: Below"
+                "off" -> "📈 Leak: OFF"
+                else -> "📈 Leak: Lead"
+            }
+            fun formatReplayLeakBtnBg(mode: String): Int = when (mode) {
+                "off" -> 0xFF334155.toInt()
+                "between_all", "below_all" -> 0xFF0284C7.toInt()
+                else -> 0xFF0F766E.toInt()
+            }
             val btnHudMode = TextView(this).apply { text = "👁️ HUD: LIVE"; styleMiniBtn(this, 0xFF0F766E.toInt()) }
             val btnDmgMode = TextView(this).apply {
                 text = formatReplayDmgBtnText(currentDmgMode)
                 styleMiniBtn(this, formatReplayDmgBtnBg(currentDmgMode))
+            }
+            val btnLeakGraph = TextView(this).apply {
+                text = formatReplayLeakBtnText(currentLeakGraphMode)
+                styleMiniBtn(this, formatReplayLeakBtnBg(currentLeakGraphMode))
             }
             val btnShieldHud = TextView(this).apply { text = "🛡️ Shield: ON"; styleMiniBtn(this, 0xFF059669.toInt()) }
             val btnHudPos = TextView(this).apply { text = "⬆️ Pos: Top"; styleMiniBtn(this, 0xFF1E293B.toInt()) }
@@ -11580,6 +11609,7 @@ class MainActivity : AppCompatActivity() {
             refreshLegacyCoachBtnVisibility?.invoke()
             hudControlsRow.addView(btnHudMode)
             hudControlsRow.addView(btnDmgMode)
+            hudControlsRow.addView(btnLeakGraph)
             hudControlsRow.addView(btnShieldHud)
             hudControlsRow.addView(btnHudPos)
             hudControlsRow.addView(btnHudAlpha)
@@ -11756,6 +11786,10 @@ class MainActivity : AppCompatActivity() {
                     enable4ChargedVal = enable4Val,
                     sharedPrefs = prefs
                 )
+                replayEngine.hudDamageDisplayMode = currentDmgMode
+                replayEngine.hideDamagePercents = (currentDmgMode == OverlayService.HUD_DAMAGE_MODE_COUNTS)
+                replayEngine.leakGraphPlacement = resolveReplayLeakPlacement(currentLeakGraphMode)
+                replayEngine.leakGraphLeadOnly = resolveReplayLeakLeadOnly(currentLeakGraphMode)
             }
 
             fun syncFrameAtMs(posMs: Long) {
@@ -11946,6 +11980,9 @@ class MainActivity : AppCompatActivity() {
                             replayWebView.evaluateJavascript("if (window.setCompactHudShowMatrix) setCompactHudShowMatrix($showMatrixInCompact); if (window.setCompactHudConfig) setCompactHudConfig($cmpJson);", null)
                             replayWebView.evaluateJavascript("if (window.setReplayHudMode) setReplayHudMode('$currentHudMode');", null)
                             replayWebView.evaluateJavascript("if (window.setHudDamageDisplayMode) setHudDamageDisplayMode('$currentDmgMode');", null)
+                            val lgPlaceVid = resolveReplayLeakPlacement(currentLeakGraphMode)
+                            val lgLeadOnlyVid = resolveReplayLeakLeadOnly(currentLeakGraphMode)
+                            replayWebView.evaluateJavascript("if (window.setLeakGraphPlacement) setLeakGraphPlacement('$lgPlaceVid'); if (window.setLeakGraphLeadOnly) setLeakGraphLeadOnly($lgLeadOnlyVid);", null)
                             replayWebView.evaluateJavascript("if (window.setReplayShieldOverlayEnabled) setReplayShieldOverlayEnabled($isShieldHudEnabled);", null)
                             replayWebView.evaluateJavascript("if (window.setUniversalOverlayTransparency) setUniversalOverlayTransparency($replayUniversalTrans);", null)
                         } catch (_: Exception) {}
@@ -11961,6 +11998,9 @@ class MainActivity : AppCompatActivity() {
                         try {
                             replayWebView.evaluateJavascript("if (window.setReplayHudMode) setReplayHudMode('live');", null)
                             replayWebView.evaluateJavascript("if (window.setHudDamageDisplayMode) setHudDamageDisplayMode('$currentDmgMode');", null)
+                            val lgPlaceMat = resolveReplayLeakPlacement(currentLeakGraphMode)
+                            val lgLeadOnlyMat = resolveReplayLeakLeadOnly(currentLeakGraphMode)
+                            replayWebView.evaluateJavascript("if (window.setLeakGraphPlacement) setLeakGraphPlacement('$lgPlaceMat'); if (window.setLeakGraphLeadOnly) setLeakGraphLeadOnly($lgLeadOnlyMat);", null)
                             replayWebView.evaluateJavascript("if (window.setReplayShieldOverlayEnabled) setReplayShieldOverlayEnabled($isShieldHudEnabled);", null)
                             replayWebView.evaluateJavascript("if (window.setUniversalOverlayTransparency) setUniversalOverlayTransparency($replayUniversalTrans);", null)
                         } catch (_: Exception) {}
@@ -13169,6 +13209,22 @@ class MainActivity : AppCompatActivity() {
                 replayWebView.evaluateJavascript("if (window.setHudDamageDisplayMode) setHudDamageDisplayMode('$currentDmgMode');", null)
                 pushReplayStateToWeb()
             }
+            val leakModes = listOf("between_lead", "between_all", "below_all", "off")
+            btnLeakGraph.setOnClickListener {
+                val nextIdx = (leakModes.indexOf(currentLeakGraphMode).takeIf { it >= 0 } ?: 0).plus(1) % leakModes.size
+                currentLeakGraphMode = leakModes[nextIdx]
+                val nextPlace = resolveReplayLeakPlacement(currentLeakGraphMode)
+                val nextLeadOnly = resolveReplayLeakLeadOnly(currentLeakGraphMode)
+                replayEngine.leakGraphPlacement = nextPlace
+                replayEngine.leakGraphLeadOnly = nextLeadOnly
+                btnLeakGraph.text = formatReplayLeakBtnText(currentLeakGraphMode)
+                styleMiniBtn(btnLeakGraph, formatReplayLeakBtnBg(currentLeakGraphMode))
+                replayWebView.evaluateJavascript(
+                    "if (window.setLeakGraphPlacement) setLeakGraphPlacement('$nextPlace'); if (window.setLeakGraphLeadOnly) setLeakGraphLeadOnly($nextLeadOnly);",
+                    null
+                )
+                pushReplayStateToWeb()
+            }
             btnShieldHud.setOnClickListener {
                 isShieldHudEnabled = !isShieldHudEnabled
                 btnShieldHud.text = if (isShieldHudEnabled) "🛡️ Shield: ON" else "🛡️ Shield: OFF"
@@ -13803,11 +13859,11 @@ class MainActivity : AppCompatActivity() {
         if (::btnCycleLeakGraphPlacement.isInitialized && ::textLeakGraphPlacementDesc.isInitialized) {
             val (lgLbl, lgDesc) = when (leakPlace) {
                 OverlayService.LEAK_GRAPH_PLACEMENT_BELOW ->
-                    "Below My" to "Position #3: Shown below My Attacks (above Pacing Strip) in asymmetric turn matchups"
+                    "Below My" to "Position #3: Shown below My Attacks (turn leaks on asymmetric matchups; flat CMP rail on mirrors/1t)"
                 OverlayService.LEAK_GRAPH_PLACEMENT_OFF ->
                     "OFF" to "Disabled: Mini-wave hidden; classic published move bars only"
                 else ->
-                    "Between (Def)" to "Default: Between Opp & My Attacks (1:1 turn-aligned + ✓CMP/✗CMP Lock rings)"
+                    "Between (Def)" to "Default: Between Opp & My Attacks (leak wave + ✓CMP/✗CMP rail on mirrors/1t)"
             }
             btnCycleLeakGraphPlacement.text = lgLbl
             textLeakGraphPlacementDesc.text = lgDesc
@@ -13823,9 +13879,9 @@ class MainActivity : AppCompatActivity() {
         if (::btnToggleLeakGraphLeadOnly.isInitialized && ::textLeakGraphLeadOnlyDesc.isInitialized) {
             btnToggleLeakGraphLeadOnly.text = if (leakLeadOnly) "Lead Only (Def)" else "All Matchups"
             textLeakGraphLeadOnlyDesc.text = if (leakLeadOnly) {
-                "Default ON: Shown during Lead matchup; auto-hides after swap or faint"
+                "Default ON: Shown on ALL Lead matchups (flat neutral CMP rail on mirrors/1t); auto-hides after swap or faint"
             } else {
-                "All Matchups: Shown on Lead and Swaps whenever turn counts differ"
+                "All Matchups: Shown on Lead and Swaps (leak wave when turns differ, flat CMP rail on mirrors/1t)"
             }
             val loBg = if (leakLeadOnly) theme.buttonAccentColor else theme.elevatedColor
             val loFg = if (leakLeadOnly) contrastingInkColor(theme.buttonAccentColor) else theme.secondaryTextColor

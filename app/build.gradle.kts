@@ -21,8 +21,8 @@ android {
         // devices and enforces modern foreground-service / PendingIntent security boundaries.
         minSdk = 31
         targetSdk = 35
-        versionCode = 1831
-        versionName = "8.31"
+        versionCode = 1832
+        versionName = "8.32"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

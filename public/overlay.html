@@ -1902,26 +1902,22 @@
 
         #mode-sky-trench.hide-dmg-pcts .dmg-col-headers,
         #mode-sky-trench.hide-dmg-pcts .move-col-right-grid,
-        #mode-sky-trench.hide-dmg-pcts .bp-micro-pill,
-        #mode-sky-trench.hide-dmg-pcts .leak-wave-right {
+        #mode-sky-trench.hide-dmg-pcts .bp-micro-pill {
             display: none !important;
         }
 
-        /* v8.31: Optional 1:1 Vertically-Aligned Concept C Leak-Turn & CMP Lock Mini-Wave */
+        /* v8.31+: Full-Width 1:1 Aligned Concept C Leak-Turn & CMP Lock Mini-Wave */
         .leak-wave-row {
             display: grid;
-            grid-template-columns: 44px 1fr 87px;
+            grid-template-columns: 44px 1fr;
             align-items: center;
             gap: 4px;
-            padding: 1px 0 1px 4px;
+            padding: 1px 6px 1px 4px;
             margin: 1px 0;
-            background: rgba(2, 6, 16, var(--row-bg-alpha));
-            border: 1px solid rgba(52, 211, 153, 0.36);
+            background: rgba(2, 6, 23, var(--row-bg-alpha));
+            border: 1px solid rgba(148, 163, 184, 0.16);
             border-radius: 4px;
             font-variant-numeric: tabular-nums;
-        }
-        .leak-wave-row.cmp-loss {
-            border-color: rgba(244, 63, 94, 0.44);
         }
         #mode-sky-trench.hide-dmg-pcts .leak-wave-row {
             grid-template-columns: 44px 1fr;
@@ -2010,6 +2006,26 @@
             box-shadow: 0 0 0 1.2px #fecdd3, 0 0 0 2.7px #f43f5e;
             z-index: 4;
         }
+        .lw-origin-anchor {
+            position: absolute;
+            transform: translate(-50%, -50%);
+            width: 4.5px;
+            height: 4.5px;
+            border-radius: 9999px;
+            background: rgba(2, 6, 23, 0.88);
+            border: 1.2px solid rgba(239, 68, 68, 0.62);
+            z-index: 3;
+            pointer-events: none;
+        }
+        .lw-dot.lw-zero-banked {
+            transform: translate(-25%, -50%);
+            box-shadow: 0 0 5px rgba(239, 68, 68, 0.72);
+        }
+        .lw-dot.lw-two-digit {
+            width: 10.5px;
+            font-size: 5.3px;
+            letter-spacing: -0.45px;
+        }
         .lw-lbl-top,
         .lw-lbl-bot {
             position: absolute;
@@ -2028,35 +2044,20 @@
         .lw-lbl-bot.lw-edge-right { transform: translateX(-100%); }
         .lw-lbl-top.lw-edge-left,
         .lw-lbl-bot.lw-edge-left { transform: translateX(0); }
-        .leak-wave-right {
-            width: 87px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            gap: 3px;
-            font-size: 6.6px;
-            font-weight: 800;
-            white-space: nowrap;
-            flex-shrink: 0;
-            padding-right: 2px;
+        .lw-dot.lw-mirror {
+            background: rgba(30, 41, 59, 0.92);
+            border: 1.5px solid rgba(148, 163, 184, 0.72);
+            color: #e2e8f0;
         }
-        .lw-pill-win {
-            background: rgba(16, 185, 129, 0.20);
-            border: 1px solid rgba(52, 211, 153, 0.65);
+        .lw-origin-anchor.lw-anchor-mirror {
+            background: rgba(15, 23, 42, 0.9);
+            border-color: rgba(148, 163, 184, 0.55);
+            color: #cbd5e1;
+        }
+        .lw-origin-anchor.lw-anchor-opt {
+            background: rgba(6, 78, 59, 0.85);
+            border-color: rgba(52, 211, 153, 0.68);
             color: #a7f3d0;
-            padding: 0.5px 3px;
-            border-radius: 3px;
-            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-            font-weight: 900;
-        }
-        .lw-pill-loss {
-            background: rgba(220, 38, 38, 0.25);
-            border: 1px solid rgba(244, 63, 94, 0.68);
-            color: #fecaca;
-            padding: 0.5px 3px;
-            border-radius: 3px;
-            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-            font-weight: 900;
         }
 
         .hidden {
@@ -2065,6 +2066,7 @@
 
         /* Universal Overlay Transparency: flatten inner shaded regions so outer .glass-panel transparency is uniform outside highlighted pills */
         body.universal-transparency .move-timing-row,
+        body.universal-transparency .leak-wave-row,
         body.universal-transparency .leakfree-timing-row,
         body.universal-transparency .action-toolbar,
         body.universal-transparency .matrix-container,
@@ -6180,7 +6182,10 @@
                             : (activeSlotIdx === 0 && activeOppSlotIdx === 0 && scanned.length <= 1 && !hasAnyFainted);
                         const uT = Math.max(1, Math.round(Number(battleData.userFastMoveTurns) || 2));
                         const oT = Math.max(1, Math.round(Number(battleData.activeOpponentTurns) || 2));
-                        const compactHideBothAttacks = ((battleData.overlayHudMode || window.liveHudMode) === "compact") &&
+                        const effectiveLeakHudMode = battleData.isReplayMode
+                            ? (window.replayHudMode || "live")
+                            : (battleData.overlayHudMode || window.liveHudMode || "full");
+                        const compactHideBothAttacks = (effectiveLeakHudMode === "compact") &&
                             window.compactHudConfig &&
                             !window.compactHudConfig.showOppAttacks &&
                             !window.compactHudConfig.showMyAttacks;
@@ -6188,8 +6193,6 @@
                             !!battleData.activeOpponent &&
                             leakPlacement !== "off" &&
                             (!leakLeadOnly || isLeadMatchupNow) &&
-                            uT !== oT &&
-                            oT > 1 &&
                             !compactHideBothAttacks;
 
                         const hideBothLeakSlots = () => {
@@ -6219,11 +6222,33 @@
                             }
 
                             const maxH = Math.max(4, Math.round(Number(battleData.maxHorizonTurns) || 14));
+                            const refBarEl = document.querySelector("#sky-move-timing-rows .seg-bar-track, #sky-my-move-timing-rows .seg-bar-track");
+                            const refRowEl = refBarEl ? refBarEl.closest(".move-timing-row") : null;
+                            const barW = (refBarEl && refBarEl.clientWidth > 40) ? refBarEl.clientWidth : (hideDmgPcts ? 240 : 155);
+                            const existingTrackEl = targetSlotEl ? targetSlotEl.querySelector(".leak-wave-track") : null;
+                            const measuredTrackW = (!wasTargetHidden && existingTrackEl && existingTrackEl.clientWidth > 40)
+                                ? existingTrackEl.clientWidth
+                                : (refRowEl && refRowEl.clientWidth > 100
+                                    ? (refRowEl.clientWidth - 4 - 44 - 4 - (hideDmgPcts ? 4 : 6))
+                                    : (hideDmgPcts ? barW : (barW + 85)));
+                            const trackW = Math.max(barW, measuredTrackW);
+                            const extRatio = hideDmgPcts ? 1.0 : Math.max(1.0, trackW / Math.max(40, barW));
+                            const extHorizonFloat = maxH * extRatio;
+                            const extMaxTurns = Math.max(maxH, Math.floor(extHorizonFloat + 0.001));
+                            const isMirrorTurn = (uT === oT);
+                            const isOneTurnOpp = (!isMirrorTurn && oT <= 1);
+                            const isFlatNeutral = isMirrorTurn || isOneTurnOpp;
+                            const winsCmp = battleData.cmpStatus === "WIN";
+
                             let minFree = oT - 1;
-                            for (let kc = 1; kc <= oT; kc++) {
-                                const rc = (kc * uT) % oT;
-                                const fc = (oT - 1 - rc) % oT;
-                                if (fc < minFree) minFree = fc;
+                            if (!isFlatNeutral) {
+                                for (let kc = 1; kc <= oT; kc++) {
+                                    const rc = (kc * uT) % oT;
+                                    const fc = (oT - 1 - rc) % oT;
+                                    if (fc < minFree) minFree = fc;
+                                }
+                            } else {
+                                minFree = 0;
                             }
 
                             const abbrMiniMove = (rawName) => {
@@ -6234,95 +6259,165 @@
                                 return clean.slice(0, 3);
                             };
 
-                            const oppReadyMap = new Map();
+                            const parseFastEnergy = (telemStr, fallbackRows, fastCountKey) => {
+                                const m = String(telemStr || "").match(/\/\+?(\d+)e\b/i);
+                                if (m) {
+                                    const v = Number(m[1]);
+                                    if (v > 0 && v <= 40) return v;
+                                }
+                                if (Array.isArray(fallbackRows)) {
+                                    for (const r of fallbackRows) {
+                                        const e = Number(r.energy) || 0;
+                                        const cnt = Number(r[fastCountKey]) || 0;
+                                        if (e > 0 && cnt > 0) return Math.max(1, Math.ceil(e / cnt));
+                                    }
+                                }
+                                return 0;
+                            };
+
                             const oppRowsSrc = Array.isArray(battleData.oppMoveTimingRows) ? battleData.oppMoveTimingRows : [];
+                            const myRowsSrc = Array.isArray(battleData.myMoveTimingRows) ? battleData.myMoveTimingRows : [];
+                            const oppFastE = parseFastEnergy(battleData.oppFastTelemetry, oppRowsSrc, "oppFasts");
+                            const myFastE = parseFastEnergy(battleData.userFastTelemetry, myRowsSrc, "myTapsNeeded");
+
+                            const pushReadyTurn = (map, rt, lbl) => {
+                                if (rt > 0 && rt <= extMaxTurns) {
+                                    if (!map.has(rt)) map.set(rt, []);
+                                    const arr = map.get(rt);
+                                    if (!arr.includes(lbl)) arr.push(lbl);
+                                }
+                            };
+
+                            const oppReadyMap = new Map();
                             oppRowsSrc.forEach(r => {
                                 const lbl = abbrMiniMove(r.shortName || r.name || "");
-                                const cyc = Array.isArray(r.cycles) && r.cycles.length > 0 ? r.cycles : [{ readyTurn: r.oppReadyTurn || ((r.oppFasts || 4) * oT) }];
-                                cyc.forEach(c => {
-                                    const rt = Math.round(Number(c.readyTurn) || 0);
-                                    if (rt > 0 && rt <= maxH) {
-                                        if (!oppReadyMap.has(rt)) oppReadyMap.set(rt, []);
-                                        const arr = oppReadyMap.get(rt);
-                                        if (!arr.includes(lbl)) arr.push(lbl);
+                                const mEnergy = Math.max(0, Math.round(Number(r.energy) || 0));
+                                if (oppFastE > 0 && mEnergy > 0) {
+                                    let leftE = 0, cumF = 0;
+                                    for (let c = 1; c <= 6; c++) {
+                                        const needE = Math.max(1, mEnergy - leftE);
+                                        const fInCyc = Math.max(1, Math.ceil(needE / oppFastE));
+                                        leftE = leftE + fInCyc * oppFastE - mEnergy;
+                                        cumF += fInCyc;
+                                        const rt = cumF * oT;
+                                        if (rt > extMaxTurns) break;
+                                        pushReadyTurn(oppReadyMap, rt, lbl);
                                     }
-                                });
+                                } else {
+                                    const cyc = Array.isArray(r.cycles) && r.cycles.length > 0 ? r.cycles : [{ readyTurn: r.oppReadyTurn || ((r.oppFasts || 4) * oT) }];
+                                    cyc.forEach(c => pushReadyTurn(oppReadyMap, Math.round(Number(c.readyTurn) || 0), lbl));
+                                }
                             });
 
                             const myReadyMap = new Map();
-                            const myRowsSrc = Array.isArray(battleData.myMoveTimingRows) ? battleData.myMoveTimingRows : [];
                             myRowsSrc.forEach(r => {
                                 const lbl = abbrMiniMove(r.shortName || r.name || "");
-                                const cyc = Array.isArray(r.cycles) && r.cycles.length > 0 ? r.cycles : [{ readyTurn: (r.myTapsNeeded || 4) * uT }];
-                                cyc.forEach(c => {
-                                    const rt = Math.round(Number(c.readyTurn) || 0);
-                                    if (rt > 0 && rt <= maxH) {
-                                        if (!myReadyMap.has(rt)) myReadyMap.set(rt, []);
-                                        const arr = myReadyMap.get(rt);
-                                        if (!arr.includes(lbl)) arr.push(lbl);
+                                const mEnergy = Math.max(0, Math.round(Number(r.energy) || 0));
+                                if (myFastE > 0 && mEnergy > 0) {
+                                    let leftE = 0, cumF = 0;
+                                    for (let c = 1; c <= 6; c++) {
+                                        const needE = Math.max(1, mEnergy - leftE);
+                                        const fInCyc = Math.max(1, Math.ceil(needE / myFastE));
+                                        leftE = leftE + fInCyc * myFastE - mEnergy;
+                                        cumF += fInCyc;
+                                        const rt = cumF * uT;
+                                        if (rt > extMaxTurns) break;
+                                        pushReadyTurn(myReadyMap, rt, lbl);
                                     }
-                                });
+                                } else {
+                                    const cyc = Array.isArray(r.cycles) && r.cycles.length > 0 ? r.cycles : [{ readyTurn: (r.myTapsNeeded || 4) * uT }];
+                                    cyc.forEach(c => pushReadyTurn(myReadyMap, Math.round(Number(c.readyTurn) || 0), lbl));
+                                }
                             });
 
                             const taps = [];
-                            const tapMax = Math.max(1, Math.floor(maxH / uT));
+                            const tapMax = Math.max(1, Math.floor(extMaxTurns / uT));
                             for (let k = 1; k <= tapMax; k++) {
                                 const t = k * uT;
-                                const rem = t % oT;
-                                const freeTurns = (oT - 1 - rem) % oT;
-                                const xPct = Math.max(0, Math.min(100, (t / maxH) * 100));
-                                const ySvg = freeTurns === minFree ? 18.5 : (rem === 0 ? 11.5 : 15.0);
+                                const rem = isFlatNeutral ? 0 : (t % oT);
+                                const freeTurns = isFlatNeutral ? 0 : ((oT - 1 - rem) % oT);
+                                const xPct = Math.max(0, Math.min(100, (t / extHorizonFloat) * 100));
+                                const ySvg = isMirrorTurn ? 15.0 : (isOneTurnOpp ? 16.5 : (freeTurns === minFree ? 18.5 : (rem === 0 ? 11.5 : 15.0)));
                                 const yCssPct = (ySvg / 28) * 100;
                                 const isCmpTie = oppReadyMap.has(t);
                                 taps.push({ k, t, rem, freeTurns, xPct, ySvg, yCssPct, isCmpTie });
                             }
 
                             const uid = targetSlotEl === leakBelowEl ? "blw" : "btw";
-                            const ptsStr = taps.map(p => `${(p.xPct * 10).toFixed(1)},${p.ySvg.toFixed(1)}`).join(" ");
-                            const firstXSvg = taps.length > 0 ? (taps[0].xPct * 10).toFixed(1) : "0";
-                            const lastXSvg = taps.length > 0 ? (taps[taps.length - 1].xPct * 10).toFixed(1) : "1000";
-                            const areaStr = taps.length >= 2
-                                ? (`M${firstXSvg},21.5 ` + taps.map(p => `L${(p.xPct * 10).toFixed(1)},${p.ySvg.toFixed(1)}`).join(" ") + ` L${lastXSvg},21.5 Z`)
-                                : "";
-                            const svgWaveHtml = `
-                                <svg class="leak-wave-svg" viewBox="0 0 1000 28" preserveAspectRatio="none">
+                            const originY = isMirrorTurn ? 15.0 : (isOneTurnOpp ? 16.5 : 11.5);
+                            const wavePts = [{ xSvg: 0, ySvg: originY }].concat(taps.map(p => ({ xSvg: p.xPct * 10, ySvg: p.ySvg })));
+                            const ptsStr = wavePts.map(p => `${p.xSvg.toFixed(1)},${p.ySvg.toFixed(1)}`).join(" ");
+                            const barEndXSvg = extRatio > 1.05 ? ((maxH / extHorizonFloat) * 1000).toFixed(1) : "";
+                            const bgLinesHtml = isMirrorTurn
+                                ? `<line x1="0" y1="15.0" x2="1000" y2="15.0" stroke="rgba(148,163,184,0.34)" stroke-dasharray="6 8" stroke-width="1" vector-effect="non-scaling-stroke"/>`
+                                : (isOneTurnOpp
+                                    ? `<line x1="0" y1="16.5" x2="1000" y2="16.5" stroke="rgba(16,185,129,0.28)" stroke-dasharray="6 8" stroke-width="1" vector-effect="non-scaling-stroke"/>`
+                                    : `<line x1="0" y1="11.5" x2="1000" y2="11.5" stroke="rgba(239,68,68,0.22)" stroke-dasharray="6 8" stroke-width="1" vector-effect="non-scaling-stroke"/>` +
+                                      `<line x1="0" y1="18.5" x2="1000" y2="18.5" stroke="rgba(16,185,129,0.26)" stroke-dasharray="6 8" stroke-width="1" vector-effect="non-scaling-stroke"/>`);
+                            const polyStroke = isMirrorTurn ? "#94a3b8" : (isOneTurnOpp ? "#10b981" : `url(#lwg_${uid})`);
+                            const gradDefsHtml = isFlatNeutral ? "" : `
                                     <defs>
                                         <linearGradient id="lwg_${uid}" gradientUnits="userSpaceOnUse" x1="0" y1="11.5" x2="0" y2="18.5">
                                             <stop offset="0%" stop-color="#ef4444"/>
                                             <stop offset="50%" stop-color="#facc15"/>
                                             <stop offset="100%" stop-color="#10b981"/>
                                         </linearGradient>
-                                        <linearGradient id="lwf_${uid}" gradientUnits="userSpaceOnUse" x1="0" y1="11.5" x2="0" y2="21.5">
-                                            <stop offset="0%" stop-color="#ef4444" stop-opacity="0.26"/>
-                                            <stop offset="50%" stop-color="#facc15" stop-opacity="0.10"/>
-                                            <stop offset="100%" stop-color="#10b981" stop-opacity="0.24"/>
-                                        </linearGradient>
-                                    </defs>
-                                    <line x1="0" y1="11.5" x2="1000" y2="11.5" stroke="rgba(239,68,68,0.22)" stroke-dasharray="6 8" stroke-width="1" vector-effect="non-scaling-stroke"/>
-                                    <line x1="0" y1="18.5" x2="1000" y2="18.5" stroke="rgba(16,185,129,0.26)" stroke-dasharray="6 8" stroke-width="1" vector-effect="non-scaling-stroke"/>
-                                    ${areaStr ? `<path d="${areaStr}" fill="url(#lwf_${uid})"/>` : ""}
-                                    ${taps.length >= 2 ? `<polyline points="${ptsStr}" fill="none" stroke="url(#lwg_${uid})" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>` : ""}
+                                    </defs>`;
+                            const svgWaveHtml = `
+                                <svg class="leak-wave-svg" viewBox="0 0 1000 28" preserveAspectRatio="none">
+                                    ${gradDefsHtml}
+                                    ${bgLinesHtml}
+                                    ${barEndXSvg ? `<line x1="${barEndXSvg}" y1="3" x2="${barEndXSvg}" y2="25" stroke="rgba(148,163,184,0.22)" stroke-dasharray="3 3" stroke-width="1" vector-effect="non-scaling-stroke"/>` : ""}
+                                    ${wavePts.length >= 2 ? `<polyline points="${ptsStr}" fill="none" stroke="${polyStroke}" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>` : ""}
                                 </svg>
                             `;
 
-                            const edgeClsOf = (pct) => pct >= 90 ? " lw-edge-right" : (pct <= 10 ? " lw-edge-left" : "");
-                            const dotsHtml = taps.map(p => {
-                                const tierCls = p.freeTurns === minFree ? "lw-opt" : (p.rem === 0 ? "lw-leak" : "lw-part");
+                            const activeUserEnergyNow = Math.max(0, Number(battleData.activeUserEnergy) || 0);
+                            const activeOppEnergyNow = Math.max(0, Number(battleData.activeOppEnergy) || 0);
+                            const myMinMoveEnergy = myRowsSrc.reduce((mn, r) => {
+                                const e = Number(r.energy) || 0;
+                                return e > 0 ? Math.min(mn, e) : mn;
+                            }, 999);
+                            const oppMinMoveEnergy = oppRowsSrc.reduce((mn, r) => {
+                                const e = Number(r.energy) || 0;
+                                return e > 0 ? Math.min(mn, e) : mn;
+                            }, 999);
+                            const hasBankedMoveReady = myMinMoveEnergy < 999 && activeUserEnergyNow >= myMinMoveEnergy;
+                            const oppHasBankedMoveReady = oppMinMoveEnergy < 999 && activeOppEnergyNow >= oppMinMoveEnergy;
+                            const zeroTopPctStr = ((originY / 28) * 100).toFixed(2);
+                            const zeroMarkerHtml = isMirrorTurn
+                                ? `<span class="lw-origin-anchor lw-anchor-mirror" style="left:0%;top:${zeroTopPctStr}%;" title="Turn 0 (${uT}t=${oT}t mirror — equal pacing)"></span>`
+                                : (isOneTurnOpp
+                                    ? `<span class="lw-origin-anchor lw-anchor-opt" style="left:0%;top:${zeroTopPctStr}%;" title="Turn 0 (vs 1t fast — zero turn leak)"></span>`
+                                    : (hasBankedMoveReady
+                                        ? `<span class="lw-dot lw-leak lw-zero-banked${oppHasBankedMoveReady ? (winsCmp ? " lw-cmp-win" : " lw-cmp-loss") : ""}" style="left:0%;top:${zeroTopPctStr}%;" title="Tap #0 (Banked Energy Ready): Throwing immediately leaks ${oT - 1}t — throw 1 fast move first${oppHasBankedMoveReady ? (winsCmp ? " • Live CMP WIN" : " • Live CMP LOSS") : ""}">0</span>`
+                                        : `<span class="lw-origin-anchor" style="left:0%;top:${zeroTopPctStr}%;" title="Turn 0 (Cycle start — in alignment)"></span>`));
+
+                            const edgeClsOf = (pct) => pct >= 92 ? " lw-edge-right" : (pct <= 6 ? " lw-edge-left" : "");
+                            const dotsHtml = zeroMarkerHtml + taps.map(p => {
+                                const tierCls = isMirrorTurn ? "lw-mirror" : (isOneTurnOpp ? "lw-opt" : (p.freeTurns === minFree ? "lw-opt" : (p.rem === 0 ? "lw-leak" : "lw-part")));
                                 const cmpCls = p.isCmpTie ? (winsCmp ? " lw-cmp-win" : " lw-cmp-loss") : "";
-                                const statusTxt = p.freeTurns === minFree
-                                    ? `Optimal (${p.freeTurns}t leaked)`
-                                    : (p.rem === 0 ? `Alignment Leak (${oT - 1}t leaked)` : `Partial Leak (${p.freeTurns}t leaked)`);
+                                const twoDigitCls = p.k >= 10 ? " lw-two-digit" : "";
+                                const statusTxt = isMirrorTurn
+                                    ? `Mirror (${uT}t=${oT}t equal pacing)`
+                                    : (isOneTurnOpp
+                                        ? `0t Leak (vs 1t fast)`
+                                        : (p.freeTurns === minFree
+                                            ? `Optimal (${p.freeTurns}t leaked)`
+                                            : (p.rem === 0 ? `Alignment Leak (${oT - 1}t leaked)` : `Partial Leak (${p.freeTurns}t leaked)`)));
                                 const cmpTxt = p.isCmpTie ? (winsCmp ? " • CMP WIN Lock" : " • CMP LOSS Lock (Avoid Tie!)") : "";
-                                return `<span class="lw-dot ${tierCls}${cmpCls}" style="left:${p.xPct.toFixed(2)}%;top:${p.yCssPct.toFixed(2)}%;" title="Tap #${p.k} (${p.t}t): ${statusTxt}${cmpTxt}">${p.k}</span>`;
+                                return `<span class="lw-dot ${tierCls}${cmpCls}${twoDigitCls}" style="left:${p.xPct.toFixed(2)}%;top:${p.yCssPct.toFixed(2)}%;" title="Tap #${p.k} (${p.t}t): ${statusTxt}${cmpTxt}">${p.k}</span>`;
                             }).join("");
 
+                            const minTopGapPct = (23 / Math.max(100, trackW)) * 100;
+                            const minBotGapPct = (22 / Math.max(100, trackW)) * 100;
                             const oppSorted = Array.from(oppReadyMap.entries()).sort((a, b) => a[0] - b[0]);
                             let lastTopPct = -99;
                             const topLabelsHtml = oppSorted.map(([rt, names]) => {
-                                const pct = (rt / maxH) * 100;
+                                const pct = (rt / extHorizonFloat) * 100;
                                 const isOffTap = (rt % uT !== 0);
                                 const tickHtml = isOffTap ? `<span class="lw-opp-tick" style="left:${pct.toFixed(2)}%;"></span>` : "";
-                                if (pct - lastTopPct < 13) return tickHtml;
+                                if (pct - lastTopPct < minTopGapPct) return tickHtml;
                                 lastTopPct = pct;
                                 const tag = "▼" + names.slice(0, 2).join("/");
                                 const col = names.length > 1 || rt === oppSorted[0][0] ? "#fca5a5" : "#fdba74";
@@ -6338,43 +6433,33 @@
                             });
                             let lastBotPct = -99;
                             const botLabelsHtml = Array.from(botEventsMap.entries()).sort((a, b) => a[0] - b[0]).map(([, ev]) => {
-                                if (ev.pct - lastBotPct < 13) return "";
+                                if (ev.pct - lastBotPct < minBotGapPct) return "";
                                 lastBotPct = ev.pct;
                                 const mvShort = ev.myNames.slice(0, 1).join("");
                                 let txt = "";
-                                let col = "#a7f3d0";
+                                let col = isMirrorTurn ? "#cbd5e1" : "#a7f3d0";
                                 if (ev.isCmp) {
                                     txt = winsCmp ? (mvShort ? `✓CMP ${mvShort}` : "✓CMP") : (mvShort ? `✗CMP ${mvShort}` : "✗CMP");
                                     col = winsCmp ? "#6ee7b7" : "#fb7185";
                                 } else {
                                     txt = "▲" + (mvShort || `#${ev.k}`);
-                                    col = ev.freeTurns === minFree ? "#a7f3d0" : (ev.rem === 0 ? "#fca5a5" : "#fde68a");
+                                    col = isMirrorTurn ? "#cbd5e1" : (isOneTurnOpp ? "#a7f3d0" : (ev.freeTurns === minFree ? "#a7f3d0" : (ev.rem === 0 ? "#fca5a5" : "#fde68a")));
                                 }
                                 return `<span class="lw-lbl-bot${edgeClsOf(ev.pct)}" style="left:${ev.pct.toFixed(2)}%;color:${col};">${escapeHtml(txt)}</span>`;
                             }).join("");
-
-                            const firstCmp = taps.find(p => p.isCmpTie) || null;
-                            const rightBadgeTxt = firstCmp
-                                ? (winsCmp ? `✓CMP #${firstCmp.k}` : `✗CMP #${firstCmp.k}`)
-                                : (winsCmp ? "CMP ✓" : "CMP ✗");
-                            const rightPillCls = winsCmp ? "lw-pill-win" : "lw-pill-loss";
 
                             if (targetSlotEl) {
                                 targetSlotEl.classList.remove("hidden");
                                 targetSlotEl.classList.toggle("cmp-loss", !winsCmp);
                                 const scopeLbl = leakLeadOnly ? "Lead" : "All";
+                                const ratioText = isMirrorTurn ? `${uT}t=${oT}t` : `${uT}t→${oT}t`;
                                 setHtmlIfChanged(
                                     targetSlotEl,
                                     `<div class="leak-wave-left" title="${uT}t vs ${oT}t Throw Alignment (${scopeLbl})">` +
-                                        `<span class="lw-ratio">${uT}t→${oT}t</span>` +
+                                        `<span class="lw-ratio">${ratioText}</span>` +
                                         `<span class="lw-cmp${winsCmp ? "" : " loss"}">${winsCmp ? "CMP ✓" : "CMP ✗"}</span>` +
                                     `</div>` +
-                                    `<div class="leak-wave-track">${svgWaveHtml}${topLabelsHtml}${dotsHtml}${botLabelsHtml}</div>` +
-                                    `<div class="leak-wave-right">` +
-                                        `<span style="color:#6ee7b7;">0t●</span>` +
-                                        `<span style="color:#fca5a5;">${oT - 1}t●</span>` +
-                                        `<span class="${rightPillCls}">${rightBadgeTxt}</span>` +
-                                    `</div>`
+                                    `<div class="leak-wave-track">${svgWaveHtml}${topLabelsHtml}${dotsHtml}${botLabelsHtml}</div>`
                                 );
                                 if ((wasTargetHidden || otherChanged) && typeof scheduleNotifyHeight === "function") {
                                     scheduleNotifyHeight(true);

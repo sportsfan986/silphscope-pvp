@@ -23,9 +23,23 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v8.32',
+    codename: 'Full-Width Leak-Turn & CMP Rail, Flat Mirror/1t Lead Rails, In-App DVR Leak Switcher & Marketing URL Params',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Extends the 1:1 Leak-Turn & CMP Lock Mini-Wave Rail full-width with Cycle 2+ extrapolation, matches HUD row transparency, adds Smart Turn 0, renders flat neutral CMP & Move-Race rails on mirror and 1t leads, brings 4-way Leak Graph controls into Android In-App Battle DVR & D1 settings sync, and exposes full Marketing & Replay Theater URL parameters.',
+    icon: '📊',
+    accentColor: '#38BDF8',
+    highlights: [
+      'Full-Width Transparent Leak-Turn Rail, Cycle 2+ Extrapolation & Smart Turn 0 (overlay.html, public/overlay.html, overlay-asset.mjs): Removes right-edge text so Cycle 2+ ▼Opp/▲My markers plot across the full horizon, matches move-row transparency, and adds banked-ready Smart Turn 0',
+      'Flat Neutral CMP & Move-Race Rails on All Leads (overlay.html, OverlayService.kt, MainActivity.kt): Renders flat mirror (uT=oT) and emerald 1t rails on all leads plus isLeadMatchup bench/replay fixes and Compact replay visibility',
+      'In-App Local Battle DVR Leak Switcher & D1 Settings Sync (MainActivity.kt, App.tsx): Adds 4-way 📈 Leak: Lead|All|Below|OFF toggle in the Android Replay Dialog and persists pulled placement/lead-only preferences in D1 sync',
+      'Marketing & Replay Theater URL Parameters (worker.mjs, MarketingWebsite.tsx): Adds ?dmg, ?sdmg, ?dko/?dynko, ?sh, ?lg (incl. below_lead), ?tp, and ?spark controls plus Marketing modal query forwarding'
+    ]
+  },
+  {
     version: 'v8.31',
     codename: '1:1 Aligned Leak-Turn & CMP Lock Mini-Wave Rail & Mobile Web DVR Scroll Layout',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Replaces the numbered TIMING strip with a compact 32px Concept C Leak-Turn & CMP Lock Mini-Wave Rail vertically aligned 1:1 with proportional move bars, adds 3-way Placement & Lead-Only Settings with Cloudflare D1 sync and /watch/:shareId toolbar toggles, and enables mobile vertical scrolling with collapsible Turning Points and compact FoW sparkline controls.',
     icon: '📈',

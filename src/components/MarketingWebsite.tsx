@@ -1427,7 +1427,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                       backgroundColor: `rgba(${mkAccent2Rgb}, 0.12)`
                     }}
                   >
-                    v8.31 • Latest Release
+                    v8.32 • Latest Release
                   </span>
                 </div>
                 <p className="text-[11px] hidden sm:block" style={{ color: activeTheme.textSecondaryHex }}>
@@ -1691,7 +1691,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                         Download Android APK
                       </div>
                       <div className="text-[11px] font-medium text-slate-300">
-                        Instant 1-Click Direct Release (v8.31)
+                        Instant 1-Click Direct Release (v8.32)
                       </div>
                     </div>
                   </div>
@@ -2166,7 +2166,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                   style={{ backgroundColor: 'var(--mk-accent)', color: 'var(--mk-cta-text)' }}
                 >
                   <span>📱</span>
-                  <span>Download APK (v8.31)</span>
+                  <span>Download APK (v8.32)</span>
                 </a>
                 <button
                   type="button"
@@ -3972,13 +3972,24 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
           {/* Full-Screen Replay Stage */}
           {(() => {
             const watchParams = new URLSearchParams();
+            try {
+              const rawShare = String(selectedWatchReplay.shareUrl || '');
+              const qIdx = rawShare.indexOf('?');
+              if (qIdx >= 0) {
+                new URLSearchParams(rawShare.slice(qIdx + 1)).forEach((v, k) => {
+                  if (v !== null && v !== '') {
+                    watchParams.set(k, v);
+                  }
+                });
+              }
+            } catch {}
             watchParams.set('embed', '1');
             if (selectedWatchSeekSec > 0) {
               watchParams.set('t', String(selectedWatchSeekSec));
             }
             try {
               const curQs = new URLSearchParams(window.location.search);
-              ['hud', 'dmg', 'cmp', 'opp', 'my', 'coach', 'matrix', 'mtx', 'pace', 'pacing', 'tb', 'sh', 'pos', 'adv', 'op', 'sbs', 'anon'].forEach((k) => {
+              ['t', 'hud', 'dmg', 'sdmg', 'dko', 'dynko', 'lg', 'tp', 'spark', 'leg', 'ut', 'cmp', 'opp', 'my', 'lp', 'bl', 'coach', 'matrix', 'mtx', 'pace', 'pacing', 'tb', 'sh', 'pos', 'adv', 'op', 'sbs', 'anon'].forEach((k) => {
                 const v = curQs.get(k);
                 if (v !== null && v !== '') {
                   watchParams.set(k, v);

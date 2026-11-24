@@ -6566,7 +6566,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
         <div class="video-box" id="video-box">
           <video id="replay-video" src="${videoUrl}" playsinline preload="metadata" crossorigin="anonymous" onclick="togglePlay()"></video>
           <div class="hud-layer pos-top" id="hud-layer">
-            <iframe id="hud-iframe" src="/overlay.html?replay=1" scrolling="no" title="SilphScope PvP HUD"></iframe>
+            <iframe id="hud-iframe" src="/overlay.html?replay=1&v=834" scrolling="no" title="SilphScope PvP HUD"></iframe>
           </div>
         </div>
       </div>
@@ -6714,6 +6714,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       watchTurningPointsUserToggled = true;
       watchTurningPointsCollapsed = !watchTurningPointsCollapsed;
       syncTurningPointsCollapseUi();
+      if (typeof syncUrlStateToAddressBar === 'function') syncUrlStateToAddressBar();
       if (!watchTurningPointsCollapsed && !isWatchDesktopSidebar()) {
         const tpSection = document.getElementById('turning-points-section');
         if (tpSection && typeof tpSection.scrollIntoView === 'function') {
@@ -6725,6 +6726,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       watchSparklineHidden = !watchSparklineHidden;
       document.documentElement.classList.toggle('watch-spark-hidden', Boolean(watchSparklineHidden));
       if (typeof renderWatchCoachStrip === 'function') renderWatchCoachStrip();
+      if (typeof syncUrlStateToAddressBar === 'function') syncUrlStateToAddressBar();
     }
     function toggleToolsDrawer() {
       const d = document.getElementById('tools-drawer');
@@ -6817,9 +6819,16 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
     }
     function normalizeWatchDmgMode(raw) {
       const s = String(raw || '').trim().toLowerCase();
-      if (s === 'full' || s === 'exact_pct' || s === 'tier1') return 'exact_pct';
-      if (s === 'off' || s === 'none' || s === 'counts_only' || s === 'tier3') return 'counts_only';
+      if (s === 'full' || s === 'pct' || s === 'exact_pct' || s === 'tier1' || s === '1') return 'exact_pct';
+      if (s === 'counts' || s === 'off' || s === 'none' || s === 'counts_only' || s === 'tier3' || s === '0') return 'counts_only';
       return 'color_coded';
+    }
+    function normalizeWatchShieldDmgMode(raw) {
+      const s = String(raw || '').trim().toLowerCase();
+      if (s === 'full' || s === 'pct' || s === 'exact_pct' || s === 'tier1' || s === '1') return 'exact_pct';
+      if (s === 'dots' || s === 'color_coded' || s === 'tier2') return 'color_coded';
+      if (s === 'counts' || s === 'off' || s === 'none' || s === 'counts_only' || s === 'tier3' || s === '0') return 'counts_only';
+      return 'match_hud';
     }
     function resolveInitialWatchDmgMode() {
       const qpDmg = (initParams.get('dmg') || '').trim();
@@ -6837,28 +6846,40 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
     }
     let watchDmgMode = resolveInitialWatchDmgMode();
     let watchShieldDmgMode = (() => {
+      const qpSdmg = (initParams.get('sdmg') || '').trim();
+      if (qpSdmg) return normalizeWatchShieldDmgMode(qpSdmg);
       const raw = (readWatchCookie('sspvp_shield_dmg') || localStorage.getItem('gbl_shield_card_damage_mode') || 'match_hud').trim().toLowerCase();
       return ['match_hud', 'exact_pct', 'color_coded', 'counts_only'].includes(raw) ? raw : 'match_hud';
     })();
     let watchDynamicKo = (readWatchCookie('sspvp_dyn_ko') !== '0' && localStorage.getItem('gbl_enable_dynamic_ko_highlight') !== 'false');
+    function normalizeWatchLeakMode(raw) {
+      const s = String(raw || '').trim().toLowerCase();
+      if (!s) return null;
+      if (s === 'off' || s === '0' || s === 'none' || s === 'disabled' || s === 'false') return 'off';
+      if (s === 'below_lead') return 'below_lead';
+      if (s === 'below' || s === 'below_all' || s === 'bottom' || s === 'pos3') return 'below_all';
+      if (s === 'all' || s === 'between' || s === 'between_all') return 'between_all';
+      if (s === 'lead' || s === 'between_lead') return 'between_lead';
+      return null;
+    }
     function resolveInitialWatchLeakMode() {
-      const qpLg = (initParams.get('lg') || '').trim().toLowerCase();
-      if (['between_lead', 'between_all', 'below_all', 'off'].includes(qpLg)) return qpLg;
+      const qpLg = normalizeWatchLeakMode(initParams.get('lg') || '');
+      if (qpLg) return qpLg;
       const savedPl = (localStorage.getItem('gbl_leak_graph_placement') || '').trim().toLowerCase();
       const savedLead = localStorage.getItem('gbl_leak_graph_lead_only');
       if (savedPl === 'off') return 'off';
-      if (savedPl === 'below') return 'below_all';
+      if (savedPl === 'below') return savedLead === 'true' ? 'below_lead' : 'below_all';
       if (savedPl === 'between' && savedLead === 'false') return 'between_all';
       return 'between_lead';
     }
     let watchLeakGraphMode = resolveInitialWatchLeakMode();
     function getWatchLeakPlacement() {
       if (watchLeakGraphMode === 'off') return 'off';
-      if (watchLeakGraphMode === 'below_all') return 'below';
+      if (watchLeakGraphMode === 'below_all' || watchLeakGraphMode === 'below_lead') return 'below';
       return 'between';
     }
     function isWatchLeakLeadOnly() {
-      return watchLeakGraphMode === 'between_lead';
+      return watchLeakGraphMode === 'between_lead' || watchLeakGraphMode === 'below_lead';
     }
     function normalizeWatchThemeId(raw) {
       const c = String(raw || '').trim();
@@ -7061,6 +7082,20 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       if (anonOvr !== null) hideNames = anonOvr;
       const utOvr = parseBoolQueryParam('ut');
       if (utOvr !== null) watchUniversalTransparency = utOvr;
+      const dkoOvr = parseBoolQueryParam('dko') ?? parseBoolQueryParam('dynko');
+      if (dkoOvr !== null) watchDynamicKo = dkoOvr;
+      if (initParams.has('tp')) {
+        const tpRaw = String(initParams.get('tp') || '').trim().toLowerCase();
+        if (tpRaw === 'open' || tpRaw === '1' || tpRaw === 'expanded' || tpRaw === 'show' || tpRaw === 'true' || tpRaw === 'yes') {
+          watchTurningPointsCollapsed = false;
+          watchTurningPointsUserToggled = true;
+        } else if (tpRaw === 'closed' || tpRaw === '0' || tpRaw === 'collapsed' || tpRaw === 'hide' || tpRaw === 'false' || tpRaw === 'no') {
+          watchTurningPointsCollapsed = true;
+          watchTurningPointsUserToggled = true;
+        }
+      }
+      const sparkOvr = parseBoolQueryParam('spark');
+      if (sparkOvr !== null) watchSparklineHidden = !sparkOvr;
     })();
 
     function updateEffectivePlaybackRate() {
@@ -7211,10 +7246,28 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       } else if (initParams.has('dmg')) {
         qs.set('dmg', 'dots');
       }
+      if (watchShieldDmgMode !== 'match_hud') {
+        qs.set('sdmg', watchShieldDmgMode);
+      } else if (initParams.has('sdmg')) {
+        qs.set('sdmg', 'match');
+      }
+      if (!watchDynamicKo) {
+        qs.set('dko', '0');
+      } else if (initParams.has('dko') || initParams.has('dynko')) {
+        qs.set('dko', '1');
+      }
       if (watchLeakGraphMode !== 'between_lead') {
         qs.set('lg', watchLeakGraphMode);
       } else if (initParams.has('lg')) {
         qs.set('lg', 'between_lead');
+      }
+      if (watchTurningPointsUserToggled || initParams.has('tp')) {
+        qs.set('tp', watchTurningPointsCollapsed ? 'closed' : 'open');
+      }
+      if (watchSparklineHidden) {
+        qs.set('spark', '0');
+      } else if (initParams.has('spark')) {
+        qs.set('spark', '1');
       }
       if (hudMode === 'compact') {
         const cmpList = [];
@@ -7290,7 +7343,9 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
         ? '📈 Leak: All'
         : (watchLeakGraphMode === 'below_all'
           ? '📈 Leak: Below'
-          : (watchLeakGraphMode === 'off' ? '📈 Leak: OFF' : '📈 Leak: Lead'));
+          : (watchLeakGraphMode === 'below_lead'
+            ? '📈 Leak: Below (Ld)'
+            : (watchLeakGraphMode === 'off' ? '📈 Leak: OFF' : '📈 Leak: Lead')));
       const isAct = watchLeakGraphMode !== 'off';
       ['btn-watch-leak-graph', 'cmp-chip-leak'].forEach(id => {
         const b = document.getElementById(id);
@@ -7558,6 +7613,8 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       refreshWatchDmgButtonsUi();
       refreshWatchLeakButtonsUi();
       refreshCompactCustomizerUi();
+      syncTurningPointsCollapseUi();
+      document.documentElement.classList.toggle('watch-spark-hidden', Boolean(watchSparklineHidden));
     }
     applyInitialWatchUiState();
 
@@ -9235,6 +9292,12 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
         }
         if (typeof win.setEnableDynamicKoHighlight === 'function') {
           win.setEnableDynamicKoHighlight(watchDynamicKo);
+        }
+        if (typeof win.setLeakGraphPlacement === 'function') {
+          win.setLeakGraphPlacement(getWatchLeakPlacement());
+        }
+        if (typeof win.setLeakGraphLeadOnly === 'function') {
+          win.setLeakGraphLeadOnly(isWatchLeakLeadOnly());
         }
         win.updateBattleData(payload);
         if (typeof win.setReplayHudMode === 'function') {
@@ -13007,7 +13070,7 @@ async function computeHmacSha256Hex(secret, payload) {
 }
 
 function renderDownloadLandingPage(origin, releaseInfo, apkDownloadUrl) {
-  const ver = escapeHtml(releaseInfo.versionName || 'v8.31');
+  const ver = escapeHtml(releaseInfo.versionName || 'v8.32');
   const size = escapeHtml(releaseInfo.assetSizeMb || '');
   const directHref = escapeHtml(apkDownloadUrl || '?direct=1');
   const dlWatermarkMap = buildWorkerWatermarkSvgMap();
@@ -13630,8 +13693,8 @@ export default {
     }
 
     if (isGetOrHead && path === '/sw.js') {
-      const swCode = `// SilphScope DVR PWA Service Worker (v8.03)
-const CACHE_NAME = 'silphscope-dvr-pwa-v803';
+      const swCode = `// SilphScope DVR PWA Service Worker (v8.34)
+const CACHE_NAME = 'silphscope-dvr-pwa-v834';
 const STATIC_ASSETS = ['/', '/index.html', '/manifest.json', '/manifest.webmanifest', '/favicon.svg', '/pwa-icon-192.svg', '/pwa-icon-512.svg', '/overlay.html'];
 self.addEventListener('install', (e) => { self.skipWaiting(); e.waitUntil(caches.open(CACHE_NAME).then((c) => c.addAll(STATIC_ASSETS).catch(() => {}))); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((keys) => Promise.all(keys.map((k) => k !== CACHE_NAME && caches.delete(k)))).then(() => self.clients.claim())); });
@@ -13706,7 +13769,7 @@ self.addEventListener('fetch', (e) => {
           : 'https://api.github.com/repos/sportsfan986/silphscope-pvp/releases/latest';
         const ghHeaders = {
           Accept: 'application/vnd.github+json',
-          'User-Agent': 'SilphScope-PvP-Version-Check/8.31',
+          'User-Agent': 'SilphScope-PvP-Version-Check/8.32',
         };
         if (env.GITHUB_PUBLIC_READ_TOKEN) {
           ghHeaders.Authorization = `Bearer ${env.GITHUB_PUBLIC_READ_TOKEN}`;
@@ -13880,8 +13943,8 @@ self.addEventListener('fetch', (e) => {
         ? `https://github.com/sportsfan986/silphscope-pvp/releases/download/${encodeURIComponent(pinnedTag)}/silphscope-pvp-${encodeURIComponent(pinnedTag)}.apk`
         : 'https://github.com/sportsfan986/silphscope-pvp/releases/latest';
       const releaseInfo = {
-        versionName: 'v8.31',
-        releaseTitle: 'SilphScope PvP v8.31',
+        versionName: 'v8.32',
+        releaseTitle: 'SilphScope PvP v8.32',
         publishedAt: '',
         assetSizeMb: '',
       };

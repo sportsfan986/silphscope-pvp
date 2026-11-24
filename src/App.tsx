@@ -561,6 +561,21 @@ export default function App() {
             return undefined;
           }
         })(),
+        leakGraphPlacement: (() => {
+          try {
+            return localStorage.getItem('gbl_leak_graph_placement') || undefined;
+          } catch {
+            return undefined;
+          }
+        })(),
+        leakGraphLeadOnly: (() => {
+          try {
+            const raw = localStorage.getItem('gbl_leak_graph_lead_only');
+            return raw === null ? undefined : raw !== 'false';
+          } catch {
+            return undefined;
+          }
+        })(),
         currentUserElo: ctx.currentUserElo ?? null,
         localSettingsUpdatedAtMs,
         forceFullPull: Boolean(opts?.forceFullPull)
@@ -1413,6 +1428,26 @@ export default function App() {
         localStorage.setItem('gbl_enable_dynamic_ko_highlight', String(nextDynKo));
       } catch {}
       dmgChanged = true;
+    }
+    if (Object.prototype.hasOwnProperty.call(pulledSettings, 'S:gbl_leak_graph_placement')) {
+      const rawPl = String(pulledSettings['S:gbl_leak_graph_placement'] || '').trim().toLowerCase();
+      const normPl = rawPl === 'off' || rawPl === 'disabled' || rawPl === 'none'
+        ? 'off'
+        : rawPl === 'below' || rawPl === 'bottom' || rawPl === 'pos3'
+          ? 'below'
+          : 'between';
+      try {
+        localStorage.setItem('gbl_leak_graph_placement', normPl);
+      } catch {}
+      changed = true;
+    }
+    if (Object.prototype.hasOwnProperty.call(pulledSettings, 'B:gbl_leak_graph_lead_only')) {
+      const rawLo = String(pulledSettings['B:gbl_leak_graph_lead_only'] || '').trim().toLowerCase();
+      const nextLo = rawLo !== 'false' && rawLo !== '0';
+      try {
+        localStorage.setItem('gbl_leak_graph_lead_only', String(nextLo));
+      } catch {}
+      changed = true;
     }
     if (dmgChanged) {
       writeSharedHudDamageCookies(nextDmgMode || 'color_coded', nextShieldDmgMode, nextDynKo);
@@ -15153,7 +15188,7 @@ export default function App() {
           color: activeTheme.textSecondaryHex
         }}
       >
-        SilphScope PvP v8.31 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
+        SilphScope PvP v8.32 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
       </footer>
         </>
       )}

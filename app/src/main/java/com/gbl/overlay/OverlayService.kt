@@ -93,8 +93,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "8.31"
-        const val APP_VERSION_CODE = 1831
+        const val APP_VERSION = "8.32"
+        const val APP_VERSION_CODE = 1832
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -28460,7 +28460,14 @@ class OverlayService : LifecycleService() {
             "enableDynamicKoHighlight" to enableDynamicKoHighlight,
             "leakGraphPlacement" to leakGraphPlacement,
             "leakGraphLeadOnly" to leakGraphLeadOnly,
-            "isLeadMatchup" to (activeOpponentSlotIndex == 0 && activeSlotIdxSafe == 0 && detectedOpponents.size <= 1 && playerAliveCount == 3 && oppAliveCount == 3),
+            "isLeadMatchup" to (
+                activeOpponentSlotIndex == 0 &&
+                activeSlotIdxSafe == 0 &&
+                playerAliveCount == 3 &&
+                oppAliveCount == 3 &&
+                !playerSlotEverOnField.drop(1).any { it } &&
+                (detectedOpponents.size <= 1 || (isReplayMode && oppSlotEnergy.drop(1).all { it <= 0 } && oppSlotHpPct.drop(1).all { it >= 100 }))
+            ),
             "enable4ChargedMoves" to enable4ChargedMoves,
             "fastDetectTurnOffset" to fastDetectTurnOffset,
             "overlayTransparencyPct" to overlayTransparencyPct,

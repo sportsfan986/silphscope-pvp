@@ -2,6 +2,15 @@
 
 ---
 
+## v8.32 (2026-11-24) — Full-Width Leak-Turn & CMP Rail, Flat Mirror/1t Lead Rails, In-App DVR Leak Switcher & Marketing URL Params
+
+- **Full-Width Transparent Leak-Turn Rail, Cycle 2+ Extrapolation & Smart Turn `0` (`overlay.html`, `public/overlay.html`, `overlay-asset.mjs`)**: Extends `.leak-wave-row` across the full right-hand track (`44px 1fr`, removing `.leak-wave-right` text) so Cycle 2+ `▼Opp` / `▲My` charge-move markers plot in the expanded horizon, matches `.move-timing-row` surface transparency (`rgba(2, 6, 23, var(--row-bg-alpha))` with zero colored fill), and adds Smart Turn `0` (neutral origin anchor when unbanked; red `0` dot with `✓CMP` / `✗CMP` lock ring when banked energy already funds a charged move).
+- **Flat Neutral CMP & Move-Race Rails on All Leads (`overlay.html`, `OverlayService.kt`, `MainActivity.kt`)**: Removes the asymmetric-only turn gate so mirror-turn leads (`uT === oT`, e.g. `2t=2t`) display a flat neutral center rail (`y = 15.0`, `.lw-dot.lw-mirror`, `CMP ✓/✗`) and `1t` opponent leads (`oT <= 1`) display a flat emerald `0t`-leak rail (`y = 16.5`), alongside `"isLeadMatchup"` bench/replay fixes and Compact replay visibility (`effectiveLeakHudMode`).
+- **In-App Local Battle DVR Leak Switcher & D1 Settings Sync (`MainActivity.kt`, `App.tsx`)**: Adds a 4-way `📈 Leak: Lead|All|Below|OFF` toggle in `showInteractiveBattleReplayDialog()` preserving state across stage switches, and persists pulled `gbl_leak_graph_placement` & `gbl_leak_graph_lead_only` preferences in `App.tsx` during Cloudflare D1 Vault sync.
+- **Marketing & Replay Theater URL Parameters (`worker.mjs`, `MarketingWebsite.tsx`)**: Adds URL query configuration & address-bar sync for `/watch/:shareId` (`dmg`, `sdmg`, `dko`/`dynko`, `sh`, `lg` incl. `below_lead`, `tp`, `spark`), seeds theater modal query params from `selectedWatchReplay.shareUrl` in `MarketingWebsite.tsx`, and bumps PWA/iframe cache keys (`v=834`, `silphscope-dvr-pwa-v834`).
+
+---
+
 ## v8.31 (2026-11-24) — 1:1 Aligned Leak-Turn & CMP Lock Mini-Wave Rail & Mobile Web DVR Scroll Layout
 
 - **1:1 Vertically-Aligned Leak-Turn & CMP Lock Mini-Wave Rail (`overlay.html`, `public/overlay.html`, `overlay-asset.mjs`, `OverlayService.kt`, `MainActivity.kt`, `activity_main.xml`)**: Replaces the numbered `TIMING` chip strip with a compact `32px` color-graded Hybrid Mini-Wave (`0t` green safe troughs → `1t` amber mid → `2t` red alignment-leak peaks) sharing `.move-timing-row`'s exact horizontal column grid (`44px 1fr 87px`, collapsing to `44px 1fr` in Tier 3 `Counts Only`) so tap dots (`1..N`), `▼Opp`/`▲My` ready markers, and explicit **CMP Win (`✓CMP`) / CMP Loss (`✗CMP`)** lock rings align 1:1 vertically with the classic `v8.30` proportional move bars. Auto-hides on mirror turn speeds or `1t` opponents.
