@@ -84,6 +84,8 @@ export interface UnifiedD1VaultSyncParams {
   hudDamageDisplayMode?: string;
   shieldCardDamageMode?: string;
   enableDynamicKoHighlight?: boolean;
+  leakGraphPlacement?: string;
+  leakGraphLeadOnly?: boolean;
   currentUserElo: number | null;
   localSettingsUpdatedAtMs: number;
   forceFullPull?: boolean;
@@ -439,6 +441,12 @@ export async function executeUnifiedD1VaultSync(
           : {}),
         ...(typeof params.enableDynamicKoHighlight === 'boolean'
           ? { 'B:gbl_enable_dynamic_ko_highlight': params.enableDynamicKoHighlight ? 'true' : 'false' }
+          : {}),
+        ...(params.leakGraphPlacement
+          ? { 'S:gbl_leak_graph_placement': params.leakGraphPlacement }
+          : {}),
+        ...(typeof params.leakGraphLeadOnly === 'boolean'
+          ? { 'B:gbl_leak_graph_lead_only': params.leakGraphLeadOnly ? 'true' : 'false' }
           : {}),
         [`S:${CURRENT_USER_ELO_STORAGE_KEY}`]:
           params.currentUserElo !== null ? String(params.currentUserElo) : ''

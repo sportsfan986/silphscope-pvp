@@ -453,6 +453,7 @@ private val SYNCABLE_STRING_PREF_KEYS: List<String> = listOf(
     OverlayService.PREFS_KEY_COMPACT_HUD_TOOLBAR_MODE,
     OverlayService.PREFS_KEY_HUD_DAMAGE_DISPLAY_MODE,
     OverlayService.PREFS_KEY_SHIELD_CARD_DAMAGE_MODE,
+    OverlayService.PREFS_KEY_LEAK_GRAPH_PLACEMENT,
     "opp_count_mode",
     "app_combat_mode"
 )
@@ -471,6 +472,7 @@ private val SYNCABLE_BOOLEAN_PREF_KEYS = listOf(
     OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_PACING,
     OverlayService.PREFS_KEY_HIDE_DAMAGE_PERCENTS,
     OverlayService.PREFS_KEY_ENABLE_DYNAMIC_KO_HIGHLIGHT,
+    OverlayService.PREFS_KEY_LEAK_GRAPH_LEAD_ONLY,
     OverlayService.PREFS_KEY_ENABLE_HP_TRACKING,
     OverlayService.PREFS_KEY_ENABLE_ENERGY_TRACKING,
     OverlayService.PREFS_KEY_ENABLE_ALT_FAST_MOVE_DETECT,
@@ -611,6 +613,8 @@ internal fun OverlayService.Companion.applySyncedSettingsMapStatic(
                     editor.putBoolean(OverlayService.PREFS_KEY_HIDE_DAMAGE_PERCENTS, normDmg == OverlayService.HUD_DAMAGE_MODE_COUNTS)
                 } else if (key == OverlayService.PREFS_KEY_SHIELD_CARD_DAMAGE_MODE) {
                     editor.putString(key, OverlayService.normalizeShieldCardDamageModeStatic(rawVal))
+                } else if (key == OverlayService.PREFS_KEY_LEAK_GRAPH_PLACEMENT) {
+                    editor.putString(key, OverlayService.normalizeLeakGraphPlacementStatic(rawVal))
                 } else {
                     editor.putString(key, rawVal)
                 }

@@ -93,8 +93,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "8.30"
-        const val APP_VERSION_CODE = 1830
+        const val APP_VERSION = "8.31"
+        const val APP_VERSION_CODE = 1831
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -146,6 +146,8 @@ class OverlayService : LifecycleService() {
         const val EXTRA_HUD_DAMAGE_DISPLAY_MODE = "extra_hud_damage_display_mode"
         const val EXTRA_SHIELD_CARD_DAMAGE_MODE = "extra_shield_card_damage_mode"
         const val EXTRA_ENABLE_DYNAMIC_KO_HIGHLIGHT = "extra_enable_dynamic_ko_highlight"
+        const val EXTRA_LEAK_GRAPH_PLACEMENT = "extra_leak_graph_placement"
+        const val EXTRA_LEAK_GRAPH_LEAD_ONLY = "extra_leak_graph_lead_only"
         const val EXTRA_ENABLE_ENERGY_TRACKING = "extra_enable_energy_tracking"
         const val EXTRA_FAST_DETECT_TURN_OFFSET = "extra_fast_detect_turn_offset"
         const val EXTRA_CHARGE_CIRCLE_PRIORITY_MODE = "extra_charge_circle_priority_mode"
@@ -203,6 +205,13 @@ class OverlayService : LifecycleService() {
         const val DEFAULT_SHIELD_CARD_DAMAGE_MODE = SHIELD_CARD_MODE_MATCH
         const val PREFS_KEY_ENABLE_DYNAMIC_KO_HIGHLIGHT = "gbl_enable_dynamic_ko_highlight"
         const val DEFAULT_ENABLE_DYNAMIC_KO_HIGHLIGHT = true
+        const val LEAK_GRAPH_PLACEMENT_BETWEEN = "between"
+        const val LEAK_GRAPH_PLACEMENT_BELOW = "below"
+        const val LEAK_GRAPH_PLACEMENT_OFF = "off"
+        const val PREFS_KEY_LEAK_GRAPH_PLACEMENT = "gbl_leak_graph_placement"
+        const val DEFAULT_LEAK_GRAPH_PLACEMENT = LEAK_GRAPH_PLACEMENT_BETWEEN
+        const val PREFS_KEY_LEAK_GRAPH_LEAD_ONLY = "gbl_leak_graph_lead_only"
+        const val DEFAULT_LEAK_GRAPH_LEAD_ONLY = true
         const val PREFS_KEY_LOG_ONLY_STEALTH_MODE = "gbl_log_only_stealth_mode"
         const val DEFAULT_LOG_ONLY_STEALTH_MODE = false
         const val PREFS_KEY_ENABLE_HP_TRACKING = "enable_hp_tracking"
@@ -1774,6 +1783,8 @@ class OverlayService : LifecycleService() {
         @Volatile var activeHudDamageDisplayMode: String = DEFAULT_HUD_DAMAGE_DISPLAY_MODE
         @Volatile var activeShieldCardDamageMode: String = DEFAULT_SHIELD_CARD_DAMAGE_MODE
         @Volatile var activeEnableDynamicKoHighlight: Boolean = DEFAULT_ENABLE_DYNAMIC_KO_HIGHLIGHT
+        @Volatile var activeLeakGraphPlacement: String = DEFAULT_LEAK_GRAPH_PLACEMENT
+        @Volatile var activeLeakGraphLeadOnly: Boolean = DEFAULT_LEAK_GRAPH_LEAD_ONLY
 
         fun normalizeHudDamageDisplayModeStatic(raw: String?): String {
             return when (raw?.trim()?.lowercase()) {
@@ -1791,6 +1802,20 @@ class OverlayService : LifecycleService() {
                 "counts_only", "off", "none", "tier3" -> HUD_DAMAGE_MODE_COUNTS
                 else -> SHIELD_CARD_MODE_MATCH
             }
+        }
+
+        fun normalizeLeakGraphPlacementStatic(raw: String?): String {
+            return when (raw?.trim()?.lowercase()) {
+                "off", "disabled", "none" -> LEAK_GRAPH_PLACEMENT_OFF
+                "below", "bottom", "pos3" -> LEAK_GRAPH_PLACEMENT_BELOW
+                else -> LEAK_GRAPH_PLACEMENT_BETWEEN
+            }
+        }
+
+        fun resolveLeakGraphPlacementStatic(prefs: SharedPreferences): String {
+            return normalizeLeakGraphPlacementStatic(
+                prefs.getString(PREFS_KEY_LEAK_GRAPH_PLACEMENT, DEFAULT_LEAK_GRAPH_PLACEMENT)
+            )
         }
 
         fun ensureHudDamageModeInitializedStatic(prefs: SharedPreferences): String {
@@ -2022,6 +2047,8 @@ class OverlayService : LifecycleService() {
             activeHudDamageDisplayMode = resolveHudDamageDisplayModeStatic(prefs)
             activeShieldCardDamageMode = resolveShieldCardDamageModeStatic(prefs)
             activeEnableDynamicKoHighlight = prefs.getBoolean(PREFS_KEY_ENABLE_DYNAMIC_KO_HIGHLIGHT, DEFAULT_ENABLE_DYNAMIC_KO_HIGHLIGHT)
+            activeLeakGraphPlacement = resolveLeakGraphPlacementStatic(prefs)
+            activeLeakGraphLeadOnly = prefs.getBoolean(PREFS_KEY_LEAK_GRAPH_LEAD_ONLY, DEFAULT_LEAK_GRAPH_LEAD_ONLY)
             activeHideDamagePercents = (activeHudDamageDisplayMode == HUD_DAMAGE_MODE_COUNTS)
             activeGblMetaLogWeightPct = prefs.getInt(PREFS_KEY_GBL_META_LOG_WEIGHT_PCT, DEFAULT_GBL_META_LOG_WEIGHT_PCT).coerceIn(0, 100)
             activeShow6MetaLogWeightPct = prefs.getInt(PREFS_KEY_SHOW6_META_LOG_WEIGHT_PCT, DEFAULT_SHOW6_META_LOG_WEIGHT_PCT).coerceIn(0, 100)
@@ -4123,6 +4150,8 @@ class OverlayService : LifecycleService() {
     internal var hudDamageDisplayMode: String = DEFAULT_HUD_DAMAGE_DISPLAY_MODE
     internal var shieldCardDamageMode: String = DEFAULT_SHIELD_CARD_DAMAGE_MODE
     internal var enableDynamicKoHighlight: Boolean = DEFAULT_ENABLE_DYNAMIC_KO_HIGHLIGHT
+    internal var leakGraphPlacement: String = DEFAULT_LEAK_GRAPH_PLACEMENT
+    internal var leakGraphLeadOnly: Boolean = DEFAULT_LEAK_GRAPH_LEAD_ONLY
     internal var enable4ChargedMoves = false
     internal var disableBattleToasts = false
     internal var showTacticalRecommendations = true
@@ -4183,7 +4212,7 @@ class OverlayService : LifecycleService() {
         val effBackline = compactHudShowBackline && unlocked
         val effShowCoach = effStripPacing || effBackline
         val json = "{\"showOppAttacks\":$compactHudShowOppAttacks,\"showMyAttacks\":$compactHudShowMyAttacks,\"showCoach\":$effShowCoach,\"showStripPacing\":$effStripPacing,\"showBackline\":$effBackline,\"showMatrix\":$compactHudShowMatrix,\"showPacing\":$compactHudShowPacing,\"toolbarMode\":\"$tb\"}"
-        return "if (window.setLiveHudMode) setLiveHudMode('$overlayHudMode'); if (window.setCompactHudShowMatrix) setCompactHudShowMatrix($compactHudShowMatrix); if (window.setCompactHudConfig) setCompactHudConfig($json); if (window.setHudDamageDisplayMode) setHudDamageDisplayMode('$hudDamageDisplayMode'); if (window.setShieldCardDamageMode) setShieldCardDamageMode('$shieldCardDamageMode'); if (window.setEnableDynamicKoHighlight) setEnableDynamicKoHighlight($enableDynamicKoHighlight);"
+        return "if (window.setLiveHudMode) setLiveHudMode('$overlayHudMode'); if (window.setCompactHudShowMatrix) setCompactHudShowMatrix($compactHudShowMatrix); if (window.setCompactHudConfig) setCompactHudConfig($json); if (window.setHudDamageDisplayMode) setHudDamageDisplayMode('$hudDamageDisplayMode'); if (window.setShieldCardDamageMode) setShieldCardDamageMode('$shieldCardDamageMode'); if (window.setEnableDynamicKoHighlight) setEnableDynamicKoHighlight($enableDynamicKoHighlight); if (window.setLeakGraphPlacement) setLeakGraphPlacement('$leakGraphPlacement'); if (window.setLeakGraphLeadOnly) setLeakGraphLeadOnly($leakGraphLeadOnly);"
     }
 
     internal fun syncCompactHudFieldsFromIntentOrPrefs(intent: Intent?) {
@@ -4268,11 +4297,27 @@ class OverlayService : LifecycleService() {
         }
         activeEnableDynamicKoHighlight = enableDynamicKoHighlight
 
+        leakGraphPlacement = if (intent?.hasExtra(EXTRA_LEAK_GRAPH_PLACEMENT) == true) {
+            normalizeLeakGraphPlacementStatic(intent.getStringExtra(EXTRA_LEAK_GRAPH_PLACEMENT))
+        } else {
+            resolveLeakGraphPlacementStatic(prefs)
+        }
+        activeLeakGraphPlacement = leakGraphPlacement
+
+        leakGraphLeadOnly = if (intent?.hasExtra(EXTRA_LEAK_GRAPH_LEAD_ONLY) == true) {
+            intent.getBooleanExtra(EXTRA_LEAK_GRAPH_LEAD_ONLY, DEFAULT_LEAK_GRAPH_LEAD_ONLY)
+        } else {
+            prefs.getBoolean(PREFS_KEY_LEAK_GRAPH_LEAD_ONLY, DEFAULT_LEAK_GRAPH_LEAD_ONLY)
+        }
+        activeLeakGraphLeadOnly = leakGraphLeadOnly
+
         if (pushToWebView) {
             overlayView?.evaluateJavascript(
                 "if (window.setHudDamageDisplayMode) setHudDamageDisplayMode('$hudDamageDisplayMode'); " +
                     "if (window.setShieldCardDamageMode) setShieldCardDamageMode('$shieldCardDamageMode'); " +
-                    "if (window.setEnableDynamicKoHighlight) setEnableDynamicKoHighlight($enableDynamicKoHighlight);",
+                    "if (window.setEnableDynamicKoHighlight) setEnableDynamicKoHighlight($enableDynamicKoHighlight); " +
+                    "if (window.setLeakGraphPlacement) setLeakGraphPlacement('$leakGraphPlacement'); " +
+                    "if (window.setLeakGraphLeadOnly) setLeakGraphLeadOnly($leakGraphLeadOnly);",
                 null
             )
         }
@@ -26561,6 +26606,9 @@ class OverlayService : LifecycleService() {
                 "hudDamageDisplayMode" to hudDamageDisplayMode,
                 "shieldCardDamageMode" to shieldCardDamageMode,
                 "enableDynamicKoHighlight" to enableDynamicKoHighlight,
+                "leakGraphPlacement" to leakGraphPlacement,
+                "leakGraphLeadOnly" to leakGraphLeadOnly,
+                "isLeadMatchup" to true,
                 "fastDetectTurnOffset" to fastDetectTurnOffset,
                 "oppFastMoveStatus" to "unconfirmed",
                 "oppShadowEligible" to true,
@@ -28410,6 +28458,9 @@ class OverlayService : LifecycleService() {
             "hudDamageDisplayMode" to hudDamageDisplayMode,
             "shieldCardDamageMode" to shieldCardDamageMode,
             "enableDynamicKoHighlight" to enableDynamicKoHighlight,
+            "leakGraphPlacement" to leakGraphPlacement,
+            "leakGraphLeadOnly" to leakGraphLeadOnly,
+            "isLeadMatchup" to (activeOpponentSlotIndex == 0 && activeSlotIdxSafe == 0 && detectedOpponents.size <= 1 && playerAliveCount == 3 && oppAliveCount == 3),
             "enable4ChargedMoves" to enable4ChargedMoves,
             "fastDetectTurnOffset" to fastDetectTurnOffset,
             "overlayTransparencyPct" to overlayTransparencyPct,

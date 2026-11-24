@@ -77,6 +77,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var textDynamicKoHaloDesc: TextView
     private lateinit var btnCycleShieldCardDamageMode: Button
     private lateinit var textShieldCardDamageModeDesc: TextView
+    private lateinit var btnCycleLeakGraphPlacement: Button
+    private lateinit var textLeakGraphPlacementDesc: TextView
+    private lateinit var rowLeakGraphLeadOnlySetting: android.view.View
+    private lateinit var btnToggleLeakGraphLeadOnly: Button
+    private lateinit var textLeakGraphLeadOnlyDesc: TextView
     private lateinit var btnToggleOppChargedMoves: Button
     private lateinit var textOppChargedMovesDesc: TextView
     private lateinit var btnToggleBattleToasts: Button
@@ -1575,6 +1580,11 @@ class MainActivity : AppCompatActivity() {
         textDynamicKoHaloDesc = findViewById(R.id.text_dynamic_ko_halo_desc)
         btnCycleShieldCardDamageMode = findViewById(R.id.btn_cycle_shield_card_damage_mode)
         textShieldCardDamageModeDesc = findViewById(R.id.text_shield_card_damage_mode_desc)
+        btnCycleLeakGraphPlacement = findViewById(R.id.btn_cycle_leak_graph_placement)
+        textLeakGraphPlacementDesc = findViewById(R.id.text_leak_graph_placement_desc)
+        rowLeakGraphLeadOnlySetting = findViewById(R.id.row_leak_graph_lead_only_setting)
+        btnToggleLeakGraphLeadOnly = findViewById(R.id.btn_toggle_leak_graph_lead_only)
+        textLeakGraphLeadOnlyDesc = findViewById(R.id.text_leak_graph_lead_only_desc)
         btnToggleOppChargedMoves = findViewById(R.id.btn_toggle_opp_charged_moves)
         textOppChargedMovesDesc = findViewById(R.id.text_opp_charged_moves_desc)
         btnToggleBattleToasts = findViewById(R.id.btn_toggle_battle_toasts)
@@ -2524,6 +2534,50 @@ class MainActivity : AppCompatActivity() {
                 startService(Intent(this, OverlayService::class.java).apply {
                     action = OverlayService.ACTION_UPDATE_SETTINGS
                     putExtra(OverlayService.EXTRA_SHIELD_CARD_DAMAGE_MODE, next)
+                })
+            }
+        }
+
+        btnCycleLeakGraphPlacement.setOnClickListener {
+            val order = listOf(
+                OverlayService.LEAK_GRAPH_PLACEMENT_BETWEEN,
+                OverlayService.LEAK_GRAPH_PLACEMENT_BELOW,
+                OverlayService.LEAK_GRAPH_PLACEMENT_OFF
+            )
+            val cur = OverlayService.resolveLeakGraphPlacementStatic(prefs)
+            val next = order[(order.indexOf(cur).takeIf { it >= 0 } ?: 0).plus(1) % order.size]
+            prefs.edit()
+                .putString(OverlayService.PREFS_KEY_LEAK_GRAPH_PLACEMENT, next)
+                .putLong(OverlayService.PREFS_KEY_USER_SETTINGS_UPDATED_AT, System.currentTimeMillis())
+                .apply()
+            OverlayService.syncTierThresholdsFromPrefs(prefs)
+            updateHudDamageDisplayUi()
+            triggerTwoDeviceCloudSync(silent = true)
+            if (isOverlayRunning) {
+                startService(Intent(this, OverlayService::class.java).apply {
+                    action = OverlayService.ACTION_UPDATE_SETTINGS
+                    putExtra(OverlayService.EXTRA_LEAK_GRAPH_PLACEMENT, next)
+                })
+            }
+        }
+
+        btnToggleLeakGraphLeadOnly.setOnClickListener {
+            val cur = prefs.getBoolean(
+                OverlayService.PREFS_KEY_LEAK_GRAPH_LEAD_ONLY,
+                OverlayService.DEFAULT_LEAK_GRAPH_LEAD_ONLY
+            )
+            val next = !cur
+            prefs.edit()
+                .putBoolean(OverlayService.PREFS_KEY_LEAK_GRAPH_LEAD_ONLY, next)
+                .putLong(OverlayService.PREFS_KEY_USER_SETTINGS_UPDATED_AT, System.currentTimeMillis())
+                .apply()
+            OverlayService.syncTierThresholdsFromPrefs(prefs)
+            updateHudDamageDisplayUi()
+            triggerTwoDeviceCloudSync(silent = true)
+            if (isOverlayRunning) {
+                startService(Intent(this, OverlayService::class.java).apply {
+                    action = OverlayService.ACTION_UPDATE_SETTINGS
+                    putExtra(OverlayService.EXTRA_LEAK_GRAPH_LEAD_ONLY, next)
                 })
             }
         }
@@ -3579,6 +3633,8 @@ class MainActivity : AppCompatActivity() {
                     .putString(OverlayService.PREFS_KEY_HUD_DAMAGE_DISPLAY_MODE, OverlayService.DEFAULT_HUD_DAMAGE_DISPLAY_MODE)
                     .putString(OverlayService.PREFS_KEY_SHIELD_CARD_DAMAGE_MODE, OverlayService.DEFAULT_SHIELD_CARD_DAMAGE_MODE)
                     .putBoolean(OverlayService.PREFS_KEY_ENABLE_DYNAMIC_KO_HIGHLIGHT, OverlayService.DEFAULT_ENABLE_DYNAMIC_KO_HIGHLIGHT)
+                    .putString(OverlayService.PREFS_KEY_LEAK_GRAPH_PLACEMENT, OverlayService.DEFAULT_LEAK_GRAPH_PLACEMENT)
+                    .putBoolean(OverlayService.PREFS_KEY_LEAK_GRAPH_LEAD_ONLY, OverlayService.DEFAULT_LEAK_GRAPH_LEAD_ONLY)
                     .putBoolean(OverlayService.PREFS_KEY_HIDE_DAMAGE_PERCENTS, OverlayService.DEFAULT_HIDE_DAMAGE_PERCENTS)
                     .putBoolean(PREFS_KEY_SHOW_SHIELD_DECISION_OVERLAY, true)
                     .putBoolean(PREFS_KEY_ENABLE_HP_TRACKING, OverlayService.DEFAULT_ENABLE_HP_TRACKING)
@@ -13737,6 +13793,44 @@ class MainActivity : AppCompatActivity() {
             val sdFg = if (isOverridden) contrastingInkColor(theme.secondaryAccentColor) else theme.accentColor
             btnCycleShieldCardDamageMode.backgroundTintList = android.content.res.ColorStateList.valueOf(sdBg)
             btnCycleShieldCardDamageMode.setTextColor(sdFg)
+        }
+
+        val leakPlace = OverlayService.resolveLeakGraphPlacementStatic(prefs)
+        val leakLeadOnly = prefs.getBoolean(
+            OverlayService.PREFS_KEY_LEAK_GRAPH_LEAD_ONLY,
+            OverlayService.DEFAULT_LEAK_GRAPH_LEAD_ONLY
+        )
+        if (::btnCycleLeakGraphPlacement.isInitialized && ::textLeakGraphPlacementDesc.isInitialized) {
+            val (lgLbl, lgDesc) = when (leakPlace) {
+                OverlayService.LEAK_GRAPH_PLACEMENT_BELOW ->
+                    "Below My" to "Position #3: Shown below My Attacks (above Pacing Strip) in asymmetric turn matchups"
+                OverlayService.LEAK_GRAPH_PLACEMENT_OFF ->
+                    "OFF" to "Disabled: Mini-wave hidden; classic published move bars only"
+                else ->
+                    "Between (Def)" to "Default: Between Opp & My Attacks (1:1 turn-aligned + ✓CMP/✗CMP Lock rings)"
+            }
+            btnCycleLeakGraphPlacement.text = lgLbl
+            textLeakGraphPlacementDesc.text = lgDesc
+            val isLgOff = (leakPlace == OverlayService.LEAK_GRAPH_PLACEMENT_OFF)
+            val lgBg = if (isLgOff) theme.elevatedColor else theme.buttonAccentColor
+            val lgFg = if (isLgOff) theme.secondaryTextColor else contrastingInkColor(theme.buttonAccentColor)
+            btnCycleLeakGraphPlacement.backgroundTintList = android.content.res.ColorStateList.valueOf(lgBg)
+            btnCycleLeakGraphPlacement.setTextColor(lgFg)
+        }
+        if (::rowLeakGraphLeadOnlySetting.isInitialized) {
+            rowLeakGraphLeadOnlySetting.alpha = if (leakPlace == OverlayService.LEAK_GRAPH_PLACEMENT_OFF) 0.45f else 1.0f
+        }
+        if (::btnToggleLeakGraphLeadOnly.isInitialized && ::textLeakGraphLeadOnlyDesc.isInitialized) {
+            btnToggleLeakGraphLeadOnly.text = if (leakLeadOnly) "Lead Only (Def)" else "All Matchups"
+            textLeakGraphLeadOnlyDesc.text = if (leakLeadOnly) {
+                "Default ON: Shown during Lead matchup; auto-hides after swap or faint"
+            } else {
+                "All Matchups: Shown on Lead and Swaps whenever turn counts differ"
+            }
+            val loBg = if (leakLeadOnly) theme.buttonAccentColor else theme.elevatedColor
+            val loFg = if (leakLeadOnly) contrastingInkColor(theme.buttonAccentColor) else theme.secondaryTextColor
+            btnToggleLeakGraphLeadOnly.backgroundTintList = android.content.res.ColorStateList.valueOf(loBg)
+            btnToggleLeakGraphLeadOnly.setTextColor(loFg)
         }
         updateSettingsAccordionSummaries()
     }

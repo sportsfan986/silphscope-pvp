@@ -5850,6 +5850,12 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       color: var(--cta-text) !important;
       border-color: var(--accent) !important;
     }
+    html.watch-light .tp-collapse-btn {
+      color: var(--accent) !important;
+    }
+    html.watch-light .winprob-toggle-btn {
+      color: var(--accent) !important;
+    }
     html.watch-light .event-chip {
       background: var(--card-alt) !important;
       color: var(--text) !important;
@@ -6183,6 +6189,58 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
     #turning-points-section {
       flex: 0 0 auto;
     }
+    .tp-collapse-btn {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 4px 7px;
+      border-radius: 7px;
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid rgba(var(--accent-rgb), 0.32);
+      color: var(--accent);
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: 0.03em;
+      text-transform: uppercase;
+      cursor: pointer;
+      text-align: left;
+      white-space: normal;
+    }
+    .tp-collapse-btn:hover {
+      background: rgba(var(--accent-rgb), 0.14);
+      border-color: var(--accent);
+    }
+    .tp-collapse-right {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .tp-collapse-sub {
+      font-size: 9px;
+      color: var(--text-dim);
+      text-transform: none;
+      font-weight: 600;
+    }
+    .tp-collapse-chev {
+      font-size: 9.5px;
+      font-weight: 800;
+      color: var(--cyan);
+      text-transform: none;
+      background: rgba(var(--accent-rgb), 0.14);
+      border: 1px solid rgba(var(--accent-rgb), 0.35);
+      border-radius: 999px;
+      padding: 1px 6px;
+      white-space: nowrap;
+    }
+    @media (max-width: 400px) {
+      .tp-collapse-sub { display: none; }
+    }
+    #turning-points-section.tp-collapsed #turning-points-chips {
+      display: none !important;
+    }
     #turning-points-chips {
       max-height: 220px;
       overflow-y: auto;
@@ -6297,6 +6355,28 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       color: #cbd5e1;
       padding: 0 2px;
     }
+    .winprob-legend-right {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .winprob-toggle-btn {
+      padding: 1px 6px;
+      font-size: 9px;
+      font-weight: 800;
+      border-radius: 999px;
+      border: 1px solid rgba(var(--accent-rgb), 0.4);
+      background: rgba(15, 23, 42, 0.85);
+      color: var(--cyan);
+      cursor: pointer;
+      line-height: 1.3;
+    }
+    .winprob-toggle-btn:hover {
+      background: rgba(var(--accent-rgb), 0.2);
+      border-color: var(--accent);
+      color: var(--text);
+    }
     .winprob-sparkline-box {
       position: relative;
       width: 100%;
@@ -6351,6 +6431,54 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       color: var(--text);
       background: rgba(var(--accent-rgb), 0.28);
       box-shadow: 0 0 8px rgba(var(--accent-rgb), 0.28);
+    }
+    /* Mobile / Portrait Viewports: Allow smooth vertical page scrolling and keep the
+       portrait video + HUD large above the fold (~74dvh, or ~79dvh if FoW graph hidden)
+       so controls and expanded Turning Points / Tools never crush the video width. */
+    @media (max-width: 899px), (max-aspect-ratio: 11/10) {
+      html:not(.clean-stage),
+      html:not(.clean-stage) body {
+        height: auto;
+        min-height: 100dvh;
+        max-height: none;
+        overflow-y: auto;
+        overflow-x: hidden;
+        -webkit-overflow-scrolling: touch;
+      }
+      html:not(.clean-stage) main {
+        flex: 0 0 auto;
+        justify-content: flex-start;
+        overflow: visible;
+        padding: 6px 6px max(18px, env(safe-area-inset-bottom, 18px));
+        gap: 6px;
+      }
+      html:not(.clean-stage) .theater-workspace {
+        flex: 0 0 auto;
+        justify-content: flex-start;
+        overflow: visible;
+        gap: 6px;
+      }
+      html:not(.clean-stage) .stage-wrap {
+        flex: 0 0 auto;
+        height: min(74dvh, calc((100vw - 12px) * 1184 / 544));
+        min-height: 300px;
+        overflow: visible;
+      }
+      html:not(.clean-stage).watch-spark-hidden .stage-wrap {
+        height: min(79dvh, calc((100vw - 12px) * 1184 / 544));
+      }
+      html:not(.clean-stage) .controls-bar {
+        overflow: visible;
+      }
+      html:not(.clean-stage) .tools-drawer {
+        max-height: none;
+        min-height: 0;
+        overflow: visible;
+      }
+      html:not(.clean-stage) #turning-points-chips {
+        max-height: none;
+        overflow-y: visible;
+      }
     }
     /* Desktop / Wide Landscape Aspect Ratios: Video stays ~98dvh tall on the left,
        and Playback + Tools + Multi-line Timeline dock into a spacious right sidebar! */
@@ -6487,15 +6615,19 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
           <button type="button" id="cmp-chip-pacing" onclick="toggleReplayCompactChip('showPacing')" title="Toggle Swap Clocks & CMP Pacing Badges">⏱️ Swap/CMP</button>
           <button type="button" id="cmp-chip-toolbar" onclick="cycleReplayCompactToolbar()" title="Cycle Action Toolbar Mode (Auto / Always / Hidden)">🎥 Bar: Auto</button>
           <button type="button" id="cmp-chip-dmg" onclick="cycleWatchDmgMode()" class="active" title="Cycle 3-Tier HUD Damage Display (● Colored Dots / Full % / Counts Only)">🎨 Dmg: ● Dots</button>
+          <button type="button" id="cmp-chip-leak" onclick="cycleWatchLeakGraph()" class="active" title="Cycle Leak-Turn Mini-Wave Graph (Lead Only / All Matchups / Below / Off)">📈 Leak: Lead</button>
           <button type="button" id="cmp-chip-shield" onclick="toggleShieldHud()" class="${(shareInfo.userTier || 'pro') !== 'free' && (shareInfo.userTier || 'pro') !== 'comp' ? 'active' : ''}" title="Toggle Attack Incoming! Shield Decision Card">${(shareInfo.userTier || 'pro') !== 'free' && (shareInfo.userTier || 'pro') !== 'comp' ? '🛡️ Shield' : '🔒 Shield'}</button>
           <button type="button" id="cmp-chip-legacy" onclick="toggleLegacyCoachReplay()" style="display:none" title="Toggle original recorded AI Tactical Coach calls from this legacy replay">🕰️ Legacy AI</button>
           <button type="button" id="cmp-btn-share" onclick="shareCurrentReplayMoment(this)" style="border-color:rgba(56,189,248,0.55);color:#bae6fd" title="Copy Shareable Link with This Real-Time Compact HUD Config">🔗 Share HUD</button>
         </div>
         <div class="timeline-section" id="turning-points-section" style="display:none">
-          <div class="chips-header">
+          <button type="button" id="btn-tp-toggle" class="tp-collapse-btn" onclick="toggleTurningPointsSection()" aria-expanded="false" title="Show or hide Key Turning Points &amp; What-If timeline">
             <span id="turning-points-label">🎯 Key Turning Points</span>
-            <span style="font-size:9px;color:var(--text-dim);text-transform:none;font-weight:600">Coach moments &amp; notes</span>
-          </div>
+            <span class="tp-collapse-right">
+              <span class="tp-collapse-sub">Coach moments &amp; notes</span>
+              <span id="turning-points-chevron" class="tp-collapse-chev">▸ Show</span>
+            </span>
+          </button>
           <div class="chips-row" id="turning-points-chips"></div>
         </div>
         <div class="tools-drawer" id="tools-drawer">
@@ -6505,6 +6637,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
             <button onclick="setHudMode('diag')" id="mode-diag">DIAG</button>
             <button onclick="setHudMode('off')" id="mode-off">HUD OFF</button>
             <button type="button" onclick="cycleWatchDmgMode()" id="btn-watch-dmg-mode" class="active" title="Cycle 3-Tier HUD Damage Display (● Colored Dots / Full % / Counts Only)">🎨 Dmg: ● Dots</button>
+            <button type="button" onclick="cycleWatchLeakGraph()" id="btn-watch-leak-graph" class="active" title="Cycle Leak-Turn Mini-Wave Graph (Lead Only / All Matchups / Below / Off)">📈 Leak: Lead</button>
             <button onclick="toggleHudPos()" id="btn-pos" title="Move HUD Top/Bottom">⬆️ Top</button>
             <button onclick="setSpeed(0.25)" id="spd-025">0.25x</button>
             <button onclick="toggleShieldHud()" id="btn-shield-hud" class="${(shareInfo.userTier || 'pro') !== 'free' && (shareInfo.userTier || 'pro') !== 'comp' ? 'active' : ''}">${(shareInfo.userTier || 'pro') !== 'free' && (shareInfo.userTier || 'pro') !== 'comp' ? '🛡️ Shield: ON' : '🔒 Shield'}</button>
@@ -6559,6 +6692,40 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       const cntSuffix = totalTimelineEventCount > 0 ? (' (' + totalTimelineEventCount + ')') : '';
       b.textContent = '⚙️ Tools/Timeline' + cntSuffix + (isOpen ? ' ▴' : ' ▾');
     }
+    function isWatchDesktopSidebar() {
+      try {
+        return Boolean(window.matchMedia && window.matchMedia('(min-width: 900px) and (min-aspect-ratio: 11/10)').matches);
+      } catch (_) {
+        return false;
+      }
+    }
+    let watchTurningPointsCollapsed = !isWatchDesktopSidebar();
+    let watchTurningPointsUserToggled = false;
+    let watchSparklineHidden = false;
+    function syncTurningPointsCollapseUi() {
+      const tpSection = document.getElementById('turning-points-section');
+      const btn = document.getElementById('btn-tp-toggle');
+      const chev = document.getElementById('turning-points-chevron');
+      if (tpSection) tpSection.classList.toggle('tp-collapsed', Boolean(watchTurningPointsCollapsed));
+      if (btn) btn.setAttribute('aria-expanded', watchTurningPointsCollapsed ? 'false' : 'true');
+      if (chev) chev.textContent = watchTurningPointsCollapsed ? '▸ Show' : '▾ Hide';
+    }
+    function toggleTurningPointsSection() {
+      watchTurningPointsUserToggled = true;
+      watchTurningPointsCollapsed = !watchTurningPointsCollapsed;
+      syncTurningPointsCollapseUi();
+      if (!watchTurningPointsCollapsed && !isWatchDesktopSidebar()) {
+        const tpSection = document.getElementById('turning-points-section');
+        if (tpSection && typeof tpSection.scrollIntoView === 'function') {
+          setTimeout(() => { try { tpSection.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch (_) {} }, 40);
+        }
+      }
+    }
+    function toggleWatchSparkline() {
+      watchSparklineHidden = !watchSparklineHidden;
+      document.documentElement.classList.toggle('watch-spark-hidden', Boolean(watchSparklineHidden));
+      if (typeof renderWatchCoachStrip === 'function') renderWatchCoachStrip();
+    }
     function toggleToolsDrawer() {
       const d = document.getElementById('tools-drawer');
       const b = document.getElementById('btn-tools-toggle');
@@ -6566,7 +6733,23 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       const open = d.classList.toggle('open');
       if (b) b.classList.toggle('active', open);
       updateToolsToggleLabel();
+      if (open && !isWatchDesktopSidebar() && typeof d.scrollIntoView === 'function') {
+        setTimeout(() => { try { d.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch (_) {} }, 40);
+      }
     }
+    syncTurningPointsCollapseUi();
+    let lastWatchDesktopMode = isWatchDesktopSidebar();
+    window.addEventListener('resize', () => {
+      const nowDesktop = isWatchDesktopSidebar();
+      if (nowDesktop !== lastWatchDesktopMode) {
+        lastWatchDesktopMode = nowDesktop;
+        if (!watchTurningPointsUserToggled) {
+          watchTurningPointsCollapsed = !nowDesktop;
+          syncTurningPointsCollapseUi();
+        }
+        if (typeof renderWatchCoachStrip === 'function') renderWatchCoachStrip();
+      }
+    });
     window.addEventListener('keydown', (ev) => {
       if (ev.key === 'Escape') closeReplayTheater();
     });
@@ -6658,6 +6841,25 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       return ['match_hud', 'exact_pct', 'color_coded', 'counts_only'].includes(raw) ? raw : 'match_hud';
     })();
     let watchDynamicKo = (readWatchCookie('sspvp_dyn_ko') !== '0' && localStorage.getItem('gbl_enable_dynamic_ko_highlight') !== 'false');
+    function resolveInitialWatchLeakMode() {
+      const qpLg = (initParams.get('lg') || '').trim().toLowerCase();
+      if (['between_lead', 'between_all', 'below_all', 'off'].includes(qpLg)) return qpLg;
+      const savedPl = (localStorage.getItem('gbl_leak_graph_placement') || '').trim().toLowerCase();
+      const savedLead = localStorage.getItem('gbl_leak_graph_lead_only');
+      if (savedPl === 'off') return 'off';
+      if (savedPl === 'below') return 'below_all';
+      if (savedPl === 'between' && savedLead === 'false') return 'between_all';
+      return 'between_lead';
+    }
+    let watchLeakGraphMode = resolveInitialWatchLeakMode();
+    function getWatchLeakPlacement() {
+      if (watchLeakGraphMode === 'off') return 'off';
+      if (watchLeakGraphMode === 'below_all') return 'below';
+      return 'between';
+    }
+    function isWatchLeakLeadOnly() {
+      return watchLeakGraphMode === 'between_lead';
+    }
     function normalizeWatchThemeId(raw) {
       const c = String(raw || '').trim();
       if (!c || c === 'amoled_cyan' || c === 'amoled_matrix' || c === 'slate') return DEFAULT_WATCH_THEME_ID;
@@ -6906,6 +7108,8 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
         if (win.setOverlayTheme) win.setOverlayTheme(activeWatchThemeId);
         if (win.setOverlayWatermark) win.setOverlayWatermark(watchShowWatermark);
         if (typeof win.setUniversalOverlayTransparency === 'function') win.setUniversalOverlayTransparency(watchUniversalTransparency);
+        if (typeof win.setLeakGraphPlacement === 'function') win.setLeakGraphPlacement(getWatchLeakPlacement());
+        if (typeof win.setLeakGraphLeadOnly === 'function') win.setLeakGraphLeadOnly(isWatchLeakLeadOnly());
         win.AndroidOverlay = {
           updateContentHeight(h) {
             const px = Math.max(48, Math.ceil(Number(h) || 340));
@@ -7007,6 +7211,11 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       } else if (initParams.has('dmg')) {
         qs.set('dmg', 'dots');
       }
+      if (watchLeakGraphMode !== 'between_lead') {
+        qs.set('lg', watchLeakGraphMode);
+      } else if (initParams.has('lg')) {
+        qs.set('lg', 'between_lead');
+      }
       if (hudMode === 'compact') {
         const cmpList = [];
         if (compactHudConfig.showOppAttacks) cmpList.push('opp');
@@ -7071,6 +7280,38 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       try {
         if (hudIframe.contentWindow && typeof hudIframe.contentWindow.setHudDamageDisplayMode === 'function') {
           hudIframe.contentWindow.setHudDamageDisplayMode(watchDmgMode);
+        }
+      } catch (_) {}
+      syncUrlStateToAddressBar();
+      syncHudFrame();
+    }
+    function refreshWatchLeakButtonsUi() {
+      const label = watchLeakGraphMode === 'between_all'
+        ? '📈 Leak: All'
+        : (watchLeakGraphMode === 'below_all'
+          ? '📈 Leak: Below'
+          : (watchLeakGraphMode === 'off' ? '📈 Leak: OFF' : '📈 Leak: Lead'));
+      const isAct = watchLeakGraphMode !== 'off';
+      ['btn-watch-leak-graph', 'cmp-chip-leak'].forEach(id => {
+        const b = document.getElementById(id);
+        if (b) {
+          b.textContent = label;
+          b.classList.toggle('active', isAct);
+        }
+      });
+    }
+    function cycleWatchLeakGraph() {
+      const order = ['between_lead', 'between_all', 'below_all', 'off'];
+      const nextIdx = (order.indexOf(watchLeakGraphMode) + 1) % order.length;
+      watchLeakGraphMode = order[nextIdx];
+      refreshWatchLeakButtonsUi();
+      try {
+        const win = hudIframe.contentWindow;
+        if (win && typeof win.setLeakGraphPlacement === 'function') {
+          win.setLeakGraphPlacement(getWatchLeakPlacement());
+        }
+        if (win && typeof win.setLeakGraphLeadOnly === 'function') {
+          win.setLeakGraphLeadOnly(isWatchLeakLeadOnly());
         }
       } catch (_) {}
       syncUrlStateToAddressBar();
@@ -7315,6 +7556,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       const layoutBtn = document.getElementById('btn-layout');
       if (layoutBtn) layoutBtn.textContent = sideBySide ? '📐 Side-by-Side: ON' : '📐 Side-by-Side: OFF';
       refreshWatchDmgButtonsUi();
+      refreshWatchLeakButtonsUi();
       refreshCompactCustomizerUi();
     }
     applyInitialWatchUiState();
@@ -7951,6 +8193,9 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
           hideDamagePercents: watchDmgMode === 'counts_only',
           shieldCardDamageMode: watchShieldDmgMode,
           enableDynamicKoHighlight: watchDynamicKo,
+          leakGraphPlacement: getWatchLeakPlacement(),
+          leakGraphLeadOnly: isWatchLeakLeadOnly(),
+          isLeadMatchup: true,
           oppFastMoveStatus: 'unconfirmed',
           confirmedOppChargedMoves: [],
           myMove1Summary: '—',
@@ -8785,6 +9030,9 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
         hideDamagePercents: watchDmgMode === 'counts_only',
         shieldCardDamageMode: watchShieldDmgMode,
         enableDynamicKoHighlight: watchDynamicKo,
+        leakGraphPlacement: getWatchLeakPlacement(),
+        leakGraphLeadOnly: isWatchLeakLeadOnly(),
+        isLeadMatchup: (uIdx === 0 && oIdx === 0 && scannedOpponents.length <= 1 && !pFainted.some(Boolean) && !oFainted.some(Boolean) && !(Array.isArray(pEverOnField) && pEverOnField.slice(1).some(Boolean))),
         oppCountMode: 'my_fasts',
         enable4ChargedMoves: false,
         fastDetectTurnOffset: 0,
@@ -10015,49 +10263,71 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       watchSparkMaxT = maxT;
       const maxInfs = getWatchMaxUnlockedInfs();
       const shownInfs = infList.slice().sort((a, b) => watchInfSwing(b) - watchInfSwing(a)).slice(0, maxInfs);
+      const isDeskSpark = isWatchDesktopSidebar();
+      const sparkToggleBtnHtml = '<button type="button" class="winprob-toggle-btn" onclick="toggleWatchSparkline()" title="Show or hide FoW Win % graph">' + (watchSparklineHidden ? 'Show Graph ▾' : 'Hide ▴') + '</button>';
       if (HAS_SHARER_FULL_COACH && curve.length >= 2) {
+        document.documentElement.classList.toggle('watch-spark-hidden', Boolean(watchSparklineHidden));
         const hasBlindWatch = curve.some(p => typeof p.wBlind === 'number');
         const whatIfTag = (Array.isArray(activeWatchWhatIfCurve) && activeWatchWhatIfCurve.length >= 2 && activeWatchWhatIfSummary)
           ? (' · <span style="color:#fbbf24;font-weight:800">┈┈ ✨ What-If: ' + escapeHtmlText(activeWatchWhatIfSummary) + '</span>')
           : '';
-        if (legendRow) {
-          legendRow.style.display = 'flex';
-          legendRow.innerHTML = '<span><strong>📈 FoW Win %:</strong> <span style="color:#34d399">● &gt;55%</span> · <span style="color:#38bdf8">● 45–55%</span> · <span style="color:#fb7185">● &lt;45%</span>' + (hasBlindWatch ? ' · <span style="color:#94a3b8;font-weight:700">┈┈ Blind</span>' : '') + ' · <span style="color:#d8b4fe;font-weight:800">┈┈ Hindsight</span>' + whatIfTag + '</span><span><span style="color:#34d399">● Good</span> <span style="color:#f43f5e">● Leak</span> <span style="color:#facc15">● RNG</span></span>';
-        }
-        sparkBox.style.display = 'block';
-        sparkBox.style.height = '48px';
-        sparkBox.innerHTML = buildWorkerColorWinProbSvgHtml(curve, shownInfs, maxT, 'watch', 48, true, escapeHtmlText, activeWatchWhatIfCurve, activeWatchWhatIfPositive);
-        sparkBox.onclick = (ev) => {
-          const rect = sparkBox.getBoundingClientRect();
-          const frac = Math.max(0, Math.min(1, (ev.clientX - rect.left) / Math.max(1, rect.width)));
-          const vDur = Number(video.duration) || (maxT / mp4TimeCompressionRatio);
-          video.currentTime = frac * vDur;
-          syncHudFrame();
-        };
-        const phSync = document.getElementById('winprob-playhead');
-        if (phSync && video) {
-          const curPlayS = (Number(video.currentTime) || 0) * mp4TimeCompressionRatio;
-          const pxS = Math.max(3, Math.min(397, (curPlayS / Math.max(10, maxT)) * 400)).toFixed(1);
-          phSync.setAttribute('x1', pxS);
-          phSync.setAttribute('x2', pxS);
+        if (watchSparklineHidden) {
+          if (legendRow) {
+            legendRow.style.display = 'flex';
+            legendRow.innerHTML = '<span><strong>📈 FoW Win %</strong>' + whatIfTag + '</span><span class="winprob-legend-right">' + sparkToggleBtnHtml + '</span>';
+          }
+          sparkBox.style.display = 'none';
+        } else {
+          const sparkH = isDeskSpark ? 48 : 38;
+          if (legendRow) {
+            legendRow.style.display = 'flex';
+            legendRow.innerHTML = '<span><strong>📈 FoW Win %:</strong> <span style="color:#34d399">● &gt;55%</span> · <span style="color:#38bdf8">● 45–55%</span> · <span style="color:#fb7185">● &lt;45%</span>' + (hasBlindWatch ? ' · <span style="color:#94a3b8;font-weight:700">┈┈ Blind</span>' : '') + ' · <span style="color:#d8b4fe;font-weight:800">┈┈ Hindsight</span>' + whatIfTag + '</span><span class="winprob-legend-right"><span style="color:#34d399">● Good</span> <span style="color:#f43f5e">● Leak</span> <span style="color:#facc15">● RNG</span> ' + sparkToggleBtnHtml + '</span>';
+          }
+          sparkBox.style.display = 'block';
+          sparkBox.style.height = sparkH + 'px';
+          sparkBox.innerHTML = buildWorkerColorWinProbSvgHtml(curve, shownInfs, maxT, 'watch', sparkH, true, escapeHtmlText, activeWatchWhatIfCurve, activeWatchWhatIfPositive);
+          sparkBox.onclick = (ev) => {
+            const rect = sparkBox.getBoundingClientRect();
+            const frac = Math.max(0, Math.min(1, (ev.clientX - rect.left) / Math.max(1, rect.width)));
+            const vDur = Number(video.duration) || (maxT / mp4TimeCompressionRatio);
+            video.currentTime = frac * vDur;
+            syncHudFrame();
+          };
+          const phSync = document.getElementById('winprob-playhead');
+          if (phSync && video) {
+            const curPlayS = (Number(video.currentTime) || 0) * mp4TimeCompressionRatio;
+            const pxS = Math.max(3, Math.min(397, (curPlayS / Math.max(10, maxT)) * 400)).toFixed(1);
+            phSync.setAttribute('x1', pxS);
+            phSync.setAttribute('x2', pxS);
+          }
         }
       } else if (shownInfs.length > 0) {
-        if (legendRow) {
-          legendRow.style.display = 'flex';
-          legendRow.innerHTML = '<span><strong>🎯 Turning Point Spotlight:</strong> <span style="color:#34d399">● Good</span> · <span style="color:#f43f5e">● Leak</span> · <span style="color:#facc15">● RNG</span></span><span style="color:#94a3b8">Tap bar to jump</span>';
+        document.documentElement.classList.toggle('watch-spark-hidden', Boolean(watchSparklineHidden));
+        if (watchSparklineHidden) {
+          if (legendRow) {
+            legendRow.style.display = 'flex';
+            legendRow.innerHTML = '<span><strong>🎯 Turning Point Spotlight</strong></span><span class="winprob-legend-right">' + sparkToggleBtnHtml + '</span>';
+          }
+          sparkBox.style.display = 'none';
+        } else {
+          if (legendRow) {
+            legendRow.style.display = 'flex';
+            legendRow.innerHTML = '<span><strong>🎯 Turning Point Spotlight:</strong> <span style="color:#34d399">● Good</span> · <span style="color:#f43f5e">● Leak</span> · <span style="color:#facc15">● RNG</span></span><span class="winprob-legend-right"><span style="color:#94a3b8">Tap bar to jump</span> ' + sparkToggleBtnHtml + '</span>';
+          }
+          sparkBox.style.display = 'block';
+          const W = 400, H = 20;
+          const tx = t => Math.max(6, Math.min(W - 6, (t / maxT) * W));
+          const inf = shownInfs[0];
+          const col = inf.verdict === 'SOUND_EV_PUNISH' ? '#facc15' : inf.deltaFog < 0 ? '#f43f5e' : '#34d399';
+          sparkBox.style.height = '20px';
+          sparkBox.innerHTML = '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none"><line x1="0" y1="10" x2="' + W + '" y2="10" stroke="#334155" stroke-width="1.5"/><circle cx="' + tx(inf.tSec).toFixed(1) + '" cy="10" r="4" fill="' + col + '" stroke="#020617" stroke-width="1"/><line id="winprob-playhead" x1="3" y1="0" x2="3" y2="20" stroke="#f8fafc" stroke-width="1.5" opacity="0.9"/></svg>';
+          sparkBox.onclick = () => {
+            video.currentTime = Math.max(0, inf.tSec - 2.0) / mp4TimeCompressionRatio;
+            syncHudFrame();
+          };
         }
-        sparkBox.style.display = 'block';
-        const W = 400, H = 20;
-        const tx = t => Math.max(6, Math.min(W - 6, (t / maxT) * W));
-        const inf = shownInfs[0];
-        const col = inf.verdict === 'SOUND_EV_PUNISH' ? '#facc15' : inf.deltaFog < 0 ? '#f43f5e' : '#34d399';
-        sparkBox.style.height = '20px';
-        sparkBox.innerHTML = '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none"><line x1="0" y1="10" x2="' + W + '" y2="10" stroke="#334155" stroke-width="1.5"/><circle cx="' + tx(inf.tSec).toFixed(1) + '" cy="10" r="4" fill="' + col + '" stroke="#020617" stroke-width="1"/><line id="winprob-playhead" x1="3" y1="0" x2="3" y2="20" stroke="#f8fafc" stroke-width="1.5" opacity="0.9"/></svg>';
-        sparkBox.onclick = () => {
-          video.currentTime = Math.max(0, inf.tSec - 2.0) / mp4TimeCompressionRatio;
-          syncHudFrame();
-        };
       } else {
+        document.documentElement.classList.remove('watch-spark-hidden');
         if (legendRow) legendRow.style.display = 'none';
         sparkBox.style.display = 'none';
       }
@@ -11139,6 +11409,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
         if (tpLabel) {
           tpLabel.textContent = '🎯 Key Turning Points & What-If (' + tpCount + ')';
         }
+        syncTurningPointsCollapseUi();
       }
 
       const hdrLabel = document.getElementById('chips-count-label');
@@ -11168,6 +11439,9 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       chip.onclick = () => {
         video.currentTime = jumpSec / mp4TimeCompressionRatio;
         syncHudFrame();
+        if (!isWatchDesktopSidebar() && (window.scrollY || document.documentElement.scrollTop || 0) > 40) {
+          try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch (_) {}
+        }
       };
       container.appendChild(chip);
       if (trackTimeline) {
@@ -12733,7 +13007,7 @@ async function computeHmacSha256Hex(secret, payload) {
 }
 
 function renderDownloadLandingPage(origin, releaseInfo, apkDownloadUrl) {
-  const ver = escapeHtml(releaseInfo.versionName || 'v8.30');
+  const ver = escapeHtml(releaseInfo.versionName || 'v8.31');
   const size = escapeHtml(releaseInfo.assetSizeMb || '');
   const directHref = escapeHtml(apkDownloadUrl || '?direct=1');
   const dlWatermarkMap = buildWorkerWatermarkSvgMap();
@@ -13432,7 +13706,7 @@ self.addEventListener('fetch', (e) => {
           : 'https://api.github.com/repos/sportsfan986/silphscope-pvp/releases/latest';
         const ghHeaders = {
           Accept: 'application/vnd.github+json',
-          'User-Agent': 'SilphScope-PvP-Version-Check/8.30',
+          'User-Agent': 'SilphScope-PvP-Version-Check/8.31',
         };
         if (env.GITHUB_PUBLIC_READ_TOKEN) {
           ghHeaders.Authorization = `Bearer ${env.GITHUB_PUBLIC_READ_TOKEN}`;
@@ -13606,8 +13880,8 @@ self.addEventListener('fetch', (e) => {
         ? `https://github.com/sportsfan986/silphscope-pvp/releases/download/${encodeURIComponent(pinnedTag)}/silphscope-pvp-${encodeURIComponent(pinnedTag)}.apk`
         : 'https://github.com/sportsfan986/silphscope-pvp/releases/latest';
       const releaseInfo = {
-        versionName: 'v8.30',
-        releaseTitle: 'SilphScope PvP v8.30',
+        versionName: 'v8.31',
+        releaseTitle: 'SilphScope PvP v8.31',
         publishedAt: '',
         assetSizeMb: '',
       };

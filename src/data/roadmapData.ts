@@ -23,9 +23,22 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v8.31',
+    codename: '1:1 Aligned Leak-Turn & CMP Lock Mini-Wave Rail & Mobile Web DVR Scroll Layout',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Replaces the numbered TIMING strip with a compact 32px Concept C Leak-Turn & CMP Lock Mini-Wave Rail vertically aligned 1:1 with proportional move bars, adds 3-way Placement & Lead-Only Settings with Cloudflare D1 sync and /watch/:shareId toolbar toggles, and enables mobile vertical scrolling with collapsible Turning Points and compact FoW sparkline controls.',
+    icon: '📈',
+    accentColor: '#34D399',
+    highlights: [
+      '1:1 Aligned Leak-Turn & CMP Lock Mini-Wave Rail (overlay.html, public/overlay.html, overlay-asset.mjs): Compact 32px color-graded wave sharing the move-bar horizontal grid with numbered tap dots, ▼Opp/▲My markers, and explicit CMP Win/Loss lock rings; auto-hides on mirror or 1t opponents',
+      'Placement, Lead-Only Scope & D1 Sync (OverlayService.kt, MainActivity.kt, activity_main.xml, GitHubCloudSync.kt, d1VaultSync.ts, worker.mjs): Settings + D1 sync for Between Opp & My / Below My Attacks / Off placement and Lead Matchup Only scope, plus /watch/:shareId ?lg= controls',
+      'Mobile Web DVR Scroll & Collapsible Coaching Panels (worker.mjs): Enables vertical scrolling on portrait/mobile viewports with ~74dvh stage above the fold, collapsible Key Turning Points & What-If, 38px compact FoW sparkline with Hide/Show toggle, and smooth scroll-to-top on chip jump'
+    ]
+  },
+  {
     version: 'v8.30',
     codename: '3-Tier HUD Damage Coaching Progression, Unified Shape Grammar & Leak-Free Optimal Throw Row',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Introduces the 3-Tier HUD Damage Coaching Progression (Tier 1 Full %, Tier 2 ● Colored Dots coaching default, Tier 3 Counts Only) backed by a unified 6-band shape+color system, Hybrid fast-move drain+chunk dots, High-Confidence Dynamic KO halos, a compact TIMING leak-free optimal throw strip above My Attacks, independent Shield Card overrides, D1 settings sync, and 3-way replay switchers.',
     icon: '🎨',

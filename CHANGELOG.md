@@ -2,6 +2,14 @@
 
 ---
 
+## v8.31 (2026-11-24) — 1:1 Aligned Leak-Turn & CMP Lock Mini-Wave Rail & Mobile Web DVR Scroll Layout
+
+- **1:1 Vertically-Aligned Leak-Turn & CMP Lock Mini-Wave Rail (`overlay.html`, `public/overlay.html`, `overlay-asset.mjs`, `OverlayService.kt`, `MainActivity.kt`, `activity_main.xml`)**: Replaces the numbered `TIMING` chip strip with a compact `32px` color-graded Hybrid Mini-Wave (`0t` green safe troughs → `1t` amber mid → `2t` red alignment-leak peaks) sharing `.move-timing-row`'s exact horizontal column grid (`44px 1fr 87px`, collapsing to `44px 1fr` in Tier 3 `Counts Only`) so tap dots (`1..N`), `▼Opp`/`▲My` ready markers, and explicit **CMP Win (`✓CMP`) / CMP Loss (`✗CMP`)** lock rings align 1:1 vertically with the classic `v8.30` proportional move bars. Auto-hides on mirror turn speeds or `1t` opponents.
+- **3-Way Placement, Lead-Only Scope & D1 Settings Sync (`OverlayService.kt`, `MainActivity.kt`, `activity_main.xml`, `GitHubCloudSync.kt`, `d1VaultSync.ts`, `worker.mjs`)**: Adds Settings controls and Cloudflare D1 sync for **Leak Graph Placement** (`Between Opp & My` default | `Below My Attacks` | `Off`) and **Lead Matchup Only** (`ON` by default — hides after first swap/faint; toggleable to `All Matchups`), plus matching `/watch/:shareId` toolbar controls (`📈 Leak: Lead|All|Below|OFF`, `?lg=`).
+- **Mobile Web DVR (`/watch/:shareId`) Vertical Scroll & Collapsible Coaching Panels (`worker.mjs`)**: Enables smooth vertical scrolling on portrait/mobile viewports (`@media (max-width: 899px), (max-aspect-ratio: 11/10)`, guarded by `html:not(.clean-stage)` so desktop sidebar and clean-stage captures remain unchanged), preserves a large `~74dvh` (`79dvh` with sparkline hidden) video+HUD stage above the fold, collapses **Key Turning Points & What-If** by default on mobile with a 1-tap header toggle, adds a 1-tap `Hide ▴` / `Show Graph ▾` FoW sparkline toggle (`38px` mobile height), and scrolls smoothly back to top when jumping from timeline/turning-point chips.
+
+---
+
 ## v8.30 (2026-11-23) — 3-Tier HUD Damage Coaching Progression, Unified Shape Grammar & Leak-Free Optimal Throw Row
 
 - **3-Tier HUD Damage Coaching Progression (`overlay.html`, `OverlayService.kt`, `MainActivity.kt`, `activity_main.xml`)**: Upgrades damage display from a binary toggle to a 3-tier coaching progression — **Tier 1 (`Full %`)**, **Tier 2 (`● Colored Dots` — new coaching default for fresh installs & Settings Reset; existing installs grandfathered)**, and **Tier 3 (`Counts Only`)** — backed by a 3-way Settings selector, Playstyle Quick Preset mapping (`Compact (Dots)` / `Standard (Full %)`), and a one-tap **`? Legend`** visual reference dialog.

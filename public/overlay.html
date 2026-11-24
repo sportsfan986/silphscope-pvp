@@ -1903,80 +1903,160 @@
         #mode-sky-trench.hide-dmg-pcts .dmg-col-headers,
         #mode-sky-trench.hide-dmg-pcts .move-col-right-grid,
         #mode-sky-trench.hide-dmg-pcts .bp-micro-pill,
-        #mode-sky-trench.hide-dmg-pcts .leakfree-right-meta {
+        #mode-sky-trench.hide-dmg-pcts .leak-wave-right {
             display: none !important;
         }
 
-        /* v8.24: Leak-Free Optimal Throw Timing Row inside My Attacks */
-        .leakfree-timing-row {
+        /* v8.31: Optional 1:1 Vertically-Aligned Concept C Leak-Turn & CMP Lock Mini-Wave */
+        .leak-wave-row {
             display: grid;
             grid-template-columns: 44px 1fr 87px;
             align-items: center;
             gap: 4px;
             padding: 1px 0 1px 4px;
-            margin-bottom: 1px;
-            background: rgba(2, 6, 23, var(--row-bg-alpha));
-            border: 1px solid rgba(148, 163, 184, 0.14);
-            border-radius: 3px;
+            margin: 1px 0;
+            background: rgba(2, 6, 16, var(--row-bg-alpha));
+            border: 1px solid rgba(52, 211, 153, 0.36);
+            border-radius: 4px;
+            font-variant-numeric: tabular-nums;
         }
-        #mode-sky-trench.hide-dmg-pcts .leakfree-timing-row {
+        .leak-wave-row.cmp-loss {
+            border-color: rgba(244, 63, 94, 0.44);
+        }
+        #mode-sky-trench.hide-dmg-pcts .leak-wave-row {
             grid-template-columns: 44px 1fr;
             padding-right: 4px;
         }
-        .leakfree-lbl {
-            font-size: 7px;
-            font-weight: 800;
-            color: #94a3b8;
-            text-transform: uppercase;
-            letter-spacing: 0.2px;
-            white-space: nowrap;
-        }
-        .leakfree-track {
+        .leak-wave-left {
             display: flex;
-            align-items: center;
-            gap: 1.5px;
-            width: 100%;
+            flex-direction: column;
+            justify-content: center;
+            line-height: 1.05;
             min-width: 0;
         }
-        .lf-chip {
-            flex: 1;
-            min-width: 0;
-            text-align: center;
+        .lw-ratio {
             font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
             font-size: 7.2px;
-            line-height: 1.15;
-            padding: 0.5px 0;
-            border-radius: 2.5px;
-            font-variant-numeric: tabular-nums;
-        }
-        .lf-chip.lf-opt {
-            background: rgba(16, 185, 129, 0.38);
-            border: 1px solid #34d399;
-            color: #a7f3d0;
             font-weight: 900;
+            color: #7dd3fc;
+            white-space: nowrap;
         }
-        .lf-chip.lf-part {
-            background: rgba(180, 83, 9, 0.22);
-            border: 1px solid rgba(251, 191, 36, 0.42);
-            color: #fde68a;
-            font-weight: 700;
-            opacity: 0.85;
-        }
-        .lf-chip.lf-leak {
-            background: rgba(220, 38, 38, 0.45);
-            border: 1px solid #f87171;
-            color: #fecaca;
-            font-weight: 900;
-        }
-        .leakfree-right-meta {
-            width: 87px;
-            text-align: center;
-            font-size: 7px;
-            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        .lw-cmp {
+            font-size: 6.5px;
             font-weight: 800;
-            color: #64748b;
+            color: #6ee7b7;
+            white-space: nowrap;
+        }
+        .lw-cmp.loss {
+            color: #fb7185;
+        }
+        .leak-wave-track {
+            position: relative;
+            width: 100%;
+            height: 28px;
+            min-width: 0;
+            overflow: visible;
+        }
+        .leak-wave-svg {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            display: block;
+            overflow: visible;
+            pointer-events: none;
+        }
+        .lw-opp-tick {
+            position: absolute;
+            top: 7px;
+            bottom: 7px;
+            width: 0;
+            border-left: 1px dashed rgba(251, 146, 60, 0.72);
+            transform: translateX(-50%);
+            z-index: 2;
+            pointer-events: none;
+        }
+        .lw-dot {
+            position: absolute;
+            transform: translate(-50%, -50%);
+            width: 8.5px;
+            height: 8.5px;
+            border-radius: 9999px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-size: 6px;
+            font-weight: 900;
+            color: #020617;
+            line-height: 1;
+            border: 0.8px solid #020617;
+            z-index: 3;
+            cursor: default;
+        }
+        .lw-dot.lw-opt { background: #10b981; }
+        .lw-dot.lw-part {
+            background: #facc15;
+            width: 7px;
+            height: 7px;
+            font-size: 5.5px;
+        }
+        .lw-dot.lw-leak { background: #ef4444; }
+        .lw-dot.lw-cmp-win {
+            box-shadow: 0 0 0 1.2px #fef08a, 0 0 0 2.6px #34d399;
+            z-index: 4;
+        }
+        .lw-dot.lw-cmp-loss {
+            box-shadow: 0 0 0 1.2px #fecdd3, 0 0 0 2.7px #f43f5e;
+            z-index: 4;
+        }
+        .lw-lbl-top,
+        .lw-lbl-bot {
+            position: absolute;
+            transform: translateX(-50%);
+            font-size: 6.4px;
+            font-weight: 900;
+            line-height: 1;
+            white-space: nowrap;
+            z-index: 5;
+            pointer-events: none;
+            text-shadow: 0 1px 2px rgba(2, 6, 23, 0.95);
+        }
+        .lw-lbl-top { top: 0; }
+        .lw-lbl-bot { bottom: 0; }
+        .lw-lbl-top.lw-edge-right,
+        .lw-lbl-bot.lw-edge-right { transform: translateX(-100%); }
+        .lw-lbl-top.lw-edge-left,
+        .lw-lbl-bot.lw-edge-left { transform: translateX(0); }
+        .leak-wave-right {
+            width: 87px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 3px;
+            font-size: 6.6px;
+            font-weight: 800;
             white-space: nowrap;
             flex-shrink: 0;
+            padding-right: 2px;
+        }
+        .lw-pill-win {
+            background: rgba(16, 185, 129, 0.20);
+            border: 1px solid rgba(52, 211, 153, 0.65);
+            color: #a7f3d0;
+            padding: 0.5px 3px;
+            border-radius: 3px;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-weight: 900;
+        }
+        .lw-pill-loss {
+            background: rgba(220, 38, 38, 0.25);
+            border: 1px solid rgba(244, 63, 94, 0.68);
+            color: #fecaca;
+            padding: 0.5px 3px;
+            border-radius: 3px;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-weight: 900;
         }
 
         .hidden {
@@ -2579,6 +2659,9 @@
             <div id="sky-move-timing-rows" style="display:flex; flex-direction:column; gap:1px;"></div>
         </div>
 
+        <!-- v8.31: Optional Concept C Leak-Turn & CMP Lock Mini-Wave (Position #1: Between Opp & My) -->
+        <div id="sky-leak-graph-between-slot" class="leak-wave-row hidden"></div>
+
         <!-- My Attacks (Zero-Sneak Segmented Bar + 3-Column Scanned Opponent Damage Matrix) -->
         <div class="timing-rows-container" id="sky-my-attacks-container">
             <div class="section-header-grid">
@@ -2605,9 +2688,12 @@
                 </div>
                 <div id="sky-my-dmg-headers" class="dmg-col-headers"></div>
             </div>
-            <div id="sky-my-leakfree-row" class="leakfree-timing-row hidden"></div>
+            <div id="sky-my-leakfree-row" class="hidden"></div>
             <div id="sky-my-move-timing-rows" style="display:flex; flex-direction:column; gap:1px;"></div>
         </div>
+
+        <!-- v8.31: Optional Concept C Leak-Turn & CMP Lock Mini-Wave (Position #3: Below My Attacks) -->
+        <div id="sky-leak-graph-below-slot" class="leak-wave-row hidden"></div>
 
         <!-- v8.20+: Bottom slot anchor (Default) for 2-Line Neutral Pacing & Backline Strip -->
         <div id="sky-tactical-rec-bottom-slot">
@@ -3397,6 +3483,15 @@
         window.shieldCardDamageMode = "match_hud";
         window.enableDynamicKoHighlight = true;
         window.hideDamagePercents = false;
+        window.leakGraphPlacement = "between";
+        window.leakGraphLeadOnly = true;
+
+        function normalizeLeakGraphPlacement(raw) {
+            const s = String(raw || "").trim().toLowerCase();
+            if (s === "off" || s === "disabled" || s === "none") return "off";
+            if (s === "below" || s === "bottom" || s === "pos3") return "below";
+            return "between";
+        }
 
         function normalizeHudDamageMode(raw, legacyHideBool) {
             const s = String(raw || "").trim().toLowerCase();
@@ -3459,6 +3554,30 @@
                 battleData.enableDynamicKoHighlight = next;
             }
             render();
+        };
+
+        window.setLeakGraphPlacement = function(mode) {
+            const norm = normalizeLeakGraphPlacement(mode);
+            window.leakGraphPlacement = norm;
+            if (battleData) {
+                battleData.leakGraphPlacement = norm;
+            }
+            render();
+            if (typeof scheduleNotifyHeight === "function") {
+                scheduleNotifyHeight(true);
+            }
+        };
+
+        window.setLeakGraphLeadOnly = function(leadOnly) {
+            const next = leadOnly !== false;
+            window.leakGraphLeadOnly = next;
+            if (battleData) {
+                battleData.leakGraphLeadOnly = next;
+            }
+            render();
+            if (typeof scheduleNotifyHeight === "function") {
+                scheduleNotifyHeight(true);
+            }
         };
 
         window.setHideDamagePercents = function(hide) {
@@ -4643,6 +4762,15 @@
                     window.enableDynamicKoHighlight = data.enableDynamicKoHighlight;
                     battleData.enableDynamicKoHighlight = data.enableDynamicKoHighlight;
                 }
+                if (typeof data.leakGraphPlacement === "string" && data.leakGraphPlacement.trim()) {
+                    const normLg = normalizeLeakGraphPlacement(data.leakGraphPlacement);
+                    window.leakGraphPlacement = normLg;
+                    battleData.leakGraphPlacement = normLg;
+                }
+                if (typeof data.leakGraphLeadOnly === "boolean") {
+                    window.leakGraphLeadOnly = data.leakGraphLeadOnly;
+                    battleData.leakGraphLeadOnly = data.leakGraphLeadOnly;
+                }
                 render();
             } catch (e) {
                 console.error("Error parsing battle data in overlay", e);
@@ -5525,6 +5653,16 @@
                 if (myDmgHeadersEl) setHtmlIfChanged(myDmgHeadersEl, "");
                 if (timingRowsEl) setHtmlIfChanged(timingRowsEl, "");
                 if (myTimingRowsEl) setHtmlIfChanged(myTimingRowsEl, "");
+                const leakBetweenWait = document.getElementById("sky-leak-graph-between-slot");
+                const leakBelowWait = document.getElementById("sky-leak-graph-below-slot");
+                if (leakBetweenWait) {
+                    leakBetweenWait.classList.add("hidden");
+                    setHtmlIfChanged(leakBetweenWait, "");
+                }
+                if (leakBelowWait) {
+                    leakBelowWait.classList.add("hidden");
+                    setHtmlIfChanged(leakBelowWait, "");
+                }
                 const recRowWait = document.getElementById("sky-tactical-rec-row");
                 const showRecWait = (isBattleActive || isReplay) && battleData.showTacticalRec !== false && battleData.showTacticalRecommendations !== false;
                 if (recRowWait) {
@@ -6023,44 +6161,224 @@
                         }).join(""));
                     }
 
-                    const myLeakFreeRowEl = document.getElementById("sky-my-leakfree-row");
-                    if (myLeakFreeRowEl) {
+                    // v8.31: Optional 1:1 Vertically-Aligned Concept C Leak-Turn & CMP Lock Mini-Wave
+                    const leakBetweenEl = document.getElementById("sky-leak-graph-between-slot");
+                    const leakBelowEl = document.getElementById("sky-leak-graph-below-slot");
+                    const legacyLeakRowEl = document.getElementById("sky-my-leakfree-row");
+                    if (legacyLeakRowEl) legacyLeakRowEl.classList.add("hidden");
+                    if (leakBetweenEl || leakBelowEl) {
+                        const leakPlacement = normalizeLeakGraphPlacement(
+                            battleData.leakGraphPlacement !== undefined ? battleData.leakGraphPlacement : window.leakGraphPlacement
+                        );
+                        const leakLeadOnly = battleData.leakGraphLeadOnly !== undefined
+                            ? !!battleData.leakGraphLeadOnly
+                            : (window.leakGraphLeadOnly !== false);
+                        const hasAnyFainted = (Array.isArray(battleData.playerFaintedSlots) && battleData.playerFaintedSlots.some(Boolean)) ||
+                            (Array.isArray(battleData.oppFaintedSlots) && battleData.oppFaintedSlots.some(Boolean));
+                        const isLeadMatchupNow = (typeof battleData.isLeadMatchup === "boolean")
+                            ? battleData.isLeadMatchup
+                            : (activeSlotIdx === 0 && activeOppSlotIdx === 0 && scanned.length <= 1 && !hasAnyFainted);
                         const uT = Math.max(1, Math.round(Number(battleData.userFastMoveTurns) || 2));
                         const oT = Math.max(1, Math.round(Number(battleData.activeOpponentTurns) || 2));
-                        const wasHidden = myLeakFreeRowEl.classList.contains("hidden");
-                        if (isWaitingState || !battleData.activeOpponent || uT === oT || oT <= 1) {
-                            myLeakFreeRowEl.classList.add("hidden");
-                            setHtmlIfChanged(myLeakFreeRowEl, "");
-                            if (!wasHidden && typeof scheduleNotifyHeight === "function") {
+                        const compactHideBothAttacks = ((battleData.overlayHudMode || window.liveHudMode) === "compact") &&
+                            window.compactHudConfig &&
+                            !window.compactHudConfig.showOppAttacks &&
+                            !window.compactHudConfig.showMyAttacks;
+                        const shouldShowLeakWave = !isWaitingState &&
+                            !!battleData.activeOpponent &&
+                            leakPlacement !== "off" &&
+                            (!leakLeadOnly || isLeadMatchupNow) &&
+                            uT !== oT &&
+                            oT > 1 &&
+                            !compactHideBothAttacks;
+
+                        const hideBothLeakSlots = () => {
+                            let changed = false;
+                            [leakBetweenEl, leakBelowEl].forEach(el => {
+                                if (!el) return;
+                                if (!el.classList.contains("hidden")) changed = true;
+                                el.classList.add("hidden");
+                                setHtmlIfChanged(el, "");
+                            });
+                            if (changed && typeof scheduleNotifyHeight === "function") {
                                 scheduleNotifyHeight(true);
                             }
+                        };
+
+                        if (!shouldShowLeakWave) {
+                            hideBothLeakSlots();
                         } else {
+                            const targetSlotEl = (leakPlacement === "below" ? leakBelowEl : leakBetweenEl) || leakBetweenEl || leakBelowEl;
+                            const otherSlotEl = targetSlotEl === leakBetweenEl ? leakBelowEl : leakBetweenEl;
+                            const wasTargetHidden = targetSlotEl ? targetSlotEl.classList.contains("hidden") : false;
+                            let otherChanged = false;
+                            if (otherSlotEl) {
+                                if (!otherSlotEl.classList.contains("hidden")) otherChanged = true;
+                                otherSlotEl.classList.add("hidden");
+                                setHtmlIfChanged(otherSlotEl, "");
+                            }
+
+                            const maxH = Math.max(4, Math.round(Number(battleData.maxHorizonTurns) || 14));
                             let minFree = oT - 1;
                             for (let kc = 1; kc <= oT; kc++) {
                                 const rc = (kc * uT) % oT;
                                 const fc = (oT - 1 - rc) % oT;
                                 if (fc < minFree) minFree = fc;
                             }
-                            const tapCount = Math.max(6, Math.min(10, Math.ceil(Math.max(12, Number(battleData.maxHorizonTurns) || 14) / uT)));
-                            const chipsHtml = Array.from({ length: tapCount }, (_, idx) => {
-                                const k = idx + 1;
-                                const rem = (k * uT) % oT;
+
+                            const abbrMiniMove = (rawName) => {
+                                const clean = String(rawName || "").replace(/\s*\(.*?\)\s*/g, "").trim();
+                                if (!clean) return "Mv";
+                                const words = clean.split(/[\s-]+/).filter(Boolean);
+                                if (words.length >= 2) return (words[0][0] + words[1][0]).toUpperCase();
+                                return clean.slice(0, 3);
+                            };
+
+                            const oppReadyMap = new Map();
+                            const oppRowsSrc = Array.isArray(battleData.oppMoveTimingRows) ? battleData.oppMoveTimingRows : [];
+                            oppRowsSrc.forEach(r => {
+                                const lbl = abbrMiniMove(r.shortName || r.name || "");
+                                const cyc = Array.isArray(r.cycles) && r.cycles.length > 0 ? r.cycles : [{ readyTurn: r.oppReadyTurn || ((r.oppFasts || 4) * oT) }];
+                                cyc.forEach(c => {
+                                    const rt = Math.round(Number(c.readyTurn) || 0);
+                                    if (rt > 0 && rt <= maxH) {
+                                        if (!oppReadyMap.has(rt)) oppReadyMap.set(rt, []);
+                                        const arr = oppReadyMap.get(rt);
+                                        if (!arr.includes(lbl)) arr.push(lbl);
+                                    }
+                                });
+                            });
+
+                            const myReadyMap = new Map();
+                            const myRowsSrc = Array.isArray(battleData.myMoveTimingRows) ? battleData.myMoveTimingRows : [];
+                            myRowsSrc.forEach(r => {
+                                const lbl = abbrMiniMove(r.shortName || r.name || "");
+                                const cyc = Array.isArray(r.cycles) && r.cycles.length > 0 ? r.cycles : [{ readyTurn: (r.myTapsNeeded || 4) * uT }];
+                                cyc.forEach(c => {
+                                    const rt = Math.round(Number(c.readyTurn) || 0);
+                                    if (rt > 0 && rt <= maxH) {
+                                        if (!myReadyMap.has(rt)) myReadyMap.set(rt, []);
+                                        const arr = myReadyMap.get(rt);
+                                        if (!arr.includes(lbl)) arr.push(lbl);
+                                    }
+                                });
+                            });
+
+                            const taps = [];
+                            const tapMax = Math.max(1, Math.floor(maxH / uT));
+                            for (let k = 1; k <= tapMax; k++) {
+                                const t = k * uT;
+                                const rem = t % oT;
                                 const freeTurns = (oT - 1 - rem) % oT;
-                                const cls = freeTurns === minFree ? "lf-opt" : (rem === 0 ? "lf-leak" : "lf-part");
-                                const statusDesc = freeTurns === minFree
-                                    ? `Optimal (${freeTurns}t leaked)`
-                                    : (rem === 0 ? `Alignment Leak (${oT - 1}t leaked)` : `Partial Leak (${freeTurns}t leaked)`);
-                                return `<span class="lf-chip ${cls}" title="Tap #${k} (${k * uT} turns): ${statusDesc}">${k}</span>`;
+                                const xPct = Math.max(0, Math.min(100, (t / maxH) * 100));
+                                const ySvg = freeTurns === minFree ? 18.5 : (rem === 0 ? 11.5 : 15.0);
+                                const yCssPct = (ySvg / 28) * 100;
+                                const isCmpTie = oppReadyMap.has(t);
+                                taps.push({ k, t, rem, freeTurns, xPct, ySvg, yCssPct, isCmpTie });
+                            }
+
+                            const uid = targetSlotEl === leakBelowEl ? "blw" : "btw";
+                            const ptsStr = taps.map(p => `${(p.xPct * 10).toFixed(1)},${p.ySvg.toFixed(1)}`).join(" ");
+                            const firstXSvg = taps.length > 0 ? (taps[0].xPct * 10).toFixed(1) : "0";
+                            const lastXSvg = taps.length > 0 ? (taps[taps.length - 1].xPct * 10).toFixed(1) : "1000";
+                            const areaStr = taps.length >= 2
+                                ? (`M${firstXSvg},21.5 ` + taps.map(p => `L${(p.xPct * 10).toFixed(1)},${p.ySvg.toFixed(1)}`).join(" ") + ` L${lastXSvg},21.5 Z`)
+                                : "";
+                            const svgWaveHtml = `
+                                <svg class="leak-wave-svg" viewBox="0 0 1000 28" preserveAspectRatio="none">
+                                    <defs>
+                                        <linearGradient id="lwg_${uid}" gradientUnits="userSpaceOnUse" x1="0" y1="11.5" x2="0" y2="18.5">
+                                            <stop offset="0%" stop-color="#ef4444"/>
+                                            <stop offset="50%" stop-color="#facc15"/>
+                                            <stop offset="100%" stop-color="#10b981"/>
+                                        </linearGradient>
+                                        <linearGradient id="lwf_${uid}" gradientUnits="userSpaceOnUse" x1="0" y1="11.5" x2="0" y2="21.5">
+                                            <stop offset="0%" stop-color="#ef4444" stop-opacity="0.26"/>
+                                            <stop offset="50%" stop-color="#facc15" stop-opacity="0.10"/>
+                                            <stop offset="100%" stop-color="#10b981" stop-opacity="0.24"/>
+                                        </linearGradient>
+                                    </defs>
+                                    <line x1="0" y1="11.5" x2="1000" y2="11.5" stroke="rgba(239,68,68,0.22)" stroke-dasharray="6 8" stroke-width="1" vector-effect="non-scaling-stroke"/>
+                                    <line x1="0" y1="18.5" x2="1000" y2="18.5" stroke="rgba(16,185,129,0.26)" stroke-dasharray="6 8" stroke-width="1" vector-effect="non-scaling-stroke"/>
+                                    ${areaStr ? `<path d="${areaStr}" fill="url(#lwf_${uid})"/>` : ""}
+                                    ${taps.length >= 2 ? `<polyline points="${ptsStr}" fill="none" stroke="url(#lwg_${uid})" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>` : ""}
+                                </svg>
+                            `;
+
+                            const edgeClsOf = (pct) => pct >= 90 ? " lw-edge-right" : (pct <= 10 ? " lw-edge-left" : "");
+                            const dotsHtml = taps.map(p => {
+                                const tierCls = p.freeTurns === minFree ? "lw-opt" : (p.rem === 0 ? "lw-leak" : "lw-part");
+                                const cmpCls = p.isCmpTie ? (winsCmp ? " lw-cmp-win" : " lw-cmp-loss") : "";
+                                const statusTxt = p.freeTurns === minFree
+                                    ? `Optimal (${p.freeTurns}t leaked)`
+                                    : (p.rem === 0 ? `Alignment Leak (${oT - 1}t leaked)` : `Partial Leak (${p.freeTurns}t leaked)`);
+                                const cmpTxt = p.isCmpTie ? (winsCmp ? " • CMP WIN Lock" : " • CMP LOSS Lock (Avoid Tie!)") : "";
+                                return `<span class="lw-dot ${tierCls}${cmpCls}" style="left:${p.xPct.toFixed(2)}%;top:${p.yCssPct.toFixed(2)}%;" title="Tap #${p.k} (${p.t}t): ${statusTxt}${cmpTxt}">${p.k}</span>`;
                             }).join("");
-                            myLeakFreeRowEl.classList.remove("hidden");
-                            setHtmlIfChanged(
-                                myLeakFreeRowEl,
-                                `<span class="leakfree-lbl" title="Optimal zero-sneak throw counts (${uT}t vs ${oT}t)">Timing</span>` +
-                                `<div class="leakfree-track">${chipsHtml}</div>` +
-                                `<span class="leakfree-right-meta" title="Green = Optimal (${minFree}t leak) • Red = Alignment Leak (${oT - 1}t)">${uT}t→${oT}t</span>`
-                            );
-                            if (wasHidden && typeof scheduleNotifyHeight === "function") {
-                                scheduleNotifyHeight(true);
+
+                            const oppSorted = Array.from(oppReadyMap.entries()).sort((a, b) => a[0] - b[0]);
+                            let lastTopPct = -99;
+                            const topLabelsHtml = oppSorted.map(([rt, names]) => {
+                                const pct = (rt / maxH) * 100;
+                                const isOffTap = (rt % uT !== 0);
+                                const tickHtml = isOffTap ? `<span class="lw-opp-tick" style="left:${pct.toFixed(2)}%;"></span>` : "";
+                                if (pct - lastTopPct < 13) return tickHtml;
+                                lastTopPct = pct;
+                                const tag = "▼" + names.slice(0, 2).join("/");
+                                const col = names.length > 1 || rt === oppSorted[0][0] ? "#fca5a5" : "#fdba74";
+                                return `${tickHtml}<span class="lw-lbl-top${edgeClsOf(pct)}" style="left:${pct.toFixed(2)}%;color:${col};">${escapeHtml(tag)}</span>`;
+                            }).join("");
+
+                            const botEventsMap = new Map();
+                            taps.forEach(p => {
+                                const myNames = myReadyMap.get(p.t) || [];
+                                if (p.isCmpTie || myNames.length > 0) {
+                                    botEventsMap.set(p.t, { k: p.k, pct: p.xPct, freeTurns: p.freeTurns, rem: p.rem, isCmp: p.isCmpTie, myNames });
+                                }
+                            });
+                            let lastBotPct = -99;
+                            const botLabelsHtml = Array.from(botEventsMap.entries()).sort((a, b) => a[0] - b[0]).map(([, ev]) => {
+                                if (ev.pct - lastBotPct < 13) return "";
+                                lastBotPct = ev.pct;
+                                const mvShort = ev.myNames.slice(0, 1).join("");
+                                let txt = "";
+                                let col = "#a7f3d0";
+                                if (ev.isCmp) {
+                                    txt = winsCmp ? (mvShort ? `✓CMP ${mvShort}` : "✓CMP") : (mvShort ? `✗CMP ${mvShort}` : "✗CMP");
+                                    col = winsCmp ? "#6ee7b7" : "#fb7185";
+                                } else {
+                                    txt = "▲" + (mvShort || `#${ev.k}`);
+                                    col = ev.freeTurns === minFree ? "#a7f3d0" : (ev.rem === 0 ? "#fca5a5" : "#fde68a");
+                                }
+                                return `<span class="lw-lbl-bot${edgeClsOf(ev.pct)}" style="left:${ev.pct.toFixed(2)}%;color:${col};">${escapeHtml(txt)}</span>`;
+                            }).join("");
+
+                            const firstCmp = taps.find(p => p.isCmpTie) || null;
+                            const rightBadgeTxt = firstCmp
+                                ? (winsCmp ? `✓CMP #${firstCmp.k}` : `✗CMP #${firstCmp.k}`)
+                                : (winsCmp ? "CMP ✓" : "CMP ✗");
+                            const rightPillCls = winsCmp ? "lw-pill-win" : "lw-pill-loss";
+
+                            if (targetSlotEl) {
+                                targetSlotEl.classList.remove("hidden");
+                                targetSlotEl.classList.toggle("cmp-loss", !winsCmp);
+                                const scopeLbl = leakLeadOnly ? "Lead" : "All";
+                                setHtmlIfChanged(
+                                    targetSlotEl,
+                                    `<div class="leak-wave-left" title="${uT}t vs ${oT}t Throw Alignment (${scopeLbl})">` +
+                                        `<span class="lw-ratio">${uT}t→${oT}t</span>` +
+                                        `<span class="lw-cmp${winsCmp ? "" : " loss"}">${winsCmp ? "CMP ✓" : "CMP ✗"}</span>` +
+                                    `</div>` +
+                                    `<div class="leak-wave-track">${svgWaveHtml}${topLabelsHtml}${dotsHtml}${botLabelsHtml}</div>` +
+                                    `<div class="leak-wave-right">` +
+                                        `<span style="color:#6ee7b7;">0t●</span>` +
+                                        `<span style="color:#fca5a5;">${oT - 1}t●</span>` +
+                                        `<span class="${rightPillCls}">${rightBadgeTxt}</span>` +
+                                    `</div>`
+                                );
+                                if ((wasTargetHidden || otherChanged) && typeof scheduleNotifyHeight === "function") {
+                                    scheduleNotifyHeight(true);
+                                }
                             }
                         }
                     }
@@ -6437,6 +6755,11 @@
             if (myAttacksEl) {
                 myAttacksEl.style.display = (isDiag || isGuidedEloScan || hidePreCountdownEmptyBoxes) ? "none" : (isCompact ? (cfg.showMyAttacks ? "" : "none") : "");
             }
+            const leakBetweenModeEl = document.getElementById("sky-leak-graph-between-slot");
+            const leakBelowModeEl = document.getElementById("sky-leak-graph-below-slot");
+            const hideLeakSlotsByMode = isDiag || isGuidedEloScan || hidePreCountdownEmptyBoxes || (isCompact && !cfg.showOppAttacks && !cfg.showMyAttacks);
+            if (leakBetweenModeEl) leakBetweenModeEl.style.display = hideLeakSlotsByMode ? "none" : "";
+            if (leakBelowModeEl) leakBelowModeEl.style.display = hideLeakSlotsByMode ? "none" : "";
 
             // 3. 2-Line Pacing & Backline Strip slots (with independent Compact Line 1 / Line 2 visibility)
             const cmpShowLine1 = (cfg.showStripPacing !== undefined) ? !!cfg.showStripPacing : !!cfg.showCoach;

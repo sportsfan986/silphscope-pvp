@@ -3054,6 +3054,91 @@
                                 android:backgroundTint="#1e293b"
                                 android:textColor="#38bdf8" />
                         </LinearLayout>
+
+                        <LinearLayout
+                            android:id="@+id/row_leak_graph_placement_setting"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="horizontal"
+                            android:gravity="center_vertical"
+                            android:layout_marginTop="8dp"
+                            android:paddingTop="6dp">
+
+                            <LinearLayout
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:orientation="vertical"
+                                android:paddingEnd="8dp">
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="📈 Leak-Turn Mini-Wave Graph"
+                                    android:textColor="#e2e8f0"
+                                    android:textSize="11.5sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/text_leak_graph_placement_desc"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="Default: Between Opp &amp; My Attacks (1:1 turn-aligned + CMP Lock)"
+                                    android:textColor="#94a3b8"
+                                    android:textSize="9.5sp" />
+                            </LinearLayout>
+
+                            <Button
+                                android:id="@+id/btn_cycle_leak_graph_placement"
+                                android:layout_width="wrap_content"
+                                android:layout_height="32dp"
+                                android:text="Between (Def)"
+                                android:textSize="10.5sp"
+                                android:backgroundTint="#0284c7"
+                                android:textColor="#ffffff" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:id="@+id/row_leak_graph_lead_only_setting"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="horizontal"
+                            android:gravity="center_vertical"
+                            android:layout_marginTop="6dp">
+
+                            <LinearLayout
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:orientation="vertical"
+                                android:paddingEnd="8dp">
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="🎯 Leak Graph: Lead Only"
+                                    android:textColor="#e2e8f0"
+                                    android:textSize="11.5sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/text_leak_graph_lead_only_desc"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="Default ON: Shown during Lead matchup; auto-hides after swap or faint"
+                                    android:textColor="#94a3b8"
+                                    android:textSize="9.5sp" />
+                            </LinearLayout>
+
+                            <Button
+                                android:id="@+id/btn_toggle_leak_graph_lead_only"
+                                android:layout_width="wrap_content"
+                                android:layout_height="32dp"
+                                android:text="Lead Only (Def)"
+                                android:textSize="10.5sp"
+                                android:backgroundTint="#0284c7"
+                                android:textColor="#ffffff" />
+                        </LinearLayout>
                     </LinearLayout>
 
                     <LinearLayout
