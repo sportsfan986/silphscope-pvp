@@ -1427,7 +1427,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                       backgroundColor: `rgba(${mkAccent2Rgb}, 0.12)`
                     }}
                   >
-                    v8.23 • Latest Release
+                    v8.30 • Latest Release
                   </span>
                 </div>
                 <p className="text-[11px] hidden sm:block" style={{ color: activeTheme.textSecondaryHex }}>
@@ -1691,7 +1691,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                         Download Android APK
                       </div>
                       <div className="text-[11px] font-medium text-slate-300">
-                        Instant 1-Click Direct Release (v8.23)
+                        Instant 1-Click Direct Release (v8.30)
                       </div>
                     </div>
                   </div>
@@ -2166,7 +2166,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                   style={{ backgroundColor: 'var(--mk-accent)', color: 'var(--mk-cta-text)' }}
                 >
                   <span>📱</span>
-                  <span>Download APK (v8.23)</span>
+                  <span>Download APK (v8.30)</span>
                 </a>
                 <button
                   type="button"
@@ -3978,7 +3978,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
             }
             try {
               const curQs = new URLSearchParams(window.location.search);
-              ['hud', 'cmp', 'opp', 'my', 'coach', 'matrix', 'mtx', 'pace', 'pacing', 'tb', 'sh', 'pos', 'adv', 'op', 'sbs', 'anon'].forEach((k) => {
+              ['hud', 'dmg', 'cmp', 'opp', 'my', 'coach', 'matrix', 'mtx', 'pace', 'pacing', 'tb', 'sh', 'pos', 'adv', 'op', 'sbs', 'anon'].forEach((k) => {
                 const v = curQs.get(k);
                 if (v !== null && v !== '') {
                   watchParams.set(k, v);

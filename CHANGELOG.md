@@ -2,6 +2,16 @@
 
 ---
 
+## v8.30 (2026-11-23) — 3-Tier HUD Damage Coaching Progression, Unified Shape Grammar & Leak-Free Optimal Throw Row
+
+- **3-Tier HUD Damage Coaching Progression (`overlay.html`, `OverlayService.kt`, `MainActivity.kt`, `activity_main.xml`)**: Upgrades damage display from a binary toggle to a 3-tier coaching progression — **Tier 1 (`Full %`)**, **Tier 2 (`● Colored Dots` — new coaching default for fresh installs & Settings Reset; existing installs grandfathered)**, and **Tier 3 (`Counts Only`)** — backed by a 3-way Settings selector, Playstyle Quick Preset mapping (`Compact (Dots)` / `Standard (Full %)`), and a one-tap **`? Legend`** visual reference dialog.
+- **Unified 6-Band Shape+Color System, Inactive Column Fade & High-Confidence Dynamic KO Halo (`overlay.html`, `OverlayService.kt`)**: Shares identical 6-band visual grammar across Tier 1 & Tier 2 (`<10%` Slate Circle, `10–24%` Mint Circle, `25–49%` Amber Circle, `50–79%` Orange Wide Diamond, `80–99%` Coral-Red Wide Diamond, `100%+` Crimson Bullseye), printing clean centered digits inside shapes in Tier 1 and stripping digits & `BP/BLK` pills in Tier 2. Keeps the active matchup column at 100% brightness while softening inactive living backline columns (`~58%`), and adds an optional **High-Confidence Dynamic KO Halo** (`Default ON`, pulsing gold-white ring when `dmg >= live HP + 5%` outside cutscenes).
+- **Hybrid Fast-Move Damage Scale & Adaptive Shield Decision Card Override (`overlay.html`, `OverlayService.kt`, `MainActivity.kt`)**: Colors fast-move indicators by turn-normalized drain rate per `0.5s` turn (`<1.2` to `5.0%+/t`) with a gold outer ring when a single hit chunks `>= 10%` HP. Adapts `#sky-shield-decision-card` cleanly across all 3 tiers (`Match HUD` default) plus an independent Settings override (`Match HUD` | `Full %` | `● Dots` | `Counts Only`).
+- **Leak-Free Optimal Throw Timing Row (`overlay.html`)**: Adds a compact numbered `TIMING` chip strip (`1`..`N`) directly above `My Attacks` move rows (green = zero-leak optimal taps, amber = partial leak, red = alignment leak; auto-hides on mirror turn speeds or `1t` defenders), aligned across live HUD, Android In-App Replay, and Cloud DVR `/watch/:shareId`.
+- **Cloudflare D1 Settings Sync & 3-Way Replay Switchers (`GitHubCloudSync.kt`, `d1VaultSync.ts`, `App.tsx`, `MarketingWebsite.tsx`, `worker.mjs`)**: Syncs `hudDamageDisplayMode`, `shieldCardDamageMode`, and `enableDynamicKoHighlight` through Cloudflare D1 & cross-subdomain `.silphscopepvp.com` cookies, and adds 3-way `Dmg` switching to both the Android In-App Replay Dialog and `/watch/:shareId` Replay Theater (`?dmg=full|dots|off`).
+
+---
+
 ## v8.23 (2026-11-23) — Non-Prescriptive Turn-Window Pacing, 1x/2x/3x/Long Haptics, `@191s` Audit Fixes & 2-Line Post-Battle Debrief
 
 - **Pure Turn-Window Live Line 1 Pacing (`OverlayService.kt`, `worker.mjs`)**: Removes real-time `CATCH <Move> ON <Bench>`, `THROW <Move> NOW!`, and `FARM DOWN:` imperatives from Line 1 and Cloud DVR `/watch/:shareId`, replacing them with neutral turn-window telemetry (`Safe farm: XF pre-<OppMove>`, `⚠️ 2F pre-<OppMove>`, `🚨 1F pre-<OppMove>`, `🛑 0F: Opp <OppMove> RDY` with optional `· <MyMove> RDY / in KF`, `⚡ Fast KO: XF (Opp <Move> in YF)`, and `⏱️ Opt tap #...`). Also treats `v8.22` catch/throw frames as legacy AI frames toggleable via `🕰️ Legacy AI`.

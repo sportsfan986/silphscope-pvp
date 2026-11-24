@@ -93,8 +93,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "8.23"
-        const val APP_VERSION_CODE = 1823
+        const val APP_VERSION = "8.30"
+        const val APP_VERSION_CODE = 1830
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -143,6 +143,9 @@ class OverlayService : LifecycleService() {
         const val EXTRA_SHOW_SHIELD_DECISION_OVERLAY = "extra_show_shield_decision_overlay"
         const val EXTRA_ENABLE_HP_TRACKING = "extra_enable_hp_tracking"
         const val EXTRA_HIDE_DAMAGE_PERCENTS = "extra_hide_damage_percents"
+        const val EXTRA_HUD_DAMAGE_DISPLAY_MODE = "extra_hud_damage_display_mode"
+        const val EXTRA_SHIELD_CARD_DAMAGE_MODE = "extra_shield_card_damage_mode"
+        const val EXTRA_ENABLE_DYNAMIC_KO_HIGHLIGHT = "extra_enable_dynamic_ko_highlight"
         const val EXTRA_ENABLE_ENERGY_TRACKING = "extra_enable_energy_tracking"
         const val EXTRA_FAST_DETECT_TURN_OFFSET = "extra_fast_detect_turn_offset"
         const val EXTRA_CHARGE_CIRCLE_PRIORITY_MODE = "extra_charge_circle_priority_mode"
@@ -190,6 +193,16 @@ class OverlayService : LifecycleService() {
         const val DEFAULT_COMPACT_HUD_TOOLBAR_MODE = "auto" // "auto" | "always" | "hidden"
         const val PREFS_KEY_HIDE_DAMAGE_PERCENTS = "gbl_hide_damage_percents"
         const val DEFAULT_HIDE_DAMAGE_PERCENTS = false
+        const val HUD_DAMAGE_MODE_EXACT = "exact_pct"
+        const val HUD_DAMAGE_MODE_DOTS = "color_coded"
+        const val HUD_DAMAGE_MODE_COUNTS = "counts_only"
+        const val SHIELD_CARD_MODE_MATCH = "match_hud"
+        const val PREFS_KEY_HUD_DAMAGE_DISPLAY_MODE = "gbl_hud_damage_display_mode"
+        const val DEFAULT_HUD_DAMAGE_DISPLAY_MODE = HUD_DAMAGE_MODE_DOTS
+        const val PREFS_KEY_SHIELD_CARD_DAMAGE_MODE = "gbl_shield_card_damage_mode"
+        const val DEFAULT_SHIELD_CARD_DAMAGE_MODE = SHIELD_CARD_MODE_MATCH
+        const val PREFS_KEY_ENABLE_DYNAMIC_KO_HIGHLIGHT = "gbl_enable_dynamic_ko_highlight"
+        const val DEFAULT_ENABLE_DYNAMIC_KO_HIGHLIGHT = true
         const val PREFS_KEY_LOG_ONLY_STEALTH_MODE = "gbl_log_only_stealth_mode"
         const val DEFAULT_LOG_ONLY_STEALTH_MODE = false
         const val PREFS_KEY_ENABLE_HP_TRACKING = "enable_hp_tracking"
@@ -1758,6 +1771,78 @@ class OverlayService : LifecycleService() {
         @Volatile var activeCompactHudShowPacing: Boolean = DEFAULT_COMPACT_HUD_SHOW_PACING
         @Volatile var activeCompactHudToolbarMode: String = DEFAULT_COMPACT_HUD_TOOLBAR_MODE
         @Volatile var activeHideDamagePercents: Boolean = DEFAULT_HIDE_DAMAGE_PERCENTS
+        @Volatile var activeHudDamageDisplayMode: String = DEFAULT_HUD_DAMAGE_DISPLAY_MODE
+        @Volatile var activeShieldCardDamageMode: String = DEFAULT_SHIELD_CARD_DAMAGE_MODE
+        @Volatile var activeEnableDynamicKoHighlight: Boolean = DEFAULT_ENABLE_DYNAMIC_KO_HIGHLIGHT
+
+        fun normalizeHudDamageDisplayModeStatic(raw: String?): String {
+            return when (raw?.trim()?.lowercase()) {
+                "exact_pct", "full", "tier1" -> HUD_DAMAGE_MODE_EXACT
+                "counts_only", "off", "none", "tier3" -> HUD_DAMAGE_MODE_COUNTS
+                "color_coded", "dots", "tier2" -> HUD_DAMAGE_MODE_DOTS
+                else -> DEFAULT_HUD_DAMAGE_DISPLAY_MODE
+            }
+        }
+
+        fun normalizeShieldCardDamageModeStatic(raw: String?): String {
+            return when (raw?.trim()?.lowercase()) {
+                "exact_pct", "full", "tier1" -> HUD_DAMAGE_MODE_EXACT
+                "color_coded", "dots", "tier2" -> HUD_DAMAGE_MODE_DOTS
+                "counts_only", "off", "none", "tier3" -> HUD_DAMAGE_MODE_COUNTS
+                else -> SHIELD_CARD_MODE_MATCH
+            }
+        }
+
+        fun ensureHudDamageModeInitializedStatic(prefs: SharedPreferences): String {
+            if (prefs.contains(PREFS_KEY_HUD_DAMAGE_DISPLAY_MODE)) {
+                return normalizeHudDamageDisplayModeStatic(
+                    prefs.getString(PREFS_KEY_HUD_DAMAGE_DISPLAY_MODE, DEFAULT_HUD_DAMAGE_DISPLAY_MODE)
+                )
+            }
+            val resolved = if (prefs.contains(PREFS_KEY_HIDE_DAMAGE_PERCENTS)) {
+                if (prefs.getBoolean(PREFS_KEY_HIDE_DAMAGE_PERCENTS, false)) {
+                    HUD_DAMAGE_MODE_COUNTS
+                } else {
+                    HUD_DAMAGE_MODE_EXACT
+                }
+            } else {
+                val isExistingInstall = prefs.contains(PREFS_KEY_V602_SCANNER_DEFAULTS_MIGRATED) ||
+                    prefs.contains(PREFS_KEY_V702_OVERLAY_TRANSPARENCY_MIGRATED) ||
+                    prefs.contains(PREFS_KEY_INSTALLED_VERSION_CODE) ||
+                    prefs.contains("gbl_selected_preset_id") ||
+                    prefs.contains("overlay_scale_pct") ||
+                    prefs.contains(PREFS_KEY_OVERLAY_HUD_MODE) ||
+                    prefs.contains(PREFS_KEY_APP_THEME_ID) ||
+                    prefs.contains(PREFS_KEY_PERSISTENT_TEAMS)
+                if (isExistingInstall) HUD_DAMAGE_MODE_EXACT else DEFAULT_HUD_DAMAGE_DISPLAY_MODE
+            }
+            prefs.edit()
+                .putString(PREFS_KEY_HUD_DAMAGE_DISPLAY_MODE, resolved)
+                .putBoolean(PREFS_KEY_HIDE_DAMAGE_PERCENTS, resolved == HUD_DAMAGE_MODE_COUNTS)
+                .apply()
+            return resolved
+        }
+
+        fun resolveHudDamageDisplayModeStatic(prefs: SharedPreferences): String {
+            return ensureHudDamageModeInitializedStatic(prefs)
+        }
+
+        fun resolveShieldCardDamageModeStatic(prefs: SharedPreferences): String {
+            return normalizeShieldCardDamageModeStatic(
+                prefs.getString(PREFS_KEY_SHIELD_CARD_DAMAGE_MODE, DEFAULT_SHIELD_CARD_DAMAGE_MODE)
+            )
+        }
+
+        fun persistHudDamageDisplayModeStatic(prefs: SharedPreferences, mode: String, editor: SharedPreferences.Editor? = null): String {
+            val norm = normalizeHudDamageDisplayModeStatic(mode)
+            val ed = editor ?: prefs.edit()
+            ed.putString(PREFS_KEY_HUD_DAMAGE_DISPLAY_MODE, norm)
+            ed.putBoolean(PREFS_KEY_HIDE_DAMAGE_PERCENTS, norm == HUD_DAMAGE_MODE_COUNTS)
+            if (editor == null) ed.apply()
+            activeHudDamageDisplayMode = norm
+            activeHideDamagePercents = (norm == HUD_DAMAGE_MODE_COUNTS)
+            return norm
+        }
 
         fun resolveCompactStripSubFlagsStatic(prefs: SharedPreferences): Pair<Boolean, Boolean> {
             val legacyCoach = prefs.getBoolean(PREFS_KEY_COMPACT_HUD_SHOW_COACH, DEFAULT_COMPACT_HUD_SHOW_COACH)
@@ -1934,7 +2019,10 @@ class OverlayService : LifecycleService() {
             activeCompactHudShowPacing = prefs.getBoolean(PREFS_KEY_COMPACT_HUD_SHOW_PACING, DEFAULT_COMPACT_HUD_SHOW_PACING)
             activeCompactHudToolbarMode = (prefs.getString(PREFS_KEY_COMPACT_HUD_TOOLBAR_MODE, DEFAULT_COMPACT_HUD_TOOLBAR_MODE) ?: DEFAULT_COMPACT_HUD_TOOLBAR_MODE)
                 .lowercase().let { if (it == "always" || it == "hidden") it else "auto" }
-            activeHideDamagePercents = prefs.getBoolean(PREFS_KEY_HIDE_DAMAGE_PERCENTS, DEFAULT_HIDE_DAMAGE_PERCENTS)
+            activeHudDamageDisplayMode = resolveHudDamageDisplayModeStatic(prefs)
+            activeShieldCardDamageMode = resolveShieldCardDamageModeStatic(prefs)
+            activeEnableDynamicKoHighlight = prefs.getBoolean(PREFS_KEY_ENABLE_DYNAMIC_KO_HIGHLIGHT, DEFAULT_ENABLE_DYNAMIC_KO_HIGHLIGHT)
+            activeHideDamagePercents = (activeHudDamageDisplayMode == HUD_DAMAGE_MODE_COUNTS)
             activeGblMetaLogWeightPct = prefs.getInt(PREFS_KEY_GBL_META_LOG_WEIGHT_PCT, DEFAULT_GBL_META_LOG_WEIGHT_PCT).coerceIn(0, 100)
             activeShow6MetaLogWeightPct = prefs.getInt(PREFS_KEY_SHOW6_META_LOG_WEIGHT_PCT, DEFAULT_SHOW6_META_LOG_WEIGHT_PCT).coerceIn(0, 100)
             activeGblMetaDecayFactor = prefs.getFloat(PREFS_KEY_GBL_META_DECAY_FACTOR, DEFAULT_GBL_META_DECAY_FACTOR).coerceIn(0.0f, 0.25f)
@@ -4032,6 +4120,9 @@ class OverlayService : LifecycleService() {
     internal var currentLayoutMode = "option1"
     internal var oppCountMode = "my_fasts"
     internal var hideDamagePercents: Boolean = DEFAULT_HIDE_DAMAGE_PERCENTS
+    internal var hudDamageDisplayMode: String = DEFAULT_HUD_DAMAGE_DISPLAY_MODE
+    internal var shieldCardDamageMode: String = DEFAULT_SHIELD_CARD_DAMAGE_MODE
+    internal var enableDynamicKoHighlight: Boolean = DEFAULT_ENABLE_DYNAMIC_KO_HIGHLIGHT
     internal var enable4ChargedMoves = false
     internal var disableBattleToasts = false
     internal var showTacticalRecommendations = true
@@ -4092,7 +4183,7 @@ class OverlayService : LifecycleService() {
         val effBackline = compactHudShowBackline && unlocked
         val effShowCoach = effStripPacing || effBackline
         val json = "{\"showOppAttacks\":$compactHudShowOppAttacks,\"showMyAttacks\":$compactHudShowMyAttacks,\"showCoach\":$effShowCoach,\"showStripPacing\":$effStripPacing,\"showBackline\":$effBackline,\"showMatrix\":$compactHudShowMatrix,\"showPacing\":$compactHudShowPacing,\"toolbarMode\":\"$tb\"}"
-        return "if (window.setLiveHudMode) setLiveHudMode('$overlayHudMode'); if (window.setCompactHudShowMatrix) setCompactHudShowMatrix($compactHudShowMatrix); if (window.setCompactHudConfig) setCompactHudConfig($json); if (window.setHideDamagePercents) setHideDamagePercents($hideDamagePercents);"
+        return "if (window.setLiveHudMode) setLiveHudMode('$overlayHudMode'); if (window.setCompactHudShowMatrix) setCompactHudShowMatrix($compactHudShowMatrix); if (window.setCompactHudConfig) setCompactHudConfig($json); if (window.setHudDamageDisplayMode) setHudDamageDisplayMode('$hudDamageDisplayMode'); if (window.setShieldCardDamageMode) setShieldCardDamageMode('$shieldCardDamageMode'); if (window.setEnableDynamicKoHighlight) setEnableDynamicKoHighlight($enableDynamicKoHighlight);"
     }
 
     internal fun syncCompactHudFieldsFromIntentOrPrefs(intent: Intent?) {
@@ -4142,6 +4233,49 @@ class OverlayService : LifecycleService() {
             prefs.getString(PREFS_KEY_COMPACT_HUD_TOOLBAR_MODE, DEFAULT_COMPACT_HUD_TOOLBAR_MODE) ?: DEFAULT_COMPACT_HUD_TOOLBAR_MODE
         }
         compactHudToolbarMode = rawTb.lowercase().let { if (it == "always" || it == "hidden") it else "auto" }
+    }
+
+    internal fun syncDamageDisplaySettingsFromIntent(intent: Intent?, pushToWebView: Boolean = true) {
+        val resolvedMode = when {
+            intent?.hasExtra(EXTRA_HUD_DAMAGE_DISPLAY_MODE) == true -> {
+                normalizeHudDamageDisplayModeStatic(intent.getStringExtra(EXTRA_HUD_DAMAGE_DISPLAY_MODE))
+            }
+            intent?.hasExtra(EXTRA_HIDE_DAMAGE_PERCENTS) == true -> {
+                if (intent.getBooleanExtra(EXTRA_HIDE_DAMAGE_PERCENTS, false)) {
+                    HUD_DAMAGE_MODE_COUNTS
+                } else {
+                    HUD_DAMAGE_MODE_EXACT
+                }
+            }
+            else -> resolveHudDamageDisplayModeStatic(prefs)
+        }
+        hudDamageDisplayMode = resolvedMode
+        hideDamagePercents = (resolvedMode == HUD_DAMAGE_MODE_COUNTS)
+        activeHudDamageDisplayMode = hudDamageDisplayMode
+        activeHideDamagePercents = hideDamagePercents
+
+        shieldCardDamageMode = if (intent?.hasExtra(EXTRA_SHIELD_CARD_DAMAGE_MODE) == true) {
+            normalizeShieldCardDamageModeStatic(intent.getStringExtra(EXTRA_SHIELD_CARD_DAMAGE_MODE))
+        } else {
+            resolveShieldCardDamageModeStatic(prefs)
+        }
+        activeShieldCardDamageMode = shieldCardDamageMode
+
+        enableDynamicKoHighlight = if (intent?.hasExtra(EXTRA_ENABLE_DYNAMIC_KO_HIGHLIGHT) == true) {
+            intent.getBooleanExtra(EXTRA_ENABLE_DYNAMIC_KO_HIGHLIGHT, DEFAULT_ENABLE_DYNAMIC_KO_HIGHLIGHT)
+        } else {
+            prefs.getBoolean(PREFS_KEY_ENABLE_DYNAMIC_KO_HIGHLIGHT, DEFAULT_ENABLE_DYNAMIC_KO_HIGHLIGHT)
+        }
+        activeEnableDynamicKoHighlight = enableDynamicKoHighlight
+
+        if (pushToWebView) {
+            overlayView?.evaluateJavascript(
+                "if (window.setHudDamageDisplayMode) setHudDamageDisplayMode('$hudDamageDisplayMode'); " +
+                    "if (window.setShieldCardDamageMode) setShieldCardDamageMode('$shieldCardDamageMode'); " +
+                    "if (window.setEnableDynamicKoHighlight) setEnableDynamicKoHighlight($enableDynamicKoHighlight);",
+                null
+            )
+        }
     }
     internal var overlayScalePct = 78
     internal var overlayTransparencyPct = 50
@@ -7280,6 +7414,7 @@ class OverlayService : LifecycleService() {
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         mediaProjectionManager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         prefs = getSharedPreferences("gbl_overlay_prefs", Context.MODE_PRIVATE)
+        ensureHudDamageModeInitializedStatic(prefs)
         runV602ScannerDefaultsMigrationStatic(prefs)
         runV702OverlayTransparencyMigrationStatic(prefs)
         if (!hasValidScreenNameStatic(prefs)) {
@@ -7287,7 +7422,7 @@ class OverlayService : LifecycleService() {
             runV773MegaStandardTeamMergeMigrationStatic(prefs, gson)
         }
         oppCountMode = prefs.getString("opp_count_mode", "my_fasts") ?: "my_fasts"
-        hideDamagePercents = prefs.getBoolean(PREFS_KEY_HIDE_DAMAGE_PERCENTS, DEFAULT_HIDE_DAMAGE_PERCENTS)
+        syncDamageDisplaySettingsFromIntent(null, pushToWebView = false)
         enable4ChargedMoves = prefs.getBoolean(PREFS_KEY_ENABLE_4_CHARGED_MOVES, false)
         disableBattleToasts = prefs.getBoolean(PREFS_KEY_DISABLE_BATTLE_TOASTS, false)
         showTacticalRecommendations = prefs.getBoolean(PREFS_KEY_SHOW_TACTICAL_RECOMMENDATIONS, true)
@@ -8564,13 +8699,7 @@ class OverlayService : LifecycleService() {
                 } ?: run {
                     oppCountMode = prefs.getString("opp_count_mode", "my_fasts") ?: "my_fasts"
                 }
-                hideDamagePercents = if (intent?.hasExtra(EXTRA_HIDE_DAMAGE_PERCENTS) == true) {
-                    intent.getBooleanExtra(EXTRA_HIDE_DAMAGE_PERCENTS, DEFAULT_HIDE_DAMAGE_PERCENTS)
-                } else {
-                    prefs.getBoolean(PREFS_KEY_HIDE_DAMAGE_PERCENTS, hideDamagePercents)
-                }
-                activeHideDamagePercents = hideDamagePercents
-                overlayView?.evaluateJavascript("if (window.setHideDamagePercents) setHideDamagePercents($hideDamagePercents);", null)
+                syncDamageDisplaySettingsFromIntent(intent, pushToWebView = true)
                 val startScalePct = intent?.getIntExtra(
                     EXTRA_OVERLAY_SCALE_PCT,
                     prefs.getInt("overlay_scale_pct", 78)
@@ -8769,13 +8898,7 @@ class OverlayService : LifecycleService() {
                 } else {
                     oppCountMode = prefs.getString("opp_count_mode", oppCountMode) ?: oppCountMode
                 }
-                if (intent?.hasExtra(EXTRA_HIDE_DAMAGE_PERCENTS) == true) {
-                    hideDamagePercents = intent.getBooleanExtra(EXTRA_HIDE_DAMAGE_PERCENTS, DEFAULT_HIDE_DAMAGE_PERCENTS)
-                } else {
-                    hideDamagePercents = prefs.getBoolean(PREFS_KEY_HIDE_DAMAGE_PERCENTS, hideDamagePercents)
-                }
-                activeHideDamagePercents = hideDamagePercents
-                overlayView?.evaluateJavascript("if (window.setHideDamagePercents) setHideDamagePercents($hideDamagePercents);", null)
+                syncDamageDisplaySettingsFromIntent(intent, pushToWebView = true)
                 if (intent?.hasExtra(EXTRA_ENABLE_4_CHARGED_MOVES) == true) {
                     enable4ChargedMoves = intent.getBooleanExtra(EXTRA_ENABLE_4_CHARGED_MOVES, false)
                 } else {
@@ -25469,6 +25592,7 @@ class OverlayService : LifecycleService() {
         isHeadlessReplayInstance = true
         if (sharedPrefs != null) {
             prefs = sharedPrefs
+            syncDamageDisplaySettingsFromIntent(null, pushToWebView = false)
         }
         partyScanLockedMegaOverride = null
         activeBattleMegaOverride = null
@@ -26434,6 +26558,9 @@ class OverlayService : LifecycleService() {
                 "enableHpTracking" to enableHpTracking,
                 "enableEnergyTracking" to enableEnergyTracking,
                 "hideDamagePercents" to hideDamagePercents,
+                "hudDamageDisplayMode" to hudDamageDisplayMode,
+                "shieldCardDamageMode" to shieldCardDamageMode,
+                "enableDynamicKoHighlight" to enableDynamicKoHighlight,
                 "fastDetectTurnOffset" to fastDetectTurnOffset,
                 "oppFastMoveStatus" to "unconfirmed",
                 "oppShadowEligible" to true,
@@ -28272,8 +28399,17 @@ class OverlayService : LifecycleService() {
             "oppFastMoveConfirmed" to oppFastMoveConfirmed.getOrElse(activeOppSlotSafe) { false },
             "confirmedOppChargedMoves" to activeOppConfirmedSet.toList(),
             "userFastTelemetry" to userFastTelemetry,
+            "oppFastDmgPct" to oppFastDmgPct,
+            "oppFastExactDmgPct" to (kotlin.math.round(oppFastExactWithBp * 10.0) / 10.0),
+            "userFastDmgPct" to userFastDmgPct,
+            "userFastExactDmgPct" to (kotlin.math.round(userFastExactWithBp * 10.0) / 10.0),
+            "isCutsceneActive" to (pendingChargedAttackActor.isNotEmpty() || isAttackIncomingPromptActive),
+            "hpDynamicKoReady" to (enableHpTracking && !isWaitingForOpponent && pendingChargedAttackActor.isEmpty()),
             "oppCountMode" to oppCountMode,
             "hideDamagePercents" to hideDamagePercents,
+            "hudDamageDisplayMode" to hudDamageDisplayMode,
+            "shieldCardDamageMode" to shieldCardDamageMode,
+            "enableDynamicKoHighlight" to enableDynamicKoHighlight,
             "enable4ChargedMoves" to enable4ChargedMoves,
             "fastDetectTurnOffset" to fastDetectTurnOffset,
             "overlayTransparencyPct" to overlayTransparencyPct,

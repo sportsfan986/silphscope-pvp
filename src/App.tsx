@@ -539,6 +539,28 @@ export default function App() {
         deletedBuiltPokemonIds: ctx.deletedBuiltPokemonIds || [],
         appThemeId: ctx.appThemeId || DEFAULT_APP_THEME_ID,
         showThemeWatermark: Boolean(ctx.showThemeWatermark),
+        hudDamageDisplayMode: (() => {
+          try {
+            return localStorage.getItem('gbl_hud_damage_display_mode') || undefined;
+          } catch {
+            return undefined;
+          }
+        })(),
+        shieldCardDamageMode: (() => {
+          try {
+            return localStorage.getItem('gbl_shield_card_damage_mode') || undefined;
+          } catch {
+            return undefined;
+          }
+        })(),
+        enableDynamicKoHighlight: (() => {
+          try {
+            const raw = localStorage.getItem('gbl_enable_dynamic_ko_highlight');
+            return raw === null ? undefined : raw !== 'false';
+          } catch {
+            return undefined;
+          }
+        })(),
         currentUserElo: ctx.currentUserElo ?? null,
         localSettingsUpdatedAtMs,
         forceFullPull: Boolean(opts?.forceFullPull)
@@ -1239,11 +1261,21 @@ export default function App() {
     } catch {}
   };
 
+  const writeSharedHudDamageCookies = (dmgMode: string, shieldMode: string, dynKoOn: boolean) => {
+    try {
+      const dom = window.location.hostname.endsWith('silphscopepvp.com') ? '; domain=.silphscopepvp.com' : '';
+      const sec = window.location.protocol === 'https:' ? '; Secure' : '';
+      document.cookie = `sspvp_hud_dmg=${encodeURIComponent(dmgMode)}; path=/; max-age=31536000; SameSite=Lax${dom}${sec}`;
+      document.cookie = `sspvp_shield_dmg=${encodeURIComponent(shieldMode)}; path=/; max-age=31536000; SameSite=Lax${dom}${sec}`;
+      document.cookie = `sspvp_dyn_ko=${dynKoOn ? '1' : '0'}; path=/; max-age=31536000; SameSite=Lax${dom}${sec}`;
+    } catch {}
+  };
+
   const clearSharedThemeCookies = () => {
     try {
       const dom = window.location.hostname.endsWith('silphscopepvp.com') ? '; domain=.silphscopepvp.com' : '';
       const sec = window.location.protocol === 'https:' ? '; Secure' : '';
-      ['sspvp_theme', 'sspvp_watermark'].forEach((ck) => {
+      ['sspvp_theme', 'sspvp_watermark', 'sspvp_hud_dmg', 'sspvp_shield_dmg', 'sspvp_dyn_ko'].forEach((ck) => {
         document.cookie = `${ck}=; path=/; max-age=0; SameSite=Lax${dom}${sec}`;
         document.cookie = `${ck}=; path=/; max-age=0; SameSite=Lax${sec}`;
       });
@@ -1340,6 +1372,50 @@ export default function App() {
       try {
         localStorage.setItem('gbl_show_theme_watermark', String(nextWm));
       } catch {}
+      changed = true;
+    }
+    let nextDmgMode = localStorage.getItem('gbl_hud_damage_display_mode') || '';
+    let nextShieldDmgMode = localStorage.getItem('gbl_shield_card_damage_mode') || 'match_hud';
+    let nextDynKo = localStorage.getItem('gbl_enable_dynamic_ko_highlight') !== 'false';
+    let dmgChanged = false;
+    if (Object.prototype.hasOwnProperty.call(pulledSettings, 'S:gbl_hud_damage_display_mode')) {
+      const rawDmg = String(pulledSettings['S:gbl_hud_damage_display_mode'] || '').trim().toLowerCase();
+      nextDmgMode =
+        rawDmg === 'exact_pct' || rawDmg === 'full' || rawDmg === 'tier1'
+          ? 'exact_pct'
+          : rawDmg === 'counts_only' || rawDmg === 'off' || rawDmg === 'tier3'
+            ? 'counts_only'
+            : 'color_coded';
+      try {
+        localStorage.setItem('gbl_hud_damage_display_mode', nextDmgMode);
+      } catch {}
+      dmgChanged = true;
+    } else if (Object.prototype.hasOwnProperty.call(pulledSettings, 'B:gbl_hide_damage_percents')) {
+      const rawHide = String(pulledSettings['B:gbl_hide_damage_percents'] || '').trim().toLowerCase();
+      nextDmgMode = rawHide === 'true' || rawHide === '1' ? 'counts_only' : 'exact_pct';
+      try {
+        localStorage.setItem('gbl_hud_damage_display_mode', nextDmgMode);
+      } catch {}
+      dmgChanged = true;
+    }
+    if (Object.prototype.hasOwnProperty.call(pulledSettings, 'S:gbl_shield_card_damage_mode')) {
+      const rawSd = String(pulledSettings['S:gbl_shield_card_damage_mode'] || '').trim().toLowerCase();
+      nextShieldDmgMode = ['exact_pct', 'color_coded', 'counts_only', 'match_hud'].includes(rawSd) ? rawSd : 'match_hud';
+      try {
+        localStorage.setItem('gbl_shield_card_damage_mode', nextShieldDmgMode);
+      } catch {}
+      dmgChanged = true;
+    }
+    if (Object.prototype.hasOwnProperty.call(pulledSettings, 'B:gbl_enable_dynamic_ko_highlight')) {
+      const rawKo = String(pulledSettings['B:gbl_enable_dynamic_ko_highlight'] || '').trim().toLowerCase();
+      nextDynKo = rawKo !== 'false' && rawKo !== '0';
+      try {
+        localStorage.setItem('gbl_enable_dynamic_ko_highlight', String(nextDynKo));
+      } catch {}
+      dmgChanged = true;
+    }
+    if (dmgChanged) {
+      writeSharedHudDamageCookies(nextDmgMode || 'color_coded', nextShieldDmgMode, nextDynKo);
       changed = true;
     }
     if (changed) {
@@ -15077,7 +15153,7 @@ export default function App() {
           color: activeTheme.textSecondaryHex
         }}
       >
-        SilphScope PvP v8.23 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
+        SilphScope PvP v8.30 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
       </footer>
         </>
       )}

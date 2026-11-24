@@ -81,6 +81,9 @@ export interface UnifiedD1VaultSyncParams {
   deletedBuiltPokemonIds: string[];
   appThemeId: string;
   showThemeWatermark: boolean;
+  hudDamageDisplayMode?: string;
+  shieldCardDamageMode?: string;
+  enableDynamicKoHighlight?: boolean;
   currentUserElo: number | null;
   localSettingsUpdatedAtMs: number;
   forceFullPull?: boolean;
@@ -425,6 +428,18 @@ export async function executeUnifiedD1VaultSync(
     ? {
         'S:gbl_app_theme_id': params.appThemeId,
         'B:gbl_show_theme_watermark': params.showThemeWatermark ? 'true' : 'false',
+        ...(params.hudDamageDisplayMode
+          ? {
+              'S:gbl_hud_damage_display_mode': params.hudDamageDisplayMode,
+              'B:gbl_hide_damage_percents': params.hudDamageDisplayMode === 'counts_only' ? 'true' : 'false'
+            }
+          : {}),
+        ...(params.shieldCardDamageMode
+          ? { 'S:gbl_shield_card_damage_mode': params.shieldCardDamageMode }
+          : {}),
+        ...(typeof params.enableDynamicKoHighlight === 'boolean'
+          ? { 'B:gbl_enable_dynamic_ko_highlight': params.enableDynamicKoHighlight ? 'true' : 'false' }
+          : {}),
         [`S:${CURRENT_USER_ELO_STORAGE_KEY}`]:
           params.currentUserElo !== null ? String(params.currentUserElo) : ''
       }

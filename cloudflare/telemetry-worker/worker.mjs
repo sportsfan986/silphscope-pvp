@@ -6486,6 +6486,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
           <button type="button" id="cmp-chip-matrix" onclick="toggleReplayCompactChip('showMatrix')" title="Toggle 3x3 Asymmetric Matchup Matrix">📊 Matrix</button>
           <button type="button" id="cmp-chip-pacing" onclick="toggleReplayCompactChip('showPacing')" title="Toggle Swap Clocks & CMP Pacing Badges">⏱️ Swap/CMP</button>
           <button type="button" id="cmp-chip-toolbar" onclick="cycleReplayCompactToolbar()" title="Cycle Action Toolbar Mode (Auto / Always / Hidden)">🎥 Bar: Auto</button>
+          <button type="button" id="cmp-chip-dmg" onclick="cycleWatchDmgMode()" class="active" title="Cycle 3-Tier HUD Damage Display (● Colored Dots / Full % / Counts Only)">🎨 Dmg: ● Dots</button>
           <button type="button" id="cmp-chip-shield" onclick="toggleShieldHud()" class="${(shareInfo.userTier || 'pro') !== 'free' && (shareInfo.userTier || 'pro') !== 'comp' ? 'active' : ''}" title="Toggle Attack Incoming! Shield Decision Card">${(shareInfo.userTier || 'pro') !== 'free' && (shareInfo.userTier || 'pro') !== 'comp' ? '🛡️ Shield' : '🔒 Shield'}</button>
           <button type="button" id="cmp-chip-legacy" onclick="toggleLegacyCoachReplay()" style="display:none" title="Toggle original recorded AI Tactical Coach calls from this legacy replay">🕰️ Legacy AI</button>
           <button type="button" id="cmp-btn-share" onclick="shareCurrentReplayMoment(this)" style="border-color:rgba(56,189,248,0.55);color:#bae6fd" title="Copy Shareable Link with This Real-Time Compact HUD Config">🔗 Share HUD</button>
@@ -6503,6 +6504,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
             <button onclick="setHudMode('compact')" id="mode-compact">COMPACT</button>
             <button onclick="setHudMode('diag')" id="mode-diag">DIAG</button>
             <button onclick="setHudMode('off')" id="mode-off">HUD OFF</button>
+            <button type="button" onclick="cycleWatchDmgMode()" id="btn-watch-dmg-mode" class="active" title="Cycle 3-Tier HUD Damage Display (● Colored Dots / Full % / Counts Only)">🎨 Dmg: ● Dots</button>
             <button onclick="toggleHudPos()" id="btn-pos" title="Move HUD Top/Bottom">⬆️ Top</button>
             <button onclick="setSpeed(0.25)" id="spd-025">0.25x</button>
             <button onclick="toggleShieldHud()" id="btn-shield-hud" class="${(shareInfo.userTier || 'pro') !== 'free' && (shareInfo.userTier || 'pro') !== 'comp' ? 'active' : ''}">${(shareInfo.userTier || 'pro') !== 'free' && (shareInfo.userTier || 'pro') !== 'comp' ? '🛡️ Shield: ON' : '🔒 Shield'}</button>
@@ -6630,6 +6632,32 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
         return m && m[1] ? decodeURIComponent(m[1]).trim() : '';
       } catch (_) { return ''; }
     }
+    function normalizeWatchDmgMode(raw) {
+      const s = String(raw || '').trim().toLowerCase();
+      if (s === 'full' || s === 'exact_pct' || s === 'tier1') return 'exact_pct';
+      if (s === 'off' || s === 'none' || s === 'counts_only' || s === 'tier3') return 'counts_only';
+      return 'color_coded';
+    }
+    function resolveInitialWatchDmgMode() {
+      const qpDmg = (initParams.get('dmg') || '').trim();
+      if (qpDmg) return normalizeWatchDmgMode(qpDmg);
+      const hasSignedSession = Boolean(
+        readWatchCookie('sspvp_vault_session') ||
+        localStorage.getItem('sspvp_vault_session') ||
+        readWatchCookie('sspvp_vault_user')
+      );
+      if (hasSignedSession) {
+        const ckDmg = readWatchCookie('sspvp_hud_dmg') || localStorage.getItem('gbl_hud_damage_display_mode') || '';
+        if (ckDmg) return normalizeWatchDmgMode(ckDmg);
+      }
+      return 'color_coded';
+    }
+    let watchDmgMode = resolveInitialWatchDmgMode();
+    let watchShieldDmgMode = (() => {
+      const raw = (readWatchCookie('sspvp_shield_dmg') || localStorage.getItem('gbl_shield_card_damage_mode') || 'match_hud').trim().toLowerCase();
+      return ['match_hud', 'exact_pct', 'color_coded', 'counts_only'].includes(raw) ? raw : 'match_hud';
+    })();
+    let watchDynamicKo = (readWatchCookie('sspvp_dyn_ko') !== '0' && localStorage.getItem('gbl_enable_dynamic_ko_highlight') !== 'false');
     function normalizeWatchThemeId(raw) {
       const c = String(raw || '').trim();
       if (!c || c === 'amoled_cyan' || c === 'amoled_matrix' || c === 'slate') return DEFAULT_WATCH_THEME_ID;
@@ -6972,6 +7000,13 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       if (hudMode !== 'live') {
         qs.set('hud', hudMode);
       }
+      if (watchDmgMode === 'exact_pct') {
+        qs.set('dmg', 'full');
+      } else if (watchDmgMode === 'counts_only') {
+        qs.set('dmg', 'off');
+      } else if (initParams.has('dmg')) {
+        qs.set('dmg', 'dots');
+      }
       if (hudMode === 'compact') {
         const cmpList = [];
         if (compactHudConfig.showOppAttacks) cmpList.push('opp');
@@ -7014,6 +7049,32 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
         const nextPath = window.location.pathname + (qStr ? ('?' + qStr) : '');
         window.history.replaceState(null, '', nextPath);
       } catch (_) {}
+    }
+    function refreshWatchDmgButtonsUi() {
+      const label = watchDmgMode === 'exact_pct'
+        ? '📊 Dmg: Full %'
+        : (watchDmgMode === 'counts_only' ? '🔢 Dmg: Counts' : '🎨 Dmg: ● Dots');
+      const isAct = watchDmgMode !== 'counts_only';
+      ['btn-watch-dmg-mode', 'cmp-chip-dmg'].forEach(id => {
+        const b = document.getElementById(id);
+        if (b) {
+          b.textContent = label;
+          b.classList.toggle('active', isAct);
+        }
+      });
+    }
+    function cycleWatchDmgMode() {
+      const order = ['color_coded', 'exact_pct', 'counts_only'];
+      const nextIdx = (order.indexOf(watchDmgMode) + 1) % order.length;
+      watchDmgMode = order[nextIdx];
+      refreshWatchDmgButtonsUi();
+      try {
+        if (hudIframe.contentWindow && typeof hudIframe.contentWindow.setHudDamageDisplayMode === 'function') {
+          hudIframe.contentWindow.setHudDamageDisplayMode(watchDmgMode);
+        }
+      } catch (_) {}
+      syncUrlStateToAddressBar();
+      syncHudFrame();
     }
     function refreshShieldButtonsUi() {
       const btn = document.getElementById('btn-shield-hud');
@@ -7122,6 +7183,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
         const pName = isMovesDef ? 'Moves (Def)' : isMinimal ? 'Minimal' : isCoachMoves ? 'Strip+Opp' : isFullLite ? 'Full-Lite' : 'Custom';
         sumLbl.textContent = '🧩 Compact: ' + pName;
       }
+      refreshWatchDmgButtonsUi();
       refreshShieldButtonsUi();
       refreshLegacyCoachReplayButtonsUi();
     }
@@ -7252,6 +7314,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       }
       const layoutBtn = document.getElementById('btn-layout');
       if (layoutBtn) layoutBtn.textContent = sideBySide ? '📐 Side-by-Side: ON' : '📐 Side-by-Side: OFF';
+      refreshWatchDmgButtonsUi();
       refreshCompactCustomizerUi();
     }
     applyInitialWatchUiState();
@@ -7884,6 +7947,10 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
           lastBattleAvgHpScanMs: 2,
           enableHpTracking: true,
           enableEnergyTracking: true,
+          hudDamageDisplayMode: watchDmgMode,
+          hideDamagePercents: watchDmgMode === 'counts_only',
+          shieldCardDamageMode: watchShieldDmgMode,
+          enableDynamicKoHighlight: watchDynamicKo,
           oppFastMoveStatus: 'unconfirmed',
           confirmedOppChargedMoves: [],
           myMove1Summary: '—',
@@ -8708,6 +8775,16 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
         oppFastMoveConfirmed: actOpp.fastConfirmed,
         confirmedOppChargedMoves: activeOppSelection.confirmedAtFrame,
         userFastTelemetry,
+        oppFastExactDmgPct: Number(oppFastExactDmgPct.toFixed(1)),
+        oppFastDmgPct: Math.round(oppFastExactDmgPct),
+        userFastExactDmgPct: Number(userFastExactDmgPct.toFixed(1)),
+        userFastDmgPct: Math.round(userFastExactDmgPct),
+        isCutsceneActive: Boolean(f.isCutsceneActive),
+        hpDynamicKoReady: Boolean(!f.isCutsceneActive),
+        hudDamageDisplayMode: watchDmgMode,
+        hideDamagePercents: watchDmgMode === 'counts_only',
+        shieldCardDamageMode: watchShieldDmgMode,
+        enableDynamicKoHighlight: watchDynamicKo,
         oppCountMode: 'my_fasts',
         enable4ChargedMoves: false,
         fastDetectTurnOffset: 0,
@@ -8901,6 +8978,15 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
         }
         if (typeof win.setCompactHudConfig === 'function') {
           win.setCompactHudConfig(compactHudConfig);
+        }
+        if (typeof win.setHudDamageDisplayMode === 'function') {
+          win.setHudDamageDisplayMode(watchDmgMode);
+        }
+        if (typeof win.setShieldCardDamageMode === 'function') {
+          win.setShieldCardDamageMode(watchShieldDmgMode);
+        }
+        if (typeof win.setEnableDynamicKoHighlight === 'function') {
+          win.setEnableDynamicKoHighlight(watchDynamicKo);
         }
         win.updateBattleData(payload);
         if (typeof win.setReplayHudMode === 'function') {
@@ -12647,7 +12733,7 @@ async function computeHmacSha256Hex(secret, payload) {
 }
 
 function renderDownloadLandingPage(origin, releaseInfo, apkDownloadUrl) {
-  const ver = escapeHtml(releaseInfo.versionName || 'v8.23');
+  const ver = escapeHtml(releaseInfo.versionName || 'v8.30');
   const size = escapeHtml(releaseInfo.assetSizeMb || '');
   const directHref = escapeHtml(apkDownloadUrl || '?direct=1');
   const dlWatermarkMap = buildWorkerWatermarkSvgMap();
@@ -13346,7 +13432,7 @@ self.addEventListener('fetch', (e) => {
           : 'https://api.github.com/repos/sportsfan986/silphscope-pvp/releases/latest';
         const ghHeaders = {
           Accept: 'application/vnd.github+json',
-          'User-Agent': 'SilphScope-PvP-Version-Check/8.23',
+          'User-Agent': 'SilphScope-PvP-Version-Check/8.30',
         };
         if (env.GITHUB_PUBLIC_READ_TOKEN) {
           ghHeaders.Authorization = `Bearer ${env.GITHUB_PUBLIC_READ_TOKEN}`;
@@ -13520,8 +13606,8 @@ self.addEventListener('fetch', (e) => {
         ? `https://github.com/sportsfan986/silphscope-pvp/releases/download/${encodeURIComponent(pinnedTag)}/silphscope-pvp-${encodeURIComponent(pinnedTag)}.apk`
         : 'https://github.com/sportsfan986/silphscope-pvp/releases/latest';
       const releaseInfo = {
-        versionName: 'v8.23',
-        releaseTitle: 'SilphScope PvP v8.23',
+        versionName: 'v8.30',
+        releaseTitle: 'SilphScope PvP v8.30',
         publishedAt: '',
         assetSizeMb: '',
       };

@@ -23,9 +23,24 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v8.30',
+    codename: '3-Tier HUD Damage Coaching Progression, Unified Shape Grammar & Leak-Free Optimal Throw Row',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Introduces the 3-Tier HUD Damage Coaching Progression (Tier 1 Full %, Tier 2 ● Colored Dots coaching default, Tier 3 Counts Only) backed by a unified 6-band shape+color system, Hybrid fast-move drain+chunk dots, High-Confidence Dynamic KO halos, a compact TIMING leak-free optimal throw strip above My Attacks, independent Shield Card overrides, D1 settings sync, and 3-way replay switchers.',
+    icon: '🎨',
+    accentColor: '#38BDF8',
+    highlights: [
+      '3-Tier HUD Coaching Progression (overlay.html, OverlayService.kt, MainActivity.kt, activity_main.xml): Full % (clean digits inside shapes + BP/BLK), ● Colored Dots (new coaching default; existing installs grandfathered), and Counts Only, plus Playstyle Presets & ? Legend dialog',
+      'Unified 6-Band Shape+Color System & Dynamic KO Halo (overlay.html, OverlayService.kt): Circles (<50%), Wide Diamonds (50–99%), Bullseye (100%+), ~58% inactive column dimming, and pulsing gold-white Dynamic KO rings (dmg >= live HP + 5%)',
+      'Hybrid Fast-Move Scale & Shield Card Override (overlay.html, OverlayService.kt, MainActivity.kt): Turn-normalized drain rate color + gold >=10% chunk ring, plus adaptive Shield Card with Match HUD / Full % / ● Dots / Counts Only override',
+      'Leak-Free Optimal Throw Timing Row (overlay.html): Compact green/amber/red numbered TIMING strip above My Attacks across live HUD, In-App Replay & Cloud DVR',
+      'Cloudflare D1 Sync & 3-Way Replay Switchers (GitHubCloudSync.kt, d1VaultSync.ts, App.tsx, worker.mjs): Syncs damage preferences & adds 3-way ?dmg=full|dots|off controls in In-App Replay and /watch/:shareId'
+    ]
+  },
+  {
     version: 'v8.23',
     codename: 'Non-Prescriptive Turn-Window Pacing, 1x/2x/3x/Long Haptics, @191s Audit Fixes & 2-Line Debrief',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Converts live Line-1 pacing & Cloud DVR replays to pure non-prescriptive turn windows (0F/1F/2F/Safe Farm + Opp Move Ready), re-gears haptics into a 4-step Long / 1x / 2x / 3x escalation ladder, fixes Disguise HP zeroing, loaded-opponent Clutch CMP KOs, and synthetic end-KO audit artifacts (schemaVer = 5), and upgrades the post-battle HUD card with Top-3 Win+Improvement reservation and a color-coded 2-line adaptive debrief.',
     icon: '⏱️',

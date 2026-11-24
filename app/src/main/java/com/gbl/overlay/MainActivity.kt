@@ -67,8 +67,16 @@ class MainActivity : AppCompatActivity() {
     private lateinit var pageHelp: android.view.View
     private lateinit var btnToggleOppCountBasis: Button
     private lateinit var textOppCountBasisDesc: TextView
-    private lateinit var btnToggleHideDamagePercents: Button
+    private lateinit var btnDmgTierFull: Button
+    private lateinit var btnDmgTierDots: Button
+    private lateinit var btnDmgTierCounts: Button
+    private lateinit var btnHudDamageLegend: Button
     private lateinit var textHideDamagePercentsDesc: TextView
+    private lateinit var rowDynamicKoHaloSetting: android.view.View
+    private lateinit var btnToggleDynamicKoHalo: Button
+    private lateinit var textDynamicKoHaloDesc: TextView
+    private lateinit var btnCycleShieldCardDamageMode: Button
+    private lateinit var textShieldCardDamageModeDesc: TextView
     private lateinit var btnToggleOppChargedMoves: Button
     private lateinit var textOppChargedMovesDesc: TextView
     private lateinit var btnToggleBattleToasts: Button
@@ -621,6 +629,7 @@ class MainActivity : AppCompatActivity() {
 
             OverlayService.appContext = applicationContext
             prefs = getSharedPreferences("gbl_overlay_prefs", Context.MODE_PRIVATE)
+            OverlayService.ensureHudDamageModeInitializedStatic(prefs)
             // v6.02: Run one-time optimal scanner defaults migration (HP=ON, Energy=ON, 2 samples, ±2% tol, 200ms lead, +1t offset, strict alt fast, 8% chip tol, 4.0s swap rollback)
             OverlayService.runV602ScannerDefaultsMigrationStatic(prefs)
             var didV761Merge = false
@@ -1486,7 +1495,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             if (::btnToggleOppCountBasis.isInitialized) updateOppCountBasisUi()
-            if (::btnToggleHideDamagePercents.isInitialized) updateHideDamagePercentsUi()
+            if (::btnDmgTierDots.isInitialized) updateHudDamageDisplayUi()
             if (::btnToggleOppChargedMoves.isInitialized) updateOppChargedMovesUi()
             if (::btnToggleBattleToasts.isInitialized) updateBattleToastsUi()
             if (::btnToggleTacticalRec.isInitialized) updateTacticalRecUi()
@@ -1556,8 +1565,16 @@ class MainActivity : AppCompatActivity() {
         pageHelp = findViewById(R.id.page_help)
         btnToggleOppCountBasis = findViewById(R.id.btn_toggle_opp_count_basis)
         textOppCountBasisDesc = findViewById(R.id.text_opp_count_basis_desc)
-        btnToggleHideDamagePercents = findViewById(R.id.btn_toggle_hide_damage_percents)
+        btnDmgTierFull = findViewById(R.id.btn_dmg_tier_full)
+        btnDmgTierDots = findViewById(R.id.btn_dmg_tier_dots)
+        btnDmgTierCounts = findViewById(R.id.btn_dmg_tier_counts)
+        btnHudDamageLegend = findViewById(R.id.btn_hud_damage_legend)
         textHideDamagePercentsDesc = findViewById(R.id.text_hide_damage_percents_desc)
+        rowDynamicKoHaloSetting = findViewById(R.id.row_dynamic_ko_halo_setting)
+        btnToggleDynamicKoHalo = findViewById(R.id.btn_toggle_dynamic_ko_halo)
+        textDynamicKoHaloDesc = findViewById(R.id.text_dynamic_ko_halo_desc)
+        btnCycleShieldCardDamageMode = findViewById(R.id.btn_cycle_shield_card_damage_mode)
+        textShieldCardDamageModeDesc = findViewById(R.id.text_shield_card_damage_mode_desc)
         btnToggleOppChargedMoves = findViewById(R.id.btn_toggle_opp_charged_moves)
         textOppChargedMovesDesc = findViewById(R.id.text_opp_charged_moves_desc)
         btnToggleBattleToasts = findViewById(R.id.btn_toggle_battle_toasts)
@@ -1975,7 +1992,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         updateOppCountBasisUi()
-        updateHideDamagePercentsUi()
+        updateHudDamageDisplayUi()
         updateOppChargedMovesUi()
         updateBattleToastsUi()
         updateTacticalRecUi()
@@ -2442,26 +2459,72 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        btnToggleHideDamagePercents.setOnClickListener {
-            val curHide = prefs.getBoolean(
-                OverlayService.PREFS_KEY_HIDE_DAMAGE_PERCENTS,
-                OverlayService.DEFAULT_HIDE_DAMAGE_PERCENTS
-            )
-            val nextHide = !curHide
-            prefs.edit()
-                .putBoolean(OverlayService.PREFS_KEY_HIDE_DAMAGE_PERCENTS, nextHide)
-                .putLong(OverlayService.PREFS_KEY_USER_SETTINGS_UPDATED_AT, System.currentTimeMillis())
-                .apply()
+        fun applyHudDamageTierSelection(nextMode: String) {
+            val ed = prefs.edit()
+            val normMode = OverlayService.persistHudDamageDisplayModeStatic(prefs, nextMode, ed)
+            ed.putLong(OverlayService.PREFS_KEY_USER_SETTINGS_UPDATED_AT, System.currentTimeMillis()).apply()
             OverlayService.syncTierThresholdsFromPrefs(prefs)
-            updateHideDamagePercentsUi()
+            updateHudDamageDisplayUi()
+            updatePlaystylePresetsUi()
             triggerTwoDeviceCloudSync(silent = true)
 
             if (isOverlayRunning) {
                 val updateIntent = Intent(this, OverlayService::class.java).apply {
                     action = OverlayService.ACTION_UPDATE_SETTINGS
-                    putExtra(OverlayService.EXTRA_HIDE_DAMAGE_PERCENTS, nextHide)
+                    putExtra(OverlayService.EXTRA_HUD_DAMAGE_DISPLAY_MODE, normMode)
+                    putExtra(OverlayService.EXTRA_HIDE_DAMAGE_PERCENTS, normMode == OverlayService.HUD_DAMAGE_MODE_COUNTS)
                 }
                 startService(updateIntent)
+            }
+        }
+
+        btnDmgTierFull.setOnClickListener { applyHudDamageTierSelection(OverlayService.HUD_DAMAGE_MODE_EXACT) }
+        btnDmgTierDots.setOnClickListener { applyHudDamageTierSelection(OverlayService.HUD_DAMAGE_MODE_DOTS) }
+        btnDmgTierCounts.setOnClickListener { applyHudDamageTierSelection(OverlayService.HUD_DAMAGE_MODE_COUNTS) }
+        btnHudDamageLegend.setOnClickListener { showHudDamageLegendDialog() }
+
+        btnToggleDynamicKoHalo.setOnClickListener {
+            val cur = prefs.getBoolean(
+                OverlayService.PREFS_KEY_ENABLE_DYNAMIC_KO_HIGHLIGHT,
+                OverlayService.DEFAULT_ENABLE_DYNAMIC_KO_HIGHLIGHT
+            )
+            val next = !cur
+            prefs.edit()
+                .putBoolean(OverlayService.PREFS_KEY_ENABLE_DYNAMIC_KO_HIGHLIGHT, next)
+                .putLong(OverlayService.PREFS_KEY_USER_SETTINGS_UPDATED_AT, System.currentTimeMillis())
+                .apply()
+            OverlayService.syncTierThresholdsFromPrefs(prefs)
+            updateHudDamageDisplayUi()
+            triggerTwoDeviceCloudSync(silent = true)
+            if (isOverlayRunning) {
+                startService(Intent(this, OverlayService::class.java).apply {
+                    action = OverlayService.ACTION_UPDATE_SETTINGS
+                    putExtra(OverlayService.EXTRA_ENABLE_DYNAMIC_KO_HIGHLIGHT, next)
+                })
+            }
+        }
+
+        btnCycleShieldCardDamageMode.setOnClickListener {
+            val order = listOf(
+                OverlayService.SHIELD_CARD_MODE_MATCH,
+                OverlayService.HUD_DAMAGE_MODE_EXACT,
+                OverlayService.HUD_DAMAGE_MODE_DOTS,
+                OverlayService.HUD_DAMAGE_MODE_COUNTS
+            )
+            val cur = OverlayService.resolveShieldCardDamageModeStatic(prefs)
+            val next = order[(order.indexOf(cur).takeIf { it >= 0 } ?: 0).plus(1) % order.size]
+            prefs.edit()
+                .putString(OverlayService.PREFS_KEY_SHIELD_CARD_DAMAGE_MODE, next)
+                .putLong(OverlayService.PREFS_KEY_USER_SETTINGS_UPDATED_AT, System.currentTimeMillis())
+                .apply()
+            OverlayService.syncTierThresholdsFromPrefs(prefs)
+            updateHudDamageDisplayUi()
+            triggerTwoDeviceCloudSync(silent = true)
+            if (isOverlayRunning) {
+                startService(Intent(this, OverlayService::class.java).apply {
+                    action = OverlayService.ACTION_UPDATE_SETTINGS
+                    putExtra(OverlayService.EXTRA_SHIELD_CARD_DAMAGE_MODE, next)
+                })
             }
         }
 
@@ -3208,7 +3271,7 @@ class MainActivity : AppCompatActivity() {
             btnPresetStealth = findViewById(R.id.btn_preset_stealth)
 
             btnPresetCompact?.setOnClickListener {
-                applyPlaystylePreset("📱 Compact HUD preset applied") {
+                applyPlaystylePreset("📱 Compact HUD (● Colored Dots) preset applied") {
                     putBoolean(OverlayService.PREFS_KEY_LOG_ONLY_STEALTH_MODE, false)
                     putString(OverlayService.PREFS_KEY_OVERLAY_HUD_MODE, "compact")
                     putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_OPP_ATTACKS, true)
@@ -3220,15 +3283,17 @@ class MainActivity : AppCompatActivity() {
                     putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_PACING, true)
                     putString(OverlayService.PREFS_KEY_COMPACT_HUD_TOOLBAR_MODE, "auto")
                     putBoolean(OverlayService.PREFS_KEY_HAPTIC_MASTER_ENABLED, true)
+                    OverlayService.persistHudDamageDisplayModeStatic(prefs, OverlayService.HUD_DAMAGE_MODE_DOTS, this)
                 }
             }
 
             btnPresetStandard?.setOnClickListener {
-                applyPlaystylePreset("📊 Standard Full HUD preset applied") {
+                applyPlaystylePreset("📊 Standard Full HUD (Full %) preset applied") {
                     putBoolean(OverlayService.PREFS_KEY_LOG_ONLY_STEALTH_MODE, false)
                     putString(OverlayService.PREFS_KEY_OVERLAY_HUD_MODE, "full")
                     putBoolean(PREFS_KEY_SHOW_TACTICAL_RECOMMENDATIONS, true)
                     putBoolean(OverlayService.PREFS_KEY_HAPTIC_MASTER_ENABLED, true)
+                    OverlayService.persistHudDamageDisplayModeStatic(prefs, OverlayService.HUD_DAMAGE_MODE_EXACT, this)
                 }
             }
 
@@ -3283,6 +3348,7 @@ class MainActivity : AppCompatActivity() {
         }
         layoutHapticsChildrenBody?.visibility = if (masterOn) android.view.View.VISIBLE else android.view.View.GONE
         if (::btnToggleOverlayHudMode.isInitialized) updateOverlayHudModeUi()
+        if (::btnDmgTierDots.isInitialized) updateHudDamageDisplayUi()
         if (::btnToggleLogOnlyStealthMode.isInitialized) updateLogOnlyStealthModeUi()
         if (::btnToggleTacticalRec.isInitialized) updateTacticalRecUi()
         if (::btnToggleCompactHudMatrix.isInitialized) updateCompactHudMatrixUi()
@@ -3319,10 +3385,11 @@ class MainActivity : AppCompatActivity() {
             val showMatrix = prefs.getBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_MATRIX, OverlayService.DEFAULT_COMPACT_HUD_SHOW_MATRIX)
             val showPacing = prefs.getBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_PACING, OverlayService.DEFAULT_COMPACT_HUD_SHOW_PACING)
             val tbMode = (prefs.getString(OverlayService.PREFS_KEY_COMPACT_HUD_TOOLBAR_MODE, OverlayService.DEFAULT_COMPACT_HUD_TOOLBAR_MODE) ?: "auto").lowercase()
+            val dmgMode = OverlayService.resolveHudDamageDisplayModeStatic(prefs)
 
             val isStealthPreset = stealthActive
-            val isCompactPreset = !stealthActive && isCompact && showOpp && showMy && !anyStrip && !showMatrix && showPacing && tbMode == "auto"
-            val isStandardPreset = !stealthActive && !isCompact
+            val isCompactPreset = !stealthActive && isCompact && showOpp && showMy && !anyStrip && !showMatrix && showPacing && tbMode == "auto" && dmgMode == OverlayService.HUD_DAMAGE_MODE_DOTS
+            val isStandardPreset = !stealthActive && !isCompact && dmgMode == OverlayService.HUD_DAMAGE_MODE_EXACT
             val isMinimalistPreset = !stealthActive && isCompact && canCoach && !showOpp && !showMy && bothStrip && !showMatrix
 
             fun stylePreset(btn: Button, active: Boolean, label: String, locked: Boolean = false, warnAmber: Boolean = false) {
@@ -3347,16 +3414,16 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            stylePreset(btnCompact, isCompactPreset, "📱 Compact (Def)")
-            stylePreset(btnStandard, isStandardPreset, "📊 Standard Full")
+            stylePreset(btnCompact, isCompactPreset, "📱 Compact (Dots)")
+            stylePreset(btnStandard, isStandardPreset, "📊 Standard (Full %)")
             stylePreset(btnMinimalist, isMinimalistPreset, if (canCoach) "🎯 Strip Only" else "🔒 Strip Only ($2)", locked = !canCoach)
             stylePreset(btnStealth, isStealthPreset, if (isStealthPreset) "🔕 Stealth ON" else "🔕 Stealth Log", warnAmber = true)
 
             val hintTv = findViewById<TextView>(R.id.tv_settings_active_preset_hint)
             hintTv?.text = when {
                 isStealthPreset -> "Active: Stealth Log (HUD hidden, headless OCR + DVR)"
-                isCompactPreset -> "Active: Compact Default (Moves + Pacing + Auto Bar)"
-                isStandardPreset -> "Active: Standard Full HUD (3x3 Matrix + Moves + Pacing Strip)"
+                isCompactPreset -> "Active: Compact Default (● Colored Dots + Moves + Pacing)"
+                isStandardPreset -> "Active: Standard Full HUD (Full % + 3x3 Matrix + Pacing Strip)"
                 isMinimalistPreset -> "Active: Strip Only Minimalist (2-Line Pacing & Backline + Auto Bar)"
                 else -> "Active: Custom Modular Layout"
             }
@@ -3416,13 +3483,17 @@ class MainActivity : AppCompatActivity() {
             val canShield = OverlayService.isPaidOrAlumniTierStatic(tier)
             val shieldOn = canShield && prefs.getBoolean(PREFS_KEY_SHOW_SHIELD_DECISION_OVERLAY, true)
             val toastsOff = prefs.getBoolean(PREFS_KEY_DISABLE_BATTLE_TOASTS, false)
-            val hideDmgPcts = prefs.getBoolean(OverlayService.PREFS_KEY_HIDE_DAMAGE_PERCENTS, OverlayService.DEFAULT_HIDE_DAMAGE_PERCENTS)
+            val dmgMode = OverlayService.resolveHudDamageDisplayModeStatic(prefs)
             findViewById<TextView>(R.id.summary_settings_card_2)?.text = if (stealthActive) {
                 "🔕 Log-Only Stealth ON (HUD Hidden • Headless OCR & DVR)"
             } else {
                 val hudLabel = if (hudMode == "compact") "Compact HUD" else "Full HUD"
-                val countsOnlyPart = if (hideDmgPcts) " • Counts Only" else ""
-                "$hudLabel • Shield Overlay ${if (shieldOn) "On" else "Off"} • Toasts ${if (toastsOff) "Off" else "On"}$countsOnlyPart"
+                val dmgTag = when (dmgMode) {
+                    OverlayService.HUD_DAMAGE_MODE_EXACT -> "Full %"
+                    OverlayService.HUD_DAMAGE_MODE_COUNTS -> "Counts Only"
+                    else -> "● Dots"
+                }
+                "$hudLabel • $dmgTag • Shield ${if (shieldOn) "On" else "Off"} • Toasts ${if (toastsOff) "Off" else "On"}"
             }
 
             // Card 3: Haptics & Vibration Alerts
@@ -3505,6 +3576,9 @@ class MainActivity : AppCompatActivity() {
                     .putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_COACH, OverlayService.DEFAULT_COMPACT_HUD_SHOW_COACH)
                     .putBoolean(OverlayService.PREFS_KEY_COMPACT_HUD_SHOW_PACING, OverlayService.DEFAULT_COMPACT_HUD_SHOW_PACING)
                     .putString(OverlayService.PREFS_KEY_COMPACT_HUD_TOOLBAR_MODE, OverlayService.DEFAULT_COMPACT_HUD_TOOLBAR_MODE)
+                    .putString(OverlayService.PREFS_KEY_HUD_DAMAGE_DISPLAY_MODE, OverlayService.DEFAULT_HUD_DAMAGE_DISPLAY_MODE)
+                    .putString(OverlayService.PREFS_KEY_SHIELD_CARD_DAMAGE_MODE, OverlayService.DEFAULT_SHIELD_CARD_DAMAGE_MODE)
+                    .putBoolean(OverlayService.PREFS_KEY_ENABLE_DYNAMIC_KO_HIGHLIGHT, OverlayService.DEFAULT_ENABLE_DYNAMIC_KO_HIGHLIGHT)
                     .putBoolean(OverlayService.PREFS_KEY_HIDE_DAMAGE_PERCENTS, OverlayService.DEFAULT_HIDE_DAMAGE_PERCENTS)
                     .putBoolean(PREFS_KEY_SHOW_SHIELD_DECISION_OVERLAY, true)
                     .putBoolean(PREFS_KEY_ENABLE_HP_TRACKING, OverlayService.DEFAULT_ENABLE_HP_TRACKING)
@@ -11206,6 +11280,7 @@ class MainActivity : AppCompatActivity() {
 
             var isVideoMode = hasDvrVideoInitial
             var currentHudMode = "live" // "live" | "compact" | "diagnostic" | "off"
+            var currentDmgMode = OverlayService.resolveHudDamageDisplayModeStatic(prefs)
             var isHudTop = true
             var isShieldHudEnabled = true
             var hudAlphaPct = 50
@@ -11413,7 +11488,21 @@ class MainActivity : AppCompatActivity() {
             val hudControlsRow = WrapChipGroup(this).apply {
                 setPadding(0, (5 * density).toInt(), 0, (4 * density).toInt())
             }
+            fun formatReplayDmgBtnText(mode: String): String = when (mode) {
+                OverlayService.HUD_DAMAGE_MODE_EXACT -> "📊 Dmg: Full %"
+                OverlayService.HUD_DAMAGE_MODE_COUNTS -> "🔢 Dmg: Counts"
+                else -> "🎨 Dmg: ● Dots"
+            }
+            fun formatReplayDmgBtnBg(mode: String): Int = when (mode) {
+                OverlayService.HUD_DAMAGE_MODE_EXACT -> 0xFF0284C7.toInt()
+                OverlayService.HUD_DAMAGE_MODE_COUNTS -> 0xFF334155.toInt()
+                else -> 0xFF0F766E.toInt()
+            }
             val btnHudMode = TextView(this).apply { text = "👁️ HUD: LIVE"; styleMiniBtn(this, 0xFF0F766E.toInt()) }
+            val btnDmgMode = TextView(this).apply {
+                text = formatReplayDmgBtnText(currentDmgMode)
+                styleMiniBtn(this, formatReplayDmgBtnBg(currentDmgMode))
+            }
             val btnShieldHud = TextView(this).apply { text = "🛡️ Shield: ON"; styleMiniBtn(this, 0xFF059669.toInt()) }
             val btnHudPos = TextView(this).apply { text = "⬆️ Pos: Top"; styleMiniBtn(this, 0xFF1E293B.toInt()) }
             val btnHudAlpha = TextView(this).apply { text = "🔆 50%"; styleMiniBtn(this, 0xFF1E293B.toInt()) }
@@ -11434,6 +11523,7 @@ class MainActivity : AppCompatActivity() {
             }
             refreshLegacyCoachBtnVisibility?.invoke()
             hudControlsRow.addView(btnHudMode)
+            hudControlsRow.addView(btnDmgMode)
             hudControlsRow.addView(btnShieldHud)
             hudControlsRow.addView(btnHudPos)
             hudControlsRow.addView(btnHudAlpha)
@@ -11799,6 +11889,7 @@ class MainActivity : AppCompatActivity() {
                             val cmpJson = OverlayService.buildCompactHudConfigJsonStatic(prefs)
                             replayWebView.evaluateJavascript("if (window.setCompactHudShowMatrix) setCompactHudShowMatrix($showMatrixInCompact); if (window.setCompactHudConfig) setCompactHudConfig($cmpJson);", null)
                             replayWebView.evaluateJavascript("if (window.setReplayHudMode) setReplayHudMode('$currentHudMode');", null)
+                            replayWebView.evaluateJavascript("if (window.setHudDamageDisplayMode) setHudDamageDisplayMode('$currentDmgMode');", null)
                             replayWebView.evaluateJavascript("if (window.setReplayShieldOverlayEnabled) setReplayShieldOverlayEnabled($isShieldHudEnabled);", null)
                             replayWebView.evaluateJavascript("if (window.setUniversalOverlayTransparency) setUniversalOverlayTransparency($replayUniversalTrans);", null)
                         } catch (_: Exception) {}
@@ -11813,6 +11904,7 @@ class MainActivity : AppCompatActivity() {
                     replayWebView.post {
                         try {
                             replayWebView.evaluateJavascript("if (window.setReplayHudMode) setReplayHudMode('live');", null)
+                            replayWebView.evaluateJavascript("if (window.setHudDamageDisplayMode) setHudDamageDisplayMode('$currentDmgMode');", null)
                             replayWebView.evaluateJavascript("if (window.setReplayShieldOverlayEnabled) setReplayShieldOverlayEnabled($isShieldHudEnabled);", null)
                             replayWebView.evaluateJavascript("if (window.setUniversalOverlayTransparency) setUniversalOverlayTransparency($replayUniversalTrans);", null)
                         } catch (_: Exception) {}
@@ -13006,6 +13098,21 @@ class MainActivity : AppCompatActivity() {
                 replayWebView.evaluateJavascript("if (window.setCompactHudConfig) setCompactHudConfig($cmpJson); if (window.setReplayHudMode) setReplayHudMode('$currentHudMode');", null)
                 syncFrameAtMs(videoView.currentPosition.toLong())
             }
+            val dmgModes = listOf(
+                OverlayService.HUD_DAMAGE_MODE_DOTS,
+                OverlayService.HUD_DAMAGE_MODE_EXACT,
+                OverlayService.HUD_DAMAGE_MODE_COUNTS
+            )
+            btnDmgMode.setOnClickListener {
+                val nextIdx = (dmgModes.indexOf(currentDmgMode).takeIf { it >= 0 } ?: 0).plus(1) % dmgModes.size
+                currentDmgMode = dmgModes[nextIdx]
+                replayEngine.hudDamageDisplayMode = currentDmgMode
+                replayEngine.hideDamagePercents = (currentDmgMode == OverlayService.HUD_DAMAGE_MODE_COUNTS)
+                btnDmgMode.text = formatReplayDmgBtnText(currentDmgMode)
+                styleMiniBtn(btnDmgMode, formatReplayDmgBtnBg(currentDmgMode))
+                replayWebView.evaluateJavascript("if (window.setHudDamageDisplayMode) setHudDamageDisplayMode('$currentDmgMode');", null)
+                pushReplayStateToWeb()
+            }
             btnShieldHud.setOnClickListener {
                 isShieldHudEnabled = !isShieldHudEnabled
                 btnShieldHud.text = if (isShieldHudEnabled) "🛡️ Shield: ON" else "🛡️ Shield: OFF"
@@ -13555,25 +13662,170 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun updateHideDamagePercentsUi() {
-        if (!::btnToggleHideDamagePercents.isInitialized) return
-        val hideDmg = prefs.getBoolean(
-            OverlayService.PREFS_KEY_HIDE_DAMAGE_PERCENTS,
-            OverlayService.DEFAULT_HIDE_DAMAGE_PERCENTS
+    private fun updateHudDamageDisplayUi() {
+        if (!::btnDmgTierDots.isInitialized || !::prefs.isInitialized) return
+        val dmgMode = OverlayService.resolveHudDamageDisplayModeStatic(prefs)
+        val shieldMode = OverlayService.resolveShieldCardDamageModeStatic(prefs)
+        val dynKoOn = prefs.getBoolean(
+            OverlayService.PREFS_KEY_ENABLE_DYNAMIC_KO_HIGHLIGHT,
+            OverlayService.DEFAULT_ENABLE_DYNAMIC_KO_HIGHLIGHT
         )
-        val theme = if (::prefs.isInitialized) getActiveAppTheme() else APP_THEME_COLLECTION.first()
-        if (hideDmg) {
-            btnToggleHideDamagePercents.text = "Counts Only"
-            btnToggleHideDamagePercents.backgroundTintList = android.content.res.ColorStateList.valueOf(theme.secondaryAccentColor)
-            btnToggleHideDamagePercents.setTextColor(contrastingInkColor(theme.secondaryAccentColor))
-            textHideDamagePercentsDesc.text = "Active: Move counts & pacing bars only (damage % grids, fast-move % & BP/BLK pills hidden)"
-        } else {
-            btnToggleHideDamagePercents.text = "Dmg % + Counts"
-            btnToggleHideDamagePercents.backgroundTintList = android.content.res.ColorStateList.valueOf(theme.buttonAccentColor)
-            btnToggleHideDamagePercents.setTextColor(contrastingInkColor(theme.buttonAccentColor))
-            textHideDamagePercentsDesc.text = "Default: Shows 3-column damage % grids & BP pills alongside move counts"
+        val theme = getActiveAppTheme()
+
+        fun styleTierBtn(btn: Button, active: Boolean) {
+            val bg = if (active) theme.buttonAccentColor else theme.elevatedColor
+            val fg = if (active) contrastingInkColor(theme.buttonAccentColor) else theme.secondaryTextColor
+            btn.backgroundTintList = android.content.res.ColorStateList.valueOf(bg)
+            btn.setTextColor(fg)
+        }
+
+        btnDmgTierFull.text = "Full %"
+        btnDmgTierDots.text = "● Dots (Def)"
+        btnDmgTierCounts.text = "Counts Only"
+        styleTierBtn(btnDmgTierFull, dmgMode == OverlayService.HUD_DAMAGE_MODE_EXACT)
+        styleTierBtn(btnDmgTierDots, dmgMode == OverlayService.HUD_DAMAGE_MODE_DOTS)
+        styleTierBtn(btnDmgTierCounts, dmgMode == OverlayService.HUD_DAMAGE_MODE_COUNTS)
+
+        textHideDamagePercentsDesc.text = when (dmgMode) {
+            OverlayService.HUD_DAMAGE_MODE_EXACT ->
+                "Tier 1 (Full %): Shared spectrum shapes with clean damage digits inside + BP/BLK pills"
+            OverlayService.HUD_DAMAGE_MODE_COUNTS ->
+                "Tier 3 (Counts Only): Move counts & expanded pacing bars only (all damage indicators hidden)"
+            else ->
+                "Tier 2 Default (● Colored Dots): Pure colored shapes + Hybrid fast dot + KO halo (zero % digits)"
+        }
+
+        if (::btnHudDamageLegend.isInitialized) {
+            btnHudDamageLegend.backgroundTintList = android.content.res.ColorStateList.valueOf(theme.elevatedColor)
+            btnHudDamageLegend.setTextColor(theme.accentColor)
+        }
+
+        if (::rowDynamicKoHaloSetting.isInitialized) {
+            val isCountsOnly = (dmgMode == OverlayService.HUD_DAMAGE_MODE_COUNTS)
+            rowDynamicKoHaloSetting.alpha = if (isCountsOnly) 0.45f else 1.0f
+        }
+        if (::btnToggleDynamicKoHalo.isInitialized) {
+            btnToggleDynamicKoHalo.text = if (dynKoOn) "ON (Def)" else "OFF"
+            val koBg = if (dynKoOn) theme.buttonAccentColor else theme.elevatedColor
+            val koFg = if (dynKoOn) contrastingInkColor(theme.buttonAccentColor) else theme.secondaryTextColor
+            btnToggleDynamicKoHalo.backgroundTintList = android.content.res.ColorStateList.valueOf(koBg)
+            btnToggleDynamicKoHalo.setTextColor(koFg)
+        }
+        if (::textDynamicKoHaloDesc.isInitialized) {
+            textDynamicKoHaloDesc.text = if (dynKoOn) {
+                "ON: Pulses gold-white outer ring when dmg ≥ live HP + 5% safety buffer"
+            } else {
+                "OFF: Static Max-HP% bands only (100%+ Bullseye still shows static KO)"
+            }
+        }
+
+        if (::btnCycleShieldCardDamageMode.isInitialized && ::textShieldCardDamageModeDesc.isInitialized) {
+            val (btnLbl, descTxt) = when (shieldMode) {
+                OverlayService.HUD_DAMAGE_MODE_EXACT ->
+                    "Full %" to "Override: Shield Card always shows exact HP% & damage digits"
+                OverlayService.HUD_DAMAGE_MODE_DOTS ->
+                    "● Dots" to "Override: Shield Card always shows pure colored shapes + survival zone"
+                OverlayService.HUD_DAMAGE_MODE_COUNTS ->
+                    "Counts Only" to "Override: Shield Card shows verdict & fast-move reach only"
+                else ->
+                    "Match HUD" to "Default: Shield Card follows active HUD Damage Coaching Tier"
+            }
+            btnCycleShieldCardDamageMode.text = btnLbl
+            textShieldCardDamageModeDesc.text = descTxt
+            val isOverridden = shieldMode != OverlayService.SHIELD_CARD_MODE_MATCH
+            val sdBg = if (isOverridden) theme.secondaryAccentColor else theme.elevatedColor
+            val sdFg = if (isOverridden) contrastingInkColor(theme.secondaryAccentColor) else theme.accentColor
+            btnCycleShieldCardDamageMode.backgroundTintList = android.content.res.ColorStateList.valueOf(sdBg)
+            btnCycleShieldCardDamageMode.setTextColor(sdFg)
         }
         updateSettingsAccordionSummaries()
+    }
+
+    private fun showHudDamageLegendDialog() {
+        val density = resources.displayMetrics.density
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0xFF050810.toInt())
+            val p = (14 * density).toInt()
+            setPadding(p, p, p, p)
+        }
+        fun addHeader(title: String) {
+            container.addView(TextView(this).apply {
+                text = title
+                setTextColor(0xFF38BDF8.toInt())
+                textSize = 12.5f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setPadding(0, (8 * density).toInt(), 0, (4 * density).toInt())
+            })
+        }
+        fun addRow(dotColor: Int, shapeLabel: String, desc: String, isRing: Boolean = false) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                setPadding(0, (3 * density).toInt(), 0, (3 * density).toInt())
+            }
+            val swatch = TextView(this).apply {
+                text = shapeLabel
+                textSize = 11f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setTextColor(dotColor)
+                gravity = android.view.Gravity.CENTER
+                if (isRing) {
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        shape = android.graphics.drawable.GradientDrawable.OVAL
+                        setColor(0x00000000)
+                        setStroke((2 * density).toInt(), 0xFFFEF08A.toInt())
+                    }
+                }
+                layoutParams = LinearLayout.LayoutParams((28 * density).toInt(), (22 * density).toInt()).apply {
+                    rightMargin = (8 * density).toInt()
+                }
+            }
+            val tv = TextView(this).apply {
+                text = desc
+                setTextColor(0xFFE2E8F0.toInt())
+                textSize = 11.5f
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            row.addView(swatch)
+            row.addView(tv)
+            container.addView(row)
+        }
+
+        addHeader("Charged Moves (Static Max-HP% Scale)")
+        addRow(0xFF64748B.toInt(), "●", "<10% HP — Negligible chip (Slate Circle)")
+        addRow(0xFF34D399.toInt(), "●", "10–24% HP — Light chip (Mint Circle)")
+        addRow(0xFFFACC15.toInt(), "●", "25–49% HP — Moderate chunk (Amber Circle)")
+        addRow(0xFFFB923C.toInt(), "◆", "50–79% HP — Major threat (Orange Wide Diamond)")
+        addRow(0xFFF43F5E.toInt(), "◆", "80–99% HP — Near-fatal nuke (Coral-Red Diamond)")
+        addRow(0xFFEF4444.toInt(), "◎", "100%+ HP — Static full-HP KO (Crimson Bullseye)")
+        addRow(0xFFFEF08A.toInt(), "✦", "Pulsing Gold-White Halo — High-Conf Dynamic KO (dmg ≥ live HP + 5%)", isRing = true)
+
+        addHeader("Fast Moves (Hybrid: Drain Rate/Turn + Chunk Ring)")
+        addRow(0xFF64748B.toInt(), "●", "<1.2%/turn (e.g. Lock-On) — Negligible")
+        addRow(0xFF34D399.toInt(), "●", "1.2–2.1%/turn (e.g. Shadow Claw) — Light pressure")
+        addRow(0xFFFACC15.toInt(), "●", "2.2–3.4%/turn (e.g. Volt Switch) — Moderate drain")
+        addRow(0xFFFB923C.toInt(), "●", "3.5–4.9%/turn (e.g. Dragon Breath / Charm) — Heavy pressure")
+        addRow(0xFFF43F5E.toInt(), "●", "5.0%+/turn (e.g. shadow Razor Leaf / Mud-Slap) — Extreme shred")
+        addRow(0xFFFEF08A.toInt(), "◎", "Gold Outer Ring — Single fast-move hit chunks ≥ 10% HP (farm danger!)", isRing = true)
+
+        addHeader("Tier Progression & Column Contrast")
+        container.addView(TextView(this).apply {
+            text = "• Tier 1 (Full %): Prints clean numbers inside these exact shapes + BP/BLK pills.\n" +
+                "• Tier 2 (● Dots • Default): Same shapes & halos with zero % digits for muscle memory.\n" +
+                "• Tier 3 (Counts Only): Collapses damage grids so pacing bars expand full width.\n" +
+                "• Active column stays 100% bright; inactive living backline dims (~60%)."
+            setTextColor(0xFF94A3B8.toInt())
+            textSize = 11f
+            setPadding(0, (2 * density).toInt(), 0, (4 * density).toInt())
+        })
+
+        val scroll = android.widget.ScrollView(this).apply { addView(container) }
+        AlertDialog.Builder(this)
+            .setTitle("🎨 3-Tier Coaching Scale & Legend")
+            .setView(scroll)
+            .setPositiveButton("Got It", null)
+            .show()
     }
 
     private fun updateOppChargedMovesUi() {

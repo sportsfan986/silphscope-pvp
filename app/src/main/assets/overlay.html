@@ -1239,6 +1239,174 @@
             font-weight: 900;
         }
 
+        /* v8.24: Unified 3-Tier Visual Coaching Symbols (Shared by Tier 1 Full % & Tier 2 Colored Dots) */
+        .dmg-cell.inactive-col-fade {
+            opacity: 0.58;
+            transition: opacity 0.14s ease;
+        }
+        .dmg-shape-wrap {
+            position: relative;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            line-height: 1;
+            flex-shrink: 0;
+        }
+        .dmg-orb {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 9999px;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-weight: 900;
+            letter-spacing: -0.3px;
+            line-height: 1;
+            flex-shrink: 0;
+            text-shadow: none;
+        }
+        .dmg-orb.tier1-num {
+            min-width: 17px;
+            height: 15px;
+            padding: 0 3px;
+            font-size: 8px;
+        }
+        .dmg-orb.tier2-dot {
+            width: 8.5px;
+            height: 8.5px;
+        }
+        .dmg-orb.band-0 { background: #64748b; color: #f8fafc; box-shadow: 0 0 0 1px rgba(148, 163, 184, 0.55); }
+        .dmg-orb.band-1 { background: #34d399; color: #020617; box-shadow: 0 0 4px rgba(52, 211, 153, 0.5); }
+        .dmg-orb.band-2 { background: #facc15; color: #020617; box-shadow: 0 0 5px rgba(250, 204, 21, 0.55); }
+        .dmg-orb.band-5 {
+            background: #ef4444;
+            color: #ffffff;
+            box-shadow: 0 0 8px rgba(239, 68, 68, 0.92), inset 0 0 0 1.6px #fecdd3;
+        }
+        .dmg-orb.tier1-num.band-5 {
+            min-width: 19px;
+            height: 16px;
+            font-size: 7.4px;
+            letter-spacing: -0.2px;
+        }
+        .dmg-orb.tier2-dot.band-5 {
+            width: 10.5px;
+            height: 10.5px;
+        }
+        .dmg-bullseye-core {
+            width: 3.5px;
+            height: 3.5px;
+            border-radius: 9999px;
+            background: #ffffff;
+            display: block;
+        }
+        .dmg-diamond-wrap {
+            position: relative;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+        }
+        .dmg-diamond-wrap.tier1-num {
+            width: 26px;
+            height: 17px;
+        }
+        .dmg-diamond-wrap.tier2-dot.band-3 {
+            width: 13px;
+            height: 9.5px;
+        }
+        .dmg-diamond-wrap.tier2-dot.band-4 {
+            width: 14.5px;
+            height: 10.5px;
+        }
+        .dmg-diamond-wrap.shield-compact.tier2-dot {
+            width: 12px;
+            height: 8.5px;
+        }
+        .dmg-diamond-wrap.shield-compact.tier1-num {
+            width: 23px;
+            height: 15px;
+        }
+        .dmg-diamond-svg {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            overflow: visible;
+            pointer-events: none;
+        }
+        .dmg-diamond-txt {
+            position: relative;
+            z-index: 1;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-size: 7.6px;
+            font-weight: 900;
+            line-height: 1;
+            letter-spacing: -0.4px;
+            text-shadow: none;
+        }
+        .dmg-iv-pip {
+            position: absolute;
+            top: -1px;
+            right: -3px;
+            font-size: 6px;
+            font-weight: 900;
+            line-height: 1;
+            color: #e2e8f0;
+            text-shadow: 0 1px 2px #000;
+            pointer-events: none;
+        }
+        @keyframes koHaloPulse {
+            0%, 100% { box-shadow: 0 0 0 1.4px #fef08a, 0 0 7px rgba(254, 240, 138, 0.85); }
+            50%      { box-shadow: 0 0 0 2.2px #ffffff, 0 0 10px rgba(244, 63, 94, 0.95); }
+        }
+        @keyframes koDiamondPulse {
+            0%, 100% { filter: drop-shadow(0 0 2.5px #fef08a) drop-shadow(0 0 4px rgba(254, 240, 138, 0.85)); }
+            50%      { filter: drop-shadow(0 0 3px #ffffff) drop-shadow(0 0 6px rgba(244, 63, 94, 0.95)); }
+        }
+        .dmg-orb.dyn-ko-halo {
+            animation: koHaloPulse 1.15s ease-in-out infinite;
+        }
+        .dmg-diamond-wrap.dyn-ko-halo .dmg-diamond-svg {
+            animation: koDiamondPulse 1.15s ease-in-out infinite;
+        }
+        .fast-hybrid-badge {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 9999px;
+            vertical-align: middle;
+            margin-left: 3px;
+            flex-shrink: 0;
+            text-shadow: none;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-weight: 900;
+            line-height: 1;
+        }
+        .fast-hybrid-badge.tier2-dot {
+            width: 7.5px;
+            height: 7.5px;
+        }
+        .fast-hybrid-badge.tier1-num {
+            min-width: 14px;
+            height: 12.5px;
+            padding: 0 2.5px;
+            font-size: 7px;
+        }
+        .fast-hybrid-badge.fband-0 { background: #64748b; color: #f8fafc; box-shadow: 0 0 0 0.8px rgba(148, 163, 184, 0.5); }
+        .fast-hybrid-badge.fband-1 { background: #34d399; color: #020617; }
+        .fast-hybrid-badge.fband-2 { background: #facc15; color: #020617; }
+        .fast-hybrid-badge.fband-3 { background: #fb923c; color: #020617; }
+        .fast-hybrid-badge.fband-4 { background: #f43f5e; color: #ffffff; }
+        .fast-hybrid-badge.heavy-chunk {
+            outline: 1.4px solid #fef08a;
+            outline-offset: 1px;
+        }
+        .shield-inline-shape {
+            display: inline-flex;
+            align-items: center;
+            vertical-align: middle;
+        }
+
         .hp-slot-pill {
             font-size: 7px;
             font-weight: 800;
@@ -1734,8 +1902,81 @@
 
         #mode-sky-trench.hide-dmg-pcts .dmg-col-headers,
         #mode-sky-trench.hide-dmg-pcts .move-col-right-grid,
-        #mode-sky-trench.hide-dmg-pcts .bp-micro-pill {
+        #mode-sky-trench.hide-dmg-pcts .bp-micro-pill,
+        #mode-sky-trench.hide-dmg-pcts .leakfree-right-meta {
             display: none !important;
+        }
+
+        /* v8.24: Leak-Free Optimal Throw Timing Row inside My Attacks */
+        .leakfree-timing-row {
+            display: grid;
+            grid-template-columns: 44px 1fr 87px;
+            align-items: center;
+            gap: 4px;
+            padding: 1px 0 1px 4px;
+            margin-bottom: 1px;
+            background: rgba(2, 6, 23, var(--row-bg-alpha));
+            border: 1px solid rgba(148, 163, 184, 0.14);
+            border-radius: 3px;
+        }
+        #mode-sky-trench.hide-dmg-pcts .leakfree-timing-row {
+            grid-template-columns: 44px 1fr;
+            padding-right: 4px;
+        }
+        .leakfree-lbl {
+            font-size: 7px;
+            font-weight: 800;
+            color: #94a3b8;
+            text-transform: uppercase;
+            letter-spacing: 0.2px;
+            white-space: nowrap;
+        }
+        .leakfree-track {
+            display: flex;
+            align-items: center;
+            gap: 1.5px;
+            width: 100%;
+            min-width: 0;
+        }
+        .lf-chip {
+            flex: 1;
+            min-width: 0;
+            text-align: center;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-size: 7.2px;
+            line-height: 1.15;
+            padding: 0.5px 0;
+            border-radius: 2.5px;
+            font-variant-numeric: tabular-nums;
+        }
+        .lf-chip.lf-opt {
+            background: rgba(16, 185, 129, 0.38);
+            border: 1px solid #34d399;
+            color: #a7f3d0;
+            font-weight: 900;
+        }
+        .lf-chip.lf-part {
+            background: rgba(180, 83, 9, 0.22);
+            border: 1px solid rgba(251, 191, 36, 0.42);
+            color: #fde68a;
+            font-weight: 700;
+            opacity: 0.85;
+        }
+        .lf-chip.lf-leak {
+            background: rgba(220, 38, 38, 0.45);
+            border: 1px solid #f87171;
+            color: #fecaca;
+            font-weight: 900;
+        }
+        .leakfree-right-meta {
+            width: 87px;
+            text-align: center;
+            font-size: 7px;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-weight: 800;
+            color: #64748b;
+            white-space: nowrap;
+            flex-shrink: 0;
         }
 
         .hidden {
@@ -1744,6 +1985,7 @@
 
         /* Universal Overlay Transparency: flatten inner shaded regions so outer .glass-panel transparency is uniform outside highlighted pills */
         body.universal-transparency .move-timing-row,
+        body.universal-transparency .leakfree-timing-row,
         body.universal-transparency .action-toolbar,
         body.universal-transparency .matrix-container,
         body.universal-transparency .matrix-row.active-lead,
@@ -2363,6 +2605,7 @@
                 </div>
                 <div id="sky-my-dmg-headers" class="dmg-col-headers"></div>
             </div>
+            <div id="sky-my-leakfree-row" class="leakfree-timing-row hidden"></div>
             <div id="sky-my-move-timing-rows" style="display:flex; flex-direction:column; gap:1px;"></div>
         </div>
 
@@ -3150,22 +3393,149 @@
             render();
         };
 
+        window.hudDamageDisplayMode = "color_coded";
+        window.shieldCardDamageMode = "match_hud";
+        window.enableDynamicKoHighlight = true;
         window.hideDamagePercents = false;
-        window.setHideDamagePercents = function(hide) {
-            const next = !!hide;
-            window.hideDamagePercents = next;
-            if (battleData) {
-                battleData.hideDamagePercents = next;
+
+        function normalizeHudDamageMode(raw, legacyHideBool) {
+            const s = String(raw || "").trim().toLowerCase();
+            if (s === "exact_pct" || s === "full" || s === "tier1") return "exact_pct";
+            if (s === "color_coded" || s === "dots" || s === "tier2") return "color_coded";
+            if (s === "counts_only" || s === "off" || s === "none" || s === "tier3") return "counts_only";
+            if (typeof legacyHideBool === "boolean") {
+                return legacyHideBool ? "counts_only" : "exact_pct";
             }
+            return window.hudDamageDisplayMode || "color_coded";
+        }
+
+        function normalizeShieldCardDamageMode(raw) {
+            const s = String(raw || "").trim().toLowerCase();
+            if (s === "exact_pct" || s === "full" || s === "tier1") return "exact_pct";
+            if (s === "color_coded" || s === "dots" || s === "tier2") return "color_coded";
+            if (s === "counts_only" || s === "off" || s === "none" || s === "tier3") return "counts_only";
+            return "match_hud";
+        }
+
+        function applyDamageModePanelClasses(mode) {
             const panel = document.getElementById("mode-sky-trench");
-            if (panel) {
-                panel.classList.toggle("hide-dmg-pcts", next);
+            if (!panel) return false;
+            const hadHide = panel.classList.contains("hide-dmg-pcts");
+            const isCounts = mode === "counts_only";
+            panel.classList.toggle("dmg-mode-exact", mode === "exact_pct");
+            panel.classList.toggle("dmg-mode-dots", mode === "color_coded");
+            panel.classList.toggle("hide-dmg-pcts", isCounts);
+            return hadHide !== isCounts;
+        }
+
+        window.setHudDamageDisplayMode = function(mode) {
+            const norm = normalizeHudDamageMode(mode);
+            window.hudDamageDisplayMode = norm;
+            window.hideDamagePercents = (norm === "counts_only");
+            if (battleData) {
+                battleData.hudDamageDisplayMode = norm;
+                battleData.hideDamagePercents = (norm === "counts_only");
             }
+            applyDamageModePanelClasses(norm);
             render();
             if (typeof scheduleNotifyHeight === "function") {
                 scheduleNotifyHeight(true);
             }
         };
+
+        window.setShieldCardDamageMode = function(mode) {
+            const norm = normalizeShieldCardDamageMode(mode);
+            window.shieldCardDamageMode = norm;
+            if (battleData) {
+                battleData.shieldCardDamageMode = norm;
+            }
+            render();
+        };
+
+        window.setEnableDynamicKoHighlight = function(enabled) {
+            const next = enabled !== false;
+            window.enableDynamicKoHighlight = next;
+            if (battleData) {
+                battleData.enableDynamicKoHighlight = next;
+            }
+            render();
+        };
+
+        window.setHideDamagePercents = function(hide) {
+            window.setHudDamageDisplayMode(hide ? "counts_only" : "exact_pct");
+        };
+
+        function getChargedBandInfo(dmgPct) {
+            const d = Math.max(0, Math.round(Number(dmgPct) || 0));
+            if (d < 10) return { band: 0, shape: "circle", fill: "#64748b", stroke: "#94a3b8", ink: "#f8fafc", label: "<10%" };
+            if (d < 25) return { band: 1, shape: "circle", fill: "#34d399", stroke: "#6ee7b7", ink: "#020617", label: "10–24%" };
+            if (d < 50) return { band: 2, shape: "circle", fill: "#facc15", stroke: "#fef08a", ink: "#020617", label: "25–49%" };
+            if (d < 80) return { band: 3, shape: "diamond", fill: "#fb923c", stroke: "#fed7aa", ink: "#020617", label: "50–79%" };
+            if (d < 100) return { band: 4, shape: "diamond", fill: "#f43f5e", stroke: "#fda4af", ink: "#ffffff", label: "80–99%" };
+            return { band: 5, shape: "bullseye", fill: "#ef4444", stroke: "#fecdd3", ink: "#ffffff", label: "100%+ KO" };
+        }
+
+        function renderChargedShapeHtml(dmgPct, opts) {
+            const o = opts || {};
+            const tier = o.tier === "exact_pct" ? "exact_pct" : "color_coded";
+            const d = Math.max(0, Math.round(Number(dmgPct) || 0));
+            const b = getChargedBandInfo(d);
+            const haloCls = o.isDynKo ? " dyn-ko-halo" : "";
+            const compactCls = o.shieldCompact ? " shield-compact" : "";
+            const ivDelta = Number(o.ivDelta) || 0;
+            const ivPip = (tier === "exact_pct" && !o.shieldCompact && Math.abs(ivDelta) >= 3)
+                ? `<span class="dmg-iv-pip">${ivDelta > 0 ? "↑" : "↓"}</span>`
+                : "";
+            if (b.shape === "diamond") {
+                const tierCls = tier === "exact_pct" ? "tier1-num" : "tier2-dot";
+                const strokeCol = o.isDynKo ? "#fef08a" : b.stroke;
+                const strokeW = o.isDynKo ? "2" : "1.2";
+                const txtHtml = tier === "exact_pct"
+                    ? `<span class="dmg-diamond-txt" style="color:${b.ink};">${d}</span>`
+                    : "";
+                return `<span class="dmg-shape-wrap"><span class="dmg-diamond-wrap ${tierCls} band-${b.band}${haloCls}${compactCls}"><svg class="dmg-diamond-svg" viewBox="0 0 28 20" preserveAspectRatio="none"><polygon points="14,1.2 26.8,10 14,18.8 1.2,10" fill="${b.fill}" stroke="${strokeCol}" stroke-width="${strokeW}" stroke-linejoin="round"/></svg>${txtHtml}</span>${ivPip}</span>`;
+            }
+            if (b.shape === "bullseye") {
+                if (tier === "exact_pct") {
+                    return `<span class="dmg-shape-wrap"><span class="dmg-orb band-5 tier1-num${haloCls}${compactCls}">KO</span>${ivPip}</span>`;
+                }
+                return `<span class="dmg-shape-wrap"><span class="dmg-orb band-5 tier2-dot${haloCls}${compactCls}"><span class="dmg-bullseye-core"></span></span></span>`;
+            }
+            if (tier === "exact_pct") {
+                return `<span class="dmg-shape-wrap"><span class="dmg-orb band-${b.band} tier1-num${haloCls}${compactCls}">${d}</span>${ivPip}</span>`;
+            }
+            return `<span class="dmg-shape-wrap"><span class="dmg-orb band-${b.band} tier2-dot${haloCls}${compactCls}"></span></span>`;
+        }
+
+        function parseFastDmgExactPct(explicitExact, explicitInt, rawTelemetry) {
+            if (typeof explicitExact === "number" && Number.isFinite(explicitExact) && explicitExact > 0) return explicitExact;
+            if (typeof explicitInt === "number" && Number.isFinite(explicitInt) && explicitInt > 0) return explicitInt;
+            const m = String(rawTelemetry || "").match(/\/(\d+(?:\.\d+)?)%$/);
+            return m ? parseFloat(m[1]) : 0;
+        }
+
+        function getFastHybridBand(exactPct, turns) {
+            const safeExact = Math.max(0, Number(exactPct) || 0);
+            const safeTurns = Math.max(1, Number(turns) || 2);
+            const dpt = safeExact / safeTurns;
+            let fband = 0;
+            if (dpt >= 5.0) fband = 4;
+            else if (dpt >= 3.5) fband = 3;
+            else if (dpt >= 2.2) fband = 2;
+            else if (dpt >= 1.2) fband = 1;
+            return { fband, dpt, isHeavyChunk: safeExact >= 10.0 };
+        }
+
+        function renderFastHybridBadgeHtml(exactPct, turns, tier, moveName) {
+            if (tier === "counts_only" || !exactPct || exactPct <= 0) return "";
+            const info = getFastHybridBand(exactPct, turns);
+            const heavyCls = info.isHeavyChunk ? " heavy-chunk" : "";
+            const titleTxt = `${moveName || "Fast"}: ${exactPct.toFixed(1)}% per hit (${info.dpt.toFixed(1)}%/turn)${info.isHeavyChunk ? " • Heavy >=10% single-hit chunk" : ""}`;
+            if (tier === "exact_pct") {
+                return `<span class="fast-hybrid-badge fband-${info.fband} tier1-num${heavyCls}" title="${escapeHtml(titleTxt)}">${Math.max(1, Math.round(exactPct))}</span>`;
+            }
+            return `<span class="fast-hybrid-badge fband-${info.fband} tier2-dot${heavyCls}" title="${escapeHtml(titleTxt)}"></span>`;
+        }
 
         function toggleLiveHudModeFromBadge(e) {
             if (e) {
@@ -4251,8 +4621,27 @@
                 if (data.compactHudConfig && typeof data.compactHudConfig === "object") {
                     applyCompactHudConfigFields(data.compactHudConfig);
                 }
-                if (typeof data.hideDamagePercents === "boolean") {
-                    window.hideDamagePercents = data.hideDamagePercents;
+                if (typeof data.hudDamageDisplayMode === "string" && data.hudDamageDisplayMode.trim()) {
+                    const normDmg = normalizeHudDamageMode(data.hudDamageDisplayMode);
+                    window.hudDamageDisplayMode = normDmg;
+                    window.hideDamagePercents = (normDmg === "counts_only");
+                    battleData.hudDamageDisplayMode = normDmg;
+                    battleData.hideDamagePercents = (normDmg === "counts_only");
+                } else if (typeof data.hideDamagePercents === "boolean") {
+                    const normLegacy = normalizeHudDamageMode(undefined, data.hideDamagePercents);
+                    window.hudDamageDisplayMode = normLegacy;
+                    window.hideDamagePercents = (normLegacy === "counts_only");
+                    battleData.hudDamageDisplayMode = normLegacy;
+                    battleData.hideDamagePercents = (normLegacy === "counts_only");
+                }
+                if (typeof data.shieldCardDamageMode === "string" && data.shieldCardDamageMode.trim()) {
+                    const normSd = normalizeShieldCardDamageMode(data.shieldCardDamageMode);
+                    window.shieldCardDamageMode = normSd;
+                    battleData.shieldCardDamageMode = normSd;
+                }
+                if (typeof data.enableDynamicKoHighlight === "boolean") {
+                    window.enableDynamicKoHighlight = data.enableDynamicKoHighlight;
+                    battleData.enableDynamicKoHighlight = data.enableDynamicKoHighlight;
                 }
                 render();
             } catch (e) {
@@ -4267,16 +4656,24 @@
         function render() {
             const isWaitingState = (battleData.activeOpponent === "Waiting..." || !battleData.activeOpponent);
             const isReplay = !!battleData.isReplayMode || (window.location.search && window.location.search.includes("replay=1"));
-            const hideDmgPcts = (typeof battleData.hideDamagePercents === "boolean")
-                ? battleData.hideDamagePercents
-                : !!window.hideDamagePercents;
-            const skyPanelEl = document.getElementById("mode-sky-trench");
-            if (skyPanelEl) {
-                const hadHideDmg = skyPanelEl.classList.contains("hide-dmg-pcts");
-                skyPanelEl.classList.toggle("hide-dmg-pcts", hideDmgPcts);
-                if (hadHideDmg !== hideDmgPcts && typeof scheduleNotifyHeight === "function") {
-                    scheduleNotifyHeight(true);
-                }
+            const hudDmgMode = (typeof battleData.hudDamageDisplayMode === "string" && battleData.hudDamageDisplayMode.trim())
+                ? normalizeHudDamageMode(battleData.hudDamageDisplayMode)
+                : ((typeof battleData.hideDamagePercents === "boolean")
+                    ? normalizeHudDamageMode(undefined, battleData.hideDamagePercents)
+                    : normalizeHudDamageMode(window.hudDamageDisplayMode));
+            const hideDmgPcts = (hudDmgMode === "counts_only");
+            const showExactNumbers = (hudDmgMode === "exact_pct");
+            const shieldCardMode = (typeof battleData.shieldCardDamageMode === "string" && battleData.shieldCardDamageMode.trim())
+                ? normalizeShieldCardDamageMode(battleData.shieldCardDamageMode)
+                : normalizeShieldCardDamageMode(window.shieldCardDamageMode);
+            const effShieldMode = (shieldCardMode === "match_hud") ? hudDmgMode : shieldCardMode;
+            const enableDynKo = (typeof battleData.enableDynamicKoHighlight === "boolean")
+                ? battleData.enableDynamicKoHighlight
+                : (window.enableDynamicKoHighlight !== false);
+            const isCutsceneNow = !!battleData.isCutsceneActive || !!battleData.isAttackIncomingPromptActive;
+            const hpDynamicKoReady = battleData.hpDynamicKoReady !== false;
+            if (applyDamageModePanelClasses(hudDmgMode) && typeof scheduleNotifyHeight === "function") {
+                scheduleNotifyHeight(true);
             }
 
             try {
@@ -4875,12 +5272,16 @@
 
             const my3Letter = abbrPoke(battleData.userActivePokemon || "Lead", false);
             const rawUserFastTelemetry = battleData.userFastTelemetry || `${abbrMove5(battleData.userFastMoveName || "Fast")} ${battleData.userFastMoveTurns || 2}t`;
-            const userFastTelemetry = (hpTrackingEnabled || hideDmgPcts) ? String(rawUserFastTelemetry).replace(/\/\d+%$/, "") : rawUserFastTelemetry;
+            const userFastExactPct = parseFastDmgExactPct(battleData.userFastExactDmgPct, battleData.userFastDmgPct, rawUserFastTelemetry);
+            const userFastTelemetry = String(rawUserFastTelemetry).replace(/\/\d+(?:\.\d+)?%$/, "");
+            const userFastBadgeHtml = !isWaitingState
+                ? renderFastHybridBadgeHtml(userFastExactPct, battleData.userFastMoveTurns || 2, hudDmgMode, battleData.userFastMoveName || "Fast")
+                : "";
             if (myShortEl) {
                 const myHpSuffix = hpTrackingEnabled ? ` ${activeUserHpVal}%` : "";
                 const myHtml = isWaitingState
                     ? `${escapeHtml(my3Letter)}${escapeHtml(myHpSuffix)}`
-                    : `${escapeHtml(my3Letter)}${escapeHtml(myHpSuffix)} · ${escapeHtml(userFastTelemetry)}`;
+                    : `${escapeHtml(my3Letter)}${escapeHtml(myHpSuffix)} · ${escapeHtml(userFastTelemetry)}${userFastBadgeHtml}`;
                 setHtmlIfChanged(myShortEl, myHtml);
             }
             const myMegaWrapEl = document.getElementById("sky-my-mega-wrap");
@@ -4903,7 +5304,7 @@
             const myBpPillEl = document.getElementById("sky-my-bp-pill");
             if (myBpPillEl) {
                 const myBpDelta = Number(battleData.liveMyBpDeltaHp) || 0;
-                const myBpHtml = !isWaitingState && !hideDmgPcts && myBpDelta !== 0
+                const myBpHtml = !isWaitingState && showExactNumbers && myBpDelta !== 0
                     ? (myBpDelta > 0
                         ? `<span class="bp-micro-pill bp-pos" title="Live Attack Breakpoint: +${myBpDelta} HP/hit vs Opp IVs">⚡BP+${myBpDelta}</span>`
                         : `<span class="bp-micro-pill bp-blk" title="Opp Bulkpoint holds: ${myBpDelta} HP/hit vs standard">🛡️BLK${myBpDelta}</span>`)
@@ -5234,7 +5635,11 @@
                 const opp3Letter = abbrPoke(battleData.activeOpponent || "Opp", false);
                 const rawOppFastTelemetry = battleData.oppFastTelemetry
                     || `${abbrMove5(battleData.activeOpponentFastMove || "Fast")} ${battleData.activeOpponentTurns || 2}t`;
-                const oppFastTelemetry = (hpTrackingEnabled || hideDmgPcts) ? String(rawOppFastTelemetry).replace(/\/\d+%$/, "") : rawOppFastTelemetry;
+                const oppFastExactPct = parseFastDmgExactPct(battleData.oppFastExactDmgPct, battleData.oppFastDmgPct, rawOppFastTelemetry);
+                const oppFastTelemetry = String(rawOppFastTelemetry).replace(/\/\d+(?:\.\d+)?%$/, "");
+                const oppFastBadgeHtml = !isWaitingState
+                    ? renderFastHybridBadgeHtml(oppFastExactPct, battleData.activeOpponentTurns || 2, hudDmgMode, battleData.activeOpponentFastMove || "Fast")
+                    : "";
                 const oppHpSuffix = hpTrackingEnabled ? ` ${activeOppHpVal}%` : "";
                 const oppFastStatus = String(battleData.oppFastMoveStatus || "unconfirmed");
                 const oppFastSpanCls = oppFastStatus === "confirmed_non_standard"
@@ -5249,18 +5654,18 @@
                         ? "Confirmed Standard Fast Move (Joint ΔHP + Turn Cadence)"
                         : "Unconfirmed Standard Fast Move (awaiting ΔHP + Cadence check)");
                 const oppBpDelta = Number(battleData.liveOppBpDeltaHp) || 0;
-                const oppBpHtml = !hideDmgPcts && oppBpDelta !== 0
+                const oppBpHtml = showExactNumbers && oppBpDelta !== 0
                     ? (oppBpDelta > 0
                         ? `<span class="bp-micro-pill bp-warn" title="Opponent hits Attack Breakpoint: +${oppBpDelta} HP/hit vs your IVs">⚠️BP+${oppBpDelta}</span>`
                         : `<span class="bp-micro-pill bp-blk" title="Your Defense Bulkpoint holds: ${oppBpDelta} HP/hit vs Opp standard">🛡️BLK${oppBpDelta}</span>`)
                     : "";
                 if (oppMoveEl) {
-                    setHtmlIfChanged(oppMoveEl, `${escapeHtml(opp3Letter)}${oppHpSuffix} · <span class="${oppFastSpanCls}" title="${oppFastTitle}">${escapeHtml(oppFastTelemetry)}${oppFastMark}</span>`);
+                    setHtmlIfChanged(oppMoveEl, `${escapeHtml(opp3Letter)}${oppHpSuffix} · <span class="${oppFastSpanCls}" title="${oppFastTitle}">${escapeHtml(oppFastTelemetry)}${oppFastMark}</span>${oppFastBadgeHtml}`);
                 }
                 const oppBpPillEl = document.getElementById("sky-opp-bp-pill");
                 if (oppBpPillEl) {
-                    oppBpPillEl.style.display = (!isWaitingState && !hideDmgPcts && oppBpHtml) ? "inline-flex" : "none";
-                    setHtmlIfChanged(oppBpPillEl, (!isWaitingState && !hideDmgPcts) ? oppBpHtml : "");
+                    oppBpPillEl.style.display = (!isWaitingState && showExactNumbers && oppBpHtml) ? "inline-flex" : "none";
+                    setHtmlIfChanged(oppBpPillEl, (!isWaitingState && showExactNumbers) ? oppBpHtml : "");
                 }
 
                 const winsCmp = battleData.winsCmp !== undefined ? !!battleData.winsCmp : true;
@@ -5556,19 +5961,20 @@
                                 const isAct = td.isActive !== undefined ? !!td.isActive : (idx === activeSlotIdx);
                                 const isFainted = !isAct && !!(battleData.playerFaintedSlots && battleData.playerFaintedSlots[idx]);
                                 const faintCls = isFainted ? "col-fainted" : "";
+                                const fadeCls = (!isAct && !isFainted) ? "inactive-col-fade" : "";
                                 const tierCls = td.tier === "resist" ? "tier-resist" : (td.tier === "weak" ? "tier-weak" : "tier-neutral");
                                 const targetHp = typeof pSlotHpArr[idx] === "number" ? pSlotHpArr[idx] : 100;
-                                const isKo = !isFainted && targetHp > 0 && td.dmgPct >= targetHp;
-                                const koCls = isKo ? "dmg-ko" : "";
+                                const dmgVal = Math.max(0, Math.round(Number(td.dmgPct) || 0));
+                                const isDynKo = enableDynKo && !isFainted && hpTrackingEnabled && !isCutsceneNow && hpDynamicKoReady && targetHp > 0 && dmgVal >= (targetHp + 5);
                                 const ivDelta = Number(td.ivDeltaPct) || 0;
-                                const ivArrow = Math.abs(ivDelta) >= 3
-                                    ? `<span style="font-size:6.5px;opacity:0.88;margin-left:1px;">${ivDelta > 0 ? "↑" : "↓"}</span>`
-                                    : "";
                                 const ivTitleNote = ivDelta !== 0
                                     ? ` • IV Δ ${ivDelta > 0 ? "+" : ""}${ivDelta}% (${escapeHtml(battleData.oppBestGuessIvs || "Best-Guess IVs")})`
                                     : "";
-                                const labelTxt = isKo ? `${td.dmgPct}% KO` : `${td.dmgPct}%`;
-                                return `<div class="dmg-cell ${tierCls} ${isAct && !isFainted ? 'active-col' : ''} ${faintCls} ${koCls}" title="${escapeHtml(td.code || '')}: ${td.dmgPct}% dmg vs ${targetHp}% HP${ivTitleNote}">${labelTxt}${ivArrow}</div>`;
+                                const dynKoTitle = isDynKo ? " • Dynamic KO vs Live HP!" : "";
+                                const shapeHtml = hideDmgPcts
+                                    ? ""
+                                    : renderChargedShapeHtml(dmgVal, { tier: hudDmgMode, isDynKo, ivDelta });
+                                return `<div class="dmg-cell ${tierCls} ${isAct && !isFainted ? 'active-col' : ''} ${fadeCls} ${faintCls}" title="${escapeHtml(td.code || '')}: ${dmgVal}% dmg vs ${targetHp}% HP${ivTitleNote}${dynKoTitle}">${shapeHtml}</div>`;
                             }).join("");
 
                             const isConfirmedMove = !!row.isConfirmedMove || (
@@ -5615,6 +6021,48 @@
                             const clickAttr = opp ? `onclick="swapOpponentByIndex(${idx})" style="cursor:pointer;" title="${escapeHtml(opp.name || code)} (${slotHp}% HP)"` : "";
                             return `<span class="dmg-col-hdr ${opp && isAct && !isFainted ? 'active-col' : ''} ${faintCls}" ${clickAttr}><span class="dmg-col-hdr-code">${escapeHtml(code)}</span><span class="dmg-col-hdr-hp" style="color:${hpColor};">${hpText}</span></span>`;
                         }).join(""));
+                    }
+
+                    const myLeakFreeRowEl = document.getElementById("sky-my-leakfree-row");
+                    if (myLeakFreeRowEl) {
+                        const uT = Math.max(1, Math.round(Number(battleData.userFastMoveTurns) || 2));
+                        const oT = Math.max(1, Math.round(Number(battleData.activeOpponentTurns) || 2));
+                        const wasHidden = myLeakFreeRowEl.classList.contains("hidden");
+                        if (isWaitingState || !battleData.activeOpponent || uT === oT || oT <= 1) {
+                            myLeakFreeRowEl.classList.add("hidden");
+                            setHtmlIfChanged(myLeakFreeRowEl, "");
+                            if (!wasHidden && typeof scheduleNotifyHeight === "function") {
+                                scheduleNotifyHeight(true);
+                            }
+                        } else {
+                            let minFree = oT - 1;
+                            for (let kc = 1; kc <= oT; kc++) {
+                                const rc = (kc * uT) % oT;
+                                const fc = (oT - 1 - rc) % oT;
+                                if (fc < minFree) minFree = fc;
+                            }
+                            const tapCount = Math.max(6, Math.min(10, Math.ceil(Math.max(12, Number(battleData.maxHorizonTurns) || 14) / uT)));
+                            const chipsHtml = Array.from({ length: tapCount }, (_, idx) => {
+                                const k = idx + 1;
+                                const rem = (k * uT) % oT;
+                                const freeTurns = (oT - 1 - rem) % oT;
+                                const cls = freeTurns === minFree ? "lf-opt" : (rem === 0 ? "lf-leak" : "lf-part");
+                                const statusDesc = freeTurns === minFree
+                                    ? `Optimal (${freeTurns}t leaked)`
+                                    : (rem === 0 ? `Alignment Leak (${oT - 1}t leaked)` : `Partial Leak (${freeTurns}t leaked)`);
+                                return `<span class="lf-chip ${cls}" title="Tap #${k} (${k * uT} turns): ${statusDesc}">${k}</span>`;
+                            }).join("");
+                            myLeakFreeRowEl.classList.remove("hidden");
+                            setHtmlIfChanged(
+                                myLeakFreeRowEl,
+                                `<span class="leakfree-lbl" title="Optimal zero-sneak throw counts (${uT}t vs ${oT}t)">Timing</span>` +
+                                `<div class="leakfree-track">${chipsHtml}</div>` +
+                                `<span class="leakfree-right-meta" title="Green = Optimal (${minFree}t leak) • Red = Alignment Leak (${oT - 1}t)">${uT}t→${oT}t</span>`
+                            );
+                            if (wasHidden && typeof scheduleNotifyHeight === "function") {
+                                scheduleNotifyHeight(true);
+                            }
+                        }
                     }
 
                     if (myTimingRowsEl) {
@@ -5689,19 +6137,20 @@
                                 if (od.dmgPct === null || od.dmgPct === undefined || od.tier === "empty") {
                                     return `<div class="dmg-cell tier-empty ${isAct && !isFainted ? 'active-col' : ''} ${faintCls}">—</div>`;
                                 }
+                                const fadeCls = (!isAct && !isFainted) ? "inactive-col-fade" : "";
                                 const tierCls = od.tier === "high" ? "tier-high" : (od.tier === "low" ? "tier-low" : "tier-neutral");
                                 const targetHp = typeof oSlotHpArr[idx] === "number" ? oSlotHpArr[idx] : 100;
-                                const isKo = !isFainted && targetHp > 0 && od.dmgPct >= targetHp;
-                                const koCls = isKo ? "dmg-ko" : "";
+                                const dmgVal = Math.max(0, Math.round(Number(od.dmgPct) || 0));
+                                const isDynKo = enableDynKo && !isFainted && hpTrackingEnabled && !isCutsceneNow && hpDynamicKoReady && targetHp > 0 && dmgVal >= (targetHp + 5);
                                 const ivDelta = Number(od.ivDeltaPct) || 0;
-                                const ivArrow = Math.abs(ivDelta) >= 3
-                                    ? `<span style="font-size:6.5px;opacity:0.88;margin-left:1px;">${ivDelta > 0 ? "↑" : "↓"}</span>`
-                                    : "";
                                 const ivTitleNote = ivDelta !== 0
                                     ? ` • IV Δ ${ivDelta > 0 ? "+" : ""}${ivDelta}% (${escapeHtml(battleData.oppBestGuessIvs || "Best-Guess IVs")})`
                                     : "";
-                                const text = od.dmgPct >= 100 ? "KO!" : (isKo ? `${od.dmgPct}% KO` : `${od.dmgPct}%`);
-                                return `<div class="dmg-cell ${tierCls} ${isAct && !isFainted ? 'active-col' : ''} ${faintCls} ${koCls}" title="${escapeHtml(od.code || '')}: ${od.dmgPct}% dmg vs ${targetHp}% HP${ivTitleNote}">${text}${ivArrow}</div>`;
+                                const dynKoTitle = isDynKo ? " • Dynamic KO vs Live HP!" : "";
+                                const shapeHtml = hideDmgPcts
+                                    ? ""
+                                    : renderChargedShapeHtml(dmgVal, { tier: hudDmgMode, isDynKo, ivDelta });
+                                return `<div class="dmg-cell ${tierCls} ${isAct && !isFainted ? 'active-col' : ''} ${fadeCls} ${faintCls}" title="${escapeHtml(od.code || '')}: ${dmgVal}% dmg vs ${targetHp}% HP${ivTitleNote}${dynKoTitle}">${shapeHtml}</div>`;
                             }).join("");
 
                             return `
@@ -5769,7 +6218,7 @@
                         shieldCardEl.className = "shield-decision-card hidden";
                         setHtmlIfChanged(shieldCardEl, "");
                     } else {
-                        const buildShieldHpPillHtml = (remHpPct, isKo, isFunded) => {
+                        const buildShieldHpPillHtml = (remHpPct, isKo, isFunded, mode) => {
                             const clampedRem = isKo ? 0 : Math.max(0, Math.min(100, Math.round(Number(remHpPct) || 0)));
                             let bg = "#065F46", stroke = "#34D399", fg = "#6EE7B7";
                             if (isKo || clampedRem < 10) {
@@ -5779,22 +6228,60 @@
                             } else if (clampedRem <= 50) {
                                 bg = "#713F12"; stroke = "#FACC15"; fg = "#FDE047";
                             }
-                            const label = isKo
-                                ? (isFunded ? "💥 KO! • 0% HP left" : "💥 would KO • 0% HP left")
-                                : (clampedRem > 50 ? `✓ ${clampedRem}% HP left` : `${clampedRem}% HP left`);
+                            let label;
+                            if (mode === "color_coded") {
+                                if (isKo) {
+                                    label = isFunded ? "💥 KO!" : "💥 would KO";
+                                } else if (clampedRem < 15) {
+                                    label = "Red Zone";
+                                } else if (clampedRem <= 35) {
+                                    label = "Low HP";
+                                } else {
+                                    label = "✓ Survives";
+                                }
+                            } else {
+                                label = isKo
+                                    ? (isFunded ? "💥 KO! • 0% HP left" : "💥 would KO • 0% HP left")
+                                    : (clampedRem > 50 ? `✓ ${clampedRem}% HP left` : `${clampedRem}% HP left`);
+                            }
                             const fontStyle = isFunded ? "normal" : "italic";
                             return `<span class="shield-dec-hp-pill" style="background:${bg};border:1.2px solid ${stroke};color:${fg};font-style:${fontStyle};">${label}</span>`;
                         };
 
                         const effE = typeof sd.effectiveBankedEnergy === "number" ? sd.effectiveBankedEnergy : 50;
+                        const activeUserHpForSd = typeof sd.userHpPct === "number" ? sd.userHpPct : activeUserHpVal;
                         const fundedRowsHtml = (Array.isArray(sd.fundedMoves) ? sd.fundedMoves : []).map(m => {
                             const shortName = escapeHtml(m.shortName || abbrMove5(m.moveName || "Move"));
                             const cost = typeof m.energyCost === "number" ? m.energyCost : 50;
                             const dmg = typeof m.dmgPct === "number" ? m.dmgPct : 50;
                             const isKo = !!m.isKo;
+                            const isDynKoSd = enableDynKo && hpTrackingEnabled && activeUserHpForSd > 0 && dmg >= (activeUserHpForSd + 5);
                             const prefixColor = isKo ? "#FECDD3" : "#BAE6FD";
-                            const pillHtml = buildShieldHpPillHtml(m.remHpPct, isKo, true);
-                            let reachTag = ` (-${dmg}%)`;
+
+                            if (effShieldMode === "counts_only") {
+                                let verdictOnlyTag = isKo ? " • ⚠️ KO Threat" : "";
+                                let verdictColor = "#FCA5A5";
+                                if (!isKo) {
+                                    const tgtMove = escapeHtml(m.userTargetMoveShort || "Move");
+                                    if (m.canReachNextMoveIfTanked) {
+                                        const fastsNeed = typeof m.fastsToNextMoveIfTanked === "number" ? m.fastsToNextMoveIfTanked : 0;
+                                        verdictOnlyTag = fastsNeed <= 0 ? ` • ✓ ${tgtMove} RDY` : ` • ✓ Reaches ${tgtMove} in ${fastsNeed}F`;
+                                        verdictColor = "#6EE7B7";
+                                    } else {
+                                        const fastsShort = typeof m.fastsShortIfTanked === "number" ? m.fastsShortIfTanked : 1;
+                                        verdictOnlyTag = ` • ⚠️ Short ${fastsShort}F of ${tgtMove}`;
+                                        verdictColor = "#FDBA74";
+                                    }
+                                }
+                                return `<div class="shield-dec-row">` +
+                                    `<span style="color:${prefixColor};font-size:9.8px;font-weight:800;">⚡ ${shortName} (${cost}e)</span>` +
+                                    `<span style="color:${verdictColor};font-size:9.2px;font-weight:800;">${verdictOnlyTag}</span>` +
+                                    `</div>`;
+                            }
+
+                            const inlineShapeHtml = `<span class="shield-inline-shape">${renderChargedShapeHtml(dmg, { tier: effShieldMode, isDynKo: isDynKoSd, shieldCompact: true })}</span>`;
+                            const pillHtml = buildShieldHpPillHtml(m.remHpPct, isKo, true, effShieldMode);
+                            let reachTag = effShieldMode === "color_coded" ? "" : ` (-${dmg}%)`;
                             let reachColor = "#FECDD3";
                             if (!isKo) {
                                 const tgtMove = escapeHtml(m.userTargetMoveShort || "Move");
@@ -5804,14 +6291,17 @@
                                     reachColor = "#6EE7B7";
                                 } else {
                                     const fastsShort = typeof m.fastsShortIfTanked === "number" ? m.fastsShortIfTanked : 1;
-                                    reachTag = ` • ⚠️ Dies ${fastsShort}F short of ${tgtMove}!`;
+                                    reachTag = effShieldMode === "color_coded"
+                                        ? ` • ⚠️ Short ${fastsShort}F of ${tgtMove}`
+                                        : ` • ⚠️ Dies ${fastsShort}F short of ${tgtMove}!`;
                                     reachColor = "#FDBA74";
                                 }
                             }
                             return `<div class="shield-dec-row">` +
-                                `<span style="color:${prefixColor};font-size:9.8px;font-weight:800;">⚡ ${shortName} (${cost}e) → </span>` +
+                                `<span style="color:${prefixColor};font-size:9.8px;font-weight:800;">⚡ ${shortName} (${cost}e)</span>` +
+                                inlineShapeHtml +
                                 pillHtml +
-                                `<span style="color:${reachColor};font-size:9.2px;font-weight:800;">${reachTag}</span>` +
+                                (reachTag ? `<span style="color:${reachColor};font-size:9.2px;font-weight:800;">${reachTag}</span>` : "") +
                                 `</div>`;
                         }).join("");
 
@@ -5820,12 +6310,23 @@
                             const cost = typeof m.energyCost === "number" ? m.energyCost : 60;
                             const dmg = typeof m.dmgPct === "number" ? m.dmgPct : 50;
                             const isKo = !!m.isKo;
+                            const isDynKoSd = enableDynKo && hpTrackingEnabled && activeUserHpForSd > 0 && dmg >= (activeUserHpForSd + 5);
                             const txtColor = isKo ? "#FDE68A" : "#94A3B8";
-                            const pillHtml = buildShieldHpPillHtml(m.remHpPct, isKo, false);
+
+                            if (effShieldMode === "counts_only") {
+                                return `<div class="shield-dec-row unfunded">` +
+                                    `<span style="color:${txtColor};font-size:9.2px;">• ${mName} (${effE}e/${cost}e) — ${isKo ? "Unfunded KO" : "Unfunded"}</span>` +
+                                    `</div>`;
+                            }
+
+                            const inlineShapeHtml = `<span class="shield-inline-shape">${renderChargedShapeHtml(dmg, { tier: effShieldMode, isDynKo: isDynKoSd, shieldCompact: true })}</span>`;
+                            const pillHtml = buildShieldHpPillHtml(m.remHpPct, isKo, false, effShieldMode);
+                            const dmgTail = effShieldMode === "color_coded" ? "" : `<span style="color:${txtColor};font-size:9px;"> (-${dmg}%)</span>`;
                             return `<div class="shield-dec-row unfunded">` +
-                                `<span style="color:${txtColor};font-size:9.2px;">• ${mName} (${effE}e/${cost}e) — </span>` +
+                                `<span style="color:${txtColor};font-size:9.2px;">• ${mName} (${effE}e/${cost}e)</span>` +
+                                inlineShapeHtml +
                                 pillHtml +
-                                `<span style="color:${txtColor};font-size:9px;"> (-${dmg}%)</span>` +
+                                dmgTail +
                                 `</div>`;
                         }).join("");
 
@@ -5839,11 +6340,18 @@
                             overflowSummaryHtml = `<div class="shield-dec-row unfunded" style="color:#94A3B8;font-size:8.4px;padding-top:1px;">… ${parts.join(" • ")} moves in pool</div>`;
                         }
 
+                        let rawHeaderText = String(sd.headerLineText || "🛡️ SHIELD DECISION");
+                        if (effShieldMode === "color_coded") {
+                            rawHeaderText = rawHeaderText.replace(/\s*\(\d+%\)/g, "");
+                        } else if (effShieldMode === "counts_only") {
+                            rawHeaderText = String(sd.verdictText || rawHeaderText).replace(/\s*\(\d+%\)/g, "");
+                        }
+
                         shieldCardEl.className = "shield-decision-card";
                         shieldCardEl.style.background = sd.bgColorHex || "rgba(6, 78, 59, 0.95)";
                         shieldCardEl.style.borderColor = sd.strokeColorHex || "#10B981";
                         setHtmlIfChanged(shieldCardEl,
-                            `<div class="shield-dec-header">${escapeHtml(sd.headerLineText || "🛡️ SHIELD DECISION")}</div>` +
+                            `<div class="shield-dec-header">${escapeHtml(rawHeaderText)}</div>` +
                             `<div class="shield-dec-divider"></div>` +
                             fundedRowsHtml +
                             unfundedRowsHtml +

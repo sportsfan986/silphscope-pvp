@@ -2881,46 +2881,179 @@
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:orientation="horizontal"
-                        android:gravity="center_vertical"
+                        android:orientation="vertical"
                         android:layout_marginTop="8dp"
                         android:paddingTop="8dp"
                         android:background="#0f172a"
                         android:paddingHorizontal="10dp"
-                        android:paddingBottom="8dp">
+                        android:paddingBottom="10dp">
 
                         <LinearLayout
-                            android:layout_width="0dp"
+                            android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:orientation="vertical"
-                            android:paddingEnd="8dp">
+                            android:orientation="horizontal"
+                            android:gravity="center_vertical">
 
                             <TextView
-                                android:layout_width="wrap_content"
+                                android:layout_width="0dp"
                                 android:layout_height="wrap_content"
-                                android:text="📊 Move Table Damage %"
+                                android:layout_weight="1"
+                                android:text="📊 HUD Damage Coaching Tier"
                                 android:textColor="#e2e8f0"
                                 android:textSize="12sp"
                                 android:textStyle="bold" />
 
-                            <TextView
-                                android:id="@+id/text_hide_damage_percents_desc"
+                            <Button
+                                android:id="@+id/btn_hud_damage_legend"
                                 android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="Default: Shows 3-column damage % grids &amp; BP pills alongside move counts"
-                                android:textColor="#94a3b8"
-                                android:textSize="10sp" />
+                                android:layout_height="28dp"
+                                android:minWidth="0dp"
+                                android:paddingHorizontal="10dp"
+                                android:text="\? Legend"
+                                android:textSize="10sp"
+                                android:textStyle="bold"
+                                android:backgroundTint="#1e293b"
+                                android:textColor="#38bdf8" />
                         </LinearLayout>
 
-                        <Button
-                            android:id="@+id/btn_toggle_hide_damage_percents"
+                        <TextView
+                            android:id="@+id/text_hide_damage_percents_desc"
                             android:layout_width="wrap_content"
-                            android:layout_height="36dp"
-                            android:text="Dmg % + Counts"
-                            android:textSize="10.5sp"
-                            android:backgroundTint="#0284c7"
-                            android:textColor="#ffffff" />
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="Default: Pure colored shapes + KO halo (zero % digits, builds muscle memory)"
+                            android:textColor="#94a3b8"
+                            android:textSize="10sp" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="horizontal"
+                            android:layout_marginTop="6dp">
+
+                            <Button
+                                android:id="@+id/btn_dmg_tier_full"
+                                android:layout_width="0dp"
+                                android:layout_height="34dp"
+                                android:layout_weight="1"
+                                android:layout_marginEnd="4dp"
+                                android:text="Full %"
+                                android:textSize="10.5sp"
+                                android:textStyle="bold"
+                                android:singleLine="true"
+                                android:backgroundTint="#334155"
+                                android:textColor="#cbd5e1" />
+
+                            <Button
+                                android:id="@+id/btn_dmg_tier_dots"
+                                android:layout_width="0dp"
+                                android:layout_height="34dp"
+                                android:layout_weight="1.15"
+                                android:layout_marginEnd="4dp"
+                                android:text="● Dots (Def)"
+                                android:textSize="10.5sp"
+                                android:textStyle="bold"
+                                android:singleLine="true"
+                                android:backgroundTint="#0284c7"
+                                android:textColor="#ffffff" />
+
+                            <Button
+                                android:id="@+id/btn_dmg_tier_counts"
+                                android:layout_width="0dp"
+                                android:layout_height="34dp"
+                                android:layout_weight="1"
+                                android:text="Counts Only"
+                                android:textSize="10.5sp"
+                                android:textStyle="bold"
+                                android:singleLine="true"
+                                android:backgroundTint="#334155"
+                                android:textColor="#cbd5e1" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:id="@+id/row_dynamic_ko_halo_setting"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="horizontal"
+                            android:gravity="center_vertical"
+                            android:layout_marginTop="8dp"
+                            android:paddingTop="6dp">
+
+                            <LinearLayout
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:orientation="vertical"
+                                android:paddingEnd="8dp">
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="✨ High-Conf Dynamic KO Halo"
+                                    android:textColor="#e2e8f0"
+                                    android:textSize="11.5sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/text_dynamic_ko_halo_desc"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="Pulses gold-white outer ring when dmg ≥ live HP + 5% safety buffer"
+                                    android:textColor="#94a3b8"
+                                    android:textSize="9.5sp" />
+                            </LinearLayout>
+
+                            <Button
+                                android:id="@+id/btn_toggle_dynamic_ko_halo"
+                                android:layout_width="wrap_content"
+                                android:layout_height="32dp"
+                                android:text="ON (Def)"
+                                android:textSize="10.5sp"
+                                android:backgroundTint="#0284c7"
+                                android:textColor="#ffffff" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:id="@+id/row_shield_card_damage_override"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="horizontal"
+                            android:gravity="center_vertical"
+                            android:layout_marginTop="6dp">
+
+                            <LinearLayout
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:orientation="vertical"
+                                android:paddingEnd="8dp">
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="🛡️ Shield Card Display Override"
+                                    android:textColor="#e2e8f0"
+                                    android:textSize="11.5sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/text_shield_card_damage_mode_desc"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="Default: Matches active HUD Damage Coaching Tier"
+                                    android:textColor="#94a3b8"
+                                    android:textSize="9.5sp" />
+                            </LinearLayout>
+
+                            <Button
+                                android:id="@+id/btn_cycle_shield_card_damage_mode"
+                                android:layout_width="wrap_content"
+                                android:layout_height="32dp"
+                                android:text="Match HUD"
+                                android:textSize="10.5sp"
+                                android:backgroundTint="#1e293b"
+                                android:textColor="#38bdf8" />
+                        </LinearLayout>
                     </LinearLayout>
 
                     <LinearLayout
