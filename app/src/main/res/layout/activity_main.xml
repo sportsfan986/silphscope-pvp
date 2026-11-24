@@ -3139,6 +3139,72 @@
                                 android:backgroundTint="#0284c7"
                                 android:textColor="#ffffff" />
                         </LinearLayout>
+
+                        <LinearLayout
+                            android:id="@+id/row_energy_cursor_setting"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="horizontal"
+                            android:gravity="center_vertical"
+                            android:layout_marginTop="6dp"
+                            android:visibility="gone">
+
+                            <LinearLayout
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:orientation="vertical"
+                                android:paddingEnd="8dp">
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="⏱️ Energy Cursor &amp; Wave Scroll"
+                                    android:textColor="#e2e8f0"
+                                    android:textSize="11.5sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/text_energy_cursor_desc"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="Default OFF: 2px energy-bar playhead &amp; live leak-wave conveyor"
+                                    android:textColor="#94a3b8"
+                                    android:textSize="9.5sp" />
+                            </LinearLayout>
+
+                            <LinearLayout
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:orientation="horizontal"
+                                android:gravity="center_vertical">
+
+                                <Button
+                                    android:id="@+id/btn_toggle_energy_cursor_live"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="32dp"
+                                    android:minWidth="0dp"
+                                    android:minimumWidth="0dp"
+                                    android:paddingHorizontal="8dp"
+                                    android:layout_marginEnd="4dp"
+                                    android:text="Live HUD"
+                                    android:textSize="10sp"
+                                    android:backgroundTint="#1e293b"
+                                    android:textColor="#94a3b8" />
+
+                                <Button
+                                    android:id="@+id/btn_toggle_energy_cursor_replay"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="32dp"
+                                    android:minWidth="0dp"
+                                    android:minimumWidth="0dp"
+                                    android:paddingHorizontal="8dp"
+                                    android:text="Replay"
+                                    android:textSize="10sp"
+                                    android:backgroundTint="#1e293b"
+                                    android:textColor="#94a3b8" />
+                            </LinearLayout>
+                        </LinearLayout>
                     </LinearLayout>
 
                     <LinearLayout

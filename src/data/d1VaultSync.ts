@@ -86,6 +86,8 @@ export interface UnifiedD1VaultSyncParams {
   enableDynamicKoHighlight?: boolean;
   leakGraphPlacement?: string;
   leakGraphLeadOnly?: boolean;
+  energyCursorLive?: boolean;
+  energyCursorReplay?: boolean;
   currentUserElo: number | null;
   localSettingsUpdatedAtMs: number;
   forceFullPull?: boolean;
@@ -447,6 +449,12 @@ export async function executeUnifiedD1VaultSync(
           : {}),
         ...(typeof params.leakGraphLeadOnly === 'boolean'
           ? { 'B:gbl_leak_graph_lead_only': params.leakGraphLeadOnly ? 'true' : 'false' }
+          : {}),
+        ...(typeof params.energyCursorLive === 'boolean'
+          ? { 'B:gbl_energy_cursor_live': params.energyCursorLive ? 'true' : 'false' }
+          : {}),
+        ...(typeof params.energyCursorReplay === 'boolean'
+          ? { 'B:gbl_energy_cursor_replay': params.energyCursorReplay ? 'true' : 'false' }
           : {}),
         [`S:${CURRENT_USER_ELO_STORAGE_KEY}`]:
           params.currentUserElo !== null ? String(params.currentUserElo) : ''

@@ -93,8 +93,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "8.32"
-        const val APP_VERSION_CODE = 1832
+        const val APP_VERSION = "8.40"
+        const val APP_VERSION_CODE = 1840
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -148,6 +148,8 @@ class OverlayService : LifecycleService() {
         const val EXTRA_ENABLE_DYNAMIC_KO_HIGHLIGHT = "extra_enable_dynamic_ko_highlight"
         const val EXTRA_LEAK_GRAPH_PLACEMENT = "extra_leak_graph_placement"
         const val EXTRA_LEAK_GRAPH_LEAD_ONLY = "extra_leak_graph_lead_only"
+        const val EXTRA_ENERGY_CURSOR_LIVE = "extra_energy_cursor_live"
+        const val EXTRA_ENERGY_CURSOR_REPLAY = "extra_energy_cursor_replay"
         const val EXTRA_ENABLE_ENERGY_TRACKING = "extra_enable_energy_tracking"
         const val EXTRA_FAST_DETECT_TURN_OFFSET = "extra_fast_detect_turn_offset"
         const val EXTRA_CHARGE_CIRCLE_PRIORITY_MODE = "extra_charge_circle_priority_mode"
@@ -212,6 +214,10 @@ class OverlayService : LifecycleService() {
         const val DEFAULT_LEAK_GRAPH_PLACEMENT = LEAK_GRAPH_PLACEMENT_BETWEEN
         const val PREFS_KEY_LEAK_GRAPH_LEAD_ONLY = "gbl_leak_graph_lead_only"
         const val DEFAULT_LEAK_GRAPH_LEAD_ONLY = true
+        const val PREFS_KEY_ENERGY_CURSOR_LIVE = "gbl_energy_cursor_live"
+        const val DEFAULT_ENERGY_CURSOR_LIVE = false
+        const val PREFS_KEY_ENERGY_CURSOR_REPLAY = "gbl_energy_cursor_replay"
+        const val DEFAULT_ENERGY_CURSOR_REPLAY = false
         const val PREFS_KEY_LOG_ONLY_STEALTH_MODE = "gbl_log_only_stealth_mode"
         const val DEFAULT_LOG_ONLY_STEALTH_MODE = false
         const val PREFS_KEY_ENABLE_HP_TRACKING = "enable_hp_tracking"
@@ -1785,6 +1791,8 @@ class OverlayService : LifecycleService() {
         @Volatile var activeEnableDynamicKoHighlight: Boolean = DEFAULT_ENABLE_DYNAMIC_KO_HIGHLIGHT
         @Volatile var activeLeakGraphPlacement: String = DEFAULT_LEAK_GRAPH_PLACEMENT
         @Volatile var activeLeakGraphLeadOnly: Boolean = DEFAULT_LEAK_GRAPH_LEAD_ONLY
+        @Volatile var activeEnergyCursorLive: Boolean = DEFAULT_ENERGY_CURSOR_LIVE
+        @Volatile var activeEnergyCursorReplay: Boolean = DEFAULT_ENERGY_CURSOR_REPLAY
 
         fun normalizeHudDamageDisplayModeStatic(raw: String?): String {
             return when (raw?.trim()?.lowercase()) {
@@ -1816,6 +1824,25 @@ class OverlayService : LifecycleService() {
             return normalizeLeakGraphPlacementStatic(
                 prefs.getString(PREFS_KEY_LEAK_GRAPH_PLACEMENT, DEFAULT_LEAK_GRAPH_PLACEMENT)
             )
+        }
+
+        fun isProOrVipTierStatic(prefs: SharedPreferences): Boolean {
+            return try {
+                val tier = getEffectiveReplayTierStatic(prefs)
+                tier == "pro" || tier == "vip"
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        fun resolveEnergyCursorLiveStatic(prefs: SharedPreferences): Boolean {
+            return isProOrVipTierStatic(prefs) &&
+                prefs.getBoolean(PREFS_KEY_ENERGY_CURSOR_LIVE, DEFAULT_ENERGY_CURSOR_LIVE)
+        }
+
+        fun resolveEnergyCursorReplayStatic(prefs: SharedPreferences): Boolean {
+            return isProOrVipTierStatic(prefs) &&
+                prefs.getBoolean(PREFS_KEY_ENERGY_CURSOR_REPLAY, DEFAULT_ENERGY_CURSOR_REPLAY)
         }
 
         fun ensureHudDamageModeInitializedStatic(prefs: SharedPreferences): String {
@@ -2049,6 +2076,8 @@ class OverlayService : LifecycleService() {
             activeEnableDynamicKoHighlight = prefs.getBoolean(PREFS_KEY_ENABLE_DYNAMIC_KO_HIGHLIGHT, DEFAULT_ENABLE_DYNAMIC_KO_HIGHLIGHT)
             activeLeakGraphPlacement = resolveLeakGraphPlacementStatic(prefs)
             activeLeakGraphLeadOnly = prefs.getBoolean(PREFS_KEY_LEAK_GRAPH_LEAD_ONLY, DEFAULT_LEAK_GRAPH_LEAD_ONLY)
+            activeEnergyCursorLive = resolveEnergyCursorLiveStatic(prefs)
+            activeEnergyCursorReplay = resolveEnergyCursorReplayStatic(prefs)
             activeHideDamagePercents = (activeHudDamageDisplayMode == HUD_DAMAGE_MODE_COUNTS)
             activeGblMetaLogWeightPct = prefs.getInt(PREFS_KEY_GBL_META_LOG_WEIGHT_PCT, DEFAULT_GBL_META_LOG_WEIGHT_PCT).coerceIn(0, 100)
             activeShow6MetaLogWeightPct = prefs.getInt(PREFS_KEY_SHOW6_META_LOG_WEIGHT_PCT, DEFAULT_SHOW6_META_LOG_WEIGHT_PCT).coerceIn(0, 100)
@@ -2882,7 +2911,9 @@ class OverlayService : LifecycleService() {
             val oppFastMoveResolved: String = "",
             val oppFastMoveStatus: String = "",
             val liveMyBpDeltaHp: Int = 0,
-            val liveOppBpDeltaHp: Int = 0
+            val liveOppBpDeltaHp: Int = 0,
+            val phasePlayerTurns: Int = 0,
+            val phaseOppTurns: Int = 0
         )
 
         data class ReplayVaultEntryMeta(
@@ -4152,6 +4183,10 @@ class OverlayService : LifecycleService() {
     internal var enableDynamicKoHighlight: Boolean = DEFAULT_ENABLE_DYNAMIC_KO_HIGHLIGHT
     internal var leakGraphPlacement: String = DEFAULT_LEAK_GRAPH_PLACEMENT
     internal var leakGraphLeadOnly: Boolean = DEFAULT_LEAK_GRAPH_LEAD_ONLY
+    internal var isProOrVipTier: Boolean = false
+    internal var energyCursorLive: Boolean = DEFAULT_ENERGY_CURSOR_LIVE
+    internal var energyCursorReplay: Boolean = DEFAULT_ENERGY_CURSOR_REPLAY
+    internal var replayElapsedMsOverride: Long = -1L
     internal var enable4ChargedMoves = false
     internal var disableBattleToasts = false
     internal var showTacticalRecommendations = true
@@ -4211,8 +4246,10 @@ class OverlayService : LifecycleService() {
         val effStripPacing = compactHudShowStripPacing && unlocked
         val effBackline = compactHudShowBackline && unlocked
         val effShowCoach = effStripPacing || effBackline
+        val effCursorLive = isProOrVipTier && energyCursorLive
+        val effCursorReplay = isProOrVipTier && energyCursorReplay
         val json = "{\"showOppAttacks\":$compactHudShowOppAttacks,\"showMyAttacks\":$compactHudShowMyAttacks,\"showCoach\":$effShowCoach,\"showStripPacing\":$effStripPacing,\"showBackline\":$effBackline,\"showMatrix\":$compactHudShowMatrix,\"showPacing\":$compactHudShowPacing,\"toolbarMode\":\"$tb\"}"
-        return "if (window.setLiveHudMode) setLiveHudMode('$overlayHudMode'); if (window.setCompactHudShowMatrix) setCompactHudShowMatrix($compactHudShowMatrix); if (window.setCompactHudConfig) setCompactHudConfig($json); if (window.setHudDamageDisplayMode) setHudDamageDisplayMode('$hudDamageDisplayMode'); if (window.setShieldCardDamageMode) setShieldCardDamageMode('$shieldCardDamageMode'); if (window.setEnableDynamicKoHighlight) setEnableDynamicKoHighlight($enableDynamicKoHighlight); if (window.setLeakGraphPlacement) setLeakGraphPlacement('$leakGraphPlacement'); if (window.setLeakGraphLeadOnly) setLeakGraphLeadOnly($leakGraphLeadOnly);"
+        return "if (window.setLiveHudMode) setLiveHudMode('$overlayHudMode'); if (window.setCompactHudShowMatrix) setCompactHudShowMatrix($compactHudShowMatrix); if (window.setCompactHudConfig) setCompactHudConfig($json); if (window.setHudDamageDisplayMode) setHudDamageDisplayMode('$hudDamageDisplayMode'); if (window.setShieldCardDamageMode) setShieldCardDamageMode('$shieldCardDamageMode'); if (window.setEnableDynamicKoHighlight) setEnableDynamicKoHighlight($enableDynamicKoHighlight); if (window.setLeakGraphPlacement) setLeakGraphPlacement('$leakGraphPlacement'); if (window.setLeakGraphLeadOnly) setLeakGraphLeadOnly($leakGraphLeadOnly); if (window.setProOrVipStatus) setProOrVipStatus($isProOrVipTier); if (window.setEnergyCursorLive) setEnergyCursorLive($effCursorLive); if (window.setEnergyCursorReplay) setEnergyCursorReplay($effCursorReplay);"
     }
 
     internal fun syncCompactHudFieldsFromIntentOrPrefs(intent: Intent?) {
@@ -4311,13 +4348,35 @@ class OverlayService : LifecycleService() {
         }
         activeLeakGraphLeadOnly = leakGraphLeadOnly
 
+        isProOrVipTier = try {
+            if (::prefs.isInitialized) OverlayService.isProOrVipTierStatic(prefs) else false
+        } catch (_: Exception) {
+            false
+        }
+        energyCursorLive = isProOrVipTier && if (intent?.hasExtra(EXTRA_ENERGY_CURSOR_LIVE) == true) {
+            intent.getBooleanExtra(EXTRA_ENERGY_CURSOR_LIVE, DEFAULT_ENERGY_CURSOR_LIVE)
+        } else {
+            prefs.getBoolean(PREFS_KEY_ENERGY_CURSOR_LIVE, DEFAULT_ENERGY_CURSOR_LIVE)
+        }
+        activeEnergyCursorLive = energyCursorLive
+
+        energyCursorReplay = isProOrVipTier && if (intent?.hasExtra(EXTRA_ENERGY_CURSOR_REPLAY) == true) {
+            intent.getBooleanExtra(EXTRA_ENERGY_CURSOR_REPLAY, DEFAULT_ENERGY_CURSOR_REPLAY)
+        } else {
+            prefs.getBoolean(PREFS_KEY_ENERGY_CURSOR_REPLAY, DEFAULT_ENERGY_CURSOR_REPLAY)
+        }
+        activeEnergyCursorReplay = energyCursorReplay
+
         if (pushToWebView) {
             overlayView?.evaluateJavascript(
                 "if (window.setHudDamageDisplayMode) setHudDamageDisplayMode('$hudDamageDisplayMode'); " +
                     "if (window.setShieldCardDamageMode) setShieldCardDamageMode('$shieldCardDamageMode'); " +
                     "if (window.setEnableDynamicKoHighlight) setEnableDynamicKoHighlight($enableDynamicKoHighlight); " +
                     "if (window.setLeakGraphPlacement) setLeakGraphPlacement('$leakGraphPlacement'); " +
-                    "if (window.setLeakGraphLeadOnly) setLeakGraphLeadOnly($leakGraphLeadOnly);",
+                    "if (window.setLeakGraphLeadOnly) setLeakGraphLeadOnly($leakGraphLeadOnly); " +
+                    "if (window.setProOrVipStatus) setProOrVipStatus($isProOrVipTier); " +
+                    "if (window.setEnergyCursorLive) setEnergyCursorLive($energyCursorLive); " +
+                    "if (window.setEnergyCursorReplay) setEnergyCursorReplay($energyCursorReplay);",
                 null
             )
         }
@@ -26608,6 +26667,9 @@ class OverlayService : LifecycleService() {
                 "enableDynamicKoHighlight" to enableDynamicKoHighlight,
                 "leakGraphPlacement" to leakGraphPlacement,
                 "leakGraphLeadOnly" to leakGraphLeadOnly,
+                "isProOrVip" to isProOrVipTier,
+                "energyCursorLive" to (isProOrVipTier && energyCursorLive),
+                "energyCursorReplay" to (isProOrVipTier && energyCursorReplay),
                 "isLeadMatchup" to true,
                 "fastDetectTurnOffset" to fastDetectTurnOffset,
                 "oppFastMoveStatus" to "unconfirmed",
@@ -28460,6 +28522,16 @@ class OverlayService : LifecycleService() {
             "enableDynamicKoHighlight" to enableDynamicKoHighlight,
             "leakGraphPlacement" to leakGraphPlacement,
             "leakGraphLeadOnly" to leakGraphLeadOnly,
+            "oppFastEnergy" to oppFastEnergy,
+            "userFastEnergy" to userFastEnergy,
+            "energySource" to lastEnergyMutationSource,
+            "pendingChargeActor" to pendingChargedAttackActor,
+            "phasePlayerTurns" to phasePlayerTurns,
+            "phaseOppTurns" to phaseOppTurns,
+            "isProOrVip" to isProOrVipTier,
+            "energyCursorLive" to (isProOrVipTier && energyCursorLive),
+            "energyCursorReplay" to (isProOrVipTier && energyCursorReplay),
+            "replayElapsedMs" to (if (isReplayMode) replayElapsedMsOverride else -1L),
             "isLeadMatchup" to (
                 activeOpponentSlotIndex == 0 &&
                 activeSlotIdxSafe == 0 &&

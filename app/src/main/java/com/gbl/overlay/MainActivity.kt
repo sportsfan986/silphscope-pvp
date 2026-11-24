@@ -82,6 +82,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var rowLeakGraphLeadOnlySetting: android.view.View
     private lateinit var btnToggleLeakGraphLeadOnly: Button
     private lateinit var textLeakGraphLeadOnlyDesc: TextView
+    private lateinit var rowEnergyCursorSetting: android.view.View
+    private lateinit var btnToggleEnergyCursorLive: Button
+    private lateinit var btnToggleEnergyCursorReplay: Button
+    private lateinit var textEnergyCursorDesc: TextView
     private lateinit var btnToggleOppChargedMoves: Button
     private lateinit var textOppChargedMovesDesc: TextView
     private lateinit var btnToggleBattleToasts: Button
@@ -1523,6 +1527,7 @@ class MainActivity : AppCompatActivity() {
             isApplyingThemeBulkRefresh = false
         }
         updateSettingsDependentVisibility()
+        if (::btnDmgTierDots.isInitialized) updateHudDamageDisplayUi()
         updateSettingsAccordionSummaries()
         updatePlaystylePresetsUi()
         if (::presetsContainer.isInitialized && presetsContainer.childCount > 0) {
@@ -1585,6 +1590,10 @@ class MainActivity : AppCompatActivity() {
         rowLeakGraphLeadOnlySetting = findViewById(R.id.row_leak_graph_lead_only_setting)
         btnToggleLeakGraphLeadOnly = findViewById(R.id.btn_toggle_leak_graph_lead_only)
         textLeakGraphLeadOnlyDesc = findViewById(R.id.text_leak_graph_lead_only_desc)
+        rowEnergyCursorSetting = findViewById(R.id.row_energy_cursor_setting)
+        btnToggleEnergyCursorLive = findViewById(R.id.btn_toggle_energy_cursor_live)
+        btnToggleEnergyCursorReplay = findViewById(R.id.btn_toggle_energy_cursor_replay)
+        textEnergyCursorDesc = findViewById(R.id.text_energy_cursor_desc)
         btnToggleOppChargedMoves = findViewById(R.id.btn_toggle_opp_charged_moves)
         textOppChargedMovesDesc = findViewById(R.id.text_opp_charged_moves_desc)
         btnToggleBattleToasts = findViewById(R.id.btn_toggle_battle_toasts)
@@ -2582,6 +2591,42 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        btnToggleEnergyCursorLive.setOnClickListener {
+            if (!OverlayService.isProOrVipTierStatic(prefs)) return@setOnClickListener
+            val next = !OverlayService.resolveEnergyCursorLiveStatic(prefs)
+            prefs.edit()
+                .putBoolean(OverlayService.PREFS_KEY_ENERGY_CURSOR_LIVE, next)
+                .putLong(OverlayService.PREFS_KEY_USER_SETTINGS_UPDATED_AT, System.currentTimeMillis())
+                .apply()
+            OverlayService.syncTierThresholdsFromPrefs(prefs)
+            updateHudDamageDisplayUi()
+            triggerTwoDeviceCloudSync(silent = true)
+            if (isOverlayRunning) {
+                startService(Intent(this, OverlayService::class.java).apply {
+                    action = OverlayService.ACTION_UPDATE_SETTINGS
+                    putExtra(OverlayService.EXTRA_ENERGY_CURSOR_LIVE, next)
+                })
+            }
+        }
+
+        btnToggleEnergyCursorReplay.setOnClickListener {
+            if (!OverlayService.isProOrVipTierStatic(prefs)) return@setOnClickListener
+            val next = !OverlayService.resolveEnergyCursorReplayStatic(prefs)
+            prefs.edit()
+                .putBoolean(OverlayService.PREFS_KEY_ENERGY_CURSOR_REPLAY, next)
+                .putLong(OverlayService.PREFS_KEY_USER_SETTINGS_UPDATED_AT, System.currentTimeMillis())
+                .apply()
+            OverlayService.syncTierThresholdsFromPrefs(prefs)
+            updateHudDamageDisplayUi()
+            triggerTwoDeviceCloudSync(silent = true)
+            if (isOverlayRunning) {
+                startService(Intent(this, OverlayService::class.java).apply {
+                    action = OverlayService.ACTION_UPDATE_SETTINGS
+                    putExtra(OverlayService.EXTRA_ENERGY_CURSOR_REPLAY, next)
+                })
+            }
+        }
+
         btnToggleOppChargedMoves.setOnClickListener {
             val currentEnable4 = prefs.getBoolean(PREFS_KEY_ENABLE_4_CHARGED_MOVES, false)
             val nextEnable4 = !currentEnable4
@@ -3408,6 +3453,7 @@ class MainActivity : AppCompatActivity() {
         if (::btnToggleCompactHudMatrix.isInitialized) updateCompactHudMatrixUi()
         syncOverlayRunningUiState()
         updateSettingsDependentVisibility()
+        if (::btnDmgTierDots.isInitialized) updateHudDamageDisplayUi()
         updateSettingsAccordionSummaries()
         updatePlaystylePresetsUi()
         if (isOverlayRunning) {
@@ -3512,6 +3558,13 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     android.view.View.GONE
                 }
+            if (::rowEnergyCursorSetting.isInitialized) {
+                rowEnergyCursorSetting.visibility = if (OverlayService.isProOrVipTierStatic(prefs)) {
+                    android.view.View.VISIBLE
+                } else {
+                    android.view.View.GONE
+                }
+            }
         } catch (t: Throwable) {
             SilphScopeApp.recordNonFatalError(applicationContext, "updateSettingsDependentVisibility", t)
         }
@@ -3635,6 +3688,8 @@ class MainActivity : AppCompatActivity() {
                     .putBoolean(OverlayService.PREFS_KEY_ENABLE_DYNAMIC_KO_HIGHLIGHT, OverlayService.DEFAULT_ENABLE_DYNAMIC_KO_HIGHLIGHT)
                     .putString(OverlayService.PREFS_KEY_LEAK_GRAPH_PLACEMENT, OverlayService.DEFAULT_LEAK_GRAPH_PLACEMENT)
                     .putBoolean(OverlayService.PREFS_KEY_LEAK_GRAPH_LEAD_ONLY, OverlayService.DEFAULT_LEAK_GRAPH_LEAD_ONLY)
+                    .putBoolean(OverlayService.PREFS_KEY_ENERGY_CURSOR_LIVE, OverlayService.DEFAULT_ENERGY_CURSOR_LIVE)
+                    .putBoolean(OverlayService.PREFS_KEY_ENERGY_CURSOR_REPLAY, OverlayService.DEFAULT_ENERGY_CURSOR_REPLAY)
                     .putBoolean(OverlayService.PREFS_KEY_HIDE_DAMAGE_PERCENTS, OverlayService.DEFAULT_HIDE_DAMAGE_PERCENTS)
                     .putBoolean(PREFS_KEY_SHOW_SHIELD_DECISION_OVERLAY, true)
                     .putBoolean(PREFS_KEY_ENABLE_HP_TRACKING, OverlayService.DEFAULT_ENABLE_HP_TRACKING)
@@ -5086,6 +5141,7 @@ class MainActivity : AppCompatActivity() {
             syncSecurityLine
         )
         updateSettingsDependentVisibility()
+        if (::btnDmgTierDots.isInitialized) updateHudDamageDisplayUi()
         updateSettingsAccordionSummaries()
         updatePlaystylePresetsUi()
     }
@@ -11228,6 +11284,8 @@ class MainActivity : AppCompatActivity() {
             var refreshReplayLegendHook: (() -> Unit)? = null
             var pendingTelemetry: OverlayService.Companion.AiTelemetryBattleRecordV510? = null
             val effTierDialog = OverlayService.getEffectiveReplayTierStatic(prefs)
+            val isProOrVipReplay = (effTierDialog == "pro" || effTierDialog == "vip")
+            var isEnergyCursorReplayOn = isProOrVipReplay && OverlayService.resolveEnergyCursorReplayStatic(prefs)
             val cacheOnlySpotlightLogs = loadBattleLogs().map { b ->
                 if ((b.coachAudit?.schemaVer ?: 0) >= 1) b else b.copy(coachAudit = null, timelineEvents = emptyList())
             }
@@ -11516,6 +11574,7 @@ class MainActivity : AppCompatActivity() {
                     } catch (_: Exception) {}
                 }
             }
+            var pushReplayPlaybackStateToWeb: ((Boolean) -> Unit)? = null
             videoView.setOnPreparedListener { mp ->
                 mediaPlayerRef = mp
                 mp.isLooping = false
@@ -11524,6 +11583,10 @@ class MainActivity : AppCompatActivity() {
                 if (videoView.isPlaying) {
                     applyCurrentPlaybackSpeed()
                 }
+                pushReplayPlaybackStateToWeb?.invoke(false)
+            }
+            videoView.setOnCompletionListener {
+                pushReplayPlaybackStateToWeb?.invoke(false)
             }
 
             val videoControlsBox = LinearLayout(this).apply {
@@ -11588,6 +11651,11 @@ class MainActivity : AppCompatActivity() {
                 text = formatReplayLeakBtnText(currentLeakGraphMode)
                 styleMiniBtn(this, formatReplayLeakBtnBg(currentLeakGraphMode))
             }
+            val btnEnergyCursor = TextView(this).apply {
+                text = if (isEnergyCursorReplayOn) "⏱️ Cursor: ON" else "⏱️ Cursor: OFF"
+                visibility = if (isProOrVipReplay) android.view.View.VISIBLE else android.view.View.GONE
+                styleMiniBtn(this, if (isEnergyCursorReplayOn) 0xFF0284C7.toInt() else 0xFF334155.toInt())
+            }
             val btnShieldHud = TextView(this).apply { text = "🛡️ Shield: ON"; styleMiniBtn(this, 0xFF059669.toInt()) }
             val btnHudPos = TextView(this).apply { text = "⬆️ Pos: Top"; styleMiniBtn(this, 0xFF1E293B.toInt()) }
             val btnHudAlpha = TextView(this).apply { text = "🔆 50%"; styleMiniBtn(this, 0xFF1E293B.toInt()) }
@@ -11610,6 +11678,7 @@ class MainActivity : AppCompatActivity() {
             hudControlsRow.addView(btnHudMode)
             hudControlsRow.addView(btnDmgMode)
             hudControlsRow.addView(btnLeakGraph)
+            hudControlsRow.addView(btnEnergyCursor)
             hudControlsRow.addView(btnShieldHud)
             hudControlsRow.addView(btnHudPos)
             hudControlsRow.addView(btnHudAlpha)
@@ -11790,6 +11859,9 @@ class MainActivity : AppCompatActivity() {
                 replayEngine.hideDamagePercents = (currentDmgMode == OverlayService.HUD_DAMAGE_MODE_COUNTS)
                 replayEngine.leakGraphPlacement = resolveReplayLeakPlacement(currentLeakGraphMode)
                 replayEngine.leakGraphLeadOnly = resolveReplayLeakLeadOnly(currentLeakGraphMode)
+                replayEngine.isProOrVipTier = isProOrVipReplay
+                replayEngine.energyCursorReplay = isProOrVipReplay && isEnergyCursorReplayOn
+                replayEngine.replayElapsedMsOverride = -1L
             }
 
             fun syncFrameAtMs(posMs: Long) {
@@ -11797,6 +11869,9 @@ class MainActivity : AppCompatActivity() {
                 winProbSparklineView.setPlayheadSec(curSecNow)
                 updateActiveTimelineHighlight(curSecNow)
                 if (traceFrames.isEmpty()) return
+                replayEngine.isProOrVipTier = isProOrVipReplay
+                replayEngine.energyCursorReplay = isProOrVipReplay && isEnergyCursorReplayOn
+                replayEngine.replayElapsedMsOverride = posMs.coerceAtLeast(0L)
                 var lo = 0
                 var hi = traceFrames.size - 1
                 while (lo < hi) {
@@ -11941,6 +12016,7 @@ class MainActivity : AppCompatActivity() {
                 if (currentHudMode == "diagnostic") {
                     val diagStr = "RAW HP: U=${f.rawUserHpPct}% (commit ${f.committedUserHpPct}%) | O=${f.rawOppHpPct}% (commit ${f.committedOppHpPct}%)\n" +
                         "CIRCLE: L=${f.leftCircleFillPct}% R=${f.rightCircleFillPct}% | SRC: ${f.energySource}\n" +
+                        "PHASE: U_T=${f.phasePlayerTurns} O_T=${f.phaseOppTurns} | CUT=${f.isCutsceneActive}(${f.pendingChargeActor.ifEmpty { "-" }}) | PROMO=${f.oppHpPromoTag.ifEmpty { "-" }}\n" +
                         "OCR: ${f.ocrMidBannerText.ifBlank { f.ocrOppTopText }.take(64)}"
                     val escaped = gson.toJson(diagStr)
                     replayWebView.post {
@@ -11983,8 +12059,10 @@ class MainActivity : AppCompatActivity() {
                             val lgPlaceVid = resolveReplayLeakPlacement(currentLeakGraphMode)
                             val lgLeadOnlyVid = resolveReplayLeakLeadOnly(currentLeakGraphMode)
                             replayWebView.evaluateJavascript("if (window.setLeakGraphPlacement) setLeakGraphPlacement('$lgPlaceVid'); if (window.setLeakGraphLeadOnly) setLeakGraphLeadOnly($lgLeadOnlyVid);", null)
+                            replayWebView.evaluateJavascript("if (window.setProOrVipStatus) setProOrVipStatus($isProOrVipReplay); if (window.setEnergyCursorReplay) setEnergyCursorReplay(${isProOrVipReplay && isEnergyCursorReplayOn});", null)
                             replayWebView.evaluateJavascript("if (window.setReplayShieldOverlayEnabled) setReplayShieldOverlayEnabled($isShieldHudEnabled);", null)
                             replayWebView.evaluateJavascript("if (window.setUniversalOverlayTransparency) setUniversalOverlayTransparency($replayUniversalTrans);", null)
+                            pushReplayPlaybackStateToWeb?.invoke(false)
                         } catch (_: Exception) {}
                     }
                 } else {
@@ -12001,8 +12079,10 @@ class MainActivity : AppCompatActivity() {
                             val lgPlaceMat = resolveReplayLeakPlacement(currentLeakGraphMode)
                             val lgLeadOnlyMat = resolveReplayLeakLeadOnly(currentLeakGraphMode)
                             replayWebView.evaluateJavascript("if (window.setLeakGraphPlacement) setLeakGraphPlacement('$lgPlaceMat'); if (window.setLeakGraphLeadOnly) setLeakGraphLeadOnly($lgLeadOnlyMat);", null)
+                            replayWebView.evaluateJavascript("if (window.setProOrVipStatus) setProOrVipStatus($isProOrVipReplay); if (window.setEnergyCursorReplay) setEnergyCursorReplay(${isProOrVipReplay && isEnergyCursorReplayOn});", null)
                             replayWebView.evaluateJavascript("if (window.setReplayShieldOverlayEnabled) setReplayShieldOverlayEnabled($isShieldHudEnabled);", null)
                             replayWebView.evaluateJavascript("if (window.setUniversalOverlayTransparency) setUniversalOverlayTransparency($replayUniversalTrans);", null)
+                            pushReplayPlaybackStateToWeb?.invoke(false)
                         } catch (_: Exception) {}
                     }
                 }
@@ -12353,6 +12433,7 @@ class MainActivity : AppCompatActivity() {
                             seekBar.progress = ((jumpVidMs.toLong() * 1000L) / dur).toInt().coerceIn(0, 1000)
                         }
                         syncFrameAtMs(jumpRealMs)
+                        pushReplayPlaybackStateToWeb?.invoke(true)
                     } else {
                         val focusSec = item?.sec ?: targetSec
                         winProbSparklineView.setPlayheadSec(focusSec)
@@ -12446,6 +12527,7 @@ class MainActivity : AppCompatActivity() {
                             seekBar.progress = ((jumpVidMs.toLong() * 1000L) / dur).toInt().coerceIn(0, 1000)
                         }
                         syncFrameAtMs(jumpRealMs)
+                        pushReplayPlaybackStateToWeb?.invoke(true)
                     }
                 }
 
@@ -13110,6 +13192,26 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
+            pushReplayPlaybackStateToWeb = { seeked ->
+                try {
+                    val playing = isVideoMode && videoView.isPlaying
+                    val spd = speeds.getOrElse(speedIdx) { 1.0f }
+                    val realMs = if (isVideoMode) {
+                        (videoView.currentPosition.toFloat() * mp4TimeCompressionRatio).toLong().coerceAtLeast(0L)
+                    } else -1L
+                    replayEngine.replayElapsedMsOverride = realMs
+                    replayWebView.post {
+                        try {
+                            replayWebView.evaluateJavascript(
+                                "if (window.setReplayPlaybackState) setReplayPlaybackState($playing, $spd, $realMs);" +
+                                    if (seeked) " if (window.notifyReplaySeeked) notifyReplaySeeked($realMs);" else "",
+                                null
+                            )
+                        } catch (_: Exception) {}
+                    }
+                } catch (_: Exception) {}
+            }
+
             btnPlayPause.setOnClickListener {
                 ensureVideoSourceLoaded()
                 if (videoView.isPlaying) {
@@ -13120,6 +13222,7 @@ class MainActivity : AppCompatActivity() {
                     applyCurrentPlaybackSpeed()
                     btnPlayPause.text = "⏸ Pause"
                 }
+                pushReplayPlaybackStateToWeb?.invoke(false)
             }
             fun resolveStepVidMs(): Int {
                 val avgFrameMs = if (traceFrames.size > 10) {
@@ -13139,6 +13242,7 @@ class MainActivity : AppCompatActivity() {
                 val nextPos = (videoView.currentPosition - stepVidMs).coerceAtLeast(0)
                 videoView.seekTo(nextPos)
                 syncFrameAtMs((nextPos.toFloat() * mp4TimeCompressionRatio).toLong())
+                pushReplayPlaybackStateToWeb?.invoke(true)
             }
             btnStepFwd.setOnClickListener {
                 ensureVideoSourceLoaded()
@@ -13150,6 +13254,7 @@ class MainActivity : AppCompatActivity() {
                 val nextPos = (videoView.currentPosition + stepVidMs).coerceAtMost(dur)
                 videoView.seekTo(nextPos)
                 syncFrameAtMs((nextPos.toFloat() * mp4TimeCompressionRatio).toLong())
+                pushReplayPlaybackStateToWeb?.invoke(true)
             }
             btnSpeed.setOnClickListener {
                 speedIdx = (speedIdx + 1) % speeds.size
@@ -13169,6 +13274,7 @@ class MainActivity : AppCompatActivity() {
                         }
                     } catch (_: Exception) {}
                 }
+                pushReplayPlaybackStateToWeb?.invoke(false)
             }
             seekBar.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: android.widget.SeekBar?, progress: Int, fromUser: Boolean) {
@@ -13179,6 +13285,7 @@ class MainActivity : AppCompatActivity() {
                         val targetVidMs = ((progress.toLong() * dur) / 1000L).toInt()
                         videoView.seekTo(targetVidMs)
                         syncFrameAtMs((targetVidMs.toFloat() * mp4TimeCompressionRatio).toLong())
+                        pushReplayPlaybackStateToWeb?.invoke(true)
                     }
                 }
                 override fun onStartTrackingTouch(sb: android.widget.SeekBar?) {}
@@ -13223,6 +13330,27 @@ class MainActivity : AppCompatActivity() {
                     "if (window.setLeakGraphPlacement) setLeakGraphPlacement('$nextPlace'); if (window.setLeakGraphLeadOnly) setLeakGraphLeadOnly($nextLeadOnly);",
                     null
                 )
+                pushReplayStateToWeb()
+            }
+            btnEnergyCursor.setOnClickListener {
+                if (!isProOrVipReplay) return@setOnClickListener
+                isEnergyCursorReplayOn = !isEnergyCursorReplayOn
+                prefs.edit()
+                    .putBoolean(OverlayService.PREFS_KEY_ENERGY_CURSOR_REPLAY, isEnergyCursorReplayOn)
+                    .putLong(OverlayService.PREFS_KEY_USER_SETTINGS_UPDATED_AT, System.currentTimeMillis())
+                    .apply()
+                OverlayService.syncTierThresholdsFromPrefs(prefs)
+                if (::btnDmgTierDots.isInitialized) updateHudDamageDisplayUi()
+                triggerTwoDeviceCloudSync(silent = true)
+                replayEngine.isProOrVipTier = true
+                replayEngine.energyCursorReplay = isEnergyCursorReplayOn
+                btnEnergyCursor.text = if (isEnergyCursorReplayOn) "⏱️ Cursor: ON" else "⏱️ Cursor: OFF"
+                styleMiniBtn(btnEnergyCursor, if (isEnergyCursorReplayOn) 0xFF0284C7.toInt() else 0xFF334155.toInt())
+                replayWebView.evaluateJavascript(
+                    "if (window.setProOrVipStatus) setProOrVipStatus(true); if (window.setEnergyCursorReplay) setEnergyCursorReplay($isEnergyCursorReplayOn);",
+                    null
+                )
+                pushReplayPlaybackStateToWeb?.invoke(false)
                 pushReplayStateToWeb()
             }
             btnShieldHud.setOnClickListener {
@@ -13888,6 +14016,26 @@ class MainActivity : AppCompatActivity() {
             btnToggleLeakGraphLeadOnly.backgroundTintList = android.content.res.ColorStateList.valueOf(loBg)
             btnToggleLeakGraphLeadOnly.setTextColor(loFg)
         }
+        val isProOrVip = OverlayService.isProOrVipTierStatic(prefs)
+        if (::rowEnergyCursorSetting.isInitialized) {
+            rowEnergyCursorSetting.visibility = if (isProOrVip) android.view.View.VISIBLE else android.view.View.GONE
+        }
+        if (isProOrVip && ::btnToggleEnergyCursorLive.isInitialized && ::btnToggleEnergyCursorReplay.isInitialized) {
+            val ecLiveOn = OverlayService.resolveEnergyCursorLiveStatic(prefs)
+            val ecReplayOn = OverlayService.resolveEnergyCursorReplayStatic(prefs)
+            btnToggleEnergyCursorLive.text = if (ecLiveOn) "Live: ON" else "Live: OFF"
+            btnToggleEnergyCursorReplay.text = if (ecReplayOn) "Replay: ON" else "Replay: OFF"
+            styleTierBtn(btnToggleEnergyCursorLive, ecLiveOn)
+            styleTierBtn(btnToggleEnergyCursorReplay, ecReplayOn)
+            if (::textEnergyCursorDesc.isInitialized) {
+                textEnergyCursorDesc.text = when {
+                    ecLiveOn && ecReplayOn -> "Active on Live HUD & Replays: 2px energy-bar cursor + live leak-wave scroll"
+                    ecLiveOn -> "Active on Live HUD only: 2px energy-bar cursor + live leak-wave scroll"
+                    ecReplayOn -> "Active on Replays only: 2px energy-bar cursor + live leak-wave scroll"
+                    else -> "Default OFF: 2px energy-bar playhead & live leak-wave conveyor"
+                }
+            }
+        }
         updateSettingsAccordionSummaries()
     }
 
@@ -14026,6 +14174,7 @@ class MainActivity : AppCompatActivity() {
             textTacticalRecDesc.text = "Active: 2-Line Pacing & Backline Strip hidden in Overlay"
         }
         updateSettingsDependentVisibility()
+        if (::btnDmgTierDots.isInitialized) updateHudDamageDisplayUi()
         updateSettingsAccordionSummaries()
     }
 
@@ -14069,6 +14218,7 @@ class MainActivity : AppCompatActivity() {
             textOverlayHudModeDesc.text = "Active: Full HUD (3x3 Matrix + Move Counts + 2-Line Pacing & Backline Strip • Tap emblem for Compact HUD • Hold 2s for Stealth)"
         }
         updateSettingsDependentVisibility()
+        if (::btnDmgTierDots.isInitialized) updateHudDamageDisplayUi()
         updateSettingsAccordionSummaries()
         updatePlaystylePresetsUi()
     }
@@ -14092,6 +14242,7 @@ class MainActivity : AppCompatActivity() {
             textLogOnlyStealthModeDesc.text = "Default: Live HUD On • Enable or hold emblem 2s to hide HUD & suppress haptics while recording Battle Logs & DVR"
         }
         updateSettingsDependentVisibility()
+        if (::btnDmgTierDots.isInitialized) updateHudDamageDisplayUi()
         updateSettingsAccordionSummaries()
         updatePlaystylePresetsUi()
     }
@@ -14246,6 +14397,7 @@ class MainActivity : AppCompatActivity() {
         activeParts.add(when (tbMode) { "always" -> "Toolbar Always"; "hidden" -> "Toolbar Hidden"; else -> "Auto Toolbar" })
         textCompactHudMatrixDesc.text = "Preset: $presetName • ${activeParts.joinToString(" + ")}"
         updateSettingsDependentVisibility()
+        if (::btnDmgTierDots.isInitialized) updateHudDamageDisplayUi()
         updateSettingsAccordionSummaries()
         updatePlaystylePresetsUi()
     }

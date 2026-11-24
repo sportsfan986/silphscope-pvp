@@ -23,9 +23,22 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v8.40',
+    codename: 'Cloud DVR Session Sync, Deep-Trace Phase Telemetry & Multi-Cycle Ready-Turn Polish',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Hardens cross-subdomain Cloud DVR Vault & /watch session cookie verification and GitHub-linked license lookups, records per-phase turn counters and explicit fast-move energy integers across Live HUD and DVR deep traces, refines multi-cycle banked ready-turn projection, and syncs expanded preferences via Cloudflare D1.',
+    icon: '⚡',
+    accentColor: '#38BDF8',
+    highlights: [
+      'Cloud DVR Vault & /watch Session Reliability (worker.mjs): Multi-cookie session verification, .silphscopepvp.com Set-Cookie refresh on Vault loads, GitHub-linked license fallbacks, /v1/auth/session-check, and mobile control-row wrapping',
+      'DVR Deep-Trace Phase Telemetry & Playback Sync (BattleDvrEngine.kt, OverlayService.kt, MainActivity.kt): Captures phasePlayerTurns/phaseOppTurns in deep traces, adds explicit integer fast-move energy fields, and synchronizes replay playback/seek state',
+      'Multi-Cycle Banked Projection & D1 Sync Polish (overlay.html, public/overlay.html, overlay-asset.mjs, public/sw.js, GitHubCloudSync.kt, d1VaultSync.ts, App.tsx): Multi-cycle banked ready-turn accuracy, D1 preference preservation, and v835 PWA cache refresh'
+    ]
+  },
+  {
     version: 'v8.32',
     codename: 'Full-Width Leak-Turn & CMP Rail, Flat Mirror/1t Lead Rails, In-App DVR Leak Switcher & Marketing URL Params',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Extends the 1:1 Leak-Turn & CMP Lock Mini-Wave Rail full-width with Cycle 2+ extrapolation, matches HUD row transparency, adds Smart Turn 0, renders flat neutral CMP & Move-Race rails on mirror and 1t leads, brings 4-way Leak Graph controls into Android In-App Battle DVR & D1 settings sync, and exposes full Marketing & Replay Theater URL parameters.',
     icon: '📊',

@@ -1,5 +1,5 @@
-// SilphScope DVR PWA Service Worker (v7.35)
-const CACHE_NAME = 'silphscope-dvr-pwa-v735';
+// SilphScope DVR PWA Service Worker (v8.35)
+const CACHE_NAME = 'silphscope-dvr-pwa-v835';
 const STATIC_ASSETS = [
   '/',
   '/index.html',

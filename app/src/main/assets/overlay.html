@@ -1084,11 +1084,34 @@
         }
 
         .seg-bar-track {
+            position: relative;
             display: flex;
             align-items: center;
             gap: 1.5px;
             width: 100%;
             justify-content: flex-start;
+        }
+
+        .seg-energy-cursor {
+            position: absolute;
+            top: -1px;
+            bottom: -1px;
+            width: 2px;
+            background: #cbd5e1;
+            border-radius: 1px;
+            box-shadow: 0 0 2px rgba(2, 6, 23, 0.96), 0 0 4px rgba(15, 23, 42, 0.85);
+            pointer-events: none;
+            z-index: 4;
+        }
+
+        .seg-energy-cursor.wrap-my {
+            background: #38bdf8;
+            box-shadow: 0 0 2px rgba(2, 6, 23, 0.96), 0 0 6px rgba(56, 189, 248, 0.85);
+        }
+
+        .seg-energy-cursor.wrap-opp {
+            background: #fbbf24;
+            box-shadow: 0 0 2px rgba(2, 6, 23, 0.96), 0 0 6px rgba(251, 191, 36, 0.85);
         }
 
         .seg-cycle-group {
@@ -3028,8 +3051,16 @@
             activeOpponent: "Waiting...",
             activeOpponentFastMove: "1 Hz OCR Active",
             activeOpponentTurns: 0,
+            oppFastEnergy: 0,
+            userFastEnergy: 0,
             oppFastTelemetry: "1 Hz OCR Active",
             userFastTelemetry: "",
+            isProOrVip: false,
+            energyCursorLive: false,
+            energyCursorReplay: false,
+            replayElapsedMs: -1,
+            pendingChargeActor: "",
+            energySource: "",
             isOpponentShadow: false,
             currentFormLabel: "Base",
             availableForms: [],
@@ -3487,6 +3518,369 @@
         window.hideDamagePercents = false;
         window.leakGraphPlacement = "between";
         window.leakGraphLeadOnly = true;
+        window.isProOrVip = false;
+        window.energyCursorLive = false;
+        window.energyCursorReplay = false;
+        window.replayIsPlaying = false;
+        window.replayPlaybackRate = 1.0;
+        window.replaySyncRealMs = -1;
+        window.replaySyncPerfMs = 0;
+
+        const cadenceEngineState = {
+            uSlotSig: "",
+            oSlotSig: "",
+            myAnchorEnergy: 0,
+            oppAnchorEnergy: 0,
+            prevMyEnergy: 0,
+            prevOppEnergy: 0,
+            myStepWallMs: 0,
+            oppStepWallMs: 0,
+            myStepReplayMs: -1,
+            oppStepReplayMs: -1,
+            wasCutscene: false,
+            wasIntroCountdown: false,
+            cutsceneStage2Realigned: false,
+            frozenMySubTurn: 0,
+            frozenOppSubTurn: 0,
+            pendingSeekReset: false,
+            lastReplayDataMs: -1,
+            lastRenderedMySubTurn: -1,
+            lastRenderedOppSubTurn: -1,
+            subTimerId: null,
+            subTimerIntervalMs: 0
+        };
+
+        function stopCadenceSubTimer() {
+            if (cadenceEngineState.subTimerId !== null) {
+                clearInterval(cadenceEngineState.subTimerId);
+                cadenceEngineState.subTimerId = null;
+                cadenceEngineState.subTimerIntervalMs = 0;
+            }
+        }
+
+        function nowPerfMs() {
+            return (typeof performance !== "undefined" && typeof performance.now === "function")
+                ? performance.now()
+                : Date.now();
+        }
+
+        function getEffectiveReplayMediaMs() {
+            if (window.replaySyncRealMs < 0) return -1;
+            if (!window.replayIsPlaying) return window.replaySyncRealMs;
+            const rate = Math.max(0.1, Math.min(4.0, Number(window.replayPlaybackRate) || 1.0));
+            return Math.max(0, window.replaySyncRealMs + (nowPerfMs() - window.replaySyncPerfMs) * rate);
+        }
+
+        function isProOrVipActiveNow() {
+            if (battleData && typeof battleData.isProOrVip === "boolean") {
+                return !!battleData.isProOrVip;
+            }
+            return !!window.isProOrVip;
+        }
+
+        function isEnergyCursorActiveNow(isReplayNow) {
+            if (!isProOrVipActiveNow()) return false;
+            if (!battleData || !battleData.enableEnergyTracking) return false;
+            if (isReplayNow) {
+                return (battleData.energyCursorReplay !== undefined)
+                    ? !!battleData.energyCursorReplay
+                    : !!window.energyCursorReplay;
+            }
+            return (battleData.energyCursorLive !== undefined)
+                ? !!battleData.energyCursorLive
+                : !!window.energyCursorLive;
+        }
+
+        function resolveSideFastEnergy(explicitVal, telemStr, fallbackRows, fastCountKey) {
+            const numExp = Number(explicitVal);
+            if (Number.isFinite(numExp) && numExp >= 1 && numExp <= 40) {
+                return Math.round(numExp);
+            }
+            const m = String(telemStr || "").match(/\/\+?(\d+)e\b/i);
+            if (m) {
+                const v = Number(m[1]);
+                if (v > 0 && v <= 40) return v;
+            }
+            if (Array.isArray(fallbackRows)) {
+                for (const r of fallbackRows) {
+                    const e = Number(r.energy) || 0;
+                    const cnt = Number(r[fastCountKey]) || 0;
+                    if (e > 0 && cnt > 0) return Math.max(1, Math.ceil(e / cnt));
+                }
+            }
+            return 0;
+        }
+
+        function syncCadenceSubTimer(shouldRun, isReplayNow) {
+            if (!shouldRun) {
+                stopCadenceSubTimer();
+                return;
+            }
+            const rate = isReplayNow ? Math.max(0.25, Math.min(4.0, Number(window.replayPlaybackRate) || 1.0)) : 1.0;
+            const targetInterval = isReplayNow ? Math.max(75, Math.round(250 / rate)) : 250;
+            if (cadenceEngineState.subTimerId !== null && cadenceEngineState.subTimerIntervalMs === targetInterval) {
+                return;
+            }
+            stopCadenceSubTimer();
+            cadenceEngineState.subTimerIntervalMs = targetInterval;
+            cadenceEngineState.subTimerId = setInterval(() => {
+                const curIsReplay = !!(battleData && battleData.isReplayMode) || (window.location.search && window.location.search.includes("replay=1"));
+                const curWaiting = !battleData || battleData.activeOpponent === "Waiting..." || !battleData.activeOpponent;
+                const curCutscene = !!(battleData && (battleData.isCutsceneActive || battleData.isAttackIncomingPromptActive));
+                const curIntro = !!(battleData && battleData.isBattleIntroCountdownActive);
+                if (!isEnergyCursorActiveNow(curIsReplay) || curWaiting || curCutscene || curIntro || (curIsReplay && !window.replayIsPlaying)) {
+                    stopCadenceSubTimer();
+                    return;
+                }
+                const uT = Math.max(1, Math.round(Number(battleData.userFastMoveTurns) || 2));
+                const oT = Math.max(1, Math.round(Number(battleData.activeOpponentTurns) || 2));
+                const nowP = nowPerfMs();
+                const repMs = curIsReplay ? getEffectiveReplayMediaMs() : -1;
+                const calcSub = (turns, stepWall, stepRep, curE) => {
+                    if (turns <= 1 || curE >= 100) return 0;
+                    if (curIsReplay) {
+                        if (repMs >= 0 && stepRep >= 0) {
+                            return Math.min(turns - 1, Math.floor(Math.max(0, repMs - stepRep) / 500));
+                        }
+                        const subInt = 500 / Math.max(0.1, Number(window.replayPlaybackRate) || 1.0);
+                        return Math.min(turns - 1, Math.floor(Math.max(0, nowP - stepWall) / subInt));
+                    }
+                    if (battleData.isBattleActive === false) return 0;
+                    return Math.min(turns - 1, Math.floor(Math.max(0, nowP - stepWall) / 500));
+                };
+                const nextMySub = calcSub(uT, cadenceEngineState.myStepWallMs, cadenceEngineState.myStepReplayMs, Math.max(0, Number(battleData.activeUserEnergy) || 0));
+                const nextOppSub = calcSub(oT, cadenceEngineState.oppStepWallMs, cadenceEngineState.oppStepReplayMs, Math.max(0, Number(battleData.activeOppEnergy) || 0));
+                if (nextMySub !== cadenceEngineState.lastRenderedMySubTurn || nextOppSub !== cadenceEngineState.lastRenderedOppSubTurn) {
+                    render();
+                }
+            }, targetInterval);
+        }
+
+        function advanceCadenceEngine(ctx) {
+            const nowP = nowPerfMs();
+            const repMs = ctx.isReplay ? getEffectiveReplayMediaMs() : -1;
+            const curMyE = Math.max(0, Math.min(100, Math.round(Number(ctx.curMyE) || 0)));
+            const curOppE = Math.max(0, Math.min(100, Math.round(Number(ctx.curOppE) || 0)));
+            const isIntroNow = !!ctx.isIntroCountdown;
+            const slotChanged = (ctx.uSlotSig !== cadenceEngineState.uSlotSig) || (ctx.oSlotSig !== cadenceEngineState.oSlotSig);
+            const introExited = cadenceEngineState.wasIntroCountdown && !isIntroNow;
+            const cutsceneEntered = !cadenceEngineState.wasCutscene && ctx.isCutsceneNow;
+            const cutsceneExited = cadenceEngineState.wasCutscene && !ctx.isCutsceneNow;
+            const dropMy = (cadenceEngineState.prevMyEnergy - curMyE) >= 5;
+            const dropOpp = (cadenceEngineState.prevOppEnergy - curOppE) >= 5;
+
+            const hardAnchorBoth = () => {
+                cadenceEngineState.myAnchorEnergy = curMyE;
+                cadenceEngineState.oppAnchorEnergy = curOppE;
+                cadenceEngineState.myStepWallMs = nowP;
+                cadenceEngineState.oppStepWallMs = nowP;
+                cadenceEngineState.myStepReplayMs = repMs;
+                cadenceEngineState.oppStepReplayMs = repMs;
+                cadenceEngineState.frozenMySubTurn = 0;
+                cadenceEngineState.frozenOppSubTurn = 0;
+            };
+
+            const computeLiveSub = (turns, stepWall, stepRep, curE) => {
+                if (turns <= 1 || curE >= 100) return 0;
+                if (ctx.isReplay) {
+                    if (repMs >= 0 && stepRep >= 0) {
+                        return Math.min(turns - 1, Math.floor(Math.max(0, repMs - stepRep) / 500));
+                    }
+                    if (!window.replayIsPlaying) return 0;
+                    const subInt = 500 / Math.max(0.1, Number(window.replayPlaybackRate) || 1.0);
+                    return Math.min(turns - 1, Math.floor(Math.max(0, nowP - stepWall) / subInt));
+                }
+                if (!ctx.isBattleActiveNow) return 0;
+                return Math.min(turns - 1, Math.floor(Math.max(0, nowP - stepWall) / 500));
+            };
+
+            if (ctx.isWaitingState || isIntroNow || cadenceEngineState.pendingSeekReset || slotChanged || introExited || cutsceneExited) {
+                cadenceEngineState.uSlotSig = ctx.uSlotSig;
+                cadenceEngineState.oSlotSig = ctx.oSlotSig;
+                cadenceEngineState.pendingSeekReset = false;
+                cadenceEngineState.cutsceneStage2Realigned = false;
+                hardAnchorBoth();
+            } else if (ctx.isCutsceneNow) {
+                if (cutsceneEntered) {
+                    cadenceEngineState.frozenMySubTurn = computeLiveSub(ctx.uT, cadenceEngineState.myStepWallMs, cadenceEngineState.myStepReplayMs, cadenceEngineState.prevMyEnergy);
+                    cadenceEngineState.frozenOppSubTurn = computeLiveSub(ctx.oT, cadenceEngineState.oppStepWallMs, cadenceEngineState.oppStepReplayMs, cadenceEngineState.prevOppEnergy);
+                    cadenceEngineState.cutsceneStage2Realigned = false;
+                }
+                // Two-Stage Cutscene Realignment: Stage 2/3 move-cost deduction snaps thrower to Turn 0 + carryover
+                if (dropMy || dropOpp) {
+                    hardAnchorBoth();
+                    cadenceEngineState.cutsceneStage2Realigned = true;
+                }
+            } else {
+                // Normal combat phase
+                if (dropMy || dropOpp) {
+                    hardAnchorBoth();
+                } else {
+                    if (curMyE > cadenceEngineState.prevMyEnergy) {
+                        cadenceEngineState.myStepWallMs = nowP;
+                        cadenceEngineState.myStepReplayMs = repMs;
+                    } else if (curMyE < cadenceEngineState.myAnchorEnergy) {
+                        cadenceEngineState.myAnchorEnergy = curMyE;
+                    }
+                    if (curOppE > cadenceEngineState.prevOppEnergy) {
+                        cadenceEngineState.oppStepWallMs = nowP;
+                        cadenceEngineState.oppStepReplayMs = repMs;
+                    } else if (curOppE < cadenceEngineState.oppAnchorEnergy) {
+                        cadenceEngineState.oppAnchorEnergy = curOppE;
+                    }
+                }
+                cadenceEngineState.cutsceneStage2Realigned = false;
+            }
+
+            cadenceEngineState.prevMyEnergy = curMyE;
+            cadenceEngineState.prevOppEnergy = curOppE;
+            cadenceEngineState.wasCutscene = ctx.isCutsceneNow;
+            cadenceEngineState.wasIntroCountdown = isIntroNow;
+
+            let mySubTurn = 0;
+            let oppSubTurn = 0;
+            if (!ctx.isWaitingState && !isIntroNow) {
+                if (ctx.isCutsceneNow) {
+                    mySubTurn = cadenceEngineState.cutsceneStage2Realigned ? 0 : Math.min(Math.max(0, ctx.uT - 1), cadenceEngineState.frozenMySubTurn);
+                    oppSubTurn = cadenceEngineState.cutsceneStage2Realigned ? 0 : Math.min(Math.max(0, ctx.oT - 1), cadenceEngineState.frozenOppSubTurn);
+                } else {
+                    mySubTurn = computeLiveSub(ctx.uT, cadenceEngineState.myStepWallMs, cadenceEngineState.myStepReplayMs, curMyE);
+                    oppSubTurn = computeLiveSub(ctx.oT, cadenceEngineState.oppStepWallMs, cadenceEngineState.oppStepReplayMs, curOppE);
+                }
+            }
+
+            cadenceEngineState.lastRenderedMySubTurn = mySubTurn;
+            cadenceEngineState.lastRenderedOppSubTurn = oppSubTurn;
+            const myCompletedFasts = ctx.myFastE > 0
+                ? Math.floor(Math.max(0, curMyE - cadenceEngineState.myAnchorEnergy) / ctx.myFastE)
+                : 0;
+            const oppCompletedFasts = ctx.oppFastE > 0
+                ? Math.floor(Math.max(0, curOppE - cadenceEngineState.oppAnchorEnergy) / ctx.oppFastE)
+                : 0;
+
+            return {
+                myAnchorEnergy: cadenceEngineState.myAnchorEnergy,
+                oppAnchorEnergy: cadenceEngineState.oppAnchorEnergy,
+                myCompletedFasts,
+                oppCompletedFasts,
+                mySubTurn,
+                oppSubTurn,
+                myLiveTurn: Math.max(0, myCompletedFasts * ctx.uT + mySubTurn),
+                oppLiveTurn: Math.max(0, oppCompletedFasts * ctx.oT + oppSubTurn)
+            };
+        }
+
+        function renderEnergyCursorHtml(opts) {
+            if (!opts || !opts.enabled) return "";
+            const fastE = Math.max(0, Math.round(Number(opts.fastEnergy) || 0));
+            const fastT = Math.max(1, Math.round(Number(opts.fastTurns) || 2));
+            const mCost = Math.max(1, Math.round(Number(opts.moveEnergy) || 0));
+            if (fastE <= 0 || mCost <= 0) return "";
+            const clampedE = Math.max(0, Math.min(100, Math.round(Number(opts.curEnergy) || 0)));
+            const fasts1 = Math.max(1, Math.ceil(mCost / fastE));
+            const rawCycles = (Array.isArray(opts.cycles) && opts.cycles.length > 0)
+                ? opts.cycles
+                : [{ startTurn: 0, readyTurn: fasts1 * fastT, widthPct: 100 }];
+            const K = rawCycles.length;
+            let barSpanPct = 0;
+            const endsT = [0];
+            for (let i = 0; i < K; i++) {
+                const c = rawCycles[i] || {};
+                const w = Number(c.widthPct);
+                barSpanPct += Number.isFinite(w) && w > 0 ? w : (100 / K);
+                const prevT = endsT[i];
+                const rt = Number(c.readyTurn);
+                endsT.push(Number.isFinite(rt) && rt > prevT ? rt : (prevT + fasts1 * fastT));
+            }
+            barSpanPct = Math.max(4, Math.min(100, barSpanPct));
+            const totalBarT = Math.max(1, endsT[K]);
+            const visibleCapE = K * mCost;
+            const isWrappedPass = clampedE >= visibleCapE;
+            const passBaseE = isWrappedPass ? (Math.floor(clampedE / visibleCapE) * visibleCapE) : 0;
+
+            let activeIdx = K - 1;
+            for (let i = 0; i < K; i++) {
+                if (clampedE < passBaseE + (i + 1) * mCost) {
+                    activeIdx = i;
+                    break;
+                }
+            }
+            const cycStartT = endsT[activeIdx];
+            const cycEndT = endsT[activeIdx + 1];
+            const cycFasts = Math.max(1, Math.round((cycEndT - cycStartT) / fastT));
+            const targetChargeE = passBaseE + (activeIdx + 1) * mCost;
+            const fastsStillNeeded = Math.max(0, Math.ceil((targetChargeE - clampedE) / fastE));
+            const doneFastsInCycle = Math.max(0, Math.min(cycFasts, cycFasts - fastsStillNeeded));
+            const effSub = (clampedE >= 100 || opts.freezeSubTurn) ? 0 : Math.max(0, Math.min(fastT - 1, Math.round(Number(opts.subTurn) || 0)));
+            const turnPosInBar = Math.min(totalBarT, cycStartT + doneFastsInCycle * fastT + effSub);
+            const rawPct = Math.max(0, Math.min(barSpanPct, (turnPosInBar / totalBarT) * barSpanPct));
+            const wrapCls = isWrappedPass ? (opts.isOpp ? " wrap-opp" : " wrap-my") : "";
+            return `<span class="seg-energy-cursor${wrapCls}" style="left:min(${rawPct.toFixed(2)}%, calc(${barSpanPct.toFixed(2)}% - 2px));"></span>`;
+        }
+
+        window.setProOrVipStatus = function(allowed) {
+            const nextAllowed = !!allowed;
+            window.isProOrVip = nextAllowed;
+            if (battleData) {
+                battleData.isProOrVip = nextAllowed;
+                if (!nextAllowed) {
+                    battleData.energyCursorLive = false;
+                    battleData.energyCursorReplay = false;
+                }
+            }
+            if (!nextAllowed) {
+                window.energyCursorLive = false;
+                window.energyCursorReplay = false;
+                stopCadenceSubTimer();
+            }
+            render();
+        };
+
+        window.setEnergyCursorLive = function(enabled) {
+            const next = !!enabled && isProOrVipActiveNow();
+            window.energyCursorLive = next;
+            if (battleData) battleData.energyCursorLive = next;
+            if (!next && !(battleData && battleData.isReplayMode)) {
+                stopCadenceSubTimer();
+            }
+            render();
+        };
+
+        window.setEnergyCursorReplay = function(enabled) {
+            const next = !!enabled && isProOrVipActiveNow();
+            window.energyCursorReplay = next;
+            if (battleData) battleData.energyCursorReplay = next;
+            if (!next && (battleData && battleData.isReplayMode)) {
+                stopCadenceSubTimer();
+            }
+            render();
+        };
+
+        window.setReplayPlaybackState = function(isPlaying, rate, realMs) {
+            window.replayIsPlaying = !!isPlaying;
+            window.replayPlaybackRate = Math.max(0.1, Math.min(4.0, Number(rate) || 1.0));
+            const rMs = Number(realMs);
+            if (Number.isFinite(rMs) && rMs >= 0) {
+                window.replaySyncRealMs = rMs;
+                window.replaySyncPerfMs = nowPerfMs();
+                cadenceEngineState.lastReplayDataMs = rMs;
+            }
+            if (!window.replayIsPlaying) {
+                stopCadenceSubTimer();
+            }
+            render();
+        };
+
+        window.notifyReplaySeeked = function(realMs) {
+            cadenceEngineState.pendingSeekReset = true;
+            const rMs = Number(realMs);
+            if (Number.isFinite(rMs) && rMs >= 0) {
+                window.replaySyncRealMs = rMs;
+                window.replaySyncPerfMs = nowPerfMs();
+                cadenceEngineState.lastReplayDataMs = rMs;
+            }
+            render();
+        };
 
         function normalizeLeakGraphPlacement(raw) {
             const s = String(raw || "").trim().toLowerCase();
@@ -4773,6 +5167,28 @@
                     window.leakGraphLeadOnly = data.leakGraphLeadOnly;
                     battleData.leakGraphLeadOnly = data.leakGraphLeadOnly;
                 }
+                if (typeof data.isProOrVip === "boolean") {
+                    window.isProOrVip = data.isProOrVip;
+                    battleData.isProOrVip = data.isProOrVip;
+                }
+                if (typeof data.energyCursorLive === "boolean") {
+                    window.energyCursorLive = data.energyCursorLive && isProOrVipActiveNow();
+                    battleData.energyCursorLive = window.energyCursorLive;
+                }
+                if (typeof data.energyCursorReplay === "boolean") {
+                    window.energyCursorReplay = data.energyCursorReplay && isProOrVipActiveNow();
+                    battleData.energyCursorReplay = window.energyCursorReplay;
+                }
+                if (typeof data.replayElapsedMs === "number" && data.replayElapsedMs >= 0) {
+                    if (cadenceEngineState.lastReplayDataMs >= 0 &&
+                        (data.replayElapsedMs < cadenceEngineState.lastReplayDataMs - 60 ||
+                         data.replayElapsedMs - cadenceEngineState.lastReplayDataMs > 1200)) {
+                        cadenceEngineState.pendingSeekReset = true;
+                    }
+                    cadenceEngineState.lastReplayDataMs = data.replayElapsedMs;
+                    window.replaySyncRealMs = data.replayElapsedMs;
+                    window.replaySyncPerfMs = nowPerfMs();
+                }
                 render();
             } catch (e) {
                 console.error("Error parsing battle data in overlay", e);
@@ -6027,6 +6443,40 @@
                     console.error("Matrix render error", e);
                 }
 
+                // Unified energy-indexed turn/sub-cadence state for Pro/VIP 2px cursor & scrolling leak conveyor
+                const uTGlobal = Math.max(1, Math.round(Number(battleData.userFastMoveTurns) || 2));
+                const oTGlobal = Math.max(1, Math.round(Number(battleData.activeOpponentTurns) || 2));
+                const oppRowsSrcGlobal = Array.isArray(battleData.oppMoveTimingRows) ? battleData.oppMoveTimingRows : [];
+                const myRowsSrcGlobal = Array.isArray(battleData.myMoveTimingRows) ? battleData.myMoveTimingRows : [];
+                const oppFastEGlobal = resolveSideFastEnergy(battleData.oppFastEnergy, battleData.oppFastTelemetry, oppRowsSrcGlobal, "oppFasts");
+                const myFastEGlobal = resolveSideFastEnergy(battleData.userFastEnergy, battleData.userFastTelemetry, myRowsSrcGlobal, "myTapsNeeded");
+                const cursorEnabledGlobal = isEnergyCursorActiveNow(isReplay);
+                const freezeCursorSubTurn = isCutsceneNow || !!battleData.isBattleIntroCountdownActive;
+                const uSlotSigGlobal = `${activeSlotIdx}:${String(battleData.userActivePokemon || "")}:${String(battleData.userFastMoveName || "")}:${uTGlobal}`;
+                const oSlotSigGlobal = `${activeOppSlotIdx}:${String(battleData.activeOpponent || "")}:${String(battleData.activeOpponentFastMove || "")}:${oTGlobal}`;
+                const cadenceNow = advanceCadenceEngine({
+                    isReplay,
+                    isWaitingState,
+                    isBattleActiveNow: isBattleActive,
+                    isCutsceneNow,
+                    isIntroCountdown: !!battleData.isBattleIntroCountdownActive,
+                    curMyE: activeUserEnergyVal,
+                    curOppE: activeOppEnergyVal,
+                    myFastE: myFastEGlobal,
+                    oppFastE: oppFastEGlobal,
+                    uT: uTGlobal,
+                    oT: oTGlobal,
+                    uSlotSig: uSlotSigGlobal,
+                    oSlotSig: oSlotSigGlobal
+                });
+                const shouldRunCadenceTimer = cursorEnabledGlobal &&
+                    !isWaitingState &&
+                    !!battleData.activeOpponent &&
+                    !isCutsceneNow &&
+                    !battleData.isBattleIntroCountdownActive &&
+                    (!isReplay || !!window.replayIsPlaying);
+                syncCadenceSubTimer(shouldRunCadenceTimer, isReplay);
+
                 // 2. Render Opponent Attacks 3-Column Header & Segmented Range Rows
                 try {
                     if (oppDmgHeadersEl) {
@@ -6084,7 +6534,18 @@
                                 `;
                             }
 
-                            const centerHtml = `<div class="seg-bar-track">${cyclesHtml}</div>`;
+                            const oppCursorHtml = renderEnergyCursorHtml({
+                                enabled: cursorEnabledGlobal,
+                                isOpp: true,
+                                curEnergy: activeOppEnergyVal,
+                                fastEnergy: oppFastEGlobal,
+                                fastTurns: oTGlobal,
+                                moveEnergy: row.energy || 50,
+                                cycles: row.cycles,
+                                subTurn: cadenceNow.oppSubTurn,
+                                freezeSubTurn: freezeCursorSubTurn
+                            });
+                            const centerHtml = `<div class="seg-bar-track">${cyclesHtml}${oppCursorHtml}</div>`;
 
                             // 3-Column Team Damage Matrix with Vertical Active Column Highlight & Faint Dimming
                             let teamDamages = row.teamDamages;
@@ -6234,7 +6695,9 @@
                             const trackW = Math.max(barW, measuredTrackW);
                             const extRatio = hideDmgPcts ? 1.0 : Math.max(1.0, trackW / Math.max(40, barW));
                             const extHorizonFloat = maxH * extRatio;
-                            const extMaxTurns = Math.max(maxH, Math.floor(extHorizonFloat + 0.001));
+                            const winStart = cursorEnabledGlobal ? cadenceNow.myLiveTurn : 0;
+                            const winEnd = winStart + extHorizonFloat;
+                            const extMaxTurns = Math.max(maxH, Math.ceil(winEnd) + 2);
                             const isMirrorTurn = (uT === oT);
                             const isOneTurnOpp = (!isMirrorTurn && oT <= 1);
                             const isFlatNeutral = isMirrorTurn || isOneTurnOpp;
@@ -6259,42 +6722,36 @@
                                 return clean.slice(0, 3);
                             };
 
-                            const parseFastEnergy = (telemStr, fallbackRows, fastCountKey) => {
-                                const m = String(telemStr || "").match(/\/\+?(\d+)e\b/i);
-                                if (m) {
-                                    const v = Number(m[1]);
-                                    if (v > 0 && v <= 40) return v;
-                                }
-                                if (Array.isArray(fallbackRows)) {
-                                    for (const r of fallbackRows) {
-                                        const e = Number(r.energy) || 0;
-                                        const cnt = Number(r[fastCountKey]) || 0;
-                                        if (e > 0 && cnt > 0) return Math.max(1, Math.ceil(e / cnt));
-                                    }
-                                }
-                                return 0;
-                            };
-
-                            const oppRowsSrc = Array.isArray(battleData.oppMoveTimingRows) ? battleData.oppMoveTimingRows : [];
-                            const myRowsSrc = Array.isArray(battleData.myMoveTimingRows) ? battleData.myMoveTimingRows : [];
-                            const oppFastE = parseFastEnergy(battleData.oppFastTelemetry, oppRowsSrc, "oppFasts");
-                            const myFastE = parseFastEnergy(battleData.userFastTelemetry, myRowsSrc, "myTapsNeeded");
+                            const oppRowsSrc = oppRowsSrcGlobal;
+                            const myRowsSrc = myRowsSrcGlobal;
+                            const oppFastE = oppFastEGlobal;
+                            const myFastE = myFastEGlobal;
 
                             const pushReadyTurn = (map, rt, lbl) => {
-                                if (rt > 0 && rt <= extMaxTurns) {
+                                const allowZero = cursorEnabledGlobal;
+                                if ((allowZero ? rt >= 0 : rt > 0) && rt <= extMaxTurns) {
                                     if (!map.has(rt)) map.set(rt, []);
                                     const arr = map.get(rt);
                                     if (!arr.includes(lbl)) arr.push(lbl);
                                 }
                             };
 
+                            const maxCyclesProj = cursorEnabledGlobal ? 20 : 6;
+                            const oppStartAnchorE = cursorEnabledGlobal ? Math.max(0, Math.min(100, cadenceNow.oppAnchorEnergy)) : 0;
+                            const myStartAnchorE = cursorEnabledGlobal ? Math.max(0, Math.min(100, cadenceNow.myAnchorEnergy)) : 0;
+
                             const oppReadyMap = new Map();
                             oppRowsSrc.forEach(r => {
                                 const lbl = abbrMiniMove(r.shortName || r.name || "");
                                 const mEnergy = Math.max(0, Math.round(Number(r.energy) || 0));
                                 if (oppFastE > 0 && mEnergy > 0) {
-                                    let leftE = 0, cumF = 0;
-                                    for (let c = 1; c <= 6; c++) {
+                                    let leftE = oppStartAnchorE, cumF = 0;
+                                    for (let c = 1; c <= maxCyclesProj; c++) {
+                                        if (cursorEnabledGlobal && leftE >= mEnergy) {
+                                            leftE -= mEnergy;
+                                            pushReadyTurn(oppReadyMap, cumF * oT, lbl);
+                                            continue;
+                                        }
                                         const needE = Math.max(1, mEnergy - leftE);
                                         const fInCyc = Math.max(1, Math.ceil(needE / oppFastE));
                                         leftE = leftE + fInCyc * oppFastE - mEnergy;
@@ -6314,8 +6771,13 @@
                                 const lbl = abbrMiniMove(r.shortName || r.name || "");
                                 const mEnergy = Math.max(0, Math.round(Number(r.energy) || 0));
                                 if (myFastE > 0 && mEnergy > 0) {
-                                    let leftE = 0, cumF = 0;
-                                    for (let c = 1; c <= 6; c++) {
+                                    let leftE = myStartAnchorE, cumF = 0;
+                                    for (let c = 1; c <= maxCyclesProj; c++) {
+                                        if (cursorEnabledGlobal && leftE >= mEnergy) {
+                                            leftE -= mEnergy;
+                                            pushReadyTurn(myReadyMap, cumF * uT, lbl);
+                                            continue;
+                                        }
                                         const needE = Math.max(1, mEnergy - leftE);
                                         const fInCyc = Math.max(1, Math.ceil(needE / myFastE));
                                         leftE = leftE + fInCyc * myFastE - mEnergy;
@@ -6330,24 +6792,80 @@
                                 }
                             });
 
+                            const originY = isMirrorTurn ? 15.0 : (isOneTurnOpp ? 16.5 : 11.5);
+                            const yAtTapK = (kVal) => {
+                                if (kVal <= 0) return originY;
+                                if (isMirrorTurn) return 15.0;
+                                if (isOneTurnOpp) return 16.5;
+                                const tVal = kVal * uT;
+                                const remVal = tVal % oT;
+                                const freeVal = (oT - 1 - remVal) % oT;
+                                return freeVal === minFree ? 18.5 : (remVal === 0 ? 11.5 : 15.0);
+                            };
+
                             const taps = [];
-                            const tapMax = Math.max(1, Math.floor(extMaxTurns / uT));
-                            for (let k = 1; k <= tapMax; k++) {
+                            const tapStartK = cursorEnabledGlobal ? Math.max(1, Math.ceil((winStart - 0.001) / uT)) : 1;
+                            const tapEndK = Math.max(tapStartK - 1, Math.floor((winEnd + 0.001) / uT));
+                            for (let k = tapStartK; k <= tapEndK; k++) {
                                 const t = k * uT;
                                 const rem = isFlatNeutral ? 0 : (t % oT);
                                 const freeTurns = isFlatNeutral ? 0 : ((oT - 1 - rem) % oT);
-                                const xPct = Math.max(0, Math.min(100, (t / extHorizonFloat) * 100));
-                                const ySvg = isMirrorTurn ? 15.0 : (isOneTurnOpp ? 16.5 : (freeTurns === minFree ? 18.5 : (rem === 0 ? 11.5 : 15.0)));
+                                const xPct = Math.max(0, Math.min(100, ((t - winStart) / extHorizonFloat) * 100));
+                                const ySvg = yAtTapK(k);
                                 const yCssPct = (ySvg / 28) * 100;
                                 const isCmpTie = oppReadyMap.has(t);
                                 taps.push({ k, t, rem, freeTurns, xPct, ySvg, yCssPct, isCmpTie });
                             }
 
                             const uid = targetSlotEl === leakBelowEl ? "blw" : "btw";
-                            const originY = isMirrorTurn ? 15.0 : (isOneTurnOpp ? 16.5 : 11.5);
-                            const wavePts = [{ xSvg: 0, ySvg: originY }].concat(taps.map(p => ({ xSvg: p.xPct * 10, ySvg: p.ySvg })));
+                            let wavePts = [];
+                            if (cursorEnabledGlobal) {
+                                const kPrev = Math.max(0, Math.floor(winStart / uT));
+                                const kRight = Math.max(kPrev + 1, Math.ceil(winEnd / uT) + 1);
+                                const rawPts = [];
+                                for (let k = kPrev; k <= kRight; k++) {
+                                    const xSvg = ((k * uT - winStart) / extHorizonFloat) * 1000;
+                                    rawPts.push({ xSvg, ySvg: yAtTapK(k) });
+                                }
+                                if (rawPts.length >= 2) {
+                                    let leftPt = { xSvg: 0, ySvg: rawPts[0].ySvg };
+                                    for (let i = 0; i < rawPts.length - 1; i++) {
+                                        const p0 = rawPts[i];
+                                        const p1 = rawPts[i + 1];
+                                        if (p0.xSvg <= 0 && p1.xSvg >= 0) {
+                                            const dx = p1.xSvg - p0.xSvg;
+                                            const frac = Math.abs(dx) < 1e-6 ? 0 : ((0 - p0.xSvg) / dx);
+                                            leftPt = { xSvg: 0, ySvg: p0.ySvg + frac * (p1.ySvg - p0.ySvg) };
+                                            break;
+                                        }
+                                    }
+                                    let rightPt = { xSvg: 1000, ySvg: rawPts[rawPts.length - 1].ySvg };
+                                    for (let i = 0; i < rawPts.length - 1; i++) {
+                                        const p0 = rawPts[i];
+                                        const p1 = rawPts[i + 1];
+                                        if (p0.xSvg <= 1000 && p1.xSvg >= 1000) {
+                                            const dx = p1.xSvg - p0.xSvg;
+                                            const frac = Math.abs(dx) < 1e-6 ? 0 : ((1000 - p0.xSvg) / dx);
+                                            rightPt = { xSvg: 1000, ySvg: p0.ySvg + frac * (p1.ySvg - p0.ySvg) };
+                                            break;
+                                        }
+                                    }
+                                    wavePts.push(leftPt);
+                                    for (const rp of rawPts) {
+                                        if (rp.xSvg > 0.05 && rp.xSvg < 999.95) {
+                                            wavePts.push(rp);
+                                        }
+                                    }
+                                    wavePts.push(rightPt);
+                                }
+                            } else {
+                                wavePts = [{ xSvg: 0, ySvg: originY }].concat(taps.map(p => ({ xSvg: p.xPct * 10, ySvg: p.ySvg })));
+                            }
                             const ptsStr = wavePts.map(p => `${p.xSvg.toFixed(1)},${p.ySvg.toFixed(1)}`).join(" ");
-                            const barEndXSvg = extRatio > 1.05 ? ((maxH / extHorizonFloat) * 1000).toFixed(1) : "";
+                            const barEndTurnFloat = winStart + maxH;
+                            const barEndXSvg = (!cursorEnabledGlobal && extRatio > 1.05)
+                                ? ((maxH / extHorizonFloat) * 1000).toFixed(1)
+                                : (cursorEnabledGlobal && extRatio > 1.05 ? (((barEndTurnFloat - winStart) / extHorizonFloat) * 1000).toFixed(1) : "");
                             const bgLinesHtml = isMirrorTurn
                                 ? `<line x1="0" y1="15.0" x2="1000" y2="15.0" stroke="rgba(148,163,184,0.34)" stroke-dasharray="6 8" stroke-width="1" vector-effect="non-scaling-stroke"/>`
                                 : (isOneTurnOpp
@@ -6384,14 +6902,24 @@
                             }, 999);
                             const hasBankedMoveReady = myMinMoveEnergy < 999 && activeUserEnergyNow >= myMinMoveEnergy;
                             const oppHasBankedMoveReady = oppMinMoveEnergy < 999 && activeOppEnergyNow >= oppMinMoveEnergy;
-                            const zeroTopPctStr = ((originY / 28) * 100).toFixed(2);
-                            const zeroMarkerHtml = isMirrorTurn
-                                ? `<span class="lw-origin-anchor lw-anchor-mirror" style="left:0%;top:${zeroTopPctStr}%;" title="Turn 0 (${uT}t=${oT}t mirror — equal pacing)"></span>`
-                                : (isOneTurnOpp
-                                    ? `<span class="lw-origin-anchor lw-anchor-opt" style="left:0%;top:${zeroTopPctStr}%;" title="Turn 0 (vs 1t fast — zero turn leak)"></span>`
-                                    : (hasBankedMoveReady
-                                        ? `<span class="lw-dot lw-leak lw-zero-banked${oppHasBankedMoveReady ? (winsCmp ? " lw-cmp-win" : " lw-cmp-loss") : ""}" style="left:0%;top:${zeroTopPctStr}%;" title="Tap #0 (Banked Energy Ready): Throwing immediately leaks ${oT - 1}t — throw 1 fast move first${oppHasBankedMoveReady ? (winsCmp ? " • Live CMP WIN" : " • Live CMP LOSS") : ""}">0</span>`
-                                        : `<span class="lw-origin-anchor" style="left:0%;top:${zeroTopPctStr}%;" title="Turn 0 (Cycle start — in alignment)"></span>`));
+                            const leftOriginY = (cursorEnabledGlobal && wavePts.length > 0) ? wavePts[0].ySvg : originY;
+                            const zeroTopPctStr = ((leftOriginY / 28) * 100).toFixed(2);
+                            const hasTapAtOrigin = taps.some(p => p.xPct <= 0.5);
+                            const zeroMarkerHtml = (cursorEnabledGlobal && winStart > 0)
+                                ? (hasTapAtOrigin
+                                    ? ""
+                                    : (isMirrorTurn
+                                        ? `<span class="lw-origin-anchor lw-anchor-mirror" style="left:0%;top:${zeroTopPctStr}%;" title="NOW (Turn ${winStart})"></span>`
+                                        : (isOneTurnOpp
+                                            ? `<span class="lw-origin-anchor lw-anchor-opt" style="left:0%;top:${zeroTopPctStr}%;" title="NOW (Turn ${winStart})"></span>`
+                                            : `<span class="lw-origin-anchor" style="left:0%;top:${zeroTopPctStr}%;" title="NOW (Turn ${winStart})"></span>`)))
+                                : (isMirrorTurn
+                                    ? `<span class="lw-origin-anchor lw-anchor-mirror" style="left:0%;top:${zeroTopPctStr}%;" title="Turn 0 (${uT}t=${oT}t mirror — equal pacing)"></span>`
+                                    : (isOneTurnOpp
+                                        ? `<span class="lw-origin-anchor lw-anchor-opt" style="left:0%;top:${zeroTopPctStr}%;" title="Turn 0 (vs 1t fast — zero turn leak)"></span>`
+                                        : (hasBankedMoveReady
+                                            ? `<span class="lw-dot lw-leak lw-zero-banked${oppHasBankedMoveReady ? (winsCmp ? " lw-cmp-win" : " lw-cmp-loss") : ""}" style="left:0%;top:${zeroTopPctStr}%;" title="Tap #0 (Banked Energy Ready): Throwing immediately leaks ${oT - 1}t — throw 1 fast move first${oppHasBankedMoveReady ? (winsCmp ? " • Live CMP WIN" : " • Live CMP LOSS") : ""}">0</span>`
+                                            : `<span class="lw-origin-anchor" style="left:0%;top:${zeroTopPctStr}%;" title="Turn 0 (Cycle start — in alignment)"></span>`)));
 
                             const edgeClsOf = (pct) => pct >= 92 ? " lw-edge-right" : (pct <= 6 ? " lw-edge-left" : "");
                             const dotsHtml = zeroMarkerHtml + taps.map(p => {
@@ -6411,10 +6939,12 @@
 
                             const minTopGapPct = (23 / Math.max(100, trackW)) * 100;
                             const minBotGapPct = (22 / Math.max(100, trackW)) * 100;
-                            const oppSorted = Array.from(oppReadyMap.entries()).sort((a, b) => a[0] - b[0]);
+                            const oppSorted = Array.from(oppReadyMap.entries())
+                                .filter(([rt]) => rt >= winStart - 0.001 && rt <= winEnd + 0.001)
+                                .sort((a, b) => a[0] - b[0]);
                             let lastTopPct = -99;
                             const topLabelsHtml = oppSorted.map(([rt, names]) => {
-                                const pct = (rt / extHorizonFloat) * 100;
+                                const pct = Math.max(0, Math.min(100, ((rt - winStart) / extHorizonFloat) * 100));
                                 const isOffTap = (rt % uT !== 0);
                                 const tickHtml = isOffTap ? `<span class="lw-opp-tick" style="left:${pct.toFixed(2)}%;"></span>` : "";
                                 if (pct - lastTopPct < minTopGapPct) return tickHtml;
@@ -6521,7 +7051,18 @@
                                 `;
                             }
 
-                            const centerHtml = `<div class="seg-bar-track">${cyclesHtml}</div>`;
+                            const myCursorHtml = renderEnergyCursorHtml({
+                                enabled: cursorEnabledGlobal,
+                                isOpp: false,
+                                curEnergy: activeUserEnergyVal,
+                                fastEnergy: myFastEGlobal,
+                                fastTurns: uTGlobal,
+                                moveEnergy: row.energy || 50,
+                                cycles: row.cycles,
+                                subTurn: cadenceNow.mySubTurn,
+                                freezeSubTurn: freezeCursorSubTurn
+                            });
+                            const centerHtml = `<div class="seg-bar-track">${cyclesHtml}${myCursorHtml}</div>`;
 
                             let oppDamages = row.oppDamages;
                             if (!oppDamages || oppDamages.length < 3) {

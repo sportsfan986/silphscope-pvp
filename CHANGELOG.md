@@ -2,6 +2,14 @@
 
 ---
 
+## v8.40 (2026-11-24) — Cloud DVR Session Cookie Sync, Deep-Trace Phase Turn Telemetry & Multi-Cycle Ready-Turn Polish
+
+- **Cloud DVR Vault & `/watch` Session Reliability (`worker.mjs`)**: Adds multi-cookie `sspvp_vault_session` resolution, cross-subdomain `.silphscopepvp.com` `Set-Cookie` refresh on authenticated Vault loads, GitHub-linked license lookup fallbacks, lightweight `/v1/auth/session-check` verification, and responsive `.control-row` wrapping on portrait mobile viewports.
+- **DVR Deep-Trace Phase Telemetry & Playback Sync (`BattleDvrEngine.kt`, `OverlayService.kt`, `MainActivity.kt`)**: Records per-phase fast-move turn counters (`phasePlayerTurns`, `phaseOppTurns`) in `_deep_trace.jsonl` snapshots, emits explicit integer `oppFastEnergy` and `userFastEnergy` fields in HUD & replay payloads, and synchronizes replay playback/seek state across In-App and Cloud DVR viewers.
+- **Multi-Cycle Banked Projection & D1 Vault Sync Polish (`overlay.html`, `public/overlay.html`, `overlay-asset.mjs`, `public/sw.js`, `GitHubCloudSync.kt`, `d1VaultSync.ts`, `App.tsx`)**: Refines multi-cycle banked-energy ready-turn projection in `.leak-wave-track`, preserves new boolean preference keys across Cloudflare D1 Vault sync, and refreshes PWA/iframe cache keys (`v=835`, `silphscope-dvr-pwa-v835`).
+
+---
+
 ## v8.32 (2026-11-24) — Full-Width Leak-Turn & CMP Rail, Flat Mirror/1t Lead Rails, In-App DVR Leak Switcher & Marketing URL Params
 
 - **Full-Width Transparent Leak-Turn Rail, Cycle 2+ Extrapolation & Smart Turn `0` (`overlay.html`, `public/overlay.html`, `overlay-asset.mjs`)**: Extends `.leak-wave-row` across the full right-hand track (`44px 1fr`, removing `.leak-wave-right` text) so Cycle 2+ `▼Opp` / `▲My` charge-move markers plot in the expanded horizon, matches `.move-timing-row` surface transparency (`rgba(2, 6, 23, var(--row-bg-alpha))` with zero colored fill), and adds Smart Turn `0` (neutral origin anchor when unbanked; red `0` dot with `✓CMP` / `✗CMP` lock ring when banked energy already funds a charged move).

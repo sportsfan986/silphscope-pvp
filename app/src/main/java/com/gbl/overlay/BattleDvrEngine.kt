@@ -270,7 +270,9 @@ internal fun OverlayService.buildDvrTraceSnapshot(nowMs: Long): BattleDeepTraceF
         oppFastMoveResolved = oFastOvr,
         oppFastMoveStatus = oFastSt,
         liveMyBpDeltaHp = oppSlotLiveOutBpDeltaHp.getOrElse(oIdx) { 0 },
-        liveOppBpDeltaHp = oppSlotLiveInBpDeltaHp.getOrElse(oIdx) { 0 }
+        liveOppBpDeltaHp = oppSlotLiveInBpDeltaHp.getOrElse(oIdx) { 0 },
+        phasePlayerTurns = phasePlayerTurns,
+        phaseOppTurns = phaseOppTurns
     )
 }
 
@@ -969,6 +971,8 @@ internal fun OverlayService.applyDeepTraceFrameForReplay(
     sampledRightChargeBtnFillPct = frame.rightCircleFillPct
     lastEnergyMutationSource = frame.energySource
     pendingChargedAttackActor = frame.pendingChargeActor
+    phasePlayerTurns = frame.phasePlayerTurns
+    phaseOppTurns = frame.phaseOppTurns
     isTopCountdownCircleActive = frame.isTopCountdownActive
     playerSwapEndTimeMs = if (frame.playerSwapRemainingSec > 0) now + frame.playerSwapRemainingSec * 1000L else 0L
     oppSwapEndTimeMs = if (frame.oppSwapRemainingSec > 0) now + frame.oppSwapRemainingSec * 1000L else 0L

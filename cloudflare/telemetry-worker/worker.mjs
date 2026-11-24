@@ -1167,6 +1167,26 @@ function extractCookieSessionToken(request) {
   }
 }
 
+function extractAllCookieSessionTokens(request) {
+  try {
+    const cookieHdr = request.headers.get('Cookie') || '';
+    const out = [];
+    const seen = new Set();
+    for (const rawPart of cookieHdr.split(';')) {
+      const p = rawPart.trim();
+      if (!p.startsWith('sspvp_vault_session=')) continue;
+      const tok = decodeURIComponent(p.slice('sspvp_vault_session='.length)).trim();
+      if (tok && !seen.has(tok)) {
+        seen.add(tok);
+        out.push(tok);
+      }
+    }
+    return out;
+  } catch (_) {
+    return [];
+  }
+}
+
 function sanitizeReplayAnnotationText(raw, maxLen = 200) {
   return String(raw ?? '')
     .replace(/[\u0000-\u001F\u007F<>]/g, '')
@@ -1785,7 +1805,7 @@ async function saveUserReplayIndex(kv, screenName, indexObj) {
 
 async function authenticateVaultOwner(request, env, kv, targetScreenName, body = {}) {
   const sessionToken = String(
-    body.sessionToken || request.headers.get('X-Vault-Session') || ''
+    body.sessionToken || request.headers.get('X-Vault-Session') || extractCookieSessionToken(request) || ''
   ).trim();
   const unlockKey = String(
     body.unlockKey || body.key || request.headers.get('X-SilphScope-Unlock-Key') || ''
@@ -1808,37 +1828,57 @@ async function authenticateVaultOwner(request, env, kv, targetScreenName, body =
 
   let screenName = targetScreenName ? sanitizeScreenName(targetScreenName) : '';
 
-  // 1. Check Session Token (`X-Vault-Session`)
-  if (sessionToken) {
-    const ver = await verifyVaultSessionToken(env, sessionToken, kv);
+  // 1. Check Session Token (`X-Vault-Session` or `sspvp_vault_session` cookie)
+  const sessionCandidates = sessionToken ? [sessionToken] : extractAllCookieSessionTokens(request);
+  for (const candTok of sessionCandidates) {
+    const ver = await verifyVaultSessionToken(env, candTok, kv);
     if (
       ver.valid &&
       (!screenName || screenName === 'anonymous' || ver.screenName.toLowerCase() === screenName.toLowerCase())
     ) {
       const resolvedUser = ver.screenName;
-      const mappedKey =
+      const authRec = await loadUserAuthRecord(kv, resolvedUser);
+      let mappedKey =
         (kv && (await kv.get(`user_license/${resolvedUser}`, { type: 'text' }))) ||
         (kv && (await kv.get(`user_license/${resolvedUser.toLowerCase()}`, { type: 'text' }))) ||
         '';
-      const licInfo = await resolveUserLicense(
+      if (!mappedKey && kv && authRec) {
+        mappedKey =
+          authRec.boundKey ||
+          (authRec.githubUserId ? (await kv.get(`gh_id_license/${authRec.githubUserId}`, { type: 'text' })) : '') ||
+          (authRec.githubUsername ? (await kv.get(`gh_license/${String(authRec.githubUsername).toLowerCase()}`, { type: 'text' })) : '') ||
+          '';
+      }
+      let licInfo = await resolveUserLicense(
         env,
         kv,
         resolvedUser,
         mappedKey,
-        '',
-        '',
+        authRec ? authRec.githubUsername : '',
+        authRec ? authRec.githubUserId : '',
         devHash,
         '',
-        { revealFullKey: false }
+        { isServerVerifiedGh: Boolean(authRec && (authRec.githubUsername || authRec.githubUserId)), revealFullKey: false }
       );
-      const authRec = await loadUserAuthRecord(kv, resolvedUser);
+      if (String(licInfo.tier || 'free').toLowerCase() === 'free') {
+        const isFounder =
+          resolvedUser.toLowerCase() === 'sportsfan986' ||
+          Boolean(authRec && String(authRec.githubUsername || '').toLowerCase() === 'sportsfan986');
+        const tokTier = String(ver.tier || '').toLowerCase();
+        if (isFounder) {
+          licInfo = { ...TIER_PRESETS.vip, active: true, everPaid: true, boundScreenName: resolvedUser, key: '', signature: licInfo.signature || '' };
+        } else if (!mappedKey && (tokTier === 'vip' || tokTier === 'pro' || tokTier === 'supporter' || tokTier === 'comp')) {
+          licInfo = { ...(TIER_PRESETS[tokTier] || TIER_PRESETS.free), active: tokTier !== 'free', everPaid: true, boundScreenName: resolvedUser, key: '', signature: licInfo.signature || '' };
+        }
+      }
       return {
         isOwner: true,
         authMethod: 'session',
         screenName: resolvedUser,
         licenseInfo: licInfo,
         authRecord: authRec,
-        sessionToken,
+        sessionToken: candTok,
+        verifiedSession: ver,
       };
     }
   }
@@ -2073,12 +2113,18 @@ async function authenticateVaultOwner(request, env, kv, targetScreenName, body =
     if (shouldSaveAuth) {
       await saveUserAuthRecord(kv, resolvedUser, authRec);
     }
-    const mappedKey =
+    let mappedKey =
       authRec.boundKey ||
       (kv && (await kv.get(`user_license/${resolvedUser}`, { type: 'text' }))) ||
       (kv && (await kv.get(`user_license/${resolvedUser.toLowerCase()}`, { type: 'text' }))) ||
       '';
-    const licInfo = await resolveUserLicense(
+    if (!mappedKey && kv) {
+      mappedKey =
+        (authRec.githubUserId ? (await kv.get(`gh_id_license/${authRec.githubUserId}`, { type: 'text' })) : '') ||
+        (authRec.githubUsername ? (await kv.get(`gh_license/${String(authRec.githubUsername).toLowerCase()}`, { type: 'text' })) : '') ||
+        '';
+    }
+    let licInfo = await resolveUserLicense(
       env,
       kv,
       resolvedUser,
@@ -2087,8 +2133,15 @@ async function authenticateVaultOwner(request, env, kv, targetScreenName, body =
       authRec.githubUserId || '',
       devHash,
       '',
-      { isServerVerifiedGh: Boolean(authRec.githubUserId), revealFullKey: false }
+      { isServerVerifiedGh: Boolean(authRec.githubUserId || authRec.githubUsername), revealFullKey: false }
     );
+    if (
+      String(licInfo.tier || 'free').toLowerCase() === 'free' &&
+      (resolvedUser.toLowerCase() === 'sportsfan986' ||
+        String(authRec.githubUsername || '').toLowerCase() === 'sportsfan986')
+    ) {
+      licInfo = { ...TIER_PRESETS.vip, active: true, everPaid: true, boundScreenName: resolvedUser, key: '', signature: licInfo.signature || '' };
+    }
     const mintedSession = await createVaultSessionToken(
       env,
       resolvedUser,
@@ -4679,31 +4732,41 @@ function extractUserIssueDescription(metadata, deepTraceText) {
 async function resolveUserPaidTierSummary(kv, screenName) {
   const clean = String(screenName || '').trim();
   if (!clean) {
-    return { tier: 'free', badge: '🆓 Free Tier', key: '', expiresAt: null, maxRollingBattles: 0 };
+    return { tier: 'free', badge: '🆓 Free Tier', key: '', expiresAt: null, maxRollingBattles: 0, hasLicenseRecord: false };
   }
   if (clean.toLowerCase() === 'sportsfan986') {
-    return { tier: 'vip', badge: '👑 VIP / Coach Pass (Founder)', key: '', expiresAt: null, maxRollingBattles: 150 };
+    return { tier: 'vip', badge: '👑 VIP / Coach Pass (Founder)', key: '', expiresAt: null, maxRollingBattles: 150, hasLicenseRecord: false };
   }
   if (!kv) {
-    return { tier: 'free', badge: '🆓 Free Tier', key: '', expiresAt: null, maxRollingBattles: 0 };
+    return { tier: 'free', badge: '🆓 Free Tier', key: '', expiresAt: null, maxRollingBattles: 0, hasLicenseRecord: false };
   }
   try {
+    const authRec = await loadUserAuthRecord(kv, clean);
+    if (authRec && String(authRec.githubUsername || '').toLowerCase() === 'sportsfan986') {
+      return { tier: 'vip', badge: '👑 VIP / Coach Pass (Founder)', key: '', expiresAt: null, maxRollingBattles: 150, hasLicenseRecord: false };
+    }
     let mappedKey =
       (await kv.get(`user_license/${clean}`, { type: 'text' })) ||
       (await kv.get(`user_license/${clean.toLowerCase()}`, { type: 'text' })) ||
       '';
-    if (!mappedKey) {
-      const authRec = await loadUserAuthRecord(kv, clean);
-      if (authRec && authRec.boundKey) mappedKey = authRec.boundKey;
+    if (!mappedKey && authRec) {
+      mappedKey =
+        authRec.boundKey ||
+        (authRec.githubUserId ? (await kv.get(`gh_id_license/${authRec.githubUserId}`, { type: 'text' })) : '') ||
+        (authRec.githubUsername ? (await kv.get(`gh_license/${String(authRec.githubUsername).toLowerCase()}`, { type: 'text' })) : '') ||
+        '';
     }
     if (mappedKey) {
       const lic = await loadLicenseByKey(kv, mappedKey);
+      if (lic && lic.revoked) {
+        return { tier: 'free', badge: '🆓 Free Tier', key: '', expiresAt: lic.expiresAt || null, maxRollingBattles: 0, hasLicenseRecord: true };
+      }
       if (lic && !lic.revoked) {
         const isExpired = Boolean(lic.expiresAt && new Date(lic.expiresAt).getTime() < Date.now());
         const rawTier = String(lic.tier || 'supporter').toLowerCase();
         if (rawTier === 'comp' || lic.isComp) {
           if (isExpired) {
-            return { tier: 'free', badge: '🆓 Free Tier', key: '', expiresAt: lic.expiresAt || null, maxRollingBattles: 0 };
+            return { tier: 'free', badge: '🆓 Free Tier', key: '', expiresAt: lic.expiresAt || null, maxRollingBattles: 0, hasLicenseRecord: true };
           }
           return {
             tier: 'comp',
@@ -4711,6 +4774,7 @@ async function resolveUserPaidTierSummary(kv, screenName) {
             key: lic.key || mappedKey,
             expiresAt: lic.expiresAt || null,
             maxRollingBattles: Number(lic.maxRollingBattles ?? TIER_PRESETS.comp.maxRollingBattles),
+            hasLicenseRecord: true,
           };
         }
         const effTier = isExpired && rawTier !== 'supporter' && rawTier !== 'base'
@@ -4731,11 +4795,22 @@ async function resolveUserPaidTierSummary(kv, screenName) {
           key: lic.key || mappedKey,
           expiresAt: lic.expiresAt || null,
           maxRollingBattles: Number(lic.maxRollingBattles ?? effPreset.maxRollingBattles ?? 0),
+          hasLicenseRecord: true,
         };
       }
     }
   } catch (_) {}
-  return { tier: 'free', badge: '🆓 Free Tier', key: '', expiresAt: null, maxRollingBattles: 0 };
+  return { tier: 'free', badge: '🆓 Free Tier', key: '', expiresAt: null, maxRollingBattles: 0, hasLicenseRecord: false };
+}
+
+async function resolveVerifiedSessionTier(kv, vVer) {
+  if (!vVer || !vVer.valid) return 'free';
+  const vSum = await resolveUserPaidTierSummary(kv, vVer.screenName);
+  const sumTier = String((vSum && vSum.tier) || '').toLowerCase();
+  if (sumTier && sumTier !== 'free') return sumTier;
+  if (vSum && vSum.hasLicenseRecord) return 'free';
+  const tokTier = String(vVer.tier || 'free').toLowerCase();
+  return tokTier === 'base' ? 'supporter' : (tokTier || 'free');
 }
 
 
@@ -5761,6 +5836,8 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
   const league = escapeHtml(cleanDvrLeagueName(shareInfo.league || 'GBL'));
   const result = escapeHtml(shareInfo.result || 'BATTLE');
   const matchup = escapeHtml(shareInfo.matchupSummary || 'Pokémon GO PvP Replay');
+  const viewerTierClean = String(shareInfo.viewerTier || 'free').toLowerCase();
+  const isViewerProOrVip = viewerTierClean === 'pro' || viewerTierClean === 'vip';
   const videoUrl = `${origin}/v1/replays/stream/${encodeURIComponent(shareInfo.shareId)}/video.mp4`;
   const traceUrl = `${origin}/v1/replays/stream/${encodeURIComponent(shareInfo.shareId)}/trace.jsonl`;
   const pageTitle = `SilphScope PvP Replay • ${matchup}`;
@@ -6078,7 +6155,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       justify-content: space-between;
       gap: 4px;
       width: 100%;
-      flex-wrap: nowrap;
+      flex-wrap: wrap;
       overflow: hidden;
     }
     .playback-btns {
@@ -6566,7 +6643,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
         <div class="video-box" id="video-box">
           <video id="replay-video" src="${videoUrl}" playsinline preload="metadata" crossorigin="anonymous" onclick="togglePlay()"></video>
           <div class="hud-layer pos-top" id="hud-layer">
-            <iframe id="hud-iframe" src="/overlay.html?replay=1&v=834" scrolling="no" title="SilphScope PvP HUD"></iframe>
+            <iframe id="hud-iframe" src="/overlay.html?replay=1&v=835" scrolling="no" title="SilphScope PvP HUD"></iframe>
           </div>
         </div>
       </div>
@@ -6598,7 +6675,10 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
             <button onclick="setSpeed(1)" id="spd-1" class="active">1x</button>
             <button onclick="setSpeed(2)" id="spd-2">2x</button>
           </div>
-          <button onclick="toggleToolsDrawer()" id="btn-tools-toggle" class="drawer-toggle-btn" title="Expand Tools & Key Events Timeline">⚙️ Tools/Timeline ▾</button>
+          <div style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">
+            <span id="watch-cursor-main-slot" style="display:inline-flex;align-items:center">${isViewerProOrVip ? '<button type="button" onclick="toggleWatchEnergyCursor()" id="btn-watch-cursor-main" style="padding:4px 7px;font-size:10.5px" title="Toggle 2px Energy-Bar Playhead Cursor &amp; Live Leak-Wave Scroll">⏱️ Cursor: OFF</button>' : ''}</span>
+            <button onclick="toggleToolsDrawer()" id="btn-tools-toggle" class="drawer-toggle-btn" title="Expand Tools & Key Events Timeline">⚙️ Tools/Timeline ▾</button>
+          </div>
         </div>
         <div id="compact-customizer-bar" class="compact-customizer-bar">
           <span id="cmp-summary-label" style="font-size:9.5px;font-weight:800;color:var(--accent);margin-right:2px">🧩 Compact: Moves (Def)</span>
@@ -6616,6 +6696,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
           <button type="button" id="cmp-chip-toolbar" onclick="cycleReplayCompactToolbar()" title="Cycle Action Toolbar Mode (Auto / Always / Hidden)">🎥 Bar: Auto</button>
           <button type="button" id="cmp-chip-dmg" onclick="cycleWatchDmgMode()" class="active" title="Cycle 3-Tier HUD Damage Display (● Colored Dots / Full % / Counts Only)">🎨 Dmg: ● Dots</button>
           <button type="button" id="cmp-chip-leak" onclick="cycleWatchLeakGraph()" class="active" title="Cycle Leak-Turn Mini-Wave Graph (Lead Only / All Matchups / Below / Off)">📈 Leak: Lead</button>
+          <span id="cmp-cursor-slot" style="display:contents">${isViewerProOrVip ? '<button type="button" id="cmp-chip-cursor" onclick="toggleWatchEnergyCursor()" title="Toggle 2px Energy-Bar Playhead Cursor &amp; Live Leak-Wave Scroll">⏱️ Cursor: OFF</button>' : ''}</span>
           <button type="button" id="cmp-chip-shield" onclick="toggleShieldHud()" class="${(shareInfo.userTier || 'pro') !== 'free' && (shareInfo.userTier || 'pro') !== 'comp' ? 'active' : ''}" title="Toggle Attack Incoming! Shield Decision Card">${(shareInfo.userTier || 'pro') !== 'free' && (shareInfo.userTier || 'pro') !== 'comp' ? '🛡️ Shield' : '🔒 Shield'}</button>
           <button type="button" id="cmp-chip-legacy" onclick="toggleLegacyCoachReplay()" style="display:none" title="Toggle original recorded AI Tactical Coach calls from this legacy replay">🕰️ Legacy AI</button>
           <button type="button" id="cmp-btn-share" onclick="shareCurrentReplayMoment(this)" style="border-color:rgba(56,189,248,0.55);color:#bae6fd" title="Copy Shareable Link with This Real-Time Compact HUD Config">🔗 Share HUD</button>
@@ -6638,6 +6719,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
             <button onclick="setHudMode('off')" id="mode-off">HUD OFF</button>
             <button type="button" onclick="cycleWatchDmgMode()" id="btn-watch-dmg-mode" class="active" title="Cycle 3-Tier HUD Damage Display (● Colored Dots / Full % / Counts Only)">🎨 Dmg: ● Dots</button>
             <button type="button" onclick="cycleWatchLeakGraph()" id="btn-watch-leak-graph" class="active" title="Cycle Leak-Turn Mini-Wave Graph (Lead Only / All Matchups / Below / Off)">📈 Leak: Lead</button>
+            <span id="tools-cursor-slot" style="display:contents">${isViewerProOrVip ? '<button type="button" onclick="toggleWatchEnergyCursor()" id="btn-watch-cursor" title="Toggle 2px Energy-Bar Playhead Cursor &amp; Live Leak-Wave Scroll">⏱️ Cursor: OFF</button>' : ''}</span>
             <button onclick="toggleHudPos()" id="btn-pos" title="Move HUD Top/Bottom">⬆️ Top</button>
             <button onclick="setSpeed(0.25)" id="spd-025">0.25x</button>
             <button onclick="toggleShieldHud()" id="btn-shield-hud" class="${(shareInfo.userTier || 'pro') !== 'free' && (shareInfo.userTier || 'pro') !== 'comp' ? 'active' : ''}">${(shareInfo.userTier || 'pro') !== 'free' && (shareInfo.userTier || 'pro') !== 'comp' ? '🛡️ Shield: ON' : '🔒 Shield'}</button>
@@ -6782,8 +6864,9 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
     const EFFECTIVE_SHARER_TIER = IS_FEATURED_SHARE ? 'vip' : String(SHARE_USER_TIER || 'free').toLowerCase();
     const HAS_SHARER_TIMING = EFFECTIVE_SHARER_TIER === 'supporter' || EFFECTIVE_SHARER_TIER === 'base' || EFFECTIVE_SHARER_TIER === 'pro' || EFFECTIVE_SHARER_TIER === 'vip';
     const HAS_SHARER_FULL_COACH = EFFECTIVE_SHARER_TIER === 'pro' || EFFECTIVE_SHARER_TIER === 'vip';
-    const VIEWER_OWN_TIER = ${safeJsonForScript(String(shareInfo.viewerTier || 'free').toLowerCase())};
-    const CAN_VIEWER_USE_WHATIF = VIEWER_OWN_TIER === 'pro' || VIEWER_OWN_TIER === 'vip';
+    let VIEWER_OWN_TIER = ${safeJsonForScript(String(shareInfo.viewerTier || 'free').toLowerCase())};
+    let IS_VIEWER_PRO_OR_VIP = (VIEWER_OWN_TIER === 'pro' || VIEWER_OWN_TIER === 'vip');
+    let CAN_VIEWER_USE_WHATIF = IS_VIEWER_PRO_OR_VIP;
     let customWatchAnnotations = ${safeJsonForScript(Array.isArray(shareInfo.customAnnotations) ? shareInfo.customAnnotations : [])};
     const HAS_VALID_REVIEW_TOKEN = ${safeJsonForScript(Boolean(shareInfo.hasValidReviewToken))};
     const ACTIVE_REVIEW_TOKEN = ${safeJsonForScript(String(shareInfo.activeReviewToken || ''))};
@@ -6996,6 +7079,17 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       if (v === '0' || v === 'false' || v === 'no' || v === 'off') return false;
       return null;
     }
+    function resolveInitialWatchEnergyCursor() {
+      if (!IS_VIEWER_PRO_OR_VIP) return false;
+      const qpEc = parseBoolQueryParam('ec') ?? parseBoolQueryParam('lgs');
+      if (qpEc !== null) return qpEc;
+      try {
+        return localStorage.getItem('gbl_energy_cursor_replay') === 'true';
+      } catch (_) {
+        return false;
+      }
+    }
+    let watchEnergyCursor = resolveInitialWatchEnergyCursor();
     (function hydrateWatchConfigFromUrl() {
       const rawHud = (initParams.get('hud') || '').trim().toLowerCase();
       const hasCompactParam =
@@ -7136,6 +7230,23 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
     const hudIframe = document.getElementById('hud-iframe');
     const stageWrap = document.getElementById('stage-wrap');
 
+    function pushWatchPlaybackStateToHud(isSeeked) {
+      try {
+        const win = hudIframe && hudIframe.contentWindow;
+        if (!win) return;
+        const effRealMs = Math.max(0, Math.round((Number(video.currentTime) || 0) * mp4TimeCompressionRatio * 1000));
+        const effRate = Math.max(0.1, Math.min(4.0, Number(selectedSpeed) || 1.0));
+        if (typeof win.setProOrVipStatus === 'function') win.setProOrVipStatus(IS_VIEWER_PRO_OR_VIP);
+        if (typeof win.setEnergyCursorReplay === 'function') win.setEnergyCursorReplay(IS_VIEWER_PRO_OR_VIP && watchEnergyCursor);
+        if (typeof win.setReplayPlaybackState === 'function') {
+          win.setReplayPlaybackState(!video.paused && !video.ended, effRate, effRealMs);
+        }
+        if (isSeeked && typeof win.notifyReplaySeeked === 'function') {
+          win.notifyReplaySeeked(effRealMs);
+        }
+      } catch (_) {}
+    }
+
     function attachOverlayBridge() {
       try {
         const win = hudIframe.contentWindow;
@@ -7145,6 +7256,9 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
         if (typeof win.setUniversalOverlayTransparency === 'function') win.setUniversalOverlayTransparency(watchUniversalTransparency);
         if (typeof win.setLeakGraphPlacement === 'function') win.setLeakGraphPlacement(getWatchLeakPlacement());
         if (typeof win.setLeakGraphLeadOnly === 'function') win.setLeakGraphLeadOnly(isWatchLeakLeadOnly());
+        if (typeof win.setProOrVipStatus === 'function') win.setProOrVipStatus(IS_VIEWER_PRO_OR_VIP);
+        if (typeof win.setEnergyCursorReplay === 'function') win.setEnergyCursorReplay(IS_VIEWER_PRO_OR_VIP && watchEnergyCursor);
+        pushWatchPlaybackStateToHud(false);
         win.AndroidOverlay = {
           updateContentHeight(h) {
             const px = Math.max(48, Math.ceil(Number(h) || 340));
@@ -7204,8 +7318,19 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       manualUserShieldsOverride = null;
       manualOppShieldsOverride = null;
       document.getElementById('btn-play').textContent = '⏸ Pause';
+      pushWatchPlaybackStateToHud(false);
     });
-    video.addEventListener('pause', () => { document.getElementById('btn-play').textContent = '▶️ Play'; });
+    video.addEventListener('pause', () => {
+      document.getElementById('btn-play').textContent = '▶️ Play';
+      pushWatchPlaybackStateToHud(false);
+    });
+    video.addEventListener('ended', () => {
+      document.getElementById('btn-play').textContent = '▶️ Play';
+      pushWatchPlaybackStateToHud(false);
+    });
+    video.addEventListener('ratechange', () => {
+      pushWatchPlaybackStateToHud(false);
+    });
 
     function togglePlay() {
       if (video.paused) video.play(); else video.pause();
@@ -7221,6 +7346,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       }
       const stepSec = avgFrameSec / mp4TimeCompressionRatio;
       video.currentTime = Math.max(0, Math.min(video.duration || 999, video.currentTime + delta * stepSec));
+      pushWatchPlaybackStateToHud(true);
       syncHudFrame();
     }
     function setSpeed(s) {
@@ -7230,6 +7356,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       const id = s === 0.25 ? '025' : s === 0.5 ? '05' : String(s);
       const el = document.getElementById('spd-' + id);
       if (el) el.classList.add('active');
+      pushWatchPlaybackStateToHud(false);
     }
     function buildReplayQueryParams(overrideT) {
       const qs = new URLSearchParams();
@@ -7260,6 +7387,13 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
         qs.set('lg', watchLeakGraphMode);
       } else if (initParams.has('lg')) {
         qs.set('lg', 'between_lead');
+      }
+      if (IS_VIEWER_PRO_OR_VIP) {
+        if (watchEnergyCursor) {
+          qs.set('ec', '1');
+        } else if (initParams.has('ec') || initParams.has('lgs')) {
+          qs.set('ec', '0');
+        }
       }
       if (watchTurningPointsUserToggled || initParams.has('tp')) {
         qs.set('tp', watchTurningPointsCollapsed ? 'closed' : 'open');
@@ -7369,6 +7503,104 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
           win.setLeakGraphLeadOnly(isWatchLeakLeadOnly());
         }
       } catch (_) {}
+      syncUrlStateToAddressBar();
+      syncHudFrame();
+    }
+    function refreshWatchCursorButtonsUi() {
+      const activeNow = Boolean(IS_VIEWER_PRO_OR_VIP && watchEnergyCursor);
+      const label = activeNow ? '⏱️ Cursor: ON' : '⏱️ Cursor: OFF';
+      ['btn-watch-cursor-main', 'btn-watch-cursor', 'cmp-chip-cursor'].forEach(id => {
+        const b = document.getElementById(id);
+        if (b) {
+          b.textContent = label;
+          b.classList.toggle('active', activeNow);
+        }
+      });
+    }
+    function mountProVipCursorButtonsIfNeeded() {
+      if (!IS_VIEWER_PRO_OR_VIP) return;
+      const mainSlot = document.getElementById('watch-cursor-main-slot');
+      if (mainSlot && !document.getElementById('btn-watch-cursor-main')) {
+        mainSlot.innerHTML = '<button type="button" onclick="toggleWatchEnergyCursor()" id="btn-watch-cursor-main" style="padding:4px 7px;font-size:10.5px" title="Toggle 2px Energy-Bar Playhead Cursor &amp; Live Leak-Wave Scroll">⏱️ Cursor: OFF</button>';
+      }
+      const toolsSlot = document.getElementById('tools-cursor-slot');
+      if (toolsSlot && !document.getElementById('btn-watch-cursor')) {
+        toolsSlot.innerHTML = '<button type="button" onclick="toggleWatchEnergyCursor()" id="btn-watch-cursor" title="Toggle 2px Energy-Bar Playhead Cursor &amp; Live Leak-Wave Scroll">⏱️ Cursor: OFF</button>';
+      }
+      const cmpSlot = document.getElementById('cmp-cursor-slot');
+      if (cmpSlot && !document.getElementById('cmp-chip-cursor')) {
+        cmpSlot.innerHTML = '<button type="button" id="cmp-chip-cursor" onclick="toggleWatchEnergyCursor()" title="Toggle 2px Energy-Bar Playhead Cursor &amp; Live Leak-Wave Scroll">⏱️ Cursor: OFF</button>';
+      }
+      refreshWatchCursorButtonsUi();
+    }
+    async function maybeUpgradeWatchSessionFromStorage() {
+      if (IS_VIEWER_PRO_OR_VIP) return;
+      let sess = '';
+      let savedKey = '';
+      let savedUser = '';
+      try {
+        sess = (localStorage.getItem('sspvp_vault_session') || readWatchCookie('sspvp_vault_session') || '').trim();
+        savedKey = (localStorage.getItem('sspvp_vault_key') || '').trim();
+        savedUser = (localStorage.getItem('sspvp_vault_user') || localStorage.getItem('gbl_web_screen_name_v700') || readWatchCookie('sspvp_vault_user') || '').trim();
+      } catch (_) {}
+      if (!sess && !savedKey) return;
+      try {
+        const res = await fetch('/v1/auth/session-check', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-SilphScope-Client-Key': 'ssk_client_v615_telemetry_ingest_9f8a7b6c5d4e3f2a1b0c',
+            ...(savedUser ? { 'X-Trainer-Screen-Name': savedUser } : {}),
+            ...(sess ? { 'X-Vault-Session': sess } : {}),
+            ...(savedKey ? { 'X-SilphScope-Unlock-Key': savedKey } : {})
+          },
+          body: JSON.stringify({ screenName: savedUser, sessionToken: sess, unlockKey: savedKey })
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        const t = String((data && data.tier) || '').trim().toLowerCase();
+        if (!data || !data.ok || !data.authenticated || (t !== 'pro' && t !== 'vip')) return;
+        VIEWER_OWN_TIER = t;
+        IS_VIEWER_PRO_OR_VIP = true;
+        CAN_VIEWER_USE_WHATIF = true;
+        try {
+          const dom = window.location.hostname.endsWith('silphscopepvp.com') ? '; domain=.silphscopepvp.com' : '';
+          const sec = window.location.protocol === 'https:' ? '; Secure' : '';
+          if (data.screenName) {
+            document.cookie = 'sspvp_vault_user=' + encodeURIComponent(data.screenName) + '; path=/; max-age=31536000; SameSite=Lax' + dom + sec;
+          }
+          if (data.sessionToken) {
+            localStorage.setItem('sspvp_vault_session', data.sessionToken);
+            document.cookie = 'sspvp_vault_session=' + encodeURIComponent(data.sessionToken) + '; path=/; max-age=31536000; SameSite=Lax' + dom + sec;
+          }
+        } catch (_) {}
+        watchEnergyCursor = resolveInitialWatchEnergyCursor();
+        mountProVipCursorButtonsIfNeeded();
+        if (typeof renderWatchCoachStrip === 'function' && watchCoachAudit) renderWatchCoachStrip();
+        try {
+          const win = hudIframe.contentWindow;
+          if (win && typeof win.setProOrVipStatus === 'function') win.setProOrVipStatus(true);
+          if (win && typeof win.setEnergyCursorReplay === 'function') win.setEnergyCursorReplay(watchEnergyCursor);
+        } catch (_) {}
+        syncHudFrame();
+      } catch (_) {}
+    }
+    function toggleWatchEnergyCursor() {
+      if (!IS_VIEWER_PRO_OR_VIP) {
+        watchEnergyCursor = false;
+        return;
+      }
+      watchEnergyCursor = !watchEnergyCursor;
+      try {
+        localStorage.setItem('gbl_energy_cursor_replay', watchEnergyCursor ? 'true' : 'false');
+      } catch (_) {}
+      refreshWatchCursorButtonsUi();
+      try {
+        const win = hudIframe.contentWindow;
+        if (win && typeof win.setProOrVipStatus === 'function') win.setProOrVipStatus(true);
+        if (win && typeof win.setEnergyCursorReplay === 'function') win.setEnergyCursorReplay(watchEnergyCursor);
+      } catch (_) {}
+      pushWatchPlaybackStateToHud(false);
       syncUrlStateToAddressBar();
       syncHudFrame();
     }
@@ -7612,6 +7844,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       if (layoutBtn) layoutBtn.textContent = sideBySide ? '📐 Side-by-Side: ON' : '📐 Side-by-Side: OFF';
       refreshWatchDmgButtonsUi();
       refreshWatchLeakButtonsUi();
+      refreshWatchCursorButtonsUi();
       refreshCompactCustomizerUi();
       syncTurningPointsCollapseUi();
       document.documentElement.classList.toggle('watch-spark-hidden', Boolean(watchSparklineHidden));
@@ -8252,6 +8485,10 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
           enableDynamicKoHighlight: watchDynamicKo,
           leakGraphPlacement: getWatchLeakPlacement(),
           leakGraphLeadOnly: isWatchLeakLeadOnly(),
+          isProOrVip: IS_VIEWER_PRO_OR_VIP,
+          energyCursorLive: false,
+          energyCursorReplay: Boolean(IS_VIEWER_PRO_OR_VIP && watchEnergyCursor),
+          replayElapsedMs: Math.max(0, Math.round(((Number(video.currentTime) || 0) * mp4TimeCompressionRatio) * 1000)),
           isLeadMatchup: true,
           oppFastMoveStatus: 'unconfirmed',
           confirmedOppChargedMoves: [],
@@ -9072,11 +9309,16 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
         },
         activeOpponentFastMove: actOpp.fastMove,
         activeOpponentTurns: actOpp.fastTurns,
+        oppFastEnergy: actOpp.fastEnergy,
         oppFastTelemetry,
         oppFastMoveStatus: actOpp.fastStatus,
         oppFastMoveConfirmed: actOpp.fastConfirmed,
         confirmedOppChargedMoves: activeOppSelection.confirmedAtFrame,
+        userFastEnergy: actUser.fastEnergy,
         userFastTelemetry,
+        energySource: String(f.energySource || ''),
+        pendingChargeActor: String(f.pendingChargeActor || ''),
+        oppHpPromoTag: oppHpPromoTagReplay,
         oppFastExactDmgPct: Number(oppFastExactDmgPct.toFixed(1)),
         oppFastDmgPct: Math.round(oppFastExactDmgPct),
         userFastExactDmgPct: Number(userFastExactDmgPct.toFixed(1)),
@@ -9089,6 +9331,10 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
         enableDynamicKoHighlight: watchDynamicKo,
         leakGraphPlacement: getWatchLeakPlacement(),
         leakGraphLeadOnly: isWatchLeakLeadOnly(),
+        isProOrVip: IS_VIEWER_PRO_OR_VIP,
+        energyCursorLive: false,
+        energyCursorReplay: Boolean(IS_VIEWER_PRO_OR_VIP && watchEnergyCursor),
+        replayElapsedMs: Math.max(0, Math.round(((Number(video.currentTime) || 0) * mp4TimeCompressionRatio) * 1000)),
         isLeadMatchup: (uIdx === 0 && oIdx === 0 && scannedOpponents.length <= 1 && !pFainted.some(Boolean) && !oFainted.some(Boolean) && !(Array.isArray(pEverOnField) && pEverOnField.slice(1).some(Boolean))),
         oppCountMode: 'my_fasts',
         enable4ChargedMoves: false,
@@ -9299,6 +9545,12 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
         if (typeof win.setLeakGraphLeadOnly === 'function') {
           win.setLeakGraphLeadOnly(isWatchLeakLeadOnly());
         }
+        if (typeof win.setProOrVipStatus === 'function') {
+          win.setProOrVipStatus(IS_VIEWER_PRO_OR_VIP);
+        }
+        if (typeof win.setEnergyCursorReplay === 'function') {
+          win.setEnergyCursorReplay(IS_VIEWER_PRO_OR_VIP && watchEnergyCursor);
+        }
         win.updateBattleData(payload);
         if (typeof win.setReplayHudMode === 'function') {
           win.setReplayHudMode(hudMode === 'diag' ? 'diagnostic' : hudMode);
@@ -9315,7 +9567,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
           const oCm = Number(f.oppConfMeter ?? 86);
           const oCh = Number(f.oppConfHp ?? 82);
           const diagStr =
-            'F#' + String(f.frameIdx || 0).padStart(4, '0') + ' (' + ((f.relTimeMs || 0) / 1000).toFixed(2) + 's) | Cutscene=' + Boolean(f.isCutsceneActive) + '\\n' +
+            'F#' + String(f.frameIdx || 0).padStart(4, '0') + ' (' + ((f.relTimeMs || 0) / 1000).toFixed(2) + 's) | Cutscene=' + Boolean(f.isCutsceneActive) + (f.pendingChargeActor ? ('(' + f.pendingChargeActor + ')') : '') + ' | U_T=' + (f.phasePlayerTurns ?? 0) + ' O_T=' + (f.phaseOppTurns ?? 0) + '\\n' +
             'DUAL E: U=' + uEff + 'E [M:' + uM + 'E ' + uCm + '% | H:' + uH + 'E ' + uCh + '%] • O=' + oEff + 'E [M:' + oM + 'E ' + oCm + '% | H:' + oH + 'E ' + oCh + '% ' + (f.oppHpPromoTag || '') + ']\\n' +
             'RAW HP: U=' + (f.rawUserHpPct ?? -1) + '% (commit ' + (f.userHpPct ?? -1) + '%) | O=' + (f.rawOppHpPct ?? -1) + '% (commit ' + (f.oppHpPct ?? -1) + '%)\\n' +
             'CIRCLE: L=' + (f.leftCircleFillPct ?? -1) + '% R=' + (f.rightCircleFillPct ?? -1) + '% | SRC=' + (f.energySource || 'FAST_CADENCE') + '\\n' +
@@ -9338,6 +9590,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
     function scrubVideo(val) {
       const vDur = video.duration || ((frames[frames.length - 1] && frames[frames.length - 1].relTimeMs) ? (frames[frames.length - 1].relTimeMs / 1000) / mp4TimeCompressionRatio : 180);
       video.currentTime = (Number(val) / 1000) * vDur;
+      pushWatchPlaybackStateToHud(true);
       syncHudFrame();
     }
 
@@ -9423,7 +9676,10 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       buildEventChips();
       applyInitialUrlSeekIfNeeded();
     });
-    video.addEventListener('seeked', syncHudFrame);
+    video.addEventListener('seeked', () => {
+      pushWatchPlaybackStateToHud(true);
+      syncHudFrame();
+    });
 
     async function loadTrace() {
       try {
@@ -11603,6 +11859,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
     }
 
     loadTrace();
+    maybeUpgradeWatchSessionFromStorage();
   </script>
 </body>
 </html>`;
@@ -12245,6 +12502,7 @@ function renderVaultDashboardPage(origin, clientIngestKey) {
         localStorage.setItem('sspvp_vault_user', loggedInUser);
         localStorage.setItem('gbl_web_screen_name_v700', loggedInUser);
       } catch (_) {}
+      if (sessionToken) writeSharedCookies(loggedInUser, sessionToken);
       const ckTheme = readSharedCookie('sspvp_theme');
       const ckWm = readSharedCookie('sspvp_watermark');
       if (ckTheme || ckWm) {
@@ -12448,6 +12706,30 @@ function renderVaultDashboardPage(origin, clientIngestKey) {
       }
     }
 
+    function isVaultOwnerProOrVip(data) {
+      if (!data || !data.isOwner) return false;
+      const t = String(data.tier || (data.limits && data.limits.tier) || '').trim().toLowerCase();
+      return t === 'pro' || t === 'vip';
+    }
+    function getVaultReplayCursorEnabled() {
+      try { return localStorage.getItem('gbl_energy_cursor_replay') === 'true'; } catch (_) { return false; }
+    }
+    function refreshVaultReplayCursorBtn() {
+      const btn = document.getElementById('btn-vault-replay-cursor');
+      if (!btn) return;
+      const on = getVaultReplayCursorEnabled();
+      btn.textContent = on ? '⏱️ Replay Cursor: ON' : '⏱️ Replay Cursor: OFF';
+      btn.style.borderColor = on ? 'var(--accent)' : 'var(--border)';
+      btn.style.color = on ? 'var(--accent)' : 'var(--text)';
+      btn.style.background = on ? 'rgba(var(--accent-rgb),0.16)' : 'var(--card-alt)';
+    }
+    function toggleVaultReplayCursor() {
+      if (!isVaultOwnerProOrVip(currentVaultData)) return;
+      const next = !getVaultReplayCursorEnabled();
+      try { localStorage.setItem('gbl_energy_cursor_replay', next ? 'true' : 'false'); } catch (_) {}
+      refreshVaultReplayCursorBtn();
+    }
+
     function renderVaultHeaderAndGrid(data) {
       currentVaultData = data;
       const isOwner = Boolean(data.isOwner);
@@ -12464,6 +12746,9 @@ function renderVaultDashboardPage(origin, clientIngestKey) {
       const vis = (data.settings && data.settings.publicVisibility) || data.visibility || 'public_only';
 
       if (isOwner) {
+        const cursorBtn = isVaultOwnerProOrVip(data)
+          ? '<button type="button" id="btn-vault-replay-cursor" onclick="toggleVaultReplayCursor()" title="Toggle 2px Energy-Bar Playhead Cursor &amp; Live Leak-Wave Scroll in Vault Replays" style="padding:4px 9px;font-size:11.5px">⏱️ Replay Cursor: OFF</button>'
+          : '';
         const pwBtn = '<button onclick="openPasswordSetup()" style="padding:4px 9px;font-size:11.5px">' + (data.hasPassword ? '🔒 Change Password' : '🔒 Set Password') + '</button>';
 
         sb.innerHTML =
@@ -12483,8 +12768,9 @@ function renderVaultDashboardPage(origin, clientIngestKey) {
               '</select>' +
               '<span style="font-size:11px;color:var(--text-dim)">(All videos default to 🔒 Private unless toggled 🌐 Public or overridden)</span>' +
             '</div>' +
-            '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' + pwBtn + '</div>' +
+            '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' + cursorBtn + pwBtn + '</div>' +
           '</div>';
+        refreshVaultReplayCursorBtn();
       } else {
         const visLabel =
           vis === 'all'
@@ -13005,6 +13291,9 @@ function renderVaultDashboardPage(origin, clientIngestKey) {
 
     function openFullScreenReplay(shareId, startSec) {
       if (!shareId) return;
+      if (sessionToken) {
+        writeSharedCookies((currentVaultData && currentVaultData.screenName) || loggedInUser || savedUser, sessionToken);
+      }
       let modal = document.getElementById('vault-fs-replay-modal');
       if (!modal) {
         modal = document.createElement('div');
@@ -13016,7 +13305,8 @@ function renderVaultDashboardPage(origin, clientIngestKey) {
         document.body.appendChild(modal);
       }
       const iframe = document.getElementById('vault-fs-replay-iframe');
-      iframe.src = '/watch/' + encodeURIComponent(shareId) + '?embed=1&theme=' + encodeURIComponent(activeVaultThemeId) + '&wm=' + (activeVaultWatermark ? '1' : '0') + (startSec > 0 ? '&t=' + Number(startSec) : '');
+      const ecQ = (isVaultOwnerProOrVip(currentVaultData) && getVaultReplayCursorEnabled()) ? '&ec=1' : '';
+      iframe.src = '/watch/' + encodeURIComponent(shareId) + '?embed=1&theme=' + encodeURIComponent(activeVaultThemeId) + '&wm=' + (activeVaultWatermark ? '1' : '0') + (startSec > 0 ? '&t=' + Number(startSec) : '') + ecQ;
       modal.style.display = 'flex';
       document.body.style.overflow = 'hidden';
     }
@@ -13026,6 +13316,7 @@ function renderVaultDashboardPage(origin, clientIngestKey) {
       if (iframe) iframe.src = 'about:blank';
       if (modal) modal.style.display = 'none';
       document.body.style.overflow = '';
+      refreshVaultReplayCursorBtn();
     }
     window.addEventListener('message', (ev) => {
       if (ev && ev.data && ev.data.type === 'SSPVP_CLOSE_REPLAY') closeFullScreenReplay();
@@ -13070,7 +13361,7 @@ async function computeHmacSha256Hex(secret, payload) {
 }
 
 function renderDownloadLandingPage(origin, releaseInfo, apkDownloadUrl) {
-  const ver = escapeHtml(releaseInfo.versionName || 'v8.32');
+  const ver = escapeHtml(releaseInfo.versionName || 'v8.40');
   const size = escapeHtml(releaseInfo.assetSizeMb || '');
   const directHref = escapeHtml(apkDownloadUrl || '?direct=1');
   const dlWatermarkMap = buildWorkerWatermarkSvgMap();
@@ -13694,7 +13985,7 @@ export default {
 
     if (isGetOrHead && path === '/sw.js') {
       const swCode = `// SilphScope DVR PWA Service Worker (v8.34)
-const CACHE_NAME = 'silphscope-dvr-pwa-v834';
+const CACHE_NAME = 'silphscope-dvr-pwa-v835';
 const STATIC_ASSETS = ['/', '/index.html', '/manifest.json', '/manifest.webmanifest', '/favicon.svg', '/pwa-icon-192.svg', '/pwa-icon-512.svg', '/overlay.html'];
 self.addEventListener('install', (e) => { self.skipWaiting(); e.waitUntil(caches.open(CACHE_NAME).then((c) => c.addAll(STATIC_ASSETS).catch(() => {}))); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((keys) => Promise.all(keys.map((k) => k !== CACHE_NAME && caches.delete(k)))).then(() => self.clients.claim())); });
@@ -13769,7 +14060,7 @@ self.addEventListener('fetch', (e) => {
           : 'https://api.github.com/repos/sportsfan986/silphscope-pvp/releases/latest';
         const ghHeaders = {
           Accept: 'application/vnd.github+json',
-          'User-Agent': 'SilphScope-PvP-Version-Check/8.32',
+          'User-Agent': 'SilphScope-PvP-Version-Check/8.40',
         };
         if (env.GITHUB_PUBLIC_READ_TOKEN) {
           ghHeaders.Authorization = `Bearer ${env.GITHUB_PUBLIC_READ_TOKEN}`;
@@ -13943,8 +14234,8 @@ self.addEventListener('fetch', (e) => {
         ? `https://github.com/sportsfan986/silphscope-pvp/releases/download/${encodeURIComponent(pinnedTag)}/silphscope-pvp-${encodeURIComponent(pinnedTag)}.apk`
         : 'https://github.com/sportsfan986/silphscope-pvp/releases/latest';
       const releaseInfo = {
-        versionName: 'v8.32',
-        releaseTitle: 'SilphScope PvP v8.32',
+        versionName: 'v8.40',
+        releaseTitle: 'SilphScope PvP v8.40',
         publishedAt: '',
         assetSizeMb: '',
       };
@@ -16312,6 +16603,103 @@ self.addEventListener('fetch', (e) => {
       return loginResp;
     }
 
+    // 7b-2. Lightweight Session & Key Tier Verification (`POST /v1/auth/session-check`)
+    if (request.method === 'POST' && path === '/v1/auth/session-check') {
+      const providedKey = (
+        request.headers.get('X-SilphScope-Client-Key') ||
+        request.headers.get('X-Device-Ingest-Token') ||
+        ''
+      ).trim();
+      if (providedKey) {
+        const auth = await verifyClientAuth(request, env, true, true);
+        if (!auth.ok) {
+          return jsonResponse({ ok: false, error: auth.error }, auth.status, request, true);
+        }
+      }
+
+      let body = {};
+      try {
+        body = await request.json();
+      } catch (_) {}
+
+      const rawTarget = String(
+        body.screenName || request.headers.get('X-Trainer-Screen-Name') || ''
+      ).trim();
+      const targetScreenName = rawTarget ? sanitizeScreenName(rawTarget) : '';
+
+      let resolvedName = '';
+      let activeTok = '';
+      let effTier = 'free';
+
+      const reqSess = String(body.sessionToken || request.headers.get('X-Vault-Session') || '').trim();
+      const reqUnlock = String(body.unlockKey || body.key || request.headers.get('X-SilphScope-Unlock-Key') || '').trim();
+      const reqDev = String(body.deviceHash || body.deviceId || request.headers.get('X-Device-Hash') || '').trim();
+
+      if (reqSess || reqUnlock) {
+        const ownerAuth = await authenticateVaultOwner(
+          request,
+          env,
+          env.TELEMETRY_KV,
+          targetScreenName,
+          { sessionToken: reqSess, unlockKey: reqUnlock, deviceHash: reqDev }
+        );
+        if (ownerAuth.isOwner) {
+          resolvedName = ownerAuth.screenName || targetScreenName;
+          activeTok = ownerAuth.sessionToken || reqSess;
+          effTier = String((ownerAuth.licenseInfo && ownerAuth.licenseInfo.tier) || 'free').toLowerCase();
+          if (effTier === 'free' && ownerAuth.authMethod === 'session' && ownerAuth.verifiedSession) {
+            effTier = await resolveVerifiedSessionTier(env.TELEMETRY_KV, ownerAuth.verifiedSession);
+          }
+        }
+      }
+
+      if (!resolvedName) {
+        const cookieTokens = extractAllCookieSessionTokens(request);
+        for (const candTok of cookieTokens) {
+          const vVer = await verifyVaultSessionToken(env, candTok, env.TELEMETRY_KV);
+          if (vVer && vVer.valid && vVer.screenName) {
+            resolvedName = vVer.screenName;
+            activeTok = candTok;
+            effTier = await resolveVerifiedSessionTier(env.TELEMETRY_KV, vVer);
+            break;
+          }
+        }
+      }
+
+      if (!resolvedName) {
+        return jsonResponse(
+          { ok: true, authenticated: false, tier: 'free' },
+          200,
+          request,
+          true
+        );
+      }
+
+      const checkResp = jsonResponse(
+        {
+          ok: true,
+          authenticated: true,
+          screenName: resolvedName,
+          tier: effTier || 'free',
+          sessionToken: activeTok,
+        },
+        200,
+        request,
+        true
+      );
+      if (resolvedName && activeTok) {
+        checkResp.headers.append(
+          'Set-Cookie',
+          `sspvp_vault_user=${encodeURIComponent(resolvedName)}; Domain=.silphscopepvp.com; Path=/; Max-Age=31536000; SameSite=Lax; Secure`
+        );
+        checkResp.headers.append(
+          'Set-Cookie',
+          `sspvp_vault_session=${encodeURIComponent(activeTok)}; Domain=.silphscopepvp.com; Path=/; Max-Age=31536000; SameSite=Lax; Secure`
+        );
+      }
+      return checkResp;
+    }
+
     // 7c. Set or Update User Password (`POST /v1/auth/set-password`)
     if (request.method === 'POST' && path === '/v1/auth/set-password') {
       const providedKey = (
@@ -17294,16 +17682,32 @@ self.addEventListener('fetch', (e) => {
           totalPublicCount: usage.publicCount,
         };
 
+        const withOwnerSessionCookies = (resp) => {
+          if (resolvedName && ownerAuth.sessionToken) {
+            resp.headers.append(
+              'Set-Cookie',
+              `sspvp_vault_user=${encodeURIComponent(resolvedName)}; Domain=.silphscopepvp.com; Path=/; Max-Age=31536000; SameSite=Lax; Secure`
+            );
+            resp.headers.append(
+              'Set-Cookie',
+              `sspvp_vault_session=${encodeURIComponent(ownerAuth.sessionToken)}; Domain=.silphscopepvp.com; Path=/; Max-Age=31536000; SameSite=Lax; Secure`
+            );
+          }
+          return resp;
+        };
+
         if (sinceMs > 0 && (indexUpdatedMs === 0 || indexUpdatedMs <= sinceMs) && !baseUsage.mutated) {
-          return jsonResponse(
-            {
-              ...baseOwnerResp,
-              unchanged: true,
-              items: [],
-            },
-            200,
-            request,
-            true
+          return withOwnerSessionCookies(
+            jsonResponse(
+              {
+                ...baseOwnerResp,
+                unchanged: true,
+                items: [],
+              },
+              200,
+              request,
+              true
+            )
           );
         }
 
@@ -17314,30 +17718,34 @@ self.addEventListener('fetch', (e) => {
           const recentDeleted = (indexObj.deletedReplays || []).filter(
             (d) => (Number(d.deletedAtMs) || 0) > sinceMs
           );
-          return jsonResponse(
+          return withOwnerSessionCookies(
+            jsonResponse(
+              {
+                ...baseOwnerResp,
+                delta: true,
+                upsertedItems,
+                deletedShareIds: recentDeleted.map((d) => d.shareId).filter(Boolean),
+                deletedBattleIds: recentDeleted.map((d) => d.battleId).filter(Boolean),
+                activeShareIds: allItems.map((i) => i.shareId).filter(Boolean),
+                items: [],
+              },
+              200,
+              request,
+              true
+            )
+          );
+        }
+
+        return withOwnerSessionCookies(
+          jsonResponse(
             {
               ...baseOwnerResp,
-              delta: true,
-              upsertedItems,
-              deletedShareIds: recentDeleted.map((d) => d.shareId).filter(Boolean),
-              deletedBattleIds: recentDeleted.map((d) => d.battleId).filter(Boolean),
-              activeShareIds: allItems.map((i) => i.shareId).filter(Boolean),
-              items: [],
+              items: allItems.map(formatReplayItemForClient),
             },
             200,
             request,
             true
-          );
-        }
-
-        return jsonResponse(
-          {
-            ...baseOwnerResp,
-            items: allItems.map(formatReplayItemForClient),
-          },
-          200,
-          request,
-          true
+          )
         );
       }
 
@@ -18217,18 +18625,18 @@ self.addEventListener('fetch', (e) => {
         }
       } catch (_) {}
       try {
-        const sessTok = extractCookieSessionToken(request);
-        if (sessTok) {
+        const cookieTokens = extractAllCookieSessionTokens(request);
+        for (const sessTok of cookieTokens) {
           const vVer = await verifyVaultSessionToken(env, sessTok, env.TELEMETRY_KV);
           if (vVer && vVer.valid && vVer.screenName) {
-            const vSum = await resolveUserPaidTierSummary(env.TELEMETRY_KV, vVer.screenName);
-            shareInfo.viewerTier = String((vSum && vSum.tier) || vVer.tier || 'free').toLowerCase();
+            shareInfo.viewerTier = await resolveVerifiedSessionTier(env.TELEMETRY_KV, vVer);
             if (
               vVer.screenName.toLowerCase() === 'sportsfan986' ||
               (shareInfo.screenName && vVer.screenName.toLowerCase() === String(shareInfo.screenName).toLowerCase())
             ) {
               shareInfo.isReplayOwner = true;
             }
+            break;
           }
         }
       } catch (_) {}

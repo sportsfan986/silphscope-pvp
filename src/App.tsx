@@ -576,6 +576,22 @@ export default function App() {
             return undefined;
           }
         })(),
+        energyCursorLive: (() => {
+          try {
+            const raw = localStorage.getItem('gbl_energy_cursor_live');
+            return raw === null ? undefined : raw === 'true';
+          } catch {
+            return undefined;
+          }
+        })(),
+        energyCursorReplay: (() => {
+          try {
+            const raw = localStorage.getItem('gbl_energy_cursor_replay');
+            return raw === null ? undefined : raw === 'true';
+          } catch {
+            return undefined;
+          }
+        })(),
         currentUserElo: ctx.currentUserElo ?? null,
         localSettingsUpdatedAtMs,
         forceFullPull: Boolean(opts?.forceFullPull)
@@ -1446,6 +1462,22 @@ export default function App() {
       const nextLo = rawLo !== 'false' && rawLo !== '0';
       try {
         localStorage.setItem('gbl_leak_graph_lead_only', String(nextLo));
+      } catch {}
+      changed = true;
+    }
+    if (Object.prototype.hasOwnProperty.call(pulledSettings, 'B:gbl_energy_cursor_live')) {
+      const rawEcL = String(pulledSettings['B:gbl_energy_cursor_live'] || '').trim().toLowerCase();
+      const nextEcL = rawEcL === 'true' || rawEcL === '1';
+      try {
+        localStorage.setItem('gbl_energy_cursor_live', String(nextEcL));
+      } catch {}
+      changed = true;
+    }
+    if (Object.prototype.hasOwnProperty.call(pulledSettings, 'B:gbl_energy_cursor_replay')) {
+      const rawEcR = String(pulledSettings['B:gbl_energy_cursor_replay'] || '').trim().toLowerCase();
+      const nextEcR = rawEcR === 'true' || rawEcR === '1';
+      try {
+        localStorage.setItem('gbl_energy_cursor_replay', String(nextEcR));
       } catch {}
       changed = true;
     }
@@ -15188,7 +15220,7 @@ export default function App() {
           color: activeTheme.textSecondaryHex
         }}
       >
-        SilphScope PvP v8.32 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
+        SilphScope PvP v8.40 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
       </footer>
         </>
       )}
