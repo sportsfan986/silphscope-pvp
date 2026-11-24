@@ -1758,8 +1758,8 @@ class MainActivity : AppCompatActivity() {
         fun renderFineTuneRowsVisibility() {
             val vis = if (isHapticFineTuneExpanded) android.view.View.VISIBLE else android.view.View.GONE
             layoutHapticFineTuneSwap?.visibility = vis
-            layoutHapticFineTuneCharge?.visibility = vis
-            layoutHapticFineTuneCatch?.visibility = vis
+            layoutHapticFineTuneCharge?.visibility = android.view.View.GONE
+            layoutHapticFineTuneCatch?.visibility = android.view.View.GONE
             btnToggleHapticFineTune?.text = if (isHapticFineTuneExpanded) {
                 "⚙️ Fine-Tune Alert Timings ▴"
             } else {
@@ -1822,7 +1822,7 @@ class MainActivity : AppCompatActivity() {
             OverlayService.triggerUnlockBuzzHapticStatic(this, bypassStealthForTest = true)
             Toast.makeText(
                 this,
-                "📳 Smooth 220ms Unlock Buzz (Swap Clock Alert)${hapticTestToastSuffix()}",
+                "📳 Sustained 320ms Long Pulse (Swap Unlock)${hapticTestToastSuffix()}",
                 Toast.LENGTH_SHORT
             ).show()
         }
@@ -1845,7 +1845,7 @@ class MainActivity : AppCompatActivity() {
             OverlayService.triggerDoubleHapticPulseStatic(this, bypassStealthForTest = true)
             Toast.makeText(
                 this,
-                "📳📳 Double Pulse (Move Imminent Alert)${hapticTestToastSuffix()}",
+                "📳📳 Double Pulse (1 Fast Away Warning)${hapticTestToastSuffix()}",
                 Toast.LENGTH_SHORT
             ).show()
         }
@@ -1871,7 +1871,7 @@ class MainActivity : AppCompatActivity() {
             OverlayService.triggerTripleHapticPulseStatic(this, bypassStealthForTest = true)
             Toast.makeText(
                 this,
-                "🚨📳📳📳 Triple Pulse (Urgent Catch Window)${hapticTestToastSuffix()}",
+                "🛑📳📳📳 Triple Pulse (Opp Charge Move Ready)${hapticTestToastSuffix()}",
                 Toast.LENGTH_SHORT
             ).show()
         }
@@ -3142,13 +3142,8 @@ class MainActivity : AppCompatActivity() {
             if (!is1F) 0xFFE11D48.toInt() else 0xFF334155.toInt()
         )
         btnHapticCharge2F.setTextColor(if (!is1F) 0xFFFFFFFF.toInt() else 0xFFCBD5E1.toInt())
-        val isOverridden2F = fasts >= 2
-        layoutHapticWarn2fRow?.alpha = if (isOverridden2F) 0.45f else 1.0f
-        tvHapticWarn2fDesc?.text = if (isOverridden2F) {
-            "Overridden while Move Imminent Alert is set to 2 Fasts Away"
-        } else {
-            "Discrete 80ms single pulse cadence cue at 2 fasts away"
-        }
+        layoutHapticWarn2fRow?.alpha = 1.0f
+        tvHapticWarn2fDesc?.text = "Single 80ms pulse at 2 fast moves before opponent charged move"
     }
 
     private fun updateCatchSensButtonsUi(sens: String) {
@@ -12377,12 +12372,23 @@ class MainActivity : AppCompatActivity() {
                                     chosenSwapIdx = infMeta.chosenSwapIdx,
                                     actualWAfterFog = inf.wAfterFog,
                                     myTeamSlots = teamMembers,
-                                    oppObservedMoves = currentDialogEntry.oppObservedMoves
+                                    oppObservedMoves = currentDialogEntry.oppObservedMoves,
+                                    allowTimingLeakSplit = infMeta.hasTimingLeak
                                 )
                                 val allowFarm2Row = inf.kind == "CHARGED_THROW"
-                                val altBranches = branches
+                                val rawAltBranches = branches
                                     .filter { !it.isActualChoice && (allowFarm2Row || it.actionKind != "FARM_2_FAST") }
-                                    .sortedByDescending { it.deltaVsActualFog }
+                                val isCmpRow = inf.actualSummary.contains("Won CMP", ignoreCase = true)
+                                val altBranches = if (inf.deltaFog >= 0.0) {
+                                    rawAltBranches.sortedWith(
+                                        compareByDescending<OverlayService.WhatIfBranchOptionKt> {
+                                            isCmpRow && it.deltaVsActualFog <= -0.04 && (it.actionKind == "NO_SHIELD" || it.actionKind == "SHIELD")
+                                        }.thenByDescending { it.deltaVsActualFog <= -0.04 }
+                                            .thenBy { kotlin.math.abs(kotlin.math.abs(it.deltaVsActualFog) - inf.deltaFog) }
+                                    )
+                                } else {
+                                    rawAltBranches.sortedByDescending { it.deltaVsActualFog }
+                                }
                                 val bestAlt = altBranches.firstOrNull()
                                 if (bestAlt != null) {
                                     val extraAlts = altBranches.drop(1).take(4)

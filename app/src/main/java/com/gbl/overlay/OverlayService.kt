@@ -93,8 +93,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "8.22"
-        const val APP_VERSION_CODE = 1822
+        const val APP_VERSION = "8.23"
+        const val APP_VERSION_CODE = 1823
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -1727,7 +1727,7 @@ class OverlayService : LifecycleService() {
         }
 
         fun triggerUnlockBuzzHapticStatic(context: Context, bypassStealthForTest: Boolean = false) {
-            val dur = getHapticPulseDurationStatic(220L)
+            val dur = getHapticPulseDurationStatic(320L)
             fireHapticWaveformStatic(context, longArrayOf(0L, dur), intArrayOf(0, 255), bypassStealthForTest)
         }
 
@@ -1798,6 +1798,10 @@ class OverlayService : LifecycleService() {
                 a.contains("ABB BAIT") ||
                 a.contains("CHIP ->") ||
                 a.contains("SWAP ->") ||
+                a.contains("-> CATCH") ||
+                a.contains("-> THROW") ||
+                a.startsWith("FARM DOWN:") ||
+                a.contains("THROW ON #") ||
                 a.contains("AWAITING LEAD")
         }
 
@@ -22787,6 +22791,7 @@ class OverlayService : LifecycleService() {
      */
     @Volatile internal var lastSwapHapticAlertEpochMs: Long = 0L
     @Volatile internal var lastChargeWarnHapticKey: String = ""
+    @Volatile internal var lastChargeWarnHapticMask: Int = 0
     @Volatile internal var lastChargeWarnHapticFiredWallMs: Long = 0L
     @Volatile internal var lastChargeWarnHapticFiredOppTurns: Int = -1
     @Volatile internal var hadHpPromotedShieldCallInBattle: Boolean = false
@@ -22967,6 +22972,7 @@ class OverlayService : LifecycleService() {
         oppSwapEndTimeMs = 0L
         lastSwapHapticAlertEpochMs = 0L
         lastChargeWarnHapticKey = ""
+        lastChargeWarnHapticMask = 0
         lastChargeWarnHapticFiredWallMs = 0L
         lastChargeWarnHapticFiredOppTurns = -1
         playerPokeballCount = 3
@@ -27801,129 +27807,39 @@ class OverlayService : LifecycleService() {
             myFastsToKoOpp < oppFastsToKoMe &&
             myFastsToKoOpp <= 6
 
-        // Evaluate Catch Viability on alive bench teammates against oppNextMoveName
-        var bestCatchBenchIdx = -1
-        var bestCatchBenchCode = ""
-        if (canPlayerSwap && aliveBenchIndices.isNotEmpty() && !isPostFaintSwitchPromptActive) {
-            val nextMoveTeamDmgs = (oppCheapestMoveRow?.get("teamDamages") as? List<*>)
-            val activeIncomingDmgPct = (oppCheapestMoveRow?.get("activeDmgPct") as? Int) ?: maxOppMoveDmgPct
-            val activeResultantEndHp = (activeUserHp - activeIncomingDmgPct).coerceAtLeast(0)
-            val postHitHpForChipCheck = (confirmedUserHp - activeIncomingDmgPct).coerceAtLeast(0)
-            val oppFastsSurvivedForChip = if (postHitHpForChipCheck <= 1) {
-                0
-            } else {
-                kotlin.math.floor((postHitHpForChipCheck - 1).toDouble() / oppFastExactDmgPct).toInt().coerceAtLeast(0)
-            }
-            val turnsSurvivedForChip = oppFastsSurvivedForChip * oppFastTurns
-            val chipPreventsNextMove = (activeUserEnergyNow >= 15 || myFastsNeededForNextMove in 1..4) &&
-                (myFastsNeededForNextMove > 0) &&
-                (turnsSurvivedForChip < myFastsNeededForNextMove * userFastTurns)
-
-            val isSignificantDamageToActive = if (activeHapticCatchSensitivity == "ALL") {
-                true
-            } else {
-                activeIncomingDmgPct >= 35 || activeResultantEndHp <= 25 || chipPreventsNextMove
-            }
-
-            var bestCatchScore = -999
-            for (bIdx in aliveBenchIndices) {
-                val bHp = playerSlotHpPct[bIdx].coerceIn(1, 100)
-                val bName = teamNames.getOrElse(bIdx) { "Slot ${bIdx + 1}" }
-                val dmgEntry = nextMoveTeamDmgs?.getOrNull(bIdx) as? Map<*, *>
-                val bDmgPct = (dmgEntry?.get("dmgPct") as? Int) ?: 40
-                val bEff = (dmgEntry?.get("eff") as? Double) ?: 1.0
-                val benchResultantEndHp = (bHp - bDmgPct).coerceAtLeast(0)
-
-                // v7.29 Refined Catch Eligibility:
-                // 1. Tank Catch: Bench takes strictly less damage than active, bench resultant end HP >= 50%, and neutral/resisted
-                val isTankCatch = isSignificantDamageToActive &&
-                    (bDmgPct < activeIncomingDmgPct) &&
-                    (benchResultantEndHp >= 50) &&
-                    (bEff <= 1.0 && bDmgPct <= 30)
-
-                // 2. Sacrificial Catch: Low remaining HP bench teammate (<= 15% HP) acts as sacrificial shield for healthy active (>= 35% HP)
-                val isSacrificialCatch = isSignificantDamageToActive &&
-                    (bHp <= 15) &&
-                    (activeUserHp >= 35)
-
-                if (isTankCatch || isSacrificialCatch) {
-                    val catchScore = if (isSacrificialCatch) 95 else (80 - bDmgPct + (benchResultantEndHp / 4))
-                    if (catchScore > bestCatchScore) {
-                        bestCatchScore = catchScore
-                        bestCatchBenchIdx = bIdx
-                        bestCatchBenchCode = OverlayService.abbrPokeCompactStatic(bName)
-                    }
-                }
-            }
+        val myMoveReadyTag = if (myBestMoveShort.isNotBlank() && myFastsNeededForNextMove <= safeMyFastsBeforeOppMove) {
+            if (myFastsNeededForNextMove <= 0) " · $myBestMoveShort RDY" else " · $myBestMoveShort in ${myFastsNeededForNextMove}F"
+        } else {
+            ""
         }
 
-        // v8.20+: Persistent Neutral Line-1 Pacing Strip (Safe Farm, Farm-Down, Throw/Catch Timing Countdown)
+        // v8.23+: Persistent Neutral Line-1 Pacing Strip (Pure Turn-Window Telemetry — zero CATCH/THROW/FARM commands)
         if (canFarmDownBeforeOppMove) {
             recPhase = "FARM_DOWN"
-            recAction = "FARM DOWN: ${myFastsToKoOpp}F TO KO (Pre-$oppNextMoveShort)"
-            recGoal = "No Throw · Opp ${oppFastsToNextMove}F (${turnsUntilOppCharged}T) to $oppNextMoveShort"
+            recAction = "⚡ Fast KO: ${myFastsToKoOpp}F (Opp $oppNextMoveShort in ${oppFastsToNextMove}F)"
+            recGoal = "Opp ${activeOppEnergyNow}E/${oppNextMoveCost}E ($oppNextMoveShort)"
             recTone = "stay"
             timingAlertLevel = "NORMAL"
-        } else if (
-            enableEnergyTracking &&
-            safeMyFastsBeforeOppMove in 0..2 &&
-            activeOppHp > 12 &&
-            (myFastsNeededForNextMove <= safeMyFastsBeforeOppMove || bestCatchBenchIdx in 0..2)
-        ) {
-            // Unified Throw & Catch Timing Countdown (2F Highlight -> 1F Blink -> 0F Immediate)
-            // v6.06: Tie BLINK_1_FAST & double vibration alert to configurable `activeHapticChargeTimingFasts` (1 or 2 fast moves)
-            recPhase = "THROW_CATCH_TIMING"
-            val canThrowMineBeforeOpp = myFastsNeededForNextMove <= safeMyFastsBeforeOppMove
-            val useCatchCall = !canThrowMineBeforeOpp && bestCatchBenchIdx in 0..2 ||
-                (bestCatchBenchIdx in 0..2 && oppShieldsRemaining > 0 && curBr <= activeTierLMax)
-            val chargeWarnBlinkThreshold = activeHapticChargeTimingFasts.coerceIn(1, 2)
-            if (useCatchCall && bestCatchBenchIdx in 0..2) {
-                when {
-                    safeMyFastsBeforeOppMove in 1..chargeWarnBlinkThreshold -> {
-                        timingAlertLevel = "BLINK_1_FAST"
-                        recAction = if (safeMyFastsBeforeOppMove == 1) {
-                            "🚨 1 LAST FAST -> CATCH ON $bestCatchBenchCode!"
-                        } else {
-                            "🚨 ${safeMyFastsBeforeOppMove}F -> CATCH $oppNextMoveShort ON $bestCatchBenchCode!"
-                        }
-                        recTone = "swap"
-                    }
-                    safeMyFastsBeforeOppMove == 2 -> {
-                        timingAlertLevel = "WARN_2_FASTS"
-                        recAction = "⚠️ 2F -> CATCH $oppNextMoveShort ON $bestCatchBenchCode"
-                        recTone = "bait"
-                    }
-                    else -> {
-                        timingAlertLevel = "IMMEDIATE_0_FAST"
-                        recAction = "🛑 0F LEFT -> CATCH $oppNextMoveShort ON $bestCatchBenchCode!"
-                        recTone = "swap"
-                    }
+        } else if (enableEnergyTracking && safeMyFastsBeforeOppMove in 0..2 && activeOppHp > 12) {
+            recPhase = "PACING_WINDOW"
+            when {
+                safeMyFastsBeforeOppMove <= 0 -> {
+                    timingAlertLevel = "IMMEDIATE_0_FAST"
+                    recAction = "🛑 0F: Opp $oppNextMoveShort RDY$myMoveReadyTag"
+                    recTone = "swap"
                 }
-                recGoal = "Opp ${activeOppEnergyNow}E/${oppNextMoveCost}E ($oppNextMoveShort)"
-            } else {
-                when {
-                    safeMyFastsBeforeOppMove in 1..chargeWarnBlinkThreshold -> {
-                        timingAlertLevel = "BLINK_1_FAST"
-                        recAction = if (safeMyFastsBeforeOppMove == 1) {
-                            "🚨 1 LAST FAST -> THROW $myBestMoveShort NOW!"
-                        } else {
-                            "🚨 ${safeMyFastsBeforeOppMove}F -> THROW $myBestMoveShort (Pre-$oppNextMoveShort)!"
-                        }
-                        recTone = "swap"
-                    }
-                    safeMyFastsBeforeOppMove == 2 -> {
-                        timingAlertLevel = "WARN_2_FASTS"
-                        recAction = "⚠️ 2F -> THROW $myBestMoveShort (Pre-$oppNextMoveShort)"
-                        recTone = "bait"
-                    }
-                    else -> {
-                        timingAlertLevel = "IMMEDIATE_0_FAST"
-                        recAction = "🛑 0F LEFT -> THROW $myBestMoveShort NOW!"
-                        recTone = "swap"
-                    }
+                safeMyFastsBeforeOppMove == 1 -> {
+                    timingAlertLevel = "BLINK_1_FAST"
+                    recAction = "🚨 1F pre-$oppNextMoveShort$myMoveReadyTag"
+                    recTone = "swap"
                 }
-                recGoal = "Beat Opp $oppNextMoveShort (${activeOppEnergyNow}E/${oppNextMoveCost}E)"
+                else -> {
+                    timingAlertLevel = "WARN_2_FASTS"
+                    recAction = "⚠️ 2F pre-$oppNextMoveShort$myMoveReadyTag"
+                    recTone = "bait"
+                }
             }
+            recGoal = "Opp ${activeOppEnergyNow}E/${oppNextMoveCost}E ($oppNextMoveShort)"
         } else {
             recPhase = "PACING"
             recAction = if (enableEnergyTracking) {
@@ -27957,13 +27873,13 @@ class OverlayService : LifecycleService() {
                 )
                 if (optTaps.isNotEmpty()) {
                     val tapsStr = optTaps.joinToString("/#")
-                    timingCoachHint = "⏱️ THROW ON #$tapsStr"
+                    timingCoachHint = "⏱️ Opt tap #$tapsStr"
                     val toastBattleKey = "${activePlayerName.trim().lowercase()}|${activeOppSpeciesForTiming.lowercase()}|${userFastTurns}v${oppFastTurns}"
                     val hasBadRecentMatchupLeak = exactMatchupLeak != null &&
                         (exactMatchupLeak.maxSingleLeakTurns >= 2 || exactMatchupLeak.totalLeakedTurns >= 3)
                     if (!isReplayMode && hasBadRecentMatchupLeak && !disableBattleToasts && !isWaitingForOpponent && leakedTimingToastFiredInBattle.add(toastBattleKey)) {
                         showBattleToast(
-                            "⏱️ Timing Alert (${OverlayService.abbrPokeCompactStatic(activePlayerName)} vs ${OverlayService.abbrPokeCompactStatic(activeOppSpeciesForTiming)}): Throw on tap #$tapsStr (-${exactMatchupLeak!!.totalLeakedTurns}T leaked recently)",
+                            "⏱️ Cadence (${OverlayService.abbrPokeCompactStatic(activePlayerName)} vs ${OverlayService.abbrPokeCompactStatic(activeOppSpeciesForTiming)}): Opt tap #$tapsStr (-${exactMatchupLeak!!.totalLeakedTurns}T leaked recently)",
                             Toast.LENGTH_LONG
                         )
                     }
@@ -27971,8 +27887,7 @@ class OverlayService : LifecycleService() {
             }
         }
         val injectTimingOnLine1 = timingCoachHint.isNotEmpty() &&
-            recPhase != "FARM_DOWN" &&
-            !recAction.contains("CATCH")
+            recPhase != "FARM_DOWN"
         val recGoalWithTiming = if (injectTimingOnLine1 && !recGoal.contains("⏱️")) {
             "$recGoal · $timingCoachHint"
         } else {
@@ -28100,11 +28015,11 @@ class OverlayService : LifecycleService() {
             )
         }
 
-        // v6.06 / v7.29: 4-Tier Synchronized Tactile Haptics
-        // 1. Swap Clock Alert -> Smooth Unlock Buzz (220ms sustained)
-        // 2. Urgent Catch Window -> 🚨 Obnoxious Triple Pulse (80ms-50ms-80ms-50ms-120ms)
-        // 3. Move Imminent / Throw Window -> Double Pulse (80ms-60ms-80ms)
-        // 4. 2 Fast Moves Cadence Warning -> Single Pulse (80ms)
+        // v8.23+: 4-Step Escalating Tactile Haptic Ladder
+        // 1. Swap Unlock Alert -> Sustained Long Pulse (320ms)
+        // 2. 2 Fast Moves Away -> Single Pulse (1x)
+        // 3. 1 Fast Move Away -> Double Pulse (2x)
+        // 4. 0F Opp Charge Move Ready -> Triple Pulse (3x)
         if (isBattleActive && !isReplayMode && !isWaitingForOpponent) {
             if (oppSwitchValidityLatched && oppSwapEndTimeMs > nowMs && oppSwapRemainingSec in 1..activeHapticOppSwapWarnSec) {
                 if (lastSwapHapticAlertEpochMs != oppSwapEndTimeMs) {
@@ -28115,56 +28030,59 @@ class OverlayService : LifecycleService() {
                 }
             }
 
-            val isCatchRecommendation = recAction.contains("CATCH") && bestCatchBenchIdx in 0..2
-            val isUrgentCatchAlert = isCatchRecommendation &&
-                ((timingAlertLevel == "BLINK_1_FAST" && isWithinPredictiveHapticActionWindow) || timingAlertLevel == "IMMEDIATE_0_FAST")
-            val isMoveImminentAlert = !isCatchRecommendation &&
-                ((timingAlertLevel == "BLINK_1_FAST" && isWithinPredictiveHapticActionWindow) || timingAlertLevel == "IMMEDIATE_0_FAST")
-            val is2FastWarningAlert = timingAlertLevel == "WARN_2_FASTS" && safeMyFastsBeforeOppMove == 2
-
             val oppThrowsCount = battleTimelineEvents.count { it.type == "CHARGED_ATTACK" && it.actor == "opp" }
             val curOppTurns = oppSlotTurnsOnField.getOrElse(activeOppSlotSafe) { 0 }
+            val chargeCycleId = "$activeOppSlotSafe:$oppNextMoveName:$oppThrowsCount"
+            if (lastChargeWarnHapticKey != chargeCycleId) {
+                lastChargeWarnHapticKey = chargeCycleId
+                lastChargeWarnHapticMask = 0
+            }
 
-            if (isUrgentCatchAlert) {
-                val catchCycleKey = "catch:$activeOppSlotSafe:$bestCatchBenchIdx:$oppThrowsCount"
-                if (lastChargeWarnHapticKey != catchCycleKey) {
-                    lastChargeWarnHapticKey = catchCycleKey
-                    lastChargeWarnHapticFiredWallMs = nowMs
-                    lastChargeWarnHapticFiredOppTurns = curOppTurns
-                    if (activeHapticMasterEnabled && activeHapticCatchTripleEnabled) {
-                        triggerTripleHapticPulseStatic(this@OverlayService)
+            if (enableEnergyTracking && activeOppHp > 12) {
+                when {
+                    safeMyFastsBeforeOppMove <= 0 || timingAlertLevel == "IMMEDIATE_0_FAST" -> {
+                        if ((lastChargeWarnHapticMask and 4) == 0) {
+                            lastChargeWarnHapticMask = lastChargeWarnHapticMask or 4
+                            lastChargeWarnHapticFiredWallMs = nowMs
+                            lastChargeWarnHapticFiredOppTurns = curOppTurns
+                            if (activeHapticMasterEnabled && activeHapticCatchTripleEnabled) {
+                                triggerTripleHapticPulseStatic(this@OverlayService)
+                            }
+                        }
                     }
-                }
-            } else if (isMoveImminentAlert) {
-                val chargeCycleKey = "move:$activeOppSlotSafe:$oppNextMoveName:$oppThrowsCount"
-                if (lastChargeWarnHapticKey != chargeCycleKey) {
-                    lastChargeWarnHapticKey = chargeCycleKey
-                    lastChargeWarnHapticFiredWallMs = nowMs
-                    lastChargeWarnHapticFiredOppTurns = curOppTurns
-                    if (activeHapticMasterEnabled && activeHapticOppChargeWarnEnabled) {
-                        triggerDoubleHapticPulseStatic(this@OverlayService)
+                    safeMyFastsBeforeOppMove == 1 && (isWithinPredictiveHapticActionWindow || isCurrentPlayerMoveInPredictiveEndWindow || rawSafeMyFastsBeforeOppMove <= 1) -> {
+                        if ((lastChargeWarnHapticMask and 2) == 0) {
+                            lastChargeWarnHapticMask = lastChargeWarnHapticMask or 2
+                            lastChargeWarnHapticFiredWallMs = nowMs
+                            lastChargeWarnHapticFiredOppTurns = curOppTurns
+                            if (activeHapticMasterEnabled && activeHapticOppChargeWarnEnabled) {
+                                triggerDoubleHapticPulseStatic(this@OverlayService)
+                            }
+                        }
                     }
-                }
-            } else if (is2FastWarningAlert) {
-                val warn2fCycleKey = "warn2f:$activeOppSlotSafe:$oppNextMoveName:$oppThrowsCount"
-                if (lastChargeWarnHapticKey != warn2fCycleKey) {
-                    lastChargeWarnHapticKey = warn2fCycleKey
-                    lastChargeWarnHapticFiredWallMs = nowMs
-                    lastChargeWarnHapticFiredOppTurns = curOppTurns
-                    if (activeHapticMasterEnabled && activeHapticWarn2fEnabled) {
-                        triggerSingleHapticPulseStatic(this@OverlayService)
+                    safeMyFastsBeforeOppMove == 2 && timingAlertLevel == "WARN_2_FASTS" -> {
+                        if ((lastChargeWarnHapticMask and 1) == 0) {
+                            lastChargeWarnHapticMask = lastChargeWarnHapticMask or 1
+                            lastChargeWarnHapticFiredWallMs = nowMs
+                            lastChargeWarnHapticFiredOppTurns = curOppTurns
+                            if (activeHapticMasterEnabled && activeHapticWarn2fEnabled) {
+                                triggerSingleHapticPulseStatic(this@OverlayService)
+                            }
+                        }
+                    }
+                    rawSafeMyFastsBeforeOppMove >= 3 -> {
+                        lastChargeWarnHapticKey = ""
+                        lastChargeWarnHapticMask = 0
                     }
                 }
             } else {
-                val curOppTurns = oppSlotTurnsOnField.getOrElse(activeOppSlotSafe) { 0 }
-                // v7.29: Clear warning key if user has ample fasts remaining OR if opponent over-farmed past their window
-                // (e.g. at least 1 fast move completed after the alert window without throwing) so it re-arms for subsequent windows!
                 val hasOverfarmedTurnPassed = lastChargeWarnHapticKey.isNotEmpty() &&
                     lastChargeWarnHapticFiredOppTurns >= 0 &&
                     curOppTurns > lastChargeWarnHapticFiredOppTurns &&
                     (nowMs - lastChargeWarnHapticFiredWallMs) >= (oppFastTurns * 500L)
-                if (rawSafeMyFastsBeforeOppMove > activeHapticChargeTimingFasts + 1 || hasOverfarmedTurnPassed) {
+                if (rawSafeMyFastsBeforeOppMove >= 3 || hasOverfarmedTurnPassed) {
                     lastChargeWarnHapticKey = ""
+                    lastChargeWarnHapticMask = 0
                 }
             }
         }

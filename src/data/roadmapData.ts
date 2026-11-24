@@ -23,9 +23,23 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v8.23',
+    codename: 'Non-Prescriptive Turn-Window Pacing, 1x/2x/3x/Long Haptics, @191s Audit Fixes & 2-Line Debrief',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Converts live Line-1 pacing & Cloud DVR replays to pure non-prescriptive turn windows (0F/1F/2F/Safe Farm + Opp Move Ready), re-gears haptics into a 4-step Long / 1x / 2x / 3x escalation ladder, fixes Disguise HP zeroing, loaded-opponent Clutch CMP KOs, and synthetic end-KO audit artifacts (schemaVer = 5), and upgrades the post-battle HUD card with Top-3 Win+Improvement reservation and a color-coded 2-line adaptive debrief.',
+    icon: '⏱️',
+    accentColor: '#F59E0B',
+    highlights: [
+      'Pure Turn-Window Live Pacing (OverlayService.kt, worker.mjs): Replaces CATCH / THROW NOW / FARM DOWN directives with Safe farm / ⚠️ 2F / 🚨 1F / 🛑 0F: Opp <Move> RDY / ⚡ Fast KO and ⏱️ Opt tap #... cues while preserving the 3-column bench damage grid',
+      '4-Step Escalating Haptic Ladder (OverlayService.kt, MainActivity.kt, activity_main.xml): Swap Unlock (320ms Long Pulse), 2F Away (1x Single), 1F Away (2x Double), and 0F Opp Charge Move Ready (3x Triple)',
+      'Coach Audit v5 Fixes (TeamAndMetaEngine.kt, battleQuality.ts, worker.mjs, App.tsx): Future-Liveness HP guard (fixes Disguise/bench false 0%), loaded-opp preState.oE Clutch CMP KO detection, synthetic end-KO suppression, Held Switch labels, and leak-gated Optimal Tap What-Ifs',
+      'Top-3 Turning Point Allocation & 2-Line Debrief (TeamAndMetaEngine.kt, overlay.html): Reserves 1 Key Win + 2 Improvements with contrasting What-If curves and adds an adaptive color-coded 2-line post-battle coaching summary'
+    ]
+  },
+  {
     version: 'v8.22',
     codename: 'Neutral Live Pacing & Backline Strip, Independent Compact Line Toggles & Legacy Replay Toggle',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Shifts live gameplay from real-time macro strategy calls to a clean, persistent neutral Pacing & Backline Strip (Safe Farm countdowns, Farm-Down alerts, 2F/1F/0F Throw & Catch timing, inline optimal-tap cues, and matchup-scoped leak Toasts), adds independent Compact Line 1 / Line 2 toggles, and renders legacy DVR replays in the new format by default with an optional Legacy AI toggle.',
     icon: '🎯',

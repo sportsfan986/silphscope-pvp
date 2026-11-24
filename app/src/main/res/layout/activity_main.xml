@@ -3177,7 +3177,7 @@
                                     <TextView
                                         android:layout_width="wrap_content"
                                         android:layout_height="wrap_content"
-                                        android:text="Opp Swap Clock Alert (Unlock Buzz)"
+                                        android:text="Swap Unlock Alert (Long Pulse)"
                                         android:textColor="#e2e8f0"
                                         android:textSize="11.5sp"
                                         android:textStyle="bold" />
@@ -3185,7 +3185,7 @@
                                     <TextView
                                         android:layout_width="wrap_content"
                                         android:layout_height="wrap_content"
-                                        android:text="Smooth 220ms sustained vibration when switch lock unlatches"
+                                        android:text="Sustained 320ms long pulse when opponent swap clock nears unlock"
                                         android:textColor="#94a3b8"
                                         android:textSize="9.5sp" />
                                 </LinearLayout>
@@ -3276,7 +3276,7 @@
                                     <TextView
                                         android:layout_width="wrap_content"
                                         android:layout_height="wrap_content"
-                                        android:text="Move Imminent Alert (Double Pulse)"
+                                        android:text="1 Fast Away Warning (Double Pulse)"
                                         android:textColor="#e2e8f0"
                                         android:textSize="11.5sp"
                                         android:textStyle="bold" />
@@ -3284,7 +3284,7 @@
                                     <TextView
                                         android:layout_width="wrap_content"
                                         android:layout_height="wrap_content"
-                                        android:text="Double pulse when opp reaches move / throw pacing"
+                                        android:text="Double pulse at 1 fast move before opponent charged move"
                                         android:textColor="#94a3b8"
                                         android:textSize="9.5sp" />
                                 </LinearLayout>
@@ -3379,7 +3379,7 @@
                                     android:id="@+id/tv_haptic_warn_2f_desc"
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:text="Discrete 80ms single pulse cadence cue at 2 fasts away"
+                                    android:text="Single 80ms pulse at 2 fast moves before opponent charged move"
                                     android:textColor="#94a3b8"
                                     android:textSize="9.5sp" />
                             </LinearLayout>
@@ -3427,7 +3427,7 @@
                                     <TextView
                                         android:layout_width="wrap_content"
                                         android:layout_height="wrap_content"
-                                        android:text="🚨 Urgent Catch Window (Triple Pulse)"
+                                        android:text="🛑 Opp Charge Move Ready (Triple Pulse)"
                                         android:textColor="#f43f5e"
                                         android:textSize="11.5sp"
                                         android:textStyle="bold" />
@@ -3435,7 +3435,7 @@
                                     <TextView
                                         android:layout_width="wrap_content"
                                         android:layout_height="wrap_content"
-                                        android:text="Triple pulse on significant attack + bench catch ready"
+                                        android:text="Triple pulse at 0F when opponent charged move is ready"
                                         android:textColor="#94a3b8"
                                         android:textSize="9.5sp" />
                                 </LinearLayout>

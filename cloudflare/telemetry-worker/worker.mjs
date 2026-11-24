@@ -5173,11 +5173,20 @@ function formatWorkerInflectionShortAction(kind, verdict, actualSummary, deltaFo
       return '🔴 Stayed vs Swap-In: ' + oppMon;
     }
     const rawAfter = extractAfter('Swapped to ');
-    const species = (rawAfter.split(' vs ')[0] || '').split(' (')[0].trim() || 'Swap';
+    if (!rawAfter) {
+      const oppMon = (sum.split(' vs ')[1] || '').split(' (')[0].trim() || 'Opp';
+      return dF < 0 ? ('🔴 Held Switch vs ' + oppMon) : '🟢 Good Switch Timing';
+    }
+    const species = (rawAfter.split(' vs ')[0] || '').split(' (')[0].trim() || 'Opp';
     if (verdict === 'SOUND_EV_PUNISH') return '🟡 Unlucky Swap → ' + species;
     if (dF < 0) return '🔴 Risky Swap → ' + species;
     if (verdict === 'BRILLIANT') return '🟢 Clutch Swap → ' + species;
     return '🟢 Good Swap → ' + species;
+  }
+  if (sum.includes('Won CMP')) {
+    const rawMove = extractAfter('Won CMP w/ ');
+    const moveName = (rawMove.split(' to KO')[0] || '').split(' (')[0].trim() || 'Charged Move';
+    return '🟢 Clutch CMP KO: ' + moveName;
   }
   if (sum.includes('missed Farm-Down')) return '🔋 Missed Farm-Down';
   if (sum.includes('missed overfarm')) return '🔋 Early Throw (Overfarm)';
@@ -5214,11 +5223,20 @@ const CLIENT_WINPROB_HELPERS_JS = [
   "      return '🔴 Stayed vs Swap-In: ' + oppMon;",
   '    }',
   "    const rawAfter = extractAfter('Swapped to ');",
-  "    const species = (rawAfter.split(' vs ')[0] || '').split(' (')[0].trim() || 'Swap';",
+  '    if (!rawAfter) {',
+  "      const oppMon = (sum.split(' vs ')[1] || '').split(' (')[0].trim() || 'Opp';",
+  "      return dF < 0 ? ('🔴 Held Switch vs ' + oppMon) : '🟢 Good Switch Timing';",
+  '    }',
+  "    const species = (rawAfter.split(' vs ')[0] || '').split(' (')[0].trim() || 'Opp';",
   "    if (verdict === 'SOUND_EV_PUNISH') return '🟡 Unlucky Swap → ' + species;",
   "    if (dF < 0) return '🔴 Risky Swap → ' + species;",
   "    if (verdict === 'BRILLIANT') return '🟢 Clutch Swap → ' + species;",
   "    return '🟢 Good Swap → ' + species;",
+  '  }',
+  "  if (sum.includes('Won CMP')) {",
+  "    const rawMove = extractAfter('Won CMP w/ ');",
+  "    const moveName = (rawMove.split(' to KO')[0] || '').split(' (')[0].trim() || 'Charged Move';",
+  "    return '🟢 Clutch CMP KO: ' + moveName;",
   '  }',
   "  if (sum.includes('missed Farm-Down')) return '🔋 Missed Farm-Down';",
   "  if (sum.includes('missed overfarm')) return '🔋 Early Throw (Overfarm)';",
@@ -7034,6 +7052,10 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
         a.includes('ABB BAIT') ||
         a.includes('CHIP ->') ||
         a.includes('SWAP ->') ||
+        a.includes('-> CATCH') ||
+        a.includes('-> THROW') ||
+        a.startsWith('FARM DOWN:') ||
+        a.includes('THROW ON #') ||
         a.includes('AWAITING LEAD');
     }
     function refreshLegacyCoachReplayButtonsUi() {
@@ -8525,7 +8547,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
         );
         if (hasAuditLeak) {
           const optTaps = getWorkerOptimalThrowTaps(actUser.fastTurns, actOpp.fastTurns, 2);
-          if (optTaps.length > 0) replayTimingHint = '⏱️ THROW ON #' + optTaps.join('/#');
+          if (optTaps.length > 0) replayTimingHint = '⏱️ Opt tap #' + optTaps.join('/#');
         }
       }
 
@@ -8537,33 +8559,30 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
         : '🔮 Back: Core pred active');
 
       const rawRecActionStr = String(f.recommendedAction || '').trim();
-      const isCatchReplayFrame = rawRecActionStr.toUpperCase().includes('CATCH') && safeMyFastsBeforeOpp <= 2;
+      const myMoveReadyTag = (myTargetMoveShort && myFastsNeededForNext <= safeMyFastsBeforeOpp)
+        ? (myFastsNeededForNext <= 0 ? (' · ' + myTargetMoveShort + ' RDY') : (' · ' + myTargetMoveShort + ' in ' + myFastsNeededForNext + 'F'))
+        : '';
       let neutralPhase = 'PACING';
       let neutralLine1 = '';
       let neutralUrgency = 'sky';
       let neutralAlertLevel = 'NORMAL';
-      if (isCatchReplayFrame) {
-        neutralPhase = 'THROW_CATCH_TIMING';
-        neutralLine1 = rawRecActionStr;
-        neutralAlertLevel = safeMyFastsBeforeOpp === 0 ? 'IMMEDIATE_0_FAST' : (safeMyFastsBeforeOpp === 1 ? 'BLINK_1_FAST' : 'WARN_2_FASTS');
-        neutralUrgency = neutralAlertLevel === 'WARN_2_FASTS' ? 'amber' : 'rose';
-      } else if (canFarmDownReplay) {
+      if (canFarmDownReplay) {
         neutralPhase = 'FARM_DOWN';
-        neutralLine1 = 'FARM DOWN: ' + myFastsToKoOpp + 'F TO KO (Pre-' + oppNextShort + ')';
+        neutralLine1 = '⚡ Fast KO: ' + myFastsToKoOpp + 'F (Opp ' + oppNextShort + ' in ' + oppFastsToMove + 'F)';
         neutralUrgency = 'emerald';
         neutralAlertLevel = 'NORMAL';
-      } else if (safeMyFastsBeforeOpp <= 2 && oHpNow > 12 && myFastsNeededForNext <= safeMyFastsBeforeOpp) {
-        neutralPhase = 'THROW_CATCH_TIMING';
-        if (safeMyFastsBeforeOpp === 0) {
-          neutralLine1 = '🛑 0F LEFT -> THROW ' + myTargetMoveShort + ' NOW!';
+      } else if (safeMyFastsBeforeOpp <= 2 && oHpNow > 12) {
+        neutralPhase = 'PACING_WINDOW';
+        if (safeMyFastsBeforeOpp <= 0) {
+          neutralLine1 = '🛑 0F: Opp ' + oppNextShort + ' RDY' + myMoveReadyTag;
           neutralAlertLevel = 'IMMEDIATE_0_FAST';
           neutralUrgency = 'rose';
         } else if (safeMyFastsBeforeOpp === 1) {
-          neutralLine1 = '🚨 1 LAST FAST -> THROW ' + myTargetMoveShort + ' NOW!';
+          neutralLine1 = '🚨 1F pre-' + oppNextShort + myMoveReadyTag;
           neutralAlertLevel = 'BLINK_1_FAST';
           neutralUrgency = 'rose';
         } else {
-          neutralLine1 = '⚠️ 2F -> THROW ' + myTargetMoveShort + ' (Pre-' + oppNextShort + ')';
+          neutralLine1 = '⚠️ 2F pre-' + oppNextShort + myMoveReadyTag;
           neutralAlertLevel = 'WARN_2_FASTS';
           neutralUrgency = 'amber';
         }
@@ -8573,7 +8592,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
         neutralUrgency = 'sky';
         neutralAlertLevel = 'NORMAL';
       }
-      if (replayTimingHint && neutralPhase !== 'FARM_DOWN' && !neutralLine1.includes('CATCH') && !neutralLine1.includes('⏱️')) {
+      if (replayTimingHint && neutralPhase !== 'FARM_DOWN' && !neutralLine1.includes('⏱️')) {
         neutralLine1 = neutralLine1 + ' · ' + replayTimingHint;
       }
 
@@ -9493,7 +9512,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
             else if (ovr) { verdict = 'TACTICAL_OVERRIDE'; tactCnt++; }
             else { verdict = (r === 0 && leaked >= 2) ? 'ALIGNMENT_LEAK' : 'SUBOPTIMAL'; leakCnt++; totLeaked += leaked; }
             const effLeaked = ovr ? 0 : leaked;
-            throws.push({ tSec: it.t, moveName: mvNm, oppSpecies: oSp.name, tapsInPhase: taps, avoidableTurnsLeaked: effLeaked, freeTurnsDenied: denied, verdict, overrideReason: ovr });
+            throws.push({ tSec: it.t, userSpecies: uSp.name, oppSpecies: oSp.name, userFastTurns: M, oppFastTurns: N, moveName: mvNm, tapsInPhase: taps, avoidableTurnsLeaked: effLeaked, freeTurnsDenied: denied, verdict, overrideReason: ovr });
           }
         }
         phi0 = 0; lastPhaseT = it.t;
@@ -9539,6 +9558,30 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       let bestSubUnsh = null;
       let infCounter = 0;
 
+      const isWatchSlotAliveAfter = (curIdx, slotIdx, isUser) => {
+        const roster = isUser ? uSpecs : oSpecs;
+        const spName = roster[slotIdx] ? roster[slotIdx].name : '';
+        const spKey = spName ? cleanBaseSpeciesKey(spName) : '';
+        const side = isUser ? 'user' : 'opp';
+        for (let j = curIdx + 1; j < norm.length; j++) {
+          const fut = norm[j];
+          if (fut.isSynthKo) continue;
+          const fe = fut.ev || {};
+          const sHpArr = isUser ? fe.userSlotHpPct : fe.oppSlotHpPct;
+          if (Array.isArray(sHpArr) && typeof sHpArr[slotIdx] === 'number' && sHpArr[slotIdx] > 0) return true;
+          if (!spKey) continue;
+          if (fut.tU === 'SWAP' && fut.aL === side) {
+            if (cleanBaseSpeciesKey(fe.pokemonIn || '') === spKey || cleanBaseSpeciesKey(fe.pokemonOut || '') === spKey) return true;
+          } else if (fut.tU === 'FAINT' && fut.aL === side) {
+            if (cleanBaseSpeciesKey(fe.pokemonFainted || '') === spKey || cleanBaseSpeciesKey(fe.pokemonOut || '') === spKey || cleanBaseSpeciesKey(fe.pokemonIn || '') === spKey) return true;
+          } else if (fut.tU === 'CHARGED_ATTACK') {
+            if (fut.aL === side && cleanBaseSpeciesKey(fe.activePokemon || '') === spKey) return true;
+            if (fut.aL !== side && cleanBaseSpeciesKey(fe.defenderPokemon || '') === spKey) return true;
+          }
+        }
+        return false;
+      };
+
       for (let i = 0; i < norm.length; i++) {
         const it = norm[i], ev = it.ev;
         const dtSec = Math.max(0, Math.round(it.t - prevEvT));
@@ -9574,14 +9617,36 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
         const preSt = cloneWatchSt(st, revOpp);
         if (it.tU === 'CHARGED_ATTACK') {
           if (it.aL === 'user' && typeof ev.preThrowEnergy === 'number') preSt.uE[preSt.uIdx] = ev.preThrowEnergy;
+          if (it.aL === 'user' && Array.isArray(ev.userSlotHpPct) && typeof ev.userSlotHpPct[preSt.uIdx] === 'number' && ev.userSlotHpPct[preSt.uIdx] > 0 && (preSt.uHp[preSt.uIdx] || 0) <= 0) {
+            preSt.uHp[preSt.uIdx] = Math.max(1, Math.min(100, ev.userSlotHpPct[preSt.uIdx]));
+          }
           if (it.aL === 'opp' && typeof ev.hpBeforePct === 'number') preSt.uHp[preSt.uIdx] = ev.hpBeforePct;
           if (it.aL === 'user' && typeof ev.hpBeforePct === 'number') preSt.oHp[preSt.oIdx] = ev.hpBeforePct;
+          if (it.aL === 'user' && typeof ev.oppEnergy === 'number' && ev.oppEnergy > (preSt.oE[preSt.oIdx] || 0)) {
+            preSt.oE[preSt.oIdx] = Math.max(0, Math.min(100, ev.oppEnergy));
+          }
         }
         const candOpp = it.aL === 'opp' ? (ev.pokemonIn || ev.activePokemon || '') : (ev.defenderPokemon || '');
         const oM = findIdx(oSpecs, candOpp);
         if (oM >= 0 && oM + 1 > revOpp) revOpp = oM + 1;
-        if (Array.isArray(ev.userSlotHpPct)) for (let k = 0; k < 3; k++) if (typeof ev.userSlotHpPct[k] === 'number' && ev.userSlotHpPct[k] >= 0) st.uHp[k] = ev.userSlotHpPct[k];
-        if (Array.isArray(ev.oppSlotHpPct)) for (let k = 0; k < 3; k++) if (typeof ev.oppSlotHpPct[k] === 'number' && ev.oppSlotHpPct[k] >= 0) st.oHp[k] = ev.oppSlotHpPct[k];
+        if (Array.isArray(ev.userSlotHpPct)) {
+          for (let k = 0; k < 3; k++) {
+            const v = ev.userSlotHpPct[k];
+            if (typeof v !== 'number' || v < 0) continue;
+            if (v > 0) st.uHp[k] = v;
+            else if (!(isWatchSlotAliveAfter(i, k, true) || (k !== st.uIdx && it.tU !== 'FAINT'))) st.uHp[k] = 0;
+            else if ((st.uHp[k] || 0) <= 0) st.uHp[k] = 1;
+          }
+        }
+        if (Array.isArray(ev.oppSlotHpPct)) {
+          for (let k = 0; k < 3; k++) {
+            const v = ev.oppSlotHpPct[k];
+            if (typeof v !== 'number' || v < 0) continue;
+            if (v > 0) st.oHp[k] = v;
+            else if (!(isWatchSlotAliveAfter(i, k, false) || (k !== st.oIdx && it.tU !== 'FAINT'))) st.oHp[k] = 0;
+            else if ((st.oHp[k] || 0) <= 0) st.oHp[k] = 1;
+          }
+        }
         if (typeof ev.userShieldsRemaining === 'number') st.uSh = Math.max(0, Math.min(2, ev.userShieldsRemaining));
         if (typeof ev.oppShieldsRemaining === 'number') st.oSh = Math.max(0, Math.min(2, ev.oppShieldsRemaining));
         if (typeof ev.playerSwapRemainingSec === 'number') st.uSwSec = Math.max(0, ev.playerSwapRemainingSec);
@@ -9601,7 +9666,19 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
         } else if (it.tU === 'CHARGED_ATTACK') {
           if (typeof ev.userEnergy === 'number') st.uE[st.uIdx] = ev.userEnergy;
           if (typeof ev.oppEnergy === 'number') st.oE[st.oIdx] = ev.oppEnergy;
-          if (typeof ev.hpAfterPct === 'number') { if (it.aL === 'user') st.oHp[st.oIdx] = ev.hpAfterPct; else st.uHp[st.uIdx] = ev.hpAfterPct; }
+          if (typeof ev.hpAfterPct === 'number') {
+            if (it.aL === 'user') {
+              const evS = Array.isArray(ev.oppSlotHpPct) ? ev.oppSlotHpPct[st.oIdx] : null;
+              if (ev.hpAfterPct > 0) st.oHp[st.oIdx] = ev.hpAfterPct;
+              else if ((typeof evS === 'number' && evS > 0) || isWatchSlotAliveAfter(i, st.oIdx, false)) st.oHp[st.oIdx] = (typeof evS === 'number' && evS > 0) ? evS : Math.max(1, st.oHp[st.oIdx] || 1);
+              else st.oHp[st.oIdx] = 0;
+            } else {
+              const evS = Array.isArray(ev.userSlotHpPct) ? ev.userSlotHpPct[st.uIdx] : null;
+              if (ev.hpAfterPct > 0) st.uHp[st.uIdx] = ev.hpAfterPct;
+              else if ((typeof evS === 'number' && evS > 0) || isWatchSlotAliveAfter(i, st.uIdx, true)) st.uHp[st.uIdx] = (typeof evS === 'number' && evS > 0) ? evS : Math.max(1, st.uHp[st.uIdx] || 1);
+              else st.uHp[st.uIdx] = 0;
+            }
+          }
         }
         const postP = evalDual(st);
         if (it.tU === 'CHARGED_ATTACK' || it.tU === 'SWAP' || it.tU === 'FAINT') {
@@ -9663,7 +9740,56 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
             const altP = evalDual(altSt);
             const dFog = Math.min(-0.08, Number((postP.wFog - altP.wFog).toFixed(4)));
             const dHind = Math.min(-0.08, Number((postP.wHind - altP.wHind).toFixed(4)));
-            infs.push({ id: 'inft_' + (infCounter++), tSec: Number(it.t.toFixed(1)), kind: 'CHARGED_THROW', verdict: dFog <= -0.18 ? 'BLUNDER' : 'INACCURACY', badge: dFog <= -0.18 ? '??' : '?!', deltaFog: dFog, deltaHind: dHind, wAfterFog: postP.wFog, actualSummary: 'Threw ' + th.moveName + ' on align (-' + th.avoidableTurnsLeaked + 'T)', bestAltSummary: 'Optimal tap #' + (th.tapsInPhase + 1) + ' (' + Math.round(altP.wFog * 100) + '% EV)', preSt: cloneWatchSt(preSt, revOpp) });
+            infs.push({ id: 'inft_' + (infCounter++), tSec: Number(it.t.toFixed(1)), kind: 'CHARGED_THROW', verdict: dFog <= -0.18 ? 'BLUNDER' : 'INACCURACY', badge: dFog <= -0.18 ? '??' : '?!', deltaFog: dFog, deltaHind: dHind, wAfterFog: postP.wFog, actualSummary: 'Threw ' + th.moveName + ' on align (-' + th.avoidableTurnsLeaked + 'T)', bestAltSummary: 'Optimal tap #' + (th.tapsInPhase + 1) + ' (' + Math.round(altP.wFog * 100) + '% EV)', preSt: Object.assign(cloneWatchSt(preSt, revOpp), { contextKind: 'CHARGED_THROW', hasTimingLeak: true }) });
+            pushedOverfarm = true;
+          }
+          const oppFundedEW = preSt.oE[preSt.oIdx] || 0;
+          const isKoKillW = (typeof ev.hpAfterPct === 'number' ? ev.hpAfterPct : (st.oHp[preSt.oIdx] || 0)) <= 0 || (st.oHp[preSt.oIdx] || 0) <= 0;
+          if (!pushedOverfarm && isKoKillW && oppFundedEW >= 35 && (preSt.oHp[preSt.oIdx] || 0) > 0 && (preSt.uHp[preSt.uIdx] || 0) > 0) {
+            const oSpC = oSpecs[preSt.oIdx] || oSpecs[0];
+            const uSpC = uSpecs[preSt.uIdx] || uSpecs[0];
+            const oCheapC = Math.min(lookupChargedStats(oSpC.c1, oSpC.meta.types[0]).energy || 45, lookupChargedStats(oSpC.c2, oSpC.meta.types[0]).energy || 55);
+            if (oppFundedEW >= oCheapC) {
+              let oBestMv = '', oBestCost = oCheapC, oBestDmg = -1;
+              for (const cm of [oSpC.c1, oSpC.c2, oSpC.c3].filter(Boolean)) {
+                const cSt = lookupChargedStats(cm, oSpC.meta.types[0]);
+                const cCost = Math.max(35, Math.min(100, cSt.energy || 50));
+                if (cCost <= oppFundedEW) {
+                  const cd = calcChargedDmgPct(oSpC.meta, uSpC.meta, cm, oSpC.isShadow, uSpC.isShadow, 0, 0).pct;
+                  if (cd > oBestDmg) { oBestDmg = cd; oBestMv = cm; oBestCost = cCost; }
+                }
+              }
+              if (oBestMv && oBestDmg > 0) {
+                const lSt = cloneWatchSt(preSt, revOpp);
+                lSt.oE[preSt.oIdx] = Math.max(0, (lSt.oE[preSt.oIdx] || 0) - oBestCost);
+                if (lSt.uSh > 0 && (oBestDmg >= (lSt.uHp[preSt.uIdx] || 100) || oBestDmg >= 42)) {
+                  lSt.uSh = Math.max(0, lSt.uSh - 1);
+                  lSt.uHp[preSt.uIdx] = Math.max(1, (lSt.uHp[preSt.uIdx] || 100) - 1);
+                } else {
+                  lSt.uHp[preSt.uIdx] = Math.max(0, (lSt.uHp[preSt.uIdx] || 100) - oBestDmg);
+                }
+                if ((lSt.uHp[preSt.uIdx] || 0) <= 0) {
+                  lSt.uE[preSt.uIdx] = 0;
+                  const nxU = [0, 1, 2].find(ui => ui !== preSt.uIdx && ui < uSpecs.length && (lSt.uHp[ui] || 0) > 0);
+                  if (nxU !== undefined) lSt.uIdx = nxU;
+                } else {
+                  const uMc = Math.max(35, Math.min(100, lookupChargedStats(mvNmU, uSpC.meta.types[0]).energy || 45));
+                  lSt.uE[preSt.uIdx] = Math.max(0, (lSt.uE[preSt.uIdx] || 0) - uMc);
+                  const uTd = (typeof ev.expectedMoveDmgPct === 'number' && ev.expectedMoveDmgPct > 0) ? ev.expectedMoveDmgPct : calcChargedDmgPct(uSpC.meta, oSpC.meta, mvNmU, uSpC.isShadow, oSpC.isShadow, 0, 0).pct;
+                  lSt.oHp[preSt.oIdx] = Math.max(0, (lSt.oHp[preSt.oIdx] || 100) - uTd);
+                  if ((lSt.oHp[preSt.oIdx] || 0) <= 0) {
+                    lSt.oE[preSt.oIdx] = 0;
+                    const nxO = [0, 1, 2].find(oi => oi !== preSt.oIdx && oi < oSpecs.length && (lSt.oHp[oi] || 0) > 0);
+                    if (nxO !== undefined) lSt.oIdx = nxO;
+                  }
+                }
+                const lProb = evalDual(lSt);
+                const cmpSw = Number((postP.wFog - lProb.wFog).toFixed(4));
+                if (cmpSw >= 0.12) {
+                  infs.push({ id: 'infcmp_' + (infCounter++), tSec: Number(it.t.toFixed(1)), kind: 'CHARGED_THROW', verdict: cmpSw >= 0.18 ? 'BRILLIANT' : 'GOOD_PIVOT', badge: cmpSw >= 0.18 ? '!!' : '!', deltaFog: cmpSw, deltaHind: Number((postP.wHind - lProb.wHind).toFixed(4)), wAfterFog: postP.wFog, actualSummary: 'Won CMP w/ ' + mvNmU + ' to KO ' + oppFundedEW + 'E ' + oSpC.name + ' (' + Math.round(postP.wFog * 100) + '% EV)', bestAltSummary: 'Lose CMP / eat ' + oBestMv + ' (' + Math.round(lProb.wFog * 100) + '% EV)', preSt: Object.assign(cloneWatchSt(preSt, revOpp), { contextKind: 'CHARGED_THROW', hasTimingLeak: false }) });
+                }
+              }
+            }
           }
         } else if (it.tU === 'SWAP' && it.aL === 'user' && uSpecs.length >= 2) {
           const chosenIdx = st.uIdx;
@@ -9695,24 +9821,29 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
           const ctxK = it.tU === 'SWAP' ? 'SWAP' : ((it.tU === 'CHARGED_ATTACK' && it.aL === 'opp') ? (ev.shielded ? 'SHIELD' : 'NO_SHIELD') : (allowFarm2W ? 'CHARGED_THROW' : 'CUSTOM'));
           const inMvW = (it.tU === 'CHARGED_ATTACK' && it.aL === 'opp') ? (ev.inferredMoveName || null) : null;
           const chSwIdxW = it.tU === 'SWAP' ? (it.aL === 'user' ? st.uIdx : -1) : null;
-          const candBr = evaluateWatchWhatIfBranches({ uSpecs, oSpecs, revOpp: decSt.revOpp || revOpp, st: decSt, effSec: it.t, contextKind: ctxK, incomingOppMoveName: inMvW, chosenSwapIdx: chSwIdxW });
+          const candBr = evaluateWatchWhatIfBranches({ uSpecs, oSpecs, revOpp: decSt.revOpp || revOpp, st: decSt, effSec: it.t, contextKind: ctxK, incomingOppMoveName: inMvW, chosenSwapIdx: chSwIdxW, hasTimingLeak: false });
           const altBrList = candBr.filter(b => !b.isActual && (allowFarm2W || b.actionKind !== 'FARM_2_FAST'));
           const topBr = altBrList[0];
           const altGap = topBr ? (topBr.wFog - postP.wFog) : 0;
           const isDrop = postP.wFog < prevP.wFog && altGap >= 0.08;
-          const canPosSwingW = it.tU === 'SWAP' || it.tU === 'CHARGED_ATTACK';
+          const oSpCheck = oSpecs[decSt.oIdx] || oSpecs[0];
+          const oCheapCheck = oSpCheck ? Math.min(lookupChargedStats(oSpCheck.c1, oSpCheck.meta.types[0]).energy || 45, lookupChargedStats(oSpCheck.c2, oSpCheck.meta.types[0]).energy || 55) : 45;
+          const oppRemThreatW = st.oHp.some((h, oi) => oi < oSpecs.length && h > 0) || (preSt.oE[preSt.oIdx] || 0) >= oCheapCheck;
+          const canPosSwingW = it.tU === 'SWAP' || (it.tU === 'CHARGED_ATTACK' && oppRemThreatW);
           if (topBr && (isDrop || (canPosSwingW && Math.abs(altGap) >= 0.08))) {
             const dFogS = isDrop ? Number((-altGap).toFixed(4)) : Number((postP.wFog - prevP.wFog).toFixed(4));
             const vS = isDrop ? (altGap >= 0.16 ? 'BLUNDER' : 'INACCURACY') : (dFogS >= 0.15 ? 'BRILLIANT' : 'GOOD_PIVOT');
             const bS = vS === 'BLUNDER' ? '??' : vS === 'INACCURACY' ? '?!' : vS === 'BRILLIANT' ? '!!' : '!';
-            const infKindW = topBr.actionKind === 'SHIELD'
-              ? 'NO_SHIELD'
-              : (topBr.actionKind === 'NO_SHIELD'
-                ? 'SHIELD'
-                : ((topBr.actionKind === 'SWAP_SLOT' || topBr.actionKind === 'CATCH_ON_SLOT' || it.tU === 'SWAP')
-                  ? 'SWAP'
-                  : (allowFarm2W ? 'CHARGED_THROW' : 'SWAP')));
-            infs.push({ id: 'infshrp_' + (infCounter++), tSec: Number(it.t.toFixed(1)), kind: infKindW, verdict: vS, badge: bS, deltaFog: dFogS, deltaHind: dFogS, wAfterFog: postP.wFog, actualSummary: (isDrop ? 'Sharp EV drop (' : 'Sharp momentum swing (') + Math.round(prevP.wFog * 100) + '%→' + Math.round(postP.wFog * 100) + '%)', bestAltSummary: topBr.label + ' (' + Math.round(topBr.wFog * 100) + '% EV)', preSt: Object.assign(decSt, { contextKind: ctxK, incomingOppMoveName: inMvW, chosenSwapIdx: chSwIdxW }) });
+            const infKindW = it.tU === 'SWAP'
+              ? 'SWAP'
+              : ((it.tU === 'CHARGED_ATTACK' && it.aL === 'opp') ? (ev.shielded ? 'SHIELD' : 'NO_SHIELD') : 'CHARGED_THROW');
+            const oppActNm = (oSpecs[decSt.oIdx] || oSpecs[0] || {}).name || 'Opp';
+            const shrpActSum = isDrop
+              ? ('Sharp EV drop (' + Math.round(prevP.wFog * 100) + '%→' + Math.round(postP.wFog * 100) + '%) vs ' + oppActNm)
+              : ((it.tU === 'CHARGED_ATTACK' && it.aL === 'opp')
+                ? ((ev.shielded ? ('Shielded ' + oppActNm + "'s ") : ('Tanked ' + oppActNm + "'s ")) + (ev.inferredMoveName || 'Charged Move') + ' (' + Math.round(postP.wFog * 100) + '% EV)')
+                : ('Sharp momentum swing (' + Math.round(prevP.wFog * 100) + '%→' + Math.round(postP.wFog * 100) + '%)'));
+            infs.push({ id: 'infshrp_' + (infCounter++), tSec: Number(it.t.toFixed(1)), kind: infKindW, verdict: vS, badge: bS, deltaFog: dFogS, deltaHind: dFogS, wAfterFog: postP.wFog, actualSummary: shrpActSum, bestAltSummary: topBr.label + ' (' + Math.round(topBr.wFog * 100) + '% EV)', preSt: Object.assign(decSt, { contextKind: ctxK, incomingOppMoveName: inMvW, chosenSwapIdx: chSwIdxW, hasTimingLeak: false }) });
           }
         }
         prevP = postP;
@@ -9981,7 +10112,19 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       const isIncomingLock = ctxKind === 'SHIELD' || ctxKind === 'NO_SHIELD';
       const oCheap = Math.min(lookupChargedStats(oMon.c1, oMon.meta.types[0]).energy || 45, lookupChargedStats(oMon.c2, oMon.meta.types[0]).energy || 55);
       if ((isIncomingLock || (st.oE[oIdx] || 0) >= oCheap) && st.uHp[uIdx] > 0 && st.oHp[oIdx] > 0) {
-        const oMv = (snap && snap.incomingOppMoveName) || oMon.c1 || 'Charged Attack';
+        let oMv = (snap && snap.incomingOppMoveName) || '';
+        if (!oMv) {
+          const allOMvs = [oMon.c1, oMon.c2, oMon.c3].filter(Boolean);
+          const maxAffE = Math.max(oCheap, st.oE[oIdx] || 0);
+          const affOMvs = allOMvs.filter(cm => Math.max(35, Math.min(100, lookupChargedStats(cm, oMon.meta.types[0]).energy || 50)) <= maxAffE);
+          const candPoolMvs = affOMvs.length ? affOMvs : allOMvs;
+          let bOppD = -1;
+          for (const cm of candPoolMvs) {
+            const dm = calcChargedDmgPct(oMon.meta, uMon.meta, cm, oMon.isShadow, uMon.isShadow, 0, 0).pct;
+            if (dm > bOppD) { bOppD = dm; oMv = cm; }
+          }
+          if (!oMv) oMv = oMon.c1 || 'Charged Attack';
+        }
         const cSt = lookupChargedStats(oMv, oMon.meta.types[0]);
         const cCost = Math.max(35, Math.min(100, cSt.energy || 45));
         const dPct = calcChargedDmgPct(oMon.meta, uMon.meta, oMv, oMon.isShadow, uMon.isShadow, 0, 0).pct;
@@ -10046,7 +10189,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
           const fdp = evalDual(fdSt, false);
           out.push({ actionKind: 'FARM_DOWN', isActual: false, label: '🔋 Farm Down & Bank Energy', detail: 'Save energy -> ' + fdSt.uE[uIdx] + 'E into next Opp', wFog: fdp.wFog, wHind: fdp.wHind, st: fdSt });
         }
-        if ((uMon.fastTurns || 2) !== (oMon.fastTurns || 2)) {
+        if (ctxKind === 'CHARGED_THROW' && Boolean(snap && snap.hasTimingLeak) && (uMon.fastTurns || 2) !== (oMon.fastTurns || 2) && (oMon.fastTurns || 2) > 1) {
           const optMv = uMon.c1 || 'Charged Attack';
           const optMStats = lookupChargedStats(optMv, uMon.meta.types[0]);
           const optCost = Math.max(35, Math.min(100, optMStats.energy || 45));
@@ -10772,15 +10915,28 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
                 effSec: cc.inf.tSec,
                 contextKind: cc.inf.preSt.contextKind || cc.inf.kind,
                 incomingOppMoveName: cc.inf.preSt.incomingOppMoveName || null,
-                chosenSwapIdx: cc.inf.preSt.chosenSwapIdx !== undefined ? cc.inf.preSt.chosenSwapIdx : null
+                chosenSwapIdx: cc.inf.preSt.chosenSwapIdx !== undefined ? cc.inf.preSt.chosenSwapIdx : null,
+                hasTimingLeak: Boolean(cc.inf.preSt.hasTimingLeak || String(cc.inf.actualSummary || '').includes('leaked') || String(cc.inf.actualSummary || '').includes('on align'))
               };
               const tpBranches = evaluateWatchWhatIfBranches(tpSnap);
               const actualBr = tpBranches.find(b => b.isActual);
               const baseWFog = (typeof cc.inf.wAfterFog === 'number') ? cc.inf.wAfterFog : (actualBr ? actualBr.wFog : 0.5);
               const allowFarm2W = (cc.inf.preSt.contextKind || cc.inf.kind) === 'CHARGED_THROW';
-              const altList = tpBranches
-                .filter(b => !b.isActual && b.st && (allowFarm2W || b.actionKind !== 'FARM_2_FAST'))
-                .sort((a, b) => b.wFog - a.wFog);
+              const rawAltList = tpBranches.filter(b => !b.isActual && b.st && (allowFarm2W || b.actionKind !== 'FARM_2_FAST'));
+              const isCmpInfW = String(cc.inf.actualSummary || '').includes('Won CMP');
+              const altList = cc.inf.deltaFog >= 0
+                ? rawAltList.slice().sort((a, b) => {
+                    const aD = a.wFog - baseWFog;
+                    const bD = b.wFog - baseWFog;
+                    const aCmp = isCmpInfW && aD <= -0.04 && (a.actionKind === 'NO_SHIELD' || a.actionKind === 'SHIELD') ? 1 : 0;
+                    const bCmp = isCmpInfW && bD <= -0.04 && (b.actionKind === 'NO_SHIELD' || b.actionKind === 'SHIELD') ? 1 : 0;
+                    if (aCmp !== bCmp) return bCmp - aCmp;
+                    const aNeg = aD <= -0.04 ? 1 : 0;
+                    const bNeg = bD <= -0.04 ? 1 : 0;
+                    if (aNeg !== bNeg) return bNeg - aNeg;
+                    return Math.abs(Math.abs(aD) - cc.inf.deltaFog) - Math.abs(Math.abs(bD) - cc.inf.deltaFog);
+                  })
+                : rawAltList.slice().sort((a, b) => b.wFog - a.wFog);
               const bestAlt = altList[0] || null;
               if (bestAlt) {
                 const mkBranchBtn = (br, brIdx, isTop) => {
@@ -12491,7 +12647,7 @@ async function computeHmacSha256Hex(secret, payload) {
 }
 
 function renderDownloadLandingPage(origin, releaseInfo, apkDownloadUrl) {
-  const ver = escapeHtml(releaseInfo.versionName || 'v8.22');
+  const ver = escapeHtml(releaseInfo.versionName || 'v8.23');
   const size = escapeHtml(releaseInfo.assetSizeMb || '');
   const directHref = escapeHtml(apkDownloadUrl || '?direct=1');
   const dlWatermarkMap = buildWorkerWatermarkSvgMap();
@@ -13190,7 +13346,7 @@ self.addEventListener('fetch', (e) => {
           : 'https://api.github.com/repos/sportsfan986/silphscope-pvp/releases/latest';
         const ghHeaders = {
           Accept: 'application/vnd.github+json',
-          'User-Agent': 'SilphScope-PvP-Version-Check/8.22',
+          'User-Agent': 'SilphScope-PvP-Version-Check/8.23',
         };
         if (env.GITHUB_PUBLIC_READ_TOKEN) {
           ghHeaders.Authorization = `Bearer ${env.GITHUB_PUBLIC_READ_TOKEN}`;
@@ -13364,8 +13520,8 @@ self.addEventListener('fetch', (e) => {
         ? `https://github.com/sportsfan986/silphscope-pvp/releases/download/${encodeURIComponent(pinnedTag)}/silphscope-pvp-${encodeURIComponent(pinnedTag)}.apk`
         : 'https://github.com/sportsfan986/silphscope-pvp/releases/latest';
       const releaseInfo = {
-        versionName: 'v8.22',
-        releaseTitle: 'SilphScope PvP v8.22',
+        versionName: 'v8.23',
+        releaseTitle: 'SilphScope PvP v8.23',
         publishedAt: '',
         assetSizeMb: '',
       };

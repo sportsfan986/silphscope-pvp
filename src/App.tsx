@@ -13078,7 +13078,8 @@ export default function App() {
                                 chosenSwapIdx: activeWhatIfCtx.chosenSwapIdx,
                                 actualWAfterFog: activeWhatIfInf.wAfterFog,
                                 myTeamSlots: matchedPresetForWhatIf?.pokemon,
-                                oppObservedMoves: replayLogEntry.oppObservedMoves
+                                oppObservedMoves: replayLogEntry.oppObservedMoves,
+                                allowTimingLeakSplit: activeWhatIfCtx.hasTimingLeak
                               })
                             : null;
                         const chosenWhatIfBranch = activeWhatIfEval
@@ -13430,15 +13431,42 @@ export default function App() {
                                             chosenSwapIdx: infCtx.chosenSwapIdx,
                                             actualWAfterFog: inf.wAfterFog,
                                             myTeamSlots: matchedPresetForWhatIf?.pokemon,
-                                            oppObservedMoves: replayLogEntry.oppObservedMoves
+                                            oppObservedMoves: replayLogEntry.oppObservedMoves,
+                                            allowTimingLeakSplit: infCtx.hasTimingLeak
                                           })
                                         : null;
                                     const allowFarm2Row = inf.kind === 'CHARGED_THROW';
-                                    const altBranches = preEvalInf
-                                      ? [...preEvalInf.branches]
-                                          .filter((b) => !b.isActualChoice && (allowFarm2Row || b.actionKind !== 'FARM_2_FAST'))
-                                          .sort((a, b) => b.deltaVsActualFog - a.deltaVsActualFog)
+                                    const rawAltBranches = preEvalInf
+                                      ? [...preEvalInf.branches].filter(
+                                          (b) => !b.isActualChoice && (allowFarm2Row || b.actionKind !== 'FARM_2_FAST')
+                                        )
                                       : [];
+                                    const isCmpRow = /Won CMP/i.test(String(inf.actualSummary || ''));
+                                    const altBranches =
+                                      inf.deltaFog >= 0
+                                        ? rawAltBranches.sort((a, b) => {
+                                            const aCmp =
+                                              isCmpRow &&
+                                              a.deltaVsActualFog <= -0.04 &&
+                                              (a.actionKind === 'NO_SHIELD' || a.actionKind === 'SHIELD')
+                                                ? 1
+                                                : 0;
+                                            const bCmp =
+                                              isCmpRow &&
+                                              b.deltaVsActualFog <= -0.04 &&
+                                              (b.actionKind === 'NO_SHIELD' || b.actionKind === 'SHIELD')
+                                                ? 1
+                                                : 0;
+                                            if (aCmp !== bCmp) return bCmp - aCmp;
+                                            const aNeg = a.deltaVsActualFog <= -0.04 ? 1 : 0;
+                                            const bNeg = b.deltaVsActualFog <= -0.04 ? 1 : 0;
+                                            if (aNeg !== bNeg) return bNeg - aNeg;
+                                            return (
+                                              Math.abs(Math.abs(a.deltaVsActualFog) - inf.deltaFog) -
+                                              Math.abs(Math.abs(b.deltaVsActualFog) - inf.deltaFog)
+                                            );
+                                          })
+                                        : rawAltBranches.sort((a, b) => b.deltaVsActualFog - a.deltaVsActualFog);
                                     const bestAltOpt = altBranches[0] || null;
                                     const extraAltOpts = altBranches.slice(1, 5);
                                     const isBestActiveNow =
@@ -15049,7 +15077,7 @@ export default function App() {
           color: activeTheme.textSecondaryHex
         }}
       >
-        SilphScope PvP v8.22 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
+        SilphScope PvP v8.23 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
       </footer>
         </>
       )}

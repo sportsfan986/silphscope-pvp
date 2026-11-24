@@ -1983,14 +1983,28 @@
         .pbs-bullets {
             display: flex;
             flex-direction: column;
-            gap: 1px;
-            padding-top: 1px;
+            gap: 2px;
+            border-top: 1px solid rgba(148, 163, 184, 0.18);
+            padding-top: 2.5px;
+            margin-top: 1px;
         }
         .pbs-bullet {
             font-size: 6.6px;
             font-weight: 700;
             color: #bae6fd;
-            line-height: 1.22;
+            line-height: 1.25;
+        }
+        .pbs-bullet.win-play {
+            color: #a7f3d0;
+        }
+        .pbs-bullet.improve {
+            color: #fde68a;
+        }
+        .pbs-bullet.slip {
+            color: #fecdd3;
+        }
+        .pbs-bullet.rng {
+            color: #fde047;
         }
         .pb-lead-rows {
             display: flex;
@@ -4666,7 +4680,19 @@
                         return `<div class="pbs-tp-row"><span class="pbs-tp-lbl">@${tSecInt}s ${escapeHtml(formatShadowDisplayName(String(tp.shortLabel || "Key Turn")))} (${dFogStr})</span>${btnHtml}</div>`;
                     }).join("");
                     const bulletsHtml = (Array.isArray(pbs.teachableBullets) ? pbs.teachableBullets.slice(0, 2) : [])
-                        .map((b) => `<div class="pbs-bullet">${escapeHtml(formatShadowDisplayName(String(b || "")))}</div>`)
+                        .map((b) => {
+                            const txt = formatShadowDisplayName(String(b || ""));
+                            const bCls = (txt.startsWith("🟢") || txt.startsWith("✅"))
+                                ? "win-play"
+                                : (txt.startsWith("🎯") || txt.startsWith("💡"))
+                                    ? "improve"
+                                    : txt.startsWith("📉")
+                                        ? "slip"
+                                        : txt.startsWith("🎲")
+                                            ? "rng"
+                                            : "";
+                            return `<div class="pbs-bullet${bCls ? ` ${bCls}` : ""}">${escapeHtml(txt)}</div>`;
+                        })
                         .join("");
                     const pbsHtml =
                         `<div class="pbs-hdr">` +
