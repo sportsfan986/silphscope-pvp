@@ -1339,7 +1339,7 @@ private fun OverlayService.Companion.resolveCoachCombatantSpecStatic(
 ): CoachCombatantSpecKt {
     val normLg = normalizeLeagueKeyStatic(league)
     val safeName = rawName.ifBlank { "Azumarill" }
-    val canCache = slotOverride == null && (oppObserved == null || (oppObserved.fastMove.isBlank() && oppObserved.chargedMoves.isEmpty()))
+    val canCache = slotOverride == null && (oppObserved == null || (oppObserved.fastMove.isNullOrBlank() && oppObserved.chargedMoves.isEmpty()))
     val cacheKey = if (canCache) "$normLg|${safeName.trim().lowercase()}|$simulationCacheEpoch" else ""
     if (cacheKey.isNotEmpty()) {
         COACH_SPEC_DEFAULT_CACHE_KT[cacheKey]?.let { return it }

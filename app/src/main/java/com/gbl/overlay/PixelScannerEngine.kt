@@ -3135,7 +3135,8 @@ internal fun OverlayService.scanOpponent3dShadowAura(
     isUserActiveShadow: Boolean,
     userFastMoveName: String,
     nowMs: Long,
-    oppDisplayName: String = ""
+    oppDisplayName: String = "",
+    oppSlotIdx: Int = -1
 ): ShadowAuraScanSample {
     val normSpecies = oppBaseSpecies.trim().lowercase()
     val displayLower = oppDisplayName.trim().lowercase()
@@ -3177,7 +3178,7 @@ internal fun OverlayService.scanOpponent3dShadowAura(
         (lastPlayerSwitchTimeMs > 0L && (nowMs - lastPlayerSwitchTimeMs) in 0L..1600L)
     val cleanPostOppEntryBeforePlayerFast = lastOppSwitchTimeMs > 0L &&
         (nowMs - lastOppSwitchTimeMs) in 120L..1650L &&
-        userOutFastMoveCount.getOrElse(activeOppIdx) { 0 } == 0 &&
+        (oppSlotIdx !in 0..2 || userOutFastMoveCount.getOrElse(oppSlotIdx) { 0 } == 0) &&
         (confirmedPhasePlayerTurns == 0 || lastConfirmedPlayerFastMoveMs < lastOppSwitchTimeMs)
     val cleanPostCutsceneBeforePlayerFast = fastLower !in PURPLE_VFX_FAST_MOVES &&
         lastChargedAttackLoggedMs > 0L &&

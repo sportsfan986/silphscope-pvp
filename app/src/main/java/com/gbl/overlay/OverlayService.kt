@@ -12131,7 +12131,8 @@ class OverlayService : LifecycleService() {
                     isUserActiveShadow = isUserShadAura,
                     userFastMoveName = uFastAura,
                     nowMs = currentFrameTimestampMs,
-                    oppDisplayName = activeOpponentName
+                    oppDisplayName = activeOpponentName,
+                    oppSlotIdx = activeOppSlotForAura
                 )
                 oppAuraLastValidGateMs = currentFrameTimestampMs
             } else {
