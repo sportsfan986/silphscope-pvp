@@ -3662,10 +3662,62 @@ export function resolveLogEntryCoachAudit(
   return rebuilt;
 }
 
-/**
- * Groups battles chronologically into 5-battle GBL sets and selects the single highest-|ΔWinProb|
- * battle per set as the Free-tier 1-per-set Turning Point Spotlight.
- */
+export function isMeaningfulCoachingBattleWeb(
+  audit: BattleCoachAuditSummary | null | undefined
+): boolean {
+  if (!audit) return false;
+  if ((audit.moveTiming?.avoidableTurnsLeaked ?? 0) >= 2) return true;
+  const infs = audit.inflections ?? [];
+  return infs.some((inf) => Math.max(Math.abs(inf.deltaFog), Math.abs(inf.deltaHind) * 0.85) >= 0.12);
+}
+
+function toLocalDateKeyWeb(timestampMs: number): string {
+  const d = new Date(timestampMs || Date.now());
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function computeFreeDailySpotlightIdsWeb(
+  entries: Array<{
+    id: string;
+    timestampMs: number;
+    coachAudit?: BattleCoachAuditSummary | null;
+  }>,
+  savedDailyMap?: Record<string, string> | null
+): Set<string> {
+  const logIds = new Set(entries.map((e) => e.id));
+  const spotlightIds = new Set<string>();
+  const claimedDays = new Set<string>();
+  if (savedDailyMap && typeof savedDailyMap === 'object') {
+    for (const [dateKey, battleId] of Object.entries(savedDailyMap)) {
+      if (dateKey && battleId) {
+        claimedDays.add(dateKey);
+        if (logIds.has(battleId)) {
+          spotlightIds.add(battleId);
+        }
+      }
+    }
+  }
+  const ordered = [...entries].sort((a, b) => a.timestampMs - b.timestampMs);
+  const byDay = new Map<string, typeof ordered>();
+  for (const item of ordered) {
+    const dayKey = toLocalDateKeyWeb(item.timestampMs);
+    const list = byDay.get(dayKey);
+    if (list) list.push(item);
+    else byDay.set(dayKey, [item]);
+  }
+  for (const [dayKey, dayEntries] of byDay.entries()) {
+    if (claimedDays.has(dayKey)) continue;
+    const picked = dayEntries.find((item) => isMeaningfulCoachingBattleWeb(item.coachAudit));
+    if (picked) {
+      spotlightIds.add(picked.id);
+    }
+  }
+  return spotlightIds;
+}
+
 export function computeFreeSetSpotlightIdsWeb(
   entries: Array<{
     id: string;
@@ -3673,29 +3725,7 @@ export function computeFreeSetSpotlightIdsWeb(
     coachAudit?: BattleCoachAuditSummary | null;
   }>
 ): Set<string> {
-  const ordered = [...entries].sort((a, b) => a.timestampMs - b.timestampMs);
-  const spotlightIds = new Set<string>();
-  for (let i = 0; i < ordered.length; i += 5) {
-    const chunk = ordered.slice(i, i + 5);
-    let bestId: string | null = null;
-    let bestSwing = -1;
-    for (const item of chunk) {
-      const infs = item.coachAudit?.inflections ?? [];
-      let swing = -1;
-      for (const inf of infs) {
-        const s = Math.max(Math.abs(inf.deltaFog), Math.abs(inf.deltaHind) * 0.85);
-        if (s > swing) swing = s;
-      }
-      if (swing > bestSwing) {
-        bestSwing = swing;
-        bestId = item.id;
-      }
-    }
-    if (bestId && bestSwing >= 0) {
-      spotlightIds.add(bestId);
-    }
-  }
-  return spotlightIds;
+  return computeFreeDailySpotlightIdsWeb(entries, {});
 }
 
 export function resolveCoachingVisibility(
@@ -3703,19 +3733,21 @@ export function resolveCoachingVisibility(
   isFreeSetSpotlight: boolean
 ): CoachingVisibilitySpec {
   const tier = String(rawTier || 'free').toLowerCase();
-  if (tier === 'pro' || tier === 'vip') {
+  const isFullCoachTier = tier === 'pro' || tier === 'vip' || tier === 'comp';
+  const isFreeDailyUnlocked = tier === 'free' && isFreeSetSpotlight;
+  if (isFullCoachTier || isFreeDailyUnlocked) {
     return {
-      tier,
+      tier: isFullCoachTier ? tier : 'free',
       showTimingGrade: true,
       showFullCurve: true,
       maxInflections: 99,
       showAllAnnotations: true,
       showTimingAnnotations: true,
-      isFreeSetSpotlight: false,
+      isFreeSetSpotlight: isFreeDailyUnlocked,
       canUseInteractiveWhatIf: true,
       canViewSetAudit: tier === 'vip',
-      showSetAuditTeaser: tier === 'pro',
-      canAddSelfNotes: true
+      showSetAuditTeaser: tier === 'pro' || tier === 'comp',
+      canAddSelfNotes: isFullCoachTier
     };
   }
   if (tier === 'supporter' || tier === 'base') {
@@ -3734,13 +3766,13 @@ export function resolveCoachingVisibility(
     };
   }
   return {
-    tier: tier === 'comp' ? 'comp' : 'free',
+    tier: 'free',
     showTimingGrade: false,
     showFullCurve: false,
-    maxInflections: isFreeSetSpotlight ? 1 : 0,
+    maxInflections: 0,
     showAllAnnotations: false,
     showTimingAnnotations: false,
-    isFreeSetSpotlight,
+    isFreeSetSpotlight: false,
     canUseInteractiveWhatIf: false,
     canViewSetAudit: false,
     showSetAuditTeaser: false,

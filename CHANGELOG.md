@@ -2,6 +2,15 @@
 
 ---
 
+## v9.00 (2026-11-24) — Retroactive Coaching, Opt-In Gradual Training Wheels, SilphScope Companion Homepage & Watermark/Link Fixes
+
+- **Marketing Homepage Default (`/`) & SilphScope Companion Rebrand (`src/App.tsx`, `src/components/MarketingWebsite.tsx`, `cloudflare/telemetry-worker/worker.mjs`, `index.html`, `public/manifest.*`)**: Makes the Retroactive Coaching & 3-Tier Progression landing page the default `/` route (`/?view=vault` / `/vault` for Cloud Replay Vault), removes all unshipped `Live View` placeholders and `Web Simulator` / `Web Sim` naming in favor of **SilphScope Companion** & **Browser Replay Theater**, and updates recency-weighted meta copy across the app and site (`all-time data weighted toward your latest 25 battles`).
+- **Free-Tier Entitle & Opt-In 3-Tier HUD Progression (`OverlayService.kt`, `MainActivity.kt`, `.agents/skills/pricing-and-checkout/SKILL.md`)**: Makes Tier 1 `Full %` opt-in on Free for up to 1 set/day (`5` battles) before automatically turning back off to `● Colored Dots` until explicitly re-enabled the next day, aligns Daily Deep Dive, Common Leads, `● Dots`, `Counts Only`, `Timing Grade S–D`, Strategy Playbook, and `everPaid` Alumni entitlements across Android, Web, and Worker, and fixes `"Story Playbooks"` typo in `overlay.html`.
+- **Top-Anchored 50% Translucent Showcase Media & Default `lg=between_lead` Replay URLs (`public/screenshots/*`, `docs/screenshots/*`, `MarketingWebsite.tsx`, `worker.mjs`, `GitHubCloudSync.kt`)**: Re-renders showcase videos and posters true to real Android/DVR top-of-screen (`pos-top`) 50% translucent glass styling (`ec=0`) with Stage 2/3 Move Timing turned off and Stage 3 shrunk to Compact opponent charged-move counts only, eliminates background watermark bleed-through over rendered images and Companion captures, and defaults shared/embedded `/watch/` links to `?lg=between_lead`.
+- **Desktop Team Edit Modal Scroll Fix & Update-Check Version Fix (`src/App.tsx`, `MainActivity.kt`, `cloudflare/telemetry-worker/worker.mjs`)**: Converts the Desktop Team Editor modal (plus sibling tall modals) to sticky-header/sticky-footer internal scrolling fixing cut-off tops on `1280×720` screens, and adds explicit `tagName` / `tag_name` / `versionName` fields and `versionCode` fallbacks so `"Update Available: v"` never omits the version number.
+
+---
+
 ## v8.41 (2026-11-24) — Live Opponent & Player Energy Accuracy, AFK/100E Overfarm Guard, Coach Swap-Lock Fixes & Vision Polish
 
 - **Opponent Live Energy Accuracy & `1t/2t` Active-Combat Fallback (`OverlayService.kt`)**: Restricts `oppIdlePaused` ("no-click filter") strictly to slower, larger-damage fast moves (`>=2t` & `>=2.5%` dmg, `>=3` unanswered moves, `>=2.6s` elapsed, and zero pending un-debounced player HP drop), restores deferred energy if a real HP drop confirms within `3.5s`, and extends post-cutscene/post-swap active-combat turn fallback to `1t/2t` fast moves.

@@ -15,7 +15,7 @@ function hexToRgbTriplet(hex: string, fallback: string = '5, 8, 16'): string {
 
 import type { CompanionTabId } from './CompanionShell';
 
-export type MarketingSubpage = 'vault' | 'home' | 'live' | 'guide' | 'compare';
+export type MarketingSubpage = 'vault' | 'home' | 'guide' | 'compare';
 
 export interface MarketingWebsiteProps {
   activeSubpage: MarketingSubpage;
@@ -123,57 +123,88 @@ function formatDvrLocalDateTime(raw?: string): string {
   });
 }
 
+function ensureDefaultWatchUrl(rawUrl: string): string {
+  const base = String(rawUrl || '').trim();
+  if (!base) return base;
+  try {
+    const u = new URL(base, 'https://dvr.silphscopepvp.com');
+    if (!u.searchParams.has('lg')) u.searchParams.set('lg', 'between_lead');
+    if (!u.searchParams.has('ec')) u.searchParams.set('ec', '0');
+    return u.toString();
+  } catch {
+    if (base.includes('lg=')) return base;
+    return base + (base.includes('?') ? '&' : '?') + 'lg=between_lead&ec=0';
+  }
+}
+
 const CANONICAL_FEATURED_REPLAYS: DvrReplayItem[] = [
   {
-    shareId: 'f_ul_aura_nidoking',
-    battleId: 'log-1794954952774-727',
+    shareId: 'f_v840_ml_progression',
+    battleId: 'log-1795563758937-869',
     screenName: 'Featured',
-    league: 'Ultra League',
+    league: 'Master League',
     result: 'WIN',
-    matchupSummary: 'Melmetal, Mimikyu, Moltres (Galarian) vs Shadow Nidoking, Clefable, Kommo-o',
-    durationSec: 152,
-    videoBytes: 16601071,
+    matchupSummary: 'Keldeo (Resolute), Xerneas, Metagross vs Kyogre, Kyurem (White), Zacian (Crowned Sword)',
+    durationSec: 173,
+    videoBytes: 15840000,
     isPinned: true,
     isPublic: true,
-    userTierBadge: '🌟 Official Showcase • 3D Shadow Aura & D-3 Math',
-    highlightSec: 5,
-    videoStreamUrl: 'https://dvr.silphscopepvp.com/v1/replays/stream/f_ul_aura_nidoking/video.mp4',
-    traceStreamUrl: 'https://dvr.silphscopepvp.com/v1/replays/stream/f_ul_aura_nidoking/trace.jsonl',
-    shareUrl: 'https://dvr.silphscopepvp.com/watch/f_ul_aura_nidoking'
+    userTierBadge: '🌟 Official Showcase • Pre-Battle Fade & 3-Tier Skill Progression',
+    highlightSec: 3,
+    videoStreamUrl: 'https://dvr.silphscopepvp.com/v1/replays/stream/f_v840_ml_progression/video.mp4',
+    traceStreamUrl: 'https://dvr.silphscopepvp.com/v1/replays/stream/f_v840_ml_progression/trace.jsonl',
+    shareUrl: 'https://dvr.silphscopepvp.com/watch/f_v840_ml_progression?lg=between_lead&ec=0'
   },
   {
-    shareId: 'f_ul_bp_skeledirge',
-    battleId: 'log-1794954741814-802',
+    shareId: 'f_v840_ml_whatif',
+    battleId: 'log-1795563941725-782',
     screenName: 'Featured',
-    league: 'Ultra League',
-    result: 'WIN',
-    matchupSummary: 'Melmetal, Mimikyu, Moltres (Galarian) vs Tinkaton, Skeledirge, Goodra',
-    durationSec: 182,
-    videoBytes: 20487404,
+    league: 'Master League',
+    result: 'LOSS',
+    matchupSummary: 'Keldeo (Resolute), Xerneas, Metagross vs Shadow Mewtwo, Ho-Oh, Garchomp',
+    durationSec: 141,
+    videoBytes: 13200000,
     isPinned: true,
     isPublic: true,
-    userTierBadge: '🌟 Official Showcase • Live ⚡BP+1 & Shadow: N/A',
-    highlightSec: 134,
-    videoStreamUrl: 'https://dvr.silphscopepvp.com/v1/replays/stream/f_ul_bp_skeledirge/video.mp4',
-    traceStreamUrl: 'https://dvr.silphscopepvp.com/v1/replays/stream/f_ul_bp_skeledirge/trace.jsonl',
-    shareUrl: 'https://dvr.silphscopepvp.com/watch/f_ul_bp_skeledirge'
+    userTierBadge: '🌟 Official Showcase • Daily Deep Dive & Gold What-If Curve',
+    highlightSec: 35,
+    videoStreamUrl: 'https://dvr.silphscopepvp.com/v1/replays/stream/f_v840_ml_whatif/video.mp4',
+    traceStreamUrl: 'https://dvr.silphscopepvp.com/v1/replays/stream/f_v840_ml_whatif/trace.jsonl',
+    shareUrl: 'https://dvr.silphscopepvp.com/watch/f_v840_ml_whatif?lg=between_lead&ec=0'
   },
   {
-    shareId: 'f_ul_catch_cobalion',
-    battleId: 'log-1794963518100-529',
+    shareId: 'f_v832_ul_overfarm',
+    battleId: 'log-1795550522356-389',
     screenName: 'Featured',
     league: 'Ultra League',
     result: 'WIN',
-    matchupSummary: 'Tinkaton, Mimikyu, Swampert vs Drifblim, Weezing (Galarian), Cobalion',
-    durationSec: 214,
-    videoBytes: 23342531,
+    matchupSummary: 'Melmetal, Mimikyu, Moltres (Galarian) vs Tinkaton, Skeledirge, Shadow Giratina (Altered)',
+    durationSec: 171,
+    videoBytes: 16100000,
     isPinned: true,
     isPublic: true,
-    userTierBadge: '🌟 Official Showcase • Disguise Sync & 0F Catch',
-    highlightSec: 79,
-    videoStreamUrl: 'https://dvr.silphscopepvp.com/v1/replays/stream/f_ul_catch_cobalion/video.mp4',
-    traceStreamUrl: 'https://dvr.silphscopepvp.com/v1/replays/stream/f_ul_catch_cobalion/trace.jsonl',
-    shareUrl: 'https://dvr.silphscopepvp.com/watch/f_ul_catch_cobalion'
+    userTierBadge: '🌟 Official Showcase • Timing Grade A (83%) & Disguise Overfarm',
+    highlightSec: 29,
+    videoStreamUrl: 'https://dvr.silphscopepvp.com/v1/replays/stream/f_v832_ul_overfarm/video.mp4',
+    traceStreamUrl: 'https://dvr.silphscopepvp.com/v1/replays/stream/f_v832_ul_overfarm/trace.jsonl',
+    shareUrl: 'https://dvr.silphscopepvp.com/watch/f_v832_ul_overfarm?lg=between_lead&ec=0'
+  },
+  {
+    shareId: 'f_gl_debuff',
+    battleId: 'log-1794105418391-578',
+    screenName: 'Featured',
+    league: 'Great League',
+    result: 'WIN',
+    matchupSummary: 'Kanto Ninetales, Fearow, Shadow Pidgeot vs Milotic, Corviknight, Shadow Drifblim',
+    durationSec: 204,
+    videoBytes: 18613976,
+    isPinned: true,
+    isPublic: true,
+    userTierBadge: '🌟 Official Showcase • Live [-4..+4] Debuff & Shield Math',
+    highlightSec: 122,
+    videoStreamUrl: 'https://dvr.silphscopepvp.com/v1/replays/stream/f_gl_debuff/video.mp4',
+    traceStreamUrl: 'https://dvr.silphscopepvp.com/v1/replays/stream/f_gl_debuff/trace.jsonl',
+    shareUrl: 'https://dvr.silphscopepvp.com/watch/f_gl_debuff?lg=between_lead&ec=0'
   },
   {
     shareId: 'f_ml_closer',
@@ -181,7 +212,7 @@ const CANONICAL_FEATURED_REPLAYS: DvrReplayItem[] = [
     screenName: 'Featured',
     league: 'Mega Master League',
     result: 'WIN',
-    matchupSummary: 'Dialga (Origin), Lugia, Kyogre (Primal) vs Zekrom, Kyogre (Primal), Dialga (Origin) • 4 anomalies',
+    matchupSummary: 'Dialga (Origin), Lugia, Kyogre (Primal) vs Zekrom, Kyogre (Primal), Dialga (Origin)',
     durationSec: 191,
     videoBytes: 12655475,
     isPinned: true,
@@ -190,7 +221,7 @@ const CANONICAL_FEATURED_REPLAYS: DvrReplayItem[] = [
     highlightSec: 18,
     videoStreamUrl: 'https://dvr.silphscopepvp.com/v1/replays/stream/f_ml_closer/video.mp4',
     traceStreamUrl: 'https://dvr.silphscopepvp.com/v1/replays/stream/f_ml_closer/trace.jsonl',
-    shareUrl: 'https://dvr.silphscopepvp.com/watch/f_ml_closer'
+    shareUrl: 'https://dvr.silphscopepvp.com/watch/f_ml_closer?lg=between_lead&ec=0'
   }
 ];
 
@@ -210,6 +241,60 @@ interface HeroShowcaseSlide {
 
 const HERO_SLIDES: HeroShowcaseSlide[] = [
   {
+    id: 'ml_whatif',
+    label: '🎯 Daily Deep Dive Loss Review & Gold What-If -> 100%',
+    shortLabel: '🎯 What-If Review (ML)',
+    league: 'MASTER LEAGUE',
+    videoPath: 'screenshots/featured_v840_ml_whatif.mp4',
+    gifPath: 'screenshots/featured_v840_ml_whatif.gif',
+    posterPath: 'screenshots/featured_v840_ml_whatif_poster.png',
+    watchUrl: 'https://dvr.silphscopepvp.com/watch/f_v840_ml_whatif?lg=between_lead&ec=0',
+    highlightUrl: 'https://dvr.silphscopepvp.com/watch/f_v840_ml_whatif?t=35&lg=between_lead&ec=0',
+    caption:
+      'Your first meaningful battle each day auto-unlocks free post-match deep coaching: inspect 3-Line Win-Prob Curves, Timing Grade (B • 75%), and click the Gold What-If line at 0:35 to see how Moonblast flipped the game to 100% odds.',
+    callouts: [
+      '3-Line Win-Prob Curve: Fog-of-War EV vs Hindsight vs Blind Lead',
+      'Gold What-If Counterfactuals: Re-simulate throwing Moonblast (50E) at 0:35 (+19% EV)',
+      'Auto Daily Deep Dive: Free accounts unlock 1st meaningful battle (>=12% swing or >=2T leaked) daily'
+    ]
+  },
+  {
+    id: 'prebattle_fade',
+    label: '🧭 Pre-Battle Common Leads Auto-Fade Before "3... 2... 1..."',
+    shortLabel: '🧭 Common Leads Fade',
+    league: 'MASTER LEAGUE',
+    videoPath: 'screenshots/prebattle_common_leads_fade.mp4',
+    gifPath: 'screenshots/prebattle_common_leads_fade.gif',
+    posterPath: 'screenshots/prebattle_common_leads_fade_poster.png',
+    watchUrl: 'https://dvr.silphscopepvp.com/watch/f_v840_ml_progression?lg=between_lead&ec=0',
+    highlightUrl: 'https://dvr.silphscopepvp.com/watch/f_v840_ml_progression?t=3&lg=between_lead&ec=0',
+    caption:
+      'While waiting in the GBL lobby, review lead plans against your ELO’s common openers (with S_ Shadow tags and recency-weighted Strategy Playbook cues) — then watch it fade away cleanly right as the match starts.',
+    callouts: [
+      'Zero Combat Clutter: Fades smoothly out before 3... 2... 1... GO!',
+      'Free Study Tier: 5/day Reference Leads; $2 Supporter unlocks WIN/BAD & 0S/1S opening plans',
+      'Shadow Notation: Uses clean S_ prefix (S_Mewtwo) plus your synced Custom Coach Notes'
+    ]
+  },
+  {
+    id: 'ul_overfarm',
+    label: '⏱️ Fast-Move Timing Grade A (83%) & Disguise Overfarm (UL)',
+    shortLabel: '⏱️ Timing A (UL)',
+    league: 'ULTRA LEAGUE',
+    videoPath: 'screenshots/featured_v832_ul_win.mp4',
+    gifPath: 'screenshots/featured_v832_ul_win.gif',
+    posterPath: 'screenshots/featured_v832_ul_win_poster.png',
+    watchUrl: 'https://dvr.silphscopepvp.com/watch/f_v832_ul_overfarm?lg=between_lead&ec=0',
+    highlightUrl: 'https://dvr.silphscopepvp.com/watch/f_v832_ul_overfarm?t=29&lg=between_lead&ec=0',
+    caption:
+      'Study Melmetal, Mimikyu & Galarian Moltres vs Tinkaton, Skeledirge & S_Giratina: grades throw cadence (Grade A • 83% optimal, -1T leaked) alongside Two-Column Key Turning Points in Browser Replay Theater.',
+    callouts: [
+      'S–D Fast-Move Timing Grades: Pinpoints every avoidable turn leaked across the game',
+      'Disguise & Pivot Review: Inspects @29s pivot timing against Skeledirge (+35% EV)',
+      'Shareable 5-Battle Set Reels: Stitch mistakes & clutch turns with VIP /watch/set links'
+    ]
+  },
+  {
     id: 'shiny_dialga',
     label: '✨ Shiny Origin Dialga • Roar of Time Trace (Mega ML)',
     shortLabel: '✨ Shiny Dialga (ML)',
@@ -217,68 +302,14 @@ const HERO_SLIDES: HeroShowcaseSlide[] = [
     videoPath: 'screenshots/featured_hero_shiny_dialga.mp4',
     gifPath: 'screenshots/featured_hero_shiny_dialga.gif',
     posterPath: 'screenshots/featured_hero_shiny_dialga_poster.png',
-    watchUrl: 'https://dvr.silphscopepvp.com/watch/f_ml_closer',
-    highlightUrl: 'https://dvr.silphscopepvp.com/watch/f_ml_closer?t=18',
+    watchUrl: 'https://dvr.silphscopepvp.com/watch/f_ml_closer?lg=between_lead&ec=0',
+    highlightUrl: 'https://dvr.silphscopepvp.com/watch/f_ml_closer?t=18&lg=between_lead&ec=0',
     caption:
       'Post-match Browser Replay Theater over Mega Master League footage: scrub to 0:18 to verify Roar of Time (65E) KO thresholds on Zekrom, turn-clock windows, and backline likelihoods.',
     callouts: [
-      'Frame-Synced Replay Trace: Video stays clean while you toggle Full/Compact/Off HUD in browser',
-      'Turn-Clock Audit: Inspects 1-Fast throw windows & opponent Fusion Bolt pacing post-match',
-      'Backline Probability Context: Estimates common partners ("ZAC-C 22% PAL-O 15%") in Open Leagues'
-    ]
-  },
-  {
-    id: 'ul_aura_nidoking',
-    label: '🟣 3D Shadow Aura & D-3 Stage Replay (Ultra League)',
-    shortLabel: '🟣 Shadow Aura (UL)',
-    league: 'ULTRA LEAGUE',
-    videoPath: 'screenshots/featured_ul_aura_nidoking.mp4',
-    gifPath: 'screenshots/featured_ul_aura_nidoking.gif',
-    posterPath: 'screenshots/featured_ul_aura_nidoking_poster.png',
-    watchUrl: 'https://dvr.silphscopepvp.com/watch/f_ul_aura_nidoking',
-    highlightUrl: 'https://dvr.silphscopepvp.com/watch/f_ul_aura_nidoking?t=5',
-    caption:
-      'Hardware DVR + JSONL telemetry log: verifies Shadow Nidoking at 0:04 via 3D HSV Shadow Aura ("Shadow: 🟣 ON ✓"), narrows Observed-CP IVs (0/14/11), and scrubs D-3 Sand Tomb math.',
-    callouts: [
-      '3D HSV Shadow Verification: Confirms Shadow: 🟣 ON ✓ in 0.4s without manual logging',
-      'Observed-CP IV Narrowing: Tightens candidate IV spreads for post-match KO & survival review',
-      '3-Way ELO Meta Logging: Records opponent cores ("SKELE 21% • SAMPH 12%") automatically'
-    ]
-  },
-  {
-    id: 'ul_bp_skeledirge',
-    label: '⚡ Observed-CP BP+1 & Shadow: N/A Replay (Ultra League)',
-    shortLabel: '⚡ Breakpoint Trace (UL)',
-    league: 'ULTRA LEAGUE',
-    videoPath: 'screenshots/featured_ul_bp_skeledirge.mp4',
-    gifPath: 'screenshots/featured_ul_bp_skeledirge.gif',
-    posterPath: 'screenshots/featured_ul_bp_skeledirge_poster.png',
-    watchUrl: 'https://dvr.silphscopepvp.com/watch/f_ul_bp_skeledirge',
-    highlightUrl: 'https://dvr.silphscopepvp.com/watch/f_ul_bp_skeledirge?t=134',
-    caption:
-      'Replay study of Mimikyu vs. Skeledirge (0/13/12 IVs): reconstructs ⚡BP+1 fast-move breakpoints from Observed CP and verifies fast moves offline via Raw HP-Pulse Cadence.',
-    callouts: [
-      'Offline Breakpoint Inspection: Surfaces ⚡BP+1 / 🛡️BLK-1 flips directly in the replay timeline',
-      'Hybrid OTA Shadow Lock: Keeps Tinkaton, Skeledirge & Goodra locked to Shadow: N/A',
-      'Catch-Timing Breakdown: Pinpoints 0F endgame switch windows during post-battle review'
-    ]
-  },
-  {
-    id: 'ul_catch_cobalion',
-    label: '🎭 A-2/D-1 Disguise Sync & 0F Catch Replay (Ultra League)',
-    shortLabel: '🎭 Disguise & Catch (UL)',
-    league: 'ULTRA LEAGUE',
-    videoPath: 'screenshots/featured_ul_catch_cobalion.mp4',
-    gifPath: 'screenshots/featured_ul_catch_cobalion.gif',
-    posterPath: 'screenshots/featured_ul_catch_cobalion_poster.png',
-    watchUrl: 'https://dvr.silphscopepvp.com/watch/f_ul_catch_cobalion',
-    highlightUrl: 'https://dvr.silphscopepvp.com/watch/f_ul_catch_cobalion?t=79',
-    caption:
-      'Tinkaton, Mimikyu & Swampert vs. Drifblim, Galarian Weezing & Cobalion: clean VOD trace verifying Ghost-VFX-safe Shadow: OFF ✓, A-2/D-1 Disguise Bust sync, and 0F Swap-Catch onto Swampert.',
-    callouts: [
-      'Ghost-VFX-Safe Shadow Proof: Verifies Drifblim as Shadow: OFF ✓ via ΔHP without aura bleed',
-      'Hardened Mimikyu Disguise Sync: Tracks A-2 👹D-1 cleanly without -2 DEF double-counting',
-      'Endgame Catch Replay: Scrub straight to 1:45 to study the 0F Brutal Swing catch onto Swampert'
+      'Frame-Synced Replay Trace: Keep Stealth/Off HUD live and scrub every detail post-match',
+      'Turn-Clock Audit: Inspects 1-Fast throw windows & opponent Fusion Bolt pacing afterward',
+      'Clean Stealth Recording: Record 100% unassisted battles and review every turn offline'
     ]
   }
 ];
@@ -781,7 +812,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
   };
 
   const handleShareReplay = async (item: DvrReplayItem) => {
-    const url = item.shareUrl || `https://dvr.silphscopepvp.com/watch/${item.shareId}`;
+    const url = ensureDefaultWatchUrl(item.shareUrl || `https://dvr.silphscopepvp.com/watch/${item.shareId}`);
     const title = `SilphScope DVR • ${item.matchupSummary || item.league}`;
     try {
       if (navigator.share) {
@@ -1138,20 +1169,6 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
     }
   }, [webScreenName]);
 
-  // Live View Simulation & Stream State
-  const [streamCode] = useState<string>('SSPVP-LIVE-9042');
-  const [isLiveConnected, setIsLiveConnected] = useState<boolean>(false);
-  const [isSimulatingLive, setIsSimulatingLive] = useState<boolean>(false);
-  const [simTurn, setSimTurn] = useState<number>(0);
-
-  useEffect(() => {
-    if (!isSimulatingLive) return;
-    const interval = setInterval(() => {
-      setSimTurn((t) => (t + 1) % 40);
-    }, 500);
-    return () => clearInterval(interval);
-  }, [isSimulatingLive]);
-
   const [copiedMsg, setCopiedMsg] = useState<string>('');
   const copyToClipboard = (text: string, label: string = 'Link') => {
     try {
@@ -1380,6 +1397,16 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
         .marketing-surface.mk-light .mk-media-preserve .text-amber-300 {
           color: #FDE047 !important;
         }
+        .marketing-surface .mk-media-preserve,
+        .marketing-surface img,
+        .marketing-surface video {
+          position: relative;
+          z-index: 2;
+        }
+        .marketing-surface .mk-media-preserve {
+          background-color: #03060c !important;
+          isolation: isolate;
+        }
       `}</style>
 
       {/* Fixed Centered Transparent-HUD Watermark (default Duel Scope constellation for visitors; synced theme for signed-in users) */}
@@ -1406,7 +1433,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
           <div className="flex items-center gap-3">
             <button
               type="button"
-              onClick={() => onSelectSubpage('vault')}
+              onClick={() => onSelectSubpage('home')}
               className="flex items-center gap-2.5 text-left group cursor-pointer"
             >
               <img
@@ -1427,19 +1454,19 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                       backgroundColor: `rgba(${mkAccent2Rgb}, 0.12)`
                     }}
                   >
-                    v8.41 • Latest Release
+                    v9.00 • Latest Release
                   </span>
                 </div>
                 <p className="text-[11px] hidden sm:block" style={{ color: activeTheme.textSecondaryHex }}>
                   {activeSubpage === 'vault'
-                    ? 'Cloud Replay Vault • Frame-Synced Video & HUD Overlay'
-                    : 'Automated Battle DVR & Auto-Logger • ELO Anti-Meta Builder • Optional Compact HUD'}
+                    ? 'Cloud Replay Vault • Frame-Synced Coaching & HUD Overlay'
+                    : 'Retroactive PvP Coaching & Battle DVR • Skill Progression • SilphScope Companion'}
                 </p>
               </div>
             </button>
           </div>
 
-          {/* DVR Vault Subpage Streamlined Banner: Main Site, Companion, Download APK, Live View */}
+          {/* DVR Vault Subpage Streamlined Banner: Main Site, Companion, Download APK */}
           {activeSubpage === 'vault' ? (
             <div className="flex items-center gap-2 flex-wrap">
               <button
@@ -1470,14 +1497,6 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                 <span>📱</span>
                 <span>Download APK</span>
               </a>
-              <button
-                type="button"
-                onClick={() => onSelectSubpage('live')}
-                className="px-3.5 py-1.5 rounded-xl font-bold text-xs border border-cyan-500/40 bg-cyan-950/40 text-cyan-300 hover:text-white hover:bg-cyan-900/50 transition cursor-pointer flex items-center gap-1.5 shadow"
-              >
-                <span>📡</span>
-                <span>Live View</span>
-              </button>
               {!isStandalone && (
                 <button
                   type="button"
@@ -1490,7 +1509,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
               )}
             </div>
           ) : (
-            /* Other Subpages: keep full switcher as is */
+            /* Other Subpages: clean top navigation */
             <>
               <nav
                 className="flex items-center gap-1 p-1 rounded-xl border text-xs font-extrabold flex-wrap"
@@ -1512,18 +1531,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                       : 'text-teal-200/80 hover:text-white hover:bg-slate-800/60'
                   }`}
                 >
-                  🏠 Overview &amp; Features
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onSelectSubpage('live')}
-                  className={`px-3 py-1.5 rounded-lg transition cursor-pointer ${
-                    activeSubpage === 'live'
-                      ? 'bg-cyan-400 text-slate-950 shadow-md font-black'
-                      : 'text-cyan-200/80 hover:text-white hover:bg-slate-800/60'
-                  }`}
-                >
-                  📡 Live View (Coming Soon)
+                  🏠 Overview &amp; Coaching
                 </button>
                 <button
                   type="button"
@@ -1534,7 +1542,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                       : 'text-teal-200/80 hover:text-white hover:bg-slate-800/60'
                   }`}
                 >
-                  📖 Field Manual &amp; Modes
+                  📖 Field Manual &amp; Progression
                 </button>
                 <button
                   type="button"
@@ -1552,7 +1560,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                   onClick={() => onLaunchWebApp('presets')}
                   className="px-3 py-1.5 rounded-lg text-amber-300 hover:bg-amber-400/15 border border-amber-400/30 transition cursor-pointer font-black"
                 >
-                  ⚔️ Launch PC Companion &amp; Team Builder
+                  ⚔️ Open SilphScope Companion
                 </button>
               </nav>
 
@@ -1615,8 +1623,8 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
           SUBPAGE 1: MAIN MARKETING LANDING PAGE ('home')
          ===================================================================== */}
       {activeSubpage === 'home' && (
-        <main className="flex-1 max-w-7xl w-full mx-auto px-4 py-8 sm:py-12 space-y-16">
-          {/* 1. HERO SECTION: DVR & Auto-Logging First + Right Browser Replay Theater Phone */}
+        <main className="relative z-10 flex-1 max-w-7xl w-full mx-auto px-4 py-8 sm:py-12 space-y-16">
+          {/* 1. HERO SECTION: Retroactive Coaching & Skill Progression First + Right Browser Replay Phone */}
           <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
             {/* Left 7 Columns */}
             <div className="lg:col-span-7 space-y-6">
@@ -1627,30 +1635,30 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                   color: 'var(--mk-accent)'
                 }}
               >
-                <span>🎬 FRAME-SYNCED BATTLE DVR</span>
+                <span>🎯 RETROACTIVE PVP COACHING</span>
                 <span className="text-slate-500">•</span>
-                <span style={{ color: 'var(--mk-accent2)' }}>📊 ZERO-TYPING AUTO-LOGGER</span>
+                <span style={{ color: 'var(--mk-accent2)' }}>🪜 3-TIER SKILL PROGRESSION</span>
                 <span className="text-slate-500">•</span>
-                <span className="text-emerald-300">🔕 LOG-ONLY STEALTH MODE</span>
+                <span className="text-emerald-300">🔕 ZERO-HUD STEALTH DVR</span>
               </div>
 
               <h1 className="text-3xl sm:text-5xl font-black tracking-tight leading-[1.12] text-white">
-                Record, Auto-Log &amp; Review Every GBL Battle with{' '}
+                Turn Every Set into Actionable Coaching —{' '}
                 <span
                   className="bg-clip-text text-transparent"
                   style={{
                     backgroundImage: 'linear-gradient(90deg, var(--mk-accent) 0%, var(--mk-text) 48%, var(--mk-accent2) 100%)'
                   }}
                 >
-                  Frame-Synced Replay Math.
+                  Built to Teach, Not Crutch.
                 </span>
               </h1>
 
               <p className="text-sm sm:text-base leading-relaxed text-slate-300 max-w-2xl">
-                SilphScope PvP pairs <strong className="text-teal-300">hardware Battle DVR + JSONL frame traces</strong> with zero-typing 3v3 battle logging (including <strong className="text-amber-300">free 1-click GOBattleLog export</strong>). Play cleanly with zero HUD on screen in <strong className="text-emerald-300">Log-Only Stealth Mode</strong>, scrub energy and IV calls afterward in the browser Replay Theater, build <strong className="text-amber-300">ELO-adaptive Anti-Meta teams</strong>, or enable the optional Compact move-count reference when practicing.
+                SilphScope PvP records matches quietly in <strong className="text-emerald-300">Log-Only Stealth Mode</strong> or an optional training-wheels HUD where Free accounts can enable <strong className="text-teal-300">Tier 1 Full %</strong> for up to 1 set/day (5 battles) before it turns off back to unlimited <strong className="text-amber-300">● Colored Dots</strong> and <strong className="text-white">Pure Counts Only</strong> until you re-enable it the next day. After every match, unlock your daily <strong className="text-emerald-300">Deep Dive Review</strong> with 3-Line Win-Prob Curves, Gold What-If timelines, S–D timing grades, and recency-weighted Strategy Playbooks — plus the browser <strong className="text-teal-300">SilphScope Companion</strong> for iOS, Desktop, and Android.
               </p>
 
-              {/* Prominent 4-Banner Action Stack (1. DVR -> 2. APK -> 3. ELO Anti-Meta -> 4. Guide & Modes) */}
+              {/* Prominent 4-Banner Action Stack */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                 <button
                   type="button"
@@ -1666,9 +1674,9 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                   <div className="flex items-center gap-3">
                     <span className="text-2xl">🎬</span>
                     <div className="text-left">
-                      <div className="text-sm font-black leading-tight">Cloud DVR Replay Vault</div>
+                      <div className="text-sm font-black leading-tight">Cloud DVR &amp; Coach Vault</div>
                       <div className="text-[11px] font-bold opacity-85">
-                        Watch @Featured Battles &amp; Scrub Synced Traces
+                        Watch @Featured Reviews &amp; What-If Timelines
                       </div>
                     </div>
                   </div>
@@ -1691,7 +1699,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                         Download Android APK
                       </div>
                       <div className="text-[11px] font-medium text-slate-300">
-                        Instant 1-Click Direct Release (v8.41)
+                        Instant 1-Click Direct Release (v9.00)
                       </div>
                     </div>
                   </div>
@@ -1712,10 +1720,10 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                     <span className="text-2xl">🧬</span>
                     <div>
                       <div className="text-sm font-black leading-tight" style={{ color: 'var(--mk-accent2)' }}>
-                        ELO Anti-Meta Builder &amp; Web Sim
+                        Open SilphScope Companion
                       </div>
                       <div className="text-[11px] font-medium text-slate-300">
-                        iOS &amp; Desktop Friendly • Fuse Logs + PvPoke
+                        iOS &amp; Desktop Ready • Teams, IV Lab &amp; Logs
                       </div>
                     </div>
                   </div>
@@ -1736,10 +1744,10 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                     <span className="text-2xl">📖</span>
                     <div>
                       <div className="text-sm font-black leading-tight text-cyan-300">
-                        Field Manual &amp; 3 Modes
+                        Field Manual &amp; 3-Tier HUD
                       </div>
                       <div className="text-[11px] font-medium text-slate-300">
-                        Log-Only Stealth, Compact Default &amp; Replay Controls
+                        Stealth Recording, Dots Progression &amp; Leads Fade
                       </div>
                     </div>
                   </div>
@@ -1750,10 +1758,10 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
               {/* Key Telemetry Pill Strip */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-2">
                 {[
-                  { k: 'Log-Only', v: 'Zero-HUD Stealth Recording', c: activeTheme.isLight ? '#047857' : '#34D399' },
-                  { k: 'Auto-Log', v: 'Free 1-Click GOBattleLog Export', c: 'var(--mk-accent)' },
-                  { k: 'ELO Meta', v: 'Personal + PvPoke Anti-Meta', c: 'var(--mk-accent2)' },
-                  { k: 'Web + iOS', v: 'Browser DVR & PC Companion', c: 'var(--mk-accent)' }
+                  { k: 'Daily Deep Dive', v: '1st Key Battle Free Every Day', c: activeTheme.isLight ? '#047857' : '#34D399' },
+                  { k: '3-Tier HUD', v: 'Full % -> Dots -> Counts Only', c: 'var(--mk-accent)' },
+                  { k: 'Log-Only', v: 'Zero-HUD Stealth Recording', c: 'var(--mk-accent2)' },
+                  { k: 'Companion', v: 'Free 1-Click GOBattleLog Export', c: 'var(--mk-accent)' }
                 ].map((stat) => (
                   <div
                     key={stat.k}
@@ -1769,7 +1777,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
               </div>
             </div>
 
-            {/* Right 5 Columns: Straight-On Vertical (Portrait) Phone Frame showcasing Browser Replay Theater */}
+            {/* Right 5 Columns: Straight-On Vertical (Portrait) Phone Frame */}
             <div className="lg:col-span-5 flex flex-col items-center">
               <div
                 className="relative w-full max-w-[340px] rounded-[34px] p-2.5 border-4 shadow-2xl"
@@ -1798,7 +1806,6 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                       className="w-full h-auto block"
                     />
                   )}
-                  {/* Floating Bottom Replay Theater Pill */}
                   <div className="absolute bottom-3 inset-x-3 flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-950/90 backdrop-blur-md border border-teal-400/50 shadow-lg">
                     <a
                       href={activeHero.highlightUrl}
@@ -1806,15 +1813,15 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                       rel="noopener noreferrer"
                       className="text-xs font-black text-teal-300 hover:text-teal-200 flex items-center gap-1.5"
                     >
-                      <span>▶️ Open Interactive Replay Theater</span>
+                      <span>▶️ Inspect in Replay Theater</span>
                     </a>
                     <button
                       type="button"
                       onClick={() => setHeroShowStaticPoster(!heroShowStaticPoster)}
                       className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] font-mono font-bold text-amber-300 border border-amber-400/40 cursor-pointer"
-                      title="Toggle between 2x Retina Video and High-Res Still Frame"
+                      title="Toggle between looping video and high-res still frame"
                     >
-                      {heroShowStaticPoster ? '🎬 Play 2x HD' : '📸 Still 2x Hi-Res'}
+                      {heroShowStaticPoster ? '🎬 Video' : '📸 Frame'}
                     </button>
                   </div>
                 </div>
@@ -1849,7 +1856,146 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
             </div>
           </section>
 
-          {/* 2A. FEATURED BATTLES SHOWCASE (@Featured • Interactive Browser Replay Theater) */}
+          {/* 1B. RETROACTIVE COACHING & 3-TIER SKILL PROGRESSION SHOWCASE */}
+          <section
+            className="rounded-3xl p-6 sm:p-8 border space-y-8"
+            style={{ backgroundColor: 'var(--mk-card)', borderColor: 'var(--mk-border)' }}
+          >
+            <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+              <div className="space-y-1.5 max-w-3xl">
+                <div className="inline-flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-teal-300">
+                  <span>🎓 Teaching &amp; Retroactive Coaching Loop</span>
+                  <span className="text-slate-500">•</span>
+                  <span className="text-amber-300">Learn Early -&gt; Drop the Training Wheels</span>
+                </div>
+                <h2 className="text-2xl sm:text-3xl font-black text-white">
+                  Gradual 3-Tier Damage Progression + Post-Match What-If Coaching
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                  Instead of flooding your screen all season, Free accounts can enable <strong>Tier 1 Full %</strong> + Move Timing (<code className="text-teal-300">Lead Leak Mini-Wave</code>) for up to <strong>1 set per day (5 battles)</strong> to learn new team thresholds fast — then <code className="text-teal-300">Full %</code> turns off back to unlimited <strong className="text-emerald-300">● Colored Dots</strong> and <strong className="text-amber-300">Pure Move Counts Only</strong> (with Move Timing off) until you re-enable it the next day (Lead Leak Mini-Wave stays toggleable on Free whenever practicing).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onLaunchWebApp('battle_log')}
+                className="px-4 py-2.5 rounded-xl font-black text-xs bg-amber-400 text-slate-950 hover:bg-amber-300 transition shrink-0 cursor-pointer shadow"
+              >
+                🔍 Explore Coaching Logs →
+              </button>
+            </div>
+
+            {/* Wide 3-Tier Progression Infographic Video */}
+            <div className="mk-media-preserve rounded-2xl overflow-hidden border-2 border-teal-400/50 bg-[#050810] shadow-2xl">
+              <video
+                src={`${import.meta.env.BASE_URL}screenshots/progression_3tier_showcase.mp4`}
+                poster={`${import.meta.env.BASE_URL}screenshots/progression_3tier_showcase_poster.png`}
+                autoPlay
+                loop
+                muted
+                playsInline
+                className="w-full h-auto block"
+              />
+            </div>
+
+            {/* Two-Column Coaching Deep Dive: Pre-Battle Fade + What-If & Playbooks */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+              {/* Left 5 Cols: Pre-Battle Common Leads Auto-Fade */}
+              <div
+                className="lg:col-span-5 rounded-2xl p-5 border flex flex-col justify-between space-y-4"
+                style={{ backgroundColor: 'var(--mk-card-alt)', borderColor: 'var(--mk-border)' }}
+              >
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-black text-white">🧭 Pre-Battle Common Leads (Auto-Fade)</span>
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 text-[10px] font-bold">
+                      Gone Before 3..2..1..
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-300 leading-relaxed">
+                    Shows top openers at your ELO (with clean <code className="text-purple-300">S_</code> Shadow tags, opening fast-move cadence, and your recency-weighted playbook cue) over the lobby wait screen — then fades smoothly to zero before combat starts. Free includes 5 Reference leads/day; <strong className="text-sky-300">$2 Supporter</strong> unlocks unlimited plans (<code className="text-emerald-300">WIN/BAD</code> &amp; <code className="text-amber-300">0S/1S</code>).
+                  </p>
+                  <div className="mk-media-preserve rounded-xl overflow-hidden border border-slate-700/80 bg-slate-950 max-w-[270px] mx-auto shadow-lg">
+                    <video
+                      src={`${import.meta.env.BASE_URL}screenshots/prebattle_common_leads_fade.mp4`}
+                      poster={`${import.meta.env.BASE_URL}screenshots/prebattle_common_leads_fade_poster.png`}
+                      autoPlay
+                      loop
+                      muted
+                      playsInline
+                      className="w-full h-auto block"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Right 7 Cols: Post-Battle Coaching, What-If & Strategy Playbooks */}
+              <div
+                className="lg:col-span-7 rounded-2xl p-5 border flex flex-col justify-between space-y-4"
+                style={{ backgroundColor: 'var(--mk-card-alt)', borderColor: 'var(--mk-border)' }}
+              >
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-sm font-black text-white">🔬 Daily Deep Dive, What-If Curves &amp; Strategy Playbooks</span>
+                    <span className="px-2 py-0.5 rounded-full bg-amber-400/15 border border-amber-400/40 text-amber-300 text-[10px] font-bold">
+                      Auto-Unlocked 1st Meaningful Battle/Day
+                    </span>
+                  </div>
+                  <div className="mk-media-preserve rounded-xl overflow-hidden border border-teal-400/40 bg-slate-950">
+                    <img
+                      src={`${import.meta.env.BASE_URL}screenshots/coaching_whatif_showcase.png`}
+                      alt="SilphScope PvP Two-Column Key Turning Points and Gold What-If Counterfactual Simulator"
+                      className="w-full h-auto block"
+                    />
+                  </div>
+                  <ul className="text-xs text-slate-300 space-y-1.5 leading-relaxed">
+                    <li>
+                      • <strong className="text-emerald-300">Daily Deep Dive (Free)</strong>: Your first meaningful battle each day (<code>&gt;= 12%</code> Win-Prob swing or <code>&gt;= 2T</code> leaked) unlocks the full <strong>3-Line Win-Prob Curve</strong> (Fog-of-War EV vs Hindsight vs Blind Lead) and interactive <strong>Gold What-If branches</strong> automatically — on both Android and Web.
+                    </li>
+                    <li>
+                      • <strong className="text-teal-300">S–D Timing Grades &amp; Two-Column Key Turning Points</strong>: Audits throw alignment (<code className="text-amber-300">optimal %</code> + avoidable turns leaked), shield calls, and switch timing side-by-side with counterfactual odds (<code className="text-amber-300">Moonblast @35s -&gt; 100%</code>).
+                    </li>
+                    <li>
+                      • <strong className="text-amber-300">Auto Strategy Playbook &amp; Synced Notes</strong>: Builds all-time team advice weighted toward your <strong>latest 25 battles and recent sets</strong>, paired with your personal <code className="text-cyan-300">📝 Custom Coaching Advice</code> and VIP <strong>5-Battle Set Audits</strong> (<code className="text-teal-300">/watch/set/:id</code> highlight reels + 14-day <code className="text-amber-300">?reviewToken=</code> coach links).
+                    </li>
+                  </ul>
+                </div>
+              </div>
+            </div>
+
+            {/* Dedicated Positive Trust Card Directly Below Coaching & Progression */}
+            <div
+              className="rounded-2xl p-5 sm:p-6 border space-y-3"
+              style={{
+                background: 'linear-gradient(135deg, rgba(14, 116, 144, 0.14) 0%, rgba(11, 21, 38, 0.96) 55%, rgba(250, 204, 21, 0.08) 100%)',
+                borderColor: 'rgba(56, 189, 248, 0.45)'
+              }}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-sm sm:text-base font-black text-teal-300">
+                  📐 Exact Game Math + Smart Real-Time Estimates
+                </div>
+                <span className="px-2.5 py-0.5 rounded-full bg-teal-400/15 border border-teal-400/40 text-teal-200 text-[10.5px] font-bold">
+                  Honest Design Standard
+                </span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs text-slate-300 leading-relaxed">
+                <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-1">
+                  <div className="font-black text-white">Exact Reference Lookups &amp; Riskiest Alt Coverage</div>
+                  <p>
+                    Static move-count tables and turn alignments are exact Pokémon GO game-math lookups. When an opponent still has unrevealed charged moves, SilphScope shows their <strong>best-guess meta moveset plus their riskiest alternate charged move</strong> so surprise coverage never catches you off guard.
+                  </p>
+                </div>
+                <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-1">
+                  <div className="font-black text-white">Real-World Live Estimates Paired with Deterministic Replays</div>
+                  <p>
+                    Live GBL sets always include latency, dropped frames, quick switches, unknown opponent IVs, and off-meta spice moves. Real-time counters and damage readouts carry a small natural margin of error as high-precision live estimates — built to keep you aware in the moment, then let you scrub and verify every turn cleanly in post-match replay coaching.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* 2A. FEATURED BATTLES SHOWCASE (@Featured • 5 Curated Coaching & Replay Traces) */}
           <section
             className="rounded-3xl p-6 sm:p-8 border space-y-6"
             style={{ backgroundColor: 'var(--mk-card)', borderColor: 'var(--mk-border)' }}
@@ -1857,15 +2003,15 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
               <div>
                 <div className="inline-flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider" style={{ color: 'var(--mk-accent2)' }}>
-                  <span>🎬 Interactive Browser Replay Theater (@Featured Vault)</span>
+                  <span>🎬 Curated @Featured Vault (5 Coaching Traces)</span>
                   <span>•</span>
-                  <span className="text-teal-300">Post-Match VOD Review on Desktop, iOS &amp; Android</span>
+                  <span className="text-teal-300">Post-Match Scrubbing on Desktop, iOS &amp; Android</span>
                 </div>
                 <h2 className="text-2xl sm:text-3xl font-black text-white mt-1">
-                  Scrub Every Turn, Energy Count &amp; Breakpoint After the Match
+                  Real GBL Footage Paired with Deterministic Frame Traces
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-300 mt-1 max-w-3xl">
-                  Every battle below pairs hardware H.264 DVR video with a synchronized <code className="text-teal-300">_deep_trace.jsonl</code> telemetry stream in our persistent <code className="text-teal-300">@Featured</code> vault. Click any card to inspect the replay from <code className="text-amber-300">0:00</code> in your browser — toggling Full HUD, Compact HUD, or clean unassisted video on and off at any turn.
+                  Every battle below pairs hardware H.264 DVR video with a synchronized <code className="text-teal-300">_deep_trace.jsonl</code> stream in <code className="text-teal-300">@Featured</code>. Click any replay to scrub move counts, What-If timelines, and Stealth/Compact/Full overlays offline.
                 </p>
               </div>
               <a
@@ -1883,8 +2029,8 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
               </a>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              {/* Featured Battle Card 1: Ultra League 3D Shadow Aura & D-3 Stage Math */}
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              {/* Featured Card 1: ML Pre-Battle Leads Auto-Fade & 3-Tier Progression */}
               <div
                 className="rounded-2xl border overflow-hidden flex flex-col justify-between transition hover:border-teal-400/70"
                 style={{ backgroundColor: 'var(--mk-card-alt)', borderColor: 'var(--mk-border)' }}
@@ -1894,49 +2040,46 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                     type="button"
                     onClick={() => {
                       setSelectedWatchSeekSec(0);
-                      setSelectedWatchReplay(CANONICAL_FEATURED_REPLAYS.find(r => r.shareId === 'f_ul_aura_nidoking') || CANONICAL_FEATURED_REPLAYS[0]);
+                      setSelectedWatchReplay(CANONICAL_FEATURED_REPLAYS.find(r => r.shareId === 'f_v840_ml_progression') || CANONICAL_FEATURED_REPLAYS[0]);
                     }}
-                    className="block relative group overflow-hidden bg-slate-950 w-full text-left cursor-pointer"
-                    title="Click to inspect full battle in the Interactive Browser Replay Theater"
+                    className="mk-media-preserve block relative group overflow-hidden bg-[#03060c] w-full text-left cursor-pointer"
                   >
                     <video
-                      src={`${import.meta.env.BASE_URL}screenshots/featured_ul_aura_nidoking.mp4`}
-                      poster={`${import.meta.env.BASE_URL}screenshots/featured_ul_aura_nidoking_poster.png`}
+                      src={`${import.meta.env.BASE_URL}screenshots/prebattle_common_leads_fade.mp4`}
+                      poster={`${import.meta.env.BASE_URL}screenshots/prebattle_common_leads_fade_poster.png`}
                       autoPlay
                       loop
                       muted
                       playsInline
-                      className="w-full h-[460px] object-cover object-top transition duration-300 group-hover:scale-[1.02]"
+                      className="w-full h-[460px] object-contain bg-[#03060c] transition duration-300 group-hover:scale-[1.02]"
                     />
-                    <div className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-full bg-slate-950/90 border border-teal-400/60 text-[10.5px] font-extrabold text-teal-300">
-                      @Featured • 🌟 Replay Trace
-                    </div>
-                    <div className="absolute inset-x-0 bottom-0 p-3 bg-gradient-to-t from-slate-950 via-slate-950/80 to-transparent flex items-center justify-between">
+                    <div className="px-3 py-2 bg-slate-950/95 border-t border-slate-800/80 flex items-center justify-between gap-2">
                       <span className="px-2.5 py-1 rounded-lg bg-teal-400 text-slate-950 font-black text-xs shadow">
                         ▶️ Inspect Replay (0:00)
                       </span>
                       <span className="text-[11px] font-mono font-bold text-amber-300">
-                        WIN • Ultra League
+                        WIN • Master League
                       </span>
                     </div>
                   </button>
-
                   <div className="p-4 space-y-2">
+                    <span className="inline-block px-2 py-0.5 rounded-full bg-slate-950 border border-teal-400/50 text-[10px] font-extrabold text-teal-300">
+                      @Featured • 🧭 Leads Fade + 3-Tier
+                    </span>
                     <h3 className="font-black text-base text-white">
-                      1. 3D Shadow Aura &amp; Observed-CP IV Trace (<code className="text-rose-300">D-3</code>)
+                      1. Pre-Battle Leads Auto-Fade &amp; 3-Tier Progression
                     </h3>
                     <p className="text-xs text-slate-300 leading-relaxed">
-                      <strong>Melmetal, Mimikyu &amp; Galarian Moltres</strong> vs. <strong>Shadow Nidoking, Clefable &amp; Kommo-o</strong>. Post-match trace confirms <code className="text-purple-300">Shadow: 🟣 ON ✓</code> at 0:04 via 3D HSV aura + dual <code className="text-teal-300">AURA+DHP</code>, narrows Observed-CP IVs (<code className="text-amber-300">0/14/11</code>), and logs <code className="text-rose-300">Def -3</code> Sand Tomb + Disguise Bust.
+                      <strong>Keldeo (Resolute), Xerneas &amp; Metagross</strong> vs. <strong>Kyogre, Kyurem (White) &amp; Zacian (Crowned Sword)</strong>. Top 50%-transparent Common Leads guides opening plans before fading out at <code className="text-teal-300">3..2..1..</code> into <code className="text-amber-300">2t vs 3t</code> pacing with Lead Leak Mini-Wave.
                     </p>
                   </div>
                 </div>
-
                 <div className="px-4 pb-4 pt-2 border-t border-slate-800/80 flex flex-wrap gap-1.5">
                   <button
                     type="button"
                     onClick={() => {
                       setSelectedWatchSeekSec(0);
-                      setSelectedWatchReplay(CANONICAL_FEATURED_REPLAYS.find(r => r.shareId === 'f_ul_aura_nidoking') || CANONICAL_FEATURED_REPLAYS[0]);
+                      setSelectedWatchReplay(CANONICAL_FEATURED_REPLAYS[0]);
                     }}
                     className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-teal-300 font-bold text-[11px] border border-teal-400/30 cursor-pointer"
                   >
@@ -1945,17 +2088,17 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      setSelectedWatchSeekSec(5);
-                      setSelectedWatchReplay(CANONICAL_FEATURED_REPLAYS.find(r => r.shareId === 'f_ul_aura_nidoking') || CANONICAL_FEATURED_REPLAYS[0]);
+                      setSelectedWatchSeekSec(45);
+                      setSelectedWatchReplay(CANONICAL_FEATURED_REPLAYS[0]);
                     }}
                     className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 font-extrabold text-[11px] border border-amber-400/50 cursor-pointer"
                   >
-                    🟣 Jump to 3D Aura Lock (0:05)
+                    🔄 Kyurem Pivot (0:45)
                   </button>
                 </div>
               </div>
 
-              {/* Featured Battle Card 2: Ultra League ⚡BP+1 Breakpoint & Shadow: N/A Trace */}
+              {/* Featured Card 2: ML Daily Deep Dive Loss & Gold What-If */}
               <div
                 className="rounded-2xl border overflow-hidden flex flex-col justify-between transition hover:border-teal-400/70"
                 style={{ backgroundColor: 'var(--mk-card-alt)', borderColor: 'var(--mk-border)' }}
@@ -1964,79 +2107,66 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      setSelectedWatchSeekSec(0);
-                      setSelectedWatchReplay(CANONICAL_FEATURED_REPLAYS.find(r => r.shareId === 'f_ul_bp_skeledirge') || CANONICAL_FEATURED_REPLAYS[1]);
+                      setSelectedWatchSeekSec(35);
+                      setSelectedWatchReplay(CANONICAL_FEATURED_REPLAYS[1]);
                     }}
-                    className="block relative group overflow-hidden bg-slate-950 w-full text-left cursor-pointer"
-                    title="Click to inspect full battle in the Interactive Browser Replay Theater"
+                    className="mk-media-preserve block relative group overflow-hidden bg-[#03060c] w-full text-left cursor-pointer"
                   >
                     <video
-                      src={`${import.meta.env.BASE_URL}screenshots/featured_ul_bp_skeledirge.mp4`}
-                      poster={`${import.meta.env.BASE_URL}screenshots/featured_ul_bp_skeledirge_poster.png`}
+                      src={`${import.meta.env.BASE_URL}screenshots/featured_v840_ml_whatif.mp4`}
+                      poster={`${import.meta.env.BASE_URL}screenshots/featured_v840_ml_whatif_poster.png`}
                       autoPlay
                       loop
                       muted
                       playsInline
-                      className="w-full h-[460px] object-cover object-top transition duration-300 group-hover:scale-[1.02]"
+                      className="w-full h-[460px] object-contain bg-[#03060c] transition duration-300 group-hover:scale-[1.02]"
                     />
-                    <div className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-full bg-slate-950/90 border border-teal-400/60 text-[10.5px] font-extrabold text-teal-300">
-                      @Featured • 🌟 Replay Trace
-                    </div>
-                    <div className="absolute inset-x-0 bottom-0 p-3 bg-gradient-to-t from-slate-950 via-slate-950/80 to-transparent flex items-center justify-between">
-                      <span className="px-2.5 py-1 rounded-lg bg-teal-400 text-slate-950 font-black text-xs shadow">
-                        ▶️ Inspect Replay (0:00)
+                    <div className="px-3 py-2 bg-slate-950/95 border-t border-slate-800/80 flex items-center justify-between gap-2">
+                      <span className="px-2.5 py-1 rounded-lg bg-amber-400 text-slate-950 font-black text-xs shadow">
+                        🔀 What-If @0:35
                       </span>
-                      <span className="text-[11px] font-mono font-bold text-amber-300">
-                        WIN • Ultra League
+                      <span className="text-[11px] font-mono font-bold text-rose-300">
+                        LOSS • Master League
                       </span>
                     </div>
                   </button>
-
                   <div className="p-4 space-y-2">
+                    <span className="inline-block px-2 py-0.5 rounded-full bg-slate-950 border border-amber-400/50 text-[10px] font-extrabold text-amber-300">
+                      @Featured • 🎁 Daily Deep Dive
+                    </span>
                     <h3 className="font-black text-base text-white">
-                      2. Offline <code className="text-emerald-300">⚡BP+1</code> Breakpoint &amp; <code className="text-slate-300">Shadow: N/A</code> Lock
+                      2. Close Loss Deep Dive &amp; Gold What-If (<code className="text-amber-300">-33% -&gt; 100%</code>)
                     </h3>
                     <p className="text-xs text-slate-300 leading-relaxed">
-                      <strong>Melmetal, Mimikyu &amp; Galarian Moltres</strong> vs. <strong>Tinkaton, Skeledirge &amp; Goodra</strong>. Replay telemetry reconstructs Skeledirge&apos;s Observed-CP IV spread (<code className="text-amber-300">0/13/12</code>) to flag <code className="text-emerald-300">⚡BP+1</code> breakpoints while keeping unreleased Shadows locked to <code className="text-slate-200">Shadow: N/A</code>.
+                      <strong>Keldeo, Xerneas &amp; Metagross</strong> vs. <strong>S_Mewtwo, Ho-Oh &amp; Garchomp</strong>. Post-battle card highlights <code className="text-rose-300">@60s Fainted Holding Energy (-33% EV)</code> and models the alternate <code className="text-amber-300">@35s Throw Moonblast (50E)</code> branch flipping odds back to <code className="text-emerald-300">100%</code>.
                     </p>
                   </div>
                 </div>
-
                 <div className="px-4 pb-4 pt-2 border-t border-slate-800/80 flex flex-wrap gap-1.5">
                   <button
                     type="button"
                     onClick={() => {
-                      setSelectedWatchSeekSec(0);
-                      setSelectedWatchReplay(CANONICAL_FEATURED_REPLAYS.find(r => r.shareId === 'f_ul_bp_skeledirge') || CANONICAL_FEATURED_REPLAYS[1]);
-                    }}
-                    className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-teal-300 font-bold text-[11px] border border-teal-400/30 cursor-pointer"
-                  >
-                    ▶️ Start (0:00)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedWatchSeekSec(27);
-                      setSelectedWatchReplay(CANONICAL_FEATURED_REPLAYS.find(r => r.shareId === 'f_ul_bp_skeledirge') || CANONICAL_FEATURED_REPLAYS[1]);
-                    }}
-                    className="px-2.5 py-1 rounded-lg bg-teal-500/20 hover:bg-teal-500/30 text-teal-200 font-extrabold text-[11px] border border-teal-400/50 cursor-pointer"
-                  >
-                    🛑 0F Catch (0:27)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedWatchSeekSec(134);
-                      setSelectedWatchReplay(CANONICAL_FEATURED_REPLAYS.find(r => r.shareId === 'f_ul_bp_skeledirge') || CANONICAL_FEATURED_REPLAYS[1]);
+                      setSelectedWatchSeekSec(35);
+                      setSelectedWatchReplay(CANONICAL_FEATURED_REPLAYS[1]);
                     }}
                     className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 font-extrabold text-[11px] border border-amber-400/50 cursor-pointer"
                   >
-                    ⚡ Breakpoint Review (2:14)
+                    💡 What-If @0:35
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedWatchSeekSec(60);
+                      setSelectedWatchReplay(CANONICAL_FEATURED_REPLAYS[1]);
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 font-extrabold text-[11px] border border-rose-400/50 cursor-pointer"
+                  >
+                    📉 Slipped @1:00
                   </button>
                 </div>
               </div>
 
-              {/* Featured Battle Card 3: Ultra League Disguise Sync, Non-Shadow Proof & 0F Catch */}
+              {/* Featured Card 3: UL Mimikyu Overfarm & Timing A (83%) */}
               <div
                 className="rounded-2xl border overflow-hidden flex flex-col justify-between transition hover:border-teal-400/70"
                 style={{ backgroundColor: 'var(--mk-card-alt)', borderColor: 'var(--mk-border)' }}
@@ -2045,81 +2175,184 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      setSelectedWatchSeekSec(0);
-                      setSelectedWatchReplay(CANONICAL_FEATURED_REPLAYS.find(r => r.shareId === 'f_ul_catch_cobalion') || CANONICAL_FEATURED_REPLAYS[2]);
+                      setSelectedWatchSeekSec(29);
+                      setSelectedWatchReplay(CANONICAL_FEATURED_REPLAYS[2]);
                     }}
-                    className="block relative group overflow-hidden bg-slate-950 w-full text-left cursor-pointer"
-                    title="Click to inspect full battle in the Interactive Browser Replay Theater"
+                    className="mk-media-preserve block relative group overflow-hidden bg-[#03060c] w-full text-left cursor-pointer"
                   >
                     <video
-                      src={`${import.meta.env.BASE_URL}screenshots/featured_ul_catch_cobalion.mp4`}
-                      poster={`${import.meta.env.BASE_URL}screenshots/featured_ul_catch_cobalion_poster.png`}
+                      src={`${import.meta.env.BASE_URL}screenshots/featured_v832_ul_win.mp4`}
+                      poster={`${import.meta.env.BASE_URL}screenshots/featured_v832_ul_win_poster.png`}
                       autoPlay
                       loop
                       muted
                       playsInline
-                      className="w-full h-[460px] object-cover object-top transition duration-300 group-hover:scale-[1.02]"
+                      className="w-full h-[460px] object-contain bg-[#03060c] transition duration-300 group-hover:scale-[1.02]"
                     />
-                    <div className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-full bg-slate-950/90 border border-teal-400/60 text-[10.5px] font-extrabold text-teal-300">
-                      @Featured • 🌟 Replay Trace
-                    </div>
-                    <div className="absolute inset-x-0 bottom-0 p-3 bg-gradient-to-t from-slate-950 via-slate-950/80 to-transparent flex items-center justify-between">
+                    <div className="px-3 py-2 bg-slate-950/95 border-t border-slate-800/80 flex items-center justify-between gap-2">
                       <span className="px-2.5 py-1 rounded-lg bg-teal-400 text-slate-950 font-black text-xs shadow">
-                        ▶️ Inspect Replay (0:00)
+                        ▶️ Inspect Replay (0:29)
                       </span>
                       <span className="text-[11px] font-mono font-bold text-amber-300">
                         WIN • Ultra League
                       </span>
                     </div>
                   </button>
-
                   <div className="p-4 space-y-2">
+                    <span className="inline-block px-2 py-0.5 rounded-full bg-slate-950 border border-teal-400/50 text-[10px] font-extrabold text-teal-300">
+                      @Featured • ⏱️ Timing Grade A
+                    </span>
                     <h3 className="font-black text-base text-white">
-                      3. Disguise Sync, Non-Shadow Proof &amp; Endgame Catch
+                      3. Timing Grade <code className="text-emerald-300">A (83%)</code> &amp; Disguise Overfarm Win
                     </h3>
                     <p className="text-xs text-slate-300 leading-relaxed">
-                      <strong>Tinkaton, Mimikyu &amp; Swampert</strong> vs. <strong>Drifblim, Galarian Weezing &amp; Cobalion</strong>. Replay log verifies Drifblim as <code className="text-teal-300">Shadow: OFF ✓</code> without Ghost VFX bleed, syncs <code className="text-rose-300">A-2 👹D-1</code> cleanly, and timestamps a <code className="text-amber-300">0F</code> Swap-Catch onto Swampert.
+                      <strong>Melmetal, Mimikyu &amp; Galarian Moltres</strong> vs. <strong>Tinkaton, Skeledirge &amp; S_Giratina</strong>. Grades throw timing (<code className="text-emerald-300">-1T leaked</code>) and shows how switching onto Moltres at <code className="text-amber-300">@29s</code> (<code className="text-teal-300">+35% EV</code>) recovered alignment cleanly.
                     </p>
                   </div>
                 </div>
-
                 <div className="px-4 pb-4 pt-2 border-t border-slate-800/80 flex flex-wrap gap-1.5">
                   <button
                     type="button"
                     onClick={() => {
-                      setSelectedWatchSeekSec(0);
-                      setSelectedWatchReplay(CANONICAL_FEATURED_REPLAYS.find(r => r.shareId === 'f_ul_catch_cobalion') || CANONICAL_FEATURED_REPLAYS[2]);
-                    }}
-                    className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-teal-300 font-bold text-[11px] border border-teal-400/30 cursor-pointer"
-                  >
-                    ▶️ Start (0:00)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedWatchSeekSec(79);
-                      setSelectedWatchReplay(CANONICAL_FEATURED_REPLAYS.find(r => r.shareId === 'f_ul_catch_cobalion') || CANONICAL_FEATURED_REPLAYS[2]);
+                      setSelectedWatchSeekSec(29);
+                      setSelectedWatchReplay(CANONICAL_FEATURED_REPLAYS[2]);
                     }}
                     className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 font-extrabold text-[11px] border border-amber-400/50 cursor-pointer"
                   >
-                    🎭 A-2/D-1 Sync (1:19)
+                    🔄 Pivot Timing (0:29)
                   </button>
                   <button
                     type="button"
                     onClick={() => {
-                      setSelectedWatchSeekSec(105);
-                      setSelectedWatchReplay(CANONICAL_FEATURED_REPLAYS.find(r => r.shareId === 'f_ul_catch_cobalion') || CANONICAL_FEATURED_REPLAYS[2]);
+                      setSelectedWatchSeekSec(125);
+                      setSelectedWatchReplay(CANONICAL_FEATURED_REPLAYS[2]);
                     }}
                     className="px-2.5 py-1 rounded-lg bg-teal-500/20 hover:bg-teal-500/30 text-teal-200 font-extrabold text-[11px] border border-teal-400/50 cursor-pointer"
                   >
-                    🛑 0F Catch (1:45)
+                    🏁 Closer Finish (2:05)
+                  </button>
+                </div>
+              </div>
+
+              {/* Featured Card 4: Great League Multi-Stage Debuff Math */}
+              <div
+                className="rounded-2xl border overflow-hidden flex flex-col justify-between transition hover:border-teal-400/70"
+                style={{ backgroundColor: 'var(--mk-card-alt)', borderColor: 'var(--mk-border)' }}
+              >
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedWatchSeekSec(122);
+                      setSelectedWatchReplay(CANONICAL_FEATURED_REPLAYS[3]);
+                    }}
+                    className="mk-media-preserve block relative group overflow-hidden bg-[#03060c] w-full text-left cursor-pointer"
+                  >
+                    <video
+                      src={`${import.meta.env.BASE_URL}screenshots/featured_gl_debuff_math.mp4`}
+                      poster={`${import.meta.env.BASE_URL}screenshots/featured_gl_debuff_math_poster.png`}
+                      autoPlay
+                      loop
+                      muted
+                      playsInline
+                      className="w-full h-[460px] object-contain bg-[#03060c] transition duration-300 group-hover:scale-[1.02]"
+                    />
+                    <div className="px-3 py-2 bg-slate-950/95 border-t border-slate-800/80 flex items-center justify-between gap-2">
+                      <span className="px-2.5 py-1 rounded-lg bg-teal-400 text-slate-950 font-black text-xs shadow">
+                        ▶️ Inspect Replay (2:02)
+                      </span>
+                      <span className="text-[11px] font-mono font-bold text-amber-300">
+                        WIN • Great League
+                      </span>
+                    </div>
+                  </button>
+                  <div className="p-4 space-y-2">
+                    <span className="inline-block px-2 py-0.5 rounded-full bg-slate-950 border border-teal-400/50 text-[10px] font-extrabold text-teal-300">
+                      @Featured • 🛡️ Stage Math
+                    </span>
+                    <h3 className="font-black text-base text-white">
+                      4. Multi-Stage Debuff &amp; Shield Threshold Scaling
+                    </h3>
+                    <p className="text-xs text-slate-300 leading-relaxed">
+                      <strong>Shadow Pidgeot, Kanto Ninetales &amp; Fearow</strong> vs. <strong>Shadow Drifblim, Milotic &amp; Corviknight</strong>. Proves live <code className="text-rose-300">[-4..+4]</code> attack/defense stage multipliers while <code className="text-teal-300">lg=between_lead</code> cleanly hides the lead chart post-swap.
+                    </p>
+                  </div>
+                </div>
+                <div className="px-4 pb-4 pt-2 border-t border-slate-800/80 flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedWatchSeekSec(122);
+                      setSelectedWatchReplay(CANONICAL_FEATURED_REPLAYS[3]);
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-teal-300 font-bold text-[11px] border border-teal-400/30 cursor-pointer"
+                  >
+                    ▶️ Jump to Debuff (2:02)
+                  </button>
+                </div>
+              </div>
+
+              {/* Featured Card 5: Mega Master League Roar of Time & Closer Swap */}
+              <div
+                className="rounded-2xl border overflow-hidden flex flex-col justify-between transition hover:border-teal-400/70"
+                style={{ backgroundColor: 'var(--mk-card-alt)', borderColor: 'var(--mk-border)' }}
+              >
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedWatchSeekSec(18);
+                      setSelectedWatchReplay(CANONICAL_FEATURED_REPLAYS[4]);
+                    }}
+                    className="mk-media-preserve block relative group overflow-hidden bg-[#03060c] w-full text-left cursor-pointer"
+                  >
+                    <video
+                      src={`${import.meta.env.BASE_URL}screenshots/featured_hero_shiny_dialga.mp4`}
+                      poster={`${import.meta.env.BASE_URL}screenshots/featured_hero_shiny_dialga_poster.png`}
+                      autoPlay
+                      loop
+                      muted
+                      playsInline
+                      className="w-full h-[460px] object-contain bg-[#03060c] transition duration-300 group-hover:scale-[1.02]"
+                    />
+                    <div className="px-3 py-2 bg-slate-950/95 border-t border-slate-800/80 flex items-center justify-between gap-2">
+                      <span className="px-2.5 py-1 rounded-lg bg-teal-400 text-slate-950 font-black text-xs shadow">
+                        ▶️ Inspect Replay (0:18)
+                      </span>
+                      <span className="text-[11px] font-mono font-bold text-amber-300">
+                        WIN • Mega Master League
+                      </span>
+                    </div>
+                  </button>
+                  <div className="p-4 space-y-2">
+                    <span className="inline-block px-2 py-0.5 rounded-full bg-slate-950 border border-teal-400/50 text-[10px] font-extrabold text-teal-300">
+                      @Featured • ✨ Closer Study
+                    </span>
+                    <h3 className="font-black text-base text-white">
+                      5. Shiny Dialga (Origin) &amp; Closer Alignment Audit
+                    </h3>
+                    <p className="text-xs text-slate-300 leading-relaxed">
+                      Scrub to 0:18 in Browser Replay Theater to verify <code className="text-amber-300">Roar of Time (65E)</code> KO windows, Fusion Bolt pacing, and <code className="text-teal-300">1t=1t</code> mirror turn alignment at the top of the screen.
+                    </p>
+                  </div>
+                </div>
+                <div className="px-4 pb-4 pt-2 border-t border-slate-800/80 flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedWatchSeekSec(18);
+                      setSelectedWatchReplay(CANONICAL_FEATURED_REPLAYS[4]);
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-teal-300 font-bold text-[11px] border border-teal-400/30 cursor-pointer"
+                  >
+                    ✨ Roar of Time (0:18)
                   </button>
                 </div>
               </div>
             </div>
           </section>
 
-          {/* 2B. LOG-ONLY STEALTH MODE & READ-ONLY SCREEN-CAPTURE ARCHITECTURE */}
+          {/* 2B. MINIMAL OPTIONAL LIVE REFERENCE & LOG-ONLY STEALTH ARCHITECTURE */}
           <section
             className="rounded-3xl p-6 sm:p-8 border space-y-6"
             style={{
@@ -2133,15 +2366,15 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                 <div className="flex flex-wrap items-center gap-2 text-xs font-black uppercase tracking-wider text-emerald-300">
                   <span>🔕 Play! Pokémon &amp; Show 6 Tournament Friendly</span>
                   <span className="text-slate-500">•</span>
-                  <span className="text-teal-300">Poke Genie &amp; Calcy IV Capture API</span>
+                  <span className="text-teal-300">Read-Only Screen Capture</span>
                   <span className="text-slate-500">•</span>
-                  <span className="text-amber-300">100% Free Across All Tiers</span>
+                  <span className="text-amber-300">Zero Live Macro Coaching</span>
                 </div>
                 <h2 className="text-2xl sm:text-3xl font-black text-white">
-                  Read-Only Screen Capture &amp; Zero-HUD Stealth Architecture
+                  Zero-HUD Stealth Recording + Optional 2-Line Pacing &amp; Backline Reference
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-                  Want pure, unassisted matches while still automating your battle logs and VOD archives? Press and hold the corner emblem for <strong>2.0 seconds</strong> to activate <strong>Log-Only Stealth Mode</strong>: every floating view is removed (<code className="text-emerald-300 font-mono">View.GONE</code>), haptics are silenced, and background vision quietly records a clean H.264 video + <code className="text-teal-300 font-mono">_deep_trace.jsonl</code> stream so you can tap <code className="text-white font-mono bg-slate-900/80 px-1.5 py-0.5 rounded">📊 Battle Log</code> after the match to review mistakes.
+                  Want pure, unassisted matches while still capturing Battle Logs and DVR coaching? Hold the corner emblem for <strong>2.0 seconds</strong> to enter <strong>Log-Only Stealth Mode</strong>: every floating view hides (<code className="text-emerald-300 font-mono">View.GONE</code>), haptics go silent, and background vision records clean video + <code className="text-teal-300 font-mono">_deep_trace.jsonl</code> so you can tap <code className="text-white font-mono bg-slate-900/80 px-1.5 py-0.5 rounded">📊 Battle Log</code> after the set to audit every turn. Prefer a light reference when practicing? Step through adjustable-transparency <strong>3-Tier Damage Modes</strong> or enable the optional <strong className="text-sky-300">$2+</strong> neutral <strong>2-Line Pacing &amp; Backline Strip</strong> (<code className="text-teal-300">🎯 Pace Line</code> / <code className="text-cyan-300">🔮 Backline</code>) and <strong>🛡️ Shield Call Card</strong> — strictly factual pacing context with zero live strategic telling.
                 </p>
                 <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-1 text-[11.5px] text-emerald-200/90 font-medium">
                   <span className="flex items-center gap-1.5">
@@ -2150,11 +2383,11 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                   </span>
                   <span className="flex items-center gap-1.5">
                     <span className="w-2 h-2 rounded-full bg-teal-400 shrink-0"></span>
-                    <span><strong>Single-Tap Emblem:</strong> Strictly alternates <code className="text-white font-mono bg-slate-900/80 px-1 py-0.5 rounded">Full HUD ↔ Compact HUD</code></span>
+                    <span><strong>Single-Tap Emblem:</strong> Alternates <code className="text-white font-mono bg-slate-900/80 px-1 py-0.5 rounded">Full HUD ↔ Compact HUD</code></span>
                   </span>
                   <span className="flex items-center gap-1.5">
                     <span className="w-2 h-2 rounded-full bg-amber-400 shrink-0"></span>
-                    <span><strong>Post-Battle Summary:</strong> 1-Tap <code className="text-white font-mono bg-slate-900/80 px-1 py-0.5 rounded">📊 Battle Log</code> &amp; Cloud DVR upload</span>
+                    <span><strong>Post-Battle Summary Card:</strong> Inline What-If + 1-Tap <code className="text-white font-mono bg-slate-900/80 px-1 py-0.5 rounded">📊 Battle Log</code></span>
                   </span>
                 </div>
               </div>
@@ -2166,15 +2399,53 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                   style={{ backgroundColor: 'var(--mk-accent)', color: 'var(--mk-cta-text)' }}
                 >
                   <span>📱</span>
-                  <span>Download APK (v8.41)</span>
+                  <span>Download APK (v9.00)</span>
                 </a>
                 <button
                   type="button"
                   onClick={() => onLaunchWebApp('presets')}
                   className="px-4 py-2.5 rounded-xl font-black text-xs border border-amber-400/50 text-amber-300 bg-amber-400/10 hover:bg-amber-400/20 transition cursor-pointer"
                 >
-                  🌐 Try Web Demo First
+                  🌐 Open SilphScope Companion
                 </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="p-5 rounded-2xl border bg-[#07101E] border-emerald-500/40 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-black text-white">🔕 Log-Only Stealth (Default-Safe)</span>
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 text-[10px] font-bold shrink-0">
+                    100% Free
+                  </span>
+                </div>
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  Zero overlay, zero vibrations. Silently auto-logs opponent 3v3 teams, movesets, and H.264 DVR replays for post-match coaching &amp; free GOBattleLog export.
+                </p>
+              </div>
+
+              <div className="p-5 rounded-2xl border bg-[#081120] border-teal-400/45 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-black text-white">🪜 3-Tier Reference HUD</span>
+                  <span className="px-2 py-0.5 rounded-full bg-teal-400/15 border border-teal-400/45 text-teal-300 text-[10px] font-bold shrink-0">
+                    Full % -&gt; Dots -&gt; Counts
+                  </span>
+                </div>
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  Enable Tier 1 <code className="text-teal-300">Full %</code> + Move Timing (<code className="text-teal-300">Lead Leak Mini-Wave</code>) on Free for up to 1 set/day (5 battles), before <code className="text-teal-300">Full %</code> turns off back to unlimited <code className="text-emerald-300">● Colored Dots</code> or <code className="text-amber-300">Counts Only</code> (with timing off) until you re-enable it tomorrow.
+                </p>
+              </div>
+
+              <div className="p-5 rounded-2xl border bg-[#081120] border-sky-400/40 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-black text-white">🎯 Neutral Pacing &amp; Shield Card</span>
+                  <span className="px-2 py-0.5 rounded-full bg-sky-500/15 border border-sky-400/40 text-sky-300 text-[10px] font-bold shrink-0">
+                    $2+ Supporter (Opt-In)
+                  </span>
+                </div>
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  Adjustable-transparency <strong>2-Line Pacing &amp; Backline Strip</strong> (<code className="text-teal-300">🎯 Pace Line</code> countdowns &amp; throw timing + <code className="text-cyan-300">🔮 Backline</code> estimates) and incoming <strong>🛡️ Shield Call Card</strong> — no live macro coaching.
+                </p>
               </div>
             </div>
 
@@ -2185,7 +2456,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                 </div>
                 <h3 className="font-black text-sm text-white">Zero Game Injection</h3>
                 <p className="text-xs text-slate-300 leading-relaxed">
-                  Never touches Pokémon GO&apos;s APK, memory, or network traffic. Runs strictly as an external Android recorder &amp; analyzer without inspecting game packets.
+                  Never touches Pokémon GO&apos;s APK, memory, or network traffic. Runs strictly externally without inspecting game packets.
                 </p>
               </div>
 
@@ -2195,7 +2466,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                 </div>
                 <h3 className="font-black text-sm text-white">Passive Screen Pixels Only</h3>
                 <p className="text-xs text-slate-300 leading-relaxed">
-                  Uses standard Android <code className="text-teal-300">MediaProjection</code> read-only pixels — the exact same OS capture permission used by Poke Genie and Calcy IV since 2016.
+                  Uses Android <code className="text-teal-300">MediaProjection</code> read-only pixels — the same OS capture API used by Poke Genie and Calcy IV.
                 </p>
               </div>
 
@@ -2203,9 +2474,9 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                 <div className="w-9 h-9 rounded-xl bg-emerald-400/15 border border-emerald-400/40 text-emerald-300 text-lg flex items-center justify-center">
                   🚫
                 </div>
-                <h3 className="font-black text-sm text-white">Zero Automation or Inputs</h3>
+                <h3 className="font-black text-sm text-white">Zero Automation or Macros</h3>
                 <p className="text-xs text-slate-300 leading-relaxed">
-                  No macros, no automated taps, and no GPS spoofing. In Stealth Mode it is completely invisible (<code className="text-emerald-300 font-mono">View.GONE</code>) for pure unassisted battles and VOD logging.
+                  No taps, macros, or location spoofing. In Stealth Mode all overlay UI is <code className="text-emerald-300 font-mono">View.GONE</code> for pure unassisted play.
                 </p>
               </div>
 
@@ -2213,88 +2484,101 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                 <div className="w-9 h-9 rounded-xl bg-cyan-400/15 border border-cyan-400/40 text-cyan-300 text-lg flex items-center justify-center">
                   🌐
                 </div>
-                <h3 className="font-black text-sm text-white">Zero-Install Web &amp; iOS</h3>
+                <h3 className="font-black text-sm text-white">SilphScope Companion (Web + iOS)</h3>
                 <p className="text-xs text-slate-300 leading-relaxed">
-                  On iPhone or desktop? Open the interactive Browser Replay Vault, PC & Mobile Companion, and ELO Anti-Meta Team Builder in Safari or Chrome with zero downloads.
+                  On iPhone, iPad, or Desktop? Run the browser SilphScope Companion for crowd ELO meta, PvPoke rankings, IV Lab, Team Builder &amp; Replay Coaching with zero install.
                 </p>
               </div>
             </div>
           </section>
 
-          {/* 3. LIVE ELO-ADAPTIVE ANTI-META GENERATOR + FUTURE 3-WAY META FUSION */}
-          <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-            <div className="lg:col-span-6 space-y-4">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-400/15 border border-amber-400/40 text-amber-300 text-xs font-extrabold">
-                <span>🧬 ADAPTIVE META INTELLIGENCE</span>
-                <span>•</span>
-                <span>TAILORED TO YOUR ELO</span>
-              </div>
-              <h2 className="text-2xl sm:text-3xl font-black text-white leading-tight">
-                Stop Building for Generic Rankings. Counter the Exact Micro-Meta at{' '}
-                <span style={{ color: 'var(--mk-accent)' }}>Your Current ELO.</span>
-              </h2>
-              <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-                Static ranking sites assume you face all Top-100 Pokémon equally. In reality, a 2150 ELO pocket looks completely different from a 2750 Legend push. SilphScope PvP automatically records every opponent team you face and applies an <strong className="text-teal-300">exponential recency decay (<code className="font-mono">λ = 0.04</code>)</strong> to fuse your personal battle logs (up to 70% weight) with PvPoke&apos;s baseline ratings.
-              </p>
+          {/* 3. SILPHSCOPE COMPANION: TEAMS, RECENCY-WEIGHTED META, BUILT IV LAB & FREE EXPORTS */}
+          <section className="space-y-8">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+              <div className="lg:col-span-6 space-y-4">
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-400/15 border border-amber-400/40 text-amber-300 text-xs font-extrabold">
+                  <span>🌐 SILPHSCOPE COMPANION</span>
+                  <span>•</span>
+                  <span>WEB + MOBILE + IOS</span>
+                </div>
+                <h2 className="text-2xl sm:text-3xl font-black text-white leading-tight">
+                  Recency-Weighted Strategy Playbooks, Built IV Lab &amp;{' '}
+                  <span style={{ color: 'var(--mk-accent)' }}>Your Exact ELO Meta.</span>
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                  Static rankings treat every pocket as identical. SilphScope combines your personal <strong className="text-teal-300">all-time meta with recency weighting</strong> (up to 70% weighted toward your latest 25 battles and recent sets), community crowd ELO meta, and PvPoke baseline ratings. Android automates personal battle logging + DVR in the background; iPhone &amp; Desktop users get full access to crowd-sourced ELO meta, PvPoke rankings, Team Builder, <code className="text-emerald-300">📦 Built</code> Pokémon IV Lab, Battle Log review, and Browser Replay Coaching.
+                </p>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div
+                    className="p-3.5 rounded-2xl border"
+                    style={{ backgroundColor: 'var(--mk-card)', borderColor: 'var(--mk-border)' }}
+                  >
+                    <div className="font-black text-xs text-teal-300 mb-1">
+                      📋 Auto Strategy Playbook + Built IV Lab
+                    </div>
+                    <p className="text-[11.5px] text-slate-300 leading-snug">
+                      Save your real IVs &amp; CPs as <code className="text-emerald-300">📦 Built</code> Pokémon in IV Lab, filter ELO Meta cores against what you own, and study all-time team advice weighted toward your latest 25 battles.
+                    </p>
+                  </div>
+                  <div
+                    className="p-3.5 rounded-2xl border"
+                    style={{ backgroundColor: 'rgba(var(--mk-accent2-rgb), 0.07)', borderColor: 'rgba(var(--mk-accent2-rgb), 0.4)' }}
+                  >
+                    <div className="font-black text-xs text-amber-300 mb-1">
+                      🤝 Battle Logs + Free GOBattleLog Export
+                    </div>
+                    <p className="text-[11.5px] text-slate-300 leading-snug">
+                      Separate matchmaking RNG (<code className="text-teal-300">BMF</code>) from execution skill (<code className="text-amber-300">WAE</code>), track timing trends, and export logs in <code className="text-teal-300">[mon1 mon2 mon3]</code> GOBattleLog format 100% free.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => onLaunchWebApp('presets')}
+                    className="px-4 py-2.5 rounded-xl bg-teal-400 text-slate-950 font-black text-xs cursor-pointer hover:brightness-110 shadow"
+                  >
+                    ⚔️ Open SilphScope Companion →
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onLaunchWebApp('iv_lab')}
+                    className="px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-emerald-300 font-extrabold text-xs cursor-pointer hover:bg-slate-800"
+                  >
+                    📦 Open IV Lab &amp; Built Roster
+                  </button>
+                </div>
+              </div>
+
+              <div className="lg:col-span-6 space-y-4">
                 <div
-                  className="p-3.5 rounded-2xl border"
-                  style={{ backgroundColor: 'var(--mk-card)', borderColor: 'var(--mk-border)' }}
+                  className="mk-media-preserve rounded-2xl overflow-hidden border-2 shadow-2xl"
+                  style={{ borderColor: 'var(--mk-accent)', boxShadow: '0 0 35px rgba(var(--mk-accent-rgb), 0.18)' }}
                 >
-                  <div className="font-black text-xs text-teal-300 mb-1">
-                    ✅ Live Now: 2-Way Personal + PvPoke Fusion
-                  </div>
-                  <p className="text-[11.5px] text-slate-300 leading-snug">
-                    Synthesizes Top 5 <strong>ABB</strong>, <strong>ABC</strong>, and <strong>Duo-Core</strong> lineups + <strong>⚡ Alternate Moveset Surprises</strong> that specifically punish the leads and cores beating you today.
-                  </p>
+                  <img
+                    src={`${import.meta.env.BASE_URL}screenshots/companion_playbook_preview.png`}
+                    alt="SilphScope Companion Team Builder and Recency-Weighted Strategy Playbook"
+                    className="w-full h-auto block"
+                  />
                 </div>
-                <div
-                  className="p-3.5 rounded-2xl border"
-                  style={{ backgroundColor: 'rgba(var(--mk-accent2-rgb), 0.07)', borderColor: 'rgba(var(--mk-accent2-rgb), 0.4)' }}
-                >
-                  <div className="font-black text-xs text-amber-300 mb-1">
-                    🚀 Growing Userbase: 3-Way Meta Fusion
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="mk-media-preserve rounded-xl overflow-hidden border border-slate-700/80 shadow-lg">
+                    <img
+                      src={`${import.meta.env.BASE_URL}screenshots/companion_ivlab_meta.png`}
+                      alt="SilphScope Companion ELO Meta with Built Pokemon Filter and Nemesis Analyzer"
+                      className="w-full h-auto block"
+                    />
                   </div>
-                  <p className="text-[11.5px] text-slate-300 leading-snug">
-                    As community telemetry expands, blend <strong>1. Your Personal ELO Logs</strong> + <strong>2. Live Community Crowd Meta</strong> + <strong>3. PvPoke Theoretical Ratings</strong> with customizable sliders.
-                  </p>
-                </div>
-              </div>
-
-              {/* Hybrid Backline Probability Engine Callout */}
-              <div
-                className="p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                style={{ backgroundColor: 'var(--mk-card-alt)', borderColor: 'var(--mk-accent)' }}
-              >
-                <div className="space-y-0.5">
-                  <div className="text-xs font-black text-teal-300">
-                    🔮 Hybrid Backline Probability Engine — Free in Open Leagues!
+                  <div className="mk-media-preserve rounded-xl overflow-hidden border border-slate-700/80 shadow-lg">
+                    <img
+                      src={`${import.meta.env.BASE_URL}screenshots/elo_adaptive_anti_meta_engine.jpg`}
+                      alt="SilphScope PvP Live ELO-Adaptive Anti-Meta Generator"
+                      className="w-full h-auto block"
+                    />
                   </div>
-                  <p className="text-[11.5px] text-slate-300">
-                    Estimates likely unrevealed 2nd &amp; 3rd Pokémon from your ELO battle logs + crowd meta for post-match replay study and optional reference views in Great, Ultra &amp; Master League. Supporter &amp; Pro unlock Limited Cups and the Deep Pair Explorer.
-                  </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => onLaunchWebApp('presets')}
-                  className="px-3.5 py-2 rounded-xl bg-teal-400 text-slate-950 font-black text-xs shrink-0 cursor-pointer hover:brightness-110"
-                >
-                  Try Anti-Meta Builder →
-                </button>
-              </div>
-            </div>
-
-            <div className="lg:col-span-6">
-              <div
-                className="rounded-2xl overflow-hidden border-2 shadow-2xl"
-                style={{ borderColor: 'var(--mk-accent)', boxShadow: '0 0 35px rgba(var(--mk-accent-rgb), 0.18)' }}
-              >
-                <img
-                  src={`${import.meta.env.BASE_URL}screenshots/elo_adaptive_anti_meta_engine.jpg`}
-                  alt="SilphScope PvP Live ELO-Adaptive Anti-Meta Generator"
-                  className="w-full h-auto block"
-                />
               </div>
             </div>
           </section>
@@ -2304,10 +2588,10 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
               <div>
                 <div className="text-xs font-extrabold uppercase tracking-wider text-teal-300">
-                  ⚔️ Why Trainers Upgrade to SilphScope PvP
+                  ⚔️ Why Trainers Pair SilphScope Companion with Static Tools
                 </div>
                 <h2 className="text-2xl sm:text-3xl font-black text-white mt-1">
-                  More Power than Static Sims. Fraction of the Cost of Web Loggers.
+                  Automated DVR + Real Coaching Math Without Monthly Bloat
                 </h2>
               </div>
               <button
@@ -2326,25 +2610,25 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                 style={{ backgroundColor: 'var(--mk-card)', borderColor: 'var(--mk-border)' }}
               >
                 <div className="space-y-3">
-                  <div className="rounded-xl overflow-hidden border border-teal-400/40">
+                  <div className="mk-media-preserve rounded-xl overflow-hidden border border-teal-400/40">
                     <img
                       src={`${import.meta.env.BASE_URL}screenshots/silphscope_vs_pvpoke_teambuilder.jpg`}
-                      alt="SilphScope PvP Team Builder vs Static PvPoke Sims"
+                      alt="SilphScope PvP Team Builder vs Static PvPoke"
                       className="w-full h-auto block"
                     />
                   </div>
                   <h3 className="text-lg font-black text-white">
-                    SilphScope Team Builder vs. Static PvPoke Sims
+                    SilphScope Companion vs. Static Rankings
                   </h3>
                   <ul className="text-xs text-slate-300 space-y-1.5">
                     <li>
-                      • <strong className="text-teal-300">Asymmetric 9-Shield Matrix (0S/1S/2S)</strong>: Evaluates all 9 shield permutations instead of assuming static 1v1 bait perfection.
+                      • <strong className="text-teal-300">Asymmetric 9-Shield Matrix (0S/1S/2S)</strong>: Evaluates all 9 shield permutations across ABB, ABC, and Duo-Core roles instead of symmetrical bait assumptions.
                     </li>
                     <li>
-                      • <strong className="text-teal-300">Role-Specific Auto-Ordering</strong>: Scores #1 Lead, #2 Safe Swap, and #3 Closer separately across <strong>ABB</strong>, <strong>ABC</strong>, and <strong>Duo-Core</strong> playbooks.
+                      • <strong className="text-teal-300">Built Pokémon + Anti-Meta Synthesis</strong>: Tests your actual IVs saved in IV Lab against your ELO’s recency-weighted threats.
                     </li>
                     <li>
-                      • <strong className="text-amber-300">⚡ Alternate Moveset Synthesis</strong>: Automatically tests spicy off-meta move combinations to flip your team&apos;s worst core-breakers.
+                      • <strong className="text-amber-300">⚡ Alternate Moveset Synthesis</strong>: Automatically tests surprise off-meta moves to flip your worst core-breakers.
                     </li>
                   </ul>
                 </div>
@@ -2353,7 +2637,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                   onClick={() => onLaunchWebApp('presets')}
                   className="w-full py-2.5 rounded-xl font-black text-xs bg-teal-400/15 hover:bg-teal-400/25 text-teal-300 border border-teal-400/40 transition cursor-pointer"
                 >
-                  Open Interactive Team Builder →
+                  Open Companion Team Builder →
                 </button>
               </div>
 
@@ -2363,7 +2647,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                 style={{ backgroundColor: 'var(--mk-card)', borderColor: 'var(--mk-border)' }}
               >
                 <div className="space-y-3">
-                  <div className="rounded-xl overflow-hidden border border-amber-400/40">
+                  <div className="mk-media-preserve rounded-xl overflow-hidden border border-amber-400/40">
                     <img
                       src={`${import.meta.env.BASE_URL}screenshots/silphscope_vs_gobattlelog_analytics.jpg`}
                       alt="SilphScope PvP Battle Logs vs GOBattleLog"
@@ -2371,17 +2655,17 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                     />
                   </div>
                   <h3 className="text-lg font-black text-white">
-                    Personal Logs &amp; Skill Math vs. GOBattleLog
+                    Auto-Logged Coaching vs. Manual Web Loggers
                   </h3>
                   <ul className="text-xs text-slate-300 space-y-1.5">
                     <li>
-                      • <strong className="text-teal-300">100% Automatic OCR Logging</strong>: Zero manual typing between sets—captures opponent leads, swaps, move loadouts, and final HP% automatically.
+                      • <strong className="text-teal-300">100% Automatic Capture (Android)</strong>: Zero manual typing between sets — logs leads, swaps, confirmed moves, and HP% even in Stealth Mode.
                     </li>
                     <li>
-                      • <strong className="text-teal-300">Objective Skill Separation (<code className="font-mono">BMF</code> vs. <code className="font-mono">WAE</code>)</strong>: Separates blind matchmaking luck from your in-battle micro-execution skill and Safe-Swap MVP recovery rate.
+                      • <strong className="text-teal-300">What-If Coaching + Skill Math (<code className="font-mono">BMF</code> / <code className="font-mono">WAE</code>)</strong>: Separates blind lead luck from timing discipline and counterfactual move decisions.
                     </li>
                     <li>
-                      • <strong className="text-amber-300">🤝 Friendly 1-Click GOBattleLog Export (100% Free in All Tiers!)</strong>: Love contributing to GOBattleLog? Export your auto-recorded SilphScope logs in native <code className="text-teal-300">[mon1 mon2 mon3]</code> GOBattleLog format for free anytime!
+                      • <strong className="text-amber-300">🤝 Friendly 1-Click GOBattleLog Export (100% Free Forever)</strong>: Export auto-recorded SilphScope logs in native <code className="text-teal-300">[mon1 mon2 mon3]</code> GOBattleLog format for free anytime.
                     </li>
                   </ul>
                 </div>
@@ -2392,90 +2676,6 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                 >
                   Explore Battle Logs &amp; Free GOBattleLog Export →
                 </button>
-              </div>
-            </div>
-          </section>
-
-          {/* 4. OPTIONAL REAL-TIME TACTICAL DATA: 3 MODES, YOUR CHOICE */}
-          <section
-            className="rounded-3xl p-6 sm:p-8 border space-y-6"
-            style={{
-              background: 'linear-gradient(135deg, rgba(var(--mk-card-rgb), 0.96) 0%, rgba(7, 16, 30, 0.98) 100%)',
-              borderColor: 'rgba(var(--mk-accent-rgb), 0.35)',
-              boxShadow: '0 10px 35px rgba(15, 23, 42, 0.45)'
-            }}
-          >
-            <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
-              <div className="space-y-2 max-w-3xl">
-                <div className="inline-flex items-center gap-2 text-xs font-black uppercase tracking-wider text-cyan-300">
-                  <span>🎛️ Optional Android HUD Modes</span>
-                  <span className="text-slate-500">•</span>
-                  <span className="text-emerald-300">Zero HUD Defaultable Any Time</span>
-                </div>
-                <h2 className="text-2xl sm:text-3xl font-black text-white">
-                  Optional Real-Time Tactical Data: 3 Modes, Your Choice
-                </h2>
-                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-                  Prefer strictly zero overlay during matches, a quiet move-count reference sheet, or full scrim study telemetry? Switch between all three modes cleanly from the corner emblem — without losing battle auto-logging or DVR recording.
-                </p>
-              </div>
-
-              <div className="flex flex-wrap gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => onSelectSubpage('guide')}
-                  className="px-4 py-2.5 rounded-xl font-black text-xs bg-teal-400 hover:bg-teal-300 text-slate-950 transition shadow-md cursor-pointer"
-                >
-                  📖 Open Field Manual &amp; Modes →
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onLaunchWebApp('presets')}
-                  className="px-4 py-2.5 rounded-xl font-bold text-xs bg-slate-900/90 hover:bg-slate-800 text-amber-300 border border-amber-400/40 transition cursor-pointer"
-                >
-                  ⚔️ Open Team Builder &amp; PC Companion →
-                </button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {/* Mode 1: Log-Only Stealth */}
-              <div className="p-5 rounded-2xl border bg-[#07101E] border-emerald-500/40 space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-black text-white">🔕 Mode 1: Log-Only Stealth (Zero HUD)</span>
-                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 text-[10px] font-bold shrink-0">
-                    Tournament &amp; Clean-Play Safe
-                  </span>
-                </div>
-                <p className="text-xs text-slate-300 leading-relaxed">
-                  Hold the top-left emblem for <strong>2.0s</strong> to remove every floating overlay view (<code className="text-emerald-300 font-mono">View.GONE</code>) and mute haptics while silently auto-logging teams and recording frame-synced DVR replays for post-match review.
-                </p>
-              </div>
-
-              {/* Mode 2: Compact Reference HUD */}
-              <div className="p-5 rounded-2xl border bg-[#081120] border-teal-400/45 space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-black text-white">⚡ Mode 2: Compact Reference HUD (Default)</span>
-                  <span className="px-2 py-0.5 rounded-full bg-teal-400/15 border border-teal-400/45 text-teal-300 text-[10px] font-bold shrink-0">
-                    AI Coach OFF by Default
-                  </span>
-                </div>
-                <p className="text-xs text-slate-300 leading-relaxed">
-                  Ships with the <code className="text-teal-300 font-mono">Moves (Def)</code> preset (Mirrored Header + Opp/My Attacks + Pacing, with <strong>AI Coach OFF</strong> &amp; <strong>3×3 Matrix OFF</strong>), 6-module granular toggles, and shareable HUD layout URLs.
-                </p>
-              </div>
-
-              {/* Mode 3: Full Practice HUD */}
-              <div className="p-5 rounded-2xl border bg-[#081120] border-amber-400/35 space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-black text-white">📐 Mode 3: Full Practice HUD (Opt-In)</span>
-                  <span className="px-2 py-0.5 rounded-full bg-amber-400/15 border border-amber-400/40 text-amber-300 text-[10px] font-bold shrink-0">
-                    Optional Study &amp; Practice
-                  </span>
-                </div>
-                <p className="text-xs text-slate-300 leading-relaxed">
-                  Single-tap the emblem when practicing with friends or studying matchups to expand the full 9-shield matchup matrix, turn pacing bars, and optional Shield Decision cards.
-                </p>
               </div>
             </div>
           </section>
@@ -2492,10 +2692,10 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                   💎 Community-First Pricing • No Forced Subscriptions
                 </div>
                 <h2 className="text-2xl sm:text-3xl font-black text-white mt-1">
-                  Free Auto-Logger, Replay Viewer &amp; Team Builder Forever. Upgrade for Cloud DVR Vault &amp; All-Cup Anti-Meta.
+                  Learn Free Forever. Upgrade Only for Unlimited Full Coaching &amp; Cloud DVR.
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-300 mt-1 max-w-3xl">
-                  Subscribing to <strong>Legend Pro</strong> or <strong>VIP</strong> even once permanently grants you <strong className="text-amber-300">🏅 Lifetime Supporter (Alumni)</strong> status forever—keeping the <strong>🛡️ Attack Incoming! Shield Decision Overlay</strong>, <strong>🧠 Compact AI Coach</strong>, <strong>⏱️ Fast-Move Timing Grades (S–D) &amp; 🎯 Top-1 Turning Points</strong>, Unlimited Lifetime Battle Logs, and <strong>25 Local DVR Videos (+ 5 ⭐ Local Pins)</strong> unlocked even if your seasonal pass expires.
+                  Subscribing to <strong>Legend Pro</strong> or <strong>VIP</strong> even once permanently grants you <strong className="text-amber-300">🏅 Lifetime Supporter (Alumni)</strong> status forever—keeping unlimited <strong>Full % Damage</strong>, the neutral <strong>🎯 Pace Line / 🔮 Backline Strip</strong>, incoming <strong>🛡️ Shield Call Card</strong>, unlimited Common Leads w/ <code>WIN/BAD</code> &amp; <code>0S/1S</code> plans, Full-Battle Leak Waves, Timing Grades (S–D), and <strong>25 Local DVR Videos (+ 5 ⭐ Local Pins)</strong> unlocked even if your seasonal pass expires.
                 </p>
               </div>
 
@@ -2542,12 +2742,11 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                   </div>
                   <div className="text-2xl font-black text-white">$0</div>
                   <ul className="text-xs text-slate-300 space-y-1.5">
-                    <li>✅ <strong>Current Season Auto-Logs + Free 1-Click GOBattleLog Export</strong></li>
-                    <li>✅ <strong>Log-Only Stealth Mode + 5 Local DVR Videos + 2 ⭐ Local Pins</strong> (15 FPS)</li>
-                    <li>✅ <strong>Great &amp; Master League Anti-Meta Builder + PC &amp; Web Companion</strong></li>
-                    <li>✅ <strong>Customizable Compact HUD (AI Coach OFF) &amp; 9-Shield Matrix</strong></li>
-                    <li>✅ <strong>Synchronized Haptics &amp; Open-League Backline Estimates</strong></li>
-                    <li>🎁 <strong>1 Free Turning-Point Spotlight per 5-Battle Set</strong> + Timing Leak Teaser</li>
+                    <li>🪜 <strong>Opt-In Tier 1 Full % (Up to 1 Set/Day)</strong> -&gt; turns off back to unlimited <strong>● Dots</strong> &amp; <strong>Counts Only</strong> until re-enabled tomorrow</li>
+                    <li>🎁 <strong>1st Meaningful Battle/Day Deep Dive</strong> (<code>&gt;=12%</code> swing or <code>&gt;=2T</code> leaked unlocks 3-Line Curve + Gold What-If!)</li>
+                    <li>🧭 <strong>5/Day Reference Common Leads</strong> + Free <strong>Log-Only Stealth Mode</strong> &amp; 9-Shield Matrix</li>
+                    <li>📊 <strong>Current Season Auto-Logs + Free 1-Click GOBattleLog Export</strong></li>
+                    <li>🎥 <strong>5 Local DVR Videos + 2 ⭐ Pins</strong> (15 FPS) &amp; <strong>GL + ML Builder + Companion</strong></li>
                   </ul>
                 </div>
                 <a
@@ -2574,11 +2773,11 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                     $2 <span className="text-xs font-normal text-slate-400">One-Time Forever</span>
                   </div>
                   <ul className="text-xs text-slate-300 space-y-1.5">
-                    <li>🛡️ <strong>Shield Decision HUD + 🧠 Compact AI Coach Unlocked Forever</strong></li>
-                    <li>📜 <strong>Unlimited Lifetime Battle Log History</strong></li>
-                    <li>🎥 <strong>25 Local DVR Videos + 5 ⭐ Local Pins (1 Full Day)</strong></li>
-                    <li>⚔️ <strong>Core 3 Open Leagues</strong> (GL + UL + ML) Anti-Meta</li>
-                    <li>⏱️ <strong>Fast-Move Timing Grade (S–D) + Top-1 Turning Point Unlocked Forever</strong></li>
+                    <li>💯 <strong>Unlimited Full % Damage + Full-Battle Leak Wave</strong> across switches</li>
+                    <li>🎯 <strong>2-Line Pacing &amp; Backline Strip + 🛡️ Shield Call Card</strong> unlocked forever</li>
+                    <li>🧭 <strong>Unlimited Common Leads</strong> w/ <code>WIN/BAD</code> &amp; <code>0S/1S</code> plans + Team Reminders</li>
+                    <li>📜 <strong>Unlimited Lifetime Battle Log History</strong> + <strong>Core 3 Open Leagues (GL + UL + ML)</strong></li>
+                    <li>🎥 <strong>25 Local DVR Videos + 5 ⭐ Local Pins</strong> &amp; <strong>S–D Timing + Top-1 Turning Point</strong></li>
                     <li>🛠️ <strong>P3 Supporter Diagnostic Priority Badge</strong></li>
                   </ul>
                 </div>
@@ -2625,14 +2824,12 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                     🎉 Day 15+ First-Season Intro: $3 for Remainder of Season!
                   </div>
                   <ul className="text-xs text-slate-300 space-y-1.5">
-                    <li>☁️ <strong>50 Rolling + 10 Starred Cloud DVR Replays (2 GB R2)</strong></li>
-                    <li>🎥 <strong>50 Local DVR Battles + 10 ⭐ Local Pins (10 GBL Sets)</strong></li>
-                    <li>🏆 <strong>All Limited, Mega &amp; Show 6 Specialty Cups</strong></li>
-                    <li>⚡ <strong>Top 5 Teams/Arch + Alt Moveset Synthesis</strong></li>
-                    <li>📈 <strong>Dual-Lens Win-Prob Curve (Fog EV vs Hindsight) &amp; All Turning Points</strong></li>
-                    <li>🔀 <strong>Interactive What-If Sandbox, 1-Click Open Moment in Sim &amp; 📝 Self-Notes</strong></li>
-                    <li>🛠️ <strong>P2 Priority Bug &amp; OCR Diagnostic Queue</strong></li>
-                    <li>🏅 <strong>Includes Permanent Supporter Alumni Status</strong></li>
+                    <li>🔬 <strong>Unlimited 3-Line Win-Prob Curves + Gold What-If Counterfactuals</strong> &amp; Turning Points</li>
+                    <li>📋 <strong>Auto Strategy Playbooks</strong> (all-time weighted toward your latest 25 battles) + <strong>📝 Custom Coach Notes</strong></li>
+                    <li>🧭 <strong>Next-Set Playbook Cue &amp; Custom Note Synced</strong> onto Pre-Battle Common Leads</li>
+                    <li>☁️ <strong>50 Rolling + 10 Starred Cloud DVR Replays (2 GB R2)</strong> + <strong>50 Local DVR (+10 ⭐)</strong></li>
+                    <li>🏆 <strong>All Limited, Mega &amp; Show 6 Specialty Cups</strong> + <strong>Top 5 Teams + Alt Movesets</strong></li>
+                    <li>🏅 <strong>Includes Permanent Supporter Alumni Status</strong> &amp; P2 Priority Queue</li>
                   </ul>
                 </div>
                 <div className="space-y-1.5">
@@ -2674,7 +2871,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                   <div className="flex items-center justify-between">
                     <span className="text-sm font-black text-amber-300">👑 VIP / Coach</span>
                     <span className="px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-300 text-[10px] font-bold border border-amber-400/40">
-                      30 FPS + 4 GB Vault
+                      30 FPS + Set Reels
                     </span>
                   </div>
                   <div className="text-2xl font-black text-white">
@@ -2685,12 +2882,11 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                   </div>
                   <ul className="text-xs text-slate-300 space-y-1.5">
                     <li>🎥 <strong>30 FPS Smooth Hardware DVR</strong> (Decoupled 900 kbps CBR)</li>
-                    <li>☁️ <strong>150 Rolling (365d) + 25 Starred Replays (4 GB R2)</strong></li>
-                    <li>📱 <strong>Up to 200 Local DVR Battles (25–200 Slider) + 25 ⭐ Local</strong></li>
-                    <li>🎓 <strong>Automated 5-Battle Set Coach Audits &amp; /watch/set Highlight Reels</strong></li>
-                    <li>🔗 <strong>14-Day ?reviewToken= External Coach Review Links + All Pro What-If Tools</strong></li>
-                    <li>🚨 <strong>P1 Highest-Priority Direct Telegram Diagnostic Queue</strong></li>
-                    <li>🏅 <strong>Includes Permanent Supporter Alumni Status</strong></li>
+                    <li>☁️ <strong>150 Rolling (365d) + 25 Starred Cloud Replays (4 GB R2)</strong></li>
+                    <li>📱 <strong>25–200 Local DVR Slider + 25 ⭐ Local Pins</strong></li>
+                    <li>🎓 <strong>5-Battle Set Coach Audits &amp; /watch/set Highlight Reels</strong></li>
+                    <li>🔗 <strong>14-Day ?reviewToken= External Coach Review Links</strong> + All Pro Playbooks &amp; What-If</li>
+                    <li>🏅 <strong>Permanent Supporter Alumni Status + P1 Direct Telegram Queue</strong></li>
                   </ul>
                 </div>
                 <div className="space-y-1.5">
@@ -2731,20 +2927,20 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
       )}
 
       {/* =====================================================================
-          SUBPAGE 2: HOW TO USE THE OVERLAY VISUAL GUIDE ('guide')
+          SUBPAGE 2: HOW TO USE THE OVERLAY & 3-TIER PROGRESSION GUIDE ('guide')
          ===================================================================== */}
       {activeSubpage === 'guide' && (
-        <main className="flex-1 max-w-6xl w-full mx-auto px-4 py-8 sm:py-12 space-y-10">
+        <main className="relative z-10 flex-1 max-w-6xl w-full mx-auto px-4 py-8 sm:py-12 space-y-10">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 pb-6">
             <div>
               <div className="text-xs font-extrabold uppercase tracking-wider text-teal-300">
-                📖 Visual Field Manual • Semi-Transparent Overlay &amp; Modes
+                📖 Visual Field Manual • Coaching First, Progression &amp; Stealth HUD
               </div>
               <h1 className="text-2xl sm:text-4xl font-black text-white mt-1">
-                How to Read &amp; Master the SilphScope PvP Overlay
+                How SilphScope Progresses From Full % Training Wheels to Pure Counts
               </h1>
               <p className="text-xs sm:text-sm text-slate-300 mt-1 max-w-3xl">
-                Built with adjustable transparency so Pokémon GO&apos;s health bars, nameplates, and charged-move buttons stay crisp — or toggle Log-Only Stealth Mode for zero HUD during live sets.
+                Built with adjustable transparency so Pokémon GO&apos;s health bars, nameplates, and charged-move buttons stay crisp — or toggle Log-Only Stealth Mode for zero HUD during live sets and review everything cleanly after matches.
               </p>
             </div>
             <button
@@ -2752,71 +2948,83 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
               onClick={() => onLaunchWebApp('presets')}
               className="px-4 py-2.5 rounded-xl font-black text-xs bg-teal-400 text-slate-950 cursor-pointer shrink-0 shadow-lg"
             >
-              ⚔️ Open PC Companion →
+              ⚔️ Open SilphScope Companion →
             </button>
           </div>
 
-          {/* Annotated 6-Zone Breakdown with Semi-Transparent Overlay Frames */}
+          {/* Annotated Breakdown with Showcase Frames */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
             <div className="lg:col-span-5 flex flex-col items-center gap-4">
               <div
-                className="rounded-3xl p-2 border-2 shadow-2xl max-w-[330px]"
+                className="mk-media-preserve rounded-3xl p-2 border-2 shadow-2xl w-full max-w-[440px]"
                 style={{ backgroundColor: 'var(--mk-card-alt)', borderColor: 'var(--mk-accent)' }}
               >
                 <img
-                  src={`${import.meta.env.BASE_URL}screenshots/featured_hero_shiny_dialga_poster.png`}
-                  alt="Annotated Semi-Transparent Tactical Battle Overlay"
+                  src={`${import.meta.env.BASE_URL}screenshots/progression_3tier_showcase_poster.png`}
+                  alt="3-Tier Damage Display Progression: Full %, Colored Dots, and Counts Only"
                   className="rounded-2xl w-full h-auto block"
                 />
               </div>
-              <div
-                className="rounded-3xl p-2 border-2 shadow-2xl max-w-[330px]"
-                style={{ backgroundColor: 'var(--mk-card-alt)', borderColor: 'var(--mk-accent2)' }}
-              >
-                <img
-                  src={`${import.meta.env.BASE_URL}screenshots/featured_ul_bp_skeledirge_poster.png`}
-                  alt="Annotated Semi-Transparent Overlay — Breakpoint & Shadow Lock"
-                  className="rounded-2xl w-full h-auto block"
-                />
+              <div className="grid grid-cols-2 gap-3 w-full max-w-[440px]">
+                <div
+                  className="mk-media-preserve rounded-2xl p-1.5 border-2 shadow-xl"
+                  style={{ backgroundColor: 'var(--mk-card-alt)', borderColor: 'var(--mk-accent2)' }}
+                >
+                  <img
+                    src={`${import.meta.env.BASE_URL}screenshots/prebattle_common_leads_fade_poster.png`}
+                    alt="Pre-Battle Common Leads Card Fading Cleanly Before Battle Start"
+                    className="rounded-xl w-full h-auto block"
+                  />
+                </div>
+                <div
+                  className="mk-media-preserve rounded-2xl p-1.5 border-2 shadow-xl"
+                  style={{ backgroundColor: 'var(--mk-card-alt)', borderColor: 'var(--mk-accent)' }}
+                >
+                  <img
+                    src={`${import.meta.env.BASE_URL}screenshots/featured_v840_ml_whatif_poster.png`}
+                    alt="Post-Battle Summary Card with 3-Line Win-Prob Curve and What-If Analysis"
+                    className="rounded-xl w-full h-auto block"
+                  />
+                </div>
               </div>
             </div>
 
             <div className="lg:col-span-7 space-y-4">
               {[
                 {
-                  step: 'Row 1 • Mirrored Live Header & Auto-Provenance Pills',
+                  step: 'Pre-Battle • Common Leads Auto-Fade Card',
+                  badge: '5/Day Reference (Free) • Unlimited WIN/BAD ($2+)',
+                  desc: 'Displays common openers at your ELO over the lobby slate using clean S_ Shadow tags, opening fast-move counts, and your recency-weighted Strategy Playbook cue + Custom Advice. Automatically fades out cleanly right before "3... 2... 1..." battle start.'
+                },
+                {
+                  step: 'Row 1 • Mirrored Live Header & Provenance Pills',
                   badge: '[HP%, E, 🛡️] | Shadow: 🟣 ON ✓ / OFF ✓ / N/A | Form ✓',
-                  desc: 'Displays your active Pokémon on the left and the opponent on the right, plus 3D HSV Shadow Aura verification (Shadow: 🟣 ON ✓, Shadow: OFF ✓, or Shadow: N/A for unreleased Shadows) and automatic Form ✓ disambiguation. Single-tapping the top-left crest alternates Full HUD <-> Compact HUD, while holding for 2.0s toggles Log-Only Stealth Mode, and idle/post-set bars keep a 1-tap 📊 Battle Log shortcut handy. Live buff/debuff stage badges (e.g., A-2, D-1, D-3, BUST) appear automatically whenever stat-stage moves fire.'
+                  desc: 'Displays your active Pokémon on the left and opponent on the right, plus 3D HSV Shadow verification and automatic Form ✓ disambiguation. Single-tapping the top-left crest alternates Full HUD <-> Compact HUD; holding for 2.0s toggles Log-Only Stealth Mode; idle bars keep 📊 Battle Log handy.'
                 },
                 {
                   step: 'Row 2 • Active Matchup & Synchronized Swap Timers',
                   badge: 'Swap: 12s | Opp: 2s + Single 80ms Haptic Pulse',
-                  desc: 'Tracks both players’ 45-second switch clocks independently. When the opponent’s switch clock drops below 5 seconds, your phone triggers a single 80ms haptic vibration pulse so you never get caught off-guard by a sudden snipe.'
+                  desc: 'Tracks both 45-second switch clocks independently and optionally pulses once below 5s so sudden snipes never surprise you.'
                 },
                 {
-                  step: 'Row 3 • 3×3 Asymmetric 9-Shield Matchup Matrix',
-                  badge: '0S / 1S / 2S Colored Dots Across All 3v3 Slots',
-                  desc: 'Shows how all 3 of your Pokémon perform against each revealed opponent Pokémon across 0-shield, 1-shield, and 2-shield scenarios (Green = Win, Grey = Neutral, Red = Loss). For unrevealed opponent slots, displays live Backline Predictor probabilities.'
+                  step: 'Rows 3 & 4 • Gradual 3-Tier Damage Progression & Leak Mini-Wave',
+                  badge: 'Full % (Opt-In Up to 1 Set/Day Free) -> ● Dots -> Counts Only',
+                  desc: 'Stage 1 (Full %: can be enabled for up to 1 set/day on Free, unlimited $2+) pairs exact % damage across all 3 slots with Move Timing (Lead Leak Mini-Wave) to teach matchups fast before turning off back to ● Dots until re-enabled the next day; Stage 2 (● Colored Dots, unlimited Free) and Stage 3 (Counts Only) turn Move Timing off to drop the training wheels.'
                 },
                 {
-                  step: 'Rows 4 & 5 • Turn-Exact Move Pacing, Live Breakpoints & Stage Damage',
-                  badge: '⚡BP+1 / 🛡️BLK-1 • Raw-Pulse Cadence ✓ • Double 80ms Haptic',
-                  desc: 'Shows fast moves remaining until each charged attack is ready, confirms opponent fast moves via Raw HP-Pulse Turn Cadence (✓), narrows opponent IVs from Observed CP to surface live ⚡BP+1 / 🛡️BLK-1 fast-move breakpoints & bulkpoints, and computes exact damage percentages across all 3 slots—automatically scaled for Shadow 1.2x multipliers and live [-4..+4] Attack/Defense buffs and debuffs.'
+                  step: 'Row 5 • Optional Neutral 2-Line Pacing & Backline Strip ($2+)',
+                  badge: '🎯 Pace Line & 🔮 Backline • No Live Macro Advice',
+                  desc: 'Opt-in ($2+ Supporter & Alumni) bottom/top strip shows factual safe-farm countdowns, optimal throw reminders in active leaks (🎯 Pace Line), estimated opponent backline cores (🔮 Backline), and incoming 🛡️ Shield Call Card damage estimates — without live strategic telling.'
                 },
                 {
-                  step: 'Row 6 • 2-Line 4-Pillar AI Tactical Coach & Shield Verdict',
-                  badge: 'Bottom (Default) or Top HUD Placement',
-                  desc: 'Line 1 gives your immediate micro action (e.g., "[SHIELD] TANK (0S) -> Twister IN 2F • Survives at 64% HP" or "1 LAST FAST -> THROW RoTime NOW!"). Line 2 shows live Backline Predictions ("Back: ZAC-C 22% PAL-O 15%") and opponent bench HP/Energy ledgers.'
+                  step: 'Post-Battle • Daily Deep Dive Summary Card & Inline What-If',
+                  badge: '1st Meaningful Battle/Day Free (WIN/LOSS >=12% or >=2T)',
+                  desc: 'As soon as a battle ends, the compact Summary Card plots your 3-Line Win-Prob sparkline, Gold What-If alternative branches, S–D Timing Grade, and actionable bullets — plus 1-tap 📊 Battle Log & Cloud DVR upload.'
                 },
                 {
-                  step: '1-Battle Hardware DVR (REC 1) & Post-Battle Flagging',
-                  badge: 'Zero-Lag 544×1184 H.264 + Frame Trace',
-                  desc: 'Enable "Show 1-Battle DVR Button" in Settings or Always-On DVR. After any battle, tap 🚩 Flag Issue to upload the synchronized video + frame trace to dvr.silphscopepvp.com and share a /watch/:shareId link!'
-                },
-                {
-                  step: 'Tournament Compliance • Competitive Log-Only Stealth Mode',
+                  step: 'Tournament Compliance • Log-Only Stealth Mode',
                   badge: '100% Invisible HUD • 0 Haptics • Headless Auto-Log & DVR',
-                  desc: 'Fully compliant with strict Play! Pokémon and Show 6 tournament & referee guidelines. When activated (via Settings or 2.0s crest hold), all floating HUD elements are completely hidden (View.GONE) and haptic vibrations are silenced during live matches. SilphScope continues running headless vision, OCR, and hardware H.264 DVR + _deep_trace.jsonl in the background, automatically logging full 3v3 teams and syncing post-match for between-round coaching, matchup review, and VOD analysis.'
+                  desc: 'Activate via Settings or 2.0s crest hold: all floating HUD views become View.GONE and haptics go silent during play while background capture records clean H.264 video + _deep_trace.jsonl for post-set coaching.'
                 }
               ].map((item) => (
                 <div
@@ -2842,17 +3050,17 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
           SUBPAGE 3: DEEP-DIVE COMPARISONS & COMBAT MATH ('compare')
          ===================================================================== */}
       {activeSubpage === 'compare' && (
-        <main className="flex-1 max-w-6xl w-full mx-auto px-4 py-8 sm:py-12 space-y-10">
+        <main className="relative z-10 flex-1 max-w-6xl w-full mx-auto px-4 py-8 sm:py-12 space-y-10">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 pb-6">
             <div>
               <div className="text-xs font-extrabold uppercase tracking-wider text-amber-300">
-                ⚔️ Side-by-Side Feature &amp; Math Comparison
+                ⚔️ Side-by-Side Feature &amp; Coaching Comparison
               </div>
               <h1 className="text-2xl sm:text-4xl font-black text-white mt-1">
                 SilphScope PvP vs. PvPoke &amp; GOBattleLog
               </h1>
               <p className="text-xs sm:text-sm text-slate-300 mt-1 max-w-3xl">
-                See how SilphScope combines live in-game vision, personal ELO-adaptive team synthesis, and objective skill analytics—while remaining 100% compatible with GOBattleLog exports.
+                See how SilphScope combines retroactive DVR coaching, gradual skill-progression tooling, and recency-weighted ELO meta analysis — while staying 100% compatible with free GOBattleLog exports.
               </p>
             </div>
             <button
@@ -2865,16 +3073,20 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <img
-              src={`${import.meta.env.BASE_URL}screenshots/silphscope_vs_pvpoke_teambuilder.jpg`}
-              alt="SilphScope vs PvPoke Team Builder"
-              className="rounded-2xl border border-teal-400/40 w-full h-auto"
-            />
-            <img
-              src={`${import.meta.env.BASE_URL}screenshots/silphscope_vs_gobattlelog_analytics.jpg`}
-              alt="SilphScope vs GOBattleLog Analytics"
-              className="rounded-2xl border border-amber-400/40 w-full h-auto"
-            />
+            <div className="mk-media-preserve rounded-2xl overflow-hidden border border-teal-400/40">
+              <img
+                src={`${import.meta.env.BASE_URL}screenshots/silphscope_vs_pvpoke_teambuilder.jpg`}
+                alt="SilphScope vs PvPoke Team Builder"
+                className="w-full h-auto block"
+              />
+            </div>
+            <div className="mk-media-preserve rounded-2xl overflow-hidden border border-amber-400/40">
+              <img
+                src={`${import.meta.env.BASE_URL}screenshots/silphscope_vs_gobattlelog_analytics.jpg`}
+                alt="SilphScope vs GOBattleLog Analytics"
+                className="w-full h-auto block"
+              />
+            </div>
           </div>
 
           {/* Comprehensive Feature Matrix Table */}
@@ -2894,20 +3106,38 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
               <tbody className="divide-y divide-slate-800/70">
                 {[
                   [
+                    'Post-Match Retroactive Coaching (3-Line Win-Prob Curve, What-If & S–D Timing)',
+                    '✅ Auto Daily Deep Dive Free + Unlimited Pro / VIP',
+                    'Manual 1v1 Setup Only',
+                    '❌ None'
+                  ],
+                  [
+                    'Auto Strategy Playbook & All-Time Recency-Weighted ELO Meta',
+                    '✅ All-Time Weighted Toward Latest 25 Battles + Built IV Filter',
+                    'Static Theoretical Rankings Only',
+                    'Crowd Scrubbed Charts ($5–$20/mo)'
+                  ],
+                  [
                     'Synchronized H.264 Battle DVR + Web Replay Theater',
                     '✅ 15/30 FPS DVR + dvr.silphscopepvp.com',
                     '❌ None',
                     '❌ None'
                   ],
                   [
-                    'Tournament-Compliant Log-Only Stealth Mode (0 HUD / 0 Haptics + Headless DVR & Auto-Log)',
+                    'Tournament-Compliant Log-Only Stealth Mode (0 HUD / 0 Haptics + Headless DVR)',
                     '✅ Built-In & Free Across All Tiers',
                     '—',
                     '—'
                   ],
                   [
+                    'Gradual 3-Tier HUD Progression (Full % -> ● Dots -> Counts Only)',
+                    '✅ Opt-In Full % (Up to 1 Set/Day) + Unlimited Dots & Counts Free',
+                    '❌ Web-Only',
+                    '❌ Web-Only'
+                  ],
+                  [
                     'Automatic OCR Battle Logging (No Manual Typing)',
-                    '✅ Automatic 3v3 + Moves + HP%',
+                    '✅ Automatic 3v3 + Moves + HP% (Android)',
                     '❌ None',
                     '❌ Manual Entry Required'
                   ],
@@ -2924,32 +3154,14 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                     '❌ Win/Loss Count Only'
                   ],
                   [
-                    'Post-Battle Move-Timing Grade (S–D), Win-Prob Curve & What-If Sandbox',
-                    '✅ Auto-Graded Per Battle & 5-Battle Set + 1-Click Sim Hydration',
-                    'Manual 1v1 Setup Only',
+                    '5-Battle Set Highlight Reels (/watch/set) & 14-Day External Coach Review Links',
+                    '✅ Built-In (VIP / Coach)',
+                    '❌ None',
                     '❌ None'
-                  ],
-                  [
-                    'ELO-Adaptive Anti-Meta Team Builder',
-                    '✅ Fuses Personal Logs (70%) + PvPoke (30%)',
-                    'Static Theoretical Rankings Only',
-                    'Crowd Scrubbed Charts ($5–$20/mo)'
-                  ],
-                  [
-                    'Real-Time Multi-Stage Buff/Debuff Damage Math',
-                    '✅ Live [-4..+4] Atk/Def Scaling',
-                    'Static Sandbox Only',
-                    '❌ None'
-                  ],
-                  [
-                    'Optional Semi-Transparent Android HUD (Adjustable Transparency)',
-                    '✅ 100% Free Forever',
-                    '❌ Web-Only',
-                    '❌ Web-Only'
                   ],
                   [
                     'Cost',
-                    '✅ $0 Free • $2 Lifetime Supporter • $2/mo eff. Pro',
+                    '✅ $0 Free (Daily Deep Dive) • $2 Lifetime Supporter • $2/mo eff. Pro',
                     '$0 (Ad-Supported Web)',
                     '$5/mo – $20/mo Subscription'
                   ]
@@ -2969,7 +3181,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
 
       {/* SUBPAGE: CLOUD DVR REPLAY VAULT (DEFAULT VIEW ON LAUNCH) */}
       {activeSubpage === 'vault' && (
-        <main className="flex-1 max-w-7xl mx-auto px-4 py-4 w-full space-y-4 animate-fadeIn">
+        <main className="relative z-10 flex-1 max-w-7xl mx-auto px-4 py-4 w-full space-y-4 animate-fadeIn">
           {/* Copied Feedback Toast */}
           {copiedMsg && (
             <div className="fixed bottom-6 right-6 z-50 px-4 py-2.5 rounded-xl bg-teal-400 text-slate-950 font-black text-xs shadow-2xl flex items-center gap-2 border border-teal-300 animate-bounce">
@@ -3476,7 +3688,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                                   type="button"
                                   onClick={() =>
                                     copyToClipboard(
-                                      item.shareUrl || `https://dvr.silphscopepvp.com/watch/${item.shareId}`,
+                                      ensureDefaultWatchUrl(item.shareUrl || `https://dvr.silphscopepvp.com/watch/${item.shareId}`),
                                       'Replay link'
                                     )
                                   }
@@ -3593,15 +3805,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
               className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-teal-300 font-bold text-xs transition cursor-pointer flex items-center gap-1.5"
             >
               <span>🏠</span>
-              <span>Overview &amp; Features</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onSelectSubpage('live')}
-              className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-cyan-500/40 text-cyan-300 font-bold text-xs transition cursor-pointer flex items-center gap-1.5"
-            >
-              <span>📡</span>
-              <span>Live View (Coming Soon)</span>
+              <span>Overview &amp; Coaching</span>
             </button>
             <button
               type="button"
@@ -3609,7 +3813,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
               className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 font-bold text-xs transition cursor-pointer flex items-center gap-1.5"
             >
               <span>📖</span>
-              <span>How to Use HUD</span>
+              <span>Field Manual &amp; Progression</span>
             </button>
             <button
               type="button"
@@ -3617,335 +3821,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
               className="px-4 py-2 rounded-xl bg-amber-400/20 hover:bg-amber-400/30 border border-amber-400/40 text-amber-300 font-black text-xs transition cursor-pointer flex items-center gap-1.5"
             >
               <span>⚔️</span>
-              <span>Launch PC Companion</span>
-            </button>
-          </div>
-        </main>
-      )}
-
-      {/* SUBPAGE: LIVE VIEW (COMING SOON) - SECONDARY SCREEN BATTLE HUD */}
-      {activeSubpage === 'live' && (
-        <main className="flex-1 max-w-7xl mx-auto px-4 py-8 w-full space-y-8 animate-fadeIn">
-          {/* Header Strip */}
-          <div className="space-y-3">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-black tracking-wider uppercase border border-cyan-400/40 bg-cyan-400/10 text-cyan-300">
-              <span>📡 DUAL-SCREEN BATTLE HUD</span>
-              <span className="text-slate-500">•</span>
-              <span className="text-amber-300 font-extrabold px-2 py-0.5 rounded-full bg-amber-400/20 border border-amber-400/40">
-                COMING SOON
-              </span>
-              <span className="text-slate-500">•</span>
-              <span className="text-teal-300">IPAD &amp; IPHONE READY</span>
-            </div>
-            <h1 className="text-3xl sm:text-4xl lg:text-5xl font-black text-white tracking-tight leading-tight">
-              SilphScope Live View{' '}
-              <span
-                style={{
-                  background: 'linear-gradient(90deg, var(--mk-accent) 0%, var(--mk-text) 50%, var(--mk-accent2) 100%)',
-                  WebkitBackgroundClip: 'text',
-                  WebkitTextFillColor: 'transparent'
-                }}
-              >
-                (Coming Soon).
-              </span>
-            </h1>
-            <p className="text-sm sm:text-base text-slate-300 max-w-3xl leading-relaxed">
-              Upcoming feature in active development: Stream live combat telemetry from your Android battle phone directly to your iPad, iPhone, Mac, PC, or secondary tablet over zero-lag WebSocket. Test the interactive preview below to see how the secondary HUD will look on your desk!
-            </p>
-          </div>
-
-          {/* iPad / iPhone PWA Callout */}
-          <div
-            className="p-5 rounded-2xl border shadow-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4"
-            style={{
-              backgroundColor: 'rgba(var(--mk-card-rgb), 0.85)',
-              borderColor: 'var(--mk-border)'
-            }}
-          >
-            <div className="flex items-start sm:items-center gap-3">
-              <span className="text-3xl">📱</span>
-              <div>
-                <div className="font-black text-sm text-white">
-                  Pro Setup for iPad &amp; iPhone Users
-                </div>
-                <div className="text-xs text-slate-300 mt-0.5">
-                  Tap <strong>Share (⎋)</strong> &rarr; <strong>Add to Home Screen (⊞)</strong> in Safari to install <strong>SilphScope DVR</strong> and dock this HUD edge-to-edge on your tablet stand with zero URL bars.
-                </div>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={handleInstallClick}
-              className="px-3.5 py-2 rounded-xl font-bold text-xs bg-teal-400 text-slate-950 hover:bg-teal-300 transition flex-shrink-0 cursor-pointer shadow"
-            >
-              📲 Install SilphScope DVR
-            </button>
-          </div>
-
-          {/* Connection & Live Simulation Card */}
-          <div
-            className="p-6 rounded-2xl border shadow-xl space-y-4"
-            style={{ backgroundColor: 'var(--mk-card)', borderColor: 'var(--mk-border)' }}
-          >
-            <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-              <div>
-                <div className="text-xs font-mono font-bold text-slate-400 uppercase tracking-wider">
-                  Upcoming Feature Preview • Live Stream Simulation
-                </div>
-                <div className="flex items-center gap-3 mt-1">
-                  <span className="font-mono text-xl sm:text-2xl font-black text-teal-300 tracking-wider">
-                    {streamCode}
-                  </span>
-                  <span
-                    className={`px-2.5 py-0.5 rounded-full text-xs font-black border ${
-                      isLiveConnected
-                        ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 animate-pulse'
-                        : isSimulatingLive
-                        ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                        : 'bg-slate-800 text-amber-300 border-amber-400/40'
-                    }`}
-                  >
-                    {isLiveConnected
-                      ? '🟢 Connected to Host (11ms)'
-                      : isSimulatingLive
-                      ? `🟡 Interactive Preview Active (Turn ${simTurn})`
-                      : '⏳ Coming Soon • Interactive Preview'}
-                  </span>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2 flex-wrap">
-                <button
-                  type="button"
-                  onClick={() => setIsSimulatingLive(!isSimulatingLive)}
-                  className={`px-4 py-2.5 rounded-xl font-black text-xs border transition cursor-pointer flex items-center gap-2 ${
-                    isSimulatingLive
-                      ? 'bg-amber-400 text-slate-950 border-amber-400 shadow-lg'
-                      : 'bg-slate-800 text-amber-300 border-amber-400/40 hover:bg-slate-700'
-                  }`}
-                >
-                  <span>⚡</span>
-                  <span>{isSimulatingLive ? 'Pause Interactive Demo' : '▶️ Test Live View Simulation'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setIsLiveConnected(!isLiveConnected)}
-                  className="px-4 py-2.5 rounded-xl font-bold text-xs bg-teal-400/20 text-teal-300 border border-teal-400/40 hover:bg-teal-400/30 transition cursor-pointer"
-                >
-                  {isLiveConnected ? 'Disconnect' : 'Connect Android Host'}
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {/* Interactive Simulated Live Tactical HUD Stage */}
-          <div
-            className="mk-media-preserve rounded-3xl border-2 overflow-hidden shadow-2xl relative"
-            style={{
-              borderColor: 'var(--mk-accent)',
-              boxShadow: '0 20px 50px rgba(0, 0, 0, 0.7), 0 0 30px rgba(var(--mk-accent-rgb), 0.15)'
-            }}
-          >
-            {/* Arena Top Bar */}
-            <div className="p-3 bg-slate-950/90 border-b border-slate-800 flex items-center justify-between text-xs font-mono font-bold">
-              <div className="flex items-center gap-2 text-teal-300">
-                <span className="w-2.5 h-2.5 rounded-full bg-teal-400 animate-ping"></span>
-                <span>SILPHSCOPE SECONDARY DISPLAY • ADJUSTABLE TRANSPARENCY</span>
-              </div>
-              <div className="text-slate-400">
-                Turn {simTurn} • {(simTurn * 0.5).toFixed(1)}s • 1 Turn = 0.5s
-              </div>
-            </div>
-
-            {/* Stadium Visual Stage */}
-            <div
-              className="p-6 relative min-h-[460px] flex flex-col justify-between"
-              style={{
-                background:
-                  'radial-gradient(circle at 50% 30%, rgba(var(--mk-accent-rgb), 0.15) 0%, transparent 60%), linear-gradient(180deg, #050810 0%, #0B1526 50%, #050810 100%)'
-              }}
-            >
-              {/* Top Mirrored HUD Header */}
-              <div
-                className="p-4 rounded-2xl border backdrop-blur-md transition-all shadow-xl"
-                style={{
-                  backgroundColor: 'rgba(8, 17, 32, 0.65)',
-                  borderColor: 'rgba(var(--mk-accent-rgb), 0.4)'
-                }}
-              >
-                <div className="grid grid-cols-12 gap-3 items-center">
-                  {/* User Active Pokémon Slot */}
-                  <div className="col-span-5 space-y-1.5">
-                    <div className="flex items-center justify-between text-xs">
-                      <div className="font-black text-white flex items-center gap-1.5">
-                        <span>✨ Dialga (Origin)</span>
-                        <span className="font-mono text-teal-300 text-[11px]">CP 1489</span>
-                      </div>
-                      <span className="font-mono font-extrabold text-teal-300">
-                        {Math.max(15, 100 - simTurn * 2)}%
-                      </span>
-                    </div>
-                    {/* HP Bar */}
-                    <div className="w-full h-3 rounded-full bg-slate-900 overflow-hidden border border-slate-700">
-                      <div
-                        className="h-full bg-gradient-to-r from-emerald-500 to-teal-400 transition-all duration-300"
-                        style={{ width: `${Math.max(15, 100 - simTurn * 2)}%` }}
-                      ></div>
-                    </div>
-                    {/* Energy Bar & Shields */}
-                    <div className="flex items-center justify-between text-[11px] font-mono">
-                      <span className="text-amber-300 font-extrabold">
-                        ⚡ {Math.min(100, (simTurn * 5) % 100)}E / 65E (RoTime)
-                      </span>
-                      <span className="text-cyan-300">🛡️ 🛡️</span>
-                    </div>
-                  </div>
-
-                  {/* Center Matchup Scale */}
-                  <div className="col-span-2 text-center">
-                    <div className="font-black text-sm text-teal-300">VS</div>
-                    <div className="text-[10px] font-mono text-slate-400">R: 584</div>
-                  </div>
-
-                  {/* Opponent Active Pokémon Slot */}
-                  <div className="col-span-5 space-y-1.5">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-mono font-extrabold text-amber-300">
-                        {Math.max(20, 95 - simTurn * 1.8)}%
-                      </span>
-                      <div className="font-black text-white flex items-center gap-1.5">
-                        <span className="font-mono text-slate-400 text-[11px]">CP 1494</span>
-                        <span>Clodsire</span>
-                      </div>
-                    </div>
-                    {/* HP Bar */}
-                    <div className="w-full h-3 rounded-full bg-slate-900 overflow-hidden border border-slate-700">
-                      <div
-                        className="h-full bg-gradient-to-r from-amber-400 to-rose-500 transition-all duration-300"
-                        style={{ width: `${Math.max(20, 95 - simTurn * 1.8)}%` }}
-                      ></div>
-                    </div>
-                    {/* Energy Bar & Shields */}
-                    <div className="flex items-center justify-between text-[11px] font-mono">
-                      <span className="text-cyan-300">🛡️ 🛡️</span>
-                      <span className="text-rose-400 font-extrabold">
-                        ⚡ {Math.min(100, ((simTurn + 8) * 4) % 100)}E / 55E (Earthquake)
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* 4-Pillar AI Tactical Recommendations Banner */}
-              <div
-                className="my-6 p-4 rounded-2xl border backdrop-blur-md space-y-2"
-                style={{
-                  backgroundColor: 'rgba(8, 17, 32, 0.75)',
-                  borderColor: 'rgba(var(--mk-accent2-rgb), 0.45)',
-                  boxShadow: '0 0 20px rgba(var(--mk-accent2-rgb), 0.1)'
-                }}
-              >
-                <div className="flex items-center justify-between text-xs font-black">
-                  <div className="flex items-center gap-2 text-amber-300">
-                    <span className="animate-pulse">⚠️</span>
-                    <span>PILLAR 3 MOVE PACING: BLINK_1_FAST</span>
-                  </div>
-                  <span className="text-slate-400 font-mono text-[11px]">Sneak Window: SAFE (1T mon)</span>
-                </div>
-                <div className="text-xs text-white leading-relaxed font-semibold">
-                  Opponent reaches <strong>Earthquake (55E)</strong> in 1 fast move. Throw <strong>Roar of Time (65E) NOW</strong> to secure CMP advantage before window closes.
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-slate-800 text-[11px] font-mono">
-                  <div className="text-teal-300">
-                    🛡️ <strong>Pillar 4 Verdict:</strong> SHIELD! Unshielded deals 84% (KO). Shielded deals 1 HP.
-                  </div>
-                  <div className="text-cyan-300 sm:text-right">
-                    🔮 <strong>Pillar 1 Backline:</strong> Feraligatr 54% • Mandibuzz 31% • Drapion 15%
-                  </div>
-                </div>
-              </div>
-
-              {/* Bottom Asymmetric 9-Shield Matrix Mini-HUD */}
-              <div
-                className="p-3.5 rounded-2xl border backdrop-blur-md flex flex-col sm:flex-row items-center justify-between gap-3 text-xs"
-                style={{
-                  backgroundColor: 'rgba(8, 17, 32, 0.65)',
-                  borderColor: 'rgba(var(--mk-accent-rgb), 0.3)'
-                }}
-              >
-                <div className="flex items-center gap-2">
-                  <span className="font-bold text-teal-300">Asymmetric 9-Shield Rating:</span>
-                  <span className="px-2 py-0.5 rounded-md bg-teal-400/20 text-teal-300 font-mono font-black">
-                    584 (Favorable)
-                  </span>
-                </div>
-                <div className="flex items-center gap-3 font-mono text-[11px] text-slate-300">
-                  <span>0S: 512</span>
-                  <span>1S: 584</span>
-                  <span>2S: 620</span>
-                  <span className="text-amber-300 font-bold">Safe-Swap: Tinkaton (+14% win)</span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* 3-Step Setup Instructions */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {[
-              {
-                step: '1',
-                title: 'Enable Relay on Android',
-                desc: 'Open SilphScope Settings on your Android phone and toggle "Live View Webcast Relay" ON. Note your broadcast pairing code.'
-              },
-              {
-                step: '2',
-                title: 'Open or Install SilphScope DVR',
-                desc: 'Open silphscopepvp.com/?view=live on Safari or Chrome, tap Share -> Add to Home Screen to dock SilphScope DVR on your desk stand.'
-              },
-              {
-                step: '3',
-                title: 'Zero Latency Combat Math',
-                desc: 'Enjoy live turn pacing, shield survival verdict, and backline prediction on your secondary screen while playing!'
-              }
-            ].map((s) => (
-              <div
-                key={s.step}
-                className="p-5 rounded-2xl border bg-[#0E1B2E] border-[#19304E] space-y-2"
-              >
-                <div className="w-7 h-7 rounded-lg bg-teal-400/20 border border-teal-400/40 text-teal-300 font-black text-xs flex items-center justify-center">
-                  {s.step}
-                </div>
-                <h3 className="font-black text-sm text-white">{s.title}</h3>
-                <p className="text-xs text-slate-300 leading-relaxed">{s.desc}</p>
-              </div>
-            ))}
-          </div>
-
-          {/* Quick Subpage Transition Hub */}
-          <div className="pt-6 border-t border-slate-800 flex flex-wrap items-center justify-center gap-3">
-            <button
-              type="button"
-              onClick={() => onSelectSubpage('vault')}
-              className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-teal-500/40 text-teal-300 font-black text-xs transition cursor-pointer flex items-center gap-1.5"
-            >
-              <span>🎬</span>
-              <span>Back to DVR Vault</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onSelectSubpage('home')}
-              className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 font-bold text-xs transition cursor-pointer flex items-center gap-1.5"
-            >
-              <span>🏠</span>
-              <span>Feature Overview</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onLaunchWebApp('presets')}
-              className="px-4 py-2 rounded-xl bg-amber-400/20 hover:bg-amber-400/30 border border-amber-400/40 text-amber-300 font-black text-xs transition cursor-pointer flex items-center gap-1.5"
-            >
-              <span>⚔️</span>
-              <span>PC Companion</span>
+              <span>Open SilphScope Companion</span>
             </button>
           </div>
         </main>
@@ -3972,6 +3848,8 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
           {/* Full-Screen Replay Stage */}
           {(() => {
             const watchParams = new URLSearchParams();
+            watchParams.set('lg', 'between_lead');
+            watchParams.set('ec', '0');
             try {
               const rawShare = String(selectedWatchReplay.shareUrl || '');
               const qIdx = rawShare.indexOf('?');
@@ -4226,7 +4104,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
 
       {/* Footer */}
       <footer
-        className="border-t py-8 px-4 mt-12 text-xs"
+        className="relative z-10 border-t py-8 px-4 mt-12 text-xs"
         style={{ backgroundColor: activeTheme.bgHex, borderColor: activeTheme.borderHex, color: activeTheme.textSecondaryHex }}
       >
         <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4">

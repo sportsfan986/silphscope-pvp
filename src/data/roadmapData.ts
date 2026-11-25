@@ -23,9 +23,23 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v9.00',
+    codename: 'Retroactive Coaching, Opt-In Gradual Training Wheels & SilphScope Companion Homepage',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Shifts SilphScope PvP to Retroactive Coaching & gradual skill progression with the Marketing & Coaching homepage live as the default `/` route, makes Free Tier 1 Full % opt-in up to 1 set/day (turning off back to Colored Dots until re-enabled tomorrow), adds top-anchored 50% translucent showcase media and Stage 3 Opponent-Only Compact HUD, defaults replay share links to lg=between_lead, eliminates background watermark image bleed-through, and fixes desktop Team Editor scrolling plus bare-v update alerts.',
+    icon: '🎓',
+    accentColor: '#2DD4BF',
+    highlights: [
+      'Marketing Homepage Default (/) & SilphScope Companion Rebrand (App.tsx, MarketingWebsite.tsx, worker.mjs, index.html): Launches the Retroactive Coaching landing page at root / alongside all-time recency-weighted meta wording and removes legacy Web Simulator & Live View placeholders',
+      'Free Opt-In Tier 1 Full % & Entitlement Alignment (OverlayService.kt, MainActivity.kt, battleQuality.ts, worker.mjs): Caps Free Tier 1 Full % at 1 opt-in set/day before turning back off to ● Colored Dots until re-enabled the next day, and synchronizes Daily Deep Dive, Common Leads, Playbook, and Alumni rules',
+      'Top-Anchored 50% Translucent Media, Zero Watermark Bleed & lg=between_lead Defaults (MarketingWebsite.tsx, worker.mjs, GitHubCloudSync.kt): Fixes z-index image isolation, Stage 3 Opp-Only Compact HUD progression media, top-overlay DVR trailers, and default ?lg=between_lead share parameters',
+      'Desktop Team Editor Scroll & Update-Check Version Fixes (App.tsx, MainActivity.kt, worker.mjs): Sticky header/footer modal scrolling on desktop viewports and full tagName/versionName resolution for update prompts'
+    ]
+  },
+  {
     version: 'v8.41',
     codename: 'Live Opponent & Player Energy Accuracy, AFK/100E Overfarm Guard, Coach Swap-Lock Fixes & Vision Polish',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Restricts the no-click AFK pause filter to slower heavy fast moves with deferred energy restore and 1t/2t active-combat fallback, fixes pre-throw circle-drain energy drops and Tier S/A secondary circle stepping (Keldeo), adds AFK carry-over and 100E overfarm guards, fixes Coach switch-lock/self-swap/fainted-bench counterfactuals, and ships Shadow VFX cooldown, 1v1 KO bench strip, and zoom Rule 4 fixes.',
     icon: '🔋',

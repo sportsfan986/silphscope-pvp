@@ -454,6 +454,7 @@ private val SYNCABLE_STRING_PREF_KEYS: List<String> = listOf(
     OverlayService.PREFS_KEY_HUD_DAMAGE_DISPLAY_MODE,
     OverlayService.PREFS_KEY_SHIELD_CARD_DAMAGE_MODE,
     OverlayService.PREFS_KEY_LEAK_GRAPH_PLACEMENT,
+    OverlayService.PREFS_KEY_FREE_DAILY_SPOTLIGHT_MAP,
     "opp_count_mode",
     "app_combat_mode"
 )
@@ -4057,10 +4058,12 @@ internal fun OverlayService.Companion.syncCloudReplayListBlocking(
                 if (bId.isBlank() || sId.isBlank()) continue
                 val issueNoteStr = obj.get("userIssueNote")?.takeIf { !it.isJsonNull }?.asString?.trim().orEmpty()
                 val isFlaggedBool = (obj.get("manuallyFlagged")?.takeIf { !it.isJsonNull }?.asBoolean ?: false) || issueNoteStr.isNotEmpty()
+                val rawShareUrl = obj.get("shareUrl")?.asString ?: "$CLOUDFLARE_TELEMETRY_WORKER_URL/watch/$sId"
+                val finalShareUrl = if (rawShareUrl.contains("lg=")) rawShareUrl else if (rawShareUrl.contains("?")) "$rawShareUrl&lg=between_lead" else "$rawShareUrl?lg=between_lead"
                 map[bId] = OverlayService.Companion.ReplayVaultEntryMeta(
                     battleId = bId,
                     shareId = sId,
-                    shareUrl = obj.get("shareUrl")?.asString ?: "$CLOUDFLARE_TELEMETRY_WORKER_URL/watch/$sId",
+                    shareUrl = finalShareUrl,
                     videoStreamUrl = obj.get("videoStreamUrl")?.asString ?: "$CLOUDFLARE_TELEMETRY_WORKER_URL/v1/replays/stream/$sId/video.mp4",
                     traceStreamUrl = obj.get("traceStreamUrl")?.asString ?: "$CLOUDFLARE_TELEMETRY_WORKER_URL/v1/replays/stream/$sId/trace.jsonl",
                     isPinned = obj.get("isPinned")?.asBoolean ?: false,
@@ -4187,7 +4190,8 @@ internal fun OverlayService.Companion.uploadBattleReplayToR2VaultIfUnlockedBlock
                     if (resp.isSuccessful) {
                         val root = JsonParser.parseString(bodyStr).asJsonObject
                         val shareId = root.get("shareId")?.asString.orEmpty()
-                        val shareUrl = root.get("shareUrl")?.asString ?: "${OverlayService.CLOUDFLARE_DVR_VAULT_URL}/watch/$shareId"
+                        val rawShareUrl = root.get("shareUrl")?.asString ?: "${OverlayService.CLOUDFLARE_DVR_VAULT_URL}/watch/$shareId"
+                        val shareUrl = if (rawShareUrl.contains("lg=")) rawShareUrl else if (rawShareUrl.contains("?")) "$rawShareUrl&lg=between_lead" else "$rawShareUrl?lg=between_lead"
                         val map = loadReplayVaultMapStatic(prefs, gson)
                         val prevEntry = map[cleanBattleId]
                         val entry = OverlayService.Companion.ReplayVaultEntryMeta(

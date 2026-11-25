@@ -583,7 +583,7 @@ function safeJsonForScript(val) {
 const TIER_PRESETS = {
   free: {
     tier: 'free',
-    label: 'Free / Community (5 Local Videos + 2 ⭐ Local Pins (15 FPS) • GL & ML 1-Team Anti-Meta)',
+    label: 'Free / Community (1 Set/Day Full % -> ● Colored Dots • 1st Meaningful Match Daily Deep Dive • 5 Local Videos + 2 ⭐ Local Pins • GL & ML 1-Team)',
     maxLocalBattles: 5,
     maxLocalPinnedBattles: 2,
     maxRollingBattles: 0,
@@ -602,7 +602,7 @@ const TIER_PRESETS = {
   comp: {
     tier: 'comp',
     isComp: true,
-    label: 'Comp DVR Pass (Temporary • 25 Local + 5 ⭐ Local Pins • 15 Rolling Cloud (30d) • All Metas)',
+    label: 'Comp DVR Pass (30d Promo • Pro Retroactive Coaching + Playbooks + What-If • 25 Local + 5 ⭐ Pins • 15 Rolling Cloud • All Metas • Free Live HUD)',
     maxLocalBattles: 25,
     maxLocalPinnedBattles: 5,
     maxRollingBattles: 15,
@@ -620,7 +620,7 @@ const TIER_PRESETS = {
   },
   supporter: {
     tier: 'supporter',
-    label: 'Lifetime Supporter (Alumni • 🛡️ Shield HUD + 🧠 Compact AI Coach • 25 Local Videos + 5 ⭐ Local Pins (15 FPS) • Core 3 Leagues • Lifetime Logs)',
+    label: 'Lifetime Supporter (Alumni • 🛡️ Shield HUD + 🎯 Pacing & Backline Strip • Unlimited Full % + Common Leads • S–D Timing + Top-1 TP • 25 Local + 5 ⭐ Pins • Core 3 Leagues • Lifetime Logs)',
     maxLocalBattles: 25,
     maxLocalPinnedBattles: 5,
     maxRollingBattles: 0,
@@ -638,7 +638,7 @@ const TIER_PRESETS = {
   },
   base: {
     tier: 'supporter',
-    label: 'Lifetime Supporter (Alumni • 🛡️ Shield HUD + 🧠 Compact AI Coach • 25 Local Videos + 5 ⭐ Local Pins (15 FPS) • Core 3 Leagues • Lifetime Logs)',
+    label: 'Lifetime Supporter (Alumni • 🛡️ Shield HUD + 🎯 Pacing & Backline Strip • Unlimited Full % + Common Leads • S–D Timing + Top-1 TP • 25 Local + 5 ⭐ Pins • Core 3 Leagues • Lifetime Logs)',
     maxLocalBattles: 25,
     maxLocalPinnedBattles: 5,
     maxRollingBattles: 0,
@@ -656,7 +656,7 @@ const TIER_PRESETS = {
   },
   pro: {
     tier: 'pro',
-    label: 'Legend Pro Pass ($3/mo or $6/season • 🛡️ Shield HUD + 🧠 AI Coach • 15 FPS DVR • 50 Local (+10 ⭐) • 50 Cloud / 10 Pinned • All Cups + Alt Moves)',
+    label: 'Legend Pro Pass ($3/mo or $6/season • 🛡️ Shield HUD + 🎯 Pacing & Backline Strip • Playbooks + Custom Notes + What-If • 15 FPS DVR • 50 Local (+10 ⭐) • 50 Cloud / 10 Pinned • All Cups + Alt Moves)',
     maxLocalBattles: 50,
     maxLocalPinnedBattles: 10,
     maxRollingBattles: 50,
@@ -674,7 +674,7 @@ const TIER_PRESETS = {
   },
   vip: {
     tier: 'vip',
-    label: 'VIP / Coach Pass ($5/mo or $10/season • 🎥 30 FPS Smooth DVR • 🛡️ Shield HUD + 🧠 AI Coach • 25–200 Local Slider (+25 ⭐) • 150 Cloud / 25 Pinned • 365d Vault)',
+    label: 'VIP / Coach Pass ($5/mo or $10/season • 🎥 30 FPS Smooth DVR • 🛡️ Shield HUD + 🎯 Pacing & Backline Strip • All Coaching & 5-Battle Set Audits • 25–200 Local Slider (+25 ⭐) • 150 Cloud / 25 Pinned • 365d Vault)',
     maxLocalBattles: 200,
     maxLocalPinnedBattles: 25,
     maxRollingBattles: 150,
@@ -4584,7 +4584,7 @@ async function cloneReplayToFeatured(env, kv, store, options = {}) {
     ok: true,
     featuredId,
     sourceShareId,
-    shareUrl: `https://dvr.silphscopepvp.com/watch/${featuredId}`,
+    shareUrl: `https://dvr.silphscopepvp.com/watch/${featuredId}?lg=between_lead`,
     item: featuredItem,
   };
 }
@@ -6862,14 +6862,20 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
     const rawTrainerName = ${safeJsonForScript(shareInfo.screenName || 'Trainer')};
     const IS_FEATURED_SHARE = String(SHARE_ID || '').startsWith('f_') || String(rawTrainerName || '').toLowerCase() === 'featured';
     const EFFECTIVE_SHARER_TIER = IS_FEATURED_SHARE ? 'vip' : String(SHARE_USER_TIER || 'free').toLowerCase();
-    const HAS_SHARER_TIMING = EFFECTIVE_SHARER_TIER === 'supporter' || EFFECTIVE_SHARER_TIER === 'base' || EFFECTIVE_SHARER_TIER === 'pro' || EFFECTIVE_SHARER_TIER === 'vip';
-    const HAS_SHARER_FULL_COACH = EFFECTIVE_SHARER_TIER === 'pro' || EFFECTIVE_SHARER_TIER === 'vip';
-    let VIEWER_OWN_TIER = ${safeJsonForScript(String(shareInfo.viewerTier || 'free').toLowerCase())};
-    let IS_VIEWER_PRO_OR_VIP = (VIEWER_OWN_TIER === 'pro' || VIEWER_OWN_TIER === 'vip');
-    let CAN_VIEWER_USE_WHATIF = IS_VIEWER_PRO_OR_VIP;
-    let customWatchAnnotations = ${safeJsonForScript(Array.isArray(shareInfo.customAnnotations) ? shareInfo.customAnnotations : [])};
+    const HAS_SHARER_TIMING = EFFECTIVE_SHARER_TIER === 'supporter' || EFFECTIVE_SHARER_TIER === 'base' || EFFECTIVE_SHARER_TIER === 'pro' || EFFECTIVE_SHARER_TIER === 'vip' || EFFECTIVE_SHARER_TIER === 'comp';
+    const HAS_SHARER_FULL_COACH = EFFECTIVE_SHARER_TIER === 'pro' || EFFECTIVE_SHARER_TIER === 'vip' || EFFECTIVE_SHARER_TIER === 'comp';
     const HAS_VALID_REVIEW_TOKEN = ${safeJsonForScript(Boolean(shareInfo.hasValidReviewToken))};
     const ACTIVE_REVIEW_TOKEN = ${safeJsonForScript(String(shareInfo.activeReviewToken || ''))};
+    let VIEWER_OWN_TIER = ${safeJsonForScript(String(shareInfo.viewerTier || 'free').toLowerCase())};
+    let IS_VIEWER_PRO_OR_VIP = (VIEWER_OWN_TIER === 'pro' || VIEWER_OWN_TIER === 'vip');
+    let CAN_VIEWER_USE_WHATIF = Boolean(
+      IS_FEATURED_SHARE ||
+      HAS_VALID_REVIEW_TOKEN ||
+      VIEWER_OWN_TIER === 'pro' ||
+      VIEWER_OWN_TIER === 'vip' ||
+      VIEWER_OWN_TIER === 'comp'
+    );
+    let customWatchAnnotations = ${safeJsonForScript(Array.isArray(shareInfo.customAnnotations) ? shareInfo.customAnnotations : [])};
     const IS_REPLAY_OWNER = ${safeJsonForScript(Boolean(shareInfo.isReplayOwner))};
     let watchCoachAudit = null;
     let isWatchWhatIfOpen = false;
@@ -7383,11 +7389,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       } else if (initParams.has('dko') || initParams.has('dynko')) {
         qs.set('dko', '1');
       }
-      if (watchLeakGraphMode !== 'between_lead') {
-        qs.set('lg', watchLeakGraphMode);
-      } else if (initParams.has('lg')) {
-        qs.set('lg', 'between_lead');
-      }
+      qs.set('lg', watchLeakGraphMode || 'between_lead');
       if (IS_VIEWER_PRO_OR_VIP) {
         if (watchEnergyCursor) {
           qs.set('ec', '1');
@@ -7559,9 +7561,9 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
         if (!res.ok) return;
         const data = await res.json();
         const t = String((data && data.tier) || '').trim().toLowerCase();
-        if (!data || !data.ok || !data.authenticated || (t !== 'pro' && t !== 'vip')) return;
+        if (!data || !data.ok || !data.authenticated || (t !== 'pro' && t !== 'vip' && t !== 'comp')) return;
         VIEWER_OWN_TIER = t;
-        IS_VIEWER_PRO_OR_VIP = true;
+        IS_VIEWER_PRO_OR_VIP = (t === 'pro' || t === 'vip');
         CAN_VIEWER_USE_WHATIF = true;
         try {
           const dom = window.location.hostname.endsWith('silphscopepvp.com') ? '; domain=.silphscopepvp.com' : '';
@@ -10734,7 +10736,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false) {
       } else if (customAnns.length > 0 && autoAnns.length === 0) {
         callout.textContent = (customAnns[0].headline || 'Note') + (customAnns[0].detail ? (' · ' + customAnns[0].detail) : '');
       } else if (autoAnns.length > 0) {
-        callout.textContent = (maxUnlocked === 1 && !HAS_SHARER_TIMING ? '🎁 Set Spotlight: ' : '🎯 Top Moment: ') + autoAnns[0].headline;
+        callout.textContent = (maxUnlocked === 1 && !HAS_SHARER_TIMING ? '🎁 Daily Deep Dive: ' : '🎯 Top Moment: ') + autoAnns[0].headline;
       } else if (maxUnlocked === 0 && infList.length > 0) {
         callout.textContent = '🔒 ' + infList.length + ' Turning Point(s) detected — Unlock in Supporter ($2) / Legend Pro';
       } else if (watchCoachAudit && HAS_SHARER_TIMING && watchCoachAudit.moveTiming.eligibleCount > 0) {
@@ -12359,12 +12361,11 @@ function renderVaultDashboardPage(origin, clientIngestKey) {
         </a>
       </div>
 
-      <!-- DVR Top Banner: Main Site, Companion, Download APK, Live View -->
+      <!-- DVR Top Banner: Main Site, Companion, Download APK -->
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
         <a href="https://silphscopepvp.com/?view=home" class="btn-cta" style="background:var(--card-alt);border:1px solid var(--border);color:var(--text)">🏠 Main Site</a>
         <a href="https://silphscopepvp.com/?view=teams" class="btn-cta" style="background:var(--card-alt);border:1px solid var(--border);color:var(--amber)">⚔️ Companion</a>
         <a href="https://dl.silphscopepvp.com" class="btn-cta btn-cta-download">📱 Download APK</a>
-        <a href="https://silphscopepvp.com/?view=live" class="btn-cta" style="background:var(--card-alt);border:1px solid var(--border);color:var(--accent)">📡 Live View</a>
       </div>
     </div>
   </header>
@@ -13071,8 +13072,10 @@ function renderVaultDashboardPage(origin, clientIngestKey) {
         const isOverriddenPublic = !isPub && vis === 'all';
         const safeBattleIdJs = escJsArg(item.battleId);
         const safeShareIdJs = escJsArg(item.shareId);
-        const safeShareUrl = esc(item.shareUrl || ('/watch/' + encodeURIComponent(item.shareId || '')));
-        const safeShareUrlJs = escJsArg(item.shareUrl || ('/watch/' + encodeURIComponent(item.shareId || '')));
+        const rawShareStr = String(item.shareUrl || ('/watch/' + encodeURIComponent(item.shareId || '')));
+        const defaultShareStr = rawShareStr.indexOf('lg=') >= 0 ? rawShareStr : (rawShareStr + (rawShareStr.indexOf('?') >= 0 ? '&lg=between_lead' : '?lg=between_lead'));
+        const safeShareUrl = esc(defaultShareStr);
+        const safeShareUrlJs = escJsArg(defaultShareStr);
         const highlightSecNum = Number(item.highlightSec) || 0;
         const starControl = isOwner
           ? '<button onclick="togglePin(\\'' + safeBattleIdJs + '\\', ' + (!item.isPinned) + ')" style="padding:7px 10px;font-size:12px;border-color:' + (item.isPinned ? 'var(--amber)' : 'var(--border)') + ';color:' + (item.isPinned ? 'var(--amber)' : 'var(--text)') + ';background:' + (item.isPinned ? 'rgba(var(--amber-rgb),0.18)' : 'var(--card-alt)') + ';box-shadow:' + (item.isPinned ? '0 0 10px rgba(var(--amber-rgb),0.2)' : 'none') + '" title="Starred replays are kept for 365 days">' + (item.isPinned ? '⭐ Starred' : '☆ Star') + '</button>'
@@ -13417,7 +13420,7 @@ async function computeHmacSha256Hex(secret, payload) {
 }
 
 function renderDownloadLandingPage(origin, releaseInfo, apkDownloadUrl) {
-  const ver = escapeHtml(releaseInfo.versionName || 'v8.41');
+  const ver = escapeHtml(releaseInfo.versionName || 'v9.00');
   const size = escapeHtml(releaseInfo.assetSizeMb || '');
   const directHref = escapeHtml(apkDownloadUrl || '?direct=1');
   const dlWatermarkMap = buildWorkerWatermarkSvgMap();
@@ -13738,7 +13741,7 @@ function renderDownloadLandingPage(origin, releaseInfo, apkDownloadUrl) {
       <div class="badge">⚔️ Official Release • ${ver}</div>
       <h1>Download SilphScope PvP</h1>
       <p class="subtitle">
-        Automated Battle DVR, zero-typing 3v3 battle logger, ELO Anti-Meta builder, and an optional semi-transparent overlay with adjustable transparency for Pokémon GO PvP.
+        Retroactive PvP Coaching, progressive damage training, Automated Battle DVR, all-time recency-weighted ELO Anti-Meta builder, and an optional Log-Only Stealth or minimal live reference overlay for Pokémon GO PvP.
       </p>
     </div>
 
@@ -13749,8 +13752,8 @@ function renderDownloadLandingPage(origin, releaseInfo, apkDownloadUrl) {
           <span class="btn-subtext">${size ? size + ' • ' : ''}Direct Signed Build (minSdk 31)</span>
         </a>
         <a href="https://silphscopepvp.com/?view=teams" class="btn-web">
-          <span>⚔️ Open PC &amp; Web Companion</span>
-          <span class="btn-subtext">Zero Install • Team Builder, Logs, Meta &amp; IV Lab</span>
+          <span>⚔️ Open SilphScope Companion</span>
+          <span class="btn-subtext">iOS &amp; Desktop Ready • Team Builder, Logs, Meta &amp; IV Lab</span>
         </a>
       </div>
       <div style="text-align: center; font-size: 12px; color: var(--text-dim);">
@@ -13790,6 +13793,29 @@ function renderDownloadLandingPage(origin, releaseInfo, apkDownloadUrl) {
           <div>
             <div class="trust-title">Open &amp; Verified Security</div>
             <p class="trust-desc">Android Keystore AES-256-GCM encryption, APK Signature Scheme v3 lineage, and verifiable release hashes.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- EXACT REFERENCE MATH + SMART REAL-TIME ESTIMATES -->
+    <div class="trust-section">
+      <div class="trust-header">
+        <span>📐 Exact Game Math + Smart Real-Time Estimates</span>
+      </div>
+      <div class="trust-grid">
+        <div class="trust-item">
+          <div class="trust-icon">⚡</div>
+          <div>
+            <div class="trust-title">Exact Static Math &amp; Alt-Move Warnings</div>
+            <p class="trust-desc">Move-count charts and turn alignments use exact Pokémon GO game math lookups, surfacing both your opponent&apos;s best-guess meta moveset and their riskiest alternate charged move.</p>
+          </div>
+        </div>
+        <div class="trust-item">
+          <div class="trust-icon">🎯</div>
+          <div>
+            <div class="trust-title">Smart Live Estimates + Deterministic Replay Review</div>
+            <p class="trust-desc">Because GBL has lag, dropped frames, fast swaps, and hidden IVs, live HP and energy counters are high-precision estimates paired with frame-by-frame post-match DVR coaching.</p>
           </div>
         </div>
       </div>
@@ -14025,8 +14051,7 @@ export default {
         ],
         shortcuts: [
           { name: 'Cloud DVR Vault', short_name: 'DVR Vault', description: 'Watch battle recordings with an optional semi-transparent replay overlay', url: '/?view=vault', icons: [{ src: '/pwa-icon-192.svg', sizes: '192x192' }] },
-          { name: 'Live View (Coming Soon)', short_name: 'Live View', description: 'Upcoming: Stream live combat telemetry to your tablet or iPhone', url: '/?view=live', icons: [{ src: '/pwa-icon-192.svg', sizes: '192x192' }] },
-          { name: 'Web Battle Simulator', short_name: 'Simulator', description: '3v3 Pokémon GO PvP Battle Simulator & Team Builder', url: '/?view=app', icons: [{ src: '/pwa-icon-192.svg', sizes: '192x192' }] }
+          { name: 'SilphScope Companion', short_name: 'Companion', description: 'Team Builder, Battle Logs, ELO Meta & IV Lab', url: '/?view=teams', icons: [{ src: '/pwa-icon-192.svg', sizes: '192x192' }] }
         ]
       };
       return new Response(JSON.stringify(manifestObj, null, 2), {
@@ -14116,7 +14141,7 @@ self.addEventListener('fetch', (e) => {
           : 'https://api.github.com/repos/sportsfan986/silphscope-pvp/releases/latest';
         const ghHeaders = {
           Accept: 'application/vnd.github+json',
-          'User-Agent': 'SilphScope-PvP-Version-Check/8.41',
+          'User-Agent': 'SilphScope-PvP-Version-Check/9.00',
         };
         if (env.GITHUB_PUBLIC_READ_TOKEN) {
           ghHeaders.Authorization = `Bearer ${env.GITHUB_PUBLIC_READ_TOKEN}`;
@@ -14150,9 +14175,13 @@ self.addEventListener('fetch', (e) => {
         const rawTag = String(release.tag_name || release.name || '').trim();
         const verMatch = rawTag.match(/v?(\d+\.\d+)/i);
         const latestVersion = verMatch ? `v${verMatch[1]}` : rawTag;
+        const versionName = latestVersion.replace(/^v/i, '');
         const versionCode = parseSemanticVersionCode(latestVersion);
         const releaseTitle = String(release.name || latestVersion).trim();
         const publishedAt = release.published_at || null;
+        const releaseNotesUrl = String(
+          release.html_url || 'https://github.com/sportsfan986/silphscope-pvp/releases/latest'
+        ).trim();
         const highlights = extractReleaseHighlightsFromBody(release.body || '', 5);
         return new Response(
           request.method === 'HEAD'
@@ -14161,9 +14190,13 @@ self.addEventListener('fetch', (e) => {
                 {
                   ok: true,
                   latestVersion,
+                  tagName: latestVersion,
+                  tag_name: latestVersion,
+                  versionName,
                   versionCode,
                   releaseTitle,
                   publishedAt,
+                  releaseNotesUrl,
                   highlights,
                   downloadUrl: 'https://dl.silphscopepvp.com/direct',
                 },
@@ -14290,8 +14323,8 @@ self.addEventListener('fetch', (e) => {
         ? `https://github.com/sportsfan986/silphscope-pvp/releases/download/${encodeURIComponent(pinnedTag)}/silphscope-pvp-${encodeURIComponent(pinnedTag)}.apk`
         : 'https://github.com/sportsfan986/silphscope-pvp/releases/latest';
       const releaseInfo = {
-        versionName: 'v8.41',
-        releaseTitle: 'SilphScope PvP v8.41',
+        versionName: 'v9.00',
+        releaseTitle: 'SilphScope PvP v9.00',
         publishedAt: '',
         assetSizeMb: '',
       };
@@ -14391,7 +14424,7 @@ self.addEventListener('fetch', (e) => {
       });
     }
 
-    // 0a-2. Marketing Website & Web Simulator Edge Proxy on `silphscopepvp.com` / `www.silphscopepvp.com`
+    // 0a-2. Marketing Website & SilphScope Companion Edge Proxy on `silphscopepvp.com` / `www.silphscopepvp.com`
     if (
       isGetOrHead &&
       isMainMarketingHost &&
@@ -14404,12 +14437,19 @@ self.addEventListener('fetch', (e) => {
       const isHtmlRoute =
         cleanRelPath === '/' ||
         cleanRelPath === '/index.html' ||
+        cleanRelPath === '/home' ||
+        cleanRelPath === '/vault' ||
         cleanRelPath === '/guide' ||
         cleanRelPath === '/compare' ||
         cleanRelPath === '/app' ||
         cleanRelPath.endsWith('.html');
       const targetGhUrl =
-        cleanRelPath === '/' || cleanRelPath === '/guide' || cleanRelPath === '/compare' || cleanRelPath === '/app'
+        cleanRelPath === '/' ||
+        cleanRelPath === '/home' ||
+        cleanRelPath === '/vault' ||
+        cleanRelPath === '/guide' ||
+        cleanRelPath === '/compare' ||
+        cleanRelPath === '/app'
           ? 'https://sportsfan986.github.io/silphscope-pvp/index.html'
           : `https://sportsfan986.github.io/silphscope-pvp${cleanRelPath}`;
       const ghResp = await fetch(targetGhUrl, {
@@ -15897,7 +15937,7 @@ self.addEventListener('fetch', (e) => {
           recommendedLinks: {
             supporter: {
               priceUsd: 2,
-              label: 'Lifetime Supporter ($2 One-Time • 🛡️ Shield HUD + 🧠 Compact AI Coach + 25 Local Videos (+5 ⭐) + Core 3 Leagues + Lifetime Logs)',
+              label: 'Lifetime Supporter ($2 One-Time • 🛡️ Shield HUD + 🎯 Pacing & Backline Strip + Unlimited Full % + Common Leads + S–D Timing + 25 Local Videos (+5 ⭐) + Core 3 Leagues + Lifetime Logs)',
               stripeUrl: `${STRIPE_PAYMENT_LINKS.supporter}?client_reference_id=${encodeURIComponent(screenName)}`,
               bmcUrl: BMC_LINKS.supporter,
             },
@@ -16538,7 +16578,7 @@ self.addEventListener('fetch', (e) => {
           screenName,
           battleId,
           shareId,
-          shareUrl: `${url.origin}/watch/${shareId}`,
+          shareUrl: `${url.origin}/watch/${shareId}?lg=between_lead`,
           tier: licenseInfo.tier,
           isPinned,
           isPublic,
@@ -16933,7 +16973,7 @@ self.addEventListener('fetch', (e) => {
         }
       }
 
-      // Also check sspvp_vault_session cookie if X-Vault-Session header was omitted (Web Simulator convenience)
+      // Also check sspvp_vault_session cookie if X-Vault-Session header was omitted (Companion convenience)
       if (!body.sessionToken && !request.headers.get('X-Vault-Session')) {
         const cookieHdr = request.headers.get('Cookie') || '';
         const m = cookieHdr.match(/(?:^|;\s*)sspvp_vault_session=([^;]+)/);
@@ -17586,7 +17626,7 @@ self.addEventListener('fetch', (e) => {
             league: cleanDvrLeagueName(item.league || 'GBL'),
             isPinned: true,
             isPublic: true,
-            shareUrl: `${url.origin}/watch/${item.shareId}`,
+            shareUrl: `${url.origin}/watch/${item.shareId}?lg=between_lead`,
             videoStreamUrl: `${url.origin}/v1/replays/stream/${item.shareId}/video.mp4`,
             traceStreamUrl: `${url.origin}/v1/replays/stream/${item.shareId}/trace.jsonl`,
           })),
@@ -17621,7 +17661,7 @@ self.addEventListener('fetch', (e) => {
         league: cleanDvrLeagueName(item.league || 'GBL'),
         isPinned: Boolean(item.isPinned),
         isPublic: Boolean(item.isPublic),
-        shareUrl: `${url.origin}/watch/${item.shareId}`,
+        shareUrl: `${url.origin}/watch/${item.shareId}?lg=between_lead`,
         videoStreamUrl: `${url.origin}/v1/replays/stream/${item.shareId}/video.mp4`,
         traceStreamUrl: `${url.origin}/v1/replays/stream/${item.shareId}/trace.jsonl`,
       });
@@ -18000,7 +18040,7 @@ self.addEventListener('fetch', (e) => {
           isPinned: Boolean(item.isPinned),
           isPublic: Boolean(item.isPublic),
           hideNames: Boolean(item.hideNames),
-          shareUrl: `${url.origin}/watch/${item.shareId}`,
+          shareUrl: `${url.origin}/watch/${item.shareId}?lg=between_lead`,
         },
         200,
         request,
@@ -18049,6 +18089,32 @@ self.addEventListener('fetch', (e) => {
             true
           );
         }
+      }
+
+      if (String(body.action || '').trim().toLowerCase() === 'delete' || String(body.action || '').trim().toLowerCase() === 'unfeature') {
+        const featuredIdToDel = sanitizeId(String(body.featuredId || body.shareId || ''), '');
+        if (!featuredIdToDel) {
+          return jsonResponse({ ok: false, error: 'Missing featuredId to unfeature.' }, 400, request, true);
+        }
+        const featIndex = await loadUserReplayIndex(env.TELEMETRY_KV, '_featured');
+        const beforeLen = (featIndex.items || []).length;
+        const removedItems = (featIndex.items || []).filter((i) => i.shareId === featuredIdToDel || i.featuredShareId === featuredIdToDel);
+        featIndex.items = (featIndex.items || []).filter((i) => i.shareId !== featuredIdToDel && i.featuredShareId !== featuredIdToDel);
+        await saveUserReplayIndex(env.TELEMETRY_KV, '_featured', featIndex);
+        await env.TELEMETRY_KV.delete(`share_lookup/${featuredIdToDel}`);
+        if (env.REPLAY_BUCKET) {
+          try { await env.REPLAY_BUCKET.delete(`replays/_featured/${featuredIdToDel}_video.mp4`); } catch (_) {}
+          try { await env.REPLAY_BUCKET.delete(`replays/_featured/${featuredIdToDel}_trace.jsonl`); } catch (_) {}
+          for (const rem of removedItems) {
+            if (rem.videoKey && rem.videoKey.startsWith('replays/_featured/')) {
+              try { await env.REPLAY_BUCKET.delete(rem.videoKey); } catch (_) {}
+            }
+            if (rem.traceKey && rem.traceKey.startsWith('replays/_featured/')) {
+              try { await env.REPLAY_BUCKET.delete(rem.traceKey); } catch (_) {}
+            }
+          }
+        }
+        return jsonResponse({ ok: true, deletedFeaturedId: featuredIdToDel, removedCount: beforeLen - featIndex.items.length }, 200, request, true);
       }
 
       const result = await cloneReplayToFeatured(env, env.TELEMETRY_KV, store, body);
@@ -19054,6 +19120,7 @@ self.addEventListener('fetch', (e) => {
         } catch (_) {
           return jsonResponse({ ok: false, error: 'Invalid JSON body' }, 400);
         }
+
         const result = await cloneReplayToFeatured(env, env.TELEMETRY_KV, store, body);
         if (!result.ok) {
           return jsonResponse(result, 400);

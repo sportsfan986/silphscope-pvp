@@ -9,29 +9,28 @@ description: >-
 
 # SilphScope PvP — Pricing, Checkout Links & API Reference
 
-> **Single Source of Truth**: Use the exact finalized pricing, Stripe Payment Links, Buy Me a Coffee URLs, and Cloudflare Worker API endpoints below across the Android app, Web Simulator, Marketing Website (`src/components/MarketingWebsite.tsx`), and Cloudflare Worker (`cloudflare/telemetry-worker/worker.mjs`).
+> **Single Source of Truth**: Use the exact finalized pricing, Stripe Payment Links, Buy Me a Coffee URLs, and Cloudflare Worker API endpoints below across the Android app, SilphScope Companion (`/?view=teams`), Marketing Website (`src/components/MarketingWebsite.tsx`), and Cloudflare Worker (`cloudflare/telemetry-worker/worker.mjs`).
 
 ## 1. 4-Tier Membership Structure & Feature Matrix
 
 | Feature / Capability | 🆓 Free Community (`$0`) | 🏅 Lifetime Supporter (`$2` One-Time or Alumni*) | 🏆 Legend Pro (`$3/mo` or `$6/Season`**) | 👑 VIP / Coach (`$5/mo` or `$10/Season`**) |
 | :--- | :---: | :---: | :---: | :---: |
 | **Price & Billing** | **$0 Forever** | **$2 One-Time** *(or Free forever after any Pro/VIP sub)* | **$3/mo** or **$3 First-Season Intro** / **$6 per 90d GBL Season** (`$2/mo` eff.) | **$5/mo** or **$5 First-Season Intro** / **$10 per 90d GBL Season** (`$3.33/mo` eff.) |
-| **Live In-Game HUD, 9-Shield Matrix & Haptics** | ✅ **100% Free** | ✅ **100% Free** | ✅ **100% Free** | ✅ **100% Free** |
-| **🛡️ Attack Incoming! Shield Decision HUD & 🧠 Compact AI Coach** | — | ✅ **Unlocked Forever** | ✅ **Unlocked Forever** | ✅ **Unlocked Forever** |
-| **Battle Log History & Multi-Device Cloudflare D1 Sync** | Current Season (+14d grace) | **Unlimited Lifetime** | **Unlimited Lifetime** | **Unlimited Lifetime** |
-| **Local On-Device DVR Ring Buffer** | **5 Battles (1 Set)** | **25 Battles (5 Sets / 1 Day)** | **50 Battles (10 Sets / 2 Days)** | **25–200 Battles (Slider)** |
-| **Local On-Device Pinned (⭐) Replays** | **2 Pinned** | **5 Pinned** | **10 Pinned** | **25 Pinned** |
-| **Hardware H.264 DVR Video Framerate** | 15 FPS (`720 kbps`) | 15 FPS (`720 kbps`) | **15 FPS (`720 kbps` • ~14 MB)** | **🎥 30 FPS Smooth (`900 kbps` • ≤30 MB max)** |
+| **3-Tier HUD Damage Coaching Progression** | **Tier 1 `Full %` opt-in up to 1 Set/Day (5 Battles)** -> turns off back to unlimited `● Dots` & `Counts Only` until re-enabled next day | **Unlimited `Full %`** + `● Dots` + `Counts Only` | **Unlimited All 3 Tiers** | **Unlimited All 3 Tiers** |
+| **1:1 Leak-Turn & CMP Mini-Wave Rail** | **Lead Matchup Only** | **All Matchups** (Lead + Swaps + Closers) | **All Matchups** | **All Matchups** |
+| **Pre-Battle Common Leads Card** *(fades at `3-2-1`)* | **5/Day Reference-Only** *(count & cadence, no verdicts/plans)* | **Unlimited + `WIN/NEU/BAD` + `0S/1S` Plans + Reminders** | **All Supporter Perks + Next-Set Playbook Cue + Coach Note** | **All Legend Pro Perks** |
+| **Core Live HUD, 9-Shield Matrix & Haptics** | ✅ **100% Free** *(Hands-Free Auto DVR + Stealth Mode)* | ✅ **100% Free** | ✅ **100% Free** | ✅ **100% Free** |
+| **🛡️ Shield Call Card & 🎯 2-Line Pacing / Backline Strip** | — | ✅ **Unlocked Forever** *(Full & Compact HUD)* | ✅ **Unlocked Forever** | ✅ **Unlocked Forever** |
+| **Battle Log History & Multi-Device Cloudflare D1 Sync** | Current Season (+14d) + **Free GOBattleLog Export** | **Unlimited Lifetime Logs** | **Unlimited Lifetime Logs** | **Unlimited Lifetime Logs** |
+| **Local On-Device DVR Ring Buffer & Framerate** | **5 Local (+2 ⭐ Pins)** • `15 FPS` | **25 Local (+5 ⭐ Pins)** • `15 FPS` | **50 Local (+10 ⭐ Pins)** • `15 FPS` | **25–200 Local Slider (+25 ⭐ Pins)** • **🎥 `30 FPS` Smooth** |
 | **Cloud R2 Video & Frame Trace Vault** | — | Keeps Pinned 365d | **50 Rolling (30d) + 10 Pinned (365d) • 2 GB** | **150 Rolling (365d) + 25 Pinned (365d) • 4 GB** |
-| **Anti-Meta Team Generator Leagues** | Great & Master League | **Core 3 (GL + UL + ML)** | **All Leagues + Limited/Mega/Specialty Cups** | **All Leagues + Limited/Mega/Specialty Cups** |
-| **Anti-Meta Teams & ⚡ Alt Moveset Synthesis** | 1 / Archetype (Std Moves) | 2 / Archetype (Std Moves) | **Top 5 / Arch (15+ Teams) + ⚡ Alt Movesets** | **Top 5 / Arch (15+ Teams) + ⚡ Alt Movesets** |
-| **🎯 Nemesis Analyzer & 🌿 What-If Branching** | Preview | Preview | ✅ **Full Access** | ✅ **Full Access + Priority Review** |
-| **⏱️ Optimal Fast-Move Timing Grade (`S–D`) & Turn-Leak Audit** | Timing Leak Teaser (`🔒 XT Leaked`) | ✅ **Full Grade (`S–D`) + Per-Throw Leaks Forever** | ✅ **Full Grade (`S–D`) + Per-Throw Leaks** | ✅ **Full Grade + 5-Battle Set Breakdowns** |
-| **📈 Dual-Lens Win-Prob Curve (`W_fog` vs `W_hind`), What-If Sandbox & Sim Hydration** | **1 Free Set Spotlight** (`🎁 Top-1 Turning Point/Set`) | **Top-1 Turning Point + Timing Notes Forever** | ✅ **Full Curve, All Turning Points, What-If Sandbox, Open in Sim & 📝 Self-Notes** | ✅ **All Pro Tools + 🎓 Automated 5-Battle Set Coach Audits, `/watch/set` Reels & 14d `?reviewToken=` Coach Links** |
+| **Anti-Meta Team Generator & All-Time Recency Meta** | GL & ML (`1/arch`, Std Moves) | Core 3 (`GL/UL/ML` • `2/arch`) | **All Cups + Top 5/Arch + ⚡ Alt Movesets + Nemesis Sim** | **All Cups + Top 5/Arch + ⚡ Alt Movesets + Priority** |
+| **⏱️ Optimal Fast-Move Timing Grade (`S–D`) & Leaks** | Teaser (`🔒 Timing: -XT Leaked`) | ✅ **Full Grade (`S–D`) + Per-Throw Leaks Forever** | ✅ **Full Grade (`S–D`) + Per-Throw Leaks** | ✅ **Full Grade + 5-Battle Set Breakdowns** |
+| **📈 3-Line Win-Prob Curves, What-If & Playbooks** | **🎁 1st Meaningful Battle/Day Deep Dive** *(Full Curves + What-If)* | **Top-1 Turning Point + Bullets Forever** *(no What-If)* | ✅ **Full Curves, All Turning Points, 🔀 What-If, Auto Strategy Playbook (weighted toward latest 25 battles) & 📝 Coach Notes** | ✅ **All Pro Tools + 🎓 5-Battle Set Audits, `/watch/set` Reels & 14d `?reviewToken=` Coach Links** |
 
-- **\*Alumni Rule (`everPaid`)**: Subscribing to **Legend Pro** or **VIP** even once sets `everPaid = true` on the trainer's license and permanently unlocks **🏅 Lifetime Supporter (Alumni)** benefits forever (including the **🛡️ Attack Incoming! Shield Decision Overlay**, **🧠 Compact AI Coach**, **⏱️ Fast-Move Timing Grades (`S–D`) & Top-1 Turning Points**, Unlimited Lifetime Battle Logs, 25 Local DVR Videos + 5 ⭐ Local Pins, Core 3 Open Leagues, and 365d Pinned Cloud Replay retention) even if their seasonal pass later expires.
+- **\*Alumni Rule (`everPaid`)**: Subscribing to **Legend Pro** or **VIP** even once sets `everPaid = true` on the trainer's license and permanently unlocks **🏅 Lifetime Supporter (Alumni)** benefits forever (`Unlimited Full %`, `All-Matchup Leak Mini-Wave`, `Unlimited Common Leads w/ WIN/BAD & 0S/1S plans`, `🛡️ Shield Call Card`, `🎯 Pace Line & 🔮 Backline Strip` across Full & Compact HUD, `S–D Timing Grades + Top-1 TP`, Lifetime Battle Logs, 25 Local DVR + 5 ⭐ Local Pins, Core 3 Open Leagues, and 365d Pinned Cloud retention) even if their seasonal pass later expires.
 - **\*\*Day 15+ First-Season Intro Promo**: GBL seasons run 90 days starting `Dec 1`, `Mar 1`, `Jun 1`, and `Sep 1` at `21:00 UTC`. During the **first 14 days** of a season, a Season Pass is full price (`$6` Legend Pro / `$10` VIP). Starting on **Day 15+** of a season, first-time subscribers (`!introPromoAlreadyUsed`) unlock the **entire remainder of the current GBL season** at the 1-month rate (`$3` Legend Pro / `$5` VIP).
-- **Internal Non-Paid Comp DVR Tier (`comp`, Admin-Only via `manage-keys.mjs`)**: Temporary 30-day complimentary DVR pass (`everPaid = false`, `isPaidOrAlumni = false`) mintable via `node scripts/manage-keys.mjs create --tier comp [--local 25] [--cloud 15] [--days 30]`. Grants expanded local DVR (`25` rolling + `5 ⭐` local pins default), optional rolling Cloud R2 slots (`15` rolling default, `0` cloud pins), and **all leagues & Limited/Mega/Specialty Metas** in Anti-Meta Generator and IV Lab starting from first activation, with **zero** paid/Alumni unlocks (Shield HUD, Compact AI Coach, Lifetime Logs, Top 2/5 Teams, Alt Movesets, Blended ELO Meta, Nemesis, What-If, and 30 FPS stay gated to paid tiers; drops cleanly back to `free` on expiry).
+- **Internal Non-Paid Comp DVR Tier (`comp`, Admin-Only via `manage-keys.mjs`)**: Temporary 30-day complimentary DVR pass (`everPaid = false`) mintable via `node scripts/manage-keys.mjs create --tier comp [--local 25] [--cloud 15] [--days 30]`. Grants **Pro-level retroactive coaching & `/watch` permissions** (Full 3-Line Win-Prob Curves, All Turning Points, What-If, Auto Strategy Playbook, Custom Notes, `S–D` Timing Grades), `25` local DVR (`+5 ⭐`), `15` rolling Cloud R2 (`30d`, `525 MB` cap), and All Metas (`1/arch`, standard moves), while keeping Live HUD gated to Free tier (`🛡️ Shield Card`, `🎯 Pacing/Backline Strip`, Unlimited `Full %`, and `everPaid` remain locked; reverts cleanly to `free` on expiry).
 
 ## 2. Official Live Stripe Payment Links
 
@@ -55,21 +54,18 @@ Append `?client_reference_id=<urlEncodedTrainerScreenName>` to any Stripe URL wh
 
 ## 4. Official Domain Architecture & API Endpoints (`silphscopepvp.com`)
 
-- **Marketing Website, HUD Guide, Comparison Page & Web Simulator (`https://silphscopepvp.com` / `https://www.silphscopepvp.com`)**:
-  - `/` (`?view=home`): Shiny Origin Forme Dialga Midnight (`dialga_shiny_midnight`) marketing landing page with interactive 4-battle Hero Phone (defaulting to Shiny Origin Dialga firing Roar of Time), 3 clickable `@Featured` 50% HUD battle GIF cards, ELO-Adaptive Anti-Meta + 3-Way Meta Fusion showcase, Hybrid Backline Predictor callout, Free 1-Click GOBattleLog Export highlight, and 4-Tier Membership Matrix.
-  - `/?view=guide`: Visual 50% Translucent HUD Field Manual (6-zone anatomy, color-coded turn pacing states, 5-step quickstart).
+- **Marketing Website, HUD Guide, Comparison Page & SilphScope Companion (`https://silphscopepvp.com` / `https://www.silphscopepvp.com`)**:
+  - `/` (`?view=home`): `Duel Scope Midnight Black` (`duel_scope_midnight` default; `dialga_shiny_midnight` selectable) coaching-first marketing landing page highlighting 3-Tier Damage Progression (`Full % -> ● Dots -> Counts Only`), Pre-Battle Common Leads fading before `3-2-1`, Retroactive What-If & Timing Coaching, all-time recency-weighted ELO Anti-Meta, Free 1-Click GOBattleLog Export, and curated `@Featured` replays (`f_v840_ml_progression`, `f_v840_ml_whatif`, `f_v832_ul_overfarm`, `f_gl_debuff`, `f_ml_closer`).
+  - `/?view=guide`: Visual Translucent HUD & Coaching Field Manual.
   - `/?view=compare`: Honest side-by-side comparison vs. PvPoke and GOBattleLog.
-  - `/?view=app`: Interactive 3v3 Matchup Simulator, Custom Team Builder, IV Lab, and Battle Log Dashboard.
+  - `/?view=teams`: **SilphScope Companion** (Custom Team Builder, Anti-Meta, Battle Log & GOBattleLog Export, Meta Checker, IV Lab w/ `📦 Built` integration, Math Validator, Browser Replay Coaching).
 - **Instant 1-Click Android APK Download (`https://dl.silphscopepvp.com`)**: Automatically redirects (`302`) to the latest signed `.apk` asset on GitHub Releases.
 - **Cloud DVR Replay Vault & Replay Theater (`https://dvr.silphscopepvp.com`)**:
-  - `/vault` & `/u/:screenName`: Browser DVR Replay Vault defaulting to persistent `@Featured` (`replays/_featured/`) when opened without a user query; 1-click **`🌟 Promote to Featured`** admin button when signed in as `@sportsfan986`.
-  - `/watch/:shareId?t=<seconds>`: Frame-synced H.264 video + live 50% translucent `overlay.html` HUD replay player with `?t=` auto-seek (`f_ml_closer?t=18`, `f_ul_aura_nidoking?t=5`, `f_ul_bp_skeledirge?t=134`, `f_ul_catch_cobalion?t=79`).
+  - `/vault` & `/u/:screenName`: Browser DVR Replay Vault defaulting to persistent `@Featured` (`replays/_featured/`) when opened without a user query; 1-click **`🌟 Promote to Featured`** admin action when signed in as `@sportsfan986`.
+  - `/watch/:shareId?t=<seconds>` & `/watch/set/:setShareId`: Frame-synced H.264 video + translucent `overlay.html` HUD + interactive What-If replay theater.
 - **Backend API, Auth, Sync & Webhooks (`https://api.silphscopepvp.com`)**:
-  - **Pre-Checkout Unique Trainer ID Registration (`POST /v1/users/register-name`)**: Checks availability and locks `screenName` to `deviceHash` / `email`; returns `seasonPromo` (`isDay15Plus`, `introPromoEligible`, `daysRemaining`) and `paymentLinks`.
-  - **Dynamic Checkout Quote (`GET/POST /v1/users/checkout-quote?screenName=<id>&email=<email>`)**: Returns `introPromoEligible` and pre-populated `recommendedLinks.supporter` (`$2`), `recommendedLinks.pro` (`$3` Intro or `$6` Season), and `recommendedLinks.vip` (`$5` Intro or `$10` Season) with `?client_reference_id=` attached.
-  - **Stripe & BMC Webhooks (`POST /v1/webhooks/stripe`, `POST /v1/webhooks/bmc`)**: HMAC-verified automated key minting, renewal extensions, and Telegram notifications.
-  - **License & Tier Verification (`POST /v1/users/verify-key`)**: Accepts `{ key, screenName, email, password }` and returns `{ ok, active, tier, label, limits, sessionToken }`.
-  - **Multi-Device Cloudflare D1 Vault Sync (`GET/POST/PUT /v1/sync/vault`)**: Incremental cursor-based (`sinceServerMs`) delta synchronization of `battle_logs`, `team_presets`, `built_pokemon`, and `user_vault_state` in D1 (`silphscope-sync-db`) with 0 KV writes and PBKDF2-HMAC-SHA256 Vault Password + `X-Vault-Session` protection.
-  - **3-Way Crowd ELO Meta & Latest Release (`GET /v1/meta/crowd-elo`, `GET /v1/version/latest`)**: Returns ELO-weighted D1 crowd meta & movesets and GitHub latest APK release version/highlights (`v7.41+`).
-  - **Persistent Featured Replay Cloner (`POST /v1/replays/feature` & `GET /v1/replays/featured`)**: Copies any replay's `.mp4` and `_deep_trace.jsonl` into `replays/_featured/` (never auto-pruned) and scrubs personal screenName to `@Featured`.
-  - **Marketing & Battle Showcase Assets (`public/screenshots/` & `docs/screenshots/`)**: `silphscope_tiers_infographic.jpg`, `elo_adaptive_anti_meta_engine.jpg`, `silphscope_vs_pvpoke_teambuilder.jpg`, `silphscope_vs_gobattlelog_analytics.jpg`, `featured_hero_shiny_dialga` (`.mp4`/`.gif`/`_poster.png`), `featured_ul_aura_nidoking` (`.mp4`/`.gif`/`_poster.png`), `featured_ul_bp_skeledirge` (`.mp4`/`.gif`/`_poster.png`), `featured_ul_catch_cobalion` (`.mp4`/`.gif`/`_poster.png`).
+  - **Pre-Checkout Unique Trainer ID Registration (`POST /v1/users/register-name`)**, **Dynamic Checkout Quote (`GET/POST /v1/users/checkout-quote`)**, **Stripe & BMC Webhooks**, **License & Tier Verification (`POST /v1/users/verify-key`)**, **Cloudflare D1 Vault Sync (`GET/POST/PUT /v1/sync/vault`)**, **3-Way Crowd ELO Meta & Latest Release (`GET /v1/meta/crowd-elo`, `GET /v1/version/latest`)**, and **Featured Replay Cloner/Unfeature (`POST /v1/replays/feature`, `GET /v1/replays/featured`)**.
+
+## 5. Worker API Auth Checklist
+- Verify keys with timing-safe HMAC/SHA256 comparisons (`timingSafeEqualStr` in `worker.mjs`).
+- Bind issued license keys cleanly to `screenName` and return canonical `licenseInfo` payloads so Android (`MainActivity.kt` / `GitHubCloudSync.kt`) and Web (`App.tsx`) stay synchronized.

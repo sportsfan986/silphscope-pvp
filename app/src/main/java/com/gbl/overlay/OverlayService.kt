@@ -93,8 +93,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "8.41"
-        const val APP_VERSION_CODE = 1841
+        const val APP_VERSION = "9.00"
+        const val APP_VERSION_CODE = 1900
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -214,6 +214,12 @@ class OverlayService : LifecycleService() {
         const val DEFAULT_LEAK_GRAPH_PLACEMENT = LEAK_GRAPH_PLACEMENT_BETWEEN
         const val PREFS_KEY_LEAK_GRAPH_LEAD_ONLY = "gbl_leak_graph_lead_only"
         const val DEFAULT_LEAK_GRAPH_LEAD_ONLY = true
+        const val PREFS_KEY_FREE_DAILY_FULL_DMG_USAGE = "gbl_free_daily_full_dmg_usage_v1"
+        const val PREFS_KEY_FREE_FULL_DMG_ENABLED_DATE = "gbl_free_full_dmg_enabled_date_v1"
+        const val PREFS_KEY_FREE_DAILY_COMMON_LEADS_USAGE = "gbl_free_daily_common_leads_usage_v1"
+        const val PREFS_KEY_FREE_DAILY_SPOTLIGHT_MAP = "gbl_free_daily_spotlight_map_v1"
+        const val FREE_DAILY_FULL_DMG_LIMIT = 5
+        const val FREE_DAILY_COMMON_LEADS_LIMIT = 5
         const val PREFS_KEY_ENERGY_CURSOR_LIVE = "gbl_energy_cursor_live"
         const val DEFAULT_ENERGY_CURSOR_LIVE = false
         const val PREFS_KEY_ENERGY_CURSOR_REPLAY = "gbl_energy_cursor_replay"
@@ -1866,22 +1872,25 @@ class OverlayService : LifecycleService() {
                     prefs.getString(PREFS_KEY_HUD_DAMAGE_DISPLAY_MODE, DEFAULT_HUD_DAMAGE_DISPLAY_MODE)
                 )
             }
-            val resolved = if (prefs.contains(PREFS_KEY_HIDE_DAMAGE_PERCENTS)) {
-                if (prefs.getBoolean(PREFS_KEY_HIDE_DAMAGE_PERCENTS, false)) {
-                    HUD_DAMAGE_MODE_COUNTS
-                } else {
-                    HUD_DAMAGE_MODE_EXACT
-                }
+            val isPaid = isPaidOrAlumniTierStatic(prefs)
+            val resolved = if (prefs.contains(PREFS_KEY_HIDE_DAMAGE_PERCENTS) &&
+                prefs.getBoolean(PREFS_KEY_HIDE_DAMAGE_PERCENTS, false)
+            ) {
+                HUD_DAMAGE_MODE_COUNTS
+            } else if (isPaid && (
+                prefs.contains(PREFS_KEY_HIDE_DAMAGE_PERCENTS) ||
+                prefs.contains(PREFS_KEY_V602_SCANNER_DEFAULTS_MIGRATED) ||
+                prefs.contains(PREFS_KEY_V702_OVERLAY_TRANSPARENCY_MIGRATED) ||
+                prefs.contains(PREFS_KEY_INSTALLED_VERSION_CODE) ||
+                prefs.contains("gbl_selected_preset_id") ||
+                prefs.contains("overlay_scale_pct") ||
+                prefs.contains(PREFS_KEY_OVERLAY_HUD_MODE) ||
+                prefs.contains(PREFS_KEY_APP_THEME_ID) ||
+                prefs.contains(PREFS_KEY_PERSISTENT_TEAMS)
+            )) {
+                HUD_DAMAGE_MODE_EXACT
             } else {
-                val isExistingInstall = prefs.contains(PREFS_KEY_V602_SCANNER_DEFAULTS_MIGRATED) ||
-                    prefs.contains(PREFS_KEY_V702_OVERLAY_TRANSPARENCY_MIGRATED) ||
-                    prefs.contains(PREFS_KEY_INSTALLED_VERSION_CODE) ||
-                    prefs.contains("gbl_selected_preset_id") ||
-                    prefs.contains("overlay_scale_pct") ||
-                    prefs.contains(PREFS_KEY_OVERLAY_HUD_MODE) ||
-                    prefs.contains(PREFS_KEY_APP_THEME_ID) ||
-                    prefs.contains(PREFS_KEY_PERSISTENT_TEAMS)
-                if (isExistingInstall) HUD_DAMAGE_MODE_EXACT else DEFAULT_HUD_DAMAGE_DISPLAY_MODE
+                DEFAULT_HUD_DAMAGE_DISPLAY_MODE
             }
             prefs.edit()
                 .putString(PREFS_KEY_HUD_DAMAGE_DISPLAY_MODE, resolved)
@@ -1890,8 +1899,94 @@ class OverlayService : LifecycleService() {
             return resolved
         }
 
+        fun getTodayLocalDateKeyStatic(nowMs: Long = System.currentTimeMillis()): String {
+            return java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+                .format(java.util.Date(nowMs))
+        }
+
+        fun getFreeDailyUsageCountStatic(
+            prefs: SharedPreferences,
+            key: String,
+            todayKey: String = getTodayLocalDateKeyStatic()
+        ): Int {
+            val raw = prefs.getString(key, null)?.trim().orEmpty()
+            if (!raw.contains("|")) return 0
+            val parts = raw.split("|", limit = 2)
+            if (parts.getOrNull(0) != todayKey) return 0
+            return parts.getOrNull(1)?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+        }
+
+        fun incrementFreeDailyUsageCountStatic(
+            prefs: SharedPreferences,
+            key: String,
+            todayKey: String = getTodayLocalDateKeyStatic()
+        ): Int {
+            val next = getFreeDailyUsageCountStatic(prefs, key, todayKey) + 1
+            prefs.edit().putString(key, "$todayKey|$next").apply()
+            return next
+        }
+
+        fun loadFreeDailySpotlightMapStatic(
+            prefs: SharedPreferences,
+            gson: Gson
+        ): MutableMap<String, String> {
+            val raw = prefs.getString(PREFS_KEY_FREE_DAILY_SPOTLIGHT_MAP, null)?.trim().orEmpty()
+            if (raw.isEmpty()) return mutableMapOf()
+            return try {
+                val mapType = object : TypeToken<Map<String, String>>() {}.type
+                val parsed: Map<String, String>? = gson.fromJson(raw, mapType)
+                parsed?.filterKeys { it.matches(Regex("^\\d{4}-\\d{2}-\\d{2}$")) }
+                    ?.filterValues { it.isNotBlank() }
+                    ?.toMutableMap()
+                    ?: mutableMapOf()
+            } catch (_: Exception) {
+                mutableMapOf()
+            }
+        }
+
+        fun recordFreeDailySpotlightIfEmptyStatic(
+            prefs: SharedPreferences,
+            gson: Gson,
+            dateKey: String,
+            battleId: String
+        ): Boolean {
+            if (dateKey.isBlank() || battleId.isBlank()) return false
+            val current = loadFreeDailySpotlightMapStatic(prefs, gson)
+            if (current.containsKey(dateKey)) return false
+            current[dateKey] = battleId
+            val trimmed: Map<String, String> = if (current.size > 60) {
+                current.entries
+                    .sortedByDescending { it.key }
+                    .take(60)
+                    .associate { it.key to it.value }
+            } else {
+                current
+            }
+            prefs.edit()
+                .putString(PREFS_KEY_FREE_DAILY_SPOTLIGHT_MAP, gson.toJson(trimmed))
+                .putLong(PREFS_KEY_USER_SETTINGS_UPDATED_AT, System.currentTimeMillis())
+                .apply()
+            return true
+        }
+
         fun resolveHudDamageDisplayModeStatic(prefs: SharedPreferences): String {
-            return ensureHudDamageModeInitializedStatic(prefs)
+            val baseMode = ensureHudDamageModeInitializedStatic(prefs)
+            if (baseMode == HUD_DAMAGE_MODE_EXACT && !isPaidOrAlumniTierStatic(prefs)) {
+                val todayKey = getTodayLocalDateKeyStatic()
+                val enabledDate = prefs.getString(PREFS_KEY_FREE_FULL_DMG_ENABLED_DATE, "")?.trim().orEmpty()
+                val used = getFreeDailyUsageCountStatic(prefs, PREFS_KEY_FREE_DAILY_FULL_DMG_USAGE, todayKey)
+                if (enabledDate != todayKey || used >= FREE_DAILY_FULL_DMG_LIMIT) {
+                    prefs.edit()
+                        .putString(PREFS_KEY_HUD_DAMAGE_DISPLAY_MODE, HUD_DAMAGE_MODE_DOTS)
+                        .putBoolean(PREFS_KEY_HIDE_DAMAGE_PERCENTS, false)
+                        .remove(PREFS_KEY_FREE_FULL_DMG_ENABLED_DATE)
+                        .apply()
+                    activeHudDamageDisplayMode = HUD_DAMAGE_MODE_DOTS
+                    activeHideDamagePercents = false
+                    return HUD_DAMAGE_MODE_DOTS
+                }
+            }
+            return baseMode
         }
 
         fun resolveShieldCardDamageModeStatic(prefs: SharedPreferences): String {
@@ -1905,6 +2000,11 @@ class OverlayService : LifecycleService() {
             val ed = editor ?: prefs.edit()
             ed.putString(PREFS_KEY_HUD_DAMAGE_DISPLAY_MODE, norm)
             ed.putBoolean(PREFS_KEY_HIDE_DAMAGE_PERCENTS, norm == HUD_DAMAGE_MODE_COUNTS)
+            if (norm == HUD_DAMAGE_MODE_EXACT && !isPaidOrAlumniTierStatic(prefs)) {
+                ed.putString(PREFS_KEY_FREE_FULL_DMG_ENABLED_DATE, getTodayLocalDateKeyStatic())
+            } else {
+                ed.remove(PREFS_KEY_FREE_FULL_DMG_ENABLED_DATE)
+            }
             if (editor == null) ed.apply()
             activeHudDamageDisplayMode = norm
             activeHideDamagePercents = (norm == HUD_DAMAGE_MODE_COUNTS)
@@ -2090,7 +2190,11 @@ class OverlayService : LifecycleService() {
             activeShieldCardDamageMode = resolveShieldCardDamageModeStatic(prefs)
             activeEnableDynamicKoHighlight = prefs.getBoolean(PREFS_KEY_ENABLE_DYNAMIC_KO_HIGHLIGHT, DEFAULT_ENABLE_DYNAMIC_KO_HIGHLIGHT)
             activeLeakGraphPlacement = resolveLeakGraphPlacementStatic(prefs)
-            activeLeakGraphLeadOnly = prefs.getBoolean(PREFS_KEY_LEAK_GRAPH_LEAD_ONLY, DEFAULT_LEAK_GRAPH_LEAD_ONLY)
+            activeLeakGraphLeadOnly = if (!unlockedCoachTier) {
+                true
+            } else {
+                prefs.getBoolean(PREFS_KEY_LEAK_GRAPH_LEAD_ONLY, DEFAULT_LEAK_GRAPH_LEAD_ONLY)
+            }
             activeEnergyCursorLive = resolveEnergyCursorLiveStatic(prefs)
             activeEnergyCursorReplay = resolveEnergyCursorReplayStatic(prefs)
             activeHideDamagePercents = (activeHudDamageDisplayMode == HUD_DAMAGE_MODE_COUNTS)
@@ -4317,7 +4421,12 @@ class OverlayService : LifecycleService() {
     }
 
     internal fun syncDamageDisplaySettingsFromIntent(intent: Intent?, pushToWebView: Boolean = true) {
-        val resolvedMode = when {
+        val isPaidOrAlumni = try {
+            if (::prefs.isInitialized) isPaidOrAlumniTierStatic(prefs) else false
+        } catch (_: Exception) {
+            false
+        }
+        val rawResolvedMode = when {
             intent?.hasExtra(EXTRA_HUD_DAMAGE_DISPLAY_MODE) == true -> {
                 normalizeHudDamageDisplayModeStatic(intent.getStringExtra(EXTRA_HUD_DAMAGE_DISPLAY_MODE))
             }
@@ -4329,6 +4438,18 @@ class OverlayService : LifecycleService() {
                 }
             }
             else -> resolveHudDamageDisplayModeStatic(prefs)
+        }
+        val resolvedMode = if (rawResolvedMode == HUD_DAMAGE_MODE_EXACT && !isPaidOrAlumni && ::prefs.isInitialized) {
+            val todayKey = getTodayLocalDateKeyStatic()
+            val enabledDate = prefs.getString(PREFS_KEY_FREE_FULL_DMG_ENABLED_DATE, "")?.trim().orEmpty()
+            val used = getFreeDailyUsageCountStatic(prefs, PREFS_KEY_FREE_DAILY_FULL_DMG_USAGE, todayKey)
+            if (enabledDate != todayKey || used >= FREE_DAILY_FULL_DMG_LIMIT) {
+                HUD_DAMAGE_MODE_DOTS
+            } else {
+                rawResolvedMode
+            }
+        } else {
+            rawResolvedMode
         }
         hudDamageDisplayMode = resolvedMode
         hideDamagePercents = (resolvedMode == HUD_DAMAGE_MODE_COUNTS)
@@ -4356,7 +4477,9 @@ class OverlayService : LifecycleService() {
         }
         activeLeakGraphPlacement = leakGraphPlacement
 
-        leakGraphLeadOnly = if (intent?.hasExtra(EXTRA_LEAK_GRAPH_LEAD_ONLY) == true) {
+        leakGraphLeadOnly = if (!isPaidOrAlumni) {
+            true
+        } else if (intent?.hasExtra(EXTRA_LEAK_GRAPH_LEAD_ONLY) == true) {
             intent.getBooleanExtra(EXTRA_LEAK_GRAPH_LEAD_ONLY, DEFAULT_LEAK_GRAPH_LEAD_ONLY)
         } else {
             prefs.getBoolean(PREFS_KEY_LEAK_GRAPH_LEAD_ONLY, DEFAULT_LEAK_GRAPH_LEAD_ONLY)
@@ -8895,7 +9018,8 @@ class OverlayService : LifecycleService() {
                 } else {
                     prefs.getBoolean(PREFS_KEY_SHOW_TACTICAL_RECOMMENDATIONS, showTacticalRecommendations)
                 }
-                overlayView?.evaluateJavascript("if (window.setShowTacticalRecs) setShowTacticalRecs($showTacticalRecommendations);", null)
+                val effTacticalRec = showTacticalRecommendations && isCompactAiCoachUnlockedByTier()
+                overlayView?.evaluateJavascript("if (window.setShowTacticalRecs) setShowTacticalRecs($effTacticalRec);", null)
 
                 showShieldDecisionOverlay = if (intent?.hasExtra(EXTRA_SHOW_SHIELD_DECISION_OVERLAY) == true) {
                     intent.getBooleanExtra(EXTRA_SHOW_SHIELD_DECISION_OVERLAY, true)
@@ -9058,7 +9182,8 @@ class OverlayService : LifecycleService() {
                 } else {
                     showTacticalRecommendations = prefs.getBoolean(PREFS_KEY_SHOW_TACTICAL_RECOMMENDATIONS, showTacticalRecommendations)
                 }
-                overlayView?.evaluateJavascript("if (window.setShowTacticalRecs) setShowTacticalRecs($showTacticalRecommendations);", null)
+                val effTacticalRecUpd = showTacticalRecommendations && isCompactAiCoachUnlockedByTier()
+                overlayView?.evaluateJavascript("if (window.setShowTacticalRecs) setShowTacticalRecs($effTacticalRecUpd);", null)
                 if (intent?.hasExtra(EXTRA_SHOW_SHIELD_DECISION_OVERLAY) == true) {
                     showShieldDecisionOverlay = intent.getBooleanExtra(EXTRA_SHOW_SHIELD_DECISION_OVERLAY, true)
                 } else {
@@ -23289,6 +23414,13 @@ class OverlayService : LifecycleService() {
         if (activeOneBattleDvrRecording || activeOneBattleDvrFrames > 0) {
             abortOneBattleDvrAsync(disarm = false)
         }
+        if (!isHeadlessReplayInstance && !isReplayMode && hasScannedPartyForUpcomingBattle &&
+            isPrefsInitialized && !OverlayService.isPaidOrAlumniTierStatic(prefs)
+        ) {
+            OverlayService.incrementFreeDailyUsageCountStatic(prefs, OverlayService.PREFS_KEY_FREE_DAILY_COMMON_LEADS_USAGE)
+            cachedPreBattleAdviceMap = null
+            cachedPreBattleAdviceSig = ""
+        }
         commitPendingPartyScanIfEligible("BATTLE_START")
         clearScannedPartyBattleLatch(pushUpdate = false)
         stoppedBattleDiscardDvr = false
@@ -24467,12 +24599,61 @@ class OverlayService : LifecycleService() {
         lastLoggedBattleTuningFeedback.clear()
         lastLoggedBattleSummaryRecord = v510Record
         val presetSlotsSnap = preset?.pokemon
+        val effTierLog = OverlayService.getEffectiveReplayTierStatic(prefs)
+        val isPaidOrAlumniLog = OverlayService.isPaidOrAlumniTierStatic(effTierLog)
+        if (!ignoreAiTelemetry && formattedOpponents.isNotEmpty() && !isPaidOrAlumniLog &&
+            hudDamageDisplayMode == OverlayService.HUD_DAMAGE_MODE_EXACT
+        ) {
+            val nextFullCount = OverlayService.incrementFreeDailyUsageCountStatic(
+                prefs,
+                OverlayService.PREFS_KEY_FREE_DAILY_FULL_DMG_USAGE
+            )
+            if (nextFullCount >= OverlayService.FREE_DAILY_FULL_DMG_LIMIT) {
+                OverlayService.persistHudDamageDisplayModeStatic(prefs, OverlayService.HUD_DAMAGE_MODE_DOTS)
+                hudDamageDisplayMode = OverlayService.HUD_DAMAGE_MODE_DOTS
+                hideDamagePercents = false
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    try {
+                        overlayView?.evaluateJavascript(
+                            "if (window.setHudDamageDisplayMode) setHudDamageDisplayMode('${OverlayService.HUD_DAMAGE_MODE_DOTS}');",
+                            null
+                        )
+                    } catch (_: Exception) {}
+                    showBattleToast("🎓 Learning set complete (5/5 Full %)! Full % turned off back to ● Colored Dots until you re-enable it tomorrow — unlimited Full % in \$2 Supporter.")
+                }
+            }
+        }
+        var pbAccessLevel = "full"
+        var pbIsDailySpotlight = false
+        var pbDailySpotlightUsedToday = false
+        if (effTierLog in setOf("pro", "vip", "comp")) {
+            pbAccessLevel = "full"
+        } else if (effTierLog in setOf("supporter", "base")) {
+            pbAccessLevel = "supporter"
+        } else {
+            val todayKey = OverlayService.getTodayLocalDateKeyStatic()
+            val spotlightMap = OverlayService.loadFreeDailySpotlightMapStatic(prefs, gson)
+            val alreadyClaimedToday = spotlightMap.containsKey(todayKey)
+            if (!alreadyClaimedToday && OverlayService.isMeaningfulCoachingBattleStatic(coachAuditSummary)) {
+                OverlayService.recordFreeDailySpotlightIfEmptyStatic(prefs, gson, todayKey, battleId)
+                pbAccessLevel = "full"
+                pbIsDailySpotlight = true
+                pbDailySpotlightUsedToday = true
+            } else {
+                pbAccessLevel = "free_teaser"
+                pbIsDailySpotlight = false
+                pbDailySpotlightUsedToday = alreadyClaimedToday
+            }
+        }
         lifecycleScope.launch(Dispatchers.Default) {
             try {
                 val summaryMap = OverlayService.buildPostBattleHudSummaryMapStatic(
                     entry = newEntry,
                     presetSlots = presetSlotsSnap,
-                    coachAudit = coachAuditSummary
+                    coachAudit = coachAuditSummary,
+                    accessLevel = pbAccessLevel,
+                    isDailySpotlightUnlocked = pbIsDailySpotlight,
+                    dailySpotlightUsedToday = pbDailySpotlightUsedToday
                 )
                 if (battleId == lastLoggedBattleId && !isBattleActive) {
                     lastPostBattleHudSummaryMap = summaryMap
@@ -26644,13 +26825,38 @@ class OverlayService : LifecycleService() {
         val p = currentPreset ?: return null
         if (p.pokemon.isEmpty() || DYNAMIC_POKEMON_DATABASE.isEmpty()) return null
         val hasPrefs = isPrefsInitialized
+        val effTierPre = if (hasPrefs) OverlayService.getEffectiveReplayTierStatic(prefs) else "free"
+        val isPaidPre = OverlayService.isPaidOrAlumniTierStatic(effTierPre)
+        val hasProCoachPre = effTierPre in setOf("pro", "vip", "comp")
+        val freeLeadsUsedPre = if (!isPaidPre && !hasProCoachPre && hasPrefs) {
+            OverlayService.getFreeDailyUsageCountStatic(prefs, OverlayService.PREFS_KEY_FREE_DAILY_COMMON_LEADS_USAGE)
+        } else 0
         val isShow6 = hasPrefs && prefs.getString(PREFS_KEY_APP_COMBAT_MODE, "gbl") == "show6"
         val logKey = if (isShow6) PREFS_KEY_SHOW6_BATTLE_LOGS else PREFS_KEY_BATTLE_LOGS
         val rawLogsStr = if (hasPrefs) (prefs.getString(logKey, "[]") ?: "[]") else "[]"
-        val sig = "${p.id}|${p.pokemon.joinToString(",") { it.name }}|$activePlayerName|$activeUserSlotIdx|${p.league}|$activeCurrentUserElo|$lastLoggedBattleId|${rawLogsStr.length}|${DYNAMIC_POKEMON_DATABASE.size}|${p.customCoachingAdvice.orEmpty().trim()}"
+        val sig = "${p.id}|${p.pokemon.joinToString(",") { it.name }}|$activePlayerName|$activeUserSlotIdx|${p.league}|$activeCurrentUserElo|$lastLoggedBattleId|${rawLogsStr.length}|${DYNAMIC_POKEMON_DATABASE.size}|${p.customCoachingAdvice.orEmpty().trim()}|tier=$effTierPre|leads=$freeLeadsUsedPre"
         val cached = cachedPreBattleAdviceMap
         if (sig == cachedPreBattleAdviceSig && cached != null) {
             return cached
+        }
+        if (!isPaidPre && !hasProCoachPre && freeLeadsUsedPre >= OverlayService.FREE_DAILY_COMMON_LEADS_LIMIT) {
+            val leadMon = p.pokemon.getOrNull(activeUserSlotIdx.coerceIn(0, max(0, p.pokemon.size - 1))) ?: p.pokemon.first()
+            val limitMap: Map<String, Any?> = mapOf(
+                "activeLeadName" to leadMon.name,
+                "activeLeadFastTurns" to 0,
+                "leagueShort" to OverlayService.getLeagueAbbreviationStatic(OverlayService.normalizeLeagueKeyStatic(p.league)),
+                "accessTier" to "free_limit",
+                "dailyUsed" to freeLeadsUsedPre,
+                "dailyLimit" to OverlayService.FREE_DAILY_COMMON_LEADS_LIMIT,
+                "playbookLocked" to true,
+                "nextSetCue" to "",
+                "teamReminders" to emptyList<String>(),
+                "customCoachingAdvice" to "",
+                "rows" to emptyList<Map<String, Any?>>()
+            )
+            cachedPreBattleAdviceMap = limitMap
+            cachedPreBattleAdviceSig = sig
+            return limitMap
         }
         if (preBattleAdviceRefreshInFlight.compareAndSet(false, true)) {
             lifecycleScope.launch(Dispatchers.Default) {
@@ -26699,14 +26905,25 @@ class OverlayService : LifecycleService() {
                         isShow6 = isShow6
                     )
                     if (card != null) {
-                        val map: Map<String, Any?> = mapOf(
-                            "activeLeadName" to card.activeLeadName,
-                            "activeLeadFastTurns" to card.activeLeadFastTurns,
-                            "leagueShort" to card.leagueShort,
-                            "nextSetCue" to card.nextSetCue,
-                            "teamReminders" to card.teamReminders,
-                            "customCoachingAdvice" to card.customCoachingAdvice,
-                            "rows" to card.rows.map { r ->
+                        val accessTierStr = when {
+                            hasProCoachPre -> "full"
+                            isPaidPre -> "supporter"
+                            else -> "free_ref"
+                        }
+                        val rowMaps: List<Map<String, Any?>> = card.rows.map { r ->
+                            if (accessTierStr == "free_ref") {
+                                mapOf(
+                                    "species" to r.species,
+                                    "shareLabel" to r.shareLabel,
+                                    "recordLabel" to r.recordLabel,
+                                    "verdict" to "",
+                                    "isTroubleLead" to false,
+                                    "fastCadenceLabel" to r.fastCadenceLabel,
+                                    "moveCountLabel" to r.moveCountLabel,
+                                    "actionLabel" to "",
+                                    "shieldLabel" to ""
+                                )
+                            } else {
                                 mapOf(
                                     "species" to r.species,
                                     "shareLabel" to r.shareLabel,
@@ -26719,6 +26936,19 @@ class OverlayService : LifecycleService() {
                                     "shieldLabel" to r.shieldLabel
                                 )
                             }
+                        }
+                        val map: Map<String, Any?> = mapOf(
+                            "activeLeadName" to card.activeLeadName,
+                            "activeLeadFastTurns" to card.activeLeadFastTurns,
+                            "leagueShort" to card.leagueShort,
+                            "accessTier" to accessTierStr,
+                            "dailyUsed" to freeLeadsUsedPre,
+                            "dailyLimit" to OverlayService.FREE_DAILY_COMMON_LEADS_LIMIT,
+                            "playbookLocked" to !hasProCoachPre,
+                            "nextSetCue" to if (hasProCoachPre) card.nextSetCue else "",
+                            "teamReminders" to if (accessTierStr == "free_ref") emptyList<String>() else card.teamReminders,
+                            "customCoachingAdvice" to if (hasProCoachPre) card.customCoachingAdvice else "",
+                            "rows" to rowMaps
                         )
                         cachedPreBattleAdviceMap = map
                         cachedPreBattleAdviceSig = sig
@@ -27009,8 +27239,8 @@ class OverlayService : LifecycleService() {
                 "overlayHudMode" to overlayHudMode,
                 "compactHudShowMatrix" to compactHudShowMatrix,
                 "compactHudConfig" to buildCompactHudConfigMap(),
-                "showTacticalRec" to (showTacticalRecommendations && (isBattleActive || isReplayMode)),
-                "showTacticalRecommendations" to (showTacticalRecommendations && (isBattleActive || isReplayMode)),
+                "showTacticalRec" to (showTacticalRecommendations && (isReplayMode || isCompactAiCoachUnlockedByTier()) && (isBattleActive || isReplayMode)),
+                "showTacticalRecommendations" to (showTacticalRecommendations && (isReplayMode || isCompactAiCoachUnlockedByTier()) && (isBattleActive || isReplayMode)),
                 "tacticalRec" to if (isBattleActive || isReplayMode) mapOf(
                     "phase" to "WAITING",
                     "archetype" to (currentPreset?.archetype ?: "ABC"),
@@ -28858,8 +29088,8 @@ class OverlayService : LifecycleService() {
             "scanTurnOffsetMs" to scanTurnOffsetMs,
             "battleTurnIndex" to battleTurnIndex,
             "teamArchetype" to teamArchetype,
-            "showTacticalRec" to (showTacticalRecommendations && (isBattleActive || isReplayMode)),
-            "showTacticalRecommendations" to (showTacticalRecommendations && (isBattleActive || isReplayMode)),
+            "showTacticalRec" to (showTacticalRecommendations && (isReplayMode || isCompactAiCoachUnlockedByTier()) && (isBattleActive || isReplayMode)),
+            "showTacticalRecommendations" to (showTacticalRecommendations && (isReplayMode || isCompactAiCoachUnlockedByTier()) && (isBattleActive || isReplayMode)),
             "enableHpTracking" to enableHpTracking,
             "enableEnergyTracking" to enableEnergyTracking,
             "tacticalRec" to if (isBattleActive || isReplayMode) tacticalRecommendation else null,

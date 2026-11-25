@@ -2769,35 +2769,65 @@ internal fun OverlayService.Companion.resolveEntryCoachAuditStatic(
     return if (manualNotes.isNotEmpty()) rebuilt?.copy(annotations = manualNotes) else rebuilt
 }
 
-internal fun OverlayService.Companion.computeFreeSetSpotlightBattleIdsStatic(
+internal fun OverlayService.Companion.isMeaningfulCoachingBattleStatic(
+    audit: OverlayService.BattleCoachAuditSummary?
+): Boolean {
+    if (audit == null) return false
+    if (audit.moveTiming.avoidableTurnsLeaked >= 2) return true
+    return audit.inflections.any { inf ->
+        max(kotlin.math.abs(inf.deltaFog), kotlin.math.abs(inf.deltaHind) * 0.85) >= 0.12
+    }
+}
+
+internal fun OverlayService.Companion.computeFreeDailySpotlightBattleIdsStatic(
     logs: List<BattleLogEntry>,
+    savedDailyMap: Map<String, String> = emptyMap(),
     aiTimelineLookup: Map<String, List<BattleTimelineEvent>> = emptyMap(),
     teamSlotsLookup: Map<String, List<TeamMember>> = emptyMap()
 ): Set<String> {
-    val ordered: List<BattleLogEntry> = logs.sortedBy { it.timestampMs }
+    val logIds: Set<String> = logs.map { it.id }.toSet()
     val spotlights: MutableSet<String> = mutableSetOf()
-    for (chunk in ordered.chunked(5)) {
-        var bestId: String? = null
-        var bestSwing = -1.0
-        for (item in chunk) {
+    val claimedDays: MutableSet<String> = mutableSetOf()
+    for ((dateKey, battleId) in savedDailyMap) {
+        if (battleId.isNotBlank()) {
+            claimedDays.add(dateKey)
+            if (battleId in logIds) {
+                spotlights.add(battleId)
+            }
+        }
+    }
+    val sdf = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+    val byDay: Map<String, List<BattleLogEntry>> = logs
+        .sortedBy { it.timestampMs }
+        .groupBy { sdf.format(java.util.Date(it.timestampMs)) }
+    for ((dateKey, dayLogs) in byDay) {
+        if (dateKey in claimedDays) continue
+        val picked = dayLogs.firstOrNull { item ->
             val audit = item.coachAudit ?: resolveEntryCoachAuditStatic(
                 entry = item,
                 myTeamSlots = teamSlotsLookup[item.presetId],
                 aiEvents = aiTimelineLookup[item.id]
             )
-            val swing = audit?.inflections?.maxOfOrNull {
-                max(kotlin.math.abs(it.deltaFog), kotlin.math.abs(it.deltaHind) * 0.85)
-            } ?: -1.0
-            if (swing > bestSwing) {
-                bestSwing = swing
-                bestId = item.id
-            }
+            isMeaningfulCoachingBattleStatic(audit)
         }
-        if (bestId != null && bestSwing >= 0.0) {
-            spotlights.add(bestId)
+        if (picked != null) {
+            spotlights.add(picked.id)
         }
     }
     return spotlights
+}
+
+internal fun OverlayService.Companion.computeFreeSetSpotlightBattleIdsStatic(
+    logs: List<BattleLogEntry>,
+    aiTimelineLookup: Map<String, List<BattleTimelineEvent>> = emptyMap(),
+    teamSlotsLookup: Map<String, List<TeamMember>> = emptyMap()
+): Set<String> {
+    return computeFreeDailySpotlightBattleIdsStatic(
+        logs = logs,
+        savedDailyMap = emptyMap(),
+        aiTimelineLookup = aiTimelineLookup,
+        teamSlotsLookup = teamSlotsLookup
+    )
 }
 
 internal fun OverlayService.Companion.resolveCoachingVisibilityStatic(
@@ -2805,19 +2835,21 @@ internal fun OverlayService.Companion.resolveCoachingVisibilityStatic(
     isFreeSetSpotlight: Boolean
 ): CoachVisibilitySpec {
     val tier = (rawTier ?: "free").lowercase()
+    val isFullCoachTier = (tier == "pro" || tier == "vip" || tier == "comp")
+    val isFreeDailyUnlocked = (tier == "free" && isFreeSetSpotlight)
     return when {
-        tier == "pro" || tier == "vip" -> CoachVisibilitySpec(
-            tier = tier,
+        isFullCoachTier || isFreeDailyUnlocked -> CoachVisibilitySpec(
+            tier = if (isFullCoachTier) tier else "free",
             showTimingGrade = true,
             showFullCurve = true,
             maxInflections = 99,
             showAllAnnotations = true,
             showTimingAnnotations = true,
-            isFreeSetSpotlight = false,
+            isFreeSetSpotlight = isFreeDailyUnlocked,
             canUseInteractiveWhatIf = true,
             canViewSetAudit = tier == "vip",
-            showSetAuditTeaser = tier == "pro",
-            canAddSelfNotes = true
+            showSetAuditTeaser = tier == "pro" || tier == "comp",
+            canAddSelfNotes = isFullCoachTier
         )
         tier == "supporter" || tier == "base" -> CoachVisibilitySpec(
             tier = "supporter",
@@ -2833,13 +2865,13 @@ internal fun OverlayService.Companion.resolveCoachingVisibilityStatic(
             canAddSelfNotes = false
         )
         else -> CoachVisibilitySpec(
-            tier = if (tier == "comp") "comp" else "free",
+            tier = "free",
             showTimingGrade = false,
             showFullCurve = false,
-            maxInflections = if (isFreeSetSpotlight) 1 else 0,
+            maxInflections = 0,
             showAllAnnotations = false,
             showTimingAnnotations = false,
-            isFreeSetSpotlight = isFreeSetSpotlight,
+            isFreeSetSpotlight = false,
             canUseInteractiveWhatIf = false,
             canViewSetAudit = false,
             showSetAuditTeaser = false,
@@ -9146,7 +9178,10 @@ internal fun OverlayService.Companion.generateAntiMetaTeamOptionsStatic(
 internal fun OverlayService.Companion.buildPostBattleHudSummaryMapStatic(
     entry: SyncBattleLogRecord,
     presetSlots: List<OverlayService.TeamMember>?,
-    coachAudit: OverlayService.BattleCoachAuditSummary?
+    coachAudit: OverlayService.BattleCoachAuditSummary?,
+    accessLevel: String = "full",
+    isDailySpotlightUnlocked: Boolean = false,
+    dailySpotlightUsedToday: Boolean = false
 ): Map<String, Any?>? {
     if (coachAudit == null || coachAudit.winProbCurve.size < 2) return null
     val isWin = entry.result.equals("WIN", ignoreCase = true)
@@ -9432,6 +9467,75 @@ internal fun OverlayService.Companion.buildPostBattleHudSummaryMapStatic(
         )
     }
 
+    val normAccess = accessLevel.lowercase()
+    if (normAccess == "free_teaser") {
+        val timingTeaserStr = when {
+            mt.avoidableTurnsLeaked > 0 -> "🔒 Timing: -${mt.avoidableTurnsLeaked}T Leaked"
+            mt.eligibleCount > 0 -> "🔒 Timing Grade (${mt.eligibleCount} Throws)"
+            else -> "🔒 Timing Grade"
+        }
+        val winnableFlipTp = turningPointMaps
+            .filter { ((it["altEndPct"] as? Int) ?: 0) >= 50 && ((it["altDeltaPct"] as? Int) ?: 0) >= 6 }
+            .maxByOrNull { (it["altDeltaPct"] as? Int) ?: 0 }
+        val fallbackTp = winnableFlipTp ?: turningPointMaps.firstOrNull()
+        val tpTeaserStr = if (fallbackTp != null) {
+            val tSecInt = ((fallbackTp["tSec"] as? Double) ?: 0.0).roundToInt()
+            if (winnableFlipTp != null) {
+                "💡 Winnable Flip @${tSecInt}s -> 🔒 Pro"
+            } else {
+                "💡 Key Turning Point @${tSecInt}s -> 🔒 Pro"
+            }
+        } else ""
+        val dailyFooterStr = if (dailySpotlightUsedToday) {
+            "✅ Today's Free Deep Dive used — open Battle Log"
+        } else {
+            "🎁 First meaningful match today unlocks your Free Deep Dive"
+        }
+        return mapOf(
+            "battleId" to entry.id,
+            "result" to entry.result,
+            "oppSummary" to oppSummary,
+            "battleGrade" to battleGrade,
+            "timingGrade" to "",
+            "timingPct" to 0,
+            "leakedTurns" to mt.avoidableTurnsLeaked,
+            "curve" to emptyList<Map<String, Any?>>(),
+            "turningPoints" to emptyList<Map<String, Any?>>(),
+            "defaultActiveTpIdx" to -1,
+            "teachableBullets" to emptyList<String>(),
+            "accessLevel" to "free_teaser",
+            "isDailySpotlightUnlocked" to false,
+            "dailySpotlightUsedToday" to dailySpotlightUsedToday,
+            "timingTeaser" to timingTeaserStr,
+            "tpTeaser" to tpTeaserStr,
+            "dailyStatusFooter" to dailyFooterStr
+        )
+    }
+
+    if (normAccess == "supporter") {
+        val topOneTpList: List<Map<String, Any?>> = turningPointMaps.take(1).map { tp ->
+            tp.toMutableMap().apply {
+                put("whatIfCurve", emptyList<Map<String, Any>>())
+            }
+        }
+        return mapOf(
+            "battleId" to entry.id,
+            "result" to entry.result,
+            "oppSummary" to oppSummary,
+            "battleGrade" to battleGrade,
+            "timingGrade" to mt.grade,
+            "timingPct" to mt.optimalOrTacticalPct,
+            "leakedTurns" to mt.avoidableTurnsLeaked,
+            "curve" to emptyList<Map<String, Any?>>(),
+            "turningPoints" to topOneTpList,
+            "defaultActiveTpIdx" to -1,
+            "teachableBullets" to bullets.take(2),
+            "accessLevel" to "supporter",
+            "isDailySpotlightUnlocked" to false,
+            "dailySpotlightUsedToday" to false
+        )
+    }
+
     return mapOf(
         "battleId" to entry.id,
         "result" to entry.result,
@@ -9443,6 +9547,9 @@ internal fun OverlayService.Companion.buildPostBattleHudSummaryMapStatic(
         "curve" to curveMaps,
         "turningPoints" to turningPointMaps,
         "defaultActiveTpIdx" to defaultActiveTpIdx,
-        "teachableBullets" to bullets.take(2)
+        "teachableBullets" to bullets.take(2),
+        "accessLevel" to "full",
+        "isDailySpotlightUnlocked" to isDailySpotlightUnlocked,
+        "dailySpotlightUsedToday" to dailySpotlightUsedToday
     )
 }

@@ -2497,7 +2497,25 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        btnDmgTierFull.setOnClickListener { applyHudDamageTierSelection(OverlayService.HUD_DAMAGE_MODE_EXACT) }
+        btnDmgTierFull.setOnClickListener {
+            if (!OverlayService.isPaidOrAlumniTierStatic(prefs)) {
+                val usedFull = OverlayService.getFreeDailyUsageCountStatic(
+                    prefs,
+                    OverlayService.PREFS_KEY_FREE_DAILY_FULL_DMG_USAGE
+                )
+                if (usedFull >= OverlayService.FREE_DAILY_FULL_DMG_LIMIT) {
+                    showSupporterFeatureGateDialog(
+                        title = "🎓 5/5 Free Full % Learning Set Complete",
+                        message = "You've completed today's 5 Free Full % matches!\n\n" +
+                            "Tier 1 Full % can be enabled for up to 1 set (5 battles) per day on Free, and then turns off back to ● Colored Dots until you re-enable it the next day.\n\n" +
+                            "Unlock Unlimited Full % anytime in Lifetime Supporter (\$2 one-time) or Legend Pro/VIP!"
+                    )
+                    updateHudDamageDisplayUi()
+                    return@setOnClickListener
+                }
+            }
+            applyHudDamageTierSelection(OverlayService.HUD_DAMAGE_MODE_EXACT)
+        }
         btnDmgTierDots.setOnClickListener { applyHudDamageTierSelection(OverlayService.HUD_DAMAGE_MODE_DOTS) }
         btnDmgTierCounts.setOnClickListener { applyHudDamageTierSelection(OverlayService.HUD_DAMAGE_MODE_COUNTS) }
         btnHudDamageLegend.setOnClickListener { showHudDamageLegendDialog() }
@@ -2571,6 +2589,14 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnToggleLeakGraphLeadOnly.setOnClickListener {
+            if (!OverlayService.isPaidOrAlumniTierStatic(prefs)) {
+                showSupporterFeatureGateDialog(
+                    title = "🏅 Lifetime Supporter (\$2)",
+                    message = "Free trainers get Lead-Matchup Leak-Turn & CMP Rails. Unlocking All Matchups (including safe swaps & closers) unlocks permanently in Lifetime Supporter (\$2 one-time) or Legend Pro/VIP!"
+                )
+                updateHudDamageDisplayUi()
+                return@setOnClickListener
+            }
             val cur = prefs.getBoolean(
                 OverlayService.PREFS_KEY_LEAK_GRAPH_LEAD_ONLY,
                 OverlayService.DEFAULT_LEAK_GRAPH_LEAD_ONLY
@@ -2658,6 +2684,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnToggleTacticalRec.setOnClickListener {
+            if (!OverlayService.isPaidOrAlumniTierStatic(prefs)) {
+                showCompactAiCoachSupporterDialog()
+                updateTacticalRecUi()
+                return@setOnClickListener
+            }
             val currentShow = prefs.getBoolean(PREFS_KEY_SHOW_TACTICAL_RECOMMENDATIONS, true)
             val nextShow = !currentShow
             prefs.edit().putBoolean(PREFS_KEY_SHOW_TACTICAL_RECOMMENDATIONS, nextShow).apply()
@@ -3387,12 +3418,28 @@ class MainActivity : AppCompatActivity() {
             }
 
             btnPresetStandard?.setOnClickListener {
-                applyPlaystylePreset("📊 Standard Full HUD (Full %) preset applied") {
+                val isPaid = OverlayService.isPaidOrAlumniTierStatic(prefs)
+                val freeFullUsed = if (!isPaid) {
+                    OverlayService.getFreeDailyUsageCountStatic(prefs, OverlayService.PREFS_KEY_FREE_DAILY_FULL_DMG_USAGE)
+                } else 0
+                val targetDmgMode = if (!isPaid && freeFullUsed >= OverlayService.FREE_DAILY_FULL_DMG_LIMIT) {
+                    OverlayService.HUD_DAMAGE_MODE_DOTS
+                } else {
+                    OverlayService.HUD_DAMAGE_MODE_EXACT
+                }
+                val presetToast = when {
+                    isPaid -> "📊 Standard Full HUD (Full %) preset applied"
+                    targetDmgMode == OverlayService.HUD_DAMAGE_MODE_DOTS ->
+                        "📊 Full HUD applied (● Colored Dots after 5/5 Free Full % — re-enable tomorrow or unlock unlimited in \$2 Supporter)"
+                    else ->
+                        "📊 Full HUD applied (Free Tier 1 Full % enabled for up to 1 set today • 🎯 Strip unlocks in \$2 Supporter)"
+                }
+                applyPlaystylePreset(presetToast) {
                     putBoolean(OverlayService.PREFS_KEY_LOG_ONLY_STEALTH_MODE, false)
                     putString(OverlayService.PREFS_KEY_OVERLAY_HUD_MODE, "full")
-                    putBoolean(PREFS_KEY_SHOW_TACTICAL_RECOMMENDATIONS, true)
+                    putBoolean(PREFS_KEY_SHOW_TACTICAL_RECOMMENDATIONS, isPaid)
                     putBoolean(OverlayService.PREFS_KEY_HAPTIC_MASTER_ENABLED, true)
-                    OverlayService.persistHudDamageDisplayModeStatic(prefs, OverlayService.HUD_DAMAGE_MODE_EXACT, this)
+                    OverlayService.persistHudDamageDisplayModeStatic(prefs, targetDmgMode, this)
                 }
             }
 
@@ -3929,13 +3976,21 @@ class MainActivity : AppCompatActivity() {
         if (rawJson.isBlank()) return null
         return try {
             val root = com.google.gson.JsonParser.parseString(rawJson).asJsonObject
-            val tagName = (
-                root.get("tagName")?.takeIf { !it.isJsonNull }?.asString
-                    ?: root.get("tag_name")?.takeIf { !it.isJsonNull }?.asString
-                    ?: root.get("versionName")?.takeIf { !it.isJsonNull }?.asString
+            val titleHint = (
+                root.get("releaseTitle")?.takeIf { !it.isJsonNull }?.asString
+                    ?: root.get("name")?.takeIf { !it.isJsonNull }?.asString
                     ?: ""
                 ).trim()
-            val cleanVer = tagName.removePrefix("v").removePrefix("V").trim()
+            val titleVer = Regex("""v?(\d+\.\d+)""", RegexOption.IGNORE_CASE).find(titleHint)?.groupValues?.getOrNull(1).orEmpty()
+            val rawTagField = (
+                root.get("tagName")?.takeIf { !it.isJsonNull }?.asString
+                    ?: root.get("tag_name")?.takeIf { !it.isJsonNull }?.asString
+                    ?: root.get("latestVersion")?.takeIf { !it.isJsonNull }?.asString
+                    ?: root.get("versionName")?.takeIf { !it.isJsonNull }?.asString
+                    ?: titleVer
+                ).trim()
+            var cleanVer = rawTagField.removePrefix("v").removePrefix("V").trim()
+            if (cleanVer.equals("latest", ignoreCase = true)) cleanVer = ""
             var verCode = root.get("versionCode")?.takeIf { !it.isJsonNull }?.asInt ?: 0
             if (verCode <= 0 && cleanVer.isNotEmpty()) {
                 val m = Regex("""(\d+)\.(\d+)""").find(cleanVer)
@@ -3946,6 +4001,10 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             if (verCode <= 0) return null
+            if (cleanVer.isEmpty() && verCode >= 1000) {
+                val rem = verCode - 1000
+                cleanVer = "${rem / 100}.${(rem % 100).toString().padStart(2, '0')}"
+            }
 
             val highlights = ArrayList<String>(5)
             val arr = root.get("highlights")?.takeIf { it.isJsonArray }?.asJsonArray
@@ -3991,10 +4050,11 @@ class MainActivity : AppCompatActivity() {
                 ?: root.get("published_at")?.takeIf { !it.isJsonNull }?.asString?.trim()
                 ?: ""
 
+            val normalizedTag = if (cleanVer.isNotEmpty()) "v$cleanVer" else rawTagField.ifEmpty { "latest" }
             OverlayService.Companion.AppUpdateReleaseInfo(
-                versionName = cleanVer.ifEmpty { tagName },
+                versionName = cleanVer.ifEmpty { normalizedTag.removePrefix("v").removePrefix("V") },
                 versionCode = verCode,
-                tagName = tagName.ifEmpty { "v$cleanVer" },
+                tagName = normalizedTag,
                 downloadUrl = dlUrl,
                 releaseNotesUrl = htmlUrl,
                 publishedAt = pubAt,
@@ -4535,16 +4595,14 @@ class MainActivity : AppCompatActivity() {
         val priceTag = if (useIntroPromo) "$5 First-Season Intro Promo" else "$10 GBL Season Pass ($3.33/mo)"
 
         androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle("👑 VIP Hands-Free Auto-Start DVR")
+            .setTitle("👑 VIP / Coach Pass Features")
             .setMessage(
-                "Never miss recording a critical match again!\n\n" +
-                "👑 VIP / Coach Pass automatically detects the '3... 2... 1... BATTLE!' countdown screen and starts the zero-overhead hardware H.264 DVR hands-free.\n\n" +
-                "• Zero screen taps before battle\n" +
+                "Unlock tournament-grade capture & coaching tools:\n\n" +
                 "• 30 FPS Smooth Hardware H.264 Video\n" +
                 "• 25–200 Local Ring Buffer slider + 25 ⭐ Local Pins\n" +
                 "• 150 Cloud R2 Replays (365d retention)\n" +
-                "• Full Nemesis Analyzer & Priority Support\n\n" +
-                "Available now for $priceTag."
+                "• 5-Battle Set Coach Audits, 14-Day Coach Review Links & All-Cups Meta\n\n" +
+                "Available now for $priceTag. (Note: Hands-Free Auto-Start DVR on '3... 2... 1... BATTLE!' is 100% Free for all trainers.)"
             )
             .setPositiveButton("👑 Upgrade to VIP") { _, _ ->
                 openCheckoutUrl(vipUrl)
@@ -5099,11 +5157,11 @@ class MainActivity : AppCompatActivity() {
         val compExpPart = if (compExpRaw.length >= 10) " • Exp ${compExpRaw.take(10)}" else " • 30d"
         val compCloudPart = if (maxCloudRolling > 0) " • $maxCloudRolling Rolling Cloud" else ""
         val tierBadge = when (tier) {
-            "vip" -> "👑 VIP / Coach Pass Active (🎥 Auto-Start Hands-Free • ${effFps} FPS DVR • 🛡️ Shield HUD + 🎯 Pacing Strip • $maxLocal Local Slider + $maxLocalPins ⭐ Local • 150 Cloud + 25 ⭐ Pinned • 365d • All Cups + Alt Moves)"
-            "pro" -> "🏅 Legend Pro Pass Active (15 FPS DVR • 🛡️ Shield HUD + 🎯 Pacing Strip • 50 Local + 10 ⭐ Local • 50 Cloud + 10 ⭐ Pinned • 30d • All Cups + ⚡ Alt Movesets)"
-            "supporter" -> "🛡️ Lifetime Supporter / Alumni Active (🛡️ Shield HUD + 🎯 Compact Pacing Strip • 25 Local + 5 ⭐ Local (15 FPS) • 365d Past Pinned Cloud • Core 3 Leagues • Lifetime Battle Logs)"
-            "comp" -> "🎁 Comp DVR Pass Active ($maxLocal Local + $maxLocalPins ⭐ Local Pins$compCloudPart$compExpPart • All Metas)"
-            else -> "🆓 Free / Community Tier (5 Local Videos + 2 ⭐ Local Pins (15 FPS) • GL & ML 1-Team Anti-Meta • Current Season + 14d Grace)"
+            "vip" -> "👑 VIP / Coach Pass Active (${effFps} FPS Smooth DVR • 🛡️ Shield HUD + 🎯 Pacing & Backline Strip • All Coaching & Set Audits • $maxLocal Local Slider + $maxLocalPins ⭐ Local • 150 Cloud + 25 ⭐ Pinned • 365d • All Cups + Alt Moves)"
+            "pro" -> "🏅 Legend Pro Pass Active (15 FPS DVR • 🛡️ Shield HUD + 🎯 Pacing & Backline Strip • Playbooks + Custom Notes + What-If • 50 Local + 10 ⭐ Local • 50 Cloud + 10 ⭐ Pinned • 30d • All Cups + ⚡ Alt Movesets)"
+            "supporter" -> "🛡️ Lifetime Supporter / Alumni Active (🛡️ Shield HUD + 🎯 Pacing & Backline Strip • Unlimited Full % + Common Leads + All-Matchup Leak Rail + Timing Grades • 25 Local + 5 ⭐ Local (15 FPS) • 365d Past Pinned Cloud • Core 3 Leagues • Lifetime Logs)"
+            "comp" -> "🎁 Comp DVR Pass Active (Pro Retroactive Coaching + Playbooks + What-If • $maxLocal Local + $maxLocalPins ⭐ Local Pins$compCloudPart$compExpPart • All Metas • Free Live HUD)"
+            else -> "🆓 Free / Community Tier (Opt-In Full % up to 1 Set/Day + 1 Daily Deep Dive + 5 Local Videos + 2 ⭐ Pins • GL & ML • Current Season + 14d Grace)"
         }
         layoutVipLocalSliderRow?.visibility = if (tier == "vip") android.view.View.VISIBLE else android.view.View.GONE
         if (tier == "vip") {
@@ -9935,8 +9993,10 @@ class MainActivity : AppCompatActivity() {
                     sc to rep
                 } else null
             }
-        val freeSpotlightIds: Set<String> = OverlayService.computeFreeSetSpotlightBattleIdsStatic(
+        val savedSpotlightMapRender = OverlayService.loadFreeDailySpotlightMapStatic(prefs, gson)
+        val freeSpotlightIds: Set<String> = OverlayService.computeFreeDailySpotlightBattleIdsStatic(
             logs = cacheOnlyEntriesForRender,
+            savedDailyMap = savedSpotlightMapRender,
             aiTimelineLookup = emptyMap(),
             teamSlotsLookup = presetSlotsLookup
         )
@@ -10709,7 +10769,7 @@ class MainActivity : AppCompatActivity() {
                             )
                             val dPct = ((if (topInf.verdict == "SOUND_EV_PUNISH") topInf.deltaHind else topInf.deltaFog) * 100.0).roundToInt()
                             val signStr = if (dPct >= 0) "+$dPct" else "$dPct"
-                            val spotPref = if (cardVis.isFreeSetSpotlight) "🎁 Set Spotlight • " else ""
+                            val spotPref = if (cardVis.isFreeSetSpotlight) "🎁 Daily Deep Dive • " else ""
                             val (fg, bg) = when {
                                 topInf.verdict == "SOUND_EV_PUNISH" -> 0xFFFBBF24.toInt() to 0x26F59E0B
                                 topInf.deltaFog < 0 -> 0xFFFB7185.toInt() to 0x26F43F5E
@@ -11289,7 +11349,11 @@ class MainActivity : AppCompatActivity() {
             val cacheOnlySpotlightLogs = loadBattleLogs().map { b ->
                 if ((b.coachAudit?.schemaVer ?: 0) >= 1) b else b.copy(coachAudit = null, timelineEvents = emptyList())
             }
-            val isFreeSpotlightDialog = entry.id in OverlayService.computeFreeSetSpotlightBattleIdsStatic(cacheOnlySpotlightLogs)
+            val savedSpotlightMapDialog = OverlayService.loadFreeDailySpotlightMapStatic(prefs, gson)
+            val isFreeSpotlightDialog = entry.id in OverlayService.computeFreeDailySpotlightBattleIdsStatic(
+                logs = cacheOnlySpotlightLogs,
+                savedDailyMap = savedSpotlightMapDialog
+            )
             val dialogVis = OverlayService.resolveCoachingVisibilityStatic(effTierDialog, isFreeSpotlightDialog)
             val uSh = entry.userShieldsRemaining ?: entry.quality?.userShieldsRemaining ?: 0
             val oSh = entry.oppShieldsRemaining ?: entry.quality?.oppShieldsRemaining ?: 0
@@ -12206,7 +12270,7 @@ class MainActivity : AppCompatActivity() {
                                     inf.actualSummary,
                                     inf.deltaFog
                                 )
-                                val spotTag = if (dialogVis.isFreeSetSpotlight) "🎁 Spotlight • " else ""
+                                val spotTag = if (dialogVis.isFreeSetSpotlight) "🎁 Daily Deep Dive • " else ""
                                 addView(TextView(this@MainActivity).apply {
                                     text = "$spotTag$shortAct @${inf.tSec.roundToInt()}s ($sFog EV, $sHind Hind): ${inf.actualSummary} • Alt: ${inf.bestAltSummary}"
                                     setTextColor(
@@ -13919,7 +13983,16 @@ class MainActivity : AppCompatActivity() {
             btn.setTextColor(fg)
         }
 
-        btnDmgTierFull.text = "Full %"
+        val isPaidOrAlumni = OverlayService.isPaidOrAlumniTierStatic(prefs)
+        val freeFullUsed = if (!isPaidOrAlumni) {
+            OverlayService.getFreeDailyUsageCountStatic(prefs, OverlayService.PREFS_KEY_FREE_DAILY_FULL_DMG_USAGE)
+        } else 0
+        val freeFullLimit = OverlayService.FREE_DAILY_FULL_DMG_LIMIT
+        btnDmgTierFull.text = when {
+            isPaidOrAlumni -> "Full %"
+            freeFullUsed < freeFullLimit -> "Full % ($freeFullUsed/$freeFullLimit free)"
+            else -> "🔒 Full % ($2)"
+        }
         btnDmgTierDots.text = "● Dots (Def)"
         btnDmgTierCounts.text = "Counts Only"
         styleTierBtn(btnDmgTierFull, dmgMode == OverlayService.HUD_DAMAGE_MODE_EXACT)
@@ -13928,11 +14001,19 @@ class MainActivity : AppCompatActivity() {
 
         textHideDamagePercentsDesc.text = when (dmgMode) {
             OverlayService.HUD_DAMAGE_MODE_EXACT ->
-                "Tier 1 (Full %): Shared spectrum shapes with clean damage digits inside + BP/BLK pills"
+                if (isPaidOrAlumni) {
+                    "Tier 1 (Full %): Shared spectrum shapes with clean damage digits inside + BP/BLK pills"
+                } else {
+                    "Tier 1 (Full % — $freeFullUsed/$freeFullLimit used today): Turns off back to ● Dots after 5 battles (or tomorrow) until you re-enable it"
+                }
             OverlayService.HUD_DAMAGE_MODE_COUNTS ->
                 "Tier 3 (Counts Only): Move counts & expanded pacing bars only (all damage indicators hidden)"
             else ->
-                "Tier 2 Default (● Colored Dots): Pure colored shapes + Hybrid fast dot + KO halo (zero % digits)"
+                if (!isPaidOrAlumni && freeFullUsed >= freeFullLimit) {
+                    "Tier 2 Default (● Colored Dots): Today's 5/5 Full % set finished — re-enable tomorrow or unlock unlimited in \$2 Supporter"
+                } else {
+                    "Tier 2 Default (● Colored Dots): Pure colored shapes + KO halo. Opt in to Tier 1 Full % up to 1 set/day (5 battles)"
+                }
         }
 
         if (::btnHudDamageLegend.isInitialized) {
@@ -13980,10 +14061,14 @@ class MainActivity : AppCompatActivity() {
         }
 
         val leakPlace = OverlayService.resolveLeakGraphPlacementStatic(prefs)
-        val leakLeadOnly = prefs.getBoolean(
-            OverlayService.PREFS_KEY_LEAK_GRAPH_LEAD_ONLY,
-            OverlayService.DEFAULT_LEAK_GRAPH_LEAD_ONLY
-        )
+        val leakLeadOnly = if (!isPaidOrAlumni) {
+            true
+        } else {
+            prefs.getBoolean(
+                OverlayService.PREFS_KEY_LEAK_GRAPH_LEAD_ONLY,
+                OverlayService.DEFAULT_LEAK_GRAPH_LEAD_ONLY
+            )
+        }
         if (::btnCycleLeakGraphPlacement.isInitialized && ::textLeakGraphPlacementDesc.isInitialized) {
             val (lgLbl, lgDesc) = when (leakPlace) {
                 OverlayService.LEAK_GRAPH_PLACEMENT_BELOW ->
@@ -14005,11 +14090,18 @@ class MainActivity : AppCompatActivity() {
             rowLeakGraphLeadOnlySetting.alpha = if (leakPlace == OverlayService.LEAK_GRAPH_PLACEMENT_OFF) 0.45f else 1.0f
         }
         if (::btnToggleLeakGraphLeadOnly.isInitialized && ::textLeakGraphLeadOnlyDesc.isInitialized) {
-            btnToggleLeakGraphLeadOnly.text = if (leakLeadOnly) "Lead Only (Def)" else "All Matchups"
-            textLeakGraphLeadOnlyDesc.text = if (leakLeadOnly) {
-                "Default ON: Shown on ALL Lead matchups (flat neutral CMP rail on mirrors/1t); auto-hides after swap or faint"
-            } else {
-                "All Matchups: Shown on Lead and Swaps (leak wave when turns differ, flat CMP rail on mirrors/1t)"
+            btnToggleLeakGraphLeadOnly.text = when {
+                !isPaidOrAlumni -> "Lead Only (🔒 All $2)"
+                leakLeadOnly -> "Lead Only (Def)"
+                else -> "All Matchups"
+            }
+            textLeakGraphLeadOnlyDesc.text = when {
+                !isPaidOrAlumni ->
+                    "Free Tier: Lead Matchups (leak wave + CMP rail on leads; auto-hides after swap). Unlock All Matchups in \$2 Supporter"
+                leakLeadOnly ->
+                    "Default ON: Shown on ALL Lead matchups (flat neutral CMP rail on mirrors/1t); auto-hides after swap or faint"
+                else ->
+                    "All Matchups: Shown on Lead and Swaps (leak wave when turns differ, flat CMP rail on mirrors/1t)"
             }
             val loBg = if (leakLeadOnly) theme.buttonAccentColor else theme.elevatedColor
             val loFg = if (leakLeadOnly) contrastingInkColor(theme.buttonAccentColor) else theme.secondaryTextColor
@@ -14160,9 +14252,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateTacticalRecUi() {
-        val showRecs = prefs.getBoolean(PREFS_KEY_SHOW_TACTICAL_RECOMMENDATIONS, true)
+        val isPaidStrip = if (::prefs.isInitialized) OverlayService.isPaidOrAlumniTierStatic(prefs) else false
+        val showRecs = isPaidStrip && prefs.getBoolean(PREFS_KEY_SHOW_TACTICAL_RECOMMENDATIONS, true)
         val theme = if (::prefs.isInitialized) getActiveAppTheme() else APP_THEME_COLLECTION.first()
-        if (showRecs) {
+        if (!isPaidStrip) {
+            btnToggleTacticalRec.text = "🔒 Strip ($2)"
+            btnToggleTacticalRec.backgroundTintList = android.content.res.ColorStateList.valueOf(theme.elevatedColor)
+            btnToggleTacticalRec.setTextColor(theme.secondaryTextColor)
+            textTacticalRecDesc.text = "Locked on Free: 🎯 Pace Line & 🔮 Backline Strip unlock in \$2 Lifetime Supporter (or Pro/VIP) across Full & Compact HUD"
+        } else if (showRecs) {
             btnToggleTacticalRec.text = "Strip On"
             btnToggleTacticalRec.backgroundTintList = android.content.res.ColorStateList.valueOf(theme.buttonAccentColor)
             btnToggleTacticalRec.setTextColor(contrastingInkColor(theme.buttonAccentColor))
@@ -14247,13 +14345,10 @@ class MainActivity : AppCompatActivity() {
         updatePlaystylePresetsUi()
     }
 
-    private fun showCompactAiCoachSupporterDialog() {
+    private fun showSupporterFeatureGateDialog(title: String, message: String) {
         AlertDialog.Builder(this)
-            .setTitle("🏅 Lifetime Supporter Required")
-            .setMessage(
-                "The 🎯 2-Line Compact Pacing & Backline Strip (including Minimal and Strip + Opp presets, plus independent Pace Line / Backline toggles) is unlocked permanently in the Lifetime Supporter ($2 one-time) tier — or unlocked forever automatically when you subscribe to Legend Pro or VIP even once!\n\n" +
-                    "Compact HUD Moves (Def), Opp Moves, My Moves, 3x3 Matrix, Swap/CMP Pacing, and Bar customizations remain 100% Free forever."
-            )
+            .setTitle(title)
+            .setMessage(message)
             .setPositiveButton("💳 Unlock ($2 Supporter)") { _, _ ->
                 val user = OverlayService.getRequiredScreenNameStatic(prefs)
                 val url = if (user.isNotEmpty()) {
@@ -14267,7 +14362,16 @@ class MainActivity : AppCompatActivity() {
             }
             .setNegativeButton("Close", null)
             .show()
+    }
+
+    private fun showCompactAiCoachSupporterDialog() {
+        showSupporterFeatureGateDialog(
+            title = "🏅 Lifetime Supporter Required",
+            message = "The 🎯 2-Line Pacing & 🔮 Backline Strip (in both Full HUD & Compact HUD, plus Minimal / Strip+Opp presets and independent Pace Line / Backline toggles) unlocks permanently in the Lifetime Supporter (\$2 one-time) tier — or automatically when you subscribe to Legend Pro or VIP even once!\n\n" +
+                "Opp Moves, My Moves, 3x3 Matrix, Swap/CMP Pacing, and Bar customizations remain 100% Free forever."
+        )
         updateCompactHudMatrixUi()
+        updateTacticalRecUi()
     }
 
     private fun updateCompactHudMatrixUi() {
@@ -15725,97 +15829,132 @@ class MainActivity : AppCompatActivity() {
                 matchedEntries = pLogs
             )
             val customCoachingNote = preset.customCoachingAdvice.orEmpty().trim()
+            val hasProCoachCard = OverlayService.getEffectiveReplayTierStatic(prefs) in setOf("pro", "vip", "comp")
             if (containerPlaybook != null) {
                 containerPlaybook.removeAllViews()
                 if (teamPlaybook != null || customCoachingNote.isNotEmpty()) {
                     containerPlaybook.visibility = android.view.View.VISIBLE
                     if (teamPlaybook != null) {
-                        var isPbExpanded = playbookExpandedOverrides[preset.id]
-                            ?: (isCurrent && teamPlaybook.windowBattlesCount >= 3)
-
-                        val pbCard = LinearLayout(this).apply {
-                            orientation = LinearLayout.VERTICAL
-                            background = android.graphics.drawable.GradientDrawable().apply {
-                                cornerRadius = 7f * density
-                                setColor(0xFF0B1526.toInt())
-                                setStroke((1f * density).toInt().coerceAtLeast(1), 0x4D38BDF8)
+                        if (!hasProCoachCard) {
+                            val lockedPbCard = LinearLayout(this).apply {
+                                orientation = LinearLayout.VERTICAL
+                                background = android.graphics.drawable.GradientDrawable().apply {
+                                    cornerRadius = 7f * density
+                                    setColor(0xFF0B1526.toInt())
+                                    setStroke((1f * density).toInt().coerceAtLeast(1), 0x4464748B)
+                                }
+                                val ppH = (8 * density).toInt()
+                                val ppV = (6 * density).toInt()
+                                setPadding(ppH, ppV, ppH, ppV)
                             }
-                            val ppH = (8 * density).toInt()
-                            val ppV = (6 * density).toInt()
-                            setPadding(ppH, ppV, ppH, ppV)
-                        }
+                            lockedPbCard.addView(TextView(this).apply {
+                                text = "${teamPlaybook.headerSummaryLabel} • 🔒 Legend Pro (\$3/\$6)"
+                                setTextColor(0xFF7DD3FC.toInt())
+                                textSize = 9.8f
+                                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                            })
+                            lockedPbCard.addView(TextView(this).apply {
+                                text = "🔒 Unlock Auto Strategy Playbook (all-time + weighted toward your latest 25 battles), Next-Set Cue & Coach Notes in Legend Pro"
+                                setTextColor(0xFF94A3B8.toInt())
+                                textSize = 9.0f
+                                setPadding(0, (2 * density).toInt(), 0, 0)
+                            })
+                            lockedPbCard.setOnClickListener {
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    "📋 Auto Strategy Playbook (weighted toward your latest 25 battles) unlocks in Legend Pro (\$3/\$6)!",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                            containerPlaybook.addView(lockedPbCard)
+                        } else {
+                            var isPbExpanded = playbookExpandedOverrides[preset.id]
+                                ?: (isCurrent && teamPlaybook.windowBattlesCount >= 3)
 
-                        val pbHeaderRow = LinearLayout(this).apply {
-                            orientation = LinearLayout.HORIZONTAL
-                            gravity = android.view.Gravity.CENTER_VERTICAL
-                        }
-                        pbHeaderRow.addView(TextView(this).apply {
-                            text = teamPlaybook.headerSummaryLabel
-                            setTextColor(0xFF38BDF8.toInt())
-                            textSize = 10f
-                            setTypeface(typeface, android.graphics.Typeface.BOLD)
-                            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                        })
-                        val tvPbToggle = TextView(this).apply {
-                            text = if (isPbExpanded) "Hide ▴" else "Show ▾"
-                            setTextColor(0xFFCBD5E1.toInt())
-                            textSize = 9.5f
-                            setTypeface(typeface, android.graphics.Typeface.BOLD)
-                        }
-                        pbHeaderRow.addView(tvPbToggle)
-                        pbCard.addView(pbHeaderRow)
+                            val pbCard = LinearLayout(this).apply {
+                                orientation = LinearLayout.VERTICAL
+                                background = android.graphics.drawable.GradientDrawable().apply {
+                                    cornerRadius = 7f * density
+                                    setColor(0xFF0B1526.toInt())
+                                    setStroke((1f * density).toInt().coerceAtLeast(1), 0x4D38BDF8)
+                                }
+                                val ppH = (8 * density).toInt()
+                                val ppV = (6 * density).toInt()
+                                setPadding(ppH, ppV, ppH, ppV)
+                            }
 
-                        val tvCueCompact = TextView(this).apply {
-                            text = teamPlaybook.nextSetCue
-                            setTextColor(0xFFFDE68A.toInt())
-                            textSize = 9.5f
-                            setTypeface(typeface, android.graphics.Typeface.BOLD)
-                            setPadding(0, (3 * density).toInt(), 0, 0)
-                            visibility = if (isPbExpanded) android.view.View.GONE else android.view.View.VISIBLE
-                        }
-                        pbCard.addView(tvCueCompact)
+                            val pbHeaderRow = LinearLayout(this).apply {
+                                orientation = LinearLayout.HORIZONTAL
+                                gravity = android.view.Gravity.CENTER_VERTICAL
+                            }
+                            pbHeaderRow.addView(TextView(this).apply {
+                                text = teamPlaybook.headerSummaryLabel
+                                setTextColor(0xFF38BDF8.toInt())
+                                textSize = 10f
+                                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                            })
+                            val tvPbToggle = TextView(this).apply {
+                                text = if (isPbExpanded) "Hide ▴" else "Show ▾"
+                                setTextColor(0xFFCBD5E1.toInt())
+                                textSize = 9.5f
+                                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                            }
+                            pbHeaderRow.addView(tvPbToggle)
+                            pbCard.addView(pbHeaderRow)
 
-                        val pbBody = LinearLayout(this).apply {
-                            orientation = LinearLayout.VERTICAL
-                            setPadding(0, (4 * density).toInt(), 0, 0)
-                            visibility = if (isPbExpanded) android.view.View.VISIBLE else android.view.View.GONE
-                        }
-                        pbBody.addView(TextView(this).apply {
-                            text = teamPlaybook.nextSetCue
-                            setTextColor(0xFFFDE68A.toInt())
-                            textSize = 9.8f
-                            setTypeface(typeface, android.graphics.Typeface.BOLD)
-                            setPadding(0, 0, 0, (4 * density).toInt())
-                        })
-                        val moduleHtml = listOf(
-                            "<font color='#6ee7b7'><b>🛡️ Shield Rule:</b></font> ${android.text.TextUtils.htmlEncode(teamPlaybook.shieldRuleLine)}",
-                            "<font color='#7dd3fc'><b>🧭 Lead Plan:</b></font> ${android.text.TextUtils.htmlEncode(teamPlaybook.leadPlanLine)}",
-                            "<font color='#c4b5fd'><b>📈 Set Trend:</b></font> ${android.text.TextUtils.htmlEncode(teamPlaybook.setTrendLine)}",
-                            "<font color='#fca5a5'><b>⏱️ Timing & Threats:</b></font> ${android.text.TextUtils.htmlEncode(teamPlaybook.timingAndThreatsLine)}"
-                        ).joinToString("<br>")
-                        pbBody.addView(TextView(this).apply {
-                            text = android.text.Html.fromHtml(moduleHtml, android.text.Html.FROM_HTML_MODE_LEGACY)
-                            setTextColor(0xFFE2E8F0.toInt())
-                            textSize = 9.6f
-                        })
-                        pbCard.addView(pbBody)
+                            val tvCueCompact = TextView(this).apply {
+                                text = teamPlaybook.nextSetCue
+                                setTextColor(0xFFFDE68A.toInt())
+                                textSize = 9.5f
+                                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                                setPadding(0, (3 * density).toInt(), 0, 0)
+                                visibility = if (isPbExpanded) android.view.View.GONE else android.view.View.VISIBLE
+                            }
+                            pbCard.addView(tvCueCompact)
 
-                        pbCard.setOnClickListener {
-                            isPbExpanded = !isPbExpanded
-                            playbookExpandedOverrides[preset.id] = isPbExpanded
-                            tvPbToggle.text = if (isPbExpanded) "Hide ▴" else "Show ▾"
-                            tvCueCompact.visibility = if (isPbExpanded) android.view.View.GONE else android.view.View.VISIBLE
-                            pbBody.visibility = if (isPbExpanded) android.view.View.VISIBLE else android.view.View.GONE
+                            val pbBody = LinearLayout(this).apply {
+                                orientation = LinearLayout.VERTICAL
+                                setPadding(0, (4 * density).toInt(), 0, 0)
+                                visibility = if (isPbExpanded) android.view.View.VISIBLE else android.view.View.GONE
+                            }
+                            pbBody.addView(TextView(this).apply {
+                                text = teamPlaybook.nextSetCue
+                                setTextColor(0xFFFDE68A.toInt())
+                                textSize = 9.8f
+                                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                                setPadding(0, 0, 0, (4 * density).toInt())
+                            })
+                            val moduleHtml = listOf(
+                                "<font color='#6ee7b7'><b>🛡️ Shield Rule:</b></font> ${android.text.TextUtils.htmlEncode(teamPlaybook.shieldRuleLine)}",
+                                "<font color='#7dd3fc'><b>🧭 Lead Plan:</b></font> ${android.text.TextUtils.htmlEncode(teamPlaybook.leadPlanLine)}",
+                                "<font color='#c4b5fd'><b>📈 Set Trend:</b></font> ${android.text.TextUtils.htmlEncode(teamPlaybook.setTrendLine)}",
+                                "<font color='#fca5a5'><b>⏱️ Timing & Threats:</b></font> ${android.text.TextUtils.htmlEncode(teamPlaybook.timingAndThreatsLine)}"
+                            ).joinToString("<br>")
+                            pbBody.addView(TextView(this).apply {
+                                text = android.text.Html.fromHtml(moduleHtml, android.text.Html.FROM_HTML_MODE_LEGACY)
+                                setTextColor(0xFFE2E8F0.toInt())
+                                textSize = 9.6f
+                            })
+                            pbCard.addView(pbBody)
+
+                            pbCard.setOnClickListener {
+                                isPbExpanded = !isPbExpanded
+                                playbookExpandedOverrides[preset.id] = isPbExpanded
+                                tvPbToggle.text = if (isPbExpanded) "Hide ▴" else "Show ▾"
+                                tvCueCompact.visibility = if (isPbExpanded) android.view.View.GONE else android.view.View.VISIBLE
+                                pbBody.visibility = if (isPbExpanded) android.view.View.VISIBLE else android.view.View.GONE
+                            }
+                            containerPlaybook.addView(pbCard)
                         }
-                        containerPlaybook.addView(pbCard)
                     }
                     if (customCoachingNote.isNotEmpty()) {
                         val noteCard = LinearLayout(this).apply {
                             orientation = LinearLayout.VERTICAL
                             background = android.graphics.drawable.GradientDrawable().apply {
                                 cornerRadius = 7f * density
-                                setColor(0xFF1A140B.toInt())
-                                setStroke((1f * density).toInt().coerceAtLeast(1), 0x66FBBF24)
+                                setColor(if (hasProCoachCard) 0xFF1A140B.toInt() else 0xFF0F172A.toInt())
+                                setStroke((1f * density).toInt().coerceAtLeast(1), if (hasProCoachCard) 0x66FBBF24 else 0x4464748B)
                             }
                             val npH = (8 * density).toInt()
                             val npV = (6 * density).toInt()
@@ -15828,11 +15967,23 @@ class MainActivity : AppCompatActivity() {
                             }
                         }
                         noteCard.addView(TextView(this).apply {
-                            val encodedNote = android.text.TextUtils.htmlEncode(customCoachingNote)
-                            text = android.text.Html.fromHtml(
-                                "<font color='#fbbf24'><b>📝 Coach Note:</b></font> <font color='#fef3c7'>$encodedNote</font>",
-                                android.text.Html.FROM_HTML_MODE_LEGACY
-                            )
+                            if (hasProCoachCard) {
+                                val encodedNote = android.text.TextUtils.htmlEncode(customCoachingNote)
+                                text = android.text.Html.fromHtml(
+                                    "<font color='#fbbf24'><b>📝 Coach Note:</b></font> <font color='#fef3c7'>$encodedNote</font>",
+                                    android.text.Html.FROM_HTML_MODE_LEGACY
+                                )
+                            } else {
+                                text = "🔒 📝 Custom Coach Note saved — unlock in Legend Pro (\$3/\$6)"
+                                setTextColor(0xFF94A3B8.toInt())
+                                setOnClickListener {
+                                    Toast.makeText(
+                                        this@MainActivity,
+                                        "📝 Custom Coaching Advice unlocks in Legend Pro (\$3/\$6)!",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                            }
                             textSize = 9.8f
                         })
                         containerPlaybook.addView(noteCard)
@@ -20723,9 +20874,18 @@ class MainActivity : AppCompatActivity() {
             autoFillMovesForSlot(editP3, editP3Cp, ivCtrlP3, editP3Fast, editP3C1, editP3C2, forceOverwrite = true)
         }
 
+        val hasProEditorInit = OverlayService.getEffectiveReplayTierStatic(prefs) in setOf("pro", "vip", "comp")
+        if (!hasProEditorInit) {
+            editCustomCoachingAdvice?.setText("")
+            editCustomCoachingAdvice?.hint = "🔒 Legend Pro (\$3/\$6) — Custom Coach Notes sync to Pre-Battle HUD"
+            editCustomCoachingAdvice?.isEnabled = false
+            editCustomCoachingAdvice?.alpha = 0.65f
+        }
         if (existingPreset != null) {
             editName.setText(existingPreset.name)
-            editCustomCoachingAdvice?.setText(existingPreset.customCoachingAdvice.orEmpty())
+            if (hasProEditorInit) {
+                editCustomCoachingAdvice?.setText(existingPreset.customCoachingAdvice.orEmpty())
+            }
             val leagueIdx = leagues.indexOfFirst { existingPreset.league.equals(it, ignoreCase = true) }
                 .takeIf { it >= 0 } ?: 0
             spinnerLeague.setSelection(leagueIdx, false)
@@ -21382,11 +21542,16 @@ class MainActivity : AppCompatActivity() {
                         OverlayService.getLeagueCpCapStatic(it, prefs) == primaryCap
                 }).map { OverlayService.normalizeLeagueKeyStatic(it) }.distinct()
 
-                val cleanCustomAdvice = editCustomCoachingAdvice?.text?.toString()
-                    ?.trim()
-                    ?.replace(Regex("\\s+"), " ")
-                    ?.take(500)
-                    ?.ifBlank { null }
+                val hasProSave = OverlayService.getEffectiveReplayTierStatic(prefs) in setOf("pro", "vip", "comp")
+                val cleanCustomAdvice = if (hasProSave) {
+                    editCustomCoachingAdvice?.text?.toString()
+                        ?.trim()
+                        ?.replace(Regex("\\s+"), " ")
+                        ?.take(500)
+                        ?.ifBlank { null }
+                } else {
+                    existingPreset?.customCoachingAdvice
+                }
 
                 val rawPreset = TeamPreset(
                     id = existingPreset?.id ?: UUID.randomUUID().toString(),
@@ -21481,7 +21646,12 @@ class MainActivity : AppCompatActivity() {
             val targetLg = spinnerModalCloneLeague?.selectedItem?.toString() ?: currentLeagueProvider()
             val slots = collectCurrentDialogSlotsForTargetLeague(targetLg) ?: return@setOnClickListener
             val baseName = editName.text.toString().trim().ifEmpty { existingPreset?.name ?: "Custom Team" }
-            val noteForClone = editCustomCoachingAdvice?.text?.toString()?.trim()?.replace(Regex("\\s+"), " ")?.take(500)?.ifBlank { null }
+            val hasProEditor = OverlayService.getEffectiveReplayTierStatic(prefs) in setOf("pro", "vip", "comp")
+            val noteForClone = if (hasProEditor) {
+                editCustomCoachingAdvice?.text?.toString()?.trim()?.replace(Regex("\\s+"), " ")?.take(500)?.ifBlank { null }
+            } else {
+                existingPreset?.customCoachingAdvice
+            }
             val nowCloneMs = System.currentTimeMillis()
             val clonedRaw = TeamPreset(
                 id = UUID.randomUUID().toString(),
@@ -21516,7 +21686,12 @@ class MainActivity : AppCompatActivity() {
             val targetLg = spinnerModalCloneLeague?.selectedItem?.toString() ?: currentLeagueProvider()
             val slots = collectCurrentDialogSlotsForTargetLeague(targetLg) ?: return@setOnClickListener
             val baseName = editName.text.toString().trim().ifEmpty { existingPreset?.name ?: "Custom Team" }
-            val noteForCopy = editCustomCoachingAdvice?.text?.toString()?.trim()?.replace(Regex("\\s+"), " ")?.take(500)?.ifBlank { null }
+            val hasProEditor = OverlayService.getEffectiveReplayTierStatic(prefs) in setOf("pro", "vip", "comp")
+            val noteForCopy = if (hasProEditor) {
+                editCustomCoachingAdvice?.text?.toString()?.trim()?.replace(Regex("\\s+"), " ")?.take(500)?.ifBlank { null }
+            } else {
+                existingPreset?.customCoachingAdvice
+            }
             val type = object : TypeToken<List<TeamPreset>>() {}.type
             if (isShow6CombatMode()) {
                 val copied = TeamPreset(

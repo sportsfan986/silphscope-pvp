@@ -86,6 +86,7 @@ export interface UnifiedD1VaultSyncParams {
   enableDynamicKoHighlight?: boolean;
   leakGraphPlacement?: string;
   leakGraphLeadOnly?: boolean;
+  freeDailySpotlightMapRaw?: string;
   energyCursorLive?: boolean;
   energyCursorReplay?: boolean;
   currentUserElo: number | null;
@@ -449,6 +450,9 @@ export async function executeUnifiedD1VaultSync(
           : {}),
         ...(typeof params.leakGraphLeadOnly === 'boolean'
           ? { 'B:gbl_leak_graph_lead_only': params.leakGraphLeadOnly ? 'true' : 'false' }
+          : {}),
+        ...(params.freeDailySpotlightMapRaw && params.freeDailySpotlightMapRaw.trim().length >= 2
+          ? { 'S:gbl_free_daily_spotlight_map_v1': params.freeDailySpotlightMapRaw.trim() }
           : {}),
         ...(typeof params.energyCursorLive === 'boolean'
           ? { 'B:gbl_energy_cursor_live': params.energyCursorLive ? 'true' : 'false' }

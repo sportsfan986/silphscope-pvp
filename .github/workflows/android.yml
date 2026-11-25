@@ -75,8 +75,8 @@ jobs:
               echo "## SilphScope PvP ${TAG} — Official Release"
             fi
             echo ""
-            echo "### Live Web Simulator & Download"
-            echo "- **Live Web Simulator**: [https://silphscopepvp.com](https://silphscopepvp.com)"
+            echo "### SilphScope Companion & Download"
+            echo "- **SilphScope Companion & Replay Vault**: [https://silphscopepvp.com](https://silphscopepvp.com)"
             echo "- **Full Release History**: [CHANGELOG.md](https://github.com/sportsfan986/silphscope-pvp/blob/main/CHANGELOG.md)"
             echo "- **Android APK**: Download **\`silphscope-pvp-${TAG}.apk\`** from the **Assets** section below and install on your Android device."
           } > release_notes.md

@@ -2353,6 +2353,58 @@
         .pbs-bullet.rng {
             color: #fde047;
         }
+        .pbs-spotlight-pill {
+            font-size: 6.4px;
+            font-weight: 900;
+            padding: 1px 4px;
+            border-radius: 3px;
+            background: rgba(16, 185, 129, 0.24);
+            border: 1px solid rgba(52, 211, 153, 0.55);
+            color: #a7f3d0;
+            white-space: nowrap;
+        }
+        .pbs-teaser-box {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+            margin-top: 1px;
+            padding: 2.5px 4px;
+            border-radius: 3px;
+            background: rgba(15, 23, 42, 0.72);
+            border: 1px solid rgba(148, 163, 184, 0.28);
+            font-size: 6.7px;
+            font-weight: 700;
+            color: #cbd5e1;
+            line-height: 1.25;
+        }
+        .pbs-teaser-footer {
+            font-size: 6.5px;
+            font-weight: 800;
+            color: #7dd3fc;
+            border-top: 1px solid rgba(148, 163, 184, 0.16);
+            padding-top: 2px;
+            margin-top: 1px;
+        }
+        .pb-quota-pill {
+            font-size: 6.4px;
+            font-weight: 800;
+            padding: 0.5px 4px;
+            border-radius: 3px;
+            background: rgba(56, 189, 248, 0.18);
+            border: 1px solid rgba(56, 189, 248, 0.42);
+            color: #7dd3fc;
+            flex-shrink: 0;
+        }
+        .pb-locked-banner {
+            font-size: 6.8px;
+            font-weight: 700;
+            color: #e2e8f0;
+            background: rgba(15, 23, 42, 0.78);
+            border: 1px solid rgba(251, 191, 36, 0.35);
+            border-radius: 3px;
+            padding: 3px 5px;
+            line-height: 1.3;
+        }
         .pb-lead-rows {
             display: flex;
             flex-direction: column;
@@ -5599,52 +5651,74 @@
                     pbsCardEl.classList.remove("hidden");
                     const resUpper = String(pbs.result || "WIN").toUpperCase();
                     const resCls = resUpper === "WIN" ? "win" : "loss";
-                    const tpList = Array.isArray(pbs.turningPoints) ? pbs.turningPoints.slice(0, 3) : [];
-                    const actTpIdx = (window.postBattleSummaryState.activeTpIdx >= 0 && window.postBattleSummaryState.activeTpIdx < tpList.length)
-                        ? window.postBattleSummaryState.activeTpIdx
-                        : -1;
-                    const activeTpObj = actTpIdx >= 0 ? tpList[actTpIdx] : null;
-                    const svgHtml = buildPostBattleSparklineSvgHtml(pbs.curve, tpList, actTpIdx);
-                    const hasAltPlotted = !!(activeTpObj && Array.isArray(activeTpObj.whatIfCurve) && activeTpObj.whatIfCurve.length >= 2);
-                    const wiLegend = hasAltPlotted
-                        ? `<span style="color:#fbbf24;">--- Alt ${escapeHtml(formatShadowDisplayName(String(activeTpObj.altLabel || "")))} (${Number(activeTpObj.altDeltaPct || 0) >= 0 ? "+" : ""}${Number(activeTpObj.altDeltaPct || 0)}%)</span>`
-                        : `<span style="color:#94a3b8;">Tap Alt below</span>`;
-                    const tpRowsHtml = tpList.map((tp, tIdx) => {
-                        const tSecInt = Math.round(Number(tp.tSec || 0));
-                        const dFog = Number(tp.deltaFogPct || 0);
-                        const dFogStr = `${dFog >= 0 ? "+" : ""}${dFog}%`;
-                        const altLbl = formatShadowDisplayName(String(tp.altLabel || ""));
-                        const altD = Number(tp.altDeltaPct || 0);
-                        const altDStr = `${altD >= 0 ? "+" : ""}${altD}%`;
-                        const hasWi = Array.isArray(tp.whatIfCurve) && tp.whatIfCurve.length >= 2;
-                        const btnHtml = (altLbl && hasWi)
-                            ? `<button type="button" class="pbs-alt-btn${actTpIdx === tIdx ? " active" : ""}" onclick="selectPostBattleWhatIfTp(${tIdx}, event)">🔀 ${escapeHtml(altLbl)} (${altDStr})</button>`
+                    const pbsAccess = String(pbs.accessLevel || "full").toLowerCase();
+                    const isDailySpotlight = Boolean(pbs.isDailySpotlightUnlocked);
+                    const spotlightPill = isDailySpotlight
+                        ? `<span class="pbs-spotlight-pill">🎁 Today's Free Deep Dive</span>`
+                        : "";
+                    let pbsHtml = "";
+                    if (pbsAccess === "free_teaser") {
+                        const tTeaser = pbs.timingTeaser ? `<div>${escapeHtml(String(pbs.timingTeaser))}</div>` : "";
+                        const tpTeaser = pbs.tpTeaser ? `<div style="color:#fde68a;">${escapeHtml(String(pbs.tpTeaser))}</div>` : "";
+                        const statusFtr = pbs.dailyStatusFooter ? `<div class="pbs-teaser-footer">${escapeHtml(String(pbs.dailyStatusFooter))}</div>` : "";
+                        pbsHtml =
+                            `<div class="pbs-hdr">` +
+                            `<div class="pbs-hdr-left"><span class="pbs-res-badge ${resCls}">${resUpper}</span><span class="pbs-meta">vs ${escapeHtml(formatShadowDisplayName(String(pbs.oppSummary || "Opponent")))}</span></div>` +
+                            `<div style="display:flex;align-items:center;gap:4px;"><span class="pbs-grade-pill">Battle Grd ${escapeHtml(String(pbs.battleGrade || "B"))}</span><button type="button" class="pbs-close-btn" onclick="dismissPostBattleSummaryCard(event)" title="Hide Summary">✕</button></div>` +
+                            `</div>` +
+                            `<div class="pbs-teaser-box">${tTeaser}${tpTeaser}${statusFtr}</div>`;
+                    } else {
+                        const isSupporterOnly = (pbsAccess === "supporter");
+                        const tpList = Array.isArray(pbs.turningPoints) ? pbs.turningPoints.slice(0, 3) : [];
+                        const actTpIdx = (window.postBattleSummaryState.activeTpIdx >= 0 && window.postBattleSummaryState.activeTpIdx < tpList.length)
+                            ? window.postBattleSummaryState.activeTpIdx
+                            : -1;
+                        const activeTpObj = actTpIdx >= 0 ? tpList[actTpIdx] : null;
+                        const svgHtml = (!isSupporterOnly && Array.isArray(pbs.curve) && pbs.curve.length >= 2)
+                            ? buildPostBattleSparklineSvgHtml(pbs.curve, tpList, actTpIdx)
                             : "";
-                        return `<div class="pbs-tp-row"><span class="pbs-tp-lbl">@${tSecInt}s ${escapeHtml(formatShadowDisplayName(String(tp.shortLabel || "Key Turn")))} (${dFogStr})</span>${btnHtml}</div>`;
-                    }).join("");
-                    const bulletsHtml = (Array.isArray(pbs.teachableBullets) ? pbs.teachableBullets.slice(0, 2) : [])
-                        .map((b) => {
-                            const txt = formatShadowDisplayName(String(b || ""));
-                            const bCls = (txt.startsWith("🟢") || txt.startsWith("✅"))
-                                ? "win-play"
-                                : (txt.startsWith("🎯") || txt.startsWith("💡"))
-                                    ? "improve"
-                                    : txt.startsWith("📉")
-                                        ? "slip"
-                                        : txt.startsWith("🎲")
-                                            ? "rng"
-                                            : "";
-                            return `<div class="pbs-bullet${bCls ? ` ${bCls}` : ""}">${escapeHtml(txt)}</div>`;
-                        })
-                        .join("");
-                    const pbsHtml =
-                        `<div class="pbs-hdr">` +
-                        `<div class="pbs-hdr-left"><span class="pbs-res-badge ${resCls}">${resUpper}</span><span class="pbs-meta">vs ${escapeHtml(formatShadowDisplayName(String(pbs.oppSummary || "Opponent")))}</span></div>` +
-                        `<div style="display:flex;align-items:center;gap:4px;"><span class="pbs-grade-pill">Grd ${escapeHtml(String(pbs.battleGrade || "B"))} · ⏱️ ${escapeHtml(String(pbs.timingGrade || "N/A"))} (${Number(pbs.timingPct || 0)}%)</span><button type="button" class="pbs-close-btn" onclick="dismissPostBattleSummaryCard(event)" title="Hide Summary">✕</button></div>` +
-                        `</div>` +
-                        `<div class="pbs-chart-wrap">${svgHtml}<div class="pbs-chart-legend"><span style="color:#cbd5e1;"><span style="color:#34d399;">●</span>FoW Win %</span>${wiLegend}</div></div>` +
-                        (tpRowsHtml ? `<div class="pbs-tp-list">${tpRowsHtml}</div>` : "") +
-                        (bulletsHtml ? `<div class="pbs-bullets">${bulletsHtml}</div>` : "");
+                        const hasAltPlotted = !!(activeTpObj && Array.isArray(activeTpObj.whatIfCurve) && activeTpObj.whatIfCurve.length >= 2);
+                        const wiLegend = hasAltPlotted
+                            ? `<span style="color:#fbbf24;">--- Alt ${escapeHtml(formatShadowDisplayName(String(activeTpObj.altLabel || "")))} (${Number(activeTpObj.altDeltaPct || 0) >= 0 ? "+" : ""}${Number(activeTpObj.altDeltaPct || 0)}%)</span>`
+                            : `<span style="color:#94a3b8;">Tap Alt below</span>`;
+                        const tpRowsHtml = tpList.map((tp, tIdx) => {
+                            const tSecInt = Math.round(Number(tp.tSec || 0));
+                            const dFog = Number(tp.deltaFogPct || 0);
+                            const dFogStr = `${dFog >= 0 ? "+" : ""}${dFog}%`;
+                            const altLbl = formatShadowDisplayName(String(tp.altLabel || ""));
+                            const altD = Number(tp.altDeltaPct || 0);
+                            const altDStr = `${altD >= 0 ? "+" : ""}${altD}%`;
+                            const hasWi = !isSupporterOnly && Array.isArray(tp.whatIfCurve) && tp.whatIfCurve.length >= 2;
+                            const btnHtml = (altLbl && hasWi)
+                                ? `<button type="button" class="pbs-alt-btn${actTpIdx === tIdx ? " active" : ""}" onclick="selectPostBattleWhatIfTp(${tIdx}, event)">🔀 ${escapeHtml(altLbl)} (${altDStr})</button>`
+                                : "";
+                            return `<div class="pbs-tp-row"><span class="pbs-tp-lbl">@${tSecInt}s ${escapeHtml(formatShadowDisplayName(String(tp.shortLabel || "Key Turn")))} (${dFogStr})</span>${btnHtml}</div>`;
+                        }).join("");
+                        const bulletsHtml = (Array.isArray(pbs.teachableBullets) ? pbs.teachableBullets.slice(0, 2) : [])
+                            .map((b) => {
+                                const txt = formatShadowDisplayName(String(b || ""));
+                                const bCls = (txt.startsWith("🟢") || txt.startsWith("✅"))
+                                    ? "win-play"
+                                    : (txt.startsWith("🎯") || txt.startsWith("💡"))
+                                        ? "improve"
+                                        : txt.startsWith("📉")
+                                            ? "slip"
+                                            : txt.startsWith("🎲")
+                                                ? "rng"
+                                                : "";
+                                return `<div class="pbs-bullet${bCls ? ` ${bCls}` : ""}">${escapeHtml(txt)}</div>`;
+                            })
+                            .join("");
+                        pbsHtml =
+                            `<div class="pbs-hdr">` +
+                            `<div class="pbs-hdr-left"><span class="pbs-res-badge ${resCls}">${resUpper}</span><span class="pbs-meta">vs ${escapeHtml(formatShadowDisplayName(String(pbs.oppSummary || "Opponent")))}</span>${spotlightPill}</div>` +
+                            `<div style="display:flex;align-items:center;gap:4px;"><span class="pbs-grade-pill">Grd ${escapeHtml(String(pbs.battleGrade || "B"))} · ⏱️ ${escapeHtml(String(pbs.timingGrade || "N/A"))} (${Number(pbs.timingPct || 0)}%)</span><button type="button" class="pbs-close-btn" onclick="dismissPostBattleSummaryCard(event)" title="Hide Summary">✕</button></div>` +
+                            `</div>` +
+                            (svgHtml ? `<div class="pbs-chart-wrap">${svgHtml}<div class="pbs-chart-legend"><span style="color:#cbd5e1;"><span style="color:#34d399;">●</span>FoW Win %</span>${wiLegend}</div></div>` : "") +
+                            (tpRowsHtml ? `<div class="pbs-tp-list">${tpRowsHtml}</div>` : "") +
+                            (bulletsHtml ? `<div class="pbs-bullets">${bulletsHtml}</div>` : "") +
+                            (isSupporterOnly ? `<div class="pbs-teaser-footer" style="color:#fde68a;">🔬 Full Win-Prob Curve &amp; Interactive What-If unlock in Legend Pro ($3/$6)</div>` : "");
+                    }
                     const pbsChanged = setHtmlIfChanged(pbsCardEl, pbsHtml);
                     if (wasPbsHidden || pbsChanged) scheduleNotifyHeight(true);
                 } else {
@@ -6117,44 +6191,63 @@
                 if (pbCardEl) {
                     const isPreCountdownWaiting = !isReplay && !battleData.isBattleIntroCountdownActive && !battleData.preBattleCountdownDismissed;
                     const pbData = battleData.preBattleLeadAdvice;
-                    const canShowPbCard = isPreCountdownWaiting && !!battleData.partyScannedForUpcomingBattle && !guidedActiveVal && !startBattleMenuOpen && pbData && Array.isArray(pbData.rows) && pbData.rows.length > 0;
+                    const pbTier = String(pbData?.accessTier || "full").toLowerCase();
+                    const canShowPbCard = isPreCountdownWaiting && !!battleData.partyScannedForUpcomingBattle && !guidedActiveVal && !startBattleMenuOpen && pbData && (pbTier === "free_limit" || (Array.isArray(pbData.rows) && pbData.rows.length > 0));
                     if (canShowPbCard) {
                         const wasPbHidden = pbCardEl.classList.contains("hidden");
                         pbCardEl.classList.remove("hidden");
                         const toggleLbl = window.preBattleCardCollapsed ? "▸ Show" : "▾ Hide";
                         const turnTag = pbData.activeLeadFastTurns ? `${pbData.activeLeadFastTurns}t · ` : "";
-                        const hdrHtml = `<div class="pb-lead-hdr"><span class="pb-lead-title">🧭 COMMON LEADS vs ★ ${escapeHtml(formatShadowDisplayName(pbData.activeLeadName || "Lead"))} (${escapeHtml(turnTag)}${escapeHtml(pbData.leagueShort || "GBL")})</span><button type="button" class="pb-collapse-btn" onclick="togglePreBattleLeadCard(event)">${toggleLbl}</button></div>`;
+                        const pbUsed = Number(pbData.dailyUsed || 0);
+                        const pbLim = Number(pbData.dailyLimit || 5);
+                        const quotaPillHtml = pbTier === "free_limit"
+                            ? `<span class="pb-quota-pill" style="color:#fde68a;border-color:rgba(251,191,36,0.5);">🔒 ${pbLim}/${pbLim} Free Study</span>`
+                            : (pbTier === "free_ref" ? `<span class="pb-quota-pill">${pbUsed}/${pbLim} Free Study</span>` : "");
+                        const hdrHtml = `<div class="pb-lead-hdr"><span class="pb-lead-title">🧭 COMMON LEADS vs ★ ${escapeHtml(formatShadowDisplayName(pbData.activeLeadName || "Lead"))} (${escapeHtml(turnTag)}${escapeHtml(pbData.leagueShort || "GBL")})</span><div style="display:flex;align-items:center;gap:4px;">${quotaPillHtml}<button type="button" class="pb-collapse-btn" onclick="togglePreBattleLeadCard(event)">${toggleLbl}</button></div></div>`;
                         let bodyHtml = "";
                         if (!window.preBattleCardCollapsed) {
-                            const cueHtml = pbData.nextSetCue ? `<div class="pb-lead-cue">${escapeHtml(formatShadowDisplayName(pbData.nextSetCue))}</div>` : "";
-                            const customNoteStr = formatShadowDisplayName(String(pbData.customCoachingAdvice || "").trim());
-                            const customNoteHtml = customNoteStr
-                                ? `<div class="pb-custom-note">📝 ${escapeHtml(customNoteStr)}</div>`
-                                : "";
-                            const remList = Array.isArray(pbData.teamReminders) ? pbData.teamReminders.filter(Boolean).slice(0, 3) : [];
-                            const remHtml = remList.length > 0
-                                ? `<div class="pb-team-rem-box">${remList.map((rm) => `<div class="pb-team-rem-line">${escapeHtml(formatShadowDisplayName(rm))}</div>`).join("")}</div>`
-                                : "";
-                            const formatCompactLeadSp = (nm) => formatShadowDisplayName(String(nm || "")
-                                .replace(/\(\s*Galarian\s*\)/gi, "(G)")
-                                .replace(/\(\s*Alolan\s*\)/gi, "(A)")
-                                .replace(/\(\s*Hisuian\s*\)/gi, "(H)")
-                                .replace(/\(\s*Paldean\s*\)/gi, "(P)"));
-                            const rowsHtml = pbData.rows.map((r) => {
-                                const vStr = String(r.verdict || "NEU").toUpperCase();
-                                const vCls = r.isTroubleLead ? "trouble" : (vStr === "WIN" ? "win" : (vStr === "BAD" ? "bad" : "neu"));
-                                const vText = r.isTroubleLead ? "⚠️" : vStr;
-                                const recTag = String(r.recordLabel || "").trim();
-                                const actStr = String(r.actionLabel || "STAY");
-                                const actCls = actStr.startsWith("STAY") ? "stay" : ((actStr.includes("CATCH") || actStr.includes("CHIP")) ? "catch" : "swap");
-                                const shStr = r.shieldLabel || "0S";
-                                const rowCls = r.isTroubleLead ? "pb-lead-row is-trouble" : "pb-lead-row";
-                                const spDisp = formatCompactLeadSp(r.species || "");
-                                const cadStr = String(r.fastCadenceLabel || "").trim();
-                                const subLeftHtml = (cadStr ? `<span class="pb-cadence">${escapeHtml(cadStr)}</span> · ` : "") + escapeHtml(r.moveCountLabel || "");
-                                return `<div class="${rowCls}" title="${escapeHtml(spDisp)}: ${escapeHtml(actStr)} [${escapeHtml(shStr)}] (${escapeHtml(cadStr ? cadStr + " · " : "")}${escapeHtml(r.moveCountLabel || "")})"><div class="pb-lead-top"><div class="pb-lead-left"><span class="pb-verdict-badge ${vCls}">${escapeHtml(vText)}</span><span class="pb-species">${escapeHtml(spDisp)}</span>${recTag ? `<span class="pb-meta-tag">${escapeHtml(recTag)}</span>` : ""}</div><span class="pb-act-badge ${actCls}">${escapeHtml(actStr)} [${escapeHtml(shStr)}]</span></div><div class="pb-lead-sub"><span class="pb-move-cnt">${subLeftHtml}</span></div></div>`;
-                            }).join("");
-                            bodyHtml = `${cueHtml}${customNoteHtml}${remHtml}<div class="pb-lead-rows">${rowsHtml}</div>`;
+                            if (pbTier === "free_limit") {
+                                bodyHtml = `<div class="pb-locked-banner">🎓 Today's ${pbLim}/${pbLim} Free Learning Set Common Leads complete! Unlock unlimited Common Leads + WIN/NEU/BAD opening plans in <strong>$2 Supporter</strong> (and Strategy Playbooks + Custom Notes in <strong>Legend Pro</strong>).</div>`;
+                            } else {
+                                const isFreeRef = (pbTier === "free_ref");
+                                const isSupporterOnly = (pbTier === "supporter");
+                                const cueHtml = (!isFreeRef && !isSupporterOnly && pbData.nextSetCue) ? `<div class="pb-lead-cue">${escapeHtml(formatShadowDisplayName(pbData.nextSetCue))}</div>` : "";
+                                const customNoteStr = (!isFreeRef && !isSupporterOnly) ? formatShadowDisplayName(String(pbData.customCoachingAdvice || "").trim()) : "";
+                                const customNoteHtml = customNoteStr
+                                    ? `<div class="pb-custom-note">📝 ${escapeHtml(customNoteStr)}</div>`
+                                    : "";
+                                const remList = (!isFreeRef && Array.isArray(pbData.teamReminders)) ? pbData.teamReminders.filter(Boolean).slice(0, 3) : [];
+                                const remHtml = remList.length > 0
+                                    ? `<div class="pb-team-rem-box">${remList.map((rm) => `<div class="pb-team-rem-line">${escapeHtml(formatShadowDisplayName(rm))}</div>`).join("")}</div>`
+                                    : "";
+                                const formatCompactLeadSp = (nm) => formatShadowDisplayName(String(nm || "")
+                                    .replace(/\(\s*Galarian\s*\)/gi, "(G)")
+                                    .replace(/\(\s*Alolan\s*\)/gi, "(A)")
+                                    .replace(/\(\s*Hisuian\s*\)/gi, "(H)")
+                                    .replace(/\(\s*Paldean\s*\)/gi, "(P)"));
+                                const rowsHtml = pbData.rows.map((r) => {
+                                    const recTag = String(r.recordLabel || "").trim();
+                                    const shareTag = isFreeRef ? String(r.shareLabel || "").trim() : "";
+                                    const rowCls = (!isFreeRef && r.isTroubleLead) ? "pb-lead-row is-trouble" : "pb-lead-row";
+                                    const spDisp = formatCompactLeadSp(r.species || "");
+                                    const cadStr = String(r.fastCadenceLabel || "").trim();
+                                    const subLeftHtml = (cadStr ? `<span class="pb-cadence">${escapeHtml(cadStr)}</span> · ` : "") + escapeHtml(r.moveCountLabel || "");
+                                    if (isFreeRef) {
+                                        return `<div class="pb-lead-row" title="${escapeHtml(spDisp)}: ${escapeHtml(cadStr ? cadStr + " · " : "")}${escapeHtml(r.moveCountLabel || "")}"><div class="pb-lead-top"><div class="pb-lead-left"><span class="pb-species">${escapeHtml(spDisp)}</span>${shareTag ? `<span class="pb-meta-tag">${escapeHtml(shareTag)}</span>` : ""}${recTag ? `<span class="pb-meta-tag">${escapeHtml(recTag)}</span>` : ""}</div></div><div class="pb-lead-sub"><span class="pb-move-cnt">${subLeftHtml}</span></div></div>`;
+                                    }
+                                    const vStr = String(r.verdict || "NEU").toUpperCase();
+                                    const vCls = r.isTroubleLead ? "trouble" : (vStr === "WIN" ? "win" : (vStr === "BAD" ? "bad" : "neu"));
+                                    const vText = r.isTroubleLead ? "⚠️" : vStr;
+                                    const actStr = String(r.actionLabel || "STAY");
+                                    const actCls = actStr.startsWith("STAY") ? "stay" : ((actStr.includes("CATCH") || actStr.includes("CHIP")) ? "catch" : "swap");
+                                    const shStr = r.shieldLabel || "0S";
+                                    return `<div class="${rowCls}" title="${escapeHtml(spDisp)}: ${escapeHtml(actStr)} [${escapeHtml(shStr)}] (${escapeHtml(cadStr ? cadStr + " · " : "")}${escapeHtml(r.moveCountLabel || "")})"><div class="pb-lead-top"><div class="pb-lead-left"><span class="pb-verdict-badge ${vCls}">${escapeHtml(vText)}</span><span class="pb-species">${escapeHtml(spDisp)}</span>${recTag ? `<span class="pb-meta-tag">${escapeHtml(recTag)}</span>` : ""}</div><span class="pb-act-badge ${actCls}">${escapeHtml(actStr)} [${escapeHtml(shStr)}]</span></div><div class="pb-lead-sub"><span class="pb-move-cnt">${subLeftHtml}</span></div></div>`;
+                                }).join("");
+                                const footerHintHtml = isFreeRef
+                                    ? `<div style="font-size:6.3px;font-weight:700;color:#94a3b8;padding-top:1px;">🔓 Matchup verdicts, STAY/SWAP plans &amp; unlimited sets in $2 Supporter</div>`
+                                    : (isSupporterOnly ? `<div style="font-size:6.3px;font-weight:700;color:#fde68a;padding-top:1px;">🔒 Next-Set Playbook Cue &amp; Custom Coach Note unlock in Legend Pro ($3/$6)</div>` : "");
+                                bodyHtml = `${cueHtml}${customNoteHtml}${remHtml}<div class="pb-lead-rows">${rowsHtml}</div>${footerHintHtml}`;
+                            }
                         }
                         const pbChanged = setHtmlIfChanged(pbCardEl, hdrHtml + bodyHtml);
                         if (wasPbHidden || pbChanged) scheduleNotifyHeight(true);

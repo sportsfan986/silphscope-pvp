@@ -139,7 +139,7 @@ import {
   type TeamStrategyPlaybook,
   auditFiveBattleSet,
   calculateAggregateWAE,
-  computeFreeSetSpotlightIdsWeb,
+  computeFreeDailySpotlightIdsWeb,
   computeTeamStrategyPlaybook,
   deleteManualReplayAnnotation,
   evaluateCounterfactualWhatIfBranches,
@@ -261,15 +261,15 @@ export default function App() {
   const [marketingSubpage, setMarketingSubpage] = useState<MarketingSubpage>(() => {
     try {
       const path = window.location.pathname.toLowerCase();
-      const view = (new URLSearchParams(window.location.search).get('view') || '').toLowerCase();
+      const params = new URLSearchParams(window.location.search);
+      const view = (params.get('view') || '').toLowerCase();
       if (path.endsWith('/guide') || view === 'guide') return 'guide';
       if (path.endsWith('/compare') || view === 'compare') return 'compare';
-      if (path.endsWith('/home') || view === 'home') return 'home';
-      if (path.endsWith('/live') || view === 'live') return 'live';
-      if (path.endsWith('/vault') || view === 'vault') return 'vault';
+      if (params.has('user') || path.endsWith('/vault') || view === 'vault') return 'vault';
+      if (path.endsWith('/home') || view === 'home' || path.endsWith('/live') || view === 'live') return 'home';
     } catch {}
-    // Default view on launch is Cloud DVR Replay Vault
-    return 'vault';
+    // Default view on launch is Marketing Homepage
+    return 'home';
   });
 
   // Navigation tabs (Teams default • Battle Log • Meta • IV Lab • Math Validator • Help)
@@ -323,11 +323,10 @@ export default function App() {
           if (view === 'settings') setIsAccountDrawerOpen(true);
         } else {
           setSiteView('marketing');
-          if (view === 'home') setMarketingSubpage('home');
-          else if (view === 'guide') setMarketingSubpage('guide');
+          if (view === 'guide') setMarketingSubpage('guide');
           else if (view === 'compare') setMarketingSubpage('compare');
-          else if (view === 'live') setMarketingSubpage('live');
-          else setMarketingSubpage('vault');
+          else if (view === 'vault' || params.has('user')) setMarketingSubpage('vault');
+          else setMarketingSubpage('home');
         }
       } catch {}
     };
@@ -572,6 +571,13 @@ export default function App() {
           try {
             const raw = localStorage.getItem('gbl_leak_graph_lead_only');
             return raw === null ? undefined : raw !== 'false';
+          } catch {
+            return undefined;
+          }
+        })(),
+        freeDailySpotlightMapRaw: (() => {
+          try {
+            return localStorage.getItem('gbl_free_daily_spotlight_map_v1') || undefined;
           } catch {
             return undefined;
           }
@@ -1464,6 +1470,15 @@ export default function App() {
         localStorage.setItem('gbl_leak_graph_lead_only', String(nextLo));
       } catch {}
       changed = true;
+    }
+    if (Object.prototype.hasOwnProperty.call(pulledSettings, 'S:gbl_free_daily_spotlight_map_v1')) {
+      const rawSpot = String(pulledSettings['S:gbl_free_daily_spotlight_map_v1'] || '').trim();
+      if (rawSpot.startsWith('{')) {
+        try {
+          localStorage.setItem('gbl_free_daily_spotlight_map_v1', rawSpot);
+        } catch {}
+        changed = true;
+      }
     }
     if (Object.prototype.hasOwnProperty.call(pulledSettings, 'B:gbl_energy_cursor_live')) {
       const rawEcL = String(pulledSettings['B:gbl_energy_cursor_live'] || '').trim().toLowerCase();
@@ -4809,7 +4824,24 @@ export default function App() {
     scheduleDebouncedD1Sync();
   };
 
+  const readSavedDailySpotlightMapWeb = (): Record<string, string> => {
+    try {
+      const raw = localStorage.getItem('gbl_free_daily_spotlight_map_v1');
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  };
+
   const handleSaveTeamCustomCoachingAdvice = (presetId: string, nextNoteRaw: string) => {
+    const tierNow = String(webMembershipTier || 'free').toLowerCase();
+    if (tierNow !== 'pro' && tierNow !== 'vip' && tierNow !== 'comp') {
+      setShowMembershipModal(true);
+      setMembershipStatusMsg('📝 Custom Coaching Advice unlocks in Legend Pro ($3 Intro / $6 Season)!');
+      return;
+    }
     const cleanNote = nextNoteRaw.trim().replace(/\s+/g, ' ').slice(0, 500);
     const now = Date.now();
     setGblPresets((prev) =>
@@ -4851,6 +4883,8 @@ export default function App() {
       ])
     );
 
+    const hasProEditorSave = ['pro', 'vip', 'comp'].includes(String(webMembershipTier || 'free').toLowerCase());
+    const existingPresetForNote = editingPresetId ? presets.find((p) => p.id === editingPresetId) : undefined;
     const cleanCustomAdvice = newPresetCustomCoachingAdvice.trim().replace(/\s+/g, ' ').slice(0, 500);
     const basePreset: TeamPreset = {
       id: targetId,
@@ -4860,7 +4894,9 @@ export default function App() {
       pokemon: members,
       archetype: manualArchetypeOverride,
       isArchetypeManual: !!manualArchetypeOverride,
-      customCoachingAdvice: cleanCustomAdvice || undefined,
+      customCoachingAdvice: hasProEditorSave
+        ? cleanCustomAdvice || undefined
+        : existingPresetForNote?.customCoachingAdvice,
       combatMode: appCombatMode,
       updatedAt: Date.now()
     };
@@ -5611,6 +5647,11 @@ export default function App() {
         .theme-surface .border-slate-700\\/60:not(.overlay-hud-preserve *) {
           border-color: ${effectiveSurfaceTheme.borderHex} !important;
         }
+        .theme-surface img,
+        .theme-surface video {
+          position: relative;
+          z-index: 2;
+        }
         .theme-surface .bg-sky-500:not(.overlay-hud-preserve *),
         .theme-surface .bg-sky-600:not(.overlay-hud-preserve *),
         .theme-surface .bg-blue-600:not(.overlay-hud-preserve *) {
@@ -5798,7 +5839,7 @@ export default function App() {
             setMarketingSubpage(page);
             try {
               window.scrollTo({ top: 0, behavior: 'smooth' });
-              const targetUrl = page === 'vault' ? '/' : `/?view=${page}`;
+              const targetUrl = page === 'home' ? '/' : `/?view=${page}`;
               window.history.pushState({}, '', targetUrl);
             } catch {}
           }}
@@ -5861,14 +5902,14 @@ export default function App() {
           setSiteView('marketing');
           setMarketingSubpage('home');
           try {
-            window.history.pushState({}, '', '/?view=home');
+            window.history.pushState({}, '', '/');
           } catch {}
         }}
         onOpenDvrVault={() => {
           setSiteView('marketing');
           setMarketingSubpage('vault');
           try {
-            window.history.pushState({}, '', '/');
+            window.history.pushState({}, '', '/?view=vault');
           } catch {}
         }}
         webMembershipTier={webMembershipTier}
@@ -5920,7 +5961,7 @@ export default function App() {
       />
 
       {/* Main Content Area */}
-      <main className="flex-1 max-w-7xl w-full mx-auto p-3 sm:p-5 md:p-6">
+      <main className="relative z-10 flex-1 max-w-7xl w-full mx-auto p-3 sm:p-5 md:p-6">
         {startBattleToast && (
           <div className="mb-4 px-4 py-2.5 rounded-xl bg-sky-950/90 border border-sky-400/60 shadow-lg text-xs font-bold text-sky-200 flex items-center justify-between gap-2">
             <span>{startBattleToast}</span>
@@ -8162,9 +8203,9 @@ export default function App() {
                               </h5>
                               <p className="text-[11px] text-slate-300">
                                 {webMembershipTier === 'comp'
-                                  ? 'Comp Pass unlocks all leagues & limited cups (1 team per archetype, standard movesets). '
+                                  ? 'Comp Pass unlocks all leagues, Limited Cups & Pro Retroactive Coaching (1 team per archetype, standard movesets). '
                                   : 'Free tier shows 1 team per archetype (GL/ML) with standard movesets. '}
-                                Upgrade to <strong>Lifetime Supporter ($2)</strong> for the 🛡️ Shield Decision HUD + 🧠 Compact AI Coach + Ultra League + 2 teams/archetype + 25 Local DVR + Unlimited Battle Log History, or <strong>Legend Pro ($3 First-Season Intro / $6 Season Pass)</strong> for all 15 teams, Limited/Mega Cups, and ⚡ Alt Movesets!
+                                Upgrade to <strong>Lifetime Supporter ($2)</strong> for the 🛡️ Shield Decision HUD + 🎯 2-Line Pacing &amp; Backline Strip + Unlimited Full % + Common Leads Plans + Ultra League + 2 teams/archetype + 25 Local DVR + Lifetime Logs, or <strong>Legend Pro ($3 First-Season Intro / $6 Season Pass)</strong> for all 15 teams, Limited/Mega Cups, Auto Strategy Playbook, Interactive What-If &amp; ⚡ Alt Movesets!
                               </p>
                             </div>
                             <button
@@ -8872,140 +8913,196 @@ export default function App() {
                       </div>
 
                       {/* ZONE 4: Auto Strategy Playbook + Custom Coaching Advice */}
-                      {teamPlaybook && (() => {
-                        const isPbExpanded =
-                          playbookExpandedByPreset[preset.id] ??
-                          (isSelected && teamPlaybook.windowBattlesCount >= 3);
-                        return (
-                          <div className="rounded-xl border border-sky-500/35 bg-slate-950/90 p-2.5 space-y-1.5 text-[10px]">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setPlaybookExpandedByPreset((prev) => ({
-                                  ...prev,
-                                  [preset.id]: !isPbExpanded
-                                }));
-                              }}
-                              className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
-                            >
-                              <span className="font-extrabold text-sky-300">
-                                {teamPlaybook.headerSummaryLabel}
-                              </span>
-                              <span className="text-[9.5px] font-bold text-slate-300 shrink-0">
-                                {isPbExpanded ? 'Hide ▴' : 'Show ▾'}
-                              </span>
-                            </button>
-                            {!isPbExpanded ? (
-                              <div className="font-bold text-amber-200 leading-snug">
-                                {teamPlaybook.nextSetCue}
-                              </div>
-                            ) : (
-                              <div className="space-y-1 pt-1 border-t border-slate-800/80 leading-snug">
-                                <div className="font-bold text-amber-200">{teamPlaybook.nextSetCue}</div>
-                                <div className="text-slate-200">
-                                  <span className="font-extrabold text-emerald-300">🛡️ Shield Rule:</span>{' '}
-                                  {teamPlaybook.shieldRuleLine}
-                                </div>
-                                <div className="text-slate-200">
-                                  <span className="font-extrabold text-sky-300">🧭 Lead Plan:</span>{' '}
-                                  {teamPlaybook.leadPlanLine}
-                                </div>
-                                <div className="text-slate-200">
-                                  <span className="font-extrabold text-purple-300">📈 Set Trend:</span>{' '}
-                                  {teamPlaybook.setTrendLine}
-                                </div>
-                                <div className="text-slate-200">
-                                  <span className="font-extrabold text-rose-300">⏱️ Timing &amp; Threats:</span>{' '}
-                                  {teamPlaybook.timingAndThreatsLine}
-                                </div>
-                              </div>
-                            )}
-                          </div>
+                      {(() => {
+                        const hasProCoachCard = ['pro', 'vip', 'comp'].includes(
+                          String(webMembershipTier || 'free').toLowerCase()
                         );
-                      })()}
+                        return (
+                          <>
+                            {teamPlaybook &&
+                              (!hasProCoachCard ? (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setShowMembershipModal(true);
+                                    setMembershipStatusMsg(
+                                      '📋 Auto Strategy Playbook (all-time team insights weighted toward your latest 25 battles) unlocks in Legend Pro ($3 Intro / $6 Season)!'
+                                    );
+                                  }}
+                                  className="w-full text-left rounded-xl border border-slate-700/70 bg-slate-950/90 p-2.5 space-y-1 text-[10px] hover:border-amber-400/50 transition cursor-pointer"
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="font-extrabold text-sky-300 truncate">
+                                      {teamPlaybook.headerSummaryLabel}
+                                    </span>
+                                    <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-400/40 text-amber-300 text-[9.5px] font-bold shrink-0">
+                                      🔒 Legend Pro
+                                    </span>
+                                  </div>
+                                  <div className="text-[10px] text-slate-400">
+                                    🔒 Unlock Auto Strategy Playbook (weighted toward your latest 25 battles), Next-Set Cue &amp; Coach Notes in Legend Pro
+                                  </div>
+                                </button>
+                              ) : (() => {
+                                const isPbExpanded =
+                                  playbookExpandedByPreset[preset.id] ??
+                                  (isSelected && teamPlaybook.windowBattlesCount >= 3);
+                                return (
+                                  <div className="rounded-xl border border-sky-500/35 bg-slate-950/90 p-2.5 space-y-1.5 text-[10px]">
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setPlaybookExpandedByPreset((prev) => ({
+                                          ...prev,
+                                          [preset.id]: !isPbExpanded
+                                        }));
+                                      }}
+                                      className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
+                                    >
+                                      <span className="font-extrabold text-sky-300">
+                                        {teamPlaybook.headerSummaryLabel}
+                                      </span>
+                                      <span className="text-[9.5px] font-bold text-slate-300 shrink-0">
+                                        {isPbExpanded ? 'Hide ▴' : 'Show ▾'}
+                                      </span>
+                                    </button>
+                                    {!isPbExpanded ? (
+                                      <div className="font-bold text-amber-200 leading-snug">
+                                        {teamPlaybook.nextSetCue}
+                                      </div>
+                                    ) : (
+                                      <div className="space-y-1 pt-1 border-t border-slate-800/80 leading-snug">
+                                        <div className="font-bold text-amber-200">{teamPlaybook.nextSetCue}</div>
+                                        <div className="text-slate-200">
+                                          <span className="font-extrabold text-emerald-300">🛡️ Shield Rule:</span>{' '}
+                                          {teamPlaybook.shieldRuleLine}
+                                        </div>
+                                        <div className="text-slate-200">
+                                          <span className="font-extrabold text-sky-300">🧭 Lead Plan:</span>{' '}
+                                          {teamPlaybook.leadPlanLine}
+                                        </div>
+                                        <div className="text-slate-200">
+                                          <span className="font-extrabold text-purple-300">📈 Set Trend:</span>{' '}
+                                          {teamPlaybook.setTrendLine}
+                                        </div>
+                                        <div className="text-slate-200">
+                                          <span className="font-extrabold text-rose-300">⏱️ Timing &amp; Threats:</span>{' '}
+                                          {teamPlaybook.timingAndThreatsLine}
+                                        </div>
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })())}
 
-                      {/* Inline Custom Coaching Advice (Bidirectionally Synced with Android Team Card & Pre-Battle HUD) */}
-                      <div className="rounded-xl border border-amber-500/30 bg-slate-900/70 p-2.5 space-y-1.5 text-[10.5px]">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-extrabold text-amber-300">
-                            📝 Custom Coaching Advice
-                          </span>
-                          {editingCoachNotePresetId !== preset.id && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setEditingCoachNotePresetId(preset.id);
-                                setEditingCoachNoteDraft(preset.customCoachingAdvice || '');
-                              }}
-                              className="px-2 py-0.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 text-amber-200 text-[10px] font-bold transition cursor-pointer"
-                            >
-                              {preset.customCoachingAdvice?.trim() ? '✏️ Edit Note' : '+ Add Note'}
-                            </button>
-                          )}
-                        </div>
-                        {editingCoachNotePresetId === preset.id ? (
-                          <div className="space-y-1.5" onClick={(e) => e.stopPropagation()}>
-                            <textarea
-                              rows={2}
-                              maxLength={500}
-                              value={editingCoachNoteDraft}
-                              onChange={(e) => setEditingCoachNoteDraft(e.target.value)}
-                              placeholder="Type custom lead strategy, bait rules, shield plan..."
-                              className="w-full bg-slate-950 border border-amber-400/60 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-slate-500 outline-none resize-y"
-                            />
-                            <div className="flex items-center justify-between gap-2 flex-wrap">
-                              <span className="text-[9.5px] font-mono text-slate-400">
-                                {editingCoachNoteDraft.length}/500 • Syncs to D1 &amp; Android HUD
-                              </span>
-                              <div className="flex items-center gap-1.5">
-                                {editingCoachNoteDraft.trim() && (
+                            {/* Inline Custom Coaching Advice (Bidirectionally Synced with Android Team Card & Pre-Battle HUD) */}
+                            <div className="rounded-xl border border-amber-500/30 bg-slate-900/70 p-2.5 space-y-1.5 text-[10.5px]">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-extrabold text-amber-300">
+                                  📝 Custom Coaching Advice
+                                </span>
+                                {!hasProCoachCard ? (
                                   <button
                                     type="button"
-                                    onClick={() => {
-                                      handleSaveTeamCustomCoachingAdvice(preset.id, '');
-                                      setEditingCoachNotePresetId(null);
-                                      setEditingCoachNoteDraft('');
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setShowMembershipModal(true);
+                                      setMembershipStatusMsg(
+                                        '📝 Custom Coaching Advice (synced to Android Pre-Battle HUD) unlocks in Legend Pro ($3 Intro / $6 Season)!'
+                                      );
                                     }}
-                                    className="px-2 py-1 rounded-lg bg-rose-950/70 hover:bg-rose-900 border border-rose-500/40 text-rose-200 text-[10px] font-bold cursor-pointer"
+                                    className="px-2 py-0.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 text-amber-200 text-[10px] font-bold transition cursor-pointer"
                                   >
-                                    Clear
+                                    🔒 Legend Pro
                                   </button>
+                                ) : (
+                                  editingCoachNotePresetId !== preset.id && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setEditingCoachNotePresetId(preset.id);
+                                        setEditingCoachNoteDraft(preset.customCoachingAdvice || '');
+                                      }}
+                                      className="px-2 py-0.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 text-amber-200 text-[10px] font-bold transition cursor-pointer"
+                                    >
+                                      {preset.customCoachingAdvice?.trim() ? '✏️ Edit Note' : '+ Add Note'}
+                                    </button>
+                                  )
                                 )}
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setEditingCoachNotePresetId(null);
-                                    setEditingCoachNoteDraft('');
-                                  }}
-                                  className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[10px] font-bold cursor-pointer"
-                                >
-                                  Cancel
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    handleSaveTeamCustomCoachingAdvice(preset.id, editingCoachNoteDraft);
-                                    setEditingCoachNotePresetId(null);
-                                  }}
-                                  className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-[10px] font-extrabold cursor-pointer"
-                                >
-                                  Save Note
-                                </button>
                               </div>
+                              {!hasProCoachCard ? (
+                                <p className="text-[10px] text-slate-400">
+                                  {preset.customCoachingAdvice?.trim()
+                                    ? '🔒 Custom Coach Note saved on this team — unlock Legend Pro ($3/$6) to view & edit.'
+                                    : '🔒 Pin custom lead alignment & shield reminders to this Team Card & Android Pre-Battle HUD in Legend Pro ($3/$6).'}
+                                </p>
+                              ) : editingCoachNotePresetId === preset.id ? (
+                                <div className="space-y-1.5" onClick={(e) => e.stopPropagation()}>
+                                  <textarea
+                                    rows={2}
+                                    maxLength={500}
+                                    value={editingCoachNoteDraft}
+                                    onChange={(e) => setEditingCoachNoteDraft(e.target.value)}
+                                    placeholder="Type custom lead strategy, bait rules, shield plan..."
+                                    className="w-full bg-slate-950 border border-amber-400/60 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-slate-500 outline-none resize-y"
+                                  />
+                                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                                    <span className="text-[9.5px] font-mono text-slate-400">
+                                      {editingCoachNoteDraft.length}/500 • Syncs to D1 &amp; Android HUD
+                                    </span>
+                                    <div className="flex items-center gap-1.5">
+                                      {editingCoachNoteDraft.trim() && (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            handleSaveTeamCustomCoachingAdvice(preset.id, '');
+                                            setEditingCoachNotePresetId(null);
+                                            setEditingCoachNoteDraft('');
+                                          }}
+                                          className="px-2 py-1 rounded-lg bg-rose-950/70 hover:bg-rose-900 border border-rose-500/40 text-rose-200 text-[10px] font-bold cursor-pointer"
+                                        >
+                                          Clear
+                                        </button>
+                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setEditingCoachNotePresetId(null);
+                                          setEditingCoachNoteDraft('');
+                                        }}
+                                        className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[10px] font-bold cursor-pointer"
+                                      >
+                                        Cancel
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          handleSaveTeamCustomCoachingAdvice(preset.id, editingCoachNoteDraft);
+                                          setEditingCoachNotePresetId(null);
+                                        }}
+                                        className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-[10px] font-extrabold cursor-pointer"
+                                      >
+                                        Save Note
+                                      </button>
+                                    </div>
+                                  </div>
+                                </div>
+                              ) : preset.customCoachingAdvice?.trim() ? (
+                                <p className="text-[11px] text-slate-200 leading-relaxed whitespace-pre-wrap break-words">
+                                  {preset.customCoachingAdvice}
+                                </p>
+                              ) : (
+                                <p className="text-[10px] text-slate-500 italic">
+                                  No custom coaching note yet — tap + Add Note to pin tactics to this Team Card &amp; Android Pre-Battle HUD.
+                                </p>
+                              )}
                             </div>
-                          </div>
-                        ) : preset.customCoachingAdvice?.trim() ? (
-                          <p className="text-[11px] text-slate-200 leading-relaxed whitespace-pre-wrap break-words">
-                            {preset.customCoachingAdvice}
-                          </p>
-                        ) : (
-                          <p className="text-[10px] text-slate-500 italic">
-                            No custom coaching note yet — tap + Add Note to pin tactics to this Team Card &amp; Android Pre-Battle HUD.
-                          </p>
-                        )}
-                      </div>
+                          </>
+                        );
+                      })()}
                     </div>
 
                     {/* ZONE 5: Dedicated Footer Action Bar */}
@@ -9096,14 +9193,15 @@ export default function App() {
 
             {/* Modal Dialog for Creating or Editing Preset & Moves (Team Builder UI with Pop-Down Autocomplete) */}
             {isNewPresetOpen && (
-              <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-                <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-2xl w-full p-6 shadow-2xl animate-in fade-in zoom-in-95 my-8">
-                  <div className="flex items-center justify-between pb-3 border-b border-slate-800 mb-3">
+              <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 overflow-hidden">
+                <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-2xl lg:max-w-3xl w-full max-h-[92vh] shadow-2xl animate-in fade-in zoom-in-95 flex flex-col overflow-hidden">
+                  <div className="shrink-0 flex items-center justify-between px-5 sm:px-6 pt-4 pb-3 border-b border-slate-800 bg-slate-900">
                     <h3 className="font-bold text-base text-white flex items-center gap-2">
                       <Plus className="w-4 h-4 text-emerald-400" />
                       <span>{editingPresetId ? 'Edit Team, Moves & IVs' : 'Create Custom GBL Team Preset'}</span>
                     </h3>
                     <button
+                      type="button"
                       onClick={() => {
                         setIsNewPresetOpen(false);
                         setEditingPresetId(null);
@@ -9115,11 +9213,11 @@ export default function App() {
                     </button>
                   </div>
 
-                  <p className="text-[11px] text-slate-400 mb-3">
-                    Type a Pokémon name (e.g. <strong className="text-sky-300">Giratina</strong>, <strong className="text-sky-300">Ninetales</strong>, <strong className="text-sky-300">Feraligatr</strong>, <strong className="text-sky-300">Zacian</strong>) to open the autocomplete menu with <strong className="text-purple-300">Shadow</strong> and <strong className="text-amber-300">Alternate Form</strong> options and auto-fill PvPoke recommended moves!
-                  </p>
-
-                  <form onSubmit={handleCreatePreset} className="space-y-3.5">
+                  <form onSubmit={handleCreatePreset} className="flex-1 min-h-0 flex flex-col overflow-hidden">
+                    <div className="flex-1 min-h-0 overflow-y-auto px-5 sm:px-6 py-4 pb-16 space-y-3.5">
+                    <p className="text-[11px] text-slate-400">
+                      Type a Pokémon name (e.g. <strong className="text-sky-300">Giratina</strong>, <strong className="text-sky-300">Ninetales</strong>, <strong className="text-sky-300">Feraligatr</strong>, <strong className="text-sky-300">Zacian</strong>) to open the autocomplete menu with <strong className="text-purple-300">Shadow</strong> and <strong className="text-amber-300">Alternate Form</strong> options and auto-fill PvPoke recommended moves!
+                    </p>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
                         <label className="block text-xs font-semibold text-slate-300 mb-1">
@@ -9150,9 +9248,9 @@ export default function App() {
                           ).filter(Boolean);
                           const activeTier = resolveLeagueCpTier(newPresetLeague);
                           const tierTabs: Array<{ key: 'GREAT' | 'ULTRA' | 'MASTER'; label: string }> = [
-                            { key: 'GREAT', label: 'Great (1500)' },
-                            { key: 'ULTRA', label: 'Ultra (2500)' },
-                            { key: 'MASTER', label: 'Master (10000)' }
+                            { key: 'GREAT', label: 'Great' },
+                            { key: 'ULTRA', label: 'Ultra' },
+                            { key: 'MASTER', label: 'Master' }
                           ];
                           const tierMetas = allSelectable.filter((lg) => resolveLeagueCpTier(lg) === activeTier);
                           const assignedSet = Array.from(
@@ -10811,26 +10909,44 @@ export default function App() {
                       )}
                     </div>
 
-                    <div className="pt-2 border-t border-slate-800 space-y-1.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <label className="text-xs font-bold text-amber-300">
-                          📝 Custom Coaching Advice (Synced to Android HUD &amp; Pre-Battle Card)
-                        </label>
-                        <span className="text-[10px] font-mono text-slate-400">
-                          {newPresetCustomCoachingAdvice.length}/500
-                        </span>
-                      </div>
-                      <textarea
-                        rows={2}
-                        maxLength={500}
-                        value={newPresetCustomCoachingAdvice}
-                        onChange={(e) => setNewPresetCustomCoachingAdvice(e.target.value)}
-                        placeholder="Optional custom notes: lead alignment rules, safe-swap bait sequence, shield conditions..."
-                        className="w-full bg-slate-950 border border-slate-700 focus:border-amber-400 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 outline-none resize-y"
-                      />
+                    {(() => {
+                      const hasProNoteField = ['pro', 'vip', 'comp'].includes(
+                        String(webMembershipTier || 'free').toLowerCase()
+                      );
+                      return (
+                        <div className="pt-2 border-t border-slate-800 space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <label className="text-xs font-bold text-amber-300">
+                              {hasProNoteField
+                                ? '📝 Custom Coaching Advice (Synced to Android HUD & Pre-Battle Card)'
+                                : '🔒 📝 Custom Coaching Advice (Legend Pro $3/$6)'}
+                            </label>
+                            <span className="text-[10px] font-mono text-slate-400">
+                              {hasProNoteField ? `${newPresetCustomCoachingAdvice.length}/500` : 'Locked'}
+                            </span>
+                          </div>
+                          <textarea
+                            rows={2}
+                            maxLength={500}
+                            disabled={!hasProNoteField}
+                            value={hasProNoteField ? newPresetCustomCoachingAdvice : ''}
+                            onChange={(e) => setNewPresetCustomCoachingAdvice(e.target.value)}
+                            placeholder={
+                              hasProNoteField
+                                ? 'Optional custom notes: lead alignment rules, safe-swap bait sequence, shield conditions...'
+                                : 'Unlock Legend Pro ($3/$6) to write & sync Custom Coaching Notes to your Pre-Battle HUD...'
+                            }
+                            className={`w-full bg-slate-950 border border-slate-700 focus:border-amber-400 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 outline-none resize-y ${
+                              !hasProNoteField ? 'opacity-60 cursor-not-allowed' : ''
+                            }`}
+                          />
+                        </div>
+                      );
+                    })()}
+
                     </div>
 
-                    <div className="flex justify-end gap-3 pt-3 border-t border-slate-800">
+                    <div className="shrink-0 flex justify-end gap-3 px-5 sm:px-6 py-3 border-t border-slate-800 bg-slate-900/95">
                       <button
                         type="button"
                         onClick={() => {
@@ -10942,7 +11058,8 @@ export default function App() {
               coachAudit: audit
             };
           });
-          const freeSpotlightIds = computeFreeSetSpotlightIdsWeb(spotlightInputs);
+          const savedSpotlightMapWeb = readSavedDailySpotlightMapWeb();
+          const freeSpotlightIds = computeFreeDailySpotlightIdsWeb(spotlightInputs, savedSpotlightMapWeb);
 
           // Group filtered logs into 5-battle Coach Sets globally so sets spanning midnight appear on each day
           const globalCrossDaySets = groupBattlesIntoCoachSetsAcrossDays(filteredLogs, (e) =>
@@ -12615,7 +12732,7 @@ export default function App() {
                                                 }`}
                                                 title={`${topInf.actualSummary} • Alt: ${topInf.bestAltSummary}`}
                                               >
-                                                {vis.isFreeSetSpotlight ? '🎁 Set Spotlight • ' : ''}
+                                                {vis.isFreeSetSpotlight ? '🎁 Daily Deep Dive • ' : ''}
                                                 {topInfShort} ({topSign}% @{Math.round(topInf.tSec)}s)
                                               </span>
                                             );
@@ -12625,7 +12742,7 @@ export default function App() {
                                               onClick={(e) => {
                                                 e.stopPropagation();
                                                 setShowMembershipModal(true);
-                                                setMembershipStatusMsg('📈 Per-Battle Top Inflection unlocks in Lifetime Supporter ($2), and Full Win-Probability Curves + All Turning Points unlock in Legend Pro ($3 Intro / $6 Season)!');
+                                                setMembershipStatusMsg('🎁 Your 1st meaningful battle each day (≥12% swing or ≥2 leaked turns) auto-unlocks a Full Deep Dive! Unlock Supporter ($2) for S–D Timing Grades + Top-1 TP, or Legend Pro ($3/$6) for all Full Win-Prob Curves & What-Ifs!');
                                               }}
                                               className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-900/90 text-slate-300 border border-slate-700 hover:border-sky-400/50 transition"
                                             >
@@ -13005,9 +13122,9 @@ export default function App() {
                 );
 
                 return (
-                  <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+                  <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-start sm:items-center justify-center p-4 overflow-y-auto">
                     <div
-                      className={`relative overflow-hidden border rounded-2xl max-w-lg w-full p-5 shadow-2xl space-y-3 ${
+                      className={`relative my-auto max-h-[92vh] overflow-y-auto border rounded-2xl max-w-lg w-full p-5 shadow-2xl space-y-3 ${
                         replayUniversalTrans ? 'backdrop-blur-md' : ''
                       }`}
                       style={{
@@ -13103,7 +13220,7 @@ export default function App() {
                           aiTrainingLogs.find((a) => a.battleId === replayLogEntry.id)?.timelineEvents || null;
                         const modalAudit = resolveLogEntryCoachAudit(replayLogEntry, presets, modalAiEvs);
                         if (!modalAudit) return null;
-                        const modalSpotlightIds = computeFreeSetSpotlightIdsWeb(
+                        const modalSpotlightIds = computeFreeDailySpotlightIdsWeb(
                           battleLogs.map((b) => ({
                             id: b.id,
                             timestampMs: b.timestampMs,
@@ -13114,7 +13231,8 @@ export default function App() {
                                 presets,
                                 aiTrainingLogs.find((a) => a.battleId === b.id)?.timelineEvents || null
                               )
-                          }))
+                          })),
+                          readSavedDailySpotlightMapWeb()
                         );
                         const modalVis = resolveCoachingVisibility(
                           webMembershipTier,
@@ -14604,7 +14722,7 @@ export default function App() {
 
         {/* Pick-6 Team Editor Modal (Edit My 6 or Opponent 6 Roster + Suggest Alternate Pokémon & Alternate Moves) */}
         {editingShow6RosterModal && (
-          <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
+          <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-start sm:items-center justify-center p-3 sm:p-5 overflow-y-auto">
             <div className="bg-slate-900 border border-amber-500/50 rounded-2xl max-w-4xl w-full p-5 shadow-2xl space-y-4 my-auto max-h-[92vh] overflow-y-auto">
               <div className="flex items-center justify-between border-b border-slate-800 pb-3">
                 <div>
@@ -15220,25 +15338,25 @@ export default function App() {
           color: activeTheme.textSecondaryHex
         }}
       >
-        SilphScope PvP v8.41 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
+        SilphScope PvP v9.00 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
       </footer>
         </>
       )}
 
       {/* v7.13 Membership Tiers, Unlock Key Verification & Stripe / Buy Me a Coffee Modal */}
       {showMembershipModal && (
-          <div className="theme-surface fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+          <div className="theme-surface fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-start sm:items-center justify-center p-4 overflow-y-auto">
             <div className="bg-slate-900 border border-indigo-500/50 rounded-2xl max-w-3xl w-full p-5 shadow-2xl space-y-4 my-auto max-h-[92vh] overflow-y-auto">
               <div className="flex items-center justify-between border-b border-slate-800 pb-3">
                 <div>
                   <h3 className="font-extrabold text-base text-white flex items-center gap-2">
-                    <span>🔑 SilphScope PvP v7.00 Membership Tiers &amp; Cloud Vault Unlock</span>
+                    <span>🔑 SilphScope PvP Membership Tiers &amp; Coaching Unlocks</span>
                     <span className="px-2 py-0.5 rounded bg-indigo-500/20 border border-indigo-400/50 text-indigo-300 text-[10px] font-mono uppercase">
                       Active: {webMembershipTier}
                     </span>
                   </h3>
                   <p className="text-xs text-slate-400">
-                    The real-time floating HUD, 9-shield matrix, energy cadence &amp; haptics are <strong>100% Free forever</strong>. Unlock Cloud DVR Replays, Lifetime Battle Log History &amp; Full Anti-Meta Role Synthesis below!
+                    The core HUD (move counts, 9-shield matrix, 1 free learning set/day of Full % -&gt; unlimited ● Colored Dots, Lead-Only Leak Mini-Wave, Hands-Free DVR, and 1 Daily Deep Dive w/ What-If) is <strong>100% Free forever</strong>. Unlock Unlimited Training Tools, Strategy Playbooks &amp; Cloud DVR Vaults below!
                   </p>
                 </div>
                 <button
@@ -15262,12 +15380,12 @@ export default function App() {
                   <div className="font-extrabold text-slate-200">🆓 Free Community</div>
                   <div className="text-base font-black text-white">$0</div>
                   <ul className="text-[10.5px] text-slate-400 space-y-1">
-                    <li>• Live 9-Shield Matrix &amp; Haptics</li>
-                    <li>• Customizable Compact HUD (AI Coach OFF)</li>
-                    <li>• Current Season Logs (+14d grace)</li>
-                    <li>• 5 Local DVR Battles + 2 ⭐ Local Pins (15 FPS)</li>
-                    <li>• GL &amp; ML Anti-Meta (1/arch)</li>
-                    <li className="text-rose-400/90">• No Shield HUD Card or Compact AI Coach</li>
+                    <li>• <strong>1 Set/Day (5 matches) Full %</strong> -&gt; unlimited ● Colored Dots &amp; Counts</li>
+                    <li>• <strong>Pre-Battle Common Leads</strong> (5/day count &amp; cadence ref)</li>
+                    <li>• <strong>🎁 1st Meaningful Match/Day Deep Dive</strong> (Full Win-Prob + What-If)</li>
+                    <li>• Lead-Matchup Leak Mini-Wave + Hands-Free Auto DVR</li>
+                    <li>• 5 Local DVR + 2 ⭐ Pins • GL &amp; ML (1/arch) • Current Season (+14d)</li>
+                    <li className="text-rose-400/90">• No 🛡️ Shield Card or 🎯 Pace/Backline Strip</li>
                   </ul>
                 </div>
 
@@ -15275,11 +15393,11 @@ export default function App() {
                   <div className="font-extrabold text-sky-300">🏅 Lifetime Supporter</div>
                   <div className="text-base font-black text-white">$2 One-Time / Alumni</div>
                   <ul className="text-[10.5px] text-slate-300 space-y-1">
-                    <li>• <strong>🛡️ Shield HUD + 🧠 Compact AI Coach</strong></li>
-                    <li>• <strong>Unlimited Lifetime Battle Logs</strong></li>
-                    <li>• 25 Local DVR + 5 ⭐ Local Pins (15 FPS)</li>
-                    <li>• Core 3 (GL/UL/ML • 2/arch)</li>
-                    <li>• 365d Pinned Cloud Retention</li>
+                    <li>• <strong>Unlimited Full % + All-Matchup Leak Mini-Wave</strong></li>
+                    <li>• <strong>Unlimited Pre-Battle Common Leads</strong> + WIN/BAD &amp; 0S/1S Plans</li>
+                    <li>• <strong>🛡️ Shield HUD Card + 🎯 2-Line Pacing &amp; Backline Strip</strong></li>
+                    <li>• <strong>S–D Timing Grades + Top-1 Turning Point</strong> + Lifetime Logs</li>
+                    <li>• 25 Local DVR + 5 ⭐ Local Pins • Core 3 (GL/UL/ML • 2/arch)</li>
                   </ul>
                   <a
                     href="https://buy.stripe.com/4gM3cwf3r8JG7XLamm1Jm07"
@@ -15295,11 +15413,11 @@ export default function App() {
                   <div className="font-extrabold text-amber-300">🏆 Legend Pro Pass</div>
                   <div className="text-base font-black text-white">$3 Intro / $6 Season</div>
                   <ul className="text-[10.5px] text-slate-200 space-y-1">
-                    <li>• <strong>🛡️ Shield HUD + 🧠 AI Coach + Alumni Forever</strong></li>
-                    <li>• <strong>50 Cloud R2 Replays + 10 Pinned (15 FPS)</strong></li>
-                    <li>• 50 Local DVR + 10 ⭐ Local Pins (10 Sets)</li>
-                    <li>• <strong>All Limited Cups + Top 5/Arch</strong></li>
-                    <li>• <strong>⚡ Alt Movesets + Nemesis Sim</strong></li>
+                    <li>• <strong>All $2 Supporter Perks Forever (Alumni)</strong></li>
+                    <li>• <strong>Full 3-Line Curves + All Turning Points + 🔀 Interactive What-If</strong></li>
+                    <li>• <strong>📋 Auto Strategy Playbook</strong> (weighted toward latest 25 battles) + 📝 Coach Notes</li>
+                    <li>• <strong>50 Cloud R2 Replays + 10 Pinned (15 FPS)</strong> • 50 Local DVR + 10 ⭐ Pins</li>
+                    <li>• <strong>All Cups + 5/Arch + ⚡ Alt Movesets</strong> + All-Time Recency Meta</li>
                   </ul>
                   <div className="space-y-1 pt-1">
                     <a
@@ -15326,9 +15444,10 @@ export default function App() {
                   <div className="text-base font-black text-white">$5 Intro / $10 Season</div>
                   <ul className="text-[10.5px] text-slate-200 space-y-1">
                     <li>• <strong>🎥 30 FPS Smooth DVR (900 kbps CBR)</strong></li>
-                    <li>• <strong>150 Cloud Replays (365d) + 25 Pin</strong></li>
-                    <li>• 25–200 Local DVR (Slider) + 25 ⭐ Local</li>
-                    <li>• <strong>🛡️ Shield HUD + 🧠 AI Coach + Alumni</strong></li>
+                    <li>• <strong>5-Battle Set Audits + /watch/set Highlight Reels</strong></li>
+                    <li>• <strong>14-Day External Coach Review Links (?reviewToken=)</strong></li>
+                    <li>• <strong>150 Cloud Replays (365d) + 25 Pinned</strong> • 25–200 Local DVR + 25 ⭐</li>
+                    <li>• <strong>All Legend Pro Coaching + Alumni Forever</strong></li>
                   </ul>
                   <div className="space-y-1 pt-1">
                     <a

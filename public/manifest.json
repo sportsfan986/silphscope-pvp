@@ -39,22 +39,15 @@
     {
       "name": "Cloud DVR Vault",
       "short_name": "DVR Vault",
-      "description": "Watch battle recordings with an optional semi-transparent replay overlay",
+      "description": "Watch battle recordings with an optional semi-transparent replay overlay & retroactive coaching",
       "url": "/?view=vault",
       "icons": [{ "src": "/pwa-icon-192.svg", "sizes": "192x192" }]
     },
     {
-      "name": "Live View (Coming Soon)",
-      "short_name": "Live View",
-      "description": "Upcoming: Stream live combat telemetry to your tablet or iPhone",
-      "url": "/?view=live",
-      "icons": [{ "src": "/pwa-icon-192.svg", "sizes": "192x192" }]
-    },
-    {
-      "name": "Web Battle Simulator",
-      "short_name": "Simulator",
-      "description": "3v3 Pokémon GO PvP Battle Simulator & Team Builder",
-      "url": "/?view=app",
+      "name": "SilphScope Companion",
+      "short_name": "Companion",
+      "description": "Team Builder, Battle Logs, All-Time Recency ELO Meta & IV Lab",
+      "url": "/?view=teams",
       "icons": [{ "src": "/pwa-icon-192.svg", "sizes": "192x192" }]
     }
   ]
