@@ -1347,7 +1347,8 @@ export type TacticalOverrideReason =
   | 'OVERCAP_PREVENTION'
   | 'CMP_TIE_WIN'
   | 'CATCH_OR_SWAP_WINDOW'
-  | 'SELF_DEBUFF_EXIT';
+  | 'SELF_DEBUFF_EXIT'
+  | 'OPPONENT_IDLE_PHASE';
 
 export type MoveTimingGrade = 'S' | 'A' | 'B' | 'C' | 'D' | 'N/A';
 
@@ -1733,9 +1734,29 @@ export function auditFastMoveTiming(params: {
   let userActive = myLead;
   let oppActive = oppLead;
   let phaseStartUserEnergy = 0;
+  let phaseStartUserHp = 100;
   let phi0 = 0;
   let lastPhaseTimestamp = 0;
   let lastSwapTimeSec = -99;
+
+  const myRosterTiming = [myParsed.lead, myParsed.swap, myParsed.close];
+  const resolveEventActiveUserHp = (
+    evNow: BattleTimelineEvent,
+    speciesHint: string,
+    fallback: number
+  ): number => {
+    const uIdxNow = myRosterTiming.findIndex(
+      (s: string) => s.toLowerCase() === speciesHint.toLowerCase() || cleanSpeciesKey(s) === cleanSpeciesKey(speciesHint)
+    );
+    const slotHp =
+      uIdxNow >= 0 && Array.isArray(evNow.userSlotHpPct) && typeof evNow.userSlotHpPct[uIdxNow] === 'number' && evNow.userSlotHpPct[uIdxNow] > 0
+        ? evNow.userSlotHpPct[uIdxNow]
+        : undefined;
+    const anyAliveHp = Array.isArray(evNow.userSlotHpPct)
+      ? [...evNow.userSlotHpPct].reverse().find((h) => typeof h === 'number' && h > 0 && h <= 100)
+      : undefined;
+    return Math.max(1, Math.min(100, slotHp ?? anyAliveHp ?? fallback));
+  };
 
   const throws: MoveTimingThrowAudit[] = [];
   let optimalCount = 0;
@@ -1773,6 +1794,7 @@ export function auditFastMoveTiming(params: {
         const nextMon = (ev.pokemonIn || '').trim();
         if (nextMon) userActive = nextMon;
         phaseStartUserEnergy = Math.max(0, Math.min(100, Number(ev.userEnergy ?? 0) || 0));
+        phaseStartUserHp = resolveEventActiveUserHp(ev, userActive, 100);
       } else {
         const nextMon = (ev.pokemonIn || '').trim();
         if (nextMon) oppActive = nextMon;
@@ -1781,6 +1803,7 @@ export function auditFastMoveTiming(params: {
             0,
             Math.min(100, Number(ev.userEnergy ?? phaseStartUserEnergy) || 0)
           );
+          phaseStartUserHp = resolveEventActiveUserHp(ev, userActive, phaseStartUserHp);
         } else {
           // Switching opponents resets opponent fast-move alignment relative to remaining phase
           phi0 = 0;
@@ -1877,17 +1900,19 @@ export function auditFastMoveTiming(params: {
             oSpec.isShadow,
             uSpec.isShadow
           ).percentage;
-          const activeUserHp =
-            Array.isArray(ev.userSlotHpPct) && ev.userSlotHpPct.length > 0
-              ? Math.max(
-                  1,
-                  ev.userSlotHpPct.find((h) => h > 0 && h < 100) ?? ev.userSlotHpPct[0] ?? 100
-                )
-              : 100;
+          const activeUserHp = resolveEventActiveUserHp(ev, uActiveName, phaseStartUserHp);
           const oppEnergyNow = Number(ev.oppEnergy ?? 0) || 0;
           const winsCmp = uSpec.stats.baseStats.atk >= oSpec.stats.baseStats.atk;
+          const isAfkOppPhase =
+            (tapsInPhase >= 4 && activeUserHp >= phaseStartUserHp) ||
+            (!ev.shielded &&
+              (ev.oppShieldsRemaining ?? 0) >= 1 &&
+              ((ev.hpAfterPct !== null && ev.hpAfterPct !== undefined && ev.hpAfterPct <= 0) ||
+                (ev.expectedMoveDmgPct ?? 0) >= 45));
 
-          if (
+          if (isAfkOppPhase) {
+            overrideReason = 'OPPONENT_IDLE_PHASE';
+          } else if (
             !ev.shielded &&
             ev.oppShieldsRemaining === 0 &&
             ((ev.hpAfterPct !== null && ev.hpAfterPct !== undefined && ev.hpAfterPct <= 0) ||
@@ -1966,8 +1991,16 @@ export function auditFastMoveTiming(params: {
     lastPhaseTimestamp = normEv.t;
     if (normEv.actorLower === 'user') {
       phaseStartUserEnergy = Math.max(0, Math.min(100, Number(ev.userEnergy ?? 0) || 0));
-    } else if (typeof ev.userEnergy === 'number') {
-      phaseStartUserEnergy = Math.max(0, Math.min(100, ev.userEnergy));
+      phaseStartUserHp = resolveEventActiveUserHp(ev, uActiveName, phaseStartUserHp);
+    } else {
+      if (typeof ev.userEnergy === 'number') {
+        phaseStartUserEnergy = Math.max(0, Math.min(100, ev.userEnergy));
+      }
+      const hpAft =
+        typeof ev.hpAfterPct === 'number' && ev.hpAfterPct > 0
+          ? Math.max(1, Math.min(100, ev.hpAfterPct))
+          : null;
+      phaseStartUserHp = hpAft ?? resolveEventActiveUserHp(ev, uActiveName, phaseStartUserHp);
     }
   }
 
@@ -2383,6 +2416,10 @@ export function computeWinProbabilityTimeline(params: {
   let prevProb = initProb;
   let prevEventT = 0;
   let bestSubThresholdUnshielded: { swing: number; inf: BattleInflectionPoint } | null = null;
+  const faintedUserSlots: [boolean, boolean, boolean] = [false, false, false];
+  const faintedOppSlots: [boolean, boolean, boolean] = [false, false, false];
+  let phaseStartUserHpInf = 100;
+  let phaseStartUserEnergyInf = 0;
 
   const findUserSlotForTimeline = (sp: string): TeamMember | undefined => {
     const k = cleanSpeciesKey(sp);
@@ -2508,16 +2545,19 @@ export function computeWinProbabilityTimeline(params: {
       revealedOppCount = oppMatchIdx + 1;
     }
 
-    // Apply slot HP & energy telemetry when available (with Future-Liveness Guard)
+    // Apply slot HP & energy telemetry when available (with Future-Liveness Guard & Latched FAINT Guard)
     if (Array.isArray(ev.userSlotHpPct) && ev.userSlotHpPct.length > 0) {
       for (let i = 0; i < 3; i++) {
         const v = ev.userSlotHpPct[i];
         if (typeof v !== 'number') continue;
         if (v > 0) {
-          state.uHp[i] = Math.max(1, Math.min(100, v));
+          if (!faintedUserSlots[i] || isSlotProvenAliveAfter(idx, i, true)) {
+            faintedUserSlots[i] = false;
+            state.uHp[i] = Math.max(1, Math.min(100, v));
+          }
         } else if (v === 0) {
           const keepAlive =
-            isSlotProvenAliveAfter(idx, i, true) || (i !== state.uIdx && item.typeUpper !== 'FAINT');
+            isSlotProvenAliveAfter(idx, i, true) || (!faintedUserSlots[i] && i !== state.uIdx && item.typeUpper !== 'FAINT');
           if (!keepAlive) state.uHp[i] = 0;
           else if ((state.uHp[i] ?? 0) <= 0) state.uHp[i] = 1;
         }
@@ -2528,10 +2568,13 @@ export function computeWinProbabilityTimeline(params: {
         const v = ev.oppSlotHpPct[i];
         if (typeof v !== 'number') continue;
         if (v > 0) {
-          state.oHp[i] = Math.max(1, Math.min(100, v));
+          if (!faintedOppSlots[i] || isSlotProvenAliveAfter(idx, i, false)) {
+            faintedOppSlots[i] = false;
+            state.oHp[i] = Math.max(1, Math.min(100, v));
+          }
         } else if (v === 0) {
           const keepAlive =
-            isSlotProvenAliveAfter(idx, i, false) || (i !== state.oIdx && item.typeUpper !== 'FAINT');
+            isSlotProvenAliveAfter(idx, i, false) || (!faintedOppSlots[i] && i !== state.oIdx && item.typeUpper !== 'FAINT');
           if (!keepAlive) state.oHp[i] = 0;
           else if ((state.oHp[i] ?? 0) <= 0) state.oHp[i] = 1;
         }
@@ -2553,13 +2596,10 @@ export function computeWinProbabilityTimeline(params: {
     if (item.typeUpper === 'FAINT') {
       if (item.actorLower === 'user') {
         const faintedIdx = findIndexByName(myRoster, ev.pokemonFainted || ev.pokemonOut);
-        if (faintedIdx >= 0) {
-          state.uHp[faintedIdx] = 0;
-          state.uE[faintedIdx] = 0;
-        } else {
-          state.uHp[state.uIdx] = 0;
-          state.uE[state.uIdx] = 0;
-        }
+        const fSlot = faintedIdx >= 0 ? faintedIdx : state.uIdx;
+        state.uHp[fSlot] = 0;
+        state.uE[fSlot] = 0;
+        if (!isSlotProvenAliveAfter(idx, fSlot, true)) faintedUserSlots[fSlot] = true;
         const inIdx = findIndexByName(myRoster, ev.pokemonIn);
         if (inIdx >= 0) state.uIdx = inIdx;
         else {
@@ -2568,13 +2608,10 @@ export function computeWinProbabilityTimeline(params: {
         }
       } else {
         const faintedIdx = findIndexByName(oppRoster, ev.pokemonFainted || ev.pokemonOut);
-        if (faintedIdx >= 0) {
-          state.oHp[faintedIdx] = 0;
-          state.oE[faintedIdx] = 0;
-        } else {
-          state.oHp[state.oIdx] = 0;
-          state.oE[state.oIdx] = 0;
-        }
+        const fSlot = faintedIdx >= 0 ? faintedIdx : state.oIdx;
+        state.oHp[fSlot] = 0;
+        state.oE[fSlot] = 0;
+        if (!isSlotProvenAliveAfter(idx, fSlot, false)) faintedOppSlots[fSlot] = true;
         const inIdx = findIndexByName(oppRoster, ev.pokemonIn);
         if (inIdx >= 0) {
           state.oIdx = inIdx;
@@ -2863,7 +2900,15 @@ export function computeWinProbabilityTimeline(params: {
         let farmCandSt: MidBattleCompactState | null = null;
         let farmLabel = '';
         let isFarmDownSpot = false;
-        if (fastsToKoOpp >= 1 && fastsToKoOpp <= 3) {
+        const preUEInf = preState.uE[preState.uIdx] ?? 0;
+        const actUHpInf = preState.uHp[preState.uIdx] ?? phaseStartUserHpInf;
+        const isAfkOppInf =
+          ((preUEInf - phaseStartUserEnergyInf) >= 4 * uSpO.fastEnergy && actUHpInf >= phaseStartUserHpInf) ||
+          (!ev.shielded &&
+            (ev.oppShieldsRemaining ?? 0) >= 1 &&
+            ((ev.hpAfterPct !== null && ev.hpAfterPct !== undefined && ev.hpAfterPct <= 0) ||
+              (ev.expectedMoveDmgPct ?? 0) >= 45));
+        if (fastsToKoOpp >= 1 && fastsToKoOpp <= 3 && !isAfkOppInf) {
           const oppFastsDur = Math.floor((fastsToKoOpp * uSpO.fastTurns) / Math.max(1, oSpO.fastTurns));
           const uHpEnd = Math.round((preState.uHp[preState.uIdx] ?? 100) - oppFastsDur * oFastDmgO);
           if (uHpEnd > 8) {
@@ -2877,7 +2922,14 @@ export function computeWinProbabilityTimeline(params: {
             if (nxtO !== undefined) farmCandSt.oIdx = nxtO;
             farmLabel = `Farm down (+${fastsToKoOpp}F) & bank ${farmCandSt.uE[preState.uIdx]}E`;
           }
-        } else if ((preState.uHp[preState.uIdx] ?? 0) > 35 && (state.oHp[state.oIdx] ?? 0) > 15 && (state.oSh ?? 0) > 0) {
+        } else if (
+          !isAfkOppInf &&
+          preUEInf < 85 &&
+          preUEInf + 2 * uSpO.fastEnergy <= 100 &&
+          (preState.uHp[preState.uIdx] ?? 0) > 35 &&
+          (state.oHp[state.oIdx] ?? 0) > 15 &&
+          (state.oSh ?? 0) > 0
+        ) {
           const oppFastsDur = Math.max(1, Math.floor((2 * uSpO.fastTurns) / Math.max(1, oSpO.fastTurns)));
           const uHpEnd = Math.max(0, Math.round((preState.uHp[preState.uIdx] ?? 100) - oppFastsDur * oFastDmgO));
           const oHpEnd = Math.max(0, Math.round((preState.oHp[preState.oIdx] ?? 100) - 2 * uFastDmgO));
@@ -3111,7 +3163,7 @@ export function computeWinProbabilityTimeline(params: {
       const isOppSwapTurn = item.typeUpper === 'SWAP' && item.actorLower === 'opp';
       const decisionState = isOppSwapTurn ? cloneCompactState(state) : cloneCompactState(preState);
       const evalCtx: 'SHIELD' | 'NO_SHIELD' | 'CHARGED_THROW' | 'SWAP' | 'CUSTOM' =
-        item.typeUpper === 'SWAP'
+        item.typeUpper === 'SWAP' && (!isOppSwapTurn || decisionState.uSwSec <= 0)
           ? 'SWAP'
           : item.typeUpper === 'CHARGED_ATTACK' && item.actorLower === 'opp'
           ? ev.shielded
@@ -3174,8 +3226,12 @@ export function computeWinProbabilityTimeline(params: {
               ? 'SHIELD'
               : 'NO_SHIELD'
             : 'CHARGED_THROW';
+        const isUserSwapTurn = item.typeUpper === 'SWAP' && item.actorLower === 'user';
+        const swappedInMonS = myRoster[state.uIdx] || uMonS;
         const actualSum = heldEnergyBeforeFaint
           ? `${uMonS} fainted holding ${preState.uE[preState.uIdx]}E vs ${oMonS} (${Math.round(postProb.wFog * 100)}% EV)`
+          : isUserSwapTurn
+          ? `Swapped to ${swappedInMonS} vs ${oMonS} (${Math.round(postProb.wFog * 100)}% EV)`
           : isOppSwapTurn
           ? `Stayed in w/ ${uMonS} vs swapped-in ${oMonS} (${Math.round(postProb.wFog * 100)}% EV)`
           : `${uMonS} vs ${oMonS} @${Math.round(item.t)}s drop (${Math.round(postProb.wFog * 100)}% EV)`;
@@ -3242,6 +3298,8 @@ export function computeWinProbabilityTimeline(params: {
     }
 
     prevProb = postProb;
+    phaseStartUserHpInf = state.uHp[state.uIdx] ?? phaseStartUserHpInf;
+    phaseStartUserEnergyInf = state.uE[state.uIdx] ?? 0;
   }
 
   // Promote Best Unused-Shield Spot when ending battle with >= 1 unused shield & no missed-shield inflection
@@ -3933,7 +3991,7 @@ export function evaluateCounterfactualWhatIfBranches(params: {
   const uSpec = resolveCombatantSpecForCoach(uMon, normLeague, uSlot, null);
   const oObs = findOppObs(oMon);
   const oSpec = resolveCombatantSpecForCoach(oMon, normLeague, null, oObs);
-  if (params.contextKind === 'SWAP') {
+  if (params.contextKind === 'SWAP' && params.chosenSwapIdx !== -1) {
     baseState.uSwSec = 0;
   } else if (
     params.contextKind === 'CHARGED_THROW' &&
@@ -4123,7 +4181,7 @@ export function evaluateCounterfactualWhatIfBranches(params: {
 
     if (baseState.uSwSec <= 0 && myRoster.length >= 2) {
       for (let bi = 0; bi < myRoster.length; bi++) {
-        if (bi === uIdx || (baseState.uHp[bi] ?? 0) <= 0) continue;
+        if (bi === uIdx || (baseState.uHp[bi] ?? 0) <= 0 || cleanSpeciesKey(myRoster[bi]) === cleanSpeciesKey(uMon)) continue;
         const catcherName = myRoster[bi];
         const catcherSpec = resolveCombatantSpecForCoach(
           catcherName,
@@ -4349,7 +4407,7 @@ export function evaluateCounterfactualWhatIfBranches(params: {
           wHind: pFd.wHind,
           resultingState: fdSt
         });
-      } else {
+      } else if ((baseState.uE[uIdx] ?? 0) + 2 * uSpec.fastEnergy <= 100) {
         const dtTurns = 2 * uSpec.fastTurns;
         const oppFasts = Math.max(1, Math.floor(dtTurns / Math.max(1, oSpec.fastTurns)));
         const fSt = cloneCompactState(baseState);
@@ -4410,7 +4468,7 @@ export function evaluateCounterfactualWhatIfBranches(params: {
       });
     }
     for (let bi = 0; bi < myRoster.length; bi++) {
-      if (bi === uIdx || (baseState.uHp[bi] ?? 0) <= 0) continue;
+      if (bi === uIdx || (baseState.uHp[bi] ?? 0) <= 0 || cleanSpeciesKey(myRoster[bi]) === cleanSpeciesKey(uMon)) continue;
       const swSt = cloneCompactState(baseState);
       swSt.uIdx = bi;
       swSt.uSwSec = 45;

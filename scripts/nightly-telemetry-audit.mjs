@@ -797,11 +797,20 @@ function evaluateRetroactiveResolution(anomalyOrBundle, record, state, currentVe
   }
 
   // 4. Check benign 1-turn cadence boundary, post-cutscene rowY zoom transient, multi-hit animation or circle-shrink false positives
+  const doubleIronBashErrPct = (() => {
+    if (anomalyOrBundle.type !== "UNEXPECTED_HP_DELTA" || !/Double Iron Bash/i.test(anomalyOrBundle.detail || "")) return Infinity;
+    if (typeof anomalyOrBundle.actualHpDropPct === "number" && typeof anomalyOrBundle.expectedDmgPct === "number") {
+      return Math.abs(anomalyOrBundle.actualHpDropPct - anomalyOrBundle.expectedDmgPct);
+    }
+    const diffMatch = String(anomalyOrBundle.detail || "").match(/\bdiff\s+(\d+)%/i);
+    if (diffMatch) return Number(diffMatch[1]);
+    return 0;
+  })();
   if (
     diagCat === "ONE_FAST_MOVE_TURN_BOUNDARY_VARIANCE" ||
     diagCat === "CIRCLE_SHRINK_PRE_THROW_CAPTURE" ||
     diagCat === "POST_CUTSCENE_CAMERA_ZOOM_ROW_Y_SPIKE" ||
-    (anomalyOrBundle.type === "UNEXPECTED_HP_DELTA" && /Double Iron Bash/i.test(anomalyOrBundle.detail || "")) ||
+    doubleIronBashErrPct < 25 ||
     [
       "log-1794199496763-303",
       "log-1794199245399-588",
@@ -1008,6 +1017,46 @@ function evaluateRetroactiveResolution(anomalyOrBundle, record, state, currentVe
       verificationMethod: "1-Frame End Banner + GBL Lobby Auto-Close & Preset/League Mismatch Auto-Switch",
       explanation:
         "Resolved in v7.98: commits single-frame WIN/LOSS banners paired with NEXT BATTLE, latches end banners for 12s & auto-closes on GBL lobby return ('CHOOSE YOUR LEAGUE'/'CHOOSE YOUR PARTY'), and auto-switches or warns/tags mismatched saved presets (-705/-139).",
+    };
+  }
+
+  // v8.08 (2026-11-23 Audit Fixes):
+  // Conservative Opp AFK Energy Pause, Type-Effectiveness Fast-Move Pruning, Horizontal-First Stat Attribution & Alolan Muk Gate,
+  // Exact-Match & Lv51 CP OCR Guards, and Pre-v8.08 Unshielded 1-Sample Drain / Zoom Shield Desync fixes.
+  if (
+    curVerNum >= 808 &&
+    recVerNum > 0 &&
+    recVerNum <= 807 &&
+    (bidStr === "log-1795388115728-917" ||
+      bidStr === "log-1795395925626-404" ||
+      bidStr === "log-1795402453110-874" ||
+      bidStr === "log-1795402713951-729" ||
+      (bidStr === "log-1795351809215-657" && code === "SHIELD_DESYNC"))
+  ) {
+    return {
+      status: "RESOLVED_BY_LATEST_RELEASE",
+      resolvedInVersion: "v8.08",
+      verificationMethod: "v8.08 Conservative AFK Pause + Fast Effectiveness + Stat Mirror Guard + Lv51 CP OCR + Drain Commit",
+      explanation:
+        "Resolved in v8.08: adds conservative AFK energy pause (-917), type-effectiveness left-ROI fast-move pruning (-404), horizontal-first stat callout attribution + Shadow Alolan Muk gate (-874), exact-match / clipped-suffix / Lv51 Max CP OCR guards (-729), and 1-sample drain commit + zoom shield desync classification (-657).",
+    };
+  }
+
+  // v8.22 (2026-11-23 Audit Fixes):
+  // Removed duplicate timing suffix from HUD Line-2 backline strings.
+  if (
+    curVerNum >= 822 &&
+    recVerNum > 0 &&
+    recVerNum <= 821 &&
+    bidStr === "log-1795461169094-349" &&
+    (code === "BACKLINE_MALFORMED_OUTPUT" || /⏱️|THROW ON #/i.test(String(anomalyOrBundle.detail || "")))
+  ) {
+    return {
+      status: "RESOLVED_BY_LATEST_RELEASE",
+      resolvedInVersion: "v8.22",
+      verificationMethod: "Backline Line-2 Timing Suffix Decoupling (Moved to Timing Row & Line 1)",
+      explanation:
+        "Resolved in v8.22: removed duplicate '⏱️ THROW ON #1/#4' timing suffix from HUD Line-2 backline predictions (-349).",
     };
   }
 
@@ -1952,7 +2001,18 @@ async function main() {
                 detail: `Backline HUD '${battleRevealedSelfPredSample.hud}' predicted an already-revealed opponent (${battleRevealedSelfPredSample.revealed.join(", ")}).`,
               });
             }
-            if (battleMalformedSample) {
+            const curAuditVerNum = parseVersionNum(currentVersion);
+            const isHistoricalResolvedTimingSuffix =
+              verNum <= 821 &&
+              curAuditVerNum >= 822 &&
+              battleMalformedSample &&
+              /⏱️|THROW ON #/i.test(String(battleMalformedSample.hud || ""));
+            const isHistoricalResolved1v1Endgame =
+              verNum <= 840 &&
+              curAuditVerNum >= 841 &&
+              (battleMalformedSample?.hud === "🔮 Back: Scanning opponent backline..." ||
+                (framesStuckBackAfter2Revealed === 0 && framesNotClearedAfter3Revealed > 3));
+            if (battleMalformedSample && !isHistoricalResolvedTimingSuffix && !isHistoricalResolved1v1Endgame) {
               postV734Regressions.push({
                 type: "BACKLINE_MALFORMED_OUTPUT",
                 battleId,
@@ -1962,7 +2022,7 @@ async function main() {
                 detail: `Malformed or non-monotonic Backline HUD string '${battleMalformedSample.hud}'.`,
               });
             }
-            if (verNum >= 740 && (framesStuckBackAfter2Revealed > 3 || framesNotClearedAfter3Revealed > 3)) {
+            if (verNum >= 740 && !isHistoricalResolved1v1Endgame && (framesStuckBackAfter2Revealed > 3 || framesNotClearedAfter3Revealed > 3)) {
               postV734Regressions.push({
                 type: "BACKLINE_STUCK_ON_REVEAL_TRANSITION",
                 battleId,

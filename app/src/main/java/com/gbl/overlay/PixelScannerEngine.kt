@@ -2039,13 +2039,18 @@ internal fun OverlayService.resolveSub50AndMultiRoundEnergy(
     }
 
     if (debouncedSlowestPct !in 0..300) {
-        if (secondaryCanOverridePrimary && fasterResolvedE >= 0) {
+        slowestUnDebouncedFrames[slotIdx] = (slowestUnDebouncedFrames[slotIdx] + 1).coerceAtMost(30)
+        val secondaryCanStepWhenPrimaryMissing = secondaryCanOverridePrimary ||
+            secondaryContrastRank <= 10 ||
+            (secondaryContrastRank <= 14 && slowestUnDebouncedFrames[slotIdx] >= 4)
+        if (secondaryCanStepWhenPrimaryMissing && fasterResolvedE >= 0) {
             val clampedFast = min(fasterResolvedE, maxAllowedSingleJumpE).coerceIn(physicalMinFromSecondary, physicalMaxFromSecondary)
             if (clampedFast >= 100) playerSlotEnergyAnchor[slotIdx] = 100
             return clampedFast
         }
         return clampedCurE
     }
+    slowestUnDebouncedFrames[slotIdx] = 0
 
     if (debouncedSlowestPct in 0..99) {
         slowestMeterInThirdFill[slotIdx] = false
@@ -3052,6 +3057,14 @@ private val PURPLE_VFX_FAST_MOVES: Set<String> = setOf(
     "confusion", "psywave"
 )
 
+private val PURPLE_VFX_CHARGED_MOVES: Set<String> = setOf(
+    "shadow sneak", "shadow ball", "shadow punch", "shadow bone", "shadow force",
+    "poltergeist", "ominous wind", "night shade", "rage fist", "moongeist beam",
+    "brutal swing", "dark pulse", "foul play", "crunch", "night slash", "payback", "obstruct",
+    "sludge bomb", "sludge wave", "sludge", "acid spray", "poison fang", "cross poison", "gunk shot",
+    "psystrike", "psychic", "psyshock"
+)
+
 internal data class ShadowAuraScanSample(
     val valid: Boolean = false,
     val fgBleedBlocked: Boolean = false,
@@ -3141,12 +3154,32 @@ internal fun OverlayService.scanOpponent3dShadowAura(
     }
 
     val fastLower = userFastMoveName.trim().lowercase()
+    val lastTimelineChgMoveLower = battleTimelineEvents
+        .lastOrNull { it.type == "CHARGED_ATTACK" }
+        ?.inferredMoveName
+        ?.trim()
+        ?.lowercase()
+        .orEmpty()
+    val recentPurpleChargedVfx = lastChargedAttackLoggedMs > 0L &&
+        (nowMs - lastChargedAttackLoggedMs) in 0L..2200L &&
+        (lastUserChargeResolvedMoveName.trim().lowercase() in PURPLE_VFX_CHARGED_MOVES ||
+            lastDetectedBannerMoveName.trim().lowercase() in PURPLE_VFX_CHARGED_MOVES ||
+            lastTimelineChgMoveLower in PURPLE_VFX_CHARGED_MOVES)
+    if (recentPurpleChargedVfx) {
+        oppAuraHasPrevRgb = false
+        return ShadowAuraScanSample(
+            valid = false,
+            vfxContaminated = true,
+            isPurpleConfounderSpecies = isPurpleConf
+        )
+    }
     val recentPlayerFast = (lastConfirmedPlayerFastMoveMs > 0L && (nowMs - lastConfirmedPlayerFastMoveMs) in 0L..2200L) ||
         (lastPlayerSwitchTimeMs > 0L && (nowMs - lastPlayerSwitchTimeMs) in 0L..1600L)
     val cleanPostOppEntryBeforePlayerFast = lastOppSwitchTimeMs > 0L &&
         (nowMs - lastOppSwitchTimeMs) in 120L..1650L &&
         (confirmedPhasePlayerTurns == 0 || lastConfirmedPlayerFastMoveMs < lastOppSwitchTimeMs)
-    val cleanPostCutsceneBeforePlayerFast = lastChargedAttackLoggedMs > 0L &&
+    val cleanPostCutsceneBeforePlayerFast = fastLower !in PURPLE_VFX_FAST_MOVES &&
+        lastChargedAttackLoggedMs > 0L &&
         (nowMs - lastChargedAttackLoggedMs) in 180L..1500L &&
         (confirmedPhasePlayerTurns == 0 || lastConfirmedPlayerFastMoveMs < lastChargedAttackLoggedMs)
     val frozenDuringShieldPrompt = isAttackIncomingPromptActive &&

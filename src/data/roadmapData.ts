@@ -23,9 +23,23 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v8.41',
+    codename: 'Live Opponent & Player Energy Accuracy, AFK/100E Overfarm Guard, Coach Swap-Lock Fixes & Vision Polish',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Restricts the no-click AFK pause filter to slower heavy fast moves with deferred energy restore and 1t/2t active-combat fallback, fixes pre-throw circle-drain energy drops and Tier S/A secondary circle stepping (Keldeo), adds AFK carry-over and 100E overfarm guards, fixes Coach switch-lock/self-swap/fainted-bench counterfactuals, and ships Shadow VFX cooldown, 1v1 KO bench strip, and zoom Rule 4 fixes.',
+    icon: '🔋',
+    accentColor: '#34D399',
+    highlights: [
+      'Opponent Live Energy Accuracy & 1t/2t Active-Combat Fallback (OverlayService.kt): Restricts oppIdlePaused to >=2t & >=2.5% dmg fast moves (>=3 moves, >=2.6s, zero pending HP drop), restores deferred energy if HP confirms within 3.5s, and extends post-cutscene/swap 1t/2t fallback',
+      'Player Pre-Throw Drain Hold & Secondary Circle Fallback (OverlayService.kt, PixelScannerEngine.kt): Snapshots pre-update circle fills with corrected L/R mapping + 2400ms pre-throw drain hold, and allows clean Tier S/A (<=10) secondary circles (e.g. Secret Sword) to step energy when primary is un-debounced',
+      'AFK Carry-Over, 100E Overfarm Guard & Coach Counterfactuals (TeamAndMetaEngine.kt, battleQuality.ts, worker.mjs, OverlayService.kt): Carries tentative AFK pause across faint replacements, blocks missed-overfarm blunders near 100E (>=85E) & during AFK phases, preserves 45s uSwSec on opponent swaps, labels lead swaps with self-swap exclusion, and latches fainted slots at 0% HP',
+      'Shadow Aura VFX Cooldown, 1v1 Bench KO Strip & Zoom Rule 4 (PixelScannerEngine.kt, OverlayService.kt, nightly-telemetry-audit.mjs): Adds 2200ms purple charged VFX cooldown + AURA_CLEAR lock + post-switch sync guard, preserves 1v1 Opp Bench KO·KO strip, adds attacker-bar zoom Rule 4, and updates v8.08/v8.22 nightly audit rules'
+    ]
+  },
+  {
     version: 'v8.40',
     codename: 'Cloud DVR Session Sync, Deep-Trace Phase Telemetry & Multi-Cycle Ready-Turn Polish',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Hardens cross-subdomain Cloud DVR Vault & /watch session cookie verification and GitHub-linked license lookups, records per-phase turn counters and explicit fast-move energy integers across Live HUD and DVR deep traces, refines multi-cycle banked ready-turn projection, and syncs expanded preferences via Cloudflare D1.',
     icon: '⚡',

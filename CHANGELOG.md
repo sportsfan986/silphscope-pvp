@@ -2,6 +2,15 @@
 
 ---
 
+## v8.41 (2026-11-24) — Live Opponent & Player Energy Accuracy, AFK/100E Overfarm Guard, Coach Swap-Lock Fixes & Vision Polish
+
+- **Opponent Live Energy Accuracy & `1t/2t` Active-Combat Fallback (`OverlayService.kt`)**: Restricts `oppIdlePaused` ("no-click filter") strictly to slower, larger-damage fast moves (`>=2t` & `>=2.5%` dmg, `>=3` unanswered moves, `>=2.6s` elapsed, and zero pending un-debounced player HP drop), restores deferred energy if a real HP drop confirms within `3.5s`, and extends post-cutscene/post-swap active-combat turn fallback to `1t/2t` fast moves.
+- **Player Pre-Throw Drain Hold & Secondary Circle Fallback (`OverlayService.kt`, `PixelScannerEngine.kt`)**: Snapshots pre-update circle fills with fixed Left/Right `slowestIsRight` mapping plus a `2400ms` pre-throw drain hold (preventing `72E -> 16E` pre-minigame dips), and allows clean Tier S/A (`<=10`) secondary circles (e.g. `Secret Sword`) to step player energy smoothly whenever the primary circle is un-debounced.
+- **AFK Opponent Carry-Over, `100E` Overfarm Guard & Coach Counterfactual Fixes (`TeamAndMetaEngine.kt`, `battleQuality.ts`, `worker.mjs`, `OverlayService.kt`)**: Carries tentative `1`-move AFK pause across opponent faint replacements, blocks `"missed overfarm"` blunders near `100E` (`>=85E` or `>100E` cap) and during AFK phases, preserves `45s` `uSwSec` switch locks on opponent swaps, labels `"Swapped to <Target>"` on lead swaps with hard self-swap exclusions, and latches fainted bench slots at `0% HP`.
+- **Shadow Aura VFX Cooldown, `1v1` Bench KO Strip, Zoom HP Rule 4 & Nightly Audit Rules (`PixelScannerEngine.kt`, `OverlayService.kt`, `nightly-telemetry-audit.mjs`)**: Adds a `2200ms` `PURPLE_VFX_CHARGED_MOVES` aura cooldown + `AURA_CLEAR` lock vs `IN_FAST_DHP` + post-switch sync guard, keeps `📋 Opp Bench: MON1:KO · MON2:KO` visible in `1v1` endgames (`displayList.size >= 2`), adds Rule 4 attacker-bar zoom arbitration, and updates `nightly-telemetry-audit.mjs` retroactive rules (`v8.08`/`v8.22`/`<25%` `Double Iron Bash`).
+
+---
+
 ## v8.40 (2026-11-24) — Cloud DVR Session Cookie Sync, Deep-Trace Phase Turn Telemetry & Multi-Cycle Ready-Turn Polish
 
 - **Cloud DVR Vault & `/watch` Session Reliability (`worker.mjs`)**: Adds multi-cookie `sspvp_vault_session` resolution, cross-subdomain `.silphscopepvp.com` `Set-Cookie` refresh on authenticated Vault loads, GitHub-linked license lookup fallbacks, lightweight `/v1/auth/session-check` verification, and responsive `.control-row` wrapping on portrait mobile viewports.

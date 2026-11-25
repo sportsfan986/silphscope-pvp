@@ -1302,9 +1302,18 @@ internal fun OverlayService.Companion.auditFastMoveTimingStatic(
     var userActive = myLead
     var oppActive = oppLead
     var phaseStartUserEnergy = 0
+    var phaseStartUserHp = 100
     var phi0 = 0
     var lastPhaseTs = 0.0
     var lastOppSwapTs = -99.0
+
+    fun resolveEventActiveUserHp(evNow: BattleTimelineEvent, speciesHint: String, fallback: Int): Int {
+        val uIdxNow = myTeam.indexOfFirst {
+            it.equals(speciesHint, ignoreCase = true) || coachCleanSpeciesKeyKt(it) == coachCleanSpeciesKeyKt(speciesHint)
+        }.takeIf { it in 0..2 }
+        val slotHp = uIdxNow?.let { evNow.userSlotHpPct?.getOrNull(it) }?.takeIf { it > 0 }
+        return (slotHp ?: evNow.userSlotHpPct?.lastOrNull { it in 1..100 } ?: fallback).coerceIn(1, 100)
+    }
 
     val throwsList: MutableList<MoveTimingThrowAudit> = mutableListOf()
     var optimalCount = 0
@@ -1325,11 +1334,13 @@ internal fun OverlayService.Companion.auditFastMoveTimingStatic(
                 val nextMon = ev.pokemonIn?.trim().orEmpty()
                 if (nextMon.isNotEmpty()) userActive = nextMon
                 phaseStartUserEnergy = (ev.userEnergy ?: 0).coerceIn(0, 100)
+                phaseStartUserHp = resolveEventActiveUserHp(ev, userActive, 100)
             } else {
                 val nextMon = ev.pokemonIn?.trim().orEmpty()
                 if (nextMon.isNotEmpty()) oppActive = nextMon
                 if (norm.typeUpper == "FAINT") {
                     phaseStartUserEnergy = (ev.userEnergy ?: phaseStartUserEnergy).coerceIn(0, 100)
+                    phaseStartUserHp = resolveEventActiveUserHp(ev, userActive, phaseStartUserHp)
                 } else {
                     phi0 = 0
                 }
@@ -1391,11 +1402,15 @@ internal fun OverlayService.Companion.auditFastMoveTimingStatic(
                 if (avoidableLeaked > 0) {
                     val preE = ev.preThrowEnergy ?: ev.requiredMoveEnergy ?: 45
                     val oppFastDmg = estimateCoachFastDmgPctStatic(oSpec, uSpec)
-                    val actHp = ev.userSlotHpPct?.firstOrNull { it in 1..99 } ?: ev.userSlotHpPct?.firstOrNull() ?: 100
+                    val actHp = resolveEventActiveUserHp(ev, uAct, phaseStartUserHp)
                     val oppE = (ev.oppEnergy ?: 0).coerceIn(0, 100)
                     val winsCmp = uSpec.meta.atk >= oSpec.meta.atk
+                    val isAfkOppPhase = (tapsInPhase >= 4 && actHp >= phaseStartUserHp) ||
+                        (ev.shielded != true && ev.oppShieldsRemaining >= 1 &&
+                            ((ev.hpAfterPct != null && ev.hpAfterPct <= 0) || (ev.expectedMoveDmgPct ?: 0) >= 45))
 
                     overrideReason = when {
+                        isAfkOppPhase -> "OPPONENT_IDLE_PHASE"
                         ev.shielded != true && ev.oppShieldsRemaining == 0 &&
                             ((ev.hpAfterPct != null && ev.hpAfterPct <= 0) || (ev.expectedMoveDmgPct ?: 0) >= (ev.hpBeforePct ?: 100)) ->
                             "LETHAL_KO"
@@ -1468,8 +1483,11 @@ internal fun OverlayService.Companion.auditFastMoveTimingStatic(
         lastPhaseTs = norm.t
         if (norm.actorLower == "user") {
             phaseStartUserEnergy = (ev.userEnergy ?: 0).coerceIn(0, 100)
-        } else if (ev.userEnergy != null) {
-            phaseStartUserEnergy = ev.userEnergy.coerceIn(0, 100)
+            phaseStartUserHp = resolveEventActiveUserHp(ev, uAct, phaseStartUserHp)
+        } else {
+            if (ev.userEnergy != null) phaseStartUserEnergy = ev.userEnergy.coerceIn(0, 100)
+            val hpAft = ev.hpAfterPct?.takeIf { it > 0 }?.coerceIn(1, 100)
+            phaseStartUserHp = hpAft ?: resolveEventActiveUserHp(ev, uAct, phaseStartUserHp)
         }
     }
 
@@ -1787,6 +1805,10 @@ internal fun OverlayService.Companion.computeWinProbabilityTimelineStatic(
     var prevProb: TripleWinProbKt = initProb
     var prevEventT = 0.0
     var bestSubThresholdUnsh: Pair<Double, BattleInflectionPoint>? = null
+    val faintedUserSlots = BooleanArray(3) { false }
+    val faintedOppSlots = BooleanArray(3) { false }
+    var phaseStartUserHpInf = 100
+    var phaseStartUserEnergyInf = 0
 
     fun findUSlotTimeline(sp: String): TeamMember? {
         val k = coachCleanSpeciesKeyKt(sp)
@@ -1909,10 +1931,13 @@ internal fun OverlayService.Companion.computeWinProbabilityTimelineStatic(
             for (i in 0..2) {
                 val v = arr.getOrNull(i) ?: continue
                 if (v > 0) {
-                    uHp[i] = v.coerceIn(1, 100)
+                    if (!faintedUserSlots[i] || isSlotProvenAliveAfter(idx, i, isUser = true)) {
+                        faintedUserSlots[i] = false
+                        uHp[i] = v.coerceIn(1, 100)
+                    }
                 } else if (v == 0) {
                     val keepAlive = isSlotProvenAliveAfter(idx, i, isUser = true) ||
-                        (i != uIdx && item.typeUpper != "FAINT")
+                        (!faintedUserSlots[i] && i != uIdx && item.typeUpper != "FAINT")
                     if (!keepAlive) uHp[i] = 0 else if (uHp[i] <= 0) uHp[i] = 1
                 }
             }
@@ -1921,10 +1946,13 @@ internal fun OverlayService.Companion.computeWinProbabilityTimelineStatic(
             for (i in 0..2) {
                 val v = arr.getOrNull(i) ?: continue
                 if (v > 0) {
-                    oHp[i] = v.coerceIn(1, 100)
+                    if (!faintedOppSlots[i] || isSlotProvenAliveAfter(idx, i, isUser = false)) {
+                        faintedOppSlots[i] = false
+                        oHp[i] = v.coerceIn(1, 100)
+                    }
                 } else if (v == 0) {
                     val keepAlive = isSlotProvenAliveAfter(idx, i, isUser = false) ||
-                        (i != oIdx && item.typeUpper != "FAINT")
+                        (!faintedOppSlots[i] && i != oIdx && item.typeUpper != "FAINT")
                     if (!keepAlive) oHp[i] = 0 else if (oHp[i] <= 0) oHp[i] = 1
                 }
             }
@@ -1940,12 +1968,14 @@ internal fun OverlayService.Companion.computeWinProbabilityTimelineStatic(
                     val fIdx = findIdx(myRoster, ev.pokemonFainted ?: ev.pokemonOut).takeIf { it >= 0 } ?: uIdx
                     uHp[fIdx] = 0
                     uE[fIdx] = 0
+                    if (!isSlotProvenAliveAfter(idx, fIdx, isUser = true)) faintedUserSlots[fIdx] = true
                     val inIdx = findIdx(myRoster, ev.pokemonIn)
                     uIdx = if (inIdx >= 0) inIdx else (uHp.indexOfFirst { it > 0 }.takeIf { it >= 0 } ?: uIdx)
                 } else {
                     val fIdx = findIdx(oppRoster, ev.pokemonFainted ?: ev.pokemonOut).takeIf { it >= 0 } ?: oIdx
                     oHp[fIdx] = 0
                     oE[fIdx] = 0
+                    if (!isSlotProvenAliveAfter(idx, fIdx, isUser = false)) faintedOppSlots[fIdx] = true
                     val inIdx = findIdx(oppRoster, ev.pokemonIn)
                     if (inIdx >= 0) {
                         oIdx = inIdx
@@ -2139,7 +2169,12 @@ internal fun OverlayService.Companion.computeWinProbabilityTimelineStatic(
                 var farmCandSt: MidBattleCompactState? = null
                 var farmLbl = ""
                 var isFarmDownSpot = false
-                if (fastsToKoOpp in 1..3) {
+                val preUEInf = preState.uE[preState.uIdx]
+                val actUHpInf = preState.uHp[preState.uIdx]
+                val isAfkOppInf = ((preUEInf - phaseStartUserEnergyInf) >= 4 * uSpO.fastEnergy && actUHpInf >= phaseStartUserHpInf) ||
+                    (ev.shielded != true && ev.oppShieldsRemaining >= 1 &&
+                        ((ev.hpAfterPct != null && ev.hpAfterPct <= 0) || (ev.expectedMoveDmgPct ?: 0) >= 45))
+                if (fastsToKoOpp in 1..3 && !isAfkOppInf) {
                     val oppFastsDur = (fastsToKoOpp * uSpO.fastTurns) / max(1, oSpO.fastTurns)
                     val uHpEnd = preState.uHp[preState.uIdx] - oppFastsDur * oFastDmgO
                     if (uHpEnd > 8) {
@@ -2152,7 +2187,13 @@ internal fun OverlayService.Companion.computeWinProbabilityTimelineStatic(
                         farmCandSt = preState.copy(oIdx = nxtO, uHp = fuHp, uE = fuE, oHp = foHp, oE = foE)
                         farmLbl = "Farm down (+${fastsToKoOpp}F) & bank ${fuE[preState.uIdx]}E"
                     }
-                } else if (preState.uHp[preState.uIdx] > 35 && curState.oHp[curState.oIdx] > 15 && curState.oSh > 0) {
+                } else if (!isAfkOppInf &&
+                    preUEInf < 85 &&
+                    (preUEInf + 2 * uSpO.fastEnergy) <= 100 &&
+                    preState.uHp[preState.uIdx] > 35 &&
+                    curState.oHp[curState.oIdx] > 15 &&
+                    curState.oSh > 0
+                ) {
                     val oppFastsDur = max(1, (2 * uSpO.fastTurns) / max(1, oSpO.fastTurns))
                     val uHpEnd = (preState.uHp[preState.uIdx] - oppFastsDur * oFastDmgO).coerceAtLeast(0)
                     val oHpEnd = (preState.oHp[preState.oIdx] - 2 * uFastDmgO).coerceAtLeast(0)
@@ -2332,7 +2373,7 @@ internal fun OverlayService.Companion.computeWinProbabilityTimelineStatic(
             val isOppSwapTurn = item.typeUpper == "SWAP" && item.actorLower == "opp"
             val decisionState = if (isOppSwapTurn) curState else preState
             val evalCtx = when {
-                item.typeUpper == "SWAP" -> "SWAP"
+                item.typeUpper == "SWAP" && (!isOppSwapTurn || decisionState.uSwSec <= 0) -> "SWAP"
                 item.typeUpper == "CHARGED_ATTACK" && item.actorLower == "opp" -> if (ev.shielded == true) "SHIELD" else "NO_SHIELD"
                 item.typeUpper == "CHARGED_ATTACK" && item.actorLower == "user" -> "CHARGED_THROW"
                 else -> "CUSTOM"
@@ -2371,8 +2412,11 @@ internal fun OverlayService.Companion.computeWinProbabilityTimelineStatic(
                     item.typeUpper == "CHARGED_ATTACK" && item.actorLower == "opp" -> if (ev.shielded == true) "SHIELD" else "NO_SHIELD"
                     else -> "CHARGED_THROW"
                 }
+                val isUserSwapTurn = item.typeUpper == "SWAP" && item.actorLower == "user"
+                val swappedInMonS = myRoster.getOrElse(curState.uIdx) { uMonS }
                 val actualSum = when {
                     heldEnergyFaint -> "$uMonS fainted holding ${preState.uE[preState.uIdx]}E vs $oMonS (${(postProb.wFog * 100).roundToInt()}% EV)"
+                    isUserSwapTurn -> "Swapped to $swappedInMonS vs $oMonS (${(postProb.wFog * 100).roundToInt()}% EV)"
                     isOppSwapTurn -> "Stayed in w/ $uMonS vs swapped-in $oMonS (${(postProb.wFog * 100).roundToInt()}% EV)"
                     else -> "$uMonS vs $oMonS @${item.t.roundToInt()}s drop (${(postProb.wFog * 100).roundToInt()}% EV)"
                 }
@@ -2443,6 +2487,8 @@ internal fun OverlayService.Companion.computeWinProbabilityTimelineStatic(
         }
 
         prevProb = postProb
+        phaseStartUserHpInf = curState.uHp[curState.uIdx]
+        phaseStartUserEnergyInf = curState.uE[curState.uIdx]
     }
 
     if (uSh >= 1 && bestSubThresholdUnsh != null && candInflections.none { it.kind == "NO_SHIELD" && it.deltaFog < 0.0 }) {
@@ -2920,7 +2966,7 @@ internal fun OverlayService.Companion.evaluateCounterfactualWhatIfBranchesStatic
     val oObs = findOObs(oMon)
     val oSpec = resolveCoachCombatantSpecStatic(oMon, normLeague, oppObserved = oObs)
     val baseSt = when {
-        contextKind == "SWAP" -> rawBaseSt.copy(uSwSec = 0)
+        contextKind == "SWAP" && chosenSwapIdx != -1 -> rawBaseSt.copy(uSwSec = 0)
         contextKind == "CHARGED_THROW" && rawBaseSt.uE[uIdx] < uSpec.cheapestChargedEnergy -> {
             val patchedUE = rawBaseSt.uE.toMutableList()
             patchedUE[uIdx] = uSpec.cheapestChargedEnergy
@@ -3046,7 +3092,7 @@ internal fun OverlayService.Companion.evaluateCounterfactualWhatIfBranchesStatic
 
         if (baseSt.uSwSec <= 0 && myRoster.size >= 2) {
             for (bi in myRoster.indices) {
-                if (bi == uIdx || baseSt.uHp.getOrElse(bi) { 0 } <= 0) continue
+                if (bi == uIdx || baseSt.uHp.getOrElse(bi) { 0 } <= 0 || coachCleanSpeciesKeyKt(myRoster[bi]) == coachCleanSpeciesKeyKt(uMon)) continue
                 val catchSpec = resolveCoachCombatantSpecStatic(myRoster[bi], normLeague, slotOverride = findUSlot(myRoster[bi]))
                 val cDmg = calculateChargedMoveDamagePctStatic(oSpec.meta, catchSpec.meta, chosenIncoming, oSpec.isShadow, catchSpec.isShadow)
                 val cHp = baseSt.uHp.toMutableList()
@@ -3222,7 +3268,7 @@ internal fun OverlayService.Companion.evaluateCounterfactualWhatIfBranchesStatic
                     resultingState = fdSt
                 )
             )
-        } else {
+        } else if ((baseSt.uE[uIdx] + 2 * uSpec.fastEnergy) <= 100) {
             val dtTurns = 2 * uSpec.fastTurns
             val oppFasts = max(1, dtTurns / max(1, oSpec.fastTurns))
             val fUHp = baseSt.uHp.toMutableList()
@@ -3280,7 +3326,7 @@ internal fun OverlayService.Companion.evaluateCounterfactualWhatIfBranchesStatic
             )
         }
         for (bi in myRoster.indices) {
-            if (bi == uIdx || baseSt.uHp.getOrElse(bi) { 0 } <= 0) continue
+            if (bi == uIdx || baseSt.uHp.getOrElse(bi) { 0 } <= 0 || coachCleanSpeciesKeyKt(myRoster[bi]) == coachCleanSpeciesKeyKt(uMon)) continue
             val swSt = baseSt.copy(uIdx = bi, uSwSec = 45)
             val (sf, sh) = evalDual(swSt, true)
             raw.add(

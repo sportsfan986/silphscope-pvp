@@ -93,8 +93,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "8.40"
-        const val APP_VERSION_CODE = 1840
+        const val APP_VERSION = "8.41"
+        const val APP_VERSION_CODE = 1841
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -1451,6 +1451,21 @@ class OverlayService : LifecycleService() {
             "steel" to 16,
             "normal" to 17,
             "dark" to 18
+        )
+        internal val AURA_CLEAR_EXEMPT_PURPLE_SPECIES: Set<String> = setOf(
+            "gengar", "haunter", "gastly", "sableye", "clodsire", "toxapex", "mareanie",
+            "drifblim", "drifloon", "muk", "grimer", "crobat", "golbat", "zubat",
+            "spiritomb", "goodra", "sliggoo", "goomy", "gligar", "gliscor",
+            "tinkaton", "tinkatuff", "tinkatink", "tapu fini", "mismagius", "misdreavus",
+            "dusknoir", "dusclops", "giratina", "ceruledge", "nidoking", "nidorino",
+            "swalot", "gulpin", "weezing", "koffing", "venomoth", "venonat",
+            "arbok", "ekans", "chandelure", "lampent", "litwick", "sinistcha",
+            "polteageist", "drapion", "skorupi", "skuntank", "stunky", "toxicroak",
+            "croagunk", "dragalge", "malamar", "inkay", "espeon", "mewtwo", "genesect",
+            "rattata", "raticate", "delcatty", "purrloin", "liepard", "pecharunt",
+            "munkidori", "fezandipiti", "okidogi", "lunala", "nihilego", "poipole",
+            "naganadel", "eternatus", "corviknight", "umbreon", "jellicent",
+            "annihilape", "dragapult", "flutter mane"
         )
         const val AI_LOG_RETENTION_MS = 7L * 24L * 60L * 60L * 1000L
         const val PREFS_KEY_DELETED_LOG_IDS = "gbl_deleted_log_ids_v1"
@@ -4808,6 +4823,13 @@ class OverlayService : LifecycleService() {
     internal val oppIdleLastDropMs = LongArray(3) { 0L }
     internal val oppIdlePaused = BooleanArray(3) { false }
     internal val oppIdleReadableHpFrames = IntArray(3) { 0 }
+    internal val oppIdleUnansweredMoves = IntArray(3) { 0 }
+    internal val oppIdleDeferredEnergy = IntArray(3) { 0 }
+    internal val oppIdleDeferredTurns = IntArray(3) { 0 }
+    internal val oppIdlePausedSinceMs = LongArray(3) { 0L }
+    internal var oppTentativeAfkCarryOver: Boolean = false
+    internal val slowestUnDebouncedFrames = IntArray(3) { 0 }
+    internal var lastPreThrowCircleDrainHoldMs: Long = 0L
     internal val oppFastTurnHpHistory = mutableMapOf<Int, Int>()
     internal val oppSlotAuraPosFrames = IntArray(3) { 0 }
     internal val oppSlotAuraClearFrames = IntArray(3) { 0 }
@@ -5548,6 +5570,8 @@ class OverlayService : LifecycleService() {
 
         candidateSlowestFillPct[slotIdx] = -1
         slowestFillDebounceCount[slotIdx] = 0
+        slowestUnDebouncedFrames[slotIdx] = 0
+        lastPreThrowCircleDrainHoldMs = 0L
         confirmedSlowestFillPct[slotIdx] = -1
         candidateFastestFillPct[slotIdx] = -1
         fastestFillDebounceCount[slotIdx] = 0
@@ -5675,6 +5699,10 @@ class OverlayService : LifecycleService() {
         oppIdleLastDropMs[slotIdx] = 0L
         oppIdlePaused[slotIdx] = false
         oppIdleReadableHpFrames[slotIdx] = 0
+        oppIdleUnansweredMoves[slotIdx] = 0
+        oppIdleDeferredEnergy[slotIdx] = 0
+        oppIdleDeferredTurns[slotIdx] = 0
+        oppIdlePausedSinceMs[slotIdx] = 0L
     }
 
     internal var lastAppliedChargeBuffEpochMs: Long = 0L
@@ -6541,7 +6569,18 @@ class OverlayService : LifecycleService() {
         val slotMeta = getPokemonMeta(rawSlotName, activeLeague, newShadow)
         if (newShadow && !FormResolver.isShadowEligibleVariant(slotMeta)) return false
         val isSingleChargeDhpFlip = provenanceCode == "IN_CHG_DHP" || provenanceCode == "OUT_CHG_DHP"
+        val isFastDhpFlip = provenanceCode == "IN_FAST_DHP" || provenanceCode == "OUT_FAST_DHP"
         val prevEffective = resolveEffectiveOpponentShadow(baseKey, isOpponentShadow)
+        if (isFastDhpFlip && newShadow && slotIdx in 0..2) {
+            val isAlolanMukSlot = baseKey == "muk" && rawSlotName.contains("alolan", ignoreCase = true)
+            val slotIsPurpleConf = !isAlolanMukSlot && baseKey in AURA_CLEAR_EXEMPT_PURPLE_SPECIES
+            if (!slotIsPurpleConf &&
+                oppSlotAuraPosFrames[slotIdx] == 0 &&
+                (autoShadowProvenance[baseKey] == "AURA_CLEAR" || oppSlotAuraClearFrames[slotIdx] >= 10)
+            ) {
+                return false
+            }
+        }
         if (isSingleChargeDhpFlip) {
             if (newShadow &&
                 slotIdx in 0..2 &&
@@ -11732,13 +11771,19 @@ class OverlayService : LifecycleService() {
             areBottomCirclesLikelyZoomedOrSettling &&
             ((pendingChargedAttackActor == "opp" && pendingChargedAttackStartMs > 0L && (scanNowMs - pendingChargedAttackStartMs) >= 1800L) ||
                 (lastOppChargedAttackLoggedMs > 0L && (scanNowMs - lastOppChargedAttackLoggedMs) in 0L..3500L))
+        val hasUserBannerResolvedForOppZoom = pendingChargedAttackActor == "user" &&
+            lastUserChargedMoveBannerResolvedMs >= pendingChargedAttackStartMs
+        val isUserMinigameReadyForOppZoom = hasUserBannerResolvedForOppZoom &&
+            (lastDetectedBannerMoveActor != "user" || lastDetectedBannerMoveTimeMs <= 0L || (scanNowMs - lastDetectedBannerMoveTimeMs) >= 450L)
         val isPostUserChargeOppZoomScan = !isIdleStandbyWindow &&
             hasBattleStarted &&
             !isTopCountdownCircleActive &&
             !isAttackIncomingPromptActive &&
             !isPostFaintSwitchPromptActive &&
             (areBottomCirclesLikelyZoomedOrSettling || oppHpMissingResetFrames >= 1) &&
-            ((pendingChargedAttackActor == "user" && pendingChargedAttackStartMs > 0L && (scanNowMs - pendingChargedAttackStartMs) >= 2200L) ||
+            ((pendingChargedAttackActor == "user" && pendingChargedAttackStartMs > 0L &&
+                ((isUserMinigameReadyForOppZoom && (scanNowMs - pendingChargedAttackStartMs) >= 2200L) ||
+                    (scanNowMs - pendingChargedAttackStartMs) >= 5400L)) ||
                 (lastUserChargedAttackLoggedMs > 0L && (scanNowMs - lastUserChargedAttackLoggedMs) in 0L..3500L))
         val oppHpLeftFrac = if (isPostUserChargeOppZoomScan) 0.305f else 0.395f
         val oppHpBottomFrac = if (isPostUserChargeOppZoomScan) 0.555f else 0.50f
@@ -14447,7 +14492,7 @@ class OverlayService : LifecycleService() {
                 val isPosAura = if (aura.isPurpleConfounderSpecies) {
                     aura.haloDensity >= 0.075f && aura.movingAuraDensity >= 0.042f
                 } else {
-                    aura.haloDensity >= 0.036f && aura.movingAuraDensity >= 0.020f
+                    aura.haloDensity in 0.036f..0.48f && aura.movingAuraDensity >= 0.020f
                 }
                 val isClearNoAura = !aura.isPurpleConfounderSpecies &&
                     aura.haloDensity <= 0.008f &&
@@ -14475,10 +14520,10 @@ class OverlayService : LifecycleService() {
 
                 val hasHighIntensityCleanConfirm = !hasDhpLock &&
                     !aura.isPurpleConfounderSpecies &&
-                    oppSlotAuraPosFrames[activeOppIdx] >= 2 &&
-                    aura.haloDensity >= 0.16f &&
+                    oppSlotAuraPosFrames[activeOppIdx] >= 3 &&
+                    aura.haloDensity in 0.16f..0.42f &&
                     aura.movingAuraDensity >= 0.10f &&
-                    cleanWindowElapsedMs >= 180L
+                    cleanWindowElapsedMs >= 260L
                 val hasPositiveAuraConfirm = (!hasDhpLock && oppSlotAuraPosFrames[activeOppIdx] >= reqAuraFrames && cleanWindowElapsedMs >= 600L) ||
                     (!hasDhpLock && oppSlotAuraPosFrames[activeOppIdx] >= max(3, reqAuraFrames - 1) && aura.haloDensity >= 0.080f && aura.movingAuraDensity >= 0.050f && cleanWindowElapsedMs >= 450L) ||
                     hasHighIntensityCleanConfirm
@@ -15104,18 +15149,48 @@ class OverlayService : LifecycleService() {
                 val makeupOppMoves = (totalCompletedOppMovesInPhase - alreadyCreditedOppMovesInPhase).coerceAtLeast(0)
 
                 if (makeupOppMoves > 0) {
-                    val canCheckOppIdle = oppIdleReadableHpFrames[activeOppIdx] >= 3 &&
-                        confirmedPlayerSlotHpPct[activeUserIdx] >= 12 &&
-                        oppExactDmgPct >= 0.5
-                    if (canCheckOppIdle && !oppIdlePaused[activeOppIdx]) {
-                        oppIdleExpectedDmgPct[activeOppIdx] += makeupOppMoves.toDouble() * oppExactDmgPct
-                        if (oppIdleExpectedDmgPct[activeOppIdx] >= 8.0 && oppIdleObservedUserDropPct[activeOppIdx] <= 1) {
-                            oppIdlePaused[activeOppIdx] = true
+                    val hasPendingPlayerHpDrop = sampledPlayerHpPct in 1..99 &&
+                        confirmedPlayerSlotHpPct[activeUserIdx] in 2..100 &&
+                        sampledPlayerHpPct <= confirmedPlayerSlotHpPct[activeUserIdx] - 2
+                    val isEligibleSlowHeavyFast = oppFastTurnsForStats >= 2 && oppExactDmgPct >= 2.5
+                    val idleRefMs = maxOf(oppIdleLastDropMs[activeOppIdx], phaseStartAnchorMs)
+                    val elapsedWithoutDropMs = if (idleRefMs > 0L) (nowMs - idleRefMs).coerceAtLeast(0L) else 0L
+                    if (!oppIdlePaused[activeOppIdx]) {
+                        if (oppTentativeAfkCarryOver &&
+                            oppIdleReadableHpFrames[activeOppIdx] >= 2 &&
+                            confirmedPlayerSlotHpPct[activeUserIdx] >= 12 &&
+                            !hasPendingPlayerHpDrop &&
+                            oppIdleObservedUserDropPct[activeOppIdx] <= 1
+                        ) {
+                            oppIdleUnansweredMoves[activeOppIdx] += makeupOppMoves
+                            oppIdleExpectedDmgPct[activeOppIdx] += makeupOppMoves.toDouble() * oppExactDmgPct
+                            if (oppIdleUnansweredMoves[activeOppIdx] >= 1 &&
+                                elapsedWithoutDropMs >= max(1100L, oppFastTurnsForStats * 500L + 450L)
+                            ) {
+                                oppIdlePaused[activeOppIdx] = true
+                                oppIdlePausedSinceMs[activeOppIdx] = nowMs
+                            }
+                        } else if (isEligibleSlowHeavyFast &&
+                            oppIdleReadableHpFrames[activeOppIdx] >= 4 &&
+                            confirmedPlayerSlotHpPct[activeUserIdx] >= 12 &&
+                            !hasPendingPlayerHpDrop
+                        ) {
+                            oppIdleUnansweredMoves[activeOppIdx] += makeupOppMoves
+                            oppIdleExpectedDmgPct[activeOppIdx] += makeupOppMoves.toDouble() * oppExactDmgPct
+                            if (oppIdleUnansweredMoves[activeOppIdx] >= 3 &&
+                                oppIdleExpectedDmgPct[activeOppIdx] >= max(10.0, oppExactDmgPct * 2.8) &&
+                                oppIdleObservedUserDropPct[activeOppIdx] <= 1 &&
+                                elapsedWithoutDropMs >= max(2600L, oppFastTurnsForStats * 1000L + 700L)
+                            ) {
+                                oppIdlePaused[activeOppIdx] = true
+                                oppIdlePausedSinceMs[activeOppIdx] = nowMs
+                            }
                         }
                     }
                     if (oppIdlePaused[activeOppIdx]) {
-                        // Conservative pause-only (Issue 4): consume turns cleanly without crediting opp energy
-                        // or rolling back earlier speculative turns.
+                        // Track deferred energy so delayed HP debounces (<=3.5s) can restore it if combat was active.
+                        oppIdleDeferredEnergy[activeOppIdx] = (oppIdleDeferredEnergy[activeOppIdx] + makeupOppMoves * oppFastEnergyForStats).coerceIn(0, 100)
+                        oppIdleDeferredTurns[activeOppIdx] = (oppIdleDeferredTurns[activeOppIdx] + makeupOppMoves * oppFastTurnsForStats).coerceIn(0, 200)
                         phaseOppTurns += makeupOppMoves * oppFastTurnsForStats
                         confirmedMovePhaseOppTurns = max(confirmedMovePhaseOppTurns, phaseOppTurns)
                     } else {
@@ -15148,28 +15223,41 @@ class OverlayService : LifecycleService() {
                     }
                 }
                 oppSlotCurrentMoveTurns[activeOppIdx] = (phasePlayerTurns - phaseOppTurns).coerceIn(0, oppFastTurnsForStats - 1)
-            } else if (
-                lastPlayerSwitchTimeMs > 0L &&
-                lastPlayerSwitchTimeMs >= lastOppSwitchTimeMs &&
-                lastPlayerSwitchTimeMs >= lastChargedAttackLoggedMs &&
-                !isAllCombatHudGone &&
-                !isPostFaintSwitchPromptActive &&
-                pendingChargedAttackActor.isEmpty() &&
-                !isAttackIncomingPromptActive &&
-                (nowMs - lastPlayerSwitchTimeMs) in ((oppFastTurnsForStats * 500L + 600L)..7000L)
-            ) {
-                // v7.74: Post-cutscene user swap noisy-circle cadence fallback.
-                // When bottom circle fills are obscured after a player switch (leaving phasePlayerTurns == 0),
-                // credit physically elapsed opponent fast moves only if combat HP activity is actively confirmed
-                // (at least 1 incoming or outgoing HP drop observed since switch, capped tightly to elapsed swap time).
-                val elapsedAfterUserSwapMs = (nowMs - lastPlayerSwitchTimeMs).coerceAtLeast(0L)
-                val activeCombatConfirmed = (userOutFastMoveCount[activeOppIdx] > 0) ||
-                    (oppInZeroStageMoveCount[activeOppIdx] > 0) ||
-                    (oppRawPulseCount[activeOppIdx] > 0) ||
-                    (sampledPlayerHpPct in 1..99 && confirmedPlayerSlotHpPct[activeUserIdx] in 1..100 && sampledPlayerHpPct < confirmedPlayerSlotHpPct[activeUserIdx]) ||
-                    (sampledOppHpPct in 1..99 && confirmedOppSlotHpPct[activeOppIdx] in 1..100 && sampledOppHpPct < confirmedOppSlotHpPct[activeOppIdx])
-                if (activeCombatConfirmed) {
-                    val maxSwapPhaseOppMoves = ((elapsedAfterUserSwapMs - 450L).coerceAtLeast(0L) / (oppFastTurnsForStats * 500L)).toInt().coerceIn(0, 3)
+            } else {
+                val phaseAnchorForFallbackMs = maxOf(lastPlayerSwitchTimeMs, lastOppSwitchTimeMs, lastChargedAttackLoggedMs, battleClockAnchorMs)
+                val isUserSwitchWindow = lastPlayerSwitchTimeMs > 0L && lastPlayerSwitchTimeMs == phaseAnchorForFallbackMs
+                val isPostCutsceneOrOppSwapWindow = !isUserSwitchWindow &&
+                    phaseAnchorForFallbackMs > 0L &&
+                    (phaseAnchorForFallbackMs == lastOppSwitchTimeMs || phaseAnchorForFallbackMs == lastChargedAttackLoggedMs)
+                val elapsedSinceAnchorMs = if (phaseAnchorForFallbackMs > 0L) (nowMs - phaseAnchorForFallbackMs).coerceAtLeast(0L) else -1L
+                val activeCombatConfirmedForFallback = if (isUserSwitchWindow) {
+                    (userOutFastMoveCount[activeOppIdx] > 0) ||
+                        (oppInZeroStageMoveCount[activeOppIdx] > 0) ||
+                        (oppRawPulseCount[activeOppIdx] > 0) ||
+                        (sampledPlayerHpPct in 1..99 && confirmedPlayerSlotHpPct[activeUserIdx] in 1..100 && sampledPlayerHpPct < confirmedPlayerSlotHpPct[activeUserIdx]) ||
+                        (sampledOppHpPct in 1..99 && confirmedOppSlotHpPct[activeOppIdx] in 1..100 && sampledOppHpPct < confirmedOppSlotHpPct[activeOppIdx])
+                } else if (isPostCutsceneOrOppSwapWindow) {
+                    (oppLastRawPulseMs[activeOppIdx] > phaseAnchorForFallbackMs) ||
+                        (sampledPlayerHpPct in 1..99 && confirmedPlayerSlotHpPct[activeUserIdx] in 1..100 && sampledPlayerHpPct < confirmedPlayerSlotHpPct[activeUserIdx]) ||
+                        (oppFastTurnsForStats <= 2 && areChargeCirclesVisibleNow && combatHudStableFrames >= 2 && elapsedSinceAnchorMs >= (oppFastTurnsForStats * 500L + 650L))
+                } else {
+                    (oppLastRawPulseMs[activeOppIdx] > phaseAnchorForFallbackMs) ||
+                        (sampledPlayerHpPct in 1..99 && confirmedPlayerSlotHpPct[activeUserIdx] in 1..100 && sampledPlayerHpPct < confirmedPlayerSlotHpPct[activeUserIdx])
+                }
+                if (phaseAnchorForFallbackMs > 0L &&
+                    !oppIdlePaused[activeOppIdx] &&
+                    !oppTentativeAfkCarryOver &&
+                    !isAllCombatHudGone &&
+                    !isPostFaintSwitchPromptActive &&
+                    pendingChargedAttackActor.isEmpty() &&
+                    !isAttackIncomingPromptActive &&
+                    elapsedSinceAnchorMs in ((oppFastTurnsForStats * 500L + 500L)..7000L) &&
+                    activeCombatConfirmedForFallback
+                ) {
+                    // v7.74 / v8.41: Post-swap & post-cutscene noisy-circle 1t/2t active-combat cadence fallback.
+                    // Credits physically elapsed opponent fast moves when player circle debounce delays `phasePlayerTurns > 0`
+                    // (e.g., 1t Corviknight entering before 3t Hex completes 1 cycle, or Keldeo circle freeze).
+                    val maxSwapPhaseOppMoves = ((elapsedSinceAnchorMs - 450L).coerceAtLeast(0L) / (oppFastTurnsForStats * 500L)).toInt().coerceIn(0, 4)
                     val alreadyCreditedOppMovesInPhase = phaseOppTurns / oppFastTurnsForStats
                     val makeupSwapOppMoves = (maxSwapPhaseOppMoves - alreadyCreditedOppMovesInPhase).coerceAtLeast(0)
                     if (makeupSwapOppMoves > 0) {
@@ -16004,6 +16092,47 @@ class OverlayService : LifecycleService() {
                 sampledOppHasPendingDmg = sampledPlayerHasPendingDmg
                 sampledOppPendingDmgPct = sampledPlayerPendingDmgPct
                 clearPlayerSample()
+                return
+            }
+        }
+
+        // Rule 4: Post-user-charge zoom caused Opp scan corridor (`0.305w`) to steal zoomed attacker's (Player's) HP bar
+        if (isPostUserChargeOppZoom && !isPostOppChargePlayerZoom && oppOk && !playerOk) {
+            val activeOppBase = FormResolver.extractBaseSpecies(activeOpponentName).lowercase()
+            val curOppIdx = detectedOpponents.indexOfFirst {
+                FormResolver.extractBaseSpecies(it).equals(activeOppBase, ignoreCase = true)
+            }.takeIf { it in 0..2 } ?: 0
+            val curUserBase = FormResolver.extractBaseSpecies(activeUserPokemonName.orEmpty())
+            val curUserIdx = if (curUserBase.isNotEmpty()) {
+                currentPreset?.pokemon?.indexOfFirst {
+                    FormResolver.extractBaseSpecies(it.name).equals(curUserBase, ignoreCase = true)
+                }?.takeIf { it in 0..2 } ?: 0
+            } else 0
+            val curOppHp = confirmedOppSlotHpPct.getOrElse(curOppIdx) { 100 }
+            val curUserHp = confirmedPlayerSlotHpPct.getOrElse(curUserIdx) { 100 }
+            val recentUserSw = lastPlayerSwitchTimeMs > 0L && (nowMs - lastPlayerSwitchTimeMs) <= 2500L
+            val recentOppSw = lastOppSwitchTimeMs > 0L && (nowMs - lastOppSwitchTimeMs) <= 2500L
+            if (!recentUserSw &&
+                !recentOppSw &&
+                sampledOppHpLeftX in 1..(w * 0.44f).toInt() &&
+                kotlin.math.abs(sampledOppHpPct - curUserHp) <= 4 &&
+                kotlin.math.abs(sampledOppHpPct - curOppHp) >= 18
+            ) {
+                val latestUserChgExpDmg = battleTimelineEvents
+                    .lastOrNull { it.type == "CHARGED_ATTACK" && it.actor == "user" }
+                    ?.expectedMoveDmgPct
+                val impliedDropContradicts = latestUserChgExpDmg?.let { expDmg ->
+                    kotlin.math.abs((curOppHp - sampledOppHpPct) - expDmg) > max(16, (expDmg * 0.55).roundToInt())
+                } ?: true
+                if (impliedDropContradicts) {
+                    sampledPlayerHpPct = sampledOppHpPct
+                    sampledPlayerHpRowY = sampledOppHpRowY
+                    sampledPlayerHpLeftX = sampledOppHpLeftX
+                    sampledPlayerHpRightX = sampledOppHpRightX
+                    sampledPlayerHasPendingDmg = sampledOppHasPendingDmg
+                    sampledPlayerPendingDmgPct = sampledOppPendingDmgPct
+                    clearOppSample()
+                }
             }
         }
     }
@@ -16117,12 +16246,44 @@ class OverlayService : LifecycleService() {
                     oppIdleObservedUserDropPct[activeOppIdx] = (oppIdleObservedUserDropPct[activeOppIdx] + realUserDrop).coerceAtMost(100)
                     oppIdleLastDropMs[activeOppIdx] = nowMs
                     if (realUserDrop >= 2 || oppIdleObservedUserDropPct[activeOppIdx] >= 2) {
+                        oppTentativeAfkCarryOver = false
+                        if (oppIdlePaused[activeOppIdx]) {
+                            val pauseAgeMs = if (oppIdlePausedSinceMs[activeOppIdx] > 0L) (nowMs - oppIdlePausedSinceMs[activeOppIdx]).coerceAtLeast(0L) else Long.MAX_VALUE
+                            val restoreE: Int
+                            val restoreT: Int
+                            if (pauseAgeMs <= 3500L && oppIdleDeferredEnergy[activeOppIdx] > 0) {
+                                restoreE = min(oppIdleDeferredEnergy[activeOppIdx], oppFastEnergyForStats * 3)
+                                restoreT = min(oppIdleDeferredTurns[activeOppIdx], oppFastTurnsForStats * 3)
+                            } else {
+                                // Opponent resumed attacking after >3.5s genuine idle: credit the wake-up fast move that just landed.
+                                restoreE = oppFastEnergyForStats
+                                restoreT = oppFastTurnsForStats
+                            }
+                            if (restoreE > 0) {
+                                oppSlotEnergy[activeOppIdx] = (oppSlotEnergy[activeOppIdx] + restoreE).coerceIn(0, 100)
+                                oppSlotEnergyMeter[activeOppIdx] = (oppSlotEnergyMeter[activeOppIdx] + restoreE).coerceIn(0, 100)
+                                oppSlotTurnsOnField[activeOppIdx] = (oppSlotTurnsOnField[activeOppIdx] + restoreT).coerceAtLeast(0)
+                                if (confirmedMoveOppSlotIdx == activeOppIdx) {
+                                    confirmedMoveOppEnergy = (confirmedMoveOppEnergy + restoreE).coerceIn(0, 100)
+                                    confirmedMoveOppTurnsOnField = (confirmedMoveOppTurnsOnField + restoreT).coerceAtLeast(0)
+                                }
+                            }
+                        }
                         oppIdleExpectedDmgPct[activeOppIdx] = 0.0
                         oppIdleObservedUserDropPct[activeOppIdx] = 0
-                        oppIdleLastDropMs[activeOppIdx] = 0L
+                        oppIdleUnansweredMoves[activeOppIdx] = 0
+                        oppIdleDeferredEnergy[activeOppIdx] = 0
+                        oppIdleDeferredTurns[activeOppIdx] = 0
+                        oppIdlePausedSinceMs[activeOppIdx] = 0L
+                        oppIdleLastDropMs[activeOppIdx] = nowMs
                         oppIdlePaused[activeOppIdx] = false
                     }
-                    oppCumulativeFastDmgPct[activeOppIdx] = (oppCumulativeFastDmgPct[activeOppIdx] + realUserDrop).coerceIn(0, 300)
+                    val isPostUserSwitchSyncCatchup = lastPlayerSwitchTimeMs > 0L &&
+                        (nowMs - lastPlayerSwitchTimeMs) in 0L..1600L &&
+                        realUserDrop > max(12, kotlin.math.ceil(oppExactDmgPct * 1.75).toInt())
+                    if (!isPostUserSwitchSyncCatchup) {
+                        oppCumulativeFastDmgPct[activeOppIdx] = (oppCumulativeFastDmgPct[activeOppIdx] + realUserDrop).coerceIn(0, 300)
+                    }
                     // v7.53: Assumption-free raw HP-drop pulse ring buffer (380ms debounce, independent of expectedIntervalMs)
                     val lastRawPulseAt = oppLastRawPulseMs[activeOppIdx]
                     if (lastRawPulseAt <= 0L || (nowMs - lastRawPulseAt) >= 380L) {
@@ -17213,6 +17374,9 @@ class OverlayService : LifecycleService() {
                     fasterFillPct
                 }
 
+                val preUpdateStableSlowestFill = if (slowestIsRight) lastStableRightChargeFillPct else lastStableLeftChargeFillPct
+                val preUpdateStableFasterFill = if (slowestIsRight) lastStableLeftChargeFillPct else lastStableRightChargeFillPct
+
                 if (slowestIsRight) {
                     if (debouncedFillPct in 0..300) {
                         if (debouncedFillPct >= lastStableRightChargeFillPct - 3) {
@@ -17407,10 +17571,19 @@ class OverlayService : LifecycleService() {
                     // v4.09 / v6.12: Allow downward self-correction ONLY when BOTH circles are visible, neither circle is in a pre-minigame shrink/fade drop (>18% drop),
                     // and the <100% dark-grey border persists for >= 5 consecutive normal-combat frames!
                     val bothCirclesVisibleForDownwardCheck = !hasSecondUserMove || (debouncedFillPct >= 0 && debouncedFasterPct >= 0)
-                    val isRapidShrinkFadeDrop = (lastStableLeftChargeFillPct >= 95 && debouncedFillPct in 1..(lastStableLeftChargeFillPct - 18)) ||
-                        (hasSecondUserMove && lastStableRightChargeFillPct >= 95 && debouncedFasterPct in 1..(lastStableRightChargeFillPct - 18))
-                    val rawPrimaryBelowCost = bothCirclesVisibleForDownwardCheck && !isRapidShrinkFadeDrop && slowestDebouncedReady && debouncedFillPct in 1..90 && curE >= slowestMoveCost
-                    val rawSecondaryBelowCost = bothCirclesVisibleForDownwardCheck && !isRapidShrinkFadeDrop && fasterDebouncedReady && debouncedFasterPct in 1..90 && curE >= fasterMoveCost
+                    val isRapidShrinkFadeDrop = (preUpdateStableSlowestFill >= 95 && debouncedFillPct in 0..(preUpdateStableSlowestFill - 18)) ||
+                        (hasSecondUserMove && preUpdateStableFasterFill >= 95 && debouncedFasterPct in 0..(preUpdateStableFasterFill - 18))
+                    if (hasBattleStarted && pendingChargedAttackActor.isEmpty() && !awaitingPostUserChargeCircleSync && curE >= cheapestUserEnergy && isRapidShrinkFadeDrop) {
+                        lastPreThrowCircleDrainHoldMs = nowMs
+                    }
+                    val isPreThrowDrainHoldActive = lastPreThrowCircleDrainHoldMs > 0L &&
+                        (nowMs - lastPreThrowCircleDrainHoldMs) in 0L..2400L &&
+                        curE >= cheapestUserEnergy &&
+                        pendingChargedAttackActor.isEmpty() &&
+                        !awaitingPostUserChargeCircleSync
+                    val suppressPreThrowDownwardDrop = isRapidShrinkFadeDrop || isPreThrowDrainHoldActive
+                    val rawPrimaryBelowCost = bothCirclesVisibleForDownwardCheck && !suppressPreThrowDownwardDrop && slowestDebouncedReady && debouncedFillPct in 1..90 && curE >= slowestMoveCost
+                    val rawSecondaryBelowCost = bothCirclesVisibleForDownwardCheck && !suppressPreThrowDownwardDrop && fasterDebouncedReady && debouncedFasterPct in 1..90 && curE >= fasterMoveCost
                     if (rawPrimaryBelowCost || rawSecondaryBelowCost) {
                         circleBelowCostStableFrames[activeUserIdx] = (circleBelowCostStableFrames[activeUserIdx] + 1).coerceAtMost(10)
                     } else {
@@ -17450,9 +17623,11 @@ class OverlayService : LifecycleService() {
 
                         if (uncreditedEnergyGain >= microAdjustThreshold) {
                             val rawNewMoves = (uncreditedEnergyGain.toDouble() / userFastEnergyForStats.toDouble()).roundToInt().coerceAtLeast(1)
-                            val rawCappedMoves = if (curE > 0) rawNewMoves.coerceIn(1, 2) else rawNewMoves.coerceIn(1, 4)
                             val phaseAnchorMs = maxOf(lastChargedAttackLoggedMs, lastOppSwitchTimeMs, lastPlayerSwitchTimeMs, battleClockAnchorMs)
                             val elapsedInPhaseMs = if (phaseAnchorMs > 0L) (nowMs - phaseAnchorMs).coerceAtLeast(0L) else Long.MAX_VALUE
+                            val canCatchUp3Moves = (lastConfirmedPlayerFastMoveMs > 0L && (nowMs - lastConfirmedPlayerFastMoveMs) >= userMoveDurationMs * 3L) ||
+                                (lastConfirmedPlayerFastMoveMs <= 0L && phaseAnchorMs > 0L && elapsedInPhaseMs >= userMoveDurationMs * 3L)
+                            val rawCappedMoves = if (curE > 0) rawNewMoves.coerceIn(1, if (canCatchUp3Moves) 3 else 2) else rawNewMoves.coerceIn(1, 4)
                             val maxPhysicalTotalPlayerMovesInPhase = if (phaseAnchorMs > 0L && elapsedInPhaseMs <= 6000L) {
                                 ((elapsedInPhaseMs + 450L) / userMoveDurationMs.coerceAtLeast(500L)).toInt().coerceAtLeast(1)
                             } else {
@@ -19255,6 +19430,7 @@ class OverlayService : LifecycleService() {
         lastChargedAttackLoggedActor = "opp"
         lastOppChargedAttackLoggedMs = nowMs
         lastOppChargedPreUserHp = hpBefore
+        oppTentativeAfkCarryOver = false
         lastOppChargedDefenderUserSlotIdx = defenderUserIdx
         lastOppChargedWasProvisionalShield = (isChipShielded || ambiguousUserMimikyuHold) && !shieldDropped && (!blockedByBanner || ambiguousUserMimikyuHold)
         lastOppChargedAutoDecrementedShield = didAutoDecrUserShield
@@ -19752,6 +19928,7 @@ class OverlayService : LifecycleService() {
         lastUserChargeDeductedEnergySnapshot = totalUserEnergy
         lastUserChargeResolvedMoveName = resolvedUserMove
         lastUserChargeWasBannerOcr = (bannerUserMove != null)
+        lastPreThrowCircleDrainHoldMs = 0L
         awaitingPostUserChargeCircleSync = true
 
         if (lastDetectedBannerMoveActor == "user") {
@@ -20782,6 +20959,8 @@ class OverlayService : LifecycleService() {
                             }
                         }
                         if (newOppSlotIdx in 0..2) {
+                            val prevWasAfkPaused = (faintedSlotIdx in 0..2 && oppIdlePaused[faintedSlotIdx]) || oppTentativeAfkCarryOver
+                            oppTentativeAfkCarryOver = prevWasAfkPaused
                             oppSlotHpPromoBadge[newOppSlotIdx] = ""
                             oppSlotEnergyMeter[newOppSlotIdx] = oppSlotEnergy[newOppSlotIdx]
                             oppSlotEnergyHp[newOppSlotIdx] = oppSlotEnergy[newOppSlotIdx]
@@ -20805,7 +20984,7 @@ class OverlayService : LifecycleService() {
                             playerLastSelfCorrectionAtMs.fill(0L)
                             // v7.04: If the previous opponent was already KO'd earlier and nameplate OCR for the replacement
                             // arrived late (e.g. due to an immediate player charged attack), credit the post-KO entry fast moves!
-                            if (faintedSlotIdx in 0..2 && lastSlotKoTimeMs[faintedSlotIdx] > 0L && oppSlotEnergy[newOppSlotIdx] == 0) {
+                            if (!prevWasAfkPaused && faintedSlotIdx in 0..2 && lastSlotKoTimeMs[faintedSlotIdx] > 0L && oppSlotEnergy[newOppSlotIdx] == 0) {
                                 val koElapsedMs = (currentFrameTimestampMs - (lastSlotKoTimeMs[faintedSlotIdx] + 1800L)).coerceIn(0L, 6000L)
                                 val newFastName = detectedOppFastMoveOverride[newOppSlotIdx]?.takeIf { it.isNotBlank() } ?: matched.defaultFastMove
                                 val newFastTurns = OverlayService.resolveFastTurnsStatic(newFastName, matched.fastTurns).coerceIn(1, 5)
@@ -20894,6 +21073,7 @@ class OverlayService : LifecycleService() {
                         showBattleToast("💀 Opp Faint Swap: $faintedLabel → ${matched.name} (${matched.fastTurns}t ${matched.defaultFastMove})")
                     } else {
                         // True Manual Swap (Frame 1 Provisional with Midpoint Swap Clock; latches on Frame 2 or reverts to Faint if ball drops)
+                        oppTentativeAfkCarryOver = false
                         if (pendingChargedAttackActor == "user") {
                             pendingChargedAttackWasOppCatch = true
                             pendingChargedAttackCatchSlotIdx = newOppSlotIdx
@@ -23431,6 +23611,8 @@ class OverlayService : LifecycleService() {
         preChargePlayerHpJumpMs = 0L
         preChargeOppHpJumpMs = 0L
         lastPostThrowSwapRollbackChargeMs = 0L
+        lastPreThrowCircleDrainHoldMs = 0L
+        oppTentativeAfkCarryOver = false
         currentBattleSensorTicks.clear()
         for (i in 0..2) {
             confirmedOppChargedMoves[i].clear()
@@ -23442,6 +23624,7 @@ class OverlayService : LifecycleService() {
             oppFastEffCandidateFrames[i] = 0
             oppFastEffCandidateUserSpecies[i] = null
             oppConfirmedFastEffConstraints[i].clear()
+            slowestUnDebouncedFrames[i] = 0
             resetOppIdlePauseSlot(i)
         }
         preChargeLeftFillPct = 0
@@ -28132,7 +28315,7 @@ class OverlayService : LifecycleService() {
         }
         val recBacklineText = when {
             backlinePred.hudLine2Text.isNotEmpty() -> backlinePred.hudLine2Text
-            revealedBenchOpponents.isNotEmpty() -> {
+            displayList.size >= 2 -> {
                 val benchParts = displayList.mapIndexedNotNull { idx, oName ->
                     if (idx == activeOppSlotSafe) null
                     else {
@@ -28142,7 +28325,8 @@ class OverlayService : LifecycleService() {
                         if (bHp <= 0) "$code:KO" else "$code:${bHp}%/${bE}E"
                     }
                 }
-                "📋 Opp Bench: ${benchParts.joinToString(" · ")}"
+                if (benchParts.isNotEmpty()) "📋 Opp Bench: ${benchParts.joinToString(" · ")}"
+                else "🔮 Back: Scanning opponent backline..."
             }
             else -> "🔮 Back: Scanning opponent backline..."
         }
