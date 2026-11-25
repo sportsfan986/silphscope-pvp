@@ -651,6 +651,7 @@ class MainActivity : AppCompatActivity() {
                 prefs.edit().putInt(PREFS_KEY_INSTALLED_VERSION_CODE, 1602).apply()
             }
             OverlayService.syncTierThresholdsFromPrefs(prefs)
+            OverlayService.reloadCoachModelFromPrefsStatic(prefs)
             runV511LeagueRemapAndCleanup()
             projectionManager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
 
@@ -6683,6 +6684,10 @@ class MainActivity : AppCompatActivity() {
             alpha = 255
             pathEffect = android.graphics.DashPathEffect(floatArrayOf(5.5f * density, 3.2f * density), 0f)
         }
+        private val whatIfBandPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0x1CFBBF24.toInt()
+            style = android.graphics.Paint.Style.FILL
+        }
         private val whatIfDotPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             color = 0xFFFBBF24.toInt()
             style = android.graphics.Paint.Style.FILL
@@ -6723,6 +6728,7 @@ class MainActivity : AppCompatActivity() {
         private val blindPath = android.graphics.Path()
         private val whatIfPath = android.graphics.Path()
         private val whatIfAreaPath = android.graphics.Path()
+        private val whatIfBandPath = android.graphics.Path()
 
         private var curve: List<OverlayService.WinProbPoint> = emptyList()
         private var inflections: List<OverlayService.BattleInflectionPoint> = emptyList()
@@ -6808,6 +6814,7 @@ class MainActivity : AppCompatActivity() {
                 blindPath.reset()
                 whatIfPath.reset()
                 whatIfAreaPath.reset()
+                whatIfBandPath.reset()
 
                 val hasBlind = curve.any { it.wBlind != null }
                 areaPath.moveTo(tx(curve.first().tSec), midY)
@@ -6851,6 +6858,11 @@ class MainActivity : AppCompatActivity() {
                     }
                     return curve.last().wFog
                 }
+                val hasWhatIfBand = whatIfCurve.size >= 2 && whatIfCurve.any { pt ->
+                    val lo = pt.wLow
+                    val hi = pt.wHigh
+                    lo != null && hi != null && (hi - lo) > 0.015
+                }
                 if (whatIfCurve.size >= 2) {
                     for (i in whatIfCurve.indices) {
                         val pt = whatIfCurve[i]
@@ -6859,20 +6871,27 @@ class MainActivity : AppCompatActivity() {
                         if (i == 0) {
                             whatIfPath.moveTo(wx, wy)
                             whatIfAreaPath.moveTo(wx, wy)
+                            if (hasWhatIfBand) whatIfBandPath.moveTo(wx, ty(pt.wHigh ?: pt.wFog))
                         } else {
                             whatIfPath.lineTo(wx, wy)
                             whatIfAreaPath.lineTo(wx, wy)
+                            if (hasWhatIfBand) whatIfBandPath.lineTo(wx, ty(pt.wHigh ?: pt.wFog))
                         }
                     }
                     for (i in whatIfCurve.indices.reversed()) {
                         val pt = whatIfCurve[i]
                         whatIfAreaPath.lineTo(tx(pt.tSec), ty(interpActualFog(pt.tSec)))
+                        if (hasWhatIfBand) whatIfBandPath.lineTo(tx(pt.tSec), ty(pt.wLow ?: pt.wFog))
                     }
                     whatIfAreaPath.close()
+                    if (hasWhatIfBand) whatIfBandPath.close()
                 }
 
                 canvas.drawPath(areaPath, areaPaint)
                 canvas.drawPath(gapPath, gapPaint)
+                if (hasWhatIfBand) {
+                    canvas.drawPath(whatIfBandPath, whatIfBandPaint)
+                }
                 if (whatIfCurve.size >= 2) {
                     canvas.drawPath(whatIfAreaPath, whatIfAreaPaint)
                 }
@@ -12674,8 +12693,9 @@ class MainActivity : AppCompatActivity() {
                                 bottomMargin = (5 * density).toInt()
                             }
                         }
+                        val pvHintText = inf.pvSummary?.takeIf { it.isNotBlank() }?.let { "\n↳ $it" } ?: ""
                         val seekChip = TextView(this@MainActivity).apply {
-                            text = spec.label
+                            text = "${spec.label}$pvHintText"
                             styleWrappedTpCell(this, spec.bgHex, spec.fgHex)
                             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.05f).apply {
                                 marginEnd = (5 * density).toInt()
@@ -12695,6 +12715,15 @@ class MainActivity : AppCompatActivity() {
                         if (snap != null) {
                             if (dialogVis.canUseInteractiveWhatIf) {
                                 val infMeta = OverlayService.extractInflectionWhatIfMetaStatic(inf, teamMembers.map { it.name })
+                                val fallbackUserThrowMv = if (inf.kind == "CHARGED_THROW" && infMeta.chosenUserMoveName.isNullOrBlank()) {
+                                    currentDialogEntry.timelineEvents.firstOrNull { ev ->
+                                        ev.type.equals("CHARGED_ATTACK", ignoreCase = true) &&
+                                            ev.actor.equals("user", ignoreCase = true) &&
+                                            kotlin.math.abs(ev.t - inf.tSec) <= 1.0
+                                    }?.inferredMoveName?.trim()?.takeIf {
+                                        it.isNotEmpty() && !it.equals("Charged Attack", ignoreCase = true) && !it.equals("Charged Move", ignoreCase = true)
+                                    }
+                                } else null
                                 val branches = OverlayService.evaluateCounterfactualWhatIfBranchesStatic(
                                     myTeam = teamMembers.map { it.name },
                                     oppTeam = replayOpponents,
@@ -12707,7 +12736,9 @@ class MainActivity : AppCompatActivity() {
                                     actualWAfterFog = inf.wAfterFog,
                                     myTeamSlots = teamMembers,
                                     oppObservedMoves = currentDialogEntry.oppObservedMoves,
-                                    allowTimingLeakSplit = infMeta.hasTimingLeak
+                                    allowTimingLeakSplit = infMeta.hasTimingLeak,
+                                    chosenUserMoveName = infMeta.chosenUserMoveName ?: fallbackUserThrowMv,
+                                    searchDepth = 2
                                 )
                                 val allowFarm2Row = inf.kind == "CHARGED_THROW"
                                 val rawAltBranches = branches
@@ -12728,6 +12759,9 @@ class MainActivity : AppCompatActivity() {
                                     val extraAlts = altBranches.drop(1).take(4)
                                     val bestDf = (bestAlt.deltaVsActualFog * 100.0).roundToInt()
                                     val bestDStr = if (bestDf >= 0) "+$bestDf%" else "$bestDf%"
+                                    val bestRangeStr = if (bestAlt.wFogLow != null && bestAlt.wFogHigh != null && (bestAlt.wFogHigh - bestAlt.wFogLow) > 0.04) {
+                                        " [${(bestAlt.wFogLow * 100).roundToInt()}-${(bestAlt.wFogHigh * 100).roundToInt()}%]"
+                                    } else ""
                                     val moreContainer = LinearLayout(this@MainActivity).apply {
                                         orientation = LinearLayout.VERTICAL
                                         setPadding(0, (3 * density).toInt(), 0, 0)
@@ -12749,11 +12783,12 @@ class MainActivity : AppCompatActivity() {
                                         val dF = (b.deltaVsActualFog * 100.0).roundToInt()
                                         val dStr = if (dF >= 0) "+$dF%" else "$dF%"
                                         val projEndPct = ((pts.lastOrNull()?.wFog ?: b.wFog) * 100.0).roundToInt()
+                                        val pvSuffix = b.pvSummary?.takeIf { it.isNotBlank() }?.let { " • $it" } ?: ""
                                         activeReplayWhatIfInfId = inf.id
                                         activeReplayWhatIfBranchId = b.id
                                         activeReplayWhatIfCurvePts = pts
                                         activeReplayWhatIfPositive = b.deltaVsActualFog >= 0.0
-                                        activeReplayWhatIfSummary = "${b.label} ($dStr → Proj $projEndPct%)"
+                                        activeReplayWhatIfSummary = "${b.label} ($dStr → Proj $projEndPct%)$pvSuffix"
                                         winProbSparklineView.setWhatIfOverlay(activeReplayWhatIfCurvePts, activeReplayWhatIfPositive)
                                         refreshReplayLegendHook?.invoke()
                                     }
@@ -12766,7 +12801,7 @@ class MainActivity : AppCompatActivity() {
                                         refreshReplayLegendHook?.invoke()
                                     }
                                     val altBtn = TextView(this@MainActivity).apply {
-                                        text = "🔀 ${bestAlt.label} ($bestDStr)"
+                                        text = "🔀 ${bestAlt.label} ($bestDStr)$bestRangeStr"
                                         layoutParams = LinearLayout.LayoutParams(
                                             LinearLayout.LayoutParams.MATCH_PARENT,
                                             LinearLayout.LayoutParams.WRAP_CONTENT

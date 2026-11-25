@@ -3177,6 +3177,7 @@ internal fun OverlayService.scanOpponent3dShadowAura(
         (lastPlayerSwitchTimeMs > 0L && (nowMs - lastPlayerSwitchTimeMs) in 0L..1600L)
     val cleanPostOppEntryBeforePlayerFast = lastOppSwitchTimeMs > 0L &&
         (nowMs - lastOppSwitchTimeMs) in 120L..1650L &&
+        userOutFastMoveCount.getOrElse(activeOppIdx) { 0 } == 0 &&
         (confirmedPhasePlayerTurns == 0 || lastConfirmedPlayerFastMoveMs < lastOppSwitchTimeMs)
     val cleanPostCutsceneBeforePlayerFast = fastLower !in PURPLE_VFX_FAST_MOVES &&
         lastChargedAttackLoggedMs > 0L &&
@@ -3187,7 +3188,6 @@ internal fun OverlayService.scanOpponent3dShadowAura(
     if (fastLower in PURPLE_VFX_FAST_MOVES &&
         hasBattleStarted &&
         !isPlayerInIdleFallback &&
-        (phasePlayerTurns > 0 || recentPlayerFast) &&
         !cleanPostOppEntryBeforePlayerFast &&
         !cleanPostCutsceneBeforePlayerFast &&
         !frozenDuringShieldPrompt

@@ -5039,6 +5039,10 @@
                 ? turningPoints[activeTpIdx]
                 : null;
             const wiPts = (activeTp && Array.isArray(activeTp.whatIfCurve)) ? activeTp.whatIfCurve : [];
+            const hasWiBand = wiPts.length >= 2 && wiPts.some((p) => typeof p.lo === "number" && typeof p.hi === "number" && (p.hi - p.lo) > 0.015);
+            const wiBandPoly = hasWiBand
+                ? `<polygon fill="rgba(251,191,36,0.14)" stroke="none" points="${wiPts.map((p) => `${xOf(p.t)},${yOf(typeof p.hi === "number" ? p.hi : p.w)}`).join(" ")} ${wiPts.slice().reverse().map((p) => `${xOf(p.t)},${yOf(typeof p.lo === "number" ? p.lo : p.w)}`).join(" ")}" />`
+                : "";
             const wiPoly = wiPts.length >= 2
                 ? `<polyline fill="none" stroke="#fbbf24" stroke-width="1.8" stroke-dasharray="3,2" points="${wiPts.map((p) => `${xOf(p.t)},${yOf(p.w)}`).join(" ")}" />`
                 : "";
@@ -5056,7 +5060,7 @@
 
             return `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" preserveAspectRatio="none" style="display:block;">` +
                 `<line x1="0" y1="${(H * 0.5).toFixed(1)}" x2="${W}" y2="${(H * 0.5).toFixed(1)}" stroke="rgba(148,163,184,0.32)" stroke-width="0.8" stroke-dasharray="2,2" />` +
-                fogSegs + wiPoly + dotsHtml +
+                fogSegs + wiBandPoly + wiPoly + dotsHtml +
                 `</svg>`;
         }
 
@@ -5681,6 +5685,9 @@
                         const wiLegend = hasAltPlotted
                             ? `<span style="color:#fbbf24;">--- Alt ${escapeHtml(formatShadowDisplayName(String(activeTpObj.altLabel || "")))} (${Number(activeTpObj.altDeltaPct || 0) >= 0 ? "+" : ""}${Number(activeTpObj.altDeltaPct || 0)}%)</span>`
                             : `<span style="color:#94a3b8;">Tap Alt below</span>`;
+                        const wiPvLine = (hasAltPlotted && activeTpObj.pvSummary)
+                            ? `<div style="font-size:9px;color:#fcd34d;opacity:0.9;line-height:1.25;margin-top:2px;">${escapeHtml(formatShadowDisplayName(String(activeTpObj.pvSummary)))}</div>`
+                            : "";
                         const tpRowsHtml = tpList.map((tp, tIdx) => {
                             const tSecInt = Math.round(Number(tp.tSec || 0));
                             const dFog = Number(tp.deltaFogPct || 0);
@@ -5714,7 +5721,7 @@
                             `<div class="pbs-hdr-left"><span class="pbs-res-badge ${resCls}">${resUpper}</span><span class="pbs-meta">vs ${escapeHtml(formatShadowDisplayName(String(pbs.oppSummary || "Opponent")))}</span>${spotlightPill}</div>` +
                             `<div style="display:flex;align-items:center;gap:4px;"><span class="pbs-grade-pill">Grd ${escapeHtml(String(pbs.battleGrade || "B"))} · ⏱️ ${escapeHtml(String(pbs.timingGrade || "N/A"))} (${Number(pbs.timingPct || 0)}%)</span><button type="button" class="pbs-close-btn" onclick="dismissPostBattleSummaryCard(event)" title="Hide Summary">✕</button></div>` +
                             `</div>` +
-                            (svgHtml ? `<div class="pbs-chart-wrap">${svgHtml}<div class="pbs-chart-legend"><span style="color:#cbd5e1;"><span style="color:#34d399;">●</span>FoW Win %</span>${wiLegend}</div></div>` : "") +
+                            (svgHtml ? `<div class="pbs-chart-wrap">${svgHtml}<div class="pbs-chart-legend"><span style="color:#cbd5e1;"><span style="color:#34d399;">●</span>FoW Win %</span>${wiLegend}</div>${wiPvLine}</div>` : "") +
                             (tpRowsHtml ? `<div class="pbs-tp-list">${tpRowsHtml}</div>` : "") +
                             (bulletsHtml ? `<div class="pbs-bullets">${bulletsHtml}</div>` : "") +
                             (isSupporterOnly ? `<div class="pbs-teaser-footer" style="color:#fde68a;">🔬 Full Win-Prob Curve &amp; Interactive What-If unlock in Legend Pro ($3/$6)</div>` : "");

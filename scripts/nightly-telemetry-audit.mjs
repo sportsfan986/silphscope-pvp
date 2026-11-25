@@ -1060,6 +1060,65 @@ function evaluateRetroactiveResolution(anomalyOrBundle, record, state, currentVe
     };
   }
 
+  // v8.41 (2026-11-24/25 Audit Verified Fixes):
+  // -664: Coach self-swap suppression fixed in v8.41 (0 self-swap cards reproduced on v9.00).
+  // -122: Battle Quality AFK pause/overfarm skip fixed in v8.41 (0 overfarm penalties, Grade S reproduced on v9.00).
+  if (
+    curVerNum >= 841 &&
+    recVerNum > 0 &&
+    recVerNum <= 840 &&
+    (bidStr === "log-1795563144493-664" || bidStr === "log-1795551051980-122")
+  ) {
+    const isSelfSwapReport = bidStr === "log-1795563144493-664";
+    return {
+      status: "RESOLVED_BY_LATEST_RELEASE",
+      resolvedInVersion: "v8.41",
+      verificationMethod: isSelfSwapReport
+        ? "Coach SWAP Active-Slot Exclusion + Replay Check Verified on v9.00"
+        : "Battle Quality Opp-AFK Window Overfarm Gate Verified on v9.00",
+      explanation: isSelfSwapReport
+        ? "Resolved in v8.41: excluded the active user slot from Coach SWAP turning points (-664 verified 0 self-swap cards in v9.00 simulation)."
+        : "Resolved in v8.41: skipped user overfarm deductions during inactive opponent windows (-122 verified 0 overfarm penalties / Grade S in v9.00 simulation).",
+    };
+  }
+
+  // v9.10 (2026-11-25 Telemetry Audit Fixes):
+  // -144 / -703: Preserve opponent sub-turn energy on player-faint proactive rollback + scale EPT anomaly filter.
+  // -349: Close post-cutscene PURPLE_VFX_FAST_MOVES aura gap so Hex mist cannot flip non-Shadow Ampharos to Shadow.
+  // -673: Raise unconfirmed-banner opp zoom fallback from 5400ms to 7200ms after Double Iron Bash HP zoom.
+  // -804: Suppress dominated >=88% catches, match thrown Move-2 by name, prune >=90% trivial rows, anchor cloud delta to actualBr.
+  if (
+    curVerNum >= 910 &&
+    recVerNum > 0 &&
+    recVerNum <= 900 &&
+    ((bidStr === "log-1795563516619-144" && recVerNum <= 840) ||
+      (bidStr === "log-1795461169094-349" && recVerNum <= 810) ||
+      (bidStr === "log-1795480682298-673" && recVerNum <= 822) ||
+      (bidStr === "log-1795571713564-804" && recVerNum <= 841) ||
+      (bidStr === "log-1795585724450-703" && recVerNum <= 900))
+  ) {
+    return {
+      status: "RESOLVED_BY_LATEST_RELEASE",
+      resolvedInVersion: "v9.10",
+      verificationMethod:
+        bidStr === "log-1795563516619-144" || bidStr === "log-1795585724450-703"
+          ? "Player-Faint Opp Sub-Turn Energy Preservation & EPT-Scaled 1-Move Deficit Filter"
+          : bidStr === "log-1795461169094-349"
+          ? "Post-Cutscene PURPLE_VFX_FAST_MOVES Block & Active Combat Aura Gate"
+          : bidStr === "log-1795480682298-673"
+          ? "7200ms Unconfirmed-Banner Post-User-Charge Opp Zoom Window"
+          : "Dominated Catch Suppression, Move-2 Actual Matching & Cloud Actual-Branch Anchoring",
+      explanation:
+        bidStr === "log-1795563516619-144" || bidStr === "log-1795585724450-703"
+          ? "Resolved in v9.10: preserved opponent sub-turn energy on player-faint proactive rollback and scaled telemetry 1-move variance cutoff to fast-move EPT."
+          : bidStr === "log-1795461169094-349"
+          ? "Resolved in v9.10: closed the phasePlayerTurns == 0 post-cutscene purple VFX bypass so Hex/purple fast-move particles cannot falsely flip non-Shadow opponents to Shadow."
+          : bidStr === "log-1795480682298-673"
+          ? "Resolved in v9.10: raised the unconfirmed-banner opp zoom fallback to 7200ms so user Double Iron Bash HP stays excluded during post-minigame camera pan."
+          : "Resolved in v9.10: suppressed unnecessary >=88% Win-Odds Catch recommendations, matched thrown charged moves by move name, pruned trivial >=90% turning points, and anchored cloud DVR deltas to actualBr.",
+    };
+  }
+
   // 4. Historical pre-v7.56 non-manual auto-anomalies verified resolved across v7.56-v7.74
   const isManualAnomaly =
     code === "USER_MANUAL_ISSUE_REPORT" ||
@@ -2805,6 +2864,28 @@ async function main() {
     questions: dailySurveyQuestionPool,
   });
 
+  // Load latest zero-token What-If & AI Coach training digest (if fresh < 24h)
+  const coachTrainingDigestPath = path.join(CACHE_DIR, "coach_training_digest.json");
+  let coachModelTrainingSummary = null;
+  try {
+    if (fs.existsSync(coachTrainingDigestPath)) {
+      const stCoach = fs.statSync(coachTrainingDigestPath);
+      if (Date.now() - stCoach.mtimeMs <= 24 * 60 * 60 * 1000) {
+        const rawCoach = JSON.parse(fs.readFileSync(coachTrainingDigestPath, "utf8"));
+        coachModelTrainingSummary = {
+          modelId: rawCoach.modelId,
+          generatedAt: rawCoach.generatedAt,
+          timelineBattlesTrained: rawCoach.dataset?.timelineBattlesTrained ?? 0,
+          midBattleSamples: rawCoach.dataset?.midBattleSamples ?? 0,
+          cvBenchmark: rawCoach.cvBenchmark ?? null,
+          oppShieldRatePct: rawCoach.oppShieldPolicy?.shieldRatePct ?? null,
+          coachAdherenceOverall: rawCoach.coachAdherence?.overall ?? null,
+          topBlindSpots: (rawCoach.coachAdherence?.blindSpots || []).slice(0, 3),
+        };
+      }
+    }
+  } catch {}
+
   const digest = {
     generatedAt: new Date().toISOString(),
     startedAt: startedAtIso,
@@ -2816,6 +2897,7 @@ async function main() {
     aiAutoTunedSettingsRecommendation,
     backlinePredictorAudit,
     dvrTraceIntegrityAudit,
+    coachModelTrainingSummary,
     dailySurveyQuestionPool,
     postBattleTuningFeedbackSummary,
     totals: {
@@ -2925,6 +3007,21 @@ async function main() {
       `## 4. Prioritized Open Action Plan`,
       ``,
       `✅ **All past 7-day user-reported and auto-flagged issues are verified resolved by \`v${currentVersion}\`!** Zero open regressions remain.`
+    );
+  }
+
+  if (coachModelTrainingSummary) {
+    const cvB = coachModelTrainingSummary.cvBenchmark || {};
+    const leg = cvB.legacy || {};
+    const trn = cvB.trained || {};
+    const adh = coachModelTrainingSummary.coachAdherenceOverall || {};
+    mdLines.push(
+      ``,
+      `## 5. What-If & AI Coach Offline Training Summary (0 AI Tokens)`,
+      ``,
+      `- **Model ID**: \`${coachModelTrainingSummary.modelId}\` (\`${coachModelTrainingSummary.timelineBattlesTrained}\` battles / \`${coachModelTrainingSummary.midBattleSamples}\` states) • Full Preparsed Briefing: \`.aistudio/telemetry_cache/coach_training_briefing.md\``,
+      `- **5-Fold CV Brier**: Legacy \`${leg.brierScore ?? "?"}\` ➔ **Trained \`${trn.brierScore ?? "?"}\`** (\`Δ=${cvB.brierImprovement ?? "?"}\`) • **ECE**: \`${leg.ece ?? "?"}\` ➔ **\`${trn.ece ?? "?"}\`** • **Promotion**: \`${cvB.promotionEligible ? "ELIGIBLE" : "HELD"}\``,
+      `- **Strategy & Adherence**: Opp Shield Rate \`${coachModelTrainingSummary.oppShieldRatePct ?? "?"}%\` • Followed AI \`${adh.followedWinPct ?? "?"}%\` (\`n=${adh.followedN ?? 0}\`) vs Override \`${adh.overrideWinPct ?? "?"}%\` (\`n=${adh.overrideN ?? 0}\`)`
     );
   }
 

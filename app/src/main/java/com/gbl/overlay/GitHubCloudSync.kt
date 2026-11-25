@@ -4865,6 +4865,17 @@ internal fun OverlayService.Companion.applyRemoteDailyTuningConfigStatic(
             }
         }
 
+        val embeddedCoachObj = when {
+            rootObj.has("coachModel") && rootObj.get("coachModel").isJsonObject -> rootObj.getAsJsonObject("coachModel")
+            cfgObj.has("coachModel") && cfgObj.get("coachModel").isJsonObject -> cfgObj.getAsJsonObject("coachModel")
+            else -> null
+        }
+        if (embeddedCoachObj != null) {
+            if (OverlayService.applyCoachModelJsonStatic(prefs, gson.toJson(embeddedCoachObj), persist = true)) {
+                changed = true
+            }
+        }
+
         if (changed) {
             editor.putLong(OverlayService.PREFS_KEY_LAST_TUNING_CONFIG_SYNC_MS, System.currentTimeMillis()).apply()
             OverlayService.syncTierThresholdsFromPrefs(prefs)
@@ -4880,6 +4891,7 @@ internal fun OverlayService.Companion.syncDailyTuningAndQuestionPoolAsync(
     gson: Gson,
     forceSync: Boolean = false
 ) {
+    OverlayService.reloadCoachModelFromPrefsStatic(prefs)
     val nowMs = System.currentTimeMillis()
     val lastSyncMs = prefs.getLong(OverlayService.PREFS_KEY_LAST_TUNING_CONFIG_SYNC_MS, 0L)
     if (!forceSync && (nowMs - lastSyncMs) < 6L * 60L * 60L * 1000L) return
@@ -4894,14 +4906,32 @@ internal fun OverlayService.Companion.syncDailyTuningAndQuestionPoolAsync(
                         .get()
                         .build()
                     var ok = false
+                    var hasEmbeddedCoachModel = false
                     httpClient.newCall(req).execute().use { resp ->
                         if (resp.isSuccessful) {
                             val bodyStr = resp.body?.string().orEmpty()
                             if (bodyStr.isNotBlank()) {
+                                hasEmbeddedCoachModel = bodyStr.contains("\"coachModel\"")
                                 applyRemoteDailyTuningConfigStatic(prefs, gson, bodyStr)
                                 ok = true
                             }
                         }
+                    }
+                    if (ok && !hasEmbeddedCoachModel) {
+                        try {
+                            val cmReq = Request.Builder()
+                                .url("$baseUrl/v1/coach-model")
+                                .get()
+                                .build()
+                            httpClient.newCall(cmReq).execute().use { cmResp ->
+                                if (cmResp.isSuccessful) {
+                                    val cmBody = cmResp.body?.string().orEmpty()
+                                    if (cmBody.isNotBlank()) {
+                                        OverlayService.applyCoachModelJsonStatic(prefs, cmBody, persist = true)
+                                    }
+                                }
+                            }
+                        } catch (_: Exception) {}
                     }
                     if (ok) break
                 } catch (_: Exception) {}

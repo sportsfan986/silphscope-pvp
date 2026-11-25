@@ -39,6 +39,7 @@ const TELEGRAM_LOCK_FILE = path.join(CACHE_DIR, "daily_telegram.lock");
 const RUN_LOG_FILE = path.join(CACHE_DIR, "nightly_run.log");
 const DIGEST_FILE = path.join(CACHE_DIR, "nightly_audit_digest.json");
 const AUDIT_SCRIPT = path.resolve(ROOT_DIR, "scripts", "nightly-telemetry-audit.mjs");
+const COACH_TRAIN_SCRIPT = path.resolve(ROOT_DIR, "scripts", "train-coach-engine.mjs");
 
 const rawArgs = process.argv.slice(2);
 const STAGE0_ONLY = rawArgs.includes("--stage0-only");
@@ -175,7 +176,7 @@ function buildDailyNewChatPrompt(digest, todayDate) {
     `- **Release Status**: ${unreleasedText}`,
     ``,
     `## Mandatory Orchestrator Instructions (${ORCHESTRATOR_MODEL} — Orchestrator Neon)`,
-    `1. **Read Cached Audit Outputs Only First (Plan Mode Read-Only)**: Read \`P:/AntiGravity/SilphScope PvP/.aistudio/telemetry_cache/morning_briefing.md\` and inspect targeted sections of \`P:/AntiGravity/SilphScope PvP/.aistudio/telemetry_cache/nightly_audit_digest.json\`. The 4:00 AM Stage 0 task has already synced Cloudflare, run the 7-day retroactive fix verification, and executed paid-tier pixel rescans (and the delayed Telegram summary sends separately at 6:00 AM)—do **NOT** re-run telemetry sync scripts or dump whole raw \`.mp4\` files. Note: \`write_file\` is blocked while Plan Mode is on—complete all read-only diagnosis first, then call \`exit_plan_mode\` so the execution model writes the issue document and runs Q&A.`,
+    `1. **Read Cached Audit Outputs Only First (Plan Mode Read-Only)**: Read \`P:/AntiGravity/SilphScope PvP/.aistudio/telemetry_cache/morning_briefing.md\` and inspect targeted sections of \`P:/AntiGravity/SilphScope PvP/.aistudio/telemetry_cache/nightly_audit_digest.json\`. If What-If calibration, opponent strategy shifts, or AI coach adherence blind spots are relevant, read ONLY the pre-parsed ~2 KB briefing \`P:/AntiGravity/SilphScope PvP/.aistudio/telemetry_cache/coach_training_briefing.md\` (or targeted fields in \`coach_training_digest.json\`) instead of raw batch logs. The 4:00 AM Stage 0 task has already synced Cloudflare, run the 7-day retroactive fix verification, trained the local What-If/Coach model, and executed paid-tier pixel rescans (and the delayed Telegram summary sends separately at 6:00 AM)—do **NOT** re-run telemetry sync scripts or dump whole raw \`.mp4\` files. Note: \`write_file\` is blocked while Plan Mode is on—complete all read-only diagnosis first, then call \`exit_plan_mode\` so the execution model writes the issue document and runs Q&A.`,
     `2. **Delegate All Visual Image / Contact-Sheet OCR to Flash**: If any pre-rendered contact sheets or keyframes in \`P:/AntiGravity/SilphScope PvP/.aistudio/telemetry_cache/preprocessed/<battleId>/\` need visual inspection or text confirmation, delegate via \`invoke_subagent(TypeName: "research", Model: "flash")\`. Never inspect raw images directly in the planning context.`,
     `3. **Focused Root-Cause Diagnosis**: Diagnose open Stage 3 (\`Pro\`/\`VIP\` critical & user-flagged reports) plus up to \`${stage2Cap}\` Stage 2 items, reading only targeted preprocessed \`digest.json\`, frame windows of \`_deep_trace.jsonl\`, or specific Kotlin/TS functions needed to verify each root cause. Proactively suggest escalating to \`Orchestrator (Carbon)\` / \`Carbon High\` via \`ask_question\` only for deep architecture, \`ImageReader\`/\`captureLock\`, 3D HSV scanner, or combat math engine overhauls per \`AGENTS.md\`.`,
     `4. **EXECUTION STEP A — Write the Full Issue Document FIRST (ALONE, Never Batched with \`ask_question\`!)**: Immediately after \`exit_plan_mode\`, your FIRST execution tool call MUST be \`write_file\` **by itself** (do NOT call \`ask_question\` in the same step!) to create \`morning_telemetry_action_plan_${todayDate}.md\` (\`UserFacing: true\`, \`RequestFeedback: false\`) in this conversation's artifact directory. Put **"## 1. Plain-English Open Issues & Decision Guide"** at the VERY TOP of the document (before the summary tables), with one clearly numbered section per open issue (\`Issue 1\`, \`Issue 2\`, ...) explaining in plain English: (a) Battle ID, app version, league & player note / anomaly; (b) what actually happened on screen vs in the HUD/telemetry; (c) exact root cause; and (d) what each proposed fix option changes. Follow Section 1 with the 24h/7d Trainer Summary, Version Regression Matrix, 7-Day Retroactive Fix Proof & Pixel Rescans, and Unreleased Commits Check.`,
@@ -254,6 +255,24 @@ async function runStage0Pipeline(todayDate) {
     const initialStartIso = new Date().toISOString();
     logLine(`[4:00 AM STAGE 0] Running single-pass 100% local zero-token scan (${initialStartIso})...`);
     runLocalAudit([]);
+    try {
+      const trainRes = spawnSync(process.execPath, [COACH_TRAIN_SCRIPT, "--publish"], {
+        cwd: ROOT_DIR,
+        encoding: "utf8",
+        windowsHide: true,
+        maxBuffer: 8 * 1024 * 1024,
+      });
+      if (trainRes.status === 0) {
+        const parsed = JSON.parse(String(trainRes.stdout || "{}"));
+        const legB = parsed?.cvMetrics?.legacy?.brierScore ?? "?";
+        const trB = parsed?.cvMetrics?.trained?.brierScore ?? "?";
+        logLine(`[COACH-TRAIN] ${parsed.modelId || "ok"} (${parsed.battlesUsed || 0} battles, CV Brier ${legB} -> ${trB}, promo=${Boolean(parsed?.promotion?.eligible)})`);
+      } else {
+        logLine(`[WARN] train-coach-engine.mjs exited status=${trainRes.status}: ${String(trainRes.stderr || "").slice(0, 200)}`);
+      }
+    } catch (trainErr) {
+      logLine(`[WARN] train-coach-engine.mjs failed (non-fatal): ${trainErr?.message || trainErr}`);
+    }
     logLine(`[OK] 4:00 AM local scan completed for ${todayDate} (0 AI tokens; output ready for 5:15 AM automation & 6:00 AM Telegram).`);
   } finally {
     releaseLock(STAGE0_LOCK_FILE);

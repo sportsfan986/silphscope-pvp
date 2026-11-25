@@ -129,6 +129,30 @@ if (staticShadowMatch) {
   }
 }
 
+// 4b. Parse BASELINE_MOVE_BUFF_EFFECTS from PokemonDatabase.kt + supplement from pokemonDb.ts
+// Format: [chance, selfAtkDelta, selfDefDelta, oppAtkDelta, oppDefDelta]
+const moveBuffs = {};
+const ktBuffBlockMatch = ktSrc.match(/val BASELINE_MOVE_BUFF_EFFECTS:\s*Map<String,\s*MoveBuffEffect>\s*=\s*mapOf\(([\s\S]*?)\n\s*\)/);
+if (ktBuffBlockMatch) {
+  const ktBuffRe = /"([^"]+)"\s+to\s+MoveBuffEffect\(\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*([\d.]+)\s*\)/g;
+  let bm;
+  while ((bm = ktBuffRe.exec(ktBuffBlockMatch[1])) !== null) {
+    const key = bm[1].trim().toLowerCase();
+    moveBuffs[key] = [Number(bm[6]), Number(bm[2]), Number(bm[3]), Number(bm[4]), Number(bm[5])];
+  }
+}
+const tsBuffBlockMatch = tsSrc.match(/export const BASELINE_MOVE_BUFF_EFFECTS:\s*Record<string,\s*MoveBuffEffect>\s*=\s*\{([\s\S]*?)\n\};/);
+if (tsBuffBlockMatch) {
+  const tsBuffRe = /"([^"]+)"\s*:\s*\{\s*selfAtkDelta:\s*(-?\d+)\s*,\s*selfDefDelta:\s*(-?\d+)\s*,\s*oppAtkDelta:\s*(-?\d+)\s*,\s*oppDefDelta:\s*(-?\d+)\s*,\s*chance:\s*([\d.]+)\s*\}/g;
+  let bm;
+  while ((bm = tsBuffRe.exec(tsBuffBlockMatch[1])) !== null) {
+    const key = bm[1].trim().toLowerCase();
+    if (!moveBuffs[key]) {
+      moveBuffs[key] = [Number(bm[6]), Number(bm[2]), Number(bm[3]), Number(bm[4]), Number(bm[5])];
+    }
+  }
+}
+
 function computeShadowEligible(name, speciesId, formLabel) {
   const idLower = String(speciesId || "").toLowerCase().replace(/_shadow$/, "").trim();
   const nameLower = String(name || "").toLowerCase();
@@ -317,6 +341,7 @@ const compactDb = {
   species: speciesMap,
   fastMoves,
   chargedMoves,
+  moveBuffs,
   shadowEligibleKeys: Array.from(staticShadowSet)
 };
 
@@ -327,5 +352,5 @@ export const COMPACT_PVP_DB = ${JSON.stringify(compactDb)};
 
 fs.writeFileSync(outPath, output, "utf8");
 console.log(
-  `Generated ${outPath}: OVERLAY_HTML=${overlayHtml.length} chars, species=${Object.keys(speciesMap).length}, fastMoves=${Object.keys(fastMoves).length}, chargedMoves=${Object.keys(chargedMoves).length}`
+  `Generated ${outPath}: OVERLAY_HTML=${overlayHtml.length} chars, species=${Object.keys(speciesMap).length}, fastMoves=${Object.keys(fastMoves).length}, chargedMoves=${Object.keys(chargedMoves).length}, moveBuffs=${Object.keys(moveBuffs).length}`
 );

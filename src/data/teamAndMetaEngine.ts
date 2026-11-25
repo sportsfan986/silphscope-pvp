@@ -1,5 +1,6 @@
 import { type FastMove, type TeamMember, type LeagueType, type OpponentObservedMovesInput, getPinnedShow6LimitedMetas, getEnabledShow6Leagues, getLimitedMetaSheetAliases, getLeagueCpCap, isMegaOrPrimalSpecies, hasMultipleMegas, isMegaAllowedInLeague, isBattleFrontierLeague, normalizeLeagueName, stripMegaOrPrimalToBaseName, resolveEffectiveMemberForLeague, type TeamPreset, type MetaPoolBrSnapshot, getTypeMultiplier, POKEMON_DATABASE, findPokemonByName, calculateChargedDamage, computeEffectiveStatsForLeague, LIVE_RANKINGS_MAP, DYNAMIC_SHADOW_ELIGIBLE_KEYS, isSpeciesShadowEligibleWeb, isDominatedSameTypeChargedPair, simulateTurnByTurnChargedCycle, buildChargedMoveFromName, resolveFastMove, abbrMove5, extractBaseSpeciesKey, getRecommendedMovesForPokemon, getLeagueTop3Template, resolveMegaPlusMove, registerPokemonDbEngineHooks } from "./pokemonDb";
 import { type MatchupTierThresholds, getStoredMatchupTierThresholds, ALL_18_TYPES, resolveCombatPokemonForEngine, buildCombatantCacheKey, getAvailableMovePoolForPokemon, evaluateDiscreteShieldBattleRating, type PositionWeightedMatchupRatings, evaluatePositionWeightedBr, registerCombatSimulatorMetaHooks } from "./combatSimulator";
+import { getActiveCoachModel } from "./coachModelDefaults";
 
 export interface BlendedSeasonMetaDistribution {
   league: string;
@@ -6155,6 +6156,8 @@ export function computeTacticalLeadAndSwapRecommendation(params: {
   // =========================================================================
   // CASE 2: LEAD REVEAL PHASE (Slot 1 Lead vs Opponent Lead)
   // =========================================================================
+  const tacticalCfg = getActiveCoachModel().tacticalCoach;
+  const lethalMargin = tacticalCfg.shieldLethalMarginPct;
   if (isLeadPhase) {
     if (archetype === "ABB") {
       if (oppBeatsBackline && curBrNow >= 460) {
@@ -6170,7 +6173,7 @@ export function computeTacticalLeadAndSwapRecommendation(params: {
           candidateScores
         );
       }
-      if (curBrNow >= 560) {
+      if (curBrNow >= tacticalCfg.abbLeadStayMinBr) {
         return makeRec(
           true,
           "ABB LEAD",
@@ -6183,7 +6186,7 @@ export function computeTacticalLeadAndSwapRecommendation(params: {
           candidateScores
         );
       }
-      if (curBrNow >= 465) {
+      if (curBrNow >= tacticalCfg.abbBaitMinBr) {
         return makeRec(
           true,
           "ABB LEAD",
@@ -6211,9 +6214,9 @@ export function computeTacticalLeadAndSwapRecommendation(params: {
 
     // DUO-CORE or ABC Lead Reveal
     const tag = archetype === "DUO" ? "DUO LEAD" : "ABC LEAD";
-    const isMaxMoveLethal = maxOppMoveDmgPct >= activeUserHp - 5;
+    const isMaxMoveLethal = maxOppMoveDmgPct >= activeUserHp - lethalMargin;
     const isSafeToTank = maxOppMoveDmgPct <= activeUserHp - 18;
-    if (curBrNow >= 550) {
+    if (curBrNow >= tacticalCfg.abcLeadStayMinBr) {
       const shieldAdvice =
         uS > 0 && isMaxMoveLethal
           ? `1S (KO @${activeUserHp}%)`
@@ -6232,7 +6235,7 @@ export function computeTacticalLeadAndSwapRecommendation(params: {
         candidateScores
       );
     }
-    if (curBrNow >= 475) {
+    if (curBrNow >= tacticalCfg.abcSoftLoseMinBr) {
       if (curBrDownShield >= 455) {
         return makeRec(
           true,
@@ -6284,7 +6287,7 @@ export function computeTacticalLeadAndSwapRecommendation(params: {
   // =========================================================================
   // CASE 3: COUNTER-SWAP MINIMAX (FAINT REPLACEMENT VS. MANUAL SWAP CLOCK)
   // =========================================================================
-  if (curBrNow < 475 && bestBenchBr >= curBrNow + 45 && benchIndices.length > 0) {
+  if (curBrNow < tacticalCfg.abcSoftLoseMinBr && bestBenchBr >= curBrNow + tacticalCfg.counterSwapGainThreshold && benchIndices.length > 0) {
     if (!canPlayerSwap && playerSwapRemainingSec > 0) {
       return makeRec(
         true,
@@ -6371,7 +6374,7 @@ export function computeTacticalLeadAndSwapRecommendation(params: {
         true,
         "SAFE SWAP",
         `STAY IN (${curMember.name})`,
-        uS > 0 && maxOppMoveDmgPct >= activeUserHp - 5
+        uS > 0 && maxOppMoveDmgPct >= activeUserHp - lethalMargin
           ? `1S (KO @${activeUserHp}%)`
           : curBr00 >= 515 && maxOppMoveDmgPct <= activeUserHp - 18
           ? `0S–1S (Tank OK)${m3m4KoWarnBadge}`
@@ -6410,7 +6413,7 @@ export function computeTacticalLeadAndSwapRecommendation(params: {
       ? "CORE 1"
       : "ACTIVE";
   const shieldPlan =
-    uS > 0 && maxOppMoveDmgPct >= activeUserHp - 5 && curBr11 >= 475
+    uS > 0 && maxOppMoveDmgPct >= activeUserHp - lethalMargin && curBr11 >= 475
       ? `1S (KO @${activeUserHp}%)`
       : curBr00 >= 525 && maxOppMoveDmgPct <= activeUserHp - 15
       ? `0S (Tank)${m3m4KoWarnBadge}`

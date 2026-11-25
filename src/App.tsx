@@ -130,6 +130,7 @@ import {
 } from './data/gblData';
 import { PokemonSprite } from './components/PokemonSprite';
 import { MegaMetaText } from './components/MegaBadge';
+import { syncCoachModelFromCloudAsync } from './data/coachModelDefaults';
 import {
   type BattleCoachAuditSummary,
   COACH_AUDIT_SCHEMA_VER,
@@ -362,6 +363,10 @@ export default function App() {
       localStorage.setItem('gbl_built_pokemon_roster_v1', JSON.stringify(builtPokemonRoster));
     } catch {}
   }, [builtPokemonRoster]);
+
+  useEffect(() => {
+    void syncCoachModelFromCloudAsync();
+  }, []);
 
   useEffect(() => {
     try {
@@ -13314,6 +13319,12 @@ export default function App() {
                         const activeWhatIfNearestEv = activeWhatIfInf
                           ? rawEvsForWhatIf.find((ev) => Math.abs((Number(ev.t) || 0) - activeWhatIfInf.tSec) <= 1.0)
                           : undefined;
+                        const activeWhatIfUserMove =
+                          activeWhatIfCtx?.chosenUserMoveName ||
+                          (activeWhatIfInf?.kind === 'CHARGED_THROW' &&
+                          String(activeWhatIfNearestEv?.actor || '').toLowerCase() === 'user'
+                            ? activeWhatIfNearestEv?.inferredMoveName || null
+                            : null);
                         const activeWhatIfRevOpp = Math.max(
                           1,
                           Math.min(
@@ -13340,7 +13351,9 @@ export default function App() {
                                 actualWAfterFog: activeWhatIfInf.wAfterFog,
                                 myTeamSlots: matchedPresetForWhatIf?.pokemon,
                                 oppObservedMoves: replayLogEntry.oppObservedMoves,
-                                allowTimingLeakSplit: activeWhatIfCtx.hasTimingLeak
+                                allowTimingLeakSplit: activeWhatIfCtx.hasTimingLeak,
+                                chosenUserMoveName: activeWhatIfUserMove,
+                                searchDepth: 3
                               })
                             : null;
                         const chosenWhatIfBranch = activeWhatIfEval
@@ -13383,6 +13396,17 @@ export default function App() {
                         const whatIfPath =
                           whatIfPts.length >= 2
                             ? whatIfPts.map((pt, i) => `${i === 0 ? 'M' : 'L'}${toX(pt.tSec).toFixed(1)},${toY(pt.wFog).toFixed(1)}`).join(' ')
+                            : '';
+                        const whatIfBandPath =
+                          whatIfPts.length >= 2 &&
+                          whatIfPts.some((pt) => typeof pt.wLow === 'number' && typeof pt.wHigh === 'number' && pt.wHigh - pt.wLow > 0.015)
+                            ? `${whatIfPts
+                                .map((pt, i) => `${i === 0 ? 'M' : 'L'}${toX(pt.tSec).toFixed(1)},${toY(pt.wHigh ?? pt.wFog).toFixed(1)}`)
+                                .join(' ')} ${whatIfPts
+                                .slice()
+                                .reverse()
+                                .map((pt) => `L${toX(pt.tSec).toFixed(1)},${toY(pt.wLow ?? pt.wFog).toFixed(1)}`)
+                                .join(' ')} Z`
                             : '';
                         const whatIfDeltaPath =
                           whatIfPts.length >= 2 && curve.length >= 2
@@ -13533,6 +13557,13 @@ export default function App() {
                                   </defs>
                                   {fogAreaPath && <path d={fogAreaPath} fill={`url(#${areaGradId})`} stroke="none" />}
                                   {gapPath && <path d={gapPath} fill="rgba(192, 132, 252, 0.18)" stroke="none" />}
+                                  {whatIfBandPath && (
+                                    <path
+                                      d={whatIfBandPath}
+                                      fill="rgba(251, 191, 36, 0.11)"
+                                      stroke="none"
+                                    />
+                                  )}
                                   {whatIfDeltaPath && (
                                     <path
                                       d={whatIfDeltaPath}
@@ -13672,11 +13703,16 @@ export default function App() {
                                       modalVis.canUseInteractiveWhatIf && activeWhatIfInflectionId === inf.id;
                                     const whatIfEval = isSandboxOpen ? activeWhatIfEval : null;
                                     const infCtx = resolveWhatIfContextFromInflection(inf, modalMyMonsForWhatIf);
+                                    const nearestRowEv = rawEvsForWhatIf.find((ev) => Math.abs((Number(ev.t) || 0) - inf.tSec) <= 1.0);
                                     const nearestOppEvMove =
                                       infCtx.incomingOppMoveName ||
                                       (inf.kind === 'SHIELD' || inf.kind === 'NO_SHIELD'
-                                        ? rawEvsForWhatIf.find((ev) => Math.abs((Number(ev.t) || 0) - inf.tSec) <= 1.0)
-                                            ?.inferredMoveName || null
+                                        ? nearestRowEv?.inferredMoveName || null
+                                        : null);
+                                    const nearestUserEvMove =
+                                      infCtx.chosenUserMoveName ||
+                                      (inf.kind === 'CHARGED_THROW' && String(nearestRowEv?.actor || '').toLowerCase() === 'user'
+                                        ? nearestRowEv?.inferredMoveName || null
                                         : null);
                                     const preEvalInf =
                                       modalVis.canUseInteractiveWhatIf && inf.stateSnapshot
@@ -13693,7 +13729,9 @@ export default function App() {
                                             actualWAfterFog: inf.wAfterFog,
                                             myTeamSlots: matchedPresetForWhatIf?.pokemon,
                                             oppObservedMoves: replayLogEntry.oppObservedMoves,
-                                            allowTimingLeakSplit: infCtx.hasTimingLeak
+                                            allowTimingLeakSplit: infCtx.hasTimingLeak,
+                                            chosenUserMoveName: nearestUserEvMove,
+                                            searchDepth: 2
                                           })
                                         : null;
                                     const allowFarm2Row = inf.kind === 'CHARGED_THROW';
@@ -13767,6 +13805,11 @@ export default function App() {
                                             <div className="text-[9.5px] opacity-85 whitespace-normal break-words leading-tight">
                                               {inf.actualSummary}
                                             </div>
+                                            {inf.pvSummary && (
+                                              <div className="text-[9px] text-amber-300/90 whitespace-normal break-words leading-tight font-mono">
+                                                ↳ Why: {inf.pvSummary}
+                                              </div>
+                                            )}
                                           </div>
                                           <div className="flex flex-col gap-1 justify-center min-w-0">
                                             {inf.stateSnapshot ? (
@@ -14040,11 +14083,23 @@ export default function App() {
                                                         )}
                                                       </div>
                                                       <div className="text-[9.5px] text-slate-300 whitespace-normal break-words">{br.detail}</div>
+                                                      {br.pvSummary && (
+                                                        <div className="text-[9px] text-amber-300/90 whitespace-normal break-words font-mono mt-0.5">
+                                                          ↳ {br.pvSummary}
+                                                        </div>
+                                                      )}
                                                     </div>
                                                     <div className="flex items-center gap-1.5 shrink-0 font-mono">
                                                       <div className="text-right">
                                                         <div className="font-extrabold">
                                                           {Math.round(br.wFog * 100)}% EV
+                                                          {typeof br.wFogLow === 'number' &&
+                                                            typeof br.wFogHigh === 'number' &&
+                                                            br.wFogHigh - br.wFogLow > 0.04 && (
+                                                              <span className="ml-1 text-[8.5px] font-normal text-amber-300/80">
+                                                                ({Math.round(br.wFogLow * 100)}-{Math.round(br.wFogHigh * 100)}%)
+                                                              </span>
+                                                            )}
                                                         </div>
                                                         <div className="text-[9px] text-slate-400">
                                                           {Math.round(br.wHind * 100)}% Hind ({br.deltaVsActualFog >= 0 ? '+' : ''}
@@ -15338,7 +15393,7 @@ export default function App() {
           color: activeTheme.textSecondaryHex
         }}
       >
-        SilphScope PvP v9.00 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
+        SilphScope PvP v9.10 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
       </footer>
         </>
       )}

@@ -93,8 +93,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "9.00"
-        const val APP_VERSION_CODE = 1900
+        const val APP_VERSION = "9.10"
+        const val APP_VERSION_CODE = 1910
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -1299,6 +1299,7 @@ class OverlayService : LifecycleService() {
         const val PREFS_KEY_POST_BATTLE_TUNING_FEEDBACK = "gbl_post_battle_tuning_feedback_enabled"
         const val PREFS_KEY_DYNAMIC_TUNING_QUESTIONS_JSON = "gbl_dynamic_tuning_questions_pool_json"
         const val PREFS_KEY_LAST_TUNING_CONFIG_SYNC_MS = "gbl_last_tuning_config_sync_ms"
+        const val PREFS_KEY_COACH_MODEL_JSON = "gbl_coach_model_pack_json"
 
         data class DynamicSurveyOption(
             val `val`: String = "",
@@ -7451,7 +7452,9 @@ class OverlayService : LifecycleService() {
         val wFog: Double = 0.5,
         val wHind: Double = 0.5,
         val label: String? = null,
-        val wBlind: Double? = null
+        val wBlind: Double? = null,
+        val wLow: Double? = null,
+        val wHigh: Double? = null
     )
 
     data class MidBattleCompactState(
@@ -7464,7 +7467,13 @@ class OverlayService : LifecycleService() {
         val uSh: Int = 2,
         val oSh: Int = 2,
         val uSwSec: Int = 0,
-        val oSwSec: Int = 0
+        val oSwSec: Int = 0,
+        val uAtkStg: List<Int> = emptyList(),
+        val uDefStg: List<Int> = emptyList(),
+        val oAtkStg: List<Int> = emptyList(),
+        val oDefStg: List<Int> = emptyList(),
+        val uCd: Int = 0,
+        val oCd: Int = 0
     )
 
     data class BattleInflectionPoint(
@@ -7482,7 +7491,11 @@ class OverlayService : LifecycleService() {
         val deltaHind: Double = 0.0,
         val actualSummary: String = "",
         val bestAltSummary: String = "",
-        val stateSnapshot: MidBattleCompactState? = null
+        val pvSummary: String? = null,
+        val wAltLow: Double? = null,
+        val wAltHigh: Double? = null,
+        val stateSnapshot: MidBattleCompactState? = null,
+        val chosenUserMoveName: String? = null
     )
 
     data class ReplayAnnotation(
@@ -7528,10 +7541,14 @@ class OverlayService : LifecycleService() {
         val actionKind: String = "",
         val label: String = "",
         val detail: String = "",
+        val pvSummary: String? = null,
         val isActualChoice: Boolean = false,
         val isRecommendedBest: Boolean = false,
         val wFog: Double = 0.5,
         val wHind: Double = 0.5,
+        val wFogLow: Double? = null,
+        val wFogHigh: Double? = null,
+        val searchDepth: Int? = null,
         val deltaVsActualFog: Double = 0.0,
         val resultingState: MidBattleCompactState = MidBattleCompactState()
     )
@@ -7712,6 +7729,7 @@ class OverlayService : LifecycleService() {
         appThemeId = normalizeAppThemeIdStatic(prefs.getString(PREFS_KEY_APP_THEME_ID, DEFAULT_APP_THEME_ID))
         showThemeWatermark = prefs.getBoolean(PREFS_KEY_SHOW_THEME_WATERMARK, true)
         syncTierThresholdsFromPrefs(prefs)
+        OverlayService.reloadCoachModelFromPrefsStatic(prefs)
         OverlayService.syncDailyTuningAndQuestionPoolAsync(prefs, gson, forceSync = false)
 
         val metrics = resources.displayMetrics
@@ -11908,7 +11926,7 @@ class OverlayService : LifecycleService() {
             (areBottomCirclesLikelyZoomedOrSettling || oppHpMissingResetFrames >= 1) &&
             ((pendingChargedAttackActor == "user" && pendingChargedAttackStartMs > 0L &&
                 ((isUserMinigameReadyForOppZoom && (scanNowMs - pendingChargedAttackStartMs) >= 2200L) ||
-                    (scanNowMs - pendingChargedAttackStartMs) >= 5400L)) ||
+                    (scanNowMs - pendingChargedAttackStartMs) >= 7200L)) ||
                 (lastUserChargedAttackLoggedMs > 0L && (scanNowMs - lastUserChargedAttackLoggedMs) in 0L..3500L))
         val oppHpLeftFrac = if (isPostUserChargeOppZoomScan) 0.305f else 0.395f
         val oppHpBottomFrac = if (isPostUserChargeOppZoomScan) 0.555f else 0.50f
@@ -14457,10 +14475,15 @@ class OverlayService : LifecycleService() {
             (nowMs - lastChargedAttackLoggedMs) <= 1200L
 
         if (hasBattleStarted && !canAccumulateFastEnergy && isExplicitChargeOrPromptInterrupt && (proactiveStepPending || phasePlayerTurns > confirmedPhasePlayerTurns)) {
+            val isOppAliveUserFaint = !oppFaintedSlots[activeOppIdx] &&
+                playerFaintedSlots[activeUserIdx] &&
+                pendingChargedAttackActor != "user" &&
+                !hasUserChargedBannerText
             val isOpponentThrowingNow = isAttackIncomingPromptActive ||
                 hasAttackIncomingText ||
                 (isTopCountdownCircleActive && !isPostFaintSwitchPromptActive) ||
                 pendingChargedAttackActor == "opp" ||
+                isOppAliveUserFaint ||
                 (activeOppIdx in 0..2 && oppSlotEnergyHp[activeOppIdx] >= oppSlotEnergy[activeOppIdx] && oppSlotConfHp[activeOppIdx] >= 55) ||
                 (consecutiveMissingCirclesFrames in 1..6 && !hasUserChargedBannerText)
             rollbackPendingProactiveStep(
@@ -14995,6 +15018,10 @@ class OverlayService : LifecycleService() {
             hpChanged = true
         }
 
+        val preserveOppOnPlayerFaint = playerFaintedSlots.getOrElse(activeUserIdx) { false } &&
+            !oppFaintedSlots.getOrElse(activeOppIdx) { false } &&
+            pendingChargedAttackActor != "user" &&
+            !hasUserChargedBannerText
         if (proactiveStepPending) {
             val isAt100Proactive = proactiveStepPreEnergy >= 100
             val shouldRollbackProactive = !hasBattleStarted ||
@@ -15007,7 +15034,13 @@ class OverlayService : LifecycleService() {
                 nowMs > (proactiveStepExpectedConfirmMs + 500L)
             if (shouldRollbackProactive) {
                 val markAnchor = nowMs > (proactiveStepExpectedConfirmMs + 500L)
-                rollbackPendingProactiveStep(markAnchorRolledBack = markAnchor)
+                rollbackPendingProactiveStep(
+                    markAnchorRolledBack = markAnchor,
+                    preserveOppSubTurnEnergy = preserveOppOnPlayerFaint &&
+                        activeUserIdx == proactiveStepSlotIdx &&
+                        !awaitingPostUserChargeCircleSync &&
+                        !markAnchor
+                )
                 hpChanged = true
             }
         } else if (phasePlayerTurns > confirmedPhasePlayerTurns &&
@@ -15019,7 +15052,10 @@ class OverlayService : LifecycleService() {
                 awaitingPostUserChargeCircleSync)
         ) {
             // Immediately roll back any unconfirmed sub-turn interpolated opponent energy when a charge-scene animation cut starts
-            rollbackPendingProactiveStep(markAnchorRolledBack = false)
+            rollbackPendingProactiveStep(
+                markAnchorRolledBack = false,
+                preserveOppSubTurnEnergy = preserveOppOnPlayerFaint && !awaitingPostUserChargeCircleSync
+            )
             hpChanged = true
         }
 
@@ -28202,8 +28238,9 @@ class OverlayService : LifecycleService() {
             "⚠️$parts can KO!"
         } else ""
 
-        val oppBaitKosActive = confirmedUserHp > 0 && minOppMoveDmgPct >= (confirmedUserHp - 3)
-        val oppNukeKosActive = confirmedUserHp > 0 && maxOppMoveDmgPct >= (confirmedUserHp - 5)
+        val shieldMargin = OverlayService.getActiveCoachModelStatic().tacticalCoach.shieldLethalMarginPct.coerceIn(1, 12)
+        val oppBaitKosActive = confirmedUserHp > 0 && minOppMoveDmgPct >= (confirmedUserHp - (shieldMargin - 2).coerceAtLeast(1))
+        val oppNukeKosActive = confirmedUserHp > 0 && maxOppMoveDmgPct >= (confirmedUserHp - shieldMargin)
         val safeToTankAllMoves = confirmedUserHp > 0 && maxOppMoveDmgPct <= (confirmedUserHp - 18)
 
         var shieldPlanStr = when {

@@ -23,9 +23,23 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v9.10',
+    codename: 'Self-Learning Expectiminimax AI Coach, P15–P85 What-If Bands & Vision/Energy Accuracy',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Introduces the data-trained Depth-2/3 Expectiminimax What-If engine with P15–P85 uncertainty bands and PV lines synced via /v1/coach/model/latest, suppresses won-game >=88% Catch recommendations and <5%-swing >=90% turning points, matches thrown Move-2 attacks accurately, preserves opponent sub-turn energy on player-faint rollbacks with EPT-scaled deficit filtering, closes post-cutscene purple VFX Shadow false flips, and extends unconfirmed Double Iron Bash opp zoom exclusion to 7200ms.',
+    icon: '🧠',
+    accentColor: '#A78BFA',
+    highlights: [
+      'Data-Trained Expectiminimax What-If & Self-Learning AI Coach (train-coach-engine.mjs, coachModelDefaults.ts, TeamAndMetaEngine.kt, battleQuality.ts, overlay.html, worker.mjs): Depth-2/3 rollouts with P15–P85 uncertainty bands, PV lines, empirical shield/bait/swap priors, and live /v1/coach/model/latest sync',
+      'Coach Won-Game Catch Suppression, Move-2 Matching & Cloud Anchoring (OverlayService.kt, TeamAndMetaEngine.kt, MainActivity.kt, battleQuality.ts, App.tsx, worker.mjs): COACH_AUDIT_SCHEMA_VER = 7, suppresses >=88% / <+5% catches (-804), matches chosen Move-2 throws, prunes trivial >=90% rows, and anchors cloud deltas to actualBr.wFog',
+      'Player-Faint Opp Sub-Turn Energy Preservation & EPT-Scaled Deficit Filter (OverlayService.kt, ingest-telemetry.mjs): Preserves opp sub-turn energy when player faints against surviving opponent (-144/-703) and scales 1-move boundary cutoff to fast-move EPT',
+      'Post-Cutscene Hex Shadow Guard, 7200ms Opp Zoom Fallback & Nightly Audit Rules (PixelScannerEngine.kt, OverlayService.kt, nightly-telemetry-audit.mjs): Blocks purple VFX aura scans regardless of phasePlayerTurns (-349), extends unconfirmed opp zoom fallback to 7200ms (-673), and tracks v8.41/v9.10 audit resolutions'
+    ]
+  },
+  {
     version: 'v9.00',
     codename: 'Retroactive Coaching, Opt-In Gradual Training Wheels & SilphScope Companion Homepage',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Shifts SilphScope PvP to Retroactive Coaching & gradual skill progression with the Marketing & Coaching homepage live as the default `/` route, makes Free Tier 1 Full % opt-in up to 1 set/day (turning off back to Colored Dots until re-enabled tomorrow), adds top-anchored 50% translucent showcase media and Stage 3 Opponent-Only Compact HUD, defaults replay share links to lg=between_lead, eliminates background watermark image bleed-through, and fixes desktop Team Editor scrolling plus bare-v update alerts.',
     icon: '🎓',

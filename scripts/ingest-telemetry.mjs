@@ -499,21 +499,62 @@ function classifyAnomalyLocally(anomaly, record) {
     };
   }
 
-  // 6. Check for 1-Fast-Move Turn Boundary Variance (deficit <= 14E)
+  // 6. Check for 1-Fast-Move Turn Boundary Variance (scaled to fast-move energy: max(4, fastE + 2), capped at 14E)
   const deficitMatch = detail.match(/deficit\s*-?(\d+)E/i);
   const deficitVal = Number(anomaly?.energyDeficit ?? (deficitMatch ? deficitMatch[1] : 999));
-  if ((code === "ENERGY_DEFICIT_THROW" || code === "ENERGY_DEFICIT_AT_THROW") && deficitVal <= 14) {
+  const fastRateMatch = detail.match(/\b(\d+)t\/(\d+)e\b/i);
+  const fastNameRaw = String(anomaly?.fastMove || (detail.match(/fast\s*=\s*([^;,()]+)/i)?.[1] || ""))
+    .toLowerCase()
+    .replace(/\s+\d+t\/\d+e.*$/i, "")
+    .trim();
+  const knownFastEnergy = {
+    "dragon breath": 4,
+    "water gun": 3,
+    bite: 2,
+    "bug bite": 3,
+    lick: 3,
+    scratch: 2,
+    tackle: 3,
+    "fury cutter": 4,
+    "lock-on": 5,
+    psywave: 4,
+    counter: 7,
+    "shadow claw": 8,
+    "mud shot": 9,
+    "psycho cut": 9,
+    "thunder shock": 9,
+    "powder snow": 8,
+    "fairy wind": 9,
+    "karate chop": 9,
+    "metal sound": 8,
+    "vine whip": 8,
+    "poison sting": 9,
+    "sand attack": 8,
+    "force palm": 10,
+    snarl: 13,
+    "bullet seed": 13,
+    rollout: 13,
+    hex: 13,
+    astonish: 10,
+    charm: 6,
+    "volt switch": 16,
+    incinerate: 20,
+    geomancy: 13,
+  }[fastNameRaw] || 0;
+  const fastMoveEnergy = Number(anomaly?.fastMoveEnergy || (fastRateMatch ? fastRateMatch[2] : knownFastEnergy) || 0);
+  const maxOneMoveVariance = fastMoveEnergy > 0 ? Math.min(14, Math.max(4, fastMoveEnergy + 2)) : 14;
+  if ((code === "ENERGY_DEFICIT_THROW" || code === "ENERGY_DEFICIT_AT_THROW") && deficitVal <= maxOneMoveVariance) {
     return {
       category: "ONE_FAST_MOVE_TURN_BOUNDARY_VARIANCE",
       confidence: "HIGH",
       isFalsePositive: true,
-      rootCause: `Minor 1-fast-move turn boundary timing variance (deficit=${deficitVal}E) during simultaneous tap/zoom transition.`,
+      rootCause: `Minor 1-fast-move turn boundary timing variance (deficit=${deficitVal}E <= ${maxOneMoveVariance}E cutoff) during simultaneous tap/zoom transition.`,
       suggestedFix: "Benign 1-turn cadence boundary variance; no action required.",
     };
   }
 
   // 7. Check for Delayed Post-KO Replacement Nameplate OCR
-  if ((code === "ENERGY_DEFICIT_THROW" || code === "ENERGY_DEFICIT_AT_THROW") && deficitVal > 14) {
+  if ((code === "ENERGY_DEFICIT_THROW" || code === "ENERGY_DEFICIT_AT_THROW") && deficitVal > maxOneMoveVariance) {
     return {
       category: "DELAYED_POST_KO_REPLACEMENT_OCR",
       confidence: "MEDIUM",
