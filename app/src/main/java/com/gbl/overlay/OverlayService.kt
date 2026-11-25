@@ -23414,7 +23414,7 @@ class OverlayService : LifecycleService() {
         if (activeOneBattleDvrRecording || activeOneBattleDvrFrames > 0) {
             abortOneBattleDvrAsync(disarm = false)
         }
-        if (!isHeadlessReplayInstance && !isReplayMode && hasScannedPartyForUpcomingBattle &&
+        if (!isHeadlessReplayInstance && hasScannedPartyForUpcomingBattle &&
             isPrefsInitialized && !OverlayService.isPaidOrAlumniTierStatic(prefs)
         ) {
             OverlayService.incrementFreeDailyUsageCountStatic(prefs, OverlayService.PREFS_KEY_FREE_DAILY_COMMON_LEADS_USAGE)
