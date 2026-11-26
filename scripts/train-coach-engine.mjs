@@ -719,7 +719,11 @@ function replayAndExtractBattleData(battle) {
   const userShieldEvents = [];
   const oppThrowMoves = [];
   const oppSwapEvents = [];
+  const oppCatchEvents = [];
+  const oppTimingEvents = [];
   const coachEvents = [];
+  let lastOppSwapSec = -999;
+  let lastOppSwapInIdx = -1;
 
   for (let idx = 0; idx < norm.length; idx++) {
     const item = norm[idx];
@@ -815,6 +819,8 @@ function replayAndExtractBattleData(battle) {
         st.oDefStg[st.oIdx] = 0;
         const inI = findIdx(oMetas, ev.pokemonIn);
         if (inI >= 0) st.oIdx = inI;
+        lastOppSwapSec = item.t;
+        lastOppSwapInIdx = st.oIdx;
         const newBr = calcPairBr(uMetas[st.uIdx], oMetas[st.oIdx], st.uSh, st.oSh, battle.league);
         if (item.t <= 15 && preOIdx === 0 && st.oIdx !== 0) {
           oppSwapEvents.push({ phase: "LEAD_SWAP", oldUserBr: oldBr, newUserBr: newBr });
@@ -829,6 +835,14 @@ function replayAndExtractBattleData(battle) {
       if (item.actorLower === "user") {
         const uMeta = uMetas[st.uIdx];
         const oMeta = oMetas[st.oIdx];
+        const mvType = lookupChargedStats(mvName, uMeta.types[0]).type;
+        const incomingEff = getTypeEff(mvType, oMeta.types);
+        if (lastOppSwapSec >= 0 && item.t - lastOppSwapSec <= 3.5 && lastOppSwapInIdx === st.oIdx && incomingEff <= 0.65) {
+          oppCatchEvents.push({ caught: 1 });
+        } else if (st.oSwSec <= 0) {
+          const hasBenchResistor = oMetas.some((bm, k) => k !== st.oIdx && !faintedO[k] && st.oHp[k] > 0 && getTypeEff(mvType, bm.types) <= 0.65);
+          if (hasBenchResistor) oppCatchEvents.push({ caught: 0 });
+        }
         const dmgCalc = calcChargedDmgPct(uMeta, oMeta, mvName, st.uAtkStg[st.uIdx], st.oDefStg[st.oIdx]);
         const hpBefore = typeof ev.hpBeforePct === "number" && ev.hpBeforePct > 0 ? ev.hpBeforePct : preOHp;
         const rawDmg = typeof ev.expectedMoveDmgPct === "number" && ev.expectedMoveDmgPct > 0 ? ev.expectedMoveDmgPct : dmgCalc.pct;
@@ -862,6 +876,9 @@ function replayAndExtractBattleData(battle) {
       } else {
         const oMeta = oMetas[st.oIdx];
         const uMeta = uMetas[st.uIdx];
+        if ((uMeta.fastTurns || 2) !== (oMeta.fastTurns || 2) && (uMeta.fastTurns || 2) > 1) {
+          oppTimingEvents.push({ clean: ev.hasTimingLeak ? 0 : 1 });
+        }
         const dmgCalc = calcChargedDmgPct(oMeta, uMeta, mvName, st.oAtkStg[st.oIdx], st.uDefStg[st.uIdx]);
         const hpBefore = typeof ev.hpBeforePct === "number" && ev.hpBeforePct > 0 ? ev.hpBeforePct : preUHp;
         const rawDmg = typeof ev.expectedMoveDmgPct === "number" && ev.expectedMoveDmgPct > 0 ? ev.expectedMoveDmgPct : dmgCalc.pct;
@@ -942,6 +959,8 @@ function replayAndExtractBattleData(battle) {
     userShieldEvents,
     oppThrowMoves,
     oppSwapEvents,
+    oppCatchEvents,
+    oppTimingEvents,
     coachEvents,
   };
 }
@@ -1370,6 +1389,8 @@ async function main() {
   const userShieldEvents = [];
   const oppThrowMoves = [];
   const oppSwapEvents = [];
+  const oppCatchEvents = [];
+  const oppTimingEvents = [];
   const coachEvents = [];
 
   for (const b of battlesWithTimeline) {
@@ -1380,6 +1401,8 @@ async function main() {
     userShieldEvents.push(...ext.userShieldEvents);
     oppThrowMoves.push(...ext.oppThrowMoves);
     oppSwapEvents.push(...ext.oppSwapEvents);
+    oppCatchEvents.push(...ext.oppCatchEvents);
+    oppTimingEvents.push(...ext.oppTimingEvents);
     coachEvents.push(...ext.coachEvents);
   }
 
@@ -1438,6 +1461,10 @@ async function main() {
     ? Number((baitNoSh.filter((x) => !x.isCheaper).length / baitNoSh.length).toFixed(3))
     : 0.68;
   const counterSwaps = oppSwapEvents.filter((s) => s.phase === "COUNTER_SWAP" && s.newUserBr < s.oldUserBr);
+  const catchesCount = oppCatchEvents.filter((e) => e.caught === 1).length;
+  const oppCatchAttemptRate = Number(clamp((catchesCount + 3.0) / (oppCatchEvents.length + 14.0), 0.08, 0.55).toFixed(3));
+  const cleanTimingCount = oppTimingEvents.filter((e) => e.clean === 1).length;
+  const oppOptimalTimingRate = Number(clamp((cleanTimingCount + 6.0) / (oppTimingEvents.length + 10.0), 0.25, 0.92).toFixed(3));
   const oppStrategyProfile = {
     baitRateWithShields: clamp(baitRateWithShields, 0.25, 0.85),
     nukeRateNoShields: clamp(nukeRateNoShields, 0.35, 0.92),
@@ -1445,6 +1472,8 @@ async function main() {
       ? Math.round(counterSwaps.map((s) => s.oldUserBr - s.newUserBr).sort((a, b) => a - b)[Math.floor(counterSwaps.length / 2)])
       : 95,
     minimaxRationalityAlpha: 0.65,
+    oppCatchAttemptRate,
+    oppOptimalTimingRate,
   };
 
   // 5. Empirical Backline Co-Occurrence & Coach Adherence Audit
@@ -1561,7 +1590,7 @@ async function main() {
     ``,
     `## 2. Empirical Opponent & User Strategy Signals`,
     ``,
-    `- **Opponent Shielding (${oppShieldPolicy.sampleCount} events)**: \`${oppShieldPolicy.shieldRatePct}%\` shield rate • Bait-with-shields rate \`${Math.round(oppStrategyProfile.baitRateWithShields * 100)}%\` • Nuke-with-0S rate \`${Math.round(oppStrategyProfile.nukeRateNoShields * 100)}%\` • Median counter-swap BR drop \`${oppStrategyProfile.counterSwapBrDropMedian}\``,
+    `- **Opponent Shielding (${oppShieldPolicy.sampleCount} events)**: \`${oppShieldPolicy.shieldRatePct}%\` shield rate • Bait-with-shields rate \`${Math.round(oppStrategyProfile.baitRateWithShields * 100)}%\` • Nuke-with-0S rate \`${Math.round(oppStrategyProfile.nukeRateNoShields * 100)}%\` • Median counter-swap BR drop \`${oppStrategyProfile.counterSwapBrDropMedian}\` • Catch attempt \`${Math.round(oppCatchAttemptRate * 100)}%\` • Optimal timing \`${Math.round(oppOptimalTimingRate * 100)}%\``,
     `- **User Shielding Habits (${userShieldPolicy.sampleCount} events, \`${userShieldPolicy.shieldRatePct}%\` overall)**:`,
     ...userShieldHabits.map(
       (h) =>

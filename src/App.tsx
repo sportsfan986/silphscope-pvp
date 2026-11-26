@@ -52,6 +52,7 @@ import {
   TeamMovesetOptimizationResult,
   recommendTop3AlternateMovesetsForTeam,
   generateAntiMetaTeamOptions,
+  computePersonalBestTempoSlot,
   formatAntiMetaDefaultTeamName,
   parseFeaturedRankRangeQuery,
   AntiMetaTeamOption,
@@ -1261,7 +1262,7 @@ export default function App() {
   const [analyzingBbPresetId, setAnalyzingBbPresetId] = useState<string | null>(null);
 
   const sliceTempoTeamsForTier = (list: AntiMetaTeamOption[], tier: string): AntiMetaTeamOption[] => {
-    if (tier === 'pro' || tier === 'vip') return list.slice(0, 4);
+    if (tier === 'pro' || tier === 'vip') return list.slice(0, 5);
     if (tier === 'supporter') {
       const picked = list.filter((o) => !o.tempoSlot || o.tempoSlot === 'BEST_OVERALL' || o.tempoSlot === 'BULK');
       return (picked.length > 0 ? picked : list).slice(0, 2);
@@ -7621,7 +7622,7 @@ export default function App() {
                         </span>
                       </div>
                       <p className="text-xs text-slate-400 mt-1">
-                        Filter by CP Tier (<strong className="text-sky-300">GL / UL / ML / ALL</strong>), multi-select <strong className="text-amber-300">Open + Limited Cups</strong>, and optionally enter <strong className="text-slate-200">0, 1, or 2 Pokémon or Rank Ranges</strong> (e.g. <code className="text-purple-300 font-mono">200-</code>, <code className="text-purple-300 font-mono">-10</code>, <code className="text-purple-300 font-mono">100-200</code>). Synthesizes <strong className="text-amber-300">4 Curated Playstyle Slots / Arch (12 teams)</strong> via Tempo-Weighted Turn Sim.
+                        Filter by CP Tier (<strong className="text-sky-300">GL / UL / ML / ALL</strong>), multi-select <strong className="text-amber-300">Open + Limited Cups</strong>, and optionally enter <strong className="text-slate-200">0, 1, or 2 Pokémon or Rank Ranges</strong> (e.g. <code className="text-purple-300 font-mono">200-</code>, <code className="text-purple-300 font-mono">-10</code>, <code className="text-purple-300 font-mono">100-200</code>). Synthesizes <strong className="text-amber-300">5 Curated Playstyle Slots / Arch (15 teams)</strong> via Tempo-Weighted Turn Sim.
                       </p>
                     </div>
 
@@ -7658,7 +7659,7 @@ export default function App() {
                       >
                         <Sparkles className="w-4 h-4" />
                         <span>
-                          Generate 4 Playstyle Slots × 3 Arch
+                          Generate {webMembershipTier === 'pro' || webMembershipTier === 'vip' ? 5 : webMembershipTier === 'supporter' ? 2 : 1} Playstyle Slots × 3 Arch
                           {antiMetaSelectedLeagues.length > 1 ? ` (${antiMetaSelectedLeagues.length} Cups)` : ''}
                         </span>
                       </button>
@@ -8012,7 +8013,7 @@ export default function App() {
                   {(() => {
                     const maxPerArch =
                       webMembershipTier === 'pro' || webMembershipTier === 'vip'
-                        ? 4
+                        ? 5
                         : webMembershipTier === 'supporter'
                         ? 2
                         : 1;
@@ -8044,6 +8045,12 @@ export default function App() {
                           );
                     const finalResultsToShow =
                       displayedResults.length > 0 ? displayedResults : effectiveResults;
+                    const personalBestByLeague = new Map(
+                      finalResultsToShow.map((r) => [
+                        normalizeLeagueName(r.league),
+                        computePersonalBestTempoSlot(battleLogs, presets, r.league)
+                      ])
+                    );
 
                     const renderOptionCard = (opt: AntiMetaTeamOption) => {
                       const machBadge = getMachineBrTierInfo(opt.machineAggBr, machineBrThresholds);
@@ -8053,6 +8060,7 @@ export default function App() {
                       const totalMetaDepth = opt.topMetaTargetsTotal || 50;
                       const anyAltMoves = (opt.altMovesetSlots || []).some((s) => s.isAltMoveset);
                       const optDefaultName = formatAntiMetaDefaultTeamName(opt.league, new Date());
+                      const personalBest = personalBestByLeague.get(normalizeLeagueName(opt.league));
                       const tempoLabel =
                         opt.tempoSlot === 'BEST_OVERALL'
                           ? `🏆 Best Overall${opt.tempoBadge ? ` ${opt.tempoBadge}` : ''}`
@@ -8062,6 +8070,8 @@ export default function App() {
                           ? '⚡ Pace & Shield-Breaker'
                           : opt.tempoSlot === 'BULK'
                           ? '🛡️ High-Bulk Anchor'
+                          : opt.tempoSlot === 'SPICE'
+                          ? '🌶️ Spice Core-Breaker'
                           : null;
 
                       return (
@@ -8087,9 +8097,26 @@ export default function App() {
                                   {tempoLabel}
                                 </span>
                               )}
-                              <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${machBadge.badgeClass}`}>
+                              <span
+                                className={`px-2 py-0.5 rounded text-[10px] font-bold border ${machBadge.badgeClass}`}
+                                title={
+                                  opt.rawMatrixCoreBr !== undefined
+                                    ? `Stage 2 Blended Core BR ${opt.machineAggBr} (Static Matrix Core ${opt.rawMatrixCoreBr})`
+                                    : undefined
+                                }
+                              >
                                 Core BR {opt.machineAggBr}
                               </span>
+                              {opt.simWinPct !== undefined && (
+                                <span className="px-2 py-0.5 rounded bg-sky-500/15 border border-sky-400/40 text-sky-300 text-[10px] font-bold">
+                                  🎯 {opt.simWinPct.toFixed(1)}% Sim Win
+                                </span>
+                              )}
+                              {personalBest && opt.tempoSlot === personalBest.slot && (
+                                <span className="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 text-[10px] font-extrabold">
+                                  🎯 Best Personal WR ({personalBest.winRatePct}% · {personalBest.games}g)
+                                </span>
+                              )}
                               <span className="text-[10px] text-emerald-400 font-semibold">
                                 Beats {opt.topMetaWinsCount}/{totalMetaDepth} Top Meta
                               </span>
@@ -8410,13 +8437,13 @@ export default function App() {
                           <div className="bg-indigo-950/60 border border-amber-400/50 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                             <div className="space-y-1">
                               <h5 className="text-xs font-extrabold text-amber-300">
-                                🏆 Unlock All 12 Curated Anti-Meta Teams (4 Playstyle Slots / Arch), Limited Cups &amp; ⚡ Alternate Moveset Role Synthesis
+                                🏆 Unlock All 15 Curated Anti-Meta Teams (5 Playstyle Slots / Arch: Best + Beatdown + Pace + Bulk + 🌶️ Spice), Limited Cups &amp; ⚡ Alternate Moveset Role Synthesis
                               </h5>
                               <p className="text-[11px] text-slate-300">
                                 {webMembershipTier === 'comp'
                                   ? 'Comp Pass unlocks all leagues, Limited Cups & Pro Retroactive Coaching (1 team per archetype, standard movesets). '
                                   : 'Free tier shows 1 curated Best Overall team per archetype (GL/ML) with standard movesets. '}
-                                Upgrade to <strong>Lifetime Supporter ($2)</strong> for Pre-Battle Common Leads + 2-Line Pacing &amp; Backline Strips + Unlimited Full % + Ultra League + 2 Playstyle Slots/Arch (Best + 🛡️ Bulk) + 25 Local DVR + Lifetime Logs, or <strong>Legend Pro ($3 First-Season Intro / $6 Season Pass)</strong> for all 12 curated teams (4 Playstyle Slots/Arch), Limited/Mega Cups, Auto Strategy Playbook, Replay Film Room What-If &amp; ⚡ Alt Movesets!
+                                Upgrade to <strong>Lifetime Supporter ($2)</strong> for Pre-Battle Common Leads + 2-Line Pacing &amp; Backline Strips + Unlimited Full % + Ultra League + 2 Playstyle Slots/Arch (Best + 🛡️ Bulk) + 25 Local DVR + Lifetime Logs, or <strong>Legend Pro ($3 First-Season Intro / $6 Season Pass)</strong> for all 15 curated teams (5 Playstyle Slots/Arch + 🌶️ Spice), Limited/Mega Cups, Auto Strategy Playbook, Replay Film Room What-If &amp; ⚡ Alt Movesets!
                               </p>
                             </div>
                             <button
@@ -15708,7 +15735,7 @@ export default function App() {
           color: activeTheme.textSecondaryHex
         }}
       >
-        SilphScope PvP v9.30 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
+        SilphScope PvP v9.31 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
       </footer>
         </>
       )}

@@ -23,9 +23,22 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v9.31',
+    codename: 'Cross-Archetype Disjointness, 5th Spice Slot, Adversarial Level 2A/2B Sim & Calibrated EV Scoring',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Enforces strict ABC/ABB/DUO backline structural disjointness and global unordered trio uniqueness across 3 Archetypes × 5 Curated Playstyle Slots (adding 🌶️ Spice Core-Breaker = 15 teams Pro/VIP), upgrades Stage 2 to telemetry-trained Level 2A/2B adversarial lookahead + 4-gate HIT_AND_RUN self-debuff rules, and calibrates headline S_final + 🎯 Sim Win % + read-only 🎯 Best Personal WR badges.',
+    icon: '🌶️',
+    accentColor: '#F59E0B',
+    highlights: [
+      'Cross-Archetype Trio Disjointness & Strict ABC/ABB/DUO Boundaries (tempoSynthesisEngine.ts, TempoSynthesisEngine.kt, tempoTurnSimEngine.ts, TempoTurnSimEngine.kt): Enforces zero shared backline SE weaknesses on ABC, covered shared backline weaknesses on ABB, >=60% reciprocal loss coverage on DUO, and global unordered trio/exposure caps across ABC -> ABB -> DUO',
+      '3-Tier Species Taxonomy & 5th 🌶️ Spice Slot (teamAndMetaEngine.ts, TeamAndMetaEngine.kt, App.tsx, MainActivity.kt): Separates STAPLE / BREAKER / SPICE tiers, curates 5 Playstyle Slots / Arch (15 teams Pro/VIP) with offline 80-target seeding, and adds read-only 🎯 Best Personal WR badges',
+      'Level 2A/2B Adversarial Turn Sim, 4-Gate HIT_AND_RUN & Golden Parity Vectors 8–11 (train-coach-engine.mjs, coachModelDefaults.ts, tempo_golden_vectors.json, TempoGoldenParityTest.kt): Fits empirical oppCatchAttemptRate (0.091) + oppOptimalTimingRate (0.92) across 218 battles, runs swap-catch stress tests, and verifies all 11 TS + 8 Kotlin Golden Parity tests'
+    ]
+  },
+  {
     version: 'v9.30',
     codename: '2-Stage Tempo-Curated Anti-Meta Synthesis, Mega Move+ Engine & Free ML Best Buddy Analyzer',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Introduces 3 Archetypes × 4 Curated Playstyle Slots (Best Overall + Beatdown + Pace + High-Bulk Anchor = 12 teams) backed by Stage 1 Empirical Joint Cores (N_eff/(N_eff+25)) & Core-Breaker S_CB pre-filtering plus Stage 2 Zero-GC 0.5s Turn Simulation, Blind-3 FoW Lead Playbooks, Dynamic GameMaster Mega Move+ scaling & Raid/Rank-1 Mega Cups, and a 100% Free 4-Pass Master League Best Buddy (Lv 51) Analyzer with Cross-Platform Golden Parity CI.',
     icon: '🧭',

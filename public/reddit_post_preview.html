@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Reddit Preview: SilphScope PvP v9.00 — r/TheSilphArena</title>
+  <style>
+    :root {
+      --reddit-bg: #0e1113;
+      --card-bg: #1a1a1b;
+      --card-border: #343536;
+      --text-main: #d7dadc;
+      --text-muted: #818384;
+      --reddit-orange: #ff4500;
+      --reddit-blue: #7193ff;
+      --link-color: #4fbcff;
+      --flair-bg: #272729;
+      --flair-text: #d7dadc;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background-color: var(--reddit-bg);
+      color: var(--text-main);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      line-height: 1.6;
+      padding: 24px 16px 80px 16px;
+    }
+
+    /* Top utility bar */
+    .top-bar {
+      max-width: 840px;
+      margin: 0 auto 16px auto;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: #181c1f;
+      border: 1px solid #2d3237;
+      padding: 10px 18px;
+      border-radius: 8px;
+    }
+    .top-bar-title {
+      font-size: 14px;
+      font-weight: 600;
+      color: #9ca3af;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .top-bar-title span {
+      background: #2563eb;
+      color: white;
+      font-size: 11px;
+      padding: 2px 6px;
+      border-radius: 4px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+    .copy-btn {
+      background: var(--reddit-orange);
+      color: white;
+      border: none;
+      padding: 8px 16px;
+      border-radius: 20px;
+      font-weight: 600;
+      font-size: 13px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      transition: background 0.2s;
+    }
+    .copy-btn:hover {
+      background: #e03d00;
+    }
+
+    /* Main Reddit Card */
+    .reddit-container {
+      max-width: 840px;
+      margin: 0 auto;
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 6px;
+      display: flex;
+      overflow: hidden;
+    }
+
+    /* Left voting column */
+    .vote-column {
+      width: 44px;
+      background: rgba(255, 255, 255, 0.02);
+      border-right: 1px solid rgba(255, 255, 255, 0.04);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 12px 0;
+      gap: 4px;
+      user-select: none;
+    }
+    .vote-arrow {
+      color: var(--text-muted);
+      cursor: pointer;
+      font-size: 18px;
+      line-height: 1;
+      padding: 4px;
+      border-radius: 4px;
+      transition: color 0.15s, background 0.15s;
+    }
+    .vote-arrow:hover {
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--reddit-orange);
+    }
+    .vote-count {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--text-main);
+    }
+
+    /* Content column */
+    .post-content {
+      flex: 1;
+      padding: 16px 20px 20px 20px;
+    }
+
+    /* Meta header */
+    .post-meta {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-bottom: 10px;
+      flex-wrap: wrap;
+    }
+    .sub-icon {
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      background: #2563eb;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 11px;
+      color: white;
+    }
+    .sub-name {
+      color: var(--text-main);
+      font-weight: 700;
+      text-decoration: none;
+    }
+    .sub-name:hover {
+      text-decoration: underline;
+    }
+
+    /* Title */
+    .post-title {
+      font-size: 20px;
+      font-weight: 600;
+      line-height: 1.35;
+      color: #f3f4f6;
+      margin-bottom: 10px;
+    }
+
+    .post-flair {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 12px;
+      background: var(--flair-bg);
+      color: var(--flair-text);
+      margin-bottom: 16px;
+      border: 1px solid #3f4144;
+    }
+
+    /* Video player */
+    .video-showcase-box {
+      margin: 12px 0 24px 0;
+      background: #000;
+      border-radius: 8px;
+      overflow: hidden;
+      border: 1px solid #343536;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+    }
+    .video-showcase-box video {
+      width: 100%;
+      max-height: 480px;
+      display: block;
+      background: #000;
+      object-fit: contain;
+    }
+    .video-caption {
+      padding: 8px 14px;
+      font-size: 12px;
+      color: var(--text-muted);
+      background: #14171a;
+      border-top: 1px solid #23272a;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    /* Post body typography */
+    .post-body {
+      font-size: 14.5px;
+      color: #d1d5db;
+      line-height: 1.65;
+    }
+    .post-body p {
+      margin-bottom: 14px;
+    }
+    .post-body h2 {
+      font-size: 17px;
+      font-weight: 700;
+      color: #f9fafb;
+      margin: 22px 0 10px 0;
+      padding-bottom: 4px;
+      border-bottom: 1px solid #2a2c2d;
+    }
+    .post-body ul {
+      margin: 8px 0 16px 20px;
+    }
+    .post-body li {
+      margin-bottom: 8px;
+    }
+    .post-body a {
+      color: var(--link-color);
+      text-decoration: none;
+    }
+    .post-body a:hover {
+      text-decoration: underline;
+    }
+    .post-body strong {
+      color: #fff;
+    }
+    .post-body hr {
+      border: none;
+      border-top: 1px solid #2a2c2d;
+      margin: 20px 0;
+    }
+
+    /* Post Footer Bar */
+    .post-footer {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      margin-top: 24px;
+      padding-top: 12px;
+      border-top: 1px solid #272829;
+      font-size: 12px;
+      color: var(--text-muted);
+      font-weight: 600;
+    }
+    .footer-action {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      padding: 4px 8px;
+      border-radius: 4px;
+      transition: background 0.15s;
+    }
+    .footer-action:hover {
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--text-main);
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Top Action Helper -->
+  <div class="top-bar">
+    <div class="top-bar-title">
+      <span>Reddit Web Preview</span>
+      SilphScope PvP v9.00 Release Draft (Simulated View)
+    </div>
+    <button class="copy-btn" id="copyMarkdownBtn" onclick="copyMarkdown()">
+      📋 Copy Reddit Markdown
+    </button>
+  </div>
+
+  <!-- Main Reddit Post Container -->
+  <div class="reddit-container">
+    <!-- Left Upvote Bar -->
+    <div class="vote-column">
+      <div class="vote-arrow">▲</div>
+      <div class="vote-count">142</div>
+      <div class="vote-arrow">▼</div>
+    </div>
+
+    <!-- Post Main Content -->
+    <div class="post-content">
+      <!-- Subreddit Meta Header -->
+      <div class="post-meta">
+        <div class="sub-icon">S</div>
+        <a href="https://reddit.com/r/TheSilphArena" target="_blank" class="sub-name">r/TheSilphArena</a>
+        <span>•</span>
+        <span>Posted by u/sportsfan986</span>
+        <span>just now</span>
+      </div>
+
+      <!-- Post Title -->
+      <h1 class="post-title">
+        I listened to your feedback: SilphScope PvP v9.00 removes real-time decision prompts and pivots into post-match coaching & gradual "training wheels"
+      </h1>
+
+      <!-- Flair -->
+      <div class="post-flair">Analysis / Discussion</div>
+
+      <!-- Embedded Showcase Video -->
+      <div class="video-showcase-box">
+        <video controls autoplay loop muted playsinline poster="./screenshots/progression_3tier_showcase_poster.png">
+          <source src="./screenshots/progression_3tier_showcase.mp4" type="video/mp4">
+          <source src="https://silphscopepvp.com/screenshots/progression_3tier_showcase.mp4" type="video/mp4">
+          Your browser does not support the video tag.
+        </video>
+        <div class="video-caption">
+          <span>📹 <strong>Showcase:</strong> 3-Tier HUD Coaching Progression (Full % → Colored Dots → Counts Only → Stealth DVR)</span>
+          <span style="font-size: 11px; opacity: 0.8;">H.264 60FPS</span>
+        </div>
+      </div>
+
+      <!-- Post Body -->
+      <div class="post-body" id="postMarkdownSource">
+        <p>Hey r/TheSilphArena,</p>
+
+        <p>I’ve been building <strong>SilphScope PvP</strong> as a solo project, and over the past couple months I received some really valid community feedback:</p>
+
+        <ul>
+          <li><strong>Screen clutter is distracting:</strong> Trying to read walls of damage percentages while furiously tapping, counting fast moves, and catching charges is stressful.</li>
+          <li><strong>Real-time advice feels like backseat gaming:</strong> Prompts telling you to "Throw now!" or "Catch on X!" took away player agency and didn't actually help people become better battlers.</li>
+        </ul>
+
+        <p><strong>I completely took that to heart for v9.00.</strong></p>
+
+        <p>I stripped out all prescriptive real-time decision prompts. The entire app has been redesigned around a new philosophy: <strong>it’s a coaching tool designed to act like training wheels that step back as you learn your team, with the real learning happening <em>after</em> the match.</strong></p>
+
+        <hr>
+
+        <h2>🚲 Gradual Training Wheels (The Goal: Use Less HUD Over Time)</h2>
+
+        <p>Instead of blasting you with data during a match, there are now 3 stages you can step down through as you build muscle memory:</p>
+
+        <ul>
+          <li><strong>Stage 1 (Full % & Timing Rail):</strong> Best when you're picking up a brand-new team and don't know the damage ranges yet, or want to visually learn optimal throw timing (e.g., throwing on safe turns vs. giving an Incinerate/Volt Switch opponent free turns). Free tier lets you toggle this on for 1 set/day to dial in a new lineup.</li>
+          <li><strong>Stage 2 (Colored Dots — Default):</strong> Once you know roughly what moves do, numbers disappear. You just get subtle, color-coded health threshold dots so your eyes stay on the battle.</li>
+          <li><strong>Stage 3 (Counts Only):</strong> Just minimal move tracking.</li>
+          <li><strong>Stealth Mode (Zero HUD):</strong> Prefer playing with zero distractions on screen? You can toggle Stealth Mode by holding the floating icon for 2 seconds, or <strong>set it as your default in Settings</strong>. The screen stays completely clean with no HUD elements, while the app quietly records your battle and turn-by-turn logs in the background for post-match review.</li>
+        </ul>
+
+        <p>The end goal isn’t to stare at an overlay all day—it’s to internalize counts and timing so you eventually don't need a live HUD at all.</p>
+
+        <hr>
+
+        <h2>🎥 The "Film Room": Post-Match "What-If" Coaching</h2>
+
+        <p>The real value is reviewing what happened after you finish a set, like watching game tape:</p>
+
+        <ul>
+          <li><strong>Win Probability Swings:</strong> See a timeline graph of where the match swung (e.g. <em>"That bait cost 35% win probability"</em>).</li>
+          <li><strong>Timing & Move Leak Grade (S to D):</strong> Tells you objectively how clean your charge move timing was and how many free turns you gave away or saved.</li>
+          <li><strong>Clickable "What-If" Re-Simulations:</strong> Ever lose a razor-close match and wonder: <em>"Would I have won if I shielded that first Hydro Cannon?"</em> or <em>"What if I saved energy instead of throwing?"</em> The timeline lets you re-simulate those branch points to see if an alternate line would have won.</li>
+          <li><strong>Browser Replay Theater:</strong> You can review your match frame-by-frame on desktop or mobile at <a href="https://dvr.silphscopepvp.com/?user=Featured" target="_blank">dvr.silphscopepvp.com/?user=Featured</a> without needing to scrub through raw video files.</li>
+        </ul>
+
+        <hr>
+
+        <h2>📱 iOS / Desktop Companion (<a href="https://silphscopepvp.com" target="_blank">silphscopepvp.com</a>)</h2>
+
+        <p>Since Apple doesn’t allow screen overlays, I built a full browser companion:</p>
+        <ul>
+          <li>Check out shared battle replays and interactive What-If timelines.</li>
+          <li>Run IV rankings and breakpoint calculations in the IV Lab.</li>
+          <li>Meta tracking weighted toward your last 25 battles so you see what your specific ELO bracket is actually running right now.</li>
+        </ul>
+
+        <hr>
+
+        <h2>🛡️ Fair Play & Security</h2>
+
+        <p>Just as a reminder: this runs entirely via Android's native screen reader (<code>MediaProjection</code>). It <strong>never</strong> reads game memory, injects code, touches network traffic, or interacts with your Niantic account in any way. It's completely passive visual OCR.</p>
+
+        <hr>
+
+        <h2>☕ What’s Free & Open</h2>
+
+        <p>I want the core learning tools accessible to everyone:</p>
+        <ul>
+          <li><strong>100% Free:</strong> Move counts, colored dots, 1 set/day of Full % damage, local stealth video recording, daily deep-dive coaching breakdowns, and the entire web companion.</li>
+          <li><strong>Optional ($2 Supporter or Season Pass):</strong> Solely to help cover server and cloud video storage costs for players who want unlimited daily What-Ifs, multi-battle highlight reels, or cloud sync to review their replays seamlessly across phone and PC.</li>
+        </ul>
+
+        <hr>
+
+        <h2>Links & Feedback</h2>
+
+        <ul>
+          <li><strong>Web Companion & Demo Replay:</strong> <a href="https://silphscopepvp.com" target="_blank">silphscopepvp.com</a></li>
+          <li><strong>Interactive Replay Theater:</strong> <a href="https://dvr.silphscopepvp.com/?user=Featured" target="_blank">dvr.silphscopepvp.com/?user=Featured</a></li>
+          <li><strong>Android APK:</strong> <a href="https://dl.silphscopepvp.com" target="_blank">dl.silphscopepvp.com</a></li>
+        </ul>
+
+        <p>Would love to hear your thoughts on whether the new post-match breakdown and timing grades are helpful, and what you’d like to see added to the What-If coaching tools!</p>
+      </div>
+
+      <!-- Reddit Post Actions Footer -->
+      <div class="post-footer">
+        <div class="footer-action">💬 28 Comments</div>
+        <div class="footer-action">↗ Share</div>
+        <div class="footer-action">🔖 Save</div>
+        <div class="footer-action">...</div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const markdownText = `# I listened to your feedback: SilphScope PvP v9.00 removes real-time decision prompts and pivots into post-match coaching & gradual "training wheels"
+
+Hey r/TheSilphArena,
+
+I’ve been building **SilphScope PvP** as a solo project, and over the past couple months I received some really valid community feedback:
+
+1. **Screen clutter is distracting**: Trying to read walls of damage percentages while furiously tapping, counting fast moves, and catching charges is stressful.
+2. **Real-time advice feels like backseat gaming**: Prompts telling you to "Throw now!" or "Catch on X!" took away player agency and didn't actually help people become better battlers.
+
+**I completely took that to heart for v9.00.** 
+
+I stripped out all prescriptive real-time decision prompts. The entire app has been redesigned around a new philosophy: **it’s a coaching tool designed to act like training wheels that step back as you learn your team, with the real learning happening *after* the match.**
+
+---
+
+### 🚲 Gradual Training Wheels (The Goal: Use Less HUD Over Time)
+
+Instead of blasting you with data during a match, there are now 3 stages you can step down through as you build muscle memory:
+
+* **Stage 1 (Full % & Timing Rail)**: Best when you're picking up a brand-new team and don't know the damage ranges yet, or want to visually learn optimal throw timing (e.g., throwing on safe turns vs. giving an Incinerate/Volt Switch opponent free turns). Free tier lets you toggle this on for 1 set/day to dial in a new lineup.
+* **Stage 2 (Colored Dots — Default)**: Once you know roughly what moves do, numbers disappear. You just get subtle, color-coded health threshold dots so your eyes stay on the battle.
+* **Stage 3 (Counts Only)**: Just minimal move tracking.
+* **Stealth Mode (Zero HUD)**: Prefer playing with zero distractions on screen? You can toggle Stealth Mode by holding the floating icon for 2 seconds, or **set it as your default in Settings**. The screen stays completely clean with no HUD elements, while the app quietly records your battle and turn-by-turn logs in the background for post-match review.
+
+The end goal isn’t to stare at an overlay all day—it’s to internalize counts and timing so you eventually don't need a live HUD at all.
+
+---
+
+### 🎥 The "Film Room": Post-Match "What-If" Coaching
+
+The real value is reviewing what happened after you finish a set, like watching game tape:
+
+* **Win Probability Swings**: See a timeline graph of where the match swung (e.g. *"That bait cost 35% win probability"*).
+* **Timing & Move Leak Grade (S to D)**: Tells you objectively how clean your charge move timing was and how many free turns you gave away or saved.
+* **Clickable "What-If" Re-Simulations**: Ever lose a razor-close match and wonder: *"Would I have won if I shielded that first Hydro Cannon?"* or *"What if I saved energy instead of throwing?"* The timeline lets you re-simulate those branch points to see if an alternate line would have won.
+* **Browser Replay Theater**: You can review your match frame-by-frame on desktop or mobile at [dvr.silphscopepvp.com/?user=Featured](https://dvr.silphscopepvp.com/?user=Featured) without needing to scrub through raw video files.
+
+---
+
+### 📱 iOS / Desktop Companion ([silphscopepvp.com](https://silphscopepvp.com))
+
+Since Apple doesn’t allow screen overlays, I built a full browser companion:
+* Check out shared battle replays and interactive What-If timelines.
+* Run IV rankings and breakpoint calculations in the IV Lab.
+* Meta tracking weighted toward your last 25 battles so you see what your specific ELO bracket is actually running right now.
+
+---
+
+### 🛡️ Fair Play & Security
+
+Just as a reminder: this runs entirely via Android's native screen reader (\`MediaProjection\`). It **never** reads game memory, injects code, touches network traffic, or interacts with your Niantic account in any way. It's completely passive OCR.
+
+---
+
+### ☕ What’s Free & Open
+
+I want the core learning tools accessible to everyone:
+* **100% Free**: Move counts, colored dots, 1 set/day of Full % damage, local stealth video recording, daily deep-dive coaching breakdowns, and the entire web companion.
+* **Optional ($2 Supporter or Season Pass)**: Solely to help cover server and cloud video storage costs for players who want unlimited daily What-Ifs, multi-battle highlight reels, or cloud sync to review their replays seamlessly across phone and PC.
+
+---
+
+### Links & Feedback
+
+* **Web Companion & Demo Replay**: [silphscopepvp.com](https://silphscopepvp.com)  
+* **Interactive Replay Theater**: [dvr.silphscopepvp.com/?user=Featured](https://dvr.silphscopepvp.com/?user=Featured)  
+* **Android APK**: [dl.silphscopepvp.com](https://dl.silphscopepvp.com)
+
+Would love to hear your thoughts on whether the new post-match breakdown and timing grades are helpful, and what you’d like to see added to the What-If coaching tools!`;
+
+    function copyMarkdown() {
+      navigator.clipboard.writeText(markdownText).then(() => {
+        const btn = document.getElementById('copyMarkdownBtn');
+        btn.textContent = '✅ Copied to Clipboard!';
+        btn.style.background = '#10b981';
+        setTimeout(() => {
+          btn.textContent = '📋 Copy Reddit Markdown';
+          btn.style.background = '#ff4500';
+        }, 2500);
+      });
+    }
+  </script>
+</body>
+</html>

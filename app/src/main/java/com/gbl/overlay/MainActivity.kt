@@ -17152,7 +17152,7 @@ class MainActivity : AppCompatActivity() {
                 .setMessage(
                     "Free tier includes Open Great League & Master League (Best Overall slot per archetype).\n\n" +
                         "• Lifetime Supporter ($2 one-time): Unlocks 🛡️ Shield Decision HUD + 🎯 Compact Pacing Strip + Open Ultra League + Best Overall & High-Bulk Anchor slots (2/arch) + 25 Local DVR Videos (+5 ⭐) + Unlimited Lifetime Battle Log History!\n" +
-                        "• Legend Pro ($3 Intro / $6 Season Pass): Unlocks ALL Limited/Mega/Specialty Cups, all 4 Curated Playstyle Slots / Arch (12 teams), ⚡ Alternate Moveset Role Synthesis (+BR Deltas), 50 Local DVR, and 50 Cloud Replay Vault slots!"
+                        "• Legend Pro ($3 Intro / $6 Season Pass): Unlocks ALL Limited/Mega/Specialty Cups, all 5 Curated Playstyle Slots / Arch (15 teams: Best + Beatdown + Pace + Bulk + 🌶️ Spice), ⚡ Alternate Moveset Role Synthesis (+BR Deltas), 50 Local DVR, and 50 Cloud Replay Vault slots!"
                 )
                 .setPositiveButton("💳 Unlock via Stripe") { _, _ ->
                     val url = if (normLg == "ULTRA LEAGUE") OverlayService.STRIPE_URL_SUPPORTER_3 else OverlayService.STRIPE_URL_PRO_INTRO_5
@@ -17168,7 +17168,7 @@ class MainActivity : AppCompatActivity() {
                 .setTitle("🏆 Legend Pro Required for $displayLg")
                 .setMessage(
                     "Lifetime Supporter includes Core 3 Open Leagues (Great, Ultra & Master League).\n\n" +
-                        "Upgrade to Legend Pro ($3 First-Season Intro / $6 Season Pass) to unlock all Limited, Retro, Mega & BF Cups, all 4 Curated Playstyle Slots / Arch (12 teams), and ⚡ Alternate Moveset Role Synthesis!"
+                        "Upgrade to Legend Pro ($3 First-Season Intro / $6 Season Pass) to unlock all Limited, Retro, Mega & BF Cups, all 5 Curated Playstyle Slots / Arch (15 teams: Best + Beatdown + Pace + Bulk + 🌶️ Spice), and ⚡ Alternate Moveset Role Synthesis!"
                 )
                 .setPositiveButton("💳 Upgrade on Stripe") { _, _ ->
                     startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(OverlayService.STRIPE_URL_PRO_INTRO_5)))
@@ -19901,7 +19901,7 @@ class MainActivity : AppCompatActivity() {
         val preloadedLogs = loadBattleLogs()
 
         val maxPerArch = when (tier) {
-            "pro", "vip" -> 4
+            "pro", "vip" -> 5
             "supporter" -> 2
             else -> 1
         }
@@ -19926,7 +19926,7 @@ class MainActivity : AppCompatActivity() {
                     league = lg,
                     featuredPokemonNames = featuredList,
                     seasonLogs = seasonLogs,
-                    maxTeamsPerArchetype = 4,
+                    maxTeamsPerArchetype = 5,
                     allowAltMovesets = allowAlt,
                     seasonSyncLogs = syncLogsForBuilder,
                     prefsForCrowd = prefs
@@ -19935,7 +19935,7 @@ class MainActivity : AppCompatActivity() {
             val results = rawResults.map { res ->
                 fun sliceForTier(list: List<OverlayService.Companion.AntiMetaTeamOption>): List<OverlayService.Companion.AntiMetaTeamOption> {
                     return when (tier) {
-                        "pro", "vip" -> list.take(4)
+                        "pro", "vip" -> list.take(5)
                         "supporter" -> {
                             val picked = list.filter { it.tempoSlot == "BEST_OVERALL" || it.tempoSlot == "BULK" }
                             if (picked.isNotEmpty()) picked.take(2) else list.take(2)
@@ -19965,8 +19965,8 @@ class MainActivity : AppCompatActivity() {
                         "Featuring ${firstRes.featuredPokemon.joinToString(" + ")}"
                     }
                     val tierTag = when (tier) {
-                        "vip" -> "👑 VIP (4 Slots/Arch · 12 Teams)"
-                        "pro" -> "🏆 PRO (4 Slots/Arch · 12 Teams)"
+                        "vip" -> "👑 VIP (5 Slots/Arch · 15 Teams)"
+                        "pro" -> "🏆 PRO (5 Slots/Arch · 15 Teams)"
                         "supporter" -> "🏅 SUPPORTER (Best + Bulk/Arch • Std Moves)"
                         "comp" -> "🎁 COMP (Best Overall/Arch • All Metas • Std Moves)"
                         else -> "🆓 FREE (Best Overall/Arch • GL/ML • Std Moves)"
@@ -20070,6 +20070,10 @@ class MainActivity : AppCompatActivity() {
             layoutAntiMetaResults.addView(hdrBox)
         }
 
+        val pbLogsCache by lazy { loadBattleLogs() }
+        val pbPresetsCache by lazy { loadPresets() }
+        val pbByLeagueCache = HashMap<String, PersonalBestTempoSummaryKt?>()
+
         fun addOptionCard(opt: OverlayService.Companion.AntiMetaTeamOption, cupLeague: String) {
             val isAbb = opt.archetype.equals("ABB", ignoreCase = true)
             val isDuo = opt.archetype.equals("DUO", ignoreCase = true)
@@ -20111,10 +20115,13 @@ class MainActivity : AppCompatActivity() {
             } else {
                 ""
             }
+            val simWinPart = opt.simWinPct?.let {
+                "  •  <font color='#38bdf8'><b>Sim Win ${String.format(java.util.Locale.US, "%.1f", it)}%</b></font>"
+            } ?: ""
 
             val badgeTv = TextView(this).apply {
                 val html = "<b><font color='$archHex'>[#${opt.rank} ${opt.archetype}]</font></b>  " +
-                    "Core: <font color='$machHex'><b>${opt.machineAggBr} ($machTier)</b></font>  •  " +
+                    "Core: <font color='$machHex'><b>${opt.machineAggBr} ($machTier)</b></font>$simWinPart  •  " +
                     "Beats <b>${opt.topMetaWinsCount}/${opt.topMetaTargetsTotal}</b> Top Meta$altHeaderBadge"
                 text = android.text.Html.fromHtml(html, android.text.Html.FROM_HTML_MODE_LEGACY)
                 textSize = 11.5f
@@ -20220,8 +20227,16 @@ class MainActivity : AppCompatActivity() {
                 "BEATDOWN" -> "⚔️ Fast-Move Beatdown"
                 "PACE" -> "⚡ Pace & Shield-Breaker"
                 "BULK" -> "🛡️ High-Bulk Anchor"
+                "SPICE" -> "🌶️ Spice Core-Breaker"
                 else -> "🏆 Best Overall"
             }
+            val pbKey = OverlayService.normalizeLeagueKeyStatic(cupLeague)
+            val pbSummary = pbByLeagueCache.getOrPut(pbKey) {
+                OverlayService.computePersonalBestTempoSlotStatic(pbLogsCache, pbPresetsCache, cupLeague)
+            }
+            val pbBadge = if (pbSummary != null && pbSummary.slot == opt.tempoSlot) {
+                "  •  🎯 Best Personal WR (${pbSummary.winRatePct}% · ${pbSummary.games}g)"
+            } else ""
             val tempoExtra = if (!opt.tempoBadge.isNullOrBlank() && opt.tempoSlot == "BEST_OVERALL") " · ${opt.tempoBadge}" else ""
             val playbookPreview = if (!opt.leadPlaybook.isNullOrEmpty()) {
                 val pbRows = opt.leadPlaybook.take(5).joinToString("  •  ") { pb ->
@@ -20236,7 +20251,7 @@ class MainActivity : AppCompatActivity() {
             } else ""
 
             val summaryTv = TextView(this).apply {
-                text = "🎯 $tempoLabel$tempoExtra\n${opt.synergySummary}$playbookPreview\nTap '✅ Use & Edit' to create \"$defaultTeamName\" & open Edit Team screen."
+                text = "🎯 $tempoLabel$tempoExtra$pbBadge\n${opt.synergySummary}$playbookPreview\nTap '✅ Use & Edit' to create \"$defaultTeamName\" & open Edit Team screen."
                 textSize = 10f
                 setTextColor(activeTheme.secondaryTextColor)
             }
@@ -20376,7 +20391,7 @@ class MainActivity : AppCompatActivity() {
             }
             val upsellBody = TextView(this).apply {
                 text = "• Lifetime Supporter ($2 one-time): Unlocks 🛡️ Attack Incoming! Shield Decision Overlay + Ultra League + Top 2 teams per archetype + Unlimited Lifetime Battle Log History!\n" +
-                    "• Legend Pro ($3 Day 15+ Intro / $6 Season Pass): Unlocks ALL Limited, Retro, Mega & BF Cups, all 4 Curated Playstyle Slots / Arch (12 teams), ⚡ Alternate Moveset Role Synthesis (+BR Deltas), Nemesis Builder, and 50 Cloud Replay Vault slots!"
+                    "• Legend Pro ($3 Day 15+ Intro / $6 Season Pass): Unlocks ALL Limited, Retro, Mega & BF Cups, all 5 Curated Playstyle Slots / Arch (15 teams: Best + Beatdown + Pace + Bulk + 🌶️ Spice), ⚡ Alternate Moveset Role Synthesis (+BR Deltas), Nemesis Builder, and 50 Cloud Replay Vault slots!"
                 textSize = 10.5f
                 setTextColor(0xFFE2E8F0.toInt())
                 setPadding(0, (4 * density).toInt(), 0, (8 * density).toInt())
@@ -20439,7 +20454,7 @@ class MainActivity : AppCompatActivity() {
             archetype = option.archetype,
             isArchetypeManual = true,
             leadAggBr = option.leadAggBr,
-            machineAggBr = option.machineAggBr,
+            machineAggBr = option.rawMatrixCoreBr ?: option.machineAggBr,
             safeSwapBr = option.safeSwapBr,
             closerSwapBr = option.closerSwapBr,
             closerBr = option.closerBr,

@@ -28,7 +28,19 @@ object TempoTurnSimEngine {
     data class CoachOpponentPriors(
         val pOppShieldNuke: Double = 0.72,
         val pOppShieldBait: Double = 0.35,
-        val maxBaitRisk: Double = 0.50
+        val maxBaitRisk: Double = 0.50,
+        val shieldBias: Double = -1.2194,
+        val wDmgFracHp: Double = 0.5331,
+        val wRawDmgFrac: Double = 0.3809,
+        val wIsLethal: Double = 0.7661,
+        val wHas2Shields: Double = 0.2358,
+        val wIsBait: Double = -0.4565,
+        val wOppEnergyReady: Double = 0.2695,
+        val baitRateWithShields: Double = 0.728,
+        val nukeRateNoShields: Double = 0.35,
+        val counterSwapBrDropMedian: Int = 100,
+        val oppCatchAttemptRate: Double = 0.091,
+        val oppOptimalTimingRate: Double = 0.92
     )
 
     val DEFAULT_COACH_OPPONENT_PRIORS: CoachOpponentPriors = CoachOpponentPriors()
@@ -66,6 +78,9 @@ object TempoTurnSimEngine {
     data class CuratedStage2Result(
         val trio: Stage1ShortlistTrio,
         val evDeep: Double,
+        val sFinal: Int,
+        val simWinPct: Double,
+        val rawMatrixCoreBr: Int,
         val psiBeat: Double,
         val psiPace: Double,
         val psiBulk: Double,
@@ -224,6 +239,142 @@ object TempoTurnSimEngine {
         return floor(0.5 * pwr * atk.cMoveTypeMult[moveIdx] * ((atk.effAtk * aMult) / (def.effDef * dMult)) * typeEff * 1.3).toInt() + 1
     }
 
+    private fun findSelfDebuffMoveIdx(mon: PackedCombatant): Int {
+        var bestIdx = -1
+        var bestPwr = -1.0
+        for (m in 0..2) {
+            if (mon.cMovePower[m] > 0.0 && (mon.cSelfAtk[m] <= -1 || mon.cSelfDef[m] <= -1) && mon.cBuffChance[m] >= 0.5) {
+                val pwr = mon.cMovePower[m] * mon.cMoveTypeMult[m]
+                if (pwr > bestPwr) {
+                    bestPwr = pwr
+                    bestIdx = m
+                }
+            }
+        }
+        return bestIdx
+    }
+
+    private fun hasNonDebuffChargedMove(mon: PackedCombatant): Boolean {
+        for (m in 0..2) {
+            if (mon.cMovePower[m] > 0.0 && !(mon.cSelfAtk[m] <= -1 || mon.cSelfDef[m] <= -1)) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun scoreHeadToHeadZeroGc(
+        cand: PackedCombatant,
+        foe: PackedCombatant,
+        candHp: Int,
+        foeHp: Int
+    ): Double {
+        val fEff = OverlayService.getTypeEffectivenessStatic(cand.fastType, foe.types)
+        val oEff = OverlayService.getTypeEffectivenessStatic(foe.fastType, cand.types)
+        val fDpt = fastDamageScalar(cand, foe, 0, 0, fEff).toDouble() / max(1, cand.fastTurns).toDouble()
+        val oDpt = fastDamageScalar(foe, cand, 0, 0, oEff).toDouble() / max(1, foe.fastTurns).toDouble()
+        var bestNuke = 0.0
+        for (m in 0..2) {
+            if (cand.cMovePower[m] > 0.0) {
+                val d = chargedDamageScalar(cand, foe, m, 0, 0, OverlayService.getTypeEffectivenessStatic(cand.cMoveTypes[m], foe.types))
+                val dps = (d.toDouble() / max(35, cand.cMoveCost[m]).toDouble()) * cand.fastEnergyGain.toDouble() / max(1, cand.fastTurns).toDouble()
+                if (dps > bestNuke) bestNuke = dps
+            }
+        }
+        var foeNuke = 0.0
+        for (m in 0..2) {
+            if (foe.cMovePower[m] > 0.0) {
+                val d = chargedDamageScalar(foe, cand, m, 0, 0, OverlayService.getTypeEffectivenessStatic(foe.cMoveTypes[m], cand.types))
+                val dps = (d.toDouble() / max(35, foe.cMoveCost[m]).toDouble()) * foe.fastEnergyGain.toDouble() / max(1, foe.fastTurns).toDouble()
+                if (dps > foeNuke) foeNuke = dps
+            }
+        }
+        val myTtk = foeHp.toDouble() / max(0.5, fDpt + bestNuke * 0.8)
+        val foeTtk = candHp.toDouble() / max(0.5, oDpt + foeNuke * 0.8)
+        return 500.0 + ((foeTtk - myTtk) / max(1.0, foeTtk + myTtk)) * 350.0
+    }
+
+    private fun shouldShieldLogisticZeroGc(
+        dmg: Int,
+        defHpCur: Int,
+        defMaxHp: Int,
+        defShields: Int,
+        mvCost: Int,
+        oppReadyEn: Int,
+        priors: CoachOpponentPriors
+    ): Boolean {
+        if (defShields <= 0) return false
+        val dmgFracHp = dmg.toDouble() / max(1, defHpCur).toDouble()
+        val rawDmgFrac = dmg.toDouble() / max(1, defMaxHp).toDouble()
+        val isLethal = if (dmg >= defHpCur) 1.0 else 0.0
+        if (isLethal == 1.0 && dmgFracHp >= 0.95 && oppReadyEn >= 30) return true
+        if (dmgFracHp >= priors.maxBaitRisk && rawDmgFrac >= 0.36 && priors.pOppShieldNuke >= 0.55) return true
+
+        val has2 = if (defShields >= 2) 1.0 else 0.0
+        val isBait = if (mvCost <= 45 && rawDmgFrac < 0.45) 1.0 else 0.0
+        val eReady = if (oppReadyEn >= 35) 1.0 else 0.0
+        val nukeAdj = (priors.pOppShieldNuke - 0.72) * 1.4
+        val z = priors.shieldBias +
+            nukeAdj +
+            priors.wDmgFracHp * dmgFracHp +
+            priors.wRawDmgFrac * rawDmgFrac +
+            priors.wIsLethal * isLethal +
+            priors.wHas2Shields * has2 +
+            priors.wIsBait * isBait +
+            priors.wOppEnergyReady * eReady
+        val p = 1.0 / (1.0 + kotlin.math.exp(-z))
+        return p >= 0.48
+    }
+
+    private fun selectMoveZeroGc(
+        atk: PackedCombatant,
+        def: PackedCombatant,
+        atkEn: Int,
+        atkHpCur: Int,
+        atkStg: Int,
+        defStg: Int,
+        defHpCur: Int,
+        defShields: Int,
+        priors: CoachOpponentPriors
+    ): Pair<Int, Int> {
+        var bestIdx = -1
+        var bestDmg = -1
+        var cheapestIdx = -1
+        var cheapestCost = 999
+        var cheapestDmg = 0
+        var nukeCost = 0
+
+        for (m in 0..2) {
+            if (atk.cMovePower[m] <= 0.0) continue
+            val cost = atk.cMoveCost[m]
+            val d = chargedDamageScalar(atk, def, m, atkStg, defStg, OverlayService.getTypeEffectivenessStatic(atk.cMoveTypes[m], def.types))
+            if (cost > nukeCost) nukeCost = cost
+            if (cost < cheapestCost) {
+                cheapestCost = cost
+                cheapestIdx = m
+                cheapestDmg = d
+            }
+            if (atkEn >= cost && d > bestDmg) {
+                bestDmg = d
+                bestIdx = m
+            }
+        }
+
+        if (bestIdx < 0) return -1 to -1
+        if (defShields > 0 &&
+            priors.baitRateWithShields >= 0.55 &&
+            cheapestIdx >= 0 &&
+            cheapestCost < nukeCost &&
+            nukeCost - cheapestCost <= 30 &&
+            atkEn >= cheapestCost
+        ) {
+            if (atkEn >= nukeCost) return cheapestIdx to cheapestDmg
+            if (cheapestDmg >= defHpCur || atkHpCur * 5 <= atk.maxHp) return bestIdx to bestDmg
+            return -1 to -1
+        }
+        return bestIdx to bestDmg
+    }
+
     fun rollout3v3ZeroGc(
         myTeam: Array<PackedCombatant>,
         oppTeam: Array<PackedCombatant>,
@@ -233,7 +384,8 @@ object TempoTurnSimEngine {
         startTurnOverride: Int = 0,
         branchDepth: Int = 0,
         initialOverride: IntArray? = null,
-        cmpOrderOverride: Int = 0
+        cmpOrderOverride: Int = 0,
+        catchAttemptResistorSlot: Int = -1
     ): Sim3v3Telemetry {
         var myHp0 = initialOverride?.get(0) ?: myTeam[0].maxHp
         var myHp1 = initialOverride?.get(1) ?: myTeam[1].maxHp
@@ -265,6 +417,13 @@ object TempoTurnSimEngine {
 
         var mySwappedOnce = initialOverride?.get(22) ?: 0
         var didHitCharge = initialOverride?.get(23) ?: 0
+        var oppPendingSwapTurn = -1
+        var oppCatchUsed = 0
+
+        val debuffMoveIdx = if (leadAction == "HIT_AND_RUN") findSelfDebuffMoveIdx(myTeam[0]) else -1
+        if (leadAction == "HIT_AND_RUN" && initialOverride == null && debuffMoveIdx < 0) {
+            return finalizeTelemetry(0, myTeam, oppTeam, myHp0, myHp1, myHp2, oppHp0, oppHp1, oppHp2, 0, 0, 0, SIM_TURN_CAP, 0)
+        }
 
         var fastDmgTotal = 0
         var chargedDmgTotal = 0
@@ -278,6 +437,12 @@ object TempoTurnSimEngine {
             val oppCur = oppTeam[oppAct]
             val myHpCur = when (myAct) { 0 -> myHp0; 1 -> myHp1; else -> myHp2 }
             val oppHpCur = when (oppAct) { 0 -> oppHp0; 1 -> oppHp1; else -> oppHp2 }
+
+            if (leadAction == "HIT_AND_RUN" && myAct == 0 && mySwappedOnce == 0 && didHitCharge == 0 && initialOverride == null) {
+                if (myHp0 <= 0 || myHp0 * 100 < myTeam[0].maxHp * 30) {
+                    return finalizeTelemetry(turn, myTeam, oppTeam, 0, myHp1, myHp2, oppHp0, oppHp1, oppHp2, fastDmgTotal, chargedDmgTotal, chargedThrowsTotal, firstShieldStripTurn, 0)
+                }
+            }
 
             if (myHpCur <= 0) {
                 val nextMy = when (myAct) {
@@ -316,6 +481,31 @@ object TempoTurnSimEngine {
                     myAtkStg = 0; myDefStg = 0; myFastCd = 0
                     mySwapCd = SWAP_LOCK_TURNS
                     mySwappedOnce = 1
+                    oppPendingSwapTurn = turn + 2
+                    continue
+                }
+            }
+
+            if (oppPendingSwapTurn >= 0 && turn >= oppPendingSwapTurn && oppSwapCd == 0) {
+                oppPendingSwapTurn = -1
+                val curOppScore = scoreHeadToHeadZeroGc(oppCur, myCur, oppHpCur, myHpCur)
+                var bestBench = -1
+                var bestBenchScore = curOppScore
+                for (b in 0..2) {
+                    if (b == oppAct) continue
+                    val bHp = when (b) { 0 -> oppHp0; 1 -> oppHp1; else -> oppHp2 }
+                    if (bHp <= 0) continue
+                    val sc = scoreHeadToHeadZeroGc(oppTeam[b], myCur, bHp, myHpCur)
+                    if (sc > bestBenchScore) {
+                        bestBenchScore = sc
+                        bestBench = b
+                    }
+                }
+                val reqDrop = max(45.0, priors.counterSwapBrDropMedian * 0.55)
+                if (bestBench >= 0 && bestBenchScore - curOppScore >= reqDrop) {
+                    oppAct = bestBench
+                    oppAtkStg = 0; oppDefStg = 0; oppFastCd = 0
+                    oppSwapCd = SWAP_LOCK_TURNS
                     continue
                 }
             }
@@ -326,36 +516,61 @@ object TempoTurnSimEngine {
             var myReadyMove = -1
             var myBestDmg = -1
             if (myFastCd == 0) {
-                for (m in 0..2) {
-                    if (myCur.cMovePower[m] > 0.0 && myEnCur >= myCur.cMoveCost[m]) {
-                        val eff = OverlayService.getTypeEffectivenessStatic(myCur.cMoveTypes[m], oppCur.types)
-                        val d = chargedDamageScalar(myCur, oppCur, m, myAtkStg, oppDefStg, eff)
-                        if (d > myBestDmg) {
-                            myBestDmg = d
-                            myReadyMove = m
-                        }
+                if (leadAction == "HIT_AND_RUN" && myAct == 0 && mySwappedOnce == 0 && didHitCharge == 0 && debuffMoveIdx >= 0) {
+                    if (myEnCur >= myCur.cMoveCost[debuffMoveIdx]) {
+                        myReadyMove = debuffMoveIdx
+                        val eff = OverlayService.getTypeEffectivenessStatic(myCur.cMoveTypes[debuffMoveIdx], oppCur.types)
+                        myBestDmg = chargedDamageScalar(myCur, oppCur, debuffMoveIdx, myAtkStg, oppDefStg, eff)
                     }
+                } else {
+                    val picked = selectMoveZeroGc(myCur, oppCur, myEnCur, myHpCur, myAtkStg, oppDefStg, oppHpCur, oppShields, priors)
+                    myReadyMove = picked.first
+                    myBestDmg = picked.second
                 }
             }
 
             var oppReadyMove = -1
             var oppBestDmg = -1
             if (oppFastCd == 0) {
-                for (m in 0..2) {
-                    if (oppCur.cMovePower[m] > 0.0 && oppEnCur >= oppCur.cMoveCost[m]) {
-                        val eff = OverlayService.getTypeEffectivenessStatic(oppCur.cMoveTypes[m], myCur.types)
-                        val d = chargedDamageScalar(oppCur, myCur, m, oppAtkStg, oppDefStg, eff)
-                        if (d > oppBestDmg) {
-                            oppBestDmg = d
-                            oppReadyMove = m
-                        }
-                    }
+                val picked = selectMoveZeroGc(oppCur, myCur, oppEnCur, oppHpCur, oppAtkStg, myDefStg, myHpCur, myShields, priors)
+                oppReadyMove = picked.first
+                oppBestDmg = picked.second
+            }
+
+            if (myReadyMove >= 0 && oppReadyMove < 0 && branchDepth == 0 &&
+                myCur.fastTurns != oppCur.fastTurns && oppCur.fastTurns > 1 && oppFastCd == 0 &&
+                myHpCur * 4 > myCur.maxHp && oppHpCur > myBestDmg &&
+                myEnCur + myCur.fastEnergyGain <= 100 &&
+                !(leadAction == "HIT_AND_RUN" && myAct == 0 && mySwappedOnce == 0)
+            ) {
+                myReadyMove = -1
+            } else if (priors.oppOptimalTimingRate >= 0.55 && oppReadyMove >= 0 && myReadyMove < 0 &&
+                branchDepth == 0 && oppCur.fastTurns != myCur.fastTurns && myCur.fastTurns > 1 &&
+                myFastCd == 0 && oppHpCur * 4 > oppCur.maxHp && myHpCur > oppBestDmg &&
+                oppEnCur + oppCur.fastEnergyGain <= 100
+            ) {
+                oppReadyMove = -1
+            }
+
+            if (catchAttemptResistorSlot in 1..2 && oppCatchUsed == 0 && oppAct == 0 && oppSwapCd == 0 && myReadyMove >= 0 && catchAttemptResistorSlot != oppAct) {
+                val catchHp = if (catchAttemptResistorSlot == 1) oppHp1 else oppHp2
+                if (catchHp > 0 && OverlayService.getTypeEffectivenessStatic(myCur.cMoveTypes[myReadyMove], oppTeam[catchAttemptResistorSlot].types) <= 0.65) {
+                    oppCatchUsed = 1
+                    oppAct = catchAttemptResistorSlot
+                    oppAtkStg = 0; oppDefStg = 0; oppFastCd = 0
+                    oppSwapCd = SWAP_LOCK_TURNS
+                    val catchEff = OverlayService.getTypeEffectivenessStatic(myCur.cMoveTypes[myReadyMove], oppTeam[oppAct].types)
+                    myBestDmg = chargedDamageScalar(myCur, oppTeam[oppAct], myReadyMove, myAtkStg, 0, catchEff)
                 }
             }
 
+            val activeOppNow = oppTeam[oppAct]
+            val activeOppHpNow = when (oppAct) { 0 -> oppHp0; 1 -> oppHp1; else -> oppHp2 }
+            val activeOppEnNow = when (oppAct) { 0 -> oppEn0; 1 -> oppEn1; else -> oppEn2 }
+
             val bothFire = myReadyMove >= 0 && oppReadyMove >= 0
             val myCmpAtk = myCur.effAtk * STAGE_MULTS[(myAtkStg + 4).coerceIn(0, 8)]
-            val oppCmpAtk = oppCur.effAtk * STAGE_MULTS[(oppAtkStg + 4).coerceIn(0, 8)]
+            val oppCmpAtk = activeOppNow.effAtk * STAGE_MULTS[(oppAtkStg + 4).coerceIn(0, 8)]
             val isCmpTie = kotlin.math.abs(myCmpAtk - oppCmpAtk) <= 1e-4
             if (bothFire && isCmpTie && branchDepth == 0 && cmpOrderOverride == 0) {
                 val cmpScratch = cmpScratchTl.get() ?: IntArray(24)
@@ -369,8 +584,8 @@ object TempoTurnSimEngine {
                 cmpScratch[18] = myShields; cmpScratch[19] = oppShields
                 cmpScratch[20] = mySwapCd; cmpScratch[21] = oppSwapCd
                 cmpScratch[22] = mySwappedOnce; cmpScratch[23] = didHitCharge
-                val meFirst = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn, 1, cmpScratch, 1)
-                val oppFirst = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn, 1, cmpScratch, -1)
+                val meFirst = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn, 1, cmpScratch, 1, -1)
+                val oppFirst = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn, 1, cmpScratch, -1, -1)
                 val avgRating = (0.5 * meFirst.rating + 0.5 * oppFirst.rating).roundToInt()
                 return finalizeTelemetry(turn, myTeam, oppTeam, myHp0, myHp1, myHp2, oppHp0, oppHp1, oppHp2, fastDmgTotal, chargedDmgTotal, chargedThrowsTotal, firstShieldStripTurn, avgRating)
             }
@@ -393,9 +608,7 @@ object TempoTurnSimEngine {
                 chargedThrowsTotal++
 
                 val dmg = myBestDmg
-                val effThreat = dmg.toDouble() / max(1, oppHpCur).toDouble()
-                val willOppShield = oppShields > 0 &&
-                    (effThreat >= priors.maxBaitRisk || (effThreat >= 0.36 && priors.pOppShieldNuke >= 0.55))
+                val willOppShield = shouldShieldLogisticZeroGc(dmg, activeOppHpNow, activeOppNow.maxHp, oppShields, cost, activeOppEnNow, priors)
                 if (willOppShield) {
                     oppShields--
                     if (turn < firstShieldStripTurn) firstShieldStripTurn = turn
@@ -406,7 +619,7 @@ object TempoTurnSimEngine {
                         else -> oppHp2 = max(0, oppHp2 - 1)
                     }
                 } else {
-                    chargedDmgTotal += min(dmg, oppHpCur)
+                    chargedDmgTotal += min(dmg, activeOppHpNow)
                     when (oppAct) {
                         0 -> oppHp0 = max(0, oppHp0 - dmg)
                         1 -> oppHp1 = max(0, oppHp1 - dmg)
@@ -435,12 +648,12 @@ object TempoTurnSimEngine {
                         scratch[20] = mySwapCd; scratch[21] = oppSwapCd
                         scratch[22] = mySwappedOnce; scratch[23] = didHitCharge
 
-                        val noProc = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn + 1, 1, scratch)
+                        val noProc = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn + 1, 1, scratch, 0, -1)
                         scratch[14] = (myAtkStg + myCur.cSelfAtk[m]).coerceIn(-4, 4)
                         scratch[15] = (myDefStg + myCur.cSelfDef[m]).coerceIn(-4, 4)
                         scratch[16] = (oppAtkStg + myCur.cOppAtk[m]).coerceIn(-4, 4)
                         scratch[17] = (oppDefStg + myCur.cOppDef[m]).coerceIn(-4, 4)
-                        val withProc = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn + 1, 1, scratch)
+                        val withProc = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn + 1, 1, scratch, 0, -1)
                         return (bChance * withProc.rating + (1.0 - bChance) * noProc.rating).roundToInt()
                     }
                 }
@@ -450,14 +663,14 @@ object TempoTurnSimEngine {
 
             fun executeOppCharged() {
                 val m = oppReadyMove
-                val cost = oppCur.cMoveCost[m]
+                val cost = activeOppNow.cMoveCost[m]
                 when (oppAct) {
                     0 -> oppEn0 = max(0, oppEn0 - cost)
                     1 -> oppEn1 = max(0, oppEn1 - cost)
                     else -> oppEn2 = max(0, oppEn2 - cost)
                 }
                 val dmg = oppBestDmg
-                val willMyShield = myShields > 0 && dmg >= myHpCur * 0.48
+                val willMyShield = shouldShieldLogisticZeroGc(dmg, myHpCur, myCur.maxHp, myShields, cost, myEnCur, priors)
                 if (willMyShield) {
                     myShields--
                     when (myAct) {
@@ -472,11 +685,11 @@ object TempoTurnSimEngine {
                         else -> myHp2 = max(0, myHp2 - dmg)
                     }
                 }
-                if (oppCur.cBuffChance[m] >= 0.99) {
-                    oppAtkStg = (oppAtkStg + oppCur.cSelfAtk[m]).coerceIn(-4, 4)
-                    oppDefStg = (oppDefStg + oppCur.cSelfDef[m]).coerceIn(-4, 4)
-                    myAtkStg = (myAtkStg + oppCur.cOppAtk[m]).coerceIn(-4, 4)
-                    myDefStg = (myDefStg + oppCur.cOppDef[m]).coerceIn(-4, 4)
+                if (activeOppNow.cBuffChance[m] >= 0.99) {
+                    oppAtkStg = (oppAtkStg + activeOppNow.cSelfAtk[m]).coerceIn(-4, 4)
+                    oppDefStg = (oppDefStg + activeOppNow.cSelfDef[m]).coerceIn(-4, 4)
+                    myAtkStg = (myAtkStg + activeOppNow.cOppAtk[m]).coerceIn(-4, 4)
+                    myDefStg = (myDefStg + activeOppNow.cOppDef[m]).coerceIn(-4, 4)
                 }
                 oppFastCd = 1
             }
@@ -512,9 +725,9 @@ object TempoTurnSimEngine {
             }
 
             if (myFastCd == 0) {
-                val eff = OverlayService.getTypeEffectivenessStatic(myCur.fastType, oppCur.types)
-                val fDmg = fastDamageScalar(myCur, oppCur, myAtkStg, oppDefStg, eff)
-                fastDmgTotal += min(fDmg, oppHpCur)
+                val eff = OverlayService.getTypeEffectivenessStatic(myCur.fastType, activeOppNow.types)
+                val fDmg = fastDamageScalar(myCur, activeOppNow, myAtkStg, oppDefStg, eff)
+                fastDmgTotal += min(fDmg, activeOppHpNow)
                 when (oppAct) {
                     0 -> oppHp0 = max(0, oppHp0 - fDmg)
                     1 -> oppHp1 = max(0, oppHp1 - fDmg)
@@ -531,19 +744,19 @@ object TempoTurnSimEngine {
             }
 
             if (oppFastCd == 0) {
-                val eff = OverlayService.getTypeEffectivenessStatic(oppCur.fastType, myCur.types)
-                val oDmg = fastDamageScalar(oppCur, myCur, oppAtkStg, oppDefStg, eff)
+                val eff = OverlayService.getTypeEffectivenessStatic(activeOppNow.fastType, myCur.types)
+                val oDmg = fastDamageScalar(activeOppNow, myCur, oppAtkStg, myDefStg, eff)
                 when (myAct) {
                     0 -> myHp0 = max(0, myHp0 - oDmg)
                     1 -> myHp1 = max(0, myHp1 - oDmg)
                     else -> myHp2 = max(0, myHp2 - oDmg)
                 }
                 when (oppAct) {
-                    0 -> oppEn0 = min(100, oppEn0 + oppCur.fastEnergyGain)
-                    1 -> oppEn1 = min(100, oppEn1 + oppCur.fastEnergyGain)
-                    else -> oppEn2 = min(100, oppEn2 + oppCur.fastEnergyGain)
+                    0 -> oppEn0 = min(100, oppEn0 + activeOppNow.fastEnergyGain)
+                    1 -> oppEn1 = min(100, oppEn1 + activeOppNow.fastEnergyGain)
+                    else -> oppEn2 = min(100, oppEn2 + activeOppNow.fastEnergyGain)
                 }
-                oppFastCd = oppCur.fastTurns - 1
+                oppFastCd = activeOppNow.fastTurns - 1
             } else {
                 oppFastCd--
             }
@@ -581,7 +794,9 @@ object TempoTurnSimEngine {
     fun evaluateTrioDeepFogOfWar(
         trio: Stage1ShortlistTrio,
         coreDist: EmpiricalCoreDistribution,
-        priors: CoachOpponentPriors = DEFAULT_COACH_OPPONENT_PRIORS
+        priors: CoachOpponentPriors = DEFAULT_COACH_OPPONENT_PRIORS,
+        runAdversarialPass2B: Boolean = true,
+        staticCoreBrOverride: Int? = null
     ): CuratedStage2Result {
         val league = trio.league
         val myTeam: Array<PackedCombatant> = arrayOf(
@@ -589,9 +804,10 @@ object TempoTurnSimEngine {
             packCombatantForLeague(trio.slots[1].member, league),
             packCombatantForLeague(trio.slots[2].member, league)
         )
+        val leadDebuffIdx = findSelfDebuffMoveIdx(myTeam[0])
+        val leadHasNonDebuff = hasNonDebuffChargedMove(myTeam[0])
         val leadList = coreDist.metaTargets.take(8)
         val pivotTargets: List<Int> = if (trio.archetype == "ABB") listOf(1) else listOf(1, 2)
-        val actions: List<String> = listOf("STAY", "PIVOT", "HIT_AND_RUN")
 
         val packCache = LinkedHashMap<String, PackedCombatant>()
         fun getOppPacked(rawName: String): PackedCombatant {
@@ -622,6 +838,8 @@ object TempoTurnSimEngine {
         var bulkAcc = 0.0
         val leadPlaybook = ArrayList<LeadPlaybookEntry>(8)
 
+        data class ActionEval(val meanEv: Double, val psiBeat: Double, val psiPace: Double, val psiBulk: Double)
+
         for (m1 in leadList) {
             val pM1 = getOppPacked(m1.name)
             val condCores = coreDist.top25Cores.filter { it.oppA == m1.name || it.oppB == m1.name }.take(3)
@@ -632,41 +850,108 @@ object TempoTurnSimEngine {
                 )
             }
 
-            var bestAction = "STAY"
-            var bestPivotIdx = 1
-            var bestActionEv = -1.0
-            var bestBeat = 0.5
-            var bestPace = 0.5
-            var bestBulk = 0.5
+            fun buildOppTri(core: TempoSynthesisEngine.WeightedCoreTarget): Array<PackedCombatant> {
+                val partner = if (core.oppA == m1.name) core.oppB else core.oppA
+                val third = coreDist.metaTargets.firstOrNull { it.name != m1.name && it.name != partner }?.name ?: partner
+                return arrayOf(pM1, getOppPacked(partner), getOppPacked(third))
+            }
 
-            for (action in actions) {
-                val allowedPivots = if (action == "STAY") listOf(1) else pivotTargets
-                for (pIdx in allowedPivots) {
-                    var actEv = 0.0
-                    var actW = 0.0
-                    var bSum = 0.0
-                    var pSum = 0.0
-                    var kSum = 0.0
-                    for (core in fallbackCores) {
-                        val partner = if (core.oppA == m1.name) core.oppB else core.oppA
-                        val third = coreDist.metaTargets.firstOrNull { it.name != m1.name && it.name != partner }?.name ?: partner
-                        val oppTri = arrayOf(pM1, getOppPacked(partner), getOppPacked(third))
-                        val res = rollout3v3ZeroGc(myTeam, oppTri, action, pIdx, priors)
-                        val cw = max(0.05, core.weight)
-                        actEv += res.rating * cw
-                        bSum += res.psiBeat * cw
-                        pSum += res.psiPace * cw
-                        kSum += res.psiBulk * cw
-                        actW += cw
+            fun evalAction(action: String, pIdx: Int): ActionEval {
+                var actEv = 0.0
+                var actW = 0.0
+                var bSum = 0.0
+                var pSum = 0.0
+                var kSum = 0.0
+                var disqualified = false
+                for (core in fallbackCores) {
+                    val oppTri = buildOppTri(core)
+                    val res = rollout3v3ZeroGc(myTeam, oppTri, action, pIdx, priors)
+                    if (action == "HIT_AND_RUN" && res.rating == 0) disqualified = true
+                    val cw = max(0.05, core.weight)
+                    actEv += res.rating * cw
+                    bSum += res.psiBeat * cw
+                    pSum += res.psiPace * cw
+                    kSum += res.psiBulk * cw
+                    actW += cw
+                }
+                return ActionEval(
+                    meanEv = if (disqualified) -1.0 else if (actW > 0.0) actEv / actW else 500.0,
+                    psiBeat = if (actW > 0.0) bSum / actW else 0.5,
+                    psiPace = if (actW > 0.0) pSum / actW else 0.5,
+                    psiBulk = if (actW > 0.0) kSum / actW else 0.5
+                )
+            }
+
+            val stayRes = evalAction("STAY", 1)
+            var bestPivotRes = ActionEval(-1.0, 0.5, 0.5, 0.5)
+            var bestPivotIdx = 1
+            for (pIdx in pivotTargets) {
+                val r = evalAction("PIVOT", pIdx)
+                if (r.meanEv > bestPivotRes.meanEv) {
+                    bestPivotRes = r
+                    bestPivotIdx = pIdx
+                }
+            }
+
+            var bestAction = if (stayRes.meanEv >= bestPivotRes.meanEv) "STAY" else "PIVOT"
+            var bestActionEv = max(stayRes.meanEv, bestPivotRes.meanEv)
+            var chosenPivotIdx = if (bestAction == "STAY") 1 else bestPivotIdx
+            var bestBeat = if (bestAction == "STAY") stayRes.psiBeat else bestPivotRes.psiBeat
+            var bestPace = if (bestAction == "STAY") stayRes.psiPace else bestPivotRes.psiPace
+            var bestBulk = if (bestAction == "STAY") stayRes.psiBulk else bestPivotRes.psiBulk
+
+            val allowHrEval = leadDebuffIdx >= 0 && !(stayRes.meanEv >= 550.0 && leadHasNonDebuff)
+            if (allowHrEval) {
+                val stayOrPivotMax = max(stayRes.meanEv, bestPivotRes.meanEv)
+                for (pIdx in pivotTargets) {
+                    val hr = evalAction("HIT_AND_RUN", pIdx)
+                    if (hr.meanEv >= stayOrPivotMax + 15.0 && hr.meanEv > bestActionEv) {
+                        bestAction = "HIT_AND_RUN"
+                        bestActionEv = hr.meanEv
+                        chosenPivotIdx = pIdx
+                        bestBeat = hr.psiBeat
+                        bestPace = hr.psiPace
+                        bestBulk = hr.psiBulk
                     }
-                    val meanEv = if (actW > 0.0) actEv / actW else 500.0
-                    if (meanEv > bestActionEv) {
-                        bestActionEv = meanEv
-                        bestAction = action
-                        bestPivotIdx = pIdx
-                        bestBeat = if (actW > 0.0) bSum / actW else 0.5
-                        bestPace = if (actW > 0.0) pSum / actW else 0.5
-                        bestBulk = if (actW > 0.0) kSum / actW else 0.5
+                }
+            }
+
+            var catchWarnSuffix = ""
+            val pCatch = priors.oppCatchAttemptRate.coerceIn(0.0, 0.45)
+            if (runAdversarialPass2B && pCatch > 0.01 && bestAction != "PIVOT") {
+                val primaryMoveIdx = if (bestAction == "HIT_AND_RUN" && leadDebuffIdx >= 0) leadDebuffIdx else 0
+                var worstDrop = 0.0
+                var worstResistorName = ""
+                var catchEvSum = 0.0
+                var catchW = 0.0
+                for (core in fallbackCores) {
+                    val oppTri = buildOppTri(core)
+                    var rIdx = -1
+                    for (candIdx in 1..2) {
+                        if (OverlayService.getTypeEffectivenessStatic(myTeam[0].cMoveTypes[primaryMoveIdx], oppTri[candIdx].types) <= 0.65) {
+                            rIdx = candIdx
+                            break
+                        }
+                    }
+                    val cw = max(0.05, core.weight)
+                    if (rIdx > 0) {
+                        val caught = rollout3v3ZeroGc(myTeam, oppTri, bestAction, chosenPivotIdx, priors, 0, 0, null, 0, rIdx)
+                        catchEvSum += caught.rating * cw
+                        val drop = bestActionEv - caught.rating
+                        if (drop > worstDrop) {
+                            worstDrop = drop
+                            worstResistorName = oppTri[rIdx].name
+                        }
+                    } else {
+                        catchEvSum += bestActionEv * cw
+                    }
+                    catchW += cw
+                }
+                if (catchW > 0.0 && worstDrop > 0.0) {
+                    val meanCaught = catchEvSum / catchW
+                    bestActionEv = (1.0 - pCatch) * bestActionEv + pCatch * meanCaught
+                    if (worstDrop >= 45.0 && worstResistorName.isNotEmpty()) {
+                        catchWarnSuffix = " · ⚠️ Catch risk → $worstResistorName"
                     }
                 }
             }
@@ -679,12 +964,12 @@ object TempoTurnSimEngine {
             totalW += wLead
 
             if (leadPlaybook.size < 8) {
-                val targetName = trio.slots[bestPivotIdx].name
+                val targetName = trio.slots[chosenPivotIdx].name
                 val noteStr = when (bestAction) {
                     "STAY" -> "Stay & press alignment"
-                    "HIT_AND_RUN" -> "Throw 1 charged, pivot → $targetName"
+                    "HIT_AND_RUN" -> "Self-debuff nuke, pivot → $targetName"
                     else -> "Safe pivot → $targetName"
-                }
+                } + catchWarnSuffix
                 leadPlaybook.add(
                     LeadPlaybookEntry(
                         oppLead = m1.name,
@@ -696,9 +981,18 @@ object TempoTurnSimEngine {
             }
         }
 
+        val evDeep = if (totalW > 0.0) totalEv / totalW else 500.0
+        val sDeepCore = 600.0 + 1.25 * (evDeep - 500.0)
+        val rawMatrixCoreBr = staticCoreBrOverride ?: (600.0 + (trio.stage1Score - 500.0) * 1.1).roundToInt()
+        val sFinal = (0.65 * sDeepCore + 0.35 * rawMatrixCoreBr).roundToInt()
+        val simWinPct = ((100.0 / (1.0 + kotlin.math.exp(-0.006 * (evDeep - 500.0)))) * 10.0).roundToInt() / 10.0
+
         return CuratedStage2Result(
             trio = trio,
-            evDeep = if (totalW > 0.0) totalEv / totalW else 500.0,
+            evDeep = evDeep,
+            sFinal = sFinal,
+            simWinPct = simWinPct,
+            rawMatrixCoreBr = rawMatrixCoreBr,
             psiBeat = if (totalW > 0.0) beatAcc / totalW else 0.5,
             psiPace = if (totalW > 0.0) paceAcc / totalW else 0.5,
             psiBulk = if (totalW > 0.0) bulkAcc / totalW else 0.5,
@@ -706,59 +1000,175 @@ object TempoTurnSimEngine {
         )
     }
 
+    fun selectCuratedSlotsAcrossArchetypes(
+        shortlistsByArchAndSlot: Map<String, Map<TempoSlotKind, List<Stage1ShortlistTrio>>>,
+        coreDist: EmpiricalCoreDistribution,
+        priors: CoachOpponentPriors = DEFAULT_COACH_OPPONENT_PRIORS,
+        featuredPokemon: List<String> = emptyList(),
+        isMasterLeague: Boolean = false,
+        computeStaticCoreBr: ((Stage1ShortlistTrio) -> Int)? = null
+    ): Map<String, Map<TempoSlotKind, CuratedStage2Result?>> {
+        val archOrder: List<String> = listOf("ABC", "ABB", "DUO")
+        val featSet: Set<String> = featuredPokemon.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+        val globalUsedUnorderedTrios = HashSet<String>()
+        val globalSpeciesCounts = HashMap<Int, Int>()
+        fun trioKeyFn(trio: Stage1ShortlistTrio): String = trio.slots.map { it.dex }.sorted().joinToString(",")
+        fun isFeatSlot(s: TempoSynthesisEngine.Stage1CandidateNode): Boolean =
+            featSet.contains(s.name.lowercase()) || featSet.contains(s.baseKey.lowercase())
+
+        val results = LinkedHashMap<String, Map<TempoSlotKind, CuratedStage2Result?>>()
+
+        for (arch in archOrder) {
+            val shortlistsBySlot = shortlistsByArchAndSlot[arch].orEmpty()
+            val evaluatedPool = ArrayList<CuratedStage2Result>()
+            val seenKeys = HashSet<String>()
+            val allCands = ArrayList<Stage1ShortlistTrio>()
+            for (slot in TempoSlotKind.values()) {
+                allCands.addAll(shortlistsBySlot[slot].orEmpty())
+            }
+            for (trio in allCands) {
+                val k = trio.slots.map { "${it.dex}:${it.member.fastMove}:${it.member.chargedMove1}:${it.member.chargedMove2}" }.sorted().joinToString("|")
+                if (!seenKeys.add(k)) continue
+                val staticBr = computeStaticCoreBr?.invoke(trio)
+                evaluatedPool.add(evaluateTrioDeepFogOfWar(trio, coreDist, priors, true, staticBr))
+            }
+            if (evaluatedPool.isEmpty()) {
+                results[arch] = TempoSlotKind.values().associateWith { null }
+                continue
+            }
+
+            val lockedInArch = ArrayList<CuratedStage2Result>(5)
+            val usedArchTrios = HashSet<String>()
+            var archOffMetaCount = 0
+
+            fun withinExposureCaps(c: CuratedStage2Result, slot: TempoSlotKind, strictCaps: Boolean): Boolean {
+                val tk = trioKeyFn(c.trio)
+                if (usedArchTrios.contains(tk)) return false
+                if (strictCaps && globalUsedUnorderedTrios.contains(tk)) return false
+                if (!strictCaps && globalUsedUnorderedTrios.contains(tk) && lockedInArch.any { it.trio.slots[0].dex == c.trio.slots[0].dex }) {
+                    return false
+                }
+                val nonFeatOff = c.trio.slots.count { !isFeatSlot(it) && it.metaTier != TempoSynthesisEngine.SpeciesMetaTier.STAPLE }
+                val nonFeatSpice = c.trio.slots.count { !isFeatSlot(it) && it.metaTier == TempoSynthesisEngine.SpeciesMetaTier.SPICE }
+                if (slot == TempoSlotKind.SPICE) {
+                    if (nonFeatOff < 1 || nonFeatOff > 2) return false
+                } else {
+                    if (nonFeatSpice > 0 || nonFeatOff > 1) return false
+                    if (strictCaps && nonFeatOff > 0 && archOffMetaCount >= 1) return false
+                }
+                for (s in c.trio.slots) {
+                    if (isFeatSlot(s)) continue
+                    val cnt = globalSpeciesCounts[s.dex] ?: 0
+                    if (s.metaTier == TempoSynthesisEngine.SpeciesMetaTier.STAPLE) {
+                        if (cnt >= if (strictCaps) 4 else 5) return false
+                    } else {
+                        if (cnt >= if (strictCaps) 2 else 3) return false
+                    }
+                }
+                return true
+            }
+
+            fun passesOverlap(c: CuratedStage2Result, maxSharedAllowed: Int): Boolean {
+                val effMax = if (featSet.size >= 2 && maxSharedAllowed < 2) 2 else maxSharedAllowed
+                for (prev in lockedInArch) {
+                    val shared = c.trio.slots.count { s -> prev.trio.slots.any { p -> p.dex == s.dex } }
+                    if (shared > effMax) return false
+                    if (shared == 2 && c.trio.slots[0].dex == prev.trio.slots[0].dex) return false
+                }
+                return true
+            }
+
+            fun commitWinner(chosen: CuratedStage2Result, isSpiceSlot: Boolean) {
+                lockedInArch.add(chosen)
+                usedArchTrios.add(trioKeyFn(chosen.trio))
+                globalUsedUnorderedTrios.add(trioKeyFn(chosen.trio))
+                for (s in chosen.trio.slots) {
+                    if (!isFeatSlot(s)) {
+                        globalSpeciesCounts[s.dex] = (globalSpeciesCounts[s.dex] ?: 0) + 1
+                        if (!isSpiceSlot && s.metaTier != TempoSynthesisEngine.SpeciesMetaTier.STAPLE) archOffMetaCount++
+                    }
+                }
+            }
+
+            val bestCands =
+                evaluatedPool.filter { withinExposureCaps(it, TempoSlotKind.BEST_OVERALL, true) }.maxByOrNull { it.sFinal }
+                    ?: evaluatedPool.filter { withinExposureCaps(it, TempoSlotKind.BEST_OVERALL, false) }.maxByOrNull { it.sFinal }
+                    ?: evaluatedPool.maxBy { it.sFinal }
+
+            val compBeat = 0.5 * bestCands.trio.zBeat + 0.5 * bestCands.psiBeat
+            val compPace = 0.5 * bestCands.trio.zPace + 0.5 * bestCands.psiPace
+            val compBulk = 0.5 * bestCands.trio.zBulk + 0.5 * bestCands.psiBulk
+            val maxTempo = maxOf(compBeat, compPace, compBulk)
+            val natBadge = if (maxTempo >= 0.65) {
+                when (maxTempo) {
+                    compPace -> "⚡ Pace"
+                    compBeat -> "⚔️ Beatdown"
+                    else -> "🛡️ Bulk"
+                }
+            } else null
+            val bestWinner = bestCands.copy(tempoBadge = natBadge)
+            commitWinner(bestWinner, false)
+
+            fun pickCuratedSlot(
+                slot: TempoSlotKind,
+                badge: String,
+                floorEv: Int,
+                scoreFn: (CuratedStage2Result) -> Double
+            ): CuratedStage2Result? {
+                fun search(strictCaps: Boolean, maxShared: Int, applyFloor: Boolean): CuratedStage2Result? {
+                    return evaluatedPool
+                        .filter { (!applyFloor || it.sFinal >= floorEv) && withinExposureCaps(it, slot, strictCaps) && passesOverlap(it, maxShared) }
+                        .maxByOrNull { scoreFn(it) }
+                }
+                val picked = search(true, 1, true)
+                    ?: search(true, 2, true)
+                    ?: search(true, 1, false)
+                    ?: search(true, 2, false)
+                    ?: search(false, 1, false)
+                    ?: search(false, 2, false)
+                    ?: evaluatedPool.filter { !usedArchTrios.contains(trioKeyFn(it.trio)) }.maxByOrNull { scoreFn(it) }
+                    ?: return null
+                val bounded = if (picked.sFinal > bestWinner.sFinal) picked.copy(sFinal = bestWinner.sFinal) else picked
+                val tagged = bounded.copy(tempoBadge = badge)
+                commitWinner(tagged, slot == TempoSlotKind.SPICE)
+                return tagged
+            }
+
+            val floorStandard = max(585, bestWinner.sFinal - 28)
+            val outMap = LinkedHashMap<TempoSlotKind, CuratedStage2Result?>()
+            outMap[TempoSlotKind.BEST_OVERALL] = bestWinner
+            outMap[TempoSlotKind.BEATDOWN] = pickCuratedSlot(TempoSlotKind.BEATDOWN, "⚔️ Beatdown", floorStandard) { it.sFinal + 20.0 * it.trio.zBeat + 15.0 * it.psiBeat }
+            outMap[TempoSlotKind.PACE] = pickCuratedSlot(TempoSlotKind.PACE, "⚡ Pace", floorStandard) { it.sFinal + 20.0 * it.trio.zPace + 15.0 * it.psiPace }
+            outMap[TempoSlotKind.BULK] = pickCuratedSlot(TempoSlotKind.BULK, "🛡️ Bulk", floorStandard) { it.sFinal + 20.0 * it.trio.zBulk + 15.0 * it.psiBulk }
+            outMap[TempoSlotKind.SPICE] = pickCuratedSlot(
+                TempoSlotKind.SPICE,
+                "🌶️ Spice Core-Breaker",
+                max(570, bestWinner.sFinal - 42)
+            ) {
+                val offC = it.trio.slots.count { s -> !isFeatSlot(s) && s.metaTier != TempoSynthesisEngine.SpeciesMetaTier.STAPLE }
+                val scbMean = (it.trio.slots[0].sCb + it.trio.slots[1].sCb + it.trio.slots[2].sCb) / 3.0
+                it.sFinal + (if (offC == 2) 22.0 else 0.0) + 0.08 * (scbMean - 500.0)
+            }
+            results[arch] = outMap
+        }
+        return results
+    }
+
     fun selectFourTempoSlotsForArchetype(
         shortlistsBySlot: Map<TempoSlotKind, List<Stage1ShortlistTrio>>,
         coreDist: EmpiricalCoreDistribution,
         priors: CoachOpponentPriors = DEFAULT_COACH_OPPONENT_PRIORS
     ): Map<TempoSlotKind, CuratedStage2Result?> {
-        val evaluated = ArrayList<CuratedStage2Result>()
-        val seenKeys = HashSet<String>()
-        val allCands = ArrayList<Stage1ShortlistTrio>()
-        for (slot in TempoSlotKind.values()) {
-            allCands.addAll(shortlistsBySlot[slot].orEmpty())
-        }
-        for (trio in allCands) {
-            val k = trio.slots.map { "${it.dex}:${it.member.fastMove}:${it.member.chargedMove1}:${it.member.chargedMove2}" }.sorted().joinToString("|")
-            if (!seenKeys.add(k)) continue
-            evaluated.add(evaluateTrioDeepFogOfWar(trio, coreDist, priors))
-        }
-        if (evaluated.isEmpty()) {
-            return TempoSlotKind.values().associateWith { null }
-        }
-
-        val minEv = evaluated.minOf { it.evDeep }
-        val spanEv = max(1e-3, evaluated.maxOf { it.evDeep } - minEv)
-        val usedSpeciesKeys = HashSet<String>()
-        fun speciesKey(r: CuratedStage2Result): String = r.trio.slots.map { it.dex }.sorted().joinToString(",")
-
-        val bestOverall = evaluated.maxBy { it.evDeep }
-        val compBeat = 0.5 * bestOverall.trio.zBeat + 0.5 * bestOverall.psiBeat
-        val compPace = 0.5 * bestOverall.trio.zPace + 0.5 * bestOverall.psiPace
-        val compBulk = 0.5 * bestOverall.trio.zBulk + 0.5 * bestOverall.psiBulk
-        val maxTempo = maxOf(compBeat, compPace, compBulk)
-        val natBadge = if (maxTempo >= 0.65) {
-            when (maxTempo) {
-                compPace -> "⚡ Pace"
-                compBeat -> "⚔️ Beatdown"
-                else -> "🛡️ Bulk"
-            }
-        } else null
-        usedSpeciesKeys.add(speciesKey(bestOverall))
-
-        fun pickTempo(badge: String, getComp: (CuratedStage2Result) -> Double): CuratedStage2Result {
-            fun scoreFn(e: CuratedStage2Result): Double = 0.55 * ((e.evDeep - minEv) / spanEv) + 0.45 * getComp(e)
-            val chosen = evaluated.filter { !usedSpeciesKeys.contains(speciesKey(it)) }.maxByOrNull { scoreFn(it) }
-                ?: evaluated.maxBy { scoreFn(it) }
-            usedSpeciesKeys.add(speciesKey(chosen))
-            return chosen.copy(tempoBadge = badge)
-        }
-
-        val outMap = LinkedHashMap<TempoSlotKind, CuratedStage2Result?>()
-        outMap[TempoSlotKind.BEST_OVERALL] = bestOverall.copy(tempoBadge = natBadge)
-        outMap[TempoSlotKind.BEATDOWN] = pickTempo("⚔️ Beatdown") { 0.5 * it.trio.zBeat + 0.5 * it.psiBeat }
-        outMap[TempoSlotKind.PACE] = pickTempo("⚡ Pace") { 0.5 * it.trio.zPace + 0.5 * it.psiPace }
-        outMap[TempoSlotKind.BULK] = pickTempo("🛡️ Bulk") { 0.5 * it.trio.zBulk + 0.5 * it.psiBulk }
-        return outMap
+        val arch = shortlistsBySlot[TempoSlotKind.BEST_OVERALL]?.firstOrNull()?.archetype
+            ?: shortlistsBySlot[TempoSlotKind.BEATDOWN]?.firstOrNull()?.archetype
+            ?: "ABC"
+        val emptyMap = TempoSlotKind.values().associateWith { emptyList<Stage1ShortlistTrio>() }
+        val combined = mapOf(
+            "ABC" to if (arch == "ABC") shortlistsBySlot else emptyMap,
+            "ABB" to if (arch == "ABB") shortlistsBySlot else emptyMap,
+            "DUO" to if (arch == "DUO") shortlistsBySlot else emptyMap
+        )
+        return selectCuratedSlotsAcrossArchetypes(combined, coreDist, priors)[arch].orEmpty()
     }
 
     fun analyzeMasterLeagueBestBuddy(

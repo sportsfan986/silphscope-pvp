@@ -1454,7 +1454,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                       backgroundColor: `rgba(${mkAccent2Rgb}, 0.12)`
                     }}
                   >
-                    v9.30 • Latest Release
+                    v9.31 • Latest Release
                   </span>
                 </div>
                 <p className="text-[11px] hidden sm:block" style={{ color: activeTheme.textSecondaryHex }}>
@@ -1699,7 +1699,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                         Download Android APK
                       </div>
                       <div className="text-[11px] font-medium text-slate-300">
-                        Instant 1-Click Direct Release (v9.30)
+                        Instant 1-Click Direct Release (v9.31)
                       </div>
                     </div>
                   </div>
@@ -2399,7 +2399,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                   style={{ backgroundColor: 'var(--mk-accent)', color: 'var(--mk-cta-text)' }}
                 >
                   <span>📱</span>
-                  <span>Download APK (v9.30)</span>
+                  <span>Download APK (v9.31)</span>
                 </a>
                 <button
                   type="button"
@@ -2828,7 +2828,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                     <li>📋 <strong>Auto Strategy Playbooks</strong> (all-time weighted toward your latest 25 battles) + <strong>📝 Custom Coach Notes</strong></li>
                     <li>🧭 <strong>Next-Set Playbook Cue &amp; Custom Note Synced</strong> onto Pre-Battle Common Leads</li>
                     <li>☁️ <strong>50 Rolling + 10 Starred Cloud DVR Replays (2 GB R2)</strong> + <strong>50 Local DVR (+10 ⭐)</strong></li>
-                    <li>🏆 <strong>All Limited, Mega &amp; Show 6 Specialty Cups</strong> + <strong>4 Curated Playstyle Slots / Arch (12 teams) + Alt Movesets</strong></li>
+                    <li>🏆 <strong>All Limited, Mega &amp; Show 6 Specialty Cups</strong> + <strong>5 Curated Playstyle Slots / Arch (15 teams: Best + Beatdown + Pace + Bulk + 🌶️ Spice) + Alt Movesets</strong></li>
                     <li>🏅 <strong>Includes Permanent Supporter Alumni Status</strong> &amp; P2 Priority Queue</li>
                   </ul>
                 </div>

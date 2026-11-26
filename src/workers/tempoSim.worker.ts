@@ -11,9 +11,9 @@ import {
   CoachOpponentPriors,
   DEFAULT_COACH_OPPONENT_PRIORS,
   analyzeMasterLeagueBestBuddy,
-  selectFourTempoSlotsForArchetype
+  selectCuratedSlotsAcrossArchetypes
 } from "../data/tempoTurnSimEngine";
-import { TeamArchetype, TeamMember, TempoSlotKind } from "../data/pokemonDb";
+import { TeamMember } from "../data/pokemonDb";
 
 export type TempoWorkerRequest =
   | {
@@ -43,11 +43,9 @@ ctx.onmessage = (ev: MessageEvent<TempoWorkerRequest>) => {
     if (msg.type === "SYNTHESIZE_TEMPO_TEAMS") {
       const s1 = synthesizeStage1Shortlists(msg.input);
       const priors = msg.priors || DEFAULT_COACH_OPPONENT_PRIORS;
-      const curated: Record<TeamArchetype, Record<TempoSlotKind, ReturnType<typeof selectFourTempoSlotsForArchetype>[TempoSlotKind]>> = {
-        ABC: selectFourTempoSlotsForArchetype(s1.shortlistsByArchAndSlot.ABC, s1.coreDist, priors),
-        ABB: selectFourTempoSlotsForArchetype(s1.shortlistsByArchAndSlot.ABB, s1.coreDist, priors),
-        DUO: selectFourTempoSlotsForArchetype(s1.shortlistsByArchAndSlot.DUO, s1.coreDist, priors)
-      };
+      const curated = selectCuratedSlotsAcrossArchetypes(s1.shortlistsByArchAndSlot, s1.coreDist, priors, {
+        featuredPokemon: msg.input.featuredPokemon
+      });
       ctx.postMessage({
         type: "SYNTHESIZE_TEMPO_TEAMS_RESULT",
         requestId: msg.requestId,

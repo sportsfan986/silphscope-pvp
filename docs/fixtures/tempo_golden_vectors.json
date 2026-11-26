@@ -35,5 +35,13 @@
     "raidHundoIvs": "15/15/15",
     "rank1Ivs": "0/14/15",
     "maxCp": 1500
+  },
+  "v931Boundaries": {
+    "abcRejectDoubleSteel": ["Groudon", "Zacian (Crowned)", "Dialga (Origin)"],
+    "abcAcceptZeroSharedWeaknessDark": ["Clodsire", "Drapion", "Mandibuzz"],
+    "nonDebuffLeadsNoHitAndRun": ["Primarina", "Groudon"],
+    "proMaxSlotsPerArch": 5,
+    "proTotalTrios": 15,
+    "maxOffMetaPerSpiceSlot": 2
   }
 }

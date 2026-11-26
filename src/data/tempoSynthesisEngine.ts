@@ -63,6 +63,8 @@ export interface MetaTargetWeight {
   rank: number;
 }
 
+export type SpeciesMetaTier = "STAPLE" | "BREAKER" | "SPICE";
+
 export interface Stage1CandidateNode {
   id: string;
   name: string;
@@ -71,6 +73,8 @@ export interface Stage1CandidateNode {
   isMega: boolean;
   isShadow: boolean;
   isAltMoveset: boolean;
+  metaRank: number;
+  metaTier: SpeciesMetaTier;
   standardFastMove: string;
   standardCharged1: string;
   standardCharged2: string;
@@ -379,7 +383,8 @@ export function buildStage1CandidatePool(input: Stage1SynthesisInput): {
   const normLeague = tempoCfg.league;
   const allowAltMovesets = Boolean(input.isProOrVip);
   const useRaidHundo = Boolean(input.useRaidHundoMegaIv);
-  const poolCap = Math.max(36, Math.min(90, input.candidatePoolLimit ?? 70));
+  const poolCap = Math.max(40, Math.min(110, input.candidatePoolLimit ?? 84));
+  const isMl = tempoCfg.isMasterLeague || tempoCfg.cpCap >= 10000;
   const gmHash = getActiveGamemasterRevisionHash();
 
   let rankingList = LIVE_RANKINGS_LIST[normLeague] || LIVE_RANKINGS_LIST[normLeague.toUpperCase()] || [];
@@ -388,23 +393,34 @@ export function buildStage1CandidatePool(input: Stage1SynthesisInput): {
   }
 
   const baseSpeciesNames = new Set<string>();
-  const addSpeciesCandidate = (rawName: string) => {
+  const metaRankByName = new Map<string, number>();
+  const recordRank = (canonName: string, rankVal: number) => {
+    const k = canonName.toLowerCase();
+    const prev = metaRankByName.get(k);
+    if (prev === undefined || rankVal < prev) metaRankByName.set(k, rankVal);
+  };
+  const addSpeciesCandidate = (rawName: string, rankHint?: number) => {
     const rec = getRecommendedMovesForPokemon(rawName, normLeague);
     if (!rec) return;
     const megaFlag = isMegaOrPrimalSpecies(rec.name);
     if (megaFlag && !tempoCfg.allowMegas) return;
     baseSpeciesNames.add(rec.name);
+    if (rankHint !== undefined) recordRank(rec.name, rankHint);
   };
 
-  for (const r of rankingList.slice(0, 95)) {
+  rankingList.slice(0, 95).forEach((r, idx) => {
     const dbMatch = Object.values(POKEMON_DATABASE).find(
       (p) => p.speciesId.toLowerCase() === r.speciesId.toLowerCase()
     );
-    if (dbMatch) addSpeciesCandidate(dbMatch.name);
-  }
-  for (const t of input.metaTargets.slice(0, 60)) {
-    addSpeciesCandidate(t.name);
-  }
+    if (dbMatch) {
+      addSpeciesCandidate(dbMatch.name, idx + 1);
+    } else {
+      addSpeciesCandidate(r.speciesId.replace(/_/g, " "), idx + 1);
+    }
+  });
+  input.metaTargets.slice(0, 85).forEach((t, idx) => {
+    addSpeciesCandidate(t.name, Math.min(t.rank || idx + 1, idx + 1));
+  });
   if (Array.isArray(input.featuredPokemon)) {
     for (const f of input.featuredPokemon) addSpeciesCandidate(f);
   }
@@ -579,6 +595,14 @@ export function buildStage1CandidatePool(input: Stage1SynthesisInput): {
         sCb += c.weight * Math.min(ra, rb);
       }
 
+      const metaRank = metaRankByName.get(rec.name.toLowerCase()) ?? metaRankByName.get(speciesName.toLowerCase()) ?? 999;
+      const metaTier: SpeciesMetaTier =
+        metaRank <= (isMl ? 25 : 45)
+          ? "STAPLE"
+          : metaRank <= (isMl ? 55 : 110)
+          ? "BREAKER"
+          : "SPICE";
+
       expandedNodes.push({
         id: `${rec.name}#${v.fast}/${v.c1}/${v.c2}`,
         name: rec.name,
@@ -587,6 +611,8 @@ export function buildStage1CandidatePool(input: Stage1SynthesisInput): {
         isMega,
         isShadow,
         isAltMoveset: v.isAlt,
+        metaRank,
+        metaTier,
         standardFastMove: scaledStd.fastMove,
         standardCharged1: scaledStd.chargedMove1,
         standardCharged2: scaledStd.chargedMove2,
@@ -608,24 +634,57 @@ export function buildStage1CandidatePool(input: Stage1SynthesisInput): {
     }
   }
 
-  // Min-Max Core-Breaker Pre-Filter: preserve top ~18% by S_CB alongside top flat EV nodes
-  const cbKeepCount = Math.max(8, Math.ceil(poolCap * 0.18));
-  const byCb = [...expandedNodes].sort((a, b) => b.sCb - a.sCb).slice(0, cbKeepCount);
-  const byEv = [...expandedNodes].sort((a, b) => b.metaEv1v1 - a.metaEv1v1);
+  // Min-Max Core-Breaker Pre-Filter + Tiered Staple Guarantee
   const keepMap = new Map<string, Stage1CandidateNode>();
+  const featSet = new Set((input.featuredPokemon || []).map((f) => f.toLowerCase()));
+  for (const n of expandedNodes) {
+    if (featSet.has(n.name.toLowerCase()) && !n.isAltMoveset) keepMap.set(n.id, n);
+  }
 
-  // Always retain featured requested Pokemon first
-  if (Array.isArray(input.featuredPokemon) && input.featuredPokemon.length > 0) {
-    const featSet = new Set(input.featuredPokemon.map((f) => f.toLowerCase()));
-    for (const n of expandedNodes) {
-      if (featSet.has(n.name.toLowerCase())) keepMap.set(n.id, n);
+  // Always retain Top-25 ML / Top-45 GL+UL ranked staples first
+  const stapleBudget = Math.min(poolCap, isMl ? 28 : 45);
+  const byEvAll = [...expandedNodes].sort((a, b) => b.metaEv1v1 - a.metaEv1v1);
+  let stapleSpeciesRetained = 0;
+  const seenStapleBase = new Set<string>();
+  for (const n of byEvAll) {
+    if (n.metaTier !== "STAPLE" || n.isAltMoveset) continue;
+    if (!seenStapleBase.has(n.baseKey)) {
+      seenStapleBase.add(n.baseKey);
+      keepMap.set(n.id, n);
+      stapleSpeciesRetained++;
+      if (stapleSpeciesRetained >= stapleBudget) break;
     }
   }
+
+  // Inject bounded off-meta (<=22%) / deep-spice (<=15%) Core-Breakers sorted by S_CB
+  const offMetaPoolCap = Math.max(4, Math.ceil(poolCap * 0.22));
+  const spicePoolCap = Math.max(2, Math.ceil(poolCap * 0.15));
+  let offMetaCount = Array.from(keepMap.values()).filter((x) => x.metaTier !== "STAPLE" && !x.isAltMoveset).length;
+  let spiceCount = Array.from(keepMap.values()).filter((x) => x.metaTier === "SPICE" && !x.isAltMoveset).length;
+  const byCb = [...expandedNodes].sort((a, b) => b.sCb - a.sCb);
   for (const n of byCb) {
-    if (keepMap.size < poolCap) keepMap.set(n.id, n);
+    if (keepMap.size >= poolCap || offMetaCount >= offMetaPoolCap) break;
+    if (keepMap.has(n.id) || n.isAltMoveset || n.metaTier === "STAPLE") continue;
+    if (n.metaTier === "SPICE" && spiceCount >= spicePoolCap) continue;
+    keepMap.set(n.id, n);
+    offMetaCount++;
+    if (n.metaTier === "SPICE") spiceCount++;
   }
-  for (const n of byEv) {
-    if (keepMap.size < poolCap) keepMap.set(n.id, n);
+
+  for (const n of byEvAll) {
+    if (keepMap.size >= poolCap) break;
+    if (keepMap.has(n.id)) continue;
+    if (!n.isAltMoveset && n.metaTier !== "STAPLE") {
+      if (offMetaCount >= offMetaPoolCap) continue;
+      if (n.metaTier === "SPICE" && spiceCount >= spicePoolCap) continue;
+      offMetaCount++;
+      if (n.metaTier === "SPICE") spiceCount++;
+    }
+    keepMap.set(n.id, n);
+  }
+  for (const n of byEvAll) {
+    if (keepMap.size >= poolCap) break;
+    keepMap.set(n.id, n);
   }
 
   const pruned = Array.from(keepMap.values());
@@ -652,12 +711,116 @@ function getPairRating(a: Stage1CandidateNode, oppName: string, sUser: 0 | 1 | 2
   return r.r11;
 }
 
+function sharedTypeCount(a: Stage1CandidateNode, b: Stage1CandidateNode): number {
+  let c = 0;
+  for (const t of a.types) {
+    if (b.types.includes(t)) c++;
+  }
+  return c;
+}
+
+function sharedWeaknessesList(a: Stage1CandidateNode, b: Stage1CandidateNode): string[] {
+  const out: string[] = [];
+  for (const w of a.weaknesses) {
+    if (b.weaknesses.has(w)) out.push(w);
+  }
+  return out;
+}
+
+export function isValidAbcStructure(
+  lead: Stage1CandidateNode,
+  swap: Stage1CandidateNode,
+  closer: Stage1CandidateNode
+): boolean {
+  const shBC = sharedWeaknessesList(swap, closer);
+  if (shBC.length > 0) return false;
+
+  const shAB = sharedWeaknessesList(lead, swap);
+  const shAC = sharedWeaknessesList(lead, closer);
+  if (shAB.length > 1 || shAC.length > 1) return false;
+
+  for (const w of shAB) {
+    if (closer.weaknesses.has(w) || getTypeMultiplier(w, closer.types) > 0.65) return false;
+  }
+  for (const w of shAC) {
+    if (swap.weaknesses.has(w) || getTypeMultiplier(w, swap.types) > 0.65) return false;
+  }
+
+  let sharedTypePairs = 0;
+  if (sharedTypeCount(lead, swap) > 0) {
+    if (shAB.length > 0) return false;
+    sharedTypePairs++;
+  }
+  if (sharedTypeCount(lead, closer) > 0) {
+    if (shAC.length > 0) return false;
+    sharedTypePairs++;
+  }
+  if (sharedTypeCount(swap, closer) > 0) {
+    if (shBC.length > 0) return false;
+    sharedTypePairs++;
+  }
+  return sharedTypePairs <= 1;
+}
+
+export function isValidAbbStructure(
+  lead: Stage1CandidateNode,
+  back1: Stage1CandidateNode,
+  back2: Stage1CandidateNode,
+  targets: MetaTargetWeight[]
+): boolean {
+  const shBC = sharedWeaknessesList(back1, back2);
+  if (shBC.length === 0) return false;
+  for (const w of shBC) {
+    if (!lead.weaknesses.has(w) && getTypeMultiplier(w, lead.types) <= 0.65) return true;
+    const beatsCounterThreat = targets.slice(0, 20).some((t) => {
+      const sp = findPokemonByName(t.name);
+      return Boolean(sp && sp.types.includes(w) && getPairRating(lead, t.name, 1, 1) >= 525);
+    });
+    if (!lead.weaknesses.has(w) && beatsCounterThreat) return true;
+  }
+  return false;
+}
+
+export function isValidDuoStructure(
+  core1: Stage1CandidateNode,
+  pivot: Stage1CandidateNode,
+  core2: Stage1CandidateNode,
+  targets: MetaTargetWeight[]
+): boolean {
+  const top20 = targets.slice(0, 20);
+  let c1Losses = 0;
+  let c1Covered = 0;
+  let c2Losses = 0;
+  let c2Covered = 0;
+  for (const t of top20) {
+    const r1 = getPairRating(core1, t.name, 1, 1);
+    const r2 = getPairRating(core2, t.name, 1, 1);
+    if (r1 < 485) {
+      c1Losses++;
+      if (r2 >= 515) c1Covered++;
+    }
+    if (r2 < 485) {
+      c2Losses++;
+      if (r1 >= 515) c2Covered++;
+    }
+  }
+  const totalLosses = c1Losses + c2Losses;
+  if (totalLosses > 0) {
+    const combinedCov = (c1Covered + c2Covered) / totalLosses;
+    const cov1 = c1Losses > 0 ? c1Covered / c1Losses : 1.0;
+    const cov2 = c2Losses > 0 ? c2Covered / c2Losses : 1.0;
+    if (combinedCov < 0.6 || Math.min(cov1, cov2) < 0.45) return false;
+  }
+  const shP1 = sharedWeaknessesList(pivot, core1);
+  const shP2 = sharedWeaknessesList(pivot, core2);
+  for (const w of shP1) {
+    if (shP2.includes(w)) return false;
+  }
+  return shP1.length === 0 || shP2.length === 0;
+}
+
 /**
- * Generates Stage 1 shortlists (top K = 4 trios per (archetype, tempoSlot)) enforcing:
- * - Pokédex uniqueness (`dex(A) != dex(B) != dex(C)`)
- * - Mega rules (`allowMegas`, `requireMega`, max 1 Mega)
- * - Archetype structural alignment (`ABC`, `ABB`, `DUO`)
- * - Featured Pokemon inclusion (when provided)
+ * Generates Stage 1 shortlists (top K = 14 trios per (archetype, tempoSlot in BEST_OVERALL..SPICE)).
  */
 export function synthesizeStage1Shortlists(
   input: Stage1SynthesisInput
@@ -671,18 +834,52 @@ export function synthesizeStage1Shortlists(
   const tempoCfg = resolveLeagueTempoConfig(input.league);
   const normLeague = tempoCfg.league;
   const archetypes: TeamArchetype[] = input.archetypes?.length ? input.archetypes : ["ABC", "ABB", "DUO"];
-  const slots: TempoSlotKind[] = ["BEST_OVERALL", "BEATDOWN", "PACE", "BULK"];
-  const keepK = Math.max(1, Math.min(6, input.shortlistPerSlot ?? 4));
+  const slots: TempoSlotKind[] = ["BEST_OVERALL", "BEATDOWN", "PACE", "BULK", "SPICE"];
+  const keepK = Math.max(1, Math.min(18, input.shortlistPerSlot ?? 14));
   const featuredLower = (input.featuredPokemon || []).map((f) => f.trim().toLowerCase()).filter(Boolean);
+  const isFeaturedNode = (n: Stage1CandidateNode): boolean =>
+    featuredLower.some((f) => n.name.toLowerCase() === f || n.baseKey === f);
 
-  // Deduplicate species to top-25 leads/anchors to keep trio search sub-5ms
-  const topNodes = [...nodes].sort((a, b) => b.metaEv1v1 - a.metaEv1v1).slice(0, 32);
+  // Select up to 38 distinct species (Featured + up to 28 STAPLE + up to 10 top S_CB BREAKER/SPICE), keeping <= 48 nodes total
+  const chosenSpeciesNodes: Stage1CandidateNode[] = [];
+  const addedBaseKeys = new Set<string>();
+  const addSpeciesGroup = (stdNode: Stage1CandidateNode) => {
+    addedBaseKeys.add(stdNode.baseKey);
+    chosenSpeciesNodes.push(stdNode);
+    if (chosenSpeciesNodes.length < 48) {
+      const bestAlt = nodes
+        .filter((x) => x.baseKey === stdNode.baseKey && x.isAltMoveset)
+        .sort((a, b) => b.metaEv1v1 - a.metaEv1v1)[0];
+      if (bestAlt) chosenSpeciesNodes.push(bestAlt);
+    }
+  };
+
+  for (const n of nodes.filter((x) => !x.isAltMoveset && isFeaturedNode(x))) {
+    if (!addedBaseKeys.has(n.baseKey)) addSpeciesGroup(n);
+  }
+  let stapleAdded = 0;
+  for (const n of nodes.filter((x) => !x.isAltMoveset && x.metaTier === "STAPLE").sort((a, b) => a.metaRank - b.metaRank || b.metaEv1v1 - a.metaEv1v1)) {
+    if (stapleAdded >= 28) break;
+    if (!addedBaseKeys.has(n.baseKey)) {
+      addSpeciesGroup(n);
+      stapleAdded++;
+    }
+  }
+  let offMetaAdded = 0;
+  for (const n of nodes.filter((x) => !x.isAltMoveset && x.metaTier !== "STAPLE").sort((a, b) => b.sCb - a.sCb)) {
+    if (offMetaAdded >= 10 || addedBaseKeys.size >= 38) break;
+    if (!addedBaseKeys.has(n.baseKey)) {
+      addSpeciesGroup(n);
+      offMetaAdded++;
+    }
+  }
+  const topNodes = chosenSpeciesNodes.slice(0, 48);
   const allTargets = input.metaTargets.slice(0, 25);
 
   const shortlistsByArchAndSlot: Record<TeamArchetype, Record<TempoSlotKind, Stage1ShortlistTrio[]>> = {
-    ABC: { BEST_OVERALL: [], BEATDOWN: [], PACE: [], BULK: [] },
-    ABB: { BEST_OVERALL: [], BEATDOWN: [], PACE: [], BULK: [] },
-    DUO: { BEST_OVERALL: [], BEATDOWN: [], PACE: [], BULK: [] }
+    ABC: { BEST_OVERALL: [], BEATDOWN: [], PACE: [], BULK: [], SPICE: [] },
+    ABB: { BEST_OVERALL: [], BEATDOWN: [], PACE: [], BULK: [], SPICE: [] },
+    DUO: { BEST_OVERALL: [], BEATDOWN: [], PACE: [], BULK: [], SPICE: [] }
   };
 
   for (let i = 0; i < topNodes.length; i++) {
@@ -707,17 +904,15 @@ export function synthesizeStage1Shortlists(
           if (!hasAll) continue;
         }
 
-        // Order best [lead, swap, closer] per archetype
-        const sharedBC = Array.from(b.weaknesses).filter((w) => c.weaknesses.has(w));
-        const sharedAC = Array.from(a.weaknesses).filter((w) => c.weaknesses.has(w));
-        const sharedAB = Array.from(a.weaknesses).filter((w) => b.weaknesses.has(w));
-        const maxShared = Math.max(sharedBC.length, sharedAC.length, sharedAB.length);
+        const nonFeatOffMeta = triple.filter((n) => !isFeaturedNode(n) && n.metaTier !== "STAPLE").length;
+        const nonFeatSpice = triple.filter((n) => !isFeaturedNode(n) && n.metaTier === "SPICE").length;
+        if (nonFeatOffMeta > 2) continue;
 
         const zBeatTrio = (a.zBeat + b.zBeat + c.zBeat) / 3;
         const zPaceTrio = (a.zPace + b.zPace + c.zPace) / 3;
         const zBulkTrio = (a.zBulk + b.zBulk + c.zBulk) / 3;
+        const sCbTrio = (a.sCb + b.sCb + c.sCb) / 3;
 
-        // Evaluate expected shield-adjusted matchup coverage over all 25 meta targets
         let teamEv = 0;
         let wTotal = 0;
         let weakCoveragePenalty = 0;
@@ -735,49 +930,79 @@ export function synthesizeStage1Shortlists(
         const normPenalty = wTotal > 0 ? weakCoveragePenalty / wTotal : 0;
         const baseScore = normEv - 0.55 * normPenalty;
 
+        const perms: Array<[Stage1CandidateNode, Stage1CandidateNode, Stage1CandidateNode]> = [
+          [a, b, c],
+          [b, a, c],
+          [c, a, b]
+        ];
+
         for (const arch of archetypes) {
-          let leadNode = a;
-          let back1 = b;
-          let back2 = c;
+          let chosenOrder: [Stage1CandidateNode, Stage1CandidateNode, Stage1CandidateNode] | null = null;
 
           if (arch === "ABB") {
-            if (maxShared === 0) continue;
-            // Put the single "A" counter in Lead; put stronger swap of BB in Slot 2
-            if (sharedAC.length === maxShared) {
-              leadNode = b; back1 = a; back2 = c;
-            } else if (sharedAB.length === maxShared) {
-              leadNode = c; back1 = a; back2 = b;
-            }
-            // Enforce Slot-2 safe swap by 0v1+1v1 stability
-            if (back2.metaEv1v1 > back1.metaEv1v1 + 12) {
-              const tmp = back1; back1 = back2; back2 = tmp;
+            let bestLeadScore = -1e9;
+            for (const [leadCand, o1, o2] of perms) {
+              let b1 = o1;
+              let b2 = o2;
+              if (b2.metaEv1v1 > b1.metaEv1v1 + 12) {
+                b1 = o2; b2 = o1;
+              }
+              if (isValidAbbStructure(leadCand, b1, b2, allTargets)) {
+                const s = leadCand.metaEv1v1 + 0.3 * b1.metaEv1v1;
+                if (s > bestLeadScore) {
+                  bestLeadScore = s;
+                  chosenOrder = [leadCand, b1, b2];
+                }
+              }
             }
           } else if (arch === "ABC") {
-            // Balanced coverage -> penalize heavy triple/double overlap
-            if (sharedAB.length + sharedBC.length + sharedAC.length >= 6) continue;
-            const ordered = [...triple].sort((x, y) => y.metaEv1v1 - x.metaEv1v1);
-            leadNode = ordered[0];
-            back1 = ordered[1];
-            back2 = ordered[2];
+            let bestAbcScore = -1e9;
+            for (const [leadCand, o1, o2] of perms) {
+              const b1 = o1.metaEv1v1 >= o2.metaEv1v1 - 12 ? o1 : o2;
+              const b2 = b1 === o1 ? o2 : o1;
+              if (isValidAbcStructure(leadCand, b1, b2)) {
+                const s = leadCand.metaEv1v1 + 0.25 * b1.metaEv1v1;
+                if (s > bestAbcScore) {
+                  bestAbcScore = s;
+                  chosenOrder = [leadCand, b1, b2];
+                }
+              }
+            }
           } else {
-            // DUO (Yin & Yang core A/C with complementary pivot Slot 2)
-            const ordered = [...triple].sort((x, y) => y.metaEv1v1 - x.metaEv1v1);
-            leadNode = ordered[0];
-            back2 = ordered[1];
-            back1 = ordered[2];
+            let bestDuoScore = -1e9;
+            for (const [pivotCand, o1, o2] of perms) {
+              const c1 = o1.metaEv1v1 >= o2.metaEv1v1 ? o1 : o2;
+              const c2 = c1 === o1 ? o2 : o1;
+              if (isValidDuoStructure(c1, pivotCand, c2, allTargets)) {
+                const s = c1.metaEv1v1 + 0.35 * c2.metaEv1v1 + 0.2 * pivotCand.metaEv1v1;
+                if (s > bestDuoScore) {
+                  bestDuoScore = s;
+                  chosenOrder = [c1, pivotCand, c2];
+                }
+              }
+            }
           }
+          if (!chosenOrder) continue;
 
+          const [leadNode, back1, back2] = chosenOrder;
           for (const tempoSlot of slots) {
-            const tempoBonus =
-              tempoSlot === "BEST_OVERALL"
-                ? 0
-                : tempoSlot === "BEATDOWN"
-                ? 95 * zBeatTrio
-                : tempoSlot === "PACE"
-                ? 95 * zPaceTrio
-                : 95 * zBulkTrio;
+            if (tempoSlot === "SPICE") {
+              if (nonFeatOffMeta < 1 || nonFeatOffMeta > 2) continue;
+            } else {
+              if (nonFeatSpice > 0 || nonFeatOffMeta > 1) continue;
+            }
 
-            const score = baseScore + tempoBonus;
+            const score =
+              tempoSlot === "BEST_OVERALL"
+                ? baseScore
+                : tempoSlot === "BEATDOWN"
+                ? baseScore + 95 * zBeatTrio
+                : tempoSlot === "PACE"
+                ? baseScore + 95 * zPaceTrio
+                : tempoSlot === "BULK"
+                ? baseScore + 95 * zBulkTrio
+                : 0.55 * baseScore + 0.45 * sCbTrio + (nonFeatOffMeta === 2 ? 45 : 0);
+
             const candidate: Stage1ShortlistTrio = {
               id: `${arch}-${tempoSlot}-${leadNode.id}-${back1.id}-${back2.id}`,
               archetype: arch,
@@ -805,7 +1030,6 @@ export function synthesizeStage1Shortlists(
     }
   }
 
-  // Deduplicate species sets inside each bucket down to keepK
   for (const arch of archetypes) {
     for (const s of slots) {
       const seenTrios = new Set<string>();

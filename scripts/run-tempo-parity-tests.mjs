@@ -119,7 +119,68 @@ try {
   );
   assert.ok(megaHundo.cp <= ms.maxCp, `Mega Raid Hundo CP (${megaHundo.cp}) must respect cup cap ${ms.maxCp}`);
 
-  console.log("[PASS] All 7 TypeScript Tempo Golden Parity vectors passed!");
+  // 8. v9.31 ABC vs ABB Structural Boundaries (zero shared SE weakness on ABC backline)
+  const weakSetOf = (spName) => {
+    const meta = engine.findPokemonByName(spName);
+    const types = meta?.types || [];
+    const ALL_18 = ["normal", "fire", "water", "electric", "grass", "ice", "fighting", "poison", "ground", "flying", "psychic", "bug", "rock", "ghost", "dragon", "dark", "steel", "fairy"];
+    return ALL_18.filter((atk) => engine.getTypeMultiplier(atk, types) > 1.1);
+  };
+  const mlPro = engine.generateAntiMetaTeamOptions("MASTER LEAGUE", [], [], undefined, null, 2200, { isProOrVip: true });
+  const glPro = engine.generateAntiMetaTeamOptions("GREAT LEAGUE", [], [], undefined, null, 2200, { isProOrVip: true });
+  for (const res of [mlPro, glPro]) {
+    for (const abc of res.top5AbcTeams) {
+      const wB = weakSetOf(abc.pokemon[1].name);
+      const wC = weakSetOf(abc.pokemon[2].name);
+      const sharedBc = wB.filter((t) => wC.includes(t));
+      assert.equal(sharedBc.length, 0, `ABC ${abc.pokemon.map((p) => p.name).join("/")} must not share backline weakness (${sharedBc.join(",")})`);
+    }
+    for (const abb of res.top5AbbTeams) {
+      assert.ok(abb.sharedWeaknesses.length >= 1, `ABB ${abb.pokemon.map((p) => p.name).join("/")} must have >=1 shared backline weakness`);
+    }
+  }
+
+  // 9. v9.31 5-Slot / Arch & Unordered Trio Disjointness Across 15 ML Teams
+  assert.equal(mlPro.top5AbcTeams.length, 5, "ML Pro must emit 5 ABC slots");
+  assert.equal(mlPro.top5AbbTeams.length, 5, "ML Pro must emit 5 ABB slots");
+  assert.equal(mlPro.top5DuoTeams.length, 5, "ML Pro must emit 5 DUO slots");
+  const mlSlots = new Set(mlPro.top5AbcTeams.map((t) => t.tempoSlot));
+  for (const reqSlot of ["BEST_OVERALL", "BEATDOWN", "PACE", "BULK", "SPICE"]) {
+    assert.ok(mlSlots.has(reqSlot), `ML Pro ABC missing slot ${reqSlot}`);
+  }
+  const mlAll15 = [...mlPro.top5AbcTeams, ...mlPro.top5AbbTeams, ...mlPro.top5DuoTeams];
+  const unorderedMl = new Set(mlAll15.map((t) => t.pokemon.map((p) => p.name.toLowerCase()).sort().join("|")));
+  assert.ok(unorderedMl.size >= 12, `Expected >=12 unique unordered ML trios across 15 cards, got ${unorderedMl.size}`);
+
+  // 10. v9.31 4-Gate HIT_AND_RUN Self-Debuff Check
+  const primLead = engine.packCombatantForLeague(
+    { id: "prim", name: "Primarina", cp: 3618, fastMove: "Waterfall", chargedMove1: "Hydro Cannon", chargedMove2: "Moonblast", ivs: "15/15/15" },
+    "MASTER LEAGUE"
+  );
+  const grLead = engine.packCombatantForLeague(
+    { id: "gr", name: "Groudon", cp: 4652, fastMove: "Mud Shot", chargedMove1: "Precipice Blades", chargedMove2: "Fire Punch", ivs: "15/15/15" },
+    "MASTER LEAGUE"
+  );
+  const zacLead = engine.packCombatantForLeague(
+    { id: "zac", name: "Zacian (Crowned)", cp: 4658, fastMove: "Metal Claw", chargedMove1: "Behemoth Blade", chargedMove2: "Close Combat", ivs: "15/15/15" },
+    "MASTER LEAGUE"
+  );
+  assert.equal(engine.rollout3v3ZeroGc([primLead, lv50, lv50], [lv50, lv50, lv50], "HIT_AND_RUN", 1).rating, 0, "Primarina lacks self-debuff nuke for HIT_AND_RUN");
+  assert.equal(engine.rollout3v3ZeroGc([grLead, lv50, lv50], [lv50, lv50, lv50], "HIT_AND_RUN", 1).rating, 0, "Groudon lacks self-debuff nuke for HIT_AND_RUN");
+  assert.ok(engine.rollout3v3ZeroGc([zacLead, lv50, lv50], [lv50, lv50, lv50], "HIT_AND_RUN", 1).rating > 0, "Zacian w/ Close Combat must be eligible for HIT_AND_RUN");
+
+  // 11. v9.31 Calibrated sFinal Monotonicity (Slot 1 >= Slots 2..5) & Sim Win %
+  for (const res of [mlPro, glPro]) {
+    for (const archList of [res.top5AbcTeams, res.top5AbbTeams, res.top5DuoTeams]) {
+      const topBr = archList[0].machineAggBr;
+      for (const item of archList) {
+        assert.ok(topBr >= item.machineAggBr, `Best Overall BR (${topBr}) must be >= ${item.tempoSlot} (${item.machineAggBr})`);
+        assert.ok(item.simWinPct > 0 && item.simWinPct < 100, `Expected valid simWinPct on ${item.id}, got ${item.simWinPct}`);
+      }
+    }
+  }
+
+  console.log("[PASS] All 11 TypeScript Tempo Golden Parity vectors passed!");
 } finally {
   if (fs.existsSync(outBundle)) fs.unlinkSync(outBundle);
 }

@@ -42,12 +42,36 @@ export interface CoachOpponentPriors {
   pOppShieldNuke: number;
   pOppShieldBait: number;
   maxBaitRisk: number;
+  shieldBias?: number;
+  wDmgFracHp?: number;
+  wRawDmgFrac?: number;
+  wIsLethal?: number;
+  wHas2Shields?: number;
+  wIsBait?: number;
+  wOppEnergyReady?: number;
+  baitRateWithShields?: number;
+  nukeRateNoShields?: number;
+  counterSwapBrDropMedian?: number;
+  oppCatchAttemptRate?: number;
+  oppOptimalTimingRate?: number;
 }
 
 export const DEFAULT_COACH_OPPONENT_PRIORS: CoachOpponentPriors = {
   pOppShieldNuke: 0.72,
   pOppShieldBait: 0.35,
-  maxBaitRisk: 0.5
+  maxBaitRisk: 0.5,
+  shieldBias: -1.2194,
+  wDmgFracHp: 0.5331,
+  wRawDmgFrac: 0.3809,
+  wIsLethal: 0.7661,
+  wHas2Shields: 0.2358,
+  wIsBait: -0.4565,
+  wOppEnergyReady: 0.2695,
+  baitRateWithShields: 0.728,
+  nukeRateNoShields: 0.35,
+  counterSwapBrDropMedian: 100,
+  oppCatchAttemptRate: 0.091,
+  oppOptimalTimingRate: 0.92
 };
 
 export interface PackedCombatant {
@@ -83,6 +107,9 @@ export interface Sim3v3Telemetry {
 export interface CuratedStage2Result {
   trio: Stage1ShortlistTrio;
   evDeep: number;
+  sFinal: number;
+  simWinPct: number;
+  rawMatrixCoreBr: number;
   psiBeat: number;
   psiPace: number;
   psiBulk: number;
@@ -243,9 +270,162 @@ function getChargedTypeMultiplier(atk: PackedCombatant, def: PackedCombatant, mo
   return getTypeMultiplier(atk.cMoveTypes[moveIdx] || atk.types[0] || "normal", def.types);
 }
 
+function findSelfDebuffMoveIdx(mon: PackedCombatant): number {
+  let bestIdx = -1;
+  let bestPwr = -1;
+  for (let m = 0; m < 3; m++) {
+    if (
+      mon.cMovePower[m] > 0 &&
+      (mon.cSelfAtk[m] <= -1 || mon.cSelfDef[m] <= -1) &&
+      mon.cBuffChance[m] >= 0.5
+    ) {
+      const pwr = mon.cMovePower[m] * mon.cMoveTypeMult[m];
+      if (pwr > bestPwr) {
+        bestPwr = pwr;
+        bestIdx = m;
+      }
+    }
+  }
+  return bestIdx;
+}
+
+function hasNonDebuffChargedMove(mon: PackedCombatant): boolean {
+  for (let m = 0; m < 3; m++) {
+    if (
+      mon.cMovePower[m] > 0 &&
+      !(mon.cSelfAtk[m] <= -1 || mon.cSelfDef[m] <= -1)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function scoreHeadToHeadZeroGc(
+  cand: PackedCombatant,
+  foe: PackedCombatant,
+  candHp: number,
+  foeHp: number
+): number {
+  const fEff = getFastTypeMultiplier(cand, foe);
+  const oEff = getFastTypeMultiplier(foe, cand);
+  const fDpt = fastDamageScalar(cand, foe, 0, 0, fEff) / Math.max(1, cand.fastTurns);
+  const oDpt = fastDamageScalar(foe, cand, 0, 0, oEff) / Math.max(1, foe.fastTurns);
+  let bestNuke = 0;
+  for (let m = 0; m < 3; m++) {
+    if (cand.cMovePower[m] > 0) {
+      const d = chargedDamageScalar(cand, foe, m, 0, 0, getChargedTypeMultiplier(cand, foe, m));
+      const dps = (d / Math.max(35, cand.cMoveCost[m])) * cand.fastEnergyGain / Math.max(1, cand.fastTurns);
+      if (dps > bestNuke) bestNuke = dps;
+    }
+  }
+  let foeNuke = 0;
+  for (let m = 0; m < 3; m++) {
+    if (foe.cMovePower[m] > 0) {
+      const d = chargedDamageScalar(foe, cand, m, 0, 0, getChargedTypeMultiplier(foe, cand, m));
+      const dps = (d / Math.max(35, foe.cMoveCost[m])) * foe.fastEnergyGain / Math.max(1, foe.fastTurns);
+      if (dps > foeNuke) foeNuke = dps;
+    }
+  }
+  const myTtk = foeHp / Math.max(0.5, fDpt + bestNuke * 0.8);
+  const foeTtk = candHp / Math.max(0.5, oDpt + foeNuke * 0.8);
+  return 500 + ((foeTtk - myTtk) / Math.max(1, foeTtk + myTtk)) * 350;
+}
+
+function shouldShieldLogisticZeroGc(
+  dmg: number,
+  defHpCur: number,
+  defMaxHp: number,
+  defShields: number,
+  mvCost: number,
+  oppReadyEn: number,
+  priors: CoachOpponentPriors
+): boolean {
+  if (defShields <= 0) return false;
+  const dmgFracHp = dmg / Math.max(1, defHpCur);
+  const rawDmgFrac = dmg / Math.max(1, defMaxHp);
+  const isLethal = dmg >= defHpCur ? 1 : 0;
+  if (isLethal === 1 && dmgFracHp >= 0.95 && oppReadyEn >= 30) return true;
+  const effThreat = dmgFracHp;
+  if (effThreat >= priors.maxBaitRisk && rawDmgFrac >= 0.36 && priors.pOppShieldNuke >= 0.55) return true;
+
+  const has2 = defShields >= 2 ? 1 : 0;
+  const isBait = mvCost <= 45 && rawDmgFrac < 0.45 ? 1 : 0;
+  const eReady = oppReadyEn >= 35 ? 1 : 0;
+  const nukeAdj = (priors.pOppShieldNuke - 0.72) * 1.4;
+  const z =
+    (priors.shieldBias ?? -1.2194) +
+    nukeAdj +
+    (priors.wDmgFracHp ?? 0.5331) * dmgFracHp +
+    (priors.wRawDmgFrac ?? 0.3809) * rawDmgFrac +
+    (priors.wIsLethal ?? 0.7661) * isLethal +
+    (priors.wHas2Shields ?? 0.2358) * has2 +
+    (priors.wIsBait ?? -0.4565) * isBait +
+    (priors.wOppEnergyReady ?? 0.2695) * eReady;
+  const p = 1 / (1 + Math.exp(-z));
+  return p >= 0.48;
+}
+
+function selectMoveZeroGc(
+  atk: PackedCombatant,
+  def: PackedCombatant,
+  atkEn: number,
+  atkHpCur: number,
+  atkStg: number,
+  defStg: number,
+  defHpCur: number,
+  defShields: number,
+  priors: CoachOpponentPriors
+): { moveIdx: number; dmg: number } {
+  let bestIdx = -1;
+  let bestDmg = -1;
+  let cheapestIdx = -1;
+  let cheapestCost = 999;
+  let cheapestDmg = 0;
+  let nukeCost = 0;
+
+  for (let m = 0; m < 3; m++) {
+    if (atk.cMovePower[m] <= 0) continue;
+    const cost = atk.cMoveCost[m];
+    const d = chargedDamageScalar(atk, def, m, atkStg, defStg, getChargedTypeMultiplier(atk, def, m));
+    if (cost > nukeCost) nukeCost = cost;
+    if (cost < cheapestCost) {
+      cheapestCost = cost;
+      cheapestIdx = m;
+      cheapestDmg = d;
+    }
+    if (atkEn >= cost && d > bestDmg) {
+      bestDmg = d;
+      bestIdx = m;
+    }
+  }
+
+  if (bestIdx < 0) return { moveIdx: -1, dmg: -1 };
+  const baitRate = priors.baitRateWithShields ?? 0.728;
+  if (
+    defShields > 0 &&
+    baitRate >= 0.55 &&
+    cheapestIdx >= 0 &&
+    cheapestCost < nukeCost &&
+    nukeCost - cheapestCost <= 30 &&
+    atkEn >= cheapestCost
+  ) {
+    if (atkEn >= nukeCost) {
+      return { moveIdx: cheapestIdx, dmg: cheapestDmg };
+    }
+    if (cheapestDmg >= defHpCur || atkHpCur * 5 <= atk.maxHp) {
+      return { moveIdx: bestIdx, dmg: bestDmg };
+    }
+    // Wait until nuke energy to bluff bait when healthy and fast energy supports it
+    return { moveIdx: -1, dmg: -1 };
+  }
+  return { moveIdx: bestIdx, dmg: bestDmg };
+}
+
 /**
  * Deterministic Zero-GC 3v3 turn rollout.
- * Uses pre-allocated flat `branchIntScratch` when evaluating 1 fractional buff split (`branchDepth === 0`).
+ * Supports Level 2A (logistic shield, bait/nuke, optimal timing, 2-turn opponent counter-swap, HIT_AND_RUN gates)
+ * and Level 2B (adversarial sacrificial swap-catch via scalar `catchAttemptResistorSlot`).
  */
 export function rollout3v3ZeroGc(
   myTeam: [PackedCombatant, PackedCombatant, PackedCombatant],
@@ -256,7 +436,8 @@ export function rollout3v3ZeroGc(
   startTurnOverride: number = 0,
   branchDepth: number = 0,
   initialOverride?: Int16Array | null,
-  cmpOrderOverride: -1 | 0 | 1 = 0
+  cmpOrderOverride: -1 | 0 | 1 = 0,
+  catchAttemptResistorSlot: number = -1
 ): Sim3v3Telemetry {
   let myHp0 = initialOverride ? initialOverride[0] : myTeam[0].maxHp;
   let myHp1 = initialOverride ? initialOverride[1] : myTeam[1].maxHp;
@@ -288,6 +469,13 @@ export function rollout3v3ZeroGc(
 
   let mySwappedOnce = initialOverride ? initialOverride[22] : 0;
   let didHitCharge = initialOverride ? initialOverride[23] : 0;
+  let oppPendingSwapTurn = -1;
+  let oppCatchUsed = 0;
+
+  const debuffMoveIdx = leadAction === "HIT_AND_RUN" ? findSelfDebuffMoveIdx(myTeam[0]) : -1;
+  if (leadAction === "HIT_AND_RUN" && !initialOverride && debuffMoveIdx < 0) {
+    return finalizeTelemetry(0, 0, myTeam, oppTeam, myHp0, myHp1, myHp2, oppHp0, oppHp1, oppHp2, 0, 0, 0, SIM_TURN_CAP, 0);
+  }
 
   let fastDmgTotal = 0;
   let chargedDmgTotal = 0;
@@ -299,6 +487,12 @@ export function rollout3v3ZeroGc(
     const oppCur = oppTeam[oppAct];
     const myHpCur = myAct === 0 ? myHp0 : myAct === 1 ? myHp1 : myHp2;
     const oppHpCur = oppAct === 0 ? oppHp0 : oppAct === 1 ? oppHp1 : oppHp2;
+
+    if (leadAction === "HIT_AND_RUN" && myAct === 0 && mySwappedOnce === 0 && didHitCharge === 0 && !initialOverride) {
+      if (myHp0 <= 0 || myHp0 * 100 < myTeam[0].maxHp * 30) {
+        return finalizeTelemetry(0, turn, myTeam, oppTeam, 0, myHp1, myHp2, oppHp0, oppHp1, oppHp2, fastDmgTotal, chargedDmgTotal, chargedThrowsTotal, firstShieldStripTurn, 0);
+      }
+    }
 
     if (myHpCur <= 0) {
       const nextMy = myAct === 0 ? (myHp1 > 0 ? 1 : myHp2 > 0 ? 2 : -1)
@@ -334,6 +528,32 @@ export function rollout3v3ZeroGc(
         myAtkStg = 0; myDefStg = 0; myFastCd = 0;
         mySwapCd = SWAP_LOCK_TURNS;
         mySwappedOnce = 1;
+        oppPendingSwapTurn = turn + 2;
+        continue;
+      }
+    }
+
+    // 2-turn opponent counter-swap reaction symmetry after voluntary PIVOT or post-nuke HIT_AND_RUN
+    if (oppPendingSwapTurn >= 0 && turn >= oppPendingSwapTurn && oppSwapCd === 0) {
+      oppPendingSwapTurn = -1;
+      const curOppScore = scoreHeadToHeadZeroGc(oppCur, myCur, oppHpCur, myHpCur);
+      let bestBench = -1;
+      let bestBenchScore = curOppScore;
+      for (let b = 0; b < 3; b++) {
+        if (b === oppAct) continue;
+        const bHp = b === 0 ? oppHp0 : b === 1 ? oppHp1 : oppHp2;
+        if (bHp <= 0) continue;
+        const sc = scoreHeadToHeadZeroGc(oppTeam[b], myCur, bHp, myHpCur);
+        if (sc > bestBenchScore) {
+          bestBenchScore = sc;
+          bestBench = b;
+        }
+      }
+      const reqDrop = Math.max(45, (priors.counterSwapBrDropMedian ?? 100) * 0.55);
+      if (bestBench >= 0 && bestBenchScore - curOppScore >= reqDrop) {
+        oppAct = bestBench;
+        oppAtkStg = 0; oppDefStg = 0; oppFastCd = 0;
+        oppSwapCd = SWAP_LOCK_TURNS;
         continue;
       }
     }
@@ -341,39 +561,86 @@ export function rollout3v3ZeroGc(
     const myEnCur = myAct === 0 ? myEn0 : myAct === 1 ? myEn1 : myEn2;
     const oppEnCur = oppAct === 0 ? oppEn0 : oppAct === 1 ? oppEn1 : oppEn2;
 
-    // Pick best ready charged move
     let myReadyMove = -1;
     let myBestDmg = -1;
     if (myFastCd === 0) {
-      for (let m = 0; m < 3; m++) {
-        if (myCur.cMovePower[m] > 0 && myEnCur >= myCur.cMoveCost[m]) {
-          const d = chargedDamageScalar(myCur, oppCur, m, myAtkStg, oppDefStg, getChargedTypeMultiplier(myCur, oppCur, m));
-          if (d > myBestDmg) {
-            myBestDmg = d;
-            myReadyMove = m;
-          }
+      if (leadAction === "HIT_AND_RUN" && myAct === 0 && mySwappedOnce === 0 && didHitCharge === 0 && debuffMoveIdx >= 0) {
+        if (myEnCur >= myCur.cMoveCost[debuffMoveIdx]) {
+          myReadyMove = debuffMoveIdx;
+          myBestDmg = chargedDamageScalar(myCur, oppCur, debuffMoveIdx, myAtkStg, oppDefStg, getChargedTypeMultiplier(myCur, oppCur, debuffMoveIdx));
         }
+      } else {
+        const picked = selectMoveZeroGc(myCur, oppCur, myEnCur, myHpCur, myAtkStg, oppDefStg, oppHpCur, oppShields, priors);
+        myReadyMove = picked.moveIdx;
+        myBestDmg = picked.dmg;
       }
     }
 
     let oppReadyMove = -1;
     let oppBestDmg = -1;
     if (oppFastCd === 0) {
-      for (let m = 0; m < 3; m++) {
-        if (oppCur.cMovePower[m] > 0 && oppEnCur >= oppCur.cMoveCost[m]) {
-          const d = chargedDamageScalar(oppCur, myCur, m, oppAtkStg, myDefStg, getChargedTypeMultiplier(oppCur, myCur, m));
-          if (d > oppBestDmg) {
-            oppBestDmg = d;
-            oppReadyMove = m;
-          }
-        }
+      const picked = selectMoveZeroGc(oppCur, myCur, oppEnCur, oppHpCur, oppAtkStg, myDefStg, myHpCur, myShields, priors);
+      oppReadyMove = picked.moveIdx;
+      oppBestDmg = picked.dmg;
+    }
+
+    // Optimal fast-move timing 1-turn holds when asymmetrical cadences allow sneaking prevention
+    if (
+      myReadyMove >= 0 &&
+      oppReadyMove < 0 &&
+      branchDepth === 0 &&
+      myCur.fastTurns !== oppCur.fastTurns &&
+      oppCur.fastTurns > 1 &&
+      oppFastCd === 0 &&
+      myHpCur * 4 > myCur.maxHp &&
+      oppHpCur > myBestDmg &&
+      myEnCur + myCur.fastEnergyGain <= 100 &&
+      !(leadAction === "HIT_AND_RUN" && myAct === 0 && mySwappedOnce === 0)
+    ) {
+      myReadyMove = -1;
+    } else if (
+      (priors.oppOptimalTimingRate ?? 0.92) >= 0.55 &&
+      oppReadyMove >= 0 &&
+      myReadyMove < 0 &&
+      branchDepth === 0 &&
+      oppCur.fastTurns !== myCur.fastTurns &&
+      myCur.fastTurns > 1 &&
+      myFastCd === 0 &&
+      oppHpCur * 4 > oppCur.maxHp &&
+      myHpCur > oppBestDmg &&
+      oppEnCur + oppCur.fastEnergyGain <= 100
+    ) {
+      oppReadyMove = -1;
+    }
+
+    // Level 2B Adversarial Swap-Catch stress event
+    if (
+      catchAttemptResistorSlot >= 1 &&
+      catchAttemptResistorSlot <= 2 &&
+      oppCatchUsed === 0 &&
+      oppAct === 0 &&
+      oppSwapCd === 0 &&
+      myReadyMove >= 0 &&
+      catchAttemptResistorSlot !== oppAct
+    ) {
+      const catchHp = catchAttemptResistorSlot === 1 ? oppHp1 : oppHp2;
+      if (catchHp > 0 && getChargedTypeMultiplier(myCur, oppTeam[catchAttemptResistorSlot], myReadyMove) <= 0.65) {
+        oppCatchUsed = 1;
+        oppAct = catchAttemptResistorSlot;
+        oppAtkStg = 0; oppDefStg = 0; oppFastCd = 0;
+        oppSwapCd = SWAP_LOCK_TURNS;
+        myBestDmg = chargedDamageScalar(myCur, oppTeam[oppAct], myReadyMove, myAtkStg, 0, getChargedTypeMultiplier(myCur, oppTeam[oppAct], myReadyMove));
       }
     }
+
+    const activeOppNow = oppTeam[oppAct];
+    const activeOppHpNow = oppAct === 0 ? oppHp0 : oppAct === 1 ? oppHp1 : oppHp2;
+    const activeOppEnNow = oppAct === 0 ? oppEn0 : oppAct === 1 ? oppEn1 : oppEn2;
 
     // CMP handling including deterministic 0.5/0.5 tie when effAtk matches closely
     const bothFire = myReadyMove >= 0 && oppReadyMove >= 0;
     const myCmpAtk = myCur.effAtk * (STAGE_MULTS[myAtkStg + 4] || 1);
-    const oppCmpAtk = oppCur.effAtk * (STAGE_MULTS[oppAtkStg + 4] || 1);
+    const oppCmpAtk = activeOppNow.effAtk * (STAGE_MULTS[oppAtkStg + 4] || 1);
     const isCmpTie = Math.abs(myCmpAtk - oppCmpAtk) <= 1e-4;
     if (bothFire && isCmpTie && branchDepth === 0 && cmpOrderOverride === 0) {
       cmpIntScratch[0] = myHp0; cmpIntScratch[1] = myHp1; cmpIntScratch[2] = myHp2;
@@ -386,8 +653,8 @@ export function rollout3v3ZeroGc(
       cmpIntScratch[18] = myShields; cmpIntScratch[19] = oppShields;
       cmpIntScratch[20] = mySwapCd; cmpIntScratch[21] = oppSwapCd;
       cmpIntScratch[22] = mySwappedOnce; cmpIntScratch[23] = didHitCharge;
-      const meFirst = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn, 1, cmpIntScratch, 1);
-      const oppFirst = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn, 1, cmpIntScratch, -1);
+      const meFirst = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn, 1, cmpIntScratch, 1, -1);
+      const oppFirst = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn, 1, cmpIntScratch, -1, -1);
       const avgRating = Math.round(0.5 * meFirst.rating + 0.5 * oppFirst.rating);
       return finalizeTelemetry(avgRating / 1000, turn, myTeam, oppTeam, myHp0, myHp1, myHp2, oppHp0, oppHp1, oppHp2, fastDmgTotal, chargedDmgTotal, chargedThrowsTotal, firstShieldStripTurn, avgRating);
     }
@@ -403,10 +670,7 @@ export function rollout3v3ZeroGc(
       chargedThrowsTotal++;
 
       const dmg = myBestDmg;
-      const effThreat = dmg / Math.max(1, oppHpCur);
-      const willOppShield =
-        oppShields > 0 &&
-        (effThreat >= priors.maxBaitRisk || (effThreat >= 0.36 && priors.pOppShieldNuke >= 0.55));
+      const willOppShield = shouldShieldLogisticZeroGc(dmg, activeOppHpNow, activeOppNow.maxHp, oppShields, cost, activeOppEnNow, priors);
       if (willOppShield) {
         oppShields--;
         if (turn < firstShieldStripTurn) firstShieldStripTurn = turn;
@@ -415,7 +679,7 @@ export function rollout3v3ZeroGc(
         else if (oppAct === 1) oppHp1 = Math.max(0, oppHp1 - 1);
         else oppHp2 = Math.max(0, oppHp2 - 1);
       } else {
-        chargedDmgTotal += Math.min(dmg, oppHpCur);
+        chargedDmgTotal += Math.min(dmg, activeOppHpNow);
         if (oppAct === 0) oppHp0 = Math.max(0, oppHp0 - dmg);
         else if (oppAct === 1) oppHp1 = Math.max(0, oppHp1 - dmg);
         else oppHp2 = Math.max(0, oppHp2 - dmg);
@@ -424,15 +688,13 @@ export function rollout3v3ZeroGc(
       const bChance = myCur.cBuffChance[m];
       if (bChance > 0) {
         if (bChance >= 0.99 || branchDepth >= 1) {
-          const factor = bChance >= 0.99 ? 1 : 0;
-          if (factor > 0) {
+          if (bChance >= 0.99) {
             myAtkStg = Math.max(-4, Math.min(4, myAtkStg + myCur.cSelfAtk[m]));
             myDefStg = Math.max(-4, Math.min(4, myDefStg + myCur.cSelfDef[m]));
             oppAtkStg = Math.max(-4, Math.min(4, oppAtkStg + myCur.cOppAtk[m]));
             oppDefStg = Math.max(-4, Math.min(4, oppDefStg + myCur.cOppDef[m]));
           }
         } else {
-          // GUARDRAIL #4: Depth-1 deterministic p_b * proc + (1 - p_b) * no-proc via flat scratch buffer
           branchIntScratch[0] = myHp0; branchIntScratch[1] = myHp1; branchIntScratch[2] = myHp2;
           branchIntScratch[3] = oppHp0; branchIntScratch[4] = oppHp1; branchIntScratch[5] = oppHp2;
           branchIntScratch[6] = myEn0; branchIntScratch[7] = myEn1; branchIntScratch[8] = myEn2;
@@ -444,12 +706,12 @@ export function rollout3v3ZeroGc(
           branchIntScratch[20] = mySwapCd; branchIntScratch[21] = oppSwapCd;
           branchIntScratch[22] = mySwappedOnce; branchIntScratch[23] = didHitCharge;
 
-          const noProc = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn + 1, 1, branchIntScratch);
+          const noProc = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn + 1, 1, branchIntScratch, 0, -1);
           branchIntScratch[14] = Math.max(-4, Math.min(4, myAtkStg + myCur.cSelfAtk[m]));
           branchIntScratch[15] = Math.max(-4, Math.min(4, myDefStg + myCur.cSelfDef[m]));
           branchIntScratch[16] = Math.max(-4, Math.min(4, oppAtkStg + myCur.cOppAtk[m]));
           branchIntScratch[17] = Math.max(-4, Math.min(4, oppDefStg + myCur.cOppDef[m]));
-          const withProc = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn + 1, 1, branchIntScratch);
+          const withProc = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn + 1, 1, branchIntScratch, 0, -1);
 
           return Math.round(bChance * withProc.rating + (1 - bChance) * noProc.rating);
         }
@@ -460,13 +722,13 @@ export function rollout3v3ZeroGc(
 
     const executeOppCharged = () => {
       const m = oppReadyMove;
-      const cost = oppCur.cMoveCost[m];
+      const cost = activeOppNow.cMoveCost[m];
       if (oppAct === 0) oppEn0 = Math.max(0, oppEn0 - cost);
       else if (oppAct === 1) oppEn1 = Math.max(0, oppEn1 - cost);
       else oppEn2 = Math.max(0, oppEn2 - cost);
 
       const dmg = oppBestDmg;
-      const willMyShield = myShields > 0 && dmg >= myHpCur * 0.48;
+      const willMyShield = shouldShieldLogisticZeroGc(dmg, myHpCur, myCur.maxHp, myShields, cost, myEnCur, priors);
       if (willMyShield) {
         myShields--;
         if (myAct === 0) myHp0 = Math.max(0, myHp0 - 1);
@@ -477,12 +739,12 @@ export function rollout3v3ZeroGc(
         else if (myAct === 1) myHp1 = Math.max(0, myHp1 - dmg);
         else myHp2 = Math.max(0, myHp2 - dmg);
       }
-      const bChance = oppCur.cBuffChance[m];
+      const bChance = activeOppNow.cBuffChance[m];
       if (bChance >= 0.99) {
-        oppAtkStg = Math.max(-4, Math.min(4, oppAtkStg + oppCur.cSelfAtk[m]));
-        oppDefStg = Math.max(-4, Math.min(4, oppDefStg + oppCur.cSelfDef[m]));
-        myAtkStg = Math.max(-4, Math.min(4, myAtkStg + oppCur.cOppAtk[m]));
-        myDefStg = Math.max(-4, Math.min(4, myDefStg + oppCur.cOppDef[m]));
+        oppAtkStg = Math.max(-4, Math.min(4, oppAtkStg + activeOppNow.cSelfAtk[m]));
+        oppDefStg = Math.max(-4, Math.min(4, oppDefStg + activeOppNow.cSelfDef[m]));
+        myAtkStg = Math.max(-4, Math.min(4, myAtkStg + activeOppNow.cOppAtk[m]));
+        myDefStg = Math.max(-4, Math.min(4, myDefStg + activeOppNow.cOppDef[m]));
       }
       oppFastCd = 1;
     };
@@ -519,9 +781,9 @@ export function rollout3v3ZeroGc(
 
     // Fast move ticks
     if (myFastCd === 0) {
-      const fDmg = fastDamageScalar(myCur, oppCur, myAtkStg, oppDefStg, getFastTypeMultiplier(myCur, oppCur));
-      fastDmgTotal += Math.min(fDmg, oppHpCur);
-      if (oppAct === 0) { oppHp0 = Math.max(0, oppHp0 - fDmg); oppEn0 = oppEn0; }
+      const fDmg = fastDamageScalar(myCur, activeOppNow, myAtkStg, oppDefStg, getFastTypeMultiplier(myCur, activeOppNow));
+      fastDmgTotal += Math.min(fDmg, activeOppHpNow);
+      if (oppAct === 0) oppHp0 = Math.max(0, oppHp0 - fDmg);
       else if (oppAct === 1) oppHp1 = Math.max(0, oppHp1 - fDmg);
       else oppHp2 = Math.max(0, oppHp2 - fDmg);
 
@@ -534,15 +796,15 @@ export function rollout3v3ZeroGc(
     }
 
     if (oppFastCd === 0) {
-      const oDmg = fastDamageScalar(oppCur, myCur, oppAtkStg, myDefStg, getFastTypeMultiplier(oppCur, myCur));
+      const oDmg = fastDamageScalar(activeOppNow, myCur, oppAtkStg, myDefStg, getFastTypeMultiplier(activeOppNow, myCur));
       if (myAct === 0) myHp0 = Math.max(0, myHp0 - oDmg);
       else if (myAct === 1) myHp1 = Math.max(0, myHp1 - oDmg);
       else myHp2 = Math.max(0, myHp2 - oDmg);
 
-      if (oppAct === 0) oppEn0 = Math.min(100, oppEn0 + oppCur.fastEnergyGain);
-      else if (oppAct === 1) oppEn1 = Math.min(100, oppEn1 + oppCur.fastEnergyGain);
-      else oppEn2 = Math.min(100, oppEn2 + oppCur.fastEnergyGain);
-      oppFastCd = oppCur.fastTurns - 1;
+      if (oppAct === 0) oppEn0 = Math.min(100, oppEn0 + activeOppNow.fastEnergyGain);
+      else if (oppAct === 1) oppEn1 = Math.min(100, oppEn1 + activeOppNow.fastEnergyGain);
+      else oppEn2 = Math.min(100, oppEn2 + activeOppNow.fastEnergyGain);
+      oppFastCd = activeOppNow.fastTurns - 1;
     } else {
       oppFastCd--;
     }
@@ -583,14 +845,15 @@ function finalizeTelemetry(
 }
 
 /**
- * Evaluates a Stage 1 trio across Fog-of-War Level 1 opponent cores (Blind-3 grouped by opponent Lead M1),
- * checking both Slot 2 and Slot 3 pivot targets on `ABC` & `DUO` (Guardrail #3).
+ * Evaluates a Stage 1 trio across Fog-of-War Level 2A + Adversarial Level 2B Swap-Catch stress test.
  */
 export function evaluateTrioDeepFogOfWar(
   trio: Stage1ShortlistTrio,
   coreDist: EmpiricalCoreDistribution,
-  priors: CoachOpponentPriors = DEFAULT_COACH_OPPONENT_PRIORS
-): { evDeep: number; psiBeat: number; psiPace: number; psiBulk: number; leadPlaybook: LeadPlaybookEntry[] } {
+  priors: CoachOpponentPriors = DEFAULT_COACH_OPPONENT_PRIORS,
+  runAdversarialPass2B: boolean = true,
+  staticCoreBrOverride?: number
+): { evDeep: number; sFinal: number; simWinPct: number; rawMatrixCoreBr: number; psiBeat: number; psiPace: number; psiBulk: number; leadPlaybook: LeadPlaybookEntry[] } {
   const league = trio.league;
   const myTeam: [PackedCombatant, PackedCombatant, PackedCombatant] = [
     packCombatantForLeague(trio.slots[0].member, league),
@@ -598,10 +861,10 @@ export function evaluateTrioDeepFogOfWar(
     packCombatantForLeague(trio.slots[2].member, league)
   ];
 
-  // Group opponent cores conditioned on Lead M1
+  const leadDebuffIdx = findSelfDebuffMoveIdx(myTeam[0]);
+  const leadHasNonDebuff = hasNonDebuffChargedMove(myTeam[0]);
   const leadList = coreDist.metaTargets.slice(0, 8);
   const pivotTargets: Array<1 | 2> = trio.archetype === "ABB" ? [1] : [1, 2];
-  const actions: LeadPlaybookAction[] = ["STAY", "PIVOT", "HIT_AND_RUN"];
 
   let totalEv = 0;
   let totalW = 0;
@@ -636,7 +899,6 @@ export function evaluateTrioDeepFogOfWar(
 
   for (const m1Target of leadList) {
     const pM1 = getOppPacked(m1Target.name);
-    // Find top 2 companion cores containing or paired with m1
     const condCores = coreDist.top25Cores
       .filter((c) => c.oppA === m1Target.name || c.oppB === m1Target.name)
       .slice(0, 3);
@@ -648,45 +910,111 @@ export function evaluateTrioDeepFogOfWar(
             { oppA: m1Target.name, oppB: coreDist.metaTargets[2]?.name || m1Target.name, weight: 0.4 }
           ];
 
-    let bestAction: LeadPlaybookAction = "STAY";
-    let bestPivotIdx: 1 | 2 = 1;
-    let bestActionEv = -1;
-    let bestBeat = 0.5;
-    let bestPace = 0.5;
-    let bestBulk = 0.5;
+    const buildOppTri = (core: { oppA: string; oppB: string; weight: number }): [PackedCombatant, PackedCombatant, PackedCombatant] => {
+      const partnerName = core.oppA === m1Target.name ? core.oppB : core.oppA;
+      const thirdName = coreDist.metaTargets.find((x) => x.name !== m1Target.name && x.name !== partnerName)?.name || partnerName;
+      return [pM1, getOppPacked(partnerName), getOppPacked(thirdName)];
+    };
 
-    for (const action of actions) {
-      const allowedPivots: Array<1 | 2> = action === "STAY" ? [1] : pivotTargets;
-      for (const pIdx of allowedPivots) {
-        let actEv = 0;
-        let actW = 0;
-        let bSum = 0;
-        let pSum = 0;
-        let kSum = 0;
-        for (const core of fallbackCores) {
-          const partnerName = core.oppA === m1Target.name ? core.oppB : core.oppA;
-          const thirdName = coreDist.metaTargets.find((x) => x.name !== m1Target.name && x.name !== partnerName)?.name || partnerName;
-          const oppTri: [PackedCombatant, PackedCombatant, PackedCombatant] = [
-            pM1,
-            getOppPacked(partnerName),
-            getOppPacked(thirdName)
-          ];
-          const res = rollout3v3ZeroGc(myTeam, oppTri, action, pIdx, priors);
-          const cw = Math.max(0.05, core.weight);
-          actEv += res.rating * cw;
-          bSum += res.psiBeat * cw;
-          pSum += res.psiPace * cw;
-          kSum += res.psiBulk * cw;
-          actW += cw;
+    const evalAction = (action: LeadPlaybookAction, pIdx: 1 | 2) => {
+      let actEv = 0;
+      let actW = 0;
+      let bSum = 0;
+      let pSum = 0;
+      let kSum = 0;
+      let disqualified = false;
+      for (const core of fallbackCores) {
+        const oppTri = buildOppTri(core);
+        const res = rollout3v3ZeroGc(myTeam, oppTri, action, pIdx, priors);
+        if (action === "HIT_AND_RUN" && res.rating === 0) disqualified = true;
+        const cw = Math.max(0.05, core.weight);
+        actEv += res.rating * cw;
+        bSum += res.psiBeat * cw;
+        pSum += res.psiPace * cw;
+        kSum += res.psiBulk * cw;
+        actW += cw;
+      }
+      return {
+        meanEv: disqualified ? -1 : actW > 0 ? actEv / actW : 500,
+        psiBeat: actW > 0 ? bSum / actW : 0.5,
+        psiPace: actW > 0 ? pSum / actW : 0.5,
+        psiBulk: actW > 0 ? kSum / actW : 0.5
+      };
+    };
+
+    const stayRes = evalAction("STAY", 1);
+    let bestPivotRes = { meanEv: -1, psiBeat: 0.5, psiPace: 0.5, psiBulk: 0.5 };
+    let bestPivotIdx: 1 | 2 = 1;
+    for (const pIdx of pivotTargets) {
+      const r = evalAction("PIVOT", pIdx);
+      if (r.meanEv > bestPivotRes.meanEv) {
+        bestPivotRes = r;
+        bestPivotIdx = pIdx;
+      }
+    }
+
+    let bestAction: LeadPlaybookAction = stayRes.meanEv >= bestPivotRes.meanEv ? "STAY" : "PIVOT";
+    let bestActionEv = Math.max(stayRes.meanEv, bestPivotRes.meanEv);
+    let chosenPivotIdx: 1 | 2 = bestAction === "STAY" ? 1 : bestPivotIdx;
+    let bestBeat = bestAction === "STAY" ? stayRes.psiBeat : bestPivotRes.psiBeat;
+    let bestPace = bestAction === "STAY" ? stayRes.psiPace : bestPivotRes.psiPace;
+    let bestBulk = bestAction === "STAY" ? stayRes.psiBulk : bestPivotRes.psiBulk;
+
+    // 4-Gate HIT_AND_RUN check
+    const allowHrEval =
+      leadDebuffIdx >= 0 &&
+      !(stayRes.meanEv >= 550 && leadHasNonDebuff);
+    if (allowHrEval) {
+      for (const pIdx of pivotTargets) {
+        const hr = evalAction("HIT_AND_RUN", pIdx);
+        if (hr.meanEv >= Math.max(stayRes.meanEv, bestPivotRes.meanEv) + 15.0 && hr.meanEv > bestActionEv) {
+          bestAction = "HIT_AND_RUN";
+          bestActionEv = hr.meanEv;
+          chosenPivotIdx = pIdx;
+          bestBeat = hr.psiBeat;
+          bestPace = hr.psiPace;
+          bestBulk = hr.psiBulk;
         }
-        const meanEv = actW > 0 ? actEv / actW : 500;
-        if (meanEv > bestActionEv) {
-          bestActionEv = meanEv;
-          bestAction = action;
-          bestPivotIdx = pIdx;
-          bestBeat = actW > 0 ? bSum / actW : 0.5;
-          bestPace = actW > 0 ? pSum / actW : 0.5;
-          bestBulk = actW > 0 ? kSum / actW : 0.5;
+      }
+    }
+
+    // Level 2B Adversarial Sacrificial Swap-Catch check
+    let catchWarnSuffix = "";
+    const pCatch = Math.max(0, Math.min(0.45, priors.oppCatchAttemptRate ?? 0.091));
+    if (runAdversarialPass2B && pCatch > 0.01 && bestAction !== "PIVOT") {
+      const primaryMoveIdx = bestAction === "HIT_AND_RUN" && leadDebuffIdx >= 0 ? leadDebuffIdx : 0;
+      let worstDrop = 0;
+      let worstResistorName = "";
+      let catchEvSum = 0;
+      let catchW = 0;
+      for (const core of fallbackCores) {
+        const oppTri = buildOppTri(core);
+        let rIdx = -1;
+        for (const candIdx of [1, 2] as const) {
+          if (getChargedTypeMultiplier(myTeam[0], oppTri[candIdx], primaryMoveIdx) <= 0.65) {
+            rIdx = candIdx;
+            break;
+          }
+        }
+        const cw = Math.max(0.05, core.weight);
+        if (rIdx > 0) {
+          const caught = rollout3v3ZeroGc(myTeam, oppTri, bestAction, chosenPivotIdx, priors, 0, 0, null, 0, rIdx);
+          catchEvSum += caught.rating * cw;
+          const drop = bestActionEv - caught.rating;
+          if (drop > worstDrop) {
+            worstDrop = drop;
+            worstResistorName = oppTri[rIdx].name;
+          }
+        } else {
+          catchEvSum += bestActionEv * cw;
+        }
+        catchW += cw;
+      }
+      if (catchW > 0 && worstDrop > 0) {
+        const meanCaught = catchEvSum / catchW;
+        bestActionEv = (1 - pCatch) * bestActionEv + pCatch * meanCaught;
+        if (worstDrop >= 45 && worstResistorName) {
+          catchWarnSuffix = ` · ⚠️ Catch risk → ${worstResistorName}`;
         }
       }
     }
@@ -702,14 +1030,30 @@ export function evaluateTrioDeepFogOfWar(
       leadPlaybook.push({
         oppLead: m1Target.name,
         action: bestAction,
-        pivotTarget: bestAction === "STAY" ? undefined : trio.slots[bestPivotIdx].name,
-        note: `${bestAction === "STAY" ? "Stay & press alignment" : bestAction === "HIT_AND_RUN" ? `Throw 1 charged, pivot → ${trio.slots[bestPivotIdx].name}` : `Safe pivot → ${trio.slots[bestPivotIdx].name}`}`
+        pivotTarget: bestAction === "STAY" ? undefined : trio.slots[chosenPivotIdx].name,
+        note: `${
+          bestAction === "STAY"
+            ? "Stay & press alignment"
+            : bestAction === "HIT_AND_RUN"
+            ? `Self-debuff nuke, pivot → ${trio.slots[chosenPivotIdx].name}`
+            : `Safe pivot → ${trio.slots[chosenPivotIdx].name}`
+        }${catchWarnSuffix}`
       });
     }
   }
 
+  const evDeep = totalW > 0 ? totalEv / totalW : 500;
+  const sDeepCore = 600 + 1.25 * (evDeep - 500);
+  const rawMatrixCoreBr =
+    staticCoreBrOverride ?? Math.round(600 + (trio.stage1Score - 500) * 1.1);
+  const sFinal = Math.round(0.65 * sDeepCore + 0.35 * rawMatrixCoreBr);
+  const simWinPct = Math.round((100 / (1 + Math.exp(-0.006 * (evDeep - 500)))) * 10) / 10;
+
   return {
-    evDeep: totalW > 0 ? totalEv / totalW : 500,
+    evDeep,
+    sFinal,
+    simWinPct,
+    rawMatrixCoreBr,
     psiBeat: totalW > 0 ? beatAcc / totalW : 0.5,
     psiPace: totalW > 0 ? paceAcc / totalW : 0.5,
     psiBulk: totalW > 0 ? bulkAcc / totalW : 0.5,
@@ -718,94 +1062,227 @@ export function evaluateTrioDeepFogOfWar(
 }
 
 /**
- * Selects the 4 distinct Curated Playstyle Slots (`BEST_OVERALL`, `BEATDOWN`, `PACE`, `BULK`)
- * for an archetype from Stage 1 shortlists, annotating `BEST_OVERALL` with secondary natural
- * tempo badges when `max_k (0.5 * Z'_k + 0.5 * psi_k^sim) >= 0.65`.
+ * Multi-Archetype Coordinator (`ABC -> ABB -> DUO`) enforcing:
+ * - Cross-archetype `globalUsedUnorderedTrios` disjointness
+ * - Tiered species caps (`<= 4` Staple / `<= 2` Off-Meta globally, exempting Featured picks)
+ * - Two-stage intra-archetype overlap (`maxShared <= 1` primary, `<= 2 && diff Lead` fallback)
+ * - 5 Curated Playstyle Slots (`BEST_OVERALL`, `BEATDOWN`, `PACE`, `BULK`, `SPICE`) w/ calibrated `sFinal`
+ */
+export function selectCuratedSlotsAcrossArchetypes(
+  shortlistsByArchAndSlot: Record<TeamArchetype, Record<TempoSlotKind, Stage1ShortlistTrio[]>>,
+  coreDist: EmpiricalCoreDistribution,
+  priors: CoachOpponentPriors = DEFAULT_COACH_OPPONENT_PRIORS,
+  opts?: {
+    featuredPokemon?: string[];
+    isMasterLeague?: boolean;
+    computeStaticCoreBr?: (trio: Stage1ShortlistTrio) => number;
+  }
+): Record<TeamArchetype, Record<TempoSlotKind, CuratedStage2Result | null>> {
+  const archOrder: TeamArchetype[] = ["ABC", "ABB", "DUO"];
+  const featSet = new Set((opts?.featuredPokemon || []).map((f) => f.trim().toLowerCase()).filter(Boolean));
+  const globalUsedUnorderedTrios = new Set<string>();
+  const globalSpeciesCounts = new Map<number, number>();
+  const trioKeyFn = (trio: Stage1ShortlistTrio): string =>
+    trio.slots.map((s) => s.dex).sort((a, b) => a - b).join(",");
+  const isFeatSlot = (s: { name: string; baseKey: string }): boolean =>
+    featSet.has(s.name.toLowerCase()) || featSet.has(s.baseKey.toLowerCase());
+
+  const results: Record<TeamArchetype, Record<TempoSlotKind, CuratedStage2Result | null>> = {
+    ABC: { BEST_OVERALL: null, BEATDOWN: null, PACE: null, BULK: null, SPICE: null },
+    ABB: { BEST_OVERALL: null, BEATDOWN: null, PACE: null, BULK: null, SPICE: null },
+    DUO: { BEST_OVERALL: null, BEATDOWN: null, PACE: null, BULK: null, SPICE: null }
+  };
+
+  for (const arch of archOrder) {
+    const shortlistsBySlot = shortlistsByArchAndSlot[arch];
+    const evaluatedPool: CuratedStage2Result[] = [];
+    const seenKeys = new Set<string>();
+    const allCands = [
+      ...(shortlistsBySlot?.BEST_OVERALL || []),
+      ...(shortlistsBySlot?.BEATDOWN || []),
+      ...(shortlistsBySlot?.PACE || []),
+      ...(shortlistsBySlot?.BULK || []),
+      ...(shortlistsBySlot?.SPICE || [])
+    ];
+
+    for (const trio of allCands) {
+      const k = trio.slots.map((s) => `${s.dex}:${s.member.fastMove}:${s.member.chargedMove1}:${s.member.chargedMove2}`).sort().join("|");
+      if (seenKeys.has(k)) continue;
+      seenKeys.add(k);
+      const staticBr = opts?.computeStaticCoreBr ? opts.computeStaticCoreBr(trio) : undefined;
+      const sim = evaluateTrioDeepFogOfWar(trio, coreDist, priors, true, staticBr);
+      evaluatedPool.push({
+        trio,
+        evDeep: sim.evDeep,
+        sFinal: sim.sFinal,
+        simWinPct: sim.simWinPct,
+        rawMatrixCoreBr: sim.rawMatrixCoreBr,
+        psiBeat: sim.psiBeat,
+        psiPace: sim.psiPace,
+        psiBulk: sim.psiBulk,
+        leadPlaybook: sim.leadPlaybook
+      });
+    }
+
+    const out: Record<TempoSlotKind, CuratedStage2Result | null> = {
+      BEST_OVERALL: null,
+      BEATDOWN: null,
+      PACE: null,
+      BULK: null,
+      SPICE: null
+    };
+    if (evaluatedPool.length === 0) {
+      results[arch] = out;
+      continue;
+    }
+
+    const lockedInArch: CuratedStage2Result[] = [];
+    const usedArchTrios = new Set<string>();
+    let archOffMetaCount = 0;
+
+    const withinExposureCaps = (c: CuratedStage2Result, slot: TempoSlotKind, strictCaps: boolean): boolean => {
+      const tk = trioKeyFn(c.trio);
+      if (usedArchTrios.has(tk)) return false;
+      if (strictCaps && globalUsedUnorderedTrios.has(tk)) return false;
+      if (!strictCaps && globalUsedUnorderedTrios.has(tk) && lockedInArch.some((l) => l.trio.slots[0].dex === c.trio.slots[0].dex)) {
+        return false;
+      }
+
+      const nonFeatOff = c.trio.slots.filter((s) => !isFeatSlot(s) && s.metaTier !== "STAPLE").length;
+      const nonFeatSpice = c.trio.slots.filter((s) => !isFeatSlot(s) && s.metaTier === "SPICE").length;
+      if (slot === "SPICE") {
+        if (nonFeatOff < 1 || nonFeatOff > 2) return false;
+      } else {
+        if (nonFeatSpice > 0 || nonFeatOff > 1) return false;
+        if (strictCaps && nonFeatOff > 0 && archOffMetaCount >= 1) return false;
+      }
+
+      for (const s of c.trio.slots) {
+        if (isFeatSlot(s)) continue;
+        const cnt = globalSpeciesCounts.get(s.dex) || 0;
+        if (s.metaTier === "STAPLE") {
+          const cap = strictCaps ? 4 : 5;
+          if (cnt >= cap) return false;
+        } else {
+          const cap = strictCaps ? 2 : 3;
+          if (cnt >= cap) return false;
+        }
+      }
+      return true;
+    };
+
+    const passesOverlap = (c: CuratedStage2Result, maxSharedAllowed: number): boolean => {
+      if (featSet.size >= 2 && maxSharedAllowed < 2) return passesOverlap(c, 2);
+      for (const prev of lockedInArch) {
+        const shared = c.trio.slots.filter((s) => prev.trio.slots.some((p) => p.dex === s.dex)).length;
+        if (shared > maxSharedAllowed) return false;
+        if (shared === 2 && c.trio.slots[0].dex === prev.trio.slots[0].dex) return false;
+      }
+      return true;
+    };
+
+    const commitWinner = (chosen: CuratedStage2Result, isSpiceSlot: boolean) => {
+      lockedInArch.push(chosen);
+      usedArchTrios.add(trioKeyFn(chosen.trio));
+      globalUsedUnorderedTrios.add(trioKeyFn(chosen.trio));
+      for (const s of chosen.trio.slots) {
+        if (!isFeatSlot(s)) {
+          globalSpeciesCounts.set(s.dex, (globalSpeciesCounts.get(s.dex) || 0) + 1);
+          if (!isSpiceSlot && s.metaTier !== "STAPLE") archOffMetaCount++;
+        }
+      }
+    };
+
+    // Slot 1: BEST_OVERALL (highest sFinal respecting global disjointness & standard slot tier rules)
+    const bestCands =
+      evaluatedPool.filter((c) => withinExposureCaps(c, "BEST_OVERALL", true))
+        .sort((a, b) => b.sFinal - a.sFinal)[0] ||
+      evaluatedPool.filter((c) => withinExposureCaps(c, "BEST_OVERALL", false))
+        .sort((a, b) => b.sFinal - a.sFinal)[0] ||
+      [...evaluatedPool].sort((a, b) => b.sFinal - a.sFinal)[0];
+
+    const compBeatBest = 0.5 * bestCands.trio.zBeat + 0.5 * bestCands.psiBeat;
+    const compPaceBest = 0.5 * bestCands.trio.zPace + 0.5 * bestCands.psiPace;
+    const compBulkBest = 0.5 * bestCands.trio.zBulk + 0.5 * bestCands.psiBulk;
+    const topTempoVal = Math.max(compBeatBest, compPaceBest, compBulkBest);
+    let naturalBadge: string | undefined;
+    if (topTempoVal >= 0.65) {
+      naturalBadge =
+        compPaceBest === topTempoVal ? "⚡ Pace" : compBeatBest === topTempoVal ? "⚔️ Beatdown" : "🛡️ Bulk";
+    }
+    const bestWinner: CuratedStage2Result = { ...bestCands, tempoBadge: naturalBadge };
+    out.BEST_OVERALL = bestWinner;
+    commitWinner(bestWinner, false);
+
+    const pickCuratedSlot = (
+      slot: Exclude<TempoSlotKind, "BEST_OVERALL">,
+      badge: string,
+      scoreFn: (e: CuratedStage2Result) => number,
+      floorEv: number
+    ): CuratedStage2Result | null => {
+      const search = (strictCaps: boolean, maxShared: number, applyFloor: boolean): CuratedStage2Result | undefined => {
+        const list = evaluatedPool
+          .filter((c) => (!applyFloor || c.sFinal >= floorEv) && withinExposureCaps(c, slot, strictCaps) && passesOverlap(c, maxShared))
+          .sort((a, b) => scoreFn(b) - scoreFn(a));
+        return list[0];
+      };
+      const picked =
+        search(true, 1, true) ||
+        search(true, 2, true) ||
+        search(true, 1, false) ||
+        search(true, 2, false) ||
+        search(false, 1, false) ||
+        search(false, 2, false) ||
+        [...evaluatedPool].filter((c) => !usedArchTrios.has(trioKeyFn(c.trio))).sort((a, b) => scoreFn(b) - scoreFn(a))[0];
+      if (!picked) return null;
+      const bounded = picked.sFinal > bestWinner.sFinal ? { ...picked, sFinal: bestWinner.sFinal } : picked;
+      const tagged = { ...bounded, tempoBadge: badge };
+      commitWinner(tagged, slot === "SPICE");
+      return tagged;
+    };
+
+    const floorStandard = Math.max(585, bestWinner.sFinal - 28);
+    out.BEATDOWN = pickCuratedSlot("BEATDOWN", "⚔️ Beatdown", (e) => e.sFinal + 20 * e.trio.zBeat + 15 * e.psiBeat, floorStandard);
+    out.PACE = pickCuratedSlot("PACE", "⚡ Pace", (e) => e.sFinal + 20 * e.trio.zPace + 15 * e.psiPace, floorStandard);
+    out.BULK = pickCuratedSlot("BULK", "🛡️ Bulk", (e) => e.sFinal + 20 * e.trio.zBulk + 15 * e.psiBulk, floorStandard);
+    out.SPICE = pickCuratedSlot(
+      "SPICE",
+      "🌶️ Spice Core-Breaker",
+      (e) => {
+        const offC = e.trio.slots.filter((s) => !isFeatSlot(s) && s.metaTier !== "STAPLE").length;
+        const scbMean = (e.trio.slots[0].sCb + e.trio.slots[1].sCb + e.trio.slots[2].sCb) / 3;
+        return e.sFinal + (offC === 2 ? 22 : 0) + 0.08 * (scbMean - 500);
+      },
+      Math.max(570, bestWinner.sFinal - 42)
+    );
+
+    results[arch] = out;
+  }
+
+  return results;
+}
+
+/**
+ * Single-archetype compatibility wrapper delegating to `selectCuratedSlotsAcrossArchetypes`.
  */
 export function selectFourTempoSlotsForArchetype(
   shortlistsBySlot: Record<TempoSlotKind, Stage1ShortlistTrio[]>,
   coreDist: EmpiricalCoreDistribution,
   priors: CoachOpponentPriors = DEFAULT_COACH_OPPONENT_PRIORS
 ): Record<TempoSlotKind, CuratedStage2Result | null> {
-  const evaluatedPool: CuratedStage2Result[] = [];
-  const seenTrioKeys = new Set<string>();
-  const allCandidates = [
-    ...(shortlistsBySlot.BEST_OVERALL || []),
-    ...(shortlistsBySlot.BEATDOWN || []),
-    ...(shortlistsBySlot.PACE || []),
-    ...(shortlistsBySlot.BULK || [])
-  ];
-
-  for (const trio of allCandidates) {
-    const key = trio.slots.map((s) => `${s.dex}:${s.member.fastMove}:${s.member.chargedMove1}:${s.member.chargedMove2}`).sort().join("|");
-    if (seenTrioKeys.has(key)) continue;
-    seenTrioKeys.add(key);
-    const sim = evaluateTrioDeepFogOfWar(trio, coreDist, priors);
-    evaluatedPool.push({
-      trio,
-      evDeep: sim.evDeep,
-      psiBeat: sim.psiBeat,
-      psiPace: sim.psiPace,
-      psiBulk: sim.psiBulk,
-      leadPlaybook: sim.leadPlaybook
-    });
-  }
-
-  const out: Record<TempoSlotKind, CuratedStage2Result | null> = {
-    BEST_OVERALL: null,
-    BEATDOWN: null,
-    PACE: null,
-    BULK: null
+  const arch: TeamArchetype =
+    shortlistsBySlot.BEST_OVERALL?.[0]?.archetype ||
+    shortlistsBySlot.BEATDOWN?.[0]?.archetype ||
+    "ABC";
+  const emptyBucket = (): Record<TempoSlotKind, Stage1ShortlistTrio[]> => ({
+    BEST_OVERALL: [], BEATDOWN: [], PACE: [], BULK: [], SPICE: []
+  });
+  const combined = {
+    ABC: arch === "ABC" ? shortlistsBySlot : emptyBucket(),
+    ABB: arch === "ABB" ? shortlistsBySlot : emptyBucket(),
+    DUO: arch === "DUO" ? shortlistsBySlot : emptyBucket()
   };
-  if (evaluatedPool.length === 0) return out;
-
-  const evVals = evaluatedPool.map((e) => e.evDeep);
-  const minEv = Math.min(...evVals);
-  const spanEv = Math.max(1e-3, Math.max(...evVals) - minEv);
-  const usedSpeciesKey = new Set<string>();
-  const trioSpeciesKey = (c: CuratedStage2Result) =>
-    c.trio.slots.map((s) => s.dex).sort((a, b) => a - b).join(",");
-
-  // 1. BEST_OVERALL — 0 tempo bias
-  const bestOverall = [...evaluatedPool].sort((a, b) => b.evDeep - a.evDeep)[0];
-  const compBeatBest = 0.5 * bestOverall.trio.zBeat + 0.5 * bestOverall.psiBeat;
-  const compPaceBest = 0.5 * bestOverall.trio.zPace + 0.5 * bestOverall.psiPace;
-  const compBulkBest = 0.5 * bestOverall.trio.zBulk + 0.5 * bestOverall.psiBulk;
-  const topTempoVal = Math.max(compBeatBest, compPaceBest, compBulkBest);
-  let naturalBadge: string | undefined;
-  if (topTempoVal >= 0.65) {
-    naturalBadge =
-      compPaceBest === topTempoVal
-        ? "⚡ Pace"
-        : compBeatBest === topTempoVal
-        ? "⚔️ Beatdown"
-        : "🛡️ Bulk";
-  }
-  out.BEST_OVERALL = { ...bestOverall, tempoBadge: naturalBadge };
-  usedSpeciesKey.add(trioSpeciesKey(bestOverall));
-
-  const pickTempoSlot = (
-    slot: Exclude<TempoSlotKind, "BEST_OVERALL">,
-    badge: string,
-    getComp: (e: CuratedStage2Result) => number
-  ): CuratedStage2Result => {
-    const scoreFn = (e: CuratedStage2Result) => {
-      const nEv = (e.evDeep - minEv) / spanEv;
-      return 0.55 * nEv + 0.45 * getComp(e);
-    };
-    const distinct = evaluatedPool
-      .filter((e) => !usedSpeciesKey.has(trioSpeciesKey(e)))
-      .sort((a, b) => scoreFn(b) - scoreFn(a));
-    const chosen = (distinct[0] || [...evaluatedPool].sort((a, b) => scoreFn(b) - scoreFn(a))[0]);
-    usedSpeciesKey.add(trioSpeciesKey(chosen));
-    return { ...chosen, tempoBadge: badge };
-  };
-
-  out.BEATDOWN = pickTempoSlot("BEATDOWN", "⚔️ Beatdown", (e) => 0.5 * e.trio.zBeat + 0.5 * e.psiBeat);
-  out.PACE = pickTempoSlot("PACE", "⚡ Pace", (e) => 0.5 * e.trio.zPace + 0.5 * e.psiPace);
-  out.BULK = pickTempoSlot("BULK", "🛡️ Bulk", (e) => 0.5 * e.trio.zBulk + 0.5 * e.psiBulk);
-
-  return out;
+  return selectCuratedSlotsAcrossArchetypes(combined, coreDist, priors)[arch];
 }
 
 /**

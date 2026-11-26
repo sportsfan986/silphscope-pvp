@@ -1341,7 +1341,7 @@ export interface MetaPoolBrSnapshot {
   coreBreakers?: string[];
 }
 
-export type TempoSlotKind = "BEST_OVERALL" | "BEATDOWN" | "PACE" | "BULK";
+export type TempoSlotKind = "BEST_OVERALL" | "BEATDOWN" | "PACE" | "BULK" | "SPICE";
 export type LeadPlaybookAction = "STAY" | "PIVOT" | "HIT_AND_RUN";
 
 export interface LeadPlaybookEntry {

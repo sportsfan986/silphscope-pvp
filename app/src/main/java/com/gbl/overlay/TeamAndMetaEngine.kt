@@ -1036,10 +1036,12 @@ internal data class CoachShieldPolicyKt(
 )
 
 internal data class CoachOppStrategyProfileKt(
-    val baitRateWithShields: Double = 0.752,
+    val baitRateWithShields: Double = 0.728,
     val nukeRateNoShields: Double = 0.35,
-    val counterSwapBrDropMedian: Int = 96,
-    val minimaxRationalityAlpha: Double = 0.65
+    val counterSwapBrDropMedian: Int = 100,
+    val minimaxRationalityAlpha: Double = 0.65,
+    val oppCatchAttemptRate: Double = 0.091,
+    val oppOptimalTimingRate: Double = 0.92
 )
 
 internal data class CoachTacticalThresholdsKt(
@@ -1212,7 +1214,9 @@ internal fun sanitizeAndClampCoachModelObjKt(rawRoot: com.google.gson.JsonObject
         baitRateWithShields = clampD(stObj, "baitRateWithShields", dSt.baitRateWithShields, 0.1, 0.95),
         nukeRateNoShields = clampD(stObj, "nukeRateNoShields", dSt.nukeRateNoShields, 0.1, 0.95),
         counterSwapBrDropMedian = clampI(stObj, "counterSwapBrDropMedian", dSt.counterSwapBrDropMedian, 45, 160),
-        minimaxRationalityAlpha = clampD(stObj, "minimaxRationalityAlpha", dSt.minimaxRationalityAlpha, 0.25, 0.95)
+        minimaxRationalityAlpha = clampD(stObj, "minimaxRationalityAlpha", dSt.minimaxRationalityAlpha, 0.25, 0.95),
+        oppCatchAttemptRate = clampD(stObj, "oppCatchAttemptRate", dSt.oppCatchAttemptRate, 0.08, 0.55),
+        oppOptimalTimingRate = clampD(stObj, "oppOptimalTimingRate", dSt.oppOptimalTimingRate, 0.25, 0.92)
     )
 
     val tcObj = src.get("tacticalCoach")?.takeIf { it.isJsonObject }?.asJsonObject
@@ -11257,8 +11261,16 @@ internal fun OverlayService.Companion.generateAntiMetaTeamOptionsStatic(
     fun buildCuratedTempoTeamsKt(): Triple<List<AntiMetaTeamOption>, List<AntiMetaTeamOption>, List<AntiMetaTeamOption>>? {
         if (slotConstraints.any { it.isRange }) return null
         return try {
-            val metaTargets = top50MetaThreats.take(40).mapIndexed { idx, name ->
-                val fw = roleMeta.fieldWeights[name] ?: (1.0 / max(1, top50MetaThreats.size))
+            val seenSeed = HashSet<String>()
+            val seededMetaNames = ArrayList<String>(80)
+            for (nm in top50MetaThreats + extendedRankedPool.take(85).map { it.name }) {
+                if (seenSeed.add(nm.lowercase())) {
+                    seededMetaNames.add(nm)
+                    if (seededMetaNames.size >= 80) break
+                }
+            }
+            val metaTargets = seededMetaNames.mapIndexed { idx, name ->
+                val fw = roleMeta.fieldWeights[name] ?: (1.0 / max(1, seededMetaNames.size))
                 TempoSynthesisEngine.MetaTargetWeight(
                     name = name,
                     weight = fw,
@@ -11269,10 +11281,23 @@ internal fun OverlayService.Companion.generateAntiMetaTeamOptionsStatic(
                 )
             }
             val coach = getActiveCoachModelStatic()
+            val spW = coach.oppShieldPolicy.weights
             val priors = TempoTurnSimEngine.CoachOpponentPriors(
                 pOppShieldNuke = (coach.oppShieldPolicy.shieldRatePct / 55.0).coerceIn(0.15, 0.95),
                 pOppShieldBait = coach.oppStrategyProfile.baitRateWithShields.coerceIn(0.10, 0.90),
-                maxBaitRisk = 0.50
+                maxBaitRisk = 0.50,
+                shieldBias = coach.oppShieldPolicy.bias,
+                wDmgFracHp = spW.dmgFracOfHp,
+                wRawDmgFrac = spW.rawDmgFrac,
+                wIsLethal = spW.isLethal,
+                wHas2Shields = spW.has2Shields,
+                wIsBait = spW.isBaitMove,
+                wOppEnergyReady = spW.oppEnergyReady,
+                baitRateWithShields = coach.oppStrategyProfile.baitRateWithShields,
+                nukeRateNoShields = coach.oppStrategyProfile.nukeRateNoShields,
+                counterSwapBrDropMedian = coach.oppStrategyProfile.counterSwapBrDropMedian,
+                oppCatchAttemptRate = coach.oppStrategyProfile.oppCatchAttemptRate,
+                oppOptimalTimingRate = coach.oppStrategyProfile.oppOptimalTimingRate
             )
             val fixedNames = slotConstraints.mapNotNull { it.fixedMember?.name }
             val s1 = TempoSynthesisEngine.synthesizeStage1Shortlists(
@@ -11285,31 +11310,46 @@ internal fun OverlayService.Companion.generateAntiMetaTeamOptionsStatic(
                     battleLogs = effSyncLogs,
                     activeUserElo = activeCurrentUserElo ?: 2200,
                     archetypes = listOf("ABC", "ABB", "DUO"),
-                    candidatePoolLimit = 68,
-                    shortlistPerSlot = 4,
+                    candidatePoolLimit = 84,
+                    shortlistPerSlot = 8,
                     prefs = prefsForCrowd
                 )
+            )
+            val fallbackEval = slotEvalCache.values.firstOrNull()
+            fun toEval(n: TempoSynthesisEngine.Stage1CandidateNode): CandidateSlotEval? {
+                val baseEv = slotEvalCache[n.name.lowercase()] ?: fallbackEval ?: return null
+                return getOrComputeMovesetVariantEval(baseEv, n.member.fastMove, n.member.chargedMove1, n.member.chargedMove2)
+            }
+            val isMlCup = OverlayService.resolveLeagueTempoConfigStatic(normLeague, prefsForCrowd).cpCap >= 10000
+            val crossSelected = TempoTurnSimEngine.selectCuratedSlotsAcrossArchetypes(
+                shortlistsByArchAndSlot = s1.shortlistsByArchAndSlot,
+                coreDist = s1.coreDist,
+                priors = priors,
+                featuredPokemon = fixedNames,
+                isMasterLeague = isMlCup,
+                computeStaticCoreBr = { trio ->
+                    val e0 = toEval(trio.slots[0])
+                    val e1 = toEval(trio.slots[1])
+                    val e2 = toEval(trio.slots[2])
+                    if (e0 != null && e1 != null && e2 != null) {
+                        buildTeamOptionFromEvals(e0, e1, e2, trio.archetype, emptyList(), "s1", trio.id, emptyList()).machineAggBr
+                    } else {
+                        (600.0 + (trio.stage1Score - 500.0) * 1.1).roundToInt()
+                    }
+                }
             )
             val slotOrder = listOf(
                 TempoSynthesisEngine.TempoSlotKind.BEST_OVERALL,
                 TempoSynthesisEngine.TempoSlotKind.BEATDOWN,
                 TempoSynthesisEngine.TempoSlotKind.PACE,
-                TempoSynthesisEngine.TempoSlotKind.BULK
+                TempoSynthesisEngine.TempoSlotKind.BULK,
+                TempoSynthesisEngine.TempoSlotKind.SPICE
             )
-            val fallbackEval = slotEvalCache.values.firstOrNull()
             fun mapArch(arch: String, fallbackList: List<AntiMetaTeamOption>): List<AntiMetaTeamOption> {
-                val selected = TempoTurnSimEngine.selectFourTempoSlotsForArchetype(
-                    shortlistsBySlot = s1.shortlistsByArchAndSlot[arch].orEmpty(),
-                    coreDist = s1.coreDist,
-                    priors = priors
-                )
-                val mapped = ArrayList<AntiMetaTeamOption>(4)
+                val selected = crossSelected[arch].orEmpty()
+                val mapped = ArrayList<AntiMetaTeamOption>(5)
                 for ((idx, slotKind) in slotOrder.withIndex()) {
                     val cur = selected[slotKind] ?: continue
-                    fun toEval(n: TempoSynthesisEngine.Stage1CandidateNode): CandidateSlotEval? {
-                        val baseEv = slotEvalCache[n.name.lowercase()] ?: fallbackEval ?: return null
-                        return getOrComputeMovesetVariantEval(baseEv, n.member.fastMove, n.member.chargedMove1, n.member.chargedMove2)
-                    }
                     val e0 = toEval(cur.trio.slots[0]) ?: continue
                     val e1 = toEval(cur.trio.slots[1]) ?: continue
                     val e2 = toEval(cur.trio.slots[2]) ?: continue
@@ -11324,6 +11364,9 @@ internal fun OverlayService.Companion.generateAntiMetaTeamOptionsStatic(
                     mapped.add(
                         built.copy(
                             rank = idx + 1,
+                            machineAggBr = cur.sFinal,
+                            rawMatrixCoreBr = cur.rawMatrixCoreBr,
+                            simWinPct = cur.simWinPct,
                             tempoSlot = slotKind.name,
                             tempoBadge = cur.tempoBadge,
                             useRaidHundoMegaIv = useRaidHundoMegaIv,
@@ -11333,13 +11376,13 @@ internal fun OverlayService.Companion.generateAntiMetaTeamOptionsStatic(
                         )
                     )
                 }
-                return if (mapped.isNotEmpty()) mapped else fallbackList.take(4).mapIndexed { i, t ->
+                return if (mapped.isNotEmpty()) mapped else fallbackList.take(5).mapIndexed { i, t ->
                     t.copy(rank = i + 1, tempoSlot = slotOrder.getOrElse(i) { TempoSynthesisEngine.TempoSlotKind.BEST_OVERALL }.name)
                 }
             }
-            val rawAbb = pickTopDiverseFinalists(abbCandidates, 4)
-            val rawAbc = pickTopDiverseFinalists(abcCandidates, 4)
-            val rawDuo = pickTopDiverseFinalists(duoCandidates, 4)
+            val rawAbb = pickTopDiverseFinalists(abbCandidates, 5)
+            val rawAbc = pickTopDiverseFinalists(abcCandidates, 5)
+            val rawDuo = pickTopDiverseFinalists(duoCandidates, 5)
             Triple(mapArch("ABB", rawAbb), mapArch("ABC", rawAbc), mapArch("DUO", rawDuo))
         } catch (_: Exception) {
             null
@@ -11348,16 +11391,16 @@ internal fun OverlayService.Companion.generateAntiMetaTeamOptionsStatic(
 
     val capCount = maxTeamsPerArchetype.coerceIn(1, 5)
     val curatedResult = buildCuratedTempoTeamsKt()
-    val slotNamesOrder = listOf("BEST_OVERALL", "BEATDOWN", "PACE", "BULK")
-    val abbFinalists = curatedResult?.first ?: pickTopDiverseFinalists(abbCandidates, 4)
+    val slotNamesOrder = listOf("BEST_OVERALL", "BEATDOWN", "PACE", "BULK", "SPICE")
+    val abbFinalists = curatedResult?.first ?: pickTopDiverseFinalists(abbCandidates, 5)
         .map { optimizeTeamOptionMovesets(it) }
         .sortedByDescending { it.compositeAntiMetaScore }
         .mapIndexed { i, t -> t.copy(tempoSlot = slotNamesOrder.getOrElse(i) { "BEST_OVERALL" }) }
-    val abcFinalists = curatedResult?.second ?: pickTopDiverseFinalists(abcCandidates, 4)
+    val abcFinalists = curatedResult?.second ?: pickTopDiverseFinalists(abcCandidates, 5)
         .map { optimizeTeamOptionMovesets(it) }
         .sortedByDescending { it.compositeAntiMetaScore }
         .mapIndexed { i, t -> t.copy(tempoSlot = slotNamesOrder.getOrElse(i) { "BEST_OVERALL" }) }
-    val duoFinalists = curatedResult?.third ?: pickTopDiverseFinalists(duoCandidates, 4)
+    val duoFinalists = curatedResult?.third ?: pickTopDiverseFinalists(duoCandidates, 5)
         .map { optimizeTeamOptionMovesets(it) }
         .sortedByDescending { it.compositeAntiMetaScore }
         .mapIndexed { i, t -> t.copy(tempoSlot = slotNamesOrder.getOrElse(i) { "BEST_OVERALL" }) }
@@ -11851,4 +11894,76 @@ internal fun OverlayService.Companion.buildPostBattleHudSummaryMapStatic(
         "isDailySpotlightUnlocked" to isDailySpotlightUnlocked,
         "dailySpotlightUsedToday" to dailySpotlightUsedToday
     )
+}
+
+internal data class PersonalBestTempoSummaryKt(
+    val slot: String,
+    val winRatePct: Int,
+    val games: Int
+)
+
+internal fun OverlayService.Companion.computePersonalBestTempoSlotStatic(
+    logs: List<BattleLogEntry>,
+    presets: List<TeamPreset>,
+    league: String
+): PersonalBestTempoSummaryKt? {
+    val normLg = normalizeLeagueKeyStatic(league)
+    val inLg = logs.filter { normalizeLeagueKeyStatic(it.league) == normLg }
+    if (inLg.size < 15) return null
+    val presetById = presets.associateBy { it.id }
+
+    val winsMap = HashMap<String, Int>()
+    val gamesMap = HashMap<String, Int>()
+    for (log in inLg) {
+        val pSlot = presetById[log.presetId]?.tempoSlot?.uppercase()
+        val bucket = when {
+            pSlot == "BEATDOWN" || pSlot == "PACE" || pSlot == "BULK" -> pSlot
+            else -> {
+                var dptSum = 0.0
+                var eptSum = 0.0
+                var cnt = 0
+                for (sp in log.userPokemon.take(3)) {
+                    val rec = resolveRecommendedMovesForSpecies(sp, normLg) ?: continue
+                    val fm = rec.defaultFastMove
+                    val turns = resolveFastTurnsStatic(fm, rec.fastTurns.coerceIn(1, 5)).coerceIn(1, 5)
+                    val pwr = resolveFastPowerStatic(fm, turns).toDouble()
+                    val en = resolveFastEnergyStatic(fm, turns).toDouble()
+                    dptSum += pwr / turns.toDouble()
+                    eptSum += en / turns.toDouble()
+                    cnt++
+                }
+                if (cnt == 0) "BULK"
+                else {
+                    val meanDpt = dptSum / cnt.toDouble()
+                    val meanEpt = eptSum / cnt.toDouble()
+                    when {
+                        meanDpt >= 3.6 -> "BEATDOWN"
+                        meanEpt >= 3.6 -> "PACE"
+                        else -> "BULK"
+                    }
+                }
+            }
+        }
+        gamesMap[bucket] = (gamesMap[bucket] ?: 0) + 1
+        if (log.result.equals("WIN", ignoreCase = true)) {
+            winsMap[bucket] = (winsMap[bucket] ?: 0) + 1
+        }
+    }
+
+    var bestSlot: String? = null
+    var bestWr = -1.0
+    var bestGames = 0
+    for (slot in listOf("BEATDOWN", "PACE", "BULK")) {
+        val g = gamesMap[slot] ?: 0
+        if (g < 5) continue
+        val wr = (winsMap[slot] ?: 0).toDouble() / g.toDouble()
+        if (wr >= 0.52 && wr > bestWr) {
+            bestWr = wr
+            bestSlot = slot
+            bestGames = g
+        }
+    }
+    return bestSlot?.let {
+        PersonalBestTempoSummaryKt(slot = it, winRatePct = (bestWr * 100.0).roundToInt(), games = bestGames)
+    }
 }

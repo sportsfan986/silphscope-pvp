@@ -29,7 +29,14 @@ object TempoSynthesisEngine {
         BEST_OVERALL,
         BEATDOWN,
         PACE,
-        BULK
+        BULK,
+        SPICE
+    }
+
+    enum class SpeciesMetaTier {
+        STAPLE,
+        BREAKER,
+        SPICE
     }
 
     data class WeightedCoreTarget(
@@ -63,6 +70,8 @@ object TempoSynthesisEngine {
         val isMega: Boolean,
         val isShadow: Boolean,
         val isAltMoveset: Boolean,
+        val metaRank: Int,
+        val metaTier: SpeciesMetaTier,
         val standardFastMove: String,
         val standardCharged1: String,
         val standardCharged2: String,
@@ -329,7 +338,8 @@ object TempoSynthesisEngine {
         val tempoCfg = OverlayService.resolveLeagueTempoConfigStatic(input.league, input.prefs)
         val normLeague = tempoCfg.league
         val allowAltMovesets = input.isProOrVip
-        val poolCap = input.candidatePoolLimit.coerceIn(36, 90)
+        val poolCap = input.candidatePoolLimit.coerceIn(40, 110)
+        val isMl = tempoCfg.isMasterLeague || tempoCfg.cpCap >= 10000
         val gmHash = OverlayService.getActiveGamemasterRevisionHashStatic()
 
         val rankingsEntries = (LIVE_RANKINGS_MAP[normLeague] ?: LIVE_RANKINGS_MAP[normLeague.uppercase()])
@@ -345,17 +355,31 @@ object TempoSynthesisEngine {
         for (m in allMeta) speciesById[m.speciesId.lowercase()] = m
 
         val baseSpeciesNames = LinkedHashSet<String>()
-        fun addSpeciesCandidate(rawName: String) {
+        val metaRankByName = HashMap<String, Int>()
+        fun recordRank(canonName: String, rankVal: Int) {
+            val k = canonName.lowercase()
+            val prev = metaRankByName[k]
+            if (prev == null || rankVal < prev) metaRankByName[k] = rankVal
+        }
+        fun addSpeciesCandidate(rawName: String, rankHint: Int? = null) {
             val rec = OverlayService.resolveRecommendedMovesForSpecies(rawName, normLeague) ?: return
             val megaFlag = OverlayService.isMegaOrPrimalSpeciesStatic(rec.name)
             if (megaFlag && !tempoCfg.allowMegas) return
             baseSpeciesNames.add(rec.name)
+            if (rankHint != null) recordRank(rec.name, rankHint)
         }
 
-        for (r in rankingsEntries.take(95)) {
-            speciesById[r.speciesId.lowercase()]?.let { addSpeciesCandidate(it.name) }
+        rankingsEntries.take(95).forEachIndexed { idx, r ->
+            val matched = speciesById[r.speciesId.lowercase()]
+            if (matched != null) {
+                addSpeciesCandidate(matched.name, idx + 1)
+            } else {
+                addSpeciesCandidate(r.speciesId.replace('_', ' '), idx + 1)
+            }
         }
-        for (t in input.metaTargets.take(60)) addSpeciesCandidate(t.name)
+        input.metaTargets.take(85).forEachIndexed { idx, t ->
+            addSpeciesCandidate(t.name, min(t.rank.coerceAtLeast(1), idx + 1))
+        }
         for (f in input.featuredPokemon) addSpeciesCandidate(f)
         if (tempoCfg.allowMegas) {
             for (m in allMeta) {
@@ -504,6 +528,13 @@ object TempoSynthesisEngine {
                     sCb += c.weight * min(ra, rb).toDouble()
                 }
 
+                val metaRank = metaRankByName[rec.name.lowercase()] ?: metaRankByName[speciesName.lowercase()] ?: 999
+                val metaTier = when {
+                    metaRank <= if (isMl) 25 else 45 -> SpeciesMetaTier.STAPLE
+                    metaRank <= if (isMl) 55 else 110 -> SpeciesMetaTier.BREAKER
+                    else -> SpeciesMetaTier.SPICE
+                }
+
                 expanded.add(
                     Stage1CandidateNode(
                         id = "${rec.name}#$fMove/$c1/$c2",
@@ -513,6 +544,8 @@ object TempoSynthesisEngine {
                         isMega = isMega,
                         isShadow = isShadow,
                         isAltMoveset = isAlt,
+                        metaRank = metaRank,
+                        metaTier = metaTier,
                         standardFastMove = scaledStd.fastMove,
                         standardCharged1 = scaledStd.chargedMove1,
                         standardCharged2 = scaledStd.chargedMove2,
@@ -535,22 +568,52 @@ object TempoSynthesisEngine {
             }
         }
 
-        val cbKeepCount = max(8, ceil(poolCap * 0.18).toInt())
-        val byCb = expanded.sortedByDescending { it.sCb }.take(cbKeepCount)
-        val byEv = expanded.sortedByDescending { it.metaEv1v1 }
         val keepMap = LinkedHashMap<String, Stage1CandidateNode>()
+        val featSet = input.featuredPokemon.map { it.lowercase() }.toSet()
+        for (n in expanded) {
+            if (featSet.contains(n.name.lowercase()) && !n.isAltMoveset) keepMap[n.id] = n
+        }
 
-        if (input.featuredPokemon.isNotEmpty()) {
-            val featSet = input.featuredPokemon.map { it.lowercase() }.toSet()
-            for (n in expanded) {
-                if (featSet.contains(n.name.lowercase())) keepMap[n.id] = n
+        val stapleBudget = min(poolCap, if (isMl) 28 else 45)
+        val byEvAll = expanded.sortedByDescending { it.metaEv1v1 }
+        var stapleRetained = 0
+        val seenStapleBase = HashSet<String>()
+        for (n in byEvAll) {
+            if (n.metaTier != SpeciesMetaTier.STAPLE || n.isAltMoveset) continue
+            if (seenStapleBase.add(n.baseKey)) {
+                keepMap[n.id] = n
+                stapleRetained++
+                if (stapleRetained >= stapleBudget) break
             }
         }
+
+        val offMetaPoolCap = max(4, ceil(poolCap * 0.22).toInt())
+        val spicePoolCap = max(2, ceil(poolCap * 0.15).toInt())
+        var offMetaCount = keepMap.values.count { it.metaTier != SpeciesMetaTier.STAPLE && !it.isAltMoveset }
+        var spiceCount = keepMap.values.count { it.metaTier == SpeciesMetaTier.SPICE && !it.isAltMoveset }
+        val byCb = expanded.sortedByDescending { it.sCb }
         for (n in byCb) {
-            if (keepMap.size < poolCap) keepMap[n.id] = n
+            if (keepMap.size >= poolCap || offMetaCount >= offMetaPoolCap) break
+            if (keepMap.containsKey(n.id) || n.isAltMoveset || n.metaTier == SpeciesMetaTier.STAPLE) continue
+            if (n.metaTier == SpeciesMetaTier.SPICE && spiceCount >= spicePoolCap) continue
+            keepMap[n.id] = n
+            offMetaCount++
+            if (n.metaTier == SpeciesMetaTier.SPICE) spiceCount++
         }
-        for (n in byEv) {
-            if (keepMap.size < poolCap) keepMap[n.id] = n
+        for (n in byEvAll) {
+            if (keepMap.size >= poolCap) break
+            if (keepMap.containsKey(n.id)) continue
+            if (!n.isAltMoveset && n.metaTier != SpeciesMetaTier.STAPLE) {
+                if (offMetaCount >= offMetaPoolCap) continue
+                if (n.metaTier == SpeciesMetaTier.SPICE && spiceCount >= spicePoolCap) continue
+                offMetaCount++
+                if (n.metaTier == SpeciesMetaTier.SPICE) spiceCount++
+            }
+            keepMap[n.id] = n
+        }
+        for (n in byEvAll) {
+            if (keepMap.size >= poolCap) break
+            keepMap.putIfAbsent(n.id, n)
         }
 
         val pruned = keepMap.values.toList()
@@ -577,6 +640,103 @@ object TempoSynthesisEngine {
         }
     }
 
+    private fun sharedTypeCount(a: Stage1CandidateNode, b: Stage1CandidateNode): Int {
+        var c = 0
+        for (t in a.types) if (b.types.any { it.equals(t, ignoreCase = true) }) c++
+        return c
+    }
+
+    private fun sharedWeaknessesList(a: Stage1CandidateNode, b: Stage1CandidateNode): List<String> {
+        return a.weaknesses.filter { b.weaknesses.contains(it) }
+    }
+
+    fun isValidAbcStructure(
+        lead: Stage1CandidateNode,
+        swap: Stage1CandidateNode,
+        closer: Stage1CandidateNode
+    ): Boolean {
+        val shBC = sharedWeaknessesList(swap, closer)
+        if (shBC.isNotEmpty()) return false
+        val shAB = sharedWeaknessesList(lead, swap)
+        val shAC = sharedWeaknessesList(lead, closer)
+        if (shAB.size > 1 || shAC.size > 1) return false
+        for (w in shAB) {
+            if (closer.weaknesses.contains(w) || OverlayService.getTypeEffectivenessStatic(w, closer.types) > 0.65) return false
+        }
+        for (w in shAC) {
+            if (swap.weaknesses.contains(w) || OverlayService.getTypeEffectivenessStatic(w, swap.types) > 0.65) return false
+        }
+        var sharedTypePairs = 0
+        if (sharedTypeCount(lead, swap) > 0) {
+            if (shAB.isNotEmpty()) return false
+            sharedTypePairs++
+        }
+        if (sharedTypeCount(lead, closer) > 0) {
+            if (shAC.isNotEmpty()) return false
+            sharedTypePairs++
+        }
+        if (sharedTypeCount(swap, closer) > 0) {
+            if (shBC.isNotEmpty()) return false
+            sharedTypePairs++
+        }
+        return sharedTypePairs <= 1
+    }
+
+    fun isValidAbbStructure(
+        lead: Stage1CandidateNode,
+        back1: Stage1CandidateNode,
+        back2: Stage1CandidateNode,
+        targets: List<MetaTargetWeight>
+    ): Boolean {
+        val shBC = sharedWeaknessesList(back1, back2)
+        if (shBC.isEmpty()) return false
+        for (w in shBC) {
+            if (!lead.weaknesses.contains(w) && OverlayService.getTypeEffectivenessStatic(w, lead.types) <= 0.65) return true
+            val beatsCounter = targets.take(20).any { t ->
+                val sp = OverlayService.resolveRecommendedMovesForSpecies(t.name, "MASTER LEAGUE")
+                sp != null && sp.types.any { it.equals(w, ignoreCase = true) } && getPairRating(lead, t.name, 1, 1) >= 525
+            }
+            if (!lead.weaknesses.contains(w) && beatsCounter) return true
+        }
+        return false
+    }
+
+    fun isValidDuoStructure(
+        core1: Stage1CandidateNode,
+        pivot: Stage1CandidateNode,
+        core2: Stage1CandidateNode,
+        targets: List<MetaTargetWeight>
+    ): Boolean {
+        val top20 = targets.take(20)
+        var c1Losses = 0
+        var c1Cov = 0
+        var c2Losses = 0
+        var c2Cov = 0
+        for (t in top20) {
+            val r1 = getPairRating(core1, t.name, 1, 1)
+            val r2 = getPairRating(core2, t.name, 1, 1)
+            if (r1 < 485) {
+                c1Losses++
+                if (r2 >= 515) c1Cov++
+            }
+            if (r2 < 485) {
+                c2Losses++
+                if (r1 >= 515) c2Cov++
+            }
+        }
+        val totalLosses = c1Losses + c2Losses
+        if (totalLosses > 0) {
+            val combined = (c1Cov + c2Cov).toDouble() / totalLosses.toDouble()
+            val cov1 = if (c1Losses > 0) c1Cov.toDouble() / c1Losses.toDouble() else 1.0
+            val cov2 = if (c2Losses > 0) c2Cov.toDouble() / c2Losses.toDouble() else 1.0
+            if (combined < 0.60 || min(cov1, cov2) < 0.45) return false
+        }
+        val shP1 = sharedWeaknessesList(pivot, core1)
+        val shP2 = sharedWeaknessesList(pivot, core2)
+        if (shP1.any { shP2.contains(it) }) return false
+        return shP1.isEmpty() || shP2.isEmpty()
+    }
+
     fun synthesizeStage1Shortlists(input: Stage1SynthesisInput): Stage1SynthesisOutput {
         val (nodes, coreDist, gmHash) = buildStage1CandidatePool(input)
         val tempoCfg = OverlayService.resolveLeagueTempoConfigStatic(input.league, input.prefs)
@@ -586,12 +746,47 @@ object TempoSynthesisEngine {
             TempoSlotKind.BEST_OVERALL,
             TempoSlotKind.BEATDOWN,
             TempoSlotKind.PACE,
-            TempoSlotKind.BULK
+            TempoSlotKind.BULK,
+            TempoSlotKind.SPICE
         )
-        val keepK = input.shortlistPerSlot.coerceIn(1, 6)
+        val keepK = input.shortlistPerSlot.coerceIn(1, 18)
         val featuredLower = input.featuredPokemon.map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+        fun isFeatNode(n: Stage1CandidateNode): Boolean =
+            featuredLower.any { f -> n.name.lowercase() == f || n.baseKey == f }
 
-        val topNodes = nodes.sortedByDescending { it.metaEv1v1 }.take(32)
+        val chosenSpeciesNodes = ArrayList<Stage1CandidateNode>(48)
+        val addedBaseKeys = HashSet<String>()
+        fun addSpeciesGroup(stdNode: Stage1CandidateNode) {
+            addedBaseKeys.add(stdNode.baseKey)
+            chosenSpeciesNodes.add(stdNode)
+            if (chosenSpeciesNodes.size < 48) {
+                nodes.filter { it.baseKey == stdNode.baseKey && it.isAltMoveset }
+                    .maxByOrNull { it.metaEv1v1 }
+                    ?.let { chosenSpeciesNodes.add(it) }
+            }
+        }
+        for (n in nodes.filter { !it.isAltMoveset && isFeatNode(it) }) {
+            if (!addedBaseKeys.contains(n.baseKey)) addSpeciesGroup(n)
+        }
+        var stapleAdded = 0
+        for (n in nodes.filter { !it.isAltMoveset && it.metaTier == SpeciesMetaTier.STAPLE }
+            .sortedWith(compareBy<Stage1CandidateNode> { it.metaRank }.thenByDescending { it.metaEv1v1 })) {
+            if (stapleAdded >= 28) break
+            if (!addedBaseKeys.contains(n.baseKey)) {
+                addSpeciesGroup(n)
+                stapleAdded++
+            }
+        }
+        var offMetaAdded = 0
+        for (n in nodes.filter { !it.isAltMoveset && it.metaTier != SpeciesMetaTier.STAPLE }
+            .sortedByDescending { it.sCb }) {
+            if (offMetaAdded >= 10 || addedBaseKeys.size >= 38) break
+            if (!addedBaseKeys.contains(n.baseKey)) {
+                addSpeciesGroup(n)
+                offMetaAdded++
+            }
+        }
+        val topNodes = chosenSpeciesNodes.take(48)
         val allTargets = input.metaTargets.take(25)
 
         val buckets = LinkedHashMap<String, MutableMap<TempoSlotKind, MutableList<Stage1ShortlistTrio>>>()
@@ -622,14 +817,14 @@ object TempoSynthesisEngine {
                         if (!hasAll) continue
                     }
 
-                    val sharedBC = b.weaknesses.count { c.weaknesses.contains(it) }
-                    val sharedAC = a.weaknesses.count { c.weaknesses.contains(it) }
-                    val sharedAB = a.weaknesses.count { b.weaknesses.contains(it) }
-                    val maxShared = maxOf(sharedBC, sharedAC, sharedAB)
+                    val nonFeatOffMeta = triple.count { !isFeatNode(it) && it.metaTier != SpeciesMetaTier.STAPLE }
+                    val nonFeatSpice = triple.count { !isFeatNode(it) && it.metaTier == SpeciesMetaTier.SPICE }
+                    if (nonFeatOffMeta > 2) continue
 
                     val zBeatTrio = (a.zBeat + b.zBeat + c.zBeat) / 3.0
                     val zPaceTrio = (a.zPace + b.zPace + c.zPace) / 3.0
                     val zBulkTrio = (a.zBulk + b.zBulk + c.zBulk) / 3.0
+                    val sCbTrio = (a.sCb + b.sCb + c.sCb) / 3.0
 
                     var teamEv = 0.0
                     var wTotal = 0.0
@@ -648,43 +843,72 @@ object TempoSynthesisEngine {
                     val normPen = if (wTotal > 0.0) weakPenalty / wTotal else 0.0
                     val baseScore = normEv - 0.55 * normPen
 
+                    val perms = listOf(
+                        Triple(a, b, c),
+                        Triple(b, a, c),
+                        Triple(c, a, b)
+                    )
+
                     for (arch in archetypes) {
-                        var leadNode = a
-                        var back1 = b
-                        var back2 = c
+                        var chosenOrder: Triple<Stage1CandidateNode, Stage1CandidateNode, Stage1CandidateNode>? = null
                         when (arch) {
                             "ABB" -> {
-                                if (maxShared == 0) continue
-                                if (sharedAC == maxShared) {
-                                    leadNode = b; back1 = a; back2 = c
-                                } else if (sharedAB == maxShared) {
-                                    leadNode = c; back1 = a; back2 = b
-                                }
-                                if (back2.metaEv1v1 > back1.metaEv1v1 + 12.0) {
-                                    val tmp = back1; back1 = back2; back2 = tmp
+                                var bestS = -1e9
+                                for ((leadC, o1, o2) in perms) {
+                                    val (b1, b2) = if (o2.metaEv1v1 > o1.metaEv1v1 + 12.0) o2 to o1 else o1 to o2
+                                    if (isValidAbbStructure(leadC, b1, b2, allTargets)) {
+                                        val s = leadC.metaEv1v1 + 0.3 * b1.metaEv1v1
+                                        if (s > bestS) {
+                                            bestS = s
+                                            chosenOrder = Triple(leadC, b1, b2)
+                                        }
+                                    }
                                 }
                             }
                             "ABC" -> {
-                                if (sharedAB + sharedBC + sharedAC >= 6) continue
-                                val ordered = triple.sortedByDescending { it.metaEv1v1 }
-                                leadNode = ordered[0]
-                                back1 = ordered[1]
-                                back2 = ordered[2]
+                                var bestS = -1e9
+                                for ((leadC, o1, o2) in perms) {
+                                    val (b1, b2) = if (o1.metaEv1v1 >= o2.metaEv1v1 - 12.0) o1 to o2 else o2 to o1
+                                    if (isValidAbcStructure(leadC, b1, b2)) {
+                                        val s = leadC.metaEv1v1 + 0.25 * b1.metaEv1v1
+                                        if (s > bestS) {
+                                            bestS = s
+                                            chosenOrder = Triple(leadC, b1, b2)
+                                        }
+                                    }
+                                }
                             }
                             else -> {
-                                val ordered = triple.sortedByDescending { it.metaEv1v1 }
-                                leadNode = ordered[0]
-                                back2 = ordered[1]
-                                back1 = ordered[2]
+                                var bestS = -1e9
+                                for ((pivC, o1, o2) in perms) {
+                                    val (c1, c2) = if (o1.metaEv1v1 >= o2.metaEv1v1) o1 to o2 else o2 to o1
+                                    if (isValidDuoStructure(c1, pivC, c2, allTargets)) {
+                                        val s = c1.metaEv1v1 + 0.35 * c2.metaEv1v1 + 0.2 * pivC.metaEv1v1
+                                        if (s > bestS) {
+                                            bestS = s
+                                            chosenOrder = Triple(c1, pivC, c2)
+                                        }
+                                    }
+                                }
                             }
                         }
+                        val order = chosenOrder ?: continue
+                        val leadNode = order.first
+                        val back1 = order.second
+                        val back2 = order.third
 
                         for (tempoSlot in slots) {
-                            val bonus = when (tempoSlot) {
-                                TempoSlotKind.BEST_OVERALL -> 0.0
-                                TempoSlotKind.BEATDOWN -> 95.0 * zBeatTrio
-                                TempoSlotKind.PACE -> 95.0 * zPaceTrio
-                                TempoSlotKind.BULK -> 95.0 * zBulkTrio
+                            if (tempoSlot == TempoSlotKind.SPICE) {
+                                if (nonFeatOffMeta < 1 || nonFeatOffMeta > 2) continue
+                            } else {
+                                if (nonFeatSpice > 0 || nonFeatOffMeta > 1) continue
+                            }
+                            val sc = when (tempoSlot) {
+                                TempoSlotKind.BEST_OVERALL -> baseScore
+                                TempoSlotKind.BEATDOWN -> baseScore + 95.0 * zBeatTrio
+                                TempoSlotKind.PACE -> baseScore + 95.0 * zPaceTrio
+                                TempoSlotKind.BULK -> baseScore + 95.0 * zBulkTrio
+                                TempoSlotKind.SPICE -> 0.55 * baseScore + 0.45 * sCbTrio + (if (nonFeatOffMeta == 2) 45.0 else 0.0)
                             }
                             val cand = Stage1ShortlistTrio(
                                 id = "$arch-${tempoSlot.name}-${leadNode.id}-${back1.id}-${back2.id}",
@@ -692,7 +916,7 @@ object TempoSynthesisEngine {
                                 tempoSlot = tempoSlot,
                                 league = normLeague,
                                 slots = listOf(leadNode, back1, back2),
-                                stage1Score = baseScore + bonus,
+                                stage1Score = sc,
                                 zBeat = zBeatTrio,
                                 zPace = zPaceTrio,
                                 zBulk = zBulkTrio,

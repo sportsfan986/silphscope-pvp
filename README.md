@@ -1,4 +1,4 @@
-# SilphScope PvP — Real-Time 3x3 Matchup Matrix, Damage Calculations, Turn Pacing HUD & Battle Log Overlay for Pokémon GO PvP (v9.30)
+# SilphScope PvP — Real-Time 3x3 Matchup Matrix, Damage Calculations, Turn Pacing HUD & Battle Log Overlay for Pokémon GO PvP (v9.31)
 
 [![Official Website & Simulator](https://img.shields.io/badge/🌐%20Official%20Website%20%26%20Simulator-silphscopepvp.com-f59e0b?style=for-the-badge&logo=googlechrome&logoColor=white)](https://silphscopepvp.com)
 [![Download Latest APK](https://img.shields.io/badge/⬇️%20Download%20Latest%20APK-dl.silphscopepvp.com-10b981?style=for-the-badge&logo=android&logoColor=white)](https://dl.silphscopepvp.com)
@@ -18,7 +18,7 @@
 
 ## 🏆 Membership Tiers & Cloud Replay Vault (`v9.22+`)
 
-The **real-time floating HUD overlay, 9-shield matrix, 4-Stage Gradual Training Wheels (`Full %` → `Colored Dots` → `Counts Only` → `Stealth`), fast-move turn pacing, on-demand Master League Best Buddy (`Lv 51`) Analyzer, and synchronized haptics are 100% Free forever**. Unlocking **🏅 Lifetime Supporter (`$2` once — or automatically forever when you subscribe to Legend Pro or VIP once)** adds the **Pre-Battle Common Leads card + 2-Line Pacing & Backline Strip**, 25 local DVR videos, Open Ultra League Anti-Meta, `2 Curated Playstyle Slots / Arch`, and unlimited lifetime battle log history, while **Legend Pro** (`$3/mo` or `$6/Season` = `$2/mo` effective) and **VIP / Coach** (`$5/mo` or `$10/Season` = `$3.33/mo` effective) add Cloud R2 DVR Replay Vaults, all **4 Curated Playstyle Slots / Arch (12 teams)** + ⚡ Alt Movesets, Mega `Move+` Cups, Replay Theater, and VIP **`30 FPS Smooth`** DVR recording:
+The **real-time floating HUD overlay, 9-shield matrix, 4-Stage Gradual Training Wheels (`Full %` → `Colored Dots` → `Counts Only` → `Stealth`), fast-move turn pacing, on-demand Master League Best Buddy (`Lv 51`) Analyzer, and synchronized haptics are 100% Free forever**. Unlocking **🏅 Lifetime Supporter (`$2` once — or automatically forever when you subscribe to Legend Pro or VIP once)** adds the **Pre-Battle Common Leads card + 2-Line Pacing & Backline Strip**, 25 local DVR videos, Open Ultra League Anti-Meta, `2 Curated Playstyle Slots / Arch`, and unlimited lifetime battle log history, while **Legend Pro** (`$3/mo` or `$6/Season` = `$2/mo` effective) and **VIP / Coach** (`$5/mo` or `$10/Season` = `$3.33/mo` effective) add Cloud R2 DVR Replay Vaults, all **5 Curated Playstyle Slots / Arch (15 teams: Best + Beatdown + Pace + Bulk + Spice)** + ⚡ Alt Movesets, Mega `Move+` Cups, Replay Theater, and VIP **`30 FPS Smooth`** DVR recording:
 
 ![SilphScope PvP Membership Tiers Infographic](./docs/screenshots/silphscope_tiers_infographic.jpg)
 
@@ -31,7 +31,7 @@ The **real-time floating HUD overlay, 9-shield matrix, 4-Stage Gradual Training 
 | **Hardware H.264 DVR Video Framerate** | 15 FPS (`720 kbps`) | 15 FPS (`720 kbps`) | **15 FPS (`720 kbps` • ~14 MB)** | **🎥 30 FPS Smooth (`900 kbps` • <=30 MB max)** |
 | **Cloud R2 Video & Frame Trace Vault** | — | Keeps Pinned 365d | **50 Rolling + 10 Pinned** | **150 Rolling (365d) + 25 Pinned** |
 | **Anti-Meta Team Generator Leagues** | Great & Master League | **Core 3 (GL + UL + ML)** | **All Leagues + Limited/Mega Cups** | **All Leagues + Limited/Mega Cups** |
-| **Anti-Meta Teams & ⚡ Alt Moveset Synthesis** | 1 / Arch (`🏆 Best Overall`, Std) | 2 / Arch (`Best` + `🛡️ Bulk`, Std) | **4 Playstyle Slots / Arch (12 Teams) + ⚡ Alt** | **4 Playstyle Slots / Arch (12 Teams) + ⚡ Alt** |
+| **Anti-Meta Teams & ⚡ Alt Moveset Synthesis** | 1 / Arch (`🏆 Best Overall`, Std) | 2 / Arch (`Best` + `🛡️ Bulk`, Std) | **5 Playstyle Slots / Arch (15 Teams: Best + Beatdown + Pace + Bulk + 🌶️ Spice) + ⚡ Alt** | **5 Playstyle Slots / Arch (15 Teams: Best + Beatdown + Pace + Bulk + 🌶️ Spice) + ⚡ Alt** |
 | **🎀 Master League Best Buddy (`Lv 51`) Analyzer** | ✅ **100% Free (4-Pass)** | ✅ **100% Free (4-Pass)** | ✅ **100% Free (4-Pass)** | ✅ **100% Free (4-Pass)** |
 | **🎯 Nemesis Analyzer & 🌿 Film Room What-If** | Preview | Preview | ✅ **Full Access** | ✅ **Full Access + Priority** |
 
@@ -66,7 +66,7 @@ Experience **SilphScope PvP** instantly in your web browser — completely free,
 
 ---
 
-## Advanced Analytics & Quality Metrics (v9.30)
+## Advanced Analytics & Quality Metrics (v9.31)
 
 Raw win rate in GO Battle League is heavily influenced by matchmaking alignment and blind 3v3 team-composition luck (RPS). **SilphScope PvP v3.00** separates **Matchup Luck (Blind Matchup Favorability — BMF)** from **Dynamic Execution WAE (Wins Above Expected)** so you can track both matchmaking favorability and your in-battle micro-execution skill (energy farming, fast move denial, sacrificial catches, shield discipline, and CMP timing).
 
@@ -156,13 +156,13 @@ If **SilphScope PvP** helps you count fast moves, win CMP ties, and climb Elo in
 
 ---
 
-## 📥 Download & Install Native Android APK (v9.30)
+## 📥 Download & Install Native Android APK (v9.31)
 
 > **✅ Note on Live HP & Energy Counting (Enabled by Default since v6.02)**:
 > **❤️ Live HP Bar Tracking** and **⚡ Live Energy & Fast-Move Counting** are **ENABLED (ON)** by default with optimal scanner tuning (`2 samples`, `±2%` tolerance, `200ms` proactive energy lead, `+1t` fast offset, and `4.0s` swap-throw rollback). You can customize all scanner, haptics, and Always-On DVR controls in **⚙️ Settings**.
 
 1. Visit the **[Official GitHub Releases Page](https://github.com/sportsfan986/silphscope-pvp/releases)**.
-2. Download **`silphscope-pvp-v9.30.apk`** directly to your Android device.
+2. Download **`silphscope-pvp-v9.31.apk`** directly to your Android device.
 3. Tap the downloaded APK file to install (grant *"Install unknown apps"* permission if prompted).
 4. Launch **SilphScope PvP**:
    - Select, reorder, or customize your **GBL or Show 6 Team Presets**, set **Opponent Move Count Basis** (`My Fasts` vs. `Their Fasts`), adjust **Overlay Size** (`50%–100%` screen width slider) and **Background Transparency**, and configure **Synchronized Haptics**, **Competitive Mode: Log-Only**, or **1-Battle DVR** in **⚙️ Settings**.
