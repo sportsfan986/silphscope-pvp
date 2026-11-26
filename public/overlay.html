@@ -2285,25 +2285,83 @@
         .pbs-tp-list {
             display: flex;
             flex-direction: column;
+            gap: 2px;
+        }
+        .pbs-active-box {
+            display: grid;
+            grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+            gap: 4px;
+            padding: 3px 4px;
+            border-radius: 4px;
+            background: rgba(15, 23, 42, 0.72);
+            border: 1px solid rgba(251, 191, 36, 0.38);
+            margin-bottom: 1.5px;
+        }
+        .pbs-act-col {
+            min-width: 0;
+            padding: 2.5px 4px;
+            border-radius: 3px;
+            display: flex;
+            flex-direction: column;
             gap: 1.5px;
+        }
+        .pbs-act-col.good {
+            background: rgba(6, 78, 59, 0.42);
+            border: 1px solid rgba(52, 211, 153, 0.32);
+        }
+        .pbs-act-col.bad {
+            background: rgba(136, 19, 55, 0.42);
+            border: 1px solid rgba(251, 113, 133, 0.36);
+        }
+        .pbs-act-col.alt {
+            background: rgba(120, 53, 15, 0.45);
+            border: 1px solid rgba(251, 191, 36, 0.45);
+        }
+        .pbs-act-hdr {
+            font-size: 6.4px;
+            font-weight: 900;
+            color: #f8fafc;
+            line-height: 1.15;
+            white-space: normal;
+            word-break: break-word;
+        }
+        .pbs-act-col.alt .pbs-act-hdr {
+            color: #fde68a;
+        }
+        .pbs-why-sub {
+            font-size: 5.9px;
+            font-weight: 600;
+            color: #cbd5e1;
+            line-height: 1.18;
+            white-space: normal;
+            word-break: break-word;
+        }
+        .pbs-act-col.alt .pbs-why-sub {
+            color: #fef3c7;
         }
         .pbs-tp-row {
             display: grid;
             grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
             align-items: center;
             gap: 4px;
-            padding: 2px 3.5px;
+            padding: 1.8px 3.5px;
             border-radius: 3px;
             background: rgba(15, 23, 42, 0.48);
             border: 1px solid rgba(148, 163, 184, 0.16);
-            font-size: 6.7px;
+            font-size: 6.3px;
+            cursor: pointer;
+        }
+        .pbs-tp-row.active {
+            border-color: rgba(251, 191, 36, 0.65);
+            background: rgba(30, 41, 59, 0.78);
         }
         .pbs-tp-lbl {
             color: #f1f5f9;
             font-weight: 800;
-            white-space: normal;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
             line-height: 1.15;
-            word-break: break-word;
             min-width: 0;
         }
         .pbs-alt-btn {
@@ -2311,19 +2369,20 @@
             border: 1px solid rgba(251, 191, 36, 0.52);
             color: #fde68a;
             border-radius: 3px;
-            padding: 1.5px 4px;
-            font-size: 6.3px;
+            padding: 1.2px 4px;
+            font-size: 6.0px;
             font-weight: 900;
             font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-            white-space: normal;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
             line-height: 1.15;
-            word-break: break-word;
             text-align: left;
             cursor: pointer;
             min-width: 0;
         }
         .pbs-alt-btn.active {
-            background: rgba(245, 158, 11, 0.85);
+            background: rgba(245, 158, 11, 0.88);
             border-color: #fef08a;
             color: #020617;
         }
@@ -5678,16 +5737,37 @@
                             ? window.postBattleSummaryState.activeTpIdx
                             : -1;
                         const activeTpObj = actTpIdx >= 0 ? tpList[actTpIdx] : null;
+                        const spotlightIdx = actTpIdx >= 0 ? actTpIdx : (tpList.length > 0 ? 0 : -1);
+                        const spotlightObj = spotlightIdx >= 0 ? tpList[spotlightIdx] : null;
                         const svgHtml = (!isSupporterOnly && Array.isArray(pbs.curve) && pbs.curve.length >= 2)
                             ? buildPostBattleSparklineSvgHtml(pbs.curve, tpList, actTpIdx)
                             : "";
                         const hasAltPlotted = !!(activeTpObj && Array.isArray(activeTpObj.whatIfCurve) && activeTpObj.whatIfCurve.length >= 2);
                         const wiLegend = hasAltPlotted
                             ? `<span style="color:#fbbf24;">--- Alt ${escapeHtml(formatShadowDisplayName(String(activeTpObj.altLabel || "")))} (${Number(activeTpObj.altDeltaPct || 0) >= 0 ? "+" : ""}${Number(activeTpObj.altDeltaPct || 0)}%)</span>`
-                            : `<span style="color:#94a3b8;">Tap Alt below</span>`;
-                        const wiPvLine = (hasAltPlotted && activeTpObj.pvSummary)
-                            ? `<div style="font-size:9px;color:#fcd34d;opacity:0.9;line-height:1.25;margin-top:2px;">${escapeHtml(formatShadowDisplayName(String(activeTpObj.pvSummary)))}</div>`
-                            : "";
+                            : `<span style="color:#94a3b8;">Tap row below to compare</span>`;
+                        const spotlightBoxHtml = spotlightObj ? (() => {
+                            const sSec = Math.round(Number(spotlightObj.tSec || 0));
+                            const sDFog = Number(spotlightObj.deltaFogPct || 0);
+                            const sDStr = `${sDFog >= 0 ? "+" : ""}${sDFog}%`;
+                            const sShort = formatShadowDisplayName(String(spotlightObj.shortLabel || "Key Turn"));
+                            const sActWhy = formatShadowDisplayName(String(spotlightObj.actualWhy || ""));
+                            const sAltLbl = formatShadowDisplayName(String(spotlightObj.altLabel || ""));
+                            const sAltD = Number(spotlightObj.altDeltaPct || 0);
+                            const sAltDStr = `${sAltD >= 0 ? "+" : ""}${sAltD}%`;
+                            const sAltWhy = formatShadowDisplayName(String(spotlightObj.altWhy || ""));
+                            const leftCls = sDFog < 0 ? "bad" : "good";
+                            return `<div class="pbs-active-box">` +
+                                `<div class="pbs-act-col ${leftCls}">` +
+                                `<div class="pbs-act-hdr">@${sSec}s ${escapeHtml(sShort)} (${sDStr})</div>` +
+                                (sActWhy ? `<div class="pbs-why-sub">↳ ${escapeHtml(sActWhy)}</div>` : "") +
+                                `</div>` +
+                                `<div class="pbs-act-col alt">` +
+                                `<div class="pbs-act-hdr">${sAltLbl ? `🔀 ${escapeHtml(sAltLbl)} (${sAltDStr})` : "— No Alt"}</div>` +
+                                (sAltWhy ? `<div class="pbs-why-sub">↳ ${escapeHtml(sAltWhy)}</div>` : "") +
+                                `</div>` +
+                                `</div>`;
+                        })() : "";
                         const tpRowsHtml = tpList.map((tp, tIdx) => {
                             const tSecInt = Math.round(Number(tp.tSec || 0));
                             const dFog = Number(tp.deltaFogPct || 0);
@@ -5696,10 +5776,11 @@
                             const altD = Number(tp.altDeltaPct || 0);
                             const altDStr = `${altD >= 0 ? "+" : ""}${altD}%`;
                             const hasWi = !isSupporterOnly && Array.isArray(tp.whatIfCurve) && tp.whatIfCurve.length >= 2;
+                            const isActRow = actTpIdx === tIdx;
                             const btnHtml = (altLbl && hasWi)
-                                ? `<button type="button" class="pbs-alt-btn${actTpIdx === tIdx ? " active" : ""}" onclick="selectPostBattleWhatIfTp(${tIdx}, event)">🔀 ${escapeHtml(altLbl)} (${altDStr})</button>`
-                                : "";
-                            return `<div class="pbs-tp-row"><span class="pbs-tp-lbl">@${tSecInt}s ${escapeHtml(formatShadowDisplayName(String(tp.shortLabel || "Key Turn")))} (${dFogStr})</span>${btnHtml}</div>`;
+                                ? `<button type="button" class="pbs-alt-btn${isActRow ? " active" : ""}" onclick="selectPostBattleWhatIfTp(${tIdx}, event)">🔀 ${escapeHtml(altLbl)} (${altDStr})</button>`
+                                : (altLbl ? `<span class="pbs-tp-lbl" style="color:#fde68a;">🔀 ${escapeHtml(altLbl)} (${altDStr})</span>` : "");
+                            return `<div class="pbs-tp-row${isActRow ? " active" : ""}" onclick="selectPostBattleWhatIfTp(${tIdx}, event)"><span class="pbs-tp-lbl">@${tSecInt}s ${escapeHtml(formatShadowDisplayName(String(tp.shortLabel || "Key Turn")))} (${dFogStr})</span>${btnHtml}</div>`;
                         }).join("");
                         const bulletsHtml = (Array.isArray(pbs.teachableBullets) ? pbs.teachableBullets.slice(0, 2) : [])
                             .map((b) => {
@@ -5721,7 +5802,8 @@
                             `<div class="pbs-hdr-left"><span class="pbs-res-badge ${resCls}">${resUpper}</span><span class="pbs-meta">vs ${escapeHtml(formatShadowDisplayName(String(pbs.oppSummary || "Opponent")))}</span>${spotlightPill}</div>` +
                             `<div style="display:flex;align-items:center;gap:4px;"><span class="pbs-grade-pill">Grd ${escapeHtml(String(pbs.battleGrade || "B"))} · ⏱️ ${escapeHtml(String(pbs.timingGrade || "N/A"))} (${Number(pbs.timingPct || 0)}%)</span><button type="button" class="pbs-close-btn" onclick="dismissPostBattleSummaryCard(event)" title="Hide Summary">✕</button></div>` +
                             `</div>` +
-                            (svgHtml ? `<div class="pbs-chart-wrap">${svgHtml}<div class="pbs-chart-legend"><span style="color:#cbd5e1;"><span style="color:#34d399;">●</span>FoW Win %</span>${wiLegend}</div>${wiPvLine}</div>` : "") +
+                            (svgHtml ? `<div class="pbs-chart-wrap">${svgHtml}<div class="pbs-chart-legend"><span style="color:#cbd5e1;"><span style="color:#34d399;">●</span>FoW Win %</span>${wiLegend}</div></div>` : "") +
+                            spotlightBoxHtml +
                             (tpRowsHtml ? `<div class="pbs-tp-list">${tpRowsHtml}</div>` : "") +
                             (bulletsHtml ? `<div class="pbs-bullets">${bulletsHtml}</div>` : "") +
                             (isSupporterOnly ? `<div class="pbs-teaser-footer" style="color:#fde68a;">🔬 Full Win-Prob Curve &amp; Interactive What-If unlock in Legend Pro ($3/$6)</div>` : "");

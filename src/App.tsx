@@ -141,6 +141,7 @@ import {
   auditFiveBattleSet,
   calculateAggregateWAE,
   computeFreeDailySpotlightIdsWeb,
+  computeRevealedOppCountAtSec,
   computeTeamStrategyPlaybook,
   deleteManualReplayAnnotation,
   evaluateCounterfactualWhatIfBranches,
@@ -13325,13 +13326,14 @@ export default function App() {
                           String(activeWhatIfNearestEv?.actor || '').toLowerCase() === 'user'
                             ? activeWhatIfNearestEv?.inferredMoveName || null
                             : null);
-                        const activeWhatIfRevOpp = Math.max(
-                          1,
-                          Math.min(
-                            3,
-                            (replayLogEntry.opponents || []).length >= 3 ? 2 : (replayLogEntry.opponents || []).length || 1
-                          )
-                        );
+                        const activeWhatIfRevOpp = activeWhatIfInf
+                          ? (activeWhatIfInf.revealedOppCount ??
+                            computeRevealedOppCountAtSec(
+                              rawEvsForWhatIf,
+                              replayLogEntry.opponents || [],
+                              activeWhatIfInf.tSec
+                            ))
+                          : 1;
                         const activeWhatIfEval =
                           activeWhatIfInf && whatIfCustomState && activeWhatIfCtx
                             ? evaluateCounterfactualWhatIfBranches({
@@ -13353,6 +13355,7 @@ export default function App() {
                                 oppObservedMoves: replayLogEntry.oppObservedMoves,
                                 allowTimingLeakSplit: activeWhatIfCtx.hasTimingLeak,
                                 chosenUserMoveName: activeWhatIfUserMove,
+                                isPostFaintSendIn: activeWhatIfCtx.isPostFaintSendIn,
                                 searchDepth: 3
                               })
                             : null;
@@ -13714,6 +13717,13 @@ export default function App() {
                                       (inf.kind === 'CHARGED_THROW' && String(nearestRowEv?.actor || '').toLowerCase() === 'user'
                                         ? nearestRowEv?.inferredMoveName || null
                                         : null);
+                                    const infRevOpp =
+                                      inf.revealedOppCount ??
+                                      computeRevealedOppCountAtSec(
+                                        rawEvsForWhatIf,
+                                        replayLogEntry.opponents || [],
+                                        inf.tSec
+                                      );
                                     const preEvalInf =
                                       modalVis.canUseInteractiveWhatIf && inf.stateSnapshot
                                         ? evaluateCounterfactualWhatIfBranches({
@@ -13722,7 +13732,7 @@ export default function App() {
                                             league: replayLogEntry.league,
                                             preState: inf.stateSnapshot,
                                             tSec: inf.tSec,
-                                            revealedOppCount: activeWhatIfRevOpp,
+                                            revealedOppCount: infRevOpp,
                                             contextKind: infCtx.contextKind,
                                             incomingOppMoveName: nearestOppEvMove,
                                             chosenSwapIdx: infCtx.chosenSwapIdx,
@@ -13731,9 +13741,11 @@ export default function App() {
                                             oppObservedMoves: replayLogEntry.oppObservedMoves,
                                             allowTimingLeakSplit: infCtx.hasTimingLeak,
                                             chosenUserMoveName: nearestUserEvMove,
+                                            isPostFaintSendIn: infCtx.isPostFaintSendIn,
                                             searchDepth: 2
                                           })
                                         : null;
+                                    const actualBrForRow = preEvalInf?.branches.find((b) => b.isActualChoice);
                                     const allowFarm2Row = inf.kind === 'CHARGED_THROW';
                                     const rawAltBranches = preEvalInf
                                       ? [...preEvalInf.branches].filter(
@@ -13779,6 +13791,13 @@ export default function App() {
                                       );
                                     const isMoreOpen = Boolean(expandedMoreAltInfIds[inf.id]) || isExtraSelected;
                                     const bestAltDeltaPct = bestAltOpt ? Math.round(bestAltOpt.deltaVsActualFog * 100) : 0;
+                                    const actualWhyText =
+                                      inf.actualWhy || actualBrForRow?.whyLine || inf.actualSummary;
+                                    const altWhyText = bestAltOpt?.whyLine || inf.altWhy || '';
+                                    const rowBadgePct =
+                                      inf.verdict === 'SOUND_EV_PUNISH'
+                                        ? `${inf.deltaHind >= 0 ? '+' : ''}${Math.round(inf.deltaHind * 100)}% Hind`
+                                        : `${inf.deltaFog >= 0 ? '+' : ''}${Math.round(inf.deltaFog * 100)}%`;
 
                                     return (
                                       <div key={inf.id} className="space-y-1">
@@ -13795,19 +13814,16 @@ export default function App() {
                                             <div className="font-bold flex items-start justify-between gap-1.5">
                                               <span className="whitespace-normal break-words leading-snug">
                                                 {modalVis.isFreeSetSpotlight ? '🎁 ' : ''}
-                                                {formatCoachTurningPointChipLabel(inf)}
+                                                {formatInflectionShortAction(inf.kind, inf.verdict, inf.actualSummary, inf.deltaFog)} @
+                                                {Math.round(Number(inf.tSec) || 0)}s
                                               </span>
                                               <span className="font-mono shrink-0 text-[9.5px]">
-                                                {inf.deltaFog >= 0 ? '+' : ''}
-                                                {Math.round(inf.deltaFog * 100)}%
+                                                {rowBadgePct}
                                               </span>
                                             </div>
-                                            <div className="text-[9.5px] opacity-85 whitespace-normal break-words leading-tight">
-                                              {inf.actualSummary}
-                                            </div>
-                                            {inf.pvSummary && (
-                                              <div className="text-[9px] text-amber-300/90 whitespace-normal break-words leading-tight font-mono">
-                                                ↳ Why: {inf.pvSummary}
+                                            {actualWhyText && (
+                                              <div className="text-[9.5px] opacity-90 whitespace-normal break-words leading-tight">
+                                                ↳ {actualWhyText}
                                               </div>
                                             )}
                                           </div>
@@ -13853,6 +13869,11 @@ export default function App() {
                                                       ⚙️
                                                     </button>
                                                   </div>
+                                                  {altWhyText && (
+                                                    <div className="text-[9px] text-amber-200/85 px-1 whitespace-normal break-words leading-tight">
+                                                      ↳ {altWhyText}
+                                                    </div>
+                                                  )}
                                                   {extraAltOpts.length > 0 && (
                                                     <div className="flex items-center gap-1 flex-wrap">
                                                       <button
@@ -13899,8 +13920,15 @@ export default function App() {
                                                                 : 'bg-slate-900/85 hover:bg-slate-800 border-slate-700 text-slate-200'
                                                             }`}
                                                           >
-                                                            ↳ {extOpt.label} ({extDelta >= 0 ? '+' : ''}
-                                                            {extDelta}%)
+                                                            <div>
+                                                              ↳ {extOpt.label} ({extDelta >= 0 ? '+' : ''}
+                                                              {extDelta}%)
+                                                            </div>
+                                                            {extOpt.whyLine && (
+                                                              <div className="text-[8.5px] font-normal text-slate-300/85 mt-0.5">
+                                                                {extOpt.whyLine}
+                                                              </div>
+                                                            )}
                                                           </button>
                                                         );
                                                       })}
@@ -14083,9 +14111,9 @@ export default function App() {
                                                         )}
                                                       </div>
                                                       <div className="text-[9.5px] text-slate-300 whitespace-normal break-words">{br.detail}</div>
-                                                      {br.pvSummary && (
+                                                      {(br.whyLine || br.pvSummary) && (
                                                         <div className="text-[9px] text-amber-300/90 whitespace-normal break-words font-mono mt-0.5">
-                                                          ↳ {br.pvSummary}
+                                                          ↳ {br.whyLine || br.pvSummary}
                                                         </div>
                                                       )}
                                                     </div>
@@ -15393,7 +15421,7 @@ export default function App() {
           color: activeTheme.textSecondaryHex
         }}
       >
-        SilphScope PvP v9.10 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
+        SilphScope PvP v9.11 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
       </footer>
         </>
       )}

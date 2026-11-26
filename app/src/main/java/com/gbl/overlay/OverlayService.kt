@@ -93,8 +93,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "9.10"
-        const val APP_VERSION_CODE = 1910
+        const val APP_VERSION = "9.11"
+        const val APP_VERSION_CODE = 1911
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -7492,6 +7492,10 @@ class OverlayService : LifecycleService() {
         val actualSummary: String = "",
         val bestAltSummary: String = "",
         val pvSummary: String? = null,
+        val actualWhy: String? = null,
+        val altWhy: String? = null,
+        val revealedOppCount: Int? = null,
+        val chosenSwapIdx: Int? = null,
         val wAltLow: Double? = null,
         val wAltHigh: Double? = null,
         val stateSnapshot: MidBattleCompactState? = null,
@@ -7542,6 +7546,9 @@ class OverlayService : LifecycleService() {
         val label: String = "",
         val detail: String = "",
         val pvSummary: String? = null,
+        val whyLine: String? = null,
+        val priorRiskSpecies: String? = null,
+        val priorRiskWeightPct: Int? = null,
         val isActualChoice: Boolean = false,
         val isRecommendedBest: Boolean = false,
         val wFog: Double = 0.5,

@@ -23,9 +23,23 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v9.11',
+    codename: 'Style A+C Turning-Point Explanations, Zero-Lookahead Backline Priors & Depth-3 Post-Battle HUD',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Delivers Style A+C plain-English Why sub-lines across both Turning Point columns in Android, Web, and /watch replays, enforces zero forward lookahead via chronological revealedOppCount tracking with symmetric unrevealed backline risk phrasing, fixes post-faint unlocked switch rollouts and CHARGED_THROW phantom tank branches, and upgrades the Post-Battle Overlay HUD to Depth-3 expectiminimax with an Active Spotlight Box, 3 compact selector rows, and 2 species/move takeaway bullets.',
+    icon: '🎯',
+    accentColor: '#38BDF8',
+    highlights: [
+      'Style A+C Two-Column Turning-Point Explanations (battleQuality.ts, App.tsx, TeamAndMetaEngine.kt, MainActivity.kt, OverlayService.kt, worker.mjs): COACH_AUDIT_SCHEMA_VER = 8, concrete Pokémon + move/swap/send-in/shield/tank headlines, zero alternate pvSummary leaks under What Happened, and plain-English ↳ actualWhy / altWhy tactical sub-lines',
+      'Chronological revealedOppCount & Symmetric Unrevealed Priors (battleQuality.ts, TeamAndMetaEngine.kt, worker.mjs): Tracks exact 1..3 revealed opponent species per timestamp, guards Opp stays threats with curBr <= 440, and frames unrevealed threats as Risks potential <Species> backline / Kept <Mon> safe vs potential <Species> backline',
+      'Post-Faint Unlocked Send-In & CHARGED_THROW Incoming Fix (battleQuality.ts, TeamAndMetaEngine.kt, worker.mjs): Evaluates 2-alive post-faint send-ins without adding a 45s swap lock and restricts energy-inferred opponent moves to CUSTOM turns so CHARGED_THROW rows never invent Tank branches',
+      'Depth-3 Hybrid Post-Battle Summary HUD (TeamAndMetaEngine.kt, overlay.html, public/overlay.html, overlay-asset.mjs): Runs full Depth-3 rollouts with per-inflection revOppAtInf and adds the 2-column Active Turning-Point Spotlight Box (HUD 2), 3 compact selector rows, and 2 species/move takeaway bullets (HUD 3)'
+    ]
+  },
+  {
     version: 'v9.10',
     codename: 'Self-Learning Expectiminimax AI Coach, P15–P85 What-If Bands & Vision/Energy Accuracy',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Introduces the data-trained Depth-2/3 Expectiminimax What-If engine with P15–P85 uncertainty bands and PV lines synced via /v1/coach/model/latest, suppresses won-game >=88% Catch recommendations and <5%-swing >=90% turning points, matches thrown Move-2 attacks accurately, preserves opponent sub-turn energy on player-faint rollbacks with EPT-scaled deficit filtering, closes post-cutscene purple VFX Shadow false flips, and extends unconfirmed Double Iron Bash opp zoom exclusion to 7200ms.',
     icon: '🧠',

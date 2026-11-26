@@ -2,6 +2,15 @@
 
 ---
 
+## v9.11 (2026-11-25) — Style A+C Turning-Point Explanations, Zero-Lookahead Backline Priors & Depth-3 Post-Battle HUD
+
+- **Style A+C Two-Column Turning-Point Explanations (`src/data/battleQuality.ts`, `src/App.tsx`, `TeamAndMetaEngine.kt`, `MainActivity.kt`, `OverlayService.kt`, `worker.mjs`)**: Bumps `COACH_AUDIT_SCHEMA_VER` to `8`, replaces generic `"Momentum Swing"` / `"Critical Turn"` labels with concrete Pokémon + move/swap/send-in/shield/tank headlines (`emoji` strictly aligned with `deltaFog`), removes the alternate branch's `pvSummary` from **What Happened**, and adds plain-English `↳ actualWhy` and `↳ altWhy` tactical sub-lines with HP/Energy/Shield deltas across Android Replay, Web Companion, and `/watch/:shareId`.
+- **Chronological `revealedOppCount` & Symmetric Unrevealed Backline Priors (`battleQuality.ts`, `TeamAndMetaEngine.kt`, `worker.mjs`)**: Tracks exact per-timestamp `revealedOppCount` (`1..3`) without forward lookahead (`r_68xcrz3ev8bt7pd2`), guards unrevealed `Opp stays` threats with `curBr <= 440`, and replaces misleading `"Opp swaps -> <Unrevealed>"` strings with `"Risks potential <Species> backline (X% prior)"` on punished alternates and `"Kept <Mon> safe vs potential <Species> backline"` on sound plays.
+- **Post-Faint Send-In Unlocked Switch & `CHARGED_THROW` Incoming-Move Fix (`battleQuality.ts`, `TeamAndMetaEngine.kt`, `worker.mjs`)**: Evaluates 2-alive post-faint send-ins without triggering a `45s` switch lock (`uSwSec` preserved) and restricts energy-inferred opponent incoming moves (`oE >= cheapest`) to `CUSTOM` turns so player `CHARGED_THROW` turns never inject phantom `💥 Tank ...` branches.
+- **Depth-3 Hybrid Post-Battle Summary HUD (`TeamAndMetaEngine.kt`, `app/src/main/assets/overlay.html`, `public/overlay.html`, `overlay-asset.mjs`)**: Upgrades `buildPostBattleHudSummaryMapStatic` to full Depth-3 expectiminimax with per-inflection `revOppAtInf`, and renders a 2-column Active Turning-Point Spotlight Box (`HUD 2`), 3 compact tappable selector rows, and 2 species/move-specific takeaway bullets (`HUD 3`).
+
+---
+
 ## v9.10 (2026-11-25) — Self-Learning Expectiminimax AI Coach, P15–P85 What-If Bands & Telemetry/Vision Accuracy
 
 - **Data-Trained Expectiminimax What-If & Self-Learning AI Coach (`scripts/train-coach-engine.mjs`, `src/data/coachModelDefaults.ts`, `src/data/battleQuality.ts`, `src/data/teamAndMetaEngine.ts`, `TeamAndMetaEngine.kt`, `GitHubCloudSync.kt`, `overlay.html`, `public/overlay.html`, `worker.mjs`)**: Ships Depth-2/3 Expectiminimax What-If rollouts with P15–P85 uncertainty bands (`wiBandPoly`), Principal Variation (`pvSummary`) lines, empirical opponent shield/bait/counter-swap priors calibrated locally by `train-coach-engine.mjs`, and live `/v1/coach/model/latest` model sync.

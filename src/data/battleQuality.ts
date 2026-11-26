@@ -1446,6 +1446,10 @@ export interface BattleInflectionPoint {
   actualSummary: string;
   bestAltSummary: string;
   pvSummary?: string;
+  actualWhy?: string;
+  altWhy?: string;
+  revealedOppCount?: number;
+  chosenSwapIdx?: number | null;
   wAltLow?: number;
   wAltHigh?: number;
   stateSnapshot?: MidBattleCompactState;
@@ -1686,7 +1690,67 @@ export function normalizeCoachTimelineEvents(
   return normalized;
 }
 
-export const COACH_AUDIT_SCHEMA_VER = 7;
+export const COACH_AUDIT_SCHEMA_VER = 8;
+
+export function shortPokeCoachName(raw: string): string {
+  const s = String(raw || '').trim();
+  if (!s) return 'Opp';
+  const isSh = /^Shadow\s+/i.test(s) || /\(Shadow\)/i.test(s);
+  const core = s
+    .replace(/^Shadow\s+/i, '')
+    .replace(/\s*\(Shadow\)/gi, '')
+    .replace(/\s*\(Crowned\s+Sword\)/gi, '-C')
+    .replace(/\s*\(Crowned\s+Shield\)/gi, '-C')
+    .replace(/\s*\(Crowned\)/gi, '-C')
+    .replace(/\s*\(Origin\)/gi, '-O')
+    .replace(/\s*\(Altered\)/gi, '-A')
+    .replace(/\s*\(Therian\)/gi, '-T')
+    .replace(/\s*\(Incarnate\)/gi, '-I')
+    .replace(/\s*\(Dusk\s+Mane\)/gi, '-DM')
+    .replace(/\s*\(Dawn\s+Wings\)/gi, '-DW')
+    .replace(/\s*\(White\)/gi, '-W')
+    .replace(/\s*\(Black\)/gi, '-B')
+    .trim();
+  return isSh && !/^S-/i.test(core) ? `S-${core}` : core;
+}
+
+export function computeRevealedOppCountAtSec(
+  timelineEvents: BattleTimelineEvent[] | null | undefined,
+  oppTeam: string[] | BattleQualityTeamInput,
+  tSec: number
+): number {
+  const oppParsed = extractTeamTriplet(oppTeam);
+  const seenKeys = new Set<string>();
+  const addSeen = (raw?: string | null) => {
+    const k = cleanSpeciesKey(raw || '');
+    if (k && k !== 'unknown' && k !== 'opp') seenKeys.add(k);
+  };
+  addSeen(oppParsed.lead);
+  if (Array.isArray(timelineEvents)) {
+    const cutoff = (Number(tSec) || 0) + 0.05;
+    const sorted = [...timelineEvents].sort((a, b) => (Number(a.t) || 0) - (Number(b.t) || 0));
+    for (const ev of sorted) {
+      const evT = Number(ev.t) || 0;
+      if (evT > cutoff) break;
+      const actor = String(ev.actor || '').toLowerCase();
+      const tU = String(ev.type || '').toUpperCase();
+      if (actor === 'opp') {
+        if (tU === 'SWAP' || tU === 'FAINT') {
+          addSeen(ev.pokemonOut);
+          addSeen(ev.pokemonFainted);
+          addSeen(ev.pokemonIn);
+        } else if (tU === 'CHARGED_ATTACK') {
+          addSeen(ev.activePokemon);
+        } else if (tU === 'SHIELD') {
+          addSeen(ev.activePokemon || ev.pokemonShielded);
+        }
+      } else if (actor === 'user' && tU === 'CHARGED_ATTACK') {
+        addSeen(ev.defenderPokemon);
+      }
+    }
+  }
+  return Math.max(1, Math.min(3, seenKeys.size || 1));
+}
 
 export function getOptimalThrowTapSequence(
   userFastTurns: number,
@@ -2497,6 +2561,107 @@ function evaluateFogAndHindsightWinProb(params: {
   return { wBlind, wFog, wHind };
 }
 
+function buildInflectionWhyLinesWeb(params: {
+  inf: BattleInflectionPoint;
+  myRoster: string[];
+  oppRoster: string[];
+  revAtT: number;
+  preSt: MidBattleCompactState;
+  actualBr?: WhatIfBranchOption;
+  bestAltBr: WhatIfBranchOption;
+  rolloutDeltaFog: number;
+}): { actualWhy: string; altWhy: string } {
+  const { inf, myRoster, oppRoster, revAtT, preSt, actualBr, bestAltBr, rolloutDeltaFog } = params;
+  const uMon = shortPokeCoachName(myRoster[preSt.uIdx] || myRoster[0] || 'Active');
+  const oMon = shortPokeCoachName(oppRoster[preSt.oIdx] || oppRoster[0] || 'Opp');
+  const actSt = actualBr?.resultingState;
+  const actEvPct = Math.round((actualBr?.wFog ?? inf.wAfterFog) * 100);
+  const sum = String(inf.actualSummary || '');
+
+  let core = '';
+  if (inf.kind === 'SHIELD') {
+    const keptHp = actSt?.uHp[preSt.uIdx] ?? preSt.uHp[preSt.uIdx] ?? 100;
+    const keptE = actSt?.uE[preSt.uIdx] ?? preSt.uE[preSt.uIdx] ?? 0;
+    const shLeft = actSt?.uSh ?? Math.max(0, preSt.uSh - 1);
+    core = `Saved ${uMon} (${keptHp}% HP, ${keptE}E, ${shLeft}S left)`;
+  } else if (inf.kind === 'NO_SHIELD') {
+    const hpB = preSt.uHp[preSt.uIdx] ?? 100;
+    const hpA = actSt?.uHp[preSt.uIdx] ?? Math.max(0, hpB - 30);
+    core =
+      hpA <= 0
+        ? `${uMon} fainted (kept ${preSt.uSh}S)`
+        : `${uMon} ${hpB}→${hpA}% HP (kept ${preSt.uSh}S)`;
+  } else if (inf.kind === 'SWAP') {
+    if (/sent in|post-faint/i.test(sum)) {
+      const oHpB = preSt.oHp[preSt.oIdx] ?? 100;
+      const inIdx = actSt?.uIdx ?? inf.chosenSwapIdx ?? preSt.uIdx;
+      const inHp = actSt?.uHp[inIdx] ?? preSt.uHp[inIdx] ?? 100;
+      core = `Post-faint send-in vs ${oHpB}% HP ${oMon} (${inHp}% HP)`;
+    } else if (/^(Stayed in|Held)/i.test(sum)) {
+      core = `Stayed w/ ${uMon} (${preSt.uHp[preSt.uIdx] ?? 100}% HP, ${preSt.uE[preSt.uIdx] ?? 0}E) vs ${oMon}`;
+    } else if (sum.includes('fainted holding')) {
+      core = `${uMon} KO'd holding ${preSt.uE[preSt.uIdx] ?? 0}E vs ${oMon}`;
+    } else {
+      core = `Saved ${uMon} (${preSt.uHp[preSt.uIdx] ?? 100}% HP, ${preSt.uE[preSt.uIdx] ?? 0}E) vs ${oMon}`;
+    }
+  } else {
+    if (sum.includes('leaked')) {
+      const leakMatch = sum.match(/leaked\s+(\d+T\s*\(\+\d+E\))/i);
+      core = leakMatch ? `Leaked ${leakMatch[1]} on ${oMon} alignment` : `Leaked fast-move turns vs ${oMon}`;
+    } else if (sum.includes('missed Farm-Down')) {
+      core = `Threw vs ${preSt.oHp[preSt.oIdx] ?? 0}% HP ${oMon} instead of farming energy`;
+    } else if (sum.includes('missed overfarm')) {
+      core = `Threw early (${preSt.uE[preSt.uIdx] ?? 0}E) before overfarming vs ${oMon}`;
+    } else if (sum.includes('Won CMP')) {
+      core = `Won CMP tie to KO ${preSt.oE[preSt.oIdx] ?? 0}E ${oMon}`;
+    } else if (sum.includes('fainted holding')) {
+      core = `${uMon} KO'd holding ${preSt.uE[preSt.uIdx] ?? 0}E vs ${oMon}`;
+    } else if (/shield/i.test(sum)) {
+      const ePre = preSt.uE[preSt.uIdx] ?? 0;
+      const ePost = actSt?.uE[preSt.uIdx] ?? 0;
+      const spent = Math.max(35, ePre - ePost);
+      core = `Spent ${spent}E into ${oMon} shield (${ePost}E left vs ${preSt.oE[preSt.oIdx] ?? 0}E)`;
+    } else {
+      const oHpB = preSt.oHp[preSt.oIdx] ?? 100;
+      const hpArrowMatch = sum.match(/(\d+)→(\d+)%\s*HP/);
+      const oHpA = hpArrowMatch
+        ? Number(hpArrowMatch[2])
+        : actSt?.oHp[preSt.oIdx] ?? oHpB;
+      core =
+        oHpA <= 0 || sum.includes("KO'd")
+          ? `KO'd ${oMon} (${oHpB}→0% HP)`
+          : `Chunked ${oMon} ${oHpB}→${oHpA}% HP`;
+    }
+  }
+
+  const parts = [core];
+  if (revAtT < 3 && bestAltBr.priorRiskSpecies && !actualBr?.priorRiskSpecies && rolloutDeltaFog > 0) {
+    const avoidedMon =
+      bestAltBr.actionKind === 'SWAP_SLOT' || bestAltBr.actionKind === 'CATCH_ON_SLOT'
+        ? shortPokeCoachName(myRoster[bestAltBr.resultingState.uIdx] || '')
+        : '';
+    const priorShort = shortPokeCoachName(bestAltBr.priorRiskSpecies);
+    parts.push(
+      avoidedMon
+        ? `Kept ${avoidedMon} safe vs potential ${priorShort} backline`
+        : `Avoids potential ${priorShort} backline`
+    );
+  } else if (actualBr?.priorRiskSpecies) {
+    const priorShort = shortPokeCoachName(actualBr.priorRiskSpecies);
+    const pctTag = actualBr.priorRiskWeightPct ? ` (${actualBr.priorRiskWeightPct}% prior)` : '';
+    parts.push(`Risks potential ${priorShort} backline${pctTag}`);
+  } else if (actualBr?.pvSummary && actualBr.pvSummary.includes('Opp swaps -> ')) {
+    const swAfter = actualBr.pvSummary.split('Opp swaps -> ')[1]?.split(' -> ')[0]?.replace(/\s*\(\d+%.*$/, '').trim();
+    if (swAfter) parts.push(`Opp swaps → ${swAfter}`);
+  }
+  parts.push(`${actEvPct}% EV`);
+
+  return {
+    actualWhy: parts.join(' · '),
+    altWhy: bestAltBr.whyLine || ''
+  };
+}
+
 /**
  * #3a Dual-Lens Win-Probability Curve W(t) & Top Inflection Points
  */
@@ -3009,6 +3174,7 @@ export function computeWinProbabilityTimeline(params: {
             bestAltSummary: didShield
               ? `Tank ${moveName} & save shield (${Math.round(altProb.wFog * 100)}% EV)`
               : `Shield ${moveName} to preserve ${uMon} (${Math.round(altProb.wFog * 100)}% EV)`,
+            revealedOppCount,
             stateSnapshot: preState
           });
         } else if (!didShield && altProb.wFog - postProb.wFog >= 0.025) {
@@ -3030,6 +3196,7 @@ export function computeWinProbabilityTimeline(params: {
                 deltaHind: Number((postProb.wHind - altProb.wHind).toFixed(4)),
                 actualSummary: `Tanked ${oMon}'s ${moveName} holding shield (${Math.round(postProb.wFog * 100)}% EV)`,
                 bestAltSummary: `Best unused-shield spot: Shield ${moveName} (+${Math.round(swing * 100)}% odds)`,
+                revealedOppCount,
                 stateSnapshot: preState
               }
             };
@@ -3101,6 +3268,7 @@ export function computeWinProbabilityTimeline(params: {
             deltaHind: effDeltaHind,
             actualSummary: `Threw ${timingRow.moveName} on alignment — leaked ${timingRow.avoidableTurnsLeaked}T (+${leakedEnergyEst}E)`,
             bestAltSummary: `Throw on tap ${tapHint} (deny -${timingRow.avoidableTurnsLeaked}T leak)`,
+            revealedOppCount,
             stateSnapshot: preState,
             chosenUserMoveName: timingRow.moveName
           });
@@ -3191,6 +3359,7 @@ export function computeWinProbabilityTimeline(params: {
                 ? `Threw ${mvName} vs low-HP ${oMonO} — missed Farm-Down`
                 : `Threw ${mvName} early vs ${oMonO} — missed overfarm`,
               bestAltSummary: `${farmLabel} (+${Math.round(farmGain * 100)}% odds)`,
+              revealedOppCount,
               stateSnapshot: preState,
               chosenUserMoveName: mvName
             });
@@ -3284,6 +3453,7 @@ export function computeWinProbabilityTimeline(params: {
               deltaHind: Number((postProb.wHind - loseProb.wHind).toFixed(4)),
               actualSummary: `Won CMP w/ ${mvNameC} to KO ${oppFundedE}E ${oMonC} (${Math.round(postProb.wFog * 100)}% EV)`,
               bestAltSummary: `Lose CMP / eat ${oppBestMv} (${Math.round(loseProb.wFog * 100)}% EV)`,
+              revealedOppCount,
               stateSnapshot: preState,
               chosenUserMoveName: mvNameC
             });
@@ -3364,7 +3534,81 @@ export function computeWinProbabilityTimeline(params: {
             deltaHind,
             actualSummary: `Swapped to ${myRoster[chosenIdx]} vs ${oppRoster[state.oIdx] || oppRoster[0]}`,
             bestAltSummary: `${bestAltLabel} (${Math.round(bestAlt.wFog * 100)}% EV)`,
+            revealedOppCount,
+            chosenSwapIdx: chosenIdx,
             stateSnapshot: preState
+          });
+        }
+      }
+    } else if (item.typeUpper === 'FAINT' && item.actorLower === 'user' && myRoster.length >= 2) {
+      const faintSlotIdx = findIndexByName(myRoster, ev.pokemonFainted || ev.pokemonOut);
+      const fSlot = faintSlotIdx >= 0 ? faintSlotIdx : preState.uIdx;
+      const aliveSendInSlots = [0, 1, 2].filter((candI) => candI < myRoster.length && (state.uHp[candI] ?? 0) > 0);
+      if (aliveSendInSlots.length >= 2) {
+        const chosenIdx = state.uIdx;
+        const altSlots = aliveSendInSlots.filter((candI) => candI !== chosenIdx);
+        let bestAlt = postProb;
+        let bestAltLabel = '';
+        for (const altIdx of altSlots) {
+          const altState: MidBattleCompactState = {
+            ...cloneCompactState(state),
+            uIdx: altIdx
+          };
+          const altP = evaluateFogAndHindsightWinProb({
+            myRoster,
+            oppActualRoster: oppRoster,
+            revealedOppCount,
+            state: altState,
+            league: normLeague,
+            metaBacklinePriors: metaPriors,
+            ratingsDb: params.ratingsDb,
+            metaPool: params.metaPool
+          });
+          if (!bestAltLabel || altP.wFog > bestAlt.wFog) {
+            bestAlt = altP;
+            bestAltLabel = `Send in ${myRoster[altIdx]}`;
+          }
+        }
+        const deltaFog = Number((postProb.wFog - bestAlt.wFog).toFixed(4));
+        const deltaHind = Number((postProb.wHind - bestAlt.wHind).toFixed(4));
+        if (Math.max(Math.abs(deltaFog), Math.abs(deltaHind)) >= 0.05) {
+          let verdict: InflectionVerdict = 'GOOD_PIVOT';
+          let badge: BattleInflectionPoint['badge'] = '!';
+          if (deltaFog <= -0.18) {
+            verdict = 'BLUNDER';
+            badge = '??';
+          } else if (deltaFog <= -0.07) {
+            verdict = 'INACCURACY';
+            badge = '?!';
+          } else if (deltaFog >= -0.04 && deltaHind <= -0.16) {
+            verdict = 'SOUND_EV_PUNISH';
+            badge = '🎲';
+          } else if (deltaFog >= 0.14) {
+            verdict = 'BRILLIANT';
+            badge = '!!';
+          }
+          const sendInPreState: MidBattleCompactState = {
+            ...cloneCompactState(state),
+            uIdx: fSlot
+          };
+          sendInPreState.uHp[fSlot] = 0;
+          candidateInflections.push({
+            id: `inf_fi_${idx}_${Math.round(item.t * 10)}`,
+            tSec: Number(item.t.toFixed(1)),
+            kind: 'SWAP',
+            verdict,
+            badge,
+            wBeforeFog: prevProb.wFog,
+            wAfterFog: postProb.wFog,
+            deltaFog,
+            wBeforeHind: prevProb.wHind,
+            wAfterHind: postProb.wHind,
+            deltaHind,
+            actualSummary: `Sent in ${myRoster[chosenIdx]} (post-faint) vs ${oppRoster[state.oIdx] || oppRoster[0]}`,
+            bestAltSummary: `${bestAltLabel} (${Math.round(bestAlt.wFog * 100)}% EV)`,
+            revealedOppCount,
+            chosenSwapIdx: chosenIdx,
+            stateSnapshot: sendInPreState
           });
         }
       }
@@ -3439,6 +3683,23 @@ export function computeWinProbabilityTimeline(params: {
       const oppRemThreat =
         state.oHp.some((h, oi) => oi < oppRoster.length && h > 0) ||
         (preState.oE[preState.oIdx] ?? 0) >= oppSpecS.cheapestChargedEnergy;
+      const formatSharpUserThrowSum = (isPositive: boolean): string => {
+        const uMonS = myRoster[decisionState.uIdx] || myLead;
+        const oMonS = oppRoster[decisionState.oIdx] || oppRoster[0];
+        const mvU = chUserMvSharp || 'Charged Attack';
+        const wasSh = Boolean(ev.shielded) || ((ev.oppShieldsRemaining ?? preState.oSh) < preState.oSh);
+        const oHpB = typeof ev.hpBeforePct === 'number' ? ev.hpBeforePct : preState.oHp[preState.oIdx] ?? 100;
+        const oHpA = state.oHp[decisionState.oIdx] ?? 0;
+        if (wasSh) {
+          return isPositive
+            ? `${uMonS} drew ${oMonS}'s shield w/ ${mvU} (${Math.round(postProb.wFog * 100)}% EV)`
+            : `${uMonS} threw ${mvU} into ${oMonS}'s shield (${Math.round(postProb.wFog * 100)}% EV)`;
+        }
+        if (oHpA <= 0) {
+          return `${uMonS} KO'd ${oMonS} w/ ${mvU} (${Math.round(postProb.wFog * 100)}% EV)`;
+        }
+        return `${uMonS} landed ${mvU} vs ${oMonS} (${oHpB}→${oHpA}% HP, ${Math.round(postProb.wFog * 100)}% EV)`;
+      };
       if (bestAlt && bestGain >= 0.08) {
         const heldEnergyBeforeFaint =
           item.typeUpper === 'FAINT' &&
@@ -3455,6 +3716,7 @@ export function computeWinProbabilityTimeline(params: {
               : 'NO_SHIELD'
             : 'CHARGED_THROW';
         const isUserSwapTurn = item.typeUpper === 'SWAP' && item.actorLower === 'user';
+        const isUserChargeTurn = item.typeUpper === 'CHARGED_ATTACK' && item.actorLower === 'user';
         const swappedInMonS = myRoster[state.uIdx] || uMonS;
         const actualSum = heldEnergyBeforeFaint
           ? `${uMonS} fainted holding ${preState.uE[preState.uIdx]}E vs ${oMonS} (${Math.round(postProb.wFog * 100)}% EV)`
@@ -3462,7 +3724,9 @@ export function computeWinProbabilityTimeline(params: {
           ? `Swapped to ${swappedInMonS} vs ${oMonS} (${Math.round(postProb.wFog * 100)}% EV)`
           : isOppSwapTurn
           ? `Stayed in w/ ${uMonS} vs swapped-in ${oMonS} (${Math.round(postProb.wFog * 100)}% EV)`
-          : `${uMonS} vs ${oMonS} @${Math.round(item.t)}s drop (${Math.round(postProb.wFog * 100)}% EV)`;
+          : isUserChargeTurn
+          ? formatSharpUserThrowSum(false)
+          : `${uMonS} vs ${oMonS} @${Math.round(item.t)}s (${Math.round(postProb.wFog * 100)}% EV)`;
         const dF = -bestGain;
         candidateInflections.push({
           id: `inf_sh_${idx}_${Math.round(item.t * 10)}`,
@@ -3478,6 +3742,8 @@ export function computeWinProbabilityTimeline(params: {
           deltaHind: Number((postProb.wHind - bestAlt.wHind).toFixed(4)),
           actualSummary: actualSum,
           bestAltSummary: `${bestAlt.label} (${Math.round(bestAlt.wFog * 100)}% odds)`,
+          revealedOppCount,
+          chosenSwapIdx: isUserSwapTurn ? state.uIdx : isOppSwapTurn ? -1 : null,
           stateSnapshot: decisionState,
           chosenUserMoveName: chUserMvSharp
         });
@@ -3501,12 +3767,17 @@ export function computeWinProbabilityTimeline(params: {
             : 'CHARGED_THROW';
         const dF = Number(posEdge.toFixed(4));
         const isOppChargePos = item.typeUpper === 'CHARGED_ATTACK' && item.actorLower === 'opp';
+        const isUserSwapPos = item.typeUpper === 'SWAP' && item.actorLower === 'user';
         const oppPosMv = (ev.inferredMoveName || 'Charged Move').trim();
         const posActualSum = isOppChargePos
           ? ev.shielded
             ? `Shielded ${oMonS}'s ${oppPosMv} (${Math.round(postProb.wFog * 100)}% EV)`
             : `Tanked ${oMonS}'s ${oppPosMv} -> ${state.uHp[decisionState.uIdx]}% HP (${Math.round(postProb.wFog * 100)}% EV)`
-          : `${uMonS} momentum swing vs ${oMonS} (${Math.round(postProb.wFog * 100)}% EV)`;
+          : isUserSwapPos
+          ? `Swapped to ${myRoster[state.uIdx] || uMonS} vs ${oMonS} (${Math.round(postProb.wFog * 100)}% EV)`
+          : isOppSwapTurn
+          ? `Held ${uMonS} vs swapped-in ${oMonS} (${Math.round(postProb.wFog * 100)}% EV)`
+          : formatSharpUserThrowSum(true);
         candidateInflections.push({
           id: `inf_shp_${idx}_${Math.round(item.t * 10)}`,
           tSec: Number(item.t.toFixed(1)),
@@ -3521,6 +3792,8 @@ export function computeWinProbabilityTimeline(params: {
           deltaHind: Number((postProb.wHind - worstAlt.wHind).toFixed(4)),
           actualSummary: posActualSum,
           bestAltSummary: `vs ${worstAlt.label} (${Math.round(worstAlt.wFog * 100)}% odds)`,
+          revealedOppCount,
+          chosenSwapIdx: isUserSwapPos ? state.uIdx : isOppSwapTurn ? -1 : null,
           stateSnapshot: decisionState,
           chosenUserMoveName: chUserMvSharp
         });
@@ -3568,7 +3841,9 @@ export function computeWinProbabilityTimeline(params: {
       if (!inf.stateSnapshot) return inf;
       try {
         const ctx = resolveWhatIfContextFromInflection(inf, myRoster);
-        const revAtT = Math.max(1, Math.min(3, oppRoster.length >= 3 ? 2 : oppRoster.length || 1));
+        const revAtT =
+          inf.revealedOppCount ??
+          computeRevealedOppCountAtSec(params.timelineEvents, oppRoster, inf.tSec);
         const deep = evaluateCounterfactualWhatIfBranches({
           myTeam: myRoster,
           oppTeam: oppRoster,
@@ -3586,13 +3861,18 @@ export function computeWinProbabilityTimeline(params: {
           metaPool: params.metaPool,
           allowTimingLeakSplit: ctx.hasTimingLeak,
           chosenUserMoveName: ctx.chosenUserMoveName,
+          isPostFaintSendIn: ctx.isPostFaintSendIn,
           searchDepth: 2
         });
         const actualBr = deep.branches.find((b) => b.isActualChoice);
+        const allowFarm2Row = inf.kind === 'CHARGED_THROW';
+        const altCands = deep.branches.filter(
+          (b) => !b.isActualChoice && (allowFarm2Row || b.actionKind !== 'FARM_2_FAST')
+        );
         const bestAltBr =
           inf.deltaFog >= 0
-            ? deep.branches.filter((b) => !b.isActualChoice).sort((a, b) => a.wFog - b.wFog)[0]
-            : deep.branches.find((b) => !b.isActualChoice);
+            ? [...altCands].sort((a, b) => a.wFog - b.wFog)[0]
+            : altCands[0];
         if (!bestAltBr) {
           return Math.min(inf.wBeforeFog, inf.wAfterFog) >= 0.90 ? null : inf;
         }
@@ -3627,13 +3907,27 @@ export function computeWinProbabilityTimeline(params: {
           verdict = rolloutDeltaFog >= 0 ? 'GOOD_PIVOT' : 'INACCURACY';
           badge = rolloutDeltaFog >= 0 ? '!' : '?!';
         }
+        const { actualWhy, altWhy } = buildInflectionWhyLinesWeb({
+          inf,
+          myRoster,
+          oppRoster,
+          revAtT,
+          preSt: inf.stateSnapshot,
+          actualBr,
+          bestAltBr,
+          rolloutDeltaFog
+        });
         return {
           ...inf,
           verdict,
           badge,
           deltaFog: rolloutDeltaFog,
           deltaHind: rolloutDeltaHind,
-          pvSummary: bestAltBr.pvSummary,
+          revealedOppCount: revAtT,
+          chosenSwapIdx: ctx.chosenSwapIdx ?? inf.chosenSwapIdx ?? null,
+          pvSummary: actualBr?.pvSummary ?? '',
+          actualWhy,
+          altWhy,
           wAltLow: bestAltBr.wFogLow,
           wAltHigh: bestAltBr.wFogHigh
         };
@@ -3700,15 +3994,21 @@ export function formatInflectionShortAction(
       .split(' (')[0]
       .split(' on align')[0]
       .trim();
+  const icon =
+    verdict === 'SOUND_EV_PUNISH'
+      ? '🟡'
+      : deltaFog >= 0
+      ? '🟢'
+      : verdict === 'BLUNDER' || deltaFog <= -0.16
+      ? '🔴'
+      : '🟠';
 
   if (kind === 'SHIELD') {
     const rawMove = extractAfter("'s ") || extractAfter('Shielded ');
     const moveName = stripTail(rawMove) || 'Charged Move';
     if (verdict === 'SOUND_EV_PUNISH') return `🟡 Backline Punish: Shielded ${moveName}`;
     if (deltaFog < 0) {
-      return verdict === 'INACCURACY'
-        ? `🟠 Over-Shielded: ${moveName}`
-        : `🔴 Wasted Shield: ${moveName}`;
+      return `${icon} ${verdict === 'INACCURACY' ? 'Over-Shielded' : 'Wasted Shield'}: ${moveName}`;
     }
     return `🟢 Smart Shield: ${moveName}`;
   }
@@ -3718,33 +4018,42 @@ export function formatInflectionShortAction(
     if (verdict === 'SOUND_EV_PUNISH') return `🟡 Backline Punish: Tanked ${moveName}`;
     if (deltaFog < 0) {
       if (sum.includes('holding shield')) return `🛡️ Unused Shield vs ${moveName}`;
-      return `🔴 Missed Shield: ${moveName}`;
+      return `${icon} Missed Shield: ${moveName}`;
     }
     return `🟢 Good Tank: ${moveName}`;
   }
   if (kind === 'SWAP') {
-    if (sum.startsWith('Stayed in w/')) {
-      const oppMon = sum.split('vs swapped-in ')[1]?.split(' (')[0]?.trim() || 'Opp';
-      return `🔴 Stayed vs Swap-In: ${oppMon}`;
+    if (sum.startsWith('Stayed in w/') || sum.startsWith('Held ')) {
+      const oppMon = shortPokeCoachName(
+        (sum.split('vs swapped-in ')[1] || sum.split(' vs ')[1] || 'Opp').split(' (')[0].trim()
+      );
+      return deltaFog >= 0 ? `🟢 Held vs Swap-In: ${oppMon}` : `${icon} Stayed vs Swap-In: ${oppMon}`;
     }
     if (sum.includes('fainted holding')) {
-      return `⚡ Faint Holding Energy`;
+      return `${icon} Fainted Holding Energy`;
+    }
+    const sendAfter = extractAfter('Sent in ');
+    if (sendAfter) {
+      const spSend = shortPokeCoachName((sendAfter.split(' vs ')[0] || '').split(' (')[0].trim() || 'Opp');
+      if (verdict === 'SOUND_EV_PUNISH') return `🟡 Unlucky Send-In → ${spSend}`;
+      if (deltaFog < 0) return `${icon} Risky Send-In → ${spSend}`;
+      return `🟢 Send-In → ${spSend}`;
     }
     const rawAfter = extractAfter('Swapped to ');
     if (!rawAfter) {
-      const oppMon = (sum.split(' vs ')[1] || '').split(' (')[0].trim() || 'Opp';
-      return deltaFog < 0 ? `🔴 Held Switch vs ${oppMon}` : `🟢 Good Switch Timing`;
+      const oppMon = shortPokeCoachName((sum.split(' vs ')[1] || '').split(' (')[0].trim() || 'Opp');
+      return deltaFog < 0 ? `${icon} Held Switch vs ${oppMon}` : `🟢 Good Switch vs ${oppMon}`;
     }
-    const species = (rawAfter.split(' vs ')[0] || '').split(' (')[0].trim() || 'Opp';
+    const species = shortPokeCoachName((rawAfter.split(' vs ')[0] || '').split(' (')[0].trim() || 'Opp');
     if (verdict === 'SOUND_EV_PUNISH') return `🟡 Unlucky Swap → ${species}`;
-    if (deltaFog < 0) return `🔴 Risky Swap → ${species}`;
-    if (verdict === 'BRILLIANT') return `🟢 Clutch Swap → ${species}`;
+    if (deltaFog < 0) return `${icon} Risky Swap → ${species}`;
+    if (verdict === 'BRILLIANT') return `🟢 Counter-Swap → ${species}`;
     return `🟢 Good Swap → ${species}`;
   }
   if (sum.includes('Won CMP')) {
     const rawMove = extractAfter('Won CMP w/ ');
     const moveName = (rawMove.split(' to KO')[0] || '').split(' (')[0].trim() || 'Charged Move';
-    return `🟢 Clutch CMP KO: ${moveName}`;
+    return `${icon} Clutch CMP KO: ${moveName}`;
   }
   if (sum.includes('missed Farm-Down')) {
     return `🔋 Missed Farm-Down`;
@@ -3753,13 +4062,39 @@ export function formatInflectionShortAction(
     return `🔋 Early Throw (Overfarm)`;
   }
   if (sum.includes('fainted holding')) {
-    return `⚡ Fainted Holding Energy`;
+    return `${icon} Fainted Holding Energy`;
   }
-  if (sum.includes('momentum swing')) {
-    return `🟢 Momentum Swing`;
+  const landedMatch = sum.match(/^(.+?)\s+landed\s+(.+?)\s+vs\s+([^(]+)/);
+  if (landedMatch) {
+    const uM = shortPokeCoachName(landedMatch[1]);
+    const mv = landedMatch[2].trim();
+    const oM = shortPokeCoachName(landedMatch[3]);
+    return `${icon} ${uM}: ${mv} → ${oM}`;
   }
-  if (sum.includes('drop (')) {
-    return `🔴 Critical Turn`;
+  const koMatch = sum.match(/^(.+?)\s+KO'd\s+(.+?)\s+w\/\s+([^(]+)/);
+  if (koMatch) {
+    const uM = shortPokeCoachName(koMatch[1]);
+    const oM = shortPokeCoachName(koMatch[2]);
+    const mv = koMatch[3].trim();
+    return `${icon} ${uM}: ${mv} KO'd ${oM}`;
+  }
+  const drewShieldMatch = sum.match(/^(.+?)\s+drew\s+(.+?)'s\s+shield\s+w\/\s+([^(]+)/);
+  if (drewShieldMatch) {
+    const uM = shortPokeCoachName(drewShieldMatch[1]);
+    const mv = drewShieldMatch[3].trim();
+    return `${icon} ${uM}: ${mv} Drew Shield`;
+  }
+  const intoShieldMatch = sum.match(/^(.+?)\s+threw\s+(.+?)\s+into\s+(.+?)'s\s+shield/);
+  if (intoShieldMatch) {
+    const uM = shortPokeCoachName(intoShieldMatch[1]);
+    const mv = intoShieldMatch[2].trim();
+    return `${icon} ${uM}: ${mv} Shielded`;
+  }
+  const genericVsMatch = sum.match(/^(.+?)\s+vs\s+([^(@]+)/);
+  if (genericVsMatch && !sum.includes('Threw ')) {
+    const uM = shortPokeCoachName(genericVsMatch[1]);
+    const oM = shortPokeCoachName(genericVsMatch[2]);
+    return `${icon} ${uM} vs ${oM}`;
   }
   const rawMove = extractAfter('Threw ');
   const moveName = stripTail(rawMove) || 'Charged Move';
@@ -4124,6 +4459,7 @@ export function resolveWhatIfContextFromInflection(
   chosenSwapIdx: number | null;
   hasTimingLeak: boolean;
   chosenUserMoveName: string | null;
+  isPostFaintSendIn: boolean;
 } {
   const sum = String(inf.actualSummary || '').trim();
   if (inf.kind === 'SHIELD' || inf.kind === 'NO_SHIELD') {
@@ -4140,27 +4476,55 @@ export function resolveWhatIfContextFromInflection(
         break;
       }
     }
-    return { contextKind: inf.kind, incomingOppMoveName: mv, chosenSwapIdx: null, hasTimingLeak: false, chosenUserMoveName: null };
+    return {
+      contextKind: inf.kind,
+      incomingOppMoveName: mv,
+      chosenSwapIdx: null,
+      hasTimingLeak: false,
+      chosenUserMoveName: null,
+      isPostFaintSendIn: false
+    };
   }
   if (inf.kind === 'SWAP') {
-    if (sum.startsWith('Stayed in w/')) {
-      return { contextKind: 'SWAP', incomingOppMoveName: null, chosenSwapIdx: -1, hasTimingLeak: false, chosenUserMoveName: null };
+    const isFaintSend = /sent in\s+/i.test(sum) || /post-faint/i.test(sum);
+    if (/^(Stayed in w\/|Held\s+)/i.test(sum)) {
+      return {
+        contextKind: 'SWAP',
+        incomingOppMoveName: null,
+        chosenSwapIdx: inf.chosenSwapIdx ?? -1,
+        hasTimingLeak: false,
+        chosenUserMoveName: null,
+        isPostFaintSendIn: false
+      };
     }
-    let chosenIdx: number | null = null;
-    const swIdx = sum.indexOf('Swapped to ');
-    if (swIdx >= 0) {
-      const spRaw = sum
-        .slice(swIdx + 'Swapped to '.length)
-        .split(' vs ')[0]
-        .split(' (')[0]
-        .trim()
-        .toLowerCase();
-      const idx = myTeam.findIndex(
-        (m) => m.toLowerCase().trim() === spRaw || cleanSpeciesKey(m) === cleanSpeciesKey(spRaw)
-      );
-      if (idx >= 0) chosenIdx = idx;
+    let chosenIdx: number | null = inf.chosenSwapIdx ?? null;
+    if (chosenIdx === null || chosenIdx === undefined) {
+      const swMarker = sum.includes('Swapped to ')
+        ? 'Swapped to '
+        : sum.includes('Sent in ')
+        ? 'Sent in '
+        : '';
+      if (swMarker) {
+        const spRaw = sum
+          .slice(sum.indexOf(swMarker) + swMarker.length)
+          .split(' vs ')[0]
+          .split(' (')[0]
+          .trim()
+          .toLowerCase();
+        const idx = myTeam.findIndex(
+          (m) => m.toLowerCase().trim() === spRaw || cleanSpeciesKey(m) === cleanSpeciesKey(spRaw)
+        );
+        if (idx >= 0) chosenIdx = idx;
+      }
     }
-    return { contextKind: 'SWAP', incomingOppMoveName: null, chosenSwapIdx: chosenIdx, hasTimingLeak: false, chosenUserMoveName: null };
+    return {
+      contextKind: 'SWAP',
+      incomingOppMoveName: null,
+      chosenSwapIdx: chosenIdx,
+      hasTimingLeak: false,
+      chosenUserMoveName: null,
+      isPostFaintSendIn: isFaintSend
+    };
   }
   if (inf.kind === 'CHARGED_THROW') {
     const isLeak = /leaked|on align/i.test(sum);
@@ -4172,6 +4536,7 @@ export function resolveWhatIfContextFromInflection(
         .slice('Threw '.length)
         .split(' on alignment')[0]
         .split(' early vs')[0]
+        .split(' into ')[0]
         .split(' vs ')[0]
         .split(' (')[0]
         .trim();
@@ -4181,11 +4546,31 @@ export function resolveWhatIfContextFromInflection(
         .split(' to KO')[0]
         .split(' (')[0]
         .trim();
+    } else if (sum.includes(' landed ')) {
+      parsedMv = sum.split(' landed ')[1].split(' vs ')[0].split(' (')[0].trim();
+    } else if (sum.includes(' threw ')) {
+      parsedMv = sum.split(' threw ')[1].split(' into ')[0].split(' vs ')[0].split(' (')[0].trim();
+    } else if (sum.includes(' w/ ')) {
+      parsedMv = sum.split(' w/ ')[1].split(' vs ')[0].split(' (')[0].trim();
     }
     const chosenUserMoveName = !isGenericMv(storedMv) ? storedMv : !isGenericMv(parsedMv) ? parsedMv : null;
-    return { contextKind: 'CHARGED_THROW', incomingOppMoveName: null, chosenSwapIdx: null, hasTimingLeak: isLeak, chosenUserMoveName };
+    return {
+      contextKind: 'CHARGED_THROW',
+      incomingOppMoveName: null,
+      chosenSwapIdx: null,
+      hasTimingLeak: isLeak,
+      chosenUserMoveName,
+      isPostFaintSendIn: false
+    };
   }
-  return { contextKind: 'CUSTOM', incomingOppMoveName: null, chosenSwapIdx: null, hasTimingLeak: false, chosenUserMoveName: null };
+  return {
+    contextKind: 'CUSTOM',
+    incomingOppMoveName: null,
+    chosenSwapIdx: null,
+    hasTimingLeak: false,
+    chosenUserMoveName: null,
+    isPostFaintSendIn: false
+  };
 }
 
 export interface WhatIfBranchOption {
@@ -4194,6 +4579,9 @@ export interface WhatIfBranchOption {
   label: string;
   detail: string;
   pvSummary?: string;
+  whyLine?: string;
+  priorRiskSpecies?: string | null;
+  priorRiskWeightPct?: number | null;
   isActualChoice: boolean;
   isRecommendedBest: boolean;
   wFog: number;
@@ -4791,6 +5179,7 @@ function evaluateBranchExpectiminimax(params: {
   ratingsDb?: RatingsLookupDb;
   searchDepth?: number;
   allowCounterSwapAtRoot?: boolean;
+  revealedOppCount?: number;
 }): {
   wFog: number;
   wFogLow: number;
@@ -4798,6 +5187,8 @@ function evaluateBranchExpectiminimax(params: {
   wHind: number;
   pvSummary: string;
   searchDepth: number;
+  priorRiskSpecies: string | null;
+  priorRiskWeightPct: number | null;
 } {
   const {
     myRoster,
@@ -4808,7 +5199,8 @@ function evaluateBranchExpectiminimax(params: {
     branchState,
     ratingsDb,
     searchDepth = 3,
-    allowCounterSwapAtRoot = false
+    allowCounterSwapAtRoot = false,
+    revealedOppCount = 3
   } = params;
   const model = getActiveCoachModel();
   const alpha = model.oppStrategyProfile.minimaxRationalityAlpha;
@@ -4957,13 +5349,21 @@ function evaluateBranchExpectiminimax(params: {
   // Evaluate Depth 1 opponent response + Depth 2-3 tree on a single assumed roster
   const evalScenarioTree = (
     oppRoster: string[],
-    oSpecs: CoachSpecResolved[]
-  ): { expected: number; lo: number; hi: number; oppMoveDesc: string; userFollowDesc: string } => {
+    oSpecs: CoachSpecResolved[],
+    isPriorScenario: boolean
+  ): {
+    expected: number;
+    lo: number;
+    hi: number;
+    oppMoveDesc: string;
+    userFollowDesc: string;
+    unrevealedPriorThreat: string | null;
+  } => {
     const baseSt = cloneCompactState(branchState);
     const uAlive = [0, 1, 2].filter((i) => i < myRoster.length && (baseSt.uHp[i] ?? 0) > 0);
     const oAlive = [0, 1, 2].filter((i) => i < oppRoster.length && (baseSt.oHp[i] ?? 0) > 0);
-    if (uAlive.length === 0) return { expected: 0.02, lo: 0.02, hi: 0.02, oppMoveDesc: 'Fainted', userFollowDesc: '' };
-    if (oAlive.length === 0) return { expected: 0.98, lo: 0.98, hi: 0.98, oppMoveDesc: 'Opp KO', userFollowDesc: '' };
+    if (uAlive.length === 0) return { expected: 0.02, lo: 0.02, hi: 0.02, oppMoveDesc: 'Fainted', userFollowDesc: '', unrevealedPriorThreat: null };
+    if (oAlive.length === 0) return { expected: 0.98, lo: 0.98, hi: 0.98, oppMoveDesc: 'Opp KO', userFollowDesc: '', unrevealedPriorThreat: null };
 
     // Depth-1 Opponent Response Options:
     // (A) Stay in & advance ~5s (10 turns) to next decision event
@@ -4981,16 +5381,32 @@ function evaluateBranchExpectiminimax(params: {
     });
     const d2Stay = searchDepth >= 2 ? evalDepth2UserNode(stayAdv.endState, oppRoster, oSpecs) : { val: stayAdv.endProb, bestDesc: '' };
 
-    const oppBranches: Array<{ val: number; probWeight: number; desc: string; followDesc: string }> = [
-      { val: d2Stay.val, probWeight: 1.0, desc: 'Opp stays', followDesc: d2Stay.bestDesc }
-    ];
-
-    // (B) If opponent swap is unlocked (especially after user pivot/catch), check rational counter-swap
     const curU = myRoster[baseSt.uIdx] || myRoster[0];
     const curO = oppRoster[baseSt.oIdx] || oppRoster[0];
     const uShClamped = Math.max(0, Math.min(2, Math.round(baseSt.uSh))) as 0 | 1 | 2;
     const oShClamped = Math.max(0, Math.min(2, Math.round(baseSt.oSh))) as 0 | 1 | 2;
     const curBr = evaluatePvPokeMatchupRating(curU, curO, uShClamped, oShClamped, league, ratingsDb);
+
+    const oppBranches: Array<{
+      val: number;
+      probWeight: number;
+      desc: string;
+      followDesc: string;
+      unrevealedThreat: string | null;
+    }> = [
+      {
+        val: d2Stay.val,
+        probWeight: 1.0,
+        desc: 'Opp stays',
+        followDesc: d2Stay.bestDesc,
+        unrevealedThreat:
+          isPriorScenario && baseSt.oIdx >= revealedOppCount && oppRoster[baseSt.oIdx] && curBr <= 440
+            ? oppRoster[baseSt.oIdx]
+            : null
+      }
+    ];
+
+    // (B) If opponent swap is unlocked (especially after user pivot/catch), check rational counter-swap
     if ((allowCounterSwapAtRoot || baseSt.oSwSec <= 0) && baseSt.oSwSec <= 0 && oAlive.length >= 2) {
       let bestCounterOi = -1;
       let worstBr = curBr;
@@ -5021,11 +5437,16 @@ function evaluateBranchExpectiminimax(params: {
           sampleEveryTurns: 8
         });
         const d2Sw = searchDepth >= 2 ? evalDepth2UserNode(advSw.endState, oppRoster, oSpecs) : { val: advSw.endProb, bestDesc: '' };
+        const isUnrevealedCounter = isPriorScenario && bestCounterOi >= revealedOppCount;
+        const counterMon = oppRoster[bestCounterOi];
         oppBranches.push({
           val: d2Sw.val,
           probWeight: 2.2,
-          desc: `Opp swaps -> ${oppRoster[bestCounterOi]}`,
-          followDesc: d2Sw.bestDesc
+          desc: isUnrevealedCounter
+            ? `Risks potential ${shortPokeCoachName(counterMon)} backline`
+            : `Opp swaps -> ${shortPokeCoachName(counterMon)}`,
+          followDesc: isUnrevealedCounter ? '' : d2Sw.bestDesc,
+          unrevealedThreat: isUnrevealedCounter ? counterMon : null
         });
       }
     }
@@ -5053,24 +5474,47 @@ function evaluateBranchExpectiminimax(params: {
       lo: Number(Math.min(expected, fullSpread.lo).toFixed(4)),
       hi: Number(Math.max(expected, fullSpread.hi).toFixed(4)),
       oppMoveDesc: worstBranch.desc,
-      userFollowDesc: worstBranch.followDesc
+      userFollowDesc: worstBranch.followDesc,
+      unrevealedPriorThreat: worstBranch.unrevealedThreat
     };
   };
 
   // Aggregate over weighted backline prior ensemble + evaluate hindsight
-  const hindRes = evalScenarioTree(actualRoster, oActualSpecs);
+  const hindRes = evalScenarioTree(actualRoster, oActualSpecs, false);
   let wSum = 0;
   const distVals: Array<{ val: number; wt: number }> = [];
   let topScenRes = hindRes;
   let topWt = -1;
+  const priorThreatWeights = new Map<string, { rawName: string; wt: number }>();
 
   for (const sc of scenarios) {
-    const res = sc.isActualHindsight ? hindRes : evalScenarioTree(sc.oppRoster, sc.oSpecs);
+    const res = sc.isActualHindsight ? hindRes : evalScenarioTree(sc.oppRoster, sc.oSpecs, true);
     wSum += sc.weight * res.expected;
     distVals.push({ val: res.lo, wt: sc.weight * 0.5 }, { val: res.hi, wt: sc.weight * 0.5 });
     if (sc.weight > topWt) {
       topWt = sc.weight;
       topScenRes = res;
+    }
+    if (!sc.isActualHindsight && res.unrevealedPriorThreat) {
+      const tKey = cleanSpeciesKey(res.unrevealedPriorThreat);
+      const prev = priorThreatWeights.get(tKey);
+      priorThreatWeights.set(tKey, {
+        rawName: prev?.rawName || res.unrevealedPriorThreat,
+        wt: (prev?.wt || 0) + sc.weight
+      });
+    }
+  }
+
+  let priorRiskSpecies: string | null = null;
+  let priorRiskWeightPct: number | null = null;
+  if (revealedOppCount < 3 && priorThreatWeights.size > 0) {
+    let bestThreat: { rawName: string; wt: number } | null = null;
+    for (const entry of priorThreatWeights.values()) {
+      if (!bestThreat || entry.wt > bestThreat.wt) bestThreat = entry;
+    }
+    if (bestThreat && bestThreat.wt >= 0.15) {
+      priorRiskSpecies = bestThreat.rawName;
+      priorRiskWeightPct = Math.round(bestThreat.wt * 100);
     }
   }
 
@@ -5098,7 +5542,9 @@ function evaluateBranchExpectiminimax(params: {
     wFogHigh,
     wHind: hindRes.expected,
     pvSummary,
-    searchDepth
+    searchDepth,
+    priorRiskSpecies,
+    priorRiskWeightPct
   };
 }
 
@@ -5124,6 +5570,7 @@ export function evaluateCounterfactualWhatIfBranches(params: {
   allowTimingLeakSplit?: boolean;
   chosenUserMoveName?: string | null;
   searchDepth?: number;
+  isPostFaintSendIn?: boolean;
 }): WhatIfSandboxEvaluation {
   const normLeague = normalizeLeagueKey(params.league);
   const myParsed = extractTeamTriplet(params.myTeam);
@@ -5155,6 +5602,7 @@ export function evaluateCounterfactualWhatIfBranches(params: {
   const baseState = normalizeCompactStateForWhatIf(params.preState);
   let uIdx = Math.min(baseState.uIdx, Math.max(0, myRoster.length - 1));
   let oIdx = Math.min(baseState.oIdx, Math.max(0, oppRoster.length - 1));
+  const wasPreFaintActive = (baseState.uHp[uIdx] ?? 100) <= 0;
   if ((baseState.uHp[uIdx] ?? 0) <= 0) {
     const aliveU = [0, 1, 2].find((i) => i < myRoster.length && (baseState.uHp[i] ?? 0) > 0);
     if (aliveU !== undefined) uIdx = aliveU;
@@ -5167,6 +5615,8 @@ export function evaluateCounterfactualWhatIfBranches(params: {
   }
   baseState.uIdx = uIdx;
   baseState.oIdx = oIdx;
+  const contextKind = params.contextKind || 'CUSTOM';
+  const isFaintSendIn = Boolean(params.isPostFaintSendIn) || (contextKind === 'SWAP' && wasPreFaintActive);
 
   const uMon = myRoster[uIdx] || myLead;
   const oMon = oppRoster[oIdx] || oppRoster[0] || 'Clodsire';
@@ -5237,7 +5687,8 @@ export function evaluateCounterfactualWhatIfBranches(params: {
       branchState: st,
       ratingsDb: params.ratingsDb,
       searchDepth,
-      allowCounterSwapAtRoot
+      allowCounterSwapAtRoot,
+      revealedOppCount
     });
 
   const rawBranches: Array<{
@@ -5246,6 +5697,8 @@ export function evaluateCounterfactualWhatIfBranches(params: {
     label: string;
     detail: string;
     pvSummary?: string;
+    priorRiskSpecies?: string | null;
+    priorRiskWeightPct?: number | null;
     isActualChoice: boolean;
     wFog: number;
     wFogLow?: number;
@@ -5255,12 +5708,12 @@ export function evaluateCounterfactualWhatIfBranches(params: {
     resultingState: MidBattleCompactState;
   }> = [];
 
-  const contextKind = params.contextKind || 'CUSTOM';
   const oppHasIncoming =
-    contextKind === 'SHIELD' ||
-    contextKind === 'NO_SHIELD' ||
-    Boolean(params.incomingOppMoveName) ||
-    (baseState.oE[oIdx] ?? 0) >= oSpec.cheapestChargedEnergy;
+    !isFaintSendIn &&
+    (contextKind === 'SHIELD' ||
+      contextKind === 'NO_SHIELD' ||
+      Boolean(params.incomingOppMoveName) ||
+      (contextKind === 'CUSTOM' && (baseState.oE[oIdx] ?? 0) >= oSpec.cheapestChargedEnergy));
 
   if (oppHasIncoming && (baseState.oHp[oIdx] ?? 0) > 0 && (baseState.uHp[uIdx] ?? 0) > 0) {
     let incomingMoveName = (params.incomingOppMoveName || '').trim();
@@ -5322,8 +5775,10 @@ export function evaluateCounterfactualWhatIfBranches(params: {
         id: 'branch_shield',
         actionKind: 'SHIELD',
         label: `🛡️ Shield ${oppMoveObj.name}`,
-        detail: `Save ${uMon} (${shSt.uHp[uIdx]}% HP left, ${shSt.uSh}S remaining)`,
+        detail: `Save ${shortPokeCoachName(uMon)} (${shSt.uHp[uIdx]}% HP, ${shSt.uE[uIdx] ?? 0}E, ${shSt.uSh}S left)`,
         pvSummary: p.pvSummary,
+        priorRiskSpecies: p.priorRiskSpecies,
+        priorRiskWeightPct: p.priorRiskWeightPct,
         isActualChoice: contextKind === 'SHIELD',
         wFog: p.wFog,
         wFogLow: p.wFogLow,
@@ -5372,9 +5827,11 @@ export function evaluateCounterfactualWhatIfBranches(params: {
         actionKind: 'NO_SHIELD',
         label: `💥 Tank ${oppMoveObj.name} (${baseState.uSh}S saved)`,
         detail: faints
-          ? `${uMon} faints (-${unshieldedDmgPct}% dmg) -> bring ${myRoster[noShSt.uIdx]}`
-          : `${uMon} drops to ${noShSt.uHp[uIdx]}% HP (-${unshieldedDmgPct}% dmg)`,
+          ? `${shortPokeCoachName(uMon)} faints (loses ${baseState.uE[uIdx] ?? 0}E) → ${shortPokeCoachName(myRoster[noShSt.uIdx])}`
+          : `${shortPokeCoachName(uMon)} takes -${unshieldedDmgPct}% → ${noShSt.uHp[uIdx]}% HP`,
         pvSummary: p.pvSummary,
+        priorRiskSpecies: p.priorRiskSpecies,
+        priorRiskWeightPct: p.priorRiskWeightPct,
         isActualChoice: contextKind === 'NO_SHIELD',
         wFog: p.wFog,
         wFogLow: p.wFogLow,
@@ -5437,9 +5894,11 @@ export function evaluateCounterfactualWhatIfBranches(params: {
           label: `🪤 Catch ${oppMoveObj.name} on ${catcherName}`,
           detail:
             cSt.uHp[bi] > 0
-              ? `${catcherName} takes -${catchDmg}% -> ${cSt.uHp[bi]}% HP (45s swap lock)`
-              : `Sac-catch KO on ${catcherName} (-${catchDmg}% dmg), preserve ${uMon}`,
+              ? `${shortPokeCoachName(catcherName)} takes -${catchDmg}% → ${cSt.uHp[bi]}% HP (45s lock)`
+              : `Sac-catch KO on ${shortPokeCoachName(catcherName)}, preserve ${shortPokeCoachName(uMon)}`,
           pvSummary: p.pvSummary,
+          priorRiskSpecies: p.priorRiskSpecies,
+          priorRiskWeightPct: p.priorRiskWeightPct,
           isActualChoice: false,
           wFog: p.wFog,
           wFogLow: p.wFogLow,
@@ -5455,7 +5914,7 @@ export function evaluateCounterfactualWhatIfBranches(params: {
   const isIncomingCutsceneLock = contextKind === 'SHIELD' || contextKind === 'NO_SHIELD';
 
   // Offensive Charged Throw branches (w/ Empirical Opp Shield Policy + Depth-2/3 Expectiminimax)
-  if (!isIncomingCutsceneLock && (baseState.uHp[uIdx] ?? 0) > 0 && (baseState.oHp[oIdx] ?? 0) > 0) {
+  if (!isIncomingCutsceneLock && !isFaintSendIn && (baseState.uHp[uIdx] ?? 0) > 0 && (baseState.oHp[oIdx] ?? 0) > 0) {
     const userMoveNames: string[] = [];
     if (uSlot?.chargedMove1) userMoveNames.push(uSlot.chargedMove1);
     if (uSlot?.chargedMove2 && uSlot.chargedMove2.toLowerCase() !== uSlot.chargedMove1?.toLowerCase()) {
@@ -5556,7 +6015,9 @@ export function evaluateCounterfactualWhatIfBranches(params: {
           wFogHigh: Math.max(pSh.wFogHigh, pTank.wFogHigh),
           wHind: blendedHind,
           pvSummary: `PV: Opp ${Math.round(pOppShield * 100)}% shield rate (${Math.round(blendedFog * 100)}% [${Math.round(Math.min(pSh.wFogLow, pTank.wFogLow) * 100)}-${Math.round(Math.max(pSh.wFogHigh, pTank.wFogHigh) * 100)}%])`,
-          searchDepth
+          searchDepth,
+          priorRiskSpecies: pSh.priorRiskSpecies || pTank.priorRiskSpecies || null,
+          priorRiskWeightPct: pSh.priorRiskWeightPct ?? pTank.priorRiskWeightPct ?? null
         };
         oppResponseDesc = oppMostlyShields
           ? `Opp shields (~${Math.round(pOppShield * 100)}%, ${chosenSt.oSh}S left)`
@@ -5596,6 +6057,8 @@ export function evaluateCounterfactualWhatIfBranches(params: {
           label: `⏱️ Optimal Tap (${optLbl}) -> ${mObj.name}`,
           detail: `Deny free opp ${oSpec.fastMoveName} • ${oppResponseDesc}`,
           pvSummary: optDual.pvSummary,
+          priorRiskSpecies: optDual.priorRiskSpecies,
+          priorRiskWeightPct: optDual.priorRiskWeightPct,
           isActualChoice: false,
           wFog: optDual.wFog,
           wFogLow: optDual.wFogLow,
@@ -5610,6 +6073,8 @@ export function evaluateCounterfactualWhatIfBranches(params: {
           label: `▶ Off-Sync ${mObj.name} (Leaked)`,
           detail: `Opp gains +${oSpec.fastEnergy}E free fast move`,
           pvSummary: leakDual.pvSummary,
+          priorRiskSpecies: leakDual.priorRiskSpecies,
+          priorRiskWeightPct: leakDual.priorRiskWeightPct,
           isActualChoice: true,
           wFog: leakDual.wFog,
           wFogLow: leakDual.wFogLow,
@@ -5625,6 +6090,8 @@ export function evaluateCounterfactualWhatIfBranches(params: {
           label: `⚡ Throw ${mObj.name} (${mCost}E)`,
           detail: oppResponseDesc,
           pvSummary: chosenDual.pvSummary,
+          priorRiskSpecies: chosenDual.priorRiskSpecies,
+          priorRiskWeightPct: chosenDual.priorRiskWeightPct,
           isActualChoice: contextKind === 'CHARGED_THROW' && isActualThrow,
           wFog: chosenDual.wFog,
           wFogLow: chosenDual.wFogLow,
@@ -5665,8 +6132,10 @@ export function evaluateCounterfactualWhatIfBranches(params: {
           id: 'branch_farm_down',
           actionKind: 'FARM_DOWN',
           label: `🔋 Farm Down & Bank ${fdSt.uE[uIdx]}E`,
-          detail: `Save energy (${fastsToKoOpp}x ${uSpec.fastMoveName}) -> ${fdSt.uHp[uIdx]}% HP vs next`,
+          detail: `Save energy (${fastsToKoOpp}x ${uSpec.fastMoveName}) → ${fdSt.uHp[uIdx]}% HP vs next`,
           pvSummary: pFd.pvSummary,
+          priorRiskSpecies: pFd.priorRiskSpecies,
+          priorRiskWeightPct: pFd.priorRiskWeightPct,
           isActualChoice: false,
           wFog: pFd.wFog,
           wFogLow: pFd.wFogLow,
@@ -5712,8 +6181,10 @@ export function evaluateCounterfactualWhatIfBranches(params: {
           id: 'branch_farm2',
           actionKind: 'FARM_2_FAST',
           label: `🔋 Overfarm +2 ${uSpec.fastMoveName}`,
-          detail: `${uMon}: ${fSt.uE[uIdx]}E / ${fSt.uHp[uIdx]}% HP • ${oMon}: ${fSt.oE[oIdx]}E / ${fSt.oHp[oIdx]}% HP`,
+          detail: `${shortPokeCoachName(uMon)}: ${fSt.uE[uIdx]}E / ${fSt.uHp[uIdx]}% HP • ${shortPokeCoachName(oMon)}: ${fSt.oE[oIdx]}E / ${fSt.oHp[oIdx]}% HP`,
           pvSummary: p.pvSummary,
+          priorRiskSpecies: p.priorRiskSpecies,
+          priorRiskWeightPct: p.priorRiskWeightPct,
           isActualChoice: false,
           wFog: p.wFog,
           wFogLow: p.wFogLow,
@@ -5726,9 +6197,9 @@ export function evaluateCounterfactualWhatIfBranches(params: {
     }
   }
 
-  // SWAP_SLOT branches (when user swap clock is ready)
-  if (!isIncomingCutsceneLock && baseState.uSwSec <= 0 && myRoster.length >= 2) {
-    if (contextKind === 'SWAP') {
+  // SWAP_SLOT branches (when user swap clock is ready, or forced post-faint replacement)
+  if (!isIncomingCutsceneLock && (isFaintSendIn || baseState.uSwSec <= 0) && myRoster.length >= 2) {
+    if (contextKind === 'SWAP' && !isFaintSendIn) {
       const staySt = cloneCompactState(baseState);
       staySt.uSwSec = 0;
       const pStay = evalBranchDeep(staySt, false);
@@ -5736,8 +6207,10 @@ export function evaluateCounterfactualWhatIfBranches(params: {
         id: 'branch_stay_in',
         actionKind: 'STAY_IN',
         label: `⚖️ Stay in w/ ${uMon}`,
-        detail: `Hold switch vs ${oMon}`,
+        detail: `Hold switch vs ${shortPokeCoachName(oMon)}`,
         pvSummary: pStay.pvSummary,
+        priorRiskSpecies: pStay.priorRiskSpecies,
+        priorRiskWeightPct: pStay.priorRiskWeightPct,
         isActualChoice: contextKind === 'SWAP' && params.chosenSwapIdx === -1,
         wFog: pStay.wFog,
         wFogLow: pStay.wFogLow,
@@ -5748,22 +6221,35 @@ export function evaluateCounterfactualWhatIfBranches(params: {
       });
     }
     for (let bi = 0; bi < myRoster.length; bi++) {
-      if (bi === uIdx || (baseState.uHp[bi] ?? 0) <= 0 || cleanSpeciesKey(myRoster[bi]) === cleanSpeciesKey(uMon)) continue;
+      if (isFaintSendIn) {
+        if ((baseState.uHp[bi] ?? 0) <= 0) continue;
+      } else if (
+        bi === uIdx ||
+        (baseState.uHp[bi] ?? 0) <= 0 ||
+        cleanSpeciesKey(myRoster[bi]) === cleanSpeciesKey(uMon)
+      ) {
+        continue;
+      }
       const swSt = cloneCompactState(baseState);
-      swSt.uAtkStg![uIdx] = 0;
-      swSt.uDefStg![uIdx] = 0;
+      if (!isFaintSendIn) {
+        swSt.uAtkStg![uIdx] = 0;
+        swSt.uDefStg![uIdx] = 0;
+      }
       swSt.uIdx = bi;
-      swSt.uSwSec = 45;
+      swSt.uSwSec = isFaintSendIn ? baseState.uSwSec : 45;
       const p = evalBranchDeep(swSt, true);
       rawBranches.push({
         id: `branch_swap_${bi}`,
         actionKind: 'SWAP_SLOT',
-        label: `🔄 Pivot to ${myRoster[bi]}`,
-        detail:
-          baseState.oSwSec <= 0
-            ? `45s switch lock • checks opp counter-swap risk`
-            : `Opp locked (${baseState.oSwSec}s) -> clean alignment`,
+        label: isFaintSendIn ? `🔄 Send in ${myRoster[bi]}` : `🔄 Pivot to ${myRoster[bi]}`,
+        detail: isFaintSendIn
+          ? `Post-faint send-in (switch unlocked)`
+          : baseState.oSwSec <= 0
+          ? `45s switch lock`
+          : `Opp locked (${baseState.oSwSec}s)`,
         pvSummary: p.pvSummary,
+        priorRiskSpecies: p.priorRiskSpecies,
+        priorRiskWeightPct: p.priorRiskWeightPct,
         isActualChoice: contextKind === 'SWAP' && params.chosenSwapIdx === bi,
         wFog: p.wFog,
         wFogLow: p.wFogLow,
@@ -5781,8 +6267,10 @@ export function evaluateCounterfactualWhatIfBranches(params: {
       id: 'branch_hold',
       actionKind: 'FARM_2_FAST',
       label: `⚖️ Hold Current Board`,
-      detail: `${uMon} vs ${oMon}`,
+      detail: `${shortPokeCoachName(uMon)} vs ${shortPokeCoachName(oMon)}`,
       pvSummary: baseEval.pvSummary,
+      priorRiskSpecies: baseEval.priorRiskSpecies,
+      priorRiskWeightPct: baseEval.priorRiskWeightPct,
       isActualChoice: true,
       wFog: baseEval.wFog,
       wFogLow: baseEval.wFogLow,
@@ -5804,9 +6292,24 @@ export function evaluateCounterfactualWhatIfBranches(params: {
     ? { wFog: params.actualWAfterFog, wHind: params.actualWAfterFog }
     : evalBranchDeep(baseState, false);
 
+  const buildBranchWhyLine = (b: typeof rawBranches[number]): string => {
+    const parts: string[] = [];
+    if (b.detail) parts.push(b.detail);
+    if (b.priorRiskSpecies) {
+      const priorPctTag = b.priorRiskWeightPct ? ` (${b.priorRiskWeightPct}% prior)` : '';
+      parts.push(`Risks potential ${shortPokeCoachName(b.priorRiskSpecies)} backline${priorPctTag}`);
+    } else if (b.pvSummary && b.pvSummary.includes('Opp swaps -> ')) {
+      const swAfter = b.pvSummary.split('Opp swaps -> ')[1]?.split(' -> ')[0]?.replace(/\s*\(\d+%.*$/, '').trim();
+      if (swAfter) parts.push(`Opp swaps → ${swAfter}`);
+    }
+    parts.push(`${Math.round(b.wFog * 100)}% EV`);
+    return parts.join(' · ');
+  };
+
   const branches: WhatIfBranchOption[] = rawBranches
     .map((b) => ({
       ...b,
+      whyLine: buildBranchWhyLine(b),
       isRecommendedBest: b.id === bestBranch.id,
       deltaVsActualFog: Number((b.wFog - baseline.wFog).toFixed(4)),
       deltaVsActualHind: Number((b.wHind - baseline.wHind).toFixed(4))

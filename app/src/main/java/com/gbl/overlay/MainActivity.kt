@@ -12625,7 +12625,7 @@ class MainActivity : AppCompatActivity() {
                     btn.setPadding(pH, pV, pH, pV)
                     btn.textSize = 10f
                     btn.isSingleLine = false
-                    btn.maxLines = 3
+                    btn.maxLines = 5
                     btn.setTextColor(fgHex)
                     btn.setTypeface(btn.typeface, android.graphics.Typeface.BOLD)
                     btn.background = android.graphics.drawable.GradientDrawable().apply {
@@ -12634,7 +12634,6 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 if (resolvedCoachAudit != null) {
-                    val revOppCnt = replayOpponents.size.coerceIn(1, 3)
                     if (shownInfsForCoach.isNotEmpty()) {
                         val hdrRow = LinearLayout(this@MainActivity).apply {
                             orientation = LinearLayout.HORIZONTAL
@@ -12658,6 +12657,32 @@ class MainActivity : AppCompatActivity() {
                         })
                         turningPointsTable.addView(hdrRow)
                     }
+                    fun formatTpCellSpannable(headline: String, whySub: String?, subColor: Int): CharSequence {
+                        val cleanWhy = whySub?.trim().orEmpty()
+                        if (cleanWhy.isEmpty()) return headline
+                        val full = "$headline\n↳ $cleanWhy"
+                        val sp = android.text.SpannableStringBuilder(full)
+                        val subStart = headline.length + 1
+                        sp.setSpan(
+                            android.text.style.RelativeSizeSpan(0.86f),
+                            subStart,
+                            full.length,
+                            android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                        )
+                        sp.setSpan(
+                            android.text.style.ForegroundColorSpan(subColor),
+                            subStart,
+                            full.length,
+                            android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                        )
+                        sp.setSpan(
+                            android.text.style.StyleSpan(android.graphics.Typeface.NORMAL),
+                            subStart,
+                            full.length,
+                            android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                        )
+                        return sp
+                    }
                     for (inf in shownInfsForCoach) {
                         val isSound = inf.verdict == "SOUND_EV_PUNISH"
                         val pct = ((if (isSound) inf.deltaHind else inf.deltaFog) * 100.0).roundToInt()
@@ -12673,6 +12698,11 @@ class MainActivity : AppCompatActivity() {
                             inf.deltaFog < 0.0 -> 0xFF881337.toInt()
                             else -> 0xFF065F46.toInt()
                         }
+                        val revAtInf = inf.revealedOppCount ?: OverlayService.computeRevealedOppCountAtSecStatic(
+                            currentDialogEntry.timelineEvents,
+                            replayOpponents,
+                            inf.tSec
+                        )
                         val spec = ReplayTimelineChipSpec(
                             sec = inf.tSec,
                             kind = "tp",
@@ -12693,9 +12723,8 @@ class MainActivity : AppCompatActivity() {
                                 bottomMargin = (5 * density).toInt()
                             }
                         }
-                        val pvHintText = inf.pvSummary?.takeIf { it.isNotBlank() }?.let { "\n↳ $it" } ?: ""
                         val seekChip = TextView(this@MainActivity).apply {
-                            text = "${spec.label}$pvHintText"
+                            text = formatTpCellSpannable(spec.label, inf.actualWhy, 0xFFE2E8F0.toInt())
                             styleWrappedTpCell(this, spec.bgHex, spec.fgHex)
                             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.05f).apply {
                                 marginEnd = (5 * density).toInt()
@@ -12729,7 +12758,7 @@ class MainActivity : AppCompatActivity() {
                                     oppTeam = replayOpponents,
                                     league = safeLeague,
                                     preState = snap,
-                                    revealedOppCount = revOppCnt,
+                                    revealedOppCount = revAtInf,
                                     contextKind = infMeta.contextKind,
                                     incomingOppMoveName = infMeta.incomingOppMoveName,
                                     chosenSwapIdx = infMeta.chosenSwapIdx,
@@ -12738,8 +12767,13 @@ class MainActivity : AppCompatActivity() {
                                     oppObservedMoves = currentDialogEntry.oppObservedMoves,
                                     allowTimingLeakSplit = infMeta.hasTimingLeak,
                                     chosenUserMoveName = infMeta.chosenUserMoveName ?: fallbackUserThrowMv,
+                                    isPostFaintSendIn = infMeta.isPostFaintSendIn,
                                     searchDepth = 2
                                 )
+                                val actualBr = branches.firstOrNull { it.isActualChoice }
+                                if (inf.actualWhy.isNullOrBlank() && !actualBr?.whyLine.isNullOrBlank()) {
+                                    seekChip.text = formatTpCellSpannable(spec.label, actualBr?.whyLine, 0xFFE2E8F0.toInt())
+                                }
                                 val allowFarm2Row = inf.kind == "CHARGED_THROW"
                                 val rawAltBranches = branches
                                     .filter { !it.isActualChoice && (allowFarm2Row || it.actionKind != "FARM_2_FAST") }
@@ -12776,18 +12810,19 @@ class MainActivity : AppCompatActivity() {
                                             anchorActualWFog = inf.wBeforeFog,
                                             anchorActualWHind = inf.wBeforeHind,
                                             branchState = b.resultingState,
-                                            revealedOppCount = revOppCnt,
+                                            revealedOppCount = revAtInf,
                                             myTeamSlots = teamMembers,
                                             oppObservedMoves = currentDialogEntry.oppObservedMoves
                                         )
                                         val dF = (b.deltaVsActualFog * 100.0).roundToInt()
                                         val dStr = if (dF >= 0) "+$dF%" else "$dF%"
                                         val projEndPct = ((pts.lastOrNull()?.wFog ?: b.wFog) * 100.0).roundToInt()
-                                        val pvSuffix = b.pvSummary?.takeIf { it.isNotBlank() }?.let { " • $it" } ?: ""
+                                        val pvSuffix = b.whyLine?.takeIf { it.isNotBlank() }?.let { " • $it" }
+                                            ?: b.pvSummary?.takeIf { it.isNotBlank() }?.let { " • $it" } ?: ""
                                         activeReplayWhatIfInfId = inf.id
                                         activeReplayWhatIfBranchId = b.id
                                         activeReplayWhatIfCurvePts = pts
-                                        activeReplayWhatIfPositive = b.deltaVsActualFog >= 0.0
+                                        activeReplayWhatIfPositive = dF >= 0
                                         activeReplayWhatIfSummary = "${b.label} ($dStr → Proj $projEndPct%)$pvSuffix"
                                         winProbSparklineView.setWhatIfOverlay(activeReplayWhatIfCurvePts, activeReplayWhatIfPositive)
                                         refreshReplayLegendHook?.invoke()
@@ -12800,6 +12835,8 @@ class MainActivity : AppCompatActivity() {
                                         winProbSparklineView.setWhatIfOverlay(emptyList(), true)
                                         refreshReplayLegendHook?.invoke()
                                     }
+                                    val altWhyText = bestAlt.whyLine?.takeIf { it.isNotBlank() }
+                                        ?: inf.altWhy?.takeIf { it.isNotBlank() }
                                     val altBtn = TextView(this@MainActivity).apply {
                                         text = "🔀 ${bestAlt.label} ($bestDStr)$bestRangeStr"
                                         layoutParams = LinearLayout.LayoutParams(
@@ -12807,6 +12844,18 @@ class MainActivity : AppCompatActivity() {
                                             LinearLayout.LayoutParams.WRAP_CONTENT
                                         )
                                     }
+                                    val altWhyTv: TextView? = if (!altWhyText.isNullOrBlank()) {
+                                        TextView(this@MainActivity).apply {
+                                            text = "↳ $altWhyText"
+                                            textSize = 8.6f
+                                            setTextColor(0xFFFDE68A.toInt())
+                                            setPadding((4 * density).toInt(), (2 * density).toInt(), (2 * density).toInt(), 0)
+                                            layoutParams = LinearLayout.LayoutParams(
+                                                LinearLayout.LayoutParams.MATCH_PARENT,
+                                                LinearLayout.LayoutParams.WRAP_CONTENT
+                                            )
+                                        }
+                                    } else null
                                     val moreBtn: TextView? = if (extraAlts.isNotEmpty()) {
                                         TextView(this@MainActivity).apply {
                                             layoutParams = LinearLayout.LayoutParams(
@@ -12842,7 +12891,11 @@ class MainActivity : AppCompatActivity() {
                                                 val eDStr = if (eDf >= 0) "+$eDf%" else "$eDf%"
                                                 val isExtSel = activeReplayWhatIfInfId == inf.id && activeReplayWhatIfBranchId == extB.id
                                                 val extBtn = TextView(this@MainActivity).apply {
-                                                    text = "↳ ${extB.label} ($eDStr)"
+                                                    text = formatTpCellSpannable(
+                                                        "↳ ${extB.label} ($eDStr)",
+                                                        extB.whyLine,
+                                                        if (isExtSel) 0xFFFEF3C7.toInt() else 0xFFCBD5E1.toInt()
+                                                    )
                                                     styleWrappedTpCell(
                                                         this,
                                                         if (isExtSel) 0xFFD97706.toInt() else 0xFF1E293B.toInt(),
@@ -12901,6 +12954,7 @@ class MainActivity : AppCompatActivity() {
                                     }
                                     refreshRowUi()
                                     rightCol.addView(altBtn)
+                                    altWhyTv?.let { rightCol.addView(it) }
                                     if (moreBtn != null) {
                                         rightCol.addView(moreBtn)
                                         rightCol.addView(moreContainer)
