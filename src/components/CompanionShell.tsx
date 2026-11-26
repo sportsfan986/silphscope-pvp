@@ -21,6 +21,7 @@ import {
   type WebAppThemePalette
 } from './AppThemeAndModels';
 import type { AppCombatMode } from '../data/gblData';
+import type { CoachModelStatusInfo } from '../data/coachModelDefaults';
 
 export type CompanionTabId =
   | 'presets'
@@ -57,6 +58,11 @@ export interface CompanionShellProps {
   onSetOrSignInVaultPassword: () => void;
   onOpenMembershipModal: () => void;
   onLogoutCloudVault: () => void;
+  // AI Coach OTA Model Status
+  coachModelStatus?: CoachModelStatusInfo;
+  isSyncingCoachModel?: boolean;
+  coachModelSyncNote?: string;
+  onSyncCoachModelNow?: () => void;
   // User ELO & Delta Bundle
   currentUserElo: number | null;
   onChangeCurrentUserElo: (nextElo: string | number | null) => void;
@@ -143,6 +149,10 @@ export function CompanionShell({
   onSetOrSignInVaultPassword,
   onOpenMembershipModal,
   onLogoutCloudVault,
+  coachModelStatus,
+  isSyncingCoachModel = false,
+  coachModelSyncNote = '',
+  onSyncCoachModelNow,
   currentUserElo,
   onChangeCurrentUserElo,
   onCopyDeltaBundle,
@@ -212,7 +222,7 @@ export function CompanionShell({
                   backgroundColor: `${activeTheme.accentHex}1A`
                 }}
               >
-                v9.21
+                v9.22
               </span>
             </div>
             <p
@@ -468,6 +478,58 @@ export function CompanionShell({
                   </div>
                 </div>
               </div>
+
+              {coachModelStatus && (
+                <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-2.5 flex flex-col gap-1.5">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] font-extrabold text-slate-200">
+                        🧠 AI Coach &amp; What-If Model
+                      </span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded-md text-[9.5px] font-black uppercase border ${
+                          coachModelStatus.source === 'ota'
+                            ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/50'
+                            : 'bg-slate-800 text-slate-300 border-slate-700'
+                        }`}
+                      >
+                        {coachModelStatus.source === 'ota' ? 'OTA Live' : 'Bundled'}
+                      </span>
+                    </div>
+                    {onSyncCoachModelNow && (
+                      <button
+                        type="button"
+                        onClick={onSyncCoachModelNow}
+                        disabled={isSyncingCoachModel}
+                        className="px-2.5 py-1 rounded-lg bg-sky-600/80 hover:bg-sky-500 disabled:opacity-50 text-white text-[10px] font-extrabold flex items-center gap-1 transition cursor-pointer"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${isSyncingCoachModel ? 'animate-spin' : ''}`} />
+                        <span>{isSyncingCoachModel ? 'Syncing...' : 'Sync Model Now'}</span>
+                      </button>
+                    )}
+                  </div>
+                  <div className="text-[10px] font-mono text-slate-300 leading-relaxed break-all">
+                    ID: {coachModelStatus.model.modelId} • Trained:{' '}
+                    {coachModelStatus.model.trainedAt
+                      ? `${coachModelStatus.model.trainedAt.slice(0, 16).replace('T', ' ')} UTC`
+                      : 'Unknown'}{' '}
+                    ({coachModelStatus.model.battlesUsed} battles / {coachModelStatus.model.samplesUsed} states) • Synced:{' '}
+                    {coachModelStatus.lastSyncedAtMs > 0
+                      ? new Date(coachModelStatus.lastSyncedAtMs).toLocaleString([], {
+                          month: 'short',
+                          day: 'numeric',
+                          hour: '2-digit',
+                          minute: '2-digit'
+                        })
+                      : 'Not synced yet'}
+                  </div>
+                  {coachModelSyncNote && (
+                    <div className="text-[10px] text-sky-300 font-semibold">
+                      {coachModelSyncNote}
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div className="flex items-center gap-2 flex-wrap pt-1 border-t border-slate-800">
                 <button

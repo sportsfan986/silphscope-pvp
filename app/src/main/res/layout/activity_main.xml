@@ -4108,6 +4108,43 @@
                             android:textColor="#94a3b8"
                             android:textSize="9.5sp"
                             android:layout_marginTop="4dp" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="horizontal"
+                            android:gravity="center_vertical"
+                            android:layout_marginTop="10dp">
+
+                            <TextView
+                                android:id="@+id/text_coach_model_header"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="🧠 AI Coach &amp; What-If Model"
+                                android:textColor="#e2e8f0"
+                                android:textSize="11sp"
+                                android:textStyle="bold" />
+
+                            <Button
+                                android:id="@+id/btn_sync_coach_model_now"
+                                android:layout_width="wrap_content"
+                                android:layout_height="34dp"
+                                android:text="🔄 Sync Model Now"
+                                android:textSize="9.5sp"
+                                android:textStyle="bold"
+                                android:backgroundTint="#0284c7"
+                                android:textColor="#ffffff" />
+                        </LinearLayout>
+
+                        <TextView
+                            android:id="@+id/text_coach_model_status"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="AI Coach Model: Bundled Default"
+                            android:textColor="#94a3b8"
+                            android:textSize="9.5sp"
+                            android:layout_marginTop="3dp" />
                     </LinearLayout>
                 </LinearLayout>
             </LinearLayout>

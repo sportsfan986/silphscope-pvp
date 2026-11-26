@@ -170,6 +170,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnToggleShowOneBattleDvr: Button
     private lateinit var btnArmOneBattleDvrNow: Button
     private lateinit var textOneBattleDvrStatus: TextView
+    private lateinit var btnSyncCoachModelNow: Button
+    private lateinit var textCoachModelStatus: TextView
     private lateinit var textTierDefinitionsSummary: TextView
     private lateinit var editTierSwMin: EditText
     private lateinit var editTierWMin: EditText
@@ -1747,6 +1749,8 @@ class MainActivity : AppCompatActivity() {
         btnToggleShowOneBattleDvr = findViewById(R.id.btn_toggle_show_one_battle_dvr)
         btnArmOneBattleDvrNow = findViewById(R.id.btn_arm_one_battle_dvr_now)
         textOneBattleDvrStatus = findViewById(R.id.text_one_battle_dvr_status)
+        btnSyncCoachModelNow = findViewById(R.id.btn_sync_coach_model_now)
+        textCoachModelStatus = findViewById(R.id.text_coach_model_status)
         editTrainerScreenName = findViewById(R.id.edit_trainer_screen_name)
         btnSaveTrainerScreenName = findViewById(R.id.btn_save_trainer_screen_name)
         btnRandomTrainerScreenName = findViewById(R.id.btn_random_trainer_screen_name)
@@ -2216,6 +2220,26 @@ class MainActivity : AppCompatActivity() {
                 return@setOnClickListener
             }
             triggerManualAiTelemetryUpload(silentIfEmpty = false)
+        }
+
+        btnSyncCoachModelNow.setOnClickListener {
+            btnSyncCoachModelNow.isEnabled = false
+            btnSyncCoachModelNow.text = "⏳ Syncing..."
+            OverlayService.syncDailyTuningAndQuestionPoolAsync(prefs, gson, forceSync = true) { ok, _ ->
+                runOnUiThread {
+                    if (isFinishing) return@runOnUiThread
+                    btnSyncCoachModelNow.isEnabled = true
+                    btnSyncCoachModelNow.text = "🔄 Sync Model Now"
+                    updateCoachModelStatusUi()
+                    val m = OverlayService.getActiveCoachModelStatic()
+                    Toast.makeText(
+                        this,
+                        if (ok) "✅ Coach Model synced: ${m.modelId} (${m.battlesUsed} battles)"
+                        else "⚠️ Coach Model sync failed — using ${m.modelId}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
         }
 
         btnToggleShowOneBattleDvr.setOnClickListener {
@@ -4663,6 +4687,29 @@ class MainActivity : AppCompatActivity() {
                 "$dvrStateLabel • Network: $netLabel$pendingDvrPart • Uploaded: $dvrUploadedCount • Last Upload: $lastDvrStr$pathTail"
 
             setupOrUpdateReplayVaultSettingsUi()
+        }
+        updateCoachModelStatusUi()
+    }
+
+    private fun updateCoachModelStatusUi() {
+        if (!::textCoachModelStatus.isInitialized || !::prefs.isInitialized) return
+        val model = OverlayService.getActiveCoachModelStatic()
+        val isOta = OverlayService.isUsingOtaCoachModelStatic(prefs)
+        val syncMs = prefs.getLong(OverlayService.PREFS_KEY_COACH_MODEL_SYNC_MS, 0L)
+        val timeFmt = java.text.SimpleDateFormat("MMM d, h:mm a", java.util.Locale.US)
+        val syncStr = if (syncMs > 0L) timeFmt.format(java.util.Date(syncMs)) else "Not synced yet"
+        val trainedDisp = if (model.trainedAt.length >= 16) {
+            model.trainedAt.substring(0, 16).replace("T", " ") + " UTC"
+        } else {
+            model.trainedAt
+        }
+        val sourceLabel = if (isOta) "🟢 OTA Live" else "📦 Bundled Default"
+        textCoachModelStatus.text =
+            "$sourceLabel • ID: ${model.modelId} • Trained: $trainedDisp (${model.battlesUsed} battles / ${model.samplesUsed} states) • Last OTA Sync: $syncStr"
+        if (::btnSyncCoachModelNow.isInitialized && btnSyncCoachModelNow.isEnabled) {
+            val theme = getActiveAppTheme()
+            btnSyncCoachModelNow.backgroundTintList = android.content.res.ColorStateList.valueOf(theme.buttonAccentColor)
+            btnSyncCoachModelNow.setTextColor(contrastingInkColor(theme.buttonAccentColor))
         }
     }
 

@@ -2,6 +2,16 @@
 
 ---
 
+## v9.22 (2026-11-26) — Post-Cutscene Circle/KO Energy Sync, Breaking Swipe Banner Fix, Zoom HP Rule 5 & 1-Tap Coach Model OTA Sync
+
+- **Post-Cutscene Charge-Circle Settle & Stale KO Sync Fix (`OverlayService.kt`)**: Decouples the `300ms` post-cutscene charge-circle scan window (`canSamplePostCutsceneChargeCircles`) from the `1200ms` fast-cadence gate so quick `<1.2s` exchanges keep user circles live (`log-1795626117722-886`), and clears/expires `awaitingPostUserChargeCircleSync` across opponent faint-entry & manual swaps, phase turn progression, or `>3.5s` age so delayed post-KO syncs never reset `phaseOppTurns` or double-credit opponent fast moves.
+- **Breaking Swipe & Used-Move Banner Isolation (`OverlayService.kt`)**: Replaces bare `"swipe"` matching with `"swipe to"` / `"swipe the"`, strips `"<Pokemon> used <Move>!"` clauses (`sanitizeBannerTextForUserMinigame`), and evaluates user minigame cues strictly over non-`"used"` mid/bottom banner lines (`userMinigameCandidateNorm`), stopping opponent `"Breaking Swipe"` throws from triggering phantom user cutscenes (`log-1795672501824-899`).
+- **Attacker-Zoom Corridor Delay & Symmetric Zoom HP Rule 5 (`OverlayService.kt`)**: Delays `0.760w` `isPostOppChargePlayerZoomScan` expansion until after the opponent `"used"` banner animation (`>=450ms` post-banner / `7400ms` fallback) and adds symmetric **Rule 5** in `arbitratePostCutsceneZoomHpOwnership()` so zoomed attacking-opponent HP bars matching `curOppHp` never overwrite `playerSlotHpPct` (`log-1795641644111-970`, `log-1795672501824-899`).
+- **Swap-Rollback `BANNER_OCR` Lock & Nightly Audit Parity (`OverlayService.kt`, `scripts/nightly-telemetry-audit.mjs`)**: Locks `BANNER_OCR`-confirmed opponent charged moves and requires `obsDelta >= 4` in `reconcilePostThrowSwapRollback` (`log-1795622484602-579`), and updates `scripts/nightly-telemetry-audit.mjs` source invariants to validate `v9.20` `compute4TierMetaWeightsStatic`.
+- **1-Tap AI Coach & What-If Model OTA Sync Status UI (`MainActivity.kt`, `GitHubCloudSync.kt`, `TeamAndMetaEngine.kt`, `OverlayService.kt`, `activity_main.xml`, `src/App.tsx`, `src/components/CompanionShell.tsx`, `src/data/coachModelDefaults.ts`)**: Exposes manual `"Sync Model Now"` controls plus live `OTA Live` / `Bundled Default` badge, `modelId`, `trainedAt`, battle/state count, and sync timestamp across Android Settings and SilphScope Companion.
+
+---
+
 ## v9.21 (2026-11-25) — Android & Web Charged/Fast Moveset Blending ELO-Proximity Parity
 
 - **Unified 3-Source Moveset Estimation Across Android & Web (`TeamAndMetaEngine.kt`, `teamAndMetaEngine.ts`, `OverlayService.kt`)**: Reconciles `resolveBlendedSpeciesMovesetStatic` and `resolveBlendedSpeciesMoveset` 1:1 with identical PvPoke Dirichlet priors (`3.0`/`0.20` fast, `3.5`/`0.25` charged), ELO-proximity Gaussian weighting (`max(0.25, exp(-((entryElo - targetElo) / 225)^2))`, `0.60` when `entryElo` is absent, `1.0` unranked) on top of configured recency decay (`lambda`) across **all** personal battle-log ELO bands, per-battle charged move deduplication, identical SilphScope D1 Crowd `speciesMoves` scaling (`min(7.5, fTot * 0.55)` fast / `min(13.0, cTot * 0.55) * 0.5` charged), aligned `altShare` (`<= 0.40`), `50`-ELO HUD cache bucketing (`getCachedBlendedMovesetForLiveHud`), and zero GO Battle Log involvement.

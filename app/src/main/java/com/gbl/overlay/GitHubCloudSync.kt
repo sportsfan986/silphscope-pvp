@@ -4923,14 +4923,19 @@ internal fun OverlayService.Companion.applyRemoteDailyTuningConfigStatic(
 internal fun OverlayService.Companion.syncDailyTuningAndQuestionPoolAsync(
     prefs: SharedPreferences,
     gson: Gson,
-    forceSync: Boolean = false
+    forceSync: Boolean = false,
+    onComplete: ((Boolean, String) -> Unit)? = null
 ) {
     OverlayService.reloadCoachModelFromPrefsStatic(prefs)
     val nowMs = System.currentTimeMillis()
     val lastSyncMs = prefs.getLong(OverlayService.PREFS_KEY_LAST_TUNING_CONFIG_SYNC_MS, 0L)
-    if (!forceSync && (nowMs - lastSyncMs) < 6L * 60L * 60L * 1000L) return
+    if (!forceSync && (nowMs - lastSyncMs) < 6L * 60L * 60L * 1000L) {
+        onComplete?.invoke(false, OverlayService.getActiveCoachModelStatic().modelId)
+        return
+    }
 
     kotlinx.coroutines.CoroutineScope(Dispatchers.IO + kotlinx.coroutines.SupervisorJob()).launch {
+        var coachSynced = false
         try {
             val httpClient = buildTelemetryHttpClientStatic(10L, 15L, 15L)
             for (baseUrl in CLOUDFLARE_INGEST_BASE_URLS) {
@@ -4946,12 +4951,15 @@ internal fun OverlayService.Companion.syncDailyTuningAndQuestionPoolAsync(
                             val bodyStr = resp.body?.string().orEmpty()
                             if (bodyStr.isNotBlank()) {
                                 hasEmbeddedCoachModel = bodyStr.contains("\"coachModel\"")
-                                applyRemoteDailyTuningConfigStatic(prefs, gson, bodyStr)
+                                val applied = applyRemoteDailyTuningConfigStatic(prefs, gson, bodyStr)
                                 ok = true
+                                if (applied && hasEmbeddedCoachModel && OverlayService.isUsingOtaCoachModelStatic(prefs)) {
+                                    coachSynced = true
+                                }
                             }
                         }
                     }
-                    if (ok && !hasEmbeddedCoachModel) {
+                    if (!coachSynced && (ok || forceSync)) {
                         try {
                             val cmReq = Request.Builder()
                                 .url("$baseUrl/v1/coach-model")
@@ -4961,16 +4969,22 @@ internal fun OverlayService.Companion.syncDailyTuningAndQuestionPoolAsync(
                                 if (cmResp.isSuccessful) {
                                     val cmBody = cmResp.body?.string().orEmpty()
                                     if (cmBody.isNotBlank()) {
-                                        OverlayService.applyCoachModelJsonStatic(prefs, cmBody, persist = true)
+                                        if (OverlayService.applyCoachModelJsonStatic(prefs, cmBody, persist = true)) {
+                                            coachSynced = true
+                                        }
                                     }
                                 }
                             }
                         } catch (_: Exception) {}
                     }
-                    if (ok) break
+                    if (ok || coachSynced) break
                 } catch (_: Exception) {}
             }
         } catch (_: Exception) {}
+        onComplete?.invoke(
+            coachSynced,
+            if (coachSynced) OverlayService.getActiveCoachModelStatic().modelId else "Sync failed"
+        )
     }
 }
 

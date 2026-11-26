@@ -93,8 +93,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "9.21"
-        const val APP_VERSION_CODE = 1921
+        const val APP_VERSION = "9.22"
+        const val APP_VERSION_CODE = 1922
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -1309,6 +1309,7 @@ class OverlayService : LifecycleService() {
         const val PREFS_KEY_DYNAMIC_TUNING_QUESTIONS_JSON = "gbl_dynamic_tuning_questions_pool_json"
         const val PREFS_KEY_LAST_TUNING_CONFIG_SYNC_MS = "gbl_last_tuning_config_sync_ms"
         const val PREFS_KEY_COACH_MODEL_JSON = "gbl_coach_model_pack_json"
+        const val PREFS_KEY_COACH_MODEL_SYNC_MS = "gbl_coach_model_sync_ms"
 
         data class DynamicSurveyOption(
             val `val`: String = "",
@@ -11949,13 +11950,20 @@ class OverlayService : LifecycleService() {
         val areBottomCirclesLikelyZoomedOrSettling = consecutiveMissingCirclesFrames > 0 ||
             combatHudStableFrames < 3 ||
             (sampledLeftChargeBtnFillPct !in 0..300 && sampledRightChargeBtnFillPct !in 0..300)
+        val hasOppBannerResolvedForPlayerZoom = pendingChargedAttackActor == "opp" &&
+            lastDetectedBannerMoveActor == "opp" &&
+            lastDetectedBannerMoveTimeMs >= pendingChargedAttackStartMs
+        val isOppMinigameReadyForPlayerZoom = hasOppBannerResolvedForPlayerZoom &&
+            (scanNowMs - lastDetectedBannerMoveTimeMs) >= 450L
         val isPostOppChargePlayerZoomScan = !isIdleStandbyWindow &&
             hasBattleStarted &&
             !isTopCountdownCircleActive &&
             !isAttackIncomingPromptActive &&
             !isPostFaintSwitchPromptActive &&
             areBottomCirclesLikelyZoomedOrSettling &&
-            ((pendingChargedAttackActor == "opp" && pendingChargedAttackStartMs > 0L && (scanNowMs - pendingChargedAttackStartMs) >= 1800L) ||
+            ((pendingChargedAttackActor == "opp" && pendingChargedAttackStartMs > 0L &&
+                ((isOppMinigameReadyForPlayerZoom && (scanNowMs - pendingChargedAttackStartMs) >= 2400L) ||
+                    (scanNowMs - pendingChargedAttackStartMs) >= 7400L)) ||
                 (lastOppChargedAttackLoggedMs > 0L && (scanNowMs - lastOppChargedAttackLoggedMs) in 0L..3500L))
         val hasUserBannerResolvedForOppZoom = pendingChargedAttackActor == "user" &&
             lastUserChargedMoveBannerResolvedMs >= pendingChargedAttackStartMs
@@ -13944,22 +13952,32 @@ class OverlayService : LifecycleService() {
         return decomposed.replace(Regex("\\p{M}+"), "").lowercase()
     }
 
+    internal fun sanitizeBannerTextForUserMinigame(normalizedBannerLower: String): String {
+        if (normalizedBannerLower.isEmpty()) return ""
+        return normalizedBannerLower
+            .replace(Regex("(?:^|\\s)[a-z0-9().'_-]{0,18}used\\s+[^|!?.]*[!?.]?"), " ")
+            .trim()
+    }
+
     internal fun matchesUserChargeStartBanner(normalizedBannerLower: String): Boolean {
-        return normalizedBannerLower.contains("get ready") ||
-            normalizedBannerLower.contains("cet ready") ||
-            normalizedBannerLower.contains("charge your") ||
-            normalizedBannerLower.contains("swipe")
+        val clean = sanitizeBannerTextForUserMinigame(normalizedBannerLower)
+        return clean.contains("get ready") ||
+            clean.contains("cet ready") ||
+            clean.contains("charge your") ||
+            clean.contains("swipe to") ||
+            clean.contains("swipe the")
     }
 
     internal fun matchesUserChargeMinigameBanner(normalizedBannerLower: String): Boolean {
-        if (matchesUserChargeStartBanner(normalizedBannerLower) ||
-            normalizedBannerLower.contains("great") ||
-            normalizedBannerLower.contains("excellent") ||
-            normalizedBannerLower.contains("nice")
+        val clean = sanitizeBannerTextForUserMinigame(normalizedBannerLower)
+        if (matchesUserChargeStartBanner(clean) ||
+            clean.contains("great") ||
+            clean.contains("excellent") ||
+            clean.contains("nice")
         ) {
             return true
         }
-        val tokens = normalizedBannerLower
+        val tokens = clean
             .replace(Regex("[^a-z0-9\\s]"), " ")
             .split(Regex("\\s+"))
             .filter { it.length >= 4 }
@@ -14202,7 +14220,15 @@ class OverlayService : LifecycleService() {
         val bottomLower = playerMoveLines.joinToString(" ") { it.text.lowercase() }
         val midBannerLower = midBannerLines.joinToString(" ") { it.text.lowercase() }
         val combinedBannerLower = "$bottomLower $midBannerLower $oppTopLower $playerTopLower"
-        val combinedBannerNorm = normalizeBannerAsciiLower(combinedBannerLower)
+        val userMinigameCandidateNorm = (playerMoveLines + midBannerLines)
+            .asSequence()
+            .map { normalizeBannerAsciiLower(it.text.trim()) }
+            .filter { lineNorm ->
+                lineNorm.isNotEmpty() &&
+                    !isOverlayHudSelfText(lineNorm) &&
+                    !Regex("(?:^|\\s)[a-z0-9().'_-]{0,18}used\\s+[a-z]").containsMatchIn(lineNorm)
+            }
+            .joinToString(" ")
 
         // v4.05 / v4.11: Opponent Charged Attack prompt text is gated on the bottom Charge Move Circles being hidden
         // OR the top 5-second countdown circle being active (`!sampledTopRightNameplateVisible`), decoupled from top Pokéball false positives!
@@ -14210,11 +14236,12 @@ class OverlayService : LifecycleService() {
             sampledRightChargeBtnFillPct == -1) ||
             ((isTopCountdownCircleActive || sampledTopCountdownCircleVisible) && !sampledTopRightNameplateVisible)
 
-        // Player Charged Attack minigame banner text ("Get ready!", "GREAT!", "EXCELLENT!", "NICE!", "Charge your attack!", "Swipe!")
+        // Player Charged Attack minigame banner text ("Get ready!", "GREAT!", "EXCELLENT!", "NICE!", "Charge your attack!")
         // Note: During the player's swipe minigame, BOTH floating HP bars are hidden (`sampledPlayerHpPct == -1 && sampledOppHpPct == -1`).
-        // Gating on `sampledPlayerHpPct == -1` prevents stale OCR lines from ever canceling an opponent charged move countdown!
-        val hasUserStartBannerText = sampledPlayerHpPct == -1 && matchesUserChargeStartBanner(combinedBannerNorm)
-        val rawHasUserChargedBannerText = sampledPlayerHpPct == -1 && matchesUserChargeMinigameBanner(combinedBannerNorm)
+        // Gating on `sampledPlayerHpPct == -1` and excluding "<Pokemon> used <Move>!" lines prevents Breaking Swipe or opp move names
+        // from ever launching phantom user cutscenes or canceling an opponent shield countdown!
+        val hasUserStartBannerText = sampledPlayerHpPct == -1 && matchesUserChargeStartBanner(userMinigameCandidateNorm)
+        val rawHasUserChargedBannerText = sampledPlayerHpPct == -1 && matchesUserChargeMinigameBanner(userMinigameCandidateNorm)
 
         // v4.05 / v4.10: Primary OCR trigger for Opponent Charged Attack prompt text ("Attack incoming!", "attack incomming", "Use a Protect Shield?", "NOT NOW", etc.)
         // Evaluated on `playerMoveLines + midBannerLines` (excluding top HUD where our own toast renders), and latched across
@@ -14502,6 +14529,21 @@ class OverlayService : LifecycleService() {
             missingTopBallsWithHpBarsFrames == 0 &&
             missingBottomCirclesWithOppHpFrames == 0 &&
             (nowMs - lastChargedAttackLoggedMs) > 1200L
+
+        val canSamplePostCutsceneChargeCircles = enableEnergyTracking &&
+            hasVisibleCombatHud &&
+            (!hasBattleStarted || areChargeCirclesVisibleNow) &&
+            !isPostFaintSwitchPromptActive &&
+            !playerFaintedSlots[activeUserIdx] &&
+            !oppFaintedSlots[activeOppIdx] &&
+            pendingChargedAttackActor.isEmpty() &&
+            !isAttackIncomingPromptActive &&
+            !hasAttackIncomingText &&
+            !hasUserChargedBannerText &&
+            missingBothHpBarsFrames == 0 &&
+            missingTopBallsWithHpBarsFrames == 0 &&
+            missingBottomCirclesWithOppHpFrames == 0 &&
+            (nowMs - lastChargedAttackLoggedMs) > 300L
 
         val isExplicitChargeOrPromptInterrupt = !hasVisibleCombatHud ||
             consecutiveMissingCirclesFrames >= 3 ||
@@ -14902,7 +14944,7 @@ class OverlayService : LifecycleService() {
             peakSecondFillPct[activeUserIdx] = 0
             peakFastestSecondFillPct[activeUserIdx] = 0
         } else if (isNewPixelFrame &&
-            canAccumulateFastEnergy &&
+            canSamplePostCutsceneChargeCircles &&
             !playerFaintedSlots[activeUserIdx] &&
             !oppFaintedSlots[activeOppIdx] &&
             (sampledLeftChargeBtnFillPct in 0..300 || sampledRightChargeBtnFillPct in 0..300)
@@ -16339,6 +16381,107 @@ class OverlayService : LifecycleService() {
                     clearOppSample()
                 }
             }
+            return
+        }
+
+        // Rule 5: Symmetric protection — Opp charged-move zoom caused Player scan corridor to steal zoomed attacker's (Opponent's) HP bar
+        val activeOppAttackerZoomPhase = pendingChargedAttackActor == "opp" &&
+            !isTopCountdownCircleActive &&
+            !isAttackIncomingPromptActive &&
+            pendingChargedAttackStartMs > 0L &&
+            (nowMs - pendingChargedAttackStartMs) >= 1600L
+        if ((isPostOppChargePlayerZoom || activeOppAttackerZoomPhase) && !isPostUserChargeOppZoom && playerOk && !oppOk) {
+            val activeOppBase = FormResolver.extractBaseSpecies(activeOpponentName).lowercase()
+            val curOppIdx = detectedOpponents.indexOfFirst {
+                FormResolver.extractBaseSpecies(it).equals(activeOppBase, ignoreCase = true)
+            }.takeIf { it in 0..2 } ?: 0
+            val curUserBase = FormResolver.extractBaseSpecies(activeUserPokemonName.orEmpty())
+            val curUserIdx = if (curUserBase.isNotEmpty()) {
+                currentPreset?.pokemon?.indexOfFirst {
+                    FormResolver.extractBaseSpecies(it.name).equals(curUserBase, ignoreCase = true)
+                }?.takeIf { it in 0..2 } ?: 0
+            } else 0
+            val curOppHp = confirmedOppSlotHpPct.getOrElse(curOppIdx) { 100 }.takeIf { it in 1..100 }
+                ?: oppSlotHpPct.getOrElse(curOppIdx) { 100 }
+            val latestOppChgEv = battleTimelineEvents
+                .lastOrNull { it.type == "CHARGED_ATTACK" && it.actor == "opp" }
+            val preUserHpRef = when {
+                pendingChargedAttackActor == "opp" && pendingChargedAttackPreUserHp in 1..100 -> pendingChargedAttackPreUserHp
+                lastOppChargedAttackLoggedMs > 0L && (nowMs - lastOppChargedAttackLoggedMs) in 0L..3500L && lastOppChargedPreUserHp in 1..100 ->
+                    latestOppChgEv?.hpBeforePct?.takeIf { it in 1..100 } ?: lastOppChargedPreUserHp
+                else -> confirmedPlayerSlotHpPct.getOrElse(curUserIdx) { 100 }
+            }
+            val recentUserSw = lastPlayerSwitchTimeMs > 0L && (nowMs - lastPlayerSwitchTimeMs) <= 2500L
+            val recentOppSw = lastOppSwitchTimeMs > 0L && (nowMs - lastOppSwitchTimeMs) <= 2500L
+            if (!recentUserSw &&
+                !recentOppSw &&
+                kotlin.math.abs(sampledPlayerHpPct - curOppHp) <= 4 &&
+                kotlin.math.abs(sampledPlayerHpPct - preUserHpRef) >= 10 &&
+                (sampledPlayerHpLeftX >= (w * 0.18f).toInt() || sampledPlayerHpPct > preUserHpRef + 8)
+            ) {
+                val impliedDropContradicts = if (sampledPlayerHpPct > preUserHpRef + 8) {
+                    true
+                } else if (pendingChargedAttackActor == "opp") {
+                    val userShieldedPending = playerShieldsRemaining < pendingChargedAttackPreUserShields ||
+                        (pendingChargedAttackStartMs > 0L && lastDetectedBlockedBannerMs >= pendingChargedAttackStartMs)
+                    val isPreImpactAttackerZoom = lastDetectedBannerMoveActor != "opp" ||
+                        lastDetectedBannerMoveTimeMs < pendingChargedAttackStartMs ||
+                        (nowMs - lastDetectedBannerMoveTimeMs) < 550L
+                    when {
+                        userShieldedPending -> true
+                        isPreImpactAttackerZoom -> true
+                        lastDetectedBannerMoveName.isNotBlank() -> {
+                            val leagueNow = currentPreset?.league ?: "MASTER LEAGUE"
+                            val uCfg = currentPreset?.pokemon?.getOrNull(curUserIdx)
+                            val uName = uCfg?.name ?: activeUserPokemonName.orEmpty()
+                            val uShad = uName.contains("Shadow", ignoreCase = true)
+                            val uMeta = OverlayService.computeEffectiveCombatStats(
+                                getPokemonMeta(uName, leagueNow, uShad),
+                                leagueNow,
+                                uCfg?.cp,
+                                uCfg?.ivs,
+                                uCfg?.isBestBuddy == true
+                            )
+                            val oRaw = detectedOpponents.getOrNull(curOppIdx) ?: activeOpponentName
+                            val oMeta = OverlayService.computeEffectiveCombatStats(
+                                getPokemonMeta(oRaw, leagueNow, isOpponentShadow),
+                                leagueNow
+                            )
+                            val expDmg = calculateChargedMoveDamagePercent(
+                                attacker = oMeta,
+                                defender = uMeta,
+                                moveName = lastDetectedBannerMoveName,
+                                isAttackerShadow = isOpponentShadow,
+                                isDefenderShadow = uShad,
+                                attackerAtkStage = oppSlotAtkStage[curOppIdx],
+                                defenderDefStage = playerSlotDefStage[curUserIdx]
+                            )
+                            kotlin.math.abs((preUserHpRef - sampledPlayerHpPct) - expDmg) > max(16, (expDmg * 0.55).roundToInt())
+                        }
+                        else -> true
+                    }
+                } else {
+                    val latestOppExpDmg = latestOppChgEv?.expectedMoveDmgPct
+                    when {
+                        latestOppChgEv?.shielded == true -> true
+                        latestOppExpDmg != null -> {
+                            kotlin.math.abs((preUserHpRef - sampledPlayerHpPct) - latestOppExpDmg) > max(16, (latestOppExpDmg * 0.55).roundToInt())
+                        }
+                        else -> true
+                    }
+                }
+                if (impliedDropContradicts) {
+                    if (!isPostFaintSwitchPromptActive) {
+                        sampledOppHpPct = sampledPlayerHpPct
+                        sampledOppHpRowY = sampledPlayerHpRowY
+                        sampledOppHpLeftX = sampledPlayerHpLeftX
+                        sampledOppHpRightX = sampledPlayerHpRightX
+                        sampledOppHasPendingDmg = sampledPlayerHasPendingDmg
+                        sampledOppPendingDmgPct = sampledPlayerPendingDmgPct
+                    }
+                    clearPlayerSample()
+                }
+            }
         }
     }
 
@@ -17618,19 +17761,21 @@ class OverlayService : LifecycleService() {
                     }
                 }
 
-                // v6.23 / v7.24: If post-throw circle debouncing was delayed by HUD slide-in past 1 full fast-move duration,
-                // only expire `awaitingPostUserChargeCircleSync` when no opponent KO/switch intervened since the throw
-                // and the circle fill exceeds the expected residual fill by at least 1 fast move (+14%), preventing a
-                // post-KO replacement entry (e.g. Go, Feraligatr!) from converting post-throw residual energy into phantom opponent fast moves!
+                // v6.23 / v7.24: Expire `awaitingPostUserChargeCircleSync` once combat moves on (opp/player swap, opp charge,
+                // any fast turns already credited in the new phase, >3.5s age, or circle fill exceeding expected residual by +14%)
+                // so a stale post-throw sync can NEVER wipe `phaseOppTurns` / double-credit opponent fast moves after a KO!
                 val expectedPostResidualE = (lastUserChargePreEnergySnapshot - lastUserChargeDeductedEnergySnapshot).coerceIn(0, 100)
                 val expectedSlowestResidualFill = if (slowestMoveCost > 0) ((expectedPostResidualE * 100) / slowestMoveCost).coerceIn(0, 100) else 0
-                val noOppSwitchSinceUserThrow = lastOppSwitchTimeMs <= lastUserChargedAttackLoggedMs
-                if (awaitingPostUserChargeCircleSync &&
-                    noOppSwitchSinceUserThrow &&
-                    lastUserChargedAttackLoggedMs > 0L &&
+                val hasPhaseMovedOnSinceUserThrow = phaseOppTurns > 0 ||
+                    confirmedPhasePlayerTurns > 0 ||
+                    lastOppSwitchTimeMs > lastUserChargedAttackLoggedMs ||
+                    lastPlayerSwitchTimeMs > lastUserChargedAttackLoggedMs ||
+                    lastOppChargedAttackLoggedMs > lastUserChargedAttackLoggedMs ||
+                    (lastUserChargedAttackLoggedMs > 0L && (nowMs - lastUserChargedAttackLoggedMs) > 3500L)
+                val hasFastCatchupBeyondResidual = lastUserChargedAttackLoggedMs > 0L &&
                     (nowMs - lastUserChargedAttackLoggedMs) > (userMoveDurationMs + 250L) &&
                     debouncedFillPct >= max(28, expectedSlowestResidualFill + 14)
-                ) {
+                if (awaitingPostUserChargeCircleSync && (hasPhaseMovedOnSinceUserThrow || hasFastCatchupBeyondResidual)) {
                     awaitingPostUserChargeCircleSync = false
                 }
 
@@ -21208,6 +21353,9 @@ class OverlayService : LifecycleService() {
                                 oppSlotConsecutiveAlignedHpSteps[newOppSlotIdx] = 0
                             }
                         }
+                        if (pendingChargedAttackActor.isEmpty()) {
+                            awaitingPostUserChargeCircleSync = false
+                        }
                         postUserChargedMissingOppHpFrames = 0
                         rollbackPendingProactiveStep(markAnchorRolledBack = false)
                         proactiveRolledBackAnchorMs = 0L
@@ -21378,6 +21526,9 @@ class OverlayService : LifecycleService() {
                                     oppSlotEnergyHp[newOppSlotIdx] = oppSlotEnergy[newOppSlotIdx]
                                 }
                             }
+                        }
+                        if (pendingChargedAttackActor.isEmpty()) {
+                            awaitingPostUserChargeCircleSync = false
                         }
                         postUserChargedMissingOppHpFrames = 0
                         rollbackPendingProactiveStep(markAnchorRolledBack = false)
@@ -21921,9 +22072,11 @@ class OverlayService : LifecycleService() {
             val newErr = if (!wasShielded && newExpDmg != null) kotlin.math.abs(obsDelta - newExpDmg) else 0
 
             val oldHadDeficit = (ev.energyDeficit ?: 0) >= 4
-            val newImprovesHpFit = !wasShielded && existingErr >= 12 && newErr + 6 <= existingErr
-            val moveBelongsToNewSlot = newMatchingBannerMove != null && ev.moveResolutionSource != "BANNER_OCR"
-            if (oldHadDeficit || newImprovesHpFit || moveBelongsToNewSlot || ev.moveResolutionSource == "DEFAULT_FALLBACK") {
+            val newImprovesHpFit = !wasShielded && obsDelta >= 4 && existingErr >= 12 && newErr + 6 <= existingErr
+            val moveBelongsToNewSlot = newMatchingBannerMove != null
+            if ((oldHadDeficit || newImprovesHpFit || moveBelongsToNewSlot || ev.moveResolutionSource == "DEFAULT_FALLBACK") &&
+                ev.moveResolutionSource != "BANNER_OCR"
+            ) {
                 // Refund old slot energy to its true pre-cutscene energy & unlock move if it was inferred via HP delta
                 val restoredOldE = if (lastOppChargeRawPreFloorEnergySnapshot in 0..100) {
                     lastOppChargeRawPreFloorEnergySnapshot

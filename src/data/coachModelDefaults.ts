@@ -2053,13 +2053,43 @@ export function applyRemoteCoachModel(raw: unknown): CoachModelPack {
   return sanitized;
 }
 
-export async function syncCoachModelFromCloudAsync(force = false): Promise<CoachModelPack> {
-  if (typeof window === 'undefined' || typeof fetch !== 'function') return getActiveCoachModel();
+export interface CoachModelStatusInfo {
+  model: CoachModelPack;
+  source: 'ota' | 'bundled';
+  lastSyncedAtMs: number;
+}
+
+export function getCoachModelStatusInfo(): CoachModelStatusInfo {
+  const model = getActiveCoachModel();
+  let source: 'ota' | 'bundled' = 'bundled';
+  let lastSyncedAtMs = 0;
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      if (window.localStorage.getItem(COACH_MODEL_STORAGE_KEY)) {
+        source = 'ota';
+      }
+      const rawTs = Number(window.localStorage.getItem(COACH_MODEL_SYNC_TS_KEY) || 0);
+      if (Number.isFinite(rawTs) && rawTs > 0) {
+        lastSyncedAtMs = rawTs;
+      }
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return { model, source, lastSyncedAtMs };
+}
+
+export async function syncCoachModelWithStatusAsync(
+  force = false
+): Promise<{ syncedFromCloud: boolean; status: CoachModelStatusInfo }> {
+  if (typeof window === 'undefined' || typeof fetch !== 'function') {
+    return { syncedFromCloud: false, status: getCoachModelStatusInfo() };
+  }
   try {
     if (!force && window.localStorage) {
       const lastMs = Number(window.localStorage.getItem(COACH_MODEL_SYNC_TS_KEY) || 0);
       if (Number.isFinite(lastMs) && Date.now() - lastMs < COACH_MODEL_TTL_MS) {
-        return getActiveCoachModel();
+        return { syncedFromCloud: false, status: getCoachModelStatusInfo() };
       }
     }
   } catch {
@@ -2068,18 +2098,27 @@ export async function syncCoachModelFromCloudAsync(force = false): Promise<Coach
 
   for (const url of COACH_MODEL_ENDPOINTS) {
     try {
-      const resp = await fetch(url, { method: 'GET' });
+      const resp = await fetch(url, {
+        method: 'GET',
+        cache: force ? 'no-store' : 'default'
+      });
       if (!resp.ok) continue;
       const data = await resp.json();
       if (data && typeof data === 'object') {
         const candidate = (data as Record<string, unknown>).coachModel || data;
         if ((candidate as Record<string, unknown>).modelSchemaVersion === 1) {
-          return applyRemoteCoachModel(candidate);
+          applyRemoteCoachModel(candidate);
+          return { syncedFromCloud: true, status: getCoachModelStatusInfo() };
         }
       }
     } catch {
       // Try fallback endpoint silently
     }
   }
-  return getActiveCoachModel();
+  return { syncedFromCloud: false, status: getCoachModelStatusInfo() };
+}
+
+export async function syncCoachModelFromCloudAsync(force = false): Promise<CoachModelPack> {
+  const res = await syncCoachModelWithStatusAsync(force);
+  return res.status.model;
 }

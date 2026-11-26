@@ -1921,7 +1921,9 @@ async function main() {
         ktDb.includes("clearTeamAndMetaCachesStatic()") &&
         ktTeam.includes("append(dbSize).append(':').append(simEpoch)");
       sourceChecks.hasCappedHistoryBlend =
-        ktTeam.includes("val rawWHist = if (nMatches > 0) maxLogW * min(1.0, nMatches.toDouble() / 50.0)") &&
+        ktTeam.includes("internal fun compute4TierMetaWeightsStatic(") &&
+        ktTeam.includes("val cap = personalCapMax.coerceIn(0.50, 0.75)") &&
+        ktTeam.includes("cap * (1.0 - exp(-(nPersonal.toDouble() / 12.5).pow(1.6)))") &&
         ktTeam.includes("val coverageBoost = 1.0 + coveredCount * 0.22");
       sourceChecks.hasPlusMoveLevelInSwapEval = ktTeam.includes("myPlusMoveLevel = primarySwapSlot.plusMoveLevel");
       sourceInvariantsPass = Object.values(sourceChecks).every(Boolean);

@@ -135,7 +135,11 @@ import {
 } from './data/gblData';
 import { PokemonSprite } from './components/PokemonSprite';
 import { MegaMetaText } from './components/MegaBadge';
-import { syncCoachModelFromCloudAsync } from './data/coachModelDefaults';
+import {
+  type CoachModelStatusInfo,
+  getCoachModelStatusInfo,
+  syncCoachModelWithStatusAsync
+} from './data/coachModelDefaults';
 import {
   type BattleCoachAuditSummary,
   COACH_AUDIT_SCHEMA_VER,
@@ -371,7 +375,9 @@ export default function App() {
   }, [builtPokemonRoster]);
 
   useEffect(() => {
-    void syncCoachModelFromCloudAsync();
+    void syncCoachModelWithStatusAsync(false).then(({ status }) => {
+      setCoachModelStatus(status);
+    });
   }, []);
 
   useEffect(() => {
@@ -1953,6 +1959,25 @@ export default function App() {
   const [vaultSyncHasPassword, setVaultSyncHasPassword] = useState<boolean>(() => localStorage.getItem('gbl_d1_vault_has_pw_v1') === '1');
   const [lastCloudSyncStatus, setLastCloudSyncStatus] = useState<string>(() => localStorage.getItem('gbl_last_cloud_sync_ts') || 'Ready for Cloudflare D1 delta sync');
   const [isSyncingCloud, setIsSyncingCloud] = useState<boolean>(false);
+  const [coachModelStatus, setCoachModelStatus] = useState<CoachModelStatusInfo>(() => getCoachModelStatusInfo());
+  const [isSyncingCoachModel, setIsSyncingCoachModel] = useState<boolean>(false);
+  const [coachModelSyncNote, setCoachModelSyncNote] = useState<string>('');
+  const handleSyncCoachModelNow = async () => {
+    if (isSyncingCoachModel) return;
+    setIsSyncingCoachModel(true);
+    setCoachModelSyncNote('⏳ Syncing latest coach-model-v1 from Cloudflare...');
+    try {
+      const { syncedFromCloud, status } = await syncCoachModelWithStatusAsync(true);
+      setCoachModelStatus(status);
+      setCoachModelSyncNote(
+        syncedFromCloud
+          ? `✅ Synced live OTA model: ${status.model.modelId}`
+          : '⚠️ Could not reach API — using active cached/bundled model'
+      );
+    } finally {
+      setIsSyncingCoachModel(false);
+    }
+  };
   const [showImportBundleModal, setShowImportBundleModal] = useState<boolean>(false);
   const [importBundleText, setImportBundleText] = useState<string>('');
 
@@ -6031,6 +6056,10 @@ export default function App() {
         onSetOrSignInVaultPassword={handleSetOrSignInVaultPassword}
         onOpenMembershipModal={() => setShowMembershipModal(true)}
         onLogoutCloudVault={handleLogoutCloudVault}
+        coachModelStatus={coachModelStatus}
+        isSyncingCoachModel={isSyncingCoachModel}
+        coachModelSyncNote={coachModelSyncNote}
+        onSyncCoachModelNow={handleSyncCoachModelNow}
         currentUserElo={currentUserElo}
         onChangeCurrentUserElo={handleUpdateCurrentUserElo}
         onCopyDeltaBundle={() => {
@@ -15523,7 +15552,7 @@ export default function App() {
           color: activeTheme.textSecondaryHex
         }}
       >
-        SilphScope PvP v9.21 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
+        SilphScope PvP v9.22 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
       </footer>
         </>
       )}

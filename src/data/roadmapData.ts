@@ -23,9 +23,22 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v9.22',
+    codename: 'Post-Cutscene Energy & Zoom HP Rule 5, Breaking Swipe Fix & 1-Tap Coach OTA Sync',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Fixes post-cutscene user circle freeze and post-KO opponent energy double-counting, blocks opponent Breaking Swipe banners from triggering phantom user cutscenes, adds symmetric Rule 5 zoom HP protection and BANNER_OCR swap-rollback locking, updates nightly audit v9.20 fusion invariants, and adds 1-Tap AI Coach Model OTA Sync status controls across Android and Companion.',
+    icon: '🛡️',
+    accentColor: '#38BDF8',
+    highlights: [
+      'Post-Cutscene 300ms Circle Settle & Stale KO Sync Fix (OverlayService.kt): Decouples circle-scan sampling from the 1200ms cadence gate (-886) and clears awaitingPostUserChargeCircleSync on opp swaps/KOs or phase progression so phaseOppTurns is never wiped mid-fight',
+      'Breaking Swipe Banner Guard, Zoom HP Rule 5 & Swap-Rollback Lock (OverlayService.kt, nightly-telemetry-audit.mjs): Excludes " used " move banners and bare "swipe" (-899), delays 0.760w opp-charge zoom + adds symmetric Rule 5 (-970/-899), locks BANNER_OCR opp moves in reconcilePostThrowSwapRollback (-579), and updates v9.20 4-tier audit invariants',
+      '1-Tap AI Coach & What-If Model OTA Sync UI (MainActivity.kt, GitHubCloudSync.kt, TeamAndMetaEngine.kt, App.tsx, CompanionShell.tsx, coachModelDefaults.ts): Adds manual Sync Model Now triggers plus live OTA/Bundled model ID, training timestamp, battle count, and last sync status across Android & Web'
+    ]
+  },
+  {
     version: 'v9.21',
     codename: 'Android & Web Charged/Fast Moveset Blending ELO-Proximity Parity',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Reconciles Android and Web charged/fast moveset estimation 1:1 across PvPoke Dirichlet priors, personal battle logs spanning all ELO bands with recency and ELO-proximity Gaussian weighting, and SilphScope D1 Crowd speciesMoves priors while keeping GO Battle Log completely excluded from move inference.',
     icon: '🎯',

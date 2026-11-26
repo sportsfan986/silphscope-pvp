@@ -1066,6 +1066,7 @@ internal data class CoachLeagueBacklinePriorsKt(
 internal data class CoachModelPackKt(
     val modelSchemaVersion: Int = 1,
     val modelId: String = "coach_v1_20261125_202b",
+    val trainedAt: String = "2026-11-25T06:58:55.301Z",
     val battlesUsed: Int = 202,
     val backlineBattlesUsed: Int = 574,
     val samplesUsed: Int = 3693,
@@ -1230,7 +1231,8 @@ internal fun sanitizeAndClampCoachModelObjKt(rawRoot: com.google.gson.JsonObject
 
     return CoachModelPackKt(
         modelSchemaVersion = clampI(src, "modelSchemaVersion", def.modelSchemaVersion, 1, 99),
-        modelId = src.get("modelId")?.asString?.trim()?.takeIf { it.isNotEmpty() } ?: def.modelId,
+        modelId = src.get("modelId")?.takeIf { !it.isJsonNull }?.asString?.trim()?.takeIf { it.isNotEmpty() } ?: def.modelId,
+        trainedAt = src.get("trainedAt")?.takeIf { !it.isJsonNull }?.asString?.trim()?.takeIf { it.isNotEmpty() } ?: def.trainedAt,
         battlesUsed = clampI(src, "battlesUsed", def.battlesUsed, 0, 1_000_000),
         backlineBattlesUsed = clampI(src, "backlineBattlesUsed", def.backlineBattlesUsed, 0, 1_000_000),
         samplesUsed = clampI(src, "samplesUsed", def.samplesUsed, 0, 10_000_000),
@@ -1271,7 +1273,10 @@ internal fun OverlayService.Companion.applyCoachModelJsonStatic(
             } else {
                 rawJson
             }
-            prefs.edit().putString(OverlayService.PREFS_KEY_COACH_MODEL_JSON, storeStr).apply()
+            prefs.edit()
+                .putString(OverlayService.PREFS_KEY_COACH_MODEL_JSON, storeStr)
+                .putLong(OverlayService.PREFS_KEY_COACH_MODEL_SYNC_MS, System.currentTimeMillis())
+                .apply()
         }
         true
     } catch (_: Exception) {
@@ -1284,6 +1289,11 @@ internal fun OverlayService.Companion.reloadCoachModelFromPrefsStatic(prefs: Sha
     val saved = prefs.getString(OverlayService.PREFS_KEY_COACH_MODEL_JSON, null)?.trim().orEmpty()
     if (saved.isEmpty()) return false
     return applyCoachModelJsonStatic(prefs, saved, persist = false)
+}
+
+internal fun OverlayService.Companion.isUsingOtaCoachModelStatic(prefs: SharedPreferences?): Boolean {
+    if (prefs == null) return false
+    return !prefs.getString(OverlayService.PREFS_KEY_COACH_MODEL_JSON, null).isNullOrBlank()
 }
 
 private data class CoachNormEventKt(
