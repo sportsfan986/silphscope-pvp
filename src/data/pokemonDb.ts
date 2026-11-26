@@ -5550,6 +5550,24 @@ export const CHARGED_MOVE_FALLBACK_STATS: Record<string, { type: string; power: 
   "brick break": { type: "fighting", power: 40, energyCost: 40, code: "BBk" },
   "brick break+": { type: "fighting", power: 40, energyCost: 35, code: "BBk+" },
   "heat wave": { type: "fire", power: 95, energyCost: 75, code: "HW" },
+  "fire blast": { type: "fire", power: 140, energyCost: 80, code: "FB" },
+  "spacial rend": { type: "dragon", power: 95, energyCost: 55, code: "SpR" },
+  "roar of time": { type: "dragon", power: 150, energyCost: 65, code: "RoT" },
+  "behemoth blade": { type: "steel", power: 100, energyCost: 55, code: "BmB" },
+  "behemoth bash": { type: "steel", power: 100, energyCost: 55, code: "BmSh" },
+  "sunsteel strike": { type: "steel", power: 135, energyCost: 65, code: "SS" },
+  "moongeist beam": { type: "ghost", power: 135, energyCost: 65, code: "MBm" },
+  "freeze shock": { type: "ice", power: 120, energyCost: 60, code: "FSh" },
+  "fusion bolt": { type: "electric", power: 90, energyCost: 45, code: "FBt" },
+  "ice burn": { type: "ice", power: 120, energyCost: 60, code: "IBn" },
+  "fusion flare": { type: "fire", power: 90, energyCost: 45, code: "FFl" },
+  "precipice blades": { type: "ground", power: 130, energyCost: 60, code: "PB" },
+  "origin pulse": { type: "water", power: 130, energyCost: 60, code: "OP" },
+  "sandsear storm": { type: "ground", power: 60, energyCost: 45, code: "SSm" },
+  "sacred fire": { type: "fire", power: 130, energyCost: 65, code: "SF" },
+  "oblivion wing": { type: "flying", power: 85, energyCost: 50, code: "OW" },
+  "aeroblast": { type: "flying", power: 170, energyCost: 75, code: "AB" },
+  "dragon ascent": { type: "flying", power: 150, energyCost: 70, code: "DA" },
   "drain punch": { type: "fighting", power: 20, energyCost: 40, code: "DrP" }
 };
 
@@ -5946,10 +5964,13 @@ export function simulateTurnByTurnChargedCycle(
         const tempoBonus = eSaved * 0.46 + (55.0 - mA.e) * 0.24;
         const statVal =
           mA.defStg * 9.5 +
-          Math.max(0, mA.atkStg) * 6.5 +
+          Math.max(0, mA.atkStg) * 6.5 -
+          Math.max(0, -mA.atkStg) * 8.5 -
+          Math.max(0, -mA.defStg) * 11.0 +
           Math.max(0, mB.atkStg) * 4.0 +
           Math.max(0, mB.defStg) * 3.5 -
-          Math.max(0, -mB.defStg) * 3.5;
+          Math.max(0, -mB.atkStg) * 4.5 -
+          Math.max(0, -mB.defStg) * 4.5;
         const val1S = mB.pct * mB.pace * postAtkMult * 1.24 + tempoBonus + statVal;
         if (val1S > cyclePressure) {
           cyclePressure = val1S;
@@ -5977,7 +5998,12 @@ export function simulateTurnByTurnChargedCycle(
         for (const mC of candidates) {
           const eSaved = Math.max(0, mC.e - avgShieldE);
           const tempoBonus = eSaved * 0.60 + (55.0 - avgShieldE) * 0.34;
-          const statVal = combDefStg * 11.5 + combAtkStg * 8.5;
+          const statVal =
+            Math.max(0, combDefStg) * 11.5 +
+            Math.max(0, combAtkStg) * 8.5 -
+            Math.max(0, -combDefStg) * 9.0 -
+            Math.max(0, -combAtkStg) * 7.0 -
+            Math.max(0, -mC.atkStg) * 3.5;
           const val2S = mC.pct * mC.pace * twoShieldAtkMult * 0.82 * cycle3Reach + tempoBonus + statVal;
           if (val2S > cyclePressure) {
             cyclePressure = val2S;
@@ -6119,7 +6145,7 @@ export const SPECIES_CHARGED_MOVES_POOL: Record<string, string[]> = {
   aegislash: ["Shadow Ball", "Flash Cannon", "Gyro Ball"],
   cramorant: ["Surf", "Fly", "Dive", "Hydro Pump"],
   palkia: ["Aqua Tail", "Draco Meteor", "Hydro Pump", "Fire Blast"],
-  palkia_origin: ["Spacial Rend", "Aqua Tail", "Fire Blast", "Hydro Pump", "Draco Meteor"],
+  palkia_origin: ["Aqua Tail", "Spacial Rend", "Fire Blast", "Hydro Pump", "Draco Meteor"],
   zacian: ["Close Combat", "Play Rough", "Wild Charge", "Iron Head"],
   zacian_crowned: ["Behemoth Blade", "Close Combat", "Play Rough", "Wild Charge"],
   dialga: ["Iron Head", "Draco Meteor", "Thunder"],
@@ -6175,6 +6201,98 @@ export const SPECIES_CHARGED_MOVES_POOL: Record<string, string[]> = {
   weezing_galarian: ["Brutal Swing", "Overheat", "Play Rough", "Sludge"],
   stunfisk_galarian: ["Rock Slide", "Earthquake", "Muddy Water", "Flash Cannon"]
 };
+
+export const SPECIES_LEGACY_SPECIAL_MOVES: Record<string, Set<string>> = {};
+
+const FALLBACK_SPECIES_LEGACY_SPECIAL_MOVES: Record<string, string[]> = {
+  palkia_origin: ["spacial rend"],
+  dialga_origin: ["roar of time"],
+  zacian_crowned: ["behemoth blade"],
+  zacian_crowned_sword: ["behemoth blade"],
+  zamazenta_crowned: ["behemoth bash"],
+  zamazenta_crowned_shield: ["behemoth bash"],
+  necrozma_dusk_mane: ["sunsteel strike"],
+  necrozma_dawn_wings: ["moongeist beam"],
+  kyurem_black: ["freeze shock"],
+  kyurem_white: ["ice burn"],
+  kyurem: ["glaciate"],
+  groudon: ["precipice blades", "fire punch"],
+  groudon_primal: ["precipice blades", "fire punch"],
+  kyogre: ["origin pulse"],
+  kyogre_primal: ["origin pulse"],
+  landorus_therian: ["sandsear storm"],
+  ho_oh: ["sacred fire", "earthquake"],
+  rhyperior: ["rock wrecker"],
+  metagross: ["meteor mash", "shadow claw"],
+  swampert: ["hydro cannon"],
+  feraligatr: ["hydro cannon", "water gun"],
+  greninja: ["hydro cannon"],
+  primarina: ["hydro cannon"],
+  charizard: ["blast burn", "wing attack", "dragon breath", "ember", "flamethrower"],
+  venusaur: ["frenzy plant"],
+  serperior: ["frenzy plant"],
+  blastoise: ["hydro cannon"],
+  mewtwo: ["psystrike", "shadow ball"],
+  rayquaza: ["dragon ascent", "breaking swipe"],
+  rayquaza_mega: ["dragon ascent", "breaking swipe"],
+  lugia: ["aeroblast"],
+  dewgong: ["ice shard", "icy wind", "aqua jet"],
+  lapras: ["ice shard", "ice beam"],
+  walrein: ["powder snow", "icicle spear"],
+  marowak_alolan: ["shadow bone"],
+  sandslash_alolan: ["shadow claw"],
+  tyranitar: ["smack down"],
+  hydreigon: ["brutal swing"],
+  garchomp: ["earth power"],
+  conkeldurr: ["brutal swing"],
+  umbreon: ["last resort", "psychic"],
+  cresselia: ["grass knot"],
+  cobalion: ["sacred sword"],
+  virizion: ["sacred sword"],
+  terrakion: ["sacred sword"],
+  keldeo: ["sacred sword", "secret sword"],
+  keldeo_resolute: ["sacred sword", "secret sword"]
+};
+
+export function registerSpeciesLegacySpecialMoves(
+  speciesId: string,
+  displayName: string,
+  moveNames: string[]
+): void {
+  const normalized = new Set(moveNames.map((m) => m.trim().toLowerCase()).filter(Boolean));
+  const idLower = speciesId.trim().toLowerCase();
+  const baseId = idLower.replace(/_shadow$/i, "");
+  const nameLower = displayName.trim().toLowerCase().replace(/^shadow\s+/i, "");
+  if (normalized.size > 0) {
+    SPECIES_LEGACY_SPECIAL_MOVES[idLower] = normalized;
+    SPECIES_LEGACY_SPECIAL_MOVES[baseId] = normalized;
+    SPECIES_LEGACY_SPECIAL_MOVES[nameLower] = normalized;
+  } else {
+    delete SPECIES_LEGACY_SPECIAL_MOVES[idLower];
+    delete SPECIES_LEGACY_SPECIAL_MOVES[baseId];
+    delete SPECIES_LEGACY_SPECIAL_MOVES[nameLower];
+  }
+}
+
+export function isSpeciesLegacyOrSpecialMove(speciesNameOrId: string, moveName: string): boolean {
+  const mLow = (moveName || "").replace(/\*/g, "").trim().toLowerCase();
+  if (!mLow) return false;
+  const sLow = (speciesNameOrId || "").trim().toLowerCase();
+  const cleanName = sLow.replace(/^shadow\s+/i, "").replace(/\s*\(shadow\)/i, "").trim();
+  const dbMatch = findPokemonByName(cleanName);
+  const idLow = (dbMatch?.speciesId || cleanName.replace(/[()]/g, "").replace(/\s+/g, "_")).toLowerCase();
+  const baseId = idLow.replace(/_shadow$/i, "");
+  const dynSet =
+    SPECIES_LEGACY_SPECIAL_MOVES[idLow] ||
+    SPECIES_LEGACY_SPECIAL_MOVES[baseId] ||
+    SPECIES_LEGACY_SPECIAL_MOVES[cleanName];
+  if (dynSet) return dynSet.has(mLow);
+  const fbList =
+    FALLBACK_SPECIES_LEGACY_SPECIAL_MOVES[idLow] ||
+    FALLBACK_SPECIES_LEGACY_SPECIAL_MOVES[baseId] ||
+    FALLBACK_SPECIES_LEGACY_SPECIAL_MOVES[cleanName.replace(/[()]/g, "").replace(/\s+/g, "_")];
+  return Boolean(fbList && fbList.includes(mLow));
+}
 
 export function formatMoveIdToDisplayName(moveId: string): string {
   if (!moveId) return "";
@@ -6254,17 +6372,37 @@ export function applyRankingMovesToPokemonStats(
     (pokemon.baseSpecies?.toLowerCase() === "skeledirge" ||
       pokemon.speciesId.toLowerCase().startsWith("skeledirge"));
 
+  const findBestRankEntry = (
+    speciesLower: string,
+    preferShadow: boolean,
+    leagueMap?: Map<string, PokemonRankingEntry>,
+    leagueStr?: string
+  ): PokemonRankingEntry | undefined => {
+    const lookupInMap = (m?: Map<string, PokemonRankingEntry>): PokemonRankingEntry | undefined => {
+      if (!m) return undefined;
+      return preferShadow
+        ? m.get(`${speciesLower}_shadow`) || m.get(speciesLower)
+        : m.get(speciesLower) || m.get(`${speciesLower}_shadow`);
+    };
+    const direct = lookupInMap(leagueMap);
+    if (direct) return direct;
+    if (leagueStr) {
+      const cap = getLeagueCpCap(leagueStr);
+      const parentKey = cap >= 10000 ? "MASTER LEAGUE" : cap === 2500 ? "ULTRA LEAGUE" : "GREAT LEAGUE";
+      const parentMap = LIVE_RANKINGS_MAP[parentKey];
+      const parentHit = lookupInMap(parentMap);
+      if (parentHit) return parentHit;
+    }
+    return undefined;
+  };
+
   const map = LIVE_RANKINGS_MAP[normLeague];
   const baseKey = pokemon.speciesId.toLowerCase().replace(/_shadow$/i, "");
   const isShadow =
     isShadowOverride ??
     (pokemon.name.toLowerCase().startsWith("shadow ") || pokemon.speciesId.toLowerCase().endsWith("_shadow"));
 
-  const entry = map
-    ? isShadow
-      ? map.get(`${baseKey}_shadow`) || map.get(baseKey)
-      : map.get(baseKey) || map.get(`${baseKey}_shadow`)
-    : undefined;
+  const entry = findBestRankEntry(baseKey, isShadow, map, normLeague);
 
   if (!entry) {
     if (isSkeledirge) {
@@ -6742,7 +6880,23 @@ export async function syncPvPokeDataAndRankings(): Promise<{
       const rawFastIds: string[] = Array.isArray(p.fastMoves) ? p.fastMoves : [];
       const rawChargedIds: string[] = Array.isArray(p.chargedMoves) ? p.chargedMoves : [];
       const rawEliteIds: string[] = Array.isArray(p.eliteMoves) ? p.eliteMoves : [];
+      const rawLegacyIds: string[] = Array.isArray(p.legacyMoves) ? p.legacyMoves : [];
+      const rawSpecialIds: string[] = Array.from(new Set([...rawEliteIds, ...rawLegacyIds]));
       const baseSpeciesKey = speciesId.toLowerCase().replace(/_shadow$/i, "");
+      if (rawSpecialIds.length > 0) {
+        const legacyNames = rawSpecialIds
+          .map((mId) => gmMoveDetails[mId]?.name || formatMoveIdToDisplayName(mId))
+          .filter((nm) => Boolean(nm) && !nm.endsWith("+"));
+        registerSpeciesLegacySpecialMoves(speciesId, displayName, legacyNames);
+      } else {
+        // PvPoke explicitly marks fusion signature moves as signature even when absent from legacyMoves/eliteMoves
+        const fbExisting =
+          FALLBACK_SPECIES_LEGACY_SPECIAL_MOVES[speciesId.toLowerCase()] ||
+          FALLBACK_SPECIES_LEGACY_SPECIAL_MOVES[baseSpeciesKey];
+        if (fbExisting && fbExisting.length > 0) {
+          registerSpeciesLegacySpecialMoves(speciesId, displayName, fbExisting);
+        }
+      }
       if (Array.isArray(p.extraChargedMoves)) {
         for (const extraId of p.extraChargedMoves) {
           if (typeof extraId === "string" && extraId.trim().toUpperCase().endsWith("_PLUS")) {
@@ -6757,7 +6911,7 @@ export async function syncPvPokeDataAndRankings(): Promise<{
       }
 
       const gmFastNames: string[] = [];
-      for (const fId of [...rawFastIds, ...rawEliteIds]) {
+      for (const fId of [...rawFastIds, ...rawSpecialIds]) {
         const fDetail = gmMoveDetails[fId];
         if (fDetail && fDetail.energy === 0 && fDetail.energyGain > 0) {
           if (!gmFastNames.some((x) => x.toLowerCase() === fDetail.name.toLowerCase())) {
@@ -6776,14 +6930,14 @@ export async function syncPvPokeDataAndRankings(): Promise<{
       }
 
       const gmChargedNames: string[] = [];
-      for (const cId of [...rawChargedIds, ...rawEliteIds]) {
+      for (const cId of [...rawChargedIds, ...rawSpecialIds]) {
         if (typeof cId === "string" && cId.trim().toUpperCase().endsWith("_PLUS")) continue;
         const cDetail = gmMoveDetails[cId];
         if (cDetail && cDetail.energy > 0) {
           if (!gmChargedNames.some((x) => x.toLowerCase() === cDetail.name.toLowerCase())) {
             gmChargedNames.push(cDetail.name);
           }
-        } else if (rawChargedIds.includes(cId)) {
+        } else if (rawChargedIds.includes(cId) || rawSpecialIds.includes(cId)) {
           const formatted = formatMoveIdToDisplayName(cId);
           if (formatted && !gmChargedNames.some((x) => x.toLowerCase() === formatted.toLowerCase())) {
             gmChargedNames.push(formatted);
@@ -6831,11 +6985,11 @@ export async function syncPvPokeDataAndRankings(): Promise<{
         continue;
       }
 
-      const rankEntry =
-        LIVE_RANKINGS_MAP["GREAT LEAGUE"]?.get(speciesId.toLowerCase()) ||
-        LIVE_RANKINGS_MAP["ULTRA LEAGUE"]?.get(speciesId.toLowerCase()) ||
-        LIVE_RANKINGS_MAP["MASTER LEAGUE"]?.get(speciesId.toLowerCase()) ||
-        LIVE_RANKINGS_MAP["MEGA MASTER LEAGUE"]?.get(speciesId.toLowerCase());
+      const sidLower = speciesId.toLowerCase();
+      const rankEntry = ["GREAT LEAGUE", "ULTRA LEAGUE", "MASTER LEAGUE", "MEGA MASTER LEAGUE"]
+        .map((lgKey) => LIVE_RANKINGS_MAP[lgKey]?.get(sidLower))
+        .filter((e): e is PokemonRankingEntry => Boolean(e))
+        .sort((a, b) => (a.rank ?? 9999) - (b.rank ?? 9999))[0];
 
       const prefFastId = rankEntry?.moveset?.[0] || rankEntry?.moves.fastMoves[0]?.moveId || rawFastIds[0] || "TACKLE";
       const fastInfo = gmMoveDetails[prefFastId] || {
@@ -6856,7 +7010,7 @@ export async function syncPvPokeDataAndRankings(): Promise<{
           if (cm.moveId && !cm.moveId.toUpperCase().endsWith("_PLUS") && !orderedChargedIds.includes(cm.moveId)) orderedChargedIds.push(cm.moveId);
         });
       }
-      rawChargedIds.forEach((mId) => {
+      [...rawChargedIds, ...rawSpecialIds].forEach((mId) => {
         if (mId && !orderedChargedIds.includes(mId)) orderedChargedIds.push(mId);
       });
 
@@ -7346,13 +7500,15 @@ export function getRecommendedMovesForPokemon(
   const scaled = computeEffectiveStatsForLeague(partial, normLeague, undefined, customIvs, undefined, isBestBuddy);
   const ivTuple = parseIvTriplet(customIvs, normLeague, partial);
 
+  const cpCap = getLeagueCpCap(normLeague);
+  const parentLeagueKey = cpCap >= 10000 ? "MASTER LEAGUE" : cpCap === 2500 ? "ULTRA LEAGUE" : "GREAT LEAGUE";
   const leagueMap = LIVE_RANKINGS_MAP[normLeague] || LIVE_RANKINGS_MAP[league.toUpperCase()];
+  const parentMap = LIVE_RANKINGS_MAP[parentLeagueKey];
   const isShadowInput = trimmed.toLowerCase().startsWith("shadow ");
-  const rankingEntry = isShadowInput
-    ? leagueMap?.get(`${partial.speciesId.toLowerCase()}_shadow`) ||
-      leagueMap?.get(partial.speciesId.toLowerCase())
-    : leagueMap?.get(partial.speciesId.toLowerCase()) ||
-      leagueMap?.get(`${partial.speciesId.toLowerCase()}_shadow`);
+  const sidLow = partial.speciesId.toLowerCase();
+  const findInMap = (m?: Map<string, PokemonRankingEntry>) =>
+    isShadowInput ? m?.get(`${sidLow}_shadow`) || m?.get(sidLow) : m?.get(sidLow) || m?.get(`${sidLow}_shadow`);
+  const rankingEntry = findInMap(leagueMap) || findInMap(parentMap);
 
   const isSkeledirge =
     !isBattleFrontierLeague(normLeague) &&

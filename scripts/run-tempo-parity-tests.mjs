@@ -140,7 +140,7 @@ try {
     }
   }
 
-  // 9. v9.31 5-Slot / Arch & Unordered Trio Disjointness Across 15 ML Teams
+  // 9. v9.31-v9.32 5-Slot / Arch & Strict 15/15 Unordered Trio Disjointness + Pair Cap <= 2
   assert.equal(mlPro.top5AbcTeams.length, 5, "ML Pro must emit 5 ABC slots");
   assert.equal(mlPro.top5AbbTeams.length, 5, "ML Pro must emit 5 ABB slots");
   assert.equal(mlPro.top5DuoTeams.length, 5, "ML Pro must emit 5 DUO slots");
@@ -150,7 +150,19 @@ try {
   }
   const mlAll15 = [...mlPro.top5AbcTeams, ...mlPro.top5AbbTeams, ...mlPro.top5DuoTeams];
   const unorderedMl = new Set(mlAll15.map((t) => t.pokemon.map((p) => p.name.toLowerCase()).sort().join("|")));
-  assert.ok(unorderedMl.size >= 12, `Expected >=12 unique unordered ML trios across 15 cards, got ${unorderedMl.size}`);
+  assert.equal(unorderedMl.size, 15, `Expected 15/15 unique unordered ML trios across all archetypes, got ${unorderedMl.size}`);
+  for (const archTeams of [mlPro.top5AbcTeams, mlPro.top5AbbTeams, mlPro.top5DuoTeams]) {
+    const pairCounts = new Map();
+    for (const card of archTeams) {
+      const names = card.pokemon.map((p) => p.name.toLowerCase());
+      for (const [i, j] of [[0, 1], [0, 2], [1, 2]]) {
+        const pk = names[i] <= names[j] ? `${names[i]}|${names[j]}` : `${names[j]}|${names[i]}`;
+        const next = (pairCounts.get(pk) || 0) + 1;
+        pairCounts.set(pk, next);
+        assert.ok(next <= 2, `Pair ${pk} exceeded cap of 2 in ${card.archetype}: count=${next}`);
+      }
+    }
+  }
 
   // 10. v9.31 4-Gate HIT_AND_RUN Self-Debuff Check
   const primLead = engine.packCombatantForLeague(
@@ -169,18 +181,133 @@ try {
   assert.equal(engine.rollout3v3ZeroGc([grLead, lv50, lv50], [lv50, lv50, lv50], "HIT_AND_RUN", 1).rating, 0, "Groudon lacks self-debuff nuke for HIT_AND_RUN");
   assert.ok(engine.rollout3v3ZeroGc([zacLead, lv50, lv50], [lv50, lv50, lv50], "HIT_AND_RUN", 1).rating > 0, "Zacian w/ Close Combat must be eligible for HIT_AND_RUN");
 
-  // 11. v9.31 Calibrated sFinal Monotonicity (Slot 1 >= Slots 2..5) & Sim Win %
+  // 11. v9.31 Calibrated sFinal Monotonicity (Slot 1 >= Slots 2..5) & Sim Win % & Tactical Cues
   for (const res of [mlPro, glPro]) {
     for (const archList of [res.top5AbcTeams, res.top5AbbTeams, res.top5DuoTeams]) {
       const topBr = archList[0].machineAggBr;
       for (const item of archList) {
         assert.ok(topBr >= item.machineAggBr, `Best Overall BR (${topBr}) must be >= ${item.tempoSlot} (${item.machineAggBr})`);
         assert.ok(item.simWinPct > 0 && item.simWinPct < 100, `Expected valid simWinPct on ${item.id}, got ${item.simWinPct}`);
+        if (item.leadPlaybook) {
+          for (const pb of item.leadPlaybook) {
+            assert.ok(pb.note && pb.note.trim().length > 0, `Expected non-empty tactical note on ${item.id} vs ${pb.oppLead}`);
+          }
+        }
       }
     }
   }
 
-  console.log("[PASS] All 11 TypeScript Tempo Golden Parity vectors passed!");
+  // 12. v9.32 Dynamic Spacial Rend Baseline + Non-Hardcoded Tech Expansion + Built Roster Legacy Ownership
+  const mlPalkia = engine.generateAntiMetaTeamOptions("MASTER LEAGUE", ["Palkia (Origin)"], [], undefined, null, 2200, { isProOrVip: true });
+  const bestPalkiaCard = mlPalkia.top5AbcTeams[0];
+  const palkiaMember = bestPalkiaCard.pokemon.find((p) => p.name === "Palkia (Origin)");
+  assert.ok(palkiaMember, "Featured Palkia (Origin) must appear in Best Overall ABC");
+  const palkiaChargedSet = new Set([palkiaMember.chargedMove1.toLowerCase(), palkiaMember.chargedMove2.toLowerCase()]);
+  assert.ok(palkiaChargedSet.has("spacial rend") && palkiaChargedSet.has("aqua tail"), `ML #1 Palkia (Origin) must dynamically keep Aqua Tail + Spacial Rend, got ${[...palkiaChargedSet].join(" + ")}`);
+
+  const mlMetaList = mlPalkia.top25MetaNames.map((name, idx) => ({
+    name,
+    weight: 1 / mlPalkia.top25MetaNames.length,
+    roleLeadWeight: 1 / mlPalkia.top25MetaNames.length,
+    roleSwapWeight: 1 / mlPalkia.top25MetaNames.length,
+    roleCloserWeight: 1 / mlPalkia.top25MetaNames.length,
+    rank: idx + 1
+  }));
+  const stage1Alt = engine.buildStage1CandidatePool({
+    league: "MASTER LEAGUE",
+    isProOrVip: true,
+    featuredPokemon: ["Palkia (Origin)", "Necrozma (Dusk Mane)"],
+    metaTargets: mlMetaList
+  });
+  assert.ok(
+    stage1Alt.nodes.some((n) => n.name === "Palkia (Origin)" && n.isAltMoveset && [n.member.chargedMove1.toLowerCase(), n.member.chargedMove2.toLowerCase()].includes("fire blast")),
+    "Stage 1 must dynamically expand Fire Blast surprise coverage on Palkia (Origin)"
+  );
+  assert.ok(
+    stage1Alt.nodes.some((n) => n.name === "Necrozma (Dusk Mane)" && n.isAltMoveset),
+    "Stage 1 must dynamically expand non-hardcoded alt/tech coverage on Necrozma (Dusk Mane)"
+  );
+
+  const builtNonLegacyPalkia = {
+    id: "owned-palkia-no-sr",
+    speciesName: "Palkia (Origin)",
+    isShadow: false,
+    atkIv: 15,
+    defIv: 14,
+    staIv: 15,
+    ivs: "15/14/15",
+    league: "MASTER LEAGUE",
+    cpCap: 10000,
+    cp: 4660,
+    level: 50,
+    isBestBuddy: false,
+    fastMove: "Dragon Breath",
+    chargedMove1: "Aqua Tail",
+    chargedMove2: "Fire Blast",
+    updatedAt: Date.now()
+  };
+  const stage1Built = engine.buildStage1CandidatePool({
+    league: "MASTER LEAGUE",
+    isProOrVip: true,
+    featuredPokemon: ["Palkia (Origin)"],
+    metaTargets: mlMetaList,
+    builtRoster: [builtNonLegacyPalkia]
+  });
+  const ownedStd = stage1Built.nodes.find((n) => n.name === "Palkia (Origin)" && !n.isAltMoveset && !n.isLegacyUpgradeTarget);
+  const upgradeTarget = stage1Built.nodes.find((n) => n.name === "Palkia (Origin)" && n.isLegacyUpgradeTarget);
+  assert.ok(ownedStd && ownedStd.builtPokemonId === builtNonLegacyPalkia.id, "Owned non-legacy Palkia must bind builtPokemonId dynamically");
+  assert.ok(upgradeTarget && upgradeTarget.member.chargedMove1 && [upgradeTarget.member.chargedMove1.toLowerCase(), upgradeTarget.member.chargedMove2.toLowerCase()].includes("spacial rend"), "Ideal Spacial Rend legacy upgrade node must also be synthesized");
+
+  // 13. v9.32 Functional DUO Boundaries & Opponent Stay-In Perspective Fix (Groudon vs Zacian/Ho-Oh)
+  const dialgaNode = stage1Alt.nodes.find((n) => n.name === "Dialga (Origin)" && !n.isAltMoveset);
+  const metagrossNode = stage1Alt.nodes.find((n) => n.name === "Metagross" && !n.isAltMoveset);
+  const palkiaStdNode = stage1Alt.nodes.find((n) => n.name === "Palkia (Origin)" && !n.isAltMoveset);
+  if (dialgaNode && metagrossNode && palkiaStdNode) {
+    assert.equal(engine.isValidDuoStructure(dialgaNode, metagrossNode, palkiaStdNode, mlMetaList, false), false, "DUO must reject Dialga-O + Metagross ABA shared Ground weakness");
+  }
+  for (const duo of mlPro.top5DuoTeams) {
+    const sh12 = weakSetOf(duo.pokemon[0].name).filter((w) => weakSetOf(duo.pokemon[1].name).includes(w));
+    const sh13 = weakSetOf(duo.pokemon[0].name).filter((w) => weakSetOf(duo.pokemon[2].name).includes(w));
+    assert.equal(sh12.length, 0, `DUO Lead & Safe Swap (${duo.pokemon[0].name} / ${duo.pokemon[1].name}) must share 0 SE weaknesses`);
+    assert.equal(sh13.length, 0, `DUO Outers (${duo.pokemon[0].name} / ${duo.pokemon[2].name}) must share 0 SE weaknesses`);
+  }
+
+  const s1Groudon = engine.buildStage1CandidatePool({
+    league: "MASTER LEAGUE",
+    isProOrVip: false,
+    featuredPokemon: ["Groudon", "Keldeo (Resolute)", "Necrozma (Dusk Mane)"],
+    metaTargets: mlMetaList
+  });
+  const gNode = s1Groudon.nodes.find((n) => n.name === "Groudon");
+  const kNode = s1Groudon.nodes.find((n) => n.name === "Keldeo (Resolute)");
+  const nNode = s1Groudon.nodes.find((n) => n.name === "Necrozma (Dusk Mane)");
+  if (gNode && kNode && nNode) {
+    const deepRes = engine.evaluateTrioDeepFogOfWar(
+      {
+        id: "test-groudon-keldeo-dm",
+        archetype: "ABC",
+        tempoSlot: "BEST_OVERALL",
+        league: "MASTER LEAGUE",
+        slots: [gNode, kNode, nNode],
+        stage1Score: 600,
+        zBeat: 0.5,
+        zPace: 0.5,
+        zBulk: 0.5,
+        leadEv: gNode.metaEv1v1,
+        swapEv: kNode.metaEv1v1,
+        closerEv: nNode.metaEv1v1
+      },
+      s1Groudon.coreDist
+    );
+    for (const row of deepRes.leadPlaybook) {
+      if (/zacian|ho-oh/i.test(row.oppLead)) {
+        assert.notEqual(row.action, "PIVOT", `Winning/even Groudon lead vs ${row.oppLead} must never pivot into counter Keldeo-R`);
+      }
+      assert.ok(row.note && row.note.trim().length > 0, `Playbook row vs ${row.oppLead} must include tactical note`);
+    }
+  }
+
+  console.log("[PASS] All 13 TypeScript Tempo Golden Parity vectors passed!");
 } finally {
   if (fs.existsSync(outBundle)) fs.unlinkSync(outBundle);
 }

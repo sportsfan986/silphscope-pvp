@@ -126,6 +126,7 @@ import com.gbl.overlay.OverlayService.Companion.REQUIRED_LEAGUE_KEYS
 import com.gbl.overlay.OverlayService.Companion.RESOLVED_SPECIES_CACHE
 import com.gbl.overlay.OverlayService.Companion.SPECIES_CHARGED_MOVES_POOL
 import com.gbl.overlay.OverlayService.Companion.SPECIES_FAST_MOVES_POOL
+import com.gbl.overlay.OverlayService.Companion.SPECIES_LEGACY_SPECIAL_MOVES
 import com.gbl.overlay.OverlayService.Companion.STATIC_MOVE_DATABASE_LOOKUP
 import com.gbl.overlay.OverlayService.Companion.STATIC_MOVE_ENERGY_LOOKUP
 import com.gbl.overlay.OverlayService.Companion.SUPER_MEGA_PLUS_MOVES
@@ -436,8 +437,8 @@ internal object PokemonStaticData {
         "dialga_origin" to Triple("Roar of Time", "Iron Head", "Thunder"),
         "Dialga" to Triple("Draco Meteor", "Iron Head", "Thunder"),
         "dialga" to Triple("Draco Meteor", "Iron Head", "Thunder"),
-        "Palkia (Origin)" to Triple("Spacial Rend", "Aqua Tail", "Hydro Pump"),
-        "palkia_origin" to Triple("Spacial Rend", "Aqua Tail", "Hydro Pump"),
+        "Palkia (Origin)" to Triple("Aqua Tail", "Spacial Rend", "Fire Blast"),
+        "palkia_origin" to Triple("Aqua Tail", "Spacial Rend", "Fire Blast"),
         "Palkia" to Triple("Aqua Tail", "Draco Meteor", "Fire Blast"),
         "palkia" to Triple("Aqua Tail", "Draco Meteor", "Fire Blast"),
         "Groudon" to Triple("Precipice Blades", "Fire Punch", "Earthquake"),
@@ -1325,7 +1326,7 @@ internal object PokemonStaticData {
         "aegislash" to listOf("Shadow Ball", "Flash Cannon", "Gyro Ball"),
         "cramorant" to listOf("Surf", "Fly", "Dive", "Hydro Pump"),
         "morpeko" to listOf("Aura Wheel", "Psychic Fangs", "Outrage", "Seed Bomb"),
-        "palkia_origin" to listOf("Spacial Rend", "Aqua Tail", "Hydro Pump", "Fire Blast"),
+        "palkia_origin" to listOf("Aqua Tail", "Spacial Rend", "Fire Blast", "Hydro Pump", "Draco Meteor"),
         "dialga_origin" to listOf("Roar of Time", "Iron Head", "Thunder", "Flash Cannon"),
         "zacian_crowned" to listOf("Behemoth Blade", "Close Combat", "Play Rough", "Wild Charge"),
         "zacian_hero" to listOf("Close Combat", "Play Rough", "Wild Charge", "Iron Head"),
@@ -2116,6 +2117,96 @@ internal fun OverlayService.Companion.applyRecommendedMoves(meta: PokemonMeta): 
     )
 }
 
+private val FALLBACK_SPECIES_LEGACY_SPECIAL_MOVES: Map<String, List<String>> = mapOf(
+    "palkia_origin" to listOf("spacial rend"),
+    "dialga_origin" to listOf("roar of time"),
+    "zacian_crowned" to listOf("behemoth blade"),
+    "zacian_crowned_sword" to listOf("behemoth blade"),
+    "zamazenta_crowned" to listOf("behemoth bash"),
+    "zamazenta_crowned_shield" to listOf("behemoth bash"),
+    "necrozma_dusk_mane" to listOf("sunsteel strike"),
+    "necrozma_dawn_wings" to listOf("moongeist beam"),
+    "kyurem_black" to listOf("freeze shock"),
+    "kyurem_white" to listOf("ice burn"),
+    "kyurem" to listOf("glaciate"),
+    "groudon" to listOf("precipice blades", "fire punch"),
+    "groudon_primal" to listOf("precipice blades", "fire punch"),
+    "kyogre" to listOf("origin pulse"),
+    "kyogre_primal" to listOf("origin pulse"),
+    "landorus_therian" to listOf("sandsear storm"),
+    "ho_oh" to listOf("sacred fire", "earthquake"),
+    "rhyperior" to listOf("rock wrecker"),
+    "metagross" to listOf("meteor mash", "shadow claw"),
+    "swampert" to listOf("hydro cannon"),
+    "feraligatr" to listOf("hydro cannon", "water gun"),
+    "greninja" to listOf("hydro cannon"),
+    "primarina" to listOf("hydro cannon"),
+    "charizard" to listOf("blast burn", "wing attack", "dragon breath", "ember", "flamethrower"),
+    "venusaur" to listOf("frenzy plant"),
+    "serperior" to listOf("frenzy plant"),
+    "blastoise" to listOf("hydro cannon"),
+    "mewtwo" to listOf("psystrike", "shadow ball"),
+    "rayquaza" to listOf("dragon ascent", "breaking swipe"),
+    "rayquaza_mega" to listOf("dragon ascent", "breaking swipe"),
+    "lugia" to listOf("aeroblast"),
+    "dewgong" to listOf("ice shard", "icy wind", "aqua jet"),
+    "lapras" to listOf("ice shard", "ice beam"),
+    "walrein" to listOf("powder snow", "icicle spear"),
+    "marowak_alolan" to listOf("shadow bone"),
+    "sandslash_alolan" to listOf("shadow claw"),
+    "tyranitar" to listOf("smack down"),
+    "hydreigon" to listOf("brutal swing"),
+    "garchomp" to listOf("earth power"),
+    "conkeldurr" to listOf("brutal swing"),
+    "umbreon" to listOf("last resort", "psychic"),
+    "cresselia" to listOf("grass knot"),
+    "cobalion" to listOf("sacred sword"),
+    "virizion" to listOf("sacred sword"),
+    "terrakion" to listOf("sacred sword"),
+    "keldeo" to listOf("sacred sword", "secret sword"),
+    "keldeo_resolute" to listOf("sacred sword", "secret sword")
+)
+
+internal fun OverlayService.Companion.registerSpeciesLegacySpecialMovesStatic(
+    speciesId: String,
+    displayName: String,
+    moveNames: List<String>
+) {
+    val norm: Set<String> = moveNames.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+    val idLower = speciesId.trim().lowercase()
+    val baseId = idLower.removeSuffix("_shadow")
+    val nameLower = displayName.trim().lowercase().removePrefix("shadow ").trim()
+    if (norm.isNotEmpty()) {
+        SPECIES_LEGACY_SPECIAL_MOVES[idLower] = norm
+        SPECIES_LEGACY_SPECIAL_MOVES[baseId] = norm
+        SPECIES_LEGACY_SPECIAL_MOVES[nameLower] = norm
+    } else {
+        SPECIES_LEGACY_SPECIAL_MOVES.remove(idLower)
+        SPECIES_LEGACY_SPECIAL_MOVES.remove(baseId)
+        SPECIES_LEGACY_SPECIAL_MOVES.remove(nameLower)
+    }
+}
+
+internal fun OverlayService.Companion.isSpeciesLegacyOrSpecialMoveStatic(speciesNameOrId: String, moveName: String): Boolean {
+    val mLow = moveName.replace("*", "").trim().lowercase()
+    if (mLow.isEmpty()) return false
+    val sLow = speciesNameOrId.trim().lowercase()
+    val cleanName = sLow.replace(Regex("^shadow\\s+"), "").replace(Regex("\\s*\\(shadow\\)"), "").trim()
+    val matched = getAllPokemonMeta().firstOrNull {
+        it.name.equals(cleanName, ignoreCase = true) || it.speciesId.equals(cleanName, ignoreCase = true)
+    }
+    val idLow = (matched?.speciesId ?: cleanName.replace(Regex("[()]"), "").replace(Regex("\\s+"), "_")).lowercase()
+    val baseId = idLow.removeSuffix("_shadow")
+    val dynSet = SPECIES_LEGACY_SPECIAL_MOVES[idLow]
+        ?: SPECIES_LEGACY_SPECIAL_MOVES[baseId]
+        ?: SPECIES_LEGACY_SPECIAL_MOVES[cleanName]
+    if (dynSet != null) return mLow in dynSet
+    val fbList = FALLBACK_SPECIES_LEGACY_SPECIAL_MOVES[idLow]
+        ?: FALLBACK_SPECIES_LEGACY_SPECIAL_MOVES[baseId]
+        ?: FALLBACK_SPECIES_LEGACY_SPECIAL_MOVES[cleanName.replace(Regex("[()]"), "").replace(Regex("\\s+"), "_")]
+    return fbList != null && fbList.any { it == mLow }
+}
+
 internal fun OverlayService.Companion.resolveChargedMoveStatsStatic(moveName: String, fallbackType: String = "normal"): MoveStats {
     val trimmed = moveName.trim()
     if (trimmed.isEmpty()) {
@@ -2463,15 +2554,20 @@ internal fun OverlayService.Companion.applyRankingMovesForLeague(meta: PokemonMe
         meta.speciesId.startsWith("skeledirge", ignoreCase = true)
 
     val map = resolveRankingsMapForLeagueStatic(league)
+    val stdLeagueKey = getSameCpStandardLeagueKeyStatic(league)
+    val parentMap = LIVE_RANKINGS_MAP[stdLeagueKey]
+        ?: LIVE_RANKINGS_MAP[normalizeLeagueKeyStatic(stdLeagueKey)]
     val baseKey = meta.speciesId.lowercase().removeSuffix("_shadow")
     val effectiveShadow = isShadow || meta.name.startsWith("Shadow ", ignoreCase = true) || meta.speciesId.endsWith("_shadow", ignoreCase = true)
-    val entry = if (map != null) {
-        if (effectiveShadow) {
-            map["${baseKey}_shadow"] ?: map[baseKey]
+    fun lookupEntryInMap(m: Map<String, PokemonRankingEntry>?): PokemonRankingEntry? {
+        if (m == null) return null
+        return if (effectiveShadow) {
+            m["${baseKey}_shadow"] ?: m[baseKey]
         } else {
-            map[baseKey] ?: map["${baseKey}_shadow"]
+            m[baseKey] ?: m["${baseKey}_shadow"]
         }
-    } else null
+    }
+    val entry = lookupEntryInMap(map) ?: lookupEntryInMap(parentMap)
 
     if (entry == null) {
         if (isSkeledirge) {
@@ -3168,13 +3264,44 @@ internal fun OverlayService.Companion.parseGamemasterJsonStatic(jsonStr: String)
                         }
                     }
 
-                    val rankEntry = LIVE_RANKINGS_MAP["GREAT LEAGUE"]?.get(speciesId.lowercase())
-                        ?: LIVE_RANKINGS_MAP["ULTRA LEAGUE"]?.get(speciesId.lowercase())
-                        ?: LIVE_RANKINGS_MAP["MASTER LEAGUE"]?.get(speciesId.lowercase())
-                        ?: LIVE_RANKINGS_MAP["MEGA MASTER LEAGUE"]?.get(speciesId.lowercase())
+                    val sidLower = speciesId.lowercase()
+                    val rankEntry = listOf("GREAT LEAGUE", "ULTRA LEAGUE", "MASTER LEAGUE", "MEGA MASTER LEAGUE")
+                        .mapNotNull { lgKey -> LIVE_RANKINGS_MAP[lgKey]?.get(sidLower) }
+                        .minByOrNull { it.rank }
 
                     val fastMovesArr = obj.optJsonArray("fastMoves")
                     val eliteArr = obj.optJsonArray("eliteMoves")
+                    val legacyArr = obj.optJsonArray("legacyMoves")
+                    val specialIds = LinkedHashSet<String>()
+                    if (eliteArr != null) {
+                        for (em in eliteArr) {
+                            if (em != null && !em.isJsonNull && em.isJsonPrimitive) {
+                                val emId = em.asString.trim()
+                                if (emId.isNotEmpty() && !emId.uppercase().endsWith("_PLUS")) specialIds.add(emId)
+                            }
+                        }
+                    }
+                    if (legacyArr != null) {
+                        for (lm in legacyArr) {
+                            if (lm != null && !lm.isJsonNull && lm.isJsonPrimitive) {
+                                val lmId = lm.asString.trim()
+                                if (lmId.isNotEmpty() && !lmId.uppercase().endsWith("_PLUS")) specialIds.add(lmId)
+                            }
+                        }
+                    }
+                    if (specialIds.isNotEmpty()) {
+                        val legacyDisplayNames = specialIds.map { spId ->
+                            fastMoveNames[spId] ?: formatMoveIdDisplay(spId)
+                        }.filter { it.isNotBlank() && !it.endsWith("+") }
+                        registerSpeciesLegacySpecialMovesStatic(speciesId, speciesName, legacyDisplayNames)
+                    } else {
+                        val baseFallbackLegacy = FALLBACK_SPECIES_LEGACY_SPECIAL_MOVES[sidLower]
+                            ?: FALLBACK_SPECIES_LEGACY_SPECIAL_MOVES[sidLower.removeSuffix("_shadow")]
+                        if (!baseFallbackLegacy.isNullOrEmpty()) {
+                            registerSpeciesLegacySpecialMovesStatic(speciesId, speciesName, baseFallbackLegacy)
+                        }
+                    }
+
                     val orderedFastIds = mutableListOf<String>()
                     rankEntry?.moveset?.getOrNull(0)?.takeIf { it.isNotBlank() }?.let { orderedFastIds.add(it) }
                     rankEntry?.moves?.fastMoves?.forEach { fm ->
@@ -3182,14 +3309,9 @@ internal fun OverlayService.Companion.parseGamemasterJsonStatic(jsonStr: String)
                             orderedFastIds.add(fm.moveId)
                         }
                     }
-                    if (eliteArr != null) {
-                        for (em in eliteArr) {
-                            if (em != null && !em.isJsonNull && em.isJsonPrimitive) {
-                                val emId = em.asString
-                                if (fastMoveNames.containsKey(emId) && !orderedFastIds.contains(emId)) {
-                                    orderedFastIds.add(emId)
-                                }
-                            }
+                    for (spId in specialIds) {
+                        if (fastMoveNames.containsKey(spId) && !orderedFastIds.contains(spId)) {
+                            orderedFastIds.add(spId)
                         }
                     }
                     if (fastMovesArr != null) {
@@ -3233,14 +3355,9 @@ internal fun OverlayService.Companion.parseGamemasterJsonStatic(jsonStr: String)
                             orderedChargedIds.add(cm.moveId)
                         }
                     }
-                    if (eliteArr != null) {
-                        for (em in eliteArr) {
-                            if (em != null && !em.isJsonNull && em.isJsonPrimitive) {
-                                val emId = em.asString
-                                if (!fastMoveNames.containsKey(emId) && !emId.uppercase().endsWith("_PLUS") && !orderedChargedIds.contains(emId)) {
-                                    orderedChargedIds.add(emId)
-                                }
-                            }
+                    for (spId in specialIds) {
+                        if (!fastMoveNames.containsKey(spId) && !spId.uppercase().endsWith("_PLUS") && !orderedChargedIds.contains(spId)) {
+                            orderedChargedIds.add(spId)
                         }
                     }
                     if (chargedArr != null) {

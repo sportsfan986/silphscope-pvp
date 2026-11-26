@@ -1053,13 +1053,13 @@ internal data class CoachTacticalThresholdsKt(
     val counterSwapGainThreshold: Int = 45
 )
 
-internal data class CoachPriorEntryKt(
+data class CoachPriorEntryKt(
     val sp: String = "",
     val w: Double = 0.0,
     val n: Int = 0
 )
 
-internal data class CoachLeagueBacklinePriorsKt(
+data class CoachLeagueBacklinePriorsKt(
     val byLead: Map<String, List<CoachPriorEntryKt>> = emptyMap(),
     val byPair: Map<String, List<CoachPriorEntryKt>> = emptyMap(),
     val battles: Int = 0
@@ -10312,7 +10312,8 @@ internal fun OverlayService.Companion.generateAntiMetaTeamOptionsStatic(
     seasonSyncLogs: List<SyncBattleLogRecord> = emptyList(),
     crowdSnapshot: CrowdEloMetaSnapshot? = null,
     prefsForCrowd: SharedPreferences? = null,
-    useRaidHundoMegaIv: Boolean = false
+    useRaidHundoMegaIv: Boolean = false,
+    builtRosterOverride: List<BuiltPokemonEntry>? = null
 ): AntiMetaTeamBuilderResult {
     val t0 = System.currentTimeMillis()
     val normLeague = normalizeLeagueKeyStatic(league)
@@ -11282,6 +11283,14 @@ internal fun OverlayService.Companion.generateAntiMetaTeamOptionsStatic(
             }
             val coach = getActiveCoachModelStatic()
             val spW = coach.oppShieldPolicy.weights
+            val coachLgKey = when {
+                cpCap >= 10000 -> "MASTER LEAGUE"
+                cpCap == 2500 -> "ULTRA LEAGUE"
+                cpCap <= 500 -> "LITTLE LEAGUE"
+                else -> "GREAT LEAGUE"
+            }
+            val coachBackPriors = coach.backlineCoOccurrence[normLeague.uppercase()]
+                ?: coach.backlineCoOccurrence[coachLgKey]
             val priors = TempoTurnSimEngine.CoachOpponentPriors(
                 pOppShieldNuke = (coach.oppShieldPolicy.shieldRatePct / 55.0).coerceIn(0.15, 0.95),
                 pOppShieldBait = coach.oppStrategyProfile.baitRateWithShields.coerceIn(0.10, 0.90),
@@ -11297,9 +11306,17 @@ internal fun OverlayService.Companion.generateAntiMetaTeamOptionsStatic(
                 nukeRateNoShields = coach.oppStrategyProfile.nukeRateNoShields,
                 counterSwapBrDropMedian = coach.oppStrategyProfile.counterSwapBrDropMedian,
                 oppCatchAttemptRate = coach.oppStrategyProfile.oppCatchAttemptRate,
-                oppOptimalTimingRate = coach.oppStrategyProfile.oppOptimalTimingRate
+                oppOptimalTimingRate = coach.oppStrategyProfile.oppOptimalTimingRate,
+                minimaxRationalityAlpha = coach.oppStrategyProfile.minimaxRationalityAlpha,
+                activeUserElo = activeCurrentUserElo ?: 2200,
+                abbLeadStayMinBr = coach.tacticalCoach.abbLeadStayMinBr,
+                abbBaitMinBr = coach.tacticalCoach.abbBaitMinBr,
+                abcLeadStayMinBr = coach.tacticalCoach.abcLeadStayMinBr,
+                abcSoftLoseMinBr = coach.tacticalCoach.abcSoftLoseMinBr,
+                counterSwapGainThreshold = coach.tacticalCoach.counterSwapGainThreshold
             )
             val fixedNames = slotConstraints.mapNotNull { it.fixedMember?.name }
+            val effBuiltRoster = builtRosterOverride ?: loadBuiltPokemonRosterStatic(prefsForCrowd)
             val s1 = TempoSynthesisEngine.synthesizeStage1Shortlists(
                 TempoSynthesisEngine.Stage1SynthesisInput(
                     league = normLeague,
@@ -11310,14 +11327,40 @@ internal fun OverlayService.Companion.generateAntiMetaTeamOptionsStatic(
                     battleLogs = effSyncLogs,
                     activeUserElo = activeCurrentUserElo ?: 2200,
                     archetypes = listOf("ABC", "ABB", "DUO"),
-                    candidatePoolLimit = 84,
+                    candidatePoolLimit = 96,
                     shortlistPerSlot = 8,
-                    prefs = prefsForCrowd
+                    prefs = prefsForCrowd,
+                    builtRoster = effBuiltRoster,
+                    coachBacklinePriors = coachBackPriors
                 )
             )
-            val fallbackEval = slotEvalCache.values.firstOrNull()
             fun toEval(n: TempoSynthesisEngine.Stage1CandidateNode): CandidateSlotEval? {
-                val baseEv = slotEvalCache[n.name.lowercase()] ?: fallbackEval ?: return null
+                val cacheK = n.name.lowercase()
+                val baseEv = slotEvalCache[cacheK] ?: run {
+                    val wList = ArrayList<String>()
+                    val dwList = ArrayList<String>()
+                    val rList = ArrayList<String>()
+                    val lTypes = n.types.map { it.lowercase() }.ifEmpty { listOf("normal") }
+                    for (atkType in ALL_18_TYPES) {
+                        val mult = getTypeEffectivenessStatic(atkType, lTypes)
+                        if (mult > 1.9) {
+                            wList.add(atkType)
+                            dwList.add(atkType)
+                        } else if (mult > 1.05) {
+                            wList.add(atkType)
+                        } else if (mult < 0.95) {
+                            rList.add(atkType)
+                        }
+                    }
+                    evaluateCandidateAgainstRoleMeta(
+                        cand = n.member,
+                        baseSpecies = n.baseKey.ifBlank { FormResolver.extractBaseSpecies(n.name).lowercase() },
+                        isMega = n.isMega,
+                        weaknesses = wList,
+                        doubleWeaknesses = dwList,
+                        resistances = rList
+                    ).also { slotEvalCache[cacheK] = it }
+                }
                 return getOrComputeMovesetVariantEval(baseEv, n.member.fastMove, n.member.chargedMove1, n.member.chargedMove2)
             }
             val isMlCup = OverlayService.resolveLeagueTempoConfigStatic(normLeague, prefsForCrowd).cpCap >= 10000
@@ -11345,25 +11388,59 @@ internal fun OverlayService.Companion.generateAntiMetaTeamOptionsStatic(
                 TempoSynthesisEngine.TempoSlotKind.BULK,
                 TempoSynthesisEngine.TempoSlotKind.SPICE
             )
+            val renderedTrioSigs = HashSet<String>()
+            fun unorderedSigForTeam(members: List<TeamMember>): String =
+                members.map { FormResolver.extractBaseSpecies(stripMegaOrPrimalToBaseNameStatic(it.name)).lowercase() }.sorted().joinToString("|")
             fun mapArch(arch: String, fallbackList: List<AntiMetaTeamOption>): List<AntiMetaTeamOption> {
                 val selected = crossSelected[arch].orEmpty()
                 val mapped = ArrayList<AntiMetaTeamOption>(5)
+                val roleLabels = when (arch) {
+                    "ABB" -> listOf("Lead A", "Bait B1", "Sweeper B2")
+                    "DUO" -> listOf("Core 1", "Pivot", "Core 2")
+                    else -> listOf("Lead A", "Safe Swap B", "Closer C")
+                }
                 for ((idx, slotKind) in slotOrder.withIndex()) {
                     val cur = selected[slotKind] ?: continue
                     val e0 = toEval(cur.trio.slots[0]) ?: continue
                     val e1 = toEval(cur.trio.slots[1]) ?: continue
                     val e2 = toEval(cur.trio.slots[2]) ?: continue
                     val sharedW = if (arch == "ABB") e1.weaknesses.filter { it in e2.weaknesses } else emptyList()
+                    val altSlots = (0..2).map { sIdx ->
+                        val sl = cur.trio.slots[sIdx]
+                        val ev = if (sIdx == 0) e0 else if (sIdx == 1) e1 else e2
+                        val roleBrVal = when (sIdx) { 0 -> ev.leadBr; 1 -> ev.swapBr; else -> ev.closerBr }
+                        val stdBrApprox = if (sl.deltaEvVsStd.isFinite()) roleBrVal - sl.deltaEvVsStd.roundToInt() else roleBrVal
+                        AntiMetaAltMovesetInfo(
+                            slotIndex = sIdx,
+                            roleLabel = roleLabels[sIdx],
+                            pokemonName = sl.name,
+                            isAltMoveset = sl.isAltMoveset || sl.isLegacyUpgradeTarget,
+                            standardFastMove = sl.standardFastMove,
+                            standardCharged1 = sl.standardCharged1,
+                            standardCharged2 = sl.standardCharged2,
+                            fastMove = sl.member.fastMove,
+                            chargedMove1 = sl.member.chargedMove1,
+                            chargedMove2 = sl.member.chargedMove2,
+                            roleBrDelta = if (sl.isAltMoveset || sl.isLegacyUpgradeTarget) (roleBrVal - stdBrApprox).takeIf { it != 0 } ?: sl.deltaEvVsStd.roundToInt() else 0,
+                            coreBrDelta = if (sl.isAltMoveset || sl.isLegacyUpgradeTarget) sl.deltaEvVsStd.roundToInt() else 0
+                        )
+                    }
                     val built = buildTeamOptionFromEvals(
                         e0, e1, e2, arch, sharedW,
                         "tempo-${arch.lowercase()}-${slotKind.name.lowercase()}",
                         cur.trio.id,
-                        emptyList()
+                        altSlots
                     )
+                    val builtMembers = built.pokemon.mapIndexed { sIdx, m ->
+                        val bId = cur.trio.slots.getOrNull(sIdx)?.builtPokemonId
+                        if (!bId.isNullOrBlank()) m.copy(builtPokemonId = bId) else m
+                    }
+                    renderedTrioSigs.add(unorderedSigForTeam(builtMembers))
                     val badgePrefix = if (!cur.tempoBadge.isNullOrBlank()) "[${cur.tempoBadge}] " else ""
                     mapped.add(
                         built.copy(
                             rank = idx + 1,
+                            pokemon = builtMembers,
                             machineAggBr = cur.sFinal,
                             rawMatrixCoreBr = cur.rawMatrixCoreBr,
                             simWinPct = cur.simWinPct,
@@ -11376,7 +11453,12 @@ internal fun OverlayService.Companion.generateAntiMetaTeamOptionsStatic(
                         )
                     )
                 }
-                return if (mapped.isNotEmpty()) mapped else fallbackList.take(5).mapIndexed { i, t ->
+                if (mapped.isNotEmpty()) return mapped
+                val dedupedFallback = fallbackList.filter { cand ->
+                    val sig = unorderedSigForTeam(cand.pokemon)
+                    renderedTrioSigs.add(sig)
+                }.ifEmpty { fallbackList }
+                return dedupedFallback.take(5).mapIndexed { i, t ->
                     t.copy(rank = i + 1, tempoSlot = slotOrder.getOrElse(i) { TempoSynthesisEngine.TempoSlotKind.BEST_OVERALL }.name)
                 }
             }

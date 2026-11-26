@@ -23,9 +23,22 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v9.32',
+    codename: 'Dynamic Legacy Registry, Built Roster Ladder, Strict 15/15 DUO Neutrality & ELO Opponent Sim',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Eliminates league-ranking move overwrites via min-rank Gamemaster ingestion and dynamic eliteMoves/legacyMoves tracking, auto-integrates builtPokemonRoster ownership with a 3-tier legacy/spiceTech moveset ladder, enforces strict 15/15 unordered trio uniqueness + functional DUO safe-swap neutrality across ABC/ABB/DUO, and upgrades opponent rollout simulation with backline co-occurrence priors, ELO-modulated minimax rationality, and compact tactical playbook cues.',
+    icon: '⚔️',
+    accentColor: '#10B981',
+    highlights: [
+      'Dynamic Legacy Registry & Move Stats Parity (pokemonDb.ts, PokemonDatabase.kt, OverlayService.kt): Selects min-rank Gamemaster moves with parent CP-tier fallback, registers eliteMoves + legacyMoves dynamically, completes Fire Blast & ML signature fallback stats, and aligns TS/Kotlin self-debuff 1S/2S simulation penalties',
+      'Built Roster Ownership, 3-Tier Moveset Ladder & Dynamic spiceTech (tempoSynthesisEngine.ts, TempoSynthesisEngine.kt, teamAndMetaEngine.ts, TeamAndMetaEngine.kt, App.tsx, MainActivity.kt): Auto-matches owned builds, protects legacy TMs, unlocks distinct 2-move non-legacy spiceTech pairs for #5 Spice Core-Breaker, fixes off-meta fallback weakness computation, and propagates builtPokemonId + altMovesetSlots',
+      '15/15 Unordered Disjointness, Functional DUO Neutrality & Telemetry Opponent Sim (tempoTurnSimEngine.ts, TempoTurnSimEngine.kt, run-tempo-parity-tests.mjs, TempoGoldenParityTest.kt): Enforces 0 duplicate trios and <=2 pair caps across ABC/ABB/DUO, 0-shared-weakness DUO neutrality, Coach backline priors, ELO-modulated 2-branch opponent rollouts, Winning-Lead STAY + Anti-Sacrifice PIVOT guards, and playbook tactical cues across 13 TS + JUnit Golden Parity vectors'
+    ]
+  },
+  {
     version: 'v9.31',
     codename: 'Cross-Archetype Disjointness, 5th Spice Slot, Adversarial Level 2A/2B Sim & Calibrated EV Scoring',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Enforces strict ABC/ABB/DUO backline structural disjointness and global unordered trio uniqueness across 3 Archetypes × 5 Curated Playstyle Slots (adding 🌶️ Spice Core-Breaker = 15 teams Pro/VIP), upgrades Stage 2 to telemetry-trained Level 2A/2B adversarial lookahead + 4-gate HIT_AND_RUN self-debuff rules, and calibrates headline S_final + 🎯 Sim Win % + read-only 🎯 Best Personal WR badges.',
     icon: '🌶️',

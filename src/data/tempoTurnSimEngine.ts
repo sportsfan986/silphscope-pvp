@@ -32,7 +32,8 @@ import {
 } from "./pokemonDb";
 import {
   EmpiricalCoreDistribution,
-  Stage1ShortlistTrio
+  Stage1ShortlistTrio,
+  isVariantEligibleForSlot
 } from "./tempoSynthesisEngine";
 
 export const SIM_TURN_CAP = 480;
@@ -54,6 +55,13 @@ export interface CoachOpponentPriors {
   counterSwapBrDropMedian?: number;
   oppCatchAttemptRate?: number;
   oppOptimalTimingRate?: number;
+  minimaxRationalityAlpha?: number;
+  activeUserElo?: number;
+  abbLeadStayMinBr?: number;
+  abbBaitMinBr?: number;
+  abcLeadStayMinBr?: number;
+  abcSoftLoseMinBr?: number;
+  counterSwapGainThreshold?: number;
 }
 
 export const DEFAULT_COACH_OPPONENT_PRIORS: CoachOpponentPriors = {
@@ -71,7 +79,14 @@ export const DEFAULT_COACH_OPPONENT_PRIORS: CoachOpponentPriors = {
   nukeRateNoShields: 0.35,
   counterSwapBrDropMedian: 100,
   oppCatchAttemptRate: 0.091,
-  oppOptimalTimingRate: 0.92
+  oppOptimalTimingRate: 0.92,
+  minimaxRationalityAlpha: 0.65,
+  activeUserElo: 2200,
+  abbLeadStayMinBr: 560,
+  abbBaitMinBr: 465,
+  abcLeadStayMinBr: 550,
+  abcSoftLoseMinBr: 470,
+  counterSwapGainThreshold: 45
 };
 
 export interface PackedCombatant {
@@ -339,23 +354,35 @@ function shouldShieldLogisticZeroGc(
   defShields: number,
   mvCost: number,
   oppReadyEn: number,
-  priors: CoachOpponentPriors
+  priors: CoachOpponentPriors,
+  suboptimalOppShield: boolean = false,
+  isStabMove: boolean = true
 ): boolean {
   if (defShields <= 0) return false;
   const dmgFracHp = dmg / Math.max(1, defHpCur);
   const rawDmgFrac = dmg / Math.max(1, defMaxHp);
   const isLethal = dmg >= defHpCur ? 1 : 0;
-  if (isLethal === 1 && dmgFracHp >= 0.95 && oppReadyEn >= 30) return true;
+  if (isLethal === 1 && dmgFracHp >= 0.95 && oppReadyEn >= 30 && !(suboptimalOppShield && !isStabMove)) {
+    return true;
+  }
   const effThreat = dmgFracHp;
-  if (effThreat >= priors.maxBaitRisk && rawDmgFrac >= 0.36 && priors.pOppShieldNuke >= 0.55) return true;
+  if (!suboptimalOppShield && effThreat >= priors.maxBaitRisk && rawDmgFrac >= 0.36 && priors.pOppShieldNuke >= 0.55) {
+    return true;
+  }
 
   const has2 = defShields >= 2 ? 1 : 0;
   const isBait = mvCost <= 45 && rawDmgFrac < 0.45 ? 1 : 0;
   const eReady = oppReadyEn >= 35 ? 1 : 0;
   const nukeAdj = (priors.pOppShieldNuke - 0.72) * 1.4;
+  let mistakeAdj = 0;
+  if (suboptimalOppShield) {
+    if (has2 === 1 && mvCost <= 45) mistakeAdj += 1.15; // Over-shields early bait move
+    if (!isStabMove && mvCost >= 60) mistakeAdj -= 0.55; // Respects unexpected coverage nuke less
+  }
   const z =
     (priors.shieldBias ?? -1.2194) +
     nukeAdj +
+    mistakeAdj +
     (priors.wDmgFracHp ?? 0.5331) * dmgFracHp +
     (priors.wRawDmgFrac ?? 0.3809) * rawDmgFrac +
     (priors.wIsLethal ?? 0.7661) * isLethal +
@@ -375,7 +402,8 @@ function selectMoveZeroGc(
   defStg: number,
   defHpCur: number,
   defShields: number,
-  priors: CoachOpponentPriors
+  priors: CoachOpponentPriors,
+  greedyFirstMove: boolean = false
 ): { moveIdx: number; dmg: number } {
   let bestIdx = -1;
   let bestDmg = -1;
@@ -401,6 +429,7 @@ function selectMoveZeroGc(
   }
 
   if (bestIdx < 0) return { moveIdx: -1, dmg: -1 };
+  if (greedyFirstMove) return { moveIdx: bestIdx, dmg: bestDmg };
   const baitRate = priors.baitRateWithShields ?? 0.728;
   if (
     defShields > 0 &&
@@ -437,7 +466,8 @@ export function rollout3v3ZeroGc(
   branchDepth: number = 0,
   initialOverride?: Int16Array | null,
   cmpOrderOverride: -1 | 0 | 1 = 0,
-  catchAttemptResistorSlot: number = -1
+  catchAttemptResistorSlot: number = -1,
+  oppSuboptimalBranch: boolean = false
 ): Sim3v3Telemetry {
   let myHp0 = initialOverride ? initialOverride[0] : myTeam[0].maxHp;
   let myHp1 = initialOverride ? initialOverride[1] : myTeam[1].maxHp;
@@ -528,7 +558,7 @@ export function rollout3v3ZeroGc(
         myAtkStg = 0; myDefStg = 0; myFastCd = 0;
         mySwapCd = SWAP_LOCK_TURNS;
         mySwappedOnce = 1;
-        oppPendingSwapTurn = turn + 2;
+        oppPendingSwapTurn = oppSuboptimalBranch ? turn + 8 : turn + 2;
         continue;
       }
     }
@@ -537,24 +567,27 @@ export function rollout3v3ZeroGc(
     if (oppPendingSwapTurn >= 0 && turn >= oppPendingSwapTurn && oppSwapCd === 0) {
       oppPendingSwapTurn = -1;
       const curOppScore = scoreHeadToHeadZeroGc(oppCur, myCur, oppHpCur, myHpCur);
-      let bestBench = -1;
-      let bestBenchScore = curOppScore;
-      for (let b = 0; b < 3; b++) {
-        if (b === oppAct) continue;
-        const bHp = b === 0 ? oppHp0 : b === 1 ? oppHp1 : oppHp2;
-        if (bHp <= 0) continue;
-        const sc = scoreHeadToHeadZeroGc(oppTeam[b], myCur, bHp, myHpCur);
-        if (sc > bestBenchScore) {
-          bestBenchScore = sc;
-          bestBench = b;
+      const stayInCutoff = oppSuboptimalBranch ? 475 : 520;
+      if (curOppScore < stayInCutoff) {
+        let bestBench = -1;
+        let bestBenchScore = curOppScore;
+        for (let b = 0; b < 3; b++) {
+          if (b === oppAct) continue;
+          const bHp = b === 0 ? oppHp0 : b === 1 ? oppHp1 : oppHp2;
+          if (bHp <= 0) continue;
+          const sc = scoreHeadToHeadZeroGc(oppTeam[b], myCur, bHp, myHpCur);
+          if (sc > bestBenchScore) {
+            bestBenchScore = sc;
+            bestBench = b;
+          }
         }
-      }
-      const reqDrop = Math.max(45, (priors.counterSwapBrDropMedian ?? 100) * 0.55);
-      if (bestBench >= 0 && bestBenchScore - curOppScore >= reqDrop) {
-        oppAct = bestBench;
-        oppAtkStg = 0; oppDefStg = 0; oppFastCd = 0;
-        oppSwapCd = SWAP_LOCK_TURNS;
-        continue;
+        const reqDrop = Math.max(priors.counterSwapGainThreshold ?? 45, (priors.counterSwapBrDropMedian ?? 100) * 0.55);
+        if (bestBench >= 0 && bestBenchScore - curOppScore >= reqDrop) {
+          oppAct = bestBench;
+          oppAtkStg = 0; oppDefStg = 0; oppFastCd = 0;
+          oppSwapCd = SWAP_LOCK_TURNS;
+          continue;
+        }
       }
     }
 
@@ -579,7 +612,7 @@ export function rollout3v3ZeroGc(
     let oppReadyMove = -1;
     let oppBestDmg = -1;
     if (oppFastCd === 0) {
-      const picked = selectMoveZeroGc(oppCur, myCur, oppEnCur, oppHpCur, oppAtkStg, myDefStg, myHpCur, myShields, priors);
+      const picked = selectMoveZeroGc(oppCur, myCur, oppEnCur, oppHpCur, oppAtkStg, myDefStg, myHpCur, myShields, priors, oppSuboptimalBranch);
       oppReadyMove = picked.moveIdx;
       oppBestDmg = picked.dmg;
     }
@@ -599,6 +632,7 @@ export function rollout3v3ZeroGc(
     ) {
       myReadyMove = -1;
     } else if (
+      !oppSuboptimalBranch &&
       (priors.oppOptimalTimingRate ?? 0.92) >= 0.55 &&
       oppReadyMove >= 0 &&
       myReadyMove < 0 &&
@@ -653,8 +687,8 @@ export function rollout3v3ZeroGc(
       cmpIntScratch[18] = myShields; cmpIntScratch[19] = oppShields;
       cmpIntScratch[20] = mySwapCd; cmpIntScratch[21] = oppSwapCd;
       cmpIntScratch[22] = mySwappedOnce; cmpIntScratch[23] = didHitCharge;
-      const meFirst = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn, 1, cmpIntScratch, 1, -1);
-      const oppFirst = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn, 1, cmpIntScratch, -1, -1);
+      const meFirst = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn, 1, cmpIntScratch, 1, -1, oppSuboptimalBranch);
+      const oppFirst = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn, 1, cmpIntScratch, -1, -1, oppSuboptimalBranch);
       const avgRating = Math.round(0.5 * meFirst.rating + 0.5 * oppFirst.rating);
       return finalizeTelemetry(avgRating / 1000, turn, myTeam, oppTeam, myHp0, myHp1, myHp2, oppHp0, oppHp1, oppHp2, fastDmgTotal, chargedDmgTotal, chargedThrowsTotal, firstShieldStripTurn, avgRating);
     }
@@ -670,7 +704,8 @@ export function rollout3v3ZeroGc(
       chargedThrowsTotal++;
 
       const dmg = myBestDmg;
-      const willOppShield = shouldShieldLogisticZeroGc(dmg, activeOppHpNow, activeOppNow.maxHp, oppShields, cost, activeOppEnNow, priors);
+      const isMoveStab = (myCur.cMoveTypeMult[m] || 1) > 1.05;
+      const willOppShield = shouldShieldLogisticZeroGc(dmg, activeOppHpNow, activeOppNow.maxHp, oppShields, cost, activeOppEnNow, priors, oppSuboptimalBranch, isMoveStab);
       if (willOppShield) {
         oppShields--;
         if (turn < firstShieldStripTurn) firstShieldStripTurn = turn;
@@ -706,12 +741,12 @@ export function rollout3v3ZeroGc(
           branchIntScratch[20] = mySwapCd; branchIntScratch[21] = oppSwapCd;
           branchIntScratch[22] = mySwappedOnce; branchIntScratch[23] = didHitCharge;
 
-          const noProc = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn + 1, 1, branchIntScratch, 0, -1);
+          const noProc = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn + 1, 1, branchIntScratch, 0, -1, oppSuboptimalBranch);
           branchIntScratch[14] = Math.max(-4, Math.min(4, myAtkStg + myCur.cSelfAtk[m]));
           branchIntScratch[15] = Math.max(-4, Math.min(4, myDefStg + myCur.cSelfDef[m]));
           branchIntScratch[16] = Math.max(-4, Math.min(4, oppAtkStg + myCur.cOppAtk[m]));
           branchIntScratch[17] = Math.max(-4, Math.min(4, oppDefStg + myCur.cOppDef[m]));
-          const withProc = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn + 1, 1, branchIntScratch, 0, -1);
+          const withProc = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn + 1, 1, branchIntScratch, 0, -1, oppSuboptimalBranch);
 
           return Math.round(bChance * withProc.rating + (1 - bChance) * noProc.rating);
         }
@@ -916,6 +951,14 @@ export function evaluateTrioDeepFogOfWar(
       return [pM1, getOppPacked(partnerName), getOppPacked(thirdName)];
     };
 
+    const wSkilled = Math.max(
+      0.7,
+      Math.min(
+        0.92,
+        (priors.minimaxRationalityAlpha ?? 0.65) + 0.15 + ((priors.activeUserElo ?? 2200) - 2000) * 0.00016
+      )
+    );
+
     const evalAction = (action: LeadPlaybookAction, pIdx: 1 | 2) => {
       let actEv = 0;
       let actW = 0;
@@ -925,7 +968,7 @@ export function evaluateTrioDeepFogOfWar(
       let disqualified = false;
       for (const core of fallbackCores) {
         const oppTri = buildOppTri(core);
-        const res = rollout3v3ZeroGc(myTeam, oppTri, action, pIdx, priors);
+        const res = rollout3v3ZeroGc(myTeam, oppTri, action, pIdx, priors, 0, 0, null, 0, -1, false);
         if (action === "HIT_AND_RUN" && res.rating === 0) disqualified = true;
         const cw = Math.max(0.05, core.weight);
         actEv += res.rating * cw;
@@ -934,22 +977,51 @@ export function evaluateTrioDeepFogOfWar(
         kSum += res.psiBulk * cw;
         actW += cw;
       }
+      const evSkilled = actW > 0 ? actEv / actW : 500;
+      const mistakeTri = buildOppTri(fallbackCores[0]);
+      const mistakeRes = rollout3v3ZeroGc(myTeam, mistakeTri, action, pIdx, priors, 0, 0, null, 0, -1, true);
+      if (action === "HIT_AND_RUN" && mistakeRes.rating === 0) disqualified = true;
+      const evMistake = mistakeRes.rating;
+      const blendedEv = disqualified ? -1 : wSkilled * evSkilled + (1 - wSkilled) * evMistake;
       return {
-        meanEv: disqualified ? -1 : actW > 0 ? actEv / actW : 500,
+        meanEv: blendedEv,
+        evSkilled,
+        evMistake,
         psiBeat: actW > 0 ? bSum / actW : 0.5,
         psiPace: actW > 0 ? pSum / actW : 0.5,
         psiBulk: actW > 0 ? kSum / actW : 0.5
       };
     };
 
+    const lead1v1 =
+      trio.slots[0].ratingsByTarget.get(m1Target.name)?.r11 ??
+      Math.round(scoreHeadToHeadZeroGc(myTeam[0], pM1, myTeam[0].maxHp, pM1.maxHp));
+    const stayLockBr =
+      trio.archetype === "ABB"
+        ? priors.abbLeadStayMinBr ?? 560
+        : Math.min(545, priors.abcLeadStayMinBr ?? 550);
+    const minPivotBr =
+      trio.archetype === "ABB"
+        ? priors.abbBaitMinBr ?? 465
+        : priors.abcSoftLoseMinBr ?? 470;
+
     const stayRes = evalAction("STAY", 1);
-    let bestPivotRes = { meanEv: -1, psiBeat: 0.5, psiPace: 0.5, psiBulk: 0.5 };
+    let bestPivotRes = { meanEv: -1, evSkilled: 500, evMistake: 500, psiBeat: 0.5, psiPace: 0.5, psiBulk: 0.5 };
     let bestPivotIdx: 1 | 2 = 1;
-    for (const pIdx of pivotTargets) {
-      const r = evalAction("PIVOT", pIdx);
-      if (r.meanEv > bestPivotRes.meanEv) {
-        bestPivotRes = r;
-        bestPivotIdx = pIdx;
+    if (lead1v1 < stayLockBr) {
+      for (const pIdx of pivotTargets) {
+        const pivot1v1 =
+          trio.slots[pIdx].ratingsByTarget.get(m1Target.name)?.r11 ??
+          Math.round(scoreHeadToHeadZeroGc(myTeam[pIdx], pM1, myTeam[pIdx].maxHp, pM1.maxHp));
+        const r = evalAction("PIVOT", pIdx);
+        // Anti-Sacrifice PIVOT Guard
+        if (pivot1v1 < minPivotBr && !(lead1v1 < 400 && r.meanEv - stayRes.meanEv > 50)) {
+          continue;
+        }
+        if (r.meanEv > bestPivotRes.meanEv) {
+          bestPivotRes = r;
+          bestPivotIdx = pIdx;
+        }
       }
     }
 
@@ -998,7 +1070,7 @@ export function evaluateTrioDeepFogOfWar(
         }
         const cw = Math.max(0.05, core.weight);
         if (rIdx > 0) {
-          const caught = rollout3v3ZeroGc(myTeam, oppTri, bestAction, chosenPivotIdx, priors, 0, 0, null, 0, rIdx);
+          const caught = rollout3v3ZeroGc(myTeam, oppTri, bestAction, chosenPivotIdx, priors, 0, 0, null, 0, rIdx, false);
           catchEvSum += caught.rating * cw;
           const drop = bestActionEv - caught.rating;
           if (drop > worstDrop) {
@@ -1027,17 +1099,25 @@ export function evaluateTrioDeepFogOfWar(
     totalW += wLead;
 
     if (leadPlaybook.length < 8) {
+      const baseNote =
+        bestAction === "STAY"
+          ? lead1v1 >= 585
+            ? "Dom farm"
+            : lead1v1 >= 530
+            ? "1S pressure"
+            : "Soft play · hold switch"
+          : bestAction === "HIT_AND_RUN"
+          ? "1st nuke + bail"
+          : bestPivotRes.evMistake - bestPivotRes.evSkilled >= 45
+          ? "Bait-punish upside"
+          : trio.archetype === "ABB"
+          ? "Bait · draw counter"
+          : "Safe-swap reset";
       leadPlaybook.push({
         oppLead: m1Target.name,
         action: bestAction,
         pivotTarget: bestAction === "STAY" ? undefined : trio.slots[chosenPivotIdx].name,
-        note: `${
-          bestAction === "STAY"
-            ? "Stay & press alignment"
-            : bestAction === "HIT_AND_RUN"
-            ? `Self-debuff nuke, pivot → ${trio.slots[chosenPivotIdx].name}`
-            : `Safe pivot → ${trio.slots[chosenPivotIdx].name}`
-        }${catchWarnSuffix}`
+        note: `${baseNote}${catchWarnSuffix}`
       });
     }
   }
@@ -1138,20 +1218,26 @@ export function selectCuratedSlotsAcrossArchetypes(
 
     const lockedInArch: CuratedStage2Result[] = [];
     const usedArchTrios = new Set<string>();
+    const archPairCounts = new Map<string, number>();
     let archOffMetaCount = 0;
 
+    const trioPairKeys = (trio: Stage1ShortlistTrio): string[] => {
+      const d = trio.slots.map((s) => s.dex);
+      const pKey = (a: number, b: number) => (a <= b ? `${a}|${b}` : `${b}|${a}`);
+      return [pKey(d[0], d[1]), pKey(d[0], d[2]), pKey(d[1], d[2])];
+    };
+
     const withinExposureCaps = (c: CuratedStage2Result, slot: TempoSlotKind, strictCaps: boolean): boolean => {
+      if (!c.trio.slots.every((s) => isVariantEligibleForSlot(s, slot))) return false;
       const tk = trioKeyFn(c.trio);
       if (usedArchTrios.has(tk)) return false;
-      if (strictCaps && globalUsedUnorderedTrios.has(tk)) return false;
-      if (!strictCaps && globalUsedUnorderedTrios.has(tk) && lockedInArch.some((l) => l.trio.slots[0].dex === c.trio.slots[0].dex)) {
-        return false;
-      }
+      if (globalUsedUnorderedTrios.has(tk)) return false;
 
       const nonFeatOff = c.trio.slots.filter((s) => !isFeatSlot(s) && s.metaTier !== "STAPLE").length;
       const nonFeatSpice = c.trio.slots.filter((s) => !isFeatSlot(s) && s.metaTier === "SPICE").length;
+      const hasSpiceTech = c.trio.slots.some((s) => s.isSpiceTechMoveset || (s.isAltMoveset && !isVariantEligibleForSlot(s, "BEST_OVERALL")));
       if (slot === "SPICE") {
-        if (nonFeatOff < 1 || nonFeatOff > 2) return false;
+        if (!hasSpiceTech && (nonFeatOff < 1 || nonFeatOff > 2)) return false;
       } else {
         if (nonFeatSpice > 0 || nonFeatOff > 1) return false;
         if (strictCaps && nonFeatOff > 0 && archOffMetaCount >= 1) return false;
@@ -1171,20 +1257,60 @@ export function selectCuratedSlotsAcrossArchetypes(
       return true;
     };
 
-    const passesOverlap = (c: CuratedStage2Result, maxSharedAllowed: number): boolean => {
-      if (featSet.size >= 2 && maxSharedAllowed < 2) return passesOverlap(c, 2);
-      for (const prev of lockedInArch) {
-        const shared = c.trio.slots.filter((s) => prev.trio.slots.some((p) => p.dex === s.dex)).length;
-        if (shared > maxSharedAllowed) return false;
-        if (shared === 2 && c.trio.slots[0].dex === prev.trio.slots[0].dex) return false;
+    const passesPairAndStyleOverlap = (c: CuratedStage2Result, allowTwoWithStyle: boolean): boolean => {
+      // Per-archetype pair cap <= 2 cards per unordered 2-species pair
+      const s = c.trio.slots;
+      const pairs: Array<[number, number, boolean]> = [
+        [s[0].dex, s[1].dex, isFeatSlot(s[0]) && isFeatSlot(s[1])],
+        [s[0].dex, s[2].dex, isFeatSlot(s[0]) && isFeatSlot(s[2])],
+        [s[1].dex, s[2].dex, isFeatSlot(s[1]) && isFeatSlot(s[2])]
+      ];
+      for (const [d1, d2, bothFeat] of pairs) {
+        if (bothFeat) continue;
+        const pk = d1 <= d2 ? `${d1}|${d2}` : `${d2}|${d1}`;
+        if ((archPairCounts.get(pk) || 0) >= 2) return false;
+      }
+      for (let i = 0; i < lockedInArch.length; i++) {
+        const prev = lockedInArch[i];
+        const shared = c.trio.slots.filter((sl) => prev.trio.slots.some((p) => p.dex === sl.dex)).length;
+        if (i === 0) {
+          // Best-vs-Style allows up to 2 shared (same or different lead)
+          if (shared > 2) return false;
+        } else {
+          const styleCap = featSet.size >= 2 || allowTwoWithStyle ? 2 : 1;
+          if (shared > styleCap) return false;
+          if (shared === 2 && featSet.size < 2 && c.trio.slots[0].dex === prev.trio.slots[0].dex) return false;
+        }
       }
       return true;
+    };
+
+    const passesTempoFloor = (c: CuratedStage2Result, slot: TempoSlotKind, minFloor: number): boolean => {
+      if (minFloor <= 0 || slot === "SPICE" || slot === "BEST_OVERALL") return true;
+      if (slot === "BEATDOWN") return Math.max(c.trio.zBeat, c.psiBeat) >= minFloor;
+      if (slot === "PACE") return Math.max(c.trio.zPace, c.psiPace) >= minFloor;
+      if (slot === "BULK") return Math.max(c.trio.zBulk, c.psiBulk) >= minFloor;
+      return true;
+    };
+
+    const overlapPenaltyFn = (c: CuratedStage2Result): number => {
+      let maxSh = 0;
+      let sameLeadOnTwo = false;
+      for (const prev of lockedInArch) {
+        const sh = c.trio.slots.filter((sl) => prev.trio.slots.some((p) => p.dex === sl.dex)).length;
+        if (sh > maxSh) maxSh = sh;
+        if (sh === 2 && c.trio.slots[0].dex === prev.trio.slots[0].dex) sameLeadOnTwo = true;
+      }
+      return (maxSh >= 2 ? 6.0 : 0.0) + (sameLeadOnTwo ? 3.0 : 0.0);
     };
 
     const commitWinner = (chosen: CuratedStage2Result, isSpiceSlot: boolean) => {
       lockedInArch.push(chosen);
       usedArchTrios.add(trioKeyFn(chosen.trio));
       globalUsedUnorderedTrios.add(trioKeyFn(chosen.trio));
+      for (const pk of trioPairKeys(chosen.trio)) {
+        archPairCounts.set(pk, (archPairCounts.get(pk) || 0) + 1);
+      }
       for (const s of chosen.trio.slots) {
         if (!isFeatSlot(s)) {
           globalSpeciesCounts.set(s.dex, (globalSpeciesCounts.get(s.dex) || 0) + 1);
@@ -1198,6 +1324,8 @@ export function selectCuratedSlotsAcrossArchetypes(
       evaluatedPool.filter((c) => withinExposureCaps(c, "BEST_OVERALL", true))
         .sort((a, b) => b.sFinal - a.sFinal)[0] ||
       evaluatedPool.filter((c) => withinExposureCaps(c, "BEST_OVERALL", false))
+        .sort((a, b) => b.sFinal - a.sFinal)[0] ||
+      evaluatedPool.filter((c) => !globalUsedUnorderedTrios.has(trioKeyFn(c.trio)) && !usedArchTrios.has(trioKeyFn(c.trio)))
         .sort((a, b) => b.sFinal - a.sFinal)[0] ||
       [...evaluatedPool].sort((a, b) => b.sFinal - a.sFinal)[0];
 
@@ -1220,20 +1348,37 @@ export function selectCuratedSlotsAcrossArchetypes(
       scoreFn: (e: CuratedStage2Result) => number,
       floorEv: number
     ): CuratedStage2Result | null => {
-      const search = (strictCaps: boolean, maxShared: number, applyFloor: boolean): CuratedStage2Result | undefined => {
+      const rankScore = (e: CuratedStage2Result): number => scoreFn(e) - overlapPenaltyFn(e);
+      const search = (
+        strictCaps: boolean,
+        allowTwoWithStyle: boolean,
+        applyFloor: boolean,
+        tempoFloor: number
+      ): CuratedStage2Result | undefined => {
         const list = evaluatedPool
-          .filter((c) => (!applyFloor || c.sFinal >= floorEv) && withinExposureCaps(c, slot, strictCaps) && passesOverlap(c, maxShared))
-          .sort((a, b) => scoreFn(b) - scoreFn(a));
+          .filter(
+            (c) =>
+              (!applyFloor || c.sFinal >= floorEv) &&
+              withinExposureCaps(c, slot, strictCaps) &&
+              passesPairAndStyleOverlap(c, allowTwoWithStyle) &&
+              passesTempoFloor(c, slot, tempoFloor)
+          )
+          .sort((a, b) => rankScore(b) - rankScore(a));
         return list[0];
       };
       const picked =
-        search(true, 1, true) ||
-        search(true, 2, true) ||
-        search(true, 1, false) ||
-        search(true, 2, false) ||
-        search(false, 1, false) ||
-        search(false, 2, false) ||
-        [...evaluatedPool].filter((c) => !usedArchTrios.has(trioKeyFn(c.trio))).sort((a, b) => scoreFn(b) - scoreFn(a))[0];
+        search(true, false, true, 0.55) ||
+        search(true, true, true, 0.55) ||
+        search(true, false, true, 0.45) ||
+        search(true, true, true, 0.45) ||
+        search(true, true, false, 0.45) ||
+        search(false, true, false, 0.0) ||
+        [...evaluatedPool]
+          .filter((c) => !usedArchTrios.has(trioKeyFn(c.trio)) && !globalUsedUnorderedTrios.has(trioKeyFn(c.trio)))
+          .sort((a, b) => rankScore(b) - rankScore(a))[0] ||
+        [...evaluatedPool]
+          .filter((c) => !usedArchTrios.has(trioKeyFn(c.trio)))
+          .sort((a, b) => rankScore(b) - rankScore(a))[0];
       if (!picked) return null;
       const bounded = picked.sFinal > bestWinner.sFinal ? { ...picked, sFinal: bestWinner.sFinal } : picked;
       const tagged = { ...bounded, tempoBadge: badge };
@@ -1250,10 +1395,11 @@ export function selectCuratedSlotsAcrossArchetypes(
       "🌶️ Spice Core-Breaker",
       (e) => {
         const offC = e.trio.slots.filter((s) => !isFeatSlot(s) && s.metaTier !== "STAPLE").length;
+        const techBonus = e.trio.slots.some((s) => s.isSpiceTechMoveset) ? 18 : 0;
         const scbMean = (e.trio.slots[0].sCb + e.trio.slots[1].sCb + e.trio.slots[2].sCb) / 3;
-        return e.sFinal + (offC === 2 ? 22 : 0) + 0.08 * (scbMean - 500);
+        return e.sFinal + (offC === 2 ? 22 : 0) + techBonus + 0.08 * (scbMean - 500);
       },
-      Math.max(570, bestWinner.sFinal - 42)
+      Math.max(570, bestWinner.sFinal - 40)
     );
 
     results[arch] = out;

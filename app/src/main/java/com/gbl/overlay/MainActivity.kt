@@ -20245,7 +20245,8 @@ class MainActivity : AppCompatActivity() {
                         "PIVOT" -> "PIVOT→${pb.pivotTarget ?: "Pivot"}"
                         else -> "STAY"
                     }
-                    "vs ${pb.oppLead}: $act"
+                    val notePart = if (!pb.note.isNullOrBlank()) " (${pb.note})" else ""
+                    "vs ${pb.oppLead}: $act$notePart"
                 }
                 "\n🧭 Lead Playbook: $pbRows"
             } else ""

@@ -40,7 +40,14 @@ object TempoTurnSimEngine {
         val nukeRateNoShields: Double = 0.35,
         val counterSwapBrDropMedian: Int = 100,
         val oppCatchAttemptRate: Double = 0.091,
-        val oppOptimalTimingRate: Double = 0.92
+        val oppOptimalTimingRate: Double = 0.92,
+        val minimaxRationalityAlpha: Double = 0.65,
+        val activeUserElo: Int = 2200,
+        val abbLeadStayMinBr: Int = 560,
+        val abbBaitMinBr: Int = 465,
+        val abcLeadStayMinBr: Int = 550,
+        val abcSoftLoseMinBr: Int = 470,
+        val counterSwapGainThreshold: Int = 45
     )
 
     val DEFAULT_COACH_OPPONENT_PRIORS: CoachOpponentPriors = CoachOpponentPriors()
@@ -301,21 +308,29 @@ object TempoTurnSimEngine {
         defShields: Int,
         mvCost: Int,
         oppReadyEn: Int,
-        priors: CoachOpponentPriors
+        priors: CoachOpponentPriors,
+        suboptimalOppShield: Boolean = false,
+        isStabMove: Boolean = true
     ): Boolean {
         if (defShields <= 0) return false
         val dmgFracHp = dmg.toDouble() / max(1, defHpCur).toDouble()
         val rawDmgFrac = dmg.toDouble() / max(1, defMaxHp).toDouble()
         val isLethal = if (dmg >= defHpCur) 1.0 else 0.0
-        if (isLethal == 1.0 && dmgFracHp >= 0.95 && oppReadyEn >= 30) return true
-        if (dmgFracHp >= priors.maxBaitRisk && rawDmgFrac >= 0.36 && priors.pOppShieldNuke >= 0.55) return true
+        if (isLethal == 1.0 && dmgFracHp >= 0.95 && oppReadyEn >= 30 && !(suboptimalOppShield && !isStabMove)) return true
+        if (!suboptimalOppShield && dmgFracHp >= priors.maxBaitRisk && rawDmgFrac >= 0.36 && priors.pOppShieldNuke >= 0.55) return true
 
         val has2 = if (defShields >= 2) 1.0 else 0.0
         val isBait = if (mvCost <= 45 && rawDmgFrac < 0.45) 1.0 else 0.0
         val eReady = if (oppReadyEn >= 35) 1.0 else 0.0
         val nukeAdj = (priors.pOppShieldNuke - 0.72) * 1.4
+        var mistakeAdj = 0.0
+        if (suboptimalOppShield) {
+            if (has2 == 1.0 && mvCost <= 45) mistakeAdj += 1.15
+            if (!isStabMove && mvCost >= 60) mistakeAdj -= 0.55
+        }
         val z = priors.shieldBias +
             nukeAdj +
+            mistakeAdj +
             priors.wDmgFracHp * dmgFracHp +
             priors.wRawDmgFrac * rawDmgFrac +
             priors.wIsLethal * isLethal +
@@ -335,7 +350,8 @@ object TempoTurnSimEngine {
         defStg: Int,
         defHpCur: Int,
         defShields: Int,
-        priors: CoachOpponentPriors
+        priors: CoachOpponentPriors,
+        greedyFirstMove: Boolean = false
     ): Pair<Int, Int> {
         var bestIdx = -1
         var bestDmg = -1
@@ -361,6 +377,7 @@ object TempoTurnSimEngine {
         }
 
         if (bestIdx < 0) return -1 to -1
+        if (greedyFirstMove) return bestIdx to bestDmg
         if (defShields > 0 &&
             priors.baitRateWithShields >= 0.55 &&
             cheapestIdx >= 0 &&
@@ -385,7 +402,8 @@ object TempoTurnSimEngine {
         branchDepth: Int = 0,
         initialOverride: IntArray? = null,
         cmpOrderOverride: Int = 0,
-        catchAttemptResistorSlot: Int = -1
+        catchAttemptResistorSlot: Int = -1,
+        oppSuboptimalBranch: Boolean = false
     ): Sim3v3Telemetry {
         var myHp0 = initialOverride?.get(0) ?: myTeam[0].maxHp
         var myHp1 = initialOverride?.get(1) ?: myTeam[1].maxHp
@@ -481,7 +499,7 @@ object TempoTurnSimEngine {
                     myAtkStg = 0; myDefStg = 0; myFastCd = 0
                     mySwapCd = SWAP_LOCK_TURNS
                     mySwappedOnce = 1
-                    oppPendingSwapTurn = turn + 2
+                    oppPendingSwapTurn = if (oppSuboptimalBranch) turn + 8 else turn + 2
                     continue
                 }
             }
@@ -489,24 +507,27 @@ object TempoTurnSimEngine {
             if (oppPendingSwapTurn >= 0 && turn >= oppPendingSwapTurn && oppSwapCd == 0) {
                 oppPendingSwapTurn = -1
                 val curOppScore = scoreHeadToHeadZeroGc(oppCur, myCur, oppHpCur, myHpCur)
-                var bestBench = -1
-                var bestBenchScore = curOppScore
-                for (b in 0..2) {
-                    if (b == oppAct) continue
-                    val bHp = when (b) { 0 -> oppHp0; 1 -> oppHp1; else -> oppHp2 }
-                    if (bHp <= 0) continue
-                    val sc = scoreHeadToHeadZeroGc(oppTeam[b], myCur, bHp, myHpCur)
-                    if (sc > bestBenchScore) {
-                        bestBenchScore = sc
-                        bestBench = b
+                val stayInCutoff = if (oppSuboptimalBranch) 475.0 else 520.0
+                if (curOppScore < stayInCutoff) {
+                    var bestBench = -1
+                    var bestBenchScore = curOppScore
+                    for (b in 0..2) {
+                        if (b == oppAct) continue
+                        val bHp = when (b) { 0 -> oppHp0; 1 -> oppHp1; else -> oppHp2 }
+                        if (bHp <= 0) continue
+                        val sc = scoreHeadToHeadZeroGc(oppTeam[b], myCur, bHp, myHpCur)
+                        if (sc > bestBenchScore) {
+                            bestBenchScore = sc
+                            bestBench = b
+                        }
                     }
-                }
-                val reqDrop = max(45.0, priors.counterSwapBrDropMedian * 0.55)
-                if (bestBench >= 0 && bestBenchScore - curOppScore >= reqDrop) {
-                    oppAct = bestBench
-                    oppAtkStg = 0; oppDefStg = 0; oppFastCd = 0
-                    oppSwapCd = SWAP_LOCK_TURNS
-                    continue
+                    val reqDrop = max(priors.counterSwapGainThreshold.toDouble(), priors.counterSwapBrDropMedian * 0.55)
+                    if (bestBench >= 0 && bestBenchScore - curOppScore >= reqDrop) {
+                        oppAct = bestBench
+                        oppAtkStg = 0; oppDefStg = 0; oppFastCd = 0
+                        oppSwapCd = SWAP_LOCK_TURNS
+                        continue
+                    }
                 }
             }
 
@@ -523,7 +544,7 @@ object TempoTurnSimEngine {
                         myBestDmg = chargedDamageScalar(myCur, oppCur, debuffMoveIdx, myAtkStg, oppDefStg, eff)
                     }
                 } else {
-                    val picked = selectMoveZeroGc(myCur, oppCur, myEnCur, myHpCur, myAtkStg, oppDefStg, oppHpCur, oppShields, priors)
+                    val picked = selectMoveZeroGc(myCur, oppCur, myEnCur, myHpCur, myAtkStg, oppDefStg, oppHpCur, oppShields, priors, false)
                     myReadyMove = picked.first
                     myBestDmg = picked.second
                 }
@@ -532,7 +553,7 @@ object TempoTurnSimEngine {
             var oppReadyMove = -1
             var oppBestDmg = -1
             if (oppFastCd == 0) {
-                val picked = selectMoveZeroGc(oppCur, myCur, oppEnCur, oppHpCur, oppAtkStg, myDefStg, myHpCur, myShields, priors)
+                val picked = selectMoveZeroGc(oppCur, myCur, oppEnCur, oppHpCur, oppAtkStg, myDefStg, myHpCur, myShields, priors, oppSuboptimalBranch)
                 oppReadyMove = picked.first
                 oppBestDmg = picked.second
             }
@@ -544,7 +565,7 @@ object TempoTurnSimEngine {
                 !(leadAction == "HIT_AND_RUN" && myAct == 0 && mySwappedOnce == 0)
             ) {
                 myReadyMove = -1
-            } else if (priors.oppOptimalTimingRate >= 0.55 && oppReadyMove >= 0 && myReadyMove < 0 &&
+            } else if (!oppSuboptimalBranch && priors.oppOptimalTimingRate >= 0.55 && oppReadyMove >= 0 && myReadyMove < 0 &&
                 branchDepth == 0 && oppCur.fastTurns != myCur.fastTurns && myCur.fastTurns > 1 &&
                 myFastCd == 0 && oppHpCur * 4 > oppCur.maxHp && myHpCur > oppBestDmg &&
                 oppEnCur + oppCur.fastEnergyGain <= 100
@@ -584,8 +605,8 @@ object TempoTurnSimEngine {
                 cmpScratch[18] = myShields; cmpScratch[19] = oppShields
                 cmpScratch[20] = mySwapCd; cmpScratch[21] = oppSwapCd
                 cmpScratch[22] = mySwappedOnce; cmpScratch[23] = didHitCharge
-                val meFirst = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn, 1, cmpScratch, 1, -1)
-                val oppFirst = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn, 1, cmpScratch, -1, -1)
+                val meFirst = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn, 1, cmpScratch, 1, -1, oppSuboptimalBranch)
+                val oppFirst = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn, 1, cmpScratch, -1, -1, oppSuboptimalBranch)
                 val avgRating = (0.5 * meFirst.rating + 0.5 * oppFirst.rating).roundToInt()
                 return finalizeTelemetry(turn, myTeam, oppTeam, myHp0, myHp1, myHp2, oppHp0, oppHp1, oppHp2, fastDmgTotal, chargedDmgTotal, chargedThrowsTotal, firstShieldStripTurn, avgRating)
             }
@@ -608,7 +629,8 @@ object TempoTurnSimEngine {
                 chargedThrowsTotal++
 
                 val dmg = myBestDmg
-                val willOppShield = shouldShieldLogisticZeroGc(dmg, activeOppHpNow, activeOppNow.maxHp, oppShields, cost, activeOppEnNow, priors)
+                val isMoveStab = myCur.cMoveTypeMult[m] > 1.05
+                val willOppShield = shouldShieldLogisticZeroGc(dmg, activeOppHpNow, activeOppNow.maxHp, oppShields, cost, activeOppEnNow, priors, oppSuboptimalBranch, isMoveStab)
                 if (willOppShield) {
                     oppShields--
                     if (turn < firstShieldStripTurn) firstShieldStripTurn = turn
@@ -648,12 +670,12 @@ object TempoTurnSimEngine {
                         scratch[20] = mySwapCd; scratch[21] = oppSwapCd
                         scratch[22] = mySwappedOnce; scratch[23] = didHitCharge
 
-                        val noProc = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn + 1, 1, scratch, 0, -1)
+                        val noProc = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn + 1, 1, scratch, 0, -1, oppSuboptimalBranch)
                         scratch[14] = (myAtkStg + myCur.cSelfAtk[m]).coerceIn(-4, 4)
                         scratch[15] = (myDefStg + myCur.cSelfDef[m]).coerceIn(-4, 4)
                         scratch[16] = (oppAtkStg + myCur.cOppAtk[m]).coerceIn(-4, 4)
                         scratch[17] = (oppDefStg + myCur.cOppDef[m]).coerceIn(-4, 4)
-                        val withProc = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn + 1, 1, scratch, 0, -1)
+                        val withProc = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn + 1, 1, scratch, 0, -1, oppSuboptimalBranch)
                         return (bChance * withProc.rating + (1.0 - bChance) * noProc.rating).roundToInt()
                     }
                 }
@@ -670,7 +692,7 @@ object TempoTurnSimEngine {
                     else -> oppEn2 = max(0, oppEn2 - cost)
                 }
                 val dmg = oppBestDmg
-                val willMyShield = shouldShieldLogisticZeroGc(dmg, myHpCur, myCur.maxHp, myShields, cost, myEnCur, priors)
+                val willMyShield = shouldShieldLogisticZeroGc(dmg, myHpCur, myCur.maxHp, myShields, cost, myEnCur, priors, false, true)
                 if (willMyShield) {
                     myShields--
                     when (myAct) {
@@ -808,6 +830,7 @@ object TempoTurnSimEngine {
         val leadHasNonDebuff = hasNonDebuffChargedMove(myTeam[0])
         val leadList = coreDist.metaTargets.take(8)
         val pivotTargets: List<Int> = if (trio.archetype == "ABB") listOf(1) else listOf(1, 2)
+        val wSkilled = (priors.minimaxRationalityAlpha + 0.15 + (priors.activeUserElo - 2000) * 0.00016).coerceIn(0.70, 0.92)
 
         val packCache = LinkedHashMap<String, PackedCombatant>()
         fun getOppPacked(rawName: String): PackedCombatant {
@@ -838,7 +861,14 @@ object TempoTurnSimEngine {
         var bulkAcc = 0.0
         val leadPlaybook = ArrayList<LeadPlaybookEntry>(8)
 
-        data class ActionEval(val meanEv: Double, val psiBeat: Double, val psiPace: Double, val psiBulk: Double)
+        data class ActionEval(
+            val meanEv: Double,
+            val evSkilled: Double,
+            val evMistake: Double,
+            val psiBeat: Double,
+            val psiPace: Double,
+            val psiBulk: Double
+        )
 
         for (m1 in leadList) {
             val pM1 = getOppPacked(m1.name)
@@ -865,7 +895,7 @@ object TempoTurnSimEngine {
                 var disqualified = false
                 for (core in fallbackCores) {
                     val oppTri = buildOppTri(core)
-                    val res = rollout3v3ZeroGc(myTeam, oppTri, action, pIdx, priors)
+                    val res = rollout3v3ZeroGc(myTeam, oppTri, action, pIdx, priors, 0, 0, null, 0, -1, false)
                     if (action == "HIT_AND_RUN" && res.rating == 0) disqualified = true
                     val cw = max(0.05, core.weight)
                     actEv += res.rating * cw
@@ -874,22 +904,41 @@ object TempoTurnSimEngine {
                     kSum += res.psiBulk * cw
                     actW += cw
                 }
+                val evSkilled = if (actW > 0.0) actEv / actW else 500.0
+                val mRes = rollout3v3ZeroGc(myTeam, buildOppTri(fallbackCores[0]), action, pIdx, priors, 0, 0, null, 0, -1, true)
+                if (action == "HIT_AND_RUN" && mRes.rating == 0) disqualified = true
+                val evMistake = mRes.rating.toDouble()
+                val blendedEv = if (disqualified) -1.0 else wSkilled * evSkilled + (1.0 - wSkilled) * evMistake
                 return ActionEval(
-                    meanEv = if (disqualified) -1.0 else if (actW > 0.0) actEv / actW else 500.0,
+                    meanEv = blendedEv,
+                    evSkilled = evSkilled,
+                    evMistake = evMistake,
                     psiBeat = if (actW > 0.0) bSum / actW else 0.5,
                     psiPace = if (actW > 0.0) pSum / actW else 0.5,
                     psiBulk = if (actW > 0.0) kSum / actW else 0.5
                 )
             }
 
+            val lead1v1 = trio.slots[0].ratingsByTarget[m1.name]?.r11
+                ?: scoreHeadToHeadZeroGc(myTeam[0], pM1, myTeam[0].maxHp, pM1.maxHp).roundToInt()
+            val stayLockBr = if (trio.archetype == "ABB") priors.abbLeadStayMinBr else min(545, priors.abcLeadStayMinBr)
+            val minPivotBr = if (trio.archetype == "ABB") priors.abbBaitMinBr else priors.abcSoftLoseMinBr
+
             val stayRes = evalAction("STAY", 1)
-            var bestPivotRes = ActionEval(-1.0, 0.5, 0.5, 0.5)
+            var bestPivotRes = ActionEval(-1.0, 500.0, 500.0, 0.5, 0.5, 0.5)
             var bestPivotIdx = 1
-            for (pIdx in pivotTargets) {
-                val r = evalAction("PIVOT", pIdx)
-                if (r.meanEv > bestPivotRes.meanEv) {
-                    bestPivotRes = r
-                    bestPivotIdx = pIdx
+            if (lead1v1 < stayLockBr) {
+                for (pIdx in pivotTargets) {
+                    val pivot1v1 = trio.slots[pIdx].ratingsByTarget[m1.name]?.r11
+                        ?: scoreHeadToHeadZeroGc(myTeam[pIdx], pM1, myTeam[pIdx].maxHp, pM1.maxHp).roundToInt()
+                    val r = evalAction("PIVOT", pIdx)
+                    if (pivot1v1 < minPivotBr && !(lead1v1 < 400 && r.meanEv - stayRes.meanEv > 50.0)) {
+                        continue
+                    }
+                    if (r.meanEv > bestPivotRes.meanEv) {
+                        bestPivotRes = r
+                        bestPivotIdx = pIdx
+                    }
                 }
             }
 
@@ -935,7 +984,7 @@ object TempoTurnSimEngine {
                     }
                     val cw = max(0.05, core.weight)
                     if (rIdx > 0) {
-                        val caught = rollout3v3ZeroGc(myTeam, oppTri, bestAction, chosenPivotIdx, priors, 0, 0, null, 0, rIdx)
+                        val caught = rollout3v3ZeroGc(myTeam, oppTri, bestAction, chosenPivotIdx, priors, 0, 0, null, 0, rIdx, false)
                         catchEvSum += caught.rating * cw
                         val drop = bestActionEv - caught.rating
                         if (drop > worstDrop) {
@@ -965,17 +1014,25 @@ object TempoTurnSimEngine {
 
             if (leadPlaybook.size < 8) {
                 val targetName = trio.slots[chosenPivotIdx].name
-                val noteStr = when (bestAction) {
-                    "STAY" -> "Stay & press alignment"
-                    "HIT_AND_RUN" -> "Self-debuff nuke, pivot → $targetName"
-                    else -> "Safe pivot → $targetName"
-                } + catchWarnSuffix
+                val baseNote = when (bestAction) {
+                    "STAY" -> when {
+                        lead1v1 >= 585 -> "Dom farm"
+                        lead1v1 >= 530 -> "1S pressure"
+                        else -> "Soft play · hold switch"
+                    }
+                    "HIT_AND_RUN" -> "1st nuke + bail"
+                    else -> when {
+                        bestPivotRes.evMistake - bestPivotRes.evSkilled >= 45.0 -> "Bait-punish upside"
+                        trio.archetype == "ABB" -> "Bait · draw counter"
+                        else -> "Safe-swap reset"
+                    }
+                }
                 leadPlaybook.add(
                     LeadPlaybookEntry(
                         oppLead = m1.name,
                         action = bestAction,
                         pivotTarget = if (bestAction == "STAY") null else targetName,
-                        note = noteStr
+                        note = "$baseNote$catchWarnSuffix"
                     )
                 )
             }
@@ -1015,6 +1072,11 @@ object TempoTurnSimEngine {
         fun trioKeyFn(trio: Stage1ShortlistTrio): String = trio.slots.map { it.dex }.sorted().joinToString(",")
         fun isFeatSlot(s: TempoSynthesisEngine.Stage1CandidateNode): Boolean =
             featSet.contains(s.name.lowercase()) || featSet.contains(s.baseKey.lowercase())
+        fun trioPairKeys(trio: Stage1ShortlistTrio): List<String> {
+            val d = trio.slots.map { it.dex }
+            fun pk(a: Int, b: Int): String = if (a <= b) "$a|$b" else "$b|$a"
+            return listOf(pk(d[0], d[1]), pk(d[0], d[2]), pk(d[1], d[2]))
+        }
 
         val results = LinkedHashMap<String, Map<TempoSlotKind, CuratedStage2Result?>>()
 
@@ -1039,19 +1101,19 @@ object TempoTurnSimEngine {
 
             val lockedInArch = ArrayList<CuratedStage2Result>(5)
             val usedArchTrios = HashSet<String>()
+            val archPairCounts = HashMap<String, Int>()
             var archOffMetaCount = 0
 
             fun withinExposureCaps(c: CuratedStage2Result, slot: TempoSlotKind, strictCaps: Boolean): Boolean {
+                if (!c.trio.slots.all { TempoSynthesisEngine.isVariantEligibleForSlot(it, slot) }) return false
                 val tk = trioKeyFn(c.trio)
                 if (usedArchTrios.contains(tk)) return false
-                if (strictCaps && globalUsedUnorderedTrios.contains(tk)) return false
-                if (!strictCaps && globalUsedUnorderedTrios.contains(tk) && lockedInArch.any { it.trio.slots[0].dex == c.trio.slots[0].dex }) {
-                    return false
-                }
+                if (globalUsedUnorderedTrios.contains(tk)) return false
                 val nonFeatOff = c.trio.slots.count { !isFeatSlot(it) && it.metaTier != TempoSynthesisEngine.SpeciesMetaTier.STAPLE }
                 val nonFeatSpice = c.trio.slots.count { !isFeatSlot(it) && it.metaTier == TempoSynthesisEngine.SpeciesMetaTier.SPICE }
+                val hasSpiceTech = c.trio.slots.any { it.isSpiceTechMoveset || (it.isAltMoveset && !TempoSynthesisEngine.isVariantEligibleForSlot(it, TempoSlotKind.BEST_OVERALL)) }
                 if (slot == TempoSlotKind.SPICE) {
-                    if (nonFeatOff < 1 || nonFeatOff > 2) return false
+                    if (!hasSpiceTech && (nonFeatOff < 1 || nonFeatOff > 2)) return false
                 } else {
                     if (nonFeatSpice > 0 || nonFeatOff > 1) return false
                     if (strictCaps && nonFeatOff > 0 && archOffMetaCount >= 1) return false
@@ -1068,20 +1130,60 @@ object TempoTurnSimEngine {
                 return true
             }
 
-            fun passesOverlap(c: CuratedStage2Result, maxSharedAllowed: Int): Boolean {
-                val effMax = if (featSet.size >= 2 && maxSharedAllowed < 2) 2 else maxSharedAllowed
-                for (prev in lockedInArch) {
+            fun passesPairAndStyleOverlap(c: CuratedStage2Result, allowTwoWithStyle: Boolean): Boolean {
+                val sl = c.trio.slots
+                val pairs = listOf(
+                    Triple(sl[0].dex, sl[1].dex, isFeatSlot(sl[0]) && isFeatSlot(sl[1])),
+                    Triple(sl[0].dex, sl[2].dex, isFeatSlot(sl[0]) && isFeatSlot(sl[2])),
+                    Triple(sl[1].dex, sl[2].dex, isFeatSlot(sl[1]) && isFeatSlot(sl[2]))
+                )
+                for ((d1, d2, bothFeat) in pairs) {
+                    if (bothFeat) continue
+                    val pk = if (d1 <= d2) "$d1|$d2" else "$d2|$d1"
+                    if ((archPairCounts[pk] ?: 0) >= 2) return false
+                }
+                for (i in lockedInArch.indices) {
+                    val prev = lockedInArch[i]
                     val shared = c.trio.slots.count { s -> prev.trio.slots.any { p -> p.dex == s.dex } }
-                    if (shared > effMax) return false
-                    if (shared == 2 && c.trio.slots[0].dex == prev.trio.slots[0].dex) return false
+                    if (i == 0) {
+                        if (shared > 2) return false
+                    } else {
+                        val styleCap = if (featSet.size >= 2 || allowTwoWithStyle) 2 else 1
+                        if (shared > styleCap) return false
+                        if (shared == 2 && featSet.size < 2 && c.trio.slots[0].dex == prev.trio.slots[0].dex) return false
+                    }
                 }
                 return true
+            }
+
+            fun passesTempoFloor(c: CuratedStage2Result, slot: TempoSlotKind, minFloor: Double): Boolean {
+                if (minFloor <= 0.0 || slot == TempoSlotKind.SPICE || slot == TempoSlotKind.BEST_OVERALL) return true
+                return when (slot) {
+                    TempoSlotKind.BEATDOWN -> max(c.trio.zBeat, c.psiBeat) >= minFloor
+                    TempoSlotKind.PACE -> max(c.trio.zPace, c.psiPace) >= minFloor
+                    TempoSlotKind.BULK -> max(c.trio.zBulk, c.psiBulk) >= minFloor
+                    else -> true
+                }
+            }
+
+            fun overlapPenaltyFn(c: CuratedStage2Result): Double {
+                var maxSh = 0
+                var sameLeadOnTwo = false
+                for (prev in lockedInArch) {
+                    val sh = c.trio.slots.count { s -> prev.trio.slots.any { p -> p.dex == s.dex } }
+                    if (sh > maxSh) maxSh = sh
+                    if (sh == 2 && c.trio.slots[0].dex == prev.trio.slots[0].dex) sameLeadOnTwo = true
+                }
+                return (if (maxSh >= 2) 6.0 else 0.0) + (if (sameLeadOnTwo) 3.0 else 0.0)
             }
 
             fun commitWinner(chosen: CuratedStage2Result, isSpiceSlot: Boolean) {
                 lockedInArch.add(chosen)
                 usedArchTrios.add(trioKeyFn(chosen.trio))
                 globalUsedUnorderedTrios.add(trioKeyFn(chosen.trio))
+                for (pk in trioPairKeys(chosen.trio)) {
+                    archPairCounts[pk] = (archPairCounts[pk] ?: 0) + 1
+                }
                 for (s in chosen.trio.slots) {
                     if (!isFeatSlot(s)) {
                         globalSpeciesCounts[s.dex] = (globalSpeciesCounts[s.dex] ?: 0) + 1
@@ -1093,6 +1195,7 @@ object TempoTurnSimEngine {
             val bestCands =
                 evaluatedPool.filter { withinExposureCaps(it, TempoSlotKind.BEST_OVERALL, true) }.maxByOrNull { it.sFinal }
                     ?: evaluatedPool.filter { withinExposureCaps(it, TempoSlotKind.BEST_OVERALL, false) }.maxByOrNull { it.sFinal }
+                    ?: evaluatedPool.filter { !globalUsedUnorderedTrios.contains(trioKeyFn(it.trio)) && !usedArchTrios.contains(trioKeyFn(it.trio)) }.maxByOrNull { it.sFinal }
                     ?: evaluatedPool.maxBy { it.sFinal }
 
             val compBeat = 0.5 * bestCands.trio.zBeat + 0.5 * bestCands.psiBeat
@@ -1115,18 +1218,25 @@ object TempoTurnSimEngine {
                 floorEv: Int,
                 scoreFn: (CuratedStage2Result) -> Double
             ): CuratedStage2Result? {
-                fun search(strictCaps: Boolean, maxShared: Int, applyFloor: Boolean): CuratedStage2Result? {
+                fun rankScore(e: CuratedStage2Result): Double = scoreFn(e) - overlapPenaltyFn(e)
+                fun search(strictCaps: Boolean, allowTwoWithStyle: Boolean, applyFloor: Boolean, tempoFloor: Double): CuratedStage2Result? {
                     return evaluatedPool
-                        .filter { (!applyFloor || it.sFinal >= floorEv) && withinExposureCaps(it, slot, strictCaps) && passesOverlap(it, maxShared) }
-                        .maxByOrNull { scoreFn(it) }
+                        .filter {
+                            (!applyFloor || it.sFinal >= floorEv) &&
+                                withinExposureCaps(it, slot, strictCaps) &&
+                                passesPairAndStyleOverlap(it, allowTwoWithStyle) &&
+                                passesTempoFloor(it, slot, tempoFloor)
+                        }
+                        .maxByOrNull { rankScore(it) }
                 }
-                val picked = search(true, 1, true)
-                    ?: search(true, 2, true)
-                    ?: search(true, 1, false)
-                    ?: search(true, 2, false)
-                    ?: search(false, 1, false)
-                    ?: search(false, 2, false)
-                    ?: evaluatedPool.filter { !usedArchTrios.contains(trioKeyFn(it.trio)) }.maxByOrNull { scoreFn(it) }
+                val picked = search(true, false, true, 0.55)
+                    ?: search(true, true, true, 0.55)
+                    ?: search(true, false, true, 0.45)
+                    ?: search(true, true, true, 0.45)
+                    ?: search(true, true, false, 0.45)
+                    ?: search(false, true, false, 0.0)
+                    ?: evaluatedPool.filter { !usedArchTrios.contains(trioKeyFn(it.trio)) && !globalUsedUnorderedTrios.contains(trioKeyFn(it.trio)) }.maxByOrNull { rankScore(it) }
+                    ?: evaluatedPool.filter { !usedArchTrios.contains(trioKeyFn(it.trio)) }.maxByOrNull { rankScore(it) }
                     ?: return null
                 val bounded = if (picked.sFinal > bestWinner.sFinal) picked.copy(sFinal = bestWinner.sFinal) else picked
                 val tagged = bounded.copy(tempoBadge = badge)
@@ -1143,11 +1253,12 @@ object TempoTurnSimEngine {
             outMap[TempoSlotKind.SPICE] = pickCuratedSlot(
                 TempoSlotKind.SPICE,
                 "🌶️ Spice Core-Breaker",
-                max(570, bestWinner.sFinal - 42)
+                max(570, bestWinner.sFinal - 40)
             ) {
                 val offC = it.trio.slots.count { s -> !isFeatSlot(s) && s.metaTier != TempoSynthesisEngine.SpeciesMetaTier.STAPLE }
+                val techBonus = if (it.trio.slots.any { s -> s.isSpiceTechMoveset }) 18.0 else 0.0
                 val scbMean = (it.trio.slots[0].sCb + it.trio.slots[1].sCb + it.trio.slots[2].sCb) / 3.0
-                it.sFinal + (if (offC == 2) 22.0 else 0.0) + 0.08 * (scbMean - 500.0)
+                it.sFinal + (if (offC == 2) 22.0 else 0.0) + techBonus + 0.08 * (scbMean - 500.0)
             }
             results[arch] = outMap
         }

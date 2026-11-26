@@ -5357,7 +5357,7 @@ export default function App() {
             activeSeasonBounds,
             effCrowd,
             currentUserElo,
-            { isProOrVip, useRaidHundoMegaIv: antiMetaRaidHundoMega }
+            { isProOrVip, useRaidHundoMegaIv: antiMetaRaidHundoMega, builtRoster: builtPokemonRoster }
           );
           return {
             ...res,
@@ -5438,7 +5438,7 @@ export default function App() {
             activeSeasonBounds,
             effCrowd,
             currentUserElo,
-            { isProOrVip, useRaidHundoMegaIv: antiMetaRaidHundoMega }
+            { isProOrVip, useRaidHundoMegaIv: antiMetaRaidHundoMega, builtRoster: builtPokemonRoster }
           );
           return {
             ...res,
@@ -15735,7 +15735,7 @@ export default function App() {
           color: activeTheme.textSecondaryHex
         }}
       >
-        SilphScope PvP v9.31 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
+        SilphScope PvP v9.32 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
       </footer>
         </>
       )}

@@ -93,8 +93,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "9.31"
-        const val APP_VERSION_CODE = 1931
+        const val APP_VERSION = "9.32"
+        const val APP_VERSION_CODE = 1932
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -3277,6 +3277,23 @@ class OverlayService : LifecycleService() {
         val DYNAMIC_FAST_TYPE = java.util.concurrent.ConcurrentHashMap<String, String>()
         val SPECIES_FAST_MOVES_POOL = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
         val SPECIES_CHARGED_MOVES_POOL = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
+        val SPECIES_LEGACY_SPECIAL_MOVES = java.util.concurrent.ConcurrentHashMap<String, Set<String>>()
+
+        fun loadBuiltPokemonRosterStatic(
+            prefs: SharedPreferences?,
+            gsonInstance: Gson = Gson()
+        ): List<BuiltPokemonEntry> {
+            if (prefs == null) return emptyList()
+            val raw = prefs.getString(PREFS_KEY_BUILT_POKEMON_ROSTER, null) ?: return emptyList()
+            if (raw.isBlank()) return emptyList()
+            return try {
+                val type = object : TypeToken<List<BuiltPokemonEntry>>() {}.type
+                val parsed: List<BuiltPokemonEntry>? = gsonInstance.fromJson(raw, type)
+                parsed?.filter { it.id.isNotBlank() && it.speciesName.isNotBlank() } ?: emptyList()
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
 
         val FALLBACK_SPECIES_FAST_POOL: Map<String, List<String>> get() = PokemonStaticData.FALLBACK_SPECIES_FAST_POOL
         val FALLBACK_SPECIES_CHARGED_POOL: Map<String, List<String>> get() = PokemonStaticData.FALLBACK_SPECIES_CHARGED_POOL
@@ -10153,15 +10170,7 @@ class OverlayService : LifecycleService() {
 
     internal fun loadBuiltPokemonRoster(): List<BuiltPokemonEntry> {
         if (!::prefs.isInitialized) return emptyList()
-        val raw = prefs.getString(PREFS_KEY_BUILT_POKEMON_ROSTER, null) ?: return emptyList()
-        if (raw.isBlank()) return emptyList()
-        return try {
-            val type = object : TypeToken<List<BuiltPokemonEntry>>() {}.type
-            val parsed: List<BuiltPokemonEntry>? = gson.fromJson(raw, type)
-            parsed?.filter { it.id.isNotBlank() && it.speciesName.isNotBlank() } ?: emptyList()
-        } catch (_: Exception) {
-            emptyList()
-        }
+        return loadBuiltPokemonRosterStatic(prefs, gson)
     }
 
     /**

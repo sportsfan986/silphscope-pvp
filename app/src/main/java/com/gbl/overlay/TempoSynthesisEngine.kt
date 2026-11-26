@@ -70,6 +70,13 @@ object TempoSynthesisEngine {
         val isMega: Boolean,
         val isShadow: Boolean,
         val isAltMoveset: Boolean,
+        val isSpiceTechMoveset: Boolean = false,
+        val dropsLegacyMove: Boolean = false,
+        val addsHeavySelfDebuff: Boolean = false,
+        var deltaEvVsStd: Double = 0.0,
+        var maxCounterFlipGain: Int = 0,
+        val builtPokemonId: String? = null,
+        val isLegacyUpgradeTarget: Boolean = false,
         val metaRank: Int,
         val metaTier: SpeciesMetaTier,
         val standardFastMove: String,
@@ -124,7 +131,9 @@ object TempoSynthesisEngine {
         val archetypes: List<String> = listOf("ABC", "ABB", "DUO"),
         val candidatePoolLimit: Int = 70,
         val shortlistPerSlot: Int = 4,
-        val prefs: SharedPreferences? = null
+        val prefs: SharedPreferences? = null,
+        val builtRoster: List<BuiltPokemonEntry> = emptyList(),
+        val coachBacklinePriors: CoachLeagueBacklinePriorsKt? = null
     )
 
     data class Stage1SynthesisOutput(
@@ -164,7 +173,8 @@ object TempoSynthesisEngine {
         league: String,
         metaTargets: List<MetaTargetWeight>,
         battleLogs: List<SyncBattleLogRecord> = emptyList(),
-        activeUserElo: Int = 2200
+        activeUserElo: Int = 2200,
+        coachBacklinePriors: CoachLeagueBacklinePriorsKt? = null
     ): EmpiricalCoreDistribution {
         val normLeague = OverlayService.normalizeLeagueKeyStatic(league)
         val nowMs = System.currentTimeMillis()
@@ -173,6 +183,15 @@ object TempoSynthesisEngine {
 
         val pairWeights = LinkedHashMap<String, Double>()
         var nEff = 0.0
+        val canonCache = HashMap<String, String>()
+        fun resolveCanon(raw: String): String {
+            val k = raw.trim().lowercase()
+            canonCache[k]?.let { return it }
+            val rec = OverlayService.resolveRecommendedMovesForSpecies(raw, normLeague)
+            val res = rec?.name ?: raw.trim()
+            canonCache[k] = res
+            return res
+        }
 
         for (log in battleLogs) {
             if (!OverlayService.normalizeLeagueKeyStatic(log.league).equals(normLeague, ignoreCase = true)) continue
@@ -190,8 +209,7 @@ object TempoSynthesisEngine {
 
             val uniqueCanon = ArrayList<String>(3)
             for (rawOpp in opps) {
-                val rec = OverlayService.resolveRecommendedMovesForSpecies(rawOpp, normLeague)
-                val canon = rec?.name ?: rawOpp
+                val canon = resolveCanon(rawOpp)
                 if (!uniqueCanon.contains(canon)) uniqueCanon.add(canon)
             }
             for (i in uniqueCanon.indices) {
@@ -201,6 +219,35 @@ object TempoSynthesisEngine {
                     val key = if (a <= b) "$a||$b" else "$b||$a"
                     pairWeights[key] = (pairWeights[key] ?: 0.0) + w
                 }
+            }
+        }
+
+        if (coachBacklinePriors != null) {
+            var telemetryMass = 0.0
+            fun addPriorPair(rawA: String, rawB: String, pw: Double) {
+                if (rawA.isBlank() || rawB.isBlank() || pw <= 0.0) return
+                val ca = resolveCanon(rawA)
+                val cb = resolveCanon(rawB)
+                if (ca.isBlank() || cb.isBlank() || ca == cb) return
+                val key = if (ca <= cb) "$ca||$cb" else "$cb||$ca"
+                pairWeights[key] = (pairWeights[key] ?: 0.0) + pw
+                telemetryMass += pw
+            }
+            for ((leadKey, entries) in coachBacklinePriors.byLead) {
+                for (e in entries) addPriorPair(leadKey, e.sp, e.w * max(1, e.n) * 0.28)
+            }
+            for ((pairKey, entries) in coachBacklinePriors.byPair) {
+                val parts = pairKey.split("|")
+                val lKey = parts.getOrNull(0).orEmpty()
+                val sKey = parts.getOrNull(1).orEmpty()
+                for (e in entries) {
+                    val pw = e.w * max(1, e.n) * 0.25
+                    if (lKey.isNotBlank()) addPriorPair(lKey, e.sp, pw)
+                    if (sKey.isNotBlank()) addPriorPair(sKey, e.sp, pw)
+                }
+            }
+            if (telemetryMass > 0.0) {
+                nEff += min(22.0, coachBacklinePriors.battles * 0.22)
             }
         }
 
@@ -391,7 +438,8 @@ object TempoSynthesisEngine {
             league = normLeague,
             metaTargets = input.metaTargets,
             battleLogs = input.battleLogs,
-            activeUserElo = input.activeUserElo
+            activeUserElo = input.activeUserElo,
+            coachBacklinePriors = input.coachBacklinePriors
         )
 
         val oppScaledMap = LinkedHashMap<String, Pair<TeamMember, Boolean>>()
@@ -423,16 +471,22 @@ object TempoSynthesisEngine {
             val dex = getCanonicalDex(rec.name, rec)
             val plusMoveName = if (isMega) OverlayService.resolveMegaPlusMoveStatic(rec.name, normLeague, input.prefs) else null
 
+            val ownedMatches = if (input.builtRoster.isNotEmpty()) {
+                IvMatrixEngine.findMatchingBuiltPokemon(input.builtRoster, rec.name, normLeague)
+            } else emptyList()
+            val bestOwned = ownedMatches.maxWithOrNull(compareBy<BuiltPokemonEntry> { it.cp }.thenBy { it.updatedAt })
+
             val scaledStd = OverlayService.resolveMegaScaledMemberStatic(
                 TeamMember(
                     name = rec.name,
-                    cp = rec.defaultCp,
+                    cp = if (bestOwned != null && tempoCfg.cpCap < 10000) bestOwned.cp else rec.defaultCp,
                     fastMove = rec.defaultFastMove,
                     chargedMove1 = rec.chargedMove1,
                     chargedMove2 = rec.chargedMove2,
-                    ivs = if (tempoCfg.isMasterLeague) "15/15/15" else null,
+                    ivs = bestOwned?.ivs ?: if (tempoCfg.isMasterLeague) "15/15/15" else null,
                     plusMoveLevel = if (plusMoveName != null) 4 else null,
-                    isBestBuddy = false
+                    isBestBuddy = false,
+                    builtPokemonId = bestOwned?.id
                 ),
                 normLeague,
                 useRaidHundoMegaIv = input.useRaidHundoMegaIv,
@@ -441,41 +495,162 @@ object TempoSynthesisEngine {
             if (tempoCfg.cpCap < 10000 && scaledStd.cp > tempoCfg.cpCap) continue
             if (tempoCfg.cpCap < 10000 && scaledStd.cp < (tempoCfg.cpCap * 0.72).toInt()) continue
 
-            val variants = ArrayList<Triple<String, Triple<String, String, String>, Boolean>>(3)
-            variants.add(Triple("std", Triple(scaledStd.fastMove, scaledStd.chargedMove1, scaledStd.chargedMove2), false))
-
-            // GUARDRAIL #2: Strictly gate alt movesets in Stage 1 candidate expansion
-            if (allowAltMovesets) {
-                val (fastPool, chargedPool) = OverlayService.getAvailableMovePoolForSpeciesStatic(rec.name, normLeague)
-                val seen = HashSet<String>()
-                seen.add("${scaledStd.fastMove}|${scaledStd.chargedMove1}|${scaledStd.chargedMove2}".lowercase())
-                var altAdded = 0
-                for (altFast in fastPool.take(2)) {
-                    if (altAdded >= 2) break
-                    if (!altFast.equals(scaledStd.fastMove, ignoreCase = true)) {
-                        val sig = "$altFast|${scaledStd.chargedMove1}|${scaledStd.chargedMove2}".lowercase()
-                        if (seen.add(sig)) {
-                            variants.add(Triple("altF${altAdded + 1}", Triple(altFast, scaledStd.chargedMove1, scaledStd.chargedMove2), true))
-                            altAdded++
-                        }
-                    }
-                }
-                for (altC in chargedPool.take(4)) {
-                    if (altAdded >= 2) break
-                    if (!altC.equals(scaledStd.chargedMove1, ignoreCase = true) && !altC.equals(scaledStd.chargedMove2, ignoreCase = true)) {
-                        val sig = "${scaledStd.fastMove}|${scaledStd.chargedMove1}|$altC".lowercase()
-                        if (seen.add(sig)) {
-                            variants.add(Triple("altC${altAdded + 1}", Triple(scaledStd.fastMove, scaledStd.chargedMove1, altC), true))
-                            altAdded++
-                        }
+            val (fastPool, chargedPool) = OverlayService.getAvailableMovePoolForSpeciesStatic(rec.name, normLeague)
+            val stdLegacyMoves = listOf(scaledStd.fastMove, scaledStd.chargedMove1, scaledStd.chargedMove2)
+                .filter { OverlayService.isSpeciesLegacyOrSpecialMoveStatic(rec.name, it) }
+                .map { it.replace("*", "").trim().lowercase() }
+            val ownsAllStdLegacy = stdLegacyMoves.isEmpty() || bestOwned == null || stdLegacyMoves.all { lm ->
+                ownedMatches.any { om ->
+                    listOf(om.fastMove, om.chargedMove1, om.chargedMove2).any { m ->
+                        m.replace("*", "").trim().lowercase() == lm
                     }
                 }
             }
 
+            var baselineFast = scaledStd.fastMove
+            var baselineC1 = scaledStd.chargedMove1
+            var baselineC2 = scaledStd.chargedMove2
+            val baselineBuiltId = bestOwned?.id
+
+            if (!ownsAllStdLegacy && bestOwned != null) {
+                val nonLegFast = fastPool.firstOrNull { !OverlayService.isSpeciesLegacyOrSpecialMoveStatic(rec.name, it) }
+                    ?: (if (!OverlayService.isSpeciesLegacyOrSpecialMoveStatic(rec.name, scaledStd.fastMove)) scaledStd.fastMove else fastPool.firstOrNull())
+                    ?: scaledStd.fastMove
+                val nonLegCharged = chargedPool.filter { !OverlayService.isSpeciesLegacyOrSpecialMoveStatic(rec.name, it) }
+                    .map { cm -> cm to OverlayService.resolveChargedMoveStatsStatic(cm, rec.types.firstOrNull() ?: "normal") }
+                val nonLegBait = nonLegCharged
+                    .minWithOrNull(compareBy<Pair<String, OverlayService.Companion.MoveStats>> { it.second.energyCost }.thenByDescending { it.second.power })
+                    ?.first
+                    ?: (if (!OverlayService.isSpeciesLegacyOrSpecialMoveStatic(rec.name, scaledStd.chargedMove1)) scaledStd.chargedMove1 else scaledStd.chargedMove2)
+                val nonLegNuke = nonLegCharged
+                    .filter { !it.first.equals(nonLegBait, ignoreCase = true) }
+                    .maxByOrNull { it.second.power.toDouble() / max(35, it.second.energyCost) }
+                    ?.first
+                    ?: nonLegBait
+                baselineFast = nonLegFast
+                baselineC1 = nonLegBait
+                baselineC2 = nonLegNuke
+            }
+
+            data class VariantSpec(
+                val suffix: String,
+                val fast: String,
+                val c1: String,
+                val c2: String,
+                val isAlt: Boolean,
+                val isSpiceTech: Boolean,
+                val isLegacyUpgrade: Boolean,
+                val builtId: String?
+            )
+            val variants = ArrayList<VariantSpec>(5)
+            variants.add(VariantSpec("std", baselineFast, baselineC1, baselineC2, false, false, false, baselineBuiltId))
+            if (!ownsAllStdLegacy && bestOwned != null) {
+                variants.add(VariantSpec("leg-upg", scaledStd.fastMove, scaledStd.chargedMove1, scaledStd.chargedMove2, false, false, true, null))
+            }
+
+            // GUARDRAIL #2: Strictly gate alt movesets in Stage 1 candidate expansion
+            if (allowAltMovesets) {
+                val seen = HashSet<String>()
+                for (vs in variants) seen.add("${vs.fast}|${vs.c1}|${vs.c2}".lowercase())
+                val defType = rec.types.firstOrNull() ?: "normal"
+                val c1Stats = OverlayService.resolveChargedMoveStatsStatic(baselineC1, defType)
+                val c2Stats = OverlayService.resolveChargedMoveStatsStatic(baselineC2, defType)
+                var altAdded = 0
+
+                for (altFast in fastPool.take(2)) {
+                    if (altAdded >= 1) break
+                    if (!altFast.equals(baselineFast, ignoreCase = true)) {
+                        val sig = "$altFast|$baselineC1|$baselineC2".lowercase()
+                        if (seen.add(sig)) {
+                            variants.add(VariantSpec("altF${altAdded + 1}", altFast, baselineC1, baselineC2, true, false, false, baselineBuiltId))
+                            altAdded++
+                        }
+                    }
+                }
+                val remCharged = chargedPool
+                    .filter { !it.equals(baselineC1, ignoreCase = true) && !it.equals(baselineC2, ignoreCase = true) }
+                    .map { cm -> cm to OverlayService.resolveChargedMoveStatsStatic(cm, defType) }
+                    .sortedWith(
+                        compareByDescending<Pair<String, OverlayService.Companion.MoveStats>> {
+                            if (!it.second.type.equals(c1Stats.type, true) && !it.second.type.equals(c2Stats.type, true)) 1 else 0
+                        }.thenByDescending { it.second.power.toDouble() / max(35, it.second.energyCost) }
+                    )
+                val c1IsLegacy = OverlayService.isSpeciesLegacyOrSpecialMoveStatic(rec.name, baselineC1)
+                val c2IsLegacy = OverlayService.isSpeciesLegacyOrSpecialMoveStatic(rec.name, baselineC2)
+                val c1Energy = if (c1Stats.energyCost > 0) c1Stats.energyCost else 50
+                val c2Energy = if (c2Stats.energyCost > 0) c2Stats.energyCost else 50
+                for ((altC, altCStats) in remCharged.take(3)) {
+                    if (altAdded >= 3) break
+                    val altEnergy = if (altCStats.energyCost > 0) altCStats.energyCost else 50
+                    val replaceSlot2 = when {
+                        c1IsLegacy && !c2IsLegacy -> !(altEnergy <= 45 && c1Energy >= 55 && c2Energy >= 55)
+                        c2IsLegacy && !c1IsLegacy -> c1Energy <= 45 && altEnergy >= 55
+                        else -> c2Energy >= c1Energy
+                    }
+                    val nextC1 = if (replaceSlot2) baselineC1 else altC
+                    val nextC2 = if (replaceSlot2) altC else baselineC2
+                    val sig = "$baselineFast|$nextC1|$nextC2".lowercase()
+                    if (seen.add(sig)) {
+                        variants.add(VariantSpec("altC${altAdded + 1}", baselineFast, nextC1, nextC2, true, false, false, baselineBuiltId))
+                        altAdded++
+                    }
+                }
+
+                // 2-move non-legacy surprise coverage pair (e.g., Aqua Tail + Fire Blast, Iron Head + Outrage) for #5 Spice
+                val nonLegPool = chargedPool
+                    .filter { !OverlayService.isSpeciesLegacyOrSpecialMoveStatic(rec.name, it) }
+                    .map { cm -> cm to OverlayService.resolveChargedMoveStatsStatic(cm, defType) }
+                val offBaselineNonLeg = nonLegPool
+                    .filter { !it.first.equals(baselineC1, true) && !it.first.equals(baselineC2, true) }
+                    .sortedWith(
+                        compareByDescending<Pair<String, OverlayService.Companion.MoveStats>> {
+                            if (!it.second.type.equals(c1Stats.type, true) && !it.second.type.equals(c2Stats.type, true)) 1 else 0
+                        }.thenByDescending { it.second.power.toDouble() / max(35, if (it.second.energyCost > 0) it.second.energyCost else 50) }
+                    )
+                val closerSearchPool = if (offBaselineNonLeg.isNotEmpty()) offBaselineNonLeg else nonLegPool
+                for ((closerName, closerStats) in closerSearchPool) {
+                    val baitCandidates = nonLegPool
+                        .filter {
+                            !it.first.equals(closerName, true) &&
+                                !it.second.type.equals(closerStats.type, true) &&
+                                (if (it.second.energyCost > 0) it.second.energyCost else 50) <= 55
+                        }
+                        .sortedByDescending { pair ->
+                            val eCost = if (pair.second.energyCost > 0) pair.second.energyCost else 50
+                            val hasStab = if (rec.types.any { it.equals(pair.second.type, true) }) 0.30 else 0.0
+                            hasStab + (55 - eCost) * 0.025 + (pair.second.power.toDouble() / max(35, eCost)) * 0.35
+                        }
+                    var addedSpiceTech = false
+                    for ((baitName, _) in baitCandidates) {
+                        val sig = "$baselineFast|$baitName|$closerName".lowercase()
+                        val revSig = "$baselineFast|$closerName|$baitName".lowercase()
+                        if (!seen.contains(sig) && !seen.contains(revSig)) {
+                            seen.add(sig)
+                            variants.add(VariantSpec("spiceTech", baselineFast, baitName, closerName, true, true, false, baselineBuiltId))
+                            addedSpiceTech = true
+                            break
+                        }
+                    }
+                    if (addedSpiceTech) break
+                }
+            }
+
+            val baseLegacySet = listOf(baselineFast, baselineC1, baselineC2)
+                .filter { OverlayService.isSpeciesLegacyOrSpecialMoveStatic(rec.name, it) }
+                .map { it.replace("*", "").trim().lowercase() }
+            fun hasHeavyDebuff(m1: String, m2: String): Boolean = listOf(m1, m2).any { mn ->
+                val bf = OverlayService.resolveMoveBuffEffectStatic(mn)
+                bf.chance >= 0.5 && (bf.selfAtkDelta <= -2 || bf.selfDefDelta <= -2)
+            }
+            val baseHadHeavyDebuff = hasHeavyDebuff(baselineC1, baselineC2)
+            val speciesVarNodes = ArrayList<Stage1CandidateNode>(variants.size)
+
             val effStats = OverlayService.computeEffectiveCombatStats(rec, normLeague, scaledStd.cp, scaledStd.ivs, false)
-            for ((_, moveTriple, isAlt) in variants) {
-                val (fMove, c1, c2) = moveTriple
-                val memberVar = scaledStd.copy(fastMove = fMove, chargedMove1 = c1, chargedMove2 = c2)
+            for (v in variants) {
+                val fMove = v.fast
+                val c1 = v.c1
+                val c2 = v.c2
+                val memberVar = scaledStd.copy(fastMove = fMove, chargedMove1 = c1, chargedMove2 = c2, builtPokemonId = v.builtId)
                 val statsWithMoves = effStats.copy(
                     defaultFastMove = fMove,
                     fastTurns = OverlayService.resolveFastTurnsStatic(fMove, effStats.fastTurns),
@@ -535,7 +710,11 @@ object TempoSynthesisEngine {
                     else -> SpeciesMetaTier.SPICE
                 }
 
-                expanded.add(
+                val vLowSet = setOf(fMove, c1, c2).map { it.replace("*", "").trim().lowercase() }.toSet()
+                val dropsLegacy = !v.isLegacyUpgrade && baseLegacySet.any { !vLowSet.contains(it) }
+                val addsDebuff = !baseHadHeavyDebuff && hasHeavyDebuff(c1, c2)
+
+                speciesVarNodes.add(
                     Stage1CandidateNode(
                         id = "${rec.name}#$fMove/$c1/$c2",
                         name = rec.name,
@@ -543,12 +722,19 @@ object TempoSynthesisEngine {
                         dex = dex,
                         isMega = isMega,
                         isShadow = isShadow,
-                        isAltMoveset = isAlt,
+                        isAltMoveset = v.isAlt,
+                        isSpiceTechMoveset = v.isSpiceTech,
+                        dropsLegacyMove = dropsLegacy,
+                        addsHeavySelfDebuff = addsDebuff,
+                        deltaEvVsStd = 0.0,
+                        maxCounterFlipGain = 0,
+                        builtPokemonId = v.builtId,
+                        isLegacyUpgradeTarget = v.isLegacyUpgrade,
                         metaRank = metaRank,
                         metaTier = metaTier,
-                        standardFastMove = scaledStd.fastMove,
-                        standardCharged1 = scaledStd.chargedMove1,
-                        standardCharged2 = scaledStd.chargedMove2,
+                        standardFastMove = baselineFast,
+                        standardCharged1 = baselineC1,
+                        standardCharged2 = baselineC2,
                         member = memberVar,
                         stats = statsWithMoves,
                         plusMoveName = plusMoveName,
@@ -566,12 +752,32 @@ object TempoSynthesisEngine {
                     )
                 )
             }
+            val stdRef = speciesVarNodes.firstOrNull()
+            if (stdRef != null) {
+                val top25Meta = input.metaTargets.take(25)
+                for (vn in speciesVarNodes) {
+                    if (vn !== stdRef) {
+                        vn.deltaEvVsStd = vn.metaEv1v1 - stdRef.metaEv1v1
+                        var maxFlip = 0
+                        for (tgt in top25Meta) {
+                            val sr = stdRef.ratingsByTarget[tgt.name] ?: continue
+                            val vr = vn.ratingsByTarget[tgt.name] ?: continue
+                            if (sr.r11 < 520 || sr.r00 < 520) {
+                                val g = max(vr.r00 - sr.r00, vr.r11 - sr.r11)
+                                if (g > maxFlip) maxFlip = g
+                            }
+                        }
+                        vn.maxCounterFlipGain = maxFlip
+                    }
+                    expanded.add(vn)
+                }
+            }
         }
 
         val keepMap = LinkedHashMap<String, Stage1CandidateNode>()
         val featSet = input.featuredPokemon.map { it.lowercase() }.toSet()
         for (n in expanded) {
-            if (featSet.contains(n.name.lowercase()) && !n.isAltMoveset) keepMap[n.id] = n
+            if (featSet.contains(n.name.lowercase()) && !n.isAltMoveset && !n.isLegacyUpgradeTarget) keepMap[n.id] = n
         }
 
         val stapleBudget = min(poolCap, if (isMl) 28 else 45)
@@ -579,7 +785,7 @@ object TempoSynthesisEngine {
         var stapleRetained = 0
         val seenStapleBase = HashSet<String>()
         for (n in byEvAll) {
-            if (n.metaTier != SpeciesMetaTier.STAPLE || n.isAltMoveset) continue
+            if (n.metaTier != SpeciesMetaTier.STAPLE || n.isAltMoveset || n.isLegacyUpgradeTarget) continue
             if (seenStapleBase.add(n.baseKey)) {
                 keepMap[n.id] = n
                 stapleRetained++
@@ -589,12 +795,12 @@ object TempoSynthesisEngine {
 
         val offMetaPoolCap = max(4, ceil(poolCap * 0.22).toInt())
         val spicePoolCap = max(2, ceil(poolCap * 0.15).toInt())
-        var offMetaCount = keepMap.values.count { it.metaTier != SpeciesMetaTier.STAPLE && !it.isAltMoveset }
-        var spiceCount = keepMap.values.count { it.metaTier == SpeciesMetaTier.SPICE && !it.isAltMoveset }
+        var offMetaCount = keepMap.values.count { it.metaTier != SpeciesMetaTier.STAPLE && !it.isAltMoveset && !it.isLegacyUpgradeTarget }
+        var spiceCount = keepMap.values.count { it.metaTier == SpeciesMetaTier.SPICE && !it.isAltMoveset && !it.isLegacyUpgradeTarget }
         val byCb = expanded.sortedByDescending { it.sCb }
         for (n in byCb) {
             if (keepMap.size >= poolCap || offMetaCount >= offMetaPoolCap) break
-            if (keepMap.containsKey(n.id) || n.isAltMoveset || n.metaTier == SpeciesMetaTier.STAPLE) continue
+            if (keepMap.containsKey(n.id) || n.isAltMoveset || n.isLegacyUpgradeTarget || n.metaTier == SpeciesMetaTier.STAPLE) continue
             if (n.metaTier == SpeciesMetaTier.SPICE && spiceCount >= spicePoolCap) continue
             keepMap[n.id] = n
             offMetaCount++
@@ -602,8 +808,8 @@ object TempoSynthesisEngine {
         }
         for (n in byEvAll) {
             if (keepMap.size >= poolCap) break
-            if (keepMap.containsKey(n.id)) continue
-            if (!n.isAltMoveset && n.metaTier != SpeciesMetaTier.STAPLE) {
+            if (keepMap.containsKey(n.id) || n.isAltMoveset || n.isLegacyUpgradeTarget) continue
+            if (n.metaTier != SpeciesMetaTier.STAPLE) {
                 if (offMetaCount >= offMetaPoolCap) continue
                 if (n.metaTier == SpeciesMetaTier.SPICE && spiceCount >= spicePoolCap) continue
                 offMetaCount++
@@ -611,9 +817,21 @@ object TempoSynthesisEngine {
             }
             keepMap[n.id] = n
         }
-        for (n in byEvAll) {
-            if (keepMap.size >= poolCap) break
-            keepMap.putIfAbsent(n.id, n)
+        if (allowAltMovesets || expanded.any { it.isLegacyUpgradeTarget }) {
+            val keptBases = keepMap.values.map { it.baseKey }.toSet()
+            for (bKey in keptBases) {
+                val vars = expanded.filter { it.baseKey == bKey && (it.isAltMoveset || it.isLegacyUpgradeTarget) }
+                vars.firstOrNull { it.isLegacyUpgradeTarget }?.let { keepMap[it.id] = it }
+                val bestStyle = vars.filter { it.isAltMoveset && !it.isSpiceTechMoveset && isVariantEligibleForSlot(it, TempoSlotKind.PACE) }
+                    .maxByOrNull { it.deltaEvVsStd }
+                if (bestStyle != null) keepMap[bestStyle.id] = bestStyle
+                val bestSpice = vars.filter { it.isAltMoveset && it !== bestStyle && isVariantEligibleForSlot(it, TempoSlotKind.SPICE) }
+                    .maxWithOrNull(compareBy<Stage1CandidateNode> { it.maxCounterFlipGain }.thenBy { it.deltaEvVsStd })
+                if (bestSpice != null) keepMap[bestSpice.id] = bestSpice
+                val bestCovAlt = vars.filter { it.isAltMoveset && it !== bestStyle && it !== bestSpice && (it.isSpiceTechMoveset || isVariantEligibleForSlot(it, TempoSlotKind.SPICE)) }
+                    .maxWithOrNull(compareBy<Stage1CandidateNode> { it.maxCounterFlipGain }.thenBy { it.deltaEvVsStd })
+                if (bestCovAlt != null) keepMap[bestCovAlt.id] = bestCovAlt
+            }
         }
 
         val pruned = keepMap.values.toList()
@@ -701,20 +919,55 @@ object TempoSynthesisEngine {
         return false
     }
 
+    fun isVariantEligibleForSlot(
+        node: Stage1CandidateNode,
+        slotKind: TempoSlotKind
+    ): Boolean {
+        if (node.isLegacyUpgradeTarget) {
+            return slotKind == TempoSlotKind.BEST_OVERALL && node.deltaEvVsStd >= 25.0
+        }
+        if (!node.isAltMoveset) return true
+        val debuffTax = if (node.addsHeavySelfDebuff) 8.0 else 0.0
+        if (slotKind == TempoSlotKind.BEST_OVERALL) {
+            val req = (if (node.dropsLegacyMove) 30.0 else 15.0) + debuffTax
+            return node.deltaEvVsStd >= req
+        }
+        if (slotKind == TempoSlotKind.SPICE) {
+            val minSpiceEv = if (node.isSpiceTechMoveset && node.dropsLegacyMove) -35.0 else -20.0
+            return (node.maxCounterFlipGain >= 65 || node.deltaEvVsStd >= 4.0) && node.deltaEvVsStd >= minSpiceEv
+        }
+        val styleReq = (if (node.dropsLegacyMove) 25.0 else 12.0) + debuffTax
+        if (node.deltaEvVsStd >= styleReq) return true
+        if (!node.dropsLegacyMove && !node.addsHeavySelfDebuff && node.deltaEvVsStd >= 8.0 && node.maxCounterFlipGain >= 100) {
+            return true
+        }
+        return false
+    }
+
     fun isValidDuoStructure(
         core1: Stage1CandidateNode,
         pivot: Stage1CandidateNode,
         core2: Stage1CandidateNode,
-        targets: List<MetaTargetWeight>
+        targets: List<MetaTargetWeight>,
+        isMonotypeCup: Boolean = false
     ): Boolean {
+        if (sharedWeaknessesList(core1, core2).isNotEmpty()) return false
         val top20 = targets.take(20)
         var c1Losses = 0
         var c1Cov = 0
         var c2Losses = 0
         var c2Cov = 0
+        val weakPts = ArrayList<Int>(top20.size)
+        val pivotRatings = ArrayList<Int>(top20.size)
+        var pivotHardWalls = 0
+
         for (t in top20) {
             val r1 = getPairRating(core1, t.name, 1, 1)
             val r2 = getPairRating(core2, t.name, 1, 1)
+            val rP = getPairRating(pivot, t.name, 1, 1)
+            pivotRatings.add(rP)
+            if (rP < 365) pivotHardWalls++
+            if (r1 < 475 || max(r1, r2) < 510) weakPts.add(rP)
             if (r1 < 485) {
                 c1Losses++
                 if (r2 >= 515) c1Cov++
@@ -734,7 +987,38 @@ object TempoSynthesisEngine {
         val shP1 = sharedWeaknessesList(pivot, core1)
         val shP2 = sharedWeaknessesList(pivot, core2)
         if (shP1.any { shP2.contains(it) }) return false
-        return shP1.isEmpty() || shP2.isEmpty()
+        if (!isMonotypeCup && shP1.isNotEmpty()) return false
+        if (weakPts.isNotEmpty() && weakPts.average() < 485.0) return false
+        if (pivotRatings.isNotEmpty()) {
+            pivotRatings.sort()
+            val p15 = pivotRatings[(pivotRatings.size * 0.15).toInt().coerceIn(0, pivotRatings.lastIndex)]
+            if (p15 < 385) return false
+            if (pivotHardWalls > ceil(top20.size * 0.20).toInt()) return false
+        }
+        return true
+    }
+
+    private fun computeDuoSafeSwapNeutralityBonus(
+        core1: Stage1CandidateNode,
+        pivot: Stage1CandidateNode,
+        core2: Stage1CandidateNode,
+        targets: List<MetaTargetWeight>
+    ): Double {
+        val top20 = targets.take(20)
+        if (top20.isEmpty()) return 0.0
+        val pivotRatings = ArrayList<Int>(top20.size)
+        val weakPts = ArrayList<Int>(top20.size)
+        for (t in top20) {
+            val r1 = getPairRating(core1, t.name, 1, 1)
+            val r2 = getPairRating(core2, t.name, 1, 1)
+            val rP = getPairRating(pivot, t.name, 1, 1)
+            pivotRatings.add(rP)
+            if (r1 < 475 || max(r1, r2) < 510) weakPts.add(rP)
+        }
+        pivotRatings.sort()
+        val p15 = pivotRatings[(pivotRatings.size * 0.15).toInt().coerceIn(0, pivotRatings.lastIndex)]
+        val weakAvg = if (weakPts.isNotEmpty()) weakPts.average() else pivot.metaEv1v1
+        return (p15 - 400) * 0.12 + (weakAvg - 500.0) * 0.08 + pivot.zPace * 14.0
     }
 
     fun synthesizeStage1Shortlists(input: Stage1SynthesisInput): Stage1SynthesisOutput {
@@ -754,22 +1038,34 @@ object TempoSynthesisEngine {
         fun isFeatNode(n: Stage1CandidateNode): Boolean =
             featuredLower.any { f -> n.name.lowercase() == f || n.baseKey == f }
 
-        val chosenSpeciesNodes = ArrayList<Stage1CandidateNode>(48)
+        val chosenSpeciesNodes = ArrayList<Stage1CandidateNode>(68)
         val addedBaseKeys = HashSet<String>()
         fun addSpeciesGroup(stdNode: Stage1CandidateNode) {
             addedBaseKeys.add(stdNode.baseKey)
             chosenSpeciesNodes.add(stdNode)
-            if (chosenSpeciesNodes.size < 48) {
-                nodes.filter { it.baseKey == stdNode.baseKey && it.isAltMoveset }
-                    .maxByOrNull { it.metaEv1v1 }
-                    ?.let { chosenSpeciesNodes.add(it) }
+            val spVars = nodes.filter { it.baseKey == stdNode.baseKey && it !== stdNode }
+            val bestUpg = spVars.firstOrNull { it.isLegacyUpgradeTarget && it.deltaEvVsStd >= 25.0 }
+            if (bestUpg != null && chosenSpeciesNodes.size < 68) {
+                chosenSpeciesNodes.add(bestUpg)
+            }
+            val bestStyleAlt = spVars
+                .filter { it.isAltMoveset && !it.isSpiceTechMoveset && isVariantEligibleForSlot(it, TempoSlotKind.PACE) }
+                .maxByOrNull { it.deltaEvVsStd }
+            if (bestStyleAlt != null && chosenSpeciesNodes.size < 68) {
+                chosenSpeciesNodes.add(bestStyleAlt)
+            }
+            val bestSpiceAlt = spVars
+                .filter { it !== bestStyleAlt && isVariantEligibleForSlot(it, TempoSlotKind.SPICE) }
+                .maxWithOrNull(compareBy<Stage1CandidateNode> { it.maxCounterFlipGain }.thenBy { it.deltaEvVsStd })
+            if (bestSpiceAlt != null && chosenSpeciesNodes.size < 68) {
+                chosenSpeciesNodes.add(bestSpiceAlt)
             }
         }
-        for (n in nodes.filter { !it.isAltMoveset && isFeatNode(it) }) {
+        for (n in nodes.filter { !it.isAltMoveset && !it.isLegacyUpgradeTarget && isFeatNode(it) }) {
             if (!addedBaseKeys.contains(n.baseKey)) addSpeciesGroup(n)
         }
         var stapleAdded = 0
-        for (n in nodes.filter { !it.isAltMoveset && it.metaTier == SpeciesMetaTier.STAPLE }
+        for (n in nodes.filter { !it.isAltMoveset && !it.isLegacyUpgradeTarget && it.metaTier == SpeciesMetaTier.STAPLE }
             .sortedWith(compareBy<Stage1CandidateNode> { it.metaRank }.thenByDescending { it.metaEv1v1 })) {
             if (stapleAdded >= 28) break
             if (!addedBaseKeys.contains(n.baseKey)) {
@@ -778,7 +1074,7 @@ object TempoSynthesisEngine {
             }
         }
         var offMetaAdded = 0
-        for (n in nodes.filter { !it.isAltMoveset && it.metaTier != SpeciesMetaTier.STAPLE }
+        for (n in nodes.filter { !it.isAltMoveset && !it.isLegacyUpgradeTarget && it.metaTier != SpeciesMetaTier.STAPLE }
             .sortedByDescending { it.sCb }) {
             if (offMetaAdded >= 10 || addedBaseKeys.size >= 38) break
             if (!addedBaseKeys.contains(n.baseKey)) {
@@ -786,8 +1082,15 @@ object TempoSynthesisEngine {
                 offMetaAdded++
             }
         }
-        val topNodes = chosenSpeciesNodes.take(48)
+        val topNodes = chosenSpeciesNodes.take(68)
         val allTargets = input.metaTargets.take(25)
+        val typeDom = HashMap<String, Int>()
+        for (n in topNodes) {
+            if (n.isAltMoveset || n.isLegacyUpgradeTarget) continue
+            for (tp in n.types) typeDom[tp] = (typeDom[tp] ?: 0) + 1
+        }
+        val uniqueSpeciesCnt = max(1, addedBaseKeys.size)
+        val isMonotypeCup = typeDom.values.any { it.toDouble() / uniqueSpeciesCnt > 0.70 }
 
         val buckets = LinkedHashMap<String, MutableMap<TempoSlotKind, MutableList<Stage1ShortlistTrio>>>()
         for (arch in archetypes) {
@@ -819,6 +1122,7 @@ object TempoSynthesisEngine {
 
                     val nonFeatOffMeta = triple.count { !isFeatNode(it) && it.metaTier != SpeciesMetaTier.STAPLE }
                     val nonFeatSpice = triple.count { !isFeatNode(it) && it.metaTier == SpeciesMetaTier.SPICE }
+                    val hasSpiceTechVar = triple.any { it.isSpiceTechMoveset || (it.isAltMoveset && !isVariantEligibleForSlot(it, TempoSlotKind.BEST_OVERALL)) }
                     if (nonFeatOffMeta > 2) continue
 
                     val zBeatTrio = (a.zBeat + b.zBeat + c.zBeat) / 3.0
@@ -882,8 +1186,9 @@ object TempoSynthesisEngine {
                                 var bestS = -1e9
                                 for ((pivC, o1, o2) in perms) {
                                     val (c1, c2) = if (o1.metaEv1v1 >= o2.metaEv1v1) o1 to o2 else o2 to o1
-                                    if (isValidDuoStructure(c1, pivC, c2, allTargets)) {
-                                        val s = c1.metaEv1v1 + 0.35 * c2.metaEv1v1 + 0.2 * pivC.metaEv1v1
+                                    if (isValidDuoStructure(c1, pivC, c2, allTargets, isMonotypeCup)) {
+                                        val s = c1.metaEv1v1 + 0.35 * c2.metaEv1v1 + 0.2 * pivC.metaEv1v1 +
+                                            computeDuoSafeSwapNeutralityBonus(c1, pivC, c2, allTargets)
                                         if (s > bestS) {
                                             bestS = s
                                             chosenOrder = Triple(c1, pivC, c2)
@@ -898,17 +1203,19 @@ object TempoSynthesisEngine {
                         val back2 = order.third
 
                         for (tempoSlot in slots) {
+                            if (!triple.all { isVariantEligibleForSlot(it, tempoSlot) }) continue
                             if (tempoSlot == TempoSlotKind.SPICE) {
-                                if (nonFeatOffMeta < 1 || nonFeatOffMeta > 2) continue
+                                if (!hasSpiceTechVar && (nonFeatOffMeta < 1 || nonFeatOffMeta > 2)) continue
                             } else {
                                 if (nonFeatSpice > 0 || nonFeatOffMeta > 1) continue
                             }
+                            val spiceBoost = if (triple.any { it.isSpiceTechMoveset }) 16.0 else 0.0
                             val sc = when (tempoSlot) {
                                 TempoSlotKind.BEST_OVERALL -> baseScore
                                 TempoSlotKind.BEATDOWN -> baseScore + 95.0 * zBeatTrio
                                 TempoSlotKind.PACE -> baseScore + 95.0 * zPaceTrio
                                 TempoSlotKind.BULK -> baseScore + 95.0 * zBulkTrio
-                                TempoSlotKind.SPICE -> 0.55 * baseScore + 0.45 * sCbTrio + (if (nonFeatOffMeta == 2) 45.0 else 0.0)
+                                TempoSlotKind.SPICE -> 0.55 * baseScore + 0.45 * sCbTrio + (if (nonFeatOffMeta == 2) 45.0 else 0.0) + spiceBoost
                             }
                             val cand = Stage1ShortlistTrio(
                                 id = "$arch-${tempoSlot.name}-${leadNode.id}-${back1.id}-${back2.id}",

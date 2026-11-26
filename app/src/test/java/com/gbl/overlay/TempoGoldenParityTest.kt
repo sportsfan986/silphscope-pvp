@@ -176,7 +176,134 @@ class TempoGoldenParityTest {
         }
         val mlAll15 = mlPro.top5AbcTeams + mlPro.top5AbbTeams + mlPro.top5DuoTeams
         val unorderedMl = mlAll15.map { opt -> opt.pokemon.map { it.name.lowercase() }.sorted().joinToString("|") }.toSet()
-        assertTrue("Expected >=12 unique unordered ML trios across 15 cards, got ${unorderedMl.size}", unorderedMl.size >= 12)
+        assertEquals("Expected 15/15 unique unordered ML trios across all archetypes, got ${unorderedMl.size}", 15, unorderedMl.size)
+
+        for (archTeams in listOf(mlPro.top5AbcTeams, mlPro.top5AbbTeams, mlPro.top5DuoTeams)) {
+            val pairCounts = HashMap<String, Int>()
+            for (card in archTeams) {
+                val names = card.pokemon.map { it.name.lowercase() }
+                for ((i, j) in listOf(0 to 1, 0 to 2, 1 to 2)) {
+                    val pk = if (names[i] <= names[j]) "${names[i]}|${names[j]}" else "${names[j]}|${names[i]}"
+                    val next = (pairCounts[pk] ?: 0) + 1
+                    pairCounts[pk] = next
+                    assertTrue("Pair $pk exceeded cap of 2 in ${card.archetype}: $next", next <= 2)
+                }
+                for (pb in card.leadPlaybook.orEmpty()) {
+                    assertTrue("Playbook note on ${card.id} vs ${pb.oppLead} must be non-empty", !pb.note.isNullOrBlank())
+                }
+            }
+        }
+        for (duo in mlPro.top5DuoTeams) {
+            val sh12 = weakSetOf(duo.pokemon[0].name, "MASTER LEAGUE").intersect(weakSetOf(duo.pokemon[1].name, "MASTER LEAGUE"))
+            val sh13 = weakSetOf(duo.pokemon[0].name, "MASTER LEAGUE").intersect(weakSetOf(duo.pokemon[2].name, "MASTER LEAGUE"))
+            assertTrue("DUO Lead/Pivot (${duo.pokemon[0].name}/${duo.pokemon[1].name}) must share 0 SE weaknesses", sh12.isEmpty())
+            assertTrue("DUO Outers (${duo.pokemon[0].name}/${duo.pokemon[2].name}) must share 0 SE weaknesses", sh13.isEmpty())
+        }
+    }
+
+    @Test
+    fun testV932DynamicSpacialRendBuiltRosterAndStayLockParity() {
+        val mlPalkia = OverlayService.generateAntiMetaTeamOptionsStatic(
+            league = "MASTER LEAGUE",
+            featuredPokemonNames = listOf("Palkia (Origin)"),
+            maxTeamsPerArchetype = 5,
+            allowAltMovesets = true
+        )
+        val bestPalkiaCard = mlPalkia.top5AbcTeams.first()
+        val palkiaSlot = bestPalkiaCard.pokemon.firstOrNull { it.name == "Palkia (Origin)" }
+        assertTrue("Featured Palkia (Origin) must appear in Best Overall ABC", palkiaSlot != null)
+        val chargedSet = setOf(palkiaSlot!!.chargedMove1.lowercase(), palkiaSlot.chargedMove2.lowercase())
+        assertTrue("ML #1 Palkia must keep Aqua Tail + Spacial Rend, got $chargedSet", chargedSet.contains("spacial rend") && chargedSet.contains("aqua tail"))
+
+        val mlMetaList = mlPalkia.top25MetaNames.mapIndexed { idx, name ->
+            val w = 1.0 / mlPalkia.top25MetaNames.size.coerceAtLeast(1)
+            TempoSynthesisEngine.MetaTargetWeight(name, w, w, w, w, idx + 1)
+        }
+        val (s1Nodes, _, _) = TempoSynthesisEngine.buildStage1CandidatePool(
+            TempoSynthesisEngine.Stage1SynthesisInput(
+                league = "MASTER LEAGUE",
+                isProOrVip = true,
+                featuredPokemon = listOf("Palkia (Origin)", "Necrozma (Dusk Mane)"),
+                metaTargets = mlMetaList
+            )
+        )
+        assertTrue(
+            "Stage 1 must dynamically expand Fire Blast surprise coverage on Palkia (Origin)",
+            s1Nodes.any { it.name == "Palkia (Origin)" && it.isAltMoveset && (it.member.chargedMove1.equals("Fire Blast", true) || it.member.chargedMove2.equals("Fire Blast", true)) }
+        )
+        assertTrue(
+            "Stage 1 must dynamically expand alt/tech coverage on Necrozma (Dusk Mane)",
+            s1Nodes.any { it.name == "Necrozma (Dusk Mane)" && it.isAltMoveset }
+        )
+
+        val dialgaNode = s1Nodes.firstOrNull { it.name == "Dialga (Origin)" && !it.isAltMoveset }
+        val metagrossNode = s1Nodes.firstOrNull { it.name == "Metagross" && !it.isAltMoveset }
+        val palkiaNode = s1Nodes.firstOrNull { it.name == "Palkia (Origin)" && !it.isAltMoveset }
+        if (dialgaNode != null && metagrossNode != null && palkiaNode != null) {
+            assertTrue("DUO must reject Dialga-O + Metagross ABA shared Ground weakness", !TempoSynthesisEngine.isValidDuoStructure(dialgaNode, metagrossNode, palkiaNode, mlMetaList, false))
+        }
+
+        val ownedNonLegPalkia = BuiltPokemonEntry(
+            id = "owned-palkia-no-sr",
+            speciesName = "Palkia (Origin)",
+            isShadow = false,
+            atkIv = 15, defIv = 14, staIv = 15,
+            ivs = "15/14/15",
+            league = "MASTER LEAGUE",
+            cpCap = 10000,
+            cp = 4660,
+            level = 50.0,
+            isBestBuddy = false,
+            fastMove = "Dragon Breath",
+            chargedMove1 = "Aqua Tail",
+            chargedMove2 = "Fire Blast"
+        )
+        val (builtNodes, _, _) = TempoSynthesisEngine.buildStage1CandidatePool(
+            TempoSynthesisEngine.Stage1SynthesisInput(
+                league = "MASTER LEAGUE",
+                isProOrVip = true,
+                featuredPokemon = listOf("Palkia (Origin)"),
+                metaTargets = mlMetaList,
+                builtRoster = listOf(ownedNonLegPalkia)
+            )
+        )
+        val ownedStd = builtNodes.firstOrNull { it.name == "Palkia (Origin)" && !it.isAltMoveset && !it.isLegacyUpgradeTarget }
+        val upgradeTarget = builtNodes.firstOrNull { it.name == "Palkia (Origin)" && it.isLegacyUpgradeTarget }
+        assertEquals("Owned non-legacy Palkia must bind builtPokemonId", ownedNonLegPalkia.id, ownedStd?.builtPokemonId)
+        assertTrue("Ideal Spacial Rend legacy upgrade target must be synthesized", upgradeTarget != null && (upgradeTarget.member.chargedMove1.equals("Spacial Rend", true) || upgradeTarget.member.chargedMove2.equals("Spacial Rend", true)))
+
+        val (gNodes, gCoreDist, _) = TempoSynthesisEngine.buildStage1CandidatePool(
+            TempoSynthesisEngine.Stage1SynthesisInput(
+                league = "MASTER LEAGUE",
+                isProOrVip = false,
+                featuredPokemon = listOf("Groudon", "Keldeo (Resolute)", "Necrozma (Dusk Mane)"),
+                metaTargets = mlMetaList
+            )
+        )
+        val gNode = gNodes.firstOrNull { it.name == "Groudon" }
+        val kNode = gNodes.firstOrNull { it.name == "Keldeo (Resolute)" }
+        val nNode = gNodes.firstOrNull { it.name == "Necrozma (Dusk Mane)" }
+        if (gNode != null && kNode != null && nNode != null) {
+            val deepRes = TempoTurnSimEngine.evaluateTrioDeepFogOfWar(
+                TempoSynthesisEngine.Stage1ShortlistTrio(
+                    id = "test-groudon-keldeo-dm",
+                    archetype = "ABC",
+                    tempoSlot = TempoSynthesisEngine.TempoSlotKind.BEST_OVERALL,
+                    league = "MASTER LEAGUE",
+                    slots = listOf(gNode, kNode, nNode),
+                    stage1Score = 600.0,
+                    zBeat = 0.5, zPace = 0.5, zBulk = 0.5,
+                    leadEv = gNode.metaEv1v1, swapEv = kNode.metaEv1v1, closerEv = nNode.metaEv1v1
+                ),
+                gCoreDist
+            )
+            for (row in deepRes.leadPlaybook) {
+                if (row.oppLead.contains("Zacian", true) || row.oppLead.contains("Ho-Oh", true)) {
+                    assertTrue("Winning/even Groudon lead vs ${row.oppLead} must never PIVOT into counter Keldeo-R", row.action != "PIVOT")
+                }
+                assertTrue("Playbook row vs ${row.oppLead} must include tactical note", !row.note.isNullOrBlank())
+            }
+        }
     }
 
     @Test
