@@ -93,8 +93,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "9.22"
-        const val APP_VERSION_CODE = 1922
+        const val APP_VERSION = "9.30"
+        const val APP_VERSION_CODE = 1930
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -2312,7 +2312,8 @@ class OverlayService : LifecycleService() {
             val rankingsUrl: String,
             val sheetTabAlias: String? = null,
             val lastSeenAt: Long = System.currentTimeMillis(),
-            val allowsMega: Boolean = false
+            val allowsMega: Boolean = false,
+            val requiresMega: Boolean = false
         )
 
         const val PREFS_KEY_V511_LEAGUE_REMAP_DONE = "gbl_v511_league_remap_done"
@@ -2821,7 +2822,11 @@ class OverlayService : LifecycleService() {
             val synergySummary: String = "",
             val combatMode: String = "gbl",
             val metaPoolMetrics: Map<String, MetaPoolBrSnapshot>? = null,
-            val customCoachingAdvice: String? = null
+            val customCoachingAdvice: String? = null,
+            val tempoSlot: String? = null,
+            val tempoBadge: String? = null,
+            val useRaidHundoMegaIv: Boolean? = null,
+            val leadPlaybook: List<LeadPlaybookEntry>? = null
         )
 
         data class SyncVaultPayload(
@@ -3998,7 +4003,11 @@ class OverlayService : LifecycleService() {
             val keyThreats: List<String> = emptyList(),
             val coreBreakers: List<String> = emptyList(),
             val altMovesetSlots: List<AntiMetaAltMovesetInfo> = emptyList(),
-            val synergySummary: String
+            val synergySummary: String,
+            val tempoSlot: String = "BEST_OVERALL",
+            val tempoBadge: String? = null,
+            val useRaidHundoMegaIv: Boolean = false,
+            val leadPlaybook: List<LeadPlaybookEntry> = emptyList()
         )
 
         data class AntiMetaTeamBuilderResult(
@@ -4274,10 +4283,12 @@ class OverlayService : LifecycleService() {
         val orderedDisplayNames: List<String>,
         val cardPartyName: String,
         val lastSeenOnPartyScreenMs: Long,
-        val detectedMegaActive: Boolean? = null
+        val detectedMegaActive: Boolean? = null,
+        val detectedBestBuddySlotOverride: Int? = null
     )
     internal var rawCurrentPreset: TeamPreset? = null
     @Volatile internal var activeBattleMegaOverride: Boolean? = null
+    @Volatile internal var activeBattleBestBuddySlotOverride: Int? = null
     @Volatile internal var partyScanLockedMegaOverride: Boolean? = null
     @Volatile internal var manualHudMegaOverride: Boolean? = null
     @Volatile internal var lastAutoDetectedMegaSource: String = ""
@@ -7237,11 +7248,11 @@ class OverlayService : LifecycleService() {
             ) {
                 val mName = oppSlotKnownInChgMove[clampedSlot]!!
                 val mStats = OverlayService.resolveChargedMoveStatsStatic(mName, stdMeta.types.firstOrNull() ?: "normal")
-                val isPlus = mName.trim().endsWith("+")
-                val plusMult = if (isPlus) OverlayService.getPlusMovePowerMultiplierStatic(4) else 1.0
-                if (!(isPlus && plusMult <= 0.0)) {
+                val effPower = OverlayService.resolveEffectiveChargedMovePowerStatic(mStats.power.toDouble(), mName, 4)
+                val isPlus = mName.trim().endsWith("+") || mName.trim().uppercase().endsWith("_PLUS")
+                if (!(isPlus && effPower <= 0.0)) {
                     inChgObsPct = oppSlotKnownInChgObsPct[clampedSlot]
-                    inChgEffPower = if (isPlus) (mStats.power.toDouble() / 1.3) * plusMult else mStats.power.toDouble()
+                    inChgEffPower = effPower
                     inChgStab = if (stdMeta.types.any { it.equals(mStats.type, ignoreCase = true) }) 1.2 else 1.0
                     inChgTypeEff = getTypeEffectiveness(mStats.type, userMeta.types)
                 }
@@ -7253,12 +7264,12 @@ class OverlayService : LifecycleService() {
             ) {
                 val mName = oppSlotKnownOutChgMove[clampedSlot]!!
                 val mStats = OverlayService.resolveChargedMoveStatsStatic(mName, userMeta.types.firstOrNull() ?: "normal")
-                val isPlus = mName.trim().endsWith("+")
                 val uPlusLvl = (currentPreset?.pokemon?.getOrNull(uSlot)?.plusMoveLevel ?: 4).coerceIn(0, 4)
-                val plusMult = if (isPlus) OverlayService.getPlusMovePowerMultiplierStatic(uPlusLvl) else 1.0
-                if (!(isPlus && plusMult <= 0.0)) {
+                val effPower = OverlayService.resolveEffectiveChargedMovePowerStatic(mStats.power.toDouble(), mName, uPlusLvl)
+                val isPlus = mName.trim().endsWith("+") || mName.trim().uppercase().endsWith("_PLUS")
+                if (!(isPlus && effPower <= 0.0)) {
                     outChgObsPct = oppSlotKnownOutChgObsPct[clampedSlot]
-                    outChgEffPower = if (isPlus) (mStats.power.toDouble() / 1.3) * plusMult else mStats.power.toDouble()
+                    outChgEffPower = effPower
                     outChgStab = if (userMeta.types.any { it.equals(mStats.type, ignoreCase = true) }) 1.2 else 1.0
                     outChgTypeEff = getTypeEffectiveness(mStats.type, stdMeta.types)
                 }
@@ -7731,7 +7742,11 @@ class OverlayService : LifecycleService() {
         val combatMode: String = "gbl",
         val assignedLeagues: List<String>? = null,
         val metaPoolMetrics: Map<String, MetaPoolBrSnapshot>? = null,
-        val customCoachingAdvice: String? = null
+        val customCoachingAdvice: String? = null,
+        val tempoSlot: String? = null,
+        val tempoBadge: String? = null,
+        val useRaidHundoMegaIv: Boolean? = null,
+        val leadPlaybook: List<LeadPlaybookEntry>? = null
     )
 
     override fun onCreate() {
@@ -8137,7 +8152,8 @@ class OverlayService : LifecycleService() {
             getPokemonMeta(userMonName, activeLeague, isUserShad),
             activeLeague,
             userSlotCfg?.cp,
-            userSlotCfg?.ivs
+            userSlotCfg?.ivs,
+            resolveEffectiveSlotBestBuddyForLiveBattle(clampedUserIdx, userSlotCfg)
         )
         val oppBaseKey = FormResolver.extractBaseSpecies(oppRawName).lowercase()
         val isOppShad = resolveEffectiveOpponentShadow(oppBaseKey, if (clampedOppIdx == oppSlotIdx) isOpponentShadow else oppRawName.contains("Shadow", ignoreCase = true))
@@ -10543,6 +10559,9 @@ class OverlayService : LifecycleService() {
         megaOverride: Boolean? = activeBattleMegaOverride,
         persistLeagueChange: Boolean = false
     ) {
+        if (!rawPreset.id.equals(currentPreset?.id)) {
+            activeBattleBestBuddySlotOverride = null
+        }
         val normTarget = normalizeLeagueKeyStatic(targetLeague.ifBlank { rawPreset.league })
         val prefsOrNull = if (isPrefsInitialized) prefs else null
         val effectiveMega = if (rawPreset.pokemon.any { !it.megaFormName.isNullOrBlank() }) {
@@ -10678,11 +10697,63 @@ class OverlayService : LifecycleService() {
                 combatMode = updated.combatMode,
                 assignedLeagues = updated.assignedLeagues,
                 metaPoolMetrics = updated.metaPoolMetrics,
+                tempoSlot = updated.tempoSlot,
+                tempoBadge = updated.tempoBadge,
+                useRaidHundoMegaIv = updated.useRaidHundoMegaIv,
+                leadPlaybook = updated.leadPlaybook,
                 customCoachingAdvice = updated.customCoachingAdvice
             )
         } catch (_: Exception) {
             null
         }
+    }
+
+    internal fun resolveEffectiveSlotBestBuddyForLiveBattle(slotIdx: Int, slot: TeamMember?): Boolean {
+        if (slot == null) return false
+        val ov = activeBattleBestBuddySlotOverride
+        if (ov != null) {
+            return ov == slotIdx
+        }
+        return slot.isBestBuddy == true
+    }
+
+    internal fun computeSlotUnboostedAndBoostedCpStatic(
+        slotName: String,
+        slotCp: Int,
+        slotIvs: String?,
+        isConfiguredBb: Boolean,
+        league: String
+    ): Pair<Int, Int> {
+        val meta = getPokemonMeta(slotName, league, slotName.contains("Shadow", ignoreCase = true))
+        if (!meta.isRawBaseStats) return slotCp to slotCp
+        val leagueCap = OverlayService.getLeagueCpCapStatic(league)
+        val ivs = OverlayService.parseIvTriplet(slotIvs, league, meta)
+        val uAtk = (meta.atk + ivs.first).coerceAtLeast(20.0)
+        val uDef = (meta.def + ivs.second).coerceAtLeast(20.0)
+        val uHp = (meta.hp.toDouble() + ivs.third).coerceAtLeast(20.0)
+        val maxSearchLvl = if (isConfiguredBb) 51.0 else 50.0
+        var baseLvl = OverlayService.solveLeagueLevelAndCpm(uAtk, uDef, uHp, leagueCap, maxSearchLvl).first
+        if (slotCp >= 100) {
+            var bestDiff = Int.MAX_VALUE
+            for (i in CPM_TABLE.lastIndex downTo 0) {
+                val (lvl, cpm) = CPM_TABLE[i]
+                if (lvl > maxSearchLvl + 1e-6) continue
+                val cpAtLvl = floor(uAtk * kotlin.math.sqrt(uDef * uHp) * cpm * cpm / 10.0).toInt().coerceAtLeast(10)
+                val diff = kotlin.math.abs(cpAtLvl - slotCp)
+                if (diff < bestDiff) {
+                    bestDiff = diff
+                    baseLvl = lvl
+                    if (diff == 0) break
+                }
+            }
+        }
+        val unboostedLvl = if (isConfiguredBb) (baseLvl - 1.0).coerceAtLeast(1.0) else baseLvl
+        val boostedLvl = if (isConfiguredBb) baseLvl else (baseLvl + 1.0).coerceAtMost(51.0)
+        val cpmUnboosted = CPM_TABLE.minByOrNull { kotlin.math.abs(it.first - unboostedLvl) }?.second ?: 0.8403
+        val cpmBoosted = CPM_TABLE.minByOrNull { kotlin.math.abs(it.first - boostedLvl) }?.second ?: 0.8453
+        val cpUnboosted = floor(uAtk * kotlin.math.sqrt(uDef * uHp) * cpmUnboosted * cpmUnboosted / 10.0).toInt().coerceAtLeast(10)
+        val cpBoosted = floor(uAtk * kotlin.math.sqrt(uDef * uHp) * cpmBoosted * cpmBoosted / 10.0).toInt().coerceAtLeast(10)
+        return cpUnboosted to cpBoosted
     }
 
     internal fun cycleActivePresetMetaFromOverlay() {
@@ -10694,6 +10765,7 @@ class OverlayService : LifecycleService() {
         val nextIdx = (curIdx + 1) % assigned.size
         val nextLeague = assigned[nextIdx]
         activeBattleMegaOverride = null
+        activeBattleBestBuddySlotOverride = null
         manualHudMegaOverride = null
         pendingLiveMegaStateVote = null
         pendingLiveMegaVoteCount = 0
@@ -10720,6 +10792,7 @@ class OverlayService : LifecycleService() {
         val targetLeague = preview.league.ifBlank { chosen.league }
         partyScanLockedMegaOverride = preview.detectedMegaActive
         activeBattleMegaOverride = preview.detectedMegaActive
+        activeBattleBestBuddySlotOverride = preview.detectedBestBuddySlotOverride
         manualHudMegaOverride = null
         pendingLiveMegaStateVote = null
         pendingLiveMegaVoteCount = 0
@@ -11029,6 +11102,7 @@ class OverlayService : LifecycleService() {
         var bestPerm: IntArray? = null
         var bestResolvedLeague = targetLeague
         var bestDetectedMega: Boolean? = null
+        var bestDetectedBestBuddySlot: Int? = null
         var bestScore = Int.MIN_VALUE
 
         val normCardName = customPartyName.lowercase().replace(Regex("[^a-z0-9]"), "")
@@ -11067,6 +11141,8 @@ class OverlayService : LifecycleService() {
 
                 var score = 0
                 var permDetectedMega: Boolean? = null
+                var permDetectedBbSlot: Int? = null
+                var configuredBbSlotMatchedUnboosted = false
                 var permResolvedLeague = resolvedPresetLeague
                 if (exactTitleMatch) score += 500 else if (fuzzyTitleMatch) score += 300
                 if (perm[0] == 0 && perm[1] == 1 && perm[2] == 2) score += 160
@@ -11077,7 +11153,8 @@ class OverlayService : LifecycleService() {
                 if (preset.id == currentPreset?.id) score += 40
 
                 for (col in 0..2) {
-                    val pSlot = preset.pokemon[perm[col]]
+                    val slotIdx = perm[col]
+                    val pSlot = preset.pokemon[slotIdx]
                     val pBase = FormResolver.extractBaseSpecies(stripMegaOrPrimalToBaseNameStatic(pSlot.name)).lowercase()
                     val slotMegaForm = pSlot.megaFormName?.takeIf { it.isNotBlank() }
                     val expectedMegaCp = if (slotMegaForm != null) {
@@ -11125,6 +11202,29 @@ class OverlayService : LifecycleService() {
                         }
                     }
 
+                    val isSlotMegaActive = slotMegaForm != null &&
+                        (permDetectedMega == true || (permDetectedMega == null && isMegaAllowedInLeagueStatic(permResolvedLeague, prefsOrNull)))
+                    if (slotCps[col] >= 100) {
+                        val (cpUnboosted, cpBoosted) = computeSlotUnboostedAndBoostedCpStatic(
+                            slotName = pSlot.name,
+                            slotCp = pSlot.cp,
+                            slotIvs = pSlot.ivs,
+                            isConfiguredBb = pSlot.isBestBuddy == true,
+                            league = permResolvedLeague
+                        )
+                        val isBbEligible = cpBoosted <= effectiveCpCap &&
+                            (cpBoosted - cpUnboosted) >= 8 &&
+                            !(effectiveCpCap < 10000 && isSlotMegaActive)
+                        if (isBbEligible) {
+                            if (kotlin.math.abs(slotCps[col] - cpBoosted) <= 2) {
+                                if (permDetectedBbSlot == null) permDetectedBbSlot = slotIdx
+                                score += 35
+                            } else if (pSlot.isBestBuddy == true && kotlin.math.abs(slotCps[col] - cpUnboosted) <= 3) {
+                                configuredBbSlotMatchedUnboosted = true
+                            }
+                        }
+                    }
+
                     val pIsShadow = pSlot.name.contains("shadow", ignoreCase = true)
                     val pStrip = pSlot.name.replace(Regex("^Shadow\\s+", RegexOption.IGNORE_CASE), "").trim()
                     val (resolvedFormDisp, resolvedIsShad) = resolvePartySlotFormAndShadow(
@@ -11141,12 +11241,16 @@ class OverlayService : LifecycleService() {
                         score += 45
                     }
                 }
+                if (permDetectedBbSlot == null && configuredBbSlotMatchedUnboosted) {
+                    permDetectedBbSlot = -1
+                }
                 if (score > bestScore) {
                     bestScore = score
                     bestPreset = preset
                     bestPerm = perm
                     bestResolvedLeague = permResolvedLeague
                     bestDetectedMega = permDetectedMega
+                    bestDetectedBestBuddySlot = permDetectedBbSlot
                 }
             }
         }
@@ -11156,7 +11260,7 @@ class OverlayService : LifecycleService() {
         } else {
             slotDisplayNames.firstOrNull { it.isNotBlank() }.orEmpty()
         }
-        val signature = "$effectiveCpCap|${bestResolvedLeague.lowercase()}|${bestDetectedMega?.toString() ?: "auto"}|${customPartyName.lowercase()}|${bestPreset?.id ?: slotDisplayNames.joinToString("/")}|$resolvedLeadName"
+        val signature = "$effectiveCpCap|${bestResolvedLeague.lowercase()}|${bestDetectedMega?.toString() ?: "auto"}|bb=${bestDetectedBestBuddySlot?.toString() ?: "cfg"}|${customPartyName.lowercase()}|${bestPreset?.id ?: slotDisplayNames.joinToString("/")}|$resolvedLeadName"
         val prevObs = pendingPartySettleObs
         val nextCount = if (prevObs != null && prevObs.signature == signature && (obsDoneMs - prevObs.observedAtMs) in 0L..6000L) {
             (prevObs.count + 1).coerceAtMost(10)
@@ -11177,11 +11281,14 @@ class OverlayService : LifecycleService() {
                 resolveEffectiveTeamMemberForLeagueStatic(bestPreset.pokemon[bestPerm[2]], bestResolvedLeague, bestDetectedMega).name
             )
             val megaMatchesCurrent = bestDetectedMega == null || bestDetectedMega == isPlayerMegaCurrentlyActive()
+            val bbMatchesCurrent = bestDetectedBestBuddySlot == null || bestDetectedBestBuddySlot == activeBattleBestBuddySlotOverride
             val isAlreadyActiveLead = bestPreset.id == currentPreset?.id &&
                 activeUserPokemonName.equals(resolvedLeadName, ignoreCase = true) &&
                 megaMatchesCurrent &&
+                bbMatchesCurrent &&
                 normalizeLeagueKeyStatic(currentPreset?.league.orEmpty()).equals(normalizeLeagueKeyStatic(bestResolvedLeague), ignoreCase = true)
             if (isAlreadyActiveLead) {
+                activeBattleBestBuddySlotOverride = bestDetectedBestBuddySlot ?: activeBattleBestBuddySlotOverride
                 activePartyPreview = null
                 val multiMetaTag = if (getEffectiveAssignedLeaguesStatic(bestPreset).size > 1) " [${formatShortMetaBadgeStatic(bestResolvedLeague)}]" else ""
                 alreadyActivePartyName = "${bestPreset.name}$multiMetaTag"
@@ -11207,7 +11314,8 @@ class OverlayService : LifecycleService() {
                     orderedDisplayNames = orderedNames,
                     cardPartyName = customPartyName,
                     lastSeenOnPartyScreenMs = obsDoneMs,
-                    detectedMegaActive = bestDetectedMega
+                    detectedMegaActive = bestDetectedMega,
+                    detectedBestBuddySlotOverride = bestDetectedBestBuddySlot
                 )
                 alreadyActivePartyUntilMs = 0L
                 unmatchedPartyUntilMs = 0L
@@ -23187,6 +23295,35 @@ class OverlayService : LifecycleService() {
             if (activeSlotBase.isNotEmpty()) {
                 observedUserSpeciesBasesInBattle.add(activeSlotBase)
             }
+            if (effectiveObsCp in 100..6500 && matchedPresetSlotIdx in preset.pokemon.indices) {
+                val matchedSlot = preset.pokemon[matchedPresetSlotIdx]
+                val activeCapLive = OverlayService.getLeagueCpCapStatic(
+                    preset.league,
+                    if (isPrefsInitialized) prefs else null
+                )
+                val isSlotMegaLive = !matchedSlot.megaFormName.isNullOrBlank() && isPlayerMegaCurrentlyActive()
+                val (cpUnboosted, cpBoosted) = computeSlotUnboostedAndBoostedCpStatic(
+                    slotName = matchedSlot.name,
+                    slotCp = matchedSlot.cp,
+                    slotIvs = matchedSlot.ivs,
+                    isConfiguredBb = matchedSlot.isBestBuddy == true,
+                    league = preset.league
+                )
+                val isBbEligible = cpBoosted <= activeCapLive &&
+                    (cpBoosted - cpUnboosted) >= 8 &&
+                    !(activeCapLive < 10000 && isSlotMegaLive)
+                if (isBbEligible) {
+                    val detectedOverride: Int? = when {
+                        kotlin.math.abs(effectiveObsCp - cpBoosted) <= 2 -> matchedPresetSlotIdx
+                        matchedSlot.isBestBuddy == true && kotlin.math.abs(effectiveObsCp - cpUnboosted) <= 3 -> -1
+                        else -> null
+                    }
+                    if (detectedOverride != null && detectedOverride != activeBattleBestBuddySlotOverride) {
+                        activeBattleBestBuddySlotOverride = detectedOverride
+                        recalculateAndPushBattleData()
+                    }
+                }
+            }
         }
 
         val obsBase = obsMeta?.let {
@@ -24336,6 +24473,7 @@ class OverlayService : LifecycleService() {
         cutsceneOppSwapConfirmFrames = 0
         partyScanLockedMegaOverride = null
         activeBattleMegaOverride = null
+        activeBattleBestBuddySlotOverride = null
         manualHudMegaOverride = null
         oppMegaDetectedInBattle = false
         pendingLiveMegaStateVote = null
@@ -26297,6 +26435,7 @@ class OverlayService : LifecycleService() {
         }
         partyScanLockedMegaOverride = null
         activeBattleMegaOverride = null
+        activeBattleBestBuddySlotOverride = null
         manualHudMegaOverride = null
         oppMegaDetectedInBattle = false
         pendingLiveMegaStateVote = null
@@ -26976,10 +27115,9 @@ class OverlayService : LifecycleService() {
         val effectiveAtk = attacker.atk * (if (isAttackerShadow) 1.2 else 1.0) * OverlayService.getPvpStageMultiplierStatic(attackerAtkStage)
         val effectiveDef = defender.def * (if (isDefenderShadow) 0.8333333 else 1.0) * OverlayService.getPvpStageMultiplierStatic(defenderDefStage)
 
-        val isPlusMove = moveName.trim().endsWith("+")
-        val plusMult = if (isPlusMove) OverlayService.getPlusMovePowerMultiplierStatic(plusMoveLevel) else 1.0
-        if (isPlusMove && plusMult <= 0.0) return 0
-        val effectivePower = if (isPlusMove) (moveStats.power.toDouble() / 1.3) * plusMult else moveStats.power.toDouble()
+        val isPlusMove = moveName.trim().endsWith("+") || moveName.trim().uppercase().endsWith("_PLUS")
+        val effectivePower = OverlayService.resolveEffectiveChargedMovePowerStatic(moveStats.power.toDouble(), moveName, plusMoveLevel)
+        if (isPlusMove && effectivePower <= 0.0) return 0
         val rawDamage = floor(0.5 * effectivePower * (effectiveAtk / effectiveDef) * stab * typeEff * 1.3) + 1.0
         val pct = ((rawDamage / defender.hp.toDouble()) * 100.0).roundToInt()
         return pct.coerceIn(5, 100)
@@ -27068,7 +27206,8 @@ class OverlayService : LifecycleService() {
         val isShow6 = hasPrefs && prefs.getString(PREFS_KEY_APP_COMBAT_MODE, "gbl") == "show6"
         val logKey = if (isShow6) PREFS_KEY_SHOW6_BATTLE_LOGS else PREFS_KEY_BATTLE_LOGS
         val rawLogsStr = if (hasPrefs) (prefs.getString(logKey, "[]") ?: "[]") else "[]"
-        val sig = "${p.id}|${p.pokemon.joinToString(",") { it.name }}|$activePlayerName|$activeUserSlotIdx|${p.league}|$activeCurrentUserElo|$lastLoggedBattleId|${rawLogsStr.length}|${DYNAMIC_POKEMON_DATABASE.size}|${p.customCoachingAdvice.orEmpty().trim()}|tier=$effTierPre|leads=$freeLeadsUsedPre|sim=$simulationCacheEpoch"
+        val pbCountSig = p.leadPlaybook?.size ?: 0
+        val sig = "${p.id}|${p.pokemon.joinToString(",") { it.name }}|$activePlayerName|$activeUserSlotIdx|${p.league}|$activeCurrentUserElo|$lastLoggedBattleId|${rawLogsStr.length}|${DYNAMIC_POKEMON_DATABASE.size}|${p.customCoachingAdvice.orEmpty().trim()}|pb=$pbCountSig|tier=$effTierPre|leads=$freeLeadsUsedPre|sim=$simulationCacheEpoch"
         val cached = cachedPreBattleAdviceMap
         if (sig == cachedPreBattleAdviceSig && cached != null) {
             return cached
@@ -27517,11 +27656,13 @@ class OverlayService : LifecycleService() {
 
         val activeLeague = currentPreset?.league ?: "MASTER LEAGUE"
         val isUserShadow = activePlayerName.contains("Shadow", ignoreCase = true)
+        val effectiveUserBb = resolveEffectiveSlotBestBuddyForLiveBattle(activeUserSlotIndex, activeSlot)
         val userMeta = OverlayService.computeEffectiveCombatStats(
             getPokemonMeta(activePlayerName, activeLeague, isUserShadow),
             activeLeague,
             activeSlot?.cp,
-            activeSlot?.ivs
+            activeSlot?.ivs,
+            effectiveUserBb
         )
 
         // FIXED DISCOVERY ORDER: [1st seen, 2nd seen, 3rd seen] — never reorder on switch!
@@ -27756,8 +27897,13 @@ class OverlayService : LifecycleService() {
                 chosenThird = confirmedOutsideTop2
                 isRiskBadgeThird = false
             } else {
+                val oppPlusMove = plusMove ?: resolveMegaPlusMoveStatic(meta.name, activeLeague)
                 val nextThreeCandidates = orderedCandidates
-                    .filter { cand -> rec2.none { it.equals(cand, ignoreCase = true) } }
+                    .filter { cand ->
+                        rec2.none { it.equals(cand, ignoreCase = true) } &&
+                            !cand.trim().endsWith("+") &&
+                            (oppPlusMove == null || !cand.equals(oppPlusMove, ignoreCase = true))
+                    }
                     .take(4)
                 if (nextThreeCandidates.isNotEmpty()) {
                     chosenThird = nextThreeCandidates.maxByOrNull { candMove ->
@@ -28070,11 +28216,13 @@ class OverlayService : LifecycleService() {
             val teamDamages = teamNames.mapIndexed { tIdx, tName ->
                 val tSlot = teamSlots.getOrNull(tIdx)
                 val isTeamShad = tName.contains("Shadow", ignoreCase = true)
+                val effectiveSlotBb = resolveEffectiveSlotBestBuddyForLiveBattle(tIdx, tSlot)
                 val tMeta = OverlayService.computeEffectiveCombatStats(
                     getPokemonMeta(tName, activeLeague, isTeamShad),
                     activeLeague,
                     tSlot?.cp,
-                    tSlot?.ivs
+                    tSlot?.ivs,
+                    effectiveSlotBb
                 )
                 val tDefStage = playerSlotDefStage.getOrElse(tIdx.coerceIn(0, 2)) { 0 }
                 val tDmgPct = calculateChargedMoveDamagePercent(
@@ -29377,17 +29525,18 @@ class OverlayService : LifecycleService() {
             oppMeta.name
         }
 
-        fun slotKey(slot: TeamMember?, fallback: String): String {
+        fun slotKey(slotIdx: Int, slot: TeamMember?, fallback: String): String {
             if (slot == null) return fallback
-            return "${slot.name}|${slot.fastMove}|${slot.chargedMove1}|${slot.chargedMove2}|${slot.cp}|${slot.ivs}|${slot.isBestBuddy == true}|${slot.plusMoveLevel}"
+            val effBb = resolveEffectiveSlotBestBuddyForLiveBattle(slotIdx, slot)
+            return "${slot.name}|${slot.fastMove}|${slot.chargedMove1}|${slot.chargedMove2}|${slot.cp}|${slot.ivs}|$effBb|${slot.plusMoveLevel}"
         }
 
         val cacheKey = buildString(224) {
             append(activeLeague).append('|')
             append(oppFullName).append('|')
-            append(slotKey(p1, "Palkia (Origin)")).append('|')
-            append(slotKey(p2, "Zacian (Crowned)")).append('|')
-            append(slotKey(p3, "Dialga (Origin)")).append('|')
+            append(slotKey(0, p1, "Palkia (Origin)")).append('|')
+            append(slotKey(1, p2, "Zacian (Crowned)")).append('|')
+            append(slotKey(2, p3, "Dialga (Origin)")).append('|')
             append(swMin).append(',').append(wMin).append(',').append(lMax).append(',').append(slMax).append('|')
             append(lastPrecomputedTeamSignature).append('|')
             append(DYNAMIC_POKEMON_DATABASE.size).append('|')
@@ -29400,6 +29549,13 @@ class OverlayService : LifecycleService() {
 
         fun evaluateSlot(slotIdx: Int, slot: TeamMember?, fallbackName: String): String {
             val userName = slot?.name ?: fallbackName
+            val effBb = resolveEffectiveSlotBestBuddyForLiveBattle(slotIdx, slot)
+            val effCp = if (slot != null && activeBattleBestBuddySlotOverride != null && effBb != (slot.isBestBuddy == true)) {
+                val (cpUnb, cpBst) = computeSlotUnboostedAndBoostedCpStatic(slot.name, slot.cp, slot.ivs, slot.isBestBuddy == true, activeLeague)
+                if (effBb) cpBst else cpUnb
+            } else {
+                slot?.cp
+            }
 
             // v3.42: Do NOT scale visual 3v3 shield matrix dots by remaining HP% (since the static matrix does not know live energy).
             // Remaining HP% continues to guide Pokémon swap/post-faint selections, shield callouts, and KO badges.
@@ -29412,7 +29568,7 @@ class OverlayService : LifecycleService() {
                 myFastMove = slot?.fastMove,
                 myCharged1 = slot?.chargedMove1,
                 myCharged2 = slot?.chargedMove2,
-                myCp = slot?.cp,
+                myCp = effCp,
                 myIvs = slot?.ivs,
                 myPlusMoveLevel = slot?.plusMoveLevel
             )
@@ -29425,7 +29581,7 @@ class OverlayService : LifecycleService() {
                 myFastMove = slot?.fastMove,
                 myCharged1 = slot?.chargedMove1,
                 myCharged2 = slot?.chargedMove2,
-                myCp = slot?.cp,
+                myCp = effCp,
                 myIvs = slot?.ivs,
                 myPlusMoveLevel = slot?.plusMoveLevel
             )
@@ -29438,7 +29594,7 @@ class OverlayService : LifecycleService() {
                 myFastMove = slot?.fastMove,
                 myCharged1 = slot?.chargedMove1,
                 myCharged2 = slot?.chargedMove2,
-                myCp = slot?.cp,
+                myCp = effCp,
                 myIvs = slot?.ivs,
                 myPlusMoveLevel = slot?.plusMoveLevel
             )

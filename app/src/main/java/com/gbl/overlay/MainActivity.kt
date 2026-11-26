@@ -16055,10 +16055,13 @@ class MainActivity : AppCompatActivity() {
                 matchedEntries = pLogs
             )
             val customCoachingNote = preset.customCoachingAdvice.orEmpty().trim()
+            val stage2LeadPb = preset.leadPlaybook.orEmpty()
+            val isMasterLeaguePreset = OverlayService.resolveLeagueTempoConfigStatic(resolvedLeague).isMasterLeague ||
+                resolvedLeague.contains("MASTER", ignoreCase = true)
             val hasProCoachCard = OverlayService.getEffectiveReplayTierStatic(prefs) in setOf("pro", "vip", "comp")
             if (containerPlaybook != null) {
                 containerPlaybook.removeAllViews()
-                if (teamPlaybook != null || customCoachingNote.isNotEmpty()) {
+                if (teamPlaybook != null || customCoachingNote.isNotEmpty() || stage2LeadPb.isNotEmpty() || isMasterLeaguePreset) {
                     containerPlaybook.visibility = android.view.View.VISIBLE
                     if (teamPlaybook != null) {
                         if (!hasProCoachCard) {
@@ -16213,6 +16216,193 @@ class MainActivity : AppCompatActivity() {
                             textSize = 9.8f
                         })
                         containerPlaybook.addView(noteCard)
+                    }
+                    if (stage2LeadPb.isNotEmpty()) {
+                        val stage2PbCard = LinearLayout(this).apply {
+                            orientation = LinearLayout.VERTICAL
+                            background = android.graphics.drawable.GradientDrawable().apply {
+                                cornerRadius = 7f * density
+                                setColor(0xFF0B1526.toInt())
+                                setStroke((1f * density).toInt().coerceAtLeast(1), 0x4D38BDF8)
+                            }
+                            val spH = (8 * density).toInt()
+                            val spV = (6 * density).toInt()
+                            setPadding(spH, spV, spH, spV)
+                            layoutParams = LinearLayout.LayoutParams(
+                                LinearLayout.LayoutParams.MATCH_PARENT,
+                                LinearLayout.LayoutParams.WRAP_CONTENT
+                            ).apply {
+                                topMargin = (5 * density).toInt()
+                            }
+                        }
+                        val pbLines = stage2LeadPb.take(5).joinToString("<br>") { row ->
+                            val actCol = when (row.action) {
+                                "STAY" -> "#6ee7b7"
+                                "HIT_AND_RUN" -> "#fcd34d"
+                                else -> "#7dd3fc"
+                            }
+                            val targetTxt = if (!row.pivotTarget.isNullOrBlank() && row.action != "STAY") " → ${android.text.TextUtils.htmlEncode(row.pivotTarget)}" else ""
+                            val noteTxt = if (!row.note.isNullOrBlank()) " <font color='#94a3b8'>(${android.text.TextUtils.htmlEncode(row.note)})</font>" else ""
+                            "• <b>vs ${android.text.TextUtils.htmlEncode(row.oppLead)}:</b> <font color='$actCol'><b>${row.action}$targetTxt</b></font>$noteTxt"
+                        }
+                        stage2PbCard.addView(TextView(this).apply {
+                            text = android.text.Html.fromHtml(
+                                "<font color='#38bdf8'><b>🧭 Blind-3 FoW Lead Playbook</b></font><br>$pbLines",
+                                android.text.Html.FROM_HTML_MODE_LEGACY
+                            )
+                            setTextColor(0xFFE2E8F0.toInt())
+                            textSize = 9.6f
+                        })
+                        containerPlaybook.addView(stage2PbCard)
+                    }
+                    if (isMasterLeaguePreset && preset.pokemon.isNotEmpty()) {
+                        val bbCard = LinearLayout(this).apply {
+                            orientation = LinearLayout.VERTICAL
+                            background = android.graphics.drawable.GradientDrawable().apply {
+                                cornerRadius = 7f * density
+                                setColor(0xFF17130A.toInt())
+                                setStroke((1f * density).toInt().coerceAtLeast(1), 0x55FBBF24)
+                            }
+                            val bpH = (8 * density).toInt()
+                            val bpV = (6 * density).toInt()
+                            setPadding(bpH, bpV, bpH, bpV)
+                            layoutParams = LinearLayout.LayoutParams(
+                                LinearLayout.LayoutParams.MATCH_PARENT,
+                                LinearLayout.LayoutParams.WRAP_CONTENT
+                            ).apply {
+                                topMargin = (5 * density).toInt()
+                            }
+                        }
+                        val bbHeader = LinearLayout(this).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = android.view.Gravity.CENTER_VERTICAL
+                        }
+                        bbHeader.addView(TextView(this).apply {
+                            text = "🎀 ML Best Buddy (Lv 51 · FREE)"
+                            setTextColor(0xFFFCD34D.toInt())
+                            textSize = 9.8f
+                            setTypeface(typeface, android.graphics.Typeface.BOLD)
+                            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                        })
+                        val btnCheckBb = TextView(this).apply {
+                            text = "🎀 Best Buddy Check"
+                            setTextColor(0xFFFDE68A.toInt())
+                            textSize = 9.5f
+                            setTypeface(typeface, android.graphics.Typeface.BOLD)
+                            setPadding((7 * density).toInt(), (3 * density).toInt(), (7 * density).toInt(), (3 * density).toInt())
+                            background = android.graphics.drawable.GradientDrawable().apply {
+                                cornerRadius = 5f * density
+                                setColor(0x33F59E0B)
+                                setStroke((1 * density).toInt().coerceAtLeast(1), 0x88FBBF24.toInt())
+                            }
+                        }
+                        btnCheckBb.setOnClickListener {
+                            btnCheckBb.text = "Scanning 4 Passes..."
+                            btnCheckBb.isEnabled = false
+                            lifecycleScope.launch(Dispatchers.Default) {
+                                val report = try {
+                                    val metaCands = OverlayService.getTop100MetaCandidatesForLeagueStatic(resolvedLeague, 40)
+                                    val metaTargets = metaCands.mapIndexed { mIdx, c ->
+                                        val w = kotlin.math.max(0.005, 1.0 / (mIdx + 3.0))
+                                        TempoSynthesisEngine.MetaTargetWeight(
+                                            name = c.name,
+                                            weight = w,
+                                            roleLeadWeight = w,
+                                            roleSwapWeight = w,
+                                            roleCloserWeight = w,
+                                            rank = mIdx + 1
+                                        )
+                                    }
+                                    val syncLogs = OverlayService.loadSeasonSyncLogsForLeagueStatic(prefs, gson, resolvedLeague, isShow6 = false, empiricalLimit = null)
+                                    val coreDist = TempoSynthesisEngine.buildEmpiricalCoreDistribution(
+                                        resolvedLeague,
+                                        metaTargets,
+                                        syncLogs,
+                                        OverlayService.activeCurrentUserElo ?: 2200
+                                    )
+                                    val members = preset.pokemon.take(3).map { s ->
+                                        OverlayService.TeamMember(
+                                            name = s.name,
+                                            cp = s.cp,
+                                            fastMove = s.fastMove,
+                                            chargedMove1 = s.chargedMove1,
+                                            chargedMove2 = s.chargedMove2,
+                                            ivs = s.ivs,
+                                            plusMoveLevel = s.plusMoveLevel,
+                                            isBestBuddy = s.isBestBuddy,
+                                            builtPokemonId = s.builtPokemonId,
+                                            megaFormName = s.megaFormName
+                                        )
+                                    }
+                                    TempoTurnSimEngine.analyzeMasterLeagueBestBuddy(members, resolvedLeague, coreDist)
+                                } catch (_: Exception) {
+                                    null
+                                }
+                                runOnUiThread {
+                                    btnCheckBb.text = "🎀 Best Buddy Check"
+                                    btnCheckBb.isEnabled = true
+                                    if (report == null) {
+                                        Toast.makeText(this@MainActivity, "Best Buddy scan unavailable for this team.", Toast.LENGTH_SHORT).show()
+                                        return@runOnUiThread
+                                    }
+                                    val summaryLines = report.slots.joinToString("\n\n") { s ->
+                                        val sign = if (s.deltaEv >= 0) "+" else ""
+                                        val star = if (s.slotIndex == report.recommendedSlotIndex) "★ RECOMMENDED · " else ""
+                                        "${star}Slot ${s.slotIndex + 1}: ${s.speciesName} (${s.baseCp} → ${s.bbCp} CP)\n  EV Delta: ${sign}${"%.1f".format(s.deltaEv)} | ${s.flipTags.joinToString(" · ")}"
+                                    }
+                                    AlertDialog.Builder(this@MainActivity)
+                                        .setTitle("🎀 ML Best Buddy Check (${preset.name})")
+                                        .setMessage("Baseline Lv 50 EV: ${"%.1f".format(report.baselineEv)}\n\n$summaryLines")
+                                        .setPositiveButton("Apply Best Ribbon (Slot ${report.recommendedSlotIndex + 1})") { _, _ ->
+                                            val updatedPreset = OverlayService.withExclusiveBestBuddySlotStatic(preset, report.recommendedSlotIndex)
+                                            val updatedList = loadPresets().map { if (it.id == preset.id) updatedPreset else it }
+                                            savePresets(updatedList)
+                                            refreshPresetsUi()
+                                            triggerTwoDeviceCloudSync(silent = true)
+                                            Toast.makeText(this@MainActivity, "🎀 Applied Lv 51 Ribbon to ${updatedPreset.pokemon.getOrNull(report.recommendedSlotIndex)?.name ?: "slot"}", Toast.LENGTH_SHORT).show()
+                                        }
+                                        .setNegativeButton("Close", null)
+                                        .show()
+                                }
+                            }
+                        }
+                        bbHeader.addView(btnCheckBb)
+                        bbCard.addView(bbHeader)
+
+                        val slotToggleRow = LinearLayout(this).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            setPadding(0, (4 * density).toInt(), 0, 0)
+                        }
+                        val activeBbIdx = OverlayService.getBestBuddySlotIndexStatic(preset.pokemon)
+                        preset.pokemon.take(3).forEachIndexed { sIdx, slot ->
+                            val isBbActive = activeBbIdx == sIdx
+                            slotToggleRow.addView(TextView(this).apply {
+                                val shortNm = OverlayService.abbrPokeCompactStatic(slot.name)
+                                text = if (isBbActive) "🎀 Lv51 $shortNm" else "Lv50 $shortNm"
+                                textSize = 9.0f
+                                setTextColor(if (isBbActive) 0xFFFEF3C7.toInt() else 0xFFCBD5E1.toInt())
+                                setTypeface(typeface, if (isBbActive) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+                                setPadding((5 * density).toInt(), (3 * density).toInt(), (5 * density).toInt(), (3 * density).toInt())
+                                background = android.graphics.drawable.GradientDrawable().apply {
+                                    cornerRadius = 5f * density
+                                    setColor(if (isBbActive) 0x44F59E0B else 0xFF0F172A.toInt())
+                                    setStroke((1 * density).toInt().coerceAtLeast(1), if (isBbActive) 0xFFFBBF24.toInt() else 0xFF334155.toInt())
+                                }
+                                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                                    if (sIdx < 2) marginEnd = (4 * density).toInt()
+                                }
+                                gravity = android.view.Gravity.CENTER
+                                setOnClickListener {
+                                    val updatedPreset = OverlayService.withExclusiveBestBuddySlotStatic(preset, sIdx)
+                                    val updatedList = loadPresets().map { if (it.id == preset.id) updatedPreset else it }
+                                    savePresets(updatedList)
+                                    refreshPresetsUi()
+                                    triggerTwoDeviceCloudSync(silent = true)
+                                }
+                            })
+                        }
+                        bbCard.addView(slotToggleRow)
+                        containerPlaybook.addView(bbCard)
                     }
                 } else {
                     containerPlaybook.visibility = android.view.View.GONE
@@ -16960,9 +17150,9 @@ class MainActivity : AppCompatActivity() {
             AlertDialog.Builder(this)
                 .setTitle("🔒 Unlock $displayLg in Anti-Meta Generator")
                 .setMessage(
-                    "Free tier includes Open Great League & Master League (1 team per archetype).\n\n" +
-                        "• Lifetime Supporter ($2 one-time): Unlocks 🛡️ Shield Decision HUD + 🎯 Compact Pacing Strip + Open Ultra League + 2 teams per archetype + 25 Local DVR Videos (+5 ⭐) + Unlimited Lifetime Battle Log History!\n" +
-                        "• Legend Pro ($3 Intro / $6 Season Pass): Unlocks ALL Limited/Mega/Specialty Cups, Top 5 teams per archetype, ⚡ Alternate Moveset Role Synthesis (+BR Deltas), 50 Local DVR, and 50 Cloud Replay Vault slots!"
+                    "Free tier includes Open Great League & Master League (Best Overall slot per archetype).\n\n" +
+                        "• Lifetime Supporter ($2 one-time): Unlocks 🛡️ Shield Decision HUD + 🎯 Compact Pacing Strip + Open Ultra League + Best Overall & High-Bulk Anchor slots (2/arch) + 25 Local DVR Videos (+5 ⭐) + Unlimited Lifetime Battle Log History!\n" +
+                        "• Legend Pro ($3 Intro / $6 Season Pass): Unlocks ALL Limited/Mega/Specialty Cups, all 4 Curated Playstyle Slots / Arch (12 teams), ⚡ Alternate Moveset Role Synthesis (+BR Deltas), 50 Local DVR, and 50 Cloud Replay Vault slots!"
                 )
                 .setPositiveButton("💳 Unlock via Stripe") { _, _ ->
                     val url = if (normLg == "ULTRA LEAGUE") OverlayService.STRIPE_URL_SUPPORTER_3 else OverlayService.STRIPE_URL_PRO_INTRO_5
@@ -16978,7 +17168,7 @@ class MainActivity : AppCompatActivity() {
                 .setTitle("🏆 Legend Pro Required for $displayLg")
                 .setMessage(
                     "Lifetime Supporter includes Core 3 Open Leagues (Great, Ultra & Master League).\n\n" +
-                        "Upgrade to Legend Pro ($3 First-Season Intro / $6 Season Pass) to unlock all Limited, Retro, Mega & BF Cups, Top 5 teams per archetype, and ⚡ Alternate Moveset Role Synthesis!"
+                        "Upgrade to Legend Pro ($3 First-Season Intro / $6 Season Pass) to unlock all Limited, Retro, Mega & BF Cups, all 4 Curated Playstyle Slots / Arch (12 teams), and ⚡ Alternate Moveset Role Synthesis!"
                 )
                 .setPositiveButton("💳 Upgrade on Stripe") { _, _ ->
                     startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(OverlayService.STRIPE_URL_PRO_INTRO_5)))
@@ -19711,19 +19901,19 @@ class MainActivity : AppCompatActivity() {
         val preloadedLogs = loadBattleLogs()
 
         val maxPerArch = when (tier) {
-            "pro", "vip" -> 5
+            "pro", "vip" -> 4
             "supporter" -> 2
             else -> 1
         }
         val allowAlt = tier == "pro" || tier == "vip"
         val cupNamesPreview = targetLeagues.joinToString(", ") { OverlayService.formatLeagueDisplayLabelStatic(it) }
         btnGenerateAntiMetaTeams.isEnabled = false
-        btnGenerateAntiMetaTeams.text = "⏳ Generating Best $maxPerArch ABB, $maxPerArch ABC & $maxPerArch Duo-Core..."
-        textAntiMetaStatus.text = "Simulating $cupNamesPreview Anti-Meta lineups (${if (featuredList.isEmpty()) "0 Featured" else featuredList.joinToString(" + ")})..."
+        btnGenerateAntiMetaTeams.text = "⏳ Generating $maxPerArch Playstyle Slots × 3 Arch..."
+        textAntiMetaStatus.text = "Simulating $cupNamesPreview Tempo-Curated Anti-Meta lineups (${if (featuredList.isEmpty()) "0 Featured" else featuredList.joinToString(" + ")})..."
 
         antiMetaJob?.cancel()
         antiMetaJob = lifecycleScope.launch(Dispatchers.Default) {
-            val results: List<OverlayService.Companion.AntiMetaTeamBuilderResult> = targetLeagues.map { lg ->
+            val rawResults: List<OverlayService.Companion.AntiMetaTeamBuilderResult> = targetLeagues.map { lg ->
                 val seasonLogs = getCurrentSeasonLogsForLeague(lg, preloadedLogs)
                 val syncLogsForBuilder = OverlayService.loadSeasonSyncLogsForLeagueStatic(
                     prefs = prefs,
@@ -19736,15 +19926,35 @@ class MainActivity : AppCompatActivity() {
                     league = lg,
                     featuredPokemonNames = featuredList,
                     seasonLogs = seasonLogs,
-                    maxTeamsPerArchetype = maxPerArch,
+                    maxTeamsPerArchetype = 4,
                     allowAltMovesets = allowAlt,
                     seasonSyncLogs = syncLogsForBuilder,
                     prefsForCrowd = prefs
                 )
             }
+            val results = rawResults.map { res ->
+                fun sliceForTier(list: List<OverlayService.Companion.AntiMetaTeamOption>): List<OverlayService.Companion.AntiMetaTeamOption> {
+                    return when (tier) {
+                        "pro", "vip" -> list.take(4)
+                        "supporter" -> {
+                            val picked = list.filter { it.tempoSlot == "BEST_OVERALL" || it.tempoSlot == "BULK" }
+                            if (picked.isNotEmpty()) picked.take(2) else list.take(2)
+                        }
+                        else -> {
+                            val picked = list.filter { it.tempoSlot == "BEST_OVERALL" }
+                            if (picked.isNotEmpty()) picked.take(1) else list.take(1)
+                        }
+                    }
+                }
+                res.copy(
+                    top5AbbTeams = sliceForTier(res.top5AbbTeams),
+                    top5AbcTeams = sliceForTier(res.top5AbcTeams),
+                    top5DuoTeams = sliceForTier(res.top5DuoTeams)
+                )
+            }
             withContext(Dispatchers.Main) {
                 btnGenerateAntiMetaTeams.isEnabled = true
-                btnGenerateAntiMetaTeams.text = "⚡ Generate Best $maxPerArch ABB, $maxPerArch ABC & $maxPerArch Duo-Core Teams"
+                btnGenerateAntiMetaTeams.text = "⚡ Generate $maxPerArch Curated Playstyle Slots (ABB · ABC · Duo)"
                 antiMetaLastResults = results
                 antiMetaResultsFilterCup = "ALL"
                 val firstRes = results.firstOrNull()
@@ -19755,11 +19965,11 @@ class MainActivity : AppCompatActivity() {
                         "Featuring ${firstRes.featuredPokemon.joinToString(" + ")}"
                     }
                     val tierTag = when (tier) {
-                        "vip" -> "👑 VIP"
-                        "pro" -> "🏆 PRO"
-                        "supporter" -> "🏅 SUPPORTER (Top 2/Arch • Std Moves)"
-                        "comp" -> "🎁 COMP (Top 1/Arch • All Metas • Std Moves)"
-                        else -> "🆓 FREE (Top 1/Arch • GL/ML • Std Moves)"
+                        "vip" -> "👑 VIP (4 Slots/Arch · 12 Teams)"
+                        "pro" -> "🏆 PRO (4 Slots/Arch · 12 Teams)"
+                        "supporter" -> "🏅 SUPPORTER (Best + Bulk/Arch • Std Moves)"
+                        "comp" -> "🎁 COMP (Best Overall/Arch • All Metas • Std Moves)"
+                        else -> "🆓 FREE (Best Overall/Arch • GL/ML • Std Moves)"
                     }
                     val totalTrios = results.sumOf { it.candidatesEvaluated }
                     val totalAltCombos = results.sumOf { it.movesetCombosSimulated }
@@ -20006,8 +20216,27 @@ class MainActivity : AppCompatActivity() {
             }
             card.addView(breakdownTv)
 
+            val tempoLabel = when (opt.tempoSlot) {
+                "BEATDOWN" -> "⚔️ Fast-Move Beatdown"
+                "PACE" -> "⚡ Pace & Shield-Breaker"
+                "BULK" -> "🛡️ High-Bulk Anchor"
+                else -> "🏆 Best Overall"
+            }
+            val tempoExtra = if (!opt.tempoBadge.isNullOrBlank() && opt.tempoSlot == "BEST_OVERALL") " · ${opt.tempoBadge}" else ""
+            val playbookPreview = if (!opt.leadPlaybook.isNullOrEmpty()) {
+                val pbRows = opt.leadPlaybook.take(5).joinToString("  •  ") { pb ->
+                    val act = when (pb.action) {
+                        "HIT_AND_RUN" -> "HIT&RUN→${pb.pivotTarget ?: "Pivot"}"
+                        "PIVOT" -> "PIVOT→${pb.pivotTarget ?: "Pivot"}"
+                        else -> "STAY"
+                    }
+                    "vs ${pb.oppLead}: $act"
+                }
+                "\n🧭 Lead Playbook: $pbRows"
+            } else ""
+
             val summaryTv = TextView(this).apply {
-                text = "${opt.synergySummary}\nTap '✅ Use & Edit' to create \"$defaultTeamName\" & open Edit Team screen."
+                text = "🎯 $tempoLabel$tempoExtra\n${opt.synergySummary}$playbookPreview\nTap '✅ Use & Edit' to create \"$defaultTeamName\" & open Edit Team screen."
                 textSize = 10f
                 setTextColor(activeTheme.secondaryTextColor)
             }
@@ -20030,21 +20259,21 @@ class MainActivity : AppCompatActivity() {
             val dispCup = OverlayService.formatLeagueDisplayLabelStatic(result.league)
             if (visibleResults.size > 1 || results.size > 1) {
                 addSectionHeader(
-                    title = "🏆 $dispCup Anti-Meta Lineups",
-                    subtitle = "Top ${result.top5AbbTeams.size} ABB • Top ${result.top5AbcTeams.size} ABC • Top ${result.top5DuoTeams.size} Duo-Core  |  Default Name: \"${OverlayService.formatAntiMetaDefaultTeamNameStatic(result.league)}\"",
+                    title = "🏆 $dispCup Tempo-Curated Anti-Meta Lineups",
+                    subtitle = "${result.top5AbbTeams.size} ABB • ${result.top5AbcTeams.size} ABC • ${result.top5DuoTeams.size} Duo-Core  |  Default Name: \"${OverlayService.formatAntiMetaDefaultTeamNameStatic(result.league)}\"",
                     titleColor = 0xFFFDE68A.toInt()
                 )
             }
 
             addSectionHeader(
-                title = "🛡️ Best 5 ABB Anti-Meta Lineups ($dispCup · Bait & Sweep)",
+                title = "🛡️ ABB Curated Playstyle Slots ($dispCup · Bait & Sweep)",
                 subtitle = "Lead (A) covers shared backline weaknesses for Bait Swap (B1) & Sweeper (B2)",
                 titleColor = 0xFFFBBF24.toInt()
             )
             result.top5AbbTeams.forEach { addOptionCard(it, result.league) }
 
             addSectionHeader(
-                title = "⚔️ Best 5 ABC Anti-Meta Lineups ($dispCup · Balanced Core)",
+                title = "⚔️ ABC Curated Playstyle Slots ($dispCup · Balanced Core)",
                 subtitle = "Diversified Lead / Safe Swap / Closer anti-meta coverage",
                 titleColor = 0xFF38BDF8.toInt()
             )
@@ -20052,7 +20281,7 @@ class MainActivity : AppCompatActivity() {
 
             if (result.top5DuoTeams.isNotEmpty()) {
                 addSectionHeader(
-                    title = "☯️ Best 5 Duo-Core Anti-Meta Lineups ($dispCup · Yin-Yang 1st ⇄ 3rd + Safe Swap)",
+                    title = "☯️ Duo-Core Curated Playstyle Slots ($dispCup · Yin-Yang 1st ⇄ 3rd + Safe Swap)",
                     subtitle = "1st & 3rd perfectly cover each other's weaknesses (interchangeable 1⇄3 Lead/Closer); 2nd is Safe Swap Pivot",
                     titleColor = 0xFF34D399.toInt()
                 )
@@ -20147,7 +20376,7 @@ class MainActivity : AppCompatActivity() {
             }
             val upsellBody = TextView(this).apply {
                 text = "• Lifetime Supporter ($2 one-time): Unlocks 🛡️ Attack Incoming! Shield Decision Overlay + Ultra League + Top 2 teams per archetype + Unlimited Lifetime Battle Log History!\n" +
-                    "• Legend Pro ($3 Day 15+ Intro / $6 Season Pass): Unlocks ALL Limited, Retro, Mega & BF Cups, Top 5 teams per archetype (15+ teams), ⚡ Alternate Moveset Role Synthesis (+BR Deltas), Nemesis Builder, and 50 Cloud Replay Vault slots!"
+                    "• Legend Pro ($3 Day 15+ Intro / $6 Season Pass): Unlocks ALL Limited, Retro, Mega & BF Cups, all 4 Curated Playstyle Slots / Arch (12 teams), ⚡ Alternate Moveset Role Synthesis (+BR Deltas), Nemesis Builder, and 50 Cloud Replay Vault slots!"
                 textSize = 10.5f
                 setTextColor(0xFFE2E8F0.toInt())
                 setPadding(0, (4 * density).toInt(), 0, (8 * density).toInt())
@@ -20221,7 +20450,11 @@ class MainActivity : AppCompatActivity() {
             keyThreats = option.keyThreats,
             coreBreakers = option.coreBreakers,
             altMovesetSlots = option.altMovesetSlots,
-            synergySummary = option.synergySummary
+            synergySummary = option.synergySummary,
+            tempoSlot = option.tempoSlot,
+            tempoBadge = option.tempoBadge,
+            useRaidHundoMegaIv = option.useRaidHundoMegaIv,
+            leadPlaybook = option.leadPlaybook
         )
         val createdPreset = evaluatePresetMetrics(rawPreset, autoReorder = false)
 

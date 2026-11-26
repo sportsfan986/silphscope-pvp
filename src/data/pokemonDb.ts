@@ -159,6 +159,7 @@ export interface LimitedMetaFormat {
   rankingsUrl: string;
   isShow6Native?: boolean;
   allowMegas?: boolean;
+  requireMega?: boolean;
   verifiedRankingsCount?: number;
   lastSeenAt: number;
 }
@@ -233,6 +234,7 @@ export const DEFAULT_LIMITED_META_CATALOG: LimitedMetaFormat[] = [
     lifecycle: "CURRENT",
     rankingsUrl: "https://raw.githubusercontent.com/pvpoke/pvpoke/master/src/data/rankings/mega/overall/rankings-10000.json",
     allowMegas: true,
+    requireMega: true,
     lastSeenAt: NOW_INIT_MS
   },
   // Optional Standard Open Leagues (available to download/pin in Show 6 if desired)
@@ -324,6 +326,7 @@ export const DEFAULT_LIMITED_META_CATALOG: LimitedMetaFormat[] = [
     lifecycle: "CURRENT",
     rankingsUrl: "https://raw.githubusercontent.com/pvpoke/pvpoke/master/src/data/rankings/mega/overall/rankings-1500.json",
     allowMegas: true,
+    requireMega: true,
     lastSeenAt: NOW_INIT_MS
   },
   {
@@ -337,6 +340,7 @@ export const DEFAULT_LIMITED_META_CATALOG: LimitedMetaFormat[] = [
     lifecycle: "CURRENT",
     rankingsUrl: "https://raw.githubusercontent.com/pvpoke/pvpoke/master/src/data/rankings/mega/overall/rankings-2500.json",
     allowMegas: true,
+    requireMega: true,
     lastSeenAt: NOW_INIT_MS
   },
   {
@@ -477,6 +481,7 @@ export function normalizeMetaFormatEntry(raw: Partial<LimitedMetaFormat>): Limit
       `https://raw.githubusercontent.com/pvpoke/pvpoke/master/src/data/rankings/${cup}/overall/rankings-${cp}.json`,
     isShow6Native: raw.isShow6Native,
     allowMegas: Boolean(raw.allowMegas),
+    requireMega: Boolean(raw.requireMega ?? (cup === "mega" && !raw.isShow6Native)),
     verifiedRankingsCount: raw.verifiedRankingsCount,
     lastSeenAt: typeof raw.lastSeenAt === "number" && raw.lastSeenAt > 0 ? raw.lastSeenAt : Date.now()
   };
@@ -1336,6 +1341,16 @@ export interface MetaPoolBrSnapshot {
   coreBreakers?: string[];
 }
 
+export type TempoSlotKind = "BEST_OVERALL" | "BEATDOWN" | "PACE" | "BULK";
+export type LeadPlaybookAction = "STAY" | "PIVOT" | "HIT_AND_RUN";
+
+export interface LeadPlaybookEntry {
+  oppLead: string;
+  action: LeadPlaybookAction;
+  pivotTarget?: string;
+  note?: string;
+}
+
 export interface TeamPreset {
   id: string;
   name: string;
@@ -1346,6 +1361,10 @@ export interface TeamPreset {
   isSelected?: boolean;
   archetype?: TeamArchetype;
   isArchetypeManual?: boolean;
+  tempoSlot?: TempoSlotKind;
+  tempoBadge?: string;
+  useRaidHundoMegaIv?: boolean;
+  leadPlaybook?: LeadPlaybookEntry[];
   leadAggBr?: number;
   machineAggBr?: number;
   safeSwapBr?: number;
@@ -4621,6 +4640,24 @@ export function getPlusMovePowerMultiplier(level: number = 4): number {
 }
 
 /**
+ * Shared Stage-1 / Stage-2 / Replay What-If resolver for Charged Move power.
+ * `plusMoveLevel = 4` (Super Max Lv4 PvP standard) preserves gamemaster `1.3x` `Move+` power exactly.
+ */
+export function resolveEffectiveChargedMovePower(
+  rawPower: number,
+  moveName: string | undefined,
+  plusMoveLevel: number = 4
+): number {
+  const cleanName = (moveName || "").trim();
+  const isPlusMove = cleanName.endsWith("+") || cleanName.toUpperCase().endsWith("_PLUS");
+  if (!isPlusMove) return rawPower;
+  const plusMult = getPlusMovePowerMultiplier(plusMoveLevel);
+  if (plusMult <= 0) return 0;
+  if (Math.abs(plusMult - 1.3) < 1e-6) return rawPower;
+  return Math.round((rawPower / 1.3) * plusMult);
+}
+
+/**
  * Computes exact PvPoke Charged Move damage %:
  * Floor(0.5 * Power * (EffectiveAtk / EffectiveDef) * STAB * TypeMultiplier * 1.3) + 1
  * Accounts for Shadow 1.2x Attack and 0.8333333x Defense modifiers.
@@ -4637,11 +4674,10 @@ export function calculateChargedDamage(
   const defSpeciesLower = (defender.baseSpecies || defender.speciesId || defender.name).toLowerCase();
   const moveLower = (move.name || "").toLowerCase();
   const isPlusMove = move.name.trim().endsWith("+");
-  const plusMult = isPlusMove ? getPlusMovePowerMultiplier(plusMoveLevel) : 1.3;
-  if (isPlusMove && plusMult <= 0) {
+  const effectiveMovePower = resolveEffectiveChargedMovePower(move.power, move.name, plusMoveLevel);
+  if (isPlusMove && effectiveMovePower <= 0) {
     return { damage: 0, percentage: 0, isStab: false, mult: 1.0 };
   }
-  const effectiveMovePower = isPlusMove ? Math.round((move.power / 1.3) * plusMult) : move.power;
 
   const isMorpekoAuraWheel =
     atkSpeciesLower.includes("morpeko") && moveLower.includes("aura wheel");
@@ -6877,6 +6913,7 @@ export async function syncPvPokeDataAndRankings(): Promise<{
         color: typeColorMap[types[0]] || "#38bdf8"
       };
     }
+    updateActiveGamemasterRevisionHash(gmRes?.moves?.length || 0, Object.keys(POKEMON_DATABASE).length);
   }
 
   try {
@@ -7666,7 +7703,7 @@ export function resolveNonStandardObservedMoves(
         if (!cm) continue;
         const cmLower = cm.toLowerCase();
         if (stdChargedSet.has(cmLower)) continue;
-        if (plusMove && cmLower === plusMove) continue;
+      if (plusMove && cmLower === plusMove) continue;
         const label = `${canonName} (${cm})`;
         const k = label.toLowerCase();
         if (!seen.has(k)) {
@@ -7677,5 +7714,214 @@ export function resolveNonStandardObservedMoves(
     }
   }
   return out;
+}
+
+let activeGamemasterRevisionHash = "static_gm_v9";
+
+export function updateActiveGamemasterRevisionHash(moveCount: number = 0, speciesCount: number = 0): string {
+  let h = 2166136261 >>> 0;
+  const feed = (s: string) => {
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619) >>> 0;
+    }
+  };
+  feed(`m:${moveCount}|s:${speciesCount}|`);
+  const dynKeys = Object.keys(DYNAMIC_CHARGED_MOVE_MAP).sort().slice(0, 80);
+  for (const k of dynKeys) {
+    const cm = DYNAMIC_CHARGED_MOVE_MAP[k];
+    if (cm) feed(`${k}:${cm.power}:${cm.energyCost}|`);
+  }
+  const plusKeys = Object.keys(DYNAMIC_SUPER_MEGA_PLUS_MOVES).sort();
+  for (const k of plusKeys) {
+    feed(`+${k}:${DYNAMIC_SUPER_MEGA_PLUS_MOVES[k]}|`);
+  }
+  activeGamemasterRevisionHash = `gm_${h.toString(36)}_${moveCount}_${speciesCount}`;
+  return activeGamemasterRevisionHash;
+}
+
+export function getActiveGamemasterRevisionHash(): string {
+  return activeGamemasterRevisionHash;
+}
+
+export interface LeagueTempoConfig {
+  league: LeagueType;
+  cpCap: 500 | 1500 | 2500 | 10000;
+  cupKey: string;
+  allowMegas: boolean;
+  requireMega: boolean;
+  isMasterLeague: boolean;
+  isShow6Native: boolean;
+}
+
+export function resolveLeagueTempoConfig(league: string | undefined): LeagueTempoConfig {
+  const normLeague = normalizeLeagueName(league || "GREAT LEAGUE");
+  const cpCap = getLeagueCpCap(normLeague);
+  const cleanLower = stripLeagueCpSuffix(normLeague).toLowerCase();
+  const catMatch = DYNAMIC_LIMITED_META_CATALOG.find(
+    (m) =>
+      stripLeagueCpSuffix(m.label).toLowerCase() === cleanLower ||
+      stripLeagueCpSuffix(m.id).toLowerCase() === cleanLower
+  );
+  const u = normLeague.toUpperCase();
+  const isMegaMaster = u === "MEGA MASTER LEAGUE" || u.includes("MEGA MASTER");
+  const isMegaEdition =
+    u === "MEGA GREAT LEAGUE" ||
+    u === "MEGA ULTRA LEAGUE" ||
+    isMegaMaster ||
+    catMatch?.cupKey === "mega";
+  const allowMegas = isMegaAllowedInLeague(normLeague) || Boolean(catMatch?.allowMegas) || isMegaEdition;
+  const requireMega = Boolean(catMatch?.requireMega ?? (isMegaEdition && !isBattleFrontierLeague(normLeague)));
+  const cupKey = catMatch?.cupKey || (cpCap === 10000 && !isMegaEdition ? "all" : isMegaEdition ? "mega" : "all");
+  return {
+    league: normLeague,
+    cpCap,
+    cupKey,
+    allowMegas,
+    requireMega,
+    isMasterLeague: cpCap >= 10000,
+    isShow6Native: Boolean(catMatch?.isShow6Native || isBattleFrontierLeague(normLeague))
+  };
+}
+
+export interface ResolveMegaScaledMemberOptions {
+  useRaidHundoMegaIv?: boolean;
+  isBestBuddy?: boolean;
+}
+
+/**
+ * Scales a Mega (or regular) TeamMember cleanly into the target cup using IV Lab half-level CPM rules:
+ * - Capped cups (`1500` / `2500`): uses `HUNDO` (`15/15/15` raid IVs) when `useRaidHundoMegaIv` is set, else `RANK_1`.
+ * - Uncapped Master / Mega Master (`10000`): enforces Lv 50 `15/15/15` (`CPM(50)`), or Lv 51 (`CPM(51)`) when `isBestBuddy`.
+ */
+export function resolveMegaScaledMember(
+  member: TeamMember,
+  league: string | undefined,
+  opts?: ResolveMegaScaledMemberOptions
+): TeamMember {
+  const normLeague = normalizeLeagueName(league || "GREAT LEAGUE");
+  const cap = getLeagueCpCap(normLeague);
+  const isBestBuddy = opts?.isBestBuddy ?? Boolean(member.isBestBuddy);
+  const targetName = (member.megaFormName || member.name || "").trim();
+  const isMega = isMegaOrPrimalSpecies(targetName);
+  const species = findPokemonByName(targetName);
+  if (!species) {
+    return { ...member, isBestBuddy };
+  }
+  const useHundo = cap >= 10000 || (isMega && Boolean(opts?.useRaidHundoMegaIv));
+  const presetMode: IvPresetMode = useHundo ? "HUNDO" : "RANK_1";
+  const ivEval = !member.ivs
+    ? getPresetIvSpread(species, normLeague, presetMode, isBestBuddy)
+    : (() => {
+        const [a, d, s] = parseIvTriplet(member.ivs, normLeague, species);
+        return evaluateIvSpreadDetails(species, a, d, s, normLeague, isBestBuddy);
+      })();
+  const resolvedIvs = ivEval?.ivs || (cap >= 10000 || isMega && opts?.useRaidHundoMegaIv ? "15/15/15" : member.ivs || "1/15/15");
+  const scaled = computeEffectiveStatsForLeague(
+    species,
+    normLeague,
+    undefined,
+    resolvedIvs,
+    species.name.toLowerCase().startsWith("shadow "),
+    isBestBuddy
+  );
+  return {
+    ...member,
+    cp: ivEval?.cp || scaled.resolvedCp || member.cp,
+    ivs: resolvedIvs,
+    isBestBuddy
+  };
+}
+
+/**
+ * Synthesizes fallback Mega Great / Mega Ultra rankings locally from cached Pokédex Mega forms
+ * merged over Open Great / Ultra rankings whenever PvPoke `mega/1500` or `mega/2500` returns 404.
+ */
+export function synthesizeFallbackMegaRankings(league: string): PokemonRankingEntry[] {
+  const norm = normalizeLeagueName(league);
+  const cap = getLeagueCpCap(norm);
+  if (cap >= 10000) return [];
+  const baseLeagueKey = cap === 2500 ? "ULTRA LEAGUE" : "GREAT LEAGUE";
+  const baseList = LIVE_RANKINGS_LIST[baseLeagueKey] || [];
+  const megaCandidates: PokemonRankingEntry[] = [];
+  for (const p of Object.values(POKEMON_DATABASE)) {
+    if (!isMegaOrPrimalSpecies(p.name) && !isMegaOrPrimalSpecies(p.speciesId)) continue;
+    const scaled = computeEffectiveStatsForLeague(p, norm, undefined, "1/15/15", false, false);
+    if (scaled.resolvedCp < Math.round(cap * 0.72) || scaled.resolvedCp > cap) continue;
+    const statProd = scaled.baseStats.atk * scaled.baseStats.def * scaled.baseStats.hp;
+    const normScore = Math.min(96.5, Math.max(72.0, 68.0 + Math.log10(Math.max(100_000, statProd)) * 3.8));
+    const fastId = p.defaultFastMove.name.toUpperCase().replace(/[^A-Z0-9]+/g, "_");
+    const cIds = p.chargedMoves.slice(0, 2).map((c) => c.name.toUpperCase().replace(/[^A-Z0-9]+/g, "_"));
+    megaCandidates.push({
+      speciesId: p.speciesId.toLowerCase(),
+      score: Number(normScore.toFixed(1)),
+      moves: {
+        fastMoves: [{ moveId: fastId, uses: 1500 }],
+        chargedMoves: cIds.map((mId, idx) => ({ moveId: mId, uses: idx === 0 ? 1500 : 1200 }))
+      },
+      moveset: [fastId, ...cIds]
+    });
+  }
+  const combined = new Map<string, PokemonRankingEntry>();
+  for (const m of megaCandidates) {
+    combined.set(m.speciesId.toLowerCase(), m);
+  }
+  for (const b of baseList.slice(0, 120)) {
+    const k = b.speciesId.toLowerCase();
+    if (!combined.has(k)) {
+      combined.set(k, b);
+    }
+  }
+  return Array.from(combined.values())
+    .sort((a, b) => (b.score || 0) - (a.score || 0))
+    .map((entry, idx) => ({ ...entry, rank: idx + 1 }));
+}
+
+/**
+ * Returns the single Best Buddy (`Lv 51`) slot index in a 3-Pokémon party, or `-1` if none.
+ */
+export function getBestBuddySlotIndex(pokemon: ReadonlyArray<TeamMember> | undefined | null): number {
+  if (!Array.isArray(pokemon)) return -1;
+  return pokemon.findIndex((p) => Boolean(p?.isBestBuddy));
+}
+
+/**
+ * 100% Free mutually exclusive `🎀 Lv 51` Best Buddy toggle on a TeamPreset.
+ * Updates the preset IN-PLACE preserving `team.id` and bumping `updatedAt` so Cloudflare D1
+ * delta sync never duplicates the preset on toggle.
+ */
+export function withExclusiveBestBuddySlot(team: TeamPreset, targetIdx: number): TeamPreset {
+  const currentIdx = getBestBuddySlotIndex(team.pokemon);
+  const nextIdx = currentIdx === targetIdx ? -1 : targetIdx;
+  const league = team.league || "MASTER LEAGUE";
+  const nextPokemon = team.pokemon.map((slot, idx) => {
+    const shouldBeBb = idx === nextIdx;
+    const baseName = (slot.name || "").trim();
+    const species = findPokemonByName(baseName);
+    let nextCp = slot.cp;
+    if (species?.isRawBaseStats) {
+      const scaled = computeEffectiveStatsForLeague(
+        species,
+        league,
+        undefined,
+        slot.ivs,
+        baseName.toLowerCase().startsWith("shadow "),
+        shouldBeBb
+      );
+      if (scaled.resolvedCp >= 100) {
+        nextCp = scaled.resolvedCp;
+      }
+    }
+    return {
+      ...slot,
+      cp: nextCp,
+      isBestBuddy: shouldBeBb
+    };
+  });
+  return {
+    ...team,
+    pokemon: nextPokemon,
+    updatedAt: Date.now()
+  };
 }
 

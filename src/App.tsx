@@ -58,6 +58,19 @@ import {
   AntiMetaTeamBuilderResult,
   COMPETITIVE_ARCHETYPE_PLAYBOOKS,
   AppCombatMode,
+  TempoSlotKind,
+  computeRoleWeightedTop100Meta,
+  withExclusiveBestBuddySlot,
+  resolveLeagueTempoConfig,
+  type MasterLeagueBestBuddyReport,
+  analyzeMasterLeagueBestBuddy,
+  buildEmpiricalCoreDistribution,
+  getTop100MetaCandidatesForLeague,
+  synthesizeStage1Shortlists,
+  type MetaTargetWeight
+} from './data/gblData';
+import { MasterLeagueBestBuddyBar } from './components/MasterLeagueBestBuddyBar';
+import {
   Show6RosterOf6Preset,
   Show6Pick3MatchupResult,
   BlindShow6RosterResult,
@@ -1243,6 +1256,19 @@ export default function App() {
   const [antiMetaResultsList, setAntiMetaResultsList] = useState<AntiMetaTeamBuilderResult[]>([]);
   const [antiMetaResultCupFilter, setAntiMetaResultCupFilter] = useState<string>('ALL');
   const [isGeneratingAntiMeta, setIsGeneratingAntiMeta] = useState<boolean>(false);
+  const [antiMetaRaidHundoMega, setAntiMetaRaidHundoMega] = useState<boolean>(false);
+  const [bestBuddyReportsByPreset, setBestBuddyReportsByPreset] = useState<Record<string, MasterLeagueBestBuddyReport>>({});
+  const [analyzingBbPresetId, setAnalyzingBbPresetId] = useState<string | null>(null);
+
+  const sliceTempoTeamsForTier = (list: AntiMetaTeamOption[], tier: string): AntiMetaTeamOption[] => {
+    if (tier === 'pro' || tier === 'vip') return list.slice(0, 4);
+    if (tier === 'supporter') {
+      const picked = list.filter((o) => !o.tempoSlot || o.tempoSlot === 'BEST_OVERALL' || o.tempoSlot === 'BULK');
+      return (picked.length > 0 ? picked : list).slice(0, 2);
+    }
+    const picked = list.filter((o) => !o.tempoSlot || o.tempoSlot === 'BEST_OVERALL');
+    return (picked.length > 0 ? picked : list).slice(0, 1);
+  };
 
   const isAntiMetaLeagueUnlocked = (lg: string, tier: string): boolean => {
     const normLg = normalizeLeagueName(lg);
@@ -5317,12 +5343,7 @@ export default function App() {
     setIsGeneratingAntiMeta(true);
     setTimeout(() => {
       try {
-        const maxPerArch =
-          webMembershipTier === 'pro' || webMembershipTier === 'vip'
-            ? 5
-            : webMembershipTier === 'supporter'
-            ? 2
-            : 1;
+        const isProOrVip = webMembershipTier === 'pro' || webMembershipTier === 'vip';
         const results: AntiMetaTeamBuilderResult[] = targetLeagues.map((targetLg) => {
           const effCrowd =
             antiMetaCrowdSnap && normalizeLeagueName(antiMetaCrowdSnap.league) === normalizeLeagueName(targetLg)
@@ -5334,13 +5355,14 @@ export default function App() {
             battleLogs,
             activeSeasonBounds,
             effCrowd,
-            currentUserElo
+            currentUserElo,
+            { isProOrVip, useRaidHundoMegaIv: antiMetaRaidHundoMega }
           );
           return {
             ...res,
-            top5AbbTeams: res.top5AbbTeams.slice(0, maxPerArch),
-            top5AbcTeams: res.top5AbcTeams.slice(0, maxPerArch),
-            top5DuoTeams: (res.top5DuoTeams || []).slice(0, maxPerArch)
+            top5AbbTeams: sliceTempoTeamsForTier(res.top5AbbTeams, webMembershipTier),
+            top5AbcTeams: sliceTempoTeamsForTier(res.top5AbcTeams, webMembershipTier),
+            top5DuoTeams: sliceTempoTeamsForTier(res.top5DuoTeams || [], webMembershipTier)
           };
         });
         setAntiMetaResultsList(results);
@@ -5401,12 +5423,7 @@ export default function App() {
       if (cancelled) return;
       try {
         const featuredList = [antiMetaFeat1.trim(), antiMetaFeat2.trim()].filter((s) => s.length > 0);
-        const maxPerArch =
-          webMembershipTier === 'pro' || webMembershipTier === 'vip'
-            ? 5
-            : webMembershipTier === 'supporter'
-            ? 2
-            : 1;
+        const isProOrVip = webMembershipTier === 'pro' || webMembershipTier === 'vip';
         const results: AntiMetaTeamBuilderResult[] = unlockedTargets.map((targetLg) => {
           const normTarget = normalizeLeagueName(targetLg);
           const effCrowd =
@@ -5419,13 +5436,14 @@ export default function App() {
             battleLogs,
             activeSeasonBounds,
             effCrowd,
-            currentUserElo
+            currentUserElo,
+            { isProOrVip, useRaidHundoMegaIv: antiMetaRaidHundoMega }
           );
           return {
             ...res,
-            top5AbbTeams: res.top5AbbTeams.slice(0, maxPerArch),
-            top5AbcTeams: res.top5AbcTeams.slice(0, maxPerArch),
-            top5DuoTeams: (res.top5DuoTeams || []).slice(0, maxPerArch)
+            top5AbbTeams: sliceTempoTeamsForTier(res.top5AbbTeams, webMembershipTier),
+            top5AbcTeams: sliceTempoTeamsForTier(res.top5AbcTeams, webMembershipTier),
+            top5DuoTeams: sliceTempoTeamsForTier(res.top5DuoTeams || [], webMembershipTier)
           };
         });
         if (cancelled) return;
@@ -5450,7 +5468,8 @@ export default function App() {
     antiMetaCrowdSnap,
     currentUserElo,
     metaFusionRevision,
-    gblLogWeightCapPct
+    gblLogWeightCapPct,
+    antiMetaRaidHundoMega
   ]);
 
   const handleSelectAntiMetaTeamOption = (option: AntiMetaTeamOption) => {
@@ -5468,6 +5487,10 @@ export default function App() {
         })),
         archetype: option.archetype,
         isArchetypeManual: true,
+        tempoSlot: option.tempoSlot,
+        tempoBadge: option.tempoBadge,
+        useRaidHundoMegaIv: option.useRaidHundoMegaIv,
+        leadPlaybook: option.leadPlaybook,
         sharedWeaknesses: option.sharedWeaknesses,
         combatMode: appCombatMode,
         updatedAt: createdNow
@@ -7598,11 +7621,28 @@ export default function App() {
                         </span>
                       </div>
                       <p className="text-xs text-slate-400 mt-1">
-                        Filter by CP Tier (<strong className="text-sky-300">GL / UL / ML / ALL</strong>), multi-select <strong className="text-amber-300">Open + Limited Cups</strong>, and optionally enter <strong className="text-slate-200">0, 1, or 2 Pokémon or Rank Ranges</strong> (e.g. <code className="text-purple-300 font-mono">200-</code>, <code className="text-purple-300 font-mono">-10</code>, <code className="text-purple-300 font-mono">100-200</code>). Generates the <strong className="text-amber-300">Best 5 ABB</strong>, <strong className="text-sky-300">Best 5 ABC</strong>, and <strong className="text-emerald-300">Best 5 Duo-Core</strong> Anti-Meta teams per cup.
+                        Filter by CP Tier (<strong className="text-sky-300">GL / UL / ML / ALL</strong>), multi-select <strong className="text-amber-300">Open + Limited Cups</strong>, and optionally enter <strong className="text-slate-200">0, 1, or 2 Pokémon or Rank Ranges</strong> (e.g. <code className="text-purple-300 font-mono">200-</code>, <code className="text-purple-300 font-mono">-10</code>, <code className="text-purple-300 font-mono">100-200</code>). Synthesizes <strong className="text-amber-300">4 Curated Playstyle Slots / Arch (12 teams)</strong> via Tempo-Weighted Turn Sim.
                       </p>
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                      {antiMetaSelectedLeagues.some((lg) => {
+                        const cfg = resolveLeagueTempoConfig(lg);
+                        return cfg.allowMegas && cfg.cpCap < 10000;
+                      }) && (
+                        <button
+                          type="button"
+                          onClick={() => setAntiMetaRaidHundoMega((prev) => !prev)}
+                          className={`py-2 px-3 rounded-xl border font-bold text-xs transition ${
+                            antiMetaRaidHundoMega
+                              ? 'bg-pink-500/20 border-pink-400/60 text-pink-200'
+                              : 'bg-slate-800 border-slate-700 text-slate-300 hover:border-slate-500'
+                          }`}
+                          title="Scale capped-cup Megas with 15/15/15 Raid Hundo IVs vs Rank-1 PvP IVs"
+                        >
+                          {antiMetaRaidHundoMega ? '🧬 Mega IV: 15/15/15 Raid' : '🧬 Mega IV: Rank-1 PvP'}
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => setShowArchetypePlaybook((prev) => !prev)}
@@ -7618,7 +7658,7 @@ export default function App() {
                       >
                         <Sparkles className="w-4 h-4" />
                         <span>
-                          Generate 5 ABB + 5 ABC + 5 Duo-Core
+                          Generate 4 Playstyle Slots × 3 Arch
                           {antiMetaSelectedLeagues.length > 1 ? ` (${antiMetaSelectedLeagues.length} Cups)` : ''}
                         </span>
                       </button>
@@ -7972,7 +8012,7 @@ export default function App() {
                   {(() => {
                     const maxPerArch =
                       webMembershipTier === 'pro' || webMembershipTier === 'vip'
-                        ? 5
+                        ? 4
                         : webMembershipTier === 'supporter'
                         ? 2
                         : 1;
@@ -8013,6 +8053,16 @@ export default function App() {
                       const totalMetaDepth = opt.topMetaTargetsTotal || 50;
                       const anyAltMoves = (opt.altMovesetSlots || []).some((s) => s.isAltMoveset);
                       const optDefaultName = formatAntiMetaDefaultTeamName(opt.league, new Date());
+                      const tempoLabel =
+                        opt.tempoSlot === 'BEST_OVERALL'
+                          ? `🏆 Best Overall${opt.tempoBadge ? ` ${opt.tempoBadge}` : ''}`
+                          : opt.tempoSlot === 'BEATDOWN'
+                          ? '⚔️ Fast-Move Beatdown'
+                          : opt.tempoSlot === 'PACE'
+                          ? '⚡ Pace & Shield-Breaker'
+                          : opt.tempoSlot === 'BULK'
+                          ? '🛡️ High-Bulk Anchor'
+                          : null;
 
                       return (
                         <div
@@ -8032,6 +8082,11 @@ export default function App() {
                               >
                                 #{opt.rank} {opt.archetype === 'DUO' ? 'DUO-CORE' : opt.archetype}
                               </span>
+                              {tempoLabel && (
+                                <span className="px-2 py-0.5 rounded bg-indigo-500/20 border border-indigo-400/40 text-indigo-200 text-[10px] font-extrabold">
+                                  {tempoLabel}
+                                </span>
+                              )}
                               <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${machBadge.badgeClass}`}>
                                 Core BR {opt.machineAggBr}
                               </span>
@@ -8141,6 +8196,33 @@ export default function App() {
                           {/* Key Wins, Key Threats & Core Breakers Breakdown */}
                           <div className="space-y-1 text-[10px] pt-1.5 border-t border-slate-900">
                             <p className="text-slate-400 leading-relaxed">{opt.synergySummary}</p>
+                            {opt.leadPlaybook && opt.leadPlaybook.length > 0 && (
+                              <details className="rounded-lg border border-sky-500/30 bg-sky-950/20 px-2.5 py-1.5 text-[10px]">
+                                <summary className="cursor-pointer font-bold text-sky-300">
+                                  🧭 Blind-3 FoW Lead Playbook ({opt.leadPlaybook.length} common leads)
+                                </summary>
+                                <div className="mt-1.5 space-y-1">
+                                  {opt.leadPlaybook.map((row, rIdx) => (
+                                    <div key={`${opt.id}-pb-${rIdx}`} className="flex flex-wrap items-center gap-1.5 text-slate-200">
+                                      <span className="font-semibold">vs {row.oppLead}:</span>
+                                      <span
+                                        className={`px-1.5 py-0.2 rounded font-bold text-[9.5px] ${
+                                          row.action === 'STAY'
+                                            ? 'bg-emerald-500/20 text-emerald-300'
+                                            : row.action === 'HIT_AND_RUN'
+                                            ? 'bg-amber-500/20 text-amber-300'
+                                            : 'bg-sky-500/20 text-sky-300'
+                                        }`}
+                                      >
+                                        {row.action}
+                                        {row.action !== 'STAY' && row.pivotTarget ? ` → ${row.pivotTarget}` : ''}
+                                      </span>
+                                      {row.note && <span className="text-slate-400">({row.note})</span>}
+                                    </div>
+                                  ))}
+                                </div>
+                              </details>
+                            )}
                             <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 pt-1">
                               <div className="bg-emerald-950/25 border border-emerald-500/30 rounded-lg px-2 py-1">
                                 <span className="font-bold text-emerald-400 block">
@@ -8221,9 +8303,9 @@ export default function App() {
                         {finalResultsToShow.map((cupRawResult) => {
                           const cupResult = {
                             ...cupRawResult,
-                            top5AbbTeams: cupRawResult.top5AbbTeams.slice(0, maxPerArch),
-                            top5AbcTeams: cupRawResult.top5AbcTeams.slice(0, maxPerArch),
-                            top5DuoTeams: (cupRawResult.top5DuoTeams || []).slice(0, maxPerArch)
+                            top5AbbTeams: sliceTempoTeamsForTier(cupRawResult.top5AbbTeams, webMembershipTier),
+                            top5AbcTeams: sliceTempoTeamsForTier(cupRawResult.top5AbcTeams, webMembershipTier),
+                            top5DuoTeams: sliceTempoTeamsForTier(cupRawResult.top5DuoTeams || [], webMembershipTier)
                           };
                           const displayedMetaList = cupResult.top50MetaList || cupResult.top25MetaList || [];
                           const duoTeamsList = cupResult.top5DuoTeams || [];
@@ -8234,9 +8316,9 @@ export default function App() {
                             <div key={`am-cup-section-${cupResult.league}`} className="space-y-4">
                               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300 bg-slate-950/70 px-3.5 py-2 rounded-xl border border-slate-800">
                                 <span>
-                                  Showing <strong className="text-amber-300">Top {cupResult.top5AbbTeams.length} ABB</strong>,{' '}
-                                  <strong className="text-sky-300">Top {cupResult.top5AbcTeams.length} ABC</strong> &amp;{' '}
-                                  <strong className="text-emerald-300">Top {duoTeamsList.length} Duo-Core</strong> Anti-Meta Teams for{' '}
+                                  Showing <strong className="text-amber-300">{cupResult.top5AbbTeams.length} ABB</strong>,{' '}
+                                  <strong className="text-sky-300">{cupResult.top5AbcTeams.length} ABC</strong> &amp;{' '}
+                                  <strong className="text-emerald-300">{duoTeamsList.length} Duo-Core</strong> Curated Anti-Meta Teams for{' '}
                                   <strong className="text-white">{displayCupName}</strong>
                                   {cupResult.featuredPokemon.length > 0
                                     ? ` featuring ${cupResult.featuredPokemon.join(' + ')}`
@@ -8252,11 +8334,11 @@ export default function App() {
                               </div>
 
                               <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                                {/* Section 1: Best 5 ABB Teams */}
+                                {/* Section 1: Curated ABB Playstyle Slots */}
                                 <div className="space-y-3">
                                   <div className="flex items-center justify-between border-b border-amber-500/30 pb-2">
                                     <h4 className="text-sm font-extrabold text-amber-300 flex items-center gap-2">
-                                      <span>🛡️ Best 5 ABB Anti-Meta Lineups ({displayCupName} · Bait &amp; Sweep)</span>
+                                      <span>🛡️ Curated ABB Playstyle Slots ({displayCupName} · Bait &amp; Sweep)</span>
                                     </h4>
                                     <span className="text-[10px] text-slate-400">
                                       Lead A covers shared B1/B2 weakness
@@ -8265,11 +8347,11 @@ export default function App() {
                                   {cupResult.top5AbbTeams.map((opt) => renderOptionCard(opt))}
                                 </div>
 
-                                {/* Section 2: Best 5 ABC Teams */}
+                                {/* Section 2: Curated ABC Playstyle Slots */}
                                 <div className="space-y-3">
                                   <div className="flex items-center justify-between border-b border-sky-500/30 pb-2">
                                     <h4 className="text-sm font-extrabold text-sky-300 flex items-center gap-2">
-                                      <span>⚔️ Best 5 ABC Anti-Meta Lineups ({displayCupName} · Balanced Core)</span>
+                                      <span>⚔️ Curated ABC Playstyle Slots ({displayCupName} · Balanced Core)</span>
                                     </h4>
                                     <span className="text-[10px] text-slate-400">
                                       Diversified Lead / Safe Swap / Closer
@@ -8279,12 +8361,12 @@ export default function App() {
                                 </div>
                               </div>
 
-                              {/* Section 3: Best 5 Duo-Core Teams */}
+                              {/* Section 3: Curated Duo-Core Playstyle Slots */}
                               {duoTeamsList.length > 0 && (
                                 <div className="space-y-3 pt-2">
                                   <div className="flex flex-wrap items-center justify-between border-b border-emerald-500/30 pb-2 gap-2">
                                     <h4 className="text-sm font-extrabold text-emerald-300 flex items-center gap-2">
-                                      <span>☯️ Best 5 Duo-Core Anti-Meta Lineups ({displayCupName} · Symmetric Yin &amp; Yang Core + Safe Swap)</span>
+                                      <span>☯️ Curated Duo-Core Playstyle Slots ({displayCupName} · Symmetric Yin &amp; Yang Core + Safe Swap)</span>
                                     </h4>
                                     <span className="text-[10px] text-slate-400">
                                       Slot 1 &amp; Slot 3 cover each other&apos;s weaknesses (interchangeable Lead/Co-Core) + Slot 2 Safe Switch
@@ -8328,13 +8410,13 @@ export default function App() {
                           <div className="bg-indigo-950/60 border border-amber-400/50 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                             <div className="space-y-1">
                               <h5 className="text-xs font-extrabold text-amber-300">
-                                🏆 Unlock All 15 Anti-Meta Teams, Limited Cups &amp; ⚡ Alternate Moveset Role Synthesis
+                                🏆 Unlock All 12 Curated Anti-Meta Teams (4 Playstyle Slots / Arch), Limited Cups &amp; ⚡ Alternate Moveset Role Synthesis
                               </h5>
                               <p className="text-[11px] text-slate-300">
                                 {webMembershipTier === 'comp'
                                   ? 'Comp Pass unlocks all leagues, Limited Cups & Pro Retroactive Coaching (1 team per archetype, standard movesets). '
-                                  : 'Free tier shows 1 team per archetype (GL/ML) with standard movesets. '}
-                                Upgrade to <strong>Lifetime Supporter ($2)</strong> for the 🛡️ Shield Decision HUD + 🎯 2-Line Pacing &amp; Backline Strip + Unlimited Full % + Common Leads Plans + Ultra League + 2 teams/archetype + 25 Local DVR + Lifetime Logs, or <strong>Legend Pro ($3 First-Season Intro / $6 Season Pass)</strong> for all 15 teams, Limited/Mega Cups, Auto Strategy Playbook, Interactive What-If &amp; ⚡ Alt Movesets!
+                                  : 'Free tier shows 1 curated Best Overall team per archetype (GL/ML) with standard movesets. '}
+                                Upgrade to <strong>Lifetime Supporter ($2)</strong> for Pre-Battle Common Leads + 2-Line Pacing &amp; Backline Strips + Unlimited Full % + Ultra League + 2 Playstyle Slots/Arch (Best + 🛡️ Bulk) + 25 Local DVR + Lifetime Logs, or <strong>Legend Pro ($3 First-Season Intro / $6 Season Pass)</strong> for all 12 curated teams (4 Playstyle Slots/Arch), Limited/Mega Cups, Auto Strategy Playbook, Replay Film Room What-If &amp; ⚡ Alt Movesets!
                               </p>
                             </div>
                             <button
@@ -9228,6 +9310,80 @@ export default function App() {
                                   No custom coaching note yet — tap + Add Note to pin tactics to this Team Card &amp; Android Pre-Battle HUD.
                                 </p>
                               )}
+                            </div>
+
+                            {preset.leadPlaybook && preset.leadPlaybook.length > 0 && (
+                              <details
+                                className="rounded-lg border border-sky-500/30 bg-sky-950/20 px-2.5 py-1.5 text-[10px]"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <summary className="cursor-pointer font-bold text-sky-300">
+                                  🧭 Blind-3 FoW Lead Playbook ({preset.leadPlaybook.length} common leads)
+                                  {preset.tempoBadge ? ` · ${preset.tempoBadge}` : ''}
+                                </summary>
+                                <div className="mt-1.5 space-y-1">
+                                  {preset.leadPlaybook.map((row, pbIdx) => (
+                                    <div key={`${preset.id}-cpb-${pbIdx}`} className="flex flex-wrap items-center gap-1.5 text-slate-200">
+                                      <span className="font-semibold">vs {row.oppLead}:</span>
+                                      <span
+                                        className={`px-1.5 py-0.2 rounded font-bold text-[9.5px] ${
+                                          row.action === 'STAY'
+                                            ? 'bg-emerald-500/20 text-emerald-300'
+                                            : row.action === 'HIT_AND_RUN'
+                                            ? 'bg-amber-500/20 text-amber-300'
+                                            : 'bg-sky-500/20 text-sky-300'
+                                        }`}
+                                      >
+                                        {row.action}
+                                        {row.action !== 'STAY' && row.pivotTarget ? ` → ${row.pivotTarget}` : ''}
+                                      </span>
+                                      {row.note && <span className="text-slate-400">({row.note})</span>}
+                                    </div>
+                                  ))}
+                                </div>
+                              </details>
+                            )}
+
+                            <div onClick={(e) => e.stopPropagation()}>
+                              <MasterLeagueBestBuddyBar
+                                preset={preset}
+                                report={bestBuddyReportsByPreset[preset.id] || null}
+                                analyzing={analyzingBbPresetId === preset.id}
+                                onUpdatePresetInPlace={(updated) => {
+                                  setGblPresets((prev) => prev.map((p) => (p.id === preset.id ? updated : p)));
+                                  setShow6Presets3((prev) => prev.map((p) => (p.id === preset.id ? updated : p)));
+                                  scheduleDebouncedD1Sync(900);
+                                }}
+                                onRunBestBuddyCheck={() => {
+                                  setAnalyzingBbPresetId(preset.id);
+                                  setTimeout(() => {
+                                    try {
+                                      const cands = getTop100MetaCandidatesForLeague(preset.league).slice(0, 40);
+                                      const metaTargets: MetaTargetWeight[] = cands.map((c, idx) => {
+                                        const w = Math.max(0.005, 1 / (idx + 3));
+                                        return {
+                                          name: c.name,
+                                          weight: w,
+                                          roleLeadWeight: w,
+                                          roleSwapWeight: w,
+                                          roleCloserWeight: w,
+                                          rank: idx + 1
+                                        };
+                                      });
+                                      const coreDist = buildEmpiricalCoreDistribution(
+                                        preset.league,
+                                        metaTargets,
+                                        battleLogs,
+                                        currentUserElo ?? 2200
+                                      );
+                                      const rep = analyzeMasterLeagueBestBuddy(preset.pokemon, preset.league, coreDist);
+                                      setBestBuddyReportsByPreset((prev) => ({ ...prev, [preset.id]: rep }));
+                                    } finally {
+                                      setAnalyzingBbPresetId(null);
+                                    }
+                                  }, 15);
+                                }}
+                              />
                             </div>
                           </>
                         );
@@ -15552,7 +15708,7 @@ export default function App() {
           color: activeTheme.textSecondaryHex
         }}
       >
-        SilphScope PvP v9.22 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
+        SilphScope PvP v9.30 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
       </footer>
         </>
       )}

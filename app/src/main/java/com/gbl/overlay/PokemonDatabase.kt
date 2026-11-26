@@ -207,9 +207,9 @@ internal object PokemonStaticData {
         LimitedMetaFormat("all_2500", "Ultra League", "all", 2500, "Ultra League", "standard_open", "CURRENT", "https://raw.githubusercontent.com/pvpoke/pvpoke/master/src/data/rankings/all/overall/rankings-2500.json", "ultra", 1793491200000L, false),
         LimitedMetaFormat("all_10000", "Master League", "all", 10000, "Master League", "standard_open", "CURRENT", "https://raw.githubusercontent.com/pvpoke/pvpoke/master/src/data/rankings/all/overall/rankings-10000.json", "master", 1793491200000L, false),
         // CURRENT (Live in PvPoke gamemaster.json["formats"])
-        LimitedMetaFormat("mega_10000", "Mega Master League", "mega", 10000, "Mega Master League", "premier_mega", "CURRENT", "https://raw.githubusercontent.com/pvpoke/pvpoke/master/src/data/rankings/mega/overall/rankings-10000.json", "mega", 1793491200000L, true),
-        LimitedMetaFormat("mega_1500", "Mega Great League", "mega", 1500, "Mega Great League", "premier_mega", "CURRENT", "https://raw.githubusercontent.com/pvpoke/pvpoke/master/src/data/rankings/mega/overall/rankings-1500.json", "megagreat", 1793491200000L, true),
-        LimitedMetaFormat("mega_2500", "Mega Ultra League", "mega", 2500, "Mega Ultra League", "premier_mega", "CURRENT", "https://raw.githubusercontent.com/pvpoke/pvpoke/master/src/data/rankings/mega/overall/rankings-2500.json", "megaultra", 1793491200000L, true),
+        LimitedMetaFormat("mega_10000", "Mega Master League", "mega", 10000, "Mega Master League", "premier_mega", "CURRENT", "https://raw.githubusercontent.com/pvpoke/pvpoke/master/src/data/rankings/mega/overall/rankings-10000.json", "mega", 1793491200000L, true, requiresMega = true),
+        LimitedMetaFormat("mega_1500", "Mega Great League", "mega", 1500, "Mega Great League", "premier_mega", "CURRENT", "https://raw.githubusercontent.com/pvpoke/pvpoke/master/src/data/rankings/mega/overall/rankings-1500.json", "megagreat", 1793491200000L, true, requiresMega = true),
+        LimitedMetaFormat("mega_2500", "Mega Ultra League", "mega", 2500, "Mega Ultra League", "premier_mega", "CURRENT", "https://raw.githubusercontent.com/pvpoke/pvpoke/master/src/data/rankings/mega/overall/rankings-2500.json", "megaultra", 1793491200000L, true, requiresMega = true),
         LimitedMetaFormat("laic2027_1500", "LAIC 2027 Championship Series Cup", "laic2027", 1500, "LAIC 2027 Championship Series Cup", "battle_frontier", "CURRENT", "https://raw.githubusercontent.com/pvpoke/pvpoke/master/src/data/rankings/laic2027/overall/rankings-1500.json", "laic2027", 1793491200000L, true),
         LimitedMetaFormat("halloweenmega_1500", "Mega Halloween Cup", "halloweenmega", 1500, "Mega Halloween Cup", "gbl", "CURRENT", "https://raw.githubusercontent.com/pvpoke/pvpoke/master/src/data/rankings/halloweenmega/overall/rankings-1500.json", "halloweenmega", 1793491200000L, true),
         LimitedMetaFormat("fantasy_1500", "Fantasy Cup", "fantasy", 1500, "Fantasy Cup", "gbl", "CURRENT", "https://raw.githubusercontent.com/pvpoke/pvpoke/master/src/data/rankings/fantasy/overall/rankings-1500.json", "fantasy", 1793491200000L, false),
@@ -3312,6 +3312,10 @@ internal fun OverlayService.Companion.parseGamemasterJsonStatic(jsonStr: String)
             }
             DYNAMIC_POKEMON_DATABASE.clear()
             DYNAMIC_POKEMON_DATABASE.addAll(parsedList)
+            updateActiveGamemasterRevisionHashStatic(
+                moveCount = movesArr?.size() ?: 0,
+                speciesCount = parsedList.size
+            )
             clearSimulationCachesStatic()
         }
     } catch (_: Exception) {}
@@ -3355,6 +3359,20 @@ internal fun OverlayService.Companion.getPlusMovePowerMultiplierStatic(level: In
     else -> 1.30
 }
 
+internal fun OverlayService.Companion.resolveEffectiveChargedMovePowerStatic(
+    rawPower: Double,
+    moveName: String?,
+    plusMoveLevel: Int = 4
+): Double {
+    val cleanName = (moveName ?: "").trim()
+    val isPlusMove = cleanName.endsWith("+") || cleanName.uppercase().endsWith("_PLUS")
+    if (!isPlusMove) return rawPower
+    val plusMult = getPlusMovePowerMultiplierStatic(plusMoveLevel)
+    if (plusMult <= 0.0) return 0.0
+    if (kotlin.math.abs(plusMult - 1.30) < 1e-6) return rawPower
+    return (rawPower / 1.3) * plusMult
+}
+
 internal fun OverlayService.Companion.calculateChargedMoveDamagePctStatic(
     attacker: PokemonMeta,
     defender: PokemonMeta,
@@ -3395,10 +3413,9 @@ internal fun OverlayService.Companion.calculateChargedMoveDamagePctStatic(
 
     val effectiveAtk = attacker.atk * (if (isAttackerShadow) 1.2 else 1.0) * stanceAtkMultiplier * buffAtkMultiplier
     val effectiveDef = defender.def * (if (isDefenderShadow) 0.8333333 else 1.0) * defenderGulpMultiplier
-    val isPlusMove = moveName.trim().endsWith("+")
-    val plusMult = if (isPlusMove) getPlusMovePowerMultiplierStatic(plusMoveLevel) else 1.0
-    if (isPlusMove && plusMult <= 0.0) return 0
-    val effectivePower = if (isPlusMove) (moveStats.power.toDouble() / 1.3) * plusMult else moveStats.power.toDouble()
+    val isPlusMove = moveName.trim().endsWith("+") || moveName.trim().uppercase().endsWith("_PLUS")
+    val effectivePower = resolveEffectiveChargedMovePowerStatic(moveStats.power.toDouble(), moveName, plusMoveLevel)
+    if (isPlusMove && effectivePower <= 0.0) return 0
     val rawDamage = floor(0.5 * effectivePower * (effectiveAtk / effectiveDef) * stab * typeEff * 1.3) + 1.0
     return ((rawDamage / defender.hp.toDouble()) * 100.0).roundToInt().coerceIn(5, 100)
 }
@@ -4092,4 +4109,192 @@ internal fun OverlayService.Companion.getTopMetaPoolForLeagueStatic(league: Stri
         TOP_META_POOL_CACHE[normLeague] = result
     }
     return result
+}
+
+@Volatile
+internal var activeGamemasterRevisionHashValue: String = "static_gm_v9"
+
+internal fun OverlayService.Companion.updateActiveGamemasterRevisionHashStatic(
+    moveCount: Int = 0,
+    speciesCount: Int = 0
+): String {
+    var h = 2166136261u
+    fun feed(s: String) {
+        for (i in s.indices) {
+            h = h xor s[i].code.toUInt()
+            h = (h * 16777619u)
+        }
+    }
+    feed("m:$moveCount|s:$speciesCount|")
+    val dynMoveKeys = DYNAMIC_MOVE_DATABASE.keys.sorted().take(80)
+    for (k in dynMoveKeys) {
+        val m = DYNAMIC_MOVE_DATABASE[k]
+        if (m != null) feed("$k:${m.power}:${m.energyCost}|")
+    }
+    val plusKeys = DYNAMIC_SUPER_MEGA_PLUS_MOVES.keys.sorted()
+    for (k in plusKeys) {
+        feed("+$k:${DYNAMIC_SUPER_MEGA_PLUS_MOVES[k]}|")
+    }
+    val res = "gm_${h.toString(36)}_${moveCount}_${speciesCount}"
+    activeGamemasterRevisionHashValue = res
+    return res
+}
+
+internal fun OverlayService.Companion.getActiveGamemasterRevisionHashStatic(): String = activeGamemasterRevisionHashValue
+
+internal data class LeagueTempoConfig(
+    val league: String,
+    val cpCap: Int,
+    val cupKey: String,
+    val allowMegas: Boolean,
+    val requireMega: Boolean,
+    val isMasterLeague: Boolean,
+    val isShow6Native: Boolean
+)
+
+internal fun OverlayService.Companion.resolveLeagueTempoConfigStatic(
+    league: String?,
+    prefs: SharedPreferences? = null
+): LeagueTempoConfig {
+    val normLeague = normalizeLeagueKeyStatic(league ?: "GREAT LEAGUE")
+    val cpCap = getLeagueCpCapStatic(normLeague, prefs)
+    val cat = (OverlayService.LAST_LOADED_META_CATALOG.ifEmpty { DEFAULT_LIMITED_META_CATALOG })
+        .firstOrNull {
+            it.leagueKey.equals(normLeague, ignoreCase = true) ||
+                it.title.equals(normLeague, ignoreCase = true)
+        }
+    val u = normLeague.uppercase()
+    val isMegaMaster = u == "MEGA MASTER LEAGUE" || u.contains("MEGA MASTER")
+    val isMegaEdition = u == "MEGA GREAT LEAGUE" ||
+        u == "MEGA ULTRA LEAGUE" ||
+        isMegaMaster ||
+        (cat?.cup?.equals("mega", ignoreCase = true) == true)
+    val allowMegas = OverlayService.isMegaAllowedInLeagueStatic(normLeague, prefs) ||
+        (cat?.allowsMega == true) ||
+        isMegaEdition
+    val isShow6 = cat?.category.equals("battle_frontier", ignoreCase = true) ||
+        u.contains("BATTLE FRONTIER") ||
+        u.contains("SPECTRAL") ||
+        u.contains("CAULDRON")
+    val requireMega = (cat?.requiresMega == true) || (isMegaEdition && !isShow6)
+    val cupKey = cat?.cup ?: when {
+        isMegaEdition -> "mega"
+        else -> "all"
+    }
+    return LeagueTempoConfig(
+        league = normLeague,
+        cpCap = cpCap,
+        cupKey = cupKey,
+        allowMegas = allowMegas,
+        requireMega = requireMega,
+        isMasterLeague = cpCap >= 10000,
+        isShow6Native = isShow6
+    )
+}
+
+internal fun OverlayService.Companion.resolveMegaScaledMemberStatic(
+    member: OverlayService.TeamMember,
+    league: String,
+    useRaidHundoMegaIv: Boolean = false,
+    isBestBuddy: Boolean? = null
+): OverlayService.TeamMember {
+    val normLeague = normalizeLeagueKeyStatic(league)
+    val cap = getLeagueCpCapStatic(normLeague)
+    val bb = isBestBuddy ?: (member.isBestBuddy == true)
+    val targetName = (member.megaFormName?.takeIf { it.isNotBlank() } ?: member.name).trim()
+    val isMega = OverlayService.isMegaOrPrimalSpeciesStatic(targetName)
+    val meta = getAllPokemonMeta().firstOrNull {
+        it.name.equals(targetName, ignoreCase = true) ||
+            it.speciesId.equals(targetName.replace(" ", "_"), ignoreCase = true)
+    } ?: return member.copy(isBestBuddy = bb)
+
+    val useHundo = cap >= 10000 || (isMega && useRaidHundoMegaIv)
+    val presetMode = if (useHundo) IvMatrixEngine.IvPresetMode.HUNDO else IvMatrixEngine.IvPresetMode.RANK_1
+    val ivEval = if (member.ivs.isNullOrBlank()) {
+        IvMatrixEngine.getPresetIvSpread(meta.name, normLeague, presetMode, bb)
+    } else {
+        val (a, d, s) = parseIvTriplet(member.ivs, normLeague, meta)
+        IvMatrixEngine.evaluateIvSpreadDetails(meta.name, a, d, s, normLeague, bb)
+    }
+    val resolvedIvs = ivEval?.ivs ?: if (cap >= 10000 || (isMega && useRaidHundoMegaIv)) "15/15/15" else (member.ivs ?: "1/15/15")
+    val scaled = computeEffectiveCombatStats(
+        meta = getPokemonMetaStaticOrResolved(meta.name, normLeague, targetName.startsWith("Shadow ", ignoreCase = true)),
+        league = normLeague,
+        customCp = null,
+        customIvs = resolvedIvs,
+        isBestBuddy = bb
+    )
+    return member.copy(
+        cp = ivEval?.cp ?: scaled.defaultCp.takeIf { it >= 100 } ?: member.cp,
+        ivs = resolvedIvs,
+        isBestBuddy = bb
+    )
+}
+
+private fun getPokemonMetaStaticOrResolved(rawName: String, league: String, isShadow: Boolean): PokemonMeta {
+    return OverlayService.resolveRecommendedMovesForSpecies(rawName, league, null, null, false)
+        ?: POKEMON_META_DATABASE.first()
+}
+
+internal fun OverlayService.Companion.synthesizeFallbackMegaRankingsStatic(league: String): List<PokemonRankingEntry> {
+    val norm = normalizeLeagueKeyStatic(league)
+    val cap = getLeagueCpCapStatic(norm)
+    if (cap >= 10000) return emptyList()
+    val baseLeagueKey = if (cap == 2500) "ULTRA LEAGUE" else "GREAT LEAGUE"
+    val baseMap = LIVE_RANKINGS_MAP[baseLeagueKey]
+    val combined = LinkedHashMap<String, PokemonRankingEntry>()
+    for (meta in getAllPokemonMeta()) {
+        if (!OverlayService.isMegaOrPrimalSpeciesStatic(meta.name) &&
+            !OverlayService.isMegaOrPrimalSpeciesStatic(meta.speciesId)
+        ) continue
+        val scaled = computeEffectiveCombatStats(meta, norm, null, "1/15/15", false)
+        if (scaled.defaultCp < (cap * 0.72).toInt() || scaled.defaultCp > cap) continue
+        val statProd = scaled.atk * scaled.def * scaled.hp.toDouble()
+        val normScore = (68.0 + kotlin.math.log10(statProd.coerceAtLeast(100_000.0)) * 3.8).coerceIn(72.0, 96.5)
+        val fastId = meta.defaultFastMove.uppercase().replace(Regex("[^A-Z0-9]+"), "_")
+        val cIds = listOf(meta.chargedMove1, meta.chargedMove2)
+            .filter { it.isNotBlank() }
+            .map { it.uppercase().replace(Regex("[^A-Z0-9]+"), "_") }
+        combined[meta.speciesId.lowercase()] = PokemonRankingEntry(
+            speciesId = meta.speciesId.lowercase(),
+            score = (normScore * 10.0).roundToInt() / 10.0,
+            moves = RankingMoves(
+                fastMoves = listOf(MoveUsage(fastId, 1500)),
+                chargedMoves = cIds.mapIndexed { idx, mId -> MoveUsage(mId, if (idx == 0) 1500 else 1200) }
+            ),
+            moveset = listOf(fastId) + cIds
+        )
+    }
+    if (baseMap != null) {
+        val topBase = baseMap.values.sortedByDescending { it.score }.take(120)
+        for (entry in topBase) {
+            val k = entry.speciesId.lowercase()
+            if (!combined.containsKey(k)) {
+                combined[k] = entry
+            }
+        }
+    }
+    return combined.values.sortedByDescending { it.score }
+}
+
+internal fun OverlayService.Companion.getBestBuddySlotIndexStatic(slots: List<PokemonSlot>): Int {
+    return slots.indexOfFirst { it.isBestBuddy == true }
+}
+
+internal fun OverlayService.Companion.withExclusiveBestBuddySlotStatic(
+    preset: TeamPreset,
+    targetIdx: Int
+): TeamPreset {
+    val currentIdx = getBestBuddySlotIndexStatic(preset.pokemon)
+    val nextIdx = if (currentIdx == targetIdx) -1 else targetIdx
+    val league = preset.league.ifBlank { "MASTER LEAGUE" }
+    val nextPokemon = preset.pokemon.mapIndexed { idx, slot ->
+        val shouldBeBb = idx == nextIdx
+        val baseMeta = resolveRecommendedMovesForSpecies(slot.name, league, null, slot.ivs, shouldBeBb)
+        val nextCp = if (baseMeta != null && baseMeta.isRawBaseStats) {
+            computeEffectiveCombatStats(baseMeta, league, null, slot.ivs, shouldBeBb).defaultCp.takeIf { it >= 100 } ?: slot.cp
+        } else slot.cp
+        slot.copy(cp = nextCp, isBestBuddy = shouldBeBb)
+    }
+    return preset.copy(pokemon = nextPokemon, updatedAt = System.currentTimeMillis())
 }

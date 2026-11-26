@@ -7,3 +7,5 @@ export * from "./combatSimulator";
 export * from "./teamAndMetaEngine";
 export * from "./show6Engine";
 export * from "./ivMatrixEngine";
+export * from "./tempoSynthesisEngine";
+export * from "./tempoTurnSimEngine";

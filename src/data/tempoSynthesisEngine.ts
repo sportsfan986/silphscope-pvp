@@ -1,0 +1,831 @@
+/**
+ * tempoSynthesisEngine.ts — Stage 1 Tempo-Curated Anti-Meta Synthesis (TS)
+ *
+ * Implements:
+ * - 4-Tier empirical recency+ELO weighted meta marginals and joint opponent duo cores C_opp
+ *   with N_eff / (N_eff + 25) cold-start shrinkage toward PvPoke Top-40 coverage pairs
+ * - Min-Max Core-Breaker pre-filter S_CB(x) preserving top 18% niche breakers
+ * - Buff-aware [P05, P95] Winsorized tempo scores Z'_beat, Z'_pace, Z'_bulk in [0, 1]
+ * - Stage 1 alt-moveset gating (`allowAltMovesets = isProOrVip`) so Free/Supporter never get empty slots
+ * - Hard trio validity constraints (dex uniqueness, Mega Edition allowMegas/requireMega, ML Lv 50 base)
+ * - Shortlists top K = 4 trios per (archetype in ['ABC', 'ABB', 'DUO'], tempoSlot) for Stage 2 Turn Sim
+ */
+
+import {
+  ChargedMove,
+  FAST_MOVE_STATS,
+  LIVE_RANKINGS_LIST,
+  LIVE_RANKINGS_MAP,
+  POKEMON_DATABASE,
+  PokemonStats,
+  TeamArchetype,
+  TeamMember,
+  TempoSlotKind,
+  extractBaseSpeciesKey,
+  findPokemonByName,
+  getActiveGamemasterRevisionHash,
+  resolveMoveBuffEffect,
+  getRecommendedMovesForPokemon,
+  getTypeMultiplier,
+  isMegaOrPrimalSpecies,
+  normalizeLeagueName,
+  resolveChargedMove,
+  resolveEffectiveChargedMovePower,
+  resolveLeagueTempoConfig,
+  resolveMegaPlusMove,
+  resolveMegaScaledMember,
+  synthesizeFallbackMegaRankings
+} from "./pokemonDb";
+
+export interface TempoBattleLogEntry {
+  league?: string;
+  opponents?: string[];
+  timestampMs?: number;
+  userElo?: number | null;
+}
+import {
+  evaluateDiscreteShieldBattleRating,
+  getAvailableMovePoolForPokemon
+} from "./combatSimulator";
+
+export interface WeightedCoreTarget {
+  oppA: string;
+  oppB: string;
+  weight: number;
+}
+
+export interface MetaTargetWeight {
+  name: string;
+  weight: number;
+  roleLeadWeight: number;
+  roleSwapWeight: number;
+  roleCloserWeight: number;
+  rank: number;
+}
+
+export interface Stage1CandidateNode {
+  id: string;
+  name: string;
+  baseKey: string;
+  dex: number;
+  isMega: boolean;
+  isShadow: boolean;
+  isAltMoveset: boolean;
+  standardFastMove: string;
+  standardCharged1: string;
+  standardCharged2: string;
+  member: TeamMember;
+  stats: PokemonStats;
+  plusMoveName: string | null;
+  zBeatRaw: number;
+  zPaceRaw: number;
+  zBulkRaw: number;
+  zBeat: number;
+  zPace: number;
+  zBulk: number;
+  sCb: number;
+  metaEv1v1: number;
+  ratingsByTarget: Map<string, { r00: number; r11: number; r22: number; r10: number; r01: number }>;
+  types: string[];
+  weaknesses: Set<string>;
+}
+
+export interface Stage1ShortlistTrio {
+  id: string;
+  archetype: TeamArchetype;
+  tempoSlot: TempoSlotKind;
+  league: string;
+  slots: [Stage1CandidateNode, Stage1CandidateNode, Stage1CandidateNode];
+  stage1Score: number;
+  zBeat: number;
+  zPace: number;
+  zBulk: number;
+  leadEv: number;
+  swapEv: number;
+  closerEv: number;
+}
+
+export interface EmpiricalCoreDistribution {
+  metaTargets: MetaTargetWeight[];
+  top25Cores: WeightedCoreTarget[];
+  nEff: number;
+  alpha: number;
+}
+
+export interface Stage1SynthesisInput {
+  league: string;
+  isProOrVip: boolean;
+  useRaidHundoMegaIv?: boolean;
+  featuredPokemon?: string[];
+  metaTargets: MetaTargetWeight[];
+  battleLogs?: TempoBattleLogEntry[];
+  activeUserElo?: number;
+  archetypes?: TeamArchetype[];
+  candidatePoolLimit?: number;
+  shortlistPerSlot?: number;
+}
+
+const DEFENSIVE_CHECK_TYPES: string[] = [
+  "normal", "fire", "water", "electric", "grass", "ice", "fighting",
+  "poison", "ground", "flying", "psychic", "bug", "rock", "ghost",
+  "dragon", "dark", "steel", "fairy"
+];
+
+function computeTypeWeaknesses(types: string[]): Set<string> {
+  const out = new Set<string>();
+  for (const atkType of DEFENSIVE_CHECK_TYPES) {
+    if (getTypeMultiplier(atkType, types) > 1.05) {
+      out.add(atkType);
+    }
+  }
+  return out;
+}
+
+function getCanonicalDex(name: string, stats?: PokemonStats): number {
+  if (stats?.dex && stats.dex > 0) return stats.dex;
+  const clean = extractBaseSpeciesKey(name, stats?.speciesId, stats?.baseSpecies);
+  let h = 0;
+  for (let i = 0; i < clean.length; i++) {
+    h = ((h << 5) - h + clean.charCodeAt(i)) | 0;
+  }
+  return 10000 + Math.abs(h % 90000);
+}
+
+/**
+ * Computes empirical joint opponent duo pairs P_emp(m_i, m_j) from 4-tier ELO & recency-weighted
+ * battle logs and blends with synthetic PvPoke Top-40 coverage cores using alpha = N_eff / (N_eff + 25).
+ */
+export function buildEmpiricalCoreDistribution(
+  league: string,
+  metaTargets: MetaTargetWeight[],
+  battleLogs: TempoBattleLogEntry[] = [],
+  activeUserElo: number = 2200
+): EmpiricalCoreDistribution {
+  const normLeague = normalizeLeagueName(league);
+  const nowMs = Date.now();
+  const halfLifeMs = 14 * 86400_000;
+  const eloSigma = 350;
+
+  const pairWeights = new Map<string, number>();
+  let nEff = 0;
+
+  for (const log of battleLogs) {
+    if (!log || normalizeLeagueName(log.league || "GREAT LEAGUE") !== normLeague) continue;
+    const opps = Array.isArray(log.opponents) ? log.opponents.filter((s: string) => s && s !== "Unknown" && s !== "Waiting...") : [];
+    if (opps.length < 2) continue;
+
+    const ageMs = Math.max(0, nowMs - (log.timestampMs || nowMs));
+    const wRecency = Math.exp(-Math.LN2 * (ageMs / halfLifeMs));
+    const logElo = typeof log.userElo === "number" && log.userElo > 500 ? log.userElo : activeUserElo;
+    const eloDiff = logElo - activeUserElo;
+    const wElo = Math.exp(-(eloDiff * eloDiff) / (2 * eloSigma * eloSigma));
+    const w = wRecency * wElo;
+    if (w <= 1e-4) continue;
+    nEff += w;
+
+    const uniqueCanon: string[] = [];
+    for (const rawOpp of opps) {
+      const rec = getRecommendedMovesForPokemon(rawOpp, normLeague);
+      const canon = rec?.name || rawOpp;
+      if (!uniqueCanon.includes(canon)) uniqueCanon.push(canon);
+    }
+    for (let i = 0; i < uniqueCanon.length; i++) {
+      for (let j = i + 1; j < uniqueCanon.length; j++) {
+        const a = uniqueCanon[i];
+        const b = uniqueCanon[j];
+        const key = a <= b ? `${a}||${b}` : `${b}||${a}`;
+        pairWeights.set(key, (pairWeights.get(key) || 0) + w);
+      }
+    }
+  }
+
+  // Normalize empirical pairs
+  const empTotal = Array.from(pairWeights.values()).reduce((s, v) => s + v, 0);
+  const empMap = new Map<string, number>();
+  if (empTotal > 0) {
+    for (const [k, v] of pairWeights.entries()) {
+      empMap.set(k, v / empTotal);
+    }
+  }
+
+  // Synthetic prior from Top-40 meta usage & type complementarity
+  const top40 = metaTargets.slice(0, 40);
+  const synRaw = new Map<string, number>();
+  let synSum = 0;
+  for (let i = 0; i < top40.length; i++) {
+    for (let j = i + 1; j < top40.length; j++) {
+      const a = top40[i];
+      const b = top40[j];
+      const key = a.name <= b.name ? `${a.name}||${b.name}` : `${b.name}||${a.name}`;
+      const wPair = Math.max(0.0001, a.weight * b.weight);
+      synRaw.set(key, wPair);
+      synSum += wPair;
+    }
+  }
+
+  const alpha = nEff / (nEff + 25);
+  const blendedPairs: WeightedCoreTarget[] = [];
+  const allKeys = new Set<string>([...empMap.keys(), ...synRaw.keys()]);
+  for (const key of allKeys) {
+    const pEmp = empMap.get(key) || 0;
+    const pSyn = synSum > 0 ? (synRaw.get(key) || 0) / synSum : 0;
+    const p = alpha * pEmp + (1 - alpha) * pSyn;
+    if (p <= 0) continue;
+    const [oppA, oppB] = key.split("||");
+    if (oppA && oppB && oppA !== oppB) {
+      blendedPairs.push({ oppA, oppB, weight: p });
+    }
+  }
+
+  blendedPairs.sort((a, b) => b.weight - a.weight);
+  const top25 = blendedPairs.slice(0, 25);
+  const topSum = top25.reduce((s, c) => s + c.weight, 0);
+  if (topSum > 0) {
+    for (const c of top25) c.weight /= topSum;
+  }
+
+  return {
+    metaTargets,
+    top25Cores: top25,
+    nEff,
+    alpha
+  };
+}
+
+/**
+ * Resolves species-scoped stats including explicit fastMove / chargedMove1 / chargedMove2.
+ */
+function buildSpeciesStatsWithMoves(
+  name: string,
+  league: string,
+  member: TeamMember
+): PokemonStats {
+  const base = findPokemonByName(name) || Object.values(POKEMON_DATABASE)[0];
+  const fastName = member.fastMove || base.defaultFastMove.name;
+  const fmStats = FAST_MOVE_STATS[fastName.toLowerCase()] || base.defaultFastMove;
+  const c1Stats: ChargedMove = member.chargedMove1
+    ? resolveChargedMove(member.chargedMove1, base.types[0])
+    : base.chargedMoves[0] || resolveChargedMove("Body Slam", "normal");
+  const c2Stats: ChargedMove = member.chargedMove2
+    ? resolveChargedMove(member.chargedMove2, base.types[0])
+    : base.chargedMoves[1] || c1Stats;
+
+  return {
+    ...base,
+    name: member.name,
+    defaultFastMove: fmStats,
+    chargedMoves: [c1Stats, c2Stats]
+  };
+}
+
+/**
+ * Computes raw buff-aware Tempo dimensions: Beatdown, Pace & Shield-Breaker, High-Bulk Anchor.
+ */
+function computeRawTempoMetrics(
+  stats: PokemonStats,
+  member: TeamMember,
+  plusMoveName: string | null
+): { zBeatRaw: number; zPaceRaw: number; zBulkRaw: number } {
+  const fm = stats.defaultFastMove;
+  const turns = Math.max(1, fm.turns || 2);
+  const stabFast = stats.types.includes(fm.type) ? 1.2 : 1.0;
+  const shadowMult = member.name.toLowerCase().startsWith("shadow ") ? 1.2 : 1.0;
+  const shadowDefMult = member.name.toLowerCase().startsWith("shadow ") ? 0.8333333 : 1.0;
+
+  const fastDpt = (fm.power * stabFast * shadowMult) / turns;
+  const fastEpt = fm.energyGain / turns;
+
+  // Charged moves (plus optional Move+ Lv4)
+  const cMoves = [...stats.chargedMoves.slice(0, 2)];
+  if (plusMoveName) {
+    const pMove = resolveChargedMove(plusMoveName, stats.types[0]);
+    const effPwr = resolveEffectiveChargedMovePower(pMove.power, plusMoveName, member.plusMoveLevel ?? 4);
+    cMoves.push({ ...pMove, power: effPwr });
+  }
+
+  let bestDpe = 1.0;
+  let fastestCycleTurns = 30;
+  let fastSelfAtkBuff = 0;
+  let pierceScore = 0;
+
+  for (const cm of cMoves) {
+    if (!cm) continue;
+    const eCost = Math.max(35, cm.energyCost || 50);
+    const stabC = stats.types.includes(cm.type) ? 1.2 : 1.0;
+    const effP = resolveEffectiveChargedMovePower(cm.power, cm.name, member.plusMoveLevel ?? 4);
+    const dpe = (effP * stabC * shadowMult) / eCost;
+    if (dpe > bestDpe) bestDpe = dpe;
+
+    const cycleFastCount = Math.ceil(eCost / Math.max(1, fm.energyGain));
+    const cycleTurns = cycleFastCount * turns;
+    if (cycleTurns < fastestCycleTurns) fastestCycleTurns = cycleTurns;
+
+    const buff = resolveMoveBuffEffect(cm.name);
+    if (buff) {
+      const chance = Math.max(0, Math.min(1, buff.chance));
+      if (buff.selfAtkDelta > 0) fastSelfAtkBuff += buff.selfAtkDelta * chance;
+      if (buff.oppDefDelta < 0) {
+        pierceScore += Math.abs(buff.oppDefDelta) * chance * (12 / Math.max(8, cycleTurns));
+      }
+      if (buff.selfAtkDelta > 0 || buff.oppAtkDelta < 0 || buff.selfDefDelta > 0) {
+        pierceScore += (Math.max(0, buff.selfAtkDelta) + Math.max(0, -buff.oppAtkDelta) * 0.8) * chance;
+      }
+    }
+  }
+
+  const effAtk = stats.baseStats.atk * shadowMult;
+  const effDef = stats.baseStats.def * shadowDefMult;
+  const effHp = stats.baseStats.hp;
+
+  // Fast-Move Beatdown: rewards high DPT, atk-stat scaling, self-atk snowball, and punishing fast farm-down
+  const zBeatRaw = (fastDpt * (effAtk / 135) * (1 + 0.14 * fastSelfAtkBuff)) / Math.max(0.75, 1.0 + fastEpt * 0.06);
+
+  // Pace & Shield-Breaker: rewards high EPT, fast first charge cycle, efficient DPE, and buff/debuff pressure
+  const paceCycleFactor = 18 / Math.max(6, fastestCycleTurns);
+  const zPaceRaw = fastEpt * 0.52 + paceCycleFactor * 1.15 + bestDpe * 0.45 + pierceScore * 0.55;
+
+  // High-Bulk Anchor: rewards stat product^(1/3) + defensive buff/debuff mitigation
+  let bulkBuffMult = 1.0;
+  for (const cm of cMoves) {
+    const buff = resolveMoveBuffEffect(cm?.name || "");
+    if (buff) {
+      const ch = Math.max(0, Math.min(1, buff.chance));
+      bulkBuffMult += (Math.max(0, buff.selfDefDelta) * 0.11 + Math.max(0, -buff.oppAtkDelta) * 0.12) * ch;
+    }
+  }
+  const zBulkRaw = Math.cbrt(Math.max(1000, effAtk * effDef * effHp)) * bulkBuffMult;
+
+  return { zBeatRaw, zPaceRaw, zBulkRaw };
+}
+
+function winsorizedNormalizePool(values: number[]): number[] {
+  if (values.length === 0) return [];
+  const sorted = [...values].sort((a, b) => a - b);
+  const p05 = sorted[Math.floor((sorted.length - 1) * 0.05)] ?? sorted[0];
+  const p95 = sorted[Math.floor((sorted.length - 1) * 0.95)] ?? sorted[sorted.length - 1];
+  const span = Math.max(1e-6, p95 - p05);
+  return values.map((v) => Math.max(0, Math.min(1, (v - p05) / span)));
+}
+
+/**
+ * Generates candidate pool (Stage 1) with Guardrail #2 (`allowAltMovesets = isProOrVip` strictly enforced here).
+ */
+export function buildStage1CandidatePool(input: Stage1SynthesisInput): {
+  nodes: Stage1CandidateNode[];
+  coreDist: EmpiricalCoreDistribution;
+  gmHash: string;
+} {
+  const tempoCfg = resolveLeagueTempoConfig(input.league);
+  const normLeague = tempoCfg.league;
+  const allowAltMovesets = Boolean(input.isProOrVip);
+  const useRaidHundo = Boolean(input.useRaidHundoMegaIv);
+  const poolCap = Math.max(36, Math.min(90, input.candidatePoolLimit ?? 70));
+  const gmHash = getActiveGamemasterRevisionHash();
+
+  let rankingList = LIVE_RANKINGS_LIST[normLeague] || LIVE_RANKINGS_LIST[normLeague.toUpperCase()] || [];
+  if (rankingList.length === 0 && tempoCfg.allowMegas && tempoCfg.cpCap < 10000) {
+    rankingList = synthesizeFallbackMegaRankings(normLeague);
+  }
+
+  const baseSpeciesNames = new Set<string>();
+  const addSpeciesCandidate = (rawName: string) => {
+    const rec = getRecommendedMovesForPokemon(rawName, normLeague);
+    if (!rec) return;
+    const megaFlag = isMegaOrPrimalSpecies(rec.name);
+    if (megaFlag && !tempoCfg.allowMegas) return;
+    baseSpeciesNames.add(rec.name);
+  };
+
+  for (const r of rankingList.slice(0, 95)) {
+    const dbMatch = Object.values(POKEMON_DATABASE).find(
+      (p) => p.speciesId.toLowerCase() === r.speciesId.toLowerCase()
+    );
+    if (dbMatch) addSpeciesCandidate(dbMatch.name);
+  }
+  for (const t of input.metaTargets.slice(0, 60)) {
+    addSpeciesCandidate(t.name);
+  }
+  if (Array.isArray(input.featuredPokemon)) {
+    for (const f of input.featuredPokemon) addSpeciesCandidate(f);
+  }
+  if (tempoCfg.allowMegas) {
+    for (const p of Object.values(POKEMON_DATABASE)) {
+      if (isMegaOrPrimalSpecies(p.name)) addSpeciesCandidate(p.name);
+    }
+  }
+
+  const coreDist = buildEmpiricalCoreDistribution(
+    normLeague,
+    input.metaTargets,
+    input.battleLogs || [],
+    input.activeUserElo ?? 2200
+  );
+
+  // Pre-build opponent stats lookup
+  const oppStatsMap = new Map<string, { stats: PokemonStats; isShadow: boolean; member: TeamMember }>();
+  for (const tgt of input.metaTargets.slice(0, 40)) {
+    const rec = getRecommendedMovesForPokemon(tgt.name, normLeague);
+    if (!rec) continue;
+    const scaled = resolveMegaScaledMember(
+      {
+        id: `opp-${tgt.name}`,
+        name: rec.name,
+        cp: rec.cp,
+        fastMove: rec.fastMove,
+        chargedMove1: rec.chargedMove1,
+        chargedMove2: rec.chargedMove2,
+        ivs: rec.defaultIvs
+      },
+      normLeague,
+      { useRaidHundoMegaIv: false, isBestBuddy: false }
+    );
+    const stats = buildSpeciesStatsWithMoves(rec.name, normLeague, scaled);
+    oppStatsMap.set(tgt.name, {
+      stats,
+      isShadow: rec.name.toLowerCase().startsWith("shadow "),
+      member: scaled
+    });
+  }
+
+  const expandedNodes: Stage1CandidateNode[] = [];
+  for (const speciesName of baseSpeciesNames) {
+    const rec = getRecommendedMovesForPokemon(speciesName, normLeague);
+    if (!rec) continue;
+    const rawEntry = findPokemonByName(rec.name);
+    if (!rawEntry) continue;
+    const isMega = isMegaOrPrimalSpecies(rec.name);
+    const isShadow = rec.name.toLowerCase().startsWith("shadow ");
+    const baseKey = extractBaseSpeciesKey(rec.name, rawEntry.speciesId, rawEntry.baseSpecies);
+    const dex = getCanonicalDex(rec.name, rawEntry);
+    const plusMoveName = isMega ? resolveMegaPlusMove(rec.name, normLeague) : null;
+
+    // ML uses strict Level 50 base before Best Buddy Analyzer runs in Stage 2
+    const scaledStd = resolveMegaScaledMember(
+      {
+        id: `${baseKey}-std`,
+        name: rec.name,
+        cp: rec.cp,
+        fastMove: rec.fastMove,
+        chargedMove1: rec.chargedMove1,
+        chargedMove2: rec.chargedMove2,
+        ivs: tempoCfg.isMasterLeague ? "15/15/15" : rec.defaultIvs,
+        isBestBuddy: false,
+        plusMoveLevel: plusMoveName ? 4 : undefined
+      },
+      normLeague,
+      { useRaidHundoMegaIv: useRaidHundo, isBestBuddy: false }
+    );
+    if (tempoCfg.cpCap < 10000 && scaledStd.cp > tempoCfg.cpCap) continue;
+    if (tempoCfg.cpCap < 10000 && scaledStd.cp < Math.round(tempoCfg.cpCap * 0.72)) continue;
+
+    const movesetVariants: Array<{
+      suffix: string;
+      fast: string;
+      c1: string;
+      c2: string;
+      isAlt: boolean;
+    }> = [
+      {
+        suffix: "std",
+        fast: scaledStd.fastMove,
+        c1: scaledStd.chargedMove1,
+        c2: scaledStd.chargedMove2,
+        isAlt: false
+      }
+    ];
+
+    // GUARDRAIL #2: Enforce allowAltMovesets directly in Stage 1 expansion!
+    if (allowAltMovesets) {
+      const pool = getAvailableMovePoolForPokemon(rec.name, normLeague);
+      const seenCombo = new Set<string>([
+        `${scaledStd.fastMove}|${scaledStd.chargedMove1}|${scaledStd.chargedMove2}`.toLowerCase()
+      ]);
+      let altAdded = 0;
+      for (const altFast of pool.fastMoves.slice(0, 2)) {
+        if (altAdded >= 2) break;
+        const fastNm = altFast.name;
+        const fastChanged = fastNm.toLowerCase() !== scaledStd.fastMove.toLowerCase();
+        if (fastChanged) {
+          const combo = `${fastNm}|${scaledStd.chargedMove1}|${scaledStd.chargedMove2}`.toLowerCase();
+          if (!seenCombo.has(combo)) {
+            seenCombo.add(combo);
+            movesetVariants.push({
+              suffix: `altF${altAdded + 1}`,
+              fast: fastNm,
+              c1: scaledStd.chargedMove1,
+              c2: scaledStd.chargedMove2,
+              isAlt: true
+            });
+            altAdded++;
+          }
+        }
+      }
+      for (const altC of pool.chargedMoves.slice(0, 4)) {
+        if (altAdded >= 2) break;
+        const cNm = altC.name;
+        if (
+          cNm.toLowerCase() !== scaledStd.chargedMove1.toLowerCase() &&
+          cNm.toLowerCase() !== scaledStd.chargedMove2.toLowerCase()
+        ) {
+          const combo = `${scaledStd.fastMove}|${scaledStd.chargedMove1}|${cNm}`.toLowerCase();
+          if (!seenCombo.has(combo)) {
+            seenCombo.add(combo);
+            movesetVariants.push({
+              suffix: `altC${altAdded + 1}`,
+              fast: scaledStd.fastMove,
+              c1: scaledStd.chargedMove1,
+              c2: cNm,
+              isAlt: true
+            });
+            altAdded++;
+          }
+        }
+      }
+    }
+
+    for (const v of movesetVariants) {
+      const memberVariant: TeamMember = {
+        ...scaledStd,
+        id: `${baseKey}-${v.suffix}`,
+        fastMove: v.fast,
+        chargedMove1: v.c1,
+        chargedMove2: v.c2
+      };
+      const stats = buildSpeciesStatsWithMoves(rec.name, normLeague, memberVariant);
+      const { zBeatRaw, zPaceRaw, zBulkRaw } = computeRawTempoMetrics(stats, memberVariant, plusMoveName);
+
+      const ratingsByTarget = new Map<string, { r00: number; r11: number; r22: number; r10: number; r01: number }>();
+      let metaEvWeighted = 0;
+      let wSum = 0;
+
+      for (const tgt of input.metaTargets.slice(0, 35)) {
+        const opp = oppStatsMap.get(tgt.name);
+        if (!opp) continue;
+        const r00 = evaluateDiscreteShieldBattleRating(memberVariant, opp.member, 0, 0, normLeague);
+        const r11 = evaluateDiscreteShieldBattleRating(memberVariant, opp.member, 1, 1, normLeague);
+        const r22 = evaluateDiscreteShieldBattleRating(memberVariant, opp.member, 2, 2, normLeague);
+        const r10 = evaluateDiscreteShieldBattleRating(memberVariant, opp.member, 1, 0, normLeague);
+        const r01 = evaluateDiscreteShieldBattleRating(memberVariant, opp.member, 0, 1, normLeague);
+        ratingsByTarget.set(tgt.name, { r00, r11, r22, r10, r01 });
+        metaEvWeighted += r11 * tgt.weight;
+        wSum += tgt.weight;
+      }
+
+      const metaEv1v1 = wSum > 0 ? metaEvWeighted / wSum : 500;
+      let sCb = 0;
+      for (const c of coreDist.top25Cores) {
+        const ra = ratingsByTarget.get(c.oppA)?.r11 ?? 500;
+        const rb = ratingsByTarget.get(c.oppB)?.r11 ?? 500;
+        sCb += c.weight * Math.min(ra, rb);
+      }
+
+      expandedNodes.push({
+        id: `${rec.name}#${v.fast}/${v.c1}/${v.c2}`,
+        name: rec.name,
+        baseKey,
+        dex,
+        isMega,
+        isShadow,
+        isAltMoveset: v.isAlt,
+        standardFastMove: scaledStd.fastMove,
+        standardCharged1: scaledStd.chargedMove1,
+        standardCharged2: scaledStd.chargedMove2,
+        member: memberVariant,
+        stats,
+        plusMoveName,
+        zBeatRaw,
+        zPaceRaw,
+        zBulkRaw,
+        zBeat: 0.5,
+        zPace: 0.5,
+        zBulk: 0.5,
+        sCb,
+        metaEv1v1,
+        ratingsByTarget,
+        types: stats.types,
+        weaknesses: computeTypeWeaknesses(stats.types)
+      });
+    }
+  }
+
+  // Min-Max Core-Breaker Pre-Filter: preserve top ~18% by S_CB alongside top flat EV nodes
+  const cbKeepCount = Math.max(8, Math.ceil(poolCap * 0.18));
+  const byCb = [...expandedNodes].sort((a, b) => b.sCb - a.sCb).slice(0, cbKeepCount);
+  const byEv = [...expandedNodes].sort((a, b) => b.metaEv1v1 - a.metaEv1v1);
+  const keepMap = new Map<string, Stage1CandidateNode>();
+
+  // Always retain featured requested Pokemon first
+  if (Array.isArray(input.featuredPokemon) && input.featuredPokemon.length > 0) {
+    const featSet = new Set(input.featuredPokemon.map((f) => f.toLowerCase()));
+    for (const n of expandedNodes) {
+      if (featSet.has(n.name.toLowerCase())) keepMap.set(n.id, n);
+    }
+  }
+  for (const n of byCb) {
+    if (keepMap.size < poolCap) keepMap.set(n.id, n);
+  }
+  for (const n of byEv) {
+    if (keepMap.size < poolCap) keepMap.set(n.id, n);
+  }
+
+  const pruned = Array.from(keepMap.values());
+  const normBeat = winsorizedNormalizePool(pruned.map((n) => n.zBeatRaw));
+  const normPace = winsorizedNormalizePool(pruned.map((n) => n.zPaceRaw));
+  const normBulk = winsorizedNormalizePool(pruned.map((n) => n.zBulkRaw));
+
+  pruned.forEach((n, idx) => {
+    n.zBeat = normBeat[idx] ?? 0.5;
+    n.zPace = normPace[idx] ?? 0.5;
+    n.zBulk = normBulk[idx] ?? 0.5;
+  });
+
+  return { nodes: pruned, coreDist, gmHash };
+}
+
+function getPairRating(a: Stage1CandidateNode, oppName: string, sUser: 0 | 1 | 2, sOpp: 0 | 1 | 2): number {
+  const r = a.ratingsByTarget.get(oppName);
+  if (!r) return 500;
+  if (sUser === 0 && sOpp === 0) return r.r00;
+  if (sUser === 2 && sOpp === 2) return r.r22;
+  if (sUser === 1 && sOpp === 0) return r.r10;
+  if (sUser === 0 && sOpp === 1) return r.r01;
+  return r.r11;
+}
+
+/**
+ * Generates Stage 1 shortlists (top K = 4 trios per (archetype, tempoSlot)) enforcing:
+ * - Pokédex uniqueness (`dex(A) != dex(B) != dex(C)`)
+ * - Mega rules (`allowMegas`, `requireMega`, max 1 Mega)
+ * - Archetype structural alignment (`ABC`, `ABB`, `DUO`)
+ * - Featured Pokemon inclusion (when provided)
+ */
+export function synthesizeStage1Shortlists(
+  input: Stage1SynthesisInput
+): {
+  shortlistsByArchAndSlot: Record<TeamArchetype, Record<TempoSlotKind, Stage1ShortlistTrio[]>>;
+  pool: Stage1CandidateNode[];
+  coreDist: EmpiricalCoreDistribution;
+  gmHash: string;
+} {
+  const { nodes, coreDist, gmHash } = buildStage1CandidatePool(input);
+  const tempoCfg = resolveLeagueTempoConfig(input.league);
+  const normLeague = tempoCfg.league;
+  const archetypes: TeamArchetype[] = input.archetypes?.length ? input.archetypes : ["ABC", "ABB", "DUO"];
+  const slots: TempoSlotKind[] = ["BEST_OVERALL", "BEATDOWN", "PACE", "BULK"];
+  const keepK = Math.max(1, Math.min(6, input.shortlistPerSlot ?? 4));
+  const featuredLower = (input.featuredPokemon || []).map((f) => f.trim().toLowerCase()).filter(Boolean);
+
+  // Deduplicate species to top-25 leads/anchors to keep trio search sub-5ms
+  const topNodes = [...nodes].sort((a, b) => b.metaEv1v1 - a.metaEv1v1).slice(0, 32);
+  const allTargets = input.metaTargets.slice(0, 25);
+
+  const shortlistsByArchAndSlot: Record<TeamArchetype, Record<TempoSlotKind, Stage1ShortlistTrio[]>> = {
+    ABC: { BEST_OVERALL: [], BEATDOWN: [], PACE: [], BULK: [] },
+    ABB: { BEST_OVERALL: [], BEATDOWN: [], PACE: [], BULK: [] },
+    DUO: { BEST_OVERALL: [], BEATDOWN: [], PACE: [], BULK: [] }
+  };
+
+  for (let i = 0; i < topNodes.length; i++) {
+    const a = topNodes[i];
+    for (let j = i + 1; j < topNodes.length; j++) {
+      const b = topNodes[j];
+      if (a.dex === b.dex || a.baseKey === b.baseKey) continue;
+      if (a.isMega && b.isMega) continue;
+
+      for (let k = j + 1; k < topNodes.length; k++) {
+        const c = topNodes[k];
+        if (a.dex === c.dex || b.dex === c.dex || a.baseKey === c.baseKey || b.baseKey === c.baseKey) continue;
+        const megaCount = (a.isMega ? 1 : 0) + (b.isMega ? 1 : 0) + (c.isMega ? 1 : 0);
+        if (megaCount > (tempoCfg.allowMegas ? 1 : 0)) continue;
+        if (tempoCfg.requireMega && megaCount < 1) continue;
+
+        const triple = [a, b, c];
+        if (featuredLower.length > 0) {
+          const hasAll = featuredLower.every((f) =>
+            triple.some((n) => n.name.toLowerCase() === f || n.baseKey === f)
+          );
+          if (!hasAll) continue;
+        }
+
+        // Order best [lead, swap, closer] per archetype
+        const sharedBC = Array.from(b.weaknesses).filter((w) => c.weaknesses.has(w));
+        const sharedAC = Array.from(a.weaknesses).filter((w) => c.weaknesses.has(w));
+        const sharedAB = Array.from(a.weaknesses).filter((w) => b.weaknesses.has(w));
+        const maxShared = Math.max(sharedBC.length, sharedAC.length, sharedAB.length);
+
+        const zBeatTrio = (a.zBeat + b.zBeat + c.zBeat) / 3;
+        const zPaceTrio = (a.zPace + b.zPace + c.zPace) / 3;
+        const zBulkTrio = (a.zBulk + b.zBulk + c.zBulk) / 3;
+
+        // Evaluate expected shield-adjusted matchup coverage over all 25 meta targets
+        let teamEv = 0;
+        let wTotal = 0;
+        let weakCoveragePenalty = 0;
+        for (const t of allTargets) {
+          const rA = getPairRating(a, t.name, 1, 1);
+          const rB = getPairRating(b, t.name, 0, 1);
+          const rC = getPairRating(c, t.name, 1, 0);
+          const best = Math.max(rA, rB, rC);
+          const avg = (rA + rB + rC) / 3;
+          teamEv += t.weight * (0.65 * best + 0.35 * avg);
+          if (best < 470) weakCoveragePenalty += t.weight * (470 - best);
+          wTotal += t.weight;
+        }
+        const normEv = wTotal > 0 ? teamEv / wTotal : 500;
+        const normPenalty = wTotal > 0 ? weakCoveragePenalty / wTotal : 0;
+        const baseScore = normEv - 0.55 * normPenalty;
+
+        for (const arch of archetypes) {
+          let leadNode = a;
+          let back1 = b;
+          let back2 = c;
+
+          if (arch === "ABB") {
+            if (maxShared === 0) continue;
+            // Put the single "A" counter in Lead; put stronger swap of BB in Slot 2
+            if (sharedAC.length === maxShared) {
+              leadNode = b; back1 = a; back2 = c;
+            } else if (sharedAB.length === maxShared) {
+              leadNode = c; back1 = a; back2 = b;
+            }
+            // Enforce Slot-2 safe swap by 0v1+1v1 stability
+            if (back2.metaEv1v1 > back1.metaEv1v1 + 12) {
+              const tmp = back1; back1 = back2; back2 = tmp;
+            }
+          } else if (arch === "ABC") {
+            // Balanced coverage -> penalize heavy triple/double overlap
+            if (sharedAB.length + sharedBC.length + sharedAC.length >= 6) continue;
+            const ordered = [...triple].sort((x, y) => y.metaEv1v1 - x.metaEv1v1);
+            leadNode = ordered[0];
+            back1 = ordered[1];
+            back2 = ordered[2];
+          } else {
+            // DUO (Yin & Yang core A/C with complementary pivot Slot 2)
+            const ordered = [...triple].sort((x, y) => y.metaEv1v1 - x.metaEv1v1);
+            leadNode = ordered[0];
+            back2 = ordered[1];
+            back1 = ordered[2];
+          }
+
+          for (const tempoSlot of slots) {
+            const tempoBonus =
+              tempoSlot === "BEST_OVERALL"
+                ? 0
+                : tempoSlot === "BEATDOWN"
+                ? 95 * zBeatTrio
+                : tempoSlot === "PACE"
+                ? 95 * zPaceTrio
+                : 95 * zBulkTrio;
+
+            const score = baseScore + tempoBonus;
+            const candidate: Stage1ShortlistTrio = {
+              id: `${arch}-${tempoSlot}-${leadNode.id}-${back1.id}-${back2.id}`,
+              archetype: arch,
+              tempoSlot,
+              league: normLeague,
+              slots: [leadNode, back1, back2],
+              stage1Score: score,
+              zBeat: zBeatTrio,
+              zPace: zPaceTrio,
+              zBulk: zBulkTrio,
+              leadEv: leadNode.metaEv1v1,
+              swapEv: back1.metaEv1v1,
+              closerEv: back2.metaEv1v1
+            };
+
+            const bucket = shortlistsByArchAndSlot[arch][tempoSlot];
+            bucket.push(candidate);
+            bucket.sort((x, y) => y.stage1Score - x.stage1Score);
+            if (bucket.length > keepK * 3) {
+              bucket.length = keepK * 3;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Deduplicate species sets inside each bucket down to keepK
+  for (const arch of archetypes) {
+    for (const s of slots) {
+      const seenTrios = new Set<string>();
+      const deduped: Stage1ShortlistTrio[] = [];
+      for (const cand of shortlistsByArchAndSlot[arch][s]) {
+        const key = [cand.slots[0].dex, cand.slots[1].dex, cand.slots[2].dex].sort((x, y) => x - y).join(",");
+        if (!seenTrios.has(key)) {
+          seenTrios.add(key);
+          deduped.push(cand);
+          if (deduped.length >= keepK) break;
+        }
+      }
+      shortlistsByArchAndSlot[arch][s] = deduped;
+    }
+  }
+
+  return {
+    shortlistsByArchAndSlot,
+    pool: nodes,
+    coreDist,
+    gmHash
+  };
+}

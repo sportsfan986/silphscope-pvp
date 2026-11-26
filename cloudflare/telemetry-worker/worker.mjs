@@ -8536,7 +8536,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false, liveCoachModel
       return s.substring(0, 5);
     }
 
-    function lookupSpeciesMeta(rawName, leagueStr) {
+    function lookupSpeciesMeta(rawName, leagueStr, isBestBuddy = false) {
       const s = String(rawName || '').trim();
       const isShad = /^Shadow\\s+/i.test(s) || /\\(Shadow\\)/i.test(s);
       const clean = s.replace(/^Shadow\\s+/i, '').replace(/\\s*\\(Shadow\\)/i, '').trim();
@@ -8570,11 +8570,12 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false, liveCoachModel
         };
       const uLg = String(leagueStr || SHARE_LEAGUE || 'GREAT LEAGUE').toUpperCase();
       const cpCap = (uLg.includes('MASTER') || uLg.includes('10000')) ? 4500 : (uLg.includes('ULTRA') || uLg.includes('2500') || uLg.includes('CAULDRON')) ? 2500 : 1500;
-      const uAtk = (dbEntry.atk || 175) + 7;
-      const uDef = (dbEntry.def || 175) + 14;
-      const uHp = (dbEntry.hp || 180) + 14;
-      const cpm = Math.min(0.8403, Math.max(0.45, Math.sqrt((cpCap * 10.0) / (uAtk * Math.sqrt(uDef * uHp)))));
-      const effCp = Math.min(cpCap, Math.max(100, Math.floor(uAtk * Math.sqrt(uDef * uHp) * cpm * cpm / 10.0)));
+      const uAtk = (dbEntry.atk || 175) + (cpCap >= 4500 ? 15 : 7);
+      const uDef = (dbEntry.def || 175) + (cpCap >= 4500 ? 15 : 14);
+      const uHp = (dbEntry.hp || 180) + (cpCap >= 4500 ? 15 : 14);
+      const maxCpm = isBestBuddy ? 0.8453 : 0.8403;
+      const cpm = Math.min(maxCpm, Math.max(0.45, Math.sqrt(((cpCap >= 4500 ? 10000 : cpCap) * 10.0) / (uAtk * Math.sqrt(uDef * uHp)))));
+      const effCp = Math.max(100, Math.floor(uAtk * Math.sqrt(uDef * uHp) * cpm * cpm / 10.0));
       return {
         ...dbEntry,
         name: clean || dbEntry.name,
@@ -8659,13 +8660,19 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false, liveCoachModel
       return Math.max(1, Math.min(40, pct));
     }
 
-    function calcChargedDmgPct(atkMeta, defMeta, moveName, isAtkShadow, isDefShadow, atkStg, defStg) {
+    function calcChargedDmgPct(atkMeta, defMeta, moveName, isAtkShadow, isDefShadow, atkStg, defStg, plusMoveLevel = 4) {
       const mStats = lookupChargedStats(moveName, atkMeta.types[0]);
+      const cleanMv = String(moveName || '').trim();
+      const isPlus = cleanMv.endsWith('+') || cleanMv.toUpperCase().endsWith('_PLUS');
+      const pLvl = Number.isFinite(Number(plusMoveLevel)) ? Number(plusMoveLevel) : 4;
+      const pMult = pLvl <= 0 ? 0 : pLvl === 1 ? 1.0 : pLvl === 2 ? 1.1 : pLvl === 3 ? 1.2 : 1.3;
+      if (isPlus && pMult <= 0) return { pct: 0, eff: 1.0, mStats };
+      const effPwr = isPlus && Math.abs(pMult - 1.3) > 1e-6 ? Math.round((mStats.power / 1.3) * pMult) : mStats.power;
       const stab = atkMeta.types.includes(mStats.type) ? 1.2 : 1.0;
       const eff = getTypeEff(mStats.type, defMeta.types);
       const eAtk = atkMeta.effAtk * (isAtkShadow ? 1.2 : 1.0) * stageMult(atkStg || 0);
       const eDef = defMeta.effDef * (isDefShadow ? 0.8333333 : 1.0) * stageMult(defStg || 0);
-      const raw = Math.floor(0.5 * mStats.power * (eAtk / Math.max(10, eDef)) * stab * eff * 1.3) + 1;
+      const raw = Math.floor(0.5 * effPwr * (eAtk / Math.max(10, eDef)) * stab * eff * 1.3) + 1;
       const pct = Math.round((raw / Math.max(20, defMeta.effHp)) * 100);
       return { pct: Math.max(5, Math.min(100, pct)), eff, mStats };
     }
@@ -8675,8 +8682,8 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false, liveCoachModel
       const oFast = lookupFastStats(oSpec.fastMove, oSpec.fastTurns);
       const uFastEff = getTypeEff(uFast.type, oSpec.meta.types);
       const oFastEff = getTypeEff(oFast.type, uSpec.meta.types);
-      const uC1 = calcChargedDmgPct(uSpec.meta, oSpec.meta, uSpec.c1, uSpec.isShadow, oSpec.isShadow, 0, 0).pct;
-      const uC2 = calcChargedDmgPct(uSpec.meta, oSpec.meta, uSpec.c2, uSpec.isShadow, oSpec.isShadow, 0, 0).pct;
+      const uC1 = calcChargedDmgPct(uSpec.meta, oSpec.meta, uSpec.c1, uSpec.isShadow, oSpec.isShadow, 0, 0, uSpec.plusMoveLevel).pct;
+      const uC2 = calcChargedDmgPct(uSpec.meta, oSpec.meta, uSpec.c2, uSpec.isShadow, oSpec.isShadow, 0, 0, uSpec.plusMoveLevel).pct;
       const oC1 = calcChargedDmgPct(oSpec.meta, uSpec.meta, oSpec.c1, oSpec.isShadow, uSpec.isShadow, 0, 0).pct;
       const oC2 = calcChargedDmgPct(oSpec.meta, uSpec.meta, oSpec.c2, oSpec.isShadow, uSpec.isShadow, 0, 0).pct;
       const uBest = Math.max(uC1, uC2);
@@ -8707,18 +8714,23 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false, liveCoachModel
       for (let i = 0; i < 3; i++) {
         const s = rawSpecs[i] || {};
         const spName = s.species || (i === 0 && frames[0] && frames[0].userActiveSpecies) || ['Feraligatr', 'Clodsire', 'Mandibuzz'][i];
-        const meta = lookupSpeciesMeta(spName, lg);
+        const meta = lookupSpeciesMeta(spName, lg, Boolean(s.isBestBuddy));
         const fastMove = s.fastMove || meta.fastMove;
         const fStats = lookupFastStats(fastMove, s.fastTurns || meta.fastTurns);
         const c1 = s.chargedMove1 || meta.c1;
         const c2 = s.chargedMove2 || meta.c2;
+        const plusLvl = Number.isFinite(Number(s.plusMoveLevel)) ? Number(s.plusMoveLevel) : 4;
+        const c3 = plusLvl > 0 ? (s.chargedMove3 || s.plusMove || (String(meta.c3 || '').endsWith('+') ? meta.c3 : '') || '') : '';
         const c1Stats = lookupChargedStats(c1, meta.types[0], s.chargedMove1Energy);
         const c2Stats = lookupChargedStats(c2, meta.types[0], s.chargedMove2Energy);
+        const c3Stats = c3 ? lookupChargedStats(c3, meta.types[0], 50) : null;
         out.push({
           slotIndex: i,
           name: spName,
           code: abbrPoke3(spName, meta.isShadow),
           isShadow: meta.isShadow,
+          isBestBuddy: Boolean(s.isBestBuddy),
+          plusMoveLevel: plusLvl,
           cp: s.cp || meta.effCp,
           fastMove,
           fastTurns: fStats.turns,
@@ -8727,6 +8739,8 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false, liveCoachModel
           c1Energy: c1Stats.energy,
           c2,
           c2Energy: c2Stats.energy,
+          c3,
+          c3Energy: c3Stats ? c3Stats.energy : 999,
           meta
         });
       }
@@ -11934,7 +11948,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false, liveCoachModel
           const chUCost = Math.max(35, Math.min(100, chUSt.energy || 45));
           if ((st.uE[uIdx] || 0) < chUCost) st.uE[uIdx] = chUCost;
         }
-        const uMvRaw = [uMon.c1, uMon.c2].filter(Boolean);
+        const uMvRaw = [uMon.c1, uMon.c2, uMon.c3].filter(Boolean);
         if (validChUserMv && !uMvRaw.some(x => x.trim().toLowerCase() === validChUserMv)) {
           uMvRaw.unshift(String(snap.chosenUserMoveName).trim());
         }
@@ -11949,7 +11963,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false, liveCoachModel
         for (const mv of uMvList) {
           const ms = lookupChargedStats(mv, uMon.meta.types[0]);
           const mc = Math.max(35, Math.min(100, ms.energy || 45));
-          const d = calcChargedDmgPct(uMon.meta, oMon.meta, mv, uMon.isShadow, oMon.isShadow, st.uAtkStg[uIdx] || 0, st.oDefStg[oIdx] || 0).pct;
+          const d = calcChargedDmgPct(uMon.meta, oMon.meta, mv, uMon.isShadow, oMon.isShadow, st.uAtkStg[uIdx] || 0, st.oDefStg[oIdx] || 0, uMon.plusMoveLevel).pct;
           const baseT = cloneSt(st); baseT.uE[uIdx] = Math.max(0, baseT.uE[uIdx] - mc);
           let chSt = baseT, chP, desc;
           if (baseT.oSh <= 0) {
@@ -12006,7 +12020,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false, liveCoachModel
             const optSt = cloneSt(st);
             optSt.uE[uIdx] = Math.max(0, (optSt.uE[uIdx] || 0) - optCost);
             optSt.oE[oIdx] = Math.max(0, (optSt.oE[oIdx] || 0) - (oMon.fastEnergy || 7));
-            const optD = calcChargedDmgPct(uMon.meta, oMon.meta, optMv, uMon.isShadow, oMon.isShadow, optSt.uAtkStg[uIdx] || 0, optSt.oDefStg[oIdx] || 0).pct;
+            const optD = calcChargedDmgPct(uMon.meta, oMon.meta, optMv, uMon.isShadow, oMon.isShadow, optSt.uAtkStg[uIdx] || 0, optSt.oDefStg[oIdx] || 0, uMon.plusMoveLevel).pct;
             if (optSt.oSh <= 0) {
               optSt.oHp[oIdx] = Math.max(0, optSt.oHp[oIdx] - optD);
               applyWatchMoveBuffStages(optMv, false, optSt.uAtkStg, optSt.uDefStg, uIdx, optSt.oAtkStg, optSt.oDefStg, oIdx);
@@ -14523,7 +14537,7 @@ async function computeHmacSha256Hex(secret, payload) {
 }
 
 function renderDownloadLandingPage(origin, releaseInfo, apkDownloadUrl) {
-  const ver = escapeHtml(releaseInfo.versionName || 'v9.22');
+  const ver = escapeHtml(releaseInfo.versionName || 'v9.30');
   const size = escapeHtml(releaseInfo.assetSizeMb || '');
   const directHref = escapeHtml(apkDownloadUrl || '?direct=1');
   const dlWatermarkMap = buildWorkerWatermarkSvgMap();
@@ -15245,7 +15259,7 @@ self.addEventListener('fetch', (e) => {
           : 'https://api.github.com/repos/sportsfan986/silphscope-pvp/releases/latest';
         const ghHeaders = {
           Accept: 'application/vnd.github+json',
-          'User-Agent': 'SilphScope-PvP-Version-Check/9.22',
+          'User-Agent': 'SilphScope-PvP-Version-Check/9.30',
         };
         if (env.GITHUB_PUBLIC_READ_TOKEN) {
           ghHeaders.Authorization = `Bearer ${env.GITHUB_PUBLIC_READ_TOKEN}`;
@@ -15427,8 +15441,8 @@ self.addEventListener('fetch', (e) => {
         ? `https://github.com/sportsfan986/silphscope-pvp/releases/download/${encodeURIComponent(pinnedTag)}/silphscope-pvp-${encodeURIComponent(pinnedTag)}.apk`
         : 'https://github.com/sportsfan986/silphscope-pvp/releases/latest';
       const releaseInfo = {
-        versionName: 'v9.22',
-        releaseTitle: 'SilphScope PvP v9.22',
+        versionName: 'v9.30',
+        releaseTitle: 'SilphScope PvP v9.30',
         publishedAt: '',
         assetSizeMb: '',
       };

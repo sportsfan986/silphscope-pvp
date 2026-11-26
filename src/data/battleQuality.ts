@@ -12,7 +12,9 @@ import {
   getLeagueTopMetaSpeciesNames,
   getStoredMatchupTierThresholds,
   getTypeMultiplier,
+  resolveEffectiveChargedMovePower,
   resolveFastMove,
+  resolveMegaPlusMove,
   resolveMoveBuffEffect
 } from './gblData';
 import { getActiveCoachModel } from './coachModelDefaults';
@@ -1545,6 +1547,7 @@ type ResolvedCoachCombatantSpec = {
   fastEnergy: number;
   cheapestChargedEnergy: number;
   bestChargedDmgPctApprox: number;
+  plusMoveLevel: number;
 };
 
 const COACH_SPEC_DEFAULT_CACHE = new Map<string, ResolvedCoachCombatantSpec>();
@@ -1600,9 +1603,18 @@ function resolveCombatantSpecForCoach(
       chargedNames.push(cm.name);
     }
   }
+  const plusMoveLvl = slotOverride?.plusMoveLevel ?? 4;
+  const megaPlusName = plusMoveLvl > 0 ? resolveMegaPlusMove(effStats.name, normLg) : null;
+  if (megaPlusName && !chargedNames.some((c) => c.toLowerCase() === megaPlusName.toLowerCase())) {
+    chargedNames.splice(2, 0, megaPlusName);
+  }
   const resolvedCharged = chargedNames.slice(0, 3).map((nm) =>
     buildChargedMoveFromName(nm, effStats.types[0] || 'normal', effStats.chargedMoves)
   );
+  const statsWithPlus: PokemonStats = {
+    ...effStats,
+    chargedMoves: resolvedCharged
+  };
   const cheapestChargedEnergy =
     resolvedCharged.length > 0
       ? Math.min(...resolvedCharged.map((c) => Math.max(35, Math.min(100, c.energyCost || 50))))
@@ -1610,13 +1622,14 @@ function resolveCombatantSpecForCoach(
 
   const result: ResolvedCoachCombatantSpec = {
     name: rawName || effStats.name,
-    stats: effStats,
+    stats: statsWithPlus,
     isShadow: resolved.isShadow,
     fastMoveName: fm.name,
     fastTurns,
     fastEnergy,
     cheapestChargedEnergy,
-    bestChargedDmgPctApprox: 45
+    bestChargedDmgPctApprox: 45,
+    plusMoveLevel: plusMoveLvl
   };
   if (cacheKey) {
     if (COACH_SPEC_DEFAULT_CACHE.size >= 400) {
@@ -5053,7 +5066,7 @@ function rolloutSingleScenarioOneTurn(params: {
         .map((m) => ({
           m,
           cost: Math.max(35, Math.min(100, m.energyCost || 45)),
-          dmg: Math.max(3, Math.round((calculateChargedDamage(aSp.stats, dSp.stats, m, aSp.isShadow, dSp.isShadow).percentage * stageMultForCoach(aAtk)) / stageMultForCoach(dDef)))
+          dmg: Math.max(3, Math.round((calculateChargedDamage(aSp.stats, dSp.stats, m, aSp.isShadow, dSp.isShadow, aSp.plusMoveLevel).percentage * stageMultForCoach(aAtk)) / stageMultForCoach(dDef)))
         }))
         .sort((a, b) => b.dmg - a.dmg);
 

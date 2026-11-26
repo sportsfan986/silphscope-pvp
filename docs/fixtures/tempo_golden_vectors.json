@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "description": "Shared TypeScript & Kotlin golden parity test vectors for SilphScope PvP v9.22+ Tempo Synthesis, Mega Move+, and Master League Best Buddy Analyzer",
+  "plusMovePowerCases": [
+    { "moveName": "Fell Stinger+", "rawPower": 40, "plusMoveLevel": 4, "expectedPower": 40 },
+    { "moveName": "Fell Stinger+", "rawPower": 40, "plusMoveLevel": 3, "expectedPower": 37 },
+    { "moveName": "Fell Stinger+", "rawPower": 40, "plusMoveLevel": 2, "expectedPower": 34 },
+    { "moveName": "Fell Stinger+", "rawPower": 40, "plusMoveLevel": 1, "expectedPower": 31 },
+    { "moveName": "Fell Stinger+", "rawPower": 40, "plusMoveLevel": 0, "expectedPower": 0 },
+    { "moveName": "Spacial Rend", "rawPower": 95, "plusMoveLevel": 0, "expectedPower": 95 }
+  ],
+  "shrinkageCases": [
+    { "nEff": 0.0, "expectedAlpha": 0.0 },
+    { "nEff": 25.0, "expectedAlpha": 0.5 },
+    { "nEff": 75.0, "expectedAlpha": 0.75 }
+  ],
+  "leagueTempoConfigs": [
+    { "league": "GREAT LEAGUE", "allowMegas": false, "requireMega": false, "cpCap": 1500 },
+    { "league": "MASTER LEAGUE", "allowMegas": false, "requireMega": false, "cpCap": 10000 },
+    { "league": "Mega Great League", "allowMegas": true, "requireMega": true, "cpCap": 1500 },
+    { "league": "Mega Ultra League", "allowMegas": true, "requireMega": true, "cpCap": 2500 },
+    { "league": "Mega Master League", "allowMegas": true, "requireMega": true, "cpCap": 10000 }
+  ],
+  "mirrorCmpVector": {
+    "species": "Palkia (Origin)",
+    "league": "MASTER LEAGUE",
+    "fastMove": "Dragon Breath",
+    "chargedMove1": "Aqua Tail",
+    "chargedMove2": "Spacial Rend",
+    "ivs": "15/15/15"
+  },
+  "megaScalingVector": {
+    "megaSpecies": "Mega Altaria",
+    "league": "Mega Great League",
+    "raidHundoIvs": "15/15/15",
+    "rank1Ivs": "0/14/15",
+    "maxCp": 1500
+  }
+}

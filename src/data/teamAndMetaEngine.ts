@@ -1,6 +1,8 @@
-import { type FastMove, type TeamMember, type LeagueType, type OpponentObservedMovesInput, getPinnedShow6LimitedMetas, getEnabledShow6Leagues, getLimitedMetaSheetAliases, getLeagueCpCap, isMegaOrPrimalSpecies, hasMultipleMegas, isMegaAllowedInLeague, isBattleFrontierLeague, normalizeLeagueName, stripMegaOrPrimalToBaseName, resolveEffectiveMemberForLeague, type TeamPreset, type MetaPoolBrSnapshot, getTypeMultiplier, POKEMON_DATABASE, findPokemonByName, calculateChargedDamage, computeEffectiveStatsForLeague, LIVE_RANKINGS_MAP, DYNAMIC_SHADOW_ELIGIBLE_KEYS, isSpeciesShadowEligibleWeb, isDominatedSameTypeChargedPair, simulateTurnByTurnChargedCycle, buildChargedMoveFromName, resolveFastMove, abbrMove5, extractBaseSpeciesKey, getRecommendedMovesForPokemon, getLeagueTop3Template, resolveMegaPlusMove, registerPokemonDbEngineHooks } from "./pokemonDb";
+import { type FastMove, type TeamMember, type LeagueType, type OpponentObservedMovesInput, type TeamArchetype, type TempoSlotKind, type LeadPlaybookEntry, getPinnedShow6LimitedMetas, getEnabledShow6Leagues, getLimitedMetaSheetAliases, getLeagueCpCap, isMegaOrPrimalSpecies, hasMultipleMegas, isMegaAllowedInLeague, isBattleFrontierLeague, normalizeLeagueName, stripMegaOrPrimalToBaseName, resolveEffectiveMemberForLeague, resolveLeagueTempoConfig, synthesizeFallbackMegaRankings, type TeamPreset, type MetaPoolBrSnapshot, getTypeMultiplier, POKEMON_DATABASE, findPokemonByName, calculateChargedDamage, computeEffectiveStatsForLeague, LIVE_RANKINGS_MAP, DYNAMIC_SHADOW_ELIGIBLE_KEYS, isSpeciesShadowEligibleWeb, isDominatedSameTypeChargedPair, simulateTurnByTurnChargedCycle, buildChargedMoveFromName, resolveFastMove, abbrMove5, extractBaseSpeciesKey, getRecommendedMovesForPokemon, getLeagueTop3Template, resolveMegaPlusMove, registerPokemonDbEngineHooks } from "./pokemonDb";
 import { type MatchupTierThresholds, getStoredMatchupTierThresholds, ALL_18_TYPES, resolveCombatPokemonForEngine, buildCombatantCacheKey, getAvailableMovePoolForPokemon, evaluateDiscreteShieldBattleRating, type PositionWeightedMatchupRatings, evaluatePositionWeightedBr, registerCombatSimulatorMetaHooks } from "./combatSimulator";
 import { getActiveCoachModel } from "./coachModelDefaults";
+import { type MetaTargetWeight, synthesizeStage1Shortlists } from "./tempoSynthesisEngine";
+import { type CoachOpponentPriors, selectFourTempoSlotsForArchetype } from "./tempoTurnSimEngine";
 
 export interface BlendedSeasonMetaDistribution {
   league: string;
@@ -3397,7 +3399,15 @@ export function getTop100MetaCandidatesForLeague(league: string, maxCount: numbe
   };
 
   // 1. Live PvPoke Rankings for the league (includes both normal, Shadow, and cup-legal Mega entries)
-  const liveMap = LIVE_RANKINGS_MAP[normLeague];
+  let liveMap = LIVE_RANKINGS_MAP[normLeague];
+  if ((!liveMap || liveMap.size === 0) && resolveLeagueTempoConfig(normLeague).allowMegas && getLeagueCpCap(normLeague) < 10000) {
+    const synth = synthesizeFallbackMegaRankings(normLeague);
+    if (synth.length > 0) {
+      const m = new Map(synth.map((e) => [e.speciesId.toLowerCase(), e]));
+      LIVE_RANKINGS_MAP[normLeague] = m;
+      liveMap = m;
+    }
+  }
   if (liveMap && liveMap.size > 0) {
     const sorted = Array.from(liveMap.values()).sort((a, b) => b.score - a.score);
     for (const entry of sorted) {
@@ -4598,6 +4608,10 @@ export interface AntiMetaTeamOption {
   coreBreakers: string[];
   altMovesetSlots: AntiMetaAltMovesetInfo[];
   synergySummary: string;
+  tempoSlot?: TempoSlotKind;
+  tempoBadge?: string;
+  useRaidHundoMegaIv?: boolean;
+  leadPlaybook?: LeadPlaybookEntry[];
 }
 
 export interface SilphScopeTopMetaEntry {
@@ -5162,7 +5176,8 @@ export function generateAntiMetaTeamOptions(
   seasonBattleLogs?: Array<{ timestampMs: number; league: string; opponents: string[]; oppObservedMoves?: OpponentObservedMovesInput[] }>,
   currentSeason?: { startMs: number; endMs: number },
   crowdSnapshot?: CrowdEloMetaSnapshotWeb | null,
-  userElo?: number | null
+  userElo?: number | null,
+  tempoOptions?: { isProOrVip?: boolean; useRaidHundoMegaIv?: boolean }
 ): AntiMetaTeamBuilderResult {
   const t0 = typeof performance !== "undefined" ? performance.now() : Date.now();
   const normLeague = normalizeLeagueName(league);
@@ -5191,7 +5206,9 @@ export function generateAntiMetaTeamOptions(
   const liveSize = LIVE_RANKINGS_MAP[normLeague]?.size || 0;
   const gblSig = getGblSnapshotSignatureWeb(normLeague, resolvedUserElo);
   const capPctNow = getResolvedPersonalMetaCapPctWeb();
-  const resultCacheKey = `${normLeague}||${featKey}||${roleMeta.seasonMatchCount}||${roleMeta.wHistPct}||${capPctNow}||${gblSig}||${crowdSig}||${resolvedUserElo ?? "unranked"}||${liveSize}`;
+  const tempoProFlag = tempoOptions?.isProOrVip ?? true;
+  const tempoHundoMega = Boolean(tempoOptions?.useRaidHundoMegaIv);
+  const resultCacheKey = `${normLeague}||${featKey}||${roleMeta.seasonMatchCount}||${roleMeta.wHistPct}||${capPctNow}||${gblSig}||${crowdSig}||${resolvedUserElo ?? "unranked"}||${liveSize}||pro=${tempoProFlag}||hm=${tempoHundoMega}`;
   const cachedResult = ANTI_META_RESULT_CACHE.get(resultCacheKey);
   if (cachedResult) return cachedResult;
 
@@ -6219,23 +6236,131 @@ export function generateAntiMetaTeamOptions(
     return finalTeam;
   };
 
-  const abbFinalists = pickTopDiverseFinalists(abbCandidates, 5).map((opt, idx) =>
-    idx < 3 ? optimizeTeamOptionMovesets(opt) : opt
-  );
-  const abcFinalists = pickTopDiverseFinalists(abcCandidates, 5).map((opt, idx) =>
-    idx < 3 ? optimizeTeamOptionMovesets(opt) : opt
-  );
-  const duoFinalists = pickTopDiverseFinalists(duoCandidates, 5).map((opt, idx) =>
-    idx < 3 ? optimizeTeamOptionMovesets(opt) : opt
-  );
+  const buildCuratedTempoTeams = (): {
+    abb: AntiMetaTeamOption[];
+    abc: AntiMetaTeamOption[];
+    duo: AntiMetaTeamOption[];
+  } | null => {
+    try {
+      const metaTargets: MetaTargetWeight[] = top50MetaThreats.slice(0, 40).map((name, idx) => ({
+        name,
+        weight: roleMeta.fieldWeights.get(name) ?? 1 / Math.max(1, top50MetaThreats.length),
+        roleLeadWeight: roleMeta.leadWeights.get(name) ?? roleMeta.fieldWeights.get(name) ?? 0.025,
+        roleSwapWeight: roleMeta.swapWeights.get(name) ?? roleMeta.fieldWeights.get(name) ?? 0.025,
+        roleCloserWeight: roleMeta.closerWeights.get(name) ?? roleMeta.fieldWeights.get(name) ?? 0.025,
+        rank: idx + 1
+      }));
+      const coachModel = getActiveCoachModel();
+      const oppPriors: CoachOpponentPriors = {
+        pOppShieldNuke: Math.max(0.15, Math.min(0.95, (coachModel.oppShieldPolicy?.shieldRatePct ?? 38.7) / 55)),
+        pOppShieldBait: Math.max(0.1, Math.min(0.9, coachModel.oppStrategyProfile?.baitRateWithShields ?? 0.35)),
+        maxBaitRisk: 0.5
+      };
+      const fixedNames = featuredConstraints
+        .filter((fc) => !fc.isRange && fc.candidates.length === 1)
+        .map((fc) => fc.candidates[0].name);
+      const s1 = synthesizeStage1Shortlists({
+        league: normLeague,
+        isProOrVip: tempoProFlag,
+        useRaidHundoMegaIv: tempoHundoMega,
+        featuredPokemon: fixedNames,
+        metaTargets,
+        battleLogs: seasonBattleLogs || [],
+        activeUserElo: resolvedUserElo ?? 2200,
+        archetypes: ["ABC", "ABB", "DUO"],
+        candidatePoolLimit: 68,
+        shortlistPerSlot: 4
+      });
 
-  abbFinalists.sort((a, b) => b.compositeAntiMetaScore - a.compositeAntiMetaScore);
-  abcFinalists.sort((a, b) => b.compositeAntiMetaScore - a.compositeAntiMetaScore);
-  duoFinalists.sort((a, b) => b.compositeAntiMetaScore - a.compositeAntiMetaScore);
+      const slotOrder: TempoSlotKind[] = ["BEST_OVERALL", "BEATDOWN", "PACE", "BULK"];
+      const mapArch = (arch: "ABB" | "ABC" | "DUO", fallbackList: AntiMetaTeamOption[]): AntiMetaTeamOption[] => {
+        const selected = selectFourTempoSlotsForArchetype(s1.shortlistsByArchAndSlot[arch], s1.coreDist, oppPriors);
+        const mapped: AntiMetaTeamOption[] = [];
+        for (let idx = 0; idx < slotOrder.length; idx++) {
+          const slotKind = slotOrder[idx];
+          const cur = selected[slotKind];
+          if (!cur) continue;
+          const m0 = cur.trio.slots[0];
+          const m1 = cur.trio.slots[1];
+          const m2 = cur.trio.slots[2];
+          const getEval = (node: typeof m0): SlotCandidateEval => {
+            const baseEv = slotEvalCache.get(node.name.toLowerCase());
+            if (baseEv) {
+              return getOrComputeMovesetVariantEval(baseEv, node.member.fastMove, node.member.chargedMove1, node.member.chargedMove2);
+            }
+            const fb = slotEvalCache.values().next().value as SlotCandidateEval;
+            return getOrComputeMovesetVariantEval({ ...fb, member: node.member, types: node.types }, node.member.fastMove, node.member.chargedMove1, node.member.chargedMove2);
+          };
+          const e0 = getEval(m0);
+          const e1 = getEval(m1);
+          const e2 = getEval(m2);
+          const sharedW = arch === "ABB"
+            ? e1.weaknesses.filter((w) => e2.weaknesses.includes(w))
+            : [];
+          const built = buildTeamOptionFromEvals(
+            e0,
+            e1,
+            e2,
+            arch,
+            sharedW,
+            `tempo-${arch.toLowerCase()}-${slotKind.toLowerCase()}`,
+            cur.trio.id
+          );
+          mapped.push({
+            ...built,
+            rank: idx + 1,
+            tempoSlot: slotKind,
+            tempoBadge: cur.tempoBadge,
+            useRaidHundoMegaIv: tempoHundoMega,
+            leadPlaybook: cur.leadPlaybook,
+            compositeAntiMetaScore: Number((cur.evDeep / 10).toFixed(1)),
+            synergySummary: `${cur.tempoBadge ? `[${cur.tempoBadge}] ` : ""}${built.synergySummary}`
+          });
+        }
+        return mapped.length > 0 ? mapped : fallbackList.slice(0, 4).map((t, i) => ({
+          ...t,
+          rank: i + 1,
+          tempoSlot: slotOrder[i] || "BEST_OVERALL"
+        }));
+      };
 
-  const top5AbbTeams = abbFinalists.slice(0, 5).map((item, idx) => ({ ...item, rank: idx + 1 }));
-  const top5AbcTeams = abcFinalists.slice(0, 5).map((item, idx) => ({ ...item, rank: idx + 1 }));
-  const top5DuoTeams = duoFinalists.slice(0, 5).map((item, idx) => ({ ...item, rank: idx + 1 }));
+      const rawAbb = pickTopDiverseFinalists(abbCandidates, 4);
+      const rawAbc = pickTopDiverseFinalists(abcCandidates, 4);
+      const rawDuo = pickTopDiverseFinalists(duoCandidates, 4);
+      return {
+        abb: mapArch("ABB", rawAbb),
+        abc: mapArch("ABC", rawAbc),
+        duo: mapArch("DUO", rawDuo)
+      };
+    } catch {
+      return null;
+    }
+  };
+
+  const curatedResult = featuredConstraints.some((fc) => fc.isRange) ? null : buildCuratedTempoTeams();
+
+  const abbFinalists = curatedResult
+    ? curatedResult.abb
+    : pickTopDiverseFinalists(abbCandidates, 4).map((opt, idx) => ({
+        ...(idx < 3 ? optimizeTeamOptionMovesets(opt) : opt),
+        tempoSlot: (["BEST_OVERALL", "BEATDOWN", "PACE", "BULK"] as TempoSlotKind[])[idx] || "BEST_OVERALL"
+      }));
+  const abcFinalists = curatedResult
+    ? curatedResult.abc
+    : pickTopDiverseFinalists(abcCandidates, 4).map((opt, idx) => ({
+        ...(idx < 3 ? optimizeTeamOptionMovesets(opt) : opt),
+        tempoSlot: (["BEST_OVERALL", "BEATDOWN", "PACE", "BULK"] as TempoSlotKind[])[idx] || "BEST_OVERALL"
+      }));
+  const duoFinalists = curatedResult
+    ? curatedResult.duo
+    : pickTopDiverseFinalists(duoCandidates, 4).map((opt, idx) => ({
+        ...(idx < 3 ? optimizeTeamOptionMovesets(opt) : opt),
+        tempoSlot: (["BEST_OVERALL", "BEATDOWN", "PACE", "BULK"] as TempoSlotKind[])[idx] || "BEST_OVERALL"
+      }));
+
+  const top5AbbTeams = abbFinalists.slice(0, 4).map((item, idx) => ({ ...item, rank: idx + 1 }));
+  const top5AbcTeams = abcFinalists.slice(0, 4).map((item, idx) => ({ ...item, rank: idx + 1 }));
+  const top5DuoTeams = duoFinalists.slice(0, 4).map((item, idx) => ({ ...item, rank: idx + 1 }));
   const t1 = typeof performance !== "undefined" ? performance.now() : Date.now();
 
   const finalResult: AntiMetaTeamBuilderResult = {
@@ -7546,9 +7671,27 @@ export function computePreBattleLeadAdviceCard(params: {
       }
     }
 
+    const stage2PbEntry = preset.leadPlaybook?.find(
+      (entry) =>
+        extractBaseSpeciesKey(entry.oppLead).toLowerCase() === cand.baseKey ||
+        entry.oppLead.toLowerCase() === oppSp.toLowerCase()
+    );
     let actionLabel = "STAY";
     let shieldLabel = "0S";
-    if (verdict === "WIN") {
+    if (stage2PbEntry) {
+      const pbAction = String(stage2PbEntry.action || "STAY").toUpperCase();
+      const targetName = stage2PbEntry.pivotTarget || preset.pokemon[pivotIdx]?.name || "";
+      if (pbAction === "PIVOT" && targetName) {
+        actionLabel = `PIVOT→${abbrPokeCompactWeb(targetName)}`;
+        shieldLabel = "0S";
+      } else if (pbAction === "HIT_AND_RUN" && targetName) {
+        actionLabel = `HIT&RUN→${abbrPokeCompactWeb(targetName)}`;
+        shieldLabel = br0s >= 515 ? "0S" : "1S";
+      } else {
+        actionLabel = br0s >= 545 ? "STAY·FARM" : "STAY·PLAY";
+        shieldLabel = br0s >= 515 ? "0S" : "1S";
+      }
+    } else if (verdict === "WIN") {
       actionLabel = br0s >= 545 ? "STAY·FARM" : "STAY";
       shieldLabel = br0s >= 515 ? "0S" : "1S";
     } else if (verdict === "NEU") {

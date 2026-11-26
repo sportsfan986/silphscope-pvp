@@ -23,9 +23,22 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v9.30',
+    codename: '2-Stage Tempo-Curated Anti-Meta Synthesis, Mega Move+ Engine & Free ML Best Buddy Analyzer',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Introduces 3 Archetypes × 4 Curated Playstyle Slots (Best Overall + Beatdown + Pace + High-Bulk Anchor = 12 teams) backed by Stage 1 Empirical Joint Cores (N_eff/(N_eff+25)) & Core-Breaker S_CB pre-filtering plus Stage 2 Zero-GC 0.5s Turn Simulation, Blind-3 FoW Lead Playbooks, Dynamic GameMaster Mega Move+ scaling & Raid/Rank-1 Mega Cups, and a 100% Free 4-Pass Master League Best Buddy (Lv 51) Analyzer with Cross-Platform Golden Parity CI.',
+    icon: '🧭',
+    accentColor: '#A855F7',
+    highlights: [
+      'Stage 1 Empirical Core Synthesis & 4 Playstyle Slots (tempoSynthesisEngine.ts, TempoSynthesisEngine.kt, teamAndMetaEngine.ts, TeamAndMetaEngine.kt): Curates 4 playstyle slots across ABC, ABB & DUO (12 teams Pro/VIP, 2 Supporter, 1 Free/Comp) with Stage-1 allowAltMovesets gating, top-18% S_CB core breakers, and Winsorized [P05, P95] tempo scores',
+      'Zero-GC 0.5s Turn Simulator & Blind-3 FoW Lead Playbook (tempoTurnSimEngine.ts, TempoTurnSimEngine.kt, App.tsx, MainActivity.kt): Models 480-turn timeout, 90-turn swap lock, 0.5/0.5 CMP ties, dynamic Slot 2 vs Slot 3 pivots, and pre-match/Film Room STAY/PIVOT/HIT_AND_RUN coaching while keeping Live HUD strictly in 4-Stage Training Wheels',
+      'Mega Edition Move+ Scaling & 100% Free ML Best Buddy Analyzer (pokemonDb.ts, PokemonDatabase.kt, OverlayService.kt, MasterLeagueBestBuddyBar.tsx, worker.mjs): Dynamic _PLUS (1.0x–1.3x) scaling across synthesis, HUD & Replay What-If, half-level Raid/Rank-1 Mega cup scaling, and 4-pass Lv 51 Best Buddy check + live ML CP override & Golden Parity CI tests'
+    ]
+  },
+  {
     version: 'v9.22',
     codename: 'Post-Cutscene Energy & Zoom HP Rule 5, Breaking Swipe Fix & 1-Tap Coach OTA Sync',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Fixes post-cutscene user circle freeze and post-KO opponent energy double-counting, blocks opponent Breaking Swipe banners from triggering phantom user cutscenes, adds symmetric Rule 5 zoom HP protection and BANNER_OCR swap-rollback locking, updates nightly audit v9.20 fusion invariants, and adds 1-Tap AI Coach Model OTA Sync status controls across Android and Companion.',
     icon: '🛡️',

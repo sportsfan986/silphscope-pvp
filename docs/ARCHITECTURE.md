@@ -1,4 +1,4 @@
-# SilphScope PvP — System Architecture & Subsystem Specifications (`v7.43`)
+# SilphScope PvP — System Architecture & Subsystem Specifications (`v9.22+`)
 
 > **Scope**: Deep technical specification for **SilphScope PvP** (`com.gbl.overlay` Android overlay + React/Vite Web Simulator + Cloudflare Edge). For daily agent rules, hard gates, and release checklists, see [../AGENTS.md](../AGENTS.md). For complete version-by-version history, see [../CHANGELOG.md](../CHANGELOG.md).
 
@@ -124,3 +124,20 @@
     - **VIP / Coach Pass**: Locked `30 FPS Smooth` (`33.33ms`), `900 kbps` CBR (`QP 27–38`), ~20 MB avg / `<= 30 MB` max.
   - **3-Way Recording Mode**: `Auto-Start Hands-Free` (triggers on confirmed `3-2-1` intro countdown), `Manual 1-Tap` (`REC 1`), or `Off`.
   - Web (`/watch/:shareId`) and Android replay players reconstruct progressive opponent field reveals (`—` until seen) and `-E` unentered bench energy directly from `_deep_trace.jsonl`.
+
+---
+
+## 5. 2-Stage Tempo-Curated Anti-Meta Synthesis, Mega `Move+` & ML Best Buddy Engine
+
+- **Stage 1 Empirical Core Synthesis (`tempoSynthesisEngine.ts` / `TempoSynthesisEngine.kt`)**:
+  - Preserves 4-tier meta weights (`compute4TierMetaWeights` / `compute4TierMetaWeightsStatic`) and extends them to weighted opponent duo pairs $C_{\text{opp}}$ blended with Top-40 synthetic usage priors via $\alpha = N_{\text{eff}} / (N_{\text{eff}} + 25)$.
+  - **Min-Max Core-Breaker Pre-Filter ($S_{\text{CB}}$)**: Scores candidate nodes against empirical pairs using $\sum P(m_i, m_j)\min(R_{1,1}(x,m_i), R_{1,1}(x,m_j))$ and retains the top 18% niche core breakers before combinatorial pruning.
+  - **Winsorized Tempo Normalization & Tier Gating**: Computes `[P05, P95]` Winsorized beatdown, pace, and bulk z-scores ($Z'_{\text{beat}}, Z'_{\text{pace}}, Z'_{\text{bulk}} \in [0,1]$) and enforces Stage-1 `allowAltMovesets = isProOrVip` (Guardrail #2) so `Free` (`BEST_OVERALL`) and `Supporter` (`BEST_OVERALL` + `BULK`) never receive alt-moveset-only empty slots.
+- **Mega Edition `Move+` & Half-Level Stat Scaling**:
+  - `resolveEffectiveChargedMovePower` / `Static` dynamically scales `*_PLUS` (`Move+`) base power from PvPoke `gamemaster.json` (`Lv1 = 1.0x` to `Lv4 = 1.3x`) across Stage 1 synthesis, Stage 2 turn sims, live HUD matrices, and Replay What-If (`COACH_AUDIT_SCHEMA_VER = 8`), never hardcoding species.
+  - `resolveMegaScaledMember` / `Static` and `synthesizeFallbackMegaRankings` / `Static` downscale Mega stats across `Lv 1.0–51.0` (`0.5` step `CPM` solver) for `Mega Great/Ultra/Master League` (`Rank #1` default vs `15/15/15` Raid Hundo toggle).
+- **Stage 2 Zero-GC Simulator, Blind-3 FoW Lead Playbook & ML Best Buddy (`tempoTurnSimEngine.ts` / `TempoTurnSimEngine.kt`)**:
+  - Simulates discrete `0.5s` ticks (`480`-turn cap, `T_swap = 90` turns / `45s`, symmetric `0.5/0.5` exact CMP tie split, OTA Coach opponent shielding priors).
+  - Evaluates dynamic `Slot 2` vs `Slot 3` pivots for `ABC` / `DUO` (locking `ABB` to Slot 2, Guardrail #3) inside pre-allocated thread-local / typed-array flat scratch buffers capped at branch depth 1 for zero-GC speed (Guardrail #4).
+  - Selects `4 Curated Playstyle Slots` (`🏆 Best Overall` w/ secondary badge when $\max_k(0.5 Z'_k + 0.5\psi_k^{\text{sim}}) \ge 0.65$, `⚔️ Fast-Move Beatdown`, `⚡ Pace & Shield-Breaker`, `🛡️ High-Bulk Anchor`) per archetype (`12` teams max) and emits pre-match/Film Room `LeadPlaybookEntry` actions (`STAY`, `PIVOT`, `HIT_AND_RUN`) — keeping live combat strictly aligned with the `v9.00+` **4-Stage Gradual Training Wheels** HUD boundary (zero live prescriptive popups).
+  - **Free On-Demand Master League Best Buddy (`Lv 51`) Analyzer**: 4-pass evaluation (`No BB` vs `Slot 1/2/3 Lv 51`) reporting EV deltas, CMP ties, and fast-move breakpoint/bulkpoint flips with mutually exclusive in-place ribbon toggling (`withExclusiveBestBuddySlot` / Guardrail #5) plus live uncapped-ML OCR CP verification (`activeBattleBestBuddySlotOverride` / Guardrail #1), verified cross-platform by `docs/fixtures/tempo_golden_vectors.json` (`npm test` & `./gradlew testDebugUnitTest`).

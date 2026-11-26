@@ -56,6 +56,13 @@ data class MetaPoolBrSnapshot(
     val coreBreakers: List<String> = emptyList()
 )
 
+data class LeadPlaybookEntry(
+    val oppLead: String = "",
+    val action: String = "STAY",
+    val pivotTarget: String? = null,
+    val note: String? = null
+)
+
 data class TeamPreset(
     val id: String = UUID.randomUUID().toString(),
     val name: String = "",
@@ -81,7 +88,11 @@ data class TeamPreset(
     val synergySummary: String = "",
     val combatMode: String = "gbl",
     val metaPoolMetrics: Map<String, MetaPoolBrSnapshot>? = null,
-    val customCoachingAdvice: String? = null
+    val customCoachingAdvice: String? = null,
+    val tempoSlot: String? = null,
+    val tempoBadge: String? = null,
+    val useRaidHundoMegaIv: Boolean? = null,
+    val leadPlaybook: List<LeadPlaybookEntry>? = null
 )
 
 data class OpponentObservedMoves(

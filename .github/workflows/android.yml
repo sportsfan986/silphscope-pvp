@@ -92,6 +92,9 @@ jobs:
         run: |
           chmod +x gradlew
 
+      - name: Run JVM Unit & Parity Tests
+        run: ./gradlew testDebugUnitTest --no-daemon --stacktrace
+
       - name: Decode Release Keystore & Rotation Lineage
         if: github.event_name != 'pull_request' && (github.event.inputs.build_target == 'release' || github.event.inputs.build_target == 'both' || github.event.inputs.build_target == '' || github.event_name == 'push')
         env:

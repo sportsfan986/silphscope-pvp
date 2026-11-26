@@ -17,7 +17,7 @@ export function HelpTab({ setActiveTab, setShowOverlayQuickHelpModal, setShowHel
               <div>
                 <h2 className="text-lg font-bold text-white flex items-center gap-2">
                   <Info className="w-5 h-5 text-sky-400" />
-                  <span>📖 Complete Help, HUD Instructions, Tips &amp; Tactics Guide (v9.22)</span>
+                  <span>📖 Complete Help, HUD Instructions, Tips &amp; Tactics Guide (v9.30)</span>
                 </h2>
                 <p className="text-xs text-slate-400">
                   Everything you need to master the Android floating PvP overlay, 3x3 matchup &amp; shield matrix, bottom 3-column damage grid, 45s swap clocks, move pacing, Battle Log analytics, and PC Companion tools.
