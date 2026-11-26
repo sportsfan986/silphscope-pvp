@@ -126,7 +126,12 @@ import {
   fetchPvPokeLimitedMetasFromGitHub,
   BuiltPokemonEntry,
   findMatchingBuiltPokemon,
-  teamMemberToBuiltPokemon
+  teamMemberToBuiltPokemon,
+  getResolvedPersonalMetaCapPctWeb,
+  saveGoBattleLogSnapshotsWeb,
+  clearAntiMetaResultCacheWeb,
+  getCachedGblRankedEloSpanForLeagueWeb,
+  getStoredGoBattleLogSnapshotsWeb
 } from './data/gblData';
 import { PokemonSprite } from './components/PokemonSprite';
 import { MegaMetaText } from './components/MegaBadge';
@@ -605,6 +610,7 @@ export default function App() {
           }
         })(),
         currentUserElo: ctx.currentUserElo ?? null,
+        personalMetaWeightCapPct: ctx.gblLogWeightCapPct,
         localSettingsUpdatedAtMs,
         forceFullPull: Boolean(opts?.forceFullPull)
       });
@@ -660,13 +666,20 @@ export default function App() {
       }
 
       if (result.pulledSettings) {
-        ctx.applyPulledD1ThemeSettings(result.pulledSettings, result.pulledSettingsUpdatedAt, false);
+        const appliedThemeOrCap = ctx.applyPulledD1ThemeSettings(
+          result.pulledSettings,
+          result.pulledSettingsUpdatedAt,
+          false
+        );
+        let nonThemeSettingApplied = Boolean(appliedThemeOrCap);
+        const canApplyPulled =
+          localSettingsUpdatedAtMs === 0 || result.pulledSettingsUpdatedAt > localSettingsUpdatedAtMs;
         if (
+          canApplyPulled &&
           Object.prototype.hasOwnProperty.call(
             result.pulledSettings,
             `S:${CURRENT_USER_ELO_STORAGE_KEY}`
-          ) &&
-          (localSettingsUpdatedAtMs === 0 || result.pulledSettingsUpdatedAt > localSettingsUpdatedAtMs)
+          )
         ) {
           const syncedElo = setCurrentUserEloWeb(
             result.pulledSettings[`S:${CURRENT_USER_ELO_STORAGE_KEY}`],
@@ -674,7 +687,44 @@ export default function App() {
           );
           ctx.setCurrentUserElo(syncedElo);
           ctx.setEloHeaderDraft(syncedElo !== null ? String(syncedElo) : '');
+          nonThemeSettingApplied = true;
         }
+        if (canApplyPulled) {
+          const rawPulledCap =
+            result.pulledSettings['S:gbl_meta_log_weight_cap_pct'] ??
+            result.pulledSettings['I:gbl_meta_log_weight_pct_v600'];
+          if (rawPulledCap !== undefined) {
+            const parsedCap = Number(rawPulledCap);
+            if (Number.isFinite(parsedCap) && parsedCap > 0) {
+              const clampedCap = Math.min(75, Math.max(50, Math.round(parsedCap)));
+              ctx.setGblLogWeightCapPct(clampedCap);
+              try {
+                localStorage.setItem('gbl_meta_log_weight_cap_pct', String(clampedCap));
+              } catch {}
+              clearAntiMetaResultCacheWeb();
+              ctx.setAntiMetaResult(null);
+              ctx.setAntiMetaResultsList([]);
+              ctx.setMetaFusionRevision((r: number) => r + 1);
+              nonThemeSettingApplied = true;
+            }
+          }
+        }
+        if (nonThemeSettingApplied && result.pulledSettingsUpdatedAt > 0) {
+          try {
+            localStorage.setItem(USER_SETTINGS_UPDATED_AT_STORAGE_KEY, String(result.pulledSettingsUpdatedAt));
+          } catch {}
+        }
+      }
+
+      if (result.pulledExternalMetaSnapshots) {
+        saveGoBattleLogSnapshotsWeb(result.pulledExternalMetaSnapshots, {
+          touchUpdatedAt: true,
+          explicitUpdatedAtMs: result.pulledExternalMetaUpdatedAt || Date.now()
+        });
+        clearAntiMetaResultCacheWeb();
+        ctx.setAntiMetaResult(null);
+        ctx.setAntiMetaResultsList([]);
+        ctx.setMetaFusionRevision((r: number) => r + 1);
       }
 
       if (result.conflicts.length > 0) {
@@ -1140,13 +1190,9 @@ export default function App() {
   });
   const [metaTabScope, setMetaTabScope] = useState<'season' | 'last25' | 'last50'>('season');
   const [isMetaSettingsOpen, setIsMetaSettingsOpen] = useState<boolean>(false);
-  const [gblLogWeightCapPct, setGblLogWeightCapPct] = useState<number>(() => {
-    try {
-      const saved = Number(localStorage.getItem('gbl_meta_log_weight_cap_pct'));
-      if (!Number.isNaN(saved) && saved >= 0 && saved <= 100) return saved;
-    } catch {}
-    return 70;
-  });
+  const [gblLogWeightCapPct, setGblLogWeightCapPct] = useState<number>(() => getResolvedPersonalMetaCapPctWeb());
+  const [metaFusionRevision, setMetaFusionRevision] = useState<number>(0);
+  const [gblEloJumpNotice, setGblEloJumpNotice] = useState<string | null>(null);
   const [gblRecencyDecay, setGblRecencyDecay] = useState<0.02 | 0.04 | 0.07>(() => {
     try {
       const saved = Number(localStorage.getItem('gbl_meta_recency_decay_lambda'));
@@ -1613,13 +1659,54 @@ export default function App() {
   });
   const [antiMetaCrowdSnap, setAntiMetaCrowdSnap] = useState<CrowdEloMetaSnapshotWeb | null>(null);
 
+  const handleUpdateGblLogWeightCapPct = (nextVal: number) => {
+    const clamped = Math.min(75, Math.max(50, Math.round(Number(nextVal) || 58)));
+    setGblLogWeightCapPct(clamped);
+    try {
+      localStorage.setItem('gbl_meta_log_weight_cap_pct', String(clamped));
+      localStorage.setItem(USER_SETTINGS_UPDATED_AT_STORAGE_KEY, String(Date.now()));
+    } catch {}
+    clearAntiMetaResultCacheWeb();
+    setAntiMetaResult(null);
+    setAntiMetaResultsList([]);
+    setMetaFusionRevision((r) => r + 1);
+    scheduleDebouncedD1Sync(1200);
+    return clamped;
+  };
+
+  const handleMetaSnapshotsChanged = () => {
+    clearAntiMetaResultCacheWeb();
+    setAntiMetaResult(null);
+    setAntiMetaResultsList([]);
+    setMetaFusionRevision((r) => r + 1);
+    scheduleDebouncedD1Sync(1200);
+  };
+
   const handleUpdateCurrentUserElo = (nextRaw: number | string | null) => {
     const parsed = sanitizeUserEloWeb(nextRaw);
     setCurrentUserEloWeb(parsed);
     setCurrentUserElo(parsed);
     setEloHeaderDraft(parsed !== null ? String(parsed) : '');
+    clearAntiMetaResultCacheWeb();
     setAntiMetaResult(null);
     setAntiMetaResultsList([]);
+    setMetaFusionRevision((r) => r + 1);
+    const activeSnapshots = Object.values(getStoredGoBattleLogSnapshotsWeb()).filter(
+      (s) => s && !s.deleted && (Number(s.sampleSizeEstimate) || 0) > 0
+    );
+    if (parsed !== null && activeSnapshots.length > 0) {
+      const span = getCachedGblRankedEloSpanForLeagueWeb(metaTabGblLeague);
+      if (!span || parsed < span[0] || parsed > span[1]) {
+        const spanText = span ? `${span[0]}–${span[1]}` : 'Unranked only';
+        setGblEloJumpNotice(
+          `ELO ${parsed} is outside cached GO Battle Log bands (${spanText} for ${metaTabGblLeague}). Sync on Android or import a fresh snapshot JSON/CSV.`
+        );
+      } else {
+        setGblEloJumpNotice(null);
+      }
+    } else {
+      setGblEloJumpNotice(null);
+    }
     try {
       localStorage.setItem(USER_SETTINGS_UPDATED_AT_STORAGE_KEY, String(Date.now()));
     } catch {}
@@ -5336,7 +5423,9 @@ export default function App() {
     antiMetaSelectedLeagues,
     webMembershipTier,
     antiMetaCrowdSnap,
-    currentUserElo
+    currentUserElo,
+    metaFusionRevision,
+    gblLogWeightCapPct
   ]);
 
   const handleSelectAntiMetaTeamOption = (option: AntiMetaTeamOption) => {
@@ -5584,6 +5673,7 @@ export default function App() {
     appThemeId,
     showThemeWatermark,
     currentUserElo,
+    gblLogWeightCapPct,
     gblSelectedPresetId,
     show6SelectedPreset3Id,
     latestGblOrderIdsRef,
@@ -5607,6 +5697,10 @@ export default function App() {
     setShow6SelectedPreset3Id,
     setCurrentUserElo,
     setEloHeaderDraft,
+    setGblLogWeightCapPct,
+    setAntiMetaResult,
+    setAntiMetaResultsList,
+    setMetaFusionRevision,
     setPendingTeamSyncConflicts,
     applyPulledD1ThemeSettings,
     clearSharedThemeCookies
@@ -14705,6 +14799,11 @@ export default function App() {
             handleChangeShow6UsageWeightPct={handleChangeShow6UsageWeightPct}
             gblLogWeightCapPct={gblLogWeightCapPct}
             setGblLogWeightCapPct={setGblLogWeightCapPct}
+            onUpdateGblLogWeightCapPct={handleUpdateGblLogWeightCapPct}
+            metaFusionRevision={metaFusionRevision}
+            gblEloJumpNotice={gblEloJumpNotice}
+            onDismissGblEloJumpNotice={() => setGblEloJumpNotice(null)}
+            onMetaSnapshotsChanged={handleMetaSnapshotsChanged}
             webMembershipTier={webMembershipTier}
             onOpenMembershipModal={() => setShowMembershipModal(true)}
             currentUserElo={currentUserElo}
@@ -14772,6 +14871,9 @@ export default function App() {
             builtPokemonRoster={builtPokemonRoster}
             onSaveBuiltPokemon={(entry) => upsertBuiltPokemonEntry(entry)}
             onDeleteBuiltPokemon={deleteBuiltPokemonEntry}
+            metaFusionRevision={metaFusionRevision}
+            currentUserElo={currentUserElo}
+            gblLogWeightCapPct={gblLogWeightCapPct}
           />
         )}
 
@@ -15421,7 +15523,7 @@ export default function App() {
           color: activeTheme.textSecondaryHex
         }}
       >
-        SilphScope PvP v9.11 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
+        SilphScope PvP v9.20 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
       </footer>
         </>
       )}

@@ -706,6 +706,8 @@ internal fun OverlayService.Companion.buildLocalSyncVaultPayload(
         githubUsername = githubUsername
     )
     val settingsUpdAt = prefs.getLong(PREFS_KEY_USER_SETTINGS_UPDATED_AT, 0L)
+    val extMetaMap = GoBattleLogImporter.getAllSnapshotsMapIncludingTombstones()
+    val extMetaUpdAt = prefs.getLong(PREFS_KEY_EXTERNAL_META_UPDATED_AT, 0L)
 
     return SyncVaultPayload(
         schemaVersion = 3,
@@ -717,7 +719,9 @@ internal fun OverlayService.Companion.buildLocalSyncVaultPayload(
         builtPokemon = builtPokemon,
         deletedBuiltPokemonIds = delBuiltPokemon,
         userSettings = settingsMap,
-        settingsUpdatedAt = settingsUpdAt
+        settingsUpdatedAt = settingsUpdAt,
+        externalMetaSnapshots = extMetaMap.takeIf { it.isNotEmpty() },
+        externalMetaUpdatedAt = extMetaUpdAt
     )
 }
 
@@ -1461,6 +1465,9 @@ internal fun OverlayService.Companion.syncWithCloudflareVaultBlocking(
     val delBuiltToPush = if (tombstonesChanged) localPayload.deletedBuiltPokemonIds.orEmpty() else emptyList()
     val shouldPushSettings = isInitialMigration || forceFullPush ||
         (localPayload.settingsUpdatedAt > lastPushedSettingsMs && localPayload.userSettings.isNotEmpty())
+    val lastPushedExtMetaMs = if (isInitialMigration || forceFullPush) 0L else prefs.getLong(OverlayService.PREFS_KEY_D1_LAST_PUSHED_EXT_META_MS, 0L)
+    val shouldPushExtMeta = !localPayload.externalMetaSnapshots.isNullOrEmpty() &&
+        (isInitialMigration || forceFullPush || localPayload.externalMetaUpdatedAt > lastPushedExtMetaMs)
 
     val pushStartedAtMs = System.currentTimeMillis()
     val devHash = getDeviceTelemetryHashStatic(prefs)
@@ -1495,6 +1502,10 @@ internal fun OverlayService.Companion.syncWithCloudflareVaultBlocking(
         if (shouldPushSettings) {
             reqMap["userSettings"] = localPayload.userSettings
             reqMap["settingsUpdatedAt"] = max(localPayload.settingsUpdatedAt, 1L)
+        }
+        if (shouldPushExtMeta) {
+            reqMap["externalMetaSnapshots"] = localPayload.externalMetaSnapshots
+            reqMap["externalMetaUpdatedAt"] = max(localPayload.externalMetaUpdatedAt, 1L)
         }
 
         val reqBody = gson.toJson(reqMap)
@@ -1594,6 +1605,23 @@ internal fun OverlayService.Companion.syncWithCloudflareVaultBlocking(
                 rObj.get("userSettings")?.takeIf { it.isJsonObject }?.let { gson.fromJson(it, mapType) }
             } catch (_: Exception) { null }
             val pulledSettingsUpdAt = rObj.get("settingsUpdatedAt")?.takeIf { !it.isJsonNull }?.asLong ?: 0L
+            val extMetaType = object : TypeToken<Map<String, GoBattleLogMetaSnapshot>>() {}.type
+            val pulledExtMeta: Map<String, GoBattleLogMetaSnapshot>? = try {
+                rObj.get("externalMetaSnapshots")?.takeIf { it.isJsonObject }?.let { gson.fromJson(it, extMetaType) }
+            } catch (_: Exception) { null }
+            val pulledExtMetaUpdAt = rObj.get("externalMetaUpdatedAt")?.takeIf { !it.isJsonNull }?.asLong ?: 0L
+            var extMetaMutatedLocally = false
+            if (!pulledExtMeta.isNullOrEmpty()) {
+                val filesDir = OverlayService.appContext?.filesDir
+                if (filesDir != null) {
+                    extMetaMutatedLocally = GoBattleLogImporter.mergeExternalMetaSnapshots(
+                        filesDir = filesDir,
+                        prefs = prefs,
+                        incoming = pulledExtMeta,
+                        explicitUpdatedAtMs = pulledExtMetaUpdAt.takeIf { it > 0L }
+                    )
+                }
+            }
 
             val applied = applyCloudflareVaultDeltasLocally(
                 prefs = prefs,
@@ -1614,7 +1642,7 @@ internal fun OverlayService.Companion.syncWithCloudflareVaultBlocking(
                 remoteSettings = pulledSettings,
                 remoteSettingsUpdatedAt = pulledSettingsUpdAt
             )
-            lastCloudVaultSyncMutatedLocally = applied.mutatedLocally
+            lastCloudVaultSyncMutatedLocally = applied.mutatedLocally || extMetaMutatedLocally
 
             // Record baselines for teams & team order we just explicitly pushed
             if (teamsToPush.isNotEmpty() || delTeamsToPush.isNotEmpty() || mainTeamOrderToPush != null) {
@@ -1750,6 +1778,12 @@ internal fun OverlayService.Companion.syncWithCloudflareVaultBlocking(
                 stateEditor.putLong(
                     OverlayService.PREFS_KEY_CLOUD_LAST_PUSHED_SETTINGS_MS,
                     max(localPayload.settingsUpdatedAt, pushStartedAtMs)
+                )
+            }
+            if (shouldPushExtMeta) {
+                stateEditor.putLong(
+                    OverlayService.PREFS_KEY_D1_LAST_PUSHED_EXT_META_MS,
+                    max(localPayload.externalMetaUpdatedAt, pushStartedAtMs)
                 )
             }
             // Permanently retire & purge legacy GitHub sync credentials once migrated to Cloudflare D1

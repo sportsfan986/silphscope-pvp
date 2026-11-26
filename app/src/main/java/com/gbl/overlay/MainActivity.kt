@@ -614,6 +614,71 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private var pendingGblLogExportMime: String = "application/json"
+    private val gblLogExportJsonLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            writeGblLogExportToUri(uri, isCsv = false)
+        }
+    }
+    private val gblLogExportCsvLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        if (uri != null) {
+            writeGblLogExportToUri(uri, isCsv = true)
+        }
+    }
+
+    private fun writeGblLogExportToUri(uri: Uri, isCsv: Boolean) {
+        try {
+            val payload = if (isCsv) {
+                GoBattleLogImporter.exportSnapshotsToCsvString()
+            } else {
+                GoBattleLogImporter.exportSnapshotsToJsonString()
+            }
+            contentResolver.openOutputStream(uri)?.use { os ->
+                os.write(payload.toByteArray(Charsets.UTF_8))
+                os.flush()
+            }
+            Toast.makeText(
+                this,
+                "Exported GO Battle Log ${if (isCsv) "CSV" else "JSON"} snapshot.",
+                Toast.LENGTH_SHORT
+            ).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Export failed: ${e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun launchGblLogExport(isCsv: Boolean) {
+        if (GoBattleLogImporter.getActiveSnapshotsMap().isEmpty()) {
+            Toast.makeText(this, "No GO Battle Log snapshots cached to export yet.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.US).format(java.util.Date())
+        val fileName = "gobattlelog_meta_$stamp.${if (isCsv) "csv" else "json"}"
+        try {
+            if (isCsv) {
+                gblLogExportCsvLauncher.launch(fileName)
+            } else {
+                gblLogExportJsonLauncher.launch(fileName)
+            }
+        } catch (_: android.content.ActivityNotFoundException) {
+            val payload = if (isCsv) {
+                GoBattleLogImporter.exportSnapshotsToCsvString()
+            } else {
+                GoBattleLogImporter.exportSnapshotsToJsonString()
+            }
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, fileName)
+                putExtra(Intent.EXTRA_TEXT, payload)
+            }
+            startActivity(Intent.createChooser(sendIntent, "Export $fileName"))
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         try {
@@ -710,6 +775,8 @@ class MainActivity : AppCompatActivity() {
             skipInitialResumeRedundantUiRebuild = false
             ensureRequiredScreenNameOrPrompt()
             syncOverlayRunningUiState()
+            GoBattleLogImporter.ensureCacheHydrated(filesDir)
+            updateGoBattleLogImporterUi()
             OverlayService.refreshGblRotationScheduleAsync(prefs)
             checkAndPromptPendingPogoPartyRename()
             if (!isColdLaunchResume) {
@@ -3911,11 +3978,13 @@ class MainActivity : AppCompatActivity() {
                     }
                     parsed
                 }
+                val prevElo = OverlayService.getCurrentUserEloStatic(prefs)
                 OverlayService.setCurrentUserEloStatic(prefs, nextElo)
                 updateCurrentEloUiBadges()
+                val activeLeague = getSelectedPreset()?.league ?: "GREAT LEAGUE"
                 OverlayService.refreshCrowdEloMetaCacheAsync(
                     prefs = prefs,
-                    league = getSelectedPreset()?.league ?: "GREAT LEAGUE",
+                    league = activeLeague,
                     userElo = nextElo,
                     forceRefresh = true
                 ) {
@@ -3936,6 +4005,27 @@ class MainActivity : AppCompatActivity() {
                     if (nextElo != null) "🎯 ELO updated to $nextElo" else "🎯 ELO set to Unranked (< R20)",
                     Toast.LENGTH_SHORT
                 ).show()
+                if (!isShow6CombatMode() && GoBattleLogImporter.isConnected(prefs)) {
+                    GoBattleLogImporter.ensureCacheHydrated(filesDir)
+                    val cachedSpan = GoBattleLogImporter.getCachedRankedEloSpanForLeague(activeLeague)
+                    val transitionedToRanked = prevElo == null && nextElo != null
+                    val jumpedOutsideBands = nextElo != null && (cachedSpan == null || nextElo < cachedSpan.first || nextElo > cachedSpan.second)
+                    if (transitionedToRanked || jumpedOutsideBands) {
+                        val cadenceHrs = GoBattleLogImporter.getSyncCadenceHours(prefs)
+                        val targetLabel = GoBattleLogImporter.getTargetEloRangeLabelForUser(nextElo)
+                        val currentText = cachedSpan?.let { "${it.first}–${it.second}" } ?: "Unranked"
+                        val jumpDlg = AlertDialog.Builder(this)
+                            .setTitle("📊 ELO Moved Outside Downloaded Meta Bands")
+                            .setMessage("Your ELO ($nextElo) moved outside cached GO Battle Log bands ($currentText for $activeLeague). Download updated $targetLabel data now?")
+                            .setPositiveButton("Sync Now") { _, _ ->
+                                GoBattleLogImporter.enqueueImmediateSync(this)
+                                Toast.makeText(this, "🔄 Syncing GO Battle Log ($targetLabel) in background...", Toast.LENGTH_SHORT).show()
+                            }
+                            .setNegativeButton("Wait for ${cadenceHrs}h Sync", null)
+                            .show()
+                        styleThemedAlertDialog(jumpDlg)
+                    }
+                }
                 onUpdated?.invoke(nextElo)
             }
             .setNegativeButton("Cancel", null)
@@ -22177,14 +22267,22 @@ class MainActivity : AppCompatActivity() {
             val activeSecTint = android.content.res.ColorStateList.valueOf(theme.secondaryButtonColor)
             val inactiveTint = android.content.res.ColorStateList.valueOf(theme.elevatedColor)
 
-            // 1. Season Log Weight % (-1 = Auto, or 0..100 in steps of 5 -> progress 0..21)
+            // 1. Season Log Weight % (GBL Blind 3: 50..75% Adaptive Weibull Cap; Show 6: -1 Auto or 0..100% step 5)
             val logWeightPct = if (show6Now) OverlayService.activeShow6MetaLogWeightPct else OverlayService.activeGblMetaLogWeightPct
-            val progressVal = if (logWeightPct < 0) 0 else ((logWeightPct.coerceIn(0, 100) / 5) + 1).coerceIn(1, 21)
-            seekLogWeight?.progress = progressVal
-            tvLogWeightLabel?.text = if (logWeightPct < 0) {
-                "Auto (Scales 0%→70% over 50 matches)"
+            if (show6Now) {
+                seekLogWeight?.max = 21
+                val progressVal = if (logWeightPct < 0) 0 else ((logWeightPct.coerceIn(0, 100) / 5) + 1).coerceIn(1, 21)
+                seekLogWeight?.progress = progressVal
+                tvLogWeightLabel?.text = if (logWeightPct < 0) {
+                    "Auto (Scales 0%→70% over 50 matches)"
+                } else {
+                    "${logWeightPct}% Logs / ${100 - logWeightPct}% Baseline"
+                }
             } else {
-                "${logWeightPct}% Logs / ${100 - logWeightPct}% Baseline"
+                seekLogWeight?.max = 25
+                val capPct = logWeightPct.coerceIn(50, 75)
+                seekLogWeight?.progress = capPct - 50
+                tvLogWeightLabel?.text = "Personal Cap: ${capPct}% (Adaptive Weibull • ≥10% PvPoke Floor)"
             }
 
             // 2. Recency Decay Factor (0.00, 0.025, 0.05, 0.08, 0.12)
@@ -22230,18 +22328,30 @@ class MainActivity : AppCompatActivity() {
 
         seekLogWeight?.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                val pct = if (progress <= 0) 70 else ((progress - 1) * 5).coerceIn(0, 100)
-                tvLogWeightLabel?.text = if (progress <= 0) {
-                    "Auto (Scales 0%→70% over 50 matches)"
+                val show6Now = isShow6CombatMode()
+                val pct = if (show6Now) {
+                    if (progress <= 0) 70 else ((progress - 1) * 5).coerceIn(0, 100)
                 } else {
-                    "${pct}% Logs / ${100 - pct}% Baseline"
+                    (50 + progress).coerceIn(50, 75)
+                }
+                tvLogWeightLabel?.text = if (show6Now) {
+                    if (progress <= 0) "Auto (Scales 0%→70% over 50 matches)" else "${pct}% Logs / ${100 - pct}% Baseline"
+                } else {
+                    "Personal Cap: ${pct}% (Adaptive Weibull • ≥10% PvPoke Floor)"
                 }
                 if (fromUser) {
-                    val key = if (isShow6CombatMode()) OverlayService.PREFS_KEY_SHOW6_META_LOG_WEIGHT_PCT else OverlayService.PREFS_KEY_GBL_META_LOG_WEIGHT_PCT
-                    prefs.edit().putInt(key, pct).apply()
+                    val key = if (show6Now) OverlayService.PREFS_KEY_SHOW6_META_LOG_WEIGHT_PCT else OverlayService.PREFS_KEY_GBL_META_LOG_WEIGHT_PCT
+                    val ed = prefs.edit().putInt(key, pct)
+                    if (!show6Now) {
+                        ed.putLong(OverlayService.PREFS_KEY_USER_SETTINGS_UPDATED_AT, System.currentTimeMillis())
+                    }
+                    ed.apply()
                     OverlayService.syncTierThresholdsFromPrefs(prefs)
                     recalculateAllPresetsWithSeasonMetaAsync()
                     refreshMetaTabDashboard()
+                    if (!show6Now) {
+                        triggerTwoDeviceCloudSync(silent = true)
+                    }
                 }
             }
             override fun onStartTrackingTouch(seekBar: SeekBar?) {}
@@ -22308,8 +22418,10 @@ class MainActivity : AppCompatActivity() {
                     .putFloat(OverlayService.PREFS_KEY_GBL_META_DECAY_FACTOR, OverlayService.DEFAULT_GBL_META_DECAY_FACTOR)
                     .putInt(OverlayService.PREFS_KEY_LIMITED_STD_BLEND_PCT_GBL, OverlayService.DEFAULT_LIMITED_STD_BLEND_PCT_GBL)
                     .putFloat(OverlayService.PREFS_KEY_LIMITED_STD_DECAY_GBL, OverlayService.DEFAULT_LIMITED_STD_DECAY_GBL)
+                    .putLong(OverlayService.PREFS_KEY_USER_SETTINGS_UPDATED_AT, System.currentTimeMillis())
                     .apply()
-                Toast.makeText(this, "Restored GBL Blind 3 Meta Defaults (70% Max Log Weight • Std 0.05 Decay • 50% Std Cup Start Fade + Fast Decay)", Toast.LENGTH_SHORT).show()
+                triggerTwoDeviceCloudSync(silent = true)
+                Toast.makeText(this, "Restored GBL Blind 3 Meta Defaults (58% Personal Cap • Std 0.05 Decay • 50% Std Cup Start Fade + Fast Decay)", Toast.LENGTH_SHORT).show()
             }
             syncMetaTuningControlsFromPrefs()
             recalculateAllPresetsWithSeasonMetaAsync()
@@ -22317,6 +22429,179 @@ class MainActivity : AppCompatActivity() {
         }
 
         syncMetaTuningControlsFromPrefs()
+        setupGoBattleLogImporterUi()
+    }
+
+    private fun updateGoBattleLogImporterUi() {
+        if (!::prefs.isInitialized) return
+        GoBattleLogImporter.ensureCacheHydrated(filesDir)
+        val isShow6 = isShow6CombatMode()
+        val connected = GoBattleLogImporter.isConnected(prefs)
+        val expired = connected && GoBattleLogImporter.isAuthExpired(prefs)
+
+        findViewById<android.view.View>(R.id.banner_gbl_log_auth_expired)?.visibility =
+            if (!isShow6 && expired) android.view.View.VISIBLE else android.view.View.GONE
+        findViewById<android.view.View>(R.id.card_gobattlelog_importer)?.visibility =
+            if (isShow6) android.view.View.GONE else android.view.View.VISIBLE
+
+        val tvStatus = findViewById<TextView>(R.id.tv_gbl_log_status)
+        if (tvStatus != null) {
+            val activeSnaps = GoBattleLogImporter.getActiveSnapshotsMap()
+            val curElo = OverlayService.getCurrentUserEloStatic(prefs)
+            val rangeLabel = GoBattleLogImporter.getTargetEloRangeLabelForUser(curElo)
+            val lastSyncMs = GoBattleLogImporter.getLastSyncMs(prefs)
+            val subActive = GoBattleLogImporter.isSubActive(prefs)
+            val lastText = if (lastSyncMs > 0L) {
+                val mins = ((System.currentTimeMillis() - lastSyncMs).coerceAtLeast(0L) / 60_000L)
+                if (mins < 60) "${mins}m ago" else "${mins / 60}h ago"
+            } else {
+                "Never"
+            }
+            tvStatus.text = when {
+                !connected && activeSnaps.isEmpty() ->
+                    "Not Connected — 3-Tier Fallback Active (Personal + Crowd + PvPoke)"
+                expired ->
+                    "⚠️ Session Expired • Target: $rangeLabel • Cached: ${activeSnaps.size} snapshots (Tap Re-auth)"
+                else -> {
+                    val tierTag = if (subActive) "ELO Pro" else "Unranked"
+                    "✅ Connected ($tierTag) • Target: $rangeLabel • Cached: ${activeSnaps.size} snapshots • Last sync: $lastText"
+                }
+            }
+            tvStatus.setTextColor(
+                when {
+                    expired -> 0xFFFDE68A.toInt()
+                    connected || activeSnaps.isNotEmpty() -> 0xFF34D399.toInt()
+                    else -> 0xFF94A3B8.toInt()
+                }
+            )
+        }
+
+        val theme = getActiveAppTheme()
+        val activeTint = android.content.res.ColorStateList.valueOf(theme.buttonAccentColor)
+        val inactiveTint = android.content.res.ColorStateList.valueOf(theme.elevatedColor)
+        val enabledSlugs = GoBattleLogImporter.getEnabledOpenLeagues(prefs)
+        val chips = listOf(
+            "great" to findViewById<Button>(R.id.btn_gbl_log_chip_gl),
+            "ultra" to findViewById<Button>(R.id.btn_gbl_log_chip_ul),
+            "master" to findViewById<Button>(R.id.btn_gbl_log_chip_ml)
+        )
+        for ((slug, btn) in chips) {
+            val on = slug in enabledSlugs
+            btn?.backgroundTintList = if (on) activeTint else inactiveTint
+            btn?.setTextColor(if (on) contrastingInkColor(theme.buttonAccentColor) else theme.secondaryTextColor)
+        }
+
+        val cadenceHrs = GoBattleLogImporter.getSyncCadenceHours(prefs)
+        findViewById<Button>(R.id.btn_gbl_log_cadence)?.text = "Auto: ${cadenceHrs}h"
+        val hasCached = GoBattleLogImporter.getActiveSnapshotsMap().isNotEmpty()
+        findViewById<Button>(R.id.btn_gbl_log_export_json)?.isEnabled = hasCached
+        findViewById<Button>(R.id.btn_gbl_log_export_csv)?.isEnabled = hasCached
+    }
+
+    private fun setupGoBattleLogImporterUi() {
+        val openAuthDialog = {
+            GoBattleLogImporter.showGoBattleLogAuthDialog(this, prefs) { ok, msg ->
+                runOnUiThread {
+                    if (isFinishing) return@runOnUiThread
+                    if (ok) {
+                        OverlayService.simulationCacheEpoch++
+                        OverlayService.clearTeamAndMetaCachesStatic()
+                        recalculateAllPresetsWithSeasonMetaAsync()
+                        if (currentActivePage == "meta") refreshMetaTabDashboard()
+                        triggerTwoDeviceCloudSync(silent = true)
+                    }
+                    updateGoBattleLogImporterUi()
+                    Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+
+        findViewById<Button>(R.id.btn_gbl_log_banner_reauth)?.setOnClickListener { openAuthDialog() }
+        findViewById<Button>(R.id.btn_gbl_log_signin)?.setOnClickListener { openAuthDialog() }
+
+        val btnSyncNow = findViewById<Button>(R.id.btn_gbl_log_sync_now)
+        btnSyncNow?.setOnClickListener {
+            if (!GoBattleLogImporter.isConnected(prefs)) {
+                Toast.makeText(this, "Sign in to GO Battle Log first.", Toast.LENGTH_SHORT).show()
+                openAuthDialog()
+                return@setOnClickListener
+            }
+            btnSyncNow.isEnabled = false
+            btnSyncNow.text = "Syncing..."
+            lifecycleScope.launch {
+                try {
+                    val (ok, msg) = GoBattleLogImporter.syncInOffscreenWebView(applicationContext, prefs)
+                    withContext(Dispatchers.Main) {
+                        if (isFinishing) return@withContext
+                        btnSyncNow.isEnabled = true
+                        btnSyncNow.text = "Sync Now"
+                        if (ok) {
+                            OverlayService.simulationCacheEpoch++
+                            OverlayService.clearTeamAndMetaCachesStatic()
+                            recalculateAllPresetsWithSeasonMetaAsync()
+                            if (currentActivePage == "meta") refreshMetaTabDashboard()
+                            triggerTwoDeviceCloudSync(silent = true)
+                        }
+                        updateGoBattleLogImporterUi()
+                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                    }
+                } catch (e: Exception) {
+                    withContext(Dispatchers.Main) {
+                        if (!isFinishing) {
+                            btnSyncNow.isEnabled = true
+                            btnSyncNow.text = "Sync Now"
+                            updateGoBattleLogImporterUi()
+                            Toast.makeText(this@MainActivity, "Sync failed: ${e.message}", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+            }
+        }
+
+        findViewById<Button>(R.id.btn_gbl_log_cadence)?.setOnClickListener {
+            val next = if (GoBattleLogImporter.getSyncCadenceHours(prefs) == 12) 24 else 12
+            GoBattleLogImporter.setSyncCadenceHours(applicationContext, prefs, next)
+            updateGoBattleLogImporterUi()
+            Toast.makeText(this, "GO Battle Log auto-sync set to every ${next}h (Wi-Fi/Network connected).", Toast.LENGTH_SHORT).show()
+        }
+
+        val toggleSlug = { slug: String ->
+            val current = GoBattleLogImporter.getEnabledOpenLeagues(prefs).toMutableSet()
+            if (slug in current) {
+                current.remove(slug)
+            } else {
+                current.add(slug)
+            }
+            GoBattleLogImporter.setEnabledOpenLeagues(prefs, current)
+            updateGoBattleLogImporterUi()
+        }
+        findViewById<Button>(R.id.btn_gbl_log_chip_gl)?.setOnClickListener { toggleSlug("great") }
+        findViewById<Button>(R.id.btn_gbl_log_chip_ul)?.setOnClickListener { toggleSlug("ultra") }
+        findViewById<Button>(R.id.btn_gbl_log_chip_ml)?.setOnClickListener { toggleSlug("master") }
+
+        findViewById<Button>(R.id.btn_gbl_log_export_json)?.setOnClickListener { launchGblLogExport(isCsv = false) }
+        findViewById<Button>(R.id.btn_gbl_log_export_csv)?.setOnClickListener { launchGblLogExport(isCsv = true) }
+
+        findViewById<Button>(R.id.btn_gbl_log_disconnect)?.setOnClickListener {
+            val dlg = AlertDialog.Builder(this)
+                .setTitle("Clear & Disconnect GO Battle Log?")
+                .setMessage("This removes your cached GO Battle Log meta snapshots and tombstones them across your D1 Vault on next sync.")
+                .setPositiveButton("Clear & Disconnect") { _, _ ->
+                    GoBattleLogImporter.clearAllSnapshotsAndDisconnect(applicationContext, filesDir, prefs)
+                    OverlayService.simulationCacheEpoch++
+                    OverlayService.clearTeamAndMetaCachesStatic()
+                    recalculateAllPresetsWithSeasonMetaAsync()
+                    if (currentActivePage == "meta") refreshMetaTabDashboard()
+                    updateGoBattleLogImporterUi()
+                    triggerTwoDeviceCloudSync(silent = true)
+                    Toast.makeText(this, "Cleared GO Battle Log meta snapshots & disconnected.", Toast.LENGTH_SHORT).show()
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+            styleThemedAlertDialog(dlg)
+        }
+
+        updateGoBattleLogImporterUi()
     }
 
     private fun refreshMetaTabDashboard() {
@@ -22411,6 +22696,26 @@ class MainActivity : AppCompatActivity() {
                 } else ""
                 coresSubtitle?.text = "$selectedLeague • $scopeBanner$crowdNote"
                 pokemonSubtitle?.text = "$selectedLeague • $scopeBanner$crowdNote"
+                findViewById<TextView>(R.id.tv_meta_4tier_breakdown_pill)?.let { pill ->
+                    if (!isShow6 && empiricalLimit == null) {
+                        val personalPct = (dist.histWeightPct).coerceIn(0, 100)
+                        val gblSeg = if (dist.gblLogWeightPct > 0) {
+                            val label = dist.gblLogEloRangeLabel?.takeIf { it.isNotBlank() } ?: "Band"
+                            " • GBL Log ($label): ${dist.gblLogWeightPct}%"
+                        } else ""
+                        val crowdSeg = if (dist.crowdMatchCount > 0) {
+                            val eloTag = dist.crowdTargetElo?.let { "ELO $it" } ?: "All ELOs"
+                            " • Crowd ($eloTag): ${dist.crowdWeightPct}% (${dist.crowdMatchCount})"
+                        } else {
+                            " • Crowd: 0%"
+                        }
+                        val pvpPct = dist.pvpokeWeightPct.coerceIn(0, 100)
+                        pill.text = "🌐 Personal ${personalPct}%$gblSeg$crowdSeg • PvPoke ${pvpPct}%"
+                        pill.visibility = android.view.View.VISIBLE
+                    } else {
+                        pill.visibility = android.view.View.GONE
+                    }
+                }
                 val density = resources.displayMetrics.density
                 val theme = if (::prefs.isInitialized) getActiveAppTheme() else APP_THEME_COLLECTION.first()
                 val tier = if (::prefs.isInitialized) OverlayService.getEffectiveReplayTierStatic(prefs) else "free"

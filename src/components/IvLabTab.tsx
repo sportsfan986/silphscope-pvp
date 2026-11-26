@@ -63,6 +63,9 @@ export interface IvLabTabProps {
   builtPokemonRoster: BuiltPokemonEntry[];
   onSaveBuiltPokemon: (entry: BuiltPokemonEntry) => void;
   onDeleteBuiltPokemon: (id: string) => void;
+  metaFusionRevision?: number;
+  currentUserElo?: number | null;
+  gblLogWeightCapPct?: number;
 }
 
 type BreakdownCategory = "BP_BULK" | "FLIPS" | "OUTLIERS" | "CMP";
@@ -137,7 +140,10 @@ export function IvLabTab({
   onOpenMembershipModal,
   builtPokemonRoster,
   onSaveBuiltPokemon,
-  onDeleteBuiltPokemon
+  onDeleteBuiltPokemon,
+  metaFusionRevision = 0,
+  currentUserElo = null,
+  gblLogWeightCapPct = 58
 }: IvLabTabProps) {
   const isProOrVip = webMembershipTier === "pro" || webMembershipTier === "vip";
   const isFree = webMembershipTier === "free";
@@ -466,7 +472,10 @@ export function IvLabTab({
     oppIvBaseline,
     baselineComparisonId,
     battleLogs,
-    activeSeasonBounds
+    activeSeasonBounds,
+    metaFusionRevision,
+    currentUserElo,
+    gblLogWeightCapPct
   ]);
 
   // =========================================================================

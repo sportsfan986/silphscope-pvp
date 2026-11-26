@@ -23,9 +23,22 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v9.20',
+    codename: 'GO Battle Log Authenticated ELO Meta Importer & 4-Tier Adaptive Meta Fusion',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Delivers the 4-Tier Adaptive Meta Fusion engine (Personal Weibull S-Curve + freshness-decayed GO Battle Log ELO-band shares + SilphScope Crowd ELO + hard >=10% PvPoke Top-100 floor), authenticated domain-allowlisted GO Battle Log WebView sync with 12h/24h WorkManager background updates and 2-band Gaussian ELO blending, private D1 Vault external_meta_json sync isolated from public crowd telemetry, and full JSON/CSV import/export across Android and SilphScope Companion.',
+    icon: '📊',
+    accentColor: '#10B981',
+    highlights: [
+      '4-Tier Weibull Meta Fusion (TeamAndMetaEngine.kt, OverlayService.kt, teamAndMetaEngine.ts): Blends Personal Logs (50–75% slider, 58% default crossing >=50% at N=20), freshness-decayed GO Battle Log shares, SilphScope Crowd ELO, and a >=10% PvPoke floor across Coach, Common Leads, Meta Cores, Anti-Meta Builder & IV Lab',
+      'Authenticated GO Battle Log Importer & WorkManager Sync (GoBattleLogImporter.kt, MainActivity.kt, activity_main.xml): Domain-allowlisted WebView sign-in, Unranked->Ranked 2-band 100-ELO scoping for open leagues + active pinned cups, 12h/24h GoBattleLogSyncWorker background refresh, post-set ELO-jump prompts, and SAF JSON/CSV export',
+      'Private D1 Vault Sync & Companion Importer (schema.sql, worker.mjs, GitHubCloudSync.kt, d1VaultSync.ts, App.tsx, MetaTab.tsx, IvLabTab.tsx): Isolates imported snapshots in user_vault_state.external_meta_json (256 KB cap, never leaked to /v1/meta/crowd-elo), adds 4-tier breakdown pill & Web JSON/CSV import/export, and keeps clean 3-tier fallback for zero-account users'
+    ]
+  },
+  {
     version: 'v9.11',
     codename: 'Style A+C Turning-Point Explanations, Zero-Lookahead Backline Priors & Depth-3 Post-Battle HUD',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Delivers Style A+C plain-English Why sub-lines across both Turning Point columns in Android, Web, and /watch replays, enforces zero forward lookahead via chronological revealedOppCount tracking with symmetric unrevealed backline risk phrasing, fixes post-faint unlocked switch rollouts and CHARGED_THROW phantom tank branches, and upgrades the Post-Battle Overlay HUD to Depth-3 expectiminimax with an Active Spotlight Box, 3 compact selector rows, and 2 species/move takeaway bullets.',
     icon: '🎯',

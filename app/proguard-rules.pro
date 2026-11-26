@@ -4,6 +4,11 @@
     @android.webkit.JavascriptInterface <methods>;
 }
 
+# Keep WorkManager ListenableWorker constructors
+-keep class * extends androidx.work.ListenableWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
+
 # Keep Gson serialized data models and inner data classes in com.gbl.overlay
 -keep class com.gbl.overlay.** { *; }
 -keepattributes Signature, InnerClasses, EnclosingMethod, *Annotation*

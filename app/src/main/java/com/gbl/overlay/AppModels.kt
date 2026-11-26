@@ -159,3 +159,39 @@ data class AppThemePalette(
     val overlayBorderColor: Int,
     val emblemDrawableRes: Int? = null
 )
+
+data class GoBattleLogCorePair(
+    val a: String = "",
+    val b: String = "",
+    val share: Double = 0.0
+)
+
+data class GoBattleLogLeadBackPair(
+    val lead: String = "",
+    val back: String = "",
+    val share: Double = 0.0
+)
+
+data class GoBattleLogMetaSnapshot(
+    val league: String = "",
+    val cupKey: String = "",
+    val eloBucket: String = "",
+    val minElo: Int = 0,
+    val maxElo: Int = 0,
+    val capturedAtMs: Long = 0L,
+    val newestBattleMs: Long = 0L,
+    val sampleSizeEstimate: Int = 0,
+    val leadShares: Map<String, Double> = emptyMap(),
+    val backShares: Map<String, Double> = emptyMap(),
+    val fieldShares: Map<String, Double> = emptyMap(),
+    val corePairs: List<GoBattleLogCorePair> = emptyList(),
+    val leadBackPairs: List<GoBattleLogLeadBackPair> = emptyList(),
+    val sourceMethod: String = "league_history_json_auth",
+    val deleted: Boolean = false
+)
+
+data class GoBattleLogMetaCacheFile(
+    val schemaVersion: Int = 1,
+    val updatedAtMs: Long = 0L,
+    val snapshots: Map<String, GoBattleLogMetaSnapshot> = emptyMap()
+)

@@ -5,7 +5,13 @@ import {
   type TeamPreset,
   normalizeLeagueName
 } from './pokemonDb';
-import { CURRENT_USER_ELO_STORAGE_KEY } from './teamAndMetaEngine';
+import {
+  CURRENT_USER_ELO_STORAGE_KEY,
+  getExternalMetaUpdatedAtWeb,
+  getResolvedPersonalMetaCapPctWeb,
+  getStoredGoBattleLogSnapshotsWeb,
+  type GoBattleLogMetaSnapshotWeb
+} from './teamAndMetaEngine';
 import {
   type DeletedTeamMetaRecord,
   type TeamOrderWirePayload,
@@ -90,6 +96,7 @@ export interface UnifiedD1VaultSyncParams {
   energyCursorLive?: boolean;
   energyCursorReplay?: boolean;
   currentUserElo: number | null;
+  personalMetaWeightCapPct?: number;
   localSettingsUpdatedAtMs: number;
   forceFullPull?: boolean;
 }
@@ -113,6 +120,8 @@ export interface UnifiedD1VaultSyncResult {
   conflicts: TeamSyncDeltaConflict[];
   pulledSettings: Record<string, string> | null;
   pulledSettingsUpdatedAt: number;
+  pulledExternalMetaSnapshots?: Record<string, GoBattleLogMetaSnapshotWeb> | null;
+  pulledExternalMetaUpdatedAt?: number;
   shouldPushSettings: boolean;
   lastPushedSettingsAtMs: number;
   pulledLogsCount: number;
@@ -425,9 +434,19 @@ export async function executeUnifiedD1VaultSync(
   if (cleanUnlockKey) headers['X-SilphScope-Unlock-Key'] = cleanUnlockKey;
 
   let lastPushedSettingsMs = 0;
+  let lastPushedExtMetaMs = 0;
   try {
     lastPushedSettingsMs = Number(localStorage.getItem('gbl_d1_last_pushed_settings_ms_v1')) || 0;
+    lastPushedExtMetaMs = Number(localStorage.getItem('gbl_d1_last_pushed_ext_meta_ms_v1')) || 0;
   } catch {}
+  const localExtMetaSnapshots = getStoredGoBattleLogSnapshotsWeb();
+  const localExtMetaUpdatedAtMs = getExternalMetaUpdatedAtWeb();
+  const shouldPushExtMeta =
+    Object.keys(localExtMetaSnapshots).length > 0 && localExtMetaUpdatedAtMs > lastPushedExtMetaMs;
+  const effCapPct =
+    typeof params.personalMetaWeightCapPct === 'number'
+      ? Math.min(75, Math.max(50, Math.round(params.personalMetaWeightCapPct)))
+      : getResolvedPersonalMetaCapPctWeb();
   const shouldPushUserSettings = params.localSettingsUpdatedAtMs > lastPushedSettingsMs;
   const outgoingUserSettings = shouldPushUserSettings
     ? {
@@ -461,7 +480,9 @@ export async function executeUnifiedD1VaultSync(
           ? { 'B:gbl_energy_cursor_replay': params.energyCursorReplay ? 'true' : 'false' }
           : {}),
         [`S:${CURRENT_USER_ELO_STORAGE_KEY}`]:
-          params.currentUserElo !== null ? String(params.currentUserElo) : ''
+          params.currentUserElo !== null ? String(params.currentUserElo) : '',
+        'I:gbl_meta_log_weight_pct_v600': String(effCapPct),
+        'S:gbl_meta_log_weight_cap_pct': String(effCapPct)
       }
     : undefined;
 
@@ -484,6 +505,12 @@ export async function executeUnifiedD1VaultSync(
           ? {
               userSettings: outgoingUserSettings,
               settingsUpdatedAt: params.localSettingsUpdatedAtMs
+            }
+          : {}),
+        ...(includeWrites && shouldPushExtMeta
+          ? {
+              externalMetaSnapshots: localExtMetaSnapshots,
+              externalMetaUpdatedAt: localExtMetaUpdatedAtMs
             }
           : {}),
         ...(includeWrites
@@ -808,6 +835,12 @@ export async function executeUnifiedD1VaultSync(
         String(Math.max(params.localSettingsUpdatedAtMs, pushStartedAtMs))
       );
     }
+    if (shouldPushExtMeta) {
+      localStorage.setItem(
+        'gbl_d1_last_pushed_ext_meta_ms_v1',
+        String(Math.max(localExtMetaUpdatedAtMs, pushStartedAtMs))
+      );
+    }
   } catch {}
 
   const pulledUserSettings =
@@ -815,6 +848,11 @@ export async function executeUnifiedD1VaultSync(
       ? (syncJson.userSettings as Record<string, string>)
       : null;
   const pulledSettingsUpdAt = Number(syncJson?.settingsUpdatedAt) || 0;
+  const pulledExtMeta =
+    syncJson?.externalMetaSnapshots && typeof syncJson.externalMetaSnapshots === 'object'
+      ? (syncJson.externalMetaSnapshots as Record<string, GoBattleLogMetaSnapshotWeb>)
+      : null;
+  const pulledExtMetaUpdAt = Number(syncJson?.externalMetaUpdatedAt) || 0;
 
   const totalTeamsCount = finalGblPresets.length + finalShow6Presets.length;
   const conflictSuffix =
@@ -843,6 +881,8 @@ export async function executeUnifiedD1VaultSync(
     conflicts: detectedConflicts,
     pulledSettings: pulledUserSettings,
     pulledSettingsUpdatedAt: pulledSettingsUpdAt,
+    pulledExternalMetaSnapshots: pulledExtMeta,
+    pulledExternalMetaUpdatedAt: pulledExtMetaUpdAt,
     shouldPushSettings: shouldPushUserSettings,
     lastPushedSettingsAtMs: Math.max(params.localSettingsUpdatedAtMs, pushStartedAtMs),
     pulledLogsCount: pulledLogsDeltaCount,

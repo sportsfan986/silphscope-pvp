@@ -2,6 +2,14 @@
 
 ---
 
+## v9.20 (2026-11-25) — GO Battle Log Authenticated ELO Meta Importer & 4-Tier Adaptive Meta Fusion
+
+- **4-Tier Adaptive Meta Fusion Engine (`TeamAndMetaEngine.kt`, `OverlayService.kt`, `src/data/teamAndMetaEngine.ts`)**: Upgrades GBL Blind 3 season meta blending to a continuous 4-tier fusion combining Personal Logs (Weibull S-Curve `W_pers_max * (1 - exp(-(N / 12.5)^1.6))`, configurable `50%–75%` cap, `58%` default crossing `>= 50%` at `N = 20`), freshness-decayed GO Battle Log ELO-band shares, confidence-scaled SilphScope Crowd ELO (`N_silph / (N_silph + 200)`), and a hard `>= 10%` PvPoke Top-100 floor across Live HUD Coach, Pre-Battle Common Leads, Anti-Meta Builder, Meta Tab, Top Cores, and IV Lab Matrix.
+- **Hardened GO Battle Log Authenticated Importer & WorkManager Auto-Sync (`GoBattleLogImporter.kt`, `MainActivity.kt`, `activity_main.xml`, `app/build.gradle.kts`, `app/proguard-rules.pro`)**: Adds domain-allowlisted WebView Firebase sign-in (zero password/token persistence, Keystore-encrypted auth flags), automatic Unranked-until-ELO -> Ranked 2-band 100-ELO Gaussian blending across enabled open leagues and active pinned Limited Cups, 12h/24h `GoBattleLogSyncWorker` background sync (`work-runtime-ktx:2.9.1`), post-set ELO-jump sync prompt, auth-expired banner, and SAF/Share Sheet `.json`/`.csv` export.
+- **Private Cloudflare D1 Vault Isolation & Companion Meta Controls (`schema.sql`, `worker.mjs`, `GitHubCloudSync.kt`, `d1VaultSync.ts`, `App.tsx`, `MetaTab.tsx`, `IvLabTab.tsx`)**: Syncs imported `GoBattleLogMetaSnapshot` buckets privately via dedicated `external_meta_json` / `external_meta_updated_at` columns on `user_vault_state` (`256 KB` cap, delta-only `/v1/sync/vault`) with 100% isolation from public `/v1/meta/crowd-elo`, plus Web `.json`/`.csv` import/export, 4-tier breakdown pill, core pair fusion, and automatic 3-tier fallback for zero-account users.
+
+---
+
 ## v9.11 (2026-11-25) — Style A+C Turning-Point Explanations, Zero-Lookahead Backline Priors & Depth-3 Post-Battle HUD
 
 - **Style A+C Two-Column Turning-Point Explanations (`src/data/battleQuality.ts`, `src/App.tsx`, `TeamAndMetaEngine.kt`, `MainActivity.kt`, `OverlayService.kt`, `worker.mjs`)**: Bumps `COACH_AUDIT_SCHEMA_VER` to `8`, replaces generic `"Momentum Swing"` / `"Critical Turn"` labels with concrete Pokémon + move/swap/send-in/shield/tank headlines (`emoji` strictly aligned with `deltaFog`), removes the alternate branch's `pvSummary` from **What Happened**, and adds plain-English `↳ actualWhy` and `↳ altWhy` tactical sub-lines with HP/Energy/Shield deltas across Android Replay, Web Companion, and `/watch/:shareId`.

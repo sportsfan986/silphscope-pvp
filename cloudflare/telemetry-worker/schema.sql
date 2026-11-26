@@ -6,6 +6,8 @@ CREATE TABLE IF NOT EXISTS user_vault_state (
   display_screen_name TEXT NOT NULL,
   settings_json TEXT NOT NULL DEFAULT '{}',
   settings_updated_at INTEGER NOT NULL DEFAULT 0,
+  external_meta_json TEXT NOT NULL DEFAULT '{}',
+  external_meta_updated_at INTEGER NOT NULL DEFAULT 0,
   migrated_from_github INTEGER NOT NULL DEFAULT 0,
   migrated_at_ms INTEGER NOT NULL DEFAULT 0,
   server_updated_ms INTEGER NOT NULL DEFAULT 0,

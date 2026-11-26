@@ -21,8 +21,8 @@ android {
         // devices and enforces modern foreground-service / PendingIntent security boundaries.
         minSdk = 31
         targetSdk = 35
-        versionCode = 1911
-        versionName = "9.11"
+        versionCode = 1920
+        versionName = "9.20"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -93,6 +93,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.4")
     implementation("androidx.lifecycle:lifecycle-service:2.8.4")
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
 
     // OkHttp & Gson for PvPoke gamemaster.json fetch and local cache parsing
     implementation("com.squareup.okhttp3:okhttp:4.12.0")

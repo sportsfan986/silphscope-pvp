@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { ArrowLeftRight, BarChart2, RefreshCw } from 'lucide-react';
 import {
   type AppCombatMode,
@@ -19,7 +19,15 @@ import {
   getCurrentUserEloWeb,
   setCurrentUserEloWeb,
   sanitizeUserEloWeb,
-  fetchCrowdEloMetaForLeague
+  fetchCrowdEloMetaForLeague,
+  resolveGaussianBlendedGblSnapshotWeb,
+  getStoredGoBattleLogSnapshotsWeb,
+  saveGoBattleLogSnapshotsWeb,
+  clearGoBattleLogSnapshotsWeb,
+  exportGoBattleLogSnapshotsToJson,
+  exportGoBattleLogSnapshotsToCsv,
+  parseGoBattleLogImportContent,
+  getCachedGblRankedEloSpanForLeagueWeb
 } from '../data/gblData';
 import type { WebBattleLogEntry, GblSeasonInfo } from './AppThemeAndModels';
 import { MegaMetaText } from './MegaBadge';
@@ -52,6 +60,11 @@ export interface MetaTabProps {
   handleChangeShow6UsageWeightPct: (val: number) => void;
   gblLogWeightCapPct: number;
   setGblLogWeightCapPct: React.Dispatch<React.SetStateAction<number>>;
+  onUpdateGblLogWeightCapPct?: (val: number) => void;
+  metaFusionRevision?: number;
+  gblEloJumpNotice?: string | null;
+  onDismissGblEloJumpNotice?: () => void;
+  onMetaSnapshotsChanged?: () => void;
   webMembershipTier?: 'free' | 'comp' | 'supporter' | 'pro' | 'vip';
   onBuildAntiNemesisTeam?: (league: LeagueType, nemesisNames: string[]) => void;
   onOpenMembershipModal?: () => void;
@@ -117,6 +130,11 @@ export function MetaTab(props: MetaTabProps) {
     handleChangeShow6UsageWeightPct,
     gblLogWeightCapPct,
     setGblLogWeightCapPct,
+    onUpdateGblLogWeightCapPct,
+    metaFusionRevision = 0,
+    gblEloJumpNotice = null,
+    onDismissGblEloJumpNotice,
+    onMetaSnapshotsChanged,
     webMembershipTier = 'free',
     onBuildAntiNemesisTeam,
     onOpenMembershipModal,
@@ -158,6 +176,8 @@ export function MetaTab(props: MetaTabProps) {
   const [eloDraft, setEloDraft] = useState<string>(() => (effectiveUserElo !== null ? String(effectiveUserElo) : ''));
   const [crowdSnapshot, setCrowdSnapshot] = useState<CrowdEloMetaSnapshotWeb | null>(null);
   const [showBuiltOnly, setShowBuiltOnly] = useState(false);
+  const gblImportFileInputRef = useRef<HTMLInputElement | null>(null);
+  void metaFusionRevision;
 
   useEffect(() => {
     setEloDraft(effectiveUserElo !== null ? String(effectiveUserElo) : '');
@@ -226,7 +246,7 @@ export function MetaTab(props: MetaTabProps) {
             .sort((a, b) => b.weight - a.weight)
             .slice(0, 25);
 
-          // Derive Top Personalized Meta Cores (2-Pokemon Synergistic Pairs) from logs + blended meta
+          // Derive Top Personalized Meta Cores (2-Pokemon Synergistic Pairs) from logs + GBL Log + blended meta
           const pairMap = new Map<string, { monA: string; monB: string; count: number; wins: number; score: number }>();
           scopedLogs.forEach((b, idx) => {
             const opps = Array.from(new Set((b.opponents || []).filter(Boolean)));
@@ -243,6 +263,23 @@ export function MetaTab(props: MetaTabProps) {
               }
             }
           });
+          if (metaTabScope === 'season' && appCombatMode !== 'show6') {
+            const gblCoreSnap = resolveGaussianBlendedGblSnapshotWeb(
+              normalizeLeagueName(activeMetaLg),
+              effectiveUserElo
+            );
+            const gblCoreBoost = Math.max(0.25, ((blendedDist.gblLogWeightPct || 0) / 100) * 6);
+            if (gblCoreSnap && gblCoreSnap.corePairs.length > 0) {
+              for (const cp of gblCoreSnap.corePairs) {
+                if (!cp.a || !cp.b || cp.share <= 0) continue;
+                const [mA, mB] = [cp.a, cp.b].sort();
+                const key = `${mA}|||${mB}`;
+                const prev = pairMap.get(key) || { monA: mA, monB: mB, count: 0, wins: 0, score: 0 };
+                prev.score += cp.share * 420 * gblCoreBoost;
+                pairMap.set(key, prev);
+              }
+            }
+          }
           // Seed from top blended meta pairs so Current Season always displays rich cores even with few logs
           if (metaTabScope === 'season' && blendedMetaList.length >= 6) {
             for (let i = 0; i < Math.min(8, blendedMetaList.length); i++) {
@@ -379,10 +416,14 @@ export function MetaTab(props: MetaTabProps) {
                         )}
                         {metaTabScope === 'season' && (
                           <span className="px-2 py-0.5 rounded-lg bg-sky-500/15 border border-sky-400/40 text-sky-200 text-[10.5px] font-mono">
-                            🌐 Personal {Math.round(blendedDist.wHist * 100)}% • Crowd{' '}
+                            🌐 Personal {Math.round(blendedDist.wHist * 100)}%
+                            {(blendedDist.gblLogWeightPct || 0) > 0
+                              ? ` • GBL Log (${blendedDist.gblLogEloRangeLabel || 'Band'}): ${blendedDist.gblLogWeightPct}%`
+                              : ''}
+                            {' '}• Crowd{' '}
                             {blendedDist.crowdMatchCount
                               ? `(${blendedDist.crowdTargetElo ? `ELO ${blendedDist.crowdTargetElo}` : 'All ELOs'}): ${blendedDist.crowdWeightPct || 0}% (${blendedDist.crowdMatchCount})`
-                              : '0%'} • PvPoke {Math.max(0, Math.round(blendedDist.wMeta * 100) - (blendedDist.crowdWeightPct || 0))}%
+                              : '0%'} • PvPoke {blendedDist.pvpokeWeightPct ?? Math.max(0, Math.round(blendedDist.wMeta * 100) - (blendedDist.crowdWeightPct || 0) - (blendedDist.gblLogWeightPct || 0))}%
                           </span>
                         )}
                       </>
@@ -430,6 +471,20 @@ export function MetaTab(props: MetaTabProps) {
                     </button>
                   </div>
                 </div>
+                {appCombatMode !== 'show6' && gblEloJumpNotice && (
+                  <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-200 text-[11px]">
+                    <span>⚠️ {gblEloJumpNotice}</span>
+                    {onDismissGblEloJumpNotice && (
+                      <button
+                        type="button"
+                        onClick={onDismissGblEloJumpNotice}
+                        className="px-2 py-0.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-[10px] font-bold shrink-0 cursor-pointer"
+                      >
+                        Dismiss
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Collapsible Meta Tuning Drawer (Default Collapsed so Meta Cores & Pokemon are immediately visible) */}
@@ -453,10 +508,10 @@ export function MetaTab(props: MetaTabProps) {
                         <span className="text-xs font-extrabold text-white">
                           {appCombatMode === 'show6'
                             ? `🏛️ Show 6 Sheet Weight: ${show6UsageWeightPct}%`
-                            : `🛡️ GBL Max Battle Log Weight Cap: ${gblLogWeightCapPct}%`}
+                            : `🛡️ Personal Cap (Weibull S-Curve): ${gblLogWeightCapPct}%`}
                         </span>
                         <span className="text-[10px] font-mono text-sky-400">
-                          {appCombatMode === 'show6' ? 'Sheet vs PvPoke' : `PvPoke Floor: ${100 - gblLogWeightCapPct}%`}
+                          {appCombatMode === 'show6' ? 'Sheet vs PvPoke' : '50–75% Cap • ≥10% PvPoke Floor'}
                         </span>
                       </div>
                       {appCombatMode === 'show6' ? (
@@ -472,16 +527,20 @@ export function MetaTab(props: MetaTabProps) {
                       ) : (
                         <input
                           type="range"
-                          min={0}
-                          max={100}
-                          step={5}
-                          value={gblLogWeightCapPct}
+                          min={50}
+                          max={75}
+                          step={1}
+                          value={Math.min(75, Math.max(50, gblLogWeightCapPct))}
                           onChange={(e) => {
-                            const v = Number(e.target.value);
-                            setGblLogWeightCapPct(v);
-                            try {
-                              localStorage.setItem('gbl_meta_log_weight_cap_pct', String(v));
-                            } catch {}
+                            const v = Math.min(75, Math.max(50, Number(e.target.value)));
+                            if (onUpdateGblLogWeightCapPct) {
+                              onUpdateGblLogWeightCapPct(v);
+                            } else {
+                              setGblLogWeightCapPct(v);
+                              try {
+                                localStorage.setItem('gbl_meta_log_weight_cap_pct', String(v));
+                              } catch {}
+                            }
                           }}
                           className="w-full accent-sky-400 cursor-pointer"
                         />
@@ -815,7 +874,114 @@ export function MetaTab(props: MetaTabProps) {
                     })}
                   </div>
 
-                  {/* SUBSECTION B: BF Show 6 Google Sheets Importer & PvPoke Live DB Status */}
+                  {/* SUBSECTION B: GO Battle Log Importer, BF Show 6 Sheets & PvPoke Live DB Status */}
+                  {appCombatMode !== 'show6' && (() => {
+                    const storedGblMap = getStoredGoBattleLogSnapshotsWeb();
+                    const activeGblList = Object.values(storedGblMap).filter(
+                      (s) => s && !s.deleted && (Number(s.sampleSizeEstimate) || 0) > 0
+                    );
+                    const leagueSpan = getCachedGblRankedEloSpanForLeagueWeb(activeMetaLg);
+                    const totalSamples = activeGblList.reduce((sum, s) => sum + (Number(s.sampleSizeEstimate) || 0), 0);
+                    const triggerDownload = (content: string, filename: string, mime: string) => {
+                      const blob = new Blob([content], { type: mime });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = filename;
+                      document.body.appendChild(a);
+                      a.click();
+                      document.body.removeChild(a);
+                      URL.revokeObjectURL(url);
+                    };
+                    return (
+                      <div className="p-4 rounded-xl bg-slate-950/90 border border-emerald-500/35 space-y-3">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <div>
+                            <span className="text-xs font-extrabold text-emerald-300 block">
+                              📊 GO Battle Log ELO Meta Importer (4-Tier Fusion)
+                            </span>
+                            <span className="text-[10.5px] text-slate-400 block">
+                              Synced privately via your D1 Vault — never shared publicly or aggregated into Crowd ELO.
+                            </span>
+                          </div>
+                          <span className="px-2 py-0.5 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-emerald-200 text-[10px] font-bold font-mono shrink-0">
+                            {activeGblList.length} Snapshots ({Math.round(totalSamples)} weighted)
+                            {leagueSpan ? ` • ${leagueSpan[0]}–${leagueSpan[1]}` : ''}
+                          </span>
+                        </div>
+                        <input
+                          ref={gblImportFileInputRef}
+                          type="file"
+                          accept=".json,.csv,application/json,text/csv"
+                          className="hidden"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            e.target.value = '';
+                            if (!file) return;
+                            const reader = new FileReader();
+                            reader.onload = () => {
+                              const text = typeof reader.result === 'string' ? reader.result : '';
+                              const parsed = parseGoBattleLogImportContent(text);
+                              if (parsed.error || parsed.importedCount <= 0) {
+                                onNotify?.(`⚠️ Import failed: ${parsed.error || 'No valid snapshots found'}`);
+                                return;
+                              }
+                              saveGoBattleLogSnapshotsWeb(parsed.snapshots, { touchUpdatedAt: true });
+                              onMetaSnapshotsChanged?.();
+                              onNotify?.(`📥 Imported ${parsed.importedCount} GO Battle Log snapshot(s)!`);
+                            };
+                            reader.readAsText(file);
+                          }}
+                        />
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => gblImportFileInputRef.current?.click()}
+                            className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold transition cursor-pointer"
+                          >
+                            📥 Import JSON / CSV
+                          </button>
+                          <button
+                            type="button"
+                            disabled={activeGblList.length === 0}
+                            onClick={() => {
+                              const json = exportGoBattleLogSnapshotsToJson();
+                              triggerDownload(json, 'gobattlelog_meta_snapshots.json', 'application/json');
+                              onNotify?.('📤 Exported GO Battle Log JSON snapshots.');
+                            }}
+                            className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-100 text-xs font-bold transition cursor-pointer"
+                          >
+                            📤 Export JSON
+                          </button>
+                          <button
+                            type="button"
+                            disabled={activeGblList.length === 0}
+                            onClick={() => {
+                              const csv = exportGoBattleLogSnapshotsToCsv();
+                              triggerDownload(csv, 'gobattlelog_meta_snapshots.csv', 'text/csv');
+                              onNotify?.('📤 Exported GO Battle Log CSV snapshots.');
+                            }}
+                            className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-100 text-xs font-bold transition cursor-pointer"
+                          >
+                            📤 Export CSV
+                          </button>
+                          <button
+                            type="button"
+                            disabled={activeGblList.length === 0}
+                            onClick={() => {
+                              clearGoBattleLogSnapshotsWeb();
+                              onMetaSnapshotsChanged?.();
+                              onNotify?.('🗑️ Cleared GO Battle Log snapshots (3-tier fallback active).');
+                            }}
+                            className="px-3 py-1.5 rounded-xl bg-rose-900/60 hover:bg-rose-800/80 disabled:opacity-40 text-rose-200 text-xs font-bold transition cursor-pointer"
+                          >
+                            🗑️ Clear Snapshots
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                     {/* BF Show 6 Google Sheets Importer */}
                     {(() => {

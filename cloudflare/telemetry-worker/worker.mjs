@@ -2604,6 +2604,140 @@ async function ensureBattleLogsEloAndMovesColumns(db) {
   }
 }
 
+let userVaultExtMetaColsEnsured = false;
+
+async function ensureUserVaultExternalMetaColumns(db) {
+  if (!db || userVaultExtMetaColsEnsured) return;
+  try {
+    await db.prepare("ALTER TABLE user_vault_state ADD COLUMN external_meta_json TEXT NOT NULL DEFAULT '{}'").run();
+  } catch (_) {}
+  try {
+    await db.prepare('ALTER TABLE user_vault_state ADD COLUMN external_meta_updated_at INTEGER NOT NULL DEFAULT 0').run();
+  } catch (_) {}
+  userVaultExtMetaColsEnsured = true;
+}
+
+function sanitizeShareMapForD1(rawMap, maxEntries = 100) {
+  const out = {};
+  if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) return out;
+  const entries = Object.entries(rawMap)
+    .map(([k, v]) => [String(k || '').trim().slice(0, 64), Number(v)])
+    .filter(([k, v]) => k.length > 0 && Number.isFinite(v) && v > 0)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, maxEntries);
+  for (const [k, v] of entries) {
+    out[k] = Number(Math.min(1, Math.max(0, v)).toFixed(4));
+  }
+  return out;
+}
+
+function sanitizeExternalMetaSnapshotsForD1(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  const entries = Object.entries(raw).slice(0, 60);
+  const cleaned = [];
+  for (const [rawKey, rawSnap] of entries) {
+    const key = String(rawKey || '').trim().slice(0, 120);
+    if (!key || !rawSnap || typeof rawSnap !== 'object' || Array.isArray(rawSnap)) continue;
+    const capturedAtMs = Math.max(0, Math.trunc(Number(rawSnap.capturedAtMs) || 0));
+    const league = String(rawSnap.league || '').trim().slice(0, 80);
+    const cupKey = String(rawSnap.cupKey || '').trim().slice(0, 64);
+    const eloBucket = String(rawSnap.eloBucket || '').trim().slice(0, 32);
+    const minElo = Math.min(4000, Math.max(0, Math.trunc(Number(rawSnap.minElo) || 0)));
+    const maxElo = Math.min(4000, Math.max(0, Math.trunc(Number(rawSnap.maxElo) || 0)));
+    if (!league && !cupKey) continue;
+    if (rawSnap.deleted) {
+      cleaned.push([
+        key,
+        {
+          league,
+          cupKey,
+          eloBucket,
+          minElo,
+          maxElo,
+          capturedAtMs,
+          deleted: true,
+        },
+      ]);
+      continue;
+    }
+    const corePairs = Array.isArray(rawSnap.corePairs)
+      ? rawSnap.corePairs
+          .slice(0, 40)
+          .map((c) => ({
+            a: String(c?.a || '').trim().slice(0, 64),
+            b: String(c?.b || '').trim().slice(0, 64),
+            share: Number(Math.min(1, Math.max(0, Number(c?.share) || 0)).toFixed(4)),
+          }))
+          .filter((c) => c.a && c.b && c.share > 0)
+      : [];
+    const leadBackPairs = Array.isArray(rawSnap.leadBackPairs)
+      ? rawSnap.leadBackPairs
+          .slice(0, 40)
+          .map((p) => ({
+            lead: String(p?.lead || '').trim().slice(0, 64),
+            back: String(p?.back || '').trim().slice(0, 64),
+            share: Number(Math.min(1, Math.max(0, Number(p?.share) || 0)).toFixed(4)),
+          }))
+          .filter((p) => p.lead && p.back && p.share > 0)
+      : [];
+    cleaned.push([
+      key,
+      {
+        league,
+        cupKey,
+        eloBucket,
+        minElo,
+        maxElo,
+        capturedAtMs,
+        newestBattleMs: Math.max(0, Math.trunc(Number(rawSnap.newestBattleMs) || 0)),
+        sampleSizeEstimate: Math.min(100000, Math.max(0, Math.trunc(Number(rawSnap.sampleSizeEstimate) || 0))),
+        leadShares: sanitizeShareMapForD1(rawSnap.leadShares, 100),
+        backShares: sanitizeShareMapForD1(rawSnap.backShares, 100),
+        fieldShares: sanitizeShareMapForD1(rawSnap.fieldShares, 100),
+        corePairs,
+        leadBackPairs,
+        sourceMethod: String(rawSnap.sourceMethod || 'gobattlelog').trim().slice(0, 64),
+        deleted: false,
+      },
+    ]);
+  }
+  cleaned.sort((a, b) => (b[1].capturedAtMs || 0) - (a[1].capturedAtMs || 0));
+  const MAX_BYTES = 256 * 1024;
+  let runningBytes = 2;
+  for (const [k, snap] of cleaned) {
+    const entryBytes = JSON.stringify(k).length + JSON.stringify(snap).length + 4;
+    if (runningBytes + entryBytes > MAX_BYTES) continue;
+    out[k] = snap;
+    runningBytes += entryBytes;
+  }
+  return out;
+}
+
+function mergeExternalMetaSnapshotsForD1(existingMap, incomingMap) {
+  const merged = { ...(existingMap || {}) };
+  let hadServerOnlyOrNewer = false;
+  const incomingKeys = new Set(Object.keys(incomingMap || {}));
+  for (const k of Object.keys(merged)) {
+    if (!incomingKeys.has(k)) {
+      hadServerOnlyOrNewer = true;
+      break;
+    }
+  }
+  for (const [k, inc] of Object.entries(incomingMap || {})) {
+    const cur = merged[k];
+    if (!cur || (Number(inc.capturedAtMs) || 0) >= (Number(cur.capturedAtMs) || 0)) {
+      merged[k] = inc;
+    } else {
+      hadServerOnlyOrNewer = true;
+    }
+  }
+  return {
+    merged: sanitizeExternalMetaSnapshotsForD1(merged),
+    hadServerOnlyOrNewer,
+  };
+}
+
 function sanitizeUserEloValue(raw) {
   if (raw === null || raw === undefined || raw === '') return null;
   const cleaned = typeof raw === 'string' ? raw.replace(/,/g, '').trim() : raw;
@@ -2905,6 +3039,8 @@ async function upsertVaultBatchIntoD1(
   {
     settingsMap = null,
     settingsUpdatedAt = 0,
+    externalMetaSnapshots = null,
+    externalMetaUpdatedAt = 0,
     battleLogs = [],
     teamPresets = [],
     deletedLogIds = [],
@@ -2924,6 +3060,7 @@ async function upsertVaultBatchIntoD1(
 
   await ensureBuiltPokemonTable(db);
   await ensureBattleLogsEloAndMovesColumns(db);
+  await ensureUserVaultExternalMetaColumns(db);
 
   const nowMs = Date.now();
   const incomingLogs = Array.isArray(battleLogs) ? battleLogs : [];
@@ -2965,8 +3102,16 @@ async function upsertVaultBatchIntoD1(
     (incomingOrderShow6Upd > 0 || forceOrderShow6);
   const hasIncomingTeamOrder = Boolean(hasIncomingOrderGbl || hasIncomingOrderShow6);
 
+  const cleanIncomingExternalMeta =
+    externalMetaSnapshots && typeof externalMetaSnapshots === 'object' && !Array.isArray(externalMetaSnapshots)
+      ? sanitizeExternalMetaSnapshotsForD1(externalMetaSnapshots)
+      : null;
+  const hasExternalMetaIncoming =
+    cleanIncomingExternalMeta !== null && Object.keys(cleanIncomingExternalMeta).length > 0;
+
   const hasAnyWrites =
     hasSettingsIncoming ||
+    hasExternalMetaIncoming ||
     hasIncomingTeamOrder ||
     incomingLogs.length > 0 ||
     incomingTeams.length > 0 ||
@@ -2989,17 +3134,38 @@ async function upsertVaultBatchIntoD1(
       pushedLogIds: [],
       pushedTeamIds: [],
       pushedBuiltPokemonIds: [],
+      pushedSettings: false,
+      pushedExternalMeta: false,
+      externalMetaMergedFromServer: false,
     };
   }
 
   const existingState = await db
     .prepare(
-      'SELECT settings_json, settings_updated_at, migrated_from_github, migrated_at_ms, server_updated_ms FROM user_vault_state WHERE screen_name = ?1'
+      'SELECT settings_json, settings_updated_at, external_meta_json, external_meta_updated_at, migrated_from_github, migrated_at_ms, server_updated_ms FROM user_vault_state WHERE screen_name = ?1'
     )
     .bind(cleanUser)
     .first();
 
   const prevServerUpdatedMs = Number(existingState?.server_updated_ms) || 0;
+  let mergedExternalMetaObj = {};
+  let mergedExternalMetaUpdAt = Number(existingState?.external_meta_updated_at) || 0;
+  let externalMetaMergedFromServer = false;
+  if (existingState?.external_meta_json) {
+    try {
+      mergedExternalMetaObj = sanitizeExternalMetaSnapshotsForD1(JSON.parse(existingState.external_meta_json));
+    } catch (_) {}
+  }
+  if (hasExternalMetaIncoming) {
+    const extRes = mergeExternalMetaSnapshotsForD1(mergedExternalMetaObj, cleanIncomingExternalMeta);
+    mergedExternalMetaObj = extRes.merged;
+    externalMetaMergedFromServer = extRes.hadServerOnlyOrNewer;
+    mergedExternalMetaUpdAt = Math.max(
+      Number(externalMetaUpdatedAt) || 0,
+      mergedExternalMetaUpdAt,
+      nowMs
+    );
+  }
   let mergedSettingsObj = {};
   let mergedSettingsUpdAt = Number(existingState?.settings_updated_at) || 0;
   if (existingState?.settings_json) {
@@ -3425,12 +3591,15 @@ async function upsertVaultBatchIntoD1(
     .prepare(
       `INSERT INTO user_vault_state (
         screen_name, display_screen_name, settings_json, settings_updated_at,
+        external_meta_json, external_meta_updated_at,
         migrated_from_github, migrated_at_ms, server_updated_ms, total_active_logs, total_active_teams
-      ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+      ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
       ON CONFLICT(screen_name) DO UPDATE SET
         display_screen_name = excluded.display_screen_name,
         settings_json = excluded.settings_json,
         settings_updated_at = excluded.settings_updated_at,
+        external_meta_json = excluded.external_meta_json,
+        external_meta_updated_at = excluded.external_meta_updated_at,
         migrated_from_github = MAX(user_vault_state.migrated_from_github, excluded.migrated_from_github),
         migrated_at_ms = CASE WHEN user_vault_state.migrated_at_ms > 0 THEN user_vault_state.migrated_at_ms ELSE excluded.migrated_at_ms END,
         server_updated_ms = excluded.server_updated_ms,
@@ -3442,6 +3611,8 @@ async function upsertVaultBatchIntoD1(
       cleanUser,
       JSON.stringify(mergedSettingsObj),
       mergedSettingsUpdAt,
+      JSON.stringify(mergedExternalMetaObj),
+      mergedExternalMetaUpdAt,
       migFlag,
       migAt,
       nowMs,
@@ -3484,6 +3655,8 @@ async function upsertVaultBatchIntoD1(
     pushedTeamIds: Array.from(seenTeamIds),
     pushedBuiltPokemonIds: Array.from(seenBuiltIds),
     pushedSettings: hasSettingsIncoming,
+    pushedExternalMeta: hasExternalMetaIncoming,
+    externalMetaMergedFromServer,
   };
 }
 
@@ -3984,6 +4157,8 @@ async function pullVaultDeltasFromD1(
     pushedTeamIds = [],
     pushedBuiltPokemonIds = [],
     pushedSettings = false,
+    pushedExternalMeta = false,
+    externalMetaMergedFromServer = false,
     clientTeamsDigest = '',
     clientTeamOrderDigest = '',
     requestFullTeamSnapshot = false,
@@ -3991,14 +4166,16 @@ async function pullVaultDeltasFromD1(
 ) {
   if (!db) throw new Error('SYNC_DB (Cloudflare D1) is not bound.');
   await ensureBuiltPokemonTable(db);
+  await ensureUserVaultExternalMetaColumns(db);
   const cleanUser = sanitizeScreenName(screenName);
   const sinceMs = Math.max(0, Number(sinceServerMs) || 0);
 
   // 1-Row Short-Circuit Check on user_vault_state (1 row read out of 5M/day when caught up!)
   const stateRow = await db
     .prepare(
-      `SELECT display_screen_name, settings_json, settings_updated_at, migrated_from_github,
-              server_updated_ms, total_active_logs, total_active_teams
+      `SELECT display_screen_name, settings_json, settings_updated_at,
+              external_meta_json, external_meta_updated_at,
+              migrated_from_github, server_updated_ms, total_active_logs, total_active_teams
        FROM user_vault_state WHERE screen_name = ?1`
     )
     .bind(cleanUser)
@@ -4014,6 +4191,8 @@ async function pullVaultDeltasFromD1(
       teamsSnapshotFull: Boolean(requestFullTeamSnapshot || sinceMs === 0),
       settings: {},
       settingsUpdatedAt: 0,
+      externalMetaSnapshots: {},
+      externalMetaUpdatedAt: 0,
       migratedFromGithub: false,
       totalActiveLogs: 0,
       totalActiveTeams: 0,
@@ -4106,6 +4285,8 @@ async function pullVaultDeltasFromD1(
       teamsSnapshotFull: false,
       settings: null,
       settingsUpdatedAt: Number(stateRow.settings_updated_at) || 0,
+      externalMetaSnapshots: null,
+      externalMetaUpdatedAt: Number(stateRow.external_meta_updated_at) || 0,
       migratedFromGithub: Number(stateRow.migrated_from_github) === 1,
       totalActiveLogs: Number(stateRow.total_active_logs) || 0,
       totalActiveTeams: backfilledCountHint,
@@ -4131,6 +4312,8 @@ async function pullVaultDeltasFromD1(
       teamsSnapshotFull: false,
       settings: null,
       settingsUpdatedAt: Number(stateRow.settings_updated_at) || 0,
+      externalMetaSnapshots: null,
+      externalMetaUpdatedAt: Number(stateRow.external_meta_updated_at) || 0,
       migratedFromGithub: Number(stateRow.migrated_from_github) === 1,
       totalActiveLogs: Number(stateRow.total_active_logs) || 0,
       totalActiveTeams: backfilledCountHint,
@@ -4149,6 +4332,19 @@ async function pullVaultDeltasFromD1(
   const stateSettingsUpdAt = Number(stateRow.settings_updated_at) || 0;
   if (stateRow.settings_json && (!pushedSettings || sinceMs === 0 || stateSettingsUpdAt > sinceMs)) {
     parsedSettings = { ...stateSettingsObj };
+  }
+
+  let parsedExternalMeta = null;
+  const stateExtMetaUpdAt = Number(stateRow.external_meta_updated_at) || 0;
+  if (
+    stateRow.external_meta_json &&
+    (sinceMs === 0 || (!pushedExternalMeta && stateExtMetaUpdAt > sinceMs) || externalMetaMergedFromServer)
+  ) {
+    try {
+      parsedExternalMeta = sanitizeExternalMetaSnapshotsForD1(JSON.parse(stateRow.external_meta_json));
+    } catch (_) {
+      parsedExternalMeta = null;
+    }
   }
 
   // Free Tier vs Paid/Alumni retention window (Free = Current Season + 14d grace; Paid/Alumni = Unlimited Lifetime)
@@ -4309,6 +4505,8 @@ async function pullVaultDeltasFromD1(
     teamsSnapshotFull: teamsNeedFullSnapshot,
     settings: parsedSettings,
     settingsUpdatedAt: stateSettingsUpdAt,
+    externalMetaSnapshots: parsedExternalMeta,
+    externalMetaUpdatedAt: stateExtMetaUpdAt,
     migratedFromGithub: Number(stateRow.migrated_from_github) === 1,
     totalActiveLogs: Number(stateRow.total_active_logs) || 0,
     totalActiveTeams: Number(stateRow.total_active_teams) || 0,
@@ -14325,7 +14523,7 @@ async function computeHmacSha256Hex(secret, payload) {
 }
 
 function renderDownloadLandingPage(origin, releaseInfo, apkDownloadUrl) {
-  const ver = escapeHtml(releaseInfo.versionName || 'v9.11');
+  const ver = escapeHtml(releaseInfo.versionName || 'v9.20');
   const size = escapeHtml(releaseInfo.assetSizeMb || '');
   const directHref = escapeHtml(apkDownloadUrl || '?direct=1');
   const dlWatermarkMap = buildWorkerWatermarkSvgMap();
@@ -15047,7 +15245,7 @@ self.addEventListener('fetch', (e) => {
           : 'https://api.github.com/repos/sportsfan986/silphscope-pvp/releases/latest';
         const ghHeaders = {
           Accept: 'application/vnd.github+json',
-          'User-Agent': 'SilphScope-PvP-Version-Check/9.11',
+          'User-Agent': 'SilphScope-PvP-Version-Check/9.20',
         };
         if (env.GITHUB_PUBLIC_READ_TOKEN) {
           ghHeaders.Authorization = `Bearer ${env.GITHUB_PUBLIC_READ_TOKEN}`;
@@ -15229,8 +15427,8 @@ self.addEventListener('fetch', (e) => {
         ? `https://github.com/sportsfan986/silphscope-pvp/releases/download/${encodeURIComponent(pinnedTag)}/silphscope-pvp-${encodeURIComponent(pinnedTag)}.apk`
         : 'https://github.com/sportsfan986/silphscope-pvp/releases/latest';
       const releaseInfo = {
-        versionName: 'v9.11',
-        releaseTitle: 'SilphScope PvP v9.11',
+        versionName: 'v9.20',
+        releaseTitle: 'SilphScope PvP v9.20',
         publishedAt: '',
         assetSizeMb: '',
       };
@@ -17975,11 +18173,15 @@ self.addEventListener('fetch', (e) => {
           pushedTeamIds: [],
           pushedBuiltPokemonIds: [],
           pushedSettings: false,
+          pushedExternalMeta: false,
+          externalMetaMergedFromServer: false,
         };
         if (request.method === 'POST' || request.method === 'PUT') {
           writeStats = await upsertVaultBatchIntoD1(env.SYNC_DB, resolvedName, {
             settingsMap: body.userSettings || body.settings || null,
             settingsUpdatedAt: Number(body.settingsUpdatedAt) || 0,
+            externalMetaSnapshots: body.externalMetaSnapshots || null,
+            externalMetaUpdatedAt: Number(body.externalMetaUpdatedAt) || 0,
             battleLogs: body.battleLogs || [],
             teamPresets: body.teamPresets || [],
             builtPokemon: body.builtPokemon || [],
@@ -18013,6 +18215,8 @@ self.addEventListener('fetch', (e) => {
           pushedTeamIds: writeStats.pushedTeamIds || [],
           pushedBuiltPokemonIds: writeStats.pushedBuiltPokemonIds || [],
           pushedSettings: Boolean(writeStats.pushedSettings),
+          pushedExternalMeta: Boolean(writeStats.pushedExternalMeta),
+          externalMetaMergedFromServer: Boolean(writeStats.externalMetaMergedFromServer),
           clientTeamsDigest: String(body.teamsDigest || url.searchParams.get('teamsDigest') || ''),
           clientTeamOrderDigest: String(
             body.teamOrderDigest || url.searchParams.get('teamOrderDigest') || ''
@@ -18063,6 +18267,8 @@ self.addEventListener('fetch', (e) => {
             pushedBuiltPokemonCount: writeStats.builtPokemonUpserted || 0,
             userSettings: pulled.settings,
             settingsUpdatedAt: pulled.settingsUpdatedAt,
+            externalMetaSnapshots: pulled.externalMetaSnapshots ?? null,
+            externalMetaUpdatedAt: pulled.externalMetaUpdatedAt || 0,
             battleLogs: pulled.upsertedLogs,
             deletedLogIds: pulled.deletedLogIds,
             teamPresets: pulled.upsertedTeams,

@@ -6224,6 +6224,57 @@
             android:textColor="#38bdf8"
             android:layout_marginBottom="6dp" />
 
+        <!-- GO Battle Log Auth Expired Banner (Shown only if previously connected session expired) -->
+        <LinearLayout
+            android:id="@+id/banner_gbl_log_auth_expired"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:background="#451a03"
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="6dp"
+            android:layout_marginBottom="6dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/tv_gbl_log_auth_expired_msg"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="⚠️ GO Battle Log session expired — tap to re-authenticate"
+                android:textColor="#fde68a"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btn_gbl_log_banner_reauth"
+                android:layout_width="wrap_content"
+                android:layout_height="28dp"
+                android:minWidth="0dp"
+                android:paddingHorizontal="8dp"
+                android:text="Re-Sign In"
+                android:textSize="9.5sp"
+                android:textStyle="bold"
+                android:backgroundTint="#d97706"
+                android:textColor="#0f172a" />
+        </LinearLayout>
+
+        <!-- 4-Tier Adaptive Meta Fusion Breakdown Pill -->
+        <TextView
+            android:id="@+id/tv_meta_4tier_breakdown_pill"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Personal 0% • Crowd 0% • PvPoke 100%"
+            android:textColor="#38bdf8"
+            android:textSize="10sp"
+            android:fontFamily="monospace"
+            android:background="#0f172a"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="4dp"
+            android:layout_marginBottom="6dp"
+            android:visibility="gone" />
+
         <ScrollView
             android:layout_width="match_parent"
             android:layout_height="0dp"
@@ -6603,6 +6654,182 @@
                             android:text="Pinned Metas: None (Standard Leagues active)"
                             android:textColor="#cbd5e1"
                             android:textSize="10sp" />
+                    </LinearLayout>
+
+                    <!-- 3b. GO Battle Log Authenticated ELO Meta Importer (GBL Blind 3 Only) -->
+                    <LinearLayout
+                        android:id="@+id/card_gobattlelog_importer"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:background="#0f172a"
+                        android:padding="10dp"
+                        android:layout_marginBottom="8dp">
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="📊 GO Battle Log ELO Meta Importer (Private Vault)"
+                            android:textColor="#38bdf8"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tv_gbl_log_status"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="Not Connected — 3-Tier Fallback Active (Personal + Crowd + PvPoke)"
+                            android:textColor="#94a3b8"
+                            android:textSize="10sp"
+                            android:lineSpacingExtra="2dp"
+                            android:layout_marginTop="2dp"
+                            android:layout_marginBottom="6dp" />
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="Open Leagues to Sync (+ Active Pinned Limited Cups):"
+                            android:textColor="#cbd5e1"
+                            android:textSize="10sp"
+                            android:textStyle="bold"
+                            android:layout_marginBottom="4dp" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="horizontal"
+                            android:layout_marginBottom="6dp">
+
+                            <Button
+                                android:id="@+id/btn_gbl_log_chip_gl"
+                                android:layout_width="0dp"
+                                android:layout_height="30dp"
+                                android:layout_weight="1"
+                                android:minWidth="0dp"
+                                android:text="GL"
+                                android:textSize="10sp"
+                                android:textStyle="bold"
+                                android:backgroundTint="#0284c7"
+                                android:textColor="#ffffff"
+                                android:layout_marginEnd="4dp" />
+
+                            <Button
+                                android:id="@+id/btn_gbl_log_chip_ul"
+                                android:layout_width="0dp"
+                                android:layout_height="30dp"
+                                android:layout_weight="1"
+                                android:minWidth="0dp"
+                                android:text="UL"
+                                android:textSize="10sp"
+                                android:textStyle="bold"
+                                android:backgroundTint="#0284c7"
+                                android:textColor="#ffffff"
+                                android:layout_marginEnd="4dp" />
+
+                            <Button
+                                android:id="@+id/btn_gbl_log_chip_ml"
+                                android:layout_width="0dp"
+                                android:layout_height="30dp"
+                                android:layout_weight="1"
+                                android:minWidth="0dp"
+                                android:text="ML"
+                                android:textSize="10sp"
+                                android:textStyle="bold"
+                                android:backgroundTint="#0284c7"
+                                android:textColor="#ffffff" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="horizontal"
+                            android:layout_marginBottom="4dp">
+
+                            <Button
+                                android:id="@+id/btn_gbl_log_signin"
+                                android:layout_width="0dp"
+                                android:layout_height="34dp"
+                                android:layout_weight="1.15"
+                                android:minWidth="0dp"
+                                android:paddingHorizontal="4dp"
+                                android:text="Sign In / Re-auth"
+                                android:textSize="10sp"
+                                android:textStyle="bold"
+                                android:backgroundTint="#0284c7"
+                                android:textColor="#ffffff"
+                                android:layout_marginEnd="4dp" />
+
+                            <Button
+                                android:id="@+id/btn_gbl_log_sync_now"
+                                android:layout_width="0dp"
+                                android:layout_height="34dp"
+                                android:layout_weight="0.9"
+                                android:minWidth="0dp"
+                                android:paddingHorizontal="4dp"
+                                android:text="Sync Now"
+                                android:textSize="10sp"
+                                android:textStyle="bold"
+                                android:backgroundTint="#059669"
+                                android:textColor="#ffffff"
+                                android:layout_marginEnd="4dp" />
+
+                            <Button
+                                android:id="@+id/btn_gbl_log_cadence"
+                                android:layout_width="0dp"
+                                android:layout_height="34dp"
+                                android:layout_weight="0.85"
+                                android:minWidth="0dp"
+                                android:paddingHorizontal="4dp"
+                                android:text="Auto: 12h"
+                                android:textSize="10sp"
+                                android:textStyle="bold"
+                                android:backgroundTint="#334155"
+                                android:textColor="#e2e8f0" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="horizontal">
+
+                            <Button
+                                android:id="@+id/btn_gbl_log_export_json"
+                                android:layout_width="0dp"
+                                android:layout_height="30dp"
+                                android:layout_weight="1"
+                                android:minWidth="0dp"
+                                android:paddingHorizontal="4dp"
+                                android:text="Export JSON"
+                                android:textSize="9.5sp"
+                                android:backgroundTint="#1e293b"
+                                android:textColor="#cbd5e1"
+                                android:layout_marginEnd="4dp" />
+
+                            <Button
+                                android:id="@+id/btn_gbl_log_export_csv"
+                                android:layout_width="0dp"
+                                android:layout_height="30dp"
+                                android:layout_weight="1"
+                                android:minWidth="0dp"
+                                android:paddingHorizontal="4dp"
+                                android:text="Export CSV"
+                                android:textSize="9.5sp"
+                                android:backgroundTint="#1e293b"
+                                android:textColor="#cbd5e1"
+                                android:layout_marginEnd="4dp" />
+
+                            <Button
+                                android:id="@+id/btn_gbl_log_disconnect"
+                                android:layout_width="0dp"
+                                android:layout_height="30dp"
+                                android:layout_weight="1.15"
+                                android:minWidth="0dp"
+                                android:paddingHorizontal="4dp"
+                                android:text="Clear &amp; Disconnect"
+                                android:textSize="9.5sp"
+                                android:backgroundTint="#7f1d1d"
+                                android:textColor="#fecaca" />
+                        </LinearLayout>
                     </LinearLayout>
 
                     <!-- 4. Battle Frontier Meta Usage (Week - All) & Most-Used Cores Sync + Weighting Card (Moved from Settings) -->

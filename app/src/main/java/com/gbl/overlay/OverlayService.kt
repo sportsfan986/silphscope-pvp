@@ -93,8 +93,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "9.11"
-        const val APP_VERSION_CODE = 1911
+        const val APP_VERSION = "9.20"
+        const val APP_VERSION_CODE = 1920
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -281,7 +281,16 @@ class OverlayService : LifecycleService() {
         const val PREFS_KEY_META_TAB_LEAGUE_SHOW6 = "gbl_meta_tab_league_show6_v600"
         const val PREFS_KEY_META_TAB_SCOPE = "gbl_meta_tab_scope_v600" // "season" | "last25" | "last50"
         const val PREFS_KEY_GBL_META_LOG_WEIGHT_PCT = "gbl_meta_log_weight_pct_v600"
-        const val DEFAULT_GBL_META_LOG_WEIGHT_PCT = 70
+        const val DEFAULT_GBL_META_LOG_WEIGHT_PCT = 58
+        const val PREFS_KEY_GBL_META_CAP_MIGRATED_V911 = "gbl_meta_cap_migrated_v911"
+        const val PREFS_KEY_EXTERNAL_META_UPDATED_AT = "gbl_external_meta_updated_at_v1"
+        const val PREFS_KEY_D1_LAST_PUSHED_EXT_META_MS = "gbl_d1_last_pushed_ext_meta_ms_v1"
+        const val PREFS_KEY_GBL_LOG_CONNECTED_ENC = "gbl_log_connected_enc_v1"
+        const val PREFS_KEY_GBL_LOG_AUTH_EXPIRED_ENC = "gbl_log_auth_expired_enc_v1"
+        const val PREFS_KEY_GBL_LOG_SUB_ACTIVE_ENC = "gbl_log_sub_active_enc_v1"
+        const val PREFS_KEY_GBL_LOG_SYNC_CADENCE_HOURS = "gbl_log_sync_cadence_hours_v1"
+        const val PREFS_KEY_GBL_LOG_LAST_SYNC_MS = "gbl_log_last_sync_ms_v1"
+        const val PREFS_KEY_GBL_LOG_ENABLED_OPEN_LEAGUES = "gbl_log_enabled_open_leagues_v1"
         const val PREFS_KEY_SHOW6_META_LOG_WEIGHT_PCT = "gbl_show6_meta_log_weight_pct_v600"
         const val DEFAULT_SHOW6_META_LOG_WEIGHT_PCT = 60
         const val PREFS_KEY_GBL_META_DECAY_FACTOR = "gbl_meta_decay_factor_v600"
@@ -2199,7 +2208,19 @@ class OverlayService : LifecycleService() {
             activeEnergyCursorLive = resolveEnergyCursorLiveStatic(prefs)
             activeEnergyCursorReplay = resolveEnergyCursorReplayStatic(prefs)
             activeHideDamagePercents = (activeHudDamageDisplayMode == HUD_DAMAGE_MODE_COUNTS)
-            activeGblMetaLogWeightPct = prefs.getInt(PREFS_KEY_GBL_META_LOG_WEIGHT_PCT, DEFAULT_GBL_META_LOG_WEIGHT_PCT).coerceIn(0, 100)
+            if (!prefs.getBoolean(PREFS_KEY_GBL_META_CAP_MIGRATED_V911, false)) {
+                val rawSaved = prefs.getInt(PREFS_KEY_GBL_META_LOG_WEIGHT_PCT, DEFAULT_GBL_META_LOG_WEIGHT_PCT)
+                val migratedCap = if (rawSaved == 70 || !prefs.contains(PREFS_KEY_GBL_META_LOG_WEIGHT_PCT)) {
+                    DEFAULT_GBL_META_LOG_WEIGHT_PCT
+                } else {
+                    rawSaved.coerceIn(50, 75)
+                }
+                prefs.edit()
+                    .putInt(PREFS_KEY_GBL_META_LOG_WEIGHT_PCT, migratedCap)
+                    .putBoolean(PREFS_KEY_GBL_META_CAP_MIGRATED_V911, true)
+                    .apply()
+            }
+            activeGblMetaLogWeightPct = prefs.getInt(PREFS_KEY_GBL_META_LOG_WEIGHT_PCT, DEFAULT_GBL_META_LOG_WEIGHT_PCT).coerceIn(50, 75)
             activeShow6MetaLogWeightPct = prefs.getInt(PREFS_KEY_SHOW6_META_LOG_WEIGHT_PCT, DEFAULT_SHOW6_META_LOG_WEIGHT_PCT).coerceIn(0, 100)
             activeGblMetaDecayFactor = prefs.getFloat(PREFS_KEY_GBL_META_DECAY_FACTOR, DEFAULT_GBL_META_DECAY_FACTOR).coerceIn(0.0f, 0.25f)
             activeShow6MetaDecayFactor = prefs.getFloat(PREFS_KEY_SHOW6_META_DECAY_FACTOR, DEFAULT_SHOW6_META_DECAY_FACTOR).coerceIn(0.0f, 0.25f)
@@ -2227,6 +2248,7 @@ class OverlayService : LifecycleService() {
             activeOneBattleDvrArmed = prefs.getBoolean(PREFS_KEY_ARM_ONE_BATTLE_DVR, false)
             activeCurrentUserElo = getCurrentUserEloStatic(prefs)
             loadCachedBattleFrontierUsageAndCores(prefs)
+            appContext?.filesDir?.let { GoBattleLogImporter.ensureCacheHydrated(it) }
             refreshCachedGblStandardLeagueLogsStatic(prefs)
             recordDebounceSettingsChangeIfNeededStatic(prefs, Gson(), "settings_sync", triggerImmediateUpload = false)
         }
@@ -2811,7 +2833,9 @@ class OverlayService : LifecycleService() {
             val builtPokemon: List<BuiltPokemonEntry>? = null,
             val deletedBuiltPokemonIds: List<String>? = null,
             val userSettings: Map<String, String> = emptyMap(),
-            val settingsUpdatedAt: Long = 0L
+            val settingsUpdatedAt: Long = 0L,
+            val externalMetaSnapshots: Map<String, GoBattleLogMetaSnapshot>? = null,
+            val externalMetaUpdatedAt: Long = 0L
         )
 
 
@@ -3742,7 +3766,12 @@ class OverlayService : LifecycleService() {
             val pvpokeRankMap: Map<String, Int> = emptyMap(),
             val crowdWeightPct: Int = 0,
             val crowdMatchCount: Int = 0,
-            val crowdTargetElo: Int? = null
+            val crowdTargetElo: Int? = null,
+            val gblLogWeightPct: Int = 0,
+            val gblLogSampleCount: Int = 0,
+            val gblLogEloRangeLabel: String? = null,
+            val gblLogAgeHours: Double? = null,
+            val pvpokeWeightPct: Int = metaWeightPct
         )
 
         data class CrowdSpeciesMoveEntry(
@@ -4001,7 +4030,14 @@ class OverlayService : LifecycleService() {
             val top100Species: List<String>,
             val wHistPct: Int,
             val wMetaPct: Int,
-            val seasonMatchCount: Int
+            val seasonMatchCount: Int,
+            val wCrowdPct: Int = 0,
+            val crowdMatchCount: Int = 0,
+            val crowdTargetElo: Int? = null,
+            val wGblLogPct: Int = 0,
+            val gblLogSampleCount: Int = 0,
+            val gblLogEloRangeLabel: String? = null,
+            val wPvPokePct: Int = wMetaPct
         )
 
 
@@ -26878,7 +26914,7 @@ class OverlayService : LifecycleService() {
         val isShow6 = hasPrefs && prefs.getString(PREFS_KEY_APP_COMBAT_MODE, "gbl") == "show6"
         val logKey = if (isShow6) PREFS_KEY_SHOW6_BATTLE_LOGS else PREFS_KEY_BATTLE_LOGS
         val rawLogsStr = if (hasPrefs) (prefs.getString(logKey, "[]") ?: "[]") else "[]"
-        val sig = "${p.id}|${p.pokemon.joinToString(",") { it.name }}|$activePlayerName|$activeUserSlotIdx|${p.league}|$activeCurrentUserElo|$lastLoggedBattleId|${rawLogsStr.length}|${DYNAMIC_POKEMON_DATABASE.size}|${p.customCoachingAdvice.orEmpty().trim()}|tier=$effTierPre|leads=$freeLeadsUsedPre"
+        val sig = "${p.id}|${p.pokemon.joinToString(",") { it.name }}|$activePlayerName|$activeUserSlotIdx|${p.league}|$activeCurrentUserElo|$lastLoggedBattleId|${rawLogsStr.length}|${DYNAMIC_POKEMON_DATABASE.size}|${p.customCoachingAdvice.orEmpty().trim()}|tier=$effTierPre|leads=$freeLeadsUsedPre|sim=$simulationCacheEpoch"
         val cached = cachedPreBattleAdviceMap
         if (sig == cachedPreBattleAdviceSig && cached != null) {
             return cached

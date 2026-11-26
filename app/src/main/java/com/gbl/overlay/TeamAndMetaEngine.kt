@@ -73,9 +73,11 @@ import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.coroutines.resume
 import kotlin.math.ceil
+import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 import com.gbl.overlay.OverlayService.*
@@ -2017,6 +2019,7 @@ private fun OverlayService.Companion.selectCorrelatedBacklinePriorsKt(
 ): List<String> {
     val normLg = normalizeLeagueKeyStatic(league)
     val lgCo = getActiveCoachModelStatic().backlineCoOccurrence[normLg]
+    val gblBlend = resolveGaussianBlendedGblSnapshotStatic(normLg, activeCurrentUserElo)
     val revKeys: List<String> = revealedPrefix.map { coachCleanSpeciesKeyKt(it) }.filter { it.isNotEmpty() }
 
     val empiricalBoostMap: LinkedHashMap<String, Double> = LinkedHashMap()
@@ -2040,8 +2043,38 @@ private fun OverlayService.Companion.selectCorrelatedBacklinePriorsKt(
             }
         }
     }
+    if (gblBlend != null && revKeys.isNotEmpty()) {
+        val leadBase = revKeys[0]
+        for (lb in gblBlend.leadBackPairs) {
+            if (coachCleanSpeciesKeyKt(lb.lead) == leadBase) {
+                val bk = coachCleanSpeciesKeyKt(lb.back)
+                if (bk.isNotEmpty() && bk !in revKeys) {
+                    empiricalBoostMap[bk] = (empiricalBoostMap[bk] ?: 0.0) + lb.share * 320.0
+                }
+            }
+        }
+        for (cp in gblBlend.corePairs) {
+            val aK = coachCleanSpeciesKeyKt(cp.a)
+            val bK = coachCleanSpeciesKeyKt(cp.b)
+            if (aK in revKeys && bK.isNotEmpty() && bK !in revKeys) {
+                empiricalBoostMap[bK] = (empiricalBoostMap[bK] ?: 0.0) + cp.share * 220.0
+            } else if (bK in revKeys && aK.isNotEmpty() && aK !in revKeys) {
+                empiricalBoostMap[aK] = (empiricalBoostMap[aK] ?: 0.0) + cp.share * 220.0
+            }
+        }
+    }
 
     val mergedPool: MutableList<String> = metaPool.toMutableList()
+    if (gblBlend != null && revKeys.isNotEmpty()) {
+        val leadBase = revKeys[0]
+        for (lb in gblBlend.leadBackPairs) {
+            if (coachCleanSpeciesKeyKt(lb.lead) == leadBase && lb.back.isNotBlank()) {
+                if (mergedPool.none { coachCleanSpeciesKeyKt(it) == coachCleanSpeciesKeyKt(lb.back) }) {
+                    mergedPool.add(lb.back)
+                }
+            }
+        }
+    }
     if (lgCo != null && revKeys.isNotEmpty()) {
         val extraNames: MutableList<String> = mutableListOf()
         lgCo.byLead[revealedPrefix[0].trim().lowercase()]?.forEach { extraNames.add(it.sp) }
@@ -2436,7 +2469,7 @@ internal fun OverlayService.Companion.computeWinProbabilityTimelineStatic(
     val oppRoster: List<String> = oppTeam.map { it.trim() }.filter { it.isNotEmpty() }.take(3)
     if (oppRoster.isEmpty()) return emptyList<WinProbPoint>() to emptyList<BattleInflectionPoint>()
 
-    val metaPriors: List<String> = getTopMetaPoolForLeagueStatic(normLeague).take(12)
+    val metaPriors: List<String> = resolveBlendedCoachMetaPriorsKt(normLeague)
     val normalized = normalizeCoachTimelineEventsKt(timelineEvents, totalDurationSec)
     val initialStateKt = MidBattleCompactState(
         uIdx = 0,
@@ -4441,7 +4474,7 @@ internal fun OverlayService.Companion.evaluateCounterfactualWhatIfBranchesStatic
     val myRoster: List<String> = listOf(myLead, mySwap, myClose).filter { it.isNotEmpty() }
 
     val rawOpp: List<String> = oppTeam.map { it.trim() }.filter { it.isNotEmpty() }.take(3)
-    val metaPriors: List<String> = getTopMetaPoolForLeagueStatic(normLeague).take(12)
+    val metaPriors: List<String> = resolveBlendedCoachMetaPriorsKt(normLeague)
     val effRevOpp = revealedOppCount.coerceIn(1, 3)
 
     val normBase = normalizeCompactStateForWhatIfKt(preState)
@@ -5023,7 +5056,7 @@ internal fun OverlayService.Companion.simulateWhatIfForwardCurveStatic(
     val myRoster: List<String> = myTeam.map { it.trim() }.filter { it.isNotEmpty() }.take(3)
     if (myRoster.isEmpty()) return emptyList()
     val rawOpp: List<String> = oppTeam.map { it.trim() }.filter { it.isNotEmpty() }.take(3)
-    val metaPriors: List<String> = getTopMetaPoolForLeagueStatic(normLeague).take(12)
+    val metaPriors: List<String> = resolveBlendedCoachMetaPriorsKt(normLeague)
     val revOpp = revealedOppCount.coerceIn(1, 3)
     val safeStart = startSec.coerceAtLeast(0.0)
     val safeEnd = max(safeStart + 1.0, endSec)
@@ -7287,6 +7320,401 @@ internal fun OverlayService.Companion.resolveBlendedSpeciesMovesetStatic(
     )
 }
 
+private val CANONICAL_META_SPECIES_ALIASES_KT: Map<String, String> = mapOf(
+    "ho_oh" to "Ho-Oh",
+    "kommo_o" to "Kommo-o",
+    "hakamo_o" to "Hakamo-o",
+    "jangmo_o" to "Jangmo-o",
+    "porygon_z" to "Porygon-Z",
+    "porygon2" to "Porygon2",
+    "mr_mime" to "Mr. Mime",
+    "mr_rime" to "Mr. Rime",
+    "mime_jr" to "Mime Jr.",
+    "tapu_fini" to "Tapu Fini",
+    "tapu_bulu" to "Tapu Bulu",
+    "tapu_koko" to "Tapu Koko",
+    "tapu_lele" to "Tapu Lele",
+    "zacian_crowned_sword" to "Zacian (Crowned Sword)",
+    "zacian (crowned sword)" to "Zacian (Crowned Sword)",
+    "zamazenta_crowned_shield" to "Zamazenta (Crowned Shield)",
+    "zamazenta (crowned shield)" to "Zamazenta (Crowned Shield)",
+    "zygarde_complete" to "Zygarde (Complete)",
+    "zygarde (complete forme)" to "Zygarde (Complete)",
+    "zygarde (complete)" to "Zygarde (Complete)",
+    "keldeo" to "Keldeo (Resolute)",
+    "keldeo_ordinary" to "Keldeo (Ordinary)",
+    "keldeo_resolute" to "Keldeo (Resolute)",
+    "palkia_origin" to "Palkia (Origin)",
+    "dialga_origin" to "Dialga (Origin)",
+    "giratina_origin" to "Giratina (Origin)",
+    "giratina_altered" to "Giratina (Altered)",
+    "kyurem_white" to "Kyurem (White)",
+    "kyurem_black" to "Kyurem (Black)",
+    "necrozma_dusk_mane" to "Necrozma (Dusk Mane)",
+    "necrozma_dawn_wings" to "Necrozma (Dawn Wings)",
+    "landorus_therian" to "Landorus (Therian)",
+    "landorus_incarnate" to "Landorus (Incarnate)",
+    "thundurus_therian" to "Thundurus (Therian)",
+    "thundurus_incarnate" to "Thundurus (Incarnate)",
+    "tornadus_therian" to "Tornadus (Therian)",
+    "tornadus_incarnate" to "Tornadus (Incarnate)",
+    "enamorus_incarnate" to "Enamorus (Incarnate)",
+    "enamorus_therian" to "Enamorus (Therian)",
+    "urshifu_rapid_strike" to "Urshifu (Rapid Strike)",
+    "urshifu_single_strike" to "Urshifu (Single Strike)",
+    "meloetta_aria" to "Meloetta (Aria)",
+    "deoxys_defense" to "Deoxys (Defense)",
+    "deoxys_attack" to "Deoxys (Attack)",
+    "deoxys_speed" to "Deoxys (Speed)",
+    "deoxys_normal" to "Deoxys (Normal)",
+    "morpeko_full_belly" to "Morpeko",
+    "morpeko (full belly)" to "Morpeko",
+    "oinkologne_female" to "Oinkologne (Female)",
+    "oinkologne_male" to "Oinkologne",
+    "gastrodon_east" to "Gastrodon",
+    "gastrodon_west" to "Gastrodon",
+    "lycanroc_midnight" to "Lycanroc (Midnight)",
+    "lycanroc_midday" to "Lycanroc (Midday)",
+    "lycanroc_dusk" to "Lycanroc (Dusk)",
+    "wormadam_trash" to "Wormadam (Trash)",
+    "wormadam_sandy" to "Wormadam (Sandy)",
+    "wormadam_plant" to "Wormadam (Plant)",
+    "castform_sunny" to "Castform (Sunny)",
+    "castform_rainy" to "Castform (Rainy)",
+    "castform_snowy" to "Castform (Snowy)",
+    "cherrim_sunshine" to "Cherrim (Sunshine)",
+    "cherrim_overcast" to "Cherrim (Overcast)",
+    "oricorio_pom_pom" to "Oricorio (Pom-Pom)",
+    "oricorio_baile" to "Oricorio (Baile)",
+    "oricorio_pau" to "Oricorio (Pa'u)",
+    "oricorio_sensu" to "Oricorio (Sensu)",
+    "toxtricity_amped" to "Toxtricity",
+    "toxtricity_low_key" to "Toxtricity"
+)
+
+private val REGIONAL_SUFFIX_TO_PREFIX_KT: Map<String, String> = mapOf(
+    "alolan" to "Alolan",
+    "alola" to "Alolan",
+    "galarian" to "Galarian",
+    "galar" to "Galarian",
+    "hisuian" to "Hisuian",
+    "hisui" to "Hisuian",
+    "paldean" to "Paldean",
+    "paldea" to "Paldean"
+)
+
+internal fun OverlayService.Companion.canonicalizeMetaPokemonNameStatic(rawName: String): String {
+    val trimmed = rawName.trim()
+    if (trimmed.isEmpty() || trimmed.equals("unknown", ignoreCase = true) || trimmed.equals("waiting...", ignoreCase = true) || trimmed == "?") {
+        return ""
+    }
+    var isShadow = trimmed.startsWith("Shadow ", ignoreCase = true) ||
+        trimmed.contains("(Shadow)", ignoreCase = true) ||
+        trimmed.lowercase().endsWith("_shadow")
+    var work = trimmed
+        .replace(Regex("^Shadow\\s+", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("\\s*\\(Shadow\\)", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("_shadow$", RegexOption.IGNORE_CASE), "")
+        .trim()
+    if (work.isEmpty()) return ""
+
+    val lowerWork = work.lowercase()
+    CANONICAL_META_SPECIES_ALIASES_KT[lowerWork]?.let { aliased ->
+        work = aliased
+    } ?: run {
+        // Check exact speciesId match inside DYNAMIC_POKEMON_DATABASE
+        val bySpeciesId = getAllPokemonMeta().firstOrNull {
+            it.speciesId.equals(lowerWork, ignoreCase = true) ||
+                it.speciesId.equals("${lowerWork}_shadow", ignoreCase = true)
+        }
+        if (bySpeciesId != null) {
+            work = bySpeciesId.name.replace(Regex("^Shadow\\s+", RegexOption.IGNORE_CASE), "").trim()
+        } else if (work.contains('_')) {
+            val parts = work.lowercase().split('_').filter { it.isNotEmpty() }
+            if (parts.size >= 2 && REGIONAL_SUFFIX_TO_PREFIX_KT.containsKey(parts.last())) {
+                val regPrefix = REGIONAL_SUFFIX_TO_PREFIX_KT[parts.last()]!!
+                val baseTitle = parts.dropLast(1).joinToString(" ") { p ->
+                    p.replaceFirstChar { ch -> ch.uppercase() }
+                }
+                work = "$regPrefix $baseTitle"
+            } else {
+                work = parts.joinToString(" ") { p -> p.replaceFirstChar { ch -> ch.uppercase() } }
+            }
+        }
+    }
+
+    // Normalize "Species (Alolan/Galarian/Hisuian/Paldean)" -> "Alolan/Galarian/Hisuian/Paldean Species"
+    Regex("^(.+?)\\s*\\((Alolan|Galarian|Hisuian|Paldean)\\)$", RegexOption.IGNORE_CASE).matchEntire(work)?.let { m ->
+        val reg = m.groupValues[2].lowercase().replaceFirstChar { it.uppercase() }
+        work = "$reg ${m.groupValues[1].trim()}"
+    }
+
+    val resolved = resolveRecommendedMovesForSpecies(if (isShadow) "Shadow $work" else work, "GREAT LEAGUE")
+    val finalName = resolved?.name?.trim()?.takeIf { it.isNotEmpty() }
+        ?: if (isShadow && !work.startsWith("Shadow ", ignoreCase = true)) "Shadow $work" else work
+    if (isShadow && !finalName.startsWith("Shadow ", ignoreCase = true)) {
+        return "Shadow $finalName"
+    }
+    return finalName
+}
+
+internal data class FourTierMetaWeights(
+    val wPersonal: Double,
+    val wStdCup: Double,
+    val wSheet: Double,
+    val wGblLog: Double,
+    val wSilphCrowd: Double,
+    val wPvPoke: Double
+)
+
+internal fun compute4TierMetaWeightsStatic(
+    nPersonal: Int,
+    personalCapMax: Double,
+    hasGblSnapshot: Boolean,
+    nGblSample: Int,
+    gblAgeHours: Double,
+    hasSilphCrowd: Boolean,
+    nSilphEffective: Double,
+    limitedStdRawW: Double = 0.0,
+    isShow6: Boolean = false,
+    sheetRawW: Double = 0.0
+): FourTierMetaWeights {
+    val cap = personalCapMax.coerceIn(0.50, 0.75)
+    val wPersonal = if (nPersonal > 0) {
+        if (isShow6) {
+            cap * min(1.0, nPersonal.toDouble() / 50.0)
+        } else {
+            cap * (1.0 - exp(-(nPersonal.toDouble() / 12.5).pow(1.6)))
+        }
+    } else 0.0
+
+    if (isShow6) {
+        val remAfterPers = (1.0 - wPersonal).coerceAtLeast(0.0)
+        val wSheet = (remAfterPers * sheetRawW.coerceIn(0.0, 1.0)).coerceIn(0.0, remAfterPers)
+        val wPvPoke = (remAfterPers - wSheet).coerceAtLeast(0.0)
+        return FourTierMetaWeights(
+            wPersonal = wPersonal,
+            wStdCup = 0.0,
+            wSheet = wSheet,
+            wGblLog = 0.0,
+            wSilphCrowd = 0.0,
+            wPvPoke = wPvPoke
+        )
+    }
+
+    // Reserve >= 10% hard PvPoke floor before splitting remaining budget E across GBL & SilphScope
+    val budgetE = (1.0 - wPersonal - 0.10).coerceAtLeast(0.0)
+    val fGbl = if (hasGblSnapshot && nGblSample > 0) {
+        exp(-(max(0.0, gblAgeHours - 24.0)) / 120.0)
+    } else 0.0
+    val cGbl = if (hasGblSnapshot && nGblSample > 0) {
+        (nGblSample.toDouble() / (nGblSample.toDouble() + 40.0)) * fGbl
+    } else 0.0
+    val uGbl = 0.78 * cGbl
+
+    val cSilph = if (hasSilphCrowd && nSilphEffective > 0.0) {
+        nSilphEffective / (nSilphEffective + 200.0)
+    } else 0.0
+    val uSilph = (if (uGbl > 0.0) 0.55 else 0.80) * cSilph
+
+    val uMid = uGbl + uSilph
+    val scaleMid = if (uMid > 0.88) 0.88 / uMid else 1.0
+    var wGbl = budgetE * uGbl * scaleMid
+    var wSilph = budgetE * uSilph * scaleMid
+    var wPvPoke = (1.0 - wPersonal - wGbl - wSilph).coerceAtLeast(0.0)
+
+    var wStdCup = 0.0
+    if (limitedStdRawW > 0.0) {
+        val nonPersonal = (1.0 - wPersonal).coerceAtLeast(0.0)
+        if (nonPersonal > 0.0) {
+            wStdCup = min(limitedStdRawW, nonPersonal * 0.65)
+            val shrink = ((nonPersonal - wStdCup) / nonPersonal).coerceIn(0.0, 1.0)
+            wGbl *= shrink
+            wSilph *= shrink
+            wPvPoke *= shrink
+        }
+    }
+
+    val total = (wPersonal + wStdCup + wGbl + wSilph + wPvPoke).takeIf { it > 0.0 } ?: 1.0
+    return FourTierMetaWeights(
+        wPersonal = wPersonal / total,
+        wStdCup = wStdCup / total,
+        wGblLog = wGbl / total,
+        wSilphCrowd = wSilph / total,
+        wPvPoke = wPvPoke / total,
+        wSheet = 0.0
+    )
+}
+
+internal data class BlendedGblSnapshot(
+    val normLeague: String,
+    val eloRangeLabel: String,
+    val effectiveSampleSize: Int,
+    val newestCapturedAtMs: Long,
+    val ageHours: Double,
+    val leadShares: Map<String, Double>,
+    val backShares: Map<String, Double>,
+    val fieldShares: Map<String, Double>,
+    val corePairs: List<GoBattleLogCorePair>,
+    val leadBackPairs: List<GoBattleLogLeadBackPair>
+)
+
+internal fun OverlayService.Companion.resolveGaussianBlendedGblSnapshotStatic(
+    normLeague: String,
+    userElo: Int?,
+    nowMs: Long = System.currentTimeMillis()
+): BlendedGblSnapshot? {
+    val allMap = GoBattleLogImporter.getActiveSnapshotsMap()
+    if (allMap.isEmpty()) return null
+
+    val matchingActive = allMap.values.filter { snap ->
+        !snap.deleted &&
+            snap.sampleSizeEstimate > 0 &&
+            snap.fieldShares.isNotEmpty() &&
+            normalizeLeagueKeyStatic(snap.league).equals(normLeague, ignoreCase = true)
+    }
+    if (matchingActive.isEmpty()) return null
+
+    val cleanElo = userElo?.takeIf { it in 300..3800 }
+    val selectedWithWeights: List<Pair<GoBattleLogMetaSnapshot, Double>> = if (cleanElo != null) {
+        val rankedAll = matchingActive.filter { !it.eloBucket.equals("unranked", ignoreCase = true) && it.maxElo > 0 }
+        // Overlapping [elo - 150, elo + 150] ranked buckets (normally the 2 centered 100-ELO ranges)
+        val inWindow = rankedAll.filter { snap ->
+            snap.maxElo >= (cleanElo - 150) && snap.minElo <= (cleanElo + 150)
+        }.ifEmpty {
+            // Early-season / ELO-jump fallback: nearest ranked bucket within +/- 300 if any
+            rankedAll.filter { snap -> snap.maxElo >= (cleanElo - 300) && snap.minElo <= (cleanElo + 300) }
+        }
+        val chosenRanked = if (inWindow.isNotEmpty()) {
+            inWindow.map { snap ->
+                val center = (snap.minElo + snap.maxElo) * 0.5
+                val dist = center - cleanElo.toDouble()
+                val gW = exp(-0.5 * (dist / 100.0).pow(2.0)) * min(1.0, snap.sampleSizeEstimate.toDouble() / 40.0)
+                snap to gW.coerceAtLeast(0.05)
+            }
+        } else {
+            emptyList()
+        }
+        if (chosenRanked.isNotEmpty()) chosenRanked else {
+            matchingActive.filter { it.eloBucket.equals("unranked", ignoreCase = true) || it.maxElo == 0 }
+                .map { it to 1.0 }
+        }
+    } else {
+        matchingActive.filter { it.eloBucket.equals("unranked", ignoreCase = true) || it.maxElo == 0 }
+            .map { it to 1.0 }
+    }
+
+    if (selectedWithWeights.isEmpty()) return null
+
+    val leadAcc = LinkedHashMap<String, Double>()
+    val backAcc = LinkedHashMap<String, Double>()
+    val fieldAcc = LinkedHashMap<String, Double>()
+    val coreAcc = LinkedHashMap<Pair<String, String>, Double>()
+    val leadBackAcc = LinkedHashMap<Pair<String, String>, Double>()
+    var totalWeight = 0.0
+    var totalSample = 0
+    var newestCapturedMs = 0L
+    var minBand = Int.MAX_VALUE
+    var maxBand = 0
+    var hasUnrankedOnly = true
+
+    for ((snap, wt) in selectedWithWeights) {
+        if (wt <= 0.0) continue
+        totalWeight += wt
+        totalSample += snap.sampleSizeEstimate
+        if (snap.capturedAtMs > newestCapturedMs) newestCapturedMs = snap.capturedAtMs
+        if (!snap.eloBucket.equals("unranked", ignoreCase = true) && snap.maxElo > 0) {
+            hasUnrankedOnly = false
+            if (snap.minElo < minBand) minBand = snap.minElo
+            if (snap.maxElo > maxBand) maxBand = snap.maxElo
+        }
+        for ((sp, sh) in snap.leadShares) {
+            val c = canonicalizeMetaPokemonNameStatic(sp).ifBlank { sp.trim() }
+            if (c.isNotEmpty() && sh > 0.0) leadAcc[c] = (leadAcc[c] ?: 0.0) + wt * sh
+        }
+        for ((sp, sh) in snap.backShares) {
+            val c = canonicalizeMetaPokemonNameStatic(sp).ifBlank { sp.trim() }
+            if (c.isNotEmpty() && sh > 0.0) backAcc[c] = (backAcc[c] ?: 0.0) + wt * sh
+        }
+        for ((sp, sh) in snap.fieldShares) {
+            val c = canonicalizeMetaPokemonNameStatic(sp).ifBlank { sp.trim() }
+            if (c.isNotEmpty() && sh > 0.0) fieldAcc[c] = (fieldAcc[c] ?: 0.0) + wt * sh
+        }
+        for (cp in snap.corePairs) {
+            val a = canonicalizeMetaPokemonNameStatic(cp.a).ifBlank { cp.a.trim() }
+            val b = canonicalizeMetaPokemonNameStatic(cp.b).ifBlank { cp.b.trim() }
+            if (a.isNotEmpty() && b.isNotEmpty() && cp.share > 0.0) {
+                val key = if (a.compareTo(b, ignoreCase = true) <= 0) a to b else b to a
+                coreAcc[key] = (coreAcc[key] ?: 0.0) + wt * cp.share
+            }
+        }
+        for (lb in snap.leadBackPairs) {
+            val l = canonicalizeMetaPokemonNameStatic(lb.lead).ifBlank { lb.lead.trim() }
+            val b = canonicalizeMetaPokemonNameStatic(lb.back).ifBlank { lb.back.trim() }
+            if (l.isNotEmpty() && b.isNotEmpty() && lb.share > 0.0) {
+                val key = l to b
+                leadBackAcc[key] = (leadBackAcc[key] ?: 0.0) + wt * lb.share
+            }
+        }
+    }
+
+    if (fieldAcc.isEmpty() || totalWeight <= 0.0) return null
+
+    fun normalizeShares(m: Map<String, Double>): Map<String, Double> {
+        val sum = m.values.sum().takeIf { it > 0.0 } ?: return emptyMap()
+        return m.mapValues { it.value / sum }
+    }
+
+    val eloRangeLabel = if (hasUnrankedOnly || minBand == Int.MAX_VALUE) {
+        "Unranked"
+    } else {
+        "$minBand–$maxBand"
+    }
+    val ageHours = if (newestCapturedMs > 0L) ((nowMs - newestCapturedMs).coerceAtLeast(0L) / 3_600_000.0) else 0.0
+
+    val normCores = coreAcc.entries
+        .sortedByDescending { it.value }
+        .take(40)
+        .map { GoBattleLogCorePair(it.key.first, it.key.second, it.value / totalWeight) }
+    val normLeadBacks = leadBackAcc.entries
+        .sortedByDescending { it.value }
+        .take(40)
+        .map { GoBattleLogLeadBackPair(it.key.first, it.key.second, it.value / totalWeight) }
+
+    return BlendedGblSnapshot(
+        normLeague = normLeague,
+        eloRangeLabel = eloRangeLabel,
+        effectiveSampleSize = totalSample,
+        newestCapturedAtMs = newestCapturedMs,
+        ageHours = ageHours,
+        leadShares = normalizeShares(leadAcc),
+        backShares = normalizeShares(backAcc),
+        fieldShares = normalizeShares(fieldAcc),
+        corePairs = normCores,
+        leadBackPairs = normLeadBacks
+    )
+}
+
+private fun OverlayService.Companion.resolveBlendedCoachMetaPriorsKt(normLeague: String): List<String> {
+    val gblBlend = resolveGaussianBlendedGblSnapshotStatic(normLeague, activeCurrentUserElo)
+    val crowdSnap = loadCrowdEloMetaForLeagueStatic(null, normLeague, activeCurrentUserElo)
+    if (gblBlend == null && crowdSnap == null) {
+        return getTopMetaPoolForLeagueStatic(normLeague).take(12)
+    }
+    val dist = computeBlendedSeasonMetaStatic(
+        league = normLeague,
+        seasonLogs = emptyList(),
+        isShow6 = false,
+        crowdSnapshot = crowdSnap
+    )
+    return dist.backWeights.entries
+        .sortedByDescending { it.value }
+        .map { it.key }
+        .filter { it.isNotBlank() }
+        .take(12)
+        .ifEmpty { getTopMetaPoolForLeagueStatic(normLeague).take(12) }
+}
+
 internal fun OverlayService.Companion.computeBlendedSeasonMetaStatic(
     league: String,
     seasonLogs: List<Pair<Long, List<String>>>,
@@ -7432,20 +7860,44 @@ internal fun OverlayService.Companion.computeBlendedSeasonMetaStatic(
     val crowdFieldShares = LinkedHashMap<String, Double>()
     if (hasValidCrowd && effCrowd != null) {
         for ((sp, sh) in effCrowd.leadShares) {
-            val canon = eligibleLowerMap[sp.lowercase()] ?: sp
+            val canon = eligibleLowerMap[sp.lowercase()] ?: canonicalizeMetaPokemonNameStatic(sp).ifBlank { sp }
             crowdLeadShares[canon] = (crowdLeadShares[canon] ?: 0.0) + sh
         }
         for ((sp, sh) in effCrowd.backShares) {
-            val canon = eligibleLowerMap[sp.lowercase()] ?: sp
+            val canon = eligibleLowerMap[sp.lowercase()] ?: canonicalizeMetaPokemonNameStatic(sp).ifBlank { sp }
             crowdBackShares[canon] = (crowdBackShares[canon] ?: 0.0) + sh
         }
         for ((sp, sh) in effCrowd.fieldShares) {
-            val canon = eligibleLowerMap[sp.lowercase()] ?: sp
+            val canon = eligibleLowerMap[sp.lowercase()] ?: canonicalizeMetaPokemonNameStatic(sp).ifBlank { sp }
             crowdFieldShares[canon] = (crowdFieldShares[canon] ?: 0.0) + sh
         }
     }
 
-    val maxLogW = ((customLogWeightPct ?: if (isShow6) activeShow6MetaLogWeightPct else activeGblMetaLogWeightPct).coerceIn(0, 100)) / 100.0
+    // Tier 2: GO Battle Log ELO-banded external meta (strictly private, 2-band Gaussian)
+    val gblBlend = if (!isShow6 && empiricalOnlyLimit == null) {
+        resolveGaussianBlendedGblSnapshotStatic(normKey, activeCurrentUserElo)
+    } else null
+    val hasValidGbl = gblBlend != null && gblBlend.effectiveSampleSize > 0 && gblBlend.fieldShares.isNotEmpty()
+    val gblLeadShares = LinkedHashMap<String, Double>()
+    val gblBackShares = LinkedHashMap<String, Double>()
+    val gblFieldShares = LinkedHashMap<String, Double>()
+    if (hasValidGbl && gblBlend != null) {
+        for ((sp, sh) in gblBlend.leadShares) {
+            val canon = eligibleLowerMap[sp.lowercase()] ?: canonicalizeMetaPokemonNameStatic(sp).ifBlank { sp }
+            gblLeadShares[canon] = (gblLeadShares[canon] ?: 0.0) + sh
+        }
+        for ((sp, sh) in gblBlend.backShares) {
+            val canon = eligibleLowerMap[sp.lowercase()] ?: canonicalizeMetaPokemonNameStatic(sp).ifBlank { sp }
+            gblBackShares[canon] = (gblBackShares[canon] ?: 0.0) + sh
+        }
+        for ((sp, sh) in gblBlend.fieldShares) {
+            val canon = eligibleLowerMap[sp.lowercase()] ?: canonicalizeMetaPokemonNameStatic(sp).ifBlank { sp }
+            gblFieldShares[canon] = (gblFieldShares[canon] ?: 0.0) + sh
+        }
+    }
+
+    val maxLogW = ((customLogWeightPct ?: if (isShow6) activeShow6MetaLogWeightPct else activeGblMetaLogWeightPct)
+        .let { if (isShow6) it.coerceIn(0, 100) else it.coerceIn(50, 75) }) / 100.0
     val stdBlendMaxW = ((customLimitedStdBlendPct ?: activeLimitedStdBlendPctGbl).coerceIn(0, 100)) / 100.0
     val stdDecayBeta = (customLimitedStdDecay ?: activeLimitedStdDecayGbl.toDouble()).coerceIn(0.01, 0.30)
     val sheetPrefW = ((customSheetWeightPct ?: activeShow6UsageWeightPct).coerceIn(0, 100)) / 100.0
@@ -7453,6 +7905,7 @@ internal fun OverlayService.Companion.computeBlendedSeasonMetaStatic(
     val wHist: Double
     val wStdCup: Double
     val wSheet: Double
+    val wGblLog: Double
     val wCrowd: Double
     val wMeta: Double
 
@@ -7460,35 +7913,39 @@ internal fun OverlayService.Companion.computeBlendedSeasonMetaStatic(
         wHist = if (nMatches > 0) 1.0 else 0.0
         wStdCup = 0.0
         wSheet = 0.0
+        wGblLog = 0.0
         wCrowd = 0.0
         wMeta = if (nMatches > 0) 0.0 else 1.0
     } else {
-        val rawWHist = if (nMatches > 0) maxLogW * min(1.0, nMatches.toDouble() / 50.0) else 0.0
-        val remAfterHist = (1.0 - rawWHist).coerceAtLeast(0.0)
         val rawWStd = if (isLimitedCup && rawStdFieldSum > 0.0) {
-            min(remAfterHist, stdBlendMaxW * kotlin.math.exp(-stdDecayBeta * nMatches.toDouble()))
+            stdBlendMaxW * exp(-stdDecayBeta * nMatches.toDouble())
         } else 0.0
-        val remAfterStd = (remAfterHist - rawWStd).coerceAtLeast(0.0)
-        val rawWSheet = if (isShow6 && rawSheetSum > 0.0) {
-            remAfterStd * sheetPrefW
-        } else 0.0
-        val remAfterSheet = (remAfterStd - rawWSheet).coerceAtLeast(0.0)
-        val rawWCrowd = if (hasValidCrowd && effCrowd != null) {
-            remAfterSheet * (0.65 * min(1.0, effCrowd.effectiveSampleSize / 80.0)).coerceIn(0.0, 0.65)
-        } else 0.0
-        val rawWMeta = (remAfterSheet - rawWCrowd).coerceAtLeast(0.0)
-        val sumW = (rawWHist + rawWStd + rawWSheet + rawWCrowd + rawWMeta).takeIf { it > 0.0 } ?: 1.0
-        wHist = rawWHist / sumW
-        wStdCup = rawWStd / sumW
-        wSheet = rawWSheet / sumW
-        wCrowd = rawWCrowd / sumW
-        wMeta = rawWMeta / sumW
+        val rawSheetRatio = if (isShow6 && rawSheetSum > 0.0) sheetPrefW else 0.0
+        val tiers = compute4TierMetaWeightsStatic(
+            nPersonal = nMatches,
+            personalCapMax = maxLogW,
+            hasGblSnapshot = hasValidGbl,
+            nGblSample = gblBlend?.effectiveSampleSize ?: 0,
+            gblAgeHours = gblBlend?.ageHours ?: 0.0,
+            hasSilphCrowd = hasValidCrowd,
+            nSilphEffective = effCrowd?.effectiveSampleSize ?: 0.0,
+            limitedStdRawW = rawWStd,
+            isShow6 = isShow6,
+            sheetRawW = rawSheetRatio
+        )
+        wHist = tiers.wPersonal
+        wStdCup = tiers.wStdCup
+        wSheet = tiers.wSheet
+        wGblLog = tiers.wGblLog
+        wCrowd = tiers.wSilphCrowd
+        wMeta = tiers.wPvPoke
     }
 
     val allSpecies = if (empiricalOnlyLimit != null && nMatches > 0) {
         (rawHistField.keys + rawHistLead.keys + rawHistBack.keys).distinct()
     } else {
-        (pMeta.keys + rawHistLead.keys + rawHistField.keys + rawStdField.keys + rawSheetField.keys + crowdFieldShares.keys + crowdLeadShares.keys).distinct()
+        (pMeta.keys + rawHistLead.keys + rawHistField.keys + rawStdField.keys + rawSheetField.keys +
+            gblFieldShares.keys + gblLeadShares.keys + crowdFieldShares.keys + crowdLeadShares.keys).distinct()
     }
 
     val leadWeights = LinkedHashMap<String, Double>()
@@ -7506,18 +7963,26 @@ internal fun OverlayService.Companion.computeBlendedSeasonMetaStatic(
         val fStdProb = if (rawStdFieldSum > 0.0) (rawStdField[sp] ?: 0.0) / rawStdFieldSum else mProb
         val bStdProb = if (rawStdBackSum > 0.0) (rawStdBack[sp] ?: 0.0) / rawStdBackSum else fStdProb
 
+        val fGblProb = if (hasValidGbl) (gblFieldShares[sp] ?: 0.0) else mProb
+        val lGblProb = if (hasValidGbl && gblLeadShares.isNotEmpty()) (gblLeadShares[sp] ?: 0.0) else fGblProb
+        val bGblProb = if (hasValidGbl && gblBackShares.isNotEmpty()) (gblBackShares[sp] ?: 0.0) else fGblProb
+
         val fCrowdProb = if (hasValidCrowd) (crowdFieldShares[sp] ?: 0.0) else mProb
         val lCrowdProb = if (hasValidCrowd && crowdLeadShares.isNotEmpty()) (crowdLeadShares[sp] ?: 0.0) else fCrowdProb
         val bCrowdProb = if (hasValidCrowd && crowdBackShares.isNotEmpty()) (crowdBackShares[sp] ?: 0.0) else fCrowdProb
 
-        leadWeights[sp] = wHist * lHistProb + wStdCup * lStdProb + wSheet * sProb + wCrowd * lCrowdProb + wMeta * mProb
-        fieldWeights[sp] = wHist * fHistProb + wStdCup * fStdProb + wSheet * sProb + wCrowd * fCrowdProb + wMeta * mProb
-        backWeights[sp] = wHist * bHistProb + wStdCup * bStdProb + wSheet * sProb + wCrowd * bCrowdProb + wMeta * mProb
+        leadWeights[sp] = wHist * lHistProb + wStdCup * lStdProb + wSheet * sProb + wGblLog * lGblProb + wCrowd * lCrowdProb + wMeta * mProb
+        fieldWeights[sp] = wHist * fHistProb + wStdCup * fStdProb + wSheet * sProb + wGblLog * fGblProb + wCrowd * fCrowdProb + wMeta * mProb
+        backWeights[sp] = wHist * bHistProb + wStdCup * bStdProb + wSheet * sProb + wGblLog * bGblProb + wCrowd * bCrowdProb + wMeta * mProb
     }
 
     val lTotal = leadWeights.values.sum().takeIf { it > 0.0 } ?: 1.0
     val fTotal = fieldWeights.values.sum().takeIf { it > 0.0 } ?: 1.0
     val bTotal = backWeights.values.sum().takeIf { it > 0.0 } ?: 1.0
+
+    val pvPct = (wMeta * 100.0).roundToInt()
+    val gblPct = (wGblLog * 100.0).roundToInt()
+    val crowdPct = (wCrowd * 100.0).roundToInt()
 
     return BlendedSeasonMetaDistribution(
         leadWeights = leadWeights.mapValues { it.value / lTotal },
@@ -7528,12 +7993,17 @@ internal fun OverlayService.Companion.computeBlendedSeasonMetaStatic(
         histWeightPct = (wHist * 100.0).roundToInt(),
         stdCupWeightPct = (wStdCup * 100.0).roundToInt(),
         sheetWeightPct = (wSheet * 100.0).roundToInt(),
-        metaWeightPct = (wMeta * 100.0).roundToInt(),
+        metaWeightPct = pvPct,
         rawSeenCounts = rawSeenCounts,
         pvpokeRankMap = pvpokeRankMap,
-        crowdWeightPct = (wCrowd * 100.0).roundToInt(),
+        crowdWeightPct = crowdPct,
         crowdMatchCount = if (hasValidCrowd) (effCrowd?.totalRows ?: 0) else 0,
-        crowdTargetElo = effCrowd?.eloBucket
+        crowdTargetElo = effCrowd?.eloBucket,
+        gblLogWeightPct = gblPct,
+        gblLogSampleCount = if (hasValidGbl) (gblBlend?.effectiveSampleSize ?: 0) else 0,
+        gblLogEloRangeLabel = if (hasValidGbl) gblBlend?.eloRangeLabel else null,
+        gblLogAgeHours = if (hasValidGbl) gblBlend?.ageHours else null,
+        pvpokeWeightPct = pvPct
     )
 }
 
@@ -7695,6 +8165,22 @@ internal fun OverlayService.Companion.computeBlendedSeasonMetaCoresStatic(
         }
     }
 
+    // 3b. GO Battle Log ELO-banded Common Cores (private user cache)
+    val gblCoreWeights = LinkedHashMap<Pair<String, String>, Double>()
+    var gblCoreSum = 0.0
+    if (!isShow6 && empiricalOnlyLimit == null && dist.gblLogWeightPct > 0) {
+        val gblBlend = resolveGaussianBlendedGblSnapshotStatic(normKey, activeCurrentUserElo)
+        if (gblBlend != null) {
+            for (cp in gblBlend.corePairs) {
+                val pk = canonicalPairKey(resolveCanonicalSpecies(cp.a), resolveCanonicalSpecies(cp.b))
+                if (!FormResolver.extractBaseSpecies(pk.first).equals(FormResolver.extractBaseSpecies(pk.second), ignoreCase = true) && cp.share > 0.0) {
+                    gblCoreWeights[pk] = (gblCoreWeights[pk] ?: 0.0) + cp.share
+                    gblCoreSum += cp.share
+                }
+            }
+        }
+    }
+
     // 4. In-App Synthetic Defensive & Role Synergy Core Priors across top 26 field species
     val synPairWeights = LinkedHashMap<Pair<String, String>, Double>()
     val synPairSynergyScore = LinkedHashMap<Pair<String, String>, Int>()
@@ -7742,16 +8228,18 @@ internal fun OverlayService.Companion.computeBlendedSeasonMetaCoresStatic(
     val wHist = dist.histWeightPct / 100.0
     val wStd = dist.stdCupWeightPct / 100.0
     val wSheet = dist.sheetWeightPct / 100.0
-    val wMeta = dist.metaWeightPct / 100.0
+    val wGblCore = if (gblCoreSum > 0.0) dist.gblLogWeightPct / 100.0 else 0.0
+    val wMeta = (dist.metaWeightPct + dist.crowdWeightPct + (if (gblCoreSum <= 0.0) dist.gblLogWeightPct else 0)) / 100.0
 
-    val allPairs = (histPairWeights.keys + stdPairWeights.keys + sheetPairWeights.keys + synPairWeights.keys).distinct()
+    val allPairs = (histPairWeights.keys + stdPairWeights.keys + sheetPairWeights.keys + gblCoreWeights.keys + synPairWeights.keys).distinct()
     val combined = LinkedHashMap<Pair<String, String>, Double>()
     for (pk in allPairs) {
         val hP = if (histPairSum > 0.0) (histPairWeights[pk] ?: 0.0) / histPairSum else 0.0
         val stP = if (stdPairSum > 0.0) (stdPairWeights[pk] ?: 0.0) / stdPairSum else 0.0
         val shP = if (sheetPairSum > 0.0) (sheetPairWeights[pk] ?: 0.0) / sheetPairSum else 0.0
+        val gP = if (gblCoreSum > 0.0) (gblCoreWeights[pk] ?: 0.0) / gblCoreSum else 0.0
         val syP = if (synPairSum > 0.0) (synPairWeights[pk] ?: 0.0) / synPairSum else 0.0
-        val score = wHist * hP + wStd * stP + wSheet * shP + wMeta * syP
+        val score = wHist * hP + wStd * stP + wSheet * shP + wGblCore * gP + wMeta * syP
         if (score > 0.0) {
             combined[pk] = score
         }
@@ -7769,6 +8257,8 @@ internal fun OverlayService.Companion.computeBlendedSeasonMetaCoresStatic(
             val archLabel = when {
                 cnt >= 2 -> "Personal Core (${cnt}x)"
                 isShow6 && sheetPairWeights.containsKey(pair) -> "Frontier Core"
+                gblCoreWeights.containsKey(pair) && (gblCoreWeights[pair] ?: 0.0) > 0.0 ->
+                    "ELO Pocket Core${dist.gblLogEloRangeLabel?.let { " ($it)" } ?: ""}"
                 synScore >= 85 -> "Synergy Core"
                 else -> "Meta Core"
             }
@@ -7828,10 +8318,11 @@ internal fun OverlayService.Companion.predictOpponentBacklineStatic(
     val teamSig = myTeamSlots.joinToString(";") {
         "${it.name}|${it.fastMove}|${it.chargedMove1}|${it.chargedMove2}|${it.cp}|${it.ivs}|${(it.plusMoveLevel ?: 4).coerceIn(0, 4)}"
     }
+    val gblBlendForPred = if (!isShow6) resolveGaussianBlendedGblSnapshotStatic(normLeague, activeCurrentUserElo) else null
     val blendParamsSig = if (isShow6) {
         "s6:$activeShow6MetaLogWeightPct:$activeShow6MetaDecayFactor:$activeShow6UsageWeightPct:$bfCoresCount"
     } else {
-        "gbl:$activeGblMetaLogWeightPct:$activeGblMetaDecayFactor:$activeLimitedStdBlendPctGbl:$activeLimitedStdDecayGbl"
+        "gbl:$activeGblMetaLogWeightPct:$activeGblMetaDecayFactor:$activeLimitedStdBlendPctGbl:$activeLimitedStdDecayGbl:${gblBlendForPred?.newestCapturedAtMs ?: 0L}:${gblBlendForPred?.eloRangeLabel ?: "none"}"
     }
     val cacheKey = buildString(320) {
         append(normLeague).append('|')
@@ -7955,6 +8446,17 @@ internal fun OverlayService.Companion.predictOpponentBacklineStatic(
                 lgCoModel.byPair[pairK]?.firstOrNull { FormResolver.extractBaseSpecies(it.sp).lowercase() == candBase }?.let { pe ->
                     corePartnerBoost += pe.w * 11.0
                 }
+            }
+        }
+        if (gblBlendForPred != null && cleanRevealed.isNotEmpty() && dist.gblLogWeightPct > 0) {
+            val leadBase = FormResolver.extractBaseSpecies(cleanRevealed[0]).lowercase()
+            val gblLeadBoost = gblBlendForPred.leadBackPairs
+                .firstOrNull {
+                    FormResolver.extractBaseSpecies(it.lead).lowercase() == leadBase &&
+                        FormResolver.extractBaseSpecies(it.back).lowercase() == candBase
+                }?.share ?: 0.0
+            if (gblLeadBoost > 0.0) {
+                corePartnerBoost += gblLeadBoost * (dist.gblLogWeightPct / 22.0) * 14.0
             }
         }
 
@@ -9485,7 +9987,7 @@ internal fun OverlayService.Companion.computeRoleWeightedTop100MetaStatic(
 
     val nMatches = sortedLogs.size
     val lambda = activeGblMetaDecayFactor.toDouble().coerceIn(0.0, 0.25)
-    val maxLogW = (activeGblMetaLogWeightPct.coerceIn(0, 100)) / 100.0
+    val maxLogW = (activeGblMetaLogWeightPct.coerceIn(50, 75)) / 100.0
     val isLimCup = isLimitedCupFormatStatic(normLeague)
     val stdLogsForCup = if (isLimCup) resolveCachedSameCpStandardLogsForCupStatic(normLeague) else emptyList()
 
@@ -9566,39 +10068,67 @@ internal fun OverlayService.Companion.computeRoleWeightedTop100MetaStatic(
     val crowdField = LinkedHashMap<String, Double>()
     if (hasValidCrowd && effCrowd != null) {
         for ((sp, sh) in effCrowd.fieldShares) {
-            val canon = crowdByBaseOrLower[sp.lowercase()] ?: sp
+            val canon = crowdByBaseOrLower[sp.lowercase()] ?: canonicalizeMetaPokemonNameStatic(sp).ifBlank { sp }
             crowdField[canon] = (crowdField[canon] ?: 0.0) + sh
         }
         for ((sp, sh) in effCrowd.leadShares) {
-            val canon = crowdByBaseOrLower[sp.lowercase()] ?: sp
+            val canon = crowdByBaseOrLower[sp.lowercase()] ?: canonicalizeMetaPokemonNameStatic(sp).ifBlank { sp }
             crowdLead[canon] = (crowdLead[canon] ?: 0.0) + sh
         }
         for ((sp, sh) in effCrowd.backShares) {
-            val canon = crowdByBaseOrLower[sp.lowercase()] ?: sp
+            val canon = crowdByBaseOrLower[sp.lowercase()] ?: canonicalizeMetaPokemonNameStatic(sp).ifBlank { sp }
             crowdSwap[canon] = (crowdSwap[canon] ?: 0.0) + sh
             crowdCloser[canon] = (crowdCloser[canon] ?: 0.0) + sh
         }
     }
 
-    val rawWHist = if (nMatches > 0) maxLogW * min(1.0, nMatches.toDouble() / 50.0) else 0.0
-    val remAfterHist = (1.0 - rawWHist).coerceAtLeast(0.0)
+    val gblBlend = resolveGaussianBlendedGblSnapshotStatic(normLeague, activeCurrentUserElo)
+    val hasValidGbl = gblBlend != null && gblBlend.effectiveSampleSize > 0 && gblBlend.fieldShares.isNotEmpty()
+    val gblLead = LinkedHashMap<String, Double>()
+    val gblSwap = LinkedHashMap<String, Double>()
+    val gblCloser = LinkedHashMap<String, Double>()
+    val gblField = LinkedHashMap<String, Double>()
+    if (hasValidGbl && gblBlend != null) {
+        for ((sp, sh) in gblBlend.fieldShares) {
+            val canon = crowdByBaseOrLower[sp.lowercase()] ?: canonicalizeMetaPokemonNameStatic(sp).ifBlank { sp }
+            gblField[canon] = (gblField[canon] ?: 0.0) + sh
+        }
+        for ((sp, sh) in gblBlend.leadShares) {
+            val canon = crowdByBaseOrLower[sp.lowercase()] ?: canonicalizeMetaPokemonNameStatic(sp).ifBlank { sp }
+            gblLead[canon] = (gblLead[canon] ?: 0.0) + sh
+        }
+        for ((sp, sh) in gblBlend.backShares) {
+            val canon = crowdByBaseOrLower[sp.lowercase()] ?: canonicalizeMetaPokemonNameStatic(sp).ifBlank { sp }
+            gblSwap[canon] = (gblSwap[canon] ?: 0.0) + sh
+            gblCloser[canon] = (gblCloser[canon] ?: 0.0) + sh
+        }
+    }
+
     val stdBlendMaxW = (activeLimitedStdBlendPctGbl.coerceIn(0, 100)) / 100.0
     val stdDecayBeta = activeLimitedStdDecayGbl.toDouble().coerceIn(0.01, 0.30)
     val rawWStd = if (isLimCup && sumSF > 0.0) {
-        min(remAfterHist, stdBlendMaxW * kotlin.math.exp(-stdDecayBeta * nMatches.toDouble()))
+        stdBlendMaxW * exp(-stdDecayBeta * nMatches.toDouble())
     } else 0.0
-    val remAfterStd = (remAfterHist - rawWStd).coerceAtLeast(0.0)
-    val rawWCrowd = if (hasValidCrowd && effCrowd != null) {
-        remAfterStd * (0.65 * min(1.0, effCrowd.effectiveSampleSize / 80.0)).coerceIn(0.0, 0.65)
-    } else 0.0
-    val rawWMeta = (remAfterStd - rawWCrowd).coerceAtLeast(0.0)
-    val sumWeights = (rawWHist + rawWStd + rawWCrowd + rawWMeta).takeIf { it > 0.0 } ?: 1.0
-    val wHist = rawWHist / sumWeights
-    val wStd = rawWStd / sumWeights
-    val wCrowd = rawWCrowd / sumWeights
-    val wMeta = rawWMeta / sumWeights
 
-    val allSpecies = (top100Species + histField.keys + histLead.keys + stdField.keys + crowdField.keys + crowdLead.keys).distinct()
+    val tiers = compute4TierMetaWeightsStatic(
+        nPersonal = nMatches,
+        personalCapMax = maxLogW,
+        hasGblSnapshot = hasValidGbl,
+        nGblSample = gblBlend?.effectiveSampleSize ?: 0,
+        gblAgeHours = gblBlend?.ageHours ?: 0.0,
+        hasSilphCrowd = hasValidCrowd,
+        nSilphEffective = effCrowd?.effectiveSampleSize ?: 0.0,
+        limitedStdRawW = rawWStd,
+        isShow6 = false
+    )
+    val wHist = tiers.wPersonal
+    val wStd = tiers.wStdCup
+    val wGblLog = tiers.wGblLog
+    val wCrowd = tiers.wSilphCrowd
+    val wMeta = tiers.wPvPoke
+
+    val allSpecies = (top100Species + histField.keys + histLead.keys + stdField.keys +
+        gblField.keys + gblLead.keys + crowdField.keys + crowdLead.keys).distinct()
 
     fun blendRoleMap(
         synMap: Map<String, Double>,
@@ -9606,6 +10136,7 @@ internal fun OverlayService.Companion.computeRoleWeightedTop100MetaStatic(
         hSum: Double,
         sMap: Map<String, Double>,
         sSum: Double,
+        gMap: Map<String, Double>,
         cMap: Map<String, Double>
     ): Map<String, Double> {
         val out = LinkedHashMap<String, Double>()
@@ -9622,12 +10153,17 @@ internal fun OverlayService.Companion.computeRoleWeightedTop100MetaStatic(
                 sumSF > 0.0 -> (stdField[sp] ?: 0.0) / sumSF
                 else -> mP
             }
+            val gP = when {
+                !hasValidGbl -> mP
+                gMap.isNotEmpty() -> gMap[sp] ?: 0.0
+                else -> gblField[sp] ?: 0.0
+            }
             val cP = when {
                 !hasValidCrowd -> mP
                 cMap.isNotEmpty() -> cMap[sp] ?: 0.0
                 else -> crowdField[sp] ?: 0.0
             }
-            val v = wHist * hP + wStd * sP + wCrowd * cP + wMeta * mP
+            val v = wHist * hP + wStd * sP + wGblLog * gP + wCrowd * cP + wMeta * mP
             if (v > 0.0) {
                 out[sp] = v
                 total += v
@@ -9637,10 +10173,10 @@ internal fun OverlayService.Companion.computeRoleWeightedTop100MetaStatic(
         return out.mapValues { it.value / denom }
     }
 
-    val leadWeights = blendRoleMap(pSynL, histLead, sumHL, stdLead, sumSL, crowdLead)
-    val swapWeights = blendRoleMap(pSynS, histSwap, sumHS, stdSwap, sumSS, crowdSwap)
-    val closerWeights = blendRoleMap(pSynC, histCloser, sumHC, stdCloser, sumSC, crowdCloser)
-    val fieldWeights = blendRoleMap(pSynF, histField, sumHF, stdField, sumSF, crowdField)
+    val leadWeights = blendRoleMap(pSynL, histLead, sumHL, stdLead, sumSL, gblLead, crowdLead)
+    val swapWeights = blendRoleMap(pSynS, histSwap, sumHS, stdSwap, sumSS, gblSwap, crowdSwap)
+    val closerWeights = blendRoleMap(pSynC, histCloser, sumHC, stdCloser, sumSC, gblCloser, crowdCloser)
+    val fieldWeights = blendRoleMap(pSynF, histField, sumHF, stdField, sumSF, gblField, crowdField)
 
     val sortedField = fieldWeights.entries.sortedByDescending { it.value }.map { it.key }
     val top50Threats = sortedField.take(50).ifEmpty { top100Species.take(50) }
@@ -9670,6 +10206,10 @@ internal fun OverlayService.Companion.computeRoleWeightedTop100MetaStatic(
     }
     val top25MetaList = top50MetaList.take(25)
 
+    val pvPct = (wMeta * 100.0).roundToInt()
+    val gblPct = (wGblLog * 100.0).roundToInt()
+    val crowdPct = (wCrowd * 100.0).roundToInt()
+
     return RoleWeightedTop100MetaDist(
         leadWeights = leadWeights,
         swapWeights = swapWeights,
@@ -9681,8 +10221,15 @@ internal fun OverlayService.Companion.computeRoleWeightedTop100MetaStatic(
         top50MetaList = top50MetaList,
         top100Species = top100Species,
         wHistPct = (wHist * 100.0).roundToInt(),
-        wMetaPct = ((wMeta + wCrowd) * 100.0).roundToInt(),
-        seasonMatchCount = nMatches
+        wMetaPct = ((wMeta + wCrowd + wGblLog) * 100.0).roundToInt(),
+        seasonMatchCount = nMatches,
+        wCrowdPct = crowdPct,
+        crowdMatchCount = if (hasValidCrowd) (effCrowd?.totalRows ?: 0) else 0,
+        crowdTargetElo = effCrowd?.eloBucket,
+        wGblLogPct = gblPct,
+        gblLogSampleCount = if (hasValidGbl) (gblBlend?.effectiveSampleSize ?: 0) else 0,
+        gblLogEloRangeLabel = if (hasValidGbl) gblBlend?.eloRangeLabel else null,
+        wPvPokePct = pvPct
     )
 }
 
@@ -10674,7 +11221,18 @@ internal fun OverlayService.Companion.generateAntiMetaTeamOptionsStatic(
         top25MetaNames = roleMeta.top25Threats,
         top25MetaList = roleMeta.top25MetaList,
         top50MetaList = roleMeta.top50MetaList,
-        metaSummaryLabel = "Top-100 Flattened Role-Weighted Synthetic Meta (${roleMeta.wMetaPct}% PvPoke Role Meta / ${roleMeta.wHistPct}% Season Logs • Auditing Top $targetAuditTotal Threats)",
+        metaSummaryLabel = buildString {
+            append("4-Tier Meta (${roleMeta.wHistPct}% Personal")
+            if (roleMeta.wGblLogPct > 0) {
+                val rangeTag = roleMeta.gblLogEloRangeLabel?.let { " $it" } ?: ""
+                append(" / ${roleMeta.wGblLogPct}% GO Battle Log$rangeTag")
+            }
+            if (roleMeta.wCrowdPct > 0 && roleMeta.crowdMatchCount > 0) {
+                val eloTag = roleMeta.crowdTargetElo?.let { " ELO $it" } ?: ""
+                append(" / ${roleMeta.wCrowdPct}% SilphScope$eloTag")
+            }
+            append(" / ${roleMeta.wPvPokePct}% PvPoke • Auditing Top $targetAuditTotal Threats)")
+        },
         elapsedMs = elapsed
     )
 }

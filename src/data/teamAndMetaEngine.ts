@@ -12,6 +12,50 @@ export interface BlendedSeasonMetaDistribution {
   crowdWeightPct?: number;
   crowdMatchCount?: number;
   crowdTargetElo?: number | null;
+  gblLogWeightPct?: number;
+  gblLogSampleCount?: number;
+  gblLogEloRangeLabel?: string | null;
+  gblLogAgeHours?: number | null;
+  pvpokeWeightPct?: number;
+  stdCupWeightPct?: number;
+}
+
+export interface GoBattleLogCorePairWeb {
+  a: string;
+  b: string;
+  share: number;
+}
+
+export interface GoBattleLogLeadBackPairWeb {
+  lead: string;
+  back: string;
+  share: number;
+}
+
+export interface GoBattleLogMetaSnapshotWeb {
+  league: string;
+  cupKey: string;
+  eloBucket: string;
+  minElo: number;
+  maxElo: number;
+  capturedAtMs: number;
+  newestBattleMs?: number;
+  sampleSizeEstimate: number;
+  leadShares: Record<string, number>;
+  backShares: Record<string, number>;
+  fieldShares: Record<string, number>;
+  corePairs?: GoBattleLogCorePairWeb[];
+  leadBackPairs?: GoBattleLogLeadBackPairWeb[];
+  sourceMethod?: string;
+  deleted?: boolean;
+}
+
+export interface FourTierMetaWeightsWeb {
+  wPersonal: number;
+  wStdCup: number;
+  wGblLog: number;
+  wSilphCrowd: number;
+  wPvPoke: number;
 }
 
 export interface CrowdSpeciesMoveEntry {
@@ -55,6 +99,135 @@ export interface BlendedSpeciesMovesetProfileWeb {
 export const CURRENT_USER_ELO_STORAGE_KEY = "gbl_current_user_elo";
 export const USER_SETTINGS_UPDATED_AT_STORAGE_KEY = "gbl_user_settings_updated_at";
 export const CROWD_ELO_META_CACHE_STORAGE_KEY = "gbl_crowd_elo_meta_cache_v1";
+export const GOBATTLELOG_META_CACHE_STORAGE_KEY = "gbl_gobattlelog_elo_meta_cache_v1";
+export const EXTERNAL_META_UPDATED_AT_STORAGE_KEY = "gbl_external_meta_updated_at_v1";
+export const META_CAP_MIGRATED_V911_STORAGE_KEY = "gbl_meta_cap_migrated_v911";
+export const DEFAULT_PERSONAL_META_CAP_PCT = 58;
+
+export function getResolvedPersonalMetaCapPctWeb(): number {
+  let cap = DEFAULT_PERSONAL_META_CAP_PCT;
+  try {
+    if (typeof localStorage !== "undefined") {
+      if (localStorage.getItem(META_CAP_MIGRATED_V911_STORAGE_KEY) !== "1") {
+        const raw = localStorage.getItem("gbl_meta_log_weight_cap_pct");
+        const parsed = raw !== null && raw !== "" ? Number(raw) : NaN;
+        const migrated =
+          Number.isNaN(parsed) || parsed === 70
+            ? DEFAULT_PERSONAL_META_CAP_PCT
+            : Math.min(75, Math.max(50, Math.round(parsed)));
+        localStorage.setItem("gbl_meta_log_weight_cap_pct", String(migrated));
+        localStorage.setItem(META_CAP_MIGRATED_V911_STORAGE_KEY, "1");
+        return migrated;
+      }
+      const saved = Number(localStorage.getItem("gbl_meta_log_weight_cap_pct"));
+      if (!Number.isNaN(saved) && saved > 0) {
+        cap = Math.min(75, Math.max(50, Math.round(saved)));
+      }
+    }
+  } catch {}
+  return cap;
+}
+
+export function getExternalMetaUpdatedAtWeb(): number {
+  try {
+    if (typeof localStorage === "undefined") return 0;
+    return Math.max(0, Number(localStorage.getItem(EXTERNAL_META_UPDATED_AT_STORAGE_KEY) || "0") || 0);
+  } catch {
+    return 0;
+  }
+}
+
+export function getStoredGoBattleLogSnapshotsWeb(): Record<string, GoBattleLogMetaSnapshotWeb> {
+  try {
+    if (typeof localStorage === "undefined") return {};
+    const raw = localStorage.getItem(GOBATTLELOG_META_CACHE_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, GoBattleLogMetaSnapshotWeb>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+export function clearAntiMetaResultCacheWeb(): void {
+  ANTI_META_RESULT_CACHE.clear();
+}
+
+export function saveGoBattleLogSnapshotsWeb(
+  incomingMap: Record<string, GoBattleLogMetaSnapshotWeb>,
+  opts?: { touchUpdatedAt?: boolean; explicitUpdatedAtMs?: number; replaceAll?: boolean }
+): Record<string, GoBattleLogMetaSnapshotWeb> {
+  const base: Record<string, GoBattleLogMetaSnapshotWeb> = opts?.replaceAll ? {} : getStoredGoBattleLogSnapshotsWeb();
+  for (const [k, inc] of Object.entries(incomingMap || {})) {
+    if (!k || !inc || typeof inc !== "object") continue;
+    const cur = base[k];
+    if (!cur || (Number(inc.capturedAtMs) || 0) >= (Number(cur.capturedAtMs) || 0)) {
+      base[k] = inc;
+    }
+  }
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(GOBATTLELOG_META_CACHE_STORAGE_KEY, JSON.stringify(base));
+      if (opts?.touchUpdatedAt !== false) {
+        const nextUpd = opts?.explicitUpdatedAtMs || Date.now();
+        localStorage.setItem(EXTERNAL_META_UPDATED_AT_STORAGE_KEY, String(nextUpd));
+      }
+    }
+  } catch {}
+  ANTI_META_RESULT_CACHE.clear();
+  return base;
+}
+
+export function clearGoBattleLogSnapshotsWeb(): Record<string, GoBattleLogMetaSnapshotWeb> {
+  const existing = getStoredGoBattleLogSnapshotsWeb();
+  const nowMs = Date.now();
+  const tombstoned: Record<string, GoBattleLogMetaSnapshotWeb> = {};
+  for (const [k, snap] of Object.entries(existing)) {
+    tombstoned[k] = {
+      league: snap.league,
+      cupKey: snap.cupKey,
+      eloBucket: snap.eloBucket,
+      minElo: snap.minElo,
+      maxElo: snap.maxElo,
+      capturedAtMs: Math.max(nowMs, (Number(snap.capturedAtMs) || 0) + 1),
+      sampleSizeEstimate: 0,
+      leadShares: {},
+      backShares: {},
+      fieldShares: {},
+      corePairs: [],
+      leadBackPairs: [],
+      deleted: true
+    };
+  }
+  return saveGoBattleLogSnapshotsWeb(tombstoned, { replaceAll: true, explicitUpdatedAtMs: nowMs });
+}
+
+export function getCachedGblRankedEloSpanForLeagueWeb(league: string): [number, number] | null {
+  const normLeague = normalizeLeagueName(league);
+  const all = Object.values(getStoredGoBattleLogSnapshotsWeb()).filter(
+    (s) => !s.deleted && s.sampleSizeEstimate > 0 && normalizeLeagueName(s.league) === normLeague && s.maxElo > 0
+  );
+  if (all.length === 0) return null;
+  let minE = Infinity;
+  let maxE = 0;
+  for (const s of all) {
+    if (s.minElo < minE) minE = s.minElo;
+    if (s.maxElo > maxE) maxE = s.maxElo;
+  }
+  return Number.isFinite(minE) && maxE > 0 ? [minE, maxE] : null;
+}
+
+export function getGblSnapshotSignatureWeb(normLeague: string, userElo?: number | null): string {
+  const all = Object.values(getStoredGoBattleLogSnapshotsWeb()).filter(
+    (s) => !s.deleted && normalizeLeagueName(s.league) === normLeague
+  );
+  if (all.length === 0) return `0|${userElo ?? "unranked"}`;
+  const maxCap = all.reduce((m, s) => Math.max(m, Number(s.capturedAtMs) || 0), 0);
+  const totN = all.reduce((m, s) => m + (Number(s.sampleSizeEstimate) || 0), 0);
+  return `${all.length}:${maxCap}:${totN}:${userElo ?? "unranked"}`;
+}
 
 const CROWD_META_MEMORY_CACHE = new Map<string, CrowdEloMetaSnapshotWeb>();
 const CROWD_META_FETCH_TIMESTAMPS = new Map<string, number>();
@@ -273,9 +446,10 @@ export function resolveBlendedSpeciesMoveset(
       const fastTotal = Number(crowdEntry.fastTotalWeight) || 0;
       if (fastTotal > 0 && crowdEntry.fast) {
         const cwFast = Math.min(8.0, 2.0 * (fastTotal / 20.0));
-        for (const [fm, share] of Object.entries(crowdEntry.fast)) {
-          const s = Number(share) || 0;
-          if (s <= 0) continue;
+        for (const [fm, rawW] of Object.entries(crowdEntry.fast)) {
+          const w = Number(rawW) || 0;
+          if (w <= 0) continue;
+          const s = Math.min(1, Math.max(0, w / fastTotal));
           const canonF = legalFastCanon.get(fm.trim().toLowerCase()) || fm.trim();
           fastWeights.set(canonF, (fastWeights.get(canonF) || 0) + cwFast * s);
         }
@@ -283,9 +457,10 @@ export function resolveBlendedSpeciesMoveset(
       const cTotal = Number(crowdEntry.chargedTotalWeight) || 0;
       if (cTotal > 0 && crowdEntry.charged) {
         const cwCharged = Math.min(8.0, 2.0 * (cTotal / 20.0));
-        for (const [cm, share] of Object.entries(crowdEntry.charged)) {
-          const s = Number(share) || 0;
-          if (s <= 0) continue;
+        for (const [cm, rawW] of Object.entries(crowdEntry.charged)) {
+          const w = Number(rawW) || 0;
+          if (w <= 0) continue;
+          const s = Math.min(1, Math.max(0, w / cTotal));
           if (plusMove && cm.trim().toLowerCase() === plusMove.toLowerCase()) continue;
           const canonC = legalChargedCanon.get(cm.trim().toLowerCase()) || cm.trim();
           chargedWeights.set(canonC, (chargedWeights.get(canonC) || 0) + cwCharged * s);
@@ -1555,21 +1730,128 @@ export function getLeagueTopMetaSpeciesNames(
   return names.slice(0, maxCount);
 }
 
+const CANONICAL_SPECIES_ALIAS_MAP_WEB: Record<string, string> = {
+  "ho_oh": "Ho-Oh",
+  "kommo_o": "Kommo-o",
+  "hakamo_o": "Hakamo-o",
+  "jangmo_o": "Jangmo-o",
+  "porygon_z": "Porygon-Z",
+  "porygon2": "Porygon2",
+  "mr_mime": "Mr. Mime",
+  "mr_rime": "Mr. Rime",
+  "mime_jr": "Mime Jr.",
+  "tapu_fini": "Tapu Fini",
+  "tapu_bulu": "Tapu Bulu",
+  "tapu_koko": "Tapu Koko",
+  "tapu_lele": "Tapu Lele",
+  "zamazenta (crowned shield)": "Zamazenta (Crowned Shield)",
+  "zamazenta_crowned_shield": "Zamazenta (Crowned Shield)",
+  "zacian (crowned sword)": "Zacian (Crowned Sword)",
+  "zacian_crowned_sword": "Zacian (Crowned Sword)",
+  "zygarde (complete forme)": "Zygarde (Complete)",
+  "zygarde (complete)": "Zygarde (Complete)",
+  "zygarde_complete": "Zygarde (Complete)",
+  "keldeo": "Keldeo (Resolute)",
+  "keldeo_ordinary": "Keldeo (Ordinary)",
+  "keldeo_resolute": "Keldeo (Resolute)",
+  "palkia_origin": "Palkia (Origin)",
+  "dialga_origin": "Dialga (Origin)",
+  "giratina_origin": "Giratina (Origin)",
+  "giratina_altered": "Giratina (Altered)",
+  "kyurem_white": "Kyurem (White)",
+  "kyurem_black": "Kyurem (Black)",
+  "necrozma_dusk_mane": "Necrozma (Dusk Mane)",
+  "necrozma_dawn_wings": "Necrozma (Dawn Wings)",
+  "landorus_therian": "Landorus (Therian)",
+  "landorus_incarnate": "Landorus (Incarnate)",
+  "thundurus_therian": "Thundurus (Therian)",
+  "thundurus_incarnate": "Thundurus (Incarnate)",
+  "tornadus_therian": "Tornadus (Therian)",
+  "tornadus_incarnate": "Tornadus (Incarnate)",
+  "enamorus_incarnate": "Enamorus (Incarnate)",
+  "enamorus_therian": "Enamorus (Therian)",
+  "urshifu_rapid_strike": "Urshifu (Rapid Strike)",
+  "urshifu_single_strike": "Urshifu (Single Strike)",
+  "meloetta_aria": "Meloetta (Aria)",
+  "deoxys_defense": "Deoxys (Defense)",
+  "deoxys_attack": "Deoxys (Attack)",
+  "deoxys_speed": "Deoxys (Speed)",
+  "deoxys_normal": "Deoxys (Normal)",
+  "morpeko_full_belly": "Morpeko",
+  "morpeko (full belly)": "Morpeko",
+  "oinkologne_female": "Oinkologne (Female)",
+  "oinkologne_male": "Oinkologne",
+  "gastrodon_east": "Gastrodon",
+  "gastrodon_west": "Gastrodon",
+  "lycanroc_midnight": "Lycanroc (Midnight)",
+  "lycanroc_midday": "Lycanroc (Midday)",
+  "lycanroc_dusk": "Lycanroc (Dusk)",
+  "wormadam_trash": "Wormadam (Trash)",
+  "wormadam_sandy": "Wormadam (Sandy)",
+  "wormadam_plant": "Wormadam (Plant)",
+  "castform_sunny": "Castform (Sunny)",
+  "castform_rainy": "Castform (Rainy)",
+  "castform_snowy": "Castform (Snowy)",
+  "cherrim_sunshine": "Cherrim (Sunshine)",
+  "cherrim_overcast": "Cherrim (Overcast)",
+  "oricorio_pom_pom": "Oricorio (Pom-Pom)",
+  "oricorio_baile": "Oricorio (Baile)",
+  "oricorio_pau": "Oricorio (Pa'u)",
+  "oricorio_sensu": "Oricorio (Sensu)",
+  "toxtricity_amped": "Toxtricity",
+  "toxtricity_low_key": "Toxtricity"
+};
+
+const REGIONAL_SUFFIX_MAP_WEB: Record<string, string> = {
+  alolan: "Alolan",
+  alola: "Alolan",
+  galarian: "Galarian",
+  galar: "Galarian",
+  hisuian: "Hisuian",
+  hisui: "Hisuian",
+  paldean: "Paldean",
+  paldea: "Paldean"
+};
+
 export function canonicalizeMetaPokemonName(rawName: string): string {
   const trimmed = (rawName || "").trim();
-  if (!trimmed || trimmed.toLowerCase() === "unknown" || trimmed.toLowerCase() === "waiting...") {
+  if (!trimmed || trimmed.toLowerCase() === "unknown" || trimmed.toLowerCase() === "waiting..." || trimmed === "?") {
     return "";
   }
-  const isShadow = /^Shadow\s+/i.test(trimmed) || /\(Shadow\)/i.test(trimmed);
-  const rawClean = trimmed.replace(/^Shadow\s+/i, "").replace(/\s*\(Shadow\)/i, "").trim();
-  const aliasMap: Record<string, string> = {
-    "zamazenta (crowned shield)": "Zamazenta (Crowned)",
-    "zacian (crowned sword)": "Zacian (Crowned)",
-    "zygarde (complete forme)": "Zygarde",
-    "zygarde (complete)": "Zygarde",
-    "keldeo": "Keldeo (Resolute)"
-  };
-  const clean = aliasMap[rawClean.toLowerCase()] || rawClean;
+  const isShadow = /^Shadow\s+/i.test(trimmed) || /\(Shadow\)/i.test(trimmed) || /_shadow$/i.test(trimmed);
+  let rawClean = trimmed
+    .replace(/^Shadow\s+/i, "")
+    .replace(/\s*\(Shadow\)/i, "")
+    .replace(/_shadow$/i, "")
+    .trim();
+  if (!rawClean) return "";
+
+  const lower = rawClean.toLowerCase();
+  if (CANONICAL_SPECIES_ALIAS_MAP_WEB[lower]) {
+    rawClean = CANONICAL_SPECIES_ALIAS_MAP_WEB[lower];
+  } else {
+    const bySid = Object.values(POKEMON_DATABASE).find(
+      (p) => p.speciesId?.toLowerCase() === lower || p.speciesId?.toLowerCase() === `${lower}_shadow`
+    );
+    if (bySid) {
+      rawClean = bySid.name.replace(/^Shadow\s+/i, "").trim();
+    } else if (rawClean.includes("_")) {
+      const parts = lower.split("_").filter(Boolean);
+      if (parts.length >= 2 && REGIONAL_SUFFIX_MAP_WEB[parts[parts.length - 1]]) {
+        const reg = REGIONAL_SUFFIX_MAP_WEB[parts[parts.length - 1]];
+        const baseTitle = parts.slice(0, -1).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+        rawClean = `${reg} ${baseTitle}`;
+      } else {
+        rawClean = parts.map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+      }
+    }
+  }
+  rawClean = rawClean.replace(/^(.+?)\s*\((Alolan|Galarian|Hisuian|Paldean)\)$/i, (_, base, reg) => {
+    const rCap = reg.charAt(0).toUpperCase() + reg.slice(1).toLowerCase();
+    return `${rCap} ${base.trim()}`;
+  });
+
+  const clean = CANONICAL_SPECIES_ALIAS_MAP_WEB[rawClean.toLowerCase()] || rawClean;
   const megaAlt = /^Mega\s+(.+?)(?:\s+([XY]))?$/i.test(clean)
     ? clean.replace(/^Mega\s+(.+?)(?:\s+([XY]))?$/i, (_, base, xy) => (xy ? `${base} (Mega ${xy.toUpperCase()})` : `${base} (Mega)`))
     : /^(.+?)\s*\(Mega(?:\s+([XY]))?\)$/i.test(clean)
@@ -1579,18 +1861,236 @@ export function canonicalizeMetaPokemonName(rawName: string): string {
     POKEMON_DATABASE[trimmed] ||
     POKEMON_DATABASE[clean] ||
     (megaAlt ? POKEMON_DATABASE[megaAlt] : undefined) ||
+    findPokemonByName(isShadow ? `Shadow ${clean}` : clean) ||
+    findPokemonByName(clean) ||
     Object.values(POKEMON_DATABASE).find(
       (p) =>
         p.name.toLowerCase() === clean.toLowerCase() ||
         (megaAlt && p.name.toLowerCase() === megaAlt.toLowerCase())
     );
   if (dbMatch) {
-    if (isShadow && !dbMatch.name.toLowerCase().startsWith("shadow ")) {
-      return `Shadow ${dbMatch.name}`;
+    const dbClean = dbMatch.name.trim();
+    if (isShadow && !dbClean.toLowerCase().startsWith("shadow ")) {
+      return `Shadow ${dbClean}`;
     }
-    return dbMatch.name;
+    return dbClean;
   }
   return isShadow ? `Shadow ${clean}` : clean;
+}
+
+export function compute4TierMetaWeights(params: {
+  nPersonal: number;
+  personalCapMax: number;
+  hasGblSnapshot: boolean;
+  nGblSample: number;
+  gblAgeHours: number;
+  hasSilphCrowd: boolean;
+  nSilphEffective: number;
+  limitedStdRawW?: number;
+  isShow6?: boolean;
+}): FourTierMetaWeightsWeb {
+  const cap = Math.min(0.75, Math.max(0.50, params.personalCapMax));
+  const wPersonal =
+    params.nPersonal > 0
+      ? params.isShow6
+        ? cap * Math.min(1.0, params.nPersonal / 50.0)
+        : cap * (1.0 - Math.exp(-Math.pow(params.nPersonal / 12.5, 1.6)))
+      : 0.0;
+
+  if (params.isShow6) {
+    const wPvPoke = Math.max(0.0, 1.0 - wPersonal);
+    return { wPersonal, wStdCup: 0, wGblLog: 0, wSilphCrowd: 0, wPvPoke };
+  }
+
+  const budgetE = Math.max(0.0, 1.0 - wPersonal - 0.10);
+  const fGbl =
+    params.hasGblSnapshot && params.nGblSample > 0
+      ? Math.exp(-Math.max(0.0, params.gblAgeHours - 24.0) / 120.0)
+      : 0.0;
+  const cGbl =
+    params.hasGblSnapshot && params.nGblSample > 0
+      ? (params.nGblSample / (params.nGblSample + 40.0)) * fGbl
+      : 0.0;
+  const uGbl = 0.78 * cGbl;
+
+  const cSilph =
+    params.hasSilphCrowd && params.nSilphEffective > 0
+      ? params.nSilphEffective / (params.nSilphEffective + 200.0)
+      : 0.0;
+  const uSilph = (uGbl > 0 ? 0.55 : 0.80) * cSilph;
+
+  const uMid = uGbl + uSilph;
+  const scaleMid = uMid > 0.88 ? 0.88 / uMid : 1.0;
+  let wGbl = budgetE * uGbl * scaleMid;
+  let wSilph = budgetE * uSilph * scaleMid;
+  let wPvPoke = Math.max(0.0, 1.0 - wPersonal - wGbl - wSilph);
+
+  let wStdCup = 0.0;
+  const limRaw = params.limitedStdRawW || 0;
+  if (limRaw > 0) {
+    const nonPersonal = Math.max(0.0, 1.0 - wPersonal);
+    if (nonPersonal > 0) {
+      wStdCup = Math.min(limRaw, nonPersonal * 0.65);
+      const shrink = Math.min(1.0, Math.max(0.0, (nonPersonal - wStdCup) / nonPersonal));
+      wGbl *= shrink;
+      wSilph *= shrink;
+      wPvPoke *= shrink;
+    }
+  }
+
+  const tot = wPersonal + wStdCup + wGbl + wSilph + wPvPoke || 1.0;
+  return {
+    wPersonal: wPersonal / tot,
+    wStdCup: wStdCup / tot,
+    wGblLog: wGbl / tot,
+    wSilphCrowd: wSilph / tot,
+    wPvPoke: wPvPoke / tot
+  };
+}
+
+export interface BlendedGblSnapshotWeb {
+  normLeague: string;
+  eloRangeLabel: string;
+  effectiveSampleSize: number;
+  newestCapturedAtMs: number;
+  ageHours: number;
+  leadShares: Map<string, number>;
+  backShares: Map<string, number>;
+  fieldShares: Map<string, number>;
+  corePairs: GoBattleLogCorePairWeb[];
+  leadBackPairs: GoBattleLogLeadBackPairWeb[];
+}
+
+export function resolveGaussianBlendedGblSnapshotWeb(
+  normLeague: string,
+  userElo?: number | null,
+  nowMs: number = Date.now()
+): BlendedGblSnapshotWeb | null {
+  const all = Object.values(getStoredGoBattleLogSnapshotsWeb()).filter(
+    (s) =>
+      s &&
+      !s.deleted &&
+      (Number(s.sampleSizeEstimate) || 0) > 0 &&
+      s.fieldShares &&
+      Object.keys(s.fieldShares).length > 0 &&
+      normalizeLeagueName(s.league) === normLeague
+  );
+  if (all.length === 0) return null;
+
+  const cleanElo = sanitizeUserEloWeb(userElo ?? getCurrentUserEloWeb());
+  let chosen: Array<{ snap: GoBattleLogMetaSnapshotWeb; w: number }> = [];
+  if (cleanElo !== null) {
+    const ranked = all.filter((s) => String(s.eloBucket).toLowerCase() !== "unranked" && Number(s.maxElo) > 0);
+    const inWin = ranked.filter((s) => Number(s.maxElo) >= cleanElo - 150 && Number(s.minElo) <= cleanElo + 150);
+    const widened =
+      inWin.length > 0
+        ? inWin
+        : ranked.filter((s) => Number(s.maxElo) >= cleanElo - 300 && Number(s.minElo) <= cleanElo + 300);
+    if (widened.length > 0) {
+      chosen = widened.map((snap) => {
+        const center = (Number(snap.minElo) + Number(snap.maxElo)) * 0.5;
+        const gW =
+          Math.exp(-0.5 * Math.pow((center - cleanElo) / 100.0, 2)) *
+          Math.min(1.0, (Number(snap.sampleSizeEstimate) || 0) / 40.0);
+        return { snap, w: Math.max(0.05, gW) };
+      });
+    }
+  }
+  if (chosen.length === 0) {
+    chosen = all
+      .filter((s) => String(s.eloBucket).toLowerCase() === "unranked" || Number(s.maxElo) === 0)
+      .map((snap) => ({ snap, w: 1.0 }));
+  }
+  if (chosen.length === 0) return null;
+
+  const leadAcc = new Map<string, number>();
+  const backAcc = new Map<string, number>();
+  const fieldAcc = new Map<string, number>();
+  const coreAcc = new Map<string, { a: string; b: string; w: number }>();
+  const lbAcc = new Map<string, { lead: string; back: string; w: number }>();
+  let totalW = 0;
+  let totalN = 0;
+  let newestMs = 0;
+  let minB = Infinity;
+  let maxB = 0;
+  let unrankedOnly = true;
+
+  for (const { snap, w } of chosen) {
+    if (w <= 0) continue;
+    totalW += w;
+    totalN += Number(snap.sampleSizeEstimate) || 0;
+    if ((Number(snap.capturedAtMs) || 0) > newestMs) newestMs = Number(snap.capturedAtMs) || 0;
+    if (String(snap.eloBucket).toLowerCase() !== "unranked" && Number(snap.maxElo) > 0) {
+      unrankedOnly = false;
+      if (Number(snap.minElo) < minB) minB = Number(snap.minElo);
+      if (Number(snap.maxElo) > maxB) maxB = Number(snap.maxElo);
+    }
+    for (const [sp, sh] of Object.entries(snap.leadShares || {})) {
+      const c = canonicalizeMetaPokemonName(sp) || sp.trim();
+      const v = Number(sh) || 0;
+      if (c && v > 0) leadAcc.set(c, (leadAcc.get(c) || 0) + w * v);
+    }
+    for (const [sp, sh] of Object.entries(snap.backShares || {})) {
+      const c = canonicalizeMetaPokemonName(sp) || sp.trim();
+      const v = Number(sh) || 0;
+      if (c && v > 0) backAcc.set(c, (backAcc.get(c) || 0) + w * v);
+    }
+    for (const [sp, sh] of Object.entries(snap.fieldShares || {})) {
+      const c = canonicalizeMetaPokemonName(sp) || sp.trim();
+      const v = Number(sh) || 0;
+      if (c && v > 0) fieldAcc.set(c, (fieldAcc.get(c) || 0) + w * v);
+    }
+    for (const cp of snap.corePairs || []) {
+      const a = canonicalizeMetaPokemonName(cp.a) || cp.a.trim();
+      const b = canonicalizeMetaPokemonName(cp.b) || cp.b.trim();
+      const sh = Number(cp.share) || 0;
+      if (a && b && sh > 0) {
+        const [p1, p2] = a.localeCompare(b) <= 0 ? [a, b] : [b, a];
+        const k = `${p1}|${p2}`;
+        const prev = coreAcc.get(k);
+        coreAcc.set(k, { a: p1, b: p2, w: (prev?.w || 0) + w * sh });
+      }
+    }
+    for (const lb of snap.leadBackPairs || []) {
+      const l = canonicalizeMetaPokemonName(lb.lead) || lb.lead.trim();
+      const b = canonicalizeMetaPokemonName(lb.back) || lb.back.trim();
+      const sh = Number(lb.share) || 0;
+      if (l && b && sh > 0) {
+        const k = `${l}->${b}`;
+        const prev = lbAcc.get(k);
+        lbAcc.set(k, { lead: l, back: b, w: (prev?.w || 0) + w * sh });
+      }
+    }
+  }
+  if (fieldAcc.size === 0 || totalW <= 0) return null;
+
+  const normMap = (m: Map<string, number>): Map<string, number> => {
+    let s = 0;
+    for (const v of m.values()) s += v;
+    if (s <= 0) return new Map();
+    const out = new Map<string, number>();
+    for (const [k, v] of m.entries()) out.set(k, v / s);
+    return out;
+  };
+
+  return {
+    normLeague,
+    eloRangeLabel: unrankedOnly || !Number.isFinite(minB) ? "Unranked" : `${minB}–${maxB}`,
+    effectiveSampleSize: totalN,
+    newestCapturedAtMs: newestMs,
+    ageHours: newestMs > 0 ? Math.max(0, (nowMs - newestMs) / 3_600_000) : 0,
+    leadShares: normMap(leadAcc),
+    backShares: normMap(backAcc),
+    fieldShares: normMap(fieldAcc),
+    corePairs: Array.from(coreAcc.values())
+      .sort((a, b) => b.w - a.w)
+      .slice(0, 40)
+      .map((x) => ({ a: x.a, b: x.b, share: x.w / totalW })),
+    leadBackPairs: Array.from(lbAcc.values())
+      .sort((a, b) => b.w - a.w)
+      .slice(0, 40)
+      .map((x) => ({ lead: x.lead, back: x.back, share: x.w / totalW }))
+  };
 }
 
 /**
@@ -1633,14 +2133,12 @@ export function computeBlendedSeasonMeta(
     }
   }
 
-  let logCapPct = 70;
+  let logCapPct = getResolvedPersonalMetaCapPctWeb();
   let decayLambda = 0.05;
   let limStdBlendPct = 50; // 50% default starting point of fade for GBL Blind 3 Limited Cups
   let limStdDecay = 0.10; // Fast (0.10) default fade decay
   try {
     if (typeof localStorage !== "undefined") {
-      const savedCap = Number(localStorage.getItem("gbl_meta_log_weight_cap_pct"));
-      if (!Number.isNaN(savedCap) && savedCap >= 0 && savedCap <= 100) logCapPct = savedCap;
       const savedLam = Number(localStorage.getItem("gbl_meta_recency_decay_lambda"));
       if (!Number.isNaN(savedLam) && savedLam > 0 && savedLam <= 0.25) decayLambda = savedLam;
       const savedStdPct = localStorage.getItem("gbl_limited_std_blend_pct_gbl_v601") ?? localStorage.getItem("gbl_limited_std_blend_pct_gbl");
@@ -1789,29 +2287,63 @@ export function computeBlendedSeasonMeta(
     (Number(effCrowd?.effectiveSampleSize) || 0) > 0 &&
     pCrowdField.size > 0;
 
+  const isShow6Mode = isBattleFrontierLeague(normLeague);
+  const gblBlend =
+    !isShow6Mode && !disableCrowd
+      ? resolveGaussianBlendedGblSnapshotWeb(normLeague, getCurrentUserEloWeb())
+      : null;
+  const pGblLead = new Map<string, number>();
+  const pGblField = new Map<string, number>();
+  let totalGblLeadW = 0;
+  let totalGblFieldW = 0;
+  if (gblBlend) {
+    for (const [sp, sh] of gblBlend.fieldShares.entries()) {
+      const c = canonicalizeMetaPokemonName(sp) || sp;
+      if (c && sh > 0) {
+        pGblField.set(c, (pGblField.get(c) || 0) + sh);
+        totalGblFieldW += sh;
+      }
+    }
+    for (const [sp, sh] of gblBlend.leadShares.entries()) {
+      const c = canonicalizeMetaPokemonName(sp) || sp;
+      if (c && sh > 0) {
+        pGblLead.set(c, (pGblLead.get(c) || 0) + sh);
+        totalGblLeadW += sh;
+      }
+    }
+    if (totalGblFieldW > 0) for (const [k, v] of pGblField.entries()) pGblField.set(k, v / totalGblFieldW);
+    if (totalGblLeadW > 0) for (const [k, v] of pGblLead.entries()) pGblLead.set(k, v / totalGblLeadW);
+  }
+  const hasValidGbl = Boolean(gblBlend) && (gblBlend?.effectiveSampleSize || 0) > 0 && pGblField.size > 0;
+
   const N = matchingLogs.length;
-  const rawWHist = N > 0 ? (logCapPct / 100.0) * Math.min(1.0, N / 50.0) : 0;
-  const remAfterHist = Math.max(0, 1.0 - rawWHist);
   const rawWStd =
     isGblLimitedCup && totalStdFieldWeight > 0
-      ? Math.min(remAfterHist, (limStdBlendPct / 100.0) * Math.exp(-limStdDecay * N))
+      ? (limStdBlendPct / 100.0) * Math.exp(-limStdDecay * N)
       : 0;
-  const remAfterStd = Math.max(0, remAfterHist - rawWStd);
-  const rawWCrowd =
-    hasValidCrowd && effCrowd
-      ? remAfterStd * Math.max(0, Math.min(0.65, 0.65 * Math.min(1.0, effCrowd.effectiveSampleSize / 80.0)))
-      : 0;
-  const rawWMeta = Math.max(0, remAfterStd - rawWCrowd);
-  const sumW = rawWHist + rawWStd + rawWCrowd + rawWMeta || 1.0;
-  const wHist = rawWHist / sumW;
-  const wStd = rawWStd / sumW;
-  const wCrowd = rawWCrowd / sumW;
-  const wMeta = rawWMeta / sumW;
+  const tiers = compute4TierMetaWeights({
+    nPersonal: N,
+    personalCapMax: logCapPct / 100.0,
+    hasGblSnapshot: hasValidGbl,
+    nGblSample: gblBlend?.effectiveSampleSize || 0,
+    gblAgeHours: gblBlend?.ageHours || 0,
+    hasSilphCrowd: hasValidCrowd,
+    nSilphEffective: Number(effCrowd?.effectiveSampleSize) || 0,
+    limitedStdRawW: rawWStd,
+    isShow6: isShow6Mode
+  });
+  const wHist = tiers.wPersonal;
+  const wStd = tiers.wStdCup;
+  const wGblLog = tiers.wGblLog;
+  const wCrowd = tiers.wSilphCrowd;
+  const wMeta = tiers.wPvPoke;
 
   const allLeadSpecies = new Set<string>([
     ...pMeta.keys(),
     ...pHistLead.keys(),
     ...pStdLead.keys(),
+    ...(hasValidGbl ? pGblLead.keys() : []),
+    ...(hasValidGbl ? pGblField.keys() : []),
     ...(hasValidCrowd ? pCrowdLead.keys() : []),
     ...(hasValidCrowd ? pCrowdField.keys() : [])
   ]);
@@ -1819,6 +2351,7 @@ export function computeBlendedSeasonMeta(
     ...pMeta.keys(),
     ...pHistField.keys(),
     ...pStdField.keys(),
+    ...(hasValidGbl ? pGblField.keys() : []),
     ...(hasValidCrowd ? pCrowdField.keys() : [])
   ]);
 
@@ -1830,12 +2363,17 @@ export function computeBlendedSeasonMeta(
     const mP = pMeta.get(sp) || 0;
     const hP = totalHistLeadWeight > 0 ? pHistLead.get(sp) || 0 : mP;
     const sP = totalStdLeadWeight > 0 ? pStdLead.get(sp) || 0 : mP;
+    const gP = !hasValidGbl
+      ? mP
+      : totalGblLeadW > 0
+      ? pGblLead.get(sp) || 0
+      : pGblField.get(sp) || 0;
     const cP = !hasValidCrowd
       ? mP
       : totalCrowdLeadWeight > 0
       ? pCrowdLead.get(sp) || 0
       : pCrowdField.get(sp) || 0;
-    const val = wHist * hP + wStd * sP + wCrowd * cP + wMeta * mP;
+    const val = wHist * hP + wStd * sP + wGblLog * gP + wCrowd * cP + wMeta * mP;
     if (val > 0) {
       leadProbabilities.set(sp, val);
       sumLead += val;
@@ -1850,8 +2388,9 @@ export function computeBlendedSeasonMeta(
     const mP = pMeta.get(sp) || 0;
     const hP = totalHistFieldWeight > 0 ? pHistField.get(sp) || 0 : mP;
     const sP = totalStdFieldWeight > 0 ? pStdField.get(sp) || 0 : mP;
+    const gP = hasValidGbl ? pGblField.get(sp) || 0 : mP;
     const cP = hasValidCrowd ? pCrowdField.get(sp) || 0 : mP;
-    const val = wHist * hP + wStd * sP + wCrowd * cP + wMeta * mP;
+    const val = wHist * hP + wStd * sP + wGblLog * gP + wCrowd * cP + wMeta * mP;
     if (val > 0) {
       fieldProbabilities.set(sp, val);
       sumField += val;
@@ -1865,12 +2404,18 @@ export function computeBlendedSeasonMeta(
     league: normLeague,
     seasonMatchCount: N,
     wHist,
-    wMeta: wMeta + wCrowd,
+    wMeta: wMeta + wCrowd + wGblLog,
     leadProbabilities,
     fieldProbabilities,
     crowdWeightPct: Math.round(wCrowd * 100),
     crowdMatchCount: hasValidCrowd ? Number(effCrowd?.totalRows) || 0 : 0,
-    crowdTargetElo: hasValidCrowd ? (effCrowd?.eloBucket ?? null) : null
+    crowdTargetElo: hasValidCrowd ? (effCrowd?.eloBucket ?? null) : null,
+    gblLogWeightPct: Math.round(wGblLog * 100),
+    gblLogSampleCount: hasValidGbl ? gblBlend?.effectiveSampleSize || 0 : 0,
+    gblLogEloRangeLabel: hasValidGbl ? (gblBlend?.eloRangeLabel ?? null) : null,
+    gblLogAgeHours: hasValidGbl ? (gblBlend?.ageHours ?? null) : null,
+    pvpokeWeightPct: Math.round(wMeta * 100),
+    stdCupWeightPct: Math.round(wStd * 100)
   };
 }
 
@@ -4100,6 +4645,11 @@ export interface RoleWeightedMetaDistribution {
   wCrowdPct?: number;
   crowdMatchCount?: number;
   crowdTargetElo?: number | null;
+  wGblLogPct?: number;
+  gblLogSampleCount?: number;
+  gblLogEloRangeLabel?: string | null;
+  wPvPokePct?: number;
+  wStdCupPct?: number;
   seasonMatchCount: number;
 }
 
@@ -4219,9 +4769,25 @@ export function computeRoleWeightedTop100Meta(
     })
     .sort((a, b) => b.timestampMs - a.timestampMs);
 
+  let logCapPct = getResolvedPersonalMetaCapPctWeb();
+  let decayLambda = 0.05;
+  let limStdBlendPct = 50;
+  let limStdDecay = 0.10;
+  try {
+    if (typeof localStorage !== "undefined") {
+      const savedLam = Number(localStorage.getItem("gbl_meta_recency_decay_lambda"));
+      if (!Number.isNaN(savedLam) && savedLam > 0 && savedLam <= 0.25) decayLambda = savedLam;
+      const savedStdPct = localStorage.getItem("gbl_limited_std_blend_pct_gbl_v601") ?? localStorage.getItem("gbl_limited_std_blend_pct_gbl");
+      if (savedStdPct !== null) {
+        const n = Number(savedStdPct);
+        if (!Number.isNaN(n) && n >= 0 && n <= 100) limStdBlendPct = n;
+      }
+      const savedStdDec = Number(localStorage.getItem("gbl_limited_std_decay_gbl_v601") ?? localStorage.getItem("gbl_limited_std_decay_gbl"));
+      if (!Number.isNaN(savedStdDec) && savedStdDec > 0 && savedStdDec <= 0.30) limStdDecay = savedStdDec;
+    }
+  } catch {}
+
   const N = matchingLogs.length;
-  const wHist = 0.70 * Math.min(1.0, N / 50.0);
-  const wMeta = 1.0 - wHist;
 
   const histLead = new Map<string, number>();
   const histSwap = new Map<string, number>();
@@ -4233,7 +4799,7 @@ export function computeRoleWeightedTop100Meta(
   let sumHF = 0;
 
   matchingLogs.forEach((entry, idx) => {
-    const wMatch = Math.exp(-0.04 * idx);
+    const wMatch = Math.exp(-decayLambda * idx);
     const opps = entry.opponents.slice(0, 3).map((o) => canonicalizeMetaPokemonName(o || "")).filter(Boolean);
     if (opps[0]) {
       histLead.set(opps[0], (histLead.get(opps[0]) || 0) + wMatch);
@@ -4257,6 +4823,52 @@ export function computeRoleWeightedTop100Meta(
   if (sumHS > 0) for (const [k, v] of histSwap.entries()) histSwap.set(k, v / sumHS);
   if (sumHC > 0) for (const [k, v] of histCloser.entries()) histCloser.set(k, v / sumHC);
   if (sumHF > 0) for (const [k, v] of histField.entries()) histField.set(k, v / sumHF);
+
+  const isShow6Mode = isBattleFrontierLeague(normLeague);
+  const isGblLimitedCup =
+    !isShow6Mode &&
+    normLeague !== "GREAT LEAGUE" &&
+    normLeague !== "ULTRA LEAGUE" &&
+    normLeague !== "MASTER LEAGUE";
+  const cpCap = getLeagueCpCap(normLeague);
+  const sameCpStdLeague = cpCap <= 1500 ? "GREAT LEAGUE" : cpCap <= 2500 ? "ULTRA LEAGUE" : "MASTER LEAGUE";
+  const eligibleLowerSet = new Set(top100Species.map((m) => m.toLowerCase()));
+  const matchingStdLogs = isGblLimitedCup
+    ? (seasonBattleLogs || [])
+        .filter((entry) => {
+          if (!entry || !Array.isArray(entry.opponents) || entry.opponents.length === 0) return false;
+          const entryLeague = normalizeLeagueName(entry.league || "");
+          if (entryLeague !== sameCpStdLeague) return false;
+          if (currentSeason && currentSeason.startMs > 0 && currentSeason.endMs > currentSeason.startMs) {
+            if (entry.timestampMs < currentSeason.startMs || entry.timestampMs > currentSeason.endMs) return false;
+          }
+          return true;
+        })
+        .sort((a, b) => b.timestampMs - a.timestampMs)
+    : [];
+  const stdLead = new Map<string, number>();
+  const stdSwap = new Map<string, number>();
+  const stdCloser = new Map<string, number>();
+  const stdField = new Map<string, number>();
+  let sumSL = 0;
+  let sumSS = 0;
+  let sumSC = 0;
+  let sumSF = 0;
+  matchingStdLogs.forEach((entry, idx) => {
+    const wMatch = Math.exp(-decayLambda * idx);
+    const opps = entry.opponents
+      .slice(0, 3)
+      .map((o) => canonicalizeMetaPokemonName(o || ""))
+      .filter((name) => Boolean(name) && (eligibleLowerSet.size === 0 || eligibleLowerSet.has(name.toLowerCase())));
+    if (opps[0]) { stdLead.set(opps[0], (stdLead.get(opps[0]) || 0) + wMatch); sumSL += wMatch; }
+    if (opps[1]) { stdSwap.set(opps[1], (stdSwap.get(opps[1]) || 0) + wMatch); sumSS += wMatch; }
+    if (opps[2]) { stdCloser.set(opps[2], (stdCloser.get(opps[2]) || 0) + wMatch); sumSC += wMatch; }
+    opps.forEach((oppName) => { stdField.set(oppName, (stdField.get(oppName) || 0) + wMatch); sumSF += wMatch; });
+  });
+  if (sumSL > 0) for (const [k, v] of stdLead.entries()) stdLead.set(k, v / sumSL);
+  if (sumSS > 0) for (const [k, v] of stdSwap.entries()) stdSwap.set(k, v / sumSS);
+  if (sumSC > 0) for (const [k, v] of stdCloser.entries()) stdCloser.set(k, v / sumSC);
+  if (sumSF > 0) for (const [k, v] of stdField.entries()) stdField.set(k, v / sumSF);
 
   const effCrowd =
     disableCrowd
@@ -4314,17 +4926,70 @@ export function computeRoleWeightedTop100Meta(
     Boolean(effCrowd) &&
     (Number(effCrowd?.effectiveSampleSize) || 0) > 0 &&
     crowdField.size > 0;
-  const crowdSubW =
-    hasValidCrowd && effCrowd
-      ? Math.max(0, Math.min(0.65, 0.65 * Math.min(1.0, effCrowd.effectiveSampleSize / 80.0)))
+
+  const gblBlend =
+    !isShow6Mode && !disableCrowd
+      ? resolveGaussianBlendedGblSnapshotWeb(normLeague, getCurrentUserEloWeb())
+      : null;
+  const gblLead = new Map<string, number>();
+  const gblSwap = new Map<string, number>();
+  const gblCloser = new Map<string, number>();
+  const gblField = new Map<string, number>();
+  if (gblBlend) {
+    for (const [rawSp, sh] of gblBlend.fieldShares.entries()) {
+      const canon = canonRoleOpp(rawSp);
+      if (sh > 0 && canon) gblField.set(canon, (gblField.get(canon) || 0) + sh);
+    }
+    for (const [rawSp, sh] of gblBlend.leadShares.entries()) {
+      const canon = canonRoleOpp(rawSp);
+      if (sh > 0 && canon) gblLead.set(canon, (gblLead.get(canon) || 0) + sh);
+    }
+    for (const [rawSp, sh] of gblBlend.backShares.entries()) {
+      const canon = canonRoleOpp(rawSp);
+      if (sh > 0 && canon) {
+        gblSwap.set(canon, (gblSwap.get(canon) || 0) + sh);
+        gblCloser.set(canon, (gblCloser.get(canon) || 0) + sh);
+      }
+    }
+    const normG = (m: Map<string, number>) => {
+      const tot = Array.from(m.values()).reduce((acc, v) => acc + v, 0);
+      if (tot > 0) for (const [k, v] of m.entries()) m.set(k, v / tot);
+    };
+    normG(gblField);
+    normG(gblLead);
+    normG(gblSwap);
+    normG(gblCloser);
+  }
+  const hasValidGbl = Boolean(gblBlend) && (gblBlend?.effectiveSampleSize || 0) > 0 && gblField.size > 0;
+
+  const rawWStd =
+    isGblLimitedCup && sumSF > 0
+      ? (limStdBlendPct / 100.0) * Math.exp(-limStdDecay * N)
       : 0;
-  const wCrowd = wMeta * crowdSubW;
-  const effWMeta = Math.max(0, wMeta - wCrowd);
+  const tiers = compute4TierMetaWeights({
+    nPersonal: N,
+    personalCapMax: logCapPct / 100.0,
+    hasGblSnapshot: hasValidGbl,
+    nGblSample: gblBlend?.effectiveSampleSize || 0,
+    gblAgeHours: gblBlend?.ageHours || 0,
+    hasSilphCrowd: hasValidCrowd,
+    nSilphEffective: Number(effCrowd?.effectiveSampleSize) || 0,
+    limitedStdRawW: rawWStd,
+    isShow6: isShow6Mode
+  });
+  const wHist = tiers.wPersonal;
+  const wStd = tiers.wStdCup;
+  const wGblLog = tiers.wGblLog;
+  const wCrowd = tiers.wSilphCrowd;
+  const effWMeta = tiers.wPvPoke;
 
   const allSpecies = new Set<string>([
     ...top100Species,
     ...histField.keys(),
     ...histLead.keys(),
+    ...stdField.keys(),
+    ...(hasValidGbl ? gblField.keys() : []),
+    ...(hasValidGbl ? gblLead.keys() : []),
     ...(hasValidCrowd ? crowdField.keys() : []),
     ...(hasValidCrowd ? crowdLead.keys() : [])
   ]);
@@ -4335,6 +5000,9 @@ export function computeRoleWeightedTop100Meta(
     hSum: number,
     fallbackHistMap: Map<string, number>,
     fallbackHistSum: number,
+    sMap: Map<string, number>,
+    sSum: number,
+    gMap: Map<string, number>,
     cMap: Map<string, number>
   ): Map<string, number> => {
     const out = new Map<string, number>();
@@ -4347,12 +5015,18 @@ export function computeRoleWeightedTop100Meta(
           : fallbackHistSum > 0
           ? fallbackHistMap.get(sp) || 0
           : mP;
+      const sP = sSum > 0 ? sMap.get(sp) || 0 : sumSF > 0 ? stdField.get(sp) || 0 : mP;
+      const gP = !hasValidGbl
+        ? mP
+        : gMap.size > 0
+        ? gMap.get(sp) || 0
+        : gblField.get(sp) || 0;
       const cP = !hasValidCrowd
         ? mP
         : cMap.size > 0
         ? cMap.get(sp) || 0
         : crowdField.get(sp) || 0;
-      const val = wHist * hP + wCrowd * cP + effWMeta * mP;
+      const val = wHist * hP + wStd * sP + wGblLog * gP + wCrowd * cP + effWMeta * mP;
       if (val > 0) {
         out.set(sp, val);
         total += val;
@@ -4364,10 +5038,10 @@ export function computeRoleWeightedTop100Meta(
     return out;
   };
 
-  const leadWeights = blendMap(synLead, histLead, sumHL, histField, sumHF, crowdLead);
-  const swapWeights = blendMap(synSwap, histSwap, sumHS, histField, sumHF, crowdSwap);
-  const closerWeights = blendMap(synCloser, histCloser, sumHC, histField, sumHF, crowdCloser);
-  const fieldWeights = blendMap(synField, histField, sumHF, histField, sumHF, crowdField);
+  const leadWeights = blendMap(synLead, histLead, sumHL, histField, sumHF, stdLead, sumSL, gblLead, crowdLead);
+  const swapWeights = blendMap(synSwap, histSwap, sumHS, histField, sumHF, stdSwap, sumSS, gblSwap, crowdSwap);
+  const closerWeights = blendMap(synCloser, histCloser, sumHC, histField, sumHF, stdCloser, sumSC, gblCloser, crowdCloser);
+  const fieldWeights = blendMap(synField, histField, sumHF, histField, sumHF, stdField, sumSF, gblField, crowdField);
 
   const sortedFieldEntries = Array.from(fieldWeights.entries()).sort((a, b) => b[1] - a[1]);
   const top50Raw = sortedFieldEntries.map((e) => e[0]).slice(0, 50);
@@ -4383,10 +5057,15 @@ export function computeRoleWeightedTop100Meta(
     top50Threats,
     top100Species,
     wHistPct: Math.round(wHist * 100),
-    wMetaPct: Math.round((effWMeta + wCrowd) * 100),
+    wMetaPct: Math.round((effWMeta + wCrowd + wGblLog) * 100),
     wCrowdPct: Math.round(wCrowd * 100),
     crowdMatchCount: hasValidCrowd ? Number(effCrowd?.totalRows) || 0 : 0,
     crowdTargetElo: hasValidCrowd ? (effCrowd?.eloBucket ?? null) : null,
+    wGblLogPct: Math.round(wGblLog * 100),
+    gblLogSampleCount: hasValidGbl ? gblBlend?.effectiveSampleSize || 0 : 0,
+    gblLogEloRangeLabel: hasValidGbl ? (gblBlend?.eloRangeLabel ?? null) : null,
+    wPvPokePct: Math.round(effWMeta * 100),
+    wStdCupPct: Math.round(wStd * 100),
     seasonMatchCount: N
   };
 }
@@ -4433,7 +5112,9 @@ export function generateAntiMetaTeamOptions(
     .filter(Boolean)
     .join("||");
   const liveSize = LIVE_RANKINGS_MAP[normLeague]?.size || 0;
-  const resultCacheKey = `${normLeague}||${featKey}||${roleMeta.seasonMatchCount}||${roleMeta.wHistPct}||${crowdSig}||${resolvedUserElo ?? "unranked"}||${liveSize}`;
+  const gblSig = getGblSnapshotSignatureWeb(normLeague, resolvedUserElo);
+  const capPctNow = getResolvedPersonalMetaCapPctWeb();
+  const resultCacheKey = `${normLeague}||${featKey}||${roleMeta.seasonMatchCount}||${roleMeta.wHistPct}||${capPctNow}||${gblSig}||${crowdSig}||${resolvedUserElo ?? "unranked"}||${liveSize}`;
   const cachedResult = ANTI_META_RESULT_CACHE.get(resultCacheKey);
   if (cachedResult) return cachedResult;
 
@@ -5493,10 +6174,21 @@ export function generateAntiMetaTeamOptions(
     top25MetaNames: roleMeta.top25Threats,
     top25MetaList: top50MetaList,
     top50MetaList,
-    metaSummaryLabel:
-      (roleMeta.crowdMatchCount || 0) > 0 && (roleMeta.wCrowdPct || 0) > 0
-        ? `Top-100 3-Way Meta (${Math.max(0, roleMeta.wMetaPct - (roleMeta.wCrowdPct || 0))}% PvPoke / ${roleMeta.wCrowdPct}% Crowd ${roleMeta.crowdTargetElo ? `ELO ${roleMeta.crowdTargetElo}` : "All ELOs"} (${roleMeta.crowdMatchCount}) / ${roleMeta.wHistPct}% Season Logs • Auditing Top 50 Meta w/ Blended Movesets)`
-        : `Top-100 Flattened Role-Weighted Synthetic Meta (${roleMeta.wMetaPct}% PvPoke Role Meta / ${roleMeta.wHistPct}% Season Logs • Auditing Top 50 Meta w/ Battle Rankings)`,
+    metaSummaryLabel: (() => {
+      const parts = [`${roleMeta.wHistPct}% Personal`];
+      if ((roleMeta.wGblLogPct || 0) > 0) {
+        parts.push(
+          `${roleMeta.wGblLogPct}% GO Battle Log${roleMeta.gblLogEloRangeLabel ? ` ${roleMeta.gblLogEloRangeLabel}` : ""}`
+        );
+      }
+      if ((roleMeta.crowdMatchCount || 0) > 0 && (roleMeta.wCrowdPct || 0) > 0) {
+        parts.push(
+          `${roleMeta.wCrowdPct}% SilphScope${roleMeta.crowdTargetElo ? ` ELO ${roleMeta.crowdTargetElo}` : ""} (${roleMeta.crowdMatchCount})`
+        );
+      }
+      parts.push(`${roleMeta.wPvPokePct ?? roleMeta.wMetaPct}% PvPoke`);
+      return `Top-100 4-Tier Meta (${parts.join(" / ")} • Auditing Top ${targetAuditTotal} w/ Blended Movesets)`;
+    })(),
     elapsedMs: Math.max(1, Math.round(t1 - t0))
   };
   if (ANTI_META_RESULT_CACHE.size > 40) {
@@ -6853,5 +7545,270 @@ export function computePreBattleLeadAdviceCard(params: {
     teamReminders,
     rows
   };
+}
+
+export function buildGoBattleLogSnapshotKeyWeb(normLeague: string, eloBucket: string): string {
+  return `${normalizeLeagueName(normLeague)}|${String(eloBucket || "unranked").trim().toLowerCase()}`;
+}
+
+export function exportGoBattleLogSnapshotsToJson(
+  snapshotsMap: Record<string, GoBattleLogMetaSnapshotWeb> = getStoredGoBattleLogSnapshotsWeb()
+): string {
+  const active = Object.values(snapshotsMap).filter((s) => s && !s.deleted && s.sampleSizeEstimate > 0);
+  return JSON.stringify(
+    {
+      schemaVersion: 1,
+      exportedAtIso: new Date().toISOString(),
+      snapshots: active
+    },
+    null,
+    2
+  );
+}
+
+export function exportGoBattleLogSnapshotsToCsv(
+  snapshotsMap: Record<string, GoBattleLogMetaSnapshotWeb> = getStoredGoBattleLogSnapshotsWeb()
+): string {
+  const active = Object.values(snapshotsMap)
+    .filter((s) => s && !s.deleted && s.sampleSizeEstimate > 0)
+    .sort((a, b) => a.league.localeCompare(b.league) || a.minElo - b.minElo);
+  const esc = (v: unknown) => {
+    const s = String(v ?? "");
+    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const lines: string[] = [
+    "league,elo_bucket,min_elo,max_elo,sample_size,captured_at_iso,species,field_pct,lead_pct,back_pct"
+  ];
+  for (const snap of active) {
+    const iso = snap.capturedAtMs > 0 ? new Date(snap.capturedAtMs).toISOString() : "";
+    const entries = Object.entries(snap.fieldShares || {}).sort((a, b) => b[1] - a[1]);
+    for (const [sp, fSh] of entries) {
+      const lSh = Number(snap.leadShares?.[sp] || 0);
+      const bSh = Number(snap.backShares?.[sp] || 0);
+      lines.push(
+        [
+          esc(snap.league),
+          esc(snap.eloBucket),
+          snap.minElo,
+          snap.maxElo,
+          snap.sampleSizeEstimate,
+          esc(iso),
+          esc(sp),
+          (Number(fSh) * 100).toFixed(2),
+          (lSh * 100).toFixed(2),
+          (bSh * 100).toFixed(2)
+        ].join(",")
+      );
+    }
+  }
+  const hasCores = active.some((s) => (s.corePairs || []).length > 0);
+  if (hasCores) {
+    lines.push("");
+    lines.push("# CORES");
+    lines.push("league,elo_bucket,min_elo,max_elo,sample_size,mon_a,mon_b,share_pct");
+    for (const snap of active) {
+      for (const c of snap.corePairs || []) {
+        lines.push(
+          [
+            esc(snap.league),
+            esc(snap.eloBucket),
+            snap.minElo,
+            snap.maxElo,
+            snap.sampleSizeEstimate,
+            esc(c.a),
+            esc(c.b),
+            (Number(c.share) * 100).toFixed(2)
+          ].join(",")
+        );
+      }
+    }
+  }
+  return lines.join("\n");
+}
+
+function splitCsvLineSimpleWeb(line: string): string[] {
+  const out: string[] = [];
+  let cur = "";
+  let inQ = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQ && line[i + 1] === '"') {
+        cur += '"';
+        i++;
+      } else {
+        inQ = !inQ;
+      }
+    } else if (ch === "," && !inQ) {
+      out.push(cur.trim());
+      cur = "";
+    } else {
+      cur += ch;
+    }
+  }
+  out.push(cur.trim());
+  return out;
+}
+
+export function parseGoBattleLogImportContent(rawText: string): {
+  snapshots: Record<string, GoBattleLogMetaSnapshotWeb>;
+  importedCount: number;
+  error?: string;
+} {
+  const txt = (rawText || "").trim();
+  if (!txt) return { snapshots: {}, importedCount: 0, error: "Empty file or input." };
+
+  const normalizeShareRecord = (rec: Record<string, unknown> | undefined): Record<string, number> => {
+    const out: Record<string, number> = {};
+    if (!rec || typeof rec !== "object") return out;
+    for (const [k, v] of Object.entries(rec)) {
+      const c = canonicalizeMetaPokemonName(k) || k.trim();
+      const num = Number(v);
+      if (c && Number.isFinite(num) && num > 0) {
+        out[c] = (out[c] || 0) + (num > 1 ? num / 100 : num);
+      }
+    }
+    return out;
+  };
+
+  if (txt.startsWith("{") || txt.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(txt);
+      const list: GoBattleLogMetaSnapshotWeb[] = [];
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (item && typeof item === "object" && "fieldShares" in item) list.push(item as GoBattleLogMetaSnapshotWeb);
+        }
+      } else if (parsed && typeof parsed === "object") {
+        if (Array.isArray(parsed.snapshots)) {
+          for (const item of parsed.snapshots) {
+            if (item && typeof item === "object") list.push(item as GoBattleLogMetaSnapshotWeb);
+          }
+        } else if (parsed.snapshots && typeof parsed.snapshots === "object") {
+          for (const item of Object.values(parsed.snapshots)) {
+            if (item && typeof item === "object") list.push(item as GoBattleLogMetaSnapshotWeb);
+          }
+        } else if ("fieldShares" in parsed && "league" in parsed) {
+          list.push(parsed as GoBattleLogMetaSnapshotWeb);
+        }
+      }
+      if (list.length === 0) {
+        return { snapshots: {}, importedCount: 0, error: "No valid GO Battle Log snapshot objects found in JSON." };
+      }
+      const out: Record<string, GoBattleLogMetaSnapshotWeb> = {};
+      for (const s of list) {
+        const normLg = normalizeLeagueName(s.league || "GREAT LEAGUE");
+        const eloB = String(s.eloBucket || (s.maxElo > 0 ? `${s.minElo}-${s.maxElo}` : "unranked")).toLowerCase();
+        const key = buildGoBattleLogSnapshotKeyWeb(normLg, eloB);
+        out[key] = {
+          league: normLg,
+          cupKey: String(s.cupKey || normLg.toLowerCase()),
+          eloBucket: eloB,
+          minElo: Number(s.minElo) || 0,
+          maxElo: Number(s.maxElo) || 0,
+          capturedAtMs: Number(s.capturedAtMs) || Date.now(),
+          newestBattleMs: Number(s.newestBattleMs) || 0,
+          sampleSizeEstimate: Math.max(1, Math.round(Number(s.sampleSizeEstimate) || 0)),
+          leadShares: normalizeShareRecord(s.leadShares),
+          backShares: normalizeShareRecord(s.backShares),
+          fieldShares: normalizeShareRecord(s.fieldShares),
+          corePairs: Array.isArray(s.corePairs)
+            ? s.corePairs
+                .map((c) => ({
+                  a: canonicalizeMetaPokemonName(c.a) || c.a,
+                  b: canonicalizeMetaPokemonName(c.b) || c.b,
+                  share: Number(c.share) || 0
+                }))
+                .filter((c) => c.a && c.b && c.share > 0)
+            : [],
+          leadBackPairs: Array.isArray(s.leadBackPairs)
+            ? s.leadBackPairs
+                .map((p) => ({
+                  lead: canonicalizeMetaPokemonName(p.lead) || p.lead,
+                  back: canonicalizeMetaPokemonName(p.back) || p.back,
+                  share: Number(p.share) || 0
+                }))
+                .filter((p) => p.lead && p.back && p.share > 0)
+            : [],
+          sourceMethod: String(s.sourceMethod || "json_import"),
+          deleted: false
+        };
+      }
+      return { snapshots: out, importedCount: Object.keys(out).length };
+    } catch (err) {
+      return { snapshots: {}, importedCount: 0, error: `Invalid JSON: ${(err as Error)?.message || err}` };
+    }
+  }
+
+  // Parse exported CSV format
+  const lines = txt.split(/\r?\n/).map((l) => l.trim());
+  const out: Record<string, GoBattleLogMetaSnapshotWeb> = {};
+  let section: "species" | "cores" = "species";
+  let headerIdx = -1;
+  for (let i = 0; i < lines.length; i++) {
+    const ln = lines[i];
+    if (!ln) continue;
+    if (ln.startsWith("# CORES")) {
+      section = "cores";
+      headerIdx = -1;
+      continue;
+    }
+    if (ln.startsWith("#")) continue;
+    const cols = splitCsvLineSimpleWeb(ln);
+    if (headerIdx === -1 && /league/i.test(cols[0] || "")) {
+      headerIdx = i;
+      continue;
+    }
+    if (cols.length < 7) continue;
+    const normLg = normalizeLeagueName(cols[0] || "GREAT LEAGUE");
+    const eloB = (cols[1] || "unranked").trim().toLowerCase();
+    const minElo = Number.parseInt(cols[2] || "0", 10) || 0;
+    const maxElo = Number.parseInt(cols[3] || "0", 10) || 0;
+    const sampleSize = Math.max(1, Number.parseInt(cols[4] || "0", 10) || 0);
+    const key = buildGoBattleLogSnapshotKeyWeb(normLg, eloB);
+    if (!out[key]) {
+      out[key] = {
+        league: normLg,
+        cupKey: normLg.toLowerCase(),
+        eloBucket: eloB,
+        minElo,
+        maxElo,
+        capturedAtMs: Date.now(),
+        sampleSizeEstimate: sampleSize,
+        leadShares: {},
+        backShares: {},
+        fieldShares: {},
+        corePairs: [],
+        leadBackPairs: [],
+        sourceMethod: "csv_import",
+        deleted: false
+      };
+    }
+    if (section === "species" && cols.length >= 10) {
+      const parsedMs = Date.parse(cols[5] || "");
+      if (Number.isFinite(parsedMs) && parsedMs > 0) out[key].capturedAtMs = parsedMs;
+      const sp = canonicalizeMetaPokemonName(cols[6] || "") || (cols[6] || "").trim();
+      const fPct = Number(cols[7]) || 0;
+      const lPct = Number(cols[8]) || 0;
+      const bPct = Number(cols[9]) || 0;
+      if (sp && fPct > 0) {
+        out[key].fieldShares[sp] = fPct / 100;
+        if (lPct > 0) out[key].leadShares[sp] = lPct / 100;
+        if (bPct > 0) out[key].backShares[sp] = bPct / 100;
+      }
+    } else if (section === "cores" && cols.length >= 8) {
+      const a = canonicalizeMetaPokemonName(cols[5] || "") || (cols[5] || "").trim();
+      const b = canonicalizeMetaPokemonName(cols[6] || "") || (cols[6] || "").trim();
+      const shPct = Number(cols[7]) || 0;
+      if (a && b && shPct > 0) {
+        out[key].corePairs = out[key].corePairs || [];
+        out[key].corePairs!.push({ a, b, share: shPct / 100 });
+      }
+    }
+  }
+  const cnt = Object.keys(out).length;
+  return cnt > 0
+    ? { snapshots: out, importedCount: cnt }
+    : { snapshots: {}, importedCount: 0, error: "Could not parse any valid rows from CSV." };
 }
 
