@@ -2,6 +2,12 @@
 
 ---
 
+## v9.21 (2026-11-25) — Android & Web Charged/Fast Moveset Blending ELO-Proximity Parity
+
+- **Unified 3-Source Moveset Estimation Across Android & Web (`TeamAndMetaEngine.kt`, `teamAndMetaEngine.ts`, `OverlayService.kt`)**: Reconciles `resolveBlendedSpeciesMovesetStatic` and `resolveBlendedSpeciesMoveset` 1:1 with identical PvPoke Dirichlet priors (`3.0`/`0.20` fast, `3.5`/`0.25` charged), ELO-proximity Gaussian weighting (`max(0.25, exp(-((entryElo - targetElo) / 225)^2))`, `0.60` when `entryElo` is absent, `1.0` unranked) on top of configured recency decay (`lambda`) across **all** personal battle-log ELO bands, per-battle charged move deduplication, identical SilphScope D1 Crowd `speciesMoves` scaling (`min(7.5, fTot * 0.55)` fast / `min(13.0, cTot * 0.55) * 0.5` charged), aligned `altShare` (`<= 0.40`), `50`-ELO HUD cache bucketing (`getCachedBlendedMovesetForLiveHud`), and zero GO Battle Log involvement.
+
+---
+
 ## v9.20 (2026-11-25) — GO Battle Log Authenticated ELO Meta Importer & 4-Tier Adaptive Meta Fusion
 
 - **4-Tier Adaptive Meta Fusion Engine (`TeamAndMetaEngine.kt`, `OverlayService.kt`, `src/data/teamAndMetaEngine.ts`)**: Upgrades GBL Blind 3 season meta blending to a continuous 4-tier fusion combining Personal Logs (Weibull S-Curve `W_pers_max * (1 - exp(-(N / 12.5)^1.6))`, configurable `50%–75%` cap, `58%` default crossing `>= 50%` at `N = 20`), freshness-decayed GO Battle Log ELO-band shares, confidence-scaled SilphScope Crowd ELO (`N_silph / (N_silph + 200)`), and a hard `>= 10%` PvPoke Top-100 floor across Live HUD Coach, Pre-Battle Common Leads, Anti-Meta Builder, Meta Tab, Top Cores, and IV Lab Matrix.

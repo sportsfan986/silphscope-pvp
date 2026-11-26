@@ -23,9 +23,20 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v9.21',
+    codename: 'Android & Web Charged/Fast Moveset Blending ELO-Proximity Parity',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Reconciles Android and Web charged/fast moveset estimation 1:1 across PvPoke Dirichlet priors, personal battle logs spanning all ELO bands with recency and ELO-proximity Gaussian weighting, and SilphScope D1 Crowd speciesMoves priors while keeping GO Battle Log completely excluded from move inference.',
+    icon: '🎯',
+    accentColor: '#38BDF8',
+    highlights: [
+      'Unified Moveset Blending Formula (TeamAndMetaEngine.kt, teamAndMetaEngine.ts, OverlayService.kt): Aligns Dirichlet priors (3.0/0.20 fast, 3.5/0.25 charged), adds ELO-proximity kernel max(0.25, exp(-((entryElo - targetElo) / 225)^2)) across all personal battle-log ELO bands, deduplicates per-battle charged moves, harmonizes Crowd D1 scaling (min(13.0, cTot * 0.55) * 0.5) + altShare cap (0.40), and updates live HUD moveset cache keys to 50-ELO resolution'
+    ]
+  },
+  {
     version: 'v9.20',
     codename: 'GO Battle Log Authenticated ELO Meta Importer & 4-Tier Adaptive Meta Fusion',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Delivers the 4-Tier Adaptive Meta Fusion engine (Personal Weibull S-Curve + freshness-decayed GO Battle Log ELO-band shares + SilphScope Crowd ELO + hard >=10% PvPoke Top-100 floor), authenticated domain-allowlisted GO Battle Log WebView sync with 12h/24h WorkManager background updates and 2-band Gaussian ELO blending, private D1 Vault external_meta_json sync isolated from public crowd telemetry, and full JSON/CSV import/export across Android and SilphScope Companion.',
     icon: '📊',

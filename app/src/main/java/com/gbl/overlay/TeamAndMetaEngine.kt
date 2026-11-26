@@ -7218,9 +7218,10 @@ internal fun OverlayService.Companion.resolveBlendedSpeciesMovesetStatic(
         chargedCounts[cm] = if (isStd) 3.5 else 0.25
     }
 
-    // 2. Personal Current-Season Battle Logs (Recency-weighted, NEVER filtered by ELO)
+    // 2. Personal Current-Season Battle Logs (Across all ELO bands, weighted by recency & proximity to current ELO)
     val isShow6Mode = prefs?.getString("gbl_app_combat_mode_v1", "gbl") == "show6"
     val lambda = (if (isShow6Mode) activeShow6MetaDecayFactor else activeGblMetaDecayFactor).toDouble().coerceIn(0.0, 0.25)
+    val targetElo = (userElo ?: getCurrentUserEloStatic(prefs) ?: activeCurrentUserElo)?.takeIf { it in 300..3800 }
     val targetBase = FormResolver.extractBaseSpecies(canonicalSpecies).lowercase()
     val targetIsShadow = canonicalSpecies.contains("Shadow", ignoreCase = true)
 
@@ -7233,6 +7234,13 @@ internal fun OverlayService.Companion.resolveBlendedSpeciesMovesetStatic(
 
     matchingSeasonLogs.forEachIndexed { idx, rec ->
         val recW = kotlin.math.exp(-lambda * idx.toDouble())
+        val entryElo = rec.userElo?.takeIf { it in 300..3800 }
+        val eloW = when {
+            targetElo == null -> 1.0
+            entryElo != null -> max(0.25, kotlin.math.exp(-((entryElo - targetElo) / 225.0).let { d -> d * d }))
+            else -> 0.60
+        }
+        val obsW = 1.6 * recW * eloW
         val obsList = rec.oppObservedMoves ?: return@forEachIndexed
         for (obs in obsList) {
             val obsSp = obs.species.trim()
@@ -7247,19 +7255,19 @@ internal fun OverlayService.Companion.resolveBlendedSpeciesMovesetStatic(
                 (fStatus == "CONFIRMED_STD" || fStatus == "CONFIRMED_NONSTD" || fStatus.startsWith("CONFIRMED"))
             ) {
                 val canonF = fastCanonicalByLower[obsFastRaw.lowercase()] ?: obsFastRaw
-                fastCounts[canonF] = (fastCounts[canonF] ?: 0.0) + recW * 1.6
+                fastCounts[canonF] = (fastCounts[canonF] ?: 0.0) + obsW
             }
             for (cmRaw in obs.chargedMoves.distinctBy { it.lowercase() }) {
                 val cm = cmRaw.trim()
                 if (cm.isEmpty() || cm.endsWith("+")) continue
                 val canonC = chargedCanonicalByLower[cm.lowercase()] ?: cm
-                chargedCounts[canonC] = (chargedCounts[canonC] ?: 0.0) + recW * 1.6
+                chargedCounts[canonC] = (chargedCounts[canonC] ?: 0.0) + obsW
             }
         }
     }
 
     // 3. Crowd D1 ELO-Weighted Telemetry (includes user's own uploaded logs)
-    val resolvedCrowd = crowdSnapshot ?: loadCrowdEloMetaForLeagueStatic(prefs, normLeague, userElo)
+    val resolvedCrowd = crowdSnapshot ?: loadCrowdEloMetaForLeagueStatic(prefs, normLeague, targetElo)
     val crowdEntry = resolvedCrowd?.speciesMoves?.entries?.firstOrNull { (spK, _) ->
         spK.equals(canonicalSpecies, ignoreCase = true) ||
             spK.equals(oppName.trim(), ignoreCase = true) ||

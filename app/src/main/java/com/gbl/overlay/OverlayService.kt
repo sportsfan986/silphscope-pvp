@@ -93,8 +93,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "9.20"
-        const val APP_VERSION_CODE = 1920
+        const val APP_VERSION = "9.21"
+        const val APP_VERSION_CODE = 1921
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -26874,8 +26874,9 @@ class OverlayService : LifecycleService() {
             null
         }
         val syncLogs = getCachedSeasonSyncLogsForLiveHud(normLeague)
-        val eloBucket = getCurrentUserEloStatic(prefs)?.let { (it / 200) * 200 } ?: -1
-        val crowdSnap = loadCrowdEloMetaForLeagueStatic(prefs, normLeague, activeCurrentUserElo)
+        val resolvedElo = getCurrentUserEloStatic(prefs) ?: activeCurrentUserElo
+        val eloBucket = resolvedElo?.let { ((it + 25) / 50) * 50 } ?: -1
+        val crowdSnap = loadCrowdEloMetaForLeagueStatic(prefs, normLeague, resolvedElo)
         val cacheKey = "$normLeague|${oppName.trim().lowercase()}|$eloBucket|${syncLogs.size}|${crowdSnap?.fetchedAtMs ?: 0L}"
         synchronized(liveMovesetProfileCache) {
             liveMovesetProfileCache[cacheKey]?.let { return it }
@@ -26886,7 +26887,7 @@ class OverlayService : LifecycleService() {
             seasonSyncLogs = syncLogs,
             crowdSnapshot = crowdSnap,
             prefs = prefs,
-            userElo = activeCurrentUserElo
+            userElo = resolvedElo
         )
         synchronized(liveMovesetProfileCache) {
             if (liveMovesetProfileCache.size > 256) {

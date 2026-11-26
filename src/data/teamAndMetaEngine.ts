@@ -367,6 +367,7 @@ export function resolveBlendedSpeciesMoveset(
   seasonLogs?: Array<{
     timestampMs: number;
     league: string;
+    userElo?: number | null;
     oppObservedMoves?: OpponentObservedMovesInput[];
   }>,
   crowdSnapshot?: CrowdEloMetaSnapshotWeb | null,
@@ -385,95 +386,167 @@ export function resolveBlendedSpeciesMoveset(
   const legalFastCanon = new Map<string, string>();
   legalPool.fastMoves.forEach((fm) => {
     const clean = fm.name.trim();
-    if (clean) legalFastCanon.set(clean.toLowerCase(), clean);
+    if (clean && clean.toLowerCase() !== "struggle") {
+      legalFastCanon.set(clean.toLowerCase(), clean);
+    }
   });
   const legalChargedCanon = new Map<string, string>();
   legalPool.chargedMoves.forEach((cm) => {
     const clean = cm.name.trim();
-    if (clean && clean.toLowerCase() !== "struggle" && clean.toLowerCase() !== "frustration") {
+    if (
+      clean &&
+      !clean.endsWith("+") &&
+      clean.toLowerCase() !== "struggle" &&
+      clean.toLowerCase() !== "frustration"
+    ) {
       legalChargedCanon.set(clean.toLowerCase(), clean);
     }
   });
   if (stdFast) legalFastCanon.set(stdFast.toLowerCase(), stdFast);
-  if (stdC1) legalChargedCanon.set(stdC1.toLowerCase(), stdC1);
-  if (stdC2) legalChargedCanon.set(stdC2.toLowerCase(), stdC2);
+  if (stdC1 && !stdC1.endsWith("+")) legalChargedCanon.set(stdC1.toLowerCase(), stdC1);
+  if (stdC2 && !stdC2.endsWith("+")) legalChargedCanon.set(stdC2.toLowerCase(), stdC2);
 
+  // 1. PvPoke Baseline Dirichlet Prior (matches Android resolveBlendedSpeciesMovesetStatic)
   const fastWeights = new Map<string, number>();
   const chargedWeights = new Map<string, number>();
-  if (stdFast) fastWeights.set(stdFast, 4.0);
-  if (stdC1) chargedWeights.set(stdC1, 4.0);
-  if (stdC2 && stdC2.toLowerCase() !== stdC1.toLowerCase()) chargedWeights.set(stdC2, 4.0);
+  for (const [, canonF] of legalFastCanon.entries()) {
+    fastWeights.set(canonF, canonF.toLowerCase() === stdFast.toLowerCase() ? 3.0 : 0.20);
+  }
+  for (const [, canonC] of legalChargedCanon.entries()) {
+    const isStd =
+      (stdC1 && canonC.toLowerCase() === stdC1.toLowerCase()) ||
+      (stdC2 && canonC.toLowerCase() === stdC2.toLowerCase());
+    chargedWeights.set(canonC, isStd ? 3.5 : 0.25);
+  }
+  if (stdFast && !fastWeights.has(stdFast)) fastWeights.set(stdFast, 3.0);
+  if (stdC1 && !chargedWeights.has(stdC1)) chargedWeights.set(stdC1, 3.5);
+  if (stdC2 && stdC2.toLowerCase() !== stdC1.toLowerCase() && !chargedWeights.has(stdC2)) {
+    chargedWeights.set(stdC2, 3.5);
+  }
 
-  // Personal Logs = Recency-Weighted (NEVER filtered by ELO)
+  // 2. Personal Logs across ALL ELO bands, weighted by recency & proximity to current ELO
+  let lambda = 0.05;
+  try {
+    if (typeof localStorage !== "undefined") {
+      const k = isBattleFrontierLeague(normLeague)
+        ? "gbl_show6_recency_decay_lambda"
+        : "gbl_meta_recency_decay_lambda";
+      const raw = localStorage.getItem(k);
+      if (raw !== null && raw.trim() !== "") {
+        const parsed = Number(raw);
+        if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 0.25) {
+          lambda = parsed;
+        }
+      }
+    }
+  } catch {}
+
+  const targetElo = sanitizeUserEloWeb(userElo !== undefined ? userElo : getCurrentUserEloWeb());
   const targetLower = canonicalSpecies.toLowerCase();
+  const oppTrimLower = oppName.trim().toLowerCase();
+  const targetBase = extractBaseSpeciesKey(canonicalSpecies).toLowerCase();
+  const targetIsShadow = targetLower.includes("shadow");
+
   const matchingPersonal = (seasonLogs || [])
-    .filter((entry) => normalizeLeagueName(entry.league || "") === normLeague && Array.isArray(entry.oppObservedMoves) && entry.oppObservedMoves.length > 0)
+    .filter(
+      (entry) =>
+        normalizeLeagueName(entry.league || "") === normLeague &&
+        Array.isArray(entry.oppObservedMoves) &&
+        entry.oppObservedMoves.length > 0
+    )
     .sort((a, b) => b.timestampMs - a.timestampMs);
 
   matchingPersonal.forEach((entry, idx) => {
-    const recW = Math.exp(-0.04 * idx);
+    const recW = Math.exp(-lambda * idx);
+    const entryElo = sanitizeUserEloWeb(entry.userElo ?? null);
+    const eloW =
+      targetElo === null
+        ? 1.0
+        : entryElo !== null
+        ? Math.max(0.25, Math.exp(-Math.pow((entryElo - targetElo) / 225.0, 2)))
+        : 0.60;
+    const obsW = 1.6 * recW * eloW;
+
     for (const obs of entry.oppObservedMoves || []) {
       const obsName = (obs?.species || "").trim();
       if (!obsName) continue;
       const obsCanon = getRecommendedMovesForPokemon(obsName, normLeague)?.name || obsName;
-      if (obsName.toLowerCase() !== targetLower && obsCanon.toLowerCase() !== targetLower) continue;
+      const obsLower = obsName.toLowerCase();
+      const obsCanonLower = obsCanon.toLowerCase();
+      const sameExact =
+        obsLower === targetLower ||
+        obsCanonLower === targetLower ||
+        obsLower === oppTrimLower;
+      const sameBase =
+        extractBaseSpeciesKey(obsCanon).toLowerCase() === targetBase &&
+        obsCanonLower.includes("shadow") === targetIsShadow;
+      if (!sameExact && !sameBase) continue;
 
       const st = (obs.fastStatus || "").trim().toUpperCase();
       const fm = (obs.fastMove || "").trim();
-      if (fm && (st === "CONFIRMED_STD" || st === "CONFIRMED_NONSTD" || st === "CONFIRMED" || st === "CONFIRMED_STANDARD" || st === "CONFIRMED_NON_STANDARD")) {
+      if (
+        fm &&
+        fm.toUpperCase() !== "UNKNOWN" &&
+        (st === "CONFIRMED_STD" || st === "CONFIRMED_NONSTD" || st.startsWith("CONFIRMED"))
+      ) {
         const canonF = legalFastCanon.get(fm.toLowerCase()) || fm;
-        fastWeights.set(canonF, (fastWeights.get(canonF) || 0) + 2.0 * recW);
+        fastWeights.set(canonF, (fastWeights.get(canonF) || 0) + obsW);
       }
       if (Array.isArray(obs.chargedMoves)) {
+        const seenCm = new Set<string>();
         for (const rawCm of obs.chargedMoves) {
           const cm = (rawCm || "").trim();
-          if (!cm) continue;
-          if (plusMove && cm.toLowerCase() === plusMove.toLowerCase()) continue;
-          const canonC = legalChargedCanon.get(cm.toLowerCase()) || cm;
-          chargedWeights.set(canonC, (chargedWeights.get(canonC) || 0) + 2.0 * recW);
+          const cmLower = cm.toLowerCase();
+          if (!cm || cm.endsWith("+") || seenCm.has(cmLower)) continue;
+          if (plusMove && cmLower === plusMove.toLowerCase()) continue;
+          seenCm.add(cmLower);
+          const canonC = legalChargedCanon.get(cmLower) || cm;
+          chargedWeights.set(canonC, (chargedWeights.get(canonC) || 0) + obsW);
         }
       }
     }
   });
 
-  // Crowd D1 ELO telemetry
-  const crowdSnap = crowdSnapshot !== undefined ? crowdSnapshot : getCachedCrowdEloMetaForLeague(normLeague, userElo ?? getCurrentUserEloWeb());
+  // 3. SilphScope D1 Crowd ELO Telemetry (NEVER includes GO Battle Log)
+  const crowdSnap =
+    crowdSnapshot !== undefined ? crowdSnapshot : getCachedCrowdEloMetaForLeague(normLeague, targetElo);
   if (crowdSnap?.speciesMoves) {
     const crowdEntry =
       crowdSnap.speciesMoves[canonicalSpecies] ||
-      Object.entries(crowdSnap.speciesMoves).find(([k]) => k.toLowerCase() === targetLower)?.[1];
+      Object.entries(crowdSnap.speciesMoves).find(([k]) => {
+        const kl = k.trim().toLowerCase();
+        if (kl === targetLower || kl === oppTrimLower) return true;
+        return (
+          extractBaseSpeciesKey(k).toLowerCase() === targetBase &&
+          kl.includes("shadow") === targetIsShadow
+        );
+      })?.[1];
     if (crowdEntry) {
       const fastTotal = Number(crowdEntry.fastTotalWeight) || 0;
       if (fastTotal > 0 && crowdEntry.fast) {
-        const cwFast = Math.min(8.0, 2.0 * (fastTotal / 20.0));
+        const cStrengthF = Math.min(7.5, fastTotal * 0.55);
         for (const [fm, rawW] of Object.entries(crowdEntry.fast)) {
           const w = Number(rawW) || 0;
           if (w <= 0) continue;
           const s = Math.min(1, Math.max(0, w / fastTotal));
           const canonF = legalFastCanon.get(fm.trim().toLowerCase()) || fm.trim();
-          fastWeights.set(canonF, (fastWeights.get(canonF) || 0) + cwFast * s);
+          fastWeights.set(canonF, (fastWeights.get(canonF) || 0) + cStrengthF * s);
         }
       }
       const cTotal = Number(crowdEntry.chargedTotalWeight) || 0;
       if (cTotal > 0 && crowdEntry.charged) {
-        const cwCharged = Math.min(8.0, 2.0 * (cTotal / 20.0));
+        const cStrengthC = Math.min(13.0, cTotal * 0.55);
         for (const [cm, rawW] of Object.entries(crowdEntry.charged)) {
+          const cleanCm = cm.trim();
           const w = Number(rawW) || 0;
-          if (w <= 0) continue;
+          if (!cleanCm || cleanCm.endsWith("+") || w <= 0) continue;
+          if (plusMove && cleanCm.toLowerCase() === plusMove.toLowerCase()) continue;
           const s = Math.min(1, Math.max(0, w / cTotal));
-          if (plusMove && cm.trim().toLowerCase() === plusMove.toLowerCase()) continue;
-          const canonC = legalChargedCanon.get(cm.trim().toLowerCase()) || cm.trim();
-          chargedWeights.set(canonC, (chargedWeights.get(canonC) || 0) + cwCharged * s);
+          const canonC = legalChargedCanon.get(cleanCm.toLowerCase()) || cleanCm;
+          chargedWeights.set(canonC, (chargedWeights.get(canonC) || 0) + cStrengthC * s * 0.5);
         }
       }
     }
-  }
-
-  for (const [, canonF] of legalFastCanon.entries()) {
-    if (!fastWeights.has(canonF)) fastWeights.set(canonF, 0.05);
-  }
-  for (const [, canonC] of legalChargedCanon.entries()) {
-    if (!chargedWeights.has(canonC)) chargedWeights.set(canonC, 0.05);
   }
 
   const fastSum = Array.from(fastWeights.values()).reduce((acc, v) => acc + v, 0) || 1;
@@ -487,15 +560,19 @@ export function resolveBlendedSpeciesMoveset(
 
   const primaryFast = normFastSorted[0]?.[0] || stdFast;
   const primaryC1 = normChargedSorted[0]?.[0] || stdC1;
-  const primaryC2 = normChargedSorted[1]?.[0] || (stdC2 && stdC2.toLowerCase() !== primaryC1.toLowerCase() ? stdC2 : primaryC1);
+  const primaryC2 =
+    normChargedSorted[1]?.[0] ||
+    (stdC2 && stdC2.toLowerCase() !== primaryC1.toLowerCase() ? stdC2 : primaryC1);
 
-  const altFastCand = normFastSorted.find(([m, s]) => m.toLowerCase() !== primaryFast.toLowerCase() && s >= 0.16);
-  const altChargedCand = normChargedSorted.find(
-    ([m, s]) => m.toLowerCase() !== primaryC1.toLowerCase() && m.toLowerCase() !== primaryC2.toLowerCase() && s >= 0.16
-  );
+  const altFastCand =
+    normFastSorted[1] && normFastSorted[1][1] >= 0.16 ? normFastSorted[1] : undefined;
+  const altChargedCand =
+    normChargedSorted[2] && normChargedSorted[2][1] >= 0.15 ? normChargedSorted[2] : undefined;
 
-  let altShare = Math.min(0.45, Math.max(altFastCand?.[1] || 0, (altChargedCand?.[1] || 0) * 1.35));
-  if (!altFastCand && !altChargedCand) altShare = 0;
+  const hasAlt = Boolean(altFastCand || altChargedCand);
+  const altShare = hasAlt
+    ? Math.min(0.40, Math.max(altFastCand?.[1] || 0, (altChargedCand?.[1] || 0) * 1.4))
+    : 0;
 
   return {
     species: canonicalSpecies,
@@ -506,9 +583,9 @@ export function resolveBlendedSpeciesMoveset(
     chargedMoveWeights: Object.fromEntries(normChargedSorted),
     orderedFastMoves: normFastSorted.map(([m]) => m),
     orderedChargedMoves: normChargedSorted.map(([m]) => m),
-    altComboFastMove: altFastCand ? altFastCand[0] : primaryFast,
-    altComboCharged1: altChargedCand ? primaryC1 : primaryC1,
-    altComboCharged2: altChargedCand ? altChargedCand[0] : primaryC2,
+    altComboFastMove: hasAlt ? (altFastCand ? altFastCand[0] : primaryFast) : primaryFast,
+    altComboCharged1: primaryC1,
+    altComboCharged2: hasAlt ? (altChargedCand ? altChargedCand[0] : primaryC2) : primaryC2,
     altComboShare: altShare
   };
 }
@@ -5281,7 +5358,7 @@ export function generateAntiMetaTeamOptions(
       prof.primaryCharged1,
       prof.primaryCharged2
     );
-    const altShare = Math.max(0, Math.min(0.45, Number(prof.altComboShare) || 0));
+    const altShare = Math.max(0, Math.min(0.40, Number(prof.altComboShare) || 0));
     const hasAlt =
       altShare >= 0.16 &&
       Boolean(prof.altComboFastMove || prof.altComboCharged1 || prof.altComboCharged2) &&
@@ -7249,6 +7326,7 @@ export function computePreBattleLeadAdviceCard(params: {
     timestampMs: number;
     league: string;
     opponents: string[];
+    userElo?: number | null;
     oppObservedMoves?: OpponentObservedMovesInput[];
   }>;
   matchedPresetLogs?: Array<{
