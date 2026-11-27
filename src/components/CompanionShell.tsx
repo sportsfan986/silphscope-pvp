@@ -222,7 +222,7 @@ export function CompanionShell({
                   backgroundColor: `${activeTheme.accentHex}1A`
                 }}
               >
-                v9.41
+                v9.42
               </span>
             </div>
             <p

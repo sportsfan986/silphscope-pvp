@@ -2,6 +2,15 @@
 
 ---
 
+## v9.42 (2026-11-27) — Charge-Circle Spike Expiry, Shadow Unflip Guard, Atomic Backline HUD Lock & Cloud Replay Hold
+
+- **Post-KO Charge-Circle Spike Expiry & Stale Peak Isolation (`OverlayService.kt`)**: Replaces raw monotonic `max(prevStable*, lastStable*)` retention across `prevStableLeftChargeFillPct` / `prevStableRightChargeFillPct` with `resolveFreshStableChargePeakStatic(...)` (`2500ms` expiry) and `advanceStableChargeCircleFillStatic(...)` (purging stale `>=90%` peaks on `>=25%` climbs plus throw/swap/battle resets) so prior beam spikes cannot corrupt subsequent charged-move attribution.
+- **Shadow Aura Corroboration Before Single-Charge Unflip (`OverlayService.kt`)**: Gates single-charge `IN_CHG_DHP` (`!newShadow && prevEffective`) transitions in `applyMidBattleOpponentShadowFlip` via `shouldAllowSingleChargeShadowDhpFlipStatic(...)`, requiring `>= 6` clear aura frames, `0` positive aura frames, and `!fastShadowTrend` before clearing an active Shadow flag.
+- **Atomic Opponent Reveal + Backline Goal Snapshot Synchronization (`OverlayService.kt`, `BattleDvrEngine.kt`)**: Commits `detectedOpponents` alongside `lastRecommendedAction` / `lastRecommendedGoal` / `lastRecommendedPhase` atomically under `dvrStateLock` (`commitDetectedOpponentsAndGoalAtomically`, `clearDetectedOpponentsAndGoalLocked`) and snapshots them together inside `buildDvrTraceSnapshot` to prevent torn cross-thread DVR backline reads.
+- **Cloud Replay Pre-Throw Energy Hold, Unit Tests & Audit Rules (`worker.mjs`, `OverlayFixesUnitTest.kt`, `nightly-telemetry-audit.mjs`)**: Updates `/watch/:shareId` `renderWatchSharePage` to hold pre-throw energy until `<Pokemon> used <Move>!` banner OCR or post-impact resolution, adds 5 JUnit tests (`OverlayFixesUnitTest`), and adds `v9.22` & `v9.42` retroactive telemetry audit verification rules.
+
+---
+
 ## v9.41 (2026-11-27) — Shareable PNG ELO Trajectory, BMF Luck vs. WAE Skill & Season Snapshot Cards
 
 - **2× High-DPI Branded PNG Card Export (`src/data/eloChartPngExport.ts`, `src/components/EloTiltDashboard.tsx`, `EloChartPngExporter.kt`, `EloTiltChartViews.kt`, `MainActivity.kt`)**: Added 100% free-tier export & sharing for individual `📈 Season ELO / Win% Trajectory` cards, individual `⚖️ Matchmaking Luck (BMF) vs. Execution Skill (WAE)` cards, and combined 2-in-1 `📸 Season Snapshot` cards matching all 11 WCAG AA+ dark and light themes (`Duel Scope Midnight Black`, `Mystic Light`, `Sylveon Pink`, etc.) with season/league scope headers, W-L records, net ELO Δ / peak badges, League Impact legend pills, and rolling diagnostic verdicts.

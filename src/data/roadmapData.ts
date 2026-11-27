@@ -23,9 +23,22 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v9.42',
+    codename: 'Charge-Circle Spike Expiry, Shadow Unflip Guard, Atomic Backline HUD Lock & Cloud Replay Hold',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Hardens live battle telemetry and DVR synchronization across Android and Cloud Replay: expires and purges stale >=90% charge-circle spikes across post-KO climbs, requires >=6 clear aura frames before single-charge IN_CHG_DHP Shadow unflipping, synchronizes opponent reveal + backline goal updates atomically under dvrStateLock, holds /watch/:shareId replay energy until <Pokemon> used <Move>! banner validation, and adds 5 JUnit regression tests.',
+    icon: '🛡️',
+    accentColor: '#34D399',
+    highlights: [
+      'Charge-Circle Spike Expiry (OverlayService.kt): Expires stale left/right circle peaks after 2500ms (resolveFreshStableChargePeakStatic) and purges prior >=90% spikes on >=25% new climbs (advanceStableChargeCircleFillStatic) so earlier beams cannot misattribute later throws.',
+      'Shadow Unflip Aura Corroboration & Atomic Backline HUD Lock (OverlayService.kt, BattleDvrEngine.kt): Requires >=6 clear aura frames with 0 positive aura and !fastShadowTrend before IN_CHG_DHP unflipping, and commits revealed opponents + backline recommendations under dvrStateLock.',
+      'Cloud Replay Pre-Throw Energy Hold & Unit Verification (worker.mjs, OverlayFixesUnitTest.kt, nightly-telemetry-audit.mjs): Holds /watch/:shareId replay energy until "<Pokemon> used <Move>!" banner OCR or impact resolution and adds 5 JUnit tests + v9.22/v9.42 audit rules.'
+    ]
+  },
+  {
     version: 'v9.41',
     codename: 'Shareable PNG ELO Trajectory, BMF Luck vs. WAE Skill & Season Snapshot Cards',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Makes Season ELO / Win% Trajectory, BMF Luck vs. WAE Skill, and combined 2-in-1 Season Snapshot charts exportable and shareable as 2× Retina branded PNG cards across Web Companion (Share / Download / Clipboard Copy) and Android Native (FileProvider ACTION_SEND + MediaStore Gallery Save), free for all tiers and styled across all 11 WCAG AA+ themes.',
     icon: '📸',

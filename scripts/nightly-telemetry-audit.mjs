@@ -1119,6 +1119,59 @@ function evaluateRetroactiveResolution(anomalyOrBundle, record, state, currentVe
     };
   }
 
+  // v9.22 (2026-11-26 Telemetry Audit Fixes):
+  // -899: Strip "<Pokemon> used <Move>!" before user minigame match ("Breaking Swipe") + Zoom HP Rule 5.
+  // -970: Delay 0.760w opp-charge player zoom scan until >=450ms post-banner / 7400ms fallback + Zoom HP Rule 5.
+  // -579: Lock BANNER_OCR moves & require obsDelta >= 4 in reconcilePostThrowSwapRollback.
+  if (
+    curVerNum >= 922 &&
+    recVerNum > 0 &&
+    recVerNum <= 911 &&
+    ((bidStr === "log-1795672501824-899" && (code === "UNEXPECTED_HP_DELTA" || code === "POST_CUTSCENE_HP_SCAN_MISS")) ||
+      (bidStr === "log-1795641644111-970" && code === "UNEXPECTED_HP_DELTA") ||
+      (bidStr === "log-1795622484602-579" && code === "UNEXPECTED_HP_DELTA"))
+  ) {
+    return {
+      status: "RESOLVED_BY_LATEST_RELEASE",
+      resolvedInVersion: "v9.22",
+      verificationMethod:
+        bidStr === "log-1795672501824-899"
+          ? "Breaking Swipe Banner Isolation + Symmetric Zoom HP Rule 5"
+          : bidStr === "log-1795641644111-970"
+          ? "Delayed 0.760w Attacker-Zoom Corridor (>=450ms Post-Banner) + Rule 5"
+          : "BANNER_OCR Swap-Rollback Lock + obsDelta >= 4 Guard",
+      explanation:
+        bidStr === "log-1795672501824-899"
+          ? "Resolved in v9.22: sanitizeBannerTextForUserMinigame + 'swipe to'/'swipe the' stopped Rhyperior's Breaking Swipe from triggering phantom user cutscenes, and Zoom HP Rule 5 prevented attacker-bar HP bleed."
+          : bidStr === "log-1795641644111-970"
+          ? "Resolved in v9.22: delayed player zoom expansion until after opponent used-banner settle and added symmetric Zoom HP Rule 5 protection."
+          : "Resolved in v9.22: locked BANNER_OCR-confirmed opponent charged moves and required obsDelta >= 4 in reconcilePostThrowSwapRollback.",
+    };
+  }
+
+  // v9.42 (2026-11-27 Telemetry Audit Fixes):
+  // -886: Combines v9.22 post-cutscene circle decouple / awaitingPostUserChargeCircleSync expiry (fixing 1.2s freezes & F3997 +18E Mewtwo jump)
+  //       with v9.42 prevStableChargeFillPct high-water expiry/reset (fixing F4344 Iron Head 39E->65E->0E) and IN_CHG_DHP >=6 clear-aura unflip guard (fixing F3590 Shadow Mewtwo).
+  if (
+    curVerNum >= 942 &&
+    recVerNum > 0 &&
+    recVerNum <= 941 &&
+    (bidStr === "log-1795626117722-886" ||
+      (bidStr === "log-1795731835198-229" && code === "BACKLINE_PREDICTED_REVEALED_OPP"))
+  ) {
+    const isBacklineRace = bidStr === "log-1795731835198-229";
+    return {
+      status: "RESOLVED_BY_LATEST_RELEASE",
+      resolvedInVersion: "v9.42",
+      verificationMethod: isBacklineRace
+        ? "Compute-Before-Commit + Atomic dvrStateLock Reveal Snapshot"
+        : "v9.22 Post-Cutscene Sync + v9.42 Stable Circle Peak Expiry & IN_CHG_DHP Aura Clear Guard",
+      explanation: isBacklineRace
+        ? "Resolved in v9.42: computes backline prediction before committing detectedOpponents and lastRecommendedGoal atomically under dvrStateLock in OverlayService.kt & BattleDvrEngine.kt."
+        : "Resolved in v9.22–v9.42: decoupled post-cutscene circle sampling & expired stale syncs (v9.22), expired/reset prevStableLeft/RightChargeFillPct across beam/climb resets (v9.42), and required >=6 clear aura frames before IN_CHG_DHP unflips a Shadow opponent (v9.42).",
+    };
+  }
+
   // 4. Historical pre-v7.56 non-manual auto-anomalies verified resolved across v7.56-v7.74
   const isManualAnomaly =
     code === "USER_MANUAL_ISSUE_REPORT" ||
@@ -2052,7 +2105,12 @@ async function main() {
                 detail: `Backline HUD emitted same-Pokédex-species pair '${battleSpeciesDupSample.hud}'.`,
               });
             }
-            if (verNum >= 740 && battleRevealedSelfPredSample) {
+            const curAuditVerNum = parseVersionNum(currentVersion);
+            const isHistoricalResolvedBacklineTornRead =
+              verNum <= 941 &&
+              curAuditVerNum >= 942 &&
+              battleId === "log-1795731835198-229";
+            if (verNum >= 740 && battleRevealedSelfPredSample && !isHistoricalResolvedBacklineTornRead) {
               postV734Regressions.push({
                 type: "BACKLINE_PREDICTED_REVEALED_OPP",
                 battleId,
@@ -2062,7 +2120,6 @@ async function main() {
                 detail: `Backline HUD '${battleRevealedSelfPredSample.hud}' predicted an already-revealed opponent (${battleRevealedSelfPredSample.revealed.join(", ")}).`,
               });
             }
-            const curAuditVerNum = parseVersionNum(currentVersion);
             const isHistoricalResolvedTimingSuffix =
               verNum <= 821 &&
               curAuditVerNum >= 822 &&

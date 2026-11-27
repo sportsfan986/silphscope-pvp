@@ -93,8 +93,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "9.41"
-        const val APP_VERSION_CODE = 1941
+        const val APP_VERSION = "9.42"
+        const val APP_VERSION_CODE = 1942
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -4210,6 +4210,96 @@ class OverlayService : LifecycleService() {
         val BATTLE_FRONTIER_USAGE_MAP: MutableMap<String, MutableMap<String, Double>> get() = Show6StaticData.BATTLE_FRONTIER_USAGE_MAP
         val BATTLE_FRONTIER_CORES_MAP: MutableMap<String, MutableList<BattleFrontierCoreEntry>> get() = Show6StaticData.BATTLE_FRONTIER_CORES_MAP
 
+        /**
+         * Advances the short-lived `(prevFill, prevMs, lastFill)` charge-circle tracker without letting
+         * transient post-KO VFX artifacts (e.g., Roar of Time beam -> drop to 2% -> climb) latch forever.
+         */
+        internal fun advanceStableChargeCircleFillStatic(
+            prevFill: Int,
+            prevMs: Long,
+            lastFill: Int,
+            newDebounced: Int,
+            nowMs: Long,
+            maxPeakAgeMs: Long = 2500L
+        ): Triple<Int, Long, Int> {
+            if (newDebounced !in 0..300) return Triple(prevFill, prevMs, lastFill)
+            val isPrevFresh = prevMs > 0L && (nowMs - prevMs) <= maxPeakAgeMs
+            val nextPrevFill: Int
+            val nextPrevMs: Long
+            if (newDebounced >= lastFill - 3) {
+                val keepFreshPeak = isPrevFresh && prevFill >= lastFill && (prevFill - lastFill) <= 12
+                nextPrevFill = if (keepFreshPeak) prevFill else lastFill
+                nextPrevMs = if (keepFreshPeak) prevMs else if (lastFill > 0) nowMs else 0L
+            } else {
+                nextPrevFill = lastFill
+                nextPrevMs = if (lastFill > 0) nowMs else 0L
+            }
+            return Triple(nextPrevFill, nextPrevMs, newDebounced)
+        }
+
+        internal fun resolveFreshStableChargePeakStatic(
+            lastFill: Int,
+            prevFill: Int,
+            prevMs: Long,
+            nowMs: Long,
+            maxPeakAgeMs: Long = 2500L
+        ): Int {
+            val freshPrev = if (prevMs > 0L && (nowMs - prevMs) <= maxPeakAgeMs) prevFill else 0
+            return max(lastFill, freshPrev)
+        }
+
+        /**
+         * Symmetric corroboration gate for single-hit `IN_CHG_DHP`/`OUT_CHG_DHP` Shadow flips:
+         * Normal->Shadow requires aura or fast-trend evidence; Shadow->Normal requires >=6 clear aura
+         * frames with zero positive aura frames or Shadow fast-move trend.
+         */
+        internal fun shouldAllowSingleChargeShadowDhpFlipStatic(
+            newShadow: Boolean,
+            prevEffective: Boolean,
+            auraPosFrames: Int,
+            auraClearFrames: Int,
+            fastShadowTrend: Boolean
+        ): Boolean {
+            if (newShadow && auraPosFrames == 0 && auraClearFrames >= 6) {
+                return false
+            }
+            if (newShadow && !prevEffective) {
+                return auraPosFrames >= 1 || fastShadowTrend
+            }
+            if (!newShadow && prevEffective) {
+                return auraPosFrames == 0 && !fastShadowTrend && auraClearFrames >= 6
+            }
+            return true
+        }
+
+        /**
+         * Computes the updated `[1st seen, 2nd seen, 3rd seen]` opponent list without mutating
+         * live state so backline HUD predictions can complete before atomic commit.
+         */
+        internal fun computeNextDetectedOpponentsListStatic(
+            current: List<String>,
+            fullName: String,
+            baseSpecies: String,
+            activeOppBase: String,
+            clearFirst: Boolean = false
+        ): List<String> {
+            val nextList = if (clearFirst) mutableListOf() else current.toMutableList()
+            val existingIdx = nextList.indexOfFirst {
+                FormResolver.extractBaseSpecies(it).equals(baseSpecies, ignoreCase = true)
+            }
+            if (existingIdx >= 0) {
+                nextList[existingIdx] = fullName
+            } else if (nextList.size < 3) {
+                nextList.add(fullName)
+            } else {
+                val activeIdx = nextList.indexOfFirst {
+                    FormResolver.extractBaseSpecies(it).equals(activeOppBase, ignoreCase = true)
+                }.takeIf { it in 0..2 } ?: 2
+                nextList[activeIdx] = fullName
+            }
+            return nextList
+        }
+
     }
 
     internal lateinit var windowManager: WindowManager
@@ -4637,6 +4727,7 @@ class OverlayService : LifecycleService() {
     internal val dvrScaleSrcRect = Rect()
     internal val dvrScaleDstRect = Rect()
     internal val captureLock = Any()
+    internal val dvrStateLock = Any()
     @Volatile internal var latestDvrTraceSnapshot: BattleDeepTraceFrame? = null
     @Volatile internal var isDvrTickerScheduled: Boolean = false
     internal var dvrActiveTargetFps: Int = 15
@@ -5233,6 +5324,8 @@ class OverlayService : LifecycleService() {
     internal var lastStableRightChargeFillPct: Int = 0
     internal var prevStableLeftChargeFillPct: Int = 0
     internal var prevStableRightChargeFillPct: Int = 0
+    internal var prevStableLeftChargeFillMs: Long = 0L
+    internal var prevStableRightChargeFillMs: Long = 0L
     internal var lastStableNormalCombatMs: Long = 0L
     internal var hadShieldPromptBeforeCurrentCharge: Boolean = false
     internal var lastChargedPromptActor: String = "" // "opp" | "user" | ""
@@ -6790,19 +6883,15 @@ class OverlayService : LifecycleService() {
             }
         }
         if (isSingleChargeDhpFlip) {
-            if (newShadow &&
-                slotIdx in 0..2 &&
-                oppSlotAuraPosFrames[slotIdx] == 0 &&
-                oppSlotAuraClearFrames[slotIdx] >= 6
+            if (slotIdx !in 0..2 ||
+                !OverlayService.shouldAllowSingleChargeShadowDhpFlipStatic(
+                    newShadow = newShadow,
+                    prevEffective = prevEffective,
+                    auraPosFrames = oppSlotAuraPosFrames[slotIdx],
+                    auraClearFrames = oppSlotAuraClearFrames[slotIdx],
+                    fastShadowTrend = oppSlotFastShadowTrend[slotIdx]
+                )
             ) {
-                return false
-            }
-            if (newShadow && !prevEffective) {
-                val hasCorroboration = slotIdx in 0..2 &&
-                    (oppSlotAuraPosFrames[slotIdx] >= 1 || oppSlotFastShadowTrend[slotIdx])
-                if (!hasCorroboration) return false
-            }
-            if (!newShadow && prevEffective && slotIdx in 0..2 && oppSlotAuraPosFrames[slotIdx] >= 1) {
                 return false
             }
         }
@@ -6908,12 +6997,14 @@ class OverlayService : LifecycleService() {
             currentFormIndex = availableOpponentForms.indexOfFirst { it.name.equals(newVariant.name, ignoreCase = true) }.coerceAtLeast(0)
         }
 
-        val existingIdx = detectedOpponents.indexOfFirst {
-            FormResolver.extractBaseSpecies(it).equals(baseKey, ignoreCase = true)
+        val nextFormList = synchronized(dvrStateLock) {
+            val idx = detectedOpponents.indexOfFirst {
+                FormResolver.extractBaseSpecies(it).equals(baseKey, ignoreCase = true)
+            }
+            if (idx >= 0) detectedOpponents.toMutableList().also { it[idx] = newVariant.name } else null
         }
-        if (existingIdx >= 0) {
-            detectedOpponents[existingIdx] = newVariant.name
-            syncRecommendedGoalForRevealedOpponentsImmediate()
+        if (nextFormList != null) {
+            commitDetectedOpponentsAndGoalAtomically(nextFormList)
         }
 
         if (didFormChange && slotIdx in 0..2) {
@@ -6978,12 +7069,14 @@ class OverlayService : LifecycleService() {
                 10000 - rk
             } ?: eligible.first()
             manualFormOverrides[baseKey] = bestSurvivor.name
-            val existingIdx = detectedOpponents.indexOfFirst {
-                FormResolver.extractBaseSpecies(it).equals(baseKey, ignoreCase = true)
+            val nextFormList = synchronized(dvrStateLock) {
+                val idx = detectedOpponents.indexOfFirst {
+                    FormResolver.extractBaseSpecies(it).equals(baseKey, ignoreCase = true)
+                }
+                if (idx >= 0) detectedOpponents.toMutableList().also { it[idx] = bestSurvivor.name } else null
             }
-            if (existingIdx >= 0) {
-                detectedOpponents[existingIdx] = bestSurvivor.name
-                syncRecommendedGoalForRevealedOpponentsImmediate()
+            if (nextFormList != null) {
+                commitDetectedOpponentsAndGoalAtomically(nextFormList)
             }
             if (activeOpponentSpecies.equals(baseKey, ignoreCase = true)) {
                 activeOpponentName = bestSurvivor.name
@@ -15843,7 +15936,7 @@ class OverlayService : LifecycleService() {
 
         // 2. Detect Opponent Charged Attack (v4.06 / v4.10 / v5.13 / v7.14: Driven by the top-center 5-second countdown circle detector AND/OR
         //    "Attack incoming!" OCR text, gated on `isHudHiddenForOpponentPrompt` and never triggered by `sampledOppHpPct` alone when player HP is missing!
-        //    During the 5s countdown, hold pre-throw energy on the GUI so header/matrix and Shield Decision Overlay match; deduct once thrown & validated by OCR or provisionally after the 5s countdown while waiting on HP to resolve.)
+        //    Hold pre-throw energy on the GUI throughout the shield countdown and animation until the charged move is thrown & validated by "<Opponent> used <Move>!" OCR or resolved on impact in Section 4 — never deduct provisional energy early.)
         val isOpponentCountdownCircleActive = isTopCountdownCircleActive &&
             isWithinOppCountdownWindow &&
             !hasRecentOppUsedMoveBanner &&
@@ -15895,7 +15988,7 @@ class OverlayService : LifecycleService() {
 
         // 3. Detect Player Charged Attack Minigame ("Get ready!" / "GREAT!" / "EXCELLENT!" / "NICE!" or both floating HP bars & Charge Move buttons hidden for >= 1400ms)
         //    Gated by NO shield prompt before the attack (`hadShieldPromptBeforeCurrentCharge = false`, `lastChargedPromptActor = "user"`).
-        //    v7.14: Hold pre-throw energy on the GUI during the 5s swipe minigame; deduct once validated by "<Player> used <Move>!" OCR or provisionally once the minigame ends while waiting on HP to resolve!
+        //    Hold `preChargeUserEnergy` on the GUI throughout the minigame and throw animation until validated by "<Player> used <Move>!" Banner OCR (`handleMidBannerUsedMoveLines`) or resolved on impact in `resolvePostChargedUserAttack()`.
         if (sampledPlayerHpPct in 1..100 || sampledOppHpPct in 1..100) {
             awaitingCombatReturnAfterLastUserCharge = false
         }
@@ -15983,8 +16076,18 @@ class OverlayService : LifecycleService() {
                 pendingUserChargeConfirmedByOcr = hasUserChargedBannerText
                 pendingChargedAttackHudThumbB64 = captureCompactHudStripWebpBase64()
 
-                val bestStableLeftFill = max(lastStableLeftChargeFillPct, prevStableLeftChargeFillPct)
-                val bestStableRightFill = max(lastStableRightChargeFillPct, prevStableRightChargeFillPct)
+                val bestStableLeftFill = OverlayService.resolveFreshStableChargePeakStatic(
+                    lastFill = lastStableLeftChargeFillPct,
+                    prevFill = prevStableLeftChargeFillPct,
+                    prevMs = prevStableLeftChargeFillMs,
+                    nowMs = nowMs
+                )
+                val bestStableRightFill = OverlayService.resolveFreshStableChargePeakStatic(
+                    lastFill = lastStableRightChargeFillPct,
+                    prevFill = prevStableRightChargeFillPct,
+                    prevMs = prevStableRightChargeFillMs,
+                    nowMs = nowMs
+                )
                 val rawPreLeft = if (bestStableLeftFill > 0) bestStableLeftFill else lastScannedLeftChargeFillPct[activeUserIdx].coerceAtLeast(0)
                 val rawPreRight = if (bestStableRightFill > 0) bestStableRightFill else lastScannedRightChargeFillPct[activeUserIdx].coerceAtLeast(0)
                 val recentHighWaterE = if ((nowMs - recentStableReadyEnergyMs[activeUserIdx]) <= 2500L) recentStableReadyEnergy[activeUserIdx] else 0
@@ -16093,7 +16196,7 @@ class OverlayService : LifecycleService() {
                 pendingChargedAttackAttackerName = activeUserPokemonName ?: userSlotCfg?.name ?: "Player"
                 pendingChargedAttackDefenderName = formatOpponentNameWithShadow(pendingChargedAttackOppRawName)
 
-                // v7.14: Hold pre-throw energy on the GUI during the 5s player swipe minigame; deduct once validated by OCR or provisionally after the minigame ends while waiting on HP to resolve!
+                // Hold `preChargeUserEnergy` on the GUI during the swipe minigame and throw animation until validated by "<Player> used <Move>!" Banner OCR or resolved on impact in `resolvePostChargedUserAttack()`.
                 playerSlotEnergy[activeUserIdx] = preChargeUserEnergy
                 playerSlotEnergyAnchor[activeUserIdx] = preChargeUserEnergy
                 nearCeilingStepStartMs[activeUserIdx] = 0L
@@ -16157,29 +16260,6 @@ class OverlayService : LifecycleService() {
             pendingChargedAttackDeductedEnergy = 0
             pendingUserChargeConfirmedByOcr = false
             postChargeCirclesReturnedAtMs = 0L
-            hpChanged = true
-        } else if (pendingChargedAttackActor == "user" && pendingChargedAttackDeductedEnergy == 0) {
-            // v7.14: Once the 5s player swipe minigame ends and we are waiting on HP to resolve, if Banner OCR has not
-            // validated the player's move yet, provisionally deduct charged move energy on the GUI!
-            val provUserIdx = pendingChargedAttackUserSlotIdx.takeIf { it in 0..2 } ?: activeUserIdx.coerceIn(0, 2)
-            val initialProvisionalCost = when {
-                hasSecondUserMove && preChargeRightFillPct >= 95 && preChargeLeftFillPct < 92 -> userMove2Energy
-                preChargeLeftFillPct >= 95 && (!hasSecondUserMove || preChargeRightFillPct < 92) -> userMove1Energy
-                else -> cheapestUserEnergy
-            }
-            val effectivePreUserE = max(preChargeUserEnergy, initialProvisionalCost).coerceIn(initialProvisionalCost, 100)
-            val postProvisionalEnergy = (effectivePreUserE - initialProvisionalCost).coerceIn(0, 100)
-            playerSlotEnergy[provUserIdx] = postProvisionalEnergy
-            playerSlotEnergyAnchor[provUserIdx] = postProvisionalEnergy
-            nearCeilingStepStartMs[provUserIdx] = 0L
-            playerSlotCeilingLatched100[provUserIdx] = false
-            pendingChargedAttackDeductedEnergy = initialProvisionalCost
-            lastUserChargePreEnergySnapshot = effectivePreUserE
-            lastUserChargeDeductedEnergySnapshot = initialProvisionalCost
-            phaseStartPlayerEnergy = postProvisionalEnergy
-            awaitingPostUserChargeCircleSync = true
-            resetSlotEnergyTracking(provUserIdx, postProvisionalEnergy)
-            lastEnergyMutationSource = "USER_CHARGE_PROVISIONAL"
             hpChanged = true
         }
 
@@ -17865,43 +17945,44 @@ class OverlayService : LifecycleService() {
                     fasterFillPct
                 }
 
-                val preUpdateStableSlowestFill = if (slowestIsRight) lastStableRightChargeFillPct else lastStableLeftChargeFillPct
-                val preUpdateStableFasterFill = if (slowestIsRight) lastStableLeftChargeFillPct else lastStableRightChargeFillPct
-
-                if (slowestIsRight) {
-                    if (debouncedFillPct in 0..300) {
-                        if (debouncedFillPct >= lastStableRightChargeFillPct - 3) {
-                            prevStableRightChargeFillPct = max(prevStableRightChargeFillPct, lastStableRightChargeFillPct)
-                        } else {
-                            prevStableRightChargeFillPct = lastStableRightChargeFillPct
-                        }
-                        lastStableRightChargeFillPct = debouncedFillPct
-                    }
-                    if (debouncedFasterPct in 0..300) {
-                        if (debouncedFasterPct >= lastStableLeftChargeFillPct - 3) {
-                            prevStableLeftChargeFillPct = max(prevStableLeftChargeFillPct, lastStableLeftChargeFillPct)
-                        } else {
-                            prevStableLeftChargeFillPct = lastStableLeftChargeFillPct
-                        }
-                        lastStableLeftChargeFillPct = debouncedFasterPct
-                    }
+                val freshSlowestPrev = if (slowestIsRight) {
+                    OverlayService.resolveFreshStableChargePeakStatic(lastStableRightChargeFillPct, prevStableRightChargeFillPct, prevStableRightChargeFillMs, nowMs)
                 } else {
-                    if (debouncedFillPct in 0..300) {
-                        if (debouncedFillPct >= lastStableLeftChargeFillPct - 3) {
-                            prevStableLeftChargeFillPct = max(prevStableLeftChargeFillPct, lastStableLeftChargeFillPct)
-                        } else {
-                            prevStableLeftChargeFillPct = lastStableLeftChargeFillPct
-                        }
-                        lastStableLeftChargeFillPct = debouncedFillPct
-                    }
-                    if (debouncedFasterPct in 0..300) {
-                        if (debouncedFasterPct >= lastStableRightChargeFillPct - 3) {
-                            prevStableRightChargeFillPct = max(prevStableRightChargeFillPct, lastStableRightChargeFillPct)
-                        } else {
-                            prevStableRightChargeFillPct = lastStableRightChargeFillPct
-                        }
-                        lastStableRightChargeFillPct = debouncedFasterPct
-                    }
+                    OverlayService.resolveFreshStableChargePeakStatic(lastStableLeftChargeFillPct, prevStableLeftChargeFillPct, prevStableLeftChargeFillMs, nowMs)
+                }
+                val freshFasterPrev = if (slowestIsRight) {
+                    OverlayService.resolveFreshStableChargePeakStatic(lastStableLeftChargeFillPct, prevStableLeftChargeFillPct, prevStableLeftChargeFillMs, nowMs)
+                } else {
+                    OverlayService.resolveFreshStableChargePeakStatic(lastStableRightChargeFillPct, prevStableRightChargeFillPct, prevStableRightChargeFillMs, nowMs)
+                }
+                val preUpdateStableSlowestFill = freshSlowestPrev
+                val preUpdateStableFasterFill = freshFasterPrev
+
+                val newLeftDebounced = if (slowestIsRight) debouncedFasterPct else debouncedFillPct
+                val newRightDebounced = if (slowestIsRight) debouncedFillPct else debouncedFasterPct
+                if (newLeftDebounced in 0..300) {
+                    val (nPrev, nPrevMs, nLast) = OverlayService.advanceStableChargeCircleFillStatic(
+                        prevStableLeftChargeFillPct,
+                        prevStableLeftChargeFillMs,
+                        lastStableLeftChargeFillPct,
+                        newLeftDebounced,
+                        nowMs
+                    )
+                    prevStableLeftChargeFillPct = nPrev
+                    prevStableLeftChargeFillMs = nPrevMs
+                    lastStableLeftChargeFillPct = nLast
+                }
+                if (newRightDebounced in 0..300) {
+                    val (nPrev, nPrevMs, nLast) = OverlayService.advanceStableChargeCircleFillStatic(
+                        prevStableRightChargeFillPct,
+                        prevStableRightChargeFillMs,
+                        lastStableRightChargeFillPct,
+                        newRightDebounced,
+                        nowMs
+                    )
+                    prevStableRightChargeFillPct = nPrev
+                    prevStableRightChargeFillMs = nPrevMs
+                    lastStableRightChargeFillPct = nLast
                 }
 
                 // v6.23 / v7.24: Expire `awaitingPostUserChargeCircleSync` once combat moves on (opp/player swap, opp charge,
@@ -18016,6 +18097,10 @@ class OverlayService : LifecycleService() {
                     phaseStartPlayerEnergy = measuredEnergy
                     lastConfirmedPlayerFastMoveMs = 0L
                     lastMicroCorrectionTimeMs = nowMs
+                    prevStableLeftChargeFillPct = 0
+                    prevStableRightChargeFillPct = 0
+                    prevStableLeftChargeFillMs = 0L
+                    prevStableRightChargeFillMs = 0L
 
                     playerSlotEnergy[activeUserIdx] = measuredEnergy
                     playerAutoIncrementAnchorMs[activeUserIdx] = nowMs
@@ -19279,7 +19364,7 @@ class OverlayService : LifecycleService() {
                 pendingChargedAttackAttackerName = formatOpponentNameWithShadow(pendingChargedAttackOppRawName)
                 pendingChargedAttackDefenderName = activeUserPokemonName ?: userSlotCfg?.name ?: "Player"
                 pendingChargedAttackPreOppEnergy = oppSlotEnergy[throwerOppIdx].coerceIn(cheapestOppEnergy, 100)
-                // v7.14: Hold pre-throw energy on the GUI during the 5s countdown so HUD header, move rows, and Shield Decision Overlay stay in sync!
+                // Hold pre-throw energy on the GUI until the charged move is actually thrown ("<Opponent> used <Move>!" Banner OCR) or resolved on impact!
                 oppSlotEnergy[throwerOppIdx] = pendingChargedAttackPreOppEnergy
                 pendingChargedAttackDeductedEnergy = 0
                 if (!playerFaintedSlots[activeUserIdx] && lastStableNormalCombatEnergy > playerSlotEnergy[activeUserIdx]) {
@@ -19351,51 +19436,17 @@ class OverlayService : LifecycleService() {
                     hideShieldDecisionOverlay()
                 }
             }
-            // v7.14: Once the 5s countdown ends and we are waiting on HP to resolve, if Banner OCR has not validated
-            // the opponent's move yet (`pendingChargedAttackDeductedEnergy == 0`), provisionally deduct minimum charged move energy on the GUI!
-            if (pendingChargedAttackActor == "opp" &&
-                pendingChargedAttackDeductedEnergy == 0 &&
-                pendingChargedAttackStartMs > 0L &&
-                ((nowMs - pendingChargedAttackStartMs) >= 4200L || !isTopCountdownCircleActive)
+            if (isAttackIncomingPromptActive && !isTopCountdownCircleActive &&
+                (isNormalFastCombatFrame ||
+                    postOppChargedMissingPlayerHpFrames >= 6 ||
+                    (nowMs - attackIncomingDetectedAtMs) > 1200L ||
+                    (pendingChargedAttackActor == "opp" && pendingChargedAttackStartMs > 0L && (nowMs - pendingChargedAttackStartMs) >= 5000L))
             ) {
-                val provSlot = pendingChargedAttackOppSlotIdx.takeIf { it in 0..2 } ?: activeOppIdx.coerceIn(0, 2)
-                val provRawName = detectedOpponents.getOrNull(provSlot) ?: pendingChargedAttackOppRawName.ifBlank { activeOpponentName }
-                val provBase = FormResolver.extractBaseSpecies(provRawName).lowercase()
-                val provShad = manualShadowOverrides[provBase] ?: pendingChargedAttackOppShadow
-                val provMeta = if (provSlot != activeOppIdx) {
-                    OverlayService.computeEffectiveCombatStats(
-                        getPokemonMeta(provRawName, activeLeague, provShad),
-                        activeLeague
-                    )
-                } else {
-                    oppMetaForStats
-                }
-                val provCandMoves = listOf(provMeta.chargedMove1, provMeta.chargedMove2).filter { it.isNotBlank() }.distinct()
-                val provCheapest = provCandMoves.map { mName ->
-                    val mStats = OverlayService.resolveChargedMoveStatsStatic(mName, provMeta.types.firstOrNull() ?: "normal")
-                    (mStats.energyCost.takeIf { it > 0 } ?: MOVE_ENERGY_COST[mName] ?: cheapestOppEnergy).coerceIn(35, 100)
-                }.minOrNull() ?: cheapestOppEnergy
-                val preE = if (pendingChargedAttackPreOppEnergy > 0) {
-                    pendingChargedAttackPreOppEnergy
-                } else {
-                    oppSlotEnergy[provSlot].coerceIn(provCheapest, 100)
-                }
-                pendingChargedAttackPreOppEnergy = preE
-                oppSlotEnergy[provSlot] = (preE - provCheapest).coerceIn(0, 100)
-                pendingChargedAttackDeductedEnergy = provCheapest
-                lastEnergyMutationSource = "OPP_CHARGE_PROVISIONAL"
                 isAttackIncomingPromptActive = false
                 pllValidatedThisShieldDelay = false
                 if (isShieldDecisionOverlayVisible) {
                     hideShieldDecisionOverlay()
                 }
-                hpChanged = true
-            }
-            if (isAttackIncomingPromptActive && !isTopCountdownCircleActive &&
-                (isNormalFastCombatFrame || postOppChargedMissingPlayerHpFrames >= 6 || (nowMs - attackIncomingDetectedAtMs) > 1200L)
-            ) {
-                isAttackIncomingPromptActive = false
-                pllValidatedThisShieldDelay = false
                 hpChanged = true
             }
         }
@@ -20458,8 +20509,10 @@ class OverlayService : LifecycleService() {
         lastScannedRightChargeFillPct[attackerUserIdx] = if (sampledRightChargeBtnFillPct in 0..300) sampledRightChargeBtnFillPct else 0
         lastStableLeftChargeFillPct = lastScannedLeftChargeFillPct[attackerUserIdx]
         lastStableRightChargeFillPct = lastScannedRightChargeFillPct[attackerUserIdx]
-        prevStableLeftChargeFillPct = lastStableLeftChargeFillPct
-        prevStableRightChargeFillPct = lastStableRightChargeFillPct
+        prevStableLeftChargeFillPct = 0
+        prevStableRightChargeFillPct = 0
+        prevStableLeftChargeFillMs = 0L
+        prevStableRightChargeFillMs = 0L
         pendingConfirmLeftChargeFillPct[attackerUserIdx] = lastScannedLeftChargeFillPct[attackerUserIdx]
         pendingConfirmRightChargeFillPct[attackerUserIdx] = lastScannedRightChargeFillPct[attackerUserIdx]
         leftChargeFillConfirmFrames[attackerUserIdx] = 0
@@ -20743,15 +20796,14 @@ class OverlayService : LifecycleService() {
                 Regex("\\(\\d+t\\b").containsMatchIn(lower)
     }
 
-    /**
-     * Synchronously computes and updates `lastRecommendedGoal` (including live backline prediction)
-     * immediately after `detectedOpponents` changes so SWAP / CHARGED_ATTACK timeline events on the same
-     * frame never record a stale predicted backline.
-     */
-    internal fun syncRecommendedGoalForRevealedOpponentsImmediate() {
+    private fun computeRecommendedGoalForOpponents(
+        candidateOpponents: List<String>,
+        curSubGoal: String,
+        activeOppSlotHint: Int = -1
+    ): String {
         val activeLeague = currentPreset?.league ?: "GREAT LEAGUE"
-        val displayList = detectedOpponents.take(3).map { formatOpponentNameWithShadow(it) }
-        if (displayList.isEmpty()) return
+        val displayList = candidateOpponents.take(3).map { formatOpponentNameWithShadow(it) }
+        if (displayList.isEmpty()) return ""
         val teamSlots = currentPreset?.pokemon.orEmpty()
         val activePlayerName = activeUserPokemonName ?: teamSlots.firstOrNull()?.name ?: ""
         val activeSlotIdxSafe = teamSlots.indexOfFirst { it.name.equals(activePlayerName, ignoreCase = true) }
@@ -20787,10 +20839,13 @@ class OverlayService : LifecycleService() {
             seasonLogs = seasonLogsForAi,
             sameCpStandardLogs = sameCpLogsForAi
         )
-        val curSubGoal = lastRecommendedGoal.substringBefore(" | ").trim().ifEmpty { "Hold Switch Adv" }
-        val activeOppSlotSafe = detectedOpponents.indexOfFirst {
-            FormResolver.extractBaseSpecies(it).equals(activeOpponentSpecies, ignoreCase = true)
-        }.takeIf { it in 0..2 } ?: 0
+        val activeOppSlotSafe = if (activeOppSlotHint in 0..2) {
+            activeOppSlotHint
+        } else {
+            candidateOpponents.indexOfFirst {
+                FormResolver.extractBaseSpecies(it).equals(activeOpponentSpecies, ignoreCase = true)
+            }.takeIf { it in 0..2 } ?: 0
+        }
         val syncBacklineText = when {
             backlinePred.hudLine2Text.isNotEmpty() -> backlinePred.hudLine2Text
             displayList.size >= 2 -> {
@@ -20807,31 +20862,85 @@ class OverlayService : LifecycleService() {
             }
             else -> "🎯 $curSubGoal"
         }
-        lastRecommendedGoal = "$curSubGoal | $syncBacklineText"
+        return "$curSubGoal | $syncBacklineText"
+    }
+
+    /**
+     * Computes `lastRecommendedGoal` from `nextDetectedOpponents` BEFORE mutating `detectedOpponents`,
+     * then commits both atomically under `dvrStateLock` so DVR trace snapshots on `Dispatchers.Default`
+     * never observe an already-revealed opponent paired with a stale 1-reveal backline string.
+     */
+    internal fun commitDetectedOpponentsAndGoalAtomically(
+        nextDetectedOpponents: List<String>,
+        activeOppSlotHint: Int = -1
+    ) {
+        val curSubGoal = synchronized(dvrStateLock) {
+            lastRecommendedGoal.substringBefore(" | ").trim().ifEmpty { "Hold Switch Adv" }
+        }
+        val nextGoal = computeRecommendedGoalForOpponents(nextDetectedOpponents, curSubGoal, activeOppSlotHint)
+        synchronized(dvrStateLock) {
+            detectedOpponents.clear()
+            detectedOpponents.addAll(nextDetectedOpponents)
+            if (nextGoal.isNotEmpty()) {
+                lastRecommendedGoal = nextGoal
+            }
+        }
+    }
+
+    internal fun clearDetectedOpponentsAndGoalLocked(resetGoal: Boolean = false) {
+        synchronized(dvrStateLock) {
+            detectedOpponents.clear()
+            if (resetGoal) {
+                lastRecommendedAction = ""
+                lastRecommendedGoal = ""
+                lastRecommendedPhase = "PACING"
+            }
+        }
+    }
+
+    /**
+     * Synchronously computes and updates `lastRecommendedGoal` (including live backline prediction)
+     * immediately after `detectedOpponents` changes so SWAP / CHARGED_ATTACK timeline events on the same
+     * frame never record a stale predicted backline.
+     */
+    internal fun syncRecommendedGoalForRevealedOpponentsImmediate() {
+        val snapshotList: List<String>
+        val curSubGoal: String
+        synchronized(dvrStateLock) {
+            snapshotList = detectedOpponents.toList()
+            curSubGoal = lastRecommendedGoal.substringBefore(" | ").trim().ifEmpty { "Hold Switch Adv" }
+        }
+        if (snapshotList.isEmpty()) return
+        val nextGoal = computeRecommendedGoalForOpponents(snapshotList, curSubGoal)
+        if (nextGoal.isNotEmpty()) {
+            synchronized(dvrStateLock) {
+                if (detectedOpponents == snapshotList) {
+                    lastRecommendedGoal = nextGoal
+                }
+            }
+        }
     }
 
     /**
      * Strictly maintains fixed opponent discovery order: [1st seen, 2nd seen, 3rd seen].
      * Never reorders slots when an already-seen opponent switches back in!
      */
-    internal fun upsertDetectedOpponentBySpecies(fullName: String, baseSpecies: String) {
-        val existingIdx = detectedOpponents.indexOfFirst {
-            FormResolver.extractBaseSpecies(it).equals(baseSpecies, ignoreCase = true)
+    internal fun upsertDetectedOpponentBySpecies(
+        fullName: String,
+        baseSpecies: String,
+        clearFirst: Boolean = false
+    ) {
+        val currentSnapshot = synchronized(dvrStateLock) {
+            if (clearFirst) emptyList() else detectedOpponents.toList()
         }
-        if (existingIdx >= 0) {
-            detectedOpponents[existingIdx] = fullName
-            syncRecommendedGoalForRevealedOpponentsImmediate()
-            return
-        }
-        if (detectedOpponents.size < 3) {
-            detectedOpponents.add(fullName)
-        } else {
-            val activeIdx = detectedOpponents.indexOfFirst {
-                FormResolver.extractBaseSpecies(it).equals(activeOpponentSpecies, ignoreCase = true)
-            }.takeIf { it in 0..2 } ?: 2
-            detectedOpponents[activeIdx] = fullName
-        }
-        syncRecommendedGoalForRevealedOpponentsImmediate()
+        val nextList = OverlayService.computeNextDetectedOpponentsListStatic(
+            current = currentSnapshot,
+            fullName = fullName,
+            baseSpecies = baseSpecies,
+            activeOppBase = activeOpponentSpecies,
+            clearFirst = clearFirst
+        )
+        commitDetectedOpponentsAndGoalAtomically(nextList)
     }
 
     internal fun handleOpponentLines(oppLines: List<Text.Line>) {
@@ -21068,14 +21177,22 @@ class OverlayService : LifecycleService() {
             ) {
                 if (provisionalOppPrevWasAddedToDetected && detectedOpponents.isNotEmpty()) {
                     val badBase = activeOpponentSpecies
-                    detectedOpponents.removeAll { FormResolver.extractBaseSpecies(it).equals(badBase, ignoreCase = true) }
-                    syncRecommendedGoalForRevealedOpponentsImmediate()
+                    val nextList = synchronized(dvrStateLock) {
+                        detectedOpponents.filterNot { FormResolver.extractBaseSpecies(it).equals(badBase, ignoreCase = true) }
+                    }
+                    commitDetectedOpponentsAndGoalAtomically(nextList)
                 } else if (provisionalOppPrevOverwroteSlotIdx in 0..2 &&
                     provisionalOppPrevOverwroteSlotIdx < detectedOpponents.size &&
                     provisionalOppPrevName.isNotBlank()
                 ) {
-                    detectedOpponents[provisionalOppPrevOverwroteSlotIdx] = provisionalOppPrevName
-                    syncRecommendedGoalForRevealedOpponentsImmediate()
+                    val nextList = synchronized(dvrStateLock) {
+                        detectedOpponents.toMutableList().also {
+                            if (provisionalOppPrevOverwroteSlotIdx in it.indices) {
+                                it[provisionalOppPrevOverwroteSlotIdx] = provisionalOppPrevName
+                            }
+                        }
+                    }
+                    commitDetectedOpponentsAndGoalAtomically(nextList)
                 }
                 if (provisionalOppPrevSlotIdx in 0..2) {
                     oppSlotAtkStage[provisionalOppPrevSlotIdx] = provisionalOppPrevAtkStage
@@ -21146,9 +21263,6 @@ class OverlayService : LifecycleService() {
                     getElapsedBattleSeconds() <= 1.2 &&
                     battleTimelineEvents.isEmpty() &&
                     oppSlotHpPct[0] >= 98
-                if (isOpeningLeadSelfCorrection) {
-                    detectedOpponents.clear()
-                }
                 val wasWaitingForOpponent = isWaitingForOpponent || isOpeningLeadSelfCorrection
                 if (wasWaitingForOpponent && hasExplicitOppCpInCurrentFrame && lastObservedOppNameplateCp > 0) {
                     openingLeadCp = lastObservedOppNameplateCp
@@ -21156,7 +21270,7 @@ class OverlayService : LifecycleService() {
                 if (confirmedByGoBanner && wasWaitingForOpponent) {
                     leadConfirmedByGoBanner = true
                 }
-                val preDetectedSize = detectedOpponents.size
+                val preDetectedSize = if (isOpeningLeadSelfCorrection) 0 else detectedOpponents.size
                 isWaitingForOpponent = false
                 isBattleActive = true
                 lastClearedOpponentsSnapshot = emptyList()
@@ -21191,7 +21305,8 @@ class OverlayService : LifecycleService() {
                 }
                 manualShadowOverrides[newBaseSpecies] = isOpponentShadow
 
-                val willOverwriteExistingSlotIdx = if (detectedOpponents.size >= 3 &&
+                val willOverwriteExistingSlotIdx = if (!isOpeningLeadSelfCorrection &&
+                    detectedOpponents.size >= 3 &&
                     detectedOpponents.none { FormResolver.extractBaseSpecies(it).equals(newBaseSpecies, ignoreCase = true) }
                 ) {
                     prevOppSlotIdx.takeIf { it in 0..2 } ?: 2
@@ -21199,7 +21314,7 @@ class OverlayService : LifecycleService() {
                     -1
                 }
                 // 1-per-species deduplication on opponent team (maintaining fixed 1st/2nd/3rd seen order)
-                upsertDetectedOpponentBySpecies(matched.name, newBaseSpecies)
+                upsertDetectedOpponentBySpecies(matched.name, newBaseSpecies, clearFirst = isOpeningLeadSelfCorrection)
                 val wasAddedNewToDetected = detectedOpponents.size > preDetectedSize
                 val newOppFormattedName = formatOpponentNameWithShadow(matched.name)
 
@@ -22013,6 +22128,8 @@ class OverlayService : LifecycleService() {
             }
             prevStableLeftChargeFillPct = 0
             prevStableRightChargeFillPct = 0
+            prevStableLeftChargeFillMs = 0L
+            prevStableRightChargeFillMs = 0L
             recalculateAndPushBattleData()
             val faintedLabel = prevPlayerPokemon.ifEmpty { "Player" }
             showBattleToast("💀 Player Faint Swap: $faintedLabel → $resolvedSlotName")
@@ -22086,8 +22203,10 @@ class OverlayService : LifecycleService() {
                 val seededRightFill = ((bankedSwE * 100.0) / swC2Cost.toDouble()).roundToInt().coerceIn(0, 300)
                 lastStableLeftChargeFillPct = seededLeftFill
                 lastStableRightChargeFillPct = seededRightFill
-                prevStableLeftChargeFillPct = seededLeftFill
-                prevStableRightChargeFillPct = seededRightFill
+                prevStableLeftChargeFillPct = 0
+                prevStableRightChargeFillPct = 0
+                prevStableLeftChargeFillMs = 0L
+                prevStableRightChargeFillMs = 0L
                 if (pendingChargedAttackActor.isEmpty()) {
                     lastDetectedBannerMoveName = ""
                     lastDetectedBannerMoveActor = ""
@@ -23876,7 +23995,7 @@ class OverlayService : LifecycleService() {
         sampledOppHpRightX = -1
         lastPushedBattlePayloadJson = ""
 
-        detectedOpponents.clear()
+        clearDetectedOpponentsAndGoalLocked(resetGoal = true)
         manualFormOverrides.clear()
         manualShadowOverrides.clear()
         resetAutoShadowAndBidirectionalFastState()
@@ -24173,6 +24292,8 @@ class OverlayService : LifecycleService() {
         lastStableRightChargeFillPct = 0
         prevStableLeftChargeFillPct = 0
         prevStableRightChargeFillPct = 0
+        prevStableLeftChargeFillMs = 0L
+        prevStableRightChargeFillMs = 0L
         lastStableNormalCombatMs = 0L
         hadShieldPromptBeforeCurrentCharge = false
         lastChargedPromptActor = ""
@@ -24300,9 +24421,11 @@ class OverlayService : LifecycleService() {
         postChargeCirclesReturnedAtMs = 0L
         lastUserChargedMoveBannerResolvedMs = 0L
         pendingUserChargeConfirmedByOcr = false
-        lastRecommendedAction = ""
-        lastRecommendedGoal = ""
-        lastRecommendedPhase = "PACING"
+        synchronized(dvrStateLock) {
+            lastRecommendedAction = ""
+            lastRecommendedGoal = ""
+            lastRecommendedPhase = "PACING"
+        }
         lastRecommendedSwapSlotIdx = -1
         lastRecommendedCandidateScores = emptyMap()
         recommendationsIssuedInBattle = 0
@@ -24453,7 +24576,7 @@ class OverlayService : LifecycleService() {
             }
         }
         if (stopBattleDurSec < 10.0 || (!leadConfirmedByGoBanner && battleTimelineEvents.isEmpty())) {
-            detectedOpponents.clear()
+            clearDetectedOpponentsAndGoalLocked(resetGoal = true)
             lastClearedOpponentsSnapshot = emptyList()
             lastClearedTimelineEventsSnapshot = emptyList()
             lastClearedOppObservedMovesSnapshot = emptyList()
@@ -24515,8 +24638,11 @@ class OverlayService : LifecycleService() {
         pendingLiveMegaVoteCount = 0
         lastAutoDetectedMegaSource = ""
         hideShieldDecisionOverlay()
-        lastRecommendedAction = ""
-        lastRecommendedGoal = ""
+        synchronized(dvrStateLock) {
+            lastRecommendedAction = ""
+            lastRecommendedGoal = ""
+            lastRecommendedPhase = "PACING"
+        }
         lastRecommendedSwapSlotIdx = -1
         oppHpMissingResetFrames = 0
         playerHpMissingResetFrames = 0
@@ -25123,7 +25249,7 @@ class OverlayService : LifecycleService() {
         currentBattleSensorTicks.clear()
         battleResetEpoch++
         lastBattleResetTimeMs = System.currentTimeMillis()
-        detectedOpponents.clear()
+        clearDetectedOpponentsAndGoalLocked(resetGoal = true)
         manualFormOverrides.clear()
         manualShadowOverrides.clear()
         resetAutoShadowAndBidirectionalFastState()
@@ -26262,12 +26388,15 @@ class OverlayService : LifecycleService() {
         }
 
         // Update existing species entry in-place (preserving 1st/2nd/3rd seen slot!)
-        val existingIdx = detectedOpponents.indexOfFirst {
-            FormResolver.extractBaseSpecies(it).equals(baseKey, ignoreCase = true)
+        val nextFormList = synchronized(dvrStateLock) {
+            val idx = detectedOpponents.indexOfFirst {
+                FormResolver.extractBaseSpecies(it).equals(baseKey, ignoreCase = true)
+            }
+            if (idx >= 0) detectedOpponents.toMutableList().also { it[idx] = nextVariant.name } to idx else null
         }
-        if (existingIdx >= 0) {
-            detectedOpponents[existingIdx] = nextVariant.name
-            syncRecommendedGoalForRevealedOpponentsImmediate()
+        if (nextFormList != null) {
+            commitDetectedOpponentsAndGoalAtomically(nextFormList.first)
+            val existingIdx = nextFormList.second
             oppSlotLiveInBpDeltaHp[existingIdx] = 0
             oppSlotLiveOutBpDeltaHp[existingIdx] = 0
             oppSlotBpToastEmitted[existingIdx] = false
@@ -26481,10 +26610,10 @@ class OverlayService : LifecycleService() {
         )
         oppCountMode = oppCountModeVal
         enable4ChargedMoves = enable4ChargedVal
-        detectedOpponents.clear()
         manualShadowOverrides.clear()
         resetAutoShadowAndBidirectionalFastState()
         manualFormOverrides.clear()
+        val loadedOpponents = mutableListOf<String>()
         for (rawOpp in opponentsList.take(3)) {
             val isShad = rawOpp.contains("Shadow", ignoreCase = true)
             val clean = rawOpp
@@ -26496,11 +26625,18 @@ class OverlayService : LifecycleService() {
                 manualShadowOverrides[base] = true
             }
             if (clean.isNotBlank()) {
-                detectedOpponents.add(clean)
+                loadedOpponents.add(clean)
             }
         }
-        val validOppIdx = activeOppIdx.coerceIn(0, max(0, detectedOpponents.size - 1))
-        val activeOpp = detectedOpponents.getOrNull(validOppIdx)
+        synchronized(dvrStateLock) {
+            detectedOpponents.clear()
+            detectedOpponents.addAll(loadedOpponents)
+            lastRecommendedAction = ""
+            lastRecommendedGoal = ""
+            lastRecommendedPhase = "PACING"
+        }
+        val validOppIdx = activeOppIdx.coerceIn(0, max(0, loadedOpponents.size - 1))
+        val activeOpp = loadedOpponents.getOrNull(validOppIdx)
         if (activeOpp != null) {
             isWaitingForOpponent = false
             activeOpponentName = activeOpp
@@ -27707,7 +27843,9 @@ class OverlayService : LifecycleService() {
         // FIXED DISCOVERY ORDER: [1st seen, 2nd seen, 3rd seen] — never reorder on switch!
         val displayList = mutableListOf<String>()
         val seenSpecies = mutableSetOf<String>()
-        val sourceList = if (detectedOpponents.isNotEmpty()) detectedOpponents else listOf(activeOpponentName)
+        val sourceList = synchronized(dvrStateLock) {
+            if (detectedOpponents.isNotEmpty()) detectedOpponents.toList() else listOf(activeOpponentName)
+        }
         for (opp in sourceList) {
             val base = FormResolver.extractBaseSpecies(opp).lowercase()
             if (seenSpecies.add(base)) {
@@ -28652,7 +28790,7 @@ class OverlayService : LifecycleService() {
             !isAttackIncomingPromptActive
 
         // Known alive bench opponents (excluding current active opponent)
-        val revealedBenchOpponents = detectedOpponents.mapIndexedNotNull { idx, oName ->
+        val revealedBenchOpponents = displayList.mapIndexedNotNull { idx, oName ->
             val oBase = FormResolver.extractBaseSpecies(oName)
             if (oBase.equals(oppMeta.baseSpecies, ignoreCase = true) || (idx in 0..2 && oppFaintedSlots[idx])) null else oName
         }
@@ -28661,7 +28799,7 @@ class OverlayService : LifecycleService() {
         // When in Show 6 mode, limit unseen backline predictions strictly to unrevealed Pokémon from Opponent's known 6,
         // and boost the likelihood of any unrevealed Pokémon that forms a Most-Used Battle Frontier Core with a revealed opponent Pokémon.
         val isShow6ModeActive = ::prefs.isInitialized && prefs.getString(PREFS_KEY_APP_COMBAT_MODE, "gbl") == "show6"
-        val revealedOppAll = (detectedOpponents + listOf(activeOpponentName)).filter { it.isNotBlank() }.distinct()
+        val revealedOppAll = (displayList + listOf(activeOpponentName)).filter { it.isNotBlank() }.distinct()
         val knownShow6UnrevealedPool: List<String> = if (isShow6ModeActive && ::prefs.isInitialized) {
             val rawJson = prefs.getString(PREFS_KEY_SHOW6_OPPONENT_6, "[]") ?: "[]"
             val parsed6: List<String> = synchronized(matrix3v3CacheLock) {
@@ -29001,9 +29139,13 @@ class OverlayService : LifecycleService() {
         shieldPlanStr = ""
 
         if (!isReplayMode) {
-            lastRecommendedAction = recActionLabel
-            lastRecommendedGoal = "$recGoalWithTiming | $recBacklineText"
-            lastRecommendedPhase = recPhase
+            synchronized(dvrStateLock) {
+                lastRecommendedAction = recActionLabel
+                if (detectedOpponents.size == displayList.size || detectedOpponents.isEmpty()) {
+                    lastRecommendedGoal = "$recGoalWithTiming | $recBacklineText"
+                }
+                lastRecommendedPhase = recPhase
+            }
             lastRecommendedSwapSlotIdx = recSwapIdx
             lastRecommendedCandidateScores = candidateScoreMap
         }

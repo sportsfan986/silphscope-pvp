@@ -160,8 +160,18 @@ private val dvrBannerTextPaint by lazy {
 internal fun OverlayService.buildDvrTraceSnapshot(nowMs: Long): BattleDeepTraceFrame {
     val uIdx = (currentPreset?.pokemon?.indexOfFirst { it.name.equals(activeUserPokemonName, ignoreCase = true) } ?: 0).coerceIn(0, 2)
     val activeOppBase = FormResolver.extractBaseSpecies(activeOpponentName).lowercase()
-    val oIdx = if (detectedOpponents.isNotEmpty()) {
-        detectedOpponents.indexOfFirst {
+    val dvrOpponentsSnap: List<String>
+    val snapRecommendedPhase: String
+    val snapRecommendedAction: String
+    val snapRecommendedGoal: String
+    synchronized(dvrStateLock) {
+        dvrOpponentsSnap = detectedOpponents.toList()
+        snapRecommendedPhase = lastRecommendedPhase
+        snapRecommendedAction = lastRecommendedAction
+        snapRecommendedGoal = lastRecommendedGoal
+    }
+    val oIdx = if (dvrOpponentsSnap.isNotEmpty()) {
+        dvrOpponentsSnap.indexOfFirst {
             FormResolver.extractBaseSpecies(it).equals(activeOppBase, ignoreCase = true)
         }.let { if (it in 0..2) it else 0 }
     } else 0
@@ -240,9 +250,9 @@ internal fun OverlayService.buildDvrTraceSnapshot(nowMs: Long): BattleDeepTraceF
         ocrUserTopText = cachedOcrPlayerTopLines.joinToString(" | ") { it.text },
         ocrMidBannerText = cachedOcrMidBannerLines.joinToString(" | ") { it.text },
         ocrBottomMovesText = cachedOcrPlayerMoveLines.joinToString(" | ") { it.text },
-        recommendedPhase = lastRecommendedPhase,
-        recommendedAction = lastRecommendedAction,
-        recommendedGoal = lastRecommendedGoal,
+        recommendedPhase = snapRecommendedPhase,
+        recommendedAction = snapRecommendedAction,
+        recommendedGoal = snapRecommendedGoal,
         userSlotHpPct = playerSlotHpPct.toList(),
         oppSlotHpPct = oppSlotHpPct.toList(),
         userSlotEnergy = playerSlotEnergy.toList(),
@@ -254,7 +264,7 @@ internal fun OverlayService.buildDvrTraceSnapshot(nowMs: Long): BattleDeepTraceF
         oppSlotConfirmedChargedMoves = (0..2).map { idx ->
             confirmedOppChargedMoves.getOrNull(idx)?.toList() ?: emptyList()
         },
-        revealedOppSpecies = detectedOpponents.map { formatOpponentNameWithShadow(it) },
+        revealedOppSpecies = dvrOpponentsSnap.map { formatOpponentNameWithShadow(it) },
         userSlotEverOnField = playerSlotEverOnField.toList(),
         oppShadowEligible = oShadElig,
         oppShadowVerified = oVerified,
@@ -834,23 +844,25 @@ internal fun OverlayService.applyDeepTraceFrameForReplay(
     }
 
     if (revealedOpponentsAtFrame != null) {
-        detectedOpponents.clear()
-        val seenBase = mutableSetOf<String>()
-        for (rawOpp in revealedOpponentsAtFrame) {
-            val isShad = rawOpp.contains("Shadow", ignoreCase = true)
-            val clean = rawOpp
-                .replace(Regex("^Shadow\\s+", RegexOption.IGNORE_CASE), "")
-                .replace(Regex("\\s*\\(Shadow\\)", RegexOption.IGNORE_CASE), "")
-                .trim()
-            if (clean.isBlank() || clean.equals("Waiting...", ignoreCase = true) || clean.equals("Opponent", ignoreCase = true)) {
-                continue
-            }
-            val base = FormResolver.extractBaseSpecies(clean).lowercase()
-            if (isShad) {
-                manualShadowOverrides[base] = true
-            }
-            if (seenBase.add(base) && detectedOpponents.size < 3) {
-                detectedOpponents.add(clean)
+        synchronized(dvrStateLock) {
+            detectedOpponents.clear()
+            val seenBase = mutableSetOf<String>()
+            for (rawOpp in revealedOpponentsAtFrame) {
+                val isShad = rawOpp.contains("Shadow", ignoreCase = true)
+                val clean = rawOpp
+                    .replace(Regex("^Shadow\\s+", RegexOption.IGNORE_CASE), "")
+                    .replace(Regex("\\s*\\(Shadow\\)", RegexOption.IGNORE_CASE), "")
+                    .trim()
+                if (clean.isBlank() || clean.equals("Waiting...", ignoreCase = true) || clean.equals("Opponent", ignoreCase = true)) {
+                    continue
+                }
+                val base = FormResolver.extractBaseSpecies(clean).lowercase()
+                if (isShad) {
+                    manualShadowOverrides[base] = true
+                }
+                if (seenBase.add(base) && detectedOpponents.size < 3) {
+                    detectedOpponents.add(clean)
+                }
             }
         }
     }
@@ -867,15 +879,18 @@ internal fun OverlayService.applyDeepTraceFrameForReplay(
             .replace(Regex("\\s*\\(Shadow\\)", RegexOption.IGNORE_CASE), "")
             .trim()
         val base = FormResolver.extractBaseSpecies(cleanOpp).lowercase()
-        val matchedDetected = detectedOpponents.firstOrNull {
-            FormResolver.extractBaseSpecies(it).equals(base, ignoreCase = true)
-        }
-        if (matchedDetected == null) {
-            if (detectedOpponents.size < 3) {
-                detectedOpponents.add(cleanOpp)
-            } else if (oIdx in detectedOpponents.indices) {
-                detectedOpponents[oIdx] = cleanOpp
+        val matchedDetected = synchronized(dvrStateLock) {
+            val found = detectedOpponents.firstOrNull {
+                FormResolver.extractBaseSpecies(it).equals(base, ignoreCase = true)
             }
+            if (found == null) {
+                if (detectedOpponents.size < 3) {
+                    detectedOpponents.add(cleanOpp)
+                } else if (oIdx in detectedOpponents.indices) {
+                    detectedOpponents[oIdx] = cleanOpp
+                }
+            }
+            found
         }
         if (frame.oppShadowLocked) {
             userManualShadowLocks[base] = isShad
@@ -1013,13 +1028,8 @@ internal fun OverlayService.applyDeepTraceFrameForReplay(
         }
         pendingChargedAttackOppSlotIdx = oIdx
         pendingChargedAttackUserSlotIdx = uIdx
-        if (forceShieldDecisionActive) {
-            // Stage 1 (5s Countdown): Hold pre-throw energy on the GUI so header, move rows, and Shield Decision Overlay match!
-            oppSlotEnergy[oIdx] = preThrowOppE
-            pendingChargedAttackPreOppEnergy = preThrowOppE
-            pendingChargedAttackDeductedEnergy = 0
-        } else if (!usedBannerTextInCharge.isNullOrBlank()) {
-            // Stage 2 (Validated by "<Opponent> used <Move>!" OCR): Deduct exact move cost immediately!
+        if (!usedBannerTextInCharge.isNullOrBlank()) {
+            // Validated by "<Opponent> used <Move>!" OCR: Deduct exact move cost immediately!
             val rawAfterUsed = Regex("(?i)\\bused\\s+([^!.]+)").find(usedBannerTextInCharge)?.groupValues?.getOrNull(1)?.trim()
                 ?: usedBannerTextInCharge.substringAfter(" used ", "").replace("!", "").replace(".", "").trim()
             val matchedCandCost = moveCosts.entries.firstOrNull { (mName, _) ->
@@ -1034,10 +1044,10 @@ internal fun OverlayService.applyDeepTraceFrameForReplay(
             pendingChargedAttackPreOppEnergy = effPre
             pendingChargedAttackDeductedEnergy = ocrMoveCost
         } else {
-            // Stage 3 (5s Countdown ended, waiting on HP to resolve while OCR failed): Provisionally deduct minimum move energy!
-            oppSlotEnergy[oIdx] = (preThrowOppE - cheapestOppCost).coerceIn(0, 100)
+            // Hold pre-throw energy on the GUI until "<Opponent> used <Move>!" OCR or impact resolution (never deduct provisionally early)
+            oppSlotEnergy[oIdx] = preThrowOppE
             pendingChargedAttackPreOppEnergy = preThrowOppE
-            pendingChargedAttackDeductedEnergy = cheapestOppCost
+            pendingChargedAttackDeductedEnergy = 0
         }
     } else if (isAttackIncomingPromptActive) {
         pendingChargedAttackOppSlotIdx = oIdx
@@ -1081,13 +1091,8 @@ internal fun OverlayService.applyDeepTraceFrameForReplay(
         }
         pendingChargedAttackUserSlotIdx = uIdx
         pendingChargedAttackOppSlotIdx = oIdx
-        if (isUserMinigamePhase) {
-            // Stage 1 (5s Player Swipe Minigame): Hold pre-throw energy on the GUI!
-            playerSlotEnergy[uIdx] = preThrowUserE
-            playerSlotEnergyAnchor[uIdx] = preThrowUserE
-            pendingChargedAttackDeductedEnergy = 0
-        } else if (!userUsedBannerTextInCharge.isNullOrBlank()) {
-            // Stage 2 (Validated by "<Player> used <Move>!" OCR): Deduct exact move cost immediately!
+        if (!userUsedBannerTextInCharge.isNullOrBlank()) {
+            // Validated by "<Player> used <Move>!" OCR: Deduct exact move cost immediately!
             val rawAfterUsed = Regex("(?i)\\bused\\s+([^!.]+)").find(userUsedBannerTextInCharge)?.groupValues?.getOrNull(1)?.trim()
                 ?: userUsedBannerTextInCharge.substringAfter(" used ", "").replace("!", "").replace(".", "").trim()
             val ocrUserCost = when {
@@ -1104,12 +1109,10 @@ internal fun OverlayService.applyDeepTraceFrameForReplay(
             playerSlotEnergyAnchor[uIdx] = resU
             pendingChargedAttackDeductedEnergy = ocrUserCost
         } else {
-            // Stage 3 (5s Minigame ended, waiting on HP to resolve while OCR failed): Provisionally deduct move energy!
-            val effPreU = kotlin.math.max(preThrowUserE, provisionalUserCost).coerceIn(provisionalUserCost, 100)
-            val resU = (effPreU - provisionalUserCost).coerceIn(0, 100)
-            playerSlotEnergy[uIdx] = resU
-            playerSlotEnergyAnchor[uIdx] = resU
-            pendingChargedAttackDeductedEnergy = provisionalUserCost
+            // Hold pre-throw energy on the GUI until "<Player> used <Move>!" OCR or impact resolution (never deduct provisionally early)
+            playerSlotEnergy[uIdx] = preThrowUserE
+            playerSlotEnergyAnchor[uIdx] = preThrowUserE
+            pendingChargedAttackDeductedEnergy = 0
         }
     }
 

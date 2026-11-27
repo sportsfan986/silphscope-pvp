@@ -9192,7 +9192,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false, liveCoachModel
       const slotMoveSelections = oSpecs.map((o, idx) => selectOppThreeMovesForSlot(o, idx));
       const activeOppSelection = slotMoveSelections[oIdx] || selectOppThreeMovesForSlot(actOpp, oIdx);
 
-      // v7.14: Reconstruct 3-Stage Charged-Move GUI Energy Lifecycle (5s Countdown/Minigame -> OCR Validation or Provisional Deduction -> HP Resolution)
+      // Hold pre-throw energy on the GUI until "<Pokemon> used <Move>!" banner OCR or post-impact resolution (never deduct provisionally early)
       const combinedBannerStr = String((f.ocrMidBannerText || f.moveBannerText || '') + ' ' + (f.ocrBottomMovesText || '')).toLowerCase();
       let chargeStartIdx = frameArrayIdx;
       while (chargeStartIdx > 0 && (
@@ -9263,11 +9263,8 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false, liveCoachModel
       const oppHpPromoTagReplay = String(f.oppHpPromoTag || startOppF.oppHpPromoTag || (promotedByHpReplay ? '[+1F HP]' : '')).trim();
 
       if (isOppChargeWin) {
-        if (isOppCountdownPhase) {
-          // Stage 1 (5s Countdown): Hold pre-throw energy on the GUI so header, move rows, 3v3 matrix, and Shield Decision Overlay match!
-          oSlotE[oIdx] = reconstructedPreThrowOppE;
-        } else if (usedBannerTxtInCharge) {
-          // Stage 2 (Validated by "<Opponent> used <Move>!" OCR): Deduct exact move cost immediately!
+        if (usedBannerTxtInCharge) {
+          // Validated by "<Opponent> used <Move>!" OCR: Deduct exact move cost immediately!
           const mMatch = usedBannerTxtInCharge.match(/\\bused\\s+([^!.]+)/i);
           const rawMoveStr = mMatch ? mMatch[1].trim() : '';
           let ocrMoveCost = minCandCost;
@@ -9285,8 +9282,8 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false, liveCoachModel
           const effPre = Math.max(reconstructedPreThrowOppE, ocrMoveCost);
           oSlotE[oIdx] = Math.max(0, Math.min(100, effPre - ocrMoveCost));
         } else {
-          // Stage 3 (5s Countdown ended, waiting on HP to resolve while OCR failed): Provisionally deduct minimum move energy!
-          oSlotE[oIdx] = Math.max(0, Math.min(100, reconstructedPreThrowOppE - minCandCost));
+          // Hold pre-throw energy on the GUI until "<Opponent> used <Move>!" OCR or impact resolution
+          oSlotE[oIdx] = reconstructedPreThrowOppE;
         }
       }
 
@@ -9335,9 +9332,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false, liveCoachModel
         const reconstructedPreThrowUserE = (startWinUserE >= cheapestUserCost && (prevBeforeUserE <= 0 || startWinUserE >= prevBeforeUserE))
           ? Math.max(cheapestUserCost, Math.min(100, startWinUserE))
           : Math.max(cheapestUserCost, Math.min(100, Math.max(prevBeforeUserE, startWinUserE + provisionalUserCost)));
-        if (isUserMinigamePhase) {
-          pSlotE[uIdx] = reconstructedPreThrowUserE;
-        } else if (userUsedBannerTxtInCharge) {
+        if (userUsedBannerTxtInCharge) {
           const mMatch = userUsedBannerTxtInCharge.match(/\\bused\\s+([^!.]+)/i);
           const rawMoveStr = mMatch ? mMatch[1].trim() : '';
           let ocrUserCost = provisionalUserCost;
@@ -9353,8 +9348,8 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false, liveCoachModel
           const effPreU = Math.max(reconstructedPreThrowUserE, ocrUserCost);
           pSlotE[uIdx] = Math.max(0, Math.min(100, effPreU - ocrUserCost));
         } else {
-          const effPreU = Math.max(reconstructedPreThrowUserE, provisionalUserCost);
-          pSlotE[uIdx] = Math.max(0, Math.min(100, effPreU - provisionalUserCost));
+          // Hold pre-throw energy on the GUI until "<Player> used <Move>!" OCR or impact resolution
+          pSlotE[uIdx] = reconstructedPreThrowUserE;
         }
       }
 
@@ -14537,7 +14532,7 @@ async function computeHmacSha256Hex(secret, payload) {
 }
 
 function renderDownloadLandingPage(origin, releaseInfo, apkDownloadUrl) {
-  const ver = escapeHtml(releaseInfo.versionName || 'v9.41');
+  const ver = escapeHtml(releaseInfo.versionName || 'v9.42');
   const size = escapeHtml(releaseInfo.assetSizeMb || '');
   const directHref = escapeHtml(apkDownloadUrl || '?direct=1');
   const dlWatermarkMap = buildWorkerWatermarkSvgMap();
@@ -15259,7 +15254,7 @@ self.addEventListener('fetch', (e) => {
           : 'https://api.github.com/repos/sportsfan986/silphscope-pvp/releases/latest';
         const ghHeaders = {
           Accept: 'application/vnd.github+json',
-          'User-Agent': 'SilphScope-PvP-Version-Check/9.41',
+          'User-Agent': 'SilphScope-PvP-Version-Check/9.42',
         };
         if (env.GITHUB_PUBLIC_READ_TOKEN) {
           ghHeaders.Authorization = `Bearer ${env.GITHUB_PUBLIC_READ_TOKEN}`;
@@ -15441,8 +15436,8 @@ self.addEventListener('fetch', (e) => {
         ? `https://github.com/sportsfan986/silphscope-pvp/releases/download/${encodeURIComponent(pinnedTag)}/silphscope-pvp-${encodeURIComponent(pinnedTag)}.apk`
         : 'https://github.com/sportsfan986/silphscope-pvp/releases/latest';
       const releaseInfo = {
-        versionName: 'v9.41',
-        releaseTitle: 'SilphScope PvP v9.41',
+        versionName: 'v9.42',
+        releaseTitle: 'SilphScope PvP v9.42',
         publishedAt: '',
         assetSizeMb: '',
       };
