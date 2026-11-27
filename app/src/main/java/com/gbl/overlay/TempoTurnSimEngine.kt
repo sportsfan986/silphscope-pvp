@@ -114,6 +114,20 @@ object TempoTurnSimEngine {
         val slots: List<BestBuddySlotReport>
     )
 
+    data class Lead1v1And2v2SimResult(
+        val r1v1: Int,
+        val r2v2: Int,
+        val sLead: Double,
+        val leadProb: Double
+    )
+
+    data class BmfV2Sim3v3Result(
+        val leadProb: Double,
+        val sLead: Double,
+        val ev3v3: Double,
+        val bmfV2: Double
+    )
+
     private val STAGE_MULTS: DoubleArray = doubleArrayOf(
         0.5, 4.0 / 7.0, 4.0 / 6.0, 4.0 / 5.0, 1.0, 1.25, 1.5, 1.75, 2.0
     )
@@ -124,6 +138,38 @@ object TempoTurnSimEngine {
     }
     private val cmpScratchTl: ThreadLocal<IntArray> = object : ThreadLocal<IntArray>() {
         override fun initialValue(): IntArray = IntArray(24)
+    }
+    private val leadScratchTl: ThreadLocal<IntArray> = object : ThreadLocal<IntArray>() {
+        override fun initialValue(): IntArray = IntArray(12)
+    }
+    private val leadCmpScratchTl: ThreadLocal<IntArray> = object : ThreadLocal<IntArray>() {
+        override fun initialValue(): IntArray = IntArray(12)
+    }
+
+    private val cacheLock = Any()
+    private val PACKED_COMBATANT_CACHE: LinkedHashMap<String, PackedCombatant> = LinkedHashMap(256, 0.75f, true)
+    private val LEAD_PROB_SIM_CACHE: LinkedHashMap<String, Lead1v1And2v2SimResult> = LinkedHashMap(256, 0.75f, true)
+    private val BMF_V2_SIM_CACHE: LinkedHashMap<String, BmfV2Sim3v3Result> = LinkedHashMap(256, 0.75f, true)
+
+    fun packCombatantCachedForLeague(
+        member: TeamMember,
+        league: String,
+        plusMoveLevelOverride: Int? = null
+    ): PackedCombatant {
+        val plusLvl = plusMoveLevelOverride ?: member.plusMoveLevel ?: 4
+        val key = "$league|${member.name}|${member.cp}|${member.ivs.orEmpty()}|${member.fastMove}|${member.chargedMove1}|${member.chargedMove2}|$plusLvl|${member.isBestBuddy == true}"
+        synchronized(cacheLock) {
+            PACKED_COMBATANT_CACHE[key]?.let { return it }
+        }
+        val packed = packCombatantForLeague(member, league, plusMoveLevelOverride)
+        synchronized(cacheLock) {
+            if (PACKED_COMBATANT_CACHE.size >= 2048) {
+                val it = PACKED_COMBATANT_CACHE.entries.iterator()
+                if (it.hasNext()) { it.next(); it.remove() }
+            }
+            PACKED_COMBATANT_CACHE[key] = packed
+        }
+        return packed
     }
 
     fun packCombatantForLeague(
@@ -486,7 +532,8 @@ object TempoTurnSimEngine {
         initialOverride: IntArray? = null,
         cmpOrderOverride: Int = 0,
         catchAttemptResistorSlot: Int = -1,
-        oppSuboptimalBranch: Boolean = false
+        oppSuboptimalBranch: Boolean = false,
+        allowOppLeadBailout: Boolean = false
     ): Sim3v3Telemetry {
         var myHp0 = initialOverride?.get(0) ?: myTeam[0].maxHp
         var myHp1 = initialOverride?.get(1) ?: myTeam[1].maxHp
@@ -519,6 +566,8 @@ object TempoTurnSimEngine {
         var mySwappedOnce = initialOverride?.get(22) ?: 0
         var didHitCharge = initialOverride?.get(23) ?: 0
         var oppPendingSwapTurn = -1
+        var oppSwappedOnce = if (initialOverride != null && oppSwapCd > 0) 1 else 0
+        var myPendingSwapTurn = -1
         var oppCatchUsed = 0
 
         val debuffMoveIdx = if (leadAction == "HIT_AND_RUN") findSelfDebuffMoveIdx(myTeam[0]) else -1
@@ -632,6 +681,47 @@ object TempoTurnSimEngine {
                 }
             }
 
+            if (allowOppLeadBailout && oppAct == 0 && oppSwappedOnce == 0 && oppSwapCd == 0 &&
+                leadAction == "STAY" && turn >= 2 && mySwappedOnce == 0 && oppHp1 > 0
+            ) {
+                val oppLeadScore = scoreHeadToHeadZeroGc(oppCur, myCur, oppHpCur, myHpCur)
+                if (oppLeadScore < 465.0) {
+                    oppAct = 1
+                    oppAtkStg = 0; oppDefStg = 0; oppFastCd = 0
+                    oppSwapCd = SWAP_LOCK_TURNS
+                    oppSwappedOnce = 1
+                    myPendingSwapTurn = turn + 2
+                    continue
+                }
+            }
+
+            if (allowOppLeadBailout && myPendingSwapTurn >= 0 && turn >= myPendingSwapTurn && mySwapCd == 0) {
+                myPendingSwapTurn = -1
+                val curMyScore = scoreHeadToHeadZeroGc(myCur, oppCur, myHpCur, oppHpCur)
+                if (curMyScore < 520.0) {
+                    var bestBench = -1
+                    var bestBenchScore = curMyScore
+                    for (b in 0..2) {
+                        if (b == myAct) continue
+                        val bHp = when (b) { 0 -> myHp0; 1 -> myHp1; else -> myHp2 }
+                        if (bHp <= 0) continue
+                        val sc = scoreHeadToHeadZeroGc(myTeam[b], oppCur, bHp, oppHpCur)
+                        if (sc > bestBenchScore) {
+                            bestBenchScore = sc
+                            bestBench = b
+                        }
+                    }
+                    val reqDrop = max(priors.counterSwapGainThreshold.toDouble(), priors.counterSwapBrDropMedian * 0.55)
+                    if (bestBench >= 0 && bestBenchScore - curMyScore >= reqDrop) {
+                        myAct = bestBench
+                        myAtkStg = 0; myDefStg = 0; myFastCd = 0
+                        mySwapCd = SWAP_LOCK_TURNS
+                        mySwappedOnce = 1
+                        continue
+                    }
+                }
+            }
+
             val oppEnNowCheck = when (oppAct) { 0 -> oppEn0; 1 -> oppEn1; else -> oppEn2 }
             if (!oppSuboptimalBranch && oppDefStg <= -2 && oppSwapCd == 0 && oppEnNowCheck < 45) {
                 val effOppHpDebuffed = (oppHpCur * STAGE_MULTS[(oppDefStg + 4).coerceIn(0, 8)]).toInt().coerceAtLeast(1)
@@ -730,8 +820,8 @@ object TempoTurnSimEngine {
                 cmpScratch[18] = myShields; cmpScratch[19] = oppShields
                 cmpScratch[20] = mySwapCd; cmpScratch[21] = oppSwapCd
                 cmpScratch[22] = mySwappedOnce; cmpScratch[23] = didHitCharge
-                val meFirst = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn, 1, cmpScratch, 1, -1, oppSuboptimalBranch)
-                val oppFirst = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn, 1, cmpScratch, -1, -1, oppSuboptimalBranch)
+                val meFirst = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn, 1, cmpScratch, 1, -1, oppSuboptimalBranch, allowOppLeadBailout)
+                val oppFirst = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn, 1, cmpScratch, -1, -1, oppSuboptimalBranch, allowOppLeadBailout)
                 val avgRating = (0.5 * meFirst.rating + 0.5 * oppFirst.rating).roundToInt()
                 return finalizeTelemetry(turn, myTeam, oppTeam, myHp0, myHp1, myHp2, oppHp0, oppHp1, oppHp2, fastDmgTotal, chargedDmgTotal, chargedThrowsTotal, firstShieldStripTurn, avgRating)
             }
@@ -795,12 +885,12 @@ object TempoTurnSimEngine {
                         scratch[20] = mySwapCd; scratch[21] = oppSwapCd
                         scratch[22] = mySwappedOnce; scratch[23] = didHitCharge
 
-                        val noProc = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn + 1, 1, scratch, 0, -1, oppSuboptimalBranch)
+                        val noProc = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn + 1, 1, scratch, 0, -1, oppSuboptimalBranch, allowOppLeadBailout)
                         scratch[14] = (myAtkStg + myCur.cSelfAtk[m]).coerceIn(-4, 4)
                         scratch[15] = (myDefStg + myCur.cSelfDef[m]).coerceIn(-4, 4)
                         scratch[16] = (oppAtkStg + myCur.cOppAtk[m]).coerceIn(-4, 4)
                         scratch[17] = (oppDefStg + myCur.cOppDef[m]).coerceIn(-4, 4)
-                        val withProc = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn + 1, 1, scratch, 0, -1, oppSuboptimalBranch)
+                        val withProc = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn + 1, 1, scratch, 0, -1, oppSuboptimalBranch, allowOppLeadBailout)
                         return (bChance * withProc.rating + (1.0 - bChance) * noProc.rating).roundToInt()
                     }
                 }
@@ -1738,5 +1828,310 @@ object TempoTurnSimEngine {
             recommendedDeltaEv = (bestDelta * 100.0).roundToInt() / 100.0,
             slots = reports
         )
+    }
+
+    private fun buildPackedCombatantSig(c: PackedCombatant): String {
+        val effA = String.format(java.util.Locale.US, "%.2f", c.effAtk)
+        val effD = String.format(java.util.Locale.US, "%.2f", c.effDef)
+        val fBase = String.format(java.util.Locale.US, "%.2f", c.fastDmgBase)
+        return "${c.name}|$effA|$effD|${c.maxHp}|$fBase|${c.fastEnergyGain}|${c.fastTurns}|${c.cMovePower.joinToString(",")}|${c.cMoveCost.joinToString(",")}"
+    }
+
+    private fun rollout1v1LeadZeroGc(
+        myLead: PackedCombatant,
+        oppLead: PackedCombatant,
+        shields: Int,
+        priors: CoachOpponentPriors = DEFAULT_COACH_OPPONENT_PRIORS,
+        startTurnOverride: Int = 0,
+        branchDepth: Int = 0,
+        initialOverride: IntArray? = null,
+        cmpOrderOverride: Int = 0
+    ): Int {
+        var myHp = initialOverride?.get(0) ?: myLead.maxHp
+        var oppHp = initialOverride?.get(1) ?: oppLead.maxHp
+        var myEn = initialOverride?.get(2) ?: 0
+        var oppEn = initialOverride?.get(3) ?: 0
+        var myAtkStg = initialOverride?.get(4) ?: 0
+        var myDefStg = initialOverride?.get(5) ?: 0
+        var oppAtkStg = initialOverride?.get(6) ?: 0
+        var oppDefStg = initialOverride?.get(7) ?: 0
+        var mySh = initialOverride?.get(8) ?: shields
+        var oppSh = initialOverride?.get(9) ?: shields
+        var myFastCd = 0
+        var oppFastCd = 0
+
+        val scratch = leadScratchTl.get() ?: IntArray(12)
+        val cmpScratch = leadCmpScratchTl.get() ?: IntArray(12)
+
+        fun finalize1v1(): Int {
+            val myFrac = max(0, myHp).toDouble() / max(1, myLead.maxHp).toDouble()
+            val oppFrac = max(0, oppHp).toDouble() / max(1, oppLead.maxHp).toDouble()
+            return (500.0 + (myFrac - oppFrac) * 500.0).roundToInt().coerceIn(0, 1000)
+        }
+
+        for (turn in startTurnOverride until SIM_TURN_CAP) {
+            if (myHp <= 0 || oppHp <= 0) return finalize1v1()
+
+            var myReady = -1
+            var myDmg = -1
+            if (myFastCd == 0) {
+                val p = selectMoveZeroGc(myLead, oppLead, myEn, myHp, myAtkStg, oppDefStg, oppHp, oppSh, priors, false)
+                myReady = p.first
+                myDmg = p.second
+            }
+
+            var oppReady = -1
+            var oppDmg = -1
+            if (oppFastCd == 0) {
+                val p = selectMoveZeroGc(oppLead, myLead, oppEn, oppHp, oppAtkStg, myDefStg, myHp, mySh, priors, false)
+                oppReady = p.first
+                oppDmg = p.second
+            }
+
+            if (myReady >= 0 && oppReady < 0 && branchDepth == 0 &&
+                myLead.fastTurns != oppLead.fastTurns && oppLead.fastTurns > 1 && oppFastCd == 0 &&
+                myHp * 4 > myLead.maxHp && oppHp > myDmg && myEn + myLead.fastEnergyGain <= 100
+            ) {
+                myReady = -1
+            } else if (priors.oppOptimalTimingRate >= 0.55 && oppReady >= 0 && myReady < 0 && branchDepth == 0 &&
+                oppLead.fastTurns != myLead.fastTurns && myLead.fastTurns > 1 && myFastCd == 0 &&
+                oppHp * 4 > oppLead.maxHp && myHp > oppDmg && oppEn + oppLead.fastEnergyGain <= 100
+            ) {
+                oppReady = -1
+            }
+
+            val bothFire = myReady >= 0 && oppReady >= 0
+            val myCmpAtk = myLead.effAtk * STAGE_MULTS[(myAtkStg + 4).coerceIn(0, 8)]
+            val oppCmpAtk = oppLead.effAtk * STAGE_MULTS[(oppAtkStg + 4).coerceIn(0, 8)]
+            val isCmpTie = kotlin.math.abs(myCmpAtk - oppCmpAtk) <= 1e-4
+            if (bothFire && isCmpTie && branchDepth == 0 && cmpOrderOverride == 0) {
+                cmpScratch[0] = myHp; cmpScratch[1] = oppHp
+                cmpScratch[2] = myEn; cmpScratch[3] = oppEn
+                cmpScratch[4] = myAtkStg; cmpScratch[5] = myDefStg
+                cmpScratch[6] = oppAtkStg; cmpScratch[7] = oppDefStg
+                cmpScratch[8] = mySh; cmpScratch[9] = oppSh
+                val r1 = rollout1v1LeadZeroGc(myLead, oppLead, shields, priors, turn, 1, cmpScratch, 1)
+                val r2 = rollout1v1LeadZeroGc(myLead, oppLead, shields, priors, turn, 1, cmpScratch, -1)
+                return (0.5 * r1 + 0.5 * r2).roundToInt()
+            }
+            val myWinsCmp = when {
+                cmpOrderOverride > 0 -> true
+                cmpOrderOverride < 0 -> false
+                isCmpTie -> true
+                else -> myCmpAtk > oppCmpAtk
+            }
+
+            fun execMy(): Int {
+                val m = myReady
+                val cost = myLead.cMoveCost[m]
+                myEn = max(0, myEn - cost)
+                val isMoveStab = myLead.cMoveTypeMult[m] > 1.05
+                val willShield = shouldShieldLogisticZeroGc(myDmg, oppHp, oppLead.maxHp, oppSh, cost, oppEn, priors, false, isMoveStab)
+                if (willShield) {
+                    oppSh--
+                    oppHp = max(0, oppHp - 1)
+                } else {
+                    oppHp = max(0, oppHp - myDmg)
+                }
+                val bChance = myLead.cBuffChance[m]
+                if (bChance > 0.0) {
+                    if (bChance >= 0.99) {
+                        myAtkStg = (myAtkStg + myLead.cSelfAtk[m]).coerceIn(-4, 4)
+                        myDefStg = (myDefStg + myLead.cSelfDef[m]).coerceIn(-4, 4)
+                        oppAtkStg = (oppAtkStg + myLead.cOppAtk[m]).coerceIn(-4, 4)
+                        oppDefStg = (oppDefStg + myLead.cOppDef[m]).coerceIn(-4, 4)
+                    } else if (branchDepth == 0) {
+                        scratch[0] = myHp; scratch[1] = oppHp
+                        scratch[2] = myEn; scratch[3] = oppEn
+                        scratch[4] = myAtkStg; scratch[5] = myDefStg
+                        scratch[6] = oppAtkStg; scratch[7] = oppDefStg
+                        scratch[8] = mySh; scratch[9] = oppSh
+                        val noProc = rollout1v1LeadZeroGc(myLead, oppLead, shields, priors, turn + 1, 1, scratch, 0)
+                        scratch[4] = (myAtkStg + myLead.cSelfAtk[m]).coerceIn(-4, 4)
+                        scratch[5] = (myDefStg + myLead.cSelfDef[m]).coerceIn(-4, 4)
+                        scratch[6] = (oppAtkStg + myLead.cOppAtk[m]).coerceIn(-4, 4)
+                        scratch[7] = (oppDefStg + myLead.cOppDef[m]).coerceIn(-4, 4)
+                        val withProc = rollout1v1LeadZeroGc(myLead, oppLead, shields, priors, turn + 1, 1, scratch, 0)
+                        return (bChance * withProc + (1.0 - bChance) * noProc).roundToInt()
+                    }
+                }
+                myFastCd = 1
+                return -1
+            }
+
+            fun execOpp() {
+                val m = oppReady
+                val cost = oppLead.cMoveCost[m]
+                oppEn = max(0, oppEn - cost)
+                val willShield = shouldShieldLogisticZeroGc(oppDmg, myHp, myLead.maxHp, mySh, cost, myEn, priors, false, true)
+                if (willShield) {
+                    mySh--
+                    myHp = max(0, myHp - 1)
+                } else {
+                    myHp = max(0, myHp - oppDmg)
+                }
+                if (oppLead.cBuffChance[m] >= 0.99) {
+                    oppAtkStg = (oppAtkStg + oppLead.cSelfAtk[m]).coerceIn(-4, 4)
+                    oppDefStg = (oppDefStg + oppLead.cSelfDef[m]).coerceIn(-4, 4)
+                    myAtkStg = (myAtkStg + oppLead.cOppAtk[m]).coerceIn(-4, 4)
+                    myDefStg = (myDefStg + oppLead.cOppDef[m]).coerceIn(-4, 4)
+                }
+                oppFastCd = 1
+            }
+
+            if (bothFire) {
+                if (myWinsCmp) {
+                    val early = execMy()
+                    if (early >= 0) return early
+                    if (oppHp > 0) execOpp()
+                } else {
+                    execOpp()
+                    if (myHp > 0) {
+                        val early = execMy()
+                        if (early >= 0) return early
+                    }
+                }
+                continue
+            } else if (myReady >= 0) {
+                val early = execMy()
+                if (early >= 0) return early
+                continue
+            } else if (oppReady >= 0) {
+                execOpp()
+                continue
+            }
+
+            if (myFastCd == 0) {
+                val eff = OverlayService.getTypeEffectivenessStatic(myLead.fastType, oppLead.types)
+                val fDmg = fastDamageScalar(myLead, oppLead, myAtkStg, oppDefStg, eff)
+                oppHp = max(0, oppHp - fDmg)
+                myEn = min(100, myEn + myLead.fastEnergyGain)
+                myFastCd = myLead.fastTurns - 1
+            } else {
+                myFastCd--
+            }
+
+            if (oppFastCd == 0) {
+                val eff = OverlayService.getTypeEffectivenessStatic(oppLead.fastType, myLead.types)
+                val oDmg = fastDamageScalar(oppLead, myLead, oppAtkStg, myDefStg, eff)
+                myHp = max(0, myHp - oDmg)
+                oppEn = min(100, oppEn + oppLead.fastEnergyGain)
+                oppFastCd = oppLead.fastTurns - 1
+            } else {
+                oppFastCd--
+            }
+        }
+
+        return finalize1v1()
+    }
+
+    fun evaluateLead1v1And2v2SimZeroGc(
+        myLead: PackedCombatant,
+        oppLead: PackedCombatant,
+        priors: CoachOpponentPriors = DEFAULT_COACH_OPPONENT_PRIORS
+    ): Lead1v1And2v2SimResult {
+        val key = "${buildPackedCombatantSig(myLead)}||${buildPackedCombatantSig(oppLead)}"
+        synchronized(cacheLock) {
+            LEAD_PROB_SIM_CACHE[key]?.let { return it }
+        }
+        val r1v1 = rollout1v1LeadZeroGc(myLead, oppLead, 1, priors)
+        val r2v2 = rollout1v1LeadZeroGc(myLead, oppLead, 2, priors)
+        val sLead = ((0.5 * r1v1 + 0.5 * r2v2) * 100.0).roundToInt() / 100.0
+        val rawProb = 1.0 / (1.0 + kotlin.math.exp(-0.006 * (sLead - 500.0)))
+        val leadProb = (rawProb * 10000.0).roundToInt() / 10000.0
+        val res = Lead1v1And2v2SimResult(r1v1 = r1v1, r2v2 = r2v2, sLead = sLead, leadProb = leadProb)
+        synchronized(cacheLock) {
+            if (LEAD_PROB_SIM_CACHE.size >= 4096) {
+                val it = LEAD_PROB_SIM_CACHE.entries.iterator()
+                if (it.hasNext()) { it.next(); it.remove() }
+            }
+            LEAD_PROB_SIM_CACHE[key] = res
+        }
+        return res
+    }
+
+    fun evaluateMatchup3v3BmfV2ZeroGc(
+        myTeam: Array<PackedCombatant>,
+        oppLead: PackedCombatant,
+        oppSwap: PackedCombatant,
+        oppThirds: List<Pair<PackedCombatant, Double>>,
+        archetype: String = "ABC",
+        priors: CoachOpponentPriors = DEFAULT_COACH_OPPONENT_PRIORS
+    ): BmfV2Sim3v3Result {
+        val thirdKey = oppThirds.joinToString(";") {
+            "${buildPackedCombatantSig(it.first)}@${String.format(java.util.Locale.US, "%.2f", it.second)}"
+        }
+        val cacheKey = "$archetype||${myTeam.joinToString("::") { buildPackedCombatantSig(it) }}||${buildPackedCombatantSig(oppLead)}||${buildPackedCombatantSig(oppSwap)}||$thirdKey"
+        synchronized(cacheLock) {
+            BMF_V2_SIM_CACHE[cacheKey]?.let { return it }
+        }
+
+        val leadRes = evaluateLead1v1And2v2SimZeroGc(myTeam[0], oppLead, priors)
+        val stayLockBr = if (archetype == "ABB") priors.abbLeadStayMinBr else min(545, priors.abcLeadStayMinBr)
+
+        var chosenAction = "STAY"
+        var chosenPivotIdx = 1
+        if (leadRes.sLead < min(470, stayLockBr).toDouble()) {
+            val pivotTargets: List<Int> = if (archetype == "ABB") listOf(1) else listOf(1, 2)
+            var bestPIdx = 1
+            var bestPScore = Double.NEGATIVE_INFINITY
+            for (pIdx in pivotTargets) {
+                val sc = scoreHeadToHeadZeroGc(myTeam[pIdx], oppLead, myTeam[pIdx].maxHp, oppLead.maxHp)
+                if (sc > bestPScore) {
+                    bestPScore = sc
+                    bestPIdx = pIdx
+                }
+            }
+            chosenPivotIdx = bestPIdx
+            val debuffIdx = findSelfDebuffMoveIdx(myTeam[0])
+            val hasSeNonDebuff = hasNonDebuffSuperEffectiveChargedMove(myTeam[0], oppLead)
+            if (debuffIdx >= 0 && !hasSeNonDebuff && leadRes.sLead >= 380.0) {
+                val hrProbe = rollout3v3ZeroGc(myTeam, arrayOf(oppLead, oppLead, oppLead), "HIT_AND_RUN", bestPIdx, priors, 0, 0, null, 0, -1, false, false)
+                chosenAction = if (hrProbe.rating > 0) "HIT_AND_RUN" else "PIVOT"
+            } else {
+                chosenAction = "PIVOT"
+            }
+        }
+
+        val effectiveThirds: List<Pair<PackedCombatant, Double>> = if (oppThirds.isNotEmpty()) oppThirds else listOf(oppSwap to 1.0)
+        var evAcc = 0.0
+        var wSum = 0.0
+        for ((thirdCombatant, rawW) in effectiveThirds) {
+            val wt = max(0.01, rawW)
+            val sim = rollout3v3ZeroGc(
+                myTeam,
+                arrayOf(oppLead, oppSwap, thirdCombatant),
+                chosenAction,
+                chosenPivotIdx,
+                priors,
+                0,
+                0,
+                null,
+                0,
+                -1,
+                false,
+                true
+            )
+            evAcc += sim.rating * wt
+            wSum += wt
+        }
+
+        val ev3v3 = ((if (wSum > 0.0) evAcc / wSum else 500.0) * 100.0).roundToInt() / 100.0
+        val rawBmf = 1.0 / (1.0 + kotlin.math.exp(-0.006 * (ev3v3 - 500.0)))
+        val bmfV2 = (rawBmf * 10000.0).roundToInt() / 10000.0
+        val out = BmfV2Sim3v3Result(
+            leadProb = leadRes.leadProb,
+            sLead = leadRes.sLead,
+            ev3v3 = ev3v3,
+            bmfV2 = bmfV2
+        )
+        synchronized(cacheLock) {
+            if (BMF_V2_SIM_CACHE.size >= 4096) {
+                val it = BMF_V2_SIM_CACHE.entries.iterator()
+                if (it.hasNext()) { it.next(); it.remove() }
+            }
+            BMF_V2_SIM_CACHE[cacheKey] = out
+        }
+        return out
     }
 }

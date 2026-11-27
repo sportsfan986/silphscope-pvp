@@ -551,3 +551,159 @@ class LuckVsSkillCanvasView(context: Context) : View(context) {
         }
     }
 }
+
+/**
+ * Native lightweight Canvas chart for 3-Zone Lead-State Performance
+ * comparing Expected BMF v2% vs Actual Win% across Favorable (>=55%), Neutral (45-55%), and Unfavorable (<45%) leads.
+ */
+class LeadStatePerformanceCanvasView(context: Context) : View(context) {
+
+    var summary: LeadStatePerformanceSummaryKt = LeadStatePerformanceSummaryKt()
+        set(value) {
+            field = value
+            invalidate()
+        }
+
+    var themePalette: AppThemePalette = DEFAULT_CANVAS_THEME
+        set(value) {
+            field = value
+            invalidate()
+        }
+
+    private val density = resources.displayMetrics.density
+    private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val dashPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 9.5f * density }
+    private val rectF = android.graphics.RectF()
+
+    private fun withAlpha(color: Int, alpha255: Int): Int =
+        Color.argb(alpha255.coerceIn(0, 255), Color.red(color), Color.green(color), Color.blue(color))
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        renderChartToCanvas(
+            canvas = canvas,
+            widthPx = width.toFloat(),
+            heightPx = height.toFloat(),
+            drawDensity = density
+        )
+    }
+
+    fun renderChartToCanvas(
+        canvas: Canvas,
+        widthPx: Float,
+        heightPx: Float,
+        drawDensity: Float
+    ) {
+        val w = widthPx
+        val h = heightPx
+        if (w <= 0f || h <= 0f) return
+        val zones = summary.zones
+        if (zones.isEmpty()) return
+
+        val isLight = themePalette.isLight
+        val posCol = if (isLight) 0xFF047857.toInt() else 0xFF34D399.toInt()
+        val negCol = if (isLight) 0xFFBE123C.toInt() else 0xFFFB7185.toInt()
+        val warnCol = if (isLight) 0xFFB45309.toInt() else 0xFFFBBF24.toInt()
+        val infoCol = if (isLight) 0xFF0369A1.toInt() else 0xFF38BDF8.toInt()
+
+        val padL = 42f * drawDensity
+        val padR = 16f * drawDensity
+        val padT = 20f * drawDensity
+        val padB = 34f * drawDensity
+        val plotW = max(1f, w - padL - padR)
+        val plotH = max(1f, h - padT - padB)
+        val baseY = padT + plotH
+
+        // Gridlines 0%, 25%, 50%, 75%, 100%
+        linePaint.color = withAlpha(themePalette.secondaryTextColor, if (isLight) 45 else 40)
+        linePaint.strokeWidth = 1f * drawDensity
+        textPaint.textSize = 9.5f * drawDensity
+        textPaint.color = themePalette.secondaryTextColor
+        textPaint.isFakeBoldText = false
+        textPaint.textAlign = Paint.Align.RIGHT
+        for (pct in intArrayOf(0, 25, 50, 75, 100)) {
+            val gy = (baseY - (pct / 100.0) * plotH).toFloat()
+            canvas.drawLine(padL, gy, w - padR, gy, linePaint)
+            canvas.drawText("$pct%", padL - 5f * drawDensity, gy + 3.5f * drawDensity, textPaint)
+        }
+
+        // 50% highlight line
+        val y50 = (baseY - 0.5 * plotH).toFloat()
+        dashPaint.color = withAlpha(warnCol, 120)
+        dashPaint.strokeWidth = 1.1f * drawDensity
+        dashPaint.pathEffect = DashPathEffect(floatArrayOf(4f * drawDensity, 4f * drawDensity), 0f)
+        canvas.drawLine(padL, y50, w - padR, y50, dashPaint)
+
+        // Legend top right
+        textPaint.textAlign = Paint.Align.RIGHT
+        textPaint.isFakeBoldText = true
+        textPaint.color = infoCol
+        canvas.drawText("▢ Exp BMF v2%", w - padR - 86f * drawDensity, 12f * drawDensity, textPaint)
+        textPaint.color = posCol
+        canvas.drawText("■ Actual WR%", w - padR, 12f * drawDensity, textPaint)
+
+        val groupW = plotW / max(1, zones.size)
+        val barW = min(38f * drawDensity, groupW * 0.28f)
+        val gapBars = 8f * drawDensity
+        val rCorner = 4f * drawDensity
+
+        zones.forEachIndexed { idx, z ->
+            val cx = padL + groupW * (idx + 0.5f)
+            val expVal = (z.expectedBmfPct ?: 0.0).coerceIn(0.0, 100.0)
+            val actVal = (z.actualWinPct ?: 0.0).coerceIn(0.0, 100.0)
+            val expH = max(2f * drawDensity, ((expVal / 100.0) * plotH).toFloat())
+            val actH = max(2f * drawDensity, ((actVal / 100.0) * plotH).toFloat())
+            val expY = baseY - expH
+            val actY = baseY - actH
+            val alpha = when {
+                z.battlesCount == 0 -> 80
+                z.lowSample -> 165
+                else -> 245
+            }
+            val actCol = when {
+                z.actualWinPct == null || z.expectedBmfPct == null -> themePalette.secondaryTextColor
+                actVal >= expVal -> posCol
+                else -> negCol
+            }
+
+            // Expected BMF bar
+            rectF.set(cx - gapBars / 2f - barW, expY, cx - gapBars / 2f, baseY)
+            fillPaint.color = withAlpha(infoCol, (alpha * 0.30f).roundToInt())
+            canvas.drawRoundRect(rectF, rCorner, rCorner, fillPaint)
+            strokePaint.color = withAlpha(infoCol, alpha)
+            strokePaint.strokeWidth = 1.3f * drawDensity
+            canvas.drawRoundRect(rectF, rCorner, rCorner, strokePaint)
+
+            textPaint.textAlign = Paint.Align.CENTER
+            textPaint.textSize = 9.5f * drawDensity
+            textPaint.color = withAlpha(infoCol, alpha)
+            val expLbl = z.expectedBmfPct?.let { "${it.roundToInt()}%" } ?: "—"
+            canvas.drawText(expLbl, rectF.centerX(), max(12f * drawDensity, expY - 5f * drawDensity), textPaint)
+
+            // Actual Win% bar
+            rectF.set(cx + gapBars / 2f, actY, cx + gapBars / 2f + barW, baseY)
+            fillPaint.color = withAlpha(actCol, (alpha * 0.88f).roundToInt())
+            canvas.drawRoundRect(rectF, rCorner, rCorner, fillPaint)
+
+            textPaint.color = withAlpha(actCol, alpha)
+            val actLbl = z.actualWinPct?.let { "${it.roundToInt()}%" } ?: "—"
+            canvas.drawText(actLbl, rectF.centerX(), max(12f * drawDensity, actY - 5f * drawDensity), textPaint)
+
+            // X-axis Zone & WAE sublabels
+            textPaint.color = themePalette.primaryTextColor
+            textPaint.textSize = 9.5f * drawDensity
+            val shortLbl = z.label.replace(" Lead", "")
+            canvas.drawText("${z.icon} $shortLbl (${z.sharePct}%, n=${z.battlesCount})", cx, baseY + 13f * drawDensity, textPaint)
+
+            val waeCol = if (z.avgWaePct != null && z.avgWaePct < 0.0) negCol else posCol
+            textPaint.color = if (z.avgWaePct != null) waeCol else themePalette.secondaryTextColor
+            textPaint.textSize = 8.8f * drawDensity
+            val waeS = z.avgWaePct?.let { "${if (it >= 0) "+" else ""}$it%" } ?: "—"
+            val alignS = z.avgAlignFlipPct?.let { " · Align ${if (it >= 0) "+" else ""}$it%" } ?: ""
+            canvas.drawText("WAE $waeS$alignS", cx, baseY + 25f * drawDensity, textPaint)
+        }
+    }
+}

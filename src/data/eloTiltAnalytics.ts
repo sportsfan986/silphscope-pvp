@@ -1,7 +1,10 @@
 import type { WebBattleLogEntry } from '../components/AppThemeAndModels';
 import {
   type BattleQualityMetadata,
+  type LeadStateZone,
   type MoveTimingGrade,
+  classifyLeadZone,
+  computeBattleDecisionQualityEq,
   groupBattlesIntoCoachSetsAcrossDays,
   resolveLogEntryQuality
 } from './battleQuality';
@@ -123,6 +126,8 @@ export interface EloTrajectorySeries {
   netSeasonEloDelta: number | null;
 }
 
+export type LeadFilterKey = 'ALL' | LeadStateZone;
+
 export interface LuckSkillPoint {
   index: number;
   battleId: string;
@@ -130,11 +135,17 @@ export interface LuckSkillPoint {
   result: 'WIN' | 'LOSS';
   teamName: string;
   leagueLabel: string;
+  leadProbPct: number;
+  leadZone: LeadStateZone;
   bmfPct: number;
   execWae: number;
   cumActualNet: number;
   cumLuckNet: number;
+  cumLeadLuckNet: number;
+  cumBacklineLuckNet: number;
   cumSkillWae: number;
+  cumAlignFlipWae: number;
+  cumCloseoutWae: number;
   cumAlignmentResidual: number;
 }
 
@@ -157,19 +168,76 @@ export interface RollingLuckSkillVerdict {
   avgBmfPct: number | null;
   cumSkillWae: number | null;
   avgWaePct: number | null;
+  avgEq: number | null;
+  eqAuditedCount: number;
   timingOptPct: number | null;
   windowEloDelta: number | null;
 }
 
 export interface LuckVsSkillSeries {
+  leadFilter: LeadFilterKey;
   points: LuckSkillPoint[];
   totalRankedWeight: number;
   finalActualNet: number;
   finalLuckNet: number;
+  finalLeadLuckNet: number;
+  finalBacklineLuckNet: number;
   finalSkillWae: number;
+  finalAlignFlipWae: number;
+  finalCloseoutWae: number;
+  avgLeadPct: number | null;
   avgBmfPct: number | null;
   avgWaePct: number | null;
+  avgEq: number | null;
+  eqAuditedBattles: number;
+  avgEvLostPct: number | null;
+  majorBlunderPct: number | null;
+  timingOptPct: number | null;
+  timingGrade: MoveTimingGrade;
+  leakedTurnsPerGame: number | null;
   rolling25Verdict: RollingLuckSkillVerdict;
+}
+
+export interface LeadStateZoneStats {
+  zone: LeadStateZone;
+  label: string;
+  rangeLabel: string;
+  icon: string;
+  battlesCount: number;
+  weightedN: number;
+  sharePct: number;
+  wins: number;
+  losses: number;
+  actualWinPct: number | null;
+  expectedBmfPct: number | null;
+  avgLeadPct: number | null;
+  totalWae: number | null;
+  avgWaePct: number | null;
+  alignFlipWae: number | null;
+  avgAlignFlipPct: number | null;
+  closeoutWae: number | null;
+  avgCloseoutPct: number | null;
+  avgEq: number | null;
+  eqAuditedCount: number;
+  avgEvLostPct: number | null;
+  timingOptPct: number | null;
+  timingGrade: MoveTimingGrade;
+  leakedTurnsPerGame: number | null;
+  lowSample: boolean;
+}
+
+export interface LeadStatePerformanceSummary {
+  zones: LeadStateZoneStats[];
+  totalRankedGames: number;
+  totalWeightedN: number;
+  overallWinPct: number | null;
+  overallBmfPct: number | null;
+  overallAvgWaePct: number | null;
+  overallAvgEq: number | null;
+  overallEqAuditedCount: number;
+  overallTimingOptPct: number | null;
+  overallLeakedTurnsPerGame: number | null;
+  diagnosticSummary: string;
 }
 
 export type TeamAttributionTag = 'SKILL_CARRY' | 'LEAD_CARRIED' | 'TOUGH_ALIGNMENT' | 'BALANCED';
@@ -187,6 +255,8 @@ export interface TeamAttributionRow {
   avgBmfPct: number | null;
   totalWae: number | null;
   avgWaePct: number | null;
+  avgEq: number | null;
+  eqAuditedCount: number;
   timingOptPct: number | null;
   timingGrade: MoveTimingGrade;
   netEloDelta: number | null;
@@ -204,7 +274,9 @@ export interface SetFatigueBucket {
   winPct: number | null;
   avgBmfPct: number | null;
   avgWaePct: number | null;
+  avgEq: number | null;
   timingOptPct: number | null;
+  leakedTurnsPerGame: number | null;
   blunderRate: number | null;
   lowSample: boolean;
 }
@@ -266,6 +338,7 @@ export interface EloTiltAnalyticsReport {
   trajectory: EloTrajectorySeries;
   luckVsSkillFull: LuckVsSkillSeries;
   luckVsSkillLast25: LuckVsSkillSeries;
+  leadState: LeadStatePerformanceSummary;
   teamMatrix: TeamAttributionRow[];
   fatigueAndTilt: FatigueAndTiltDiagnostics;
 }
@@ -428,10 +501,35 @@ function resolveQualityQuick(
   entry: WebBattleLogEntry,
   presets: TeamPreset[]
 ): BattleQualityMetadata | null {
-  if (entry.quality && typeof entry.quality.weight === 'number') {
-    return entry.quality;
-  }
   return resolveLogEntryQuality(entry, presets);
+}
+
+function resolveQualityZone(q: BattleQualityMetadata): LeadStateZone {
+  if (q.leadZone === 'FAVORABLE' || q.leadZone === 'NEUTRAL' || q.leadZone === 'UNFAVORABLE') {
+    return q.leadZone;
+  }
+  const lp = typeof q.leadProb === 'number' ? q.leadProb : q.pPre;
+  return classifyLeadZone(lp);
+}
+
+function extractQualityV2Components(q: BattleQualityMetadata, isWin: boolean): {
+  leadProb: number;
+  leadZone: LeadStateZone;
+  leadLuck: number;
+  backlineLuck: number;
+  alignFlipWae: number;
+  closeoutWae: number;
+  totalWae: number;
+} {
+  const leadProb = typeof q.leadProb === 'number' ? q.leadProb : q.pPre;
+  const leadZone = resolveQualityZone(q);
+  const leadLuck = typeof q.leadLuck === 'number' ? q.leadLuck : Number((leadProb - 0.5).toFixed(4));
+  const backlineLuck = typeof q.backlineLuck === 'number' ? q.backlineLuck : Number((q.pPre - leadProb).toFixed(4));
+  const numericR = isWin ? 1.0 : 0.0;
+  const totalWae = typeof q.execWae === 'number' ? q.execWae : Number((numericR - q.pPre).toFixed(4));
+  const alignFlipWae = typeof q.alignFlipWae === 'number' ? q.alignFlipWae : Number(((q.pExec ?? q.pPre) - q.pPre).toFixed(4));
+  const closeoutWae = typeof q.closeoutWae === 'number' ? q.closeoutWae : Number((totalWae - alignFlipWae).toFixed(4));
+  return { leadProb, leadZone, leadLuck, backlineLuck, alignFlipWae, closeoutWae, totalWae };
 }
 
 // =============================================================================
@@ -1015,6 +1113,9 @@ export function computeRollingLuckSkillVerdict(
   let bmfSum = 0;
   let waeSum = 0;
   let wSum = 0;
+  let eqSum = 0;
+  let eqWSum = 0;
+  let eqAuditedCount = 0;
   let elig = 0;
   let opt = 0;
 
@@ -1027,6 +1128,13 @@ export function computeRollingLuckSkillVerdict(
       bmfSum += q.weight * q.pPre;
       waeSum += q.weight * q.execWae;
       wSum += q.weight;
+    }
+    const eqRes = computeBattleDecisionQualityEq(e.coachAudit);
+    if (eqRes.eqAvailable && eqRes.eqRaw !== null) {
+      const eqW = q && q.weight > 0 ? q.weight : 1.0;
+      eqSum += eqW * eqRes.eqRaw;
+      eqWSum += eqW;
+      eqAuditedCount += 1;
     }
     const mt = e.coachAudit?.moveTiming;
     if (mt && mt.eligibleCount > 0) {
@@ -1056,6 +1164,7 @@ export function computeRollingLuckSkillVerdict(
   const avgBmfPct = wSum > 0 ? Number(((bmfSum / wSum) * 100).toFixed(1)) : null;
   const cumSkillWae = wSum > 0 ? Number(waeSum.toFixed(2)) : null;
   const avgWaePct = wSum > 0 ? Number(((waeSum / wSum) * 100).toFixed(1)) : null;
+  const avgEq = eqWSum > 0 ? Math.round(eqSum / eqWSum) : null;
   const timingOptPct = elig > 0 ? Math.round((opt * 100) / elig) : null;
 
   if (rankedBattles < 5 || avgBmfPct === null || cumSkillWae === null) {
@@ -1063,7 +1172,7 @@ export function computeRollingLuckSkillVerdict(
       kind: 'INSUFFICIENT_DATA',
       headline: `Log ${Math.max(0, 5 - rankedBattles)} more complete battles for Luck vs. Skill diagnosis`,
       detail:
-        'Need at least 5 battles with 2+ opponent species revealed to separate matchmaking RNG (BMF) from execution skill (WAE).',
+        'Need at least 5 battles with opponent species revealed to separate matchmaking RNG (BMF v2) from execution skill (WAE).',
       windowBattles: slice.length,
       rankedBattles,
       wins,
@@ -1071,6 +1180,8 @@ export function computeRollingLuckSkillVerdict(
       avgBmfPct,
       cumSkillWae,
       avgWaePct,
+      avgEq,
+      eqAuditedCount,
       timingOptPct,
       windowEloDelta
     };
@@ -1081,15 +1192,16 @@ export function computeRollingLuckSkillVerdict(
       ? `${windowEloDelta >= 0 ? `+${windowEloDelta}` : windowEloDelta} ELO across `
       : '';
   const waeSign = cumSkillWae >= 0 ? '+' : '';
+  const eqTail = avgEq !== null ? ` · EQ ${avgEq}` : '';
   const timingTail = timingOptPct !== null ? ` · ${timingOptPct}% optimal timing` : '';
 
   if (avgBmfPct < 46 && cumSkillWae >= 0.6) {
     return {
       kind: 'UNLUCKY_STRONG_PLAY',
       headline: '🛡️ Rough Matchmaking Luck, Strong Execution — Stay the Course',
-      detail: `${eloPrefix}your last ${slice.length} battles (${wins}W-${losses}L): Avg BMF was only ${avgBmfPct}%, yet you generated ${waeSign}${cumSkillWae.toFixed(
+      detail: `${eloPrefix}your last ${slice.length} battles (${wins}W-${losses}L): Avg BMF v2 was only ${avgBmfPct}%, yet you generated ${waeSign}${cumSkillWae.toFixed(
         1
-      )} Execution WAE${timingTail}. Don't panic-swap your team!`,
+      )} Execution WAE${eqTail}${timingTail}. Don't panic-swap your team!`,
       windowBattles: slice.length,
       rankedBattles,
       wins,
@@ -1097,6 +1209,8 @@ export function computeRollingLuckSkillVerdict(
       avgBmfPct,
       cumSkillWae,
       avgWaePct,
+      avgEq,
+      eqAuditedCount,
       timingOptPct,
       windowEloDelta
     };
@@ -1106,9 +1220,9 @@ export function computeRollingLuckSkillVerdict(
     return {
       kind: 'LUCKY_SLOPPY_PLAY',
       headline: '⚠️ Favorable Matchups Masking Execution Leaks',
-      detail: `${eloPrefix}your last ${slice.length} battles (${wins}W-${losses}L): Avg BMF was ${avgBmfPct}%, but Execution WAE was ${waeSign}${cumSkillWae.toFixed(
+      detail: `${eloPrefix}your last ${slice.length} battles (${wins}W-${losses}L): Avg BMF v2 was ${avgBmfPct}%, but Execution WAE was ${waeSign}${cumSkillWae.toFixed(
         1
-      )}${timingTail}. Review recent shield & swap turning points before climbing higher.`,
+      )}${eqTail}${timingTail}. Review recent shield & swap turning points before climbing higher.`,
       windowBattles: slice.length,
       rankedBattles,
       wins,
@@ -1116,6 +1230,8 @@ export function computeRollingLuckSkillVerdict(
       avgBmfPct,
       cumSkillWae,
       avgWaePct,
+      avgEq,
+      eqAuditedCount,
       timingOptPct,
       windowEloDelta
     };
@@ -1127,7 +1243,7 @@ export function computeRollingLuckSkillVerdict(
       headline: '🚀 Climbing on Sharp Execution',
       detail: `${eloPrefix}your last ${slice.length} battles (${wins}W-${losses}L): ${waeSign}${cumSkillWae.toFixed(
         1
-      )} Execution WAE on ${avgBmfPct}% Avg BMF${timingTail}. Your shield calls and pacing are driving real gains.`,
+      )} Execution WAE on ${avgBmfPct}% Avg BMF v2${eqTail}${timingTail}. Your shield calls and pacing are driving real gains.`,
       windowBattles: slice.length,
       rankedBattles,
       wins,
@@ -1135,6 +1251,8 @@ export function computeRollingLuckSkillVerdict(
       avgBmfPct,
       cumSkillWae,
       avgWaePct,
+      avgEq,
+      eqAuditedCount,
       timingOptPct,
       windowEloDelta
     };
@@ -1144,9 +1262,9 @@ export function computeRollingLuckSkillVerdict(
     return {
       kind: 'EXECUTION_DIP',
       headline: '🎯 Execution Drag (Not Bad Alignment)',
-      detail: `${eloPrefix}your last ${slice.length} battles (${wins}W-${losses}L): Matchups averaged ${avgBmfPct}% BMF, but Execution WAE slipped to ${waeSign}${cumSkillWae.toFixed(
+      detail: `${eloPrefix}your last ${slice.length} battles (${wins}W-${losses}L): Matchups averaged ${avgBmfPct}% BMF v2, but Execution WAE slipped to ${waeSign}${cumSkillWae.toFixed(
         1
-      )}${timingTail}. Check recent Set Audits for shield or timing habits.`,
+      )}${eqTail}${timingTail}. Check recent Set Audits for shield or timing habits.`,
       windowBattles: slice.length,
       rankedBattles,
       wins,
@@ -1154,6 +1272,8 @@ export function computeRollingLuckSkillVerdict(
       avgBmfPct,
       cumSkillWae,
       avgWaePct,
+      avgEq,
+      eqAuditedCount,
       timingOptPct,
       windowEloDelta
     };
@@ -1162,9 +1282,9 @@ export function computeRollingLuckSkillVerdict(
   return {
     kind: 'NEUTRAL_VARIANCE',
     headline: '⚖️ Balanced Matchups & Steady Execution',
-    detail: `${eloPrefix}your last ${slice.length} battles (${wins}W-${losses}L): Avg BMF ${avgBmfPct}% with ${waeSign}${cumSkillWae.toFixed(
+    detail: `${eloPrefix}your last ${slice.length} battles (${wins}W-${losses}L): Avg BMF v2 ${avgBmfPct}% with ${waeSign}${cumSkillWae.toFixed(
       1
-    )} Execution WAE${timingTail}. Results closely match matchup expectations.`,
+    )} Execution WAE${eqTail}${timingTail}. Results closely match matchup expectations.`,
     windowBattles: slice.length,
     rankedBattles,
     wins,
@@ -1172,6 +1292,8 @@ export function computeRollingLuckSkillVerdict(
     avgBmfPct,
     cumSkillWae,
     avgWaePct,
+    avgEq,
+    eqAuditedCount,
     timingOptPct,
     windowEloDelta
   };
@@ -1182,7 +1304,8 @@ export function buildLuckVsSkillSeries(
   presets: TeamPreset[] = [],
   windowMode: 'full' | 'last25' = 'full',
   currentUserElo: number | null = null,
-  isCurrentSeasonScope: boolean = true
+  isCurrentSeasonScope: boolean = true,
+  leadFilter: LeadFilterKey = 'ALL'
 ): LuckVsSkillSeries {
   const ordered = [...(entries || [])]
     .filter((e) => e && typeof e.timestampMs === 'number')
@@ -1192,23 +1315,60 @@ export function buildLuckVsSkillSeries(
   const points: LuckSkillPoint[] = [];
   let cumActualNet = 0;
   let cumLuckNet = 0;
+  let cumLeadLuckNet = 0;
+  let cumBacklineLuckNet = 0;
   let cumSkillWae = 0;
+  let cumAlignFlipWae = 0;
+  let cumCloseoutWae = 0;
   let cumAlignmentResidual = 0;
   let totalWeight = 0;
   let bmfSum = 0;
+  let leadProbSum = 0;
+  let eqSum = 0;
+  let eqWSum = 0;
+  let eqAuditedBattles = 0;
+  let evLostSum = 0;
+  let majorBlunderBattles = 0;
+  let elig = 0;
+  let opt = 0;
+  let leak = 0;
+  let auditedTimingBattles = 0;
 
   for (const e of scoped) {
     const q = resolveQualityQuick(e, presets);
     if (!q || q.weight <= 0) continue;
     const isWin = String(e.result).toUpperCase() === 'WIN';
+    const v2 = extractQualityV2Components(q, isWin);
+    if (leadFilter !== 'ALL' && v2.leadZone !== leadFilter) continue;
     const r = isWin ? 1.0 : 0.0;
 
     cumActualNet += q.weight * (r - 0.5);
     cumLuckNet += q.weight * (q.pPre - 0.5);
-    cumSkillWae += q.weight * q.execWae;
+    cumLeadLuckNet += q.weight * v2.leadLuck;
+    cumBacklineLuckNet += q.weight * v2.backlineLuck;
+    cumSkillWae += q.weight * v2.totalWae;
+    cumAlignFlipWae += q.weight * v2.alignFlipWae;
+    cumCloseoutWae += q.weight * v2.closeoutWae;
     cumAlignmentResidual += q.weight * (r - q.pPre);
     totalWeight += q.weight;
     bmfSum += q.weight * q.pPre;
+    leadProbSum += q.weight * v2.leadProb;
+
+    const eqRes = computeBattleDecisionQualityEq(e.coachAudit);
+    if (eqRes.eqAvailable && eqRes.eqRaw !== null && eqRes.evLost !== null) {
+      eqSum += q.weight * eqRes.eqRaw;
+      eqWSum += q.weight;
+      evLostSum += q.weight * eqRes.evLost;
+      eqAuditedBattles += 1;
+      if (eqRes.majorBlunderCount > 0) majorBlunderBattles += 1;
+    }
+    const mt = e.coachAudit?.moveTiming;
+    if (mt && mt.eligibleCount > 0) {
+      elig += mt.eligibleCount;
+      opt += mt.optimalCount + mt.tacticalOverrideCount;
+      leak += mt.avoidableTurnsLeaked;
+      auditedTimingBattles += 1;
+    }
 
     const teamMeta = buildCanonicalTeamMeta(e, presets);
     points.push({
@@ -1218,23 +1378,42 @@ export function buildLuckVsSkillSeries(
       result: isWin ? 'WIN' : 'LOSS',
       teamName: teamMeta.teamName,
       leagueLabel: formatLeagueDisplayLabel(e.league),
+      leadProbPct: Number((v2.leadProb * 100).toFixed(1)),
+      leadZone: v2.leadZone,
       bmfPct: Number((q.pPre * 100).toFixed(1)),
-      execWae: Number(q.execWae.toFixed(3)),
+      execWae: Number(v2.totalWae.toFixed(3)),
       cumActualNet: Number(cumActualNet.toFixed(2)),
       cumLuckNet: Number(cumLuckNet.toFixed(2)),
+      cumLeadLuckNet: Number(cumLeadLuckNet.toFixed(2)),
+      cumBacklineLuckNet: Number(cumBacklineLuckNet.toFixed(2)),
       cumSkillWae: Number(cumSkillWae.toFixed(2)),
+      cumAlignFlipWae: Number(cumAlignFlipWae.toFixed(2)),
+      cumCloseoutWae: Number(cumCloseoutWae.toFixed(2)),
       cumAlignmentResidual: Number(cumAlignmentResidual.toFixed(2))
     });
   }
 
   return {
+    leadFilter,
     points,
     totalRankedWeight: Number(totalWeight.toFixed(2)),
     finalActualNet: Number(cumActualNet.toFixed(2)),
     finalLuckNet: Number(cumLuckNet.toFixed(2)),
+    finalLeadLuckNet: Number(cumLeadLuckNet.toFixed(2)),
+    finalBacklineLuckNet: Number(cumBacklineLuckNet.toFixed(2)),
     finalSkillWae: Number(cumSkillWae.toFixed(2)),
+    finalAlignFlipWae: Number(cumAlignFlipWae.toFixed(2)),
+    finalCloseoutWae: Number(cumCloseoutWae.toFixed(2)),
+    avgLeadPct: totalWeight > 0 ? Number(((leadProbSum / totalWeight) * 100).toFixed(1)) : null,
     avgBmfPct: totalWeight > 0 ? Number(((bmfSum / totalWeight) * 100).toFixed(1)) : null,
     avgWaePct: totalWeight > 0 ? Number(((cumSkillWae / totalWeight) * 100).toFixed(1)) : null,
+    avgEq: eqWSum > 0 ? Math.round(eqSum / eqWSum) : null,
+    eqAuditedBattles,
+    avgEvLostPct: eqWSum > 0 ? Number(((evLostSum / eqWSum) * 100).toFixed(1)) : null,
+    majorBlunderPct: eqAuditedBattles > 0 ? Math.round((majorBlunderBattles * 100) / eqAuditedBattles) : null,
+    timingOptPct: elig > 0 ? Math.round((opt * 100) / elig) : null,
+    timingGrade: computeTimingGradeFromCounts(elig, opt, leak),
+    leakedTurnsPerGame: auditedTimingBattles > 0 ? Number((leak / auditedTimingBattles).toFixed(1)) : null,
     rolling25Verdict: computeRollingLuckSkillVerdict(
       ordered,
       presets,
@@ -1242,6 +1421,188 @@ export function buildLuckVsSkillSeries(
       currentUserElo,
       isCurrentSeasonScope
     )
+  };
+}
+
+// =============================================================================
+// 3B. 3-Zone Lead-State Performance Engine (Metrics v2)
+// =============================================================================
+
+export function buildLeadStatePerformance(
+  entries: WebBattleLogEntry[],
+  presets: TeamPreset[] = []
+): LeadStatePerformanceSummary {
+  const zoneDefs: Array<{ zone: LeadStateZone; label: string; rangeLabel: string; icon: string }> = [
+    { zone: 'FAVORABLE', label: 'Favorable Lead', rangeLabel: '≥55% Lead EV', icon: '🟢' },
+    { zone: 'NEUTRAL', label: 'Neutral Lead', rangeLabel: '45–55% Lead EV', icon: '⚪' },
+    { zone: 'UNFAVORABLE', label: 'Unfavorable Lead', rangeLabel: '<45% Lead EV', icon: '🔴' }
+  ];
+
+  const makeAcc = () => ({
+    battlesCount: 0,
+    wins: 0,
+    losses: 0,
+    winWeighted: 0,
+    bmfWeighted: 0,
+    leadWeighted: 0,
+    waeSum: 0,
+    alignFlipSum: 0,
+    closeoutSum: 0,
+    wSum: 0,
+    eqSum: 0,
+    eqWSum: 0,
+    evLostSum: 0,
+    eqAudited: 0,
+    elig: 0,
+    opt: 0,
+    leak: 0,
+    timingBattles: 0
+  });
+  const accMap = new Map<LeadStateZone, ReturnType<typeof makeAcc>>([
+    ['FAVORABLE', makeAcc()],
+    ['NEUTRAL', makeAcc()],
+    ['UNFAVORABLE', makeAcc()]
+  ]);
+
+  let totalRankedGames = 0;
+  let totalWeightedN = 0;
+  let totalWinsWeighted = 0;
+  let totalBmfWeighted = 0;
+  let totalWaeWeighted = 0;
+  let totalEqSum = 0;
+  let totalEqWSum = 0;
+  let totalEqAudited = 0;
+  let totalElig = 0;
+  let totalOpt = 0;
+  let totalLeak = 0;
+  let totalTimingBattles = 0;
+
+  for (const e of entries || []) {
+    if (!e || typeof e.timestampMs !== 'number') continue;
+    const q = resolveQualityQuick(e, presets);
+    if (!q || q.weight <= 0) continue;
+    const isWin = String(e.result).toUpperCase() === 'WIN';
+    const r = isWin ? 1.0 : 0.0;
+    const v2 = extractQualityV2Components(q, isWin);
+    const acc = accMap.get(v2.leadZone)!;
+
+    acc.battlesCount += 1;
+    if (isWin) acc.wins += 1;
+    else acc.losses += 1;
+    acc.winWeighted += q.weight * r;
+    acc.bmfWeighted += q.weight * q.pPre;
+    acc.leadWeighted += q.weight * v2.leadProb;
+    acc.waeSum += q.weight * v2.totalWae;
+    acc.alignFlipSum += q.weight * v2.alignFlipWae;
+    acc.closeoutSum += q.weight * v2.closeoutWae;
+    acc.wSum += q.weight;
+
+    totalRankedGames += 1;
+    totalWeightedN += q.weight;
+    totalWinsWeighted += q.weight * r;
+    totalBmfWeighted += q.weight * q.pPre;
+    totalWaeWeighted += q.weight * v2.totalWae;
+
+    const eqRes = computeBattleDecisionQualityEq(e.coachAudit);
+    if (eqRes.eqAvailable && eqRes.eqRaw !== null && eqRes.evLost !== null) {
+      acc.eqSum += q.weight * eqRes.eqRaw;
+      acc.eqWSum += q.weight;
+      acc.evLostSum += q.weight * eqRes.evLost;
+      acc.eqAudited += 1;
+      totalEqSum += q.weight * eqRes.eqRaw;
+      totalEqWSum += q.weight;
+      totalEqAudited += 1;
+    }
+
+    const mt = e.coachAudit?.moveTiming;
+    if (mt && mt.eligibleCount > 0) {
+      acc.elig += mt.eligibleCount;
+      acc.opt += mt.optimalCount + mt.tacticalOverrideCount;
+      acc.leak += mt.avoidableTurnsLeaked;
+      acc.timingBattles += 1;
+      totalElig += mt.eligibleCount;
+      totalOpt += mt.optimalCount + mt.tacticalOverrideCount;
+      totalLeak += mt.avoidableTurnsLeaked;
+      totalTimingBattles += 1;
+    }
+  }
+
+  const zones: LeadStateZoneStats[] = zoneDefs.map((zd) => {
+    const a = accMap.get(zd.zone)!;
+    const sharePct = totalRankedGames > 0 ? Math.round((a.battlesCount * 100) / totalRankedGames) : 0;
+    return {
+      zone: zd.zone,
+      label: zd.label,
+      rangeLabel: zd.rangeLabel,
+      icon: zd.icon,
+      battlesCount: a.battlesCount,
+      weightedN: Number(a.wSum.toFixed(2)),
+      sharePct,
+      wins: a.wins,
+      losses: a.losses,
+      actualWinPct: a.wSum > 0 ? Number(((a.winWeighted / a.wSum) * 100).toFixed(1)) : null,
+      expectedBmfPct: a.wSum > 0 ? Number(((a.bmfWeighted / a.wSum) * 100).toFixed(1)) : null,
+      avgLeadPct: a.wSum > 0 ? Number(((a.leadWeighted / a.wSum) * 100).toFixed(1)) : null,
+      totalWae: a.wSum > 0 ? Number(a.waeSum.toFixed(2)) : null,
+      avgWaePct: a.wSum > 0 ? Number(((a.waeSum / a.wSum) * 100).toFixed(1)) : null,
+      alignFlipWae: a.wSum > 0 ? Number(a.alignFlipSum.toFixed(2)) : null,
+      avgAlignFlipPct: a.wSum > 0 ? Number(((a.alignFlipSum / a.wSum) * 100).toFixed(1)) : null,
+      closeoutWae: a.wSum > 0 ? Number(a.closeoutSum.toFixed(2)) : null,
+      avgCloseoutPct: a.wSum > 0 ? Number(((a.closeoutSum / a.wSum) * 100).toFixed(1)) : null,
+      avgEq: a.eqWSum > 0 ? Math.round(a.eqSum / a.eqWSum) : null,
+      eqAuditedCount: a.eqAudited,
+      avgEvLostPct: a.eqWSum > 0 ? Number(((a.evLostSum / a.eqWSum) * 100).toFixed(1)) : null,
+      timingOptPct: a.elig > 0 ? Math.round((a.opt * 100) / a.elig) : null,
+      timingGrade: computeTimingGradeFromCounts(a.elig, a.opt, a.leak),
+      leakedTurnsPerGame: a.timingBattles > 0 ? Number((a.leak / a.timingBattles).toFixed(1)) : null,
+      lowSample: a.battlesCount < 5
+    };
+  });
+
+  const fav = zones[0];
+  const neu = zones[1];
+  const unfav = zones[2];
+  let diagnosticSummary = 'Log battles with 1+ opponent species revealed to unlock your 3-zone Lead-State breakdown.';
+  if (totalRankedGames > 0) {
+    const sufficient = zones.filter((z) => z.battlesCount >= 3 && z.avgWaePct !== null);
+    const fmtPct = (v: number | null) => (v === null ? '—' : `${v >= 0 ? '+' : ''}${v.toFixed(1)}%`);
+    if (fav.battlesCount >= 4 && fav.avgWaePct !== null && fav.avgWaePct <= -6.0) {
+      diagnosticSummary = `Closing leak on Favorable leads (${fmtPct(fav.avgWaePct)} WAE${
+        fav.avgCloseoutPct !== null ? `, ${fmtPct(fav.avgCloseoutPct)} Closeout` : ''
+      }): tighten shield discipline and safe-swap alignment counters when ahead.`;
+    } else if (unfav.battlesCount >= 4 && unfav.avgWaePct !== null && unfav.avgWaePct >= 6.0) {
+      diagnosticSummary = `Elite Unfavorable-lead recovery (${fmtPct(unfav.avgWaePct)} WAE${
+        unfav.avgAlignFlipPct !== null ? `, ${fmtPct(unfav.avgAlignFlipPct)} Align Flip` : ''
+      }): your pivot reads are rescuing tough leads.`;
+    } else if (sufficient.length > 0) {
+      const best = [...sufficient].sort((a, b) => (b.avgWaePct ?? -999) - (a.avgWaePct ?? -999))[0];
+      const worst = [...sufficient].sort((a, b) => (a.avgWaePct ?? 999) - (b.avgWaePct ?? 999))[0];
+      if (best.zone !== worst.zone && (best.avgWaePct ?? 0) - (worst.avgWaePct ?? 0) >= 5.0) {
+        diagnosticSummary = `Strongest in ${best.label}s (${fmtPct(best.avgWaePct)} WAE); biggest upside in ${worst.label}s (${fmtPct(
+          worst.avgWaePct
+        )} WAE${worst.avgEq !== null ? `, EQ ${worst.avgEq}` : ''}).`;
+      } else {
+        diagnosticSummary = `Steady conversion across zones (${fav.sharePct}% Fav / ${neu.sharePct}% Neu / ${unfav.sharePct}% Unfav leads${
+          totalEqAudited > 0 && totalEqWSum > 0 ? ` · Overall EQ ${Math.round(totalEqSum / totalEqWSum)}` : ''
+        }).`;
+      }
+    } else {
+      diagnosticSummary = `Lead distribution: ${fav.sharePct}% Favorable · ${neu.sharePct}% Neutral · ${unfav.sharePct}% Unfavorable (${totalRankedGames} ranked games).`;
+    }
+  }
+
+  return {
+    zones,
+    totalRankedGames,
+    totalWeightedN: Number(totalWeightedN.toFixed(2)),
+    overallWinPct: totalWeightedN > 0 ? Number(((totalWinsWeighted / totalWeightedN) * 100).toFixed(1)) : null,
+    overallBmfPct: totalWeightedN > 0 ? Number(((totalBmfWeighted / totalWeightedN) * 100).toFixed(1)) : null,
+    overallAvgWaePct: totalWeightedN > 0 ? Number(((totalWaeWeighted / totalWeightedN) * 100).toFixed(1)) : null,
+    overallAvgEq: totalEqWSum > 0 ? Math.round(totalEqSum / totalEqWSum) : null,
+    overallEqAuditedCount: totalEqAudited,
+    overallTimingOptPct: totalElig > 0 ? Math.round((totalOpt * 100) / totalElig) : null,
+    overallLeakedTurnsPerGame: totalTimingBattles > 0 ? Number((totalLeak / totalTimingBattles).toFixed(1)) : null,
+    diagnosticSummary
   };
 }
 
@@ -1319,6 +1680,9 @@ export function buildTeamAttributionMatrix(
       bmfSum: number;
       waeSum: number;
       wSum: number;
+      eqSum: number;
+      eqWSum: number;
+      eqAuditedCount: number;
       elig: number;
       opt: number;
       leak: number;
@@ -1339,6 +1703,9 @@ export function buildTeamAttributionMatrix(
       bmfSum: 0,
       waeSum: 0,
       wSum: 0,
+      eqSum: 0,
+      eqWSum: 0,
+      eqAuditedCount: 0,
       elig: 0,
       opt: 0,
       leak: 0
@@ -1365,6 +1732,13 @@ export function buildTeamAttributionMatrix(
       acc.waeSum += q.weight * q.execWae;
       acc.wSum += q.weight;
     }
+    const eqRes = computeBattleDecisionQualityEq(e.coachAudit);
+    if (eqRes.eqAvailable && eqRes.eqRaw !== null) {
+      const eqW = q && q.weight > 0 ? q.weight : 1.0;
+      acc.eqSum += eqW * eqRes.eqRaw;
+      acc.eqWSum += eqW;
+      acc.eqAuditedCount += 1;
+    }
     const mt = e.coachAudit?.moveTiming;
     if (mt && mt.eligibleCount > 0) {
       acc.elig += mt.eligibleCount;
@@ -1382,6 +1756,7 @@ export function buildTeamAttributionMatrix(
       const avgBmfPct = acc.wSum > 0 ? Number(((acc.bmfSum / acc.wSum) * 100).toFixed(1)) : null;
       const totalWae = acc.wSum > 0 ? Number(acc.waeSum.toFixed(2)) : null;
       const avgWaePct = acc.wSum > 0 ? Number(((acc.waeSum / acc.wSum) * 100).toFixed(1)) : null;
+      const avgEq = acc.eqWSum > 0 ? Math.round(acc.eqSum / acc.eqWSum) : null;
       const timingOptPct = acc.elig > 0 ? Math.round((acc.opt * 100) / acc.elig) : null;
       const timingGrade = computeTimingGradeFromCounts(acc.elig, acc.opt, acc.leak);
       const eloInfo = setEloDeltaByTeam.get(acc.teamKey);
@@ -1418,6 +1793,8 @@ export function buildTeamAttributionMatrix(
         avgBmfPct,
         totalWae,
         avgWaePct,
+        avgEq,
+        eqAuditedCount: acc.eqAuditedCount,
         timingOptPct,
         timingGrade,
         netEloDelta,
@@ -1465,8 +1842,12 @@ export function buildFatigueAndTiltDiagnostics(
       bmfSum: number;
       waeSum: number;
       wSum: number;
+      eqSum: number;
+      eqWSum: number;
       elig: number;
       opt: number;
+      leak: number;
+      timingBattles: number;
       blunders: number;
       auditedBattles: number;
     }
@@ -1480,8 +1861,12 @@ export function buildFatigueAndTiltDiagnostics(
       bmfSum: 0,
       waeSum: 0,
       wSum: 0,
+      eqSum: 0,
+      eqWSum: 0,
       elig: 0,
       opt: 0,
+      leak: 0,
+      timingBattles: 0,
       blunders: 0,
       auditedBattles: 0
     })
@@ -1536,11 +1921,19 @@ export function buildFatigueAndTiltDiagnostics(
         if (audit.moveTiming && audit.moveTiming.eligibleCount > 0) {
           acc.elig += audit.moveTiming.eligibleCount;
           acc.opt += audit.moveTiming.optimalCount + audit.moveTiming.tacticalOverrideCount;
+          acc.leak += audit.moveTiming.avoidableTurnsLeaked;
+          acc.timingBattles += 1;
         }
         for (const inf of audit.inflections || []) {
           if (inf.verdict === 'BLUNDER') battleBlunders += 1;
         }
         acc.blunders += battleBlunders;
+        const eqRes = computeBattleDecisionQualityEq(audit);
+        if (eqRes.eqAvailable && eqRes.eqRaw !== null) {
+          const eqW = q && q.weight > 0 ? q.weight : 1.0;
+          acc.eqSum += eqW * eqRes.eqRaw;
+          acc.eqWSum += eqW;
+        }
       }
 
       if (inHole) {
@@ -1576,7 +1969,9 @@ export function buildFatigueAndTiltDiagnostics(
         winPct: a.battlesCount > 0 ? Math.round((a.wins * 100) / a.battlesCount) : null,
         avgBmfPct: a.wSum > 0 ? Number(((a.bmfSum / a.wSum) * 100).toFixed(1)) : null,
         avgWaePct: a.wSum > 0 ? Number(((a.waeSum / a.wSum) * 100).toFixed(1)) : null,
+        avgEq: a.eqWSum > 0 ? Math.round(a.eqSum / a.eqWSum) : null,
         timingOptPct: a.elig > 0 ? Math.round((a.opt * 100) / a.elig) : null,
+        leakedTurnsPerGame: a.timingBattles > 0 ? Number((a.leak / a.timingBattles).toFixed(1)) : null,
         blunderRate: a.auditedBattles > 0 ? Number((a.blunders / a.auditedBattles).toFixed(2)) : null,
         lowSample: a.battlesCount < 8
       };
@@ -1774,14 +2169,27 @@ export function buildFatigueAndTiltDiagnostics(
     const streakEntries = ordered.slice(-recentLossStreakCount);
     let sBmf = 0;
     let sWae = 0;
+    let sAlign = 0;
     let sW = 0;
+    let sEqSum = 0;
+    let sEqW = 0;
+    let sEqAudited = 0;
     let sBlunders = 0;
     for (const se of streakEntries) {
       const q = resolveQualityQuick(se, presets);
       if (q && q.weight > 0) {
+        const v2 = extractQualityV2Components(q, false);
         sBmf += q.weight * q.pPre;
-        sWae += q.weight * q.execWae;
+        sWae += q.weight * v2.totalWae;
+        sAlign += q.weight * v2.alignFlipWae;
         sW += q.weight;
+      }
+      const eqRes = computeBattleDecisionQualityEq(se.coachAudit);
+      if (eqRes.eqAvailable && eqRes.eqRaw !== null) {
+        const ew = q && q.weight > 0 ? q.weight : 1.0;
+        sEqSum += ew * eqRes.eqRaw;
+        sEqW += ew;
+        sEqAudited += 1;
       }
       for (const inf of se.coachAudit?.inflections || []) {
         if (inf.verdict === 'BLUNDER') sBlunders += 1;
@@ -1789,13 +2197,21 @@ export function buildFatigueAndTiltDiagnostics(
     }
     const avgBmf = sW > 0 ? sBmf / sW : null;
     const avgWae = sW > 0 ? sWae / sW : null;
+    const avgAlign = sW > 0 ? sAlign / sW : null;
+    const avgStreakEq = sEqW > 0 ? sEqSum / sEqW : null;
     recentStreakAvgBmfPct = avgBmf !== null ? Number((avgBmf * 100).toFixed(1)) : null;
     recentStreakAvgWaePct = avgWae !== null ? Number((avgWae * 100).toFixed(1)) : null;
 
-    if ((avgWae !== null && avgWae <= -0.1) || sBlunders >= 2) {
-      recentStreakStatus = 'EXECUTION_TILT';
-    } else if (avgBmf !== null && avgBmf <= 0.44 && (avgWae === null || avgWae >= -0.04)) {
+    if (
+      avgBmf !== null &&
+      avgBmf <= 0.44 &&
+      sBlunders <= 1 &&
+      ((sEqAudited >= 2 && avgStreakEq !== null && avgStreakEq >= 86.0) ||
+        (sEqAudited === 0 && (avgAlign === null || avgAlign >= -0.04)))
+    ) {
       recentStreakStatus = 'BAD_LUCK_SHIELD';
+    } else if ((avgWae !== null && avgWae <= -0.1) || sBlunders >= 2) {
+      recentStreakStatus = 'EXECUTION_TILT';
     }
   }
 
@@ -1955,6 +2371,7 @@ export function computeEloTiltAnalyticsReport(params: ComputeEloTiltParams): Elo
     currentUserElo,
     isCurrentSeasonScope
   );
+  const leadState = buildLeadStatePerformance(params.entries, presets);
   const teamMatrix = buildTeamAttributionMatrix(
     params.entries,
     presets,
@@ -1969,6 +2386,7 @@ export function computeEloTiltAnalyticsReport(params: ComputeEloTiltParams): Elo
     trajectory,
     luckVsSkillFull,
     luckVsSkillLast25,
+    leadState,
     teamMatrix,
     fatigueAndTilt
   };

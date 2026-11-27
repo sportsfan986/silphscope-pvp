@@ -200,6 +200,7 @@ class MainActivity : AppCompatActivity() {
     private var eloHighlightedFormatKey: String? = null
     private var eloSelectedPointIdx: Int? = null
     private var luckWindowLast25: Boolean = false
+    private var luckLeadFilter: String = "ALL"
     private var luckSelectedIdx: Int? = null
     private var teamMatrixShowSmallSample: Boolean = false
     private lateinit var textBattleLogTotal: TextView
@@ -7993,14 +7994,18 @@ class MainActivity : AppCompatActivity() {
         presets: List<TeamPreset>,
         forceRecalculate: Boolean = false
     ): OverlayService.BattleQualityMetadata? {
+        val aiLogEvents = loadAiTrainingLogs().find { it.battleId == entry.id }?.timelineEvents
+        val safeTimeline = (entry.timelineEvents ?: emptyList()).ifEmpty { aiLogEvents ?: emptyList() }
         if (!forceRecalculate) {
-            if (entry.quality != null) return entry.quality
-            if (entry.qualityEvaluated) return null
+            return OverlayService.resolveLogEntryQualityStatic(
+                entry = entry,
+                presets = presets,
+                timelineOverride = safeTimeline.takeIf { it.isNotEmpty() }
+            )
         }
 
-        val oppsList = entry.opponents ?: emptyList()
-        val firstSwap = oppsList.getOrNull(1)?.trim().orEmpty()
-        if (firstSwap.isEmpty()) return null
+        val oppsList = (entry.opponents ?: emptyList()).map { it.trim() }.filter { it.isNotEmpty() }
+        if (oppsList.isEmpty()) return null
 
         val safePresetId = entry.presetId ?: ""
         val safeUserTeamName = entry.userTeamName ?: ""
@@ -8019,8 +8024,6 @@ class MainActivity : AppCompatActivity() {
         val serviceSlots = matchedPreset?.pokemon?.map {
             OverlayService.TeamMember(it.name, it.cp, it.fastMove, it.chargedMove1, it.chargedMove2, it.ivs, it.plusMoveLevel, it.isBestBuddy, it.builtPokemonId, it.megaFormName)
         }
-        val aiLogEvents = loadAiTrainingLogs().find { it.battleId == entry.id }?.timelineEvents
-        val safeTimeline = (entry.timelineEvents ?: emptyList()).ifEmpty { aiLogEvents ?: emptyList() }
         val hasTimeline = safeTimeline.isNotEmpty()
         return OverlayService.calculateBattleQuality(
             myTeam = myMons,
@@ -8033,7 +8036,9 @@ class MainActivity : AppCompatActivity() {
             explicitUserFaints = entry.userFaints ?: (if (hasTimeline) entry.quality?.userFaints else null),
             explicitOppFaints = entry.oppFaints ?: (if (hasTimeline) entry.quality?.oppFaints else null),
             explicitUserShieldsRemaining = entry.userShieldsRemaining ?: (if (hasTimeline) entry.quality?.userShieldsRemaining else null),
-            explicitOppShieldsRemaining = entry.oppShieldsRemaining ?: (if (hasTimeline) entry.quality?.oppShieldsRemaining else null)
+            explicitOppShieldsRemaining = entry.oppShieldsRemaining ?: (if (hasTimeline) entry.quality?.oppShieldsRemaining else null),
+            oppObservedMoves = entry.oppObservedMoves,
+            archetype = matchedPreset?.archetype
         )
     }
 
@@ -8617,6 +8622,8 @@ class MainActivity : AppCompatActivity() {
             "Today (Day)",
             "Yesterday",
             "This Week (Last 7d)",
+            "This Month",
+            "Last 30 Days",
             "Current Season (${currSeason.name} • ${dateFmt.format(java.util.Date(currSeason.startMs))})",
             "Previous Season"
         )
@@ -8625,6 +8632,8 @@ class MainActivity : AppCompatActivity() {
             "DAY",
             "YESTERDAY",
             "WEEK",
+            "CURRENT_MONTH",
+            "LAST_30_DAYS",
             "CURRENT_SEASON",
             "PREVIOUS_SEASON"
         )
@@ -8705,9 +8714,14 @@ class MainActivity : AppCompatActivity() {
         cal.set(java.util.Calendar.SECOND, 0)
         cal.set(java.util.Calendar.MILLISECOND, 0)
         val startOfTodayMs = cal.timeInMillis
+        val monthCal = (cal.clone() as java.util.Calendar).apply {
+            set(java.util.Calendar.DAY_OF_MONTH, 1)
+        }
+        val startOfMonthMs = monthCal.timeInMillis
         cal.add(java.util.Calendar.DAY_OF_YEAR, -1)
         val startOfYesterdayMs = cal.timeInMillis
         val sevenDaysAgoMs = startOfTodayMs - 6L * 86400000L
+        val thirtyDaysAgoMs = nowMs - 30L * 86_400_000L
 
         val selectedFilterPreset = if (teamFilter.startsWith("ID:")) {
             val targetId = teamFilter.removePrefix("ID:")
@@ -8732,6 +8746,8 @@ class MainActivity : AppCompatActivity() {
                 "DAY" -> entry.timestampMs >= startOfTodayMs
                 "YESTERDAY" -> entry.timestampMs in startOfYesterdayMs until startOfTodayMs
                 "WEEK" -> entry.timestampMs >= sevenDaysAgoMs
+                "CURRENT_MONTH" -> entry.timestampMs in startOfMonthMs..nowMs
+                "LAST_30_DAYS" -> entry.timestampMs in thirtyDaysAgoMs..nowMs
                 "CURRENT_SEASON" -> entry.timestampMs in currSeason.startMs..currSeason.endMs
                 "PREVIOUS_SEASON" -> entry.timestampMs >= prevSeason.startMs && entry.timestampMs < currSeason.startMs
                 else -> true
@@ -9015,6 +9031,8 @@ class MainActivity : AppCompatActivity() {
             "DAY" -> "Today (${dateFmt.format(java.util.Date())})"
             "YESTERDAY" -> "Yesterday (${dateFmt.format(yesterdayCal.time)})"
             "WEEK" -> "This Week (Last 7 Days)"
+            "CURRENT_MONTH" -> "This Month"
+            "LAST_30_DAYS" -> "Last 30 Days"
             "CURRENT_SEASON" -> "Current Season (${currSeason.name} • Since ${dateFmt.format(java.util.Date(currSeason.startMs))})"
             "PREVIOUS_SEASON" -> "Previous Season (${dateFmt.format(java.util.Date(prevSeason.startMs))} – ${dateFmt.format(java.util.Date(prevSeason.endMs))})"
             else -> "All Time"
@@ -9915,11 +9933,13 @@ class MainActivity : AppCompatActivity() {
             "Today (Day) — Summary",
             "Yesterday — Summary",
             "This Week (Last 7 Days) — Summary",
+            "This Month — Summary",
+            "Last 30 Days — Summary",
             "Current Season (${currSeason.name} • Since ${dateFmt.format(java.util.Date(currSeason.startMs))}) — Summary",
             "Previous Season (${dateFmt.format(java.util.Date(prevSeason.startMs))} – ${dateFmt.format(java.util.Date(prevSeason.endMs))}) — Summary",
             "All Time — Summary"
         )
-        val keys = arrayOf("DAY", "YESTERDAY", "WEEK", "CURRENT_SEASON", "PREVIOUS_SEASON", "ALL_TIME")
+        val keys = arrayOf("DAY", "YESTERDAY", "WEEK", "CURRENT_MONTH", "LAST_30_DAYS", "CURRENT_SEASON", "PREVIOUS_SEASON", "ALL_TIME")
 
         AlertDialog.Builder(this)
             .setTitle(if (isShareIntent) "📤 Share Battle Log Summary" else "📋 Copy Battle Log Summary")
@@ -11243,7 +11263,9 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        val isCurrentSeasonScope = selectedLogTimeframeFilter in setOf("DAY", "YESTERDAY", "WEEK", "CURRENT_SEASON")
+        val isCurrentSeasonScope = selectedLogTimeframeFilter in setOf(
+            "DAY", "YESTERDAY", "WEEK", "CURRENT_MONTH", "LAST_30_DAYS", "CURRENT_SEASON"
+        )
         val isPastSeasonReq = selectedLogTimeframeFilter in setOf("PREVIOUS_SEASON", "ALL_TIME")
         val (currSeason, _) = getCurrentAndPreviousSeason()
         val curElo = OverlayService.getCurrentUserEloStatic(prefs)
@@ -11267,7 +11289,19 @@ class MainActivity : AppCompatActivity() {
             eloChartMode == "winrate" -> "winrate"
             else -> traj.defaultChartMode
         }
-        val activeLuck = if (luckWindowLast25) report.luckVsSkillLast25 else report.luckVsSkillFull
+        val activeLuck = if (luckLeadFilter != "ALL") {
+            EloTiltAnalyticsEngine.buildLuckVsSkillSeries(
+                entries = filtered,
+                presets = presets,
+                windowMode = if (luckWindowLast25) "last25" else "full",
+                currentUserElo = curElo,
+                isCurrentSeasonScope = isCurrentSeasonScope,
+                qualityResolver = { entry -> resolveEntryQuality(entry, presets) },
+                leadFilter = luckLeadFilter
+            )
+        } else {
+            if (luckWindowLast25) report.luckVsSkillLast25 else report.luckVsSkillFull
+        }
         val exportScopeLabel = EloChartPngExporter.formatScopeLabel(
             timeframeFilter = selectedLogTimeframeFilter,
             currentSeasonName = currSeason.name,
@@ -11277,6 +11311,7 @@ class MainActivity : AppCompatActivity() {
         val exportLosses = (filtered.size - exportWins).coerceAtLeast(0)
 
         fun exportEloChartPng(kind: String, saveToPhotos: Boolean) {
+            val leadSuffix = if (luckLeadFilter != "ALL") " ($luckLeadFilter)" else ""
             val req = EloChartPngExporter.ExportRequest(
                 kind = kind,
                 theme = theme,
@@ -11289,7 +11324,8 @@ class MainActivity : AppCompatActivity() {
                 highlightedFormatKey = eloHighlightedFormatKey,
                 trajectory = traj,
                 luckSeries = if (activeLuck.points.isNotEmpty()) activeLuck else null,
-                luckWindowLabel = if (luckWindowLast25) "Last 25 Battles" else "Full Filtered Scope"
+                luckWindowLabel = "${if (luckWindowLast25) "Last 25 Battles" else "Full Filtered Scope"}$leadSuffix",
+                leadState = report.leadState
             )
             val fileName = EloChartPngExporter.buildExportFileName(kind, exportScopeLabel)
             Toast.makeText(
@@ -11311,6 +11347,7 @@ class MainActivity : AppCompatActivity() {
                         val title = when (kind) {
                             EloChartPngExporter.KIND_TRAJECTORY -> "Share ELO Trajectory"
                             EloChartPngExporter.KIND_LUCK_VS_SKILL -> "Share Luck vs. Skill"
+                            EloChartPngExporter.KIND_LEAD_STATE -> "Share Lead-State Performance"
                             else -> "Share Season Snapshot"
                         }
                         val caption = "SilphScope PvP • $exportScopeLabel ($exportWins W - $exportLosses L)"
@@ -11552,11 +11589,11 @@ class MainActivity : AppCompatActivity() {
         container.addView(trajCard)
 
         // =====================================================================
-        // CARD 2: CUMULATIVE BMF LUCK VS. WAE SKILL DECOMPOSITION
+        // CARD 2: CUMULATIVE BMF LUCK VS. WAE SKILL & DECISION EQ
         // =====================================================================
         val luckCard = makeCard()
         luckCard.addView(TextView(this).apply {
-            text = "⚖️ Matchmaking Luck (BMF) vs. Execution Skill (WAE)"
+            text = "⚖️ Matchmaking Luck (BMF v2) vs. Skill (WAE & EQ)"
             setTextColor(theme.primaryTextColor)
             textSize = 13f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
@@ -11567,7 +11604,7 @@ class MainActivity : AppCompatActivity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
                 topMargin = (4 * density).toInt()
-                bottomMargin = (6 * density).toInt()
+                bottomMargin = (4 * density).toInt()
             }
         }
         luckToggleRow.addView(makeToggleChip("Full Scope", !luckWindowLast25) {
@@ -11585,6 +11622,27 @@ class MainActivity : AppCompatActivity() {
             })
         }
         luckCard.addView(luckToggleRow)
+
+        val leadFilterRow = WrapChipGroup(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (6 * density).toInt() }
+        }
+        val leadChipOpts: List<Pair<String, String>> = listOf(
+            "ALL" to "All Leads",
+            "FAVORABLE" to "🟢 Fav ≥55%",
+            "NEUTRAL" to "⚪ Neu 45–55%",
+            "UNFAVORABLE" to "🔴 Unfav <45%"
+        )
+        for ((lkKey, lkLbl) in leadChipOpts) {
+            leadFilterRow.addView(makeToggleChip(lkLbl, luckLeadFilter == lkKey) {
+                luckLeadFilter = lkKey
+                luckSelectedIdx = null
+                renderBattleLogPage()
+            })
+        }
+        luckCard.addView(leadFilterRow)
 
         val verdict = activeLuck.rolling25Verdict
         val vCol = when (verdict.kind) {
@@ -11618,7 +11676,7 @@ class MainActivity : AppCompatActivity() {
             fun updateLuckReadout(idx: Int) {
                 val lp = activeLuck.points.getOrNull(idx) ?: return
                 val wPct = String.format(java.util.Locale.US, "%.1f", lp.execWae * 100.0)
-                lReadout.text = "#${lp.index} (${lp.result}) · ${lp.teamName} · BMF ${lp.bmfPct}% · WAE ${if (lp.execWae >= 0) "+" else ""}$wPct% (Tap to inspect)"
+                lReadout.text = "#${lp.index} (${lp.result}) · ${lp.teamName} · Lead ${lp.leadProbPct}% · BMF v2 ${lp.bmfPct}% · WAE ${if (lp.execWae >= 0) "+" else ""}$wPct% (Tap to inspect)"
                 lReadout.setOnClickListener {
                     filteredById[lp.battleId]?.let { showInteractiveBattleReplayDialog(it) }
                 }
@@ -11642,16 +11700,104 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             luckCard.addView(TextView(this).apply {
-                text = "━━ Actual: ${if (activeLuck.finalActualNet >= 0) "+" else ""}${activeLuck.finalActualNet}W   ┄┄ Luck (BMF): ${if (activeLuck.finalLuckNet >= 0) "+" else ""}${activeLuck.finalLuckNet}W   ━━ Skill (WAE): ${if (activeLuck.finalSkillWae >= 0) "+" else ""}${activeLuck.finalSkillWae}W"
+                text = "━━ Actual: ${if (activeLuck.finalActualNet >= 0) "+" else ""}${activeLuck.finalActualNet}W   ┄┄ Luck (BMF v2): ${if (activeLuck.finalLuckNet >= 0) "+" else ""}${activeLuck.finalLuckNet}W   ━━ WAE: ${if (activeLuck.finalSkillWae >= 0) "+" else ""}${activeLuck.finalSkillWae}W"
                 setTextColor(theme.secondaryTextColor)
                 textSize = 9.5f
-                setPadding(0, 0, 0, (4 * density).toInt())
+            })
+            fun fmtSignedW(v: Double): String = "${if (v >= 0) "+" else ""}${String.format(java.util.Locale.US, "%.2f", v)}W"
+            val eqLabel = activeLuck.avgEq?.let { "🧠 EQ $it/100" } ?: "🧠 EQ N/A"
+            val timLabel = activeLuck.timingOptPct?.let { "⏱️ Tim $it% (${activeLuck.timingGrade})" } ?: "⏱️ Tim N/A"
+            luckCard.addView(TextView(this).apply {
+                text = "Lead ${fmtSignedW(activeLuck.finalLeadLuckNet)} + Back ${fmtSignedW(activeLuck.finalBacklineLuckNet)} · Align ${fmtSignedW(activeLuck.finalAlignFlipWae)} + Close ${fmtSignedW(activeLuck.finalCloseoutWae)} · $eqLabel · $timLabel"
+                setTextColor(infoCol)
+                textSize = 9.5f
+                setPadding(0, (1 * density).toInt(), 0, (4 * density).toInt())
             })
             luckCard.addView(luckCanvas)
             updateLuckReadout(defLIdx)
             luckCard.addView(lReadout)
+        } else {
+            luckCard.addView(TextView(this).apply {
+                text = "No ranked battles in this Lead-State slice yet."
+                setTextColor(theme.secondaryTextColor)
+                textSize = 10.5f
+            })
         }
         container.addView(luckCard)
+
+        // =====================================================================
+        // CARD 2B: 3-ZONE LEAD-STATE PERFORMANCE (ACTUAL WR VS EXPECTED BMF%)
+        // =====================================================================
+        val leadStateData = report.leadState
+        val leadCard = makeCard()
+        leadCard.addView(TextView(this).apply {
+            text = "🎯 Lead-State Performance (3-Zone Split)"
+            setTextColor(theme.primaryTextColor)
+            textSize = 13f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        })
+        if (leadStateData.totalRankedGames > 0) {
+            val leadExportRow = WrapChipGroup(this).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = (4 * density).toInt(); bottomMargin = (5 * density).toInt() }
+            }
+            leadExportRow.addView(makeToggleChip("📤 Share PNG", false) {
+                exportEloChartPng(EloChartPngExporter.KIND_LEAD_STATE, saveToPhotos = false)
+            })
+            leadExportRow.addView(makeToggleChip("💾 Save PNG", false) {
+                exportEloChartPng(EloChartPngExporter.KIND_LEAD_STATE, saveToPhotos = true)
+            })
+            leadCard.addView(leadExportRow)
+        }
+        leadCard.addView(TextView(this).apply {
+            text = leadStateData.diagnosticSummary
+            setTextColor(theme.primaryTextColor)
+            textSize = 10.5f
+            val vp = (8 * density).toInt()
+            setPadding(vp, vp, vp, vp)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 7f * density
+                setColor(theme.innerCardColor)
+                setStroke((1f * density).toInt().coerceAtLeast(1), infoCol)
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (6 * density).toInt() }
+        })
+        if (leadStateData.totalRankedGames > 0) {
+            val leadCanvas = LeadStatePerformanceCanvasView(this).apply {
+                themePalette = theme
+                summary = leadStateData
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    (180 * density).toInt()
+                )
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = 8f * density
+                    setColor(theme.innerCardColor)
+                }
+            }
+            leadCard.addView(leadCanvas)
+
+            for (z in leadStateData.zones) {
+                val waeStr = z.avgWaePct?.let { "${if (it >= 0) "+" else ""}$it%" } ?: "—"
+                val alignStr = z.avgAlignFlipPct?.let { "${if (it >= 0) "+" else ""}$it%" } ?: "—"
+                val closeStr = z.avgCloseoutPct?.let { "${if (it >= 0) "+" else ""}$it%" } ?: "—"
+                val eqStr = z.avgEq?.let { "EQ $it" } ?: "EQ —"
+                val timStr = z.timingOptPct?.let { "Tim $it% (${z.timingGrade})" } ?: "Tim —"
+                val lowTag = if (z.lowSample && z.battlesCount > 0) " · low n" else ""
+                leadCard.addView(TextView(this).apply {
+                    text = "${z.icon} ${z.label} (${z.sharePct}%, ${z.wins}W-${z.losses}L): WR ${z.actualWinPct ?: "—"}% vs BMF ${z.expectedBmfPct ?: "—"}% · WAE $waeStr ($alignStr/$closeStr) · $eqStr · $timStr$lowTag"
+                    setTextColor(if (z.lowSample) theme.secondaryTextColor else theme.primaryTextColor)
+                    textSize = 9.8f
+                    setPadding(0, (4 * density).toInt(), 0, 0)
+                })
+            }
+        }
+        container.addView(leadCard)
 
         // =====================================================================
         // CARD 3: TEAM ATTRIBUTION MATRIX (SUPPORTER+ GATE)
@@ -11715,6 +11861,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 val bmfS = r.avgBmfPct?.let { "${it}%" } ?: "—"
                 val waeS = r.avgWaePct?.let { "${if (it >= 0) "+" else ""}$it%" } ?: "—"
+                val eqS = r.avgEq?.let { " · EQ $it" } ?: ""
                 val eloS = r.netEloDelta?.let { " · ELO ${if (it >= 0) "+$it" else "$it"}" } ?: ""
                 rowBox.addView(TextView(this).apply {
                     text = "${r.primaryFormat.symbol} ${r.teamName} • ${r.tagLabel}"
@@ -11723,7 +11870,7 @@ class MainActivity : AppCompatActivity() {
                     setTypeface(typeface, android.graphics.Typeface.BOLD)
                 })
                 rowBox.addView(TextView(this).apply {
-                    text = "${r.wins}W-${r.losses}L (${r.winPct}%) · BMF $bmfS · WAE $waeS · Tim ${r.timingGrade}$eloS"
+                    text = "${r.wins}W-${r.losses}L (${r.winPct}%) · BMF $bmfS · WAE $waeS$eqS · Tim ${r.timingGrade}$eloS"
                     setTextColor(theme.secondaryTextColor)
                     textSize = 10f
                 })

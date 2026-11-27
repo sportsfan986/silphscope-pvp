@@ -156,6 +156,20 @@ export interface MasterLeagueBestBuddyReport {
   slots: BestBuddySlotReport[];
 }
 
+export interface Lead1v1And2v2SimResult {
+  r1v1: number;
+  r2v2: number;
+  sLead: number;
+  leadProb: number;
+}
+
+export interface BmfV2Sim3v3Result {
+  leadProb: number;
+  sLead: number;
+  ev3v3: number;
+  bmfV2: number;
+}
+
 // Stage multiplier lookup indexed by stage + 4 (`-4..+4` -> `0..8`)
 const STAGE_MULTS = new Float32Array([
   0.5, 4 / 7, 4 / 6, 4 / 5, 1.0, 1.25, 1.5, 1.75, 2.0
@@ -168,6 +182,34 @@ const STAGE_MULTS = new Float32Array([
 const SCRATCH_INT_SLOTS = 24;
 const branchIntScratch = new Int16Array(SCRATCH_INT_SLOTS);
 const cmpIntScratch = new Int16Array(SCRATCH_INT_SLOTS);
+const leadBranchIntScratch = new Int16Array(12);
+const leadCmpIntScratch = new Int16Array(12);
+
+const PACKED_COMBATANT_CACHE = new Map<string, PackedCombatant>();
+const LEAD_PROB_SIM_CACHE = new Map<string, Lead1v1And2v2SimResult>();
+const BMF_V2_SIM_CACHE = new Map<string, BmfV2Sim3v3Result>();
+
+function setBoundedSimCache<V>(cache: Map<string, V>, key: string, value: V, maxSize: number): void {
+  if (cache.size >= maxSize) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey !== undefined) cache.delete(oldestKey);
+  }
+  cache.set(key, value);
+}
+
+export function packCombatantCachedForLeague(
+  member: TeamMember,
+  league: string,
+  plusMoveLevelOverride?: number
+): PackedCombatant {
+  const plusLvl = plusMoveLevelOverride ?? member.plusMoveLevel ?? 4;
+  const key = `${league}|${member.name}|${member.cp}|${member.ivs ?? ""}|${member.fastMove}|${member.chargedMove1}|${member.chargedMove2}|${plusLvl}|${Boolean(member.isBestBuddy)}`;
+  const cached = PACKED_COMBATANT_CACHE.get(key);
+  if (cached) return cached;
+  const packed = packCombatantForLeague(member, league, plusMoveLevelOverride);
+  setBoundedSimCache(PACKED_COMBATANT_CACHE, key, packed, 2048);
+  return packed;
+}
 
 export function packCombatantForLeague(
   member: TeamMember,
@@ -556,7 +598,8 @@ export function rollout3v3ZeroGc(
   initialOverride?: Int16Array | null,
   cmpOrderOverride: -1 | 0 | 1 = 0,
   catchAttemptResistorSlot: number = -1,
-  oppSuboptimalBranch: boolean = false
+  oppSuboptimalBranch: boolean = false,
+  allowOppLeadBailout: boolean = false
 ): Sim3v3Telemetry {
   let myHp0 = initialOverride ? initialOverride[0] : myTeam[0].maxHp;
   let myHp1 = initialOverride ? initialOverride[1] : myTeam[1].maxHp;
@@ -589,6 +632,8 @@ export function rollout3v3ZeroGc(
   let mySwappedOnce = initialOverride ? initialOverride[22] : 0;
   let didHitCharge = initialOverride ? initialOverride[23] : 0;
   let oppPendingSwapTurn = -1;
+  let oppSwappedOnce = initialOverride && oppSwapCd > 0 ? 1 : 0;
+  let myPendingSwapTurn = -1;
   let oppCatchUsed = 0;
 
   const debuffMoveIdx = leadAction === "HIT_AND_RUN" ? findSelfDebuffMoveIdx(myTeam[0]) : -1;
@@ -697,6 +742,55 @@ export function rollout3v3ZeroGc(
           oppAct = bestBench;
           oppAtkStg = 0; oppDefStg = 0; oppFastCd = 0;
           oppSwapCd = SWAP_LOCK_TURNS;
+          continue;
+        }
+      }
+    }
+
+    // Opt-in symmetric opponent lead bailout & user bench response (BMF v2 only; default false preserves Stage-2 parity)
+    if (
+      allowOppLeadBailout &&
+      oppAct === 0 &&
+      oppSwappedOnce === 0 &&
+      oppSwapCd === 0 &&
+      leadAction === "STAY" &&
+      turn >= 2 &&
+      mySwappedOnce === 0 &&
+      oppHp1 > 0
+    ) {
+      const oppLeadScore = scoreHeadToHeadZeroGc(oppCur, myCur, oppHpCur, myHpCur);
+      if (oppLeadScore < 465) {
+        oppAct = 1;
+        oppAtkStg = 0; oppDefStg = 0; oppFastCd = 0;
+        oppSwapCd = SWAP_LOCK_TURNS;
+        oppSwappedOnce = 1;
+        myPendingSwapTurn = turn + 2;
+        continue;
+      }
+    }
+
+    if (allowOppLeadBailout && myPendingSwapTurn >= 0 && turn >= myPendingSwapTurn && mySwapCd === 0) {
+      myPendingSwapTurn = -1;
+      const curMyScore = scoreHeadToHeadZeroGc(myCur, oppCur, myHpCur, oppHpCur);
+      if (curMyScore < 520) {
+        let bestBench = -1;
+        let bestBenchScore = curMyScore;
+        for (let b = 0; b < 3; b++) {
+          if (b === myAct) continue;
+          const bHp = b === 0 ? myHp0 : b === 1 ? myHp1 : myHp2;
+          if (bHp <= 0) continue;
+          const sc = scoreHeadToHeadZeroGc(myTeam[b], oppCur, bHp, oppHpCur);
+          if (sc > bestBenchScore) {
+            bestBenchScore = sc;
+            bestBench = b;
+          }
+        }
+        const reqDrop = Math.max(priors.counterSwapGainThreshold ?? 45, (priors.counterSwapBrDropMedian ?? 100) * 0.55);
+        if (bestBench >= 0 && bestBenchScore - curMyScore >= reqDrop) {
+          myAct = bestBench;
+          myAtkStg = 0; myDefStg = 0; myFastCd = 0;
+          mySwapCd = SWAP_LOCK_TURNS;
+          mySwappedOnce = 1;
           continue;
         }
       }
@@ -823,8 +917,8 @@ export function rollout3v3ZeroGc(
       cmpIntScratch[18] = myShields; cmpIntScratch[19] = oppShields;
       cmpIntScratch[20] = mySwapCd; cmpIntScratch[21] = oppSwapCd;
       cmpIntScratch[22] = mySwappedOnce; cmpIntScratch[23] = didHitCharge;
-      const meFirst = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn, 1, cmpIntScratch, 1, -1, oppSuboptimalBranch);
-      const oppFirst = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn, 1, cmpIntScratch, -1, -1, oppSuboptimalBranch);
+      const meFirst = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn, 1, cmpIntScratch, 1, -1, oppSuboptimalBranch, allowOppLeadBailout);
+      const oppFirst = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn, 1, cmpIntScratch, -1, -1, oppSuboptimalBranch, allowOppLeadBailout);
       const avgRating = Math.round(0.5 * meFirst.rating + 0.5 * oppFirst.rating);
       return finalizeTelemetry(avgRating / 1000, turn, myTeam, oppTeam, myHp0, myHp1, myHp2, oppHp0, oppHp1, oppHp2, fastDmgTotal, chargedDmgTotal, chargedThrowsTotal, firstShieldStripTurn, avgRating);
     }
@@ -877,12 +971,12 @@ export function rollout3v3ZeroGc(
           branchIntScratch[20] = mySwapCd; branchIntScratch[21] = oppSwapCd;
           branchIntScratch[22] = mySwappedOnce; branchIntScratch[23] = didHitCharge;
 
-          const noProc = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn + 1, 1, branchIntScratch, 0, -1, oppSuboptimalBranch);
+          const noProc = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn + 1, 1, branchIntScratch, 0, -1, oppSuboptimalBranch, allowOppLeadBailout);
           branchIntScratch[14] = Math.max(-4, Math.min(4, myAtkStg + myCur.cSelfAtk[m]));
           branchIntScratch[15] = Math.max(-4, Math.min(4, myDefStg + myCur.cSelfDef[m]));
           branchIntScratch[16] = Math.max(-4, Math.min(4, oppAtkStg + myCur.cOppAtk[m]));
           branchIntScratch[17] = Math.max(-4, Math.min(4, oppDefStg + myCur.cOppDef[m]));
-          const withProc = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn + 1, 1, branchIntScratch, 0, -1, oppSuboptimalBranch);
+          const withProc = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn + 1, 1, branchIntScratch, 0, -1, oppSuboptimalBranch, allowOppLeadBailout);
 
           return Math.round(bChance * withProc.rating + (1 - bChance) * noProc.rating);
         }
@@ -1910,4 +2004,299 @@ export function analyzeMasterLeagueBestBuddy(
     recommendedDeltaEv: Number(bestDelta.toFixed(2)),
     slots: slotReports
   };
+}
+
+function buildPackedCombatantSig(c: PackedCombatant): string {
+  return `${c.name}|${c.effAtk.toFixed(2)}|${c.effDef.toFixed(2)}|${c.maxHp}|${c.fastDmgBase.toFixed(2)}|${c.fastEnergyGain}|${c.fastTurns}|${c.cMovePower.join(",")}|${c.cMoveCost.join(",")}`;
+}
+
+function rollout1v1LeadZeroGc(
+  myLead: PackedCombatant,
+  oppLead: PackedCombatant,
+  shields: 0 | 1 | 2,
+  priors: CoachOpponentPriors = DEFAULT_COACH_OPPONENT_PRIORS,
+  startTurnOverride: number = 0,
+  branchDepth: number = 0,
+  initialOverride?: Int16Array | null,
+  cmpOrderOverride: -1 | 0 | 1 = 0
+): number {
+  let myHp = initialOverride ? initialOverride[0] : myLead.maxHp;
+  let oppHp = initialOverride ? initialOverride[1] : oppLead.maxHp;
+  let myEn = initialOverride ? initialOverride[2] : 0;
+  let oppEn = initialOverride ? initialOverride[3] : 0;
+  let myAtkStg = initialOverride ? initialOverride[4] : 0;
+  let myDefStg = initialOverride ? initialOverride[5] : 0;
+  let oppAtkStg = initialOverride ? initialOverride[6] : 0;
+  let oppDefStg = initialOverride ? initialOverride[7] : 0;
+  let mySh = initialOverride ? initialOverride[8] : shields;
+  let oppSh = initialOverride ? initialOverride[9] : shields;
+  let myFastCd = 0;
+  let oppFastCd = 0;
+
+  const finalize1v1 = (): number => {
+    const myFrac = Math.max(0, myHp) / Math.max(1, myLead.maxHp);
+    const oppFrac = Math.max(0, oppHp) / Math.max(1, oppLead.maxHp);
+    return Math.max(0, Math.min(1000, Math.round(500 + (myFrac - oppFrac) * 500)));
+  };
+
+  for (let turn = startTurnOverride; turn < SIM_TURN_CAP; turn++) {
+    if (myHp <= 0 || oppHp <= 0) {
+      return finalize1v1();
+    }
+
+    let myReady = -1;
+    let myDmg = -1;
+    if (myFastCd === 0) {
+      const p = selectMoveZeroGc(myLead, oppLead, myEn, myHp, myAtkStg, oppDefStg, oppHp, oppSh, priors);
+      myReady = p.moveIdx;
+      myDmg = p.dmg;
+    }
+
+    let oppReady = -1;
+    let oppDmg = -1;
+    if (oppFastCd === 0) {
+      const p = selectMoveZeroGc(oppLead, myLead, oppEn, oppHp, oppAtkStg, myDefStg, myHp, mySh, priors);
+      oppReady = p.moveIdx;
+      oppDmg = p.dmg;
+    }
+
+    if (
+      myReady >= 0 &&
+      oppReady < 0 &&
+      branchDepth === 0 &&
+      myLead.fastTurns !== oppLead.fastTurns &&
+      oppLead.fastTurns > 1 &&
+      oppFastCd === 0 &&
+      myHp * 4 > myLead.maxHp &&
+      oppHp > myDmg &&
+      myEn + myLead.fastEnergyGain <= 100
+    ) {
+      myReady = -1;
+    } else if (
+      (priors.oppOptimalTimingRate ?? 0.92) >= 0.55 &&
+      oppReady >= 0 &&
+      myReady < 0 &&
+      branchDepth === 0 &&
+      oppLead.fastTurns !== myLead.fastTurns &&
+      myLead.fastTurns > 1 &&
+      myFastCd === 0 &&
+      oppHp * 4 > oppLead.maxHp &&
+      myHp > oppDmg &&
+      oppEn + oppLead.fastEnergyGain <= 100
+    ) {
+      oppReady = -1;
+    }
+
+    const bothFire = myReady >= 0 && oppReady >= 0;
+    const myCmpAtk = myLead.effAtk * (STAGE_MULTS[myAtkStg + 4] || 1);
+    const oppCmpAtk = oppLead.effAtk * (STAGE_MULTS[oppAtkStg + 4] || 1);
+    const isCmpTie = Math.abs(myCmpAtk - oppCmpAtk) <= 1e-4;
+    if (bothFire && isCmpTie && branchDepth === 0 && cmpOrderOverride === 0) {
+      leadCmpIntScratch[0] = myHp; leadCmpIntScratch[1] = oppHp;
+      leadCmpIntScratch[2] = myEn; leadCmpIntScratch[3] = oppEn;
+      leadCmpIntScratch[4] = myAtkStg; leadCmpIntScratch[5] = myDefStg;
+      leadCmpIntScratch[6] = oppAtkStg; leadCmpIntScratch[7] = oppDefStg;
+      leadCmpIntScratch[8] = mySh; leadCmpIntScratch[9] = oppSh;
+      const r1 = rollout1v1LeadZeroGc(myLead, oppLead, shields, priors, turn, 1, leadCmpIntScratch, 1);
+      const r2 = rollout1v1LeadZeroGc(myLead, oppLead, shields, priors, turn, 1, leadCmpIntScratch, -1);
+      return Math.round(0.5 * r1 + 0.5 * r2);
+    }
+    const myWinsCmp = cmpOrderOverride > 0 ? true : cmpOrderOverride < 0 ? false : isCmpTie ? true : myCmpAtk > oppCmpAtk;
+
+    const execMy = (): number => {
+      const m = myReady;
+      const cost = myLead.cMoveCost[m];
+      myEn = Math.max(0, myEn - cost);
+      const isMoveStab = (myLead.cMoveTypeMult[m] || 1) > 1.05;
+      const willShield = shouldShieldLogisticZeroGc(myDmg, oppHp, oppLead.maxHp, oppSh, cost, oppEn, priors, false, isMoveStab);
+      if (willShield) {
+        oppSh--;
+        oppHp = Math.max(0, oppHp - 1);
+      } else {
+        oppHp = Math.max(0, oppHp - myDmg);
+      }
+      const bChance = myLead.cBuffChance[m];
+      if (bChance > 0) {
+        if (bChance >= 0.99) {
+          myAtkStg = Math.max(-4, Math.min(4, myAtkStg + myLead.cSelfAtk[m]));
+          myDefStg = Math.max(-4, Math.min(4, myDefStg + myLead.cSelfDef[m]));
+          oppAtkStg = Math.max(-4, Math.min(4, oppAtkStg + myLead.cOppAtk[m]));
+          oppDefStg = Math.max(-4, Math.min(4, oppDefStg + myLead.cOppDef[m]));
+        } else if (branchDepth === 0) {
+          leadBranchIntScratch[0] = myHp; leadBranchIntScratch[1] = oppHp;
+          leadBranchIntScratch[2] = myEn; leadBranchIntScratch[3] = oppEn;
+          leadBranchIntScratch[4] = myAtkStg; leadBranchIntScratch[5] = myDefStg;
+          leadBranchIntScratch[6] = oppAtkStg; leadBranchIntScratch[7] = oppDefStg;
+          leadBranchIntScratch[8] = mySh; leadBranchIntScratch[9] = oppSh;
+          const noProc = rollout1v1LeadZeroGc(myLead, oppLead, shields, priors, turn + 1, 1, leadBranchIntScratch, 0);
+          leadBranchIntScratch[4] = Math.max(-4, Math.min(4, myAtkStg + myLead.cSelfAtk[m]));
+          leadBranchIntScratch[5] = Math.max(-4, Math.min(4, myDefStg + myLead.cSelfDef[m]));
+          leadBranchIntScratch[6] = Math.max(-4, Math.min(4, oppAtkStg + myLead.cOppAtk[m]));
+          leadBranchIntScratch[7] = Math.max(-4, Math.min(4, oppDefStg + myLead.cOppDef[m]));
+          const withProc = rollout1v1LeadZeroGc(myLead, oppLead, shields, priors, turn + 1, 1, leadBranchIntScratch, 0);
+          return Math.round(bChance * withProc + (1 - bChance) * noProc);
+        }
+      }
+      myFastCd = 1;
+      return -1;
+    };
+
+    const execOpp = () => {
+      const m = oppReady;
+      const cost = oppLead.cMoveCost[m];
+      oppEn = Math.max(0, oppEn - cost);
+      const willShield = shouldShieldLogisticZeroGc(oppDmg, myHp, myLead.maxHp, mySh, cost, myEn, priors);
+      if (willShield) {
+        mySh--;
+        myHp = Math.max(0, myHp - 1);
+      } else {
+        myHp = Math.max(0, myHp - oppDmg);
+      }
+      if (oppLead.cBuffChance[m] >= 0.99) {
+        oppAtkStg = Math.max(-4, Math.min(4, oppAtkStg + oppLead.cSelfAtk[m]));
+        oppDefStg = Math.max(-4, Math.min(4, oppDefStg + oppLead.cSelfDef[m]));
+        myAtkStg = Math.max(-4, Math.min(4, myAtkStg + oppLead.cOppAtk[m]));
+        myDefStg = Math.max(-4, Math.min(4, myDefStg + oppLead.cOppDef[m]));
+      }
+      oppFastCd = 1;
+    };
+
+    if (bothFire) {
+      if (myWinsCmp) {
+        const early = execMy();
+        if (early >= 0) return early;
+        if (oppHp > 0) execOpp();
+      } else {
+        execOpp();
+        if (myHp > 0) {
+          const early = execMy();
+          if (early >= 0) return early;
+        }
+      }
+      continue;
+    } else if (myReady >= 0) {
+      const early = execMy();
+      if (early >= 0) return early;
+      continue;
+    } else if (oppReady >= 0) {
+      execOpp();
+      continue;
+    }
+
+    if (myFastCd === 0) {
+      const fDmg = fastDamageScalar(myLead, oppLead, myAtkStg, oppDefStg, getFastTypeMultiplier(myLead, oppLead));
+      oppHp = Math.max(0, oppHp - fDmg);
+      myEn = Math.min(100, myEn + myLead.fastEnergyGain);
+      myFastCd = myLead.fastTurns - 1;
+    } else {
+      myFastCd--;
+    }
+
+    if (oppFastCd === 0) {
+      const oDmg = fastDamageScalar(oppLead, myLead, oppAtkStg, myDefStg, getFastTypeMultiplier(oppLead, myLead));
+      myHp = Math.max(0, myHp - oDmg);
+      oppEn = Math.min(100, oppEn + oppLead.fastEnergyGain);
+      oppFastCd = oppLead.fastTurns - 1;
+    } else {
+      oppFastCd--;
+    }
+  }
+
+  return finalize1v1();
+}
+
+export function evaluateLead1v1And2v2SimZeroGc(
+  myLead: PackedCombatant,
+  oppLead: PackedCombatant,
+  priors: CoachOpponentPriors = DEFAULT_COACH_OPPONENT_PRIORS
+): Lead1v1And2v2SimResult {
+  const key = `${buildPackedCombatantSig(myLead)}||${buildPackedCombatantSig(oppLead)}`;
+  const cached = LEAD_PROB_SIM_CACHE.get(key);
+  if (cached) return cached;
+
+  const r1v1 = rollout1v1LeadZeroGc(myLead, oppLead, 1, priors);
+  const r2v2 = rollout1v1LeadZeroGc(myLead, oppLead, 2, priors);
+  const sLead = Number((0.5 * r1v1 + 0.5 * r2v2).toFixed(2));
+  const leadProb = Number((1.0 / (1.0 + Math.exp(-0.006 * (sLead - 500.0)))).toFixed(4));
+  const res: Lead1v1And2v2SimResult = { r1v1, r2v2, sLead, leadProb };
+  setBoundedSimCache(LEAD_PROB_SIM_CACHE, key, res, 4096);
+  return res;
+}
+
+export function evaluateMatchup3v3BmfV2ZeroGc(params: {
+  myTeam: [PackedCombatant, PackedCombatant, PackedCombatant];
+  oppLead: PackedCombatant;
+  oppSwap: PackedCombatant;
+  oppThirds: ReadonlyArray<{ combatant: PackedCombatant; weight: number }>;
+  archetype?: TeamArchetype;
+  priors?: CoachOpponentPriors;
+}): BmfV2Sim3v3Result {
+  const { myTeam, oppLead, oppSwap, oppThirds } = params;
+  const archetype = params.archetype || "ABC";
+  const priors = params.priors || DEFAULT_COACH_OPPONENT_PRIORS;
+  const thirdKey = oppThirds.map((t) => `${buildPackedCombatantSig(t.combatant)}@${t.weight.toFixed(2)}`).join(";");
+  const cacheKey = `${archetype}||${myTeam.map(buildPackedCombatantSig).join("::")}||${buildPackedCombatantSig(oppLead)}||${buildPackedCombatantSig(oppSwap)}||${thirdKey}`;
+  const cached = BMF_V2_SIM_CACHE.get(cacheKey);
+  if (cached) return cached;
+
+  const leadRes = evaluateLead1v1And2v2SimZeroGc(myTeam[0], oppLead, priors);
+  const stayLockBr = archetype === "ABB" ? (priors.abbLeadStayMinBr ?? 560) : Math.min(545, priors.abcLeadStayMinBr ?? 550);
+
+  let chosenAction: LeadPlaybookAction = "STAY";
+  let chosenPivotIdx: 1 | 2 = 1;
+  if (leadRes.sLead < Math.min(470, stayLockBr)) {
+    const pivotTargets: Array<1 | 2> = archetype === "ABB" ? [1] : [1, 2];
+    let bestPIdx: 1 | 2 = 1;
+    let bestPScore = -Infinity;
+    for (const pIdx of pivotTargets) {
+      const sc = scoreHeadToHeadZeroGc(myTeam[pIdx], oppLead, myTeam[pIdx].maxHp, oppLead.maxHp);
+      if (sc > bestPScore) {
+        bestPScore = sc;
+        bestPIdx = pIdx;
+      }
+    }
+    chosenPivotIdx = bestPIdx;
+    const debuffIdx = findSelfDebuffMoveIdx(myTeam[0]);
+    const hasSeNonDebuff = hasNonDebuffSuperEffectiveChargedMove(myTeam[0], oppLead);
+    if (debuffIdx >= 0 && !hasSeNonDebuff && leadRes.sLead >= 380) {
+      const hrProbe = rollout3v3ZeroGc(myTeam, [oppLead, oppLead, oppLead], "HIT_AND_RUN", bestPIdx, priors, 0, 0, null, 0, -1, false, false);
+      chosenAction = hrProbe.rating > 0 ? "HIT_AND_RUN" : "PIVOT";
+    } else {
+      chosenAction = "PIVOT";
+    }
+  }
+
+  const effectiveThirds = oppThirds.length > 0 ? oppThirds : [{ combatant: oppSwap, weight: 1.0 }];
+  let evAcc = 0;
+  let wSum = 0;
+  for (const t of effectiveThirds) {
+    const wt = Math.max(0.01, t.weight);
+    const sim = rollout3v3ZeroGc(
+      myTeam,
+      [oppLead, oppSwap, t.combatant],
+      chosenAction,
+      chosenPivotIdx,
+      priors,
+      0,
+      0,
+      null,
+      0,
+      -1,
+      false,
+      true
+    );
+    evAcc += sim.rating * wt;
+    wSum += wt;
+  }
+
+  const ev3v3 = Number((wSum > 0 ? evAcc / wSum : 500).toFixed(2));
+  const bmfV2 = Number((1.0 / (1.0 + Math.exp(-0.006 * (ev3v3 - 500.0)))).toFixed(4));
+  const out: BmfV2Sim3v3Result = {
+    leadProb: leadRes.leadProb,
+    sLead: leadRes.sLead,
+    ev3v3,
+    bmfV2
+  };
+  setBoundedSimCache(BMF_V2_SIM_CACHE, cacheKey, out, 4096);
+  return out;
 }

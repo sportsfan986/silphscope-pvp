@@ -23,9 +23,22 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v9.50',
+    codename: 'Metrics v2 (BMF v2, Zero-Gap WAE, Decision EQ), 3-Zone Lead-State Plots & Month/30d Filters',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Upgrades Matchup Favorability to 3v3 Sim / IV-aware BMF v2 with 1-mon concede weight=0.50 (<15s disconnect guard) and zero-gap Lead + Backline + Align Flip + Closeout attribution, introduces outcome-independent Decision Quality EQ (100 * exp(-1.35 * EV_lost)) and Timing Efficiency across cards and tilt guards, adds 3-Zone Lead-State Performance plots & 2× High-DPI PNG cards across all 11 themes, computes retroactive Metrics v2 upgrades dynamically on-the-fly, and adds This Month & Last 30 Days battle log timeframe filters across Web & Android.',
+    icon: '🎯',
+    accentColor: '#38BDF8',
+    highlights: [
+      '3v3 Sim / IV-Aware BMF v2 & Zero-Gap WAE Decomposition (tempoTurnSimEngine.ts, TempoTurnSimEngine.kt, battleQuality.ts, TeamAndMetaEngine.kt, OverlayService.kt): Memoized 1v1/2v2 Lead P + 3v3 rollout BMF v2 with Built IVs, ML Lv51 Best Buddy, Top-5 correlated priors, 1-mon concedes (weight=0.50), exact Actual Net = Lead Luck + Backline Luck + Align Flip + Closeout identity, and retroactive v2 backfill.',
+      'Decision Quality EQ & Elevated Timing Efficiency (battleQuality.ts, TeamAndMetaEngine.kt, eloTiltAnalytics.ts, EloTiltAnalyticsEngine.kt): Evaluates Expectiminimax inflection EV loss via 100 * exp(-1.35 * sum(max(0, -deltaFog))), surfaces EQ across Luck vs. Skill, Lead-State, Team Matrix, Set Fatigue, and protects clean tough-luck streaks in BAD_LUCK_SHIELD & BAD_LUCK_STAY_COURSE.',
+      '3-Zone Lead-State Plots, Standalone 2× PNGs & Month/30d Filters (EloTiltDashboard.tsx, eloChartPngExport.ts, EloTiltChartViews.kt, EloChartPngExporter.kt, App.tsx, MainActivity.kt): Adds Favorable (>=55%) / Neutral (45–55%) / Unfavorable (<45%) performance bars, Lead-Zone curve filters, standalone lead_state & embedded Snapshot PNGs, and CURRENT_MONTH / LAST_30_DAYS filters.'
+    ]
+  },
+  {
     version: 'v9.42',
     codename: 'Charge-Circle Spike Expiry, Shadow Unflip Guard, Atomic Backline HUD Lock & Cloud Replay Hold',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Hardens live battle telemetry and DVR synchronization across Android and Cloud Replay: expires and purges stale >=90% charge-circle spikes across post-KO climbs, requires >=6 clear aura frames before single-charge IN_CHG_DHP Shadow unflipping, synchronizes opponent reveal + backline goal updates atomically under dvrStateLock, holds /watch/:shareId replay energy until <Pokemon> used <Move>! banner validation, and adds 5 JUnit regression tests.',
     icon: '🛡️',

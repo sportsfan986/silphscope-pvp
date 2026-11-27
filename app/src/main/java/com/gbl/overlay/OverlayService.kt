@@ -93,8 +93,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "9.42"
-        const val APP_VERSION_CODE = 1942
+        const val APP_VERSION = "9.50"
+        const val APP_VERSION_CODE = 1950
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -7539,10 +7539,18 @@ class OverlayService : LifecycleService() {
     )
 
     data class DynamicExecutionWAEResult(
+        val schemaVer: Int = 2,
         val execWae: Double = 0.0,
         val weightedResidual: Double = 0.0,
         val pExec: Double = 0.5,
         val pPre: Double = 0.5,
+        val leadProb: Double = 0.5,
+        val leadZone: String = "NEUTRAL",
+        val leadLuck: Double = 0.0,
+        val backlineLuck: Double = 0.0,
+        val alignFlipWae: Double = 0.0,
+        val closeoutWae: Double = 0.0,
+        val isOneMonConcede: Boolean = false,
         val sActual: Double? = null,
         val deltaQBase: Double = 0.0,
         val deltaQFinal: Double = 0.0,
@@ -7557,19 +7565,30 @@ class OverlayService : LifecycleService() {
     )
 
     data class BlindMatchupFavorabilityResult(
+        val schemaVer: Int = 2,
         val bmf: Double? = null,
         val pPre: Double? = null,
+        val leadProb: Double? = null,
+        val leadZone: String = "NEUTRAL",
         val bmfPercentage: Double? = null,
         val weight: Double = 0.0,
         val sLead: Double? = null,
         val sBack: Double? = null,
         val compositeM: Double? = null,
-        val isUnrevealedThird: Boolean = false
+        val isUnrevealedThird: Boolean = false,
+        val isOneMonConcede: Boolean = false
     )
 
     data class BattleQualityMetadata(
+        val schemaVer: Int = 1,
         val bmfScore: Double = 0.5,
         val pPre: Double = 0.5,
+        val leadProb: Double = 0.5,
+        val leadZone: String = "NEUTRAL",
+        val leadLuck: Double = 0.0,
+        val backlineLuck: Double = 0.0,
+        val alignFlipWae: Double = 0.0,
+        val closeoutWae: Double = 0.0,
         val bmfPercentage: Double = 50.0,
         val sActual: Double? = null,
         val pExec: Double = 0.5,
@@ -7585,6 +7604,7 @@ class OverlayService : LifecycleService() {
         val contextualFlags: List<String> = emptyList(),
         val flags: List<String> = emptyList(),
         val unrevealedThird: Boolean = false,
+        val isOneMonConcede: Boolean = false,
         val sLead: Double = 500.0,
         val sBack: Double = 500.0,
         val compositeScore: Double = 500.0,
@@ -24794,12 +24814,20 @@ class OverlayService : LifecycleService() {
             finalOppFaints = resolvedOppFaints
         }
 
+        val snapOppObserved = if (hasLiveOpponents) {
+            buildCurrentOppObservedMovesSnapshot(formattedOpponents, league)
+        } else {
+            lastClearedOppObservedMovesSnapshot
+        }
+
         val quality = OverlayService.calculateBattleQuality(
             myTeam = userMons,
             oppTeam = formattedOpponents,
             league = league,
             result = normalizedResult,
             myTeamSlots = preset?.pokemon,
+            oppObservedMoves = snapOppObserved.takeIf { it.isNotEmpty() },
+            archetype = preset?.archetype,
             timelineEvents = finalTimelineEvents.takeIf { it.isNotEmpty() },
             totalDurationSec = durationSec,
             explicitUserFaints = if (formattedOpponents.isNotEmpty()) finalUserFaints else null,
@@ -24826,12 +24854,6 @@ class OverlayService : LifecycleService() {
             lastClearedFinalOppHpPct
         }).mapIndexed { i, hp -> if (i == autoZeroOppCloserIdx) 0 else hp }
         val (firstSwapActor, switchAdvantage) = OverlayService.deriveFirstSwapAndSwitchAdvantageStatic(finalTimelineEvents, normalizedResult)
-
-        val snapOppObserved = if (hasLiveOpponents) {
-            buildCurrentOppObservedMovesSnapshot(formattedOpponents, league)
-        } else {
-            lastClearedOppObservedMovesSnapshot
-        }
         val currentEloSnap = if (::prefs.isInitialized) {
             OverlayService.getCurrentUserEloStatic(prefs)
         } else {

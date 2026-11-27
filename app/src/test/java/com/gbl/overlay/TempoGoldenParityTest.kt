@@ -636,4 +636,98 @@ class TempoGoldenParityTest {
             assertTrue("Kingambit lead vs Zacian (Crowned) must not lock STAY (got ${vsZac?.action})", vsZac != null && vsZac.action != "STAY")
         }
     }
+
+    @Test
+    fun testMetricsV2ZeroGapEqAndLeadProbParity() {
+        val root = loadGoldenVectorsJson()
+        val m2 = root.getAsJsonObject("metricsV2GoldenCases")
+        val mv = root.getAsJsonObject("mirrorCmpVector")
+        val species = mv.get("species").asString
+        val league = mv.get("league").asString
+        val fm = mv.get("fastMove").asString
+        val c1 = mv.get("chargedMove1").asString
+        val c2 = mv.get("chargedMove2").asString
+        val ivs = mv.get("ivs").asString
+
+        val p50 = TempoTurnSimEngine.packCombatantCachedForLeague(OverlayService.TeamMember(species, 4683, fm, c1, c2, ivs, isBestBuddy = false), league)
+        val p51 = TempoTurnSimEngine.packCombatantCachedForLeague(OverlayService.TeamMember(species, 4738, fm, c1, c2, ivs, isBestBuddy = true), league)
+        val eqLead = TempoTurnSimEngine.evaluateLead1v1And2v2SimZeroGc(p50, p50)
+        val bbLead = TempoTurnSimEngine.evaluateLead1v1And2v2SimZeroGc(p51, p50)
+        assertEquals("Mirror Lead P must equal 0.5000", 0.5, eqLead.leadProb, 1e-4)
+        assertTrue("Lv 51 Best Buddy Lead P (${bbLead.leadProb}) must be >= 0.50", bbLead.leadProb >= 0.5)
+
+        val gl = m2.getAsJsonObject("glCoreMatchup")
+        val glLeague = gl.get("league").asString
+        val myTeam = gl.getAsJsonArray("myTeam").map { it.asString }
+        val oppTeam = gl.getAsJsonArray("oppTeam").map { it.asString }
+        val metaPool = gl.getAsJsonArray("metaPool").map { it.asString }
+
+        val fullQ = OverlayService.calculateBattleQuality(
+            myTeam = myTeam,
+            oppTeam = oppTeam,
+            league = glLeague,
+            result = "WIN",
+            metaPool = metaPool,
+            timelineEvents = listOf(
+                OverlayService.BattleTimelineEvent(type = "SWAP", actor = "user", t = 6.0, pokemonIn = "Clodsire", userShieldsRemaining = 2, oppShieldsRemaining = 2),
+                OverlayService.BattleTimelineEvent(type = "FAINT", actor = "opp", t = 75.0, pokemonFainted = "Talonflame", pokemonIn = "Serperior", userShieldsRemaining = 1, oppShieldsRemaining = 1)
+            ),
+            totalDurationSec = 125.0
+        )!!
+        assertEquals(2, fullQ.schemaVer)
+        assertEquals(1.0, fullQ.weight, 1e-6)
+        assertEquals(0.5, fullQ.leadLuck + fullQ.backlineLuck + fullQ.execWae, 1e-3)
+        assertEquals(fullQ.execWae, fullQ.alignFlipWae + fullQ.closeoutWae, 1e-3)
+
+        val unrevQ = OverlayService.calculateBattleQuality(
+            myTeam = myTeam,
+            oppTeam = oppTeam.take(2),
+            league = glLeague,
+            result = "LOSS",
+            metaPool = metaPool
+        )!!
+        assertEquals(0.75, unrevQ.weight, 1e-6)
+        assertTrue(unrevQ.unrevealedThird)
+
+        val oneMonQ = OverlayService.calculateBattleQuality(
+            myTeam = myTeam,
+            oppTeam = listOf(oppTeam.first()),
+            league = glLeague,
+            result = "WIN",
+            totalDurationSec = 22.0
+        )!!
+        assertEquals(0.5, oneMonQ.weight, 1e-6)
+        assertTrue(oneMonQ.isOneMonConcede)
+        assertTrue(oneMonQ.contextualFlags.contains("⚡ 50% Conf"))
+
+        val dcQ = OverlayService.calculateBattleQuality(
+            myTeam = myTeam,
+            oppTeam = listOf(oppTeam.first()),
+            league = glLeague,
+            result = "LOSS",
+            totalDurationSec = 9.0
+        )
+        assertTrue("1-mon <15s disconnect must return null", dcQ == null)
+
+        for (el in m2.getAsJsonArray("eqCases")) {
+            val ec = el.asJsonObject
+            val deltas = ec.getAsJsonArray("deltas").map { it.asDouble }
+            val infs = deltas.mapIndexed { idx, d ->
+                OverlayService.BattleInflectionPoint(
+                    id = "eq-$idx", tSec = 20.0 + idx * 10.0, kind = "SHIELD",
+                    verdict = if (d <= -0.16) "BLUNDER" else "GOOD", badge = "",
+                    wBeforeFog = 0.5, wAfterFog = 0.5, deltaFog = d,
+                    wBeforeHind = 0.5, wAfterHind = 0.5, deltaHind = d,
+                    actualSummary = "", bestAltSummary = ""
+                )
+            }
+            val eqRes = OverlayService.computeBattleDecisionQualityEqStatic(
+                OverlayService.BattleCoachAuditSummary(schemaVer = 8, inflections = infs)
+            )
+            assertTrue(eqRes.eqAvailable)
+            val s = eqRes.eqScore ?: 0
+            assertTrue("EQ $s out of range", s >= ec.get("expectedMin").asInt && s <= ec.get("expectedMax").asInt)
+        }
+        assertTrue(!OverlayService.computeBattleDecisionQualityEqStatic(null).eqAvailable)
+    }
 }

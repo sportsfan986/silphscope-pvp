@@ -10,11 +10,13 @@ import {
 } from '../data/eloChartPngExport';
 import {
   type EloTrajectorySeries,
+  type LeadFilterKey,
   type LeagueEloImpactRow,
   type LeagueFormatClassification,
   type RollingLuckSkillVerdict,
   type TeamAttributionRow,
   type TrajectoryPoint,
+  buildLuckVsSkillSeries,
   computeEloTiltAnalyticsReport
 } from '../data/eloTiltAnalytics';
 import type { TeamPreset } from '../data/pokemonDb';
@@ -29,7 +31,15 @@ export interface EloTiltDashboardProps {
   activeTheme: WebAppThemePalette;
   webMembershipTier: 'free' | 'comp' | 'supporter' | 'pro' | 'vip';
   appCombatMode: 'gbl' | 'show6';
-  logFilterTimeframe: 'DAY' | 'YESTERDAY' | 'WEEK' | 'CURRENT_SEASON' | 'PREVIOUS_SEASON' | 'ALL';
+  logFilterTimeframe:
+    | 'DAY'
+    | 'YESTERDAY'
+    | 'WEEK'
+    | 'CURRENT_MONTH'
+    | 'LAST_30_DAYS'
+    | 'CURRENT_SEASON'
+    | 'PREVIOUS_SEASON'
+    | 'ALL';
   logFilterLeague?: string;
   currentSeasonName: string;
   onJumpToBattle: (battleId: string) => void;
@@ -37,7 +47,7 @@ export interface EloTiltDashboardProps {
   onOpenMembershipModal: (reasonMsg?: string) => void;
 }
 
-type SortCol = 'games' | 'winPct' | 'avgBmfPct' | 'avgWaePct' | 'netEloDelta';
+type SortCol = 'games' | 'winPct' | 'avgBmfPct' | 'avgWaePct' | 'avgEq' | 'netEloDelta';
 
 function getFormatColor(fmt: LeagueFormatClassification, isLight: boolean): string {
   return isLight ? fmt.colorLight : fmt.colorDark;
@@ -112,6 +122,8 @@ export const EloTiltDashboard: React.FC<EloTiltDashboardProps> = ({
     logFilterTimeframe === 'DAY' ||
     logFilterTimeframe === 'YESTERDAY' ||
     logFilterTimeframe === 'WEEK' ||
+    logFilterTimeframe === 'CURRENT_MONTH' ||
+    logFilterTimeframe === 'LAST_30_DAYS' ||
     logFilterTimeframe === 'CURRENT_SEASON';
 
   const [chartModeOverride, setChartModeOverride] = useState<'auto' | 'elo' | 'winrate'>('auto');
@@ -121,6 +133,7 @@ export const EloTiltDashboard: React.FC<EloTiltDashboardProps> = ({
   const [selectedPointIdx, setSelectedPointIdx] = useState<number | null>(null);
 
   const [luckWindow, setLuckWindow] = useState<'full' | 'last25'>('full');
+  const [leadFilter, setLeadFilter] = useState<LeadFilterKey>('ALL');
   const [selectedLuckIdx, setSelectedLuckIdx] = useState<number | null>(null);
 
   const [showSmallSampleTeams, setShowSmallSampleTeams] = useState<boolean>(false);
@@ -129,6 +142,7 @@ export const EloTiltDashboard: React.FC<EloTiltDashboardProps> = ({
 
   const trajSvgRef = useRef<SVGSVGElement | null>(null);
   const luckSvgRef = useRef<SVGSVGElement | null>(null);
+  const leadSvgRef = useRef<SVGSVGElement | null>(null);
   const [exportBusy, setExportBusy] = useState<string | null>(null);
   const [exportNotice, setExportNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -156,8 +170,31 @@ export const EloTiltDashboard: React.FC<EloTiltDashboardProps> = ({
     ]
   );
 
-  const { visibility, trajectory, luckVsSkillFull, luckVsSkillLast25, teamMatrix, fatigueAndTilt } =
+  const { visibility, trajectory, luckVsSkillFull, luckVsSkillLast25, leadState, teamMatrix, fatigueAndTilt } =
     report;
+
+  const filteredLuckSeries = useMemo(() => {
+    if (leadFilter === 'ALL') {
+      return luckWindow === 'last25' ? luckVsSkillLast25 : luckVsSkillFull;
+    }
+    return buildLuckVsSkillSeries(
+      filteredLogs,
+      presets,
+      luckWindow,
+      currentUserElo,
+      isCurrentSeasonScope,
+      leadFilter
+    );
+  }, [
+    leadFilter,
+    luckWindow,
+    luckVsSkillLast25,
+    luckVsSkillFull,
+    filteredLogs,
+    presets,
+    currentUserElo,
+    isCurrentSeasonScope
+  ]);
 
   // Contrast-safe palette tokens derived from activeTheme (WCAG AA+ on dark & light themes)
   const surfaceBg = activeTheme.cardHex;
@@ -295,7 +332,7 @@ export const EloTiltDashboard: React.FC<EloTiltDashboardProps> = ({
       : [];
 
   // Luck vs Skill SVG coordinates
-  const activeLuckSeries = luckWindow === 'last25' ? luckVsSkillLast25 : luckVsSkillFull;
+  const activeLuckSeries = filteredLuckSeries;
   const luckPts = activeLuckSeries.points;
   const luckVals = luckPts.flatMap((p) => [p.cumActualNet, p.cumLuckNet, p.cumSkillWae]);
   const luckMin = Math.min(-1, ...(luckVals.length ? luckVals : [-1])) - 0.5;
@@ -336,6 +373,7 @@ export const EloTiltDashboard: React.FC<EloTiltDashboardProps> = ({
         if (teamSortCol === 'winPct') return r.winPct;
         if (teamSortCol === 'avgBmfPct') return r.avgBmfPct ?? -999;
         if (teamSortCol === 'avgWaePct') return r.avgWaePct ?? -999;
+        if (teamSortCol === 'avgEq') return r.avgEq ?? -999;
         return r.netEloDelta ?? -9999;
       };
       const diff = getNum(a) - getNum(b);
@@ -367,9 +405,13 @@ export const EloTiltDashboard: React.FC<EloTiltDashboardProps> = ({
         chartMode: effectiveChartMode,
         trajectory,
         luckSeries: activeLuckSeries.points.length > 0 ? activeLuckSeries : null,
-        luckWindowLabel: luckWindow === 'last25' ? 'Last 25 Battles' : 'Full Filtered Scope',
+        luckWindowLabel: `${luckWindow === 'last25' ? 'Last 25 Battles' : 'Full Filtered Scope'}${
+          leadFilter !== 'ALL' ? ` (${leadFilter})` : ''
+        }`,
+        leadState,
         trajSvgEl: trajSvgRef.current,
-        luckSvgEl: luckSvgRef.current
+        luckSvgEl: luckSvgRef.current,
+        leadSvgEl: leadSvgRef.current
       });
       const filename = buildEloExportFilename(kind, exportScopeLabel);
       if (action === 'download') {
@@ -383,7 +425,9 @@ export const EloTiltDashboard: React.FC<EloTiltDashboardProps> = ({
           kind === 'trajectory'
             ? 'SilphScope PvP — Season ELO Trajectory'
             : kind === 'luck_vs_skill'
-            ? 'SilphScope PvP — BMF Luck vs. WAE Skill'
+            ? 'SilphScope PvP — BMF v2 Luck vs. WAE Skill'
+            : kind === 'lead_state'
+            ? 'SilphScope PvP — 3-Zone Lead-State Performance'
             : 'SilphScope PvP — Season ELO & Skill Snapshot';
         const res = await sharePngBlob(
           blob,
@@ -1007,11 +1051,11 @@ export const EloTiltDashboard: React.FC<EloTiltDashboardProps> = ({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
             <h3 className="text-base font-extrabold" style={{ color: textPrimary }}>
-              ⚖️ Matchmaking Luck (BMF) vs. Execution Skill (WAE)
+              ⚖️ Matchmaking Luck (BMF v2) vs. Skill (WAE &amp; EQ)
             </h3>
             <p className="text-[11px]" style={{ color: textSecondary }}>
-              Decomposes Actual Net Wins above 50% into <strong>Matchup Alignment RNG</strong> vs.{' '}
-              <strong>In-Battle Execution Skill</strong>.
+              Decomposes Actual Net Wins above 50% into <strong>Lead + Backline RNG</strong> vs.{' '}
+              <strong>Align Flip + Closeout WAE</strong>, paired with outcome-independent <strong>Decision EQ</strong>.
             </p>
           </div>
           <div className="flex items-center gap-2 flex-wrap self-start sm:self-auto">
@@ -1054,6 +1098,38 @@ export const EloTiltDashboard: React.FC<EloTiltDashboardProps> = ({
           </div>
         </div>
 
+        {/* 3-Zone Lead-State Filter Pill */}
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <span className="text-[10.5px] font-bold uppercase tracking-wider mr-1" style={{ color: textSecondary }}>
+            Lead Filter:
+          </span>
+          {(
+            [
+              { key: 'ALL', label: 'All Leads' },
+              { key: 'FAVORABLE', label: '🟢 Fav ≥55%' },
+              { key: 'NEUTRAL', label: '⚪ Neu 45–55%' },
+              { key: 'UNFAVORABLE', label: '🔴 Unfav <45%' }
+            ] as Array<{ key: LeadFilterKey; label: string }>
+          ).map((opt) => (
+            <button
+              key={opt.key}
+              type="button"
+              onClick={() => {
+                setLeadFilter(opt.key);
+                setSelectedLuckIdx(null);
+              }}
+              className="px-2.5 py-1 rounded-xl border text-[11px] font-bold transition cursor-pointer"
+              style={
+                leadFilter === opt.key
+                  ? { backgroundColor: activeTheme.accentHex, borderColor: activeTheme.accentHex, color: activeTheme.ctaTextHex }
+                  : { backgroundColor: innerBg, borderColor: borderCol, color: textPrimary }
+              }
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+
         {/* Rolling Last-25 Verdict Banner */}
         <div
           className="rounded-xl border p-3 space-y-0.5"
@@ -1069,7 +1145,7 @@ export const EloTiltDashboard: React.FC<EloTiltDashboardProps> = ({
 
         {luckPts.length === 0 ? (
           <div className="text-xs p-4 rounded-xl border text-center" style={{ backgroundColor: innerBg, borderColor: borderCol, color: textSecondary }}>
-            Need battles with at least 2 opponent Pokémon seen to compute BMF &amp; WAE curves.
+            Need battles with at least 1 opponent Pokémon seen{leadFilter !== 'ALL' ? ` in ${leadFilter.toLowerCase()} leads` : ''} to compute BMF v2 &amp; WAE curves.
           </div>
         ) : (
           <>
@@ -1079,16 +1155,55 @@ export const EloTiltDashboard: React.FC<EloTiltDashboardProps> = ({
                 {activeLuckSeries.finalActualNet.toFixed(2)} W
               </span>
               <span style={{ color: warnHex }}>
-                ┄┄ Matchup Luck (BMF): {activeLuckSeries.finalLuckNet >= 0 ? '+' : ''}
+                ┄┄ BMF v2 Luck: {activeLuckSeries.finalLuckNet >= 0 ? '+' : ''}
                 {activeLuckSeries.finalLuckNet.toFixed(2)} W
                 {activeLuckSeries.avgBmfPct !== null ? ` (${activeLuckSeries.avgBmfPct}% avg)` : ''}
               </span>
               <span style={{ color: positiveHex }}>
-                ━━ Execution Skill (WAE): {activeLuckSeries.finalSkillWae >= 0 ? '+' : ''}
+                ━━ Total WAE: {activeLuckSeries.finalSkillWae >= 0 ? '+' : ''}
                 {activeLuckSeries.finalSkillWae.toFixed(2)} W
                 {activeLuckSeries.avgWaePct !== null
                   ? ` (${activeLuckSeries.avgWaePct >= 0 ? '+' : ''}${activeLuckSeries.avgWaePct}%)`
                   : ''}
+              </span>
+            </div>
+
+            {/* Zero-Gap Sub-Split + Outcome-Independent Decision EQ & Timing Pills */}
+            <div className="flex items-center gap-2 flex-wrap text-[10.5px] font-mono">
+              <span className="px-2 py-0.5 rounded-lg border" style={{ backgroundColor: innerBg, borderColor: borderCol, color: textSecondary }}>
+                Lead Luck:{' '}
+                <strong style={{ color: activeLuckSeries.finalLeadLuckNet >= 0 ? positiveHex : negativeHex }}>
+                  {activeLuckSeries.finalLeadLuckNet >= 0 ? '+' : ''}
+                  {activeLuckSeries.finalLeadLuckNet.toFixed(2)}W
+                </strong>{' '}
+                + Backline:{' '}
+                <strong style={{ color: activeLuckSeries.finalBacklineLuckNet >= 0 ? positiveHex : negativeHex }}>
+                  {activeLuckSeries.finalBacklineLuckNet >= 0 ? '+' : ''}
+                  {activeLuckSeries.finalBacklineLuckNet.toFixed(2)}W
+                </strong>
+              </span>
+              <span className="px-2 py-0.5 rounded-lg border" style={{ backgroundColor: innerBg, borderColor: borderCol, color: textSecondary }}>
+                Align Flip:{' '}
+                <strong style={{ color: activeLuckSeries.finalAlignFlipWae >= 0 ? positiveHex : negativeHex }}>
+                  {activeLuckSeries.finalAlignFlipWae >= 0 ? '+' : ''}
+                  {activeLuckSeries.finalAlignFlipWae.toFixed(2)}W
+                </strong>{' '}
+                + Closeout:{' '}
+                <strong style={{ color: activeLuckSeries.finalCloseoutWae >= 0 ? positiveHex : negativeHex }}>
+                  {activeLuckSeries.finalCloseoutWae >= 0 ? '+' : ''}
+                  {activeLuckSeries.finalCloseoutWae.toFixed(2)}W
+                </strong>
+              </span>
+              <span className="px-2 py-0.5 rounded-lg border font-bold" style={{ backgroundColor: innerBg, borderColor: borderCol, color: infoHex }}>
+                🧠 Decision EQ: {activeLuckSeries.avgEq !== null ? `${activeLuckSeries.avgEq}/100 (${activeLuckSeries.eqAuditedBattles}g)` : 'N/A'}
+              </span>
+              <span className="px-2 py-0.5 rounded-lg border font-bold" style={{ backgroundColor: innerBg, borderColor: borderCol, color: textPrimary }}>
+                ⏱️ Timing:{' '}
+                {activeLuckSeries.timingOptPct !== null
+                  ? `${activeLuckSeries.timingOptPct}% (${activeLuckSeries.timingGrade})${
+                      activeLuckSeries.leakedTurnsPerGame !== null ? ` · ${activeLuckSeries.leakedTurnsPerGame} t/g` : ''
+                    }`
+                  : 'N/A'}
               </span>
             </div>
 
@@ -1192,7 +1307,8 @@ export const EloTiltDashboard: React.FC<EloTiltDashboardProps> = ({
                   <strong style={{ color: textPrimary }}>
                     #{inspectedLuckPt.index} ({inspectedLuckPt.result})
                   </strong>{' '}
-                  · {inspectedLuckPt.teamName} ({inspectedLuckPt.leagueLabel}) · BMF {inspectedLuckPt.bmfPct}% · WAE{' '}
+                  · {inspectedLuckPt.teamName} ({inspectedLuckPt.leagueLabel}) · Lead {inspectedLuckPt.leadProbPct}% · BMF v2{' '}
+                  {inspectedLuckPt.bmfPct}% · WAE{' '}
                   {inspectedLuckPt.execWae >= 0 ? '+' : ''}
                   {(inspectedLuckPt.execWae * 100).toFixed(1)}%
                 </span>
@@ -1206,6 +1322,175 @@ export const EloTiltDashboard: React.FC<EloTiltDashboardProps> = ({
                 </button>
               </div>
             )}
+          </>
+        )}
+      </div>
+
+      {/* ===================================================================
+          CARD 2B: 3-ZONE LEAD-STATE PERFORMANCE (ACTUAL WIN% VS EXPECTED BMF%)
+         =================================================================== */}
+      <div
+        className="rounded-2xl border p-4 sm:p-5 shadow-xl space-y-3"
+        style={{ backgroundColor: surfaceBg, borderColor: borderCol }}
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h3 className="text-base font-extrabold" style={{ color: textPrimary }}>
+              🎯 Lead-State Performance (3-Zone Split)
+            </h3>
+            <p className="text-[11px]" style={{ color: textSecondary }}>
+              Compares <strong>Actual Win%</strong> vs. <strong>Expected BMF v2%</strong> across Favorable (≥55%), Neutral (45–55%), and Unfavorable (&lt;45%) leads.
+            </p>
+          </div>
+          {leadState.totalRankedGames > 0 && renderExportButtons('lead_state')}
+        </div>
+
+        <div
+          className="rounded-xl border px-3.5 py-2.5 text-xs font-semibold leading-relaxed"
+          style={{
+            backgroundColor: innerBg,
+            borderColor: infoHex,
+            color: textPrimary
+          }}
+        >
+          {leadState.diagnosticSummary}
+        </div>
+
+        {leadState.totalRankedGames === 0 ? (
+          <div className="text-xs p-4 rounded-xl border text-center" style={{ backgroundColor: innerBg, borderColor: borderCol, color: textSecondary }}>
+            Log battles with 1+ opponent Pokémon revealed to populate the 3-Zone Lead-State Plot.
+          </div>
+        ) : (
+          <>
+            <div className="rounded-xl border p-2 overflow-hidden" style={{ backgroundColor: innerBg, borderColor: borderCol }}>
+              <svg ref={leadSvgRef} viewBox="0 0 840 228" className="w-full h-auto select-none">
+                {[0, 25, 50, 75, 100].map((pct) => {
+                  const yPos = 186 - (pct / 100) * 144;
+                  return (
+                    <g key={`lz-g-${pct}`}>
+                      <line x1={52} y1={yPos} x2={816} y2={yPos} stroke={gridStroke} strokeWidth={1} />
+                      <text x={44} y={yPos + 3.5} textAnchor="end" fontSize="10" fontFamily="monospace" fill={textSecondary}>
+                        {pct}%
+                      </text>
+                    </g>
+                  );
+                })}
+                <line x1={52} y1={186 - 0.5 * 144} x2={816} y2={186 - 0.5 * 144} stroke={warnHex} strokeOpacity={0.45} strokeDasharray="4 4" strokeWidth={1.2} />
+                {leadState.zones.map((z, idx) => {
+                  const groupCenter = 175 + idx * 250;
+                  const expVal = z.expectedBmfPct ?? 0;
+                  const actVal = z.actualWinPct ?? 0;
+                  const expH = (Math.max(0, Math.min(100, expVal)) / 100) * 144;
+                  const actH = (Math.max(0, Math.min(100, actVal)) / 100) * 144;
+                  const expY = 186 - expH;
+                  const actY = 186 - actH;
+                  const actColor =
+                    z.actualWinPct === null || z.expectedBmfPct === null
+                      ? textSecondary
+                      : actVal >= expVal
+                      ? positiveHex
+                      : negativeHex;
+                  const op = z.battlesCount === 0 ? 0.3 : z.lowSample ? 0.65 : 0.95;
+                  return (
+                    <g key={`lz-bar-${z.zone}`} opacity={op}>
+                      <rect
+                        x={groupCenter - 52}
+                        y={expY}
+                        width={44}
+                        height={Math.max(2, expH)}
+                        rx={5}
+                        fill={infoHex}
+                        fillOpacity={0.28}
+                        stroke={infoHex}
+                        strokeWidth={1.4}
+                      />
+                      <text x={groupCenter - 30} y={Math.max(14, expY - 6)} textAnchor="middle" fontSize="10.5" fontWeight="700" fontFamily="monospace" fill={infoHex}>
+                        {z.expectedBmfPct !== null ? `${z.expectedBmfPct}%` : '—'}
+                      </text>
+
+                      <rect
+                        x={groupCenter + 8}
+                        y={actY}
+                        width={44}
+                        height={Math.max(2, actH)}
+                        rx={5}
+                        fill={actColor}
+                        fillOpacity={0.85}
+                      />
+                      <text x={groupCenter + 30} y={Math.max(14, actY - 6)} textAnchor="middle" fontSize="10.5" fontWeight="800" fontFamily="monospace" fill={actColor}>
+                        {z.actualWinPct !== null ? `${z.actualWinPct}%` : '—'}
+                      </text>
+
+                      <text x={groupCenter} y={206} textAnchor="middle" fontSize="11" fontWeight="800" fill={textPrimary}>
+                        {z.icon} {z.label.replace(' Lead', '')} ({z.sharePct}%, n={z.battlesCount})
+                      </text>
+                      <text x={groupCenter} y={221} textAnchor="middle" fontSize="9.5" fontWeight="700" fontFamily="monospace" fill={z.avgWaePct !== null && z.avgWaePct < 0 ? negativeHex : positiveHex}>
+                        WAE {z.avgWaePct !== null ? `${z.avgWaePct >= 0 ? '+' : ''}${z.avgWaePct}%` : '—'}
+                        {z.avgAlignFlipPct !== null ? ` · Align ${z.avgAlignFlipPct >= 0 ? '+' : ''}${z.avgAlignFlipPct}%` : ''}
+                      </text>
+                    </g>
+                  );
+                })}
+                <text x={690} y={18} fontSize="10" fontWeight="700" fill={infoHex}>
+                  ▢ Expected BMF v2%
+                </text>
+                <text x={690} y={32} fontSize="10" fontWeight="700" fill={positiveHex}>
+                  ■ Actual Win%
+                </text>
+              </svg>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              {leadState.zones.map((z) => (
+                <div
+                  key={`lz-card-${z.zone}`}
+                  className="rounded-xl border p-3 space-y-1.5"
+                  style={{
+                    backgroundColor: innerBg,
+                    borderColor: borderCol,
+                    opacity: z.battlesCount === 0 ? 0.5 : z.lowSample ? 0.78 : 1
+                  }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-extrabold" style={{ color: textPrimary }}>
+                      {z.icon} {z.label}
+                    </span>
+                    <span className="text-[10px] font-mono px-1.5 py-0.5 rounded" style={{ backgroundColor: subtlePillBg, color: textSecondary }}>
+                      {z.sharePct}% · {z.wins}W-{z.losses}L
+                    </span>
+                  </div>
+                  <div className="text-[11px] font-mono flex items-center justify-between" style={{ color: textSecondary }}>
+                    <span>Actual vs BMF:</span>
+                    <strong style={{ color: textPrimary }}>
+                      {z.actualWinPct ?? '—'}% vs {z.expectedBmfPct ?? '—'}%
+                    </strong>
+                  </div>
+                  <div className="text-[11px] font-mono flex items-center justify-between" style={{ color: textSecondary }}>
+                    <span>WAE (Align/Close):</span>
+                    <strong style={{ color: (z.avgWaePct ?? 0) >= 0 ? positiveHex : negativeHex }}>
+                      {z.avgWaePct !== null ? `${z.avgWaePct >= 0 ? '+' : ''}${z.avgWaePct}%` : '—'}
+                      {z.avgAlignFlipPct !== null
+                        ? ` (${z.avgAlignFlipPct >= 0 ? '+' : ''}${z.avgAlignFlipPct}% / ${
+                            z.avgCloseoutPct !== null ? `${z.avgCloseoutPct >= 0 ? '+' : ''}${z.avgCloseoutPct}%` : '—'
+                          })`
+                        : ''}
+                    </strong>
+                  </div>
+                  <div className="text-[11px] font-mono flex items-center justify-between" style={{ color: textSecondary }}>
+                    <span>EQ / Timing:</span>
+                    <strong style={{ color: infoHex }}>
+                      {z.avgEq !== null ? `EQ ${z.avgEq}` : 'EQ —'} ·{' '}
+                      {z.timingOptPct !== null ? `${z.timingOptPct}% (${z.timingGrade})` : 'Tim —'}
+                    </strong>
+                  </div>
+                  {z.lowSample && z.battlesCount > 0 && (
+                    <div className="text-[10px] font-bold" style={{ color: warnHex }}>
+                      Low sample (&lt;5)
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
           </>
         )}
       </div>
@@ -1287,6 +1572,9 @@ export const EloTiltDashboard: React.FC<EloTiltDashboardProps> = ({
                   <th className="py-2 px-2 cursor-pointer" onClick={() => toggleSort('avgWaePct')}>
                     Exec WAE {teamSortCol === 'avgWaePct' ? (teamSortDesc ? '▼' : '▲') : ''}
                   </th>
+                  <th className="py-2 px-2 cursor-pointer" onClick={() => toggleSort('avgEq')}>
+                    Decision EQ {teamSortCol === 'avgEq' ? (teamSortDesc ? '▼' : '▲') : ''}
+                  </th>
                   <th className="py-2 px-2">Timing</th>
                   <th className="py-2 px-2 cursor-pointer" onClick={() => toggleSort('netEloDelta')}>
                     Net ELO {teamSortCol === 'netEloDelta' ? (teamSortDesc ? '▼' : '▲') : ''}
@@ -1340,6 +1628,9 @@ export const EloTiltDashboard: React.FC<EloTiltDashboardProps> = ({
                       {row.avgWaePct !== null
                         ? `${row.avgWaePct >= 0 ? '+' : ''}${row.avgWaePct}%`
                         : '—'}
+                    </td>
+                    <td className="py-2.5 px-2 font-mono font-bold" style={{ color: infoHex }}>
+                      {row.avgEq !== null ? `${row.avgEq}` : '—'}
                     </td>
                     <td className="py-2.5 px-2 font-mono font-bold" style={{ color: textPrimary }}>
                       {row.timingGrade}

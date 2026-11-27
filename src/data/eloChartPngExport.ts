@@ -1,6 +1,7 @@
 import type { WebAppThemePalette } from '../components/AppThemeAndModels';
 import type {
   EloTrajectorySeries,
+  LeadStatePerformanceSummary,
   LeagueFormatClassification,
   LuckVsSkillSeries
 } from './eloTiltAnalytics';
@@ -11,7 +12,7 @@ import type {
 // Note: Do NOT re-export from gblData.ts to avoid circular imports.
 // =============================================================================
 
-export type EloChartExportKind = 'trajectory' | 'luck_vs_skill' | 'season_snapshot';
+export type EloChartExportKind = 'trajectory' | 'luck_vs_skill' | 'lead_state' | 'season_snapshot';
 
 export interface EloChartPngExportOptions {
   kind: EloChartExportKind;
@@ -23,8 +24,10 @@ export interface EloChartPngExportOptions {
   trajectory: EloTrajectorySeries;
   luckSeries?: LuckVsSkillSeries | null;
   luckWindowLabel?: string;
+  leadState?: LeadStatePerformanceSummary | null;
   trajSvgEl?: SVGSVGElement | null;
   luckSvgEl?: SVGSVGElement | null;
+  leadSvgEl?: SVGSVGElement | null;
 }
 
 export function formatEloExportScopeLabel(
@@ -40,6 +43,10 @@ export function formatEloExportScopeLabel(
       ? 'Yesterday'
       : tf === 'WEEK'
       ? 'Last 7 Days'
+      : tf === 'CURRENT_MONTH'
+      ? 'This Month'
+      : tf === 'LAST_30_DAYS'
+      ? 'Last 30 Days'
       : tf === 'CURRENT_SEASON'
       ? (currentSeasonName || 'Current Season').trim()
       : tf === 'PREVIOUS_SEASON'
@@ -81,6 +88,8 @@ export function buildEloExportFilename(
       ? 'elo-trajectory'
       : kind === 'luck_vs_skill'
       ? 'luck-vs-skill'
+      : kind === 'lead_state'
+      ? 'lead-state'
       : 'season-snapshot';
   const scopeSlug =
     (scopeLabel || 'season')
@@ -221,8 +230,10 @@ export async function renderEloChartCardToPngBlob(
     trajectory,
     luckSeries,
     luckWindowLabel,
+    leadState,
     trajSvgEl,
-    luckSvgEl
+    luckSvgEl,
+    leadSvgEl
   } = opts;
 
   const isLight = activeTheme.isLight;
@@ -239,14 +250,22 @@ export async function renderEloChartCardToPngBlob(
     (kind === 'luck_vs_skill' || kind === 'season_snapshot') &&
     Boolean(luckSvgEl) &&
     Boolean(luckSeries && luckSeries.points.length > 0);
+  const includeLead =
+    kind === 'lead_state' &&
+    Boolean(leadSvgEl) &&
+    Boolean(leadState && leadState.totalRankedGames > 0);
+  const includeLeadStrip =
+    (kind === 'season_snapshot' || kind === 'luck_vs_skill') &&
+    Boolean(leadState && leadState.totalRankedGames > 0);
 
-  if (!includeTraj && !includeLuck) {
+  if (!includeTraj && !includeLuck && !includeLead) {
     throw new Error('No visible chart SVG is ready to export yet.');
   }
 
-  const [trajImg, luckImg] = await Promise.all([
+  const [trajImg, luckImg, leadImg] = await Promise.all([
     includeTraj && trajSvgEl ? serializeSvgToImage(trajSvgEl, 840, 290) : Promise.resolve(null),
-    includeLuck && luckSvgEl ? serializeSvgToImage(luckSvgEl, 840, 236) : Promise.resolve(null)
+    includeLuck && luckSvgEl ? serializeSvgToImage(luckSvgEl, 840, 236) : Promise.resolve(null),
+    includeLead && leadSvgEl ? serializeSvgToImage(leadSvgEl, 840, 228) : Promise.resolve(null)
   ]);
 
   const cardW = 920;
@@ -260,6 +279,10 @@ export async function renderEloChartCardToPngBlob(
   const luckSvgDrawW = chartBoxW - 16;
   const luckSvgDrawH = Math.round((luckSvgDrawW * 236) / 840);
   const luckBoxH = luckSvgDrawH + 16;
+
+  const leadSvgDrawW = chartBoxW - 16;
+  const leadSvgDrawH = Math.round((leadSvgDrawW * 228) / 840);
+  const leadBoxH = leadSvgDrawH + 16;
 
   // Measure helper canvas for pill wrapping & verdict lines before allocating final 2x canvas
   const measureCanvas = document.createElement('canvas');
@@ -334,6 +357,17 @@ export async function renderEloChartCardToPngBlob(
     verdictBoxH = 30 + verdictDetailLines.length * 16 + 10;
   }
 
+  let leadDiagLines: string[] = [];
+  let leadDiagBoxH = 0;
+  if (includeLead && leadState) {
+    mCtx.font = `500 11.5px ${fontSans}`;
+    leadDiagLines = wrapCanvasText(mCtx, leadState.diagnosticSummary, contentW - 28, 2);
+    leadDiagBoxH = 28 + leadDiagLines.length * 16 + 8;
+  }
+
+  const leadStripH = includeLeadStrip ? 74 : 0;
+  const luckSubSplitH = includeLuck && luckSeries ? 24 : 0;
+
   // Compute exact dynamic height
   let cardH = outerPad;
   const headerH = 66;
@@ -352,7 +386,16 @@ export async function renderEloChartCardToPngBlob(
     }
     cardH += verdictBoxH + 10;
     cardH += 24; // legend row
+    cardH += luckSubSplitH;
     cardH += luckBoxH + 8;
+  }
+  if (includeLead && leadState) {
+    cardH += leadDiagBoxH + 10;
+    cardH += leadBoxH + 10;
+    cardH += 82; // 3-zone summary grid
+  }
+  if (includeLeadStrip) {
+    cardH += leadStripH + 8;
   }
   const footerH = 32;
   cardH += footerH + outerPad;
@@ -391,7 +434,9 @@ export async function renderEloChartCardToPngBlob(
     kind === 'season_snapshot'
       ? 'Season ELO & Skill Snapshot'
       : kind === 'luck_vs_skill'
-      ? 'Matchmaking Luck (BMF) vs. Execution Skill (WAE)'
+      ? 'Matchmaking Luck (BMF v2) vs. Skill (WAE & EQ)'
+      : kind === 'lead_state'
+      ? '3-Zone Lead-State Performance'
       : chartMode === 'elo'
       ? 'Season ELO Trajectory'
       : 'Filtered Win% Trajectory';
@@ -415,12 +460,24 @@ export async function renderEloChartCardToPngBlob(
   if (includeLuck && luckSeries) {
     const wStr = `${luckSeries.finalSkillWae >= 0 ? '+' : ''}${luckSeries.finalSkillWae.toFixed(2)}W`;
     const bStr = luckSeries.avgBmfPct !== null ? ` · BMF ${luckSeries.avgBmfPct}%` : '';
-    statParts.push(`Skill ${wStr}${bStr}`);
+    const eqStr = luckSeries.avgEq !== null ? ` · EQ ${luckSeries.avgEq}` : '';
+    const timStr = luckSeries.timingOptPct !== null ? ` · Tim ${luckSeries.timingOptPct}%` : '';
+    statParts.push(`Skill ${wStr}${bStr}${eqStr}${timStr}`);
+  } else if (includeLead && leadState) {
+    const wStr =
+      leadState.overallAvgWaePct !== null
+        ? `${leadState.overallAvgWaePct >= 0 ? '+' : ''}${leadState.overallAvgWaePct}% WAE`
+        : '';
+    const eqStr = leadState.overallAvgEq !== null ? `EQ ${leadState.overallAvgEq}` : '';
+    const timStr =
+      leadState.overallTimingOptPct !== null ? `Tim ${leadState.overallTimingOptPct}%` : '';
+    const parts = [wStr, eqStr, timStr].filter(Boolean);
+    if (parts.length > 0) statParts.push(parts.join(' · '));
   }
   if (statParts.length > 0) {
     const badgeTxt = statParts.join('  |  ');
-    ctx.font = `700 12px ${fontMono}`;
-    const badgeW = Math.ceil(ctx.measureText(badgeTxt).width) + 22;
+    ctx.font = `700 11.5px ${fontMono}`;
+    const badgeW = Math.min(460, Math.ceil(ctx.measureText(badgeTxt).width) + 22);
     const badgeH = 26;
     const bx = cardW - outerPad - badgeW;
     const badgeColor =
@@ -430,11 +487,13 @@ export async function renderEloChartCardToPngBlob(
           : negHex
         : luckSeries && luckSeries.finalSkillWae >= 0
         ? posHex
+        : includeLead && (leadState?.overallAvgWaePct ?? 0) >= 0
+        ? posHex
         : warnHex;
     fillAndStrokeCard(ctx, bx, y, badgeW, badgeH, 8, activeTheme.cardAltHex, badgeColor, 1.2);
     ctx.fillStyle = badgeColor;
     ctx.textBaseline = 'middle';
-    ctx.fillText(badgeTxt, bx + 11, y + badgeH / 2 + 0.5);
+    ctx.fillText(badgeTxt, bx + 11, y + badgeH / 2 + 0.5, badgeW - 22);
     ctx.textBaseline = 'top';
   }
 
@@ -524,7 +583,7 @@ export async function renderEloChartCardToPngBlob(
       ctx.font = `800 14px ${fontSans}`;
       ctx.fillStyle = activeTheme.textPrimaryHex;
       ctx.fillText(
-        `Matchmaking Luck (BMF) vs. Execution Skill (WAE)${
+        `Matchmaking Luck (BMF v2) vs. Skill (WAE & EQ)${
           luckWindowLabel ? ` · ${luckWindowLabel}` : ''
         }`,
         outerPad,
@@ -565,10 +624,10 @@ export async function renderEloChartCardToPngBlob(
     // Legend row
     ctx.font = `700 11.5px ${fontSans}`;
     const legActual = `━━ Actual Net: ${luckSeries.finalActualNet >= 0 ? '+' : ''}${luckSeries.finalActualNet.toFixed(2)} W`;
-    const legLuck = `┄┄ Matchup Luck (BMF): ${luckSeries.finalLuckNet >= 0 ? '+' : ''}${luckSeries.finalLuckNet.toFixed(2)} W${
+    const legLuck = `┄┄ BMF v2 Luck: ${luckSeries.finalLuckNet >= 0 ? '+' : ''}${luckSeries.finalLuckNet.toFixed(2)} W${
       luckSeries.avgBmfPct !== null ? ` (${luckSeries.avgBmfPct}% avg)` : ''
     }`;
-    const legSkill = `━━ Execution Skill (WAE): ${luckSeries.finalSkillWae >= 0 ? '+' : ''}${luckSeries.finalSkillWae.toFixed(2)} W${
+    const legSkill = `━━ Total WAE: ${luckSeries.finalSkillWae >= 0 ? '+' : ''}${luckSeries.finalSkillWae.toFixed(2)} W${
       luckSeries.avgWaePct !== null
         ? ` (${luckSeries.avgWaePct >= 0 ? '+' : ''}${luckSeries.avgWaePct}%)`
         : ''
@@ -587,6 +646,19 @@ export async function renderEloChartCardToPngBlob(
     ctx.fillText(legSkill, lx, y);
     y += 24;
 
+    // Zero-gap Sub-split + Decision EQ + Timing row
+    ctx.font = `600 11px ${fontMono}`;
+    const fmtS = (v: number) => `${v >= 0 ? '+' : ''}${v.toFixed(2)}W`;
+    const subParts: string[] = [
+      `Lead ${fmtS(luckSeries.finalLeadLuckNet)} + Back ${fmtS(luckSeries.finalBacklineLuckNet)}`,
+      `Align ${fmtS(luckSeries.finalAlignFlipWae)} + Close ${fmtS(luckSeries.finalCloseoutWae)}`
+    ];
+    if (luckSeries.avgEq !== null) subParts.push(`🧠 EQ ${luckSeries.avgEq}/100`);
+    if (luckSeries.timingOptPct !== null) subParts.push(`⏱️ Tim ${luckSeries.timingOptPct}% (${luckSeries.timingGrade})`);
+    ctx.fillStyle = activeTheme.textSecondaryHex;
+    ctx.fillText(subParts.join('  •  '), outerPad, y);
+    y += 24;
+
     fillAndStrokeCard(
       ctx,
       outerPad,
@@ -600,6 +672,113 @@ export async function renderEloChartCardToPngBlob(
     );
     ctx.drawImage(luckImg, outerPad + 8, y + 8, luckSvgDrawW, luckSvgDrawH);
     y += luckBoxH + 8;
+  }
+
+  // Standalone 3-Zone Lead-State Section
+  if (includeLead && leadState && leadImg) {
+    fillAndStrokeCard(
+      ctx,
+      outerPad,
+      y,
+      contentW,
+      leadDiagBoxH,
+      10,
+      activeTheme.cardAltHex,
+      infoHex,
+      1.2
+    );
+    ctx.font = `800 12px ${fontSans}`;
+    ctx.fillStyle = infoHex;
+    ctx.fillText('🎯 Lead-State Diagnosis', outerPad + 14, y + 9);
+    ctx.font = `500 11.5px ${fontSans}`;
+    ctx.fillStyle = activeTheme.textPrimaryHex;
+    leadDiagLines.forEach((line, idx) => {
+      ctx.fillText(line, outerPad + 14, y + 27 + idx * 16);
+    });
+    y += leadDiagBoxH + 10;
+
+    fillAndStrokeCard(
+      ctx,
+      outerPad,
+      y,
+      chartBoxW,
+      leadBoxH,
+      12,
+      activeTheme.cardAltHex,
+      activeTheme.borderHex,
+      1
+    );
+    ctx.drawImage(leadImg, outerPad + 8, y + 8, leadSvgDrawW, leadSvgDrawH);
+    y += leadBoxH + 10;
+
+    const colGap = 12;
+    const zBoxW = (contentW - colGap * 2) / 3;
+    const zBoxH = 74;
+    leadState.zones.forEach((z, idx) => {
+      const zx = outerPad + idx * (zBoxW + colGap);
+      const zCol = (z.avgWaePct ?? 0) >= 0 ? posHex : negHex;
+      fillAndStrokeCard(
+        ctx,
+        zx,
+        y,
+        zBoxW,
+        zBoxH,
+        10,
+        activeTheme.cardAltHex,
+        activeTheme.borderHex,
+        1
+      );
+      ctx.font = `800 11.5px ${fontSans}`;
+      ctx.fillStyle = activeTheme.textPrimaryHex;
+      ctx.fillText(`${z.icon} ${z.label} (${z.sharePct}%)`, zx + 10, y + 8);
+      ctx.font = `700 11px ${fontMono}`;
+      ctx.fillStyle = infoHex;
+      ctx.fillText(
+        `WR ${z.actualWinPct ?? '—'}% vs BMF ${z.expectedBmfPct ?? '—'}% (n=${z.battlesCount})`,
+        zx + 10,
+        y + 28
+      );
+      ctx.fillStyle = z.avgWaePct !== null ? zCol : activeTheme.textSecondaryHex;
+      const waeS = z.avgWaePct !== null ? `${z.avgWaePct >= 0 ? '+' : ''}${z.avgWaePct}%` : '—';
+      const eqS = z.avgEq !== null ? `EQ ${z.avgEq}` : 'EQ —';
+      const timS = z.timingOptPct !== null ? `Tim ${z.timingOptPct}%` : 'Tim —';
+      ctx.fillText(`WAE ${waeS} · ${eqS} · ${timS}`, zx + 10, y + 48);
+    });
+    y += zBoxH + 8;
+  }
+
+  // Embedded 3-Zone Lead-State Strip inside Season Snapshot / Luck vs. Skill PNGs
+  if (includeLeadStrip && leadState) {
+    const colGap = 10;
+    const zBoxW = (contentW - colGap * 2) / 3;
+    ctx.font = `800 10.5px ${fontSans}`;
+    ctx.fillStyle = activeTheme.textSecondaryHex;
+    ctx.fillText('3-ZONE LEAD-STATE SPLIT (ACTUAL WR VS BMF v2 · WAE · EQ)', outerPad, y + 2);
+    const stripY = y + 18;
+    const zBoxH = 50;
+    leadState.zones.forEach((z, idx) => {
+      const zx = outerPad + idx * (zBoxW + colGap);
+      fillAndStrokeCard(
+        ctx,
+        zx,
+        stripY,
+        zBoxW,
+        zBoxH,
+        8,
+        activeTheme.cardAltHex,
+        activeTheme.borderHex,
+        1
+      );
+      ctx.font = `700 10.5px ${fontSans}`;
+      ctx.fillStyle = activeTheme.textPrimaryHex;
+      ctx.fillText(`${z.icon} ${z.label.replace(' Lead', '')} (${z.sharePct}%, n=${z.battlesCount})`, zx + 9, stripY + 7);
+      ctx.font = `700 10.5px ${fontMono}`;
+      const waeS = z.avgWaePct !== null ? `${z.avgWaePct >= 0 ? '+' : ''}${z.avgWaePct}%` : '—';
+      const eqS = z.avgEq !== null ? ` · EQ ${z.avgEq}` : '';
+      ctx.fillStyle = z.avgWaePct !== null && z.avgWaePct < 0 ? negHex : posHex;
+      ctx.fillText(`WR ${z.actualWinPct ?? '—'}% vs ${z.expectedBmfPct ?? '—'}% · WAE ${waeS}${eqS}`, zx + 9, stripY + 26);
+    });
+    y += leadStripH + 8;
   }
 
   // Footer

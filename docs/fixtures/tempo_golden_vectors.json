@@ -43,5 +43,26 @@
     "proMaxSlotsPerArch": 5,
     "proTotalTrios": 15,
     "maxOffMetaPerSpiceSlot": 2
+  },
+  "metricsV2GoldenCases": {
+    "mlLeadBbFlip": {
+      "league": "MASTER LEAGUE",
+      "species": "Palkia (Origin)",
+      "ivs": "15/15/15",
+      "fastMove": "Dragon Breath",
+      "chargedMove1": "Aqua Tail",
+      "chargedMove2": "Spacial Rend"
+    },
+    "glCoreMatchup": {
+      "league": "GREAT LEAGUE",
+      "myTeam": ["Azumarill", "Clodsire", "Feraligatr"],
+      "oppTeam": ["Talonflame", "Serperior", "Diggersby"],
+      "metaPool": ["Azumarill", "Clodsire", "Feraligatr", "Talonflame", "Serperior", "Diggersby", "Gastradon", "Lickilicky"]
+    },
+    "eqCases": [
+      { "deltas": [0.05, -0.02, 0.14], "expectedMin": 96, "expectedMax": 99 },
+      { "deltas": [-0.25, -0.18], "expectedMin": 50, "expectedMax": 62 },
+      { "deltas": [-1.2, -1.2], "expectedMin": 3, "expectedMax": 7 }
+    ]
   }
 }

@@ -432,106 +432,253 @@ internal fun OverlayService.Companion.getOverlayRealtimeMatchupRatingStatic(
  * - If all 3 resolved -> weight w = 1.0
  * - S_lead = 0.50 * Rating_1v1(lead, oppLead) + 0.50 * Rating_2v2(lead, oppLead)
  * - S_back = 0.70 * max(Score_A, Score_B) + 0.30 * min(Score_A, Score_B)
- * - M = 0.40 * S_lead + 0.60 * S_back
- * - P_pre = 1 / (1 + exp(-0.006 * (M - 500)))
+ */
+internal const val QUALITY_SCHEMA_VER_KT: Int = 2
+
+internal fun classifyLeadZoneKt(leadProb: Double): String = when {
+    leadProb >= 0.55 -> "FAVORABLE"
+    leadProb < 0.45 -> "UNFAVORABLE"
+    else -> "NEUTRAL"
+}
+
+internal data class DecisionQualityEqResultKt(
+    val eqAvailable: Boolean = false,
+    val eqScore: Int? = null,
+    val eqRaw: Double? = null,
+    val evLost: Double? = null,
+    val evLostPct: Double? = null,
+    val majorBlunderCount: Int = 0
+)
+
+/**
+ * Computes outcome-independent Decision Quality (EQ) from Depth-2/3 Expectiminimax `coachAudit.inflections`.
+ * Sign guard: `inf.deltaFog = wAfterFog - wBestAltFog` is negative on mistakes, so EV lost is `max(0.0, -deltaFog)`.
+ * Formula: EQ_raw = 100.0 * exp(-1.35 * sum(max(0.0, -deltaFog))).
+ */
+internal fun OverlayService.Companion.computeBattleDecisionQualityEqStatic(
+    coachAudit: OverlayService.BattleCoachAuditSummary?
+): DecisionQualityEqResultKt {
+    if (coachAudit == null || coachAudit.schemaVer < 4) {
+        return DecisionQualityEqResultKt(eqAvailable = false)
+    }
+    var evLost = 0.0
+    var majorBlunderCount = 0
+    for (inf in coachAudit.inflections) {
+        val loss = max(0.0, -inf.deltaFog)
+        evLost += loss
+        if (loss >= 0.12) majorBlunderCount++
+    }
+    val eqRaw = 100.0 * kotlin.math.exp(-1.35 * evLost)
+    val eqScore = eqRaw.roundToInt().coerceIn(1, 100)
+    return DecisionQualityEqResultKt(
+        eqAvailable = true,
+        eqScore = eqScore,
+        eqRaw = (eqRaw * 100.0).roundToInt() / 100.0,
+        evLost = (evLost * 10000.0).roundToInt() / 10000.0,
+        evLostPct = (evLost * 1000.0).roundToInt() / 10.0,
+        majorBlunderCount = majorBlunderCount
+    )
+}
+
+private fun isValidOppSpeciesNameKt(raw: String?): Boolean {
+    val t = raw?.trim().orEmpty()
+    if (t.isEmpty()) return false
+    val low = t.lowercase()
+    return low != "unknown" && low != "waiting..." && low != "no opponents recorded"
+}
+
+private fun round4Kt(v: Double): Double = (v * 10000.0).roundToInt() / 10000.0
+
+private fun OverlayService.Companion.buildUserPackedTeamForBmfV2Kt(
+    myRoster: Triple<String, String, String>,
+    myTeamSlots: List<OverlayService.TeamMember>?,
+    normLeague: String
+): Array<TempoTurnSimEngine.PackedCombatant> {
+    val names = arrayOf(myRoster.first, myRoster.second, myRoster.third)
+    return Array(3) { idx ->
+        val name = names[idx]
+        val slot = myTeamSlots?.getOrNull(idx)
+        val isBb = slot?.isBestBuddy == true
+        val rec = resolveRecommendedMovesForSpecies(name, normLeague, null, slot?.ivs, isBb)
+        val recDefaultIvs = when (normLeague) {
+            "MASTER LEAGUE" -> "15/15/15"
+            "ULTRA LEAGUE" -> rec?.defaultIvsUl
+            else -> rec?.defaultIvsGl
+        }
+        val rawMember = OverlayService.TeamMember(
+            name = slot?.name?.trim()?.takeIf { it.isNotEmpty() } ?: rec?.name ?: name,
+            cp = slot?.cp?.takeIf { it > 0 } ?: rec?.defaultCp ?: 1500,
+            fastMove = slot?.fastMove?.trim()?.takeIf { it.isNotEmpty() } ?: rec?.defaultFastMove ?: "Quick Attack",
+            chargedMove1 = slot?.chargedMove1?.trim()?.takeIf { it.isNotEmpty() } ?: rec?.chargedMove1 ?: "Body Slam",
+            chargedMove2 = slot?.chargedMove2?.trim()?.takeIf { it.isNotEmpty() } ?: rec?.chargedMove2 ?: "Surf",
+            ivs = slot?.ivs?.takeIf { it.isNotBlank() } ?: recDefaultIvs,
+            plusMoveLevel = slot?.plusMoveLevel ?: 4,
+            isBestBuddy = isBb,
+            megaFormName = slot?.megaFormName
+        )
+        val scaledMember = resolveMegaScaledMemberStatic(rawMember, normLeague, useRaidHundoMegaIv = false, isBestBuddy = isBb)
+        TempoTurnSimEngine.packCombatantCachedForLeague(scaledMember, normLeague, slot?.plusMoveLevel)
+    }
+}
+
+private fun OverlayService.Companion.buildOppPackedMemberForBmfV2Kt(
+    oppName: String,
+    oppObservedMoves: List<OpponentObservedMoves>?,
+    normLeague: String
+): TempoTurnSimEngine.PackedCombatant {
+    val cleanKey = coachCleanSpeciesKeyKt(oppName)
+    val obs = oppObservedMoves?.find {
+        it.species.equals(oppName, ignoreCase = true) || coachCleanSpeciesKeyKt(it.species) == cleanKey
+    }
+    val customIvs = obs?.bestGuessIvs?.trim()?.takeIf { it.isNotEmpty() }
+    val rec = resolveRecommendedMovesForSpecies(oppName, normLeague, null, customIvs, false)
+    val recDefaultIvs = when (normLeague) {
+        "MASTER LEAGUE" -> "15/15/15"
+        "ULTRA LEAGUE" -> rec?.defaultIvsUl
+        else -> rec?.defaultIvsGl
+    }
+    val obsFast = obs?.fastMove?.trim().orEmpty()
+    val obsC1 = obs?.chargedMoves?.getOrNull(0)?.trim().orEmpty()
+    val obsC2 = obs?.chargedMoves?.getOrNull(1)?.trim().orEmpty()
+    val c1 = obsC1.ifEmpty { rec?.chargedMove1 ?: "Body Slam" }
+    val c2 = obsC2.ifEmpty {
+        val rc2 = rec?.chargedMove2
+        if (!rc2.isNullOrBlank() && !rc2.equals(c1, ignoreCase = true)) rc2 else (rec?.chargedMove1 ?: "Surf")
+    }
+    val rawMember = OverlayService.TeamMember(
+        name = rec?.name ?: oppName,
+        cp = obs?.observedCp?.takeIf { it > 0 } ?: rec?.defaultCp ?: 1500,
+        fastMove = obsFast.ifEmpty { rec?.defaultFastMove ?: "Quick Attack" },
+        chargedMove1 = c1,
+        chargedMove2 = c2,
+        ivs = customIvs ?: recDefaultIvs,
+        plusMoveLevel = 4,
+        isBestBuddy = false
+    )
+    val scaledMember = resolveMegaScaledMemberStatic(rawMember, normLeague, useRaidHundoMegaIv = false, isBestBuddy = false)
+    return TempoTurnSimEngine.packCombatantCachedForLeague(scaledMember, normLeague)
+}
+
+/**
+ * Phase 1: Blind Matchup Favorability v2 (3v3 Sim / IV-Aware BMF v2 + Lead P Split)
  */
 internal fun OverlayService.Companion.calculateBlindMatchupFavorabilityStatic(
     myTeam: List<String>,
     oppTeam: List<String>,
     league: String,
     myTeamSlots: List<TeamMember>? = null,
-    metaPool: List<String>? = null
+    metaPool: List<String>? = null,
+    oppObservedMoves: List<OpponentObservedMoves>? = null,
+    archetype: String? = null,
+    battleDurationSec: Double? = null
 ): BlindMatchupFavorabilityResult {
+    val normLeague = normalizeLeagueKeyStatic(league)
+    val fallbackMons = getTopMetaPoolForLeagueStatic(normLeague).take(3)
+    val myLead = myTeam.getOrNull(0)?.trim()?.takeIf { it.isNotEmpty() } ?: fallbackMons.getOrElse(0) { "Azumarill" }
+    val mySwap = myTeam.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() } ?: myLead
+    val myClose = myTeam.getOrNull(2)?.trim()?.takeIf { it.isNotEmpty() } ?: mySwap
+
     val oppLead = oppTeam.getOrNull(0)?.trim().orEmpty()
     val oppSwap = oppTeam.getOrNull(1)?.trim().orEmpty()
     val oppClose = oppTeam.getOrNull(2)?.trim().orEmpty()
 
-    if (oppLead.isEmpty() || oppSwap.isEmpty()) {
+    if (!isValidOppSpeciesNameKt(oppLead)) {
         return BlindMatchupFavorabilityResult(
+            schemaVer = QUALITY_SCHEMA_VER_KT,
             bmf = null,
             pPre = null,
+            leadProb = null,
+            leadZone = "NEUTRAL",
             bmfPercentage = null,
             weight = 0.0,
             sLead = null,
             sBack = null,
             compositeM = null,
-            isUnrevealedThird = false
+            isUnrevealedThird = false,
+            isOneMonConcede = false
         )
     }
 
-    val fallbackMons = getTopMetaPoolForLeagueStatic(league).take(3)
-    val myLead = myTeam.getOrNull(0)?.trim()?.takeIf { it.isNotEmpty() } ?: fallbackMons.getOrElse(0) { "Azumarill" }
-    val mySwap = myTeam.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() } ?: fallbackMons.getOrElse(1) { "Clodsire" }
-    val myClose = myTeam.getOrNull(2)?.trim()?.takeIf { it.isNotEmpty() } ?: fallbackMons.getOrElse(2) { "Feraligatr" }
+    if (!isValidOppSpeciesNameKt(oppSwap)) {
+        if (battleDurationSec != null && battleDurationSec < 15.0) {
+            return BlindMatchupFavorabilityResult(
+                schemaVer = QUALITY_SCHEMA_VER_KT,
+                bmf = null,
+                pPre = null,
+                leadProb = null,
+                leadZone = "NEUTRAL",
+                bmfPercentage = null,
+                weight = 0.0,
+                sLead = null,
+                sBack = null,
+                compositeM = null,
+                isUnrevealedThird = false,
+                isOneMonConcede = false
+            )
+        }
+        val myPacked = buildUserPackedTeamForBmfV2Kt(Triple(myLead, mySwap, myClose), myTeamSlots, normLeague)
+        val oppLeadP = buildOppPackedMemberForBmfV2Kt(oppLead, oppObservedMoves, normLeague)
+        val leadRes = TempoTurnSimEngine.evaluateLead1v1And2v2SimZeroGc(myPacked[0], oppLeadP)
+        val lp = leadRes.leadProb
+        return BlindMatchupFavorabilityResult(
+            schemaVer = QUALITY_SCHEMA_VER_KT,
+            bmf = lp,
+            pPre = lp,
+            leadProb = lp,
+            leadZone = classifyLeadZoneKt(lp),
+            bmfPercentage = (lp * 1000.0).roundToInt() / 10.0,
+            weight = 0.5,
+            sLead = leadRes.sLead,
+            sBack = leadRes.sLead,
+            compositeM = leadRes.sLead,
+            isUnrevealedThird = false,
+            isOneMonConcede = true
+        )
+    }
 
-    val slot0 = myTeamSlots?.getOrNull(0)
-    val slot1 = myTeamSlots?.getOrNull(1)
-    val slot2 = myTeamSlots?.getOrNull(2)
-
-    val unrevealedThird = oppClose.isEmpty()
+    val unrevealedThird = !isValidOppSpeciesNameKt(oppClose)
     val weight = if (unrevealedThird) 0.75 else 1.0
 
-    val (lead1v1, lead2v2) = calculate1v1And2v2RatingsStatic(
-        myLead, oppLead, league, slot0?.fastMove, slot0?.chargedMove1, slot0?.chargedMove2, slot0?.cp, slot0?.ivs, slot0?.plusMoveLevel
-    )
-    val sLead = 0.50 * lead1v1.toDouble() + 0.50 * lead2v2.toDouble()
+    val myPacked = buildUserPackedTeamForBmfV2Kt(Triple(myLead, mySwap, myClose), myTeamSlots, normLeague)
+    val oppLeadP = buildOppPackedMemberForBmfV2Kt(oppLead, oppObservedMoves, normLeague)
+    val oppSwapP = buildOppPackedMemberForBmfV2Kt(oppSwap, oppObservedMoves, normLeague)
 
-    val scoreA: Double
-    val scoreB: Double
-    if (!unrevealedThird) {
-        val rSwapVsOppSwap = calculateMatchupRatingStatic(
-            mySwap, oppSwap, 1, 1, league, slot1?.fastMove, slot1?.chargedMove1, slot1?.chargedMove2, slot1?.cp, slot1?.ivs, slot1?.plusMoveLevel
-        ).toDouble()
-        val rCloseVsOppClose = calculateMatchupRatingStatic(
-            myClose, oppClose, 1, 1, league, slot2?.fastMove, slot2?.chargedMove1, slot2?.chargedMove2, slot2?.cp, slot2?.ivs, slot2?.plusMoveLevel
-        ).toDouble()
-        val rSwapVsOppClose = calculateMatchupRatingStatic(
-            mySwap, oppClose, 1, 1, league, slot1?.fastMove, slot1?.chargedMove1, slot1?.chargedMove2, slot1?.cp, slot1?.ivs, slot1?.plusMoveLevel
-        ).toDouble()
-        val rCloseVsOppSwap = calculateMatchupRatingStatic(
-            myClose, oppSwap, 1, 1, league, slot2?.fastMove, slot2?.chargedMove1, slot2?.chargedMove2, slot2?.cp, slot2?.ivs, slot2?.plusMoveLevel
-        ).toDouble()
-
-        scoreA = (rSwapVsOppSwap + rCloseVsOppClose) / 2.0
-        scoreB = (rSwapVsOppClose + rCloseVsOppSwap) / 2.0
+    val oppThirds: List<Pair<TempoTurnSimEngine.PackedCombatant, Double>> = if (!unrevealedThird) {
+        listOf(buildOppPackedMemberForBmfV2Kt(oppClose, oppObservedMoves, normLeague) to 1.0)
     } else {
-        val rBarSwap = computeMetaAverage1v1RatingStatic(
-            mySwap, league, slot1?.fastMove, slot1?.chargedMove1, slot1?.chargedMove2, slot1?.cp, slot1?.ivs, metaPool, slot1?.plusMoveLevel
-        )
-        val rBarClose = computeMetaAverage1v1RatingStatic(
-            myClose, league, slot2?.fastMove, slot2?.chargedMove1, slot2?.chargedMove2, slot2?.cp, slot2?.ivs, metaPool, slot2?.plusMoveLevel
-        )
-        val rSwapVsOppSwap = calculateMatchupRatingStatic(
-            mySwap, oppSwap, 1, 1, league, slot1?.fastMove, slot1?.chargedMove1, slot1?.chargedMove2, slot1?.cp, slot1?.ivs, slot1?.plusMoveLevel
-        ).toDouble()
-        val rCloseVsOppSwap = calculateMatchupRatingStatic(
-            myClose, oppSwap, 1, 1, league, slot2?.fastMove, slot2?.chargedMove1, slot2?.chargedMove2, slot2?.cp, slot2?.ivs, slot2?.plusMoveLevel
-        ).toDouble()
-
-        scoreA = (rSwapVsOppSwap + rBarClose) / 2.0
-        scoreB = (rCloseVsOppSwap + rBarSwap) / 2.0
+        val activePool = if (!metaPool.isNullOrEmpty()) metaPool else getTopMetaPoolForLeagueStatic(normLeague)
+        val priors = selectCorrelatedBacklinePriorsKt(listOf(oppLead, oppSwap), activePool, normLeague)
+        priors.take(5).mapIndexed { idx, sp ->
+            buildOppPackedMemberForBmfV2Kt(sp, null, normLeague) to CORRELATED_PRIOR_WEIGHTS_KT.getOrElse(idx) { 0.12 }
+        }
     }
 
-    val sBack = 0.70 * max(scoreA, scoreB) + 0.30 * min(scoreA, scoreB)
-    val mScore = 0.40 * sLead + 0.60 * sBack
-    val pPre = 1.0 / (1.0 + kotlin.math.exp(-0.006 * (mScore - 500.0)))
-    val roundedPPre = (pPre * 10000.0).roundToInt() / 10000.0
-    val bmfPct = (pPre * 1000.0).roundToInt() / 10.0
+    val sim3v3 = TempoTurnSimEngine.evaluateMatchup3v3BmfV2ZeroGc(
+        myTeam = myPacked,
+        oppLead = oppLeadP,
+        oppSwap = oppSwapP,
+        oppThirds = oppThirds,
+        archetype = archetype ?: "ABC"
+    )
 
     return BlindMatchupFavorabilityResult(
-        bmf = roundedPPre,
-        pPre = roundedPPre,
-        bmfPercentage = bmfPct,
+        schemaVer = QUALITY_SCHEMA_VER_KT,
+        bmf = sim3v3.bmfV2,
+        pPre = sim3v3.bmfV2,
+        leadProb = sim3v3.leadProb,
+        leadZone = classifyLeadZoneKt(sim3v3.leadProb),
+        bmfPercentage = (sim3v3.bmfV2 * 1000.0).roundToInt() / 10.0,
         weight = weight,
-        sLead = (sLead * 10.0).roundToInt() / 10.0,
-        sBack = (sBack * 10.0).roundToInt() / 10.0,
-        compositeM = (mScore * 10.0).roundToInt() / 10.0,
-        isUnrevealedThird = unrevealedThird
+        sLead = sim3v3.sLead,
+        sBack = sim3v3.ev3v3,
+        compositeM = sim3v3.ev3v3,
+        isUnrevealedThird = unrevealedThird,
+        isOneMonConcede = false
     )
 }
 
 /**
- * Phase 2: Dynamic Execution WAE Engine
+ * Phase 2: Dynamic Execution WAE Engine (Zero-Gap Additive Attribution)
  *
  * - If event timeline data is absent (e.g., manual entries or legacy matches), sets P_exec = P_pre.
  * - If timeline events exist:
@@ -541,12 +688,7 @@ internal fun OverlayService.Companion.calculateBlindMatchupFavorabilityStatic(
  *   - Weights each interval by its fractional duration tau_k = Delta_t_k / t_total:
  *       S_actual = sum(tau_k * R_k)
  *       P_exec = 1 / (1 + exp(-0.006 * (S_actual - 500)))
- * - Execution Residual (Delta Q):
- *   - Base: Delta Q = Result - P_exec (Result in {0.0, 1.0}).
- *   - Faint Margin Scaling: If Result == 1 and (oppFaints - userFaints) >= 2, scale Delta Q * 1.10.
- *   - Shield in Pocket Penalty: If Result == 0 and userShieldsRemaining > 0:
- *       Delta Q_final = Delta Q - (0.15 * userShieldsRemaining)
- * - Returns { execWae: Delta_Q_final, weightedResidual: Delta_Q_final * weight }.
+ * - Total WAE (Zero-Gap): Result - P_pre = (P_exec - P_pre) + (Result - P_exec)
  */
 internal fun OverlayService.Companion.calculateDynamicExecutionWAEStatic(
     myTeam: List<String>,
@@ -560,16 +702,25 @@ internal fun OverlayService.Companion.calculateDynamicExecutionWAEStatic(
     explicitUserShieldsRemaining: Int? = null,
     explicitOppShieldsRemaining: Int? = null,
     myTeamSlots: List<TeamMember>? = null,
-    metaPool: List<String>? = null
+    metaPool: List<String>? = null,
+    oppObservedMoves: List<OpponentObservedMoves>? = null,
+    archetype: String? = null
 ): DynamicExecutionWAEResult? {
     val bmfRes = calculateBlindMatchupFavorabilityStatic(
         myTeam = myTeam,
         oppTeam = oppTeam,
         league = league,
         myTeamSlots = myTeamSlots,
-        metaPool = metaPool
+        metaPool = metaPool,
+        oppObservedMoves = oppObservedMoves,
+        archetype = archetype,
+        battleDurationSec = totalDurationSec
     )
     val pPre = bmfRes.pPre ?: return null
+    val leadProb = bmfRes.leadProb ?: pPre
+    val leadZone = bmfRes.leadZone
+    val leadLuck = round4Kt(leadProb - 0.5)
+    val backlineLuck = round4Kt(pPre - leadProb)
     val weight = bmfRes.weight
     if (weight <= 0.0) return null
 
@@ -769,38 +920,31 @@ internal fun OverlayService.Companion.calculateDynamicExecutionWAEStatic(
 
     val isWin = result.equals("WIN", ignoreCase = true)
     val numericResult = if (isWin) 1.0 else 0.0
-    val deltaQBase = numericResult - pExec
-    var deltaQFinal = deltaQBase
-    var faintMarginScaled = false
-    var shieldPenalty = 0.0
-
-    // Faint Margin Scaling: If Result == 1 and (oppFaints - userFaints) >= 2, scale Delta Q * 1.10
-    if (isWin && (oppFaints - userFaints) >= 2) {
-        deltaQFinal *= 1.10
-        faintMarginScaled = true
-    }
-
-    // Shield in Pocket Penalty: If Result == 0 and userShieldsRemaining > 0: Delta Q_final = Delta Q - (0.15 * userShieldsRemaining)
-    if (!isWin && userShieldsRemaining > 0) {
-        shieldPenalty = 0.15 * userShieldsRemaining
-        deltaQFinal -= shieldPenalty
-    }
-
-    val roundedPExec = (pExec * 10000.0).roundToInt() / 10000.0
-    val roundedExecWae = (deltaQFinal * 10000.0).roundToInt() / 10000.0
-    val roundedWeightedResidual = ((deltaQFinal * weight) * 10000.0).roundToInt() / 10000.0
+    val roundedPExec = round4Kt(pExec)
+    val totalWae = round4Kt(numericResult - pPre)
+    val alignFlipWae = round4Kt(roundedPExec - pPre)
+    val closeoutWae = round4Kt(totalWae - alignFlipWae)
+    val weightedResidual = round4Kt(totalWae * weight)
 
     return DynamicExecutionWAEResult(
-        execWae = roundedExecWae,
-        weightedResidual = roundedWeightedResidual,
+        schemaVer = QUALITY_SCHEMA_VER_KT,
+        execWae = totalWae,
+        weightedResidual = weightedResidual,
         pExec = roundedPExec,
         pPre = pPre,
+        leadProb = leadProb,
+        leadZone = leadZone,
+        leadLuck = leadLuck,
+        backlineLuck = backlineLuck,
+        alignFlipWae = alignFlipWae,
+        closeoutWae = closeoutWae,
+        isOneMonConcede = bmfRes.isOneMonConcede,
         sActual = sActual,
-        deltaQBase = (deltaQBase * 10000.0).roundToInt() / 10000.0,
-        deltaQFinal = roundedExecWae,
+        deltaQBase = totalWae,
+        deltaQFinal = totalWae,
         weight = weight,
-        faintMarginScaled = faintMarginScaled,
-        shieldPenaltyApplied = (shieldPenalty * 10000.0).roundToInt() / 10000.0,
+        faintMarginScaled = false,
+        shieldPenaltyApplied = 0.0,
         userFaints = userFaints,
         oppFaints = oppFaints,
         userShieldsRemaining = userShieldsRemaining,
@@ -814,7 +958,8 @@ internal fun OverlayService.Companion.computeContextualEventFlagsStatic(
     userShieldsRemaining: Int?,
     oppShieldsRemaining: Int?,
     userFaints: Int?,
-    isUnrevealedThird: Boolean
+    isUnrevealedThird: Boolean,
+    isOneMonConcede: Boolean = false
 ): List<String> {
     val isWin = result.equals("WIN", ignoreCase = true)
     val flags = mutableListOf<String>()
@@ -834,7 +979,9 @@ internal fun OverlayService.Companion.computeContextualEventFlagsStatic(
         }
     }
 
-    if (isUnrevealedThird) {
+    if (isOneMonConcede) {
+        flags.add("⚡ 50% Conf")
+    } else if (isUnrevealedThird) {
         flags.add("⚡ 75% Conf")
     }
 
@@ -853,16 +1000,23 @@ internal fun OverlayService.Companion.calculateBattleQuality(
     explicitUserFaints: Int? = null,
     explicitOppFaints: Int? = null,
     explicitUserShieldsRemaining: Int? = null,
-    explicitOppShieldsRemaining: Int? = null
+    explicitOppShieldsRemaining: Int? = null,
+    oppObservedMoves: List<OpponentObservedMoves>? = null,
+    archetype: String? = null
 ): BattleQualityMetadata? {
     val bmfRes = calculateBlindMatchupFavorabilityStatic(
         myTeam = myTeam,
         oppTeam = oppTeam,
         league = league,
         myTeamSlots = myTeamSlots,
-        metaPool = metaPool
+        metaPool = metaPool,
+        oppObservedMoves = oppObservedMoves,
+        archetype = archetype,
+        battleDurationSec = totalDurationSec
     )
     val pPre = bmfRes.pPre ?: return null
+    val leadProb = bmfRes.leadProb ?: pPre
+    val leadZone = bmfRes.leadZone
     val bmfPct = bmfRes.bmfPercentage ?: return null
     val sLead = bmfRes.sLead ?: return null
     val sBack = bmfRes.sBack ?: return null
@@ -881,7 +1035,9 @@ internal fun OverlayService.Companion.calculateBattleQuality(
         explicitUserShieldsRemaining = explicitUserShieldsRemaining,
         explicitOppShieldsRemaining = explicitOppShieldsRemaining,
         myTeamSlots = myTeamSlots,
-        metaPool = metaPool
+        metaPool = metaPool,
+        oppObservedMoves = oppObservedMoves,
+        archetype = archetype
     ) ?: return null
 
     val pWin = execRes.pExec
@@ -911,12 +1067,20 @@ internal fun OverlayService.Companion.calculateBattleQuality(
         userShieldsRemaining = if (hasTimeline || hasExplicitShields) execRes.userShieldsRemaining else null,
         oppShieldsRemaining = if (hasTimeline || hasExplicitShields) execRes.oppShieldsRemaining else null,
         userFaints = if (hasTimeline || hasExplicitFaints) execRes.userFaints else null,
-        isUnrevealedThird = bmfRes.isUnrevealedThird
+        isUnrevealedThird = bmfRes.isUnrevealedThird,
+        isOneMonConcede = bmfRes.isOneMonConcede
     )
 
     return BattleQualityMetadata(
+        schemaVer = QUALITY_SCHEMA_VER_KT,
         bmfScore = pPre,
         pPre = pPre,
+        leadProb = leadProb,
+        leadZone = leadZone,
+        leadLuck = execRes.leadLuck,
+        backlineLuck = execRes.backlineLuck,
+        alignFlipWae = execRes.alignFlipWae,
+        closeoutWae = execRes.closeoutWae,
         bmfPercentage = bmfPct,
         sActual = execRes.sActual,
         pExec = execRes.pExec,
@@ -932,16 +1096,171 @@ internal fun OverlayService.Companion.calculateBattleQuality(
         contextualFlags = contextualFlags,
         flags = contextualFlags,
         unrevealedThird = bmfRes.isUnrevealedThird,
+        isOneMonConcede = bmfRes.isOneMonConcede,
         sLead = sLead,
         sBack = sBack,
         compositeScore = mScore,
-        faintMarginScaled = execRes.faintMarginScaled,
-        shieldPenaltyApplied = execRes.shieldPenaltyApplied,
+        faintMarginScaled = false,
+        shieldPenaltyApplied = 0.0,
         userFaints = execRes.userFaints,
         oppFaints = execRes.oppFaints,
         userShieldsRemaining = execRes.userShieldsRemaining,
         oppShieldsRemaining = execRes.oppShieldsRemaining
     )
+}
+
+private val METRICS_V2_ENTRY_LOCK_KT = Any()
+private val METRICS_V2_ENTRY_CACHE_KT = java.util.LinkedHashMap<String, OverlayService.BattleQualityMetadata?>(4096)
+
+private fun adaptSyntheticQualityToV2Kt(
+    q: OverlayService.BattleQualityMetadata,
+    result: String
+): OverlayService.BattleQualityMetadata {
+    val isWin = result.equals("WIN", ignoreCase = true)
+    val numericResult = if (isWin) 1.0 else 0.0
+    val pPre = round4Kt(q.pPre)
+    val leadProb = round4Kt(if (q.schemaVer >= 2) q.leadProb else pPre)
+    val pExec = round4Kt(q.pExec)
+    val totalWae = round4Kt(numericResult - pPre)
+    val alignFlipWae = round4Kt(pExec - pPre)
+    val closeoutWae = round4Kt(totalWae - alignFlipWae)
+    val leadLuck = round4Kt(leadProb - 0.5)
+    val backlineLuck = round4Kt(pPre - leadProb)
+    val weight = q.weight
+    val (badgeLabel, badgeColorHex) = if (isWin) {
+        when {
+            pPre < 0.40 -> "Clutch Win" to "#22d3ee"
+            pPre <= 0.60 -> "Skill Win" to "#4ade80"
+            else -> "Expected Win" to "#94a3b8"
+        }
+    } else {
+        when {
+            pPre > 0.60 -> "Blunder Loss" to "#f43f5e"
+            pPre >= 0.40 -> "Tough Loss" to "#fb923c"
+            else -> "Expected Loss" to "#94a3b8"
+        }
+    }
+    return q.copy(
+        schemaVer = QUALITY_SCHEMA_VER_KT,
+        bmfScore = pPre,
+        pPre = pPre,
+        bmfPercentage = (pPre * 1000.0).roundToInt() / 10.0,
+        leadProb = leadProb,
+        leadZone = classifyLeadZoneKt(leadProb),
+        leadLuck = leadLuck,
+        backlineLuck = backlineLuck,
+        alignFlipWae = alignFlipWae,
+        closeoutWae = closeoutWae,
+        pExec = pExec,
+        pWin = pExec,
+        execWae = totalWae,
+        deltaQ = totalWae,
+        weightedResidual = round4Kt(totalWae * weight),
+        badgeLabel = badgeLabel,
+        badgeColorHex = badgeColorHex,
+        badges = listOf(badgeLabel),
+        faintMarginScaled = false,
+        shieldPenaltyApplied = 0.0
+    )
+}
+
+internal fun OverlayService.Companion.resolveLogEntryQualityStatic(
+    entry: BattleLogEntry,
+    presets: List<TeamPreset> = emptyList(),
+    timelineOverride: List<BattleTimelineEvent>? = null
+): OverlayService.BattleQualityMetadata? {
+    val isNowWin = entry.result.equals("WIN", ignoreCase = true)
+    val existingQ = entry.quality
+    if (existingQ != null && existingQ.schemaVer == QUALITY_SCHEMA_VER_KT) {
+        val wasCachedWin = existingQ.deltaQ >= 0.0
+        if (wasCachedWin == isNowWin) {
+            return existingQ
+        }
+    }
+    if (existingQ != null &&
+        existingQ.sLead == 500.0 &&
+        existingQ.sBack == 500.0 &&
+        ((existingQ.schemaVer < QUALITY_SCHEMA_VER_KT && kotlin.math.abs(existingQ.pPre - 0.5) > 1e-4) ||
+            existingQ.badges.isEmpty())
+    ) {
+        return adaptSyntheticQualityToV2Kt(existingQ, entry.result)
+    }
+
+    val safePresetId = entry.presetId.orEmpty()
+    val safeTeamName = entry.userTeamName.orEmpty()
+    val matchedPreset = presets.find {
+        (safePresetId.isNotBlank() && it.id == safePresetId) ||
+            (safeTeamName.isNotBlank() && it.name.equals(safeTeamName, ignoreCase = true))
+    }
+
+    val oppsList = entry.opponents.map { it.trim() }.filter { it.isNotEmpty() }
+    val leagueStr = entry.league.ifBlank { "GREAT LEAGUE" }
+    val rawUserMons = entry.userPokemon.map { it.trim() }.filter { it.isNotEmpty() }
+    val myMons = when {
+        rawUserMons.size >= 3 -> rawUserMons
+        matchedPreset != null && matchedPreset.pokemon.isNotEmpty() -> matchedPreset.pokemon.map { it.name }
+        rawUserMons.isNotEmpty() -> rawUserMons
+        else -> getTopMetaPoolForLeagueStatic(leagueStr).take(3)
+    }
+
+    val safeTimeline = timelineOverride ?: entry.timelineEvents
+    val hasTimeline = safeTimeline.isNotEmpty()
+    val obsSig = entry.oppObservedMoves.orEmpty().joinToString(",") {
+        "${it.species}:${it.fastMove.orEmpty()}:${it.chargedMoves.joinToString("/")}:${it.observedCp ?: ""}:${it.bestGuessIvs.orEmpty()}"
+    }
+    val cacheKey = if (entry.id.isNotBlank()) {
+        "${entry.id}|${entry.updatedAt}|${if (isNowWin) "W" else "L"}|${normalizeLeagueKeyStatic(leagueStr)}|${matchedPreset?.id ?: safePresetId}|${myMons.joinToString(",")}|${oppsList.joinToString(",")}|${entry.battleDurationSec ?: ""}|$obsSig|${safeTimeline.size}"
+    } else ""
+
+    if (cacheKey.isNotEmpty()) {
+        synchronized(METRICS_V2_ENTRY_LOCK_KT) {
+            if (METRICS_V2_ENTRY_CACHE_KT.containsKey(cacheKey)) {
+                return METRICS_V2_ENTRY_CACHE_KT[cacheKey]
+            }
+        }
+    }
+
+    val serviceSlots = matchedPreset?.pokemon?.map {
+        TeamMember(
+            name = it.name,
+            cp = it.cp,
+            fastMove = it.fastMove,
+            chargedMove1 = it.chargedMove1,
+            chargedMove2 = it.chargedMove2,
+            ivs = it.ivs,
+            plusMoveLevel = it.plusMoveLevel,
+            isBestBuddy = it.isBestBuddy,
+            builtPokemonId = it.builtPokemonId,
+            megaFormName = it.megaFormName
+        )
+    }
+
+    val computed = calculateBattleQuality(
+        myTeam = myMons,
+        oppTeam = oppsList,
+        league = leagueStr,
+        result = if (isNowWin) "WIN" else "LOSS",
+        myTeamSlots = serviceSlots,
+        timelineEvents = safeTimeline.takeIf { it.isNotEmpty() },
+        totalDurationSec = entry.battleDurationSec,
+        explicitUserFaints = entry.userFaints ?: (if (hasTimeline) existingQ?.userFaints else null),
+        explicitOppFaints = entry.oppFaints ?: (if (hasTimeline) existingQ?.oppFaints else null),
+        explicitUserShieldsRemaining = entry.userShieldsRemaining ?: (if (hasTimeline) existingQ?.userShieldsRemaining else null),
+        explicitOppShieldsRemaining = entry.oppShieldsRemaining ?: (if (hasTimeline) existingQ?.oppShieldsRemaining else null),
+        oppObservedMoves = entry.oppObservedMoves,
+        archetype = matchedPreset?.archetype
+    )
+
+    if (cacheKey.isNotEmpty()) {
+        synchronized(METRICS_V2_ENTRY_LOCK_KT) {
+            if (METRICS_V2_ENTRY_CACHE_KT.size >= 4096) {
+                val it = METRICS_V2_ENTRY_CACHE_KT.entries.iterator()
+                if (it.hasNext()) { it.next(); it.remove() }
+            }
+            METRICS_V2_ENTRY_CACHE_KT[cacheKey] = computed
+        }
+    }
+    return computed
 }
 
 internal fun OverlayService.Companion.calculateAggregateWAEStatic(qualities: List<BattleQualityMetadata?>): AggregateWAEResult {
@@ -5664,10 +5983,13 @@ internal fun OverlayService.Companion.auditFiveBattleSetStatic(
     var setWaeSum = 0.0
     var setWSum = 0.0
     var setRankedCount = 0
+    var setEqSum = 0.0
+    var setEqWSum = 0.0
+    var setEqAudited = 0
     var rapidPostLossCount = 0
     for (i in entries.indices) {
         val e = entries[i]
-        val q = e.quality
+        val q = resolveLogEntryQualityStatic(e) ?: e.quality
         val pPre = q?.pPre ?: e.bmfScore
         val execWae = q?.execWae ?: e.execWae
         val wt = q?.weight ?: if (pPre != null) 1.0 else 0.0
@@ -5676,6 +5998,13 @@ internal fun OverlayService.Companion.auditFiveBattleSetStatic(
             setWaeSum += wt * execWae
             setWSum += wt
             setRankedCount++
+        }
+        val eqRes = computeBattleDecisionQualityEqStatic(e.coachAudit)
+        if (eqRes.eqAvailable && eqRes.eqRaw != null) {
+            val ew = if (wt > 0.0) wt else 1.0
+            setEqSum += ew * eqRes.eqRaw
+            setEqWSum += ew
+            setEqAudited++
         }
         if (i > 0 && entries[i - 1].result.equals("LOSS", ignoreCase = true)) {
             val dur = e.battleDurationSec
@@ -5690,9 +6019,11 @@ internal fun OverlayService.Companion.auditFiveBattleSetStatic(
     }
     val avgSetBmf = if (setWSum > 0.0) setBmfSum / setWSum else null
     val avgSetWae = if (setWSum > 0.0) setWaeSum / setWSum else null
+    val avgSetEq = if (setEqWSum > 0.0) setEqSum / setEqWSum else null
     val tiltOrLuckNudge: OverlayService.SetTiltOrLuckNudgeKt? = when {
         losses >= 3 && setRankedCount >= 3 && avgSetBmf != null && avgSetWae != null &&
-            avgSetBmf < 0.44 && avgSetWae >= -0.02 && blunderCount <= 1 -> {
+            avgSetBmf < 0.44 && blunderCount <= 1 &&
+            (avgSetWae >= -0.02 || (setEqAudited >= 3 && avgSetEq != null && avgSetEq >= 86.0)) -> {
             val bmfStr = String.format(java.util.Locale.US, "%.1f", avgSetBmf * 100.0)
             val waePct = avgSetWae * 100.0
             val waeStr = (if (waePct >= 0.0) "+" else "") + String.format(java.util.Locale.US, "%.1f", waePct)

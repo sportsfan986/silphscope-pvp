@@ -61,10 +61,19 @@ class EloTiltAnalyticsEngineTest {
             gblSetSlotIndex = slot,
             gblSetGroupKey = groupKey,
             quality = OverlayService.BattleQualityMetadata(
+                schemaVer = 2,
                 bmfScore = bmf,
                 pPre = bmf,
+                leadProb = bmf,
+                leadZone = classifyLeadZoneKt(bmf),
+                leadLuck = bmf - 0.5,
+                backlineLuck = 0.0,
+                alignFlipWae = 0.0,
+                closeoutWae = execWae,
                 bmfPercentage = bmf * 100.0,
+                pExec = bmf,
                 execWae = execWae,
+                pWin = bmf,
                 deltaQ = execWae,
                 weight = 1.0,
                 weightedResidual = execWae
@@ -225,12 +234,13 @@ class EloTiltAnalyticsEngineTest {
     fun `bad BMF luck with strong WAE triggers shield not false tilt, and Set Audit computes nudge`() {
         val base = baseDayMs()
         val badLuckLogs = (0 until 10).map { i ->
+            val isW = i < 4
             makeLog(
                 id = "bl-$i",
                 ts = base + i * 300_000L,
-                result = if (i < 3) "WIN" else "LOSS",
-                bmf = 0.36,
-                execWae = 0.09,
+                result = if (isW) "WIN" else "LOSS",
+                bmf = 0.32,
+                execWae = if (isW) 0.68 else -0.32,
                 blunders = 0
             )
         }
@@ -240,7 +250,13 @@ class EloTiltAnalyticsEngineTest {
         )
         assertTrue(report.luckVsSkillFull.finalLuckNet < 0.0)
         assertTrue(report.luckVsSkillFull.finalSkillWae > 0.6)
+        assertEquals(
+            report.luckVsSkillFull.finalActualNet,
+            report.luckVsSkillFull.finalLeadLuckNet + report.luckVsSkillFull.finalBacklineLuckNet + report.luckVsSkillFull.finalSkillWae,
+            0.02
+        )
         assertEquals("UNLUCKY_STRONG_PLAY", report.luckVsSkillFull.rolling25Verdict.kind)
+        assertEquals(100, report.luckVsSkillFull.avgEq)
         assertEquals("BAD_LUCK_SHIELD", report.fatigueAndTilt.momentum.recentStreakStatus)
         assertFalse(report.fatigueAndTilt.setFatigueDetected)
 
@@ -289,5 +305,38 @@ class EloTiltAnalyticsEngineTest {
         val fn = EloChartPngExporter.buildExportFileName(EloChartPngExporter.KIND_SEASON_SNAPSHOT, tierScope, fixedTs)
         assertTrue(fn.startsWith("silphscope-season-snapshot-all-time-ultra-league-"))
         assertTrue(fn.endsWith(".png"))
+
+        assertEquals("This Month", EloChartPngExporter.formatScopeLabel("CURRENT_MONTH", "Precious Paths", "ALL"))
+        assertEquals("Last 30 Days", EloChartPngExporter.formatScopeLabel("LAST_30_DAYS", "Precious Paths", "ALL"))
+        val leadFn = EloChartPngExporter.buildExportFileName(EloChartPngExporter.KIND_LEAD_STATE, "This Month", fixedTs)
+        assertTrue(leadFn.startsWith("silphscope-lead-state-this-month-"))
+        assertTrue(leadFn.endsWith(".png"))
+    }
+
+    @Test
+    fun `3-zone Lead-State breakdown and lead filter work deterministically`() {
+        val base = baseDayMs()
+        val mixed = listOf(
+            makeLog(id = "f1", ts = base + 1000L, result = "WIN", bmf = 0.65, execWae = 0.35),
+            makeLog(id = "f2", ts = base + 2000L, result = "LOSS", bmf = 0.60, execWae = -0.60),
+            makeLog(id = "n1", ts = base + 3000L, result = "WIN", bmf = 0.50, execWae = 0.50),
+            makeLog(id = "u1", ts = base + 4000L, result = "WIN", bmf = 0.35, execWae = 0.65)
+        )
+        val rep = EloTiltAnalyticsEngine.computeReport(entries = mixed)
+        assertEquals(4, rep.leadState.totalRankedGames)
+        assertEquals(2, rep.leadState.zones[0].battlesCount)
+        assertEquals(1, rep.leadState.zones[1].battlesCount)
+        assertEquals(1, rep.leadState.zones[2].battlesCount)
+
+        val favOnly = EloTiltAnalyticsEngine.buildLuckVsSkillSeries(
+            entries = mixed,
+            presets = emptyList(),
+            windowMode = "full",
+            currentUserElo = null,
+            isCurrentSeasonScope = true,
+            qualityResolver = { e -> e.quality },
+            leadFilter = "FAVORABLE"
+        )
+        assertEquals(2, favOnly.points.size)
     }
 }

@@ -18,6 +18,7 @@ const fixturePath = path.join(repoRoot, "docs", "fixtures", "tempo_golden_vector
 const vectors = JSON.parse(fs.readFileSync(fixturePath, "utf8"));
 
 const outBundle = path.join(repoRoot, ".tmp_tempo_parity_bundle.cjs");
+const outBqBundle = path.join(repoRoot, ".tmp_tempo_bq_bundle.cjs");
 await rolldownBuild({
   input: path.join(repoRoot, "src", "data", "gblData.ts"),
   platform: "node",
@@ -27,9 +28,19 @@ await rolldownBuild({
     format: "cjs"
   }
 });
+await rolldownBuild({
+  input: path.join(repoRoot, "src", "data", "battleQuality.ts"),
+  platform: "node",
+  logLevel: "silent",
+  output: {
+    file: outBqBundle,
+    format: "cjs"
+  }
+});
 
 try {
   const engine = require(outBundle);
+  const bq = require(outBqBundle);
 
   // 1. Plus Move Power Resolver parity
   for (const tc of vectors.plusMovePowerCases) {
@@ -624,7 +635,82 @@ try {
     assert.ok(vsZac && vsZac.action !== "STAY", `Kingambit lead vs Zacian (Crowned) must not lock STAY, got ${vsZac?.action}`);
   }
 
-  console.log("[PASS] All 16 TypeScript Tempo Golden Parity vectors passed!");
+  // 17. Metrics v2 (BMF v2, Lead P, 1-Mon Concede weight=0.50 / <15s guard, Zero-Gap WAE, Decision EQ)
+  const m2 = vectors.metricsV2GoldenCases;
+  const bbLeadRes = engine.evaluateLead1v1And2v2SimZeroGc(lv51, lv50);
+  const eqLeadRes = engine.evaluateLead1v1And2v2SimZeroGc(lv50, lv50);
+  assert.equal(eqLeadRes.leadProb, 0.5, "Exact Lv 50 mirror Lead P must be 0.5000");
+  assert.ok(bbLeadRes.leadProb >= 0.5, `Lv 51 Best Buddy Lead P (${bbLeadRes.leadProb}) must be >= 0.50`);
+
+  const glQualFull = bq.calculateBattleQuality(
+    m2.glCoreMatchup.myTeam,
+    m2.glCoreMatchup.oppTeam,
+    m2.glCoreMatchup.league,
+    undefined,
+    m2.glCoreMatchup.metaPool,
+    "WIN",
+    [
+      { type: "SWAP", actor: "user", t: 6.0, pokemonIn: "Clodsire", userShieldsRemaining: 2, oppShieldsRemaining: 2 },
+      { type: "FAINT", actor: "opp", t: 75.0, pokemonFainted: "Talonflame", pokemonIn: "Serperior", userShieldsRemaining: 1, oppShieldsRemaining: 1 }
+    ],
+    { totalDurationSec: 125 }
+  );
+  assert.ok(glQualFull && glQualFull.schemaVer === 2 && glQualFull.weight === 1.0, "3-seen quality must have schemaVer=2 and weight=1.0");
+  const zeroGapSum = glQualFull.leadLuck + glQualFull.backlineLuck + glQualFull.execWae;
+  assert.ok(Math.abs(zeroGapSum - 0.5) <= 1e-4, `Win Zero-gap identity violated: ${zeroGapSum}`);
+  assert.ok(Math.abs((glQualFull.alignFlipWae + glQualFull.closeoutWae) - glQualFull.execWae) <= 1e-4, "AlignFlip + Closeout must equal Total WAE");
+
+  const glUnrev = bq.calculateBattleQuality(
+    m2.glCoreMatchup.myTeam,
+    m2.glCoreMatchup.oppTeam.slice(0, 2),
+    m2.glCoreMatchup.league,
+    undefined,
+    m2.glCoreMatchup.metaPool,
+    "LOSS"
+  );
+  assert.ok(glUnrev && glUnrev.weight === 0.75 && glUnrev.isUnrevealedThird === true, "Unrevealed 3rd must have weight=0.75");
+
+  const glOneMonValid = bq.calculateBattleQuality(
+    m2.glCoreMatchup.myTeam,
+    [m2.glCoreMatchup.oppTeam[0]],
+    m2.glCoreMatchup.league,
+    undefined,
+    undefined,
+    "WIN",
+    undefined,
+    { totalDurationSec: 22 }
+  );
+  assert.ok(glOneMonValid && glOneMonValid.weight === 0.5 && glOneMonValid.isOneMonConcede === true, "1-mon >=15s concede must have weight=0.50");
+  assert.ok(glOneMonValid.contextualFlags.includes("⚡ 50% Conf"), "1-mon concede must include ⚡ 50% Conf flag");
+
+  const glInstantDc = bq.calculateBattleQuality(
+    m2.glCoreMatchup.myTeam,
+    [m2.glCoreMatchup.oppTeam[0]],
+    m2.glCoreMatchup.league,
+    undefined,
+    undefined,
+    "LOSS",
+    undefined,
+    { totalDurationSec: 9 }
+  );
+  assert.equal(glInstantDc, null, "1-mon <15s disconnect must be unranked (null)");
+
+  for (const ec of m2.eqCases) {
+    const eqRes = bq.computeBattleDecisionQualityEq({
+      schemaVer: 8,
+      moveTiming: { grade: "A", eligibleCount: 4, optimalCount: 4, tacticalOverrideCount: 0, avoidableTurnsLeaked: 0, freeTurnsDenied: 0, throws: [] },
+      winProbCurve: [],
+      inflections: ec.deltas.map((d, idx) => ({
+        id: `eq-${idx}`, tSec: 20 + idx * 10, kind: "SHIELD", verdict: d <= -0.16 ? "BLUNDER" : "GOOD",
+        badge: "", deltaFog: d, deltaHind: d, wActualFog: 0.5, wActualHind: 0.5, wAfterFog: 0.5, wBestAltFog: 0.5 - d, actualSummary: "", bestAltSummary: ""
+      }))
+    });
+    assert.ok(eqRes.eqAvailable && eqRes.eqScore >= ec.expectedMin && eqRes.eqScore <= ec.expectedMax, `EQ ${eqRes.eqScore} out of [${ec.expectedMin}, ${ec.expectedMax}]`);
+  }
+  assert.equal(bq.computeBattleDecisionQualityEq(null).eqAvailable, false, "Missing coachAudit must return eqAvailable=false");
+
+  console.log("[PASS] All 17 TypeScript Tempo Golden Parity + Metrics v2 vectors passed!");
 } finally {
   if (fs.existsSync(outBundle)) fs.unlinkSync(outBundle);
+  if (fs.existsSync(outBqBundle)) fs.unlinkSync(outBqBundle);
 }

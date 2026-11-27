@@ -1952,7 +1952,7 @@ export default function App() {
   const [logFilterCpTier, setLogFilterCpTier] = useState<'ALL' | 'GREAT' | 'ULTRA' | 'MASTER'>('ALL');
   const [logFilterLeague, setLogFilterLeague] = useState<string>('ALL LEAGUES');
   const [logFilterTeamId, setLogFilterTeamId] = useState<string>('ALL TEAMS');
-  const [logFilterTimeframe, setLogFilterTimeframe] = useState<'DAY' | 'YESTERDAY' | 'WEEK' | 'CURRENT_SEASON' | 'PREVIOUS_SEASON' | 'ALL'>('ALL');
+  const [logFilterTimeframe, setLogFilterTimeframe] = useState<'DAY' | 'YESTERDAY' | 'WEEK' | 'CURRENT_MONTH' | 'LAST_30_DAYS' | 'CURRENT_SEASON' | 'PREVIOUS_SEASON' | 'ALL'>('ALL');
   const [battleLogSubTab, setBattleLogSubTab] = useState<'logs' | 'elo_tilt'>('logs');
   const [exportPromptAction, setExportPromptAction] = useState<'COPY' | 'SHARE' | null>(null);
   const [editingLogEntry, setEditingLogEntry] = useState<WebBattleLogEntry | null>(null);
@@ -11306,13 +11306,15 @@ export default function App() {
 
           const filterByRange = (
             entries: WebBattleLogEntry[],
-            rangeCode: 'DAY' | 'YESTERDAY' | 'WEEK' | 'CURRENT_SEASON' | 'PREVIOUS_SEASON' | 'ALL'
+            rangeCode: 'DAY' | 'YESTERDAY' | 'WEEK' | 'CURRENT_MONTH' | 'LAST_30_DAYS' | 'CURRENT_SEASON' | 'PREVIOUS_SEASON' | 'ALL'
           ) => {
             const startOfToday = new Date();
             startOfToday.setHours(0, 0, 0, 0);
             const startOfYesterday = new Date(startOfToday);
             startOfYesterday.setDate(startOfYesterday.getDate() - 1);
             const sevenDaysAgo = nowMs - 7 * 24 * 60 * 60 * 1000;
+            const startOfMonthMs = new Date(startOfToday.getFullYear(), startOfToday.getMonth(), 1).getTime();
+            const thirtyDaysAgo = nowMs - 30 * 24 * 60 * 60 * 1000;
             const isPastGrace = nowMs > currentSeason.startMs + 14 * 24 * 60 * 60 * 1000;
             return entries.filter((e) => {
               if ((webMembershipTier === 'free' || webMembershipTier === 'comp') && e.timestampMs < currentSeason.startMs && isPastGrace) {
@@ -11335,6 +11337,10 @@ export default function App() {
                   ? e.timestampMs >= startOfYesterday.getTime() && e.timestampMs < startOfToday.getTime()
                   : rangeCode === 'WEEK'
                   ? e.timestampMs >= sevenDaysAgo
+                  : rangeCode === 'CURRENT_MONTH'
+                  ? e.timestampMs >= startOfMonthMs && e.timestampMs <= nowMs
+                  : rangeCode === 'LAST_30_DAYS'
+                  ? e.timestampMs >= thirtyDaysAgo && e.timestampMs <= nowMs
                   : rangeCode === 'CURRENT_SEASON'
                   ? e.timestampMs >= currentSeason.startMs && e.timestampMs <= currentSeason.endMs
                   : rangeCode === 'PREVIOUS_SEASON'
@@ -11593,7 +11599,7 @@ export default function App() {
           };
 
           const buildCopyGblText = (
-            rangeCode: 'DAY' | 'YESTERDAY' | 'WEEK' | 'CURRENT_SEASON' | 'PREVIOUS_SEASON' | 'ALL' = logFilterTimeframe
+            rangeCode: 'DAY' | 'YESTERDAY' | 'WEEK' | 'CURRENT_MONTH' | 'LAST_30_DAYS' | 'CURRENT_SEASON' | 'PREVIOUS_SEASON' | 'ALL' = logFilterTimeframe
           ) => {
             const list = [...filterByRange(battleLogs, rangeCode)].sort((a, b) => b.timestampMs - a.timestampMs);
             if (list.length === 0) {
@@ -11641,7 +11647,7 @@ export default function App() {
           };
 
           const buildPlainTextSummary = (
-            rangeCode: 'DAY' | 'YESTERDAY' | 'WEEK' | 'CURRENT_SEASON' | 'PREVIOUS_SEASON' | 'ALL'
+            rangeCode: 'DAY' | 'YESTERDAY' | 'WEEK' | 'CURRENT_MONTH' | 'LAST_30_DAYS' | 'CURRENT_SEASON' | 'PREVIOUS_SEASON' | 'ALL'
           ) => {
             const list = [...filterByRange(battleLogs, rangeCode)].sort((a, b) => b.timestampMs - a.timestampMs);
             const w = list.filter((e) => e.result === 'WIN').length;
@@ -11660,6 +11666,10 @@ export default function App() {
                 ? 'Yesterday'
                 : rangeCode === 'WEEK'
                 ? 'This Week (Last 7 Days)'
+                : rangeCode === 'CURRENT_MONTH'
+                ? 'This Month'
+                : rangeCode === 'LAST_30_DAYS'
+                ? 'Last 30 Days'
                 : rangeCode === 'CURRENT_SEASON'
                 ? `Current Season (${currentSeason.name})`
                 : rangeCode === 'PREVIOUS_SEASON'
@@ -12013,6 +12023,8 @@ export default function App() {
                       <option value="DAY">Day (Today)</option>
                       <option value="YESTERDAY">Yesterday</option>
                       <option value="WEEK">Week (Last 7 Days)</option>
+                      <option value="CURRENT_MONTH">This Month</option>
+                      <option value="LAST_30_DAYS">Last 30 Days</option>
                       <option value="CURRENT_SEASON">Current Season ({currentSeason.name})</option>
                       <option value="PREVIOUS_SEASON">Previous Season ({prevSeason.name})</option>
                       <option value="ALL">All Time</option>
@@ -13278,6 +13290,8 @@ export default function App() {
                           { code: 'DAY', label: 'Day (Today)' },
                           { code: 'YESTERDAY', label: 'Yesterday' },
                           { code: 'WEEK', label: 'Week (Last 7 Days)' },
+                          { code: 'CURRENT_MONTH', label: 'This Month' },
+                          { code: 'LAST_30_DAYS', label: 'Last 30 Days' },
                           { code: 'CURRENT_SEASON', label: `Current Season (${currentSeason.name})` },
                           { code: 'PREVIOUS_SEASON', label: `Previous Season (${prevSeason.name})` },
                           { code: 'ALL', label: 'All Time' }
@@ -15818,7 +15832,7 @@ export default function App() {
           color: activeTheme.textSecondaryHex
         }}
       >
-        SilphScope PvP v9.42 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
+        SilphScope PvP v9.50 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
       </footer>
         </>
       )}

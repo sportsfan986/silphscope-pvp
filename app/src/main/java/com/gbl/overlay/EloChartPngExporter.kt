@@ -32,6 +32,7 @@ object EloChartPngExporter {
 
     const val KIND_TRAJECTORY = "trajectory"
     const val KIND_LUCK_VS_SKILL = "luck_vs_skill"
+    const val KIND_LEAD_STATE = "lead_state"
     const val KIND_SEASON_SNAPSHOT = "season_snapshot"
 
     data class ExportRequest(
@@ -46,7 +47,8 @@ object EloChartPngExporter {
         val highlightedFormatKey: String?,
         val trajectory: EloTrajectorySeriesKt,
         val luckSeries: LuckVsSkillSeriesKt? = null,
-        val luckWindowLabel: String = ""
+        val luckWindowLabel: String = "",
+        val leadState: LeadStatePerformanceSummaryKt? = null
     )
 
     fun formatScopeLabel(
@@ -59,6 +61,8 @@ object EloChartPngExporter {
             "DAY" -> "Today"
             "YESTERDAY" -> "Yesterday"
             "WEEK" -> "Last 7 Days"
+            "CURRENT_MONTH" -> "This Month"
+            "LAST_30_DAYS" -> "Last 30 Days"
             "CURRENT_SEASON" -> currentSeasonName.ifBlank { "Current Season" }.trim()
             "PREVIOUS_SEASON" -> "Previous Season"
             else -> "All-Time"
@@ -91,6 +95,7 @@ object EloChartPngExporter {
         val kindSlug = when (kind) {
             KIND_TRAJECTORY -> "elo-trajectory"
             KIND_LUCK_VS_SKILL -> "luck-vs-skill"
+            KIND_LEAD_STATE -> "lead-state"
             else -> "season-snapshot"
         }
         val cleaned = scopeLabel.lowercase(Locale.US)
@@ -149,11 +154,17 @@ object EloChartPngExporter {
         val luckData = req.luckSeries
         val includeLuck = (req.kind == KIND_LUCK_VS_SKILL || req.kind == KIND_SEASON_SNAPSHOT) &&
             luckData != null && luckData.points.isNotEmpty()
+        val leadData = req.leadState
+        val includeLead = req.kind == KIND_LEAD_STATE && leadData != null && leadData.totalRankedGames > 0
+        val includeLeadStrip = (req.kind == KIND_SEASON_SNAPSHOT || req.kind == KIND_LUCK_VS_SKILL) &&
+            leadData != null && leadData.totalRankedGames > 0
 
         val trajPlotH = 260f * s
         val trajBoxH = trajPlotH + 16f * s
         val luckPlotH = 210f * s
         val luckBoxH = luckPlotH + 16f * s
+        val leadPlotH = 200f * s
+        val leadBoxH = leadPlotH + 16f * s
 
         val pillTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textSize = 11f * s
@@ -212,6 +223,15 @@ object EloChartPngExporter {
         }
         val verdictBoxH = if (includeLuck) (30f * s + verdictDetailLines.size * 16f * s + 10f * s) else 0f
 
+        val leadDiagLines: List<String> = if (includeLead && leadData != null) {
+            wrapTextLines(leadData.diagnosticSummary, bodyPaint, contentW - 28f * s, 2)
+        } else {
+            emptyList()
+        }
+        val leadDiagBoxH = if (includeLead) (28f * s + leadDiagLines.size * 16f * s + 8f * s) else 0f
+        val leadStripH = if (includeLeadStrip) 72f * s else 0f
+        val luckSubSplitH = if (includeLuck) 22f * s else 0f
+
         var totalH = outerPad
         val headerH = 64f * s
         totalH += headerH + 12f * s
@@ -223,7 +243,13 @@ object EloChartPngExporter {
         }
         if (includeLuck) {
             if (req.kind == KIND_SEASON_SNAPSHOT) totalH += 24f * s
-            totalH += verdictBoxH + 10f * s + 22f * s + luckBoxH + 8f * s
+            totalH += verdictBoxH + 10f * s + 22f * s + luckSubSplitH + luckBoxH + 8f * s
+        }
+        if (includeLead) {
+            totalH += leadDiagBoxH + 10f * s + leadBoxH + 10f * s + 80f * s
+        }
+        if (includeLeadStrip) {
+            totalH += leadStripH + 8f * s
         }
         totalH += 34f * s + outerPad
 
@@ -263,7 +289,8 @@ object EloChartPngExporter {
 
         val cardTitle = when (req.kind) {
             KIND_SEASON_SNAPSHOT -> "Season ELO & Skill Snapshot"
-            KIND_LUCK_VS_SKILL -> "Matchmaking Luck (BMF) vs. Execution Skill (WAE)"
+            KIND_LUCK_VS_SKILL -> "Matchmaking Luck (BMF v2) vs. Skill (WAE & EQ)"
+            KIND_LEAD_STATE -> "3-Zone Lead-State Performance"
             else -> if (req.chartMode == "elo") "Season ELO Trajectory" else "Filtered Win% Trajectory"
         }
         canvas.drawText(cardTitle, outerPad, y + 18f * s, titlePaint)
@@ -279,17 +306,27 @@ object EloChartPngExporter {
         if (includeLuck && luckData != null) {
             val wStr = "${if (luckData.finalSkillWae >= 0) "+" else ""}${String.format(Locale.US, "%.2f", luckData.finalSkillWae)}W"
             val bStr = luckData.avgBmfPct?.let { " · BMF $it%" } ?: ""
-            statParts.add("Skill $wStr$bStr")
+            val eqStr = luckData.avgEq?.let { " · EQ $it" } ?: ""
+            val timStr = luckData.timingOptPct?.let { " · Tim $it%" } ?: ""
+            statParts.add("Skill $wStr$bStr$eqStr$timStr")
+        } else if (includeLead && leadData != null) {
+            val parts = listOfNotNull(
+                leadData.overallAvgWaePct?.let { "${if (it >= 0) "+" else ""}$it% WAE" },
+                leadData.overallAvgEq?.let { "EQ $it" },
+                leadData.overallTimingOptPct?.let { "Tim $it%" }
+            )
+            if (parts.isNotEmpty()) statParts.add(parts.joinToString(" · "))
         }
         if (statParts.isNotEmpty()) {
             val badgeTxt = statParts.joinToString("  |  ")
-            val badgeW = monoPaint.measureText(badgeTxt) + 22f * s
+            val badgeW = min(460f * s, monoPaint.measureText(badgeTxt) + 22f * s)
             val badgeH = 26f * s
             val bx = widthPx - outerPad - badgeW
             val badgeCol = when {
                 includeTraj && req.trajectory.netSeasonEloDelta != null && req.chartMode == "elo" ->
                     if (req.trajectory.netSeasonEloDelta >= 0) posCol else negCol
                 luckData != null && luckData.finalSkillWae >= 0 -> posCol
+                includeLead && (leadData?.overallAvgWaePct ?: 0.0) >= 0.0 -> posCol
                 else -> warnCol
             }
             val bRect = RectF(bx, y, bx + badgeW, y + badgeH)
@@ -444,6 +481,20 @@ object EloChartPngExporter {
             canvas.drawText(legSkill, lx, ly, legPaint)
             y += 22f * s
 
+            val subPaintMono = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                textSize = 10.5f * s
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                color = theme.secondaryTextColor
+            }
+            fun fmtS(v: Double): String = "${if (v >= 0) "+" else ""}${String.format(Locale.US, "%.2f", v)}W"
+            val subParts = ArrayList<String>()
+            subParts.add("Lead ${fmtS(luckData.finalLeadLuckNet)} + Back ${fmtS(luckData.finalBacklineLuckNet)}")
+            subParts.add("Align ${fmtS(luckData.finalAlignFlipWae)} + Close ${fmtS(luckData.finalCloseoutWae)}")
+            luckData.avgEq?.let { subParts.add("🧠 EQ $it/100") }
+            luckData.timingOptPct?.let { subParts.add("⏱️ Tim $it% (${luckData.timingGrade})") }
+            canvas.drawText(subParts.joinToString("  •  "), outerPad, y + 13f * s, subPaintMono)
+            y += 22f * s
+
             val lRect = RectF(outerPad, y, outerPad + contentW, y + luckBoxH)
             fillPaint.color = theme.innerCardColor
             canvas.drawRoundRect(lRect, 12f * s, 12f * s, fillPaint)
@@ -466,6 +517,136 @@ object EloChartPngExporter {
             )
             canvas.restore()
             y += luckBoxH + 8f * s
+        }
+
+        // Standalone 3-Zone Lead-State section
+        if (includeLead && leadData != null) {
+            val dRect = RectF(outerPad, y, outerPad + contentW, y + leadDiagBoxH)
+            fillPaint.color = theme.innerCardColor
+            canvas.drawRoundRect(dRect, 10f * s, 10f * s, fillPaint)
+            strokePaint.color = infoCol
+            strokePaint.strokeWidth = 1.2f * s
+            canvas.drawRoundRect(dRect, 10f * s, 10f * s, strokePaint)
+
+            val dHeadPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                textSize = 12f * s
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                color = infoCol
+            }
+            canvas.drawText("🎯 Lead-State Diagnosis", outerPad + 14f * s, y + 19f * s, dHeadPaint)
+            bodyPaint.color = theme.primaryTextColor
+            leadDiagLines.forEachIndexed { idx, line ->
+                canvas.drawText(line, outerPad + 14f * s, y + (38f + idx * 16f) * s, bodyPaint)
+            }
+            y += leadDiagBoxH + 10f * s
+
+            val cRect = RectF(outerPad, y, outerPad + contentW, y + leadBoxH)
+            fillPaint.color = theme.innerCardColor
+            canvas.drawRoundRect(cRect, 12f * s, 12f * s, fillPaint)
+            strokePaint.color = borderCol
+            strokePaint.strokeWidth = 1f * s
+            canvas.drawRoundRect(cRect, 12f * s, 12f * s, strokePaint)
+
+            val leadView = LeadStatePerformanceCanvasView(context.applicationContext).apply {
+                themePalette = theme
+                summary = leadData
+            }
+            canvas.save()
+            canvas.translate(outerPad + 8f * s, y + 8f * s)
+            leadView.renderChartToCanvas(
+                canvas = canvas,
+                widthPx = contentW - 16f * s,
+                heightPx = leadPlotH,
+                drawDensity = s
+            )
+            canvas.restore()
+            y += leadBoxH + 10f * s
+
+            val colGap = 12f * s
+            val zBoxW = (contentW - colGap * 2f) / 3f
+            val zBoxH = 72f * s
+            val zTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                textSize = 11.5f * s
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                color = theme.primaryTextColor
+            }
+            val zMonoPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                textSize = 10.5f * s
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            }
+            leadData.zones.forEachIndexed { idx, z ->
+                val zx = outerPad + idx * (zBoxW + colGap)
+                val zRect = RectF(zx, y, zx + zBoxW, y + zBoxH)
+                fillPaint.color = theme.innerCardColor
+                canvas.drawRoundRect(zRect, 10f * s, 10f * s, fillPaint)
+                strokePaint.color = borderCol
+                strokePaint.strokeWidth = 1f * s
+                canvas.drawRoundRect(zRect, 10f * s, 10f * s, strokePaint)
+
+                canvas.drawText("${z.icon} ${z.label} (${z.sharePct}%)", zx + 10f * s, y + 18f * s, zTitlePaint)
+                zMonoPaint.color = infoCol
+                canvas.drawText(
+                    "WR ${z.actualWinPct ?: "—"}% vs BMF ${z.expectedBmfPct ?: "—"}% (n=${z.battlesCount})",
+                    zx + 10f * s,
+                    y + 39f * s,
+                    zMonoPaint
+                )
+                zMonoPaint.color = if ((z.avgWaePct ?: 0.0) >= 0.0) posCol else negCol
+                val waeS = z.avgWaePct?.let { "${if (it >= 0) "+" else ""}$it%" } ?: "—"
+                val eqS = z.avgEq?.let { "EQ $it" } ?: "EQ —"
+                val timS = z.timingOptPct?.let { "Tim $it%" } ?: "Tim —"
+                canvas.drawText("WAE $waeS · $eqS · $timS", zx + 10f * s, y + 58f * s, zMonoPaint)
+            }
+            y += zBoxH + 8f * s
+        }
+
+        // Embedded 3-Zone Lead-State strip inside Season Snapshot / Luck vs Skill PNGs
+        if (includeLeadStrip && leadData != null) {
+            val stripHdrPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                textSize = 10.5f * s
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                color = theme.secondaryTextColor
+            }
+            canvas.drawText("3-ZONE LEAD-STATE SPLIT (ACTUAL WR VS BMF v2 · WAE · EQ)", outerPad, y + 11f * s, stripHdrPaint)
+            val stripY = y + 16f * s
+            val colGap = 10f * s
+            val zBoxW = (contentW - colGap * 2f) / 3f
+            val zBoxH = 50f * s
+            val zTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                textSize = 10.5f * s
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                color = theme.primaryTextColor
+            }
+            val zMonoPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                textSize = 10.5f * s
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            }
+            leadData.zones.forEachIndexed { idx, z ->
+                val zx = outerPad + idx * (zBoxW + colGap)
+                val zRect = RectF(zx, stripY, zx + zBoxW, stripY + zBoxH)
+                fillPaint.color = theme.innerCardColor
+                canvas.drawRoundRect(zRect, 8f * s, 8f * s, fillPaint)
+                strokePaint.color = borderCol
+                strokePaint.strokeWidth = 1f * s
+                canvas.drawRoundRect(zRect, 8f * s, 8f * s, strokePaint)
+
+                canvas.drawText(
+                    "${z.icon} ${z.label.replace(" Lead", "")} (${z.sharePct}%, n=${z.battlesCount})",
+                    zx + 9f * s,
+                    stripY + 17f * s,
+                    zTitlePaint
+                )
+                zMonoPaint.color = if (z.avgWaePct != null && z.avgWaePct < 0.0) negCol else posCol
+                val waeS = z.avgWaePct?.let { "${if (it >= 0) "+" else ""}$it%" } ?: "—"
+                val eqS = z.avgEq?.let { " · EQ $it" } ?: ""
+                canvas.drawText(
+                    "WR ${z.actualWinPct ?: "—"}% vs ${z.expectedBmfPct ?: "—"}% · WAE $waeS$eqS",
+                    zx + 9f * s,
+                    stripY + 37f * s,
+                    zMonoPaint
+                )
+            }
+            y += leadStripH + 8f * s
         }
 
         // Footer

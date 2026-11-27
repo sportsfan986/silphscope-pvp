@@ -246,21 +246,24 @@ try {
   assert.ok(trajEst.points.some((p) => p.estimateKind === "LIVE_TAIL"));
   assert.ok(trajEst.points.some((p) => p.estimateKind === "PRE_R20_BACKPROJ"));
 
-  // 4. BMF Luck vs. WAE Skill + Bad-Luck Anti-False-Tilt Guard
-  const badLuckLogs = Array.from({ length: 10 }, (_, i) =>
-    makeLog({
+  // 4. BMF v2 Luck vs. WAE Skill + Bad-Luck Anti-False-Tilt Guard (Zero-Gap Parity)
+  const badLuckLogs = Array.from({ length: 10 }, (_, i) => {
+    const isW = i < 4;
+    return makeLog({
       id: `bl-${i}`,
       ts: baseDay + i * 300_000,
-      result: i < 3 ? "WIN" : "LOSS",
-      bmf: 0.36, // terrible matchmaking RNG
-      execWae: 0.09, // sharp execution
+      result: isW ? "WIN" : "LOSS",
+      bmf: 0.32, // terrible matchmaking RNG -> 4W-6L vs 3.20 expected wins = +0.80 Total WAE
+      execWae: isW ? 0.68 : -0.32,
       blunders: 0
-    })
-  );
+    });
+  });
   const luckSeries = elo.buildLuckVsSkillSeries(badLuckLogs, [], "full", null, true);
   assert.ok(luckSeries.finalLuckNet < 0, "Cumulative Luck BMF must be negative when BMF < 50%");
-  assert.ok(luckSeries.finalSkillWae > 0.6, "Cumulative Skill WAE must be positive");
+  assert.ok(luckSeries.finalSkillWae > 0.6, `Cumulative Skill WAE must be > 0.6, got ${luckSeries.finalSkillWae}`);
+  assert.ok(Math.abs((luckSeries.finalLeadLuckNet + luckSeries.finalBacklineLuckNet + luckSeries.finalSkillWae) - luckSeries.finalActualNet) <= 0.02, "Zero-gap cumulative identity must hold");
   assert.equal(luckSeries.rolling25Verdict.kind, "UNLUCKY_STRONG_PLAY");
+  assert.equal(luckSeries.avgEq, 100);
 
   const tiltReport = elo.computeEloTiltAnalyticsReport({
     entries: badLuckLogs,
@@ -359,7 +362,27 @@ try {
   );
   assert.match(snapName, /^silphscope-season-snapshot-all-time-ultra-league-\d{4}-\d{2}-\d{2}\.png$/);
 
-  console.log("✅ ALL 8 ELO & TILT ANALYTICS + PNG EXPORT TS TESTS PASSED!");
+  assert.equal(pngExp.formatEloExportScopeLabel("CURRENT_MONTH", "Precious Paths", "ALL"), "This Month");
+  assert.equal(pngExp.formatEloExportScopeLabel("LAST_30_DAYS", "Precious Paths", "ALL"), "Last 30 Days");
+  const leadName = pngExp.buildEloExportFilename("lead_state", "This Month", Date.UTC(2026, 10, 20, 12, 0, 0));
+  assert.match(leadName, /^silphscope-lead-state-this-month-\d{4}-\d{2}-\d{2}\.png$/);
+
+  // 9. 3-Zone Lead-State Aggregator & Lead Filter on Luck vs. Skill
+  const mixedLeadLogs = [
+    makeLog({ id: "ml-f1", ts: baseDay + 1000, result: "WIN", bmf: 0.65, execWae: 0.35 }),
+    makeLog({ id: "ml-f2", ts: baseDay + 2000, result: "LOSS", bmf: 0.60, execWae: -0.60 }),
+    makeLog({ id: "ml-n1", ts: baseDay + 3000, result: "WIN", bmf: 0.50, execWae: 0.50 }),
+    makeLog({ id: "ml-u1", ts: baseDay + 4000, result: "WIN", bmf: 0.35, execWae: 0.65 })
+  ];
+  const lsReport = elo.buildLeadStatePerformance(mixedLeadLogs, []);
+  assert.equal(lsReport.totalRankedGames, 4);
+  assert.equal(lsReport.zones[0].battlesCount, 2); // FAVORABLE >= 55%
+  assert.equal(lsReport.zones[1].battlesCount, 1); // NEUTRAL 45-55%
+  assert.equal(lsReport.zones[2].battlesCount, 1); // UNFAVORABLE < 45%
+  const favFiltered = elo.buildLuckVsSkillSeries(mixedLeadLogs, [], "full", null, true, "FAVORABLE");
+  assert.equal(favFiltered.points.length, 2);
+
+  console.log("✅ ALL 9 ELO & TILT ANALYTICS + METRICS V2 + PNG EXPORT TS TESTS PASSED!");
 } finally {
   try {
     fs.unlinkSync(outEloBundle);
