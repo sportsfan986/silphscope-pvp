@@ -9322,31 +9322,34 @@ internal fun OverlayService.Companion.getTop100MetaCandidatesForLeagueStatic(lea
     }
 
     if (isBfCup && result.isEmpty()) {
-        val bfSeed = when (normLeague) {
-            "BATTLE FRONTIER (SPECTRAL)" -> listOf(
+        val bfSeed = when {
+            normLeague == "BATTLE FRONTIER (SPECTRAL)" -> listOf(
                 "Ninetales (Alolan)", "Weezing (Galarian)", "Dewgong", "Piloswine", "Shadow Piloswine",
                 "Ledian", "Jellicent", "Arctibax", "Talonflame", "Shadow Scizor", "Scizor",
                 "Shadowcharizard", "Swalot", "Golisopod", "Shadow Gligar", "Gligar", "Drifblim",
                 "Shadow Drifblim", "Sandslash (Alolan)", "Shadow Sandslash (Alolan)"
             )
-            "BATTLE FRONTIER (CAULDRON)" -> listOf(
+            normLeague == "BATTLE FRONTIER (CAULDRON)" -> listOf(
                 "Weezing (Galarian)", "Guzzlord", "Drapion", "Shadow Drapion", "Tentacruel",
                 "Skuntank", "Shadow Skuntank", "Dragalge", "Overqwil", "Nidoqueen", "Shadow Nidoqueen",
                 "Qwilfish (Hisuian)", "Venusaur", "Shadow Venusaur", "Muk (Alolan)", "Toxicroak",
                 "Swalot", "Salazzle", "Golbat", "Crobat"
             )
-            else -> listOf(
+            cpCap >= 10000 -> listOf(
                 "Rhyperior", "Shadow Rhyperior", "Florges", "Zacian", "Kyurem", "Gyarados",
                 "Shadow Gyarados", "Dragonite", "Shadow Dragonite", "Landorus (Therian)", "Garchomp",
                 "Shadow Garchomp", "Primarina", "Mamoswine", "Shadow Mamoswine", "Metagross",
                 "Togekiss", "Excadrill", "Ursaluna", "Goodra"
             )
+            else -> emptyList()
         }
         for (name in bfSeed) {
             if (result.size >= maxLimit) break
             addCandidateFromName(name)
         }
-        return result.take(maxLimit)
+        if (result.isNotEmpty()) {
+            return result.take(maxLimit)
+        }
     }
 
     if (result.size < maxLimit) {
@@ -11095,9 +11098,12 @@ internal fun OverlayService.Companion.generateAntiMetaTeamOptionsStatic(
     }
 
     fun optimizeTeamOptionMovesets(option: AntiMetaTeamOption): AntiMetaTeamOption {
-        val b0 = slotEvalCache[option.pokemon.getOrNull(0)?.name?.lowercase() ?: ""] ?: return option
-        val b1 = slotEvalCache[option.pokemon.getOrNull(1)?.name?.lowercase() ?: ""] ?: return option
-        val b2 = slotEvalCache[option.pokemon.getOrNull(2)?.name?.lowercase() ?: ""] ?: return option
+        val p0 = option.pokemon.getOrNull(0) ?: return option
+        val p1 = option.pokemon.getOrNull(1) ?: return option
+        val p2 = option.pokemon.getOrNull(2) ?: return option
+        val b0 = slotEvalCache[p0.name.lowercase()]?.takeIf { it.member.name.equals(p0.name, ignoreCase = true) } ?: return option
+        val b1 = slotEvalCache[p1.name.lowercase()]?.takeIf { it.member.name.equals(p1.name, ignoreCase = true) } ?: return option
+        val b2 = slotEvalCache[p2.name.lowercase()]?.takeIf { it.member.name.equals(p2.name, ignoreCase = true) } ?: return option
         val baseEvals = listOf(b0, b1, b2)
         val curEvals = mutableListOf(b0, b1, b2)
         val roleLabels = when (option.archetype) {
@@ -11114,15 +11120,24 @@ internal fun OverlayService.Companion.generateAntiMetaTeamOptionsStatic(
                 .distinctBy { it.lowercase() }
                 .take(3)
                 .ifEmpty { listOf(stdEval.member.fastMove) }
-            val chargedPool = rawCharged
-                .filter {
-                    it.isNotBlank() &&
-                        !it.equals("Struggle", ignoreCase = true) &&
-                        !it.equals("Frustration", ignoreCase = true)
-                }
+            val rawChargedDistinct = rawCharged
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
                 .distinctBy { it.lowercase() }
+            val stdTypes = resolveRecommendedMovesForSpecies(stdEval.member.name, normLeague)?.types ?: emptyList()
+            val stdChargedPair = listOf(stdEval.member.chargedMove1, stdEval.member.chargedMove2)
+            val chargedPool = rawChargedDistinct
+                .filter {
+                    !isPoolDominatedOrIllegalAltChargedMoveStatic(
+                        moveName = it,
+                        poolMoveNames = rawChargedDistinct,
+                        recommendedMoveNames = stdChargedPair,
+                        speciesTypes = stdTypes,
+                        cpCap = cpCap
+                    )
+                }
                 .take(5)
-                .ifEmpty { listOf(stdEval.member.chargedMove1, stdEval.member.chargedMove2).distinctBy { it.lowercase() } }
+                .ifEmpty { stdChargedPair.filter { it.isNotBlank() }.distinctBy { it.lowercase() } }
 
             val rawChargedPairs = ArrayList<Pair<String, String>>()
             if (chargedPool.size <= 1) {
@@ -11135,7 +11150,6 @@ internal fun OverlayService.Companion.generateAntiMetaTeamOptionsStatic(
                     }
                 }
             }
-            val stdTypes = resolveRecommendedMovesForSpecies(stdEval.member.name, normLeague)?.types ?: emptyList()
             val nonDomPairs = rawChargedPairs.filterNot { (c1, c2) ->
                 isDominatedSameTypeChargedPairStatic(c1, c2, stdTypes)
             }
@@ -11157,9 +11171,18 @@ internal fun OverlayService.Companion.generateAntiMetaTeamOptionsStatic(
                 "opt"
             )
             var bestScore = baselineTeam.compositeAntiMetaScore
+            val stdLow1 = stdEval.member.chargedMove1.lowercase()
+            val stdLow2 = stdEval.member.chargedMove2.lowercase()
 
             for (fMove in fastPool) {
+                val fastChanged = !fMove.equals(stdEval.member.fastMove, ignoreCase = true)
                 for ((c1, c2) in chargedPairs) {
+                    val c1InStd = c1.lowercase() == stdLow1 || c1.lowercase() == stdLow2
+                    val c2InStd = c2.lowercase() == stdLow1 || c2.lowercase() == stdLow2
+                    val chargedDiffCount = (if (c1InStd) 0 else 1) + (if (c2InStd) 0 else 1)
+                    if (fastChanged && chargedDiffCount > 0) continue
+                    if (chargedDiffCount > 1) continue
+
                     val candEval = getOrComputeMovesetVariantEval(stdEval, fMove, c1, c2)
                     if (candEval === stdEval) continue
 
@@ -11180,7 +11203,7 @@ internal fun OverlayService.Companion.generateAntiMetaTeamOptionsStatic(
                     val isSameTypePair = !c1.equals(c2, ignoreCase = true) && c1S.type.equals(c2S.type, ignoreCase = true)
                     val roleAdj = if (isSameTypePair && slotIdx == 1 && hasDualTypeOption) -1.2 else 0.0
                     val effectiveTrialScore = trialTeam.compositeAntiMetaScore + roleAdj
-                    if (effectiveTrialScore > bestScore + 0.4) {
+                    if (effectiveTrialScore > bestScore + 6.0) {
                         bestScore = effectiveTrialScore
                         bestSlotEval = candEval
                     }
@@ -11328,15 +11351,29 @@ internal fun OverlayService.Companion.generateAntiMetaTeamOptionsStatic(
                     activeUserElo = activeCurrentUserElo ?: 2200,
                     archetypes = listOf("ABC", "ABB", "DUO"),
                     candidatePoolLimit = 96,
-                    shortlistPerSlot = 8,
+                    shortlistPerSlot = 12,
                     prefs = prefsForCrowd,
                     builtRoster = effBuiltRoster,
                     coachBacklinePriors = coachBackPriors
                 )
             )
+            val nodeSlotEvalCache = HashMap<String, CandidateSlotEval>()
             fun toEval(n: TempoSynthesisEngine.Stage1CandidateNode): CandidateSlotEval? {
-                val cacheK = n.name.lowercase()
-                val baseEv = slotEvalCache[cacheK] ?: run {
+                val ivTag = n.member.ivs
+                val cacheK = "${n.name.lowercase()}|${n.member.cp}|$ivTag"
+                var baseEv = nodeSlotEvalCache[cacheK]
+                if (baseEv == null) {
+                    val legacyEv = slotEvalCache[n.name.lowercase()]
+                    if (legacyEv != null &&
+                        legacyEv.member.name.equals(n.name, ignoreCase = true) &&
+                        legacyEv.member.cp == n.member.cp &&
+                        legacyEv.member.ivs == ivTag
+                    ) {
+                        baseEv = legacyEv
+                        nodeSlotEvalCache[cacheK] = baseEv
+                    }
+                }
+                if (baseEv == null) {
                     val wList = ArrayList<String>()
                     val dwList = ArrayList<String>()
                     val rList = ArrayList<String>()
@@ -11352,14 +11389,15 @@ internal fun OverlayService.Companion.generateAntiMetaTeamOptionsStatic(
                             rList.add(atkType)
                         }
                     }
-                    evaluateCandidateAgainstRoleMeta(
+                    baseEv = evaluateCandidateAgainstRoleMeta(
                         cand = n.member,
                         baseSpecies = n.baseKey.ifBlank { FormResolver.extractBaseSpecies(n.name).lowercase() },
                         isMega = n.isMega,
                         weaknesses = wList,
                         doubleWeaknesses = dwList,
                         resistances = rList
-                    ).also { slotEvalCache[cacheK] = it }
+                    )
+                    nodeSlotEvalCache[cacheK] = baseEv
                 }
                 return getOrComputeMovesetVariantEval(baseEv, n.member.fastMove, n.member.chargedMove1, n.member.chargedMove2)
             }
@@ -11370,6 +11408,8 @@ internal fun OverlayService.Companion.generateAntiMetaTeamOptionsStatic(
                 priors = priors,
                 featuredPokemon = fixedNames,
                 isMasterLeague = isMlCup,
+                poolNodes = s1.pool,
+                metaTargets = metaTargets,
                 computeStaticCoreBr = { trio ->
                     val e0 = toEval(trio.slots[0])
                     val e1 = toEval(trio.slots[1])
@@ -11399,8 +11439,25 @@ internal fun OverlayService.Companion.generateAntiMetaTeamOptionsStatic(
                     "DUO" -> listOf("Core 1", "Pivot", "Core 2")
                     else -> listOf("Lead A", "Safe Swap B", "Closer C")
                 }
-                for ((idx, slotKind) in slotOrder.withIndex()) {
-                    val cur = selected[slotKind] ?: continue
+                val orderedEntries = ArrayList<Pair<TempoSynthesisEngine.TempoSlotKind, TempoTurnSimEngine.CuratedStage2Result>>(5)
+                selected[TempoSynthesisEngine.TempoSlotKind.BEST_OVERALL]?.let {
+                    orderedEntries.add(TempoSynthesisEngine.TempoSlotKind.BEST_OVERALL to it)
+                }
+                val styleEntries = listOf(
+                    TempoSynthesisEngine.TempoSlotKind.BEATDOWN,
+                    TempoSynthesisEngine.TempoSlotKind.PACE,
+                    TempoSynthesisEngine.TempoSlotKind.BULK
+                )
+                    .mapNotNull { sk -> selected[sk]?.let { sk to it } }
+                    .sortedWith(compareByDescending<Pair<TempoSynthesisEngine.TempoSlotKind, TempoTurnSimEngine.CuratedStage2Result>> { it.second.sFinal }.thenByDescending { it.second.simWinPct })
+                orderedEntries.addAll(styleEntries)
+                selected[TempoSynthesisEngine.TempoSlotKind.SPICE]?.let {
+                    orderedEntries.add(TempoSynthesisEngine.TempoSlotKind.SPICE to it)
+                }
+
+                for ((idx, entryPair) in orderedEntries.withIndex()) {
+                    val slotKind = entryPair.first
+                    val cur = entryPair.second
                     val e0 = toEval(cur.trio.slots[0]) ?: continue
                     val e1 = toEval(cur.trio.slots[1]) ?: continue
                     val e2 = toEval(cur.trio.slots[2]) ?: continue
@@ -11431,9 +11488,9 @@ internal fun OverlayService.Companion.generateAntiMetaTeamOptionsStatic(
                         cur.trio.id,
                         altSlots
                     )
-                    val builtMembers = built.pokemon.mapIndexed { sIdx, m ->
-                        val bId = cur.trio.slots.getOrNull(sIdx)?.builtPokemonId
-                        if (!bId.isNullOrBlank()) m.copy(builtPokemonId = bId) else m
+                    val builtMembers = cur.trio.slots.map { sl ->
+                        val bId = sl.builtPokemonId
+                        if (!bId.isNullOrBlank()) sl.member.copy(builtPokemonId = bId) else sl.member.copy()
                     }
                     renderedTrioSigs.add(unorderedSigForTeam(builtMembers))
                     val badgePrefix = if (!cur.tempoBadge.isNullOrBlank()) "[${cur.tempoBadge}] " else ""

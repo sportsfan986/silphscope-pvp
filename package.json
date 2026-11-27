@@ -1,7 +1,7 @@
 {
   "name": "silphscope-pvp",
   "private": true,
-  "version": "9.32.0",
+  "version": "9.33.0",
   "type": "module",
   "engines": {
     "node": ">=22.0.0"

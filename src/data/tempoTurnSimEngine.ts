@@ -32,7 +32,12 @@ import {
 } from "./pokemonDb";
 import {
   EmpiricalCoreDistribution,
+  MetaTargetWeight,
+  Stage1CandidateNode,
   Stage1ShortlistTrio,
+  isValidAbbStructure,
+  isValidAbcStructure,
+  isValidDuoStructure,
   isVariantEligibleForSlot
 } from "./tempoSynthesisEngine";
 
@@ -407,46 +412,81 @@ function selectMoveZeroGc(
 ): { moveIdx: number; dmg: number } {
   let bestIdx = -1;
   let bestDmg = -1;
+  let bestCost = 999;
   let cheapestIdx = -1;
   let cheapestCost = 999;
   let cheapestDmg = 0;
-  let nukeCost = 0;
+  let nukeIdx = -1;
+  let nukeCost = 999;
+  let nukeDmg = -1;
 
   for (let m = 0; m < 3; m++) {
     if (atk.cMovePower[m] <= 0) continue;
     const cost = atk.cMoveCost[m];
     const d = chargedDamageScalar(atk, def, m, atkStg, defStg, getChargedTypeMultiplier(atk, def, m));
-    if (cost > nukeCost) nukeCost = cost;
-    if (cost < cheapestCost) {
+    if (d > nukeDmg || (d === nukeDmg && cost < nukeCost)) {
+      nukeDmg = d;
+      nukeCost = cost;
+      nukeIdx = m;
+    }
+    if (cost < cheapestCost || (cost === cheapestCost && d > cheapestDmg)) {
       cheapestCost = cost;
       cheapestIdx = m;
       cheapestDmg = d;
     }
-    if (atkEn >= cost && d > bestDmg) {
+    if (atkEn >= cost && (d > bestDmg || (d === bestDmg && cost < bestCost))) {
       bestDmg = d;
+      bestCost = cost;
       bestIdx = m;
     }
   }
 
-  if (bestIdx < 0) return { moveIdx: -1, dmg: -1 };
   if (greedyFirstMove) return { moveIdx: bestIdx, dmg: bestDmg };
-  const baitRate = priors.baitRateWithShields ?? 0.728;
-  if (
-    defShields > 0 &&
-    baitRate >= 0.55 &&
-    cheapestIdx >= 0 &&
-    cheapestCost < nukeCost &&
-    nukeCost - cheapestCost <= 30 &&
-    atkEn >= cheapestCost
-  ) {
-    if (atkEn >= nukeCost) {
-      return { moveIdx: cheapestIdx, dmg: cheapestDmg };
-    }
-    if (cheapestDmg >= defHpCur || atkHpCur * 5 <= atk.maxHp) {
+
+  if (defShields <= 0) {
+    if (bestIdx >= 0 && bestDmg >= defHpCur) {
+      if (cheapestIdx >= 0 && atkEn >= cheapestCost && cheapestDmg >= defHpCur) {
+        return { moveIdx: cheapestIdx, dmg: cheapestDmg };
+      }
       return { moveIdx: bestIdx, dmg: bestDmg };
     }
-    // Wait until nuke energy to bluff bait when healthy and fast energy supports it
-    return { moveIdx: -1, dmg: -1 };
+    if (
+      nukeIdx >= 0 &&
+      atkEn < nukeCost &&
+      nukeCost <= 80 &&
+      atkHpCur * 100 > atk.maxHp * 35 &&
+      (bestIdx < 0 || (nukeDmg > bestDmg && nukeDmg * bestCost * 100 >= bestDmg * nukeCost * 112))
+    ) {
+      return { moveIdx: -1, dmg: -1 };
+    }
+    return { moveIdx: bestIdx, dmg: bestDmg };
+  }
+
+  const baitRate = priors.baitRateWithShields ?? 0.728;
+  if (
+    baitRate >= 0.55 &&
+    cheapestIdx >= 0 &&
+    nukeIdx >= 0 &&
+    cheapestIdx !== nukeIdx &&
+    cheapestCost < nukeCost &&
+    nukeCost - cheapestCost <= 35
+  ) {
+    if (atkEn < nukeCost) {
+      if (atkEn >= cheapestCost && (cheapestDmg >= defHpCur || atkHpCur * 4 <= atk.maxHp)) {
+        return { moveIdx: bestIdx, dmg: bestDmg };
+      }
+      return { moveIdx: -1, dmg: -1 };
+    }
+    const baitCredible = cheapestDmg * 4 >= defHpCur;
+    const nukeHasHeavySelfDebuff =
+      atk.cBuffChance[nukeIdx] >= 0.5 &&
+      (atk.cSelfAtk[nukeIdx] <= -2 || atk.cSelfDef[nukeIdx] <= -2);
+    const shouldBaitNow =
+      baitCredible && atkEn < nukeCost + 16 && (defShields >= 2 || nukeHasHeavySelfDebuff);
+    if (shouldBaitNow) {
+      return { moveIdx: cheapestIdx, dmg: cheapestDmg };
+    }
+    return { moveIdx: bestIdx, dmg: bestDmg };
   }
   return { moveIdx: bestIdx, dmg: bestDmg };
 }
@@ -1156,16 +1196,119 @@ export function selectCuratedSlotsAcrossArchetypes(
     featuredPokemon?: string[];
     isMasterLeague?: boolean;
     computeStaticCoreBr?: (trio: Stage1ShortlistTrio) => number;
+    poolNodes?: Stage1CandidateNode[];
+    metaTargets?: MetaTargetWeight[];
+    isMonotypeCup?: boolean;
   }
 ): Record<TeamArchetype, Record<TempoSlotKind, CuratedStage2Result | null>> {
   const archOrder: TeamArchetype[] = ["ABC", "ABB", "DUO"];
   const featSet = new Set((opts?.featuredPokemon || []).map((f) => f.trim().toLowerCase()).filter(Boolean));
   const globalUsedUnorderedTrios = new Set<string>();
   const globalSpeciesCounts = new Map<number, number>();
+  const globalPairCounts = new Map<string, number>();
+  const minViableWinPct = opts?.isMasterLeague ? 50.0 : 48.0;
+  const nNorm = opts?.isMasterLeague ? 60 : 120;
+  const effTargets = opts?.metaTargets?.length ? opts.metaTargets : coreDist.metaTargets;
+  const isMonotypeCup = Boolean(opts?.isMonotypeCup);
+
+  const nodeById = new Map<string, Stage1CandidateNode>();
+  const stdNodeByBaseKey = new Map<string, Stage1CandidateNode>();
+  for (const n of opts?.poolNodes || []) {
+    nodeById.set(n.id, n);
+    if (!n.isAltMoveset && !n.isLegacyUpgradeTarget && !stdNodeByBaseKey.has(n.baseKey)) {
+      stdNodeByBaseKey.set(n.baseKey, n);
+    }
+  }
+  for (const archKey of Object.keys(shortlistsByArchAndSlot) as TeamArchetype[]) {
+    const slotMap = shortlistsByArchAndSlot[archKey];
+    if (!slotMap) continue;
+    for (const sk of Object.keys(slotMap) as TempoSlotKind[]) {
+      for (const t of slotMap[sk] || []) {
+        for (const n of t.slots) {
+          if (!nodeById.has(n.id)) nodeById.set(n.id, n);
+          if (!n.isAltMoveset && !n.isLegacyUpgradeTarget && !stdNodeByBaseKey.has(n.baseKey)) {
+            stdNodeByBaseKey.set(n.baseKey, n);
+          }
+        }
+      }
+    }
+  }
+
   const trioKeyFn = (trio: Stage1ShortlistTrio): string =>
     trio.slots.map((s) => s.dex).sort((a, b) => a - b).join(",");
+  const resSlotKey = (trio: Stage1ShortlistTrio): string =>
+    trio.slots.map((s) => s.id).join("||");
   const isFeatSlot = (s: { name: string; baseKey: string }): boolean =>
     featSet.has(s.name.toLowerCase()) || featSet.has(s.baseKey.toLowerCase());
+  const trioPairEntries = (trio: Stage1ShortlistTrio): Array<[string, boolean]> => {
+    const s = trio.slots;
+    const pk = (a: number, b: number) => (a <= b ? `${a}|${b}` : `${b}|${a}`);
+    return [
+      [pk(s[0].dex, s[1].dex), isFeatSlot(s[0]) && isFeatSlot(s[1])],
+      [pk(s[0].dex, s[2].dex), isFeatSlot(s[0]) && isFeatSlot(s[2])],
+      [pk(s[1].dex, s[2].dex), isFeatSlot(s[1]) && isFeatSlot(s[2])]
+    ];
+  };
+  const toStdNode = (s: Stage1CandidateNode): Stage1CandidateNode => {
+    const match = stdNodeByBaseKey.get(s.baseKey);
+    if (match && match.dex === s.dex && match.member.cp === s.member.cp) {
+      return match;
+    }
+    return {
+      ...s,
+      id: `${s.name}#${s.standardFastMove}/${s.standardCharged1}/${s.standardCharged2}`,
+      isAltMoveset: false,
+      isSpiceTechMoveset: false,
+      dropsLegacyMove: false,
+      addsHeavySelfDebuff: false,
+      deltaEvVsStd: 0,
+      maxCounterFlipGain: 0,
+      member: {
+        ...s.member,
+        fastMove: s.standardFastMove,
+        chargedMove1: s.standardCharged1,
+        chargedMove2: s.standardCharged2
+      }
+    };
+  };
+
+  const evalCache = new Map<string, CuratedStage2Result>();
+  const evalCached = (trio: Stage1ShortlistTrio): CuratedStage2Result => {
+    const ck = `${trio.archetype}::${resSlotKey(trio)}`;
+    const prev = evalCache.get(ck);
+    if (prev) return prev;
+    const staticBr = opts?.computeStaticCoreBr ? opts.computeStaticCoreBr(trio) : undefined;
+    const sim = evaluateTrioDeepFogOfWar(trio, coreDist, priors, true, staticBr);
+    const wrapped: CuratedStage2Result = {
+      trio,
+      evDeep: sim.evDeep,
+      sFinal: sim.sFinal,
+      simWinPct: sim.simWinPct,
+      rawMatrixCoreBr: sim.rawMatrixCoreBr,
+      psiBeat: sim.psiBeat,
+      psiPace: sim.psiPace,
+      psiBulk: sim.psiBulk,
+      leadPlaybook: sim.leadPlaybook
+    };
+    evalCache.set(ck, wrapped);
+    return wrapped;
+  };
+  const rebuildTrioWithSlots = (
+    base: Stage1ShortlistTrio,
+    newSlots: [Stage1CandidateNode, Stage1CandidateNode, Stage1CandidateNode],
+    idPrefix: string
+  ): Stage1ShortlistTrio => ({
+    ...base,
+    id: `${idPrefix}-${base.archetype}-${base.tempoSlot}-${newSlots.map((n) => n.id).join("-")}`,
+    slots: newSlots,
+    zBeat: (newSlots[0].zBeat + newSlots[1].zBeat + newSlots[2].zBeat) / 3,
+    zPace: (newSlots[0].zPace + newSlots[1].zPace + newSlots[2].zPace) / 3,
+    zBulk: (newSlots[0].zBulk + newSlots[1].zBulk + newSlots[2].zBulk) / 3,
+    leadEv: newSlots[0].metaEv1v1,
+    swapEv: newSlots[1].metaEv1v1,
+    closerEv: newSlots[2].metaEv1v1
+  });
+  const sDeepFromEv = (evDeep: number): number => 600 + 1.25 * (evDeep - 500);
 
   const results: Record<TeamArchetype, Record<TempoSlotKind, CuratedStage2Result | null>> = {
     ABC: { BEST_OVERALL: null, BEATDOWN: null, PACE: null, BULK: null, SPICE: null },
@@ -1176,7 +1319,8 @@ export function selectCuratedSlotsAcrossArchetypes(
   for (const arch of archOrder) {
     const shortlistsBySlot = shortlistsByArchAndSlot[arch];
     const evaluatedPool: CuratedStage2Result[] = [];
-    const seenKeys = new Set<string>();
+    const seenPoolKeys = new Set<string>();
+    const seenInputKeys = new Set<string>();
     const allCands = [
       ...(shortlistsBySlot?.BEST_OVERALL || []),
       ...(shortlistsBySlot?.BEATDOWN || []),
@@ -1187,21 +1331,64 @@ export function selectCuratedSlotsAcrossArchetypes(
 
     for (const trio of allCands) {
       const k = trio.slots.map((s) => `${s.dex}:${s.member.fastMove}:${s.member.chargedMove1}:${s.member.chargedMove2}`).sort().join("|");
-      if (seenKeys.has(k)) continue;
-      seenKeys.add(k);
-      const staticBr = opts?.computeStaticCoreBr ? opts.computeStaticCoreBr(trio) : undefined;
-      const sim = evaluateTrioDeepFogOfWar(trio, coreDist, priors, true, staticBr);
-      evaluatedPool.push({
-        trio,
-        evDeep: sim.evDeep,
-        sFinal: sim.sFinal,
-        simWinPct: sim.simWinPct,
-        rawMatrixCoreBr: sim.rawMatrixCoreBr,
-        psiBeat: sim.psiBeat,
-        psiPace: sim.psiPace,
-        psiBulk: sim.psiBulk,
-        leadPlaybook: sim.leadPlaybook
-      });
+      if (seenInputKeys.has(k)) continue;
+      seenInputKeys.add(k);
+      let candRes = evalCached(trio);
+      // Mandatory Stage 2 Head-to-Head Alt-Moveset Gate
+      if (trio.slots.some((s) => s.isAltMoveset)) {
+        const stdSlots: [Stage1CandidateNode, Stage1CandidateNode, Stage1CandidateNode] = [
+          trio.slots[0].isAltMoveset ? toStdNode(trio.slots[0]) : trio.slots[0],
+          trio.slots[1].isAltMoveset ? toStdNode(trio.slots[1]) : trio.slots[1],
+          trio.slots[2].isAltMoveset ? toStdNode(trio.slots[2]) : trio.slots[2]
+        ];
+        const stdRes = evalCached(rebuildTrioWithSlots(trio, stdSlots, "std"));
+        const sDeepAlt = sDeepFromEv(candRes.evDeep);
+        const sDeepStd = sDeepFromEv(stdRes.evDeep);
+        if (!(sDeepAlt >= sDeepStd + 6.0 && candRes.simWinPct >= stdRes.simWinPct)) {
+          candRes = stdRes;
+        }
+      }
+      const rk = resSlotKey(candRes.trio);
+      if (!seenPoolKeys.has(rk)) {
+        seenPoolKeys.add(rk);
+        evaluatedPool.push(candRes);
+      }
+    }
+
+    // Apex Form Sibling Priority Check
+    const apexLosingKeys = new Set<string>();
+    const basePoolSnapshot = [...evaluatedPool];
+    for (const curRes of basePoolSnapshot) {
+      const sl = curRes.trio.slots;
+      for (let sIdx = 0; sIdx < 3; sIdx++) {
+        const s = sl[sIdx];
+        if (isFeatSlot(s) || !s.apexSiblingStdNodeId) continue;
+        const apexNode = nodeById.get(s.apexSiblingStdNodeId);
+        if (!apexNode) continue;
+        if (sl.some((other, idx) => idx !== sIdx && other.dex === apexNode.dex)) continue;
+        const apexSlots: [Stage1CandidateNode, Stage1CandidateNode, Stage1CandidateNode] = [
+          sIdx === 0 ? apexNode : sl[0],
+          sIdx === 1 ? apexNode : sl[1],
+          sIdx === 2 ? apexNode : sl[2]
+        ];
+        const apexValid =
+          arch === "ABB"
+            ? isValidAbbStructure(apexSlots[0], apexSlots[1], apexSlots[2], effTargets)
+            : arch === "DUO"
+            ? isValidDuoStructure(apexSlots[0], apexSlots[1], apexSlots[2], effTargets, isMonotypeCup)
+            : isValidAbcStructure(apexSlots[0], apexSlots[1], apexSlots[2]);
+        const apexRes = evalCached(rebuildTrioWithSlots(curRes.trio, apexSlots, "apex"));
+        if (sDeepFromEv(curRes.evDeep) < sDeepFromEv(apexRes.evDeep) + 8.0) {
+          apexLosingKeys.add(resSlotKey(curRes.trio));
+          if (apexValid) {
+            const rk = resSlotKey(apexRes.trio);
+            if (!seenPoolKeys.has(rk)) {
+              seenPoolKeys.add(rk);
+              evaluatedPool.push(apexRes);
+            }
+          }
+        }
+      }
     }
 
     const out: Record<TempoSlotKind, CuratedStage2Result | null> = {
@@ -1219,19 +1406,26 @@ export function selectCuratedSlotsAcrossArchetypes(
     const lockedInArch: CuratedStage2Result[] = [];
     const usedArchTrios = new Set<string>();
     const archPairCounts = new Map<string, number>();
+    const archCoreDexCounts = new Map<number, number>();
+    const archAllDexCounts = new Map<number, number>();
     let archOffMetaCount = 0;
 
-    const trioPairKeys = (trio: Stage1ShortlistTrio): string[] => {
-      const d = trio.slots.map((s) => s.dex);
-      const pKey = (a: number, b: number) => (a <= b ? `${a}|${b}` : `${b}|${a}`);
-      return [pKey(d[0], d[1]), pKey(d[0], d[2]), pKey(d[1], d[2])];
-    };
-
-    const withinExposureCaps = (c: CuratedStage2Result, slot: TempoSlotKind, strictCaps: boolean): boolean => {
-      if (!c.trio.slots.every((s) => isVariantEligibleForSlot(s, slot))) return false;
+    const withinExposureCaps = (c: CuratedStage2Result, slot: TempoSlotKind, strictCaps: boolean, strictDexCaps: boolean = true): boolean => {
+      const eligibleAll =
+        slot === "SPICE"
+          ? c.trio.slots.every((s) => (isFeatSlot(s) && s.isMlSubCapFiller && !s.isAltMoveset) || isVariantEligibleForSlot(s, "SPICE"))
+          : c.trio.slots.every(
+              (s) =>
+                (isFeatSlot(s) || !s.isMlSubCapFiller) &&
+                !s.isSpiceTechMoveset &&
+                (!s.isLegacyUpgradeTarget || (slot === "BEST_OVERALL" && s.deltaEvVsStd >= 25.0)) &&
+                (!s.isAltMoveset || isVariantEligibleForSlot(s, "PACE"))
+            );
+      if (!eligibleAll) return false;
       const tk = trioKeyFn(c.trio);
       if (usedArchTrios.has(tk)) return false;
       if (globalUsedUnorderedTrios.has(tk)) return false;
+      if (slot !== "SPICE" && apexLosingKeys.has(resSlotKey(c.trio))) return false;
 
       const nonFeatOff = c.trio.slots.filter((s) => !isFeatSlot(s) && s.metaTier !== "STAPLE").length;
       const nonFeatSpice = c.trio.slots.filter((s) => !isFeatSlot(s) && s.metaTier === "SPICE").length;
@@ -1245,36 +1439,32 @@ export function selectCuratedSlotsAcrossArchetypes(
 
       for (const s of c.trio.slots) {
         if (isFeatSlot(s)) continue;
-        const cnt = globalSpeciesCounts.get(s.dex) || 0;
-        if (s.metaTier === "STAPLE") {
-          const cap = strictCaps ? 4 : 5;
-          if (cnt >= cap) return false;
-        } else {
-          const cap = strictCaps ? 2 : 3;
-          if (cnt >= cap) return false;
+        if (s.metaRank > nNorm || s.metaTier === "SPICE") {
+          const cnt = globalSpeciesCounts.get(s.dex) || 0;
+          if (cnt >= (strictCaps ? 2 : 3)) return false;
+        }
+        if (strictDexCaps) {
+          if ((archAllDexCounts.get(s.dex) || 0) >= 4) return false;
+          if (slot !== "SPICE" && (archCoreDexCounts.get(s.dex) || 0) >= 3) return false;
         }
       }
       return true;
     };
 
-    const passesPairAndStyleOverlap = (c: CuratedStage2Result, allowTwoWithStyle: boolean): boolean => {
-      // Per-archetype pair cap <= 2 cards per unordered 2-species pair
-      const s = c.trio.slots;
-      const pairs: Array<[number, number, boolean]> = [
-        [s[0].dex, s[1].dex, isFeatSlot(s[0]) && isFeatSlot(s[1])],
-        [s[0].dex, s[2].dex, isFeatSlot(s[0]) && isFeatSlot(s[2])],
-        [s[1].dex, s[2].dex, isFeatSlot(s[1]) && isFeatSlot(s[2])]
-      ];
-      for (const [d1, d2, bothFeat] of pairs) {
+    const passesPairAndStyleOverlap = (
+      c: CuratedStage2Result,
+      allowTwoWithStyle: boolean,
+      strictPairCaps: boolean = true
+    ): boolean => {
+      for (const [pk, bothFeat] of trioPairEntries(c.trio)) {
         if (bothFeat) continue;
-        const pk = d1 <= d2 ? `${d1}|${d2}` : `${d2}|${d1}`;
         if ((archPairCounts.get(pk) || 0) >= 2) return false;
+        if ((globalPairCounts.get(pk) || 0) >= (strictPairCaps ? 3 : 4)) return false;
       }
       for (let i = 0; i < lockedInArch.length; i++) {
         const prev = lockedInArch[i];
         const shared = c.trio.slots.filter((sl) => prev.trio.slots.some((p) => p.dex === sl.dex)).length;
         if (i === 0) {
-          // Best-vs-Style allows up to 2 shared (same or different lead)
           if (shared > 2) return false;
         } else {
           const styleCap = featSet.size >= 2 || allowTwoWithStyle ? 2 : 1;
@@ -1308,37 +1498,40 @@ export function selectCuratedSlotsAcrossArchetypes(
       lockedInArch.push(chosen);
       usedArchTrios.add(trioKeyFn(chosen.trio));
       globalUsedUnorderedTrios.add(trioKeyFn(chosen.trio));
-      for (const pk of trioPairKeys(chosen.trio)) {
+      for (const [pk, bothFeat] of trioPairEntries(chosen.trio)) {
+        if (bothFeat) continue;
         archPairCounts.set(pk, (archPairCounts.get(pk) || 0) + 1);
+        globalPairCounts.set(pk, (globalPairCounts.get(pk) || 0) + 1);
       }
       for (const s of chosen.trio.slots) {
         if (!isFeatSlot(s)) {
+          archAllDexCounts.set(s.dex, (archAllDexCounts.get(s.dex) || 0) + 1);
+          if (!isSpiceSlot) archCoreDexCounts.set(s.dex, (archCoreDexCounts.get(s.dex) || 0) + 1);
           globalSpeciesCounts.set(s.dex, (globalSpeciesCounts.get(s.dex) || 0) + 1);
           if (!isSpiceSlot && s.metaTier !== "STAPLE") archOffMetaCount++;
         }
       }
     };
 
-    // Slot 1: BEST_OVERALL (highest sFinal respecting global disjointness & standard slot tier rules)
-    const bestCands =
-      evaluatedPool.filter((c) => withinExposureCaps(c, "BEST_OVERALL", true))
-        .sort((a, b) => b.sFinal - a.sFinal)[0] ||
-      evaluatedPool.filter((c) => withinExposureCaps(c, "BEST_OVERALL", false))
-        .sort((a, b) => b.sFinal - a.sFinal)[0] ||
-      evaluatedPool.filter((c) => !globalUsedUnorderedTrios.has(trioKeyFn(c.trio)) && !usedArchTrios.has(trioKeyFn(c.trio)))
-        .sort((a, b) => b.sFinal - a.sFinal)[0] ||
-      [...evaluatedPool].sort((a, b) => b.sFinal - a.sFinal)[0];
+    const computeNaturalBadge = (c: CuratedStage2Result): string | undefined => {
+      const compBeat = 0.5 * c.trio.zBeat + 0.5 * c.psiBeat;
+      const compPace = 0.5 * c.trio.zPace + 0.5 * c.psiPace;
+      const compBulk = 0.5 * c.trio.zBulk + 0.5 * c.psiBulk;
+      const topTempoVal = Math.max(compBeat, compPace, compBulk);
+      if (topTempoVal < 0.65) return undefined;
+      return compPace === topTempoVal ? "⚡ Pace" : compBeat === topTempoVal ? "⚔️ Beatdown" : "🛡️ Bulk";
+    };
 
-    const compBeatBest = 0.5 * bestCands.trio.zBeat + 0.5 * bestCands.psiBeat;
-    const compPaceBest = 0.5 * bestCands.trio.zPace + 0.5 * bestCands.psiPace;
-    const compBulkBest = 0.5 * bestCands.trio.zBulk + 0.5 * bestCands.psiBulk;
-    const topTempoVal = Math.max(compBeatBest, compPaceBest, compBulkBest);
-    let naturalBadge: string | undefined;
-    if (topTempoVal >= 0.65) {
-      naturalBadge =
-        compPaceBest === topTempoVal ? "⚡ Pace" : compBeatBest === topTempoVal ? "⚔️ Beatdown" : "🛡️ Bulk";
-    }
-    const bestWinner: CuratedStage2Result = { ...bestCands, tempoBadge: naturalBadge };
+    const byBestDesc = (a: CuratedStage2Result, b: CuratedStage2Result) => b.sFinal - a.sFinal || b.simWinPct - a.simWinPct;
+    const bestCands =
+      evaluatedPool.filter((c) => c.simWinPct >= minViableWinPct && withinExposureCaps(c, "BEST_OVERALL", true) && passesPairAndStyleOverlap(c, true, true)).sort(byBestDesc)[0] ||
+      evaluatedPool.filter((c) => c.simWinPct >= minViableWinPct && withinExposureCaps(c, "BEST_OVERALL", false) && passesPairAndStyleOverlap(c, true, false)).sort(byBestDesc)[0] ||
+      evaluatedPool.filter((c) => withinExposureCaps(c, "BEST_OVERALL", true) && passesPairAndStyleOverlap(c, true, true)).sort(byBestDesc)[0] ||
+      evaluatedPool.filter((c) => withinExposureCaps(c, "BEST_OVERALL", false) && passesPairAndStyleOverlap(c, true, false)).sort(byBestDesc)[0] ||
+      evaluatedPool.filter((c) => !globalUsedUnorderedTrios.has(trioKeyFn(c.trio)) && !usedArchTrios.has(trioKeyFn(c.trio))).sort(byBestDesc)[0] ||
+      [...evaluatedPool].sort(byBestDesc)[0];
+
+    const bestWinner: CuratedStage2Result = { ...bestCands, tempoBadge: computeNaturalBadge(bestCands) };
     out.BEST_OVERALL = bestWinner;
     commitWinner(bestWinner, false);
 
@@ -1350,38 +1543,74 @@ export function selectCuratedSlotsAcrossArchetypes(
     ): CuratedStage2Result | null => {
       const rankScore = (e: CuratedStage2Result): number => scoreFn(e) - overlapPenaltyFn(e);
       const search = (
+        requireViable: boolean,
         strictCaps: boolean,
         allowTwoWithStyle: boolean,
+        strictPairCaps: boolean,
         applyFloor: boolean,
-        tempoFloor: number
+        tempoFloor: number,
+        capToBest: boolean
       ): CuratedStage2Result | undefined => {
         const list = evaluatedPool
           .filter(
             (c) =>
+              (!requireViable || c.simWinPct >= minViableWinPct) &&
+              (!capToBest || c.sFinal <= bestWinner.sFinal) &&
               (!applyFloor || c.sFinal >= floorEv) &&
               withinExposureCaps(c, slot, strictCaps) &&
-              passesPairAndStyleOverlap(c, allowTwoWithStyle) &&
+              passesPairAndStyleOverlap(c, allowTwoWithStyle, strictPairCaps) &&
               passesTempoFloor(c, slot, tempoFloor)
           )
-          .sort((a, b) => rankScore(b) - rankScore(a));
+          .sort((a, b) => rankScore(b) - rankScore(a) || b.simWinPct - a.simWinPct);
         return list[0];
       };
+      const searchStrictPairs = (requireViable: boolean): CuratedStage2Result | undefined =>
+        search(requireViable, true, false, true, true, 0.55, false) ||
+        search(requireViable, true, true, true, true, 0.55, false) ||
+        search(requireViable, true, false, true, true, 0.45, false) ||
+        search(requireViable, true, true, true, true, 0.45, false) ||
+        search(requireViable, true, true, true, false, 0.45, false) ||
+        search(requireViable, true, true, true, false, 0.0, false) ||
+        search(requireViable, false, true, true, false, 0.0, slot !== "SPICE") ||
+        search(requireViable, false, true, true, false, 0.0, false);
+
+      const searchRelaxedPairs = (requireViable: boolean): CuratedStage2Result | undefined =>
+        search(requireViable, false, true, false, false, 0.0, slot !== "SPICE") ||
+        search(requireViable, false, true, false, false, 0.0, false);
+
+      const hardCapSafe = (requireViable: boolean): CuratedStage2Result | undefined =>
+        [...evaluatedPool]
+          .filter(
+            (c) =>
+              (!requireViable || c.simWinPct >= minViableWinPct) &&
+              !usedArchTrios.has(trioKeyFn(c.trio)) &&
+              !globalUsedUnorderedTrios.has(trioKeyFn(c.trio)) &&
+              c.trio.slots.every(
+                (s) =>
+                  isFeatSlot(s) ||
+                  ((archAllDexCounts.get(s.dex) || 0) < 4 && (slot === "SPICE" || (archCoreDexCounts.get(s.dex) || 0) < 3))
+              ) &&
+              trioPairEntries(c.trio).every(
+                ([pk, bf]) => bf || ((archPairCounts.get(pk) || 0) < 2 && (globalPairCounts.get(pk) || 0) < 3)
+              )
+          )
+          .sort((a, b) => rankScore(b) - rankScore(a) || b.simWinPct - a.simWinPct)[0];
+
       const picked =
-        search(true, false, true, 0.55) ||
-        search(true, true, true, 0.55) ||
-        search(true, false, true, 0.45) ||
-        search(true, true, true, 0.45) ||
-        search(true, true, false, 0.45) ||
-        search(false, true, false, 0.0) ||
+        searchStrictPairs(true) ||
+        searchStrictPairs(false) ||
+        searchRelaxedPairs(true) ||
+        searchRelaxedPairs(false) ||
+        hardCapSafe(true) ||
+        hardCapSafe(false) ||
         [...evaluatedPool]
           .filter((c) => !usedArchTrios.has(trioKeyFn(c.trio)) && !globalUsedUnorderedTrios.has(trioKeyFn(c.trio)))
-          .sort((a, b) => rankScore(b) - rankScore(a))[0] ||
+          .sort((a, b) => rankScore(b) - rankScore(a) || b.simWinPct - a.simWinPct)[0] ||
         [...evaluatedPool]
           .filter((c) => !usedArchTrios.has(trioKeyFn(c.trio)))
-          .sort((a, b) => rankScore(b) - rankScore(a))[0];
+          .sort((a, b) => rankScore(b) - rankScore(a) || b.simWinPct - a.simWinPct)[0];
       if (!picked) return null;
-      const bounded = picked.sFinal > bestWinner.sFinal ? { ...picked, sFinal: bestWinner.sFinal } : picked;
-      const tagged = { ...bounded, tempoBadge: badge };
+      const tagged = { ...picked, tempoBadge: badge };
       commitWinner(tagged, slot === "SPICE");
       return tagged;
     };
@@ -1390,6 +1619,26 @@ export function selectCuratedSlotsAcrossArchetypes(
     out.BEATDOWN = pickCuratedSlot("BEATDOWN", "⚔️ Beatdown", (e) => e.sFinal + 20 * e.trio.zBeat + 15 * e.psiBeat, floorStandard);
     out.PACE = pickCuratedSlot("PACE", "⚡ Pace", (e) => e.sFinal + 20 * e.trio.zPace + 15 * e.psiPace, floorStandard);
     out.BULK = pickCuratedSlot("BULK", "🛡️ Bulk", (e) => e.sFinal + 20 * e.trio.zBulk + 15 * e.psiBulk, floorStandard);
+
+    // Ensure BEST_OVERALL is always the highest sFinal across #1..#4 without clamping any score
+    let topStyleSlot: "BEATDOWN" | "PACE" | "BULK" | null = null;
+    let topStyleRes: CuratedStage2Result | null = out.BEST_OVERALL;
+    for (const sk of ["BEATDOWN", "PACE", "BULK"] as const) {
+      const cand = out[sk];
+      if (!cand) continue;
+      if (!topStyleRes || cand.sFinal > topStyleRes.sFinal || (cand.sFinal === topStyleRes.sFinal && cand.simWinPct > topStyleRes.simWinPct)) {
+        topStyleSlot = sk;
+        topStyleRes = cand;
+      }
+    }
+    if (topStyleSlot && topStyleRes && out.BEST_OVERALL) {
+      const prevBest = out.BEST_OVERALL;
+      const styleBadge = topStyleSlot === "BEATDOWN" ? "⚔️ Beatdown" : topStyleSlot === "PACE" ? "⚡ Pace" : "🛡️ Bulk";
+      out.BEST_OVERALL = { ...topStyleRes, tempoBadge: computeNaturalBadge(topStyleRes) };
+      out[topStyleSlot] = { ...prevBest, tempoBadge: styleBadge };
+    }
+
+    const updatedBest = out.BEST_OVERALL || bestWinner;
     out.SPICE = pickCuratedSlot(
       "SPICE",
       "🌶️ Spice Core-Breaker",
@@ -1399,7 +1648,7 @@ export function selectCuratedSlotsAcrossArchetypes(
         const scbMean = (e.trio.slots[0].sCb + e.trio.slots[1].sCb + e.trio.slots[2].sCb) / 3;
         return e.sFinal + (offC === 2 ? 22 : 0) + techBonus + 0.08 * (scbMean - 500);
       },
-      Math.max(570, bestWinner.sFinal - 40)
+      Math.max(570, updatedBest.sFinal - 40)
     );
 
     results[arch] = out;

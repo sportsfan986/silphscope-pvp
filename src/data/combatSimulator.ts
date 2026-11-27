@@ -1,4 +1,4 @@
-import { type FastMove, type ChargedMove, type PokemonStats, type TeamMember, normalizeLeagueName, getTypeMultiplier, POKEMON_DATABASE, abbrMove5, resolveFastMove, calculateChargedDamage, computeEffectiveStatsForLeague, LIVE_RANKINGS_MAP, simulateTurnByTurnChargedCycle, SPECIES_FAST_MOVES_POOL, SPECIES_CHARGED_MOVES_POOL, formatMoveIdToDisplayName, buildChargedMoveFromName, applyRankingMovesToPokemonStats, resolveMegaPlusMove } from "./pokemonDb";
+import { type FastMove, type ChargedMove, type PokemonStats, type TeamMember, normalizeLeagueName, getLeagueCpCap, getTypeMultiplier, POKEMON_DATABASE, abbrMove5, resolveFastMove, calculateChargedDamage, computeEffectiveStatsForLeague, LIVE_RANKINGS_MAP, simulateTurnByTurnChargedCycle, SPECIES_FAST_MOVES_POOL, SPECIES_CHARGED_MOVES_POOL, formatMoveIdToDisplayName, buildChargedMoveFromName, applyRankingMovesToPokemonStats, resolveMegaPlusMove, stripShadowAndBattleFormSuffix } from "./pokemonDb";
 import type { PrecomputedTeam9x9State } from "./teamAndMetaEngine";
 
 let _canonicalizeMetaPokemonNameHook: ((rawName: string) => string) | null = null;
@@ -1139,16 +1139,22 @@ export function getAvailableMovePoolForPokemon(
     stats = applyRankingMovesToPokemonStats(input, normLeague, isShadow);
   }
 
-  const baseKey = stats.speciesId.toLowerCase().replace(/_shadow$/i, "");
+  const baseKey = stripShadowAndBattleFormSuffix(stats.speciesId);
   const shortBase = (stats.baseSpecies || baseKey.split("_")[0]).toLowerCase();
+  const cpCap = getLeagueCpCap(normLeague);
+  const parentLeagueKey = cpCap >= 10000 ? "MASTER LEAGUE" : cpCap === 2500 ? "ULTRA LEAGUE" : "GREAT LEAGUE";
   const map = LIVE_RANKINGS_MAP[normLeague];
-  const entry = map
-    ? isShadow
-      ? map.get(`${baseKey}_shadow`) || map.get(baseKey)
-      : map.get(baseKey) || map.get(`${baseKey}_shadow`)
-    : undefined;
+  const parentMap = LIVE_RANKINGS_MAP[parentLeagueKey];
+  const lookupEntry = (m?: typeof LIVE_RANKINGS_MAP[string]) =>
+    m
+      ? isShadow
+        ? m.get(`${baseKey}_shadow`) || m.get(baseKey) || m.get(`${shortBase}_shadow`)
+        : m.get(baseKey) || m.get(`${baseKey}_shadow`)
+      : undefined;
+  const entry = lookupEntry(map) || lookupEntry(parentMap);
 
   const poolFast =
+    SPECIES_FAST_MOVES_POOL[stats.speciesId.toLowerCase()] ||
     SPECIES_FAST_MOVES_POOL[baseKey] ||
     SPECIES_FAST_MOVES_POOL[shortBase] ||
     SPECIES_FAST_MOVES_POOL[stats.name.toLowerCase()] ||
@@ -1188,6 +1194,7 @@ export function getAvailableMovePoolForPokemon(
   }
 
   const poolCharged =
+    SPECIES_CHARGED_MOVES_POOL[stats.speciesId.toLowerCase()] ||
     SPECIES_CHARGED_MOVES_POOL[baseKey] ||
     SPECIES_CHARGED_MOVES_POOL[shortBase] ||
     SPECIES_CHARGED_MOVES_POOL[stats.name.toLowerCase()] ||

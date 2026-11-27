@@ -23,9 +23,22 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v9.33',
+    codename: 'Unclamped Cross-League Scoring, Stage 2 Alt Gate, Pair Diversity & Cold-Boot Open-League Fix',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Eliminates artificial Slot #2-#5 score clamping, enforces a strict +6.0 S_deep + >=simWinPct Stage 2 head-to-head alt-moveset veto with form-scoped alt retention, introduces post-loop two-pass shortlist diversity and <=2 arch / <=3 global pair caps across uncapped staples, tightens ABB/DUO typing boundaries, syncs canonical moveset/National Dex tables, and fixes offline open-league cold-boot resolution across TypeScript and Kotlin.',
+    icon: '🧭',
+    accentColor: '#38BDF8',
+    highlights: [
+      'Unclamped S_final & Moveset Immutability (tempoTurnSimEngine.ts, TempoTurnSimEngine.kt, teamAndMetaEngine.ts, TeamAndMetaEngine.kt): Promotes post-sim #1 Best Overall cleanly across #1-#4 without score clamping and preserves cur.trio.slots movesets end-to-end',
+      'Stage 2 Alt Veto, Shortlist Dex/Pair Diversity & Strict ABB/DUO Boundaries (tempoSynthesisEngine.ts, TempoSynthesisEngine.kt, tempoTurnSimEngine.ts, TempoTurnSimEngine.kt): Requires +6.0 S_deep and >=simWinPct on alt sets, keys alt retention by exact form name, and enforces <=2 arch / <=3 global pair caps + hardCapSafe fallback',
+      'Canonical Moveset/Dex Sync & Cold-Boot Open-League Fix (pokemonDb.ts, combatSimulator.ts, PokemonDatabase.kt, OverlayService.kt, TempoGoldenParityTest.kt): Syncs Blastoise/Cramorant/Ninetales/Mimikyu/Gyarados + National Dex maps and restricts isBattleFrontierLeagueStatic to battle_frontier entries (14/14 TS + 10/10 Kotlin tests passing)'
+    ]
+  },
+  {
     version: 'v9.32',
     codename: 'Dynamic Legacy Registry, Built Roster Ladder, Strict 15/15 DUO Neutrality & ELO Opponent Sim',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Eliminates league-ranking move overwrites via min-rank Gamemaster ingestion and dynamic eliteMoves/legacyMoves tracking, auto-integrates builtPokemonRoster ownership with a 3-tier legacy/spiceTech moveset ladder, enforces strict 15/15 unordered trio uniqueness + functional DUO safe-swap neutrality across ABC/ABB/DUO, and upgrades opponent rollout simulation with backline co-occurrence priors, ELO-modulated minimax rationality, and compact tactical playbook cues.',
     icon: '⚔️',

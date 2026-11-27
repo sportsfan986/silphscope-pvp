@@ -1,4 +1,4 @@
-import { type BuiltPokemonEntry, type FastMove, type TeamMember, type LeagueType, type OpponentObservedMovesInput, type TeamArchetype, type TempoSlotKind, type LeadPlaybookEntry, getPinnedShow6LimitedMetas, getEnabledShow6Leagues, getLimitedMetaSheetAliases, getLeagueCpCap, isMegaOrPrimalSpecies, hasMultipleMegas, isMegaAllowedInLeague, isBattleFrontierLeague, normalizeLeagueName, stripMegaOrPrimalToBaseName, resolveEffectiveMemberForLeague, resolveLeagueTempoConfig, synthesizeFallbackMegaRankings, type TeamPreset, type MetaPoolBrSnapshot, getTypeMultiplier, POKEMON_DATABASE, findPokemonByName, calculateChargedDamage, computeEffectiveStatsForLeague, LIVE_RANKINGS_MAP, DYNAMIC_SHADOW_ELIGIBLE_KEYS, isSpeciesShadowEligibleWeb, isDominatedSameTypeChargedPair, simulateTurnByTurnChargedCycle, buildChargedMoveFromName, resolveFastMove, abbrMove5, extractBaseSpeciesKey, getRecommendedMovesForPokemon, getLeagueTop3Template, resolveMegaPlusMove, registerPokemonDbEngineHooks } from "./pokemonDb";
+import { type BuiltPokemonEntry, type FastMove, type TeamMember, type LeagueType, type OpponentObservedMovesInput, type TeamArchetype, type TempoSlotKind, type LeadPlaybookEntry, getPinnedShow6LimitedMetas, getEnabledShow6Leagues, getLimitedMetaSheetAliases, getLeagueCpCap, isMegaOrPrimalSpecies, hasMultipleMegas, isMegaAllowedInLeague, isBattleFrontierLeague, normalizeLeagueName, stripMegaOrPrimalToBaseName, resolveEffectiveMemberForLeague, resolveLeagueTempoConfig, synthesizeFallbackMegaRankings, type TeamPreset, type MetaPoolBrSnapshot, getTypeMultiplier, POKEMON_DATABASE, findPokemonByName, calculateChargedDamage, computeEffectiveStatsForLeague, LIVE_RANKINGS_MAP, DYNAMIC_SHADOW_ELIGIBLE_KEYS, isSpeciesShadowEligibleWeb, isDominatedSameTypeChargedPair, isPoolDominatedOrIllegalAltChargedMove, simulateTurnByTurnChargedCycle, buildChargedMoveFromName, resolveFastMove, abbrMove5, extractBaseSpeciesKey, getRecommendedMovesForPokemon, getLeagueTop3Template, resolveMegaPlusMove, registerPokemonDbEngineHooks } from "./pokemonDb";
 import { type MatchupTierThresholds, getStoredMatchupTierThresholds, ALL_18_TYPES, resolveCombatPokemonForEngine, buildCombatantCacheKey, getAvailableMovePoolForPokemon, evaluateDiscreteShieldBattleRating, type PositionWeightedMatchupRatings, evaluatePositionWeightedBr, registerCombatSimulatorMetaHooks } from "./combatSimulator";
 import { getActiveCoachModel } from "./coachModelDefaults";
 import { type MetaTargetWeight, synthesizeStage1Shortlists } from "./tempoSynthesisEngine";
@@ -6072,12 +6072,20 @@ export function generateAntiMetaTeamOptions(
   };
 
   const optimizeTeamOptionMovesets = (option: AntiMetaTeamOption): AntiMetaTeamOption => {
-    const baseEvals: [SlotCandidateEval, SlotCandidateEval, SlotCandidateEval] = [
-      slotEvalCache.get(option.pokemon[0].name.toLowerCase())!,
-      slotEvalCache.get(option.pokemon[1].name.toLowerCase())!,
-      slotEvalCache.get(option.pokemon[2].name.toLowerCase())!
-    ];
-    if (!baseEvals[0] || !baseEvals[1] || !baseEvals[2]) return option;
+    const e0 = slotEvalCache.get(option.pokemon[0].name.toLowerCase());
+    const e1 = slotEvalCache.get(option.pokemon[1].name.toLowerCase());
+    const e2 = slotEvalCache.get(option.pokemon[2].name.toLowerCase());
+    if (
+      !e0 ||
+      !e1 ||
+      !e2 ||
+      e0.member.name.toLowerCase() !== option.pokemon[0].name.toLowerCase() ||
+      e1.member.name.toLowerCase() !== option.pokemon[1].name.toLowerCase() ||
+      e2.member.name.toLowerCase() !== option.pokemon[2].name.toLowerCase()
+    ) {
+      return option;
+    }
+    const baseEvals: [SlotCandidateEval, SlotCandidateEval, SlotCandidateEval] = [e0, e1, e2];
 
     const currentEvals: [SlotCandidateEval, SlotCandidateEval, SlotCandidateEval] = [
       baseEvals[0],
@@ -6091,6 +6099,7 @@ export function generateAntiMetaTeamOptions(
         : option.archetype === "DUO"
         ? ["Core 1 (Lead)", "Pivot (Safe Swap)", "Core 2 (Co-Core)"]
         : ["Lead", "Safe Swap", "Closer"];
+    const lgCpCap = getLeagueCpCap(normLeague);
 
     for (let slotIdx = 0; slotIdx < 3; slotIdx++) {
       const stdEval = baseEvals[slotIdx];
@@ -6101,9 +6110,10 @@ export function generateAntiMetaTeamOptions(
         .slice(0, 2);
       if (fastPool.length === 0) fastPool.push(stdEval.member.fastMove);
 
-      const chargedPool = pool.chargedMoves
-        .map((c) => c.name.trim())
-        .filter((c) => c && c.toLowerCase() !== "struggle" && c.toLowerCase() !== "frustration")
+      const rawChargedNames = pool.chargedMoves.map((c) => c.name.trim()).filter(Boolean);
+      const stdChargedPair = [stdEval.member.chargedMove1, stdEval.member.chargedMove2];
+      const chargedPool = rawChargedNames
+        .filter((c) => !isPoolDominatedOrIllegalAltChargedMove(c, rawChargedNames, stdChargedPair, stdEval.types, lgCpCap))
         .slice(0, 4);
       if (chargedPool.length === 0) {
         chargedPool.push(stdEval.member.chargedMove1, stdEval.member.chargedMove2);
@@ -6142,8 +6152,17 @@ export function generateAntiMetaTeamOptions(
       );
       let bestScore = baselineTeam.compositeAntiMetaScore;
 
+      const stdLow1 = stdEval.member.chargedMove1.toLowerCase();
+      const stdLow2 = stdEval.member.chargedMove2.toLowerCase();
       for (const fMove of fastPool) {
+        const fastChanged = fMove.toLowerCase() !== stdEval.member.fastMove.toLowerCase();
         for (const [c1, c2] of chargedPairs) {
+          const c1InStd = c1.toLowerCase() === stdLow1 || c1.toLowerCase() === stdLow2;
+          const c2InStd = c2.toLowerCase() === stdLow1 || c2.toLowerCase() === stdLow2;
+          const chargedDiffCount = (c1InStd ? 0 : 1) + (c2InStd ? 0 : 1);
+          if (fastChanged && chargedDiffCount > 0) continue;
+          if (chargedDiffCount > 1) continue;
+
           const candEval = getOrComputeMovesetVariantEval(stdEval, fMove, c1, c2);
           if (candEval === stdEval) continue;
 
@@ -6170,8 +6189,7 @@ export function generateAntiMetaTeamOptions(
           const roleAdj = isSameTypePair && slotIdx === 1 && hasDualTypeOption ? -1.2 : 0;
           const effectiveTrialScore = trialTeam.compositeAntiMetaScore + roleAdj;
 
-          // Prefer alternate moveset if it improves composite anti-meta score by >= 0.4
-          if (effectiveTrialScore > bestScore + 0.4) {
+          if (effectiveTrialScore > bestScore + 6.0) {
             bestScore = effectiveTrialScore;
             bestSlotEval = candEval;
           }
@@ -6315,14 +6333,28 @@ export function generateAntiMetaTeamOptions(
         activeUserElo: resolvedUserElo ?? 2200,
         archetypes: ["ABC", "ABB", "DUO"],
         candidatePoolLimit: 96,
-        shortlistPerSlot: 8,
+        shortlistPerSlot: 12,
         builtRoster: tempoOptions?.builtRoster,
         coachBacklinePriors: coachBackPriors
       });
 
+      const nodeSlotEvalCache = new Map<string, SlotCandidateEval>();
       const getEvalForNode = (node: { name: string; baseKey?: string; types: string[]; member: TeamMember }): SlotCandidateEval => {
-        const cacheK = node.name.toLowerCase();
-        let baseEv = slotEvalCache.get(cacheK);
+        const ivTag = node.member.ivs || "";
+        const cacheK = `${node.name.toLowerCase()}|${node.member.cp}|${ivTag}`;
+        let baseEv = nodeSlotEvalCache.get(cacheK);
+        if (!baseEv) {
+          const legacyEv = slotEvalCache.get(node.name.toLowerCase());
+          if (
+            legacyEv &&
+            legacyEv.member.name.toLowerCase() === node.name.toLowerCase() &&
+            legacyEv.member.cp === node.member.cp &&
+            (legacyEv.member.ivs || "") === ivTag
+          ) {
+            baseEv = legacyEv;
+            nodeSlotEvalCache.set(cacheK, baseEv);
+          }
+        }
         if (!baseEv) {
           const wList: string[] = [];
           const dwList: string[] = [];
@@ -6350,13 +6382,15 @@ export function generateAntiMetaTeamOptions(
             rList,
             node.types
           );
-          slotEvalCache.set(cacheK, baseEv);
+          nodeSlotEvalCache.set(cacheK, baseEv);
         }
         return getOrComputeMovesetVariantEval(baseEv, node.member.fastMove, node.member.chargedMove1, node.member.chargedMove2);
       };
       const crossSelected = selectCuratedSlotsAcrossArchetypes(s1.shortlistsByArchAndSlot, s1.coreDist, oppPriors, {
         featuredPokemon: fixedNames,
         isMasterLeague: tempoCfg.cpCap >= 10000,
+        poolNodes: s1.pool,
+        metaTargets,
         computeStaticCoreBr: (trio) => {
           const e0 = getEvalForNode(trio.slots[0]);
           const e1 = getEvalForNode(trio.slots[1]);
@@ -6381,10 +6415,21 @@ export function generateAntiMetaTeamOptions(
             : arch === "DUO"
             ? ["Core 1", "Pivot", "Core 2"]
             : ["Lead A", "Safe Swap B", "Closer C"];
-        for (let idx = 0; idx < slotOrder.length; idx++) {
-          const slotKind = slotOrder[idx];
-          const cur = selected?.[slotKind];
-          if (!cur) continue;
+        const orderedEntries: Array<{ slotKind: TempoSlotKind; cur: NonNullable<typeof selected[TempoSlotKind]> }> = [];
+        if (selected?.BEST_OVERALL) {
+          orderedEntries.push({ slotKind: "BEST_OVERALL", cur: selected.BEST_OVERALL });
+        }
+        const styleEntries = (["BEATDOWN", "PACE", "BULK"] as const)
+          .map((sk) => ({ slotKind: sk as TempoSlotKind, cur: selected?.[sk] }))
+          .filter((x): x is { slotKind: TempoSlotKind; cur: NonNullable<typeof selected[TempoSlotKind]> } => Boolean(x.cur))
+          .sort((a, b) => b.cur.sFinal - a.cur.sFinal || b.cur.simWinPct - a.cur.simWinPct);
+        orderedEntries.push(...styleEntries);
+        if (selected?.SPICE) {
+          orderedEntries.push({ slotKind: "SPICE", cur: selected.SPICE });
+        }
+
+        for (let idx = 0; idx < orderedEntries.length; idx++) {
+          const { slotKind, cur } = orderedEntries[idx];
           const e0 = getEvalForNode(cur.trio.slots[0]);
           const e1 = getEvalForNode(cur.trio.slots[1]);
           const e2 = getEvalForNode(cur.trio.slots[2]);
@@ -6423,9 +6468,15 @@ export function generateAntiMetaTeamOptions(
             altMovesetSlots
           );
           const builtMembers: [TeamMember, TeamMember, TeamMember] = [
-            cur.trio.slots[0]?.builtPokemonId ? { ...built.pokemon[0], builtPokemonId: cur.trio.slots[0].builtPokemonId } : built.pokemon[0],
-            cur.trio.slots[1]?.builtPokemonId ? { ...built.pokemon[1], builtPokemonId: cur.trio.slots[1].builtPokemonId } : built.pokemon[1],
-            cur.trio.slots[2]?.builtPokemonId ? { ...built.pokemon[2], builtPokemonId: cur.trio.slots[2].builtPokemonId } : built.pokemon[2]
+            cur.trio.slots[0].builtPokemonId
+              ? { ...cur.trio.slots[0].member, builtPokemonId: cur.trio.slots[0].builtPokemonId }
+              : { ...cur.trio.slots[0].member },
+            cur.trio.slots[1].builtPokemonId
+              ? { ...cur.trio.slots[1].member, builtPokemonId: cur.trio.slots[1].builtPokemonId }
+              : { ...cur.trio.slots[1].member },
+            cur.trio.slots[2].builtPokemonId
+              ? { ...cur.trio.slots[2].member, builtPokemonId: cur.trio.slots[2].builtPokemonId }
+              : { ...cur.trio.slots[2].member }
           ];
           renderedTrioSigs.add(unorderedSigForTeam(builtMembers));
           mapped.push({

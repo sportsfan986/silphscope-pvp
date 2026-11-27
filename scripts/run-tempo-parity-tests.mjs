@@ -181,12 +181,14 @@ try {
   assert.equal(engine.rollout3v3ZeroGc([grLead, lv50, lv50], [lv50, lv50, lv50], "HIT_AND_RUN", 1).rating, 0, "Groudon lacks self-debuff nuke for HIT_AND_RUN");
   assert.ok(engine.rollout3v3ZeroGc([zacLead, lv50, lv50], [lv50, lv50, lv50], "HIT_AND_RUN", 1).rating > 0, "Zacian w/ Close Combat must be eligible for HIT_AND_RUN");
 
-  // 11. v9.31 Calibrated sFinal Monotonicity (Slot 1 >= Slots 2..5) & Sim Win % & Tactical Cues
+  // 11. v9.31-v9.33 Calibrated sFinal Monotonicity (Slot 1 >= Slots 2..4; #5 Spice unclamped) & Sim Win % & Tactical Cues
   for (const res of [mlPro, glPro]) {
     for (const archList of [res.top5AbcTeams, res.top5AbbTeams, res.top5DuoTeams]) {
       const topBr = archList[0].machineAggBr;
       for (const item of archList) {
-        assert.ok(topBr >= item.machineAggBr, `Best Overall BR (${topBr}) must be >= ${item.tempoSlot} (${item.machineAggBr})`);
+        if (item.tempoSlot !== "SPICE") {
+          assert.ok(topBr >= item.machineAggBr, `Best Overall BR (${topBr}) must be >= ${item.tempoSlot} (${item.machineAggBr})`);
+        }
         assert.ok(item.simWinPct > 0 && item.simWinPct < 100, `Expected valid simWinPct on ${item.id}, got ${item.simWinPct}`);
         if (item.leadPlaybook) {
           for (const pb of item.leadPlaybook) {
@@ -307,7 +309,140 @@ try {
     }
   }
 
-  console.log("[PASS] All 13 TypeScript Tempo Golden Parity vectors passed!");
+  // 14. v9.33 Cross-League Polish: Unclamped Sort, Slot Immutability, Canonical Movesets, Pair Diversity & Triple-Weak ABB/DUO Gates
+  const ulPro = engine.generateAntiMetaTeamOptions("ULTRA LEAGUE", [], [], undefined, null, 2200, { isProOrVip: true });
+  assert.equal(engine.getCanonicalDex("Morpeko"), 877, "Morpeko must normalize to dex 877");
+  assert.equal(engine.getCanonicalDex("Morpeko (Full Belly)"), 877, "Morpeko (Full Belly) must normalize to dex 877");
+
+  const blastoiseRec = engine.getRecommendedMovesForPokemon("Blastoise", "GREAT LEAGUE");
+  assert.ok(blastoiseRec && blastoiseRec.fastMove === "Rollout", `Blastoise must default to Rollout, got ${blastoiseRec?.fastMove}`);
+  const cramorantRec = engine.getRecommendedMovesForPokemon("Cramorant", "GREAT LEAGUE");
+  assert.ok(cramorantRec && cramorantRec.fastMove === "Wing Attack", `Cramorant must default to Wing Attack, got ${cramorantRec?.fastMove}`);
+  const sNineRec = engine.getRecommendedMovesForPokemon("Shadow Ninetales", "GREAT LEAGUE");
+  assert.ok(
+    sNineRec && sNineRec.fastMove === "Fire Spin" && [sNineRec.chargedMove1, sNineRec.chargedMove2].includes("Weather Ball (Fire)"),
+    `Shadow Ninetales must default to Fire Spin + Weather Ball (Fire), got ${sNineRec?.fastMove} + ${sNineRec?.chargedMove1}/${sNineRec?.chargedMove2}`
+  );
+  const mimikyuPool = engine.getAvailableMovePoolForPokemon("Mimikyu", "GREAT LEAGUE");
+  assert.ok(
+    !mimikyuPool.chargedMoves.some((m) => m.name.toLowerCase() === "thunder"),
+    "Mimikyu move pool must not include illegal Thunder"
+  );
+
+  for (const [lgName, resObj] of [["MASTER LEAGUE", mlPro], ["ULTRA LEAGUE", ulPro], ["GREAT LEAGUE", glPro]]) {
+    const isMl = lgName === "MASTER LEAGUE";
+    const globalPairCounts = new Map();
+    const minWin = isMl ? 50.0 : 48.0;
+    const all15 = [...resObj.top5AbcTeams, ...resObj.top5AbbTeams, ...resObj.top5DuoTeams];
+    const unorderedSigs = new Set(all15.map((c) => c.pokemon.map((p) => engine.getCanonicalDex(p.name)).sort((a, b) => a - b).join(",")));
+    assert.equal(unorderedSigs.size, all15.length, `${lgName}: all emitted trios must be unique across archetypes`);
+
+    for (const archList of [resObj.top5AbcTeams, resObj.top5AbbTeams, resObj.top5DuoTeams]) {
+      const coreCards = archList.slice(0, Math.min(4, archList.length)).filter((c) => c.tempoSlot !== "SPICE");
+      for (let i = 1; i < coreCards.length; i++) {
+        assert.ok(
+          coreCards[i - 1].machineAggBr >= coreCards[i].machineAggBr,
+          `${lgName} ${coreCards[i].archetype} #${i} (${coreCards[i - 1].machineAggBr}) must be >= #${i + 1} (${coreCards[i].machineAggBr})`
+        );
+      }
+      if (archList.length >= 4) {
+        const distinctScores = new Set(archList.map((c) => c.machineAggBr));
+        assert.ok(distinctScores.size >= 2, `${lgName} ${archList[0].archetype} scores must not clamp all cards to one value (${[...distinctScores].join(",")})`);
+      }
+
+      const archCoreDexCounts = new Map();
+      const archAllDexCounts = new Map();
+      const archPairCounts = new Map();
+      for (const card of archList) {
+        const isCore = card.tempoSlot !== "SPICE";
+        if (isCore) {
+          assert.ok(card.simWinPct >= minWin, `${lgName} ${card.id} simWinPct (${card.simWinPct}%) must be >= ${minWin}%`);
+        }
+        const dexs = card.pokemon.map((p) => engine.getCanonicalDex(p.name));
+        for (let idx = 0; idx < 3; idx++) {
+          const d = dexs[idx];
+          const nextAll = (archAllDexCounts.get(d) || 0) + 1;
+          archAllDexCounts.set(d, nextAll);
+          assert.ok(nextAll <= 4, `${lgName} ${card.archetype} dex ${d} appeared ${nextAll} times across #1-#5 (max 4)`);
+          if (isCore) {
+            const nextCore = (archCoreDexCounts.get(d) || 0) + 1;
+            archCoreDexCounts.set(d, nextCore);
+            assert.ok(nextCore <= 3, `${lgName} ${card.archetype} dex ${d} appeared ${nextCore} times across #1-#4 (max 3)`);
+            if (isMl) {
+              assert.notEqual(card.pokemon[idx].name, "Palkia", "Open ML #1-#4 must prefer Palkia (Origin) over base Palkia");
+              assert.ok(
+                card.pokemon[idx].name !== "Gyarados" && card.pokemon[idx].name !== "Swampert",
+                `Open ML #1-#4 must exclude non-Mega sub-cap filler (${card.pokemon[idx].name})`
+              );
+            }
+          }
+          const altInfo = card.altMovesetSlots?.[idx];
+          if (altInfo) {
+            assert.equal(card.pokemon[idx].name, altInfo.pokemonName, `${lgName} ${card.id} slot ${idx} species/alt mismatch`);
+            if (isMl) {
+              assert.ok(
+                card.pokemon[idx].chargedMove1.toLowerCase() !== "return" && card.pokemon[idx].chargedMove2.toLowerCase() !== "return",
+                `${lgName} ${card.id} must never emit Return`
+              );
+            }
+          }
+        }
+        for (const [i, j] of [[0, 1], [0, 2], [1, 2]]) {
+          const pk = dexs[i] <= dexs[j] ? `${dexs[i]}|${dexs[j]}` : `${dexs[j]}|${dexs[i]}`;
+          const nextA = (archPairCounts.get(pk) || 0) + 1;
+          archPairCounts.set(pk, nextA);
+          assert.ok(nextA <= 2, `${lgName} ${card.archetype} pair ${pk} exceeded 2 (${nextA})`);
+          const nextG = (globalPairCounts.get(pk) || 0) + 1;
+          globalPairCounts.set(pk, nextG);
+          assert.ok(nextG <= 3, `${lgName} global pair ${pk} exceeded 3 (${nextG})`);
+        }
+      }
+    }
+  }
+
+  // Verify ABB triple-weakness block (Ampharos + Tinkaton + Melmetal) and DUO shared-type Pivot block (Politoed + Tinkaton + Florges)
+  const glTargets = glPro.top25MetaNames.map((name, idx) => ({
+    name,
+    weight: 1 / glPro.top25MetaNames.length,
+    roleLeadWeight: 1 / glPro.top25MetaNames.length,
+    roleSwapWeight: 1 / glPro.top25MetaNames.length,
+    roleCloserWeight: 1 / glPro.top25MetaNames.length,
+    rank: idx + 1
+  }));
+  const glCheckPool = engine.buildStage1CandidatePool({
+    league: "GREAT LEAGUE",
+    isProOrVip: false,
+    featuredPokemon: ["Ampharos", "Tinkaton", "Melmetal"],
+    metaTargets: glTargets
+  });
+  const amphNode = glCheckPool.nodes.find((n) => n.name === "Ampharos");
+  const tinkNode = glCheckPool.nodes.find((n) => n.name === "Tinkaton");
+  const melmNode = glCheckPool.nodes.find((n) => n.name === "Melmetal");
+  if (amphNode && tinkNode && melmNode) {
+    assert.equal(engine.isValidAbbStructure(amphNode, tinkNode, melmNode, glTargets), false, "ABB must reject triple-Ground-weak Ampharos + Tinkaton + Melmetal");
+  }
+  const ulTargets = ulPro.top25MetaNames.map((name, idx) => ({
+    name,
+    weight: 1 / ulPro.top25MetaNames.length,
+    roleLeadWeight: 1 / ulPro.top25MetaNames.length,
+    roleSwapWeight: 1 / ulPro.top25MetaNames.length,
+    roleCloserWeight: 1 / ulPro.top25MetaNames.length,
+    rank: idx + 1
+  }));
+  const ulCheckPool = engine.buildStage1CandidatePool({
+    league: "ULTRA LEAGUE",
+    isProOrVip: false,
+    featuredPokemon: ["Politoed", "Tinkaton", "Florges"],
+    metaTargets: ulTargets
+  });
+  const poliNode = ulCheckPool.nodes.find((n) => n.name === "Politoed");
+  const tinkUlNode = ulCheckPool.nodes.find((n) => n.name === "Tinkaton");
+  const florgesNode = ulCheckPool.nodes.find((n) => n.name === "Florges");
+  if (poliNode && tinkUlNode && florgesNode) {
+    assert.equal(engine.isValidDuoStructure(poliNode, tinkUlNode, florgesNode, ulTargets, false), false, "DUO must reject shared-Fairy Politoed / Tinkaton / Florges");
+  }
+
+  console.log("[PASS] All 14 TypeScript Tempo Golden Parity vectors passed!");
 } finally {
   if (fs.existsSync(outBundle)) fs.unlinkSync(outBundle);
 }

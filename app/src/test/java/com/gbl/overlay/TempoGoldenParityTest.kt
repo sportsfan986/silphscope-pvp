@@ -160,7 +160,9 @@ class TempoGoldenParityTest {
             for (archList in listOf(builderRes.top5AbcTeams, builderRes.top5AbbTeams, builderRes.top5DuoTeams)) {
                 val topBr = archList[0].machineAggBr
                 for (opt in archList) {
-                    assertTrue("Best Overall BR ($topBr) must be >= ${opt.tempoSlot} (${opt.machineAggBr})", topBr >= opt.machineAggBr)
+                    if (opt.tempoSlot != "SPICE") {
+                        assertTrue("Best Overall BR ($topBr) must be >= ${opt.tempoSlot} (${opt.machineAggBr})", topBr >= opt.machineAggBr)
+                    }
                     val swp = opt.simWinPct ?: 0.0
                     assertTrue("Expected valid simWinPct on ${opt.id}, got $swp", swp > 0.0 && swp < 100.0)
                 }
@@ -327,5 +329,127 @@ class TempoGoldenParityTest {
         assertEquals("Primarina lacks self-debuff nuke for HIT_AND_RUN", 0, TempoTurnSimEngine.rollout3v3ZeroGc(arrayOf(prim, baseOpp, baseOpp), arrayOf(baseOpp, baseOpp, baseOpp), "HIT_AND_RUN", 1).rating)
         assertEquals("Groudon lacks self-debuff nuke for HIT_AND_RUN", 0, TempoTurnSimEngine.rollout3v3ZeroGc(arrayOf(groudon, baseOpp, baseOpp), arrayOf(baseOpp, baseOpp, baseOpp), "HIT_AND_RUN", 1).rating)
         assertTrue("Zacian w/ Close Combat must qualify for HIT_AND_RUN", TempoTurnSimEngine.rollout3v3ZeroGc(arrayOf(zacian, baseOpp, baseOpp), arrayOf(baseOpp, baseOpp, baseOpp), "HIT_AND_RUN", 1).rating > 0)
+    }
+
+    @Test
+    fun testV933CrossLeagueUnclampedCanonicalMovesetsAndPairDiversity() {
+        assertEquals("Morpeko must normalize to dex 877", 877, TempoSynthesisEngine.getCanonicalDex("Morpeko", null))
+        assertEquals("Morpeko (Full Belly) must normalize to dex 877", 877, TempoSynthesisEngine.getCanonicalDex("Morpeko (Full Belly)", null))
+
+        val blastoiseRec = OverlayService.resolveRecommendedMovesForSpecies("Blastoise", "GREAT LEAGUE")
+        assertEquals("Blastoise must default to Rollout", "Rollout", blastoiseRec?.defaultFastMove)
+        val cramorantRec = OverlayService.resolveRecommendedMovesForSpecies("Cramorant", "GREAT LEAGUE")
+        assertEquals("Cramorant must default to Wing Attack", "Wing Attack", cramorantRec?.defaultFastMove)
+        val sNineRec = OverlayService.resolveRecommendedMovesForSpecies("Shadow Ninetales", "GREAT LEAGUE")
+        assertEquals("Shadow Ninetales must default to Fire Spin", "Fire Spin", sNineRec?.defaultFastMove)
+        assertTrue(
+            "Shadow Ninetales must include Weather Ball (Fire)",
+            sNineRec != null && (sNineRec.chargedMove1 == "Weather Ball (Fire)" || sNineRec.chargedMove2 == "Weather Ball (Fire)")
+        )
+        val mimikyuCharged = OverlayService.getAvailableMovePoolForSpeciesStatic("Mimikyu", "GREAT LEAGUE").second
+        assertTrue("Mimikyu pool must not contain illegal Thunder", mimikyuCharged.none { it.equals("Thunder", true) })
+
+        val mlPro = OverlayService.generateAntiMetaTeamOptionsStatic("MASTER LEAGUE", emptyList(), maxTeamsPerArchetype = 5, allowAltMovesets = true)
+        val ulPro = OverlayService.generateAntiMetaTeamOptionsStatic("ULTRA LEAGUE", emptyList(), maxTeamsPerArchetype = 5, allowAltMovesets = true)
+        val glPro = OverlayService.generateAntiMetaTeamOptionsStatic("GREAT LEAGUE", emptyList(), maxTeamsPerArchetype = 5, allowAltMovesets = true)
+
+        for ((lgName, resObj) in listOf("MASTER LEAGUE" to mlPro, "ULTRA LEAGUE" to ulPro, "GREAT LEAGUE" to glPro)) {
+            val isMl = lgName == "MASTER LEAGUE"
+            val minWin = if (isMl) 50.0 else 48.0
+            val globalPairCounts = HashMap<String, Int>()
+            val all15 = resObj.top5AbcTeams + resObj.top5AbbTeams + resObj.top5DuoTeams
+            val unordered = all15.map { c -> c.pokemon.map { TempoSynthesisEngine.getCanonicalDex(it.name, null) }.sorted().joinToString(",") }.toSet()
+            assertEquals("$lgName: all emitted trios must be unique across archetypes", all15.size, unordered.size)
+
+            for (archList in listOf(resObj.top5AbcTeams, resObj.top5AbbTeams, resObj.top5DuoTeams)) {
+                val coreCards = archList.take(4).filter { it.tempoSlot != "SPICE" }
+                for (i in 1 until coreCards.size) {
+                    assertTrue(
+                        "$lgName ${coreCards[i].archetype} #${i} (${coreCards[i - 1].machineAggBr}) must be >= #${i + 1} (${coreCards[i].machineAggBr})",
+                        coreCards[i - 1].machineAggBr >= coreCards[i].machineAggBr
+                    )
+                }
+                if (archList.size >= 4) {
+                    val distinctScores = archList.map { it.machineAggBr }.toSet()
+                    assertTrue("$lgName ${archList[0].archetype} scores must not clamp all cards to one value", distinctScores.size >= 2)
+                }
+                val archCoreDexCounts = HashMap<Int, Int>()
+                val archAllDexCounts = HashMap<Int, Int>()
+                val archPairCounts = HashMap<String, Int>()
+                for (card in archList) {
+                    val isCore = card.tempoSlot != "SPICE"
+                    if (isCore) {
+                        val swp = card.simWinPct ?: 0.0
+                        assertTrue("$lgName ${card.id} simWinPct ($swp%) must be >= $minWin%", swp >= minWin)
+                    }
+                    val dexs = card.pokemon.map { TempoSynthesisEngine.getCanonicalDex(it.name, null) }
+                    for (idx in 0..2) {
+                        val d = dexs[idx]
+                        val nextAll = (archAllDexCounts[d] ?: 0) + 1
+                        archAllDexCounts[d] = nextAll
+                        assertTrue("$lgName ${card.archetype} dex $d appeared $nextAll times in #1-#5 (max 4)", nextAll <= 4)
+                        if (isCore) {
+                            val nextCore = (archCoreDexCounts[d] ?: 0) + 1
+                            archCoreDexCounts[d] = nextCore
+                            assertTrue("$lgName ${card.archetype} dex $d appeared $nextCore times in #1-#4 (max 3)", nextCore <= 3)
+                            if (isMl) {
+                                assertTrue("Open ML #1-#4 must prefer Palkia (Origin) over base Palkia", card.pokemon[idx].name != "Palkia")
+                                assertTrue(
+                                    "Open ML #1-#4 must exclude non-Mega sub-cap filler (${card.pokemon[idx].name})",
+                                    !card.pokemon[idx].name.equals("Gyarados", true) && !card.pokemon[idx].name.equals("Swampert", true)
+                                )
+                            }
+                        }
+                        val altInfo = card.altMovesetSlots.getOrNull(idx)
+                        if (altInfo != null) {
+                            assertEquals("$lgName ${card.id} slot $idx name mismatch", card.pokemon[idx].name, altInfo.pokemonName)
+                            if (isMl) {
+                                assertTrue(
+                                    "$lgName ${card.id} must never emit Return",
+                                    !card.pokemon[idx].chargedMove1.equals("Return", true) && !card.pokemon[idx].chargedMove2.equals("Return", true)
+                                )
+                            }
+                        }
+                    }
+                    for ((i, j) in listOf(0 to 1, 0 to 2, 1 to 2)) {
+                        val pk = if (dexs[i] <= dexs[j]) "${dexs[i]}|${dexs[j]}" else "${dexs[j]}|${dexs[i]}"
+                        val nextA = (archPairCounts[pk] ?: 0) + 1
+                        archPairCounts[pk] = nextA
+                        assertTrue("$lgName ${card.archetype} pair $pk exceeded 2 ($nextA)", nextA <= 2)
+                        val nextG = (globalPairCounts[pk] ?: 0) + 1
+                        globalPairCounts[pk] = nextG
+                        assertTrue("$lgName global pair $pk exceeded 3 ($nextG)", nextG <= 3)
+                    }
+                }
+            }
+        }
+
+        val glTargets = glPro.top25MetaNames.mapIndexed { idx, name ->
+            val w = 1.0 / glPro.top25MetaNames.size.coerceAtLeast(1)
+            TempoSynthesisEngine.MetaTargetWeight(name, w, w, w, w, idx + 1)
+        }
+        val (glPoolNodes, _, _) = TempoSynthesisEngine.buildStage1CandidatePool(
+            TempoSynthesisEngine.Stage1SynthesisInput("GREAT LEAGUE", false, false, listOf("Ampharos", "Tinkaton", "Melmetal"), glTargets)
+        )
+        val amphNode = glPoolNodes.firstOrNull { it.name == "Ampharos" }
+        val tinkNode = glPoolNodes.firstOrNull { it.name == "Tinkaton" }
+        val melmNode = glPoolNodes.firstOrNull { it.name == "Melmetal" }
+        if (amphNode != null && tinkNode != null && melmNode != null) {
+            assertTrue("ABB must reject triple-Ground-weak Ampharos + Tinkaton + Melmetal", !TempoSynthesisEngine.isValidAbbStructure(amphNode, tinkNode, melmNode, glTargets))
+        }
+
+        val ulTargets = ulPro.top25MetaNames.mapIndexed { idx, name ->
+            val w = 1.0 / ulPro.top25MetaNames.size.coerceAtLeast(1)
+            TempoSynthesisEngine.MetaTargetWeight(name, w, w, w, w, idx + 1)
+        }
+        val (ulPoolNodes, _, _) = TempoSynthesisEngine.buildStage1CandidatePool(
+            TempoSynthesisEngine.Stage1SynthesisInput("ULTRA LEAGUE", false, false, listOf("Politoed", "Tinkaton", "Florges"), ulTargets)
+        )
+        val poliNode = ulPoolNodes.firstOrNull { it.name == "Politoed" }
+        val tinkUlNode = ulPoolNodes.firstOrNull { it.name == "Tinkaton" }
+        val florgesNode = ulPoolNodes.firstOrNull { it.name == "Florges" }
+        if (poliNode != null && tinkUlNode != null && florgesNode != null) {
+            assertTrue("DUO must reject shared-Fairy Politoed / Tinkaton / Florges", !TempoSynthesisEngine.isValidDuoStructure(poliNode, tinkUlNode, florgesNode, ulTargets, false))
+        }
     }
 }

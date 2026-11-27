@@ -29,7 +29,9 @@ import {
   getRecommendedMovesForPokemon,
   getTypeMultiplier,
   isMegaOrPrimalSpecies,
+  isPoolDominatedOrIllegalAltChargedMove,
   isSpeciesLegacyOrSpecialMove,
+  lookupPokemonDex,
   normalizeLeagueName,
   resolveChargedMove,
   resolveEffectiveChargedMovePower,
@@ -83,6 +85,8 @@ export interface Stage1CandidateNode {
   maxCounterFlipGain: number;
   builtPokemonId?: string;
   isLegacyUpgradeTarget: boolean;
+  isMlSubCapFiller: boolean;
+  apexSiblingStdNodeId?: string;
   metaRank: number;
   metaTier: SpeciesMetaTier;
   standardFastMove: string;
@@ -163,8 +167,14 @@ function computeTypeWeaknesses(types: string[]): Set<string> {
   return out;
 }
 
-function getCanonicalDex(name: string, stats?: PokemonStats): number {
+export function getCanonicalDex(name: string, stats?: PokemonStats): number {
+  const fromLookup = lookupPokemonDex(name);
+  if (fromLookup && fromLookup > 0) return fromLookup;
   if (stats?.dex && stats.dex > 0) return stats.dex;
+  if (stats?.speciesId) {
+    const fromId = lookupPokemonDex(stats.speciesId);
+    if (fromId && fromId > 0) return fromId;
+  }
   const clean = extractBaseSpeciesKey(name, stats?.speciesId, stats?.baseSpecies);
   let h = 0;
   for (let i = 0; i < clean.length; i++) {
@@ -672,8 +682,20 @@ export function buildStage1CandidatePool(input: Stage1SynthesisInput): {
         }
       }
 
-      // Prioritize coverage charged moves with a different elemental type than current moves
-      const remainingCharged = pool.chargedMoves
+      // Filter out dominated / illegal charged moves (e.g. Twister vs Outrage, non-recommended Return)
+      const allChargedNames = pool.chargedMoves.map((cm) => cm.name);
+      const recChargedNames = [rec.chargedMove1, rec.chargedMove2];
+      const eligibleChargedPool = pool.chargedMoves.filter(
+        (cm) =>
+          !isPoolDominatedOrIllegalAltChargedMove(
+            cm.name,
+            allChargedNames,
+            recChargedNames,
+            rawEntry.types,
+            tempoCfg.cpCap
+          )
+      );
+      const remainingCharged = eligibleChargedPool
         .filter(
           (altC) =>
             altC.name.toLowerCase() !== baselineC1.toLowerCase() &&
@@ -722,7 +744,7 @@ export function buildStage1CandidatePool(input: Stage1SynthesisInput): {
       }
 
       // 2-move non-legacy surprise coverage pair (e.g., Aqua Tail + Fire Blast, Iron Head + Outrage) for #5 Spice
-      const nonLegacyPool = pool.chargedMoves.filter((cm) => !isSpeciesLegacyOrSpecialMove(rec.name, cm.name));
+      const nonLegacyPool = eligibleChargedPool.filter((cm) => !isSpeciesLegacyOrSpecialMove(rec.name, cm.name));
       const offBaselineNonLegacy = nonLegacyPool
         .filter(
           (cm) =>
@@ -836,6 +858,7 @@ export function buildStage1CandidatePool(input: Stage1SynthesisInput): {
           : metaRank <= (isMl ? 55 : 110)
           ? "BREAKER"
           : "SPICE";
+      const isMlSubCapFiller = tempoCfg.cpCap >= 10000 && !isMega && memberVariant.cp < 3850 && metaRank > 35;
 
       const vLowSet = new Set([v.fast, v.c1, v.c2].map((m) => (m || "").replace(/\*/g, "").trim().toLowerCase()));
       const dropsLegacyMove = !v.isLegacyUpgrade && baseLegacyList.some((lm) => !vLowSet.has(lm));
@@ -856,6 +879,7 @@ export function buildStage1CandidatePool(input: Stage1SynthesisInput): {
         maxCounterFlipGain: 0,
         builtPokemonId: v.builtId,
         isLegacyUpgradeTarget: v.isLegacyUpgrade,
+        isMlSubCapFiller,
         metaRank,
         metaTier,
         standardFastMove: baselineFast,
@@ -949,11 +973,17 @@ export function buildStage1CandidatePool(input: Stage1SynthesisInput): {
     }
     keepMap.set(n.id, n);
   }
-  // Retain eligible Style/Spice alt variants and Legacy Upgrade targets for kept species
+  // Retain eligible Style/Spice alt variants and Legacy Upgrade targets per kept species form name
   if (allowAltMovesets || expandedNodes.some((n) => n.isLegacyUpgradeTarget)) {
-    const keptBases = new Set(Array.from(keepMap.values()).map((x) => x.baseKey));
-    for (const baseKey of keptBases) {
-      const vars = expandedNodes.filter((n) => n.baseKey === baseKey && (n.isAltMoveset || n.isLegacyUpgradeTarget));
+    const keptSpeciesNames = new Set(
+      Array.from(keepMap.values())
+        .filter((x) => !x.isAltMoveset && !x.isLegacyUpgradeTarget)
+        .map((x) => x.name.toLowerCase())
+    );
+    for (const spNameLower of keptSpeciesNames) {
+      const vars = expandedNodes.filter(
+        (n) => n.name.toLowerCase() === spNameLower && (n.isAltMoveset || n.isLegacyUpgradeTarget)
+      );
       const upg = vars.find((n) => n.isLegacyUpgradeTarget);
       if (upg) keepMap.set(upg.id, upg);
       const bestStyle = vars
@@ -973,6 +1003,28 @@ export function buildStage1CandidatePool(input: Stage1SynthesisInput): {
   }
 
   const pruned = Array.from(keepMap.values());
+  // Annotate sibling forms sharing national dex when an apex form outranks a sibling by >= 10 spots
+  const bestStdByDex = new Map<number, Stage1CandidateNode>();
+  for (const n of pruned) {
+    if (n.isAltMoveset || n.isLegacyUpgradeTarget) continue;
+    const prev = bestStdByDex.get(n.dex);
+    if (!prev || n.metaRank < prev.metaRank || (n.metaRank === prev.metaRank && n.metaEv1v1 > prev.metaEv1v1)) {
+      bestStdByDex.set(n.dex, n);
+    }
+  }
+  const apexByName = new Map<string, string>();
+  for (const n of pruned) {
+    if (n.isAltMoveset || n.isLegacyUpgradeTarget) continue;
+    const apex = bestStdByDex.get(n.dex);
+    if (apex && apex.name.toLowerCase() !== n.name.toLowerCase() && apex.metaRank + 10 <= n.metaRank) {
+      apexByName.set(n.name.toLowerCase(), apex.id);
+    }
+  }
+  for (const n of pruned) {
+    const apexId = apexByName.get(n.name.toLowerCase());
+    if (apexId) n.apexSiblingStdNodeId = apexId;
+  }
+
   const normBeat = winsorizedNormalizePool(pruned.map((n) => n.zBeatRaw));
   const normPace = winsorizedNormalizePool(pruned.map((n) => n.zPaceRaw));
   const normBulk = winsorizedNormalizePool(pruned.map((n) => n.zBulkRaw));
@@ -1017,6 +1069,7 @@ export function isValidAbcStructure(
   swap: Stage1CandidateNode,
   closer: Stage1CandidateNode
 ): boolean {
+  if (sharedTypeCount(swap, closer) > 0) return false;
   const shBC = sharedWeaknessesList(swap, closer);
   if (shBC.length > 0) return false;
 
@@ -1040,10 +1093,6 @@ export function isValidAbcStructure(
     if (shAC.length > 0) return false;
     sharedTypePairs++;
   }
-  if (sharedTypeCount(swap, closer) > 0) {
-    if (shBC.length > 0) return false;
-    sharedTypePairs++;
-  }
   return sharedTypePairs <= 1;
 }
 
@@ -1055,21 +1104,40 @@ export function isValidAbbStructure(
 ): boolean {
   const shBC = sharedWeaknessesList(back1, back2);
   if (shBC.length === 0) return false;
+  // Zero triple-weakness invariant: Lead A must NOT share ANY shared backline weakness
   for (const w of shBC) {
-    if (!lead.weaknesses.has(w) && getTypeMultiplier(w, lead.types) <= 0.65) return true;
-    const beatsCounterThreat = targets.slice(0, 20).some((t) => {
-      const sp = findPokemonByName(t.name);
-      return Boolean(sp && sp.types.includes(w) && getPairRating(lead, t.name, 1, 1) >= 525);
-    });
-    if (!lead.weaknesses.has(w) && beatsCounterThreat) return true;
+    if (lead.weaknesses.has(w)) return false;
   }
-  return false;
+  // True counter/resistance cover: either resist >=1 shared weakness, or average >=560 against counters of every shared weakness
+  if (shBC.some((w) => getTypeMultiplier(w, lead.types) < 0.85)) {
+    return true;
+  }
+  const top25 = targets.slice(0, 25);
+  for (const w of shBC) {
+    let sum = 0;
+    let cnt = 0;
+    for (const t of top25) {
+      const sp = findPokemonByName(t.name);
+      if (sp && sp.types.includes(w)) {
+        sum += getPairRating(lead, t.name, 1, 1);
+        cnt++;
+      }
+    }
+    if (cnt === 0 || sum / cnt < 560) return false;
+  }
+  return true;
 }
 
 export function isVariantEligibleForSlot(
   node: Stage1CandidateNode,
   slotKind: TempoSlotKind
 ): boolean {
+  if (node.isMlSubCapFiller && slotKind !== "SPICE") {
+    return false;
+  }
+  if (node.isSpiceTechMoveset && slotKind !== "SPICE") {
+    return false;
+  }
   if (node.isLegacyUpgradeTarget) {
     return slotKind === "BEST_OVERALL" && node.deltaEvVsStd >= 25.0;
   }
@@ -1098,6 +1166,10 @@ export function isValidDuoStructure(
   targets: MetaTargetWeight[],
   isMonotypeCup: boolean = false
 ): boolean {
+  // Symmetric Pivot typing disjointness vs both Core1 and Core2 outside monotype cups
+  if (!isMonotypeCup && (sharedTypeCount(pivot, core1) > 0 || sharedTypeCount(pivot, core2) > 0)) {
+    return false;
+  }
   // Complementary Outers (Slot 1 & Slot 3): 0 shared net SE weaknesses + >= 60% mutual loss coverage
   if (sharedWeaknessesList(core1, core2).length > 0) return false;
   const top20 = targets.slice(0, 20);
@@ -1137,9 +1209,16 @@ export function isValidDuoStructure(
   const shP1 = sharedWeaknessesList(pivot, core1);
   const shP2 = sharedWeaknessesList(pivot, core2);
   for (const w of shP1) {
-    if (shP2.includes(w)) return false;
+    if (shP2.includes(w) || core2.weaknesses.has(w)) return false;
   }
-  if (!isMonotypeCup && shP1.length > 0) return false;
+  if (!isMonotypeCup) {
+    if (shP1.length > 0) return false;
+    if (shP2.length > 1) return false;
+    if (shP2.length === 1) {
+      const w2 = shP2[0];
+      if (core1.weaknesses.has(w2) || getTypeMultiplier(w2, core1.types) > 0.65) return false;
+    }
+  }
   if (weakPointRatings.length > 0) {
     const weakAvg = weakPointRatings.reduce((s, v) => s + v, 0) / weakPointRatings.length;
     if (weakAvg < 485) return false;
@@ -1203,7 +1282,7 @@ export function synthesizeStage1Shortlists(
   const addSpeciesGroup = (stdNode: Stage1CandidateNode) => {
     addedBaseKeys.add(stdNode.baseKey);
     chosenSpeciesNodes.push(stdNode);
-    const spVars = nodes.filter((x) => x.baseKey === stdNode.baseKey && x !== stdNode);
+    const spVars = nodes.filter((x) => x.name.toLowerCase() === stdNode.name.toLowerCase() && x !== stdNode);
     const bestUpgrade = spVars.find((x) => x.isLegacyUpgradeTarget && x.deltaEvVsStd >= 25.0);
     if (bestUpgrade && chosenSpeciesNodes.length < 68) {
       chosenSpeciesNodes.push(bestUpgrade);
@@ -1366,7 +1445,7 @@ export function synthesizeStage1Shortlists(
 
           const [leadNode, back1, back2] = chosenOrder;
           for (const tempoSlot of slots) {
-            if (!triple.every((n) => isVariantEligibleForSlot(n, tempoSlot))) continue;
+            if (!triple.every((n) => (isFeaturedNode(n) && n.isMlSubCapFiller && !n.isAltMoveset) || isVariantEligibleForSlot(n, tempoSlot))) continue;
             if (tempoSlot === "SPICE") {
               if (!hasSpiceTechVariant && (nonFeatOffMeta < 1 || nonFeatOffMeta > 2)) continue;
             } else {
@@ -1402,24 +1481,44 @@ export function synthesizeStage1Shortlists(
 
             const bucket = shortlistsByArchAndSlot[arch][tempoSlot];
             bucket.push(candidate);
-            bucket.sort((x, y) => y.stage1Score - x.stage1Score);
-            if (bucket.length > keepK * 3) {
-              bucket.length = keepK * 3;
-            }
           }
         }
       }
     }
   }
 
+  const maxBucketDex = Math.max(4, Math.ceil(keepK * 0.45));
   for (const arch of archetypes) {
     for (const s of slots) {
+      const rawList = shortlistsByArchAndSlot[arch][s];
+      rawList.sort((x, y) => y.stage1Score - x.stage1Score);
       const seenTrios = new Set<string>();
+      const bucketPairCounts = new Map<string, number>();
+      const bucketDexCounts = new Map<number, number>();
       const deduped: Stage1ShortlistTrio[] = [];
-      for (const cand of shortlistsByArchAndSlot[arch][s]) {
-        const key = [cand.slots[0].dex, cand.slots[1].dex, cand.slots[2].dex].sort((x, y) => x - y).join(",");
-        if (!seenTrios.has(key)) {
-          seenTrios.add(key);
+      const overflow: Stage1ShortlistTrio[] = [];
+      for (const cand of rawList) {
+        const d = [cand.slots[0].dex, cand.slots[1].dex, cand.slots[2].dex];
+        const key = [...d].sort((x, y) => x - y).join(",");
+        if (seenTrios.has(key)) continue;
+        seenTrios.add(key);
+        const pk = (x: number, y: number) => (x <= y ? `${x}|${y}` : `${y}|${x}`);
+        const pairs = [pk(d[0], d[1]), pk(d[0], d[2]), pk(d[1], d[2])];
+        const okPairs = pairs.every((p) => (bucketPairCounts.get(p) || 0) < 3);
+        const okDex = cand.slots.every((sl) => isFeaturedNode(sl) || (bucketDexCounts.get(sl.dex) || 0) < maxBucketDex);
+        if (okPairs && okDex) {
+          deduped.push(cand);
+          for (const p of pairs) bucketPairCounts.set(p, (bucketPairCounts.get(p) || 0) + 1);
+          for (const sl of cand.slots) {
+            if (!isFeaturedNode(sl)) bucketDexCounts.set(sl.dex, (bucketDexCounts.get(sl.dex) || 0) + 1);
+          }
+          if (deduped.length >= keepK) break;
+        } else {
+          overflow.push(cand);
+        }
+      }
+      if (deduped.length < keepK) {
+        for (const cand of overflow) {
           deduped.push(cand);
           if (deduped.length >= keepK) break;
         }

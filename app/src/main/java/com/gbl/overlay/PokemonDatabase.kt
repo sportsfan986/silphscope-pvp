@@ -393,8 +393,8 @@ internal object PokemonStaticData {
         "rillaboom" to Triple("Drum Beating", "Earth Power", "Frenzy Plant"),
         "Tinkaton" to Triple("Gigaton Hammer", "Bulldoze", "Play Rough"),
         "tinkaton" to Triple("Gigaton Hammer", "Bulldoze", "Play Rough"),
-        "Kanto Ninetales" to Triple("Weather Ball (Fire)", "Energy Ball", "Psyshock"),
-        "ninetales" to Triple("Weather Ball (Fire)", "Energy Ball", "Psyshock"),
+        "Kanto Ninetales" to Triple("Weather Ball (Fire)", "Scorching Sands", "Overheat"),
+        "ninetales" to Triple("Weather Ball (Fire)", "Scorching Sands", "Overheat"),
         "Ninetales (Alolan)" to Triple("Weather Ball (Ice)", "Chilling Water", "Psyshock"),
         "Alolan Ninetales" to Triple("Weather Ball (Ice)", "Chilling Water", "Psyshock"),
         "ninetales_alolan" to Triple("Weather Ball (Ice)", "Chilling Water", "Psyshock"),
@@ -533,13 +533,15 @@ internal object PokemonStaticData {
         "dewgong" to Triple("Icy Wind", "Drill Run", "Blizzard"),
         "Walrein" to Triple("Icicle Spear", "Earthquake", "Blizzard"),
         "walrein" to Triple("Icicle Spear", "Earthquake", "Blizzard"),
-        "Mimikyu" to Triple("Play Rough", "Shadow Sneak", "Thunder"),
-        "mimikyu" to Triple("Play Rough", "Shadow Sneak", "Thunder"),
+        "Mimikyu" to Triple("Shadow Sneak", "Play Rough", "Shadow Sneak"),
+        "mimikyu" to Triple("Shadow Sneak", "Play Rough", "Shadow Sneak"),
         "Aegislash" to Triple("Shadow Ball", "Flash Cannon", "Gyro Ball"),
         "aegislash" to Triple("Shadow Ball", "Flash Cannon", "Gyro Ball"),
         "aegislash_shield" to Triple("Shadow Ball", "Flash Cannon", "Gyro Ball"),
-        "Cramorant" to Triple("Surf", "Fly", "Dive"),
-        "cramorant" to Triple("Surf", "Fly", "Dive"),
+        "Cramorant" to Triple("Drill Peck", "Feather Dance", "Hydro Pump"),
+        "cramorant" to Triple("Drill Peck", "Feather Dance", "Hydro Pump"),
+        "Blastoise" to Triple("Hydro Cannon", "Skull Bash", "Ice Beam"),
+        "blastoise" to Triple("Hydro Cannon", "Skull Bash", "Ice Beam"),
         "Gholdengo" to Triple("Shadow Ball", "Focus Blast", "Dazzling Gleam"),
         "gholdengo" to Triple("Shadow Ball", "Focus Blast", "Dazzling Gleam"),
         "Baxcalibur" to Triple("Avalanche", "Dragon Claw", "Blizzard"),
@@ -784,7 +786,7 @@ internal object PokemonStaticData {
         "Blast Burn" to MoveStats("Blast Burn", "fire", 110, 50),
         "Feather Dance" to MoveStats("Feather Dance", "flying", 35, 50),
         "Shadow Sneak" to MoveStats("Shadow Sneak", "ghost", 75, 50),
-        "Twister" to MoveStats("Twister", "dragon", 70, 40),
+        "Twister" to MoveStats("Twister", "dragon", 50, 45),
         "Air Cutter" to MoveStats("Air Cutter", "flying", 45, 35),
         "Payback" to MoveStats("Payback", "dark", 110, 60),
         "Body Slam" to MoveStats("Body Slam", "normal", 65, 40),
@@ -996,7 +998,7 @@ internal object PokemonStaticData {
         PokemonMeta("Giratina (Origin)", "giratina_origin", "giratina", "Origin", listOf("ghost", "dragon"), 4164, "Shadow Claw", 2, "Shadow Ball", "Ominous Wind", 46, 22, atk = 225.0, def = 187.0, hp = 284, glRank = 180, ulRank = 35, mlRank = 9, isRawBaseStats = true, defaultIvsGl = "7/9/14", defaultIvsUl = "6/14/9"),
         PokemonMeta("Giratina (Altered)", "giratina_altered", "giratina", "Altered", listOf("ghost", "dragon"), 3820, "Shadow Claw", 2, "Dragon Claw", "Ancient Power", 28, 26, atk = 187.0, def = 225.0, hp = 284, glRank = 190, ulRank = 3, mlRank = 26, isRawBaseStats = true, defaultIvsGl = "6/15/6", defaultIvsUl = "5/15/8"),
         PokemonMeta("Ninetales (Alolan)", "ninetales_alolan", "ninetales", "Alolan", listOf("ice", "fairy"), 2610, "Powder Snow", 2, "Weather Ball (Ice)", "Chilling Water", 34, 46, atk = 170.0, def = 193.0, hp = 177, glRank = 28, ulRank = 25, mlRank = 320, chargedMove3 = "Psyshock", isRawBaseStats = true, defaultIvsGl = "5/15/15", defaultIvsUl = "13/15/14"),
-        PokemonMeta("Kanto Ninetales", "ninetales", "ninetales", "Kanto", listOf("fire"), 1498, "Ember", 2, "Weather Ball (Fire)", "Energy Ball", 34, 44, atk = 169.0, def = 190.0, hp = 177, glRank = 11, ulRank = 34, mlRank = 350, chargedMove3 = "Psyshock", isRawBaseStats = true, defaultIvsGl = "4/15/14", defaultIvsUl = "12/15/14"),
+        PokemonMeta("Kanto Ninetales", "ninetales", "ninetales", "Kanto", listOf("fire"), 1498, "Fire Spin", 3, "Weather Ball (Fire)", "Scorching Sands", 34, 44, atk = 169.0, def = 190.0, hp = 177, glRank = 11, ulRank = 34, mlRank = 350, chargedMove3 = "Overheat", isRawBaseStats = true, defaultIvsGl = "4/15/14", defaultIvsUl = "12/15/14"),
         PokemonMeta("Mewtwo (Armored)", "mewtwo_armored", "mewtwo", "Armored", listOf("psychic"), 2499, "Confusion", 4, "Psystrike", "Dynamic Punch", 45, 45, atk = 182.0, def = 278.0, hp = 214, glRank = 420, ulRank = 32, mlRank = 180, chargedMove3 = "Earthquake", isRawBaseStats = true, defaultIvsGl = "10/15/15", defaultIvsUl = "1/15/15"),
         PokemonMeta("Deoxys (Defense)", "deoxys_defense", "deoxys", "Defense", listOf("psychic"), 2570, "Counter", 2, "Psycho Boost", "Thunderbolt", 36, 44, atk = 144.0, def = 330.0, hp = 137, glRank = 24, ulRank = 48, mlRank = 390, isRawBaseStats = true, defaultIvsGl = "12/12/15", defaultIvsUl = "11/13/14"),
         PokemonMeta("Deoxys (Normal)", "deoxys_normal", "deoxys", "Normal", listOf("psychic"), 3573, "Counter", 2, "Psycho Boost", "Thunderbolt", 48, 56, atk = 345.0, def = 115.0, hp = 137, glRank = 650, ulRank = 600, mlRank = 450, isRawBaseStats = true, defaultIvsGl = "11/11/14", defaultIvsUl = "12/13/11"),
@@ -1033,9 +1035,9 @@ internal object PokemonStaticData {
         PokemonMeta("Pidgeot", "pidgeot", "pidgeot", "Base", listOf("normal", "flying"), 1490, "Gust", 4, "Twister", "Brave Bird", 24, 52, atk = 166.0, def = 154.0, hp = 195, glRank = 32, ulRank = 15, mlRank = 300, isRawBaseStats = true, defaultIvsGl = "4/14/12", defaultIvsUl = "15/15/15"),
         PokemonMeta("Zygarde", "zygarde_complete", "zygarde", "Complete", listOf("dragon", "ground"), 2472, "Dragon Tail", 3, "Crunch", "Earthquake", 32, 52, atk = 184.0, def = 207.0, hp = 389, glRank = 80, ulRank = 1, mlRank = 5, isRawBaseStats = true, defaultIvsGl = "0/0/0", defaultIvsUl = "13/10/15"),
         PokemonMeta("Corviknight", "corviknight", "corviknight", "Base", listOf("flying", "steel"), 2499, "Sand Attack", 1, "Air Cutter", "Iron Head", 32, 34, atk = 163.0, def = 192.0, hp = 221, glRank = 14, ulRank = 7, mlRank = 120, chargedMove3 = "Sky Attack", isRawBaseStats = true, defaultIvsGl = "4/12/14", defaultIvsUl = "4/14/13"),
-        PokemonMeta("Mimikyu", "mimikyu", "mimikyu", "Disguised", listOf("ghost", "fairy"), 2497, "Shadow Claw", 2, "Play Rough", "Shadow Sneak", 44, 28, atk = 177.0, def = 199.0, hp = 146, glRank = 40, ulRank = 25, mlRank = 210, chargedMove3 = "Thunder", isRawBaseStats = true, defaultIvsGl = "4/14/15", defaultIvsUl = "13/15/15"),
+        PokemonMeta("Mimikyu", "mimikyu", "mimikyu", "Disguised", listOf("ghost", "fairy"), 2497, "Shadow Claw", 2, "Shadow Sneak", "Play Rough", 44, 28, atk = 177.0, def = 199.0, hp = 146, glRank = 40, ulRank = 25, mlRank = 210, isRawBaseStats = true, defaultIvsGl = "4/14/15", defaultIvsUl = "13/15/15"),
         PokemonMeta("Aegislash", "aegislash", "aegislash", "Shield", listOf("steel", "ghost"), 1499, "Psycho Cut", 2, "Shadow Ball", "Flash Cannon", 46, 52, atk = 97.0, def = 291.0, hp = 155, glRank = 16, ulRank = 30, mlRank = 240, chargedMove3 = "Gyro Ball", isRawBaseStats = true, defaultIvsGl = "4/15/15", defaultIvsUl = "15/15/15"),
-        PokemonMeta("Cramorant", "cramorant", "cramorant", "Gulping", listOf("flying", "water"), 1499, "Peck", 2, "Surf", "Fly", 34, 42, atk = 173.0, def = 163.0, hp = 172, glRank = 26, ulRank = 38, mlRank = 320, chargedMove3 = "Dive", chargedMove4 = "Hydro Pump", isRawBaseStats = true, defaultIvsGl = "4/15/14", defaultIvsUl = "15/15/15"),
+        PokemonMeta("Cramorant", "cramorant", "cramorant", "Gulping", listOf("flying", "water"), 1499, "Wing Attack", 2, "Drill Peck", "Feather Dance", 34, 42, atk = 173.0, def = 163.0, hp = 172, glRank = 26, ulRank = 38, mlRank = 320, chargedMove3 = "Hydro Pump", isRawBaseStats = true, defaultIvsGl = "4/15/14", defaultIvsUl = "15/15/15"),
 
         // --- Master League Core Meta ---
         PokemonMeta("Lugia", "lugia", "lugia", "Base", listOf("psychic", "flying"), 4179, "Dragon Tail", 3, "Aeroblast", "Earth Power", 54, 34, atk = 193.0, def = 310.0, hp = 235, glRank = 75, ulRank = 45, mlRank = 12, isRawBaseStats = true, defaultIvsGl = "5/13/12", defaultIvsUl = "5/13/12"),
@@ -1066,7 +1068,7 @@ internal object PokemonStaticData {
         PokemonMeta("Meloetta", "meloetta_aria", "meloetta", "Aria", listOf("normal", "psychic"), 4490, "Quick Attack", 2, "Psyshock", "Dazzling Gleam", 34, 46, atk = 250.0, def = 225.0, hp = 225, glRank = 260, ulRank = 110, mlRank = 16, isRawBaseStats = true, defaultIvsGl = "12/14/10", defaultIvsUl = "10/12/14"),
         PokemonMeta("Ursaluna", "ursaluna", "ursaluna", "Base", listOf("ground", "normal"), 4358, "Tackle", 1, "Ice Punch", "High Horsepower", 30, 50, atk = 243.0, def = 181.0, hp = 277, glRank = 250, ulRank = 130, mlRank = 21, isRawBaseStats = true, defaultIvsGl = "4/13/7", defaultIvsUl = "4/10/15"),
         PokemonMeta("Togekiss", "togekiss", "togekiss", "Base", listOf("fairy", "flying"), 3767, "Charm", 3, "Ancient Power", "Aura Sphere", 30, 46, atk = 225.0, def = 217.0, hp = 198, glRank = 150, ulRank = 48, mlRank = 24, isRawBaseStats = true, defaultIvsGl = "4/15/15", defaultIvsUl = "5/13/15"),
-        PokemonMeta("Gyarados", "gyarados", "gyarados", "Base", listOf("water", "flying"), 3834, "Dragon Breath", 1, "Aqua Tail", "Crunch", 28, 34, atk = 237.0, def = 186.0, hp = 216, glRank = 160, ulRank = 42, mlRank = 26, isRawBaseStats = true, defaultIvsGl = "4/14/7", defaultIvsUl = "5/13/15"),
+        PokemonMeta("Gyarados", "gyarados", "gyarados", "Base", listOf("water", "flying"), 3834, "Dragon Breath", 1, "Aqua Tail", "Crunch", 28, 34, atk = 237.0, def = 186.0, hp = 216, glRank = 160, ulRank = 42, mlRank = 65, isRawBaseStats = true, defaultIvsGl = "4/14/7", defaultIvsUl = "5/13/15"),
         PokemonMeta("Snorlax", "snorlax", "snorlax", "Base", listOf("normal"), 3647, "Psywave", 1, "Body Slam", "Earthquake", 26, 52, atk = 190.0, def = 169.0, hp = 330, glRank = 95, ulRank = 38, mlRank = 30, chargedMove3 = "Superpower", isRawBaseStats = true, defaultIvsGl = "4/14/5", defaultIvsUl = "5/15/14"),
         PokemonMeta("Gholdengo", "gholdengo", "gholdengo", "Base", listOf("steel", "ghost"), 3976, "Hex", 3, "Shadow Ball", "Focus Blast", 46, 56, atk = 252.0, def = 190.0, hp = 202, glRank = 280, ulRank = 140, mlRank = 23, isRawBaseStats = true, defaultIvsGl = "4/15/15", defaultIvsUl = "4/14/15"),
         PokemonMeta("Baxcalibur", "baxcalibur", "baxcalibur", "Base", listOf("dragon", "ice"), 4286, "Dragon Breath", 1, "Avalanche", "Dragon Claw", 44, 28, atk = 254.0, def = 168.0, hp = 229, glRank = 90, ulRank = 55, mlRank = 22, isRawBaseStats = true, defaultIvsGl = "4/14/14", defaultIvsUl = "6/15/15"),
@@ -1205,8 +1207,9 @@ internal object PokemonStaticData {
 
     val FALLBACK_SPECIES_FAST_POOL: Map<String, List<String>> = mapOf(
         "tinkaton" to listOf("Fairy Wind", "Rock Smash"),
-        "mimikyu" to listOf("Shadow Claw", "Hex"),
+        "mimikyu" to listOf("Shadow Claw", "Charm", "Astonish"),
         "swampert" to listOf("Mud Shot", "Water Gun"),
+        "blastoise" to listOf("Rollout", "Water Gun", "Bite"),
         "feraligatr" to listOf("Shadow Claw", "Waterfall", "Ice Fang"),
         "clodsire" to listOf("Poison Sting", "Mud Shot"),
         "azumarill" to listOf("Bubble", "Rock Smash"),
@@ -1226,7 +1229,7 @@ internal object PokemonStaticData {
         "serperior" to listOf("Vine Whip", "Iron Tail"),
         "corviknight" to listOf("Sand Attack", "Steel Wing", "Air Slash"),
         "aegislash" to listOf("Psycho Cut", "Air Slash"),
-        "cramorant" to listOf("Peck", "Water Gun"),
+        "cramorant" to listOf("Wing Attack", "Water Gun"),
         "morpeko" to listOf("Thunder Shock", "Bite", "Charge Beam"),
         "palkia_origin" to listOf("Dragon Breath", "Dragon Tail"),
         "dialga_origin" to listOf("Dragon Breath", "Metal Claw"),
@@ -1260,7 +1263,7 @@ internal object PokemonStaticData {
         "walrein" to listOf("Powder Snow", "Frost Breath", "Waterfall"),
         "sandslash_alolan" to listOf("Powder Snow", "Shadow Claw"),
         "ninetales_alolan" to listOf("Powder Snow", "Charm"),
-        "ninetales" to listOf("Ember", "Fire Spin", "Feint Attack"),
+        "ninetales" to listOf("Fire Spin", "Feint Attack", "Ember"),
         "weezing_galarian" to listOf("Fairy Wind", "Tackle"),
         "drapion" to listOf("Poison Sting", "Ice Fang", "Bite"),
         "dunsparce" to listOf("Rollout", "Astonish", "Bite"),
@@ -1300,8 +1303,9 @@ internal object PokemonStaticData {
 
     val FALLBACK_SPECIES_CHARGED_POOL: Map<String, List<String>> = mapOf(
         "tinkaton" to listOf("Gigaton Hammer", "Play Rough", "Bulldoze", "Heavy Slam", "Flash Cannon"),
-        "mimikyu" to listOf("Play Rough", "Shadow Sneak", "Thunder"),
+        "mimikyu" to listOf("Shadow Sneak", "Play Rough"),
         "swampert" to listOf("Hydro Cannon", "Earthquake", "Sludge Wave", "Surf", "Muddy Water"),
+        "blastoise" to listOf("Hydro Cannon", "Skull Bash", "Ice Beam", "Flash Cannon"),
         "feraligatr" to listOf("Hydro Cannon", "Ice Beam", "Crunch", "Water Pulse"),
         "clodsire" to listOf("Earthquake", "Stone Edge", "Sludge Bomb", "Megahorn", "Acid Spray"),
         "azumarill" to listOf("Ice Beam", "Play Rough", "Hydro Pump"),
@@ -1324,7 +1328,7 @@ internal object PokemonStaticData {
         "dusclops" to listOf("Ice Punch", "Shadow Punch", "Poltergeist", "Fire Punch", "Return"),
         "zygarde" to listOf("Crunch", "Earthquake", "Bulldoze", "Outrage"),
         "aegislash" to listOf("Shadow Ball", "Flash Cannon", "Gyro Ball"),
-        "cramorant" to listOf("Surf", "Fly", "Dive", "Hydro Pump"),
+        "cramorant" to listOf("Drill Peck", "Feather Dance", "Hydro Pump"),
         "morpeko" to listOf("Aura Wheel", "Psychic Fangs", "Outrage", "Seed Bomb"),
         "palkia_origin" to listOf("Aqua Tail", "Spacial Rend", "Fire Blast", "Hydro Pump", "Draco Meteor"),
         "dialga_origin" to listOf("Roar of Time", "Iron Head", "Thunder", "Flash Cannon"),
@@ -1358,7 +1362,7 @@ internal object PokemonStaticData {
         "walrein" to listOf("Icicle Spear", "Earthquake", "Blizzard", "Water Pulse"),
         "sandslash_alolan" to listOf("Ice Punch", "Drill Run", "Blizzard", "Bulldoze"),
         "ninetales_alolan" to listOf("Weather Ball (Ice)", "Chilling Water", "Psyshock", "Dazzling Gleam"),
-        "ninetales" to listOf("Weather Ball (Fire)", "Overheat", "Scorching Sands", "Psyshock", "Solar Beam"),
+        "ninetales" to listOf("Weather Ball (Fire)", "Scorching Sands", "Overheat", "Psyshock", "Solar Beam"),
         "weezing_galarian" to listOf("Brutal Swing", "Overheat", "Play Rough", "Sludge"),
         "drapion" to listOf("Crunch", "Aqua Tail", "Sludge Bomb", "Fell Stinger"),
         "dunsparce" to listOf("Rock Slide", "Drill Run", "Ice Beam"),
@@ -1566,7 +1570,7 @@ internal object PokemonStaticData {
         "Blast Burn" to 50,
         "Feather Dance" to 50,
         "Shadow Sneak" to 50,
-        "Twister" to 40,
+        "Twister" to 45,
         "Air Cutter" to 35,
         "Payback" to 60,
         "Body Slam" to 40,
@@ -1832,6 +1836,63 @@ internal fun OverlayService.Companion.isDominatedSameTypeChargedPairStatic(
     return s2DominatedByS1 || s1DominatedByS2
 }
 
+internal fun OverlayService.Companion.isPoolDominatedOrIllegalAltChargedMoveStatic(
+    moveName: String,
+    poolMoveNames: List<String>,
+    recommendedMoveNames: List<String> = emptyList(),
+    speciesTypes: List<String> = emptyList(),
+    cpCap: Int = 1500
+): Boolean {
+    val clean = moveName.replace("*", "").trim()
+    if (clean.isEmpty()) return true
+    val low = clean.lowercase()
+    if (low == "struggle" || low == "frustration") return true
+    if (low == "return") {
+        if (cpCap >= 10000) return true
+        val isOfficiallyRec = recommendedMoveNames.any { it.replace("*", "").trim().equals("return", ignoreCase = true) }
+        if (!isOfficiallyRec) return true
+    }
+
+    val defType = speciesTypes.firstOrNull() ?: "normal"
+    val s = resolveChargedMoveStatsStatic(clean, defType)
+    val b = resolveMoveBuffEffectStatic(clean)
+    val hasPosBuff = b.chance >= 0.25 && (b.selfAtkDelta > 0 || b.selfDefDelta > 0 || b.oppAtkDelta < 0 || b.oppDefDelta < 0)
+    if (hasPosBuff) return false
+
+    val e = s.energyCost.coerceIn(35, 80)
+    val p = max(1, s.power)
+    val dpe = p.toDouble() / e.toDouble()
+    val stab = if (speciesTypes.any { it.equals(s.type, ignoreCase = true) }) 1.2 else 1.0
+
+    for (rawOther in poolMoveNames) {
+        val other = rawOther.replace("*", "").trim()
+        if (other.isEmpty() || other.equals(clean, ignoreCase = true)) continue
+        val oLow = other.lowercase()
+        if (oLow == "struggle" || oLow == "frustration") continue
+        if (oLow == "return" && cpCap >= 10000) continue
+
+        val sO = resolveChargedMoveStatsStatic(other, defType)
+        val bO = resolveMoveBuffEffectStatic(other)
+        val oHasSelfDebuff = bO.chance >= 0.50 && (bO.selfAtkDelta < 0 || bO.selfDefDelta < 0)
+        if (oHasSelfDebuff) continue
+
+        val eO = sO.energyCost.coerceIn(35, 80)
+        val pO = max(1, sO.power)
+        val dpeO = pO.toDouble() / eO.toDouble()
+
+        if (sO.type.equals(s.type, ignoreCase = true)) {
+            val sameCostOrBetter = eO <= e && pO >= p && (eO < e || pO > p)
+            val muchBetterSameType = (eO - e <= 10) && dpeO >= dpe * 1.22 && pO >= p + 15
+            if (sameCostOrBetter || muchBetterSameType) return true
+        }
+        val stabO = if (speciesTypes.any { it.equals(sO.type, ignoreCase = true) }) 1.2 else 1.0
+        if (p <= 55 && e >= 45 && eO <= e - 5 && pO * stabO >= p * stab * 1.15) {
+            return true
+        }
+    }
+    return false
+}
+
 internal fun OverlayService.Companion.simulateTurnByTurnChargedCycleStatic(
     c1Name: String,
     c1Pct: Int,
@@ -1853,7 +1914,8 @@ internal fun OverlayService.Companion.simulateTurnByTurnChargedCycleStatic(
         val type: String,
         val atkStage: Double,
         val defStage: Double,
-        val effPace: Double
+        val effPace: Double,
+        var debuffRepeatMult: Double = 1.0
     )
 
     fun buildCandidate(name: String, pct: Int, stats: MoveStats): SimMoveCandidate {
@@ -1885,6 +1947,22 @@ internal fun OverlayService.Companion.simulateTurnByTurnChargedCycleStatic(
         moves.none { it.name.equals(c3Name.trim(), ignoreCase = true) }
     if (hasDistinctThirdMove) {
         moves.add(buildCandidate(c3Name!!, c3Pct, c3Stats!!))
+    }
+
+    for (m in moves) {
+        val b = resolveMoveBuffEffectStatic(m.name)
+        val isHeavySelf = b.chance >= 0.5 && (b.selfAtkDelta <= -2 || b.selfDefDelta <= -2)
+        if (!isHeavySelf) continue
+        val hasEqualTypeNonDebuff = moves.any { o ->
+            if (o === m || o.type != m.type) return@any false
+            val bO = resolveMoveBuffEffectStatic(o.name)
+            !(bO.chance >= 0.5 && (bO.selfAtkDelta <= -2 || bO.selfDefDelta <= -2))
+        }
+        if (!hasEqualTypeNonDebuff) {
+            val rhoAtk = min(1.0, (max(0, -b.selfAtkDelta).toDouble() * b.chance) / 2.0)
+            val rhoDef = min(1.0, (max(0, -b.selfDefDelta).toDouble() * b.chance) / 2.0)
+            m.debuffRepeatMult = max(0.55, 1.0 - 0.30 * (rhoAtk + rhoDef))
+        }
     }
 
     data class SequenceEval(
@@ -1968,8 +2046,8 @@ internal fun OverlayService.Companion.simulateTurnByTurnChargedCycleStatic(
                     val mB = moves[j]
                     val (followBase, followBuff, followE) = evalUnshieldedPayload(mB, null, mA.atkStage)
                     val energySavings = max(0.0, followE - mA.energy.toDouble())
-                    val tempoBonus = (energySavings * 0.45 + (55.0 - mA.energy.toDouble()) * 0.22) * credibilityMult
-                    val totalPressure = (followBase * 1.24) + tempoBonus + shieldThrowStatVal + followBuff * 0.50
+                    val tempoBonus = (energySavings * 0.45 + (55.0 - mA.energy.toDouble()) * 0.22) * credibilityMult * mA.debuffRepeatMult
+                    val totalPressure = (followBase * 1.24 * mB.debuffRepeatMult) + tempoBonus + shieldThrowStatVal + followBuff * 0.50
                     sequenceEvals.add(
                         SequenceEval(
                             label = "1S:${mA.name}->${mB.name}",
@@ -1983,11 +2061,11 @@ internal fun OverlayService.Companion.simulateTurnByTurnChargedCycleStatic(
                         if (mB.energy + mC.energy <= 80) {
                             val (dblBase, dblBuff, dblE) = evalUnshieldedPayload(mB, mC, mA.atkStage)
                             val dblSavings = max(0.0, (mB.energy + mC.energy) * 0.55 - mA.energy.toDouble())
-                            val dblTempo = (dblSavings * 0.45 + (55.0 - mA.energy.toDouble()) * 0.22) * credibilityMult
+                            val dblTempo = (dblSavings * 0.45 + (55.0 - mA.energy.toDouble()) * 0.22) * credibilityMult * mA.debuffRepeatMult
                             sequenceEvals.add(
                                 SequenceEval(
                                     label = "1S-3x:${mA.name}->${mB.name}->${mC.name}",
-                                    pressure = (dblBase * 1.24) + dblTempo + shieldThrowStatVal + dblBuff * 0.45,
+                                    pressure = (dblBase * 1.24 * min(mB.debuffRepeatMult, mC.debuffRepeatMult)) + dblTempo + shieldThrowStatVal + dblBuff * 0.45,
                                     activeEnergy = mA.energy * 0.52 + dblE * 0.48
                                 )
                             )
@@ -2018,8 +2096,8 @@ internal fun OverlayService.Companion.simulateTurnByTurnChargedCycleStatic(
                             evalUnshieldedPayload(mC, null, avgBurnAtk * 1.55)
                         }
                         val energySavings = max(0.0, followE - burnEnergy)
-                        val twoShieldTempoBonus = energySavings * 0.60 + (55.0 - burnEnergy) * 0.34
-                        val totalPressure = (followBase * 0.82 * cycle3Reach) + twoShieldTempoBonus + compoundedStatValue
+                        val twoShieldTempoBonus = (energySavings * 0.60 + (55.0 - burnEnergy) * 0.34) * min(mA.debuffRepeatMult, mB.debuffRepeatMult)
+                        val totalPressure = (followBase * 0.82 * cycle3Reach * mC.debuffRepeatMult) + twoShieldTempoBonus + compoundedStatValue
                         sequenceEvals.add(
                             SequenceEval(
                                 label = "2S:${mA.name}->${mB.name}->${mC.name}",
@@ -2549,6 +2627,88 @@ internal fun OverlayService.Companion.resolveRankingsMapForLeagueStatic(league: 
         ?: LIVE_RANKINGS_MAP[normalizeLeagueKeyStatic(stdLeague)]?.takeIf { it.isNotEmpty() }
 }
 
+internal fun OverlayService.Companion.stripShadowAndBattleFormSuffixStatic(idOrName: String): String {
+    return idOrName
+        .trim()
+        .lowercase()
+        .replace(Regex("^shadow\\s+", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("\\s*\\(shadow\\)\\s*$", RegexOption.IGNORE_CASE), "")
+        .removeSuffix("_shadow")
+        .replace(Regex("_(full_belly|hangry|disguised|busted|gulping|gorging|shield|blade)$", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("\\s*\\((full\\s*belly|hangry|disguised|busted|gulping|gorging|shield|blade)\\)\\s*$", RegexOption.IGNORE_CASE), "")
+        .trim()
+}
+
+internal val CANONICAL_SPECIES_DEX_MAP: Map<String, Int> = mapOf(
+    "blastoise" to 9, "pidgeot" to 18, "ninetales" to 38, "poliwrath" to 62,
+    "gyarados" to 130, "snorlax" to 143, "mewtwo" to 150, "feraligatr" to 160,
+    "ampharos" to 181, "azumarill" to 184, "politoed" to 186, "quagsire" to 195,
+    "dunsparce" to 206, "skarmory" to 227, "hooh" to 250, "ho_oh" to 250,
+    "swampert" to 260, "pelipper" to 279, "sableye" to 302, "medicham" to 308,
+    "altaria" to 334, "whiscash" to 340, "dusclops" to 356, "registeel" to 379,
+    "kyogre" to 382, "groudon" to 383, "rayquaza" to 384, "deoxys" to 386,
+    "empoleon" to 395, "bastiodon" to 411, "gastrodon" to 423, "garchomp" to 445,
+    "mamoswine" to 473, "dusknoir" to 477, "dialga" to 483, "palkia" to 484,
+    "giratina" to 487, "cresselia" to 488, "serperior" to 497, "excadrill" to 530,
+    "mandibuzz" to 630, "reshiram" to 643, "zekrom" to 644, "landorus" to 645,
+    "kyurem" to 646, "keldeo" to 647, "meloetta" to 648, "greninja" to 658,
+    "talonflame" to 663, "florges" to 671, "pangoro" to 675, "malamar" to 687,
+    "trevenant" to 709, "xerneas" to 716, "yveltal" to 717, "zygarde" to 718,
+    "primarina" to 730, "mimikyu" to 778, "tapufini" to 788, "solgaleo" to 791,
+    "lunala" to 792, "necrozma" to 800, "melmetal" to 809, "greedent" to 820,
+    "corviknight" to 823, "dubwool" to 832, "cramorant" to 845, "morpeko" to 877,
+    "zacian" to 888, "zamazenta" to 889, "eternatus" to 890, "urshifu" to 892,
+    "ursaluna" to 901, "skeledirge" to 911, "bellibolt" to 939, "tinkaton" to 959,
+    "dondozo" to 977, "annihilape" to 979, "clodsire" to 980, "gholdengo" to 1000,
+    "sandslash" to 28, "clefable" to 36, "wigglytuff" to 40, "primeape" to 57,
+    "tentacruel" to 73, "muk" to 89, "marowak" to 105, "weezing" to 110,
+    "dragonite" to 149, "mew" to 151, "jumpluff" to 189, "qwilfish" to 211,
+    "raikou" to 243, "entei" to 244, "suicune" to 245, "lugia" to 249,
+    "metagross" to 376, "lickilicky" to 463, "rhyperior" to 464, "togekiss" to 468,
+    "stunfisk" to 618, "aegislash" to 681, "goodra" to 706, "tapukoko" to 785,
+    "tapu_koko" to 785, "tapulele" to 786, "tapu_lele" to 786, "tapubulu" to 787,
+    "tapu_bulu" to 787, "tapu_fini" to 788, "zarude" to 893, "enamorus" to 905,
+    "baxcalibur" to 998, "venusaur" to 3, "charizard" to 6, "beedrill" to 15,
+    "fearow" to 22, "raichu" to 26, "nidoqueen" to 31, "alakazam" to 65,
+    "machamp" to 68, "victreebel" to 71, "slowbro" to 80, "dewgong" to 87,
+    "gengar" to 94, "lickitung" to 108, "starmie" to 121, "typhlosion" to 157,
+    "noctowl" to 164, "lanturn" to 171, "umbreon" to 197, "gligar" to 207,
+    "steelix" to 208, "scizor" to 212, "piloswine" to 221, "mantine" to 226,
+    "houndoom" to 229, "tyranitar" to 248, "gardevoir" to 282, "vigoroth" to 288,
+    "aggron" to 306, "swalot" to 317, "walrein" to 365, "latias" to 380,
+    "latios" to 381, "staraptor" to 398, "drapion" to 452, "toxicroak" to 454,
+    "abomasnow" to 460, "gliscor" to 472, "gallade" to 475, "audino" to 531,
+    "scrafty" to 560, "cofagrigus" to 563, "jellicent" to 593, "galvantula" to 596,
+    "ferrothorn" to 598, "chandelure" to 609, "golurk" to 623, "cobalion" to 638,
+    "virizion" to 640, "chesnaught" to 652, "delphox" to 655, "diggersby" to 660,
+    "carbink" to 703, "volcanion" to 721, "decidueye" to 724, "incineroar" to 727,
+    "toucannon" to 733, "toxapex" to 748, "araquanid" to 752, "golisopod" to 768,
+    "kommoo" to 784, "kommo_o" to 784, "guzzlord" to 799, "rillaboom" to 812,
+    "obstagoon" to 862, "runerigus" to 867, "falinks" to 870, "regidrago" to 895,
+    "grafaiai" to 945, "cetitan" to 975
+)
+
+internal fun OverlayService.Companion.lookupCanonicalPokemonDexStatic(nameOrId: String, fallbackDex: Int = 0): Int {
+    if (fallbackDex > 0) return fallbackDex
+    val trimmed = nameOrId.trim().lowercase()
+    if (trimmed.isEmpty()) return 0
+    val stanceClean = stripShadowAndBattleFormSuffixStatic(trimmed)
+    CANONICAL_SPECIES_DEX_MAP[trimmed]?.let { return it }
+    CANONICAL_SPECIES_DEX_MAP[stanceClean]?.let { return it }
+    val dynMap = DYNAMIC_SPECIES_DEX_MAP
+    dynMap[trimmed]?.takeIf { it > 0 }?.let { return it }
+    dynMap[stanceClean]?.takeIf { it > 0 }?.let { return it }
+    val cleanBase = FormResolver.extractBaseSpecies(stripMegaOrPrimalToBaseNameStatic(stanceClean)).lowercase()
+    val alnum = cleanBase.replace(Regex("[^a-z0-9]"), "")
+    CANONICAL_SPECIES_DEX_MAP[cleanBase]?.let { return it }
+    CANONICAL_SPECIES_DEX_MAP[alnum]?.let { return it }
+    dynMap[cleanBase]?.takeIf { it > 0 }?.let { return it }
+    val metaHit = POKEMON_META_DATABASE.firstOrNull {
+        it.name.equals(trimmed, true) || it.speciesId.equals(trimmed, true) || it.baseSpecies.equals(cleanBase, true)
+    }
+    return metaHit?.dex?.takeIf { it > 0 } ?: 0
+}
+
 internal fun OverlayService.Companion.applyRankingMovesForLeague(meta: PokemonMeta, league: String, isShadow: Boolean = false): PokemonMeta {
     val isSkeledirge = meta.baseSpecies.equals("skeledirge", ignoreCase = true) ||
         meta.speciesId.startsWith("skeledirge", ignoreCase = true)
@@ -2558,13 +2718,14 @@ internal fun OverlayService.Companion.applyRankingMovesForLeague(meta: PokemonMe
     val parentMap = LIVE_RANKINGS_MAP[stdLeagueKey]
         ?: LIVE_RANKINGS_MAP[normalizeLeagueKeyStatic(stdLeagueKey)]
     val baseKey = meta.speciesId.lowercase().removeSuffix("_shadow")
+    val stanceKey = stripShadowAndBattleFormSuffixStatic(baseKey)
     val effectiveShadow = isShadow || meta.name.startsWith("Shadow ", ignoreCase = true) || meta.speciesId.endsWith("_shadow", ignoreCase = true)
     fun lookupEntryInMap(m: Map<String, PokemonRankingEntry>?): PokemonRankingEntry? {
         if (m == null) return null
         return if (effectiveShadow) {
-            m["${baseKey}_shadow"] ?: m[baseKey]
+            m["${baseKey}_shadow"] ?: m[baseKey] ?: m["${stanceKey}_shadow"] ?: m[stanceKey]
         } else {
-            m[baseKey] ?: m["${baseKey}_shadow"]
+            m[baseKey] ?: m["${baseKey}_shadow"] ?: m[stanceKey] ?: m["${stanceKey}_shadow"]
         }
     }
     val entry = lookupEntryInMap(map) ?: lookupEntryInMap(parentMap)
@@ -2582,22 +2743,25 @@ internal fun OverlayService.Companion.applyRankingMovesForLeague(meta: PokemonMe
         return applyRecommendedMoves(meta)
     }
 
-    val cleanSpeciesId = meta.speciesId.lowercase().removeSuffix("_shadow").removeSuffix("_alolan").removeSuffix("_galarian").removeSuffix("_hisuian").removeSuffix("_paldean")
+    val cleanSpeciesId = stripShadowAndBattleFormSuffixStatic(meta.speciesId)
     val speciesBaseKey = FormResolver.extractBaseSpecies(meta.name).lowercase()
+    val isBaseKanto = cleanSpeciesId == speciesBaseKey
 
     val gmFastPool = SPECIES_FAST_MOVES_POOL[meta.speciesId.lowercase()]
+        ?: SPECIES_FAST_MOVES_POOL[baseKey]
         ?: SPECIES_FAST_MOVES_POOL[cleanSpeciesId]
         ?: SPECIES_FAST_MOVES_POOL[meta.name.lowercase()]
-        ?: SPECIES_FAST_MOVES_POOL[speciesBaseKey]
         ?: SPECIES_FAST_MOVES_POOL["${cleanSpeciesId}_shield"]
         ?: SPECIES_FAST_MOVES_POOL["${cleanSpeciesId}_full_belly"]
+        ?: if (isBaseKanto) SPECIES_FAST_MOVES_POOL[speciesBaseKey] else null
 
     val effectiveFastPool = if (!gmFastPool.isNullOrEmpty()) {
         gmFastPool
     } else {
-        FALLBACK_SPECIES_FAST_POOL[cleanSpeciesId]
-            ?: FALLBACK_SPECIES_FAST_POOL[speciesBaseKey]
+        FALLBACK_SPECIES_FAST_POOL[baseKey]
+            ?: FALLBACK_SPECIES_FAST_POOL[cleanSpeciesId]
             ?: FALLBACK_SPECIES_FAST_POOL[meta.name.lowercase()]
+            ?: if (isBaseKanto) FALLBACK_SPECIES_FAST_POOL[speciesBaseKey] else null
     }
 
     // Priority 1: Official recommended moveset[0] for Fast Move, fallback to highest-uses fastMoves[0]
@@ -2621,18 +2785,20 @@ internal fun OverlayService.Companion.applyRankingMovesForLeague(meta: PokemonMe
     }
 
     val gmChargedPool = SPECIES_CHARGED_MOVES_POOL[meta.speciesId.lowercase()]
+        ?: SPECIES_CHARGED_MOVES_POOL[baseKey]
         ?: SPECIES_CHARGED_MOVES_POOL[cleanSpeciesId]
         ?: SPECIES_CHARGED_MOVES_POOL[meta.name.lowercase()]
-        ?: SPECIES_CHARGED_MOVES_POOL[speciesBaseKey]
         ?: SPECIES_CHARGED_MOVES_POOL["${cleanSpeciesId}_shield"]
         ?: SPECIES_CHARGED_MOVES_POOL["${cleanSpeciesId}_full_belly"]
+        ?: if (isBaseKanto) SPECIES_CHARGED_MOVES_POOL[speciesBaseKey] else null
 
     val effectiveChargedPool = if (!gmChargedPool.isNullOrEmpty()) {
         gmChargedPool
     } else {
-        FALLBACK_SPECIES_CHARGED_POOL[cleanSpeciesId]
-            ?: FALLBACK_SPECIES_CHARGED_POOL[speciesBaseKey]
+        FALLBACK_SPECIES_CHARGED_POOL[baseKey]
+            ?: FALLBACK_SPECIES_CHARGED_POOL[cleanSpeciesId]
             ?: FALLBACK_SPECIES_CHARGED_POOL[meta.name.lowercase()]
+            ?: if (isBaseKanto) FALLBACK_SPECIES_CHARGED_POOL[speciesBaseKey] else null
     }
 
     val orderedChargedNames = mutableListOf<String>()
@@ -3265,8 +3431,9 @@ internal fun OverlayService.Companion.parseGamemasterJsonStatic(jsonStr: String)
                     }
 
                     val sidLower = speciesId.lowercase()
+                    val stanceKeyGm = stripShadowAndBattleFormSuffixStatic(sidLower)
                     val rankEntry = listOf("GREAT LEAGUE", "ULTRA LEAGUE", "MASTER LEAGUE", "MEGA MASTER LEAGUE")
-                        .mapNotNull { lgKey -> LIVE_RANKINGS_MAP[lgKey]?.get(sidLower) }
+                        .mapNotNull { lgKey -> LIVE_RANKINGS_MAP[lgKey]?.get(sidLower) ?: LIVE_RANKINGS_MAP[lgKey]?.get(stanceKeyGm) }
                         .minByOrNull { it.rank }
 
                     val fastMovesArr = obj.optJsonArray("fastMoves")
@@ -3371,25 +3538,37 @@ internal fun OverlayService.Companion.parseGamemasterJsonStatic(jsonStr: String)
                         }
                     }
 
-                    val formattedFastPool = orderedFastIds.map { fastMoveNames[it] ?: formatMoveIdDisplay(it) }.filter { it.isNotBlank() }.distinct()
-                    val formattedChargedPool = orderedChargedIds.map { formatMoveIdDisplay(it) }.filter { it.isNotBlank() && !it.endsWith("+") }.distinct()
+                    val formattedFastPool = orderedFastIds.map { fastMoveNames[it] ?: formatMoveIdDisplay(it) }
+                        .filter { it.isNotBlank() && !it.equals("Struggle", ignoreCase = true) }.distinct()
+                    val formattedChargedPool = orderedChargedIds.map { formatMoveIdDisplay(it) }
+                        .filter { it.isNotBlank() && !it.endsWith("+") && !it.equals("Struggle", ignoreCase = true) && !it.equals("Frustration", ignoreCase = true) }.distinct()
                     if (formattedFastPool.isNotEmpty()) {
                         SPECIES_FAST_MOVES_POOL[speciesId.lowercase()] = formattedFastPool
                         SPECIES_FAST_MOVES_POOL[speciesName.lowercase()] = formattedFastPool
+                        if (stanceKeyGm.isNotBlank()) SPECIES_FAST_MOVES_POOL.putIfAbsent(stanceKeyGm, formattedFastPool)
                     }
                     if (formattedChargedPool.isNotEmpty()) {
                         SPECIES_CHARGED_MOVES_POOL[speciesId.lowercase()] = formattedChargedPool
                         SPECIES_CHARGED_MOVES_POOL[speciesName.lowercase()] = formattedChargedPool
+                        if (stanceKeyGm.isNotBlank()) SPECIES_CHARGED_MOVES_POOL.putIfAbsent(stanceKeyGm, formattedChargedPool)
                     }
+
+                    val staticFastOk = rankEntry == null && existingStatic != null &&
+                        formattedFastPool.any { it.equals(existingStatic.defaultFastMove, ignoreCase = true) }
+                    val effFastName = if (staticFastOk) existingStatic!!.defaultFastMove else fastMoveName
+                    val effFastTurns = resolveFastTurnsStatic(effFastName, fastTurns)
 
                     val c1Id = orderedChargedIds.getOrNull(0) ?: "BODY_SLAM"
                     val c2Id = orderedChargedIds.getOrNull(1) ?: c1Id
                     val c3Id = orderedChargedIds.getOrNull(2) ?: ""
                     val c4Id = orderedChargedIds.getOrNull(3) ?: ""
-                    val c1Name = formatMoveIdDisplay(c1Id)
-                    val c2Name = formatMoveIdDisplay(c2Id)
-                    val c3Name = if (c3Id.isNotBlank()) formatMoveIdDisplay(c3Id) else ""
-                    val c4Name = if (c4Id.isNotBlank()) formatMoveIdDisplay(c4Id) else ""
+                    val staticC1Ok = rankEntry == null && existingStatic != null &&
+                        formattedChargedPool.any { it.equals(existingStatic.chargedMove1, ignoreCase = true) } &&
+                        formattedChargedPool.any { it.equals(existingStatic.chargedMove2, ignoreCase = true) }
+                    val c1Name = if (staticC1Ok) existingStatic!!.chargedMove1 else formatMoveIdDisplay(c1Id)
+                    val c2Name = if (staticC1Ok) existingStatic!!.chargedMove2 else formatMoveIdDisplay(c2Id)
+                    val c3Name = if (c3Id.isNotBlank()) formatMoveIdDisplay(c3Id) else (existingStatic?.chargedMove3.orEmpty())
+                    val c4Name = if (c4Id.isNotBlank()) formatMoveIdDisplay(c4Id) else (existingStatic?.chargedMove4.orEmpty())
 
                     if (dexNum > 0) {
                         val cleanNameKey = speciesName.lowercase().removePrefix("shadow ").trim()
@@ -3397,6 +3576,7 @@ internal fun OverlayService.Companion.parseGamemasterJsonStatic(jsonStr: String)
                         DYNAMIC_SPECIES_DEX_MAP[speciesId.lowercase()] = dexNum
                         DYNAMIC_SPECIES_DEX_MAP[idNoShadow] = dexNum
                         DYNAMIC_SPECIES_DEX_MAP[cleanNameKey] = dexNum
+                        if (stanceKeyGm.isNotBlank()) DYNAMIC_SPECIES_DEX_MAP[stanceKeyGm] = dexNum
                         DYNAMIC_SPECIES_DEX_MAP[baseSpecies.lowercase()] = dexNum
                     }
 
@@ -3407,8 +3587,8 @@ internal fun OverlayService.Companion.parseGamemasterJsonStatic(jsonStr: String)
                         formLabel = existingStatic?.formLabel ?: formLabel,
                         types = types,
                         defaultCp = existingStatic?.defaultCp ?: 2500,
-                        defaultFastMove = fastMoveName,
-                        fastTurns = fastTurns,
+                        defaultFastMove = effFastName,
+                        fastTurns = effFastTurns,
                         chargedMove1 = c1Name,
                         chargedMove2 = c2Name,
                         atk = atk,
@@ -3543,7 +3723,7 @@ internal fun OverlayService.Companion.getAvailableMovePoolForSpeciesStatic(
 ): Pair<List<String>, List<String>> {
     val meta = resolveRecommendedMovesForSpecies(rawName, league)
         ?: POKEMON_META_DATABASE.first()
-    val cleanSpeciesId = meta.speciesId.lowercase().removeSuffix("_shadow")
+    val cleanSpeciesId = stripShadowAndBattleFormSuffixStatic(meta.speciesId)
     val baseKey = meta.baseSpecies.lowercase()
     val formLower = meta.formLabel.trim().lowercase()
     val isBaseOrKantoForm = (formLower.isEmpty() || formLower == "base" || formLower == "kanto" || formLower == "shadow") &&
@@ -3562,6 +3742,7 @@ internal fun OverlayService.Companion.getAvailableMovePoolForSpeciesStatic(
     } else null
     val candidatePoolKeys = buildList {
         add(meta.speciesId.lowercase())
+        add(meta.speciesId.lowercase().removeSuffix("_shadow"))
         add(cleanSpeciesId)
         if (aliasId != null) add(aliasId)
         if (qualifiedId != null) add(qualifiedId)
@@ -3573,6 +3754,7 @@ internal fun OverlayService.Companion.getAvailableMovePoolForSpeciesStatic(
 
     val rankEntry = resolveRankingsMapForLeagueStatic(league)?.let { map ->
         map[meta.speciesId.lowercase()]
+            ?: map[meta.speciesId.lowercase().removeSuffix("_shadow")]
             ?: map[cleanSpeciesId]
             ?: map["${cleanSpeciesId}_shadow"]
             ?: aliasId?.let { map[it] ?: map["${it}_shadow"] }

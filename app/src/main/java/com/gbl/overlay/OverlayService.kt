@@ -93,8 +93,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "9.32"
-        const val APP_VERSION_CODE = 1932
+        const val APP_VERSION = "9.33"
+        const val APP_VERSION_CODE = 1933
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -3361,7 +3361,11 @@ class OverlayService : LifecycleService() {
 
         fun isBattleFrontierLeagueStatic(league: String): Boolean {
             val k = normalizeLeagueKeyStatic(league)
-            return k.startsWith("BATTLE FRONTIER") || k.startsWith("BF (") || (LAST_LOADED_META_CATALOG + DEFAULT_LIMITED_META_CATALOG).any { it.leagueKey.equals(league, ignoreCase = true) }
+            return k.startsWith("BATTLE FRONTIER") || k.startsWith("BF (") ||
+                (LAST_LOADED_META_CATALOG + DEFAULT_LIMITED_META_CATALOG).any {
+                    it.category.equals("battle_frontier", ignoreCase = true) &&
+                        (it.leagueKey.equals(league, ignoreCase = true) || it.leagueKey.equals(k, ignoreCase = true))
+                }
         }
 
         object FormResolver {

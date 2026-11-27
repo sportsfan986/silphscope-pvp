@@ -1667,9 +1667,8 @@ export const POKEMON_DATABASE: Record<string, PokemonStats> = {
     defaultIvsUl: "13/15/15",
     defaultFastMove: { name: "Shadow Claw", type: "ghost", turns: 2, power: 6, energyGain: 8 },
     chargedMoves: [
-      { name: "Play Rough", code: "PR", type: "fairy", power: 90, energyCost: 60 },
       { name: "Shadow Sneak", code: "SS", type: "ghost", power: 75, energyCost: 50 },
-      { name: "Thunder", code: "Th", type: "electric", power: 100, energyCost: 60 }
+      { name: "Play Rough", code: "PR", type: "fairy", power: 90, energyCost: 60 }
     ],
     color: "#facc15"
   },
@@ -1683,11 +1682,11 @@ export const POKEMON_DATABASE: Record<string, PokemonStats> = {
     isRawBaseStats: true,
     defaultIvsGl: "4/15/14",
     defaultIvsUl: "12/15/14",
-    defaultFastMove: { name: "Ember", type: "fire", turns: 2, power: 4, energyGain: 9 },
+    defaultFastMove: { name: "Fire Spin", type: "fire", turns: 3, power: 9, energyGain: 10 },
     chargedMoves: [
       { name: "Weather Ball (Fire)", code: "WB-F", type: "fire", power: 60, energyCost: 35 },
-      { name: "Energy Ball", code: "EB", type: "grass", power: 80, energyCost: 45 },
-      { name: "Psyshock", code: "PS", type: "psychic", power: 70, energyCost: 40 }
+      { name: "Scorching Sands", code: "SS", type: "ground", power: 80, energyCost: 50 },
+      { name: "Overheat", code: "OH", type: "fire", power: 130, energyCost: 55 }
     ],
     color: "#f97316"
   },
@@ -2693,9 +2692,9 @@ export const POKEMON_DATABASE: Record<string, PokemonStats> = {
     defaultIvsUl: "15/15/15",
     defaultFastMove: { name: "Wing Attack", type: "flying", turns: 2, power: 5, energyGain: 8 },
     chargedMoves: [
-      { name: "Surf", code: "Surf", type: "water", power: 75, energyCost: 45 },
-      { name: "Fly", code: "Fly", type: "flying", power: 80, energyCost: 45 },
-      { name: "Brave Bird", code: "BB", type: "flying", power: 130, energyCost: 55 }
+      { name: "Drill Peck", code: "DP", type: "flying", power: 70, energyCost: 40 },
+      { name: "Feather Dance", code: "FD", type: "flying", power: 35, energyCost: 50 },
+      { name: "Hydro Pump", code: "HP", type: "water", power: 130, energyCost: 75 }
     ],
     color: "#0ea5e9"
   },
@@ -2749,8 +2748,8 @@ export const POKEMON_DATABASE: Record<string, PokemonStats> = {
     defaultFastMove: { name: "Dragon Breath", type: "dragon", turns: 1, power: 3, energyGain: 4 },
     chargedMoves: [
       { name: "Aqua Tail", code: "AT", type: "water", power: 55, energyCost: 35 },
-      { name: "Fire Blast", code: "FB", type: "fire", power: 140, energyCost: 80 },
-      { name: "Draco Meteor", code: "DM", type: "dragon", power: 150, energyCost: 65 }
+      { name: "Draco Meteor", code: "DM", type: "dragon", power: 150, energyCost: 65 },
+      { name: "Fire Blast", code: "FB", type: "fire", power: 140, energyCost: 80 }
     ],
     color: "#0ea5e9"
   },
@@ -2944,7 +2943,7 @@ export const POKEMON_DATABASE: Record<string, PokemonStats> = {
   "Corsola (Galarian)": {"speciesId":"corsola_galarian","name":"Corsola (Galarian)","baseSpecies":"corsola","types":["ghost"],"baseStats":{"atk":116,"def":182,"hp":155},"isRawBaseStats":true,"defaultIvsGl":"4/15/14","defaultIvsUl":"15/15/15","defaultFastMove":{"name":"Astonish","type":"ghost","turns":3,"power":12,"energyGain":10},"chargedMoves":[{"name":"Night Shade","code":"NS","type":"ghost","power":70,"energyCost":45},{"name":"Power Gem","code":"PG","type":"rock","power":85,"energyCost":50},{"name":"Rock Blast","code":"RB","type":"rock","power":50,"energyCost":40}],"color":"#8b5cf6"},
   "Altaria": {"speciesId":"altaria","name":"Altaria","baseSpecies":"altaria","types":["dragon","flying"],"baseStats":{"atk":141,"def":201,"hp":181},"isRawBaseStats":true,"defaultIvsGl":"4/12/13","defaultIvsUl":"15/15/15","defaultFastMove":{"name":"Dragon Breath","type":"dragon","turns":1,"power":3,"energyGain":4},"chargedMoves":[{"name":"Moonblast","code":"MO","type":"fairy","power":90,"energyCost":50},{"name":"Flamethrower","code":"FL","type":"fire","power":90,"energyCost":55},{"name":"Dazzling Gleam","code":"DG","type":"fairy","power":90,"energyCost":55}],"color":"#6366f1"},
   "Stunfisk": {"speciesId":"stunfisk","name":"Stunfisk","baseSpecies":"stunfisk","types":["ground","electric"],"baseStats":{"atk":144,"def":171,"hp":240},"isRawBaseStats":true,"defaultIvsGl":"5/15/13","defaultIvsUl":"15/15/15","defaultFastMove":{"name":"Thunder Shock","type":"electric","turns":2,"power":4,"energyGain":9},"chargedMoves":[{"name":"Mud Bomb","code":"MB","type":"ground","power":65,"energyCost":45},{"name":"Discharge","code":"DI","type":"electric","power":55,"energyCost":40},{"name":"Muddy Water","code":"MW","type":"water","power":35,"energyCost":35}],"color":"#d97706"},
-  "Ninetales": {"speciesId":"ninetales","name":"Ninetales","baseSpecies":"ninetales","types":["fire"],"baseStats":{"atk":169,"def":190,"hp":177},"isRawBaseStats":true,"defaultIvsGl":"4/15/14","defaultIvsUl":"12/15/14","defaultFastMove":{"name":"Ember","type":"fire","turns":2,"power":4,"energyGain":9},"chargedMoves":[{"name":"Weather Ball (Fire)","code":"WB","type":"fire","power":60,"energyCost":35},{"name":"Energy Ball","code":"EB","type":"grass","power":80,"energyCost":45},{"name":"Fire Blast","code":"FB","type":"fire","power":140,"energyCost":80}],"color":"#ef4444"},
+  "Ninetales": {"speciesId":"ninetales","name":"Ninetales","baseSpecies":"ninetales","types":["fire"],"baseStats":{"atk":169,"def":190,"hp":177},"isRawBaseStats":true,"defaultIvsGl":"4/15/14","defaultIvsUl":"12/15/14","defaultFastMove":{"name":"Fire Spin","type":"fire","turns":3,"power":9,"energyGain":10},"chargedMoves":[{"name":"Weather Ball (Fire)","code":"WB","type":"fire","power":60,"energyCost":35},{"name":"Scorching Sands","code":"SS","type":"ground","power":80,"energyCost":50},{"name":"Overheat","code":"OH","type":"fire","power":130,"energyCost":55}],"color":"#ef4444"},
   "Charjabug": {"speciesId":"charjabug","name":"Charjabug","baseSpecies":"charjabug","types":["bug","electric"],"baseStats":{"atk":145,"def":161,"hp":149},"isRawBaseStats":true,"defaultIvsGl":"4/14/15","defaultIvsUl":"15/15/15","defaultFastMove":{"name":"Volt Switch","type":"electric","turns":4,"power":14,"energyGain":16},"chargedMoves":[{"name":"X-Scissor","code":"X-","type":"bug","power":65,"energyCost":40},{"name":"Crunch","code":"CR","type":"dark","power":70,"energyCost":45},{"name":"Discharge","code":"DI","type":"electric","power":55,"energyCost":40}],"color":"#84cc16"},
   "Araquanid": {"speciesId":"araquanid","name":"Araquanid","baseSpecies":"araquanid","types":["water","bug"],"baseStats":{"atk":126,"def":219,"hp":169},"isRawBaseStats":true,"defaultIvsGl":"5/15/14","defaultIvsUl":"15/15/15","defaultFastMove":{"name":"Infestation","type":"bug","turns":3,"power":10,"energyGain":12},"chargedMoves":[{"name":"Water Pulse","code":"WP","type":"water","power":80,"energyCost":50},{"name":"Mirror Coat","code":"MC","type":"psychic","power":75,"energyCost":45},{"name":"Bug Buzz","code":"BB","type":"bug","power":100,"energyCost":60}],"color":"#3b82f6"},
   "Vigoroth": {"speciesId":"vigoroth","name":"Vigoroth","baseSpecies":"vigoroth","types":["normal"],"baseStats":{"atk":159,"def":145,"hp":190},"isRawBaseStats":true,"defaultIvsGl":"4/15/14","defaultIvsUl":"15/15/15","defaultFastMove":{"name":"Scratch","type":"normal","turns":1,"power":3,"energyGain":4},"chargedMoves":[{"name":"Body Slam","code":"BS","type":"normal","power":65,"energyCost":40},{"name":"Bulldoze","code":"BU","type":"ground","power":80,"energyCost":55},{"name":"Brick Break","code":"BB","type":"fighting","power":50,"energyCost":40}],"color":"#9ca3af"},
@@ -2975,12 +2974,13 @@ export const POKEMON_DATABASE: Record<string, PokemonStats> = {
   "Eternatus": {"speciesId":"eternatus","name":"Eternatus","baseSpecies":"eternatus","types":["poison","dragon"],"baseStats":{"atk":278,"def":192,"hp":268},"isRawBaseStats":true,"defaultIvsGl":"12/15/14","defaultIvsUl":"14/14/11","defaultFastMove":{"name":"Dragon Tail","type":"dragon","turns":3,"power":9,"energyGain":12},"chargedMoves":[{"name":"Dynamax Cannon","code":"DC","type":"dragon","power":80,"energyCost":45},{"name":"Sludge Bomb","code":"SB","type":"poison","power":80,"energyCost":50},{"name":"Flamethrower","code":"FL","type":"fire","power":90,"energyCost":55}],"color":"#a855f7"},
   "Xerneas": {"speciesId":"xerneas","name":"Xerneas","baseSpecies":"xerneas","types":["fairy"],"baseStats":{"atk":250,"def":185,"hp":246},"isRawBaseStats":true,"defaultIvsGl":"7/13/11","defaultIvsUl":"4/14/8","defaultFastMove":{"name":"Geomancy","type":"fairy","turns":3,"power":8,"energyGain":13},"chargedMoves":[{"name":"Close Combat","code":"CC","type":"fighting","power":100,"energyCost":45},{"name":"Moonblast","code":"MO","type":"fairy","power":90,"energyCost":50},{"name":"Megahorn","code":"ME","type":"bug","power":110,"energyCost":55}],"color":"#f472b6"},
   "Zekrom": {"speciesId":"zekrom","name":"Zekrom","baseSpecies":"zekrom","types":["dragon","electric"],"baseStats":{"atk":275,"def":211,"hp":205},"isRawBaseStats":true,"defaultIvsGl":"7/11/14","defaultIvsUl":"6/14/12","defaultFastMove":{"name":"Dragon Breath","type":"dragon","turns":1,"power":3,"energyGain":4},"chargedMoves":[{"name":"Outrage","code":"OU","type":"dragon","power":110,"energyCost":60},{"name":"Fusion Bolt","code":"FB","type":"electric","power":90,"energyCost":45},{"name":"Wild Charge","code":"WC","type":"electric","power":100,"energyCost":45}],"color":"#6366f1"},
+  "Blastoise": {"speciesId":"blastoise","name":"Blastoise","baseSpecies":"blastoise","dex":9,"types":["water"],"baseStats":{"atk":171,"def":207,"hp":188},"isRawBaseStats":true,"defaultIvsGl":"4/8/15","defaultIvsUl":"5/15/15","defaultFastMove":{"name":"Rollout","type":"rock","turns":3,"power":7,"energyGain":13},"chargedMoves":[{"name":"Hydro Cannon","code":"HC","type":"water","power":80,"energyCost":40},{"name":"Skull Bash","code":"SB","type":"normal","power":130,"energyCost":75},{"name":"Ice Beam","code":"IB","type":"ice","power":90,"energyCost":55}],"color":"#3b82f6"},
   "Blastoise (Mega)": {"speciesId":"blastoise_mega","name":"Blastoise (Mega)","baseSpecies":"blastoise","types":["water"],"baseStats":{"atk":264,"def":237,"hp":188},"isRawBaseStats":true,"defaultIvsGl":"4/10/15","defaultIvsUl":"4/15/15","defaultFastMove":{"name":"Rollout","type":"rock","turns":3,"power":7,"energyGain":13},"chargedMoves":[{"name":"Hydro Cannon","code":"HC","type":"water","power":80,"energyCost":40},{"name":"Ice Beam","code":"IB","type":"ice","power":90,"energyCost":55},{"name":"Flash Cannon","code":"FC","type":"steel","power":110,"energyCost":65}],"color":"#3b82f6"},
   "Meloetta (Aria)": {"speciesId":"meloetta_aria","name":"Meloetta (Aria)","baseSpecies":"meloetta","types":["normal","psychic"],"baseStats":{"atk":250,"def":225,"hp":225},"isRawBaseStats":true,"defaultIvsGl":"12/14/10","defaultIvsUl":"10/12/14","defaultFastMove":{"name":"Confusion","type":"psychic","turns":4,"power":16,"energyGain":14},"chargedMoves":[{"name":"Psyshock","code":"PS","type":"psychic","power":70,"energyCost":40},{"name":"Dazzling Gleam","code":"DG","type":"fairy","power":90,"energyCost":55},{"name":"Thunderbolt","code":"TH","type":"electric","power":90,"energyCost":55}],"color":"#9ca3af"},
   "Aggron (Mega)": {"speciesId":"aggron_mega","name":"Aggron (Mega)","baseSpecies":"aggron","types":["steel"],"baseStats":{"atk":247,"def":331,"hp":172},"isRawBaseStats":true,"defaultIvsGl":"8/13/15","defaultIvsUl":"4/15/14","defaultFastMove":{"name":"Dragon Tail","type":"dragon","turns":3,"power":9,"energyGain":12},"chargedMoves":[{"name":"Heavy Slam","code":"HS","type":"steel","power":70,"energyCost":50},{"name":"Stone Edge","code":"SE","type":"rock","power":100,"energyCost":55},{"name":"Thunder","code":"TH","type":"electric","power":100,"energyCost":60}],"color":"#94a3b8"},
   "Scizor (Mega)": {"speciesId":"scizor_mega","name":"Scizor (Mega)","baseSpecies":"scizor","types":["bug","steel"],"baseStats":{"atk":279,"def":250,"hp":172},"isRawBaseStats":true,"defaultIvsGl":"4/10/14","defaultIvsUl":"4/9/15","defaultFastMove":{"name":"Bullet Punch","type":"steel","turns":2,"power":7,"energyGain":7},"chargedMoves":[{"name":"Night Slash","code":"NS","type":"dark","power":50,"energyCost":35},{"name":"Return","code":"RE","type":"normal","power":130,"energyCost":70},{"name":"Iron Head","code":"IH","type":"steel","power":85,"energyCost":50}],"color":"#84cc16"},
   "Marshadow": {"speciesId":"marshadow","name":"Marshadow","baseSpecies":"marshadow","types":["fighting","ghost"],"baseStats":{"atk":265,"def":190,"hp":207},"isRawBaseStats":true,"defaultIvsGl":"15/15/14","defaultIvsUl":"11/14/10","defaultFastMove":{"name":"Shadow Claw","type":"ghost","turns":2,"power":6,"energyGain":8},"chargedMoves":[{"name":"Close Combat","code":"CC","type":"fighting","power":100,"energyCost":45},{"name":"Thunder Punch","code":"TP","type":"electric","power":60,"energyCost":40},{"name":"Fire Punch","code":"FP","type":"fire","power":60,"energyCost":40}],"color":"#f97316"},
-  "Gyarados": {"speciesId":"gyarados","name":"Gyarados","baseSpecies":"gyarados","types":["water","flying"],"baseStats":{"atk":237,"def":186,"hp":216},"isRawBaseStats":true,"defaultIvsGl":"4/14/7","defaultIvsUl":"5/13/15","defaultFastMove":{"name":"Dragon Breath","type":"dragon","turns":1,"power":3,"energyGain":4},"chargedMoves":[{"name":"Aqua Tail","code":"AT","type":"water","power":55,"energyCost":35},{"name":"Twister","code":"TW","type":"dragon","power":70,"energyCost":40},{"name":"Crunch","code":"CR","type":"dark","power":70,"energyCost":45}],"color":"#3b82f6"},
+  "Gyarados": {"speciesId":"gyarados","name":"Gyarados","baseSpecies":"gyarados","types":["water","flying"],"baseStats":{"atk":237,"def":186,"hp":216},"isRawBaseStats":true,"defaultIvsGl":"4/14/7","defaultIvsUl":"5/13/15","defaultFastMove":{"name":"Dragon Breath","type":"dragon","turns":1,"power":3,"energyGain":4},"chargedMoves":[{"name":"Aqua Tail","code":"AT","type":"water","power":55,"energyCost":35},{"name":"Crunch","code":"CR","type":"dark","power":70,"energyCost":45},{"name":"Outrage","code":"OU","type":"dragon","power":110,"energyCost":60}],"color":"#3b82f6"},
   "Swampert (Mega)": {"speciesId":"swampert_mega","name":"Swampert (Mega)","baseSpecies":"swampert","types":["water","ground"],"baseStats":{"atk":283,"def":218,"hp":225},"isRawBaseStats":true,"defaultIvsGl":"4/12/13","defaultIvsUl":"5/15/15","defaultFastMove":{"name":"Mud Shot","type":"ground","turns":2,"power":3,"energyGain":9},"chargedMoves":[{"name":"Earthquake","code":"EA","type":"ground","power":120,"energyCost":65},{"name":"Sludge Wave","code":"SW","type":"poison","power":110,"energyCost":65},{"name":"Surf","code":"SU","type":"water","power":75,"energyCost":45}],"color":"#3b82f6"},
   "Latios (Mega)": {"speciesId":"latios_mega","name":"Latios (Mega)","baseSpecies":"latios","types":["dragon","psychic"],"baseStats":{"atk":335,"def":241,"hp":190},"isRawBaseStats":true,"defaultIvsGl":"4/9/12","defaultIvsUl":"6/13/13","defaultFastMove":{"name":"Dragon Breath","type":"dragon","turns":1,"power":3,"energyGain":4},"chargedMoves":[{"name":"Dragon Claw","code":"DC","type":"dragon","power":80,"energyCost":50},{"name":"Psychic","code":"PS","type":"psychic","power":75,"energyCost":55},{"name":"Solar Beam","code":"SB","type":"grass","power":150,"energyCost":80}],"color":"#6366f1"},
   "Gardevoir (Mega)": {"speciesId":"gardevoir_mega","name":"Gardevoir (Mega)","baseSpecies":"gardevoir","types":["psychic","fairy"],"baseStats":{"atk":326,"def":229,"hp":169},"isRawBaseStats":true,"defaultIvsGl":"5/14/15","defaultIvsUl":"6/14/14","defaultFastMove":{"name":"Confusion","type":"psychic","turns":4,"power":16,"energyGain":14},"chargedMoves":[{"name":"Triple Axel","code":"TA","type":"ice","power":60,"energyCost":45},{"name":"Shadow Ball","code":"SB","type":"ghost","power":90,"energyCost":50},{"name":"Dazzling Gleam","code":"DG","type":"fairy","power":90,"energyCost":55}],"color":"#ec4899"},
@@ -3480,13 +3480,37 @@ export const SPECIES_DEX_LOOKUP: Record<string, number> = {
   necrozma: 800, melmetal: 809, rillaboom: 812, corviknight: 823, obstagoon: 862, perrserker: 863,
   runerigus: 867, morpeko: 877, zacian: 888, zamazenta: 889, eternatus: 890, urshifu: 892,
   zarude: 893, calyrex: 898, ursaluna: 901, sneasler: 903, enamorus: 905, skeledirge: 911,
-  annihilape: 979, clodsire: 980, tinkaton: 959, gholdengo: 1000
+  annihilape: 979, clodsire: 980, tinkaton: 959, gholdengo: 1000,
+  cramorant: 845, bellibolt: 939, greedent: 820, dubwool: 832, pangoro: 675, dondozo: 977,
+  dusclops: 356, toucannon: 733, golurk: 623, volcanion: 721,
+  kommoo: 784, kommo_o: 784, regidrago: 895, grafaiai: 945, piloswine: 221, swalot: 317,
+  aegislash: 681, baxcalibur: 998,
+  starmie: 121, mantine: 226, houndoom: 229, metagross: 376, staraptor: 398,
+  audino: 531, chandelure: 609, delphox: 655, incineroar: 727, guzzlord: 799,
+  falinks: 870, cetitan: 975
 };
+
+/**
+ * Strips Shadow and battle-only stance suffixes (e.g. Full Belly, Hangry, Disguised)
+ * while preserving regional/permanent form identifiers (Alolan, Galarian, Hisuian, Origin, Crowned, Mega).
+ */
+export function stripShadowAndBattleFormSuffix(idOrName: string): string {
+  return (idOrName || "")
+    .trim()
+    .toLowerCase()
+    .replace(/^shadow\s+/i, "")
+    .replace(/\s*\(shadow\)\s*$/i, "")
+    .replace(/_shadow$/i, "")
+    .replace(/_(full_belly|hangry|disguised|busted|gulping|gorging|shield|blade)$/i, "")
+    .replace(/\s*\((full\s*belly|hangry|disguised|busted|gulping|gorging|shield|blade)\)\s*$/i, "")
+    .trim();
+}
 
 export function lookupPokemonDex(nameOrId: string): number | undefined {
   if (!nameOrId) return undefined;
   const trimmed = nameOrId.trim().toLowerCase();
-  const direct = SPECIES_DEX_LOOKUP[trimmed];
+  const stanceStripped = stripShadowAndBattleFormSuffix(trimmed);
+  const direct = SPECIES_DEX_LOOKUP[trimmed] || SPECIES_DEX_LOOKUP[stanceStripped];
   if (direct) return direct;
   const clean = trimmed
     .replace(/^shadow\s+/i, "")
@@ -5563,6 +5587,7 @@ export const CHARGED_MOVE_FALLBACK_STATS: Record<string, { type: string; power: 
   "fusion flare": { type: "fire", power: 90, energyCost: 45, code: "FFl" },
   "precipice blades": { type: "ground", power: 130, energyCost: 60, code: "PB" },
   "origin pulse": { type: "water", power: 130, energyCost: 60, code: "OP" },
+  "twister": { type: "dragon", power: 50, energyCost: 45, code: "Tw" },
   "sandsear storm": { type: "ground", power: 60, energyCost: 45, code: "SSm" },
   "sacred fire": { type: "fire", power: 130, energyCost: 65, code: "SF" },
   "oblivion wing": { type: "flying", power: 85, energyCost: 50, code: "OW" },
@@ -5771,6 +5796,73 @@ export function isDominatedSameTypeChargedPair(
   return s2DominatedByS1 || s1DominatedByS2;
 }
 
+/**
+ * Pool-level move hygiene: rejects Struggle/Frustration, illegal Return (always banned in ML,
+ * and blocked unless already part of the species' official recommended GL/UL moveset), and
+ * strictly dominated same-type or low-power filler charged moves (e.g. Twister vs Outrage/Aqua Tail).
+ */
+export function isPoolDominatedOrIllegalAltChargedMove(
+  moveName: string,
+  poolMoveNames: ReadonlyArray<string>,
+  recommendedMoveNames: ReadonlyArray<string> = [],
+  speciesTypes: ReadonlyArray<string> = [],
+  cpCap: number = 1500
+): boolean {
+  const clean = (moveName || "").replace(/\*/g, "").trim();
+  if (!clean) return true;
+  const low = clean.toLowerCase();
+  if (low === "struggle" || low === "frustration") return true;
+  if (low === "return") {
+    if (cpCap >= 10000) return true;
+    const isOfficiallyRecommended = recommendedMoveNames.some(
+      (r) => (r || "").replace(/\*/g, "").trim().toLowerCase() === "return"
+    );
+    if (!isOfficiallyRecommended) return true;
+  }
+
+  const defType = speciesTypes[0] || "normal";
+  const s = buildChargedMoveFromName(clean, defType, []);
+  const b = resolveMoveBuffEffect(clean);
+  const hasPosBuff =
+    b.chance >= 0.25 &&
+    (b.selfAtkDelta > 0 || b.selfDefDelta > 0 || b.oppAtkDelta < 0 || b.oppDefDelta < 0);
+  if (hasPosBuff) return false;
+
+  const e = Math.max(35, Math.min(80, s.energyCost || 50));
+  const p = s.power || 50;
+  const dpe = p / e;
+  const stab = speciesTypes.some((t) => t.toLowerCase() === (s.type || "").toLowerCase()) ? 1.2 : 1.0;
+
+  for (const rawOther of poolMoveNames) {
+    const other = (rawOther || "").replace(/\*/g, "").trim();
+    if (!other || other.toLowerCase() === low) continue;
+    const oLow = other.toLowerCase();
+    if (oLow === "struggle" || oLow === "frustration") continue;
+    if (oLow === "return" && cpCap >= 10000) continue;
+
+    const sO = buildChargedMoveFromName(other, defType, []);
+    const bO = resolveMoveBuffEffect(other);
+    const oHasSelfDebuff = bO.chance >= 0.5 && (bO.selfAtkDelta < 0 || bO.selfDefDelta < 0);
+    if (oHasSelfDebuff) continue;
+
+    const eO = Math.max(35, Math.min(80, sO.energyCost || 50));
+    const pO = sO.power || 50;
+    const dpeO = pO / eO;
+
+    if ((sO.type || "").toLowerCase() === (s.type || "").toLowerCase()) {
+      const sameCostOrStrictlyBetter = eO <= e && pO >= p && (eO < e || pO > p);
+      const muchBetterSameTypeDpe = eO - e <= 10 && dpeO >= dpe * 1.22 && pO >= p + 15;
+      if (sameCostOrStrictlyBetter || muchBetterSameTypeDpe) return true;
+    }
+
+    const stabO = speciesTypes.some((t) => t.toLowerCase() === (sO.type || "").toLowerCase()) ? 1.2 : 1.0;
+    if (p <= 55 && e >= 45 && eO <= e - 5 && pO * stabO >= p * stab * 1.15) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function simulateTurnByTurnChargedCycle(
   c1: ChargedMove,
   c1RawPct: number,
@@ -5895,14 +5987,34 @@ export function simulateTurnByTurnChargedCycle(
 
   const candidates: Array<{
     name: string;
+    type: string;
     pct: number;
     e: number;
     atkStg: number;
     defStg: number;
     pace: number;
+    debuffRepeatMult: number;
   }> = [
-    { name: c1.name, pct: c1RawPct, e: e1, atkStg: atkStage1, defStg: defStage1, pace: effPace1 },
-    { name: c2.name, pct: c2RawPct, e: e2, atkStg: atkStage2, defStg: defStage2, pace: effPace2 }
+    {
+      name: c1.name,
+      type: (c1.type || "normal").toLowerCase(),
+      pct: c1RawPct,
+      e: e1,
+      atkStg: atkStage1,
+      defStg: defStage1,
+      pace: effPace1,
+      debuffRepeatMult: 1.0
+    },
+    {
+      name: c2.name,
+      type: (c2.type || "normal").toLowerCase(),
+      pct: c2RawPct,
+      e: e2,
+      atkStg: atkStage2,
+      defStg: defStage2,
+      pace: effPace2,
+      debuffRepeatMult: 1.0
+    }
   ];
 
   if (c3 && c3.name && c3RawPct > 0) {
@@ -5914,12 +6026,32 @@ export function simulateTurnByTurnChargedCycle(
     if (!candidates.some((m) => m.name.toLowerCase() === c3.name.toLowerCase())) {
       candidates.push({
         name: c3.name,
+        type: (c3.type || "normal").toLowerCase(),
         pct: c3RawPct,
         e: e3,
         atkStg: atkStage3,
         defStg: defStage3,
-        pace: effPace3
+        pace: effPace3,
+        debuffRepeatMult: 1.0
       });
+    }
+  }
+
+  // Discount repeatable 1S/2S static pressure on heavy self-debuff nukes (<= -2 atk/def)
+  // unless paired with an equal-type non-debuff charged move.
+  for (const m of candidates) {
+    const b = resolveMoveBuffEffect(m.name);
+    const isHeavySelf = b.chance >= 0.5 && (b.selfAtkDelta <= -2 || b.selfDefDelta <= -2);
+    if (!isHeavySelf) continue;
+    const hasEqualTypeNonDebuff = candidates.some((o) => {
+      if (o === m || o.type !== m.type) return false;
+      const bO = resolveMoveBuffEffect(o.name);
+      return !(bO.chance >= 0.5 && (bO.selfAtkDelta <= -2 || bO.selfDefDelta <= -2));
+    });
+    if (!hasEqualTypeNonDebuff) {
+      const rhoAtk = Math.min(1.0, (Math.max(0, -b.selfAtkDelta) * b.chance) / 2.0);
+      const rhoDef = Math.min(1.0, (Math.max(0, -b.selfDefDelta) * b.chance) / 2.0);
+      m.debuffRepeatMult = Math.max(0.55, 1.0 - 0.30 * (rhoAtk + rhoDef));
     }
   }
 
@@ -5961,7 +6093,7 @@ export function simulateTurnByTurnChargedCycle(
       for (const mB of candidates) {
         const postAtkMult = Math.max(0.76, Math.min(1.45, 1.0 + 0.18 * mA.atkStg));
         const eSaved = Math.max(0, mB.e - mA.e);
-        const tempoBonus = eSaved * 0.46 + (55.0 - mA.e) * 0.24;
+        const tempoBonus = (eSaved * 0.46 + (55.0 - mA.e) * 0.24) * mA.debuffRepeatMult;
         const statVal =
           mA.defStg * 9.5 +
           Math.max(0, mA.atkStg) * 6.5 -
@@ -5971,7 +6103,7 @@ export function simulateTurnByTurnChargedCycle(
           Math.max(0, mB.defStg) * 3.5 -
           Math.max(0, -mB.atkStg) * 4.5 -
           Math.max(0, -mB.defStg) * 4.5;
-        const val1S = mB.pct * mB.pace * postAtkMult * 1.24 + tempoBonus + statVal;
+        const val1S = mB.pct * mB.pace * postAtkMult * 1.24 * mB.debuffRepeatMult + tempoBonus + statVal;
         if (val1S > cyclePressure) {
           cyclePressure = val1S;
           activeCycleEnergy = mA.e * 0.55 + mB.e * 0.45;
@@ -5981,7 +6113,7 @@ export function simulateTurnByTurnChargedCycle(
           const postAtk2 = Math.max(0.76, Math.min(1.55, 1.0 + 0.18 * (mA.atkStg + mB.atkStg)));
           const landPct2 = Math.min(130.0, mB.pct * postAtkMult + mB.pct * postAtk2 * 0.72);
           const spamPace = Math.max(0.84, Math.min(1.22, Math.pow(45.0 / mB.e, 0.28)));
-          const tripleSpamVal = landPct2 * spamPace * 1.12 + (55.0 - mA.e) * 0.30 + statVal;
+          const tripleSpamVal = landPct2 * spamPace * 1.12 * mB.debuffRepeatMult + (55.0 - mA.e) * 0.30 + statVal;
           if (tripleSpamVal > cyclePressure) {
             cyclePressure = tripleSpamVal;
             activeCycleEnergy = (mA.e + mB.e) * 0.50;
@@ -5997,14 +6129,14 @@ export function simulateTurnByTurnChargedCycle(
         const cycle3Reach = Math.max(0.68, Math.min(1.36, (fastEpt / 3.5) * (50.0 / avgShieldE)));
         for (const mC of candidates) {
           const eSaved = Math.max(0, mC.e - avgShieldE);
-          const tempoBonus = eSaved * 0.60 + (55.0 - avgShieldE) * 0.34;
+          const tempoBonus = (eSaved * 0.60 + (55.0 - avgShieldE) * 0.34) * Math.min(mA.debuffRepeatMult, mB.debuffRepeatMult);
           const statVal =
             Math.max(0, combDefStg) * 11.5 +
             Math.max(0, combAtkStg) * 8.5 -
             Math.max(0, -combDefStg) * 9.0 -
             Math.max(0, -combAtkStg) * 7.0 -
             Math.max(0, -mC.atkStg) * 3.5;
-          const val2S = mC.pct * mC.pace * twoShieldAtkMult * 0.82 * cycle3Reach + tempoBonus + statVal;
+          const val2S = mC.pct * mC.pace * twoShieldAtkMult * 0.82 * cycle3Reach * mC.debuffRepeatMult + tempoBonus + statVal;
           if (val2S > cyclePressure) {
             cyclePressure = val2S;
             activeCycleEnergy = avgShieldE * 0.72 + mC.e * 0.28;
@@ -6048,7 +6180,7 @@ export function simulateTurnByTurnChargedCycle(
 
 export const SPECIES_FAST_MOVES_POOL: Record<string, string[]> = {
   tinkaton: ["Fairy Wind", "Rock Smash"],
-  mimikyu: ["Shadow Claw", "Hex"],
+  mimikyu: ["Shadow Claw", "Charm", "Astonish"],
   swampert: ["Mud Shot", "Water Gun"],
   clodsire: ["Poison Sting", "Mud Shot"],
   feraligatr: ["Shadow Claw", "Waterfall", "Ice Fang", "Bite"],
@@ -6065,7 +6197,7 @@ export const SPECIES_FAST_MOVES_POOL: Record<string, string[]> = {
   greninja: ["Water Shuriken", "Bubble", "Feint Attack"],
   morpeko: ["Thunder Shock", "Bite", "Charge Beam"],
   aegislash: ["Psycho Cut", "Air Slash"],
-  cramorant: ["Peck", "Water Gun"],
+  cramorant: ["Wing Attack", "Water Gun"],
   palkia: ["Dragon Breath", "Dragon Tail"],
   palkia_origin: ["Dragon Breath", "Dragon Tail"],
   zacian: ["Snarl", "Quick Attack", "Metal Claw", "Fire Fang"],
@@ -6118,6 +6250,7 @@ export const SPECIES_FAST_MOVES_POOL: Record<string, string[]> = {
   lugia: ["Dragon Tail", "Extrasensory"],
   rayquaza: ["Dragon Tail", "Air Slash"],
   marowak_alolan: ["Fire Spin", "Hex", "Rock Smash"],
+  ninetales: ["Fire Spin", "Feint Attack", "Ember"],
   ninetales_alolan: ["Charm", "Powder Snow"],
   sandslash_alolan: ["Shadow Claw", "Powder Snow"],
   weezing_galarian: ["Fairy Wind", "Tackle"],
@@ -6126,7 +6259,7 @@ export const SPECIES_FAST_MOVES_POOL: Record<string, string[]> = {
 
 export const SPECIES_CHARGED_MOVES_POOL: Record<string, string[]> = {
   tinkaton: ["Gigaton Hammer", "Play Rough", "Heavy Slam", "Bulldoze", "Flash Cannon"],
-  mimikyu: ["Play Rough", "Shadow Sneak", "Thunder"],
+  mimikyu: ["Shadow Sneak", "Play Rough"],
   swampert: ["Hydro Cannon", "Earthquake", "Sludge Wave", "Surf", "Muddy Water"],
   clodsire: ["Earthquake", "Stone Edge", "Sludge Bomb", "Megahorn", "Acid Spray"],
   feraligatr: ["Hydro Cannon", "Ice Beam", "Crunch", "Hydro Pump", "Water Pulse"],
@@ -6143,7 +6276,7 @@ export const SPECIES_CHARGED_MOVES_POOL: Record<string, string[]> = {
   greninja: ["Hydro Cannon", "Night Slash", "Aerial Ace", "Surf"],
   morpeko: ["Aura Wheel", "Psychic Fangs", "Seed Bomb", "Outrage"],
   aegislash: ["Shadow Ball", "Flash Cannon", "Gyro Ball"],
-  cramorant: ["Surf", "Fly", "Dive", "Hydro Pump"],
+  cramorant: ["Drill Peck", "Feather Dance", "Hydro Pump"],
   palkia: ["Aqua Tail", "Draco Meteor", "Hydro Pump", "Fire Blast"],
   palkia_origin: ["Aqua Tail", "Spacial Rend", "Fire Blast", "Hydro Pump", "Draco Meteor"],
   zacian: ["Close Combat", "Play Rough", "Wild Charge", "Iron Head"],
@@ -6183,7 +6316,7 @@ export const SPECIES_CHARGED_MOVES_POOL: Record<string, string[]> = {
   umbreon: ["Foul Play", "Last Resort", "Psychic", "Dark Pulse"],
   venusaur: ["Frenzy Plant", "Sludge Bomb", "Solar Beam"],
   charizard: ["Blast Burn", "Dragon Claw", "Overheat"],
-  blastoise: ["Hydro Cannon", "Ice Beam", "Skull Bash", "Flash Cannon"],
+  blastoise: ["Hydro Cannon", "Skull Bash", "Ice Beam", "Flash Cannon"],
   machamp: ["Cross Chop", "Rock Slide", "Payback", "Dynamic Punch", "Close Combat"],
   dragonite: ["Dragon Claw", "Superpower", "Hurricane", "Outrage"],
   metagross: ["Meteor Mash", "Earthquake", "Psychic", "Flash Cannon"],
@@ -6196,6 +6329,7 @@ export const SPECIES_CHARGED_MOVES_POOL: Record<string, string[]> = {
   lugia: ["Aeroblast", "Sky Attack", "Future Sight", "Hydro Pump"],
   rayquaza: ["Breaking Swipe", "Dragon Ascent", "Hurricane", "Outrage"],
   marowak_alolan: ["Shadow Bone", "Bone Club", "Fire Blast", "Shadow Ball"],
+  ninetales: ["Weather Ball (Fire)", "Scorching Sands", "Overheat", "Psyshock", "Solar Beam"],
   ninetales_alolan: ["Weather Ball (Ice)", "Dazzling Gleam", "Psyshock", "Blizzard"],
   sandslash_alolan: ["Drill Run", "Ice Punch", "Blizzard", "Bulldoze"],
   weezing_galarian: ["Brutal Swing", "Overheat", "Play Rough", "Sludge"],
@@ -6378,11 +6512,18 @@ export function applyRankingMovesToPokemonStats(
     leagueMap?: Map<string, PokemonRankingEntry>,
     leagueStr?: string
   ): PokemonRankingEntry | undefined => {
+    const stanceClean = stripShadowAndBattleFormSuffix(speciesLower);
     const lookupInMap = (m?: Map<string, PokemonRankingEntry>): PokemonRankingEntry | undefined => {
       if (!m) return undefined;
       return preferShadow
-        ? m.get(`${speciesLower}_shadow`) || m.get(speciesLower)
-        : m.get(speciesLower) || m.get(`${speciesLower}_shadow`);
+        ? m.get(`${speciesLower}_shadow`) ||
+            m.get(speciesLower) ||
+            m.get(`${stanceClean}_shadow`) ||
+            m.get(stanceClean)
+        : m.get(speciesLower) ||
+            m.get(`${speciesLower}_shadow`) ||
+            m.get(stanceClean) ||
+            m.get(`${stanceClean}_shadow`);
     };
     const direct = lookupInMap(leagueMap);
     if (direct) return direct;
@@ -6438,16 +6579,16 @@ export function applyRankingMovesToPokemonStats(
     };
   }
 
-  const cleanSpeciesId = pokemon.speciesId.replace(/_(shadow|alolan|galarian|hisuian|paldean)$/, "").toLowerCase();
+  const cleanSpeciesId = stripShadowAndBattleFormSuffix(pokemon.speciesId);
   const speciesBaseKey = (pokemon.baseSpecies || pokemon.name).toLowerCase();
   const poolCharged =
     SPECIES_CHARGED_MOVES_POOL[pokemon.speciesId.toLowerCase()] ||
+    SPECIES_CHARGED_MOVES_POOL[baseKey] ||
     SPECIES_CHARGED_MOVES_POOL[cleanSpeciesId] ||
     SPECIES_CHARGED_MOVES_POOL[pokemon.name.toLowerCase()] ||
-    SPECIES_CHARGED_MOVES_POOL[baseKey] ||
-    SPECIES_CHARGED_MOVES_POOL[speciesBaseKey] ||
     SPECIES_CHARGED_MOVES_POOL[`${cleanSpeciesId}_shield`] ||
     SPECIES_CHARGED_MOVES_POOL[`${cleanSpeciesId}_full_belly`] ||
+    (cleanSpeciesId === speciesBaseKey ? SPECIES_CHARGED_MOVES_POOL[speciesBaseKey] : undefined) ||
     [];
 
   const orderedChargedNames: string[] = [];
@@ -6883,6 +7024,7 @@ export async function syncPvPokeDataAndRankings(): Promise<{
       const rawLegacyIds: string[] = Array.isArray(p.legacyMoves) ? p.legacyMoves : [];
       const rawSpecialIds: string[] = Array.from(new Set([...rawEliteIds, ...rawLegacyIds]));
       const baseSpeciesKey = speciesId.toLowerCase().replace(/_shadow$/i, "");
+      const stanceBaseKey = stripShadowAndBattleFormSuffix(speciesId);
       if (rawSpecialIds.length > 0) {
         const legacyNames = rawSpecialIds
           .map((mId) => gmMoveDetails[mId]?.name || formatMoveIdToDisplayName(mId))
@@ -6927,6 +7069,10 @@ export async function syncPvPokeDataAndRankings(): Promise<{
       if (gmFastNames.length > 0) {
         SPECIES_FAST_MOVES_POOL[baseSpeciesKey] = [...gmFastNames];
         SPECIES_FAST_MOVES_POOL[speciesId.toLowerCase()] = [...gmFastNames];
+        SPECIES_FAST_MOVES_POOL[displayName.toLowerCase()] = [...gmFastNames];
+        if (stanceBaseKey && !SPECIES_FAST_MOVES_POOL[stanceBaseKey]) {
+          SPECIES_FAST_MOVES_POOL[stanceBaseKey] = [...gmFastNames];
+        }
       }
 
       const gmChargedNames: string[] = [];
@@ -6934,12 +7080,14 @@ export async function syncPvPokeDataAndRankings(): Promise<{
         if (typeof cId === "string" && cId.trim().toUpperCase().endsWith("_PLUS")) continue;
         const cDetail = gmMoveDetails[cId];
         if (cDetail && cDetail.energy > 0) {
-          if (!gmChargedNames.some((x) => x.toLowerCase() === cDetail.name.toLowerCase())) {
+          const lc = cDetail.name.toLowerCase();
+          if (lc !== "struggle" && lc !== "frustration" && !gmChargedNames.some((x) => x.toLowerCase() === lc)) {
             gmChargedNames.push(cDetail.name);
           }
         } else if (rawChargedIds.includes(cId) || rawSpecialIds.includes(cId)) {
           const formatted = formatMoveIdToDisplayName(cId);
-          if (formatted && !gmChargedNames.some((x) => x.toLowerCase() === formatted.toLowerCase())) {
+          const lc = formatted?.toLowerCase() || "";
+          if (formatted && lc !== "struggle" && lc !== "frustration" && !gmChargedNames.some((x) => x.toLowerCase() === lc)) {
             gmChargedNames.push(formatted);
           }
         }
@@ -6947,6 +7095,10 @@ export async function syncPvPokeDataAndRankings(): Promise<{
       if (gmChargedNames.length > 0) {
         SPECIES_CHARGED_MOVES_POOL[baseSpeciesKey] = [...gmChargedNames];
         SPECIES_CHARGED_MOVES_POOL[speciesId.toLowerCase()] = [...gmChargedNames];
+        SPECIES_CHARGED_MOVES_POOL[displayName.toLowerCase()] = [...gmChargedNames];
+        if (stanceBaseKey && !SPECIES_CHARGED_MOVES_POOL[stanceBaseKey]) {
+          SPECIES_CHARGED_MOVES_POOL[stanceBaseKey] = [...gmChargedNames];
+        }
       }
 
       // Update any existing static keys that match either displayName or speciesId (e.g., "Zygarde" -> "zygarde_complete")
@@ -7176,7 +7328,7 @@ export const BUILTIN_REGIONAL_ALTERNATES: Array<{
   chargedMove2: string;
   hasShadow?: boolean;
 }> = [
-  { base: "ninetales", name: "Kanto Ninetales", speciesId: "ninetales", formBadge: "Kanto", types: ["fire"], fastMove: "Ember", chargedMove1: "Weather Ball (Fire)", chargedMove2: "Energy Ball", hasShadow: true },
+  { base: "ninetales", name: "Kanto Ninetales", speciesId: "ninetales", formBadge: "Kanto", types: ["fire"], fastMove: "Fire Spin", chargedMove1: "Weather Ball (Fire)", chargedMove2: "Scorching Sands", hasShadow: true },
   { base: "ninetales", name: "Ninetales (Alolan)", speciesId: "ninetales_alolan", formBadge: "Alolan", types: ["ice", "fairy"], fastMove: "Powder Snow", chargedMove1: "Weather Ball (Ice)", chargedMove2: "Chilling Water", hasShadow: true },
   { base: "marowak", name: "Marowak", speciesId: "marowak", formBadge: "Kanto", types: ["ground"], fastMove: "Mud-Slap", chargedMove1: "Bone Club", chargedMove2: "Rock Slide", hasShadow: true },
   { base: "marowak", name: "Marowak (Alolan)", speciesId: "marowak_alolan", formBadge: "Alolan", types: ["fire", "ghost"], fastMove: "Fire Spin", chargedMove1: "Shadow Bone", chargedMove2: "Bone Club", hasShadow: true },
@@ -7506,8 +7658,11 @@ export function getRecommendedMovesForPokemon(
   const parentMap = LIVE_RANKINGS_MAP[parentLeagueKey];
   const isShadowInput = trimmed.toLowerCase().startsWith("shadow ");
   const sidLow = partial.speciesId.toLowerCase();
+  const stanceSid = stripShadowAndBattleFormSuffix(sidLow);
   const findInMap = (m?: Map<string, PokemonRankingEntry>) =>
-    isShadowInput ? m?.get(`${sidLow}_shadow`) || m?.get(sidLow) : m?.get(sidLow) || m?.get(`${sidLow}_shadow`);
+    isShadowInput
+      ? m?.get(`${sidLow}_shadow`) || m?.get(sidLow) || m?.get(`${stanceSid}_shadow`) || m?.get(stanceSid)
+      : m?.get(sidLow) || m?.get(`${sidLow}_shadow`) || m?.get(stanceSid) || m?.get(`${stanceSid}_shadow`);
   const rankingEntry = findInMap(leagueMap) || findInMap(parentMap);
 
   const isSkeledirge =

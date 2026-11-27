@@ -355,39 +355,76 @@ object TempoTurnSimEngine {
     ): Pair<Int, Int> {
         var bestIdx = -1
         var bestDmg = -1
+        var bestCost = 999
         var cheapestIdx = -1
         var cheapestCost = 999
         var cheapestDmg = 0
-        var nukeCost = 0
+        var nukeIdx = -1
+        var nukeCost = 999
+        var nukeDmg = -1
 
         for (m in 0..2) {
             if (atk.cMovePower[m] <= 0.0) continue
             val cost = atk.cMoveCost[m]
             val d = chargedDamageScalar(atk, def, m, atkStg, defStg, OverlayService.getTypeEffectivenessStatic(atk.cMoveTypes[m], def.types))
-            if (cost > nukeCost) nukeCost = cost
-            if (cost < cheapestCost) {
+            if (d > nukeDmg || (d == nukeDmg && cost < nukeCost)) {
+                nukeDmg = d
+                nukeCost = cost
+                nukeIdx = m
+            }
+            if (cost < cheapestCost || (cost == cheapestCost && d > cheapestDmg)) {
                 cheapestCost = cost
                 cheapestIdx = m
                 cheapestDmg = d
             }
-            if (atkEn >= cost && d > bestDmg) {
+            if (atkEn >= cost && (d > bestDmg || (d == bestDmg && cost < bestCost))) {
                 bestDmg = d
+                bestCost = cost
                 bestIdx = m
             }
         }
 
-        if (bestIdx < 0) return -1 to -1
         if (greedyFirstMove) return bestIdx to bestDmg
-        if (defShields > 0 &&
-            priors.baitRateWithShields >= 0.55 &&
+
+        if (defShields <= 0) {
+            if (bestIdx >= 0 && bestDmg >= defHpCur) {
+                if (cheapestIdx >= 0 && atkEn >= cheapestCost && cheapestDmg >= defHpCur) {
+                    return cheapestIdx to cheapestDmg
+                }
+                return bestIdx to bestDmg
+            }
+            if (nukeIdx >= 0 &&
+                atkEn < nukeCost &&
+                nukeCost <= 80 &&
+                atkHpCur * 100 > atk.maxHp * 35 &&
+                (bestIdx < 0 || (nukeDmg > bestDmg && nukeDmg * bestCost * 100 >= bestDmg * nukeCost * 112))
+            ) {
+                return -1 to -1
+            }
+            return bestIdx to bestDmg
+        }
+
+        if (priors.baitRateWithShields >= 0.55 &&
             cheapestIdx >= 0 &&
+            nukeIdx >= 0 &&
+            cheapestIdx != nukeIdx &&
             cheapestCost < nukeCost &&
-            nukeCost - cheapestCost <= 30 &&
-            atkEn >= cheapestCost
+            nukeCost - cheapestCost <= 35
         ) {
-            if (atkEn >= nukeCost) return cheapestIdx to cheapestDmg
-            if (cheapestDmg >= defHpCur || atkHpCur * 5 <= atk.maxHp) return bestIdx to bestDmg
-            return -1 to -1
+            if (atkEn < nukeCost) {
+                if (atkEn >= cheapestCost && (cheapestDmg >= defHpCur || atkHpCur * 4 <= atk.maxHp)) {
+                    return bestIdx to bestDmg
+                }
+                return -1 to -1
+            }
+            val baitCredible = cheapestDmg * 4 >= defHpCur
+            val nukeHasHeavySelfDebuff = atk.cBuffChance[nukeIdx] >= 0.5 &&
+                (atk.cSelfAtk[nukeIdx] <= -2 || atk.cSelfDef[nukeIdx] <= -2)
+            val shouldBaitNow = baitCredible && atkEn < nukeCost + 16 && (defShields >= 2 || nukeHasHeavySelfDebuff)
+            if (shouldBaitNow) {
+                return cheapestIdx to cheapestDmg
+            }
+            return bestIdx to bestDmg
         }
         return bestIdx to bestDmg
     }
@@ -1063,37 +1100,157 @@ object TempoTurnSimEngine {
         priors: CoachOpponentPriors = DEFAULT_COACH_OPPONENT_PRIORS,
         featuredPokemon: List<String> = emptyList(),
         isMasterLeague: Boolean = false,
-        computeStaticCoreBr: ((Stage1ShortlistTrio) -> Int)? = null
+        computeStaticCoreBr: ((Stage1ShortlistTrio) -> Int)? = null,
+        poolNodes: List<TempoSynthesisEngine.Stage1CandidateNode> = emptyList(),
+        metaTargets: List<TempoSynthesisEngine.MetaTargetWeight> = emptyList(),
+        isMonotypeCup: Boolean = false
     ): Map<String, Map<TempoSlotKind, CuratedStage2Result?>> {
         val archOrder: List<String> = listOf("ABC", "ABB", "DUO")
         val featSet: Set<String> = featuredPokemon.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
         val globalUsedUnorderedTrios = HashSet<String>()
         val globalSpeciesCounts = HashMap<Int, Int>()
+        val globalPairCounts = HashMap<String, Int>()
+        val minViableWinPct = if (isMasterLeague) 50.0 else 48.0
+        val nNorm = if (isMasterLeague) 60 else 120
+        val effTargets = if (metaTargets.isNotEmpty()) metaTargets else coreDist.metaTargets
+
+        val nodeById = HashMap<String, TempoSynthesisEngine.Stage1CandidateNode>()
+        val stdNodeByBaseKey = HashMap<String, TempoSynthesisEngine.Stage1CandidateNode>()
+        for (n in poolNodes) {
+            nodeById[n.id] = n
+            if (!n.isAltMoveset && !n.isLegacyUpgradeTarget) {
+                stdNodeByBaseKey.putIfAbsent(n.baseKey, n)
+            }
+        }
+        for (slotMap in shortlistsByArchAndSlot.values) {
+            for (trios in slotMap.values) {
+                for (t in trios) {
+                    for (n in t.slots) {
+                        nodeById.putIfAbsent(n.id, n)
+                        if (!n.isAltMoveset && !n.isLegacyUpgradeTarget) {
+                            stdNodeByBaseKey.putIfAbsent(n.baseKey, n)
+                        }
+                    }
+                }
+            }
+        }
+
         fun trioKeyFn(trio: Stage1ShortlistTrio): String = trio.slots.map { it.dex }.sorted().joinToString(",")
+        fun resSlotKey(trio: Stage1ShortlistTrio): String = trio.slots.joinToString("||") { it.id }
         fun isFeatSlot(s: TempoSynthesisEngine.Stage1CandidateNode): Boolean =
             featSet.contains(s.name.lowercase()) || featSet.contains(s.baseKey.lowercase())
-        fun trioPairKeys(trio: Stage1ShortlistTrio): List<String> {
-            val d = trio.slots.map { it.dex }
+        fun trioPairEntries(trio: Stage1ShortlistTrio): List<Pair<String, Boolean>> {
+            val sl = trio.slots
             fun pk(a: Int, b: Int): String = if (a <= b) "$a|$b" else "$b|$a"
-            return listOf(pk(d[0], d[1]), pk(d[0], d[2]), pk(d[1], d[2]))
+            return listOf(
+                pk(sl[0].dex, sl[1].dex) to (isFeatSlot(sl[0]) && isFeatSlot(sl[1])),
+                pk(sl[0].dex, sl[2].dex) to (isFeatSlot(sl[0]) && isFeatSlot(sl[2])),
+                pk(sl[1].dex, sl[2].dex) to (isFeatSlot(sl[1]) && isFeatSlot(sl[2]))
+            )
         }
+        fun toStdNode(s: TempoSynthesisEngine.Stage1CandidateNode): TempoSynthesisEngine.Stage1CandidateNode {
+            val match = stdNodeByBaseKey[s.baseKey]
+            if (match != null && match.dex == s.dex && match.member.cp == s.member.cp) {
+                return match
+            }
+            return s.copy(
+                id = "${s.name}#${s.standardFastMove}/${s.standardCharged1}/${s.standardCharged2}",
+                isAltMoveset = false,
+                isSpiceTechMoveset = false,
+                dropsLegacyMove = false,
+                addsHeavySelfDebuff = false,
+                deltaEvVsStd = 0.0,
+                maxCounterFlipGain = 0,
+                member = s.member.copy(
+                    fastMove = s.standardFastMove,
+                    chargedMove1 = s.standardCharged1,
+                    chargedMove2 = s.standardCharged2
+                )
+            )
+        }
+
+        val evalCache = HashMap<String, CuratedStage2Result>()
+        fun evalCached(trio: Stage1ShortlistTrio): CuratedStage2Result {
+            val ck = "${trio.archetype}::${resSlotKey(trio)}"
+            evalCache[ck]?.let { return it }
+            val staticBr = computeStaticCoreBr?.invoke(trio)
+            return evaluateTrioDeepFogOfWar(trio, coreDist, priors, true, staticBr).also { evalCache[ck] = it }
+        }
+        fun rebuildTrioWithSlots(base: Stage1ShortlistTrio, newSlots: List<TempoSynthesisEngine.Stage1CandidateNode>, idPrefix: String): Stage1ShortlistTrio {
+            return base.copy(
+                id = "$idPrefix-${base.archetype}-${base.tempoSlot.name}-${newSlots.joinToString("-") { it.id }}",
+                slots = newSlots,
+                zBeat = (newSlots[0].zBeat + newSlots[1].zBeat + newSlots[2].zBeat) / 3.0,
+                zPace = (newSlots[0].zPace + newSlots[1].zPace + newSlots[2].zPace) / 3.0,
+                zBulk = (newSlots[0].zBulk + newSlots[1].zBulk + newSlots[2].zBulk) / 3.0,
+                leadEv = newSlots[0].metaEv1v1,
+                swapEv = newSlots[1].metaEv1v1,
+                closerEv = newSlots[2].metaEv1v1
+            )
+        }
+        fun sDeepFromEv(evDeep: Double): Double = 600.0 + 1.25 * (evDeep - 500.0)
 
         val results = LinkedHashMap<String, Map<TempoSlotKind, CuratedStage2Result?>>()
 
         for (arch in archOrder) {
             val shortlistsBySlot = shortlistsByArchAndSlot[arch].orEmpty()
             val evaluatedPool = ArrayList<CuratedStage2Result>()
-            val seenKeys = HashSet<String>()
+            val seenPoolKeys = HashSet<String>()
+            val seenInputKeys = HashSet<String>()
             val allCands = ArrayList<Stage1ShortlistTrio>()
             for (slot in TempoSlotKind.values()) {
                 allCands.addAll(shortlistsBySlot[slot].orEmpty())
             }
             for (trio in allCands) {
-                val k = trio.slots.map { "${it.dex}:${it.member.fastMove}:${it.member.chargedMove1}:${it.member.chargedMove2}" }.sorted().joinToString("|")
-                if (!seenKeys.add(k)) continue
-                val staticBr = computeStaticCoreBr?.invoke(trio)
-                evaluatedPool.add(evaluateTrioDeepFogOfWar(trio, coreDist, priors, true, staticBr))
+                val inputKey = trio.slots.map { "${it.dex}:${it.member.fastMove}:${it.member.chargedMove1}:${it.member.chargedMove2}" }.sorted().joinToString("|")
+                if (!seenInputKeys.add(inputKey)) continue
+                var candRes = evalCached(trio)
+                if (trio.slots.any { it.isAltMoveset }) {
+                    val stdSlots = trio.slots.map { if (it.isAltMoveset) toStdNode(it) else it }
+                    val stdTrio = rebuildTrioWithSlots(trio, stdSlots, "std")
+                    val stdRes = evalCached(stdTrio)
+                    val sDeepAlt = sDeepFromEv(candRes.evDeep)
+                    val sDeepStd = sDeepFromEv(stdRes.evDeep)
+                    if (!(sDeepAlt >= sDeepStd + 6.0 && candRes.simWinPct >= stdRes.simWinPct)) {
+                        candRes = stdRes
+                    }
+                }
+                val resolvedKey = resSlotKey(candRes.trio)
+                if (seenPoolKeys.add(resolvedKey)) {
+                    evaluatedPool.add(candRes)
+                }
             }
+
+            val apexLosingKeys = HashSet<String>()
+            val basePoolSnapshot = evaluatedPool.toList()
+            for (curRes in basePoolSnapshot) {
+                val slotsList = curRes.trio.slots
+                for (sIdx in slotsList.indices) {
+                    val s = slotsList[sIdx]
+                    if (isFeatSlot(s)) continue
+                    val apexId = s.apexSiblingStdNodeId ?: continue
+                    val apexNode = nodeById[apexId] ?: continue
+                    if (slotsList.indices.any { idx -> idx != sIdx && slotsList[idx].dex == apexNode.dex }) continue
+                    val apexSlots = slotsList.toMutableList().apply { this[sIdx] = apexNode }
+                    val apexValid = when (arch) {
+                        "ABB" -> TempoSynthesisEngine.isValidAbbStructure(apexSlots[0], apexSlots[1], apexSlots[2], effTargets)
+                        "DUO" -> TempoSynthesisEngine.isValidDuoStructure(apexSlots[0], apexSlots[1], apexSlots[2], effTargets, isMonotypeCup)
+                        else -> TempoSynthesisEngine.isValidAbcStructure(apexSlots[0], apexSlots[1], apexSlots[2])
+                    }
+                    val apexTrio = rebuildTrioWithSlots(curRes.trio, apexSlots, "apex")
+                    val apexRes = evalCached(apexTrio)
+                    if (sDeepFromEv(curRes.evDeep) < sDeepFromEv(apexRes.evDeep) + 8.0) {
+                        apexLosingKeys.add(resSlotKey(curRes.trio))
+                        if (apexValid) {
+                            val rk = resSlotKey(apexRes.trio)
+                            if (seenPoolKeys.add(rk)) {
+                                evaluatedPool.add(apexRes)
+                            }
+                        }
+                    }
+                }
+            }
+
             if (evaluatedPool.isEmpty()) {
                 results[arch] = TempoSlotKind.values().associateWith { null }
                 continue
@@ -1102,13 +1259,27 @@ object TempoTurnSimEngine {
             val lockedInArch = ArrayList<CuratedStage2Result>(5)
             val usedArchTrios = HashSet<String>()
             val archPairCounts = HashMap<String, Int>()
+            val archCoreDexCounts = HashMap<Int, Int>()
+            val archAllDexCounts = HashMap<Int, Int>()
             var archOffMetaCount = 0
 
-            fun withinExposureCaps(c: CuratedStage2Result, slot: TempoSlotKind, strictCaps: Boolean): Boolean {
-                if (!c.trio.slots.all { TempoSynthesisEngine.isVariantEligibleForSlot(it, slot) }) return false
+            fun withinExposureCaps(c: CuratedStage2Result, slot: TempoSlotKind, strictCaps: Boolean, strictDexCaps: Boolean = true): Boolean {
+                val eligibleAll = if (slot == TempoSlotKind.SPICE) {
+                    c.trio.slots.all { (isFeatSlot(it) && it.isMlSubCapFiller && !it.isAltMoveset) || TempoSynthesisEngine.isVariantEligibleForSlot(it, TempoSlotKind.SPICE) }
+                } else {
+                    c.trio.slots.all {
+                        (isFeatSlot(it) || !it.isMlSubCapFiller) &&
+                            !it.isSpiceTechMoveset &&
+                            (!it.isLegacyUpgradeTarget || (slot == TempoSlotKind.BEST_OVERALL && it.deltaEvVsStd >= 25.0)) &&
+                            (!it.isAltMoveset || TempoSynthesisEngine.isVariantEligibleForSlot(it, TempoSlotKind.PACE))
+                    }
+                }
+                if (!eligibleAll) return false
                 val tk = trioKeyFn(c.trio)
                 if (usedArchTrios.contains(tk)) return false
                 if (globalUsedUnorderedTrios.contains(tk)) return false
+                if (slot != TempoSlotKind.SPICE && apexLosingKeys.contains(resSlotKey(c.trio))) return false
+
                 val nonFeatOff = c.trio.slots.count { !isFeatSlot(it) && it.metaTier != TempoSynthesisEngine.SpeciesMetaTier.STAPLE }
                 val nonFeatSpice = c.trio.slots.count { !isFeatSlot(it) && it.metaTier == TempoSynthesisEngine.SpeciesMetaTier.SPICE }
                 val hasSpiceTech = c.trio.slots.any { it.isSpiceTechMoveset || (it.isAltMoveset && !TempoSynthesisEngine.isVariantEligibleForSlot(it, TempoSlotKind.BEST_OVERALL)) }
@@ -1120,27 +1291,23 @@ object TempoTurnSimEngine {
                 }
                 for (s in c.trio.slots) {
                     if (isFeatSlot(s)) continue
-                    val cnt = globalSpeciesCounts[s.dex] ?: 0
-                    if (s.metaTier == TempoSynthesisEngine.SpeciesMetaTier.STAPLE) {
-                        if (cnt >= if (strictCaps) 4 else 5) return false
-                    } else {
+                    if (s.metaRank > nNorm || s.metaTier == TempoSynthesisEngine.SpeciesMetaTier.SPICE) {
+                        val cnt = globalSpeciesCounts[s.dex] ?: 0
                         if (cnt >= if (strictCaps) 2 else 3) return false
+                    }
+                    if (strictDexCaps) {
+                        if ((archAllDexCounts[s.dex] ?: 0) >= 4) return false
+                        if (slot != TempoSlotKind.SPICE && (archCoreDexCounts[s.dex] ?: 0) >= 3) return false
                     }
                 }
                 return true
             }
 
-            fun passesPairAndStyleOverlap(c: CuratedStage2Result, allowTwoWithStyle: Boolean): Boolean {
-                val sl = c.trio.slots
-                val pairs = listOf(
-                    Triple(sl[0].dex, sl[1].dex, isFeatSlot(sl[0]) && isFeatSlot(sl[1])),
-                    Triple(sl[0].dex, sl[2].dex, isFeatSlot(sl[0]) && isFeatSlot(sl[2])),
-                    Triple(sl[1].dex, sl[2].dex, isFeatSlot(sl[1]) && isFeatSlot(sl[2]))
-                )
-                for ((d1, d2, bothFeat) in pairs) {
+            fun passesPairAndStyleOverlap(c: CuratedStage2Result, allowTwoWithStyle: Boolean, strictPairCaps: Boolean = true): Boolean {
+                for ((pk, bothFeat) in trioPairEntries(c.trio)) {
                     if (bothFeat) continue
-                    val pk = if (d1 <= d2) "$d1|$d2" else "$d2|$d1"
                     if ((archPairCounts[pk] ?: 0) >= 2) return false
+                    if ((globalPairCounts[pk] ?: 0) >= if (strictPairCaps) 3 else 4) return false
                 }
                 for (i in lockedInArch.indices) {
                     val prev = lockedInArch[i]
@@ -1181,35 +1348,45 @@ object TempoTurnSimEngine {
                 lockedInArch.add(chosen)
                 usedArchTrios.add(trioKeyFn(chosen.trio))
                 globalUsedUnorderedTrios.add(trioKeyFn(chosen.trio))
-                for (pk in trioPairKeys(chosen.trio)) {
+                for ((pk, bothFeat) in trioPairEntries(chosen.trio)) {
+                    if (bothFeat) continue
                     archPairCounts[pk] = (archPairCounts[pk] ?: 0) + 1
+                    globalPairCounts[pk] = (globalPairCounts[pk] ?: 0) + 1
                 }
                 for (s in chosen.trio.slots) {
                     if (!isFeatSlot(s)) {
+                        archAllDexCounts[s.dex] = (archAllDexCounts[s.dex] ?: 0) + 1
+                        if (!isSpiceSlot) archCoreDexCounts[s.dex] = (archCoreDexCounts[s.dex] ?: 0) + 1
                         globalSpeciesCounts[s.dex] = (globalSpeciesCounts[s.dex] ?: 0) + 1
                         if (!isSpiceSlot && s.metaTier != TempoSynthesisEngine.SpeciesMetaTier.STAPLE) archOffMetaCount++
                     }
                 }
             }
 
-            val bestCands =
-                evaluatedPool.filter { withinExposureCaps(it, TempoSlotKind.BEST_OVERALL, true) }.maxByOrNull { it.sFinal }
-                    ?: evaluatedPool.filter { withinExposureCaps(it, TempoSlotKind.BEST_OVERALL, false) }.maxByOrNull { it.sFinal }
-                    ?: evaluatedPool.filter { !globalUsedUnorderedTrios.contains(trioKeyFn(it.trio)) && !usedArchTrios.contains(trioKeyFn(it.trio)) }.maxByOrNull { it.sFinal }
-                    ?: evaluatedPool.maxBy { it.sFinal }
+            fun computeNaturalBadge(c: CuratedStage2Result): String? {
+                val compBeat = 0.5 * c.trio.zBeat + 0.5 * c.psiBeat
+                val compPace = 0.5 * c.trio.zPace + 0.5 * c.psiPace
+                val compBulk = 0.5 * c.trio.zBulk + 0.5 * c.psiBulk
+                val maxTempo = maxOf(compBeat, compPace, compBulk)
+                return if (maxTempo >= 0.65) {
+                    when (maxTempo) {
+                        compPace -> "⚡ Pace"
+                        compBeat -> "⚔️ Beatdown"
+                        else -> "🛡️ Bulk"
+                    }
+                } else null
+            }
 
-            val compBeat = 0.5 * bestCands.trio.zBeat + 0.5 * bestCands.psiBeat
-            val compPace = 0.5 * bestCands.trio.zPace + 0.5 * bestCands.psiPace
-            val compBulk = 0.5 * bestCands.trio.zBulk + 0.5 * bestCands.psiBulk
-            val maxTempo = maxOf(compBeat, compPace, compBulk)
-            val natBadge = if (maxTempo >= 0.65) {
-                when (maxTempo) {
-                    compPace -> "⚡ Pace"
-                    compBeat -> "⚔️ Beatdown"
-                    else -> "🛡️ Bulk"
-                }
-            } else null
-            val bestWinner = bestCands.copy(tempoBadge = natBadge)
+            val bestCmp = compareByDescending<CuratedStage2Result> { it.sFinal }.thenByDescending { it.simWinPct }
+            val bestCands =
+                evaluatedPool.filter { it.simWinPct >= minViableWinPct && withinExposureCaps(it, TempoSlotKind.BEST_OVERALL, true) && passesPairAndStyleOverlap(it, true, true) }.sortedWith(bestCmp).firstOrNull()
+                    ?: evaluatedPool.filter { it.simWinPct >= minViableWinPct && withinExposureCaps(it, TempoSlotKind.BEST_OVERALL, false) && passesPairAndStyleOverlap(it, true, false) }.sortedWith(bestCmp).firstOrNull()
+                    ?: evaluatedPool.filter { withinExposureCaps(it, TempoSlotKind.BEST_OVERALL, true) && passesPairAndStyleOverlap(it, true, true) }.sortedWith(bestCmp).firstOrNull()
+                    ?: evaluatedPool.filter { withinExposureCaps(it, TempoSlotKind.BEST_OVERALL, false) && passesPairAndStyleOverlap(it, true, false) }.sortedWith(bestCmp).firstOrNull()
+                    ?: evaluatedPool.filter { !globalUsedUnorderedTrios.contains(trioKeyFn(it.trio)) && !usedArchTrios.contains(trioKeyFn(it.trio)) }.sortedWith(bestCmp).firstOrNull()
+                    ?: evaluatedPool.sortedWith(bestCmp).first()
+
+            val bestWinner = bestCands.copy(tempoBadge = computeNaturalBadge(bestCands))
             commitWinner(bestWinner, false)
 
             fun pickCuratedSlot(
@@ -1219,27 +1396,69 @@ object TempoTurnSimEngine {
                 scoreFn: (CuratedStage2Result) -> Double
             ): CuratedStage2Result? {
                 fun rankScore(e: CuratedStage2Result): Double = scoreFn(e) - overlapPenaltyFn(e)
-                fun search(strictCaps: Boolean, allowTwoWithStyle: Boolean, applyFloor: Boolean, tempoFloor: Double): CuratedStage2Result? {
+                val slotCmp = compareByDescending<CuratedStage2Result> { rankScore(it) }.thenByDescending { it.simWinPct }
+                fun search(
+                    requireViable: Boolean,
+                    strictCaps: Boolean,
+                    allowTwoWithStyle: Boolean,
+                    strictPairCaps: Boolean,
+                    applyFloor: Boolean,
+                    tempoFloor: Double,
+                    capToBest: Boolean
+                ): CuratedStage2Result? {
                     return evaluatedPool
                         .filter {
-                            (!applyFloor || it.sFinal >= floorEv) &&
+                            (!requireViable || it.simWinPct >= minViableWinPct) &&
+                                (!capToBest || it.sFinal <= bestWinner.sFinal) &&
+                                (!applyFloor || it.sFinal >= floorEv) &&
                                 withinExposureCaps(it, slot, strictCaps) &&
-                                passesPairAndStyleOverlap(it, allowTwoWithStyle) &&
+                                passesPairAndStyleOverlap(it, allowTwoWithStyle, strictPairCaps) &&
                                 passesTempoFloor(it, slot, tempoFloor)
                         }
-                        .maxByOrNull { rankScore(it) }
+                        .sortedWith(slotCmp)
+                        .firstOrNull()
                 }
-                val picked = search(true, false, true, 0.55)
-                    ?: search(true, true, true, 0.55)
-                    ?: search(true, false, true, 0.45)
-                    ?: search(true, true, true, 0.45)
-                    ?: search(true, true, false, 0.45)
-                    ?: search(false, true, false, 0.0)
-                    ?: evaluatedPool.filter { !usedArchTrios.contains(trioKeyFn(it.trio)) && !globalUsedUnorderedTrios.contains(trioKeyFn(it.trio)) }.maxByOrNull { rankScore(it) }
-                    ?: evaluatedPool.filter { !usedArchTrios.contains(trioKeyFn(it.trio)) }.maxByOrNull { rankScore(it) }
+                fun searchStrictPairs(requireViable: Boolean): CuratedStage2Result? =
+                    search(requireViable, true, false, true, true, 0.55, false)
+                        ?: search(requireViable, true, true, true, true, 0.55, false)
+                        ?: search(requireViable, true, false, true, true, 0.45, false)
+                        ?: search(requireViable, true, true, true, true, 0.45, false)
+                        ?: search(requireViable, true, true, true, false, 0.45, false)
+                        ?: search(requireViable, true, true, true, false, 0.0, false)
+                        ?: search(requireViable, false, true, true, false, 0.0, slot != TempoSlotKind.SPICE)
+                        ?: search(requireViable, false, true, true, false, 0.0, false)
+
+                fun searchRelaxedPairs(requireViable: Boolean): CuratedStage2Result? =
+                    search(requireViable, false, true, false, false, 0.0, slot != TempoSlotKind.SPICE)
+                        ?: search(requireViable, false, true, false, false, 0.0, false)
+
+                fun hardCapSafe(requireViable: Boolean): CuratedStage2Result? =
+                    evaluatedPool
+                        .filter { c ->
+                            (!requireViable || c.simWinPct >= minViableWinPct) &&
+                                !usedArchTrios.contains(trioKeyFn(c.trio)) &&
+                                !globalUsedUnorderedTrios.contains(trioKeyFn(c.trio)) &&
+                                c.trio.slots.all { s ->
+                                    isFeatSlot(s) ||
+                                        ((archAllDexCounts[s.dex] ?: 0) < 4 && (slot == TempoSlotKind.SPICE || (archCoreDexCounts[s.dex] ?: 0) < 3))
+                                } &&
+                                trioPairEntries(c.trio).all { (pk, bf) ->
+                                    bf || ((archPairCounts[pk] ?: 0) < 2 && (globalPairCounts[pk] ?: 0) < 3)
+                                }
+                        }
+                        .sortedWith(slotCmp)
+                        .firstOrNull()
+
+                val picked = searchStrictPairs(true)
+                    ?: searchStrictPairs(false)
+                    ?: searchRelaxedPairs(true)
+                    ?: searchRelaxedPairs(false)
+                    ?: hardCapSafe(true)
+                    ?: hardCapSafe(false)
+                    ?: evaluatedPool.filter { !usedArchTrios.contains(trioKeyFn(it.trio)) && !globalUsedUnorderedTrios.contains(trioKeyFn(it.trio)) }.sortedWith(slotCmp).firstOrNull()
+                    ?: evaluatedPool.filter { !usedArchTrios.contains(trioKeyFn(it.trio)) }.sortedWith(slotCmp).firstOrNull()
                     ?: return null
-                val bounded = if (picked.sFinal > bestWinner.sFinal) picked.copy(sFinal = bestWinner.sFinal) else picked
-                val tagged = bounded.copy(tempoBadge = badge)
+                val tagged = picked.copy(tempoBadge = badge)
                 commitWinner(tagged, slot == TempoSlotKind.SPICE)
                 return tagged
             }
@@ -1250,10 +1469,33 @@ object TempoTurnSimEngine {
             outMap[TempoSlotKind.BEATDOWN] = pickCuratedSlot(TempoSlotKind.BEATDOWN, "⚔️ Beatdown", floorStandard) { it.sFinal + 20.0 * it.trio.zBeat + 15.0 * it.psiBeat }
             outMap[TempoSlotKind.PACE] = pickCuratedSlot(TempoSlotKind.PACE, "⚡ Pace", floorStandard) { it.sFinal + 20.0 * it.trio.zPace + 15.0 * it.psiPace }
             outMap[TempoSlotKind.BULK] = pickCuratedSlot(TempoSlotKind.BULK, "🛡️ Bulk", floorStandard) { it.sFinal + 20.0 * it.trio.zBulk + 15.0 * it.psiBulk }
+
+            var topStyleSlot: TempoSlotKind? = null
+            var topStyleRes: CuratedStage2Result? = outMap[TempoSlotKind.BEST_OVERALL]
+            for (sk in listOf(TempoSlotKind.BEATDOWN, TempoSlotKind.PACE, TempoSlotKind.BULK)) {
+                val cand = outMap[sk] ?: continue
+                if (topStyleRes == null || cand.sFinal > topStyleRes.sFinal || (cand.sFinal == topStyleRes.sFinal && cand.simWinPct > topStyleRes.simWinPct)) {
+                    topStyleSlot = sk
+                    topStyleRes = cand
+                }
+            }
+            if (topStyleSlot != null && topStyleRes != null) {
+                val prevBest = outMap[TempoSlotKind.BEST_OVERALL]!!
+                val styleBadge = when (topStyleSlot) {
+                    TempoSlotKind.BEATDOWN -> "⚔️ Beatdown"
+                    TempoSlotKind.PACE -> "⚡ Pace"
+                    TempoSlotKind.BULK -> "🛡️ Bulk"
+                    else -> prevBest.tempoBadge
+                }
+                outMap[TempoSlotKind.BEST_OVERALL] = topStyleRes.copy(tempoBadge = computeNaturalBadge(topStyleRes))
+                outMap[topStyleSlot] = prevBest.copy(tempoBadge = styleBadge)
+            }
+
+            val updatedBest = outMap[TempoSlotKind.BEST_OVERALL] ?: bestWinner
             outMap[TempoSlotKind.SPICE] = pickCuratedSlot(
                 TempoSlotKind.SPICE,
                 "🌶️ Spice Core-Breaker",
-                max(570, bestWinner.sFinal - 40)
+                max(570, updatedBest.sFinal - 40)
             ) {
                 val offC = it.trio.slots.count { s -> !isFeatSlot(s) && s.metaTier != TempoSynthesisEngine.SpeciesMetaTier.STAPLE }
                 val techBonus = if (it.trio.slots.any { s -> s.isSpiceTechMoveset }) 18.0 else 0.0
