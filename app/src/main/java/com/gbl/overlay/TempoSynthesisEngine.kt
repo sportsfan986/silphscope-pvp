@@ -423,7 +423,15 @@ object TempoSynthesisEngine {
             if (rankHint != null) recordRank(rec.name, rankHint)
         }
 
+        val hasZygCompleteRank = rankingsEntries.any { it.speciesId.equals("zygarde_complete", ignoreCase = true) }
         rankingsEntries.take(95).forEachIndexed { idx, r ->
+            val baseSid = r.speciesId.lowercase().removeSuffix("_shadow")
+            if (tempoCfg.cpCap > 1500 && (baseSid == "zygarde" || baseSid == "zygarde_50" || baseSid == "zygarde_10")) {
+                if (baseSid == "zygarde" && !hasZygCompleteRank) {
+                    addSpeciesCandidate("Zygarde (Complete)", idx + 1)
+                }
+                return@forEachIndexed
+            }
             val matched = speciesById[r.speciesId.lowercase()]
             if (matched != null) {
                 addSpeciesCandidate(matched.name, idx + 1)
@@ -432,7 +440,8 @@ object TempoSynthesisEngine {
             }
         }
         input.metaTargets.take(85).forEachIndexed { idx, t ->
-            addSpeciesCandidate(t.name, min(t.rank.coerceAtLeast(1), idx + 1))
+            val targetName = OverlayService.canonicalizeMetaPokemonNameStatic(t.name, normLeague).ifBlank { t.name }
+            addSpeciesCandidate(targetName, min(t.rank.coerceAtLeast(1), idx + 1))
         }
         for (f in input.featuredPokemon) addSpeciesCandidate(f)
         if (tempoCfg.allowMegas) {
@@ -1035,14 +1044,20 @@ object TempoSynthesisEngine {
         var c1Cov = 0
         var c2Losses = 0
         var c2Cov = 0
+        var jointSoft1P = 0
+        var jointHard1P = 0
         val weakPts = ArrayList<Int>(top20.size)
         val pivotRatings = ArrayList<Int>(top20.size)
         var pivotHardWalls = 0
 
-        for (t in top20) {
+        for ((idx, t) in top20.withIndex()) {
             val r1 = getPairRating(core1, t.name, 1, 1)
             val r2 = getPairRating(core2, t.name, 1, 1)
             val rP = getPairRating(pivot, t.name, 1, 1)
+            if (idx < 15) {
+                if (r1 < 485 && rP < 485) jointSoft1P++
+                if (r1 < 470 && rP < 470) jointHard1P++
+            }
             pivotRatings.add(rP)
             if (rP < 365) pivotHardWalls++
             if (r1 < 475 || max(r1, r2) < 510) weakPts.add(rP)
@@ -1055,6 +1070,7 @@ object TempoSynthesisEngine {
                 if (r1 >= 515) c2Cov++
             }
         }
+        if (!isMonotypeCup && (jointHard1P >= 2 || jointSoft1P > 3)) return false
         val totalLosses = c1Losses + c2Losses
         if (totalLosses > 0) {
             val combined = (c1Cov + c2Cov).toDouble() / totalLosses.toDouble()

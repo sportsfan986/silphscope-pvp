@@ -1302,28 +1302,39 @@ export function evaluateDiscreteShieldBattleRating(
   const isUserMimikyu = userSpeciesLower.includes("mimikyu");
   const isOppMimikyu = oppSpeciesLower.includes("mimikyu");
 
-  // Standardized fast move factors matching PvPoke mechanics (no artificial multiplier compounding)
+  // Standardized fast move factors matching PvPoke mechanics (DPT, STAB, & stat-bulk ratio)
   const computeFastMoveFactors = (
     fm: FastMove,
-    attackerTypes: string[],
-    defenderTypes: string[]
+    attacker: PokemonStats,
+    atkShadow: boolean,
+    defender: PokemonStats,
+    defShadow: boolean
   ): { fastEff: number; energyMult: number } => {
     const turns = Math.max(1, fm.turns || 2);
     const power = fm.power || turns * 2.5;
     const energyGain = fm.energyGain || turns * 3.5;
-    const stab = attackerTypes.some((t) => t.toLowerCase() === (fm.type || "").toLowerCase()) ? 1.2 : 1.0;
-    const dptNorm = Math.max(0.60, Math.min(1.50, (power * stab) / (turns * 3.0)));
+    const stab = attacker.types.some((t) => t.toLowerCase() === (fm.type || "").toLowerCase()) ? 1.2 : 1.0;
+    const dptNorm = Math.max(0.55, Math.min(1.55, (power * stab) / (turns * 3.0)));
+    const atkEff = attacker.baseStats.atk * (atkShadow ? 1.2 : 1.0);
+    const defBulk =
+      defender.baseStats.def *
+      (defShadow ? 0.8333333 : 1.0) *
+      Math.sqrt(Math.max(0.65, Math.min(1.85, defender.baseStats.hp / 160.0)));
+    const statRatio = Math.max(0.65, Math.min(1.55, atkEff / Math.max(40.0, defBulk)));
     const ept = energyGain / turns;
     const eptFactor = Math.max(0.80, Math.min(1.24, 0.84 + 0.16 * (ept / 3.5)));
-    const fastEff = getTypeMultiplier(fm.type, defenderTypes) * (0.72 + 0.28 * dptNorm);
+    const fastEff =
+      getTypeMultiplier(fm.type, defender.types) * (0.65 + 0.35 * dptNorm) * (0.78 + 0.22 * statRatio);
     const energyMult = 1.0 * eptFactor;
     return { fastEff, energyMult };
   };
 
   const userFastFactors = computeFastMoveFactors(
     userResolved.fastMove,
-    myStats.types,
-    oppStats.types
+    myStats,
+    userResolved.isShadow,
+    oppStats,
+    oppResolved.isShadow
   );
 
   const evalChargedMoveAgainst = (
@@ -1496,8 +1507,10 @@ export function evaluateDiscreteShieldBattleRating(
   const evalSingleOpponentMovesetBr = (oppFast: FastMove, oppC1: ChargedMove, oppC2: ChargedMove): number => {
     const oppFastFactors = computeFastMoveFactors(
       oppFast,
-      oppStats.types,
-      myStats.types
+      oppStats,
+      oppResolved.isShadow,
+      myStats,
+      userResolved.isShadow
     );
     const oppFastTurns = Math.max(1, oppFast.turns || 2);
     const oppFastEnergy = oppFast.energyGain || oppFastTurns * 3.5;

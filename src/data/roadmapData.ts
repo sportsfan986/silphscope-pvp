@@ -23,9 +23,22 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v9.35',
+    codename: 'Zero-Save Core Drift, Dual Core + Sim EV, Fast-Move Parity & Stage-2 AI',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Eliminates Core score drift when saving Anti-Meta teams into Presets by computing exact evaluateOrAutoOrderTeam preset parity alongside Stage-2 Sim EV and Sim Win %, runs league-aware Zygarde (Complete) resolution ahead of alias lookup across all live/fallback/meta threat pools, brings 1v1 fast-move DPT/statRatio scaling parity to Kotlin and TypeScript, adds 1.08x DPE move priority, shield-up -2 Def overfarming, best-counter send-in AI, calibrated sDeepCore, and a Top-15 DUO shared-counter veto.',
+    icon: '⚖️',
+    accentColor: '#F59E0B',
+    highlights: [
+      'Zero-Save Core Score Drift: Anti-Meta cards compute exact preset Core parity on save while displaying Stage-2 Sim EV alongside Core and Sim Win % on Android & Web.',
+      'ML/UL Zygarde 50% Filter: League-aware Zygarde resolution runs before alias lookup across live blending, fallback pools, Stage-1 candidates, and Core Breakers.',
+      '1v1 Fast-Move Parity & Stage-2 Opponent AI: Added fast-move DPT/statRatio scaling, 1.08x DPE dominance, shield-up -2 Def overfarming, best-counter send-in, and DUO shared-counter veto.'
+    ]
+  },
+  {
     version: 'v9.34',
     codename: 'League-Aware Zygarde Complete, SE HIT_AND_RUN Guard, Mega Unification & Core Breaker Dedup',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Resolves bare Zygarde cleanly to Zygarde (Complete) across Ultra & Master League while keeping Great League dynamically ranked, suppresses premature self-debuff HIT_AND_RUN bailouts when Lead A carries a non-debuff super-effective closer (e.g. Xerneas Moonblast vs. Palkia-O), unifies Mega/Primal keys and "Kyog" typos while keeping Normal vs. Shadow variants separate, and memoizes meta canonicalization across TypeScript and Kotlin.',
     icon: '🐉',

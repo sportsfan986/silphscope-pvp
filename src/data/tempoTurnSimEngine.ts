@@ -456,52 +456,88 @@ function selectMoveZeroGc(
 
   if (greedyFirstMove) return { moveIdx: bestIdx, dmg: bestDmg };
 
+  let chosenIdx = bestIdx;
+  let chosenDmg = bestDmg;
+  const nukeWorthExtraEnergy =
+    cheapestIdx >= 0 &&
+    nukeIdx >= 0 &&
+    cheapestIdx !== nukeIdx &&
+    cheapestCost < nukeCost &&
+    nukeDmg * cheapestCost * 100 >= cheapestDmg * nukeCost * 108;
+
   if (defShields <= 0) {
     if (bestIdx >= 0 && bestDmg >= defHpCur) {
       if (cheapestIdx >= 0 && atkEn >= cheapestCost && cheapestDmg >= defHpCur) {
-        return { moveIdx: cheapestIdx, dmg: cheapestDmg };
+        chosenIdx = cheapestIdx;
+        chosenDmg = cheapestDmg;
       }
-      return { moveIdx: bestIdx, dmg: bestDmg };
-    }
-    if (
+    } else if (cheapestIdx >= 0 && nukeIdx >= 0 && cheapestIdx !== nukeIdx && cheapestCost < nukeCost && !nukeWorthExtraEnergy) {
+      if (atkEn >= cheapestCost) {
+        chosenIdx = cheapestIdx;
+        chosenDmg = cheapestDmg;
+      } else {
+        chosenIdx = -1;
+        chosenDmg = -1;
+      }
+    } else if (
       nukeIdx >= 0 &&
       atkEn < nukeCost &&
       nukeCost <= 80 &&
       atkHpCur * 100 > atk.maxHp * 35 &&
       (bestIdx < 0 || (nukeDmg > bestDmg && nukeDmg * bestCost * 100 >= bestDmg * nukeCost * 112))
     ) {
-      return { moveIdx: -1, dmg: -1 };
+      chosenIdx = -1;
+      chosenDmg = -1;
     }
-    return { moveIdx: bestIdx, dmg: bestDmg };
+  } else if (cheapestIdx >= 0 && nukeIdx >= 0 && cheapestIdx !== nukeIdx && cheapestCost < nukeCost && !nukeWorthExtraEnergy) {
+    if (atkEn >= cheapestCost) {
+      chosenIdx = cheapestIdx;
+      chosenDmg = cheapestDmg;
+    } else {
+      chosenIdx = -1;
+      chosenDmg = -1;
+    }
+  } else {
+    const baitRate = priors.baitRateWithShields ?? 0.728;
+    if (
+      baitRate >= 0.55 &&
+      cheapestIdx >= 0 &&
+      nukeIdx >= 0 &&
+      cheapestIdx !== nukeIdx &&
+      cheapestCost < nukeCost &&
+      nukeCost - cheapestCost <= 35
+    ) {
+      if (atkEn < nukeCost) {
+        if (atkEn >= cheapestCost && (cheapestDmg >= defHpCur || atkHpCur * 4 <= atk.maxHp)) {
+          chosenIdx = bestIdx;
+          chosenDmg = bestDmg;
+        } else {
+          chosenIdx = -1;
+          chosenDmg = -1;
+        }
+      } else {
+        const baitCredible = cheapestDmg * 4 >= defHpCur;
+        const nukeHasHeavySelfDebuff =
+          atk.cBuffChance[nukeIdx] >= 0.5 &&
+          (atk.cSelfAtk[nukeIdx] <= -2 || atk.cSelfDef[nukeIdx] <= -2);
+        const shouldBaitNow =
+          baitCredible && atkEn < nukeCost + 16 && (defShields >= 2 || nukeHasHeavySelfDebuff);
+        if (shouldBaitNow) {
+          chosenIdx = cheapestIdx;
+          chosenDmg = cheapestDmg;
+        }
+      }
+    }
   }
 
-  const baitRate = priors.baitRateWithShields ?? 0.728;
-  if (
-    baitRate >= 0.55 &&
-    cheapestIdx >= 0 &&
-    nukeIdx >= 0 &&
-    cheapestIdx !== nukeIdx &&
-    cheapestCost < nukeCost &&
-    nukeCost - cheapestCost <= 35
-  ) {
-    if (atkEn < nukeCost) {
-      if (atkEn >= cheapestCost && (cheapestDmg >= defHpCur || atkHpCur * 4 <= atk.maxHp)) {
-        return { moveIdx: bestIdx, dmg: bestDmg };
-      }
+  if (chosenIdx >= 0 && atk.cBuffChance[chosenIdx] >= 0.5 && atk.cSelfDef[chosenIdx] <= -2) {
+    const chosenCost = atk.cMoveCost[chosenIdx];
+    const doubleCap = Math.min(95, chosenCost * 2);
+    if (defShields > 0 && atkEn < doubleCap && atkHpCur * 100 > atk.maxHp * 40 && chosenDmg < defHpCur * 2) {
       return { moveIdx: -1, dmg: -1 };
     }
-    const baitCredible = cheapestDmg * 4 >= defHpCur;
-    const nukeHasHeavySelfDebuff =
-      atk.cBuffChance[nukeIdx] >= 0.5 &&
-      (atk.cSelfAtk[nukeIdx] <= -2 || atk.cSelfDef[nukeIdx] <= -2);
-    const shouldBaitNow =
-      baitCredible && atkEn < nukeCost + 16 && (defShields >= 2 || nukeHasHeavySelfDebuff);
-    if (shouldBaitNow) {
-      return { moveIdx: cheapestIdx, dmg: cheapestDmg };
-    }
-    return { moveIdx: bestIdx, dmg: bestDmg };
   }
-  return { moveIdx: bestIdx, dmg: bestDmg };
+  return { moveIdx: chosenIdx, dmg: chosenDmg };
 }
 
 /**
@@ -578,9 +614,20 @@ export function rollout3v3ZeroGc(
     }
 
     if (myHpCur <= 0) {
-      const nextMy = myAct === 0 ? (myHp1 > 0 ? 1 : myHp2 > 0 ? 2 : -1)
-        : myAct === 1 ? (myHp2 > 0 ? 2 : myHp0 > 0 ? 0 : -1)
-        : (myHp0 > 0 ? 0 : myHp1 > 0 ? 1 : -1);
+      const candA = myAct === 0 ? 1 : myAct === 1 ? 2 : 0;
+      const candB = myAct === 0 ? 2 : myAct === 1 ? 0 : 1;
+      const hpA = candA === 0 ? myHp0 : candA === 1 ? myHp1 : myHp2;
+      const hpB = candB === 0 ? myHp0 : candB === 1 ? myHp1 : myHp2;
+      let nextMy = -1;
+      if (hpA > 0 && hpB > 0) {
+        const scA = scoreHeadToHeadZeroGc(myTeam[candA], oppCur, hpA, oppHpCur);
+        const scB = scoreHeadToHeadZeroGc(myTeam[candB], oppCur, hpB, oppHpCur);
+        nextMy = scA >= scB ? candA : candB;
+      } else if (hpA > 0) {
+        nextMy = candA;
+      } else if (hpB > 0) {
+        nextMy = candB;
+      }
       if (nextMy < 0) {
         return finalizeTelemetry(0, turn, myTeam, oppTeam, myHp0, myHp1, myHp2, oppHp0, oppHp1, oppHp2, fastDmgTotal, chargedDmgTotal, chargedThrowsTotal, firstShieldStripTurn);
       }
@@ -589,9 +636,20 @@ export function rollout3v3ZeroGc(
       continue;
     }
     if (oppHpCur <= 0) {
-      const nextOpp = oppAct === 0 ? (oppHp1 > 0 ? 1 : oppHp2 > 0 ? 2 : -1)
-        : oppAct === 1 ? (oppHp2 > 0 ? 2 : oppHp0 > 0 ? 0 : -1)
-        : (oppHp0 > 0 ? 0 : oppHp1 > 0 ? 1 : -1);
+      const candA = oppAct === 0 ? 1 : oppAct === 1 ? 2 : 0;
+      const candB = oppAct === 0 ? 2 : oppAct === 1 ? 0 : 1;
+      const hpA = candA === 0 ? oppHp0 : candA === 1 ? oppHp1 : oppHp2;
+      const hpB = candB === 0 ? oppHp0 : candB === 1 ? oppHp1 : oppHp2;
+      let nextOpp = -1;
+      if (hpA > 0 && hpB > 0 && !oppSuboptimalBranch) {
+        const scA = scoreHeadToHeadZeroGc(oppTeam[candA], myCur, hpA, myHpCur);
+        const scB = scoreHeadToHeadZeroGc(oppTeam[candB], myCur, hpB, myHpCur);
+        nextOpp = scA >= scB ? candA : candB;
+      } else if (hpA > 0) {
+        nextOpp = candA;
+      } else if (hpB > 0) {
+        nextOpp = candB;
+      }
       if (nextOpp < 0) {
         return finalizeTelemetry(1, turn, myTeam, oppTeam, myHp0, myHp1, myHp2, oppHp0, oppHp1, oppHp2, fastDmgTotal, chargedDmgTotal, chargedThrowsTotal, firstShieldStripTurn);
       }
@@ -641,6 +699,31 @@ export function rollout3v3ZeroGc(
           oppSwapCd = SWAP_LOCK_TURNS;
           continue;
         }
+      }
+    }
+
+    const oppEnNowCheck = oppAct === 0 ? oppEn0 : oppAct === 1 ? oppEn1 : oppEn2;
+    if (!oppSuboptimalBranch && oppDefStg <= -2 && oppSwapCd === 0 && oppEnNowCheck < 45) {
+      const stageIdx = Math.max(0, Math.min(8, oppDefStg + 4));
+      const effOppHpDebuffed = Math.max(1, Math.trunc(oppHpCur * (STAGE_MULTS[stageIdx] || 1)));
+      const debuffedStayScore = scoreHeadToHeadZeroGc(oppCur, myCur, effOppHpDebuffed, myHpCur);
+      let bestBench = -1;
+      let bestBenchScore = debuffedStayScore;
+      for (let b = 0; b < 3; b++) {
+        if (b === oppAct) continue;
+        const bHp = b === 0 ? oppHp0 : b === 1 ? oppHp1 : oppHp2;
+        if (bHp * 100 <= oppTeam[b].maxHp * 35) continue;
+        const sc = scoreHeadToHeadZeroGc(oppTeam[b], myCur, bHp, myHpCur);
+        if (sc > bestBenchScore) {
+          bestBenchScore = sc;
+          bestBench = b;
+        }
+      }
+      if (bestBench >= 0 && bestBenchScore >= debuffedStayScore + 25) {
+        oppAct = bestBench;
+        oppAtkStg = 0; oppDefStg = 0; oppFastCd = 0;
+        oppSwapCd = SWAP_LOCK_TURNS;
+        continue;
       }
     }
 
@@ -1046,9 +1129,9 @@ export function evaluateTrioDeepFogOfWar(
       };
     };
 
-    const lead1v1 =
-      trio.slots[0].ratingsByTarget.get(m1Target.name)?.r11 ??
-      Math.round(scoreHeadToHeadZeroGc(myTeam[0], pM1, myTeam[0].maxHp, pM1.maxHp));
+    const simLead1v1 = Math.round(scoreHeadToHeadZeroGc(myTeam[0], pM1, myTeam[0].maxHp, pM1.maxHp));
+    const matrixLead1v1 = trio.slots[0].ratingsByTarget.get(m1Target.name)?.r11 ?? simLead1v1;
+    const lead1v1 = Math.min(matrixLead1v1, simLead1v1);
     const stayLockBr =
       trio.archetype === "ABB"
         ? priors.abbLeadStayMinBr ?? 560
@@ -1178,7 +1261,7 @@ export function evaluateTrioDeepFogOfWar(
   }
 
   const evDeep = totalW > 0 ? totalEv / totalW : 500;
-  const sDeepCore = 600 + 1.25 * (evDeep - 500);
+  const sDeepCore = 555 + 1.05 * (evDeep - 500);
   const rawMatrixCoreBr =
     staticCoreBrOverride ?? Math.round(600 + (trio.stage1Score - 500) * 1.1);
   const sFinal = Math.round(0.65 * sDeepCore + 0.35 * rawMatrixCoreBr);
@@ -1630,7 +1713,7 @@ export function selectCuratedSlotsAcrossArchetypes(
       return tagged;
     };
 
-    const floorStandard = Math.max(585, bestWinner.sFinal - 28);
+    const floorStandard = Math.max(560, bestWinner.sFinal - 28);
     out.BEATDOWN = pickCuratedSlot("BEATDOWN", "⚔️ Beatdown", (e) => e.sFinal + 20 * e.trio.zBeat + 15 * e.psiBeat, floorStandard);
     out.PACE = pickCuratedSlot("PACE", "⚡ Pace", (e) => e.sFinal + 20 * e.trio.zPace + 15 * e.psiPace, floorStandard);
     out.BULK = pickCuratedSlot("BULK", "🛡️ Bulk", (e) => e.sFinal + 20 * e.trio.zBulk + 15 * e.psiBulk, floorStandard);
@@ -1663,7 +1746,7 @@ export function selectCuratedSlotsAcrossArchetypes(
         const scbMean = (e.trio.slots[0].sCb + e.trio.slots[1].sCb + e.trio.slots[2].sCb) / 3;
         return e.sFinal + (offC === 2 ? 22 : 0) + techBonus + 0.08 * (scbMean - 500);
       },
-      Math.max(570, updatedBest.sFinal - 40)
+      Math.max(545, updatedBest.sFinal - 40)
     );
 
     results[arch] = out;

@@ -20115,13 +20115,16 @@ class MainActivity : AppCompatActivity() {
             } else {
                 ""
             }
+            val simEvPart = opt.simEv?.let {
+                "  •  <font color='#a5b4fc'><b>Sim EV: $it</b></font>"
+            } ?: ""
             val simWinPart = opt.simWinPct?.let {
                 "  •  <font color='#38bdf8'><b>Sim Win ${String.format(java.util.Locale.US, "%.1f", it)}%</b></font>"
             } ?: ""
 
             val badgeTv = TextView(this).apply {
                 val html = "<b><font color='$archHex'>[#${opt.rank} ${opt.archetype}]</font></b>  " +
-                    "Core: <font color='$machHex'><b>${opt.machineAggBr} ($machTier)</b></font>$simWinPart  •  " +
+                    "Core: <font color='$machHex'><b>${opt.machineAggBr} ($machTier)</b></font>$simEvPart$simWinPart  •  " +
                     "Beats <b>${opt.topMetaWinsCount}/${opt.topMetaTargetsTotal}</b> Top Meta$altHeaderBadge"
                 text = android.text.Html.fromHtml(html, android.text.Html.FROM_HTML_MODE_LEGACY)
                 textSize = 11.5f

@@ -398,25 +398,47 @@ object TempoTurnSimEngine {
 
         if (greedyFirstMove) return bestIdx to bestDmg
 
+        var chosenIdx = bestIdx
+        var chosenDmg = bestDmg
+        val nukeWorthExtraEnergy =
+            cheapestIdx >= 0 &&
+            nukeIdx >= 0 &&
+            cheapestIdx != nukeIdx &&
+            cheapestCost < nukeCost &&
+            nukeDmg * cheapestCost * 100 >= cheapestDmg * nukeCost * 108
+
         if (defShields <= 0) {
             if (bestIdx >= 0 && bestDmg >= defHpCur) {
                 if (cheapestIdx >= 0 && atkEn >= cheapestCost && cheapestDmg >= defHpCur) {
-                    return cheapestIdx to cheapestDmg
+                    chosenIdx = cheapestIdx
+                    chosenDmg = cheapestDmg
                 }
-                return bestIdx to bestDmg
-            }
-            if (nukeIdx >= 0 &&
+            } else if (cheapestIdx >= 0 && nukeIdx >= 0 && cheapestIdx != nukeIdx && cheapestCost < nukeCost && !nukeWorthExtraEnergy) {
+                if (atkEn >= cheapestCost) {
+                    chosenIdx = cheapestIdx
+                    chosenDmg = cheapestDmg
+                } else {
+                    chosenIdx = -1
+                    chosenDmg = -1
+                }
+            } else if (nukeIdx >= 0 &&
                 atkEn < nukeCost &&
                 nukeCost <= 80 &&
                 atkHpCur * 100 > atk.maxHp * 35 &&
                 (bestIdx < 0 || (nukeDmg > bestDmg && nukeDmg * bestCost * 100 >= bestDmg * nukeCost * 112))
             ) {
-                return -1 to -1
+                chosenIdx = -1
+                chosenDmg = -1
             }
-            return bestIdx to bestDmg
-        }
-
-        if (priors.baitRateWithShields >= 0.55 &&
+        } else if (cheapestIdx >= 0 && nukeIdx >= 0 && cheapestIdx != nukeIdx && cheapestCost < nukeCost && !nukeWorthExtraEnergy) {
+            if (atkEn >= cheapestCost) {
+                chosenIdx = cheapestIdx
+                chosenDmg = cheapestDmg
+            } else {
+                chosenIdx = -1
+                chosenDmg = -1
+            }
+        } else if (priors.baitRateWithShields >= 0.55 &&
             cheapestIdx >= 0 &&
             nukeIdx >= 0 &&
             cheapestIdx != nukeIdx &&
@@ -425,20 +447,32 @@ object TempoTurnSimEngine {
         ) {
             if (atkEn < nukeCost) {
                 if (atkEn >= cheapestCost && (cheapestDmg >= defHpCur || atkHpCur * 4 <= atk.maxHp)) {
-                    return bestIdx to bestDmg
+                    chosenIdx = bestIdx
+                    chosenDmg = bestDmg
+                } else {
+                    chosenIdx = -1
+                    chosenDmg = -1
                 }
+            } else {
+                val baitCredible = cheapestDmg * 4 >= defHpCur
+                val nukeHasHeavySelfDebuff = atk.cBuffChance[nukeIdx] >= 0.5 &&
+                    (atk.cSelfAtk[nukeIdx] <= -2 || atk.cSelfDef[nukeIdx] <= -2)
+                val shouldBaitNow = baitCredible && atkEn < nukeCost + 16 && (defShields >= 2 || nukeHasHeavySelfDebuff)
+                if (shouldBaitNow) {
+                    chosenIdx = cheapestIdx
+                    chosenDmg = cheapestDmg
+                }
+            }
+        }
+
+        if (chosenIdx >= 0 && atk.cBuffChance[chosenIdx] >= 0.5 && atk.cSelfDef[chosenIdx] <= -2) {
+            val chosenCost = atk.cMoveCost[chosenIdx]
+            val doubleCap = min(95, chosenCost * 2)
+            if (defShields > 0 && atkEn < doubleCap && atkHpCur * 100 > atk.maxHp * 40 && chosenDmg < defHpCur * 2) {
                 return -1 to -1
             }
-            val baitCredible = cheapestDmg * 4 >= defHpCur
-            val nukeHasHeavySelfDebuff = atk.cBuffChance[nukeIdx] >= 0.5 &&
-                (atk.cSelfAtk[nukeIdx] <= -2 || atk.cSelfDef[nukeIdx] <= -2)
-            val shouldBaitNow = baitCredible && atkEn < nukeCost + 16 && (defShields >= 2 || nukeHasHeavySelfDebuff)
-            if (shouldBaitNow) {
-                return cheapestIdx to cheapestDmg
-            }
-            return bestIdx to bestDmg
         }
-        return bestIdx to bestDmg
+        return chosenIdx to chosenDmg
     }
 
     fun rollout3v3ZeroGc(
@@ -512,10 +546,19 @@ object TempoTurnSimEngine {
             }
 
             if (myHpCur <= 0) {
-                val nextMy = when (myAct) {
-                    0 -> if (myHp1 > 0) 1 else if (myHp2 > 0) 2 else -1
-                    1 -> if (myHp2 > 0) 2 else if (myHp0 > 0) 0 else -1
-                    else -> if (myHp0 > 0) 0 else if (myHp1 > 0) 1 else -1
+                val candA = when (myAct) { 0 -> 1; 1 -> 2; else -> 0 }
+                val candB = when (myAct) { 0 -> 2; 1 -> 0; else -> 1 }
+                val hpA = when (candA) { 0 -> myHp0; 1 -> myHp1; else -> myHp2 }
+                val hpB = when (candB) { 0 -> myHp0; 1 -> myHp1; else -> myHp2 }
+                val nextMy = when {
+                    hpA > 0 && hpB > 0 -> {
+                        val scA = scoreHeadToHeadZeroGc(myTeam[candA], oppCur, hpA, oppHpCur)
+                        val scB = scoreHeadToHeadZeroGc(myTeam[candB], oppCur, hpB, oppHpCur)
+                        if (scA >= scB) candA else candB
+                    }
+                    hpA > 0 -> candA
+                    hpB > 0 -> candB
+                    else -> -1
                 }
                 if (nextMy < 0) {
                     return finalizeTelemetry(turn, myTeam, oppTeam, myHp0, myHp1, myHp2, oppHp0, oppHp1, oppHp2, fastDmgTotal, chargedDmgTotal, chargedThrowsTotal, firstShieldStripTurn, null)
@@ -525,10 +568,19 @@ object TempoTurnSimEngine {
                 continue
             }
             if (oppHpCur <= 0) {
-                val nextOpp = when (oppAct) {
-                    0 -> if (oppHp1 > 0) 1 else if (oppHp2 > 0) 2 else -1
-                    1 -> if (oppHp2 > 0) 2 else if (oppHp0 > 0) 0 else -1
-                    else -> if (oppHp0 > 0) 0 else if (oppHp1 > 0) 1 else -1
+                val candA = when (oppAct) { 0 -> 1; 1 -> 2; else -> 0 }
+                val candB = when (oppAct) { 0 -> 2; 1 -> 0; else -> 1 }
+                val hpA = when (candA) { 0 -> oppHp0; 1 -> oppHp1; else -> oppHp2 }
+                val hpB = when (candB) { 0 -> oppHp0; 1 -> oppHp1; else -> oppHp2 }
+                val nextOpp = when {
+                    hpA > 0 && hpB > 0 && !oppSuboptimalBranch -> {
+                        val scA = scoreHeadToHeadZeroGc(oppTeam[candA], myCur, hpA, myHpCur)
+                        val scB = scoreHeadToHeadZeroGc(oppTeam[candB], myCur, hpB, myHpCur)
+                        if (scA >= scB) candA else candB
+                    }
+                    hpA > 0 -> candA
+                    hpB > 0 -> candB
+                    else -> -1
                 }
                 if (nextOpp < 0) {
                     return finalizeTelemetry(turn, myTeam, oppTeam, myHp0, myHp1, myHp2, oppHp0, oppHp1, oppHp2, fastDmgTotal, chargedDmgTotal, chargedThrowsTotal, firstShieldStripTurn, null)
@@ -577,6 +629,30 @@ object TempoTurnSimEngine {
                         oppSwapCd = SWAP_LOCK_TURNS
                         continue
                     }
+                }
+            }
+
+            val oppEnNowCheck = when (oppAct) { 0 -> oppEn0; 1 -> oppEn1; else -> oppEn2 }
+            if (!oppSuboptimalBranch && oppDefStg <= -2 && oppSwapCd == 0 && oppEnNowCheck < 45) {
+                val effOppHpDebuffed = (oppHpCur * STAGE_MULTS[(oppDefStg + 4).coerceIn(0, 8)]).toInt().coerceAtLeast(1)
+                val debuffedStayScore = scoreHeadToHeadZeroGc(oppCur, myCur, effOppHpDebuffed, myHpCur)
+                var bestBench = -1
+                var bestBenchScore = debuffedStayScore
+                for (b in 0..2) {
+                    if (b == oppAct) continue
+                    val bHp = when (b) { 0 -> oppHp0; 1 -> oppHp1; else -> oppHp2 }
+                    if (bHp * 100 <= oppTeam[b].maxHp * 35) continue
+                    val sc = scoreHeadToHeadZeroGc(oppTeam[b], myCur, bHp, myHpCur)
+                    if (sc > bestBenchScore) {
+                        bestBenchScore = sc
+                        bestBench = b
+                    }
+                }
+                if (bestBench >= 0 && bestBenchScore >= debuffedStayScore + 25.0) {
+                    oppAct = bestBench
+                    oppAtkStg = 0; oppDefStg = 0; oppFastCd = 0
+                    oppSwapCd = SWAP_LOCK_TURNS
+                    continue
                 }
             }
 
@@ -968,8 +1044,9 @@ object TempoTurnSimEngine {
                 )
             }
 
-            val lead1v1 = trio.slots[0].ratingsByTarget[m1.name]?.r11
-                ?: scoreHeadToHeadZeroGc(myTeam[0], pM1, myTeam[0].maxHp, pM1.maxHp).roundToInt()
+            val simLead1v1 = scoreHeadToHeadZeroGc(myTeam[0], pM1, myTeam[0].maxHp, pM1.maxHp).roundToInt()
+            val matrixLead1v1 = trio.slots[0].ratingsByTarget[m1.name]?.r11 ?: simLead1v1
+            val lead1v1 = min(matrixLead1v1, simLead1v1)
             val stayLockBr = if (trio.archetype == "ABB") priors.abbLeadStayMinBr else min(545, priors.abcLeadStayMinBr)
             val minPivotBr = if (trio.archetype == "ABB") priors.abbBaitMinBr else priors.abcSoftLoseMinBr
 
@@ -1089,7 +1166,7 @@ object TempoTurnSimEngine {
         }
 
         val evDeep = if (totalW > 0.0) totalEv / totalW else 500.0
-        val sDeepCore = 600.0 + 1.25 * (evDeep - 500.0)
+        val sDeepCore = 555.0 + 1.05 * (evDeep - 500.0)
         val rawMatrixCoreBr = staticCoreBrOverride ?: (600.0 + (trio.stage1Score - 500.0) * 1.1).roundToInt()
         val sFinal = (0.65 * sDeepCore + 0.35 * rawMatrixCoreBr).roundToInt()
         val simWinPct = ((100.0 / (1.0 + kotlin.math.exp(-0.006 * (evDeep - 500.0)))) * 10.0).roundToInt() / 10.0
@@ -1476,7 +1553,7 @@ object TempoTurnSimEngine {
                 return tagged
             }
 
-            val floorStandard = max(585, bestWinner.sFinal - 28)
+            val floorStandard = max(560, bestWinner.sFinal - 28)
             val outMap = LinkedHashMap<TempoSlotKind, CuratedStage2Result?>()
             outMap[TempoSlotKind.BEST_OVERALL] = bestWinner
             outMap[TempoSlotKind.BEATDOWN] = pickCuratedSlot(TempoSlotKind.BEATDOWN, "⚔️ Beatdown", floorStandard) { it.sFinal + 20.0 * it.trio.zBeat + 15.0 * it.psiBeat }
@@ -1508,7 +1585,7 @@ object TempoTurnSimEngine {
             outMap[TempoSlotKind.SPICE] = pickCuratedSlot(
                 TempoSlotKind.SPICE,
                 "🌶️ Spice Core-Breaker",
-                max(570, updatedBest.sFinal - 40)
+                max(545, updatedBest.sFinal - 40)
             ) {
                 val offC = it.trio.slots.count { s -> !isFeatSlot(s) && s.metaTier != TempoSynthesisEngine.SpeciesMetaTier.STAPLE }
                 val techBonus = if (it.trio.slots.any { s -> s.isSpiceTechMoveset }) 18.0 else 0.0

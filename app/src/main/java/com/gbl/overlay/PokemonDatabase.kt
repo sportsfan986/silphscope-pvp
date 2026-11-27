@@ -4111,12 +4111,32 @@ internal fun OverlayService.Companion.calculateMatchupRatingStatic(
         if (userC3Stats != null && userC3Pct > 0) userC3Stats.energyCost to userC3Pct else null
     ).minByOrNull { it.first }?.second ?: minUserCharged
 
+    fun computeScaledFastEff(
+        fastNameKey: String,
+        fastType: String,
+        fastTurns: Int,
+        atkMeta: PokemonMeta,
+        atkShadow: Boolean,
+        defMeta: PokemonMeta,
+        defShadow: Boolean
+    ): Double {
+        val fPower = resolveFastPowerStatic(fastNameKey, fastTurns).coerceAtLeast(1)
+        val stab = if (atkMeta.types.any { it.equals(fastType, ignoreCase = true) }) 1.2 else 1.0
+        val dptNorm = ((fPower.toDouble() * stab) / (fastTurns.coerceAtLeast(1) * 3.0)).coerceIn(0.55, 1.55)
+        val atkEff = atkMeta.atk * (if (atkShadow) 1.2 else 1.0)
+        val defBulk = defMeta.def * (if (defShadow) 0.8333333 else 1.0) *
+            kotlin.math.sqrt((defMeta.hp.toDouble() / 160.0).coerceIn(0.65, 1.85))
+        val statRatio = (atkEff / defBulk.coerceAtLeast(40.0)).coerceIn(0.65, 1.55)
+        val typeEff = getTypeEffectivenessStatic(fastType, defMeta.types)
+        return typeEff * (0.65 + 0.35 * dptNorm) * (0.78 + 0.22 * statRatio)
+    }
+
     val uFastKey = uFast.lowercase().trim()
     val userFastType = resolveFastTypeStatic(uFastKey, myMeta.types.firstOrNull() ?: "normal")
     val userFastTurns = resolveFastTurnsStatic(uFastKey, myMeta.fastTurns).coerceAtLeast(1)
     val userFastEnergy = resolveFastEnergyStatic(uFastKey, userFastTurns).coerceAtLeast(1)
     val userFastEpt = userFastEnergy.toDouble() / userFastTurns.toDouble()
-    val rawUserFastEff = getTypeEffectivenessStatic(userFastType, oppMeta.types)
+    val rawUserFastEff = computeScaledFastEff(uFastKey, userFastType, userFastTurns, myMeta, myShadow, oppMeta, oppShadow)
 
     fun getAegislashFastDmgMult(shields: Int): Double = when (shields) {
         2 -> 0.42
@@ -4226,7 +4246,7 @@ internal fun OverlayService.Companion.calculateMatchupRatingStatic(
         val oppFastTurns = resolveFastTurnsStatic(oFastKey, oppMeta.fastTurns).coerceAtLeast(1)
         val oppFastEnergy = resolveFastEnergyStatic(oFastKey, oppFastTurns).coerceAtLeast(1)
         val oppFastEpt = oppFastEnergy.toDouble() / oppFastTurns.toDouble()
-        val rawOppFastEff = getTypeEffectivenessStatic(oppFastType, myMeta.types)
+        val rawOppFastEff = computeScaledFastEff(oFastKey, oppFastType, oppFastTurns, oppMeta, oppShadow, myMeta, myShadow)
         val oppFastEff = if (oppIsAegislash) rawOppFastEff * getAegislashFastDmgMult(sOpp) else rawOppFastEff
 
         val oppSim = simulateTurnByTurnChargedCycleStatic(
@@ -4451,7 +4471,15 @@ internal fun OverlayService.Companion.getTopMetaPoolForLeagueStatic(league: Stri
     val isGreat = normLeague == "GREAT LEAGUE" || normLeague == "BATTLE FRONTIER (SPECTRAL)"
     val isUltra = normLeague == "ULTRA LEAGUE" || normLeague == "BATTLE FRONTIER (CAULDRON)"
     val sorted = getAllPokemonMeta()
-        .filter { !it.speciesId.endsWith("_shadow", ignoreCase = true) && !it.name.startsWith("Shadow ", ignoreCase = true) }
+        .filter {
+            !it.speciesId.endsWith("_shadow", ignoreCase = true) &&
+                !it.name.startsWith("Shadow ", ignoreCase = true) &&
+                !(!isGreat && (
+                    it.speciesId.equals("zygarde", ignoreCase = true) ||
+                        it.speciesId.equals("zygarde_50", ignoreCase = true) ||
+                        it.speciesId.equals("zygarde_10", ignoreCase = true)
+                    ))
+        }
         .sortedBy {
             when {
                 isGreat -> it.glRank

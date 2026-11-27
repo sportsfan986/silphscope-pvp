@@ -7453,6 +7453,18 @@ private val REGIONAL_SUFFIX_TO_PREFIX_KT: Map<String, String> = mapOf(
     "paldea" to "Paldean"
 )
 
+internal fun OverlayService.Companion.isSuboptimalZygardeMetaFormStatic(rawNameOrId: String, league: String): Boolean {
+    if (getLeagueCpCapStatic(normalizeLeagueKeyStatic(league)) <= 1500) return false
+    val low = rawNameOrId.trim()
+        .replace(Regex("^Shadow\\s+", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("_shadow$", RegexOption.IGNORE_CASE), "")
+        .trim()
+        .lowercase()
+    return low == "zygarde_50" || low == "zygarde_10" ||
+        low == "zygarde (50% forme)" || low == "zygarde (50%)" || low == "zygarde 50%" ||
+        low == "zygarde (10% forme)" || low == "zygarde (10%)" || low == "zygarde 10%"
+}
+
 private val CANONICAL_META_NAME_CACHE_KT: java.util.concurrent.ConcurrentHashMap<String, String> =
     java.util.concurrent.ConcurrentHashMap(512)
 @Volatile
@@ -7489,6 +7501,18 @@ private fun OverlayService.Companion.canonicalizeMetaPokemonNameUncachedStatic(t
     if (work.isEmpty()) return ""
 
     val lowerWork = work.lowercase()
+    val targetLeagueEarly = normalizeLeagueKeyStatic(league?.takeIf { it.isNotBlank() } ?: "MASTER LEAGUE")
+    if (lowerWork == "zygarde" || lowerWork.startsWith("zygarde ") || lowerWork.startsWith("zygarde(") || lowerWork.startsWith("zygarde_")) {
+        val zCanon = if (getLeagueCpCapStatic(targetLeagueEarly) > 1500) {
+            "Zygarde (Complete)"
+        } else {
+            resolveRecommendedMovesForSpecies(if (isShadow) "Shadow $work" else work, targetLeagueEarly)
+                ?.name?.trim()?.replace(Regex("^Shadow\\s+", RegexOption.IGNORE_CASE), "")?.trim()
+                ?.takeIf { it.isNotEmpty() } ?: "Zygarde (50% Forme)"
+        }
+        return if (isShadow && !zCanon.startsWith("Shadow ", ignoreCase = true)) "Shadow $zCanon" else zCanon
+    }
+
     CANONICAL_META_SPECIES_ALIASES_KT[lowerWork]?.let { aliased ->
         work = aliased
     } ?: run {
@@ -7533,15 +7557,6 @@ private fun OverlayService.Companion.canonicalizeMetaPokemonNameUncachedStatic(t
     work = canonicalizeMegaFormDisplayNameStatic(work)
 
     val targetLeague = league?.takeIf { it.isNotBlank() } ?: "MASTER LEAGUE"
-    val zCheckLow = work.lowercase()
-    if (zCheckLow == "zygarde") {
-        val resolvedZ = resolveRecommendedMovesForSpecies(if (isShadow) "Shadow Zygarde" else "Zygarde", targetLeague)
-        if (resolvedZ != null) {
-            val zName = resolvedZ.name.trim()
-            return if (isShadow && !zName.startsWith("Shadow ", ignoreCase = true)) "Shadow $zName" else zName
-        }
-    }
-
     val resolved = resolveRecommendedMovesForSpecies(if (isShadow) "Shadow $work" else work, targetLeague)
     if (resolved == null) {
         val alnumClean = work.replace(Regex("[^A-Za-z0-9]"), "")
@@ -7734,28 +7749,28 @@ internal fun OverlayService.Companion.resolveGaussianBlendedGblSnapshotStatic(
             if (snap.maxElo > maxBand) maxBand = snap.maxElo
         }
         for ((sp, sh) in snap.leadShares) {
-            val c = canonicalizeMetaPokemonNameStatic(sp).ifBlank { sp.trim() }
+            val c = canonicalizeMetaPokemonNameStatic(sp, normLeague).ifBlank { sp.trim() }
             if (c.isNotEmpty() && sh > 0.0) leadAcc[c] = (leadAcc[c] ?: 0.0) + wt * sh
         }
         for ((sp, sh) in snap.backShares) {
-            val c = canonicalizeMetaPokemonNameStatic(sp).ifBlank { sp.trim() }
+            val c = canonicalizeMetaPokemonNameStatic(sp, normLeague).ifBlank { sp.trim() }
             if (c.isNotEmpty() && sh > 0.0) backAcc[c] = (backAcc[c] ?: 0.0) + wt * sh
         }
         for ((sp, sh) in snap.fieldShares) {
-            val c = canonicalizeMetaPokemonNameStatic(sp).ifBlank { sp.trim() }
+            val c = canonicalizeMetaPokemonNameStatic(sp, normLeague).ifBlank { sp.trim() }
             if (c.isNotEmpty() && sh > 0.0) fieldAcc[c] = (fieldAcc[c] ?: 0.0) + wt * sh
         }
         for (cp in snap.corePairs) {
-            val a = canonicalizeMetaPokemonNameStatic(cp.a).ifBlank { cp.a.trim() }
-            val b = canonicalizeMetaPokemonNameStatic(cp.b).ifBlank { cp.b.trim() }
+            val a = canonicalizeMetaPokemonNameStatic(cp.a, normLeague).ifBlank { cp.a.trim() }
+            val b = canonicalizeMetaPokemonNameStatic(cp.b, normLeague).ifBlank { cp.b.trim() }
             if (a.isNotEmpty() && b.isNotEmpty() && cp.share > 0.0) {
                 val key = if (a.compareTo(b, ignoreCase = true) <= 0) a to b else b to a
                 coreAcc[key] = (coreAcc[key] ?: 0.0) + wt * cp.share
             }
         }
         for (lb in snap.leadBackPairs) {
-            val l = canonicalizeMetaPokemonNameStatic(lb.lead).ifBlank { lb.lead.trim() }
-            val b = canonicalizeMetaPokemonNameStatic(lb.back).ifBlank { lb.back.trim() }
+            val l = canonicalizeMetaPokemonNameStatic(lb.lead, normLeague).ifBlank { lb.lead.trim() }
+            val b = canonicalizeMetaPokemonNameStatic(lb.back, normLeague).ifBlank { lb.back.trim() }
             if (l.isNotEmpty() && b.isNotEmpty() && lb.share > 0.0) {
                 val key = l to b
                 leadBackAcc[key] = (leadBackAcc[key] ?: 0.0) + wt * lb.share
@@ -9344,6 +9359,7 @@ internal fun OverlayService.Companion.getTop100MetaCandidatesForLeagueStatic(lea
 
     fun addCandidateFromName(candidateName: String) {
         if (result.size >= maxLimit) return
+        if (!isGreat && isSuboptimalZygardeMetaFormStatic(candidateName, normLeague)) return
         val cleanKey = candidateName.trim().lowercase()
         if (cleanKey.isEmpty() || !seenNames.add(cleanKey)) return
         val resolved = resolveRecommendedMovesForSpecies(candidateName, normLeague) ?: return
@@ -9383,6 +9399,12 @@ internal fun OverlayService.Companion.getTop100MetaCandidatesForLeagueStatic(lea
             val rawId = entry.speciesId.lowercase()
             val isShad = rawId.endsWith("_shadow")
             val baseId = rawId.removeSuffix("_shadow")
+            if (!isGreat && (baseId == "zygarde" || baseId == "zygarde_50" || baseId == "zygarde_10")) {
+                if (baseId == "zygarde" && rankingsMap.containsKey("zygarde_complete") != true) {
+                    addCandidateFromName(if (isShad) "Shadow Zygarde (Complete)" else "Zygarde (Complete)")
+                }
+                continue
+            }
             val meta = bySpeciesId[rawId] ?: bySpeciesId[baseId]
             if (meta != null) {
                 if (isShad && !FormResolver.isShadowEligibleVariant(meta)) continue
@@ -9432,7 +9454,11 @@ internal fun OverlayService.Companion.getTop100MetaCandidatesForLeagueStatic(lea
 
     if (result.size < maxLimit) {
         val sortedFallback = allMeta
-            .filter { !it.speciesId.endsWith("_shadow", ignoreCase = true) && !it.name.startsWith("Shadow ", ignoreCase = true) }
+            .filter {
+                !it.speciesId.endsWith("_shadow", ignoreCase = true) &&
+                    !it.name.startsWith("Shadow ", ignoreCase = true) &&
+                    !(!isGreat && isSuboptimalZygardeMetaFormStatic(it.speciesId, normLeague))
+            }
             .sortedBy {
                 when {
                     isGreat -> it.glRank
@@ -9458,6 +9484,7 @@ internal fun OverlayService.Companion.getTop100MetaCandidatesForLeagueStatic(lea
     if (result.size < maxLimit) {
         for (meta in allMeta) {
             if (result.size >= maxLimit) break
+            if (!isGreat && isSuboptimalZygardeMetaFormStatic(meta.speciesId, normLeague)) continue
             if (!allowMega && isMegaOrPrimal(meta.name, meta.speciesId)) continue
             addCandidateFromName(meta.name)
             if (result.size < maxLimit && !meta.name.startsWith("Shadow ", ignoreCase = true)) {
@@ -10044,15 +10071,17 @@ internal fun OverlayService.Companion.computeRoleWeightedTop100MetaStatic(
     val top100Species = ArrayList<String>(100)
     val seenLower = HashSet<String>()
     for (cand in top100Candidates) {
-        val n = cand.name.trim()
+        val rawN = cand.name.trim()
+        val n = canonicalizeMetaPokemonNameStatic(rawN, normLeague).ifBlank { rawN }
         if (n.isNotEmpty() && seenLower.add(n.lowercase())) {
             top100Species.add(n)
         }
     }
     if (top100Species.size < 50) {
         for (fallbackName in getTopMetaPoolForLeagueStatic(normLeague)) {
-            if (seenLower.add(fallbackName.lowercase())) {
-                top100Species.add(fallbackName)
+            val n = canonicalizeMetaPokemonNameStatic(fallbackName, normLeague).ifBlank { fallbackName }
+            if (n.isNotEmpty() && seenLower.add(n.lowercase())) {
+                top100Species.add(n)
             }
         }
     }
@@ -11600,14 +11629,31 @@ internal fun OverlayService.Companion.generateAntiMetaTeamOptionsStatic(
                         val bId = sl.builtPokemonId
                         if (!bId.isNullOrBlank()) sl.member.copy(builtPokemonId = bId) else sl.member.copy()
                     }
+                    val presetParity = evaluateOrAutoOrderTeamStatic(
+                        slots = builtMembers,
+                        league = normLeague,
+                        seasonLogs = seasonLogs,
+                        autoReorder = false,
+                        manualArchetypeOverride = arch
+                    )
                     renderedTrioSigs.add(unorderedSigForTeam(builtMembers))
                     val badgePrefix = if (!cur.tempoBadge.isNullOrBlank()) "[${cur.tempoBadge}] " else ""
                     mapped.add(
                         built.copy(
                             rank = idx + 1,
                             pokemon = builtMembers,
-                            machineAggBr = cur.sFinal,
-                            rawMatrixCoreBr = cur.rawMatrixCoreBr,
+                            leadAggBr = presetParity.leadAggBr,
+                            machineAggBr = presetParity.machineAggBr,
+                            safeSwapBr = presetParity.safeSwapBr,
+                            closerSwapBr = presetParity.closerSwapBr,
+                            closerBr = presetParity.closerBr,
+                            topMetaTargetsTotal = presetParity.topMetaTargetsTotal,
+                            topMetaWinsCount = presetParity.topMetaWinsCount,
+                            keyMetaTargetsBeaten = presetParity.keyMetaTargetsBeaten,
+                            keyThreats = presetParity.keyThreats,
+                            coreBreakers = presetParity.coreBreakers,
+                            rawMatrixCoreBr = presetParity.machineAggBr,
+                            simEv = cur.sFinal,
                             simWinPct = cur.simWinPct,
                             tempoSlot = slotKind.name,
                             tempoBadge = cur.tempoBadge,

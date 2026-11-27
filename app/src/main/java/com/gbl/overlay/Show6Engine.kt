@@ -202,7 +202,7 @@ internal object Show6StaticData {
         put("BATTLE FRONTIER (MASTER)", java.util.concurrent.ConcurrentHashMap<String, Double>().apply {
             put("Zamazenta (Crowned)", 29.28); put("Ursaluna", 24.84); put("Dialga (Origin)", 24.01); put("Zacian (Crowned)", 23.85)
             put("Reshiram", 23.68); put("Metagross", 22.37); put("Groudon", 20.56); put("Lugia", 20.07)
-            put("Lunala", 19.74); put("Florges", 19.41); put("Necrozma (Dawn Wings)", 19.08); put("Zygarde", 18.59)
+            put("Lunala", 19.74); put("Florges", 19.41); put("Necrozma (Dawn Wings)", 19.08); put("Zygarde (Complete)", 18.59)
             put("Keldeo (Resolute)", 18.26); put("Eternatus", 16.78); put("Palkia", 16.45); put("Xerneas", 15.62)
             put("Kyurem (White)", 14.47); put("Palkia (Origin)", 13.98); put("Zekrom", 13.98); put("Blastoise (Mega)", 12.83)
             put("Kyurem (Black)", 12.5); put("Kyogre", 12.17); put("Necrozma (Dusk Mane)", 11.35); put("Melmetal", 11.18)
@@ -320,7 +320,7 @@ internal object Show6StaticData {
             BattleFrontierCoreEntry("Keldeo (Resolute)", "Zekrom", 6.33),
             BattleFrontierCoreEntry("Landorus (Therian)", "Melmetal", 6.33),
             BattleFrontierCoreEntry("Landorus (Therian)", "Florges", 6.2),
-            BattleFrontierCoreEntry("Zygarde", "Zamazenta (Crowned)", 6.2),
+            BattleFrontierCoreEntry("Zygarde (Complete)", "Zamazenta (Crowned)", 6.2),
             BattleFrontierCoreEntry("Lunala", "Reshiram", 6.07),
             BattleFrontierCoreEntry("Zamazenta (Crowned)", "Palkia", 6.07),
             BattleFrontierCoreEntry("Ursaluna", "Kyurem (White)", 5.94),
@@ -765,7 +765,7 @@ internal fun OverlayService.Companion.normalizeBfSpeciesAliasStatic(rawName: Str
     return when (clean.lowercase()) {
         "zamazenta (crowned shield)" -> "Zamazenta (Crowned)"
         "zacian (crowned sword)" -> "Zacian (Crowned)"
-        "zygarde (complete forme)", "zygarde (complete)" -> "Zygarde"
+        "zygarde", "zygarde (complete forme)", "zygarde (complete)" -> "Zygarde (Complete)"
         else -> clean
     }
 }

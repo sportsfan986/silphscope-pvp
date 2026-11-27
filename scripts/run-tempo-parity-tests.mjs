@@ -184,10 +184,11 @@ try {
   // 11. v9.31-v9.33 Calibrated sFinal Monotonicity (Slot 1 >= Slots 2..4; #5 Spice unclamped) & Sim Win % & Tactical Cues
   for (const res of [mlPro, glPro]) {
     for (const archList of [res.top5AbcTeams, res.top5AbbTeams, res.top5DuoTeams]) {
-      const topBr = archList[0].machineAggBr;
+      const topScore = archList[0].simEv ?? archList[0].machineAggBr;
       for (const item of archList) {
+        const curScore = item.simEv ?? item.machineAggBr;
         if (item.tempoSlot !== "SPICE") {
-          assert.ok(topBr >= item.machineAggBr, `Best Overall BR (${topBr}) must be >= ${item.tempoSlot} (${item.machineAggBr})`);
+          assert.ok(topScore >= curScore, `Best Overall Sim EV (${topScore}) must be >= ${item.tempoSlot} (${curScore})`);
         }
         assert.ok(item.simWinPct > 0 && item.simWinPct < 100, `Expected valid simWinPct on ${item.id}, got ${item.simWinPct}`);
         if (item.leadPlaybook) {
@@ -340,13 +341,15 @@ try {
     for (const archList of [resObj.top5AbcTeams, resObj.top5AbbTeams, resObj.top5DuoTeams]) {
       const coreCards = archList.slice(0, Math.min(4, archList.length)).filter((c) => c.tempoSlot !== "SPICE");
       for (let i = 1; i < coreCards.length; i++) {
+        const prevSc = coreCards[i - 1].simEv ?? coreCards[i - 1].machineAggBr;
+        const curSc = coreCards[i].simEv ?? coreCards[i].machineAggBr;
         assert.ok(
-          coreCards[i - 1].machineAggBr >= coreCards[i].machineAggBr,
-          `${lgName} ${coreCards[i].archetype} #${i} (${coreCards[i - 1].machineAggBr}) must be >= #${i + 1} (${coreCards[i].machineAggBr})`
+          prevSc >= curSc,
+          `${lgName} ${coreCards[i].archetype} #${i} (${prevSc}) must be >= #${i + 1} (${curSc})`
         );
       }
       if (archList.length >= 4) {
-        const distinctScores = new Set(archList.map((c) => c.machineAggBr));
+        const distinctScores = new Set(archList.map((c) => c.simEv ?? c.machineAggBr));
         assert.ok(distinctScores.size >= 2, `${lgName} ${archList[0].archetype} scores must not clamp all cards to one value (${[...distinctScores].join(",")})`);
       }
 
@@ -512,9 +515,116 @@ try {
   );
   assert.equal(roleWithLogs.fieldWeights.has("Kyog"), false, "Corrupted 'Kyog' must be merged into 'Kyogre'");
   assert.ok(roleWithLogs.fieldWeights.has("Kyogre"), "'Kyogre' must exist in fieldWeights");
-  assert.ok(roleWithLogs.fieldWeights.has("Shadow Kyogre"), "'Shadow Kyogre' must stay separate from Normal 'Kyogre'");
+  assert.ok(roleWithLogs.fieldWeights.has("Shadow Kyogre"), "'Shadow Kyogre' must remain separate from Normal 'Kyogre'");
 
-  console.log("[PASS] All 15 TypeScript Tempo Golden Parity vectors passed!");
+  // Zygarde 50% vs Complete canonicalization & live rankings pool filtering
+  assert.equal(engine.canonicalizeMetaPokemonName("Zygarde", "MASTER LEAGUE"), "Zygarde (Complete)");
+  assert.equal(engine.canonicalizeMetaPokemonName("zygarde", "MASTER LEAGUE"), "Zygarde (Complete)");
+  assert.equal(engine.canonicalizeMetaPokemonName("Zygarde (50% Forme)", "MASTER LEAGUE"), "Zygarde (Complete)");
+  assert.equal(engine.canonicalizeMetaPokemonName("Zygarde (50% Forme)", "ULTRA LEAGUE"), "Zygarde (Complete)");
+  assert.equal(engine.canonicalizeMetaPokemonName("Zygarde (50% Forme)", "GREAT LEAGUE"), "Zygarde (50% Forme)");
+  assert.equal(engine.canonicalizeMetaPokemonName("Zygarde (10% Forme)", "GREAT LEAGUE"), "Zygarde (10% Forme)");
+
+  const mlLiveMap = engine.LIVE_RANKINGS_MAP["MASTER LEAGUE"];
+  const prevMlEntries = mlLiveMap ? Array.from(mlLiveMap.entries()) : [];
+  try {
+    mlLiveMap.set("zygarde", {
+      speciesId: "zygarde",
+      score: 87.2,
+      rank: 38,
+      moves: { fastMoves: [{ moveId: "DRAGON_TAIL", uses: 100 }], chargedMoves: [{ moveId: "CRUNCH", uses: 90 }, { moveId: "EARTHQUAKE", uses: 80 }] }
+    });
+    mlLiveMap.set("zygarde_10", {
+      speciesId: "zygarde_10",
+      score: 71.0,
+      rank: 180,
+      moves: { fastMoves: [{ moveId: "DRAGON_TAIL", uses: 100 }], chargedMoves: [{ moveId: "CRUNCH", uses: 90 }, { moveId: "EARTHQUAKE", uses: 80 }] }
+    });
+    const mlTop = engine.getLeagueTopMetaSpeciesNames("MASTER LEAGUE", 60);
+    assert.ok(mlTop.includes("Zygarde (Complete)"), "ML top meta must contain Zygarde (Complete)");
+    assert.equal(mlTop.includes("Zygarde (50% Forme)"), false, "ML top meta must exclude Zygarde (50% Forme)");
+    assert.equal(mlTop.includes("Zygarde (10% Forme)"), false, "ML top meta must exclude Zygarde (10% Forme)");
+
+    const mlRole = engine.computeRoleWeightedTop100Meta(
+      "MASTER LEAGUE",
+      [{ timestampMs: Date.now(), league: "MASTER LEAGUE", opponents: ["Zygarde", "Zygarde (50% Forme)", "Palkia (Origin)"] }],
+      undefined,
+      null,
+      true
+    );
+    assert.ok(mlRole.top50Threats.includes("Zygarde (Complete)"), "ML top50Threats must contain Zygarde (Complete)");
+    assert.equal(mlRole.top50Threats.includes("Zygarde (50% Forme)"), false, "ML top50Threats must exclude Zygarde (50% Forme)");
+    assert.equal(mlRole.fieldWeights.has("Zygarde (50% Forme)"), false, "ML fieldWeights must exclude Zygarde (50% Forme)");
+    assert.equal(engine.getRecommendedMovesForPokemon("Zygarde (50% Forme)", "MASTER LEAGUE")?.name, "Zygarde (50% Forme)");
+  } finally {
+    mlLiveMap.clear();
+    for (const [k, v] of prevMlEntries) mlLiveMap.set(k, v);
+  }
+
+  // 16. Zero-Save Core Drift (Core + Sim EV) & Honest Kingambit / DUO Shared-Counter Veto
+  for (const card of [mlPro.top5AbcTeams[0], mlPro.top5DuoTeams[0]]) {
+    assert.ok(typeof card.simEv === "number" && card.simEv > 0, `Card ${card.id} must expose Stage-2 simEv`);
+    const saved = engine.evaluateTeamPresetMetrics(
+      {
+        id: `save-${card.id}`,
+        name: "save-check",
+        league: "MASTER LEAGUE",
+        pokemon: card.pokemon.map((p, idx) => ({ ...p, id: `p${idx + 1}` })),
+        isArchetypeManual: true,
+        archetype: card.archetype
+      },
+      []
+    );
+    assert.equal(saved.machineAggBr, card.machineAggBr, `${card.id}: Matrix Core BR must have 0 drift on save`);
+    assert.equal(saved.leadAggBr, card.leadAggBr, `${card.id}: Lead BR must match on save`);
+    assert.equal(saved.safeSwapBr, card.safeSwapBr, `${card.id}: Safe Swap BR must match on save`);
+    assert.equal(saved.closerBr, card.closerBr, `${card.id}: Closer BR must match on save`);
+  }
+
+  const s1King = engine.buildStage1CandidatePool({
+    league: "MASTER LEAGUE",
+    isProOrVip: true,
+    featuredPokemon: ["Kingambit", "Palkia (Origin)", "Necrozma (Dawn Wings)"],
+    metaTargets: mlMetaList
+  });
+  const kingNode = s1King.nodes.find((n) => n.name === "Kingambit" && !n.isAltMoveset) || s1King.nodes.find((n) => n.name === "Kingambit");
+  const palkiaKingNode = s1King.nodes.find((n) => n.name === "Palkia (Origin)" && !n.isAltMoveset);
+  const ndwKingNode = s1King.nodes.find((n) => n.name === "Necrozma (Dawn Wings)" && !n.isAltMoveset);
+  if (kingNode && palkiaKingNode && ndwKingNode) {
+    assert.equal(
+      engine.isValidDuoStructure(kingNode, palkiaKingNode, ndwKingNode, mlMetaList, false),
+      false,
+      "DUO must reject Kingambit / Palkia-O / Necrozma-DW shared Zacian+Fairy counter pair"
+    );
+    const zacDist = {
+      ...s1King.coreDist,
+      metaTargets: [
+        { name: "Zacian (Crowned)", weight: 0.35, roleLeadWeight: 0.35, roleSwapWeight: 0.25, roleCloserWeight: 0.25, rank: 1 },
+        ...s1King.coreDist.metaTargets.filter((t) => !/zacian/i.test(t.name))
+      ]
+    };
+    const deepKing = engine.evaluateTrioDeepFogOfWar(
+      {
+        id: "test-kingambit-zacian",
+        archetype: "DUO",
+        tempoSlot: "BEATDOWN",
+        league: "MASTER LEAGUE",
+        slots: [kingNode, palkiaKingNode, ndwKingNode],
+        stage1Score: 600,
+        zBeat: 0.5,
+        zPace: 0.5,
+        zBulk: 0.5,
+        leadEv: kingNode.metaEv1v1,
+        swapEv: palkiaKingNode.metaEv1v1,
+        closerEv: ndwKingNode.metaEv1v1
+      },
+      zacDist
+    );
+    const vsZac = deepKing.leadPlaybook.find((r) => /zacian/i.test(r.oppLead));
+    assert.ok(vsZac && vsZac.action !== "STAY", `Kingambit lead vs Zacian (Crowned) must not lock STAY, got ${vsZac?.action}`);
+  }
+
+  console.log("[PASS] All 16 TypeScript Tempo Golden Parity vectors passed!");
 } finally {
   if (fs.existsSync(outBundle)) fs.unlinkSync(outBundle);
 }

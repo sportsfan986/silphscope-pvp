@@ -488,7 +488,7 @@ object GoBattleLogImporter {
                 val parts = r.oppTeam.split('/')
                 val mons = parts.map { part ->
                     val spId = part.substringBefore(':').trim()
-                    if (spId.isEmpty() || spId == "?") "" else OverlayService.canonicalizeMetaPokemonNameStatic(spId)
+                    if (spId.isEmpty() || spId == "?") "" else OverlayService.canonicalizeMetaPokemonNameStatic(spId, normLeague)
                 }
                 val lead = mons.getOrNull(0).orEmpty()
                 val b1 = mons.getOrNull(1).orEmpty()

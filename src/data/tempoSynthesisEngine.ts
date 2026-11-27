@@ -337,7 +337,7 @@ function buildSpeciesStatsWithMoves(
   league: string,
   member: TeamMember
 ): PokemonStats {
-  const base = findPokemonByName(name) || Object.values(POKEMON_DATABASE)[0];
+  const base = findPokemonByName(name, league) || Object.values(POKEMON_DATABASE)[0];
   const fastName = member.fastMove || base.defaultFastMove.name;
   const fmStats = FAST_MOVE_STATS[fastName.toLowerCase()] || base.defaultFastMove;
   const c1Stats: ChargedMove = member.chargedMove1
@@ -481,7 +481,15 @@ export function buildStage1CandidatePool(input: Stage1SynthesisInput): {
     if (rankHint !== undefined) recordRank(rec.name, rankHint);
   };
 
+  const hasZygCompleteRank = rankingList.some((x) => x.speciesId.toLowerCase() === "zygarde_complete");
   rankingList.slice(0, 95).forEach((r, idx) => {
+    const baseSid = r.speciesId.toLowerCase().replace(/_shadow$/, "");
+    if (tempoCfg.cpCap > 1500 && (baseSid === "zygarde" || baseSid === "zygarde_50" || baseSid === "zygarde_10")) {
+      if (baseSid === "zygarde" && !hasZygCompleteRank) {
+        addSpeciesCandidate("Zygarde (Complete)", idx + 1);
+      }
+      return;
+    }
     const dbMatch = Object.values(POKEMON_DATABASE).find(
       (p) => p.speciesId.toLowerCase() === r.speciesId.toLowerCase()
     );
@@ -492,7 +500,9 @@ export function buildStage1CandidatePool(input: Stage1SynthesisInput): {
     }
   });
   input.metaTargets.slice(0, 85).forEach((t, idx) => {
-    addSpeciesCandidate(t.name, Math.min(t.rank || idx + 1, idx + 1));
+    const cleanT = (t.name || "").replace(/^Shadow\s+/i, "").trim();
+    const targetName = tempoCfg.cpCap > 1500 && /^zygarde(?:\s|\(|_|$)/i.test(cleanT) ? "Zygarde (Complete)" : t.name;
+    addSpeciesCandidate(targetName, Math.min(t.rank || idx + 1, idx + 1));
   });
   if (Array.isArray(input.featuredPokemon)) {
     for (const f of input.featuredPokemon) addSpeciesCandidate(f);
@@ -1177,14 +1187,21 @@ export function isValidDuoStructure(
   let c1Covered = 0;
   let c2Losses = 0;
   let c2Covered = 0;
+  let jointSoft1P = 0;
+  let jointHard1P = 0;
   const weakPointRatings: number[] = [];
   const pivotAllRatings: number[] = [];
   let pivotHardWalls = 0;
 
-  for (const t of top20) {
+  for (let idx = 0; idx < top20.length; idx++) {
+    const t = top20[idx];
     const r1 = getPairRating(core1, t.name, 1, 1);
     const r2 = getPairRating(core2, t.name, 1, 1);
     const rP = getPairRating(pivot, t.name, 1, 1);
+    if (idx < 15) {
+      if (r1 < 485 && rP < 485) jointSoft1P++;
+      if (r1 < 470 && rP < 470) jointHard1P++;
+    }
     pivotAllRatings.push(rP);
     if (rP < 365) pivotHardWalls++;
     if (r1 < 475 || Math.max(r1, r2) < 510) {
@@ -1199,6 +1216,7 @@ export function isValidDuoStructure(
       if (r1 >= 515) c2Covered++;
     }
   }
+  if (!isMonotypeCup && (jointHard1P >= 2 || jointSoft1P > 3)) return false;
   const totalLosses = c1Losses + c2Losses;
   if (totalLosses > 0) {
     const combinedCov = (c1Covered + c2Covered) / totalLosses;

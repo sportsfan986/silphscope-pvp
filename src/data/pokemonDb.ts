@@ -3137,7 +3137,7 @@ export const SPECIES_VARIANTS: Record<string, string[]> = {
   ninetales: ["Kanto Ninetales", "Ninetales (Alolan)"],
   dialga: ["Dialga (Origin)", "Dialga"],
   palkia: ["Palkia (Origin)", "Palkia"],
-  zygarde: ["Zygarde", "Zygarde (50% Forme)", "Zygarde (10% Forme)"],
+  zygarde: ["Zygarde (Complete)", "Zygarde (50% Forme)", "Zygarde (10% Forme)"],
   necrozma: ["Necrozma (Dusk Mane)", "Necrozma (Dawn Wings)", "Necrozma"],
   kyurem: ["Kyurem (Black)", "Kyurem (White)", "Kyurem"],
   kyogre: ["Kyogre", "Primal Kyogre"],

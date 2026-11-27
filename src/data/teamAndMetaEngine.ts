@@ -918,7 +918,7 @@ export const DEFAULT_BATTLE_FRONTIER_USAGE: Record<string, BattleFrontierUsageEn
     { rank: 9, name: "Lunala", baseName: "Lunala", usagePct: 19.74, shadowSharePct: 0 },
     { rank: 10, name: "Florges", baseName: "Florges", usagePct: 19.41, shadowSharePct: 0 },
     { rank: 11, name: "Necrozma (Dawn Wings)", baseName: "Necrozma (Dawn Wings)", usagePct: 19.08, shadowSharePct: 0 },
-    { rank: 12, name: "Zygarde", baseName: "Zygarde", usagePct: 18.59, shadowSharePct: 0 },
+    { rank: 12, name: "Zygarde (Complete)", baseName: "Zygarde", usagePct: 18.59, shadowSharePct: 0 },
     { rank: 13, name: "Keldeo (Resolute)", baseName: "Keldeo (Resolute)", usagePct: 18.26, shadowSharePct: 0 },
     { rank: 14, name: "Eternatus", baseName: "Eternatus", usagePct: 16.78, shadowSharePct: 0 },
     { rank: 15, name: "Palkia", baseName: "Palkia", usagePct: 16.45, shadowSharePct: 15 },
@@ -1133,7 +1133,7 @@ export const DEFAULT_BATTLE_FRONTIER_CORES: Record<string, BattleFrontierCoreEnt
     { rank: 10, monA: "Keldeo (Resolute)", monB: "Zekrom", usagePct: 6.33 },
     { rank: 11, monA: "Landorus (Therian)", monB: "Melmetal", usagePct: 6.33 },
     { rank: 12, monA: "Landorus (Therian)", monB: "Florges", usagePct: 6.2 },
-    { rank: 13, monA: "Zygarde", monB: "Zamazenta (Crowned)", usagePct: 6.2 },
+    { rank: 13, monA: "Zygarde (Complete)", monB: "Zamazenta (Crowned)", usagePct: 6.2 },
     { rank: 14, monA: "Lunala", monB: "Reshiram", usagePct: 6.07 },
     { rank: 15, monA: "Zamazenta (Crowned)", monB: "Palkia", usagePct: 6.07 },
     { rank: 16, monA: "Ursaluna", monB: "Kyurem (White)", usagePct: 5.94 },
@@ -1618,11 +1618,18 @@ export function getLeagueTopMetaSpeciesNames(
   skipUsageFusion: boolean = false
 ): string[] {
   const normLeague = normalizeLeagueName(league);
+  const cpCap = getLeagueCpCap(normLeague);
+  const isSuboptimalZygardeName = (s: string): boolean => {
+    if (cpCap <= 1500) return false;
+    const stripped = String(s || "").replace(/^Shadow\s+/i, "").trim();
+    return /^zygarde\s*\((?:50|10)%|^zygarde_(?:50|10)$/i.test(stripped);
+  };
 
   const names: string[] = [];
   const seen = new Set<string>();
   const addUniqueName = (rawName: string) => {
     if (!rawName || names.length >= maxCount) return;
+    if (isSuboptimalZygardeName(rawName)) return;
     const key = rawName.trim().toLowerCase();
     if (!key || seen.has(key)) return;
     seen.add(key);
@@ -1645,6 +1652,13 @@ export function getLeagueTopMetaSpeciesNames(
     for (const entry of sortedEntries) {
       if (names.length >= maxCount) break;
       const sid = entry.speciesId.toLowerCase();
+      const baseSid = sid.replace(/_shadow$/i, "");
+      if (cpCap > 1500 && (baseSid === "zygarde" || baseSid === "zygarde_50" || baseSid === "zygarde_10")) {
+        if (baseSid === "zygarde" && !liveMap.has("zygarde_complete")) {
+          addUniqueName("Zygarde (Complete)");
+        }
+        continue;
+      }
       const matchedMon = Object.values(POKEMON_DATABASE).find(
         (p) => p.speciesId.toLowerCase() === sid
       );
@@ -1699,7 +1713,7 @@ export function getLeagueTopMetaSpeciesNames(
       ? [
           "Zamazenta (Crowned)", "Ursaluna", "Dialga (Origin)", "Zacian (Crowned)", "Reshiram",
           "Metagross", "Groudon", "Lugia", "Lunala", "Florges",
-          "Necrozma (Dawn Wings)", "Zygarde", "Keldeo (Resolute)", "Eternatus", "Palkia",
+          "Necrozma (Dawn Wings)", "Zygarde (Complete)", "Keldeo (Resolute)", "Eternatus", "Palkia",
           "Xerneas", "Kyurem (White)", "Palkia (Origin)", "Zekrom", "Blastoise (Mega)",
           "Kyurem (Black)", "Kyogre", "Necrozma (Dusk Mane)", "Melmetal", "Meloetta (Aria)",
           "Yveltal", "Landorus (Therian)", "Aggron (Mega)", "Scizor (Mega)", "Marshadow",
@@ -1732,7 +1746,7 @@ export function getLeagueTopMetaSpeciesNames(
         ]
       : normLeague === "ULTRA LEAGUE"
       ? [
-          "Zygarde", "Feraligatr", "Giratina (Altered)", "Cresselia", "Talonflame",
+          "Zygarde (Complete)", "Feraligatr", "Giratina (Altered)", "Cresselia", "Talonflame",
           "Clefable", "Drapion", "Tentacruel", "Poliwrath", "Skeledirge",
           "Annihilape", "Lickilicky", "Virizion", "Cobalion", "Registeel",
           "Tapu Fini", "Swampert", "Mandibuzz", "Shadow Feraligatr", "Greedent",
@@ -1757,7 +1771,7 @@ export function getLeagueTopMetaSpeciesNames(
       ? [
           "Mega Rayquaza", "Primal Groudon", "Primal Kyogre", "Zacian (Crowned)",
           "Palkia (Origin)", "Dialga (Origin)", "Necrozma (Dusk Mane)", "Necrozma (Dawn Wings)",
-          "Mewtwo", "Ho-Oh", "Zygarde", "Xerneas", "Yveltal", "Landorus (Therian)",
+          "Mewtwo", "Ho-Oh", "Zygarde (Complete)", "Xerneas", "Yveltal", "Landorus (Therian)",
           "Mega Gyarados", "Mega Garchomp", "Mega Metagross", "Mega Tyranitar",
           "Mega Gardevoir", "Mega Swampert", "Mega Charizard Y", "Mega Charizard X",
           "Mega Blaziken", "Mega Salamence", "Mega Latios", "Mega Latias",
@@ -1771,7 +1785,7 @@ export function getLeagueTopMetaSpeciesNames(
         ]
       : [
           "Palkia (Origin)", "Zacian (Crowned)", "Dialga (Origin)", "Necrozma (Dusk Mane)",
-          "Necrozma (Dawn Wings)", "Ho-Oh", "Landorus (Therian)", "Zygarde",
+          "Necrozma (Dawn Wings)", "Ho-Oh", "Landorus (Therian)", "Zygarde (Complete)",
           "Rhyperior", "Xerneas", "Yveltal", "Kyogre", "Groudon", "Mewtwo",
           "Solgaleo", "Meloetta (Aria)", "Florges", "Dragonite", "Zamazenta (Crowned)",
           "Kyurem (Black)", "Kyurem (White)", "Giratina (Origin)", "Giratina (Altered)", "Dialga",
@@ -1927,6 +1941,16 @@ function canonicalizeMetaPokemonNameUncached(trimmed: string, league?: string): 
   if (!rawClean) return "";
 
   const lower = rawClean.toLowerCase();
+  const effLeagueEarly = normalizeLeagueName(league || "MASTER LEAGUE");
+  if (/^zygarde(?:\s|\(|_|$)/i.test(lower)) {
+    if (getLeagueCpCap(effLeagueEarly) > 1500) {
+      return isShadow ? "Shadow Zygarde (Complete)" : "Zygarde (Complete)";
+    }
+    const zGl = resolveZygardeFormForLeague(rawClean, effLeagueEarly);
+    const zName = zGl?.name?.trim() || "Zygarde (50% Forme)";
+    return isShadow && !/^Shadow\s+/i.test(zName) ? `Shadow ${zName}` : zName;
+  }
+
   if (CANONICAL_SPECIES_ALIAS_MAP_WEB[lower]) {
     rawClean = CANONICAL_SPECIES_ALIAS_MAP_WEB[lower];
   } else if (!POKEMON_DATABASE[rawClean]) {
@@ -1967,11 +1991,6 @@ function canonicalizeMetaPokemonNameUncached(trimmed: string, league?: string): 
 
   const effLeague = league || "MASTER LEAGUE";
   const clean = CANONICAL_SPECIES_ALIAS_MAP_WEB[rawClean.toLowerCase()] || rawClean;
-  const zMatch = resolveZygardeFormForLeague(clean, effLeague);
-  if (zMatch) {
-    const zName = zMatch.name.trim();
-    return isShadow && !/^Shadow\s+/i.test(zName) ? `Shadow ${zName}` : zName;
-  }
 
   const megaAlt = canonicalizeMegaPrimalDisplayName(clean);
   const megaPrefix = /^(.+?)\s*\((Mega(?:\s+([XY]))?|Primal)\)$/i.test(clean)
@@ -2170,23 +2189,23 @@ export function resolveGaussianBlendedGblSnapshotWeb(
       if (Number(snap.maxElo) > maxB) maxB = Number(snap.maxElo);
     }
     for (const [sp, sh] of Object.entries(snap.leadShares || {})) {
-      const c = canonicalizeMetaPokemonName(sp) || sp.trim();
+      const c = canonicalizeMetaPokemonName(sp, normLeague) || sp.trim();
       const v = Number(sh) || 0;
       if (c && v > 0) leadAcc.set(c, (leadAcc.get(c) || 0) + w * v);
     }
     for (const [sp, sh] of Object.entries(snap.backShares || {})) {
-      const c = canonicalizeMetaPokemonName(sp) || sp.trim();
+      const c = canonicalizeMetaPokemonName(sp, normLeague) || sp.trim();
       const v = Number(sh) || 0;
       if (c && v > 0) backAcc.set(c, (backAcc.get(c) || 0) + w * v);
     }
     for (const [sp, sh] of Object.entries(snap.fieldShares || {})) {
-      const c = canonicalizeMetaPokemonName(sp) || sp.trim();
+      const c = canonicalizeMetaPokemonName(sp, normLeague) || sp.trim();
       const v = Number(sh) || 0;
       if (c && v > 0) fieldAcc.set(c, (fieldAcc.get(c) || 0) + w * v);
     }
     for (const cp of snap.corePairs || []) {
-      const a = canonicalizeMetaPokemonName(cp.a) || cp.a.trim();
-      const b = canonicalizeMetaPokemonName(cp.b) || cp.b.trim();
+      const a = canonicalizeMetaPokemonName(cp.a, normLeague) || cp.a.trim();
+      const b = canonicalizeMetaPokemonName(cp.b, normLeague) || cp.b.trim();
       const sh = Number(cp.share) || 0;
       if (a && b && sh > 0) {
         const [p1, p2] = a.localeCompare(b) <= 0 ? [a, b] : [b, a];
@@ -2196,8 +2215,8 @@ export function resolveGaussianBlendedGblSnapshotWeb(
       }
     }
     for (const lb of snap.leadBackPairs || []) {
-      const l = canonicalizeMetaPokemonName(lb.lead) || lb.lead.trim();
-      const b = canonicalizeMetaPokemonName(lb.back) || lb.back.trim();
+      const l = canonicalizeMetaPokemonName(lb.lead, normLeague) || lb.lead.trim();
+      const b = canonicalizeMetaPokemonName(lb.back, normLeague) || lb.back.trim();
       const sh = Number(lb.share) || 0;
       if (l && b && sh > 0) {
         const k = `${l}->${b}`;
@@ -2262,11 +2281,11 @@ export function computeBlendedSeasonMeta(
 
   // Meta depth of 100 for evaluating team and role battle rankings
   const metaSpecies = getLeagueTopMetaSpeciesNames(normLeague, 100);
-  const eligibleLowerSet = new Set(metaSpecies.map((m) => (canonicalizeMetaPokemonName(m) || m).toLowerCase()));
+  const eligibleLowerSet = new Set(metaSpecies.map((m) => (canonicalizeMetaPokemonName(m, normLeague) || m).toLowerCase()));
   const pMeta = new Map<string, number>();
   let totalMetaWeight = 0;
   metaSpecies.forEach((monName, idx) => {
-    const canon = canonicalizeMetaPokemonName(monName) || monName;
+    const canon = canonicalizeMetaPokemonName(monName, normLeague) || monName;
     const w = Math.exp(-0.05 * idx);
     pMeta.set(canon, (pMeta.get(canon) || 0) + w);
     totalMetaWeight += w;
@@ -2306,7 +2325,7 @@ export function computeBlendedSeasonMeta(
           return false;
         }
       }
-      const firstOpp = canonicalizeMetaPokemonName(entry.opponents[0]);
+      const firstOpp = canonicalizeMetaPokemonName(entry.opponents[0], normLeague);
       return Boolean(firstOpp);
     })
     .sort((a, b) => b.timestampMs - a.timestampMs);
@@ -2442,14 +2461,14 @@ export function computeBlendedSeasonMeta(
   let totalGblFieldW = 0;
   if (gblBlend) {
     for (const [sp, sh] of gblBlend.fieldShares.entries()) {
-      const c = canonicalizeMetaPokemonName(sp) || sp;
+      const c = canonicalizeMetaPokemonName(sp, normLeague) || sp;
       if (c && sh > 0) {
         pGblField.set(c, (pGblField.get(c) || 0) + sh);
         totalGblFieldW += sh;
       }
     }
     for (const [sp, sh] of gblBlend.leadShares.entries()) {
-      const c = canonicalizeMetaPokemonName(sp) || sp;
+      const c = canonicalizeMetaPokemonName(sp, normLeague) || sp;
       if (c && sh > 0) {
         pGblLead.set(c, (pGblLead.get(c) || 0) + sh);
         totalGblLeadW += sh;
@@ -4684,6 +4703,7 @@ export interface AntiMetaTeamOption {
   leadPlaybook?: LeadPlaybookEntry[];
   simWinPct?: number;
   rawMatrixCoreBr?: number;
+  simEv?: number;
 }
 
 export interface SilphScopeTopMetaEntry {
@@ -4832,7 +4852,7 @@ export function computeRoleWeightedTop100Meta(
   const top100Species: string[] = [];
   const seenCanon = new Set<string>();
   for (const sp of rawTop100) {
-    const canon = canonicalizeMetaPokemonName(sp) || sp;
+    const canon = canonicalizeMetaPokemonName(sp, normLeague) || sp;
     const key = canon.toLowerCase();
     if (!seenCanon.has(key)) {
       seenCanon.add(key);
@@ -4928,7 +4948,7 @@ export function computeRoleWeightedTop100Meta(
           return false;
         }
       }
-      return Boolean(canonicalizeMetaPokemonName(entry.opponents[0]));
+      return Boolean(canonicalizeMetaPokemonName(entry.opponents[0], normLeague));
     })
     .sort((a, b) => b.timestampMs - a.timestampMs);
 
@@ -6562,13 +6582,29 @@ export function generateAntiMetaTeamOptions(
               ? { ...cur.trio.slots[2].member, builtPokemonId: cur.trio.slots[2].builtPokemonId }
               : { ...cur.trio.slots[2].member }
           ];
+          const presetParity = evaluateOrAutoOrderTeam(builtMembers, normLeague, {
+            reorderSlots: false,
+            manualArchetypeOverride: arch,
+            seasonBattleLogs,
+            currentSeason
+          });
           renderedTrioSigs.add(unorderedSigForTeam(builtMembers));
           mapped.push({
             ...built,
             rank: idx + 1,
             pokemon: builtMembers,
-            machineAggBr: cur.sFinal,
-            rawMatrixCoreBr: cur.rawMatrixCoreBr,
+            leadAggBr: presetParity.leadAggBr,
+            machineAggBr: presetParity.machineAggBr,
+            safeSwapBr: presetParity.safeSwapBr,
+            closerSwapBr: presetParity.closerSwapBr,
+            closerBr: presetParity.closerBr,
+            topMetaTargetsTotal: presetParity.topMetaTargetsTotal,
+            topMetaWinsCount: presetParity.topMetaWinsCount,
+            keyMetaTargetsBeaten: presetParity.keyMetaTargetsBeaten,
+            keyThreats: presetParity.keyThreats,
+            coreBreakers: presetParity.coreBreakers,
+            rawMatrixCoreBr: presetParity.machineAggBr,
+            simEv: cur.sFinal,
             simWinPct: cur.simWinPct,
             tempoSlot: slotKind,
             tempoBadge: cur.tempoBadge,

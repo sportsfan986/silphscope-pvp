@@ -2,6 +2,15 @@
 
 ---
 
+## v9.35 (2026-11-26) — Zero-Save Core Drift (`Core` + `Sim EV`), Fast-Move Stat/DPT Parity, Stage-2 Opponent AI, `DUO` Shared-Counter Veto & ML Zygarde 50% Filter
+
+- **Zero-Save `Core` Score Drift & Dual `Core` / `Sim EV` UI:** Anti-Meta cards now evaluate exact `evaluateOrAutoOrderTeam` preset parity for `Core` (`0`-point drift when saving via `🚀 USE & EDIT`) while displaying Stage-2 `Sim EV` alongside `Core` and `Sim Win %` across Android (`MainActivity.kt`) and Web (`App.tsx`).
+- **Master/Ultra League `Zygarde (50% Forme)` Filter:** League-aware `Zygarde` resolution now runs before alias/species lookup across live GBL blending, fallback pools, Stage-1 candidate expansion, and Core Breakers/Key Threats (`cpCap > 1500` always resolves to `Zygarde (Complete)`).
+- **1v1 Fast-Move DPT/STAB/Bulk Parity:** Added `(0.65 + 0.35 * dptNorm) * (0.78 + 0.22 * statRatio)` fast-move scaling parity across Kotlin (`PokemonDatabase.kt`) and TypeScript (`combatSimulator.ts`).
+- **Stage-2 Opponent AI, Self-Debuff `HIT_AND_RUN` Guard & `DUO` Shared-Counter Veto:** Added `1.08x` DPE dominance check, shield-up back-to-back overfarming for `-2 Def` nukes, best-counter post-KO send-in and `-2 Def` opponent bail swaps, `min(matrixLead1v1, simLead1v1)` `STAY` lock gating, calibrated `sDeepCore` baseline (`555 + 1.05 * (evDeep - 500)`), and Top-15 Lead+Pivot shared-counter veto (`jointHard1P >= 2 || jointSoft1P > 3`) in `isValidDuoStructure`.
+
+---
+
 ## v9.34 (2026-11-26) — League-Aware Zygarde Complete Resolution, SE Non-Debuff `HIT_AND_RUN` Guard, Mega Key Unification & Core Breaker Deduplication
 
 - **League-Aware `Zygarde (Complete)` Resolution (`OverlayService.kt`, `PokemonDatabase.kt`, `TeamAndMetaEngine.kt`, `pokemonDb.ts`, `teamAndMetaEngine.ts`)**: Splits Zygarde metadata cleanly into `Zygarde (Complete)` (`zygarde_complete`, `389` base HP), `Zygarde (50% Forme)` (`zygarde`, `216` base HP), and `Zygarde (10% Forme)` (`zygarde_10`, `144` base HP) without Gamemaster sibling overwrites; resolves bare `"Zygarde"` to `Zygarde (Complete)` in Ultra & Master League (`cpCap > 1500`) and dynamically via live rankings (`50% Forme` offline fallback) in Great/Little (`cpCap <= 1500`), while always preserving explicit form labels.

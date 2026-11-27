@@ -158,10 +158,11 @@ class TempoGoldenParityTest {
                 assertTrue("ABB ${abb.pokemon.joinToString("/") { it.name }} must have shared weakness", abb.sharedWeaknesses.isNotEmpty())
             }
             for (archList in listOf(builderRes.top5AbcTeams, builderRes.top5AbbTeams, builderRes.top5DuoTeams)) {
-                val topBr = archList[0].machineAggBr
+                val topBr = archList[0].simEv ?: archList[0].machineAggBr
                 for (opt in archList) {
+                    val curBr = opt.simEv ?: opt.machineAggBr
                     if (opt.tempoSlot != "SPICE") {
-                        assertTrue("Best Overall BR ($topBr) must be >= ${opt.tempoSlot} (${opt.machineAggBr})", topBr >= opt.machineAggBr)
+                        assertTrue("Best Overall Sim EV ($topBr) must be >= ${opt.tempoSlot} ($curBr)", topBr >= curBr)
                     }
                     val swp = opt.simWinPct ?: 0.0
                     assertTrue("Expected valid simWinPct on ${opt.id}, got $swp", swp > 0.0 && swp < 100.0)
@@ -364,13 +365,15 @@ class TempoGoldenParityTest {
             for (archList in listOf(resObj.top5AbcTeams, resObj.top5AbbTeams, resObj.top5DuoTeams)) {
                 val coreCards = archList.take(4).filter { it.tempoSlot != "SPICE" }
                 for (i in 1 until coreCards.size) {
+                    val prevSc = coreCards[i - 1].simEv ?: coreCards[i - 1].machineAggBr
+                    val curSc = coreCards[i].simEv ?: coreCards[i].machineAggBr
                     assertTrue(
-                        "$lgName ${coreCards[i].archetype} #${i} (${coreCards[i - 1].machineAggBr}) must be >= #${i + 1} (${coreCards[i].machineAggBr})",
-                        coreCards[i - 1].machineAggBr >= coreCards[i].machineAggBr
+                        "$lgName ${coreCards[i].archetype} #${i} ($prevSc) must be >= #${i + 1} ($curSc)",
+                        prevSc >= curSc
                     )
                 }
                 if (archList.size >= 4) {
-                    val distinctScores = archList.map { it.machineAggBr }.toSet()
+                    val distinctScores = archList.map { it.simEv ?: it.machineAggBr }.toSet()
                     assertTrue("$lgName ${archList[0].archetype} scores must not clamp all cards to one value", distinctScores.size >= 2)
                 }
                 val archCoreDexCounts = HashMap<Int, Int>()
@@ -511,5 +514,126 @@ class TempoGoldenParityTest {
         assertTrue("Corrupted 'Kyog' must be merged into 'Kyogre'", !roleWithLogs.fieldWeights.containsKey("Kyog"))
         assertTrue("'Kyogre' must exist in fieldWeights", roleWithLogs.fieldWeights.containsKey("Kyogre"))
         assertTrue("'Shadow Kyogre' must remain separate from Normal 'Kyogre'", roleWithLogs.fieldWeights.containsKey("Shadow Kyogre"))
+
+        // Zygarde 50% vs Complete canonicalization & live rankings pool filtering
+        assertEquals("Zygarde (Complete)", OverlayService.canonicalizeMetaPokemonNameStatic("Zygarde", "MASTER LEAGUE"))
+        assertEquals("Zygarde (Complete)", OverlayService.canonicalizeMetaPokemonNameStatic("zygarde", "MASTER LEAGUE"))
+        assertEquals("Zygarde (Complete)", OverlayService.canonicalizeMetaPokemonNameStatic("Zygarde (50% Forme)", "MASTER LEAGUE"))
+        assertEquals("Zygarde (Complete)", OverlayService.canonicalizeMetaPokemonNameStatic("Zygarde (50% Forme)", "ULTRA LEAGUE"))
+        assertEquals("Zygarde (50% Forme)", OverlayService.canonicalizeMetaPokemonNameStatic("Zygarde (50% Forme)", "GREAT LEAGUE"))
+        assertEquals("Zygarde (10% Forme)", OverlayService.canonicalizeMetaPokemonNameStatic("Zygarde (10% Forme)", "GREAT LEAGUE"))
+
+        val prevMlMap = OverlayService.LIVE_RANKINGS_MAP["MASTER LEAGUE"]
+        try {
+            val mockMl = java.util.concurrent.ConcurrentHashMap<String, OverlayService.Companion.PokemonRankingEntry>()
+            val mockIds = listOf(
+                "palkia_origin" to 96.0,
+                "zacian_crowned_sword" to 95.5,
+                "ho_oh" to 94.8,
+                "dialga_origin" to 94.4,
+                "xerneas" to 94.1,
+                "lunala" to 93.9,
+                "kyogre" to 93.7,
+                "groudon" to 93.6,
+                "zygarde_complete" to 93.5,
+                "necrozma_dawn_wings" to 93.0,
+                "necrozma_dusk_mane" to 92.8,
+                "zygarde" to 87.2,
+                "zygarde_10" to 71.0
+            )
+            mockIds.forEachIndexed { idx, (sid, sc) ->
+                mockMl[sid] = OverlayService.Companion.PokemonRankingEntry(
+                    speciesId = sid,
+                    score = sc,
+                    moves = OverlayService.Companion.RankingMoves(fastMoves = emptyList(), chargedMoves = emptyList()),
+                    rank = if (sid == "zygarde") 38 else if (sid == "zygarde_10") 180 else idx + 1
+                )
+            }
+            OverlayService.LIVE_RANKINGS_MAP["MASTER LEAGUE"] = mockMl
+            OverlayService.TOP_30_RANKED_POOL_CACHE.remove("MASTER LEAGUE")
+            OverlayService.TOP_META_POOL_CACHE.remove("MASTER LEAGUE")
+
+            val mlPoolNames = OverlayService.getTop100MetaCandidatesForLeagueStatic("MASTER LEAGUE", 60).map { it.name }
+            assertTrue("ML candidates must contain Zygarde (Complete)", mlPoolNames.contains("Zygarde (Complete)"))
+            assertTrue("ML candidates must exclude Zygarde (50% Forme)", !mlPoolNames.contains("Zygarde (50% Forme)"))
+            assertTrue("ML candidates must exclude Zygarde (10% Forme)", !mlPoolNames.contains("Zygarde (10% Forme)"))
+
+            val mlRole = OverlayService.computeRoleWeightedTop100MetaStatic(
+                normLeague = "MASTER LEAGUE",
+                seasonLogs = listOf(System.currentTimeMillis() to listOf("Zygarde", "Zygarde (50% Forme)", "Palkia (Origin)"))
+            )
+            assertTrue("ML top50Threats must contain Zygarde (Complete)", mlRole.top50Threats.contains("Zygarde (Complete)"))
+            assertTrue("ML top50Threats must exclude Zygarde (50% Forme)", !mlRole.top50Threats.contains("Zygarde (50% Forme)"))
+            assertTrue("ML fieldWeights must exclude Zygarde (50% Forme)", !mlRole.fieldWeights.containsKey("Zygarde (50% Forme)"))
+            assertEquals(
+                "Explicit species lookup for Zygarde (50% Forme) stays preserved",
+                "Zygarde (50% Forme)",
+                OverlayService.resolveRecommendedMovesForSpecies("Zygarde (50% Forme)", "MASTER LEAGUE")?.name
+            )
+        } finally {
+            if (prevMlMap != null) {
+                OverlayService.LIVE_RANKINGS_MAP["MASTER LEAGUE"] = prevMlMap
+            } else {
+                OverlayService.LIVE_RANKINGS_MAP.remove("MASTER LEAGUE")
+            }
+            OverlayService.TOP_30_RANKED_POOL_CACHE.remove("MASTER LEAGUE")
+            OverlayService.TOP_META_POOL_CACHE.remove("MASTER LEAGUE")
+        }
+    }
+
+    @Test
+    fun testKingambitZacianPlaybookDuoSharedCounterAndZeroSaveCoreDrift() {
+        val mlPro = OverlayService.generateAntiMetaTeamOptionsStatic("MASTER LEAGUE", emptyList(), maxTeamsPerArchetype = 5, allowAltMovesets = true)
+        for (card in listOf(mlPro.top5AbcTeams.first(), mlPro.top5DuoTeams.first())) {
+            assertTrue("Card ${card.id} must populate Stage-2 simEv", card.simEv != null && card.simEv!! > 0)
+            val saved = OverlayService.evaluateOrAutoOrderTeamStatic(
+                slots = card.pokemon,
+                league = "MASTER LEAGUE",
+                seasonLogs = emptyList(),
+                autoReorder = false,
+                manualArchetypeOverride = card.archetype
+            )
+            assertEquals("${card.id}: Matrix Core BR must have 0 drift on save", saved.machineAggBr, card.machineAggBr)
+            assertEquals("${card.id}: Lead BR must match on save", saved.leadAggBr, card.leadAggBr)
+            assertEquals("${card.id}: Safe Swap BR must match on save", saved.safeSwapBr, card.safeSwapBr)
+            assertEquals("${card.id}: Closer BR must match on save", saved.closerBr, card.closerBr)
+        }
+
+        val mlMetaList = mlPro.top25MetaNames.mapIndexed { idx, name ->
+            val w = 1.0 / mlPro.top25MetaNames.size.coerceAtLeast(1)
+            TempoSynthesisEngine.MetaTargetWeight(name, w, w, w, w, idx + 1)
+        }
+        val (s1King, kingCoreDist, _) = TempoSynthesisEngine.buildStage1CandidatePool(
+            TempoSynthesisEngine.Stage1SynthesisInput("MASTER LEAGUE", true, false, listOf("Kingambit", "Palkia (Origin)", "Necrozma (Dawn Wings)"), mlMetaList)
+        )
+        val kingNode = s1King.firstOrNull { it.name == "Kingambit" && !it.isAltMoveset } ?: s1King.firstOrNull { it.name == "Kingambit" }
+        val palkiaNode = s1King.firstOrNull { it.name == "Palkia (Origin)" && !it.isAltMoveset }
+        val ndwNode = s1King.firstOrNull { it.name == "Necrozma (Dawn Wings)" && !it.isAltMoveset }
+        if (kingNode != null && palkiaNode != null && ndwNode != null) {
+            assertTrue(
+                "DUO must reject Kingambit / Palkia-O / Necrozma-DW shared Zacian+Fairy counter pair",
+                !TempoSynthesisEngine.isValidDuoStructure(kingNode, palkiaNode, ndwNode, mlMetaList, false)
+            )
+            val zacDist = kingCoreDist.copy(
+                metaTargets = listOf(
+                    TempoSynthesisEngine.MetaTargetWeight("Zacian (Crowned)", 0.35, 0.35, 0.25, 0.25, 1)
+                ) + kingCoreDist.metaTargets.filter { !it.name.contains("Zacian", ignoreCase = true) }
+            )
+            val deepKing = TempoTurnSimEngine.evaluateTrioDeepFogOfWar(
+                TempoSynthesisEngine.Stage1ShortlistTrio(
+                    id = "test-kingambit-zacian",
+                    archetype = "DUO",
+                    tempoSlot = TempoSynthesisEngine.TempoSlotKind.BEATDOWN,
+                    league = "MASTER LEAGUE",
+                    slots = listOf(kingNode, palkiaNode, ndwNode),
+                    stage1Score = 600.0,
+                    zBeat = 0.5, zPace = 0.5, zBulk = 0.5,
+                    leadEv = kingNode.metaEv1v1, swapEv = palkiaNode.metaEv1v1, closerEv = ndwNode.metaEv1v1
+                ),
+                zacDist
+            )
+            val vsZac = deepKing.leadPlaybook.firstOrNull { it.oppLead.contains("Zacian", ignoreCase = true) }
+            assertTrue("Kingambit lead vs Zacian (Crowned) must not lock STAY (got ${vsZac?.action})", vsZac != null && vsZac.action != "STAY")
+        }
     }
 }

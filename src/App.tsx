@@ -8100,13 +8100,18 @@ export default function App() {
                               <span
                                 className={`px-2 py-0.5 rounded text-[10px] font-bold border ${machBadge.badgeClass}`}
                                 title={
-                                  opt.rawMatrixCoreBr !== undefined
-                                    ? `Stage 2 Blended Core BR ${opt.machineAggBr} (Static Matrix Core ${opt.rawMatrixCoreBr})`
+                                  opt.simEv !== undefined
+                                    ? `Exact Matrix Core BR ${opt.machineAggBr} (Stage 2 Sim EV ${opt.simEv})`
                                     : undefined
                                 }
                               >
                                 Core BR {opt.machineAggBr}
                               </span>
+                              {opt.simEv !== undefined && (
+                                <span className="px-2 py-0.5 rounded bg-violet-500/15 border border-violet-400/40 text-violet-300 text-[10px] font-bold">
+                                  ⚡ Sim EV {opt.simEv}
+                                </span>
+                              )}
                               {opt.simWinPct !== undefined && (
                                 <span className="px-2 py-0.5 rounded bg-sky-500/15 border border-sky-400/40 text-sky-300 text-[10px] font-bold">
                                   🎯 {opt.simWinPct.toFixed(1)}% Sim Win
@@ -15735,7 +15740,7 @@ export default function App() {
           color: activeTheme.textSecondaryHex
         }}
       >
-        SilphScope PvP v9.34 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
+        SilphScope PvP v9.35 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
       </footer>
         </>
       )}
