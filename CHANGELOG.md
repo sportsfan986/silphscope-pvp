@@ -2,6 +2,14 @@
 
 ---
 
+## v9.34 (2026-11-26) — League-Aware Zygarde Complete Resolution, SE Non-Debuff `HIT_AND_RUN` Guard, Mega Key Unification & Core Breaker Deduplication
+
+- **League-Aware `Zygarde (Complete)` Resolution (`OverlayService.kt`, `PokemonDatabase.kt`, `TeamAndMetaEngine.kt`, `pokemonDb.ts`, `teamAndMetaEngine.ts`)**: Splits Zygarde metadata cleanly into `Zygarde (Complete)` (`zygarde_complete`, `389` base HP), `Zygarde (50% Forme)` (`zygarde`, `216` base HP), and `Zygarde (10% Forme)` (`zygarde_10`, `144` base HP) without Gamemaster sibling overwrites; resolves bare `"Zygarde"` to `Zygarde (Complete)` in Ultra & Master League (`cpCap > 1500`) and dynamically via live rankings (`50% Forme` offline fallback) in Great/Little (`cpCap <= 1500`), while always preserving explicit form labels.
+- **Super-Effective Non-Debuff `HIT_AND_RUN` Suppression (`TempoTurnSimEngine.kt`, `tempoTurnSimEngine.ts`)**: Adds `hasNonDebuffSuperEffectiveChargedMove` (`>= 1.55x`) so `allowHrEval` suppresses premature self-debuff `HIT_AND_RUN` lines whenever Lead A holds a non-debuff super-effective charged move against Opponent Lead `M_1` (e.g., `Xerneas` carrying `Moonblast` vs. `Palkia (Origin)`), while keeping neutral self-debuff leads (`Zacian (Crowned)` `Close Combat`) eligible.
+- **Mega/Primal Display Unification, `"Kyog"` Cleanup, Core-Breaker Deduplication & $O(1)$ Threat Lookup (`OverlayService.kt`, `PokemonDatabase.kt`, `TeamAndMetaEngine.kt`, `coachModelDefaults.ts`, `pokemonDb.ts`, `teamAndMetaEngine.ts`, `run-tempo-parity-tests.mjs`, `TempoGoldenParityTest.kt`)**: Canonicalizes `"Mega X"`, `"x_mega"`, and `"X Mega"` into `"X (Mega)"` across Gamemaster ingestion and Top 50 Meta Audit tables, cleans corrupted `"Kyog"` -> `"Kyogre"` entries while preserving Normal vs. Shadow variants (`Kyogre` vs. `Shadow Kyogre`) as separate Core Breakers / Key Threats, adds bounded $O(1)$ `CANONICAL_META_NAME_CACHE` / `CANONICAL_META_NAME_CACHE_KT` memoization, and verifies parity across `15/15` TypeScript and `11/11` Kotlin JUnit Golden Parity tests.
+
+---
+
 ## v9.33 (2026-11-26) — Unclamped `S_final`, Stage 2 Alt-Moveset Gate, Pair-Based Diversity, `ABB`/`DUO` Typing & Open-League Offline Resolution
 
 - **Unclamped `Core` Scores, Post-Sim `#1 Best Overall` & Moveset Immutability (`tempoTurnSimEngine.ts`, `TempoTurnSimEngine.kt`, `teamAndMetaEngine.ts`, `TeamAndMetaEngine.kt`)**: Removes post-hoc `min(score, slot1Score)` clamping across Slots `#2–#5`, promotes the highest post-sim `S_final` candidate across `#1–#4` into `#1 🏆 Best Overall` with accurate badge assignment, sorts `#2–#4` strictly descending, hardens fallback `optimizeTeamOptionMovesets` against un-gated overrides, and locks `cur.trio.slots` movesets into `builtMembers` and `altMovesetSlots` without post-sim fallback clobbering.

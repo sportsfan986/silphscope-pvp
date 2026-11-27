@@ -452,4 +452,64 @@ class TempoGoldenParityTest {
             assertTrue("DUO must reject shared-Fairy Politoed / Tinkaton / Florges", !TempoSynthesisEngine.isValidDuoStructure(poliNode, tinkUlNode, florgesNode, ulTargets, false))
         }
     }
+
+    @Test
+    fun testV934ZygardeCompleteHitAndRunSeGuardAndMetaCanonicalization() {
+        val zygMl = OverlayService.resolveRecommendedMovesForSpecies("Zygarde", "MASTER LEAGUE")
+        val zygUl = OverlayService.resolveRecommendedMovesForSpecies("Zygarde", "ULTRA LEAGUE")
+        val zygGl = OverlayService.resolveRecommendedMovesForSpecies("Zygarde", "GREAT LEAGUE")
+        val zyg50 = OverlayService.resolveRecommendedMovesForSpecies("Zygarde (50% Forme)", "MASTER LEAGUE")
+        val zyg10 = OverlayService.resolveRecommendedMovesForSpecies("Zygarde (10% Forme)", "GREAT LEAGUE")
+        assertEquals("Bare Zygarde in ML must resolve to Zygarde (Complete)", "Zygarde (Complete)", zygMl?.name)
+        assertTrue("Bare Zygarde in ML must have Complete CP > 4000", (zygMl?.defaultCp ?: 0) > 4000)
+        assertEquals("Bare Zygarde in UL must resolve to Zygarde (Complete)", "Zygarde (Complete)", zygUl?.name)
+        assertEquals("Bare Zygarde in GL must pick highest GL-ranked form (50% Forme offline)", "Zygarde (50% Forme)", zygGl?.name)
+        assertEquals("Explicit Zygarde (50% Forme) must stay 50%", "Zygarde (50% Forme)", zyg50?.name)
+        assertEquals("Explicit Zygarde (10% Forme) must stay 10%", "Zygarde (10% Forme)", zyg10?.name)
+
+        val xTargets = listOf(
+            TempoSynthesisEngine.MetaTargetWeight("Palkia (Origin)", 0.25, 0.25, 0.2, 0.2, 1),
+            TempoSynthesisEngine.MetaTargetWeight("Zacian (Crowned)", 0.2, 0.2, 0.2, 0.2, 2),
+            TempoSynthesisEngine.MetaTargetWeight("Ho-Oh", 0.2, 0.2, 0.2, 0.2, 3),
+            TempoSynthesisEngine.MetaTargetWeight("Dialga (Origin)", 0.15, 0.15, 0.2, 0.2, 4),
+            TempoSynthesisEngine.MetaTargetWeight("Lunala", 0.2, 0.2, 0.2, 0.2, 5)
+        )
+        val (s1Xern, xCoreDist, _) = TempoSynthesisEngine.buildStage1CandidatePool(
+            TempoSynthesisEngine.Stage1SynthesisInput("MASTER LEAGUE", false, false, listOf("Xerneas", "Lunala", "Ho-Oh"), xTargets)
+        )
+        val xNode = s1Xern.firstOrNull { it.name == "Xerneas" }
+        val lNode = s1Xern.firstOrNull { it.name == "Lunala" }
+        val hNode = s1Xern.firstOrNull { it.name == "Ho-Oh" }
+        if (xNode != null && lNode != null && hNode != null) {
+            val deepX = TempoTurnSimEngine.evaluateTrioDeepFogOfWar(
+                TempoSynthesisEngine.Stage1ShortlistTrio(
+                    id = "test-xerneas-palkia-hr",
+                    archetype = "ABB",
+                    tempoSlot = TempoSynthesisEngine.TempoSlotKind.BEATDOWN,
+                    league = "MASTER LEAGUE",
+                    slots = listOf(xNode, lNode, hNode),
+                    stage1Score = 600.0,
+                    zBeat = 0.5, zPace = 0.5, zBulk = 0.5,
+                    leadEv = xNode.metaEv1v1, swapEv = lNode.metaEv1v1, closerEv = hNode.metaEv1v1
+                ),
+                xCoreDist
+            )
+            val vsPalkia = deepX.leadPlaybook.firstOrNull { it.oppLead == "Palkia (Origin)" }
+            assertTrue("Xerneas w/ SE Moonblast vs Palkia-O must suppress HIT_AND_RUN (got ${vsPalkia?.action})", vsPalkia != null && vsPalkia.action != "HIT_AND_RUN")
+        }
+
+        assertEquals("Salamence (Mega)", OverlayService.canonicalizeMetaPokemonNameStatic("Mega Salamence", "MEGA MASTER LEAGUE"))
+        assertEquals("Salamence (Mega)", OverlayService.canonicalizeMetaPokemonNameStatic("salamence_mega", "MEGA MASTER LEAGUE"))
+        assertEquals("Salamence (Mega)", OverlayService.canonicalizeMetaPokemonNameStatic("Salamence Mega", "MEGA MASTER LEAGUE"))
+        assertEquals("Salamence (Mega)", OverlayService.canonicalizeMetaPokemonNameStatic("Salamence (Mega)", "MEGA MASTER LEAGUE"))
+        assertEquals("Kyogre", OverlayService.canonicalizeMetaPokemonNameStatic("Kyog", "MASTER LEAGUE"))
+
+        val roleWithLogs = OverlayService.computeRoleWeightedTop100MetaStatic(
+            normLeague = "MASTER LEAGUE",
+            seasonLogs = listOf(System.currentTimeMillis() to listOf("Kyog", "Kyogre", "Shadow Kyogre"))
+        )
+        assertTrue("Corrupted 'Kyog' must be merged into 'Kyogre'", !roleWithLogs.fieldWeights.containsKey("Kyog"))
+        assertTrue("'Kyogre' must exist in fieldWeights", roleWithLogs.fieldWeights.containsKey("Kyogre"))
+        assertTrue("'Shadow Kyogre' must remain separate from Normal 'Kyogre'", roleWithLogs.fieldWeights.containsKey("Shadow Kyogre"))
+    }
 }

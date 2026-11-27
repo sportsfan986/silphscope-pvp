@@ -23,9 +23,22 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v9.34',
+    codename: 'League-Aware Zygarde Complete, SE HIT_AND_RUN Guard, Mega Unification & Core Breaker Dedup',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Resolves bare Zygarde cleanly to Zygarde (Complete) across Ultra & Master League while keeping Great League dynamically ranked, suppresses premature self-debuff HIT_AND_RUN bailouts when Lead A carries a non-debuff super-effective closer (e.g. Xerneas Moonblast vs. Palkia-O), unifies Mega/Primal keys and "Kyog" typos while keeping Normal vs. Shadow variants separate, and memoizes meta canonicalization across TypeScript and Kotlin.',
+    icon: '🐉',
+    accentColor: '#10B981',
+    highlights: [
+      'League-Aware Zygarde (Complete) Resolution (OverlayService.kt, PokemonDatabase.kt, TeamAndMetaEngine.kt, pokemonDb.ts, teamAndMetaEngine.ts): Splits Zygarde Complete/50%/10% entries cleanly and maps bare "Zygarde" to Complete in UL/ML (cpCap > 1500) and dynamic rankings in GL (<= 1500)',
+      'SE Non-Debuff HIT_AND_RUN Suppression (TempoTurnSimEngine.kt, tempoTurnSimEngine.ts): Adds hasNonDebuffSuperEffectiveChargedMove (>= 1.55x) so Xerneas holds for Moonblast vs. Palkia (Origin) while Zacian-C neutral Close Combat retains HIT_AND_RUN',
+      'Mega Display Unification, "Kyog" Cleanup & O(1) Threat Deduplication (TeamAndMetaEngine.kt, coachModelDefaults.ts, teamAndMetaEngine.ts, TempoGoldenParityTest.kt): Unifies "X (Mega)" across Top 50 Meta Audit & Core Breakers while keeping Normal vs. Shadow separate (15/15 TS + 11/11 Kotlin tests passing)'
+    ]
+  },
+  {
     version: 'v9.33',
     codename: 'Unclamped Cross-League Scoring, Stage 2 Alt Gate, Pair Diversity & Cold-Boot Open-League Fix',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Eliminates artificial Slot #2-#5 score clamping, enforces a strict +6.0 S_deep + >=simWinPct Stage 2 head-to-head alt-moveset veto with form-scoped alt retention, introduces post-loop two-pass shortlist diversity and <=2 arch / <=3 global pair caps across uncapped staples, tightens ABB/DUO typing boundaries, syncs canonical moveset/National Dex tables, and fixes offline open-league cold-boot resolution across TypeScript and Kotlin.',
     icon: '🧭',

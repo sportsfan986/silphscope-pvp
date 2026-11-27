@@ -1670,7 +1670,7 @@ export const BUNDLED_COACH_MODEL_DEFAULTS: CoachModelPack = {
             "n": 1
           },
           {
-            "sp": "Kyog",
+            "sp": "Kyogre",
             "w": 0.368,
             "n": 1
           }

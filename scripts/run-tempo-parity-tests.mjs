@@ -442,7 +442,79 @@ try {
     assert.equal(engine.isValidDuoStructure(poliNode, tinkUlNode, florgesNode, ulTargets, false), false, "DUO must reject shared-Fairy Politoed / Tinkaton / Florges");
   }
 
-  console.log("[PASS] All 14 TypeScript Tempo Golden Parity vectors passed!");
+  // 15. v9.34 Polish: Zygarde Complete in UL/ML, Xerneas SE non-debuff HIT&RUN suppression, Mega display unification & Kyog/Shadow Kyogre separation
+  const zygMl = engine.getRecommendedMovesForPokemon("Zygarde", "MASTER LEAGUE");
+  const zygUl = engine.getRecommendedMovesForPokemon("Zygarde", "ULTRA LEAGUE");
+  const zygGl = engine.getRecommendedMovesForPokemon("Zygarde", "GREAT LEAGUE");
+  const zyg50 = engine.getRecommendedMovesForPokemon("Zygarde (50% Forme)", "MASTER LEAGUE");
+  const zyg10 = engine.getRecommendedMovesForPokemon("Zygarde (10% Forme)", "GREAT LEAGUE");
+  assert.ok(zygMl && zygMl.name === "Zygarde (Complete)" && zygMl.cp > 4000, `Bare Zygarde in ML must resolve to Zygarde (Complete) CP>4000, got ${zygMl?.name} CP=${zygMl?.cp}`);
+  assert.ok(zygUl && zygUl.name === "Zygarde (Complete)" && zygUl.cp > 2300, `Bare Zygarde in UL must resolve to Zygarde (Complete), got ${zygUl?.name} CP=${zygUl?.cp}`);
+  assert.ok(zygGl && zygGl.name === "Zygarde (50% Forme)", `Bare Zygarde in GL must pick highest GL-ranked form (50% Forme offline), got ${zygGl?.name}`);
+  assert.ok(zyg50 && zyg50.name === "Zygarde (50% Forme)", `Explicit Zygarde (50% Forme) must stay 50%, got ${zyg50?.name}`);
+  assert.ok(zyg10 && zyg10.name === "Zygarde (10% Forme)", `Explicit Zygarde (10% Forme) must stay 10%, got ${zyg10?.name}`);
+
+  const s1Xerneas = engine.buildStage1CandidatePool({
+    league: "MASTER LEAGUE",
+    isProOrVip: false,
+    featuredPokemon: ["Xerneas", "Lunala", "Ho-Oh"],
+    metaTargets: [
+      { name: "Palkia (Origin)", weight: 0.25, roleLeadWeight: 0.25, roleSwapWeight: 0.2, roleCloserWeight: 0.2, rank: 1 },
+      ...mlMetaList.filter((t) => t.name !== "Palkia (Origin)")
+    ]
+  });
+  const xNode = s1Xerneas.nodes.find((n) => n.name === "Xerneas");
+  const lNode = s1Xerneas.nodes.find((n) => n.name === "Lunala");
+  const hNode = s1Xerneas.nodes.find((n) => n.name === "Ho-Oh");
+  if (xNode && lNode && hNode) {
+    const deepXern = engine.evaluateTrioDeepFogOfWar(
+      {
+        id: "test-xerneas-palkia-hr",
+        archetype: "ABB",
+        tempoSlot: "BEATDOWN",
+        league: "MASTER LEAGUE",
+        slots: [xNode, lNode, hNode],
+        stage1Score: 600,
+        zBeat: 0.5,
+        zPace: 0.5,
+        zBulk: 0.5,
+        leadEv: xNode.metaEv1v1,
+        swapEv: lNode.metaEv1v1,
+        closerEv: hNode.metaEv1v1
+      },
+      s1Xerneas.coreDist
+    );
+    const vsPalkia = deepXern.leadPlaybook.find((r) => r.oppLead === "Palkia (Origin)");
+    assert.ok(vsPalkia && vsPalkia.action !== "HIT_AND_RUN", `Xerneas carrying SE Moonblast vs Palkia (Origin) must suppress HIT_AND_RUN, got ${vsPalkia?.action}`);
+  }
+  const palkiaPacked = engine.packCombatantForLeague(
+    { id: "t-po", name: "Palkia (Origin)", cp: 4683, fastMove: "Dragon Breath", chargedMove1: "Aqua Tail", chargedMove2: "Spacial Rend", ivs: "15/15/15" },
+    "MASTER LEAGUE"
+  );
+  const zacianPacked = engine.packCombatantForLeague(
+    { id: "t-zc", name: "Zacian (Crowned)", cp: 4658, fastMove: "Metal Claw", chargedMove1: "Behemoth Blade", chargedMove2: "Close Combat", ivs: "15/15/15" },
+    "MASTER LEAGUE"
+  );
+  assert.ok(engine.rollout3v3ZeroGc([zacianPacked, palkiaPacked, palkiaPacked], [palkiaPacked, palkiaPacked, palkiaPacked], "HIT_AND_RUN", 1).rating > 0, "Zacian (Crowned) neutral Close Combat vs Palkia-O still qualifies for HIT_AND_RUN");
+
+  assert.equal(engine.canonicalizeMetaPokemonName("Mega Salamence", "MEGA MASTER LEAGUE"), "Salamence (Mega)");
+  assert.equal(engine.canonicalizeMetaPokemonName("salamence_mega", "MEGA MASTER LEAGUE"), "Salamence (Mega)");
+  assert.equal(engine.canonicalizeMetaPokemonName("Salamence Mega", "MEGA MASTER LEAGUE"), "Salamence (Mega)");
+  assert.equal(engine.canonicalizeMetaPokemonName("Salamence (Mega)", "MEGA MASTER LEAGUE"), "Salamence (Mega)");
+  assert.equal(engine.canonicalizeMetaPokemonName("Kyog", "MASTER LEAGUE"), "Kyogre");
+
+  const roleWithLogs = engine.computeRoleWeightedTop100Meta(
+    "MASTER LEAGUE",
+    [{ timestampMs: Date.now(), league: "MASTER LEAGUE", opponents: ["Kyog", "Kyogre", "Shadow Kyogre"] }],
+    undefined,
+    null,
+    true
+  );
+  assert.equal(roleWithLogs.fieldWeights.has("Kyog"), false, "Corrupted 'Kyog' must be merged into 'Kyogre'");
+  assert.ok(roleWithLogs.fieldWeights.has("Kyogre"), "'Kyogre' must exist in fieldWeights");
+  assert.ok(roleWithLogs.fieldWeights.has("Shadow Kyogre"), "'Shadow Kyogre' must stay separate from Normal 'Kyogre'");
+
+  console.log("[PASS] All 15 TypeScript Tempo Golden Parity vectors passed!");
 } finally {
   if (fs.existsSync(outBundle)) fs.unlinkSync(outBundle);
 }

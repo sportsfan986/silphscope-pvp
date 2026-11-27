@@ -270,6 +270,18 @@ object TempoTurnSimEngine {
         return false
     }
 
+    private fun hasNonDebuffSuperEffectiveChargedMove(mon: PackedCombatant, foe: PackedCombatant): Boolean {
+        for (m in 0..2) {
+            if (mon.cMovePower[m] > 0.0 &&
+                !(mon.cSelfAtk[m] <= -1 || mon.cSelfDef[m] <= -1) &&
+                OverlayService.getTypeEffectivenessStatic(mon.cMoveTypes[m], foe.types) >= 1.55
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
     private fun scoreHeadToHeadZeroGc(
         cand: PackedCombatant,
         foe: PackedCombatant,
@@ -986,7 +998,8 @@ object TempoTurnSimEngine {
             var bestPace = if (bestAction == "STAY") stayRes.psiPace else bestPivotRes.psiPace
             var bestBulk = if (bestAction == "STAY") stayRes.psiBulk else bestPivotRes.psiBulk
 
-            val allowHrEval = leadDebuffIdx >= 0 && !(stayRes.meanEv >= 550.0 && leadHasNonDebuff)
+            val leadHasSeNonDebuff = hasNonDebuffSuperEffectiveChargedMove(myTeam[0], pM1)
+            val allowHrEval = leadDebuffIdx >= 0 && !leadHasSeNonDebuff && !(stayRes.meanEv >= 550.0 && leadHasNonDebuff)
             if (allowHrEval) {
                 val stayOrPivotMax = max(stayRes.meanEv, bestPivotRes.meanEv)
                 for (pIdx in pivotTargets) {

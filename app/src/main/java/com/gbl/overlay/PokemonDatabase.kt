@@ -1033,7 +1033,9 @@ internal object PokemonStaticData {
         PokemonMeta("Fearow", "fearow", "fearow", "Base", listOf("normal", "flying"), 1500, "Peck", 2, "Drill Run", "Drill Peck", 42, 34, atk = 182.0, def = 133.0, hp = 163, glRank = 85, ulRank = 250, mlRank = 420, isRawBaseStats = true, defaultIvsGl = "4/15/13", defaultIvsUl = "15/15/15"),
         PokemonMeta("Shadow Pidgeot", "pidgeot_shadow", "pidgeot", "Shadow", listOf("normal", "flying"), 1490, "Gust", 4, "Twister", "Brave Bird", 28, 62, atk = 166.0, def = 154.0, hp = 195, glRank = 28, ulRank = 18, mlRank = 310, isRawBaseStats = true, defaultIvsGl = "4/14/12", defaultIvsUl = "15/15/15"),
         PokemonMeta("Pidgeot", "pidgeot", "pidgeot", "Base", listOf("normal", "flying"), 1490, "Gust", 4, "Twister", "Brave Bird", 24, 52, atk = 166.0, def = 154.0, hp = 195, glRank = 32, ulRank = 15, mlRank = 300, isRawBaseStats = true, defaultIvsGl = "4/14/12", defaultIvsUl = "15/15/15"),
-        PokemonMeta("Zygarde", "zygarde_complete", "zygarde", "Complete", listOf("dragon", "ground"), 2472, "Dragon Tail", 3, "Crunch", "Earthquake", 32, 52, atk = 184.0, def = 207.0, hp = 389, glRank = 80, ulRank = 1, mlRank = 5, isRawBaseStats = true, defaultIvsGl = "0/0/0", defaultIvsUl = "13/10/15"),
+        PokemonMeta("Zygarde (Complete)", "zygarde_complete", "zygarde", "Complete", listOf("dragon", "ground"), 4208, "Dragon Tail", 3, "Crunch", "Earthquake", 32, 52, atk = 184.0, def = 207.0, hp = 389, glRank = 80, ulRank = 1, mlRank = 5, isRawBaseStats = true, defaultIvsGl = "0/0/0", defaultIvsUl = "13/10/15"),
+        PokemonMeta("Zygarde (50% Forme)", "zygarde", "zygarde", "50% Forme", listOf("dragon", "ground"), 3853, "Dragon Tail", 3, "Crunch", "Earthquake", 32, 52, atk = 184.0, def = 207.0, hp = 216, glRank = 55, ulRank = 45, mlRank = 60, isRawBaseStats = true, defaultIvsGl = "2/15/14", defaultIvsUl = "1/15/15"),
+        PokemonMeta("Zygarde (10% Forme)", "zygarde_10", "zygarde", "10% Forme", listOf("dragon", "ground"), 1498, "Dragon Tail", 3, "Crunch", "Earthquake", 32, 52, atk = 205.0, def = 173.0, hp = 144, glRank = 155, ulRank = 220, mlRank = 350, isRawBaseStats = true, defaultIvsGl = "2/15/15", defaultIvsUl = "15/15/15"),
         PokemonMeta("Corviknight", "corviknight", "corviknight", "Base", listOf("flying", "steel"), 2499, "Sand Attack", 1, "Air Cutter", "Iron Head", 32, 34, atk = 163.0, def = 192.0, hp = 221, glRank = 14, ulRank = 7, mlRank = 120, chargedMove3 = "Sky Attack", isRawBaseStats = true, defaultIvsGl = "4/12/14", defaultIvsUl = "4/14/13"),
         PokemonMeta("Mimikyu", "mimikyu", "mimikyu", "Disguised", listOf("ghost", "fairy"), 2497, "Shadow Claw", 2, "Shadow Sneak", "Play Rough", 44, 28, atk = 177.0, def = 199.0, hp = 146, glRank = 40, ulRank = 25, mlRank = 210, isRawBaseStats = true, defaultIvsGl = "4/14/15", defaultIvsUl = "13/15/15"),
         PokemonMeta("Aegislash", "aegislash", "aegislash", "Shield", listOf("steel", "ghost"), 1499, "Psycho Cut", 2, "Shadow Ball", "Flash Cannon", 46, 52, atk = 97.0, def = 291.0, hp = 155, glRank = 16, ulRank = 30, mlRank = 240, chargedMove3 = "Gyro Ball", isRawBaseStats = true, defaultIvsGl = "4/15/15", defaultIvsUl = "15/15/15"),
@@ -1248,6 +1250,8 @@ internal object PokemonStaticData {
         "mewtwo" to listOf("Psycho Cut", "Confusion"),
         "mewtwo_armored" to listOf("Confusion", "Iron Tail"),
         "zygarde_complete" to listOf("Dragon Tail", "Bite"),
+        "zygarde" to listOf("Dragon Tail", "Bite"),
+        "zygarde_10" to listOf("Dragon Tail", "Bite"),
         "florges" to listOf("Fairy Wind", "Vine Whip"),
         "dragonite" to listOf("Dragon Breath", "Dragon Tail", "Steel Wing"),
         "metagross" to listOf("Bullet Punch", "Zen Headbutt"),
@@ -1347,6 +1351,8 @@ internal object PokemonStaticData {
         "mewtwo" to listOf("Psystrike", "Shadow Ball", "Focus Blast", "Ice Beam", "Flamethrower"),
         "mewtwo_armored" to listOf("Psystrike", "Dynamic Punch", "Earthquake", "Rock Slide"),
         "zygarde_complete" to listOf("Crunch", "Earthquake", "Outrage", "Bulldoze"),
+        "zygarde" to listOf("Crunch", "Earthquake", "Outrage", "Bulldoze"),
+        "zygarde_10" to listOf("Crunch", "Earthquake", "Outrage", "Bulldoze"),
         "florges" to listOf("Disarming Voice", "Moonblast", "Trailblaze", "Psychic"),
         "dragonite" to listOf("Dragon Claw", "Superpower", "Outrage", "Hurricane", "Draco Meteor"),
         "metagross" to listOf("Meteor Mash", "Earthquake", "Psychic", "Flash Cannon"),
@@ -3031,6 +3037,27 @@ internal fun OverlayService.Companion.resolveRecommendedMovesForSpecies(
         else -> ""
     }
 
+    val zLower = cleanNoShadow.lowercase()
+    if (zLower == "zygarde" || zLower.startsWith("zygarde ") || zLower.startsWith("zygarde(") || zLower.startsWith("zygarde_")) {
+        val zChosen = when {
+            zLower.contains("10%") || zLower.endsWith("_10") ->
+                allMeta.firstOrNull { it.speciesId.equals("zygarde_10", ignoreCase = true) }
+            zLower.contains("50%") || zLower.endsWith("_50") || zLower == "zygarde (50%)" ->
+                allMeta.firstOrNull { it.speciesId.equals("zygarde", ignoreCase = true) || it.speciesId.equals("zygarde_50", ignoreCase = true) }
+            zLower.contains("complete") ->
+                allMeta.firstOrNull { it.speciesId.equals("zygarde_complete", ignoreCase = true) }
+            getLeagueCpCapStatic(normLeague) > 1500 ->
+                allMeta.firstOrNull { it.speciesId.equals("zygarde_complete", ignoreCase = true) }
+            else ->
+                FormResolver.getVariantsForSpecies("zygarde", normLeague).firstOrNull()
+                    ?: allMeta.firstOrNull { it.speciesId.equals("zygarde_complete", ignoreCase = true) }
+        }
+        if (zChosen != null) {
+            val withRankMoves = applyRankingMovesForLeague(applyRecommendedMoves(zChosen), normLeague, isShadowInput)
+            return cacheAndReturn(computeEffectiveCombatStats(withRankMoves, normLeague, customCp, customIvs, isBestBuddy))
+        }
+    }
+
     val exactByName = allMeta.find {
         it.name.equals(trimmed, ignoreCase = true) ||
             it.name.equals(cleanNoShadow, ignoreCase = true) ||
@@ -3058,16 +3085,28 @@ internal fun OverlayService.Companion.resolveRecommendedMovesForSpecies(
         return cacheAndReturn(computeEffectiveCombatStats(withRankMoves, normLeague, customCp, customIvs, isBestBuddy))
     }
 
-    val partial = allMeta.firstOrNull {
-        val candBase = it.baseSpecies.lowercase()
-        val queryBase = base.lowercase()
-        if ((candBase == "mew" && queryBase == "mewtwo") || (candBase == "mewtwo" && queryBase == "mew")) {
-            false
-        } else {
-            it.name.lowercase().contains(cleanNoShadow.lowercase()) ||
-                cleanNoShadow.lowercase().contains(candBase)
+    val partial = if (cleanNoShadow.length >= 4) {
+        val wantMega = isMegaOrPrimalSpeciesStatic(cleanNoShadow)
+        val pool = allMeta.filter { cand ->
+            val candBase = cand.baseSpecies.lowercase()
+            val queryBase = base.lowercase()
+            if ((candBase == "mew" && queryBase == "mewtwo") || (candBase == "mewtwo" && queryBase == "mew")) {
+                false
+            } else if (!wantMega && (isMegaOrPrimalSpeciesStatic(cand.name) || isMegaOrPrimalSpeciesStatic(cand.speciesId))) {
+                false
+            } else {
+                true
+            }
         }
-    }
+        pool.filter {
+            it.baseSpecies.startsWith(cleanNoShadow, ignoreCase = true) ||
+                it.name.startsWith(cleanNoShadow, ignoreCase = true)
+        }.minByOrNull { it.name.length }
+            ?: pool.firstOrNull {
+                it.name.lowercase().contains(cleanNoShadow.lowercase()) ||
+                    (it.baseSpecies.length >= 4 && cleanNoShadow.lowercase().contains(it.baseSpecies.lowercase()))
+            }
+    } else null
     return cacheAndReturn(partial?.let {
         val withRankMoves = applyRankingMovesForLeague(applyRecommendedMoves(it), normLeague, isShadowInput)
         computeEffectiveCombatStats(withRankMoves, normLeague, customCp, customIvs, isBestBuddy)
@@ -3383,17 +3422,36 @@ internal fun OverlayService.Companion.parseGamemasterJsonStatic(jsonStr: String)
                             if (cleanDisplay.isNotEmpty()) DYNAMIC_SHADOW_ELIGIBLE_KEYS.add(cleanDisplay)
                         }
                     }
-                    val speciesName = if (rawSpeciesName.endsWith(" (Shadow)")) {
+                    val baseGmName = if (rawSpeciesName.endsWith(" (Shadow)")) {
                         "Shadow " + rawSpeciesName.removeSuffix(" (Shadow)").trim()
                     } else {
                         rawSpeciesName
                     }
+                    val gmHasShadPrefix = baseGmName.startsWith("Shadow ", ignoreCase = true)
+                    val gmBodyNoShad = baseGmName.replace(Regex("^Shadow\\s+", RegexOption.IGNORE_CASE), "").trim()
+                    val canonGmBody = when {
+                        idLowerRaw == "zygarde_complete" || idLowerRaw == "zygarde_complete_shadow" -> "Zygarde (Complete)"
+                        idLowerRaw == "zygarde" || idLowerRaw == "zygarde_50" -> "Zygarde (50% Forme)"
+                        idLowerRaw == "zygarde_10" -> "Zygarde (10% Forme)"
+                        isMegaOrPrimalGm -> OverlayService.canonicalizeMegaFormDisplayNameStatic(gmBodyNoShad)
+                        else -> gmBodyNoShad
+                    }
+                    val speciesName = if (gmHasShadPrefix && !canonGmBody.startsWith("Shadow ", ignoreCase = true)) {
+                        "Shadow $canonGmBody"
+                    } else {
+                        canonGmBody
+                    }
                     val baseSpecies = FormResolver.extractBaseSpecies(speciesName)
 
-                    val formLabel = Regex("\\((.*?)\\)").find(rawSpeciesName)?.groupValues?.getOrNull(1)
-                        ?: if (speciesName.startsWith("Mega ", ignoreCase = true)) "Mega"
-                        else if (speciesName.startsWith("Primal ", ignoreCase = true)) "Primal"
-                        else "Base"
+                    val formLabel = when (idLowerRaw) {
+                        "zygarde_complete" -> "Complete"
+                        "zygarde", "zygarde_50" -> "50% Forme"
+                        "zygarde_10" -> "10% Forme"
+                        else -> Regex("\\((.*?)\\)").find(canonGmBody)?.groupValues?.getOrNull(1)
+                            ?: if (canonGmBody.startsWith("Mega ", ignoreCase = true)) "Mega"
+                            else if (canonGmBody.startsWith("Primal ", ignoreCase = true)) "Primal"
+                            else "Base"
+                    }
 
                     val typesArr = obj.optJsonArray("types")
                     val types = mutableListOf<String>()

@@ -1,4 +1,4 @@
-import { type BuiltPokemonEntry, type FastMove, type TeamMember, type LeagueType, type OpponentObservedMovesInput, type TeamArchetype, type TempoSlotKind, type LeadPlaybookEntry, getPinnedShow6LimitedMetas, getEnabledShow6Leagues, getLimitedMetaSheetAliases, getLeagueCpCap, isMegaOrPrimalSpecies, hasMultipleMegas, isMegaAllowedInLeague, isBattleFrontierLeague, normalizeLeagueName, stripMegaOrPrimalToBaseName, resolveEffectiveMemberForLeague, resolveLeagueTempoConfig, synthesizeFallbackMegaRankings, type TeamPreset, type MetaPoolBrSnapshot, getTypeMultiplier, POKEMON_DATABASE, findPokemonByName, calculateChargedDamage, computeEffectiveStatsForLeague, LIVE_RANKINGS_MAP, DYNAMIC_SHADOW_ELIGIBLE_KEYS, isSpeciesShadowEligibleWeb, isDominatedSameTypeChargedPair, isPoolDominatedOrIllegalAltChargedMove, simulateTurnByTurnChargedCycle, buildChargedMoveFromName, resolveFastMove, abbrMove5, extractBaseSpeciesKey, getRecommendedMovesForPokemon, getLeagueTop3Template, resolveMegaPlusMove, registerPokemonDbEngineHooks } from "./pokemonDb";
+import { type BuiltPokemonEntry, type FastMove, type TeamMember, type LeagueType, type OpponentObservedMovesInput, type TeamArchetype, type TempoSlotKind, type LeadPlaybookEntry, getPinnedShow6LimitedMetas, getEnabledShow6Leagues, getLimitedMetaSheetAliases, getLeagueCpCap, isMegaOrPrimalSpecies, hasMultipleMegas, isMegaAllowedInLeague, isBattleFrontierLeague, normalizeLeagueName, stripMegaOrPrimalToBaseName, canonicalizeMegaPrimalDisplayName, resolveZygardeFormForLeague, resolveEffectiveMemberForLeague, resolveLeagueTempoConfig, synthesizeFallbackMegaRankings, type TeamPreset, type MetaPoolBrSnapshot, getTypeMultiplier, POKEMON_DATABASE, findPokemonByName, calculateChargedDamage, computeEffectiveStatsForLeague, LIVE_RANKINGS_MAP, DYNAMIC_SHADOW_ELIGIBLE_KEYS, isSpeciesShadowEligibleWeb, isDominatedSameTypeChargedPair, isPoolDominatedOrIllegalAltChargedMove, simulateTurnByTurnChargedCycle, buildChargedMoveFromName, resolveFastMove, abbrMove5, extractBaseSpeciesKey, getRecommendedMovesForPokemon, getLeagueTop3Template, resolveMegaPlusMove, registerPokemonDbEngineHooks } from "./pokemonDb";
 import { type MatchupTierThresholds, getStoredMatchupTierThresholds, ALL_18_TYPES, resolveCombatPokemonForEngine, buildCombatantCacheKey, getAvailableMovePoolForPokemon, evaluateDiscreteShieldBattleRating, type PositionWeightedMatchupRatings, evaluatePositionWeightedBr, registerCombatSimulatorMetaHooks } from "./combatSimulator";
 import { getActiveCoachModel } from "./coachModelDefaults";
 import { type MetaTargetWeight, synthesizeStage1Shortlists } from "./tempoSynthesisEngine";
@@ -1892,11 +1892,32 @@ const REGIONAL_SUFFIX_MAP_WEB: Record<string, string> = {
   paldea: "Paldean"
 };
 
-export function canonicalizeMetaPokemonName(rawName: string): string {
+const CANONICAL_META_NAME_CACHE = new Map<string, string>();
+let lastCanonicalMetaCacheEpoch = "";
+
+export function canonicalizeMetaPokemonName(rawName: string, league?: string): string {
   const trimmed = (rawName || "").trim();
   if (!trimmed || trimmed.toLowerCase() === "unknown" || trimmed.toLowerCase() === "waiting..." || trimmed === "?") {
     return "";
   }
+  const epoch = `${LIVE_RANKINGS_MAP["GREAT LEAGUE"]?.size || 0}|${LIVE_RANKINGS_MAP["ULTRA LEAGUE"]?.size || 0}|${LIVE_RANKINGS_MAP["MASTER LEAGUE"]?.size || 0}|${DYNAMIC_SHADOW_ELIGIBLE_KEYS.size}`;
+  if (epoch !== lastCanonicalMetaCacheEpoch) {
+    CANONICAL_META_NAME_CACHE.clear();
+    lastCanonicalMetaCacheEpoch = epoch;
+  } else if (CANONICAL_META_NAME_CACHE.size >= 4000) {
+    CANONICAL_META_NAME_CACHE.clear();
+  }
+  const cacheKey = `${trimmed}|${league || ""}`;
+  const cached = CANONICAL_META_NAME_CACHE.get(cacheKey);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const resolved = canonicalizeMetaPokemonNameUncached(trimmed, league);
+  CANONICAL_META_NAME_CACHE.set(cacheKey, resolved);
+  return resolved;
+}
+
+function canonicalizeMetaPokemonNameUncached(trimmed: string, league?: string): string {
   const isShadow = /^Shadow\s+/i.test(trimmed) || /\(Shadow\)/i.test(trimmed) || /_shadow$/i.test(trimmed);
   let rawClean = trimmed
     .replace(/^Shadow\s+/i, "")
@@ -1908,20 +1929,33 @@ export function canonicalizeMetaPokemonName(rawName: string): string {
   const lower = rawClean.toLowerCase();
   if (CANONICAL_SPECIES_ALIAS_MAP_WEB[lower]) {
     rawClean = CANONICAL_SPECIES_ALIAS_MAP_WEB[lower];
-  } else {
-    const bySid = Object.values(POKEMON_DATABASE).find(
-      (p) => p.speciesId?.toLowerCase() === lower || p.speciesId?.toLowerCase() === `${lower}_shadow`
-    );
+  } else if (!POKEMON_DATABASE[rawClean]) {
+    const bySid = getDbMonBySpeciesIdFast(lower) || getDbMonBySpeciesIdFast(`${lower}_shadow`);
     if (bySid) {
       rawClean = bySid.name.replace(/^Shadow\s+/i, "").trim();
     } else if (rawClean.includes("_")) {
-      const parts = lower.split("_").filter(Boolean);
-      if (parts.length >= 2 && REGIONAL_SUFFIX_MAP_WEB[parts[parts.length - 1]]) {
+      let megaSuffix = "";
+      let stem = rawClean;
+      const mx = stem.match(/_mega_([xy])$/i);
+      const mBase = stem.match(/_mega$/i);
+      const pBase = stem.match(/_primal$/i);
+      if (mx && mx.index !== undefined) {
+        megaSuffix = ` (Mega ${mx[1].toUpperCase()})`;
+        stem = stem.slice(0, mx.index);
+      } else if (mBase && mBase.index !== undefined) {
+        megaSuffix = " (Mega)";
+        stem = stem.slice(0, mBase.index);
+      } else if (pBase && pBase.index !== undefined) {
+        megaSuffix = " (Primal)";
+        stem = stem.slice(0, pBase.index);
+      }
+      const parts = stem.toLowerCase().split("_").filter(Boolean);
+      if (!megaSuffix && parts.length >= 2 && REGIONAL_SUFFIX_MAP_WEB[parts[parts.length - 1]]) {
         const reg = REGIONAL_SUFFIX_MAP_WEB[parts[parts.length - 1]];
         const baseTitle = parts.slice(0, -1).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
         rawClean = `${reg} ${baseTitle}`;
       } else {
-        rawClean = parts.map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+        rawClean = parts.map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ") + megaSuffix;
       }
     }
   }
@@ -1929,30 +1963,61 @@ export function canonicalizeMetaPokemonName(rawName: string): string {
     const rCap = reg.charAt(0).toUpperCase() + reg.slice(1).toLowerCase();
     return `${rCap} ${base.trim()}`;
   });
+  rawClean = canonicalizeMegaPrimalDisplayName(rawClean);
 
+  const effLeague = league || "MASTER LEAGUE";
   const clean = CANONICAL_SPECIES_ALIAS_MAP_WEB[rawClean.toLowerCase()] || rawClean;
-  const megaAlt = /^Mega\s+(.+?)(?:\s+([XY]))?$/i.test(clean)
-    ? clean.replace(/^Mega\s+(.+?)(?:\s+([XY]))?$/i, (_, base, xy) => (xy ? `${base} (Mega ${xy.toUpperCase()})` : `${base} (Mega)`))
-    : /^(.+?)\s*\(Mega(?:\s+([XY]))?\)$/i.test(clean)
-    ? clean.replace(/^(.+?)\s*\(Mega(?:\s+([XY]))?\)$/i, (_, base, xy) => (xy ? `Mega ${base.trim()} ${xy.toUpperCase()}` : `Mega ${base.trim()}`))
+  const zMatch = resolveZygardeFormForLeague(clean, effLeague);
+  if (zMatch) {
+    const zName = zMatch.name.trim();
+    return isShadow && !/^Shadow\s+/i.test(zName) ? `Shadow ${zName}` : zName;
+  }
+
+  const megaAlt = canonicalizeMegaPrimalDisplayName(clean);
+  const megaPrefix = /^(.+?)\s*\((Mega(?:\s+([XY]))?|Primal)\)$/i.test(clean)
+    ? clean.replace(/^(.+?)\s*\((Mega(?:\s+([XY]))?|Primal)\)$/i, (_, base, form) => `${form} ${base}`)
     : "";
   const dbMatch =
     POKEMON_DATABASE[trimmed] ||
     POKEMON_DATABASE[clean] ||
     (megaAlt ? POKEMON_DATABASE[megaAlt] : undefined) ||
-    findPokemonByName(isShadow ? `Shadow ${clean}` : clean) ||
-    findPokemonByName(clean) ||
+    (megaPrefix ? POKEMON_DATABASE[megaPrefix] : undefined) ||
+    findPokemonByName(isShadow ? `Shadow ${clean}` : clean, effLeague) ||
+    findPokemonByName(clean, effLeague) ||
     Object.values(POKEMON_DATABASE).find(
       (p) =>
         p.name.toLowerCase() === clean.toLowerCase() ||
-        (megaAlt && p.name.toLowerCase() === megaAlt.toLowerCase())
+        (megaAlt && p.name.toLowerCase() === megaAlt.toLowerCase()) ||
+        (megaPrefix && p.name.toLowerCase() === megaPrefix.toLowerCase())
     );
   if (dbMatch) {
-    const dbClean = dbMatch.name.trim();
+    let dbClean = dbMatch.name.trim();
+    if (isMegaOrPrimalSpecies(dbClean)) {
+      const sh = /^Shadow\s+/i.test(dbClean);
+      const body = canonicalizeMegaPrimalDisplayName(dbClean.replace(/^Shadow\s+/i, "").trim());
+      dbClean = sh ? `Shadow ${body}` : body;
+    }
     if (isShadow && !dbClean.toLowerCase().startsWith("shadow ")) {
       return `Shadow ${dbClean}`;
     }
     return dbClean;
+  }
+
+  const rec = getRecommendedMovesForPokemon(isShadow ? `Shadow ${clean}` : clean, effLeague);
+  if (rec?.name) {
+    let recName = rec.name.trim();
+    if (isMegaOrPrimalSpecies(recName)) {
+      const sh = /^Shadow\s+/i.test(recName);
+      const body = canonicalizeMegaPrimalDisplayName(recName.replace(/^Shadow\s+/i, "").trim());
+      recName = sh ? `Shadow ${body}` : body;
+    }
+    return isShadow && !/^Shadow\s+/i.test(recName) ? `Shadow ${recName}` : recName;
+  }
+
+  const alnumClean = clean.replace(/[^a-z0-9]/gi, "");
+  const hasBadDigit = /\d/.test(clean.replace(/porygon2/gi, ""));
+  if (alnumClean.length < 3 || !/[a-z]/i.test(clean) || hasBadDigit) {
+    return "";
   }
   return isShadow ? `Shadow ${clean}` : clean;
 }
@@ -2277,13 +2342,13 @@ export function computeBlendedSeasonMeta(
 
   matchingLogs.forEach((entry, idx) => {
     const wMatch = Math.exp(-decayLambda * idx);
-    const leadOpp = canonicalizeMetaPokemonName(entry.opponents[0] || "");
+    const leadOpp = canonicalizeMetaPokemonName(entry.opponents[0] || "", normLeague);
     if (leadOpp) {
       pHistLead.set(leadOpp, (pHistLead.get(leadOpp) || 0) + wMatch);
       totalHistLeadWeight += wMatch;
     }
     entry.opponents.slice(0, 3).forEach((rawOpp) => {
-      const oppName = canonicalizeMetaPokemonName(rawOpp || "");
+      const oppName = canonicalizeMetaPokemonName(rawOpp || "", normLeague);
       if (oppName) {
         pHistField.set(oppName, (pHistField.get(oppName) || 0) + wMatch);
         totalHistFieldWeight += wMatch;
@@ -2307,7 +2372,7 @@ export function computeBlendedSeasonMeta(
     const wMatch = Math.exp(-decayLambda * idx);
     const eligibleOpps = entry.opponents
       .slice(0, 3)
-      .map((raw) => canonicalizeMetaPokemonName(raw || ""))
+      .map((raw) => canonicalizeMetaPokemonName(raw || "", normLeague))
       .filter((name) => Boolean(name) && (eligibleLowerSet.size === 0 || eligibleLowerSet.has(name.toLowerCase())));
     if (eligibleOpps[0]) {
       pStdLead.set(eligibleOpps[0], (pStdLead.get(eligibleOpps[0]) || 0) + wMatch);
@@ -2341,7 +2406,7 @@ export function computeBlendedSeasonMeta(
     for (const [rawSp, rawSh] of Object.entries(effCrowd.fieldShares || {})) {
       const sh = Number(rawSh) || 0;
       if (sh <= 0) continue;
-      const canon = canonicalizeMetaPokemonName(rawSp) || rawSp.trim();
+      const canon = canonicalizeMetaPokemonName(rawSp, normLeague) || rawSp.trim();
       if (!canon) continue;
       pCrowdField.set(canon, (pCrowdField.get(canon) || 0) + sh);
       totalCrowdFieldWeight += sh;
@@ -2349,7 +2414,7 @@ export function computeBlendedSeasonMeta(
     for (const [rawSp, rawSh] of Object.entries(effCrowd.leadShares || {})) {
       const sh = Number(rawSh) || 0;
       if (sh <= 0) continue;
-      const canon = canonicalizeMetaPokemonName(rawSp) || rawSp.trim();
+      const canon = canonicalizeMetaPokemonName(rawSp, normLeague) || rawSp.trim();
       if (!canon) continue;
       pCrowdLead.set(canon, (pCrowdLead.get(canon) || 0) + sh);
       totalCrowdLeadWeight += sh;
@@ -2885,11 +2950,16 @@ export function evaluateOrAutoOrderTeam(
   const coreBreakers: string[] = [];
   const keyThreats: string[] = [];
   const rawBreakerNames = new Set<string>();
+  const seenThreatLower = new Set<string>();
 
   for (const threat of top50MetaThreats) {
-    const r0 = pwByOpp0.get(threat) ?? evaluatePositionWeightedBr(orderedPokemon[0], threat, league).leadBr;
-    const r1 = pwByOpp1.get(threat) ?? evaluatePositionWeightedBr(orderedPokemon[1], threat, league).swapBr;
-    const r2 = pwByOpp2.get(threat) ?? evaluatePositionWeightedBr(orderedPokemon[2], threat, league).closerBr;
+    const canonThreat = canonicalizeMetaPokemonName(threat, league) || threat;
+    const threatKey = canonThreat.toLowerCase();
+    if (!threatKey || seenThreatLower.has(threatKey)) continue;
+    seenThreatLower.add(threatKey);
+    const r0 = pwByOpp0.get(threat) ?? evaluatePositionWeightedBr(orderedPokemon[0], canonThreat, league).leadBr;
+    const r1 = pwByOpp1.get(threat) ?? evaluatePositionWeightedBr(orderedPokemon[1], canonThreat, league).swapBr;
+    const r2 = pwByOpp2.get(threat) ?? evaluatePositionWeightedBr(orderedPokemon[2], canonThreat, league).closerBr;
     const maxBr = Math.max(r0, r1, r2);
     const minBackBr = Math.min(r1, r2);
 
@@ -2897,14 +2967,14 @@ export function evaluateOrAutoOrderTeam(
     const tBr0 = Math.round(1000 - r0);
     const tBr1 = Math.round(1000 - r1);
     const tBr2 = Math.round(1000 - r2);
-    const threatWithBrs = `${threat}(${tBr0}/${tBr1}/${tBr2})`;
+    const threatWithBrs = `${canonThreat}(${tBr0}/${tBr1}/${tBr2})`;
 
     if (maxBr >= 525) {
-      beatenTargets.push(threat);
+      beatenTargets.push(canonThreat);
     }
 
     if (r0 < 495 && r1 < 495 && r2 < 495) {
-      rawBreakerNames.add(threat);
+      rawBreakerNames.add(canonThreat);
       coreBreakers.push(threatWithBrs);
     } else if ((r0 < 475 && minBackBr < 485) || maxBr < 512) {
       keyThreats.push(threatWithBrs);
@@ -4891,9 +4961,23 @@ export function computeRoleWeightedTop100Meta(
   let sumHC = 0;
   let sumHF = 0;
 
+  const canonicalByLower = new Map<string, string>();
+  for (const sp of top100Species) {
+    canonicalByLower.set(sp.toLowerCase(), sp);
+  }
+  const canonRoleOpp = (rawName: string): string => {
+    const trimmed = (rawName || "").trim();
+    if (!trimmed) return "";
+    const direct = canonicalByLower.get(trimmed.toLowerCase());
+    if (direct) return direct;
+    const canon = canonicalizeMetaPokemonName(trimmed, normLeague);
+    if (!canon) return "";
+    return canonicalByLower.get(canon.toLowerCase()) || canon;
+  };
+
   matchingLogs.forEach((entry, idx) => {
     const wMatch = Math.exp(-decayLambda * idx);
-    const opps = entry.opponents.slice(0, 3).map((o) => canonicalizeMetaPokemonName(o || "")).filter(Boolean);
+    const opps = entry.opponents.slice(0, 3).map((o) => canonRoleOpp(o || "")).filter(Boolean);
     if (opps[0]) {
       histLead.set(opps[0], (histLead.get(opps[0]) || 0) + wMatch);
       sumHL += wMatch;
@@ -4951,7 +5035,7 @@ export function computeRoleWeightedTop100Meta(
     const wMatch = Math.exp(-decayLambda * idx);
     const opps = entry.opponents
       .slice(0, 3)
-      .map((o) => canonicalizeMetaPokemonName(o || ""))
+      .map((o) => canonRoleOpp(o || ""))
       .filter((name) => Boolean(name) && (eligibleLowerSet.size === 0 || eligibleLowerSet.has(name.toLowerCase())));
     if (opps[0]) { stdLead.set(opps[0], (stdLead.get(opps[0]) || 0) + wMatch); sumSL += wMatch; }
     if (opps[1]) { stdSwap.set(opps[1], (stdSwap.get(opps[1]) || 0) + wMatch); sumSS += wMatch; }
@@ -4969,19 +5053,6 @@ export function computeRoleWeightedTop100Meta(
       : crowdSnapshot !== undefined
       ? crowdSnapshot
       : getCachedCrowdEloMetaForLeague(normLeague, getCurrentUserEloWeb());
-
-  const canonicalByLower = new Map<string, string>();
-  for (const sp of top100Species) {
-    canonicalByLower.set(sp.toLowerCase(), sp);
-  }
-  const canonRoleOpp = (rawName: string): string => {
-    const trimmed = (rawName || "").trim();
-    if (!trimmed) return "";
-    const direct = canonicalByLower.get(trimmed.toLowerCase());
-    if (direct) return direct;
-    const canon = canonicalizeMetaPokemonName(trimmed) || trimmed;
-    return canonicalByLower.get(canon.toLowerCase()) || canon;
-  };
 
   const crowdLead = new Map<string, number>();
   const crowdSwap = new Map<string, number>();
@@ -5222,7 +5293,15 @@ export function generateAntiMetaTeamOptions(
   });
 
   const topMetaPool = fullRankedPool.slice(0, 50);
-  const top50MetaThreats = roleMeta.top50Threats;
+  const top50SeenPre = new Set<string>();
+  const top50MetaThreats = roleMeta.top50Threats
+    .map((t) => canonicalizeMetaPokemonName(t, normLeague) || t)
+    .filter((c) => {
+      const k = c.toLowerCase();
+      if (!k || top50SeenPre.has(k)) return false;
+      top50SeenPre.add(k);
+      return true;
+    });
   const targetAuditTotal = top50MetaThreats.length || 50;
 
   const buildMember = (rawName: string, idSuffix: string): TeamMember | null => {
@@ -5547,11 +5626,16 @@ export function generateAntiMetaTeamOptions(
     const coreBreakers: string[] = [];
     const keyThreats: string[] = [];
     const rawBreakerNames = new Set<string>();
+    const seenThreatLower = new Set<string>();
 
     for (const threat of top50MetaThreats) {
-      const r0 = m0.pwByOpp.get(threat)?.leadBr ?? 500;
-      const r1 = m1.pwByOpp.get(threat)?.swapBr ?? 500;
-      const r2 = m2.pwByOpp.get(threat)?.closerBr ?? 500;
+      const canonThreat = canonicalizeMetaPokemonName(threat, normLeague) || threat;
+      const tKey = canonThreat.toLowerCase();
+      if (!tKey || seenThreatLower.has(tKey)) continue;
+      seenThreatLower.add(tKey);
+      const r0 = m0.pwByOpp.get(threat)?.leadBr ?? m0.pwByOpp.get(canonThreat)?.leadBr ?? 500;
+      const r1 = m1.pwByOpp.get(threat)?.swapBr ?? m1.pwByOpp.get(canonThreat)?.swapBr ?? 500;
+      const r2 = m2.pwByOpp.get(threat)?.closerBr ?? m2.pwByOpp.get(canonThreat)?.closerBr ?? 500;
       const maxBr = Math.max(r0, r1, r2);
       const minBackBr = Math.min(r1, r2);
 
@@ -5559,15 +5643,15 @@ export function generateAntiMetaTeamOptions(
       const tBr0 = Math.round(1000 - r0);
       const tBr1 = Math.round(1000 - r1);
       const tBr2 = Math.round(1000 - r2);
-      const threatWithBrs = `${threat}(${tBr0}/${tBr1}/${tBr2})`;
+      const threatWithBrs = `${canonThreat}(${tBr0}/${tBr1}/${tBr2})`;
 
       if (maxBr >= 525) {
-        beatenTargets.push(threat);
+        beatenTargets.push(canonThreat);
       }
 
       // Core Breaker: beats all 3 team members in their respective roles
       if (r0 < 495 && r1 < 495 && r2 < 495) {
-        rawBreakerNames.add(threat);
+        rawBreakerNames.add(canonThreat);
         coreBreakers.push(threatWithBrs);
       } else if ((r0 < 475 && minBackBr < 485) || maxBr < 512) {
         // Key Threat: beats Lead + a backliner or has favorable pressure against the team

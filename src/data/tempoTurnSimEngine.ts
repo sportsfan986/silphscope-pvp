@@ -321,6 +321,19 @@ function hasNonDebuffChargedMove(mon: PackedCombatant): boolean {
   return false;
 }
 
+function hasNonDebuffSuperEffectiveChargedMove(mon: PackedCombatant, foe: PackedCombatant): boolean {
+  for (let m = 0; m < 3; m++) {
+    if (
+      mon.cMovePower[m] > 0 &&
+      !(mon.cSelfAtk[m] <= -1 || mon.cSelfDef[m] <= -1) &&
+      getChargedTypeMultiplier(mon, foe, m) >= 1.55
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function scoreHeadToHeadZeroGc(
   cand: PackedCombatant,
   foe: PackedCombatant,
@@ -1072,9 +1085,11 @@ export function evaluateTrioDeepFogOfWar(
     let bestPace = bestAction === "STAY" ? stayRes.psiPace : bestPivotRes.psiPace;
     let bestBulk = bestAction === "STAY" ? stayRes.psiBulk : bestPivotRes.psiBulk;
 
-    // 4-Gate HIT_AND_RUN check
+    // 4-Gate HIT_AND_RUN check (suppressed when Lead A has an SE >=1.55x non-debuff move like Moonblast vs Palkia-O)
+    const leadHasSeNonDebuff = hasNonDebuffSuperEffectiveChargedMove(myTeam[0], pM1);
     const allowHrEval =
       leadDebuffIdx >= 0 &&
+      !leadHasSeNonDebuff &&
       !(stayRes.meanEv >= 550 && leadHasNonDebuff);
     if (allowHrEval) {
       for (const pIdx of pivotTargets) {

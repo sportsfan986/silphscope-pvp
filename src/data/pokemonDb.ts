@@ -1619,9 +1619,9 @@ export const POKEMON_DATABASE: Record<string, PokemonStats> = {
     ],
     color: "#a855f7"
   },
-  Zygarde: {
+  "Zygarde (Complete)": {
     speciesId: "zygarde_complete",
-    name: "Zygarde",
+    name: "Zygarde (Complete)",
     baseSpecies: "zygarde",
     formLabel: "Complete",
     types: ["dragon", "ground"],
@@ -2772,7 +2772,7 @@ export const POKEMON_DATABASE: Record<string, PokemonStats> = {
     color: "#475569"
   },
   "Zygarde (50% Forme)": {
-    speciesId: "zygarde_50",
+    speciesId: "zygarde",
     name: "Zygarde (50% Forme)",
     baseSpecies: "zygarde",
     formLabel: "50%",
@@ -3551,23 +3551,88 @@ export function buildAlternateMegaPrimalQueryName(cleanName: string): string {
   return "";
 }
 
-export function findPokemonByName(name: string): PokemonStats | undefined {
+export function canonicalizeMegaPrimalDisplayName(rawName: string): string {
+  const s = String(rawName || "").trim();
+  if (!s) return "";
+  const pMatch = s.match(/^(.+?)\s*\((Primal|Mega(?:\s+[XY])?)\)$/i);
+  if (pMatch) {
+    const base = pMatch[1].trim();
+    const formTok = pMatch[2].trim().toLowerCase();
+    const canonForm =
+      formTok === "primal" ? "Primal" : formTok.endsWith("x") ? "Mega X" : formTok.endsWith("y") ? "Mega Y" : "Mega";
+    return `${base} (${canonForm})`;
+  }
+  const megaPrefixXY = s.match(/^Mega\s+(.+?)\s+([XY])$/i);
+  if (megaPrefixXY) return `${megaPrefixXY[1].trim()} (Mega ${megaPrefixXY[2].toUpperCase()})`;
+  const megaPrefix = s.match(/^Mega\s+(.+)$/i);
+  if (megaPrefix) return `${megaPrefix[1].trim()} (Mega)`;
+  const megaSuffixXY = s.match(/^(.+?)\s+Mega\s+([XY])$/i);
+  if (megaSuffixXY) return `${megaSuffixXY[1].trim()} (Mega ${megaSuffixXY[2].toUpperCase()})`;
+  const megaSuffix = s.match(/^(.+?)\s+Mega$/i);
+  if (megaSuffix) return `${megaSuffix[1].trim()} (Mega)`;
+  const primalPrefix = s.match(/^Primal\s+(.+)$/i);
+  if (primalPrefix) return `${primalPrefix[1].trim()} (Primal)`;
+  const primalSuffix = s.match(/^(.+?)\s+Primal$/i);
+  if (primalSuffix) return `${primalSuffix[1].trim()} (Primal)`;
+  return s;
+}
+
+export function resolveZygardeFormForLeague(rawClean: string, league?: string): PokemonStats | undefined {
+  const zLow = String(rawClean || "").trim().toLowerCase();
+  if (!/^zygarde(?:\s|\(|_|$)/i.test(zLow)) return undefined;
+  const entries = Object.values(POKEMON_DATABASE);
+  const bySid = (ids: string[]) => entries.find((p) => ids.includes(p.speciesId.toLowerCase()));
+  if (zLow.includes("10%") || zLow.endsWith("_10")) {
+    return bySid(["zygarde_10"]);
+  }
+  if (zLow.includes("50%") || zLow.endsWith("_50") || zLow === "zygarde (50%)") {
+    return bySid(["zygarde_50", "zygarde"]);
+  }
+  if (zLow.includes("complete")) {
+    return bySid(["zygarde_complete"]);
+  }
+  const effLeague = normalizeLeagueName(league || "MASTER LEAGUE");
+  if (!league || getLeagueCpCap(effLeague) > 1500) {
+    return bySid(["zygarde_complete"]) || bySid(["zygarde", "zygarde_50"]);
+  }
+  const leagueMap = LIVE_RANKINGS_MAP[effLeague] || LIVE_RANKINGS_MAP[effLeague.toUpperCase()];
+  if (leagueMap && leagueMap.size > 0) {
+    const candidates: Array<{ sid: string; rank: number; mon?: PokemonStats }> = [
+      { sid: "zygarde_complete", rank: leagueMap.get("zygarde_complete")?.rank ?? 99999, mon: bySid(["zygarde_complete"]) },
+      { sid: "zygarde_50", rank: Math.min(leagueMap.get("zygarde_50")?.rank ?? 99999, leagueMap.get("zygarde")?.rank ?? 99999), mon: bySid(["zygarde", "zygarde_50"]) },
+      { sid: "zygarde_10", rank: leagueMap.get("zygarde_10")?.rank ?? 99999, mon: bySid(["zygarde_10"]) }
+    ]
+      .filter((c) => Boolean(c.mon) && c.rank < 99999)
+      .sort((a, b) => a.rank - b.rank);
+    if (candidates[0]?.mon) return candidates[0].mon;
+  }
+  // Static fallback in GL/LC (<=1500 CP): Zygarde (50% Forme) outranks Complete in GL
+  return bySid(["zygarde", "zygarde_50"]) || bySid(["zygarde_complete"]);
+}
+
+export function findPokemonByName(name: string, league?: string): PokemonStats | undefined {
   if (!name) return undefined;
   const trimmed = name.trim();
   const clean = trimmed.replace(/^Shadow\s+/i, "").replace(/\s*\(Shadow\)$/i, "").trim();
+  const zMatch = resolveZygardeFormForLeague(clean, league);
+  if (zMatch) return zMatch;
   const altForm = buildAlternateMegaPrimalQueryName(clean);
+  const canonMega = canonicalizeMegaPrimalDisplayName(clean);
   const cleanLow = clean.toLowerCase();
   const altLow = altForm.toLowerCase();
+  const canonMegaLow = canonMega.toLowerCase();
   const noParenLow = cleanLow.replace(/[()]/g, "").replace(/\s+/g, " ").trim();
   return (
     POKEMON_DATABASE[trimmed] ||
     POKEMON_DATABASE[clean] ||
+    (canonMega ? POKEMON_DATABASE[canonMega] : undefined) ||
     (altForm ? POKEMON_DATABASE[altForm] : undefined) ||
     Object.values(POKEMON_DATABASE).find((p) => {
       const pLow = p.name.toLowerCase();
       return (
         pLow === trimmed.toLowerCase() ||
         pLow === cleanLow ||
+        (canonMegaLow && pLow === canonMegaLow) ||
         (altLow && pLow === altLow) ||
         pLow.replace(/[()]/g, "").replace(/\s+/g, " ").trim() === noParenLow ||
         p.speciesId.toLowerCase() === cleanLow.replace(/\s+/g, "_")
@@ -6979,6 +7044,18 @@ export async function syncPvPokeDataAndRankings(): Promise<{
         displayName = "Shadow " + displayName.replace(" (Shadow)", "").trim();
       }
       const gmIdLower = speciesId.trim().toLowerCase();
+      const gmShadPrefix = /^Shadow\s+/i.test(displayName);
+      let gmBody = displayName.replace(/^Shadow\s+/i, "").trim();
+      if (gmIdLower === "zygarde_complete") {
+        gmBody = "Zygarde (Complete)";
+      } else if (gmIdLower === "zygarde" || gmIdLower === "zygarde_50") {
+        gmBody = "Zygarde (50% Forme)";
+      } else if (gmIdLower === "zygarde_10") {
+        gmBody = "Zygarde (10% Forme)";
+      } else if (isMegaOrPrimalSpecies(speciesId) || isMegaOrPrimalSpecies(gmBody)) {
+        gmBody = canonicalizeMegaPrimalDisplayName(gmBody);
+      }
+      displayName = gmShadPrefix && !/^Shadow\s+/i.test(gmBody) ? `Shadow ${gmBody}` : gmBody;
       const gmHasShadow =
         gmIdLower.endsWith("_shadow") ||
         (Array.isArray(p.tags) &&
@@ -7101,9 +7178,12 @@ export async function syncPvPokeDataAndRankings(): Promise<{
         }
       }
 
-      // Update any existing static keys that match either displayName or speciesId (e.g., "Zygarde" -> "zygarde_complete")
+      // Update any existing static keys that match by exact speciesId (avoid cross-form overwrites)
       for (const [k, existingEntry] of Object.entries(POKEMON_DATABASE)) {
-        if (k === displayName || existingEntry.speciesId.toLowerCase() === speciesId.toLowerCase()) {
+        const matchesStatic = existingEntry.speciesId
+          ? existingEntry.speciesId.toLowerCase() === speciesId.toLowerCase()
+          : k === displayName;
+        if (matchesStatic) {
           let updatedChargedMoves = existingEntry.chargedMoves.map((cm) =>
             buildChargedMoveFromName(cm.name, types[0] || "normal", existingEntry.chargedMoves)
           );
@@ -7592,22 +7672,25 @@ export function getRecommendedMovesForPokemon(
   const aliasMap: Record<string, string> = {
     "zamazenta (crowned shield)": "Zamazenta (Crowned)",
     "zacian (crowned sword)": "Zacian (Crowned)",
-    "zygarde (complete forme)": "Zygarde",
-    "zygarde (complete)": "Zygarde",
     "keldeo": "Keldeo (Resolute)"
   };
   const cleanName = aliasMap[rawClean.toLowerCase()] || rawClean;
+  const zExact = resolveZygardeFormForLeague(cleanName, league);
   const megaAlt = buildAlternateMegaPrimalQueryName(cleanName);
+  const canonMega = canonicalizeMegaPrimalDisplayName(cleanName);
   const entries = Object.values(POKEMON_DATABASE);
 
   const exact =
+    zExact ||
     POKEMON_DATABASE[trimmed] ||
     POKEMON_DATABASE[cleanName] ||
+    (canonMega ? POKEMON_DATABASE[canonMega] : undefined) ||
     (megaAlt ? POKEMON_DATABASE[megaAlt] : undefined) ||
     entries.find(
       (p) =>
         p.name.toLowerCase() === trimmed.toLowerCase() ||
         p.name.toLowerCase() === cleanName.toLowerCase() ||
+        (canonMega && p.name.toLowerCase() === canonMega.toLowerCase()) ||
         (megaAlt && p.name.toLowerCase() === megaAlt.toLowerCase()) ||
         p.speciesId.toLowerCase() === cleanName.toLowerCase().replace(/\s+/g, "_")
     );
@@ -7638,13 +7721,35 @@ export function getRecommendedMovesForPokemon(
     }
   }
 
-  const partial =
-    exact ||
-    entries.find(
-      (p) =>
-        p.name.toLowerCase().includes(cleanName.toLowerCase()) ||
-        (p.baseSpecies && cleanName.toLowerCase().includes(p.baseSpecies.toLowerCase()))
-    );
+  let partial = exact;
+  if (!partial && cleanName.length >= 4) {
+    const cleanLow = cleanName.toLowerCase();
+    const wantMega = isMegaOrPrimalSpecies(cleanName);
+    const pool = entries.filter((p) => {
+      const candBase = (p.baseSpecies || "").toLowerCase();
+      if ((candBase === "mew" && cleanLow === "mewtwo") || (candBase === "mewtwo" && cleanLow === "mew")) {
+        return false;
+      }
+      if (!wantMega && (isMegaOrPrimalSpecies(p.name) || isMegaOrPrimalSpecies(p.speciesId))) {
+        return false;
+      }
+      return true;
+    });
+    const prefixMatches = pool
+      .filter(
+        (p) =>
+          (p.baseSpecies || "").toLowerCase().startsWith(cleanLow) ||
+          p.name.toLowerCase().startsWith(cleanLow)
+      )
+      .sort((a, b) => a.name.length - b.name.length);
+    partial =
+      prefixMatches[0] ||
+      pool.find(
+        (p) =>
+          p.name.toLowerCase().includes(cleanLow) ||
+          (p.baseSpecies && p.baseSpecies.length >= 4 && cleanLow.includes(p.baseSpecies.toLowerCase()))
+      );
+  }
 
   if (!partial) return null;
 

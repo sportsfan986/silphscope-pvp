@@ -93,8 +93,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "9.33"
-        const val APP_VERSION_CODE = 1933
+        const val APP_VERSION = "9.34"
+        const val APP_VERSION_CODE = 1934
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -774,9 +774,21 @@ class OverlayService : LifecycleService() {
             if (megaPrefix != null) {
                 return "${megaPrefix.groupValues[1].trim()} (Mega)"
             }
+            val megaSuffixXY = Regex("^(.+?)\\s+Mega\\s+([XY])$", RegexOption.IGNORE_CASE).matchEntire(s)
+            if (megaSuffixXY != null) {
+                return "${megaSuffixXY.groupValues[1].trim()} (Mega ${megaSuffixXY.groupValues[2].uppercase()})"
+            }
+            val megaSuffix = Regex("^(.+?)\\s+Mega$", RegexOption.IGNORE_CASE).matchEntire(s)
+            if (megaSuffix != null) {
+                return "${megaSuffix.groupValues[1].trim()} (Mega)"
+            }
             val primalPrefix = Regex("^Primal\\s+(.+)$", RegexOption.IGNORE_CASE).matchEntire(s)
             if (primalPrefix != null) {
                 return "${primalPrefix.groupValues[1].trim()} (Primal)"
+            }
+            val primalSuffix = Regex("^(.+?)\\s+Primal$", RegexOption.IGNORE_CASE).matchEntire(s)
+            if (primalSuffix != null) {
+                return "${primalSuffix.groupValues[1].trim()} (Primal)"
             }
             return s
         }
@@ -26725,7 +26737,11 @@ class OverlayService : LifecycleService() {
         val hasManualFormSelection = manualFormOverrides[base.lowercase()]?.equals(cleanNoShadow, ignoreCase = true) == true
 
         val exactByName = if (isBareSpeciesQuery && variants.size > 1 && !hasManualFormSelection) {
-            null
+            if (base.equals("zygarde", ignoreCase = true) && getLeagueCpCapStatic(activeLeague) > 1500) {
+                allMeta.firstOrNull { it.speciesId.equals("zygarde_complete", ignoreCase = true) }
+            } else {
+                null
+            }
         } else {
             allMeta.find {
                 it.name.equals(name, ignoreCase = true) ||
