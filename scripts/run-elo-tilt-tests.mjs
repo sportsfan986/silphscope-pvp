@@ -1,0 +1,339 @@
+/**
+ * Parity & Behavioral Unit Test Suite (TypeScript) for Season ELO Trajectory,
+ * BMF Luck vs. WAE Skill, 2-Axis League/Format Plot Encoding & Tilt Detector.
+ */
+
+import fs from "node:fs";
+import path from "node:path";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+
+const require = createRequire(import.meta.url);
+const { build: rolldownBuild } = require("rolldown");
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const outEloBundle = path.join(repoRoot, ".tmp_elo_tilt_bundle.cjs");
+const outQualityBundle = path.join(repoRoot, ".tmp_battle_quality_bundle.cjs");
+
+await rolldownBuild({
+  input: path.join(repoRoot, "src", "data", "eloTiltAnalytics.ts"),
+  platform: "node",
+  logLevel: "silent",
+  output: { file: outEloBundle, format: "cjs" }
+});
+await rolldownBuild({
+  input: path.join(repoRoot, "src", "data", "battleQuality.ts"),
+  platform: "node",
+  logLevel: "silent",
+  output: { file: outQualityBundle, format: "cjs" }
+});
+
+function makeLog({
+  id,
+  ts,
+  league = "GREAT LEAGUE",
+  teamName = "Core GL",
+  userPokemon = ["Azumarill", "Clodsire", "Sableye"],
+  opponents = ["Lickitung", "Medicham", "Carbink"],
+  result = "WIN",
+  userElo = null,
+  bmf = 0.5,
+  execWae = 0.05,
+  durationSec = 140,
+  slot = null,
+  groupKey = null,
+  blunders = 0,
+  eligThrows = 4,
+  optThrows = 4
+}) {
+  return {
+    id,
+    timestampMs: ts,
+    league,
+    combatMode: "gbl",
+    presetId: `p-${teamName}`,
+    userTeamName: teamName,
+    userPokemon,
+    opponents,
+    result,
+    leadMatchup: "NEUTRAL",
+    bmfScore: bmf,
+    execWae,
+    battleDurationSec: durationSec,
+    userElo,
+    gblSetSlotIndex: slot,
+    gblSetGroupKey: groupKey,
+    quality: {
+      sLead: 500,
+      sBack: 500,
+      compositeM: 500,
+      bmfScore: bmf,
+      pPre: bmf,
+      bmfPercentage: Number((bmf * 100).toFixed(1)),
+      execWae,
+      pWin: bmf,
+      deltaQ: execWae,
+      weight: 1.0,
+      weightedResidual: execWae,
+      badgeLabel: result === "WIN" ? "Skill Win" : "Tough Loss",
+      badgeColor: "#4ade80",
+      badges: [],
+      contextualFlags: [],
+      flags: [],
+      isUnrevealedThird: false
+    },
+    coachAudit: {
+      schemaVer: 8,
+      moveTiming: {
+        grade: optThrows === eligThrows ? "S" : "B",
+        eligibleCount: eligThrows,
+        optimalCount: optThrows,
+        tacticalOverrideCount: 0,
+        avoidableTurnsLeaked: eligThrows - optThrows,
+        freeTurnsDenied: 0,
+        throws: []
+      },
+      winProbCurve: [],
+      inflections: Array.from({ length: blunders }, (_, idx) => ({
+        id: `inf-${id}-${idx}`,
+        tSec: 40 + idx * 10,
+        kind: "SHIELD",
+        verdict: "BLUNDER",
+        badge: "?!",
+        deltaFog: -0.22,
+        deltaHind: -0.22,
+        wActualFog: 0.3,
+        wActualHind: 0.3,
+        wAfterFog: 0.3,
+        wBestAltFog: 0.52,
+        actualSummary: "Shield blunder",
+        bestAltSummary: "Let tank"
+      }))
+    }
+  };
+}
+
+try {
+  const elo = require(outEloBundle);
+  const bq = require(outQualityBundle);
+
+  // 1. 2-Axis League Tier + Format Variant Classification (no CP suffixes)
+  const glOpen = elo.classifyLeagueFormat("GREAT LEAGUE (1500)");
+  assert.equal(glOpen.baseTier, "GREAT");
+  assert.equal(glOpen.variant, "OPEN");
+  assert.equal(glOpen.symbol, "●");
+  assert.equal(glOpen.leagueLabel, "GREAT LEAGUE");
+  assert.ok(!glOpen.leagueLabel.includes("1500"));
+
+  const mlMega = elo.classifyLeagueFormat("Mega Master League (10000)");
+  assert.equal(mlMega.baseTier, "MASTER");
+  assert.equal(mlMega.variant, "MEGA");
+  assert.equal(mlMega.symbol, "◆");
+
+  const fantasy = elo.classifyLeagueFormat("Fantasy Cup");
+  assert.equal(fantasy.baseTier, "GREAT");
+  assert.equal(fantasy.variant, "LIMITED");
+  assert.equal(fantasy.symbol, "▲");
+
+  // 2. Pre-R20 Unranked default Win% mode (0 ELO anchors -> zero fabricated ELO)
+  const baseDay = new Date("2026-11-20T12:00:00").getTime();
+  const unrankedLogs = Array.from({ length: 5 }, (_, i) =>
+    makeLog({
+      id: `u-${i}`,
+      ts: baseDay + i * 240_000,
+      result: i % 2 === 0 ? "WIN" : "LOSS",
+      userElo: null,
+      slot: i + 1,
+      groupKey: "2026-11-20"
+    })
+  );
+  const unrankedTraj = elo.buildEloTrajectorySeries(unrankedLogs, [], null);
+  assert.equal(unrankedTraj.hasVerifiedElo, false);
+  assert.equal(unrankedTraj.defaultChartMode, "winrate");
+  assert.equal(unrankedTraj.verifiedAnchorCount, 0);
+  assert.ok(unrankedTraj.points.every((p) => p.verifiedElo === null && p.estimatedElo === null));
+
+  // 3. Forward-only userElo -> post-set anchors + Bridge Interpolation + Pre-R20 Back-Project
+  const rankedLogs = [
+    // Set 1 (unranked pre-R20, 5 games, 4W-1L)
+    ...Array.from({ length: 5 }, (_, i) =>
+      makeLog({
+        id: `s1-${i}`,
+        ts: baseDay + i * 240_000,
+        league: "GREAT LEAGUE",
+        result: i === 2 ? "LOSS" : "WIN",
+        userElo: null,
+        slot: i + 1,
+        groupKey: "2026-11-20"
+      })
+    ),
+    // Set 2 (R20 revealed 2000 at start, goes 4W-1L -> 2045 in Mega ML)
+    ...Array.from({ length: 5 }, (_, i) =>
+      makeLog({
+        id: `s2-${i}`,
+        ts: baseDay + 3_600_000 + i * 240_000,
+        league: "MEGA MASTER LEAGUE",
+        teamName: "ML Mega Core",
+        userPokemon: ["Palkia (Origin)", "Gyarados (Mega)", "Zacian (Crowned)"],
+        result: i === 1 ? "LOSS" : "WIN",
+        userElo: 2000,
+        slot: i + 1,
+        groupKey: "2026-11-20"
+      })
+    ),
+    // Set 3 (Fantasy Cup, start 2045, 2 games so far -> live tail)
+    makeLog({
+      id: "s3-0",
+      ts: baseDay + 7_200_000,
+      league: "Fantasy Cup",
+      teamName: "Fantasy Steel",
+      userPokemon: ["Empoleon", "Weezing (Galarian)", "Azumarill"],
+      result: "WIN",
+      userElo: 2045,
+      slot: 1,
+      groupKey: "2026-11-20"
+    }),
+    makeLog({
+      id: "s3-1",
+      ts: baseDay + 7_440_000,
+      league: "Fantasy Cup",
+      teamName: "Fantasy Steel",
+      userPokemon: ["Empoleon", "Weezing (Galarian)", "Azumarill"],
+      result: "LOSS",
+      userElo: 2045,
+      slot: 2,
+      groupKey: "2026-11-20"
+    })
+  ];
+
+  // OFF by default: no estimated ticks, no pre-R20 back-projection
+  const trajDefault = elo.buildEloTrajectorySeries(rankedLogs, [], 2045, {
+    isCurrentSeasonScope: true,
+    showEstimatedTicks: false,
+    showPreR20BackProjection: false
+  });
+  assert.equal(trajDefault.hasVerifiedElo, true);
+  assert.equal(trajDefault.defaultChartMode, "elo");
+  assert.equal(trajDefault.hasPreR20UnrankedSegment, true);
+  assert.equal(trajDefault.firstVerifiedElo, 2000);
+  assert.equal(trajDefault.latestVerifiedElo, 2045);
+  assert.equal(trajDefault.netSeasonEloDelta, 45);
+  assert.equal(trajDefault.distinctFormatCount, 3);
+  assert.equal(trajDefault.rotationBands.length, 3);
+  assert.ok(trajDefault.points.every((p) => p.estimateKind === "NONE"));
+
+  // Check League Impact delta conservation (+45 ELO in Mega ML)
+  const mlImpact = trajDefault.leagueImpacts.find((r) => r.format.formatKey === "MEGA MASTER LEAGUE");
+  assert.ok(mlImpact && mlImpact.netEloDelta === 45, "Mega ML set delta should equal +45 ELO");
+
+  // ON: Bridge hits verified anchor exact & Pre-R20 stays clamped
+  const trajEst = elo.buildEloTrajectorySeries(rankedLogs, [], 2045, {
+    isCurrentSeasonScope: true,
+    showEstimatedTicks: true,
+    showPreR20BackProjection: true
+  });
+  const anchorPts = trajEst.points.filter((p) => p.verifiedElo !== null);
+  assert.ok(anchorPts.every((p) => p.estimatedElo === p.verifiedElo), "Bridge must hit verified anchors exact");
+  assert.ok(trajEst.points.some((p) => p.estimateKind === "BRIDGE"));
+  assert.ok(trajEst.points.some((p) => p.estimateKind === "LIVE_TAIL"));
+  assert.ok(trajEst.points.some((p) => p.estimateKind === "PRE_R20_BACKPROJ"));
+
+  // 4. BMF Luck vs. WAE Skill + Bad-Luck Anti-False-Tilt Guard
+  const badLuckLogs = Array.from({ length: 10 }, (_, i) =>
+    makeLog({
+      id: `bl-${i}`,
+      ts: baseDay + i * 300_000,
+      result: i < 3 ? "WIN" : "LOSS",
+      bmf: 0.36, // terrible matchmaking RNG
+      execWae: 0.09, // sharp execution
+      blunders: 0
+    })
+  );
+  const luckSeries = elo.buildLuckVsSkillSeries(badLuckLogs, [], "full", null, true);
+  assert.ok(luckSeries.finalLuckNet < 0, "Cumulative Luck BMF must be negative when BMF < 50%");
+  assert.ok(luckSeries.finalSkillWae > 0.6, "Cumulative Skill WAE must be positive");
+  assert.equal(luckSeries.rolling25Verdict.kind, "UNLUCKY_STRONG_PLAY");
+
+  const tiltReport = elo.computeEloTiltAnalyticsReport({
+    entries: badLuckLogs,
+    membershipTier: "vip"
+  });
+  assert.equal(tiltReport.fatigueAndTilt.momentum.recentStreakStatus, "BAD_LUCK_SHIELD");
+  assert.equal(tiltReport.fatigueAndTilt.setFatigueDetected, false);
+
+  // 5. Battle-end timestampMs - battleDurationSec requeue gap math
+  const gap1 = elo.computeBattleRequeueRestSec(
+    { timestampMs: 1_000_000 },
+    { timestampMs: 1_160_000, battleDurationSec: 130 }
+  );
+  assert.equal(gap1, 30, "160s gap minus 130s battle duration = 30s rapid requeue rest");
+  const gapInvalid = elo.computeBattleRequeueRestSec(
+    { timestampMs: 1_000_000 },
+    { timestampMs: 1_160_000, battleDurationSec: null }
+  );
+  assert.equal(gapInvalid, null);
+
+  // 6. Set Audit Calm Nudge (`BAD_LUCK_STAY_COURSE` vs `SET_FATIGUE`)
+  const badLuckSetAudit = bq.auditFiveBattleSet({
+    setId: "set-luck",
+    setNumberInDay: 2,
+    entries: badLuckLogs.slice(5, 10)
+  });
+  assert.equal(badLuckSetAudit.tiltOrLuckNudge?.kind, "BAD_LUCK_STAY_COURSE");
+
+  const rapidEntries = Array.from({ length: 5 }, (_, i) =>
+    makeLog({
+      id: `rap-${i}`,
+      ts: baseDay + i * 165_000,
+      result: i === 0 ? "WIN" : "LOSS",
+      bmf: 0.54,
+      execWae: -0.14,
+      blunders: 1,
+      eligThrows: 4,
+      optThrows: 2
+    })
+  );
+  const rapidSetAudit = bq.auditFiveBattleSet({
+    setId: "set-rapid",
+    setNumberInDay: 2,
+    entries: rapidEntries
+  });
+  assert.equal(rapidSetAudit.tiltOrLuckNudge?.kind, "RAPID_REQUEUE_TILT");
+
+  const fatigueEntries = Array.from({ length: 5 }, (_, i) =>
+    makeLog({
+      id: `fat-${i}`,
+      ts: baseDay + i * 240_000,
+      result: i === 0 ? "WIN" : "LOSS",
+      bmf: 0.54,
+      execWae: -0.14,
+      blunders: 1,
+      eligThrows: 4,
+      optThrows: 2
+    })
+  );
+  const fatigueSetAudit = bq.auditFiveBattleSet({
+    setId: "set-fatigue",
+    setNumberInDay: 5,
+    entries: fatigueEntries
+  });
+  assert.equal(fatigueSetAudit.tiltOrLuckNudge?.kind, "SET_FATIGUE");
+
+  // 7. 4-Tier Entitlements
+  assert.equal(elo.resolveEloTiltVisibility("free").canViewTeamMatrix, false);
+  assert.equal(elo.resolveEloTiltVisibility("supporter").canViewTeamMatrix, true);
+  assert.equal(elo.resolveEloTiltVisibility("supporter").canViewFatigueAndTilt, false);
+  assert.equal(elo.resolveEloTiltVisibility("pro").canViewFatigueAndTilt, true);
+  assert.equal(elo.resolveEloTiltVisibility("pro").canViewSetAuditTiltNudge, false);
+  assert.equal(elo.resolveEloTiltVisibility("vip").canViewSetAuditTiltNudge, true);
+
+  console.log("✅ ALL 7 ELO & TILT ANALYTICS TS PARITY TESTS PASSED!");
+} finally {
+  try {
+    fs.unlinkSync(outEloBundle);
+  } catch {}
+  try {
+    fs.unlinkSync(outQualityBundle);
+  } catch {}
+}

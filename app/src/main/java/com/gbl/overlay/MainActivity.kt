@@ -188,6 +188,20 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnRestoreMachThresholds: Button
     private lateinit var presetsContainer: LinearLayout
     private lateinit var battleLogContainer: LinearLayout
+    private var btnBattleSubtabLogs: Button? = null
+    private var btnBattleSubtabEloTilt: Button? = null
+    private var scrollBattleLogList: ScrollView? = null
+    private var scrollBattleLogEloTilt: ScrollView? = null
+    private var eloTiltContainer: LinearLayout? = null
+    private var selectedBattleLogSubTab: String = "logs"
+    private var eloChartMode: String = "auto" // "auto" | "elo" | "winrate"
+    private var eloShowEstTicks: Boolean = false
+    private var eloShowPreR20: Boolean = false
+    private var eloHighlightedFormatKey: String? = null
+    private var eloSelectedPointIdx: Int? = null
+    private var luckWindowLast25: Boolean = false
+    private var luckSelectedIdx: Int? = null
+    private var teamMatrixShowSmallSample: Boolean = false
     private lateinit var textBattleLogTotal: TextView
     private lateinit var textBattleLogLeague: TextView
     private lateinit var textBattleLogWinrate: TextView
@@ -1527,6 +1541,18 @@ class MainActivity : AppCompatActivity() {
             btnShareBattleLog.backgroundTintList = secondaryBtnTint
             btnShareBattleLog.setTextColor(secondaryBtnInk)
         }
+        val isEloSubtab = selectedBattleLogSubTab == "elo_tilt"
+        btnBattleSubtabLogs?.let {
+            it.backgroundTintList = if (!isEloSubtab) primaryBtnTint else surfaceBtnTint
+            it.setTextColor(if (!isEloSubtab) primaryBtnInk else theme.secondaryTextColor)
+        }
+        btnBattleSubtabEloTilt?.let {
+            it.backgroundTintList = if (isEloSubtab) primaryBtnTint else surfaceBtnTint
+            it.setTextColor(if (isEloSubtab) primaryBtnInk else theme.secondaryTextColor)
+        }
+        if (currentActivePage == "battle_log" && isEloSubtab) {
+            renderBattleLogPage()
+        }
 
         // Settings Page Buttons (Save Thresholds, Restore Defaults, 3 Sync Buttons, Sync PvPoke, Reparse, Tasker)
         isApplyingThemeBulkRefresh = true
@@ -1771,6 +1797,11 @@ class MainActivity : AppCompatActivity() {
         btnRestoreMachThresholds = findViewById(R.id.btn_restore_mach_thresholds)
         presetsContainer = findViewById(R.id.layout_presets_list)
         battleLogContainer = findViewById(R.id.layout_battle_log_list)
+        btnBattleSubtabLogs = findViewById(R.id.btn_battle_subtab_logs)
+        btnBattleSubtabEloTilt = findViewById(R.id.btn_battle_subtab_elo_tilt)
+        scrollBattleLogList = findViewById(R.id.scroll_battle_log_list)
+        scrollBattleLogEloTilt = findViewById(R.id.scroll_battle_log_elo_tilt)
+        eloTiltContainer = findViewById(R.id.layout_elo_tilt_container)
         textBattleLogTotal = findViewById(R.id.text_battle_log_total)
         textBattleLogLeague = findViewById(R.id.text_battle_log_league)
         textBattleLogWinrate = findViewById(R.id.text_battle_log_winrate)
@@ -2067,6 +2098,18 @@ class MainActivity : AppCompatActivity() {
                 selectedBattleLogIds.clear()
             }
             renderBattleLogPage()
+        }
+        btnBattleSubtabLogs?.setOnClickListener {
+            if (selectedBattleLogSubTab != "logs") {
+                selectedBattleLogSubTab = "logs"
+                renderBattleLogPage()
+            }
+        }
+        btnBattleSubtabEloTilt?.setOnClickListener {
+            if (selectedBattleLogSubTab != "elo_tilt") {
+                selectedBattleLogSubTab = "elo_tilt"
+                renderBattleLogPage()
+            }
         }
 
         btnNavTeams.setOnClickListener { switchMainPage("teams") }
@@ -10074,6 +10117,30 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        val activeTheme = getActiveAppTheme()
+        val isEloSubtab = selectedBattleLogSubTab == "elo_tilt"
+        val primaryInk = contrastingInkColor(activeTheme.accentColor)
+        btnBattleSubtabLogs?.let {
+            it.backgroundTintList = android.content.res.ColorStateList.valueOf(
+                if (!isEloSubtab) activeTheme.accentColor else activeTheme.surfaceColor
+            )
+            it.setTextColor(if (!isEloSubtab) primaryInk else activeTheme.secondaryTextColor)
+        }
+        btnBattleSubtabEloTilt?.let {
+            it.backgroundTintList = android.content.res.ColorStateList.valueOf(
+                if (isEloSubtab) activeTheme.accentColor else activeTheme.surfaceColor
+            )
+            it.setTextColor(if (isEloSubtab) primaryInk else activeTheme.secondaryTextColor)
+        }
+        scrollBattleLogList?.visibility = if (isEloSubtab) android.view.View.GONE else android.view.View.VISIBLE
+        scrollBattleLogEloTilt?.visibility = if (isEloSubtab) android.view.View.VISIBLE else android.view.View.GONE
+
+        val effReplayTier = OverlayService.getEffectiveReplayTierStatic(prefs)
+        if (isEloSubtab) {
+            renderEloTiltDashboard(filtered, presets, effReplayTier, activeTheme)
+            return
+        }
+
         battleLogContainer.removeAllViews()
         val density = resources.displayMetrics.density
         if (filtered.isEmpty()) {
@@ -10110,7 +10177,6 @@ class MainActivity : AppCompatActivity() {
         val timeFmt = java.text.SimpleDateFormat("h:mm a", java.util.Locale.US)
         val groupedByDay = filtered.groupBy { dayFmt.format(java.util.Date(it.timestampMs)) }
 
-        val activeTheme = getActiveAppTheme()
         val hasWatermark = prefs.getBoolean(OverlayService.PREFS_KEY_SHOW_THEME_WATERMARK, true) && activeTheme.emblemDrawableRes != null
         val vaultMapForCards = OverlayService.loadReplayVaultMapStatic(prefs, gson)
         val presetSlotsLookup: Map<String, List<OverlayService.TeamMember>> = presets.associate { p ->
@@ -10156,7 +10222,6 @@ class MainActivity : AppCompatActivity() {
             aiTimelineLookup = emptyMap(),
             teamSlotsLookup = presetSlotsLookup
         )
-        val effReplayTier = OverlayService.getEffectiveReplayTierStatic(prefs)
         val nowRenderMs = System.currentTimeMillis()
 
         // Multi-Select Battle Log Reassignment Toolbar (inline top Select button toggles action bar)
@@ -10463,6 +10528,30 @@ class MainActivity : AppCompatActivity() {
                                         cornerRadius = 5f * density
                                         setColor(0xFF172554.toInt())
                                         setStroke((1f * density).toInt().coerceAtLeast(1), 0x4DFACC15)
+                                    }
+                                    layoutParams = LinearLayout.LayoutParams(
+                                        LinearLayout.LayoutParams.MATCH_PARENT,
+                                        LinearLayout.LayoutParams.WRAP_CONTENT
+                                    ).apply {
+                                        topMargin = (3 * density).toInt()
+                                        bottomMargin = (2 * density).toInt()
+                                    }
+                                })
+                            }
+                            rep.tiltOrLuckNudge?.let { nudge ->
+                                val isLuck = nudge.kind == "BAD_LUCK_STAY_COURSE"
+                                setCard.addView(TextView(this).apply {
+                                    text = "${nudge.badge}: ${nudge.message}"
+                                    setTextColor(if (isLuck) 0xFFA7F3D0.toInt() else 0xFFFDE68A.toInt())
+                                    textSize = 9.5f
+                                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                                    val npH = (7 * density).toInt()
+                                    val npV = (4 * density).toInt()
+                                    setPadding(npH, npV, npH, npV)
+                                    background = android.graphics.drawable.GradientDrawable().apply {
+                                        cornerRadius = 5f * density
+                                        setColor(if (isLuck) 0x2210B981 else 0x22F59E0B)
+                                        setStroke((1f * density).toInt().coerceAtLeast(1), if (isLuck) 0x6634D399 else 0x66FBBF24)
                                     }
                                     layoutParams = LinearLayout.LayoutParams(
                                         LinearLayout.LayoutParams.MATCH_PARENT,
@@ -11070,6 +11159,578 @@ class MainActivity : AppCompatActivity() {
         }
         applyCurrentAppThemeToSubtree(battleLogContainer)
         scheduleBackgroundCoachAuditBackfill(filtered, presetSlotsLookup)
+    }
+
+    private fun showProAnalyticsGateDialog(title: String, message: String) {
+        val useIntroPromo = OverlayService.isSeasonPassIntroPromoEligibleStatic(prefs)
+        val proUrl = if (useIntroPromo) OverlayService.STRIPE_URL_PRO_INTRO else OverlayService.STRIPE_URL_PRO_SEASON
+        val priceTag = if (useIntroPromo) "$3 First-Season Intro" else "$6 GBL Season Pass"
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMessage(message)
+            .setPositiveButton("🏆 Unlock Legend Pro ($priceTag)") { _, _ ->
+                openCheckoutUrl(proUrl)
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun renderEloTiltDashboard(
+        filtered: List<BattleLogEntry>,
+        presets: List<TeamPreset>,
+        effReplayTier: String,
+        theme: AppThemePalette
+    ) {
+        val container = eloTiltContainer ?: return
+        container.removeAllViews()
+        val density = resources.displayMetrics.density
+        val isLight = theme.isLight
+        val posCol = if (isLight) 0xFF047857.toInt() else 0xFF34D399.toInt()
+        val negCol = if (isLight) 0xFFBE123C.toInt() else 0xFFFB7185.toInt()
+        val warnCol = if (isLight) 0xFFB45309.toInt() else 0xFFFBBF24.toInt()
+        val infoCol = if (isLight) 0xFF0369A1.toInt() else 0xFF38BDF8.toInt()
+        val primaryInk = contrastingInkColor(theme.accentColor)
+        val filteredById: Map<String, BattleLogEntry> = filtered.associateBy { it.id }
+
+        fun makeCard(strokeColor: Int = withAlpha(theme.secondaryTextColor, 65)): LinearLayout =
+            LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = 10f * density
+                    setColor(theme.surfaceColor)
+                    setStroke((1f * density).toInt().coerceAtLeast(1), strokeColor)
+                }
+                val p = (11 * density).toInt()
+                setPadding(p, p, p, p)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = (10 * density).toInt() }
+            }
+
+        fun makeToggleChip(label: String, active: Boolean, activeBg: Int = theme.accentColor, onClick: () -> Unit): TextView =
+            TextView(this).apply {
+                text = label
+                textSize = 10f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setTextColor(if (active) contrastingInkColor(activeBg) else theme.secondaryTextColor)
+                val pH = (9 * density).toInt()
+                val pV = (5 * density).toInt()
+                setPadding(pH, pV, pH, pV)
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = 7f * density
+                    setColor(if (active) activeBg else theme.innerCardColor)
+                    setStroke((1f * density).toInt().coerceAtLeast(1), if (active) activeBg else withAlpha(theme.secondaryTextColor, 70))
+                }
+                setOnClickListener { onClick() }
+            }
+
+        if (filtered.isEmpty()) {
+            val emptyCard = makeCard()
+            emptyCard.addView(TextView(this).apply {
+                text = "📈 No Battles in Selected Filter"
+                setTextColor(theme.primaryTextColor)
+                textSize = 13f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+            })
+            emptyCard.addView(TextView(this).apply {
+                text = "Adjust League, Team, or Season filters above — or log battles with the overlay — to view your ELO Trajectory, BMF Luck vs. WAE Skill, and Tilt diagnostics."
+                setTextColor(theme.secondaryTextColor)
+                textSize = 11f
+                setPadding(0, (4 * density).toInt(), 0, 0)
+            })
+            container.addView(emptyCard)
+            return
+        }
+
+        val isCurrentSeasonScope = selectedLogTimeframeFilter in setOf("DAY", "YESTERDAY", "WEEK", "CURRENT_SEASON")
+        val isPastSeasonReq = selectedLogTimeframeFilter in setOf("PREVIOUS_SEASON", "ALL_TIME")
+        val curElo = OverlayService.getCurrentUserEloStatic(prefs)
+        val combatModeStr = if (isShow6CombatMode()) "show6" else "gbl"
+
+        val report = EloTiltAnalyticsEngine.computeReport(
+            entries = filtered,
+            presets = presets,
+            currentUserElo = curElo,
+            membershipTier = effReplayTier,
+            combatMode = combatModeStr,
+            isCurrentSeasonScope = isCurrentSeasonScope,
+            showEstimatedTicks = eloShowEstTicks,
+            showPreR20BackProjection = eloShowPreR20,
+            qualityResolver = { entry -> resolveEntryQuality(entry, presets) }
+        )
+        val vis = report.visibility
+        val traj = report.trajectory
+        val effectiveChartMode = when {
+            eloChartMode == "elo" && traj.hasVerifiedElo -> "elo"
+            eloChartMode == "winrate" -> "winrate"
+            else -> traj.defaultChartMode
+        }
+
+        if (!vis.canViewPastSeasons && isPastSeasonReq) {
+            val (currSeason, _) = getCurrentAndPreviousSeason()
+            val noticeCard = makeCard(warnCol)
+            noticeCard.addView(TextView(this).apply {
+                text = "🔒 Free Season Window (${currSeason.name} +14d)"
+                setTextColor(warnCol)
+                textSize = 11.5f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+            })
+            noticeCard.addView(TextView(this).apply {
+                text = "Past Seasons & All-Time ELO History unlock permanently in Lifetime Supporter (\$2). Tap here to upgrade."
+                setTextColor(theme.primaryTextColor)
+                textSize = 10.5f
+                setPadding(0, (2 * density).toInt(), 0, 0)
+                setOnClickListener {
+                    showSupporterFeatureGateDialog(
+                        "🏅 Lifetime Supporter (\$2)",
+                        "Unlock Past Season ELO History and the Team Attribution Matrix permanently for \$2 one-time!"
+                    )
+                }
+            })
+            container.addView(noticeCard)
+        }
+
+        // =====================================================================
+        // CARD 1: SEASON ELO / WIN% TRAJECTORY (2-AXIS LEAGUE + FORMAT)
+        // =====================================================================
+        val trajCard = makeCard()
+        val deltaTxt = traj.netSeasonEloDelta?.let { d ->
+            " · ${if (d >= 0) "+$d" else "$d"} ELO" + (traj.peakVerifiedElo?.let { " (Peak $it)" } ?: "")
+        } ?: ""
+        trajCard.addView(TextView(this).apply {
+            text = if (effectiveChartMode == "elo") "📈 Season ELO Trajectory$deltaTxt" else "📈 Filtered Win% Trajectory"
+            setTextColor(theme.primaryTextColor)
+            textSize = 13f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        })
+        trajCard.addView(TextView(this).apply {
+            text = if (!traj.hasVerifiedElo) {
+                "Unranked (< R20) — plotting honest cumulative Win% until ELO unlock • ● Open · ◆ Mega · ▲ Limited"
+            } else {
+                "Color = Base League (GL Blue · UL Gold · ML Purple) • Shape = ● Open · ◆ Mega · ▲ Limited Cup"
+            }
+            setTextColor(theme.secondaryTextColor)
+            textSize = 10f
+            setPadding(0, (2 * density).toInt(), 0, (6 * density).toInt())
+        })
+
+        val ctrlChips = WrapChipGroup(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (6 * density).toInt() }
+        }
+        if (traj.hasVerifiedElo) {
+            ctrlChips.addView(makeToggleChip("🎯 ELO", effectiveChartMode == "elo") {
+                eloChartMode = "elo"; renderBattleLogPage()
+            })
+            ctrlChips.addView(makeToggleChip("📊 Win%", effectiveChartMode == "winrate") {
+                eloChartMode = "winrate"; renderBattleLogPage()
+            })
+            if (effectiveChartMode == "elo") {
+                ctrlChips.addView(makeToggleChip(if (eloShowEstTicks) "☑ Est. Ticks" else "☐ Est. Ticks", eloShowEstTicks, infoCol) {
+                    eloShowEstTicks = !eloShowEstTicks; renderBattleLogPage()
+                })
+                if (traj.hasPreR20UnrankedSegment) {
+                    ctrlChips.addView(makeToggleChip(if (eloShowPreR20) "☑ Pre-R20 Est" else "☐ Pre-R20 Est", eloShowPreR20, warnCol) {
+                        eloShowPreR20 = !eloShowPreR20; renderBattleLogPage()
+                    })
+                }
+            }
+            trajCard.addView(ctrlChips)
+        }
+
+        val defaultPtIdx = traj.points.indices.reversed().firstOrNull { idx ->
+            val p = traj.points[idx]
+            if (effectiveChartMode == "winrate") p.cumWinPct != null else p.verifiedElo != null || (eloShowEstTicks && p.estimatedElo != null)
+        } ?: (traj.points.size - 1).coerceAtLeast(0)
+        val activeSelIdx = eloSelectedPointIdx?.takeIf { it in traj.points.indices } ?: defaultPtIdx
+
+        val tooltipBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 7f * density
+                setColor(theme.innerCardColor)
+                setStroke((1f * density).toInt().coerceAtLeast(1), withAlpha(theme.secondaryTextColor, 60))
+            }
+            val tp = (8 * density).toInt()
+            setPadding(tp, tp, tp, tp)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = (6 * density).toInt() }
+        }
+
+        fun updateTrajTooltip(ptIdx: Int) {
+            tooltipBox.removeAllViews()
+            val pt = traj.points.getOrNull(ptIdx) ?: return
+            val fmtCol = if (isLight) pt.format.colorLight else pt.format.colorDark
+            val dtStr = java.text.SimpleDateFormat("MMM d, h:mm a", java.util.Locale.US).format(java.util.Date(pt.timestampMs))
+            val eloStr = when {
+                pt.verifiedElo != null -> {
+                    val d = pt.eloDeltaFromPrevAnchor?.let { " (${if (it >= 0) "+$it" else "$it"})" } ?: ""
+                    "ELO ${pt.verifiedElo}$d"
+                }
+                pt.estimatedElo != null && pt.estimateKind != "NONE" -> "~${pt.estimatedElo} Est."
+                else -> pt.cumWinPct?.let { "$it% WR" } ?: ""
+            }
+            tooltipBox.addView(TextView(this).apply {
+                text = "${pt.format.symbol} ${pt.format.leagueLabel} • $dtStr • $eloStr"
+                setTextColor(fmtCol)
+                textSize = 10.5f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+            })
+            val bmfTxt = pt.avgBmfPct?.let { " · BMF $it%" } ?: ""
+            val waeTxt = pt.cumWae?.let { " · Cum WAE ${if (it >= 0) "+" else ""}$it" } ?: ""
+            val mixTxt = if (pt.isMixedLeagueSet && !pt.leagueMixSummary.isNullOrBlank()) " · Mix: ${pt.leagueMixSummary}" else ""
+            tooltipBox.addView(TextView(this).apply {
+                text = "${pt.teamName} (${pt.setRecordLabel ?: ""})$bmfTxt$waeTxt$mixTxt"
+                setTextColor(theme.primaryTextColor)
+                textSize = 10f
+                setPadding(0, (2 * density).toInt(), 0, 0)
+            })
+            val bId = pt.battleId
+            val targetEntry = if (bId != null) filteredById[bId] else null
+            if (targetEntry != null) {
+                tooltipBox.addView(TextView(this).apply {
+                    text = "🔍 Tap to Open Replay"
+                    setTextColor(infoCol)
+                    textSize = 10f
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    setPadding(0, (4 * density).toInt(), 0, 0)
+                    setOnClickListener { showInteractiveBattleReplayDialog(targetEntry) }
+                })
+            }
+        }
+
+        val trajCanvas = EloTrajectoryCanvasView(this).apply {
+            themePalette = theme
+            series = traj
+            chartMode = effectiveChartMode
+            showEstimatedTicks = eloShowEstTicks
+            showPreR20BackProjection = eloShowPreR20
+            highlightedFormatKey = eloHighlightedFormatKey
+            selectedPointIndex = activeSelIdx
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                (205 * density).toInt()
+            )
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 8f * density
+                setColor(theme.innerCardColor)
+            }
+            onPointSelected = { idx ->
+                eloSelectedPointIdx = idx
+                updateTrajTooltip(idx)
+            }
+        }
+        trajCard.addView(trajCanvas)
+
+        if (traj.leagueImpacts.isNotEmpty()) {
+            val impactChips = WrapChipGroup(this).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = (6 * density).toInt() }
+            }
+            for (imp in traj.leagueImpacts) {
+                val col = if (isLight) imp.format.colorLight else imp.format.colorDark
+                val isHl = eloHighlightedFormatKey == imp.format.formatKey
+                val eDelta = imp.netEloDelta?.let { " ${if (it >= 0) "+$it" else "$it"}" } ?: ""
+                impactChips.addView(makeToggleChip(
+                    "${imp.format.symbol} ${imp.format.shortLabel}$eDelta (${imp.winPct}%)",
+                    isHl,
+                    col
+                ) {
+                    eloHighlightedFormatKey = if (eloHighlightedFormatKey == imp.format.formatKey) null else imp.format.formatKey
+                    renderBattleLogPage()
+                })
+            }
+            trajCard.addView(impactChips)
+        }
+
+        updateTrajTooltip(activeSelIdx)
+        trajCard.addView(tooltipBox)
+        container.addView(trajCard)
+
+        // =====================================================================
+        // CARD 2: CUMULATIVE BMF LUCK VS. WAE SKILL DECOMPOSITION
+        // =====================================================================
+        val luckCard = makeCard()
+        luckCard.addView(TextView(this).apply {
+            text = "⚖️ Matchmaking Luck (BMF) vs. Execution Skill (WAE)"
+            setTextColor(theme.primaryTextColor)
+            textSize = 13f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        })
+        val luckToggleRow = WrapChipGroup(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = (4 * density).toInt()
+                bottomMargin = (6 * density).toInt()
+            }
+        }
+        luckToggleRow.addView(makeToggleChip("Full Scope", !luckWindowLast25) {
+            luckWindowLast25 = false; luckSelectedIdx = null; renderBattleLogPage()
+        })
+        luckToggleRow.addView(makeToggleChip("Last 25 Battles", luckWindowLast25) {
+            luckWindowLast25 = true; luckSelectedIdx = null; renderBattleLogPage()
+        })
+        luckCard.addView(luckToggleRow)
+
+        val activeLuck = if (luckWindowLast25) report.luckVsSkillLast25 else report.luckVsSkillFull
+        val verdict = activeLuck.rolling25Verdict
+        val vCol = when (verdict.kind) {
+            "UNLUCKY_STRONG_PLAY", "SKILL_SURGE" -> posCol
+            "LUCKY_SLOPPY_PLAY", "EXECUTION_DIP" -> warnCol
+            else -> infoCol
+        }
+        luckCard.addView(TextView(this).apply {
+            text = "${verdict.headline}\n${verdict.detail}"
+            setTextColor(theme.primaryTextColor)
+            textSize = 10.5f
+            val vp = (8 * density).toInt()
+            setPadding(vp, vp, vp, vp)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 7f * density
+                setColor(theme.innerCardColor)
+                setStroke((1f * density).toInt().coerceAtLeast(1), vCol)
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (6 * density).toInt() }
+        })
+
+        if (activeLuck.points.isNotEmpty()) {
+            val lReadout = TextView(this).apply {
+                textSize = 10f
+                setTextColor(theme.secondaryTextColor)
+                setPadding(0, (5 * density).toInt(), 0, 0)
+            }
+            fun updateLuckReadout(idx: Int) {
+                val lp = activeLuck.points.getOrNull(idx) ?: return
+                val wPct = String.format(java.util.Locale.US, "%.1f", lp.execWae * 100.0)
+                lReadout.text = "#${lp.index} (${lp.result}) · ${lp.teamName} · BMF ${lp.bmfPct}% · WAE ${if (lp.execWae >= 0) "+" else ""}$wPct% (Tap to inspect)"
+                lReadout.setOnClickListener {
+                    filteredById[lp.battleId]?.let { showInteractiveBattleReplayDialog(it) }
+                }
+            }
+            val defLIdx = luckSelectedIdx?.takeIf { it in activeLuck.points.indices } ?: (activeLuck.points.size - 1)
+            val luckCanvas = LuckVsSkillCanvasView(this).apply {
+                themePalette = theme
+                series = activeLuck
+                selectedIndex = defLIdx
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    (175 * density).toInt()
+                )
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = 8f * density
+                    setColor(theme.innerCardColor)
+                }
+                onPointSelected = { idx ->
+                    luckSelectedIdx = idx
+                    updateLuckReadout(idx)
+                }
+            }
+            luckCard.addView(TextView(this).apply {
+                text = "━━ Actual: ${if (activeLuck.finalActualNet >= 0) "+" else ""}${activeLuck.finalActualNet}W   ┄┄ Luck (BMF): ${if (activeLuck.finalLuckNet >= 0) "+" else ""}${activeLuck.finalLuckNet}W   ━━ Skill (WAE): ${if (activeLuck.finalSkillWae >= 0) "+" else ""}${activeLuck.finalSkillWae}W"
+                setTextColor(theme.secondaryTextColor)
+                textSize = 9.5f
+                setPadding(0, 0, 0, (4 * density).toInt())
+            })
+            luckCard.addView(luckCanvas)
+            updateLuckReadout(defLIdx)
+            luckCard.addView(lReadout)
+        }
+        container.addView(luckCard)
+
+        // =====================================================================
+        // CARD 3: TEAM ATTRIBUTION MATRIX (SUPPORTER+ GATE)
+        // =====================================================================
+        val teamCard = makeCard()
+        teamCard.addView(TextView(this).apply {
+            text = "🧩 Team Attribution Matrix"
+            setTextColor(theme.primaryTextColor)
+            textSize = 13f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        })
+        if (!vis.canViewTeamMatrix) {
+            teamCard.addView(TextView(this).apply {
+                text = "🔒 ${report.teamMatrix.size} team(s) tracked. Unlock per-team Avg BMF%, Execution WAE, Timing Grade & Net ELO Δ in Lifetime Supporter (\$2 one-time) or Legend Pro/VIP."
+                setTextColor(theme.secondaryTextColor)
+                textSize = 10.5f
+                setPadding(0, (4 * density).toInt(), 0, (6 * density).toInt())
+            })
+            teamCard.addView(Button(this).apply {
+                text = "🏅 Unlock Team Matrix (\$2 Supporter)"
+                textSize = 10.5f
+                isAllCaps = false
+                backgroundTintList = android.content.res.ColorStateList.valueOf(theme.secondaryAccentColor)
+                setTextColor(contrastingInkColor(theme.secondaryAccentColor))
+                setOnClickListener {
+                    showSupporterFeatureGateDialog(
+                        "🏅 Lifetime Supporter (\$2)",
+                        "Unlock the Team Attribution Matrix & Past Season ELO History permanently for \$2 one-time!"
+                    )
+                }
+            })
+        } else {
+            if (report.teamMatrix.any { it.games < 5 }) {
+                teamCard.addView(makeToggleChip(
+                    if (teamMatrixShowSmallSample) "☑ Show <5 game teams" else "☐ Show <5 game teams",
+                    teamMatrixShowSmallSample
+                ) {
+                    teamMatrixShowSmallSample = !teamMatrixShowSmallSample
+                    renderBattleLogPage()
+                }.apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = (4 * density).toInt(); bottomMargin = (6 * density).toInt() }
+                })
+            }
+            val rows = if (teamMatrixShowSmallSample) report.teamMatrix else report.teamMatrix.filter { it.games >= 5 }.ifEmpty { report.teamMatrix }
+            for (r in rows) {
+                val rowBox = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        cornerRadius = 7f * density
+                        setColor(theme.innerCardColor)
+                    }
+                    val rp = (8 * density).toInt()
+                    setPadding(rp, rp, rp, rp)
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = (5 * density).toInt() }
+                }
+                val bmfS = r.avgBmfPct?.let { "${it}%" } ?: "—"
+                val waeS = r.avgWaePct?.let { "${if (it >= 0) "+" else ""}$it%" } ?: "—"
+                val eloS = r.netEloDelta?.let { " · ELO ${if (it >= 0) "+$it" else "$it"}" } ?: ""
+                rowBox.addView(TextView(this).apply {
+                    text = "${r.primaryFormat.symbol} ${r.teamName} • ${r.tagLabel}"
+                    setTextColor(theme.primaryTextColor)
+                    textSize = 11f
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                })
+                rowBox.addView(TextView(this).apply {
+                    text = "${r.wins}W-${r.losses}L (${r.winPct}%) · BMF $bmfS · WAE $waeS · Tim ${r.timingGrade}$eloS"
+                    setTextColor(theme.secondaryTextColor)
+                    textSize = 10f
+                })
+                teamCard.addView(rowBox)
+            }
+        }
+        container.addView(teamCard)
+
+        // =====================================================================
+        // CARD 4: SET FATIGUE, TIME-OF-DAY HEATMAP & TILT DETECTOR (PRO/VIP)
+        // =====================================================================
+        val tiltCard = makeCard()
+        tiltCard.addView(TextView(this).apply {
+            text = "🔋 Set #1–#5+ Fatigue, Time-of-Day & Tilt Detector"
+            setTextColor(theme.primaryTextColor)
+            textSize = 13f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        })
+        if (!vis.canViewFatigueAndTilt) {
+            tiltCard.addView(TextView(this).apply {
+                text = "🔒 Unlock Set-of-Day fatigue splits, local Time-of-Day heatmaps, and rapid post-loss requeue diagnostics in Legend Pro (\$3/\$6) or VIP / Coach."
+                setTextColor(theme.secondaryTextColor)
+                textSize = 10.5f
+                setPadding(0, (4 * density).toInt(), 0, (6 * density).toInt())
+            })
+            tiltCard.addView(Button(this).apply {
+                text = "🏆 Unlock Tilt Detector (Legend Pro)"
+                textSize = 10.5f
+                isAllCaps = false
+                backgroundTintList = android.content.res.ColorStateList.valueOf(theme.accentColor)
+                setTextColor(primaryInk)
+                setOnClickListener {
+                    showProAnalyticsGateDialog(
+                        "🏆 Legend Pro Required",
+                        "Unlock Daily Set #1–#5 Fatigue, Time-of-Day Heatmaps & Calm Tilt Detector in Legend Pro (\$3 First-Season Intro / \$6 Season Pass) or VIP / Coach!"
+                    )
+                }
+            })
+        } else {
+            val diag = report.fatigueAndTilt
+            for (c in diag.callouts) {
+                val cCol = when (c.severity) {
+                    "positive" -> posCol
+                    "caution" -> warnCol
+                    else -> infoCol
+                }
+                tiltCard.addView(TextView(this).apply {
+                    text = "${c.badge}\n${c.message}"
+                    setTextColor(theme.primaryTextColor)
+                    textSize = 10.5f
+                    val cp = (8 * density).toInt()
+                    setPadding(cp, cp, cp, cp)
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        cornerRadius = 7f * density
+                        setColor(theme.innerCardColor)
+                        setStroke((1f * density).toInt().coerceAtLeast(1), cCol)
+                    }
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = (5 * density).toInt() }
+                })
+            }
+
+            tiltCard.addView(TextView(this).apply {
+                text = "Set-of-Day Breakdown (Local Time):"
+                setTextColor(theme.secondaryTextColor)
+                textSize = 10.5f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setPadding(0, (8 * density).toInt(), 0, (3 * density).toInt())
+            })
+            for (sb in diag.setBuckets) {
+                val wr = sb.winPct?.let { "$it% WR" } ?: "—"
+                val wae = sb.avgWaePct?.let { "${if (it >= 0) "+" else ""}$it% WAE" } ?: "—"
+                val bmf = sb.avgBmfPct?.let { "${it}% BMF" } ?: "—"
+                val low = if (sb.lowSample && sb.battlesCount > 0) " · low n" else ""
+                tiltCard.addView(TextView(this).apply {
+                    text = "${sb.label} (n=${sb.battlesCount}): $wr · $wae · $bmf$low"
+                    setTextColor(if (sb.lowSample) theme.secondaryTextColor else theme.primaryTextColor)
+                    textSize = 10f
+                })
+            }
+
+            tiltCard.addView(TextView(this).apply {
+                text = "Time-of-Day & Post-Loss Momentum:"
+                setTextColor(theme.secondaryTextColor)
+                textSize = 10.5f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setPadding(0, (8 * density).toInt(), 0, (3 * density).toInt())
+            })
+            for (tb in diag.timeBuckets) {
+                val wr = tb.winPct?.let { "$it% WR" } ?: "—"
+                val wae = tb.avgWaePct?.let { "${if (it >= 0) "+" else ""}$it% WAE" } ?: "—"
+                tiltCard.addView(TextView(this).apply {
+                    text = "${tb.icon} ${tb.label} (${tb.rangeLabel}, n=${tb.battlesCount}): $wr · $wae"
+                    setTextColor(if (tb.lowSample) theme.secondaryTextColor else theme.primaryTextColor)
+                    textSize = 10f
+                })
+            }
+            val mom = diag.momentum
+            val rWae = mom.postLossRapid.avgWaePct?.let { "${if (it >= 0) "+" else ""}$it%" } ?: "—"
+            val pWae = mom.postLossPaced.avgWaePct?.let { "${if (it >= 0) "+" else ""}$it%" } ?: "—"
+            val hWae = mom.holeRecovery02.avgWaePct?.let { "${if (it >= 0) "+" else ""}$it%" } ?: "—"
+            tiltCard.addView(TextView(this).apply {
+                text = "⏱️ Rapid Requeue (<45s, n=${mom.postLossRapid.battlesCount}): $rWae WAE  |  🧘 Paced (n=${mom.postLossPaced.battlesCount}): $pWae WAE\n🕳️ 0-2 Hole Recovery (n=${mom.holeRecovery02.battlesCount}): ${mom.holeRecovery02.winPct?.let { "$it% WR" } ?: "—"} · $hWae WAE"
+                setTextColor(theme.primaryTextColor)
+                textSize = 10f
+                setPadding(0, (5 * density).toInt(), 0, 0)
+            })
+        }
+        container.addView(tiltCard)
     }
 
     private fun dropOnlyAiTelemetryForBattle(entry: BattleLogEntry) {

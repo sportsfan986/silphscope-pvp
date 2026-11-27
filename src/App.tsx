@@ -148,6 +148,7 @@ import {
   getStoredGoBattleLogSnapshotsWeb
 } from './data/gblData';
 import { PokemonSprite } from './components/PokemonSprite';
+import { EloTiltDashboard } from './components/EloTiltDashboard';
 import { MegaMetaText } from './components/MegaBadge';
 import {
   type CoachModelStatusInfo,
@@ -1952,6 +1953,7 @@ export default function App() {
   const [logFilterLeague, setLogFilterLeague] = useState<string>('ALL LEAGUES');
   const [logFilterTeamId, setLogFilterTeamId] = useState<string>('ALL TEAMS');
   const [logFilterTimeframe, setLogFilterTimeframe] = useState<'DAY' | 'YESTERDAY' | 'WEEK' | 'CURRENT_SEASON' | 'PREVIOUS_SEASON' | 'ALL'>('ALL');
+  const [battleLogSubTab, setBattleLogSubTab] = useState<'logs' | 'elo_tilt'>('logs');
   const [exportPromptAction, setExportPromptAction] = useState<'COPY' | 'SHARE' | null>(null);
   const [editingLogEntry, setEditingLogEntry] = useState<WebBattleLogEntry | null>(null);
   const [replayLogEntry, setReplayLogEntry] = useState<WebBattleLogEntry | null>(null);
@@ -11812,6 +11814,37 @@ export default function App() {
                 </div>
               </div>
 
+              {/* Battle Log Subtab Switcher (Logs & Replays | Season ELO & Tilt) */}
+              <div
+                className="inline-flex items-center gap-1.5 p-1 rounded-2xl border shadow-md"
+                style={{ backgroundColor: activeTheme.cardHex, borderColor: activeTheme.borderHex }}
+              >
+                <button
+                  type="button"
+                  onClick={() => setBattleLogSubTab('logs')}
+                  className="px-3.5 py-1.5 rounded-xl text-xs font-extrabold transition cursor-pointer"
+                  style={
+                    battleLogSubTab === 'logs'
+                      ? { backgroundColor: activeTheme.accentHex, color: activeTheme.ctaTextHex }
+                      : { color: activeTheme.textSecondaryHex }
+                  }
+                >
+                  📜 Logs &amp; Replays
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBattleLogSubTab('elo_tilt')}
+                  className="px-3.5 py-1.5 rounded-xl text-xs font-extrabold transition cursor-pointer"
+                  style={
+                    battleLogSubTab === 'elo_tilt'
+                      ? { backgroundColor: activeTheme.accentHex, color: activeTheme.ctaTextHex }
+                      : { color: activeTheme.textSecondaryHex }
+                  }
+                >
+                  📈 ELO &amp; Tilt
+                </button>
+              </div>
+
               {/* Filter & Export Controls Card (2-Tier CP Range -> Cup / Format Filter) */}
               <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-xl space-y-3">
                 <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
@@ -12408,7 +12441,38 @@ export default function App() {
                 );
               })()}
 
-              {/* Battle Log List Container */}
+              {battleLogSubTab === 'elo_tilt' ? (
+                <EloTiltDashboard
+                  filteredLogs={filteredLogs}
+                  allModeLogs={battleLogs}
+                  presets={presets}
+                  currentUserElo={currentUserElo}
+                  activeTheme={activeTheme}
+                  webMembershipTier={webMembershipTier}
+                  appCombatMode={appCombatMode}
+                  logFilterTimeframe={logFilterTimeframe}
+                  currentSeasonName={currentSeason.name}
+                  onJumpToBattle={(battleId) => {
+                    const target =
+                      filteredLogs.find((e) => e.id === battleId) ||
+                      battleLogs.find((e) => e.id === battleId);
+                    if (target) {
+                      setReplayLogEntry(target);
+                      setReplayUserIdx(0);
+                      setReplayOppIdx(0);
+                      setReplayOppShadow(false);
+                    }
+                  }}
+                  onJumpToSet={(setId) => {
+                    setExpandedSetAuditIds((prev) => ({ ...prev, [setId]: true }));
+                    setBattleLogSubTab('logs');
+                  }}
+                  onOpenMembershipModal={(reasonMsg) => {
+                    if (reasonMsg) setMembershipStatusMsg(reasonMsg);
+                    setShowMembershipModal(true);
+                  }}
+                />
+              ) : (
               <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-sm font-bold text-white">
@@ -12658,6 +12722,18 @@ export default function App() {
                                             {rep.nextSetCue && (
                                               <div className="px-2.5 py-1 rounded-md bg-blue-950/70 border border-amber-400/35 text-amber-200 font-bold text-[10.5px]">
                                                 {rep.nextSetCue}
+                                              </div>
+                                            )}
+                                            {rep.tiltOrLuckNudge && (
+                                              <div
+                                                className={`px-2.5 py-1 rounded-md border font-semibold text-[10.5px] ${
+                                                  rep.tiltOrLuckNudge.kind === 'BAD_LUCK_STAY_COURSE'
+                                                    ? 'bg-emerald-950/60 border-emerald-400/40 text-emerald-200'
+                                                    : 'bg-amber-950/60 border-amber-400/40 text-amber-200'
+                                                }`}
+                                              >
+                                                <strong className="mr-1.5">{rep.tiltOrLuckNudge.badge}:</strong>
+                                                <span>{rep.tiltOrLuckNudge.message}</span>
                                               </div>
                                             )}
 
@@ -13170,6 +13246,7 @@ export default function App() {
                   </div>
                 )}
               </div>
+              )}
 
               {/* Timeframe Summary Export Prompt Modal */}
               {exportPromptAction && (
@@ -15740,7 +15817,7 @@ export default function App() {
           color: activeTheme.textSecondaryHex
         }}
       >
-        SilphScope PvP v9.35 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
+        SilphScope PvP v9.40 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
       </footer>
         </>
       )}

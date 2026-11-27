@@ -1,0 +1,1504 @@
+import React, { useMemo, useState } from 'react';
+import {
+  type EloTrajectorySeries,
+  type LeagueEloImpactRow,
+  type LeagueFormatClassification,
+  type RollingLuckSkillVerdict,
+  type TeamAttributionRow,
+  type TrajectoryPoint,
+  computeEloTiltAnalyticsReport
+} from '../data/eloTiltAnalytics';
+import type { TeamPreset } from '../data/pokemonDb';
+import type { WebAppThemePalette, WebBattleLogEntry } from './AppThemeAndModels';
+import { PokemonSprite } from './PokemonSprite';
+
+export interface EloTiltDashboardProps {
+  filteredLogs: WebBattleLogEntry[];
+  allModeLogs: WebBattleLogEntry[];
+  presets: TeamPreset[];
+  currentUserElo: number | null;
+  activeTheme: WebAppThemePalette;
+  webMembershipTier: 'free' | 'comp' | 'supporter' | 'pro' | 'vip';
+  appCombatMode: 'gbl' | 'show6';
+  logFilterTimeframe: 'DAY' | 'YESTERDAY' | 'WEEK' | 'CURRENT_SEASON' | 'PREVIOUS_SEASON' | 'ALL';
+  currentSeasonName: string;
+  onJumpToBattle: (battleId: string) => void;
+  onJumpToSet: (setId: string) => void;
+  onOpenMembershipModal: (reasonMsg?: string) => void;
+}
+
+type SortCol = 'games' | 'winPct' | 'avgBmfPct' | 'avgWaePct' | 'netEloDelta';
+
+function getFormatColor(fmt: LeagueFormatClassification, isLight: boolean): string {
+  return isLight ? fmt.colorLight : fmt.colorDark;
+}
+
+function renderSvgMarker(
+  shape: LeagueFormatClassification['shape'],
+  cx: number,
+  cy: number,
+  r: number,
+  fill: string,
+  stroke: string,
+  strokeWidth: number,
+  opacity: number = 1
+) {
+  if (shape === 'diamond') {
+    const d = r * 1.25;
+    return (
+      <g opacity={opacity}>
+        <circle cx={cx} cy={cy} r={d + 2.5} fill="none" stroke={fill} strokeOpacity={0.45} strokeWidth={1.3} />
+        <polygon
+          points={`${cx},${cy - d} ${cx + d},${cy} ${cx},${cy + d} ${cx - d},${cy}`}
+          fill={fill}
+          stroke={stroke}
+          strokeWidth={strokeWidth}
+        />
+      </g>
+    );
+  }
+  if (shape === 'triangle') {
+    const h = r * 1.3;
+    const w = r * 1.2;
+    return (
+      <polygon
+        points={`${cx},${cy - h} ${cx + w},${cy + h * 0.85} ${cx - w},${cy + h * 0.85}`}
+        fill={fill}
+        stroke={stroke}
+        strokeWidth={strokeWidth}
+        opacity={opacity}
+      />
+    );
+  }
+  return (
+    <circle
+      cx={cx}
+      cy={cy}
+      r={r}
+      fill={fill}
+      stroke={stroke}
+      strokeWidth={strokeWidth}
+      opacity={opacity}
+    />
+  );
+}
+
+export const EloTiltDashboard: React.FC<EloTiltDashboardProps> = ({
+  filteredLogs,
+  presets,
+  currentUserElo,
+  activeTheme,
+  webMembershipTier,
+  appCombatMode,
+  logFilterTimeframe,
+  currentSeasonName,
+  onJumpToBattle,
+  onJumpToSet,
+  onOpenMembershipModal
+}) => {
+  const isLight = activeTheme.isLight;
+  const isCurrentSeasonScope =
+    logFilterTimeframe === 'DAY' ||
+    logFilterTimeframe === 'YESTERDAY' ||
+    logFilterTimeframe === 'WEEK' ||
+    logFilterTimeframe === 'CURRENT_SEASON';
+
+  const [chartModeOverride, setChartModeOverride] = useState<'auto' | 'elo' | 'winrate'>('auto');
+  const [showEstimatedTicks, setShowEstimatedTicks] = useState<boolean>(false);
+  const [showPreR20BackProjection, setShowPreR20BackProjection] = useState<boolean>(false);
+  const [highlightedFormatKey, setHighlightedFormatKey] = useState<string | null>(null);
+  const [selectedPointIdx, setSelectedPointIdx] = useState<number | null>(null);
+
+  const [luckWindow, setLuckWindow] = useState<'full' | 'last25'>('full');
+  const [selectedLuckIdx, setSelectedLuckIdx] = useState<number | null>(null);
+
+  const [showSmallSampleTeams, setShowSmallSampleTeams] = useState<boolean>(false);
+  const [teamSortCol, setTeamSortCol] = useState<SortCol>('games');
+  const [teamSortDesc, setTeamSortDesc] = useState<boolean>(true);
+
+  const report = useMemo(
+    () =>
+      computeEloTiltAnalyticsReport({
+        entries: filteredLogs,
+        presets,
+        currentUserElo,
+        membershipTier: webMembershipTier,
+        combatMode: appCombatMode,
+        isCurrentSeasonScope,
+        showEstimatedTicks,
+        showPreR20BackProjection
+      }),
+    [
+      filteredLogs,
+      presets,
+      currentUserElo,
+      webMembershipTier,
+      appCombatMode,
+      isCurrentSeasonScope,
+      showEstimatedTicks,
+      showPreR20BackProjection
+    ]
+  );
+
+  const { visibility, trajectory, luckVsSkillFull, luckVsSkillLast25, teamMatrix, fatigueAndTilt } =
+    report;
+
+  // Contrast-safe palette tokens derived from activeTheme (WCAG AA+ on dark & light themes)
+  const surfaceBg = activeTheme.cardHex;
+  const innerBg = activeTheme.cardAltHex;
+  const borderCol = activeTheme.borderHex;
+  const textPrimary = activeTheme.textPrimaryHex;
+  const textSecondary = activeTheme.textSecondaryHex;
+  const gridStroke = isLight ? 'rgba(15, 23, 42, 0.12)' : 'rgba(148, 163, 184, 0.16)';
+  const subtlePillBg = isLight ? 'rgba(15, 23, 42, 0.06)' : 'rgba(15, 23, 42, 0.72)';
+  const positiveHex = isLight ? '#047857' : '#34D399';
+  const negativeHex = isLight ? '#BE123C' : '#FB7185';
+  const warnHex = isLight ? '#B45309' : '#FBBF24';
+  const infoHex = isLight ? '#0369A1' : '#38BDF8';
+
+  const effectiveChartMode: 'elo' | 'winrate' =
+    chartModeOverride === 'auto'
+      ? trajectory.defaultChartMode
+      : chartModeOverride === 'elo' && !trajectory.hasVerifiedElo
+      ? 'winrate'
+      : chartModeOverride;
+
+  const isPastSeasonRequest =
+    logFilterTimeframe === 'PREVIOUS_SEASON' || logFilterTimeframe === 'ALL';
+
+  if (filteredLogs.length === 0) {
+    return (
+      <div
+        className="rounded-2xl border p-6 text-center space-y-2 shadow-xl"
+        style={{ backgroundColor: surfaceBg, borderColor: borderCol, color: textPrimary }}
+      >
+        <div className="text-base font-extrabold">📈 No Battles in Selected Filter</div>
+        <p className="text-xs max-w-xl mx-auto" style={{ color: textSecondary }}>
+          Switch the League, Team, or Season Timeframe filter above — or log battles with the floating
+          overlay — to generate your ELO Trajectory, BMF Luck vs. WAE Skill curves, and Tilt diagnostics.
+        </p>
+      </div>
+    );
+  }
+
+  // Resolve active trajectory values & Y-bounds
+  const trajPoints = trajectory.points;
+  const resolvePointYVal = (pt: TrajectoryPoint): number | null => {
+    if (effectiveChartMode === 'winrate') {
+      return pt.cumWinPct;
+    }
+    if (pt.verifiedElo !== null) return pt.verifiedElo;
+    if (pt.estimateKind === 'BRIDGE' || pt.estimateKind === 'LIVE_TAIL') {
+      return showEstimatedTicks ? pt.estimatedElo : null;
+    }
+    if (pt.estimateKind === 'PRE_R20_BACKPROJ') {
+      return showPreR20BackProjection ? pt.estimatedElo : null;
+    }
+    return null;
+  };
+
+  const plottedYValues = trajPoints
+    .map(resolvePointYVal)
+    .filter((v): v is number => v !== null);
+  const rawMinY =
+    effectiveChartMode === 'winrate'
+      ? Math.max(0, Math.min(40, ...(plottedYValues.length ? plottedYValues : [0])) - 5)
+      : Math.min(...(plottedYValues.length ? plottedYValues : [1500])) - 45;
+  const rawMaxY =
+    effectiveChartMode === 'winrate'
+      ? Math.min(100, Math.max(60, ...(plottedYValues.length ? plottedYValues : [100])) + 5)
+      : Math.max(...(plottedYValues.length ? plottedYValues : [2000])) + 45;
+  const yMin = effectiveChartMode === 'winrate' ? Math.floor(rawMinY / 5) * 5 : Math.floor(rawMinY / 50) * 50;
+  const yMax =
+    effectiveChartMode === 'winrate'
+      ? Math.ceil(rawMaxY / 5) * 5
+      : Math.max(yMin + 100, Math.ceil(rawMaxY / 50) * 50);
+
+  const svgW = 840;
+  const svgH = 290;
+  const padL = 54;
+  const padR = 22;
+  const padT = 28;
+  const padB = 34;
+  const plotW = svgW - padL - padR;
+  const plotH = svgH - padT - padB;
+  const maxXIdx = Math.max(1, trajPoints.length - 1);
+  const toX = (idx: number) =>
+    trajPoints.length <= 1 ? padL + plotW / 2 : padL + (idx / maxXIdx) * plotW;
+  const toY = (val: number) => {
+    const ratio = (val - yMin) / Math.max(1, yMax - yMin);
+    return padT + plotH - Math.max(0, Math.min(1, ratio)) * plotH;
+  };
+
+  const defaultInspectIdx = (() => {
+    for (let i = trajPoints.length - 1; i >= 0; i--) {
+      if (resolvePointYVal(trajPoints[i]) !== null) return i;
+    }
+    return trajPoints.length - 1;
+  })();
+  const activeInspectIdx =
+    selectedPointIdx !== null && selectedPointIdx >= 0 && selectedPointIdx < trajPoints.length
+      ? selectedPointIdx
+      : defaultInspectIdx;
+  const inspectedPt = trajPoints[activeInspectIdx];
+
+  const rankThresholds: Array<{ elo: number; label: string }> = [
+    { elo: 2000, label: 'Ace 2000' },
+    { elo: 2500, label: 'Vet 2500' },
+    { elo: 2750, label: 'Exp 2750' },
+    { elo: 3000, label: 'Leg 3000' }
+  ];
+
+  // Build plotted segments (consecutive points that both have a Y value)
+  const plottedNodes = trajPoints
+    .map((pt) => ({ pt, yVal: resolvePointYVal(pt) }))
+    .filter((x): x is { pt: TrajectoryPoint; yVal: number } => x.yVal !== null);
+
+  // Rolling 10-battle winrate polyline when in winrate mode
+  const rollingNodes =
+    effectiveChartMode === 'winrate'
+      ? trajPoints.filter((pt) => !pt.isStartBaseline && pt.rolling10WinPct !== null)
+      : [];
+
+  // Luck vs Skill SVG coordinates
+  const activeLuckSeries = luckWindow === 'last25' ? luckVsSkillLast25 : luckVsSkillFull;
+  const luckPts = activeLuckSeries.points;
+  const luckVals = luckPts.flatMap((p) => [p.cumActualNet, p.cumLuckNet, p.cumSkillWae]);
+  const luckMin = Math.min(-1, ...(luckVals.length ? luckVals : [-1])) - 0.5;
+  const luckMax = Math.max(1, ...(luckVals.length ? luckVals : [1])) + 0.5;
+  const luckSvgH = 236;
+  const luckPadT = 20;
+  const luckPadB = 30;
+  const luckPlotH = luckSvgH - luckPadT - luckPadB;
+  const toLuckX = (idx: number) =>
+    luckPts.length <= 1 ? padL + plotW / 2 : padL + (idx / Math.max(1, luckPts.length - 1)) * plotW;
+  const toLuckY = (v: number) =>
+    luckPadT + luckPlotH - ((v - luckMin) / Math.max(0.5, luckMax - luckMin)) * luckPlotH;
+  const activeLuckInspectIdx =
+    selectedLuckIdx !== null && selectedLuckIdx >= 0 && selectedLuckIdx < luckPts.length
+      ? selectedLuckIdx
+      : luckPts.length - 1;
+  const inspectedLuckPt = luckPts[activeLuckInspectIdx] || null;
+
+  const verdictStyle = (v: RollingLuckSkillVerdict) => {
+    if (v.kind === 'UNLUCKY_STRONG_PLAY' || v.kind === 'SKILL_SURGE') {
+      return { border: positiveHex, bg: isLight ? 'rgba(5,150,105,0.08)' : 'rgba(16,185,129,0.12)', text: positiveHex };
+    }
+    if (v.kind === 'LUCKY_SLOPPY_PLAY' || v.kind === 'EXECUTION_DIP') {
+      return { border: warnHex, bg: isLight ? 'rgba(180,83,9,0.08)' : 'rgba(245,158,11,0.12)', text: warnHex };
+    }
+    return { border: infoHex, bg: isLight ? 'rgba(3,105,161,0.08)' : 'rgba(56,189,248,0.10)', text: infoHex };
+  };
+  const vStyle = verdictStyle(activeLuckSeries.rolling25Verdict);
+
+  const visibleTeams = useMemo(() => {
+    const base = showSmallSampleTeams
+      ? teamMatrix
+      : teamMatrix.filter((t) => t.games >= 5);
+    const list = base.length > 0 || showSmallSampleTeams ? base : teamMatrix;
+    return [...list].sort((a, b) => {
+      const getNum = (r: TeamAttributionRow): number => {
+        if (teamSortCol === 'games') return r.games;
+        if (teamSortCol === 'winPct') return r.winPct;
+        if (teamSortCol === 'avgBmfPct') return r.avgBmfPct ?? -999;
+        if (teamSortCol === 'avgWaePct') return r.avgWaePct ?? -999;
+        return r.netEloDelta ?? -9999;
+      };
+      const diff = getNum(a) - getNum(b);
+      return teamSortDesc ? -diff : diff;
+    });
+  }, [teamMatrix, showSmallSampleTeams, teamSortCol, teamSortDesc]);
+
+  const toggleSort = (col: SortCol) => {
+    if (teamSortCol === col) setTeamSortDesc((d) => !d);
+    else {
+      setTeamSortCol(col);
+      setTeamSortDesc(true);
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* Free-Tier Past-Season Window Notice */}
+      {!visibility.canViewPastSeasons && isPastSeasonRequest && (
+        <div
+          className="rounded-2xl border p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          style={{ backgroundColor: innerBg, borderColor: warnHex }}
+        >
+          <div className="text-xs" style={{ color: textPrimary }}>
+            <strong>🔒 Free Season Window:</strong> Free tier covers <strong>{currentSeasonName}</strong> (+14d
+            grace). Unlock <strong>Past Seasons &amp; All-Time History</strong> + Team Attribution Matrix with
+            Lifetime Supporter ($2 one-time).
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              onOpenMembershipModal(
+                '🏅 Unlock Past Season ELO History & Team Attribution Matrix permanently in Lifetime Supporter ($2 one-time)!'
+              )
+            }
+            className="px-3 py-1.5 rounded-xl text-xs font-extrabold shrink-0 cursor-pointer"
+            style={{ backgroundColor: activeTheme.accentSecondaryHex, color: activeTheme.ctaSecondaryTextHex }}
+          >
+            🏅 Unlock Supporter ($2)
+          </button>
+        </div>
+      )}
+
+      {/* ===================================================================
+          CARD 1: ANNOTATED SEASON ELO / WIN% TRAJECTORY (2-AXIS ENCODING)
+         =================================================================== */}
+      <div
+        className="rounded-2xl border p-4 sm:p-5 shadow-xl space-y-3"
+        style={{ backgroundColor: surfaceBg, borderColor: borderCol }}
+      >
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h3 className="text-base font-extrabold" style={{ color: textPrimary }}>
+                📈 {effectiveChartMode === 'elo' ? 'Season ELO Trajectory' : 'Filtered Win% Trajectory'}
+              </h3>
+              {!trajectory.hasVerifiedElo && (
+                <span
+                  className="px-2 py-0.5 rounded-lg text-[10.5px] font-bold border"
+                  style={{ backgroundColor: subtlePillBg, borderColor: borderCol, color: infoHex }}
+                >
+                  Unranked (&lt; R20) — Win% until ELO Reveal
+                </span>
+              )}
+              {trajectory.netSeasonEloDelta !== null && effectiveChartMode === 'elo' && (
+                <span
+                  className="px-2 py-0.5 rounded-lg text-[11px] font-extrabold font-mono border"
+                  style={{
+                    backgroundColor: subtlePillBg,
+                    borderColor: trajectory.netSeasonEloDelta >= 0 ? positiveHex : negativeHex,
+                    color: trajectory.netSeasonEloDelta >= 0 ? positiveHex : negativeHex
+                  }}
+                >
+                  {trajectory.netSeasonEloDelta >= 0 ? `+${trajectory.netSeasonEloDelta}` : trajectory.netSeasonEloDelta} ELO
+                  {trajectory.peakVerifiedElo ? ` · Peak ${trajectory.peakVerifiedElo}` : ''}
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] mt-0.5" style={{ color: textSecondary }}>
+              Color = Base League Tier (GL Blue · UL Gold · ML Purple · Little Green) · Shape ={' '}
+              <strong>● Open</strong> · <strong>◆ Mega</strong> · <strong>▲ Limited Cup</strong>
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            {trajectory.hasVerifiedElo && (
+              <div
+                className="inline-flex rounded-xl p-0.5 border text-[11px] font-bold"
+                style={{ backgroundColor: innerBg, borderColor: borderCol }}
+              >
+                <button
+                  type="button"
+                  onClick={() => setChartModeOverride('elo')}
+                  className="px-2.5 py-1 rounded-lg transition cursor-pointer"
+                  style={
+                    effectiveChartMode === 'elo'
+                      ? { backgroundColor: activeTheme.accentHex, color: activeTheme.ctaTextHex }
+                      : { color: textSecondary }
+                  }
+                >
+                  🎯 ELO
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setChartModeOverride('winrate')}
+                  className="px-2.5 py-1 rounded-lg transition cursor-pointer"
+                  style={
+                    effectiveChartMode === 'winrate'
+                      ? { backgroundColor: activeTheme.accentHex, color: activeTheme.ctaTextHex }
+                      : { color: textSecondary }
+                  }
+                >
+                  📊 Win%
+                </button>
+              </div>
+            )}
+
+            {trajectory.hasVerifiedElo && effectiveChartMode === 'elo' && (
+              <label
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border text-[11px] font-semibold cursor-pointer select-none"
+                style={{ backgroundColor: innerBg, borderColor: borderCol, color: textPrimary }}
+                title="Plot endpoint-constrained estimated intermediate battles (~±5–12 ELO, exact at verified set anchors)"
+              >
+                <input
+                  type="checkbox"
+                  checked={showEstimatedTicks}
+                  onChange={(e) => setShowEstimatedTicks(e.target.checked)}
+                  className="accent-sky-400"
+                />
+                <span>Est. Battle Ticks</span>
+              </label>
+            )}
+
+            {trajectory.hasPreR20UnrankedSegment && effectiveChartMode === 'elo' && (
+              <label
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border text-[11px] font-semibold cursor-pointer select-none"
+                style={{ backgroundColor: innerBg, borderColor: borderCol, color: textPrimary }}
+                title="Dashed backward estimate from your Rank 20 reveal (~±40–160 ELO)"
+              >
+                <input
+                  type="checkbox"
+                  checked={showPreR20BackProjection}
+                  onChange={(e) => setShowPreR20BackProjection(e.target.checked)}
+                  className="accent-amber-400"
+                />
+                <span>Back-Project Pre-R20</span>
+              </label>
+            )}
+          </div>
+        </div>
+
+        {/* SVG Trajectory Plot */}
+        <div
+          className="rounded-xl border p-2 overflow-hidden"
+          style={{ backgroundColor: innerBg, borderColor: borderCol }}
+        >
+          <svg
+            viewBox={`0 0 ${svgW} ${svgH}`}
+            className="w-full h-auto select-none"
+            role="img"
+            aria-label="Season ELO and Win Rate Trajectory"
+          >
+            {/* 1. Background League Rotation Bands (only when >1 distinct format) */}
+            {trajectory.distinctFormatCount > 1 &&
+              trajectory.rotationBands.map((band, bIdx) => {
+                const x1 = toX(Math.max(0, band.startPointIndex - 0.35));
+                const x2 = toX(Math.min(maxXIdx, band.endPointIndex + 0.35));
+                const bw = Math.max(6, x2 - x1);
+                const col = getFormatColor(band.format, isLight);
+                const isDimmed =
+                  highlightedFormatKey !== null && highlightedFormatKey !== band.format.formatKey;
+                return (
+                  <g key={`band-${bIdx}-${band.format.formatKey}`}>
+                    <rect
+                      x={x1}
+                      y={padT}
+                      width={bw}
+                      height={plotH}
+                      fill={col}
+                      fillOpacity={isDimmed ? 0.025 : isLight ? 0.08 : 0.09}
+                    />
+                    {bw >= 44 && (
+                      <text
+                        x={x1 + bw / 2}
+                        y={padT - 8}
+                        textAnchor="middle"
+                        fontSize="10"
+                        fontWeight="700"
+                        fill={col}
+                        opacity={isDimmed ? 0.35 : 0.95}
+                      >
+                        {band.format.symbol} {band.format.shortLabel}
+                      </text>
+                    )}
+                  </g>
+                );
+              })}
+
+            {/* 2. Horizontal Gridlines & Rank Threshold / 50% Lines */}
+            {[0, 0.25, 0.5, 0.75, 1].map((t) => {
+              const val = Math.round(yMin + t * (yMax - yMin));
+              const y = toY(val);
+              return (
+                <g key={`grid-${t}`}>
+                  <line x1={padL} y1={y} x2={svgW - padR} y2={y} stroke={gridStroke} strokeWidth={1} />
+                  <text
+                    x={padL - 8}
+                    y={y + 3.5}
+                    textAnchor="end"
+                    fontSize="10"
+                    fontFamily="monospace"
+                    fill={textSecondary}
+                  >
+                    {effectiveChartMode === 'winrate' ? `${val}%` : val}
+                  </text>
+                </g>
+              );
+            })}
+
+            {effectiveChartMode === 'elo' ? (
+              rankThresholds
+                .filter((rt) => rt.elo >= yMin && rt.elo <= yMax)
+                .map((rt) => {
+                  const y = toY(rt.elo);
+                  return (
+                    <g key={`rank-${rt.elo}`}>
+                      <line
+                        x1={padL}
+                        y1={y}
+                        x2={svgW - padR}
+                        y2={y}
+                        stroke={warnHex}
+                        strokeOpacity={0.55}
+                        strokeWidth={1.2}
+                        strokeDasharray="5 4"
+                      />
+                      <text
+                        x={svgW - padR - 4}
+                        y={y - 4}
+                        textAnchor="end"
+                        fontSize="9.5"
+                        fontWeight="700"
+                        fill={warnHex}
+                      >
+                        {rt.label}
+                      </text>
+                    </g>
+                  );
+                })
+            ) : (
+              50 >= yMin &&
+              50 <= yMax && (
+                <line
+                  x1={padL}
+                  y1={toY(50)}
+                  x2={svgW - padR}
+                  y2={toY(50)}
+                  stroke={warnHex}
+                  strokeOpacity={0.55}
+                  strokeWidth={1.2}
+                  strokeDasharray="5 4"
+                />
+              )
+            )}
+
+            {/* 3. Team & League Change Vertical Markers */}
+            {trajectory.changeMarkers.map((cm, idx) => {
+              const x = toX(cm.pointIndex);
+              const col = cm.kind === 'TEAM' ? textSecondary : getFormatColor(cm.format, isLight);
+              return (
+                <g key={`chg-${idx}-${cm.pointIndex}`}>
+                  <line
+                    x1={x}
+                    y1={padT}
+                    x2={x}
+                    y2={padT + plotH}
+                    stroke={col}
+                    strokeOpacity={0.45}
+                    strokeWidth={1}
+                    strokeDasharray="3 3"
+                  />
+                  {trajectory.changeMarkers.length <= 10 && (
+                    <text
+                      x={x + 3}
+                      y={padT + plotH - 6}
+                      fontSize="8.5"
+                      fontWeight="700"
+                      fill={col}
+                      opacity={0.85}
+                    >
+                      {cm.label}
+                    </text>
+                  )}
+                </g>
+              );
+            })}
+
+            {/* 4. Rolling 10-Battle Winrate Overlay (in Win% mode) */}
+            {effectiveChartMode === 'winrate' && rollingNodes.length >= 2 && (
+              <polyline
+                fill="none"
+                stroke={activeTheme.accentSecondaryHex}
+                strokeWidth={1.8}
+                strokeDasharray="5 3"
+                strokeOpacity={0.85}
+                points={rollingNodes
+                  .map((pt) => `${toX(pt.pointIndex).toFixed(1)},${toY(pt.rolling10WinPct!).toFixed(1)}`)
+                  .join(' ')}
+              />
+            )}
+
+            {/* 5. Color-Coded Line Segments */}
+            {plottedNodes.map((node, idx) => {
+              if (idx === 0) return null;
+              const prev = plottedNodes[idx - 1];
+              const isEstSeg =
+                effectiveChartMode === 'elo' &&
+                (node.pt.estimateKind !== 'NONE' || prev.pt.estimateKind !== 'NONE');
+              const segCol = getFormatColor(node.pt.format, isLight);
+              const isDimmed =
+                highlightedFormatKey !== null &&
+                highlightedFormatKey !== node.pt.format.formatKey &&
+                highlightedFormatKey !== prev.pt.format.formatKey;
+              return (
+                <line
+                  key={`seg-${prev.pt.pointIndex}-${node.pt.pointIndex}`}
+                  x1={toX(prev.pt.pointIndex)}
+                  y1={toY(prev.yVal)}
+                  x2={toX(node.pt.pointIndex)}
+                  y2={toY(node.yVal)}
+                  stroke={segCol}
+                  strokeWidth={isEstSeg ? 1.8 : 2.6}
+                  strokeDasharray={isEstSeg ? '5 4' : undefined}
+                  strokeOpacity={isDimmed ? 0.2 : isEstSeg ? 0.72 : 0.95}
+                  strokeLinecap="round"
+                />
+              );
+            })}
+
+            {/* 6. Active Selection Crosshair */}
+            {inspectedPt && resolvePointYVal(inspectedPt) !== null && (
+              <line
+                x1={toX(inspectedPt.pointIndex)}
+                y1={padT}
+                x2={toX(inspectedPt.pointIndex)}
+                y2={padT + plotH}
+                stroke={textPrimary}
+                strokeOpacity={0.35}
+                strokeWidth={1.2}
+              />
+            )}
+
+            {/* 7. 2-Axis Markers + Wide Tap Hit Targets */}
+            {plottedNodes.map(({ pt, yVal }) => {
+              const cx = toX(pt.pointIndex);
+              const cy = toY(yVal);
+              const isEst = effectiveChartMode === 'elo' && pt.estimateKind !== 'NONE';
+              const isSelected = pt.pointIndex === activeInspectIdx;
+              const col = getFormatColor(pt.format, isLight);
+              const isDimmed =
+                highlightedFormatKey !== null && highlightedFormatKey !== pt.format.formatKey;
+              const r = isSelected ? 6 : isEst ? 3 : 4.5;
+              return (
+                <g
+                  key={`pt-${pt.pointIndex}`}
+                  style={{ cursor: 'pointer' }}
+                  onMouseEnter={() => setSelectedPointIdx(pt.pointIndex)}
+                  onClick={() => setSelectedPointIdx(pt.pointIndex)}
+                >
+                  {renderSvgMarker(
+                    pt.format.shape,
+                    cx,
+                    cy,
+                    r,
+                    isEst ? innerBg : col,
+                    isSelected ? textPrimary : isEst ? col : innerBg,
+                    isSelected ? 2 : 1.4,
+                    isDimmed ? 0.22 : 1
+                  )}
+                  <circle cx={cx} cy={cy} r={12} fill="transparent" />
+                </g>
+              );
+            })}
+
+            {/* X-axis endpoints */}
+            {trajPoints.length > 0 && (
+              <>
+                <text x={padL} y={svgH - 8} fontSize="10" fill={textSecondary} textAnchor="start">
+                  {new Date(trajPoints[0].timestampMs).toLocaleDateString([], { month: 'short', day: 'numeric' })}
+                </text>
+                <text x={svgW - padR} y={svgH - 8} fontSize="10" fill={textSecondary} textAnchor="end">
+                  {new Date(trajPoints[trajPoints.length - 1].timestampMs).toLocaleDateString([], {
+                    month: 'short',
+                    day: 'numeric'
+                  })}{' '}
+                  ({filteredLogs.length} battles)
+                </text>
+              </>
+            )}
+          </svg>
+        </div>
+
+        {/* League ELO Impact Strip (Clickable Highlight Pills) */}
+        {trajectory.leagueImpacts.length > 0 && (
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-[10.5px] font-bold uppercase tracking-wider" style={{ color: textSecondary }}>
+              League Impact:
+            </span>
+            {trajectory.leagueImpacts.map((row: LeagueEloImpactRow) => {
+              const col = getFormatColor(row.format, isLight);
+              const active = highlightedFormatKey === row.format.formatKey;
+              const eloTxt =
+                row.netEloDelta !== null
+                  ? ` ${row.netEloDelta >= 0 ? `+${row.netEloDelta}` : row.netEloDelta} ELO`
+                  : '';
+              return (
+                <button
+                  key={row.format.formatKey}
+                  type="button"
+                  onClick={() =>
+                    setHighlightedFormatKey((prev) =>
+                      prev === row.format.formatKey ? null : row.format.formatKey
+                    )
+                  }
+                  className="px-2.5 py-1 rounded-xl border text-[11px] font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
+                  style={{
+                    backgroundColor: active ? `${col}22` : innerBg,
+                    borderColor: active ? col : borderCol,
+                    color: textPrimary
+                  }}
+                  title="Click to highlight this format on the trajectory chart"
+                >
+                  <span style={{ color: col }}>{row.format.symbol}</span>
+                  <span>{row.format.shortLabel}</span>
+                  {eloTxt && (
+                    <span
+                      className="font-mono"
+                      style={{ color: (row.netEloDelta ?? 0) >= 0 ? positiveHex : negativeHex }}
+                    >
+                      {eloTxt}
+                    </span>
+                  )}
+                  <span className="font-mono" style={{ color: textSecondary }}>
+                    ({row.winPct}% · {row.wins}W-{row.losses}L)
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Interactive Point Inspector Tooltip Panel */}
+        {inspectedPt && (
+          <div
+            className="rounded-xl border p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            style={{ backgroundColor: innerBg, borderColor: borderCol }}
+          >
+            <div className="space-y-1 min-w-0">
+              <div className="flex items-center gap-2 flex-wrap text-xs font-extrabold" style={{ color: textPrimary }}>
+                <span style={{ color: getFormatColor(inspectedPt.format, isLight) }}>
+                  {inspectedPt.format.symbol} {inspectedPt.format.leagueLabel}
+                </span>
+                <span>•</span>
+                <span>
+                  {new Date(inspectedPt.timestampMs).toLocaleString([], {
+                    month: 'short',
+                    day: 'numeric',
+                    hour: '2-digit',
+                    minute: '2-digit'
+                  })}
+                </span>
+                {inspectedPt.verifiedElo !== null ? (
+                  <span className="font-mono px-1.5 py-0.5 rounded" style={{ backgroundColor: subtlePillBg, color: infoHex }}>
+                    ELO {inspectedPt.verifiedElo}
+                    {inspectedPt.eloDeltaFromPrevAnchor !== null
+                      ? ` (${inspectedPt.eloDeltaFromPrevAnchor >= 0 ? '+' : ''}${inspectedPt.eloDeltaFromPrevAnchor})`
+                      : ''}
+                  </span>
+                ) : inspectedPt.estimatedElo !== null && inspectedPt.estimateKind !== 'NONE' ? (
+                  <span className="font-mono px-1.5 py-0.5 rounded" style={{ backgroundColor: subtlePillBg, color: warnHex }}>
+                    ~{inspectedPt.estimatedElo} Est.
+                  </span>
+                ) : null}
+                {inspectedPt.cumWinPct !== null && (
+                  <span className="font-mono" style={{ color: textSecondary }}>
+                    Cum {inspectedPt.cumWinPct}% ({inspectedPt.cumWins}W-{inspectedPt.cumLosses}L)
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2 flex-wrap text-[11px]" style={{ color: textSecondary }}>
+                <div className="inline-flex items-center gap-1">
+                  {inspectedPt.teamMons.slice(0, 3).map((mon, mIdx) => (
+                    <PokemonSprite key={`${mon}-${mIdx}`} name={mon} size={18} />
+                  ))}
+                  <span className="font-bold" style={{ color: textPrimary }}>
+                    {inspectedPt.teamName}
+                  </span>
+                </div>
+                {inspectedPt.setRecordLabel && <span>· Set {inspectedPt.setRecordLabel}</span>}
+                {inspectedPt.avgBmfPct !== null && <span>· BMF {inspectedPt.avgBmfPct}%</span>}
+                {inspectedPt.cumWae !== null && (
+                  <span>
+                    · Cum WAE {inspectedPt.cumWae >= 0 ? '+' : ''}
+                    {inspectedPt.cumWae.toFixed(2)}
+                  </span>
+                )}
+                {inspectedPt.timingGrade !== 'N/A' && <span>· Timing {inspectedPt.timingGrade}</span>}
+                {inspectedPt.isMixedLeagueSet && inspectedPt.leagueMixSummary && (
+                  <span>· Mixed: {inspectedPt.leagueMixSummary}</span>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              {inspectedPt.battleId && (
+                <button
+                  type="button"
+                  onClick={() => onJumpToBattle(inspectedPt.battleId!)}
+                  className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition cursor-pointer"
+                  style={{ backgroundColor: surfaceBg, borderColor: borderCol, color: infoHex }}
+                >
+                  🔍 Replay
+                </button>
+              )}
+              {inspectedPt.setId && (
+                <button
+                  type="button"
+                  onClick={() => onJumpToSet(inspectedPt.setId!)}
+                  className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition cursor-pointer"
+                  style={{ backgroundColor: surfaceBg, borderColor: borderCol, color: warnHex }}
+                >
+                  🎓 Set Audit
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* ===================================================================
+          CARD 2: CUMULATIVE BMF LUCK VS. WAE SKILL DECOMPOSITION
+         =================================================================== */}
+      <div
+        className="rounded-2xl border p-4 sm:p-5 shadow-xl space-y-3"
+        style={{ backgroundColor: surfaceBg, borderColor: borderCol }}
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h3 className="text-base font-extrabold" style={{ color: textPrimary }}>
+              ⚖️ Matchmaking Luck (BMF) vs. Execution Skill (WAE)
+            </h3>
+            <p className="text-[11px]" style={{ color: textSecondary }}>
+              Decomposes Actual Net Wins above 50% into <strong>Matchup Alignment RNG</strong> vs.{' '}
+              <strong>In-Battle Execution Skill</strong>.
+            </p>
+          </div>
+          <div
+            className="inline-flex rounded-xl p-0.5 border text-[11px] font-bold self-start sm:self-auto"
+            style={{ backgroundColor: innerBg, borderColor: borderCol }}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setLuckWindow('full');
+                setSelectedLuckIdx(null);
+              }}
+              className="px-2.5 py-1 rounded-lg transition cursor-pointer"
+              style={
+                luckWindow === 'full'
+                  ? { backgroundColor: activeTheme.accentHex, color: activeTheme.ctaTextHex }
+                  : { color: textSecondary }
+              }
+            >
+              Full Filtered Scope
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setLuckWindow('last25');
+                setSelectedLuckIdx(null);
+              }}
+              className="px-2.5 py-1 rounded-lg transition cursor-pointer"
+              style={
+                luckWindow === 'last25'
+                  ? { backgroundColor: activeTheme.accentHex, color: activeTheme.ctaTextHex }
+                  : { color: textSecondary }
+              }
+            >
+              Last 25 Battles
+            </button>
+          </div>
+        </div>
+
+        {/* Rolling Last-25 Verdict Banner */}
+        <div
+          className="rounded-xl border p-3 space-y-0.5"
+          style={{ backgroundColor: vStyle.bg, borderColor: vStyle.border }}
+        >
+          <div className="text-xs font-extrabold" style={{ color: vStyle.text }}>
+            {activeLuckSeries.rolling25Verdict.headline}
+          </div>
+          <div className="text-[11px] leading-relaxed" style={{ color: textPrimary }}>
+            {activeLuckSeries.rolling25Verdict.detail}
+          </div>
+        </div>
+
+        {luckPts.length === 0 ? (
+          <div className="text-xs p-4 rounded-xl border text-center" style={{ backgroundColor: innerBg, borderColor: borderCol, color: textSecondary }}>
+            Need battles with at least 2 opponent Pokémon seen to compute BMF &amp; WAE curves.
+          </div>
+        ) : (
+          <>
+            <div className="flex items-center gap-4 flex-wrap text-[11px] font-bold">
+              <span style={{ color: textPrimary }}>
+                ━━ Actual Net: {activeLuckSeries.finalActualNet >= 0 ? '+' : ''}
+                {activeLuckSeries.finalActualNet.toFixed(2)} W
+              </span>
+              <span style={{ color: warnHex }}>
+                ┄┄ Matchup Luck (BMF): {activeLuckSeries.finalLuckNet >= 0 ? '+' : ''}
+                {activeLuckSeries.finalLuckNet.toFixed(2)} W
+                {activeLuckSeries.avgBmfPct !== null ? ` (${activeLuckSeries.avgBmfPct}% avg)` : ''}
+              </span>
+              <span style={{ color: positiveHex }}>
+                ━━ Execution Skill (WAE): {activeLuckSeries.finalSkillWae >= 0 ? '+' : ''}
+                {activeLuckSeries.finalSkillWae.toFixed(2)} W
+                {activeLuckSeries.avgWaePct !== null
+                  ? ` (${activeLuckSeries.avgWaePct >= 0 ? '+' : ''}${activeLuckSeries.avgWaePct}%)`
+                  : ''}
+              </span>
+            </div>
+
+            <div className="rounded-xl border p-2 overflow-hidden" style={{ backgroundColor: innerBg, borderColor: borderCol }}>
+              <svg viewBox={`0 0 ${svgW} ${luckSvgH}`} className="w-full h-auto select-none">
+                {/* Zero baseline */}
+                <line
+                  x1={padL}
+                  y1={toLuckY(0)}
+                  x2={svgW - padR}
+                  y2={toLuckY(0)}
+                  stroke={textSecondary}
+                  strokeOpacity={0.45}
+                  strokeWidth={1.2}
+                  strokeDasharray="4 4"
+                />
+                <text x={padL - 8} y={toLuckY(0) + 3.5} textAnchor="end" fontSize="10" fontFamily="monospace" fill={textSecondary}>
+                  0.0
+                </text>
+                <text x={padL - 8} y={luckPadT + 8} textAnchor="end" fontSize="10" fontFamily="monospace" fill={textSecondary}>
+                  +{luckMax.toFixed(1)}
+                </text>
+                <text x={padL - 8} y={luckSvgH - luckPadB} textAnchor="end" fontSize="10" fontFamily="monospace" fill={textSecondary}>
+                  {luckMin.toFixed(1)}
+                </text>
+
+                {luckPts.length >= 2 && (
+                  <>
+                    <polyline
+                      fill="none"
+                      stroke={warnHex}
+                      strokeWidth={2}
+                      strokeDasharray="5 4"
+                      points={luckPts
+                        .map((p, i) => `${toLuckX(i).toFixed(1)},${toLuckY(p.cumLuckNet).toFixed(1)}`)
+                        .join(' ')}
+                    />
+                    <polyline
+                      fill="none"
+                      stroke={positiveHex}
+                      strokeWidth={2.4}
+                      points={luckPts
+                        .map((p, i) => `${toLuckX(i).toFixed(1)},${toLuckY(p.cumSkillWae).toFixed(1)}`)
+                        .join(' ')}
+                    />
+                    <polyline
+                      fill="none"
+                      stroke={textPrimary}
+                      strokeWidth={2.2}
+                      strokeOpacity={0.9}
+                      points={luckPts
+                        .map((p, i) => `${toLuckX(i).toFixed(1)},${toLuckY(p.cumActualNet).toFixed(1)}`)
+                        .join(' ')}
+                    />
+                  </>
+                )}
+
+                {inspectedLuckPt && (
+                  <line
+                    x1={toLuckX(activeLuckInspectIdx)}
+                    y1={luckPadT}
+                    x2={toLuckX(activeLuckInspectIdx)}
+                    y2={luckSvgH - luckPadB}
+                    stroke={textPrimary}
+                    strokeOpacity={0.3}
+                    strokeWidth={1.2}
+                  />
+                )}
+
+                {luckPts.map((p, i) => (
+                  <g
+                    key={`lp-${p.battleId}-${i}`}
+                    style={{ cursor: 'pointer' }}
+                    onMouseEnter={() => setSelectedLuckIdx(i)}
+                    onClick={() => setSelectedLuckIdx(i)}
+                  >
+                    <circle
+                      cx={toLuckX(i)}
+                      cy={toLuckY(p.cumSkillWae)}
+                      r={i === activeLuckInspectIdx ? 4.5 : 2.5}
+                      fill={positiveHex}
+                    />
+                    <rect
+                      x={toLuckX(i) - 6}
+                      y={luckPadT}
+                      width={12}
+                      height={luckPlotH}
+                      fill="transparent"
+                    />
+                  </g>
+                ))}
+              </svg>
+            </div>
+
+            {inspectedLuckPt && (
+              <div
+                className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl border text-[11px]"
+                style={{ backgroundColor: innerBg, borderColor: borderCol, color: textSecondary }}
+              >
+                <span>
+                  <strong style={{ color: textPrimary }}>
+                    #{inspectedLuckPt.index} ({inspectedLuckPt.result})
+                  </strong>{' '}
+                  · {inspectedLuckPt.teamName} ({inspectedLuckPt.leagueLabel}) · BMF {inspectedLuckPt.bmfPct}% · WAE{' '}
+                  {inspectedLuckPt.execWae >= 0 ? '+' : ''}
+                  {(inspectedLuckPt.execWae * 100).toFixed(1)}%
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onJumpToBattle(inspectedLuckPt.battleId)}
+                  className="font-bold cursor-pointer"
+                  style={{ color: infoHex }}
+                >
+                  🔍 Open Replay
+                </button>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+
+      {/* ===================================================================
+          CARD 3: TEAM ATTRIBUTION MATRIX (SUPPORTER+ GATE)
+         =================================================================== */}
+      <div
+        className="rounded-2xl border p-4 sm:p-5 shadow-xl space-y-3"
+        style={{ backgroundColor: surfaceBg, borderColor: borderCol }}
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h3 className="text-base font-extrabold" style={{ color: textPrimary }}>
+              🧩 Team Attribution Matrix
+            </h3>
+            <p className="text-[11px]" style={{ color: textSecondary }}>
+              Separate teams truly outplaying expectations (positive WAE) from teams riding lucky leads.
+            </p>
+          </div>
+          {visibility.canViewTeamMatrix && teamMatrix.some((t) => t.games < 5) && (
+            <label
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border text-[11px] font-semibold cursor-pointer select-none"
+              style={{ backgroundColor: innerBg, borderColor: borderCol, color: textPrimary }}
+            >
+              <input
+                type="checkbox"
+                checked={showSmallSampleTeams}
+                onChange={(e) => setShowSmallSampleTeams(e.target.checked)}
+                className="accent-sky-400"
+              />
+              <span>Show &lt;5 game teams</span>
+            </label>
+          )}
+        </div>
+
+        {!visibility.canViewTeamMatrix ? (
+          <div
+            className="rounded-xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            style={{ backgroundColor: innerBg, borderColor: borderCol }}
+          >
+            <div className="space-y-1 text-xs">
+              <div className="font-extrabold" style={{ color: textPrimary }}>
+                🔒 {teamMatrix.length} Team{teamMatrix.length === 1 ? '' : 's'} Tracked in This Filter
+              </div>
+              <p style={{ color: textSecondary }}>
+                Unlock per-team Avg BMF%, Execution WAE, Timing Grade, and Net ELO Δ in{' '}
+                <strong>Lifetime Supporter ($2 one-time)</strong> or any Legend Pro / VIP pass.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                onOpenMembershipModal(
+                  '🏅 Unlock the Team Attribution Matrix & Past Seasons permanently in Lifetime Supporter ($2 one-time)!'
+                )
+              }
+              className="px-3.5 py-2 rounded-xl text-xs font-extrabold shrink-0 cursor-pointer"
+              style={{ backgroundColor: activeTheme.accentSecondaryHex, color: activeTheme.ctaSecondaryTextHex }}
+            >
+              🏅 Unlock Team Matrix ($2)
+            </button>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b text-[10px] uppercase tracking-wider" style={{ borderColor: borderCol, color: textSecondary }}>
+                  <th className="py-2 pr-3">Team</th>
+                  <th className="py-2 px-2 cursor-pointer" onClick={() => toggleSort('games')}>
+                    Games {teamSortCol === 'games' ? (teamSortDesc ? '▼' : '▲') : ''}
+                  </th>
+                  <th className="py-2 px-2 cursor-pointer" onClick={() => toggleSort('winPct')}>
+                    Win% {teamSortCol === 'winPct' ? (teamSortDesc ? '▼' : '▲') : ''}
+                  </th>
+                  <th className="py-2 px-2 cursor-pointer" onClick={() => toggleSort('avgBmfPct')}>
+                    Avg BMF {teamSortCol === 'avgBmfPct' ? (teamSortDesc ? '▼' : '▲') : ''}
+                  </th>
+                  <th className="py-2 px-2 cursor-pointer" onClick={() => toggleSort('avgWaePct')}>
+                    Exec WAE {teamSortCol === 'avgWaePct' ? (teamSortDesc ? '▼' : '▲') : ''}
+                  </th>
+                  <th className="py-2 px-2">Timing</th>
+                  <th className="py-2 px-2 cursor-pointer" onClick={() => toggleSort('netEloDelta')}>
+                    Net ELO {teamSortCol === 'netEloDelta' ? (teamSortDesc ? '▼' : '▲') : ''}
+                  </th>
+                  <th className="py-2 pl-2">Profile</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visibleTeams.map((row) => (
+                  <tr key={row.teamKey} className="border-b last:border-b-0" style={{ borderColor: borderCol }}>
+                    <td className="py-2.5 pr-3">
+                      <div className="flex items-center gap-2">
+                        <div className="flex items-center -space-x-1 shrink-0">
+                          {row.teamMons.slice(0, 3).map((mon, i) => (
+                            <PokemonSprite key={`${mon}-${i}`} name={mon} size={20} />
+                          ))}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="font-bold truncate max-w-[160px]" style={{ color: textPrimary }}>
+                            {row.teamName}
+                          </div>
+                          <div className="text-[10px] font-semibold" style={{ color: getFormatColor(row.primaryFormat, isLight) }}>
+                            {row.primaryFormat.symbol} {row.primaryFormat.shortLabel}
+                          </div>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="py-2.5 px-2 font-mono font-bold" style={{ color: textPrimary }}>
+                      {row.games}{' '}
+                      <span className="text-[10px]" style={{ color: textSecondary }}>
+                        ({row.wins}-{row.losses})
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-2 font-mono font-bold" style={{ color: textPrimary }}>
+                      {row.winPct}%
+                    </td>
+                    <td className="py-2.5 px-2 font-mono font-bold" style={{ color: infoHex }}>
+                      {row.avgBmfPct !== null ? `${row.avgBmfPct}%` : '—'}
+                    </td>
+                    <td
+                      className="py-2.5 px-2 font-mono font-bold"
+                      style={{
+                        color:
+                          row.avgWaePct === null
+                            ? textSecondary
+                            : row.avgWaePct >= 0
+                            ? positiveHex
+                            : negativeHex
+                      }}
+                    >
+                      {row.avgWaePct !== null
+                        ? `${row.avgWaePct >= 0 ? '+' : ''}${row.avgWaePct}%`
+                        : '—'}
+                    </td>
+                    <td className="py-2.5 px-2 font-mono font-bold" style={{ color: textPrimary }}>
+                      {row.timingGrade}
+                      {row.timingOptPct !== null ? ` (${row.timingOptPct}%)` : ''}
+                    </td>
+                    <td
+                      className="py-2.5 px-2 font-mono font-bold"
+                      style={{
+                        color:
+                          row.netEloDelta === null
+                            ? textSecondary
+                            : row.netEloDelta >= 0
+                            ? positiveHex
+                            : negativeHex
+                      }}
+                    >
+                      {row.netEloDelta !== null
+                        ? `${row.netEloDelta >= 0 ? '+' : ''}${row.netEloDelta}`
+                        : '—'}
+                    </td>
+                    <td className="py-2.5 pl-2">
+                      <span
+                        className="px-2 py-0.5 rounded-lg border text-[10.5px] font-bold whitespace-nowrap"
+                        style={{ backgroundColor: innerBg, borderColor: borderCol, color: textPrimary }}
+                      >
+                        {row.tagLabel}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* ===================================================================
+          CARD 4: DAILY SET FATIGUE, TIME-OF-DAY & TILT DETECTOR (PRO/VIP)
+         =================================================================== */}
+      <div
+        className="rounded-2xl border p-4 sm:p-5 shadow-xl space-y-4"
+        style={{ backgroundColor: surfaceBg, borderColor: borderCol }}
+      >
+        <div>
+          <h3 className="text-base font-extrabold" style={{ color: textPrimary }}>
+            🔋 Daily Set Fatigue (#1–#5+), Time-of-Day &amp; Tilt Detector
+          </h3>
+          <p className="text-[11px]" style={{ color: textSecondary }}>
+            Spots Set #4–#5 fatigue, rapid post-loss requeue leaks (&lt;45s), and late-night dips without
+            false alarms during bad-BMF luck streaks.
+          </p>
+        </div>
+
+        {!visibility.canViewFatigueAndTilt ? (
+          <div
+            className="rounded-xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            style={{ backgroundColor: innerBg, borderColor: borderCol }}
+          >
+            <div className="space-y-1 text-xs">
+              <div className="font-extrabold" style={{ color: textPrimary }}>
+                🔒 Deep Tilt, Set #1–#5 Fatigue &amp; Time-of-Day Heatmap
+              </div>
+              <p style={{ color: textSecondary }}>
+                Unlock Set-of-Day fatigue splits, local time-of-day heatmaps, and rapid post-loss requeue
+                diagnostics in <strong>Legend Pro ($3/mo or $6/Season)</strong> or{' '}
+                <strong>VIP / Coach</strong>.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                onOpenMembershipModal(
+                  '🏆 Unlock Daily Set #1–#5 Fatigue, Time-of-Day Heatmaps & Calm Tilt Detector in Legend Pro or VIP / Coach!'
+                )
+              }
+              className="px-3.5 py-2 rounded-xl text-xs font-extrabold shrink-0 cursor-pointer"
+              style={{ backgroundColor: activeTheme.accentHex, color: activeTheme.ctaTextHex }}
+            >
+              🏆 Unlock Tilt Detector (Pro)
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {/* Calm Tilt / Bad-Luck Callouts */}
+            <div className="space-y-2">
+              {fatigueAndTilt.callouts.map((c, idx) => {
+                const col =
+                  c.severity === 'positive'
+                    ? positiveHex
+                    : c.severity === 'caution'
+                    ? warnHex
+                    : infoHex;
+                return (
+                  <div
+                    key={`${c.kind}-${idx}`}
+                    className="rounded-xl border px-3.5 py-2.5 space-y-0.5"
+                    style={{ backgroundColor: innerBg, borderColor: col }}
+                  >
+                    <div className="text-xs font-extrabold" style={{ color: col }}>
+                      {c.badge}
+                    </div>
+                    <div className="text-[11px] leading-relaxed" style={{ color: textPrimary }}>
+                      {c.message}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Set #1–#5+ Fatigue Grid */}
+            <div className="space-y-2">
+              <div className="text-xs font-extrabold uppercase tracking-wider" style={{ color: textSecondary }}>
+                Set-of-Day Breakdown (Local Timezone)
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                {fatigueAndTilt.setBuckets.map((sb) => (
+                  <div
+                    key={sb.bucketKey}
+                    className="rounded-xl border p-2.5 space-y-1"
+                    style={{
+                      backgroundColor: innerBg,
+                      borderColor: borderCol,
+                      opacity: sb.battlesCount === 0 ? 0.45 : sb.lowSample ? 0.72 : 1
+                    }}
+                  >
+                    <div className="flex items-center justify-between text-xs font-extrabold" style={{ color: textPrimary }}>
+                      <span>{sb.label}</span>
+                      <span className="text-[10px] font-mono" style={{ color: textSecondary }}>
+                        n={sb.battlesCount}
+                      </span>
+                    </div>
+                    <div className="text-sm font-black font-mono" style={{ color: textPrimary }}>
+                      {sb.winPct !== null ? `${sb.winPct}% WR` : '—'}
+                    </div>
+                    <div className="text-[10.5px] font-mono space-y-0.5" style={{ color: textSecondary }}>
+                      <div
+                        style={{
+                          color:
+                            sb.avgWaePct === null
+                              ? textSecondary
+                              : sb.avgWaePct >= 0
+                              ? positiveHex
+                              : negativeHex
+                        }}
+                      >
+                        WAE: {sb.avgWaePct !== null ? `${sb.avgWaePct >= 0 ? '+' : ''}${sb.avgWaePct}%` : '—'}
+                      </div>
+                      <div>BMF: {sb.avgBmfPct !== null ? `${sb.avgBmfPct}%` : '—'}</div>
+                      <div>
+                        Tim: {sb.timingOptPct !== null ? `${sb.timingOptPct}%` : '—'}
+                        {sb.blunderRate !== null ? ` · Bl:${sb.blunderRate}` : ''}
+                      </div>
+                    </div>
+                    {sb.lowSample && sb.battlesCount > 0 && (
+                      <div className="text-[9.5px] font-bold" style={{ color: warnHex }}>
+                        Low sample (&lt;8)
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Time-of-Day Local Heatmap + Post-Loss Momentum */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+              <div className="rounded-xl border p-3 space-y-2" style={{ backgroundColor: innerBg, borderColor: borderCol }}>
+                <div className="text-xs font-extrabold uppercase tracking-wider" style={{ color: textSecondary }}>
+                  Time-of-Day Window (Local)
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  {fatigueAndTilt.timeBuckets.map((tb) => {
+                    const waeCol =
+                      tb.avgWaePct === null
+                        ? textSecondary
+                        : tb.avgWaePct >= 2
+                        ? positiveHex
+                        : tb.avgWaePct <= -4
+                        ? negativeHex
+                        : infoHex;
+                    return (
+                      <div
+                        key={tb.key}
+                        className="rounded-lg border p-2 space-y-0.5"
+                        style={{
+                          backgroundColor: surfaceBg,
+                          borderColor: borderCol,
+                          opacity: tb.battlesCount === 0 ? 0.45 : tb.lowSample ? 0.72 : 1
+                        }}
+                      >
+                        <div className="flex items-center justify-between text-[11px] font-extrabold" style={{ color: textPrimary }}>
+                          <span>
+                            {tb.icon} {tb.label}
+                          </span>
+                          <span className="font-mono text-[10px]" style={{ color: textSecondary }}>
+                            n={tb.battlesCount}
+                          </span>
+                        </div>
+                        <div className="text-[10px]" style={{ color: textSecondary }}>
+                          {tb.rangeLabel}
+                        </div>
+                        <div className="text-[11px] font-mono font-bold" style={{ color: waeCol }}>
+                          {tb.winPct !== null ? `${tb.winPct}% WR` : '—'} · WAE{' '}
+                          {tb.avgWaePct !== null ? `${tb.avgWaePct >= 0 ? '+' : ''}${tb.avgWaePct}%` : '—'}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="rounded-xl border p-3 space-y-2" style={{ backgroundColor: innerBg, borderColor: borderCol }}>
+                <div className="text-xs font-extrabold uppercase tracking-wider" style={{ color: textSecondary }}>
+                  Post-Loss Requeue &amp; 0-2 Recovery
+                </div>
+                <div className="space-y-2 text-xs">
+                  <div className="flex items-center justify-between p-2 rounded-lg border" style={{ backgroundColor: surfaceBg, borderColor: borderCol }}>
+                    <div>
+                      <div className="font-bold" style={{ color: textPrimary }}>
+                        ⏱️ Rapid Requeue (&lt;45s after Loss)
+                      </div>
+                      <div className="text-[10px]" style={{ color: textSecondary }}>
+                        {fatigueAndTilt.momentum.postLossRapid.battlesCount} games
+                        {fatigueAndTilt.momentum.postLossRapid.lowSample ? ' (low sample <5)' : ''}
+                      </div>
+                    </div>
+                    <div className="text-right font-mono font-bold">
+                      <div style={{ color: textPrimary }}>
+                        {fatigueAndTilt.momentum.postLossRapid.winPct !== null
+                          ? `${fatigueAndTilt.momentum.postLossRapid.winPct}% WR`
+                          : '—'}
+                      </div>
+                      <div
+                        className="text-[10.5px]"
+                        style={{
+                          color:
+                            (fatigueAndTilt.momentum.postLossRapid.avgWaePct ?? 0) >= 0
+                              ? positiveHex
+                              : negativeHex
+                        }}
+                      >
+                        WAE{' '}
+                        {fatigueAndTilt.momentum.postLossRapid.avgWaePct !== null
+                          ? `${fatigueAndTilt.momentum.postLossRapid.avgWaePct >= 0 ? '+' : ''}${fatigueAndTilt.momentum.postLossRapid.avgWaePct}%`
+                          : '—'}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between p-2 rounded-lg border" style={{ backgroundColor: surfaceBg, borderColor: borderCol }}>
+                    <div>
+                      <div className="font-bold" style={{ color: textPrimary }}>
+                        🧘 Paced Requeue (≥45s after Loss)
+                      </div>
+                      <div className="text-[10px]" style={{ color: textSecondary }}>
+                        {fatigueAndTilt.momentum.postLossPaced.battlesCount} games
+                      </div>
+                    </div>
+                    <div className="text-right font-mono font-bold">
+                      <div style={{ color: textPrimary }}>
+                        {fatigueAndTilt.momentum.postLossPaced.winPct !== null
+                          ? `${fatigueAndTilt.momentum.postLossPaced.winPct}% WR`
+                          : '—'}
+                      </div>
+                      <div
+                        className="text-[10.5px]"
+                        style={{
+                          color:
+                            (fatigueAndTilt.momentum.postLossPaced.avgWaePct ?? 0) >= 0
+                              ? positiveHex
+                              : negativeHex
+                        }}
+                      >
+                        WAE{' '}
+                        {fatigueAndTilt.momentum.postLossPaced.avgWaePct !== null
+                          ? `${fatigueAndTilt.momentum.postLossPaced.avgWaePct >= 0 ? '+' : ''}${fatigueAndTilt.momentum.postLossPaced.avgWaePct}%`
+                          : '—'}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between p-2 rounded-lg border" style={{ backgroundColor: surfaceBg, borderColor: borderCol }}>
+                    <div>
+                      <div className="font-bold" style={{ color: textPrimary }}>
+                        🕳️ 0-2 / 0-3 Set Start Recovery
+                      </div>
+                      <div className="text-[10px]" style={{ color: textSecondary }}>
+                        {fatigueAndTilt.momentum.holeRecovery02.battlesCount} late-set recovery games
+                      </div>
+                    </div>
+                    <div className="text-right font-mono font-bold">
+                      <div style={{ color: textPrimary }}>
+                        {fatigueAndTilt.momentum.holeRecovery02.winPct !== null
+                          ? `${fatigueAndTilt.momentum.holeRecovery02.winPct}% WR`
+                          : '—'}
+                      </div>
+                      <div
+                        className="text-[10.5px]"
+                        style={{
+                          color:
+                            (fatigueAndTilt.momentum.holeRecovery02.avgWaePct ?? 0) >= 0
+                              ? positiveHex
+                              : negativeHex
+                        }}
+                      >
+                        WAE{' '}
+                        {fatigueAndTilt.momentum.holeRecovery02.avgWaePct !== null
+                          ? `${fatigueAndTilt.momentum.holeRecovery02.avgWaePct >= 0 ? '+' : ''}${fatigueAndTilt.momentum.holeRecovery02.avgWaePct}%`
+                          : '—'}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

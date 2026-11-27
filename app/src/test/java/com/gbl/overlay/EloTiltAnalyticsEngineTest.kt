@@ -1,0 +1,270 @@
+package com.gbl.overlay
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.Calendar
+
+class EloTiltAnalyticsEngineTest {
+
+    private fun makeLog(
+        id: String,
+        ts: Long,
+        league: String = "GREAT LEAGUE",
+        teamName: String = "Core GL",
+        userPokemon: List<String> = listOf("Azumarill", "Clodsire", "Sableye"),
+        opponents: List<String> = listOf("Lickitung", "Medicham", "Carbink"),
+        result: String = "WIN",
+        userElo: Int? = null,
+        bmf: Double = 0.5,
+        execWae: Double = 0.05,
+        durationSec: Double = 140.0,
+        slot: Int? = null,
+        groupKey: String? = null,
+        blunders: Int = 0,
+        eligThrows: Int = 4,
+        optThrows: Int = 4
+    ): BattleLogEntry {
+        val infs = (0 until blunders).map { idx ->
+            OverlayService.BattleInflectionPoint(
+                id = "inf-$id-$idx",
+                tSec = 40.0 + idx * 10.0,
+                kind = "SHIELD",
+                verdict = "BLUNDER",
+                badge = "?!",
+                wBeforeFog = 0.52,
+                wAfterFog = 0.30,
+                deltaFog = -0.22,
+                wBeforeHind = 0.52,
+                wAfterHind = 0.30,
+                deltaHind = -0.22,
+                actualSummary = "Shield blunder",
+                bestAltSummary = "Let tank"
+            )
+        }
+        return BattleLogEntry(
+            id = id,
+            timestampMs = ts,
+            league = league,
+            presetId = "p-$teamName",
+            userTeamName = teamName,
+            userPokemon = userPokemon,
+            opponents = opponents,
+            result = result,
+            bmfScore = bmf,
+            execWae = execWae,
+            battleDurationSec = durationSec,
+            userElo = userElo,
+            gblSetSlotIndex = slot,
+            gblSetGroupKey = groupKey,
+            quality = OverlayService.BattleQualityMetadata(
+                bmfScore = bmf,
+                pPre = bmf,
+                bmfPercentage = bmf * 100.0,
+                execWae = execWae,
+                deltaQ = execWae,
+                weight = 1.0,
+                weightedResidual = execWae
+            ),
+            coachAudit = OverlayService.BattleCoachAuditSummary(
+                schemaVer = 8,
+                moveTiming = OverlayService.MoveTimingAuditSummary(
+                    grade = if (optThrows == eligThrows) "S" else "B",
+                    eligibleCount = eligThrows,
+                    optimalCount = optThrows,
+                    tacticalOverrideCount = 0,
+                    avoidableTurnsLeaked = eligThrows - optThrows,
+                    freeTurnsDenied = 0
+                ),
+                inflections = infs
+            )
+        )
+    }
+
+    private fun baseDayMs(): Long {
+        val cal = Calendar.getInstance()
+        cal.set(2026, Calendar.NOVEMBER, 20, 12, 0, 0)
+        cal.set(Calendar.MILLISECOND, 0)
+        return cal.timeInMillis
+    }
+
+    @Test
+    fun `2-axis league classification strips CP and assigns shape and tier`() {
+        val gl = EloTiltAnalyticsEngine.classifyLeagueFormat("GREAT LEAGUE (1500)")
+        assertEquals("GREAT", gl.baseTier)
+        assertEquals("OPEN", gl.variant)
+        assertEquals("●", gl.symbol)
+        assertFalse(gl.leagueLabel.contains("1500"))
+
+        val mlMega = EloTiltAnalyticsEngine.classifyLeagueFormat("Mega Master League (10000)")
+        assertEquals("MASTER", mlMega.baseTier)
+        assertEquals("MEGA", mlMega.variant)
+        assertEquals("◆", mlMega.symbol)
+
+        val fantasy = EloTiltAnalyticsEngine.classifyLeagueFormat("Fantasy Cup")
+        assertEquals("GREAT", fantasy.baseTier)
+        assertEquals("LIMITED", fantasy.variant)
+        assertEquals("▲", fantasy.symbol)
+    }
+
+    @Test
+    fun `unranked pre-R20 defaults to winrate without fake ELO`() {
+        val base = baseDayMs()
+        val logs = (0 until 5).map { i ->
+            makeLog(
+                id = "u-$i",
+                ts = base + i * 240_000L,
+                result = if (i % 2 == 0) "WIN" else "LOSS",
+                userElo = null,
+                slot = i + 1,
+                groupKey = "2026-11-20"
+            )
+        }
+        val traj = EloTiltAnalyticsEngine.computeReport(entries = logs).trajectory
+        assertFalse(traj.hasVerifiedElo)
+        assertEquals("winrate", traj.defaultChartMode)
+        assertEquals(0, traj.verifiedAnchorCount)
+        assertTrue(traj.points.all { it.verifiedElo == null && it.estimatedElo == null })
+    }
+
+    @Test
+    fun `post-set anchors, bridge interpolation, and league impact delta match TypeScript`() {
+        val base = baseDayMs()
+        val logs = mutableListOf<BattleLogEntry>()
+        for (i in 0 until 5) {
+            logs.add(
+                makeLog(
+                    id = "s1-$i",
+                    ts = base + i * 240_000L,
+                    league = "GREAT LEAGUE",
+                    result = if (i == 2) "LOSS" else "WIN",
+                    userElo = null,
+                    slot = i + 1,
+                    groupKey = "2026-11-20"
+                )
+            )
+        }
+        for (i in 0 until 5) {
+            logs.add(
+                makeLog(
+                    id = "s2-$i",
+                    ts = base + 3_600_000L + i * 240_000L,
+                    league = "MEGA MASTER LEAGUE",
+                    teamName = "ML Mega Core",
+                    userPokemon = listOf("Palkia (Origin)", "Gyarados (Mega)", "Zacian (Crowned)"),
+                    result = if (i == 1) "LOSS" else "WIN",
+                    userElo = 2000,
+                    slot = i + 1,
+                    groupKey = "2026-11-20"
+                )
+            )
+        }
+        logs.add(
+            makeLog(
+                id = "s3-0",
+                ts = base + 7_200_000L,
+                league = "Fantasy Cup",
+                teamName = "Fantasy Steel",
+                userPokemon = listOf("Empoleon", "Weezing (Galarian)", "Azumarill"),
+                result = "WIN",
+                userElo = 2045,
+                slot = 1,
+                groupKey = "2026-11-20"
+            )
+        )
+        logs.add(
+            makeLog(
+                id = "s3-1",
+                ts = base + 7_440_000L,
+                league = "Fantasy Cup",
+                teamName = "Fantasy Steel",
+                userPokemon = listOf("Empoleon", "Weezing (Galarian)", "Azumarill"),
+                result = "LOSS",
+                userElo = 2045,
+                slot = 2,
+                groupKey = "2026-11-20"
+            )
+        )
+
+        val repDefault = EloTiltAnalyticsEngine.computeReport(
+            entries = logs,
+            currentUserElo = 2045,
+            isCurrentSeasonScope = true,
+            showEstimatedTicks = false,
+            showPreR20BackProjection = false
+        ).trajectory
+        assertTrue(repDefault.hasVerifiedElo)
+        assertEquals("elo", repDefault.defaultChartMode)
+        assertTrue(repDefault.hasPreR20UnrankedSegment)
+        assertEquals(2000, repDefault.firstVerifiedElo)
+        assertEquals(2045, repDefault.latestVerifiedElo)
+        assertEquals(45, repDefault.netSeasonEloDelta)
+        assertEquals(3, repDefault.distinctFormatCount)
+        assertEquals(3, repDefault.rotationBands.size)
+        assertTrue(repDefault.points.all { it.estimateKind == "NONE" })
+        val mlImp = repDefault.leagueImpacts.find { it.format.formatKey == "MEGA MASTER LEAGUE" }
+        assertEquals(45, mlImp?.netEloDelta)
+
+        val repEst = EloTiltAnalyticsEngine.computeReport(
+            entries = logs,
+            currentUserElo = 2045,
+            isCurrentSeasonScope = true,
+            showEstimatedTicks = true,
+            showPreR20BackProjection = true
+        ).trajectory
+        assertTrue(repEst.points.filter { it.verifiedElo != null }.all { it.estimatedElo == it.verifiedElo })
+        assertTrue(repEst.points.any { it.estimateKind == "BRIDGE" })
+        assertTrue(repEst.points.any { it.estimateKind == "LIVE_TAIL" })
+        assertTrue(repEst.points.any { it.estimateKind == "PRE_R20_BACKPROJ" })
+    }
+
+    @Test
+    fun `bad BMF luck with strong WAE triggers shield not false tilt, and Set Audit computes nudge`() {
+        val base = baseDayMs()
+        val badLuckLogs = (0 until 10).map { i ->
+            makeLog(
+                id = "bl-$i",
+                ts = base + i * 300_000L,
+                result = if (i < 3) "WIN" else "LOSS",
+                bmf = 0.36,
+                execWae = 0.09,
+                blunders = 0
+            )
+        }
+        val report = EloTiltAnalyticsEngine.computeReport(
+            entries = badLuckLogs,
+            membershipTier = "vip"
+        )
+        assertTrue(report.luckVsSkillFull.finalLuckNet < 0.0)
+        assertTrue(report.luckVsSkillFull.finalSkillWae > 0.6)
+        assertEquals("UNLUCKY_STRONG_PLAY", report.luckVsSkillFull.rolling25Verdict.kind)
+        assertEquals("BAD_LUCK_SHIELD", report.fatigueAndTilt.momentum.recentStreakStatus)
+        assertFalse(report.fatigueAndTilt.setFatigueDetected)
+
+        val setLuck = OverlayService.auditFiveBattleSetStatic(
+            setId = "set-luck",
+            setNumberInDay = 2,
+            entries = badLuckLogs.takeLast(5),
+            useCachedAuditOnly = true
+        )
+        assertNotNull(setLuck)
+        assertEquals("BAD_LUCK_STAY_COURSE", setLuck?.tiltOrLuckNudge?.kind)
+
+        val rest = EloTiltAnalyticsEngine.computeBattleRequeueRestSec(1_000_000L, 1_160_000L, 130.0)
+        assertEquals(30.0, rest!!, 0.01)
+        assertNull(EloTiltAnalyticsEngine.computeBattleRequeueRestSec(1_000_000L, 1_160_000L, null))
+    }
+
+    @Test
+    fun `4-tier entitlement matrix matches spec`() {
+        assertFalse(EloTiltAnalyticsEngine.resolveEloTiltVisibility("free").canViewTeamMatrix)
+        assertTrue(EloTiltAnalyticsEngine.resolveEloTiltVisibility("supporter").canViewTeamMatrix)
+        assertFalse(EloTiltAnalyticsEngine.resolveEloTiltVisibility("supporter").canViewFatigueAndTilt)
+        assertTrue(EloTiltAnalyticsEngine.resolveEloTiltVisibility("pro").canViewFatigueAndTilt)
+        assertFalse(EloTiltAnalyticsEngine.resolveEloTiltVisibility("pro").canViewSetAuditTiltNudge)
+        assertTrue(EloTiltAnalyticsEngine.resolveEloTiltVisibility("vip").canViewSetAuditTiltNudge)
+    }
+}

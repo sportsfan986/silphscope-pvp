@@ -6629,6 +6629,12 @@ export interface SetHighlightMoment {
   stateSnapshot?: MidBattleCompactState;
 }
 
+export interface SetTiltOrLuckNudge {
+  kind: 'BAD_LUCK_STAY_COURSE' | 'SET_FATIGUE' | 'RAPID_REQUEUE_TILT';
+  badge: string;
+  message: string;
+}
+
 export interface SetCoachAuditReport {
   setId: string;
   setNumberInDay: number;
@@ -6660,6 +6666,7 @@ export interface SetCoachAuditReport {
   coachingBullets: string[];
   setDeltaSummary?: string;
   nextSetCue?: string;
+  tiltOrLuckNudge?: SetTiltOrLuckNudge | null;
   topMoments: SetHighlightMoment[];
 }
 
@@ -6842,6 +6849,11 @@ export function auditFiveBattleSet(params: {
     id: string;
     league?: string;
     result: string;
+    timestampMs?: number;
+    battleDurationSec?: number;
+    bmfScore?: number | null;
+    execWae?: number | null;
+    quality?: BattleQualityMetadata | null;
     userPokemon?: string[];
     opponents?: string[];
     coachAudit?: BattleCoachAuditSummary | null;
@@ -7207,6 +7219,84 @@ export function auditFiveBattleSet(params: {
   ].slice(0, 5);
 
   const primaryLeague = entries.find((e) => e.league)?.league || 'GREAT LEAGUE';
+
+  // Calm Set-level Tilt / Bad-BMF-Luck Nudge (suppressed on normal sets)
+  let setBmfSum = 0;
+  let setWaeSum = 0;
+  let setWSum = 0;
+  let setRankedCount = 0;
+  let rapidPostLossCount = 0;
+  for (let i = 0; i < entries.length; i++) {
+    const e = entries[i];
+    const q = e.quality;
+    const pPre = typeof q?.pPre === 'number' ? q.pPre : typeof e.bmfScore === 'number' ? e.bmfScore : null;
+    const execWae = typeof q?.execWae === 'number' ? q.execWae : typeof e.execWae === 'number' ? e.execWae : null;
+    const wt = typeof q?.weight === 'number' ? q.weight : pPre !== null ? 1.0 : 0.0;
+    if (pPre !== null && execWae !== null && wt > 0) {
+      setBmfSum += wt * pPre;
+      setWaeSum += wt * execWae;
+      setWSum += wt;
+      setRankedCount += 1;
+    }
+    if (
+      i > 0 &&
+      String(entries[i - 1].result || '').toUpperCase() === 'LOSS' &&
+      typeof entries[i - 1].timestampMs === 'number' &&
+      typeof e.timestampMs === 'number' &&
+      typeof e.battleDurationSec === 'number' &&
+      e.battleDurationSec >= 20 &&
+      e.battleDurationSec <= 360
+    ) {
+      const deltaSec = (e.timestampMs - entries[i - 1].timestampMs!) / 1000;
+      const restSec = deltaSec - e.battleDurationSec;
+      if (deltaSec > 0 && deltaSec <= 1800 && restSec >= -15 && restSec < 45) {
+        rapidPostLossCount += 1;
+      }
+    }
+  }
+  const avgSetBmf = setWSum > 0 ? setBmfSum / setWSum : null;
+  const avgSetWae = setWSum > 0 ? setWaeSum / setWSum : null;
+  let tiltOrLuckNudge: SetTiltOrLuckNudge | null = null;
+  if (
+    losses >= 3 &&
+    setRankedCount >= 3 &&
+    avgSetBmf !== null &&
+    avgSetWae !== null &&
+    avgSetBmf < 0.44 &&
+    avgSetWae >= -0.02 &&
+    blunderCount <= 1
+  ) {
+    tiltOrLuckNudge = {
+      kind: 'BAD_LUCK_STAY_COURSE',
+      badge: '🍀 Bad Matchup Luck — Stay the Course',
+      message: `Avg BMF was ${(avgSetBmf * 100).toFixed(1)}% across this set while your Execution WAE held steady (${
+        avgSetWae >= 0 ? '+' : ''
+      }${(avgSetWae * 100).toFixed(1)}%). Tough alignment RNG — don't panic-swap your team.`
+    };
+  } else if (losses >= 3 && rapidPostLossCount >= 2 && avgSetWae !== null && avgSetWae <= -0.08) {
+    tiltOrLuckNudge = {
+      kind: 'RAPID_REQUEUE_TILT',
+      badge: '⏱️ Rapid Requeue Dip',
+      message: `Queued ${rapidPostLossCount}× within <45s after losses with ${(avgSetWae * 100).toFixed(
+        1
+      )}% avg WAE. A 5–10m breather between tough games helps reset rhythm.`
+    };
+  } else if (
+    params.setNumberInDay >= 4 &&
+    losses >= 3 &&
+    avgSetWae !== null &&
+    avgSetWae <= -0.08 &&
+    (blunderCount >= 2 || (eligibleThrows >= 3 && timingAccuracyPct < 70))
+  ) {
+    tiltOrLuckNudge = {
+      kind: 'SET_FATIGUE',
+      badge: `🔋 Late-Set Fatigue (Set #${params.setNumberInDay})`,
+      message: `Execution (${(avgSetWae * 100).toFixed(
+        1
+      )}% WAE) and decision sharpness dipped in Set #${params.setNumberInDay}. Consider pausing before queuing another set.`
+    };
+  }
+
   return {
     setId: params.setId,
     setNumberInDay: params.setNumberInDay,
@@ -7238,6 +7328,7 @@ export function auditFiveBattleSet(params: {
     coachingBullets: coachingBullets.slice(0, 4),
     setDeltaSummary,
     nextSetCue,
+    tiltOrLuckNudge,
     topMoments
   };
 }

@@ -23,9 +23,22 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v9.40',
+    codename: 'Season ELO Trajectory, BMF Luck vs. WAE Skill & Tilt Detector',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Delivers the cross-platform ELO & Tilt analytics suite inside Battle Log across Web Companion (interactive SVG) and Android (native Canvas): 2-axis League Tier color + Format Variant (Open ● / Mega ◆ / Limited ▲) ELO trajectories with pre-R20 Win% fallback, Cumulative BMF Luck vs. WAE Skill decomposition, Team Attribution Matrix, Daily Set #1–#5+ Fatigue, Time-of-Day heatmap, and Calm Tilt Detector with VIP Set Audit nudges.',
+    icon: '📈',
+    accentColor: '#38BDF8',
+    highlights: [
+      'Annotated Season ELO Trajectory & 2-Axis League/Format Encoding: Post-set ELO anchor reconstruction, pre-R20 Cumulative Win% default, optional endpoint-constrained bridge ticks, background rotation bands, clickable League ELO Impact Strip, and 1-click Replay / Set Audit jumps.',
+      'BMF Luck vs. WAE Skill Decomposition & Team Attribution Matrix: Separates matchmaking RNG from execution skill across Full Scope or Last 25 Battles with rolling diagnosis verdicts and sortable per-team attribution (Win%, Avg BMF%, Exec WAE, Timing Grade, Net ELO Δ).',
+      'Set #1–#5+ Fatigue, Time-of-Day Heatmap & Calm Tilt Detector: Local-timezone Set-of-Day and Time-of-Day splits with n<8 low-sample guardrails, accurate battle-end requeue rest timing (<45s rapid vs. paced), bad-BMF-luck anti-false-tilt shield, and calm 1-line nudges in VIP 5-Battle Set Audits.'
+    ]
+  },
+  {
     version: 'v9.35',
     codename: 'Zero-Save Core Drift, Dual Core + Sim EV, Fast-Move Parity & Stage-2 AI',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Eliminates Core score drift when saving Anti-Meta teams into Presets by computing exact evaluateOrAutoOrderTeam preset parity alongside Stage-2 Sim EV and Sim Win %, runs league-aware Zygarde (Complete) resolution ahead of alias lookup across all live/fallback/meta threat pools, brings 1v1 fast-move DPT/statRatio scaling parity to Kotlin and TypeScript, adds 1.08x DPE move priority, shield-up -2 Def overfarming, best-counter send-in AI, calibrated sDeepCore, and a Top-15 DUO shared-counter veto.',
     icon: '⚖️',

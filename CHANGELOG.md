@@ -2,6 +2,15 @@
 
 ---
 
+## v9.40 (2026-11-27) — Season ELO Trajectory, BMF Luck vs. WAE Skill Decomposition, Team Attribution Matrix & Calm Tilt Detector
+
+- **Annotated Season ELO & Pre-R20 Win% Trajectory (`src/data/eloTiltAnalytics.ts`, `EloTiltAnalyticsEngine.kt`, `EloTiltDashboard.tsx`, `EloTiltChartViews.kt`)**: Reconstructs verified post-set ELO anchors (handling forward-only ELO stamping & Rank 20 reveal backfills) and defaults unranked Rank 1–20 games cleanly to Cumulative Win% (`+ rolling 10-game trendline`) until ELO unlock, with optional OFF-by-default dashed `Est. Battle Ticks` (endpoint-constrained W/L bridge interpolation) and `Back-Project Pre-R20` overlays, Rank threshold lines (`Ace 2000`–`Legend 3000`), and 1-click jump to Replay or Set Audit.
+- **2-Axis League Tier & Format Variant Plot Encoding + League ELO Impact Strip**: Color-codes trajectory segments & background rotation bands by Base League Tier (`Great` Sky Blue, `Ultra` Gold, `Master` Purple, `Little` Emerald) and distinguishes format variants by marker shape (`●` Open, `◆` Mega, `▲` Limited Cup) using CP-suffix-free labels, paired with clickable League ELO Impact summary pills beneath the chart.
+- **Cumulative BMF Luck vs. WAE Skill Decomposition & Team Attribution Matrix**: Separates Actual Net Wins above 50% into Matchmaking Alignment RNG (`Σ(BMF - 0.50)`) vs. Execution Skill (`Σ execWae`) with a Rolling Last-25 Verdict banner (`UNLUCKY_STRONG_PLAY`, `LUCKY_SLOPPY_PLAY`, `SKILL_SURGE`, `EXECUTION_DIP`) and a sortable Team Attribution Matrix (`Supporter+`) ranking played trios by Win%, Avg BMF%, Exec WAE, Timing Grade, and Net ELO Δ.
+- **Daily Set `#1–#5+` Fatigue, Time-of-Day Heatmap, Calm Tilt Detector & VIP Set Audit Nudge (`battleQuality.ts`, `TeamAndMetaEngine.kt`, `App.tsx`, `MainActivity.kt`)**: Groups local-timezone sets (`#1–#5`, `#6+`) and 4 local Time-of-Day windows with `n < 8` low-sample dimming, computes battle-end requeue rest time (`deltaSec - battleDurationSec`), flags rapid post-loss requeue dips (`<45s`) and Sets `#4–#5` fatigue while protecting bad-BMF luck streaks (`BAD_LUCK_SHIELD`), and surfaces calm 1-line `tiltOrLuckNudge` callouts inside expanded VIP 5-Battle Set Audits across Web Companion and native Android Canvas charts.
+
+---
+
 ## v9.35 (2026-11-26) — Zero-Save Core Drift (`Core` + `Sim EV`), Fast-Move Stat/DPT Parity, Stage-2 Opponent AI, `DUO` Shared-Counter Veto & ML Zygarde 50% Filter
 
 - **Zero-Save `Core` Score Drift & Dual `Core` / `Sim EV` UI:** Anti-Meta cards now evaluate exact `evaluateOrAutoOrderTeam` preset parity for `Core` (`0`-point drift when saving via `🚀 USE & EDIT`) while displaying Stage-2 `Sim EV` alongside `Core` and `Sim Win %` across Android (`MainActivity.kt`) and Web (`App.tsx`).

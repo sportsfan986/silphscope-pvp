@@ -5659,6 +5659,69 @@ internal fun OverlayService.Companion.auditFiveBattleSetStatic(
     val topMoments: List<OverlayService.SetHighlightMomentKt> =
         (leaksFirst.take(maxOf(4, 5 - positives.size)) + positives).take(5)
 
+    // Calm Set-level Tilt / Bad-BMF-Luck Nudge (suppressed on normal sets)
+    var setBmfSum = 0.0
+    var setWaeSum = 0.0
+    var setWSum = 0.0
+    var setRankedCount = 0
+    var rapidPostLossCount = 0
+    for (i in entries.indices) {
+        val e = entries[i]
+        val q = e.quality
+        val pPre = q?.pPre ?: e.bmfScore
+        val execWae = q?.execWae ?: e.execWae
+        val wt = q?.weight ?: if (pPre != null) 1.0 else 0.0
+        if (pPre != null && execWae != null && wt > 0.0) {
+            setBmfSum += wt * pPre
+            setWaeSum += wt * execWae
+            setWSum += wt
+            setRankedCount++
+        }
+        if (i > 0 && entries[i - 1].result.equals("LOSS", ignoreCase = true)) {
+            val dur = e.battleDurationSec
+            val deltaSec = (e.timestampMs - entries[i - 1].timestampMs) / 1000.0
+            if (dur != null && dur in 20.0..360.0 && deltaSec > 0.0 && deltaSec <= 1800.0) {
+                val restSec = deltaSec - dur
+                if (restSec >= -15.0 && restSec < 45.0) {
+                    rapidPostLossCount++
+                }
+            }
+        }
+    }
+    val avgSetBmf = if (setWSum > 0.0) setBmfSum / setWSum else null
+    val avgSetWae = if (setWSum > 0.0) setWaeSum / setWSum else null
+    val tiltOrLuckNudge: OverlayService.SetTiltOrLuckNudgeKt? = when {
+        losses >= 3 && setRankedCount >= 3 && avgSetBmf != null && avgSetWae != null &&
+            avgSetBmf < 0.44 && avgSetWae >= -0.02 && blunderCount <= 1 -> {
+            val bmfStr = String.format(java.util.Locale.US, "%.1f", avgSetBmf * 100.0)
+            val waePct = avgSetWae * 100.0
+            val waeStr = (if (waePct >= 0.0) "+" else "") + String.format(java.util.Locale.US, "%.1f", waePct)
+            OverlayService.SetTiltOrLuckNudgeKt(
+                kind = "BAD_LUCK_STAY_COURSE",
+                badge = "🍀 Bad Matchup Luck — Stay the Course",
+                message = "Avg BMF was $bmfStr% across this set while your Execution WAE held steady ($waeStr%). Tough alignment RNG — don't panic-swap your team."
+            )
+        }
+        losses >= 3 && rapidPostLossCount >= 2 && avgSetWae != null && avgSetWae <= -0.08 -> {
+            val waeStr = String.format(java.util.Locale.US, "%.1f", avgSetWae * 100.0)
+            OverlayService.SetTiltOrLuckNudgeKt(
+                kind = "RAPID_REQUEUE_TILT",
+                badge = "⏱️ Rapid Requeue Dip",
+                message = "Queued ${rapidPostLossCount}× within <45s after losses with $waeStr% avg WAE. A 5–10m breather between tough games helps reset rhythm."
+            )
+        }
+        setNumberInDay >= 4 && losses >= 3 && avgSetWae != null && avgSetWae <= -0.08 &&
+            (blunderCount >= 2 || (eligibleThrows >= 3 && timingAccuracyPct < 70)) -> {
+            val waeStr = String.format(java.util.Locale.US, "%.1f", avgSetWae * 100.0)
+            OverlayService.SetTiltOrLuckNudgeKt(
+                kind = "SET_FATIGUE",
+                badge = "🔋 Late-Set Fatigue (Set #$setNumberInDay)",
+                message = "Execution ($waeStr% WAE) and decision sharpness dipped in Set #$setNumberInDay. Consider pausing before queuing another set."
+            )
+        }
+        else -> null
+    }
+
     return OverlayService.SetCoachAuditReportKt(
         setId = setId,
         setNumberInDay = setNumberInDay,
@@ -5690,6 +5753,7 @@ internal fun OverlayService.Companion.auditFiveBattleSetStatic(
         coachingBullets = bullets.take(4),
         setDeltaSummary = setDeltaSummary,
         nextSetCue = nextSetCue,
+        tiltOrLuckNudge = tiltOrLuckNudge,
         topMoments = topMoments
     )
 }
