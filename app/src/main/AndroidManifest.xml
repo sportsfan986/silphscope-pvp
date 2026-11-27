@@ -115,5 +115,16 @@
                 android:value="Real-time PvP battle overlay HUD and Tasker automation control" />
         </service>
 
+        <!-- FileProvider for zero-permission PNG chart sharing from cacheDir/shared_charts -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
     </application>
 </manifest>

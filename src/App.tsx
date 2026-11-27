@@ -12451,6 +12451,7 @@ export default function App() {
                   webMembershipTier={webMembershipTier}
                   appCombatMode={appCombatMode}
                   logFilterTimeframe={logFilterTimeframe}
+                  logFilterLeague={logFilterLeague}
                   currentSeasonName={currentSeason.name}
                   onJumpToBattle={(battleId) => {
                     const target =
@@ -15817,7 +15818,7 @@ export default function App() {
           color: activeTheme.textSecondaryHex
         }}
       >
-        SilphScope PvP v9.40 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
+        SilphScope PvP v9.41 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
       </footer>
         </>
       )}

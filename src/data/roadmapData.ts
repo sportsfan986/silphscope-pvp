@@ -23,9 +23,22 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v9.41',
+    codename: 'Shareable PNG ELO Trajectory, BMF Luck vs. WAE Skill & Season Snapshot Cards',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Makes Season ELO / Win% Trajectory, BMF Luck vs. WAE Skill, and combined 2-in-1 Season Snapshot charts exportable and shareable as 2× Retina branded PNG cards across Web Companion (Share / Download / Clipboard Copy) and Android Native (FileProvider ACTION_SEND + MediaStore Gallery Save), free for all tiers and styled across all 11 WCAG AA+ themes.',
+    icon: '📸',
+    accentColor: '#34D399',
+    highlights: [
+      'Combined 2-in-1 Season Snapshot + Individual Chart PNGs: Export Trajectory, BMF Luck vs. WAE Skill, or stacked Season Snapshot cards complete with active theme styling, W-L records, net ELO Δ / Peak badges, League Impact format pills, and rolling diagnostic verdicts.',
+      'Web Companion 2× Retina SVG-to-Canvas Exporter: One-tap Save PNG, Copy PNG Image (ClipboardItem), and Web Share API sharing with zero server round-trips or canvas CORS taint.',
+      'Android Native Offscreen Canvas & Zero-Permission Share/Save: Scoped FileProvider (cacheDir/shared_charts/) for Android Share Sheet previews plus direct MediaStore Pictures/SilphScope PvP saving on Dispatchers.IO.'
+    ]
+  },
+  {
     version: 'v9.40',
     codename: 'Season ELO Trajectory, BMF Luck vs. WAE Skill & Tilt Detector',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Delivers the cross-platform ELO & Tilt analytics suite inside Battle Log across Web Companion (interactive SVG) and Android (native Canvas): 2-axis League Tier color + Format Variant (Open ● / Mega ◆ / Limited ▲) ELO trajectories with pre-R20 Win% fallback, Cumulative BMF Luck vs. WAE Skill decomposition, Team Attribution Matrix, Daily Set #1–#5+ Fatigue, Time-of-Day heatmap, and Calm Tilt Detector with VIP Set Audit nudges.',
     icon: '📈',

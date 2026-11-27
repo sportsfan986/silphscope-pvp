@@ -153,21 +153,39 @@ class EloTrajectoryCanvasView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val w = width.toFloat()
-        val h = height.toFloat()
+        renderChartToCanvas(
+            canvas = canvas,
+            widthPx = width.toFloat(),
+            heightPx = height.toFloat(),
+            drawDensity = density,
+            showSelectionCrosshair = true
+        )
+    }
+
+    fun renderChartToCanvas(
+        canvas: Canvas,
+        widthPx: Float,
+        heightPx: Float,
+        drawDensity: Float,
+        showSelectionCrosshair: Boolean = true
+    ) {
+        val w = widthPx
+        val h = heightPx
         if (w <= 0f || h <= 0f) return
 
         val pts = series.points
         if (pts.isEmpty()) return
 
         val isLight = themePalette.isLight
-        val padL = 44f * density
-        val padR = 14f * density
-        val padT = 22f * density
-        val padB = 22f * density
+        val padL = 44f * drawDensity
+        val padR = 14f * drawDensity
+        val padT = 22f * drawDensity
+        val padB = 22f * drawDensity
         val plotW = max(1f, w - padL - padR)
         val plotH = max(1f, h - padT - padB)
         val maxIdx = max(1, pts.size - 1)
+        textPaint.textSize = 9.5f * drawDensity
+        bandTextPaint.textSize = 9f * drawDensity
 
         fun toX(idx: Int): Float = if (pts.size <= 1) padL + plotW / 2f else padL + (idx.toFloat() / maxIdx) * plotW
 
@@ -201,16 +219,16 @@ class EloTrajectoryCanvasView(context: Context) : View(context) {
         // 1. Background League Rotation Bands (only when >1 distinct format)
         if (series.distinctFormatCount > 1) {
             for (band in series.rotationBands) {
-                val x1 = toX(band.startPointIndex) - if (band.startPointIndex > 0) 4f * density else 0f
-                val x2 = toX(band.endPointIndex) + if (band.endPointIndex < maxIdx) 4f * density else 0f
+                val x1 = toX(band.startPointIndex) - if (band.startPointIndex > 0) 4f * drawDensity else 0f
+                val x2 = toX(band.endPointIndex) + if (band.endPointIndex < maxIdx) 4f * drawDensity else 0f
                 val bw = max(4f, x2 - x1)
                 val col = formatColor(band.format)
                 val dimmed = highlightedFormatKey != null && highlightedFormatKey != band.format.formatKey
                 fillPaint.color = withAlpha(col, if (dimmed) 7 else if (isLight) 22 else 24)
                 canvas.drawRect(x1.coerceAtLeast(padL), padT, min(w - padR, x1 + bw), padT + plotH, fillPaint)
-                if (bw >= 36f * density) {
+                if (bw >= 36f * drawDensity) {
                     bandTextPaint.color = withAlpha(col, if (dimmed) 90 else 240)
-                    canvas.drawText("${band.format.symbol} ${band.format.shortLabel}", (x1 + min(w - padR, x1 + bw)) / 2f, padT - 6f * density, bandTextPaint)
+                    canvas.drawText("${band.format.symbol} ${band.format.shortLabel}", (x1 + min(w - padR, x1 + bw)) / 2f, padT - 6f * drawDensity, bandTextPaint)
                 }
             }
         }
@@ -218,7 +236,7 @@ class EloTrajectoryCanvasView(context: Context) : View(context) {
         // 2. Gridlines & Y Labels
         val gridColor = withAlpha(themePalette.secondaryTextColor, if (isLight) 45 else 40)
         linePaint.color = gridColor
-        linePaint.strokeWidth = 1f * density
+        linePaint.strokeWidth = 1f * drawDensity
         textPaint.color = themePalette.secondaryTextColor
         textPaint.textAlign = Paint.Align.RIGHT
         for (step in 0..4) {
@@ -227,14 +245,14 @@ class EloTrajectoryCanvasView(context: Context) : View(context) {
             val y = toY(v.toDouble())
             canvas.drawLine(padL, y, w - padR, y, linePaint)
             val lbl = if (chartMode == "winrate") "$v%" else "$v"
-            canvas.drawText(lbl, padL - 5f * density, y + 3.5f * density, textPaint)
+            canvas.drawText(lbl, padL - 5f * drawDensity, y + 3.5f * drawDensity, textPaint)
         }
 
         // Rank thresholds or 50% line
         val warnColor = if (isLight) 0xFFB45309.toInt() else 0xFFFBBF24.toInt()
         dashPaint.color = withAlpha(warnColor, 150)
-        dashPaint.strokeWidth = 1.2f * density
-        dashPaint.pathEffect = DashPathEffect(floatArrayOf(5f * density, 4f * density), 0f)
+        dashPaint.strokeWidth = 1.2f * drawDensity
+        dashPaint.pathEffect = DashPathEffect(floatArrayOf(5f * drawDensity, 4f * drawDensity), 0f)
         if (chartMode == "elo") {
             val thresholds = listOf(2000 to "Ace", 2500 to "Vet", 2750 to "Exp", 3000 to "Leg")
             for ((elo, tag) in thresholds) {
@@ -243,7 +261,7 @@ class EloTrajectoryCanvasView(context: Context) : View(context) {
                     canvas.drawLine(padL, y, w - padR, y, dashPaint)
                     textPaint.color = warnColor
                     textPaint.textAlign = Paint.Align.RIGHT
-                    canvas.drawText("$tag $elo", w - padR - 2f * density, y - 3f * density, textPaint)
+                    canvas.drawText("$tag $elo", w - padR - 2f * drawDensity, y - 3f * drawDensity, textPaint)
                 }
             }
         } else if (50.0 in yMin..yMax) {
@@ -256,8 +274,8 @@ class EloTrajectoryCanvasView(context: Context) : View(context) {
             val x = toX(cm.pointIndex)
             val col = if (cm.kind == "TEAM") themePalette.secondaryTextColor else formatColor(cm.format)
             dashPaint.color = withAlpha(col, 115)
-            dashPaint.strokeWidth = 1f * density
-            dashPaint.pathEffect = DashPathEffect(floatArrayOf(3f * density, 3f * density), 0f)
+            dashPaint.strokeWidth = 1f * drawDensity
+            dashPaint.pathEffect = DashPathEffect(floatArrayOf(3f * drawDensity, 3f * drawDensity), 0f)
             canvas.drawLine(x, padT, x, padT + plotH, dashPaint)
         }
 
@@ -266,8 +284,8 @@ class EloTrajectoryCanvasView(context: Context) : View(context) {
             val rollingPts = pts.filter { !it.isStartBaseline && it.rolling10WinPct != null }
             if (rollingPts.size >= 2) {
                 dashPaint.color = withAlpha(themePalette.secondaryAccentColor, 210)
-                dashPaint.strokeWidth = 1.6f * density
-                dashPaint.pathEffect = DashPathEffect(floatArrayOf(5f * density, 3f * density), 0f)
+                dashPaint.strokeWidth = 1.6f * drawDensity
+                dashPaint.pathEffect = DashPathEffect(floatArrayOf(5f * drawDensity, 3f * drawDensity), 0f)
                 val p = Path()
                 rollingPts.forEachIndexed { i, pt ->
                     val x = toX(pt.pointIndex)
@@ -291,21 +309,21 @@ class EloTrajectoryCanvasView(context: Context) : View(context) {
 
             if (isEstSeg) {
                 dashPaint.color = withAlpha(segCol, alpha)
-                dashPaint.strokeWidth = 1.8f * density
-                dashPaint.pathEffect = DashPathEffect(floatArrayOf(5f * density, 4f * density), 0f)
+                dashPaint.strokeWidth = 1.8f * drawDensity
+                dashPaint.pathEffect = DashPathEffect(floatArrayOf(5f * drawDensity, 4f * drawDensity), 0f)
                 canvas.drawLine(toX(prevPt.pointIndex), toY(prevY), toX(curPt.pointIndex), toY(curY), dashPaint)
             } else {
                 linePaint.color = withAlpha(segCol, alpha)
-                linePaint.strokeWidth = 2.5f * density
+                linePaint.strokeWidth = 2.5f * drawDensity
                 canvas.drawLine(toX(prevPt.pointIndex), toY(prevY), toX(curPt.pointIndex), toY(curY), linePaint)
             }
         }
 
         // 6. Selection crosshair
-        val selIdx = selectedPointIndex
+        val selIdx = if (showSelectionCrosshair) selectedPointIndex else null
         if (selIdx != null && selIdx in pts.indices && resolveYVal(pts[selIdx]) != null) {
             linePaint.color = withAlpha(themePalette.primaryTextColor, 95)
-            linePaint.strokeWidth = 1.2f * density
+            linePaint.strokeWidth = 1.2f * drawDensity
             val sx = toX(selIdx)
             canvas.drawLine(sx, padT, sx, padT + plotH, linePaint)
         }
@@ -315,21 +333,21 @@ class EloTrajectoryCanvasView(context: Context) : View(context) {
             val cx = toX(pt.pointIndex)
             val cy = toY(yVal)
             val isEst = chartMode == "elo" && pt.estimateKind != "NONE"
-            val isSelected = pt.pointIndex == selIdx
+            val isSelected = showSelectionCrosshair && pt.pointIndex == selIdx
             val col = formatColor(pt.format)
             val dimmed = highlightedFormatKey != null && highlightedFormatKey != pt.format.formatKey
             val alpha = if (dimmed) 60 else 255
-            val r = (if (isSelected) 5.5f else if (isEst) 2.8f else 4.2f) * density
+            val r = (if (isSelected) 5.5f else if (isEst) 2.8f else 4.2f) * drawDensity
 
             fillPaint.color = withAlpha(if (isEst) themePalette.innerCardColor else col, alpha)
             markerStrokePaint.color = withAlpha(if (isSelected) themePalette.primaryTextColor else if (isEst) col else themePalette.innerCardColor, alpha)
-            markerStrokePaint.strokeWidth = (if (isSelected) 2.0f else 1.3f) * density
+            markerStrokePaint.strokeWidth = (if (isSelected) 2.0f else 1.3f) * drawDensity
 
             when (pt.format.shape) {
                 "diamond" -> {
                     val d = r * 1.22f
                     markerStrokePaint.color = withAlpha(col, if (dimmed) 40 else 120)
-                    canvas.drawCircle(cx, cy, d + 2.2f * density, markerStrokePaint)
+                    canvas.drawCircle(cx, cy, d + 2.2f * drawDensity, markerStrokePaint)
                     diamondPath.reset()
                     diamondPath.moveTo(cx, cy - d)
                     diamondPath.lineTo(cx + d, cy)
@@ -362,9 +380,9 @@ class EloTrajectoryCanvasView(context: Context) : View(context) {
         val df = SimpleDateFormat("MMM d", Locale.US)
         textPaint.color = themePalette.secondaryTextColor
         textPaint.textAlign = Paint.Align.LEFT
-        canvas.drawText(df.format(Date(pts.first().timestampMs)), padL, h - 5f * density, textPaint)
+        canvas.drawText(df.format(Date(pts.first().timestampMs)), padL, h - 5f * drawDensity, textPaint)
         textPaint.textAlign = Paint.Align.RIGHT
-        canvas.drawText(df.format(Date(pts.last().timestampMs)), w - padR, h - 5f * density, textPaint)
+        canvas.drawText(df.format(Date(pts.last().timestampMs)), w - padR, h - 5f * drawDensity, textPaint)
     }
 }
 
@@ -430,20 +448,37 @@ class LuckVsSkillCanvasView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val w = width.toFloat()
-        val h = height.toFloat()
+        renderChartToCanvas(
+            canvas = canvas,
+            widthPx = width.toFloat(),
+            heightPx = height.toFloat(),
+            drawDensity = density,
+            showSelectionCrosshair = true
+        )
+    }
+
+    fun renderChartToCanvas(
+        canvas: Canvas,
+        widthPx: Float,
+        heightPx: Float,
+        drawDensity: Float,
+        showSelectionCrosshair: Boolean = true
+    ) {
+        val w = widthPx
+        val h = heightPx
         if (w <= 0f || h <= 0f) return
         val pts = series.points
         if (pts.isEmpty()) return
 
         val isLight = themePalette.isLight
-        val padL = 44f * density
-        val padR = 14f * density
-        val padT = 16f * density
-        val padB = 20f * density
+        val padL = 44f * drawDensity
+        val padR = 14f * drawDensity
+        val padT = 16f * drawDensity
+        val padB = 20f * drawDensity
         val plotW = max(1f, w - padL - padR)
         val plotH = max(1f, h - padT - padB)
         val maxIdx = max(1, pts.size - 1)
+        textPaint.textSize = 9.5f * drawDensity
 
         val allVals = pts.flatMap { listOf(it.cumActualNet, it.cumLuckNet, it.cumSkillWae) }
         val yMin = min(-1.0, allVals.minOrNull() ?: -1.0) - 0.5
@@ -458,15 +493,15 @@ class LuckVsSkillCanvasView(context: Context) : View(context) {
         // Zero baseline
         val yZero = toY(0.0)
         dashPaint.color = withAlpha(themePalette.secondaryTextColor, 115)
-        dashPaint.strokeWidth = 1.1f * density
-        dashPaint.pathEffect = DashPathEffect(floatArrayOf(4f * density, 4f * density), 0f)
+        dashPaint.strokeWidth = 1.1f * drawDensity
+        dashPaint.pathEffect = DashPathEffect(floatArrayOf(4f * drawDensity, 4f * drawDensity), 0f)
         canvas.drawLine(padL, yZero, w - padR, yZero, dashPaint)
 
         textPaint.color = themePalette.secondaryTextColor
         textPaint.textAlign = Paint.Align.RIGHT
-        canvas.drawText("0.0", padL - 5f * density, yZero + 3f * density, textPaint)
-        canvas.drawText("+${String.format(java.util.Locale.US, "%.1f", yMax)}", padL - 5f * density, padT + 7f * density, textPaint)
-        canvas.drawText(String.format(java.util.Locale.US, "%.1f", yMin), padL - 5f * density, h - padB, textPaint)
+        canvas.drawText("0.0", padL - 5f * drawDensity, yZero + 3f * drawDensity, textPaint)
+        canvas.drawText("+${String.format(java.util.Locale.US, "%.1f", yMax)}", padL - 5f * drawDensity, padT + 7f * drawDensity, textPaint)
+        canvas.drawText(String.format(java.util.Locale.US, "%.1f", yMin), padL - 5f * drawDensity, h - padB, textPaint)
 
         val luckCol = if (isLight) 0xFFB45309.toInt() else 0xFFFBBF24.toInt()
         val skillCol = if (isLight) 0xFF047857.toInt() else 0xFF34D399.toInt()
@@ -488,30 +523,30 @@ class LuckVsSkillCanvasView(context: Context) : View(context) {
                 }
             }
             dashPaint.color = luckCol
-            dashPaint.strokeWidth = 1.9f * density
-            dashPaint.pathEffect = DashPathEffect(floatArrayOf(5f * density, 4f * density), 0f)
+            dashPaint.strokeWidth = 1.9f * drawDensity
+            dashPaint.pathEffect = DashPathEffect(floatArrayOf(5f * drawDensity, 4f * drawDensity), 0f)
             canvas.drawPath(luckPath, dashPaint)
 
             linePaint.color = withAlpha(actualCol, 225)
-            linePaint.strokeWidth = 2.0f * density
+            linePaint.strokeWidth = 2.0f * drawDensity
             canvas.drawPath(actPath, linePaint)
 
             linePaint.color = skillCol
-            linePaint.strokeWidth = 2.4f * density
+            linePaint.strokeWidth = 2.4f * drawDensity
             canvas.drawPath(skillPath, linePaint)
         }
 
-        val sel = selectedIndex
+        val sel = if (showSelectionCrosshair) selectedIndex else null
         if (sel != null && sel in pts.indices) {
             linePaint.color = withAlpha(actualCol, 90)
-            linePaint.strokeWidth = 1.1f * density
+            linePaint.strokeWidth = 1.1f * drawDensity
             val sx = toX(sel)
             canvas.drawLine(sx, padT, sx, padT + plotH, linePaint)
         }
 
         dotPaint.color = skillCol
         pts.forEachIndexed { idx, p ->
-            val r = if (idx == sel) 4.2f * density else 2.2f * density
+            val r = (if (idx == sel) 4.2f else 2.2f) * drawDensity
             canvas.drawCircle(toX(idx), toY(p.cumSkillWae), r, dotPaint)
         }
     }

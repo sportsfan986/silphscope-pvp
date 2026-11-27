@@ -267,4 +267,27 @@ class EloTiltAnalyticsEngineTest {
         assertFalse(EloTiltAnalyticsEngine.resolveEloTiltVisibility("pro").canViewSetAuditTiltNudge)
         assertTrue(EloTiltAnalyticsEngine.resolveEloTiltVisibility("vip").canViewSetAuditTiltNudge)
     }
+
+    @Test
+    fun `PNG export scope labels strip CP suffixes and build deterministic filenames`() {
+        val scope = EloChartPngExporter.formatScopeLabel(
+            timeframeFilter = "CURRENT_SEASON",
+            currentSeasonName = "Precious Paths",
+            leagueFilter = "GREAT LEAGUE (1500)"
+        )
+        assertEquals("Precious Paths · Great League".replace("Great League", "GREAT LEAGUE"), scope)
+        assertFalse(scope.contains("1500"))
+
+        val tierScope = EloChartPngExporter.formatScopeLabel(
+            timeframeFilter = "ALL_TIME",
+            currentSeasonName = "Precious Paths",
+            leagueFilter = "TIER:ULTRA"
+        )
+        assertEquals("All-Time · Ultra League", tierScope)
+
+        val fixedTs = 1763640000000L
+        val fn = EloChartPngExporter.buildExportFileName(EloChartPngExporter.KIND_SEASON_SNAPSHOT, tierScope, fixedTs)
+        assertTrue(fn.startsWith("silphscope-season-snapshot-all-time-ultra-league-"))
+        assertTrue(fn.endsWith(".png"))
+    }
 }

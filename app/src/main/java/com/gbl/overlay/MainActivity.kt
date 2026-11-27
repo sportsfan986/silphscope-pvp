@@ -11245,6 +11245,7 @@ class MainActivity : AppCompatActivity() {
 
         val isCurrentSeasonScope = selectedLogTimeframeFilter in setOf("DAY", "YESTERDAY", "WEEK", "CURRENT_SEASON")
         val isPastSeasonReq = selectedLogTimeframeFilter in setOf("PREVIOUS_SEASON", "ALL_TIME")
+        val (currSeason, _) = getCurrentAndPreviousSeason()
         val curElo = OverlayService.getCurrentUserEloStatic(prefs)
         val combatModeStr = if (isShow6CombatMode()) "show6" else "gbl"
 
@@ -11266,9 +11267,68 @@ class MainActivity : AppCompatActivity() {
             eloChartMode == "winrate" -> "winrate"
             else -> traj.defaultChartMode
         }
+        val activeLuck = if (luckWindowLast25) report.luckVsSkillLast25 else report.luckVsSkillFull
+        val exportScopeLabel = EloChartPngExporter.formatScopeLabel(
+            timeframeFilter = selectedLogTimeframeFilter,
+            currentSeasonName = currSeason.name,
+            leagueFilter = selectedLogLeagueFilter
+        )
+        val exportWins = filtered.count { it.result.equals("WIN", ignoreCase = true) }
+        val exportLosses = (filtered.size - exportWins).coerceAtLeast(0)
+
+        fun exportEloChartPng(kind: String, saveToPhotos: Boolean) {
+            val req = EloChartPngExporter.ExportRequest(
+                kind = kind,
+                theme = theme,
+                scopeLabel = exportScopeLabel,
+                wins = exportWins,
+                losses = exportLosses,
+                chartMode = effectiveChartMode,
+                showEstimatedTicks = eloShowEstTicks,
+                showPreR20 = eloShowPreR20,
+                highlightedFormatKey = eloHighlightedFormatKey,
+                trajectory = traj,
+                luckSeries = if (activeLuck.points.isNotEmpty()) activeLuck else null,
+                luckWindowLabel = if (luckWindowLast25) "Last 25 Battles" else "Full Filtered Scope"
+            )
+            val fileName = EloChartPngExporter.buildExportFileName(kind, exportScopeLabel)
+            Toast.makeText(
+                this@MainActivity,
+                if (saveToPhotos) "⏳ Rendering PNG for Gallery..." else "⏳ Preparing PNG to share...",
+                Toast.LENGTH_SHORT
+            ).show()
+            lifecycleScope.launch(Dispatchers.IO) {
+                var bmp: android.graphics.Bitmap? = null
+                try {
+                    bmp = EloChartPngExporter.renderCardBitmap(this@MainActivity, req)
+                    if (saveToPhotos) {
+                        val (_, msg) = EloChartPngExporter.savePngToGallery(this@MainActivity, bmp, fileName)
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                        }
+                    } else {
+                        val uri = EloChartPngExporter.writePngToShareCache(this@MainActivity, bmp, fileName)
+                        val title = when (kind) {
+                            EloChartPngExporter.KIND_TRAJECTORY -> "Share ELO Trajectory"
+                            EloChartPngExporter.KIND_LUCK_VS_SKILL -> "Share Luck vs. Skill"
+                            else -> "Share Season Snapshot"
+                        }
+                        val caption = "SilphScope PvP • $exportScopeLabel ($exportWins W - $exportLosses L)"
+                        withContext(Dispatchers.Main) {
+                            EloChartPngExporter.launchSharePngIntent(this@MainActivity, uri, title, caption)
+                        }
+                    }
+                } catch (e: Exception) {
+                    withContext(Dispatchers.Main) {
+                        Toast.makeText(this@MainActivity, "❌ PNG export failed: ${e.message}", Toast.LENGTH_LONG).show()
+                    }
+                } finally {
+                    try { bmp?.recycle() } catch (_: Exception) {}
+                }
+            }
+        }
 
         if (!vis.canViewPastSeasons && isPastSeasonReq) {
-            val (currSeason, _) = getCurrentAndPreviousSeason()
             val noticeCard = makeCard(warnCol)
             noticeCard.addView(TextView(this).apply {
                 text = "🔒 Free Season Window (${currSeason.name} +14d)"
@@ -11290,6 +11350,37 @@ class MainActivity : AppCompatActivity() {
             })
             container.addView(noticeCard)
         }
+
+        // =====================================================================
+        // SEASON SNAPSHOT PNG EXPORT BAR (FREE FOR ALL TIERS)
+        // =====================================================================
+        val snapBar = makeCard()
+        val snapHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+        }
+        snapHeader.addView(TextView(this).apply {
+            text = "📸 Season Snapshot PNG ($exportScopeLabel)"
+            setTextColor(theme.primaryTextColor)
+            textSize = 11.5f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        snapBar.addView(snapHeader)
+        val snapBtns = WrapChipGroup(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = (5 * density).toInt() }
+        }
+        snapBtns.addView(makeToggleChip("📤 Share Snapshot", true, theme.accentColor) {
+            exportEloChartPng(EloChartPngExporter.KIND_SEASON_SNAPSHOT, saveToPhotos = false)
+        })
+        snapBtns.addView(makeToggleChip("💾 Save PNG", false) {
+            exportEloChartPng(EloChartPngExporter.KIND_SEASON_SNAPSHOT, saveToPhotos = true)
+        })
+        snapBar.addView(snapBtns)
+        container.addView(snapBar)
 
         // =====================================================================
         // CARD 1: SEASON ELO / WIN% TRAJECTORY (2-AXIS LEAGUE + FORMAT)
@@ -11338,8 +11429,14 @@ class MainActivity : AppCompatActivity() {
                     })
                 }
             }
-            trajCard.addView(ctrlChips)
         }
+        ctrlChips.addView(makeToggleChip("📤 Share PNG", false) {
+            exportEloChartPng(EloChartPngExporter.KIND_TRAJECTORY, saveToPhotos = false)
+        })
+        ctrlChips.addView(makeToggleChip("💾 Save PNG", false) {
+            exportEloChartPng(EloChartPngExporter.KIND_TRAJECTORY, saveToPhotos = true)
+        })
+        trajCard.addView(ctrlChips)
 
         val defaultPtIdx = traj.points.indices.reversed().firstOrNull { idx ->
             val p = traj.points[idx]
@@ -11479,9 +11576,16 @@ class MainActivity : AppCompatActivity() {
         luckToggleRow.addView(makeToggleChip("Last 25 Battles", luckWindowLast25) {
             luckWindowLast25 = true; luckSelectedIdx = null; renderBattleLogPage()
         })
+        if (activeLuck.points.isNotEmpty()) {
+            luckToggleRow.addView(makeToggleChip("📤 Share PNG", false) {
+                exportEloChartPng(EloChartPngExporter.KIND_LUCK_VS_SKILL, saveToPhotos = false)
+            })
+            luckToggleRow.addView(makeToggleChip("💾 Save PNG", false) {
+                exportEloChartPng(EloChartPngExporter.KIND_LUCK_VS_SKILL, saveToPhotos = true)
+            })
+        }
         luckCard.addView(luckToggleRow)
 
-        val activeLuck = if (luckWindowLast25) report.luckVsSkillLast25 else report.luckVsSkillFull
         val verdict = activeLuck.rolling25Verdict
         val vCol = when (verdict.kind) {
             "UNLUCKY_STRONG_PLAY", "SKILL_SURGE" -> posCol

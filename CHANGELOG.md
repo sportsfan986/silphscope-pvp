@@ -2,6 +2,14 @@
 
 ---
 
+## v9.41 (2026-11-27) — Shareable PNG ELO Trajectory, BMF Luck vs. WAE Skill & Season Snapshot Cards
+
+- **2× High-DPI Branded PNG Card Export (`src/data/eloChartPngExport.ts`, `src/components/EloTiltDashboard.tsx`, `EloChartPngExporter.kt`, `EloTiltChartViews.kt`, `MainActivity.kt`)**: Added 100% free-tier export & sharing for individual `📈 Season ELO / Win% Trajectory` cards, individual `⚖️ Matchmaking Luck (BMF) vs. Execution Skill (WAE)` cards, and combined 2-in-1 `📸 Season Snapshot` cards matching all 11 WCAG AA+ dark and light themes (`Duel Scope Midnight Black`, `Mystic Light`, `Sylveon Pink`, etc.) with season/league scope headers, W-L records, net ELO Δ / peak badges, League Impact legend pills, and rolling diagnostic verdicts.
+- **Web Companion Share, Download & Clipboard Copy (`eloChartPngExport.ts`, `EloTiltDashboard.tsx`, `App.tsx`)**: Rasterizes pure inline SVG plots at 2× Retina (`1840px`-wide) onto an offscreen HTML `<canvas>` for instant `📥 PNG` download, `📋 Copy` (`ClipboardItem`), and mobile/desktop `📤 Share` (`Web Share API` with smooth download fallback).
+- **Android Native `FileProvider` Share & Gallery Save (`EloChartPngExporter.kt`, `AndroidManifest.xml`, `file_paths.xml`, `MainActivity.kt`)**: Extracts density-aware `renderChartToCanvas(...)` for crisp offscreen `1680px` Canvas rendering on `Dispatchers.IO`, shares PNGs without storage permissions via scoped `FileProvider` (`cacheDir/shared_charts/`), and saves directly to `Pictures/SilphScope PvP` via `MediaStore`.
+
+---
+
 ## v9.40 (2026-11-27) — Season ELO Trajectory, BMF Luck vs. WAE Skill Decomposition, Team Attribution Matrix & Calm Tilt Detector
 
 - **Annotated Season ELO & Pre-R20 Win% Trajectory (`src/data/eloTiltAnalytics.ts`, `EloTiltAnalyticsEngine.kt`, `EloTiltDashboard.tsx`, `EloTiltChartViews.kt`)**: Reconstructs verified post-set ELO anchors (handling forward-only ELO stamping & Rank 20 reveal backfills) and defaults unranked Rank 1–20 games cleanly to Cumulative Win% (`+ rolling 10-game trendline`) until ELO unlock, with optional OFF-by-default dashed `Est. Battle Ticks` (endpoint-constrained W/L bridge interpolation) and `Back-Project Pre-R20` overlays, Rank threshold lines (`Ace 2000`–`Legend 3000`), and 1-click jump to Replay or Set Audit.

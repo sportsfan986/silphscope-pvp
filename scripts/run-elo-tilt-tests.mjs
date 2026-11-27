@@ -15,6 +15,7 @@ const { build: rolldownBuild } = require("rolldown");
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const outEloBundle = path.join(repoRoot, ".tmp_elo_tilt_bundle.cjs");
 const outQualityBundle = path.join(repoRoot, ".tmp_battle_quality_bundle.cjs");
+const outPngExportBundle = path.join(repoRoot, ".tmp_elo_png_export_bundle.cjs");
 
 await rolldownBuild({
   input: path.join(repoRoot, "src", "data", "eloTiltAnalytics.ts"),
@@ -27,6 +28,12 @@ await rolldownBuild({
   platform: "node",
   logLevel: "silent",
   output: { file: outQualityBundle, format: "cjs" }
+});
+await rolldownBuild({
+  input: path.join(repoRoot, "src", "data", "eloChartPngExport.ts"),
+  platform: "node",
+  logLevel: "silent",
+  output: { file: outPngExportBundle, format: "cjs" }
 });
 
 function makeLog({
@@ -328,12 +335,39 @@ try {
   assert.equal(elo.resolveEloTiltVisibility("pro").canViewSetAuditTiltNudge, false);
   assert.equal(elo.resolveEloTiltVisibility("vip").canViewSetAuditTiltNudge, true);
 
-  console.log("✅ ALL 7 ELO & TILT ANALYTICS TS PARITY TESTS PASSED!");
+  // 8. PNG Export Scope Labels & Filenames
+  const pngExp = require(outPngExportBundle);
+  const cpStrippedScope = pngExp.formatEloExportScopeLabel(
+    "CURRENT_SEASON",
+    "Precious Paths",
+    "GREAT LEAGUE (1500)"
+  );
+  assert.equal(cpStrippedScope, "Precious Paths · GREAT LEAGUE");
+  assert.equal(cpStrippedScope.includes("1500"), false);
+
+  const tierScope = pngExp.formatEloExportScopeLabel(
+    "ALL",
+    "Precious Paths",
+    "TIER:ULTRA"
+  );
+  assert.equal(tierScope, "All-Time · Ultra League");
+
+  const snapName = pngExp.buildEloExportFilename(
+    "season_snapshot",
+    tierScope,
+    Date.UTC(2026, 10, 20, 12, 0, 0)
+  );
+  assert.match(snapName, /^silphscope-season-snapshot-all-time-ultra-league-\d{4}-\d{2}-\d{2}\.png$/);
+
+  console.log("✅ ALL 8 ELO & TILT ANALYTICS + PNG EXPORT TS TESTS PASSED!");
 } finally {
   try {
     fs.unlinkSync(outEloBundle);
   } catch {}
   try {
     fs.unlinkSync(outQualityBundle);
+  } catch {}
+  try {
+    fs.unlinkSync(outPngExportBundle);
   } catch {}
 }

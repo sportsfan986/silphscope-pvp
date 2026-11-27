@@ -1,4 +1,13 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  type EloChartExportKind,
+  buildEloExportFilename,
+  copyPngBlobToClipboard,
+  downloadPngBlob,
+  formatEloExportScopeLabel,
+  renderEloChartCardToPngBlob,
+  sharePngBlob
+} from '../data/eloChartPngExport';
 import {
   type EloTrajectorySeries,
   type LeagueEloImpactRow,
@@ -21,6 +30,7 @@ export interface EloTiltDashboardProps {
   webMembershipTier: 'free' | 'comp' | 'supporter' | 'pro' | 'vip';
   appCombatMode: 'gbl' | 'show6';
   logFilterTimeframe: 'DAY' | 'YESTERDAY' | 'WEEK' | 'CURRENT_SEASON' | 'PREVIOUS_SEASON' | 'ALL';
+  logFilterLeague?: string;
   currentSeasonName: string;
   onJumpToBattle: (battleId: string) => void;
   onJumpToSet: (setId: string) => void;
@@ -91,6 +101,7 @@ export const EloTiltDashboard: React.FC<EloTiltDashboardProps> = ({
   webMembershipTier,
   appCombatMode,
   logFilterTimeframe,
+  logFilterLeague,
   currentSeasonName,
   onJumpToBattle,
   onJumpToSet,
@@ -115,6 +126,11 @@ export const EloTiltDashboard: React.FC<EloTiltDashboardProps> = ({
   const [showSmallSampleTeams, setShowSmallSampleTeams] = useState<boolean>(false);
   const [teamSortCol, setTeamSortCol] = useState<SortCol>('games');
   const [teamSortDesc, setTeamSortDesc] = useState<boolean>(true);
+
+  const trajSvgRef = useRef<SVGSVGElement | null>(null);
+  const luckSvgRef = useRef<SVGSVGElement | null>(null);
+  const [exportBusy, setExportBusy] = useState<string | null>(null);
+  const [exportNotice, setExportNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
   const report = useMemo(
     () =>
@@ -165,6 +181,24 @@ export const EloTiltDashboard: React.FC<EloTiltDashboardProps> = ({
 
   const isPastSeasonRequest =
     logFilterTimeframe === 'PREVIOUS_SEASON' || logFilterTimeframe === 'ALL';
+
+  const exportWins = useMemo(
+    () => filteredLogs.filter((e) => e.result === 'WIN').length,
+    [filteredLogs]
+  );
+  const exportLosses = Math.max(0, filteredLogs.length - exportWins);
+  const exportScopeLabel = formatEloExportScopeLabel(
+    logFilterTimeframe,
+    currentSeasonName,
+    logFilterLeague
+  );
+
+  const showTimedExportNotice = (ok: boolean, text: string) => {
+    setExportNotice({ ok, text });
+    window.setTimeout(() => {
+      setExportNotice((cur) => (cur?.text === text ? null : cur));
+    }, 3600);
+  };
 
   if (filteredLogs.length === 0) {
     return (
@@ -317,8 +351,126 @@ export const EloTiltDashboard: React.FC<EloTiltDashboardProps> = ({
     }
   };
 
+  const handleExportPng = async (
+    kind: EloChartExportKind,
+    action: 'download' | 'copy' | 'share'
+  ) => {
+    const busyKey = `${kind}:${action}`;
+    setExportBusy(busyKey);
+    try {
+      const blob = await renderEloChartCardToPngBlob({
+        kind,
+        activeTheme,
+        scopeLabel: exportScopeLabel,
+        wins: exportWins,
+        losses: exportLosses,
+        chartMode: effectiveChartMode,
+        trajectory,
+        luckSeries: activeLuckSeries.points.length > 0 ? activeLuckSeries : null,
+        luckWindowLabel: luckWindow === 'last25' ? 'Last 25 Battles' : 'Full Filtered Scope',
+        trajSvgEl: trajSvgRef.current,
+        luckSvgEl: luckSvgRef.current
+      });
+      const filename = buildEloExportFilename(kind, exportScopeLabel);
+      if (action === 'download') {
+        downloadPngBlob(blob, filename);
+        showTimedExportNotice(true, `📥 Saved ${filename}`);
+      } else if (action === 'copy') {
+        const res = await copyPngBlobToClipboard(blob);
+        showTimedExportNotice(res.ok, res.message);
+      } else {
+        const title =
+          kind === 'trajectory'
+            ? 'SilphScope PvP — Season ELO Trajectory'
+            : kind === 'luck_vs_skill'
+            ? 'SilphScope PvP — BMF Luck vs. WAE Skill'
+            : 'SilphScope PvP — Season ELO & Skill Snapshot';
+        const res = await sharePngBlob(
+          blob,
+          filename,
+          title,
+          `${exportScopeLabel} · ${exportWins}W-${exportLosses}L`
+        );
+        showTimedExportNotice(res.ok, res.message);
+      }
+    } catch (err) {
+      showTimedExportNotice(
+        false,
+        `❌ PNG export failed: ${err instanceof Error ? err.message : 'Unknown error'}`
+      );
+    } finally {
+      setExportBusy(null);
+    }
+  };
+
+  const renderExportButtons = (kind: EloChartExportKind, compactLabel?: string) => (
+    <div className="inline-flex items-center gap-1 flex-wrap">
+      {compactLabel && (
+        <span className="text-[10.5px] font-extrabold mr-1" style={{ color: textSecondary }}>
+          {compactLabel}
+        </span>
+      )}
+      <button
+        type="button"
+        disabled={exportBusy !== null}
+        onClick={() => void handleExportPng(kind, 'share')}
+        className="px-2 py-1 rounded-lg border text-[11px] font-bold transition cursor-pointer disabled:opacity-50"
+        style={{ backgroundColor: innerBg, borderColor: borderCol, color: infoHex }}
+        title="Share PNG image"
+      >
+        {exportBusy === `${kind}:share` ? '⏳' : '📤'} Share
+      </button>
+      <button
+        type="button"
+        disabled={exportBusy !== null}
+        onClick={() => void handleExportPng(kind, 'download')}
+        className="px-2 py-1 rounded-lg border text-[11px] font-bold transition cursor-pointer disabled:opacity-50"
+        style={{ backgroundColor: innerBg, borderColor: borderCol, color: textPrimary }}
+        title="Download high-DPI PNG"
+      >
+        {exportBusy === `${kind}:download` ? '⏳' : '📥'} PNG
+      </button>
+      <button
+        type="button"
+        disabled={exportBusy !== null}
+        onClick={() => void handleExportPng(kind, 'copy')}
+        className="px-2 py-1 rounded-lg border text-[11px] font-bold transition cursor-pointer disabled:opacity-50"
+        style={{ backgroundColor: innerBg, borderColor: borderCol, color: textPrimary }}
+        title="Copy PNG image to clipboard"
+      >
+        {exportBusy === `${kind}:copy` ? '⏳' : '📋'} Copy
+      </button>
+    </div>
+  );
+
   return (
     <div className="space-y-5">
+      {/* Combined 2-in-1 Season Snapshot Export Bar (Free for All Tiers) */}
+      <div
+        className="rounded-2xl border px-4 py-2.5 shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+        style={{ backgroundColor: surfaceBg, borderColor: borderCol }}
+      >
+        <div className="text-xs font-bold flex items-center gap-2 flex-wrap" style={{ color: textPrimary }}>
+          <span>📸 Season Snapshot PNG</span>
+          <span className="text-[11px] font-normal" style={{ color: textSecondary }}>
+            {exportScopeLabel} · {exportWins}W–{exportLosses}L (2× Retina card)
+          </span>
+        </div>
+        {renderExportButtons('season_snapshot')}
+      </div>
+
+      {exportNotice && (
+        <div
+          className="rounded-xl border px-3.5 py-2 text-xs font-semibold"
+          style={{
+            backgroundColor: innerBg,
+            borderColor: exportNotice.ok ? positiveHex : warnHex,
+            color: exportNotice.ok ? positiveHex : warnHex
+          }}
+        >
+          {exportNotice.text}
+        </div>
+      )}
       {/* Free-Tier Past-Season Window Notice */}
       {!visibility.canViewPastSeasons && isPastSeasonRequest && (
         <div
@@ -450,6 +602,8 @@ export const EloTiltDashboard: React.FC<EloTiltDashboardProps> = ({
                 <span>Back-Project Pre-R20</span>
               </label>
             )}
+
+            {renderExportButtons('trajectory')}
           </div>
         </div>
 
@@ -459,6 +613,7 @@ export const EloTiltDashboard: React.FC<EloTiltDashboardProps> = ({
           style={{ backgroundColor: innerBg, borderColor: borderCol }}
         >
           <svg
+            ref={trajSvgRef}
             viewBox={`0 0 ${svgW} ${svgH}`}
             className="w-full h-auto select-none"
             role="img"
@@ -859,40 +1014,43 @@ export const EloTiltDashboard: React.FC<EloTiltDashboardProps> = ({
               <strong>In-Battle Execution Skill</strong>.
             </p>
           </div>
-          <div
-            className="inline-flex rounded-xl p-0.5 border text-[11px] font-bold self-start sm:self-auto"
-            style={{ backgroundColor: innerBg, borderColor: borderCol }}
-          >
-            <button
-              type="button"
-              onClick={() => {
-                setLuckWindow('full');
-                setSelectedLuckIdx(null);
-              }}
-              className="px-2.5 py-1 rounded-lg transition cursor-pointer"
-              style={
-                luckWindow === 'full'
-                  ? { backgroundColor: activeTheme.accentHex, color: activeTheme.ctaTextHex }
-                  : { color: textSecondary }
-              }
+          <div className="flex items-center gap-2 flex-wrap self-start sm:self-auto">
+            <div
+              className="inline-flex rounded-xl p-0.5 border text-[11px] font-bold"
+              style={{ backgroundColor: innerBg, borderColor: borderCol }}
             >
-              Full Filtered Scope
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setLuckWindow('last25');
-                setSelectedLuckIdx(null);
-              }}
-              className="px-2.5 py-1 rounded-lg transition cursor-pointer"
-              style={
-                luckWindow === 'last25'
-                  ? { backgroundColor: activeTheme.accentHex, color: activeTheme.ctaTextHex }
-                  : { color: textSecondary }
-              }
-            >
-              Last 25 Battles
-            </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setLuckWindow('full');
+                  setSelectedLuckIdx(null);
+                }}
+                className="px-2.5 py-1 rounded-lg transition cursor-pointer"
+                style={
+                  luckWindow === 'full'
+                    ? { backgroundColor: activeTheme.accentHex, color: activeTheme.ctaTextHex }
+                    : { color: textSecondary }
+                }
+              >
+                Full Filtered Scope
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setLuckWindow('last25');
+                  setSelectedLuckIdx(null);
+                }}
+                className="px-2.5 py-1 rounded-lg transition cursor-pointer"
+                style={
+                  luckWindow === 'last25'
+                    ? { backgroundColor: activeTheme.accentHex, color: activeTheme.ctaTextHex }
+                    : { color: textSecondary }
+                }
+              >
+                Last 25 Battles
+              </button>
+            </div>
+            {luckPts.length > 0 && renderExportButtons('luck_vs_skill')}
           </div>
         </div>
 
@@ -935,7 +1093,7 @@ export const EloTiltDashboard: React.FC<EloTiltDashboardProps> = ({
             </div>
 
             <div className="rounded-xl border p-2 overflow-hidden" style={{ backgroundColor: innerBg, borderColor: borderCol }}>
-              <svg viewBox={`0 0 ${svgW} ${luckSvgH}`} className="w-full h-auto select-none">
+              <svg ref={luckSvgRef} viewBox={`0 0 ${svgW} ${luckSvgH}`} className="w-full h-auto select-none">
                 {/* Zero baseline */}
                 <line
                   x1={padL}
