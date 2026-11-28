@@ -530,9 +530,10 @@ function getStorageAdapter(env) {
   throw new Error('Neither REPLAY_BUCKET/TELEMETRY_BUCKET (R2) nor TELEMETRY_KV (KV) is bound.');
 }
 
-async function computeDeviceIngestToken(env, deviceHash) {
+async function computeDeviceIngestToken(env, deviceHash, screenName = '') {
   const cleanDev = String(deviceHash || '').trim().toLowerCase();
-  if (cleanDev.length < 8) return '';
+  const cleanUser = String(screenName || '').trim().toLowerCase();
+  if (cleanDev.length < 8 || !cleanUser) return '';
   try {
     const secret = getSessionHmacSecret(env);
     const enc = new TextEncoder();
@@ -543,7 +544,7 @@ async function computeDeviceIngestToken(env, deviceHash) {
       false,
       ['sign']
     );
-    const payload = `device_ingest_v1|${cleanDev}`;
+    const payload = `device_ingest_v2|${cleanUser}|${cleanDev}`;
     const sigBuf = await crypto.subtle.sign('HMAC', cryptoKey, enc.encode(payload));
     const sigHex = Array.from(new Uint8Array(sigBuf))
       .map((b) => b.toString(16).padStart(2, '0'))
@@ -570,11 +571,17 @@ async function verifyClientAuth(request, env, allowBlankScreenName = false, allo
     providedKey &&
     timingSafeEqualStr(providedKey, 'ssk_client_v615_telemetry_ingest_9f8a7b6c5d4e3f2a1b0c');
 
+  const rawScreenName =
+    request.headers.get('X-Trainer-Screen-Name') ||
+    request.headers.get('X-SilphScope-Screen-Name') ||
+    '';
+  const screenName = sanitizeScreenName(rawScreenName);
+
   let isValidDeviceToken = false;
   const providedDevToken = (request.headers.get('X-Device-Ingest-Token') || '').trim();
   const providedDevHash = (request.headers.get('X-Device-Hash') || '').trim();
-  if (providedDevToken && providedDevHash.length >= 8) {
-    const expectedDevToken = await computeDeviceIngestToken(env, providedDevHash);
+  if (providedDevToken && providedDevHash.length >= 8 && screenName) {
+    const expectedDevToken = await computeDeviceIngestToken(env, providedDevHash, screenName);
     if (expectedDevToken && timingSafeEqualStr(providedDevToken, expectedDevToken)) {
       isValidDeviceToken = true;
     }
@@ -583,11 +590,6 @@ async function verifyClientAuth(request, env, allowBlankScreenName = false, allo
   if (!isValidPrimary && !isValidWebKey && !isValidDeviceToken) {
     return { ok: false, status: 401, error: 'Invalid or missing X-SilphScope-Client-Key header.' };
   }
-  const rawScreenName =
-    request.headers.get('X-Trainer-Screen-Name') ||
-    request.headers.get('X-SilphScope-Screen-Name') ||
-    '';
-  const screenName = sanitizeScreenName(rawScreenName);
   if (!screenName && !allowBlankScreenName) {
     return {
       ok: false,
@@ -16223,11 +16225,19 @@ self.addEventListener('fetch', (e) => {
           screenName,
           metadata
         );
+        const callerDevHash = String(
+          metadata.deviceHash || metadata.deviceId || request.headers.get('X-Device-Hash') || ''
+        ).trim();
+        const devChk = env.TELEMETRY_KV
+          ? await checkScreenNameRegistration(env.TELEMETRY_KV, screenName, callerDevHash, '')
+          : { ownedByCaller: false };
+        const isDeviceProvenOwner = Boolean(devChk.ownedByCaller);
+        const isVerifiedUploader = Boolean(ownerAuth.isOwner || isDeviceProvenOwner);
         const indexObj = env.TELEMETRY_KV
           ? await loadUserReplayIndex(env.TELEMETRY_KV, screenName)
           : { items: [] };
         const existingItem = (indexObj.items || []).find((i) => i.battleId === rawBattleId);
-        const canUpdateExisting = Boolean(existingItem && ownerAuth.isOwner);
+        const canUpdateExisting = Boolean(existingItem && isVerifiedUploader);
         const battleId =
           existingItem && !canUpdateExisting
             ? `${rawBattleId}_${randomCharsFromAlphabet(4, 'abcdefghjkmnpqrstuvwxyz23456789')}`
@@ -16282,22 +16292,20 @@ self.addEventListener('fetch', (e) => {
           (resolvedUserTier === 'pro' ||
             resolvedUserTier === 'vip' ||
             (resolvedUserTier === 'comp' && Number(tierSummary.maxRollingBattles || 0) > 0)) &&
-          Boolean(ownerAuth.isOwner || screenName);
+          isVerifiedUploader;
         if (hasVideo && env.TELEMETRY_KV && (isFlaggedWithIssueDescription || (hasVaultMirrorAccess && env.REPLAY_BUCKET))) {
           try {
             diagShareId =
               canUpdateExisting && existingItem && existingItem.shareId
                 ? existingItem.shareId
-                : existingItem && existingItem.shareId
-                  ? existingItem.shareId
-                  : generateShareId();
+                : generateShareId();
             diagWatchOverlayUrl = `${url.origin}/watch/${diagShareId}`;
 
             let r2VideoKey = videoKey;
             let r2TraceKey = hasTrace ? traceKey : null;
             if (env.REPLAY_BUCKET) {
               const r2Prefix =
-                ownerAuth.isOwner || hasVaultMirrorAccess
+                isVerifiedUploader || hasVaultMirrorAccess
                   ? `replays/${screenName}`
                   : `recordings/${screenName}`;
               r2VideoKey = `${r2Prefix}/${battleId}_video.mp4`;
@@ -16335,11 +16343,11 @@ self.addEventListener('fetch', (e) => {
               userIssueNote: userIssueNoteClean,
               userTier: resolvedUserTier,
               userTierBadge: tierSummary.badge,
-              isPinned: Boolean(existingItem && existingItem.isPinned),
-              isPublic: Boolean(existingItem && existingItem.isPublic),
-              hideNames: Boolean(existingItem && existingItem.hideNames),
+              isPinned: canUpdateExisting ? Boolean(existingItem && existingItem.isPinned) : false,
+              isPublic: canUpdateExisting ? Boolean(existingItem && existingItem.isPublic) : false,
+              hideNames: canUpdateExisting ? Boolean(existingItem && existingItem.hideNames) : false,
               createdAt:
-                existingItem && existingItem.createdAt
+                canUpdateExisting && existingItem && existingItem.createdAt
                   ? existingItem.createdAt
                   : now.toISOString(),
               uploadedAt: now.toISOString(),
@@ -16528,13 +16536,14 @@ self.addEventListener('fetch', (e) => {
         screenName,
         body
       );
-      const hasDevTokenOrHash = Boolean(
-        auth.isValidDeviceToken ||
-          (body.deviceHash && String(body.deviceHash).length >= 8) ||
-          (body.deviceId && String(body.deviceId).length >= 8) ||
-          (request.headers.get('X-Device-Hash') && request.headers.get('X-Device-Hash').trim().length >= 8)
-      );
-      if (!ownerAuth.isOwner && !hasDevTokenOrHash && !verifyAdminAuth(request, env).ok) {
+      const callerDevHash = String(
+        body.deviceHash || body.deviceId || request.headers.get('X-Device-Hash') || ''
+      ).trim();
+      const devChk = env.TELEMETRY_KV
+        ? await checkScreenNameRegistration(env.TELEMETRY_KV, screenName, callerDevHash, '')
+        : { ownedByCaller: false };
+      const isDeviceProvenOwner = Boolean(devChk.ownedByCaller);
+      if (!ownerAuth.isOwner && !isDeviceProvenOwner && !verifyAdminAuth(request, env).ok) {
         return jsonResponse(
           {
             ok: false,
@@ -16831,14 +16840,14 @@ self.addEventListener('fetch', (e) => {
         screenName,
         body
       );
-      // Allow either verified vault owner OR the device that authenticated via X-SilphScope-Client-Key / X-Device-Ingest-Token
-      const hasDevTokenOrHash = Boolean(
-        auth.isValidDeviceToken ||
-          (body.deviceHash && String(body.deviceHash).length >= 8) ||
-          (body.deviceId && String(body.deviceId).length >= 8) ||
-          (request.headers.get('X-Device-Hash') && request.headers.get('X-Device-Hash').trim().length >= 8)
-      );
-      if (!ownerAuth.isOwner && !hasDevTokenOrHash && !verifyAdminAuth(request, env).ok) {
+      const callerDevHash = String(
+        body.deviceHash || body.deviceId || request.headers.get('X-Device-Hash') || ''
+      ).trim();
+      const devChk = env.TELEMETRY_KV
+        ? await checkScreenNameRegistration(env.TELEMETRY_KV, screenName, callerDevHash, '')
+        : { ownedByCaller: false };
+      const isDeviceProvenOwner = Boolean(devChk.ownedByCaller);
+      if (!ownerAuth.isOwner && !isDeviceProvenOwner && !verifyAdminAuth(request, env).ok) {
         return jsonResponse(
           {
             ok: false,
@@ -17102,7 +17111,19 @@ self.addEventListener('fetch', (e) => {
         githubUserId: verifiedGhId,
       });
 
-      const deviceIngestToken = devHash ? await computeDeviceIngestToken(env, devHash) : '';
+      const tokChk = env.TELEMETRY_KV
+        ? await checkScreenNameRegistration(env.TELEMETRY_KV, screenName, devHash, verifiedGhId)
+        : { ownedByCaller: false };
+      const canIssueDevToken = Boolean(
+        devHash &&
+          (tokChk.ownedByCaller ||
+            (licenseInfo &&
+              licenseInfo.boundDeviceHash &&
+              String(licenseInfo.boundDeviceHash).toLowerCase() === devHash.toLowerCase()))
+      );
+      const deviceIngestToken = canIssueDevToken
+        ? await computeDeviceIngestToken(env, devHash, screenName)
+        : '';
       return jsonResponse(
         {
           ok: true,
@@ -17233,7 +17254,10 @@ self.addEventListener('fetch', (e) => {
         githubUserId: verifiedGhId,
       });
 
-      const deviceIngestToken = devHash ? await computeDeviceIngestToken(env, devHash) : '';
+      const canIssueDevToken = Boolean(isValidDevToken && (!chk.record || chk.ownedByCaller));
+      const deviceIngestToken = canIssueDevToken
+        ? await computeDeviceIngestToken(env, devHash, desiredName)
+        : '';
       return jsonResponse(
         {
           ok: true,
@@ -18463,7 +18487,7 @@ self.addEventListener('fetch', (e) => {
         ).trim();
         const deviceIngestToken =
           devHashHdr.length >= 8 && !devHashHdr.toLowerCase().startsWith('web-')
-            ? await computeDeviceIngestToken(env, devHashHdr)
+            ? await computeDeviceIngestToken(env, devHashHdr, resolvedName)
             : '';
 
         const licInfo = syncAuth.licenseInfo || { ...TIER_PRESETS.free, active: false };
@@ -19112,7 +19136,10 @@ self.addEventListener('fetch', (e) => {
         }
 
         const devHashHdr = (request.headers.get('X-Device-Hash') || '').trim();
-        const deviceIngestToken = devHashHdr ? await computeDeviceIngestToken(env, devHashHdr) : '';
+        const deviceIngestToken =
+          devHashHdr.length >= 8 && !devHashHdr.toLowerCase().startsWith('web-')
+            ? await computeDeviceIngestToken(env, devHashHdr, resolvedName)
+            : '';
         const allItems = indexObj.items || [];
 
         const baseOwnerResp = {
