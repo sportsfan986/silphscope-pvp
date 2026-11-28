@@ -1444,14 +1444,22 @@ async function main() {
     if (uMs && !Number.isNaN(uMs)) battleIngestMsMap.set(bId, uMs);
   }
 
+  const pickKnownStr = (primary, secondary, fallback) => {
+    const p = String(primary || "").trim();
+    if (p && !/^unknown$/i.test(p)) return p;
+    const s = String(secondary || "").trim();
+    return s && !/^unknown$/i.test(s) ? s : fallback;
+  };
+  const recByBattleId = new Map((state.records || []).map((r) => [r.battleId, r]));
+
   for (const rec of state.records || []) {
     const trainer = rec.screenName || rec.uploaderHandle || rec.githubUser || "unknown";
     const st = ensureTrainer(trainer);
-    const ver = rec.appVersion || rec.scannerSettings?.appVersion || "unknown";
+    const bundle = state.dvrBundles?.[rec.battleId] || null;
+    const ver = pickKnownStr(rec.appVersion, rec.scannerSettings?.appVersion || bundle?.appVersion, "unknown");
     st.versionsUsed.add(ver);
     st.battlesTotal++;
 
-    const bundle = state.dvrBundles?.[rec.battleId] || null;
     const rawTs = battleIngestMsMap.get(rec.battleId) || parseBattleTimestampMs(rec, bundle);
     // Use relative age against latestIngestMs so synthetic/device timestamps still bucket accurately
     const ageMs = rawTs > 0 ? Math.abs(latestIngestMs - rawTs) : weekWindowMs * 2;
@@ -1479,7 +1487,9 @@ async function main() {
   for (const bundle of Object.values(state.dvrBundles || {})) {
     const st = ensureTrainer(bundle.screenName);
     st.dvrTotal++;
-    if (bundle.appVersion) st.versionsUsed.add(bundle.appVersion);
+    const linkedRec = recByBattleId.get(bundle.battleId);
+    const effBundleVer = pickKnownStr(bundle.appVersion, linkedRec?.appVersion || linkedRec?.scannerSettings?.appVersion, "");
+    if (effBundleVer) st.versionsUsed.add(effBundleVer);
     const uMs = bundle.uploadedAt ? Date.parse(bundle.uploadedAt) : 0;
     const ageMs = uMs > 0 ? Math.abs(latestIngestMs - uMs) : weekWindowMs;
     if (ageMs <= dayWindowMs) st.dvr24h++;
@@ -1504,7 +1514,7 @@ async function main() {
   // 4. Version-over-Version Regression Matrix (v6.22 -> v7.04 -> v7.05 -> v7.07 -> v7.08)
   const versionMatrix = {};
   for (const rec of state.records || []) {
-    const ver = rec.appVersion || rec.scannerSettings?.appVersion || "unknown";
+    const ver = pickKnownStr(rec.appVersion, rec.scannerSettings?.appVersion || state.dvrBundles?.[rec.battleId]?.appVersion, "unknown");
     if (!versionMatrix[ver]) {
       versionMatrix[ver] = {
         appVersion: ver,
@@ -1531,7 +1541,8 @@ async function main() {
       : anomalyReport.prioritizedAnomalies || [];
 
   for (const a of allAuditAnomalies) {
-    const ver = a.appVersion || "unknown";
+    const linkedRec = recByBattleId.get(a.battleId);
+    const ver = pickKnownStr(a.appVersion, linkedRec?.appVersion || linkedRec?.scannerSettings?.appVersion, "unknown");
     if (versionMatrix[ver]) {
       const cat = a.localDiagnosis?.category || a.type || "OTHER";
       versionMatrix[ver].byCategory[cat] = (versionMatrix[ver].byCategory[cat] || 0) + 1;
@@ -1544,7 +1555,7 @@ async function main() {
 
   // 5. Retroactive 7-Day Resolution Audit + Paid Player Manual Issue Full-Video Pixel Re-Scan
   console.error("[2/4] Running retroactive 7-day fix audit & paid-tier manual video pixel rescans...");
-  const byBattleId = new Map((state.records || []).map((r) => [r.battleId, r]));
+  const byBattleId = recByBattleId;
   state._postV770HpDeltaChecked = true;
   state._postV770HpDeltaCount = allAuditAnomalies.filter((item) => {
     const itemVerNum = parseVersionNum(item.appVersion || byBattleId.get(item.battleId)?.appVersion);
@@ -1585,8 +1596,8 @@ async function main() {
       userTier: tier.toUpperCase(),
       isPaidTier: isPaid,
       priorityBucket: isPaid ? "P1_PAID_MANUAL" : "P2_FREE_MANUAL",
-      appVersion: bundle.appVersion || rec?.appVersion || "unknown",
-      league: bundle.league || rec?.league || "Unknown",
+      appVersion: pickKnownStr(bundle.appVersion, rec?.appVersion || rec?.scannerSettings?.appVersion, "unknown"),
+      league: pickKnownStr(bundle.league, rec?.league, "Unknown"),
       uploadedAt: bundle.uploadedAt || null,
       userIssueNote: bundle.userIssueNote || rec?.userIssueNote || "(Flagged without note)",
       retroactiveAudit: retro,
@@ -2923,13 +2934,13 @@ async function main() {
     questions: dailySurveyQuestionPool,
   });
 
-  // Load latest zero-token What-If & AI Coach training digest (if fresh < 24h)
+  // Load latest zero-token What-If & AI Coach training digest (if fresh < 26h so minor ingest timing shifts don't expire it)
   const coachTrainingDigestPath = path.join(CACHE_DIR, "coach_training_digest.json");
   let coachModelTrainingSummary = null;
   try {
     if (fs.existsSync(coachTrainingDigestPath)) {
       const stCoach = fs.statSync(coachTrainingDigestPath);
-      if (Date.now() - stCoach.mtimeMs <= 24 * 60 * 60 * 1000) {
+      if (Date.now() - stCoach.mtimeMs <= 26 * 60 * 60 * 1000) {
         const rawCoach = JSON.parse(fs.readFileSync(coachTrainingDigestPath, "utf8"));
         coachModelTrainingSummary = {
           modelId: rawCoach.modelId,

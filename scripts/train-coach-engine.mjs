@@ -919,14 +919,22 @@ function replayAndExtractBattleData(battle) {
       }
     }
 
-    if (ev.recommendedAction && typeof ev.followedRecommendation === "boolean") {
+    const coachPhaseUpper = String(ev.decisionPhase || "MIDGAME").toUpperCase();
+    const coachActionStr = String(ev.recommendedAction || "").trim();
+    const isPacingOnlyCoachCall =
+      coachPhaseUpper === "PACING" ||
+      coachPhaseUpper === "PACING_WINDOW" ||
+      coachPhaseUpper === "FARM_DOWN" ||
+      (coachPhaseUpper === "POST_FAINT_SWAP" && Number(ev.userAliveCount ?? 2) <= 1) ||
+      /^(?:Safe farm:|Cadence:|⚡\s*Fast KO:|🛑\s*0F:|🚨\s*1F\s+pre-|⚠️\s*2F\s+pre-)/i.test(coachActionStr);
+    if (coachActionStr && typeof ev.followedRecommendation === "boolean" && !isPacingOnlyCoachCall) {
       coachEvents.push({
         battleId: battle.battleId,
         winLabel: battle.winLabel,
         league: battle.league,
         archetype: battle.archetype,
-        phase: String(ev.decisionPhase || "MIDGAME").toUpperCase(),
-        action: String(ev.recommendedAction || ""),
+        phase: coachPhaseUpper,
+        action: coachActionStr,
         followed: ev.followedRecommendation,
         tSec: item.t,
       });

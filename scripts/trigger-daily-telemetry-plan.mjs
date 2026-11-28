@@ -140,9 +140,14 @@ function buildDailyNewChatPrompt(digest, todayDate) {
   const totalBattles = digest?.totals?.totalBattles ?? 0;
   const totalDvrs = digest?.totals?.totalDvrBundles ?? 0;
   const currentRepoVersion = digest?.currentRepoVersion || "unknown";
-  const openManualReports = (digest?.manualIssuesRetroactiveAudit || []).filter(
-    (m) => m?.retroactiveAudit?.status !== "RESOLVED_BY_LATEST_RELEASE"
-  );
+  const openManualReports = (digest?.manualIssuesRetroactiveAudit || []).filter((m) => {
+    const status = String(m?.retroactiveAudit?.status || "");
+    return (
+      status !== "RESOLVED_BY_LATEST_RELEASE" &&
+      status !== "BENIGN_FALSE_POSITIVE" &&
+      status !== "RESOLVED_OR_SUPERSEDED_PRE_V704"
+    );
+  });
 
   const manualPreview =
     openManualReports.length > 0

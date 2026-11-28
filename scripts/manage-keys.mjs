@@ -171,6 +171,24 @@ async function main() {
     return;
   }
 
+  if (cmd === 'sync-stripe-redirects') {
+    const payload = { action: 'sync-stripe-redirects' };
+    if (args.redirectUrl) payload.redirectUrl = String(args.redirectUrl);
+    const data = await callAdminKeys('POST', payload);
+    console.log(
+      `\nMatched ${data.matchedCount}/${data.expectedCount} official Stripe Payment Links -> ${data.targetRedirectUrl}\n`
+    );
+    for (const r of data.results || []) {
+      const errSuffix = r.error ? ` | Error: ${r.error}` : '';
+      console.log(`  [${String(r.status || '').toUpperCase()}] ${r.id} | ${r.url} -> ${r.redirectUrl}${errSuffix}`);
+    }
+    if (Array.isArray(data.missingUrls) && data.missingUrls.length > 0) {
+      console.warn(`\n⚠️ Missing ${data.missingUrls.length} official URL(s): ${data.missingUrls.join(', ')}`);
+    }
+    console.log('');
+    return;
+  }
+
   if (cmd === 'create') {
     const tier = String(args.tier || 'pro').toLowerCase();
     const screenName = args.user || args.screenName || '';
@@ -274,7 +292,9 @@ async function main() {
     return;
   }
 
-  console.error(`Unknown command '${cmd}'. Supported: list, create, extend, revoke, feature`);
+  console.error(
+    `Unknown command '${cmd}'. Supported: list, unclaimed, create, extend, revoke, rotate, feature, set-founder, sync-stripe-redirects`
+  );
   process.exit(1);
 }
 

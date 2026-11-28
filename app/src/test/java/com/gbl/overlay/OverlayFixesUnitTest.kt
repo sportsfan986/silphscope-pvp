@@ -267,4 +267,171 @@ class OverlayFixesUnitTest {
             )
         )
     }
+
+    @Test
+    fun testMasterLeagueMewtwoPriorAndPurplePriorOnlyAuraClear() {
+        // ML Mewtwo is AURA_CLEAR-exempt and must default to Normal (false) until 3D Aura/DHP/OCR confirms Shadow
+        val mewtwoMeta = OverlayService.getAllPokemonMeta()
+            .firstOrNull { it.speciesId.equals("mewtwo", ignoreCase = true) }
+        if (mewtwoMeta != null) {
+            val (_, mlDefShadow) = OverlayService.Companion.FormResolver.getEffectiveRankAndShadowForVariant(mewtwoMeta, "MASTER LEAGUE")
+            assertFalse("ML Mewtwo prior must not force Shadow", mlDefShadow)
+        }
+
+        // Purple confounder species: PRIOR-only Shadow can auto-clear after >=15 ultra-clean 0-aura frames
+        assertFalse(
+            OverlayService.shouldAllowPriorOnlyShadowAuraClearStatic(
+                isPurpleConf = true,
+                provenance = "PRIOR",
+                auraPosFrames = 0,
+                standardClearFrames = 0,
+                purplePriorClearFrames = 14,
+                reqAuraFrames = 6,
+                cleanWindowElapsedMs = 1500L,
+                hasDhpLock = false,
+                hasStrongMultiHitOrAuraLock = false,
+                isOpponentShadow = true
+            )
+        )
+        assertTrue(
+            OverlayService.shouldAllowPriorOnlyShadowAuraClearStatic(
+                isPurpleConf = true,
+                provenance = "PRIOR",
+                auraPosFrames = 0,
+                standardClearFrames = 0,
+                purplePriorClearFrames = 15,
+                reqAuraFrames = 6,
+                cleanWindowElapsedMs = 1500L,
+                hasDhpLock = false,
+                hasStrongMultiHitOrAuraLock = false,
+                isOpponentShadow = true
+            )
+        )
+        // Confirmed AURA / DHP / MANUAL Shadow locks on purple confounders are NEVER cleared by PRIOR rule
+        assertFalse(
+            OverlayService.shouldAllowPriorOnlyShadowAuraClearStatic(
+                isPurpleConf = true,
+                provenance = "AURA",
+                auraPosFrames = 0,
+                standardClearFrames = 0,
+                purplePriorClearFrames = 25,
+                reqAuraFrames = 6,
+                cleanWindowElapsedMs = 2500L,
+                hasDhpLock = false,
+                hasStrongMultiHitOrAuraLock = true,
+                isOpponentShadow = true
+            )
+        )
+    }
+
+    @Test
+    fun testWrongTeamGoBannerBlockedWhenPlayerNameplateMatches() {
+        // Reproduce log-1795828322396-133: player ran unsaved Kingambit/Necrozma/Palkia
+        assertTrue(
+            OverlayService.shouldBlockGoBannerAsPlayerSwapStatic(
+                isUserTeamMon = false,
+                isExplicitOppSendOut = false,
+                playerTopMatchesGo = true,
+                oppTopMatchesGo = false,
+                teamLeagueMismatchDetected = true,
+                isObservedUserBase = true
+            )
+        )
+        // Opponent "Go, Palkia!" when opp top nameplate matches Palkia is NOT blocked
+        assertFalse(
+            OverlayService.shouldBlockGoBannerAsPlayerSwapStatic(
+                isUserTeamMon = false,
+                isExplicitOppSendOut = false,
+                playerTopMatchesGo = false,
+                oppTopMatchesGo = true,
+                teamLeagueMismatchDetected = true,
+                isObservedUserBase = true
+            )
+        )
+    }
+
+    @Test
+    fun testPacingModeAndForcedFaintDoNotRecordFalseAdherence() {
+        assertEquals(
+            null,
+            OverlayService.evaluatePlayerSwitchRecommendationAdherenceStatic(
+                recommendedAction = "🛑 0F: Opp Psystk RDY",
+                recommendedPhase = "PACING_WINDOW",
+                recommendedSwapSlotIdx = -1,
+                newSlotIdx = 1,
+                isFaintReplacement = false,
+                aliveBenchChoiceCount = 2
+            )
+        )
+        assertEquals(
+            null,
+            OverlayService.evaluatePlayerSwitchRecommendationAdherenceStatic(
+                recommendedAction = "Safe farm: 4F pre-MetMsh",
+                recommendedPhase = "POST_FAINT_SWAP",
+                recommendedSwapSlotIdx = -1,
+                newSlotIdx = 2,
+                isFaintReplacement = true,
+                aliveBenchChoiceCount = 1
+            )
+        )
+        assertEquals(
+            true,
+            OverlayService.evaluatePlayerSwitchRecommendationAdherenceStatic(
+                recommendedAction = "SWAP -> Lugia",
+                recommendedPhase = "OPENER",
+                recommendedSwapSlotIdx = 1,
+                newSlotIdx = 1,
+                isFaintReplacement = false,
+                aliveBenchChoiceCount = 2
+            )
+        )
+    }
+
+    @Test
+    fun testBattleEndUserFallbackRejectsStaleMoveAndSelectsAffordable() {
+        // Reproduce log-1795841574265-644: Dialga (Origin) @ 52E KO'd Kyurem; stale "Sacred Fire" must be rejected -> "Iron Head"
+        val resolved = OverlayService.resolveBattleEndUserFallbackMoveStatic(
+            validMoves = listOf("Roar of Time", "Iron Head"),
+            moveEnergyCosts = mapOf("Roar of Time" to 65, "Iron Head" to 50),
+            cachedBannerMove = null,
+            cachedResolvedMove = "Sacred Fire",
+            preThrowEnergy = 52,
+            leftFillPct = 80,
+            rightFillPct = 104
+        )
+        assertEquals("Iron Head", resolved)
+    }
+
+    @Test
+    fun testUntrackedTeamPostProcessingResolvesObservedTeamWithoutPreset() {
+        val override = OverlayService.resolveUntrackedUserTeamOverrideStatic(
+            presetLeague = "MASTER LEAGUE",
+            teamLeagueMismatch = true,
+            teamLeagueAutoSwitched = false,
+            observedUserBases = listOf("kingambit", "necrozma", "palkia"),
+            observedCpByBase = mapOf("kingambit" to 4086, "necrozma" to 4634, "palkia" to 4683),
+            observedMovesByBase = mapOf(
+                "kingambit" to listOf("Kowtow Cleave", "Focus Blast"),
+                "necrozma" to listOf("Moongeist Beam", "Dark Pulse"),
+                "palkia" to listOf("Spacial Rend", "Aqua Tail")
+            ),
+            observedFormHintByBase = emptyMap(),
+            observedShadowByBase = emptyMap()
+        )
+        assertTrue(override != null)
+        assertEquals("Untracked Team", override!!.teamName)
+        assertEquals("", override.presetId)
+        assertEquals("MASTER LEAGUE", override.league)
+        assertEquals(3, override.slots.size)
+        assertEquals("Kingambit", override.slots[0].name)
+        assertEquals(4086, override.slots[0].cp)
+        assertEquals("Kowtow Cleave", override.slots[0].chargedMove1)
+        assertEquals("Focus Blast", override.slots[0].chargedMove2)
+        assertEquals("Necrozma (Dawn Wings)", override.slots[1].name)
+        assertEquals(4634, override.slots[1].cp)
+        assertEquals("Moongeist Beam", override.slots[1].chargedMove1)
+        assertEquals("Palkia (Origin)", override.slots[2].name)
+        assertEquals(4683, override.slots[2].cp)
+        assertEquals("Spacial Rend", override.slots[2].chargedMove1)
+    }
 }

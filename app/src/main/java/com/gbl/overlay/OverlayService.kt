@@ -93,8 +93,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "9.61"
-        const val APP_VERSION_CODE = 1961
+        const val APP_VERSION = "9.62"
+        const val APP_VERSION_CODE = 1962
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -3448,8 +3448,9 @@ class OverlayService : LifecycleService() {
                 }
                 if ((normLeague == "MASTER LEAGUE" || normLeague == "MEGA MASTER LEAGUE") && baseId == "mewtwo") {
                     val armoredRank = map?.get("mewtwo_armored")?.rank ?: 180
-                    val shadRank = shadowEntry?.rank ?: normalEntry?.rank ?: 8
-                    return min(shadRank, (armoredRank - 1).coerceAtLeast(1)) to true
+                    val regRank = listOfNotNull(normalEntry?.rank, shadowEntry?.rank).minOrNull() ?: 8
+                    // Mewtwo is AURA_CLEAR-exempt; default Normal (false) so 3D Aura/DHP/OCR confirms Shadow if present
+                    return min(regRank, (armoredRank - 1).coerceAtLeast(1)) to false
                 }
 
                 if (normalEntry != null || shadowEntry != null) {
@@ -3471,7 +3472,7 @@ class OverlayService : LifecycleService() {
                     !isShadowEligibleVariant(variant) -> false
                     normLeague == "GREAT LEAGUE" && (baseId == "ninetales" || baseId == "pidgeot" || baseId == "feraligatr" || baseId == "quagsire" || baseId == "whiscash" || baseId == "drapion" || baseId == "annihilape" || baseId == "machamp") -> true
                     normLeague == "ULTRA LEAGUE" && (baseId == "feraligatr" || baseId == "drapion" || baseId == "pidgeot") -> true
-                    (normLeague == "MASTER LEAGUE" || normLeague == "MEGA MASTER LEAGUE") && (baseId == "mewtwo" || baseId == "rhyperior" || baseId == "mamoswine") -> true
+                    (normLeague == "MASTER LEAGUE" || normLeague == "MEGA MASTER LEAGUE") && (baseId == "rhyperior" || baseId == "mamoswine") -> true
                     else -> false
                 }
                 return staticRank to staticDefaultShadow
@@ -4298,6 +4299,249 @@ class OverlayService : LifecycleService() {
                 nextList[activeIdx] = fullName
             }
             return nextList
+        }
+
+        internal data class UntrackedTeamOverride(
+            val teamName: String,
+            val presetId: String,
+            val league: String,
+            val slots: List<TeamMember>
+        )
+
+        /**
+         * Issue 2 guard: non-purple species keep standard AURA_CLEAR behavior; purple-confounder
+         * species only auto-clear an unconfirmed `PRIOR`-only Shadow tag after >=15 consecutive
+         * ultra-clean zero-aura frames (never overriding AURA/DHP/OCR/MANUAL locks).
+         */
+        internal fun shouldAllowPriorOnlyShadowAuraClearStatic(
+            isPurpleConf: Boolean,
+            provenance: String,
+            auraPosFrames: Int,
+            standardClearFrames: Int,
+            purplePriorClearFrames: Int,
+            reqAuraFrames: Int,
+            cleanWindowElapsedMs: Long,
+            hasDhpLock: Boolean,
+            hasStrongMultiHitOrAuraLock: Boolean,
+            isOpponentShadow: Boolean
+        ): Boolean {
+            if (!isOpponentShadow || cleanWindowElapsedMs < 1100L) return false
+            if (!isPurpleConf) {
+                val canClearSingleChgDhp = !hasStrongMultiHitOrAuraLock && auraPosFrames == 0
+                return (!hasDhpLock || canClearSingleChgDhp) &&
+                    standardClearFrames >= (reqAuraFrames + 5)
+            }
+            val isPriorOnly = provenance.isEmpty() || provenance == "PRIOR"
+            return isPriorOnly &&
+                !hasDhpLock &&
+                !hasStrongMultiHitOrAuraLock &&
+                auraPosFrames == 0 &&
+                purplePriorClearFrames >= 15
+        }
+
+        /**
+         * Issue 1 guard: when the player enters battle with an unsaved team, ignore `"Go, <Species>!"`
+         * banners that match the top-left player nameplate (or an already observed user species)
+         * unless the opponent nameplate or `"sent out"` explicitly corroborates an opponent swap.
+         */
+        internal fun shouldBlockGoBannerAsPlayerSwapStatic(
+            isUserTeamMon: Boolean,
+            isExplicitOppSendOut: Boolean,
+            playerTopMatchesGo: Boolean,
+            oppTopMatchesGo: Boolean,
+            teamLeagueMismatchDetected: Boolean,
+            isObservedUserBase: Boolean
+        ): Boolean {
+            if (isExplicitOppSendOut || oppTopMatchesGo) return false
+            if (playerTopMatchesGo) return true
+            return teamLeagueMismatchDetected && isObservedUserBase && !isUserTeamMon
+        }
+
+        private val PACING_ONLY_ACTION_PREFIXES: List<String> = listOf(
+            "safe farm:", "cadence:", "⚡ fast ko:", "🛑 0f:", "🚨 1f pre-", "⚠️ 2f pre-"
+        )
+
+        /**
+         * Issue 3 guard: only score coach adherence when an explicit tactical swap/stay directive
+         * was active (`lastRecommendedSwapSlotIdx in 0..2` or explicit directive token) and the
+         * player had a genuine choice (never pacing-only telemetry or forced 1-alive faint send-ins).
+         */
+        internal fun evaluatePlayerSwitchRecommendationAdherenceStatic(
+            recommendedAction: String,
+            recommendedPhase: String,
+            recommendedSwapSlotIdx: Int,
+            newSlotIdx: Int,
+            isFaintReplacement: Boolean,
+            aliveBenchChoiceCount: Int
+        ): Boolean? {
+            val actionTrim = recommendedAction.trim()
+            if (actionTrim.isEmpty()) return null
+            if (isFaintReplacement && aliveBenchChoiceCount <= 1) return null
+            val actionLower = actionTrim.lowercase()
+            val phaseUpper = recommendedPhase.trim().uppercase()
+            val hasExplicitDirectiveToken = actionLower.contains("swap") ||
+                actionLower.contains("send in") ||
+                actionLower.contains("pivot") ||
+                actionLower.contains("punish")
+            val isPacingOnly = recommendedSwapSlotIdx !in 0..2 && (
+                phaseUpper in setOf("PACING", "PACING_WINDOW", "FARM_DOWN", "") ||
+                    PACING_ONLY_ACTION_PREFIXES.any { actionLower.startsWith(it) } ||
+                    !hasExplicitDirectiveToken
+                )
+            if (isPacingOnly) return null
+            return if (recommendedSwapSlotIdx in 0..2) {
+                newSlotIdx == recommendedSwapSlotIdx
+            } else {
+                hasExplicitDirectiveToken
+            }
+        }
+
+        /**
+         * Issue 4 guard: validate battle-end user KO move caches against the active attacker's
+         * configured moveset and infer an affordable fallback from pre-throw energy / circles.
+         */
+        internal fun resolveBattleEndUserFallbackMoveStatic(
+            validMoves: List<String>,
+            moveEnergyCosts: Map<String, Int>,
+            cachedBannerMove: String?,
+            cachedResolvedMove: String?,
+            preThrowEnergy: Int,
+            leftFillPct: Int,
+            rightFillPct: Int
+        ): String? {
+            val cleanValid = validMoves.map { it.trim() }.filter { it.isNotBlank() }.distinctBy { it.lowercase() }
+            if (cleanValid.isEmpty()) return null
+            fun matchValid(cand: String?): String? {
+                val c = cand?.trim().orEmpty()
+                return if (c.isBlank()) null else cleanValid.firstOrNull { it.equals(c, ignoreCase = true) }
+            }
+            matchValid(cachedBannerMove)?.let { return it }
+            matchValid(cachedResolvedMove)?.let { return it }
+
+            val m1 = cleanValid[0]
+            val m2 = cleanValid.getOrNull(1)
+            if (m2 != null) {
+                val c1 = (moveEnergyCosts[m1] ?: MOVE_ENERGY_COST[m1] ?: 50).coerceIn(35, 100)
+                val c2 = (moveEnergyCosts[m2] ?: MOVE_ENERGY_COST[m2] ?: 50).coerceIn(35, 100)
+                if (preThrowEnergy > 0) {
+                    val canM1 = preThrowEnergy >= c1
+                    val canM2 = preThrowEnergy >= c2
+                    if (canM1 && !canM2) return m1
+                    if (canM2 && !canM1) return m2
+                }
+                if (rightFillPct >= 95 && leftFillPct < 92) return m2
+                if (leftFillPct >= 95 && rightFillPct < 92) return m1
+            }
+            return m1
+        }
+
+        internal fun inferLeagueFromObservedCpStatic(observedCps: Collection<Int>, fallbackLeague: String): String {
+            val maxCp = observedCps.filter { it in 100..6500 }.maxOrNull() ?: return fallbackLeague
+            return when {
+                maxCp > 2500 -> "MASTER LEAGUE"
+                maxCp in 1501..2500 -> "ULTRA LEAGUE"
+                maxCp in 501..1500 -> "GREAT LEAGUE"
+                else -> "LITTLE CUP"
+            }
+        }
+
+        /**
+         * Post-processes an untracked/wrong-team battle into `"Untracked Team"` using the actual
+         * observed user species, observed CPs, observed charged moves, and league best-guess movesets
+         * without creating any saved preset.
+         */
+        internal fun resolveUntrackedUserTeamOverrideStatic(
+            presetLeague: String,
+            teamLeagueMismatch: Boolean,
+            teamLeagueAutoSwitched: Boolean,
+            observedUserBases: List<String>,
+            observedCpByBase: Map<String, Int>,
+            observedMovesByBase: Map<String, List<String>>,
+            observedFormHintByBase: Map<String, String>,
+            observedShadowByBase: Map<String, Boolean>
+        ): UntrackedTeamOverride? {
+            if (!teamLeagueMismatch || teamLeagueAutoSwitched || observedUserBases.isEmpty()) return null
+            val resolvedLeague = inferLeagueFromObservedCpStatic(observedCpByBase.values, presetLeague)
+            val slots = observedUserBases.take(3).mapNotNull { rawBase ->
+                val base = rawBase.trim().lowercase()
+                if (base.isEmpty()) return@mapNotNull null
+                val obsCp = observedCpByBase[base]?.takeIf { it in 100..6500 }
+                val obsMoves = observedMovesByBase[base].orEmpty()
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() }
+                    .distinctBy { it.lowercase() }
+                val explicitHint = observedFormHintByBase[base]?.trim().orEmpty()
+                val isShad = observedShadowByBase[base] == true
+
+                val variants = FormResolver.getEligibleAutoDisambiguationVariants(base, resolvedLeague, obsCp ?: -1)
+                    .ifEmpty { FormResolver.getVariantsForSpecies(base, resolvedLeague) }
+                var pickedVariant: PokemonMeta? = if (explicitHint.isNotEmpty()) {
+                    variants.firstOrNull { it.name.equals(explicitHint, ignoreCase = true) }
+                } else null
+                if (pickedVariant == null && obsMoves.isNotEmpty() && variants.size > 1) {
+                    val scored = variants.map { v ->
+                        val vPool = (listOf(v.chargedMove1, v.chargedMove2, v.chargedMove3, v.chargedMove4) +
+                            getAvailableMovePoolForSpeciesStatic(v.name, resolvedLeague).second)
+                            .map { it.trim().lowercase() }
+                            .toSet()
+                        v to obsMoves.count { it.lowercase() in vPool }
+                    }
+                    val bestScore = scored.maxOfOrNull { it.second } ?: 0
+                    if (bestScore > 0) {
+                        pickedVariant = scored.firstOrNull { it.second == bestScore }?.first
+                    }
+                }
+                if (pickedVariant == null && variants.isNotEmpty()) {
+                    pickedVariant = FormResolver.resolveBestDefaultVariant(variants.first(), explicitHint, resolvedLeague)
+                }
+                val baseLookupName = pickedVariant?.name ?: base
+                val queryName = if (isShad && !baseLookupName.startsWith("Shadow ", ignoreCase = true)) {
+                    "Shadow $baseLookupName"
+                } else {
+                    baseLookupName
+                }
+                val meta = resolveRecommendedMovesForSpecies(queryName, resolvedLeague, obsCp, null, false)
+                    ?: pickedVariant
+                val fallbackBaseName = if (explicitHint.isNotEmpty()) {
+                    explicitHint
+                } else {
+                    base.split(Regex("\\s+")).filter { it.isNotBlank() }.joinToString(" ") { w ->
+                        w.replaceFirstChar { ch ->
+                            if (ch.isLowerCase()) ch.titlecase(java.util.Locale.US) else ch.toString()
+                        }
+                    }
+                }
+                val resolvedBaseName = meta?.name ?: fallbackBaseName
+                val displayName = if (isShad && !resolvedBaseName.startsWith("Shadow ", ignoreCase = true)) {
+                    "Shadow $resolvedBaseName"
+                } else {
+                    resolvedBaseName
+                }
+                val c1 = obsMoves.getOrNull(0) ?: meta?.chargedMove1.orEmpty()
+                val c2 = obsMoves.getOrNull(1) ?: listOfNotNull(meta?.chargedMove1, meta?.chargedMove2, meta?.chargedMove3)
+                    .firstOrNull { it.isNotBlank() && !it.equals(c1, ignoreCase = true) }
+                    ?: meta?.chargedMove2.orEmpty()
+                val resolvedCp = obsCp ?: meta?.defaultCp ?: when (resolvedLeague) {
+                    "GREAT LEAGUE" -> 1500
+                    "ULTRA LEAGUE" -> 2500
+                    "LITTLE CUP" -> 500
+                    else -> 4000
+                }
+                TeamMember(
+                    name = displayName,
+                    cp = resolvedCp,
+                    fastMove = meta?.defaultFastMove.orEmpty(),
+                    chargedMove1 = c1,
+                    chargedMove2 = c2
+                )
+            }
+            if (slots.isEmpty()) return null
+            return UntrackedTeamOverride(
+                teamName = "Untracked Team",
+                presetId = "",
+                league = resolvedLeague,
+                slots = slots
+            )
         }
 
     }
@@ -5132,6 +5376,7 @@ class OverlayService : LifecycleService() {
     internal val oppFastTurnHpHistory = mutableMapOf<Int, Int>()
     internal val oppSlotAuraPosFrames = IntArray(3) { 0 }
     internal val oppSlotAuraClearFrames = IntArray(3) { 0 }
+    internal val oppSlotPurplePriorClearFrames = IntArray(3) { 0 }
     internal val oppSlotAuraFirstCleanMs = LongArray(3) { 0L }
     internal val oppSlotLastAuraDensity = FloatArray(3) { 0f }
     internal val oppSlotLastAuraFlicker = FloatArray(3) { 0f }
@@ -5193,6 +5438,15 @@ class OverlayService : LifecycleService() {
     internal var lastClearedTeamLeagueMismatchDetail: String = ""
     internal var lastClearedTeamLeagueAutoSwitched: Boolean = false
     internal var observedUserSpeciesBasesInBattle: LinkedHashSet<String> = LinkedHashSet()
+    internal val observedUserCpByBase: LinkedHashMap<String, Int> = LinkedHashMap()
+    internal val observedUserMovesByBase: LinkedHashMap<String, LinkedHashSet<String>> = LinkedHashMap()
+    internal val observedUserFormHintByBase: LinkedHashMap<String, String> = LinkedHashMap()
+    internal val observedUserShadowByBase: LinkedHashMap<String, Boolean> = LinkedHashMap()
+    internal var lastClearedObservedUserSpeciesBases: List<String> = emptyList()
+    internal var lastClearedObservedUserCpByBase: Map<String, Int> = emptyMap()
+    internal var lastClearedObservedUserMovesByBase: Map<String, List<String>> = emptyMap()
+    internal var lastClearedObservedUserFormHintByBase: Map<String, String> = emptyMap()
+    internal var lastClearedObservedUserShadowByBase: Map<String, Boolean> = emptyMap()
     internal var lastObservedUserNameplateCp: Int = -1
 
     internal fun resetAutoShadowAndBidirectionalFastState() {
@@ -5205,6 +5459,7 @@ class OverlayService : LifecycleService() {
         autoFormProvenance.clear()
         oppSlotAuraPosFrames.fill(0)
         oppSlotAuraClearFrames.fill(0)
+        oppSlotPurplePriorClearFrames.fill(0)
         oppSlotAuraFirstCleanMs.fill(0L)
         oppSlotLastAuraDensity.fill(0f)
         oppSlotLastAuraFlicker.fill(0f)
@@ -5267,6 +5522,10 @@ class OverlayService : LifecycleService() {
         teamLeagueMismatchDetail = ""
         teamLeagueAutoSwitchedInBattle = false
         observedUserSpeciesBasesInBattle.clear()
+        observedUserCpByBase.clear()
+        observedUserMovesByBase.clear()
+        observedUserFormHintByBase.clear()
+        observedUserShadowByBase.clear()
         lastObservedUserNameplateCp = -1
         lastSeenEndBannerResult = ""
         lastSeenEndBannerTimeMs = 0L
@@ -13194,11 +13453,29 @@ class OverlayService : LifecycleService() {
                             findPokemonInText(t)?.baseSpecies?.equals(goCandidate.baseSpecies, ignoreCase = true) == true
                     }
                     val activeUserBaseNow = FormResolver.extractBaseSpecies(stripMegaOrPrimalToBaseNameStatic(activeUserPokemonName ?: ""))
+                    val isObservedUntrackedUserMon = goCandidate != null &&
+                        observedUserSpeciesBasesInBattle.any { it.equals(goCandidate.baseSpecies, ignoreCase = true) }
+                    val isBlockedPlayerGoSwap = goCandidate != null &&
+                        OverlayService.shouldBlockGoBannerAsPlayerSwapStatic(
+                            isUserTeamMon = isUserTeamMon,
+                            isExplicitOppSendOut = isExplicitOppSendOut,
+                            playerTopMatchesGo = playerTopMatchesGoCandidate,
+                            oppTopMatchesGo = oppTopMatchesGoCandidate,
+                            teamLeagueMismatchDetected = teamLeagueMismatchDetected,
+                            isObservedUserBase = isObservedUntrackedUserMon
+                        )
+                    if (isBlockedPlayerGoSwap && goCandidate != null) {
+                        val obsUKey = goCandidate.baseSpecies.lowercase()
+                        observedUserSpeciesBasesInBattle.add(obsUKey)
+                        if (raw.contains("shadow", ignoreCase = true)) {
+                            observedUserShadowByBase[obsUKey] = true
+                        }
+                    }
                     val isCorroboratedMirrorOppGo = isUserTeamMon &&
                         oppTopMatchesGoCandidate &&
                         !playerTopMatchesGoCandidate &&
                         !activeUserBaseNow.equals(goCandidate?.baseSpecies, ignoreCase = true)
-                    if (goCandidate != null && (!isUserTeamMon || isExplicitOppSendOut || isCorroboratedMirrorOppGo) && isNewMidBattleOpp) {
+                    if (goCandidate != null && !isBlockedPlayerGoSwap && (!isUserTeamMon || isExplicitOppSendOut || isCorroboratedMirrorOppGo) && isNewMidBattleOpp) {
                         val base = goCandidate.baseSpecies.lowercase()
                         val manualFormName = manualFormOverrides[base]
                         val (bestVar, defaultShadow) = FormResolver.resolveBestDefaultFormAndShadow(goCandidate, raw, activeGoLeague)
@@ -13742,12 +14019,45 @@ class OverlayService : LifecycleService() {
                 }
             }
 
+            if (userMatched == null && teamLeagueMismatchDetected && !teamLeagueAutoSwitchedInBattle && normActor.isNotEmpty()) {
+                val obsBaseMatch = observedUserSpeciesBasesInBattle.firstOrNull { baseKey ->
+                    val bNorm = normalizeOcrToken(baseKey)
+                    bNorm.length >= 3 && (normActor.contains(bNorm) || bNorm.contains(normActor))
+                }
+                if (obsBaseMatch != null) {
+                    val obsVariants = FormResolver.getVariantsForSpecies(obsBaseMatch, activeLeague)
+                    val obsPool = obsVariants.flatMap { v ->
+                        listOf(v.chargedMove1, v.chargedMove2, v.chargedMove3, v.chargedMove4) +
+                            OverlayService.getAvailableMovePoolForSpeciesStatic(v.name, activeLeague).second
+                    }.filter { it.isNotBlank() }.distinct()
+                    val obsMoveMatch = matchBestMove(obsPool)
+                    if (obsMoveMatch != null && obsMoveMatch.second <= 1) {
+                        val moveSet = observedUserMovesByBase.getOrPut(obsBaseMatch) { LinkedHashSet() }
+                        if (moveSet.size < 2 && moveSet.none { it.equals(obsMoveMatch.first, ignoreCase = true) }) {
+                            moveSet.add(obsMoveMatch.first)
+                        }
+                        if (obsVariants.size > 1 && !observedUserFormHintByBase.containsKey(obsBaseMatch)) {
+                            val matchingVars = obsVariants.filter { v ->
+                                (listOf(v.chargedMove1, v.chargedMove2, v.chargedMove3, v.chargedMove4) +
+                                    OverlayService.getAvailableMovePoolForSpeciesStatic(v.name, activeLeague).second)
+                                    .any { it.equals(obsMoveMatch.first, ignoreCase = true) }
+                            }
+                            if (matchingVars.size == 1) {
+                                observedUserFormHintByBase[obsBaseMatch] = matchingVars.first().name
+                            }
+                        }
+                        userMatched = obsMoveMatch
+                    }
+                }
+            }
+
             val oppBaseNorm = if (oppMeta != null) normalizeOcrToken(oppMeta.baseSpecies) else ""
             val resolvedUserMonName = preset?.pokemon?.getOrNull(resolvedUserSlotIdx)?.name ?: userMonName
             val userBaseNorm = normalizeOcrToken(FormResolver.extractBaseSpecies(resolvedUserMonName))
             val isSpeciesOnUserTeam = oppBaseNorm.isNotEmpty() && (
                 oppBaseNorm == userBaseNorm ||
-                preset?.pokemon?.any { normalizeOcrToken(FormResolver.extractBaseSpecies(it.name)) == oppBaseNorm } == true
+                preset?.pokemon?.any { normalizeOcrToken(FormResolver.extractBaseSpecies(it.name)) == oppBaseNorm } == true ||
+                (teamLeagueMismatchDetected && observedUserSpeciesBasesInBattle.any { normalizeOcrToken(it) == oppBaseNorm })
             )
             val isMirrorMatch = oppBaseNorm.isNotEmpty() && (oppBaseNorm == userBaseNorm || isSpeciesOnUserTeam)
 
@@ -13757,7 +14067,14 @@ class OverlayService : LifecycleService() {
                 hasRecentShieldPrompt -> "opp"
                 hasRecentUserPrompt -> "user"
                 !isMirrorMatch && matchedOppSlotByActor in 0..2 -> "opp"
-                !isMirrorMatch && (matchedUserSlotByActor in 0..2 || (userBaseNorm.length >= 3 && normActor.contains(userBaseNorm))) -> "user"
+                !isMirrorMatch && (
+                    matchedUserSlotByActor in 0..2 ||
+                    (userBaseNorm.length >= 3 && normActor.contains(userBaseNorm)) ||
+                    (teamLeagueMismatchDetected && observedUserSpeciesBasesInBattle.any {
+                        val oNorm = normalizeOcrToken(it)
+                        oNorm.length >= 3 && normActor.contains(oNorm)
+                    })
+                ) -> "user"
                 else -> ""
             }
 
@@ -14718,6 +15035,7 @@ class OverlayService : LifecycleService() {
                 if (prevOppIdxKey != activeOppIdx || prevSpeciesKey != activeOpponentSpecies.lowercase()) {
                     oppSlotAuraPosFrames[activeOppIdx] = 0
                     oppSlotAuraClearFrames[activeOppIdx] = 0
+                    oppSlotPurplePriorClearFrames[activeOppIdx] = 0
                     oppSlotAuraFirstCleanMs[activeOppIdx] = 0L
                     oppSlotFastShadowTrend[activeOppIdx] = false
                 }
@@ -15032,12 +15350,19 @@ class OverlayService : LifecycleService() {
                 val isClearNoAura = !aura.isPurpleConfounderSpecies &&
                     aura.haloDensity <= 0.008f &&
                     aura.movingAuraDensity <= 0.004f
+                val isPurpleUltraCleanNoAura = aura.isPurpleConfounderSpecies &&
+                    aura.haloDensity <= 0.015f &&
+                    aura.movingAuraDensity <= 0.008f
 
                 if (isPosAura) {
                     oppSlotAuraPosFrames[activeOppIdx] = (oppSlotAuraPosFrames[activeOppIdx] + 1).coerceAtMost(30)
                     oppSlotAuraClearFrames[activeOppIdx] = (oppSlotAuraClearFrames[activeOppIdx] - 1).coerceAtLeast(0)
+                    oppSlotPurplePriorClearFrames[activeOppIdx] = (oppSlotPurplePriorClearFrames[activeOppIdx] - 1).coerceAtLeast(0)
                 } else if (isClearNoAura) {
                     oppSlotAuraClearFrames[activeOppIdx] = (oppSlotAuraClearFrames[activeOppIdx] + 1).coerceAtMost(30)
+                    oppSlotAuraPosFrames[activeOppIdx] = (oppSlotAuraPosFrames[activeOppIdx] - 1).coerceAtLeast(0)
+                } else if (isPurpleUltraCleanNoAura) {
+                    oppSlotPurplePriorClearFrames[activeOppIdx] = (oppSlotPurplePriorClearFrames[activeOppIdx] + 1).coerceAtMost(30)
                     oppSlotAuraPosFrames[activeOppIdx] = (oppSlotAuraPosFrames[activeOppIdx] - 1).coerceAtLeast(0)
                 }
 
@@ -15046,8 +15371,6 @@ class OverlayService : LifecycleService() {
                 val hasStrongMultiHitOrAuraLock = curProv.contains("AURA") ||
                     curProv.contains("FAST_DHP") ||
                     curProv == "MANUAL"
-                val canAuraClearSingleChgDhpFalsePositive = !hasStrongMultiHitOrAuraLock &&
-                    oppSlotAuraPosFrames[activeOppIdx] == 0
                 val cleanWindowElapsedMs = if (oppSlotAuraFirstCleanMs[activeOppIdx] > 0L) {
                     (nowMs - oppSlotAuraFirstCleanMs[activeOppIdx]).coerceAtLeast(0L)
                 } else 0L
@@ -15074,11 +15397,18 @@ class OverlayService : LifecycleService() {
                     ) {
                         hpChanged = true
                     }
-                } else if ((!hasDhpLock || canAuraClearSingleChgDhpFalsePositive) &&
-                    !aura.isPurpleConfounderSpecies &&
-                    oppSlotAuraClearFrames[activeOppIdx] >= (reqAuraFrames + 5) &&
-                    cleanWindowElapsedMs >= 1100L &&
-                    isOpponentShadow
+                } else if (OverlayService.shouldAllowPriorOnlyShadowAuraClearStatic(
+                        isPurpleConf = aura.isPurpleConfounderSpecies,
+                        provenance = curProv,
+                        auraPosFrames = oppSlotAuraPosFrames[activeOppIdx],
+                        standardClearFrames = oppSlotAuraClearFrames[activeOppIdx],
+                        purplePriorClearFrames = oppSlotPurplePriorClearFrames[activeOppIdx],
+                        reqAuraFrames = reqAuraFrames,
+                        cleanWindowElapsedMs = cleanWindowElapsedMs,
+                        hasDhpLock = hasDhpLock,
+                        hasStrongMultiHitOrAuraLock = hasStrongMultiHitOrAuraLock,
+                        isOpponentShadow = isOpponentShadow
+                    )
                 ) {
                     if (applyMidBattleOpponentShadowFlip(
                             slotIdx = activeOppIdx,
@@ -22060,20 +22390,20 @@ class OverlayService : LifecycleService() {
         pendingPlayerLowHpSlot = -1
         pendingPlayerLowHpSample = -1
 
-        // Evaluate whether the player's switch followed the active tactical recommendation
-        val followedRec: Boolean? = if (lastRecommendedAction.isNotEmpty()) {
+        // Evaluate whether the player's switch followed an explicit active tactical recommendation
+        val aliveBenchChoicesForRec = (0..2).count { it != prevSlotIdx && !playerFaintedSlots[it] }
+        val followedRec: Boolean? = OverlayService.evaluatePlayerSwitchRecommendationAdherenceStatic(
+            recommendedAction = lastRecommendedAction,
+            recommendedPhase = lastRecommendedPhase,
+            recommendedSwapSlotIdx = lastRecommendedSwapSlotIdx,
+            newSlotIdx = newSlotIdx,
+            isFaintReplacement = isFaintReplacement,
+            aliveBenchChoiceCount = aliveBenchChoicesForRec
+        )
+        if (followedRec != null) {
             recommendationsIssuedInBattle++
-            val matchedRec = if (lastRecommendedSwapSlotIdx in 0..2) {
-                newSlotIdx == lastRecommendedSwapSlotIdx
-            } else {
-                lastRecommendedAction.contains("SWAP", ignoreCase = true) ||
-                    lastRecommendedAction.contains("SEND IN", ignoreCase = true) ||
-                    lastRecommendedAction.contains("PIVOT", ignoreCase = true) ||
-                    lastRecommendedAction.contains("PUNISH", ignoreCase = true)
-            }
-            if (matchedRec) recommendationsFollowedInBattle++
-            matchedRec
-        } else null
+            if (followedRec) recommendationsFollowedInBattle++
+        }
 
         val recTargetName = if (lastRecommendedSwapSlotIdx in 0..2) preset.pokemon.getOrNull(lastRecommendedSwapSlotIdx)?.name else null
         val oppRemSec = if (oppSwapEndTimeMs > nowMs) ceil((oppSwapEndTimeMs - nowMs) / 1000.0).toInt() else 0
@@ -22092,6 +22422,14 @@ class OverlayService : LifecycleService() {
         }
         isPlayerTurnOne = false
         lastConfirmedPlayerFrameTimeMs = nowMs
+        // Issue 4: Clear previous active Pokémon's cached charged move on user faint/switch
+        lastUserChargeResolvedMoveName = ""
+        lastUserChargeWasBannerOcr = false
+        if (lastDetectedBannerMoveActor == "user") {
+            lastDetectedBannerMoveName = ""
+            lastDetectedBannerMoveActor = ""
+            lastDetectedBannerMoveTimeMs = 0L
+        }
 
         if (isFaintReplacement) {
             playerSwapEndTimeBeforeSwitch = playerSwapEndTimeMs
@@ -23430,6 +23768,58 @@ class OverlayService : LifecycleService() {
         }
     }
 
+    private fun recordObservedUntrackedUserMetadata(
+        baseKeyRaw: String,
+        explicitCp: Int,
+        filteredTopLines: List<Text.Line>,
+        playerMoveLines: List<Text.Line>,
+        activeLeagueHint: String
+    ) {
+        val baseKey = baseKeyRaw.trim().lowercase()
+        if (baseKey.isEmpty()) return
+        if (explicitCp in 100..6500) {
+            observedUserCpByBase[baseKey] = explicitCp
+        }
+        if (filteredTopLines.any { it.text.contains("shadow", ignoreCase = true) }) {
+            observedUserShadowByBase[baseKey] = true
+        }
+        val canReadBottomMoveButtons = sampledLeftChargeBtnFillPct in 0..300 ||
+            sampledRightChargeBtnFillPct in 0..300 ||
+            isWaitingForOpponent
+        if (!canReadBottomMoveButtons || playerMoveLines.isEmpty()) return
+        val combinedBottomLower = playerMoveLines.joinToString(" ") { it.text.lowercase() }
+        if (combinedBottomLower.contains("switch in a") || combinedBottomLower.contains("attack incoming")) return
+        val validMoveLines = playerMoveLines.filter { it.text.trim().length >= 3 }
+        if (validMoveLines.isEmpty()) return
+        val combinedBottomNorm = validMoveLines.joinToString(" ") { normalizeOcrToken(it.text, rnAsM = true) }
+        val effLeague = OverlayService.inferLeagueFromObservedCpStatic(observedUserCpByBase.values, activeLeagueHint)
+        val variants = FormResolver.getVariantsForSpecies(baseKey, effLeague)
+        val candMoves = variants.flatMap { v ->
+            listOf(v.chargedMove1, v.chargedMove2, v.chargedMove3, v.chargedMove4) +
+                OverlayService.getAvailableMovePoolForSpeciesStatic(v.name, effLeague).second
+        }.map { it.trim() }.filter { it.isNotBlank() && !it.endsWith("+") }.distinctBy { it.lowercase() }
+        val moveSet = observedUserMovesByBase.getOrPut(baseKey) { LinkedHashSet() }
+        for (move in candMoves) {
+            if (moveSet.size >= 2) break
+            val normMove = normalizeOcrToken(move, rnAsM = true)
+            if (normMove.length >= 4 && combinedBottomNorm.contains(normMove)) {
+                if (moveSet.none { it.equals(move, ignoreCase = true) }) {
+                    moveSet.add(move)
+                }
+                if (variants.size > 1 && !observedUserFormHintByBase.containsKey(baseKey)) {
+                    val matchingVars = variants.filter { v ->
+                        (listOf(v.chargedMove1, v.chargedMove2, v.chargedMove3, v.chargedMove4) +
+                            OverlayService.getAvailableMovePoolForSpeciesStatic(v.name, effLeague).second)
+                            .any { it.equals(move, ignoreCase = true) }
+                    }
+                    if (matchingVars.size == 1) {
+                        observedUserFormHintByBase[baseKey] = matchingVars.first().name
+                    }
+                }
+            }
+        }
+    }
+
     /**
      * v7.98 (Issue 5): Detects when the trainer enters a battle with a mismatched saved team preset
      * or league cap (e.g., Great League team under a Master League preset), attempts a safe
@@ -23513,6 +23903,7 @@ class OverlayService : LifecycleService() {
             ).lowercase()
             if (activeSlotBase.isNotEmpty()) {
                 observedUserSpeciesBasesInBattle.add(activeSlotBase)
+                recordObservedUntrackedUserMetadata(activeSlotBase, parsedCp, filteredTopLines, playerMoveLines, preset.league)
             }
             if (effectiveObsCp in 100..6500 && matchedPresetSlotIdx in preset.pokemon.indices) {
                 val matchedSlot = preset.pokemon[matchedPresetSlotIdx]
@@ -23580,6 +23971,7 @@ class OverlayService : LifecycleService() {
 
         if (obsBase.isNotEmpty()) {
             observedUserSpeciesBasesInBattle.add(obsBase)
+            recordObservedUntrackedUserMetadata(obsBase, parsedCp, filteredTopLines, playerMoveLines, preset.league)
         }
         teamLeagueMismatchDetected = true
         val obsDisplayName = obsMeta?.name ?: preset.pokemon.getOrNull(matchedPresetSlotIdx)?.name ?: "Unknown"
@@ -23986,6 +24378,11 @@ class OverlayService : LifecycleService() {
             lastClearedTeamLeagueMismatch = teamLeagueMismatchDetected
             lastClearedTeamLeagueMismatchDetail = teamLeagueMismatchDetail
             lastClearedTeamLeagueAutoSwitched = teamLeagueAutoSwitchedInBattle
+            lastClearedObservedUserSpeciesBases = observedUserSpeciesBasesInBattle.toList()
+            lastClearedObservedUserCpByBase = observedUserCpByBase.toMap()
+            lastClearedObservedUserMovesByBase = observedUserMovesByBase.mapValues { it.value.toList() }
+            lastClearedObservedUserFormHintByBase = observedUserFormHintByBase.toMap()
+            lastClearedObservedUserShadowByBase = observedUserShadowByBase.toMap()
         }
         if (detectedOpponents.isNotEmpty()) {
             lastClearedOpponentsSnapshot = detectedOpponents.take(3).map { oppName ->
@@ -24598,6 +24995,13 @@ class OverlayService : LifecycleService() {
         lastClearedTeamLeagueMismatch = teamLeagueMismatchDetected
         lastClearedTeamLeagueMismatchDetail = teamLeagueMismatchDetail
         lastClearedTeamLeagueAutoSwitched = teamLeagueAutoSwitchedInBattle
+        if (teamLeagueMismatchDetected || teamLeagueAutoSwitchedInBattle || observedUserSpeciesBasesInBattle.isNotEmpty()) {
+            lastClearedObservedUserSpeciesBases = observedUserSpeciesBasesInBattle.toList()
+            lastClearedObservedUserCpByBase = observedUserCpByBase.toMap()
+            lastClearedObservedUserMovesByBase = observedUserMovesByBase.mapValues { it.value.toList() }
+            lastClearedObservedUserFormHintByBase = observedUserFormHintByBase.toMap()
+            lastClearedObservedUserShadowByBase = observedUserShadowByBase.toMap()
+        }
         if (detectedOpponents.isNotEmpty()) {
             lastClearedOpponentsSnapshot = detectedOpponents.take(3).map { oppName ->
                 formatOpponentNameWithShadow(oppName)
@@ -24723,6 +25127,10 @@ class OverlayService : LifecycleService() {
         teamLeagueMismatchDetail = ""
         teamLeagueAutoSwitchedInBattle = false
         observedUserSpeciesBasesInBattle.clear()
+        observedUserCpByBase.clear()
+        observedUserMovesByBase.clear()
+        observedUserFormHintByBase.clear()
+        observedUserShadowByBase.clear()
         lastObservedUserNameplateCp = -1
         lastSeenEndBannerResult = ""
         lastSeenEndBannerTimeMs = 0L
@@ -24745,14 +25153,62 @@ class OverlayService : LifecycleService() {
         val normalizedResult = if (result.equals("LOSS", ignoreCase = true)) "LOSS" else "WIN"
         val isWin = normalizedResult == "WIN"
         val fallbackLead = if (detectedOpponents.isNotEmpty()) currentLeadMatchup else lastClearedLeadMatchupSnapshot
-        val resolvedLead = (leadOverride?.takeIf { it.isNotBlank() } ?: fallbackLead).uppercase()
+        var resolvedLead = (leadOverride?.takeIf { it.isNotBlank() } ?: fallbackLead).uppercase()
         currentLeadMatchup = resolvedLead
 
         val preset = currentPreset
-        val league = preset?.league ?: "GREAT LEAGUE"
-        val teamName = preset?.name ?: "Active Team"
-        val presetId = preset?.id ?: ""
-        val userMons = preset?.pokemon?.map { it.name } ?: emptyList()
+        val recTeamLeagueMismatch = teamLeagueMismatchDetected || lastClearedTeamLeagueMismatch
+        val recTeamLeagueMismatchDetailBase = teamLeagueMismatchDetail.ifBlank { lastClearedTeamLeagueMismatchDetail }
+        val recTeamLeagueAutoSwitched = teamLeagueAutoSwitchedInBattle || lastClearedTeamLeagueAutoSwitched
+        val effObsUserBases = if (observedUserSpeciesBasesInBattle.isNotEmpty()) {
+            observedUserSpeciesBasesInBattle.toList()
+        } else {
+            lastClearedObservedUserSpeciesBases
+        }
+        val effObsUserCpByBase = if (observedUserCpByBase.isNotEmpty()) {
+            observedUserCpByBase.toMap()
+        } else {
+            lastClearedObservedUserCpByBase
+        }
+        val effObsUserMovesByBase = if (observedUserMovesByBase.isNotEmpty()) {
+            observedUserMovesByBase.mapValues { it.value.toList() }
+        } else {
+            lastClearedObservedUserMovesByBase
+        }
+        val effObsUserFormHintByBase = if (observedUserFormHintByBase.isNotEmpty()) {
+            observedUserFormHintByBase.toMap()
+        } else {
+            lastClearedObservedUserFormHintByBase
+        }
+        val effObsUserShadowByBase = if (observedUserShadowByBase.isNotEmpty()) {
+            observedUserShadowByBase.toMap()
+        } else {
+            lastClearedObservedUserShadowByBase
+        }
+        val untrackedOverride = OverlayService.resolveUntrackedUserTeamOverrideStatic(
+            presetLeague = preset?.league ?: "GREAT LEAGUE",
+            teamLeagueMismatch = recTeamLeagueMismatch,
+            teamLeagueAutoSwitched = recTeamLeagueAutoSwitched,
+            observedUserBases = effObsUserBases,
+            observedCpByBase = effObsUserCpByBase,
+            observedMovesByBase = effObsUserMovesByBase,
+            observedFormHintByBase = effObsUserFormHintByBase,
+            observedShadowByBase = effObsUserShadowByBase
+        )
+
+        val league = untrackedOverride?.league ?: (preset?.league ?: "GREAT LEAGUE")
+        val teamName = untrackedOverride?.teamName ?: (preset?.name ?: "Active Team")
+        val presetId = untrackedOverride?.presetId ?: (preset?.id ?: "")
+        val effectiveTeamSlots = untrackedOverride?.slots ?: preset?.pokemon
+        val userMons = effectiveTeamSlots?.map { it.name } ?: emptyList()
+        val effectiveArchetype = if (untrackedOverride != null) null else preset?.archetype
+        val recTeamLeagueMismatchDetail = when {
+            untrackedOverride != null && recTeamLeagueMismatchDetailBase.isNotBlank() ->
+                "$recTeamLeagueMismatchDetailBase -> Untracked Team (${userMons.joinToString(", ")})"
+            untrackedOverride != null ->
+                "Untracked Team (${userMons.joinToString(", ")})"
+            else -> recTeamLeagueMismatchDetailBase
+        }.takeIf { it.isNotBlank() }
 
         val hasLiveOpponents = detectedOpponents.isNotEmpty()
         val formattedOpponents = if (hasLiveOpponents) {
@@ -24768,6 +25224,39 @@ class OverlayService : LifecycleService() {
         } else {
             lastClearedTimelineEventsSnapshot
         }).toMutableList()
+        if (untrackedOverride != null && finalTimelineEvents.isNotEmpty()) {
+            val actualUserBases = untrackedOverride.slots.map {
+                FormResolver.extractBaseSpecies(stripMegaOrPrimalToBaseNameStatic(it.name)).lowercase()
+            }.toSet()
+            val actualLeadName = untrackedOverride.slots.firstOrNull()?.name
+            if (actualLeadName != null) {
+                fun fixPlaceholderName(rawName: String?): String? {
+                    val n = rawName?.trim().orEmpty()
+                    if (n.isEmpty()) return rawName
+                    val b = FormResolver.extractBaseSpecies(stripMegaOrPrimalToBaseNameStatic(n)).lowercase()
+                    val isWrongPresetPlaceholder = b.isNotEmpty() && b !in actualUserBases &&
+                        preset?.pokemon?.any {
+                            FormResolver.extractBaseSpecies(stripMegaOrPrimalToBaseNameStatic(it.name)).equals(b, ignoreCase = true)
+                        } == true
+                    return if (isWrongPresetPlaceholder) actualLeadName else rawName
+                }
+                for (i in finalTimelineEvents.indices) {
+                    val ev = finalTimelineEvents[i]
+                    finalTimelineEvents[i] = when (ev.actor.lowercase()) {
+                        "user" -> ev.copy(
+                            activePokemon = fixPlaceholderName(ev.activePokemon),
+                            pokemonIn = fixPlaceholderName(ev.pokemonIn),
+                            pokemonOut = fixPlaceholderName(ev.pokemonOut),
+                            pokemonFainted = fixPlaceholderName(ev.pokemonFainted)
+                        )
+                        "opp" -> ev.copy(
+                            defenderPokemon = fixPlaceholderName(ev.defenderPokemon)
+                        )
+                        else -> ev
+                    }
+                }
+            }
+        }
 
         val durationSec = if (battleClockAnchorMs > 0L) {
             getElapsedBattleSeconds()
@@ -24825,7 +25314,14 @@ class OverlayService : LifecycleService() {
                 finalOppFaints = (resolvedOppFaints + 1).coerceIn(1, 3)
                 finalUserFaints = resolvedUserFaints
             } else if (!isWin && resolvedUserFaints < 3) {
-                val activeUserMon = activeUserPokemonName ?: userMons.firstOrNull().orEmpty()
+                val activeUserMon = if (untrackedOverride != null) {
+                    val curBase = FormResolver.extractBaseSpecies(stripMegaOrPrimalToBaseNameStatic(activeUserPokemonName.orEmpty())).lowercase()
+                    untrackedOverride.slots.firstOrNull {
+                        FormResolver.extractBaseSpecies(stripMegaOrPrimalToBaseNameStatic(it.name)).equals(curBase, ignoreCase = true)
+                    }?.name ?: userMons.lastOrNull().orEmpty()
+                } else {
+                    activeUserPokemonName ?: userMons.firstOrNull().orEmpty()
+                }
                 autoZeroUserCloserIdx = userMons.indexOfFirst {
                     FormResolver.extractBaseSpecies(it).equals(FormResolver.extractBaseSpecies(activeUserMon), ignoreCase = true)
                 }.takeIf { it in 0..2 } ?: 0
@@ -24870,9 +25366,9 @@ class OverlayService : LifecycleService() {
             oppTeam = formattedOpponents,
             league = league,
             result = normalizedResult,
-            myTeamSlots = preset?.pokemon,
+            myTeamSlots = effectiveTeamSlots,
             oppObservedMoves = snapOppObserved.takeIf { it.isNotEmpty() },
-            archetype = preset?.archetype,
+            archetype = effectiveArchetype,
             timelineEvents = finalTimelineEvents.takeIf { it.isNotEmpty() },
             totalDurationSec = durationSec,
             explicitUserFaints = if (formattedOpponents.isNotEmpty()) finalUserFaints else null,
@@ -24880,6 +25376,14 @@ class OverlayService : LifecycleService() {
             explicitUserShieldsRemaining = if (formattedOpponents.isNotEmpty()) endUserShields else null,
             explicitOppShieldsRemaining = if (formattedOpponents.isNotEmpty()) endOppShields else null
         )
+        if (untrackedOverride != null && quality != null) {
+            resolvedLead = when (quality.leadZone.uppercase()) {
+                "FAVORABLE" -> "FAVORABLE"
+                "UNFAVORABLE" -> "NEGATIVE"
+                else -> "NEUTRAL"
+            }
+            currentLeadMatchup = resolvedLead
+        }
 
         val evalEvents = finalTimelineEvents.filter { it.followedRecommendation != null }
         val recsIssued = max(recommendationsIssuedInBattle, evalEvents.size)
@@ -24940,7 +25444,7 @@ class OverlayService : LifecycleService() {
                     result = normalizedResult,
                     timelineEvents = finalTimelineEvents,
                     totalDurationSec = durationSec,
-                    myTeamSlots = preset?.pokemon,
+                    myTeamSlots = effectiveTeamSlots,
                     oppObservedMoves = snapOppObserved.takeIf { it.isNotEmpty() },
                     gblSetSlotIndex = currentSetSlotIdx,
                     gblSetGroupKey = gblDayGroupKey
@@ -24994,7 +25498,7 @@ class OverlayService : LifecycleService() {
         // v5.10: Build rich AI Training & Anomaly Telemetry record and queue for GitHub `ai-telemetry-logs` upload
         OverlayService.runV510AiTelemetryMigrationAndWipeStatic(prefs)
         val userTeamSpecs = (0..2).mapNotNull { idx ->
-            val slotMember = preset?.pokemon?.getOrNull(idx)
+            val slotMember = effectiveTeamSlots?.getOrNull(idx)
             val sName = slotMember?.name ?: userMons.getOrNull(idx) ?: return@mapNotNull null
             val sShadow = sName.contains("Shadow", ignoreCase = true)
             val sMeta = OverlayService.computeEffectiveCombatStats(getPokemonMeta(sName, league, sShadow), league, slotMember?.cp, slotMember?.ivs, slotMember?.isBestBuddy == true)
@@ -25103,10 +25607,6 @@ class OverlayService : LifecycleService() {
         val expectedDvrVideoPath = if (wasDvrRecordedThisBattle) "recordings/$safeUserForDvr/${cleanBattleIdForDvr}_video.mp4" else null
         val expectedDvrTracePath = if (wasDvrRecordedThisBattle) "recordings/$safeUserForDvr/${cleanBattleIdForDvr}_deep_trace.jsonl" else null
 
-        val recTeamLeagueMismatch = teamLeagueMismatchDetected || lastClearedTeamLeagueMismatch
-        val recTeamLeagueMismatchDetail = teamLeagueMismatchDetail.ifBlank { lastClearedTeamLeagueMismatchDetail }.takeIf { it.isNotBlank() }
-        val recTeamLeagueAutoSwitched = teamLeagueAutoSwitchedInBattle || lastClearedTeamLeagueAutoSwitched
-
         val v510Record = AiTelemetryBattleRecordV510(
             schemaVersion = APP_VERSION,
             battleId = battleId,
@@ -25118,7 +25618,7 @@ class OverlayService : LifecycleService() {
             combatMode = if (isShow6CombatMode) "show6" else "gbl",
             league = league,
             teamName = teamName,
-            teamArchetype = preset?.archetype ?: "ABC",
+            teamArchetype = effectiveArchetype ?: (quality?.badges?.firstOrNull()?.takeIf { it in setOf("ABC", "ABB", "DUO") } ?: "ABC"),
             result = normalizedResult,
             leadMatchup = resolvedLead,
             battleDurationSec = durationSec,
@@ -25197,7 +25697,7 @@ class OverlayService : LifecycleService() {
         hadHpPromotedShieldCallInBattle = false
         lastLoggedBattleTuningFeedback.clear()
         lastLoggedBattleSummaryRecord = v510Record
-        val presetSlotsSnap = preset?.pokemon
+        val presetSlotsSnap = effectiveTeamSlots
         val effTierLog = OverlayService.getEffectiveReplayTierStatic(prefs)
         val isPaidOrAlumniLog = OverlayService.isPaidOrAlumniTierStatic(effTierLog)
         if (!ignoreAiTelemetry && formattedOpponents.isNotEmpty() && !isPaidOrAlumniLog &&
@@ -25291,6 +25791,11 @@ class OverlayService : LifecycleService() {
         lastClearedTeamLeagueMismatch = false
         lastClearedTeamLeagueMismatchDetail = ""
         lastClearedTeamLeagueAutoSwitched = false
+        lastClearedObservedUserSpeciesBases = emptyList()
+        lastClearedObservedUserCpByBase = emptyMap()
+        lastClearedObservedUserMovesByBase = emptyMap()
+        lastClearedObservedUserFormHintByBase = emptyMap()
+        lastClearedObservedUserShadowByBase = emptyMap()
         lastSeenEndBannerResult = ""
         lastSeenEndBannerTimeMs = 0L
         lobbyReturnAutoEndFrames = 0
@@ -25608,13 +26113,34 @@ class OverlayService : LifecycleService() {
                 lastUserChargedAttackLoggedMs > 0L &&
                 (awaitingCombatReturnAfterLastUserCharge || hasUnresolvedRecentUserKoThrow || (nowMs - lastUserChargedAttackLoggedMs) <= 20_000L)
             if (pendingChargedAttackActor == "user" && hpBefore > 0 && !isDuplicateFadeUserCharge) {
-                val resolvedMoveName = lastDetectedBannerMoveName.takeIf {
-                    lastDetectedBannerMoveActor == "user" && (nowMs - lastDetectedBannerMoveTimeMs) <= 8500L && it.isNotBlank()
-                } ?: lastUserChargeResolvedMoveName.takeIf { it.isNotBlank() }
                 val activeUIdx = pendingChargedAttackUserSlotIdx.takeIf { it in 0..2 } ?: (currentPreset?.pokemon?.indexOfFirst {
                     it.name.equals(activeUserPokemonName, ignoreCase = true)
                 }?.takeIf { it in 0..2 } ?: 0)
-                val attackerName = currentPreset?.pokemon?.getOrNull(activeUIdx)?.name ?: activeUserPokemonName ?: ""
+                val attackerSlotCfg = currentPreset?.pokemon?.getOrNull(activeUIdx)
+                val attackerName = attackerSlotCfg?.name ?: activeUserPokemonName ?: ""
+                val activeLeague = currentPreset?.league ?: "MASTER LEAGUE"
+                val attackerMeta = getPokemonMeta(attackerName, activeLeague, attackerName.contains("Shadow", ignoreCase = true))
+                val attackerType = attackerMeta.types.firstOrNull() ?: "normal"
+                val m1 = attackerSlotCfg?.chargedMove1?.takeIf { it.isNotBlank() } ?: attackerMeta.chargedMove1
+                val m2 = attackerSlotCfg?.chargedMove2?.takeIf { it.isNotBlank() } ?: attackerMeta.chargedMove2
+                val plusM = OverlayService.resolveMegaPlusMoveStatic(attackerMeta.name, activeLeague)
+                    ?: OverlayService.resolveMegaPlusMoveStatic(attackerName, activeLeague)
+                val validMoves = listOfNotNull(m1, m2, plusM).filter { it.isNotBlank() }.distinct()
+                val moveEnergyCosts = validMoves.associateWith { mv ->
+                    (OverlayService.resolveChargedMoveStatsStatic(mv, attackerType).energyCost.takeIf { it > 0 }
+                        ?: MOVE_ENERGY_COST[mv] ?: 50).coerceIn(35, 100)
+                }
+                val resolvedMoveName = OverlayService.resolveBattleEndUserFallbackMoveStatic(
+                    validMoves = validMoves,
+                    moveEnergyCosts = moveEnergyCosts,
+                    cachedBannerMove = lastDetectedBannerMoveName.takeIf {
+                        lastDetectedBannerMoveActor == "user" && (nowMs - lastDetectedBannerMoveTimeMs) <= 8500L && it.isNotBlank()
+                    },
+                    cachedResolvedMove = lastUserChargeResolvedMoveName.takeIf { it.isNotBlank() },
+                    preThrowEnergy = max(preChargeUserEnergy, playerSlotEnergy.getOrElse(activeUIdx.coerceIn(0, 2)) { 0 }),
+                    leftFillPct = preChargeLeftFillPct,
+                    rightFillPct = preChargeRightFillPct
+                )
                 battleTimelineEvents.add(
                     BattleTimelineEvent(
                         type = "CHARGED_ATTACK",

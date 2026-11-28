@@ -215,10 +215,10 @@ function resolveAllowedCorsOrigin(request, restrictOrigin = false) {
   if (!origin) {
     return restrictOrigin ? 'https://silphscopepvp.com' : '*';
   }
-  if (
-    ALLOWED_CORS_ORIGINS.has(origin) ||
-    /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)
-  ) {
+  if (ALLOWED_CORS_ORIGINS.has(origin)) {
+    return origin;
+  }
+  if (!restrictOrigin && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) {
     return origin;
   }
   return restrictOrigin ? 'https://silphscopepvp.com' : '*';
@@ -960,25 +960,25 @@ function getActiveGblSeasonWindow(nowMs = Date.now()) {
 }
 
 function getLicenseHmacSecret(env) {
-  const sec = String(env.LICENSE_HMAC_KEY || env.ADMIN_API_KEY || '').trim();
+  const sec = String(env.LICENSE_HMAC_KEY || '').trim();
   if (!sec) {
-    throw new Error('Server cryptographic secret (LICENSE_HMAC_KEY / ADMIN_API_KEY) is not configured.');
+    throw new Error('Server cryptographic secret (LICENSE_HMAC_KEY) is not configured.');
   }
   return `${sec}:license_hmac_v2`;
 }
 
 function getSessionHmacSecret(env) {
-  const sec = String(env.SESSION_HMAC_KEY || env.ADMIN_API_KEY || '').trim();
+  const sec = String(env.SESSION_HMAC_KEY || '').trim();
   if (!sec) {
-    throw new Error('Server cryptographic secret (SESSION_HMAC_KEY / ADMIN_API_KEY) is not configured.');
+    throw new Error('Server cryptographic secret (SESSION_HMAC_KEY) is not configured.');
   }
   return `${sec}:vault_session_v2`;
 }
 
 function getPasswordPepperSecret(env) {
-  const sec = String(env.PASSWORD_PEPPER || env.ADMIN_API_KEY || '').trim();
+  const sec = String(env.PASSWORD_PEPPER || '').trim();
   if (!sec) {
-    throw new Error('Server cryptographic secret (PASSWORD_PEPPER / ADMIN_API_KEY) is not configured.');
+    throw new Error('Server cryptographic secret (PASSWORD_PEPPER) is not configured.');
   }
   return sec;
 }
@@ -1412,8 +1412,9 @@ async function saveLicenseRecord(kv, lic) {
 
 const GITHUB_OAUTH_CLIENT_ID = '178c6fc778ccc68e1d6a';
 const PBKDF2_ITERATIONS = 100000;
+const PBKDF2_V3_ROUNDS = 6; // 6 x 100,000 = 600,000 sequential HMAC-SHA256 iterations (OWASP target, workerd-safe)
 
-async function hashUserPassword(env, password, salt) {
+async function hashUserPasswordV2_100k(env, password, salt) {
   const secret = getPasswordPepperSecret(env);
   const enc = new TextEncoder();
   const baseKey = await crypto.subtle.importKey(
@@ -1439,6 +1440,36 @@ async function hashUserPassword(env, password, salt) {
   return `pbkdf2_${PBKDF2_ITERATIONS}$${hex}`;
 }
 
+async function hashUserPassword(env, password, salt) {
+  const secret = getPasswordPepperSecret(env);
+  const enc = new TextEncoder();
+  let keyBytes = enc.encode(`${secret}:${String(password || '')}`);
+  for (let round = 1; round <= PBKDF2_V3_ROUNDS; round++) {
+    const roundKey = await crypto.subtle.importKey(
+      'raw',
+      keyBytes,
+      { name: 'PBKDF2' },
+      false,
+      ['deriveBits']
+    );
+    const derivedBits = await crypto.subtle.deriveBits(
+      {
+        name: 'PBKDF2',
+        salt: enc.encode(`sspvp_pw_v3:${salt}:r${round}`),
+        iterations: PBKDF2_ITERATIONS,
+        hash: 'SHA-256',
+      },
+      roundKey,
+      256
+    );
+    keyBytes = new Uint8Array(derivedBits);
+  }
+  const hex = Array.from(keyBytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+  return `pbkdf2_600000_r6$${hex}`;
+}
+
 async function hashLegacyHmacPassword(env, password, salt) {
   const secret = String(env.ADMIN_API_KEY || '').trim();
   if (!secret) return '';
@@ -1458,9 +1489,16 @@ async function hashLegacyHmacPassword(env, password, salt) {
 
 async function verifyUserPassword(env, password, salt, storedHash) {
   if (!storedHash || !salt) return { valid: false, needsUpgrade: false };
-  if (storedHash.startsWith('pbkdf2_')) {
+  if (storedHash.startsWith('pbkdf2_600000_r6$')) {
     const computed = await hashUserPassword(env, password, salt);
     return { valid: timingSafeEqualStr(computed, storedHash), needsUpgrade: false };
+  }
+  if (storedHash.startsWith('pbkdf2_')) {
+    const computedV2 = await hashUserPasswordV2_100k(env, password, salt);
+    if (timingSafeEqualStr(computedV2, storedHash)) {
+      return { valid: true, needsUpgrade: true };
+    }
+    return { valid: false, needsUpgrade: false };
   }
   const legacyHash = await hashLegacyHmacPassword(env, password, salt);
   if (legacyHash && timingSafeEqualStr(legacyHash, storedHash)) {
@@ -1564,24 +1602,15 @@ async function createVaultSessionToken(env, screenName, tier = 'free', ttlDays =
 async function verifyVaultSessionToken(env, token, kv = null) {
   if (!token || typeof token !== 'string') return { valid: false };
   const parts = token.trim().split('.');
-  if (parts.length !== 4 && parts.length !== 5) return { valid: false };
-  const isV2 = parts.length === 5;
-  const screenName = parts[0];
-  const tier = parts[1];
-  const expiresStr = parts[2];
-  const epochStr = isV2 ? parts[3] : '1';
-  const sigHex = isV2 ? parts[4] : parts[3];
+  if (parts.length !== 5) return { valid: false };
+  const [screenName, tier, expiresStr, epochStr, sigHex] = parts;
 
   const expiresMs = Number(expiresStr) || 0;
   if (expiresMs < Date.now()) return { valid: false, expired: true };
-  const payload = isV2
-    ? `${screenName}.${tier}.${expiresStr}.${epochStr}`
-    : `${screenName}.${tier}.${expiresStr}`;
+  const payload = `${screenName}.${tier}.${expiresStr}.${epochStr}`;
   let secret;
   try {
-    secret = isV2
-      ? getSessionHmacSecret(env)
-      : `${String(env.ADMIN_API_KEY || '').trim()}:vault_session_v1`;
+    secret = getSessionHmacSecret(env);
   } catch (_) {
     return { valid: false };
   }
@@ -2476,33 +2505,6 @@ async function authenticateVaultOwner(request, env, kv, targetScreenName, body =
 
   // 3. Check Explicit Unlock Key / Token (`X-SilphScope-Unlock-Key`)
   if (unlockKey) {
-    const adminExpected = String(env.ADMIN_API_KEY || '').trim();
-    if (adminExpected && timingSafeEqualStr(unlockKey, adminExpected) && screenName) {
-      const mappedKey =
-        (kv && (await kv.get(`user_license/${screenName}`, { type: 'text' }))) ||
-        (kv && (await kv.get(`user_license/${screenName.toLowerCase()}`, { type: 'text' }))) ||
-        '';
-      const licInfo = mappedKey
-        ? await resolveUserLicense(env, kv, screenName, mappedKey, '', '', '', '', { revealFullKey: true })
-        : { ...TIER_PRESETS.vip, active: true, everPaid: true, boundScreenName: screenName };
-      const authRec = await loadUserAuthRecord(kv, screenName);
-      const mintedSession = await createVaultSessionToken(
-        env,
-        screenName,
-        licInfo.tier || 'vip',
-        365,
-        (authRec && authRec.sessionEpoch) || 1
-      );
-      return {
-        isOwner: true,
-        authMethod: 'admin_key',
-        screenName,
-        licenseInfo: licInfo,
-        authRecord: authRec,
-        sessionToken: mintedSession,
-      };
-    }
-
     const licInfo = await resolveUserLicense(
       env,
       kv,
@@ -15154,7 +15156,7 @@ async function computeHmacSha256Hex(secret, payload) {
 }
 
 function renderDownloadLandingPage(origin, releaseInfo, apkDownloadUrl) {
-  const ver = escapeHtml(releaseInfo.versionName || 'v9.61');
+  const ver = escapeHtml(releaseInfo.versionName || 'v9.62');
   const size = escapeHtml(releaseInfo.assetSizeMb || '');
   const directHref = escapeHtml(apkDownloadUrl || '?direct=1');
   const dlWatermarkMap = buildWorkerWatermarkSvgMap();
@@ -15880,7 +15882,7 @@ self.addEventListener('fetch', (e) => {
           : 'https://api.github.com/repos/sportsfan986/silphscope-pvp/releases/latest';
         const ghHeaders = {
           Accept: 'application/vnd.github+json',
-          'User-Agent': 'SilphScope-PvP-Version-Check/9.61',
+          'User-Agent': 'SilphScope-PvP-Version-Check/9.62',
         };
         if (env.GITHUB_PUBLIC_READ_TOKEN) {
           ghHeaders.Authorization = `Bearer ${env.GITHUB_PUBLIC_READ_TOKEN}`;
@@ -16062,8 +16064,8 @@ self.addEventListener('fetch', (e) => {
         ? `https://github.com/sportsfan986/silphscope-pvp/releases/download/${encodeURIComponent(pinnedTag)}/silphscope-pvp-${encodeURIComponent(pinnedTag)}.apk`
         : 'https://github.com/sportsfan986/silphscope-pvp/releases/latest';
       const releaseInfo = {
-        versionName: 'v9.61',
-        releaseTitle: 'SilphScope PvP v9.61',
+        versionName: 'v9.62',
+        releaseTitle: 'SilphScope PvP v9.62',
         publishedAt: '',
         assetSizeMb: '',
       };
@@ -20708,15 +20710,57 @@ self.addEventListener('fetch', (e) => {
             const headObj = await env.REPLAY_BUCKET.head(shareInfo.videoKey);
             if (headObj) {
               const totalSize = headObj.size;
-              const [startStr, endStr] = rangeHeader.replace('bytes=', '').split('-');
-              const start = Math.max(0, parseInt(startStr, 10) || 0);
-              const end = endStr ? Math.min(totalSize - 1, parseInt(endStr, 10)) : totalSize - 1;
-              const length = Math.max(0, end - start + 1);
+              const rangeSpec = rangeHeader.slice('bytes='.length).split(',')[0].trim();
+              const dashIdx = rangeSpec.indexOf('-');
+              let start = NaN;
+              let end = NaN;
+              if (dashIdx !== -1 && totalSize > 0) {
+                const startStr = rangeSpec.slice(0, dashIdx).trim();
+                const endStr = rangeSpec.slice(dashIdx + 1).trim();
+                if (startStr === '' && endStr !== '') {
+                  const suffixLen = parseInt(endStr, 10);
+                  if (Number.isFinite(suffixLen) && suffixLen > 0) {
+                    start = Math.max(0, totalSize - suffixLen);
+                    end = totalSize - 1;
+                  }
+                } else if (startStr !== '') {
+                  const parsedStart = parseInt(startStr, 10);
+                  const parsedEnd = endStr !== '' ? parseInt(endStr, 10) : totalSize - 1;
+                  if (
+                    Number.isFinite(parsedStart) &&
+                    parsedStart >= 0 &&
+                    parsedStart < totalSize &&
+                    Number.isFinite(parsedEnd) &&
+                    parsedEnd >= parsedStart
+                  ) {
+                    start = parsedStart;
+                    end = Math.min(totalSize - 1, parsedEnd);
+                  }
+                }
+              }
+              if (!Number.isFinite(start) || !Number.isFinite(end)) {
+                return new Response('Range Not Satisfiable', {
+                  status: 416,
+                  headers: buildSecurityHeaders({
+                    'Content-Range': `bytes */${totalSize}`,
+                    'Access-Control-Allow-Origin': '*',
+                  }),
+                });
+              }
+              const length = end - start + 1;
 
               const rangedObj = await env.REPLAY_BUCKET.get(shareInfo.videoKey, {
                 range: { offset: start, length },
               });
-              if (!rangedObj) return new Response('Range not satisfiable', { status: 416 });
+              if (!rangedObj) {
+                return new Response('Range Not Satisfiable', {
+                  status: 416,
+                  headers: buildSecurityHeaders({
+                    'Content-Range': `bytes */${totalSize}`,
+                    'Access-Control-Allow-Origin': '*',
+                  }),
+                });
+              }
 
               return new Response(rangedObj.body, {
                 status: 206,
@@ -21101,6 +21145,113 @@ self.addEventListener('fetch', (e) => {
             }
           }
           return jsonResponse({ ok: true, screenName: targetUser, isFounder });
+        }
+
+        if (action === 'sync-stripe-redirects') {
+          const stripeKey = String(env.STRIPE_SECRET_KEY || '').trim();
+          if (!stripeKey) {
+            return jsonResponse({ ok: false, error: 'STRIPE_SECRET_KEY is not configured on Worker.' }, 500);
+          }
+          const targetRedirectUrl = String(
+            body.redirectUrl || 'https://dvr.silphscopepvp.com/claim?session_id={CHECKOUT_SESSION_ID}'
+          ).trim();
+          const officialStripeUrls = new Set([
+            'https://buy.stripe.com/4gM3cwf3r8JG7XLamm1Jm07',
+            'https://buy.stripe.com/8x2aEY8F33pma5TgKK1Jm08',
+            'https://buy.stripe.com/14A4gAcVjf8491P8ee1Jm09',
+            'https://buy.stripe.com/4gM3cw7AZ0dab9XeCC1Jm0a',
+            'https://buy.stripe.com/9B6fZi3kJ6By4Lzamm1Jm0b',
+            'https://buy.stripe.com/4gM7sM5sR5xudi5amm1Jm0c',
+            'https://buy.stripe.com/28E00k2gFaRO5PD2TU1Jm0d',
+          ]);
+
+          const allLinks = [];
+          let startingAfter = '';
+          for (let page = 0; page < 5; page++) {
+            const listUrl = new URL('https://api.stripe.com/v1/payment_links');
+            listUrl.searchParams.set('limit', '100');
+            if (startingAfter) listUrl.searchParams.set('starting_after', startingAfter);
+            const listRes = await fetch(listUrl.toString(), {
+              headers: { Authorization: `Bearer ${stripeKey}` },
+            });
+            const listData = await listRes.json().catch(() => ({}));
+            if (!listRes.ok) {
+              const stripeErrMsg =
+                (listData && listData.error && listData.error.message) || `Stripe API HTTP ${listRes.status}`;
+              return jsonResponse(
+                { ok: false, stripeStatus: listRes.status, error: stripeErrMsg },
+                listRes.status === 401 || listRes.status === 403 ? 403 : 502
+              );
+            }
+            const pageItems = Array.isArray(listData.data) ? listData.data : [];
+            allLinks.push(...pageItems);
+            if (!listData.has_more || pageItems.length === 0) break;
+            startingAfter = String(pageItems[pageItems.length - 1].id || '');
+            if (!startingAfter) break;
+          }
+
+          const matchedLinks = allLinks.filter((pl) => pl && officialStripeUrls.has(String(pl.url || '').trim()));
+          const foundUrls = new Set();
+          const results = [];
+
+          for (const plink of matchedLinks) {
+            const plUrl = String(plink.url || '').trim();
+            foundUrls.add(plUrl);
+            const currentRedirect =
+              plink.after_completion &&
+              plink.after_completion.type === 'redirect' &&
+              plink.after_completion.redirect &&
+              plink.after_completion.redirect.url;
+            if (currentRedirect === targetRedirectUrl) {
+              results.push({
+                id: plink.id,
+                url: plUrl,
+                active: Boolean(plink.active),
+                status: 'already_configured',
+                redirectUrl: targetRedirectUrl,
+              });
+              continue;
+            }
+            const form = new URLSearchParams({
+              'after_completion[type]': 'redirect',
+              'after_completion[redirect][url]': targetRedirectUrl,
+            });
+            const updRes = await fetch(`https://api.stripe.com/v1/payment_links/${encodeURIComponent(plink.id)}`, {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${stripeKey}`,
+                'Content-Type': 'application/x-www-form-urlencoded',
+              },
+              body: form.toString(),
+            });
+            const updData = await updRes.json().catch(() => ({}));
+            const updErrMsg = updRes.ok
+              ? undefined
+              : (updData && updData.error && updData.error.message) || `Stripe API HTTP ${updRes.status}`;
+            results.push({
+              id: plink.id,
+              url: plUrl,
+              active: Boolean((updData && updData.active !== undefined ? updData.active : plink.active)),
+              status: updRes.ok ? 'updated' : 'error',
+              redirectUrl:
+                (updData &&
+                  updData.after_completion &&
+                  updData.after_completion.redirect &&
+                  updData.after_completion.redirect.url) ||
+                '',
+              ...(updErrMsg ? { error: updErrMsg } : {}),
+            });
+          }
+
+          const missingUrls = Array.from(officialStripeUrls).filter((u) => !foundUrls.has(u));
+          return jsonResponse({
+            ok: results.every((r) => r.status !== 'error'),
+            targetRedirectUrl,
+            matchedCount: results.length,
+            expectedCount: officialStripeUrls.size,
+            missingUrls,
+            results,
+          });
         }
 
         if (action === 'create') {

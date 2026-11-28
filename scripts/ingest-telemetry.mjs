@@ -1720,13 +1720,24 @@ function syncLocalDeepTraceHeadersIntoState(state) {
           Boolean(header.userIssueNote && String(header.userIssueNote).trim() !== "");
         const issueNote = String(header.userIssueNote || "").trim();
 
+        const pickKnownMeta = (cur, fb, defVal) => {
+          const c = String(cur || "").trim();
+          if (c && !/^unknown$/i.test(c)) return c;
+          const f = String(fb || "").trim();
+          return f && !/^unknown$/i.test(f) ? f : defVal;
+        };
+        const hdrAppVer = header.appVersion || header.battleSummary?.appVersion;
         const bundle = state.dvrBundles[battleId] || {
           battleId,
           screenName,
-          appVersion: header.appVersion || header.battleSummary?.appVersion || "unknown",
-          league: header.battleSummary?.league || "Unknown",
-          result: header.battleSummary?.result || "UNKNOWN",
+          appVersion: pickKnownMeta(hdrAppVer, null, "unknown"),
+          league: pickKnownMeta(header.battleSummary?.league, null, "Unknown"),
+          result: pickKnownMeta(header.battleSummary?.result, null, "UNKNOWN"),
         };
+        bundle.screenName = pickKnownMeta(bundle.screenName, screenName, "unknown");
+        bundle.appVersion = pickKnownMeta(bundle.appVersion, hdrAppVer, "unknown");
+        bundle.league = pickKnownMeta(bundle.league, header.battleSummary?.league, "Unknown");
+        bundle.result = pickKnownMeta(bundle.result, header.battleSummary?.result, "UNKNOWN");
         bundle.tracePath = tracePath;
         if (fs.existsSync(videoPath)) {
           bundle.videoPath = videoPath;
@@ -1987,16 +1998,25 @@ async function runOnce() {
           fs.writeFileSync(localFilePath, bytes);
         }
 
+        const pickR2Meta = (cur, fb, defVal) => {
+          const c = String(cur || "").trim();
+          if (c && !/^unknown$/i.test(c)) return c;
+          const f = String(fb || "").trim();
+          return f && !/^unknown$/i.test(f) ? f : defVal;
+        };
         const resolvedTier = resolveUserTier(screenName, state.userTiers);
         const bundle = existingBundle || {
           battleId,
           screenName,
           userTier: resolvedTier,
-          appVersion: obj.customMetadata?.appVersion || "unknown",
-          league: obj.customMetadata?.league || "Unknown",
-          result: obj.customMetadata?.result || "UNKNOWN",
+          appVersion: pickR2Meta(obj.customMetadata?.appVersion, null, "unknown"),
+          league: pickR2Meta(obj.customMetadata?.league, null, "Unknown"),
+          result: pickR2Meta(obj.customMetadata?.result, null, "UNKNOWN"),
           uploadedAt: obj.customMetadata?.uploadedAt || obj.uploaded,
         };
+        bundle.appVersion = pickR2Meta(bundle.appVersion, obj.customMetadata?.appVersion, "unknown");
+        bundle.league = pickR2Meta(bundle.league, obj.customMetadata?.league, "Unknown");
+        bundle.result = pickR2Meta(bundle.result, obj.customMetadata?.result, "UNKNOWN");
         bundle.userTier = resolvedTier;
         if (isVideo) bundle.videoPath = localFilePath;
         if (isTrace) bundle.tracePath = localFilePath;

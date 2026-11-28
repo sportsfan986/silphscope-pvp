@@ -28,7 +28,7 @@ database_name = "silphscope-sync-db"
 database_id = "6588eb30-92b3-41d8-bc42-107b7ccfa305"
 
 [vars]
-WORKER_VERSION = "9.61.0"
+WORKER_VERSION = "9.62.0"
 PINNED_RELEASE_TAG = ""
 TELEGRAM_NOTIFY_TELEMETRY_BATCHES = "false"
 TELEGRAM_NOTIFY_ONLY_MANUAL_DVR = "true"
@@ -39,9 +39,9 @@ GLOBAL_MAX_R2_STORAGE_GB = "9.0"
 # - ADMIN_API_KEY         (Secret key used by your PC's `scripts/ingest-telemetry.mjs` in `Authorization: Bearer ...`)
 # - STRIPE_WEBHOOK_SECRET (Signing secret `whsec_...` from Stripe Dashboard for `/v1/webhooks/stripe`)
 # - BMC_WEBHOOK_SECRET    (Webhook secret from Buy Me a Coffee for `/v1/webhooks/bmc`)
-# - SESSION_HMAC_KEY      (Optional dedicated secret for signing vault session tokens; defaults to domain-separated ADMIN_API_KEY)
-# - LICENSE_HMAC_KEY      (Optional dedicated secret for signing offline license payloads; defaults to domain-separated ADMIN_API_KEY)
-# - PASSWORD_PEPPER       (Optional dedicated secret pepper for PBKDF2 password hashes; defaults to domain-separated ADMIN_API_KEY)
+# - SESSION_HMAC_KEY      (Required dedicated secret for signing vault session tokens)
+# - LICENSE_HMAC_KEY      (Required dedicated secret for signing offline license payloads)
+# - PASSWORD_PEPPER       (Required dedicated secret pepper for PBKDF2 password hashes)
 # - TELEGRAM_BOT_TOKEN    (Bot token from @BotFather, e.g. `123456789:ABCdef...`)
 # - TELEGRAM_CHAT_ID      (Target Telegram Channel or Group ID, e.g. `-1001234567890`)
 # - RESEND_API_KEY        (Resend API key for 6-digit emailed license claim codes via /v1/license/claim/*)

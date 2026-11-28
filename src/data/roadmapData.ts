@@ -23,9 +23,22 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v9.62',
+    codename: 'Untracked Team Post-Processing, Shadow Prior & Adherence Fixes, Coach Calibration & Worker Crypto Hardening',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Prevents wrong-team "Go, <X>!" player-banner pollution and post-processes mismatched logs into "Untracked Team" with CP-inferred league and observed/best-guess movesets, removes the ML Mewtwo Shadow prior alongside 15-frame purple-confounder PRIOR auto-clear, excludes pacing/forced-faint calls from adherence scoring, hardens battle-end KO move attribution, syncs coach_v1_20261128_238b defaults, and ships Cloudflare Worker 600k-iteration PBKDF2 + dedicated HMAC key + strict Range/CORS security hardening.',
+    icon: '🛠️',
+    accentColor: '#34D399',
+    highlights: [
+      'Wrong-Team "Go!" Guard & "Untracked Team" Post-Processing (OverlayService.kt, ingest-telemetry.mjs, nightly-telemetry-audit.mjs, trigger-daily-telemetry-plan.mjs): Blocks player-nameplate swaps from polluting opponents, builds "Untracked Team" logs without creating presets (with offline/non-static DB fallback), and backfills "unknown" header metadata.',
+      'Shadow Prior Removal, Adherence Hygiene, Battle-End KO & Coach Calibration (OverlayService.kt, train-coach-engine.mjs, coachModelDefaults.ts): Removes ML Mewtwo default Shadow, adds 15-frame purple PRIOR clear, excludes pacing/1-alive faints from adherenceRatePct, validates KO fallback moves, and syncs coach_v1_20261128_238b.',
+      'Cloudflare Worker Crypto, Session & Range Hardening (worker.mjs, wrangler.toml, manage-keys.mjs, activate-resend-claim.mjs): Enforces dedicated HMAC/pepper secrets, upgrades password hashing to pbkdf2_600000_r6, drops legacy v1 tokens and admin unlock-key bypass, tightens CORS/416 Range handling, and adds sync-stripe-redirects.'
+    ]
+  },
+  {
     version: 'v9.61',
     codename: 'Security Hardening (H1–H5 & M1–M5), Secure License Claiming, HttpOnly Web Auth & Build/CI Accelerations',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Delivers end-to-end security hardening across Worker, Android, Web & Git history alongside major CI and Web compilation speedups: owner-verified DVR & device ingest controls, quarantine isolation for spoofed telemetry, KV password lockout, hideNames redaction, KV-backed Founder privilege flags, Stripe /claim + 6-digit email claim codes, HttpOnly cookie web sessions under strict script-src \'self\' CSP, git-filter-repo removal of legacy v6.20 keystore history, single-pass Release CI + Gradle caching, incremental tsc, and React.lazy + Rolldown chunk splitting.',
     icon: '🔒',
