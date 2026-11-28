@@ -23,9 +23,22 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v9.51',
+    codename: 'Neutral Lead Win Rate, Color-Matched Luck vs. Skill Legend & Dense Chart Dot Decluttering',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Adds Neutral Lead Win Rate to the Battle Log summary strip across Android (2×2 layout) and Web Companion (4-column grid), replaces monochrome Luck vs. Skill chart legend text with color-matched White/Yellow/Green pills on Android, and declutters crowded WAE markers when viewing >45-battle windows across both platforms.',
+    icon: '📊',
+    accentColor: '#38BDF8',
+    highlights: [
+      'Neutral Lead Win Rate Banner (activity_main.xml, MainActivity.kt, App.tsx): Surfaces NEUTRAL LEAD WR / NEUTRAL LEAD WIN RATE alongside Lead Won Conversion, Lead Lost Recovery, and Safe-Swap MVP.',
+      'Color-Matched Legend Pills (MainActivity.kt): Styles Actual Net (White/Primary), Luck BMF v2 (Yellow/Amber), and Skill WAE (Emerald Green) chips to match plotted Canvas lines.',
+      'Dense >45-Battle Dot Decluttering (EloTiltChartViews.kt, EloTiltDashboard.tsx): Hides intermediate WAE circles on >45-battle curves while retaining inspected/endpoint highlights and full tap/hover inspection.'
+    ]
+  },
+  {
     version: 'v9.50',
     codename: 'Metrics v2 (BMF v2, Zero-Gap WAE, Decision EQ), 3-Zone Lead-State Plots & Month/30d Filters',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Upgrades Matchup Favorability to 3v3 Sim / IV-aware BMF v2 with 1-mon concede weight=0.50 (<15s disconnect guard) and zero-gap Lead + Backline + Align Flip + Closeout attribution, introduces outcome-independent Decision Quality EQ (100 * exp(-1.35 * EV_lost)) and Timing Efficiency across cards and tilt guards, adds 3-Zone Lead-State Performance plots & 2× High-DPI PNG cards across all 11 themes, computes retroactive Metrics v2 upgrades dynamically on-the-fly, and adds This Month & Last 30 Days battle log timeframe filters across Web & Android.',
     icon: '🎯',

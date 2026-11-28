@@ -12345,6 +12345,12 @@ export default function App() {
                 const favTotal = favWins + favLosses;
                 const favPct = favTotal > 0 ? Math.round((favWins / favTotal) * 100) : null;
 
+                const neuLogs = filteredLogs.filter((l) => !l.leadMatchup || l.leadMatchup === 'NEUTRAL');
+                const neuWins = neuLogs.filter((l) => l.result === 'WIN').length;
+                const neuLosses = neuLogs.filter((l) => l.result === 'LOSS').length;
+                const neuTotal = neuWins + neuLosses;
+                const neuPct = neuTotal > 0 ? Math.round((neuWins / neuTotal) * 100) : null;
+
                 const negLogs = filteredLogs.filter(
                   (l) =>
                     l.leadMatchup === 'NEGATIVE' ||
@@ -12398,7 +12404,7 @@ export default function App() {
                 const mvpPct = mvpEntry ? Math.round((mvpEntry[1].wins / Math.max(1, mvpEntry[1].total)) * 100) : null;
 
                 return (
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-950/90 border border-slate-800 rounded-2xl px-4 py-3 shadow-lg">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-slate-950/90 border border-slate-800 rounded-2xl px-4 py-3 shadow-lg">
                     <div className="flex items-center justify-between sm:flex-col sm:items-start gap-1">
                       <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                         LEAD WON CONVERSION
@@ -12415,6 +12421,24 @@ export default function App() {
                         }`}
                       >
                         {favPct === null ? '—% (0W-0L)' : `${favPct}% · ${favWins}W-${favLosses}L`}
+                      </strong>
+                    </div>
+                    <div className="flex items-center justify-between sm:flex-col sm:items-start gap-1">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        NEUTRAL LEAD WIN RATE
+                      </span>
+                      <strong
+                        className={`text-sm sm:text-base font-extrabold tabular-nums ${
+                          neuPct === null
+                            ? 'text-slate-400'
+                            : neuPct >= 55
+                            ? 'text-emerald-400'
+                            : neuPct >= 45
+                            ? 'text-sky-400'
+                            : 'text-rose-400'
+                        }`}
+                      >
+                        {neuPct === null ? '—% (0W-0L)' : `${neuPct}% · ${neuWins}W-${neuLosses}L`}
                       </strong>
                     </div>
                     <div className="flex items-center justify-between sm:flex-col sm:items-start gap-1">
@@ -15832,7 +15856,7 @@ export default function App() {
           color: activeTheme.textSecondaryHex
         }}
       >
-        SilphScope PvP v9.50 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
+        SilphScope PvP v9.51 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
       </footer>
         </>
       )}

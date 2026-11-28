@@ -2,6 +2,14 @@
 
 ---
 
+## v9.51 (2026-11-27) — Neutral Lead Win Rate, Color-Matched Luck vs. Skill Legend & Dense Chart Dot Decluttering
+
+- **Neutral Lead Win Rate KPI Banner (`activity_main.xml`, `MainActivity.kt`, `App.tsx`)**: Expands the Battle Log summary strip into a crisp 2×2 mobile card (`text_lead_neutral_winrate`) on Android and a 4-column responsive grid on Web Companion showing `NEUTRAL LEAD WR` / `NEUTRAL LEAD WIN RATE` (`% · W-L` with green/blue/crimson thresholds) right alongside `LEAD WON CONV.`, `LEAD LOST RECOVERY`, and `SAFE-SWAP MVP`.
+- **Color-Matched Luck vs. Skill Legend Pills (`MainActivity.kt`)**: Replaces the monochrome legend text above `LuckVsSkillCanvasView` with color-matched outline pills (`━━ Actual Net` White/Primary, `┄┄ Luck (BMF v2)` Amber/Yellow, `━━ Skill (WAE)` Emerald Green) so every plotted curve maps 1:1 to its header chip.
+- **Dense >45-Battle Chart Dot Decluttering (`EloTiltChartViews.kt`, `EloTiltDashboard.tsx`)**: Draws per-battle green WAE circles only when `<= 45` points are plotted; on larger windows (`> 45` battles), renders clean lines with markers only on the active inspected battle and latest endpoint while preserving full per-battle tap/hover inspection.
+
+---
+
 ## v9.50 (2026-11-27) — Next-Season Metrics v2 (`BMF v2`, Zero-Gap `WAE`, `Decision EQ`), 3-Zone Lead-State Plots & Month/30d Filters
 
 - **3v3 Sim / IV-Aware `BMF v2` & 1-Pokémon Concede Inclusion (`tempoTurnSimEngine.ts`, `TempoTurnSimEngine.kt`, `battleQuality.ts`, `TeamAndMetaEngine.kt`, `OverlayService.kt`)**: Upgrades pre-match Matchup Favorability (`BMF v2`, `schemaVer = 2`) to memoized full 3v3 rollout simulation incorporating built IVs, Master League `Lv 51` Best Buddy breakpoints, Mega Move+ scaling, observed opponent moves, and Top-5 `v9.20` correlated priors for unrevealed 3rds (`weight = 0.75`), while including valid 1-Pokémon top-left concedes at `weight = 0.50` (`bmfV2 = leadProb`, `'⚡ 50% Conf'`) with a `<15s` instant-disconnect guard (`weight = 0.0`).

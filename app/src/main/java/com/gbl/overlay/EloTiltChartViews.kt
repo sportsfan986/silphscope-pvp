@@ -545,9 +545,14 @@ class LuckVsSkillCanvasView(context: Context) : View(context) {
         }
 
         dotPaint.color = skillCol
+        val drawAllDots = pts.size <= 45
         pts.forEachIndexed { idx, p ->
-            val r = (if (idx == sel) 4.2f else 2.2f) * drawDensity
-            canvas.drawCircle(toX(idx), toY(p.cumSkillWae), r, dotPaint)
+            val isSelectedPt = idx == sel
+            val isLastPt = idx == pts.lastIndex
+            if (drawAllDots || isSelectedPt || isLastPt) {
+                val r = (if (isSelectedPt) 4.2f else if (!drawAllDots) 3.2f else 2.2f) * drawDensity
+                canvas.drawCircle(toX(idx), toY(p.cumSkillWae), r, dotPaint)
+            }
         }
     }
 }

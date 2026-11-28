@@ -1273,28 +1273,34 @@ export const EloTiltDashboard: React.FC<EloTiltDashboardProps> = ({
                   />
                 )}
 
-                {luckPts.map((p, i) => (
-                  <g
-                    key={`lp-${p.battleId}-${i}`}
-                    style={{ cursor: 'pointer' }}
-                    onMouseEnter={() => setSelectedLuckIdx(i)}
-                    onClick={() => setSelectedLuckIdx(i)}
-                  >
-                    <circle
-                      cx={toLuckX(i)}
-                      cy={toLuckY(p.cumSkillWae)}
-                      r={i === activeLuckInspectIdx ? 4.5 : 2.5}
-                      fill={positiveHex}
-                    />
-                    <rect
-                      x={toLuckX(i) - 6}
-                      y={luckPadT}
-                      width={12}
-                      height={luckPlotH}
-                      fill="transparent"
-                    />
-                  </g>
-                ))}
+                {luckPts.map((p, i) => {
+                  const showDot =
+                    luckPts.length <= 45 || i === activeLuckInspectIdx || i === luckPts.length - 1;
+                  return (
+                    <g
+                      key={`lp-${p.battleId}-${i}`}
+                      style={{ cursor: 'pointer' }}
+                      onMouseEnter={() => setSelectedLuckIdx(i)}
+                      onClick={() => setSelectedLuckIdx(i)}
+                    >
+                      {showDot && (
+                        <circle
+                          cx={toLuckX(i)}
+                          cy={toLuckY(p.cumSkillWae)}
+                          r={i === activeLuckInspectIdx ? 4.5 : luckPts.length > 45 ? 3.2 : 2.5}
+                          fill={positiveHex}
+                        />
+                      )}
+                      <rect
+                        x={toLuckX(i) - 6}
+                        y={luckPadT}
+                        width={12}
+                        height={luckPlotH}
+                        fill="transparent"
+                      />
+                    </g>
+                  );
+                })}
               </svg>
             </div>
 

@@ -271,6 +271,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnIntensityNormal: Button
     private lateinit var btnIntensityLong: Button
     private lateinit var textLeadWonWinrate: TextView
+    private lateinit var textLeadNeutralWinrate: TextView
     private lateinit var textLeadLostRecovery: TextView
     private lateinit var textSafeSwapMvp: TextView
     private lateinit var editTrainerScreenName: EditText
@@ -1864,6 +1865,7 @@ class MainActivity : AppCompatActivity() {
         btnIntensityNormal = findViewById(R.id.btn_intensity_normal)
         btnIntensityLong = findViewById(R.id.btn_intensity_long)
         textLeadWonWinrate = findViewById(R.id.text_lead_won_winrate)
+        textLeadNeutralWinrate = findViewById(R.id.text_lead_neutral_winrate)
         textLeadLostRecovery = findViewById(R.id.text_lead_lost_recovery)
         textSafeSwapMvp = findViewById(R.id.text_safe_swap_mvp)
 
@@ -10074,6 +10076,23 @@ class MainActivity : AppCompatActivity() {
                 }
             )
 
+            if (::textLeadNeutralWinrate.isInitialized) {
+                val neuLogs = filtered.filter { it.leadMatchup.equals("NEUTRAL", ignoreCase = true) || it.leadMatchup.isBlank() }
+                val neuWins = neuLogs.count { it.result.equals("WIN", ignoreCase = true) }
+                val neuLosses = neuLogs.count { it.result.equals("LOSS", ignoreCase = true) }
+                val neuTotal = neuWins + neuLosses
+                val neuPct = if (neuTotal > 0) Math.round((neuWins.toDouble() / neuTotal.toDouble()) * 100.0).toInt() else 0
+                textLeadNeutralWinrate.text = if (neuTotal == 0) "—% (0W-0L)" else "$neuPct% (${neuWins}W-${neuLosses}L)"
+                textLeadNeutralWinrate.setTextColor(
+                    when {
+                        neuTotal == 0 -> 0xFF94A3B8.toInt()
+                        neuPct >= 55 -> 0xFF34D399.toInt()
+                        neuPct >= 45 -> 0xFF38BDF8.toInt()
+                        else -> 0xFFF43F5E.toInt()
+                    }
+                )
+            }
+
             val negLogs = filtered.filter {
                 it.leadMatchup.equals("NEGATIVE", ignoreCase = true) ||
                     (!it.leadMatchup.equals("FAVORABLE", ignoreCase = true) && it.firstSwapActor.equals("user", ignoreCase = true))
@@ -11699,11 +11718,33 @@ class MainActivity : AppCompatActivity() {
                     updateLuckReadout(idx)
                 }
             }
-            luckCard.addView(TextView(this).apply {
-                text = "━━ Actual: ${if (activeLuck.finalActualNet >= 0) "+" else ""}${activeLuck.finalActualNet}W   ┄┄ Luck (BMF v2): ${if (activeLuck.finalLuckNet >= 0) "+" else ""}${activeLuck.finalLuckNet}W   ━━ WAE: ${if (activeLuck.finalSkillWae >= 0) "+" else ""}${activeLuck.finalSkillWae}W"
-                setTextColor(theme.secondaryTextColor)
+            val legendChipRow = WrapChipGroup(this).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = (4 * density).toInt() }
+            }
+            fun makeLegendPill(label: String, textColor: Int): TextView = TextView(this).apply {
+                text = label
+                setTextColor(textColor)
                 textSize = 9.5f
-            })
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                val hPad = (6 * density).toInt()
+                val vPad = (2 * density).toInt()
+                setPadding(hPad, vPad, hPad, vPad)
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = 6f * density
+                    setColor(theme.innerCardColor)
+                    setStroke((1f * density).toInt().coerceAtLeast(1), withAlpha(textColor, 130))
+                }
+            }
+            val actSign = if (activeLuck.finalActualNet >= 0) "+" else ""
+            val luckSign = if (activeLuck.finalLuckNet >= 0) "+" else ""
+            val skillSign = if (activeLuck.finalSkillWae >= 0) "+" else ""
+            legendChipRow.addView(makeLegendPill("━━ Actual Net: $actSign${activeLuck.finalActualNet}W", theme.primaryTextColor))
+            legendChipRow.addView(makeLegendPill("┄┄ Luck (BMF v2): $luckSign${activeLuck.finalLuckNet}W", warnCol))
+            legendChipRow.addView(makeLegendPill("━━ Skill (WAE): $skillSign${activeLuck.finalSkillWae}W", posCol))
+            luckCard.addView(legendChipRow)
             fun fmtSignedW(v: Double): String = "${if (v >= 0) "+" else ""}${String.format(java.util.Locale.US, "%.2f", v)}W"
             val eqLabel = activeLuck.avgEq?.let { "🧠 EQ $it/100" } ?: "🧠 EQ N/A"
             val timLabel = activeLuck.timingOptPct?.let { "⏱️ Tim $it% (${activeLuck.timingGrade})" } ?: "⏱️ Tim N/A"
