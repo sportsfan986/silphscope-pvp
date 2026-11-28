@@ -3731,12 +3731,176 @@ internal fun OverlayService.Companion.registerUniqueScreenNameBlocking(
     }
 }
 
+internal fun OverlayService.Companion.requestEmailClaimCodeBlocking(
+    prefs: SharedPreferences,
+    gson: Gson,
+    claimEmail: String
+): Pair<Boolean, String> {
+    return try {
+        val emailToUse = claimEmail.trim().lowercase()
+        if (emailToUse.isEmpty() || !emailToUse.contains("@")) {
+            return false to "⚠️ Enter your Checkout Email first."
+        }
+        val devHash = getDeviceTelemetryHashStatic(prefs)
+        val safeUser = getRequiredScreenNameStatic(prefs).ifBlank { "trainer_$devHash" }
+            .replace(Regex("[^a-zA-Z0-9_-]"), "").take(24)
+        val httpClient = buildTelemetryHttpClientStatic(15L, 25L, 20L)
+        val reqBody = gson.toJson(mapOf<String, Any>("email" to emailToUse))
+            .toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull())
+        val req = applyWorkerClientAuthHeaders(
+            Request.Builder()
+                .url("$CLOUDFLARE_TELEMETRY_WORKER_URL/v1/license/claim/start")
+                .post(reqBody),
+            prefs,
+            safeUser,
+            devHash
+        ).build()
+
+        httpClient.newCall(req).execute().use { resp ->
+            val bodyStr = resp.body?.string().orEmpty()
+            val root = try {
+                if (bodyStr.isNotBlank()) JsonParser.parseString(bodyStr).asJsonObject else null
+            } catch (_: Exception) {
+                null
+            }
+            val ok = resp.isSuccessful && (root?.get("ok")?.asBoolean == true)
+            if (ok) {
+                prefs.edit().putString(OverlayService.PREFS_KEY_CLAIM_EMAIL, emailToUse).apply()
+                val msg = root?.get("message")?.takeIf { !it.isJsonNull }?.asString
+                    ?: "6-digit claim code sent! Check your email."
+                true to "📧 $msg"
+            } else {
+                val err = root?.get("error")?.takeIf { !it.isJsonNull }?.asString.orEmpty()
+                false to "⚠️ ${err.ifBlank { "Could not send claim code (HTTP ${resp.code})" }}"
+            }
+        }
+    } catch (e: Exception) {
+        false to "⚠️ Claim code request failed: ${e.localizedMessage ?: "Network error"}"
+    }
+}
+
+internal fun OverlayService.Companion.confirmEmailClaimCodeBlocking(
+    prefs: SharedPreferences,
+    gson: Gson,
+    claimEmail: String,
+    claimCode: String
+): Pair<Boolean, String> {
+    return try {
+        val emailToUse = claimEmail.trim().lowercase()
+        val codeToUse = claimCode.trim()
+        if (emailToUse.isEmpty() || !emailToUse.contains("@")) {
+            return false to "⚠️ Enter your Checkout Email first."
+        }
+        if (codeToUse.length != 6 || !codeToUse.all { it.isDigit() }) {
+            return false to "⚠️ Enter the 6-digit claim code from your email."
+        }
+        val devHash = getDeviceTelemetryHashStatic(prefs)
+        val customUser = getRequiredScreenNameStatic(prefs)
+            .takeIf { it.isNotBlank() && !isRandomDebugIdStatic(prefs) }
+            .orEmpty()
+            .replace(Regex("[^a-zA-Z0-9_-]"), "")
+            .take(24)
+        val headerUser = customUser.ifBlank { "trainer_$devHash" }
+            .replace(Regex("[^a-zA-Z0-9_-]"), "").take(24)
+        val ghToken = getEffectiveSyncToken(prefs)
+        val ghUser = if (ghToken.isNotEmpty()) prefs.getString(PREFS_KEY_SYNC_GITHUB_USERNAME, "")?.trim().orEmpty() else ""
+        val ghId = if (ghToken.isNotEmpty()) prefs.getString(OverlayService.PREFS_KEY_SYNC_GITHUB_USER_ID, "")?.trim().orEmpty() else ""
+        val httpClient = buildTelemetryHttpClientStatic(15L, 25L, 20L)
+        val reqMap = mutableMapOf<String, Any>(
+            "email" to emailToUse,
+            "code" to codeToUse,
+            "deviceHash" to devHash
+        )
+        if (customUser.isNotEmpty()) reqMap["screenName"] = customUser
+        if (ghToken.isNotEmpty()) reqMap["githubToken"] = ghToken
+        if (ghUser.isNotEmpty()) reqMap["githubUsername"] = ghUser
+        if (ghId.isNotEmpty()) reqMap["githubUserId"] = ghId
+        val reqBody = gson.toJson(reqMap)
+            .toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull())
+        val reqBuilder = applyWorkerClientAuthHeaders(
+            Request.Builder()
+                .url("$CLOUDFLARE_TELEMETRY_WORKER_URL/v1/license/claim/confirm")
+                .post(reqBody),
+            prefs,
+            headerUser,
+            devHash
+        )
+        if (ghToken.isNotEmpty()) reqBuilder.header("X-GitHub-Token", ghToken)
+        if (ghUser.isNotEmpty()) reqBuilder.header("X-GitHub-Username", ghUser)
+        if (ghId.isNotEmpty()) reqBuilder.header("X-GitHub-User-Id", ghId)
+        val req = reqBuilder.build()
+
+        httpClient.newCall(req).execute().use { resp ->
+            val bodyStr = resp.body?.string().orEmpty()
+            val root = try {
+                if (bodyStr.isNotBlank()) JsonParser.parseString(bodyStr).asJsonObject else null
+            } catch (_: Exception) {
+                null
+            }
+            if (!resp.isSuccessful || root?.get("ok")?.asBoolean != true) {
+                val err = root?.get("error")?.takeIf { !it.isJsonNull }?.asString.orEmpty()
+                return false to "⚠️ ${err.ifBlank { "Claim verification failed (HTTP ${resp.code})" }}"
+            }
+            val devToken = root.get("deviceIngestToken")?.takeIf { !it.isJsonNull }?.asString.orEmpty()
+            if (devToken.isNotBlank()) {
+                setDeviceIngestTokenStatic(prefs, devToken)
+            }
+            val sessionTok = root.get("sessionToken")?.takeIf { !it.isJsonNull }?.asString.orEmpty()
+            if (sessionTok.isNotBlank()) {
+                setVaultSessionTokenStatic(prefs, sessionTok)
+            }
+            val rawTier = root.get("tier")?.asString?.lowercase() ?: "free"
+            val tier = if (rawTier == "base") "supporter" else rawTier
+            val active = root.get("active")?.asBoolean ?: false
+            val everPaid = root.get("everPaid")?.asBoolean ?: (active && isPaidOrAlumniTierStatic(tier))
+            val licObj = root.get("license")?.takeIf { it.isJsonObject }?.asJsonObject
+            val resolvedKey = licObj?.get("key")?.takeIf { !it.isJsonNull }?.asString.orEmpty()
+            val label = licObj?.get("label")?.takeIf { !it.isJsonNull }?.asString ?: tier.uppercase()
+            val serverScreenName = root.get("screenName")?.takeIf { !it.isJsonNull }?.asString.orEmpty()
+
+            val prevKey = getEffectiveReplayUnlockKey(prefs)
+            val editor = prefs.edit()
+                .putString(OverlayService.PREFS_KEY_REPLAY_LICENSE_JSON, bodyStr)
+                .putLong(OverlayService.PREFS_KEY_LAST_LICENSE_BG_VERIFY_MS, System.currentTimeMillis())
+                .putString(OverlayService.PREFS_KEY_CLAIM_EMAIL, emailToUse)
+            val effTier = applyServerLicenseMetadataToEditorStatic(editor, root, active, tier, everPaid)
+            if (resolvedKey.isNotEmpty()) {
+                editor.putString(OverlayService.PREFS_KEY_REPLAY_UNLOCK_KEY, encryptSecretWithKeystore(resolvedKey))
+            }
+            if (serverScreenName.isNotBlank() && (getRequiredScreenNameStatic(prefs).isBlank() || isRandomDebugIdStatic(prefs))) {
+                editor.putString(OverlayService.PREFS_KEY_USER_SCREEN_NAME, serverScreenName)
+                editor.putBoolean(OverlayService.PREFS_KEY_IS_RANDOM_SCREEN_NAME, false)
+            }
+            if (resolvedKey.isNotEmpty() && resolvedKey != prevKey) {
+                editor.putLong(PREFS_KEY_USER_SETTINGS_UPDATED_AT, System.currentTimeMillis())
+            }
+            editor.apply()
+
+            val finalUser = serverScreenName.ifBlank { customUser.ifBlank { headerUser } }
+            if (active && effTier != "free" && hasCloudDvrUploadAccessStatic(prefs)) {
+                syncCloudReplayListBlocking(prefs, gson)
+            }
+            true to "✅ Active Tier: $label (@$finalUser • 📴 Offline-Ready)"
+        }
+    } catch (e: Exception) {
+        false to "⚠️ Claim verification failed: ${e.localizedMessage ?: "Network error"}"
+    }
+}
+
 internal fun OverlayService.Companion.verifyReplayUnlockKeyBlocking(
     prefs: SharedPreferences,
     gson: Gson,
     inputKey: String = "",
-    claimEmail: String = ""
+    claimEmail: String = "",
+    claimCode: String = ""
 ): Pair<Boolean, String> {
+    val trimmedCode = claimCode.trim()
+    if (inputKey.trim().isEmpty() && trimmedCode.isNotEmpty()) {
+        val emailFallback = claimEmail.trim().ifEmpty {
+            prefs.getString(OverlayService.PREFS_KEY_CLAIM_EMAIL, "")?.trim().orEmpty()
+        }
+        return confirmEmailClaimCodeBlocking(prefs, gson, emailFallback, trimmedCode)
+    }
     return try {
         val devHash = getDeviceTelemetryHashStatic(prefs)
         val safeUser = getRequiredScreenNameStatic(prefs).ifBlank { "trainer_$devHash" }

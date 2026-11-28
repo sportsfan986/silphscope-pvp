@@ -44,3 +44,5 @@ GLOBAL_MAX_R2_STORAGE_GB = "9.0"
 # - PASSWORD_PEPPER       (Optional dedicated secret pepper for PBKDF2 password hashes; defaults to domain-separated ADMIN_API_KEY)
 # - TELEGRAM_BOT_TOKEN    (Bot token from @BotFather, e.g. `123456789:ABCdef...`)
 # - TELEGRAM_CHAT_ID      (Target Telegram Channel or Group ID, e.g. `-1001234567890`)
+# - RESEND_API_KEY        (Resend API key for 6-digit emailed license claim codes via /v1/license/claim/*)
+# - RESEND_FROM_EMAIL     (Optional sender address, defaults to "SilphScope PvP <claims@silphscopepvp.com>")

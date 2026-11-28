@@ -504,6 +504,9 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
   const [authEmail, setAuthEmail] = useState<string>(() => {
     try { return localStorage.getItem('gbl_web_claim_email_v700') || ''; } catch { return ''; }
   });
+  const [authClaimCode, setAuthClaimCode] = useState<string>('');
+  const [authInfoMsg, setAuthInfoMsg] = useState<string>('');
+  const [claimCodeSending, setClaimCodeSending] = useState<boolean>(false);
   const [authErrorMsg, setAuthErrorMsg] = useState<string>('');
   const [authLoading, setAuthLoading] = useState<boolean>(false);
 
@@ -988,10 +991,15 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
     }
   };
 
-  const handleTokenLogin = async () => {
-    if (!authKey.trim() && !authEmail.trim()) return;
-    setAuthLoading(true);
+  const handleSendClaimCode = async () => {
+    const cleanEmail = authEmail.trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setAuthErrorMsg('Enter your Checkout Email first to receive a 6-digit claim code.');
+      return;
+    }
     setAuthErrorMsg('');
+    setAuthInfoMsg('');
+    setClaimCodeSending(true);
     const candidateUser =
       vaultInputUser && vaultInputUser.toLowerCase() !== 'featured'
         ? vaultInputUser.trim()
@@ -999,23 +1007,73 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
         ? vaultUser.trim()
         : '';
     try {
-      const res = await fetch('https://api.silphscopepvp.com/v1/auth/login', {
+      const res = await fetch('https://api.silphscopepvp.com/v1/license/claim/start', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'X-SilphScope-Client-Key': 'ssk_client_v615_telemetry_ingest_9f8a7b6c5d4e3f2a1b0c',
           'X-Trainer-Screen-Name': candidateUser || 'trainer'
         },
-        body: JSON.stringify({
-          unlockKey: authKey.trim().toUpperCase(),
-          claimEmail: authEmail.trim().toLowerCase(),
-          screenName: candidateUser
-        })
+        body: JSON.stringify({ email: cleanEmail })
+      });
+      const data = await res.json();
+      if (data && data.ok) {
+        localStorage.setItem('gbl_web_claim_email_v700', cleanEmail);
+        setAuthInfoMsg(data.message || 'If a purchase matches that email, a 6-digit claim code was sent.');
+      } else {
+        setAuthErrorMsg(data?.error || 'Could not send claim code.');
+      }
+    } catch (e: any) {
+      setAuthErrorMsg('Claim code error: ' + (e?.message || 'offline'));
+    } finally {
+      setClaimCodeSending(false);
+    }
+  };
+
+  const handleTokenLogin = async () => {
+    if (!authKey.trim() && !authEmail.trim() && !authClaimCode.trim()) return;
+    setAuthLoading(true);
+    setAuthErrorMsg('');
+    setAuthInfoMsg('');
+    const candidateUser =
+      vaultInputUser && vaultInputUser.toLowerCase() !== 'featured'
+        ? vaultInputUser.trim()
+        : vaultUser.toLowerCase() !== 'featured'
+        ? vaultUser.trim()
+        : '';
+    const usingClaimCode = !authKey.trim() && Boolean(authClaimCode.trim());
+    try {
+      const endpoint = usingClaimCode
+        ? 'https://api.silphscopepvp.com/v1/license/claim/confirm'
+        : 'https://api.silphscopepvp.com/v1/auth/login';
+      const payload = usingClaimCode
+        ? {
+            email: authEmail.trim().toLowerCase(),
+            code: authClaimCode.trim(),
+            screenName: candidateUser
+          }
+        : {
+            unlockKey: authKey.trim().toUpperCase(),
+            claimEmail: authEmail.trim().toLowerCase(),
+            screenName: candidateUser
+          };
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-SilphScope-Client-Key': 'ssk_client_v615_telemetry_ingest_9f8a7b6c5d4e3f2a1b0c',
+          'X-Trainer-Screen-Name': candidateUser || 'trainer'
+        },
+        body: JSON.stringify(payload)
       });
       const data = await res.json();
       if (data && data.ok) {
         if (data.sessionToken) localStorage.setItem('sspvp_vault_session', data.sessionToken);
-        if (authKey.trim()) localStorage.setItem('gbl_web_unlock_key_v700', authKey.trim().toUpperCase());
+        const resolvedUnlockKey = (authKey.trim() || data?.license?.key || '').trim().toUpperCase();
+        if (resolvedUnlockKey) {
+          localStorage.setItem('gbl_web_unlock_key_v700', resolvedUnlockKey);
+          setAuthKey(resolvedUnlockKey);
+        }
         if (authEmail.trim()) localStorage.setItem('gbl_web_claim_email_v700', authEmail.trim().toLowerCase());
         const resolvedName = (data.screenName || candidateUser || '').trim();
         if (resolvedName && resolvedName.toLowerCase() !== 'featured') {
@@ -1027,11 +1085,12 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
           onChangeWebScreenName(resolvedName);
           if (data.sessionToken) onVaultSessionRestored?.(resolvedName, data.sessionToken);
         }
+        setAuthClaimCode('');
         setIsVaultOwner(true);
         setOwnerLoginOpen(false);
         fetchVaultReplays(resolvedName || vaultUser);
       } else {
-        setAuthErrorMsg(data?.error || 'Invalid Unlock Key or Checkout Email.');
+        setAuthErrorMsg(data?.error || 'Invalid Unlock Key or Claim Code.');
       }
     } catch (e: any) {
       setAuthErrorMsg('Login error: ' + (e?.message || 'offline'));
@@ -4041,13 +4100,37 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                   placeholder="Enter SSPVP Unlock Key (SSPVP-PRO-...)"
                   className="w-full px-3 py-2.5 rounded-xl font-mono text-xs bg-[#081120] border border-slate-700 text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
                 />
+                <div className="flex gap-2">
+                  <input
+                    type="email"
+                    value={authEmail}
+                    onChange={(e) => setAuthEmail(e.target.value)}
+                    placeholder="Or Checkout Email"
+                    className="flex-1 min-w-0 px-3 py-2 rounded-xl text-xs bg-[#081120] border border-slate-700 text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
+                  />
+                  <button
+                    type="button"
+                    disabled={claimCodeSending || authLoading}
+                    onClick={handleSendClaimCode}
+                    className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-sky-500/40 text-sky-300 font-bold text-xs whitespace-nowrap cursor-pointer disabled:opacity-50"
+                  >
+                    {claimCodeSending ? 'Sending...' : '📧 Send Code'}
+                  </button>
+                </div>
                 <input
-                  type="email"
-                  value={authEmail}
-                  onChange={(e) => setAuthEmail(e.target.value)}
-                  placeholder="Or Checkout Email (optional claim)"
-                  className="w-full px-3 py-2 rounded-xl text-xs bg-[#081120] border border-slate-700 text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={authClaimCode}
+                  onChange={(e) => setAuthClaimCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="6-Digit Email Claim Code (optional)"
+                  className="w-full px-3 py-2 rounded-xl font-mono text-xs bg-[#081120] border border-slate-700 text-white placeholder-slate-500 focus:outline-none focus:border-sky-400"
                 />
+                {authInfoMsg && (
+                  <div className="p-2.5 rounded-xl bg-emerald-950/60 border border-emerald-500/40 text-emerald-300 text-xs font-semibold">
+                    {authInfoMsg}
+                  </div>
+                )}
                 {authErrorMsg && (
                   <div className="p-2.5 rounded-xl bg-rose-950/60 border border-rose-500/40 text-rose-300 text-xs font-semibold">
                     ⚠️ {authErrorMsg}
@@ -4059,7 +4142,11 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                   onClick={handleTokenLogin}
                   className="w-full py-2.5 rounded-xl bg-amber-400 text-slate-950 font-black text-xs hover:bg-amber-300 transition cursor-pointer disabled:opacity-50"
                 >
-                  {authLoading ? 'Verifying Token...' : 'Unlock Vault'}
+                  {authLoading
+                    ? 'Verifying...'
+                    : !authKey.trim() && authClaimCode.trim()
+                    ? 'Verify Code & Unlock Vault'
+                    : 'Unlock Vault'}
                 </button>
               </div>
             )}

@@ -4824,6 +4824,8 @@ class MainActivity : AppCompatActivity() {
     private var isUpgradeKeyEntryExpanded: Boolean = false
     private var editReplayUnlockKey: EditText? = null
     private var editReplayClaimEmail: EditText? = null
+    private var layoutReplayClaimCodeRow: LinearLayout? = null
+    private var editReplayClaimCode: EditText? = null
     private var textReplayVaultStatus: TextView? = null
     private var layoutVipLocalSliderRow: LinearLayout? = null
     private var textVipLocalSliderLabel: TextView? = null
@@ -5047,7 +5049,7 @@ class MainActivity : AppCompatActivity() {
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             }
             val emailInput = EditText(this).apply {
-                hint = "Checkout Email (auto-claim / resolve dupe ID)"
+                hint = "Checkout Email (for 6-digit claim code or pre-locked ID)"
                 setHintTextColor(0xFF64748B.toInt())
                 setTextColor(0xFFF8FAFC.toInt())
                 textSize = 11f
@@ -5061,6 +5063,49 @@ class MainActivity : AppCompatActivity() {
                     bottomMargin = (4 * density).toInt()
                 }
             }
+            val claimCodeRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    bottomMargin = (4 * density).toInt()
+                }
+            }
+            val sendCodeBtn = Button(this).apply {
+                text = "📧 Send Claim Code"
+                textSize = 10f
+                isAllCaps = false
+                backgroundTintList = android.content.res.ColorStateList.valueOf(0xFF1E293B.toInt())
+                setTextColor(0xFF38BDF8.toInt())
+                setOnClickListener {
+                    val enteredEmail = emailInput.text?.toString()?.trim().orEmpty()
+                    Toast.makeText(this@MainActivity, "📧 Sending claim code...", Toast.LENGTH_SHORT).show()
+                    lifecycleScope.launch(Dispatchers.IO) {
+                        val (_, msg) = OverlayService.requestEmailClaimCodeBlocking(prefs, gson, enteredEmail)
+                        withContext(Dispatchers.Main) {
+                            if (!isFinishing) {
+                                Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }
+                }
+            }
+            val claimCodeInput = EditText(this).apply {
+                hint = "6-Digit Code"
+                setHintTextColor(0xFF64748B.toInt())
+                setTextColor(0xFFF8FAFC.toInt())
+                textSize = 11f
+                setSingleLine(true)
+                inputType = android.text.InputType.TYPE_CLASS_NUMBER
+                filters = arrayOf(android.text.InputFilter.LengthFilter(6))
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    leftMargin = (6 * density).toInt()
+                }
+            }
+            claimCodeRow.addView(sendCodeBtn)
+            claimCodeRow.addView(claimCodeInput)
             val verifyBtn = Button(this).apply {
                 text = "🔑 Verify / Claim"
                 textSize = 10.5f
@@ -5070,6 +5115,7 @@ class MainActivity : AppCompatActivity() {
                 setOnClickListener {
                     val entered = keyInput.text?.toString()?.trim().orEmpty()
                     val enteredEmail = emailInput.text?.toString()?.trim().orEmpty()
+                    val enteredCode = claimCodeInput.text?.toString()?.trim().orEmpty()
                     if (entered.isNotEmpty()) {
                         OverlayService.setEffectiveReplayUnlockKey(prefs, entered)
                     }
@@ -5078,10 +5124,22 @@ class MainActivity : AppCompatActivity() {
                         .putLong(OverlayService.PREFS_KEY_USER_SETTINGS_UPDATED_AT, System.currentTimeMillis())
                         .apply()
                     keyInput.setText("")
-                    Toast.makeText(this@MainActivity, "🔄 Verifying Membership Key / Email Claim...", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@MainActivity, "🔄 Verifying Membership Key / Claim...", Toast.LENGTH_SHORT).show()
                     lifecycleScope.launch(Dispatchers.IO) {
-                        val effectiveKey = entered.ifEmpty { OverlayService.getEffectiveReplayUnlockKey(prefs) }
-                        val (ok, msg) = OverlayService.verifyReplayUnlockKeyBlocking(prefs, gson, effectiveKey, enteredEmail)
+                        val effectiveKey = if (entered.isNotEmpty()) {
+                            entered
+                        } else if (enteredCode.isNotEmpty()) {
+                            ""
+                        } else {
+                            OverlayService.getEffectiveReplayUnlockKey(prefs)
+                        }
+                        val (ok, msg) = OverlayService.verifyReplayUnlockKeyBlocking(
+                            prefs,
+                            gson,
+                            effectiveKey,
+                            enteredEmail,
+                            enteredCode
+                        )
                         if (OverlayService.hasValidScreenNameStatic(prefs)) {
                             try {
                                 OverlayService.syncWithCloudflareVaultBlocking(prefs, gson)
@@ -5092,6 +5150,7 @@ class MainActivity : AppCompatActivity() {
                             if (!isFinishing) {
                                 if (ok) {
                                     isUpgradeKeyEntryExpanded = false
+                                    claimCodeInput.setText("")
                                 }
                                 setupOrUpdateReplayVaultSettingsUi()
                                 updateCompactHudMatrixUi()
@@ -5246,6 +5305,7 @@ class MainActivity : AppCompatActivity() {
             box.addView(payRow2)
             box.addView(inputRow)
             box.addView(emailInput)
+            box.addView(claimCodeRow)
             box.addView(vaultOptionsRow)
             box.addView(vipRow)
             box.addView(statusTv)
@@ -5268,6 +5328,8 @@ class MainActivity : AppCompatActivity() {
             layoutReplayKeyInputRow = inputRow
             editReplayUnlockKey = keyInput
             editReplayClaimEmail = emailInput
+            layoutReplayClaimCodeRow = claimCodeRow
+            editReplayClaimCode = claimCodeInput
             textReplayVaultStatus = statusTv
             layoutVipLocalSliderRow = vipRow
             textVipLocalSliderLabel = vipLabel
@@ -5329,8 +5391,10 @@ class MainActivity : AppCompatActivity() {
         val showKeyInputs = (!hasActiveMembership && tier != "comp") || isUpgradeKeyEntryExpanded
         layoutReplayKeyInputRow?.visibility = if (showKeyInputs) android.view.View.VISIBLE else android.view.View.GONE
         editReplayClaimEmail?.visibility = if (showKeyInputs) android.view.View.VISIBLE else android.view.View.GONE
+        layoutReplayClaimCodeRow?.visibility = if (showKeyInputs) android.view.View.VISIBLE else android.view.View.GONE
         if (!showKeyInputs) {
             editReplayUnlockKey?.setText("")
+            editReplayClaimCode?.setText("")
         }
 
         val maxLocal = OverlayService.getMaxLocalDvrBattlesForTierStatic(prefs)

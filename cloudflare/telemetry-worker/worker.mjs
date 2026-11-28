@@ -974,6 +974,232 @@ async function signLicensePayloadHmac(env, screenName, tier, expiresAt, everPaid
     .join('');
 }
 
+function generateSixDigitClaimCode() {
+  const maxUnbiased = 4294967296 - (4294967296 % 1000000);
+  const buf = new Uint32Array(1);
+  while (true) {
+    crypto.getRandomValues(buf);
+    if (buf[0] < maxUnbiased) {
+      return String(buf[0] % 1000000).padStart(6, '0');
+    }
+  }
+}
+
+async function computeClaimCodeHmac(env, cleanEmail, code) {
+  const secret = getLicenseHmacSecret(env);
+  const msg = `license_claim_code_v1|${String(cleanEmail || '').trim().toLowerCase()}|${String(code || '').trim()}`;
+  const enc = new TextEncoder();
+  const cryptoKey = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const sigBuf = await crypto.subtle.sign('HMAC', cryptoKey, enc.encode(msg));
+  return Array.from(new Uint8Array(sigBuf))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+async function sendClaimCodeEmailViaResend(env, toEmail, code, tierLabel) {
+  const apiKey = String(env.RESEND_API_KEY || '').trim();
+  if (!apiKey) {
+    return { ok: false, status: 503, error: 'RESEND_API_KEY not configured' };
+  }
+  const fromAddr = String(env.RESEND_FROM_EMAIL || 'SilphScope PvP <claims@silphscopepvp.com>').trim();
+  const safeCode = escapeHtml(code);
+  const safeTier = escapeHtml(tierLabel || 'SilphScope PvP Membership');
+  const html =
+    `<div style="font-family:system-ui,-apple-system,sans-serif;background:#060b16;color:#f8fafc;padding:24px;border-radius:14px;max-width:520px">` +
+    `<h2 style="margin:0 0 12px;color:#fbbf24">SilphScope PvP Claim Code</h2>` +
+    `<p style="margin:0 0 12px;color:#cbd5e1;font-size:14px">Use this 6-digit verification code to claim and activate your <strong>${safeTier}</strong>:</p>` +
+    `<div style="font-family:monospace;font-size:32px;font-weight:900;letter-spacing:8px;background:#0b1120;border:1px solid #334155;color:#38bdf8;padding:14px 18px;border-radius:10px;text-align:center;margin:0 0 14px">${safeCode}</div>` +
+    `<p style="margin:0 0 8px;color:#94a3b8;font-size:12px">This code expires in 15 minutes and can only be used once. Never share it with anyone.</p>` +
+    `<p style="margin:0;color:#64748b;font-size:12px">If you did not request this code, you can safely ignore this email.</p>` +
+    `</div>`;
+  const text =
+    `Your SilphScope PvP claim code for ${String(tierLabel || 'Membership')} is: ${String(code)}\n\n` +
+    `This code expires in 15 minutes and can only be used once. Never share it with anyone.\n` +
+    `If you did not request this code, you can safely ignore this email.`;
+  const resp = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      from: fromAddr,
+      to: [toEmail],
+      subject: `Your SilphScope PvP Claim Code: ${String(code)}`,
+      html,
+      text,
+    }),
+  });
+  return { ok: resp.ok, status: resp.status };
+}
+
+function renderStripeClaimPage({ state, lic = null, sessionId = '', nextAttempt = 1 }) {
+  const safeSess = escapeHtml(sessionId);
+  const encSess = encodeURIComponent(sessionId || '');
+  const refreshUrl = `/claim?session_id=${encSess}&attempt=${Number(nextAttempt) || 1}`;
+  const isPending = state === 'pending';
+  const metaRefresh = isPending
+    ? `<meta http-equiv="refresh" content="3;url=${escapeHtml(refreshUrl)}">`
+    : '';
+  let bodyHtml = '';
+  if (state === 'ready' && lic) {
+    const safeKey = escapeHtml(lic.key || '');
+    const safeTier = escapeHtml(lic.label || String(lic.tier || 'Membership').toUpperCase());
+    const safeExpiry = escapeHtml(lic.expiresAt ? String(lic.expiresAt).slice(0, 10) : 'LIFETIME');
+    const trainerHtml = lic.boundScreenName
+      ? `<code>@${escapeHtml(lic.boundScreenName)}</code>`
+      : lic.screenNameConflict
+        ? '<span style="color:#fbbf24">Duplicate ID at checkout — pick a unique Trainer ID in Settings and paste this key</span>'
+        : '<span style="color:#94a3b8">Bind on first activation in Android App or Web Vault</span>';
+    bodyHtml = `
+      <div class="badge ok">✅ SilphScope PvP Membership Unlocked</div>
+      <h1>Your Unlock Key is Ready</h1>
+      <p class="sub">Copy and save this key before closing this page. You can use it in both the Android app and the Web Replay Vault.</p>
+      <div class="meta-grid">
+        <div><span class="lbl">Plan</span><div class="val">${safeTier}</div></div>
+        <div><span class="lbl">Trainer ID</span><div class="val">${trainerHtml}</div></div>
+        <div><span class="lbl">Expires</span><div class="val">${safeExpiry}</div></div>
+      </div>
+      <div class="key-box">
+        <code id="claim-key-value">${safeKey}</code>
+        <button id="btn-copy-key" type="button">📋 Copy Unlock Key</button>
+      </div>
+      <div class="warn">⚠️ <strong>Save this key somewhere safe</strong> before leaving this page. Email claim codes are also supported in the Android app and Web Vault.</div>
+      <div class="steps-grid">
+        <div class="step-card">
+          <h3>📱 Activate in Android App</h3>
+          <ol>
+            <li>Install or open <strong>SilphScope PvP</strong> (<a href="https://dl.silphscopepvp.com">dl.silphscopepvp.com</a>).</li>
+            <li>Go to <strong>Settings → Membership / Cloud DVR Vault</strong>.</li>
+            <li>Paste your Unlock Key above and tap <strong>🔑 Verify / Claim</strong>.</li>
+          </ol>
+        </div>
+        <div class="step-card">
+          <h3>☁️ Activate in Web Vault &amp; Companion</h3>
+          <ol>
+            <li>Open <a href="https://dvr.silphscopepvp.com/vault">dvr.silphscopepvp.com/vault</a> or <a href="https://silphscopepvp.com">silphscopepvp.com</a>.</li>
+            <li>Click <strong>🔐 Owner Login</strong> and select the <strong>License Key</strong> tab.</li>
+            <li>Paste your Unlock Key to unlock your Cloud Replay Vault.</li>
+          </ol>
+        </div>
+      </div>
+      <script>
+        (function () {
+          var btn = document.getElementById('btn-copy-key');
+          var keyEl = document.getElementById('claim-key-value');
+          if (!btn || !keyEl) return;
+          btn.addEventListener('click', function () {
+            var txt = (keyEl.textContent || '').trim();
+            if (!txt) return;
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+              navigator.clipboard.writeText(txt).then(function () {
+                btn.textContent = '✅ Copied!';
+                setTimeout(function () { btn.textContent = '📋 Copy Unlock Key'; }, 2200);
+              }).catch(function () {
+                btn.textContent = 'Select & Copy Key';
+              });
+            }
+          });
+        })();
+      </script>
+    `;
+  } else if (state === 'pending') {
+    bodyHtml = `
+      <div class="badge wait">⏳ Finalizing Your Purchase</div>
+      <h1>Finalizing your SilphScope PvP membership…</h1>
+      <p class="sub">Waiting for Stripe confirmation (attempt ${Number(nextAttempt) || 1} of 20). This page refreshes automatically every 3 seconds.</p>
+      <div class="actions">
+        <a class="btn primary" href="${escapeHtml(refreshUrl)}">🔄 Check Now</a>
+      </div>
+      <script>
+        setTimeout(function () {
+          window.location.replace(${safeJsonForScript(refreshUrl)});
+        }, 3000);
+      </script>
+    `;
+  } else if (state === 'timeout') {
+    const retryUrl = `/claim?session_id=${encSess}&attempt=1`;
+    bodyHtml = `
+      <div class="badge warn">⏳ Still Processing</div>
+      <h1>Stripe confirmation is taking a moment</h1>
+      <p class="sub">Your checkout succeeded, but the webhook has not finished writing your key yet (session <code>${safeSess}</code>). Click Check Again below, or use <strong>Send Claim Code</strong> in the Android app or Web Vault with your checkout email.</p>
+      <div class="actions">
+        <a class="btn primary" href="${escapeHtml(retryUrl)}">🔄 Check Again</a>
+        <a class="btn" href="https://dvr.silphscopepvp.com/vault">☁️ Open Web Vault</a>
+      </div>
+    `;
+  } else if (state === 'rate_limited') {
+    bodyHtml = `
+      <div class="badge err">⏱️ Too Many Requests</div>
+      <h1>Please wait a moment and reload</h1>
+      <p class="sub">Rate limit reached for this claim page. Wait about a minute and refresh this URL to view your Unlock Key.</p>
+    `;
+  } else if (state === 'not_found') {
+    bodyHtml = `
+      <div class="badge err">❌ License Not Active</div>
+      <h1>No active license found for this session</h1>
+      <p class="sub">This license may have been revoked, rotated, or expired. Open the <a href="https://dvr.silphscopepvp.com/vault">Web Replay Vault</a> or contact support if you need help.</p>
+    `;
+  } else {
+    bodyHtml = `
+      <div class="badge err">⚠️ Invalid Claim Link</div>
+      <h1>Missing or Invalid Checkout Session</h1>
+      <p class="sub">Open this page directly from your Stripe post-checkout redirect, or open the SilphScope Android app / <a href="https://dvr.silphscopepvp.com/vault">Web Vault</a> and claim using your Unlock Key or emailed 6-digit Claim Code.</p>
+      <div class="actions">
+        <a class="btn primary" href="https://dvr.silphscopepvp.com/vault">☁️ Go to Replay Vault</a>
+        <a class="btn" href="https://silphscopepvp.com">🏠 SilphScope Home</a>
+      </div>
+    `;
+  }
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  ${metaRefresh}
+  <title>SilphScope PvP — Claim Membership</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: #060b16; color: #f8fafc; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; }
+    .card { width: 100%; max-width: 720px; background: #0b1120; border: 1px solid #1e293b; border-radius: 18px; padding: 28px; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6); }
+    .badge { display: inline-block; font-size: 12px; font-weight: 800; padding: 6px 12px; border-radius: 999px; margin-bottom: 14px; }
+    .badge.ok { background: rgba(16, 185, 129, 0.14); border: 1px solid rgba(16, 185, 129, 0.45); color: #34d399; }
+    .badge.wait { background: rgba(56, 189, 248, 0.14); border: 1px solid rgba(56, 189, 248, 0.45); color: #38bdf8; }
+    .badge.warn { background: rgba(251, 191, 36, 0.14); border: 1px solid rgba(251, 191, 36, 0.45); color: #fbbf24; }
+    .badge.err { background: rgba(244, 63, 94, 0.14); border: 1px solid rgba(244, 63, 94, 0.45); color: #fb7185; }
+    h1 { margin: 0 0 8px; font-size: 24px; line-height: 1.25; }
+    .sub { margin: 0 0 18px; color: #94a3b8; font-size: 14px; line-height: 1.55; }
+    .meta-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-bottom: 16px; }
+    .meta-grid > div { background: #0f172a; border: 1px solid #1e293b; border-radius: 12px; padding: 10px 12px; }
+    .lbl { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: #64748b; margin-bottom: 4px; font-weight: 700; }
+    .val { font-size: 13px; font-weight: 700; color: #e2e8f0; word-break: break-word; }
+    .key-box { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; background: #070d1a; border: 1px solid #fbbf24; border-radius: 14px; padding: 14px 16px; margin-bottom: 12px; }
+    .key-box code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 17px; font-weight: 800; color: #fbbf24; word-break: break-all; }
+    button, .btn { appearance: none; border: 1px solid #334155; background: #1e293b; color: #f8fafc; font-weight: 800; font-size: 13px; padding: 10px 16px; border-radius: 10px; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; }
+    button:hover, .btn:hover { border-color: #38bdf8; }
+    #btn-copy-key, .btn.primary { background: #fbbf24; color: #060b16; border-color: #fbbf24; }
+    .warn { background: rgba(251, 191, 36, 0.1); border: 1px solid rgba(251, 191, 36, 0.35); color: #fde68a; border-radius: 12px; padding: 10px 14px; font-size: 13px; margin-bottom: 16px; }
+    .steps-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+    .step-card { background: #0f172a; border: 1px solid #1e293b; border-radius: 12px; padding: 14px 16px; }
+    .step-card h3 { margin: 0 0 8px; font-size: 14px; color: #38bdf8; }
+    .step-card ol { margin: 0; padding-left: 18px; color: #cbd5e1; font-size: 13px; line-height: 1.6; }
+    .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
+    a { color: #38bdf8; }
+  </style>
+</head>
+<body>
+  <main class="card">${bodyHtml}</main>
+</body>
+</html>`;
+}
+
 async function hasUserUsedIntroPromo(kv, { screenName = '', email = '', deviceHash = '', githubUserId = '' }) {
   if (!kv) return false;
   const checks = [];
@@ -1561,6 +1787,7 @@ async function resolveUserLicense(
     return { ...TIER_PRESETS.free, active: false, key: '', everPaid: false, signature: sig };
   }
   let lic = null;
+  let emailClaimRejectedError = '';
   const cleanProvided = String(providedKey || '').trim().toUpperCase();
   const cleanGhUser = isServerVerifiedGh ? String(githubUsername || '').trim().toLowerCase() : '';
   const cleanGhId = isServerVerifiedGh ? String(githubUserId || '').trim() : '';
@@ -1582,7 +1809,7 @@ async function resolveUserLicense(
     }
   } else {
     // 2. Anti-Spoofing: NEVER look up by screenName alone or unverified GitHub headers when providedKey is blank!
-    // Only allow lookup by server-verified GitHub identity OR first-time unactivated Checkout Email claim.
+    // Only allow lookup by server-verified GitHub identity OR pre-registered same-device/GitHub Checkout Email claim.
     if (isServerVerifiedGh && cleanGhId) {
       const ghIdKey = await kv.get(`gh_id_license/${cleanGhId}`, { type: 'text' });
       if (ghIdKey) {
@@ -1602,18 +1829,31 @@ async function resolveUserLicense(
       const emailMappedKey = await kv.get(`email_license/${cleanEmail}`, { type: 'text' });
       if (emailMappedKey) {
         const candidate = await loadLicenseByKey(kv, emailMappedKey);
-        // Only allow email-only claim if the license has not yet been bound/activated to a different device,
-        // or if the buyer is resolving an initial checkout screenNameConflict prior to activation.
         if (candidate && !candidate.revoked && !candidate.activatedAt) {
           const chk = await checkScreenNameRegistration(kv, screenName, cleanDev, cleanGhId);
-          if (
-            !candidate.boundScreenName ||
-            candidate.boundScreenName.toLowerCase() === String(screenName || '').toLowerCase() ||
-            (candidate.screenNameConflict && chk.available)
-          ) {
+          const isPreRegisteredSameIdOwner = Boolean(
+            screenName &&
+              candidate.boundScreenName &&
+              !candidate.screenNameConflict &&
+              candidate.boundScreenName.toLowerCase() === String(screenName).toLowerCase() &&
+              chk.ownedByCaller
+          );
+          const hasEmailProvider = Boolean(String(env.RESEND_API_KEY || '').trim());
+          const isInterimBmcFallback = Boolean(
+            !hasEmailProvider &&
+              candidate.source === 'bmc_webhook' &&
+              (!candidate.boundScreenName ||
+                candidate.boundScreenName.toLowerCase() === String(screenName || '').toLowerCase() ||
+                (candidate.screenNameConflict && chk.available))
+          );
+          if (isPreRegisteredSameIdOwner || isInterimBmcFallback) {
             candidate.boundScreenName = screenName;
             candidate.screenNameConflict = false;
             lic = candidate;
+          } else {
+            emailClaimRejectedError = hasEmailProvider
+              ? 'Enter the Unlock Key from your checkout confirmation page, or tap Send Claim Code to verify by email.'
+              : 'Enter the Unlock Key from your Stripe checkout confirmation page (or request an emailed claim code).';
           }
         }
       }
@@ -1642,7 +1882,14 @@ async function resolveUserLicense(
 
   if (!lic) {
     const sig = await signLicensePayloadHmac(env, screenName, 'free', null, false);
-    return { ...TIER_PRESETS.free, active: false, key: '', everPaid: false, signature: sig };
+    return {
+      ...TIER_PRESETS.free,
+      active: false,
+      key: '',
+      everPaid: false,
+      signature: sig,
+      ...(emailClaimRejectedError ? { error: emailClaimRejectedError } : {}),
+    };
   }
 
   if (lic.revoked) {
@@ -13738,7 +13985,9 @@ function renderVaultDashboardPage(origin, clientIngestKey) {
       <!-- Tab 1: Username + Token / Unlock Key -->
       <div id="pane-token" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
         <input id="inp-key" type="password" placeholder="Unlock Key / Token (SSPVP-PRO-XXXX-XXXX)" />
-        <input id="inp-email" type="email" placeholder="Or Checkout Email (optional claim)" style="max-width:230px" />
+        <input id="inp-email" type="email" placeholder="Or Checkout Email" style="max-width:210px" />
+        <button type="button" onclick="requestVaultClaimCode()" style="border-color:var(--accent);color:var(--accent)">📧 Send Code</button>
+        <input id="inp-claim-code" type="text" inputmode="numeric" maxlength="6" placeholder="6-Digit Code" style="max-width:125px" />
         <button class="primary" onclick="loginWithToken()">🔓 Sign In with Token</button>
       </div>
 
@@ -13985,10 +14234,74 @@ function renderVaultDashboardPage(origin, clientIngestKey) {
       alert('Copied Vault Page URL: ' + shareUrl);
     }
 
+    async function requestVaultClaimCode() {
+      const email = document.getElementById('inp-email').value.trim();
+      const user = document.getElementById('inp-user').value.trim();
+      if (!email || email.indexOf('@') < 1) {
+        return alert('Enter your Checkout Email first.');
+      }
+      try {
+        const res = await fetch('/v1/license/claim/start', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-SilphScope-Client-Key': CLIENT_KEY,
+            'X-Trainer-Screen-Name': user || 'trainer'
+          },
+          body: JSON.stringify({ email })
+        });
+        const data = await res.json();
+        alert(data.message || data.error || 'Request processed.');
+      } catch (e) {
+        alert('Error sending claim code: ' + e.message);
+      }
+    }
+
     async function loginWithToken() {
       const user = document.getElementById('inp-user').value.trim();
       const key = document.getElementById('inp-key').value.trim();
       const email = document.getElementById('inp-email').value.trim();
+      const code = document.getElementById('inp-claim-code').value.trim();
+      if (!key && code) {
+        if (!email || email.indexOf('@') < 1) return alert('Enter your Checkout Email.');
+        try {
+          const res = await fetch('/v1/license/claim/confirm', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-SilphScope-Client-Key': CLIENT_KEY,
+              'X-Trainer-Screen-Name': user || 'trainer'
+            },
+            body: JSON.stringify({
+              email,
+              code,
+              screenName: user.toLowerCase() !== 'featured' ? user : ''
+            })
+          });
+          const data = await res.json();
+          if (!res.ok || !data.ok) {
+            alert(data.error || 'Claim verification failed.');
+            return;
+          }
+          sessionToken = data.sessionToken || '';
+          if (sessionToken) localStorage.setItem('sspvp_vault_session', sessionToken);
+          if (data.screenName) {
+            document.getElementById('inp-user').value = data.screenName;
+            localStorage.setItem('sspvp_vault_user', data.screenName);
+            localStorage.setItem('gbl_web_screen_name_v700', data.screenName);
+            writeSharedCookies(data.screenName, sessionToken);
+          }
+          if (data.license && data.license.key) localStorage.setItem('sspvp_vault_key', data.license.key);
+          localStorage.setItem('sspvp_vault_email', email);
+          document.getElementById('inp-claim-code').value = '';
+          document.getElementById('owner-login-panel').style.display = 'none';
+          await loadVault();
+          return;
+        } catch (e) {
+          alert('Claim error: ' + e.message);
+          return;
+        }
+      }
       if (!user) return alert('Enter your Trainer ID first.');
       if (!key && !email) return alert('Enter your Unlock Key (or Checkout Email).');
       await performOwnerLogin({ screenName: user, unlockKey: key, claimEmail: email });
@@ -15741,6 +16054,79 @@ self.addEventListener('fetch', (e) => {
       );
     }
 
+    // 0-claim. Stripe Checkout Session Claim Page (`GET /claim?session_id=cs_...`)
+    if (isGetOrHead && path === '/claim') {
+      const claimHeaders = buildSecurityHeaders(
+        {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-store, no-cache, must-revalidate',
+          Pragma: 'no-cache',
+          'Referrer-Policy': 'no-referrer',
+        },
+        true
+      );
+      const sessionId = String(url.searchParams.get('session_id') || '').trim();
+      if (!/^cs_(live|test)_[A-Za-z0-9]{10,200}$/.test(sessionId)) {
+        return new Response(
+          request.method === 'HEAD' ? null : renderStripeClaimPage({ state: 'invalid' }),
+          { status: 400, headers: claimHeaders }
+        );
+      }
+      const rl = await checkAndIncrementRateLimit(
+        env.TELEMETRY_KV,
+        'claim_page',
+        getClientIp(request),
+        40,
+        600
+      );
+      if (!rl.allowed) {
+        return new Response(
+          request.method === 'HEAD' ? null : renderStripeClaimPage({ state: 'rate_limited' }),
+          { status: 429, headers: claimHeaders }
+        );
+      }
+      const rawSess = env.TELEMETRY_KV
+        ? await env.TELEMETRY_KV.get(`stripe_session_license/${sessionId}`, { type: 'text' })
+        : null;
+      let mappedKey = '';
+      if (rawSess) {
+        try {
+          const parsed = JSON.parse(rawSess);
+          mappedKey = String((parsed && parsed.key) || '').trim();
+        } catch (_) {
+          mappedKey = String(rawSess).trim();
+        }
+      }
+      if (!mappedKey) {
+        const attempt = Math.max(0, Math.min(25, Number(url.searchParams.get('attempt')) || 0));
+        return new Response(
+          request.method === 'HEAD'
+            ? null
+            : renderStripeClaimPage({
+                state: attempt < 20 ? 'pending' : 'timeout',
+                sessionId,
+                nextAttempt: attempt + 1,
+              }),
+          { status: 200, headers: claimHeaders }
+        );
+      }
+      const lic = await loadLicenseByKey(env.TELEMETRY_KV, mappedKey);
+      if (!lic || lic.revoked) {
+        return new Response(
+          request.method === 'HEAD' ? null : renderStripeClaimPage({ state: 'not_found' }),
+          { status: 404, headers: claimHeaders }
+        );
+      }
+      if (request.method === 'GET' && !lic.claimPageViewedAt && env.TELEMETRY_KV) {
+        lic.claimPageViewedAt = new Date().toISOString();
+        ctx.waitUntil(saveLicenseRecord(env.TELEMETRY_KV, lic));
+      }
+      return new Response(
+        request.method === 'HEAD' ? null : renderStripeClaimPage({ state: 'ready', lic, sessionId }),
+        { status: 200, headers: claimHeaders }
+      );
+    }
+
     // 0. Public Cloud DVR Replay Vault Web Portal (`GET /` on dvr.*, or `GET /vault`, `GET /vault/:user`, `GET /u/:user`)
     const isMainMarketingHost =
       url.hostname === 'silphscopepvp.com' || url.hostname === 'www.silphscopepvp.com';
@@ -17159,6 +17545,331 @@ self.addEventListener('fetch', (e) => {
       );
     }
 
+    // 5a-2. Request Emailed 6-Digit License Claim Code (`POST /v1/license/claim/start`)
+    if (request.method === 'POST' && path === '/v1/license/claim/start') {
+      const auth = await verifyClientAuth(request, env, true, true);
+      if (!auth.ok) return jsonResponse({ ok: false, error: auth.error }, auth.status, request, true);
+
+      let body = {};
+      try {
+        body = await request.json();
+      } catch (_) {}
+
+      const cleanEmail = sanitizeEmailKey(body.email || body.claimEmail || '');
+      if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
+        return jsonResponse(
+          { ok: false, error: 'Please enter the valid checkout email address used for your purchase.' },
+          400,
+          request,
+          true
+        );
+      }
+
+      if (!String(env.RESEND_API_KEY || '').trim()) {
+        return jsonResponse(
+          {
+            ok: false,
+            error:
+              'Automated email claim codes are not enabled yet. Copy your Unlock Key from your Stripe checkout confirmation page (Buy Me a Coffee buyers can tap Verify / Claim directly).',
+          },
+          503,
+          request,
+          true
+        );
+      }
+
+      const clientIp = getClientIp(request);
+      const rlIp = await checkAndIncrementRateLimit(env.TELEMETRY_KV, 'claim_start_ip', clientIp, 8, 900);
+      const rlEmail = await checkAndIncrementRateLimit(env.TELEMETRY_KV, 'claim_start_email', cleanEmail, 3, 900);
+      if (!rlIp.allowed || !rlEmail.allowed) {
+        return jsonResponse(
+          {
+            ok: false,
+            error: 'Too many claim code requests. Please wait a few minutes and check your inbox or spam folder.',
+          },
+          429,
+          request,
+          true
+        );
+      }
+
+      const emailMappedKey = env.TELEMETRY_KV
+        ? await env.TELEMETRY_KV.get(`email_license/${cleanEmail}`, { type: 'text' })
+        : null;
+      const lic = emailMappedKey ? await loadLicenseByKey(env.TELEMETRY_KV, emailMappedKey) : null;
+      if (lic && !lic.revoked) {
+        const code = generateSixDigitClaimCode();
+        const hmac = await computeClaimCodeHmac(env, cleanEmail, code);
+        const claimKvKey = `claim_code/${cleanEmail}`;
+        await env.TELEMETRY_KV.put(
+          claimKvKey,
+          JSON.stringify({
+            hmac,
+            key: lic.key,
+            attempts: 0,
+            maxAttempts: 5,
+            createdAt: new Date().toISOString(),
+          }),
+          { expirationTtl: 900 }
+        );
+        const sendRes = await sendClaimCodeEmailViaResend(
+          env,
+          cleanEmail,
+          code,
+          lic.label || String(lic.tier || 'Membership').toUpperCase()
+        );
+        if (!sendRes.ok) {
+          await env.TELEMETRY_KV.delete(claimKvKey);
+          return jsonResponse(
+            { ok: false, error: 'Failed to send verification email. Please try again shortly.' },
+            502,
+            request,
+            true
+          );
+        }
+      }
+
+      return jsonResponse(
+        {
+          ok: true,
+          message:
+            'If a SilphScope PvP purchase matches that email, a 6-digit claim code has been sent (valid for 15 minutes).',
+        },
+        200,
+        request,
+        true
+      );
+    }
+
+    // 5a-3. Verify Emailed 6-Digit License Claim Code & Activate (`POST /v1/license/claim/confirm`)
+    if (request.method === 'POST' && path === '/v1/license/claim/confirm') {
+      const auth = await verifyClientAuth(request, env, true, true);
+      if (!auth.ok) return jsonResponse({ ok: false, error: auth.error }, auth.status, request, true);
+
+      let body = {};
+      try {
+        body = await request.json();
+      } catch (_) {}
+
+      const cleanEmail = sanitizeEmailKey(body.email || body.claimEmail || '');
+      const cleanCode = String(body.code || body.claimCode || '').trim().replace(/\s+/g, '');
+      if (!cleanEmail || !/^\d{6}$/.test(cleanCode)) {
+        return jsonResponse(
+          { ok: false, error: 'Enter your checkout email and the 6-digit claim code.' },
+          400,
+          request,
+          true
+        );
+      }
+
+      const clientIp = getClientIp(request);
+      const rlIp = await checkAndIncrementRateLimit(env.TELEMETRY_KV, 'claim_confirm_ip', clientIp, 15, 900);
+      const rlEmail = await checkAndIncrementRateLimit(env.TELEMETRY_KV, 'claim_confirm_email', cleanEmail, 8, 900);
+      if (!rlIp.allowed || !rlEmail.allowed) {
+        return jsonResponse(
+          { ok: false, error: 'Too many verification attempts. Please wait a few minutes.' },
+          429,
+          request,
+          true
+        );
+      }
+
+      const claimKvKey = `claim_code/${cleanEmail}`;
+      const rawClaim = env.TELEMETRY_KV
+        ? await env.TELEMETRY_KV.get(claimKvKey, { type: 'text' })
+        : null;
+      let claimObj = null;
+      if (rawClaim) {
+        try {
+          claimObj = JSON.parse(rawClaim);
+        } catch (_) {}
+      }
+      if (!claimObj || !claimObj.hmac || !claimObj.key) {
+        return jsonResponse(
+          { ok: false, error: 'Invalid or expired claim code. Request a new 6-digit code and try again.' },
+          400,
+          request,
+          true
+        );
+      }
+
+      const attempts = (Number(claimObj.attempts) || 0) + 1;
+      const maxAttempts = Number(claimObj.maxAttempts) || 5;
+      const expectedHmac = await computeClaimCodeHmac(env, cleanEmail, cleanCode);
+      if (!timingSafeEqualStr(expectedHmac, String(claimObj.hmac || ''))) {
+        if (attempts >= maxAttempts) {
+          await env.TELEMETRY_KV.delete(claimKvKey);
+          return jsonResponse(
+            { ok: false, error: 'Too many incorrect code attempts. Request a new 6-digit claim code.' },
+            403,
+            request,
+            true
+          );
+        }
+        claimObj.attempts = attempts;
+        await env.TELEMETRY_KV.put(claimKvKey, JSON.stringify(claimObj), { expirationTtl: 900 });
+        return jsonResponse(
+          { ok: false, error: 'Incorrect 6-digit claim code. Check your email and try again.' },
+          403,
+          request,
+          true
+        );
+      }
+
+      const preLic = await loadLicenseByKey(env.TELEMETRY_KV, claimObj.key);
+      if (!preLic || preLic.revoked) {
+        await env.TELEMETRY_KV.delete(claimKvKey);
+        return jsonResponse(
+          { ok: false, error: 'License record is no longer active.' },
+          404,
+          request,
+          true
+        );
+      }
+
+      const ghToken = String(
+        body.githubToken || request.headers.get('X-GitHub-Token') || ''
+      ).trim();
+      let verifiedGhUser = '';
+      let verifiedGhId = '';
+      let isServerVerifiedGh = false;
+      if (ghToken) {
+        const ghCheck = await verifyGitHubTokenIdentity(ghToken);
+        if (ghCheck.ok) {
+          verifiedGhUser = ghCheck.githubUsername;
+          verifiedGhId = ghCheck.githubUserId;
+          isServerVerifiedGh = true;
+        }
+      }
+
+      const devHash = String(
+        body.deviceHash || request.headers.get('X-Device-Hash') || ''
+      ).trim();
+
+      let rawReqName = String(body.screenName || auth.screenName || '').trim();
+      if (/^(trainer|featured|anonymous)$/i.test(rawReqName)) {
+        rawReqName = '';
+      }
+      let screenName = sanitizeScreenName(rawReqName);
+      if (!screenName && preLic.boundScreenName && !preLic.screenNameConflict) {
+        screenName = sanitizeScreenName(preLic.boundScreenName);
+      }
+      if (!screenName) {
+        return jsonResponse(
+          {
+            ok: false,
+            error: 'Enter a unique Trainer ID (3-24 characters) first so we can bind your membership.',
+          },
+          400,
+          request,
+          true
+        );
+      }
+
+      if (!preLic.boundScreenName || preLic.screenNameConflict) {
+        const preChk = await checkScreenNameRegistration(
+          env.TELEMETRY_KV,
+          screenName,
+          devHash,
+          verifiedGhId
+        );
+        if (!preChk.available) {
+          return jsonResponse(
+            {
+              ok: false,
+              screenNameConflict: true,
+              error: `Trainer ID '@${screenName}' is already registered by another player. Choose a unique Trainer ID and submit again.`,
+            },
+            409,
+            request,
+            true
+          );
+        }
+      }
+
+      await env.TELEMETRY_KV.delete(claimKvKey);
+
+      const licenseInfo = await resolveUserLicense(
+        env,
+        env.TELEMETRY_KV,
+        screenName,
+        claimObj.key,
+        verifiedGhUser,
+        verifiedGhId,
+        devHash,
+        cleanEmail,
+        { isServerVerifiedGh, isOwnerCaller: true, revealFullKey: true }
+      );
+      if (!licenseInfo.active) {
+        return jsonResponse(
+          { ok: false, error: licenseInfo.error || 'Could not activate membership.' },
+          403,
+          request,
+          true
+        );
+      }
+
+      const resolvedUser = licenseInfo.boundScreenName || screenName;
+      const indexObj = await loadUserReplayIndex(env.TELEMETRY_KV, resolvedUser);
+      const usage = await enforceUserReplayQuota(
+        env,
+        env.TELEMETRY_KV,
+        resolvedUser,
+        licenseInfo,
+        indexObj
+      );
+      await saveUserReplayIndex(env.TELEMETRY_KV, resolvedUser, indexObj);
+
+      const authRec = (await loadUserAuthRecord(env.TELEMETRY_KV, resolvedUser)) || {
+        screenName: resolvedUser,
+        sessionEpoch: 1,
+      };
+      const sessionToken = await createVaultSessionToken(
+        env,
+        resolvedUser,
+        licenseInfo.tier || 'free',
+        365,
+        authRec.sessionEpoch || 1
+      );
+      const deviceIngestToken =
+        devHash.length >= 8 && !devHash.toLowerCase().startsWith('web-')
+          ? await computeDeviceIngestToken(env, devHash, resolvedUser)
+          : '';
+
+      const claimResp = jsonResponse(
+        {
+          ok: true,
+          isOwner: true,
+          authMethod: 'email_claim_code',
+          screenName: resolvedUser,
+          sessionToken,
+          deviceIngestToken,
+          tier: licenseInfo.tier || 'free',
+          active: Boolean(licenseInfo.active),
+          everPaid: Boolean(licenseInfo.everPaid),
+          signature: licenseInfo.signature || '',
+          license: licenseInfo,
+          limits: licenseInfo,
+          usage,
+          hasPassword: Boolean(authRec && authRec.passwordHash),
+        },
+        200,
+        request,
+        true
+      );
+      if (resolvedUser && sessionToken) {
+        claimResp.headers.append(
+          'Set-Cookie',
+          `sspvp_vault_user=${encodeURIComponent(resolvedUser)}; Domain=.silphscopepvp.com; Path=/; Max-Age=31536000; SameSite=Lax; Secure`
+        );
+        claimResp.headers.append(
+          'Set-Cookie',
+          `sspvp_vault_session=${encodeURIComponent(sessionToken)}; Domain=.silphscopepvp.com; Path=/; Max-Age=31536000; SameSite=Lax; Secure`
+        );
+      }
+      return claimResp;
+    }
+
     // 5b. Pre-Checkout Unique Screen Name Registration & Dupe Check (`POST /v1/users/register-name`)
     if (request.method === 'POST' && path === '/v1/users/register-name') {
       const auth = await verifyClientAuth(request, env, true, true);
@@ -17395,6 +18106,7 @@ self.addEventListener('fetch', (e) => {
       let supportNote = '';
       let rawScreenNameCandidate = '';
       let isWebhookRenewalEvent = false;
+      let stripeSessionId = '';
 
       if (isStripe) {
         const eventType = String(body.type || '');
@@ -17406,6 +18118,13 @@ self.addEventListener('fetch', (e) => {
           return jsonResponse({ ok: true, ignored: true, eventType });
         }
         const obj = (body.data && body.data.object) || body || {};
+        if (
+          eventType.includes('checkout.session.completed') &&
+          typeof obj.id === 'string' &&
+          /^cs_(live|test)_[A-Za-z0-9]{10,200}$/.test(obj.id.trim())
+        ) {
+          stripeSessionId = obj.id.trim();
+        }
         if (
           eventType.includes('invoice.paid') ||
           String(obj.billing_reason || '').toLowerCase().includes('subscription_cycle') ||
@@ -17629,6 +18348,16 @@ self.addEventListener('fetch', (e) => {
       };
 
       await saveLicenseRecord(env.TELEMETRY_KV, licenseRecord);
+      if (stripeSessionId && env.TELEMETRY_KV) {
+        await env.TELEMETRY_KV.put(
+          `stripe_session_license/${stripeSessionId}`,
+          JSON.stringify({
+            key: newKey,
+            createdAt: now.toISOString(),
+          }),
+          { expirationTtl: 86400 * 30 }
+        );
+      }
       if (dedupKey && env.TELEMETRY_KV) {
         await env.TELEMETRY_KV.put(dedupKey, now.toISOString(), { expirationTtl: 86400 * 30 });
       }

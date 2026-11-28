@@ -139,6 +139,23 @@ async function main() {
     return;
   }
 
+  if (cmd === 'unclaimed') {
+    const data = await callAdminKeys('GET');
+    const unclaimed = (data.keys || []).filter(
+      (k) => k && !k.revoked && !k.activatedAt && k.tier !== 'comp' && !k.isComp
+    );
+    console.log(`\n=== Unactivated Paid Licenses (${unclaimed.length}) ===`);
+    for (const k of unclaimed) {
+      const targetId = k.boundScreenName || k.requestedScreenName || '(unbound)';
+      const viewed = k.claimPageViewedAt || 'not-viewed';
+      console.log(
+        `  ${k.key} | Tier: ${(k.tier || '').toUpperCase()} | Source: ${k.source || 'unknown'} | Email: ${k.supporterEmail || '(none)'} | Trainer: ${targetId} | ClaimPage: ${viewed} | Created: ${k.createdAt || ''}`
+      );
+    }
+    console.log('');
+    return;
+  }
+
   if (cmd === 'create') {
     const tier = String(args.tier || 'pro').toLowerCase();
     const screenName = args.user || args.screenName || '';
