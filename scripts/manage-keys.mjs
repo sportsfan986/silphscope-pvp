@@ -156,6 +156,21 @@ async function main() {
     return;
   }
 
+  if (cmd === 'set-founder') {
+    const screenName = args.user || args.screenName || '';
+    if (!screenName) {
+      throw new Error('Usage: node scripts/manage-keys.mjs set-founder --user <screenName> [--revoke]');
+    }
+    const isFounder = !Boolean(args.revoke);
+    const data = await callAdminKeys('POST', {
+      action: 'set-founder',
+      screenName,
+      isFounder,
+    });
+    console.log(`\nFounder status updated: @${data.screenName} -> isFounder=${data.isFounder}\n`);
+    return;
+  }
+
   if (cmd === 'create') {
     const tier = String(args.tier || 'pro').toLowerCase();
     const screenName = args.user || args.screenName || '';

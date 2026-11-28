@@ -465,13 +465,7 @@ export default function App() {
       return '';
     }
   });
-  const [webUnlockKey, setWebUnlockKey] = useState<string>(() => {
-    try {
-      return localStorage.getItem('gbl_web_unlock_key_v700') || '';
-    } catch {
-      return '';
-    }
-  });
+  const [webUnlockKey, setWebUnlockKey] = useState<string>('');
   const [webClaimEmail, setWebClaimEmail] = useState<string>(() => {
     try {
       return localStorage.getItem('gbl_web_claim_email_v700') || '';
@@ -484,13 +478,7 @@ export default function App() {
   const [webAuthTab, setWebAuthTab] = useState<'token' | 'password' | 'github'>('token');
   const [webPassword, setWebPassword] = useState<string>('');
   const [webNewPassword, setWebNewPassword] = useState<string>('');
-  const [webSessionToken, setWebSessionToken] = useState<string>(() => {
-    try {
-      return localStorage.getItem('sspvp_vault_session') || '';
-    } catch {
-      return '';
-    }
-  });
+  const [webSessionToken, setWebSessionToken] = useState<string>('');
   const [webVaultVisibility, setWebVaultVisibility] = useState<
     'public_only' | 'starred_only' | 'starred_and_public' | 'all' | 'none'
   >('public_only');
@@ -528,17 +516,16 @@ export default function App() {
       .trim()
       .replace(/[^a-zA-Z0-9_-]/g, '')
       .slice(0, 24);
-    const sess = String(
-      opts?.sessionOverride ?? ctx.webSessionToken ?? localStorage.getItem('sspvp_vault_session') ?? ''
-    ).trim();
-    const key = String(
-      opts?.unlockKeyOverride ?? ctx.webUnlockKey ?? localStorage.getItem('gbl_web_unlock_key_v700') ?? ''
-    )
+    const sess = String(opts?.sessionOverride ?? ctx.webSessionToken ?? '').trim();
+    const key = String(opts?.unlockKeyOverride ?? ctx.webUnlockKey ?? '')
       .trim()
       .toUpperCase();
     const pw = String(opts?.passwordOverride ?? ctx.vaultSyncPasswordInput ?? '').trim();
+    const hasAuthCookie = Boolean(
+      readSharedThemeCookie('sspvp_vault_auth') === '1' || readSharedThemeCookie('sspvp_vault_session')
+    );
 
-    if (opts?.silent && (cleanName.length < 3 || (!sess && !key && !pw))) {
+    if (opts?.silent && (cleanName.length < 3 || (!sess && !key && !pw && !hasAuthCookie))) {
       return null;
     }
 
@@ -802,6 +789,7 @@ export default function App() {
       if (vaultSyncHasPassword && !ctx.webSessionToken) {
         const loginResp = await fetch('https://api.silphscopepvp.com/v1/auth/login', {
           method: 'POST',
+          credentials: 'include',
           headers: {
             'Content-Type': 'application/json',
             'X-SilphScope-Client-Key': CLIENT_INGEST_KEY_PUBLIC,
@@ -819,7 +807,6 @@ export default function App() {
           ctx.setVaultSyncPasswordInput('');
           ctx.setVaultSyncHasPassword(true);
           try {
-            localStorage.setItem('sspvp_vault_session', loginData.sessionToken);
             localStorage.setItem('sspvp_vault_user', loginData.screenName || cleanName);
             localStorage.setItem('gbl_d1_vault_has_pw_v1', '1');
           } catch {}
@@ -834,6 +821,7 @@ export default function App() {
       const cleanKey = (ctx.webUnlockKey || '').trim().toUpperCase();
       const setResp = await fetch('https://api.silphscopepvp.com/v1/auth/set-password', {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           'X-SilphScope-Client-Key': CLIENT_INGEST_KEY_PUBLIC,
@@ -854,9 +842,6 @@ export default function App() {
       if (setResp.ok && setData?.ok) {
         if (setData.sessionToken) {
           ctx.setWebSessionToken(setData.sessionToken);
-          try {
-            localStorage.setItem('sspvp_vault_session', setData.sessionToken);
-          } catch {}
         }
         try {
           localStorage.setItem('sspvp_vault_user', cleanName);
@@ -881,11 +866,22 @@ export default function App() {
     setVaultSyncPasswordInput('');
     try {
       localStorage.removeItem('sspvp_vault_session');
+      localStorage.removeItem('sspvp_vault_key');
       localStorage.removeItem('gbl_web_unlock_key_v700');
       localStorage.removeItem('gbl_d1_sync_cursor_ms_v1');
       localStorage.removeItem('gbl_d1_sync_cursor_user_v1');
+      const dom = window.location.hostname.endsWith('silphscopepvp.com') ? '; domain=.silphscopepvp.com' : '';
+      const sec = window.location.protocol === 'https:' ? '; Secure' : '';
+      ['sspvp_vault_user', 'sspvp_vault_auth', 'sspvp_vault_session'].forEach((ck) => {
+        document.cookie = `${ck}=; path=/; max-age=0; SameSite=Lax${dom}${sec}`;
+        document.cookie = `${ck}=; path=/; max-age=0; SameSite=Lax${sec}`;
+      });
     } catch {}
     clearSharedThemeCookies();
+    fetch('https://api.silphscopepvp.com/v1/auth/logout', {
+      method: 'POST',
+      credentials: 'include'
+    }).catch(() => {});
     setLastCloudSyncStatus('🚪 Signed out of Cloudflare D1 session on this browser.');
   };
 
@@ -915,10 +911,11 @@ export default function App() {
     try {
       const resp = await fetch('https://api.silphscopepvp.com/v1/auth/login', {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           'X-SilphScope-Client-Key': CLIENT_INGEST_KEY_PUBLIC,
-          'X-Trainer-Screen-Name': cleanName || 'sportsfan986'
+          'X-Trainer-Screen-Name': cleanName || 'trainer'
         },
         body: JSON.stringify({
           screenName: cleanName,
@@ -942,21 +939,17 @@ export default function App() {
         localStorage.setItem('sspvp_vault_user', data.screenName || cleanName);
         if (data.sessionToken) {
           setWebSessionToken(data.sessionToken);
-          localStorage.setItem('sspvp_vault_session', data.sessionToken);
         }
         try {
           const dom = window.location.hostname.endsWith('silphscopepvp.com') ? '; domain=.silphscopepvp.com' : '';
           const sec = window.location.protocol === 'https:' ? '; Secure' : '';
           if (data.screenName || cleanName) {
-            document.cookie = `sspvp_vault_user=${encodeURIComponent(data.screenName || cleanName)}; path=/; max-age=31536000; SameSite=Lax${dom}${sec}`;
+            document.cookie = `sspvp_vault_user=${encodeURIComponent(data.screenName || cleanName)}; path=/; max-age=2592000; SameSite=Lax${dom}${sec}`;
           }
-          if (data.sessionToken) {
-            document.cookie = `sspvp_vault_session=${encodeURIComponent(data.sessionToken)}; path=/; max-age=31536000; SameSite=Lax${dom}${sec}`;
-          }
+          document.cookie = `sspvp_vault_auth=1; path=/; max-age=2592000; SameSite=Lax${dom}${sec}`;
         } catch {}
         if (cleanKey) {
-          setWebUnlockKey(cleanKey);
-          localStorage.setItem('gbl_web_unlock_key_v700', cleanKey);
+          setWebUnlockKey('');
         }
         if (data.settings?.publicVisibility) {
           setWebVaultVisibility(data.settings.publicVisibility);
@@ -1002,6 +995,7 @@ export default function App() {
     try {
       const pollResp = await fetch('https://api.silphscopepvp.com/v1/auth/github/poll', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json', 'X-SilphScope-Client-Key': CLIENT_INGEST_KEY_PUBLIC },
         body: JSON.stringify({
           device_code: deviceCode,
@@ -1045,14 +1039,13 @@ export default function App() {
         localStorage.setItem('gbl_web_membership_tier_v700', t);
         localStorage.setItem('gbl_web_screen_name_v700', pollData.screenName || webScreenName);
         localStorage.setItem('sspvp_vault_user', pollData.screenName || webScreenName);
-        localStorage.setItem('sspvp_vault_session', pollData.sessionToken);
         try {
           const dom = window.location.hostname.endsWith('silphscopepvp.com') ? '; domain=.silphscopepvp.com' : '';
           const sec = window.location.protocol === 'https:' ? '; Secure' : '';
           if (pollData.screenName || webScreenName) {
-            document.cookie = `sspvp_vault_user=${encodeURIComponent(pollData.screenName || webScreenName)}; path=/; max-age=31536000; SameSite=Lax${dom}${sec}`;
+            document.cookie = `sspvp_vault_user=${encodeURIComponent(pollData.screenName || webScreenName)}; path=/; max-age=2592000; SameSite=Lax${dom}${sec}`;
           }
-          document.cookie = `sspvp_vault_session=${encodeURIComponent(pollData.sessionToken)}; path=/; max-age=31536000; SameSite=Lax${dom}${sec}`;
+          document.cookie = `sspvp_vault_auth=1; path=/; max-age=2592000; SameSite=Lax${dom}${sec}`;
         } catch {}
         await runUnifiedD1VaultSync({
           silent: true,
@@ -1084,6 +1077,7 @@ export default function App() {
     try {
       const resp = await fetch('https://api.silphscopepvp.com/v1/auth/github/device-code', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json', 'X-SilphScope-Client-Key': CLIENT_INGEST_KEY_PUBLIC }
       });
       const data = await resp.json();
@@ -1126,6 +1120,7 @@ export default function App() {
     try {
       const resp = await fetch('https://api.silphscopepvp.com/v1/auth/set-password', {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           'X-SilphScope-Client-Key': CLIENT_INGEST_KEY_PUBLIC,
@@ -1144,7 +1139,6 @@ export default function App() {
       if (resp.ok && data.ok) {
         if (data.sessionToken) {
           setWebSessionToken(data.sessionToken);
-          localStorage.setItem('sspvp_vault_session', data.sessionToken);
         }
         setWebNewPassword('');
         setMembershipStatusMsg(`✅ Password saved for @${cleanName}! You can now sign in with Username + Password anywhere.`);
@@ -1165,6 +1159,7 @@ export default function App() {
     try {
       const resp = await fetch('https://api.silphscopepvp.com/v1/replays/settings', {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           'X-SilphScope-Client-Key': CLIENT_INGEST_KEY_PUBLIC,
@@ -1416,7 +1411,7 @@ export default function App() {
         if (norm !== saved) localStorage.setItem('gbl_app_theme_id', norm);
         return norm;
       }
-      const hasSess = Boolean(localStorage.getItem('sspvp_vault_session') || readSharedThemeCookie('sspvp_vault_session'));
+      const hasSess = Boolean(readSharedThemeCookie('sspvp_vault_auth') === '1' || readSharedThemeCookie('sspvp_vault_session'));
       if (hasSess) {
         const ckTheme = readSharedThemeCookie('sspvp_theme');
         if (ckTheme) {
@@ -1433,7 +1428,7 @@ export default function App() {
     try {
       const saved = localStorage.getItem('gbl_show_theme_watermark');
       if (saved !== null) return saved === 'true';
-      const hasSess = Boolean(localStorage.getItem('sspvp_vault_session') || readSharedThemeCookie('sspvp_vault_session'));
+      const hasSess = Boolean(readSharedThemeCookie('sspvp_vault_auth') === '1' || readSharedThemeCookie('sspvp_vault_session'));
       if (hasSess) {
         const ckWm = readSharedThemeCookie('sspvp_watermark');
         if (ckWm === '0' || ckWm === 'false') return false;
@@ -1628,6 +1623,11 @@ export default function App() {
 
   // Silent startup pull of synced logs, teams, custom coaching notes, built roster & preferences from Cloudflare D1
   useEffect(() => {
+    try {
+      localStorage.removeItem('gbl_web_unlock_key_v700');
+      localStorage.removeItem('sspvp_vault_session');
+      localStorage.removeItem('sspvp_vault_key');
+    } catch {}
     const timer = window.setTimeout(() => {
       runUnifiedD1VaultSync({ silent: true });
     }, 60);
@@ -2266,6 +2266,7 @@ export default function App() {
     try {
       await fetch('https://api.silphscopepvp.com/v1/dvr/flag', {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           'X-SilphScope-Client-Key': CLIENT_INGEST_KEY_PUBLIC,
@@ -2309,6 +2310,7 @@ export default function App() {
     try {
       await fetch('https://api.silphscopepvp.com/v1/dvr/unflag', {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           'X-SilphScope-Client-Key': CLIENT_INGEST_KEY_PUBLIC,
@@ -5639,9 +5641,12 @@ export default function App() {
       }
 
       const cleanName = webScreenName.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24);
-      const sess = (webSessionToken || readSharedThemeCookie('sspvp_vault_session') || '').trim();
+      const sess = webSessionToken.trim();
       const key = webUnlockKey.trim().toUpperCase();
-      if (cleanName.length >= 3 && (sess || key)) {
+      const hasAuthCookie = Boolean(
+        readSharedThemeCookie('sspvp_vault_auth') === '1' || readSharedThemeCookie('sspvp_vault_session')
+      );
+      if (cleanName.length >= 3 && (sess || key || hasAuthCookie)) {
         const hdrs: Record<string, string> = {
           'Content-Type': 'application/json',
           'X-SilphScope-Client-Key': CLIENT_INGEST_KEY_PUBLIC,
@@ -5654,6 +5659,7 @@ export default function App() {
         const resolvedOrderDigest = computeTeamOrderDigest(resolvedGblIds, resolvedShow6Ids);
         const pushRes = await fetch('https://api.silphscopepvp.com/v1/sync/vault', {
           method: 'POST',
+          credentials: 'include',
           headers: hdrs,
           body: JSON.stringify({
             screenName: cleanName,
@@ -5709,7 +5715,11 @@ export default function App() {
   };
 
 
-  const isWebSignedIn = Boolean(webSessionToken || readSharedThemeCookie('sspvp_vault_session'));
+  const isWebSignedIn = Boolean(
+    webSessionToken ||
+    readSharedThemeCookie('sspvp_vault_auth') === '1' ||
+    readSharedThemeCookie('sspvp_vault_session')
+  );
   const marketingTheme = isWebSignedIn ? activeTheme : WEB_APP_THEMES[0];
   const effectiveSurfaceTheme = siteView === 'marketing' ? marketingTheme : activeTheme;
 
@@ -12669,7 +12679,7 @@ export default function App() {
                                             <button
                                               type="button"
                                               onClick={async () => {
-                                              if (!webScreenName.trim() && !webUnlockKey.trim() && !webSessionToken.trim()) {
+                                              if (!webScreenName.trim() && !webUnlockKey.trim() && !isWebSignedIn) {
                                                 setShowMembershipModal(true);
                                                 setMembershipStatusMsg('🎬 Sign in with your VIP Vault account to publish /watch/set/ Highlight Reels!');
                                                 return;
@@ -13266,7 +13276,7 @@ export default function App() {
                                         return;
                                       }
                                       window.open(
-                                        `https://dvr.silphscopepvp.com/vault?user=${encodeURIComponent(webScreenName || 'sportsfan986')}&key=${encodeURIComponent(webUnlockKey)}`,
+                                        `https://dvr.silphscopepvp.com/vault?user=${encodeURIComponent(webScreenName || 'Featured')}`,
                                         '_blank'
                                       );
                                     }}

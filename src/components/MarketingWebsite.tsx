@@ -385,16 +385,14 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
     }
   };
 
-  const writeSharedVaultCookies = (user: string, session: string) => {
+  const writeSharedVaultCookies = (user: string) => {
     try {
       const isSilphDomain = window.location.hostname.endsWith('silphscopepvp.com');
       const domainAttr = isSilphDomain ? '; domain=.silphscopepvp.com' : '';
       const secureAttr = window.location.protocol === 'https:' ? '; Secure' : '';
       if (user && user.toLowerCase() !== 'featured') {
-        document.cookie = `sspvp_vault_user=${encodeURIComponent(user)}; path=/; max-age=31536000; SameSite=Lax${domainAttr}${secureAttr}`;
-      }
-      if (session) {
-        document.cookie = `sspvp_vault_session=${encodeURIComponent(session)}; path=/; max-age=31536000; SameSite=Lax${domainAttr}${secureAttr}`;
+        document.cookie = `sspvp_vault_user=${encodeURIComponent(user)}; path=/; max-age=2592000; SameSite=Lax${domainAttr}${secureAttr}`;
+        document.cookie = `sspvp_vault_auth=1; path=/; max-age=2592000; SameSite=Lax${domainAttr}${secureAttr}`;
       }
     } catch {}
   };
@@ -404,7 +402,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
       const isSilphDomain = window.location.hostname.endsWith('silphscopepvp.com');
       const domainAttr = isSilphDomain ? '; domain=.silphscopepvp.com' : '';
       const secureAttr = window.location.protocol === 'https:' ? '; Secure' : '';
-      ['sspvp_vault_user', 'sspvp_vault_session', 'sspvp_theme', 'sspvp_watermark'].forEach((ck) => {
+      ['sspvp_vault_user', 'sspvp_vault_auth', 'sspvp_vault_session', 'sspvp_theme', 'sspvp_watermark'].forEach((ck) => {
         document.cookie = `${ck}=; path=/; max-age=0; SameSite=Lax${domainAttr}${secureAttr}`;
         document.cookie = `${ck}=; path=/; max-age=0; SameSite=Lax${secureAttr}`;
       });
@@ -444,14 +442,6 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
         localStorage.setItem('gbl_web_screen_name_v700', cookieUser);
         return cookieUser;
       }
-      const cachedSession = (localStorage.getItem('sspvp_vault_session') || readSharedVaultCookie('sspvp_vault_session')).trim();
-      const tokenUser = extractScreenNameFromSessionToken(cachedSession);
-      if (tokenUser) {
-        localStorage.setItem('sspvp_vault_user', tokenUser);
-        localStorage.setItem('gbl_web_screen_name_v700', tokenUser);
-        if (cachedSession) localStorage.setItem('sspvp_vault_session', cachedSession);
-        return tokenUser;
-      }
       if (webScreenName && webScreenName.trim() && webScreenName.toLowerCase() !== 'featured') {
         return webScreenName.trim();
       }
@@ -463,11 +453,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
   const [vaultInputUser, setVaultInputUser] = useState<string>(vaultUser);
   const [isVaultOwner, setIsVaultOwner] = useState<boolean>(() => {
     try {
-      const sess = localStorage.getItem('sspvp_vault_session') || readSharedVaultCookie('sspvp_vault_session');
-      if (sess && !localStorage.getItem('sspvp_vault_session')) {
-        localStorage.setItem('sspvp_vault_session', sess);
-      }
-      return Boolean(sess);
+      return Boolean(readSharedVaultCookie('sspvp_vault_auth') === '1' || readSharedVaultCookie('sspvp_vault_session'));
     } catch {
       return false;
     }
@@ -497,9 +483,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
   const [selectedWatchSeekSec, setSelectedWatchSeekSec] = useState<number>(0);
   const [ownerLoginOpen, setOwnerLoginOpen] = useState<boolean>(false);
   const [authTab, setAuthTab] = useState<'token' | 'password'>('password');
-  const [authKey, setAuthKey] = useState<string>(() => {
-    try { return localStorage.getItem('gbl_web_unlock_key_v700') || ''; } catch { return ''; }
-  });
+  const [authKey, setAuthKey] = useState<string>('');
   const [authPassword, setAuthPassword] = useState<string>('');
   const [authEmail, setAuthEmail] = useState<string>(() => {
     try { return localStorage.getItem('gbl_web_claim_email_v700') || ''; } catch { return ''; }
@@ -513,8 +497,10 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
   const fetchVaultReplays = async (userToFetch: string, forceFull = false) => {
     const user = (userToFetch || 'Featured').trim();
     const isFeat = user.toLowerCase() === 'featured' || user.toLowerCase() === '_featured';
-    const sessionToken = localStorage.getItem('sspvp_vault_session') || readSharedVaultCookie('sspvp_vault_session') || '';
-    const unlockKey = localStorage.getItem('gbl_web_unlock_key_v700') || '';
+    const hasAuthCookie = Boolean(
+      readSharedVaultCookie('sspvp_vault_auth') === '1' || readSharedVaultCookie('sspvp_vault_session')
+    );
+    const unlockKey = authKey.trim().toUpperCase();
     const claimEmail = localStorage.getItem('gbl_web_claim_email_v700') || '';
 
     const cacheKey = `sspvp_dvr_vault_cache_v2_${user.toLowerCase()}`;
@@ -559,7 +545,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
     }
 
     try {
-      const wantOwnerNow = Boolean(sessionToken || unlockKey);
+      const wantOwnerNow = Boolean(hasAuthCookie || unlockKey);
       const canUseDelta =
         !forceFull &&
         !isFeat &&
@@ -572,12 +558,12 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
         : `user=${encodeURIComponent(user)}`;
 
       const res = await fetch(`https://dvr.silphscopepvp.com/v1/replays/list?${qs}`, {
+        credentials: 'include',
         headers: {
           'X-SilphScope-Client-Key': 'ssk_client_v615_telemetry_ingest_9f8a7b6c5d4e3f2a1b0c',
           'X-Trainer-Screen-Name': user,
-          'X-Vault-Session': sessionToken,
-          'X-SilphScope-Unlock-Key': unlockKey,
-          'X-Claim-Email': claimEmail
+          ...(unlockKey ? { 'X-SilphScope-Unlock-Key': unlockKey } : {}),
+          ...(claimEmail ? { 'X-Claim-Email': claimEmail } : {})
         }
       });
       const data = await res.json();
@@ -631,14 +617,11 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
         } else {
           setVaultUsageInfo(null);
         }
-        const activeSess = data.sessionToken || sessionToken;
-        if (data.sessionToken) {
-          localStorage.setItem('sspvp_vault_session', data.sessionToken);
-        }
+        const activeSess = data.sessionToken || '';
         if (ownerState && data.screenName) {
           localStorage.setItem('sspvp_vault_user', data.screenName);
           localStorage.setItem('gbl_web_screen_name_v700', data.screenName);
-          writeSharedVaultCookies(data.screenName, activeSess);
+          writeSharedVaultCookies(data.screenName);
           if (activeSess) onVaultSessionRestored?.(data.screenName, activeSess);
           if (data.userThemeId) {
             const wmFlag = data.showThemeWatermark !== false;
@@ -654,15 +637,9 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
         }
         if (!isFeat) {
           try {
-            localStorage.setItem(
-              cacheKey,
-              JSON.stringify({
-                ...data,
-                items: mergedItems,
-                unchanged: false,
-                delta: false
-              })
-            );
+            const cacheSafeData = { ...data, items: mergedItems, unchanged: false, delta: false };
+            delete cacheSafeData.sessionToken;
+            localStorage.setItem(cacheKey, JSON.stringify(cacheSafeData));
           } catch {}
         }
       } else {
@@ -692,22 +669,20 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
   };
 
   const buildVaultAuthPayload = () => {
-    const sessionToken = localStorage.getItem('sspvp_vault_session') || readSharedVaultCookie('sspvp_vault_session') || '';
-    const unlockKey = localStorage.getItem('gbl_web_unlock_key_v700') || '';
+    const unlockKey = authKey.trim().toUpperCase();
     const claimEmail = localStorage.getItem('gbl_web_claim_email_v700') || '';
     const activeOwner = (vaultUser || localStorage.getItem('sspvp_vault_user') || '').trim();
     return {
       activeOwner,
-      sessionToken,
+      sessionToken: '',
       unlockKey,
       claimEmail,
       headers: {
         'Content-Type': 'application/json',
         'X-SilphScope-Client-Key': 'ssk_client_v615_telemetry_ingest_9f8a7b6c5d4e3f2a1b0c',
         'X-Trainer-Screen-Name': activeOwner,
-        'X-Vault-Session': sessionToken,
-        'X-SilphScope-Unlock-Key': unlockKey,
-        'X-Claim-Email': claimEmail
+        ...(unlockKey ? { 'X-SilphScope-Unlock-Key': unlockKey } : {}),
+        ...(claimEmail ? { 'X-Claim-Email': claimEmail } : {})
       }
     };
   };
@@ -719,10 +694,10 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
     try {
       const res = await fetch('https://dvr.silphscopepvp.com/v1/replays/settings', {
         method: 'POST',
+        credentials: 'include',
         headers: auth.headers,
         body: JSON.stringify({
           publicVisibility: nextVis,
-          sessionToken: auth.sessionToken,
           unlockKey: auth.unlockKey,
           claimEmail: auth.claimEmail
         })
@@ -752,12 +727,12 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
     try {
       const res = await fetch('https://dvr.silphscopepvp.com/v1/replays/pin', {
         method: 'POST',
+        credentials: 'include',
         headers: auth.headers,
         body: JSON.stringify({
           battleId: item.battleId || '',
           shareId: item.shareId,
           isPinned: nextPinned,
-          sessionToken: auth.sessionToken,
           unlockKey: auth.unlockKey,
           claimEmail: auth.claimEmail
         })
@@ -788,12 +763,12 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
     try {
       const res = await fetch('https://dvr.silphscopepvp.com/v1/replays/pin', {
         method: 'POST',
+        credentials: 'include',
         headers: auth.headers,
         body: JSON.stringify({
           battleId: item.battleId || '',
           shareId: item.shareId,
           isPublic: nextPublic,
-          sessionToken: auth.sessionToken,
           unlockKey: auth.unlockKey,
           claimEmail: auth.claimEmail
         })
@@ -841,12 +816,12 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
     try {
       const res = await fetch('https://dvr.silphscopepvp.com/v1/replays/feature', {
         method: 'POST',
+        credentials: 'include',
         headers: auth.headers,
         body: JSON.stringify({
           shareId: item.shareId,
           highlightSec: Number(highlightStr) || 0,
           badgeLabel,
-          sessionToken: auth.sessionToken,
           unlockKey: auth.unlockKey
         })
       });
@@ -878,12 +853,12 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
       try {
         const res = await fetch('https://dvr.silphscopepvp.com/v1/dvr/unflag', {
           method: 'POST',
+          credentials: 'include',
           headers: { ...auth.headers, 'X-Device-Hash': devId },
           body: JSON.stringify({
             battleId: item.battleId || '',
             shareId: item.shareId,
             screenName: auth.activeOwner,
-            sessionToken: auth.sessionToken,
             unlockKey: auth.unlockKey,
             claimEmail: auth.claimEmail,
             deviceHash: devId
@@ -922,6 +897,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
     try {
       const res = await fetch('https://dvr.silphscopepvp.com/v1/dvr/flag', {
         method: 'POST',
+        credentials: 'include',
         headers: { ...auth.headers, 'X-Device-Hash': devId },
         body: JSON.stringify({
           battleId: item.battleId || '',
@@ -930,7 +906,6 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
           userIssueNote: cleanNote,
           league: item.league || 'GBL',
           matchupSummary: item.matchupSummary || '',
-          sessionToken: auth.sessionToken,
           unlockKey: auth.unlockKey,
           claimEmail: auth.claimEmail,
           deviceHash: devId
@@ -965,11 +940,11 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
       const qs = `battleId=${encodeURIComponent(item.battleId || '')}&shareId=${encodeURIComponent(item.shareId)}`;
       const res = await fetch(`https://dvr.silphscopepvp.com/v1/replays/delete?${qs}`, {
         method: 'POST',
+        credentials: 'include',
         headers: auth.headers,
         body: JSON.stringify({
           battleId: item.battleId || '',
           shareId: item.shareId,
-          sessionToken: auth.sessionToken,
           unlockKey: auth.unlockKey,
           claimEmail: auth.claimEmail
         })
@@ -1009,6 +984,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
     try {
       const res = await fetch('https://api.silphscopepvp.com/v1/license/claim/start', {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           'X-SilphScope-Client-Key': 'ssk_client_v615_telemetry_ingest_9f8a7b6c5d4e3f2a1b0c',
@@ -1059,6 +1035,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
           };
       const res = await fetch(endpoint, {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           'X-SilphScope-Client-Key': 'ssk_client_v615_telemetry_ingest_9f8a7b6c5d4e3f2a1b0c',
@@ -1068,23 +1045,18 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
       });
       const data = await res.json();
       if (data && data.ok) {
-        if (data.sessionToken) localStorage.setItem('sspvp_vault_session', data.sessionToken);
-        const resolvedUnlockKey = (authKey.trim() || data?.license?.key || '').trim().toUpperCase();
-        if (resolvedUnlockKey) {
-          localStorage.setItem('gbl_web_unlock_key_v700', resolvedUnlockKey);
-          setAuthKey(resolvedUnlockKey);
-        }
         if (authEmail.trim()) localStorage.setItem('gbl_web_claim_email_v700', authEmail.trim().toLowerCase());
         const resolvedName = (data.screenName || candidateUser || '').trim();
         if (resolvedName && resolvedName.toLowerCase() !== 'featured') {
           localStorage.setItem('sspvp_vault_user', resolvedName);
           localStorage.setItem('gbl_web_screen_name_v700', resolvedName);
-          writeSharedVaultCookies(resolvedName, data.sessionToken || '');
+          writeSharedVaultCookies(resolvedName);
           setVaultUser(resolvedName);
           setVaultInputUser(resolvedName);
           onChangeWebScreenName(resolvedName);
           if (data.sessionToken) onVaultSessionRestored?.(resolvedName, data.sessionToken);
         }
+        setAuthKey('');
         setAuthClaimCode('');
         setIsVaultOwner(true);
         setOwnerLoginOpen(false);
@@ -1111,6 +1083,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
     try {
       const res = await fetch('https://api.silphscopepvp.com/v1/auth/login', {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           'X-SilphScope-Client-Key': 'ssk_client_v615_telemetry_ingest_9f8a7b6c5d4e3f2a1b0c',
@@ -1123,17 +1096,17 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
       });
       const data = await res.json();
       if (data && data.ok) {
-        if (data.sessionToken) localStorage.setItem('sspvp_vault_session', data.sessionToken);
         const resolvedName = (data.screenName || userToLogin || '').trim();
         if (resolvedName && resolvedName.toLowerCase() !== 'featured') {
           localStorage.setItem('sspvp_vault_user', resolvedName);
           localStorage.setItem('gbl_web_screen_name_v700', resolvedName);
-          writeSharedVaultCookies(resolvedName, data.sessionToken || '');
+          writeSharedVaultCookies(resolvedName);
           setVaultUser(resolvedName);
           setVaultInputUser(resolvedName);
           onChangeWebScreenName(resolvedName);
           if (data.sessionToken) onVaultSessionRestored?.(resolvedName, data.sessionToken);
         }
+        setAuthPassword('');
         setIsVaultOwner(true);
         setOwnerLoginOpen(false);
         fetchVaultReplays(resolvedName || vaultUser);
@@ -1167,48 +1140,41 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
     };
   }, [selectedWatchReplay]);
 
-  // Auto-restore cached session on launch
+  // Auto-restore HttpOnly cookie session on launch & purge legacy localStorage secrets
   useEffect(() => {
     try {
       localStorage.removeItem('sspvp_pending_gh_device');
+      localStorage.removeItem('gbl_web_unlock_key_v700');
+      localStorage.removeItem('sspvp_vault_session');
+      localStorage.removeItem('sspvp_vault_key');
       const params = new URLSearchParams(window.location.search);
-      const sess = (localStorage.getItem('sspvp_vault_session') || readSharedVaultCookie('sspvp_vault_session') || '').trim();
-      if (sess && !params.get('user')) {
-        const tokenUser = extractScreenNameFromSessionToken(sess);
-        if (tokenUser && vaultUser.toLowerCase() === 'featured') {
-          localStorage.setItem('sspvp_vault_user', tokenUser);
-          localStorage.setItem('gbl_web_screen_name_v700', tokenUser);
-          setVaultUser(tokenUser);
-          setVaultInputUser(tokenUser);
-          onChangeWebScreenName(tokenUser);
-        } else if (!tokenUser) {
-          fetch('https://api.silphscopepvp.com/v1/auth/login', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'X-SilphScope-Client-Key': 'ssk_client_v615_telemetry_ingest_9f8a7b6c5d4e3f2a1b0c',
-              'X-Vault-Session': sess
-            },
-            body: JSON.stringify({
-              sessionToken: sess
-            })
+      const hasAuthFlag = Boolean(
+        readSharedVaultCookie('sspvp_vault_auth') === '1' || readSharedVaultCookie('sspvp_vault_session')
+      );
+      if (hasAuthFlag && !params.get('user')) {
+        fetch('https://api.silphscopepvp.com/v1/auth/session-check', {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-SilphScope-Client-Key': 'ssk_client_v615_telemetry_ingest_9f8a7b6c5d4e3f2a1b0c'
+          },
+          body: JSON.stringify({})
+        })
+          .then((r) => r.json())
+          .then((d) => {
+            if (d && d.ok && d.authenticated && d.screenName && d.screenName.toLowerCase() !== 'featured') {
+              localStorage.setItem('sspvp_vault_user', d.screenName);
+              localStorage.setItem('gbl_web_screen_name_v700', d.screenName);
+              writeSharedVaultCookies(d.screenName);
+              setIsVaultOwner(true);
+              setVaultUser(d.screenName);
+              setVaultInputUser(d.screenName);
+              onChangeWebScreenName(d.screenName);
+              onVaultSessionRestored?.(d.screenName, '');
+            }
           })
-            .then((r) => r.json())
-            .then((d) => {
-              if (d && d.ok && d.screenName && d.screenName.toLowerCase() !== 'featured') {
-                if (d.sessionToken) localStorage.setItem('sspvp_vault_session', d.sessionToken);
-                localStorage.setItem('sspvp_vault_user', d.screenName);
-                localStorage.setItem('gbl_web_screen_name_v700', d.screenName);
-                writeSharedVaultCookies(d.screenName, d.sessionToken || sess);
-                setIsVaultOwner(true);
-                setVaultUser(d.screenName);
-                setVaultInputUser(d.screenName);
-                onChangeWebScreenName(d.screenName);
-                onVaultSessionRestored?.(d.screenName, d.sessionToken || sess);
-              }
-            })
-            .catch(() => {});
-        }
+          .catch(() => {});
       }
     } catch {}
   }, []);
@@ -3350,8 +3316,15 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                     onClick={() => {
                       localStorage.removeItem('sspvp_vault_session');
                       localStorage.removeItem('sspvp_vault_user');
+                      localStorage.removeItem('sspvp_vault_key');
+                      localStorage.removeItem('gbl_web_unlock_key_v700');
                       localStorage.removeItem('sspvp_pending_gh_device');
                       clearSharedVaultCookies();
+                      fetch('https://api.silphscopepvp.com/v1/auth/logout', {
+                        method: 'POST',
+                        credentials: 'include'
+                      }).catch(() => {});
+                      setAuthKey('');
                       setIsVaultOwner(false);
                       setVaultUser('Featured');
                       setVaultInputUser('Featured');

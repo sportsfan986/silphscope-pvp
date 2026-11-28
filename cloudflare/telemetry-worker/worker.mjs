@@ -237,6 +237,50 @@ const DEFAULT_CSP_HEADER =
   "object-src 'none'; " +
   "base-uri 'self'";
 
+const STRICT_SPA_CSP_HEADER = DEFAULT_CSP_HEADER.replace(
+  "script-src 'self' 'unsafe-inline';",
+  "script-src 'self';"
+);
+
+function appendVaultAuthCookies(resp, screenName, sessionToken, maxAgeSec = 2592000) {
+  if (!resp || !screenName || !sessionToken) return resp;
+  const ttl = Math.max(60, Number(maxAgeSec) || 2592000);
+  resp.headers.append(
+    'Set-Cookie',
+    `sspvp_vault_session=${encodeURIComponent(sessionToken)}; Domain=.silphscopepvp.com; Path=/; Max-Age=${ttl}; SameSite=Lax; Secure; HttpOnly`
+  );
+  resp.headers.append(
+    'Set-Cookie',
+    `sspvp_vault_user=${encodeURIComponent(screenName)}; Domain=.silphscopepvp.com; Path=/; Max-Age=${ttl}; SameSite=Lax; Secure`
+  );
+  resp.headers.append(
+    'Set-Cookie',
+    `sspvp_vault_auth=1; Domain=.silphscopepvp.com; Path=/; Max-Age=${ttl}; SameSite=Lax; Secure`
+  );
+  return resp;
+}
+
+function clearVaultAuthCookies(resp) {
+  if (!resp) return resp;
+  resp.headers.append(
+    'Set-Cookie',
+    'sspvp_vault_session=; Domain=.silphscopepvp.com; Path=/; Max-Age=0; SameSite=Lax; Secure; HttpOnly'
+  );
+  resp.headers.append(
+    'Set-Cookie',
+    'sspvp_vault_user=; Domain=.silphscopepvp.com; Path=/; Max-Age=0; SameSite=Lax; Secure'
+  );
+  resp.headers.append(
+    'Set-Cookie',
+    'sspvp_vault_auth=; Domain=.silphscopepvp.com; Path=/; Max-Age=0; SameSite=Lax; Secure'
+  );
+  return resp;
+}
+
+function isFounderAuthOrLicense(authRec, lic = null) {
+  return Boolean((authRec && authRec.isFounder === true) || (lic && lic.isFounder === true));
+}
+
 function buildSecurityHeaders(extraHeaders = {}, isHtml = false) {
   const h = {
     'Strict-Transport-Security': 'max-age=31536000; includeSubDomains; preload',
@@ -1039,10 +1083,11 @@ async function sendClaimCodeEmailViaResend(env, toEmail, code, tierLabel) {
   return { ok: resp.ok, status: resp.status };
 }
 
-function renderStripeClaimPage({ state, lic = null, sessionId = '', nextAttempt = 1 }) {
+function renderStripeClaimPage({ state, lic = null, sessionId = '', nextAttempt = 1, nonce = '' }) {
   const safeSess = escapeHtml(sessionId);
   const encSess = encodeURIComponent(sessionId || '');
   const refreshUrl = `/claim?session_id=${encSess}&attempt=${Number(nextAttempt) || 1}`;
+  const scriptNonceAttr = nonce ? ` nonce="${escapeHtml(nonce)}"` : '';
   const isPending = state === 'pending';
   const metaRefresh = isPending
     ? `<meta http-equiv="refresh" content="3;url=${escapeHtml(refreshUrl)}">`
@@ -1089,7 +1134,7 @@ function renderStripeClaimPage({ state, lic = null, sessionId = '', nextAttempt 
           </ol>
         </div>
       </div>
-      <script>
+      <script${scriptNonceAttr}>
         (function () {
           var btn = document.getElementById('btn-copy-key');
           var keyEl = document.getElementById('claim-key-value');
@@ -1117,7 +1162,7 @@ function renderStripeClaimPage({ state, lic = null, sessionId = '', nextAttempt 
       <div class="actions">
         <a class="btn primary" href="${escapeHtml(refreshUrl)}">🔄 Check Now</a>
       </div>
-      <script>
+      <script${scriptNonceAttr}>
         setTimeout(function () {
           window.location.replace(${safeJsonForScript(refreshUrl)});
         }, 3000);
@@ -1238,6 +1283,9 @@ async function checkScreenNameRegistration(kv, screenName, deviceHash = '', veri
   const lic = existingLicKey ? await loadLicenseByKey(kv, existingLicKey) : null;
 
   if (!rawReg && !lic) {
+    if (cleanName.toLowerCase() === 'sportsfan986') {
+      return { available: false, ownedByCaller: false, record: { screenName: 'sportsfan986', reserved: true } };
+    }
     return { available: true, ownedByCaller: false, record: null };
   }
   let reg = null;
@@ -1419,6 +1467,24 @@ async function verifyUserPassword(env, password, salt, storedHash) {
     return { valid: true, needsUpgrade: true };
   }
   return { valid: false, needsUpgrade: false };
+}
+
+async function recordFailedPasswordAttempt(kv, lowerUser) {
+  if (!kv || !lowerUser) return { lockedOut: false, count: 0 };
+  const slot = Math.floor(Date.now() / 900000);
+  const failKey = `pw_fail/${lowerUser}/${slot}`;
+  try {
+    const raw = await kv.get(failKey, { type: 'text' });
+    const count = (Number(raw) || 0) + 1;
+    await kv.put(failKey, String(count), { expirationTtl: 930 });
+    if (count >= 8) {
+      await kv.put(`pw_lockout/${lowerUser}`, new Date().toISOString(), { expirationTtl: 900 });
+      return { lockedOut: true, count };
+    }
+    return { lockedOut: false, count };
+  } catch (_) {
+    return { lockedOut: false, count: 0 };
+  }
 }
 
 const USER_AUTH_MEM_CACHE = new Map();
@@ -2271,12 +2337,10 @@ async function authenticateVaultOwner(request, env, kv, targetScreenName, body =
         { isServerVerifiedGh: Boolean(authRec && (authRec.githubUsername || authRec.githubUserId)), revealFullKey: false }
       );
       if (String(licInfo.tier || 'free').toLowerCase() === 'free') {
-        const isFounder =
-          resolvedUser.toLowerCase() === 'sportsfan986' ||
-          Boolean(authRec && String(authRec.githubUsername || '').toLowerCase() === 'sportsfan986');
+        const isFounder = isFounderAuthOrLicense(authRec, licInfo);
         const tokTier = String(ver.tier || '').toLowerCase();
         if (isFounder) {
-          licInfo = { ...TIER_PRESETS.vip, active: true, everPaid: true, boundScreenName: resolvedUser, key: '', signature: licInfo.signature || '' };
+          licInfo = { ...TIER_PRESETS.vip, active: true, everPaid: true, isFounder: true, boundScreenName: resolvedUser, key: '', signature: licInfo.signature || '' };
         } else if (!mappedKey && (tokTier === 'vip' || tokTier === 'pro' || tokTier === 'supporter' || tokTier === 'comp')) {
           licInfo = { ...(TIER_PRESETS[tokTier] || TIER_PRESETS.free), active: tokTier !== 'free', everPaid: true, boundScreenName: resolvedUser, key: '', signature: licInfo.signature || '' };
         }
@@ -2486,11 +2550,42 @@ async function authenticateVaultOwner(request, env, kv, targetScreenName, body =
 
   // 4. Check Username + Password (`X-Vault-Password` or `body.password`)
   if (password && screenName) {
+    const lowerTarget = screenName.toLowerCase();
+    if (kv) {
+      const locked = await kv.get(`pw_lockout/${lowerTarget}`, { type: 'text' });
+      if (locked) {
+        return {
+          isOwner: false,
+          status: 429,
+          error: 'Too many failed password attempts for this Trainer ID. Please wait 15 minutes or sign in with your Unlock Key.',
+          screenName,
+        };
+      }
+      const rlPwIp = await checkAndIncrementRateLimit(
+        kv,
+        'pw_verify_ip',
+        getClientIp(request),
+        15,
+        600
+      );
+      if (!rlPwIp.allowed) {
+        return {
+          isOwner: false,
+          status: 429,
+          error: 'Too many password attempts from this network. Please wait 10 minutes.',
+          screenName,
+        };
+      }
+    }
     const authRec = await loadUserAuthRecord(kv, screenName);
     if (!authRec || !authRec.passwordHash || !authRec.passwordSalt) {
+      const failRes = kv ? await recordFailedPasswordAttempt(kv, lowerTarget) : { lockedOut: false };
       return {
         isOwner: false,
-        error: 'Invalid Trainer ID or password.',
+        status: failRes.lockedOut ? 429 : 403,
+        error: failRes.lockedOut
+          ? 'Too many failed password attempts for this Trainer ID. Please wait 15 minutes or sign in with your Unlock Key.'
+          : 'Invalid Trainer ID or password.',
         screenName,
       };
     }
@@ -2501,9 +2596,13 @@ async function authenticateVaultOwner(request, env, kv, targetScreenName, body =
       authRec.passwordHash
     );
     if (!pwVerify.valid) {
+      const failRes = kv ? await recordFailedPasswordAttempt(kv, lowerTarget) : { lockedOut: false };
       return {
         isOwner: false,
-        error: 'Invalid Trainer ID or password.',
+        status: failRes.lockedOut ? 429 : 403,
+        error: failRes.lockedOut
+          ? 'Too many failed password attempts for this Trainer ID. Please wait 15 minutes or sign in with your Unlock Key.'
+          : 'Invalid Trainer ID or password.',
         screenName,
       };
     }
@@ -2547,10 +2646,9 @@ async function authenticateVaultOwner(request, env, kv, targetScreenName, body =
     );
     if (
       String(licInfo.tier || 'free').toLowerCase() === 'free' &&
-      (resolvedUser.toLowerCase() === 'sportsfan986' ||
-        String(authRec.githubUsername || '').toLowerCase() === 'sportsfan986')
+      isFounderAuthOrLicense(authRec, licInfo)
     ) {
-      licInfo = { ...TIER_PRESETS.vip, active: true, everPaid: true, boundScreenName: resolvedUser, key: '', signature: licInfo.signature || '' };
+      licInfo = { ...TIER_PRESETS.vip, active: true, everPaid: true, isFounder: true, boundScreenName: resolvedUser, key: '', signature: licInfo.signature || '' };
     }
     const mintedSession = await createVaultSessionToken(
       env,
@@ -2712,6 +2810,16 @@ async function authenticateD1SyncCaller(request, env, kv, targetScreenName, body
   const hasPassword = Boolean(authRec && authRec.passwordHash);
 
   const ownerAuth = await authenticateVaultOwner(request, env, kv, screenName, body);
+  if (!ownerAuth.isOwner && ownerAuth.status === 429) {
+    return {
+      ok: false,
+      status: 429,
+      screenName,
+      hasPassword,
+      requiresPassword: hasPassword,
+      error: ownerAuth.error,
+    };
+  }
   if (ownerAuth.isOwner) {
     // Once a Vault Password is set, require session / password / unlock_key / admin_key for normal sync,
     // EXCEPT allow one-time initial device migration from the already-registered primary hardware device (`perform migrations without the password`).
@@ -5342,16 +5450,13 @@ async function resolveUserPaidTierSummary(kv, screenName) {
   if (!clean) {
     return { tier: 'free', badge: '🆓 Free Tier', key: '', expiresAt: null, maxRollingBattles: 0, hasLicenseRecord: false };
   }
-  if (clean.toLowerCase() === 'sportsfan986') {
-    return { tier: 'vip', badge: '👑 VIP / Coach Pass (Founder)', key: '', expiresAt: null, maxRollingBattles: 150, hasLicenseRecord: false };
-  }
   if (!kv) {
     return { tier: 'free', badge: '🆓 Free Tier', key: '', expiresAt: null, maxRollingBattles: 0, hasLicenseRecord: false };
   }
   try {
     const authRec = await loadUserAuthRecord(kv, clean);
-    if (authRec && String(authRec.githubUsername || '').toLowerCase() === 'sportsfan986') {
-      return { tier: 'vip', badge: '👑 VIP / Coach Pass (Founder)', key: '', expiresAt: null, maxRollingBattles: 150, hasLicenseRecord: false };
+    if (isFounderAuthOrLicense(authRec)) {
+      return { tier: 'vip', badge: '👑 VIP / Coach Pass (Founder)', key: '', expiresAt: null, maxRollingBattles: 150, hasLicenseRecord: false, isFounder: true };
     }
     let mappedKey =
       (await kv.get(`user_license/${clean}`, { type: 'text' })) ||
@@ -6586,7 +6691,11 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false, liveCoachModel
   const coachModelPack = liveCoachModel && liveCoachModel.winProbWeights ? liveCoachModel : DEFAULT_COACH_MODEL;
   const shareId = escapeHtml(shareInfo.shareId || '');
   const hideNamesDefault = Boolean(shareInfo.hideNames);
-  const trainerDisplay = hideNamesDefault ? 'Trainer' : escapeHtml(shareInfo.screenName || 'Trainer');
+  const shouldRedactServerTrainerName = Boolean(hideNamesDefault && !shareInfo.isReplayOwner);
+  const effectiveWatchScreenName = shouldRedactServerTrainerName
+    ? 'Trainer'
+    : (shareInfo.screenName || 'Trainer');
+  const trainerDisplay = hideNamesDefault ? 'Trainer' : escapeHtml(effectiveWatchScreenName);
   const league = escapeHtml(cleanDvrLeagueName(shareInfo.league || 'GBL'));
   const result = escapeHtml(shareInfo.result || 'BATTLE');
   const matchup = escapeHtml(shareInfo.matchupSummary || 'Pokémon GO PvP Replay');
@@ -6596,7 +6705,9 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false, liveCoachModel
   const traceUrl = `${origin}/v1/replays/stream/${encodeURIComponent(shareInfo.shareId)}/trace.jsonl`;
   const pageTitle = `SilphScope PvP Replay • ${matchup}`;
   const pageDesc = `${trainerDisplay} • ${league} (${result}) — Watch with interactive Live HUD, 3x3 Matrix, Move Pacing & Frame-Step Controls.`;
-  const vaultReturnHref = `/vault${shareInfo.screenName && String(shareInfo.screenName).toLowerCase() !== 'featured' ? '?user=' + encodeURIComponent(shareInfo.screenName) : ''}`;
+  const vaultReturnHref = shouldRedactServerTrainerName
+    ? '/vault'
+    : `/vault${shareInfo.screenName && String(shareInfo.screenName).toLowerCase() !== 'featured' ? '?user=' + encodeURIComponent(shareInfo.screenName) : ''}`;
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -7614,7 +7725,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false, liveCoachModel
     const DEFAULT_HIDE_NAMES = ${safeJsonForScript(hideNamesDefault)};
     const IS_EMBED = ${safeJsonForScript(Boolean(isEmbed))};
     let hideNames = DEFAULT_HIDE_NAMES;
-    const rawTrainerName = ${safeJsonForScript(shareInfo.screenName || 'Trainer')};
+    const rawTrainerName = ${safeJsonForScript(effectiveWatchScreenName)};
     const IS_FEATURED_SHARE = String(SHARE_ID || '').startsWith('f_') || String(rawTrainerName || '').toLowerCase() === 'featured';
     const EFFECTIVE_SHARER_TIER = IS_FEATURED_SHARE ? 'vip' : String(SHARE_USER_TIER || 'free').toLowerCase();
     const HAS_SHARER_TIMING = EFFECTIVE_SHARER_TIER === 'supporter' || EFFECTIVE_SHARER_TIER === 'base' || EFFECTIVE_SHARER_TIER === 'pro' || EFFECTIVE_SHARER_TIER === 'vip' || EFFECTIVE_SHARER_TIER === 'comp';
@@ -7678,8 +7789,8 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false, liveCoachModel
       const qpDmg = (initParams.get('dmg') || '').trim();
       if (qpDmg) return normalizeWatchDmgMode(qpDmg);
       const hasSignedSession = Boolean(
+        readWatchCookie('sspvp_vault_auth') === '1' ||
         readWatchCookie('sspvp_vault_session') ||
-        localStorage.getItem('sspvp_vault_session') ||
         readWatchCookie('sspvp_vault_user')
       );
       if (hasSignedSession) {
@@ -7738,8 +7849,8 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false, liveCoachModel
       const qpTheme = (initParams.get('theme') || '').trim();
       const qpWm = initParams.get('wm');
       const hasSignedSession = Boolean(
+        readWatchCookie('sspvp_vault_auth') === '1' ||
         readWatchCookie('sspvp_vault_session') ||
-        localStorage.getItem('sspvp_vault_session') ||
         readWatchCookie('sspvp_vault_user')
       );
       let tid = DEFAULT_WATCH_THEME_ID;
@@ -8292,26 +8403,27 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false, liveCoachModel
     }
     async function maybeUpgradeWatchSessionFromStorage() {
       if (IS_VIEWER_PRO_OR_VIP) return;
-      let sess = '';
-      let savedKey = '';
       let savedUser = '';
+      let hasCookieAuth = false;
       try {
-        sess = (localStorage.getItem('sspvp_vault_session') || readWatchCookie('sspvp_vault_session') || '').trim();
-        savedKey = (localStorage.getItem('sspvp_vault_key') || '').trim();
+        localStorage.removeItem('sspvp_vault_session');
+        localStorage.removeItem('sspvp_vault_key');
+        hasCookieAuth = Boolean(
+          readWatchCookie('sspvp_vault_auth') === '1' || readWatchCookie('sspvp_vault_session')
+        );
         savedUser = (localStorage.getItem('sspvp_vault_user') || localStorage.getItem('gbl_web_screen_name_v700') || readWatchCookie('sspvp_vault_user') || '').trim();
       } catch (_) {}
-      if (!sess && !savedKey) return;
+      if (!hasCookieAuth && !savedUser) return;
       try {
         const res = await fetch('/v1/auth/session-check', {
           method: 'POST',
+          credentials: 'include',
           headers: {
             'Content-Type': 'application/json',
             'X-SilphScope-Client-Key': 'ssk_client_v615_telemetry_ingest_9f8a7b6c5d4e3f2a1b0c',
-            ...(savedUser ? { 'X-Trainer-Screen-Name': savedUser } : {}),
-            ...(sess ? { 'X-Vault-Session': sess } : {}),
-            ...(savedKey ? { 'X-SilphScope-Unlock-Key': savedKey } : {})
+            ...(savedUser ? { 'X-Trainer-Screen-Name': savedUser } : {})
           },
-          body: JSON.stringify({ screenName: savedUser, sessionToken: sess, unlockKey: savedKey })
+          body: JSON.stringify({ screenName: savedUser })
         });
         if (!res.ok) return;
         const data = await res.json();
@@ -8324,12 +8436,9 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false, liveCoachModel
           const dom = window.location.hostname.endsWith('silphscopepvp.com') ? '; domain=.silphscopepvp.com' : '';
           const sec = window.location.protocol === 'https:' ? '; Secure' : '';
           if (data.screenName) {
-            document.cookie = 'sspvp_vault_user=' + encodeURIComponent(data.screenName) + '; path=/; max-age=31536000; SameSite=Lax' + dom + sec;
+            document.cookie = 'sspvp_vault_user=' + encodeURIComponent(data.screenName) + '; path=/; max-age=2592000; SameSite=Lax' + dom + sec;
           }
-          if (data.sessionToken) {
-            localStorage.setItem('sspvp_vault_session', data.sessionToken);
-            document.cookie = 'sspvp_vault_session=' + encodeURIComponent(data.sessionToken) + '; path=/; max-age=31536000; SameSite=Lax' + dom + sec;
-          }
+          document.cookie = 'sspvp_vault_auth=1; path=/; max-age=2592000; SameSite=Lax' + dom + sec;
         } catch (_) {}
         watchEnergyCursor = resolveInitialWatchEnergyCursor();
         mountProVipCursorButtonsIfNeeded();
@@ -8541,6 +8650,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false, liveCoachModel
       syncHudFrame();
     }
     function togglePrivacy() {
+      if (DEFAULT_HIDE_NAMES && !IS_REPLAY_OWNER) return;
       hideNames = !hideNames;
       document.getElementById('hdr-trainer').textContent = hideNames ? 'Trainer' : rawTrainerName;
       document.getElementById('btn-privacy').textContent = hideNames ? '🕵️ Names Hidden' : '🕵️ Hide Names';
@@ -8665,23 +8775,18 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false, liveCoachModel
         hdrFlagBtn.textContent = '⏳ Flagging...';
       }
       try {
-        let sess = '';
-        let savedKey = '';
         let devId = '';
         try {
-          sess = localStorage.getItem('sspvp_vault_session') || '';
-          savedKey = localStorage.getItem('sspvp_vault_key') || '';
           devId = localStorage.getItem('silphscope_device_id') || 'web_replay_client';
         } catch (_) {}
         const res = await fetch('/v1/dvr/flag', {
           method: 'POST',
+          credentials: 'include',
           headers: {
             'Content-Type': 'application/json',
             'X-SilphScope-Client-Key': 'ssk_client_v615_telemetry_ingest_9f8a7b6c5d4e3f2a1b0c',
             'X-Trainer-Screen-Name': rawTrainerName,
-            'X-Device-Hash': devId,
-            ...(sess ? { 'X-Vault-Session': sess } : {}),
-            ...(savedKey ? { 'X-SilphScope-Unlock-Key': savedKey } : {})
+            'X-Device-Hash': devId
           },
           body: JSON.stringify({
             shareId: SHARE_ID,
@@ -8690,9 +8795,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false, liveCoachModel
             userIssueNote: cleanNote,
             league: SHARE_LEAGUE,
             matchupSummary: SHARE_MATCHUP,
-            deviceHash: devId,
-            sessionToken: sess,
-            unlockKey: savedKey
+            deviceHash: devId
           })
         });
         const data = await res.json();
@@ -8723,31 +8826,24 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false, liveCoachModel
         hdrUnflagBtn.textContent = '⏳ Unflagging...';
       }
       try {
-        let sess = '';
-        let savedKey = '';
         let devId = '';
         try {
-          sess = localStorage.getItem('sspvp_vault_session') || '';
-          savedKey = localStorage.getItem('sspvp_vault_key') || '';
           devId = localStorage.getItem('silphscope_device_id') || 'web_replay_client';
         } catch (_) {}
         const res = await fetch('/v1/dvr/unflag', {
           method: 'POST',
+          credentials: 'include',
           headers: {
             'Content-Type': 'application/json',
             'X-SilphScope-Client-Key': 'ssk_client_v615_telemetry_ingest_9f8a7b6c5d4e3f2a1b0c',
             'X-Trainer-Screen-Name': rawTrainerName,
-            'X-Device-Hash': devId,
-            ...(sess ? { 'X-Vault-Session': sess } : {}),
-            ...(savedKey ? { 'X-SilphScope-Unlock-Key': savedKey } : {})
+            'X-Device-Hash': devId
           },
           body: JSON.stringify({
             shareId: SHARE_ID,
             battleId: SHARE_BATTLE_ID,
             screenName: rawTrainerName,
-            deviceHash: devId,
-            sessionToken: sess,
-            unlockKey: savedKey
+            deviceHash: devId
           })
         });
         const data = await res.json();
@@ -14032,15 +14128,13 @@ function renderVaultDashboardPage(origin, clientIngestKey) {
         return m && m[1] ? decodeURIComponent(m[1]).trim() : '';
       } catch (_) { return ''; }
     }
-    function writeSharedCookies(user, sess) {
+    function writeSharedCookies(user) {
       try {
         const dom = window.location.hostname.endsWith('silphscopepvp.com') ? '; domain=.silphscopepvp.com' : '';
         const sec = window.location.protocol === 'https:' ? '; Secure' : '';
         if (user && user.toLowerCase() !== 'featured') {
-          document.cookie = 'sspvp_vault_user=' + encodeURIComponent(user) + '; path=/; max-age=31536000; SameSite=Lax' + dom + sec;
-        }
-        if (sess) {
-          document.cookie = 'sspvp_vault_session=' + encodeURIComponent(sess) + '; path=/; max-age=31536000; SameSite=Lax' + dom + sec;
+          document.cookie = 'sspvp_vault_user=' + encodeURIComponent(user) + '; path=/; max-age=2592000; SameSite=Lax' + dom + sec;
+          document.cookie = 'sspvp_vault_auth=1; path=/; max-age=2592000; SameSite=Lax' + dom + sec;
         }
       } catch (_) {}
     }
@@ -14111,7 +14205,7 @@ function renderVaultDashboardPage(origin, clientIngestKey) {
       try {
         const dom = window.location.hostname.endsWith('silphscopepvp.com') ? '; domain=.silphscopepvp.com' : '';
         const sec = window.location.protocol === 'https:' ? '; Secure' : '';
-        ['sspvp_vault_user', 'sspvp_vault_session', 'sspvp_theme', 'sspvp_watermark'].forEach((ck) => {
+        ['sspvp_vault_user', 'sspvp_vault_auth', 'sspvp_vault_session', 'sspvp_theme', 'sspvp_watermark'].forEach((ck) => {
           document.cookie = ck + '=; path=/; max-age=0; SameSite=Lax' + dom + sec;
           document.cookie = ck + '=; path=/; max-age=0; SameSite=Lax' + sec;
         });
@@ -14131,15 +14225,12 @@ function renderVaultDashboardPage(origin, clientIngestKey) {
     const params = new URLSearchParams(window.location.search);
     const pathParts = window.location.pathname.split('/').filter(Boolean);
     const pathUser = (pathParts[0] === 'u' || pathParts[0] === 'vault') && pathParts[1] ? decodeURIComponent(pathParts[1]) : '';
-    let sessionToken = (localStorage.getItem('sspvp_vault_session') || readSharedCookie('sspvp_vault_session') || '').trim();
-    if (sessionToken && !localStorage.getItem('sspvp_vault_session')) {
-      try { localStorage.setItem('sspvp_vault_session', sessionToken); } catch (_) {}
-    }
+    let sessionToken = '';
+    const hasAuthCookie = Boolean(readSharedCookie('sspvp_vault_auth') === '1' || readSharedCookie('sspvp_vault_session'));
     const storedVaultUser = (localStorage.getItem('sspvp_vault_user') || '').trim();
     const storedWebUser = (localStorage.getItem('gbl_web_screen_name_v700') || '').trim();
     const cookieVaultUser = readSharedCookie('sspvp_vault_user');
-    const sessionVaultUser = userFromSession(sessionToken);
-    const loggedInUser = [storedVaultUser, storedWebUser, cookieVaultUser, sessionVaultUser].find(
+    const loggedInUser = [storedVaultUser, storedWebUser, cookieVaultUser].find(
       (u) => u && u.toLowerCase() !== 'featured'
     ) || '';
     if (loggedInUser) {
@@ -14147,7 +14238,7 @@ function renderVaultDashboardPage(origin, clientIngestKey) {
         localStorage.setItem('sspvp_vault_user', loggedInUser);
         localStorage.setItem('gbl_web_screen_name_v700', loggedInUser);
       } catch (_) {}
-      if (sessionToken) writeSharedCookies(loggedInUser, sessionToken);
+      if (hasAuthCookie) writeSharedCookies(loggedInUser);
       const ckTheme = readSharedCookie('sspvp_theme');
       const ckWm = readSharedCookie('sspvp_watermark');
       if (ckTheme || ckWm) {
@@ -14157,7 +14248,7 @@ function renderVaultDashboardPage(origin, clientIngestKey) {
       applyVaultTheme(DEFAULT_VAULT_THEME_ID, true, false);
     }
     const savedUser = params.get('user') || pathUser || loggedInUser || '';
-    const savedKey = params.get('key') || localStorage.getItem('sspvp_vault_key') || '';
+    const savedKey = '';
     const savedEmail = params.get('email') || localStorage.getItem('sspvp_vault_email') || '';
     let currentVaultData = null;
     let currentFilter = 'all'; // 'all' | 'starred'
@@ -14189,10 +14280,13 @@ function renderVaultDashboardPage(origin, clientIngestKey) {
     function setCpTierFilter(t) { cpTierFilter = t; cupFilter = 'ALL'; renderReplayGrid(); }
     function setCupFilter(c) { cupFilter = c; renderReplayGrid(); }
 
-    // Clean up any legacy stored GitHub OAuth state from localStorage
+    // Clean up any legacy stored credentials/OAuth state from localStorage
     try {
       localStorage.removeItem('sspvp_github_token');
       localStorage.removeItem('sspvp_pending_gh_device');
+      localStorage.removeItem('sspvp_vault_session');
+      localStorage.removeItem('sspvp_vault_key');
+      localStorage.removeItem('gbl_web_unlock_key_v700');
     } catch (_) {}
 
     document.getElementById('inp-user').value = savedUser;
@@ -14216,8 +14310,10 @@ function renderVaultDashboardPage(origin, clientIngestKey) {
       localStorage.removeItem('sspvp_vault_session');
       localStorage.removeItem('sspvp_vault_user');
       localStorage.removeItem('sspvp_vault_key');
+      localStorage.removeItem('gbl_web_unlock_key_v700');
       localStorage.removeItem('sspvp_pending_gh_device');
       clearSharedCookies();
+      fetch('/v1/auth/logout', { method: 'POST', credentials: 'include' }).catch(() => {});
       applyVaultTheme(DEFAULT_VAULT_THEME_ID, true, false);
       document.getElementById('inp-user').value = 'Featured';
       document.getElementById('inp-key').value = '';
@@ -14243,6 +14339,7 @@ function renderVaultDashboardPage(origin, clientIngestKey) {
       try {
         const res = await fetch('/v1/license/claim/start', {
           method: 'POST',
+          credentials: 'include',
           headers: {
             'Content-Type': 'application/json',
             'X-SilphScope-Client-Key': CLIENT_KEY,
@@ -14267,6 +14364,7 @@ function renderVaultDashboardPage(origin, clientIngestKey) {
         try {
           const res = await fetch('/v1/license/claim/confirm', {
             method: 'POST',
+            credentials: 'include',
             headers: {
               'Content-Type': 'application/json',
               'X-SilphScope-Client-Key': CLIENT_KEY,
@@ -14283,15 +14381,12 @@ function renderVaultDashboardPage(origin, clientIngestKey) {
             alert(data.error || 'Claim verification failed.');
             return;
           }
-          sessionToken = data.sessionToken || '';
-          if (sessionToken) localStorage.setItem('sspvp_vault_session', sessionToken);
           if (data.screenName) {
             document.getElementById('inp-user').value = data.screenName;
             localStorage.setItem('sspvp_vault_user', data.screenName);
             localStorage.setItem('gbl_web_screen_name_v700', data.screenName);
-            writeSharedCookies(data.screenName, sessionToken);
+            writeSharedCookies(data.screenName);
           }
-          if (data.license && data.license.key) localStorage.setItem('sspvp_vault_key', data.license.key);
           localStorage.setItem('sspvp_vault_email', email);
           document.getElementById('inp-claim-code').value = '';
           document.getElementById('owner-login-panel').style.display = 'none';
@@ -14319,10 +14414,11 @@ function renderVaultDashboardPage(origin, clientIngestKey) {
       try {
         const res = await fetch('/v1/auth/login', {
           method: 'POST',
+          credentials: 'include',
           headers: {
             'Content-Type': 'application/json',
             'X-SilphScope-Client-Key': CLIENT_KEY,
-            'X-Trainer-Screen-Name': payload.screenName || 'sportsfan986'
+            'X-Trainer-Screen-Name': payload.screenName || 'trainer'
           },
           body: JSON.stringify(payload)
         });
@@ -14331,15 +14427,13 @@ function renderVaultDashboardPage(origin, clientIngestKey) {
           alert(data.error || 'Authentication failed.');
           return;
         }
-        sessionToken = data.sessionToken || '';
-        if (sessionToken) localStorage.setItem('sspvp_vault_session', sessionToken);
         if (data.screenName) {
           document.getElementById('inp-user').value = data.screenName;
           localStorage.setItem('sspvp_vault_user', data.screenName);
           localStorage.setItem('gbl_web_screen_name_v700', data.screenName);
-          writeSharedCookies(data.screenName, sessionToken);
+          writeSharedCookies(data.screenName);
         }
-        if (payload.unlockKey) localStorage.setItem('sspvp_vault_key', payload.unlockKey);
+        document.getElementById('inp-key').value = '';
         if (payload.claimEmail) localStorage.setItem('sspvp_vault_email', payload.claimEmail);
         document.getElementById('owner-login-panel').style.display = 'none';
         await loadVault();
@@ -14365,22 +14459,18 @@ function renderVaultDashboardPage(origin, clientIngestKey) {
       try {
         const res = await fetch('/v1/auth/set-password', {
           method: 'POST',
+          credentials: 'include',
           headers: {
             'Content-Type': 'application/json',
             'X-SilphScope-Client-Key': CLIENT_KEY,
             'X-Trainer-Screen-Name': user,
-            'X-Vault-Session': sessionToken,
-            'X-SilphScope-Unlock-Key': key
+            ...(key ? { 'X-SilphScope-Unlock-Key': key } : {})
           },
-          body: JSON.stringify({ screenName: user, newPassword, sessionToken, unlockKey: key })
+          body: JSON.stringify({ screenName: user, newPassword, unlockKey: key })
         });
         const data = await res.json();
         if (!res.ok || !data.ok) {
           return alert(data.error || 'Failed to save password.');
-        }
-        if (data.sessionToken) {
-          sessionToken = data.sessionToken;
-          localStorage.setItem('sspvp_vault_session', sessionToken);
         }
         document.getElementById('password-setup-box').style.display = 'none';
         alert('✅ Password saved for @' + user + '! You can now log in anytime with Username + Password.');
@@ -14396,14 +14486,14 @@ function renderVaultDashboardPage(origin, clientIngestKey) {
       try {
         const res = await fetch('/v1/replays/settings', {
           method: 'POST',
+          credentials: 'include',
           headers: {
             'Content-Type': 'application/json',
             'X-SilphScope-Client-Key': CLIENT_KEY,
             'X-Trainer-Screen-Name': user,
-            'X-Vault-Session': sessionToken,
-            'X-SilphScope-Unlock-Key': key
+            ...(key ? { 'X-SilphScope-Unlock-Key': key } : {})
           },
-          body: JSON.stringify({ publicVisibility: newVis, sessionToken, unlockKey: key })
+          body: JSON.stringify({ publicVisibility: newVis, unlockKey: key })
         });
         const data = await res.json();
         if (!res.ok || !data.ok) {
@@ -14514,7 +14604,6 @@ function renderVaultDashboardPage(origin, clientIngestKey) {
           '</div>';
         return;
       }
-      if (key) localStorage.setItem('sspvp_vault_key', key);
       if (email) localStorage.setItem('sspvp_vault_email', email);
 
       const grid = document.getElementById('replays-grid');
@@ -14535,7 +14624,7 @@ function renderVaultDashboardPage(origin, clientIngestKey) {
       }
 
       try {
-        const wantOwnerNow = Boolean(sessionToken || key);
+        const wantOwnerNow = Boolean(readSharedCookie('sspvp_vault_auth') === '1' || readSharedCookie('sspvp_vault_session') || key);
         const canUseDelta =
           cachedVault &&
           Array.isArray(cachedVault.items) &&
@@ -14546,12 +14635,12 @@ function renderVaultDashboardPage(origin, clientIngestKey) {
           : '?user=' + encodeURIComponent(user);
 
         const res = await fetch('/v1/replays/list' + qs, {
+          credentials: 'include',
           headers: {
             'X-SilphScope-Client-Key': CLIENT_KEY,
             'X-Trainer-Screen-Name': user,
-            'X-SilphScope-Unlock-Key': key,
-            'X-Vault-Session': sessionToken,
-            'X-Claim-Email': email
+            ...(key ? { 'X-SilphScope-Unlock-Key': key } : {}),
+            ...(email ? { 'X-Claim-Email': email } : {})
           }
         });
         const data = await res.json();
@@ -14586,16 +14675,13 @@ function renderVaultDashboardPage(origin, clientIngestKey) {
         }
 
         const fullData = Object.assign({}, data, { items: mergedItems, unchanged: false, delta: false });
-        if (fullData.sessionToken) {
-          sessionToken = fullData.sessionToken;
-          localStorage.setItem('sspvp_vault_session', sessionToken);
-        }
+        delete fullData.sessionToken;
 
         const isOwner = Boolean(fullData.isOwner);
         if (isOwner && fullData.screenName && fullData.screenName.toLowerCase() !== 'featured') {
           localStorage.setItem('sspvp_vault_user', fullData.screenName);
           localStorage.setItem('gbl_web_screen_name_v700', fullData.screenName);
-          writeSharedCookies(fullData.screenName, sessionToken);
+          writeSharedCookies(fullData.screenName);
         }
         try {
           localStorage.setItem(cacheKey, JSON.stringify(fullData));
@@ -14735,7 +14821,7 @@ function renderVaultDashboardPage(origin, clientIngestKey) {
         const pubControl = isOwner
           ? '<button onclick="toggleVideoPublic(\\'' + safeBattleIdJs + '\\', ' + (!isPub) + ')" style="padding:7px 10px;font-size:12px;border-color:' + (isPub ? 'var(--accent)' : 'var(--border)') + ';color:' + (isPub ? 'var(--accent)' : 'var(--muted)') + ';background:' + (isPub ? 'rgba(var(--accent-rgb),0.14)' : 'var(--card-alt)') + '" title="' + (isOverriddenPublic ? 'Per-video setting is Private (currently overridden because Vault Visibility is set to All Videos Shared)' : 'Toggle whether this video is Public or Private (Default: Private)') + '">' + (isPub ? '🌐 Public' : (isOverriddenPublic ? '🔒 Private (All)' : '🔒 Private')) + '</button>'
           : '<button disabled style="padding:7px 10px;font-size:12px;opacity:0.85;cursor:default;border-color:' + (isPub || isOverriddenPublic ? 'var(--accent)' : 'var(--border)') + ';color:' + (isPub || isOverriddenPublic ? 'var(--accent)' : 'var(--text-dim)') + ';background:' + (isPub || isOverriddenPublic ? 'rgba(var(--accent-rgb),0.14)' : 'var(--card-alt)') + '">' + (isPub ? '🌐 Public' : (isOverriddenPublic ? '🌐 Shared (All)' : '🔒 Private')) + '</button>';
-        const isAdminOwner = isOwner && String(currentVaultData.screenName || '').toLowerCase() === 'sportsfan986';
+        const isAdminOwner = Boolean(isOwner && currentVaultData.isFounder);
         const featControl = isAdminOwner
           ? '<button onclick="promoteToFeatured(\\'' + safeShareIdJs + '\\')" style="padding:7px 10px;font-size:12px;border-color:' + (item.featuredShareId ? 'var(--amber)' : 'var(--accent)') + ';color:' + (item.featuredShareId ? 'var(--amber)' : 'var(--accent)') + ';background:' + (item.featuredShareId ? 'rgba(var(--amber-rgb),0.18)' : 'rgba(var(--accent-rgb),0.14)') + '" title="Clone this battle into persistent @Featured Official Showcase storage">' + (item.featuredShareId ? '🌟 Featured (' + esc(item.featuredShareId) + ')' : '🌟 Promote to Featured') + '</button>'
           : '';
@@ -14786,19 +14872,18 @@ function renderVaultDashboardPage(origin, clientIngestKey) {
       try {
         const res = await fetch('/v1/replays/feature', {
           method: 'POST',
+          credentials: 'include',
           headers: {
             'Content-Type': 'application/json',
             'X-SilphScope-Client-Key': CLIENT_KEY,
             'X-Trainer-Screen-Name': user,
-            'X-SilphScope-Unlock-Key': key,
-            'X-Vault-Session': sessionToken
+            ...(key ? { 'X-SilphScope-Unlock-Key': key } : {})
           },
           body: JSON.stringify({
             shareId,
             highlightSec: Number(highlightStr) || 0,
             badgeLabel,
-            unlockKey: key,
-            sessionToken
+            unlockKey: key
           })
         });
         const data = await res.json();
@@ -14818,15 +14903,15 @@ function renderVaultDashboardPage(origin, clientIngestKey) {
       const email = document.getElementById('inp-email').value.trim();
       const res = await fetch('/v1/replays/pin', {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           'X-SilphScope-Client-Key': CLIENT_KEY,
           'X-Trainer-Screen-Name': user,
-          'X-SilphScope-Unlock-Key': key,
-          'X-Vault-Session': sessionToken,
-          'X-Claim-Email': email
+          ...(key ? { 'X-SilphScope-Unlock-Key': key } : {}),
+          ...(email ? { 'X-Claim-Email': email } : {})
         },
-        body: JSON.stringify({ battleId, isPinned: nextPinned, unlockKey: key, sessionToken, claimEmail: email })
+        body: JSON.stringify({ battleId, isPinned: nextPinned, unlockKey: key, claimEmail: email })
       });
       const data = await res.json();
       if (!res.ok || !data.ok) {
@@ -14841,15 +14926,15 @@ function renderVaultDashboardPage(origin, clientIngestKey) {
       const email = document.getElementById('inp-email').value.trim();
       const res = await fetch('/v1/replays/pin', {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           'X-SilphScope-Client-Key': CLIENT_KEY,
           'X-Trainer-Screen-Name': user,
-          'X-SilphScope-Unlock-Key': key,
-          'X-Vault-Session': sessionToken,
-          'X-Claim-Email': email
+          ...(key ? { 'X-SilphScope-Unlock-Key': key } : {}),
+          ...(email ? { 'X-Claim-Email': email } : {})
         },
-        body: JSON.stringify({ battleId, isPublic: nextPublic, unlockKey: key, sessionToken, claimEmail: email })
+        body: JSON.stringify({ battleId, isPublic: nextPublic, unlockKey: key, claimEmail: email })
       });
       const data = await res.json();
       if (!res.ok || !data.ok) {
@@ -14882,19 +14967,18 @@ function renderVaultDashboardPage(origin, clientIngestKey) {
       try {
         const res = await fetch('/v1/replays/delete?battleId=' + encodeURIComponent(battleId || '') + '&shareId=' + encodeURIComponent(shareId || ''), {
           method: 'POST',
+          credentials: 'include',
           headers: {
             'Content-Type': 'application/json',
             'X-SilphScope-Client-Key': CLIENT_KEY,
             'X-Trainer-Screen-Name': user,
-            'X-SilphScope-Unlock-Key': key,
-            'X-Vault-Session': sessionToken,
-            'X-Claim-Email': email
+            ...(key ? { 'X-SilphScope-Unlock-Key': key } : {}),
+            ...(email ? { 'X-Claim-Email': email } : {})
           },
           body: JSON.stringify({
             battleId,
             shareId,
             unlockKey: key,
-            sessionToken,
             claimEmail: email
           })
         });
@@ -14929,13 +15013,13 @@ function renderVaultDashboardPage(origin, clientIngestKey) {
         try { devId = localStorage.getItem('silphscope_device_id') || 'web_vault_client'; } catch (_) {}
         const res = await fetch('/v1/dvr/flag', {
           method: 'POST',
+          credentials: 'include',
           headers: {
             'Content-Type': 'application/json',
             'X-SilphScope-Client-Key': CLIENT_KEY,
             'X-Trainer-Screen-Name': user,
-            'X-SilphScope-Unlock-Key': key,
-            'X-Vault-Session': sessionToken,
-            'X-Claim-Email': email,
+            ...(key ? { 'X-SilphScope-Unlock-Key': key } : {}),
+            ...(email ? { 'X-Claim-Email': email } : {}),
             'X-Device-Hash': devId
           },
           body: JSON.stringify({
@@ -14946,7 +15030,6 @@ function renderVaultDashboardPage(origin, clientIngestKey) {
             league: league || 'GBL',
             matchupSummary: matchupSummary || '',
             unlockKey: key,
-            sessionToken,
             claimEmail: email,
             deviceHash: devId
           })
@@ -14971,13 +15054,13 @@ function renderVaultDashboardPage(origin, clientIngestKey) {
         try { devId = localStorage.getItem('silphscope_device_id') || 'web_vault_client'; } catch (_) {}
         const res = await fetch('/v1/dvr/unflag', {
           method: 'POST',
+          credentials: 'include',
           headers: {
             'Content-Type': 'application/json',
             'X-SilphScope-Client-Key': CLIENT_KEY,
             'X-Trainer-Screen-Name': user,
-            'X-SilphScope-Unlock-Key': key,
-            'X-Vault-Session': sessionToken,
-            'X-Claim-Email': email,
+            ...(key ? { 'X-SilphScope-Unlock-Key': key } : {}),
+            ...(email ? { 'X-Claim-Email': email } : {}),
             'X-Device-Hash': devId
           },
           body: JSON.stringify({
@@ -14985,7 +15068,6 @@ function renderVaultDashboardPage(origin, clientIngestKey) {
             shareId,
             screenName: user,
             unlockKey: key,
-            sessionToken,
             claimEmail: email,
             deviceHash: devId
           })
@@ -15002,8 +15084,8 @@ function renderVaultDashboardPage(origin, clientIngestKey) {
 
     function openFullScreenReplay(shareId, startSec) {
       if (!shareId) return;
-      if (sessionToken) {
-        writeSharedCookies((currentVaultData && currentVaultData.screenName) || loggedInUser || savedUser, sessionToken);
+      if (readSharedCookie('sspvp_vault_auth') === '1' || readSharedCookie('sspvp_vault_session')) {
+        writeSharedCookies((currentVaultData && currentVaultData.screenName) || loggedInUser || savedUser);
       }
       let modal = document.getElementById('vault-fs-replay-modal');
       if (!modal) {
@@ -15529,7 +15611,11 @@ function renderDownloadLandingPage(origin, releaseInfo, apkDownloadUrl) {
         if (c === 'sylveon_light') return 'sylveon_pink';
         return DL_THEMES[c] ? c : DEFAULT_ID;
       }
-      const hasSignedCookie = Boolean(readCk('sspvp_vault_session') || readCk('sspvp_vault_user'));
+      const hasSignedCookie = Boolean(
+        readCk('sspvp_vault_auth') === '1' ||
+        readCk('sspvp_vault_session') ||
+        readCk('sspvp_vault_user')
+      );
       const tid = hasSignedCookie ? normId(readCk('sspvp_theme')) : DEFAULT_ID;
       const wmRaw = hasSignedCookie ? readCk('sspvp_watermark') : '';
       const wmOn = !(hasSignedCookie && (wmRaw === '0' || wmRaw.toLowerCase() === 'false'));
@@ -16056,19 +16142,25 @@ self.addEventListener('fetch', (e) => {
 
     // 0-claim. Stripe Checkout Session Claim Page (`GET /claim?session_id=cs_...`)
     if (isGetOrHead && path === '/claim') {
+      const claimNonce = generateSecureSaltHex(16);
+      const claimCsp = STRICT_SPA_CSP_HEADER.replace(
+        "script-src 'self';",
+        `script-src 'self' 'nonce-${claimNonce}';`
+      );
       const claimHeaders = buildSecurityHeaders(
         {
           'Content-Type': 'text/html; charset=utf-8',
           'Cache-Control': 'no-store, no-cache, must-revalidate',
           Pragma: 'no-cache',
           'Referrer-Policy': 'no-referrer',
+          'Content-Security-Policy': claimCsp,
         },
         true
       );
       const sessionId = String(url.searchParams.get('session_id') || '').trim();
       if (!/^cs_(live|test)_[A-Za-z0-9]{10,200}$/.test(sessionId)) {
         return new Response(
-          request.method === 'HEAD' ? null : renderStripeClaimPage({ state: 'invalid' }),
+          request.method === 'HEAD' ? null : renderStripeClaimPage({ state: 'invalid', nonce: claimNonce }),
           { status: 400, headers: claimHeaders }
         );
       }
@@ -16081,7 +16173,7 @@ self.addEventListener('fetch', (e) => {
       );
       if (!rl.allowed) {
         return new Response(
-          request.method === 'HEAD' ? null : renderStripeClaimPage({ state: 'rate_limited' }),
+          request.method === 'HEAD' ? null : renderStripeClaimPage({ state: 'rate_limited', nonce: claimNonce }),
           { status: 429, headers: claimHeaders }
         );
       }
@@ -16106,6 +16198,7 @@ self.addEventListener('fetch', (e) => {
                 state: attempt < 20 ? 'pending' : 'timeout',
                 sessionId,
                 nextAttempt: attempt + 1,
+                nonce: claimNonce,
               }),
           { status: 200, headers: claimHeaders }
         );
@@ -16113,7 +16206,7 @@ self.addEventListener('fetch', (e) => {
       const lic = await loadLicenseByKey(env.TELEMETRY_KV, mappedKey);
       if (!lic || lic.revoked) {
         return new Response(
-          request.method === 'HEAD' ? null : renderStripeClaimPage({ state: 'not_found' }),
+          request.method === 'HEAD' ? null : renderStripeClaimPage({ state: 'not_found', nonce: claimNonce }),
           { status: 404, headers: claimHeaders }
         );
       }
@@ -16122,7 +16215,7 @@ self.addEventListener('fetch', (e) => {
         ctx.waitUntil(saveLicenseRecord(env.TELEMETRY_KV, lic));
       }
       return new Response(
-        request.method === 'HEAD' ? null : renderStripeClaimPage({ state: 'ready', lic, sessionId }),
+        request.method === 'HEAD' ? null : renderStripeClaimPage({ state: 'ready', lic, sessionId, nonce: claimNonce }),
         { status: 200, headers: claimHeaders }
       );
     }
@@ -16189,7 +16282,12 @@ self.addEventListener('fetch', (e) => {
       respHeaders.set('Access-Control-Allow-Origin', resolveAllowedCorsOrigin(request, true));
       respHeaders.set('Vary', 'Origin');
       const secHeaders = buildSecurityHeaders(
-        isHtmlRoute ? { 'Cache-Control': 'no-cache, must-revalidate' } : {},
+        isHtmlRoute
+          ? {
+              'Cache-Control': 'no-cache, must-revalidate',
+              'Content-Security-Policy': STRICT_SPA_CSP_HEADER,
+            }
+          : {},
         isHtmlRoute
       );
       for (const [hk, hv] of Object.entries(secHeaders)) {
@@ -16252,14 +16350,13 @@ self.addEventListener('fetch', (e) => {
       if (!auth.ok) return jsonResponse({ ok: false, error: auth.error }, auth.status);
       const { screenName } = auth;
 
-      const rl = await checkAndIncrementRateLimit(
-        env.TELEMETRY_KV,
-        'telemetry',
+      const memRl = checkMemoryRateLimit(
+        'telemetry_mem',
         `${getClientIp(request)}_${screenName}`,
         60,
         600
       );
-      if (!rl.allowed) {
+      if (!memRl.allowed) {
         return jsonResponse({ ok: false, error: 'Rate limit exceeded for telemetry ingest.' }, 429);
       }
 
@@ -16287,6 +16384,55 @@ self.addEventListener('fetch', (e) => {
       const appVersion = String(body.appVersion || 'unknown').slice(0, 32);
       const versionCode = Number(body.versionCode) || 0;
       const deviceId = sanitizeId(body.deviceId || 'unknown');
+
+      const callerDevHash = String(
+        body.deviceHash || body.deviceId || request.headers.get('X-Device-Hash') || ''
+      ).trim();
+      const regChk = env.TELEMETRY_KV
+        ? await checkScreenNameRegistration(env.TELEMETRY_KV, screenName, callerDevHash, '')
+        : { available: true, ownedByCaller: false, record: null };
+      const isTrustedTelemetrySender = Boolean(
+        auth.isValidDeviceToken || regChk.ownedByCaller || !regChk.record
+      );
+
+      let dailyTuningConfig = null;
+      if (env.TELEMETRY_KV) {
+        try {
+          const rawCfg = await env.TELEMETRY_KV.get('daily_tuning_config/latest');
+          if (rawCfg) {
+            dailyTuningConfig = JSON.parse(rawCfg);
+          }
+        } catch (_) {}
+      }
+
+      if (!isTrustedTelemetrySender) {
+        const qRl = checkMemoryRateLimit('telemetry_quarantine', getClientIp(request), 6, 600);
+        if (!qRl.allowed) {
+          return jsonResponse({ ok: false, error: 'Rate limit exceeded for telemetry ingest.' }, 429);
+        }
+        const quarantineKey = `quarantine/batches/${dateFolder}/${batchId}.jsonl`;
+        await store.put(quarantineKey, jsonlPayload + '\n', {
+          contentType: 'application/x-ndjson',
+          metadata: {
+            screenName,
+            deviceId,
+            appVersion,
+            versionCode: String(versionCode),
+            recordCount: String(recordCount),
+            uploadedAt: now.toISOString(),
+            quarantined: 'true',
+          },
+        });
+        return jsonResponse({
+          ok: true,
+          screenName,
+          batchId,
+          key: quarantineKey,
+          recordCount,
+          quarantined: true,
+          dailyTuningConfig,
+        });
+      }
 
       const batchKey = `batches/${dateFolder}/${batchId}.jsonl`;
       const userBatchKey = `users/${screenName}/batches/${batchId}.jsonl`;
@@ -16345,16 +16491,6 @@ self.addEventListener('fetch', (e) => {
           });
         })()
       );
-
-      let dailyTuningConfig = null;
-      if (env.TELEMETRY_KV) {
-        try {
-          const rawCfg = await env.TELEMETRY_KV.get('daily_tuning_config/latest');
-          if (rawCfg) {
-            dailyTuningConfig = JSON.parse(rawCfg);
-          }
-        } catch (_) {}
-      }
 
       return jsonResponse({
         ok: true,
@@ -16463,14 +16599,13 @@ self.addEventListener('fetch', (e) => {
       if (!auth.ok) return jsonResponse({ ok: false, error: auth.error }, auth.status);
       const { screenName } = auth;
 
-      const rl = await checkAndIncrementRateLimit(
-        env.TELEMETRY_KV,
-        'settings_changes',
+      const memRl = checkMemoryRateLimit(
+        'settings_changes_mem',
         `${getClientIp(request)}_${screenName}`,
         30,
         600
       );
-      if (!rl.allowed) {
+      if (!memRl.allowed) {
         return jsonResponse({ ok: false, error: 'Rate limit exceeded.' }, 429);
       }
 
@@ -16490,7 +16625,33 @@ self.addEventListener('fetch', (e) => {
       }
 
       const now = new Date();
-      const key = `users/${screenName}/settings_changes/${now.toISOString().replace(/[:.]/g, '-')}.jsonl`;
+      const stamp = now.toISOString().replace(/[:.]/g, '-');
+      const callerDevHash = String(
+        body.deviceHash || body.deviceId || request.headers.get('X-Device-Hash') || ''
+      ).trim();
+      const regChk = env.TELEMETRY_KV
+        ? await checkScreenNameRegistration(env.TELEMETRY_KV, screenName, callerDevHash, '')
+        : { available: true, ownedByCaller: false, record: null };
+      const isQuarantined = Boolean(regChk.record && !regChk.ownedByCaller && !auth.isValidDeviceToken);
+      if (isQuarantined) {
+        const qRl = checkMemoryRateLimit('settings_quarantine', getClientIp(request), 5, 600);
+        if (!qRl.allowed) {
+          return jsonResponse({ ok: false, error: 'Rate limit exceeded.' }, 429);
+        }
+        const quarantineKey = `quarantine/settings_changes/${screenName}/${stamp}.jsonl`;
+        await store.put(quarantineKey, jsonlPayload + '\n', {
+          contentType: 'application/x-ndjson',
+          metadata: {
+            screenName,
+            appVersion: String(body.appVersion || 'unknown').slice(0, 32),
+            uploadedAt: now.toISOString(),
+            quarantined: 'true',
+          },
+        });
+        return jsonResponse({ ok: true, screenName, key: quarantineKey, quarantined: true });
+      }
+
+      const key = `users/${screenName}/settings_changes/${stamp}.jsonl`;
       await store.put(key, jsonlPayload + '\n', {
         contentType: 'application/x-ndjson',
         metadata: {
@@ -16905,12 +17066,12 @@ self.addEventListener('fetch', (e) => {
         } catch (_) {}
       }
 
-      let screenName = sanitizeScreenName(
-        body.screenName ||
-          auth.screenName ||
-          (lookupItem && lookupItem.screenName) ||
-          ''
-      );
+      const rawBodyScreen = String(body.screenName || '').trim();
+      const preferredFlagScreen =
+        rawBodyScreen && rawBodyScreen.toLowerCase() !== 'trainer'
+          ? rawBodyScreen
+          : (lookupItem && lookupItem.screenName) || auth.screenName || rawBodyScreen || '';
+      let screenName = sanitizeScreenName(preferredFlagScreen);
       if (!screenName) {
         return jsonResponse({ ok: false, error: 'Valid screenName is required.' }, 400, request, true);
       }
@@ -17209,12 +17370,12 @@ self.addEventListener('fetch', (e) => {
         } catch (_) {}
       }
 
-      let screenName = sanitizeScreenName(
-        body.screenName ||
-          auth.screenName ||
-          (lookupItem && lookupItem.screenName) ||
-          ''
-      );
+      const rawBodyScreen = String(body.screenName || '').trim();
+      const preferredFlagScreen =
+        rawBodyScreen && rawBodyScreen.toLowerCase() !== 'trainer'
+          ? rawBodyScreen
+          : (lookupItem && lookupItem.screenName) || auth.screenName || rawBodyScreen || '';
+      let screenName = sanitizeScreenName(preferredFlagScreen);
       if (!screenName) {
         return jsonResponse({ ok: false, error: 'Valid screenName is required.' }, 400, request, true);
       }
@@ -17858,14 +18019,7 @@ self.addEventListener('fetch', (e) => {
         true
       );
       if (resolvedUser && sessionToken) {
-        claimResp.headers.append(
-          'Set-Cookie',
-          `sspvp_vault_user=${encodeURIComponent(resolvedUser)}; Domain=.silphscopepvp.com; Path=/; Max-Age=31536000; SameSite=Lax; Secure`
-        );
-        claimResp.headers.append(
-          'Set-Cookie',
-          `sspvp_vault_session=${encodeURIComponent(sessionToken)}; Domain=.silphscopepvp.com; Path=/; Max-Age=31536000; SameSite=Lax; Secure`
-        );
+        appendVaultAuthCookies(claimResp, resolvedUser, sessionToken);
       }
       return claimResp;
     }
@@ -18760,7 +18914,7 @@ self.addEventListener('fetch', (e) => {
               ownerAuth.error ||
               'Authentication failed. Check your Username + Token, Password, or GitHub account.',
           },
-          403,
+          ownerAuth.status || 403,
           request,
           true
         );
@@ -18794,16 +18948,15 @@ self.addEventListener('fetch', (e) => {
         true
       );
       if (resolvedName && ownerAuth.sessionToken) {
-        loginResp.headers.append(
-          'Set-Cookie',
-          `sspvp_vault_user=${encodeURIComponent(resolvedName)}; Domain=.silphscopepvp.com; Path=/; Max-Age=31536000; SameSite=Lax; Secure`
-        );
-        loginResp.headers.append(
-          'Set-Cookie',
-          `sspvp_vault_session=${encodeURIComponent(ownerAuth.sessionToken)}; Domain=.silphscopepvp.com; Path=/; Max-Age=31536000; SameSite=Lax; Secure`
-        );
+        appendVaultAuthCookies(loginResp, resolvedName, ownerAuth.sessionToken);
       }
       return loginResp;
+    }
+
+    // 7b-1b. Vault Logout (Clears HttpOnly Session Cookie) (`POST /v1/auth/logout`)
+    if (request.method === 'POST' && path === '/v1/auth/logout') {
+      const logoutResp = jsonResponse({ ok: true }, 200, request, true);
+      return clearVaultAuthCookies(logoutResp);
     }
 
     // 7b-2. Lightweight Session & Key Tier Verification (`POST /v1/auth/session-check`)
@@ -18891,14 +19044,7 @@ self.addEventListener('fetch', (e) => {
         true
       );
       if (resolvedName && activeTok) {
-        checkResp.headers.append(
-          'Set-Cookie',
-          `sspvp_vault_user=${encodeURIComponent(resolvedName)}; Domain=.silphscopepvp.com; Path=/; Max-Age=31536000; SameSite=Lax; Secure`
-        );
-        checkResp.headers.append(
-          'Set-Cookie',
-          `sspvp_vault_session=${encodeURIComponent(activeTok)}; Domain=.silphscopepvp.com; Path=/; Max-Age=31536000; SameSite=Lax; Secure`
-        );
+        appendVaultAuthCookies(checkResp, resolvedName, activeTok);
       }
       return checkResp;
     }
@@ -19037,14 +19183,7 @@ self.addEventListener('fetch', (e) => {
         request,
         true
       );
-      setPwResp.headers.append(
-        'Set-Cookie',
-        `sspvp_vault_user=${encodeURIComponent(targetName)}; Domain=.silphscopepvp.com; Path=/; Max-Age=31536000; SameSite=Lax; Secure`
-      );
-      setPwResp.headers.append(
-        'Set-Cookie',
-        `sspvp_vault_session=${encodeURIComponent(sessionToken)}; Domain=.silphscopepvp.com; Path=/; Max-Age=31536000; SameSite=Lax; Secure`
-      );
+      appendVaultAuthCookies(setPwResp, targetName, sessionToken);
       return setPwResp;
     }
 
@@ -19220,7 +19359,7 @@ self.addEventListener('fetch', (e) => {
             : '';
 
         const licInfo = syncAuth.licenseInfo || { ...TIER_PRESETS.free, active: false };
-        return jsonResponse(
+        const syncResp = jsonResponse(
           {
             ok: true,
             screenName: resolvedName,
@@ -19268,6 +19407,10 @@ self.addEventListener('fetch', (e) => {
           request,
           true
         );
+        if (resolvedName && syncAuth.sessionToken) {
+          appendVaultAuthCookies(syncResp, resolvedName, syncAuth.sessionToken);
+        }
+        return syncResp;
       } catch (err) {
         console.error('D1 /v1/sync/vault error:', err);
         return jsonResponse(
@@ -19409,14 +19552,7 @@ self.addEventListener('fetch', (e) => {
             const cachedPayload = JSON.parse(cachedDoneRaw);
             const cachedResp = jsonResponse(cachedPayload, 200, request, true);
             if (cachedPayload.screenName && cachedPayload.sessionToken) {
-              cachedResp.headers.append(
-                'Set-Cookie',
-                `sspvp_vault_user=${encodeURIComponent(cachedPayload.screenName)}; Domain=.silphscopepvp.com; Path=/; Max-Age=31536000; SameSite=Lax; Secure`
-              );
-              cachedResp.headers.append(
-                'Set-Cookie',
-                `sspvp_vault_session=${encodeURIComponent(cachedPayload.sessionToken)}; Domain=.silphscopepvp.com; Path=/; Max-Age=31536000; SameSite=Lax; Secure`
-              );
+              appendVaultAuthCookies(cachedResp, cachedPayload.screenName, cachedPayload.sessionToken);
             }
             return cachedResp;
           }
@@ -19635,14 +19771,7 @@ self.addEventListener('fetch', (e) => {
         }
         const ghPollResp = jsonResponse(authorizedPayload, 200, request, true);
         if (ownerAuth.screenName && ownerAuth.sessionToken) {
-          ghPollResp.headers.append(
-            'Set-Cookie',
-            `sspvp_vault_user=${encodeURIComponent(ownerAuth.screenName)}; Domain=.silphscopepvp.com; Path=/; Max-Age=31536000; SameSite=Lax; Secure`
-          );
-          ghPollResp.headers.append(
-            'Set-Cookie',
-            `sspvp_vault_session=${encodeURIComponent(ownerAuth.sessionToken)}; Domain=.silphscopepvp.com; Path=/; Max-Age=31536000; SameSite=Lax; Secure`
-          );
+          appendVaultAuthCookies(ghPollResp, ownerAuth.screenName, ownerAuth.sessionToken);
         }
         return ghPollResp;
       } catch (e) {
@@ -19876,6 +20005,7 @@ self.addEventListener('fetch', (e) => {
           showThemeWatermark,
           ok: true,
           isOwner: true,
+          isFounder: isFounderAuthOrLicense(authRec, licenseInfo),
           canStar: true,
           screenName: resolvedName,
           sessionToken: ownerAuth.sessionToken,
@@ -19898,14 +20028,7 @@ self.addEventListener('fetch', (e) => {
 
         const withOwnerSessionCookies = (resp) => {
           if (resolvedName && ownerAuth.sessionToken) {
-            resp.headers.append(
-              'Set-Cookie',
-              `sspvp_vault_user=${encodeURIComponent(resolvedName)}; Domain=.silphscopepvp.com; Path=/; Max-Age=31536000; SameSite=Lax; Secure`
-            );
-            resp.headers.append(
-              'Set-Cookie',
-              `sspvp_vault_session=${encodeURIComponent(ownerAuth.sessionToken)}; Domain=.silphscopepvp.com; Path=/; Max-Age=31536000; SameSite=Lax; Secure`
-            );
+            appendVaultAuthCookies(resp, resolvedName, ownerAuth.sessionToken);
           }
           return resp;
         };
@@ -20196,12 +20319,15 @@ self.addEventListener('fetch', (e) => {
           screenName,
           body
         );
+        const ownerAuthRec = ownerAuth.isOwner
+          ? ownerAuth.authRecord || (await loadUserAuthRecord(env.TELEMETRY_KV, ownerAuth.screenName || screenName))
+          : null;
         if (
           !ownerAuth.isOwner ||
-          String(ownerAuth.screenName || screenName || '').toLowerCase() !== 'sportsfan986'
+          !isFounderAuthOrLicense(ownerAuthRec, ownerAuth.licenseInfo)
         ) {
           return jsonResponse(
-            { ok: false, error: 'Only the official showcase admin (@sportsfan986) can promote featured replays.' },
+            { ok: false, error: 'Only the official showcase admin can promote featured replays.' },
             403,
             request,
             true
@@ -20282,8 +20408,9 @@ self.addEventListener('fetch', (e) => {
           return jsonResponse({ ok: false, error: 'Owner authentication required.' }, 403, request, true);
         }
         resolvedOwner = ownerAuth.screenName || reqUser;
+        const ownerAuthRec = ownerAuth.authRecord || (await loadUserAuthRecord(env.TELEMETRY_KV, resolvedOwner));
         const isOwnerMatch =
-          resolvedOwner.toLowerCase() === 'sportsfan986' ||
+          isFounderAuthOrLicense(ownerAuthRec, ownerAuth.licenseInfo) ||
           (shareInfo.screenName && resolvedOwner.toLowerCase() === String(shareInfo.screenName).toLowerCase());
         if (!isOwnerMatch) {
           return jsonResponse({ ok: false, error: 'Only the replay owner can mint a Coach Review Link.' }, 403, request, true);
@@ -20338,8 +20465,9 @@ self.addEventListener('fetch', (e) => {
         );
         if (ownerAuth.isOwner) {
           ownerScreen = ownerAuth.screenName || '';
+          const ownerAuthRec = ownerAuth.authRecord || (await loadUserAuthRecord(env.TELEMETRY_KV, ownerScreen));
           isOwner =
-            ownerScreen.toLowerCase() === 'sportsfan986' ||
+            isFounderAuthOrLicense(ownerAuthRec, ownerAuth.licenseInfo) ||
             (shareInfo.screenName && ownerScreen.toLowerCase() === String(shareInfo.screenName).toLowerCase());
         }
       } catch (_) {}
@@ -20426,7 +20554,10 @@ self.addEventListener('fetch', (e) => {
         return jsonResponse({ ok: false, error: 'Owner authentication required.' }, 403, request, true);
       }
       const resolvedOwner = ownerAuth.screenName || reqUser || 'Trainer';
-      if (!isAdminBearer && resolvedOwner.toLowerCase() !== 'sportsfan986') {
+      const ownerAuthRec = !isAdminBearer
+        ? ownerAuth.authRecord || (await loadUserAuthRecord(env.TELEMETRY_KV, resolvedOwner))
+        : null;
+      if (!isAdminBearer && !isFounderAuthOrLicense(ownerAuthRec, ownerAuth.licenseInfo)) {
         const tierSum = await resolveUserPaidTierSummary(env.TELEMETRY_KV, resolvedOwner);
         if (String(tierSum?.tier || '').toLowerCase() !== 'vip') {
           return jsonResponse({ ok: false, error: '5-Battle Set Highlight Reels require VIP / Coach tier.' }, 403, request, true);
@@ -20870,8 +21001,9 @@ self.addEventListener('fetch', (e) => {
           const vVer = await verifyVaultSessionToken(env, sessTok, env.TELEMETRY_KV);
           if (vVer && vVer.valid && vVer.screenName) {
             shareInfo.viewerTier = await resolveVerifiedSessionTier(env.TELEMETRY_KV, vVer);
+            const viewerAuthRec = await loadUserAuthRecord(env.TELEMETRY_KV, vVer.screenName);
             if (
-              vVer.screenName.toLowerCase() === 'sportsfan986' ||
+              isFounderAuthOrLicense(viewerAuthRec) ||
               (shareInfo.screenName && vVer.screenName.toLowerCase() === String(shareInfo.screenName).toLowerCase())
             ) {
               shareInfo.isReplayOwner = true;
@@ -20944,6 +21076,32 @@ self.addEventListener('fetch', (e) => {
           return jsonResponse({ ok: false, error: 'Invalid JSON body' }, 400);
         }
         const action = String(body.action || 'create').toLowerCase();
+
+        if (action === 'set-founder') {
+          const targetUser = sanitizeScreenName(body.screenName || '');
+          if (!targetUser) {
+            return jsonResponse({ ok: false, error: 'Valid screenName is required.' }, 400);
+          }
+          const isFounder = body.isFounder !== false;
+          const authRec = (await loadUserAuthRecord(env.TELEMETRY_KV, targetUser)) || {
+            screenName: targetUser,
+            sessionEpoch: 1,
+          };
+          authRec.isFounder = isFounder;
+          await saveUserAuthRecord(env.TELEMETRY_KV, targetUser, authRec);
+          const mappedKey =
+            (await env.TELEMETRY_KV.get(`user_license/${targetUser}`, { type: 'text' })) ||
+            (await env.TELEMETRY_KV.get(`user_license/${targetUser.toLowerCase()}`, { type: 'text' })) ||
+            '';
+          if (mappedKey) {
+            const lic = await loadLicenseByKey(env.TELEMETRY_KV, mappedKey);
+            if (lic) {
+              lic.isFounder = isFounder;
+              await saveLicenseRecord(env.TELEMETRY_KV, lic);
+            }
+          }
+          return jsonResponse({ ok: true, screenName: targetUser, isFounder });
+        }
 
         if (action === 'create') {
           const rawTier = String(body.tier || '').toLowerCase();

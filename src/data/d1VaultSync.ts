@@ -175,6 +175,7 @@ export async function executeUnifiedD1VaultSync(
     try {
       const loginResp = await fetch('https://api.silphscopepvp.com/v1/auth/login', {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           'X-SilphScope-Client-Key': CLIENT_INGEST_KEY_PUBLIC,
@@ -190,7 +191,6 @@ export async function executeUnifiedD1VaultSync(
       if (loginResp.ok && loginJson?.ok && loginJson.sessionToken) {
         activeSession = String(loginJson.sessionToken);
         try {
-          localStorage.setItem('sspvp_vault_session', activeSession);
           localStorage.setItem('sspvp_vault_user', loginJson.screenName || cleanName);
           localStorage.setItem('gbl_web_screen_name_v700', loginJson.screenName || cleanName);
           localStorage.setItem('gbl_d1_vault_has_pw_v1', '1');
@@ -489,6 +489,7 @@ export async function executeUnifiedD1VaultSync(
   const postSync = async (cursorToUse: number, includeWrites: boolean) => {
     const syncRes = await fetch('https://api.silphscopepvp.com/v1/sync/vault', {
       method: 'POST',
+      credentials: 'include',
       headers,
       body: JSON.stringify({
         screenName: cleanName,
@@ -685,6 +686,7 @@ export async function executeUnifiedD1VaultSync(
     try {
       const followRes = await fetch('https://api.silphscopepvp.com/v1/sync/vault', {
         method: 'POST',
+        credentials: 'include',
         headers,
         body: JSON.stringify({
           screenName: cleanName,
