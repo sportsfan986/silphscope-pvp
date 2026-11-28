@@ -148,7 +148,6 @@ import {
   getStoredGoBattleLogSnapshotsWeb
 } from './data/gblData';
 import { PokemonSprite } from './components/PokemonSprite';
-import { EloTiltDashboard } from './components/EloTiltDashboard';
 import { MegaMetaText } from './components/MegaBadge';
 import {
   type CoachModelStatusInfo,
@@ -203,14 +202,8 @@ import {
   normalizeAppThemeId,
   renderThemeWatermarkSvg
 } from './components/AppThemeAndModels';
-import { MetaTab } from './components/MetaTab';
-import { IvLabTab } from './components/IvLabTab';
 import { IvTripletInput } from './components/IvTripletInput';
 import { MoveAutocompleteInput } from './components/MoveAutocompleteInput';
-import { HelpTab } from './components/HelpTab';
-import { MathValidatorTab } from './components/MathValidatorTab';
-import { TrashBinModals } from './components/TrashBinModals';
-import { DocumentationModals } from './components/DocumentationModals';
 import { TeamSyncConflictModal } from './components/TeamSyncConflictModal';
 import {
   applyTeamSyncConflictResolutions,
@@ -228,7 +221,26 @@ import {
   type TeamDeltaResolutionChoice,
   type TeamSyncDeltaConflict
 } from './data/teamSyncReconciler';
-import { MarketingWebsite, type MarketingSubpage } from './components/MarketingWebsite';
+import type { MarketingSubpage } from './components/MarketingWebsite';
+
+const MarketingWebsite = React.lazy(() =>
+  import('./components/MarketingWebsite').then((m) => ({ default: m.MarketingWebsite }))
+);
+const EloTiltDashboard = React.lazy(() =>
+  import('./components/EloTiltDashboard').then((m) => ({ default: m.EloTiltDashboard }))
+);
+const MetaTab = React.lazy(() => import('./components/MetaTab').then((m) => ({ default: m.MetaTab })));
+const IvLabTab = React.lazy(() => import('./components/IvLabTab').then((m) => ({ default: m.IvLabTab })));
+const HelpTab = React.lazy(() => import('./components/HelpTab').then((m) => ({ default: m.HelpTab })));
+const MathValidatorTab = React.lazy(() =>
+  import('./components/MathValidatorTab').then((m) => ({ default: m.MathValidatorTab }))
+);
+const TrashBinModals = React.lazy(() =>
+  import('./components/TrashBinModals').then((m) => ({ default: m.TrashBinModals }))
+);
+const DocumentationModals = React.lazy(() =>
+  import('./components/DocumentationModals').then((m) => ({ default: m.DocumentationModals }))
+);
 export type { WebBattleLogEntry, WebAiTrainingLogRecord, GblSeasonInfo, WebAppThemePalette };
 export { WEB_APP_THEMES, DEFAULT_APP_THEME_ID, normalizeAppThemeId };
 // Shared Fast Move Turn Lookup (respecting live PvPoke GameMaster FAST_MOVE_STATS)
@@ -6000,58 +6012,60 @@ export default function App() {
       )}
 
       {siteView === 'marketing' ? (
-        <MarketingWebsite
-          activeSubpage={marketingSubpage}
-          onSelectSubpage={(page) => {
-            setMarketingSubpage(page);
-            try {
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-              const targetUrl = page === 'home' ? '/' : `/?view=${page}`;
-              window.history.pushState({}, '', targetUrl);
-            } catch {}
-          }}
-          onLaunchWebApp={(initialTab) => {
-            if (initialTab) setActiveTab(initialTab);
-            setSiteView('app');
-            try {
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-              const slug =
-                initialTab === 'battle_log'
-                  ? 'logs'
-                  : initialTab === 'presets'
-                  ? 'teams'
-                  : initialTab || 'teams';
-              window.history.pushState({}, '', `/?view=${slug}`);
-            } catch {}
-          }}
-          onOpenMembershipModal={() => setShowMembershipModal(true)}
-          webScreenName={webScreenName}
-          onChangeWebScreenName={setWebScreenName}
-          webMembershipTier={webMembershipTier}
-          activeTheme={marketingTheme}
-          showThemeWatermark={isWebSignedIn ? showThemeWatermark : true}
-          onApplySyncedTheme={(tid, wm) => {
-            const norm = normalizeAppThemeId(tid);
-            setAppThemeId(norm);
-            try {
-              localStorage.setItem('gbl_app_theme_id', norm);
-            } catch {}
-            if (typeof wm === 'boolean') {
-              setShowThemeWatermark(wm);
+        <React.Suspense fallback={<div className="min-h-screen bg-[#070b14]" />}>
+          <MarketingWebsite
+            activeSubpage={marketingSubpage}
+            onSelectSubpage={(page) => {
+              setMarketingSubpage(page);
               try {
-                localStorage.setItem('gbl_show_theme_watermark', String(wm));
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+                const targetUrl = page === 'home' ? '/' : `/?view=${page}`;
+                window.history.pushState({}, '', targetUrl);
               } catch {}
-            }
-          }}
-          onVaultLogout={() => {
-            handleLogoutCloudVault();
-          }}
-          onVaultSessionRestored={(sn, tok) => {
-            if (sn) setWebScreenName(sn);
-            if (tok) setWebSessionToken(tok);
-            runUnifiedD1VaultSync({ silent: true, trainerOverride: sn, sessionOverride: tok });
-          }}
-        />
+            }}
+            onLaunchWebApp={(initialTab) => {
+              if (initialTab) setActiveTab(initialTab);
+              setSiteView('app');
+              try {
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+                const slug =
+                  initialTab === 'battle_log'
+                    ? 'logs'
+                    : initialTab === 'presets'
+                    ? 'teams'
+                    : initialTab || 'teams';
+                window.history.pushState({}, '', `/?view=${slug}`);
+              } catch {}
+            }}
+            onOpenMembershipModal={() => setShowMembershipModal(true)}
+            webScreenName={webScreenName}
+            onChangeWebScreenName={setWebScreenName}
+            webMembershipTier={webMembershipTier}
+            activeTheme={marketingTheme}
+            showThemeWatermark={isWebSignedIn ? showThemeWatermark : true}
+            onApplySyncedTheme={(tid, wm) => {
+              const norm = normalizeAppThemeId(tid);
+              setAppThemeId(norm);
+              try {
+                localStorage.setItem('gbl_app_theme_id', norm);
+              } catch {}
+              if (typeof wm === 'boolean') {
+                setShowThemeWatermark(wm);
+                try {
+                  localStorage.setItem('gbl_show_theme_watermark', String(wm));
+                } catch {}
+              }
+            }}
+            onVaultLogout={() => {
+              handleLogoutCloudVault();
+            }}
+            onVaultSessionRestored={(sn, tok) => {
+              if (sn) setWebScreenName(sn);
+              if (tok) setWebSessionToken(tok);
+              runUnifiedD1VaultSync({ silent: true, trainerOverride: sn, sessionOverride: tok });
+            }}
+          />
+        </React.Suspense>
       ) : (
         <>
       {/* DVR-Style Sticky Companion Header, Account Drawer & Workspace Strip */}
@@ -12499,37 +12513,39 @@ export default function App() {
               })()}
 
               {battleLogSubTab === 'elo_tilt' ? (
-                <EloTiltDashboard
-                  filteredLogs={filteredLogs}
-                  allModeLogs={battleLogs}
-                  presets={presets}
-                  currentUserElo={currentUserElo}
-                  activeTheme={activeTheme}
-                  webMembershipTier={webMembershipTier}
-                  appCombatMode={appCombatMode}
-                  logFilterTimeframe={logFilterTimeframe}
-                  logFilterLeague={logFilterLeague}
-                  currentSeasonName={currentSeason.name}
-                  onJumpToBattle={(battleId) => {
-                    const target =
-                      filteredLogs.find((e) => e.id === battleId) ||
-                      battleLogs.find((e) => e.id === battleId);
-                    if (target) {
-                      setReplayLogEntry(target);
-                      setReplayUserIdx(0);
-                      setReplayOppIdx(0);
-                      setReplayOppShadow(false);
-                    }
-                  }}
-                  onJumpToSet={(setId) => {
-                    setExpandedSetAuditIds((prev) => ({ ...prev, [setId]: true }));
-                    setBattleLogSubTab('logs');
-                  }}
-                  onOpenMembershipModal={(reasonMsg) => {
-                    if (reasonMsg) setMembershipStatusMsg(reasonMsg);
-                    setShowMembershipModal(true);
-                  }}
-                />
+                <React.Suspense fallback={<div className="py-12 text-center text-xs text-slate-400">Loading…</div>}>
+                  <EloTiltDashboard
+                    filteredLogs={filteredLogs}
+                    allModeLogs={battleLogs}
+                    presets={presets}
+                    currentUserElo={currentUserElo}
+                    activeTheme={activeTheme}
+                    webMembershipTier={webMembershipTier}
+                    appCombatMode={appCombatMode}
+                    logFilterTimeframe={logFilterTimeframe}
+                    logFilterLeague={logFilterLeague}
+                    currentSeasonName={currentSeason.name}
+                    onJumpToBattle={(battleId) => {
+                      const target =
+                        filteredLogs.find((e) => e.id === battleId) ||
+                        battleLogs.find((e) => e.id === battleId);
+                      if (target) {
+                        setReplayLogEntry(target);
+                        setReplayUserIdx(0);
+                        setReplayOppIdx(0);
+                        setReplayOppShadow(false);
+                      }
+                    }}
+                    onJumpToSet={(setId) => {
+                      setExpandedSetAuditIds((prev) => ({ ...prev, [setId]: true }));
+                      setBattleLogSubTab('logs');
+                    }}
+                    onOpenMembershipModal={(reasonMsg) => {
+                      if (reasonMsg) setMembershipStatusMsg(reasonMsg);
+                      setShowMembershipModal(true);
+                    }}
+                  />
+                </React.Suspense>
               ) : (
               <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl space-y-3">
                 <div className="flex items-center justify-between">
@@ -15272,137 +15288,145 @@ export default function App() {
             TAB 4 (v6.00): 📊 META TAB (PERSONALIZED TOP META CORES, TOP POKÉMON & COLLAPSIBLE TUNING)
            ========================================================================= */}
         {activeTab === 'meta' && (
-          <MetaTab
-            appCombatMode={appCombatMode}
-            onToggleCombatMode={() => handleSetAppCombatMode(appCombatMode === 'show6' ? 'gbl' : 'show6')}
-            metaTabShow6League={metaTabShow6League}
-            setMetaTabShow6League={setMetaTabShow6League}
-            metaTabGblLeague={metaTabGblLeague}
-            setMetaTabGblLeague={setMetaTabGblLeague}
-            enabledShow6Leagues={enabledShow6Leagues}
-            enabledGblLeagues={enabledGblLeagues}
-            limitedStdBlendPctGbl={limitedStdBlendPctGbl}
-            setLimitedStdBlendPctGbl={setLimitedStdBlendPctGbl}
-            limitedStdDecayGbl={limitedStdDecayGbl}
-            setLimitedStdDecayGbl={setLimitedStdDecayGbl}
-            battleLogs={battleLogs}
-            activeSeasonBounds={activeSeasonBounds}
-            metaTabScope={metaTabScope}
-            setMetaTabScope={setMetaTabScope}
-            show6RecencyDecay={show6RecencyDecay}
-            setShow6RecencyDecay={setShow6RecencyDecay}
-            gblRecencyDecay={gblRecencyDecay}
-            setGblRecencyDecay={setGblRecencyDecay}
-            isMetaSettingsOpen={isMetaSettingsOpen}
-            setIsMetaSettingsOpen={setIsMetaSettingsOpen}
-            show6UsageWeightPct={show6UsageWeightPct}
-            handleChangeShow6UsageWeightPct={handleChangeShow6UsageWeightPct}
-            gblLogWeightCapPct={gblLogWeightCapPct}
-            setGblLogWeightCapPct={setGblLogWeightCapPct}
-            onUpdateGblLogWeightCapPct={handleUpdateGblLogWeightCapPct}
-            metaFusionRevision={metaFusionRevision}
-            gblEloJumpNotice={gblEloJumpNotice}
-            onDismissGblEloJumpNotice={() => setGblEloJumpNotice(null)}
-            onMetaSnapshotsChanged={handleMetaSnapshotsChanged}
-            webMembershipTier={webMembershipTier}
-            onOpenMembershipModal={() => setShowMembershipModal(true)}
-            currentUserElo={currentUserElo}
-            onChangeCurrentUserElo={handleUpdateCurrentUserElo}
-            builtPokemonRoster={builtPokemonRoster}
-            onInspectBuiltInIvLab={(speciesName, lg) => {
-              setIvLabFocusRequest({ species: speciesName, league: lg, nonce: Date.now() });
-              setActiveTab('iv_lab');
-            }}
-            limitedMetaCatalog={limitedMetaCatalog}
-            pinnedGblMetas={pinnedGblMetas}
-            pinnedShow6Metas={pinnedShow6Metas}
-            forcedGblLeagues={forcedGblLeagues}
-            forcedShow6Leagues={forcedShow6Leagues}
-            limitedMetaSearchQuery={limitedMetaSearchQuery}
-            setLimitedMetaSearchQuery={setLimitedMetaSearchQuery}
-            limitedMetaSheetAliases={limitedMetaSheetAliases}
-            isSyncingPvPokeMetas={isSyncingPvPokeMetas}
-            pvPokeMetasSyncStatus={pvPokeMetasSyncStatus}
-            onSyncPvPokeLimitedMetas={handleSyncPvPokeLimitedMetasFromGitHub}
-            onTogglePinnedGblMeta={handleTogglePinnedGblMeta}
-            onTogglePinnedShow6Meta={handleTogglePinnedShow6Meta}
-            onUpdateLimitedMetaSheetAlias={handleUpdateLimitedMetaSheetAlias}
-            bfUsageSheetUrl={bfUsageSheetUrl}
-            setBfUsageSheetUrl={setBfUsageSheetUrl}
-            bfCoresSheetUrl={bfCoresSheetUrl}
-            setBfCoresSheetUrl={setBfCoresSheetUrl}
-            bfSheetSyncStatus={bfSheetSyncStatus}
-            isSyncingBfSheets={isSyncingBfSheets}
-            onSyncBattleFrontierSheets={handleSyncBattleFrontierSheets}
-            dbTelemetry={dbTelemetry}
-            lastSyncedAt={lastSyncedAt}
-            isSyncingPvPoke={isSyncingPvPoke}
-            onManualPvPokeSync={handleManualPvPokeSync}
-            onNotify={(msg) => {
-              setStartBattleToast(msg);
-              setTimeout(() => setStartBattleToast(null), 2200);
-            }}
-            onBuildAntiNemesisTeam={(lg) => {
-              const cp = resolveLeagueCpTier(lg);
-              const mappedTier: 'GL' | 'UL' | 'ML' = cp === 'ULTRA' ? 'UL' : cp === 'MASTER' ? 'ML' : 'GL';
-              setAntiMetaSelectedCpTier(mappedTier);
-              setAntiMetaSelectedLeagues([lg]);
-              setAntiMetaLeague(lg);
-              setActiveTab('presets');
-              handleGenerateAntiMetaTeams([lg]);
-            }}
-          />
+          <React.Suspense fallback={<div className="py-12 text-center text-xs text-slate-400">Loading…</div>}>
+            <MetaTab
+              appCombatMode={appCombatMode}
+              onToggleCombatMode={() => handleSetAppCombatMode(appCombatMode === 'show6' ? 'gbl' : 'show6')}
+              metaTabShow6League={metaTabShow6League}
+              setMetaTabShow6League={setMetaTabShow6League}
+              metaTabGblLeague={metaTabGblLeague}
+              setMetaTabGblLeague={setMetaTabGblLeague}
+              enabledShow6Leagues={enabledShow6Leagues}
+              enabledGblLeagues={enabledGblLeagues}
+              limitedStdBlendPctGbl={limitedStdBlendPctGbl}
+              setLimitedStdBlendPctGbl={setLimitedStdBlendPctGbl}
+              limitedStdDecayGbl={limitedStdDecayGbl}
+              setLimitedStdDecayGbl={setLimitedStdDecayGbl}
+              battleLogs={battleLogs}
+              activeSeasonBounds={activeSeasonBounds}
+              metaTabScope={metaTabScope}
+              setMetaTabScope={setMetaTabScope}
+              show6RecencyDecay={show6RecencyDecay}
+              setShow6RecencyDecay={setShow6RecencyDecay}
+              gblRecencyDecay={gblRecencyDecay}
+              setGblRecencyDecay={setGblRecencyDecay}
+              isMetaSettingsOpen={isMetaSettingsOpen}
+              setIsMetaSettingsOpen={setIsMetaSettingsOpen}
+              show6UsageWeightPct={show6UsageWeightPct}
+              handleChangeShow6UsageWeightPct={handleChangeShow6UsageWeightPct}
+              gblLogWeightCapPct={gblLogWeightCapPct}
+              setGblLogWeightCapPct={setGblLogWeightCapPct}
+              onUpdateGblLogWeightCapPct={handleUpdateGblLogWeightCapPct}
+              metaFusionRevision={metaFusionRevision}
+              gblEloJumpNotice={gblEloJumpNotice}
+              onDismissGblEloJumpNotice={() => setGblEloJumpNotice(null)}
+              onMetaSnapshotsChanged={handleMetaSnapshotsChanged}
+              webMembershipTier={webMembershipTier}
+              onOpenMembershipModal={() => setShowMembershipModal(true)}
+              currentUserElo={currentUserElo}
+              onChangeCurrentUserElo={handleUpdateCurrentUserElo}
+              builtPokemonRoster={builtPokemonRoster}
+              onInspectBuiltInIvLab={(speciesName, lg) => {
+                setIvLabFocusRequest({ species: speciesName, league: lg, nonce: Date.now() });
+                setActiveTab('iv_lab');
+              }}
+              limitedMetaCatalog={limitedMetaCatalog}
+              pinnedGblMetas={pinnedGblMetas}
+              pinnedShow6Metas={pinnedShow6Metas}
+              forcedGblLeagues={forcedGblLeagues}
+              forcedShow6Leagues={forcedShow6Leagues}
+              limitedMetaSearchQuery={limitedMetaSearchQuery}
+              setLimitedMetaSearchQuery={setLimitedMetaSearchQuery}
+              limitedMetaSheetAliases={limitedMetaSheetAliases}
+              isSyncingPvPokeMetas={isSyncingPvPokeMetas}
+              pvPokeMetasSyncStatus={pvPokeMetasSyncStatus}
+              onSyncPvPokeLimitedMetas={handleSyncPvPokeLimitedMetasFromGitHub}
+              onTogglePinnedGblMeta={handleTogglePinnedGblMeta}
+              onTogglePinnedShow6Meta={handleTogglePinnedShow6Meta}
+              onUpdateLimitedMetaSheetAlias={handleUpdateLimitedMetaSheetAlias}
+              bfUsageSheetUrl={bfUsageSheetUrl}
+              setBfUsageSheetUrl={setBfUsageSheetUrl}
+              bfCoresSheetUrl={bfCoresSheetUrl}
+              setBfCoresSheetUrl={setBfCoresSheetUrl}
+              bfSheetSyncStatus={bfSheetSyncStatus}
+              isSyncingBfSheets={isSyncingBfSheets}
+              onSyncBattleFrontierSheets={handleSyncBattleFrontierSheets}
+              dbTelemetry={dbTelemetry}
+              lastSyncedAt={lastSyncedAt}
+              isSyncingPvPoke={isSyncingPvPoke}
+              onManualPvPokeSync={handleManualPvPokeSync}
+              onNotify={(msg) => {
+                setStartBattleToast(msg);
+                setTimeout(() => setStartBattleToast(null), 2200);
+              }}
+              onBuildAntiNemesisTeam={(lg) => {
+                const cp = resolveLeagueCpTier(lg);
+                const mappedTier: 'GL' | 'UL' | 'ML' = cp === 'ULTRA' ? 'UL' : cp === 'MASTER' ? 'ML' : 'GL';
+                setAntiMetaSelectedCpTier(mappedTier);
+                setAntiMetaSelectedLeagues([lg]);
+                setAntiMetaLeague(lg);
+                setActiveTab('presets');
+                handleGenerateAntiMetaTeams([lg]);
+              }}
+            />
+          </React.Suspense>
         )}
 
         {/* =========================================================================
             TAB 5 (v7.38): ⚖️ IV LAB TAB (MULTI-IV MATRIX + BUILT POKÉMON ROSTER)
            ========================================================================= */}
         {activeTab === 'iv_lab' && (
-          <IvLabTab
-            appCombatMode={appCombatMode}
-            onToggleCombatMode={() => handleSetAppCombatMode(appCombatMode === 'show6' ? 'gbl' : 'show6')}
-            focusSpeciesRequest={ivLabFocusRequest}
-            enabledGblLeagues={enabledGblLeagues}
-            enabledShow6Leagues={enabledShow6Leagues}
-            battleLogs={battleLogs}
-            activeSeasonBounds={activeSeasonBounds}
-            webMembershipTier={webMembershipTier}
-            onOpenMembershipModal={() => setShowMembershipModal(true)}
-            builtPokemonRoster={builtPokemonRoster}
-            onSaveBuiltPokemon={(entry) => upsertBuiltPokemonEntry(entry)}
-            onDeleteBuiltPokemon={deleteBuiltPokemonEntry}
-            metaFusionRevision={metaFusionRevision}
-            currentUserElo={currentUserElo}
-            gblLogWeightCapPct={gblLogWeightCapPct}
-          />
+          <React.Suspense fallback={<div className="py-12 text-center text-xs text-slate-400">Loading…</div>}>
+            <IvLabTab
+              appCombatMode={appCombatMode}
+              onToggleCombatMode={() => handleSetAppCombatMode(appCombatMode === 'show6' ? 'gbl' : 'show6')}
+              focusSpeciesRequest={ivLabFocusRequest}
+              enabledGblLeagues={enabledGblLeagues}
+              enabledShow6Leagues={enabledShow6Leagues}
+              battleLogs={battleLogs}
+              activeSeasonBounds={activeSeasonBounds}
+              webMembershipTier={webMembershipTier}
+              onOpenMembershipModal={() => setShowMembershipModal(true)}
+              builtPokemonRoster={builtPokemonRoster}
+              onSaveBuiltPokemon={(entry) => upsertBuiltPokemonEntry(entry)}
+              onDeleteBuiltPokemon={deleteBuiltPokemonEntry}
+              metaFusionRevision={metaFusionRevision}
+              currentUserElo={currentUserElo}
+              gblLogWeightCapPct={gblLogWeightCapPct}
+            />
+          </React.Suspense>
         )}
 
         {/* =========================================================================
             HELP PAGE (OPENED WHEN THE ❓ HELP BUTTON IN STATUS BAR IS PRESSED)
            ========================================================================= */}
         {activeTab === 'help' && (
-          <HelpTab
-            setActiveTab={setActiveTab}
-            setShowOverlayQuickHelpModal={setShowOverlayQuickHelpModal}
-            setShowHelpMetricGuideModal={setShowHelpMetricGuideModal}
-            setHelpMetricGuideTopic={setHelpMetricGuideTopic}
-          />
+          <React.Suspense fallback={<div className="py-12 text-center text-xs text-slate-400">Loading…</div>}>
+            <HelpTab
+              setActiveTab={setActiveTab}
+              setShowOverlayQuickHelpModal={setShowOverlayQuickHelpModal}
+              setShowHelpMetricGuideModal={setShowHelpMetricGuideModal}
+              setHelpMetricGuideTopic={setHelpMetricGuideTopic}
+            />
+          </React.Suspense>
         )}
 
         {/* =========================================================================
             TAB: RANKINGS & MATH VALIDATOR (5 POKÉMON PER LEAGUE)
            ========================================================================= */}
         {activeTab === 'math_validator' && (
-          <MathValidatorTab
-            appCombatMode={appCombatMode}
-            onToggleCombatMode={() => handleSetAppCombatMode(appCombatMode === 'show6' ? 'gbl' : 'show6')}
-            validatorLeague={validatorLeague}
-            setValidatorLeague={setValidatorLeague}
-            validatorSubTab={validatorSubTab}
-            setValidatorSubTab={setValidatorSubTab}
-            expandedFormId={expandedFormId}
-            setExpandedFormId={setExpandedFormId}
-          />
+          <React.Suspense fallback={<div className="py-12 text-center text-xs text-slate-400">Loading…</div>}>
+            <MathValidatorTab
+              appCombatMode={appCombatMode}
+              onToggleCombatMode={() => handleSetAppCombatMode(appCombatMode === 'show6' ? 'gbl' : 'show6')}
+              validatorLeague={validatorLeague}
+              setValidatorLeague={setValidatorLeague}
+              validatorSubTab={validatorSubTab}
+              setValidatorSubTab={setValidatorSubTab}
+              expandedFormId={expandedFormId}
+              setExpandedFormId={setExpandedFormId}
+            />
+          </React.Suspense>
         )}
 
         {/* Pick-6 Team Editor Modal (Edit My 6 or Opponent 6 Roster + Suggest Alternate Pokémon & Alternate Moves) */}
@@ -15985,34 +16009,42 @@ export default function App() {
         />
 
         {/* Deleted Teams Trash Bin Modal (Separate for Show 6 Mode vs Standard GBL Mode) */}
-        <TrashBinModals
-          showTeamsTrashModal={showTeamsTrashModal}
-          setShowTeamsTrashModal={setShowTeamsTrashModal}
-          appCombatMode={appCombatMode}
-          deletedTeamsTrash={deletedTeamsTrash}
-          show6DeletedRostersTrash={show6DeletedRostersTrash}
-          setShow6Rosters6={setShow6Rosters6}
-          setShow6OpponentRosters6={setShow6OpponentRosters6}
-          saveShow6DeletedRostersTrashToStorage={saveShow6DeletedRostersTrashToStorage}
-          restoreTeamPresetsFromTrash={restoreTeamPresetsFromTrash}
-          saveDeletedTeamsTrashToStorage={saveDeletedTeamsTrashToStorage}
-          showBattlesTrashModal={showBattlesTrashModal}
-          setShowBattlesTrashModal={setShowBattlesTrashModal}
-          deletedBattlesTrash={deletedBattlesTrash}
-          restoreBattleLogsFromTrash={restoreBattleLogsFromTrash}
-          saveDeletedBattlesTrashToStorage={saveDeletedBattlesTrashToStorage}
-        />
+        {(showTeamsTrashModal || showBattlesTrashModal) && (
+          <React.Suspense fallback={null}>
+            <TrashBinModals
+              showTeamsTrashModal={showTeamsTrashModal}
+              setShowTeamsTrashModal={setShowTeamsTrashModal}
+              appCombatMode={appCombatMode}
+              deletedTeamsTrash={deletedTeamsTrash}
+              show6DeletedRostersTrash={show6DeletedRostersTrash}
+              setShow6Rosters6={setShow6Rosters6}
+              setShow6OpponentRosters6={setShow6OpponentRosters6}
+              saveShow6DeletedRostersTrashToStorage={saveShow6DeletedRostersTrashToStorage}
+              restoreTeamPresetsFromTrash={restoreTeamPresetsFromTrash}
+              saveDeletedTeamsTrashToStorage={saveDeletedTeamsTrashToStorage}
+              showBattlesTrashModal={showBattlesTrashModal}
+              setShowBattlesTrashModal={setShowBattlesTrashModal}
+              deletedBattlesTrash={deletedBattlesTrash}
+              restoreBattleLogsFromTrash={restoreBattleLogsFromTrash}
+              saveDeletedBattlesTrashToStorage={saveDeletedBattlesTrashToStorage}
+            />
+          </React.Suspense>
+        )}
 
         {/* Help & Metric Guide Modal (v3.00 Documentation Modal) */}
-        <DocumentationModals
-          showHelpMetricGuideModal={showHelpMetricGuideModal}
-          setShowHelpMetricGuideModal={setShowHelpMetricGuideModal}
-          helpMetricGuideTopic={helpMetricGuideTopic}
-          setHelpMetricGuideTopic={setHelpMetricGuideTopic}
-          showOverlayQuickHelpModal={showOverlayQuickHelpModal}
-          setShowOverlayQuickHelpModal={setShowOverlayQuickHelpModal}
-          setActiveTab={setActiveTab}
-        />
+        {(showHelpMetricGuideModal || showOverlayQuickHelpModal) && (
+          <React.Suspense fallback={null}>
+            <DocumentationModals
+              showHelpMetricGuideModal={showHelpMetricGuideModal}
+              setShowHelpMetricGuideModal={setShowHelpMetricGuideModal}
+              helpMetricGuideTopic={helpMetricGuideTopic}
+              setHelpMetricGuideTopic={setHelpMetricGuideTopic}
+              showOverlayQuickHelpModal={showOverlayQuickHelpModal}
+              setShowOverlayQuickHelpModal={setShowOverlayQuickHelpModal}
+              setActiveTab={setActiveTab}
+            />
+          </React.Suspense>
+        )}
       </main>
 
       {/* Footer */}
@@ -16023,7 +16055,7 @@ export default function App() {
           color: activeTheme.textSecondaryHex
         }}
       >
-        SilphScope PvP v9.60 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
+        SilphScope PvP v9.61 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
       </footer>
         </>
       )}

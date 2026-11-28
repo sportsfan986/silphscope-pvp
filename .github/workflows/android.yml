@@ -29,7 +29,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          fetch-depth: 1
           persist-credentials: false
 
       - name: Resolve Release Version
@@ -86,14 +86,13 @@ jobs:
         with:
           java-version: '17'
           distribution: 'temurin'
-          cache: 'gradle'
+
+      - name: Setup Gradle Cache
+        uses: gradle/actions/setup-gradle@v4
 
       - name: Grant execute permission for gradlew
         run: |
           chmod +x gradlew
-
-      - name: Run JVM Unit & Parity Tests
-        run: ./gradlew testDebugUnitTest --no-daemon --stacktrace
 
       - name: Decode Release Keystore & Rotation Lineage
         if: github.event_name != 'pull_request' && (github.event.inputs.build_target == 'release' || github.event.inputs.build_target == 'both' || github.event.inputs.build_target == '' || github.event_name == 'push')
@@ -112,14 +111,18 @@ jobs:
             echo "RELEASE_LINEAGE_PATH=$RUNNER_TEMP/rotation.lineage" >> "$GITHUB_ENV"
           fi
 
-      - name: Build Release APK
-        if: github.event.inputs.build_target == 'release' || github.event.inputs.build_target == 'both' || github.event.inputs.build_target == '' || github.event_name == 'push'
+      - name: Run JVM Unit & Parity Tests (PR)
+        if: github.event_name == 'pull_request'
+        run: ./gradlew testDebugUnitTest --build-cache --no-daemon --stacktrace
+
+      - name: Run Release JVM Unit Tests & Build Release APK
+        if: github.event_name != 'pull_request' && (github.event.inputs.build_target == 'release' || github.event.inputs.build_target == 'both' || github.event.inputs.build_target == '' || github.event_name == 'push')
         env:
           RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
           REQUIRE_RELEASE_SIGNING: ${{ github.event_name != 'pull_request' }}
-        run: ./gradlew assembleRelease --build-cache --no-daemon --stacktrace -Dorg.gradle.internal.http.retry.max.attempts=5
+        run: ./gradlew testReleaseUnitTest assembleRelease --build-cache --no-daemon --stacktrace -Dorg.gradle.internal.http.retry.max.attempts=5
 
       - name: Re-sign Release APK with v3 Key Rotation Lineage & Prepare Named APK
         if: github.event.inputs.build_target == 'release' || github.event.inputs.build_target == 'both' || github.event.inputs.build_target == '' || github.event_name == 'push'

@@ -23,9 +23,22 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v9.61',
+    codename: 'Security Hardening (H1–H5 & M1–M5), Secure License Claiming, HttpOnly Web Auth & Build/CI Accelerations',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Delivers end-to-end security hardening across Worker, Android, Web & Git history alongside major CI and Web compilation speedups: owner-verified DVR & device ingest controls, quarantine isolation for spoofed telemetry, KV password lockout, hideNames redaction, KV-backed Founder privilege flags, Stripe /claim + 6-digit email claim codes, HttpOnly cookie web sessions under strict script-src \'self\' CSP, git-filter-repo removal of legacy v6.20 keystore history, single-pass Release CI + Gradle caching, incremental tsc, and React.lazy + Rolldown chunk splitting.',
+    icon: '🔒',
+    accentColor: '#34D399',
+    highlights: [
+      'Cloudflare Worker Security & Telemetry Isolation (H1, H2, H4, M1–M3, M5): Hardened DVR ownership/flagging, bound device_ingest_v2 tokens, memory-limited quarantine/ batches for spoofed telemetry, KV pw_lockout brute-force protection, /watch hideNames redaction, and KV isFounder flags.',
+      'Two-Phase Secure License Claiming & HttpOnly Web Auth (H3, M4, H5): Added Stripe /claim?session_id=... page + 6-digit email claim codes across Worker/Android/Web, moved Web sessions to HttpOnly cookies + /v1/auth/logout under strict script-src \'self\' CSP, and purged retired pre-v6.21 release.keystore history.',
+      'CI, TypeScript & Vite 8 Build Accelerations (android.yml, deploy-pages.yml, tsconfig.json, vite.config.ts, App.tsx): Added setup-gradle@v4 + fetch-depth: 1 + single-pass testReleaseUnitTest assembleRelease, concurrent Pages lint+build, scoped incremental tsc, Tailwind @source, and React.lazy + Rolldown codeSplitting.'
+    ]
+  },
+  {
     version: 'v9.60',
     codename: 'Full-Battle Causal What-If Coach, Dual-Policy Horizon Curves, Set Root-Cause Rollups & Battles Screen Instant Load',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Replaces 19s static Expectiminimax cutoffs with zero-GC 480-turn full-battle mid-state rollouts (schemaVer = 9), deterministic counterfactual causal milestone diffs (<=185-char FoW-honest & labeled Hindsight clues), dual-policy Empirical + Minimax feathered horizon sparklines, lazy <1ms "▶ Play Out Alternate Timeline" scripts with FoW/Hindsight toggles, 5-Battle Set root-cause rollups across all 4 surfaces, and instant Android Battles screen loading with chunked background BMF v2 backfill & 60-card pagination.',
     icon: '🔮',
