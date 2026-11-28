@@ -93,8 +93,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "9.51"
-        const val APP_VERSION_CODE = 1951
+        const val APP_VERSION = "9.60"
+        const val APP_VERSION_CODE = 1960
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -7651,7 +7651,10 @@ class OverlayService : LifecycleService() {
         val label: String? = null,
         val wBlind: Double? = null,
         val wLow: Double? = null,
-        val wHigh: Double? = null
+        val wHigh: Double? = null,
+        val wMinimax: Double? = null,
+        val wInnerLow: Double? = null,
+        val wInnerHigh: Double? = null
     )
 
     data class MidBattleCompactState(
@@ -7696,7 +7699,8 @@ class OverlayService : LifecycleService() {
         val wAltLow: Double? = null,
         val wAltHigh: Double? = null,
         val stateSnapshot: MidBattleCompactState? = null,
-        val chosenUserMoveName: String? = null
+        val chosenUserMoveName: String? = null,
+        val causalTag: String? = null
     )
 
     data class ReplayAnnotation(
@@ -7816,7 +7820,47 @@ class OverlayService : LifecycleService() {
         val setDeltaSummary: String = "",
         val nextSetCue: String = "",
         val tiltOrLuckNudge: SetTiltOrLuckNudgeKt? = null,
-        val topMoments: List<SetHighlightMomentKt> = emptyList()
+        val topMoments: List<SetHighlightMomentKt> = emptyList(),
+        val causalRootCauses: List<SetCausalRootCauseItemKt> = emptyList()
+    )
+
+    data class SetCausalRootCauseItemKt(
+        val tag: String = "SHIELD_CASCADE",
+        val label: String = "",
+        val count: Int = 0,
+        val lossCount: Int = 0,
+        val avgDeltaPct: Double = 0.0,
+        val topLesson: String = ""
+    )
+
+    data class WhatIfForwardCurveResultKt(
+        val points: List<WinProbPoint> = emptyList(),
+        val estFinishSec: Double = 0.0,
+        val minimaxEndWinProb: Double = 0.5,
+        val moeEndPct: Int = 8,
+        val projectedEndWinProb: Double = 0.5
+    )
+
+    data class AlternateTimelineStepKt(
+        val stepNum: Int = 1,
+        val tSec: Double = 0.0,
+        val kind: String = "",
+        val actor: String = "user",
+        val text: String = "",
+        val hpReadout: String = "",
+        val shieldsReadout: String = ""
+    )
+
+    data class AlternateTimelineScriptResultKt(
+        val headline: String = "",
+        val causalTag: String = "TEMPO_FLIP",
+        val oppBacklineLabel: String = "",
+        val usingActualHindsight: Boolean = false,
+        val isEarlyFogPrior: Boolean = false,
+        val endWinProbPct: Int = 50,
+        val minimaxEndWinProbPct: Int = 50,
+        val estFinishSec: Double = 0.0,
+        val steps: List<AlternateTimelineStepKt> = emptyList()
     )
 
     data class TeamStrategyPlaybookKt(
@@ -7833,7 +7877,8 @@ class OverlayService : LifecycleService() {
         val shieldRuleLine: String = "",
         val leadPlanLine: String = "",
         val setTrendLine: String = "",
-        val timingAndThreatsLine: String = ""
+        val timingAndThreatsLine: String = "",
+        val causalSummaryLine: String? = null
     )
 
     data class PreBattleLeadAdviceRowKt(

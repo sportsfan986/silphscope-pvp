@@ -180,7 +180,9 @@ import {
   resolveLogEntryCoachAudit,
   resolveLogEntryQuality,
   resolveWhatIfContextFromInflection,
+  simulateAlternateTimelineScript,
   simulateWhatIfForwardCurve,
+  type AlternateTimelineScriptResult,
   upsertManualReplayAnnotation
 } from './data/battleQuality';
 import { CompanionShell, type CompanionTabId } from './components/CompanionShell';
@@ -1963,6 +1965,8 @@ export default function App() {
   const [activeWhatIfInflectionId, setActiveWhatIfInflectionId] = useState<string | null>(null);
   const [selectedWhatIfBranchId, setSelectedWhatIfBranchId] = useState<string | null>(null);
   const [expandedMoreAltInfIds, setExpandedMoreAltInfIds] = useState<Record<string, boolean>>({});
+  const [openTimelineTpMap, setOpenTimelineTpMap] = useState<Record<string, boolean>>({});
+  const [timelineHindsightMap, setTimelineHindsightMap] = useState<Record<string, boolean>>({});
   const [replayUniversalTrans, setReplayUniversalTrans] = useState<boolean>(true);
   const [playbookExpandedByPreset, setPlaybookExpandedByPreset] = useState<Record<string, boolean>>({});
   const [expandedSetAuditIds, setExpandedSetAuditIds] = useState<Record<string, boolean>>({});
@@ -1977,6 +1981,8 @@ export default function App() {
     setActiveWhatIfInflectionId(null);
     setSelectedWhatIfBranchId(null);
     setExpandedMoreAltInfIds({});
+    setOpenTimelineTpMap({});
+    setTimelineHindsightMap({});
     setWhatIfCustomState(null);
   }, [replayLogEntry?.id]);
   const [showHelpMetricGuideModal, setShowHelpMetricGuideModal] = useState<boolean>(false);
@@ -9236,6 +9242,11 @@ export default function App() {
                                           <span className="font-extrabold text-rose-300">⏱️ Timing &amp; Threats:</span>{' '}
                                           {teamPlaybook.timingAndThreatsLine}
                                         </div>
+                                        {teamPlaybook.causalSummaryLine && (
+                                          <div className="text-amber-200 font-semibold">
+                                            {teamPlaybook.causalSummaryLine}
+                                          </div>
+                                        )}
                                       </div>
                                     )}
                                   </div>
@@ -12774,6 +12785,32 @@ export default function App() {
                                               </div>
                                             )}
 
+                                            {rep.causalRootCauses && rep.causalRootCauses.length > 0 && (
+                                              <div className="rounded-lg bg-slate-900/75 border border-sky-500/25 px-2.5 py-2 space-y-1">
+                                                <div className="text-[10px] font-extrabold text-sky-300 uppercase tracking-wide">
+                                                  🔍 Causal Root-Cause Breakdown
+                                                </div>
+                                                <div className="space-y-1">
+                                                  {rep.causalRootCauses.map((rc) => (
+                                                    <div
+                                                      key={rc.tag}
+                                                      className="flex flex-col text-[10px] text-slate-200 border-l-2 border-amber-400/50 pl-2"
+                                                    >
+                                                      <div className="font-bold flex items-center justify-between gap-2">
+                                                        <span>{rc.label}</span>
+                                                        <span className="font-mono text-amber-300 shrink-0">
+                                                          {rc.count}× ({rc.lossCount}L · -{rc.avgDeltaPct}% avg)
+                                                        </span>
+                                                      </div>
+                                                      <div className="text-[9.5px] text-slate-400">
+                                                        ↳ {rc.topLesson}
+                                                      </div>
+                                                    </div>
+                                                  ))}
+                                                </div>
+                                              </div>
+                                            )}
+
                                             {rep.topMoments.length > 0 && (
                                               <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
                                                 <span className="text-[10px] font-bold text-slate-400 uppercase">
@@ -13827,6 +13864,21 @@ export default function App() {
                           whatIfPts.length >= 2
                             ? whatIfPts.map((pt, i) => `${i === 0 ? 'M' : 'L'}${toX(pt.tSec).toFixed(1)},${toY(pt.wFog).toFixed(1)}`).join(' ')
                             : '';
+                        const whatIfMinimaxPath =
+                          whatIfPts.length >= 2 && whatIfPts.some((pt) => typeof pt.wMinimax === 'number')
+                            ? whatIfPts.map((pt, i) => `${i === 0 ? 'M' : 'L'}${toX(pt.tSec).toFixed(1)},${toY(pt.wMinimax ?? pt.wFog).toFixed(1)}`).join(' ')
+                            : '';
+                        const whatIfInnerBandPath =
+                          whatIfPts.length >= 2 &&
+                          whatIfPts.some((pt) => typeof pt.wInnerLow === 'number' && typeof pt.wInnerHigh === 'number' && pt.wInnerHigh - pt.wInnerLow > 0.01)
+                            ? `${whatIfPts
+                                .map((pt, i) => `${i === 0 ? 'M' : 'L'}${toX(pt.tSec).toFixed(1)},${toY(pt.wInnerHigh ?? pt.wFog).toFixed(1)}`)
+                                .join(' ')} ${whatIfPts
+                                .slice()
+                                .reverse()
+                                .map((pt) => `L${toX(pt.tSec).toFixed(1)},${toY(pt.wInnerLow ?? pt.wFog).toFixed(1)}`)
+                                .join(' ')} Z`
+                            : '';
                         const whatIfBandPath =
                           whatIfPts.length >= 2 &&
                           whatIfPts.some((pt) => typeof pt.wLow === 'number' && typeof pt.wHigh === 'number' && pt.wHigh - pt.wLow > 0.015)
@@ -13936,7 +13988,7 @@ export default function App() {
                                 {chosenWhatIfBranch && whatIfProjection && (
                                   <div className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-amber-500/15 border border-amber-400/45 text-[9.5px] text-amber-200 font-bold">
                                     <span className="truncate">
-                                      ✨ What-If @{Math.round(activeWhatIfInf?.tSec || 0)}s: {chosenWhatIfBranch.label} ({chosenWhatIfBranch.deltaVsActualFog >= 0 ? '+' : ''}{Math.round(chosenWhatIfBranch.deltaVsActualFog * 100)}% EV → Proj {Math.round(whatIfProjection.projectedEndWinProb * 100)}% Win)
+                                      ✨ What-If @{Math.round(activeWhatIfInf?.tSec || 0)}s: {chosenWhatIfBranch.label} ({chosenWhatIfBranch.deltaVsActualFog >= 0 ? '+' : ''}{Math.round(chosenWhatIfBranch.deltaVsActualFog * 100)}% EV → Proj {Math.round(whatIfProjection.projectedEndWinProb * 100)}% Emp · {Math.round(whatIfProjection.minimaxEndWinProb * 100)}% Minimax · ±{whatIfProjection.moeEndPct}% · ~{whatIfProjection.estFinishSec}s)
                                     </span>
                                     <button
                                       type="button"
@@ -13985,19 +14037,26 @@ export default function App() {
                                       <stop offset="100%" stopColor="#f43f5e" stopOpacity="0.30" />
                                     </linearGradient>
                                   </defs>
-                                  {fogAreaPath && <path d={fogAreaPath} fill={`url(#${areaGradId})`} stroke="none" />}
-                                  {gapPath && <path d={gapPath} fill="rgba(192, 132, 252, 0.18)" stroke="none" />}
+                                  {fogAreaPath && <path d={fogAreaPath} fill={`url(#${areaGradId})`} stroke="none" opacity={whatIfPath ? 0.35 : 1} />}
+                                  {gapPath && <path d={gapPath} fill="rgba(192, 132, 252, 0.18)" stroke="none" opacity={whatIfPath ? 0.35 : 1} />}
                                   {whatIfBandPath && (
                                     <path
                                       d={whatIfBandPath}
-                                      fill="rgba(251, 191, 36, 0.11)"
+                                      fill="rgba(251, 191, 36, 0.08)"
+                                      stroke="none"
+                                    />
+                                  )}
+                                  {whatIfInnerBandPath && (
+                                    <path
+                                      d={whatIfInnerBandPath}
+                                      fill="rgba(251, 191, 36, 0.20)"
                                       stroke="none"
                                     />
                                   )}
                                   {whatIfDeltaPath && (
                                     <path
                                       d={whatIfDeltaPath}
-                                      fill={whatIfIsPositive ? 'rgba(251, 191, 36, 0.25)' : 'rgba(251, 113, 133, 0.22)'}
+                                      fill={whatIfIsPositive ? 'rgba(251, 191, 36, 0.22)' : 'rgba(251, 113, 133, 0.20)'}
                                       stroke="none"
                                     />
                                   )}
@@ -14017,7 +14076,7 @@ export default function App() {
                                       stroke="#94a3b8"
                                       strokeWidth="1.5"
                                       strokeDasharray="2 3"
-                                      opacity="0.88"
+                                      opacity={whatIfPath ? 0.22 : 0.88}
                                     />
                                   )}
                                   {fogPath && (
@@ -14028,6 +14087,7 @@ export default function App() {
                                       strokeWidth="2.5"
                                       strokeLinecap="round"
                                       strokeLinejoin="round"
+                                      opacity={whatIfPath ? 0.35 : 1}
                                     />
                                   )}
                                   {hindPath && (
@@ -14038,7 +14098,7 @@ export default function App() {
                                         stroke="#020617"
                                         strokeWidth="2.8"
                                         strokeDasharray="5 5"
-                                        opacity="0.55"
+                                        opacity={whatIfPath ? 0.20 : 0.55}
                                       />
                                       <path
                                         d={hindPath}
@@ -14046,9 +14106,19 @@ export default function App() {
                                         stroke="#d8b4fe"
                                         strokeWidth="1.9"
                                         strokeDasharray="5 5"
-                                        opacity="0.98"
+                                        opacity={whatIfPath ? 0.25 : 0.98}
                                       />
                                     </>
+                                  )}
+                                  {whatIfMinimaxPath && whatIfPts.length >= 2 && (
+                                    <path
+                                      d={whatIfMinimaxPath}
+                                      fill="none"
+                                      stroke="#f59e0b"
+                                      strokeWidth="1.5"
+                                      strokeDasharray="2 2"
+                                      opacity="0.90"
+                                    />
                                   )}
                                   {whatIfPath && whatIfPts.length >= 2 && (
                                     <>
@@ -14301,6 +14371,93 @@ export default function App() {
                                                       ↳ {altWhyText}
                                                     </div>
                                                   )}
+                                                  {bestAltOpt && (() => {
+                                                    const isTimelineOpen = Boolean(openTimelineTpMap[inf.id]);
+                                                    const useHindScript = Boolean(timelineHindsightMap[inf.id]);
+                                                    const scriptRes: AlternateTimelineScriptResult | null = isTimelineOpen
+                                                      ? simulateAlternateTimelineScript({
+                                                          myTeam: modalMyMonsForWhatIf,
+                                                          oppTeam: replayLogEntry.opponents || [],
+                                                          league: replayLogEntry.league,
+                                                          startSec: inf.tSec,
+                                                          revealedOppCount: infRevOpp,
+                                                          inflectionKind: inf.kind,
+                                                          actualState: actualBrForRow?.resultingState || inf.stateSnapshot!,
+                                                          altState: bestAltOpt.resultingState,
+                                                          useActualHindsight: useHindScript,
+                                                          myTeamSlots: matchedPresetForWhatIf?.pokemon,
+                                                          oppObservedMoves: replayLogEntry.oppObservedMoves
+                                                        })
+                                                      : null;
+                                                    return (
+                                                      <div className="pt-0.5 space-y-1">
+                                                        <div className="flex items-center gap-1 flex-wrap">
+                                                          <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                              setOpenTimelineTpMap((prev) => ({
+                                                                ...prev,
+                                                                [inf.id]: !isTimelineOpen
+                                                              }))
+                                                            }
+                                                            className={`px-1.5 py-0.5 rounded border font-bold text-[9px] ${
+                                                              isTimelineOpen
+                                                                ? 'bg-amber-500/25 border-amber-300 text-amber-100'
+                                                                : 'bg-slate-900 border-slate-700 text-amber-300 hover:border-amber-400'
+                                                            }`}
+                                                          >
+                                                            {isTimelineOpen ? '▾ Hide Alternate Timeline' : '▶ Play Out Alternate Timeline'}
+                                                          </button>
+                                                          {scriptRes && scriptRes.isEarlyFogPrior && (
+                                                            <button
+                                                              type="button"
+                                                              onClick={() =>
+                                                                setTimelineHindsightMap((prev) => ({
+                                                                  ...prev,
+                                                                  [inf.id]: !useHindScript
+                                                                }))
+                                                              }
+                                                              className={`px-1.5 py-0.5 rounded border font-bold text-[9px] ${
+                                                                useHindScript
+                                                                  ? 'bg-purple-500/25 border-purple-300 text-purple-100'
+                                                                  : 'bg-sky-500/15 border-sky-400/45 text-sky-200'
+                                                              }`}
+                                                            >
+                                                              {scriptRes.oppBacklineLabel}
+                                                            </button>
+                                                          )}
+                                                        </div>
+                                                        {scriptRes && (
+                                                          <div className="p-1.5 rounded bg-slate-950/90 border border-amber-400/35 space-y-1 text-[9px]">
+                                                            <div className="font-extrabold text-amber-200 flex items-center justify-between gap-2 flex-wrap">
+                                                              <span>{scriptRes.headline}</span>
+                                                              <span className="font-mono text-emerald-300 shrink-0">
+                                                                {scriptRes.endWinProbPct}% Emp · {scriptRes.minimaxEndWinProbPct}% Minimax · ~{Math.round(scriptRes.estFinishSec)}s
+                                                              </span>
+                                                            </div>
+                                                            <div className="space-y-0.5">
+                                                              {scriptRes.steps.map((st) => (
+                                                                <div
+                                                                  key={`${inf.id}-st-${st.stepNum}`}
+                                                                  className="flex items-start justify-between gap-1.5 text-slate-200 border-l border-amber-400/40 pl-1.5"
+                                                                >
+                                                                  <span>
+                                                                    <span className="font-mono text-amber-300 mr-1">
+                                                                      @{Math.round(st.tSec)}s
+                                                                    </span>
+                                                                    {st.text}
+                                                                  </span>
+                                                                  <span className="font-mono text-slate-400 shrink-0 text-[8.5px]">
+                                                                    {st.shieldsReadout}
+                                                                  </span>
+                                                                </div>
+                                                              ))}
+                                                            </div>
+                                                          </div>
+                                                        )}
+                                                      </div>
+                                                    );
+                                                  })()}
                                                   {extraAltOpts.length > 0 && (
                                                     <div className="flex items-center gap-1 flex-wrap">
                                                       <button
@@ -15856,7 +16013,7 @@ export default function App() {
           color: activeTheme.textSecondaryHex
         }}
       >
-        SilphScope PvP v9.51 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
+        SilphScope PvP v9.60 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
       </footer>
         </>
       )}

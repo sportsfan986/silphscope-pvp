@@ -1,8 +1,12 @@
 import {
+  CoachOpponentPriors,
+  DEFAULT_COACH_OPPONENT_PRIORS,
+  MidBattleFullRolloutResult,
   POKEMON_DATABASE,
   PVPOKE_TOP_OPPONENTS,
   PackedCombatant,
   PokemonStats,
+  SimMilestone,
   TeamArchetype,
   TeamMember,
   TeamPreset,
@@ -22,7 +26,8 @@ import {
   resolveFastMove,
   resolveMegaPlusMove,
   resolveMegaScaledMember,
-  resolveMoveBuffEffect
+  resolveMoveBuffEffect,
+  rollout3v3FromStateZeroGc
 } from './gblData';
 import { getActiveCoachModel } from './coachModelDefaults';
 
@@ -170,6 +175,7 @@ export interface DynamicExecutionWAEOptions {
   myTeamSlots?: TeamMember[];
   oppObservedMoves?: CoachObservedOppMoveInput[] | null;
   archetype?: TeamArchetype;
+  precomputedBmf?: BlindMatchupFavorabilityResult;
 }
 
 export interface BlindMatchupFavorabilityOptions {
@@ -784,7 +790,7 @@ export function calculateDynamicExecutionWAE(
   const ratingsDb = options?.ratingsDb;
   const metaPool = options?.metaPool;
 
-  const bmfResult = calculateBlindMatchupFavorability(myTeam, oppTeam, normLeague, ratingsDb, metaPool, {
+  const bmfResult = options?.precomputedBmf ?? calculateBlindMatchupFavorability(myTeam, oppTeam, normLeague, ratingsDb, metaPool, {
     myTeamSlots: options?.myTeamSlots,
     oppObservedMoves: options?.oppObservedMoves,
     archetype: options?.archetype,
@@ -1132,7 +1138,8 @@ export function calculateBattleQuality(
   const execRes = calculateDynamicExecutionWAE(myTeam, oppTeam, league, result, timelineEvents, {
     ...execOptions,
     ratingsDb,
-    metaPool
+    metaPool,
+    precomputedBmf: bmfResult
   });
 
   if (!execRes) {
@@ -1729,6 +1736,13 @@ export type InflectionVerdict =
   | 'INACCURACY'
   | 'BLUNDER';
 
+export type CausalRootCauseTag =
+  | 'SHIELD_CASCADE'
+  | 'SWITCH_LOCK'
+  | 'TEMPO_FLIP'
+  | 'ENERGY_WASTE'
+  | 'BACKLINE_PUNISH';
+
 export interface WinProbPoint {
   tSec: number;
   wFog: number;
@@ -1736,6 +1750,9 @@ export interface WinProbPoint {
   wBlind?: number;
   wLow?: number;
   wHigh?: number;
+  wMinimax?: number;
+  wInnerLow?: number;
+  wInnerHigh?: number;
   label?: string;
 }
 
@@ -1745,6 +1762,9 @@ export interface WhatIfProjectedPoint {
   wHind: number;
   wLow?: number;
   wHigh?: number;
+  wMinimax?: number;
+  wInnerLow?: number;
+  wInnerHigh?: number;
   label?: string;
 }
 
@@ -1791,6 +1811,7 @@ export interface BattleInflectionPoint {
   wAltHigh?: number;
   stateSnapshot?: MidBattleCompactState;
   chosenUserMoveName?: string | null;
+  causalTag?: CausalRootCauseTag;
 }
 
 export interface ReplayAnnotation {
@@ -2038,7 +2059,7 @@ export function normalizeCoachTimelineEvents(
   return normalized;
 }
 
-export const COACH_AUDIT_SCHEMA_VER = 8;
+export const COACH_AUDIT_SCHEMA_VER = 9;
 
 export function shortPokeCoachName(raw: string): string {
   const s = String(raw || '').trim();
@@ -2909,104 +2930,308 @@ function evaluateFogAndHindsightWinProb(params: {
   return { wBlind, wFog, wHind };
 }
 
+function resolveCoachOpponentPriorsWeb(userElo?: number): CoachOpponentPriors {
+  const coachModel = getActiveCoachModel();
+  const spW = coachModel.oppShieldPolicy?.weights;
+  return {
+    pOppShieldNuke: Math.max(0.15, Math.min(0.95, (coachModel.oppShieldPolicy?.shieldRatePct ?? 38.7) / 55)),
+    pOppShieldBait: Math.max(0.1, Math.min(0.9, coachModel.oppStrategyProfile?.baitRateWithShields ?? DEFAULT_COACH_OPPONENT_PRIORS.pOppShieldBait)),
+    maxBaitRisk: DEFAULT_COACH_OPPONENT_PRIORS.maxBaitRisk,
+    shieldBias: coachModel.oppShieldPolicy?.bias,
+    wDmgFracHp: spW?.dmgFracOfHp,
+    wRawDmgFrac: spW?.rawDmgFrac,
+    wIsLethal: spW?.isLethal,
+    wHas2Shields: spW?.has2Shields,
+    wIsBait: spW?.isBaitMove,
+    wOppEnergyReady: spW?.oppEnergyReady,
+    baitRateWithShields: coachModel.oppStrategyProfile?.baitRateWithShields,
+    nukeRateNoShields: coachModel.oppStrategyProfile?.nukeRateNoShields,
+    counterSwapBrDropMedian: coachModel.oppStrategyProfile?.counterSwapBrDropMedian,
+    oppCatchAttemptRate: coachModel.oppStrategyProfile?.oppCatchAttemptRate,
+    oppOptimalTimingRate: coachModel.oppStrategyProfile?.oppOptimalTimingRate,
+    minimaxRationalityAlpha: coachModel.oppStrategyProfile?.minimaxRationalityAlpha,
+    activeUserElo: userElo ?? 2200,
+    abbLeadStayMinBr: coachModel.tacticalCoach?.abbLeadStayMinBr,
+    abbBaitMinBr: coachModel.tacticalCoach?.abbBaitMinBr,
+    abcLeadStayMinBr: coachModel.tacticalCoach?.abcLeadStayMinBr,
+    abcSoftLoseMinBr: coachModel.tacticalCoach?.abcSoftLoseMinBr,
+    counterSwapGainThreshold: coachModel.tacticalCoach?.counterSwapGainThreshold
+  };
+}
+
+function condenseCoachTextWeb(text: string, maxLen: number = 185): string {
+  const s = String(text || '').replace(/\s+/g, ' ').trim();
+  if (s.length <= maxLen) return s;
+  return `${s.slice(0, maxLen - 1).trimEnd()}…`;
+}
+
+function packTeamForCoachSimWeb(
+  roster: string[],
+  league: string,
+  teamSlots?: TeamMember[],
+  oppObservedMoves?: CoachObservedOppMoveInput[] | null
+): [PackedCombatant, PackedCombatant, PackedCombatant] {
+  const padded = [
+    roster[0] || 'Azumarill',
+    roster[1] || roster[0] || 'Azumarill',
+    roster[2] || roster[1] || roster[0] || 'Azumarill'
+  ];
+  const packed = padded.map((rawName) => {
+    const k = cleanSpeciesKey(rawName);
+    const slot = teamSlots?.find(
+      (s) => s.name.toLowerCase() === rawName.toLowerCase() || cleanSpeciesKey(s.name) === k
+    );
+    const obs = oppObservedMoves?.find(
+      (o) => o.species.toLowerCase() === rawName.toLowerCase() || cleanSpeciesKey(o.species) === k
+    );
+    const spec = resolveCombatantSpecForCoach(rawName, league, slot, obs);
+    const ch1 = slot?.chargedMove1 || obs?.chargedMoves?.[0] || spec.stats.chargedMoves?.[0]?.name || 'Body Slam';
+    const ch2 = slot?.chargedMove2 || obs?.chargedMoves?.[1] || spec.stats.chargedMoves?.[1]?.name || ch1;
+    const member: TeamMember = slot
+      ? {
+          ...slot,
+          fastMove: slot.fastMove || spec.fastMoveName,
+          chargedMove1: ch1,
+          chargedMove2: ch2
+        }
+      : {
+          id: `coach_${k}`,
+          name: spec.stats.name || rawName,
+          cp: 0,
+          fastMove: spec.fastMoveName,
+          chargedMove1: ch1,
+          chargedMove2: ch2,
+          isBestBuddy: false
+        };
+    return packCombatantCachedForLeague(member, league, slot?.plusMoveLevel);
+  });
+  return [packed[0], packed[1], packed[2]];
+}
+
+export function inferCausalTagFromInflectionWeb(inf: Pick<BattleInflectionPoint, 'causalTag' | 'kind' | 'actualSummary' | 'bestAltSummary' | 'deltaFog' | 'deltaHind' | 'revealedOppCount'>): CausalRootCauseTag {
+  if (inf.causalTag) return inf.causalTag;
+  const txt = `${inf.actualSummary || ''} ${inf.bestAltSummary || ''}`.toLowerCase();
+  if ((inf.revealedOppCount ?? 3) < 3 && (inf.deltaHind ?? 0) <= -0.14 && (inf.deltaFog ?? 0) >= -0.05) {
+    return 'BACKLINE_PUNISH';
+  }
+  if (inf.kind === 'SHIELD' || inf.kind === 'NO_SHIELD' || /shield|endgame|0s|1s/.test(txt)) {
+    return 'SHIELD_CASCADE';
+  }
+  if (inf.kind === 'SWAP' || /swap|pivot|lock|align/.test(txt)) {
+    return 'SWITCH_LOCK';
+  }
+  if (/farm-down|overfarm|fainted holding|wasted/.test(txt)) {
+    return 'ENERGY_WASTE';
+  }
+  return 'TEMPO_FLIP';
+}
+
+function classifyCounterfactualCausalDiffWeb(params: {
+  infKind: BattleInflectionPoint['kind'];
+  revAtT: number;
+  actRes: MidBattleFullRolloutResult;
+  altRes: MidBattleFullRolloutResult;
+  actTeamEnd: string[];
+  altOppTeam: string[];
+  actualOppTeam: string[];
+  uMon: string;
+  oMon: string;
+  isWinLine: boolean;
+  hindAltRes?: MidBattleFullRolloutResult | null;
+}): { causalTag: CausalRootCauseTag; actualClause: string; altClause: string; hindsightPrefix: string } {
+  const { infKind, revAtT, actRes, altRes, altOppTeam, actualOppTeam, uMon, isWinLine, hindAltRes } = params;
+  const actShUse = actRes.milestones.filter((m) => m.kind === 'SHIELD_USE' && m.actor === 'user').length;
+  const altShUse = altRes.milestones.filter((m) => m.kind === 'SHIELD_USE' && m.actor === 'user').length;
+  const actKoU = actRes.milestones.find((m) => m.kind === 'KO_EVENT' && m.actor === 'opp');
+  const altKoO = altRes.milestones.find((m) => m.kind === 'KO_EVENT' && m.actor === 'user');
+  const actSwapOpp = actRes.milestones.find((m) => m.kind === 'SWAP_LOCK' && m.actor === 'opp');
+  const altSwapOpp = altRes.milestones.find((m) => m.kind === 'SWAP_LOCK' && m.actor === 'opp');
+  const altEndgame = altRes.milestones.find((m) => m.kind === 'ENDGAME_1V1');
+
+  let hindsightPrefix = '';
+  if (revAtT < 3 && actualOppTeam[2]) {
+    const back3 = shortPokeCoachName(actualOppTeam[2]);
+    if (hindAltRes && hindAltRes.terminalWinProb - altRes.terminalWinProb <= -0.10 && !isWinLine) {
+      hindsightPrefix = `Hindsight vs. actual ${back3} backline: `;
+    } else if (hindAltRes && hindAltRes.winnerSide === 'user' && actRes.winnerSide === 'opp' && isWinLine) {
+      hindsightPrefix = `Hindsight vs. actual ${back3} backline: `;
+    }
+  }
+
+  // Pattern A: Shield Deprivation Endgame Cascade
+  if (
+    infKind === 'SHIELD' ||
+    infKind === 'NO_SHIELD' ||
+    (altRes.finalUShields > actRes.finalUShields && altRes.winnerSide !== actRes.winnerSide)
+  ) {
+    const altAliveStr = altEndgame ? `${shortPokeCoachName(altEndgame.subject)} ${altRes.finalUShields}S` : `${altRes.finalUShields}S endgame`;
+    const koTarget = shortPokeCoachName(actKoU?.target || altKoO?.target || uMon);
+    if (infKind === 'NO_SHIELD') {
+      return {
+        causalTag: 'SHIELD_CASCADE',
+        actualClause: `${koTarget} dropped early holding unused shields (0% endgame leverage)`,
+        altClause: `keeps ${shortPokeCoachName(altKoO?.subject || uMon)} alive for ${altAliveStr} win-con`,
+        hindsightPrefix
+      };
+    }
+    if (actShUse > altShUse || altRes.finalUShields > actRes.finalUShields) {
+      return {
+        causalTag: 'SHIELD_CASCADE',
+        actualClause: `left ${shortPokeCoachName(altOppTeam[2] || 'closer')} facing 0S late`,
+        altClause: `keeps ${altAliveStr} vs ${shortPokeCoachName(altOppTeam[2] || 'opp backline')}`,
+        hindsightPrefix
+      };
+    }
+  }
+
+  // Pattern B: Switch-Lock / Alignment Cascade
+  if (infKind === 'SWAP' || (actSwapOpp && !altSwapOpp)) {
+    const oppSwMon = shortPokeCoachName(actSwapOpp?.subject || altOppTeam[1] || 'counter');
+    if (actSwapOpp) {
+      return {
+        causalTag: 'SWITCH_LOCK',
+        actualClause: `locked into ${oppSwMon} 45s counter-swap alignment`,
+        altClause: `keeps alignment flexibility & dodges ${oppSwMon} sweep`,
+        hindsightPrefix
+      };
+    }
+    return {
+      causalTag: 'SWITCH_LOCK',
+      actualClause: `conceded alignment vs ${shortPokeCoachName(altOppTeam[2] || params.oMon)}`,
+      altClause: `flips switch alignment (${altRes.turnCount}T sim ${altRes.winnerSide === 'user' ? 'win' : 'edge'})`,
+      hindsightPrefix
+    };
+  }
+
+  // Pattern E: Unrevealed Backline Sweeper Punish
+  if (revAtT < 3 && hindsightPrefix) {
+    const back3 = shortPokeCoachName(actualOppTeam[2] || altOppTeam[2] || 'backline');
+    return {
+      causalTag: 'BACKLINE_PUNISH',
+      actualClause: `exposed win-con before ${back3} revealed`,
+      altClause: `preserves coverage into unrevealed ${back3}`,
+      hindsightPrefix
+    };
+  }
+
+  // Pattern D: Energy Wasted on Dead/KO'd Mon or Farm Failure
+  const hasHighEnergyKO = actRes.milestones.some((m) => m.kind === 'ENERGY_THRESHOLD' && m.actor === 'user') && actRes.winnerSide === 'opp';
+  if (infKind === 'CHARGED_THROW' && hasHighEnergyKO) {
+    return {
+      causalTag: 'ENERGY_WASTE',
+      actualClause: `missed energy-farm window & lost pace`,
+      altClause: `converts surplus energy into shield-strip pressure`,
+      hindsightPrefix
+    };
+  }
+
+  // Pattern C: Energy / Tempo Threshold Flip
+  const firstAltKo = altKoO ? `${shortPokeCoachName(altKoO.subject)} KOs ${shortPokeCoachName(altKoO.target)}` : `wins endgame race`;
+  return {
+    causalTag: 'TEMPO_FLIP',
+    actualClause: `lost fast/charged pacing in midgame race`,
+    altClause: `${firstAltKo} (${Math.round(altRes.terminalWinProb * 100)}% sim)`,
+    hindsightPrefix
+  };
+}
+
 function buildInflectionWhyLinesWeb(params: {
   inf: BattleInflectionPoint;
   myRoster: string[];
   oppRoster: string[];
+  league?: string;
   revAtT: number;
   preSt: MidBattleCompactState;
   actualBr?: WhatIfBranchOption;
   bestAltBr: WhatIfBranchOption;
   rolloutDeltaFog: number;
-}): { actualWhy: string; altWhy: string } {
+  myTeamSlots?: TeamMember[];
+  oppObservedMoves?: CoachObservedOppMoveInput[] | null;
+}): { actualWhy: string; altWhy: string; causalTag: CausalRootCauseTag } {
   const { inf, myRoster, oppRoster, revAtT, preSt, actualBr, bestAltBr, rolloutDeltaFog } = params;
+  const league = params.league || 'GREAT LEAGUE';
   const uMon = shortPokeCoachName(myRoster[preSt.uIdx] || myRoster[0] || 'Active');
   const oMon = shortPokeCoachName(oppRoster[preSt.oIdx] || oppRoster[0] || 'Opp');
   const actSt = actualBr?.resultingState;
   const actEvPct = Math.round((actualBr?.wFog ?? inf.wAfterFog) * 100);
+  const altEvPct = Math.round(bestAltBr.wFog * 100);
   const sum = String(inf.actualSummary || '');
+
+  // Run true deterministic full-battle simulations on FoW primary prior & actual backline
+  const myPacked = packTeamForCoachSimWeb(myRoster, league, params.myTeamSlots, null);
+  const priors = resolveCoachOpponentPriorsWeb();
+  const topPriorOppRoster =
+    revAtT < 3 && bestAltBr.priorRiskSpecies
+      ? [
+          oppRoster[0] || 'Azumarill',
+          revAtT >= 2 && oppRoster[1] ? oppRoster[1] : bestAltBr.priorRiskSpecies,
+          oppRoster[2] || bestAltBr.priorRiskSpecies
+        ]
+      : oppRoster;
+  const fogOppPacked = packTeamForCoachSimWeb(topPriorOppRoster, league, undefined, params.oppObservedMoves);
+  const actualOppPacked = packTeamForCoachSimWeb(oppRoster, league, undefined, params.oppObservedMoves);
+  const actStateIn = actualBr?.resultingState || preSt;
+  const altStateIn = bestAltBr.resultingState || preSt;
+  const actFull = rollout3v3FromStateZeroGc(myPacked, fogOppPacked, actStateIn, 'empirical_skilled', priors, true, inf.tSec);
+  const altFull = rollout3v3FromStateZeroGc(myPacked, fogOppPacked, altStateIn, 'empirical_skilled', priors, true, inf.tSec);
+  const hindAltFull =
+    revAtT < 3
+      ? rollout3v3FromStateZeroGc(myPacked, actualOppPacked, altStateIn, 'empirical_skilled', priors, true, inf.tSec)
+      : null;
+
+  const causal = classifyCounterfactualCausalDiffWeb({
+    infKind: inf.kind,
+    revAtT,
+    actRes: actFull,
+    altRes: altFull,
+    actTeamEnd: myRoster,
+    altOppTeam: topPriorOppRoster,
+    actualOppTeam: oppRoster,
+    uMon,
+    oMon,
+    isWinLine: rolloutDeltaFog >= 0,
+    hindAltRes: hindAltFull
+  });
 
   let core = '';
   if (inf.kind === 'SHIELD') {
     const keptHp = actSt?.uHp[preSt.uIdx] ?? preSt.uHp[preSt.uIdx] ?? 100;
-    const keptE = actSt?.uE[preSt.uIdx] ?? preSt.uE[preSt.uIdx] ?? 0;
     const shLeft = actSt?.uSh ?? Math.max(0, preSt.uSh - 1);
-    core = `Saved ${uMon} (${keptHp}% HP, ${keptE}E, ${shLeft}S left)`;
+    core = `Shielded ${uMon} (${keptHp}% HP, ${shLeft}S left)`;
   } else if (inf.kind === 'NO_SHIELD') {
     const hpB = preSt.uHp[preSt.uIdx] ?? 100;
     const hpA = actSt?.uHp[preSt.uIdx] ?? Math.max(0, hpB - 30);
-    core =
-      hpA <= 0
-        ? `${uMon} fainted (kept ${preSt.uSh}S)`
-        : `${uMon} ${hpB}→${hpA}% HP (kept ${preSt.uSh}S)`;
+    core = hpA <= 0 ? `${uMon} fainted w/ ${preSt.uSh}S` : `${uMon} ${hpB}→${hpA}% HP`;
   } else if (inf.kind === 'SWAP') {
-    if (/sent in|post-faint/i.test(sum)) {
-      const oHpB = preSt.oHp[preSt.oIdx] ?? 100;
-      const inIdx = actSt?.uIdx ?? inf.chosenSwapIdx ?? preSt.uIdx;
-      const inHp = actSt?.uHp[inIdx] ?? preSt.uHp[inIdx] ?? 100;
-      core = `Post-faint send-in vs ${oHpB}% HP ${oMon} (${inHp}% HP)`;
-    } else if (/^(Stayed in|Held)/i.test(sum)) {
-      core = `Stayed w/ ${uMon} (${preSt.uHp[preSt.uIdx] ?? 100}% HP, ${preSt.uE[preSt.uIdx] ?? 0}E) vs ${oMon}`;
-    } else if (sum.includes('fainted holding')) {
-      core = `${uMon} KO'd holding ${preSt.uE[preSt.uIdx] ?? 0}E vs ${oMon}`;
-    } else {
-      core = `Saved ${uMon} (${preSt.uHp[preSt.uIdx] ?? 100}% HP, ${preSt.uE[preSt.uIdx] ?? 0}E) vs ${oMon}`;
-    }
+    core = /sent in|post-faint/i.test(sum)
+      ? `Sent in ${shortPokeCoachName(myRoster[actSt?.uIdx ?? inf.chosenSwapIdx ?? preSt.uIdx] || uMon)} vs ${oMon}`
+      : /^(Stayed in|Held)/i.test(sum)
+      ? `Stayed ${uMon} vs ${oMon}`
+      : `Swapped to ${shortPokeCoachName(myRoster[actSt?.uIdx ?? preSt.uIdx] || uMon)}`;
   } else {
-    if (sum.includes('leaked')) {
-      const leakMatch = sum.match(/leaked\s+(\d+T\s*\(\+\d+E\))/i);
-      core = leakMatch ? `Leaked ${leakMatch[1]} on ${oMon} alignment` : `Leaked fast-move turns vs ${oMon}`;
-    } else if (sum.includes('missed Farm-Down')) {
-      core = `Threw vs ${preSt.oHp[preSt.oIdx] ?? 0}% HP ${oMon} instead of farming energy`;
-    } else if (sum.includes('missed overfarm')) {
-      core = `Threw early (${preSt.uE[preSt.uIdx] ?? 0}E) before overfarming vs ${oMon}`;
-    } else if (sum.includes('Won CMP')) {
-      core = `Won CMP tie to KO ${preSt.oE[preSt.oIdx] ?? 0}E ${oMon}`;
-    } else if (sum.includes('fainted holding')) {
-      core = `${uMon} KO'd holding ${preSt.uE[preSt.uIdx] ?? 0}E vs ${oMon}`;
-    } else if (/shield/i.test(sum)) {
-      const ePre = preSt.uE[preSt.uIdx] ?? 0;
-      const ePost = actSt?.uE[preSt.uIdx] ?? 0;
-      const spent = Math.max(35, ePre - ePost);
-      core = `Spent ${spent}E into ${oMon} shield (${ePost}E left vs ${preSt.oE[preSt.oIdx] ?? 0}E)`;
-    } else {
-      const oHpB = preSt.oHp[preSt.oIdx] ?? 100;
-      const hpArrowMatch = sum.match(/(\d+)→(\d+)%\s*HP/);
-      const oHpA = hpArrowMatch
-        ? Number(hpArrowMatch[2])
-        : actSt?.oHp[preSt.oIdx] ?? oHpB;
-      core =
-        oHpA <= 0 || sum.includes("KO'd")
-          ? `KO'd ${oMon} (${oHpB}→0% HP)`
-          : `Chunked ${oMon} ${oHpB}→${oHpA}% HP`;
-    }
+    core = sum.includes('leaked')
+      ? `Leaked turns vs ${oMon}`
+      : sum.includes('missed Farm-Down')
+      ? `Threw early vs low-${oMon}`
+      : `Threw ${inf.chosenUserMoveName || 'charged move'} vs ${oMon}`;
   }
 
-  const parts = [core];
-  if (revAtT < 3 && bestAltBr.priorRiskSpecies && !actualBr?.priorRiskSpecies && rolloutDeltaFog > 0) {
-    const avoidedMon =
-      bestAltBr.actionKind === 'SWAP_SLOT' || bestAltBr.actionKind === 'CATCH_ON_SLOT'
-        ? shortPokeCoachName(myRoster[bestAltBr.resultingState.uIdx] || '')
-        : '';
-    const priorShort = shortPokeCoachName(bestAltBr.priorRiskSpecies);
-    parts.push(
-      avoidedMon
-        ? `Kept ${avoidedMon} safe vs potential ${priorShort} backline`
-        : `Avoids potential ${priorShort} backline`
-    );
-  } else if (actualBr?.priorRiskSpecies) {
-    const priorShort = shortPokeCoachName(actualBr.priorRiskSpecies);
-    const pctTag = actualBr.priorRiskWeightPct ? ` (${actualBr.priorRiskWeightPct}% prior)` : '';
-    parts.push(`Risks potential ${priorShort} backline${pctTag}`);
-  } else if (actualBr?.pvSummary && actualBr.pvSummary.includes('Opp swaps -> ')) {
-    const swAfter = actualBr.pvSummary.split('Opp swaps -> ')[1]?.split(' -> ')[0]?.replace(/\s*\(\d+%.*$/, '').trim();
-    if (swAfter) parts.push(`Opp swaps → ${swAfter}`);
-  }
-  parts.push(`${actEvPct}% EV`);
+  const actualParts = [core];
+  if (rolloutDeltaFog < 0 && causal.actualClause) actualParts.push(causal.actualClause);
+  else if (rolloutDeltaFog >= 0 && causal.altClause) actualParts.push(`outpaced opp endgame`);
+  actualParts.push(`${actEvPct}% EV`);
+
+  const rawActualWhy = condenseCoachTextWeb(`${causal.hindsightPrefix}${actualParts.join(' · ')}`, 185);
+  const altBaseLabel = bestAltBr.label.replace(/^[\p{Emoji_Presentation}\p{Extended_Pictographic}\s🔄🛡️⏭️🧲⚖️⚡⏱️]+/u, '').trim() || bestAltBr.detail || 'Alt line';
+  const rawAltWhy = condenseCoachTextWeb(
+    `${causal.hindsightPrefix}${altBaseLabel}: ${causal.altClause} (${altEvPct}% vs ${actEvPct}% EV)`,
+    185
+  );
 
   return {
-    actualWhy: parts.join(' · '),
-    altWhy: bestAltBr.whyLine || ''
+    actualWhy: rawActualWhy,
+    altWhy: rawAltWhy,
+    causalTag: causal.causalTag
   };
 }
 
@@ -4255,15 +4480,18 @@ export function computeWinProbabilityTimeline(params: {
           verdict = rolloutDeltaFog >= 0 ? 'GOOD_PIVOT' : 'INACCURACY';
           badge = rolloutDeltaFog >= 0 ? '!' : '?!';
         }
-        const { actualWhy, altWhy } = buildInflectionWhyLinesWeb({
+        const { actualWhy, altWhy, causalTag } = buildInflectionWhyLinesWeb({
           inf,
           myRoster,
           oppRoster,
+          league: normLeague,
           revAtT,
           preSt: inf.stateSnapshot,
           actualBr,
           bestAltBr,
-          rolloutDeltaFog
+          rolloutDeltaFog,
+          myTeamSlots: params.myTeamSlots,
+          oppObservedMoves: params.oppObservedMoves
         });
         return {
           ...inf,
@@ -4276,6 +4504,7 @@ export function computeWinProbabilityTimeline(params: {
           pvSummary: actualBr?.pvSummary ?? '',
           actualWhy,
           altWhy,
+          causalTag,
           wAltLow: bestAltBr.wFogLow,
           wAltHigh: bestAltBr.wFogHigh
         };
@@ -5553,6 +5782,16 @@ function evaluateBranchExpectiminimax(params: {
   const model = getActiveCoachModel();
   const alpha = model.oppStrategyProfile.minimaxRationalityAlpha;
   const oActualSpecs = actualRoster.map((nm) => resolveCombatantSpecForCoach(nm, league));
+  const uPacked = packTeamForCoachSimWeb(myRoster, league);
+  const oPackedCache = new Map<string, [PackedCombatant, PackedCombatant, PackedCombatant]>();
+  const getOppPacked = (oppRoster: string[]): [PackedCombatant, PackedCombatant, PackedCombatant] => {
+    const k = oppRoster.join('|');
+    const cached = oPackedCache.get(k);
+    if (cached) return cached;
+    const packed = packTeamForCoachSimWeb(oppRoster, league);
+    oPackedCache.set(k, packed);
+    return packed;
+  };
 
   const evalLeafEnsemble = (
     st: MidBattleCompactState,
@@ -5560,6 +5799,8 @@ function evaluateBranchExpectiminimax(params: {
     oSpecs: CoachSpecResolved[],
     turnsHorizon: number
   ): { mean: number; lo: number; hi: number } => {
+    void oSpecs;
+    void turnsHorizon;
     if (searchDepth <= 1) {
       const p = evaluateMidBattleStateWinProb({
         myRoster,
@@ -5570,30 +5811,26 @@ function evaluateBranchExpectiminimax(params: {
       });
       return { mean: p, lo: p, hi: p };
     }
-    const rAgg = rolloutSingleScenarioOneTurn({
-      myRoster,
-      uSpecs,
-      oppRoster,
-      oSpecs,
-      league,
-      startState: st,
-      maxTurns: turnsHorizon,
-      policyMode: 'aggressive_shield',
-      ratingsDb,
-      sampleEveryTurns: turnsHorizon
-    });
-    const rTank = rolloutSingleScenarioOneTurn({
-      myRoster,
-      uSpecs,
-      oppRoster,
-      oSpecs,
-      league,
-      startState: st,
-      maxTurns: turnsHorizon,
-      policyMode: 'greedy_tank',
-      ratingsDb,
-      sampleEveryTurns: turnsHorizon
-    });
+    const oPacked = getOppPacked(oppRoster);
+    const leafPriors = resolveCoachOpponentPriorsWeb();
+    const rEmp = rollout3v3FromStateZeroGc(
+      uPacked,
+      oPacked,
+      st,
+      'empirical_skilled',
+      leafPriors,
+      false,
+      0
+    );
+    const rMinimax = rollout3v3FromStateZeroGc(
+      uPacked,
+      oPacked,
+      st,
+      'strict_minimax',
+      leafPriors,
+      false,
+      0
+    );
     const imm = evaluateMidBattleStateWinProb({
       myRoster,
       oppKnownOrAssumedRoster: oppRoster,
@@ -5601,9 +5838,9 @@ function evaluateBranchExpectiminimax(params: {
       league,
       ratingsDb
     });
-    const mean = 0.25 * imm + 0.375 * rAgg.endProb + 0.375 * rTank.endProb;
-    const lo = Math.min(imm, rAgg.endProb, rTank.endProb);
-    const hi = Math.max(imm, rAgg.endProb, rTank.endProb);
+    const mean = 0.85 * rEmp.terminalWinProb + 0.15 * imm;
+    const lo = Math.min(imm, rEmp.terminalWinProb, rMinimax.terminalWinProb);
+    const hi = Math.max(imm, rEmp.terminalWinProb, rMinimax.terminalWinProb);
     return { mean, lo, hi };
   };
 
@@ -6680,9 +6917,10 @@ export function evaluateCounterfactualWhatIfBranches(params: {
 }
 
 /**
- * Exact 1-Turn (0.5s) Ensemble Forward Simulator for a What-If counterfactual state.
- * Rolls forward weighted backline prior scenarios x opponent shield/bait policy branches,
- * producing calibrated expected wFog + 15th/85th percentile uncertainty band (wLow..wHigh).
+ * Full-Battle Counterfactual Forward Simulator (480-Turn KO/Timeout Resolution):
+ * Rolls forward weighted FoW backline scenarios across empirical skilled/suboptimal priors (wFog)
+ * and strict minimax opponent defense (wMinimax), outputting video-synced points with two-tier
+ * feathered horizon uncertainty bands [wInnerLow..wInnerHigh] & [wLow..wHigh] plus estFinishSec.
  */
 export function simulateWhatIfForwardCurve(params: {
   myTeam: string[] | BattleQualityTeamInput;
@@ -6701,6 +6939,9 @@ export function simulateWhatIfForwardCurve(params: {
 }): {
   points: WhatIfProjectedPoint[];
   projectedEndWinProb: number;
+  minimaxEndWinProb: number;
+  moeEndPct: number;
+  estFinishSec: number;
   immediateWFog: number;
   immediateWHind: number;
 } {
@@ -6724,20 +6965,7 @@ export function simulateWhatIfForwardCurve(params: {
   const startSec = Math.max(0, Number(params.startSec) || 0);
   const endSec = Math.max(startSec + 1, Number(params.endSec) || startSec + 30);
 
-  const findUserSlot = (sp: string): TeamMember | undefined => {
-    const k = cleanSpeciesKey(sp);
-    return params.myTeamSlots?.find((s) => s.name.toLowerCase() === sp.toLowerCase() || cleanSpeciesKey(s.name) === k);
-  };
-  const findOppObs = (sp: string): CoachObservedOppMoveInput | undefined => {
-    const k = cleanSpeciesKey(sp);
-    return params.oppObservedMoves?.find(
-      (o) => o.species.toLowerCase() === sp.toLowerCase() || cleanSpeciesKey(o.species) === k
-    );
-  };
-
-  const uSpecs = myRoster.map((nm) => resolveCombatantSpecForCoach(nm, normLeague, findUserSlot(nm), null));
   const initSt = normalizeCompactStateForWhatIf(params.branchState);
-
   const { actualRoster, scenarios } = buildWeightedOppEnsembleScenarios({
     oppActualRoster: rawOppRoster,
     revealedOppCount: revOpp,
@@ -6758,109 +6986,119 @@ export function simulateWhatIfForwardCurve(params: {
     metaPool: params.metaPool
   });
 
-  const round3 = (n: number): number => Number(n.toFixed(3));
-  const simSpan = Math.max(24, endSec - startSec);
-  const maxTurns = Math.min(180, Math.ceil(simSpan * 2));
-  const sampleEveryTurns = 4; // 2.0s intervals
+  const priors = resolveCoachOpponentPriorsWeb();
+  const elo = priors.activeUserElo ?? 2200;
+  const wSkilled = Math.max(0.55, Math.min(0.92, 0.58 + ((elo - 1600) / 1400) * 0.34));
+  const wSubopt = 1 - wSkilled;
 
-  // Execute 2 policy branches per weighted scenario on 1-turn exact physics
-  const cohort: Array<{ wt: number; isHind: boolean; samples: Array<{ stepTurn: number; prob: number }>; endProb: number }> = [];
-  const oActualSpecs = actualRoster.map((nm) => resolveCombatantSpecForCoach(nm, normLeague, null, findOppObs(nm)));
+  const myPacked = packTeamForCoachSimWeb(myRoster, normLeague, params.myTeamSlots, null);
+  const oActualPacked = packTeamForCoachSimWeb(actualRoster, normLeague, undefined, params.oppObservedMoves);
+  const round3 = (n: number): number => Number(n.toFixed(3));
+
+  const empCohort: Array<{ wt: number; isHind: boolean; samples: Array<{ stepTurn: number; prob: number }>; endProb: number; finishSec: number }> = [];
+  const minCohort: Array<{ wt: number; samples: Array<{ stepTurn: number; prob: number }>; endProb: number }> = [];
+  let maxSimTurns = 24;
 
   for (const sc of scenarios) {
-    for (const policyMode of ['aggressive_shield', 'greedy_tank'] as const) {
-      const res = rolloutSingleScenarioOneTurn({
-        myRoster,
-        uSpecs,
-        oppRoster: sc.oppRoster,
-        oSpecs: sc.oSpecs,
-        league: normLeague,
-        startState: initSt,
-        maxTurns,
-        policyMode,
-        ratingsDb: params.ratingsDb,
-        sampleEveryTurns
-      });
-      cohort.push({
-        wt: sc.weight * 0.5,
-        isHind: sc.isActualHindsight,
-        samples: res.samples,
-        endProb: res.endProb
-      });
-    }
+    const oPacked = packTeamForCoachSimWeb(sc.oppRoster, normLeague, undefined, params.oppObservedMoves);
+    const rSkilled = rollout3v3FromStateZeroGc(myPacked, oPacked, initSt, 'empirical_skilled', priors, true, startSec);
+    const rSub = rollout3v3FromStateZeroGc(myPacked, oPacked, initSt, 'empirical_suboptimal', priors, true, startSec);
+    const rMin = rollout3v3FromStateZeroGc(myPacked, oPacked, initSt, 'strict_minimax', priors, true, startSec);
+    maxSimTurns = Math.max(maxSimTurns, rSkilled.turnCount, rSub.turnCount, rMin.turnCount);
+
+    empCohort.push({
+      wt: sc.weight * wSkilled,
+      isHind: sc.isActualHindsight,
+      samples: rSkilled.samples,
+      endProb: rSkilled.terminalWinProb,
+      finishSec: rSkilled.estFinishSec
+    });
+    empCohort.push({
+      wt: sc.weight * wSubopt,
+      isHind: sc.isActualHindsight,
+      samples: rSub.samples,
+      endProb: rSub.terminalWinProb,
+      finishSec: rSub.estFinishSec
+    });
+    minCohort.push({
+      wt: sc.weight,
+      samples: rMin.samples,
+      endProb: rMin.terminalWinProb
+    });
   }
 
   let hindCohort: Array<{ wt: number; samples: Array<{ stepTurn: number; prob: number }>; endProb: number }> = [];
   if (scenarios.some((s) => s.isActualHindsight)) {
-    hindCohort = cohort.filter((c) => c.isHind);
+    hindCohort = empCohort.filter((c) => c.isHind);
   } else {
-    for (const policyMode of ['aggressive_shield', 'greedy_tank'] as const) {
-      const res = rolloutSingleScenarioOneTurn({
-        myRoster,
-        uSpecs,
-        oppRoster: actualRoster,
-        oSpecs: oActualSpecs,
-        league: normLeague,
-        startState: initSt,
-        maxTurns,
-        policyMode,
-        ratingsDb: params.ratingsDb,
-        sampleEveryTurns
-      });
-      hindCohort.push({ wt: 0.5, samples: res.samples, endProb: res.endProb });
-    }
+    const rHS = rollout3v3FromStateZeroGc(myPacked, oActualPacked, initSt, 'empirical_skilled', priors, true, startSec);
+    const rHU = rollout3v3FromStateZeroGc(myPacked, oActualPacked, initSt, 'empirical_suboptimal', priors, true, startSec);
+    hindCohort.push({ wt: wSkilled, samples: rHS.samples, endProb: rHS.terminalWinProb });
+    hindCohort.push({ wt: wSubopt, samples: rHU.samples, endProb: rHU.terminalWinProb });
   }
 
-  const getProbAtTurn = (
-    item: { samples: Array<{ stepTurn: number; prob: number }>; endProb: number },
-    turn: number
-  ): number => {
+  const getProbAtTurn = (item: { samples: Array<{ stepTurn: number; prob: number }>; endProb: number }, turn: number): number => {
     for (const s of item.samples) {
       if (s.stepTurn >= turn) return s.prob;
     }
     return item.endProb;
   };
 
+  const remBattleFrac = Math.max(0.06, Math.min(1.0, (endSec - startSec) / 150));
+  const unrevealedBonus = revOpp >= 3 ? 0.0 : revOpp === 2 ? 0.04 : 0.08;
+  const computeMoeAtFrac = (frac: number): number =>
+    Math.sqrt(Math.max(0, Math.min(1, frac))) * (0.03 + 0.13 * remBattleFrac + unrevealedBonus);
+
+  const anchorFog = round3(
+    typeof params.anchorActualWFog === 'number' && Number.isFinite(params.anchorActualWFog)
+      ? params.anchorActualWFog
+      : immProb.wFog
+  );
+  const anchorHind = round3(
+    typeof params.anchorActualWHind === 'number' && Number.isFinite(params.anchorActualWHind)
+      ? params.anchorActualWHind
+      : immProb.wHind
+  );
+
   const points: WhatIfProjectedPoint[] = [
     {
       tSec: Number(startSec.toFixed(1)),
-      wFog: round3(
-        typeof params.anchorActualWFog === 'number' && Number.isFinite(params.anchorActualWFog)
-          ? params.anchorActualWFog
-          : immProb.wFog
-      ),
-      wHind: round3(
-        typeof params.anchorActualWHind === 'number' && Number.isFinite(params.anchorActualWHind)
-          ? params.anchorActualWHind
-          : immProb.wHind
-      ),
-      wLow: round3(immProb.wFog),
-      wHigh: round3(immProb.wFog)
+      wFog: anchorFog,
+      wHind: anchorHind,
+      wMinimax: anchorFog,
+      wInnerLow: anchorFog,
+      wInnerHigh: anchorFog,
+      wLow: anchorFog,
+      wHigh: anchorFog
     },
     {
       tSec: Number(Math.min(endSec, startSec + 0.5).toFixed(1)),
       wFog: round3(immProb.wFog),
       wHind: round3(immProb.wHind),
+      wMinimax: round3(immProb.wFog),
+      wInnerLow: round3(immProb.wFog),
+      wInnerHigh: round3(immProb.wFog),
       wLow: round3(immProb.wFog),
       wHigh: round3(immProb.wFog)
     }
   ];
 
-  const mapPlotT = (turn: number): number => {
-    const plotFrac = Math.max(0, Math.min(1, turn / maxTurns));
-    return Number((startSec + 0.5 + plotFrac * Math.max(0.5, endSec - startSec - 0.5)).toFixed(1));
-  };
-
-  for (let turn = sampleEveryTurns; turn <= maxTurns; turn += sampleEveryTurns) {
-    const tP = mapPlotT(turn);
+  const sampleStep = Math.max(4, Math.floor(maxSimTurns / 16));
+  for (let turn = sampleStep; turn < maxSimTurns; turn += sampleStep) {
+    const plotFrac = Math.max(0.02, Math.min(0.96, turn / Math.max(1, maxSimTurns)));
+    const tP = Number((startSec + 0.5 + plotFrac * Math.max(0.5, endSec - startSec - 0.5)).toFixed(1));
     if (tP <= (points[points.length - 1]?.tSec ?? -1) + 0.1) continue;
 
     let fogMean = 0;
     const dist: Array<{ val: number; wt: number }> = [];
-    for (const c of cohort) {
+    for (const c of empCohort) {
       const p = getProbAtTurn(c, turn);
       fogMean += c.wt * p;
       dist.push({ val: p, wt: c.wt });
+    }
+    let minMean = 0;
+    for (const m of minCohort) {
+      minMean += m.wt * getProbAtTurn(m, turn);
     }
     dist.sort((a, b) => a.val - b.val);
     let cum = 0;
@@ -6881,21 +7119,33 @@ export function simulateWhatIfForwardCurve(params: {
       hTot += hc.wt;
     }
     const wH = hTot > 0 ? hindMean / hTot : fogMean;
+    const moe = computeMoeAtFrac(plotFrac);
+    const innerLo = Math.min(fogMean, minMean, pLo);
+    const innerHi = Math.max(fogMean, minMean, pHi);
 
     points.push({
       tSec: tP,
       wFog: round3(Math.max(0.01, Math.min(0.99, fogMean))),
       wHind: round3(Math.max(0.01, Math.min(0.99, wH))),
-      wLow: round3(Math.min(fogMean, pLo)),
-      wHigh: round3(Math.max(fogMean, pHi))
+      wMinimax: round3(Math.max(0.01, Math.min(0.99, minMean))),
+      wInnerLow: round3(Math.max(0.01, innerLo)),
+      wInnerHigh: round3(Math.min(0.99, innerHi)),
+      wLow: round3(Math.max(0.01, innerLo - moe)),
+      wHigh: round3(Math.min(0.99, innerHi + moe))
     });
   }
 
   let endFogMean = 0;
+  let estFinishAcc = 0;
   const endDist: Array<{ val: number; wt: number }> = [];
-  for (const c of cohort) {
+  for (const c of empCohort) {
     endFogMean += c.wt * c.endProb;
+    estFinishAcc += c.wt * c.finishSec;
     endDist.push({ val: c.endProb, wt: c.wt });
+  }
+  let endMinMean = 0;
+  for (const m of minCohort) {
+    endMinMean += m.wt * m.endProb;
   }
   endDist.sort((a, b) => a.val - b.val);
   let eCum = 0;
@@ -6909,12 +7159,19 @@ export function simulateWhatIfForwardCurve(params: {
   const endLo = endLoOpt ?? (endDist[0]?.val ?? endFogMean);
   const endHi = endHiOpt ?? (endDist[endDist.length - 1]?.val ?? endFogMean);
   const roundedEnd = round3(Math.max(0.01, Math.min(0.99, endFogMean)));
+  const roundedMinEnd = round3(Math.max(0.01, Math.min(0.99, endMinMean)));
+  const endMoe = computeMoeAtFrac(1.0);
+  const endInnerLo = round3(Math.max(0.01, Math.min(roundedEnd, roundedMinEnd, endLo)));
+  const endInnerHi = round3(Math.min(0.99, Math.max(roundedEnd, roundedMinEnd, endHi)));
   const finalPt: WhatIfProjectedPoint = {
     tSec: Number(endSec.toFixed(1)),
     wFog: roundedEnd,
     wHind: round3(Math.max(0.01, Math.min(0.99, hindCohort.reduce((a, b) => a + b.wt * b.endProb, 0)))),
-    wLow: round3(Math.min(roundedEnd, endLo)),
-    wHigh: round3(Math.max(roundedEnd, endHi))
+    wMinimax: roundedMinEnd,
+    wInnerLow: endInnerLo,
+    wInnerHigh: endInnerHi,
+    wLow: round3(Math.max(0.01, endInnerLo - endMoe)),
+    wHigh: round3(Math.min(0.99, endInnerHi + endMoe))
   };
   if ((points[points.length - 1]?.tSec ?? 0) < endSec - 0.15) {
     points.push(finalPt);
@@ -6925,8 +7182,122 @@ export function simulateWhatIfForwardCurve(params: {
   return {
     points,
     projectedEndWinProb: roundedEnd,
+    minimaxEndWinProb: roundedMinEnd,
+    moeEndPct: Math.round(endMoe * 100),
+    estFinishSec: Math.round(estFinishAcc || endSec),
     immediateWFog: round3(immProb.wFog),
     immediateWHind: round3(immProb.wHind)
+  };
+}
+
+/**
+ * Lazy on-demand Play-by-Play Alternate Timeline Script (< 1 ms, zero D1 bloat).
+ * Defaults to Top FoW Meta Prior when revealedOppCount < 3, with a 1-tap Hindsight override.
+ */
+export function simulateAlternateTimelineScript(params: {
+  myTeam: string[] | BattleQualityTeamInput;
+  oppTeam: string[] | BattleQualityTeamInput;
+  league?: string;
+  startSec: number;
+  revealedOppCount?: number;
+  inflectionKind?: BattleInflectionPoint['kind'];
+  actualState: MidBattleCompactState;
+  altState: MidBattleCompactState;
+  useActualHindsight?: boolean;
+  myTeamSlots?: TeamMember[];
+  oppObservedMoves?: CoachObservedOppMoveInput[] | null;
+  metaPool?: string[];
+}): AlternateTimelineScriptResult {
+  const normLeague = normalizeLeagueKey(params.league);
+  const myParsed = extractTeamTriplet(params.myTeam);
+  const oppParsed = extractTeamTriplet(params.oppTeam);
+  const myRoster = [myParsed.lead || 'Azumarill', myParsed.swap || myParsed.lead || 'Azumarill', myParsed.close || myParsed.swap || myParsed.lead || 'Azumarill'];
+  const actualOpp = [oppParsed.lead || 'Azumarill', oppParsed.swap || oppParsed.lead || 'Azumarill', oppParsed.close || oppParsed.swap || oppParsed.lead || 'Azumarill'];
+  const revOpp = Math.max(1, Math.min(3, Math.round(params.revealedOppCount ?? 3)));
+  const useHind = Boolean(params.useActualHindsight) || revOpp >= 3;
+
+  let chosenOpp = actualOpp;
+  if (!useHind && revOpp < 3) {
+    const priorsList = (params.metaPool && params.metaPool.length > 0 ? params.metaPool : getLeagueTopMetaSpeciesNames(normLeague, 16)).filter(
+      (n) => !actualOpp.slice(0, revOpp).some((o) => cleanSpeciesKey(o) === cleanSpeciesKey(n))
+    );
+    const prior1 = priorsList[0] || actualOpp[1] || actualOpp[0];
+    const prior2 = priorsList[1] || prior1;
+    chosenOpp = revOpp === 1 ? [actualOpp[0], prior1, prior2] : [actualOpp[0], actualOpp[1], prior1];
+  }
+
+  const priors = resolveCoachOpponentPriorsWeb();
+  const myPacked = packTeamForCoachSimWeb(myRoster, normLeague, params.myTeamSlots, null);
+  const oppPacked = packTeamForCoachSimWeb(chosenOpp, normLeague, undefined, params.oppObservedMoves);
+  const actSt = normalizeCompactStateForWhatIf(params.actualState);
+  const altSt = normalizeCompactStateForWhatIf(params.altState);
+
+  const actRes = rollout3v3FromStateZeroGc(myPacked, oppPacked, actSt, 'empirical_skilled', priors, true, params.startSec);
+  const altRes = rollout3v3FromStateZeroGc(myPacked, oppPacked, altSt, 'empirical_skilled', priors, true, params.startSec);
+  const altMin = rollout3v3FromStateZeroGc(myPacked, oppPacked, altSt, 'strict_minimax', priors, false, params.startSec);
+
+  const causal = classifyCounterfactualCausalDiffWeb({
+    infKind: params.inflectionKind || 'SHIELD',
+    revAtT: revOpp,
+    actRes,
+    altRes,
+    actTeamEnd: myRoster,
+    altOppTeam: chosenOpp,
+    actualOppTeam: actualOpp,
+    uMon: shortPokeCoachName(myRoster[altSt.uIdx] || myRoster[0]),
+    oMon: shortPokeCoachName(chosenOpp[altSt.oIdx] || chosenOpp[0]),
+    isWinLine: altRes.terminalWinProb >= actRes.terminalWinProb,
+    hindAltRes: useHind && revOpp < 3 ? altRes : null
+  });
+
+  const formatMilestoneText = (m: SimMilestone): string => {
+    const subj = shortPokeCoachName(m.subject);
+    const targ = shortPokeCoachName(m.target);
+    if (m.kind === 'SHIELD_USE') return `${subj} shields ${m.moveName || 'Charged'} from ${targ}`;
+    if (m.kind === 'SHIELD_SAVE') return `${subj} saves shield vs ${m.moveName || 'Charged'} (${m.subjectHpPct}% HP left)`;
+    if (m.kind === 'KO_EVENT') return `${subj} KOs ${targ} w/ ${m.moveName || 'Fast Move'}`;
+    if (m.kind === 'SWAP_LOCK') return `${m.actor === 'user' ? 'You pivot' : 'Opp swaps'} -> ${subj} (45s lock)`;
+    if (m.kind === 'ENERGY_THRESHOLD') return `${subj} reaches ${m.energyStat}E vs ${targ}`;
+    return `1v1 Endgame: ${subj} (${m.subjectHpPct}% HP, ${m.uShieldsLeft}S) vs ${targ} (${m.targetHpPct}% HP, ${m.oShieldsLeft}S)`;
+  };
+
+  const steps: AlternateTimelineStep[] = altRes.milestones.map((m, idx) => ({
+    stepNum: idx + 1,
+    tSec: m.estSec,
+    kind: m.kind,
+    actor: m.actor,
+    text: formatMilestoneText(m),
+    hpReadout: `${m.subjectHpPct}%/${m.targetHpPct}%`,
+    shieldsReadout: `${m.uShieldsLeft}S-${m.oShieldsLeft}S`
+  }));
+
+  if (steps.length === 0) {
+    steps.push({
+      stepNum: 1,
+      tSec: altRes.estFinishSec,
+      kind: 'ENDGAME_1V1',
+      actor: 'user',
+      text: `${altRes.winnerSide === 'user' ? 'Victory' : altRes.winnerSide === 'opp' ? 'Loss' : 'Close finish'} in ${altRes.turnCount}T (${altRes.finalUShields}S vs ${altRes.finalOShields}S left)`,
+      hpReadout: `${altRes.finalUHpPct.reduce((a, b) => a + b, 0)}/${altRes.finalOHpPct.reduce((a, b) => a + b, 0)}%`,
+      shieldsReadout: `${altRes.finalUShields}S-${altRes.finalOShields}S`
+    });
+  }
+
+  const oppBackMon = shortPokeCoachName(chosenOpp[2] || chosenOpp[1] || 'Backline');
+  return {
+    headline: condenseCoachTextWeb(`${altRes.winnerSide === 'user' ? 'Alternate Line Wins' : 'Alternate Line'}: ${causal.altClause}`, 140),
+    causalTag: causal.causalTag,
+    oppBacklineLabel: revOpp < 3
+      ? useHind
+        ? `👁️ Actual Backline (Hindsight: ${oppBackMon})`
+        : `🌫️ FoW Prior: ${oppBackMon}`
+      : `Revealed Backline (${oppBackMon})`,
+    usingActualHindsight: useHind && revOpp < 3,
+    isEarlyFogPrior: revOpp < 3,
+    endWinProbPct: Math.round(altRes.terminalWinProb * 100),
+    minimaxEndWinProbPct: Math.round(altMin.terminalWinProb * 100),
+    estFinishSec: Math.round(altRes.estFinishSec),
+    steps
   };
 }
 
@@ -6970,6 +7341,37 @@ export interface SetTiltOrLuckNudge {
   message: string;
 }
 
+export interface SetCausalRootCauseItem {
+  tag: CausalRootCauseTag;
+  label: string;
+  count: number;
+  lossCount: number;
+  avgDeltaPct: number;
+  topLesson: string;
+}
+
+export interface AlternateTimelineStep {
+  stepNum: number;
+  tSec: number;
+  kind: string;
+  actor: 'user' | 'opp';
+  text: string;
+  hpReadout: string;
+  shieldsReadout: string;
+}
+
+export interface AlternateTimelineScriptResult {
+  headline: string;
+  causalTag: CausalRootCauseTag;
+  oppBacklineLabel: string;
+  usingActualHindsight: boolean;
+  isEarlyFogPrior: boolean;
+  endWinProbPct: number;
+  minimaxEndWinProbPct: number;
+  estFinishSec: number;
+  steps: AlternateTimelineStep[];
+}
+
 export interface SetCoachAuditReport {
   setId: string;
   setNumberInDay: number;
@@ -7003,6 +7405,7 @@ export interface SetCoachAuditReport {
   nextSetCue?: string;
   tiltOrLuckNudge?: SetTiltOrLuckNudge | null;
   topMoments: SetHighlightMoment[];
+  causalRootCauses?: SetCausalRootCauseItem[];
 }
 
 export interface TeamStrategyPlaybook {
@@ -7020,6 +7423,7 @@ export interface TeamStrategyPlaybook {
   leadPlanLine: string;
   setTrendLine: string;
   timingAndThreatsLine: string;
+  causalSummaryLine?: string;
 }
 
 export function groupDayBattlesIntoCoachSets<
@@ -7236,6 +7640,10 @@ export function auditFiveBattleSet(params: {
   const swapErrSpots: DirectionalSpot[] = [];
   const timingLeakExamples: Array<{ turns: number; label: string }> = [];
   const momentCandidates: SetHighlightMoment[] = [];
+  const causalBuckets = new Map<
+    CausalRootCauseTag,
+    { count: number; lossCount: number; deltaSum: number; bestLesson: string; bestImpact: number }
+  >();
   let totalBattlePen = 0;
 
   for (let bIdx = 0; bIdx < entries.length; bIdx++) {
@@ -7302,6 +7710,20 @@ export function auditFiveBattleSet(params: {
       const moveName = extractCleanMoveNameFromSummary(inf.actualSummary);
 
       const isErr = inf.verdict === 'BLUNDER' || inf.verdict === 'INACCURACY';
+      if (isErr || inf.deltaFog <= -0.05 || inf.verdict === 'SOUND_EV_PUNISH') {
+        const cTag = inferCausalTagFromInflectionWeb(inf);
+        const bkt = causalBuckets.get(cTag) || { count: 0, lossCount: 0, deltaSum: 0, bestLesson: '', bestImpact: -1 };
+        bkt.count++;
+        if (isLoss) bkt.lossCount++;
+        const imp = Math.abs(Math.min(0, inf.verdict === 'SOUND_EV_PUNISH' ? inf.deltaHind : inf.deltaFog));
+        bkt.deltaSum += imp;
+        const candLesson = condenseCoachTextWeb(inf.altWhy || inf.actualWhy || inf.bestAltSummary || inf.actualSummary, 140);
+        if (imp > bkt.bestImpact && candLesson) {
+          bkt.bestImpact = imp;
+          bkt.bestLesson = candLesson;
+        }
+        causalBuckets.set(cTag, bkt);
+      }
       if (isErr && inf.kind === 'SHIELD') {
         shieldBlunders++;
         overShieldCount++;
@@ -7643,6 +8065,25 @@ export function auditFiveBattleSet(params: {
     };
   }
 
+  const CAUSAL_LABELS: Record<CausalRootCauseTag, string> = {
+    SHIELD_CASCADE: 'Shield Deprivation / Endgame Cascade',
+    SWITCH_LOCK: 'Switch-Lock / Alignment Cascade',
+    TEMPO_FLIP: 'Energy & Pacing Threshold Flip',
+    ENERGY_WASTE: 'Wasted Energy / Missed Farm-Down',
+    BACKLINE_PUNISH: 'Unrevealed Backline Coverage Punish'
+  };
+  const causalRootCauses: SetCausalRootCauseItem[] = Array.from(causalBuckets.entries())
+    .sort((a, b) => b[1].lossCount - a[1].lossCount || b[1].count - a[1].count || b[1].deltaSum - a[1].deltaSum)
+    .slice(0, 4)
+    .map(([tag, st]) => ({
+      tag,
+      label: CAUSAL_LABELS[tag],
+      count: st.count,
+      lossCount: st.lossCount,
+      avgDeltaPct: st.count > 0 ? Math.round((st.deltaSum * 100) / st.count) : 0,
+      topLesson: st.bestLesson || `Review ${CAUSAL_LABELS[tag].toLowerCase()} turning points`
+    }));
+
   return {
     setId: params.setId,
     setNumberInDay: params.setNumberInDay,
@@ -7675,7 +8116,8 @@ export function auditFiveBattleSet(params: {
     setDeltaSummary,
     nextSetCue,
     tiltOrLuckNudge,
-    topMoments
+    topMoments,
+    causalRootCauses
   };
 }
 
@@ -8314,6 +8756,33 @@ export function computeTeamStrategyPlaybook(params: {
       ? `📋 Strategy Playbook (Last ${windowCount}: ${wins}W-${losses}L · Latest Set: ${latest5W}W-${latest5L}L)`
       : `📋 Strategy Playbook (Last ${windowCount}: ${wins}W-${losses}L)`;
 
+  const playbookCausalCounts = new Map<CausalRootCauseTag, { count: number; losses: number }>();
+  for (const e of windowEntries) {
+    const eLoss = String(e.result || '').toUpperCase() === 'LOSS';
+    for (const inf of e.coachAudit?.inflections || []) {
+      if (inf.verdict === 'BLUNDER' || inf.verdict === 'INACCURACY' || inf.deltaFog <= -0.06) {
+        const tg = inferCausalTagFromInflectionWeb(inf);
+        const prev = playbookCausalCounts.get(tg) || { count: 0, losses: 0 };
+        prev.count++;
+        if (eLoss) prev.losses++;
+        playbookCausalCounts.set(tg, prev);
+      }
+    }
+  }
+  const PB_CAUSAL_NAMES: Record<CausalRootCauseTag, string> = {
+    SHIELD_CASCADE: 'shield-cascade endgames',
+    SWITCH_LOCK: '45s switch-lock traps',
+    TEMPO_FLIP: 'midgame tempo threshold flips',
+    ENERGY_WASTE: 'wasted KO/farm energy',
+    BACKLINE_PUNISH: 'unrevealed backline punishes'
+  };
+  const topPbCausal = Array.from(playbookCausalCounts.entries()).sort(
+    (a, b) => b[1].losses - a[1].losses || b[1].count - a[1].count
+  )[0];
+  const causalSummaryLine = topPbCausal
+    ? `🔍 Top Causal Leak: ${topPbCausal[1].count}× (${topPbCausal[1].losses}L) traced to ${PB_CAUSAL_NAMES[topPbCausal[0]]}.`
+    : undefined;
+
   return {
     totalBattles: rawEntries.length,
     windowBattlesCount: windowCount,
@@ -8328,7 +8797,8 @@ export function computeTeamStrategyPlaybook(params: {
     shieldRuleLine: formatShadowDisplayName(shieldRuleLine),
     leadPlanLine: formatShadowDisplayName(leadPlanLine),
     setTrendLine: formatShadowDisplayName(setTrendLine),
-    timingAndThreatsLine: formatShadowDisplayName(timingAndThreatsLine)
+    timingAndThreatsLine: formatShadowDisplayName(timingAndThreatsLine),
+    ...(causalSummaryLine ? { causalSummaryLine: formatShadowDisplayName(causalSummaryLine) } : {})
   };
 }
 

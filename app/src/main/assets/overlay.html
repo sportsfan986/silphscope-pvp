@@ -2335,6 +2335,10 @@
             line-height: 1.18;
             white-space: normal;
             word-break: break-word;
+            display: -webkit-box;
+            -webkit-line-clamp: 3;
+            -webkit-box-orient: vertical;
+            overflow: hidden;
         }
         .pbs-act-col.alt .pbs-why-sub {
             color: #fef3c7;
@@ -5085,25 +5089,35 @@
             const xOf = (t) => (PAD_X + ((Number(t || 0) - tMin) / (tMax - tMin)) * (W - PAD_X * 2)).toFixed(1);
             const yOf = (p) => (PAD_Y + (1 - Math.max(0, Math.min(1, Number(p || 0.5)))) * (H - PAD_Y * 2)).toFixed(1);
 
+            const activeTp = (Array.isArray(turningPoints) && activeTpIdx >= 0 && activeTpIdx < turningPoints.length)
+                ? turningPoints[activeTpIdx]
+                : null;
+            const wiPts = (activeTp && Array.isArray(activeTp.whatIfCurve)) ? activeTp.whatIfCurve : [];
+            const hasAlt = wiPts.length >= 2;
+            const hasWiBand = hasAlt && wiPts.some((p) => typeof p.lo === "number" && typeof p.hi === "number" && (p.hi - p.lo) > 0.015);
+            const hasInnerBand = hasAlt && wiPts.some((p) => typeof p.ilo === "number" && typeof p.ihi === "number" && (p.ihi - p.ilo) > 0.01);
+            const hasMinCurve = hasAlt && wiPts.some((p) => typeof p.min === "number");
+
             let fogSegs = "";
             for (let i = 1; i < pts.length; i++) {
                 const a = pts[i - 1];
                 const b = pts[i];
                 const avg = (Number(a.f || 0.5) + Number(b.f || 0.5)) * 0.5;
                 const col = avg >= 0.60 ? "#34d399" : (avg >= 0.40 ? "#38bdf8" : "#fb7185");
-                fogSegs += `<line x1="${xOf(a.t)}" y1="${yOf(a.f)}" x2="${xOf(b.t)}" y2="${yOf(b.f)}" stroke="${col}" stroke-width="1.9" stroke-linecap="round" />`;
+                fogSegs += `<line x1="${xOf(a.t)}" y1="${yOf(a.f)}" x2="${xOf(b.t)}" y2="${yOf(b.f)}" stroke="${col}" stroke-width="${hasAlt ? "1.4" : "1.9"}" stroke-opacity="${hasAlt ? "0.35" : "1"}" stroke-linecap="round" />`;
             }
 
-            const activeTp = (Array.isArray(turningPoints) && activeTpIdx >= 0 && activeTpIdx < turningPoints.length)
-                ? turningPoints[activeTpIdx]
-                : null;
-            const wiPts = (activeTp && Array.isArray(activeTp.whatIfCurve)) ? activeTp.whatIfCurve : [];
-            const hasWiBand = wiPts.length >= 2 && wiPts.some((p) => typeof p.lo === "number" && typeof p.hi === "number" && (p.hi - p.lo) > 0.015);
-            const wiBandPoly = hasWiBand
-                ? `<polygon fill="rgba(251,191,36,0.14)" stroke="none" points="${wiPts.map((p) => `${xOf(p.t)},${yOf(typeof p.hi === "number" ? p.hi : p.w)}`).join(" ")} ${wiPts.slice().reverse().map((p) => `${xOf(p.t)},${yOf(typeof p.lo === "number" ? p.lo : p.w)}`).join(" ")}" />`
+            const wiOuterBandPoly = hasWiBand
+                ? `<polygon fill="rgba(251,191,36,0.08)" stroke="none" points="${wiPts.map((p) => `${xOf(p.t)},${yOf(typeof p.hi === "number" ? p.hi : p.w)}`).join(" ")} ${wiPts.slice().reverse().map((p) => `${xOf(p.t)},${yOf(typeof p.lo === "number" ? p.lo : p.w)}`).join(" ")}" />`
                 : "";
-            const wiPoly = wiPts.length >= 2
-                ? `<polyline fill="none" stroke="#fbbf24" stroke-width="1.8" stroke-dasharray="3,2" points="${wiPts.map((p) => `${xOf(p.t)},${yOf(p.w)}`).join(" ")}" />`
+            const wiInnerBandPoly = hasInnerBand
+                ? `<polygon fill="rgba(251,191,36,0.22)" stroke="none" points="${wiPts.map((p) => `${xOf(p.t)},${yOf(typeof p.ihi === "number" ? p.ihi : p.w)}`).join(" ")} ${wiPts.slice().reverse().map((p) => `${xOf(p.t)},${yOf(typeof p.ilo === "number" ? p.ilo : p.w)}`).join(" ")}" />`
+                : "";
+            const wiMinPoly = hasMinCurve
+                ? `<polyline fill="none" stroke="#f59e0b" stroke-width="1.2" stroke-dasharray="1.8,1.8" opacity="0.88" points="${wiPts.map((p) => `${xOf(p.t)},${yOf(typeof p.min === "number" ? p.min : p.w)}`).join(" ")}" />`
+                : "";
+            const wiPoly = hasAlt
+                ? `<polyline fill="none" stroke="#fbbf24" stroke-width="1.85" stroke-dasharray="3,2" points="${wiPts.map((p) => `${xOf(p.t)},${yOf(p.w)}`).join(" ")}" />`
                 : "";
 
             const dotsHtml = (Array.isArray(turningPoints) ? turningPoints : []).map((tp, idx) => {
@@ -5119,7 +5133,7 @@
 
             return `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" preserveAspectRatio="none" style="display:block;">` +
                 `<line x1="0" y1="${(H * 0.5).toFixed(1)}" x2="${W}" y2="${(H * 0.5).toFixed(1)}" stroke="rgba(148,163,184,0.32)" stroke-width="0.8" stroke-dasharray="2,2" />` +
-                fogSegs + wiBandPoly + wiPoly + dotsHtml +
+                fogSegs + wiOuterBandPoly + wiInnerBandPoly + wiMinPoly + wiPoly + dotsHtml +
                 `</svg>`;
         }
 
@@ -5743,8 +5757,11 @@
                             ? buildPostBattleSparklineSvgHtml(pbs.curve, tpList, actTpIdx)
                             : "";
                         const hasAltPlotted = !!(activeTpObj && Array.isArray(activeTpObj.whatIfCurve) && activeTpObj.whatIfCurve.length >= 2);
+                        const empEndLbl = hasAltPlotted && typeof activeTpObj.altEndPct === "number" ? ` Emp ${activeTpObj.altEndPct}%` : "";
+                        const minEndLbl = hasAltPlotted && typeof activeTpObj.altMinPct === "number" ? ` · Min ${activeTpObj.altMinPct}%` : "";
+                        const estSecLbl = hasAltPlotted && typeof activeTpObj.estFinishSec === "number" && activeTpObj.estFinishSec > 0 ? ` · ~${Math.round(activeTpObj.estFinishSec)}s` : "";
                         const wiLegend = hasAltPlotted
-                            ? `<span style="color:#fbbf24;">--- Alt ${escapeHtml(formatShadowDisplayName(String(activeTpObj.altLabel || "")))} (${Number(activeTpObj.altDeltaPct || 0) >= 0 ? "+" : ""}${Number(activeTpObj.altDeltaPct || 0)}%)</span>`
+                            ? `<span style="color:#fbbf24;">--- Alt ${escapeHtml(formatShadowDisplayName(String(activeTpObj.altLabel || "")))} (${Number(activeTpObj.altDeltaPct || 0) >= 0 ? "+" : ""}${Number(activeTpObj.altDeltaPct || 0)}%${empEndLbl}${minEndLbl}${estSecLbl})</span>`
                             : `<span style="color:#94a3b8;">Tap row below to compare</span>`;
                         const spotlightBoxHtml = spotlightObj ? (() => {
                             const sSec = Math.round(Number(spotlightObj.tSec || 0));

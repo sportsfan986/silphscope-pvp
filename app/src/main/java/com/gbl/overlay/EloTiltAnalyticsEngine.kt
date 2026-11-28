@@ -1996,8 +1996,19 @@ object EloTiltAnalyticsEngine {
         showPreR20BackProjection: Boolean = false,
         qualityResolver: ((BattleLogEntry) -> OverlayService.BattleQualityMetadata?)? = null
     ): EloTiltAnalyticsReportKt {
-        val resolver: (BattleLogEntry) -> OverlayService.BattleQualityMetadata? =
+        val rawResolver: (BattleLogEntry) -> OverlayService.BattleQualityMetadata? =
             qualityResolver ?: { e -> defaultResolveQuality(e, presets) }
+        val memoQualityByKey = HashMap<String, OverlayService.BattleQualityMetadata?>(entries.size.coerceAtLeast(16))
+        val resolver: (BattleLogEntry) -> OverlayService.BattleQualityMetadata? = { e ->
+            val mKey = e.id.ifBlank { "${e.timestampMs}|${e.result}|${e.opponents.joinToString(",")}" }
+            if (memoQualityByKey.containsKey(mKey)) {
+                memoQualityByKey[mKey]
+            } else {
+                val resolved = rawResolver(e)
+                memoQualityByKey[mKey] = resolved
+                resolved
+            }
+        }
 
         val visibility = resolveEloTiltVisibility(membershipTier)
         val trajectory = buildEloTrajectorySeries(

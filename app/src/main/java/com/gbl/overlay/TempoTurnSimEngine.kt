@@ -71,7 +71,8 @@ object TempoTurnSimEngine {
         val cOppDef: IntArray,
         val cBuffChance: DoubleArray,
         val types: List<String>,
-        val isShadow: Boolean
+        val isShadow: Boolean,
+        val cMoveNames: Array<String> = arrayOf("", "", "")
     )
 
     data class Sim3v3Telemetry(
@@ -145,6 +146,46 @@ object TempoTurnSimEngine {
     private val leadCmpScratchTl: ThreadLocal<IntArray> = object : ThreadLocal<IntArray>() {
         override fun initialValue(): IntArray = IntArray(12)
     }
+    private val midScratchTl: ThreadLocal<IntArray> = object : ThreadLocal<IntArray>() {
+        override fun initialValue(): IntArray = IntArray(24)
+    }
+    private val midCmpScratchTl: ThreadLocal<IntArray> = object : ThreadLocal<IntArray>() {
+        override fun initialValue(): IntArray = IntArray(24)
+    }
+
+    data class SimMilestone(
+        val turnOffset: Int,
+        val estSec: Double,
+        val kind: String,
+        val actor: String,
+        val subject: String,
+        val target: String,
+        val moveName: String,
+        val subjectHpPct: Int,
+        val targetHpPct: Int,
+        val uShieldsLeft: Int,
+        val oShieldsLeft: Int,
+        val energyStat: Int,
+        val lockSec: Int
+    )
+
+    data class MidBattleRolloutSample(
+        val stepTurn: Int,
+        val prob: Double
+    )
+
+    data class MidBattleFullRolloutResult(
+        val terminalWinProb: Double,
+        val turnCount: Int,
+        val estFinishSec: Double,
+        val winnerSide: String,
+        val finalUHpPct: List<Int>,
+        val finalOHpPct: List<Int>,
+        val finalUShields: Int,
+        val finalOShields: Int,
+        val samples: List<MidBattleRolloutSample>,
+        val milestones: List<SimMilestone>
+    )
 
     private val cacheLock = Any()
     private val PACKED_COMBATANT_CACHE: LinkedHashMap<String, PackedCombatant> = LinkedHashMap(256, 0.75f, true)
@@ -261,7 +302,8 @@ object TempoTurnSimEngine {
             cOppDef = cOppDef,
             cBuffChance = cChance,
             types = scaled.types,
-            isShadow = isShadow
+            isShadow = isShadow,
+            cMoveNames = cNames
         )
     }
 
@@ -2133,5 +2175,776 @@ object TempoTurnSimEngine {
             BMF_V2_SIM_CACHE[cacheKey] = out
         }
         return out
+    }
+
+    private fun shouldShieldStrictMinimaxZeroGc(
+        dmg: Int,
+        defHpCur: Int,
+        defMaxHp: Int,
+        defShields: Int,
+        defEnCur: Int,
+        def: PackedCombatant,
+        oppReadyEn: Int
+    ): Boolean {
+        if (defShields <= 0) return false
+        if (dmg >= defHpCur) return true
+        val rawDmgFrac = dmg.toDouble() / max(1, defMaxHp).toDouble()
+        val hpDmgFrac = dmg.toDouble() / max(1, defHpCur).toDouble()
+        if (rawDmgFrac >= 0.44 && hpDmgFrac >= 0.50) return true
+        var cheapestCost = 100
+        for (i in 0..2) {
+            if (def.cMovePower[i] > 0.0 && def.cMoveCost[i] < cheapestCost) {
+                cheapestCost = def.cMoveCost[i]
+            }
+        }
+        return hpDmgFrac >= 0.50 && defEnCur >= cheapestCost && oppReadyEn >= 30
+    }
+
+    private fun buildMidMilestoneEstSec(turnOffset: Int, baseStartSec: Double, chargedThrowsSoFar: Int): Double {
+        return ((baseStartSec + turnOffset * 0.5 + chargedThrowsSoFar * 4.5) * 10.0).roundToInt() / 10.0
+    }
+
+    private fun computeFastIntermediateWinProbZeroGc(
+        myTeam: Array<PackedCombatant>,
+        oppTeam: Array<PackedCombatant>,
+        myHp0: Int,
+        myHp1: Int,
+        myHp2: Int,
+        oppHp0: Int,
+        oppHp1: Int,
+        oppHp2: Int,
+        myEn0: Int,
+        myEn1: Int,
+        myEn2: Int,
+        oppEn0: Int,
+        oppEn1: Int,
+        oppEn2: Int,
+        myShields: Int,
+        oppShields: Int,
+        myAct: Int,
+        oppAct: Int
+    ): Double {
+        val myAlive = (if (myHp0 > 0) 1 else 0) + (if (myHp1 > 0) 1 else 0) + (if (myHp2 > 0) 1 else 0)
+        val oppAlive = (if (oppHp0 > 0) 1 else 0) + (if (oppHp1 > 0) 1 else 0) + (if (oppHp2 > 0) 1 else 0)
+        if (oppAlive == 0) return 0.96
+        if (myAlive == 0) return 0.04
+        val myFrac = (myHp0.toDouble() / max(1, myTeam[0].maxHp) +
+            myHp1.toDouble() / max(1, myTeam[1].maxHp) +
+            myHp2.toDouble() / max(1, myTeam[2].maxHp)) / 3.0
+        val oppFrac = (oppHp0.toDouble() / max(1, oppTeam[0].maxHp) +
+            oppHp1.toDouble() / max(1, oppTeam[1].maxHp) +
+            oppHp2.toDouble() / max(1, oppTeam[2].maxHp)) / 3.0
+        val myActiveEn = when (myAct) { 0 -> myEn0; 1 -> myEn1; else -> myEn2 }
+        val oppActiveEn = when (oppAct) { 0 -> oppEn0; 1 -> oppEn1; else -> oppEn2 }
+        val myActiveHp = when (myAct) { 0 -> myHp0; 1 -> myHp1; else -> myHp2 }
+        val oppActiveHp = when (oppAct) { 0 -> oppHp0; 1 -> oppHp1; else -> oppHp2 }
+        val muScore = scoreHeadToHeadZeroGc(myTeam[myAct], oppTeam[oppAct], max(1, myActiveHp), max(1, oppActiveHp)) - 500.0
+        val z = 2.6 * (myFrac - oppFrac) +
+            0.58 * (myShields - oppShields) +
+            0.45 * (myAlive - oppAlive) +
+            0.008 * (myActiveEn - oppActiveEn) +
+            0.0022 * muScore
+        val p = 1.0 / (1.0 + kotlin.math.exp(-z))
+        return (p.coerceIn(0.02, 0.98) * 10000.0).roundToInt() / 10000.0
+    }
+
+    fun rollout3v3FromStateZeroGc(
+        myTeam: Array<PackedCombatant>,
+        oppTeam: Array<PackedCombatant>,
+        state: OverlayService.MidBattleCompactState,
+        defenseMode: String = "empirical_skilled",
+        priors: CoachOpponentPriors = DEFAULT_COACH_OPPONENT_PRIORS,
+        captureTrace: Boolean = true,
+        baseStartSec: Double = 0.0,
+        branchDepth: Int = 0,
+        cmpOrderOverride: Int = 0,
+        stateArrOverride: IntArray? = null
+    ): MidBattleFullRolloutResult {
+        fun pctToHp(pct: Int, maxHp: Int): Int =
+            if (pct > 0) ((pct.coerceIn(1, 100) * maxHp) / 100.0).roundToInt().coerceIn(1, maxHp) else 0
+
+        var myHp0 = stateArrOverride?.get(0) ?: pctToHp(state.uHp.getOrElse(0) { 0 }, myTeam[0].maxHp)
+        var myHp1 = stateArrOverride?.get(1) ?: pctToHp(state.uHp.getOrElse(1) { 0 }, myTeam[1].maxHp)
+        var myHp2 = stateArrOverride?.get(2) ?: pctToHp(state.uHp.getOrElse(2) { 0 }, myTeam[2].maxHp)
+        var oppHp0 = stateArrOverride?.get(3) ?: pctToHp(state.oHp.getOrElse(0) { 0 }, oppTeam[0].maxHp)
+        var oppHp1 = stateArrOverride?.get(4) ?: pctToHp(state.oHp.getOrElse(1) { 0 }, oppTeam[1].maxHp)
+        var oppHp2 = stateArrOverride?.get(5) ?: pctToHp(state.oHp.getOrElse(2) { 0 }, oppTeam[2].maxHp)
+
+        var myEn0 = stateArrOverride?.get(6) ?: state.uE.getOrElse(0) { 0 }.coerceIn(0, 100)
+        var myEn1 = stateArrOverride?.get(7) ?: state.uE.getOrElse(1) { 0 }.coerceIn(0, 100)
+        var myEn2 = stateArrOverride?.get(8) ?: state.uE.getOrElse(2) { 0 }.coerceIn(0, 100)
+        var oppEn0 = stateArrOverride?.get(9) ?: state.oE.getOrElse(0) { 0 }.coerceIn(0, 100)
+        var oppEn1 = stateArrOverride?.get(10) ?: state.oE.getOrElse(1) { 0 }.coerceIn(0, 100)
+        var oppEn2 = stateArrOverride?.get(11) ?: state.oE.getOrElse(2) { 0 }.coerceIn(0, 100)
+
+        var myAct = stateArrOverride?.get(12) ?: state.uIdx.coerceIn(0, 2)
+        var oppAct = stateArrOverride?.get(13) ?: state.oIdx.coerceIn(0, 2)
+        var myAtkStg = stateArrOverride?.get(14) ?: state.uAtkStg.getOrElse(myAct) { 0 }.coerceIn(-4, 4)
+        var myDefStg = stateArrOverride?.get(15) ?: state.uDefStg.getOrElse(myAct) { 0 }.coerceIn(-4, 4)
+        var oppAtkStg = stateArrOverride?.get(16) ?: state.oAtkStg.getOrElse(oppAct) { 0 }.coerceIn(-4, 4)
+        var oppDefStg = stateArrOverride?.get(17) ?: state.oDefStg.getOrElse(oppAct) { 0 }.coerceIn(-4, 4)
+
+        var myShields = stateArrOverride?.get(18) ?: state.uSh.coerceIn(0, 2)
+        var oppShields = stateArrOverride?.get(19) ?: state.oSh.coerceIn(0, 2)
+        var mySwapCd = stateArrOverride?.get(20) ?: (state.uSwSec * 2).coerceIn(0, SWAP_LOCK_TURNS)
+        var oppSwapCd = stateArrOverride?.get(21) ?: (state.oSwSec * 2).coerceIn(0, SWAP_LOCK_TURNS)
+        var myFastCd = stateArrOverride?.get(22) ?: state.uCd.coerceIn(0, 4)
+        var oppFastCd = stateArrOverride?.get(23) ?: state.oCd.coerceIn(0, 4)
+
+        fun getMyHp(i: Int): Int = when (i) { 0 -> myHp0; 1 -> myHp1; else -> myHp2 }
+        fun getOppHp(i: Int): Int = when (i) { 0 -> oppHp0; 1 -> oppHp1; else -> oppHp2 }
+        fun getMyEn(i: Int): Int = when (i) { 0 -> myEn0; 1 -> myEn1; else -> myEn2 }
+        fun getOppEn(i: Int): Int = when (i) { 0 -> oppEn0; 1 -> oppEn1; else -> oppEn2 }
+
+        if (getMyHp(myAct) <= 0) {
+            for (i in 0..2) if (getMyHp(i) > 0) { myAct = i; break }
+        }
+        if (getOppHp(oppAct) <= 0) {
+            for (i in 0..2) if (getOppHp(i) > 0) { oppAct = i; break }
+        }
+
+        val samples: MutableList<MidBattleRolloutSample> = ArrayList(20)
+        val milestones: MutableList<SimMilestone> = ArrayList(12)
+        var endgameLogged = false
+        var uEnergyHighLogged = false
+        var oEnergyHighLogged = false
+        var chargedThrowsTotal = 0
+        val maxRelTurns = (SIM_TURN_CAP - floor(baseStartSec * 1.4).toInt()).coerceIn(24, SIM_TURN_CAP)
+        val oppSuboptimal = defenseMode == "empirical_suboptimal"
+
+        fun pushMilestone(m: SimMilestone) {
+            if (!captureTrace) return
+            if (m.kind == "ENDGAME_1V1") {
+                if (!endgameLogged && milestones.size < 12) {
+                    milestones.add(m)
+                    endgameLogged = true
+                }
+                return
+            }
+            if (milestones.size < 11) milestones.add(m)
+        }
+
+        if (captureTrace) {
+            samples.add(
+                MidBattleRolloutSample(
+                    stepTurn = 0,
+                    prob = computeFastIntermediateWinProbZeroGc(
+                        myTeam, oppTeam, myHp0, myHp1, myHp2, oppHp0, oppHp1, oppHp2,
+                        myEn0, myEn1, myEn2, oppEn0, oppEn1, oppEn2, myShields, oppShields, myAct, oppAct
+                    )
+                )
+            )
+        }
+
+        var endTurn = 0
+        val midScratch = midScratchTl.get()!!
+        val midCmpScratch = midCmpScratchTl.get()!!
+
+        for (turn in 0 until maxRelTurns) {
+            endTurn = turn
+            if (myFastCd > 0) myFastCd--
+            if (oppFastCd > 0) oppFastCd--
+            if (mySwapCd > 0) mySwapCd--
+            if (oppSwapCd > 0) oppSwapCd--
+
+            if (getMyHp(myAct) <= 0) {
+                val oppCur = oppTeam[oppAct]
+                val oppHpCur = getOppHp(oppAct)
+                var bestIdx = -1
+                var bestScore = -1.0
+                for (i in 0..2) {
+                    val hp = getMyHp(i)
+                    if (hp > 0) {
+                        val sc = scoreHeadToHeadZeroGc(myTeam[i], oppCur, hp, max(1, oppHpCur))
+                        if (sc > bestScore) { bestScore = sc; bestIdx = i }
+                    }
+                }
+                if (bestIdx < 0) break
+                myAct = bestIdx
+                myAtkStg = 0
+                myDefStg = 0
+                myFastCd = 0
+            }
+
+            if (getOppHp(oppAct) <= 0) {
+                val myCur = myTeam[myAct]
+                val myHpCur = getMyHp(myAct)
+                var bestIdx = -1
+                var bestScore = -1.0
+                for (i in 0..2) {
+                    val hp = getOppHp(i)
+                    if (hp > 0) {
+                        val sc = scoreHeadToHeadZeroGc(oppTeam[i], myCur, hp, max(1, myHpCur))
+                        if (sc > bestScore) { bestScore = sc; bestIdx = i }
+                    }
+                }
+                if (bestIdx < 0) break
+                oppAct = bestIdx
+                oppAtkStg = 0
+                oppDefStg = 0
+                oppFastCd = 0
+            }
+
+            val myAliveNow = (if (myHp0 > 0) 1 else 0) + (if (myHp1 > 0) 1 else 0) + (if (myHp2 > 0) 1 else 0)
+            val oppAliveNow = (if (oppHp0 > 0) 1 else 0) + (if (oppHp1 > 0) 1 else 0) + (if (oppHp2 > 0) 1 else 0)
+            if (captureTrace && myAliveNow == 1 && oppAliveNow == 1 && !endgameLogged) {
+                pushMilestone(
+                    SimMilestone(
+                        turnOffset = turn,
+                        estSec = buildMidMilestoneEstSec(turn, baseStartSec, chargedThrowsTotal),
+                        kind = "ENDGAME_1V1",
+                        actor = "user",
+                        subject = myTeam[myAct].name,
+                        target = oppTeam[oppAct].name,
+                        moveName = "",
+                        subjectHpPct = ((getMyHp(myAct) * 100.0) / max(1, myTeam[myAct].maxHp)).roundToInt(),
+                        targetHpPct = ((getOppHp(oppAct) * 100.0) / max(1, oppTeam[oppAct].maxHp)).roundToInt(),
+                        uShieldsLeft = myShields,
+                        oShieldsLeft = oppShields,
+                        energyStat = getMyEn(myAct),
+                        lockSec = 0
+                    )
+                )
+            }
+
+            if (oppSwapCd == 0 && oppAliveNow >= 2 && turn > 1) {
+                val oppCur = oppTeam[oppAct]
+                val myCur = myTeam[myAct]
+                val oppHpCur = getOppHp(oppAct)
+                val myHpCur = getMyHp(myAct)
+                val curOppScore = scoreHeadToHeadZeroGc(oppCur, myCur, oppHpCur, myHpCur)
+                var bestAltIdx = -1
+                var bestAltScore = curOppScore
+                for (i in 0..2) {
+                    if (i == oppAct) continue
+                    val hp = getOppHp(i)
+                    if (hp * 4 < oppTeam[i].maxHp) continue
+                    val sc = scoreHeadToHeadZeroGc(oppTeam[i], myCur, hp, myHpCur)
+                    if (sc > bestAltScore) { bestAltScore = sc; bestAltIdx = i }
+                }
+                if (bestAltIdx >= 0 && curOppScore < 430.0 && bestAltScore >= curOppScore + 105.0) {
+                    oppAct = bestAltIdx
+                    oppSwapCd = SWAP_LOCK_TURNS
+                    oppAtkStg = 0
+                    oppDefStg = 0
+                    oppFastCd = 0
+                    pushMilestone(
+                        SimMilestone(
+                            turnOffset = turn,
+                            estSec = buildMidMilestoneEstSec(turn, baseStartSec, chargedThrowsTotal),
+                            kind = "SWAP_LOCK",
+                            actor = "opp",
+                            subject = oppTeam[oppAct].name,
+                            target = myCur.name,
+                            moveName = "",
+                            subjectHpPct = ((getOppHp(oppAct) * 100.0) / max(1, oppTeam[oppAct].maxHp)).roundToInt(),
+                            targetHpPct = ((myHpCur * 100.0) / max(1, myCur.maxHp)).roundToInt(),
+                            uShieldsLeft = myShields,
+                            oShieldsLeft = oppShields,
+                            energyStat = getOppEn(oppAct),
+                            lockSec = 45
+                        )
+                    )
+                    continue
+                }
+            }
+
+            if (mySwapCd == 0 && myAliveNow >= 2 && turn > 1) {
+                val myCur = myTeam[myAct]
+                val oppCur = oppTeam[oppAct]
+                val myHpCur = getMyHp(myAct)
+                val oppHpCur = getOppHp(oppAct)
+                val curMyScore = scoreHeadToHeadZeroGc(myCur, oppCur, myHpCur, oppHpCur)
+                var bestAltIdx = -1
+                var bestAltScore = curMyScore
+                for (i in 0..2) {
+                    if (i == myAct) continue
+                    val hp = getMyHp(i)
+                    if (hp * 4 < myTeam[i].maxHp) continue
+                    val sc = scoreHeadToHeadZeroGc(myTeam[i], oppCur, hp, oppHpCur)
+                    if (sc > bestAltScore) { bestAltScore = sc; bestAltIdx = i }
+                }
+                if (bestAltIdx >= 0 && curMyScore < 430.0 && bestAltScore >= curMyScore + 105.0) {
+                    myAct = bestAltIdx
+                    mySwapCd = SWAP_LOCK_TURNS
+                    myAtkStg = 0
+                    myDefStg = 0
+                    myFastCd = 0
+                    pushMilestone(
+                        SimMilestone(
+                            turnOffset = turn,
+                            estSec = buildMidMilestoneEstSec(turn, baseStartSec, chargedThrowsTotal),
+                            kind = "SWAP_LOCK",
+                            actor = "user",
+                            subject = myTeam[myAct].name,
+                            target = oppCur.name,
+                            moveName = "",
+                            subjectHpPct = ((getMyHp(myAct) * 100.0) / max(1, myTeam[myAct].maxHp)).roundToInt(),
+                            targetHpPct = ((oppHpCur * 100.0) / max(1, oppCur.maxHp)).roundToInt(),
+                            uShieldsLeft = myShields,
+                            oShieldsLeft = oppShields,
+                            energyStat = getMyEn(myAct),
+                            lockSec = 45
+                        )
+                    )
+                    continue
+                }
+            }
+
+            val myCur = myTeam[myAct]
+            val oppCur = oppTeam[oppAct]
+            val myHpCur = getMyHp(myAct)
+            val oppHpCur = getOppHp(oppAct)
+            val myEnCur = getMyEn(myAct)
+            val oppEnCur = getOppEn(oppAct)
+
+            val myChoice = if (myFastCd == 0) {
+                selectMoveZeroGc(myCur, oppCur, myEnCur, myHpCur, myAtkStg, oppDefStg, oppHpCur, oppShields, priors, oppAliveNow == 1)
+            } else -1 to -1
+            val oppChoice = if (oppFastCd == 0) {
+                selectMoveZeroGc(oppCur, myCur, oppEnCur, oppHpCur, oppAtkStg, myDefStg, myHpCur, myShields, priors, myAliveNow == 1)
+            } else -1 to -1
+
+            var myReadyMove = myChoice.first
+            val oppReadyMove = oppChoice.first
+
+            if (myReadyMove >= 0 && oppShields == 0 && oppAliveNow > 1) {
+                val eff = OverlayService.getTypeEffectivenessStatic(myCur.fastType, oppCur.types)
+                val fDmg = fastDamageScalar(myCur, oppCur, myAtkStg, oppDefStg, eff)
+                if (fDmg * 2 >= oppHpCur && myEnCur < 88 && oppEnCur < 35) {
+                    myReadyMove = -1
+                }
+            }
+
+            val bothFire = myReadyMove >= 0 && oppReadyMove >= 0
+            val myCmpAtk = myCur.effAtk * STAGE_MULTS[(myAtkStg + 4).coerceIn(0, 8)]
+            val oppCmpAtk = oppCur.effAtk * STAGE_MULTS[(oppAtkStg + 4).coerceIn(0, 8)]
+            val isCmpTie = bothFire && kotlin.math.abs(myCmpAtk - oppCmpAtk) <= 0.15
+
+            if (!captureTrace && branchDepth == 0 && isCmpTie && cmpOrderOverride == 0) {
+                midCmpScratch[0] = myHp0; midCmpScratch[1] = myHp1; midCmpScratch[2] = myHp2
+                midCmpScratch[3] = oppHp0; midCmpScratch[4] = oppHp1; midCmpScratch[5] = oppHp2
+                midCmpScratch[6] = myEn0; midCmpScratch[7] = myEn1; midCmpScratch[8] = myEn2
+                midCmpScratch[9] = oppEn0; midCmpScratch[10] = oppEn1; midCmpScratch[11] = oppEn2
+                midCmpScratch[12] = myAct; midCmpScratch[13] = oppAct
+                midCmpScratch[14] = myAtkStg; midCmpScratch[15] = myDefStg
+                midCmpScratch[16] = oppAtkStg; midCmpScratch[17] = oppDefStg
+                midCmpScratch[18] = myShields; midCmpScratch[19] = oppShields
+                midCmpScratch[20] = mySwapCd; midCmpScratch[21] = oppSwapCd
+                midCmpScratch[22] = myFastCd; midCmpScratch[23] = oppFastCd
+                val aRes = rollout3v3FromStateZeroGc(myTeam, oppTeam, state, defenseMode, priors, false, baseStartSec + turn * 0.5, 1, 1, midCmpScratch)
+                val bRes = rollout3v3FromStateZeroGc(myTeam, oppTeam, state, defenseMode, priors, false, baseStartSec + turn * 0.5, 1, -1, midCmpScratch)
+                val avgP = ((0.5 * aRes.terminalWinProb + 0.5 * bRes.terminalWinProb) * 10000.0).roundToInt() / 10000.0
+                return aRes.copy(terminalWinProb = avgP)
+            }
+
+            val myWinsCmp = if (cmpOrderOverride > 0) true else if (cmpOrderOverride < 0) false else if (isCmpTie) true else myCmpAtk > oppCmpAtk
+
+            fun executeMyCharged(): MidBattleFullRolloutResult? {
+                val m = myReadyMove
+                val cost = myCur.cMoveCost[m]
+                when (myAct) {
+                    0 -> myEn0 = max(0, myEn0 - cost)
+                    1 -> myEn1 = max(0, myEn1 - cost)
+                    else -> myEn2 = max(0, myEn2 - cost)
+                }
+                chargedThrowsTotal++
+                val dmg = myChoice.second
+                val curOppHp = getOppHp(oppAct)
+                val curOppEn = getOppEn(oppAct)
+                val isMoveStab = myCur.cMoveTypeMult[m] > 1.05
+                val willOppShield = if (defenseMode == "strict_minimax") {
+                    shouldShieldStrictMinimaxZeroGc(dmg, curOppHp, oppCur.maxHp, oppShields, curOppEn, oppCur, getMyEn(myAct) + cost)
+                } else {
+                    shouldShieldLogisticZeroGc(dmg, curOppHp, oppCur.maxHp, oppShields, cost, curOppEn, priors, oppSuboptimal, isMoveStab)
+                }
+                val mvName = myCur.cMoveNames.getOrElse(m) { "" }.ifBlank { myCur.cMoveTypes[m] }
+                if (willOppShield) {
+                    oppShields--
+                    when (oppAct) {
+                        0 -> oppHp0 = max(0, oppHp0 - 1)
+                        1 -> oppHp1 = max(0, oppHp1 - 1)
+                        else -> oppHp2 = max(0, oppHp2 - 1)
+                    }
+                    pushMilestone(
+                        SimMilestone(
+                            turnOffset = turn,
+                            estSec = buildMidMilestoneEstSec(turn, baseStartSec, chargedThrowsTotal),
+                            kind = "SHIELD_USE",
+                            actor = "opp",
+                            subject = oppCur.name,
+                            target = myCur.name,
+                            moveName = mvName,
+                            subjectHpPct = ((getOppHp(oppAct) * 100.0) / max(1, oppCur.maxHp)).roundToInt(),
+                            targetHpPct = ((getMyHp(myAct) * 100.0) / max(1, myCur.maxHp)).roundToInt(),
+                            uShieldsLeft = myShields,
+                            oShieldsLeft = oppShields,
+                            energyStat = cost,
+                            lockSec = 0
+                        )
+                    )
+                } else {
+                    val hadShBefore = oppShields > 0
+                    val hpBefore = curOppHp
+                    val newOppHp = max(0, curOppHp - dmg)
+                    when (oppAct) {
+                        0 -> oppHp0 = newOppHp
+                        1 -> oppHp1 = newOppHp
+                        else -> oppHp2 = newOppHp
+                    }
+                    if (newOppHp == 0) {
+                        pushMilestone(
+                            SimMilestone(
+                                turnOffset = turn,
+                                estSec = buildMidMilestoneEstSec(turn, baseStartSec, chargedThrowsTotal),
+                                kind = "KO_EVENT",
+                                actor = "user",
+                                subject = myCur.name,
+                                target = oppCur.name,
+                                moveName = mvName,
+                                subjectHpPct = ((getMyHp(myAct) * 100.0) / max(1, myCur.maxHp)).roundToInt(),
+                                targetHpPct = 0,
+                                uShieldsLeft = myShields,
+                                oShieldsLeft = oppShields,
+                                energyStat = getMyEn(myAct),
+                                lockSec = 0
+                            )
+                        )
+                    } else if (hadShBefore && dmg * 4 >= hpBefore) {
+                        pushMilestone(
+                            SimMilestone(
+                                turnOffset = turn,
+                                estSec = buildMidMilestoneEstSec(turn, baseStartSec, chargedThrowsTotal),
+                                kind = "SHIELD_SAVE",
+                                actor = "opp",
+                                subject = oppCur.name,
+                                target = myCur.name,
+                                moveName = mvName,
+                                subjectHpPct = ((newOppHp * 100.0) / max(1, oppCur.maxHp)).roundToInt(),
+                                targetHpPct = ((getMyHp(myAct) * 100.0) / max(1, myCur.maxHp)).roundToInt(),
+                                uShieldsLeft = myShields,
+                                oShieldsLeft = oppShields,
+                                energyStat = cost,
+                                lockSec = 0
+                            )
+                        )
+                    }
+                }
+                val bChance = myCur.cBuffChance[m]
+                if (bChance > 0.0) {
+                    if (bChance >= 0.99) {
+                        myAtkStg = (myAtkStg + myCur.cSelfAtk[m]).coerceIn(-4, 4)
+                        myDefStg = (myDefStg + myCur.cSelfDef[m]).coerceIn(-4, 4)
+                        oppAtkStg = (oppAtkStg + myCur.cOppAtk[m]).coerceIn(-4, 4)
+                        oppDefStg = (oppDefStg + myCur.cOppDef[m]).coerceIn(-4, 4)
+                    } else if (!captureTrace && branchDepth == 0) {
+                        midScratch[0] = myHp0; midScratch[1] = myHp1; midScratch[2] = myHp2
+                        midScratch[3] = oppHp0; midScratch[4] = oppHp1; midScratch[5] = oppHp2
+                        midScratch[6] = myEn0; midScratch[7] = myEn1; midScratch[8] = myEn2
+                        midScratch[9] = oppEn0; midScratch[10] = oppEn1; midScratch[11] = oppEn2
+                        midScratch[12] = myAct; midScratch[13] = oppAct
+                        midScratch[14] = myAtkStg; midScratch[15] = myDefStg
+                        midScratch[16] = oppAtkStg; midScratch[17] = oppDefStg
+                        midScratch[18] = myShields; midScratch[19] = oppShields
+                        midScratch[20] = mySwapCd; midScratch[21] = oppSwapCd
+                        midScratch[22] = 1; midScratch[23] = oppFastCd
+                        val noProc = rollout3v3FromStateZeroGc(myTeam, oppTeam, state, defenseMode, priors, false, baseStartSec + turn * 0.5, 1, 0, midScratch)
+                        midScratch[14] = (myAtkStg + myCur.cSelfAtk[m]).coerceIn(-4, 4)
+                        midScratch[15] = (myDefStg + myCur.cSelfDef[m]).coerceIn(-4, 4)
+                        midScratch[16] = (oppAtkStg + myCur.cOppAtk[m]).coerceIn(-4, 4)
+                        midScratch[17] = (oppDefStg + myCur.cOppDef[m]).coerceIn(-4, 4)
+                        val withProc = rollout3v3FromStateZeroGc(myTeam, oppTeam, state, defenseMode, priors, false, baseStartSec + turn * 0.5, 1, 0, midScratch)
+                        val avgP = ((bChance * withProc.terminalWinProb + (1.0 - bChance) * noProc.terminalWinProb) * 10000.0).roundToInt() / 10000.0
+                        return noProc.copy(terminalWinProb = avgP)
+                    }
+                }
+                myFastCd = 1
+                return null
+            }
+
+            fun executeOppCharged() {
+                val m = oppReadyMove
+                val cost = oppCur.cMoveCost[m]
+                when (oppAct) {
+                    0 -> oppEn0 = max(0, oppEn0 - cost)
+                    1 -> oppEn1 = max(0, oppEn1 - cost)
+                    else -> oppEn2 = max(0, oppEn2 - cost)
+                }
+                chargedThrowsTotal++
+                val dmg = oppChoice.second
+                val curMyHp = getMyHp(myAct)
+                val curMyEn = getMyEn(myAct)
+                val willMyShield = shouldShieldStrictMinimaxZeroGc(dmg, curMyHp, myCur.maxHp, myShields, curMyEn, myCur, getOppEn(oppAct) + cost)
+                val mvName = oppCur.cMoveNames.getOrElse(m) { "" }.ifBlank { oppCur.cMoveTypes[m] }
+                if (willMyShield) {
+                    myShields--
+                    when (myAct) {
+                        0 -> myHp0 = max(0, myHp0 - 1)
+                        1 -> myHp1 = max(0, myHp1 - 1)
+                        else -> myHp2 = max(0, myHp2 - 1)
+                    }
+                    pushMilestone(
+                        SimMilestone(
+                            turnOffset = turn,
+                            estSec = buildMidMilestoneEstSec(turn, baseStartSec, chargedThrowsTotal),
+                            kind = "SHIELD_USE",
+                            actor = "user",
+                            subject = myCur.name,
+                            target = oppCur.name,
+                            moveName = mvName,
+                            subjectHpPct = ((getMyHp(myAct) * 100.0) / max(1, myCur.maxHp)).roundToInt(),
+                            targetHpPct = ((getOppHp(oppAct) * 100.0) / max(1, oppCur.maxHp)).roundToInt(),
+                            uShieldsLeft = myShields,
+                            oShieldsLeft = oppShields,
+                            energyStat = cost,
+                            lockSec = 0
+                        )
+                    )
+                } else {
+                    val hadShBefore = myShields > 0
+                    val hpBefore = curMyHp
+                    val newMyHp = max(0, curMyHp - dmg)
+                    when (myAct) {
+                        0 -> myHp0 = newMyHp
+                        1 -> myHp1 = newMyHp
+                        else -> myHp2 = newMyHp
+                    }
+                    if (newMyHp == 0) {
+                        pushMilestone(
+                            SimMilestone(
+                                turnOffset = turn,
+                                estSec = buildMidMilestoneEstSec(turn, baseStartSec, chargedThrowsTotal),
+                                kind = "KO_EVENT",
+                                actor = "opp",
+                                subject = oppCur.name,
+                                target = myCur.name,
+                                moveName = mvName,
+                                subjectHpPct = ((getOppHp(oppAct) * 100.0) / max(1, oppCur.maxHp)).roundToInt(),
+                                targetHpPct = 0,
+                                uShieldsLeft = myShields,
+                                oShieldsLeft = oppShields,
+                                energyStat = getOppEn(oppAct),
+                                lockSec = 0
+                            )
+                        )
+                    } else if (hadShBefore && dmg * 4 >= hpBefore) {
+                        pushMilestone(
+                            SimMilestone(
+                                turnOffset = turn,
+                                estSec = buildMidMilestoneEstSec(turn, baseStartSec, chargedThrowsTotal),
+                                kind = "SHIELD_SAVE",
+                                actor = "user",
+                                subject = myCur.name,
+                                target = oppCur.name,
+                                moveName = mvName,
+                                subjectHpPct = ((newMyHp * 100.0) / max(1, myCur.maxHp)).roundToInt(),
+                                targetHpPct = ((getOppHp(oppAct) * 100.0) / max(1, oppCur.maxHp)).roundToInt(),
+                                uShieldsLeft = myShields,
+                                oShieldsLeft = oppShields,
+                                energyStat = cost,
+                                lockSec = 0
+                            )
+                        )
+                    }
+                }
+                if (oppCur.cBuffChance[m] >= 0.99) {
+                    oppAtkStg = (oppAtkStg + oppCur.cSelfAtk[m]).coerceIn(-4, 4)
+                    oppDefStg = (oppDefStg + oppCur.cSelfDef[m]).coerceIn(-4, 4)
+                    myAtkStg = (myAtkStg + oppCur.cOppAtk[m]).coerceIn(-4, 4)
+                    myDefStg = (myDefStg + oppCur.cOppDef[m]).coerceIn(-4, 4)
+                }
+                oppFastCd = 1
+            }
+
+            if (bothFire) {
+                if (myWinsCmp) {
+                    executeMyCharged()?.let { return it }
+                    if (getOppHp(oppAct) > 0) executeOppCharged()
+                } else {
+                    executeOppCharged()
+                    if (getMyHp(myAct) > 0) executeMyCharged()?.let { return it }
+                }
+            } else if (myReadyMove >= 0) {
+                executeMyCharged()?.let { return it }
+            } else if (oppReadyMove >= 0) {
+                executeOppCharged()
+            } else {
+                if (myFastCd == 0) {
+                    val eff = OverlayService.getTypeEffectivenessStatic(myCur.fastType, oppCur.types)
+                    val fDmg = fastDamageScalar(myCur, oppCur, myAtkStg, oppDefStg, eff)
+                    val newOppHp = max(0, getOppHp(oppAct) - fDmg)
+                    when (oppAct) {
+                        0 -> oppHp0 = newOppHp
+                        1 -> oppHp1 = newOppHp
+                        else -> oppHp2 = newOppHp
+                    }
+                    val newEn = min(100, getMyEn(myAct) + myCur.fastEnergyGain)
+                    when (myAct) {
+                        0 -> myEn0 = newEn
+                        1 -> myEn1 = newEn
+                        else -> myEn2 = newEn
+                    }
+                    myFastCd = myCur.fastTurns
+                    if (newOppHp == 0) {
+                        pushMilestone(
+                            SimMilestone(
+                                turnOffset = turn,
+                                estSec = buildMidMilestoneEstSec(turn, baseStartSec, chargedThrowsTotal),
+                                kind = "KO_EVENT",
+                                actor = "user",
+                                subject = myCur.name,
+                                target = oppCur.name,
+                                moveName = "Fast Move",
+                                subjectHpPct = ((getMyHp(myAct) * 100.0) / max(1, myCur.maxHp)).roundToInt(),
+                                targetHpPct = 0,
+                                uShieldsLeft = myShields,
+                                oShieldsLeft = oppShields,
+                                energyStat = newEn,
+                                lockSec = 0
+                            )
+                        )
+                    } else if (!uEnergyHighLogged && newEn >= 75) {
+                        uEnergyHighLogged = true
+                        pushMilestone(
+                            SimMilestone(
+                                turnOffset = turn,
+                                estSec = buildMidMilestoneEstSec(turn, baseStartSec, chargedThrowsTotal),
+                                kind = "ENERGY_THRESHOLD",
+                                actor = "user",
+                                subject = myCur.name,
+                                target = oppCur.name,
+                                moveName = "",
+                                subjectHpPct = ((getMyHp(myAct) * 100.0) / max(1, myCur.maxHp)).roundToInt(),
+                                targetHpPct = ((newOppHp * 100.0) / max(1, oppCur.maxHp)).roundToInt(),
+                                uShieldsLeft = myShields,
+                                oShieldsLeft = oppShields,
+                                energyStat = newEn,
+                                lockSec = 0
+                            )
+                        )
+                    }
+                }
+                if (oppFastCd == 0) {
+                    val eff = OverlayService.getTypeEffectivenessStatic(oppCur.fastType, myCur.types)
+                    val fDmg = fastDamageScalar(oppCur, myCur, oppAtkStg, myDefStg, eff)
+                    val newMyHp = max(0, getMyHp(myAct) - fDmg)
+                    when (myAct) {
+                        0 -> myHp0 = newMyHp
+                        1 -> myHp1 = newMyHp
+                        else -> myHp2 = newMyHp
+                    }
+                    val newEn = min(100, getOppEn(oppAct) + oppCur.fastEnergyGain)
+                    when (oppAct) {
+                        0 -> oppEn0 = newEn
+                        1 -> oppEn1 = newEn
+                        else -> oppEn2 = newEn
+                    }
+                    oppFastCd = oppCur.fastTurns
+                    if (newMyHp == 0) {
+                        pushMilestone(
+                            SimMilestone(
+                                turnOffset = turn,
+                                estSec = buildMidMilestoneEstSec(turn, baseStartSec, chargedThrowsTotal),
+                                kind = "KO_EVENT",
+                                actor = "opp",
+                                subject = oppCur.name,
+                                target = myCur.name,
+                                moveName = "Fast Move",
+                                subjectHpPct = ((getOppHp(oppAct) * 100.0) / max(1, oppCur.maxHp)).roundToInt(),
+                                targetHpPct = 0,
+                                uShieldsLeft = myShields,
+                                oShieldsLeft = oppShields,
+                                energyStat = newEn,
+                                lockSec = 0
+                            )
+                        )
+                    } else if (!oEnergyHighLogged && newEn >= 75) {
+                        oEnergyHighLogged = true
+                        pushMilestone(
+                            SimMilestone(
+                                turnOffset = turn,
+                                estSec = buildMidMilestoneEstSec(turn, baseStartSec, chargedThrowsTotal),
+                                kind = "ENERGY_THRESHOLD",
+                                actor = "opp",
+                                subject = oppCur.name,
+                                target = myCur.name,
+                                moveName = "",
+                                subjectHpPct = ((getOppHp(oppAct) * 100.0) / max(1, oppCur.maxHp)).roundToInt(),
+                                targetHpPct = ((newMyHp * 100.0) / max(1, myCur.maxHp)).roundToInt(),
+                                uShieldsLeft = myShields,
+                                oShieldsLeft = oppShields,
+                                energyStat = newEn,
+                                lockSec = 0
+                            )
+                        )
+                    }
+                }
+            }
+
+            if (captureTrace && turn > 0 && turn % 8 == 0 && samples.size < 18) {
+                samples.add(
+                    MidBattleRolloutSample(
+                        stepTurn = turn,
+                        prob = computeFastIntermediateWinProbZeroGc(
+                            myTeam, oppTeam, myHp0, myHp1, myHp2, oppHp0, oppHp1, oppHp2,
+                            myEn0, myEn1, myEn2, oppEn0, oppEn1, oppEn2, myShields, oppShields, myAct, oppAct
+                        )
+                    )
+                )
+            }
+
+            val myRem = (if (myHp0 > 0) 1 else 0) + (if (myHp1 > 0) 1 else 0) + (if (myHp2 > 0) 1 else 0)
+            val oppRem = (if (oppHp0 > 0) 1 else 0) + (if (oppHp1 > 0) 1 else 0) + (if (oppHp2 > 0) 1 else 0)
+            if (myRem == 0 || oppRem == 0) break
+        }
+
+        val myAliveEnd = (if (myHp0 > 0) 1 else 0) + (if (myHp1 > 0) 1 else 0) + (if (myHp2 > 0) 1 else 0)
+        val oppAliveEnd = (if (oppHp0 > 0) 1 else 0) + (if (oppHp1 > 0) 1 else 0) + (if (oppHp2 > 0) 1 else 0)
+        val myFracEnd = (myHp0.toDouble() / max(1, myTeam[0].maxHp) +
+            myHp1.toDouble() / max(1, myTeam[1].maxHp) +
+            myHp2.toDouble() / max(1, myTeam[2].maxHp)) / 3.0
+        val oppFracEnd = (oppHp0.toDouble() / max(1, oppTeam[0].maxHp) +
+            oppHp1.toDouble() / max(1, oppTeam[1].maxHp) +
+            oppHp2.toDouble() / max(1, oppTeam[2].maxHp)) / 3.0
+
+        var terminalWinProb = 0.5
+        var winnerSide = "tie"
+        if (oppAliveEnd == 0 && myAliveEnd > 0) {
+            winnerSide = "user"
+            terminalWinProb = (0.90 + 0.06 * myFracEnd + 0.015 * myShields).coerceIn(0.90, 0.99)
+        } else if (myAliveEnd == 0 && oppAliveEnd > 0) {
+            winnerSide = "opp"
+            terminalWinProb = (0.10 - 0.06 * oppFracEnd - 0.015 * oppShields).coerceIn(0.01, 0.10)
+        } else {
+            val diff = myFracEnd - oppFracEnd + 0.08 * (myShields - oppShields)
+            terminalWinProb = (0.50 + 0.35 * diff.coerceIn(-1.0, 1.0)).coerceIn(0.04, 0.96)
+            winnerSide = if (terminalWinProb > 0.52) "user" else if (terminalWinProb < 0.48) "opp" else "tie"
+        }
+        terminalWinProb = (terminalWinProb * 10000.0).roundToInt() / 10000.0
+
+        if (captureTrace) {
+            samples.add(MidBattleRolloutSample(stepTurn = max(1, endTurn), prob = terminalWinProb))
+        }
+
+        return MidBattleFullRolloutResult(
+            terminalWinProb = terminalWinProb,
+            turnCount = max(1, endTurn),
+            estFinishSec = buildMidMilestoneEstSec(max(1, endTurn), baseStartSec, chargedThrowsTotal),
+            winnerSide = winnerSide,
+            finalUHpPct = listOf(
+                ((myHp0 * 100.0) / max(1, myTeam[0].maxHp)).roundToInt(),
+                ((myHp1 * 100.0) / max(1, myTeam[1].maxHp)).roundToInt(),
+                ((myHp2 * 100.0) / max(1, myTeam[2].maxHp)).roundToInt()
+            ),
+            finalOHpPct = listOf(
+                ((oppHp0 * 100.0) / max(1, oppTeam[0].maxHp)).roundToInt(),
+                ((oppHp1 * 100.0) / max(1, oppTeam[1].maxHp)).roundToInt(),
+                ((oppHp2 * 100.0) / max(1, oppTeam[2].maxHp)).roundToInt()
+            ),
+            finalUShields = myShields,
+            finalOShields = oppShields,
+            samples = samples,
+            milestones = milestones
+        )
     }
 }

@@ -6867,8 +6867,19 @@ class MainActivity : AppCompatActivity() {
             alpha = 255
             pathEffect = android.graphics.DashPathEffect(floatArrayOf(5.5f * density, 3.2f * density), 0f)
         }
+        private val whatIfMinimaxPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFF59E0B.toInt()
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = 1.5f * density
+            alpha = 230
+            pathEffect = android.graphics.DashPathEffect(floatArrayOf(2.2f * density, 2.2f * density), 0f)
+        }
         private val whatIfBandPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0x1CFBBF24.toInt()
+            color = 0x14FBBF24.toInt()
+            style = android.graphics.Paint.Style.FILL
+        }
+        private val whatIfInnerBandPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0x33FBBF24.toInt()
             style = android.graphics.Paint.Style.FILL
         }
         private val whatIfDotPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
@@ -6910,8 +6921,10 @@ class MainActivity : AppCompatActivity() {
         private val hindPath = android.graphics.Path()
         private val blindPath = android.graphics.Path()
         private val whatIfPath = android.graphics.Path()
+        private val whatIfMinimaxPath = android.graphics.Path()
         private val whatIfAreaPath = android.graphics.Path()
         private val whatIfBandPath = android.graphics.Path()
+        private val whatIfInnerBandPath = android.graphics.Path()
 
         private var curve: List<OverlayService.WinProbPoint> = emptyList()
         private var inflections: List<OverlayService.BattleInflectionPoint> = emptyList()
@@ -6996,8 +7009,10 @@ class MainActivity : AppCompatActivity() {
                 hindPath.reset()
                 blindPath.reset()
                 whatIfPath.reset()
+                whatIfMinimaxPath.reset()
                 whatIfAreaPath.reset()
                 whatIfBandPath.reset()
+                whatIfInnerBandPath.reset()
 
                 val hasBlind = curve.any { it.wBlind != null }
                 areaPath.moveTo(tx(curve.first().tSec), midY)
@@ -7041,41 +7056,65 @@ class MainActivity : AppCompatActivity() {
                     }
                     return curve.last().wFog
                 }
-                val hasWhatIfBand = whatIfCurve.size >= 2 && whatIfCurve.any { pt ->
+                val hasWhatIf = whatIfCurve.size >= 2
+                val hasWhatIfBand = hasWhatIf && whatIfCurve.any { pt ->
                     val lo = pt.wLow
                     val hi = pt.wHigh
                     lo != null && hi != null && (hi - lo) > 0.015
                 }
-                if (whatIfCurve.size >= 2) {
+                val hasWhatIfInnerBand = hasWhatIf && whatIfCurve.any { pt ->
+                    val lo = pt.wInnerLow
+                    val hi = pt.wInnerHigh
+                    lo != null && hi != null && (hi - lo) > 0.01
+                }
+                val hasWhatIfMinimax = hasWhatIf && whatIfCurve.any { it.wMinimax != null }
+                if (hasWhatIf) {
                     for (i in whatIfCurve.indices) {
                         val pt = whatIfCurve[i]
                         val wx = tx(pt.tSec)
                         val wy = ty(pt.wFog)
+                        val wm = ty(pt.wMinimax ?: pt.wFog)
                         if (i == 0) {
                             whatIfPath.moveTo(wx, wy)
+                            if (hasWhatIfMinimax) whatIfMinimaxPath.moveTo(wx, wm)
                             whatIfAreaPath.moveTo(wx, wy)
                             if (hasWhatIfBand) whatIfBandPath.moveTo(wx, ty(pt.wHigh ?: pt.wFog))
+                            if (hasWhatIfInnerBand) whatIfInnerBandPath.moveTo(wx, ty(pt.wInnerHigh ?: pt.wFog))
                         } else {
                             whatIfPath.lineTo(wx, wy)
+                            if (hasWhatIfMinimax) whatIfMinimaxPath.lineTo(wx, wm)
                             whatIfAreaPath.lineTo(wx, wy)
                             if (hasWhatIfBand) whatIfBandPath.lineTo(wx, ty(pt.wHigh ?: pt.wFog))
+                            if (hasWhatIfInnerBand) whatIfInnerBandPath.lineTo(wx, ty(pt.wInnerHigh ?: pt.wFog))
                         }
                     }
                     for (i in whatIfCurve.indices.reversed()) {
                         val pt = whatIfCurve[i]
                         whatIfAreaPath.lineTo(tx(pt.tSec), ty(interpActualFog(pt.tSec)))
                         if (hasWhatIfBand) whatIfBandPath.lineTo(tx(pt.tSec), ty(pt.wLow ?: pt.wFog))
+                        if (hasWhatIfInnerBand) whatIfInnerBandPath.lineTo(tx(pt.tSec), ty(pt.wInnerLow ?: pt.wFog))
                     }
                     whatIfAreaPath.close()
                     if (hasWhatIfBand) whatIfBandPath.close()
+                    if (hasWhatIfInnerBand) whatIfInnerBandPath.close()
                 }
+
+                areaPaint.alpha = if (hasWhatIf) 85 else 255
+                gapPaint.alpha = if (hasWhatIf) 20 else 46
+                fogPaint.alpha = if (hasWhatIf) 90 else 255
+                hindPaint.alpha = if (hasWhatIf) 56 else 250
+                hindHaloPaint.alpha = if (hasWhatIf) 40 else 140
+                blindPaint.alpha = if (hasWhatIf) 56 else 225
 
                 canvas.drawPath(areaPath, areaPaint)
                 canvas.drawPath(gapPath, gapPaint)
                 if (hasWhatIfBand) {
                     canvas.drawPath(whatIfBandPath, whatIfBandPaint)
                 }
-                if (whatIfCurve.size >= 2) {
+                if (hasWhatIfInnerBand) {
+                    canvas.drawPath(whatIfInnerBandPath, whatIfInnerBandPaint)
+                }
+                if (hasWhatIf) {
                     canvas.drawPath(whatIfAreaPath, whatIfAreaPaint)
                 }
                 canvas.drawLine(padH, midY, w - padH, midY, midPaint)
@@ -7085,7 +7124,10 @@ class MainActivity : AppCompatActivity() {
                 canvas.drawPath(fogPath, fogPaint)
                 canvas.drawPath(hindPath, hindHaloPaint)
                 canvas.drawPath(hindPath, hindPaint)
-                if (whatIfCurve.size >= 2) {
+                if (hasWhatIf) {
+                    if (hasWhatIfMinimax) {
+                        canvas.drawPath(whatIfMinimaxPath, whatIfMinimaxPaint)
+                    }
                     canvas.drawPath(whatIfPath, whatIfHaloPaint)
                     canvas.drawPath(whatIfPath, whatIfLinePaint)
                     val endPt = whatIfCurve.last()
@@ -7154,6 +7196,10 @@ class MainActivity : AppCompatActivity() {
 
     private var coachBackfillJob: kotlinx.coroutines.Job? = null
     private val attemptedCoachBackfillIds = mutableSetOf<String>()
+    private var metricsV2BackfillJob: kotlinx.coroutines.Job? = null
+    private val attemptedMetricsV2BackfillIds = mutableSetOf<String>()
+    private var metricsV2BackfillPendingCount: Int = 0
+    private var battleLogVisibleLimit: Int = 60
     private val expandedSetAuditIds = mutableSetOf<String>()
     private var knownPendingAiBattleIds: Set<String> = emptySet()
     private var knownLocalMp4Ids: Set<String> = emptySet()
@@ -7544,6 +7590,81 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun scheduleBackgroundMetricsV2Backfill(
+        entries: List<BattleLogEntry>,
+        presets: List<TeamPreset>
+    ) {
+        val pending = entries.filter {
+            it.id.isNotBlank() &&
+                it.id !in attemptedMetricsV2BackfillIds &&
+                !OverlayService.isEntryMetricsV2ResolvedStatic(it, presets)
+        }
+        if (pending.isEmpty()) {
+            metricsV2BackfillPendingCount = 0
+            return
+        }
+        if (metricsV2BackfillJob?.isActive == true) return
+        metricsV2BackfillPendingCount = pending.size
+
+        metricsV2BackfillJob = lifecycleScope.launch(Dispatchers.Default) {
+            try {
+                val aiTimelineByBattleId = try {
+                    loadAiTrainingLogs().associate { it.battleId to it.timelineEvents }
+                } catch (_: Exception) {
+                    emptyMap()
+                }
+                for (chunk in pending.chunked(40)) {
+                    val upgraded = HashMap<String, OverlayService.BattleQualityMetadata>(chunk.size)
+                    val chunkAttemptedIds = ArrayList<String>(chunk.size)
+                    for (entry in chunk) {
+                        val safeTimeline = (entry.timelineEvents ?: emptyList())
+                            .ifEmpty { aiTimelineByBattleId[entry.id] ?: emptyList() }
+                        val q = OverlayService.resolveLogEntryQualityStatic(
+                            entry = entry,
+                            presets = presets,
+                            timelineOverride = safeTimeline.takeIf { it.isNotEmpty() },
+                            cacheOnly = false
+                        )
+                        chunkAttemptedIds.add(entry.id)
+                        if (q != null) {
+                            upgraded[entry.id] = q
+                        }
+                    }
+                    withContext(Dispatchers.Main) {
+                        attemptedMetricsV2BackfillIds.addAll(chunkAttemptedIds)
+                        if (upgraded.isNotEmpty()) {
+                            val updatedLogs = loadBattleLogs().map { log ->
+                                val q = upgraded[log.id]
+                                if (q != null && (log.quality?.schemaVer ?: 0) < 2) {
+                                    log.copy(
+                                        bmfScore = q.pPre,
+                                        execWae = q.execWae,
+                                        badges = q.badges.ifEmpty { listOf(q.badgeLabel) },
+                                        flags = q.contextualFlags,
+                                        quality = q,
+                                        qualityEvaluated = true
+                                    )
+                                } else {
+                                    log
+                                }
+                            }
+                            saveBattleLogs(updatedLogs)
+                        }
+                        metricsV2BackfillPendingCount = (metricsV2BackfillPendingCount - chunk.size).coerceAtLeast(0)
+                        if (currentActivePage == "battle_log" && !isFinishing && !isDestroyed) {
+                            renderBattleLogPage()
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            } finally {
+                withContext(Dispatchers.Main) {
+                    metricsV2BackfillPendingCount = 0
+                }
+            }
+        }
+    }
+
     private fun synthesizeFallbackEventsFromFrames(
         frames: List<OverlayService.Companion.BattleDeepTraceFrame>
     ): List<OverlayService.BattleTimelineEvent> {
@@ -7825,6 +7946,11 @@ class MainActivity : AppCompatActivity() {
 
         val phase3Migrated = prefs.getInt("phase3_migration_version", 0) >= 293
         val presets = loadPresets()
+        val aiTimelineByBattleId = try {
+            loadAiTrainingLogs().associate { it.battleId to it.timelineEvents }
+        } catch (_: Exception) {
+            emptyMap()
+        }
 
         fun migrateEntryList(rawJson: String?): Pair<List<BattleLogEntry>?, Boolean> {
             if (rawJson.isNullOrBlank()) return null to false
@@ -7857,7 +7983,7 @@ class MainActivity : AppCompatActivity() {
                                 qualityEvaluated = true
                             )
                         } else {
-                            val computed = resolveEntryQuality(entry, presets, forceRecalculate = true)
+                            val computed = resolveEntryQuality(entry, presets, forceRecalculate = true, aiTimelineByBattleId = aiTimelineByBattleId)
                             entry.copy(
                                 bmfScore = computed?.pPre,
                                 execWae = computed?.execWae,
@@ -7913,6 +8039,11 @@ class MainActivity : AppCompatActivity() {
             } catch (_: Exception) {}
 
             val presets = loadPresets()
+            val aiTimelineByBattleId = try {
+                loadAiTrainingLogs().associate { it.battleId to it.timelineEvents }
+            } catch (_: Exception) {
+                emptyMap()
+            }
             val nowMs = System.currentTimeMillis()
 
             fun reparseEntry(entry: BattleLogEntry): BattleLogEntry {
@@ -7944,7 +8075,7 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     entry.leadMatchup
                 }
-                val freshQuality = resolveEntryQuality(entry, presets, forceRecalculate = true)
+                val freshQuality = resolveEntryQuality(entry, presets, forceRecalculate = true, aiTimelineByBattleId = aiTimelineByBattleId)
                 return entry.copy(
                     userPokemon = if (entry.userPokemon.isEmpty() && myMons.isNotEmpty()) myMons else entry.userPokemon,
                     leadMatchup = updatedLead,
@@ -7994,15 +8125,27 @@ class MainActivity : AppCompatActivity() {
     private fun resolveEntryQuality(
         entry: BattleLogEntry,
         presets: List<TeamPreset>,
-        forceRecalculate: Boolean = false
+        forceRecalculate: Boolean = false,
+        aiTimelineByBattleId: Map<String, List<OverlayService.BattleTimelineEvent>>? = null,
+        cacheOnly: Boolean = false
     ): OverlayService.BattleQualityMetadata? {
-        val aiLogEvents = loadAiTrainingLogs().find { it.battleId == entry.id }?.timelineEvents
-        val safeTimeline = (entry.timelineEvents ?: emptyList()).ifEmpty { aiLogEvents ?: emptyList() }
+        val directTimeline = entry.timelineEvents ?: emptyList()
+        val aiLogEvents = if (directTimeline.isNotEmpty()) {
+            null
+        } else if (aiTimelineByBattleId != null) {
+            aiTimelineByBattleId[entry.id]
+        } else if (cacheOnly) {
+            null
+        } else {
+            loadAiTrainingLogs().find { it.battleId == entry.id }?.timelineEvents
+        }
+        val safeTimeline = directTimeline.ifEmpty { aiLogEvents ?: emptyList() }
         if (!forceRecalculate) {
             return OverlayService.resolveLogEntryQualityStatic(
                 entry = entry,
                 presets = presets,
-                timelineOverride = safeTimeline.takeIf { it.isNotEmpty() }
+                timelineOverride = safeTimeline.takeIf { it.isNotEmpty() },
+                cacheOnly = cacheOnly
             )
         }
 
@@ -8651,6 +8794,7 @@ class MainActivity : AppCompatActivity() {
                     selectedLogCpTierFilter = nextCpTier
                     selectedLogLeagueFilter = if (nextCpTier == "ALL") "ALL" else "TIER:$nextCpTier"
                     selectedLogTeamFilter = "ALL"
+                    battleLogVisibleLimit = 60
                     setupBattleLogFilters()
                     renderBattleLogPage()
                 }
@@ -8665,6 +8809,7 @@ class MainActivity : AppCompatActivity() {
                 if (nextLg != selectedLogLeagueFilter) {
                     selectedLogLeagueFilter = nextLg
                     selectedLogTeamFilter = "ALL"
+                    battleLogVisibleLimit = 60
                     setupBattleLogFilters()
                     renderBattleLogPage()
                 }
@@ -8678,6 +8823,7 @@ class MainActivity : AppCompatActivity() {
                 val nextTm = teamKeys.getOrElse(position) { "ALL" }
                 if (nextTm != selectedLogTeamFilter) {
                     selectedLogTeamFilter = nextTm
+                    battleLogVisibleLimit = 60
                     renderBattleLogPage()
                 }
             }
@@ -8690,6 +8836,7 @@ class MainActivity : AppCompatActivity() {
                 val nextTf = timeframeKeys.getOrElse(position) { "ALL_TIME" }
                 if (nextTf != selectedLogTimeframeFilter) {
                     selectedLogTimeframeFilter = nextTf
+                    battleLogVisibleLimit = 60
                     renderBattleLogPage()
                 }
             }
@@ -9050,7 +9197,13 @@ class MainActivity : AppCompatActivity() {
         val uniqueLeadsTotal = countUniqueLeads(filtered)
 
         val presets = loadPresets()
-        val aggWae = OverlayService.calculateAggregateWAEStatic(filtered.map { resolveEntryQuality(it, presets) })
+        val aiTimelineByBattleId = try {
+            loadAiTrainingLogs().associate { it.battleId to it.timelineEvents }
+        } catch (_: Exception) {
+            emptyMap()
+        }
+        val exportQualityById = filtered.associate { it.id to resolveEntryQuality(it, presets, aiTimelineByBattleId = aiTimelineByBattleId) }
+        val aggWae = OverlayService.calculateAggregateWAEStatic(filtered.map { exportQualityById[it.id] })
 
         val sb = StringBuilder()
         val leagueTitle = if (leagueFilter == "ALL") "All Leagues" else leagueFilter
@@ -9095,7 +9248,7 @@ class MainActivity : AppCompatActivity() {
                 val dNeu = teamDayEntries.count { it.leadMatchup.equals("NEUTRAL", ignoreCase = true) || it.leadMatchup.isBlank() }
                 val dNeg = teamDayEntries.count { it.leadMatchup.equals("NEGATIVE", ignoreCase = true) }
                 val dUnique = countUniqueLeads(teamDayEntries)
-                val dWae = OverlayService.calculateAggregateWAEStatic(teamDayEntries.map { resolveEntryQuality(it, presets) })
+                val dWae = OverlayService.calculateAggregateWAEStatic(teamDayEntries.map { exportQualityById[it.id] })
 
                 sb.append("\n=== $dayStr - ${teamInfo.teamName} ${teamInfo.monsBracket} Daily Record:${dWins}W-${dLosses}L($dPct%) [Leads:$dFav Fav/$dNeu Neu/$dNeg Neg/$dUnique Unique] • WAE:${dWae.formatted} • Luck:${dWae.luckFormatted} ===\n")
                 for (entry in teamDayEntries.sortedByDescending { it.timestampMs }) {
@@ -9105,7 +9258,7 @@ class MainActivity : AppCompatActivity() {
                         "NEGATIVE", "UNFAVORABLE" -> "U"
                         else -> "N"
                     }
-                    val q = resolveEntryQuality(entry, presets)
+                    val q = exportQualityById[entry.id]
                     val matchPPre = q?.pPre ?: q?.pWin
                     val matchTag = when {
                         matchPPre == null -> "N"
@@ -10034,7 +10187,9 @@ class MainActivity : AppCompatActivity() {
         val uniqueLeadCount = countUniqueLeads(filtered)
 
         val presets = loadPresets()
-        val aggWae = OverlayService.calculateAggregateWAEStatic(filtered.map { resolveEntryQuality(it, presets) })
+        val qualityById: Map<String, OverlayService.BattleQualityMetadata?> =
+            filtered.associate { it.id to resolveEntryQuality(it, presets, cacheOnly = true) }
+        val aggWae = OverlayService.calculateAggregateWAEStatic(filtered.map { qualityById[it.id] })
 
         textBattleLogTotal.text = "${wins}W-${losses}L ($total)"
         textBattleLogLeague.text = "${favCount}+/${neuCount}o/${negCount}-/${uniqueLeadCount}u"
@@ -10176,12 +10331,34 @@ class MainActivity : AppCompatActivity() {
 
         val effReplayTier = OverlayService.getEffectiveReplayTierStatic(prefs)
         if (isEloSubtab) {
-            renderEloTiltDashboard(filtered, presets, effReplayTier, activeTheme)
+            renderEloTiltDashboard(filtered, presets, effReplayTier, activeTheme, qualityById)
+            scheduleBackgroundMetricsV2Backfill(filtered, presets)
             return
         }
 
         battleLogContainer.removeAllViews()
         val density = resources.displayMetrics.density
+        if (metricsV2BackfillPendingCount > 0) {
+            val statusBanner = TextView(this).apply {
+                text = "⏳ Upgrading $metricsV2BackfillPendingCount battle(s) to 3v3 Sim BMF v2 in background..."
+                setTextColor(0xFF38BDF8.toInt())
+                textSize = 10.5f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                val pH = (10 * density).toInt()
+                val pV = (7 * density).toInt()
+                setPadding(pH, pV, pH, pV)
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = 7f * density
+                    setColor(0xFF0F172A.toInt())
+                    setStroke((1f * density).toInt().coerceAtLeast(1), 0x6638BDF8)
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = (8 * density).toInt() }
+            }
+            battleLogContainer.addView(statusBanner)
+        }
         if (filtered.isEmpty()) {
             val selectedPreset = getSelectedPreset()
             val (currSeason, _) = getCurrentAndPreviousSeason()
@@ -10214,7 +10391,8 @@ class MainActivity : AppCompatActivity() {
 
         val dayFmt = java.text.SimpleDateFormat("MMM d, yyyy", java.util.Locale.US)
         val timeFmt = java.text.SimpleDateFormat("h:mm a", java.util.Locale.US)
-        val groupedByDay = filtered.groupBy { dayFmt.format(java.util.Date(it.timestampMs)) }
+        val visibleLogs = filtered.take(battleLogVisibleLimit)
+        val groupedByDay = visibleLogs.groupBy { dayFmt.format(java.util.Date(it.timestampMs)) }
 
         val hasWatermark = prefs.getBoolean(OverlayService.PREFS_KEY_SHOW_THEME_WATERMARK, true) && activeTheme.emblemDrawableRes != null
         val vaultMapForCards = OverlayService.loadReplayVaultMapStatic(prefs, gson)
@@ -10375,7 +10553,7 @@ class MainActivity : AppCompatActivity() {
             val dNeu = dayEntries.count { it.leadMatchup.equals("NEUTRAL", ignoreCase = true) || it.leadMatchup.isBlank() }
             val dNeg = dayEntries.count { it.leadMatchup.equals("NEGATIVE", ignoreCase = true) }
             val dUnique = countUniqueLeads(dayEntries)
-            val dayWae = OverlayService.calculateAggregateWAEStatic(dayEntries.map { resolveEntryQuality(it, presets) })
+            val dayWae = OverlayService.calculateAggregateWAEStatic(dayEntries.map { qualityById[it.id] })
 
             // Compute same-day repeated lead occurrences in chronological order (oldest -> newest within the day)
             val dayLeadCounts = HashMap<String, Int>()
@@ -10600,6 +10778,39 @@ class MainActivity : AppCompatActivity() {
                                         bottomMargin = (2 * density).toInt()
                                     }
                                 })
+                            }
+                            if (rep.causalRootCauses.isNotEmpty()) {
+                                val rcBox = LinearLayout(this).apply {
+                                    orientation = LinearLayout.VERTICAL
+                                    setPadding((8 * density).toInt(), (5 * density).toInt(), (8 * density).toInt(), (5 * density).toInt())
+                                    background = android.graphics.drawable.GradientDrawable().apply {
+                                        cornerRadius = 6f * density
+                                        setColor(0xFF0F172A.toInt())
+                                        setStroke((1f * density).toInt().coerceAtLeast(1), 0x4438BDF8.toInt())
+                                    }
+                                    layoutParams = LinearLayout.LayoutParams(
+                                        LinearLayout.LayoutParams.MATCH_PARENT,
+                                        LinearLayout.LayoutParams.WRAP_CONTENT
+                                    ).apply {
+                                        topMargin = (4 * density).toInt()
+                                        bottomMargin = (2 * density).toInt()
+                                    }
+                                }
+                                rcBox.addView(TextView(this).apply {
+                                    text = "🔍 CAUSAL ROOT-CAUSE BREAKDOWN"
+                                    textSize = 9f
+                                    setTextColor(0xFF7DD3FC.toInt())
+                                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                                })
+                                for (rc in rep.causalRootCauses) {
+                                    rcBox.addView(TextView(this).apply {
+                                        text = "• ${rc.label}: ${rc.count}× (${rc.lossCount}L · -${rc.avgDeltaPct}% avg)\n  ↳ ${rc.topLesson}"
+                                        textSize = 9.5f
+                                        setTextColor(0xFFE2E8F0.toInt())
+                                        setPadding(0, (2 * density).toInt(), 0, 0)
+                                    })
+                                }
+                                setCard.addView(rcBox)
                             }
                             if (rep.topMoments.isNotEmpty()) {
                                 val momGroup = WrapChipGroup(this).apply {
@@ -10841,7 +11052,7 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 // Phase 3: Primary Performance Badge (derived from P_pre) & Contextual Event Flags (Pills) Container
-                val entryQuality = resolveEntryQuality(entry, presets)
+                val entryQuality = qualityById[entry.id]
                 val qualityRow = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
                     setPadding(0, (5 * density).toInt(), 0, (2 * density).toInt())
@@ -11196,8 +11407,54 @@ class MainActivity : AppCompatActivity() {
                 battleLogContainer.addView(card)
             }
         }
+        val remainingLogsCount = filtered.size - visibleLogs.size
+        if (remainingLogsCount > 0) {
+            val pagRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    topMargin = (4 * density).toInt()
+                    bottomMargin = (10 * density).toInt()
+                }
+            }
+            val btnLoadMore = Button(this).apply {
+                val nextStep = remainingLogsCount.coerceAtMost(60)
+                text = "📜 Load $nextStep More ($remainingLogsCount left)"
+                isAllCaps = false
+                textSize = 11f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setTextColor(contrastingInkColor(activeTheme.buttonAccentColor))
+                backgroundTintList = android.content.res.ColorStateList.valueOf(activeTheme.buttonAccentColor)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = (6 * density).toInt()
+                }
+                setOnClickListener {
+                    battleLogVisibleLimit += 60
+                    renderBattleLogPage()
+                }
+            }
+            val btnShowAll = Button(this).apply {
+                text = "Show All (${filtered.size})"
+                isAllCaps = false
+                textSize = 11f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setTextColor(activeTheme.primaryTextColor)
+                backgroundTintList = android.content.res.ColorStateList.valueOf(activeTheme.surfaceColor)
+                setOnClickListener {
+                    battleLogVisibleLimit = filtered.size
+                    renderBattleLogPage()
+                }
+            }
+            pagRow.addView(btnLoadMore)
+            pagRow.addView(btnShowAll)
+            battleLogContainer.addView(pagRow)
+        }
         applyCurrentAppThemeToSubtree(battleLogContainer)
         scheduleBackgroundCoachAuditBackfill(filtered, presetSlotsLookup)
+        scheduleBackgroundMetricsV2Backfill(filtered, presets)
     }
 
     private fun showProAnalyticsGateDialog(title: String, message: String) {
@@ -11218,7 +11475,8 @@ class MainActivity : AppCompatActivity() {
         filtered: List<BattleLogEntry>,
         presets: List<TeamPreset>,
         effReplayTier: String,
-        theme: AppThemePalette
+        theme: AppThemePalette,
+        precomputedQualityById: Map<String, OverlayService.BattleQualityMetadata?>? = null
     ) {
         val container = eloTiltContainer ?: return
         container.removeAllViews()
@@ -11289,6 +11547,24 @@ class MainActivity : AppCompatActivity() {
         val (currSeason, _) = getCurrentAndPreviousSeason()
         val curElo = OverlayService.getCurrentUserEloStatic(prefs)
         val combatModeStr = if (isShow6CombatMode()) "show6" else "gbl"
+        val dashQualityResolver: (BattleLogEntry) -> OverlayService.BattleQualityMetadata? = { entry ->
+            if (precomputedQualityById != null) {
+                precomputedQualityById[entry.id]
+            } else {
+                resolveEntryQuality(entry, presets, cacheOnly = true)
+            }
+        }
+
+        if (metricsV2BackfillPendingCount > 0) {
+            val statusCard = makeCard(infoCol)
+            statusCard.addView(TextView(this).apply {
+                text = "⏳ Upgrading $metricsV2BackfillPendingCount battle(s) to 3v3 Sim BMF v2 in background..."
+                setTextColor(infoCol)
+                textSize = 10.5f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+            })
+            container.addView(statusCard)
+        }
 
         val report = EloTiltAnalyticsEngine.computeReport(
             entries = filtered,
@@ -11299,7 +11575,7 @@ class MainActivity : AppCompatActivity() {
             isCurrentSeasonScope = isCurrentSeasonScope,
             showEstimatedTicks = eloShowEstTicks,
             showPreR20BackProjection = eloShowPreR20,
-            qualityResolver = { entry -> resolveEntryQuality(entry, presets) }
+            qualityResolver = dashQualityResolver
         )
         val vis = report.visibility
         val traj = report.trajectory
@@ -11315,7 +11591,7 @@ class MainActivity : AppCompatActivity() {
                 windowMode = if (luckWindowLast25) "last25" else "full",
                 currentUserElo = curElo,
                 isCurrentSeasonScope = isCurrentSeasonScope,
-                qualityResolver = { entry -> resolveEntryQuality(entry, presets) },
+                qualityResolver = dashQualityResolver,
                 leadFilter = luckLeadFilter
             )
         } else {
@@ -13890,8 +14166,97 @@ class MainActivity : AppCompatActivity() {
                                         orientation = LinearLayout.VERTICAL
                                         setPadding(0, (3 * density).toInt(), 0, 0)
                                     }
+                                    val playTimelineContainer = LinearLayout(this@MainActivity).apply {
+                                        orientation = LinearLayout.VERTICAL
+                                        visibility = android.view.View.GONE
+                                        setPadding((6 * density).toInt(), (4 * density).toInt(), (6 * density).toInt(), (4 * density).toInt())
+                                        background = android.graphics.drawable.GradientDrawable().apply {
+                                            cornerRadius = 5f * density
+                                            setColor(0xFF020617.toInt())
+                                            setStroke((1f * density).toInt().coerceAtLeast(1), 0x55FBBF24.toInt())
+                                        }
+                                        layoutParams = LinearLayout.LayoutParams(
+                                            LinearLayout.LayoutParams.MATCH_PARENT,
+                                            LinearLayout.LayoutParams.WRAP_CONTENT
+                                        ).apply { topMargin = (3 * density).toInt() }
+                                    }
+                                    var isTimelineScriptOpen = false
+                                    var useHindsightScript = false
+                                    val playTimelineBtn = TextView(this@MainActivity).apply {
+                                        text = "▶ Play Out Alternate Timeline"
+                                        textSize = 9.0f
+                                        setTypeface(typeface, android.graphics.Typeface.BOLD)
+                                        setTextColor(0xFFFCD34D.toInt())
+                                        setPadding((6 * density).toInt(), (3 * density).toInt(), (6 * density).toInt(), (3 * density).toInt())
+                                        background = android.graphics.drawable.GradientDrawable().apply {
+                                            cornerRadius = 4f * density
+                                            setColor(0xFF0F172A.toInt())
+                                            setStroke((1f * density).toInt().coerceAtLeast(1), 0x44FBBF24.toInt())
+                                        }
+                                        layoutParams = LinearLayout.LayoutParams(
+                                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                                            LinearLayout.LayoutParams.WRAP_CONTENT
+                                        ).apply { topMargin = (3 * density).toInt() }
+                                    }
+                                    lateinit var renderTimelineScriptBox: () -> Unit
+                                    renderTimelineScriptBox = {
+                                        playTimelineContainer.removeAllViews()
+                                        if (isTimelineScriptOpen) {
+                                            val scriptRes = OverlayService.simulateAlternateTimelineScriptStatic(
+                                                myTeam = teamMembers.map { it.name },
+                                                oppTeam = replayOpponents,
+                                                league = safeLeague,
+                                                startSec = inf.tSec,
+                                                revealedOppCount = revAtInf,
+                                                inflectionKind = inf.kind,
+                                                actualState = actualBr?.resultingState ?: snap,
+                                                altState = bestAlt.resultingState,
+                                                useActualHindsight = useHindsightScript,
+                                                myTeamSlots = teamMembers,
+                                                oppObservedMoves = currentDialogEntry.oppObservedMoves
+                                            )
+                                            if (scriptRes.isEarlyFogPrior) {
+                                                playTimelineContainer.addView(TextView(this@MainActivity).apply {
+                                                    text = "${scriptRes.oppBacklineLabel} (Tap to switch)"
+                                                    textSize = 8.8f
+                                                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                                                    setTextColor(if (scriptRes.usingActualHindsight) 0xFFE9D5FF.toInt() else 0xFF7DD3FC.toInt())
+                                                    setPadding((5 * density).toInt(), (2 * density).toInt(), (5 * density).toInt(), (3 * density).toInt())
+                                                    setOnClickListener {
+                                                        useHindsightScript = !useHindsightScript
+                                                        renderTimelineScriptBox()
+                                                    }
+                                                })
+                                            }
+                                            playTimelineContainer.addView(TextView(this@MainActivity).apply {
+                                                text = "${scriptRes.headline} (${scriptRes.endWinProbPct}% Emp · ${scriptRes.minimaxEndWinProbPct}% Min · ~${scriptRes.estFinishSec.roundToInt()}s)"
+                                                textSize = 9.0f
+                                                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                                                setTextColor(0xFFFDE68A.toInt())
+                                                setPadding(0, 0, 0, (2 * density).toInt())
+                                            })
+                                            for (st in scriptRes.steps) {
+                                                playTimelineContainer.addView(TextView(this@MainActivity).apply {
+                                                    text = "@${st.tSec.roundToInt()}s ${st.text} [${st.shieldsReadout}]"
+                                                    textSize = 8.8f
+                                                    setTextColor(0xFFE2E8F0.toInt())
+                                                    setPadding((4 * density).toInt(), (1 * density).toInt(), 0, (1 * density).toInt())
+                                                })
+                                            }
+                                            playTimelineContainer.visibility = android.view.View.VISIBLE
+                                            playTimelineBtn.text = "▾ Hide Alternate Timeline"
+                                        } else {
+                                            playTimelineContainer.visibility = android.view.View.GONE
+                                            playTimelineBtn.text = "▶ Play Out Alternate Timeline"
+                                        }
+                                    }
+                                    playTimelineBtn.setOnClickListener {
+                                        isTimelineScriptOpen = !isTimelineScriptOpen
+                                        renderTimelineScriptBox()
+                                    }
+
                                     fun applyBranchToTpGraph(b: OverlayService.WhatIfBranchOptionKt) {
-                                        val pts = OverlayService.simulateWhatIfForwardCurveStatic(
+                                        val richRes = OverlayService.simulateWhatIfForwardCurveRichStatic(
                                             myTeam = teamMembers.map { it.name },
                                             oppTeam = replayOpponents,
                                             league = safeLeague,
@@ -13904,16 +14269,18 @@ class MainActivity : AppCompatActivity() {
                                             myTeamSlots = teamMembers,
                                             oppObservedMoves = currentDialogEntry.oppObservedMoves
                                         )
+                                        val pts = richRes.points
                                         val dF = (b.deltaVsActualFog * 100.0).roundToInt()
                                         val dStr = if (dF >= 0) "+$dF%" else "$dF%"
-                                        val projEndPct = ((pts.lastOrNull()?.wFog ?: b.wFog) * 100.0).roundToInt()
+                                        val projEndPct = (richRes.projectedEndWinProb * 100.0).roundToInt()
+                                        val minEndPct = (richRes.minimaxEndWinProb * 100.0).roundToInt()
                                         val pvSuffix = b.whyLine?.takeIf { it.isNotBlank() }?.let { " • $it" }
                                             ?: b.pvSummary?.takeIf { it.isNotBlank() }?.let { " • $it" } ?: ""
                                         activeReplayWhatIfInfId = inf.id
                                         activeReplayWhatIfBranchId = b.id
                                         activeReplayWhatIfCurvePts = pts
                                         activeReplayWhatIfPositive = dF >= 0
-                                        activeReplayWhatIfSummary = "${b.label} ($dStr → Proj $projEndPct%)$pvSuffix"
+                                        activeReplayWhatIfSummary = "${b.label} ($dStr → Proj $projEndPct% Emp · $minEndPct% Minimax · ±${richRes.moeEndPct}% · ~${richRes.estFinishSec.roundToInt()}s)$pvSuffix"
                                         winProbSparklineView.setWhatIfOverlay(activeReplayWhatIfCurvePts, activeReplayWhatIfPositive)
                                         refreshReplayLegendHook?.invoke()
                                     }
@@ -14045,6 +14412,8 @@ class MainActivity : AppCompatActivity() {
                                     refreshRowUi()
                                     rightCol.addView(altBtn)
                                     altWhyTv?.let { rightCol.addView(it) }
+                                    rightCol.addView(playTimelineBtn)
+                                    rightCol.addView(playTimelineContainer)
                                     if (moreBtn != null) {
                                         rightCol.addView(moreBtn)
                                         rightCol.addView(moreContainer)

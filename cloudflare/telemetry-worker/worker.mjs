@@ -5834,13 +5834,23 @@ const CLIENT_WINPROB_HELPERS_JS = [
   '    return curve[curve.length - 1].wFog;',
   '  };',
   "  const wPath = wPts.length >= 2 ? wPts.map(function(p, i) { return (i === 0 ? 'M' : 'L') + tx(p.tSec).toFixed(1) + ',' + ty(p.wFog).toFixed(1); }).join(' ') : '';",
+  "  const hasWMin = wPts.length >= 2 && wPts.some(function(p) { return typeof p.wMinimax === 'number'; });",
+  "  const wMinPath = hasWMin ? wPts.map(function(p, i) { return (i === 0 ? 'M' : 'L') + tx(p.tSec).toFixed(1) + ',' + ty(typeof p.wMinimax === 'number' ? p.wMinimax : p.wFog).toFixed(1); }).join(' ') : '';",
   '  let wBandPath = \'\';',
+  '  let wInnerBandPath = \'\';',
   '  const hasWBand = wPts.length >= 2 && wPts.some(function(p) { return typeof p.wLow === \'number\' && typeof p.wHigh === \'number\' && (p.wHigh - p.wLow) > 0.015; });',
+  '  const hasWInnerBand = wPts.length >= 2 && wPts.some(function(p) { return typeof p.wInnerLow === \'number\' && typeof p.wInnerHigh === \'number\' && (p.wInnerHigh - p.wInnerLow) > 0.01; });',
   '  if (hasWBand) {',
   "    const wbFwd = wPts.map(function(p, i) { return (i === 0 ? 'M' : 'L') + tx(p.tSec).toFixed(1) + ',' + ty(typeof p.wHigh === 'number' ? p.wHigh : p.wFog).toFixed(1); }).join(' ');",
   '    const wbBwd = [];',
   "    for (let wbi = wPts.length - 1; wbi >= 0; wbi--) { const bp = wPts[wbi]; wbBwd.push('L' + tx(bp.tSec).toFixed(1) + ',' + ty(typeof bp.wLow === 'number' ? bp.wLow : bp.wFog).toFixed(1)); }",
   "    wBandPath = wbFwd + ' ' + wbBwd.join(' ') + ' Z';",
+  '  }',
+  '  if (hasWInnerBand) {',
+  "    const wiFwd = wPts.map(function(p, i) { return (i === 0 ? 'M' : 'L') + tx(p.tSec).toFixed(1) + ',' + ty(typeof p.wInnerHigh === 'number' ? p.wInnerHigh : p.wFog).toFixed(1); }).join(' ');",
+  '    const wiBwd = [];',
+  "    for (let wii = wPts.length - 1; wii >= 0; wii--) { const bp = wPts[wii]; wiBwd.push('L' + tx(bp.tSec).toFixed(1) + ',' + ty(typeof bp.wInnerLow === 'number' ? bp.wInnerLow : bp.wFog).toFixed(1)); }",
+  "    wInnerBandPath = wiFwd + ' ' + wiBwd.join(' ') + ' Z';",
   '  }',
   '  let wDeltaPath = \'\';',
   '  if (wPts.length >= 2 && curve.length >= 2) {',
@@ -5893,15 +5903,17 @@ const CLIENT_WINPROB_HELPERS_JS = [
   "    : '';",
   "  return '<svg viewBox=\"0 0 ' + W + ' ' + H + '\" preserveAspectRatio=\"none\">' +",
   '    defs +',
-  "    '<path d=\"' + areaPath + '\" fill=\"url(#' + agId + ')\" stroke=\"none\"/>' +",
-  "    (gapPath ? ('<path d=\"' + gapPath + '\" fill=\"rgba(192, 132, 252, 0.18)\" stroke=\"none\"/>') : '') +",
-  "    (wBandPath ? ('<path d=\"' + wBandPath + '\" fill=\"rgba(251, 191, 36, 0.12)\" stroke=\"none\"/>') : '') +",
-  "    (wDeltaPath ? ('<path d=\"' + wDeltaPath + '\" fill=\"' + (wIsPos ? 'rgba(251, 191, 36, 0.25)' : 'rgba(251, 113, 133, 0.22)') + '\" stroke=\"none\"/>') : '') +",
+  "    '<path d=\"' + areaPath + '\" fill=\"url(#' + agId + ')\" stroke=\"none\"' + (wPath ? ' opacity=\"0.35\"' : '') + '/>' +",
+  "    (gapPath ? ('<path d=\"' + gapPath + '\" fill=\"rgba(192, 132, 252, ' + (wPath ? '0.08' : '0.18') + ')\" stroke=\"none\"/>') : '') +",
+  "    (wBandPath ? ('<path d=\"' + wBandPath + '\" fill=\"rgba(251, 191, 36, 0.08)\" stroke=\"none\"/>') : '') +",
+  "    (wInnerBandPath ? ('<path d=\"' + wInnerBandPath + '\" fill=\"rgba(251, 191, 36, 0.22)\" stroke=\"none\"/>') : '') +",
+  "    (wDeltaPath ? ('<path d=\"' + wDeltaPath + '\" fill=\"' + (wIsPos ? 'rgba(251, 191, 36, 0.22)' : 'rgba(251, 113, 133, 0.20)') + '\" stroke=\"none\"/>') : '') +",
   "    '<line x1=\"0\" y1=\"' + midY + '\" x2=\"' + W + '\" y2=\"' + midY + '\" stroke=\"#475569\" stroke-dasharray=\"3 3\" stroke-width=\"1\" vector-effect=\"non-scaling-stroke\"/>' +",
-  "    (bPath ? ('<path d=\"' + bPath + '\" fill=\"none\" stroke=\"#94a3b8\" stroke-width=\"1.5\" stroke-dasharray=\"2 3\" opacity=\"0.88\" vector-effect=\"non-scaling-stroke\"/>') : '') +",
-  "    '<path d=\"' + fPath + '\" fill=\"none\" stroke=\"url(#' + sgId + ')\" stroke-width=\"2.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" vector-effect=\"non-scaling-stroke\"/>' +",
-  "    '<path d=\"' + hPath + '\" fill=\"none\" stroke=\"#020617\" stroke-width=\"2.8\" stroke-dasharray=\"5 5\" opacity=\"0.55\" vector-effect=\"non-scaling-stroke\"/>' +",
-  "    '<path d=\"' + hPath + '\" fill=\"none\" stroke=\"#d8b4fe\" stroke-width=\"1.9\" stroke-dasharray=\"5 5\" opacity=\"0.98\" vector-effect=\"non-scaling-stroke\"/>' +",
+  "    (bPath ? ('<path d=\"' + bPath + '\" fill=\"none\" stroke=\"#94a3b8\" stroke-width=\"1.5\" stroke-dasharray=\"2 3\" opacity=\"' + (wPath ? '0.22' : '0.88') + '\" vector-effect=\"non-scaling-stroke\"/>') : '') +",
+  "    '<path d=\"' + fPath + '\" fill=\"none\" stroke=\"url(#' + sgId + ')\" stroke-width=\"2.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" opacity=\"' + (wPath ? '0.35' : '1') + '\" vector-effect=\"non-scaling-stroke\"/>' +",
+  "    '<path d=\"' + hPath + '\" fill=\"none\" stroke=\"#020617\" stroke-width=\"2.8\" stroke-dasharray=\"5 5\" opacity=\"' + (wPath ? '0.20' : '0.55') + '\" vector-effect=\"non-scaling-stroke\"/>' +",
+  "    '<path d=\"' + hPath + '\" fill=\"none\" stroke=\"#d8b4fe\" stroke-width=\"1.9\" stroke-dasharray=\"5 5\" opacity=\"' + (wPath ? '0.25' : '0.98') + '\" vector-effect=\"non-scaling-stroke\"/>' +",
+  "    (wMinPath ? ('<path d=\"' + wMinPath + '\" fill=\"none\" stroke=\"#f59e0b\" stroke-width=\"1.4\" stroke-dasharray=\"2 2\" opacity=\"0.90\" vector-effect=\"non-scaling-stroke\"/>') : '') +",
   "    (wPath ? ('<path d=\"' + wPath + '\" fill=\"none\" stroke=\"#020617\" stroke-width=\"3.2\" stroke-dasharray=\"5 3\" opacity=\"0.65\" vector-effect=\"non-scaling-stroke\"/>' + '<path d=\"' + wPath + '\" fill=\"none\" stroke=\"#fbbf24\" stroke-width=\"2.2\" stroke-dasharray=\"5 3\" opacity=\"0.98\" vector-effect=\"non-scaling-stroke\"/>' + wEndDot) : '') +",
   "    convDot + dots + playhead + '</svg>';",
   '}',
@@ -5919,6 +5931,7 @@ function renderWatchSetReelPage(origin, setInfo) {
   const headline = escapeHtml(String(rep.coachingHeadline || 'Automated 5-Battle Set Coach Audit'));
   const bullets = Array.isArray(rep.coachingBullets) ? rep.coachingBullets.slice(0, 4) : [];
   const topMoments = Array.isArray(rep.topMoments) ? rep.topMoments.slice(0, 5) : [];
+  const causalCauses = Array.isArray(rep.causalRootCauses) ? rep.causalRootCauses.slice(0, 4) : [];
   const shareUrl = `${origin}/watch/set/${encodeURIComponent(setInfo.setShareId || '')}`;
   const pageTitle = `SilphScope Set Coach Reel • ${trainerDisplay} • ${leagueDisplay} (${recordLabel})`;
 
@@ -6119,6 +6132,7 @@ function renderWatchSetReelPage(origin, setInfo) {
         ${bullets.map((b) => `<li>${escapeHtml(String(b || ''))}</li>`).join('')}
       </ul>
       ${rep.nextSetCue ? `<div style="padding:5px 9px;border-radius:7px;background:rgba(23,37,84,0.75);border:1px solid rgba(250,204,21,0.35);color:#fde68a;font-size:11.5px;font-weight:700">${escapeHtml(String(rep.nextSetCue))}</div>` : ''}
+      ${causalCauses.length > 0 ? `<div style="padding:7px 10px;border-radius:8px;background:rgba(15,23,42,0.85);border:1px solid rgba(56,189,248,0.28);display:flex;flex-direction:column;gap:4px"><div style="font-size:10px;font-weight:900;color:#7dd3fc;text-transform:uppercase">🔍 Causal Root-Cause Breakdown</div>${causalCauses.map((rc) => `<div style="border-left:2px solid rgba(251,191,36,0.55);padding-left:7px;font-size:11px;color:#e2e8f0"><div style="display:flex;justify-content:space-between;gap:8px;font-weight:800"><span>${escapeHtml(String(rc.label || ''))}</span><span style="font-family:monospace;color:#fcd34d">${Number(rc.count || 0)}× (${Number(rc.lossCount || 0)}L · -${Number(rc.avgDeltaPct || 0)}% avg)</span></div><div style="font-size:10.5px;color:#94a3b8">↳ ${escapeHtml(String(rc.topLesson || ''))}</div></div>`).join('')}</div>` : ''}
       ${topMoments.length > 0 ? `
       <div class="moments-bar">
         <span style="font-size:10.5px;font-weight:800;color:#94a3b8;text-transform:uppercase">Top Moments:</span>
@@ -6277,10 +6291,13 @@ function renderWatchSetReelPage(origin, setInfo) {
           const altMid = Math.max(0.02, Math.min(0.98, Number(inf.wAfterFog ?? 0.5) - dF));
           const actEnd = Number((curve[curve.length - 1] && curve[curve.length - 1].wFog) ?? 0.5);
           const altEnd = Math.max(0.02, Math.min(0.98, actEnd - dF * 1.15));
+          const remF = Math.max(0.10, Math.min(1.0, (setMaxT - t0) / 150));
+          const moeEnd = 0.04 + 0.12 * remF;
+          const midPt = Math.min(setMaxT, t0 + 0.6);
           const wPts = [
-            { tSec: t0, wFog: Number(inf.wBeforeFog ?? inf.wAfterFog ?? 0.5) },
-            { tSec: Math.min(setMaxT, t0 + 0.6), wFog: altMid },
-            { tSec: setMaxT, wFog: altEnd }
+            { tSec: t0, wFog: Number(inf.wBeforeFog ?? inf.wAfterFog ?? 0.5), wMinimax: Number(inf.wBeforeFog ?? 0.5), wInnerLow: Number(inf.wBeforeFog ?? 0.5), wInnerHigh: Number(inf.wBeforeFog ?? 0.5), wLow: Number(inf.wBeforeFog ?? 0.5), wHigh: Number(inf.wBeforeFog ?? 0.5) },
+            { tSec: midPt, wFog: altMid, wMinimax: Math.max(0.02, altMid - 0.03), wInnerLow: Math.max(0.02, altMid - 0.04), wInnerHigh: Math.min(0.98, altMid + 0.03), wLow: Math.max(0.01, altMid - 0.06), wHigh: Math.min(0.99, altMid + 0.05) },
+            { tSec: setMaxT, wFog: altEnd, wMinimax: Math.max(0.02, altEnd - 0.05), wInnerLow: Math.max(0.02, altEnd - 0.06), wInnerHigh: Math.min(0.98, altEnd + 0.04), wLow: Math.max(0.01, altEnd - moeEnd), wHigh: Math.min(0.99, altEnd + moeEnd) }
           ];
           svgWrap.innerHTML = buildWorkerColorWinProbSvgHtml(curve, infs, setMaxT, 'set_' + activeBattleIdx, 56, false, esc, wPts, dF <= 0);
         });
@@ -7131,7 +7148,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false, liveCoachModel
         <div class="video-box" id="video-box">
           <video id="replay-video" src="${videoUrl}" playsinline preload="metadata" crossorigin="anonymous" onclick="togglePlay()"></video>
           <div class="hud-layer pos-top" id="hud-layer">
-            <iframe id="hud-iframe" src="/overlay.html?replay=1&v=835" scrolling="no" title="SilphScope PvP HUD"></iframe>
+            <iframe id="hud-iframe" src="/overlay.html?replay=1&v=836" scrolling="no" title="SilphScope PvP HUD"></iframe>
           </div>
         </div>
       </div>
@@ -10543,7 +10560,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false, liveCoachModel
       return { actualPool: fullPool, scenarios: scens };
     }
 
-    function rolloutWatchScenarioOneTurn(uSpecs, oppPool, startSt, maxTurns, policyMode, sampleEvery) {
+    function rolloutWatchScenarioOneTurn(uSpecs, oppPool, startSt, maxTurns, policyMode, sampleEvery, captureMilestones, baseStartSec) {
       let uIdx = Math.max(0, Math.min(uSpecs.length - 1, Number(startSt.uIdx) || 0));
       let oIdx = Math.max(0, Math.min(oppPool.length - 1, Number(startSt.oIdx) || 0));
       const uHpF = [0, 1, 2].map(i => (i < uSpecs.length ? Math.max(0, Number(startSt.uHp && startSt.uHp[i] !== undefined ? startSt.uHp[i] : 100)) : 0));
@@ -10566,25 +10583,72 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false, liveCoachModel
       if (uHpF[uIdx] <= 0) uIdx = pickReplU(uIdx);
       if (oHpF[oIdx] <= 0) oIdx = ([0, 1, 2].find(i => i < oppPool.length && oHpF[i] > 0) ?? oIdx);
       const samples = [];
+      const milestones = [];
+      let endgameLogged = false;
+      let chargedThrowsTotal = 0;
+      const startSecW = Number(baseStartSec) || 0;
+      const pushMs = (m) => {
+        if (!captureMilestones) return;
+        if (m.kind === 'ENDGAME_1V1') { if (!endgameLogged && milestones.length < 12) { milestones.push(m); endgameLogged = true; } return; }
+        if (milestones.length < 11) milestones.push(m);
+      };
+      const estSecAt = (t) => Number((startSecW + t * 0.5 + chargedThrowsTotal * 4.5).toFixed(1));
       const oppProf = (LIVE_COACH_MODEL && LIVE_COACH_MODEL.oppStrategyProfile) || {};
-      const shThresh = policyMode === 'aggressive_shield' ? 0.34 : 0.62;
-      for (let turn = 1; turn <= maxTurns; turn++) {
-        if (cntA(uHpF, uSpecs.length) === 0 || cntA(oHpF, oppPool.length) === 0) { const wp = cntA(oHpF, oppPool.length) === 0 ? 0.99 : 0.01; samples.push({ stepTurn: turn, prob: wp }); return { endState: snap(), endProb: wp, samples }; }
+      const shThresh = policyMode === 'strict_minimax' ? 0.36 : policyMode === 'aggressive_shield' ? 0.34 : 0.62;
+      const turnCap = Math.min(480, Math.max(20, Number(maxTurns) || 480));
+      let endTurn = 1;
+      for (let turn = 1; turn <= turnCap; turn++) {
+        endTurn = turn;
+        const uAlPre = cntA(uHpF, uSpecs.length), oAlPre = cntA(oHpF, oppPool.length);
+        if (uAlPre === 0 || oAlPre === 0) {
+          const wp = oAlPre === 0 ? 0.99 : 0.01;
+          samples.push({ stepTurn: turn, prob: wp });
+          return { endState: snap(), endProb: wp, samples, milestones, turnCount: turn, estFinishSec: estSecAt(turn), winnerSide: oAlPre === 0 ? 'user' : 'opp', finalUShields: uSh, finalOShields: oSh };
+        }
+        if (captureMilestones && uAlPre === 1 && oAlPre === 1 && !endgameLogged) {
+          pushMs({ turnOffset: turn, estSec: estSecAt(turn), kind: 'ENDGAME_1V1', actor: 'user', subject: (uSpecs[uIdx] || uSpecs[0]).name, target: (oppPool[oIdx] || oppPool[0]).name, moveName: '', subjectHpPct: Math.round(uHpF[uIdx]), targetHpPct: Math.round(oHpF[oIdx]), uShieldsLeft: uSh, oShieldsLeft: oSh, energyStat: Math.round(uEF[uIdx]) });
+        }
         if (uSwT > 0) uSwT--; if (oSwT > 0) oSwT--;
         const uS = uSpecs[uIdx] || uSpecs[0], oS = oppPool[oIdx] || oppPool[0];
         if (uCd <= 0) uCd = Math.max(1, uS.fastTurns || 2);
         if (oCd <= 0) oCd = Math.max(1, oS.fastTurns || 2);
         uCd--; oCd--;
-        if (uCd === 0 && uHpF[uIdx] > 0 && oHpF[oIdx] > 0) { const fd = Math.max(0.6, (calcFastDmgPct(uS.meta, oS.meta, uS.fastMove, uS.isShadow, oS.isShadow) * stageMult(uAtkStg[uIdx])) / stageMult(oDefStg[oIdx])); oHpF[oIdx] = Math.max(0, oHpF[oIdx] - fd); uEF[uIdx] = Math.min(100, uEF[uIdx] + (uS.fastEnergy || 7)); }
-        if (oCd === 0 && oHpF[oIdx] > 0 && uHpF[uIdx] > 0) { const fd = Math.max(0.6, (calcFastDmgPct(oS.meta, uS.meta, oS.fastMove, oS.isShadow, uS.isShadow) * stageMult(oAtkStg[oIdx])) / stageMult(uDefStg[uIdx])); uHpF[uIdx] = Math.max(0, uHpF[uIdx] - fd); oEF[oIdx] = Math.min(100, oEF[oIdx] + (oS.fastEnergy || 7)); }
+        if (uCd === 0 && uHpF[uIdx] > 0 && oHpF[oIdx] > 0) {
+          const fd = Math.max(0.6, (calcFastDmgPct(uS.meta, oS.meta, uS.fastMove, uS.isShadow, oS.isShadow) * stageMult(uAtkStg[uIdx])) / stageMult(oDefStg[oIdx]));
+          oHpF[oIdx] = Math.max(0, oHpF[oIdx] - fd);
+          uEF[uIdx] = Math.min(100, uEF[uIdx] + (uS.fastEnergy || 7));
+          if (oHpF[oIdx] <= 0) pushMs({ turnOffset: turn, estSec: estSecAt(turn), kind: 'KO_EVENT', actor: 'user', subject: uS.name, target: oS.name, moveName: 'Fast Move', subjectHpPct: Math.round(uHpF[uIdx]), targetHpPct: 0, uShieldsLeft: uSh, oShieldsLeft: oSh, energyStat: Math.round(uEF[uIdx]) });
+        }
+        if (oCd === 0 && oHpF[oIdx] > 0 && uHpF[uIdx] > 0) {
+          const fd = Math.max(0.6, (calcFastDmgPct(oS.meta, uS.meta, oS.fastMove, oS.isShadow, uS.isShadow) * stageMult(oAtkStg[oIdx])) / stageMult(uDefStg[uIdx]));
+          uHpF[uIdx] = Math.max(0, uHpF[uIdx] - fd);
+          oEF[oIdx] = Math.min(100, oEF[oIdx] + (oS.fastEnergy || 7));
+          if (uHpF[uIdx] <= 0) pushMs({ turnOffset: turn, estSec: estSecAt(turn), kind: 'KO_EVENT', actor: 'opp', subject: oS.name, target: uS.name, moveName: 'Fast Move', subjectHpPct: Math.round(oHpF[oIdx]), targetHpPct: 0, uShieldsLeft: uSh, oShieldsLeft: oSh, energyStat: Math.round(oEF[oIdx]) });
+        }
         let evStep = false;
         if (uHpF[uIdx] <= 0 && oHpF[oIdx] > 0) { uEF[uIdx] = 0; uAtkStg[uIdx] = 0; uDefStg[uIdx] = 0; uCd = 0; uIdx = pickReplU(uIdx); evStep = true; }
         else if (oHpF[oIdx] <= 0 && uHpF[uIdx] > 0) { oEF[oIdx] = 0; oAtkStg[oIdx] = 0; oDefStg[oIdx] = 0; oCd = 0; oIdx = pickReplO(oIdx); evStep = true; }
         else if (uHpF[uIdx] <= 0 && oHpF[oIdx] <= 0) { uEF[uIdx] = 0; oEF[oIdx] = 0; uAtkStg[uIdx] = 0; uDefStg[uIdx] = 0; oAtkStg[oIdx] = 0; oDefStg[oIdx] = 0; uCd = 0; oCd = 0; uIdx = pickReplU(uIdx); oIdx = pickReplO(oIdx); evStep = true; }
-        if (cntA(uHpF, uSpecs.length) === 0 || cntA(oHpF, oppPool.length) === 0) { const wp = cntA(oHpF, oppPool.length) === 0 ? 0.99 : 0.01; samples.push({ stepTurn: turn, prob: wp }); return { endState: snap(), endProb: wp, samples }; }
+        if (cntA(uHpF, uSpecs.length) === 0 || cntA(oHpF, oppPool.length) === 0) {
+          const isW = cntA(oHpF, oppPool.length) === 0;
+          const wp = isW ? 0.99 : 0.01;
+          samples.push({ stepTurn: turn, prob: wp });
+          return { endState: snap(), endProb: wp, samples, milestones, turnCount: turn, estFinishSec: estSecAt(turn), winnerSide: isW ? 'user' : 'opp', finalUShields: uSh, finalOShields: oSh };
+        }
         const curB = calcWatchMatchupBr(uSpecs[uIdx], oppPool[oIdx], uSh, oSh);
-        if (uSwT <= 0 && curB < 385 && cntA(uHpF, uSpecs.length) > 1 && uCd === 0) { const bu = pickReplU(uIdx); if (bu !== uIdx && calcWatchMatchupBr(uSpecs[bu], oppPool[oIdx], uSh, oSh) >= curB + 95) { uAtkStg[uIdx] = 0; uDefStg[uIdx] = 0; uIdx = bu; uSwT = 90; uCd = 0; evStep = true; } }
-        else if (oSwT <= 0 && curB > 615 && cntA(oppPool.length ? oHpF : oHpF, oppPool.length) > 1 && oCd === 0) { const bo = pickReplO(oIdx); if (bo !== oIdx && calcWatchMatchupBr(uSpecs[uIdx], oppPool[bo], uSh, oSh) <= curB - (oppProf.counterSwapBrDropMedian || 96)) { oAtkStg[oIdx] = 0; oDefStg[oIdx] = 0; oIdx = bo; oSwT = 90; oCd = 0; evStep = true; } }
+        if (uSwT <= 0 && curB < 385 && cntA(uHpF, uSpecs.length) > 1 && uCd === 0) {
+          const bu = pickReplU(uIdx);
+          if (bu !== uIdx && calcWatchMatchupBr(uSpecs[bu], oppPool[oIdx], uSh, oSh) >= curB + 95) {
+            uAtkStg[uIdx] = 0; uDefStg[uIdx] = 0; uIdx = bu; uSwT = 90; uCd = 0; evStep = true;
+            pushMs({ turnOffset: turn, estSec: estSecAt(turn), kind: 'SWAP_LOCK', actor: 'user', subject: uSpecs[uIdx].name, target: oppPool[oIdx].name, moveName: '', subjectHpPct: Math.round(uHpF[uIdx]), targetHpPct: Math.round(oHpF[oIdx]), uShieldsLeft: uSh, oShieldsLeft: oSh, energyStat: Math.round(uEF[uIdx]) });
+          }
+        } else if (oSwT <= 0 && curB > 615 && cntA(oHpF, oppPool.length) > 1 && oCd === 0) {
+          const bo = pickReplO(oIdx);
+          if (bo !== oIdx && calcWatchMatchupBr(uSpecs[uIdx], oppPool[bo], uSh, oSh) <= curB - (oppProf.counterSwapBrDropMedian || 96)) {
+            oAtkStg[oIdx] = 0; oDefStg[oIdx] = 0; oIdx = bo; oSwT = 90; oCd = 0; evStep = true;
+            pushMs({ turnOffset: turn, estSec: estSecAt(turn), kind: 'SWAP_LOCK', actor: 'opp', subject: oppPool[oIdx].name, target: uSpecs[uIdx].name, moveName: '', subjectHpPct: Math.round(oHpF[oIdx]), targetHpPct: Math.round(uHpF[uIdx]), uShieldsLeft: uSh, oShieldsLeft: oSh, energyStat: Math.round(oEF[oIdx]) });
+          }
+        }
         const uAct = uSpecs[uIdx] || uSpecs[0], oAct = oppPool[oIdx] || oppPool[0];
         const uCh = Math.min(...[uAct.c1, uAct.c2].filter(Boolean).map(m => lookupChargedStats(m, uAct.meta.types[0]).energy || 45), 55);
         const oCh = Math.min(...[oAct.c1, oAct.c2].filter(Boolean).map(m => lookupChargedStats(m, oAct.meta.types[0]).energy || 45), 55);
@@ -10597,6 +10661,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false, liveCoachModel
           const defSh = isUsr ? oSh : uSh, defHp = isUsr ? oHpF[oIdx] : uHpF[uIdx];
           const aff = [aS.c1, aS.c2, aS.c3].filter(Boolean).map(mv => ({ mv, c: Math.max(35, Math.min(100, lookupChargedStats(mv, aS.meta.types[0]).energy || 45)), d: calcChargedDmgPct(aS.meta, dS.meta, mv, aS.isShadow, dS.isShadow, aAtk, dDef).pct })).filter(x => x.c <= aE + 0.01).sort((a, b) => b.d - a.d);
           if (!aff.length) return;
+          chargedThrowsTotal++;
           let picked = aff[0];
           if (aff.length >= 2 && defSh > 0) {
             const chp = [...aff].sort((a, b) => a.c - b.c)[0];
@@ -10605,16 +10670,38 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false, liveCoachModel
           const isBait = aff.length >= 2 && picked.c <= Math.min(...aff.map(x => x.c)) && picked.d < 48;
           if (isUsr) {
             uEF[uIdx] = Math.max(0, uEF[uIdx] - picked.c);
-            const didSh = oSh > 0 && (estWatchOppShieldProb(picked.d, oHpF[oIdx], oSh, isBait, oEF[oIdx] >= oCh) >= shThresh || picked.d >= oHpF[oIdx] * 0.85);
+            const didSh = oSh > 0 && (policyMode === 'strict_minimax' ? (picked.d >= oHpF[oIdx] || picked.d >= 44) : (estWatchOppShieldProb(picked.d, oHpF[oIdx], oSh, isBait, oEF[oIdx] >= oCh) >= shThresh || picked.d >= oHpF[oIdx] * 0.85));
             applyWatchMoveBuffStages(picked.mv, didSh, uAtkStg, uDefStg, uIdx, oAtkStg, oDefStg, oIdx);
-            if (didSh) { oSh = Math.max(0, oSh - 1); oHpF[oIdx] = Math.max(1, oHpF[oIdx] - 1); }
-            else { oHpF[oIdx] = Math.max(0, oHpF[oIdx] - picked.d); if (oHpF[oIdx] <= 0) { oEF[oIdx] = 0; oAtkStg[oIdx] = 0; oDefStg[oIdx] = 0; oCd = 0; oIdx = pickReplO(oIdx); } }
+            if (didSh) {
+              oSh = Math.max(0, oSh - 1); oHpF[oIdx] = Math.max(1, oHpF[oIdx] - 1);
+              pushMs({ turnOffset: turn, estSec: estSecAt(turn), kind: 'SHIELD_USE', actor: 'opp', subject: dS.name, target: aS.name, moveName: picked.mv, subjectHpPct: Math.round(oHpF[oIdx]), targetHpPct: Math.round(uHpF[uIdx]), uShieldsLeft: uSh, oShieldsLeft: oSh, energyStat: picked.c });
+            } else {
+              const hadSh = oSh > 0;
+              oHpF[oIdx] = Math.max(0, oHpF[oIdx] - picked.d);
+              if (oHpF[oIdx] <= 0) {
+                pushMs({ turnOffset: turn, estSec: estSecAt(turn), kind: 'KO_EVENT', actor: 'user', subject: aS.name, target: dS.name, moveName: picked.mv, subjectHpPct: Math.round(uHpF[uIdx]), targetHpPct: 0, uShieldsLeft: uSh, oShieldsLeft: oSh, energyStat: Math.round(uEF[uIdx]) });
+                oEF[oIdx] = 0; oAtkStg[oIdx] = 0; oDefStg[oIdx] = 0; oCd = 0; oIdx = pickReplO(oIdx);
+              } else if (hadSh && picked.d >= 25) {
+                pushMs({ turnOffset: turn, estSec: estSecAt(turn), kind: 'SHIELD_SAVE', actor: 'opp', subject: dS.name, target: aS.name, moveName: picked.mv, subjectHpPct: Math.round(oHpF[oIdx]), targetHpPct: Math.round(uHpF[uIdx]), uShieldsLeft: uSh, oShieldsLeft: oSh, energyStat: picked.c });
+              }
+            }
           } else {
             oEF[oIdx] = Math.max(0, oEF[oIdx] - picked.c);
-            const didSh = uSh > 0 && (estWatchOppShieldProb(picked.d, uHpF[uIdx], uSh, isBait, uEF[uIdx] >= uCh) >= shThresh || picked.d >= uHpF[uIdx] * 0.85);
+            const didSh = uSh > 0 && (picked.d >= uHpF[uIdx] || picked.d >= 44 || estWatchOppShieldProb(picked.d, uHpF[uIdx], uSh, isBait, uEF[uIdx] >= uCh) >= shThresh);
             applyWatchMoveBuffStages(picked.mv, didSh, oAtkStg, oDefStg, oIdx, uAtkStg, uDefStg, uIdx);
-            if (didSh) { uSh = Math.max(0, uSh - 1); uHpF[uIdx] = Math.max(1, uHpF[uIdx] - 1); }
-            else { uHpF[uIdx] = Math.max(0, uHpF[uIdx] - picked.d); if (uHpF[uIdx] <= 0) { uEF[uIdx] = 0; uAtkStg[uIdx] = 0; uDefStg[uIdx] = 0; uCd = 0; uIdx = pickReplU(uIdx); } }
+            if (didSh) {
+              uSh = Math.max(0, uSh - 1); uHpF[uIdx] = Math.max(1, uHpF[uIdx] - 1);
+              pushMs({ turnOffset: turn, estSec: estSecAt(turn), kind: 'SHIELD_USE', actor: 'user', subject: dS.name, target: aS.name, moveName: picked.mv, subjectHpPct: Math.round(uHpF[uIdx]), targetHpPct: Math.round(oHpF[oIdx]), uShieldsLeft: uSh, oShieldsLeft: oSh, energyStat: picked.c });
+            } else {
+              const hadSh = uSh > 0;
+              uHpF[uIdx] = Math.max(0, uHpF[uIdx] - picked.d);
+              if (uHpF[uIdx] <= 0) {
+                pushMs({ turnOffset: turn, estSec: estSecAt(turn), kind: 'KO_EVENT', actor: 'opp', subject: aS.name, target: dS.name, moveName: picked.mv, subjectHpPct: Math.round(oHpF[oIdx]), targetHpPct: 0, uShieldsLeft: uSh, oShieldsLeft: oSh, energyStat: Math.round(oEF[oIdx]) });
+                uEF[uIdx] = 0; uAtkStg[uIdx] = 0; uDefStg[uIdx] = 0; uCd = 0; uIdx = pickReplU(uIdx);
+              } else if (hadSh && picked.d >= 25) {
+                pushMs({ turnOffset: turn, estSec: estSecAt(turn), kind: 'SHIELD_SAVE', actor: 'user', subject: dS.name, target: aS.name, moveName: picked.mv, subjectHpPct: Math.round(uHpF[uIdx]), targetHpPct: Math.round(oHpF[oIdx]), uShieldsLeft: uSh, oShieldsLeft: oSh, energyStat: picked.c });
+              }
+            }
           }
           evStep = true;
         };
@@ -10622,11 +10709,17 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false, liveCoachModel
           if (uAct.meta.effAtk * stageMult(uAtkStg[uIdx]) >= oAct.meta.effAtk * stageMult(oAtkStg[oIdx])) { fireChg(true); if (uHpF[uIdx] > 0 && oHpF[oIdx] > 0 && oEF[oIdx] >= oCh) fireChg(false); }
           else { fireChg(false); if (uHpF[uIdx] > 0 && oHpF[oIdx] > 0 && uEF[uIdx] >= uCh) fireChg(true); }
         } else if (uR) fireChg(true); else if (oR) fireChg(false);
-        if (cntA(uHpF, uSpecs.length) === 0 || cntA(oHpF, oppPool.length) === 0) { const wp = cntA(oHpF, oppPool.length) === 0 ? 0.99 : 0.01; samples.push({ stepTurn: turn, prob: wp }); return { endState: snap(), endProb: wp, samples }; }
-        if (evStep || turn % (sampleEvery || 4) === 0 || turn === maxTurns) samples.push({ stepTurn: turn, prob: evalWatchStateWinProb(uSpecs, oppPool, snap()) });
+        if (cntA(uHpF, uSpecs.length) === 0 || cntA(oHpF, oppPool.length) === 0) {
+          const isW = cntA(oHpF, oppPool.length) === 0;
+          const wp = isW ? 0.99 : 0.01;
+          samples.push({ stepTurn: turn, prob: wp });
+          return { endState: snap(), endProb: wp, samples, milestones, turnCount: turn, estFinishSec: estSecAt(turn), winnerSide: isW ? 'user' : 'opp', finalUShields: uSh, finalOShields: oSh };
+        }
+        if (evStep || turn % (sampleEvery || 6) === 0 || turn === turnCap) samples.push({ stepTurn: turn, prob: evalWatchStateWinProb(uSpecs, oppPool, snap()) });
       }
       const fSt = snap();
-      return { endState: fSt, endProb: evalWatchStateWinProb(uSpecs, oppPool, fSt), samples };
+      const endP = evalWatchStateWinProb(uSpecs, oppPool, fSt);
+      return { endState: fSt, endProb: endP, samples, milestones, turnCount: endTurn, estFinishSec: estSecAt(endTurn), winnerSide: endP > 0.52 ? 'user' : endP < 0.48 ? 'opp' : 'tie', finalUShields: uSh, finalOShields: oSh };
     }
 
     function evaluateWatchBranchExpectiminimax(uSpecs, actualPool, scenarios, st, searchDepth, allowCounterSwapAtRoot, revOppOpt) {
@@ -10637,9 +10730,9 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false, liveCoachModel
       const evalLeaf = (stN, oppPool, tHor) => {
         const imm = evalWatchStateWinProb(uSpecs, oppPool, stN);
         if (depth <= 1) return { mean: imm, lo: imm, hi: imm };
-        const rA = rolloutWatchScenarioOneTurn(uSpecs, oppPool, stN, tHor, 'aggressive_shield', tHor);
-        const rT = rolloutWatchScenarioOneTurn(uSpecs, oppPool, stN, tHor, 'greedy_tank', tHor);
-        return { mean: 0.25 * imm + 0.375 * rA.endProb + 0.375 * rT.endProb, lo: Math.min(imm, rA.endProb, rT.endProb), hi: Math.max(imm, rA.endProb, rT.endProb) };
+        const rEmp = rolloutWatchScenarioOneTurn(uSpecs, oppPool, stN, 480, 'aggressive_shield', 480, false, 0);
+        const rMin = rolloutWatchScenarioOneTurn(uSpecs, oppPool, stN, 480, 'strict_minimax', 480, false, 0);
+        return { mean: 0.85 * rEmp.endProb + 0.15 * imm, lo: Math.min(imm, rEmp.endProb, rMin.endProb), hi: Math.max(imm, rEmp.endProb, rMin.endProb) };
       };
       const evalD2User = (stAfter, oppPool) => {
         const uAl = [0, 1, 2].filter(i => i < uSpecs.length && (stAfter.uHp[i] || 0) > 0);
@@ -11535,21 +11628,45 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false, liveCoachModel
           const oHpA = (actStW && actStW.oHp[preStW.oIdx] !== undefined) ? actStW.oHp[preStW.oIdx] : oHpB;
           coreW = (oHpA <= 0 || sTxt.includes("KO'd")) ? ("KO'd " + oNm + ' (' + oHpB + '→0% HP)') : ('Chunked ' + oNm + ' ' + oHpB + '→' + oHpA + '% HP');
         }
-        const partsW = [coreW];
-        if (revAtTW < 3 && bestAltBrW.priorRiskSpecies && (!actBrW || !actBrW.priorRiskSpecies) && dFogW > 0) {
-          const avoidedNm = (bestAltBrW.actionKind === 'SWAP_SLOT' || bestAltBrW.actionKind === 'CATCH_ON_SLOT') && bestAltBrW.st && uSpecs[bestAltBrW.st.uIdx]
-            ? shortWorkerPoke(uSpecs[bestAltBrW.st.uIdx].name)
-            : '';
-          const prNm = shortWorkerPoke(bestAltBrW.priorRiskSpecies);
-          partsW.push(avoidedNm ? ('Kept ' + avoidedNm + ' safe vs potential ' + prNm + ' backline') : ('Avoids potential ' + prNm + ' backline'));
-        } else if (actBrW && actBrW.priorRiskSpecies) {
-          partsW.push('Risks potential ' + shortWorkerPoke(actBrW.priorRiskSpecies) + ' backline' + (actBrW.priorRiskWeightPct ? (' (' + actBrW.priorRiskWeightPct + '% prior)') : ''));
-        } else if (actBrW && actBrW.pvSummary && actBrW.pvSummary.includes('Opp swaps -> ')) {
-          const swAfterW = actBrW.pvSummary.split('Opp swaps -> ')[1].split(' -> ')[0].replace(/\\s*\\(\\d+%.*$/, '').trim();
-          if (swAfterW) partsW.push('Opp swaps → ' + swAfterW);
+        const condenseW = (tx, lim) => { const s = String(tx || '').replace(/\\s+/g, ' ').trim(); return s.length <= lim ? s : (s.slice(0, lim - 1).trimEnd() + '…'); };
+        const lgW = cleanWatchLg((summaryHeader && summaryHeader.league) || SHARE_LEAGUE);
+        const metaPriorsW = getWatchLeagueMetaPriors(lgW);
+        const topPriorOppW = (revAtTW < 3 && bestAltBrW.priorRiskSpecies)
+          ? [oSpecs[0], (revAtTW >= 2 && oSpecs[1]) ? oSpecs[1] : buildWatchSpec(bestAltBrW.priorRiskSpecies, lgW), oSpecs[2] || buildWatchSpec(bestAltBrW.priorRiskSpecies, lgW)]
+          : oSpecs;
+        const actStFull = rolloutWatchScenarioOneTurn(uSpecs, topPriorOppW, actStW || preStW, 480, 'aggressive_shield', 480, true, inf.tSec);
+        const altStFull = rolloutWatchScenarioOneTurn(uSpecs, topPriorOppW, bestAltBrW.st || preStW, 480, 'aggressive_shield', 480, true, inf.tSec);
+        const hindAltFull = revAtTW < 3 ? rolloutWatchScenarioOneTurn(uSpecs, oSpecs, bestAltBrW.st || preStW, 480, 'aggressive_shield', 480, true, inf.tSec) : null;
+        let hindPrefW = '';
+        if (revAtTW < 3 && oSpecs[2]) {
+          const b3 = shortWorkerPoke(oSpecs[2].name);
+          if ((hindAltFull && (hindAltFull.endProb - altStFull.endProb) <= -0.10 && dFogW < 0) || (hindAltFull && hindAltFull.winnerSide === 'user' && actStFull.winnerSide === 'opp' && dFogW >= 0)) {
+            hindPrefW = 'Hindsight vs. actual ' + b3 + ' backline: ';
+          }
         }
-        partsW.push(evPctW + '% EV');
-        return { actualWhy: partsW.join(' · '), altWhy: bestAltBrW.whyLine || '' };
+        const altKoW = (altStFull.milestones || []).find(m => m.kind === 'KO_EVENT' && m.actor === 'user');
+        const actSwW = (actStFull.milestones || []).find(m => m.kind === 'SWAP_LOCK' && m.actor === 'opp');
+        const altEndW = (altStFull.milestones || []).find(m => m.kind === 'ENDGAME_1V1');
+        let actClauseW = 'lost midgame tempo race', altClauseW = altKoW ? (shortWorkerPoke(altKoW.subject) + ' KOs ' + shortWorkerPoke(altKoW.target)) : ('wins endgame (' + Math.round(altStFull.endProb * 100) + '% sim)');
+        if (inf.kind === 'SHIELD' || inf.kind === 'NO_SHIELD' || altStFull.finalUShields > actStFull.finalUShields) {
+          actClauseW = inf.kind === 'NO_SHIELD' ? (uNm + ' dropped early holding unused shields') : ('left closing line facing 0S endgame');
+          altClauseW = 'keeps ' + (altEndW ? (shortWorkerPoke(altEndW.subject) + ' ' + altStFull.finalUShields + 'S') : (altStFull.finalUShields + 'S endgame')) + ' win-con';
+        } else if (inf.kind === 'SWAP' || actSwW) {
+          actClauseW = actSwW ? ('locked into ' + shortWorkerPoke(actSwW.subject) + ' 45s alignment') : ('conceded alignment vs ' + oNm);
+          altClauseW = 'preserves switch alignment (' + Math.round(altStFull.endProb * 100) + '% sim)';
+        } else if (hindPrefW) {
+          actClauseW = 'exposed win-con before backline revealed';
+          altClauseW = 'preserves coverage into unrevealed backline';
+        }
+        const actPartsW = [coreW];
+        if (dFogW < 0 && actClauseW) actPartsW.push(actClauseW);
+        else if (dFogW >= 0) actPartsW.push('outpaced opp endgame');
+        actPartsW.push(evPctW + '% EV');
+        const altCleanW = String(bestAltBrW.label || '').replace(/^[\\u{1F300}-\\u{1FAFF}\\s🔄🛡️⏭️🧲⚖️⚡⏱️]+/u, '').trim() || bestAltBrW.detail || 'Alt line';
+        return {
+          actualWhy: condenseW(hindPrefW + actPartsW.join(' · '), 185),
+          altWhy: condenseW(hindPrefW + altCleanW + ': ' + altClauseW + ' (' + Math.round(bestAltBrW.wFog * 100) + '% vs ' + evPctW + '% EV)', 185)
+        };
       };
       const topCandidates = infs.sort((a, b) => Math.max(Math.abs(b.deltaFog), Math.abs(b.deltaHind) * 0.85) - Math.max(Math.abs(a.deltaFog), Math.abs(a.deltaHind) * 0.85)).slice(0, 8);
       const verifiedWatchInfs = [];
@@ -12121,35 +12238,43 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false, liveCoachModel
       const startS = Math.max(0, Number(snap && snap.effSec) || 0);
       const endS = Math.max(startS + 1, Number(maxT) || startS + 30);
       const imm = evalCurDual();
-      const simSpan = Math.max(24, endS - startS);
-      const maxTurns = Math.min(180, Math.ceil(simSpan * 2));
-      const sampleEvery = 4;
-      const cohort = [];
+      const eloW = Number((LIVE_COACH_MODEL && LIVE_COACH_MODEL.oppStrategyProfile && LIVE_COACH_MODEL.oppStrategyProfile.activeUserElo) || 2200);
+      const wSkilled = Math.max(0.55, Math.min(0.92, 0.58 + ((eloW - 1600) / 1400) * 0.34));
+      const wSubopt = 1 - wSkilled;
+      const empCohort = [];
+      const minCohort = [];
+      let maxSimTurns = 24;
       for (const sc of scenarios) {
-        for (const policyMode of ['aggressive_shield', 'greedy_tank']) {
-          const r = rolloutWatchScenarioOneTurn(uSpecs, sc.oppPool, initSt, maxTurns, policyMode, sampleEvery);
-          cohort.push({ wt: sc.weight * 0.5, isHind: Boolean(sc.isHind), samples: r.samples, endProb: r.endProb });
-        }
+        const rSk = rolloutWatchScenarioOneTurn(uSpecs, sc.oppPool, initSt, 480, 'aggressive_shield', 6, true, startS);
+        const rSub = rolloutWatchScenarioOneTurn(uSpecs, sc.oppPool, initSt, 480, 'greedy_tank', 6, true, startS);
+        const rMin = rolloutWatchScenarioOneTurn(uSpecs, sc.oppPool, initSt, 480, 'strict_minimax', 6, true, startS);
+        maxSimTurns = Math.max(maxSimTurns, rSk.turnCount || 24, rSub.turnCount || 24, rMin.turnCount || 24);
+        empCohort.push({ wt: sc.weight * wSkilled, isHind: Boolean(sc.isHind), samples: rSk.samples, endProb: rSk.endProb, finishSec: rSk.estFinishSec || endS });
+        empCohort.push({ wt: sc.weight * wSubopt, isHind: Boolean(sc.isHind), samples: rSub.samples, endProb: rSub.endProb, finishSec: rSub.estFinishSec || endS });
+        minCohort.push({ wt: sc.weight, samples: rMin.samples, endProb: rMin.endProb });
       }
       let hindCohort = [];
       if (scenarios.some(s => s.isHind)) {
-        hindCohort = cohort.filter(c => c.isHind);
+        hindCohort = empCohort.filter(c => c.isHind);
       } else {
-        for (const policyMode of ['aggressive_shield', 'greedy_tank']) {
-          const r = rolloutWatchScenarioOneTurn(uSpecs, actualPool, initSt, maxTurns, policyMode, sampleEvery);
-          hindCohort.push({ wt: 0.5, samples: r.samples, endProb: r.endProb });
-        }
+        const rHS = rolloutWatchScenarioOneTurn(uSpecs, actualPool, initSt, 480, 'aggressive_shield', 6, true, startS);
+        const rHU = rolloutWatchScenarioOneTurn(uSpecs, actualPool, initSt, 480, 'greedy_tank', 6, true, startS);
+        hindCohort.push({ wt: wSkilled, samples: rHS.samples, endProb: rHS.endProb });
+        hindCohort.push({ wt: wSubopt, samples: rHU.samples, endProb: rHU.endProb });
       }
       const getProbAtTurn = (item, t) => {
         for (const s of item.samples) { if (s.stepTurn >= t) return s.prob; }
         return item.endProb;
       };
+      const remBattleFrac = Math.max(0.06, Math.min(1.0, (endS - startS) / 150));
+      const unrevBonus = revOpp >= 3 ? 0.0 : revOpp === 2 ? 0.04 : 0.08;
+      const moeAt = (fr) => Math.sqrt(Math.max(0, Math.min(1, fr))) * (0.03 + 0.13 * remBattleFrac + unrevBonus);
       const round3 = (v) => Number(v.toFixed(3));
+      const anchorF = typeof anchorWFog === 'number' ? round3(anchorWFog) : imm.wFog;
       const pts = [
-        { tSec: Number(startS.toFixed(1)), wFog: typeof anchorWFog === 'number' ? round3(anchorWFog) : imm.wFog, wHind: imm.wHind, wLow: imm.wFog, wHigh: imm.wFog },
-        { tSec: Number(Math.min(endS, startS + 0.5).toFixed(1)), wFog: imm.wFog, wHind: imm.wHind, wLow: imm.wFog, wHigh: imm.wFog }
+        { tSec: Number(startS.toFixed(1)), wFog: anchorF, wHind: imm.wHind, wMinimax: anchorF, wInnerLow: anchorF, wInnerHigh: anchorF, wLow: anchorF, wHigh: anchorF },
+        { tSec: Number(Math.min(endS, startS + 0.5).toFixed(1)), wFog: imm.wFog, wHind: imm.wHind, wMinimax: imm.wFog, wInnerLow: imm.wFog, wInnerHigh: imm.wFog, wLow: imm.wFog, wHigh: imm.wFog }
       ];
-      const mapT = (t) => Number((startS + 0.5 + Math.max(0, Math.min(1, t / maxTurns)) * Math.max(0.5, endS - startS - 0.5)).toFixed(1));
       const qBounds = (dist, mean) => {
         dist.sort((a, b) => a.v - b.v);
         let cum = 0, pLo = null, pHi = null;
@@ -12158,30 +12283,83 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false, liveCoachModel
         const hi = pHi !== null ? pHi : ((dist[dist.length - 1] && dist[dist.length - 1].v) || mean);
         return [lo, hi];
       };
-      for (let turn = sampleEvery; turn <= maxTurns; turn += sampleEvery) {
-        const tp = mapT(turn);
+      const stepW = Math.max(4, Math.floor(maxSimTurns / 16));
+      for (let turn = stepW; turn < maxSimTurns; turn += stepW) {
+        const fr = Math.max(0.02, Math.min(0.96, turn / Math.max(1, maxSimTurns)));
+        const tp = Number((startS + 0.5 + fr * Math.max(0.5, endS - startS - 0.5)).toFixed(1));
         if (tp <= pts[pts.length - 1].tSec + 0.1) continue;
         let fogMean = 0; const dist = [];
-        for (const c of cohort) { const v = getProbAtTurn(c, turn); fogMean += c.wt * v; dist.push({ v, wt: c.wt }); }
+        for (const c of empCohort) { const v = getProbAtTurn(c, turn); fogMean += c.wt * v; dist.push({ v, wt: c.wt }); }
+        let minMean = 0;
+        for (const mc of minCohort) minMean += mc.wt * getProbAtTurn(mc, turn);
         const [pLo, pHi] = qBounds(dist, fogMean);
         let hMean = 0, hTot = 0;
         for (const hc of hindCohort) { hMean += hc.wt * getProbAtTurn(hc, turn); hTot += hc.wt; }
         const wH = hTot > 0 ? hMean / hTot : fogMean;
-        pts.push({ tSec: tp, wFog: round3(Math.max(0.01, Math.min(0.99, fogMean))), wHind: round3(Math.max(0.01, Math.min(0.99, wH))), wLow: round3(Math.min(fogMean, pLo)), wHigh: round3(Math.max(fogMean, pHi)) });
+        const moe = moeAt(fr);
+        const inLo = Math.min(fogMean, minMean, pLo);
+        const inHi = Math.max(fogMean, minMean, pHi);
+        pts.push({ tSec: tp, wFog: round3(Math.max(0.01, Math.min(0.99, fogMean))), wHind: round3(Math.max(0.01, Math.min(0.99, wH))), wMinimax: round3(Math.max(0.01, Math.min(0.99, minMean))), wInnerLow: round3(Math.max(0.01, inLo)), wInnerHigh: round3(Math.min(0.99, inHi)), wLow: round3(Math.max(0.01, inLo - moe)), wHigh: round3(Math.min(0.99, inHi + moe)) });
       }
-      let endFogMean = 0; const endDist = [];
-      for (const c of cohort) { endFogMean += c.wt * c.endProb; endDist.push({ v: c.endProb, wt: c.wt }); }
+      let endFogMean = 0, estFinishAcc = 0; const endDist = [];
+      for (const c of empCohort) { endFogMean += c.wt * c.endProb; estFinishAcc += c.wt * c.finishSec; endDist.push({ v: c.endProb, wt: c.wt }); }
+      let endMinMean = 0;
+      for (const mc of minCohort) endMinMean += mc.wt * mc.endProb;
       const [eLo, eHi] = qBounds(endDist, endFogMean);
       let endH = 0, endHT = 0;
       for (const hc of hindCohort) { endH += hc.wt * hc.endProb; endHT += hc.wt; }
       const endW = round3(Math.max(0.01, Math.min(0.99, endFogMean)));
-      const finalPt = { tSec: Number(endS.toFixed(1)), wFog: endW, wHind: round3(Math.max(0.01, Math.min(0.99, endHT > 0 ? endH / endHT : endW))), wLow: round3(Math.min(endW, eLo)), wHigh: round3(Math.max(endW, eHi)) };
+      const endMinW = round3(Math.max(0.01, Math.min(0.99, endMinMean)));
+      const endMoe = moeAt(1.0);
+      const endInLo = round3(Math.max(0.01, Math.min(endW, endMinW, eLo)));
+      const endInHi = round3(Math.min(0.99, Math.max(endW, endMinW, eHi)));
+      const finalPt = { tSec: Number(endS.toFixed(1)), wFog: endW, wHind: round3(Math.max(0.01, Math.min(0.99, endHT > 0 ? endH / endHT : endW))), wMinimax: endMinW, wInnerLow: endInLo, wInnerHigh: endInHi, wLow: round3(Math.max(0.01, endInLo - endMoe)), wHigh: round3(Math.min(0.99, endInHi + endMoe)) };
       if (pts[pts.length - 1].tSec < endS - 0.15) pts.push(finalPt);
       else pts[pts.length - 1] = finalPt;
-      return { points: pts, endW };
+      return { points: pts, endW, endMinW, moePct: Math.round(endMoe * 100), estFinishSec: Math.round(estFinishAcc || endS) };
+    }
+
+    function simulateAlternateWatchTimelineScript(snap, altSt, useHindsight) {
+      const uSpecs = (snap && snap.uSpecs) || getResolvedUserSpecs();
+      const oSpecs = (snap && snap.oSpecs) || getAllResolvedOppSpecs();
+      if (!uSpecs.length || !oSpecs.length) return null;
+      const lg = cleanWatchLg((summaryHeader && summaryHeader.league) || SHARE_LEAGUE);
+      const revOpp = Math.max(1, Math.min(3, Number(snap && snap.revOpp) || 3));
+      const useHind = Boolean(useHindsight) || revOpp >= 3;
+      let chosenOpp = oSpecs;
+      if (!useHind && revOpp < 3) {
+        const priors = getWatchLeagueMetaPriors(lg).filter(nm => !oSpecs.slice(0, revOpp).some(o => cleanWatchKey(o.name) === cleanWatchKey(nm)));
+        const p1 = buildWatchSpec(priors[0] || (oSpecs[1] && oSpecs[1].name) || oSpecs[0].name, lg);
+        const p2 = buildWatchSpec(priors[1] || p1.name, lg);
+        chosenOpp = revOpp === 1 ? [oSpecs[0], p1, p2] : [oSpecs[0], oSpecs[1] || p1, p1];
+      }
+      const startSec = Number(snap && snap.effSec) || 0;
+      const altRes = rolloutWatchScenarioOneTurn(uSpecs, chosenOpp, altSt || (snap && snap.st), 480, 'aggressive_shield', 480, true, startSec);
+      const minRes = rolloutWatchScenarioOneTurn(uSpecs, chosenOpp, altSt || (snap && snap.st), 480, 'strict_minimax', 480, false, startSec);
+      const steps = (altRes.milestones || []).map((m, idx) => {
+        const subj = shortWorkerPoke(m.subject), targ = shortWorkerPoke(m.target), mv = m.moveName || 'Charged';
+        let txt = '';
+        if (m.kind === 'SHIELD_USE') txt = subj + ' shields ' + mv + ' from ' + targ;
+        else if (m.kind === 'SHIELD_SAVE') txt = subj + ' saves shield vs ' + mv + ' (' + m.subjectHpPct + '% HP)';
+        else if (m.kind === 'KO_EVENT') txt = subj + ' KOs ' + targ + ' w/ ' + (m.moveName || 'Fast Move');
+        else if (m.kind === 'SWAP_LOCK') txt = (m.actor === 'user' ? 'You pivot' : 'Opp swaps') + ' -> ' + subj + ' (45s lock)';
+        else if (m.kind === 'ENERGY_THRESHOLD') txt = subj + ' reaches ' + m.energyStat + 'E vs ' + targ;
+        else txt = '1v1 Endgame: ' + subj + ' (' + m.subjectHpPct + '% HP, ' + m.uShieldsLeft + 'S) vs ' + targ + ' (' + m.targetHpPct + '% HP, ' + m.oShieldsLeft + 'S)';
+        return { stepNum: idx + 1, tSec: m.estSec, text: txt, shieldsReadout: m.uShieldsLeft + 'S-' + m.oShieldsLeft + 'S' };
+      });
+      const backNm = shortWorkerPoke((chosenOpp[2] && chosenOpp[2].name) || (chosenOpp[1] && chosenOpp[1].name) || 'Backline');
+      return {
+        headline: (altRes.winnerSide === 'user' ? 'Alternate Line Wins' : 'Alternate Line') + ' (' + Math.round(altRes.endProb * 100) + '% Emp · ' + Math.round(minRes.endProb * 100) + '% Min · ~' + Math.round(altRes.estFinishSec) + 's)',
+        isEarlyFogPrior: revOpp < 3,
+        usingActualHindsight: useHind && revOpp < 3,
+        oppBacklineLabel: revOpp < 3 ? (useHind ? ('👁️ Actual Backline (Hindsight: ' + backNm + ')') : ('🌫️ FoW Prior: ' + backNm)) : ('Revealed Backline (' + backNm + ')'),
+        steps
+      };
     }
 
     let lastWatchWhatIfBranches = [];
+    const watchExpandedTimelineIds = new Set();
+    const watchTimelineHindsightIds = new Set();
     function applyWatchWhatIfBranchToGraph(bIdx, snap) {
       const br = lastWatchWhatIfBranches[bIdx];
       if (!br || !br.st) return;
@@ -12194,7 +12372,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false, liveCoachModel
       activeWatchWhatIfPositive = (br.deltaVsBase ?? 0) >= 0;
       const dPct = Math.round((br.deltaVsBase || 0) * 100);
       const dStr = (dPct >= 0 ? '+' : '') + dPct + '%';
-      activeWatchWhatIfSummary = br.label + ' (' + dStr + ' → Proj ' + Math.round(simRes.endW * 100) + '%)' + (br.pvSummary ? (' • ' + br.pvSummary) : '');
+      activeWatchWhatIfSummary = br.label + ' (' + dStr + ' → Proj ' + Math.round(simRes.endW * 100) + '% Emp · ' + Math.round((simRes.endMinW ?? simRes.endW) * 100) + '% Minimax · ±' + (simRes.moePct ?? 8) + '% · ~' + (simRes.estFinishSec || Math.round(watchSparkMaxT)) + 's)' + (br.pvSummary ? (' • ' + br.pvSummary) : '');
       renderWatchCoachStrip();
     }
     function clearWatchWhatIfOverlay() {
@@ -12790,7 +12968,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false, liveCoachModel
                       activeWatchWhatIfBranchKey = bKey;
                       activeWatchWhatIfCurve = simR.points;
                       activeWatchWhatIfPositive = dPct >= 0;
-                      activeWatchWhatIfSummary = brDisp + ' (' + dStr + ' → Proj ' + Math.round(simR.endW * 100) + '%)' + ((br.whyLine || br.pvSummary) ? (' • ' + (br.whyLine || br.pvSummary)) : '');
+                      activeWatchWhatIfSummary = brDisp + ' (' + dStr + ' → Proj ' + Math.round(simR.endW * 100) + '% Emp · ' + Math.round((simR.endMinW ?? simR.endW) * 100) + '% Minimax · ±' + (simR.moePct ?? 8) + '% · ~' + (simR.estFinishSec || Math.round(watchSparkMaxT || 90)) + 's)' + ((br.whyLine || br.pvSummary) ? (' • ' + (br.whyLine || br.pvSummary)) : '');
                     }
                     renderWatchCoachStrip();
                     buildEventChips();
@@ -12804,6 +12982,53 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false, liveCoachModel
                   altWhyEl.style.cssText = 'font-size:9px;color:#fde68a;padding:0 4px;line-height:1.25;';
                   altWhyEl.textContent = '↳ ' + formatWatchShadowName(altWhyTxt);
                   rightCol.appendChild(altWhyEl);
+                }
+                const isScriptOpen = watchExpandedTimelineIds.has(cc.inf.id);
+                const useHindW = watchTimelineHindsightIds.has(cc.inf.id);
+                const scriptRow = document.createElement('div');
+                scriptRow.style.cssText = 'display:flex;gap:4px;flex-wrap:wrap;align-items:center;';
+                const playScriptBtn = document.createElement('button');
+                playScriptBtn.type = 'button';
+                playScriptBtn.className = 'watch-sim-btn';
+                playScriptBtn.style.cssText = 'background:rgba(15,23,42,0.9);border-color:rgba(251,191,36,0.4);color:#fcd34d;font-size:9px;padding:1.5px 6px;';
+                playScriptBtn.textContent = isScriptOpen ? '▾ Hide Alternate Timeline' : '▶ Play Out Alternate Timeline';
+                playScriptBtn.onclick = () => {
+                  if (watchExpandedTimelineIds.has(cc.inf.id)) watchExpandedTimelineIds.delete(cc.inf.id);
+                  else watchExpandedTimelineIds.add(cc.inf.id);
+                  buildEventChips();
+                };
+                scriptRow.appendChild(playScriptBtn);
+                rightCol.appendChild(scriptRow);
+                if (isScriptOpen) {
+                  const scr = simulateAlternateWatchTimelineScript(tpSnap, bestAlt.st, useHindW);
+                  if (scr) {
+                    if (scr.isEarlyFogPrior) {
+                      const togBtn = document.createElement('button');
+                      togBtn.type = 'button';
+                      togBtn.className = 'watch-sim-btn';
+                      togBtn.style.cssText = 'background:rgba(56,189,248,0.15);border-color:rgba(56,189,248,0.45);color:#7dd3fc;font-size:8.5px;padding:1.5px 6px;';
+                      togBtn.textContent = scr.oppBacklineLabel + ' (Tap to switch)';
+                      togBtn.onclick = () => {
+                        if (watchTimelineHindsightIds.has(cc.inf.id)) watchTimelineHindsightIds.delete(cc.inf.id);
+                        else watchTimelineHindsightIds.add(cc.inf.id);
+                        buildEventChips();
+                      };
+                      scriptRow.appendChild(togBtn);
+                    }
+                    const scrBox = document.createElement('div');
+                    scrBox.style.cssText = 'background:rgba(2,6,23,0.92);border:1px solid rgba(251,191,36,0.35);border-radius:6px;padding:5px 7px;font-size:9px;color:#e2e8f0;display:flex;flex-direction:column;gap:2px;';
+                    const scrHdr = document.createElement('div');
+                    scrHdr.style.cssText = 'font-weight:800;color:#fde68a;';
+                    scrHdr.textContent = scr.headline;
+                    scrBox.appendChild(scrHdr);
+                    scr.steps.forEach((st) => {
+                      const stEl = document.createElement('div');
+                      stEl.style.cssText = 'border-left:2px solid rgba(251,191,36,0.45);padding-left:5px;';
+                      stEl.textContent = '@' + Math.round(st.tSec) + 's ' + formatWatchShadowName(st.text) + ' [' + st.shieldsReadout + ']';
+                      scrBox.appendChild(stEl);
+                    });
+                    rightCol.appendChild(scrBox);
+                  }
                 }
                 const extraAlts = altList.slice(1, 5);
                 const extraSelected = extraAlts.some((_, exIdx) => activeWatchWhatIfTpId === cc.inf.id && activeWatchWhatIfBranchKey === (String(cc.inf.id) + ':' + (exIdx + 1)));
@@ -14532,7 +14757,7 @@ async function computeHmacSha256Hex(secret, payload) {
 }
 
 function renderDownloadLandingPage(origin, releaseInfo, apkDownloadUrl) {
-  const ver = escapeHtml(releaseInfo.versionName || 'v9.51');
+  const ver = escapeHtml(releaseInfo.versionName || 'v9.60');
   const size = escapeHtml(releaseInfo.assetSizeMb || '');
   const directHref = escapeHtml(apkDownloadUrl || '?direct=1');
   const dlWatermarkMap = buildWorkerWatermarkSvgMap();
@@ -15178,8 +15403,8 @@ export default {
     }
 
     if (isGetOrHead && path === '/sw.js') {
-      const swCode = `// SilphScope DVR PWA Service Worker (v8.34)
-const CACHE_NAME = 'silphscope-dvr-pwa-v835';
+      const swCode = `// SilphScope DVR PWA Service Worker (v8.36)
+const CACHE_NAME = 'silphscope-dvr-pwa-v836';
 const STATIC_ASSETS = ['/', '/index.html', '/manifest.json', '/manifest.webmanifest', '/favicon.svg', '/pwa-icon-192.svg', '/pwa-icon-512.svg', '/overlay.html'];
 self.addEventListener('install', (e) => { self.skipWaiting(); e.waitUntil(caches.open(CACHE_NAME).then((c) => c.addAll(STATIC_ASSETS).catch(() => {}))); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((keys) => Promise.all(keys.map((k) => k !== CACHE_NAME && caches.delete(k)))).then(() => self.clients.claim())); });
@@ -15254,7 +15479,7 @@ self.addEventListener('fetch', (e) => {
           : 'https://api.github.com/repos/sportsfan986/silphscope-pvp/releases/latest';
         const ghHeaders = {
           Accept: 'application/vnd.github+json',
-          'User-Agent': 'SilphScope-PvP-Version-Check/9.51',
+          'User-Agent': 'SilphScope-PvP-Version-Check/9.60',
         };
         if (env.GITHUB_PUBLIC_READ_TOKEN) {
           ghHeaders.Authorization = `Bearer ${env.GITHUB_PUBLIC_READ_TOKEN}`;
@@ -15436,8 +15661,8 @@ self.addEventListener('fetch', (e) => {
         ? `https://github.com/sportsfan986/silphscope-pvp/releases/download/${encodeURIComponent(pinnedTag)}/silphscope-pvp-${encodeURIComponent(pinnedTag)}.apk`
         : 'https://github.com/sportsfan986/silphscope-pvp/releases/latest';
       const releaseInfo = {
-        versionName: 'v9.51',
-        releaseTitle: 'SilphScope PvP v9.51',
+        versionName: 'v9.60',
+        releaseTitle: 'SilphScope PvP v9.60',
         publishedAt: '',
         assetSizeMb: '',
       };

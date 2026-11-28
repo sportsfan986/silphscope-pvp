@@ -112,6 +112,7 @@ export interface PackedCombatant {
   cOppAtk: [number, number, number];
   cOppDef: [number, number, number];
   cBuffChance: [number, number, number];
+  cMoveNames?: [string, string, string];
   types: string[];
   isShadow: boolean;
 }
@@ -184,6 +185,71 @@ const branchIntScratch = new Int16Array(SCRATCH_INT_SLOTS);
 const cmpIntScratch = new Int16Array(SCRATCH_INT_SLOTS);
 const leadBranchIntScratch = new Int16Array(12);
 const leadCmpIntScratch = new Int16Array(12);
+const midBranchIntScratch = new Int16Array(SCRATCH_INT_SLOTS);
+const midCmpIntScratch = new Int16Array(SCRATCH_INT_SLOTS);
+
+export type SimDefenseMode = "empirical_skilled" | "empirical_suboptimal" | "strict_minimax";
+
+export type SimMilestoneKind =
+  | "SHIELD_USE"
+  | "SHIELD_SAVE"
+  | "KO_EVENT"
+  | "SWAP_LOCK"
+  | "ENERGY_THRESHOLD"
+  | "ENDGAME_1V1";
+
+export interface MidBattleCompactSimState {
+  uIdx: number;
+  oIdx: number;
+  uHp: number[];
+  oHp: number[];
+  uE: number[];
+  oE: number[];
+  uSh: number;
+  oSh: number;
+  uSwSec: number;
+  oSwSec: number;
+  uAtkStg?: number[];
+  uDefStg?: number[];
+  oAtkStg?: number[];
+  oDefStg?: number[];
+  uCd?: number;
+  oCd?: number;
+}
+
+export interface SimMilestone {
+  turnOffset: number;
+  estSec: number;
+  kind: SimMilestoneKind;
+  actor: "user" | "opp";
+  subject: string;
+  target: string;
+  moveName: string;
+  subjectHpPct: number;
+  targetHpPct: number;
+  uShieldsLeft: number;
+  oShieldsLeft: number;
+  energyStat: number;
+  lockSec: number;
+}
+
+export interface MidBattleRolloutSample {
+  stepTurn: number;
+  prob: number;
+}
+
+export interface MidBattleFullRolloutResult {
+  terminalWinProb: number;
+  turnCount: number;
+  estFinishSec: number;
+  winnerSide: "user" | "opp" | "tie";
+  finalUHpPct: [number, number, number];
+  finalOHpPct: [number, number, number];
+  finalUShields: number;
+  finalOShields: number;
+  samples: MidBattleRolloutSample[];
+  milestones: SimMilestone[];
+}
 
 const PACKED_COMBATANT_CACHE = new Map<string, PackedCombatant>();
 const LEAD_PROB_SIM_CACHE = new Map<string, Lead1v1And2v2SimResult>();
@@ -254,12 +320,14 @@ export function packCombatantForLeague(
   const cOppAtk: [number, number, number] = [0, 0, 0];
   const cOppDef: [number, number, number] = [0, 0, 0];
   const cChance: [number, number, number] = [0, 0, 0];
+  const cNames: [string, string, string] = ["", "", ""];
 
   for (let i = 0; i < 3; i++) {
     const cm = cMoves[i];
     if (!cm || !cm.name) continue;
     const effP = resolveEffectiveChargedMovePower(cm.power, cm.name, plusLvl);
     if (effP <= 0) continue;
+    cNames[i] = cm.name;
     cPower[i] = effP;
     cCost[i] = Math.max(35, Math.min(100, cm.energyCost || 50));
     cTypes[i] = cm.type;
@@ -292,6 +360,7 @@ export function packCombatantForLeague(
     cOppAtk,
     cOppDef,
     cBuffChance: cChance,
+    cMoveNames: cNames,
     types: base.types,
     isShadow
   };
@@ -2299,4 +2368,812 @@ export function evaluateMatchup3v3BmfV2ZeroGc(params: {
   };
   setBoundedSimCache(BMF_V2_SIM_CACHE, cacheKey, out, 4096);
   return out;
+}
+
+function shouldShieldStrictMinimaxZeroGc(
+  dmg: number,
+  defHpCur: number,
+  defMaxHp: number,
+  defShields: number,
+  defEnCur: number,
+  def: PackedCombatant,
+  oppReadyEn: number
+): boolean {
+  if (defShields <= 0) return false;
+  if (dmg >= defHpCur) return true;
+  const rawDmgFrac = dmg / Math.max(1, defMaxHp);
+  const hpDmgFrac = dmg / Math.max(1, defHpCur);
+  if (rawDmgFrac >= 0.44 && hpDmgFrac >= 0.5) return true;
+  let cheapestCost = 100;
+  for (let i = 0; i < 3; i++) {
+    if (def.cMovePower[i] > 0 && def.cMoveCost[i] < cheapestCost) {
+      cheapestCost = def.cMoveCost[i];
+    }
+  }
+  if (hpDmgFrac >= 0.5 && defEnCur >= cheapestCost && oppReadyEn >= 30) return true;
+  return false;
+}
+
+function buildMidMilestoneEstSec(turnOffset: number, baseStartSec: number, chargedThrowsSoFar: number): number {
+  return Number((baseStartSec + turnOffset * 0.5 + chargedThrowsSoFar * 4.5).toFixed(1));
+}
+
+function computeFastIntermediateWinProbZeroGc(
+  myTeam: [PackedCombatant, PackedCombatant, PackedCombatant],
+  oppTeam: [PackedCombatant, PackedCombatant, PackedCombatant],
+  myHp0: number,
+  myHp1: number,
+  myHp2: number,
+  oppHp0: number,
+  oppHp1: number,
+  oppHp2: number,
+  myEn0: number,
+  myEn1: number,
+  myEn2: number,
+  oppEn0: number,
+  oppEn1: number,
+  oppEn2: number,
+  myShields: number,
+  oppShields: number,
+  myAct: number,
+  oppAct: number
+): number {
+  const myAlive = (myHp0 > 0 ? 1 : 0) + (myHp1 > 0 ? 1 : 0) + (myHp2 > 0 ? 1 : 0);
+  const oppAlive = (oppHp0 > 0 ? 1 : 0) + (oppHp1 > 0 ? 1 : 0) + (oppHp2 > 0 ? 1 : 0);
+  if (oppAlive === 0) return 0.96;
+  if (myAlive === 0) return 0.04;
+  const myFrac =
+    (myHp0 / Math.max(1, myTeam[0].maxHp) +
+      myHp1 / Math.max(1, myTeam[1].maxHp) +
+      myHp2 / Math.max(1, myTeam[2].maxHp)) /
+    3;
+  const oppFrac =
+    (oppHp0 / Math.max(1, oppTeam[0].maxHp) +
+      oppHp1 / Math.max(1, oppTeam[1].maxHp) +
+      oppHp2 / Math.max(1, oppTeam[2].maxHp)) /
+    3;
+  const myActiveEn = myAct === 0 ? myEn0 : myAct === 1 ? myEn1 : myEn2;
+  const oppActiveEn = oppAct === 0 ? oppEn0 : oppAct === 1 ? oppEn1 : oppEn2;
+  const myActiveHp = myAct === 0 ? myHp0 : myAct === 1 ? myHp1 : myHp2;
+  const oppActiveHp = oppAct === 0 ? oppHp0 : oppAct === 1 ? oppHp1 : oppHp2;
+  const muScore =
+    scoreHeadToHeadZeroGc(
+      myTeam[myAct],
+      oppTeam[oppAct],
+      Math.max(1, myActiveHp),
+      Math.max(1, oppActiveHp)
+    ) - 500;
+  const z =
+    2.6 * (myFrac - oppFrac) +
+    0.58 * (myShields - oppShields) +
+    0.45 * (myAlive - oppAlive) +
+    0.008 * (myActiveEn - oppActiveEn) +
+    0.0022 * muScore;
+  const p = 1 / (1 + Math.exp(-z));
+  return Number(Math.max(0.02, Math.min(0.98, p)).toFixed(4));
+}
+
+export function rollout3v3FromStateZeroGc(
+  myTeam: [PackedCombatant, PackedCombatant, PackedCombatant],
+  oppTeam: [PackedCombatant, PackedCombatant, PackedCombatant],
+  initialState: MidBattleCompactSimState,
+  defenseMode: SimDefenseMode = "empirical_skilled",
+  priors: CoachOpponentPriors = DEFAULT_COACH_OPPONENT_PRIORS,
+  captureTrace: boolean = true,
+  baseStartSec: number = 0,
+  branchDepth: number = 0,
+  cmpOrderOverride: -1 | 0 | 1 = 0,
+  stateArrOverride?: Int16Array | null
+): MidBattleFullRolloutResult {
+  const arr = stateArrOverride || null;
+  const pctToHp = (pct: number, maxHp: number) =>
+    pct > 0 ? Math.max(1, Math.min(maxHp, Math.round((Math.min(100, pct) / 100) * maxHp))) : 0;
+
+  let myHp0 = arr ? arr[0] : pctToHp(initialState.uHp[0] ?? 0, myTeam[0].maxHp);
+  let myHp1 = arr ? arr[1] : pctToHp(initialState.uHp[1] ?? 0, myTeam[1].maxHp);
+  let myHp2 = arr ? arr[2] : pctToHp(initialState.uHp[2] ?? 0, myTeam[2].maxHp);
+  let oppHp0 = arr ? arr[3] : pctToHp(initialState.oHp[0] ?? 0, oppTeam[0].maxHp);
+  let oppHp1 = arr ? arr[4] : pctToHp(initialState.oHp[1] ?? 0, oppTeam[1].maxHp);
+  let oppHp2 = arr ? arr[5] : pctToHp(initialState.oHp[2] ?? 0, oppTeam[2].maxHp);
+
+  let myEn0 = arr ? arr[6] : Math.max(0, Math.min(100, Math.round(initialState.uE[0] ?? 0)));
+  let myEn1 = arr ? arr[7] : Math.max(0, Math.min(100, Math.round(initialState.uE[1] ?? 0)));
+  let myEn2 = arr ? arr[8] : Math.max(0, Math.min(100, Math.round(initialState.uE[2] ?? 0)));
+  let oppEn0 = arr ? arr[9] : Math.max(0, Math.min(100, Math.round(initialState.oE[0] ?? 0)));
+  let oppEn1 = arr ? arr[10] : Math.max(0, Math.min(100, Math.round(initialState.oE[1] ?? 0)));
+  let oppEn2 = arr ? arr[11] : Math.max(0, Math.min(100, Math.round(initialState.oE[2] ?? 0)));
+
+  let myAct = arr ? arr[12] : Math.max(0, Math.min(2, initialState.uIdx | 0));
+  let oppAct = arr ? arr[13] : Math.max(0, Math.min(2, initialState.oIdx | 0));
+  let myAtkStg = arr ? arr[14] : Math.max(-4, Math.min(4, initialState.uAtkStg?.[myAct] ?? 0));
+  let myDefStg = arr ? arr[15] : Math.max(-4, Math.min(4, initialState.uDefStg?.[myAct] ?? 0));
+  let oppAtkStg = arr ? arr[16] : Math.max(-4, Math.min(4, initialState.oAtkStg?.[oppAct] ?? 0));
+  let oppDefStg = arr ? arr[17] : Math.max(-4, Math.min(4, initialState.oDefStg?.[oppAct] ?? 0));
+
+  let myShields = arr ? arr[18] : Math.max(0, Math.min(2, initialState.uSh | 0));
+  let oppShields = arr ? arr[19] : Math.max(0, Math.min(2, initialState.oSh | 0));
+  let mySwapCd = arr ? arr[20] : Math.max(0, Math.min(SWAP_LOCK_TURNS, Math.round((initialState.uSwSec ?? 0) * 2)));
+  let oppSwapCd = arr ? arr[21] : Math.max(0, Math.min(SWAP_LOCK_TURNS, Math.round((initialState.oSwSec ?? 0) * 2)));
+  let myFastCd = arr ? arr[22] : Math.max(0, Math.min(4, initialState.uCd ?? 0));
+  let oppFastCd = arr ? arr[23] : Math.max(0, Math.min(4, initialState.oCd ?? 0));
+
+  const getMyHp = (i: number) => (i === 0 ? myHp0 : i === 1 ? myHp1 : myHp2);
+  const getOppHp = (i: number) => (i === 0 ? oppHp0 : i === 1 ? oppHp1 : oppHp2);
+  const getMyEn = (i: number) => (i === 0 ? myEn0 : i === 1 ? myEn1 : myEn2);
+  const getOppEn = (i: number) => (i === 0 ? oppEn0 : i === 1 ? oppEn1 : oppEn2);
+
+  if (getMyHp(myAct) <= 0) {
+    for (let i = 0; i < 3; i++) {
+      if (getMyHp(i) > 0) {
+        myAct = i;
+        break;
+      }
+    }
+  }
+  if (getOppHp(oppAct) <= 0) {
+    for (let i = 0; i < 3; i++) {
+      if (getOppHp(i) > 0) {
+        oppAct = i;
+        break;
+      }
+    }
+  }
+
+  const samples: MidBattleRolloutSample[] = [];
+  const milestones: SimMilestone[] = [];
+  let endgameLogged = false;
+  let uEnergyHighLogged = false;
+  let oEnergyHighLogged = false;
+  let chargedThrowsTotal = 0;
+  const maxRelTurns = Math.max(24, Math.min(SIM_TURN_CAP, SIM_TURN_CAP - Math.floor(baseStartSec * 1.4)));
+  const oppSuboptimal = defenseMode === "empirical_suboptimal";
+
+  const pushMilestone = (m: SimMilestone) => {
+    if (!captureTrace) return;
+    if (m.kind === "ENDGAME_1V1") {
+      if (!endgameLogged && milestones.length < 12) {
+        milestones.push(m);
+        endgameLogged = true;
+      }
+      return;
+    }
+    if (milestones.length < 11) {
+      milestones.push(m);
+    }
+  };
+
+  if (captureTrace) {
+    samples.push({
+      stepTurn: 0,
+      prob: computeFastIntermediateWinProbZeroGc(
+        myTeam,
+        oppTeam,
+        myHp0,
+        myHp1,
+        myHp2,
+        oppHp0,
+        oppHp1,
+        oppHp2,
+        myEn0,
+        myEn1,
+        myEn2,
+        oppEn0,
+        oppEn1,
+        oppEn2,
+        myShields,
+        oppShields,
+        myAct,
+        oppAct
+      )
+    });
+  }
+
+  let endTurn = 0;
+  for (let turn = 0; turn < maxRelTurns; turn++) {
+    endTurn = turn;
+    if (myFastCd > 0) myFastCd--;
+    if (oppFastCd > 0) oppFastCd--;
+    if (mySwapCd > 0) mySwapCd--;
+    if (oppSwapCd > 0) oppSwapCd--;
+
+    // Post-KO replacement for user
+    if (getMyHp(myAct) <= 0) {
+      const oppCur = oppTeam[oppAct];
+      const oppHpCur = getOppHp(oppAct);
+      let bestIdx = -1;
+      let bestScore = -1;
+      for (let i = 0; i < 3; i++) {
+        const hp = getMyHp(i);
+        if (hp > 0) {
+          const sc = scoreHeadToHeadZeroGc(myTeam[i], oppCur, hp, Math.max(1, oppHpCur));
+          if (sc > bestScore) {
+            bestScore = sc;
+            bestIdx = i;
+          }
+        }
+      }
+      if (bestIdx < 0) break;
+      myAct = bestIdx;
+      myAtkStg = 0;
+      myDefStg = 0;
+      myFastCd = 0;
+    }
+
+    // Post-KO replacement for opponent
+    if (getOppHp(oppAct) <= 0) {
+      const myCur = myTeam[myAct];
+      const myHpCur = getMyHp(myAct);
+      let bestIdx = -1;
+      let bestScore = -1;
+      for (let i = 0; i < 3; i++) {
+        const hp = getOppHp(i);
+        if (hp > 0) {
+          const sc = scoreHeadToHeadZeroGc(oppTeam[i], myCur, hp, Math.max(1, myHpCur));
+          if (sc > bestScore) {
+            bestScore = sc;
+            bestIdx = i;
+          }
+        }
+      }
+      if (bestIdx < 0) break;
+      oppAct = bestIdx;
+      oppAtkStg = 0;
+      oppDefStg = 0;
+      oppFastCd = 0;
+    }
+
+    const myAliveNow = (myHp0 > 0 ? 1 : 0) + (myHp1 > 0 ? 1 : 0) + (myHp2 > 0 ? 1 : 0);
+    const oppAliveNow = (oppHp0 > 0 ? 1 : 0) + (oppHp1 > 0 ? 1 : 0) + (oppHp2 > 0 ? 1 : 0);
+    if (captureTrace && myAliveNow === 1 && oppAliveNow === 1 && !endgameLogged) {
+      const mHpPct = Math.round((getMyHp(myAct) * 100) / Math.max(1, myTeam[myAct].maxHp));
+      const oHpPct = Math.round((getOppHp(oppAct) * 100) / Math.max(1, oppTeam[oppAct].maxHp));
+      pushMilestone({
+        turnOffset: turn,
+        estSec: buildMidMilestoneEstSec(turn, baseStartSec, chargedThrowsTotal),
+        kind: "ENDGAME_1V1",
+        actor: "user",
+        subject: myTeam[myAct].name,
+        target: oppTeam[oppAct].name,
+        moveName: "",
+        subjectHpPct: mHpPct,
+        targetHpPct: oHpPct,
+        uShieldsLeft: myShields,
+        oShieldsLeft: oppShields,
+        energyStat: getMyEn(myAct),
+        lockSec: 0
+      });
+    }
+
+    // Voluntary mid-battle counter-swap check
+    if (oppSwapCd === 0 && oppAliveNow >= 2 && turn > 1) {
+      const oppCur = oppTeam[oppAct];
+      const myCur = myTeam[myAct];
+      const oppHpCur = getOppHp(oppAct);
+      const myHpCur = getMyHp(myAct);
+      const curOppScore = scoreHeadToHeadZeroGc(oppCur, myCur, oppHpCur, myHpCur);
+      let bestAltIdx = -1;
+      let bestAltScore = curOppScore;
+      for (let i = 0; i < 3; i++) {
+        if (i === oppAct) continue;
+        const hp = getOppHp(i);
+        if (hp * 4 < oppTeam[i].maxHp) continue;
+        const sc = scoreHeadToHeadZeroGc(oppTeam[i], myCur, hp, myHpCur);
+        if (sc > bestAltScore) {
+          bestAltScore = sc;
+          bestAltIdx = i;
+        }
+      }
+      if (bestAltIdx >= 0 && curOppScore < 430 && bestAltScore >= curOppScore + 105) {
+        oppAct = bestAltIdx;
+        oppSwapCd = SWAP_LOCK_TURNS;
+        oppAtkStg = 0;
+        oppDefStg = 0;
+        oppFastCd = 0;
+        pushMilestone({
+          turnOffset: turn,
+          estSec: buildMidMilestoneEstSec(turn, baseStartSec, chargedThrowsTotal),
+          kind: "SWAP_LOCK",
+          actor: "opp",
+          subject: oppTeam[oppAct].name,
+          target: myCur.name,
+          moveName: "",
+          subjectHpPct: Math.round((getOppHp(oppAct) * 100) / Math.max(1, oppTeam[oppAct].maxHp)),
+          targetHpPct: Math.round((myHpCur * 100) / Math.max(1, myCur.maxHp)),
+          uShieldsLeft: myShields,
+          oShieldsLeft: oppShields,
+          energyStat: getOppEn(oppAct),
+          lockSec: 45
+        });
+        continue;
+      }
+    }
+
+    if (mySwapCd === 0 && myAliveNow >= 2 && turn > 1) {
+      const myCur = myTeam[myAct];
+      const oppCur = oppTeam[oppAct];
+      const myHpCur = getMyHp(myAct);
+      const oppHpCur = getOppHp(oppAct);
+      const curMyScore = scoreHeadToHeadZeroGc(myCur, oppCur, myHpCur, oppHpCur);
+      let bestAltIdx = -1;
+      let bestAltScore = curMyScore;
+      for (let i = 0; i < 3; i++) {
+        if (i === myAct) continue;
+        const hp = getMyHp(i);
+        if (hp * 4 < myTeam[i].maxHp) continue;
+        const sc = scoreHeadToHeadZeroGc(myTeam[i], oppCur, hp, oppHpCur);
+        if (sc > bestAltScore) {
+          bestAltScore = sc;
+          bestAltIdx = i;
+        }
+      }
+      if (bestAltIdx >= 0 && curMyScore < 430 && bestAltScore >= curMyScore + 105) {
+        myAct = bestAltIdx;
+        mySwapCd = SWAP_LOCK_TURNS;
+        myAtkStg = 0;
+        myDefStg = 0;
+        myFastCd = 0;
+        pushMilestone({
+          turnOffset: turn,
+          estSec: buildMidMilestoneEstSec(turn, baseStartSec, chargedThrowsTotal),
+          kind: "SWAP_LOCK",
+          actor: "user",
+          subject: myTeam[myAct].name,
+          target: oppCur.name,
+          moveName: "",
+          subjectHpPct: Math.round((getMyHp(myAct) * 100) / Math.max(1, myTeam[myAct].maxHp)),
+          targetHpPct: Math.round((oppHpCur * 100) / Math.max(1, oppCur.maxHp)),
+          uShieldsLeft: myShields,
+          oShieldsLeft: oppShields,
+          energyStat: getMyEn(myAct),
+          lockSec: 45
+        });
+        continue;
+      }
+    }
+
+    const myCur = myTeam[myAct];
+    const oppCur = oppTeam[oppAct];
+    const myHpCur = getMyHp(myAct);
+    const oppHpCur = getOppHp(oppAct);
+    const myEnCur = getMyEn(myAct);
+    const oppEnCur = getOppEn(oppAct);
+
+    const myChoice =
+      myFastCd === 0
+        ? selectMoveZeroGc(myCur, oppCur, myEnCur, myHpCur, myAtkStg, oppDefStg, oppHpCur, oppShields, priors, oppAliveNow === 1)
+        : { moveIdx: -1, dmg: -1 };
+    const oppChoice =
+      oppFastCd === 0
+        ? selectMoveZeroGc(oppCur, myCur, oppEnCur, oppHpCur, oppAtkStg, myDefStg, myHpCur, myShields, priors, myAliveNow === 1)
+        : { moveIdx: -1, dmg: -1 };
+
+    let myReadyMove = myChoice.moveIdx;
+    let oppReadyMove = oppChoice.moveIdx;
+
+    // Preserve surplus fast-move farm-downs when opponent has 0 shields & 1 fast move finishes them
+    if (myReadyMove >= 0 && oppShields === 0 && oppAliveNow > 1) {
+      const fDmg = fastDamageScalar(myCur, oppCur, myAtkStg, oppDefStg, getFastTypeMultiplier(myCur, oppCur));
+      if (fDmg * 2 >= oppHpCur && myEnCur < 88 && oppEnCur < 35) {
+        myReadyMove = -1;
+      }
+    }
+
+    const bothFire = myReadyMove >= 0 && oppReadyMove >= 0;
+    const myCmpAtk = myCur.effAtk * STAGE_MULTS[Math.max(0, Math.min(8, myAtkStg + 4))];
+    const oppCmpAtk = oppCur.effAtk * STAGE_MULTS[Math.max(0, Math.min(8, oppAtkStg + 4))];
+    const isCmpTie = bothFire && Math.abs(myCmpAtk - oppCmpAtk) <= 0.15;
+
+    if (!captureTrace && branchDepth === 0 && isCmpTie && cmpOrderOverride === 0) {
+      midCmpIntScratch[0] = myHp0; midCmpIntScratch[1] = myHp1; midCmpIntScratch[2] = myHp2;
+      midCmpIntScratch[3] = oppHp0; midCmpIntScratch[4] = oppHp1; midCmpIntScratch[5] = oppHp2;
+      midCmpIntScratch[6] = myEn0; midCmpIntScratch[7] = myEn1; midCmpIntScratch[8] = myEn2;
+      midCmpIntScratch[9] = oppEn0; midCmpIntScratch[10] = oppEn1; midCmpIntScratch[11] = oppEn2;
+      midCmpIntScratch[12] = myAct; midCmpIntScratch[13] = oppAct;
+      midCmpIntScratch[14] = myAtkStg; midCmpIntScratch[15] = myDefStg;
+      midCmpIntScratch[16] = oppAtkStg; midCmpIntScratch[17] = oppDefStg;
+      midCmpIntScratch[18] = myShields; midCmpIntScratch[19] = oppShields;
+      midCmpIntScratch[20] = mySwapCd; midCmpIntScratch[21] = oppSwapCd;
+      midCmpIntScratch[22] = myFastCd; midCmpIntScratch[23] = oppFastCd;
+      const aRes = rollout3v3FromStateZeroGc(myTeam, oppTeam, initialState, defenseMode, priors, false, baseStartSec + turn * 0.5, 1, 1, midCmpIntScratch);
+      const bRes = rollout3v3FromStateZeroGc(myTeam, oppTeam, initialState, defenseMode, priors, false, baseStartSec + turn * 0.5, 1, -1, midCmpIntScratch);
+      return {
+        ...aRes,
+        terminalWinProb: Number((0.5 * aRes.terminalWinProb + 0.5 * bRes.terminalWinProb).toFixed(4))
+      };
+    }
+
+    const myWinsCmp = cmpOrderOverride > 0 ? true : cmpOrderOverride < 0 ? false : isCmpTie ? true : myCmpAtk > oppCmpAtk;
+
+    const executeMyCharged = (): MidBattleFullRolloutResult | null => {
+      const m = myReadyMove;
+      const cost = myCur.cMoveCost[m];
+      if (myAct === 0) myEn0 = Math.max(0, myEn0 - cost);
+      else if (myAct === 1) myEn1 = Math.max(0, myEn1 - cost);
+      else myEn2 = Math.max(0, myEn2 - cost);
+      chargedThrowsTotal++;
+
+      const dmg = myChoice.dmg;
+      const curOppHp = getOppHp(oppAct);
+      const curOppEn = getOppEn(oppAct);
+      const isMoveStab = (myCur.cMoveTypeMult[m] || 1) > 1.05;
+      const willOppShield =
+        defenseMode === "strict_minimax"
+          ? shouldShieldStrictMinimaxZeroGc(dmg, curOppHp, oppCur.maxHp, oppShields, curOppEn, oppCur, getMyEn(myAct) + cost)
+          : shouldShieldLogisticZeroGc(dmg, curOppHp, oppCur.maxHp, oppShields, cost, curOppEn, priors, oppSuboptimal, isMoveStab);
+      const mvName = myCur.cMoveNames?.[m] || myCur.cMoveTypes[m] || "Charged";
+      if (willOppShield) {
+        oppShields--;
+        if (oppAct === 0) oppHp0 = Math.max(0, oppHp0 - 1);
+        else if (oppAct === 1) oppHp1 = Math.max(0, oppHp1 - 1);
+        else oppHp2 = Math.max(0, oppHp2 - 1);
+        pushMilestone({
+          turnOffset: turn,
+          estSec: buildMidMilestoneEstSec(turn, baseStartSec, chargedThrowsTotal),
+          kind: "SHIELD_USE",
+          actor: "opp",
+          subject: oppCur.name,
+          target: myCur.name,
+          moveName: mvName,
+          subjectHpPct: Math.round((getOppHp(oppAct) * 100) / Math.max(1, oppCur.maxHp)),
+          targetHpPct: Math.round((getMyHp(myAct) * 100) / Math.max(1, myCur.maxHp)),
+          uShieldsLeft: myShields,
+          oShieldsLeft: oppShields,
+          energyStat: cost,
+          lockSec: 0
+        });
+      } else {
+        const hadShBefore = oppShields > 0;
+        const hpBefore = curOppHp;
+        const newOppHp = Math.max(0, curOppHp - dmg);
+        if (oppAct === 0) oppHp0 = newOppHp;
+        else if (oppAct === 1) oppHp1 = newOppHp;
+        else oppHp2 = newOppHp;
+        if (newOppHp === 0) {
+          pushMilestone({
+            turnOffset: turn,
+            estSec: buildMidMilestoneEstSec(turn, baseStartSec, chargedThrowsTotal),
+            kind: "KO_EVENT",
+            actor: "user",
+            subject: myCur.name,
+            target: oppCur.name,
+            moveName: mvName,
+            subjectHpPct: Math.round((getMyHp(myAct) * 100) / Math.max(1, myCur.maxHp)),
+            targetHpPct: 0,
+            uShieldsLeft: myShields,
+            oShieldsLeft: oppShields,
+            energyStat: getMyEn(myAct),
+            lockSec: 0
+          });
+        } else if (hadShBefore && dmg >= Math.round(hpBefore * 0.25)) {
+          pushMilestone({
+            turnOffset: turn,
+            estSec: buildMidMilestoneEstSec(turn, baseStartSec, chargedThrowsTotal),
+            kind: "SHIELD_SAVE",
+            actor: "opp",
+            subject: oppCur.name,
+            target: myCur.name,
+            moveName: mvName,
+            subjectHpPct: Math.round((newOppHp * 100) / Math.max(1, oppCur.maxHp)),
+            targetHpPct: Math.round((getMyHp(myAct) * 100) / Math.max(1, myCur.maxHp)),
+            uShieldsLeft: myShields,
+            oShieldsLeft: oppShields,
+            energyStat: cost,
+            lockSec: 0
+          });
+        }
+      }
+
+      const bChance = myCur.cBuffChance[m];
+      if (bChance > 0) {
+        if (bChance >= 0.99) {
+          myAtkStg = Math.max(-4, Math.min(4, myAtkStg + myCur.cSelfAtk[m]));
+          myDefStg = Math.max(-4, Math.min(4, myDefStg + myCur.cSelfDef[m]));
+          oppAtkStg = Math.max(-4, Math.min(4, oppAtkStg + myCur.cOppAtk[m]));
+          oppDefStg = Math.max(-4, Math.min(4, oppDefStg + myCur.cOppDef[m]));
+        } else if (!captureTrace && branchDepth === 0) {
+          midBranchIntScratch[0] = myHp0; midBranchIntScratch[1] = myHp1; midBranchIntScratch[2] = myHp2;
+          midBranchIntScratch[3] = oppHp0; midBranchIntScratch[4] = oppHp1; midBranchIntScratch[5] = oppHp2;
+          midBranchIntScratch[6] = myEn0; midBranchIntScratch[7] = myEn1; midBranchIntScratch[8] = myEn2;
+          midBranchIntScratch[9] = oppEn0; midBranchIntScratch[10] = oppEn1; midBranchIntScratch[11] = oppEn2;
+          midBranchIntScratch[12] = myAct; midBranchIntScratch[13] = oppAct;
+          midBranchIntScratch[14] = myAtkStg; midBranchIntScratch[15] = myDefStg;
+          midBranchIntScratch[16] = oppAtkStg; midBranchIntScratch[17] = oppDefStg;
+          midBranchIntScratch[18] = myShields; midBranchIntScratch[19] = oppShields;
+          midBranchIntScratch[20] = mySwapCd; midBranchIntScratch[21] = oppSwapCd;
+          midBranchIntScratch[22] = 1; midBranchIntScratch[23] = oppFastCd;
+          const noProc = rollout3v3FromStateZeroGc(myTeam, oppTeam, initialState, defenseMode, priors, false, baseStartSec + turn * 0.5, 1, 0, midBranchIntScratch);
+          midBranchIntScratch[14] = Math.max(-4, Math.min(4, myAtkStg + myCur.cSelfAtk[m]));
+          midBranchIntScratch[15] = Math.max(-4, Math.min(4, myDefStg + myCur.cSelfDef[m]));
+          midBranchIntScratch[16] = Math.max(-4, Math.min(4, oppAtkStg + myCur.cOppAtk[m]));
+          midBranchIntScratch[17] = Math.max(-4, Math.min(4, oppDefStg + myCur.cOppDef[m]));
+          const withProc = rollout3v3FromStateZeroGc(myTeam, oppTeam, initialState, defenseMode, priors, false, baseStartSec + turn * 0.5, 1, 0, midBranchIntScratch);
+          return {
+            ...noProc,
+            terminalWinProb: Number((bChance * withProc.terminalWinProb + (1 - bChance) * noProc.terminalWinProb).toFixed(4))
+          };
+        }
+      }
+      myFastCd = 1;
+      return null;
+    };
+
+    const executeOppCharged = () => {
+      const m = oppReadyMove;
+      const cost = oppCur.cMoveCost[m];
+      if (oppAct === 0) oppEn0 = Math.max(0, oppEn0 - cost);
+      else if (oppAct === 1) oppEn1 = Math.max(0, oppEn1 - cost);
+      else oppEn2 = Math.max(0, oppEn2 - cost);
+      chargedThrowsTotal++;
+
+      const dmg = oppChoice.dmg;
+      const curMyHp = getMyHp(myAct);
+      const curMyEn = getMyEn(myAct);
+      const willMyShield = shouldShieldStrictMinimaxZeroGc(dmg, curMyHp, myCur.maxHp, myShields, curMyEn, myCur, getOppEn(oppAct) + cost);
+      const mvName = oppCur.cMoveNames?.[m] || oppCur.cMoveTypes[m] || "Charged";
+      if (willMyShield) {
+        myShields--;
+        if (myAct === 0) myHp0 = Math.max(0, myHp0 - 1);
+        else if (myAct === 1) myHp1 = Math.max(0, myHp1 - 1);
+        else myHp2 = Math.max(0, myHp2 - 1);
+        pushMilestone({
+          turnOffset: turn,
+          estSec: buildMidMilestoneEstSec(turn, baseStartSec, chargedThrowsTotal),
+          kind: "SHIELD_USE",
+          actor: "user",
+          subject: myCur.name,
+          target: oppCur.name,
+          moveName: mvName,
+          subjectHpPct: Math.round((getMyHp(myAct) * 100) / Math.max(1, myCur.maxHp)),
+          targetHpPct: Math.round((getOppHp(oppAct) * 100) / Math.max(1, oppCur.maxHp)),
+          uShieldsLeft: myShields,
+          oShieldsLeft: oppShields,
+          energyStat: cost,
+          lockSec: 0
+        });
+      } else {
+        const hadShBefore = myShields > 0;
+        const hpBefore = curMyHp;
+        const newMyHp = Math.max(0, curMyHp - dmg);
+        if (myAct === 0) myHp0 = newMyHp;
+        else if (myAct === 1) myHp1 = newMyHp;
+        else myHp2 = newMyHp;
+        if (newMyHp === 0) {
+          pushMilestone({
+            turnOffset: turn,
+            estSec: buildMidMilestoneEstSec(turn, baseStartSec, chargedThrowsTotal),
+            kind: "KO_EVENT",
+            actor: "opp",
+            subject: oppCur.name,
+            target: myCur.name,
+            moveName: mvName,
+            subjectHpPct: Math.round((getOppHp(oppAct) * 100) / Math.max(1, oppCur.maxHp)),
+            targetHpPct: 0,
+            uShieldsLeft: myShields,
+            oShieldsLeft: oppShields,
+            energyStat: getOppEn(oppAct),
+            lockSec: 0
+          });
+        } else if (hadShBefore && dmg >= Math.round(hpBefore * 0.25)) {
+          pushMilestone({
+            turnOffset: turn,
+            estSec: buildMidMilestoneEstSec(turn, baseStartSec, chargedThrowsTotal),
+            kind: "SHIELD_SAVE",
+            actor: "user",
+            subject: myCur.name,
+            target: oppCur.name,
+            moveName: mvName,
+            subjectHpPct: Math.round((newMyHp * 100) / Math.max(1, myCur.maxHp)),
+            targetHpPct: Math.round((getOppHp(oppAct) * 100) / Math.max(1, oppCur.maxHp)),
+            uShieldsLeft: myShields,
+            oShieldsLeft: oppShields,
+            energyStat: cost,
+            lockSec: 0
+          });
+        }
+      }
+      if (oppCur.cBuffChance[m] >= 0.99) {
+        oppAtkStg = Math.max(-4, Math.min(4, oppAtkStg + oppCur.cSelfAtk[m]));
+        oppDefStg = Math.max(-4, Math.min(4, oppDefStg + oppCur.cSelfDef[m]));
+        myAtkStg = Math.max(-4, Math.min(4, myAtkStg + oppCur.cOppAtk[m]));
+        myDefStg = Math.max(-4, Math.min(4, myDefStg + oppCur.cOppDef[m]));
+      }
+      oppFastCd = 1;
+    };
+
+    if (bothFire) {
+      if (myWinsCmp) {
+        const early = executeMyCharged();
+        if (early) return early;
+        if (getOppHp(oppAct) > 0) executeOppCharged();
+      } else {
+        executeOppCharged();
+        if (getMyHp(myAct) > 0) {
+          const early = executeMyCharged();
+          if (early) return early;
+        }
+      }
+    } else if (myReadyMove >= 0) {
+      const early = executeMyCharged();
+      if (early) return early;
+    } else if (oppReadyMove >= 0) {
+      executeOppCharged();
+    } else {
+      if (myFastCd === 0) {
+        const fDmg = fastDamageScalar(myCur, oppCur, myAtkStg, oppDefStg, getFastTypeMultiplier(myCur, oppCur));
+        const newOppHp = Math.max(0, getOppHp(oppAct) - fDmg);
+        if (oppAct === 0) oppHp0 = newOppHp;
+        else if (oppAct === 1) oppHp1 = newOppHp;
+        else oppHp2 = newOppHp;
+        const newEn = Math.min(100, getMyEn(myAct) + myCur.fastEnergyGain);
+        if (myAct === 0) myEn0 = newEn;
+        else if (myAct === 1) myEn1 = newEn;
+        else myEn2 = newEn;
+        myFastCd = myCur.fastTurns;
+        if (newOppHp === 0) {
+          pushMilestone({
+            turnOffset: turn,
+            estSec: buildMidMilestoneEstSec(turn, baseStartSec, chargedThrowsTotal),
+            kind: "KO_EVENT",
+            actor: "user",
+            subject: myCur.name,
+            target: oppCur.name,
+            moveName: "Fast Move",
+            subjectHpPct: Math.round((getMyHp(myAct) * 100) / Math.max(1, myCur.maxHp)),
+            targetHpPct: 0,
+            uShieldsLeft: myShields,
+            oShieldsLeft: oppShields,
+            energyStat: newEn,
+            lockSec: 0
+          });
+        } else if (!uEnergyHighLogged && newEn >= 75) {
+          uEnergyHighLogged = true;
+          pushMilestone({
+            turnOffset: turn,
+            estSec: buildMidMilestoneEstSec(turn, baseStartSec, chargedThrowsTotal),
+            kind: "ENERGY_THRESHOLD",
+            actor: "user",
+            subject: myCur.name,
+            target: oppCur.name,
+            moveName: "",
+            subjectHpPct: Math.round((getMyHp(myAct) * 100) / Math.max(1, myCur.maxHp)),
+            targetHpPct: Math.round((newOppHp * 100) / Math.max(1, oppCur.maxHp)),
+            uShieldsLeft: myShields,
+            oShieldsLeft: oppShields,
+            energyStat: newEn,
+            lockSec: 0
+          });
+        }
+      }
+      if (oppFastCd === 0) {
+        const fDmg = fastDamageScalar(oppCur, myCur, oppAtkStg, myDefStg, getFastTypeMultiplier(oppCur, myCur));
+        const newMyHp = Math.max(0, getMyHp(myAct) - fDmg);
+        if (myAct === 0) myHp0 = newMyHp;
+        else if (myAct === 1) myHp1 = newMyHp;
+        else myHp2 = newMyHp;
+        const newEn = Math.min(100, getOppEn(oppAct) + oppCur.fastEnergyGain);
+        if (oppAct === 0) oppEn0 = newEn;
+        else if (oppAct === 1) oppEn1 = newEn;
+        else oppEn2 = newEn;
+        oppFastCd = oppCur.fastTurns;
+        if (newMyHp === 0) {
+          pushMilestone({
+            turnOffset: turn,
+            estSec: buildMidMilestoneEstSec(turn, baseStartSec, chargedThrowsTotal),
+            kind: "KO_EVENT",
+            actor: "opp",
+            subject: oppCur.name,
+            target: myCur.name,
+            moveName: "Fast Move",
+            subjectHpPct: Math.round((getOppHp(oppAct) * 100) / Math.max(1, oppCur.maxHp)),
+            targetHpPct: 0,
+            uShieldsLeft: myShields,
+            oShieldsLeft: oppShields,
+            energyStat: newEn,
+            lockSec: 0
+          });
+        } else if (!oEnergyHighLogged && newEn >= 75) {
+          oEnergyHighLogged = true;
+          pushMilestone({
+            turnOffset: turn,
+            estSec: buildMidMilestoneEstSec(turn, baseStartSec, chargedThrowsTotal),
+            kind: "ENERGY_THRESHOLD",
+            actor: "opp",
+            subject: oppCur.name,
+            target: myCur.name,
+            moveName: "",
+            subjectHpPct: Math.round((getOppHp(oppAct) * 100) / Math.max(1, oppCur.maxHp)),
+            targetHpPct: Math.round((newMyHp * 100) / Math.max(1, myCur.maxHp)),
+            uShieldsLeft: myShields,
+            oShieldsLeft: oppShields,
+            energyStat: newEn,
+            lockSec: 0
+          });
+        }
+      }
+    }
+
+    if (captureTrace && turn > 0 && turn % 8 === 0 && samples.length < 18) {
+      samples.push({
+        stepTurn: turn,
+        prob: computeFastIntermediateWinProbZeroGc(
+          myTeam,
+          oppTeam,
+          myHp0,
+          myHp1,
+          myHp2,
+          oppHp0,
+          oppHp1,
+          oppHp2,
+          myEn0,
+          myEn1,
+          myEn2,
+          oppEn0,
+          oppEn1,
+          oppEn2,
+          myShields,
+          oppShields,
+          myAct,
+          oppAct
+        )
+      });
+    }
+
+    const myRem = (myHp0 > 0 ? 1 : 0) + (myHp1 > 0 ? 1 : 0) + (myHp2 > 0 ? 1 : 0);
+    const oppRem = (oppHp0 > 0 ? 1 : 0) + (oppHp1 > 0 ? 1 : 0) + (oppHp2 > 0 ? 1 : 0);
+    if (myRem === 0 || oppRem === 0) break;
+  }
+
+  const myAliveEnd = (myHp0 > 0 ? 1 : 0) + (myHp1 > 0 ? 1 : 0) + (myHp2 > 0 ? 1 : 0);
+  const oppAliveEnd = (oppHp0 > 0 ? 1 : 0) + (oppHp1 > 0 ? 1 : 0) + (oppHp2 > 0 ? 1 : 0);
+  const myFracEnd =
+    (myHp0 / Math.max(1, myTeam[0].maxHp) +
+      myHp1 / Math.max(1, myTeam[1].maxHp) +
+      myHp2 / Math.max(1, myTeam[2].maxHp)) /
+    3;
+  const oppFracEnd =
+    (oppHp0 / Math.max(1, oppTeam[0].maxHp) +
+      oppHp1 / Math.max(1, oppTeam[1].maxHp) +
+      oppHp2 / Math.max(1, oppTeam[2].maxHp)) /
+    3;
+
+  let terminalWinProb = 0.5;
+  let winnerSide: "user" | "opp" | "tie" = "tie";
+  if (oppAliveEnd === 0 && myAliveEnd > 0) {
+    winnerSide = "user";
+    terminalWinProb = Math.max(0.9, Math.min(0.99, 0.9 + 0.06 * myFracEnd + 0.015 * myShields));
+  } else if (myAliveEnd === 0 && oppAliveEnd > 0) {
+    winnerSide = "opp";
+    terminalWinProb = Math.max(0.01, Math.min(0.1, 0.1 - 0.06 * oppFracEnd - 0.015 * oppShields));
+  } else {
+    const diff = myFracEnd - oppFracEnd + 0.08 * (myShields - oppShields);
+    terminalWinProb = Math.max(0.04, Math.min(0.96, 0.5 + 0.35 * Math.max(-1, Math.min(1, diff))));
+    if (terminalWinProb > 0.52) winnerSide = "user";
+    else if (terminalWinProb < 0.48) winnerSide = "opp";
+  }
+  terminalWinProb = Number(terminalWinProb.toFixed(4));
+
+  if (captureTrace) {
+    samples.push({ stepTurn: Math.max(1, endTurn), prob: terminalWinProb });
+  }
+
+  return {
+    terminalWinProb,
+    turnCount: Math.max(1, endTurn),
+    estFinishSec: buildMidMilestoneEstSec(Math.max(1, endTurn), baseStartSec, chargedThrowsTotal),
+    winnerSide,
+    finalUHpPct: [
+      Math.round((myHp0 * 100) / Math.max(1, myTeam[0].maxHp)),
+      Math.round((myHp1 * 100) / Math.max(1, myTeam[1].maxHp)),
+      Math.round((myHp2 * 100) / Math.max(1, myTeam[2].maxHp))
+    ],
+    finalOHpPct: [
+      Math.round((oppHp0 * 100) / Math.max(1, oppTeam[0].maxHp)),
+      Math.round((oppHp1 * 100) / Math.max(1, oppTeam[1].maxHp)),
+      Math.round((oppHp2 * 100) / Math.max(1, oppTeam[2].maxHp))
+    ],
+    finalUShields: myShields,
+    finalOShields: oppShields,
+    samples,
+    milestones
+  };
 }

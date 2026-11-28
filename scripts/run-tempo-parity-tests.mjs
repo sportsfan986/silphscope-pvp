@@ -709,7 +709,135 @@ try {
   }
   assert.equal(bq.computeBattleDecisionQualityEq(null).eqAvailable, false, "Missing coachAudit must return eqAvailable=false");
 
-  console.log("[PASS] All 17 TypeScript Tempo Golden Parity + Metrics v2 vectors passed!");
+  // 18. Full-Battle Causal What-If & Verbal Coach Parity (v9.60, schemaVer=9)
+  const cw = vectors.causalWhatIfCases;
+  assert.equal(bq.COACH_AUDIT_SCHEMA_VER, 9, "COACH_AUDIT_SCHEMA_VER must equal 9");
+  const packGl = (name) =>
+    engine.packCombatantCachedForLeague(
+      { id: `cw_${name}`, name, cp: 1500, fastMove: "", chargedMove1: "", chargedMove2: "", isBestBuddy: false },
+      cw.league
+    );
+  const cwMyP = [packGl(cw.myTeam[0]), packGl(cw.myTeam[1]), packGl(cw.myTeam[2])];
+  const cwOppP = [packGl(cw.oppTeam[0]), packGl(cw.oppTeam[1]), packGl(cw.oppTeam[2])];
+
+  const actRoll = engine.rollout3v3FromStateZeroGc(cwMyP, cwOppP, cw.shieldCascadeStateActual, "empirical_skilled");
+  const altRoll = engine.rollout3v3FromStateZeroGc(cwMyP, cwOppP, cw.shieldCascadeStateAlt, "empirical_skilled");
+  assert.ok(
+    altRoll.terminalWinProb > actRoll.terminalWinProb,
+    `1S endgame (${altRoll.terminalWinProb}) must beat 0S (${actRoll.terminalWinProb})`
+  );
+  assert.ok(altRoll.turnCount >= 1 && altRoll.turnCount <= 480, `turnCount=${altRoll.turnCount} out of 1..480`);
+  assert.ok(altRoll.milestones.length >= 1 && altRoll.milestones.length <= 12, "milestones length must be 1..12");
+  assert.ok(
+    altRoll.milestones.some((m) => m.kind === "ENDGAME_1V1" || m.kind === "KO_EVENT" || m.kind === "SHIELD_USE"),
+    "Rollout must log ENDGAME_1V1, KO_EVENT, or SHIELD_USE milestone"
+  );
+
+  const fogScript = bq.simulateAlternateTimelineScript({
+    myTeam: cw.myTeam,
+    oppTeam: cw.oppTeam,
+    league: cw.league,
+    startSec: 12,
+    revealedOppCount: 1,
+    inflectionKind: "SHIELD",
+    actualState: cw.earlyUnrevealedState,
+    altState: cw.shieldCascadeStateAlt,
+    useActualHindsight: false
+  });
+  const hindScript = bq.simulateAlternateTimelineScript({
+    myTeam: cw.myTeam,
+    oppTeam: cw.oppTeam,
+    league: cw.league,
+    startSec: 12,
+    revealedOppCount: 1,
+    inflectionKind: "SHIELD",
+    actualState: cw.earlyUnrevealedState,
+    altState: cw.shieldCascadeStateAlt,
+    useActualHindsight: true
+  });
+  assert.equal(fogScript.isEarlyFogPrior, true, "revealedOppCount=1 must mark isEarlyFogPrior=true");
+  assert.equal(fogScript.usingActualHindsight, false, "default script must stay FoW honest");
+  assert.ok(fogScript.oppBacklineLabel.includes("FoW Prior"), `Expected FoW Prior label, got ${fogScript.oppBacklineLabel}`);
+  assert.equal(hindScript.usingActualHindsight, true, "1-tap toggle must switch to Actual Backline hindsight");
+  assert.ok(hindScript.oppBacklineLabel.includes("Actual Backline"), `Expected Actual Backline label, got ${hindScript.oppBacklineLabel}`);
+
+  const earlyCurve = bq.simulateWhatIfForwardCurve({
+    myTeam: cw.myTeam,
+    oppTeam: cw.oppTeam,
+    league: cw.league,
+    startSec: 15,
+    endSec: 135,
+    branchState: cw.earlyUnrevealedState,
+    revealedOppCount: 1
+  });
+  const lateCurve = bq.simulateWhatIfForwardCurve({
+    myTeam: cw.myTeam,
+    oppTeam: cw.oppTeam,
+    league: cw.league,
+    startSec: 105,
+    endSec: 135,
+    branchState: cw.shieldCascadeStateAlt,
+    revealedOppCount: 3
+  });
+  assert.equal(earlyCurve.points[earlyCurve.points.length - 1].tSec, 135, "X-axis end must remain locked to actual battle endSec");
+  assert.ok(earlyCurve.estFinishSec > 15, `estFinishSec=${earlyCurve.estFinishSec} must exceed startSec`);
+  assert.ok(earlyCurve.moeEndPct > lateCurve.moeEndPct, `Early FoW MoE (${earlyCurve.moeEndPct}%) must exceed late full-info MoE (${lateCurve.moeEndPct}%)`);
+  for (const pt of earlyCurve.points) {
+    assert.equal(typeof pt.wMinimax, "number", "Every point must expose wMinimax");
+    assert.ok(
+      pt.wLow <= pt.wInnerLow + 1e-3 && pt.wInnerLow <= pt.wInnerHigh + 1e-3 && pt.wInnerHigh <= pt.wHigh + 1e-3,
+      `Feathered band invariant broken at t=${pt.tSec}: ${pt.wLow} <= ${pt.wInnerLow} <= ${pt.wInnerHigh} <= ${pt.wHigh}`
+    );
+  }
+
+  const mkSynthSetEntry = (idx, isLoss) => ({
+    id: `cw_b_${idx}`,
+    league: cw.league,
+    result: isLoss ? "LOSS" : "WIN",
+    userPokemon: cw.myTeam,
+    opponents: cw.oppTeam,
+    coachAudit: isLoss
+      ? {
+          schemaVer: 9,
+          moveTiming: { grade: "B", eligibleCount: 4, optimalCount: 3, tacticalOverrideCount: 0, avoidableTurnsLeaked: 0, freeTurnsDenied: 0, throws: [] },
+          winProbCurve: [],
+          inflections: [
+            {
+              id: `inf_${idx}`,
+              tSec: 42,
+              kind: "SHIELD",
+              verdict: "BLUNDER",
+              badge: "??",
+              wBeforeFog: 0.58,
+              wAfterFog: 0.32,
+              deltaFog: -0.26,
+              wBeforeHind: 0.58,
+              wAfterHind: 0.32,
+              deltaHind: -0.26,
+              actualSummary: "Over-shielded",
+              bestAltSummary: "Save shield",
+              causalTag: "SHIELD_CASCADE",
+              altWhy: "Save 1S for Feraligatr endgame"
+            }
+          ]
+        }
+      : {
+          schemaVer: 9,
+          moveTiming: { grade: "A", eligibleCount: 3, optimalCount: 3, tacticalOverrideCount: 0, avoidableTurnsLeaked: 0, freeTurnsDenied: 0, throws: [] },
+          winProbCurve: [],
+          inflections: []
+        }
+  });
+  const setRep = bq.auditFiveBattleSet({
+    setId: "cw_set_1",
+    setNumberInDay: 1,
+    entries: [mkSynthSetEntry(1, true), mkSynthSetEntry(2, true), mkSynthSetEntry(3, false), mkSynthSetEntry(4, true), mkSynthSetEntry(5, false)]
+  });
+  assert.ok(setRep && Array.isArray(setRep.causalRootCauses) && setRep.causalRootCauses.length >= 1, "Set audit must produce causalRootCauses");
+  assert.equal(setRep.causalRootCauses[0].tag, "SHIELD_CASCADE");
+  assert.equal(setRep.causalRootCauses[0].lossCount, 3);
+
+  console.log("[PASS] All 18 TypeScript Tempo Golden Parity + Causal What-If vectors passed!");
 } finally {
   if (fs.existsSync(outBundle)) fs.unlinkSync(outBundle);
   if (fs.existsSync(outBqBundle)) fs.unlinkSync(outBqBundle);

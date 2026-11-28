@@ -730,4 +730,164 @@ class TempoGoldenParityTest {
         }
         assertTrue(!OverlayService.computeBattleDecisionQualityEqStatic(null).eqAvailable)
     }
+
+    @Test
+    fun testFullBattleCausalWhatIfAndSetRootCausesParity() {
+        val root = loadGoldenVectorsJson()
+        val cw = root.getAsJsonObject("causalWhatIfCases")
+        val cwLeague = cw.get("league").asString
+        val cwMyTeam = cw.getAsJsonArray("myTeam").map { it.asString }
+        val cwOppTeam = cw.getAsJsonArray("oppTeam").map { it.asString }
+
+        fun parseCompactState(obj: com.google.gson.JsonObject): OverlayService.MidBattleCompactState =
+            OverlayService.MidBattleCompactState(
+                uIdx = obj.get("uIdx").asInt,
+                oIdx = obj.get("oIdx").asInt,
+                uHp = obj.getAsJsonArray("uHp").map { it.asInt },
+                oHp = obj.getAsJsonArray("oHp").map { it.asInt },
+                uE = obj.getAsJsonArray("uE").map { it.asInt },
+                oE = obj.getAsJsonArray("oE").map { it.asInt },
+                uSh = obj.get("uSh").asInt,
+                oSh = obj.get("oSh").asInt,
+                uSwSec = obj.get("uSwSec").asInt,
+                oSwSec = obj.get("oSwSec").asInt
+            )
+
+        val actCascadeState = parseCompactState(cw.getAsJsonObject("shieldCascadeStateActual"))
+        val altCascadeState = parseCompactState(cw.getAsJsonObject("shieldCascadeStateAlt"))
+        val earlyUnrevState = parseCompactState(cw.getAsJsonObject("earlyUnrevealedState"))
+
+        assertEquals(9, COACH_AUDIT_SCHEMA_VER_KT)
+
+        val cwMyPacked = OverlayService.packTeamForCoachSimKt(cwMyTeam, cwLeague)
+        val cwOppPacked = OverlayService.packTeamForCoachSimKt(cwOppTeam, cwLeague)
+
+        val actRoll = TempoTurnSimEngine.rollout3v3FromStateZeroGc(cwMyPacked, cwOppPacked, actCascadeState, "empirical_skilled")
+        val altRoll = TempoTurnSimEngine.rollout3v3FromStateZeroGc(cwMyPacked, cwOppPacked, altCascadeState, "empirical_skilled")
+        assertTrue(
+            "1S endgame (${altRoll.terminalWinProb}) must beat 0S (${actRoll.terminalWinProb})",
+            altRoll.terminalWinProb > actRoll.terminalWinProb
+        )
+        assertTrue("turnCount=${altRoll.turnCount} must be in 1..480", altRoll.turnCount in 1..480)
+        assertTrue("milestones=${altRoll.milestones.size} must be in 1..12", altRoll.milestones.size in 1..12)
+        assertTrue(
+            "Rollout must log ENDGAME_1V1, KO_EVENT, or SHIELD_USE",
+            altRoll.milestones.any { it.kind == "ENDGAME_1V1" || it.kind == "KO_EVENT" || it.kind == "SHIELD_USE" }
+        )
+
+        val fogScript = OverlayService.simulateAlternateTimelineScriptStatic(
+            myTeam = cwMyTeam,
+            oppTeam = cwOppTeam,
+            league = cwLeague,
+            startSec = 12.0,
+            revealedOppCount = 1,
+            inflectionKind = "SHIELD",
+            actualState = earlyUnrevState,
+            altState = altCascadeState,
+            useActualHindsight = false
+        )
+        val hindScript = OverlayService.simulateAlternateTimelineScriptStatic(
+            myTeam = cwMyTeam,
+            oppTeam = cwOppTeam,
+            league = cwLeague,
+            startSec = 12.0,
+            revealedOppCount = 1,
+            inflectionKind = "SHIELD",
+            actualState = earlyUnrevState,
+            altState = altCascadeState,
+            useActualHindsight = true
+        )
+        assertTrue("revealedOppCount=1 must mark isEarlyFogPrior=true", fogScript.isEarlyFogPrior)
+        assertTrue("default script must stay FoW honest", !fogScript.usingActualHindsight)
+        assertTrue("Expected FoW Prior label, got ${fogScript.oppBacklineLabel}", fogScript.oppBacklineLabel.contains("FoW Prior"))
+        assertTrue("1-tap toggle must switch to hindsight", hindScript.usingActualHindsight)
+        assertTrue("Expected Actual Backline label, got ${hindScript.oppBacklineLabel}", hindScript.oppBacklineLabel.contains("Actual Backline"))
+
+        val earlyCurve = OverlayService.simulateWhatIfForwardCurveRichStatic(
+            myTeam = cwMyTeam,
+            oppTeam = cwOppTeam,
+            league = cwLeague,
+            startSec = 15.0,
+            endSec = 135.0,
+            branchState = earlyUnrevState,
+            revealedOppCount = 1
+        )
+        val lateCurve = OverlayService.simulateWhatIfForwardCurveRichStatic(
+            myTeam = cwMyTeam,
+            oppTeam = cwOppTeam,
+            league = cwLeague,
+            startSec = 105.0,
+            endSec = 135.0,
+            branchState = altCascadeState,
+            revealedOppCount = 3
+        )
+        assertEquals("X-axis end must remain locked to actual endSec", 135.0, earlyCurve.points.last().tSec, 0.1)
+        assertTrue("estFinishSec=${earlyCurve.estFinishSec} must exceed 15s", earlyCurve.estFinishSec > 15.0)
+        assertTrue(
+            "Early FoW MoE (${earlyCurve.moeEndPct}%) must exceed late full-info MoE (${lateCurve.moeEndPct}%)",
+            earlyCurve.moeEndPct > lateCurve.moeEndPct
+        )
+        for (pt in earlyCurve.points) {
+            val lo = pt.wLow ?: pt.wFog
+            val ilo = pt.wInnerLow ?: lo
+            val ihi = pt.wInnerHigh ?: (pt.wHigh ?: pt.wFog)
+            val hi = pt.wHigh ?: pt.wFog
+            assertTrue("wMinimax must be present", pt.wMinimax != null)
+            assertTrue(
+                "Feathered band invariant broken at t=${pt.tSec}: $lo <= $ilo <= $ihi <= $hi",
+                lo <= ilo + 1e-3 && ilo <= ihi + 1e-3 && ihi <= hi + 1e-3
+            )
+        }
+
+        fun mkSynthSetEntry(idx: Int, isLoss: Boolean): BattleLogEntry {
+            val infs = if (isLoss) {
+                listOf(
+                    OverlayService.BattleInflectionPoint(
+                        id = "inf_$idx",
+                        tSec = 42.0,
+                        kind = "SHIELD",
+                        verdict = "BLUNDER",
+                        badge = "??",
+                        wBeforeFog = 0.58,
+                        wAfterFog = 0.32,
+                        deltaFog = -0.26,
+                        wBeforeHind = 0.58,
+                        wAfterHind = 0.32,
+                        deltaHind = -0.26,
+                        actualSummary = "Over-shielded",
+                        bestAltSummary = "Save shield",
+                        altWhy = "Save 1S for Feraligatr endgame",
+                        causalTag = "SHIELD_CASCADE"
+                    )
+                )
+            } else emptyList()
+            return BattleLogEntry(
+                id = "cw_b_$idx",
+                league = cwLeague,
+                result = if (isLoss) "LOSS" else "WIN",
+                userPokemon = cwMyTeam,
+                opponents = cwOppTeam,
+                coachAudit = OverlayService.BattleCoachAuditSummary(
+                    schemaVer = 9,
+                    winProbCurve = emptyList(),
+                    inflections = infs
+                )
+            )
+        }
+        val setRep = OverlayService.auditFiveBattleSetStatic(
+            setId = "cw_set_1",
+            setNumberInDay = 1,
+            entries = listOf(
+                mkSynthSetEntry(1, true),
+                mkSynthSetEntry(2, true),
+                mkSynthSetEntry(3, false),
+                mkSynthSetEntry(4, true),
+                mkSynthSetEntry(5, false)
+            ),
+            useCachedAuditOnly = true
+        )
+        assertTrue("Set audit must produce causalRootCauses", setRep != null && setRep.causalRootCauses.isNotEmpty())
+        assertEquals("SHIELD_CASCADE", setRep!!.causalRootCauses[0].tag)
+        assertEquals(3, setRep.causalRootCauses[0].lossCount)
+    }
 }

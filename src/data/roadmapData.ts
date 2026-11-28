@@ -23,9 +23,22 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v9.60',
+    codename: 'Full-Battle Causal What-If Coach, Dual-Policy Horizon Curves, Set Root-Cause Rollups & Battles Screen Instant Load',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Replaces 19s static Expectiminimax cutoffs with zero-GC 480-turn full-battle mid-state rollouts (schemaVer = 9), deterministic counterfactual causal milestone diffs (<=185-char FoW-honest & labeled Hindsight clues), dual-policy Empirical + Minimax feathered horizon sparklines, lazy <1ms "▶ Play Out Alternate Timeline" scripts with FoW/Hindsight toggles, 5-Battle Set root-cause rollups across all 4 surfaces, and instant Android Battles screen loading with chunked background BMF v2 backfill & 60-card pagination.',
+    icon: '🔮',
+    accentColor: '#FBBF24',
+    highlights: [
+      'Zero-GC 480-Turn Mid-Battle Rollout & Causal Diff Engine (tempoTurnSimEngine.ts, TempoTurnSimEngine.kt, battleQuality.ts, TeamAndMetaEngine.kt): Plays Expectiminimax & What-If branches to KO/480T and classifies SHIELD_CASCADE, SWITCH_LOCK, TEMPO_FLIP, ENERGY_WASTE, and BACKLINE_PUNISH while keeping Decision EQ 100% FoW-honest.',
+      'Dual-Policy Feathered Sparklines, Lazy Alternate Timeline Scripts & Set Rollups (App.tsx, MainActivity.kt, overlay.html, worker.mjs): Adds Gold Empirical + Amber Minimax curves, two-tier uncertainty bands, "▶ Play Out Alternate Timeline" FoW/Hindsight scripts, and 5-Battle Set causal root-cause breakdowns (PWA v836).',
+      'Android Battles Screen Instant Load & 60-Card Pagination (MainActivity.kt, TeamAndMetaEngine.kt, EloTiltAnalyticsEngine.kt): Replaces cold-start synchronous BMF v2 stalls and 500+ card inflation with O(1) cacheOnly lookups, chunked Dispatchers.Default backfill, precomputedBmf reuse, and 60-card Load More / Show All pagination.'
+    ]
+  },
+  {
     version: 'v9.51',
     codename: 'Neutral Lead Win Rate, Color-Matched Luck vs. Skill Legend & Dense Chart Dot Decluttering',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Adds Neutral Lead Win Rate to the Battle Log summary strip across Android (2×2 layout) and Web Companion (4-column grid), replaces monochrome Luck vs. Skill chart legend text with color-matched White/Yellow/Green pills on Android, and declutters crowded WAE markers when viewing >45-battle windows across both platforms.',
     icon: '📊',

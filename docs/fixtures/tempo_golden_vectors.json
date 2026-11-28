@@ -64,5 +64,46 @@
       { "deltas": [-0.25, -0.18], "expectedMin": 50, "expectedMax": 62 },
       { "deltas": [-1.2, -1.2], "expectedMin": 3, "expectedMax": 7 }
     ]
+  },
+  "causalWhatIfCases": {
+    "league": "GREAT LEAGUE",
+    "myTeam": ["Azumarill", "Clodsire", "Feraligatr"],
+    "oppTeam": ["Talonflame", "Serperior", "Diggersby"],
+    "shieldCascadeStateActual": {
+      "uIdx": 2,
+      "oIdx": 2,
+      "uHp": [0, 0, 72],
+      "oHp": [0, 0, 78],
+      "uE": [0, 0, 45],
+      "oE": [0, 0, 50],
+      "uSh": 0,
+      "oSh": 1,
+      "uSwSec": 0,
+      "oSwSec": 0
+    },
+    "shieldCascadeStateAlt": {
+      "uIdx": 2,
+      "oIdx": 2,
+      "uHp": [0, 0, 72],
+      "oHp": [0, 0, 78],
+      "uE": [0, 0, 45],
+      "oE": [0, 0, 50],
+      "uSh": 1,
+      "oSh": 1,
+      "uSwSec": 0,
+      "oSwSec": 0
+    },
+    "earlyUnrevealedState": {
+      "uIdx": 0,
+      "oIdx": 0,
+      "uHp": [84, 100, 100],
+      "oHp": [76, 100, 100],
+      "uE": [40, 0, 0],
+      "oE": [45, 0, 0],
+      "uSh": 2,
+      "oSh": 2,
+      "uSwSec": 0,
+      "oSwSec": 0
+    }
   }
 }
