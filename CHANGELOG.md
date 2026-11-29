@@ -2,6 +2,14 @@
 
 ---
 
+## v9.70 (2026-11-28) — Visual Pre-Battle Common Leads Timeline Card (H2 HP Lanes, Smart Hybrid 2-Move & CMP Winner)
+
+- **Deterministic `0S` 1v1 Lead Timeline Engine (`TempoTurnSimEngine.kt`, `TeamAndMetaEngine.kt`, `OverlayService.kt`)**: Adds `rollout1v1Lead0sTimelineStatic()` using the user's Built IVs, Master League Best Buddy `Lv 51`, Shadow, `Move+`, and blended/observed opponent movesets off-main-thread (`Dispatchers.Default`) to emit monotonic `0S` HP depletion curves, discrete `>=10%/hit` heavy fast-move staircase steps, Smart Hybrid opponent 2nd-move classification (`isEffective`), unreached post-KO ghost projections, un-shadowed `cmpAtk` (`scaled.atk`) simultaneous-throw `cmpEvents`, and `W/L/T HP%·Energy` finish badges.
+- **H2 Dual Stacked Downward HP Lanes & 1:1 3-Tier HUD Grammar (`overlay.html`, `public/overlay.html`, `overlay-asset.mjs`, `public/sw.js`)**: Upgrades `#sky-prebattle-lead-card` to render a shared normalized turn ruler (`0–Tmax`) with separated top (`OPP→ME`) and bottom (`ME→OPP`) downward-draining HP lanes, color-graded fast-move top rails, solid primary 6-band shapes, dashed-ring effective secondary threats (`◌`), vertical pacing bars (`┆`) for resisted spam, `CMP✓/✗/≈` header pills + directional `▼CMP`/`▲CMP` arrows, `W/L HP%·E` badges, and full support for `Tier 1 Full %`, `Tier 2 ● Shapes`, `Tier 3 Timing Only`, and Universal Transparency (PWA `v966`).
+- **Free vs. Supporter+ Tier Sanitization & JVM Unit Tests (`OverlayService.kt`, `OverlayFixesUnitTest.kt`)**: Strips all paid `0S` timeline, verdict, `CMP✓/✗`, and damage fields in `buildPreBattleLeadAdviceMapForHudStatic` for `free_ref` (rendering a neutral Compact 1st-Charge Race bar) and verifies monotonic curves, un-shadowed CMP parity, Smart Hybrid filtering, and `free_ref` sanitization via JUnit.
+
+---
+
 ## v9.65 (2026-11-28) — Full-Vault BMF v3 Sync Completion, Log Viewer Default & PvPoke Browser Caching
 
 - **Full-Vault Android `BMF v3` Disk Persistence & D1 Sync Completion (`MainActivity.kt`, `TeamAndMetaEngine.kt`, `OverlayFixesUnitTest.kt`)**: Adds `requirePersisted = true` to `isEntryMetricsV2ResolvedStatic` in `scheduleBackgroundMetricsV2Backfill` and passes `cacheOnly = true` in set-card lookups so RAM-cached computations never skip disk persistence, `updatedAt` bumps, or automatic Cloudflare D1 sync for all remaining battles.

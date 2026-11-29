@@ -23,9 +23,22 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v9.70',
+    codename: 'Visual Pre-Battle Common Leads Timeline Card (H2 HP Lanes, Smart Hybrid 2-Move & CMP Winner)',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Replaces text-only pre-battle cadence with a deterministic 0S H2 Dual Stacked HP-Lane visual timeline across all 5 Common Leads: Smart Hybrid 2-move opponent markers (dashed-ring effective alt threats vs vertical pacing bars for resisted spam), un-shadowed CMP✓/✗ header pills + directional timeline arrows, W/L HP%·Energy finish pills, 1:1 3-Tier HUD damage grammar, and clean Free 1st-Charge Race gating.',
+    icon: '🧭',
+    accentColor: '#38BDF8',
+    highlights: [
+      '0S 1v1 Lead Timeline Engine (TempoTurnSimEngine.kt, TeamAndMetaEngine.kt): Emits monotonic HP curves, discrete >=10%/hit heavy fast-move steps, Smart Hybrid alt-move classification, post-KO ghost timing, and un-shadowed cmpAtk CMP events off-main-thread.',
+      'H2 Dual HP Lanes & 3-Tier HUD Grammar (overlay.html, public/overlay.html, overlay-asset.mjs): Renders shared 0–Tmax turn ruler, color-graded fast rails, 6-band charged shapes, resisted spam bars (┆), directional ▼CMP/▲CMP arrows, and HP%·E finish pills (PWA v966).',
+      'Free Tier Sanitization & JUnit Suite (OverlayService.kt, OverlayFixesUnitTest.kt): Strips paid 0S/verdict/CMP fields in Kotlin for free_ref (compact neutral 1st-charge race) with full unit-test parity.'
+    ]
+  },
+  {
     version: 'v9.65',
     codename: 'Full-Vault BMF v3 Sync Completion, Log Viewer Default & PvPoke Browser Caching',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Ensures every battle record persists and syncs BMF v3 to D1 by bypassing RAM-only cache short-circuits during Android backfill, fixes Web Lead Lost Recovery & Safe-Swap MVP case-sensitivity parity, defaults the Web Companion to the Battle Log Viewer, and caches PvPoke gamemaster/rankings JSONs for 12h via the Browser Cache API with non-blocking ingestion.',
     icon: '⚡',
