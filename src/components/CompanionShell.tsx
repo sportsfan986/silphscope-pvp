@@ -197,10 +197,10 @@ export function CompanionShell({
         <div className="flex items-center gap-2.5 min-w-0">
           <button
             type="button"
-            onClick={() => setActiveTab('presets')}
+            onClick={() => setActiveTab('battle_log')}
             className="p-2 rounded-xl border bg-slate-950/70 shadow-sm shrink-0 hover:brightness-110 transition cursor-pointer"
             style={{ borderColor: activeTheme.accentHex }}
-            title="SilphScope PvP Companion Home (Teams)"
+            title="SilphScope PvP Companion Home (Battle Logs)"
           >
             {appCombatMode === 'show6'
               ? renderBattleFrontierLogo('w-6 h-6')
@@ -222,7 +222,7 @@ export function CompanionShell({
                   backgroundColor: `${activeTheme.accentHex}1A`
                 }}
               >
-                v9.62
+                v9.65
               </span>
             </div>
             <p
@@ -258,7 +258,7 @@ export function CompanionShell({
 
           <button
             type="button"
-            onClick={() => setActiveTab(activeTab === 'help' ? 'presets' : 'help')}
+            onClick={() => setActiveTab(activeTab === 'help' ? 'battle_log' : 'help')}
             className={`px-2.5 py-1.5 rounded-lg border text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
               activeTab === 'help'
                 ? 'bg-sky-500/20 border-sky-400 text-sky-200'

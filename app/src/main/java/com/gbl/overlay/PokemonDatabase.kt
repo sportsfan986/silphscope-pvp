@@ -4602,13 +4602,13 @@ internal fun OverlayService.Companion.resolveMegaScaledMemberStatic(
         IvMatrixEngine.evaluateIvSpreadDetails(meta.name, a, d, s, normLeague, bb)
     }
     val resolvedIvs = ivEval?.ivs ?: if (cap >= 10000 || (isMega && useRaidHundoMegaIv)) "15/15/15" else (member.ivs ?: "1/15/15")
-    val scaled = computeEffectiveCombatStats(
-        meta = getPokemonMetaStaticOrResolved(meta.name, normLeague, targetName.startsWith("Shadow ", ignoreCase = true)),
-        league = normLeague,
-        customCp = null,
-        customIvs = resolvedIvs,
-        isBestBuddy = bb
-    )
+    val scaled = OverlayService.resolveRecommendedMovesForSpecies(
+        meta.name,
+        normLeague,
+        null,
+        resolvedIvs,
+        bb
+    ) ?: computeEffectiveCombatStats(POKEMON_META_DATABASE.first(), normLeague, null, resolvedIvs, bb)
     return member.copy(
         cp = ivEval?.cp ?: scaled.defaultCp.takeIf { it >= 100 } ?: member.cp,
         ivs = resolvedIvs,

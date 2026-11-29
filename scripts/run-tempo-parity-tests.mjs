@@ -655,7 +655,7 @@ try {
     ],
     { totalDurationSec: 125 }
   );
-  assert.ok(glQualFull && glQualFull.schemaVer === 2 && glQualFull.weight === 1.0, "3-seen quality must have schemaVer=2 and weight=1.0");
+  assert.ok(glQualFull && glQualFull.schemaVer === 3 && glQualFull.weight === 1.0, "3-seen quality must have schemaVer=3 and weight=1.0");
   const zeroGapSum = glQualFull.leadLuck + glQualFull.backlineLuck + glQualFull.execWae;
   assert.ok(Math.abs(zeroGapSum - 0.5) <= 1e-4, `Win Zero-gap identity violated: ${zeroGapSum}`);
   assert.ok(Math.abs((glQualFull.alignFlipWae + glQualFull.closeoutWae) - glQualFull.execWae) <= 1e-4, "AlignFlip + Closeout must equal Total WAE");

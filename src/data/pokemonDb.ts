@@ -6750,20 +6750,109 @@ export function parseRankingsJsonArray(rawJson: unknown): PokemonRankingEntry[] 
   return entries;
 }
 
-export async function syncPvPokeDataAndRankings(): Promise<{
+const PVPOKE_BROWSER_CACHE_NAME = "silphscope-pvpoke-cache-v1";
+const PVPOKE_CACHE_TS_KEY = "gbl_pvpoke_browser_cache_ts_v1";
+const PVPOKE_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
+
+function yieldToMainThread(): Promise<void> {
+  if (typeof window === "undefined") return Promise.resolve();
+  return new Promise<void>((resolve) => setTimeout(resolve, 0));
+}
+
+async function fetchJsonWithBrowserCache(
+  url: string,
+  forceRefresh: boolean,
+  cacheIsFresh: boolean
+): Promise<{ data: any; fromCache: boolean }> {
+  let cache: Cache | null = null;
+  try {
+    if (typeof window !== "undefined" && typeof caches !== "undefined") {
+      cache = await caches.open(PVPOKE_BROWSER_CACHE_NAME);
+      if (!forceRefresh && cacheIsFresh) {
+        const hit = await cache.match(url);
+        if (hit && hit.ok) {
+          return { data: await hit.json(), fromCache: true };
+        }
+      }
+    }
+  } catch {
+    cache = null;
+  }
+
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), 15_000) : null;
+  try {
+    const res = await fetch(url, controller ? { signal: controller.signal } : undefined);
+    if (res.ok) {
+      if (cache) {
+        try {
+          await cache.put(url, res.clone());
+        } catch {
+          // Ignore cache write errors (quota / opaque)
+        }
+      }
+      return { data: await res.json(), fromCache: false };
+    }
+  } catch {
+    // Fall back to stale browser cache when offline/timed out
+  } finally {
+    if (timeoutId !== null) clearTimeout(timeoutId);
+  }
+
+  if (cache) {
+    try {
+      const stale = await cache.match(url);
+      if (stale && stale.ok) {
+        return { data: await stale.json(), fromCache: true };
+      }
+    } catch {
+      // Ignore cache read error
+    }
+  }
+  return { data: null, fromCache: false };
+}
+
+export async function syncPvPokeDataAndRankings(options?: {
+  forceRefresh?: boolean;
+}): Promise<{
   syncedCount: number;
   rankingsCount: Record<string, number>;
+  fromCache?: boolean;
 }> {
-  const [gmRes, glRes, ulRes, mlRes, megaRes, bfSpecRes, bfCaulRes, bfMasterRes] = await Promise.all([
-    fetch(PVPOKE_ENDPOINTS.GAMEMASTER).then((r) => (r.ok ? r.json() : null)).catch(() => null),
-    fetch(PVPOKE_ENDPOINTS.RANKINGS_GL).then((r) => (r.ok ? r.json() : null)).catch(() => null),
-    fetch(PVPOKE_ENDPOINTS.RANKINGS_UL).then((r) => (r.ok ? r.json() : null)).catch(() => null),
-    fetch(PVPOKE_ENDPOINTS.RANKINGS_ML).then((r) => (r.ok ? r.json() : null)).catch(() => null),
-    fetch(PVPOKE_ENDPOINTS.RANKINGS_MEGA_ML).then((r) => (r.ok ? r.json() : null)).catch(() => null),
-    fetch(PVPOKE_ENDPOINTS.RANKINGS_BF_SPECTRAL).then((r) => (r.ok ? r.json() : null)).catch(() => null),
-    fetch(PVPOKE_ENDPOINTS.RANKINGS_BF_CAULDRON).then((r) => (r.ok ? r.json() : null)).catch(() => null),
-    fetch(PVPOKE_ENDPOINTS.RANKINGS_BF_MASTER).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+  const forceRefresh = Boolean(options?.forceRefresh);
+  let cacheIsFresh = false;
+  try {
+    if (typeof window !== "undefined" && window.localStorage) {
+      const ts = Number(window.localStorage.getItem(PVPOKE_CACHE_TS_KEY) || "0");
+      cacheIsFresh = Number.isFinite(ts) && ts > 0 && Date.now() - ts < PVPOKE_CACHE_TTL_MS;
+    }
+  } catch {
+    cacheIsFresh = false;
+  }
+
+  const results = await Promise.all([
+    fetchJsonWithBrowserCache(PVPOKE_ENDPOINTS.GAMEMASTER, forceRefresh, cacheIsFresh),
+    fetchJsonWithBrowserCache(PVPOKE_ENDPOINTS.RANKINGS_GL, forceRefresh, cacheIsFresh),
+    fetchJsonWithBrowserCache(PVPOKE_ENDPOINTS.RANKINGS_UL, forceRefresh, cacheIsFresh),
+    fetchJsonWithBrowserCache(PVPOKE_ENDPOINTS.RANKINGS_ML, forceRefresh, cacheIsFresh),
+    fetchJsonWithBrowserCache(PVPOKE_ENDPOINTS.RANKINGS_MEGA_ML, forceRefresh, cacheIsFresh),
+    fetchJsonWithBrowserCache(PVPOKE_ENDPOINTS.RANKINGS_BF_SPECTRAL, forceRefresh, cacheIsFresh),
+    fetchJsonWithBrowserCache(PVPOKE_ENDPOINTS.RANKINGS_BF_CAULDRON, forceRefresh, cacheIsFresh),
+    fetchJsonWithBrowserCache(PVPOKE_ENDPOINTS.RANKINGS_BF_MASTER, forceRefresh, cacheIsFresh)
   ]);
+
+  const [gmRes, glRes, ulRes, mlRes, megaRes, bfSpecRes, bfCaulRes, bfMasterRes] = results.map((r) => r.data);
+  const anyFreshNetworkSuccess = results.some((r) => r.data !== null && !r.fromCache);
+  const allFromCache = results.some((r) => r.data !== null) && results.every((r) => r.data === null || r.fromCache);
+  if (anyFreshNetworkSuccess) {
+    try {
+      if (typeof window !== "undefined" && window.localStorage) {
+        window.localStorage.setItem(PVPOKE_CACHE_TS_KEY, String(Date.now()));
+      }
+    } catch {
+      // Ignore localStorage write errors
+    }
+  }
 
   const gmMoveDetails: Record<
     string,
@@ -6906,6 +6995,8 @@ export async function syncPvPokeDataAndRankings(): Promise<{
     }
   }
 
+  await yieldToMainThread();
+
   const glEntries = parseRankingsJsonArray(glRes);
   const ulEntries = parseRankingsJsonArray(ulRes);
   const mlEntries = parseRankingsJsonArray(mlRes);
@@ -7013,6 +7104,8 @@ export async function syncPvPokeDataAndRankings(): Promise<{
   PVPOKE_TOP_OPPONENTS["Master League"] = PVPOKE_TOP_OPPONENTS["MASTER LEAGUE"];
   PVPOKE_TOP_OPPONENTS["Master League (10000)"] = PVPOKE_TOP_OPPONENTS["MASTER LEAGUE"];
 
+  await yieldToMainThread();
+
   // Dynamically ingest species from gamemaster.json so all base, alternate, mega, and shadow forms are available in Team Builder
   if (gmRes && typeof gmRes === "object" && Array.isArray(gmRes.pokemon)) {
     const typeColorMap: Record<string, string> = {
@@ -7036,7 +7129,26 @@ export async function syncPvPokeDataAndRankings(): Promise<{
       normal: "#9ca3af"
     };
 
-    for (const p of gmRes.pokemon) {
+    const staticKeysBySpeciesId = new Map<string, string[]>();
+    const staticKeysByName = new Map<string, string[]>();
+    for (const [k, existingEntry] of Object.entries(POKEMON_DATABASE)) {
+      if (existingEntry.speciesId) {
+        const sidKey = existingEntry.speciesId.toLowerCase();
+        const list = staticKeysBySpeciesId.get(sidKey);
+        if (list) list.push(k);
+        else staticKeysBySpeciesId.set(sidKey, [k]);
+      } else {
+        const list = staticKeysByName.get(k);
+        if (list) list.push(k);
+        else staticKeysByName.set(k, [k]);
+      }
+    }
+
+    for (let pIdx = 0; pIdx < gmRes.pokemon.length; pIdx++) {
+      if (pIdx > 0 && pIdx % 200 === 0) {
+        await yieldToMainThread();
+      }
+      const p = gmRes.pokemon[pIdx];
       if (!p || typeof p.speciesId !== "string" || typeof p.speciesName !== "string") continue;
       const speciesId: string = p.speciesId;
       let displayName: string = p.speciesName;
@@ -7178,40 +7290,39 @@ export async function syncPvPokeDataAndRankings(): Promise<{
         }
       }
 
-      // Update any existing static keys that match by exact speciesId (avoid cross-form overwrites)
-      for (const [k, existingEntry] of Object.entries(POKEMON_DATABASE)) {
-        const matchesStatic = existingEntry.speciesId
-          ? existingEntry.speciesId.toLowerCase() === speciesId.toLowerCase()
-          : k === displayName;
-        if (matchesStatic) {
-          let updatedChargedMoves = existingEntry.chargedMoves.map((cm) =>
-            buildChargedMoveFromName(cm.name, types[0] || "normal", existingEntry.chargedMoves)
+      // Update any existing static keys that match by exact speciesId in O(1) (avoid cross-form overwrites)
+      const matchedStaticKeys =
+        staticKeysBySpeciesId.get(gmIdLower) || staticKeysByName.get(displayName) || [];
+      for (const k of matchedStaticKeys) {
+        const existingEntry = POKEMON_DATABASE[k];
+        if (!existingEntry) continue;
+        let updatedChargedMoves = existingEntry.chargedMoves.map((cm) =>
+          buildChargedMoveFromName(cm.name, types[0] || "normal", existingEntry.chargedMoves)
+        );
+        if (gmChargedNames.length > 0) {
+          const validExisting = updatedChargedMoves.filter((cm) =>
+            gmChargedNames.some((gm) => gm.toLowerCase() === cm.name.toLowerCase())
           );
-          if (gmChargedNames.length > 0) {
-            const validExisting = updatedChargedMoves.filter((cm) =>
-              gmChargedNames.some((gm) => gm.toLowerCase() === cm.name.toLowerCase())
-            );
-            for (const gmName of gmChargedNames) {
-              if (!validExisting.some((cm) => cm.name.toLowerCase() === gmName.toLowerCase())) {
-                validExisting.push(buildChargedMoveFromName(gmName, types[0], existingEntry.chargedMoves));
-              }
-            }
-            if (validExisting.length > 0) {
-              updatedChargedMoves = validExisting;
+          for (const gmName of gmChargedNames) {
+            if (!validExisting.some((cm) => cm.name.toLowerCase() === gmName.toLowerCase())) {
+              validExisting.push(buildChargedMoveFromName(gmName, types[0], existingEntry.chargedMoves));
             }
           }
-          POKEMON_DATABASE[k] = {
-            ...existingEntry,
-            dex: gmDex ?? existingEntry.dex,
-            types,
-            baseStats: { atk, def, hp },
-            isRawBaseStats: true,
-            defaultIvsGl,
-            defaultIvsUl,
-            defaultFastMove: resolveFastMove(existingEntry),
-            chargedMoves: updatedChargedMoves
-          };
+          if (validExisting.length > 0) {
+            updatedChargedMoves = validExisting;
+          }
         }
+        POKEMON_DATABASE[k] = {
+          ...existingEntry,
+          dex: gmDex ?? existingEntry.dex,
+          types,
+          baseStats: { atk, def, hp },
+          isRawBaseStats: true,
+          defaultIvsGl,
+          defaultIvsUl,
+          defaultFastMove: resolveFastMove(existingEntry),
+          chargedMoves: updatedChargedMoves
+        };
       }
       if (POKEMON_DATABASE[displayName]) {
         continue;
@@ -7312,6 +7423,7 @@ export async function syncPvPokeDataAndRankings(): Promise<{
 
   return {
     syncedCount: Object.keys(POKEMON_DATABASE).length,
+    fromCache: allFromCache,
     rankingsCount: {
       "GREAT LEAGUE": glEntries.length,
       "ULTRA LEAGUE": ulEntries.length,

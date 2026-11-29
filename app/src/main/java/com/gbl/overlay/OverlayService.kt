@@ -93,8 +93,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "9.62"
-        const val APP_VERSION_CODE = 1962
+        const val APP_VERSION = "9.65"
+        const val APP_VERSION_CODE = 1965
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -7798,7 +7798,7 @@ class OverlayService : LifecycleService() {
     )
 
     data class DynamicExecutionWAEResult(
-        val schemaVer: Int = 2,
+        val schemaVer: Int = QUALITY_SCHEMA_VER_KT,
         val execWae: Double = 0.0,
         val weightedResidual: Double = 0.0,
         val pExec: Double = 0.5,
@@ -7824,7 +7824,7 @@ class OverlayService : LifecycleService() {
     )
 
     data class BlindMatchupFavorabilityResult(
-        val schemaVer: Int = 2,
+        val schemaVer: Int = QUALITY_SCHEMA_VER_KT,
         val bmf: Double? = null,
         val pPre: Double? = null,
         val leadProb: Double? = null,
@@ -8149,7 +8149,8 @@ class OverlayService : LifecycleService() {
         val fastCadenceLabel: String = "",
         val moveCountLabel: String = "",
         val actionLabel: String = "",
-        val shieldLabel: String = "0S"
+        val shieldLabel: String = "0S",
+        val timeline0s: TempoTurnSimEngine.Lead0sTimelineResult? = null
     )
 
     data class PreBattleLeadAdviceCardKt(
@@ -8159,7 +8160,8 @@ class OverlayService : LifecycleService() {
         val nextSetCue: String = "",
         val teamReminders: List<String> = emptyList(),
         val rows: List<PreBattleLeadAdviceRowKt> = emptyList(),
-        val customCoachingAdvice: String = ""
+        val customCoachingAdvice: String = "",
+        val activeLeadFastAbbr: String = ""
     )
 
     data class AggregateWAEResult(
@@ -28051,45 +28053,11 @@ class OverlayService : LifecycleService() {
                             isPaidPre -> "supporter"
                             else -> "free_ref"
                         }
-                        val rowMaps: List<Map<String, Any?>> = card.rows.map { r ->
-                            if (accessTierStr == "free_ref") {
-                                mapOf(
-                                    "species" to r.species,
-                                    "shareLabel" to r.shareLabel,
-                                    "recordLabel" to r.recordLabel,
-                                    "verdict" to "",
-                                    "isTroubleLead" to false,
-                                    "fastCadenceLabel" to r.fastCadenceLabel,
-                                    "moveCountLabel" to r.moveCountLabel,
-                                    "actionLabel" to "",
-                                    "shieldLabel" to ""
-                                )
-                            } else {
-                                mapOf(
-                                    "species" to r.species,
-                                    "shareLabel" to r.shareLabel,
-                                    "recordLabel" to r.recordLabel,
-                                    "verdict" to r.verdict,
-                                    "isTroubleLead" to r.isTroubleLead,
-                                    "fastCadenceLabel" to r.fastCadenceLabel,
-                                    "moveCountLabel" to r.moveCountLabel,
-                                    "actionLabel" to r.actionLabel,
-                                    "shieldLabel" to r.shieldLabel
-                                )
-                            }
-                        }
-                        val map: Map<String, Any?> = mapOf(
-                            "activeLeadName" to card.activeLeadName,
-                            "activeLeadFastTurns" to card.activeLeadFastTurns,
-                            "leagueShort" to card.leagueShort,
-                            "accessTier" to accessTierStr,
-                            "dailyUsed" to freeLeadsUsedPre,
-                            "dailyLimit" to OverlayService.FREE_DAILY_COMMON_LEADS_LIMIT,
-                            "playbookLocked" to !hasProCoachPre,
-                            "nextSetCue" to if (hasProCoachPre) card.nextSetCue else "",
-                            "teamReminders" to if (accessTierStr == "free_ref") emptyList<String>() else card.teamReminders,
-                            "customCoachingAdvice" to if (hasProCoachPre) card.customCoachingAdvice else "",
-                            "rows" to rowMaps
+                        val map: Map<String, Any?> = OverlayService.buildPreBattleLeadAdviceMapForHudStatic(
+                            card = card,
+                            accessTierStr = accessTierStr,
+                            freeLeadsUsed = freeLeadsUsedPre,
+                            dailyLimit = OverlayService.FREE_DAILY_COMMON_LEADS_LIMIT
                         )
                         cachedPreBattleAdviceMap = map
                         cachedPreBattleAdviceSig = sig

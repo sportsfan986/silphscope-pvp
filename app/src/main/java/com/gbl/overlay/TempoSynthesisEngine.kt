@@ -679,7 +679,13 @@ object TempoSynthesisEngine {
             val baseHadHeavyDebuff = hasHeavyDebuff(baselineC1, baselineC2)
             val speciesVarNodes = ArrayList<Stage1CandidateNode>(variants.size)
 
-            val effStats = OverlayService.computeEffectiveCombatStats(rec, normLeague, scaledStd.cp, scaledStd.ivs, false)
+            val effStats = OverlayService.resolveRecommendedMovesForSpecies(
+                rec.name,
+                normLeague,
+                scaledStd.cp.takeIf { it > 0 },
+                scaledStd.ivs,
+                false
+            ) ?: rec
             for (v in variants) {
                 val fMove = v.fast
                 val c1 = v.c1

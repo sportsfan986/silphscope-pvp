@@ -2103,6 +2103,9 @@
         body.universal-transparency .tactical-rec-row:not(.timing-warn-2):not(.timing-blink-1):not(.timing-immediate-0) {
             background: transparent;
         }
+        body.universal-transparency .pb-lead-row {
+            background: rgba(2, 6, 23, 0.22);
+        }
 
         body.universal-transparency .col-fainted {
             background: transparent !important;
@@ -2597,6 +2600,89 @@
             background: rgba(30, 58, 138, 0.78);
             border: 1px solid rgba(96, 165, 250, 0.7);
             color: #dbeafe;
+        }
+        .pb-cmp-pill {
+            font-size: 6.1px;
+            font-weight: 900;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            padding: 0.4px 2.5px;
+            border-radius: 2.5px;
+            line-height: 1.15;
+            white-space: nowrap;
+            flex-shrink: 0;
+            text-shadow: none;
+        }
+        .pb-cmp-pill.win { background: rgba(6, 78, 59, 0.78); border: 1px solid rgba(52, 211, 153, 0.72); color: #6ee7b7; }
+        .pb-cmp-pill.loss { background: rgba(136, 19, 55, 0.78); border: 1px solid rgba(251, 113, 133, 0.72); color: #fda4af; }
+        .pb-cmp-pill.tie { background: rgba(120, 53, 15, 0.78); border: 1px solid rgba(250, 204, 21, 0.72); color: #fde68a; }
+        .pb-ko-pill {
+            font-size: 6.3px;
+            font-weight: 900;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            padding: 0.5px 2.8px;
+            border-radius: 2.5px;
+            line-height: 1.15;
+            white-space: nowrap;
+            flex-shrink: 0;
+            text-shadow: none;
+        }
+        .pb-ko-pill.me { background: rgba(6, 78, 59, 0.74); border: 1px solid rgba(52, 211, 153, 0.55); color: #6ee7b7; }
+        .pb-ko-pill.opp { background: rgba(136, 19, 55, 0.74); border: 1px solid rgba(251, 113, 133, 0.58); color: #fda4af; }
+        .pb-ko-pill.tie { background: rgba(120, 53, 15, 0.74); border: 1px solid rgba(250, 204, 21, 0.62); color: #fde68a; }
+        .pb-ko-pill.neutral { background: rgba(30, 41, 59, 0.78); border: 1px solid rgba(148, 163, 184, 0.45); color: #cbd5e1; }
+        .pb-ruler-row {
+            display: flex;
+            align-items: center;
+            gap: 4px;
+            padding: 0 4px;
+            margin-bottom: -0.5px;
+        }
+        .pb-ruler-lbl {
+            width: 38px;
+            flex-shrink: 0;
+            font-size: 5.8px;
+            font-weight: 800;
+            color: #94a3b8;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            line-height: 1;
+        }
+        .pb-tl-body {
+            display: flex;
+            align-items: center;
+            gap: 4px;
+            width: 100%;
+        }
+        .pb-tl-rails {
+            width: 38px;
+            flex-shrink: 0;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            gap: 2px;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            font-size: 5.9px;
+            font-weight: 800;
+            line-height: 1.05;
+            white-space: nowrap;
+            overflow: hidden;
+        }
+        .pb-tl-rail-opp { color: #fda4af; }
+        .pb-tl-rail-my { color: #7dd3fc; }
+        .pb-tl-svg-wrap {
+            flex: 1 1 auto;
+            min-width: 0;
+        }
+        .pb-tl-svg {
+            width: 100%;
+            display: block;
+            overflow: visible;
+        }
+        @keyframes pbKoHaloPulse {
+            0%, 100% { filter: drop-shadow(0 0 1.8px #fef08a); }
+            50% { filter: drop-shadow(0 0 4px #fb7185); }
+        }
+        .pb-ko-halo {
+            animation: pbKoHaloPulse 1.2s ease-in-out infinite;
         }
     </style>
 </head>
@@ -4165,6 +4251,194 @@
                 return `<span class="fast-hybrid-badge fband-${info.fband} tier1-num${heavyCls}" title="${escapeHtml(titleTxt)}">${Math.max(1, Math.round(exactPct))}</span>`;
             }
             return `<span class="fast-hybrid-badge fband-${info.fband} tier2-dot${heavyCls}" title="${escapeHtml(titleTxt)}"></span>`;
+        }
+
+        function getPreBattleFastBandColor(perHitPct, turns, isNeutral) {
+            if (isNeutral) return "#64748b";
+            const info = getFastHybridBand(perHitPct, turns);
+            if (info.fband === 4) return "#f43f5e";
+            if (info.fband === 3) return "#fb923c";
+            if (info.fband === 2) return "#facc15";
+            if (info.fband === 1) return "#34d399";
+            return "#64748b";
+        }
+
+        function renderPreBattleChargedNodeSvg(x, y, mv, tier, compact, isAltShape) {
+            const op = mv.ghost ? 'opacity="0.35"' : (mv.lostCmp ? 'opacity="0.58"' : (isAltShape ? 'opacity="0.92"' : ""));
+            const cmpRing = (mv.wonCmp && !isAltShape && tier !== "counts_only")
+                ? `<circle cx="${x}" cy="${y}" r="7.4" fill="none" stroke="${mv.ko ? "#fb7185" : "#34d399"}" stroke-width="1.1" opacity="0.85"/>`
+                : "";
+            const cntTxt = String(mv.cnt || "5F");
+            const mvTip = `${cntTxt} ${mv.abbr || "Chg"}${tier !== "counts_only" && mv.dmg ? ` (${mv.dmg}%)` : ""} @ ${mv.turn}t`;
+            if (tier === "counts_only") {
+                const w = compact ? 15 : 17;
+                const h = compact ? 8.0 : 9.0;
+                const fill = isAltShape ? "rgba(15,23,42,0.82)" : "#1e293b";
+                const dash = isAltShape ? 'stroke-dasharray="2,1"' : "";
+                return `<g ${op}><title>${escapeHtml(mvTip)}</title>${cmpRing}<rect x="${x - w / 2}" y="${y - h / 2}" width="${w}" height="${h}" rx="4" fill="${fill}" stroke="#94a3b8" stroke-width="0.85" ${dash}/><text x="${x}" y="${y + 2.1}" text-anchor="middle" fill="#e2e8f0" font-size="5.6" font-weight="800" font-family="ui-monospace,monospace">${escapeHtml(cntTxt)}</text></g>`;
+            }
+            const d = Math.max(0, Math.round(Number(mv.dmg) || 0));
+            const b = getChargedBandInfo(d);
+            const haloCls = (mv.ko && !mv.ghost && !isAltShape) ? 'class="pb-ko-halo"' : "";
+            const stroke = (mv.ko && !mv.ghost && !isAltShape) ? "#fef08a" : b.stroke;
+            const sw = isAltShape ? 1.25 : ((mv.ko && !mv.ghost) ? 1.4 : 0.95);
+            const dashAttr = isAltShape ? 'stroke-dasharray="2.1,1.1"' : "";
+            const fill = isAltShape ? "rgba(15,23,42,0.88)" : b.fill;
+            const txtCol = isAltShape ? b.stroke : b.ink;
+
+            if (b.shape === "diamond") {
+                const scale = isAltShape ? 0.86 : 1.0;
+                const hw = (tier === "exact_pct" ? (compact ? 9.2 : 10.2) : (compact ? 5.2 : 5.9)) * scale;
+                const hh = (tier === "exact_pct" ? (compact ? 5.2 : 5.8) : (compact ? 3.7 : 4.2)) * scale;
+                const pts = `${x},${y - hh} ${x + hw},${y} ${x},${y + hh} ${x - hw},${y}`;
+                const txt = tier === "exact_pct"
+                    ? `<text x="${x}" y="${y + 2.0}" text-anchor="middle" fill="${txtCol}" font-size="${isAltShape ? 5.3 : 5.9}" font-weight="900" font-family="ui-monospace,monospace">${d}</text>`
+                    : (isAltShape ? `<circle cx="${x}" cy="${y}" r="1.7" fill="${b.fill}"/>` : "");
+                return `<g ${op} ${haloCls}><title>${escapeHtml(mvTip)}</title>${cmpRing}<polygon points="${pts}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}" stroke-linejoin="round" ${dashAttr}/>${txt}</g>`;
+            }
+            if (b.shape === "bullseye") {
+                const r = tier === "exact_pct" ? (compact ? 6.1 : 6.7) : (compact ? 4.1 : 4.6);
+                const inner = tier === "exact_pct"
+                    ? `<text x="${x}" y="${y + 2.0}" text-anchor="middle" fill="#ffffff" font-size="5.5" font-weight="900" font-family="ui-monospace,monospace">KO</text>`
+                    : `<circle cx="${x}" cy="${y}" r="1.6" fill="#ffffff"/>`;
+                return `<g ${op} ${haloCls}><title>${escapeHtml(mvTip)}</title>${cmpRing}<circle cx="${x}" cy="${y}" r="${r}" fill="${fill}" stroke="${stroke}" stroke-width="1.35" ${dashAttr}/>${inner}</g>`;
+            }
+            const scale = isAltShape ? 0.88 : 1.0;
+            const r = (tier === "exact_pct" ? (compact ? 5.5 : 6.0) : (compact ? 3.3 : 3.7)) * scale;
+            const txt = tier === "exact_pct"
+                ? `<text x="${x}" y="${y + 2.0}" text-anchor="middle" fill="${txtCol}" font-size="${isAltShape ? 5.3 : 5.9}" font-weight="900" font-family="ui-monospace,monospace">${d}</text>`
+                : (isAltShape ? `<circle cx="${x}" cy="${y}" r="1.5" fill="${b.fill}"/>` : "");
+            return `<g ${op} ${haloCls}><title>${escapeHtml(mvTip)}</title>${cmpRing}<circle cx="${x}" cy="${y}" r="${r}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}" ${dashAttr}/>${txt}</g>`;
+        }
+
+        function renderPreBattleTurnRulerHtml(maxTurn, isFreeRef) {
+            const safeMax = Math.max(12, Number(maxTurn) || (isFreeRef ? 16 : 36));
+            const W = 294;
+            const padL = 5;
+            const padR = 12;
+            const tx = (t) => padL + (Math.min(t, safeMax) / safeMax) * (W - padL - padR);
+            const step = isFreeRef ? 5 : 10;
+            const marks = [0];
+            for (let t = step; t < safeMax; t += step) marks.push(t);
+            if (safeMax - marks[marks.length - 1] >= (isFreeRef ? 3 : 4)) marks.push(safeMax);
+            const texts = marks.map((m, idx) => {
+                const anchor = idx === 0 ? "start" : (idx === marks.length - 1 ? "end" : "middle");
+                return `<text x="${tx(m)}" y="6.5" text-anchor="${anchor}" fill="#94a3b8" font-size="6.0" font-weight="800" font-family="ui-monospace,monospace">${m}t</text>`;
+            }).join("");
+            return `<div class="pb-ruler-row"><span class="pb-ruler-lbl">TURN</span><div class="pb-tl-svg-wrap"><svg viewBox="0 0 ${W} 8" class="pb-tl-svg" style="height:8px">${texts}</svg></div></div>`;
+        }
+
+        function renderPreBattleLeadTimelineSvg(tl, hudDmgMode, isFreeRef, sharedMaxTurn) {
+            const W = 294;
+            const padL = 5;
+            const padR = 12;
+            const maxT = Math.max(10, Number(sharedMaxTurn) || (isFreeRef ? 16 : 36));
+            const tx = (t) => padL + (Math.min(Math.max(0, Number(t) || 0), maxT) / maxT) * (W - padL - padR);
+            const tickStep = isFreeRef ? 5 : 10;
+            let gridSvg = "";
+            for (let t = tickStep; t <= maxT; t += tickStep) {
+                const gx = tx(t);
+                gridSvg += `<line x1="${gx}" y1="0.5" x2="${gx}" y2="99%" stroke="rgba(148,163,184,0.16)" stroke-width="0.7" stroke-dasharray="1.5,1.5"/>`;
+            }
+
+            if (isFreeRef) {
+                const H = 16;
+                const yOpp = 4.4;
+                const yMy = 11.6;
+                const oppT = Math.max(1, Number(tl.oppFirstTurn) || 10);
+                const myT = Math.max(1, Number(tl.myFirstTurn) || 10);
+                const altT = (typeof tl.oppAltFirstTurn === "number" && tl.oppAltFirstTurn > 0 && tl.oppAltFirstTurn <= maxT)
+                    ? tl.oppAltFirstTurn
+                    : null;
+                const oppEndT = altT ? Math.max(oppT, altT) : oppT;
+                const cmpT = (typeof tl.cmpFirstTurn === "number" && tl.cmpFirstTurn > 0 && tl.cmpFirstTurn <= maxT)
+                    ? tl.cmpFirstTurn
+                    : null;
+                const cmpSvg = cmpT
+                    ? `<line x1="${tx(cmpT)}" y1="0.5" x2="${tx(cmpT)}" y2="${H - 0.5}" stroke="#facc15" stroke-width="1.1" stroke-dasharray="2,1"/><rect x="${Math.min(W - 22, tx(cmpT) + 5)}" y="4.4" width="14" height="7.2" rx="2" fill="#1e293b" stroke="#facc15" stroke-width="0.65"/><text x="${Math.min(W - 22, tx(cmpT) + 5) + 7}" y="10.0" text-anchor="middle" fill="#fde68a" font-size="4.7" font-weight="900" font-family="ui-monospace,monospace">CMP</text>`
+                    : "";
+                const altSvg = altT
+                    ? `<line x1="${tx(altT)}" y1="1.2" x2="${tx(altT)}" y2="7.6" stroke="#94a3b8" stroke-width="1.3" stroke-dasharray="1.6,1.1"/>`
+                    : "";
+                const oppNode = renderPreBattleChargedNodeSvg(tx(oppT), yOpp, { turn: oppT, cnt: tl.oppFirstCnt || "5F" }, "counts_only", true, false);
+                const myNode = renderPreBattleChargedNodeSvg(tx(myT), yMy, { turn: myT, cnt: tl.myFirstCnt || "5F" }, "counts_only", true, false);
+                return `<svg viewBox="0 0 ${W} ${H}" class="pb-tl-svg" style="height:${H}px">${gridSvg}<rect x="${padL}" y="${yOpp - 1.2}" width="${Math.max(4, tx(oppEndT) - padL)}" height="2.4" rx="1.2" fill="#64748b" fill-opacity="0.88"/><rect x="${padL}" y="${yMy - 1.2}" width="${Math.max(4, tx(myT) - padL)}" height="2.4" rx="1.2" fill="#64748b" fill-opacity="0.88"/>${cmpSvg}${altSvg}${oppNode}${myNode}</svg>`;
+            }
+
+            const H = 24;
+            const tBot = 10.5;
+            const tH = 9.5;
+            const bBot = 22.5;
+            const bH = 9.5;
+            const laneTopY = (hp) => tBot - (Math.max(0, Math.min(100, Number(hp) || 0)) / 100) * tH;
+            const laneBotY = (hp) => bBot - (Math.max(0, Math.min(100, Number(hp) || 0)) / 100) * bH;
+
+            const isNeutral = (hudDmgMode === "counts_only");
+            const oppFastCol = getPreBattleFastBandColor(tl.oppFastPerHitPct, tl.oppFastTurns, isNeutral);
+            const myFastCol = getPreBattleFastBandColor(tl.myFastPerHitPct, tl.myFastTurns, isNeutral);
+            const curve = Array.isArray(tl.hpCurve) && tl.hpCurve.length > 0 ? tl.hpCurve : [[0, 100, 100], [tl.koTurn || 15, 0, 0]];
+            const koTurn = Math.max(1, Number(tl.koTurn) || 15);
+
+            const topPts = curve.map((pt) => `${tx(pt[0])},${laneTopY(pt[1])}`).join(" ");
+            const topArea = `${padL},${tBot} ${topPts} ${tx(koTurn)},${tBot}`;
+            const botPts = curve.map((pt) => `${tx(pt[0])},${laneBotY(pt[2])}`).join(" ");
+            const botArea = `${padL},${bBot} ${botPts} ${tx(koTurn)},${bBot}`;
+
+            const topFill = isNeutral ? "rgba(148,163,184,0.22)" : `${oppFastCol}40`;
+            const topEdge = isNeutral ? "#94a3b8" : oppFastCol;
+            const botFill = isNeutral ? "rgba(148,163,184,0.22)" : `${myFastCol}40`;
+            const botEdge = isNeutral ? "#94a3b8" : myFastCol;
+            const oppHeavyEdge = (!isNeutral && tl.oppFastHeavy)
+                ? `<polyline points="${topPts}" fill="none" stroke="#fef08a" stroke-width="1.0" stroke-dasharray="3.5,2"/>`
+                : "";
+            const myHeavyEdge = (!isNeutral && tl.myFastHeavy)
+                ? `<polyline points="${botPts}" fill="none" stroke="#fef08a" stroke-width="1.0" stroke-dasharray="3.5,2"/>`
+                : "";
+            const koWinner = String(tl.koWinner || "tie");
+            const koCol = koWinner === "me" ? "#34d399" : (koWinner === "opp" ? "#fb7185" : "#facc15");
+
+            const cmpSvg = (Array.isArray(tl.cmpEvents) ? tl.cmpEvents : []).filter((c) => Number(c.turn) <= maxT).map((c) => {
+                const cx = tx(c.turn);
+                const w = String(c.winner || "tie");
+                const col = isNeutral ? "#facc15" : (w === "me" ? "#34d399" : (w === "opp" ? "#fb7185" : "#facc15"));
+                const bg = isNeutral ? "#1e293b" : (w === "me" ? "#064e3b" : (w === "opp" ? "#881337" : "#78350f"));
+                const fg = isNeutral ? "#fde68a" : (w === "me" ? "#6ee7b7" : (w === "opp" ? "#fecdd3" : "#fde68a"));
+                const lbl = isNeutral ? "CMP" : (w === "me" ? "▼CMP" : (w === "opp" ? "▲CMP" : "↕CMP"));
+                const bw = isNeutral ? 14 : 18;
+                const boxX = Math.min(W - bw - 2, cx + 6);
+                return `<g><line x1="${cx}" y1="0.5" x2="${cx}" y2="${H - 0.5}" stroke="${col}" stroke-width="1.2" stroke-dasharray="2,1"/><rect x="${boxX}" y="${11.75 - 3.6}" width="${bw}" height="7.2" rx="2" fill="${bg}" stroke="${col}" stroke-width="0.65"/><text x="${boxX + bw / 2}" y="${11.75 + 2.0}" text-anchor="middle" fill="${fg}" font-size="4.7" font-weight="900" font-family="ui-monospace,monospace">${lbl}</text></g>`;
+            }).join("");
+
+            const altList = (Array.isArray(tl.oppAlts) ? tl.oppAlts : []).filter((a) => Number(a.turn) <= maxT);
+            const altSvg = altList.map((a) => {
+                const ax = tx(a.turn);
+                const b = getChargedBandInfo(a.dmg);
+                const col = isNeutral ? "#94a3b8" : (a.effective ? b.stroke : "rgba(148,163,184,0.72)");
+                const op = a.ghost ? 'opacity="0.35"' : "";
+                if (!a.effective || a.ghost) {
+                    const t3Lbl = (isNeutral && !a.ghost)
+                        ? `<text x="${ax}" y="0.6" text-anchor="middle" fill="#94a3b8" font-size="4.5" font-weight="800" font-family="ui-monospace,monospace">${escapeHtml(a.cnt || "")}</text>`
+                        : "";
+                    return `<g ${op}><title>${escapeHtml(`${a.cnt || ""} ${a.abbr || ""} (${a.dmg || 0}% · Resisted/Alt) @ ${a.turn}t`)}</title><line x1="${ax}" y1="1.2" x2="${ax}" y2="${tBot}" stroke="${col}" stroke-width="1.45" stroke-dasharray="1.8,1.2"/><circle cx="${ax}" cy="1.2" r="1.15" fill="${col}"/>${t3Lbl}</g>`;
+                }
+                return `<g ${op}><title>${escapeHtml(`${a.cnt || ""} ${a.abbr || ""} (${a.dmg || 0}% alt) @ ${a.turn}t`)}</title><line x1="${ax}" y1="1.2" x2="${ax}" y2="${tBot}" stroke="${col}" stroke-width="0.85" stroke-dasharray="1.5,1.2" opacity="0.62"/>${renderPreBattleChargedNodeSvg(ax, 5.8, a, hudDmgMode, false, true)}</g>`;
+            }).join("");
+
+            const oppNodes = (Array.isArray(tl.oppMoves) ? tl.oppMoves : []).filter((m) => Number(m.turn) <= maxT).map((m) => {
+                const mx = tx(m.turn);
+                if (m.ghost) {
+                    const b = getChargedBandInfo(m.dmg);
+                    const gCol = isNeutral ? "#94a3b8" : b.stroke;
+                    return `<g opacity="0.35"><line x1="${mx}" y1="1.2" x2="${mx}" y2="${tBot}" stroke="${gCol}" stroke-width="1.2" stroke-dasharray="1.6,1.2"/>${renderPreBattleChargedNodeSvg(mx, 5.8, m, hudDmgMode, false, false)}</g>`;
+                }
+                return renderPreBattleChargedNodeSvg(mx, 5.8, m, hudDmgMode, false, false);
+            }).join("");
+
+            const myNodes = (Array.isArray(tl.myMoves) ? tl.myMoves : []).filter((m) => Number(m.turn) <= maxT).map((m) => {
+                return renderPreBattleChargedNodeSvg(tx(m.turn), 17.8, m, hudDmgMode, false, false);
+            }).join("");
+
+            return `<svg viewBox="0 0 ${W} ${H}" class="pb-tl-svg" style="height:${H}px">${gridSvg}<line x1="${padL}" y1="${tBot}" x2="${W - padR}" y2="${tBot}" stroke="rgba(148,163,184,0.26)" stroke-width="0.65"/><line x1="${padL}" y1="${bBot}" x2="${W - padR}" y2="${bBot}" stroke="rgba(148,163,184,0.26)" stroke-width="0.65"/><polygon points="${topArea}" fill="${topFill}"/><polyline points="${topPts}" fill="none" stroke="${topEdge}" stroke-width="1.8" stroke-linejoin="round"/>${oppHeavyEdge}<polygon points="${botArea}" fill="${botFill}"/><polyline points="${botPts}" fill="none" stroke="${botEdge}" stroke-width="1.8" stroke-linejoin="round"/>${myHeavyEdge}<line x1="${tx(koTurn)}" y1="1.0" x2="${tx(koTurn)}" y2="${H - 1.0}" stroke="${koCol}" stroke-width="1.1" opacity="0.82"/>${cmpSvg}${altSvg}${oppNodes}${myNodes}</svg>`;
         }
 
         function toggleLiveHudModeFromBadge(e) {
@@ -6331,6 +6605,13 @@
                                     .replace(/\(\s*Alolan\s*\)/gi, "(A)")
                                     .replace(/\(\s*Hisuian\s*\)/gi, "(H)")
                                     .replace(/\(\s*Paldean\s*\)/gi, "(P)"));
+                                const pbHudDmgMode = normalizeHudDamageMode(battleData.hudDamageDisplayMode, battleData.hideDamagePercents);
+                                const sharedMaxTurn = Number(pbData.sharedMaxTurn) || 36;
+                                const freeSharedMaxTurn = Number(pbData.freeSharedMaxTurn) || 16;
+                                const hasVisualTl = pbData.rows.some((r) => !!r.timeline0s);
+                                const rulerHtml = hasVisualTl
+                                    ? renderPreBattleTurnRulerHtml(isFreeRef ? freeSharedMaxTurn : sharedMaxTurn, isFreeRef)
+                                    : "";
                                 const rowsHtml = pbData.rows.map((r) => {
                                     const recTag = String(r.recordLabel || "").trim();
                                     const shareTag = isFreeRef ? String(r.shareLabel || "").trim() : "";
@@ -6338,7 +6619,15 @@
                                     const spDisp = formatCompactLeadSp(r.species || "");
                                     const cadStr = String(r.fastCadenceLabel || "").trim();
                                     const subLeftHtml = (cadStr ? `<span class="pb-cadence">${escapeHtml(cadStr)}</span> · ` : "") + escapeHtml(r.moveCountLabel || "");
+                                    const tl = r.timeline0s || null;
                                     if (isFreeRef) {
+                                        if (tl) {
+                                            const raceLbl = String(tl.raceBadgeLabel || "").trim();
+                                            const oppRail = `${tl.oppFastAbbr || "Opp"} ${tl.oppFastTurns || 2}t`;
+                                            const myRail = `${tl.myFastAbbr || pbData.activeLeadFastAbbr || "My"} ${tl.myFastTurns || pbData.activeLeadFastTurns || 2}t`;
+                                            const svgHtml = renderPreBattleLeadTimelineSvg(tl, "counts_only", true, freeSharedMaxTurn);
+                                            return `<div class="pb-lead-row" title="${escapeHtml(spDisp)}: ${escapeHtml(cadStr ? cadStr + " · " : "")}${escapeHtml(r.moveCountLabel || "")}"><div class="pb-lead-top"><div class="pb-lead-left"><span class="pb-species">${escapeHtml(spDisp)}</span>${shareTag ? `<span class="pb-meta-tag">${escapeHtml(shareTag)}</span>` : ""}${recTag ? `<span class="pb-meta-tag">${escapeHtml(recTag)}</span>` : ""}</div>${raceLbl ? `<span class="pb-ko-pill neutral">${escapeHtml(raceLbl)}</span>` : ""}</div><div class="pb-tl-body"><div class="pb-tl-rails"><span class="pb-tl-rail-opp">${escapeHtml(oppRail)}</span><span class="pb-tl-rail-my">${escapeHtml(myRail)}</span></div><div class="pb-tl-svg-wrap">${svgHtml}</div></div></div>`;
+                                        }
                                         return `<div class="pb-lead-row" title="${escapeHtml(spDisp)}: ${escapeHtml(cadStr ? cadStr + " · " : "")}${escapeHtml(r.moveCountLabel || "")}"><div class="pb-lead-top"><div class="pb-lead-left"><span class="pb-species">${escapeHtml(spDisp)}</span>${shareTag ? `<span class="pb-meta-tag">${escapeHtml(shareTag)}</span>` : ""}${recTag ? `<span class="pb-meta-tag">${escapeHtml(recTag)}</span>` : ""}</div></div><div class="pb-lead-sub"><span class="pb-move-cnt">${subLeftHtml}</span></div></div>`;
                                     }
                                     const vStr = String(r.verdict || "NEU").toUpperCase();
@@ -6347,12 +6636,24 @@
                                     const actStr = String(r.actionLabel || "STAY");
                                     const actCls = actStr.startsWith("STAY") ? "stay" : ((actStr.includes("CATCH") || actStr.includes("CHIP")) ? "catch" : "swap");
                                     const shStr = r.shieldLabel || "0S";
+                                    if (tl) {
+                                        const cmpStat = String(tl.cmpStat || "tie");
+                                        const cmpGlyph = cmpStat === "win" ? "CMP✓" : (cmpStat === "loss" ? "CMP✗" : "CMP≈");
+                                        const cmpPillHtml = `<span class="pb-cmp-pill ${cmpStat}">${cmpGlyph}</span>`;
+                                        const koWinCls = (tl.koWinner === "me" || tl.koWinner === "opp") ? tl.koWinner : "tie";
+                                        const koLbl = String(tl.koBadgeLabel || "").trim();
+                                        const koPillHtml = koLbl ? `<span class="pb-ko-pill ${koWinCls}">${escapeHtml(koLbl)}</span>` : "";
+                                        const oppRail = `${tl.oppFastAbbr || "Opp"} ${tl.oppFastTurns || 2}t`;
+                                        const myRail = `${tl.myFastAbbr || pbData.activeLeadFastAbbr || "My"} ${tl.myFastTurns || pbData.activeLeadFastTurns || 2}t`;
+                                        const svgHtml = renderPreBattleLeadTimelineSvg(tl, pbHudDmgMode, false, sharedMaxTurn);
+                                        return `<div class="${rowCls}" title="${escapeHtml(spDisp)}: ${escapeHtml(actStr)} [${escapeHtml(shStr)}] (${escapeHtml(cadStr ? cadStr + " · " : "")}${escapeHtml(r.moveCountLabel || "")})"><div class="pb-lead-top"><div class="pb-lead-left"><span class="pb-verdict-badge ${vCls}">${escapeHtml(vText)}</span><span class="pb-species">${escapeHtml(spDisp)}</span>${cmpPillHtml}${recTag ? `<span class="pb-meta-tag">${escapeHtml(recTag)}</span>` : ""}</div><div style="display:flex;align-items:center;gap:2.5px;flex-shrink:0;"><span class="pb-act-badge ${actCls}">${escapeHtml(actStr)} [${escapeHtml(shStr)}]</span>${koPillHtml}</div></div><div class="pb-tl-body"><div class="pb-tl-rails"><span class="pb-tl-rail-opp">${escapeHtml(oppRail)}</span><span class="pb-tl-rail-my">${escapeHtml(myRail)}</span></div><div class="pb-tl-svg-wrap">${svgHtml}</div></div></div>`;
+                                    }
                                     return `<div class="${rowCls}" title="${escapeHtml(spDisp)}: ${escapeHtml(actStr)} [${escapeHtml(shStr)}] (${escapeHtml(cadStr ? cadStr + " · " : "")}${escapeHtml(r.moveCountLabel || "")})"><div class="pb-lead-top"><div class="pb-lead-left"><span class="pb-verdict-badge ${vCls}">${escapeHtml(vText)}</span><span class="pb-species">${escapeHtml(spDisp)}</span>${recTag ? `<span class="pb-meta-tag">${escapeHtml(recTag)}</span>` : ""}</div><span class="pb-act-badge ${actCls}">${escapeHtml(actStr)} [${escapeHtml(shStr)}]</span></div><div class="pb-lead-sub"><span class="pb-move-cnt">${subLeftHtml}</span></div></div>`;
                                 }).join("");
                                 const footerHintHtml = isFreeRef
-                                    ? `<div style="font-size:6.3px;font-weight:700;color:#94a3b8;padding-top:1px;">🔓 Matchup verdicts, STAY/SWAP plans &amp; unlimited sets in $2 Supporter</div>`
+                                    ? `<div style="font-size:6.3px;font-weight:700;color:#94a3b8;padding-top:1px;">🔓 Full 0S Visual Timeline, CMP Winner &amp; STAY/SWAP unlock in $2 Supporter</div>`
                                     : (isSupporterOnly ? `<div style="font-size:6.3px;font-weight:700;color:#fde68a;padding-top:1px;">🔒 Next-Set Playbook Cue &amp; Custom Coach Note unlock in Legend Pro ($3/$6)</div>` : "");
-                                bodyHtml = `${cueHtml}${customNoteHtml}${remHtml}<div class="pb-lead-rows">${rowsHtml}</div>${footerHintHtml}`;
+                                bodyHtml = `${cueHtml}${customNoteHtml}${remHtml}${rulerHtml}<div class="pb-lead-rows">${rowsHtml}</div>${footerHintHtml}`;
                             }
                         }
                         const pbChanged = setHtmlIfChanged(pbCardEl, hdrHtml + bodyHtml);

@@ -7263,6 +7263,7 @@ class MainActivity : AppCompatActivity() {
     private var metricsV2BackfillJob: kotlinx.coroutines.Job? = null
     private val attemptedMetricsV2BackfillIds = mutableSetOf<String>()
     private var metricsV2BackfillPendingCount: Int = 0
+    private var metricsV2BackfillRescanRequested: Boolean = false
     private var battleLogVisibleLimit: Int = 60
     private val expandedSetAuditIds = mutableSetOf<String>()
     private var knownPendingAiBattleIds: Set<String> = emptySet()
@@ -7655,22 +7656,29 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun scheduleBackgroundMetricsV2Backfill(
-        entries: List<BattleLogEntry>,
+        priorityEntries: List<BattleLogEntry>,
+        allEntries: List<BattleLogEntry>,
         presets: List<TeamPreset>
     ) {
-        val pending = entries.filter {
+        val orderedCandidates = (priorityEntries + allEntries).distinctBy { it.id }
+        val pending = orderedCandidates.filter {
             it.id.isNotBlank() &&
                 it.id !in attemptedMetricsV2BackfillIds &&
-                !OverlayService.isEntryMetricsV2ResolvedStatic(it, presets)
+                !OverlayService.isEntryMetricsV2ResolvedStatic(it, presets, requirePersisted = true)
         }
         if (pending.isEmpty()) {
             metricsV2BackfillPendingCount = 0
             return
         }
-        if (metricsV2BackfillJob?.isActive == true) return
+        if (metricsV2BackfillJob?.isActive == true) {
+            metricsV2BackfillRescanRequested = true
+            return
+        }
+        metricsV2BackfillRescanRequested = false
         metricsV2BackfillPendingCount = pending.size
 
         metricsV2BackfillJob = lifecycleScope.launch(Dispatchers.Default) {
+            var anyLogPersisted = false
             try {
                 val aiTimelineByBattleId = try {
                     loadAiTrainingLogs().associate { it.battleId to it.timelineEvents }
@@ -7697,10 +7705,14 @@ class MainActivity : AppCompatActivity() {
                     withContext(Dispatchers.Main) {
                         attemptedMetricsV2BackfillIds.addAll(chunkAttemptedIds)
                         if (upgraded.isNotEmpty()) {
+                            val nowUpdMs = System.currentTimeMillis()
+                            var chunkMutated = false
                             val updatedLogs = loadBattleLogs().map { log ->
                                 val q = upgraded[log.id]
-                                if (q != null && (log.quality?.schemaVer ?: 0) < 2) {
+                                if (q != null && (log.quality?.schemaVer ?: 0) < QUALITY_SCHEMA_VER_KT) {
+                                    chunkMutated = true
                                     log.copy(
+                                        updatedAt = maxOf(log.updatedAt, nowUpdMs),
                                         bmfScore = q.pPre,
                                         execWae = q.execWae,
                                         badges = q.badges.ifEmpty { listOf(q.badgeLabel) },
@@ -7712,7 +7724,10 @@ class MainActivity : AppCompatActivity() {
                                     log
                                 }
                             }
-                            saveBattleLogs(updatedLogs)
+                            if (chunkMutated) {
+                                saveBattleLogs(updatedLogs)
+                                anyLogPersisted = true
+                            }
                         }
                         metricsV2BackfillPendingCount = (metricsV2BackfillPendingCount - chunk.size).coerceAtLeast(0)
                         if (currentActivePage == "battle_log" && !isFinishing && !isDestroyed) {
@@ -7720,10 +7735,25 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                 }
+                if (anyLogPersisted && ::prefs.isInitialized) {
+                    withContext(Dispatchers.IO) {
+                        try {
+                            OverlayService.syncWithCloudflareVaultBlocking(prefs, gson)
+                        } catch (_: Exception) {}
+                    }
+                }
             } catch (_: Exception) {
             } finally {
                 withContext(Dispatchers.Main) {
                     metricsV2BackfillPendingCount = 0
+                    if (metricsV2BackfillRescanRequested && !isFinishing && !isDestroyed) {
+                        metricsV2BackfillRescanRequested = false
+                        val latestLogs = loadBattleLogs()
+                        val latestPresets = loadPresets()
+                        scheduleBackgroundMetricsV2Backfill(latestLogs, latestLogs, latestPresets)
+                    } else {
+                        metricsV2BackfillRescanRequested = false
+                    }
                 }
             }
         }
@@ -8025,19 +8055,22 @@ class MainActivity : AppCompatActivity() {
 
                 var didMutate = false
                 val migrated = parsed.map { entry ->
+                    val firstOpp = entry.opponents.getOrNull(0)?.trim().orEmpty()
                     val firstSwap = entry.opponents.getOrNull(1)?.trim().orEmpty()
-                    val isMissingFirstSwap = firstSwap.isEmpty()
+                    val hasValidLead = firstOpp.isNotEmpty() &&
+                        !firstOpp.equals("Unknown", ignoreCase = true) &&
+                        !firstOpp.equals("Waiting...", ignoreCase = true) &&
+                        !firstOpp.equals("No opponents recorded", ignoreCase = true)
+                    val isTooShortOneMon = firstSwap.isEmpty() && entry.battleDurationSec != null && entry.battleDurationSec < 15.0
+                    val isUnrankable = !hasValidLead || isTooShortOneMon
 
-                    val alreadyValidUnranked =
-                        phase3Migrated && isMissingFirstSwap && entry.qualityEvaluated && entry.quality == null && entry.bmfScore == null && entry.execWae == null
-                    val alreadyValidRanked =
-                        phase3Migrated && !isMissingFirstSwap && entry.quality != null && entry.bmfScore != null && entry.execWae != null
-
-                    if (alreadyValidUnranked || alreadyValidRanked) {
-                        entry
-                    } else {
-                        didMutate = true
-                        if (isMissingFirstSwap) {
+                    if (isUnrankable) {
+                        val alreadyValidUnranked =
+                            phase3Migrated && entry.qualityEvaluated && entry.quality == null && entry.bmfScore == null && entry.execWae == null
+                        if (alreadyValidUnranked) {
+                            entry
+                        } else {
+                            didMutate = true
                             entry.copy(
                                 bmfScore = null,
                                 execWae = null,
@@ -8046,7 +8079,15 @@ class MainActivity : AppCompatActivity() {
                                 quality = null,
                                 qualityEvaluated = true
                             )
+                        }
+                    } else {
+                        val alreadyHasRankOrDeferred =
+                            (entry.quality?.schemaVer ?: 0) >= QUALITY_SCHEMA_VER_KT ||
+                                (phase3Migrated && (entry.quality != null || firstSwap.isEmpty()))
+                        if (alreadyHasRankOrDeferred) {
+                            entry
                         } else {
+                            didMutate = true
                             val computed = resolveEntryQuality(entry, presets, forceRecalculate = true, aiTimelineByBattleId = aiTimelineByBattleId)
                             entry.copy(
                                 bmfScore = computed?.pPre,
@@ -8933,7 +8974,7 @@ class MainActivity : AppCompatActivity() {
         val startOfMonthMs = monthCal.timeInMillis
         cal.add(java.util.Calendar.DAY_OF_YEAR, -1)
         val startOfYesterdayMs = cal.timeInMillis
-        val sevenDaysAgoMs = startOfTodayMs - 6L * 86400000L
+        val sevenDaysAgoMs = nowMs - 7L * 86_400_000L
         val thirtyDaysAgoMs = nowMs - 30L * 86_400_000L
 
         val selectedFilterPreset = if (teamFilter.startsWith("ID:")) {
@@ -10396,7 +10437,7 @@ class MainActivity : AppCompatActivity() {
         val effReplayTier = OverlayService.getEffectiveReplayTierStatic(prefs)
         if (isEloSubtab) {
             renderEloTiltDashboard(filtered, presets, effReplayTier, activeTheme, qualityById)
-            scheduleBackgroundMetricsV2Backfill(filtered, presets)
+            scheduleBackgroundMetricsV2Backfill(filtered, allLogs, presets)
             return
         }
 
@@ -10404,7 +10445,7 @@ class MainActivity : AppCompatActivity() {
         val density = resources.displayMetrics.density
         if (metricsV2BackfillPendingCount > 0) {
             val statusBanner = TextView(this).apply {
-                text = "⏳ Upgrading $metricsV2BackfillPendingCount battle(s) to 3v3 Sim BMF v2 in background..."
+                text = "⏳ Upgrading $metricsV2BackfillPendingCount battle(s) to 3v3 Sim BMF v$QUALITY_SCHEMA_VER_KT in background..."
                 setTextColor(0xFF38BDF8.toInt())
                 textSize = 10.5f
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
@@ -11518,7 +11559,7 @@ class MainActivity : AppCompatActivity() {
         }
         applyCurrentAppThemeToSubtree(battleLogContainer)
         scheduleBackgroundCoachAuditBackfill(filtered, presetSlotsLookup)
-        scheduleBackgroundMetricsV2Backfill(filtered, presets)
+        scheduleBackgroundMetricsV2Backfill(filtered, allLogs, presets)
     }
 
     private fun showProAnalyticsGateDialog(title: String, message: String) {
@@ -11622,7 +11663,7 @@ class MainActivity : AppCompatActivity() {
         if (metricsV2BackfillPendingCount > 0) {
             val statusCard = makeCard(infoCol)
             statusCard.addView(TextView(this).apply {
-                text = "⏳ Upgrading $metricsV2BackfillPendingCount battle(s) to 3v3 Sim BMF v2 in background..."
+                text = "⏳ Upgrading $metricsV2BackfillPendingCount battle(s) to 3v3 Sim BMF v$QUALITY_SCHEMA_VER_KT in background..."
                 setTextColor(infoCol)
                 textSize = 10.5f
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
@@ -17911,8 +17952,8 @@ class MainActivity : AppCompatActivity() {
                         if (builtMatches.size == 1) {
                             IvMatrixEngine.builtPokemonToSlot(builtMatches[0])
                         } else {
-                            val resolved = OverlayService.resolveRecommendedMovesForSpecies(slot.name, targetLg)
-                            val scaled = if (resolved != null) OverlayService.computeEffectiveCombatStats(resolved, targetLg) else null
+                            val scaled = OverlayService.resolveRecommendedMovesForSpecies(slot.name, targetLg)
+                            val resolved = scaled
                             val defIvs = OverlayService.formatDefaultIvsForLeague(resolved, targetLg)
                             slot.copy(
                                 cp = scaled?.defaultCp ?: slot.cp,
@@ -17962,8 +18003,8 @@ class MainActivity : AppCompatActivity() {
                                     if (builtMatches.size == 1) {
                                         IvMatrixEngine.builtPokemonToSlot(builtMatches[0])
                                     } else {
-                                        val resolved = OverlayService.resolveRecommendedMovesForSpecies(slot.name, targetShow6Lg)
-                                        val scaled = if (resolved != null) OverlayService.computeEffectiveCombatStats(resolved, targetShow6Lg) else null
+                                        val scaled = OverlayService.resolveRecommendedMovesForSpecies(slot.name, targetShow6Lg)
+                                        val resolved = scaled
                                         val defIvs = OverlayService.formatDefaultIvsForLeague(resolved, targetShow6Lg)
                                         slot.copy(
                                             cp = scaled?.defaultCp ?: slot.cp,
@@ -19062,11 +19103,14 @@ class MainActivity : AppCompatActivity() {
                 val rawName = sv.nameEdit.text?.toString()?.trim().orEmpty().ifEmpty { existingRoster.pokemon.getOrElse(idx) { "Azumarill" } }
                 val ivStr = sv.ivCtrl.getIvsString()
                 val isBb = sv.ivCtrl.isBestBuddy
-                val resolved = OverlayService.resolveRecommendedMovesForSpecies(rawName, lg)
                 val typedCp = sv.cpEdit.text?.toString()?.trim()?.toIntOrNull()
-                val scaled = if (resolved != null) {
-                    OverlayService.computeEffectiveCombatStats(resolved, lg, customCp = typedCp, customIvs = ivStr, isBestBuddy = isBb)
-                } else null
+                val scaled = OverlayService.resolveRecommendedMovesForSpecies(
+                    rawName,
+                    lg,
+                    customCp = typedCp,
+                    customIvs = ivStr,
+                    isBestBuddy = isBb
+                )
                 OverlayService.TeamMember(
                     name = rawName,
                     cp = typedCp ?: scaled?.defaultCp ?: 1500,
@@ -19088,11 +19132,14 @@ class MainActivity : AppCompatActivity() {
                 if (rawName.isEmpty()) return@mapIndexedNotNull null
                 val ivStr = sv.ivCtrl.getIvsString()
                 val isBb = sv.ivCtrl.isBestBuddy
-                val resolved = OverlayService.resolveRecommendedMovesForSpecies(rawName, resolvedLg)
                 val cpFromBox = sv.cpEdit.text?.toString()?.trim()?.toIntOrNull()
-                val scaled = if (resolved != null) {
-                    OverlayService.computeEffectiveCombatStats(resolved, resolvedLg, customCp = cpFromBox, customIvs = ivStr, isBestBuddy = isBb)
-                } else null
+                val scaled = OverlayService.resolveRecommendedMovesForSpecies(
+                    rawName,
+                    resolvedLg,
+                    customCp = cpFromBox,
+                    customIvs = ivStr,
+                    isBestBuddy = isBb
+                )
                 PokemonSlot(
                     name = rawName,
                     cp = cpFromBox ?: scaled?.defaultCp ?: 1500,
@@ -19123,15 +19170,13 @@ class MainActivity : AppCompatActivity() {
                 ?: if (resolved != null) OverlayService.formatDefaultIvsForLeague(resolved, existingRoster.league) else ""
             val initBb = initSavedSlot?.isBestBuddy ?: singleBuilt?.isBestBuddy ?: false
             val initBuiltId = initSavedSlot?.builtPokemonId ?: singleBuilt?.id
-            val scaled = if (resolved != null) {
-                OverlayService.computeEffectiveCombatStats(
-                    resolved,
-                    existingRoster.league,
-                    customCp = initSavedSlot?.cp ?: singleBuilt?.cp,
-                    customIvs = initIvs.ifBlank { null },
-                    isBestBuddy = initBb
-                )
-            } else null
+            val scaled = OverlayService.resolveRecommendedMovesForSpecies(
+                initName,
+                existingRoster.league,
+                customCp = initSavedSlot?.cp ?: singleBuilt?.cp,
+                customIvs = initIvs.ifBlank { null },
+                isBestBuddy = initBb
+            )
             val initCpVal = initSavedSlot?.cp?.takeIf { it > 0 } ?: singleBuilt?.cp ?: scaled?.defaultCp ?: 1500
             val initFast = initSavedSlot?.fastMove?.takeIf { it.isNotBlank() }
                 ?: singleBuilt?.fastMove?.takeIf { it.isNotBlank() }
@@ -19548,8 +19593,8 @@ class MainActivity : AppCompatActivity() {
                     buildCurrentPokemonSlots(currentLeagueProvider()).map { s ->
                         val builtM = if (!currentIsOpponent) IvMatrixEngine.findMatchingBuiltPokemon(rosterNow, s.name, targetLg) else emptyList()
                         if (builtM.size == 1) IvMatrixEngine.builtPokemonToSlot(builtM[0]) else {
-                            val resM = OverlayService.resolveRecommendedMovesForSpecies(s.name, targetLg)
-                            val scM = if (resM != null) OverlayService.computeEffectiveCombatStats(resM, targetLg) else null
+                            val scM = OverlayService.resolveRecommendedMovesForSpecies(s.name, targetLg)
+                            val resM = scM
                             s.copy(
                                 cp = scM?.defaultCp ?: s.cp,
                                 ivs = OverlayService.formatDefaultIvsForLeague(resM, targetLg),
@@ -19602,8 +19647,8 @@ class MainActivity : AppCompatActivity() {
                 val sameCap = OverlayService.getLeagueCpCapStatic(targetLg) == OverlayService.getLeagueCpCapStatic(currentLeagueProvider())
                 val clonedSlots = if (sameCap) buildCurrentPokemonSlots(targetLg) else {
                     buildCurrentPokemonSlots(currentLeagueProvider()).map { s ->
-                        val resM = OverlayService.resolveRecommendedMovesForSpecies(s.name, targetLg)
-                        val scM = if (resM != null) OverlayService.computeEffectiveCombatStats(resM, targetLg) else null
+                        val scM = OverlayService.resolveRecommendedMovesForSpecies(s.name, targetLg)
+                        val resM = scM
                         s.copy(
                             cp = scM?.defaultCp ?: s.cp,
                             ivs = OverlayService.formatDefaultIvsForLeague(resM, targetLg),
@@ -19660,8 +19705,8 @@ class MainActivity : AppCompatActivity() {
                         if (builtMatches.size == 1) {
                             IvMatrixEngine.builtPokemonToSlot(builtMatches[0])
                         } else {
-                            val resolved = OverlayService.resolveRecommendedMovesForSpecies(monName, selectedTargetLg)
-                            val scaled = if (resolved != null) OverlayService.computeEffectiveCombatStats(resolved, selectedTargetLg) else null
+                            val scaled = OverlayService.resolveRecommendedMovesForSpecies(monName, selectedTargetLg)
+                            val resolved = scaled
                             PokemonSlot(
                                 name = monName,
                                 cp = scaled?.defaultCp ?: 1500,
@@ -20139,8 +20184,8 @@ class MainActivity : AppCompatActivity() {
                     if (builtMatches.size == 1) {
                         IvMatrixEngine.builtPokemonToSlot(builtMatches[0])
                     } else {
-                        val resolved = OverlayService.resolveRecommendedMovesForSpecies(monName, targetGblLg)
-                        val scaled = if (resolved != null) OverlayService.computeEffectiveCombatStats(resolved, targetGblLg) else null
+                        val scaled = OverlayService.resolveRecommendedMovesForSpecies(monName, targetGblLg)
+                        val resolved = scaled
                         val defIvs = OverlayService.formatDefaultIvsForLeague(resolved, targetGblLg)
                         PokemonSlot(
                             name = monName,
@@ -20867,8 +20912,8 @@ class MainActivity : AppCompatActivity() {
                                 if (builtMatches.size == 1) {
                                     IvMatrixEngine.builtPokemonToSlot(builtMatches[0])
                                 } else {
-                                    val resolved = OverlayService.resolveRecommendedMovesForSpecies(monName, lg)
-                                    val scaled = if (resolved != null) OverlayService.computeEffectiveCombatStats(resolved, lg) else null
+                                    val scaled = OverlayService.resolveRecommendedMovesForSpecies(monName, lg)
+                                    val resolved = scaled
                                     val defIvs = OverlayService.formatDefaultIvsForLeague(resolved, lg)
                                     PokemonSlot(
                                         name = monName,
@@ -22169,11 +22214,8 @@ class MainActivity : AppCompatActivity() {
             val finalName = nameEdit.text.toString().trim().ifEmpty { fallbackSlot.name }
             val enteredIvs = ivCtrl.getIvsString().takeIf { it.isNotBlank() }
             val isBb = ivCtrl.isBestBuddy
-            val recMeta = OverlayService.resolveRecommendedMovesForSpecies(finalName, league)
             val enteredCp = cpEdit.text.toString().trim().toIntOrNull()
-            val scaledMeta = recMeta?.let {
-                OverlayService.computeEffectiveCombatStats(it, league, enteredCp, enteredIvs, isBb)
-            }
+            val scaledMeta = OverlayService.resolveRecommendedMovesForSpecies(finalName, league, enteredCp, enteredIvs, isBb)
 
             val finalCp = enteredCp ?: scaledMeta?.defaultCp ?: fallbackSlot.cp
             val finalFast = fastEdit.text.toString().trim().ifEmpty {
@@ -22686,7 +22728,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             val customIvs = ivCtrl.getIvsString().takeIf { it.isNotBlank() }
-            val scaled = OverlayService.computeEffectiveCombatStats(rec, selectedLeague, null, customIvs, ivCtrl.isBestBuddy)
+            val scaled = OverlayService.resolveRecommendedMovesForSpecies(enteredName, selectedLeague, null, customIvs, ivCtrl.isBestBuddy) ?: rec
 
             if (forceOverwrite) {
                 (nameEdit as? AutoCompleteTextView)?.setText(rec.name, false) ?: nameEdit.setText(rec.name)
@@ -23496,8 +23538,8 @@ class MainActivity : AppCompatActivity() {
                         megaFormName = s.megaFormName
                     )
                 } else {
-                    val resolved = OverlayService.resolveRecommendedMovesForSpecies(s.name, targetLg)
-                    val scaled = if (resolved != null) OverlayService.computeEffectiveCombatStats(resolved, targetLg) else null
+                    val scaled = OverlayService.resolveRecommendedMovesForSpecies(s.name, targetLg)
+                    val resolved = scaled
                     val defIvs = OverlayService.formatDefaultIvsForLeague(resolved, targetLg)
                     if (scaled != null) {
                         s.copy(cp = scaled.defaultCp, ivs = defIvs, isBestBuddy = false, builtPokemonId = null)

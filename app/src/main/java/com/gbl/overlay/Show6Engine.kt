@@ -1088,7 +1088,7 @@ internal fun OverlayService.Companion.evaluateShow6Pick3MatchupStatic(
         val name = input?.name?.trim()?.takeIf { it.isNotEmpty() }
             ?: fallbackPool.getOrNull(i)?.name ?: "Clodsire"
         val resolved = resolveRecommendedMovesForSpecies(name, normLeague)
-        val scaled = if (resolved != null) computeEffectiveCombatStats(resolved, normLeague) else null
+        val scaled = resolved
         val defIvs = when {
             isGreat -> scaled?.defaultIvsGl ?: "4/15/14"
             isUltra -> scaled?.defaultIvsUl ?: "4/15/14"

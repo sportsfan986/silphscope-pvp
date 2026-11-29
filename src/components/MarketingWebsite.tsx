@@ -1479,7 +1479,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                       backgroundColor: `rgba(${mkAccent2Rgb}, 0.12)`
                     }}
                   >
-                    v9.62 • Latest Release
+                    v9.65 • Latest Release
                   </span>
                 </div>
                 <p className="text-[11px] hidden sm:block" style={{ color: activeTheme.textSecondaryHex }}>
@@ -1504,7 +1504,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => onLaunchWebApp('presets')}
+                onClick={() => onLaunchWebApp('battle_log')}
                 className="px-3.5 py-1.5 rounded-xl font-extrabold text-xs border border-amber-400/40 bg-amber-500/15 text-amber-300 hover:text-white hover:bg-amber-500/25 transition cursor-pointer flex items-center gap-1.5 shadow"
               >
                 <span>⚔️</span>
@@ -1582,7 +1582,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => onLaunchWebApp('presets')}
+                  onClick={() => onLaunchWebApp('battle_log')}
                   className="px-3 py-1.5 rounded-lg text-amber-300 hover:bg-amber-400/15 border border-amber-400/30 transition cursor-pointer font-black"
                 >
                   ⚔️ Open SilphScope Companion
@@ -1724,7 +1724,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                         Download Android APK
                       </div>
                       <div className="text-[11px] font-medium text-slate-300">
-                        Instant 1-Click Direct Release (v9.62)
+                        Instant 1-Click Direct Release (v9.65)
                       </div>
                     </div>
                   </div>
@@ -1733,7 +1733,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => onLaunchWebApp('presets')}
+                  onClick={() => onLaunchWebApp('battle_log')}
                   className="p-3.5 rounded-2xl font-black text-sm flex items-center justify-between border shadow-xl transition hover:scale-[1.01] cursor-pointer text-left"
                   style={{
                     backgroundColor: 'var(--mk-card)',
@@ -2424,11 +2424,11 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                   style={{ backgroundColor: 'var(--mk-accent)', color: 'var(--mk-cta-text)' }}
                 >
                   <span>📱</span>
-                  <span>Download APK (v9.62)</span>
+                  <span>Download APK (v9.65)</span>
                 </a>
                 <button
                   type="button"
-                  onClick={() => onLaunchWebApp('presets')}
+                  onClick={() => onLaunchWebApp('battle_log')}
                   className="px-4 py-2.5 rounded-xl font-black text-xs border border-amber-400/50 text-amber-300 bg-amber-400/10 hover:bg-amber-400/20 transition cursor-pointer"
                 >
                   🌐 Open SilphScope Companion
@@ -2562,7 +2562,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                 <div className="flex flex-wrap gap-2.5 pt-1">
                   <button
                     type="button"
-                    onClick={() => onLaunchWebApp('presets')}
+                    onClick={() => onLaunchWebApp('battle_log')}
                     className="px-4 py-2.5 rounded-xl bg-teal-400 text-slate-950 font-black text-xs cursor-pointer hover:brightness-110 shadow"
                   >
                     ⚔️ Open SilphScope Companion →
@@ -2970,7 +2970,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
             </div>
             <button
               type="button"
-              onClick={() => onLaunchWebApp('presets')}
+              onClick={() => onLaunchWebApp('battle_log')}
               className="px-4 py-2.5 rounded-xl font-black text-xs bg-teal-400 text-slate-950 cursor-pointer shrink-0 shadow-lg"
             >
               ⚔️ Open SilphScope Companion →
@@ -3849,7 +3849,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => onLaunchWebApp('presets')}
+              onClick={() => onLaunchWebApp('battle_log')}
               className="px-4 py-2 rounded-xl bg-amber-400/20 hover:bg-amber-400/30 border border-amber-400/40 text-amber-300 font-black text-xs transition cursor-pointer flex items-center gap-1.5"
             >
               <span>⚔️</span>

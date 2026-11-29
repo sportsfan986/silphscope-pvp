@@ -15156,7 +15156,7 @@ async function computeHmacSha256Hex(secret, payload) {
 }
 
 function renderDownloadLandingPage(origin, releaseInfo, apkDownloadUrl) {
-  const ver = escapeHtml(releaseInfo.versionName || 'v9.62');
+  const ver = escapeHtml(releaseInfo.versionName || 'v9.65');
   const size = escapeHtml(releaseInfo.assetSizeMb || '');
   const directHref = escapeHtml(apkDownloadUrl || '?direct=1');
   const dlWatermarkMap = buildWorkerWatermarkSvgMap();
@@ -15874,6 +15874,34 @@ self.addEventListener('fetch', (e) => {
         }),
       });
     }
+    async function loadR2LatestReleaseManifest(envObj) {
+      if (!envObj || !envObj.REPLAY_BUCKET) return null;
+      try {
+        const obj = await envObj.REPLAY_BUCKET.get('releases/latest.json');
+        if (!obj) return null;
+        const raw = await obj.json();
+        if (!raw || typeof raw !== 'object') return null;
+        const tagRaw = String(raw.tagName || raw.tag_name || '').trim();
+        const verMatch = tagRaw.match(/v?(\d+\.\d+)/i);
+        const tagName = verMatch ? `v${verMatch[1]}` : tagRaw;
+        if (!tagName || !raw.r2Key) return null;
+        return {
+          tagName,
+          versionName: String(raw.versionName || tagName.replace(/^v/i, '')).trim(),
+          versionCode: Number(raw.versionCode) || parseSemanticVersionCode(tagName),
+          releaseTitle: String(raw.releaseTitle || `SilphScope PvP ${tagName}`).trim(),
+          publishedAt: raw.publishedAt || null,
+          r2Key: String(raw.r2Key).trim(),
+          apkFileName: String(raw.apkFileName || `silphscope-pvp-${tagName}.apk`).trim(),
+          apkSize: Number(raw.apkSize) || 0,
+          releaseNotesUrl: String(raw.releaseNotesUrl || 'https://silphscopepvp.com/?view=roadmap').trim(),
+          highlights: Array.isArray(raw.highlights) ? raw.highlights.slice(0, 5) : [],
+        };
+      } catch (_) {
+        return null;
+      }
+    }
+
     if (isGetOrHead && path === '/v1/version/latest') {
       try {
         const pinnedTag = String(env.PINNED_RELEASE_TAG || '').trim();
@@ -15882,68 +15910,91 @@ self.addEventListener('fetch', (e) => {
           : 'https://api.github.com/repos/sportsfan986/silphscope-pvp/releases/latest';
         const ghHeaders = {
           Accept: 'application/vnd.github+json',
-          'User-Agent': 'SilphScope-PvP-Version-Check/9.62',
+          'User-Agent': 'SilphScope-PvP-Version-Check/9.65',
         };
         if (env.GITHUB_PUBLIC_READ_TOKEN) {
           ghHeaders.Authorization = `Bearer ${env.GITHUB_PUBLIC_READ_TOKEN}`;
         }
-        let ghRes = await fetch(
-          ghReleaseApiUrl,
-          {
-            headers: ghHeaders,
-            cf: { cacheTtl: 60, cacheEverything: true },
-          }
-        );
-        if (ghRes.status === 401 && ghHeaders.Authorization) {
-          delete ghHeaders.Authorization;
-          ghRes = await fetch(
+        let ghPayload = null;
+        let ghStatus = 502;
+        try {
+          let ghRes = await fetch(
             ghReleaseApiUrl,
             {
               headers: ghHeaders,
               cf: { cacheTtl: 60, cacheEverything: true },
             }
           );
-        }
-        if (!ghRes.ok) {
+          if (ghRes.status === 401 && ghHeaders.Authorization) {
+            delete ghHeaders.Authorization;
+            ghRes = await fetch(
+              ghReleaseApiUrl,
+              {
+                headers: ghHeaders,
+                cf: { cacheTtl: 60, cacheEverything: true },
+              }
+            );
+          }
+          ghStatus = ghRes.status;
+          if (ghRes.ok) {
+            const release = await ghRes.json();
+            const rawTag = String(release.tag_name || release.name || '').trim();
+            const verMatch = rawTag.match(/v?(\d+\.\d+)/i);
+            const latestVersion = verMatch ? `v${verMatch[1]}` : rawTag;
+            const versionName = latestVersion.replace(/^v/i, '');
+            const versionCode = parseSemanticVersionCode(latestVersion);
+            ghPayload = {
+              ok: true,
+              latestVersion,
+              tagName: latestVersion,
+              tag_name: latestVersion,
+              versionName,
+              versionCode,
+              releaseTitle: String(release.name || latestVersion).trim(),
+              publishedAt: release.published_at || null,
+              releaseNotesUrl: String(
+                release.html_url || 'https://github.com/sportsfan986/silphscope-pvp/releases/latest'
+              ).trim(),
+              highlights: extractReleaseHighlightsFromBody(release.body || '', 5),
+              downloadUrl: 'https://dl.silphscopepvp.com/direct',
+            };
+          }
+        } catch (_) {}
+
+        const r2Rel = await loadR2LatestReleaseManifest(env);
+        const r2MatchesPinned = !pinnedTag || (r2Rel && r2Rel.tagName.toLowerCase() === pinnedTag.toLowerCase());
+        const useR2 = Boolean(
+          r2Rel &&
+            r2MatchesPinned &&
+            (!ghPayload || (Number(r2Rel.versionCode) || 0) >= (Number(ghPayload.versionCode) || 0))
+        );
+
+        const outPayload = useR2
+          ? {
+              ok: true,
+              latestVersion: r2Rel.tagName,
+              tagName: r2Rel.tagName,
+              tag_name: r2Rel.tagName,
+              versionName: r2Rel.versionName,
+              versionCode: r2Rel.versionCode,
+              releaseTitle: r2Rel.releaseTitle,
+              publishedAt: r2Rel.publishedAt,
+              releaseNotesUrl: r2Rel.releaseNotesUrl,
+              highlights: r2Rel.highlights,
+              downloadUrl: 'https://dl.silphscopepvp.com/direct',
+            }
+          : ghPayload;
+
+        if (!outPayload) {
           return jsonResponse(
-            { ok: false, error: `GitHub release lookup failed (${ghRes.status})` },
+            { ok: false, error: `GitHub release lookup failed (${ghStatus})` },
             502,
             request,
             false
           );
         }
-        const release = await ghRes.json();
-        const rawTag = String(release.tag_name || release.name || '').trim();
-        const verMatch = rawTag.match(/v?(\d+\.\d+)/i);
-        const latestVersion = verMatch ? `v${verMatch[1]}` : rawTag;
-        const versionName = latestVersion.replace(/^v/i, '');
-        const versionCode = parseSemanticVersionCode(latestVersion);
-        const releaseTitle = String(release.name || latestVersion).trim();
-        const publishedAt = release.published_at || null;
-        const releaseNotesUrl = String(
-          release.html_url || 'https://github.com/sportsfan986/silphscope-pvp/releases/latest'
-        ).trim();
-        const highlights = extractReleaseHighlightsFromBody(release.body || '', 5);
         return new Response(
-          request.method === 'HEAD'
-            ? null
-            : JSON.stringify(
-                {
-                  ok: true,
-                  latestVersion,
-                  tagName: latestVersion,
-                  tag_name: latestVersion,
-                  versionName,
-                  versionCode,
-                  releaseTitle,
-                  publishedAt,
-                  releaseNotesUrl,
-                  highlights,
-                  downloadUrl: 'https://dl.silphscopepvp.com/direct',
-                },
-                null,
-                2
-              ),
+          request.method === 'HEAD' ? null : JSON.stringify(outPayload, null, 2),
           {
             status: 200,
             headers: buildSecurityHeaders({
@@ -16064,8 +16115,8 @@ self.addEventListener('fetch', (e) => {
         ? `https://github.com/sportsfan986/silphscope-pvp/releases/download/${encodeURIComponent(pinnedTag)}/silphscope-pvp-${encodeURIComponent(pinnedTag)}.apk`
         : 'https://github.com/sportsfan986/silphscope-pvp/releases/latest';
       const releaseInfo = {
-        versionName: 'v9.62',
-        releaseTitle: 'SilphScope PvP v9.62',
+        versionName: 'v9.65',
+        releaseTitle: 'SilphScope PvP v9.65',
         publishedAt: '',
         assetSizeMb: '',
       };
@@ -16073,6 +16124,8 @@ self.addEventListener('fetch', (e) => {
         releaseInfo.versionName = pinnedTag;
         releaseInfo.releaseTitle = `SilphScope PvP ${pinnedTag}`;
       }
+      let ghOk = false;
+      let ghVersionCode = 0;
       try {
         const ghRes = await fetch(
           ghReleaseApiUrl,
@@ -16085,8 +16138,12 @@ self.addEventListener('fetch', (e) => {
           }
         );
         if (ghRes.ok) {
+          ghOk = true;
           const release = await ghRes.json();
-          if (release.tag_name) releaseInfo.versionName = release.tag_name;
+          if (release.tag_name) {
+            releaseInfo.versionName = release.tag_name;
+            ghVersionCode = parseSemanticVersionCode(release.tag_name);
+          }
           if (release.name) releaseInfo.releaseTitle = release.name;
           if (release.published_at) releaseInfo.publishedAt = release.published_at.split('T')[0];
           const apkAsset = (release.assets || []).find(
@@ -16103,6 +16160,23 @@ self.addEventListener('fetch', (e) => {
         }
       } catch (_) {}
 
+      const r2Rel = await loadR2LatestReleaseManifest(env);
+      const r2MatchesPinned = !pinnedTag || (r2Rel && r2Rel.tagName.toLowerCase() === pinnedTag.toLowerCase());
+      const useR2 = Boolean(
+        r2Rel &&
+          r2Rel.r2Key &&
+          r2MatchesPinned &&
+          (!ghOk || (Number(r2Rel.versionCode) || 0) >= ghVersionCode)
+      );
+      if (useR2) {
+        releaseInfo.versionName = r2Rel.tagName || `v${r2Rel.versionName}`;
+        releaseInfo.releaseTitle = r2Rel.releaseTitle || `SilphScope PvP ${releaseInfo.versionName}`;
+        if (r2Rel.publishedAt) releaseInfo.publishedAt = String(r2Rel.publishedAt).split('T')[0];
+        if (r2Rel.apkSize > 0) {
+          releaseInfo.assetSizeMb = (r2Rel.apkSize / (1024 * 1024)).toFixed(1) + ' MB';
+        }
+      }
+
       const isDirectDownload =
         url.searchParams.get('direct') === '1' ||
         url.searchParams.get('direct') === 'true' ||
@@ -16112,6 +16186,25 @@ self.addEventListener('fetch', (e) => {
         path.endsWith('.apk');
 
       if (isDirectDownload) {
+        if (useR2 && env.REPLAY_BUCKET) {
+          const r2Obj =
+            request.method === 'HEAD'
+              ? await env.REPLAY_BUCKET.head(r2Rel.r2Key)
+              : await env.REPLAY_BUCKET.get(r2Rel.r2Key);
+          if (r2Obj) {
+            const dlHeaders = {
+              'Content-Type': 'application/vnd.android.package-archive',
+              'Content-Disposition': `attachment; filename="${r2Rel.apkFileName}"`,
+              'Content-Length': String(r2Obj.size),
+              'Cache-Control': 'public, max-age=300',
+            };
+            if (r2Obj.httpEtag) dlHeaders.ETag = r2Obj.httpEtag;
+            return new Response(request.method === 'HEAD' ? null : r2Obj.body, {
+              status: 200,
+              headers: buildSecurityHeaders(dlHeaders),
+            });
+          }
+        }
         return new Response(null, {
           status: 302,
           headers: buildSecurityHeaders({
@@ -16264,18 +16357,19 @@ self.addEventListener('fetch', (e) => {
         cleanRelPath === '/compare' ||
         cleanRelPath === '/app' ||
         cleanRelPath.endsWith('.html');
-      const targetGhUrl =
+      const webOrigin = String(env.WEB_ORIGIN || 'https://silphscope-pvp.pages.dev').replace(/\/+$/, '');
+      const targetWebUrl =
         cleanRelPath === '/' ||
         cleanRelPath === '/home' ||
         cleanRelPath === '/vault' ||
         cleanRelPath === '/guide' ||
         cleanRelPath === '/compare' ||
         cleanRelPath === '/app'
-          ? 'https://sportsfan986.github.io/silphscope-pvp/index.html'
-          : `https://sportsfan986.github.io/silphscope-pvp${cleanRelPath}`;
-      const ghResp = await fetch(targetGhUrl, {
+          ? `${webOrigin}/index.html`
+          : `${webOrigin}${cleanRelPath}`;
+      const ghResp = await fetch(targetWebUrl, {
         headers: {
-          'User-Agent': 'SilphScope-Edge-Proxy/7.13',
+          'User-Agent': 'SilphScope-Edge-Proxy/9.62',
           Accept: request.headers.get('Accept') || '*/*',
         },
         cf: { cacheTtl: cleanRelPath.startsWith('/assets/') ? 86400 : 60, cacheEverything: true },

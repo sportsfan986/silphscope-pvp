@@ -312,19 +312,24 @@ export default function App() {
     return 'home';
   });
 
-  // Navigation tabs (Teams default • Battle Log • Meta • IV Lab • Math Validator • Help)
+  // Navigation tabs (Battle Log default • Teams • Meta • IV Lab • Math Validator • Help)
   const [activeTab, setActiveTab] = useState<CompanionTabId>(() => {
     try {
       const params = new URLSearchParams(window.location.search);
       const view = (params.get('view') || '').toLowerCase();
-      if (view === 'logs' || view === 'battle_log') return 'battle_log';
+      if (view === 'teams' || view === 'presets') return 'presets';
       if (view === 'meta') return 'meta';
       if (view === 'iv_lab') return 'iv_lab';
       if (view === 'math' || view === 'math_validator') return 'math_validator';
       if (view === 'help') return 'help';
     } catch {}
-    return 'presets';
+    return 'battle_log';
   });
+  const activeTabRef = useRef<CompanionTabId>(activeTab);
+  useEffect(() => {
+    activeTabRef.current = activeTab;
+  }, [activeTab]);
+  const [pvpokeSyncEpoch, setPvpokeSyncEpoch] = useState<number>(0);
 
   const [isAccountDrawerOpen, setIsAccountDrawerOpen] = useState<boolean>(() => {
     try {
@@ -354,12 +359,12 @@ export default function App() {
           view === 'math' || view === 'math_validator' || view === 'help' || view === 'settings'
         ) {
           setSiteView('app');
-          if (view === 'logs' || view === 'battle_log') setActiveTab('battle_log');
+          if (view === 'teams' || view === 'presets') setActiveTab('presets');
           else if (view === 'meta') setActiveTab('meta');
           else if (view === 'iv_lab') setActiveTab('iv_lab');
           else if (view === 'math' || view === 'math_validator') setActiveTab('math_validator');
           else if (view === 'help') setActiveTab('help');
-          else setActiveTab('presets');
+          else setActiveTab('battle_log');
           if (view === 'settings') setIsAccountDrawerOpen(true);
         } else {
           setSiteView('marketing');
@@ -4083,9 +4088,9 @@ export default function App() {
     return updated;
   };
 
-  // Ensure all presets have current-season blended Lead/Machine/Swap BR & ABB/ABC metrics on load or when season battle logs update
+  // Ensure all presets have current-season blended Lead/Machine/Swap BR & ABB/ABC metrics when viewing Teams
   useEffect(() => {
-    if (siteView === 'marketing') return;
+    if (siteView === 'marketing' || activeTab !== 'presets') return;
     const timer = setTimeout(() => {
       setPresets((prev) =>
         recalculateAllPresetsMetrics(
@@ -4097,7 +4102,7 @@ export default function App() {
       );
     }, 60);
     return () => clearTimeout(timer);
-  }, [siteView, appCombatMode, battleLogs.length, activeSeasonBounds.startMs, activeSeasonBounds.endMs]);
+  }, [siteView, activeTab, appCombatMode, battleLogs.length, activeSeasonBounds.startMs, activeSeasonBounds.endMs, pvpokeSyncEpoch]);
 
   const handleReparseAllCompletedBattles = (silent: boolean = false) => {
     const aiTimelineMap = new Map<string, BattleTimelineEvent[]>();
@@ -4206,44 +4211,62 @@ export default function App() {
       .catch(() => {});
   }, []);
 
-  // Auto-sync PvPoke gamemaster.json + selected league rankings JSONs on startup
+  // Auto-sync PvPoke gamemaster.json + selected league rankings JSONs on startup (deferred & browser-cached)
   useEffect(() => {
     let mounted = true;
-    syncPvPokeDataAndRankings()
-      .then((res) => {
-        if (!mounted) return;
-        const tel = getPvPokeDatabaseTelemetry();
-        setDbTelemetry(tel);
-        const totalRanked = tel.selectedLeagues.reduce((sum, item) => sum + item.count, 0);
-        const nowStr = new Date().toLocaleString('en-US', {
-          month: 'short',
-          day: 'numeric',
-          year: 'numeric',
-          hour: 'numeric',
-          minute: '2-digit'
-        });
-        if (totalRanked > 0) {
-          setLastSyncedAt(nowStr);
-          try {
-            localStorage.setItem('gbl_last_sync_timestamp', nowStr);
-          } catch {}
-          const summaryStr = tel.selectedLeagues.map((l) => `${l.shortLabel}: ${l.count}`).join(' • ');
-          setPvPokeSyncStatus(
-            `Last Updated: ${nowStr} • GameMaster: ${res.syncedCount} Pokémon • ${summaryStr}`
-          );
-          setPresets((prev) =>
-            recalculateAllPresetsMetrics(
-              prev,
-              battleLogs,
-              activeSeasonBounds.startMs,
-              activeSeasonBounds.endMs
-            )
-          );
-        }
-      })
-      .catch(() => {});
+    const runStartupSync = () => {
+      if (!mounted) return;
+      syncPvPokeDataAndRankings({ forceRefresh: false })
+        .then((res) => {
+          if (!mounted) return;
+          const tel = getPvPokeDatabaseTelemetry();
+          setDbTelemetry(tel);
+          setPvpokeSyncEpoch((n) => n + 1);
+          const totalRanked = tel.selectedLeagues.reduce((sum, item) => sum + item.count, 0);
+          const nowStr = new Date().toLocaleString('en-US', {
+            month: 'short',
+            day: 'numeric',
+            year: 'numeric',
+            hour: 'numeric',
+            minute: '2-digit'
+          });
+          if (totalRanked > 0) {
+            setLastSyncedAt(nowStr);
+            try {
+              localStorage.setItem('gbl_last_sync_timestamp', nowStr);
+            } catch {}
+            const summaryStr = tel.selectedLeagues.map((l) => `${l.shortLabel}: ${l.count}`).join(' • ');
+            const cacheSuffix = res.fromCache ? ' • Cached' : '';
+            setPvPokeSyncStatus(
+              `Last Updated: ${nowStr} • GameMaster: ${res.syncedCount} Pokémon • ${summaryStr}${cacheSuffix}`
+            );
+            if (activeTabRef.current === 'presets') {
+              setPresets((prev) =>
+                recalculateAllPresetsMetrics(
+                  prev,
+                  battleLogs,
+                  activeSeasonBounds.startMs,
+                  activeSeasonBounds.endMs
+                )
+              );
+            }
+          }
+        })
+        .catch(() => {});
+    };
+
+    const winAny = typeof window !== 'undefined' ? (window as any) : null;
+    if (winAny && typeof winAny.requestIdleCallback === 'function') {
+      const idleId = winAny.requestIdleCallback(runStartupSync, { timeout: 1500 });
+      return () => {
+        mounted = false;
+        if (typeof winAny.cancelIdleCallback === 'function') winAny.cancelIdleCallback(idleId);
+      };
+    }
+    const timerId = setTimeout(runStartupSync, 350);
     return () => {
       mounted = false;
+      clearTimeout(timerId);
     };
   }, []);
 
@@ -4251,9 +4274,10 @@ export default function App() {
     setIsSyncingPvPoke(true);
     setPvPokeSyncStatus('Syncing gamemaster + selected league rankings...');
     try {
-      const res = await syncPvPokeDataAndRankings();
+      const res = await syncPvPokeDataAndRankings({ forceRefresh: true });
       const tel = getPvPokeDatabaseTelemetry();
       setDbTelemetry(tel);
+      setPvpokeSyncEpoch((n) => n + 1);
       const totalRanked = tel.selectedLeagues.reduce((sum, item) => sum + item.count, 0);
       const nowStr = new Date().toLocaleString('en-US', {
         month: 'short',
@@ -6024,16 +6048,17 @@ export default function App() {
               } catch {}
             }}
             onLaunchWebApp={(initialTab) => {
-              if (initialTab) setActiveTab(initialTab);
+              const targetTab: CompanionTabId = initialTab || 'battle_log';
+              setActiveTab(targetTab);
               setSiteView('app');
               try {
                 window.scrollTo({ top: 0, behavior: 'smooth' });
                 const slug =
-                  initialTab === 'battle_log'
+                  targetTab === 'battle_log'
                     ? 'logs'
-                    : initialTab === 'presets'
+                    : targetTab === 'presets'
                     ? 'teams'
-                    : initialTab || 'teams';
+                    : targetTab;
                 window.history.pushState({}, '', `/?view=${slug}`);
               } catch {}
             }}
@@ -11379,7 +11404,7 @@ export default function App() {
                   : rangeCode === 'CURRENT_SEASON'
                   ? e.timestampMs >= currentSeason.startMs && e.timestampMs <= currentSeason.endMs
                   : rangeCode === 'PREVIOUS_SEASON'
-                  ? e.timestampMs >= prevSeason.startMs && e.timestampMs <= prevSeason.endMs
+                  ? e.timestampMs >= prevSeason.startMs && e.timestampMs < currentSeason.startMs
                   : true;
               return leagueOk && teamOk && timeOk;
             });
@@ -12389,7 +12414,8 @@ export default function App() {
                 const negLogs = filteredLogs.filter(
                   (l) =>
                     l.leadMatchup === 'NEGATIVE' ||
-                    (l.leadMatchup !== 'FAVORABLE' && (l as any).firstSwapActor === 'user')
+                    (l.leadMatchup !== 'FAVORABLE' &&
+                      String((l as any).firstSwapActor || '').toUpperCase() === 'USER')
                 );
                 const negWins = negLogs.filter((l) => l.result === 'WIN').length;
                 const negLosses = negLogs.filter((l) => l.result === 'LOSS').length;
@@ -12410,12 +12436,15 @@ export default function App() {
                 for (const entry of negLogs) {
                   if (entry.result !== 'WIN' && entry.result !== 'LOSS') continue;
                   const evs: any[] = (entry as any).timelineEvents || [];
-                  const firstUserSwitch = evs.find(
-                    (ev) =>
-                      String(ev.type || '').toUpperCase() === 'SWITCH' &&
+                  const firstUserSwitch = evs.find((ev) => {
+                    const evType = String(ev.type || '').toUpperCase();
+                    return (
+                      (evType === 'SWAP' || evType === 'SWITCH') &&
                       String(ev.actor || '').toLowerCase() === 'user'
-                  );
+                    );
+                  });
                   const swapMon =
+                    firstUserSwitch?.pokemonIn ||
                     firstUserSwitch?.pokemonEntering ||
                     firstUserSwitch?.activePokemon ||
                     entry.userPokemon?.[1] ||
@@ -16055,7 +16084,7 @@ export default function App() {
           color: activeTheme.textSecondaryHex
         }}
       >
-        SilphScope PvP v9.62 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
+        SilphScope PvP v9.65 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
       </footer>
         </>
       )}

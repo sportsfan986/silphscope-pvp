@@ -28,8 +28,9 @@ database_name = "silphscope-sync-db"
 database_id = "6588eb30-92b3-41d8-bc42-107b7ccfa305"
 
 [vars]
-WORKER_VERSION = "9.62.0"
+WORKER_VERSION = "9.65.0"
 PINNED_RELEASE_TAG = ""
+WEB_ORIGIN = "https://silphscope-pvp.pages.dev"
 TELEGRAM_NOTIFY_TELEMETRY_BATCHES = "false"
 TELEGRAM_NOTIFY_ONLY_MANUAL_DVR = "true"
 GLOBAL_MAX_R2_STORAGE_GB = "9.0"

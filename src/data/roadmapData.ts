@@ -23,9 +23,48 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v9.65',
+    codename: 'Full-Vault BMF v3 Sync Completion, Log Viewer Default & PvPoke Browser Caching',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Ensures every battle record persists and syncs BMF v3 to D1 by bypassing RAM-only cache short-circuits during Android backfill, fixes Web Lead Lost Recovery & Safe-Swap MVP case-sensitivity parity, defaults the Web Companion to the Battle Log Viewer, and caches PvPoke gamemaster/rankings JSONs for 12h via the Browser Cache API with non-blocking ingestion.',
+    icon: '⚡',
+    accentColor: '#38BDF8',
+    highlights: [
+      'Full-Vault BMF v3 Persistence (`MainActivity.kt`, `TeamAndMetaEngine.kt`): Adds `requirePersisted = true` during background backfill so RAM cache hits never suppress disk persistence or D1 upload.',
+      'Web Log Viewer Default & Parity (`App.tsx`, `CompanionShell.tsx`, `MarketingWebsite.tsx`): Opens Companion directly into Battle Logs (`battle_log`) and fixes `firstSwapActor` uppercase + `SWAP`/`SWITCH` parity.',
+      '12h PvPoke Browser Cache & Zero-Hang Startup (`pokemonDb.ts`, `App.tsx`): Caches all 8 PvPoke endpoints in `CacheStorage`, replaces the O(N²) lookup with O(N) Map indexing, and defers preset sim recalcs to the Teams tab.'
+    ]
+  },
+  {
+    version: 'v9.64',
+    codename: 'Fix Android Double Stat Scaling & BMF v3 Full-Vault Re-Backfill',
+    date: 'Nov 2026',
+    summary: 'Eliminates the double computeEffectiveCombatStats pass in Android TempoTurnSimEngine.packCombatantForLeague and team/build helpers so non-reference IV spreads match Web 1:1, and bumps BMF quality schemaVer from 2 to 3 across Android and Web to trigger a clean full-vault re-backfill and D1 sync.',
+    icon: '🎯',
+    accentColor: '#38BDF8',
+    highlights: [
+      'Double Stat-Scaling Fix (TempoTurnSimEngine.kt, TempoSynthesisEngine.kt, PokemonDatabase.kt, Show6Engine.kt, TeamAndMetaEngine.kt, MainActivity.kt): Uses single-pass resolveRecommendedMovesForSpecies scaling instead of re-applying IV/CP deltas on already-scaled PokemonMeta.',
+      'BMF Quality Schema v3 Re-Backfill (TeamAndMetaEngine.kt, OverlayService.kt, MainActivity.kt, battleQuality.ts): Bumps QUALITY_SCHEMA_VER to 3 so Android automatically re-grades all battles and pushes corrected Luck/WAE scores to D1.',
+      'Parity Regression Suite (OverlayFixesUnitTest.kt, TempoGoldenParityTest.kt, run-tempo-parity-tests.mjs): Locks in single-scaled stat & UL/ML battle quality parity.'
+    ]
+  },
+  {
+    version: 'v9.63',
+    codename: 'Web & Android WAE/Luck 1:1 Parity, Full-Vault BMF v2 Backfill, Cloudflare Pages & R2 APK Hosting',
+    date: 'Nov 2026',
+    summary: 'Brings Web Companion and Android Battle Log Luck/WAE into 1:1 parity by backfilling the entire Android vault to 3v3-Sim BMF v2 and syncing upgraded records to D1, preserving >=15s 1-Pokémon concedes, aligning rolling 7-day (WEEK) and Previous Season bounds, and hosting silphscopepvp.com + APK releases natively on Cloudflare Pages & R2.',
+    icon: '⚖️',
+    accentColor: '#38BDF8',
+    highlights: [
+      'Full-Vault BMF v2 Backfill & D1 Sync Parity (MainActivity.kt, TeamAndMetaEngine.kt): Prioritizes active filters, backfills the entire vault, bumps updatedAt, auto-syncs to D1, and aligns calculateAggregateWAEStatic to execWae.',
+      '1-Pokémon Concede Preservation & Filter Parity (MainActivity.kt, App.tsx): Stops startup migration from wiping >=15s 1-mon concedes (weight = 0.50), aligns WEEK to rolling 168h, and aligns PREVIOUS_SEASON bounds.',
+      'Cloudflare Pages & R2 APK Releases (worker.mjs, wrangler.toml): Serves silphscopepvp.com via Cloudflare Pages and streams signed APK releases + /v1/version/latest from R2.'
+    ]
+  },
+  {
     version: 'v9.62',
     codename: 'Untracked Team Post-Processing, Shadow Prior & Adherence Fixes, Coach Calibration & Worker Crypto Hardening',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Prevents wrong-team "Go, <X>!" player-banner pollution and post-processes mismatched logs into "Untracked Team" with CP-inferred league and observed/best-guess movesets, removes the ML Mewtwo Shadow prior alongside 15-frame purple-confounder PRIOR auto-clear, excludes pacing/forced-faint calls from adherence scoring, hardens battle-end KO move attribution, syncs coach_v1_20261128_238b defaults, and ships Cloudflare Worker 600k-iteration PBKDF2 + dedicated HMAC key + strict Range/CORS security hardening.',
     icon: '🛠️',

@@ -434,4 +434,247 @@ class OverlayFixesUnitTest {
         assertEquals(4683, override.slots[2].cp)
         assertEquals("Spacial Rend", override.slots[2].chargedMove1)
     }
+
+    @Test
+    fun testOneMonConcedeMetricsV2ResolutionAndWeightedAggregateWae() {
+        val q35 = OverlayService.calculateBattleQuality(
+            myTeam = listOf("Ho-Oh", "Lugia", "Dialga (Origin)"),
+            oppTeam = listOf("Palkia (Origin)"),
+            league = "MASTER LEAGUE",
+            result = "WIN",
+            totalDurationSec = 35.0
+        )
+        assertTrue(q35 != null)
+        assertEquals(QUALITY_SCHEMA_VER_KT, q35!!.schemaVer)
+        assertEquals(0.5, q35.weight, 1e-6)
+        assertTrue(q35.isOneMonConcede)
+
+        val q10 = OverlayService.calculateBattleQuality(
+            myTeam = listOf("Ho-Oh", "Lugia", "Dialga (Origin)"),
+            oppTeam = listOf("Palkia (Origin)"),
+            league = "MASTER LEAGUE",
+            result = "WIN",
+            totalDurationSec = 10.0
+        )
+        assertEquals(null, q10)
+
+        val rawEntry = BattleLogEntry(
+            id = "one-mon-concede-1",
+            league = "MASTER LEAGUE",
+            userPokemon = listOf("Ho-Oh", "Lugia", "Dialga (Origin)"),
+            opponents = listOf("Palkia (Origin)"),
+            result = "WIN",
+            quality = null,
+            battleDurationSec = 35.0
+        )
+        assertFalse(OverlayService.isEntryMetricsV2ResolvedStatic(rawEntry))
+        val populated = OverlayService.resolveLogEntryQualityStatic(rawEntry)
+        assertTrue(populated != null)
+        assertTrue(OverlayService.isEntryMetricsV2ResolvedStatic(rawEntry))
+        assertFalse(OverlayService.isEntryMetricsV2ResolvedStatic(rawEntry, requirePersisted = true))
+        assertTrue(OverlayService.isEntryMetricsV2ResolvedStatic(rawEntry.copy(quality = q35)))
+        assertTrue(OverlayService.isEntryMetricsV2ResolvedStatic(rawEntry.copy(quality = q35), requirePersisted = true))
+
+        val qFull = OverlayService.BattleQualityMetadata(
+            schemaVer = QUALITY_SCHEMA_VER_KT,
+            pPre = 0.60,
+            execWae = 0.40,
+            deltaQ = 0.99,
+            weight = 1.0
+        )
+        val qThreeQuarters = OverlayService.BattleQualityMetadata(
+            schemaVer = QUALITY_SCHEMA_VER_KT,
+            pPre = 0.40,
+            execWae = -0.20,
+            deltaQ = -0.20,
+            weight = 0.75
+        )
+        val qHalf = OverlayService.BattleQualityMetadata(
+            schemaVer = QUALITY_SCHEMA_VER_KT,
+            pPre = 0.50,
+            execWae = 0.50,
+            deltaQ = 0.50,
+            weight = 0.50
+        )
+        val agg = OverlayService.calculateAggregateWAEStatic(listOf(qFull, qThreeQuarters, qHalf))
+        assertEquals(22.2, agg.waePct, 0.05)
+        assertEquals("+22.2%", agg.formatted)
+        assertEquals(51.1, agg.luckPct, 0.05)
+        assertEquals("51.1%", agg.luckFormatted)
+        assertEquals(3, agg.rankedCount)
+    }
+
+    @Test
+    fun testPackCombatantDoesNotDoubleScaleAndMatchesWebParity() {
+        val tink = TempoTurnSimEngine.packCombatantForLeague(
+            OverlayService.TeamMember(
+                name = "Tinkaton",
+                cp = 2499,
+                fastMove = "Fairy Wind",
+                chargedMove1 = "Gigaton Hammer",
+                chargedMove2 = "Bulldoze",
+                ivs = "13/15/15"
+            ),
+            "ULTRA LEAGUE"
+        )
+        assertEquals("Tinkaton 13/15/15 @2499 UL maxHp must be single-scaled 178", 178, tink.maxHp)
+        assertEquals(
+            "Tinkaton 13/15/15 @2499 UL effAtk must match exact Lv49.5 single-scaled 140.75",
+            140.7504,
+            tink.effAtk,
+            0.05
+        )
+
+        val ulQ = OverlayService.calculateBattleQuality(
+            myTeam = listOf("Tinkaton", "Feraligatr", "Talonflame"),
+            oppTeam = listOf("Zygarde (Complete)", "Cresselia", "Skeledirge"),
+            league = "ULTRA LEAGUE",
+            result = "WIN",
+            myTeamSlots = listOf(
+                OverlayService.TeamMember("Tinkaton", 2499, "Fairy Wind", "Gigaton Hammer", "Bulldoze", ivs = "13/15/15"),
+                OverlayService.TeamMember("Feraligatr", 2498, "Shadow Claw", "Hydro Cannon", "Ice Beam"),
+                OverlayService.TeamMember("Talonflame", 2496, "Incinerate", "Brave Bird", "Flame Charge")
+            )
+        )
+        assertTrue(ulQ != null)
+        assertEquals(QUALITY_SCHEMA_VER_KT, ulQ!!.schemaVer)
+        assertTrue("UL Tinkaton vs Zygarde sLead (${ulQ.sLead}) must match Web single-scaled >= 750", ulQ.sLead >= 750.0)
+
+        val mlQ = OverlayService.calculateBattleQuality(
+            myTeam = listOf("Ho-Oh", "Lugia", "Dialga (Origin)"),
+            oppTeam = listOf("Zacian (Crowned)", "Dialga (Origin)", "Palkia (Origin)"),
+            league = "MASTER LEAGUE",
+            result = "LOSS",
+            myTeamSlots = listOf(
+                OverlayService.TeamMember("Ho-Oh", 4345, "Incinerate", "Sacred Fire", "Brave Bird", ivs = "15/14/13"),
+                OverlayService.TeamMember("Lugia", 4177, "Dragon Tail", "Aeroblast", "Earth Power", ivs = "15/14/15"),
+                OverlayService.TeamMember("Dialga (Origin)", 4624, "Dragon Breath", "Roar of Time", "Iron Head", ivs = "15/15/15")
+            ),
+            oppObservedMoves = listOf(
+                OpponentObservedMoves(species = "Zacian (Crowned)", observedCp = 5696)
+            )
+        )
+        assertTrue(mlQ != null)
+        assertEquals(QUALITY_SCHEMA_VER_KT, mlQ!!.schemaVer)
+        assertTrue("ML Ho-Oh vs Zacian sLead (${mlQ.sLead}) must be in 575..590", mlQ.sLead in 575.0..590.0)
+        assertTrue("ML Ho-Oh/Lugia/Dialga vs Zacian/Dialga/Palkia sBack (${mlQ.sBack}) must be >= 600", mlQ.sBack >= 600.0)
+    }
+
+    @Test
+    fun testLead0sTimelineMonotonicHpCurveAndSmartHybridAltMoves() {
+        val gatr = TempoTurnSimEngine.packCombatantForLeague(
+            OverlayService.TeamMember("Shadow Feraligatr", 1498, "Shadow Claw", "Hydro Cannon", "Ice Beam", ivs = "0/14/13"),
+            "GREAT LEAGUE"
+        )
+        val clod = TempoTurnSimEngine.packCombatantForLeague(
+            OverlayService.TeamMember("Clodsire", 1499, "Poison Sting", "Earthquake", "Sludge Bomb", ivs = "0/14/13"),
+            "GREAT LEAGUE"
+        )
+        val azu = TempoTurnSimEngine.packCombatantForLeague(
+            OverlayService.TeamMember("Azumarill", 1497, "Bubble", "Play Rough", "Ice Beam", ivs = "0/15/15"),
+            "GREAT LEAGUE"
+        )
+        val talon = TempoTurnSimEngine.packCombatantForLeague(
+            OverlayService.TeamMember("Talonflame", 1495, "Incinerate", "Brave Bird", "Flame Charge", ivs = "0/13/15"),
+            "GREAT LEAGUE"
+        )
+
+        val vsClod = TempoTurnSimEngine.rollout1v1Lead0sTimelineStatic(gatr, clod)
+        assertTrue("hpCurve must start at (0.0, 100, 100)", vsClod.hpCurve.first().let { it.turn == 0.0 && it.myHpPct == 100 && it.oppHpPct == 100 })
+        for (i in 1 until vsClod.hpCurve.size) {
+            assertTrue("myHpPct must be non-increasing", vsClod.hpCurve[i].myHpPct <= vsClod.hpCurve[i - 1].myHpPct)
+            assertTrue("oppHpPct must be non-increasing", vsClod.hpCurve[i].oppHpPct <= vsClod.hpCurve[i - 1].oppHpPct)
+        }
+        assertTrue("koTurn must be positive", vsClod.koTurn > 0)
+        assertTrue("koBadgeLabel (${vsClod.koBadgeLabel}) must include W/L/T, HP%, and Energy", Regex("^(W|L|T) -?\\d+%·\\d+E$").matches(vsClod.koBadgeLabel))
+        assertTrue("Clodsire neutral STAB Sludge Bomb alt must be effective", vsClod.oppAlts.any { it.isEffective })
+
+        val vsAzu = TempoTurnSimEngine.rollout1v1Lead0sTimelineStatic(gatr, azu)
+        assertTrue("Azumarill resisted Ice Beam alt must be non-effective spam bar", vsAzu.oppAlts.isEmpty() || vsAzu.oppAlts.any { !it.isEffective })
+
+        val venu = TempoTurnSimEngine.packCombatantForLeague(
+            OverlayService.TeamMember("Venusaur", 1498, "Vine Whip", "Frenzy Plant", "Sludge Bomb", ivs = "0/14/11"),
+            "GREAT LEAGUE"
+        )
+        val vsTalon = TempoTurnSimEngine.rollout1v1Lead0sTimelineStatic(venu, talon)
+        assertTrue("Talonflame Incinerate vs Venusaur (${vsTalon.oppFastPerHitPct}%/hit) must be flagged heavy >=10%/hit", vsTalon.oppFastHeavy)
+    }
+
+    @Test
+    fun testLead0sTimelineCmpUsesUnshadowedAttack() {
+        val shadowGatr = TempoTurnSimEngine.packCombatantForLeague(
+            OverlayService.TeamMember("Shadow Feraligatr", 1498, "Shadow Claw", "Hydro Cannon", "Ice Beam", ivs = "0/14/13"),
+            "GREAT LEAGUE"
+        )
+        val normalGatr = TempoTurnSimEngine.packCombatantForLeague(
+            OverlayService.TeamMember("Feraligatr", 1498, "Shadow Claw", "Hydro Cannon", "Ice Beam", ivs = "0/14/13"),
+            "GREAT LEAGUE"
+        )
+        val mirrorTie = TempoTurnSimEngine.rollout1v1Lead0sTimelineStatic(shadowGatr, normalGatr)
+        assertEquals("Shadow 1.2x must NOT flip CMP against identical IV non-shadow mirror", "tie", mirrorTie.cmpStat)
+
+        val highAtkGatr = TempoTurnSimEngine.packCombatantForLeague(
+            OverlayService.TeamMember("Feraligatr", 1498, "Shadow Claw", "Hydro Cannon", "Ice Beam", ivs = "15/0/0"),
+            "GREAT LEAGUE"
+        )
+        val mirrorWin = TempoTurnSimEngine.rollout1v1Lead0sTimelineStatic(highAtkGatr, normalGatr)
+        assertEquals("15 Atk IV Feraligatr must win CMP vs 0 Atk IV mirror", "win", mirrorWin.cmpStat)
+        assertTrue("Mirror CMP turn must emit winner=='me' event", mirrorWin.cmpEvents.any { it.winner == "me" })
+    }
+
+    @Test
+    fun testPreBattleLeadAdviceFreeRefStripsPaidTimelineFields() {
+        val gatr = TempoTurnSimEngine.packCombatantForLeague(
+            OverlayService.TeamMember("Shadow Feraligatr", 1498, "Shadow Claw", "Hydro Cannon", "Ice Beam", ivs = "0/14/13"),
+            "GREAT LEAGUE"
+        )
+        val clod = TempoTurnSimEngine.packCombatantForLeague(
+            OverlayService.TeamMember("Clodsire", 1499, "Poison Sting", "Earthquake", "Sludge Bomb", ivs = "0/14/13"),
+            "GREAT LEAGUE"
+        )
+        val tl = TempoTurnSimEngine.rollout1v1Lead0sTimelineStatic(gatr, clod)
+        val card = OverlayService.PreBattleLeadAdviceCardKt(
+            activeLeadName = "Shadow Feraligatr",
+            activeLeadFastTurns = 2,
+            leagueShort = "GL",
+            nextSetCue = "Secret Pro Cue",
+            teamReminders = listOf("Reminder 1"),
+            rows = listOf(
+                OverlayService.PreBattleLeadAdviceRowKt(
+                    species = "Clodsire",
+                    shareLabel = "14%",
+                    recordLabel = "75%·6-2",
+                    verdict = "WIN",
+                    isTroubleLead = true,
+                    fastCadenceLabel = "2t PS",
+                    moveCountLabel = "6f SB / 8f EQ",
+                    actionLabel = "STAY·FARM",
+                    shieldLabel = "0S",
+                    timeline0s = tl
+                )
+            ),
+            customCoachingAdvice = "Custom note",
+            activeLeadFastAbbr = "SC"
+        )
+
+        val freeMap = OverlayService.buildPreBattleLeadAdviceMapForHudStatic(card, "free_ref", 2, 5)
+        @Suppress("UNCHECKED_CAST")
+        val freeRows = freeMap["rows"] as List<Map<String, Any?>>
+        val freeRow = freeRows.first()
+        assertEquals("", freeRow["verdict"])
+        assertEquals(false, freeRow["isTroubleLead"])
+        assertEquals("", freeRow["actionLabel"])
+        assertEquals("", freeRow["shieldLabel"])
+        @Suppress("UNCHECKED_CAST")
+        val freeTl = freeRow["timeline0s"] as Map<String, Any?>
+        assertTrue(freeTl.containsKey("oppFirstTurn"))
+        assertTrue(freeTl.containsKey("myFirstTurn"))
+        assertTrue(freeTl.containsKey("raceBadgeLabel"))
+        assertFalse(freeTl.containsKey("hpCurve"))
+        assertFalse(freeTl.containsKey("cmpStat"))
+        assertFalse(freeTl.containsKey("koWinner"))
+        assertFalse(freeTl.containsKey("koBadgeLabel"))
+        assertFalse(freeTl.containsKey("oppMoves"))
+        assertFalse(freeTl.containsKey("oppFastDpt"))
+    }
 }

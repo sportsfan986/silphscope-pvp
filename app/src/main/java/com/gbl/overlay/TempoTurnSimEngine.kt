@@ -72,7 +72,9 @@ object TempoTurnSimEngine {
         val cBuffChance: DoubleArray,
         val types: List<String>,
         val isShadow: Boolean,
-        val cMoveNames: Array<String> = arrayOf("", "", "")
+        val cMoveNames: Array<String> = arrayOf("", "", ""),
+        val cmpAtk: Double = effAtk,
+        val fastMoveName: String = ""
     )
 
     data class Sim3v3Telemetry(
@@ -219,15 +221,14 @@ object TempoTurnSimEngine {
         plusMoveLevelOverride: Int? = null
     ): PackedCombatant {
         val isShadow = member.name.startsWith("Shadow ", ignoreCase = true)
-        val raw = OverlayService.resolveRecommendedMovesForSpecies(
+        val scaled = OverlayService.resolveRecommendedMovesForSpecies(
             member.name,
             league,
             member.cp.takeIf { it > 0 },
             member.ivs,
             member.isBestBuddy == true
-        ) ?: OverlayService.getAllPokemonMeta().first()
-        val scaled = OverlayService.computeEffectiveCombatStats(
-            raw,
+        ) ?: OverlayService.computeEffectiveCombatStats(
+            OverlayService.getAllPokemonMeta().first(),
             league,
             member.cp.takeIf { it > 0 },
             member.ivs,
@@ -303,7 +304,9 @@ object TempoTurnSimEngine {
             cBuffChance = cChance,
             types = scaled.types,
             isShadow = isShadow,
-            cMoveNames = cNames
+            cMoveNames = cNames,
+            cmpAtk = max(10.0, scaled.atk),
+            fastMoveName = fmName
         )
     }
 
@@ -2945,6 +2948,559 @@ object TempoTurnSimEngine {
             finalOShields = oppShields,
             samples = samples,
             milestones = milestones
+        )
+    }
+
+    data class Lead0sTimelineChargeNode(
+        val turn: Int,
+        val fastCount: Int,
+        val countLabel: String,
+        val moveAbbr: String,
+        val dmgPct: Int,
+        val isKo: Boolean,
+        val wonCmp: Boolean = false,
+        val lostCmp: Boolean = false,
+        val isGhost: Boolean = false
+    )
+
+    data class Lead0sTimelineAltNode(
+        val turn: Int,
+        val fastCount: Int,
+        val countLabel: String,
+        val moveAbbr: String,
+        val dmgPct: Int,
+        val isEffective: Boolean,
+        val isGhost: Boolean = false
+    )
+
+    data class Lead0sTimelineCmpEvent(
+        val turn: Int,
+        val winner: String
+    )
+
+    data class Lead0sTimelineHpPoint(
+        val turn: Double,
+        val myHpPct: Int,
+        val oppHpPct: Int
+    )
+
+    data class Lead0sTimelineResult(
+        val oppFastAbbr: String,
+        val oppFastTurns: Int,
+        val oppFastDpt: Double,
+        val oppFastPerHitPct: Double,
+        val oppFastHeavy: Boolean,
+        val myFastAbbr: String,
+        val myFastTurns: Int,
+        val myFastDpt: Double,
+        val myFastPerHitPct: Double,
+        val myFastHeavy: Boolean,
+        val cmpStat: String,
+        val koTurn: Int,
+        val koWinner: String,
+        val koBadgeLabel: String,
+        val firstRaceMaxTurn: Int,
+        val oppFirstTurn: Int,
+        val oppFirstCnt: String,
+        val oppAltFirstTurn: Int?,
+        val myFirstTurn: Int,
+        val myFirstCnt: String,
+        val cmpFirstTurn: Int?,
+        val raceBadgeLabel: String,
+        val hpCurve: List<Lead0sTimelineHpPoint>,
+        val oppMoves: List<Lead0sTimelineChargeNode>,
+        val oppAlts: List<Lead0sTimelineAltNode>,
+        val myMoves: List<Lead0sTimelineChargeNode>,
+        val cmpEvents: List<Lead0sTimelineCmpEvent>
+    )
+
+    fun rollout1v1Lead0sTimelineStatic(
+        myLead: PackedCombatant,
+        oppLead: PackedCombatant,
+        priors: CoachOpponentPriors = DEFAULT_COACH_OPPONENT_PRIORS
+    ): Lead0sTimelineResult {
+        val myMaxHp = max(1, myLead.maxHp)
+        val oppMaxHp = max(1, oppLead.maxHp)
+        val myFastTurnsSafe = max(1, myLead.fastTurns)
+        val oppFastTurnsSafe = max(1, oppLead.fastTurns)
+
+        val oppFastEff = OverlayService.getTypeEffectivenessStatic(oppLead.fastType, myLead.types)
+        val oppFastBaseDmg = fastDamageScalar(oppLead, myLead, 0, 0, oppFastEff)
+        val oppFastPerHitPct = ((oppFastBaseDmg.toDouble() / myMaxHp.toDouble()) * 1000.0).roundToInt() / 10.0
+        val oppFastDpt = ((oppFastPerHitPct / oppFastTurnsSafe.toDouble()) * 10.0).roundToInt() / 10.0
+        val oppFastHeavy = oppFastPerHitPct >= 10.0
+
+        val myFastEff = OverlayService.getTypeEffectivenessStatic(myLead.fastType, oppLead.types)
+        val myFastBaseDmg = fastDamageScalar(myLead, oppLead, 0, 0, myFastEff)
+        val myFastPerHitPct = ((myFastBaseDmg.toDouble() / oppMaxHp.toDouble()) * 1000.0).roundToInt() / 10.0
+        val myFastDpt = ((myFastPerHitPct / myFastTurnsSafe.toDouble()) * 10.0).roundToInt() / 10.0
+        val myFastHeavy = myFastPerHitPct >= 10.0
+
+        val oppFastAbbr = OverlayService.abbrMoveInitialsStatic(oppLead.fastMoveName.ifBlank { "Fast" })
+        val myFastAbbr = OverlayService.abbrMoveInitialsStatic(myLead.fastMoveName.ifBlank { "Fast" })
+
+        val cmpStat = when {
+            kotlin.math.abs(myLead.cmpAtk - oppLead.cmpAtk) <= 0.05 -> "tie"
+            myLead.cmpAtk > oppLead.cmpAtk -> "win"
+            else -> "loss"
+        }
+
+        val validOppMoveIndices: List<Int> = (0..2).filter { idx ->
+            oppLead.cMovePower[idx] > 0.0 && oppLead.cMoveCost[idx] in 35..100
+        }
+
+        fun classifyOppMove(idx: Int): Pair<Int, Boolean> {
+            val eff = OverlayService.getTypeEffectivenessStatic(oppLead.cMoveTypes[idx], myLead.types)
+            val rawDmg = chargedDamageScalar(oppLead, myLead, idx, 0, 0, eff)
+            val dmgPct = ((rawDmg.toDouble() / myMaxHp.toDouble()) * 100.0).roundToInt().coerceIn(1, 160)
+            val hasGuaranteedBuff = oppLead.cBuffChance[idx] >= 0.99 &&
+                (oppLead.cSelfAtk[idx] > 0 || oppLead.cSelfDef[idx] > 0 || oppLead.cOppAtk[idx] < 0 || oppLead.cOppDef[idx] < 0)
+            val isEffective = (eff >= 0.99 && dmgPct >= 25) || hasGuaranteedBuff
+            return dmgPct to isEffective
+        }
+
+        var myHp = myMaxHp
+        var oppHp = oppMaxHp
+        var myEn = 0
+        var oppEn = 0
+        var myAtkStg = 0
+        var myDefStg = 0
+        var oppAtkStg = 0
+        var oppDefStg = 0
+        var myFastCd = 0
+        var oppFastCd = 0
+        var myFastsSinceThrow = 0
+        var oppFastsSinceThrow = 0
+
+        var prevMyHpPct = 100
+        var prevOppHpPct = 100
+        val hpCurve: MutableList<Lead0sTimelineHpPoint> = mutableListOf(Lead0sTimelineHpPoint(0.0, 100, 100))
+        val oppMoves: MutableList<Lead0sTimelineChargeNode> = mutableListOf()
+        val myMoves: MutableList<Lead0sTimelineChargeNode> = mutableListOf()
+        val cmpEvents: MutableList<Lead0sTimelineCmpEvent> = mutableListOf()
+        val oppThrownIndices: MutableList<Int> = mutableListOf()
+        val oppAltReadyByIdx: LinkedHashMap<Int, MutableList<Pair<Int, Int>>> = linkedMapOf()
+        val oppAltCycleTriggered: BooleanArray = BooleanArray(3)
+
+        fun toMyPct(hp: Int): Int = ((max(0, hp).toDouble() / myMaxHp.toDouble()) * 100.0).roundToInt().coerceIn(0, prevMyHpPct)
+        fun toOppPct(hp: Int): Int = ((max(0, hp).toDouble() / oppMaxHp.toDouble()) * 100.0).roundToInt().coerceIn(0, prevOppHpPct)
+
+        fun appendHpPoint(t: Double, nextMyPct: Int, nextOppPct: Int) {
+            val clampedMy = nextMyPct.coerceIn(0, prevMyHpPct)
+            val clampedOpp = nextOppPct.coerceIn(0, prevOppHpPct)
+            val last = hpCurve.lastOrNull()
+            if (last != null && kotlin.math.abs(last.turn - t) < 0.01 && last.myHpPct == clampedMy && last.oppHpPct == clampedOpp) {
+                return
+            }
+            hpCurve.add(Lead0sTimelineHpPoint(t, clampedMy, clampedOpp))
+            prevMyHpPct = clampedMy
+            prevOppHpPct = clampedOpp
+        }
+
+        var endTurn = 1
+        for (turn in 0 until SIM_TURN_CAP) {
+            endTurn = turn
+            if (myHp <= 0 || oppHp <= 0) break
+
+            var myReady = -1
+            var myDmg = -1
+            if (myFastCd == 0) {
+                val p = selectMoveZeroGc(myLead, oppLead, myEn, myHp, myAtkStg, oppDefStg, oppHp, 0, priors, false)
+                myReady = p.first
+                myDmg = p.second
+            }
+
+            var oppReady = -1
+            var oppDmg = -1
+            if (oppFastCd == 0) {
+                val p = selectMoveZeroGc(oppLead, myLead, oppEn, oppHp, oppAtkStg, myDefStg, myHp, 0, priors, false)
+                oppReady = p.first
+                oppDmg = p.second
+            }
+
+            if (myReady >= 0 && oppReady < 0 &&
+                myFastTurnsSafe != oppFastTurnsSafe && oppFastTurnsSafe > 1 && oppFastCd == 0 &&
+                myHp * 4 > myMaxHp && oppHp > myDmg && myEn + myLead.fastEnergyGain <= 100
+            ) {
+                myReady = -1
+            } else if (priors.oppOptimalTimingRate >= 0.55 && oppReady >= 0 && myReady < 0 &&
+                oppFastTurnsSafe != myFastTurnsSafe && myFastTurnsSafe > 1 && myFastCd == 0 &&
+                oppHp * 4 > oppMaxHp && myHp > oppDmg && oppEn + oppLead.fastEnergyGain <= 100
+            ) {
+                oppReady = -1
+            }
+
+            val bothFire = myReady >= 0 && oppReady >= 0
+            if (bothFire) {
+                val winner = when (cmpStat) {
+                    "win" -> "me"
+                    "loss" -> "opp"
+                    else -> "tie"
+                }
+                cmpEvents.add(Lead0sTimelineCmpEvent(turn = max(1, turn), winner = winner))
+                val preMyPct = toMyPct(myHp)
+                val preOppPct = toOppPct(oppHp)
+                appendHpPoint(turn.toDouble(), preMyPct, preOppPct)
+
+                val myMoveIdx = myReady
+                val oppMoveIdx = oppReady
+                val myPctVal = ((myDmg.toDouble() / oppMaxHp.toDouble()) * 100.0).roundToInt().coerceIn(1, 160)
+                val oppPctVal = ((oppDmg.toDouble() / myMaxHp.toDouble()) * 100.0).roundToInt().coerceIn(1, 160)
+                val myCnt = max(1, myFastsSinceThrow)
+                val oppCnt = max(1, oppFastsSinceThrow)
+                val myAbbr = OverlayService.abbrMoveInitialsStatic(myLead.cMoveNames.getOrNull(myMoveIdx).orEmpty())
+                val oppAbbr = OverlayService.abbrMoveInitialsStatic(oppLead.cMoveNames.getOrNull(oppMoveIdx).orEmpty())
+
+                fun applyMyOnCmp(won: Boolean, lost: Boolean) {
+                    myEn = max(0, myEn - myLead.cMoveCost[myMoveIdx])
+                    oppHp = max(0, oppHp - myDmg)
+                    if (myLead.cBuffChance[myMoveIdx] >= 0.99) {
+                        myAtkStg = (myAtkStg + myLead.cSelfAtk[myMoveIdx]).coerceIn(-4, 4)
+                        myDefStg = (myDefStg + myLead.cSelfDef[myMoveIdx]).coerceIn(-4, 4)
+                        oppAtkStg = (oppAtkStg + myLead.cOppAtk[myMoveIdx]).coerceIn(-4, 4)
+                        oppDefStg = (oppDefStg + myLead.cOppDef[myMoveIdx]).coerceIn(-4, 4)
+                    }
+                    myFastCd = 1
+                    myFastsSinceThrow = 0
+                    myMoves.add(
+                        Lead0sTimelineChargeNode(
+                            turn = max(1, turn),
+                            fastCount = myCnt,
+                            countLabel = "${myCnt}F",
+                            moveAbbr = myAbbr,
+                            dmgPct = myPctVal,
+                            isKo = oppHp <= 0,
+                            wonCmp = won,
+                            lostCmp = lost
+                        )
+                    )
+                }
+
+                fun applyOppOnCmp(won: Boolean, lost: Boolean) {
+                    oppEn = max(0, oppEn - oppLead.cMoveCost[oppMoveIdx])
+                    myHp = max(0, myHp - oppDmg)
+                    if (oppLead.cBuffChance[oppMoveIdx] >= 0.99) {
+                        oppAtkStg = (oppAtkStg + oppLead.cSelfAtk[oppMoveIdx]).coerceIn(-4, 4)
+                        oppDefStg = (oppDefStg + oppLead.cSelfDef[oppMoveIdx]).coerceIn(-4, 4)
+                        myAtkStg = (myAtkStg + oppLead.cOppAtk[oppMoveIdx]).coerceIn(-4, 4)
+                        myDefStg = (myDefStg + oppLead.cOppDef[oppMoveIdx]).coerceIn(-4, 4)
+                    }
+                    oppFastCd = 1
+                    oppFastsSinceThrow = 0
+                    oppAltCycleTriggered.fill(false)
+                    oppThrownIndices.add(oppMoveIdx)
+                    oppMoves.add(
+                        Lead0sTimelineChargeNode(
+                            turn = max(1, turn),
+                            fastCount = oppCnt,
+                            countLabel = "${oppCnt}F",
+                            moveAbbr = oppAbbr,
+                            dmgPct = oppPctVal,
+                            isKo = myHp <= 0,
+                            wonCmp = won,
+                            lostCmp = lost
+                        )
+                    )
+                }
+
+                if (winner != "opp") {
+                    applyMyOnCmp(won = (winner == "me"), lost = false)
+                    if (oppHp > 0) {
+                        applyOppOnCmp(won = false, lost = (winner == "me"))
+                    } else {
+                        // Still emit losing CMP queued move dimmed for visual CMP clarity
+                        oppThrownIndices.add(oppMoveIdx)
+                        oppMoves.add(
+                            Lead0sTimelineChargeNode(
+                                turn = max(1, turn),
+                                fastCount = oppCnt,
+                                countLabel = "${oppCnt}F",
+                                moveAbbr = oppAbbr,
+                                dmgPct = oppPctVal,
+                                isKo = false,
+                                wonCmp = false,
+                                lostCmp = true
+                            )
+                        )
+                    }
+                } else {
+                    applyOppOnCmp(won = true, lost = false)
+                    if (myHp > 0) {
+                        applyMyOnCmp(won = false, lost = true)
+                    } else {
+                        myMoves.add(
+                            Lead0sTimelineChargeNode(
+                                turn = max(1, turn),
+                                fastCount = myCnt,
+                                countLabel = "${myCnt}F",
+                                moveAbbr = myAbbr,
+                                dmgPct = myPctVal,
+                                isKo = false,
+                                wonCmp = false,
+                                lostCmp = true
+                            )
+                        )
+                    }
+                }
+                appendHpPoint(turn.toDouble(), toMyPct(myHp), toOppPct(oppHp))
+                if (myHp <= 0 || oppHp <= 0) {
+                    endTurn = max(1, turn)
+                    break
+                }
+                continue
+            } else if (myReady >= 0) {
+                val preMyPct = toMyPct(myHp)
+                val preOppPct = toOppPct(oppHp)
+                appendHpPoint(turn.toDouble(), preMyPct, preOppPct)
+                val m = myReady
+                myEn = max(0, myEn - myLead.cMoveCost[m])
+                oppHp = max(0, oppHp - myDmg)
+                if (myLead.cBuffChance[m] >= 0.99) {
+                    myAtkStg = (myAtkStg + myLead.cSelfAtk[m]).coerceIn(-4, 4)
+                    myDefStg = (myDefStg + myLead.cSelfDef[m]).coerceIn(-4, 4)
+                    oppAtkStg = (oppAtkStg + myLead.cOppAtk[m]).coerceIn(-4, 4)
+                    oppDefStg = (oppDefStg + myLead.cOppDef[m]).coerceIn(-4, 4)
+                }
+                val cnt = max(1, myFastsSinceThrow)
+                val dmgPct = ((myDmg.toDouble() / oppMaxHp.toDouble()) * 100.0).roundToInt().coerceIn(1, 160)
+                myMoves.add(
+                    Lead0sTimelineChargeNode(
+                        turn = max(1, turn),
+                        fastCount = cnt,
+                        countLabel = "${cnt}F",
+                        moveAbbr = OverlayService.abbrMoveInitialsStatic(myLead.cMoveNames.getOrNull(m).orEmpty()),
+                        dmgPct = dmgPct,
+                        isKo = oppHp <= 0
+                    )
+                )
+                myFastCd = 1
+                myFastsSinceThrow = 0
+                appendHpPoint(turn.toDouble(), toMyPct(myHp), toOppPct(oppHp))
+                if (oppHp <= 0) {
+                    endTurn = max(1, turn)
+                    break
+                }
+                continue
+            } else if (oppReady >= 0) {
+                val preMyPct = toMyPct(myHp)
+                val preOppPct = toOppPct(oppHp)
+                appendHpPoint(turn.toDouble(), preMyPct, preOppPct)
+                val m = oppReady
+                oppEn = max(0, oppEn - oppLead.cMoveCost[m])
+                myHp = max(0, myHp - oppDmg)
+                if (oppLead.cBuffChance[m] >= 0.99) {
+                    oppAtkStg = (oppAtkStg + oppLead.cSelfAtk[m]).coerceIn(-4, 4)
+                    oppDefStg = (oppDefStg + oppLead.cSelfDef[m]).coerceIn(-4, 4)
+                    myAtkStg = (myAtkStg + oppLead.cOppAtk[m]).coerceIn(-4, 4)
+                    myDefStg = (myDefStg + oppLead.cOppDef[m]).coerceIn(-4, 4)
+                }
+                val cnt = max(1, oppFastsSinceThrow)
+                val dmgPct = ((oppDmg.toDouble() / myMaxHp.toDouble()) * 100.0).roundToInt().coerceIn(1, 160)
+                oppThrownIndices.add(m)
+                oppMoves.add(
+                    Lead0sTimelineChargeNode(
+                        turn = max(1, turn),
+                        fastCount = cnt,
+                        countLabel = "${cnt}F",
+                        moveAbbr = OverlayService.abbrMoveInitialsStatic(oppLead.cMoveNames.getOrNull(m).orEmpty()),
+                        dmgPct = dmgPct,
+                        isKo = myHp <= 0
+                    )
+                )
+                oppFastCd = 1
+                oppFastsSinceThrow = 0
+                oppAltCycleTriggered.fill(false)
+                appendHpPoint(turn.toDouble(), toMyPct(myHp), toOppPct(oppHp))
+                if (myHp <= 0) {
+                    endTurn = max(1, turn)
+                    break
+                }
+                continue
+            }
+
+            if (oppFastCd == 0 && oppFastTurnsSafe >= 4 && oppFastHeavy) {
+                appendHpPoint(max(0.0, turn - 0.1), toMyPct(myHp), toOppPct(oppHp))
+            }
+
+            if (myFastCd == 0) {
+                val eff = OverlayService.getTypeEffectivenessStatic(myLead.fastType, oppLead.types)
+                val fDmg = fastDamageScalar(myLead, oppLead, myAtkStg, oppDefStg, eff)
+                oppHp = max(0, oppHp - fDmg)
+                myEn = min(100, myEn + myLead.fastEnergyGain)
+                myFastsSinceThrow++
+                myFastCd = myFastTurnsSafe - 1
+            } else {
+                myFastCd--
+            }
+
+            if (oppFastCd == 0) {
+                val eff = OverlayService.getTypeEffectivenessStatic(oppLead.fastType, myLead.types)
+                val oDmg = fastDamageScalar(oppLead, myLead, oppAtkStg, myDefStg, eff)
+                myHp = max(0, myHp - oDmg)
+                oppEn = min(100, oppEn + oppLead.fastEnergyGain)
+                oppFastsSinceThrow++
+                oppFastCd = oppFastTurnsSafe - 1
+                for (altIdx in validOppMoveIndices) {
+                    if (!oppAltCycleTriggered[altIdx] && oppEn >= oppLead.cMoveCost[altIdx]) {
+                        oppAltCycleTriggered[altIdx] = true
+                        val readyT = turn + oppFastTurnsSafe
+                        oppAltReadyByIdx.getOrPut(altIdx) { mutableListOf() }.add(readyT to oppFastsSinceThrow)
+                    }
+                }
+            } else {
+                oppFastCd--
+            }
+
+            if (myHp <= 0 || oppHp <= 0) {
+                endTurn = max(1, turn + 1)
+                appendHpPoint(endTurn.toDouble(), toMyPct(myHp), toOppPct(oppHp))
+                break
+            } else if ((oppFastCd == oppFastTurnsSafe - 1 && oppFastTurnsSafe >= 4 && oppFastHeavy) || (turn > 0 && turn % 5 == 0)) {
+                appendHpPoint(turn.toDouble(), toMyPct(myHp), toOppPct(oppHp))
+            }
+        }
+
+        val koTurn = max(1, endTurn)
+        appendHpPoint(koTurn.toDouble(), toMyPct(myHp), toOppPct(oppHp))
+
+        val koWinner: String
+        val koBadgeLabel: String
+        if (myHp > 0 && oppHp <= 0) {
+            koWinner = "me"
+            val remPct = ((myHp.toDouble() / myMaxHp.toDouble()) * 100.0).roundToInt().coerceIn(1, 100)
+            koBadgeLabel = "W ${remPct}%·${myEn}E"
+        } else if (oppHp > 0 && myHp <= 0) {
+            koWinner = "opp"
+            val remPct = ((oppHp.toDouble() / oppMaxHp.toDouble()) * 100.0).roundToInt().coerceIn(1, 100)
+            koBadgeLabel = "L -${remPct}%·${oppEn}E"
+        } else {
+            koWinner = "tie"
+            koBadgeLabel = "T 0%·0E"
+        }
+
+        val primaryOppIdx: Int = oppThrownIndices
+            .groupingBy { it }
+            .eachCount()
+            .maxByOrNull { it.value }
+            ?.key
+            ?: validOppMoveIndices.maxByOrNull { idx -> classifyOppMove(idx).first }
+            ?: 0
+
+        val oppMoveListFinal: MutableList<Lead0sTimelineChargeNode> = oppMoves.toMutableList()
+        if (oppMoveListFinal.isEmpty() && validOppMoveIndices.isNotEmpty()) {
+            val idx = primaryOppIdx
+            val cost = oppLead.cMoveCost[idx]
+            val fCnt = kotlin.math.ceil(cost.toDouble() / max(1, oppLead.fastEnergyGain).toDouble()).toInt().coerceAtLeast(1)
+            val ghostTurn = fCnt * oppFastTurnsSafe
+            val (dmgPct, _) = classifyOppMove(idx)
+            oppMoveListFinal.add(
+                Lead0sTimelineChargeNode(
+                    turn = ghostTurn,
+                    fastCount = fCnt,
+                    countLabel = "${fCnt}F",
+                    moveAbbr = OverlayService.abbrMoveInitialsStatic(oppLead.cMoveNames.getOrNull(idx).orEmpty()),
+                    dmgPct = dmgPct,
+                    isKo = false,
+                    isGhost = true
+                )
+            )
+        }
+
+        val oppAlts: MutableList<Lead0sTimelineAltNode> = mutableListOf()
+        val secondaryOppIdx: Int? = validOppMoveIndices.firstOrNull { it != primaryOppIdx }
+        if (secondaryOppIdx != null) {
+            val (altDmgPct, altEffective) = classifyOppMove(secondaryOppIdx)
+            val altAbbr = OverlayService.abbrMoveInitialsStatic(oppLead.cMoveNames.getOrNull(secondaryOppIdx).orEmpty())
+            val primaryTurnSet: Set<Int> = oppMoveListFinal.map { it.turn }.toSet()
+            val readyEvents = oppAltReadyByIdx[secondaryOppIdx].orEmpty()
+                .filter { (t, _) -> t <= koTurn && t !in primaryTurnSet }
+                .take(3)
+            for ((t, fCnt) in readyEvents) {
+                oppAlts.add(
+                    Lead0sTimelineAltNode(
+                        turn = t,
+                        fastCount = fCnt,
+                        countLabel = "${fCnt}F",
+                        moveAbbr = altAbbr,
+                        dmgPct = altDmgPct,
+                        isEffective = altEffective,
+                        isGhost = false
+                    )
+                )
+            }
+            if (oppAlts.isEmpty()) {
+                val altCost = oppLead.cMoveCost[secondaryOppIdx]
+                val altCnt = kotlin.math.ceil(altCost.toDouble() / max(1, oppLead.fastEnergyGain).toDouble()).toInt().coerceAtLeast(1)
+                val altTurn = altCnt * oppFastTurnsSafe
+                if (altTurn !in primaryTurnSet) {
+                    oppAlts.add(
+                        Lead0sTimelineAltNode(
+                            turn = altTurn,
+                            fastCount = altCnt,
+                            countLabel = "${altCnt}F",
+                            moveAbbr = altAbbr,
+                            dmgPct = altDmgPct,
+                            isEffective = altEffective,
+                            isGhost = altTurn > koTurn
+                        )
+                    )
+                }
+            }
+        }
+
+        val cheapestOppIdx = validOppMoveIndices.minByOrNull { oppLead.cMoveCost[it] } ?: primaryOppIdx
+        val oppCheapCost = oppLead.cMoveCost.getOrElse(cheapestOppIdx) { 50 }
+        val oppCheapCnt = kotlin.math.ceil(oppCheapCost.toDouble() / max(1, oppLead.fastEnergyGain).toDouble()).toInt().coerceAtLeast(1)
+        val oppCheapTurn = oppCheapCnt * oppFastTurnsSafe
+        val oppFirstPrimary = oppMoveListFinal.firstOrNull()
+        val oppFirstTurn = oppFirstPrimary?.turn ?: oppCheapTurn
+        val oppFirstCnt = oppFirstPrimary?.countLabel ?: "${oppCheapCnt}F"
+        val oppAltFirstTurn = oppAlts.firstOrNull()?.turn ?: (if (oppCheapTurn < oppFirstTurn) oppCheapTurn else null)
+
+        val validMyMoveIndices: List<Int> = (0..2).filter { myLead.cMovePower[it] > 0.0 && myLead.cMoveCost[it] in 35..100 }
+        val cheapestMyCost = validMyMoveIndices.minOfOrNull { myLead.cMoveCost[it] } ?: 45
+        val myCheapCnt = kotlin.math.ceil(cheapestMyCost.toDouble() / max(1, myLead.fastEnergyGain).toDouble()).toInt().coerceAtLeast(1)
+        val myFirstPrimary = myMoves.firstOrNull()
+        val myFirstTurn = myFirstPrimary?.turn ?: (myCheapCnt * myFastTurnsSafe)
+        val myFirstCnt = myFirstPrimary?.countLabel ?: "${myCheapCnt}F"
+
+        val cmpFirstTurn = cmpEvents.firstOrNull()?.turn ?: (if (myFirstTurn == oppFirstTurn) myFirstTurn else null)
+        val deltaRace = oppFirstTurn - myFirstTurn
+        val raceBadgeLabel = when {
+            deltaRace > 0 -> "ME -${deltaRace}t"
+            deltaRace < 0 -> "OPP ${deltaRace}t"
+            else -> "CMP"
+        }
+        val firstRaceMaxTurn = max(oppFirstTurn, myFirstTurn)
+
+        return Lead0sTimelineResult(
+            oppFastAbbr = oppFastAbbr,
+            oppFastTurns = oppFastTurnsSafe,
+            oppFastDpt = oppFastDpt,
+            oppFastPerHitPct = oppFastPerHitPct,
+            oppFastHeavy = oppFastHeavy,
+            myFastAbbr = myFastAbbr,
+            myFastTurns = myFastTurnsSafe,
+            myFastDpt = myFastDpt,
+            myFastPerHitPct = myFastPerHitPct,
+            myFastHeavy = myFastHeavy,
+            cmpStat = cmpStat,
+            koTurn = koTurn,
+            koWinner = koWinner,
+            koBadgeLabel = koBadgeLabel,
+            firstRaceMaxTurn = firstRaceMaxTurn,
+            oppFirstTurn = oppFirstTurn,
+            oppFirstCnt = oppFirstCnt,
+            oppAltFirstTurn = oppAltFirstTurn,
+            myFirstTurn = myFirstTurn,
+            myFirstCnt = myFirstCnt,
+            cmpFirstTurn = cmpFirstTurn,
+            raceBadgeLabel = raceBadgeLabel,
+            hpCurve = hpCurve,
+            oppMoves = oppMoveListFinal,
+            oppAlts = oppAlts,
+            myMoves = myMoves,
+            cmpEvents = cmpEvents
         )
     }
 }

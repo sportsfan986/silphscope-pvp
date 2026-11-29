@@ -433,7 +433,7 @@ internal fun OverlayService.Companion.getOverlayRealtimeMatchupRatingStatic(
  * - S_lead = 0.50 * Rating_1v1(lead, oppLead) + 0.50 * Rating_2v2(lead, oppLead)
  * - S_back = 0.70 * max(Score_A, Score_B) + 0.30 * min(Score_A, Score_B)
  */
-internal const val QUALITY_SCHEMA_VER_KT: Int = 2
+internal const val QUALITY_SCHEMA_VER_KT: Int = 3
 
 internal fun classifyLeadZoneKt(leadProb: Double): String = when {
     leadProb >= 0.55 -> "FAVORABLE"
@@ -1225,7 +1225,8 @@ private fun isSyntheticLegacyQualityKt(q: OverlayService.BattleQualityMetadata):
 internal fun OverlayService.Companion.isEntryMetricsV2ResolvedStatic(
     entry: BattleLogEntry,
     presets: List<TeamPreset> = emptyList(),
-    timelineOverride: List<BattleTimelineEvent>? = null
+    timelineOverride: List<BattleTimelineEvent>? = null,
+    requirePersisted: Boolean = false
 ): Boolean {
     val firstValidOpp = entry.opponents.firstOrNull { it.trim().isNotEmpty() }
     if (!isValidOppSpeciesNameKt(firstValidOpp)) return true
@@ -1237,11 +1238,13 @@ internal fun OverlayService.Companion.isEntryMetricsV2ResolvedStatic(
     if (existingQ != null && isSyntheticLegacyQualityKt(existingQ)) {
         return true
     }
-    val ctx = buildEntryQualityContextKt(entry, presets, timelineOverride)
-    if (ctx.cacheKey.isNotEmpty()) {
-        synchronized(METRICS_V2_ENTRY_LOCK_KT) {
-            if (METRICS_V2_ENTRY_CACHE_KT.containsKey(ctx.cacheKey)) {
-                return true
+    if (!requirePersisted) {
+        val ctx = buildEntryQualityContextKt(entry, presets, timelineOverride)
+        if (ctx.cacheKey.isNotEmpty()) {
+            synchronized(METRICS_V2_ENTRY_LOCK_KT) {
+                if (METRICS_V2_ENTRY_CACHE_KT.containsKey(ctx.cacheKey)) {
+                    return true
+                }
             }
         }
     }
@@ -1332,7 +1335,7 @@ internal fun OverlayService.Companion.calculateAggregateWAEStatic(qualities: Lis
 
     for (q in qualities) {
         if (q == null || q.weight <= 0.0) continue
-        weightedWaeSum += q.weight * q.deltaQ
+        weightedWaeSum += q.weight * q.execWae
         weightedLuckSum += q.weight * q.pPre
         totalWeight += q.weight
         rankedCount++
@@ -6472,7 +6475,7 @@ internal fun OverlayService.Companion.auditFiveBattleSetStatic(
     var rapidPostLossCount = 0
     for (i in entries.indices) {
         val e = entries[i]
-        val q = resolveLogEntryQualityStatic(e) ?: e.quality
+        val q = resolveLogEntryQualityStatic(e, cacheOnly = true) ?: e.quality
         val pPre = q?.pPre ?: e.bmfScore
         val execWae = q?.execWae ?: e.execWae
         val wt = q?.weight ?: if (pPre != null) 1.0 else 0.0
@@ -7438,6 +7441,8 @@ internal fun OverlayService.Companion.computePreBattleLeadAdviceCardStatic(
     val myLeadTypes: List<String> = myLeadMeta?.types ?: emptyList()
     val myLeadFastName = myLead.fastMove.ifBlank { myLeadMeta?.defaultFastMove.orEmpty() }
     val myLeadFastTurns = resolveFastTurnsStatic(myLeadFastName, myLeadMeta?.fastTurns ?: 2).coerceAtLeast(1)
+    val myLeadFastAbbr = abbrMoveInitialsStatic(myLeadFastName.ifBlank { "Fast" })
+    val packedMyLead = TempoTurnSimEngine.packCombatantCachedForLeague(myLead, normLeague)
 
     fun evalMemberBr(member: OverlayService.TeamMember, oppName: String, uS: Int, oS: Int): Int {
         return getOverlayRealtimeMatchupRatingStatic(
@@ -7626,6 +7631,18 @@ internal fun OverlayService.Companion.computePreBattleLeadAdviceCardStatic(
             "$allPct% · ${personalRec!!.recentW}-${personalRec.recentL}"
         } else ""
 
+        val packedOppLead = TempoTurnSimEngine.packCombatantCachedForLeague(
+            OverlayService.TeamMember(
+                name = oppSp,
+                cp = 0,
+                fastMove = fullFast,
+                chargedMove1 = c1Raw,
+                chargedMove2 = c2Raw
+            ),
+            normLeague
+        )
+        val timeline0s = TempoTurnSimEngine.rollout1v1Lead0sTimelineStatic(packedMyLead, packedOppLead)
+
         OverlayService.PreBattleLeadAdviceRowKt(
             species = oppSp,
             shareLabel = shareLabel,
@@ -7635,7 +7652,8 @@ internal fun OverlayService.Companion.computePreBattleLeadAdviceCardStatic(
             fastCadenceLabel = fastCadenceLabel,
             moveCountLabel = moveCountLabel,
             actionLabel = actionLabel,
-            shieldLabel = shieldLabel
+            shieldLabel = shieldLabel,
+            timeline0s = timeline0s
         )
     }
 
@@ -7650,7 +7668,155 @@ internal fun OverlayService.Companion.computePreBattleLeadAdviceCardStatic(
         nextSetCue = formatShadowNotationKt(nextSetCue),
         teamReminders = teamReminders,
         rows = rows,
-        customCoachingAdvice = customNoteTrimmed
+        customCoachingAdvice = customNoteTrimmed,
+        activeLeadFastAbbr = myLeadFastAbbr
+    )
+}
+
+internal fun OverlayService.Companion.buildPreBattleLeadAdviceMapForHudStatic(
+    card: OverlayService.PreBattleLeadAdviceCardKt,
+    accessTierStr: String,
+    freeLeadsUsed: Int,
+    dailyLimit: Int
+): Map<String, Any?> {
+    val normTier = accessTierStr.lowercase().trim()
+    val isFreeRef = normTier == "free_ref"
+    val hasProCoach = normTier == "full"
+
+    val rawMaxKo = card.rows.mapNotNull { it.timeline0s?.koTurn }.maxOrNull() ?: 30
+    val sharedMaxTurn = (((rawMaxKo + 4) / 5) * 5).coerceIn(20, 60)
+
+    val rawMax1st = card.rows.mapNotNull { it.timeline0s?.firstRaceMaxTurn }.maxOrNull() ?: 16
+    val freeSharedMaxTurn = (((rawMax1st + 4) / 5) * 5).coerceIn(12, 24)
+
+    val rowMaps: List<Map<String, Any?>> = card.rows.map { r ->
+        val tl = r.timeline0s
+        if (isFreeRef) {
+            val tlFreeMap: Map<String, Any?>? = if (tl != null) {
+                mapOf(
+                    "oppFastAbbr" to tl.oppFastAbbr,
+                    "oppFastTurns" to tl.oppFastTurns,
+                    "myFastAbbr" to tl.myFastAbbr,
+                    "myFastTurns" to tl.myFastTurns,
+                    "oppFirstTurn" to tl.oppFirstTurn,
+                    "oppFirstCnt" to tl.oppFirstCnt,
+                    "oppAltFirstTurn" to tl.oppAltFirstTurn,
+                    "myFirstTurn" to tl.myFirstTurn,
+                    "myFirstCnt" to tl.myFirstCnt,
+                    "cmpFirstTurn" to tl.cmpFirstTurn,
+                    "raceBadgeLabel" to tl.raceBadgeLabel,
+                    "firstRaceMaxTurn" to tl.firstRaceMaxTurn
+                )
+            } else null
+            mapOf(
+                "species" to r.species,
+                "shareLabel" to r.shareLabel,
+                "recordLabel" to r.recordLabel,
+                "verdict" to "",
+                "isTroubleLead" to false,
+                "fastCadenceLabel" to r.fastCadenceLabel,
+                "moveCountLabel" to r.moveCountLabel,
+                "actionLabel" to "",
+                "shieldLabel" to "",
+                "timeline0s" to tlFreeMap
+            )
+        } else {
+            val tlFullMap: Map<String, Any?>? = if (tl != null) {
+                val hpCurvePts: List<List<Number>> = tl.hpCurve.map { pt ->
+                    listOf<Number>(pt.turn, pt.myHpPct, pt.oppHpPct)
+                }
+                val oppMovesMaps: List<Map<String, Any?>> = tl.oppMoves.map { m ->
+                    mapOf(
+                        "turn" to m.turn,
+                        "cnt" to m.countLabel,
+                        "abbr" to m.moveAbbr,
+                        "dmg" to m.dmgPct,
+                        "ko" to m.isKo,
+                        "wonCmp" to m.wonCmp,
+                        "lostCmp" to m.lostCmp,
+                        "ghost" to m.isGhost
+                    )
+                }
+                val oppAltsMaps: List<Map<String, Any?>> = tl.oppAlts.map { a ->
+                    mapOf(
+                        "turn" to a.turn,
+                        "cnt" to a.countLabel,
+                        "abbr" to a.moveAbbr,
+                        "dmg" to a.dmgPct,
+                        "effective" to a.isEffective,
+                        "ghost" to a.isGhost
+                    )
+                }
+                val myMovesMaps: List<Map<String, Any?>> = tl.myMoves.map { m ->
+                    mapOf(
+                        "turn" to m.turn,
+                        "cnt" to m.countLabel,
+                        "abbr" to m.moveAbbr,
+                        "dmg" to m.dmgPct,
+                        "ko" to m.isKo,
+                        "wonCmp" to m.wonCmp,
+                        "lostCmp" to m.lostCmp,
+                        "ghost" to m.isGhost
+                    )
+                }
+                val cmpMaps: List<Map<String, Any?>> = tl.cmpEvents.map { c ->
+                    mapOf(
+                        "turn" to c.turn,
+                        "winner" to c.winner
+                    )
+                }
+                mapOf(
+                    "oppFastAbbr" to tl.oppFastAbbr,
+                    "oppFastTurns" to tl.oppFastTurns,
+                    "oppFastDpt" to tl.oppFastDpt,
+                    "oppFastPerHitPct" to tl.oppFastPerHitPct,
+                    "oppFastHeavy" to tl.oppFastHeavy,
+                    "myFastAbbr" to tl.myFastAbbr,
+                    "myFastTurns" to tl.myFastTurns,
+                    "myFastDpt" to tl.myFastDpt,
+                    "myFastPerHitPct" to tl.myFastPerHitPct,
+                    "myFastHeavy" to tl.myFastHeavy,
+                    "cmpStat" to tl.cmpStat,
+                    "koTurn" to tl.koTurn,
+                    "koWinner" to tl.koWinner,
+                    "koBadgeLabel" to tl.koBadgeLabel,
+                    "hpCurve" to hpCurvePts,
+                    "oppMoves" to oppMovesMaps,
+                    "oppAlts" to oppAltsMaps,
+                    "myMoves" to myMovesMaps,
+                    "cmpEvents" to cmpMaps
+                )
+            } else null
+            mapOf(
+                "species" to r.species,
+                "shareLabel" to r.shareLabel,
+                "recordLabel" to r.recordLabel,
+                "verdict" to r.verdict,
+                "isTroubleLead" to r.isTroubleLead,
+                "fastCadenceLabel" to r.fastCadenceLabel,
+                "moveCountLabel" to r.moveCountLabel,
+                "actionLabel" to r.actionLabel,
+                "shieldLabel" to r.shieldLabel,
+                "timeline0s" to tlFullMap
+            )
+        }
+    }
+
+    return mapOf(
+        "activeLeadName" to card.activeLeadName,
+        "activeLeadFastTurns" to card.activeLeadFastTurns,
+        "activeLeadFastAbbr" to card.activeLeadFastAbbr,
+        "leagueShort" to card.leagueShort,
+        "accessTier" to normTier,
+        "dailyUsed" to freeLeadsUsed,
+        "dailyLimit" to dailyLimit,
+        "playbookLocked" to !hasProCoach,
+        "sharedMaxTurn" to sharedMaxTurn,
+        "freeSharedMaxTurn" to freeSharedMaxTurn,
+        "nextSetCue" to if (hasProCoach) card.nextSetCue else "",
+        "teamReminders" to if (isFreeRef) emptyList<String>() else card.teamReminders,
+        "customCoachingAdvice" to if (hasProCoach) card.customCoachingAdvice else "",
+        "rows" to rowMaps
     )
 }
 
@@ -10298,7 +10464,7 @@ internal fun OverlayService.Companion.getTop100MetaCandidatesForLeagueStatic(lea
             seenNames.remove(cleanKey)
             return
         }
-        val scaled = computeEffectiveCombatStats(resolved, normLeague)
+        val scaled = resolved
         val finalDisplayName = if (candidateName.startsWith("Shadow ", ignoreCase = true) && !scaled.name.startsWith("Shadow ", ignoreCase = true)) {
             "Shadow ${scaled.name}"
         } else {
@@ -11415,7 +11581,7 @@ internal fun OverlayService.Companion.generateAntiMetaTeamOptionsStatic(
         if (trimmed.isEmpty()) return null
         val resolved = resolveRecommendedMovesForSpecies(trimmed, normLeague) ?: return null
         if (!allowMega && isMegaOrPrimal(resolved.name, resolved.speciesId)) return null
-        val scaled = computeEffectiveCombatStats(resolved, normLeague)
+        val scaled = resolved
         val finalDisplayName = if (trimmed.startsWith("Shadow ", ignoreCase = true) && !scaled.name.startsWith("Shadow ", ignoreCase = true)) {
             "Shadow ${scaled.name}"
         } else {

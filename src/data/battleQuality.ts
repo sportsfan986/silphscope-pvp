@@ -31,7 +31,7 @@ import {
 } from './gblData';
 import { getActiveCoachModel } from './coachModelDefaults';
 
-export const QUALITY_SCHEMA_VER = 2;
+export const QUALITY_SCHEMA_VER = 3;
 
 export type LeadStateZone = 'FAVORABLE' | 'NEUTRAL' | 'UNFAVORABLE';
 

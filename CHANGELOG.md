@@ -2,6 +2,30 @@
 
 ---
 
+## v9.65 (2026-11-28) — Full-Vault BMF v3 Sync Completion, Log Viewer Default & PvPoke Browser Caching
+
+- **Full-Vault Android `BMF v3` Disk Persistence & D1 Sync Completion (`MainActivity.kt`, `TeamAndMetaEngine.kt`, `OverlayFixesUnitTest.kt`)**: Adds `requirePersisted = true` to `isEntryMetricsV2ResolvedStatic` in `scheduleBackgroundMetricsV2Backfill` and passes `cacheOnly = true` in set-card lookups so RAM-cached computations never skip disk persistence, `updatedAt` bumps, or automatic Cloudflare D1 sync for all remaining battles.
+- **Web Lead Lost Recovery & Safe-Swap MVP Parity (`App.tsx`)**: Aligns `negLogs` matching with Android case-insensitive `firstSwapActor` (`"USER"` vs `"user"`) and matches both `SWAP` and `SWITCH` timeline events (`pokemonIn || pokemonEntering || activePokemon`) for 1:1 Lead Lost Recovery and Safe-Swap MVP stats.
+- **Log Viewer Default Launch Tab & 12h Browser-Cached Non-Blocking PvPoke Sync (`App.tsx`, `CompanionShell.tsx`, `MarketingWebsite.tsx`, `pokemonDb.ts`)**: Defaults the SilphScope Companion launch tab and generic marketing CTA links to the **Battle Log Viewer** (`?view=logs`), adds 12-hour **Browser Cache API** caching (`silphscope-pvpoke-cache-v1`) with offline stale fallback and O(N) `Map`-indexed `gamemaster.json` ingestion yielding every 200 species, defers startup PvPoke hydration via `requestIdleCallback`, and defers `recalculateAllPresetsMetrics` until the **Teams** tab is active so Battle Logs open without hanging.
+
+---
+
+## v9.64 (2026-11-28) — Fix Android Double Stat Scaling & BMF v3 Full-Vault Re-Backfill
+
+- **Fix Double Stat Scaling Across Android (`TempoTurnSimEngine.kt`, `TempoSynthesisEngine.kt`, `PokemonDatabase.kt`, `Show6Engine.kt`, `TeamAndMetaEngine.kt`, `MainActivity.kt`)**: Removes the second `computeEffectiveCombatStats` pass on already-scaled `resolveRecommendedMovesForSpecies` results in `packCombatantForLeague` and companion team/build helpers, eliminating the duplicate IV delta subtraction/addition and CP rescaling that caused Android Matchup Luck and Exec WAE to diverge from the Web Simulator on non-reference IV spreads.
+- **BMF Quality Schema v3 Full-Vault Re-Backfill (`TeamAndMetaEngine.kt`, `OverlayService.kt`, `MainActivity.kt`, `battleQuality.ts`)**: Bumps `QUALITY_SCHEMA_VER` / `QUALITY_SCHEMA_VER_KT` from `2` to `3` across Android and Web so opening **Battles** on Android automatically re-grades all battles with single-scaled combat stats, displays the BMF v3 background upgrade banner, bumps `updatedAt`, and auto-syncs `schemaVer = 3` records to Cloudflare D1 for 1:1 Web/Android parity.
+- **Golden & Regression Parity Tests (`OverlayFixesUnitTest.kt`, `TempoGoldenParityTest.kt`, `run-tempo-parity-tests.mjs`)**: Adds JVM regression verification asserting single-scaled Tinkaton (`13/15/15`, CP `2499`, HP `178`, Atk `140.75`) and exact Web-matching Ultra/Master League `sLead`/`sBack` parity.
+
+---
+
+## v9.63 (2026-11-28) — Web & Android WAE/Luck 1:1 Parity, Full-Vault BMF v2 Backfill, Cloudflare Pages & R2 APK Hosting
+
+- **Full-Vault Android `BMF v2` Backfill & D1 Sync Parity (`MainActivity.kt`, `TeamAndMetaEngine.kt`, `OverlayFixesUnitTest.kt`)**: Upgrades `scheduleBackgroundMetricsV2Backfill` to prioritize active filters and backfill the entire battle vault, re-queue on concurrent filter switches (`metricsV2BackfillRescanRequested`), bump `updatedAt` on upgraded `schemaVer = 2` records, and automatically push them via `syncWithCloudflareVaultBlocking` so Web and Android share identical cached 3v3-Sim Luck & WAE; aligns `calculateAggregateWAEStatic` to sum `q.weight * q.execWae`.
+- **1-Pokémon Concede Preservation & Timeframe Filter Parity (`MainActivity.kt`, `src/App.tsx`)**: Stops `migrateExistingBattleLogs()` from wiping valid `>= 15s` 1-Pokémon concedes (`weight = 0.50`) back to `null` on app launch, aligns Android `Last 7 Days` (`WEEK`) to rolling 168h (`nowMs - 7 * 86400000`) matching Web, and aligns Web `PREVIOUS_SEASON` to `< currentSeason.startMs` matching Android with zero boundary overlap.
+- **Cloudflare Pages Edge Hosting & R2-Backed APK Releases (`cloudflare/telemetry-worker/worker.mjs`, `wrangler.toml`)**: Moves `silphscopepvp.com` / `www.silphscopepvp.com` static hosting onto Cloudflare Pages (`WEB_ORIGIN = "https://silphscope-pvp.pages.dev"`) and adds Cloudflare R2 release manifest/APK streaming (`releases/latest.json` + `releases/silphscope-pvp-vX.XX.apk`) across `/v1/version/latest` and `dl.silphscopepvp.com` for zero-downtime delivery independent of GitHub outages.
+
+---
+
 ## v9.62 (2026-11-28) — Untracked Team Post-Processing, Shadow Prior & Adherence Fixes, Coach Calibration & Worker Crypto Hardening
 
 - **Wrong-Team `"Go, <X>!"` Guard & `"Untracked Team"` Post-Processing (`OverlayService.kt`, `OverlayFixesUnitTest.kt`, `ingest-telemetry.mjs`, `nightly-telemetry-audit.mjs`, `trigger-daily-telemetry-plan.mjs`)**: Blocks player-nameplate-matched `"Go, <X>!"` banners from polluting `detectedOpponents` during unsaved-team battles; captures observed user species, CPs, moves, Shadow, and form hints (`recordObservedUntrackedUserMetadata`) and post-processes mismatched logs into `"Untracked Team"` (`presetId = ""`, CP-inferred league, observed + best-guess movesets, offline/non-static DB fallback, zero preset creation); backfills `"unknown"` metadata from Line 0 `BATTLE_DVR_SUMMARY_HEADER`/R2 metadata, widens Coach digest freshness to `26h`, and excludes resolved/benign reports from `openManualReports`.

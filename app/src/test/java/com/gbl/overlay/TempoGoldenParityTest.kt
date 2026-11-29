@@ -674,7 +674,7 @@ class TempoGoldenParityTest {
             ),
             totalDurationSec = 125.0
         )!!
-        assertEquals(2, fullQ.schemaVer)
+        assertEquals(QUALITY_SCHEMA_VER_KT, fullQ.schemaVer)
         assertEquals(1.0, fullQ.weight, 1e-6)
         assertEquals(0.5, fullQ.leadLuck + fullQ.backlineLuck + fullQ.execWae, 1e-3)
         assertEquals(fullQ.execWae, fullQ.alignFlipWae + fullQ.closeoutWae, 1e-3)
