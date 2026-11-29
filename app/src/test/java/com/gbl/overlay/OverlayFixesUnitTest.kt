@@ -1076,4 +1076,242 @@ class OverlayFixesUnitTest {
         assertEquals(540, model.tacticalCoach.duoLeadStayMinBr)
         assertEquals(480, model.tacticalCoach.duoSoftLoseMinBr)
     }
+
+    @Test
+    fun testFiveTierFormLockPrecedenceAndToastSuppression() {
+        assertEquals(
+            OverlayService.FORM_LOCK_TIER_MANUAL,
+            OverlayService.resolveFormLockTierForProvenanceStatic("MANUAL")
+        )
+        assertEquals(
+            OverlayService.FORM_LOCK_TIER_1_HARD_COMBAT,
+            OverlayService.resolveFormLockTierForProvenanceStatic("CHARGED_MOVE")
+        )
+        assertEquals(
+            OverlayService.FORM_LOCK_TIER_1_HARD_COMBAT,
+            OverlayService.resolveFormLockTierForProvenanceStatic("OBS_CP")
+        )
+        assertEquals(
+            OverlayService.FORM_LOCK_TIER_2_TYPE_BADGE,
+            OverlayService.resolveFormLockTierForProvenanceStatic("VISUAL_TYPE_BADGE")
+        )
+        assertEquals(
+            OverlayService.FORM_LOCK_TIER_4_COMBAT_DHP,
+            OverlayService.resolveFormLockTierForProvenanceStatic("FAST_MOVE_DHP")
+        )
+        assertEquals(
+            OverlayService.FORM_LOCK_TIER_3_3D_VISUAL,
+            OverlayService.resolveFormLockTierForProvenanceStatic("VISUAL_3D_FORM")
+        )
+        assertEquals(
+            OverlayService.FORM_LOCK_TIER_5_PRIOR,
+            OverlayService.resolveFormLockTierForProvenanceStatic("PRIOR")
+        )
+
+        // Precedence hierarchy: MANUAL > Tier 1 (Move/CP) > Tier 2 (2D Badge) > Tier 4 (DHP/Cadence) > Tier 3 (3D Visual) > Tier 5 (Prior)
+        assertTrue(OverlayService.canOverrideFormLockStatic(OverlayService.FORM_LOCK_TIER_5_PRIOR, OverlayService.FORM_LOCK_TIER_3_3D_VISUAL))
+        assertTrue(OverlayService.canOverrideFormLockStatic(OverlayService.FORM_LOCK_TIER_3_3D_VISUAL, OverlayService.FORM_LOCK_TIER_4_COMBAT_DHP))
+        assertTrue(OverlayService.canOverrideFormLockStatic(OverlayService.FORM_LOCK_TIER_4_COMBAT_DHP, OverlayService.FORM_LOCK_TIER_2_TYPE_BADGE))
+        assertTrue(OverlayService.canOverrideFormLockStatic(OverlayService.FORM_LOCK_TIER_2_TYPE_BADGE, OverlayService.FORM_LOCK_TIER_1_HARD_COMBAT))
+        assertFalse(OverlayService.canOverrideFormLockStatic(OverlayService.FORM_LOCK_TIER_2_TYPE_BADGE, OverlayService.FORM_LOCK_TIER_4_COMBAT_DHP))
+        assertFalse(OverlayService.canOverrideFormLockStatic(OverlayService.FORM_LOCK_TIER_2_TYPE_BADGE, OverlayService.FORM_LOCK_TIER_3_3D_VISUAL))
+        assertFalse(OverlayService.canOverrideFormLockStatic(OverlayService.FORM_LOCK_TIER_1_HARD_COMBAT, OverlayService.FORM_LOCK_TIER_2_TYPE_BADGE))
+        assertFalse(OverlayService.canOverrideFormLockStatic(OverlayService.FORM_LOCK_TIER_MANUAL, OverlayService.FORM_LOCK_TIER_1_HARD_COMBAT))
+
+        // Toast policy: suppressed on opening entry (<=2.8s && <=4 turns), emitted only on mid-battle flips when unmuted
+        assertFalse(OverlayService.shouldEmitVisualFormFlipToastStatic(1.4, 2, isLogOnlyStealth = false, disableToasts = false))
+        assertTrue(OverlayService.shouldEmitVisualFormFlipToastStatic(4.2, 6, isLogOnlyStealth = false, disableToasts = false))
+        assertFalse(OverlayService.shouldEmitVisualFormFlipToastStatic(8.0, 12, isLogOnlyStealth = true, disableToasts = false))
+        assertFalse(OverlayService.shouldEmitVisualFormFlipToastStatic(8.0, 12, isLogOnlyStealth = false, disableToasts = true))
+    }
+
+    private fun fakeBadgeSlot(r: Int, g: Int, b: Int, hue: Float, sat: Float, value: Float): TypeBadgeSlotSample {
+        return TypeBadgeSlotSample(
+            valid = true,
+            hasWhiteGlyph = true,
+            whiteGlyphRatio = 0.25f,
+            medR = r,
+            medG = g,
+            medB = b,
+            hueDeg = hue,
+            satPct = sat,
+            valPct = value,
+            ringUniformity = 0.85f
+        )
+    }
+
+    private fun emptyBadgeSlot(): TypeBadgeSlotSample = TypeBadgeSlotSample(valid = false, hasWhiteGlyph = false)
+
+    @Test
+    fun testLayerA2DTypeBadgeClassificationAcrossCuratedFormsAndSides() {
+        val psychic = fakeBadgeSlot(240, 115, 130, 349f, 52f, 94f)
+        val steel = fakeBadgeSlot(90, 140, 158, 196f, 43f, 62f)
+        val ghost = fakeBadgeSlot(90, 105, 175, 232f, 48f, 68f)
+        val poison = fakeBadgeSlot(165, 95, 175, 282f, 46f, 69f)
+        val dark = fakeBadgeSlot(90, 85, 100, 260f, 15f, 39f)
+        val fighting = fakeBadgeSlot(212, 68, 105, 345f, 68f, 83f)
+        val water = fakeBadgeSlot(110, 165, 215, 208f, 49f, 84f)
+        val fairy = fakeBadgeSlot(235, 145, 225, 306f, 38f, 92f)
+        val flying = fakeBadgeSlot(145, 170, 220, 220f, 34f, 86f)
+        val fire = fakeBadgeSlot(242, 150, 65, 29f, 73f, 95f)
+
+        // 1. Necrozma: Opponent Psychic/Steel (Dusk Mane) vs Psychic/Ghost (Dawn Wings) vs mono Psychic (Base)
+        val necroForms = OverlayService.Companion.FormResolver.getEligibleAutoDisambiguationVariants("necrozma", "MASTER LEAGUE", -1)
+        val duskRes = VisualFormClassifier.classifyLegalFormByTypeBadges(necroForms, psychic, steel, isOpponent = true)
+        assertTrue(duskRes.valid)
+        assertEquals("Necrozma (Dusk Mane)", duskRes.matchedVariantName)
+
+        val dawnRes = VisualFormClassifier.classifyLegalFormByTypeBadges(necroForms, psychic, ghost, isOpponent = true)
+        assertTrue(dawnRes.valid)
+        assertEquals("Necrozma (Dawn Wings)", dawnRes.matchedVariantName)
+
+        // Single-type opponent renders in outermost RIGHT slot (`R2`)
+        val baseOppRes = VisualFormClassifier.classifyLegalFormByTypeBadges(necroForms, emptyBadgeSlot(), psychic, isOpponent = true)
+        assertTrue(baseOppRes.valid)
+        assertEquals("Necrozma", baseOppRes.matchedVariantName)
+
+        // Single-type PLAYER Untracked Team renders in outermost LEFT slot (`L1`)
+        val basePlayerRes = VisualFormClassifier.classifyLegalFormByTypeBadges(necroForms, psychic, emptyBadgeSlot(), isOpponent = false)
+        assertTrue(basePlayerRes.valid)
+        assertEquals("Necrozma", basePlayerRes.matchedVariantName)
+
+        // 2. Zacian: Fairy (Hero) vs Fairy/Steel (Crowned)
+        val zacianForms = OverlayService.Companion.FormResolver.getEligibleAutoDisambiguationVariants("zacian", "MASTER LEAGUE", -1)
+        val zacianHero = VisualFormClassifier.classifyLegalFormByTypeBadges(zacianForms, emptyBadgeSlot(), fairy, isOpponent = true)
+        assertTrue(zacianHero.valid)
+        assertEquals("Zacian (Hero)", zacianHero.matchedVariantName)
+
+        val zacianCrowned = VisualFormClassifier.classifyLegalFormByTypeBadges(zacianForms, fairy, steel, isOpponent = true)
+        assertTrue(zacianCrowned.valid)
+        assertEquals("Zacian (Crowned)", zacianCrowned.matchedVariantName)
+
+        // 3. Urshifu: Fighting/Dark (Single Strike) vs Fighting/Water (Rapid Strike)
+        val urshifuForms = OverlayService.Companion.FormResolver.getEligibleAutoDisambiguationVariants("urshifu", "MASTER LEAGUE", -1)
+        val singleStrike = VisualFormClassifier.classifyLegalFormByTypeBadges(urshifuForms, fighting, dark, isOpponent = true)
+        assertTrue(singleStrike.valid)
+        assertEquals("Urshifu (Single Strike)", singleStrike.matchedVariantName)
+
+        val rapidStrike = VisualFormClassifier.classifyLegalFormByTypeBadges(urshifuForms, fighting, water, isOpponent = true)
+        assertTrue(rapidStrike.valid)
+        assertEquals("Urshifu (Rapid Strike)", rapidStrike.matchedVariantName)
+
+        // 4. Galarian Birds vs Kanto Birds: Moltres (Fire/Flying vs Dark/Flying)
+        val moltresForms = OverlayService.Companion.FormResolver.getEligibleAutoDisambiguationVariants("moltres", "ULTRA LEAGUE", -1)
+        val galarianMoltres = VisualFormClassifier.classifyLegalFormByTypeBadges(moltresForms, dark, flying, isOpponent = true)
+        assertTrue(galarianMoltres.valid)
+        assertEquals("Moltres (Galarian)", galarianMoltres.matchedVariantName)
+
+        val kantoMoltres = VisualFormClassifier.classifyLegalFormByTypeBadges(moltresForms, fire, flying, isOpponent = true)
+        assertTrue(kantoMoltres.valid)
+        assertEquals("Moltres", kantoMoltres.matchedVariantName)
+
+        // 5. Hoopa: Psychic/Ghost (Confined) vs Psychic/Dark (Unbound)
+        val hoopaForms = OverlayService.Companion.FormResolver.getEligibleAutoDisambiguationVariants("hoopa", "MASTER LEAGUE", -1)
+        val hoopaConfined = VisualFormClassifier.classifyLegalFormByTypeBadges(hoopaForms, psychic, ghost, isOpponent = true)
+        assertTrue(hoopaConfined.valid)
+        assertEquals("Hoopa (Confined)", hoopaConfined.matchedVariantName)
+
+        // 6. Alolan Muk (Poison/Dark) vs Kanto Muk (Poison only)
+        val mukForms = OverlayService.Companion.FormResolver.getEligibleAutoDisambiguationVariants("muk", "ULTRA LEAGUE", -1)
+        val alolanMuk = VisualFormClassifier.classifyLegalFormByTypeBadges(mukForms, poison, dark, isOpponent = true)
+        assertTrue(alolanMuk.valid)
+        assertEquals("Muk (Alolan)", alolanMuk.matchedVariantName)
+    }
+
+    @Test
+    fun testLayerBSameType3dFeatureClassifierAndShadowMewtwoRule() {
+        // 1. Shadow Mewtwo single-survivor rule in Ultra/Master League (Armored is not shadow-eligible)
+        val mewtwoForms = OverlayService.Companion.FormResolver.getEligibleAutoDisambiguationVariants("mewtwo", "ULTRA LEAGUE", -1)
+        val shadowMewtwo = VisualFormClassifier.classifySameType3dFeatures(
+            baseSpecies = "mewtwo",
+            eligibleVariants = mewtwoForms,
+            features = SameType3dFeatureVector(),
+            isObservedShadow = true
+        )
+        assertTrue(shadowMewtwo.valid)
+        assertEquals("Mewtwo", shadowMewtwo.matchedVariantName)
+        assertTrue(shadowMewtwo.confidence >= 0.95f)
+
+        // 2. Giratina Altered vs Origin silhouette discrimination
+        val giraForms = OverlayService.Companion.FormResolver.getEligibleAutoDisambiguationVariants("giratina", "MASTER LEAGUE", -1)
+        val giraOrigin = VisualFormClassifier.classifySameType3dFeatures(
+            baseSpecies = "giratina",
+            eligibleVariants = giraForms,
+            features = SameType3dFeatureVector(
+                bboxAspectHW = 1.28f,
+                comY = 0.36f,
+                upperMassRatio = 0.68f,
+                lowerBaseWidthRatio = 0.34f,
+                centralSolidity = 0.35f,
+                upperLowerLumaDiff = 0.08f
+            ),
+            isObservedShadow = false
+        )
+        assertTrue(giraOrigin.valid)
+        assertEquals("Giratina (Origin)", giraOrigin.matchedVariantName)
+
+        val giraAltered = VisualFormClassifier.classifySameType3dFeatures(
+            baseSpecies = "giratina",
+            eligibleVariants = giraForms,
+            features = SameType3dFeatureVector(
+                bboxAspectHW = 0.78f,
+                comY = 0.56f,
+                upperMassRatio = 0.42f,
+                lowerBaseWidthRatio = 0.76f,
+                centralSolidity = 0.52f,
+                upperLowerLumaDiff = -0.05f
+            ),
+            isObservedShadow = false
+        )
+        assertTrue(giraAltered.valid)
+        assertEquals("Giratina (Altered)", giraAltered.matchedVariantName)
+
+        // 3. Landorus Therian vs Incarnate (bright lower cloud vs narrow lower silhouette)
+        val landoForms = OverlayService.Companion.FormResolver.getEligibleAutoDisambiguationVariants("landorus", "MASTER LEAGUE", -1)
+        val landoIncarnate = VisualFormClassifier.classifySameType3dFeatures(
+            baseSpecies = "landorus",
+            eligibleVariants = landoForms,
+            features = SameType3dFeatureVector(
+                bboxAspectHW = 1.10f,
+                upperMassRatio = 0.54f,
+                lowerBaseWidthRatio = 0.46f,
+                lowerBrightCloudFrac = 0.42f
+            ),
+            isObservedShadow = false
+        )
+        assertTrue(landoIncarnate.valid)
+        assertEquals("Landorus (Incarnate)", landoIncarnate.matchedVariantName)
+
+        val landoTherian = VisualFormClassifier.classifySameType3dFeatures(
+            baseSpecies = "landorus",
+            eligibleVariants = landoForms,
+            features = SameType3dFeatureVector(
+                bboxAspectHW = 0.85f,
+                upperMassRatio = 0.48f,
+                lowerBaseWidthRatio = 0.74f,
+                lowerBrightCloudFrac = 0.04f
+            ),
+            isObservedShadow = false
+        )
+        assertTrue(landoTherian.valid)
+        assertEquals("Landorus (Therian)", landoTherian.matchedVariantName)
+
+        // 4. Zygarde 3-way ML classification sanity
+        val zygardeForms = OverlayService.Companion.FormResolver.getEligibleAutoDisambiguationVariants("zygarde", "MASTER LEAGUE", -1)
+        val zygComplete = VisualFormClassifier.classifySameType3dFeatures(
+            baseSpecies = "zygarde",
+            eligibleVariants = zygardeForms,
+            features = SameType3dFeatureVector(
+                bboxAspectHW = 1.25f,
+                upperMassRatio = 0.62f,
+                lowerBaseWidthRatio = 0.78f,
+                centralSolidity = 0.64f,
+                brightWhiteFrac = 0.14f,
+                darkCharcoalFrac = 0.35f
+            ),
+            isObservedShadow = false
+        )
+        assertTrue(zygComplete.valid)
+        assertEquals("Zygarde (Complete)", zygComplete.matchedVariantName)
+    }
 }

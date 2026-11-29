@@ -93,8 +93,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "9.71"
-        const val APP_VERSION_CODE = 1971
+        const val APP_VERSION = "9.80"
+        const val APP_VERSION_CODE = 1980
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -3070,6 +3070,11 @@ class OverlayService : LifecycleService() {
             val oppFormVerified: Boolean = false,
             val oppFormLocked: Boolean = false,
             val oppFormSource: String = "",
+            val oppFormLockTier: Int? = null,
+            val oppVisualBadgeTypes: List<String>? = null,
+            val oppVisual3dForm: String? = null,
+            val oppVisual3dConf: Float? = null,
+            val oppVisual3dFeatures: List<Float>? = null,
             val oppAuraDensity: Float = 0f,
             val oppAuraFlicker: Float = 0f,
             val oppObservedCp: Int = -1,
@@ -3140,7 +3145,8 @@ class OverlayService : LifecycleService() {
             val tuningFeedback: Map<String, String> = emptyMap(),
             val teamLeagueMismatch: Boolean = false,
             val teamLeagueMismatchDetail: String? = null,
-            val teamLeagueAutoSwitched: Boolean = false
+            val teamLeagueAutoSwitched: Boolean = false,
+            val visualFormCalibration: Map<String, Any> = emptyMap()
         )
 
         /**
@@ -3598,7 +3604,7 @@ class OverlayService : LifecycleService() {
 
             private val PARENS_REGEX = Regex("\\(.*?\\)")
             private val FORM_MODIFIERS_REGEX = Regex(
-                "\\b(?:shadow|purified|kanto|kantonian|alolan|alola|galarian|galar|hisuian|hisui|paldean|paldea|unovan|unova|mega|primal|armored|origin|origine|altered|therian|incarnate|crowned|hero|resolute|ordinary|defense|attack|speed|normal|black|white|complete|unbound|confined|sky|land|bloodmoon|apex|dusk|mane|dawn|wings|single|rapid|strike|ice|rider|baile|pau|sensu|zen|standard|combat|blaze|aqua|wash|heat|frost|mow|fan|sunny|rainy|snowy|plant|trash|sandy|burn|chill|douse|shock|x|y)\\b"
+                "\\b(?:shadow|purified|kanto|kantonian|alolan|alola|galarian|galar|hisuian|hisui|paldean|paldea|unovan|unova|mega|primal|armored|origin|origine|altered|therian|incarnate|crowned|hero|resolute|ordinary|defense|attack|speed|normal|black|white|complete|unbound|confined|sky|land|aria|pirouette|bloodmoon|apex|dusk|mane|dawn|wings|single|rapid|strike|ice|rider|baile|pau|sensu|zen|standard|combat|blaze|aqua|wash|heat|frost|mow|fan|sunny|rainy|snowy|plant|trash|sandy|burn|chill|douse|shock|x|y)\\b"
             )
             private val MULTI_SPACE_REGEX = Regex("\\s+")
             private val BASE_SPECIES_CACHE = java.util.concurrent.ConcurrentHashMap<String, String>()
@@ -4714,6 +4720,48 @@ class OverlayService : LifecycleService() {
             )
         }
 
+        // =====================================================================
+        // Visual Dual-Form Identification: 5-Tier FormResolver Lock Precedence
+        // =====================================================================
+        const val ENABLE_VISUAL_FORM_CALIBRATION_LOGGING: Boolean = true
+
+        const val FORM_LOCK_TIER_MANUAL: Int = 0
+        const val FORM_LOCK_TIER_1_HARD_COMBAT: Int = 1   // BANNER_OCR signature move / single-survivor OBS_CP
+        const val FORM_LOCK_TIER_2_TYPE_BADGE: Int = 2    // Layer A 2D Type-Badge Lock (VISUAL_TYPE_BADGE)
+        const val FORM_LOCK_TIER_4_COMBAT_DHP: Int = 3    // Tier 4 spec: ΔHP / Fast Cadence / EPT (overrides Tier 3 & 5)
+        const val FORM_LOCK_TIER_3_3D_VISUAL: Int = 4     // Tier 3 spec: Layer B 3D Same-Type Vote (VISUAL_3D_FORM)
+        const val FORM_LOCK_TIER_5_PRIOR: Int = 5         // Tier 5 spec: Frame-0 PvPoke Rank Prior
+
+        fun resolveFormLockTierForProvenanceStatic(provenanceCode: String): Int {
+            val upper = provenanceCode.trim().uppercase()
+            return when {
+                upper == "MANUAL" -> FORM_LOCK_TIER_MANUAL
+                upper.contains("CHARGED_MOVE") || upper.contains("OBS_CP") -> FORM_LOCK_TIER_1_HARD_COMBAT
+                upper.contains("VISUAL_TYPE_BADGE") -> FORM_LOCK_TIER_2_TYPE_BADGE
+                upper.contains("FAST_MOVE_DHP") || upper.contains("FAST_CADENCE") || upper.contains("CHARGED_EPT") -> FORM_LOCK_TIER_4_COMBAT_DHP
+                upper.contains("VISUAL_3D_FORM") -> FORM_LOCK_TIER_3_3D_VISUAL
+                else -> FORM_LOCK_TIER_5_PRIOR
+            }
+        }
+
+        fun canOverrideFormLockStatic(currentTier: Int, incomingTier: Int): Boolean {
+            if (currentTier == FORM_LOCK_TIER_MANUAL) return incomingTier == FORM_LOCK_TIER_MANUAL
+            if (incomingTier == FORM_LOCK_TIER_MANUAL) return true
+            if (currentTier == FORM_LOCK_TIER_1_HARD_COMBAT) return false
+            return incomingTier < currentTier
+        }
+
+        fun shouldEmitVisualFormFlipToastStatic(
+            elapsedBattleSec: Double,
+            slotTurnsOnField: Int,
+            isLogOnlyStealth: Boolean,
+            disableToasts: Boolean
+        ): Boolean {
+            if (isLogOnlyStealth || disableToasts) return false
+            val quietEntry = elapsedBattleSec <= 2.8 && slotTurnsOnField <= 4
+            return !quietEntry
+        }
+
     }
 
     internal lateinit var windowManager: WindowManager
@@ -4773,6 +4821,7 @@ class OverlayService : LifecycleService() {
     internal val userManualFormLocks = mutableMapOf<String, String>()
     internal val autoVerifiedForms = mutableMapOf<String, String>()
     internal val autoFormProvenance = mutableMapOf<String, String>()
+    internal val autoFormLockTier = mutableMapOf<String, Int>()
     internal val manualShadowOverrides = mutableMapOf<String, Boolean>()
     internal val userManualShadowLocks = mutableMapOf<String, Boolean>()
     internal val autoVerifiedShadowStates = mutableMapOf<String, Boolean>()
@@ -5559,6 +5608,26 @@ class OverlayService : LifecycleService() {
     internal var oppAuraLastValidGateMs: Long = 0L
     internal var oppAuraPrevSpeciesKey: String = ""
     @Volatile internal var sampledShadowAura: ShadowAuraScanSample = ShadowAuraScanSample()
+    internal val oppSameType3dGridRgb = IntArray(896)
+    internal val oppSameType3dGridFlags = IntArray(896)
+    internal val oppSameType3dPrevRgb = IntArray(896)
+    internal var oppSameType3dHasPrev: Boolean = false
+    internal var oppSameType3dPrevSpecies: String = ""
+    @Volatile internal var sampledOppTypeBadge: TypeBadgeScanSample = TypeBadgeScanSample()
+    @Volatile internal var sampledOppSameType3d: SameType3dScanSample = SameType3dScanSample()
+    @Volatile internal var sampledPlayerTypeBadge: TypeBadgeScanSample = TypeBadgeScanSample()
+    internal val oppSlotBadgeCandVariant = arrayOfNulls<String>(3)
+    internal val oppSlotBadgeConfirmFrames = IntArray(3) { 0 }
+    internal val oppSlot3dCandVariant = arrayOfNulls<String>(3)
+    internal val oppSlot3dCleanFrames = IntArray(3) { 0 }
+    internal val oppSlot3dProbSum = DoubleArray(3) { 0.0 }
+    internal val oppSlot3dMarginSum = DoubleArray(3) { 0.0 }
+    internal val oppSlot3dCalibTraceCount = IntArray(3) { 0 }
+    internal var playerBadgeCandSpecies: String = ""
+    internal var playerBadgeCandVariant: String = ""
+    internal var playerBadgeConfirmFrames: Int = 0
+    internal val visualFormCalibEvents = mutableListOf<Map<String, Any>>()
+    internal var lastClearedVisualFormCalibSnapshot: Map<String, Any> = emptyMap()
     internal val oppSlotObservedCp = IntArray(3) { -1 }
     internal val oppInIntervalSumMs = LongArray(3) { 0L }
     internal val oppInIntervalCount = IntArray(3) { 0 }
@@ -5628,6 +5697,7 @@ class OverlayService : LifecycleService() {
         userManualFormLocks.clear()
         autoVerifiedForms.clear()
         autoFormProvenance.clear()
+        autoFormLockTier.clear()
         oppSlotAuraPosFrames.fill(0)
         oppSlotAuraClearFrames.fill(0)
         oppSlotPurplePriorClearFrames.fill(0)
@@ -5642,6 +5712,25 @@ class OverlayService : LifecycleService() {
         oppAuraLastValidGateMs = 0L
         oppAuraPrevSpeciesKey = ""
         sampledShadowAura = ShadowAuraScanSample()
+        oppSameType3dGridRgb.fill(0)
+        oppSameType3dGridFlags.fill(0)
+        oppSameType3dPrevRgb.fill(0)
+        oppSameType3dHasPrev = false
+        oppSameType3dPrevSpecies = ""
+        sampledOppTypeBadge = TypeBadgeScanSample()
+        sampledOppSameType3d = SameType3dScanSample()
+        sampledPlayerTypeBadge = TypeBadgeScanSample()
+        oppSlotBadgeCandVariant.fill(null)
+        oppSlotBadgeConfirmFrames.fill(0)
+        oppSlot3dCandVariant.fill(null)
+        oppSlot3dCleanFrames.fill(0)
+        oppSlot3dProbSum.fill(0.0)
+        oppSlot3dMarginSum.fill(0.0)
+        oppSlot3dCalibTraceCount.fill(0)
+        playerBadgeCandSpecies = ""
+        playerBadgeCandVariant = ""
+        playerBadgeConfirmFrames = 0
+        visualFormCalibEvents.clear()
         oppSlotObservedCp.fill(-1)
         oppInIntervalSumMs.fill(0L)
         oppInIntervalCount.fill(0)
@@ -7389,6 +7478,16 @@ class OverlayService : LifecycleService() {
         return !wasVerifiedSame
     }
 
+    internal fun getCurrentOpponentFormLockTier(baseKeyRaw: String): Int {
+        val baseKey = baseKeyRaw.trim().lowercase()
+        if (baseKey.isEmpty()) return FORM_LOCK_TIER_5_PRIOR
+        if (userManualFormLocks.containsKey(baseKey)) return FORM_LOCK_TIER_MANUAL
+        autoFormLockTier[baseKey]?.let { return it }
+        val prov = autoFormProvenance[baseKey]
+        if (!prov.isNullOrBlank()) return OverlayService.resolveFormLockTierForProvenanceStatic(prov)
+        return FORM_LOCK_TIER_5_PRIOR
+    }
+
     internal fun applyMidBattleOpponentFormDisambiguation(
         slotIdx: Int,
         baseKeyRaw: String,
@@ -7399,20 +7498,69 @@ class OverlayService : LifecycleService() {
     ): Boolean {
         val baseKey = baseKeyRaw.trim().lowercase()
         if (baseKey.isEmpty() || userManualFormLocks.containsKey(baseKey)) return false
+        val curTier = getCurrentOpponentFormLockTier(baseKey)
+        val incomingTier = OverlayService.resolveFormLockTierForProvenanceStatic(provenanceCode)
+        val prevProv = autoFormProvenance[baseKey].orEmpty()
+        val prevSlotName = detectedOpponents.getOrNull(slotIdx)
+            ?: if (activeOpponentSpecies.equals(baseKey, ignoreCase = true)) activeOpponentName else ""
+        val didFormChange = !prevSlotName.equals(newVariant.name, ignoreCase = true)
+
+        if (!OverlayService.canOverrideFormLockStatic(curTier, incomingTier)) {
+            if (ENABLE_VISUAL_FORM_CALIBRATION_LOGGING &&
+                prevProv.contains("VISUAL_") &&
+                (incomingTier == FORM_LOCK_TIER_1_HARD_COMBAT || incomingTier == FORM_LOCK_TIER_4_COMBAT_DHP) &&
+                visualFormCalibEvents.size < 32
+            ) {
+                visualFormCalibEvents.add(
+                    mapOf(
+                        "type" to if (didFormChange) "COMBAT_BLOCKED_BY_VISUAL_LOCK" else "COMBAT_CORROBORATED",
+                        "slotIdx" to slotIdx,
+                        "base" to baseKey,
+                        "visualVariant" to prevSlotName,
+                        "visualProv" to prevProv,
+                        "combatVariant" to newVariant.name,
+                        "combatProv" to provenanceCode,
+                        "reason" to reasonText,
+                        "elapsedSec" to getElapsedBattleSeconds(currentFrameTimestampMs)
+                    )
+                )
+            }
+            return false
+        }
+
         val activeLeague = currentPreset?.league ?: "MASTER LEAGUE"
         val obsCp = if (slotIdx in 0..2) oppSlotObservedCp.getOrElse(slotIdx) { -1 } else -1
-        val eligibleForms = FormResolver.getEligibleAutoDisambiguationVariants(baseKey, activeLeague, obsCp)
+        val allowMegas = provenanceCode == "VISUAL_TYPE_BADGE" && OverlayService.isMegaAllowedInLeagueStatic(activeLeague)
+        val eligibleForms = FormResolver.getEligibleAutoDisambiguationVariants(baseKey, activeLeague, obsCp, allowMegas = allowMegas)
         if (eligibleForms.isNotEmpty() && eligibleForms.none { it.name.equals(newVariant.name, ignoreCase = true) }) {
             return false
         }
 
-        val prevSlotName = detectedOpponents.getOrNull(slotIdx)
-            ?: if (activeOpponentSpecies.equals(baseKey, ignoreCase = true)) activeOpponentName else ""
-        val didFormChange = !prevSlotName.equals(newVariant.name, ignoreCase = true)
-        val wasVerifiedSame = autoVerifiedForms[baseKey]?.equals(newVariant.name, ignoreCase = true) == true
+        val wasVerifiedSame = autoVerifiedForms[baseKey]?.equals(newVariant.name, ignoreCase = true) == true &&
+            curTier <= incomingTier
+
+        if (ENABLE_VISUAL_FORM_CALIBRATION_LOGGING &&
+            prevProv.contains("VISUAL_") &&
+            (incomingTier == FORM_LOCK_TIER_1_HARD_COMBAT || incomingTier == FORM_LOCK_TIER_4_COMBAT_DHP) &&
+            visualFormCalibEvents.size < 32
+        ) {
+            visualFormCalibEvents.add(
+                mapOf(
+                    "type" to if (didFormChange) "COMBAT_OVERRIDE_DISAGREED" else "COMBAT_CORROBORATED",
+                    "slotIdx" to slotIdx,
+                    "base" to baseKey,
+                    "visualPrev" to prevSlotName,
+                    "visualProv" to prevProv,
+                    "combatWinner" to newVariant.name,
+                    "combatProv" to provenanceCode,
+                    "reason" to reasonText,
+                    "elapsedSec" to getElapsedBattleSeconds(currentFrameTimestampMs)
+                )
+            )
+        }
 
         autoVerifiedForms[baseKey] = newVariant.name
-        val prevProv = autoFormProvenance[baseKey].orEmpty()
+        autoFormLockTier[baseKey] = minOf(curTier, incomingTier)
         autoFormProvenance[baseKey] = when {
             prevProv.isBlank() -> provenanceCode
             prevProv == provenanceCode || prevProv.contains(provenanceCode) -> prevProv
@@ -7500,7 +7648,7 @@ class OverlayService : LifecycleService() {
     ): Boolean {
         if (slotIdx !in 0..2 || observedCp !in 100..5999) return false
         val baseKey = baseKeyRaw.trim().lowercase()
-        if (baseKey.isEmpty() || userManualFormLocks.containsKey(baseKey) || autoVerifiedForms.containsKey(baseKey)) return false
+        if (baseKey.isEmpty() || !OverlayService.canOverrideFormLockStatic(getCurrentOpponentFormLockTier(baseKey), FORM_LOCK_TIER_1_HARD_COMBAT)) return false
         val activeLeague = currentPreset?.league ?: "MASTER LEAGUE"
         val allForms = FormResolver.getVariantsForSpecies(baseKey, activeLeague)
         if (allForms.size <= 1) return false
@@ -7567,7 +7715,8 @@ class OverlayService : LifecycleService() {
         if (slotIdx !in 0..2 || confirmedBannerMove.isBlank()) return false
         val rawSlotName = detectedOpponents.getOrNull(slotIdx) ?: activeOpponentName
         val baseKey = FormResolver.extractBaseSpecies(rawSlotName).lowercase()
-        if (baseKey.isEmpty() || userManualFormLocks.containsKey(baseKey) || autoVerifiedForms.containsKey(baseKey)) return false
+        val curTier = getCurrentOpponentFormLockTier(baseKey)
+        if (baseKey.isEmpty() || curTier <= FORM_LOCK_TIER_1_HARD_COMBAT) return false
         val activeLeague = currentPreset?.league ?: "MASTER LEAGUE"
         val obsCp = oppSlotObservedCp.getOrElse(slotIdx) { -1 }
         val eligible = FormResolver.getEligibleAutoDisambiguationVariants(baseKey, activeLeague, obsCp)
@@ -12805,6 +12954,9 @@ class OverlayService : LifecycleService() {
                 sampledPlayerHpLeftX = -1
                 sampledPlayerHpRightX = -1
                 sampledShadowAura = ShadowAuraScanSample()
+                sampledOppTypeBadge = TypeBadgeScanSample()
+                sampledOppSameType3d = SameType3dScanSample()
+                sampledPlayerTypeBadge = TypeBadgeScanSample()
             }
             val safeLobbyForPassiveElo = !isCountdownDimmedState &&
                 !isBattleIntroCountdownActive &&
@@ -12948,6 +13100,141 @@ class OverlayService : LifecycleService() {
                     oppAuraHasPrevRgb = false
                 }
                 sampledShadowAura = ShadowAuraScanSample(valid = false)
+            }
+            val hudTopForBadge = if (currentLayoutMode == "option2") Int.MAX_VALUE else layoutParams.y
+            val activeOppFormTierForVision = getCurrentOpponentFormLockTier(activeBaseLowerForAura)
+            val obsCpForFormVision = if (activeOppSlotForAura in 0..2) oppSlotObservedCp.getOrElse(activeOppSlotForAura) { -1 } else -1
+            val allowMegasForBadge = OverlayService.isMegaAllowedInLeagueStatic(auraLeague)
+            val oppBadgeEligible = if (!isWaitingForOpponent &&
+                hasBattleStarted &&
+                !isPostFaintSwitchPromptActive &&
+                activeBaseLowerForAura.isNotEmpty() &&
+                OverlayService.canOverrideFormLockStatic(activeOppFormTierForVision, FORM_LOCK_TIER_2_TYPE_BADGE) &&
+                sampledPlayerBalls in 1..3 &&
+                sampledOppBalls in 1..3 &&
+                circlesOkForAura &&
+                pendingChargedAttackActor.isEmpty() &&
+                !isAttackIncomingPromptActive &&
+                !sampledTopCountdownCircleVisible
+            ) {
+                FormResolver.getEligibleAutoDisambiguationVariants(
+                    activeBaseLowerForAura,
+                    auraLeague,
+                    obsCpForFormVision,
+                    allowMegas = allowMegasForBadge
+                )
+            } else {
+                emptyList()
+            }
+            val hasDistinctBadgeTuples = oppBadgeEligible
+                .map { v -> v.types.take(2).map { it.trim().lowercase() } }
+                .distinct().size > 1
+            sampledOppTypeBadge = if (hasDistinctBadgeTuples) {
+                scanNameplateTypeBadges(
+                    screen = screen,
+                    w = w,
+                    h = h,
+                    baseSpecies = activeBaseLowerForAura,
+                    eligibleVariants = oppBadgeEligible,
+                    isOpponent = true,
+                    hudTopPx = hudTopForBadge
+                )
+            } else {
+                TypeBadgeScanSample(valid = false)
+            }
+
+            val canScanSameType3d = !isWaitingForOpponent &&
+                hasBattleStarted &&
+                !isPostFaintSwitchPromptActive &&
+                activeBaseLowerForAura in VisualFormClassifier.SAME_TYPE_3D_FORM_SPECIES &&
+                sampledPlayerBalls in 1..3 &&
+                sampledOppBalls in 1..3 &&
+                effectiveAuraOppHpRowY > 0 &&
+                sampledOppHpLeftX >= (w * 0.50f).toInt() &&
+                circlesOkForAura &&
+                pendingChargedAttackActor.isEmpty() &&
+                !isAttackIncomingPromptActive &&
+                !sampledTopCountdownCircleVisible &&
+                !isRecentOppStatStageArrows &&
+                (ENABLE_VISUAL_FORM_CALIBRATION_LOGGING ||
+                    OverlayService.canOverrideFormLockStatic(activeOppFormTierForVision, FORM_LOCK_TIER_3_3D_VISUAL))
+            if (canScanSameType3d) {
+                val sameTypeEligible = FormResolver.getEligibleAutoDisambiguationVariants(
+                    activeBaseLowerForAura,
+                    auraLeague,
+                    obsCpForFormVision
+                )
+                val effOppShad3d = resolveEffectiveOpponentShadow(activeBaseLowerForAura, isOpponentShadow)
+                sampledOppSameType3d = if (sameTypeEligible.size > 1) {
+                    scanOpponent3dSameTypeForm(
+                        screen = screen,
+                        w = w,
+                        h = h,
+                        oppHpRowY = effectiveAuraOppHpRowY,
+                        oppHpLeftX = sampledOppHpLeftX,
+                        oppHpRightX = sampledOppHpRightX,
+                        oppBaseSpecies = activeBaseLowerForAura,
+                        eligibleVariants = sameTypeEligible,
+                        isObservedShadow = effOppShad3d,
+                        nowMs = currentFrameTimestampMs
+                    )
+                } else {
+                    SameType3dScanSample(valid = false)
+                }
+            } else {
+                if (pendingChargedAttackActor.isNotEmpty() ||
+                    isAttackIncomingPromptActive ||
+                    isPostFaintSwitchPromptActive ||
+                    sampledTopCountdownCircleVisible ||
+                    isRecentOppStatStageArrows
+                ) {
+                    oppSameType3dHasPrev = false
+                }
+                sampledOppSameType3d = SameType3dScanSample(valid = false)
+            }
+
+            val activeUserBaseForBadge = uMonRawForAura
+                .takeIf { it.isNotBlank() && !it.equals("Waiting...", ignoreCase = true) }
+                ?.let { FormResolver.extractBaseSpecies(it).lowercase() }
+                .orEmpty()
+            val shouldScanPlayerBadge = hasBattleStarted &&
+                !isPostFaintSwitchPromptActive &&
+                (teamLeagueMismatchDetected || observedUserSpeciesBasesInBattle.isNotEmpty()) &&
+                activeUserBaseForBadge.isNotEmpty() &&
+                !observedUserFormHintByBase.containsKey(activeUserBaseForBadge) &&
+                sampledPlayerBalls in 1..3 &&
+                sampledOppBalls in 1..3 &&
+                circlesOkForAura &&
+                pendingChargedAttackActor.isEmpty() &&
+                !isAttackIncomingPromptActive &&
+                !sampledTopCountdownCircleVisible
+            sampledPlayerTypeBadge = if (shouldScanPlayerBadge) {
+                val userBadgeLeague = OverlayService.inferLeagueFromObservedCpStatic(observedUserCpByBase.values, auraLeague)
+                val userBadgeCp = observedUserCpByBase[activeUserBaseForBadge] ?: lastObservedUserNameplateCp
+                val userBadgeEligible = FormResolver.getEligibleAutoDisambiguationVariants(
+                    activeUserBaseForBadge,
+                    userBadgeLeague,
+                    userBadgeCp,
+                    allowMegas = OverlayService.isMegaAllowedInLeagueStatic(userBadgeLeague)
+                )
+                val hasDistinctUserBadge = userBadgeEligible
+                    .map { v -> v.types.take(2).map { it.trim().lowercase() } }
+                    .distinct().size > 1
+                if (hasDistinctUserBadge) {
+                    scanNameplateTypeBadges(
+                        screen = screen,
+                        w = w,
+                        h = h,
+                        baseSpecies = activeUserBaseForBadge,
+                        eligibleVariants = userBadgeEligible,
+                        isOpponent = false,
+                        hudTopPx = hudTopForBadge
+                    )
+                } else {
+                    TypeBadgeScanSample(valid = false)
+                }
+            } else {
+                TypeBadgeScanSample(valid = false)
             }
         }
 
@@ -13548,8 +13835,7 @@ class OverlayService : LifecycleService() {
             }
             val obsCp = if (slotIdxForForm in 0..2) oppSlotObservedCp.getOrElse(slotIdxForForm) { -1 } else -1
             val canSearchAltForms = baseKey.isNotEmpty() &&
-                !userManualFormLocks.containsKey(baseKey) &&
-                !autoVerifiedForms.containsKey(baseKey)
+                getCurrentOpponentFormLockTier(baseKey) >= FORM_LOCK_TIER_3_3D_VISUAL
             val variantsToPool: List<PokemonMeta> = if (canSearchAltForms) {
                 val elig = FormResolver.getEligibleAutoDisambiguationVariants(baseKey, activeLeague, obsCp)
                 if (elig.size > 1) elig else listOf(meta)
@@ -15244,6 +15530,15 @@ class OverlayService : LifecycleService() {
                     oppSlotPurplePriorClearFrames[activeOppIdx] = 0
                     oppSlotAuraFirstCleanMs[activeOppIdx] = 0L
                     oppSlotFastShadowTrend[activeOppIdx] = false
+                    oppSlotBadgeCandVariant[activeOppIdx] = null
+                    oppSlotBadgeConfirmFrames[activeOppIdx] = 0
+                    oppSlot3dCandVariant[activeOppIdx] = null
+                    oppSlot3dCleanFrames[activeOppIdx] = 0
+                    oppSlot3dProbSum[activeOppIdx] = 0.0
+                    oppSlot3dMarginSum[activeOppIdx] = 0.0
+                    oppSameType3dHasPrev = false
+                    oppSameType3dPrevSpecies = ""
+                    oppSameType3dPrevRgb.fill(0)
                 }
                 if (!oppFastMoveConfirmed[activeOppIdx]) {
                     oppCumulativeFastDmgPct[activeOppIdx] = 0
@@ -15630,6 +15925,183 @@ class OverlayService : LifecycleService() {
                         )
                     ) {
                         hpChanged = true
+                    }
+                }
+            }
+        }
+
+        if (isNewPixelFrame &&
+            hasBattleStarted &&
+            isCleanCombatHpWindow &&
+            (lastOppStatStageVisualMs <= 0L || (nowMs - lastOppStatStageVisualMs) > 1600L)
+        ) {
+            val badgeActiveUserBase = activeUserPokemonName
+                ?.takeIf { it.isNotBlank() && !it.equals("Waiting...", ignoreCase = true) }
+                ?.let { FormResolver.extractBaseSpecies(it).lowercase() }
+                .orEmpty()
+            val pBadge = sampledPlayerTypeBadge
+            if (pBadge.valid &&
+                !pBadge.matchedVariantName.isNullOrBlank() &&
+                badgeActiveUserBase.isNotEmpty() &&
+                !observedUserFormHintByBase.containsKey(badgeActiveUserBase)
+            ) {
+                val candName = pBadge.matchedVariantName
+                if (playerBadgeCandSpecies == badgeActiveUserBase &&
+                    playerBadgeCandVariant.equals(candName, ignoreCase = true)
+                ) {
+                    playerBadgeConfirmFrames = (playerBadgeConfirmFrames + 1).coerceAtMost(20)
+                } else {
+                    playerBadgeCandSpecies = badgeActiveUserBase
+                    playerBadgeCandVariant = candName
+                    playerBadgeConfirmFrames = 1
+                }
+                if (playerBadgeConfirmFrames >= 2) {
+                    observedUserFormHintByBase[badgeActiveUserBase] = candName
+                    if (ENABLE_VISUAL_FORM_CALIBRATION_LOGGING && visualFormCalibEvents.size < 32) {
+                        visualFormCalibEvents.add(
+                            mapOf(
+                                "type" to "PLAYER_UNTRACKED_TYPE_BADGE",
+                                "base" to badgeActiveUserBase,
+                                "variant" to candName,
+                                "types" to pBadge.matchedTypes,
+                                "score" to pBadge.topScore,
+                                "margin" to pBadge.margin,
+                                "elapsedSec" to getElapsedBattleSeconds(nowMs)
+                            )
+                        )
+                    }
+                }
+            } else if (!pBadge.valid) {
+                playerBadgeConfirmFrames = 0
+                playerBadgeCandVariant = ""
+            }
+
+            if (activeOppIdx in 0..2 && activeOppBase.isNotEmpty()) {
+                val oppBadge = sampledOppTypeBadge
+                if (oppBadge.valid &&
+                    !oppBadge.matchedVariantName.isNullOrBlank() &&
+                    OverlayService.canOverrideFormLockStatic(getCurrentOpponentFormLockTier(activeOppBase), FORM_LOCK_TIER_2_TYPE_BADGE)
+                ) {
+                    val candName = oppBadge.matchedVariantName
+                    if (oppSlotBadgeCandVariant[activeOppIdx]?.equals(candName, ignoreCase = true) == true) {
+                        oppSlotBadgeConfirmFrames[activeOppIdx] = (oppSlotBadgeConfirmFrames[activeOppIdx] + 1).coerceAtMost(30)
+                    } else {
+                        oppSlotBadgeCandVariant[activeOppIdx] = candName
+                        oppSlotBadgeConfirmFrames[activeOppIdx] = 1
+                    }
+                    if (oppSlotBadgeConfirmFrames[activeOppIdx] >= 2) {
+                        val obsCpForLock = oppSlotObservedCp.getOrElse(activeOppIdx) { -1 }
+                        val allowMegasForLock = OverlayService.isMegaAllowedInLeagueStatic(activeLeague)
+                        val matchMeta = FormResolver.getEligibleAutoDisambiguationVariants(
+                            activeOppBase,
+                            activeLeague,
+                            obsCpForLock,
+                            allowMegas = allowMegasForLock
+                        ).firstOrNull { it.name.equals(candName, ignoreCase = true) }
+                            ?: getPokemonMeta(candName, activeLeague, isOpponentShadow)
+                        val emitToast = OverlayService.shouldEmitVisualFormFlipToastStatic(
+                            elapsedBattleSec = getElapsedBattleSeconds(nowMs),
+                            slotTurnsOnField = oppSlotTurnsOnField[activeOppIdx],
+                            isLogOnlyStealth = isLogOnlyStealthMode,
+                            disableToasts = disableBattleToasts
+                        )
+                        val changed = applyMidBattleOpponentFormDisambiguation(
+                            slotIdx = activeOppIdx,
+                            baseKeyRaw = activeOppBase,
+                            newVariant = matchMeta,
+                            provenanceCode = "VISUAL_TYPE_BADGE",
+                            reasonText = "2D Type Badge",
+                            emitToastOnFlip = emitToast
+                        )
+                        if (changed) {
+                            if (ENABLE_VISUAL_FORM_CALIBRATION_LOGGING && visualFormCalibEvents.size < 32) {
+                                visualFormCalibEvents.add(
+                                    mapOf(
+                                        "type" to "LAYER_A_LOCK",
+                                        "slotIdx" to activeOppIdx,
+                                        "base" to activeOppBase,
+                                        "variant" to matchMeta.name,
+                                        "types" to oppBadge.matchedTypes,
+                                        "score" to oppBadge.topScore,
+                                        "margin" to oppBadge.margin,
+                                        "elapsedSec" to getElapsedBattleSeconds(nowMs)
+                                    )
+                                )
+                            }
+                            hpChanged = true
+                        }
+                    }
+                } else if (!oppBadge.valid) {
+                    oppSlotBadgeConfirmFrames[activeOppIdx] = 0
+                    oppSlotBadgeCandVariant[activeOppIdx] = null
+                }
+
+                val vis3d = sampledOppSameType3d
+                if (vis3d.valid && !vis3d.vfxContaminated && !vis3d.matchedVariantName.isNullOrEmpty()) {
+                    val cand3d = vis3d.matchedVariantName
+                    if (oppSlot3dCandVariant[activeOppIdx]?.equals(cand3d, ignoreCase = true) == true) {
+                        oppSlot3dCleanFrames[activeOppIdx] = (oppSlot3dCleanFrames[activeOppIdx] + 1).coerceAtMost(30)
+                        oppSlot3dProbSum[activeOppIdx] += vis3d.confidence.toDouble()
+                        oppSlot3dMarginSum[activeOppIdx] += vis3d.margin.toDouble()
+                    } else {
+                        oppSlot3dCandVariant[activeOppIdx] = cand3d
+                        oppSlot3dCleanFrames[activeOppIdx] = 1
+                        oppSlot3dProbSum[activeOppIdx] = vis3d.confidence.toDouble()
+                        oppSlot3dMarginSum[activeOppIdx] = vis3d.margin.toDouble()
+                    }
+                    val frameCount3d = oppSlot3dCleanFrames[activeOppIdx]
+                    val meanConf3d = if (frameCount3d > 0) oppSlot3dProbSum[activeOppIdx] / frameCount3d.toDouble() else 0.0
+                    val meanMargin3d = if (frameCount3d > 0) oppSlot3dMarginSum[activeOppIdx] / frameCount3d.toDouble() else 0.0
+                    val isSingleShadowLock = vis3d.confidence >= 0.95f && vis3d.margin >= 0.90f && frameCount3d >= 2
+                    val isMultiFrame3dLock = frameCount3d >= 6 && meanConf3d >= 0.72 && meanMargin3d >= 0.18
+                    if ((isSingleShadowLock || isMultiFrame3dLock) &&
+                        OverlayService.canOverrideFormLockStatic(getCurrentOpponentFormLockTier(activeOppBase), FORM_LOCK_TIER_3_3D_VISUAL)
+                    ) {
+                        val obsCpForLock = oppSlotObservedCp.getOrElse(activeOppIdx) { -1 }
+                        val matchMeta3d = FormResolver.getEligibleAutoDisambiguationVariants(
+                            activeOppBase,
+                            activeLeague,
+                            obsCpForLock
+                        ).firstOrNull { it.name.equals(cand3d, ignoreCase = true) }
+                            ?: getPokemonMeta(cand3d, activeLeague, isOpponentShadow)
+                        val emitToast = OverlayService.shouldEmitVisualFormFlipToastStatic(
+                            elapsedBattleSec = getElapsedBattleSeconds(nowMs),
+                            slotTurnsOnField = oppSlotTurnsOnField[activeOppIdx],
+                            isLogOnlyStealth = isLogOnlyStealthMode,
+                            disableToasts = disableBattleToasts
+                        )
+                        val changed = applyMidBattleOpponentFormDisambiguation(
+                            slotIdx = activeOppIdx,
+                            baseKeyRaw = activeOppBase,
+                            newVariant = matchMeta3d,
+                            provenanceCode = "VISUAL_3D_FORM",
+                            reasonText = "3D Form",
+                            emitToastOnFlip = emitToast
+                        )
+                        if (changed) {
+                            if (ENABLE_VISUAL_FORM_CALIBRATION_LOGGING && visualFormCalibEvents.size < 32) {
+                                visualFormCalibEvents.add(
+                                    mapOf(
+                                        "type" to "LAYER_B_LOCK",
+                                        "slotIdx" to activeOppIdx,
+                                        "base" to activeOppBase,
+                                        "variant" to matchMeta3d.name,
+                                        "frames" to frameCount3d,
+                                        "meanConf" to meanConf3d,
+                                        "meanMargin" to meanMargin3d,
+                                        "elapsedSec" to getElapsedBattleSeconds(nowMs)
+                                    )
+                                )
+                            }
+                            hpChanged = true
+                        }
+                    }
+                } else if (vis3d.vfxContaminated || !vis3d.valid) {
+                    oppSlot3dCleanFrames[activeOppIdx] = (oppSlot3dCleanFrames[activeOppIdx] - 1).coerceAtLeast(0)
+                    if (oppSlot3dCleanFrames[activeOppIdx] == 0) {
+                        oppSlot3dCandVariant[activeOppIdx] = null
+                        oppSlot3dProbSum[activeOppIdx] = 0.0
+                        oppSlot3dMarginSum[activeOppIdx] = 0.0
                     }
                 }
             }
@@ -19310,8 +19782,7 @@ class OverlayService : LifecycleService() {
             val liveUserDefStage = playerSlotDefStage[activeUserIdx]
             val obsCpForForm = oppSlotObservedCp.getOrElse(activeOppIdx) { -1 }
             val canSearchAltForms = activeOppBase.isNotEmpty() &&
-                !userManualFormLocks.containsKey(activeOppBase) &&
-                !autoVerifiedForms.containsKey(activeOppBase)
+                OverlayService.canOverrideFormLockStatic(getCurrentOpponentFormLockTier(activeOppBase), FORM_LOCK_TIER_4_COMBAT_DHP)
             val formVariants: List<PokemonMeta> = if (canSearchAltForms) {
                 FormResolver.getEligibleAutoDisambiguationVariants(activeOppBase, activeLeague, obsCpForForm)
                     .ifEmpty { listOf(oppMetaForStats) }
@@ -22175,6 +22646,25 @@ class OverlayService : LifecycleService() {
                     oppAuraHasPrevRgb = false
                     oppAuraLastValidGateMs = 0L
                     oppAuraPrevSpeciesKey = ""
+                    oppSameType3dGridRgb.fill(0)
+                    oppSameType3dGridFlags.fill(0)
+                    oppSameType3dPrevRgb.fill(0)
+                    oppSameType3dHasPrev = false
+                    oppSameType3dPrevSpecies = ""
+                    sampledOppTypeBadge = TypeBadgeScanSample()
+                    sampledOppSameType3d = SameType3dScanSample()
+                    sampledPlayerTypeBadge = TypeBadgeScanSample()
+                    oppSlotBadgeCandVariant.fill(null)
+                    oppSlotBadgeConfirmFrames.fill(0)
+                    oppSlot3dCandVariant.fill(null)
+                    oppSlot3dCleanFrames.fill(0)
+                    oppSlot3dProbSum.fill(0.0)
+                    oppSlot3dMarginSum.fill(0.0)
+                    oppSlot3dCalibTraceCount.fill(0)
+                    playerBadgeCandSpecies = ""
+                    playerBadgeCandVariant = ""
+                    playerBadgeConfirmFrames = 0
+                    visualFormCalibEvents.clear()
                     oppInIntervalSumMs.fill(0L)
                     oppInIntervalCount.fill(0)
                     oppInZeroStageDropSumPct.fill(0)
@@ -25509,6 +25999,38 @@ class OverlayService : LifecycleService() {
      * Pauses 2 Hz / 1 Hz OCR scanning and snapshots the current battle's opponents & lead matchup
      * so the user can log Win/Loss (or skip) before starting the next battle.
      */
+    internal fun buildVisualFormCalibrationSummary(): Map<String, Any> {
+        if (!ENABLE_VISUAL_FORM_CALIBRATION_LOGGING) return emptyMap()
+        val activeLg = currentPreset?.league ?: "MASTER LEAGUE"
+        val oppSlotsSummary = detectedOpponents.take(3).mapIndexed { idx, rawName ->
+            val base = FormResolver.extractBaseSpecies(rawName).lowercase()
+            val multiFormCount = if (base.isNotEmpty()) FormResolver.getVariantsForSpecies(base, activeLg).size else 0
+            val frames3d = oppSlot3dCleanFrames.getOrElse(idx) { 0 }
+            mapOf(
+                "slotIndex" to idx,
+                "species" to rawName,
+                "baseSpecies" to base,
+                "multiFormCandidateCount" to multiFormCount,
+                "provenance" to (if (userManualFormLocks.containsKey(base)) "MANUAL" else autoFormProvenance[base].orEmpty()),
+                "lockTier" to getCurrentOpponentFormLockTier(base),
+                "badgeCandidate" to oppSlotBadgeCandVariant.getOrNull(idx).orEmpty(),
+                "badgeConfirmFrames" to oppSlotBadgeConfirmFrames.getOrElse(idx) { 0 },
+                "vis3dCandidate" to oppSlot3dCandVariant.getOrNull(idx).orEmpty(),
+                "vis3dCleanFrames" to frames3d,
+                "vis3dMeanConf" to (if (frames3d > 0) oppSlot3dProbSum[idx] / frames3d.toDouble() else 0.0),
+                "vis3dMeanMargin" to (if (frames3d > 0) oppSlot3dMarginSum[idx] / frames3d.toDouble() else 0.0)
+            )
+        }
+        val hasDualFormOpp = oppSlotsSummary.any { (it["multiFormCandidateCount"] as? Int ?: 1) > 1 }
+        return mapOf(
+            "loggingEnabled" to true,
+            "hasDualFormOpponent" to hasDualFormOpp,
+            "oppSlots" to oppSlotsSummary,
+            "events" to visualFormCalibEvents.toList(),
+            "userUntrackedFormHints" to observedUserFormHintByBase.toMap()
+        )
+    }
+
     fun stopCurrentBattle() {
         val stopLeague = currentPreset?.league ?: "GREAT LEAGUE"
         lastClearedTeamLeagueMismatch = teamLeagueMismatchDetected
@@ -25536,6 +26058,7 @@ class OverlayService : LifecycleService() {
             lastClearedOppShieldsRemaining = oppShieldsRemaining
             lastClearedFinalUserHpPct = (0..2).map { i -> if (playerFaintedSlots[i]) 0 else playerSlotHpPct[i].coerceIn(0, 100) }
             lastClearedFinalOppHpPct = (0..2).map { i -> if (oppFaintedSlots[i]) 0 else oppSlotHpPct[i].coerceIn(0, 100) }
+            lastClearedVisualFormCalibSnapshot = buildVisualFormCalibrationSummary()
         }
         if (currentBattleScanCount > 0) {
             lastBattleAvgScanMs = (currentBattleScanDurationSumMs / currentBattleScanCount).coerceAtLeast(1L)
@@ -25568,6 +26091,7 @@ class OverlayService : LifecycleService() {
             lastClearedOpponentsSnapshot = emptyList()
             lastClearedTimelineEventsSnapshot = emptyList()
             lastClearedOppObservedMovesSnapshot = emptyList()
+            lastClearedVisualFormCalibSnapshot = emptyMap()
             activeOpponentName = "Waiting..."
             activeOpponentSpecies = ""
             isWaitingForOpponent = true
@@ -26118,6 +26642,16 @@ class OverlayService : LifecycleService() {
         val expectedDvrVideoPath = if (wasDvrRecordedThisBattle) "recordings/$safeUserForDvr/${cleanBattleIdForDvr}_video.mp4" else null
         val expectedDvrTracePath = if (wasDvrRecordedThisBattle) "recordings/$safeUserForDvr/${cleanBattleIdForDvr}_deep_trace.jsonl" else null
 
+        val visualFormCalibMap: Map<String, Any> = if (ENABLE_VISUAL_FORM_CALIBRATION_LOGGING) {
+            when {
+                detectedOpponents.isNotEmpty() || visualFormCalibEvents.isNotEmpty() -> buildVisualFormCalibrationSummary()
+                lastClearedVisualFormCalibSnapshot.isNotEmpty() -> lastClearedVisualFormCalibSnapshot
+                else -> emptyMap()
+            }
+        } else {
+            emptyMap()
+        }
+
         val v510Record = AiTelemetryBattleRecordV510(
             schemaVersion = APP_VERSION,
             battleId = battleId,
@@ -26158,7 +26692,8 @@ class OverlayService : LifecycleService() {
             dvrDeepTracePath = expectedDvrTracePath,
             teamLeagueMismatch = recTeamLeagueMismatch,
             teamLeagueMismatchDetail = recTeamLeagueMismatchDetail,
-            teamLeagueAutoSwitched = recTeamLeagueAutoSwitched
+            teamLeagueAutoSwitched = recTeamLeagueAutoSwitched,
+            visualFormCalibration = visualFormCalibMap
         )
         val pendingQueue = OverlayService.loadPendingAiTelemetryLogsStatic(prefs, gson).toMutableList()
         pendingQueue.removeAll { it.battleId == battleId }
@@ -26304,6 +26839,7 @@ class OverlayService : LifecycleService() {
         lastClearedObservedUserMovesByBase = emptyMap()
         lastClearedObservedUserFormHintByBase = emptyMap()
         lastClearedObservedUserShadowByBase = emptyMap()
+        lastClearedVisualFormCalibSnapshot = emptyMap()
         lastSeenEndBannerResult = ""
         lastSeenEndBannerTimeMs = 0L
         lobbyReturnAutoEndFrames = 0
@@ -27470,6 +28006,7 @@ class OverlayService : LifecycleService() {
         val activeLeague = currentPreset?.league ?: "MASTER LEAGUE"
         activeOpponentName = nextVariant.name
         userManualFormLocks[baseKey] = nextVariant.name
+        autoFormLockTier[baseKey] = FORM_LOCK_TIER_MANUAL
         autoFormProvenance[baseKey] = "MANUAL"
         manualFormOverrides[baseKey] = nextVariant.name
 

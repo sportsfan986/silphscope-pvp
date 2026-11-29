@@ -168,6 +168,15 @@ function buildDailyNewChatPrompt(digest, todayDate) {
         .join("; ")}). Ask via \`ask_question\` whether to build and release ${unreleased.suggestedNextVersion} today and include it in \`morning_telemetry_action_plan_${todayDate}.md\`.`
     : `NO UNRELEASED COMMITS: \`main\` matches latest release tag ${unreleased?.latestReleaseTag || "HEAD"}.`;
 
+  const visCal = digest?.visualFormCalibrationAudit;
+  const visCalText = visCal?.readyToRemoveLogging
+    ? `READY TO REMOVE CALIBRATION LOGGING: ${visCal.loggedDaysCount}d / ${visCal.evaluatedDualFormCount} dual-form battles at ${visCal.agreementRatePct}% agreement (0 Layer A errors). Prompt via \`ask_question\` whether to flip \`ENABLE_VISUAL_FORM_CALIBRATION_LOGGING = false\`.`
+    : visCal?.tuningNeeded
+    ? `TUNING NEEDED: Layer A errors=${visCal.layerAErrors}, Layer B disagreements=${visCal.layerBDisagreements} (${visCal.agreementRatePct ?? "N/A"}% agreement). Prompt via \`ask_question\` whether to run \`node scripts/train-visual-form-weights.mjs\` on recent DVR traces.`
+    : visCal?.loggingActiveRecordsCount > 0
+    ? `COLLECTING (${visCal.loggedDaysCount}/2 days, ${visCal.evaluatedDualFormCount}/25 dual-form battles, ${visCal.agreementRatePct ?? "N/A"}% agreement).`
+    : `No visual calibration battles logged yet.`;
+
   return [
     `# Daily Telemetry Audit & Interactive Action Plan — ${todayDate}`,
     ``,
@@ -179,6 +188,7 @@ function buildDailyNewChatPrompt(digest, todayDate) {
     `- **Open User-Flagged DVR Reports (${openManualReports.length})**:`,
     manualPreview,
     `- **Release Status**: ${unreleasedText}`,
+    `- **Visual Dual-Form Calibration**: ${visCalText}`,
     ``,
     `## Mandatory Orchestrator Instructions (${ORCHESTRATOR_MODEL} — Orchestrator Neon)`,
     `1. **Read Cached Audit Outputs Only First (Plan Mode Read-Only)**: Read \`P:/AntiGravity/SilphScope PvP/.aistudio/telemetry_cache/morning_briefing.md\` and inspect targeted sections of \`P:/AntiGravity/SilphScope PvP/.aistudio/telemetry_cache/nightly_audit_digest.json\`. If What-If calibration or opponent strategy shifts are relevant, read ONLY the pre-parsed ~2 KB briefing \`P:/AntiGravity/SilphScope PvP/.aistudio/telemetry_cache/coach_training_briefing.md\` (or targeted fields in \`coach_training_digest.json\`) instead of raw batch logs. The 4:00 AM Stage 0 task has already synced Cloudflare, run the 7-day retroactive fix verification, trained the local What-If/Coach model, and executed paid-tier pixel rescans (and the delayed Telegram summary sends separately at 6:00 AM)—do **NOT** re-run telemetry sync scripts or dump whole raw \`.mp4\` files. Note: \`write_file\` is blocked while Plan Mode is on—complete all read-only diagnosis first, then call \`exit_plan_mode\` so the execution model writes the issue document and runs Q&A.`,

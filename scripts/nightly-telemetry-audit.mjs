@@ -2740,6 +2740,109 @@ async function main() {
     });
   }
 
+  // 5b. Visual Dual-Form Calibration & Readiness Audit (`ENABLE_VISUAL_FORM_CALIBRATION_LOGGING`)
+  const visualFormCalibrationAudit = (() => {
+    const records = Array.isArray(state.records) ? state.records : [];
+    const loggedDays = new Set();
+    let loggingActiveRecordsCount = 0;
+    let dualFormBattlesCount = 0;
+    let layerALocks = 0;
+    let layerAErrors = 0;
+    let layerBLocks = 0;
+    let layerBDisagreements = 0;
+    let corroborations = 0;
+    let blockedByVisualLock = 0;
+    let playerUntrackedHints = 0;
+
+    for (const rec of records) {
+      const cal = rec?.visualFormCalibration;
+      if (!cal || cal.loggingEnabled !== true) continue;
+      loggingActiveRecordsCount++;
+      const tsMs = Number(rec.timestampMs || 0);
+      if (tsMs > 0) loggedDays.add(new Date(tsMs).toISOString().slice(0, 10));
+      const oppSlots = Array.isArray(cal.oppSlots) ? cal.oppSlots : [];
+      if (cal.hasDualFormOpponent === true || oppSlots.some((s) => Number(s?.multiFormCandidateCount || 0) > 1)) {
+        dualFormBattlesCount++;
+      }
+      const events = Array.isArray(cal.events) ? cal.events : [];
+      for (const ev of events) {
+        const typ = String(ev?.type || "");
+        const vProv = String(ev?.visualProv || "");
+        if (typ === "LAYER_A_LOCK") layerALocks++;
+        else if (typ === "LAYER_B_LOCK") layerBLocks++;
+        else if (typ === "COMBAT_CORROBORATED") corroborations++;
+        else if (typ === "COMBAT_BLOCKED_BY_VISUAL_LOCK") blockedByVisualLock++;
+        else if (typ === "PLAYER_UNTRACKED_TYPE_BADGE") playerUntrackedHints++;
+        else if (typ === "COMBAT_OVERRIDE_DISAGREED") {
+          if (vProv.includes("VISUAL_TYPE_BADGE")) layerAErrors++;
+          else layerBDisagreements++;
+        }
+      }
+    }
+
+    const evaluatedDualFormCount = Math.max(dualFormBattlesCount, layerALocks + layerBLocks);
+    const totalDisagreements = layerAErrors + layerBDisagreements;
+    const totalCombatChecked = corroborations + totalDisagreements;
+    const agreementRatePct =
+      totalCombatChecked > 0
+        ? Math.round((corroborations / totalCombatChecked) * 1000) / 10
+        : evaluatedDualFormCount > 0 && totalDisagreements === 0
+        ? 100
+        : null;
+    const readyToRemoveLogging =
+      loggedDays.size >= 2 &&
+      evaluatedDualFormCount >= 25 &&
+      agreementRatePct !== null &&
+      agreementRatePct >= 95 &&
+      layerAErrors === 0;
+    const tuningNeeded =
+      !readyToRemoveLogging &&
+      (layerAErrors > 0 || layerBDisagreements >= 3 || (agreementRatePct !== null && agreementRatePct < 90));
+
+    return {
+      loggingActiveRecordsCount,
+      loggedDaysCount: loggedDays.size,
+      dualFormBattlesCount,
+      evaluatedDualFormCount,
+      layerALocks,
+      layerAErrors,
+      layerBLocks,
+      layerBDisagreements,
+      corroborations,
+      blockedByVisualLock,
+      playerUntrackedHints,
+      agreementRatePct,
+      readyToRemoveLogging,
+      tuningNeeded,
+    };
+  })();
+
+  if (visualFormCalibrationAudit.tuningNeeded || visualFormCalibrationAudit.readyToRemoveLogging) {
+    const isTuning = visualFormCalibrationAudit.tuningNeeded;
+    openActionItems.push({
+      priorityBucket: "P2_ADMIN_CALIBRATION",
+      compositePriorityScore: isTuning ? 2100 : 1950,
+      userTier: "ADMIN",
+      screenName: "VisualDualFormCalib",
+      battleId: "visual-form-calib",
+      appVersion: currentVersion,
+      league: "ALL",
+      type: isTuning ? "VISUAL_FORM_CALIBRATION_TUNING_NEEDED" : "VISUAL_FORM_CALIBRATION_LOGGING_READY_TO_REMOVE",
+      tSec: 0,
+      detail: isTuning
+        ? `Visual form calibration flagged Layer A errors=${visualFormCalibrationAudit.layerAErrors}, Layer B disagreements=${visualFormCalibrationAudit.layerBDisagreements} (${visualFormCalibrationAudit.agreementRatePct ?? "N/A"}% agreement across ${visualFormCalibrationAudit.evaluatedDualFormCount} dual-form samples). Run node scripts/train-visual-form-weights.mjs.`
+        : `Visual form calibration reached readiness (${visualFormCalibrationAudit.loggedDaysCount} days, ${visualFormCalibrationAudit.evaluatedDualFormCount} dual-form samples, ${visualFormCalibrationAudit.agreementRatePct}% agreement, 0 Layer A errors). Ask via ask_question whether to set ENABLE_VISUAL_FORM_CALIBRATION_LOGGING = false.`,
+      retroactiveAudit: {
+        status: "OPEN_NEEDS_FIX",
+        resolvedInVersion: null,
+        verificationMethod: "Visual Dual-Form Telemetry Calibration Gate",
+        explanation: isTuning
+          ? "Layer B weights or Layer A thresholds need calibration from _deep_trace.jsonl before disabling logging."
+          : "Visual form accuracy exceeded 95% over >=2 days and >=25 dual-form battles; ready to disable verbose calibration logging.",
+      },
+    });
+  }
+
   // Check for late-arriving P1 / P2 / HIGH issues since `--check-delta-since`
   let lateArrivals = [];
   if (CHECK_DELTA_SINCE) {
@@ -3050,6 +3153,7 @@ async function main() {
     backlinePredictorAudit,
     dvrTraceIntegrityAudit,
     oppChargeEnergyAudit,
+    visualFormCalibrationAudit,
     coachModelTrainingSummary,
     dailySurveyQuestionPool,
     postBattleTuningFeedbackSummary,
@@ -3104,6 +3208,7 @@ async function main() {
     `- **Benign / False Positive (1-Turn Boundary / Circle Shrink)**: \`${anomalyRetroSummary.BENIGN_FALSE_POSITIVE}\``,
     `- **Superseded Legacy (\`< v7.04\`)**: \`${anomalyRetroSummary.RESOLVED_OR_SUPERSEDED_PRE_V704}\``,
     `- **Open Action Items Needing Review**: \`${openActionItems.length}\``,
+    `- **Visual Dual-Form Calibration**: \`${visualFormCalibrationAudit.readyToRemoveLogging ? "READY_TO_REMOVE" : visualFormCalibrationAudit.tuningNeeded ? "TUNING_NEEDED" : "COLLECTING"}\` • \`${visualFormCalibrationAudit.loggedDaysCount}/2\` days • \`${visualFormCalibrationAudit.evaluatedDualFormCount}/25\` dual-form battles • Agreement: \`${visualFormCalibrationAudit.agreementRatePct ?? "N/A"}%\` (\`Layer A errs=${visualFormCalibrationAudit.layerAErrors}\`, \`Layer B disagreements=${visualFormCalibrationAudit.layerBDisagreements}\`)`,
     `- **AI Auto-Tuned Hidden Settings (\`v7.20\`)**: Proactive Lead \`${aiAutoTunedSettingsRecommendation.proactiveEnergyLeadMs}ms\` • Predictive GUI/Haptic Lead \`${aiAutoTunedSettingsRecommendation.predictiveGuiHapticLeadMs}ms\` • HP Debounce \`${aiAutoTunedSettingsRecommendation.hpDebounceWindowMs}ms / ±${aiAutoTunedSettingsRecommendation.hpDebounceTolerancePct}%\` • Energy Debounce \`${aiAutoTunedSettingsRecommendation.energyDebounceWindowMs}ms\``,
     `- **Post-Battle 1-Tap Tuning Feedback (Informational Only)**: Total \`${postBattleTuningFeedbackSummary.totalResponses}\` • Haptic Timing (\`Early: ${postBattleTuningFeedbackSummary.hapticTiming.TOO_EARLY}\`, \`Ideal: ${postBattleTuningFeedbackSummary.hapticTiming.IDEAL}\`, \`Late: ${postBattleTuningFeedbackSummary.hapticTiming.TOO_LATE}\`) • HP Shield Call Energy (\`Under: ${postBattleTuningFeedbackSummary.shieldEnergy.UNDERCOUNTED}\`, \`Spot-On: ${postBattleTuningFeedbackSummary.shieldEnergy.ACCURATE}\`, \`Over: ${postBattleTuningFeedbackSummary.shieldEnergy.OVERCOUNTED}\`)`,
     `- **Backline Predictor & Semi-Dynamic Engine Health (\`v7.34+\`)**: ${backlinePredictorAudit.overallHealthy ? "✅ **HEALTHY**" : "❌ **REGRESSION DETECTED**"} • Source Invariants \`${backlinePredictorAudit.sourceInvariantsPass ? "PASS" : "FAIL"}\` • Semi-Dynamic Proof \`${backlinePredictorAudit.semiDynamicPass ? "PASS (wHist capped <=65%, wMeta>=35% + live coverage + mid-battle 2nd-reveal + swap-risk reactive)" : "FAIL"}\` • Live DVR Traces (\`${backlinePredictorAudit.liveDvrTraceAudit.tracesScanned}\` traces / \`${backlinePredictorAudit.liveDvrTraceAudit.framesWithBacklineHud}\` HUD frames: \`${backlinePredictorAudit.liveDvrTraceAudit.postV734RegressionsCount}\` \`v7.34+\` regressions, \`${backlinePredictorAudit.liveDvrTraceAudit.preV734HistoricalSpeciesClauseHits}\` pre-\`v7.34\` Species-Clause hits resolved)`,

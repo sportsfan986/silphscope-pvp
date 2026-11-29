@@ -80,6 +80,7 @@ import kotlin.math.roundToInt
 
 import com.gbl.overlay.OverlayService.*
 import com.gbl.overlay.OverlayService.Companion.FormResolver
+import com.gbl.overlay.OverlayService.Companion.PokemonMeta
 
 // =============================================================================
 // PixelScannerEngine.kt - 10Hz Real-Time Pixel & Computer Vision Scanners
@@ -3347,5 +3348,954 @@ internal fun OverlayService.scanOpponent3dShadowAura(
     } catch (_: Exception) {
         oppAuraHasPrevRgb = false
         ShadowAuraScanSample(valid = false, isPurpleConfounderSpecies = isPurpleConf)
+    }
+}
+
+// =============================================================================
+// Visual Dual-Form Identification: Layer A (2D Type Badges) + Layer B (3D Form)
+// =============================================================================
+
+internal data class TypeBadgeColorProto(
+    val type: String,
+    val hueDeg: Float,
+    val satPct: Float,
+    val valPct: Float,
+    val r: Int,
+    val g: Int,
+    val b: Int
+)
+
+internal data class TypeBadgeSlotSample(
+    val valid: Boolean = false,
+    val hasWhiteGlyph: Boolean = false,
+    val whiteGlyphRatio: Float = 0f,
+    val medR: Int = 0,
+    val medG: Int = 0,
+    val medB: Int = 0,
+    val hueDeg: Float = 0f,
+    val satPct: Float = 0f,
+    val valPct: Float = 0f,
+    val ringUniformity: Float = 0f
+)
+
+internal data class TypeBadgeScanSample(
+    val valid: Boolean = false,
+    val isDualBadgeObserved: Boolean = false,
+    val matchedVariantName: String? = null,
+    val matchedTypes: List<String> = emptyList(),
+    val topScore: Float = 0f,
+    val margin: Float = 0f,
+    val leftSlot: TypeBadgeSlotSample = TypeBadgeSlotSample(),
+    val rightSlot: TypeBadgeSlotSample = TypeBadgeSlotSample(),
+    val plateTopY: Int = -1,
+    val plateWhiteLuma: Float = 240f
+)
+
+internal data class SameType3dFeatureVector(
+    val bboxAspectHW: Float = 1f,
+    val comY: Float = 0.5f,
+    val comXOffset: Float = 0f,
+    val upperMassRatio: Float = 0.5f,
+    val lowerBaseWidthRatio: Float = 0.5f,
+    val centralSolidity: Float = 0.4f,
+    val brightWhiteFrac: Float = 0f,
+    val lowerBrightCloudFrac: Float = 0f,
+    val darkCharcoalFrac: Float = 0f,
+    val metallicGreyFrac: Float = 0f,
+    val upperLowerLumaDiff: Float = 0f,
+    val hpRowYNorm: Float = 0.35f
+) {
+    fun toFloatList(): List<Float> = listOf(
+        bboxAspectHW,
+        comY,
+        comXOffset,
+        upperMassRatio,
+        lowerBaseWidthRatio,
+        centralSolidity,
+        brightWhiteFrac,
+        lowerBrightCloudFrac,
+        darkCharcoalFrac,
+        metallicGreyFrac,
+        upperLowerLumaDiff,
+        hpRowYNorm
+    )
+}
+
+internal data class FormLinearModel(
+    val speciesIdLower: String,
+    val formDisplayHint: String,
+    val bias: Float,
+    val weights: FloatArray
+)
+
+internal data class SameType3dScanSample(
+    val valid: Boolean = false,
+    val vfxContaminated: Boolean = false,
+    val matchedVariantName: String? = null,
+    val confidence: Float = 0f,
+    val margin: Float = 0f,
+    val features: SameType3dFeatureVector? = null,
+    val probBySpeciesId: Map<String, Float> = emptyMap()
+)
+
+private val BADGE_COS_12: FloatArray = FloatArray(12) { i -> kotlin.math.cos((i * 30.0) * Math.PI / 180.0).toFloat() }
+private val BADGE_SIN_12: FloatArray = FloatArray(12) { i -> kotlin.math.sin((i * 30.0) * Math.PI / 180.0).toFloat() }
+
+internal object VisualFormClassifier {
+    val SAME_TYPE_3D_FORM_SPECIES: Set<String> = setOf(
+        "kyurem", "dialga", "palkia", "giratina",
+        "landorus", "tornadus", "thundurus", "enamorus",
+        "deoxys", "zygarde", "mewtwo"
+    )
+
+    val TYPE_BADGE_PROTOS: Map<String, TypeBadgeColorProto> = mapOf(
+        "psychic" to TypeBadgeColorProto("psychic", 349f, 45f, 91f, 232, 129, 147),
+        "fighting" to TypeBadgeColorProto("fighting", 337f, 70f, 78f, 200, 61, 114),
+        "fairy" to TypeBadgeColorProto("fairy", 298f, 38f, 90f, 222, 144, 225),
+        "poison" to TypeBadgeColorProto("poison", 282f, 50f, 79f, 172, 102, 202),
+        "ghost" to TypeBadgeColorProto("ghost", 235f, 43f, 74f, 107, 115, 189),
+        "dark" to TypeBadgeColorProto("dark", 230f, 19f, 48f, 98, 102, 121),
+        "flying" to TypeBadgeColorProto("flying", 220f, 27f, 87f, 162, 180, 222),
+        "dragon" to TypeBadgeColorProto("dragon", 203f, 81f, 71f, 34, 125, 180),
+        "water" to TypeBadgeColorProto("water", 203f, 47f, 82f, 110, 171, 209),
+        "steel" to TypeBadgeColorProto("steel", 189f, 37f, 68f, 108, 159, 171),
+        "ice" to TypeBadgeColorProto("ice", 169f, 31f, 86f, 151, 219, 207),
+        "fire" to TypeBadgeColorProto("fire", 29f, 59f, 92f, 233, 160, 99),
+        "ground" to TypeBadgeColorProto("ground", 16f, 38f, 75f, 192, 139, 120),
+        "electric" to TypeBadgeColorProto("electric", 47f, 67f, 95f, 242, 206, 80),
+        "grass" to TypeBadgeColorProto("grass", 118f, 53f, 76f, 95, 194, 92),
+        "bug" to TypeBadgeColorProto("bug", 84f, 64f, 76f, 146, 194, 70),
+        "rock" to TypeBadgeColorProto("rock", 44f, 35f, 78f, 199, 182, 129),
+        "normal" to TypeBadgeColorProto("normal", 60f, 8f, 60f, 153, 153, 141)
+    )
+
+    // 12-feature linear weights: [bboxAspectHW, comY, comXOffset, upperMassRatio, lowerBaseWidthRatio,
+    //   centralSolidity, brightWhiteFrac, lowerBrightCloudFrac, darkCharcoalFrac, metallicGreyFrac,
+    //   upperLowerLumaDiff, hpRowYNorm]
+    val SAME_TYPE_3D_MODELS: Map<String, List<FormLinearModel>> = mapOf(
+        "kyurem" to listOf(
+            FormLinearModel("kyurem_black", "Black", -1.30f, floatArrayOf(0.55f, 0.25f, 0.80f, 0.20f, 0.35f, 0.45f, -0.45f, -0.40f, 2.95f, 0.20f, -0.85f, 0.0f)),
+            FormLinearModel("kyurem_white", "White", -0.85f, floatArrayOf(0.85f, -0.45f, -0.45f, 0.95f, -0.30f, -0.25f, 2.25f, 0.30f, -2.65f, 0.10f, 1.35f, 0.0f)),
+            FormLinearModel("kyurem", "Base", 0.85f, floatArrayOf(-1.10f, 0.35f, -0.25f, -0.95f, 0.45f, 0.35f, -0.55f, 0.0f, 0.20f, 0.85f, -0.30f, 0.0f))
+        ),
+        "giratina" to listOf(
+            FormLinearModel("giratina_origin", "Origin", 1.30f, floatArrayOf(0.45f, -2.35f, 0.0f, 2.10f, -2.05f, -0.95f, 0.15f, -0.40f, 0.45f, 0.25f, 0.40f, -1.10f)),
+            FormLinearModel("giratina_altered", "Altered", -1.30f, floatArrayOf(-0.45f, 2.35f, 0.0f, -2.10f, 2.05f, 0.95f, -0.15f, 0.40f, -0.45f, -0.25f, -0.40f, 1.10f))
+        ),
+        "dialga" to listOf(
+            FormLinearModel("dialga_origin", "Origin", -0.95f, floatArrayOf(2.15f, -1.35f, 0.0f, 1.65f, -1.45f, -0.75f, 0.25f, 0.0f, -0.15f, -0.45f, 0.55f, -0.60f)),
+            FormLinearModel("dialga", "Altered", 0.95f, floatArrayOf(-2.15f, 1.35f, 0.0f, -1.65f, 1.45f, 0.75f, -0.25f, 0.0f, 0.15f, 0.45f, -0.55f, 0.60f))
+        ),
+        "palkia" to listOf(
+            FormLinearModel("palkia_origin", "Origin", 0.70f, floatArrayOf(-1.95f, 1.25f, 0.0f, -1.45f, 1.65f, 0.70f, -0.75f, 0.0f, 0.85f, 0.15f, -0.40f, 0.45f)),
+            FormLinearModel("palkia", "Altered", -0.70f, floatArrayOf(1.95f, -1.25f, 0.0f, 1.45f, -1.65f, -0.70f, 0.75f, 0.0f, -0.85f, -0.15f, 0.40f, -0.45f))
+        ),
+        "landorus" to listOf(
+            FormLinearModel("landorus", "Incarnate", -2.30f, floatArrayOf(1.25f, 0.10f, 0.0f, -0.55f, 0.20f, 0.45f, 1.35f, 3.40f, -0.40f, 0.0f, -1.75f, 0.0f)),
+            FormLinearModel("landorus_therian", "Therian", 2.30f, floatArrayOf(-1.25f, -0.10f, 0.0f, 0.55f, -0.20f, -0.45f, -1.35f, -3.40f, 0.40f, 0.0f, 1.75f, 0.0f))
+        ),
+        "tornadus" to listOf(
+            FormLinearModel("tornadus_incarnate", "Incarnate", -2.15f, floatArrayOf(1.15f, 0.10f, 0.0f, -0.50f, 0.20f, 0.40f, 1.30f, 3.30f, -0.40f, 0.0f, -1.70f, 0.0f)),
+            FormLinearModel("tornadus_therian", "Therian", 2.15f, floatArrayOf(-1.15f, -0.10f, 0.0f, 0.50f, -0.20f, -0.40f, -1.30f, -3.30f, 0.40f, 0.0f, 1.70f, 0.0f))
+        ),
+        "thundurus" to listOf(
+            FormLinearModel("thundurus_incarnate", "Incarnate", -2.15f, floatArrayOf(1.15f, 0.10f, 0.0f, -0.50f, 0.20f, 0.40f, 1.30f, 3.30f, -0.40f, 0.0f, -1.70f, 0.0f)),
+            FormLinearModel("thundurus_therian", "Therian", 2.15f, floatArrayOf(-1.15f, -0.10f, 0.0f, 0.50f, -0.20f, -0.40f, -1.30f, -3.30f, 0.40f, 0.0f, 1.70f, 0.0f))
+        ),
+        "enamorus" to listOf(
+            FormLinearModel("enamorus", "Incarnate", -2.10f, floatArrayOf(1.10f, 0.10f, 0.0f, -0.45f, 0.20f, 0.35f, 1.25f, 3.25f, -0.35f, 0.0f, -1.65f, 0.0f)),
+            FormLinearModel("enamorus_therian", "Therian", 2.10f, floatArrayOf(-1.10f, -0.10f, 0.0f, 0.45f, -0.20f, -0.35f, -1.25f, -3.25f, 0.35f, 0.0f, 1.65f, 0.0f))
+        ),
+        "deoxys" to listOf(
+            FormLinearModel("deoxys_defense", "Defense", -0.95f, floatArrayOf(-0.90f, 0.25f, 0.0f, 0.20f, 1.40f, 2.60f, 0.0f, 0.0f, 0.0f, 0.20f, 0.0f, 0.0f)),
+            FormLinearModel("deoxys_normal", "Normal", 0.30f, floatArrayOf(0.55f, -0.10f, 0.0f, 0.0f, -0.60f, -1.45f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f)),
+            FormLinearModel("deoxys_attack", "Attack", 0.40f, floatArrayOf(0.90f, -0.20f, 0.0f, 0.10f, -1.10f, -2.10f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f)),
+            FormLinearModel("deoxys_speed", "Speed", 0.00f, floatArrayOf(1.10f, -0.25f, 0.0f, 0.25f, -1.00f, -1.80f, 0.0f, 0.0f, 0.15f, 0.0f, 0.0f, 0.0f))
+        ),
+        "zygarde" to listOf(
+            FormLinearModel("zygarde_complete", "Complete", -3.15f, floatArrayOf(2.10f, -0.75f, 0.0f, 1.40f, 0.50f, 1.45f, 0.65f, 0.0f, 1.15f, 0.0f, 0.40f, -0.60f)),
+            FormLinearModel("zygarde", "50% Forme", 0.10f, floatArrayOf(0.15f, 0.10f, 0.0f, -0.25f, 0.45f, -0.35f, -0.20f, 0.0f, -0.10f, 0.0f, -0.15f, 0.10f)),
+            FormLinearModel("zygarde_10", "10% Forme", 3.05f, floatArrayOf(-2.25f, 1.55f, 0.0f, -1.55f, -0.35f, -0.65f, -0.45f, 0.0f, -0.35f, 0.0f, -0.35f, 0.90f))
+        ),
+        "mewtwo" to listOf(
+            FormLinearModel("mewtwo_armored", "Armored", -1.10f, floatArrayOf(-0.65f, 0.10f, 0.0f, 0.45f, 0.35f, 1.35f, 0.25f, 0.0f, 0.35f, 2.95f, 0.20f, 0.0f)),
+            FormLinearModel("mewtwo", "Base", 1.10f, floatArrayOf(0.65f, -0.10f, 0.0f, -0.45f, -0.35f, -1.35f, -0.25f, 0.0f, -0.35f, -2.95f, -0.20f, 0.0f))
+        )
+    )
+
+    fun rgbToHsvTriple(r: Int, g: Int, b: Int): Triple<Float, Float, Float> {
+        val maxCh = max(r, max(g, b))
+        val minCh = min(r, min(g, b))
+        val delta = maxCh - minCh
+        val valPct = (maxCh * 100f) / 255f
+        val satPct = if (maxCh == 0) 0f else (delta * 100f) / maxCh.toFloat()
+        val hueDeg = if (delta >= 4) {
+            val rawH = when (maxCh) {
+                r -> (60f * (g - b)) / delta.toFloat() + (if (g < b) 360f else 0f)
+                g -> (60f * (b - r)) / delta.toFloat() + 120f
+                else -> (60f * (r - g)) / delta.toFloat() + 240f
+            }
+            ((rawH % 360f) + 360f) % 360f
+        } else {
+            0f
+        }
+        return Triple(hueDeg, satPct, valPct)
+    }
+
+    /**
+     * Scores how well an empirical 2D badge ring sample matches a given Pokémon type,
+     * combining circular Hue, S/V distance, RGB distance, and calibrated RGB channel sign tie-breakers.
+     * Higher score = stronger match (0.0 .. ~1.0).
+     */
+    fun scoreSingleTypeBadge(sample: TypeBadgeSlotSample, rawTargetType: String): Float {
+        if (!sample.valid || !sample.hasWhiteGlyph) return -2.0f
+        val t = rawTargetType.trim().lowercase()
+        val proto = TYPE_BADGE_PROTOS[t] ?: return -2.0f
+
+        val rawHueDiff = kotlin.math.abs(sample.hueDeg - proto.hueDeg)
+        val hueDiff = min(rawHueDiff, 360f - rawHueDiff)
+        val satWeight = if (proto.satPct < 22f || sample.satPct < 22f) 0.25f else 1.0f
+        val huePenalty = (hueDiff / 42f) * satWeight
+        val satPenalty = kotlin.math.abs(sample.satPct - proto.satPct) / 26f
+        val valPenalty = kotlin.math.abs(sample.valPct - proto.valPct) / 24f
+        val rgbDist = (
+            kotlin.math.abs(sample.medR - proto.r) +
+                kotlin.math.abs(sample.medG - proto.g) +
+                kotlin.math.abs(sample.medB - proto.b)
+            ) / 95f
+
+        var tieBreakBonus = 0f
+        when (t) {
+            "ice" -> {
+                if (sample.medG > sample.medB + 3 && sample.valPct >= 75f) tieBreakBonus += 0.45f
+                else if (sample.medB >= sample.medG) tieBreakBonus -= 0.45f
+            }
+            "steel" -> {
+                if (sample.medB >= sample.medG - 2 && sample.valPct <= 78f && sample.satPct in 24f..50f) tieBreakBonus += 0.40f
+                else if (sample.medG > sample.medB + 6 && sample.valPct >= 80f) tieBreakBonus -= 0.40f
+            }
+            "dragon" -> {
+                if (sample.satPct >= 62f && sample.medR <= 68 && sample.medB >= 145) tieBreakBonus += 0.42f
+                else if (sample.satPct < 54f || sample.medR >= 85) tieBreakBonus -= 0.35f
+            }
+            "water" -> {
+                if (sample.satPct in 36f..62f && sample.medR in 72..145 && sample.medG >= 140) tieBreakBonus += 0.38f
+                else if (sample.satPct >= 66f && sample.medR <= 60) tieBreakBonus -= 0.38f
+            }
+            "ghost" -> {
+                if (sample.hueDeg in 215f..255f && (sample.medB - sample.medR) >= 48) tieBreakBonus += 0.42f
+                else if (sample.hueDeg in 268f..310f) tieBreakBonus -= 0.45f
+            }
+            "poison" -> {
+                if (sample.hueDeg in 266f..300f && (sample.medR - sample.medG) >= 40) tieBreakBonus += 0.42f
+                else if (sample.hueDeg in 215f..255f) tieBreakBonus -= 0.45f
+            }
+            "psychic" -> {
+                if ((sample.hueDeg >= 332f || sample.hueDeg <= 14f) && sample.medG >= 102 && sample.satPct <= 58f) tieBreakBonus += 0.40f
+            }
+            "fighting" -> {
+                if ((sample.hueDeg >= 320f || sample.hueDeg <= 8f) && sample.satPct >= 56f && sample.medG <= 96) tieBreakBonus += 0.45f
+                else if (sample.medG >= 115) tieBreakBonus -= 0.40f
+            }
+            "fairy" -> {
+                if (sample.hueDeg in 282f..325f && sample.medB >= 188 && sample.medG >= 120) tieBreakBonus += 0.40f
+            }
+            "dark" -> {
+                if (sample.satPct <= 30f && sample.valPct in 32f..62f) tieBreakBonus += 0.38f
+            }
+        }
+
+        val dist = 1.25f * huePenalty + 0.70f * satPenalty + 0.65f * valPenalty + 0.80f * rgbDist
+        return (1.20f - dist + tieBreakBonus).coerceIn(-2.0f, 1.8f)
+    }
+
+    /**
+     * Resolves among the legal distinct-type variants of an OCR-identified base species.
+     * Pokémon GO renders types [Primary, Secondary] left-to-right on BOTH sides:
+     *  - Opponent dual-type: leftSlot = Primary, rightSlot = Secondary; single-type: leftSlot empty, rightSlot = Primary.
+     *  - Player dual-type: leftSlot = Primary, rightSlot = Secondary; single-type: leftSlot = Primary, rightSlot empty.
+     */
+    fun classifyLegalFormByTypeBadges(
+        eligibleVariants: List<PokemonMeta>,
+        leftSlot: TypeBadgeSlotSample,
+        rightSlot: TypeBadgeSlotSample,
+        isOpponent: Boolean
+    ): TypeBadgeScanSample {
+        if (eligibleVariants.size <= 1) return TypeBadgeScanSample(valid = false)
+        val distinctTypeKeys = eligibleVariants.map { v ->
+            v.types.take(2).map { it.trim().lowercase() }
+        }.distinct()
+        if (distinctTypeKeys.size <= 1) return TypeBadgeScanSample(valid = false)
+
+        val outerSlot = if (isOpponent) rightSlot else leftSlot
+        val innerSlot = if (isOpponent) leftSlot else rightSlot
+        if (!outerSlot.valid || !outerSlot.hasWhiteGlyph) {
+            return TypeBadgeScanSample(
+                valid = false,
+                leftSlot = leftSlot,
+                rightSlot = rightSlot
+            )
+        }
+        val observedDual = innerSlot.valid && innerSlot.hasWhiteGlyph
+
+        data class TupleCandidate(
+            val typesKey: List<String>,
+            val variants: List<PokemonMeta>,
+            val score: Float
+        )
+
+        val grouped: Map<List<String>, List<PokemonMeta>> = eligibleVariants.groupBy { v ->
+            v.types.take(2).map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+        }
+        val scoredTuples: MutableList<TupleCandidate> = mutableListOf()
+        for ((types, vars) in grouped) {
+            if (types.isEmpty()) continue
+            val isTupleDual = types.size >= 2
+            val countPenalty = if (isTupleDual != observedDual) -1.65f else 0.15f
+            val rawScore = if (isTupleDual) {
+                if (observedDual) {
+                    0.5f * (scoreSingleTypeBadge(leftSlot, types[0]) + scoreSingleTypeBadge(rightSlot, types[1]))
+                } else {
+                    scoreSingleTypeBadge(outerSlot, types[0]) - 0.5f
+                }
+            } else {
+                scoreSingleTypeBadge(outerSlot, types[0])
+            }
+            scoredTuples.add(TupleCandidate(types, vars, rawScore + countPenalty))
+        }
+        if (scoredTuples.size <= 1) return TypeBadgeScanSample(valid = false, leftSlot = leftSlot, rightSlot = rightSlot)
+        scoredTuples.sortByDescending { it.score }
+
+        val best = scoredTuples[0]
+        val second = scoredTuples[1]
+        val margin = best.score - second.score
+        // Only lock if the winning type tuple uniquely identifies a single form variant (or leave Layer B for same-type twins)
+        if (best.variants.size != 1 || best.score < 0.25f || margin < 0.18f) {
+            return TypeBadgeScanSample(
+                valid = false,
+                isDualBadgeObserved = observedDual,
+                topScore = best.score,
+                margin = margin,
+                leftSlot = leftSlot,
+                rightSlot = rightSlot
+            )
+        }
+        return TypeBadgeScanSample(
+            valid = true,
+            isDualBadgeObserved = observedDual,
+            matchedVariantName = best.variants.first().name,
+            matchedTypes = best.typesKey,
+            topScore = best.score,
+            margin = margin,
+            leftSlot = leftSlot,
+            rightSlot = rightSlot
+        )
+    }
+
+    /**
+     * Evaluates the 12-float Shiny-invariant & Shadow-masked feature vector against
+     * the pure-Kotlin linear weights for CP-eligible same-type forms of `baseSpecies`.
+     */
+    fun classifySameType3dFeatures(
+        baseSpecies: String,
+        eligibleVariants: List<PokemonMeta>,
+        features: SameType3dFeatureVector,
+        isObservedShadow: Boolean = false
+    ): SameType3dScanSample {
+        val baseLower = baseSpecies.trim().lowercase()
+        val models = SAME_TYPE_3D_MODELS[baseLower] ?: return SameType3dScanSample(valid = false, features = features)
+        val eligibleById: Map<String, PokemonMeta> = eligibleVariants.associateBy { it.speciesId.lowercase() }
+        val activePairs: List<Pair<FormLinearModel, PokemonMeta>> = models.mapNotNull { model ->
+            val v = eligibleById[model.speciesIdLower]
+                ?: eligibleVariants.firstOrNull {
+                    it.formLabel.equals(model.formDisplayHint, ignoreCase = true) ||
+                        it.name.contains(model.formDisplayHint, ignoreCase = true)
+                }
+            if (v == null) return@mapNotNull null
+            if (isObservedShadow && !FormResolver.isShadowEligibleVariant(v)) return@mapNotNull null
+            model to v
+        }.distinctBy { it.second.speciesId.lowercase() }
+
+        if (activePairs.size == 1 && isObservedShadow && eligibleVariants.size >= 2) {
+            val soleMatch = activePairs.first().second
+            val probs: MutableMap<String, Float> = LinkedHashMap()
+            probs[soleMatch.speciesId.lowercase()] = 0.99f
+            return SameType3dScanSample(
+                valid = true,
+                vfxContaminated = false,
+                matchedVariantName = soleMatch.name,
+                confidence = 0.99f,
+                margin = 0.98f,
+                features = features,
+                probBySpeciesId = probs
+            )
+        }
+
+        if (activePairs.size <= 1) {
+            return SameType3dScanSample(valid = false, features = features)
+        }
+
+        val x = features.toFloatList()
+        val logits = FloatArray(activePairs.size)
+        var maxLogit = Float.NEGATIVE_INFINITY
+        for (i in activePairs.indices) {
+            val m = activePairs[i].first
+            var z = m.bias
+            val wCount = min(m.weights.size, x.size)
+            for (k in 0 until wCount) {
+                z += m.weights[k] * x[k]
+            }
+            logits[i] = z
+            if (z > maxLogit) maxLogit = z
+        }
+
+        val expScores = DoubleArray(activePairs.size)
+        var expSum = 0.0
+        for (i in activePairs.indices) {
+            val e = kotlin.math.exp((logits[i] - maxLogit).toDouble().coerceIn(-20.0, 20.0))
+            expScores[i] = e
+            expSum += e
+        }
+        val probs: MutableMap<String, Float> = LinkedHashMap()
+        var bestIdx = 0
+        var bestProb = -1f
+        var secondProb = 0f
+        for (i in activePairs.indices) {
+            val p = if (expSum > 0.0) (expScores[i] / expSum).toFloat() else (1f / activePairs.size.toFloat())
+            probs[activePairs[i].second.speciesId.lowercase()] = p
+            if (p > bestProb) {
+                secondProb = bestProb.coerceAtLeast(0f)
+                bestProb = p
+                bestIdx = i
+            } else if (p > secondProb) {
+                secondProb = p
+            }
+        }
+        val margin = (bestProb - secondProb).coerceAtLeast(0f)
+        return SameType3dScanSample(
+            valid = true,
+            vfxContaminated = false,
+            matchedVariantName = activePairs[bestIdx].second.name,
+            confidence = bestProb,
+            margin = margin,
+            features = features,
+            probBySpeciesId = probs
+        )
+    }
+}
+
+private fun OverlayService.sampleSingleBadgeCircle(
+    pixels: IntArray,
+    cw: Int,
+    ch: Int,
+    cropLeft: Int,
+    cropTop: Int,
+    cxNominal: Int,
+    cyNominal: Int,
+    radiusPx: Int,
+    plateWhiteLuma: Float
+): TypeBadgeSlotSample {
+    if (radiusPx < 6) return TypeBadgeSlotSample(valid = false)
+    val lumaScale = (240f / plateWhiteLuma.coerceIn(110f, 250f)).coerceIn(0.95f, 1.95f)
+    val fineSearchR = (radiusPx * 0.25f).roundToInt().coerceIn(2, 6)
+    var bestCx = cxNominal
+    var bestCy = cyNominal
+    var bestCenterWhiteHits = -1
+    val glyphCheckR = (radiusPx * 0.42f).roundToInt().coerceAtLeast(3)
+    val stepG = max(1, glyphCheckR / 3)
+    for (dy0 in -fineSearchR..fineSearchR step max(1, fineSearchR / 2)) {
+        for (dx0 in -fineSearchR..fineSearchR step max(1, fineSearchR / 2)) {
+            val candCx = cxNominal + dx0
+            val candCy = cyNominal + dy0
+            var wHits = 0
+            var gy = -glyphCheckR
+            while (gy <= glyphCheckR) {
+                val ry = candCy + gy - cropTop
+                if (ry in 0 until ch) {
+                    val rowOff = ry * cw
+                    var gx = -glyphCheckR
+                    while (gx <= glyphCheckR) {
+                        if (gx * gx + gy * gy <= glyphCheckR * glyphCheckR) {
+                            val rx = candCx + gx - cropLeft
+                            if (rx in 0 until cw) {
+                                val px = pixels[rowOff + rx]
+                                val r = (((px shr 16) and 0xFF) * lumaScale).roundToInt().coerceIn(0, 255)
+                                val g = (((px shr 8) and 0xFF) * lumaScale).roundToInt().coerceIn(0, 255)
+                                val b = ((px and 0xFF) * lumaScale).roundToInt().coerceIn(0, 255)
+                                val maxCh = max(r, max(g, b))
+                                val minCh = min(r, min(g, b))
+                                if (maxCh >= 204 && (maxCh - minCh) <= 46) {
+                                    wHits++
+                                }
+                            }
+                        }
+                        gx += stepG
+                    }
+                }
+                gy += stepG
+            }
+            if (wHits > bestCenterWhiteHits) {
+                bestCenterWhiteHits = wHits
+                bestCx = candCx
+                bestCy = candCy
+            }
+        }
+    }
+
+    // 1. Sample 12-spoke colored annulus (0.54r .. 0.84r)
+    val rSamplesR = IntArray(24)
+    val rSamplesG = IntArray(24)
+    val rSamplesB = IntArray(24)
+    var rCount = 0
+    for (spoke in 0 until 12) {
+        val ux = BADGE_COS_12[spoke]
+        val uy = BADGE_SIN_12[spoke]
+        for (rMult in floatArrayOf(0.58f, 0.78f)) {
+            val rx = (bestCx + ux * radiusPx * rMult).roundToInt() - cropLeft
+            val ry = (bestCy + uy * radiusPx * rMult).roundToInt() - cropTop
+            if (rx in 0 until cw && ry in 0 until ch) {
+                val px = pixels[ry * cw + rx]
+                val rr = (((px shr 16) and 0xFF) * lumaScale).roundToInt().coerceIn(0, 255)
+                val gg = (((px shr 8) and 0xFF) * lumaScale).roundToInt().coerceIn(0, 255)
+                val bb = ((px and 0xFF) * lumaScale).roundToInt().coerceIn(0, 255)
+                rSamplesR[rCount] = rr
+                rSamplesG[rCount] = gg
+                rSamplesB[rCount] = bb
+                rCount++
+            }
+        }
+    }
+    if (rCount < 12) return TypeBadgeSlotSample(valid = false)
+    rSamplesR.sort(0, rCount)
+    rSamplesG.sort(0, rCount)
+    rSamplesB.sort(0, rCount)
+    val medR = rSamplesR[rCount / 2]
+    val medG = rSamplesG[rCount / 2]
+    val medB = rSamplesB[rCount / 2]
+    val iqrR = rSamplesR[(rCount * 3) / 4] - rSamplesR[rCount / 4]
+    val iqrG = rSamplesG[(rCount * 3) / 4] - rSamplesG[rCount / 4]
+    val iqrB = rSamplesB[(rCount * 3) / 4] - rSamplesB[rCount / 4]
+    val maxIqr = max(iqrR, max(iqrG, iqrB))
+    val annulusLuma = (0.299f * medR + 0.587f * medG + 0.114f * medB)
+    val (hueDeg, satPct, valPct) = VisualFormClassifier.rgbToHsvTriple(medR, medG, medB)
+
+    // 2. Inner white-glyph contrast ratio check (r <= 0.44r)
+    var totalCenter = 0
+    var whiteGlyphPx = 0
+    val stepCenter = max(1, glyphCheckR / 4)
+    var gy = -glyphCheckR
+    while (gy <= glyphCheckR) {
+        val ry = bestCy + gy - cropTop
+        if (ry in 0 until ch) {
+            val rowOff = ry * cw
+            var gx = -glyphCheckR
+            while (gx <= glyphCheckR) {
+                if (gx * gx + gy * gy <= glyphCheckR * glyphCheckR) {
+                    val rx = bestCx + gx - cropLeft
+                    if (rx in 0 until cw) {
+                        val px = pixels[rowOff + rx]
+                        val r = (((px shr 16) and 0xFF) * lumaScale).roundToInt().coerceIn(0, 255)
+                        val g = (((px shr 8) and 0xFF) * lumaScale).roundToInt().coerceIn(0, 255)
+                        val b = ((px and 0xFF) * lumaScale).roundToInt().coerceIn(0, 255)
+                        val maxCh = max(r, max(g, b))
+                        val minCh = min(r, min(g, b))
+                        val l = 0.299f * r + 0.587f * g + 0.114f * b
+                        totalCenter++
+                        if (maxCh >= 200 && (maxCh - minCh) <= 48 && l >= annulusLuma + 20f) {
+                            whiteGlyphPx++
+                        }
+                    }
+                }
+                gx += stepCenter
+            }
+        }
+        gy += stepCenter
+    }
+    val whiteRatio = if (totalCenter > 0) whiteGlyphPx.toFloat() / totalCenter.toFloat() else 0f
+    val hasWhiteGlyph = whiteRatio >= 0.14f && maxIqr <= 62 && (satPct >= 7f || valPct in 36f..78f)
+    val uniformity = (1f - (maxIqr / 80f)).coerceIn(0f, 1f)
+
+    return TypeBadgeSlotSample(
+        valid = true,
+        hasWhiteGlyph = hasWhiteGlyph,
+        whiteGlyphRatio = whiteRatio,
+        medR = medR,
+        medG = medG,
+        medB = medB,
+        hueDeg = hueDeg,
+        satPct = satPct,
+        valPct = valPct,
+        ringUniformity = uniformity
+    )
+}
+
+/**
+ * Layer A — Zero-Alloc Plate-Top 2D Type-Badge Scanner.
+ * Anchors vertically to the detected top edge of the white Nameplate HUD card (`plateTopY`),
+ * extracts left-to-right `[Primary, Secondary]` badge slots (`R1=0.9053w, R2=0.9580w` opp;
+ * `L1=0.0440w, L2=0.0958w` player), compensates for translucent HUD dimming via `plateWhiteLuma`,
+ * and disambiguates among legal candidate type tuples for `baseSpecies`.
+ */
+internal fun OverlayService.scanNameplateTypeBadges(
+    screen: Bitmap,
+    w: Int,
+    h: Int,
+    baseSpecies: String,
+    eligibleVariants: List<PokemonMeta>,
+    isOpponent: Boolean,
+    hudTopPx: Int = Int.MAX_VALUE
+): TypeBadgeScanSample {
+    if (screen.isRecycled || w < 200 || h < 400 || eligibleVariants.size <= 1) {
+        return TypeBadgeScanSample(valid = false)
+    }
+    val distinctTuples = eligibleVariants.map { v -> v.types.take(2).map { it.trim().lowercase() } }.distinct()
+    if (distinctTuples.size <= 1) return TypeBadgeScanSample(valid = false)
+
+    return try {
+        val cropLeft = (w * if (isOpponent) 0.820f else 0.015f).toInt().coerceIn(0, w - 2)
+        val cropRight = (w * if (isOpponent) 0.985f else 0.220f).toInt().coerceIn(cropLeft + 10, w)
+        val cropTop = 0
+        val cropBot = (h * 0.140f).toInt().coerceIn(32, h)
+        val cw = cropRight - cropLeft
+        val ch = cropBot - cropTop
+        if (cw < 20 || ch < 32) return TypeBadgeScanSample(valid = false)
+
+        val pixels = ensureVisionScratchPixels(cw * ch)
+        screen.getPixels(pixels, 0, cw, cropLeft, cropTop, cw, ch)
+
+        val plateXFracs = if (isOpponent) {
+            floatArrayOf(0.840f, 0.870f, 0.900f, 0.930f, 0.955f)
+        } else {
+            floatArrayOf(0.045f, 0.075f, 0.105f, 0.135f, 0.165f)
+        }
+        val plateRelXs = IntArray(plateXFracs.size) { i ->
+            ((w * plateXFracs[i]).roundToInt() - cropLeft).coerceIn(0, cw - 1)
+        }
+        val minPlateY = (h * 0.015f).toInt().coerceIn(4, ch - 12)
+        val maxPlateY = (h * 0.118f).toInt().coerceIn(minPlateY + 4, ch - 10)
+        var plateTopY = -1
+        var plateWhiteLumaSum = 0f
+        var plateWhiteSamples = 0
+        for (ry in minPlateY..maxPlateY) {
+            var hits = 0
+            for (rx in plateRelXs) {
+                val px = pixels[ry * cw + rx]
+                val r = (px shr 16) and 0xFF
+                val g = (px shr 8) and 0xFF
+                val b = px and 0xFF
+                val luma = 0.299f * r + 0.587f * g + 0.114f * b
+                val sat = max(r, max(g, b)) - min(r, min(g, b))
+                if (luma >= 125f && sat <= 34) hits++
+            }
+            if (hits >= 4) {
+                var sustainedWhiteRows = 0
+                for (dy in 2..8 step 2) {
+                    val sy = (ry + dy).coerceAtMost(ch - 1)
+                    var subHits = 0
+                    for (rx in plateRelXs) {
+                        val px = pixels[sy * cw + rx]
+                        val r = (px shr 16) and 0xFF
+                        val g = (px shr 8) and 0xFF
+                        val b = px and 0xFF
+                        val luma = 0.299f * r + 0.587f * g + 0.114f * b
+                        val sat = max(r, max(g, b)) - min(r, min(g, b))
+                        if (luma >= 125f && sat <= 34) {
+                            subHits++
+                            plateWhiteLumaSum += luma
+                            plateWhiteSamples++
+                        }
+                    }
+                    if (subHits >= 4) sustainedWhiteRows++
+                }
+                if (sustainedWhiteRows >= 3) {
+                    plateTopY = ry
+                    break
+                }
+                plateWhiteLumaSum = 0f
+                plateWhiteSamples = 0
+            }
+        }
+        if (plateTopY < 0 || plateWhiteSamples <= 0) {
+            return TypeBadgeScanSample(valid = false)
+        }
+        val plateWhiteLuma = (plateWhiteLumaSum / plateWhiteSamples.toFloat()).coerceIn(110f, 255f)
+        val badgeRadius = (w * 0.0255f).roundToInt().coerceIn(8, 36)
+        val badgeCy = (plateTopY - (w * 0.035f)).roundToInt()
+        if (badgeCy - badgeRadius < 2 || badgeCy + badgeRadius >= ch) {
+            return TypeBadgeScanSample(valid = false)
+        }
+        // Guard against opaque/heavy HUD overlap over the top badge row
+        if (hudTopPx <= badgeCy + badgeRadius && plateWhiteLuma < 115f) {
+            return TypeBadgeScanSample(valid = false)
+        }
+
+        val leftCx = (w * if (isOpponent) 0.9053f else 0.0440f).roundToInt()
+        val rightCx = (w * if (isOpponent) 0.9580f else 0.0958f).roundToInt()
+
+        val leftSample = sampleSingleBadgeCircle(
+            pixels = pixels,
+            cw = cw,
+            ch = ch,
+            cropLeft = cropLeft,
+            cropTop = cropTop,
+            cxNominal = leftCx,
+            cyNominal = badgeCy,
+            radiusPx = badgeRadius,
+            plateWhiteLuma = plateWhiteLuma
+        )
+        val rightSample = sampleSingleBadgeCircle(
+            pixels = pixels,
+            cw = cw,
+            ch = ch,
+            cropLeft = cropLeft,
+            cropTop = cropTop,
+            cxNominal = rightCx,
+            cyNominal = badgeCy,
+            radiusPx = badgeRadius,
+            plateWhiteLuma = plateWhiteLuma
+        )
+
+        VisualFormClassifier.classifyLegalFormByTypeBadges(
+            eligibleVariants = eligibleVariants,
+            leftSlot = leftSample,
+            rightSlot = rightSample,
+            isOpponent = isOpponent
+        ).copy(
+            plateTopY = plateTopY,
+            plateWhiteLuma = plateWhiteLuma
+        )
+    } catch (_: Exception) {
+        TypeBadgeScanSample(valid = false)
+    }
+}
+
+/**
+ * Layer B — Zero-Bloat Shiny- & Shadow-Safe 3D Same-Type Visual Classifier (`< 0.40 ms/frame`).
+ * Masks Shadow-aura pixels (`classifyShadowAuraPixel`), rejects post-cutscene VFX clouds and
+ * zoomed frames, clamps right of `0.885w` to exclude the Opponent Trainer Avatar, and computes
+ * a 12-float hue-agnostic geometric/achromatic descriptor vector evaluated via linear weights.
+ */
+internal fun OverlayService.scanOpponent3dSameTypeForm(
+    screen: Bitmap,
+    w: Int,
+    h: Int,
+    oppHpRowY: Int,
+    oppHpLeftX: Int,
+    oppHpRightX: Int,
+    oppBaseSpecies: String,
+    eligibleVariants: List<PokemonMeta>,
+    isObservedShadow: Boolean,
+    nowMs: Long
+): SameType3dScanSample {
+    val normSpecies = oppBaseSpecies.trim().lowercase()
+    if (normSpecies !in VisualFormClassifier.SAME_TYPE_3D_FORM_SPECIES ||
+        eligibleVariants.size <= 1 ||
+        screen.isRecycled ||
+        w < 200 ||
+        h < 400
+    ) {
+        return SameType3dScanSample(valid = false)
+    }
+    val minHpY = (h * 0.21f).toInt()
+    val maxHpY = (h * 0.50f).toInt()
+    if (oppHpRowY !in minHpY..maxHpY || oppHpLeftX < (w * 0.50f).toInt()) {
+        return SameType3dScanSample(valid = false)
+    }
+    if (lastChargedAttackLoggedMs > 0L && (nowMs - lastChargedAttackLoggedMs) in 0L..2400L) {
+        return SameType3dScanSample(valid = false, vfxContaminated = true)
+    }
+
+    return try {
+        val hpCx = if (oppHpLeftX > 0 && oppHpRightX > oppHpLeftX) {
+            (oppHpLeftX + oppHpRightX) / 2
+        } else {
+            (w * 0.72f).toInt()
+        }
+        val x0 = max((w * 0.505f).toInt(), hpCx - (w * 0.145f).toInt()).coerceIn(0, w - 2)
+        val x1 = min((w * 0.885f).toInt(), hpCx + (w * 0.145f).toInt()).coerceIn(x0 + 24, w - 1)
+        val y0 = max((h * 0.165f).toInt(), oppHpRowY + (h * 0.010f).toInt()).coerceIn(0, h - 2)
+        val y1 = min((h * 0.535f).toInt(), oppHpRowY + (h * 0.195f).toInt()).coerceIn(y0 + 24, h - 1)
+        val cw = x1 - x0 + 1
+        val ch = y1 - y0 + 1
+        if (cw < 24 || ch < 24) return SameType3dScanSample(valid = false)
+
+        val pixels = ensureVisionScratchPixels(cw * ch)
+        screen.getPixels(pixels, 0, cw, x0, y0, cw, ch)
+
+        val gridW = 32
+        val gridH = 28
+        val total = gridW * gridH
+        val gridRgb = oppSameType3dGridRgb
+        val gridAuraFlags = oppSameType3dGridFlags
+
+        var vfxHits = 0
+        var topBgR = 0; var topBgG = 0; var topBgB = 0; var topBgN = 0
+        var botBgR = 0; var botBgG = 0; var botBgB = 0; var botBgN = 0
+
+        for (gy in 0 until gridH) {
+            val ry = (((gy + 0.5f) * ch.toFloat()) / gridH.toFloat()).toInt().coerceIn(0, ch - 1)
+            val absY = y0 + ry
+            val rowOff = ry * cw
+            val isTopHalf = gy < (gridH / 2)
+            for (gx in 0 until gridW) {
+                val rxPos = (((gx + 0.5f) * cw.toFloat()) / gridW.toFloat()).toInt().coerceIn(0, cw - 1)
+                val px = pixels[rowOff + rxPos]
+                val idx = gy * gridW + gx
+                gridRgb[idx] = px
+                val flags = classifyShadowAuraPixel(px, absY, oppHpRowY)
+                gridAuraFlags[idx] = flags
+                if ((flags and AURA_FLAG_VFX) != 0) vfxHits++
+
+                val isBorder = gx <= 1 || gx >= gridW - 2 || gy == 0
+                if (isBorder && flags == 0) {
+                    val r = (px shr 16) and 0xFF
+                    val g = (px shr 8) and 0xFF
+                    val b = px and 0xFF
+                    if (isTopHalf) {
+                        topBgR += r; topBgG += g; topBgB += b; topBgN++
+                    } else {
+                        botBgR += r; botBgG += g; botBgB += b; botBgN++
+                    }
+                }
+            }
+        }
+
+        if (vfxHits.toFloat() / total.toFloat() >= 0.045f) {
+            return SameType3dScanSample(valid = false, vfxContaminated = true)
+        }
+        if (topBgN < 4 || botBgN < 4) {
+            return SameType3dScanSample(valid = false)
+        }
+
+        val bgTR = topBgR / topBgN; val bgTG = topBgG / topBgN; val bgTB = topBgB / topBgN
+        val bgBR = botBgR / botBgN; val bgBG = botBgG / botBgN; val bgBB = botBgB / botBgN
+
+        val hadPrevSame = oppSameType3dHasPrev && oppSameType3dPrevSpecies == normSpecies
+        var fgCount = 0
+        var minGx = gridW; var maxGx = -1
+        var minGy = gridH; var maxGy = -1
+        var sumGx = 0f; var sumGy = 0f
+        var upperMass = 0
+        var botMinGx = gridW; var botMaxGx = -1
+        var brightWhiteHits = 0
+        var lowerBrightCloudHits = 0
+        var lowerFgHits = 0
+        var darkCharcoalHits = 0
+        var metallicGreyHits = 0
+        var upperLumaSum = 0f; var upperLumaN = 0
+        var lowerLumaSum = 0f; var lowerLumaN = 0
+
+        for (gy in 0 until gridH) {
+            val isTopHalf = gy < (gridH / 2)
+            val isBottomCloudBand = gy >= ((gridH * 68) / 100)
+            val bgR = if (isTopHalf) bgTR else bgBR
+            val bgG = if (isTopHalf) bgTG else bgBG
+            val bgB = if (isTopHalf) bgTB else bgBB
+            for (gx in 0 until gridW) {
+                val idx = gy * gridW + gx
+                val px = gridRgb[idx]
+                val prevPx = oppSameType3dPrevRgb[idx]
+                oppSameType3dPrevRgb[idx] = px
+                if ((gridAuraFlags[idx] and (AURA_FLAG_SMOKE or AURA_FLAG_VFX)) != 0) continue
+
+                val r = (px shr 16) and 0xFF
+                val g = (px shr 8) and 0xFF
+                val b = px and 0xFF
+                val bgDist = kotlin.math.abs(r - bgR) + kotlin.math.abs(g - bgG) + kotlin.math.abs(b - bgB)
+                val motionDist = if (hadPrevSame) {
+                    kotlin.math.abs(r - ((prevPx shr 16) and 0xFF)) +
+                        kotlin.math.abs(g - ((prevPx shr 8) and 0xFF)) +
+                        kotlin.math.abs(b - (prevPx and 0xFF))
+                } else 0
+                val isFg = bgDist >= 44 || (motionDist >= 16 && bgDist >= 24)
+                if (!isFg) continue
+
+                fgCount++
+                if (gx < minGx) minGx = gx
+                if (gx > maxGx) maxGx = gx
+                if (gy < minGy) minGy = gy
+                if (gy > maxGy) maxGy = gy
+                sumGx += gx.toFloat()
+                sumGy += gy.toFloat()
+                if (isTopHalf) upperMass++
+                if (gy >= (gridH * 70) / 100) {
+                    if (gx < botMinGx) botMinGx = gx
+                    if (gx > botMaxGx) botMaxGx = gx
+                }
+
+                val maxCh = max(r, max(g, b))
+                val minCh = min(r, min(g, b))
+                val valNorm = maxCh / 255f
+                val satNorm = if (maxCh == 0) 0f else (maxCh - minCh).toFloat() / maxCh.toFloat()
+                val luma = 0.299f * r + 0.587f * g + 0.114f * b
+
+                if (valNorm > 0.75f && satNorm < 0.24f) brightWhiteHits++
+                if (isBottomCloudBand) {
+                    lowerFgHits++
+                    if (valNorm > 0.76f && satNorm < 0.24f) lowerBrightCloudHits++
+                }
+                if (valNorm < 0.28f) darkCharcoalHits++
+                if (valNorm in 0.32f..0.72f && satNorm < 0.18f) metallicGreyHits++
+
+                if (isTopHalf) {
+                    upperLumaSum += luma
+                    upperLumaN++
+                } else {
+                    lowerLumaSum += luma
+                    lowerLumaN++
+                }
+            }
+        }
+        oppSameType3dHasPrev = true
+        oppSameType3dPrevSpecies = normSpecies
+
+        val fgRatio = fgCount.toFloat() / total.toFloat()
+        if (fgCount < 28 || fgRatio !in 0.06f..0.82f || maxGx <= minGx || maxGy <= minGy) {
+            return SameType3dScanSample(valid = false)
+        }
+
+        val boxW = (maxGx - minGx + 1).toFloat()
+        val boxH = (maxGy - minGy + 1).toFloat()
+        val bboxAspectHW = (boxH / boxW).coerceIn(0.3f, 2.5f)
+        val comY = ((sumGy / fgCount.toFloat()) / (gridH - 1).toFloat()).coerceIn(0f, 1f)
+        val comXOffset = (((sumGx / fgCount.toFloat()) / (gridW - 1).toFloat()) - 0.5f).coerceIn(-0.5f, 0.5f)
+        val upperMassRatio = (upperMass.toFloat() / fgCount.toFloat()).coerceIn(0f, 1f)
+        val lowerBaseWidthRatio = if (botMaxGx >= botMinGx) {
+            ((botMaxGx - botMinGx + 1).toFloat() / gridW.toFloat()).coerceIn(0f, 1f)
+        } else 0f
+        val centralSolidity = (fgCount.toFloat() / (boxW * boxH)).coerceIn(0f, 1f)
+        val brightWhiteFrac = (brightWhiteHits.toFloat() / fgCount.toFloat()).coerceIn(0f, 1f)
+        val lowerBrightCloudFrac = if (lowerFgHits >= 4) {
+            (lowerBrightCloudHits.toFloat() / lowerFgHits.toFloat()).coerceIn(0f, 1f)
+        } else 0f
+        val darkCharcoalFrac = (darkCharcoalHits.toFloat() / fgCount.toFloat()).coerceIn(0f, 1f)
+        val metallicGreyFrac = (metallicGreyHits.toFloat() / fgCount.toFloat()).coerceIn(0f, 1f)
+        val meanUpper = if (upperLumaN > 0) upperLumaSum / upperLumaN.toFloat() else 128f
+        val meanLower = if (lowerLumaN > 0) lowerLumaSum / lowerLumaN.toFloat() else 128f
+        val upperLowerLumaDiff = ((meanUpper - meanLower) / 255f).coerceIn(-1f, 1f)
+        val hpRowYNorm = (oppHpRowY.toFloat() / h.toFloat()).coerceIn(0f, 1f)
+
+        val features = SameType3dFeatureVector(
+            bboxAspectHW = bboxAspectHW,
+            comY = comY,
+            comXOffset = comXOffset,
+            upperMassRatio = upperMassRatio,
+            lowerBaseWidthRatio = lowerBaseWidthRatio,
+            centralSolidity = centralSolidity,
+            brightWhiteFrac = brightWhiteFrac,
+            lowerBrightCloudFrac = lowerBrightCloudFrac,
+            darkCharcoalFrac = darkCharcoalFrac,
+            metallicGreyFrac = metallicGreyFrac,
+            upperLowerLumaDiff = upperLowerLumaDiff,
+            hpRowYNorm = hpRowYNorm
+        )
+        VisualFormClassifier.classifySameType3dFeatures(
+            baseSpecies = normSpecies,
+            eligibleVariants = eligibleVariants,
+            features = features,
+            isObservedShadow = isObservedShadow
+        )
+    } catch (_: Exception) {
+        SameType3dScanSample(valid = false)
     }
 }

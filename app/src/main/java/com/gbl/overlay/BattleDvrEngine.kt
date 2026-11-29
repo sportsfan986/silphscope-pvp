@@ -201,6 +201,19 @@ internal fun OverlayService.buildDvrTraceSnapshot(nowMs: Long): BattleDeepTraceF
         )?.bestGuessIvs.orEmpty()
     } else ""
 
+    val oFmTier = OverlayService.resolveFormLockTierForProvenanceStatic(if (oFmLocked) "MANUAL" else oFmSrc)
+    val oVisBadge = sampledOppTypeBadge.takeIf { it.valid }?.matchedTypes?.takeIf { it.isNotEmpty() }
+    val oVis3d = sampledOppSameType3d.takeIf { it.valid && !it.vfxContaminated }
+    val oVis3dFeatures = if (OverlayService.ENABLE_VISUAL_FORM_CALIBRATION_LOGGING &&
+        oVis3d != null &&
+        oVis3d.features != null &&
+        oIdx in 0..2 &&
+        oppSlot3dCalibTraceCount[oIdx] < 12
+    ) {
+        oppSlot3dCalibTraceCount[oIdx]++
+        oVis3d.features.toFloatList()
+    } else null
+
     return BattleDeepTraceFrame(
         frameIdx = 0,
         timestampMs = nowMs,
@@ -273,6 +286,11 @@ internal fun OverlayService.buildDvrTraceSnapshot(nowMs: Long): BattleDeepTraceF
         oppFormVerified = oFmVer,
         oppFormLocked = oFmLocked,
         oppFormSource = oFmSrc,
+        oppFormLockTier = oFmTier,
+        oppVisualBadgeTypes = oVisBadge,
+        oppVisual3dForm = oVis3d?.matchedVariantName?.takeIf { it.isNotBlank() },
+        oppVisual3dConf = oVis3d?.confidence,
+        oppVisual3dFeatures = oVis3dFeatures,
         oppAuraDensity = oppSlotLastAuraDensity.getOrElse(oIdx) { 0f },
         oppAuraFlicker = oppSlotLastAuraFlicker.getOrElse(oIdx) { 0f },
         oppObservedCp = oCp,

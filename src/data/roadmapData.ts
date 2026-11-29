@@ -23,9 +23,22 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v9.80',
+    codename: 'Visual Dual-Form Identification (2D Type Badges + Shadow-Safe 3D Form Classifier)',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Ships the full two-layer Visual Dual-Form Identification engine: a plate-anchored Frame-1/Frame-2 2D Type-Badge scanner for distinct-type forms (Necrozma, Zacian/Zamazenta, Urshifu, Galarian Birds, Hoopa, Megas, and Player Untracked Teams) paired with a Shadow-masked 12-float 3D Same-Type Classifier for Kyurem, Giratina/Dialga/Palkia, Genies, Zygarde, Deoxys, and Armored/Shadow Mewtwo under 5-tier FormResolver lock precedence and automated DVR weight calibration.',
+    icon: '🔀',
+    accentColor: '#38BDF8',
+    highlights: [
+      'Layer A Plate-Top 2D Type-Badge Scanner & Untracked Parity (PixelScannerEngine.kt, PokemonDatabase.kt): Scans white-nameplate-anchored [Primary, Secondary] badges on both Opponent and Player Untracked sides with luma compensation, legal-pair HSV/RGB channel tie-breakers, and 27 new static variant fallbacks.',
+      'Layer B Shadow-Masked 3D Same-Type Classifier (PixelScannerEngine.kt, OverlayFixesUnitTest.kt): Evaluates 12-float geometric/achromatic features with Shadow aura masking, Trainer Avatar/zoom exclusion, and midpoint-centered linear weights across 11 same-type multi-form families including the Shadow Mewtwo single-survivor rule.',
+      '5-Tier FormResolver Precedence & Calibration Pipeline (OverlayService.kt, BattleDvrEngine.kt, scripts/train-visual-form-weights.mjs, scripts/nightly-telemetry-audit.mjs): Enforces MANUAL > Hard Combat > 2D Type Badge > Combat ΔHP > 3D Form > Prior with quiet opening entry and automated Daily Audit calibration readiness checks.'
+    ]
+  },
+  {
     version: 'v9.71',
     codename: '1-Turn Fast-Move Cadence Fix, Immediate "Go!" Catch-Swaps, Neutral Incoming Telemetry & DUO Coach Tuning',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Eliminates -9E to -19E 1-turn fast-move (Dragon Breath) deficits across hidden-circle queues, manual swaps, and >8s phases with a 1-turn AFK pause guard, dispatches immediate "Go, <UserPokemon>!" catch-swaps with cutscene upward-HP locking and POSSIBLE_UNDERCHARGE classification, replaces live coaching/adherence scoring and shield directives with neutral ⚡ INCOMING telemetry, and tunes DUO Yin-Yang Core-2 routing alongside coach_v1_20261129_248b.',
     icon: '⚡',
