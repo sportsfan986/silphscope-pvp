@@ -2955,6 +2955,8 @@ function resolveCoachOpponentPriorsWeb(userElo?: number): CoachOpponentPriors {
     abbBaitMinBr: coachModel.tacticalCoach?.abbBaitMinBr,
     abcLeadStayMinBr: coachModel.tacticalCoach?.abcLeadStayMinBr,
     abcSoftLoseMinBr: coachModel.tacticalCoach?.abcSoftLoseMinBr,
+    duoLeadStayMinBr: coachModel.tacticalCoach?.duoLeadStayMinBr,
+    duoSoftLoseMinBr: coachModel.tacticalCoach?.duoSoftLoseMinBr,
     counterSwapGainThreshold: coachModel.tacticalCoach?.counterSwapGainThreshold
   };
 }

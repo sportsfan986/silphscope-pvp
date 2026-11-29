@@ -7,7 +7,7 @@
  *   1. Reconstructs mid-battle state trajectories (HP, energy, shields, switch clocks, buff/debuff stages).
  *   2. Benchmarks Legacy Heuristic vs Trained 14-Feature Logistic Model using Grouped 5-Fold CV (by battleId).
  *   3. Fits empirical opponent shield & strategy models (`oppShieldPolicy`, `oppStrategyProfile`).
- *   4. Audits user shield discipline & live AI coach adherence (`followedRecommendation` WIN vs LOSS).
+ *   4. Audits user shield discipline (`userShieldHabits`) for post-match analysis.
  *   5. Builds league-scoped empirical Bayes backline co-occurrence priors (`backlineCoOccurrence`).
  *   6. Emits:
  *      - `.aistudio/telemetry_cache/coach_model_latest.json` (compact OTA pack, promotion-gated)
@@ -721,7 +721,6 @@ function replayAndExtractBattleData(battle) {
   const oppSwapEvents = [];
   const oppCatchEvents = [];
   const oppTimingEvents = [];
-  const coachEvents = [];
   let lastOppSwapSec = -999;
   let lastOppSwapInIdx = -1;
 
@@ -919,27 +918,6 @@ function replayAndExtractBattleData(battle) {
       }
     }
 
-    const coachPhaseUpper = String(ev.decisionPhase || "MIDGAME").toUpperCase();
-    const coachActionStr = String(ev.recommendedAction || "").trim();
-    const isPacingOnlyCoachCall =
-      coachPhaseUpper === "PACING" ||
-      coachPhaseUpper === "PACING_WINDOW" ||
-      coachPhaseUpper === "FARM_DOWN" ||
-      (coachPhaseUpper === "POST_FAINT_SWAP" && Number(ev.userAliveCount ?? 2) <= 1) ||
-      /^(?:Safe farm:|Cadence:|⚡\s*Fast KO:|🛑\s*0F:|🚨\s*1F\s+pre-|⚠️\s*2F\s+pre-)/i.test(coachActionStr);
-    if (coachActionStr && typeof ev.followedRecommendation === "boolean" && !isPacingOnlyCoachCall) {
-      coachEvents.push({
-        battleId: battle.battleId,
-        winLabel: battle.winLabel,
-        league: battle.league,
-        archetype: battle.archetype,
-        phase: coachPhaseUpper,
-        action: coachActionStr,
-        followed: ev.followedRecommendation,
-        tSec: item.t,
-      });
-    }
-
     // Extract mid-battle feature sample after SWAP / FAINT / real CHARGED_ATTACK (non-terminal)
     if (!item.isSyntheticKo && (item.typeUpper === "CHARGED_ATTACK" || item.typeUpper === "SWAP" || item.typeUpper === "FAINT")) {
       const feat = extract14Features(uMetas, oMetas, st, battle.league);
@@ -969,7 +947,6 @@ function replayAndExtractBattleData(battle) {
     oppSwapEvents,
     oppCatchEvents,
     oppTimingEvents,
-    coachEvents,
   };
 }
 
@@ -1281,97 +1258,16 @@ function buildBacklineCoOccurrence(battles) {
   return out;
 }
 
-function buildCoachAdherenceAudit(coachEvents) {
-  const byBucket = new Map();
-  let followedTotal = 0;
-  let followedWins = 0;
-  let overrideTotal = 0;
-  let overrideWins = 0;
-
-  for (const ce of coachEvents) {
-    if (ce.followed) {
-      followedTotal++;
-      followedWins += ce.winLabel;
-    } else {
-      overrideTotal++;
-      overrideWins += ce.winLabel;
-    }
-    const key = `${ce.archetype}|${ce.phase}`;
-    if (!byBucket.has(key)) {
-      byBucket.set(key, {
-        archetype: ce.archetype,
-        phase: ce.phase,
-        followedN: 0,
-        followedWins: 0,
-        overrideN: 0,
-        overrideWins: 0,
-        sampleActions: new Map(),
-      });
-    }
-    const b = byBucket.get(key);
-    if (ce.followed) {
-      b.followedN++;
-      b.followedWins += ce.winLabel;
-    } else {
-      b.overrideN++;
-      b.overrideWins += ce.winLabel;
-    }
-    const actNorm = ce.action.replace(/->\s*\S+/, "-> TARGET").slice(0, 42);
-    b.sampleActions.set(actNorm, (b.sampleActions.get(actNorm) || 0) + 1);
-  }
-
-  const buckets = Array.from(byBucket.values())
-    .map((b) => {
-      const followWinPct = b.followedN ? Number(((b.followedWins / b.followedN) * 100).toFixed(1)) : null;
-      const overrideWinPct = b.overrideN ? Number(((b.overrideWins / b.overrideN) * 100).toFixed(1)) : null;
-      const deltaFollowMinusOverride =
-        followWinPct !== null && overrideWinPct !== null ? Number((followWinPct - overrideWinPct).toFixed(1)) : null;
-      return {
-        archetype: b.archetype,
-        phase: b.phase,
-        total: b.followedN + b.overrideN,
-        followedN: b.followedN,
-        overrideN: b.overrideN,
-        followWinPct,
-        overrideWinPct,
-        deltaFollowMinusOverride,
-      };
-    })
-    .sort((a, b) => b.total - a.total);
-
-  const blindSpots = buckets.filter(
-    (b) => b.followedN >= 4 && b.overrideN >= 4 && b.deltaFollowMinusOverride !== null && b.deltaFollowMinusOverride <= -6.0
-  );
-
-  // Derive bounded conservative tacticalCoach parameter adjustments
-  const defaultTactical = {
+function buildDefaultTacticalCoach() {
+  return {
     abbLeadStayMinBr: 560,
     abbBaitMinBr: 465,
     abcLeadStayMinBr: 550,
     abcSoftLoseMinBr: 475,
+    duoLeadStayMinBr: 540,
+    duoSoftLoseMinBr: 480,
     shieldLethalMarginPct: 5,
     counterSwapGainThreshold: 45,
-  };
-  const abbLead = buckets.find((b) => b.archetype === "ABB" && b.phase === "LEAD");
-  if (abbLead && abbLead.deltaFollowMinusOverride !== null && abbLead.deltaFollowMinusOverride < -5 && abbLead.followedN >= 5) {
-    defaultTactical.abbBaitMinBr = 480; // widen bait pivot slightly if ABB lead stay underperforms
-  }
-  const abcLead = buckets.find((b) => b.archetype === "ABC" && b.phase === "LEAD");
-  if (abcLead && abcLead.deltaFollowMinusOverride !== null && abcLead.deltaFollowMinusOverride < -5 && abcLead.followedN >= 5) {
-    defaultTactical.abcSoftLoseMinBr = 485;
-  }
-
-  return {
-    overall: {
-      totalRecommendations: followedTotal + overrideTotal,
-      followedN: followedTotal,
-      followedWinPct: followedTotal ? Number(((followedWins / followedTotal) * 100).toFixed(1)) : 0,
-      overrideN: overrideTotal,
-      overrideWinPct: overrideTotal ? Number(((overrideWins / overrideTotal) * 100).toFixed(1)) : 0,
-    },
-    buckets: buckets.slice(0, 14),
-    blindSpots: blindSpots.slice(0, 5),
-    recommendedTacticalCoach: defaultTactical,
   };
 }
 
@@ -1399,7 +1295,6 @@ async function main() {
   const oppSwapEvents = [];
   const oppCatchEvents = [];
   const oppTimingEvents = [];
-  const coachEvents = [];
 
   for (const b of battlesWithTimeline) {
     const ext = replayAndExtractBattleData(b);
@@ -1411,7 +1306,6 @@ async function main() {
     oppSwapEvents.push(...ext.oppSwapEvents);
     oppCatchEvents.push(...ext.oppCatchEvents);
     oppTimingEvents.push(...ext.oppTimingEvents);
-    coachEvents.push(...ext.coachEvents);
   }
 
   if (allSamples.length < 20) {
@@ -1484,9 +1378,9 @@ async function main() {
     oppOptimalTimingRate,
   };
 
-  // 5. Empirical Backline Co-Occurrence & Coach Adherence Audit
+  // 5. Empirical Backline Co-Occurrence & Pre-Match / Post-Match Tactical Thresholds
   const backlineCoOccurrence = buildBacklineCoOccurrence(battles);
-  const coachAdherence = buildCoachAdherenceAudit(coachEvents);
+  const tacticalCoach = buildDefaultTacticalCoach();
 
   // 6. Worst-Calibrated Battles (Top 10 for Preparser Fault/Strategy Review)
   const battleResiduals = new Map();
@@ -1546,7 +1440,7 @@ async function main() {
     leagueCalibration,
     oppShieldPolicy,
     oppStrategyProfile,
-    tacticalCoach: coachAdherence.recommendedTacticalCoach,
+    tacticalCoach,
     backlineCoOccurrence,
   };
 
@@ -1559,7 +1453,6 @@ async function main() {
       midBattleSamples: allSamples.length,
       oppShieldDecisions: oppShieldEvents.length,
       userShieldDecisions: userShieldEvents.length,
-      coachRecommendationsEvaluated: coachEvents.length,
     },
     cvBenchmark: {
       legacy: cv.legacyCv,
@@ -1574,7 +1467,7 @@ async function main() {
     userShieldPolicy,
     userShieldHabits,
     oppStrategyProfile,
-    coachAdherence,
+    tacticalCoach,
     worstCalibratedBattles,
   };
 
@@ -1605,17 +1498,7 @@ async function main() {
         `  - **${h.label}** (\`n=${h.total}\`): Shield rate \`${h.shieldRatePct}%\` • Win% Shielded: \`${h.winRateWhenShieldedPct ?? "N/A"}%\` vs Tanked: \`${h.winRateWhenTankedPct ?? "N/A"}%\``
     ),
     ``,
-    `## 3. Live AI Coach Adherence Audit (\`${coachAdherence.overall.totalRecommendations}\` Decisions)`,
-    ``,
-    `- **Followed AI Call**: \`${coachAdherence.overall.followedN}\` (\`${coachAdherence.overall.followedWinPct}%\` battle win rate) vs **Overridden**: \`${coachAdherence.overall.overrideN}\` (\`${coachAdherence.overall.overrideWinPct}%\` battle win rate)`,
-    ...(coachAdherence.blindSpots.length > 0
-      ? coachAdherence.blindSpots.map(
-          (bs) =>
-            `- ⚠️ **Blind Spot (${bs.archetype} / ${bs.phase})**: Following won \`${bs.followWinPct}%\` (\`n=${bs.followedN}\`) vs Overriding won \`${bs.overrideWinPct}%\` (\`n=${bs.overrideN}\`)`
-        )
-      : [`- ✅ No statistically significant coach blind spots (\`>= 4\` followed & overridden samples) detected.`]),
-    ``,
-    `## 4. Top High-Surprise / Upset Battles (Preparsed for Review)`,
+    `## 3. Top High-Surprise / Upset Battles (Preparsed for Review)`,
     ``,
     ...worstCalibratedBattles.slice(0, 6).map(
       (wb) => `- \`${wb.battleId}\` (${wb.league}, **${wb.actualResult}**): Mean Brier \`${wb.meanBrier}\`, Peak Surprise \`${wb.peakSurprisePct}%\` @ \`T+${wb.peakSurpriseTSec}s\``
@@ -1681,8 +1564,6 @@ async function main() {
         oppShieldPolicy,
         oppStrategyProfile,
         tacticalCoach: coachModelPack.tacticalCoach,
-        coachAdherenceSummary: coachAdherence.overall,
-        coachBlindSpots: coachAdherence.blindSpots,
         userShieldHabits,
       },
       null,

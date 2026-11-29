@@ -1432,6 +1432,8 @@ internal data class CoachTacticalThresholdsKt(
     val abbBaitMinBr: Int = 465,
     val abcLeadStayMinBr: Int = 550,
     val abcSoftLoseMinBr: Int = 475,
+    val duoLeadStayMinBr: Int = 540,
+    val duoSoftLoseMinBr: Int = 480,
     val shieldLethalMarginPct: Int = 5,
     val counterSwapGainThreshold: Int = 45
 )
@@ -1609,6 +1611,8 @@ internal fun sanitizeAndClampCoachModelObjKt(rawRoot: com.google.gson.JsonObject
         abbBaitMinBr = clampI(tcObj, "abbBaitMinBr", dTc.abbBaitMinBr, 380, 540),
         abcLeadStayMinBr = clampI(tcObj, "abcLeadStayMinBr", dTc.abcLeadStayMinBr, 480, 640),
         abcSoftLoseMinBr = clampI(tcObj, "abcSoftLoseMinBr", dTc.abcSoftLoseMinBr, 380, 540),
+        duoLeadStayMinBr = clampI(tcObj, "duoLeadStayMinBr", dTc.duoLeadStayMinBr, 480, 620),
+        duoSoftLoseMinBr = clampI(tcObj, "duoSoftLoseMinBr", dTc.duoSoftLoseMinBr, 400, 540),
         shieldLethalMarginPct = clampI(tcObj, "shieldLethalMarginPct", dTc.shieldLethalMarginPct, 1, 12),
         counterSwapGainThreshold = clampI(tcObj, "counterSwapGainThreshold", dTc.counterSwapGainThreshold, 20, 95)
     )
@@ -2790,6 +2794,8 @@ internal fun resolveCoachOpponentPriorsKt(userElo: Int? = null): TempoTurnSimEng
         abbBaitMinBr = coach.tacticalCoach.abbBaitMinBr,
         abcLeadStayMinBr = coach.tacticalCoach.abcLeadStayMinBr,
         abcSoftLoseMinBr = coach.tacticalCoach.abcSoftLoseMinBr,
+        duoLeadStayMinBr = coach.tacticalCoach.duoLeadStayMinBr,
+        duoSoftLoseMinBr = coach.tacticalCoach.duoSoftLoseMinBr,
         counterSwapGainThreshold = coach.tacticalCoach.counterSwapGainThreshold
     )
 }
@@ -7564,10 +7570,11 @@ internal fun OverlayService.Companion.computePreBattleLeadAdviceCardStatic(
             }
             "NEU" -> {
                 val pivotBr = evalMemberBr(preset.pokemon[pivotIdx], oppSp, 1, 1)
+                val catchMaxBr = if (arch == "DUO") 510 else 495
                 if (arch == "ABB" && benchIndices.isNotEmpty() && pivotIdx != safeLeadIdx && pivotBr >= 485) {
                     actionLabel = "CHIP→${abbrPokeCompactStatic(preset.pokemon[pivotIdx].name)}"
                     shieldLabel = "0S"
-                } else if (bestCatchIdx != null && curBr < 495 && fCheapest in 3..8) {
+                } else if (bestCatchIdx != null && curBr < catchMaxBr && fCheapest in 3..8) {
                     actionLabel = "CATCH@${fCheapest}F→${abbrPokeCompactStatic(preset.pokemon[bestCatchIdx].name)}"
                     shieldLabel = "0S"
                 } else {
@@ -7590,7 +7597,8 @@ internal fun OverlayService.Companion.computePreBattleLeadAdviceCardStatic(
                         }
                     }
                     val pivotBr = evalMemberBr(preset.pokemon[pivotIdx], oppSp, 1, 1)
-                    val chosenSwapIdx = if (pivotIdx != safeLeadIdx && (arch == "ABB" || pivotBr >= bestBenchBr - 35)) {
+                    val pivotBiasMargin = if (arch == "DUO") 12 else 35
+                    val chosenSwapIdx = if (pivotIdx != safeLeadIdx && (arch == "ABB" || pivotBr >= bestBenchBr - pivotBiasMargin)) {
                         pivotIdx
                     } else {
                         bestBenchIdx
@@ -12568,6 +12576,8 @@ internal fun OverlayService.Companion.generateAntiMetaTeamOptionsStatic(
                 abbBaitMinBr = coach.tacticalCoach.abbBaitMinBr,
                 abcLeadStayMinBr = coach.tacticalCoach.abcLeadStayMinBr,
                 abcSoftLoseMinBr = coach.tacticalCoach.abcSoftLoseMinBr,
+                duoLeadStayMinBr = coach.tacticalCoach.duoLeadStayMinBr,
+                duoSoftLoseMinBr = coach.tacticalCoach.duoSoftLoseMinBr,
                 counterSwapGainThreshold = coach.tacticalCoach.counterSwapGainThreshold
             )
             val fixedNames = slotConstraints.mapNotNull { it.fixedMember?.name }

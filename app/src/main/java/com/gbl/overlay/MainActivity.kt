@@ -10240,9 +10240,6 @@ class MainActivity : AppCompatActivity() {
         return filtered.joinToString("\n") { log ->
             val aiRecord = aiLogById[log.id]
             val events = aiRecord?.timelineEvents?.takeIf { it.isNotEmpty() } ?: log.timelineEvents
-            val recEvents = events.filter { !it.recommendedAction.isNullOrBlank() }
-            val followed = recEvents.count { it.followedRecommendation == true }
-            val adherencePct = log.adherenceRatePct ?: aiRecord?.adherenceRatePct ?: if (recEvents.isNotEmpty()) ((followed * 100.0) / recEvents.size).toInt() else null
             val record = mapOf(
                 "schemaVersion" to "3.50",
                 "battleId" to log.id,
@@ -10262,9 +10259,6 @@ class MainActivity : AppCompatActivity() {
                 "finalOppHpPct" to log.finalOppHpPct,
                 "firstSwapActor" to log.firstSwapActor,
                 "switchAdvantage" to log.switchAdvantage,
-                "adherenceRatePct" to adherencePct,
-                "recommendationsIssuedCount" to (log.recommendationsIssuedCount ?: aiRecord?.recommendationsIssuedCount ?: recEvents.size),
-                "recommendationsFollowedCount" to (log.recommendationsFollowedCount ?: aiRecord?.recommendationsFollowedCount ?: followed),
                 "aiLogRetentionStatus" to if (aiRecord != null) "ACTIVE_7D" else "PURGED_OVER_7D",
                 "timelineEvents" to events
             )

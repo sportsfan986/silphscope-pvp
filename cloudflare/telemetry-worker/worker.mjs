@@ -10132,25 +10132,25 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false, liveCoachModel
 
       let sdBgHex = 'rgba(6, 78, 59, 0.95)';
       let sdStrokeHex = '#10B981';
-      let sdVerdict = myFastsNeededForNext === 0
-        ? ('🛡️ TANK (0S): ' + myTargetMoveShort + ' READY!')
-        : ('🛡️ TANK (0S) -> REACH ' + myTargetMoveShort + ' IN ' + myFastsNeededForNext + 'F!');
+      let sdVerdict = myFastsNeededForNext <= 0
+        ? ('⚡ INCOMING: SURVIVES (' + myTargetMoveShort + ' RDY)')
+        : ('⚡ INCOMING: SURVIVES (' + myTargetMoveShort + ' IN ' + myFastsNeededForNext + 'F)');
       if (allFundedKo) {
         sdBgHex = 'rgba(127, 29, 29, 0.95)';
         sdStrokeHex = '#EF4444';
-        sdVerdict = '🛡️ SHIELD (1S): ALL FUNDED KO!';
+        sdVerdict = '⚡ INCOMING: ALL FUNDED KO';
       } else if (someFundedKo) {
         sdBgHex = 'rgba(124, 45, 18, 0.95)';
         sdStrokeHex = '#F97316';
-        sdVerdict = '🛡️ SHIELD / BAIT MIX: NUKE KOs!';
+        sdVerdict = '⚡ INCOMING: KO + NON-KO FUNDED';
       } else if (anyFundedFarmed) {
         sdBgHex = 'rgba(124, 45, 18, 0.95)';
         sdStrokeHex = '#FB923C';
-        sdVerdict = '🛡️ SHIELD (1S): TANK DIES ' + (worstFarmed ? worstFarmed.fastsShortIfTanked : 1) + 'F SHORT OF ' + myTargetMoveShort + '!';
+        sdVerdict = '⚡ INCOMING: SHORT ' + Math.max(1, worstFarmed ? worstFarmed.fastsShortIfTanked : 1) + 'F OF ' + myTargetMoveShort;
       } else if (unfundedKo) {
         sdBgHex = 'rgba(113, 63, 18, 0.95)';
         sdStrokeHex = '#EAB308';
-        sdVerdict = '🛡️ TANK (0S) -> ' + myTargetMoveShort + ' IN ' + myFastsNeededForNext + 'F (Unfunded KO)';
+        sdVerdict = '⚡ INCOMING: UNFUNDED KO (' + myTargetMoveShort + ' ' + (myFastsNeededForNext <= 0 ? 'RDY' : (myFastsNeededForNext + 'F')) + ')';
       }
       const lockedTag = twoMovesLocked ? ' • 2M' : '';
       const promoBadgeReplay = oppHpPromoTagReplay && oppHpPromoTagReplay.startsWith('[+') ? (' ' + oppHpPromoTagReplay) : '';
@@ -13580,7 +13580,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false, liveCoachModel
                 ctx.strokeRect(12, sdY, 520, sdH);
                 ctx.fillStyle = '#FEF08A';
                 ctx.font = 'bold 12px sans-serif';
-                ctx.fillText(String(sd.headerLineText || '🛡️ SHIELD DECISION').slice(0, 74), 22, sdY + 20);
+                ctx.fillText(String(sd.headerLineText || '⚡ INCOMING MOVE').slice(0, 74), 22, sdY + 20);
                 sdRows.forEach((mr, mrIdx) => {
                   ctx.fillStyle = mr.isKo ? '#FECDD3' : '#6EE7B7';
                   ctx.font = 'bold 11px sans-serif';
@@ -15156,7 +15156,7 @@ async function computeHmacSha256Hex(secret, payload) {
 }
 
 function renderDownloadLandingPage(origin, releaseInfo, apkDownloadUrl) {
-  const ver = escapeHtml(releaseInfo.versionName || 'v9.70');
+  const ver = escapeHtml(releaseInfo.versionName || 'v9.71');
   const size = escapeHtml(releaseInfo.assetSizeMb || '');
   const directHref = escapeHtml(apkDownloadUrl || '?direct=1');
   const dlWatermarkMap = buildWorkerWatermarkSvgMap();
@@ -15910,7 +15910,7 @@ self.addEventListener('fetch', (e) => {
           : 'https://api.github.com/repos/sportsfan986/silphscope-pvp/releases/latest';
         const ghHeaders = {
           Accept: 'application/vnd.github+json',
-          'User-Agent': 'SilphScope-PvP-Version-Check/9.70',
+          'User-Agent': 'SilphScope-PvP-Version-Check/9.71',
         };
         if (env.GITHUB_PUBLIC_READ_TOKEN) {
           ghHeaders.Authorization = `Bearer ${env.GITHUB_PUBLIC_READ_TOKEN}`;
@@ -16115,8 +16115,8 @@ self.addEventListener('fetch', (e) => {
         ? `https://github.com/sportsfan986/silphscope-pvp/releases/download/${encodeURIComponent(pinnedTag)}/silphscope-pvp-${encodeURIComponent(pinnedTag)}.apk`
         : 'https://github.com/sportsfan986/silphscope-pvp/releases/latest';
       const releaseInfo = {
-        versionName: 'v9.70',
-        releaseTitle: 'SilphScope PvP v9.70',
+        versionName: 'v9.71',
+        releaseTitle: 'SilphScope PvP v9.71',
         publishedAt: '',
         assetSizeMb: '',
       };

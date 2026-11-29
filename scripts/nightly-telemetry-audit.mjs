@@ -19,6 +19,7 @@ import fs from "node:fs";
 import path from "node:path";
 import dns from "node:dns";
 import { spawnSync, execFileSync } from "node:child_process";
+import { auditOppChargeMovesAndEnergy } from "./opp-energy-audit.mjs";
 
 // Resilient DNS lookup override for `silphscope-telemetry.silphscope-pvp.workers.dev` and `*.silphscopepvp.com`
 const origDnsLookup = dns.lookup.bind(dns);
@@ -675,6 +676,7 @@ function evaluateRetroactiveResolution(anomalyOrBundle, record, state, currentVe
 
   // 3d. Check Post-KO Replacement Energy Crediting & Dual-Sync (`log-1794198720564-808` Cobalion)
   if (
+    recVerNum <= 724 &&
     (diagCat === "DELAYED_POST_KO_REPLACEMENT_OCR" ||
       String(anomalyOrBundle.battleId || record?.id || "") === "log-1794198720564-808") &&
     curVerNum >= 725
@@ -807,6 +809,8 @@ function evaluateRetroactiveResolution(anomalyOrBundle, record, state, currentVe
     return 0;
   })();
   if (
+    code === "POSSIBLE_UNDERCHARGE" ||
+    diagCat === "POSSIBLE_UNDERCHARGE" ||
     diagCat === "ONE_FAST_MOVE_TURN_BOUNDARY_VARIANCE" ||
     diagCat === "CIRCLE_SHRINK_PRE_THROW_CAPTURE" ||
     diagCat === "POST_CUTSCENE_CAMERA_ZOOM_ROW_Y_SPIKE" ||
@@ -1169,6 +1173,24 @@ function evaluateRetroactiveResolution(anomalyOrBundle, record, state, currentVe
       explanation: isBacklineRace
         ? "Resolved in v9.42: computes backline prediction before committing detectedOpponents and lastRecommendedGoal atomically under dvrStateLock in OverlayService.kt & BattleDvrEngine.kt."
         : "Resolved in v9.22–v9.42: decoupled post-cutscene circle sampling & expired stale syncs (v9.22), expired/reset prevStableLeft/RightChargeFillPct across beam/climb resets (v9.42), and required >=6 clear aura frames before IN_CHG_DHP unflips a Shadow opponent (v9.42).",
+    };
+  }
+
+  // v9.71 (2026-11-29 Audit Fix):
+  // -612: Immediate mid-banner `"Go, <UserPokemon>!"` player catch-swap + cutscene upward HP drift lock + POSSIBLE_UNDERCHARGE classification.
+  if (
+    curVerNum >= 971 &&
+    recVerNum > 0 &&
+    recVerNum <= 970 &&
+    bidStr === "log-1795922342836-612" &&
+    code === "UNEXPECTED_HP_DELTA"
+  ) {
+    return {
+      status: "RESOLVED_BY_LATEST_RELEASE",
+      resolvedInVersion: "v9.71",
+      verificationMethod: "Mid-Banner Go,<UserPokemon>! Catch-Swap + Attack-Incoming Upward HP Lock + POSSIBLE_UNDERCHARGE",
+      explanation:
+        "Resolved in v9.71: immediately switches active user slot on confirmed mid-battle 'Go, <UserPokemon>!' banners (1.6s ahead of nameplate settle), blocks camera-zoom upward HP inflation during 'Attack incoming!', and classifies confirmed BANNER_OCR minigame undercharges as POSSIBLE_UNDERCHARGE (-612).",
     };
   }
 
@@ -1564,6 +1586,7 @@ async function main() {
     const itemCat = String(item.localDiagnosis?.category || "");
     return (
       !item.localDiagnosis?.isFalsePositive &&
+      itemCat !== "POSSIBLE_UNDERCHARGE" &&
       itemCat !== "POST_CUTSCENE_CAMERA_ZOOM_ROW_Y_SPIKE" &&
       itemCat !== "ONE_FAST_MOVE_TURN_BOUNDARY_VARIANCE" &&
       itemCat !== "CIRCLE_SHRINK_PRE_THROW_CAPTURE"
@@ -2656,6 +2679,67 @@ async function main() {
     };
   })();
 
+  // 5f. Opponent Charge Move & Energy Deep-Trace Audit (0 AI Tokens)
+  const oppChargeEnergyAudit = auditOppChargeMovesAndEnergy({
+    records: state.records || [],
+    dvrBundles: state.dvrBundles || {},
+    rootDir: ROOT_DIR,
+    recentDays: 7,
+  });
+
+  // Surface current-version deep-trace energy regressions & repeated 1-move deficit battles into openActionItems (deduped)
+  const existingActionKeys = new Set(openActionItems.map((o) => `${o.battleId}|${o.type}`));
+  for (const df of oppChargeEnergyAudit.deepTraceAudit?.findings || []) {
+    if (String(df.appVersion || "") !== String(currentVersion)) continue;
+    const k = `${df.battleId}|${df.type}`;
+    if (existingActionKeys.has(k)) continue;
+    existingActionKeys.add(k);
+    const tier = resolveUserTier(df.screenName, state.userTiers).toUpperCase();
+    openActionItems.push({
+      priorityBucket: tier === "FREE" ? "P4_FREE_AUTO" : "P3_PAID_AUTO",
+      compositePriorityScore: df.severity === "HIGH" ? 2400 : 1800,
+      userTier: tier,
+      screenName: df.screenName || "unknown",
+      battleId: df.battleId,
+      appVersion: df.appVersion,
+      league: df.league || "unknown",
+      type: df.type,
+      tSec: df.tSec || 0,
+      detail: df.detail,
+      retroactiveAudit: {
+        status: "OPEN_NEEDS_FIX",
+        resolvedInVersion: null,
+        verificationMethod: "Deep-Trace Opponent Energy & 1-Turn Stall Auditor",
+        explanation: df.detail,
+      },
+    });
+  }
+  for (const rb of oppChargeEnergyAudit.repeated1MoveDeficitBattles || []) {
+    if (String(rb.appVersion || "") !== String(currentVersion)) continue;
+    const k = `${rb.battleId}|REPEATED_1_MOVE_ENERGY_DEFICIT`;
+    if (existingActionKeys.has(k)) continue;
+    existingActionKeys.add(k);
+    const tier = resolveUserTier(rb.screenName, state.userTiers).toUpperCase();
+    openActionItems.push({
+      priorityBucket: tier === "FREE" ? "P4_FREE_AUTO" : "P3_PAID_AUTO",
+      compositePriorityScore: 2200,
+      userTier: tier,
+      screenName: rb.screenName || "unknown",
+      battleId: rb.battleId,
+      appVersion: rb.appVersion,
+      league: rb.league || "unknown",
+      type: "REPEATED_1_MOVE_ENERGY_DEFICIT",
+      tSec: rb.throws?.[0]?.tSec || 0,
+      detail: `Repeated 1-move opponent energy deficits (${rb.count}x) in same battle: ${rb.throws.map((t) => `${t.species} ${t.moveName} (-${t.deficitE}E @ T+${t.tSec}s)`).join("; ")}`,
+      retroactiveAudit: {
+        status: "OPEN_NEEDS_FIX",
+        resolvedInVersion: null,
+        verificationMethod: "Per-Battle Repeated 1-Move Energy Deficit Auditor",
+        explanation: `Battle had ${rb.count} opponent throws with 1-move boundary deficits.`,
+      },
+    });
+  }
+
   // Check for late-arriving P1 / P2 / HIGH issues since `--check-delta-since`
   let lateArrivals = [];
   if (CHECK_DELTA_SINCE) {
@@ -2949,8 +3033,6 @@ async function main() {
           midBattleSamples: rawCoach.dataset?.midBattleSamples ?? 0,
           cvBenchmark: rawCoach.cvBenchmark ?? null,
           oppShieldRatePct: rawCoach.oppShieldPolicy?.shieldRatePct ?? null,
-          coachAdherenceOverall: rawCoach.coachAdherence?.overall ?? null,
-          topBlindSpots: (rawCoach.coachAdherence?.blindSpots || []).slice(0, 3),
         };
       }
     }
@@ -2967,6 +3049,7 @@ async function main() {
     aiAutoTunedSettingsRecommendation,
     backlinePredictorAudit,
     dvrTraceIntegrityAudit,
+    oppChargeEnergyAudit,
     coachModelTrainingSummary,
     dailySurveyQuestionPool,
     postBattleTuningFeedbackSummary,
@@ -3024,6 +3107,25 @@ async function main() {
     `- **AI Auto-Tuned Hidden Settings (\`v7.20\`)**: Proactive Lead \`${aiAutoTunedSettingsRecommendation.proactiveEnergyLeadMs}ms\` • Predictive GUI/Haptic Lead \`${aiAutoTunedSettingsRecommendation.predictiveGuiHapticLeadMs}ms\` • HP Debounce \`${aiAutoTunedSettingsRecommendation.hpDebounceWindowMs}ms / ±${aiAutoTunedSettingsRecommendation.hpDebounceTolerancePct}%\` • Energy Debounce \`${aiAutoTunedSettingsRecommendation.energyDebounceWindowMs}ms\``,
     `- **Post-Battle 1-Tap Tuning Feedback (Informational Only)**: Total \`${postBattleTuningFeedbackSummary.totalResponses}\` • Haptic Timing (\`Early: ${postBattleTuningFeedbackSummary.hapticTiming.TOO_EARLY}\`, \`Ideal: ${postBattleTuningFeedbackSummary.hapticTiming.IDEAL}\`, \`Late: ${postBattleTuningFeedbackSummary.hapticTiming.TOO_LATE}\`) • HP Shield Call Energy (\`Under: ${postBattleTuningFeedbackSummary.shieldEnergy.UNDERCOUNTED}\`, \`Spot-On: ${postBattleTuningFeedbackSummary.shieldEnergy.ACCURATE}\`, \`Over: ${postBattleTuningFeedbackSummary.shieldEnergy.OVERCOUNTED}\`)`,
     `- **Backline Predictor & Semi-Dynamic Engine Health (\`v7.34+\`)**: ${backlinePredictorAudit.overallHealthy ? "✅ **HEALTHY**" : "❌ **REGRESSION DETECTED**"} • Source Invariants \`${backlinePredictorAudit.sourceInvariantsPass ? "PASS" : "FAIL"}\` • Semi-Dynamic Proof \`${backlinePredictorAudit.semiDynamicPass ? "PASS (wHist capped <=65%, wMeta>=35% + live coverage + mid-battle 2nd-reveal + swap-risk reactive)" : "FAIL"}\` • Live DVR Traces (\`${backlinePredictorAudit.liveDvrTraceAudit.tracesScanned}\` traces / \`${backlinePredictorAudit.liveDvrTraceAudit.framesWithBacklineHud}\` HUD frames: \`${backlinePredictorAudit.liveDvrTraceAudit.postV734RegressionsCount}\` \`v7.34+\` regressions, \`${backlinePredictorAudit.liveDvrTraceAudit.preV734HistoricalSpeciesClauseHits}\` pre-\`v7.34\` Species-Clause hits resolved)`,
+    ``,
+    `### Opponent Charge Move & Energy Audit (Past 7d — By Fast-Move Turn Bucket)`,
+    ``,
+    `| Turn Bucket | Opp Throws | Deficits (>1 Move) | All Deficits | Floor-Masked | Repeated 1-Move Battles | Avg / Max Deficit | Resolution (Banner / HP / Fallback) |`,
+    `| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |`,
+    ...["1-Turn", "2-Turn", "3-Turn", "4/5-Turn", "Unknown"].map((bk) => {
+      const m = oppChargeEnergyAudit.recent7dByTurnBucket?.[bk] || {};
+      return `| **${bk}** | ${m.throws ?? 0} | **${m.deficitsGt1Move ?? 0}** | ${m.deficitsAny ?? 0} | ${m.floorMaskedDeficits ?? 0} | ${m.repeated1MoveDeficitThrows ?? 0} | ${m.avgDeficitE ?? 0}E / **${m.maxDeficitE ?? 0}E** | ${m.bannerOcrPct ?? 0}% / ${m.hpDeltaPct ?? 0}% / ${m.defaultFallbackPct ?? 0}% |`;
+    }),
+    ``,
+    `- **Deep-Trace Stalls & Rollbacks (Past 7d, \`${oppChargeEnergyAudit.deepTraceAudit?.tracesScanned ?? 0}\` traces)**: \`1T Fallback-Cap Stalls: ${oppChargeEnergyAudit.deepTraceAudit?.countsByType?.ONE_TURN_FALLBACK_CAP_STALL ?? 0}\` • \`Pre-Cutscene Rollback Wipes: ${oppChargeEnergyAudit.deepTraceAudit?.countsByType?.PRE_CUTSCENE_ROLLBACK_WIPE ?? 0}\` • \`Un-deducted Throws: ${oppChargeEnergyAudit.deepTraceAudit?.countsByType?.OPP_CHARGE_UNDEDUCTED_RESIDUAL ?? 0}\` • \`Repeated 1-Move Deficit Battles: ${oppChargeEnergyAudit.repeated1MoveDeficitBattlesCount ?? 0}\``,
+    ...(oppChargeEnergyAudit.topDeficitHotspots?.length > 0
+      ? [
+          `- **Top Deficit Hotspots**: ${oppChargeEnergyAudit.topDeficitHotspots
+            .slice(0, 5)
+            .map((h) => `\`${h.species} (${h.moveName}, ${h.fastMove})\`: ${h.count}x (max -${h.maxDeficitE}E on v${h.latestAppVersion})`)
+            .join(" • ")}`,
+        ]
+      : []),
     ``,
   ];
 
@@ -3084,14 +3186,13 @@ async function main() {
     const cvB = coachModelTrainingSummary.cvBenchmark || {};
     const leg = cvB.legacy || {};
     const trn = cvB.trained || {};
-    const adh = coachModelTrainingSummary.coachAdherenceOverall || {};
     mdLines.push(
       ``,
       `## 5. What-If & AI Coach Offline Training Summary (0 AI Tokens)`,
       ``,
       `- **Model ID**: \`${coachModelTrainingSummary.modelId}\` (\`${coachModelTrainingSummary.timelineBattlesTrained}\` battles / \`${coachModelTrainingSummary.midBattleSamples}\` states) • Full Preparsed Briefing: \`.aistudio/telemetry_cache/coach_training_briefing.md\``,
       `- **5-Fold CV Brier**: Legacy \`${leg.brierScore ?? "?"}\` ➔ **Trained \`${trn.brierScore ?? "?"}\`** (\`Δ=${cvB.brierImprovement ?? "?"}\`) • **ECE**: \`${leg.ece ?? "?"}\` ➔ **\`${trn.ece ?? "?"}\`** • **Promotion**: \`${cvB.promotionEligible ? "ELIGIBLE" : "HELD"}\``,
-      `- **Strategy & Adherence**: Opp Shield Rate \`${coachModelTrainingSummary.oppShieldRatePct ?? "?"}%\` • Followed AI \`${adh.followedWinPct ?? "?"}%\` (\`n=${adh.followedN ?? 0}\`) vs Override \`${adh.overrideWinPct ?? "?"}%\` (\`n=${adh.overrideN ?? 0}\`)`
+      `- **Opponent Shield Policy**: Opp Shield Rate \`${coachModelTrainingSummary.oppShieldRatePct ?? "?"}%\``
     );
   }
 

@@ -47,6 +47,8 @@ object TempoTurnSimEngine {
         val abbBaitMinBr: Int = 465,
         val abcLeadStayMinBr: Int = 550,
         val abcSoftLoseMinBr: Int = 470,
+        val duoLeadStayMinBr: Int = 540,
+        val duoSoftLoseMinBr: Int = 480,
         val counterSwapGainThreshold: Int = 45
     )
 
@@ -1182,8 +1184,16 @@ object TempoTurnSimEngine {
             val simLead1v1 = scoreHeadToHeadZeroGc(myTeam[0], pM1, myTeam[0].maxHp, pM1.maxHp).roundToInt()
             val matrixLead1v1 = trio.slots[0].ratingsByTarget[m1.name]?.r11 ?: simLead1v1
             val lead1v1 = min(matrixLead1v1, simLead1v1)
-            val stayLockBr = if (trio.archetype == "ABB") priors.abbLeadStayMinBr else min(545, priors.abcLeadStayMinBr)
-            val minPivotBr = if (trio.archetype == "ABB") priors.abbBaitMinBr else priors.abcSoftLoseMinBr
+            val stayLockBr = when (trio.archetype) {
+                "ABB" -> priors.abbLeadStayMinBr
+                "DUO" -> min(545, priors.duoLeadStayMinBr)
+                else -> min(545, priors.abcLeadStayMinBr)
+            }
+            val minPivotBr = when (trio.archetype) {
+                "ABB" -> priors.abbBaitMinBr
+                "DUO" -> priors.duoSoftLoseMinBr
+                else -> priors.abcSoftLoseMinBr
+            }
 
             val stayRes = evalAction("STAY", 1)
             var bestPivotRes = ActionEval(-1.0, 500.0, 500.0, 0.5, 0.5, 0.5)
@@ -2112,11 +2122,16 @@ object TempoTurnSimEngine {
         }
 
         val leadRes = evaluateLead1v1And2v2SimZeroGc(myTeam[0], oppLead, priors)
-        val stayLockBr = if (archetype == "ABB") priors.abbLeadStayMinBr else min(545, priors.abcLeadStayMinBr)
+        val stayLockBr = when (archetype) {
+            "ABB" -> priors.abbLeadStayMinBr
+            "DUO" -> min(545, priors.duoLeadStayMinBr)
+            else -> min(545, priors.abcLeadStayMinBr)
+        }
+        val pivotTriggerBr = if (archetype == "DUO") min(priors.duoSoftLoseMinBr, stayLockBr) else min(470, stayLockBr)
 
         var chosenAction = "STAY"
         var chosenPivotIdx = 1
-        if (leadRes.sLead < min(470, stayLockBr).toDouble()) {
+        if (leadRes.sLead < pivotTriggerBr.toDouble()) {
             val pivotTargets: List<Int> = if (archetype == "ABB") listOf(1) else listOf(1, 2)
             var bestPIdx = 1
             var bestPScore = Double.NEGATIVE_INFINITY

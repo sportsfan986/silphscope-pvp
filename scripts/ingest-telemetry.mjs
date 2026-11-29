@@ -23,6 +23,7 @@ import fs from "node:fs";
 import path from "node:path";
 import dns from "node:dns";
 import { spawnSync } from "node:child_process";
+import { resolveFastMoveStats, auditOppChargeMovesAndEnergy } from "./opp-energy-audit.mjs";
 
 // Resilient DNS lookup override for `silphscope-telemetry.silphscope-pvp.workers.dev`
 // Bypasses Windows/router DNS `ENOENT` or `AAAA ::` sinkholes by falling back to Cloudflare IPv4 edge IPs.
@@ -417,6 +418,18 @@ function classifyAnomalyLocally(anomaly, record) {
     };
   }
 
+  if (code === "POSSIBLE_UNDERCHARGE") {
+    return {
+      category: "POSSIBLE_UNDERCHARGE",
+      confidence: "HIGH",
+      isFalsePositive: true,
+      rootCause:
+        detail ||
+        "Confirmed BANNER_OCR unshielded charged attack dealt 20%-78% of full-Excellent damage, matching a deliberate/partial minigame undercharge.",
+      suggestedFix: "Informational minigame undercharge classification; excluded from open engine HP regressions.",
+    };
+  }
+
   // 1. Check for CMP Tie Dual CHARGED_ATTACK collision (two charged moves within <= 0.35s)
   const nearbyCharged = chargedEvents.filter((e) => Math.abs(Number(e.t ?? e.tSec ?? 0) - t) <= 0.35);
   if (nearbyCharged.length >= 2) {
@@ -483,6 +496,42 @@ function classifyAnomalyLocally(anomaly, record) {
     };
   }
 
+  // 4b. Check for Confirmed BANNER_OCR Unshielded Minigame Undercharge (20%-78% of expected, no nearby defender swap)
+  if (
+    (code === "UNEXPECTED_HP_DELTA" || code === "UNSHIELDED_DAMAGE_MISMATCH") &&
+    String(moveResSrc).toUpperCase() === "BANNER_OCR"
+  ) {
+    const actualDropVal = Number(anomaly?.actualHpDropPct ?? matchingEv?.hpDeltaPct ?? NaN);
+    const expectedDmgVal = Number(anomaly?.expectedDmgPct ?? matchingEv?.expectedMoveDmgPct ?? NaN);
+    const attackerActor = String(anomaly?.actor || matchingEv?.actor || "").toLowerCase();
+    const defenderActor = attackerActor === "user" ? "opp" : attackerActor === "opp" ? "user" : "";
+    const hasNearbyDefSwap =
+      defenderActor !== "" &&
+      events.some((e) => {
+        if (!e || (e.type !== "SWAP" && e.type !== "FAINT")) return false;
+        if (String(e.actor || "").toLowerCase() !== defenderActor) return false;
+        const dt = Number(e.t ?? e.tSec ?? -999) - t;
+        return dt >= -2.0 && dt <= 3.0;
+      });
+    if (
+      !hasNearbyDefSwap &&
+      Number.isFinite(actualDropVal) &&
+      Number.isFinite(expectedDmgVal) &&
+      expectedDmgVal >= 15 &&
+      Math.abs(actualDropVal - expectedDmgVal) >= 20 &&
+      actualDropVal >= Math.max(5, Math.round(expectedDmgVal * 0.2)) &&
+      actualDropVal <= Math.round(expectedDmgVal * 0.78)
+    ) {
+      return {
+        category: "POSSIBLE_UNDERCHARGE",
+        confidence: "HIGH",
+        isFalsePositive: true,
+        rootCause: `Confirmed ${anomaly?.moveName || matchingEv?.inferredMoveName || "charged move"} (BANNER_OCR) dropped ${actualDropVal}% vs full-Excellent ${expectedDmgVal}% without an adjacent swap — consistent with a minigame undercharge.`,
+        suggestedFix: "Benign minigame undercharge variance; v9.71+ emits POSSIBLE_UNDERCHARGE (INFO) directly.",
+      };
+    }
+  }
+
   // 5. Check for HP_DELTA Retroactive Move Inference Energy Mismatch
   if (
     (code === "ENERGY_DEFICIT_THROW" || code === "ENERGY_DEFICIT_AT_THROW") &&
@@ -499,69 +548,103 @@ function classifyAnomalyLocally(anomaly, record) {
     };
   }
 
-  // 6. Check for 1-Fast-Move Turn Boundary Variance (scaled to fast-move energy: max(4, fastE + 2), capped at 14E)
+  if (code === "ENERGY_OVERCOUNT_OR_UNDEDUCTED") {
+    return {
+      category: "OPP_ENERGY_OVERCOUNT_OR_UNDEDUCTED",
+      confidence: "HIGH",
+      isFalsePositive: false,
+      rootCause: detail || "Opponent retained or gained more energy than physically possible in the elapsed combat phase.",
+      suggestedFix: "Inspect pre-floor/post-throw energy transitions and cutscene deduction in _deep_trace.jsonl.",
+    };
+  }
+
+  // 6. Check Opponent / User Fast-Move Energy Deficit (A2 Policy: flag >1 fast move OR repeated >=2x 1-move boundary deficits)
   const deficitMatch = detail.match(/deficit\s*-?(\d+)E/i);
   const deficitVal = Number(anomaly?.energyDeficit ?? (deficitMatch ? deficitMatch[1] : 999));
-  const fastRateMatch = detail.match(/\b(\d+)t\/(\d+)e\b/i);
-  const fastNameRaw = String(anomaly?.fastMove || (detail.match(/fast\s*=\s*([^;,()]+)/i)?.[1] || ""))
-    .toLowerCase()
-    .replace(/\s+\d+t\/\d+e.*$/i, "")
-    .trim();
-  const knownFastEnergy = {
-    "dragon breath": 4,
-    "water gun": 3,
-    bite: 2,
-    "bug bite": 3,
-    lick: 3,
-    scratch: 2,
-    tackle: 3,
-    "fury cutter": 4,
-    "lock-on": 5,
-    psywave: 4,
-    counter: 7,
-    "shadow claw": 8,
-    "mud shot": 9,
-    "psycho cut": 9,
-    "thunder shock": 9,
-    "powder snow": 8,
-    "fairy wind": 9,
-    "karate chop": 9,
-    "metal sound": 8,
-    "vine whip": 8,
-    "poison sting": 9,
-    "sand attack": 8,
-    "force palm": 10,
-    snarl: 13,
-    "bullet seed": 13,
-    rollout: 13,
-    hex: 13,
-    astonish: 10,
-    charm: 6,
-    "volt switch": 16,
-    incinerate: 20,
-    geomancy: 13,
-  }[fastNameRaw] || 0;
-  const fastMoveEnergy = Number(anomaly?.fastMoveEnergy || (fastRateMatch ? fastRateMatch[2] : knownFastEnergy) || 0);
-  const maxOneMoveVariance = fastMoveEnergy > 0 ? Math.min(14, Math.max(4, fastMoveEnergy + 2)) : 14;
-  if ((code === "ENERGY_DEFICIT_THROW" || code === "ENERGY_DEFICIT_AT_THROW") && deficitVal <= maxOneMoveVariance) {
+  const fastInfo = resolveFastMoveStats(anomaly?.fastMove, anomaly?.fastTurns, anomaly?.fastEnergy, detail);
+  const fastMoveEnergy = fastInfo.energy;
+  const floorAddedE = Number(anomaly?.floorAddedEnergy || 0);
+  const isOppActor = String(anomaly?.actor || "opp").toLowerCase() === "opp";
+
+  const oppDeficitsInBattle = isOppActor
+    ? Math.max(
+        (record?.anomalies || []).filter(
+          (a) =>
+            (a?.type === "ENERGY_DEFICIT_THROW" || a?.type === "ENERGY_DEFICIT_AT_THROW") &&
+            String(a?.actor || "opp").toLowerCase() === "opp"
+        ).length,
+        chargedEvents.filter((e) => {
+          if (String(e.actor || "").toLowerCase() !== "opp") return false;
+          const reqE = Number(e.requiredMoveEnergy || 0);
+          const rawPre = e.rawPreFloorEnergy ?? e.preThrowEnergy;
+          const def = Number(e.energyDeficit || (reqE > 0 && rawPre != null && rawPre < reqE ? reqE - rawPre : 0));
+          return def > 0;
+        }).length
+      )
+    : 1;
+
+  const hasRecentOppKo = events.some((ev) => {
+    if (!ev) return false;
+    const evT = Number(ev.t ?? ev.tSec ?? 0);
+    if (evT > t + 0.5 || evT < t - 8.5) return false;
+    const evActor = String(ev.actor || "").toLowerCase();
+    return (
+      (ev.type === "FAINT" && evActor === "opp") ||
+      ((ev.type === "SWAP" || ev.type === "POST_FAINT_PROMPT") && evActor === "opp" && ev.lastOppSwitchWasFaint === true)
+    );
+  });
+
+  if (
+    (code === "ENERGY_DEFICIT_THROW" || code === "ENERGY_DEFICIT_AT_THROW") &&
+    fastMoveEnergy > 0 &&
+    deficitVal <= fastMoveEnergy &&
+    oppDeficitsInBattle < 2 &&
+    floorAddedE === 0
+  ) {
     return {
       category: "ONE_FAST_MOVE_TURN_BOUNDARY_VARIANCE",
       confidence: "HIGH",
       isFalsePositive: true,
-      rootCause: `Minor 1-fast-move turn boundary timing variance (deficit=${deficitVal}E <= ${maxOneMoveVariance}E cutoff) during simultaneous tap/zoom transition.`,
-      suggestedFix: "Benign 1-turn cadence boundary variance; no action required.",
+      rootCause: `Single 1-fast-move turn boundary timing variance (deficit=${deficitVal}E <= 1x ${fastInfo.fastMoveName || "fast move"} ${fastMoveEnergy}E; ${oppDeficitsInBattle} deficit throw in battle).`,
+      suggestedFix: "Single-throw 1-move boundary variance; excluded unless repeated >=2x in the same battle.",
     };
   }
 
-  // 7. Check for Delayed Post-KO Replacement Nameplate OCR
-  if ((code === "ENERGY_DEFICIT_THROW" || code === "ENERGY_DEFICIT_AT_THROW") && deficitVal > maxOneMoveVariance) {
+  if (code === "ENERGY_DEFICIT_THROW" || code === "ENERGY_DEFICIT_AT_THROW") {
+    if (hasRecentOppKo) {
+      return {
+        category: "DELAYED_POST_KO_REPLACEMENT_OCR",
+        confidence: "MEDIUM",
+        isFalsePositive: false,
+        rootCause: `Replacement opponent nameplate OCR arrived late after previous opponent KO + immediate charged attack (deficit=${deficitVal}E).`,
+        suggestedFix:
+          "Inspect handleOpponentLines post-KO entry credit and fast-move turn catch-up.",
+      };
+    }
+    if (floorAddedE > 0) {
+      return {
+        category: "ENERGY_FLOOR_MASKED_UNDERCOUNT",
+        confidence: "HIGH",
+        isFalsePositive: false,
+        rootCause: `Raw pre-floor opponent energy undercounted by -${deficitVal}E (${fastInfo.fastMoveName || fastInfo.bucket}; floor padded +${floorAddedE}E before resolution).`,
+        suggestedFix: "Inspect raw pre-cutscene energy transitions and pre-zoom rollbacks in _deep_trace.jsonl.",
+      };
+    }
+    if (fastInfo.turns === 1) {
+      return {
+        category: "ONE_TURN_FAST_MOVE_UNDERCOUNT",
+        confidence: "HIGH",
+        isFalsePositive: false,
+        rootCause: `1-turn fast move (${fastInfo.fastMoveName || "?"} 1t/${fastMoveEnergy || "?"}e) undercounted by -${deficitVal}E (${oppDeficitsInBattle}x in battle) prior to charged attack.`,
+        suggestedFix: "Inspect fallback-cap stall (`phaseOppTurns=4`), user-charge entry sub-turns, or pre-cutscene zoom rollback in _deep_trace.jsonl.",
+      };
+    }
     return {
-      category: "DELAYED_POST_KO_REPLACEMENT_OCR",
+      category: "MULTI_TURN_FAST_MOVE_UNDERCOUNT",
       confidence: "MEDIUM",
       isFalsePositive: false,
-      rootCause: `Replacement opponent nameplate OCR arrived late after previous opponent KO + immediate charged attack/BLOCKED! banner (deficit=${deficitVal}E).`,
-      suggestedFix:
-        "Resolved in v7.04 (handleOpponentLines credits elapsed post-KO fast-move turns from lastSlotKoTimeMs when replacement species is first recognized).",
+      rootCause: `Opponent ${fastInfo.bucket} fast move (${fastInfo.fastMoveName || "?"}) undercounted by -${deficitVal}E (${detail}).`,
+      suggestedFix: "Inspect opponent fast-move turn accumulation and _deep_trace.jsonl around timestamp.",
     };
   }
 
@@ -2157,6 +2240,13 @@ async function runOnce() {
       anomaliesByLocalDiagnosis[cat] = (anomaliesByLocalDiagnosis[cat] || 0) + 1;
     }
 
+    const oppChargeEnergyAudit = auditOppChargeMovesAndEnergy({
+      records: state.records || [],
+      dvrBundles: state.dvrBundles || {},
+      rootDir: process.cwd(),
+      recentDays: 7,
+    });
+
     const summary = {
       updatedAt: new Date().toISOString(),
       workerUrl: DEFAULT_WORKER_URL,
@@ -2178,6 +2268,7 @@ async function runOnce() {
       userTiers: state.userTiers,
       anomaliesByPriorityBucket,
       anomaliesByLocalDiagnosis,
+      oppChargeEnergyAudit,
       battlesByTrainer,
       battlesByAppVersion,
       anomaliesByAppVersion,

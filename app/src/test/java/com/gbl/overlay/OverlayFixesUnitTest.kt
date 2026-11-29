@@ -2,6 +2,7 @@ package com.gbl.overlay
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
@@ -351,40 +352,53 @@ class OverlayFixesUnitTest {
     }
 
     @Test
-    fun testPacingModeAndForcedFaintDoNotRecordFalseAdherence() {
-        assertEquals(
-            null,
-            OverlayService.evaluatePlayerSwitchRecommendationAdherenceStatic(
-                recommendedAction = "🛑 0F: Opp Psystk RDY",
-                recommendedPhase = "PACING_WINDOW",
-                recommendedSwapSlotIdx = -1,
-                newSlotIdx = 1,
-                isFaintReplacement = false,
-                aliveBenchChoiceCount = 2
-            )
+    fun testNeutralIncomingMoveHeaderReplacesShieldDirectives() {
+        val allKo = OverlayService.formatNeutralIncomingMoveHeaderStatic(
+            allFundedKo = true,
+            someFundedKo = false,
+            anyFundedGetsFarmedBeforeMove = false,
+            unfundedKo = false,
+            fastsShortIfTanked = 0,
+            targetUserMoveShort = "SacFir",
+            myFastsNeededForNextMove = 1
         )
-        assertEquals(
-            null,
-            OverlayService.evaluatePlayerSwitchRecommendationAdherenceStatic(
-                recommendedAction = "Safe farm: 4F pre-MetMsh",
-                recommendedPhase = "POST_FAINT_SWAP",
-                recommendedSwapSlotIdx = -1,
-                newSlotIdx = 2,
-                isFaintReplacement = true,
-                aliveBenchChoiceCount = 1
-            )
+        assertEquals("⚡ INCOMING: ALL FUNDED KO", allKo)
+        assertFalse(allKo.contains("SHIELD"))
+        assertFalse(allKo.contains("TANK"))
+
+        val mixKo = OverlayService.formatNeutralIncomingMoveHeaderStatic(
+            allFundedKo = false,
+            someFundedKo = true,
+            anyFundedGetsFarmedBeforeMove = false,
+            unfundedKo = false,
+            fastsShortIfTanked = 0,
+            targetUserMoveShort = "BrvBrd",
+            myFastsNeededForNextMove = 0
         )
-        assertEquals(
-            true,
-            OverlayService.evaluatePlayerSwitchRecommendationAdherenceStatic(
-                recommendedAction = "SWAP -> Lugia",
-                recommendedPhase = "OPENER",
-                recommendedSwapSlotIdx = 1,
-                newSlotIdx = 1,
-                isFaintReplacement = false,
-                aliveBenchChoiceCount = 2
-            )
+        assertEquals("⚡ INCOMING: KO + NON-KO FUNDED", mixKo)
+
+        val shortMove = OverlayService.formatNeutralIncomingMoveHeaderStatic(
+            allFundedKo = false,
+            someFundedKo = false,
+            anyFundedGetsFarmedBeforeMove = true,
+            unfundedKo = false,
+            fastsShortIfTanked = 2,
+            targetUserMoveShort = "Aerobl",
+            myFastsNeededForNextMove = 3
         )
+        assertEquals("⚡ INCOMING: SHORT 2F OF Aerobl", shortMove)
+
+        val survivesRdy = OverlayService.formatNeutralIncomingMoveHeaderStatic(
+            allFundedKo = false,
+            someFundedKo = false,
+            anyFundedGetsFarmedBeforeMove = false,
+            unfundedKo = false,
+            fastsShortIfTanked = 0,
+            targetUserMoveShort = "IrnHed",
+            myFastsNeededForNextMove = 0
+        )
+        assertEquals("⚡ INCOMING: SURVIVES (IrnHed RDY)", survivesRdy)
+        assertFalse(survivesRdy.contains("TANK"))
     }
 
     @Test
@@ -676,5 +690,390 @@ class OverlayFixesUnitTest {
         assertFalse(freeTl.containsKey("koBadgeLabel"))
         assertFalse(freeTl.containsKey("oppMoves"))
         assertFalse(freeTl.containsKey("oppFastDpt"))
+    }
+
+    @Test
+    fun testResolveMidBannerPlayerGoSwapSlotNameHandlesCatchAndOppGuards() {
+        val presetNames = listOf("Lugia", "Ho-Oh", "Palkia (Origin)")
+        val fainted = booleanArrayOf(false, false, false)
+
+        // Immediate player catch swap on "Go, Ho-Oh!" while Lugia is still active on top-left nameplate
+        val catchSwap = OverlayService.resolveMidBannerPlayerGoSwapSlotNameStatic(
+            isBattleActive = true,
+            isWaitingForOpponent = false,
+            teamLeagueMismatchDetected = false,
+            goCandidateBaseSpecies = "Ho-Oh",
+            activeUserPokemonName = "Lugia",
+            presetSlotNames = presetNames,
+            faintedSlots = fainted,
+            isExplicitOppSendOut = false,
+            oppTopMatchesGo = false
+        )
+        assertEquals("Ho-Oh", catchSwap)
+
+        // Already active slot -> idempotent null (prevents re-triggering on lingering banner frames)
+        assertNull(
+            OverlayService.resolveMidBannerPlayerGoSwapSlotNameStatic(
+                isBattleActive = true,
+                isWaitingForOpponent = false,
+                teamLeagueMismatchDetected = false,
+                goCandidateBaseSpecies = "Ho-Oh",
+                activeUserPokemonName = "Ho-Oh",
+                presetSlotNames = presetNames,
+                faintedSlots = fainted,
+                isExplicitOppSendOut = false,
+                oppTopMatchesGo = false
+            )
+        )
+
+        // Corroborated mirror opponent send-out -> must NOT hijack player slot
+        assertNull(
+            OverlayService.resolveMidBannerPlayerGoSwapSlotNameStatic(
+                isBattleActive = true,
+                isWaitingForOpponent = false,
+                teamLeagueMismatchDetected = false,
+                goCandidateBaseSpecies = "Ho-Oh",
+                activeUserPokemonName = "Lugia",
+                presetSlotNames = presetNames,
+                faintedSlots = fainted,
+                isExplicitOppSendOut = false,
+                oppTopMatchesGo = true
+            )
+        )
+        assertNull(
+            OverlayService.resolveMidBannerPlayerGoSwapSlotNameStatic(
+                isBattleActive = true,
+                isWaitingForOpponent = false,
+                teamLeagueMismatchDetected = false,
+                goCandidateBaseSpecies = "Ho-Oh",
+                activeUserPokemonName = "Lugia",
+                presetSlotNames = presetNames,
+                faintedSlots = fainted,
+                isExplicitOppSendOut = true,
+                oppTopMatchesGo = false
+            )
+        )
+    }
+
+    @Test
+    fun testShouldBlockUserUpwardHpJumpDuringAttackIncomingWindow() {
+        // Blocks 88% -> 96% camera-zoom upward drift during "Attack incoming!" rescan window
+        assertTrue(
+            OverlayService.shouldBlockUserUpwardHpJumpStatic(
+                isRecentPlayerSwitch = false,
+                isMidCombatUnlikelyUserUpwardJump = false,
+                isOpponentThrowingHpRescanWindow = true,
+                confirmedPlayerHp = 96,
+                currentPlayerHp = 88,
+                pendingChargedAttackActor = "opp",
+                areChargeCirclesVisibleNow = false,
+                nowMs = 80000L,
+                lastUserChargedAttackLoggedMs = 0L,
+                lastOppChargedAttackLoggedMs = 0L,
+                activeUserIdx = 0,
+                lastOppChargedDefenderUserSlotIdx = -1
+            )
+        )
+
+        // Does NOT block equal-HP resync or genuine recent manual switch-in HP update
+        assertFalse(
+            OverlayService.shouldBlockUserUpwardHpJumpStatic(
+                isRecentPlayerSwitch = false,
+                isMidCombatUnlikelyUserUpwardJump = false,
+                isOpponentThrowingHpRescanWindow = true,
+                confirmedPlayerHp = 88,
+                currentPlayerHp = 88,
+                pendingChargedAttackActor = "opp",
+                areChargeCirclesVisibleNow = false,
+                nowMs = 80000L,
+                lastUserChargedAttackLoggedMs = 0L,
+                lastOppChargedAttackLoggedMs = 0L,
+                activeUserIdx = 0,
+                lastOppChargedDefenderUserSlotIdx = -1
+            )
+        )
+        assertFalse(
+            OverlayService.shouldBlockUserUpwardHpJumpStatic(
+                isRecentPlayerSwitch = true,
+                isMidCombatUnlikelyUserUpwardJump = false,
+                isOpponentThrowingHpRescanWindow = true,
+                confirmedPlayerHp = 96,
+                currentPlayerHp = 88,
+                pendingChargedAttackActor = "opp",
+                areChargeCirclesVisibleNow = false,
+                nowMs = 80000L,
+                lastUserChargedAttackLoggedMs = 0L,
+                lastOppChargedAttackLoggedMs = 0L,
+                activeUserIdx = 0,
+                lastOppChargedDefenderUserSlotIdx = -1
+            )
+        )
+    }
+
+    @Test
+    fun testIsConfirmedBannerUnderchargeBoundaries() {
+        // Unshielded Behemoth Blade vs Ho-Oh (11% actual vs 35% full-Excellent) -> POSSIBLE_UNDERCHARGE
+        assertTrue(
+            OverlayService.isConfirmedBannerUnderchargeStatic(
+                moveResolutionSource = "BANNER_OCR",
+                actualDropPct = 11,
+                expectedDmgPct = 35
+            )
+        )
+
+        // Unconfirmed move inference (HP_DELTA / DEFAULT_FALLBACK) stays UNEXPECTED_HP_DELTA
+        assertFalse(
+            OverlayService.isConfirmedBannerUnderchargeStatic(
+                moveResolutionSource = "HP_DELTA",
+                actualDropPct = 11,
+                expectedDmgPct = 35
+            )
+        )
+
+        // Tiny shielded-style 2% chip or overshoot (>78%) stays UNEXPECTED_HP_DELTA
+        assertFalse(
+            OverlayService.isConfirmedBannerUnderchargeStatic(
+                moveResolutionSource = "BANNER_OCR",
+                actualDropPct = 2,
+                expectedDmgPct = 35
+            )
+        )
+        assertFalse(
+            OverlayService.isConfirmedBannerUnderchargeStatic(
+                moveResolutionSource = "BANNER_OCR",
+                actualDropPct = 58,
+                expectedDmgPct = 35
+            )
+        )
+
+        // Diff < 20% doesn't even cross anomaly threshold
+        assertFalse(
+            OverlayService.isConfirmedBannerUnderchargeStatic(
+                moveResolutionSource = "BANNER_OCR",
+                actualDropPct = 22,
+                expectedDmgPct = 35
+            )
+        )
+    }
+
+    @Test
+    fun testCorroboratedOneTurnFastMoveCadenceAcrossFourTargetReplays() {
+        // 1. log-1795925716304-698 (Palkia Origin Spacial Rend 55E; previously 36E / -19E):
+        // Window A: OPP_IN @ 92,500ms -> USER_THROW @ 96,660ms; Ho-Oh queued Brave Bird mid-5t Incinerate after oT=2 (8E) @ 93,560ms
+        val extra698WindowA = OverlayService.computeCorroboratedOneTurnAdditionalMovesStatic(
+            oppFastTurns = 1,
+            oppIdlePaused = false,
+            oppTentativeAfkCarryOver = false,
+            nowMs = 96660L,
+            phaseStartMs = 92500L,
+            creditedOppMoves = 2,
+            lastCreditMs = 93560L,
+            userFastTurns = 5,
+            zoomCutoffMs = 650L,
+            oppIdleLastDropMs = 94840L,
+            oppLastRawPulseMs = 94840L,
+            oppSlotLastHpStepMs = 94840L,
+            userSlotLastHpStepMs = 94840L,
+            lastCirclesVisibleMs = 93780L
+        )
+        assertEquals(4, extra698WindowA) // 8E + 16E = 24E entering Window B
+
+        // Window B: Go Lugia @ 104,560ms -> OPP_THROW @ 109,420ms; oT=6 (+24E -> 48E) @ 107,840ms, lastCirc @ 108,430ms
+        val extra698WindowB = OverlayService.computeCorroboratedOneTurnAdditionalMovesStatic(
+            oppFastTurns = 1,
+            oppIdlePaused = false,
+            oppTentativeAfkCarryOver = false,
+            nowMs = 109420L,
+            phaseStartMs = 104560L,
+            creditedOppMoves = 6,
+            lastCreditMs = 107840L,
+            userFastTurns = 3,
+            zoomCutoffMs = 550L,
+            oppIdleLastDropMs = 108100L,
+            oppLastRawPulseMs = 108100L,
+            oppSlotLastHpStepMs = 108100L,
+            userSlotLastHpStepMs = 107840L,
+            lastCirclesVisibleMs = 108430L
+        )
+        assertEquals(2, extra698WindowB)
+        val total698E = (2 + extra698WindowA + 6 + extra698WindowB) * 4
+        assertEquals(56, total698E) // 56E >= 55E Spacial Rend!
+
+        // 2. log-1795922342836-612 (Palkia Origin Spacial Rend 55E; previously 40E / -15E):
+        val extra612WindowA = OverlayService.computeCorroboratedOneTurnAdditionalMovesStatic(
+            oppFastTurns = 1,
+            oppIdlePaused = false,
+            oppTentativeAfkCarryOver = false,
+            nowMs = 9630L,
+            phaseStartMs = 5350L,
+            creditedOppMoves = 4,
+            lastCreditMs = 7860L,
+            userFastTurns = 5,
+            zoomCutoffMs = 650L,
+            oppIdleLastDropMs = 8900L,
+            oppLastRawPulseMs = 8900L,
+            oppSlotLastHpStepMs = 8900L,
+            userSlotLastHpStepMs = 8900L,
+            lastCirclesVisibleMs = 7950L
+        )
+        val extra612WindowB = OverlayService.computeCorroboratedOneTurnAdditionalMovesStatic(
+            oppFastTurns = 1,
+            oppIdlePaused = false,
+            oppTentativeAfkCarryOver = false,
+            nowMs = 23800L,
+            phaseStartMs = 18210L,
+            creditedOppMoves = 6,
+            lastCreditMs = 21940L,
+            userFastTurns = 1,
+            zoomCutoffMs = 550L,
+            oppIdleLastDropMs = 22800L,
+            oppLastRawPulseMs = 22800L,
+            oppSlotLastHpStepMs = 22800L,
+            userSlotLastHpStepMs = 21940L,
+            lastCirclesVisibleMs = 22750L
+        )
+        assertEquals(2, extra612WindowA)
+        assertEquals(2, extra612WindowB)
+        assertEquals(56, (4 + extra612WindowA + 6 + extra612WindowB) * 4)
+
+        // 3. log-1795924909676-821 (Palkia Origin Draco Meteor 65E; previously 52E / -13E):
+        // Manual swap Ho-Oh -> Lugia @ 109,590ms after OPP_IN @ 105,100ms, oT=3 (12E) @ 106,840ms, HP active @ 109,380ms
+        val extra821Swap = OverlayService.computeCorroboratedOneTurnAdditionalMovesStatic(
+            oppFastTurns = 1,
+            oppIdlePaused = false,
+            oppTentativeAfkCarryOver = false,
+            nowMs = 109590L,
+            phaseStartMs = 105100L,
+            creditedOppMoves = 3,
+            lastCreditMs = 106840L,
+            userFastTurns = 5,
+            zoomCutoffMs = 200L,
+            oppIdleLastDropMs = 109380L,
+            oppLastRawPulseMs = 109380L,
+            oppSlotLastHpStepMs = 109380L,
+            userSlotLastHpStepMs = 109380L,
+            lastCirclesVisibleMs = 107100L
+        )
+        assertEquals(5, extra821Swap) // 12E + 20E = 32E before Lugia phase (+36E..40E -> 68E..72E >= 65E Draco Meteor)
+
+        // 4. log-1795887261654-664 (Dialga Origin Roar of Time 65E; previously 56E / -9E):
+        // Phase elapsed = 9,132ms (>8,000ms!), restored snapshot oT=14 (56E) @ 1795887076098, OPP_THROW @ 1795887078307
+        val extra664 = OverlayService.computeCorroboratedOneTurnAdditionalMovesStatic(
+            oppFastTurns = 1,
+            oppIdlePaused = false,
+            oppTentativeAfkCarryOver = false,
+            nowMs = 1795887078307L,
+            phaseStartMs = 1795887069175L,
+            creditedOppMoves = 14,
+            lastCreditMs = 1795887076098L,
+            userFastTurns = 5,
+            zoomCutoffMs = 550L,
+            oppIdleLastDropMs = 1795887077200L,
+            oppLastRawPulseMs = 1795887077200L,
+            oppSlotLastHpStepMs = 1795887077200L,
+            userSlotLastHpStepMs = 1795887076098L,
+            lastCirclesVisibleMs = 1795887076098L
+        )
+        assertEquals(3, extra664)
+        assertEquals(68, (14 + extra664) * 4) // 68E >= 65E Roar of Time!
+    }
+
+    @Test
+    fun testOneTurnFastMoveIdleAfkGuardAndNegativeBoundaries() {
+        // Paused or tentative-AFK 1t opponent must receive 0 corroborated extra moves
+        assertEquals(
+            0,
+            OverlayService.computeCorroboratedOneTurnAdditionalMovesStatic(
+                oppFastTurns = 1,
+                oppIdlePaused = true,
+                oppTentativeAfkCarryOver = false,
+                nowMs = 10000L,
+                phaseStartMs = 5000L,
+                creditedOppMoves = 6,
+                lastCreditMs = 8000L,
+                userFastTurns = 3,
+                zoomCutoffMs = 550L,
+                oppIdleLastDropMs = 9200L,
+                oppLastRawPulseMs = 9200L,
+                oppSlotLastHpStepMs = 9200L,
+                userSlotLastHpStepMs = 9200L,
+                lastCirclesVisibleMs = 9200L
+            )
+        )
+
+        // Multi-turn opponent (e.g. 2t Mud Slap / 5t Incinerate) must receive 0 from 1t helper
+        assertEquals(
+            0,
+            OverlayService.computeCorroboratedOneTurnAdditionalMovesStatic(
+                oppFastTurns = 2,
+                oppIdlePaused = false,
+                oppTentativeAfkCarryOver = false,
+                nowMs = 10000L,
+                phaseStartMs = 5000L,
+                creditedOppMoves = 3,
+                lastCreditMs = 8000L,
+                userFastTurns = 5,
+                zoomCutoffMs = 550L,
+                oppIdleLastDropMs = 9200L,
+                oppLastRawPulseMs = 9200L,
+                oppSlotLastHpStepMs = 9200L,
+                userSlotLastHpStepMs = 9200L,
+                lastCirclesVisibleMs = 9200L
+            )
+        )
+
+        // Uncorroborated long AFK stall (>4.5s since last credit & HP activity) adds 0 moves
+        assertEquals(
+            0,
+            OverlayService.computeCorroboratedOneTurnAdditionalMovesStatic(
+                oppFastTurns = 1,
+                oppIdlePaused = false,
+                oppTentativeAfkCarryOver = false,
+                nowMs = 20000L,
+                phaseStartMs = 10000L,
+                creditedOppMoves = 4,
+                lastCreditMs = 12000L,
+                userFastTurns = 3,
+                zoomCutoffMs = 550L,
+                oppIdleLastDropMs = 12000L,
+                oppLastRawPulseMs = 12000L,
+                oppSlotLastHpStepMs = 12000L,
+                userSlotLastHpStepMs = 12000L,
+                lastCirclesVisibleMs = 12000L
+            )
+        )
+
+        // 1-turn idle detector triggers only after >=6 readable frames, >=6 unanswered moves, >=10% expected dmg, <=1% drop, >=3200ms
+        assertFalse(
+            OverlayService.shouldPauseOneTurnIdleOpponentStatic(
+                oppFastTurns = 1,
+                readableHpFrames = 5,
+                confirmedUserHpPct = 85,
+                hasPendingPlayerHpDrop = false,
+                unansweredMoves = 7,
+                expectedDmgPct = 14.0,
+                observedUserDropPct = 0,
+                elapsedWithoutDropMs = 3600L
+            )
+        )
+        assertTrue(
+            OverlayService.shouldPauseOneTurnIdleOpponentStatic(
+                oppFastTurns = 1,
+                readableHpFrames = 6,
+                confirmedUserHpPct = 85,
+                hasPendingPlayerHpDrop = false,
+                unansweredMoves = 6,
+                expectedDmgPct = 10.5,
+                observedUserDropPct = 0,
+                elapsedWithoutDropMs = 3250L
+            )
+        )
+    }
+
+    @Test
+    fun testDuoCoachThresholdsSanitizeAndPassThrough() {
+        val model = OverlayService.getActiveCoachModelStatic()
+        assertEquals(540, model.tacticalCoach.duoLeadStayMinBr)
+        assertEquals(480, model.tacticalCoach.duoSoftLoseMinBr)
     }
 }

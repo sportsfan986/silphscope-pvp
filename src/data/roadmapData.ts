@@ -23,9 +23,22 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v9.71',
+    codename: '1-Turn Fast-Move Cadence Fix, Immediate "Go!" Catch-Swaps, Neutral Incoming Telemetry & DUO Coach Tuning',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Eliminates -9E to -19E 1-turn fast-move (Dragon Breath) deficits across hidden-circle queues, manual swaps, and >8s phases with a 1-turn AFK pause guard, dispatches immediate "Go, <UserPokemon>!" catch-swaps with cutscene upward-HP locking and POSSIBLE_UNDERCHARGE classification, replaces live coaching/adherence scoring and shield directives with neutral ⚡ INCOMING telemetry, and tunes DUO Yin-Yang Core-2 routing alongside coach_v1_20261129_248b.',
+    icon: '⚡',
+    accentColor: '#38BDF8',
+    highlights: [
+      '1-Turn Fast-Move Cadence & Idle Guard (OverlayService.kt, OverlayFixesUnitTest.kt): Reconciles corroborated 1-turn moves across Get Ready!, manual user swaps, and Attack incoming! within a 12s phase ceiling while guarding AFK/faint pauses.',
+      'Immediate "Go!" Catch-Swap, HP Drift Lock & Undercharge Classification (OverlayService.kt, GitHubCloudSync.kt, opp-energy-audit.mjs): Switches active player slot immediately on mid-banner "Go, <Mon>!", blocks upward HP jumps during incoming throws, classifies BANNER_OCR undercharges, and logs raw pre-floor opponent charge telemetry.',
+      'Neutral Incoming Headers, Adherence Removal & DUO Core-2 Routing (overlay.html, worker.mjs, TeamAndMetaEngine.kt, TempoTurnSimEngine.kt, coachModelDefaults.ts): Replaces SHIELD/TANK directives with ⚡ INCOMING headers, removes live coach adherence scoring, adds duoLeadStayMinBr=540 / duoSoftLoseMinBr=480, removes the 35 BR Slot-2 handicap on DUO lead cards, and syncs coach_v1_20261129_248b.'
+    ]
+  },
+  {
     version: 'v9.70',
     codename: 'Visual Pre-Battle Common Leads Timeline Card (H2 HP Lanes, Smart Hybrid 2-Move & CMP Winner)',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Replaces text-only pre-battle cadence with a deterministic 0S H2 Dual Stacked HP-Lane visual timeline across all 5 Common Leads: Smart Hybrid 2-move opponent markers (dashed-ring effective alt threats vs vertical pacing bars for resisted spam), un-shadowed CMP✓/✗ header pills + directional timeline arrows, W/L HP%·Energy finish pills, 1:1 3-Tier HUD damage grammar, and clean Free 1st-Charge Race gating.',
     icon: '🧭',

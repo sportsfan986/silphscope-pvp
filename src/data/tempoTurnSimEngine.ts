@@ -66,6 +66,8 @@ export interface CoachOpponentPriors {
   abbBaitMinBr?: number;
   abcLeadStayMinBr?: number;
   abcSoftLoseMinBr?: number;
+  duoLeadStayMinBr?: number;
+  duoSoftLoseMinBr?: number;
   counterSwapGainThreshold?: number;
 }
 
@@ -91,6 +93,8 @@ export const DEFAULT_COACH_OPPONENT_PRIORS: CoachOpponentPriors = {
   abbBaitMinBr: 465,
   abcLeadStayMinBr: 550,
   abcSoftLoseMinBr: 470,
+  duoLeadStayMinBr: 540,
+  duoSoftLoseMinBr: 480,
   counterSwapGainThreshold: 45
 };
 
@@ -1298,10 +1302,14 @@ export function evaluateTrioDeepFogOfWar(
     const stayLockBr =
       trio.archetype === "ABB"
         ? priors.abbLeadStayMinBr ?? 560
+        : trio.archetype === "DUO"
+        ? Math.min(545, priors.duoLeadStayMinBr ?? 540)
         : Math.min(545, priors.abcLeadStayMinBr ?? 550);
     const minPivotBr =
       trio.archetype === "ABB"
         ? priors.abbBaitMinBr ?? 465
+        : trio.archetype === "DUO"
+        ? priors.duoSoftLoseMinBr ?? 480
         : priors.abcSoftLoseMinBr ?? 470;
 
     const stayRes = evalAction("STAY", 1);
@@ -2309,11 +2317,20 @@ export function evaluateMatchup3v3BmfV2ZeroGc(params: {
   if (cached) return cached;
 
   const leadRes = evaluateLead1v1And2v2SimZeroGc(myTeam[0], oppLead, priors);
-  const stayLockBr = archetype === "ABB" ? (priors.abbLeadStayMinBr ?? 560) : Math.min(545, priors.abcLeadStayMinBr ?? 550);
+  const stayLockBr =
+    archetype === "ABB"
+      ? (priors.abbLeadStayMinBr ?? 560)
+      : archetype === "DUO"
+      ? Math.min(545, priors.duoLeadStayMinBr ?? 540)
+      : Math.min(545, priors.abcLeadStayMinBr ?? 550);
+  const pivotTriggerBr =
+    archetype === "DUO"
+      ? Math.min(priors.duoSoftLoseMinBr ?? 480, stayLockBr)
+      : Math.min(470, stayLockBr);
 
   let chosenAction: LeadPlaybookAction = "STAY";
   let chosenPivotIdx: 1 | 2 = 1;
-  if (leadRes.sLead < Math.min(470, stayLockBr)) {
+  if (leadRes.sLead < pivotTriggerBr) {
     const pivotTargets: Array<1 | 2> = archetype === "ABB" ? [1] : [1, 2];
     let bestPIdx: 1 | 2 = 1;
     let bestPScore = -Infinity;

@@ -2214,6 +2214,15 @@ internal fun OverlayService.Companion.detectBattleAnomaliesStatic(
     var lastActiveOppSpecies = oppTeamSpecs.firstOrNull()?.species.orEmpty()
     var prevActiveUserHp = 100
     var prevActiveOppHp = 100
+    data class OppThrowAuditState(
+        val tSec: Double,
+        val reqEnergy: Int,
+        val rawPreEnergy: Int,
+        val residualAfter: Int,
+        val fastTurns: Int,
+        val fastEnergy: Int
+    )
+    val lastOppThrowBySpecies = mutableMapOf<String, OppThrowAuditState>()
 
     val sortedEvents = timelineEvents.sortedBy { it.t }
     for (ev in sortedEvents) {
@@ -2237,26 +2246,48 @@ internal fun OverlayService.Companion.detectBattleAnomaliesStatic(
                 it.species.equals(attackerSpecies, ignoreCase = true) ||
                     it.species.equals(attackerSpecies.removePrefix("Shadow ").trim(), ignoreCase = true)
             }
-            val fastMoveName = if (isUser) userSpec?.fastMove else oppSpec?.inferredFastMove
-            val fastTurns = if (isUser) userSpec?.fastTurns else oppSpec?.fastTurns
-            val fastEnergy = if (isUser) userSpec?.fastEnergy else oppSpec?.fastEnergy
+            val fastMoveName = if (isUser) {
+                userSpec?.fastMove
+            } else {
+                ev.oppFastMove?.takeIf { it.isNotBlank() } ?: oppSpec?.inferredFastMove
+            }
+            val fastTurns = if (isUser) {
+                userSpec?.fastTurns
+            } else {
+                ev.oppFastTurns ?: oppSpec?.fastTurns
+            }
+            val fastEnergy = if (isUser) {
+                userSpec?.fastEnergy
+            } else {
+                ev.oppFastEnergy ?: oppSpec?.fastEnergy
+            }
 
             val reqEnergy = ev.requiredMoveEnergy ?: if (moveName.isNotBlank()) {
                 val mStats = resolveChargedMoveStatsStatic(moveName, "normal")
                 (mStats.energyCost.takeIf { it > 0 } ?: MOVE_ENERGY_COST[moveName] ?: 45).coerceIn(35, 100)
             } else null
             val preEnergy = ev.preThrowEnergy
+            val rawPreEnergy = if (!isUser) (ev.rawPreFloorEnergy ?: ev.preThrowEnergy) else ev.preThrowEnergy
             val deficit = ev.energyDeficit ?: if (preEnergy != null && reqEnergy != null && preEnergy < reqEnergy) {
                 reqEnergy - preEnergy
             } else 0
+            val rawDeficit = if (!isUser && rawPreEnergy != null && reqEnergy != null && rawPreEnergy < reqEnergy) {
+                reqEnergy - rawPreEnergy
+            } else 0
+            val effectiveDeficit = max(deficit, rawDeficit)
 
-            // A. ENERGY_DEFICIT_THROW: Move thrown when tracked energy < required move energy (e.g. Xerneas Geomancy / fast move EPT mismatch)
-            if (deficit > 0 && preEnergy != null && reqEnergy != null) {
-                val sev = if (deficit >= 8) "HIGH" else "WARN"
+            // A. ENERGY_DEFICIT_THROW: Move thrown when tracked (or raw pre-floor) energy < required move energy
+            if (effectiveDeficit > 0 && (rawPreEnergy ?: preEnergy) != null && reqEnergy != null) {
+                val shownPreEnergy = rawPreEnergy ?: preEnergy!!
+                val oneMoveE = (fastEnergy ?: 4).coerceAtLeast(2)
+                val sev = if (effectiveDeficit >= max(8, oneMoveE * 2)) "HIGH" else "WARN"
                 val thumb = if (sev == "HIGH" && attachedHighScreenshots < 3 && !ev.hudThumbnailWebpBase64.isNullOrBlank()) {
                     attachedHighScreenshots++
                     ev.hudThumbnailWebpBase64
                 } else null
+                val auditSuffix = if (!isUser) {
+                    ", rawPre=${shownPreEnergy}E, floor=+${ev.floorAddedEnergy ?: 0}E, meter=${ev.oppEnergyMeterBefore ?: "?"}E, hp=${ev.oppEnergyHpBefore ?: "?"}E"
+                } else ""
                 anomalies.add(
                     BattleAnomalyRecord(
                         type = "ENERGY_DEFICIT_THROW",
@@ -2267,15 +2298,83 @@ internal fun OverlayService.Companion.detectBattleAnomaliesStatic(
                         fastMove = fastMoveName,
                         moveName = moveName,
                         moveResolutionSource = ev.moveResolutionSource,
-                        detectedEnergyBefore = preEnergy,
+                        detectedEnergyBefore = shownPreEnergy,
                         requiredMoveEnergy = reqEnergy,
-                        energyDeficit = deficit,
+                        energyDeficit = effectiveDeficit,
                         residualEnergyAfter = if (isUser) ev.userEnergy else ev.oppEnergy,
                         leftCircleFillPct = ev.leftCircleFillBeforePct,
                         rightCircleFillPct = ev.rightCircleFillBeforePct,
-                        detail = "${ev.actor.uppercase()} $attackerSpecies threw $moveName (${reqEnergy}E) with only ${preEnergy}E tracked (deficit -${deficit}E; fast=${fastMoveName ?: "?"} ${fastTurns ?: "?"}t/${fastEnergy ?: "?"}e, src=${ev.moveResolutionSource ?: "?"})",
+                        rawPreFloorEnergy = ev.rawPreFloorEnergy,
+                        fastTurns = fastTurns,
+                        fastEnergy = fastEnergy,
+                        floorAddedEnergy = ev.floorAddedEnergy,
+                        detail = "${ev.actor.uppercase()} $attackerSpecies threw $moveName (${reqEnergy}E) with only ${shownPreEnergy}E tracked (deficit -${effectiveDeficit}E; fast=${fastMoveName ?: "?"} ${fastTurns ?: "?"}t/${fastEnergy ?: "?"}e, src=${ev.moveResolutionSource ?: "?"}$auditSuffix)",
                         screenshotWebpBase64 = thumb
                     )
+                )
+            }
+
+            // A2. ENERGY_OVERCOUNT_OR_UNDEDUCTED: Audit impossible opponent energy gain above physical phase max or un-deducted cap overflow
+            if (!isUser && attackerSpecies.isNotBlank() && reqEnergy != null) {
+                val speciesKey = attackerSpecies.lowercase()
+                val effTurns = (fastTurns ?: 2).coerceIn(1, 5)
+                val effFastE = (fastEnergy ?: 8).coerceIn(2, 20)
+                val residualNow = (ev.oppEnergy ?: 0).coerceIn(0, 100)
+                val preThrowCheckE = (rawPreEnergy ?: preEnergy ?: 0).coerceIn(0, 100)
+                val prevThrow = lastOppThrowBySpecies[speciesKey]
+                val residualMaxAllowed = (100 - reqEnergy + effFastE).coerceIn(0, 100)
+                if (ev.oppEnergy != null && residualNow > residualMaxAllowed) {
+                    anomalies.add(
+                        BattleAnomalyRecord(
+                            type = "ENERGY_OVERCOUNT_OR_UNDEDUCTED",
+                            severity = if (residualNow - residualMaxAllowed >= effFastE * 2) "HIGH" else "WARN",
+                            tSec = ev.t,
+                            actor = "opp",
+                            species = attackerSpecies,
+                            fastMove = fastMoveName,
+                            moveName = moveName,
+                            moveResolutionSource = ev.moveResolutionSource,
+                            detectedEnergyBefore = preThrowCheckE,
+                            requiredMoveEnergy = reqEnergy,
+                            residualEnergyAfter = residualNow,
+                            rawPreFloorEnergy = ev.rawPreFloorEnergy,
+                            fastTurns = effTurns,
+                            fastEnergy = effFastE,
+                            detail = "OPP $attackerSpecies kept residual ${residualNow}E after $moveName (${reqEnergy}E) exceeding 100E-cap ceiling (${residualMaxAllowed}E)"
+                        )
+                    )
+                } else if (prevThrow != null && ev.phaseElapsedMs != null && ev.phaseElapsedMs >= 0L) {
+                    val gainedE = preThrowCheckE - prevThrow.residualAfter
+                    val maxPhysE = kotlin.math.ceil((ev.phaseElapsedMs.toDouble() + 1000.0) / (effTurns * 500.0)).toInt().coerceAtLeast(0) * effFastE + effFastE * 2
+                    if (gainedE > maxPhysE && gainedE >= effFastE * 3) {
+                        anomalies.add(
+                            BattleAnomalyRecord(
+                                type = "ENERGY_OVERCOUNT_OR_UNDEDUCTED",
+                                severity = if (gainedE - maxPhysE >= effFastE * 2) "HIGH" else "WARN",
+                                tSec = ev.t,
+                                actor = "opp",
+                                species = attackerSpecies,
+                                fastMove = fastMoveName,
+                                moveName = moveName,
+                                moveResolutionSource = ev.moveResolutionSource,
+                                detectedEnergyBefore = preThrowCheckE,
+                                requiredMoveEnergy = reqEnergy,
+                                residualEnergyAfter = residualNow,
+                                rawPreFloorEnergy = ev.rawPreFloorEnergy,
+                                fastTurns = effTurns,
+                                fastEnergy = effFastE,
+                                detail = "OPP $attackerSpecies gained +${gainedE}E since prior throw (${prevThrow.residualAfter}E -> ${preThrowCheckE}E) in ${ev.phaseElapsedMs}ms phase, exceeding max ${maxPhysE}E (${fastMoveName ?: "?"} ${effTurns}t/${effFastE}e)"
+                            )
+                        )
+                    }
+                }
+                lastOppThrowBySpecies[speciesKey] = OppThrowAuditState(
+                    tSec = ev.t,
+                    reqEnergy = reqEnergy,
+                    rawPreEnergy = preThrowCheckE,
+                    residualAfter = residualNow,
+                    fastTurns = effTurns,
+                    fastEnergy = effFastE
                 )
             }
 
@@ -2383,14 +2482,23 @@ internal fun OverlayService.Companion.detectBattleAnomaliesStatic(
                     )
                 } else if (!wasShielded && hpAfter > 0 && expectedDmg != null && kotlin.math.abs(actualDrop - expectedDmg) >= 20) {
                     val diff = kotlin.math.abs(actualDrop - expectedDmg)
-                    val sev = if (diff >= 32) "HIGH" else "WARN"
-                    val thumb = if (sev == "HIGH" && attachedHighScreenshots < 3 && !ev.hudThumbnailWebpBase64.isNullOrBlank()) {
+                    val isConfirmedUndercharge = OverlayService.isConfirmedBannerUnderchargeStatic(
+                        moveResolutionSource = ev.moveResolutionSource,
+                        actualDropPct = actualDrop,
+                        expectedDmgPct = expectedDmg
+                    )
+                    val sev = when {
+                        isConfirmedUndercharge -> "INFO"
+                        diff >= 32 -> "HIGH"
+                        else -> "WARN"
+                    }
+                    val thumb = if (!isConfirmedUndercharge && sev == "HIGH" && attachedHighScreenshots < 3 && !ev.hudThumbnailWebpBase64.isNullOrBlank()) {
                         attachedHighScreenshots++
                         ev.hudThumbnailWebpBase64
                     } else null
                     anomalies.add(
                         BattleAnomalyRecord(
-                            type = "UNEXPECTED_HP_DELTA",
+                            type = if (isConfirmedUndercharge) "POSSIBLE_UNDERCHARGE" else "UNEXPECTED_HP_DELTA",
                             severity = sev,
                             tSec = ev.t,
                             actor = ev.actor,
@@ -2401,7 +2509,11 @@ internal fun OverlayService.Companion.detectBattleAnomaliesStatic(
                             hpAfterPct = hpAfter,
                             actualHpDropPct = actualDrop,
                             expectedDmgPct = expectedDmg,
-                            detail = "Unshielded $moveName from ${ev.actor.uppercase()} $attackerSpecies dropped defender HP by ${actualDrop}% (${hpBefore}% -> ${hpAfter}%) vs expected PvPoke ${expectedDmg}% (diff ${diff}%)",
+                            detail = if (isConfirmedUndercharge) {
+                                "Confirmed $moveName (BANNER_OCR) from ${ev.actor.uppercase()} $attackerSpecies dropped defender HP by ${actualDrop}% (${hpBefore}% -> ${hpAfter}%) vs full-Excellent ${expectedDmg}% — likely minigame undercharge"
+                            } else {
+                                "Unshielded $moveName from ${ev.actor.uppercase()} $attackerSpecies dropped defender HP by ${actualDrop}% (${hpBefore}% -> ${hpAfter}%) vs expected PvPoke ${expectedDmg}% (diff ${diff}%)"
+                            },
                             screenshotWebpBase64 = thumb
                         )
                     )
