@@ -469,7 +469,34 @@ try {
   });
   assert.equal(unlocked.isRank20Unlocked, true);
 
-  console.log("✅ ALL 10 ELO, TILT, PNG EXPORT & RANK 1-20 RAMP TS TESTS PASSED!");
+  // 11. Set Coach Grade Trend & Fatigue avgSetScore / avgSetGrade
+  const gradeSetLogs = [0, 1, 2, 3, 4].map((i) =>
+    makeLog({
+      id: `sg-${i}`,
+      ts: baseDay + 50_000 + i * 60_000,
+      result: i < 4 ? "WIN" : "LOSS",
+      userElo: i === 4 ? 2210 : null,
+      slot: i + 1,
+      groupKey: "day_sg",
+      blunders: i === 4 ? 1 : 0,
+      eligThrows: 4,
+      optThrows: 4
+    })
+  );
+  const sgReport = elo.computeEloTiltAnalyticsReport({
+    entries: gradeSetLogs,
+    presets: [],
+    currentUserElo: 2210,
+    membershipTier: "vip"
+  });
+  assert.equal(sgReport.setGradeSeries.length, 1);
+  assert.equal(sgReport.setGradeSeries[0].recordLabel, "4W-1L");
+  assert.equal(sgReport.setGradeSeries[0].eloAfter, 2210);
+  assert.ok(sgReport.setGradeSeries[0].setScore >= 70 && sgReport.setGradeSeries[0].setScore <= 100);
+  assert.equal(sgReport.fatigueAndTilt.setBuckets[0].avgSetScore, sgReport.setGradeSeries[0].setScore);
+  assert.equal(sgReport.fatigueAndTilt.setBuckets[0].avgSetGrade, sgReport.setGradeSeries[0].setGrade);
+
+  console.log("✅ ALL 11 ELO, TILT, PNG EXPORT, SET GRADE TREND & RANK 1-20 RAMP TS TESTS PASSED!");
 } finally {
   try {
     fs.unlinkSync(outEloBundle);

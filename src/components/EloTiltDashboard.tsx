@@ -151,6 +151,7 @@ export const EloTiltDashboard: React.FC<EloTiltDashboardProps> = ({
   const [showSmallSampleTeams, setShowSmallSampleTeams] = useState<boolean>(false);
   const [teamSortCol, setTeamSortCol] = useState<SortCol>('games');
   const [teamSortDesc, setTeamSortDesc] = useState<boolean>(true);
+  const [selectedSetGradeIdx, setSelectedSetGradeIdx] = useState<number | null>(null);
 
   const trajSvgRef = useRef<SVGSVGElement | null>(null);
   const luckSvgRef = useRef<SVGSVGElement | null>(null);
@@ -182,8 +183,16 @@ export const EloTiltDashboard: React.FC<EloTiltDashboardProps> = ({
     ]
   );
 
-  const { visibility, trajectory, luckVsSkillFull, luckVsSkillLast25, leadState, teamMatrix, fatigueAndTilt } =
-    report;
+  const {
+    visibility,
+    trajectory,
+    luckVsSkillFull,
+    luckVsSkillLast25,
+    leadState,
+    teamMatrix,
+    fatigueAndTilt,
+    setGradeSeries
+  } = report;
 
   const filteredLuckSeries = useMemo(() => {
     if (leadFilter === 'ALL') {
@@ -1918,6 +1927,211 @@ export const EloTiltDashboard: React.FC<EloTiltDashboardProps> = ({
       </div>
 
       {/* ===================================================================
+          CARD 3B: SET COACH GRADE TREND (0–100, S/A/B/C/D)
+         =================================================================== */}
+      <div
+        className="rounded-2xl border p-4 sm:p-5 shadow-xl space-y-3"
+        style={{ backgroundColor: surfaceBg, borderColor: borderCol }}
+      >
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h3 className="text-base font-extrabold" style={{ color: textPrimary }}>
+              🎓 Set Coach Grade Trend (0–100, S/A/B/C/D)
+            </h3>
+            <p className="text-[11px]" style={{ color: textSecondary }}>
+              5-battle Set execution scores over time (S ≥ 91 · A ≥ 81 · B ≥ 70 · C ≥ 58 · D &lt; 58).
+            </p>
+          </div>
+          {setGradeSeries.length > 0 && (() => {
+            const avgS = Math.round(setGradeSeries.reduce((s, p) => s + p.setScore, 0) / setGradeSeries.length);
+            const avgG = avgS >= 91 ? 'S' : avgS >= 81 ? 'A' : avgS >= 70 ? 'B' : avgS >= 58 ? 'C' : 'D';
+            const withElo = setGradeSeries.filter((p) => p.eloAfter !== null);
+            let corrStr = '';
+            if (withElo.length >= 3) {
+              const mx = withElo.reduce((s, p) => s + p.setScore, 0) / withElo.length;
+              const my = withElo.reduce((s, p) => s + (p.eloAfter || 0), 0) / withElo.length;
+              let num = 0;
+              let dx = 0;
+              let dy = 0;
+              for (const p of withElo) {
+                const a = p.setScore - mx;
+                const b = (p.eloAfter || 0) - my;
+                num += a * b;
+                dx += a * a;
+                dy += b * b;
+              }
+              if (dx > 0 && dy > 0) {
+                const r = num / Math.sqrt(dx * dy);
+                corrStr = ` · ELO r=${r >= 0 ? '+' : ''}${r.toFixed(2)}`;
+              }
+            }
+            return (
+              <div
+                className="px-2.5 py-1 rounded-lg border text-[11px] font-extrabold font-mono"
+                style={{ backgroundColor: innerBg, borderColor: borderCol, color: textPrimary }}
+              >
+                Avg: {avgG} ({avgS}/100) · {setGradeSeries.length} sets{corrStr}
+              </div>
+            );
+          })()}
+        </div>
+
+        {setGradeSeries.length === 0 ? (
+          <div
+            className="rounded-xl border p-4 text-xs text-center"
+            style={{ backgroundColor: innerBg, borderColor: borderCol, color: textSecondary }}
+          >
+            Log at least one 2+ battle audited set with timeline telemetry to plot Set Coach Grades.
+          </div>
+        ) : (() => {
+          const pts = setGradeSeries;
+          const W = 720;
+          const H = 200;
+          const PL = 38;
+          const PR = 18;
+          const PT = 16;
+          const PB = 28;
+          const plotW = W - PL - PR;
+          const plotH = H - PT - PB;
+          const minY = 40;
+          const maxY = 100;
+          const xAt = (i: number) =>
+            pts.length <= 1 ? PL + plotW / 2 : PL + (i / (pts.length - 1)) * plotW;
+          const yAt = (score: number) =>
+            PT + plotH - ((Math.max(minY, Math.min(maxY, score)) - minY) / (maxY - minY)) * plotH;
+          const gradeCol = (g: string) =>
+            g === 'S'
+              ? positiveHex
+              : g === 'A'
+              ? infoHex
+              : g === 'B'
+              ? warnHex
+              : g === 'C'
+              ? (isLight ? '#EA580C' : '#FB923C')
+              : negativeHex;
+          const polyPts = pts.map((p, i) => `${xAt(i).toFixed(1)},${yAt(p.setScore).toFixed(1)}`).join(' ');
+          const activeIdx =
+            selectedSetGradeIdx !== null && pts[selectedSetGradeIdx] ? selectedSetGradeIdx : pts.length - 1;
+          const activePt = pts[activeIdx];
+          return (
+            <div className="space-y-2">
+              <div
+                className="rounded-xl border p-2 overflow-hidden"
+                style={{ backgroundColor: innerBg, borderColor: borderCol }}
+              >
+                <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto select-none">
+                  {[
+                    { val: 91, lbl: 'S 91', col: positiveHex },
+                    { val: 81, lbl: 'A 81', col: infoHex },
+                    { val: 70, lbl: 'B 70', col: warnHex },
+                    { val: 58, lbl: 'C 58', col: negativeHex }
+                  ].map((g) => {
+                    const y = yAt(g.val);
+                    return (
+                      <g key={g.lbl}>
+                        <line
+                          x1={PL}
+                          x2={W - PR}
+                          y1={y}
+                          y2={y}
+                          stroke={g.col}
+                          strokeOpacity={0.35}
+                          strokeDasharray="4 4"
+                          strokeWidth={1}
+                        />
+                        <text
+                          x={PL - 4}
+                          y={y + 3}
+                          textAnchor="end"
+                          fontSize="9"
+                          fontWeight="700"
+                          fill={g.col}
+                        >
+                          {g.lbl}
+                        </text>
+                      </g>
+                    );
+                  })}
+                  {pts.length > 1 && (
+                    <polyline
+                      fill="none"
+                      stroke={infoHex}
+                      strokeOpacity={0.6}
+                      strokeWidth={2.2}
+                      points={polyPts}
+                    />
+                  )}
+                  {pts.map((p, i) => {
+                    const cx = xAt(i);
+                    const cy = yAt(p.setScore);
+                    const col = gradeCol(p.setGrade);
+                    const isSel = i === activeIdx;
+                    return (
+                      <g
+                        key={p.setId}
+                        style={{ cursor: 'pointer' }}
+                        onMouseEnter={() => setSelectedSetGradeIdx(i)}
+                        onClick={() => {
+                          setSelectedSetGradeIdx(i);
+                          onJumpToSet?.(p.setId);
+                        }}
+                      >
+                        <circle
+                          cx={cx}
+                          cy={cy}
+                          r={isSel ? 6.5 : 4.5}
+                          fill={col}
+                          stroke={surfaceBg}
+                          strokeWidth={isSel ? 2 : 1.2}
+                        />
+                        {(pts.length <= 14 || i === 0 || i === pts.length - 1 || isSel) && (
+                          <text
+                            x={cx}
+                            y={H - 8}
+                            textAnchor="middle"
+                            fontSize="9"
+                            fontWeight={isSel ? '800' : '600'}
+                            fill={isSel ? textPrimary : textSecondary}
+                          >
+                            #{p.setNumberInDay}
+                          </text>
+                        )}
+                      </g>
+                    );
+                  })}
+                </svg>
+              </div>
+              {activePt && (
+                <div
+                  className="rounded-lg border px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                  style={{ backgroundColor: subtlePillBg, borderColor: borderCol }}
+                >
+                  <div className="font-bold" style={{ color: textPrimary }}>
+                    {activePt.dayKey} · Set #{activePt.setNumberInDay} ({activePt.recordLabel}) ·{' '}
+                    <span style={{ color: gradeCol(activePt.setGrade) }}>
+                      Grade {activePt.setGrade} ({activePt.setScore}/100)
+                    </span>{' '}
+                    · Tim {activePt.timingGrade} · 🧠 D{activePt.simDepth}
+                    {activePt.eloAfter !== null ? ` · ELO ${activePt.eloAfter}` : ''}
+                  </div>
+                  {onJumpToSet && (
+                    <button
+                      type="button"
+                      onClick={() => onJumpToSet(activePt.setId)}
+                      className="px-2 py-0.5 rounded border text-[10px] font-bold"
+                      style={{ backgroundColor: innerBg, borderColor: borderCol, color: infoHex }}
+                    >
+                      Inspect Set ↗
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })()}
+      </div>
+
+      {/* ===================================================================
           CARD 4: DAILY SET FATIGUE, TIME-OF-DAY & TILT DETECTOR (PRO/VIP)
          =================================================================== */}
       <div
@@ -2029,6 +2243,9 @@ export const EloTiltDashboard: React.FC<EloTiltDashboardProps> = ({
                         WAE: {sb.avgWaePct !== null ? `${sb.avgWaePct >= 0 ? '+' : ''}${sb.avgWaePct}%` : '—'}
                       </div>
                       <div>BMF: {sb.avgBmfPct !== null ? `${sb.avgBmfPct}%` : '—'}</div>
+                      <div>
+                        Coach: {sb.avgSetGrade !== 'N/A' && sb.avgSetScore !== null ? `${sb.avgSetGrade} (${sb.avgSetScore})` : '—'}
+                      </div>
                       <div>
                         Tim: {sb.timingOptPct !== null ? `${sb.timingOptPct}%` : '—'}
                         {sb.blunderRate !== null ? ` · Bl:${sb.blunderRate}` : ''}

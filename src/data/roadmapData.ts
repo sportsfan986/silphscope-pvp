@@ -23,9 +23,22 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v10.00',
+    codename: 'Coach Grading v11, Tiered D2/D3/D4 Parity, Compact Swap Pills & ELO Set Grade Trends',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Unifies Android and Web Coach grading (schema v11) with 1:1 D2/D3/D4 Expectiminimax parity and bundled coach_v1_20261130_272b weights, introduces tier-gated Coach Analysis Depth settings (VIP D4 3-ply Championship / Pro D3 Deep / Standard D2), compacts Swap Reaction pills into ⚡ Sw / Ch / St (+post-lock turns & extra fasts), adds a Set Coach Grade Trend chart and Fatigue Coach averages to ELO & Tilt, and surfaces filtered 3-metric Execution/Timing/Swap averages across Battle Logs and Replays.',
+    icon: '🧠',
+    accentColor: '#38BDF8',
+    highlights: [
+      'Kotlin == TS D2/D3/D4 Lookahead Parity & Schema v11 Backfill (TeamAndMetaEngine.kt, battleQuality.ts, coachModelDefaults.ts, MainActivity.kt, d1VaultSync.ts, GitHubCloudSync.kt): Fixes sharpBranches searchDepth and TS team-slot/observed-move packing parity, syncs coach_v1_20261130_272b, retains compacted timelines on the newest 300 logs, and upgrades full history on schema/depth changes with updatedAt sync.',
+      'Tier-Gated Coach Depth Settings & Compact ⚡ Sw / Ch / St Pills (OverlayService.kt, CompanionShell.tsx, App.tsx, MainActivity.kt, activity_main.xml, worker.mjs): Syncs coach_search_depth across devices (D2 Std / D3 Deep 🏆 / D4 Ultra 👑) and prints 🧠 D{simDepth} + ⚡ XSw(+YT) · XCh · XSt (+XF fasts) across Set Cards, Replay modals, Help Glossary, and /watch/set Reels.',
+      'ELO & Tilt Set Coach Grade Trend + 3-Metric Battle Logs Averages (eloTiltAnalytics.ts, EloTiltAnalyticsEngine.kt, EloTiltDashboard.tsx, TempoGoldenParityTest.kt, EloTiltAnalyticsEngineTest.kt): Plots 0–100 S/A/B/C/D Set Coach Grades alongside ELO correlation and Fatigue buckets, adds 3-column Coach Averages to Battle Logs and Replay vs-Avg comparisons, and validates everything under Parity Vector #21 & ELO Test #11.'
+    ]
+  },
+  {
     version: 'v9.91',
     codename: 'GBL Rank 1–20 Season Ramp Tracker & Pre-Battle Card Requirements',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Tracks GO Battle League progression from Rank 1 to Rank 20 with strict set-completion and zero-win-overflow rules, printing a compact 1-line rank-up requirement strip inside the Pre-Battle Card, upgrading the idle <R20 pill to live rank progress, syncing Rank 1–20 via GBL Lobby OCR and Cloud Vault, and adding an interactive Rank 1–20 roadmap card in ELO & Tilt while unranked.',
     icon: '🏅',

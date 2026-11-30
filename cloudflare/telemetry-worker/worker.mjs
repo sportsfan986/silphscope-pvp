@@ -6290,11 +6290,21 @@ function renderWatchSetReelPage(origin, setInfo) {
   const topMoments = Array.isArray(rep.topMoments) ? rep.topMoments.slice(0, 5) : [];
   const causalCauses = Array.isArray(rep.causalRootCauses) ? rep.causalRootCauses.slice(0, 4) : [];
   const lossBreakdowns = Array.isArray(rep.lossBreakdowns) ? rep.lossBreakdowns.slice(0, 5) : [];
+  const simDepth = Math.max(2, Math.min(4, Math.round(Number(rep.simDepth) || 2)));
   const trueOppSwapsCount = Number(rep.trueOppSwapsCount || 0);
   const counterSwapCount = Number(rep.counterSwapCount || 0);
   const chipPivotCount = Number(rep.chipPivotCount || 0);
+  const stayedInCount = Number(rep.stayedInCount || 0);
   const avgSwapReact = typeof rep.avgSwapReactionSec === 'number' ? rep.avgSwapReactionSec : null;
   const avgSwapLock = typeof rep.avgSwapPostLockTurns === 'number' ? rep.avgSwapPostLockTurns : null;
+  const swapPillParts = [];
+  if (counterSwapCount > 0) {
+    const lockRounded = avgSwapLock !== null ? (Math.abs(avgSwapLock - Math.round(avgSwapLock)) < 0.05 ? String(Math.round(avgSwapLock)) : avgSwapLock.toFixed(1)) : '0';
+    swapPillParts.push(`${counterSwapCount}Sw(+${lockRounded}T)`);
+  }
+  if (chipPivotCount > 0) swapPillParts.push(`${chipPivotCount}Ch`);
+  if (stayedInCount > 0) swapPillParts.push(`${stayedInCount}St`);
+  const compactSwapPill = swapPillParts.length > 0 ? `⚡ ${swapPillParts.join(' · ')}` : '';
   const shareUrl = `${origin}/watch/set/${encodeURIComponent(setInfo.setShareId || '')}`;
   const pageTitle = `SilphScope Set Coach Reel • ${trainerDisplay} • ${leagueDisplay} (${recordLabel})`;
 
@@ -6482,7 +6492,8 @@ function renderWatchSetReelPage(origin, setInfo) {
           <span class="pill pill-amber">🎓 Set Reel • @${trainerDisplay}</span>
           <span class="pill">${leagueDisplay} (${recordLabel})</span>
           <span class="pill pill-emerald">Set Grade ${setGrade}${setScore !== null ? ` (${setScore})` : ''} • Timing ${timingGrade} (${Math.round(Number(rep.timingAccuracyPct) || 0)}% Opt / -${Math.round(Number(rep.totalAvoidableTurnsLeaked) || 0)}T)</span>
-          ${trueOppSwapsCount > 0 ? `<span class="pill">⚡ Swap React: ${counterSwapCount}/${trueOppSwapsCount} Counter${avgSwapReact !== null ? ` (avg ${avgSwapReact}s${avgSwapLock !== null ? ` · +${avgSwapLock}T lock` : ''})` : ''}${chipPivotCount > 0 ? ` · ${chipPivotCount} Chip/Charge` : ''}</span>` : ''}
+          <span class="pill">🧠 D${simDepth} Sim</span>
+          ${compactSwapPill ? `<span class="pill" title="Sw = instant counter (+post-lock turns) · Ch = chip/charge pivot · St = stayed in">${compactSwapPill}</span>` : ''}
           ${Number(rep.estimatedWinsSwungByLeaks) > 0 ? `<span class="pill pill-rose">🔥 ${Number(rep.estimatedWinsSwungByLeaks)} Flip-Eligible Loss</span>` : ''}
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap">
@@ -15190,7 +15201,7 @@ async function computeHmacSha256Hex(secret, payload) {
 }
 
 function renderDownloadLandingPage(origin, releaseInfo, apkDownloadUrl) {
-  const ver = escapeHtml(releaseInfo.versionName || 'v9.91');
+  const ver = escapeHtml(releaseInfo.versionName || 'v10.00');
   const size = escapeHtml(releaseInfo.assetSizeMb || '');
   const directHref = escapeHtml(apkDownloadUrl || '?direct=1');
   const dlWatermarkMap = buildWorkerWatermarkSvgMap();
@@ -15944,7 +15955,7 @@ self.addEventListener('fetch', (e) => {
           : 'https://api.github.com/repos/sportsfan986/silphscope-pvp/releases/latest';
         const ghHeaders = {
           Accept: 'application/vnd.github+json',
-          'User-Agent': 'SilphScope-PvP-Version-Check/9.91',
+          'User-Agent': 'SilphScope-PvP-Version-Check/10.00',
         };
         if (env.GITHUB_PUBLIC_READ_TOKEN) {
           ghHeaders.Authorization = `Bearer ${env.GITHUB_PUBLIC_READ_TOKEN}`;
@@ -16147,8 +16158,8 @@ self.addEventListener('fetch', (e) => {
         ? `https://github.com/sportsfan986/silphscope-pvp/releases/download/${encodeURIComponent(pinnedTag)}/silphscope-pvp-${encodeURIComponent(pinnedTag)}.apk`
         : 'https://github.com/sportsfan986/silphscope-pvp/releases/latest';
       const releaseInfo = {
-        versionName: 'v9.91',
-        releaseTitle: 'SilphScope PvP v9.91',
+        versionName: 'v10.00',
+        releaseTitle: 'SilphScope PvP v10.00',
         publishedAt: '',
         assetSizeMb: '',
       };

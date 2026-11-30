@@ -3,6 +3,7 @@ import {
   type BattleQualityMetadata,
   type LeadStateZone,
   type MoveTimingGrade,
+  auditFiveBattleSet,
   classifyLeadZone,
   computeBattleDecisionQualityEq,
   groupBattlesIntoCoachSetsAcrossDays,
@@ -275,10 +276,27 @@ export interface SetFatigueBucket {
   avgBmfPct: number | null;
   avgWaePct: number | null;
   avgEq: number | null;
+  avgSetScore: number | null;
+  avgSetGrade: 'S' | 'A' | 'B' | 'C' | 'D' | 'N/A';
   timingOptPct: number | null;
   leakedTurnsPerGame: number | null;
   blunderRate: number | null;
   lowSample: boolean;
+}
+
+export interface SetCoachTrendPoint {
+  setId: string;
+  dayKey: string;
+  setNumberInDay: number;
+  timestampMs: number;
+  setScore: number;
+  setGrade: 'S' | 'A' | 'B' | 'C' | 'D';
+  wins: number;
+  losses: number;
+  recordLabel: string;
+  timingGrade: 'S' | 'A' | 'B' | 'C' | 'D' | 'N/A';
+  eloAfter: number | null;
+  simDepth: number;
 }
 
 export type TimeOfDayKey = 'MORNING' | 'AFTERNOON' | 'EVENING' | 'LATE_NIGHT';
@@ -341,6 +359,7 @@ export interface EloTiltAnalyticsReport {
   leadState: LeadStatePerformanceSummary;
   teamMatrix: TeamAttributionRow[];
   fatigueAndTilt: FatigueAndTiltDiagnostics;
+  setGradeSeries: SetCoachTrendPoint[];
 }
 
 // =============================================================================
@@ -1844,6 +1863,8 @@ export function buildFatigueAndTiltDiagnostics(
       wSum: number;
       eqSum: number;
       eqWSum: number;
+      setScoreSum: number;
+      setScoreCnt: number;
       elig: number;
       opt: number;
       leak: number;
@@ -1863,6 +1884,8 @@ export function buildFatigueAndTiltDiagnostics(
       wSum: 0,
       eqSum: 0,
       eqWSum: 0,
+      setScoreSum: 0,
+      setScoreCnt: 0,
       elig: 0,
       opt: 0,
       leak: 0,
@@ -1881,7 +1904,8 @@ export function buildFatigueAndTiltDiagnostics(
   let holeAudited = 0;
 
   for (const s of sets) {
-    const dayNum = s.setNumberByDay[s.dayKeys[0] || ''] || 1;
+    const dayKey = s.dayKeys[0] || '';
+    const dayNum = s.setNumberByDay[dayKey] || 1;
     const bk: '1' | '2' | '3' | '4' | '5' | '6+' =
       dayNum <= 1
         ? '1'
@@ -1896,6 +1920,16 @@ export function buildFatigueAndTiltDiagnostics(
         : '6+';
     const acc = setAcc.get(bk)!;
     acc.setsCount += 1;
+
+    const setRep = auditFiveBattleSet({
+      setId: s.setId,
+      setNumberInDay: dayNum,
+      entries: s.entries
+    });
+    if (setRep?.setScore != null) {
+      acc.setScoreSum += setRep.setScore;
+      acc.setScoreCnt += 1;
+    }
 
     let setLossesSoFar = 0;
     let setWinsSoFar = 0;
@@ -1959,6 +1993,19 @@ export function buildFatigueAndTiltDiagnostics(
     .filter((k) => k !== '6+' || (setAcc.get('6+')?.battlesCount || 0) > 0)
     .map((k) => {
       const a = setAcc.get(k)!;
+      const avgSetScore = a.setScoreCnt > 0 ? Math.round(a.setScoreSum / a.setScoreCnt) : null;
+      const avgSetGrade: SetFatigueBucket['avgSetGrade'] =
+        avgSetScore === null
+          ? 'N/A'
+          : avgSetScore >= 91
+          ? 'S'
+          : avgSetScore >= 81
+          ? 'A'
+          : avgSetScore >= 70
+          ? 'B'
+          : avgSetScore >= 58
+          ? 'C'
+          : 'D';
       return {
         bucketKey: k,
         label: k === '6+' ? 'Set #6+' : `Set #${k}`,
@@ -1970,6 +2017,8 @@ export function buildFatigueAndTiltDiagnostics(
         avgBmfPct: a.wSum > 0 ? Number(((a.bmfSum / a.wSum) * 100).toFixed(1)) : null,
         avgWaePct: a.wSum > 0 ? Number(((a.waeSum / a.wSum) * 100).toFixed(1)) : null,
         avgEq: a.eqWSum > 0 ? Math.round(a.eqSum / a.eqWSum) : null,
+        avgSetScore,
+        avgSetGrade,
         timingOptPct: a.elig > 0 ? Math.round((a.opt * 100) / a.elig) : null,
         leakedTurnsPerGame: a.timingBattles > 0 ? Number((a.leak / a.timingBattles).toFixed(1)) : null,
         blunderRate: a.auditedBattles > 0 ? Number((a.blunders / a.auditedBattles).toFixed(2)) : null,
@@ -2344,6 +2393,51 @@ export interface ComputeEloTiltParams {
   showPreR20BackProjection?: boolean;
 }
 
+export function buildSetCoachGradeTrendSeries(
+  entries: WebBattleLogEntry[]
+): SetCoachTrendPoint[] {
+  const ordered = [...(entries || [])]
+    .filter((e) => e && typeof e.timestampMs === 'number')
+    .sort((a, b) => a.timestampMs - b.timestampMs);
+  if (ordered.length < 2) return [];
+  const sets = groupBattlesIntoCoachSetsAcrossDays(ordered, (e) => getLocalDayKey(e.timestampMs));
+  const out: SetCoachTrendPoint[] = [];
+  for (const s of sets) {
+    const dayKey = s.dayKeys[0] || getLocalDayKey(s.entries[0]?.timestampMs || 0);
+    const dayNum = s.setNumberByDay[dayKey] || 1;
+    const rep = auditFiveBattleSet({
+      setId: s.setId,
+      setNumberInDay: dayNum,
+      entries: s.entries
+    });
+    if (!rep || rep.setScore == null) continue;
+    let eloAfter: number | null = null;
+    for (let i = s.entries.length - 1; i >= 0; i--) {
+      const eVal = sanitizeTrajectoryElo(s.entries[i].userElo);
+      if (eVal !== null) {
+        eloAfter = eVal;
+        break;
+      }
+    }
+    const lastTs = s.entries[s.entries.length - 1]?.timestampMs || 0;
+    out.push({
+      setId: s.setId,
+      dayKey,
+      setNumberInDay: dayNum,
+      timestampMs: lastTs,
+      setScore: rep.setScore,
+      setGrade: rep.setGrade,
+      wins: rep.wins,
+      losses: rep.losses,
+      recordLabel: rep.recordLabel,
+      timingGrade: rep.timingGrade,
+      eloAfter,
+      simDepth: rep.simDepth ?? 2
+    });
+  }
+  return out;
+}
+
 export function computeEloTiltAnalyticsReport(params: ComputeEloTiltParams): EloTiltAnalyticsReport {
   const presets = params.presets || [];
   const combatMode = params.combatMode || 'gbl';
@@ -2380,6 +2474,7 @@ export function computeEloTiltAnalyticsReport(params: ComputeEloTiltParams): Elo
     combatMode
   );
   const fatigueAndTilt = buildFatigueAndTiltDiagnostics(params.entries, presets);
+  const setGradeSeries = buildSetCoachGradeTrendSeries(params.entries);
 
   return {
     visibility,
@@ -2388,6 +2483,7 @@ export function computeEloTiltAnalyticsReport(params: ComputeEloTiltParams): Elo
     luckVsSkillLast25,
     leadState,
     teamMatrix,
-    fatigueAndTilt
+    fatigueAndTilt,
+    setGradeSeries
   };
 }

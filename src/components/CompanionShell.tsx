@@ -58,11 +58,13 @@ export interface CompanionShellProps {
   onSetOrSignInVaultPassword: () => void;
   onOpenMembershipModal: () => void;
   onLogoutCloudVault: () => void;
-  // AI Coach OTA Model Status
+  // AI Coach OTA Model Status & Search Depth
   coachModelStatus?: CoachModelStatusInfo;
   isSyncingCoachModel?: boolean;
   coachModelSyncNote?: string;
   onSyncCoachModelNow?: () => void;
+  coachSearchDepthPref?: 0 | 2 | 3 | 4;
+  onChangeCoachSearchDepthPref?: (depth: 0 | 2 | 3 | 4) => void;
   // User ELO & Delta Bundle
   currentUserElo: number | null;
   onChangeCurrentUserElo: (nextElo: string | number | null) => void;
@@ -153,6 +155,8 @@ export function CompanionShell({
   isSyncingCoachModel = false,
   coachModelSyncNote = '',
   onSyncCoachModelNow,
+  coachSearchDepthPref = 0,
+  onChangeCoachSearchDepthPref,
   currentUserElo,
   onChangeCurrentUserElo,
   onCopyDeltaBundle,
@@ -222,7 +226,7 @@ export function CompanionShell({
                   backgroundColor: `${activeTheme.accentHex}1A`
                 }}
               >
-                v9.91
+                v10.00
               </span>
             </div>
             <p
@@ -528,6 +532,63 @@ export function CompanionShell({
                       {coachModelSyncNote}
                     </div>
                   )}
+                  {onChangeCoachSearchDepthPref && (() => {
+                    const tNorm = String(webMembershipTier || 'free').toLowerCase();
+                    const maxAllowed = tNorm === 'vip' ? 4 : tNorm === 'pro' || tNorm === 'comp' ? 3 : 2;
+                    const requested = Number(coachSearchDepthPref || 0);
+                    const effDepth = requested === 2 || requested === 3 || requested === 4
+                      ? Math.max(2, Math.min(maxAllowed, requested))
+                      : maxAllowed;
+                    const depthOpts: Array<{ depth: 2 | 3 | 4; label: string; reqTier: number }> = [
+                      { depth: 2, label: 'D2 Std', reqTier: 2 },
+                      { depth: 3, label: 'D3 Deep 🏆', reqTier: 3 },
+                      { depth: 4, label: 'D4 Ultra 👑', reqTier: 4 }
+                    ];
+                    return (
+                      <div className="pt-1.5 mt-1 border-t border-slate-800/70 flex flex-col gap-1">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <span className="text-[10px] font-bold text-slate-300">
+                            Analysis Depth: D{effDepth}
+                          </span>
+                          <div className="flex items-center gap-1">
+                            {depthOpts.map((opt) => {
+                              const locked = opt.reqTier > maxAllowed;
+                              const active = effDepth === opt.depth;
+                              return (
+                                <button
+                                  key={opt.depth}
+                                  type="button"
+                                  onClick={() => {
+                                    if (locked) {
+                                      onOpenMembershipModal();
+                                    } else {
+                                      onChangeCoachSearchDepthPref(opt.depth);
+                                    }
+                                  }}
+                                  className={`px-2 py-0.5 rounded-lg text-[10px] font-extrabold border transition cursor-pointer ${
+                                    active
+                                      ? 'bg-sky-500/25 border-sky-400 text-sky-200'
+                                      : locked
+                                      ? 'bg-slate-900/60 border-slate-800 text-slate-500 opacity-50'
+                                      : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500'
+                                  }`}
+                                  title={
+                                    locked
+                                      ? opt.depth === 4
+                                        ? 'Requires VIP / Coach tier'
+                                        : 'Requires Legend Pro or VIP tier'
+                                      : `Use Depth ${opt.depth} Coach Lookahead`
+                                  }
+                                >
+                                  {opt.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
               )}
 

@@ -169,12 +169,15 @@ import {
   type TeamStrategyPlaybook,
   auditFiveBattleSet,
   calculateAggregateWAE,
+  computeAggregateCoachMetrics,
   computeFreeDailySpotlightIdsWeb,
   computeRevealedOppCountAtSec,
+  computeSingleBattleCoachScore,
   computeTeamStrategyPlaybook,
   deleteManualReplayAnnotation,
   evaluateCounterfactualWhatIfBranches,
   formatCoachTurningPointChipLabel,
+  formatCompactSwapReactionPill,
   formatInflectionShortAction,
   formatSetMomentChipLabel,
   groupBattlesIntoCoachSetsAcrossDays,
@@ -182,6 +185,7 @@ import {
   reparseAllCompletedBattleLogs,
   resolveCoachAnnotations,
   resolveCoachingVisibility,
+  resolveEffectiveCoachSearchDepth,
   resolveLogEntryCoachAudit,
   resolveLogEntryQuality,
   resolveWhatIfContextFromInflection,
@@ -642,6 +646,7 @@ export default function App() {
             return undefined;
           }
         })(),
+        coachSearchDepthPref: ctx.coachSearchDepthPref,
         currentUserElo: ctx.currentUserElo ?? null,
         personalMetaWeightCapPct: ctx.gblLogWeightCapPct,
         gblRankRampStateRaw: (() => {
@@ -773,6 +778,17 @@ export default function App() {
               ctx.setAntiMetaResult(null);
               ctx.setAntiMetaResultsList([]);
               ctx.setMetaFusionRevision((r: number) => r + 1);
+              nonThemeSettingApplied = true;
+            }
+          }
+          if (Object.prototype.hasOwnProperty.call(result.pulledSettings, 'I:coach_search_depth')) {
+            const rawDepth = Number(result.pulledSettings['I:coach_search_depth']);
+            if (Number.isFinite(rawDepth)) {
+              const normDepth = (rawDepth === 2 || rawDepth === 3 || rawDepth === 4 ? rawDepth : 0) as 0 | 2 | 3 | 4;
+              ctx.setCoachSearchDepthPref?.(normDepth);
+              try {
+                localStorage.setItem('gbl_coach_search_depth_v1', String(normDepth));
+              } catch {}
               nonThemeSettingApplied = true;
             }
           }
@@ -1267,6 +1283,13 @@ export default function App() {
   const [metaTabScope, setMetaTabScope] = useState<'season' | 'last25' | 'last50'>('season');
   const [isMetaSettingsOpen, setIsMetaSettingsOpen] = useState<boolean>(false);
   const [gblLogWeightCapPct, setGblLogWeightCapPct] = useState<number>(() => getResolvedPersonalMetaCapPctWeb());
+  const [coachSearchDepthPref, setCoachSearchDepthPref] = useState<0 | 2 | 3 | 4>(() => {
+    try {
+      const saved = Number(localStorage.getItem('gbl_coach_search_depth_v1'));
+      if (saved === 2 || saved === 3 || saved === 4) return saved;
+    } catch {}
+    return 0;
+  });
   const [metaFusionRevision, setMetaFusionRevision] = useState<number>(0);
   const [gblEloJumpNotice, setGblEloJumpNotice] = useState<string | null>(null);
   const [gblRecencyDecay, setGblRecencyDecay] = useState<0.02 | 0.04 | 0.07>(() => {
@@ -1766,6 +1789,17 @@ export default function App() {
     setMetaFusionRevision((r) => r + 1);
     scheduleDebouncedD1Sync(1200);
     return clamped;
+  };
+
+  const handleUpdateCoachSearchDepthPref = (nextRaw: number) => {
+    const norm = (nextRaw === 2 || nextRaw === 3 || nextRaw === 4 ? nextRaw : 0) as 0 | 2 | 3 | 4;
+    setCoachSearchDepthPref(norm);
+    try {
+      localStorage.setItem('gbl_coach_search_depth_v1', String(norm));
+      localStorage.setItem(USER_SETTINGS_UPDATED_AT_STORAGE_KEY, String(Date.now()));
+    } catch {}
+    scheduleDebouncedD1Sync(1200);
+    return norm;
   };
 
   const handleMetaSnapshotsChanged = () => {
@@ -6009,6 +6043,7 @@ export default function App() {
     showThemeWatermark,
     currentUserElo,
     gblLogWeightCapPct,
+    coachSearchDepthPref,
     gblSelectedPresetId,
     show6SelectedPreset3Id,
     latestGblOrderIdsRef,
@@ -6034,6 +6069,7 @@ export default function App() {
     setEloHeaderDraft,
     setGblRankRampAnchor,
     setGblLogWeightCapPct,
+    setCoachSearchDepthPref,
     setAntiMetaResult,
     setAntiMetaResultsList,
     setMetaFusionRevision,
@@ -6374,6 +6410,8 @@ export default function App() {
         isSyncingCoachModel={isSyncingCoachModel}
         coachModelSyncNote={coachModelSyncNote}
         onSyncCoachModelNow={handleSyncCoachModelNow}
+        coachSearchDepthPref={coachSearchDepthPref}
+        onChangeCoachSearchDepthPref={handleUpdateCoachSearchDepthPref}
         currentUserElo={currentUserElo}
         onChangeCurrentUserElo={handleUpdateCurrentUserElo}
         onCopyDeltaBundle={() => {
@@ -9005,13 +9043,17 @@ export default function App() {
                           .map((b, bIdx) => ({
                             ...b,
                             coachAudit:
-                              b.coachAudit && b.coachAudit.schemaVer >= COACH_AUDIT_SCHEMA_VER
+                              b.coachAudit &&
+                              b.coachAudit.schemaVer >= COACH_AUDIT_SCHEMA_VER &&
+                              (b.coachAudit.searchDepthUsed ?? 2) ===
+                                resolveEffectiveCoachSearchDepth(webMembershipTier, coachSearchDepthPref)
                                 ? b.coachAudit
                                 : bIdx < 25
                                 ? resolveLogEntryCoachAudit(
                                     b,
                                     presets,
-                                    presetsAiTimelineById.get(b.id) || null
+                                    presetsAiTimelineById.get(b.id) || null,
+                                    resolveEffectiveCoachSearchDepth(webMembershipTier, coachSearchDepthPref)
                                   ) || b.coachAudit || null
                                 : b.coachAudit || null
                           }))
@@ -11659,12 +11701,23 @@ export default function App() {
               aiTimelineByBattleId.set(rec.battleId, rec.timelineEvents);
             }
           });
+          const effCoachDepthRender = resolveEffectiveCoachSearchDepth(
+            webMembershipTier,
+            coachSearchDepthPref
+          );
           const coachAuditByEntryId = new Map<string, BattleCoachAuditSummary>();
           const spotlightInputs = filteredLogs.map((entry) => {
             const audit =
-              entry.coachAudit && entry.coachAudit.schemaVer >= COACH_AUDIT_SCHEMA_VER
+              entry.coachAudit &&
+              entry.coachAudit.schemaVer >= COACH_AUDIT_SCHEMA_VER &&
+              (entry.coachAudit.searchDepthUsed ?? 2) === effCoachDepthRender
                 ? entry.coachAudit
-                : resolveLogEntryCoachAudit(entry, presets, aiTimelineByBattleId.get(entry.id) || null) ||
+                : resolveLogEntryCoachAudit(
+                    entry,
+                    presets,
+                    aiTimelineByBattleId.get(entry.id) || null,
+                    effCoachDepthRender
+                  ) ||
                   entry.coachAudit ||
                   null;
             if (audit) {
@@ -12774,6 +12827,68 @@ export default function App() {
                 );
               })()}
 
+              {(() => {
+                const effCoachDepthBanner = resolveEffectiveCoachSearchDepth(
+                  webMembershipTier,
+                  coachSearchDepthPref
+                );
+                const aggCoach = computeAggregateCoachMetrics(filteredLogs);
+                if (aggCoach.sampleCount <= 0) return null;
+                return (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-950/90 border border-slate-800 rounded-2xl px-4 py-3 shadow-lg">
+                    <div className="flex items-center justify-between sm:flex-col sm:items-start gap-1">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        🎓 AVG EXEC GRADE (🧠 D{effCoachDepthBanner})
+                      </span>
+                      <strong
+                        className={`text-sm sm:text-base font-extrabold tabular-nums ${
+                          aggCoach.avgExecGrade === 'S' || aggCoach.avgExecGrade === 'A'
+                            ? 'text-emerald-400'
+                            : aggCoach.avgExecGrade === 'B'
+                            ? 'text-sky-400'
+                            : aggCoach.avgExecGrade === 'C'
+                            ? 'text-amber-400'
+                            : 'text-rose-400'
+                        }`}
+                      >
+                        {aggCoach.avgExecGrade} ({aggCoach.avgExecScore} · n={aggCoach.sampleCount})
+                      </strong>
+                    </div>
+                    <div className="flex items-center justify-between sm:flex-col sm:items-start gap-1">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        ⏱️ AVG MOVE TIMING
+                      </span>
+                      <strong
+                        className={`text-sm sm:text-base font-extrabold tabular-nums ${
+                          aggCoach.avgTimingGrade === 'S' || aggCoach.avgTimingGrade === 'A'
+                            ? 'text-emerald-400'
+                            : aggCoach.avgTimingGrade === 'B'
+                            ? 'text-sky-400'
+                            : aggCoach.avgTimingGrade === 'C'
+                            ? 'text-amber-400'
+                            : 'text-slate-400'
+                        }`}
+                      >
+                        {aggCoach.avgTimingGrade !== 'N/A'
+                          ? `${aggCoach.avgTimingGrade} (${aggCoach.avgTimingScorePct}% Opt · -${aggCoach.avgAvoidableTurnsLeaked}T/g)`
+                          : '—'}
+                      </strong>
+                    </div>
+                    <div className="flex items-center justify-between sm:flex-col sm:items-start gap-1">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        ⚡ SWAP REACTION MIX
+                      </span>
+                      <strong
+                        className="text-sm sm:text-base font-extrabold text-sky-300 tabular-nums"
+                        title="Sw = instant counter (+post-lock turns) · Ch = chip/charge pivot · St = stayed in"
+                      >
+                        {aggCoach.swapReactionLabel}
+                      </strong>
+                    </div>
+                  </div>
+                );
+              })()}
+
               {battleLogSubTab === 'elo_tilt' ? (
                 <React.Suspense fallback={<div className="py-12 text-center text-xs text-slate-400">Loading…</div>}>
                   <EloTiltDashboard
@@ -12943,21 +13058,26 @@ export default function App() {
                                             >
                                               ⏱️ Timing {rep.timingGrade} ({rep.timingAccuracyPct}% • -{rep.totalAvoidableTurnsLeaked}T)
                                             </span>
-                                            {(rep.trueOppSwapsCount ?? 0) > 0 && (
-                                              <span className="px-2 py-0.5 rounded-md font-bold text-[10px] bg-sky-500/15 text-sky-200 border border-sky-400/40">
-                                                ⚡ Swap React: {rep.counterSwapCount ?? 0}/{rep.trueOppSwapsCount} Counter
-                                                {rep.avgSwapReactionSec != null
-                                                  ? ` (avg ${rep.avgSwapReactionSec}s${
-                                                      rep.avgSwapPostLockTurns != null
-                                                        ? ` · +${rep.avgSwapPostLockTurns}T post-lock`
-                                                        : ''
-                                                    })`
-                                                  : ''}
-                                                {(rep.chipPivotCount ?? 0) > 0
-                                                  ? ` · ${rep.chipPivotCount} Chip/Charge`
-                                                  : ''}
-                                              </span>
-                                            )}
+                                            <span className="px-2 py-0.5 rounded-md font-extrabold text-[10px] bg-slate-800/90 text-sky-200 border border-slate-600/70">
+                                              🧠 D{rep.simDepth ?? 2}
+                                            </span>
+                                            {(() => {
+                                              const compactReact = formatCompactSwapReactionPill(
+                                                rep.counterSwapCount,
+                                                rep.avgSwapPostLockTurns,
+                                                rep.chipPivotCount,
+                                                rep.stayedInCount
+                                              );
+                                              if (!compactReact) return null;
+                                              return (
+                                                <span
+                                                  className="px-2 py-0.5 rounded-md font-bold text-[10px] bg-sky-500/15 text-sky-200 border border-sky-400/40"
+                                                  title="Sw = instant counter (+post-lock turns) · Ch = chip/charge pivot · St = stayed in"
+                                                >
+                                                  {compactReact}
+                                                </span>
+                                              );
+                                            })()}
                                             {rep.estimatedWinsSwungByLeaks > 0 && (
                                               <span className="px-2 py-0.5 rounded-md font-bold text-[10px] bg-rose-500/15 text-rose-200 border border-rose-400/40">
                                                 🔥 {rep.estimatedWinsSwungByLeaks} Flip-Eligible Loss
@@ -13073,6 +13193,20 @@ export default function App() {
                                             <div className="font-bold text-slate-100 text-[11.5px]">
                                               {rep.coachingHeadline}
                                             </div>
+                                            {(rep.trueOppSwapsCount ?? 0) > 0 && (
+                                              <div className="px-2 py-1 rounded bg-sky-500/10 border border-sky-400/25 text-[10px] text-sky-200">
+                                                ⚡ Swap Reaction ({rep.trueOppSwapsCount} Opp Voluntary):{' '}
+                                                <strong>{rep.counterSwapCount ?? 0} Sw</strong> ·{' '}
+                                                <strong>{rep.chipPivotCount ?? 0} Ch</strong> ·{' '}
+                                                <strong>{rep.stayedInCount ?? 0} St</strong>
+                                                {rep.avgSwapReactionSec != null
+                                                  ? ` (avg ${rep.avgSwapReactionSec}s${rep.avgSwapPostLockTurns != null ? ` · +${rep.avgSwapPostLockTurns}T post-lock` : ''})`
+                                                  : ''}
+                                                <span className="block text-[9.5px] text-slate-400">
+                                                  Sw = instant counter (+post-lock turns) · Ch = chip/charge pivot · St = stayed in
+                                                </span>
+                                              </div>
+                                            )}
                                             <ul className="space-y-0.5 text-[10.5px] text-slate-300 list-disc list-inside">
                                               {rep.coachingBullets.map((b, bi) => (
                                                 <li key={bi}>{b}</li>
@@ -14159,7 +14293,16 @@ export default function App() {
                       {(() => {
                         const modalAiEvs =
                           aiTrainingLogs.find((a) => a.battleId === replayLogEntry.id)?.timelineEvents || null;
-                        const modalAudit = resolveLogEntryCoachAudit(replayLogEntry, presets, modalAiEvs);
+                        const effModalDepth = resolveEffectiveCoachSearchDepth(
+                          webMembershipTier,
+                          coachSearchDepthPref
+                        );
+                        const modalAudit = resolveLogEntryCoachAudit(
+                          replayLogEntry,
+                          presets,
+                          modalAiEvs,
+                          effModalDepth
+                        );
                         if (!modalAudit) return null;
                         const modalSpotlightIds = computeFreeDailySpotlightIdsWeb(
                           battleLogs.map((b) => ({
@@ -14379,37 +14522,91 @@ export default function App() {
                               replayUniversalTrans ? 'bg-slate-950/60 backdrop-blur-sm' : 'bg-slate-950/90'
                             }`}
                           >
-                            <div className="flex items-center justify-between gap-2 flex-wrap">
-                              <span className="font-extrabold text-sky-300 text-[11px] uppercase tracking-wide">
-                                🧠 Coach Review &amp; Move-Timing Audit
-                              </span>
-                              {mt.eligibleCount > 0 && (
-                                modalVis.showTimingGrade ? (
-                                  <span
-                                    className={`px-2 py-0.5 rounded font-extrabold text-[10.5px] border ${
-                                      mt.grade === 'S' || mt.grade === 'A'
-                                        ? 'bg-emerald-500/15 text-emerald-300 border-emerald-400/40'
-                                        : mt.grade === 'B' || mt.grade === 'C'
-                                        ? 'bg-amber-500/15 text-amber-300 border-amber-400/40'
-                                        : 'bg-rose-500/15 text-rose-300 border-rose-400/40'
-                                    }`}
-                                  >
-                                    ⏱️ Grade {mt.grade} • {mt.optimalOrTacticalPct}% Opt ({mt.optimalCount}+{mt.tacticalOverrideCount}/{mt.eligibleCount}) • -{mt.avoidableTurnsLeaked}T / +{mt.freeTurnsDenied}T Denied
-                                  </span>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setShowMembershipModal(true);
-                                      setMembershipStatusMsg('⏱️ Unlock Move-Timing Grades & per-throw leak breakdown forever in Lifetime Supporter ($2 one-time)!');
-                                    }}
-                                    className="px-2 py-0.5 rounded font-bold text-[10px] bg-slate-900 border border-slate-700 text-amber-300 hover:border-amber-400"
-                                  >
-                                    🔒 Timing: {mt.avoidableTurnsLeaked > 0 ? `${mt.avoidableTurnsLeaked}T Leaked` : `${mt.eligibleCount} Throws`} — Unlock ($2 Supporter)
-                                  </button>
-                                )
-                              )}
-                            </div>
+                            {(() => {
+                              const { score: bCoachScore, grade: bCoachGrade } = computeSingleBattleCoachScore(
+                                String(replayLogEntry.result || '').toUpperCase() === 'WIN',
+                                modalAudit
+                              );
+                              const aggAllCoach = computeAggregateCoachMetrics(battleLogs);
+                              const vsAvgText =
+                                aggAllCoach.sampleCount > 0 && aggAllCoach.avgExecScore !== null
+                                  ? (() => {
+                                      const diff = bCoachScore - aggAllCoach.avgExecScore;
+                                      return ` (${diff >= 0 ? `+${diff}` : diff} vs ${aggAllCoach.avgExecScore} Avg)`;
+                                    })()
+                                  : '';
+                              const sr = modalAudit.swapReaction;
+                              const battleSwapPill =
+                                sr && sr.trueOppSwaps > 0
+                                  ? formatCompactSwapReactionPill(
+                                      sr.instantCounterCount,
+                                      sr.avgPostLockTurns,
+                                      sr.chipOrChargePivotCount,
+                                      sr.stayedInCount
+                                    )
+                                  : '';
+                              return (
+                                <div className="space-y-1.5">
+                                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                                    <span className="font-extrabold text-sky-300 text-[11px] uppercase tracking-wide flex items-center gap-1.5">
+                                      <span>🧠 Coach Review &amp; Move-Timing Audit</span>
+                                      <span className="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-sky-200 text-[9.5px] font-mono">
+                                        D{modalAudit.searchDepthUsed ?? 2}
+                                      </span>
+                                    </span>
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                      <span
+                                        className={`px-2 py-0.5 rounded font-extrabold text-[10.5px] border ${
+                                          bCoachGrade === 'S' || bCoachGrade === 'A'
+                                            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-400/40'
+                                            : bCoachGrade === 'B'
+                                            ? 'bg-sky-500/15 text-sky-300 border-sky-400/40'
+                                            : bCoachGrade === 'C'
+                                            ? 'bg-amber-500/15 text-amber-300 border-amber-400/40'
+                                            : 'bg-rose-500/15 text-rose-300 border-rose-400/40'
+                                        }`}
+                                      >
+                                        🎓 Exec {bCoachGrade} ({bCoachScore}){vsAvgText}
+                                      </span>
+                                      {battleSwapPill && (
+                                        <span
+                                          className="px-2 py-0.5 rounded font-bold text-[10px] bg-sky-500/15 text-sky-200 border border-sky-400/35"
+                                          title="Sw = instant counter (+post-lock turns) · Ch = chip/charge pivot · St = stayed in"
+                                        >
+                                          {battleSwapPill}
+                                        </span>
+                                      )}
+                                      {mt.eligibleCount > 0 && (
+                                        modalVis.showTimingGrade ? (
+                                          <span
+                                            className={`px-2 py-0.5 rounded font-extrabold text-[10.5px] border ${
+                                              mt.grade === 'S' || mt.grade === 'A'
+                                                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-400/40'
+                                                : mt.grade === 'B' || mt.grade === 'C'
+                                                ? 'bg-amber-500/15 text-amber-300 border-amber-400/40'
+                                                : 'bg-rose-500/15 text-rose-300 border-rose-400/40'
+                                            }`}
+                                          >
+                                            ⏱️ Grade {mt.grade} • {mt.optimalOrTacticalPct}% Opt ({mt.optimalCount}+{mt.tacticalOverrideCount}/{mt.eligibleCount}) • -{mt.avoidableTurnsLeaked}T / +{mt.freeTurnsDenied}T Denied
+                                          </span>
+                                        ) : (
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setShowMembershipModal(true);
+                                              setMembershipStatusMsg('⏱️ Unlock Move-Timing Grades & per-throw leak breakdown forever in Lifetime Supporter ($2 one-time)!');
+                                            }}
+                                            className="px-2 py-0.5 rounded font-bold text-[10px] bg-slate-900 border border-slate-700 text-amber-300 hover:border-amber-400"
+                                          >
+                                            🔒 Timing: {mt.avoidableTurnsLeaked > 0 ? `${mt.avoidableTurnsLeaked}T Leaked` : `${mt.eligibleCount} Throws`} — Unlock ($2 Supporter)
+                                          </button>
+                                        )
+                                      )}
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            })()}
 
                             {modalVis.showTimingGrade && mt.throws.length > 0 && (
                               <div className="flex items-center gap-1.5 flex-wrap">
@@ -14445,18 +14642,24 @@ export default function App() {
                                   ⚡ Swap React ({modalAudit.swapReaction.trueOppSwaps} Opp Voluntary Swap
                                   {modalAudit.swapReaction.trueOppSwaps === 1 ? '' : 's'}):
                                 </span>
-                                {modalAudit.swapReaction.events.map((ev, ei) => (
-                                  <span key={`${ev.oppSwapSec}-${ei}`} className="font-mono text-[9.5px] text-slate-200">
-                                    @{Math.round(ev.oppSwapSec)}s opp → {ev.oppPokemonIn}:{' '}
-                                    {ev.classification === 'INSTANT_COUNTER'
-                                      ? `Counter → ${ev.userPokemonIn || 'Swap'} in ${ev.reactionSec ?? '?'}s${
-                                          ev.postLockTurns != null ? ` (+${ev.postLockTurns}T post-lock)` : ''
-                                        }`
-                                      : ev.classification === 'CHIP_OR_CHARGE_PIVOT'
-                                      ? `Chip/Charge → ${ev.userPokemonIn || 'Pivot'} in ${ev.reactionSec ?? '?'}s`
-                                      : 'Stayed In'}
-                                  </span>
-                                ))}
+                                {modalAudit.swapReaction.events.map((ev, ei) => {
+                                  const xfTag =
+                                    ev.extraFastMoves != null && ev.extraFastMoves > 0
+                                      ? ` · +${ev.extraFastMoves}F`
+                                      : '';
+                                  return (
+                                    <span key={`${ev.oppSwapSec}-${ei}`} className="font-mono text-[9.5px] text-slate-200">
+                                      @{Math.round(ev.oppSwapSec)}s opp → {ev.oppPokemonIn}:{' '}
+                                      {ev.classification === 'INSTANT_COUNTER'
+                                        ? `Sw Counter → ${ev.userPokemonIn || 'Swap'} in ${ev.reactionSec ?? '?'}s${
+                                            ev.postLockTurns != null ? ` (+${ev.postLockTurns}T)` : ''
+                                          }${xfTag}`
+                                        : ev.classification === 'CHIP_OR_CHARGE_PIVOT'
+                                        ? `Ch Pivot → ${ev.userPokemonIn || 'Pivot'} in ${ev.reactionSec ?? '?'}s${xfTag}`
+                                        : 'St Stayed In'}
+                                    </span>
+                                  );
+                                })}
                               </div>
                             )}
 
@@ -16521,7 +16724,7 @@ export default function App() {
           color: activeTheme.textSecondaryHex
         }}
       >
-        SilphScope PvP v9.91 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
+        SilphScope PvP v10.00 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
       </footer>
         </>
       )}

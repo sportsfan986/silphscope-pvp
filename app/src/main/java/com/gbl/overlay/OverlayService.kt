@@ -93,8 +93,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "9.91"
-        const val APP_VERSION_CODE = 1991
+        const val APP_VERSION = "10.00"
+        const val APP_VERSION_CODE = 2000
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -224,6 +224,7 @@ class OverlayService : LifecycleService() {
         const val DEFAULT_ENERGY_CURSOR_LIVE = false
         const val PREFS_KEY_ENERGY_CURSOR_REPLAY = "gbl_energy_cursor_replay"
         const val DEFAULT_ENERGY_CURSOR_REPLAY = false
+        const val PREFS_KEY_COACH_SEARCH_DEPTH = "coach_search_depth"
         const val PREFS_KEY_LOG_ONLY_STEALTH_MODE = "gbl_log_only_stealth_mode"
         const val DEFAULT_LOG_ONLY_STEALTH_MODE = false
         const val PREFS_KEY_ENABLE_HP_TRACKING = "enable_hp_tracking"
@@ -8387,6 +8388,7 @@ class OverlayService : LifecycleService() {
         val reactionSec: Double? = null,
         val userFastTurns: Int = 2,
         val postLockTurns: Int? = null,
+        val extraFastMoves: Int? = null,
         val classification: String = "STAYED_IN" // "INSTANT_COUNTER" | "CHIP_OR_CHARGE_PIVOT" | "STAYED_IN"
     )
 
@@ -8402,6 +8404,7 @@ class OverlayService : LifecycleService() {
 
     data class BattleCoachAuditSummary(
         val schemaVer: Int = 1,
+        val searchDepthUsed: Int = 2,
         val gblSetSlotIndex: Int? = null,
         val gblSetGroupKey: String? = null,
         val moveTiming: MoveTimingAuditSummary = MoveTimingAuditSummary(),
@@ -8497,6 +8500,7 @@ class OverlayService : LifecycleService() {
         val recordLabel: String = "0W-0L",
         val setScore: Int = 85,
         val setGrade: String = "A",
+        val simDepth: Int = 2,
         val timingGrade: String = "N/A",
         val eligibleThrows: Int = 0,
         val optimalOrTacticalThrows: Int = 0,
@@ -8518,6 +8522,7 @@ class OverlayService : LifecycleService() {
         val trueOppSwapsCount: Int = 0,
         val counterSwapCount: Int = 0,
         val chipPivotCount: Int = 0,
+        val stayedInCount: Int = 0,
         val avgSwapReactionSec: Double? = null,
         val avgSwapPostLockTurns: Double? = null,
         val primaryHabit: String = "CHAMPIONSHIP_EXECUTION",
@@ -8529,6 +8534,21 @@ class OverlayService : LifecycleService() {
         val topMoments: List<SetHighlightMomentKt> = emptyList(),
         val causalRootCauses: List<SetCausalRootCauseItemKt> = emptyList(),
         val lossBreakdowns: List<SetLossBreakdownItemKt> = emptyList()
+    )
+
+    data class AggregateCoachMetricsSummaryKt(
+        val auditedBattles: Int = 0,
+        val avgCoachScore: Int = 0,
+        val avgCoachGrade: String = "—",
+        val avgTimingPct: Int = 0,
+        val avgTimingGrade: String = "N/A",
+        val leakedTurnsPerBattle: Double = 0.0,
+        val trueOppSwaps: Int = 0,
+        val counterSwaps: Int = 0,
+        val chipPivots: Int = 0,
+        val stayedIn: Int = 0,
+        val avgPostLockTurns: Double? = null,
+        val swapPill: String = ""
     )
 
     data class SetCausalRootCauseItemKt(
@@ -26919,6 +26939,10 @@ class OverlayService : LifecycleService() {
             }
         } else null
         val gblDayGroupKey: String = prevSetContinuationKey ?: todayDayKey
+        val activeCoachDepth = OverlayService.resolveEffectiveCoachSearchDepthStatic(
+            if (::prefs.isInitialized) OverlayService.getEffectiveReplayTierStatic(prefs) else "free",
+            if (::prefs.isInitialized) prefs.getInt(PREFS_KEY_COACH_SEARCH_DEPTH, 0) else 0
+        )
         val coachAuditSummary: BattleCoachAuditSummary? = if (formattedOpponents.isNotEmpty() && finalTimelineEvents.isNotEmpty()) {
             try {
                 OverlayService.computeBattleCoachAuditStatic(
@@ -26931,15 +26955,15 @@ class OverlayService : LifecycleService() {
                     myTeamSlots = effectiveTeamSlots,
                     oppObservedMoves = snapOppObserved.takeIf { it.isNotEmpty() },
                     gblSetSlotIndex = currentSetSlotIdx,
-                    gblSetGroupKey = gblDayGroupKey
+                    gblSetGroupKey = gblDayGroupKey,
+                    searchDepth = activeCoachDepth
                 )
             } catch (_: Exception) {
                 null
             }
         } else null
 
-        // v3.50: Main Battle Logs store compact permanent summary fields (timelineEvents = emptyList());
-        // detailed timestamped timeline events are written to the separate 7-day AI Training Log store.
+        val compactedTimelineEvents = OverlayService.compactTimelineEventsForStorageStatic(finalTimelineEvents)
         val newEntry = SyncBattleLogRecord(
             id = battleId,
             timestampMs = nowMs,
@@ -26958,7 +26982,7 @@ class OverlayService : LifecycleService() {
             flags = quality?.contextualFlags ?: emptyList(),
             quality = quality,
             qualityEvaluated = true,
-            timelineEvents = emptyList(),
+            timelineEvents = compactedTimelineEvents,
             battleDurationSec = durationSec,
             userFaints = finalUserFaints,
             oppFaints = finalOppFaints,

@@ -1,5 +1,5 @@
 import type { WebBattleLogEntry } from '../components/AppThemeAndModels';
-import { resolveLogEntryCoachAudit } from './battleQuality';
+import { compactTimelineEventsForStorage, resolveLogEntryCoachAudit } from './battleQuality';
 import {
   type BuiltPokemonEntry,
   type TeamPreset,
@@ -63,7 +63,8 @@ function compactBattleLogEntry(
   const computedCoach =
     entry.coachAudit ||
     (hasTimeline ? resolveLogEntryCoachAudit(entry, allTeams, entry.timelineEvents) : null);
-  const base = hasTimeline ? { ...entry, timelineEvents: [] } : { ...entry };
+  const compactedTimeline = hasTimeline ? compactTimelineEventsForStorage(entry.timelineEvents) : [];
+  const base = hasTimeline ? { ...entry, timelineEvents: compactedTimeline } : { ...entry };
   if (normLeague !== base.league) base.league = normLeague;
   if (computedCoach && !base.coachAudit) {
     base.coachAudit = computedCoach;
@@ -95,6 +96,7 @@ export interface UnifiedD1VaultSyncParams {
   freeDailySpotlightMapRaw?: string;
   energyCursorLive?: boolean;
   energyCursorReplay?: boolean;
+  coachSearchDepthPref?: number;
   currentUserElo: number | null;
   personalMetaWeightCapPct?: number;
   gblRankRampStateRaw?: string;
@@ -479,6 +481,9 @@ export async function executeUnifiedD1VaultSync(
           : {}),
         ...(typeof params.energyCursorReplay === 'boolean'
           ? { 'B:gbl_energy_cursor_replay': params.energyCursorReplay ? 'true' : 'false' }
+          : {}),
+        ...(typeof params.coachSearchDepthPref === 'number'
+          ? { 'I:coach_search_depth': String(Math.max(0, Math.min(4, Math.round(params.coachSearchDepthPref)))) }
           : {}),
         [`S:${CURRENT_USER_ELO_STORAGE_KEY}`]:
           params.currentUserElo !== null ? String(params.currentUserElo) : '',

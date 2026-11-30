@@ -3203,6 +3203,86 @@
                                     android:textColor="#94a3b8" />
                             </LinearLayout>
                         </LinearLayout>
+
+                        <!-- Coach Analysis Depth Selector (D2 Standard / D3 Deep / D4 Championship) -->
+                        <LinearLayout
+                            android:id="@+id/layout_coach_search_depth_row"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="horizontal"
+                            android:gravity="center_vertical"
+                            android:layout_marginTop="8dp"
+                            android:paddingTop="8dp"
+                            android:background="#0f172a"
+                            android:paddingHorizontal="10dp"
+                            android:paddingBottom="8dp">
+
+                            <LinearLayout
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:orientation="vertical"
+                                android:paddingEnd="8dp">
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="🧠 Coach Analysis Depth"
+                                    android:textColor="#e2e8f0"
+                                    android:textSize="12sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/text_coach_search_depth_desc"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="Active: D2 Standard • Upgrade to Pro (D3) or VIP (D4)"
+                                    android:textColor="#94a3b8"
+                                    android:textSize="10sp" />
+                            </LinearLayout>
+
+                            <LinearLayout
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:orientation="horizontal"
+                                android:gravity="center_vertical">
+
+                                <Button
+                                    android:id="@+id/btn_coach_depth_d2"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="30dp"
+                                    android:minWidth="0dp"
+                                    android:paddingHorizontal="7dp"
+                                    android:layout_marginEnd="4dp"
+                                    android:text="D2 Std"
+                                    android:textSize="9.5sp"
+                                    android:backgroundTint="#1e293b"
+                                    android:textColor="#94a3b8" />
+
+                                <Button
+                                    android:id="@+id/btn_coach_depth_d3"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="30dp"
+                                    android:minWidth="0dp"
+                                    android:paddingHorizontal="7dp"
+                                    android:layout_marginEnd="4dp"
+                                    android:text="D3 🏆"
+                                    android:textSize="9.5sp"
+                                    android:backgroundTint="#1e293b"
+                                    android:textColor="#94a3b8" />
+
+                                <Button
+                                    android:id="@+id/btn_coach_depth_d4"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="30dp"
+                                    android:minWidth="0dp"
+                                    android:paddingHorizontal="7dp"
+                                    android:text="D4 👑"
+                                    android:textSize="9.5sp"
+                                    android:backgroundTint="#1e293b"
+                                    android:textColor="#94a3b8" />
+                            </LinearLayout>
+                        </LinearLayout>
                     </LinearLayout>
 
                     <LinearLayout
@@ -6190,6 +6270,101 @@
                         android:textStyle="bold"
                         android:layout_marginTop="1dp" />
                 </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- 3-Metric Coach Averages Banner (Filtered Execution, Timing & Swap Reaction) -->
+        <LinearLayout
+            android:id="@+id/layout_battle_log_coach_avg_banner"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:background="#0b1526"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="5dp"
+            android:layout_marginBottom="4dp">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical"
+                android:paddingEnd="6dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:singleLine="true"
+                    android:text="🎓 AVG EXEC GRADE"
+                    android:textColor="#94a3b8"
+                    android:textSize="7.5sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/text_coach_avg_exec_grade"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:singleLine="true"
+                    android:text="—"
+                    android:textColor="#fde68a"
+                    android:textSize="9.5sp"
+                    android:textStyle="bold"
+                    android:layout_marginTop="1dp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1.15"
+                android:orientation="vertical"
+                android:paddingEnd="6dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:singleLine="true"
+                    android:text="⏱️ AVG MOVE TIMING"
+                    android:textColor="#94a3b8"
+                    android:textSize="7.5sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/text_coach_avg_timing"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:singleLine="true"
+                    android:text="—"
+                    android:textColor="#34d399"
+                    android:textSize="9.5sp"
+                    android:textStyle="bold"
+                    android:layout_marginTop="1dp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1.15"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:singleLine="true"
+                    android:text="⚡ SWAP REACTION"
+                    android:textColor="#94a3b8"
+                    android:textSize="7.5sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/text_coach_avg_swap_react"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:singleLine="true"
+                    android:text="—"
+                    android:textColor="#7dd3fc"
+                    android:textSize="9.5sp"
+                    android:textStyle="bold"
+                    android:layout_marginTop="1dp" />
             </LinearLayout>
         </LinearLayout>
 

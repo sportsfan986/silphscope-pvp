@@ -86,6 +86,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnToggleEnergyCursorLive: Button
     private lateinit var btnToggleEnergyCursorReplay: Button
     private lateinit var textEnergyCursorDesc: TextView
+    private lateinit var btnCoachDepthD2: Button
+    private lateinit var btnCoachDepthD3: Button
+    private lateinit var btnCoachDepthD4: Button
+    private lateinit var textCoachSearchDepthDesc: TextView
     private lateinit var btnToggleOppChargedMoves: Button
     private lateinit var textOppChargedMovesDesc: TextView
     private lateinit var btnToggleBattleToasts: Button
@@ -274,6 +278,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var textLeadNeutralWinrate: TextView
     private lateinit var textLeadLostRecovery: TextView
     private lateinit var textSafeSwapMvp: TextView
+    private lateinit var layoutBattleLogCoachAvgBanner: LinearLayout
+    private lateinit var textCoachAvgExecGrade: TextView
+    private lateinit var textCoachAvgTiming: TextView
+    private lateinit var textCoachAvgSwapReact: TextView
     private lateinit var editTrainerScreenName: EditText
     private lateinit var btnSaveTrainerScreenName: Button
     private lateinit var btnRandomTrainerScreenName: Button
@@ -1692,6 +1700,10 @@ class MainActivity : AppCompatActivity() {
         btnToggleEnergyCursorLive = findViewById(R.id.btn_toggle_energy_cursor_live)
         btnToggleEnergyCursorReplay = findViewById(R.id.btn_toggle_energy_cursor_replay)
         textEnergyCursorDesc = findViewById(R.id.text_energy_cursor_desc)
+        btnCoachDepthD2 = findViewById(R.id.btn_coach_depth_d2)
+        btnCoachDepthD3 = findViewById(R.id.btn_coach_depth_d3)
+        btnCoachDepthD4 = findViewById(R.id.btn_coach_depth_d4)
+        textCoachSearchDepthDesc = findViewById(R.id.text_coach_search_depth_desc)
         btnToggleOppChargedMoves = findViewById(R.id.btn_toggle_opp_charged_moves)
         textOppChargedMovesDesc = findViewById(R.id.text_opp_charged_moves_desc)
         btnToggleBattleToasts = findViewById(R.id.btn_toggle_battle_toasts)
@@ -1868,6 +1880,10 @@ class MainActivity : AppCompatActivity() {
         textLeadNeutralWinrate = findViewById(R.id.text_lead_neutral_winrate)
         textLeadLostRecovery = findViewById(R.id.text_lead_lost_recovery)
         textSafeSwapMvp = findViewById(R.id.text_safe_swap_mvp)
+        layoutBattleLogCoachAvgBanner = findViewById(R.id.layout_battle_log_coach_avg_banner)
+        textCoachAvgExecGrade = findViewById(R.id.text_coach_avg_exec_grade)
+        textCoachAvgTiming = findViewById(R.id.text_coach_avg_timing)
+        textCoachAvgSwapReact = findViewById(R.id.text_coach_avg_swap_react)
 
         layoutHapticsChildrenBody = findViewById(R.id.layout_haptics_children_body)
         layoutHapticWarn2fRow = findViewById(R.id.layout_haptic_warn_2f_row)
@@ -2790,6 +2806,38 @@ class MainActivity : AppCompatActivity() {
                 })
             }
         }
+
+        fun selectCoachSearchDepth(targetDepth: Int) {
+            val tier = OverlayService.getEffectiveReplayTierStatic(prefs).lowercase()
+            val maxAllowed = when (tier) {
+                "vip" -> 4
+                "pro", "comp" -> 3
+                else -> 2
+            }
+            if (targetDepth > maxAllowed) {
+                val msg = if (targetDepth >= 4) {
+                    "Unlock D4 Championship 3-Ply Expectiminimax (full charged-move tree + 2-pivot lookahead) with VIP / Coach!"
+                } else {
+                    "Unlock D3 Deep Expectiminimax analysis with Legend Pro (\$3 First-Season Intro / \$6 Season Pass) or VIP / Coach!"
+                }
+                showProAnalyticsGateDialog(
+                    if (targetDepth >= 4) "👑 VIP / Coach Required for D4" else "🏆 Legend Pro Required for D3",
+                    msg
+                )
+                return
+            }
+            prefs.edit()
+                .putInt(OverlayService.PREFS_KEY_COACH_SEARCH_DEPTH, targetDepth)
+                .putLong(OverlayService.PREFS_KEY_USER_SETTINGS_UPDATED_AT, System.currentTimeMillis())
+                .apply()
+            attemptedCoachBackfillIds.clear()
+            updateHudDamageDisplayUi()
+            runOneTimeCoachSchemaV3ReparseAsync(forceTrigger = true)
+            triggerTwoDeviceCloudSync(silent = true)
+        }
+        btnCoachDepthD2.setOnClickListener { selectCoachSearchDepth(2) }
+        btnCoachDepthD3.setOnClickListener { selectCoachSearchDepth(3) }
+        btnCoachDepthD4.setOnClickListener { selectCoachSearchDepth(4) }
 
         btnToggleOppChargedMoves.setOnClickListener {
             val currentEnable4 = prefs.getBoolean(PREFS_KEY_ENABLE_4_CHARGED_MOVES, false)
@@ -6664,15 +6712,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun saveBattleLogs(logs: List<BattleLogEntry>) {
-        // Ensure Main Battle Logs remain compact (timelineEvents stored exclusively in 7-day AI Training Logs)
+        // Retain compacted timelineEvents on newest 300 logs for D2/D3/D4 re-audits & D1 sync
         val isShow6 = isShow6CombatMode()
         val logKey = PREFS_KEY_BATTLE_LOGS
         val delKey = PREFS_KEY_DELETED_LOG_IDS
-        val compact = logs.map { b ->
-            val remappedLg = OverlayService.remapLegacyLeagueForModeStatic(b.league, isShow6)
-            val base = if (remappedLg != b.league) b.copy(league = remappedLg) else b
-            if (base.timelineEvents.isEmpty()) base else base.copy(timelineEvents = emptyList())
-        }.sortedByDescending { it.timestampMs }
+        val compact = logs
+            .sortedByDescending { it.timestampMs }
+            .mapIndexed { idx, b ->
+                val remappedLg = OverlayService.remapLegacyLeagueForModeStatic(b.league, isShow6)
+                val base = if (remappedLg != b.league) b.copy(league = remappedLg) else b
+                when {
+                    base.timelineEvents.isEmpty() -> base
+                    idx < 300 -> base.copy(timelineEvents = OverlayService.compactTimelineEventsForStorageStatic(base.timelineEvents))
+                    else -> base.copy(timelineEvents = emptyList())
+                }
+            }
         val jsonStr = gson.toJson(compact)
         prefs.edit().putString(logKey, jsonStr).apply()
         val delRaw = prefs.getString(delKey, null)
@@ -7466,8 +7520,14 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun runOneTimeCoachSchemaV3ReparseAsync() {
-        if (prefs.getBoolean("coach_audit_schema_v4_reparsed", false)) return
+    private fun runOneTimeCoachSchemaV3ReparseAsync(forceTrigger: Boolean = false) {
+        val effDepth = OverlayService.resolveEffectiveCoachSearchDepthStatic(
+            OverlayService.getEffectiveReplayTierStatic(prefs),
+            prefs.getInt(OverlayService.PREFS_KEY_COACH_SEARCH_DEPTH, 0)
+        )
+        val doneVer = prefs.getInt("coach_audit_schema_reparsed_ver", 0)
+        val doneDepth = prefs.getInt("coach_audit_reparsed_depth", 0)
+        if (!forceTrigger && doneVer >= COACH_AUDIT_SCHEMA_VER_KT && doneDepth == effDepth) return
         lifecycleScope.launch(Dispatchers.IO) {
             try {
                 val allPresetsRaw = prefs.getString(PREFS_KEY_PRESETS, null)
@@ -7496,15 +7556,21 @@ class MainActivity : AppCompatActivity() {
                 }
                 val pendingById = pendingList.associateBy { it.battleId }
                 val traceByBase = mutableMapOf<String, File>()
+                val mp4FilesWithMtime = mutableListOf<Pair<File, Long>>()
                 val replaysDir = File(filesDir, "dvr_replays")
                 if (replaysDir.exists()) {
                     for (f in replaysDir.listFiles() ?: emptyArray()) {
-                        if (f.isFile && f.name.endsWith("_deep_trace.jsonl") && f.length() > 0L) {
-                            traceByBase[f.name.removeSuffix("_deep_trace.jsonl")] = f
+                        if (!f.isFile || f.length() <= 0L) continue
+                        val name = f.name
+                        if (name.endsWith("_deep_trace.jsonl")) {
+                            traceByBase[name.removeSuffix("_deep_trace.jsonl")] = f
+                        } else if (name.endsWith("_video.mp4")) {
+                            mp4FilesWithMtime.add(f to f.lastModified())
                         }
                     }
                 }
                 val logsType = object : TypeToken<List<BattleLogEntry>>() {}.type
+                val nowReparseMs = System.currentTimeMillis()
                 var anyMutated = false
                 for (lKey in listOf(OverlayService.PREFS_KEY_BATTLE_LOGS, OverlayService.PREFS_KEY_SHOW6_BATTLE_LOGS)) {
                     val raw = prefs.getString(lKey, null) ?: continue
@@ -7516,34 +7582,56 @@ class MainActivity : AppCompatActivity() {
                     if (parsed.isEmpty()) continue
                     var listChanged = false
                     val updated = parsed.map { entry ->
-                        if ((entry.coachAudit?.schemaVer ?: 0) >= COACH_AUDIT_SCHEMA_VER_KT) return@map entry
+                        val curVer = entry.coachAudit?.schemaVer ?: 0
+                        val curDepth = entry.coachAudit?.searchDepthUsed ?: 2
+                        if (curVer >= COACH_AUDIT_SCHEMA_VER_KT && curDepth == effDepth) return@map entry
                         val cleanId = entry.id.replace(Regex("[^a-zA-Z0-9_-]"), "")
+                        var traceFile: File? = traceByBase[cleanId]
+                            ?: File(cacheDir, "${cleanId}_deep_trace.jsonl").takeIf { it.exists() && it.length() > 0L }
+                        if (traceFile == null && entry.timestampMs > 0L && mp4FilesWithMtime.isNotEmpty()) {
+                            val cand = mp4FilesWithMtime.minByOrNull { kotlin.math.abs(it.second - entry.timestampMs) }
+                            if (cand != null && kotlin.math.abs(cand.second - entry.timestampMs) <= 120_000L) {
+                                traceFile = traceByBase[cand.first.name.removeSuffix("_video.mp4")]
+                            }
+                        }
                         val evs: List<OverlayService.BattleTimelineEvent> = entry.timelineEvents.takeIf { it.isNotEmpty() }
                             ?: pendingById[entry.id]?.timelineEvents?.takeIf { it.isNotEmpty() }
-                            ?: traceByBase[cleanId]?.let { extractTimelineEventsStreamingFromDvrHeader(it) }
-                            ?: File(cacheDir, "${cleanId}_deep_trace.jsonl").takeIf { it.exists() && it.length() > 0L }
-                                ?.let { extractTimelineEventsStreamingFromDvrHeader(it) }
+                            ?: traceFile?.let { extractTimelineEventsStreamingFromDvrHeader(it) }
                             ?: emptyList()
                         if (evs.isEmpty()) return@map entry
                         val fresh = OverlayService.resolveEntryCoachAuditStatic(
                             entry = entry,
                             myTeamSlots = presetSlotsLookup[entry.presetId],
-                            aiEvents = evs
+                            aiEvents = evs,
+                            targetSearchDepth = effDepth
                         ) ?: return@map entry
                         val manualNotes = entry.coachAudit?.annotations?.filter { it.authorRole != "auto_engine" }.orEmpty()
                         val merged = if (manualNotes.isNotEmpty()) fresh.copy(annotations = manualNotes) else fresh
+                        val compactedEvs = if (entry.timelineEvents.isEmpty()) {
+                            OverlayService.compactTimelineEventsForStorageStatic(evs)
+                        } else {
+                            OverlayService.compactTimelineEventsForStorageStatic(entry.timelineEvents)
+                        }
                         listChanged = true
-                        entry.copy(coachAudit = merged)
+                        entry.copy(coachAudit = merged, timelineEvents = compactedEvs, updatedAt = nowReparseMs)
                     }
                     if (listChanged) {
                         anyMutated = true
-                        val compact = updated.map { b ->
-                            if (b.timelineEvents.isEmpty()) b else b.copy(timelineEvents = emptyList())
-                        }
+                        val compact = updated
+                            .sortedByDescending { it.timestampMs }
+                            .mapIndexed { idx, b ->
+                                if (b.timelineEvents.isEmpty()) b
+                                else if (idx < 300) b.copy(timelineEvents = OverlayService.compactTimelineEventsForStorageStatic(b.timelineEvents))
+                                else b.copy(timelineEvents = emptyList())
+                            }
                         prefs.edit().putString(lKey, gson.toJson(compact)).apply()
                     }
                 }
-                prefs.edit().putBoolean("coach_audit_schema_v4_reparsed", true).apply()
+                prefs.edit()
+                    .putBoolean("coach_audit_schema_v4_reparsed", true)
+                    .putInt("coach_audit_schema_reparsed_ver", COACH_AUDIT_SCHEMA_VER_KT)
+                    .putInt("coach_audit_reparsed_depth", effDepth)
+                    .apply()
                 if (anyMutated) {
                     withContext(Dispatchers.Main) {
                         cachedBattleLogsRawRef = null
@@ -7562,7 +7650,14 @@ class MainActivity : AppCompatActivity() {
         presetSlotsLookup: Map<String, List<OverlayService.TeamMember>>
     ) {
         if (coachBackfillJob?.isActive == true) return
-        val missing = entries.filter { (it.coachAudit?.schemaVer ?: 0) < COACH_AUDIT_SCHEMA_VER_KT && it.id !in attemptedCoachBackfillIds }.take(25)
+        val effDepth = OverlayService.resolveEffectiveCoachSearchDepthStatic(
+            OverlayService.getEffectiveReplayTierStatic(prefs),
+            prefs.getInt(OverlayService.PREFS_KEY_COACH_SEARCH_DEPTH, 0)
+        )
+        val missing = entries.filter {
+            ((it.coachAudit?.schemaVer ?: 0) < COACH_AUDIT_SCHEMA_VER_KT || (it.coachAudit?.searchDepthUsed ?: 2) != effDepth) &&
+                it.id !in attemptedCoachBackfillIds
+        }.take(60)
         val nowMs = System.currentTimeMillis()
         val needsMetaRefresh = (nowMs - lastCoachMetaScanMs) > 3000L
         if (missing.isEmpty() && !needsMetaRefresh) return
@@ -7601,7 +7696,7 @@ class MainActivity : AppCompatActivity() {
                     .filter { it.battleId !in deletedIdsSnapshot }
                     .associateBy { it.battleId }
 
-                val backfilledMap = mutableMapOf<String, OverlayService.BattleCoachAuditSummary>()
+                val backfilledMap = mutableMapOf<String, Pair<OverlayService.BattleCoachAuditSummary, List<OverlayService.BattleTimelineEvent>>>()
                 for (b in missing) {
                     val cleanId = b.id.replace(Regex("[^a-zA-Z0-9_-]"), "")
                     val pendingEvents = pendingById[b.id]?.timelineEvents
@@ -7626,11 +7721,13 @@ class MainActivity : AppCompatActivity() {
                     val audit = OverlayService.resolveEntryCoachAuditStatic(
                         entry = b,
                         myTeamSlots = presetSlotsLookup[b.presetId],
-                        aiEvents = traceEvs
+                        aiEvents = traceEvs,
+                        targetSearchDepth = effDepth
                     )
                     if (audit != null) {
                         val manualNotes = b.coachAudit?.annotations?.filter { it.authorRole != "auto_engine" }.orEmpty()
-                        backfilledMap[b.id] = if (manualNotes.isNotEmpty()) audit.copy(annotations = manualNotes) else audit
+                        val merged = if (manualNotes.isNotEmpty()) audit.copy(annotations = manualNotes) else audit
+                        backfilledMap[b.id] = merged to OverlayService.compactTimelineEventsForStorageStatic(traceEvs)
                     }
                 }
 
@@ -7638,9 +7735,16 @@ class MainActivity : AppCompatActivity() {
                 val nextMp4Ids = mp4Ids.toSet()
                 withContext(Dispatchers.Main) {
                     if (backfilledMap.isNotEmpty()) {
+                        val bumpMs = System.currentTimeMillis()
                         val updatedLogs = loadBattleLogs().map { log ->
-                            val a = backfilledMap[log.id]
-                            if (a != null && (log.coachAudit?.schemaVer ?: 0) < COACH_AUDIT_SCHEMA_VER_KT) log.copy(coachAudit = a) else log
+                            val hit = backfilledMap[log.id]
+                            if (hit != null && ((log.coachAudit?.schemaVer ?: 0) < COACH_AUDIT_SCHEMA_VER_KT || (log.coachAudit?.searchDepthUsed ?: 2) != effDepth)) {
+                                log.copy(
+                                    coachAudit = hit.first,
+                                    timelineEvents = if (log.timelineEvents.isEmpty()) hit.second else log.timelineEvents,
+                                    updatedAt = bumpMs
+                                )
+                            } else log
                         }
                         saveBattleLogs(updatedLogs)
                     }
@@ -10053,6 +10157,16 @@ class MainActivity : AppCompatActivity() {
             isHighlighted = initialTopic == "team_br"
         )
 
+        addSectionCard(
+            title = "5. Coach Grades, Depth (D2–D4) & ⚡ Swap Pills",
+            accentColor = 0xFF38BDF8.toInt(),
+            bodyText =
+                "• 🎓 Execution Grade (0–100, S/A/B/C/D): Grades overall shield, swap, and fast-move timing choices relative to winning EV baselines (S ≥ 91 · A ≥ 81 · B ≥ 70 · C ≥ 58 · D < 58).\n" +
+                "• 🧠 Analysis Depth (D2 / D3 / D4): Controls Expectiminimax lookahead — D2 Standard (Free/Supporter), D3 Deep (Legend Pro: full charged moves + 28T rollout), D4 Ultra Championship (VIP: 3-ply lookahead + 6 opp scenarios).\n" +
+                "• ⚡ Swap Reaction Pill (Sw / Ch / St): Sw = instant counter-swaps (+avg post-lock turns T wasted after fast-move lock); Ch = intentional chip/charge before pivoting (+XF extra fasts thrown); St = stayed in matchup.",
+            isHighlighted = initialTopic == "coach"
+        )
+
         val dialog = AlertDialog.Builder(this)
             .setTitle("📖 Help & Metric Guide (v3.10)")
             .setView(scroll)
@@ -10408,6 +10522,36 @@ class MainActivity : AppCompatActivity() {
                 textSafeSwapMvp.text = "—"
                 textSafeSwapMvp.setTextColor(0xFF94A3B8.toInt())
             }
+            if (::layoutBattleLogCoachAvgBanner.isInitialized) {
+                val aggCoach = OverlayService.computeAggregateCoachMetricsStatic(filtered)
+                if (aggCoach.auditedBattles > 0) {
+                    layoutBattleLogCoachAvgBanner.visibility = android.view.View.VISIBLE
+                    textCoachAvgExecGrade.text = "${aggCoach.avgCoachGrade} (${aggCoach.avgCoachScore} · n=${aggCoach.auditedBattles})"
+                    textCoachAvgExecGrade.setTextColor(
+                        when (aggCoach.avgCoachGrade) {
+                            "S", "A" -> 0xFF34D399.toInt()
+                            "B" -> 0xFF38BDF8.toInt()
+                            "C" -> 0xFFFBBF24.toInt()
+                            else -> 0xFFFB7185.toInt()
+                        }
+                    )
+                    textCoachAvgTiming.text = if (aggCoach.avgTimingGrade != "N/A") {
+                        "${aggCoach.avgTimingGrade} (${aggCoach.avgTimingPct}% · -${aggCoach.leakedTurnsPerBattle}T/g)"
+                    } else "—"
+                    textCoachAvgTiming.setTextColor(
+                        when (aggCoach.avgTimingGrade) {
+                            "S", "A" -> 0xFF34D399.toInt()
+                            "B" -> 0xFF38BDF8.toInt()
+                            "C" -> 0xFFFBBF24.toInt()
+                            "D" -> 0xFFFB7185.toInt()
+                            else -> 0xFF94A3B8.toInt()
+                        }
+                    )
+                    textCoachAvgSwapReact.text = aggCoach.swapPill
+                } else {
+                    layoutBattleLogCoachAvgBanner.visibility = android.view.View.GONE
+                }
+            }
         }
 
         val activeTheme = getActiveAppTheme()
@@ -10721,8 +10865,14 @@ class MainActivity : AppCompatActivity() {
                         }
                         hdrRow.addView(TextView(this).apply {
                             val flipStr = if (rep.estimatedWinsSwungByLeaks > 0) " • 🔥 ${rep.estimatedWinsSwungByLeaks} Flip" else ""
-                            val reactTag = if (rep.trueOppSwapsCount > 0) " • ⚡ ${rep.counterSwapCount}/${rep.trueOppSwapsCount} React" else ""
-                            text = "🎓 Set #$setNumForDay (${rep.recordLabel}) • Grade ${rep.setGrade} (${rep.setScore}) • ⏱️ ${rep.timingGrade} (${rep.timingAccuracyPct}%)$reactTag$flipStr$spanTag"
+                            val compactReact = OverlayService.formatCompactSwapReactionPillStatic(
+                                counterSwaps = rep.counterSwapCount,
+                                avgPostLockTurns = rep.avgSwapPostLockTurns,
+                                chipPivots = rep.chipPivotCount,
+                                stayedIn = rep.stayedInCount
+                            )
+                            val reactTag = if (compactReact.isNotEmpty()) " • $compactReact" else ""
+                            text = "🎓 Set #$setNumForDay (${rep.recordLabel}) • Grade ${rep.setGrade} (${rep.setScore}) • 🧠 D${rep.simDepth} • ⏱️ ${rep.timingGrade} (${rep.timingAccuracyPct}%)$reactTag$flipStr$spanTag"
                             setTextColor(0xFFFDE68A.toInt())
                             textSize = 10.5f
                             setTypeface(typeface, android.graphics.Typeface.BOLD)
@@ -10965,7 +11115,7 @@ class MainActivity : AppCompatActivity() {
                                     " (avg ${r}s$l)"
                                 } ?: ""
                                 setCard.addView(TextView(this).apply {
-                                    text = "⚡ Swap Reaction: ${rep.counterSwapCount}/${rep.trueOppSwapsCount} Instant Counter$reactAvgStr · ${rep.chipPivotCount} Chip/Charge Pivot"
+                                    text = "⚡ Swap Reaction (${rep.trueOppSwapsCount} Opp Voluntary): ${rep.counterSwapCount} Sw · ${rep.chipPivotCount} Ch · ${rep.stayedInCount} St$reactAvgStr\n   (Sw = instant counter + post-lock turns · Ch = chip/charge pivot · St = stayed in)"
                                     textSize = 9.5f
                                     setTextColor(0xFF7DD3FC.toInt())
                                     setTypeface(typeface, android.graphics.Typeface.BOLD)
@@ -12595,6 +12745,119 @@ class MainActivity : AppCompatActivity() {
         container.addView(teamCard)
 
         // =====================================================================
+        // CARD 3B: SET COACH GRADE TREND (0–100, S/A/B/C/D)
+        // =====================================================================
+        val setGradeCard = makeCard()
+        val setGradePts: List<SetCoachTrendPointKt> = report.setGradeSeries
+        val setGradeAvg = if (setGradePts.isNotEmpty()) {
+            val avgS = (setGradePts.sumOf { it.setScore }.toDouble() / setGradePts.size).roundToInt()
+            val avgG = when {
+                avgS >= 91 -> "S"
+                avgS >= 81 -> "A"
+                avgS >= 70 -> "B"
+                avgS >= 58 -> "C"
+                else -> "D"
+            }
+            "Avg $avgG ($avgS) · ${setGradePts.size} sets"
+        } else "No set telemetry"
+        setGradeCard.addView(TextView(this).apply {
+            text = "🎓 Set Coach Grade Trend (0–100, S/A/B/C/D) · $setGradeAvg"
+            setTextColor(theme.primaryTextColor)
+            textSize = 12.5f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        })
+        if (setGradePts.isEmpty()) {
+            setGradeCard.addView(TextView(this).apply {
+                text = "Log at least one 2+ battle audited set with timeline telemetry to plot Set Coach Grades."
+                setTextColor(theme.secondaryTextColor)
+                textSize = 10f
+                setPadding(0, (4 * density).toInt(), 0, 0)
+            })
+        } else {
+            val gradeChartView = object : android.view.View(this) {
+                private val linePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    color = infoCol
+                    strokeWidth = 2.2f * density
+                    style = android.graphics.Paint.Style.STROKE
+                }
+                private val guidePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    strokeWidth = 1f * density
+                    style = android.graphics.Paint.Style.STROKE
+                }
+                private val dotPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    style = android.graphics.Paint.Style.FILL
+                }
+                private val txtPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    textSize = 8.5f * density
+                }
+                override fun onDraw(canvas: android.graphics.Canvas) {
+                    super.onDraw(canvas)
+                    val w = width.toFloat().coerceAtLeast(100f)
+                    val h = height.toFloat().coerceAtLeast(80f)
+                    val pL = 32f * density
+                    val pR = 12f * density
+                    val pT = 12f * density
+                    val pB = 18f * density
+                    val pw = (w - pL - pR).coerceAtLeast(20f)
+                    val ph = (h - pT - pB).coerceAtLeast(20f)
+                    fun yForScore(sc: Int): Float {
+                        val c = sc.coerceIn(40, 100)
+                        return pT + ph - ((c - 40) / 60f) * ph
+                    }
+                    fun colForGrade(g: String): Int = when (g) {
+                        "S" -> posCol
+                        "A" -> infoCol
+                        "B" -> warnCol
+                        "C" -> if (isLight) 0xFFEA580C.toInt() else 0xFFFB923C.toInt()
+                        else -> negCol
+                    }
+                    val guides = listOf(91 to "S", 81 to "A", 70 to "B", 58 to "C")
+                    for ((gVal, gLbl) in guides) {
+                        val gy = yForScore(gVal)
+                        guidePaint.color = withAlpha(colForGrade(gLbl), 95)
+                        canvas.drawLine(pL, gy, w - pR, gy, guidePaint)
+                        txtPaint.color = colForGrade(gLbl)
+                        canvas.drawText(gLbl, 4f * density, gy + 3f * density, txtPaint)
+                    }
+                    val n = setGradePts.size
+                    val coords: List<Pair<Float, Float>> = setGradePts.mapIndexed { idx, pt ->
+                        val cx = if (n <= 1) pL + pw / 2f else pL + (idx.toFloat() / (n - 1)) * pw
+                        cx to yForScore(pt.setScore)
+                    }
+                    for (i in 0 until coords.size - 1) {
+                        canvas.drawLine(coords[i].first, coords[i].second, coords[i + 1].first, coords[i + 1].second, linePaint)
+                    }
+                    for ((idx, pt) in setGradePts.withIndex()) {
+                        val (cx, cy) = coords[idx]
+                        dotPaint.color = colForGrade(pt.setGrade)
+                        canvas.drawCircle(cx, cy, 4.2f * density, dotPaint)
+                    }
+                }
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    (130 * density).toInt()
+                ).apply { topMargin = (6 * density).toInt() }
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = 8f * density
+                    setColor(theme.innerCardColor)
+                }
+            }
+            setGradeCard.addView(gradeChartView)
+            val recentSummary = setGradePts.takeLast(5).joinToString(" · ") { p ->
+                val eloStr = p.eloAfter?.let { " ELO $it" } ?: ""
+                "S#${p.setNumberInDay}(${p.recordLabel}): ${p.setGrade}(${p.setScore})$eloStr"
+            }
+            setGradeCard.addView(TextView(this).apply {
+                text = "Recent Sets: $recentSummary"
+                setTextColor(theme.secondaryTextColor)
+                textSize = 9.5f
+                setPadding(0, (4 * density).toInt(), 0, 0)
+            })
+        }
+        container.addView(setGradeCard)
+
+        // =====================================================================
         // CARD 4: SET FATIGUE, TIME-OF-DAY HEATMAP & TILT DETECTOR (PRO/VIP)
         // =====================================================================
         val tiltCard = makeCard()
@@ -12662,8 +12925,9 @@ class MainActivity : AppCompatActivity() {
                 val wae = sb.avgWaePct?.let { "${if (it >= 0) "+" else ""}$it% WAE" } ?: "—"
                 val bmf = sb.avgBmfPct?.let { "${it}% BMF" } ?: "—"
                 val low = if (sb.lowSample && sb.battlesCount > 0) " · low n" else ""
+                val cGrade = if (sb.avgSetScore != null && sb.avgSetGrade != "N/A") " · Grade ${sb.avgSetGrade} (${sb.avgSetScore})" else ""
                 tiltCard.addView(TextView(this).apply {
-                    text = "${sb.label} (n=${sb.battlesCount}): $wr · $wae · $bmf$low"
+                    text = "${sb.label} (n=${sb.battlesCount}): $wr · $wae · $bmf$cGrade$low"
                     setTextColor(if (sb.lowSample) theme.secondaryTextColor else theme.primaryTextColor)
                     textSize = 10f
                 })
@@ -14063,7 +14327,40 @@ class MainActivity : AppCompatActivity() {
                         ).apply {
                             bottomMargin = (6 * density).toInt()
                         }
+                        val (bCoachScore, bCoachGrade) = computeSingleBattleCoachScoreKt(
+                            currentDialogEntry.result.equals("WIN", ignoreCase = true),
+                            resolvedCoachAudit
+                        )
+                        val aggAllCoach = OverlayService.computeAggregateCoachMetricsStatic(loadBattleLogs())
+                        val vsAvgStr = if (aggAllCoach.auditedBattles > 0) {
+                            val dAvg = bCoachScore - aggAllCoach.avgCoachScore
+                            val sSign = if (dAvg >= 0) "+$dAvg" else "$dAvg"
+                            " ($sSign vs ${aggAllCoach.avgCoachScore} Avg)"
+                        } else ""
+                        val srSummary = resolvedCoachAudit.swapReaction
+                        val battleSwapShort = if (srSummary.trueOppSwaps > 0) {
+                            " · " + OverlayService.formatCompactSwapReactionPillStatic(
+                                srSummary.instantCounterCount,
+                                srSummary.avgPostLockTurns,
+                                srSummary.chipOrChargePivotCount,
+                                srSummary.stayedInCount
+                            )
+                        } else ""
                         val mt = resolvedCoachAudit.moveTiming
+                        addView(TextView(this@MainActivity).apply {
+                            text = "🎓 Exec $bCoachGrade ($bCoachScore)$vsAvgStr · 🧠 D${resolvedCoachAudit.searchDepthUsed} · ⏱️ ${if (dialogVis.showTimingGrade && mt.eligibleCount > 0) "${mt.grade} (${mt.optimalOrTacticalPct}%)" else "—"}$battleSwapShort"
+                            setTextColor(
+                                when (bCoachGrade) {
+                                    "S", "A" -> 0xFF34D399.toInt()
+                                    "B" -> 0xFF38BDF8.toInt()
+                                    "C" -> 0xFFFBBF24.toInt()
+                                    else -> 0xFFFB7185.toInt()
+                                }
+                            )
+                            textSize = 10.5f
+                            setTypeface(typeface, android.graphics.Typeface.BOLD)
+                            setPadding(0, 0, 0, (2 * density).toInt())
+                        })
                         val mtLine = if (mt.eligibleCount > 0) {
                             if (dialogVis.showTimingGrade) {
                                 "⏱️ Move Timing: ${mt.grade} (${mt.optimalOrTacticalPct}% • ${mt.optimalCount} Opt, ${mt.tacticalOverrideCount} Tact, -${mt.avoidableTurnsLeaked}T Leaked / +${mt.freeTurnsDenied}T Denied)"
@@ -14082,10 +14379,11 @@ class MainActivity : AppCompatActivity() {
                         if (resolvedCoachAudit.swapReaction.trueOppSwaps > 0) {
                             val sr = resolvedCoachAudit.swapReaction
                             val evNotes = sr.events.joinToString(" · ") { ev ->
+                                val xfTag = if (ev.extraFastMoves != null && ev.extraFastMoves > 0) " · +${ev.extraFastMoves}F" else ""
                                 val actLbl = when (ev.classification) {
-                                    "INSTANT_COUNTER" -> "Counter → ${ev.userPokemonIn ?: "Swap"} in ${ev.reactionSec ?: "?"}s" + (ev.postLockTurns?.let { " (+${it}T post-lock)" } ?: "")
-                                    "CHIP_OR_CHARGE_PIVOT" -> "Chip/Charge → ${ev.userPokemonIn ?: "Pivot"} in ${ev.reactionSec ?: "?"}s"
-                                    else -> "Stayed In"
+                                    "INSTANT_COUNTER" -> "Sw Counter → ${ev.userPokemonIn ?: "Swap"} in ${ev.reactionSec ?: "?"}s" + (ev.postLockTurns?.let { " (+${it}T)" } ?: "") + xfTag
+                                    "CHIP_OR_CHARGE_PIVOT" -> "Ch Pivot → ${ev.userPokemonIn ?: "Pivot"} in ${ev.reactionSec ?: "?"}s$xfTag"
+                                    else -> "St Stayed In"
                                 }
                                 "@${ev.oppSwapSec.roundToInt()}s opp → ${ev.oppPokemonIn}: $actLbl"
                             }
@@ -15492,7 +15790,11 @@ class MainActivity : AppCompatActivity() {
                                 ?: currentDialogEntry.timelineEvents.takeIf { it.isNotEmpty() }
                                 ?: parsedBundle?.traceSummaryEvents?.takeIf { it.isNotEmpty() }
                                 ?: synthesizeFallbackEventsFromFrames(parsedBundle?.traceFrames.orEmpty())
-                            ioAudit = OverlayService.resolveEntryCoachAuditStatic(currentDialogEntry, teamMembers, evs)
+                            val effDialogDepth = OverlayService.resolveEffectiveCoachSearchDepthStatic(
+                                OverlayService.getEffectiveReplayTierStatic(prefs),
+                                prefs.getInt(OverlayService.PREFS_KEY_COACH_SEARCH_DEPTH, 0)
+                            )
+                            ioAudit = OverlayService.resolveEntryCoachAuditStatic(currentDialogEntry, teamMembers, evs, targetSearchDepth = effDialogDepth)
                         }
                         withContext(Dispatchers.Main) {
                             if (!replayDialogAlive) return@withContext
@@ -16135,6 +16437,33 @@ class MainActivity : AppCompatActivity() {
                     ecLiveOn -> "Active on Live HUD only: 2px energy-bar cursor + live leak-wave scroll"
                     ecReplayOn -> "Active on Replays only: 2px energy-bar cursor + live leak-wave scroll"
                     else -> "Default OFF: 2px energy-bar playhead & live leak-wave conveyor"
+                }
+            }
+        }
+        if (::btnCoachDepthD2.isInitialized && ::btnCoachDepthD3.isInitialized && ::btnCoachDepthD4.isInitialized) {
+            val tier = OverlayService.getEffectiveReplayTierStatic(prefs).lowercase()
+            val maxAllowed = when (tier) {
+                "vip" -> 4
+                "pro", "comp" -> 3
+                else -> 2
+            }
+            val requested = prefs.getInt(OverlayService.PREFS_KEY_COACH_SEARCH_DEPTH, 0)
+            val effDepth = OverlayService.resolveEffectiveCoachSearchDepthStatic(tier, requested)
+            styleTierBtn(btnCoachDepthD2, effDepth == 2)
+            styleTierBtn(btnCoachDepthD3, effDepth == 3)
+            styleTierBtn(btnCoachDepthD4, effDepth == 4)
+            btnCoachDepthD2.alpha = 1.0f
+            btnCoachDepthD3.alpha = if (maxAllowed >= 3) 1.0f else 0.45f
+            btnCoachDepthD4.alpha = if (maxAllowed >= 4) 1.0f else 0.45f
+            if (::textCoachSearchDepthDesc.isInitialized) {
+                textCoachSearchDepthDesc.text = when (effDepth) {
+                    4 -> "Active: D4 Ultra (3-ply Championship lookahead, 6 scenarios)"
+                    3 -> "Active: D3 Deep (full charged moves & 28T rollout)" + if (maxAllowed < 4) " · D4 🔒 VIP" else ""
+                    else -> "Active: D2 Standard (fast 2-ply lookahead)" + when {
+                        maxAllowed >= 4 -> " · Pro D3 & VIP D4 unlocked"
+                        maxAllowed >= 3 -> " · Pro D3 unlocked / D4 🔒 VIP"
+                        else -> " · D3 🔒 Pro / D4 🔒 VIP"
+                    }
                 }
             }
         }

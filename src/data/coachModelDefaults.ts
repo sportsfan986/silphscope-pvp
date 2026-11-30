@@ -50,8 +50,8 @@ export interface CoachTacticalThresholds {
   abbBaitMinBr: number;
   abcLeadStayMinBr: number;
   abcSoftLoseMinBr: number;
-  duoLeadStayMinBr: number;
-  duoSoftLoseMinBr: number;
+  duoLeadStayMinBr?: number;
+  duoSoftLoseMinBr?: number;
   shieldLethalMarginPct: number;
   counterSwapGainThreshold: number;
 }
@@ -96,93 +96,69 @@ export interface CoachModelPack {
 /* TRAINER_MODEL_START */
 export const BUNDLED_COACH_MODEL_DEFAULTS: CoachModelPack = {
   "modelSchemaVersion": 1,
-  "modelId": "coach_v1_20261129_248b",
-  "trainedAt": "2026-11-29T13:18:57.177Z",
-  "battlesUsed": 248,
-  "backlineBattlesUsed": 620,
-  "samplesUsed": 4488,
-  "promotion": {
-    "eligible": true,
-    "brierImprovement": 0.0108,
-    "eceImprovement": 0.0384,
-    "reason": "CV Brier improved by +0.0108 (0.226 -> 0.2152)"
-  },
-  "cvMetrics": {
-    "legacy": {
-      "brierScore": 0.226,
-      "logLoss": 0.6457,
-      "ece": 0.0837,
-      "accuracyPct": 63.5
-    },
-    "trained": {
-      "brierScore": 0.2152,
-      "logLoss": 0.6206,
-      "ece": 0.0453,
-      "accuracyPct": 65.6
-    }
-  },
+  "modelId": "coach_v1_20261130_272b",
+  "trainedAt": "2026-11-30T10:12:58.979Z",
+  "battlesUsed": 272,
+  "backlineBattlesUsed": 644,
+  "samplesUsed": 4920,
   "winProbWeights": {
     "bias": 0,
     "activeBr": 0.1,
-    "activeHp": 0.5209,
-    "activeEnergyReady": 0.4344,
-    "shieldLead": 0.2665,
-    "shieldMid": 0.3692,
-    "shieldEnd": 0.6363,
-    "aliveDiff": 0.8908,
-    "totalHpDiff": 0.622,
+    "activeHp": 0.5214,
+    "activeEnergyReady": 0.4355,
+    "shieldLead": 0.2579,
+    "shieldMid": 0.3882,
+    "shieldEnd": 0.6429,
+    "aliveDiff": 0.8847,
+    "totalHpDiff": 0.6613,
     "backlineAlign": 0.15,
-    "swapLock": 0.3303,
-    "buffStageNet": 0.4974,
-    "koRace": 0.3673,
-    "benchBankedEnergy": 0.1804,
-    "switchAdvantage": 0.1302
+    "swapLock": 0.3391,
+    "buffStageNet": 0.5094,
+    "koRace": 0.3666,
+    "benchBankedEnergy": 0.2038,
+    "switchAdvantage": 0.1427
   },
   "leagueCalibration": {
     "GREAT LEAGUE": {
-      "scale": 0.762,
+      "scale": 0.752,
       "bias": 0,
       "battles": 53
     },
     "ULTRA LEAGUE": {
-      "scale": 0.957,
+      "scale": 0.95,
       "bias": 0,
       "battles": 134
     },
     "MASTER LEAGUE": {
-      "scale": 1.044,
+      "scale": 1.048,
       "bias": 0,
-      "battles": 58
+      "battles": 82
     }
   },
   "oppShieldPolicy": {
-    "sampleCount": 1099,
-    "shieldRatePct": 39.5,
-    "bias": -1.2207,
+    "sampleCount": 1186,
+    "shieldRatePct": 40.1,
+    "bias": -1.2181,
     "weights": {
-      "dmgFracOfHp": 0.475,
-      "rawDmgFrac": 0.3531,
-      "isLethal": 0.775,
-      "has2Shields": 0.2827,
-      "isBaitMove": -0.4527,
-      "oppEnergyReady": 0.2784
+      "dmgFracOfHp": 0.478,
+      "rawDmgFrac": 0.368,
+      "isLethal": 0.7794,
+      "has2Shields": 0.3036,
+      "isBaitMove": -0.4808,
+      "oppEnergyReady": 0.2567
     }
   },
   "oppStrategyProfile": {
-    "baitRateWithShields": 0.718,
+    "baitRateWithShields": 0.7,
     "nukeRateNoShields": 0.35,
-    "counterSwapBrDropMedian": 105,
-    "minimaxRationalityAlpha": 0.65,
-    "oppCatchAttemptRate": 0.089,
-    "oppOptimalTimingRate": 0.92
+    "counterSwapBrDropMedian": 111,
+    "minimaxRationalityAlpha": 0.65
   },
   "tacticalCoach": {
     "abbLeadStayMinBr": 560,
     "abbBaitMinBr": 465,
     "abcLeadStayMinBr": 550,
     "abcSoftLoseMinBr": 475,
-    "duoLeadStayMinBr": 540,
-    "duoSoftLoseMinBr": 480,
     "shieldLethalMarginPct": 5,
     "counterSwapGainThreshold": 45
   },
@@ -1084,54 +1060,54 @@ export const BUNDLED_COACH_MODEL_DEFAULTS: CoachModelPack = {
         "zacian (crowned sword)": [
           {
             "sp": "Palkia (Origin)",
-            "w": 0.293,
-            "n": 21
+            "w": 0.29,
+            "n": 22
+          },
+          {
+            "sp": "Kyogre",
+            "w": 0.097,
+            "n": 7
           },
           {
             "sp": "Kyurem (White)",
-            "w": 0.102,
+            "w": 0.097,
             "n": 7
           },
           {
             "sp": "Necrozma (Dawn Wings)",
-            "w": 0.088,
-            "n": 6
-          },
-          {
-            "sp": "Kyogre",
-            "w": 0.088,
+            "w": 0.084,
             "n": 6
           },
           {
             "sp": "Kyurem (Black)",
-            "w": 0.088,
+            "w": 0.084,
             "n": 6
           }
         ],
         "palkia (origin)": [
           {
             "sp": "Zacian (Crowned Sword)",
-            "w": 0.268,
+            "w": 0.241,
             "n": 9
           },
           {
             "sp": "Ho-Oh",
-            "w": 0.183,
+            "w": 0.165,
             "n": 6
           },
           {
             "sp": "Metagross",
-            "w": 0.127,
+            "w": 0.114,
             "n": 4
           },
           {
             "sp": "Kyurem (White)",
-            "w": 0.099,
+            "w": 0.089,
             "n": 3
           },
           {
             "sp": "Ursaluna",
-            "w": 0.07,
+            "w": 0.063,
             "n": 2
           }
         ],
@@ -1154,6 +1130,33 @@ export const BUNDLED_COACH_MODEL_DEFAULTS: CoachModelPack = {
           {
             "sp": "Lugia",
             "w": 0.088,
+            "n": 2
+          }
+        ],
+        "keldeo (resolute)": [
+          {
+            "sp": "Zacian (Crowned Sword)",
+            "w": 0.2,
+            "n": 4
+          },
+          {
+            "sp": "Xerneas",
+            "w": 0.111,
+            "n": 2
+          },
+          {
+            "sp": "Palkia (Origin)",
+            "w": 0.111,
+            "n": 2
+          },
+          {
+            "sp": "Reshiram",
+            "w": 0.111,
+            "n": 2
+          },
+          {
+            "sp": "Lugia",
+            "w": 0.111,
             "n": 2
           }
         ],
@@ -1206,6 +1209,23 @@ export const BUNDLED_COACH_MODEL_DEFAULTS: CoachModelPack = {
             "n": 2
           }
         ],
+        "shadow mewtwo": [
+          {
+            "sp": "Ho-Oh",
+            "w": 0.171,
+            "n": 3
+          },
+          {
+            "sp": "Kyurem (Black)",
+            "w": 0.122,
+            "n": 2
+          },
+          {
+            "sp": "Kyurem (White)",
+            "w": 0.122,
+            "n": 2
+          }
+        ],
         "lunala": [
           {
             "sp": "Palkia (Origin)",
@@ -1233,26 +1253,19 @@ export const BUNDLED_COACH_MODEL_DEFAULTS: CoachModelPack = {
             "n": 2
           }
         ],
-        "shadow mewtwo": [
-          {
-            "sp": "Kyurem (Black)",
-            "w": 0.135,
-            "n": 2
-          },
-          {
-            "sp": "Ho-Oh",
-            "w": 0.135,
-            "n": 2
-          }
-        ],
-        "keldeo (resolute)": [
+        "zekrom": [
           {
             "sp": "Zacian (Crowned Sword)",
-            "w": 0.243,
-            "n": 4
+            "w": 0.189,
+            "n": 3
           },
           {
-            "sp": "Xerneas",
+            "sp": "Kyurem (White)",
+            "w": 0.135,
+            "n": 2
+          },
+          {
+            "sp": "Lunala",
             "w": 0.135,
             "n": 2
           },
@@ -1262,7 +1275,7 @@ export const BUNDLED_COACH_MODEL_DEFAULTS: CoachModelPack = {
             "n": 2
           },
           {
-            "sp": "Lugia",
+            "sp": "Metagross",
             "w": 0.135,
             "n": 2
           }
@@ -1289,32 +1302,59 @@ export const BUNDLED_COACH_MODEL_DEFAULTS: CoachModelPack = {
             "n": 2
           }
         ],
-        "zekrom": [
-          {
-            "sp": "Zacian (Crowned Sword)",
-            "w": 0.241,
-            "n": 3
-          },
-          {
-            "sp": "Kyurem (White)",
-            "w": 0.172,
-            "n": 2
-          }
-        ],
         "kyogre": [
           {
             "sp": "Zacian (Crowned Sword)",
-            "w": 0.259,
+            "w": 0.226,
             "n": 3
           },
           {
             "sp": "Kyurem (White)",
-            "w": 0.185,
+            "w": 0.161,
             "n": 2
           },
           {
             "sp": "Xerneas",
-            "w": 0.185,
+            "w": 0.161,
+            "n": 2
+          },
+          {
+            "sp": "Dialga (Origin)",
+            "w": 0.161,
+            "n": 2
+          }
+        ],
+        "shadow garchomp": [
+          {
+            "sp": "Rhyperior",
+            "w": 0.2,
+            "n": 2
+          },
+          {
+            "sp": "Lunala",
+            "w": 0.2,
+            "n": 2
+          },
+          {
+            "sp": "Palkia (Origin)",
+            "w": 0.2,
+            "n": 2
+          }
+        ],
+        "ursaluna": [
+          {
+            "sp": "Kyogre",
+            "w": 0.28,
+            "n": 3
+          },
+          {
+            "sp": "Metagross",
+            "w": 0.2,
+            "n": 2
+          },
+          {
+            "sp": "Palkia (Origin)",
+            "w": 0.2,
             "n": 2
           }
         ],
@@ -1330,21 +1370,9 @@ export const BUNDLED_COACH_MODEL_DEFAULTS: CoachModelPack = {
             "n": 2
           }
         ],
-        "shadow garchomp": [
+        "reshiram": [
           {
-            "sp": "Lunala",
-            "w": 0.238,
-            "n": 2
-          }
-        ],
-        "ursaluna": [
-          {
-            "sp": "Metagross",
-            "w": 0.238,
-            "n": 2
-          },
-          {
-            "sp": "Kyogre",
+            "sp": "Palkia (Origin)",
             "w": 0.238,
             "n": 2
           }
@@ -1361,17 +1389,17 @@ export const BUNDLED_COACH_MODEL_DEFAULTS: CoachModelPack = {
             "n": 2
           }
         ],
-        "reshiram": [
-          {
-            "sp": "Palkia (Origin)",
-            "w": 0.294,
-            "n": 2
-          }
-        ],
         "kyurem (black)": [
           {
             "sp": "Ho-Oh",
-            "w": 0.333,
+            "w": 0.263,
+            "n": 2
+          }
+        ],
+        "landorus (therian)": [
+          {
+            "sp": "Zacian (Crowned Sword)",
+            "w": 0.294,
             "n": 2
           }
         ],
@@ -1429,71 +1457,23 @@ export const BUNDLED_COACH_MODEL_DEFAULTS: CoachModelPack = {
             "w": 0.333,
             "n": 1
           }
-        ],
-        "shadow ho-oh": [
-          {
-            "sp": "Shadow Metagross",
-            "w": 0.333,
-            "n": 1
-          },
-          {
-            "sp": "Shadow Raikou",
-            "w": 0.333,
-            "n": 1
-          }
-        ],
-        "yveltal": [
-          {
-            "sp": "Zygarde",
-            "w": 0.333,
-            "n": 1
-          },
-          {
-            "sp": "Palkia (Origin)",
-            "w": 0.333,
-            "n": 1
-          }
-        ],
-        "shadow giratina (altered)": [
-          {
-            "sp": "Zacian (Crowned Sword)",
-            "w": 0.333,
-            "n": 1
-          },
-          {
-            "sp": "Palkia (Origin)",
-            "w": 0.333,
-            "n": 1
-          }
-        ],
-        "necrozma (dawn wings)": [
-          {
-            "sp": "Zamazenta (Crowned)",
-            "w": 0.333,
-            "n": 1
-          },
-          {
-            "sp": "Keldeo (Resolute)",
-            "w": 0.333,
-            "n": 1
-          }
         ]
       },
       "byPair": {
         "zacian (crowned sword)|palkia (origin)": [
           {
             "sp": "Kyurem (Black)",
-            "w": 0.203,
+            "w": 0.187,
             "n": 2
           },
           {
             "sp": "Ho-Oh",
-            "w": 0.119,
+            "w": 0.109,
             "n": 1
           },
           {
             "sp": "Metagross",
-            "w": 0.119,
+            "w": 0.109,
             "n": 1
           }
         ],
@@ -1584,6 +1564,23 @@ export const BUNDLED_COACH_MODEL_DEFAULTS: CoachModelPack = {
             "n": 2
           }
         ],
+        "shadow mewtwo|ho-oh": [
+          {
+            "sp": "Kyogre",
+            "w": 0.292,
+            "n": 1
+          },
+          {
+            "sp": "Garchomp",
+            "w": 0.292,
+            "n": 1
+          },
+          {
+            "sp": "Kyurem (White)",
+            "w": 0.292,
+            "n": 1
+          }
+        ],
         "dialga (origin)|kyogre": [
           {
             "sp": "Shadow Rhyperior",
@@ -1625,6 +1622,18 @@ export const BUNDLED_COACH_MODEL_DEFAULTS: CoachModelPack = {
             "n": 1
           }
         ],
+        "zacian (crowned sword)|lunala": [
+          {
+            "sp": "Palkia (Origin)",
+            "w": 0.5,
+            "n": 2
+          },
+          {
+            "sp": "Keldeo (Resolute)",
+            "w": 0.292,
+            "n": 1
+          }
+        ],
         "zacian (crowned)|kyurem (white)": [
           {
             "sp": "Mewtwo (Mega Y)",
@@ -1633,18 +1642,6 @@ export const BUNDLED_COACH_MODEL_DEFAULTS: CoachModelPack = {
           },
           {
             "sp": "Palkia (Origin)",
-            "w": 0.368,
-            "n": 1
-          }
-        ],
-        "shadow mewtwo|ho-oh": [
-          {
-            "sp": "Kyogre",
-            "w": 0.368,
-            "n": 1
-          },
-          {
-            "sp": "Garchomp",
             "w": 0.368,
             "n": 1
           }
@@ -1711,6 +1708,18 @@ export const BUNDLED_COACH_MODEL_DEFAULTS: CoachModelPack = {
             "n": 1
           }
         ],
+        "landorus (therian)|zacian (crowned sword)": [
+          {
+            "sp": "Palkia (Origin)",
+            "w": 0.368,
+            "n": 1
+          },
+          {
+            "sp": "Eternatus",
+            "w": 0.368,
+            "n": 1
+          }
+        ],
         "xerneas|kyogre": [
           {
             "sp": "Groudon",
@@ -1753,33 +1762,9 @@ export const BUNDLED_COACH_MODEL_DEFAULTS: CoachModelPack = {
             "w": 0.632,
             "n": 2
           }
-        ],
-        "zekrom|zacian (crowned sword)": [
-          {
-            "sp": "Lunala",
-            "w": 0.368,
-            "n": 1
-          },
-          {
-            "sp": "Kyog",
-            "w": 0.368,
-            "n": 1
-          }
-        ],
-        "xerneas|palkia (origin)": [
-          {
-            "sp": "Kyurem (White)",
-            "w": 0.368,
-            "n": 1
-          },
-          {
-            "sp": "Ho-Oh",
-            "w": 0.368,
-            "n": 1
-          }
         ]
       },
-      "battles": 188
+      "battles": 212
     },
     "LITTLE LEAGUE": {
       "byLead": {

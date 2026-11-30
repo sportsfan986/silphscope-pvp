@@ -2,6 +2,14 @@
 
 ---
 
+## v10.00 (2026-11-30) — Coach Grading v11, Tiered D2/D3/D4 Lookahead Parity, Compact Swap Pills & ELO Set Grade Trends
+
+- **Kotlin 1:1 `D2/D3/D4` Parity, Full History Backfill & OTA Model Sync (`TeamAndMetaEngine.kt`, `battleQuality.ts`, `coachModelDefaults.ts`, `MainActivity.kt`, `d1VaultSync.ts`, `GitHubCloudSync.kt`)**: Fixes Kotlin vs. TypeScript branch divergence (`sharpBranches` `searchDepth` and TS `myTeamSlots`/`oppObservedMoves` team packing), syncs bundled defaults to `coach_v1_20261130_272b` (`272` battles / `4,920` samples), bumps `COACH_AUDIT_SCHEMA_VER` to `11`, retains compacted `timelineEvents` on the newest `300` entries, and triggers version- and depth-aware background backfill across full history with `updatedAt` D1 sync propagation.
+- **Tiered Coach Analysis Depth Selector & Compact `⚡ Sw / Ch / St` Pills (`OverlayService.kt`, `MainActivity.kt`, `activity_main.xml`, `CompanionShell.tsx`, `App.tsx`, `worker.mjs`)**: Adds a tier-gated `🧠 Coach Analysis Depth` selector in Settings synced via `I:coach_search_depth` (`D2 Std` for Free/Supporter, `D3 Deep` default/unlocked for Legend Pro/Comp, `D4 Ultra` 3-ply Championship lookahead default/unlocked for VIP), displays `🧠 D{simDepth}` badges and compact `⚡ XSw(+YT) · XCh · XSt` pills (+ hover/expanded legends and `+XF` extra fasts) across Set Cards, Replay modals, Help Metric Guide, and `/watch/set/:shareId` reels.
+- **Set Coach Grade Trend Chart & 3-Metric Execution Averages (`eloTiltAnalytics.ts`, `EloTiltAnalyticsEngine.kt`, `EloTiltDashboard.tsx`, `MainActivity.kt`, `App.tsx`, `TempoGoldenParityTest.kt`, `EloTiltAnalyticsEngineTest.kt`)**: Adds `setGradeSeries` (`0–100`, `S/A/B/C/D` color-coded plot + ELO correlation `r`) and Fatigue `avgSetScore`/`avgSetGrade` to ELO & Tilt dashboards, adds the 3-column Coach Averages banner (`🎓 Avg Exec Grade`, `⏱️ Avg Timing`, `⚡ Swap Reaction`) to Android/Web Battle Logs + single-battle vs-Avg comparison in Replay modals, and locks all contracts in Parity Vector #21 and ELO Test #11.
+
+---
+
 ## v9.91 (2026-11-30) — GBL Rank 1–20 Season Ramp Tracker & Pre-Battle Card Requirements
 
 - **1:1 GBL Rank 1–20 Progression Engines (`GblRankRampEngine.kt`, `src/data/gblRankRamp.ts`)**: Models all 19 canonical rank transitions (`1→2` through `19→20`) with strict set-boundary promotion and zero win overflow across seasons, an `R18→19: 20W / 25W` special-season toggle, automatic new-season reset to Rank 1, and automatic Rank 20 / ELO unlock transition.

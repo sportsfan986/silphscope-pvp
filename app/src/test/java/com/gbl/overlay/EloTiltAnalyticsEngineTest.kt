@@ -477,4 +477,34 @@ class EloTiltAnalyticsEngineTest {
         assertEquals(14, GblRankRampEngine.parseGblRankFromLobbyTextLines(listOf("RANK 14", "3/5 battles played", "CURRENT SEASON")))
         assertNull(GblRankRampEngine.parseGblRankFromLobbyTextLines(listOf("Azumarill CP 1500", "RANK 1")))
     }
+
+    @Test
+    fun `Set Coach Grade trend series and Fatigue avgSetScore match across sets`() {
+        val base = baseDayMs()
+        val logs = (0 until 5).map { i ->
+            makeLog(
+                id = "sg-$i",
+                ts = base + 50_000L + i * 60_000L,
+                result = if (i < 4) "WIN" else "LOSS",
+                userElo = if (i == 4) 2210 else null,
+                slot = i + 1,
+                groupKey = "day_sg",
+                blunders = if (i == 4) 1 else 0,
+                eligThrows = 4,
+                optThrows = 4
+            )
+        }
+        val report = EloTiltAnalyticsEngine.computeReport(
+            entries = logs,
+            presets = emptyList(),
+            currentUserElo = 2210,
+            membershipTier = "vip"
+        )
+        assertEquals(1, report.setGradeSeries.size)
+        assertEquals("4W-1L", report.setGradeSeries[0].recordLabel)
+        assertEquals(2210, report.setGradeSeries[0].eloAfter)
+        assertTrue(report.setGradeSeries[0].setScore in 70..100)
+        assertEquals(report.setGradeSeries[0].setScore, report.fatigueAndTilt.setBuckets[0].avgSetScore)
+        assertEquals(report.setGradeSeries[0].setGrade, report.fatigueAndTilt.setBuckets[0].avgSetGrade)
+    }
 }

@@ -1837,6 +1837,7 @@ export interface SwapReactionEvent {
   reactionSec?: number | null;
   userFastTurns: number;
   postLockTurns?: number | null;
+  extraFastMoves?: number | null;
   classification: 'INSTANT_COUNTER' | 'CHIP_OR_CHARGE_PIVOT' | 'STAYED_IN';
 }
 
@@ -1852,6 +1853,7 @@ export interface SwapReactionAuditSummary {
 
 export interface BattleCoachAuditSummary {
   schemaVer: number;
+  searchDepthUsed?: number;
   gblSetSlotIndex?: number | null;
   gblSetGroupKey?: string | null;
   moveTiming: MoveTimingAuditSummary;
@@ -2082,7 +2084,60 @@ export function normalizeCoachTimelineEvents(
   return normalized;
 }
 
-export const COACH_AUDIT_SCHEMA_VER = 10;
+export const COACH_AUDIT_SCHEMA_VER = 11;
+
+export function resolveEffectiveCoachSearchDepth(
+  rawTier?: string | null,
+  requestedDepth?: number | null
+): 2 | 3 | 4 {
+  const tier = String(rawTier || 'free').trim().toLowerCase();
+  const maxDepth: 2 | 3 | 4 =
+    tier === 'vip' ? 4 : tier === 'pro' || tier === 'comp' ? 3 : 2;
+  const req = Number(requestedDepth || 0);
+  if (req === 2 || req === 3 || req === 4) {
+    return Math.max(2, Math.min(maxDepth, req)) as 2 | 3 | 4;
+  }
+  return maxDepth;
+}
+
+export function formatCompactSwapReactionPill(
+  counterSwaps?: number | null,
+  avgPostLockTurns?: number | null,
+  chipPivots?: number | null,
+  stayedIn?: number | null
+): string {
+  const sw = Math.max(0, Math.round(Number(counterSwaps) || 0));
+  const ch = Math.max(0, Math.round(Number(chipPivots) || 0));
+  const st = Math.max(0, Math.round(Number(stayedIn) || 0));
+  const parts: string[] = [];
+  if (sw > 0) {
+    const lagVal = avgPostLockTurns != null && Number.isFinite(Number(avgPostLockTurns))
+      ? Number(avgPostLockTurns)
+      : 0;
+    const lagStr = Math.abs(lagVal - Math.round(lagVal)) < 0.05
+      ? String(Math.round(lagVal))
+      : lagVal.toFixed(1);
+    parts.push(`${sw}Sw(+${lagStr}T)`);
+  }
+  if (ch > 0) parts.push(`${ch}Ch`);
+  if (st > 0) parts.push(`${st}St`);
+  return parts.length > 0 ? `⚡ ${parts.join(' · ')}` : '';
+}
+
+export function compactTimelineEventsForStorage(
+  events?: BattleTimelineEvent[] | null
+): BattleTimelineEvent[] {
+  if (!Array.isArray(events) || events.length === 0) return [];
+  return events.slice(0, 80).map((ev) => {
+    const copy: BattleTimelineEvent = { ...ev };
+    delete copy.recommendedAction;
+    delete copy.recommendedGoal;
+    delete copy.decisionPhase;
+    delete copy.recommendedTargetPokemon;
+    delete copy.moveResolutionSource;
+    return copy;
+  });
+}
 
 export function shortPokeCoachName(raw: string): string {
   const s = String(raw || '').trim();
@@ -3289,7 +3344,9 @@ export function computeWinProbabilityTimeline(params: {
   oppObservedMoves?: CoachObservedOppMoveInput[] | null;
   ratingsDb?: RatingsLookupDb;
   metaPool?: string[];
+  searchDepth?: number;
 }): { winProbCurve: WinProbPoint[]; inflections: BattleInflectionPoint[] } {
+  const effSearchDepth = Math.max(1, Math.min(4, Math.round(params.searchDepth ?? 3)));
   const normLeague = normalizeLeagueKey(params.league);
   const myParsed = extractTeamTriplet(params.myTeam);
   const oppParsed = extractTeamTriplet(params.oppTeam);
@@ -4530,7 +4587,7 @@ export function computeWinProbabilityTimeline(params: {
         metaPool: params.metaPool,
         allowTimingLeakSplit: false,
         chosenUserMoveName: chUserMvSharp,
-        searchDepth: 2
+        searchDepth: effSearchDepth
       });
       const allowFarm2Branch = item.typeUpper === 'CHARGED_ATTACK' && item.actorLower === 'user';
       const altBranches = sharpEval.branches.filter(
@@ -4732,7 +4789,7 @@ export function computeWinProbabilityTimeline(params: {
           allowTimingLeakSplit: ctx.hasTimingLeak,
           chosenUserMoveName: ctx.chosenUserMoveName,
           isPostFaintSendIn: ctx.isPostFaintSendIn,
-          searchDepth: 2
+          searchDepth: effSearchDepth
         });
         const actualBr = deep.branches.find((b) => b.isActualChoice);
         const allowFarm2Row = inf.kind === 'CHARGED_THROW';
@@ -5178,8 +5235,10 @@ export function auditSwapReactions(params: {
         const oppIn = String(ev.pokemonIn || ev.activePokemon || 'Opp').trim() || 'Opp';
         if (matchedSwap) {
           const rSec = Number(Math.max(0, matchedSwap.t - item.t).toFixed(1));
+          const lockSec = uSp.fastTurns * 0.5;
+          const extraFasts = Math.max(0, Math.floor((rSec - lockSec) / Math.max(0.5, lockSec)));
           if (!sawUserCharge && rSec <= instantWinSec) {
-            const postLockT = Math.max(0, Math.round((rSec - uSp.fastTurns * 0.5) / 0.5));
+            const postLockT = Math.max(0, Math.round((rSec - lockSec) / 0.5));
             events.push({
               oppSwapSec: Number(item.t.toFixed(1)),
               userSwapSec: Number(matchedSwap.t.toFixed(1)),
@@ -5189,6 +5248,7 @@ export function auditSwapReactions(params: {
               reactionSec: rSec,
               userFastTurns: uSp.fastTurns,
               postLockTurns: postLockT,
+              extraFastMoves: extraFasts,
               classification: 'INSTANT_COUNTER'
             });
           } else {
@@ -5201,6 +5261,7 @@ export function auditSwapReactions(params: {
               reactionSec: rSec,
               userFastTurns: uSp.fastTurns,
               postLockTurns: null,
+              extraFastMoves: extraFasts,
               classification: 'CHIP_OR_CHARGE_PIVOT'
             });
           }
@@ -5214,6 +5275,7 @@ export function auditSwapReactions(params: {
             reactionSec: null,
             userFastTurns: uSp.fastTurns,
             postLockTurns: null,
+            extraFastMoves: null,
             classification: 'STAYED_IN'
           });
         }
@@ -5260,9 +5322,15 @@ export function buildBattleCoachAuditSummary(params: {
   gblSetGroupKey?: string | null;
   ratingsDb?: RatingsLookupDb;
   metaPool?: string[];
+  searchDepth?: number;
 }): BattleCoachAuditSummary | null {
   const oppParsed = extractTeamTriplet(params.oppTeam);
   if (!oppParsed.lead) return null;
+
+  const effDepth =
+    params.searchDepth != null
+      ? Math.max(1, Math.min(4, Math.round(params.searchDepth)))
+      : 2;
 
   const moveTiming = auditFastMoveTiming({
     myTeam: params.myTeam,
@@ -5294,11 +5362,13 @@ export function buildBattleCoachAuditSummary(params: {
     myTeamSlots: params.myTeamSlots,
     oppObservedMoves: params.oppObservedMoves,
     ratingsDb: params.ratingsDb,
-    metaPool: params.metaPool
+    metaPool: params.metaPool,
+    searchDepth: effDepth
   });
 
   const out: BattleCoachAuditSummary = {
     schemaVer: COACH_AUDIT_SCHEMA_VER,
+    searchDepthUsed: effDepth,
     moveTiming,
     winProbCurve,
     inflections,
@@ -5326,9 +5396,18 @@ export function resolveLogEntryCoachAudit(
     coachAudit?: BattleCoachAuditSummary | null;
   },
   presets: TeamPreset[] = [],
-  fallbackTimelineEvents?: BattleTimelineEvent[] | null
+  fallbackTimelineEvents?: BattleTimelineEvent[] | null,
+  targetSearchDepth?: number | null
 ): BattleCoachAuditSummary | null {
-  if (entry.coachAudit && entry.coachAudit.schemaVer >= COACH_AUDIT_SCHEMA_VER) {
+  const effTargetDepth =
+    targetSearchDepth != null
+      ? Math.max(2, Math.min(4, Math.round(targetSearchDepth)))
+      : null;
+  if (
+    entry.coachAudit &&
+    entry.coachAudit.schemaVer >= COACH_AUDIT_SCHEMA_VER &&
+    (effTargetDepth == null || (entry.coachAudit.searchDepthUsed ?? 2) === effTargetDepth)
+  ) {
     return entry.coachAudit;
   }
   const events =
@@ -5361,7 +5440,8 @@ export function resolveLogEntryCoachAudit(
     myTeamSlots: matchedPreset?.pokemon,
     oppObservedMoves: entry.oppObservedMoves,
     gblSetSlotIndex: entry.gblSetSlotIndex,
-    gblSetGroupKey: entry.gblSetGroupKey
+    gblSetGroupKey: entry.gblSetGroupKey,
+    searchDepth: effTargetDepth ?? undefined
   });
   if (rebuilt && entry.coachAudit?.annotations?.length) {
     const manualNotes = entry.coachAudit.annotations.filter((a) => a.authorRole !== 'auto_engine');
@@ -6234,6 +6314,8 @@ function evaluateBranchExpectiminimax(params: {
   searchDepth?: number;
   allowCounterSwapAtRoot?: boolean;
   revealedOppCount?: number;
+  myTeamSlots?: TeamMember[];
+  oppObservedMoves?: CoachObservedOppMoveInput[] | null;
 }): {
   wFog: number;
   wFogLow: number;
@@ -6254,18 +6336,20 @@ function evaluateBranchExpectiminimax(params: {
     ratingsDb,
     searchDepth = 3,
     allowCounterSwapAtRoot = false,
-    revealedOppCount = 3
+    revealedOppCount = 3,
+    myTeamSlots,
+    oppObservedMoves
   } = params;
   const model = getActiveCoachModel();
   const alpha = model.oppStrategyProfile.minimaxRationalityAlpha;
-  const oActualSpecs = actualRoster.map((nm) => resolveCombatantSpecForCoach(nm, league));
-  const uPacked = packTeamForCoachSimWeb(myRoster, league);
+  const oActualSpecs = actualRoster.map((nm) => resolveCombatantSpecForCoach(nm, league, null, oppObservedMoves?.find((o) => cleanSpeciesKey(o.species) === cleanSpeciesKey(nm))));
+  const uPacked = packTeamForCoachSimWeb(myRoster, league, myTeamSlots, null);
   const oPackedCache = new Map<string, [PackedCombatant, PackedCombatant, PackedCombatant]>();
   const getOppPacked = (oppRoster: string[]): [PackedCombatant, PackedCombatant, PackedCombatant] => {
     const k = oppRoster.join('|');
     const cached = oPackedCache.get(k);
     if (cached) return cached;
-    const packed = packTeamForCoachSimWeb(oppRoster, league);
+    const packed = packTeamForCoachSimWeb(oppRoster, league, undefined, oppObservedMoves);
     oPackedCache.set(k, packed);
     return packed;
   };
@@ -6346,70 +6430,107 @@ function evaluateBranchExpectiminimax(params: {
     const oIdx = oAlive.includes(stAfterOpp.oIdx) ? stAfterOpp.oIdx : oAlive[0];
     const uSp = uSpecs[uIdx] || uSpecs[0];
     const oSp = oSpecs[oIdx] || oSpecs[0];
-    const followHorizon = searchDepth >= 3 ? 28 : 16;
+    const followHorizon = searchDepth >= 4 ? 48 : searchDepth >= 3 ? 28 : 16;
 
     const cands: Array<{ st: MidBattleCompactState; desc: string }> = [];
-    // 1. Continue / Overfarm +2 fasts (or roll forward 12 turns)
+    // 1. Continue / Pace
     cands.push({ st: cloneCompactState(stAfterOpp), desc: `Pace w/ ${uSp.name}` });
 
-    // 2. If user charged move is ready, branch on throwing it
-    if ((stAfterOpp.uE[uIdx] ?? 0) >= uSp.cheapestChargedEnergy) {
-      const mObj = uSp.stats.chargedMoves[0];
-      if (mObj) {
-        const mCost = Math.max(35, Math.min(100, mObj.energyCost || 45));
-        if ((stAfterOpp.uE[uIdx] ?? 0) >= mCost) {
-          const tSt = cloneCompactState(stAfterOpp);
-          tSt.uE[uIdx] = Math.max(0, (tSt.uE[uIdx] ?? 0) - mCost);
-          const dmg = Math.max(
-            4,
-            Math.round(
-              (calculateChargedDamage(uSp.stats, oSp.stats, mObj, uSp.isShadow, oSp.isShadow).percentage *
-                stageMultForCoach(tSt.uAtkStg?.[uIdx] ?? 0)) /
-                stageMultForCoach(tSt.oDefStg?.[oIdx] ?? 0)
-            )
-          );
-          if (tSt.oSh > 0 && dmg >= 38) {
-            tSt.oSh = clampShieldCount(tSt.oSh - 1);
-            tSt.oHp[oIdx] = Math.max(1, tSt.oHp[oIdx] - 1);
-          } else {
-            tSt.oHp[oIdx] = Math.max(0, tSt.oHp[oIdx] - dmg);
-            if (tSt.oHp[oIdx] <= 0) {
-              tSt.oE[oIdx] = 0;
-              const nxO = [0, 1, 2].find((oi) => oi !== oIdx && oi < oppRoster.length && (tSt.oHp[oi] ?? 0) > 0);
-              if (nxO !== undefined) tSt.oIdx = nxO;
-            }
+    // 2. If user charged moves are ready, branch on throwing (D2 checks move[0]; D3+ checks move[0] & move[1])
+    const maxMovesCheck = searchDepth >= 3 ? Math.min(2, uSp.stats.chargedMoves.length) : Math.min(1, uSp.stats.chargedMoves.length);
+    for (let mi = 0; mi < maxMovesCheck; mi++) {
+      const mObj = uSp.stats.chargedMoves[mi];
+      if (!mObj) continue;
+      const mCost = Math.max(35, Math.min(100, mObj.energyCost || 45));
+      if ((stAfterOpp.uE[uIdx] ?? 0) >= mCost) {
+        const tSt = cloneCompactState(stAfterOpp);
+        tSt.uE[uIdx] = Math.max(0, (tSt.uE[uIdx] ?? 0) - mCost);
+        const dmg = Math.max(
+          4,
+          Math.round(
+            (calculateChargedDamage(uSp.stats, oSp.stats, mObj, uSp.isShadow, oSp.isShadow).percentage *
+              stageMultForCoach(tSt.uAtkStg?.[uIdx] ?? 0)) /
+              stageMultForCoach(tSt.oDefStg?.[oIdx] ?? 0)
+          )
+        );
+        if (tSt.oSh > 0 && dmg >= 38) {
+          tSt.oSh = clampShieldCount(tSt.oSh - 1);
+          tSt.oHp[oIdx] = Math.max(1, tSt.oHp[oIdx] - 1);
+        } else {
+          tSt.oHp[oIdx] = Math.max(0, tSt.oHp[oIdx] - dmg);
+          if (tSt.oHp[oIdx] <= 0) {
+            tSt.oE[oIdx] = 0;
+            const nxO = [0, 1, 2].find((oi) => oi !== oIdx && oi < oppRoster.length && (tSt.oHp[oi] ?? 0) > 0);
+            if (nxO !== undefined) tSt.oIdx = nxO;
           }
-          cands.push({ st: tSt, desc: `Throw ${mObj.name}` });
         }
+        cands.push({ st: tSt, desc: `Throw ${mObj.name}` });
       }
     }
 
-    // 3. If user switch ready, branch on best bench pivot
+    // 3. If user switch ready, branch on bench pivots (D4 checks up to 2 alive pivots; D2/D3 checks best 1)
     if (stAfterOpp.uSwSec <= 0 && uAlive.length >= 2) {
-      const bestBi = pickBestAliveSlotIdx(
-        myRoster,
-        stAfterOpp.uHp,
-        uIdx,
-        oppRoster[oIdx],
-        stAfterOpp.uSh,
-        stAfterOpp.oSh,
-        league,
-        ratingsDb
-      );
-      if (bestBi !== uIdx) {
-        const swSt = cloneCompactState(stAfterOpp);
-        swSt.uIdx = bestBi;
-        swSt.uSwSec = 45;
-        if (swSt.uAtkStg) swSt.uAtkStg[uIdx] = 0;
-        if (swSt.uDefStg) swSt.uDefStg[uIdx] = 0;
-        cands.push({ st: swSt, desc: `Pivot -> ${myRoster[bestBi]}` });
+      if (searchDepth >= 4) {
+        const rankedPivots = uAlive
+          .filter((bi) => bi !== uIdx)
+          .sort(
+            (a, b) =>
+              evaluatePvPokeMatchupRating(myRoster[b], oppRoster[oIdx], Math.max(0, Math.min(2, Math.round(stAfterOpp.uSh))) as 0 | 1 | 2, Math.max(0, Math.min(2, Math.round(stAfterOpp.oSh))) as 0 | 1 | 2, league, ratingsDb) -
+              evaluatePvPokeMatchupRating(myRoster[a], oppRoster[oIdx], Math.max(0, Math.min(2, Math.round(stAfterOpp.uSh))) as 0 | 1 | 2, Math.max(0, Math.min(2, Math.round(stAfterOpp.oSh))) as 0 | 1 | 2, league, ratingsDb)
+          )
+          .slice(0, 2);
+        for (const pBi of rankedPivots) {
+          const swSt = cloneCompactState(stAfterOpp);
+          swSt.uIdx = pBi;
+          swSt.uSwSec = 45;
+          if (swSt.uAtkStg) swSt.uAtkStg[uIdx] = 0;
+          if (swSt.uDefStg) swSt.uDefStg[uIdx] = 0;
+          cands.push({ st: swSt, desc: `Pivot -> ${myRoster[pBi]}` });
+        }
+      } else {
+        const bestBi = pickBestAliveSlotIdx(
+          myRoster,
+          stAfterOpp.uHp,
+          uIdx,
+          oppRoster[oIdx],
+          stAfterOpp.uSh,
+          stAfterOpp.oSh,
+          league,
+          ratingsDb
+        );
+        if (bestBi !== uIdx) {
+          const swSt = cloneCompactState(stAfterOpp);
+          swSt.uIdx = bestBi;
+          swSt.uSwSec = 45;
+          if (swSt.uAtkStg) swSt.uAtkStg[uIdx] = 0;
+          if (swSt.uDefStg) swSt.uDefStg[uIdx] = 0;
+          cands.push({ st: swSt, desc: `Pivot -> ${myRoster[bestBi]}` });
+        }
       }
     }
 
     let bestV = -1;
     let bestD = cands[0].desc;
-    for (const c of cands.slice(0, 3)) {
-      const ev = evalLeafEnsemble(c.st, oppRoster, oSpecs, followHorizon).mean;
+    const candCap = searchDepth >= 4 ? 4 : 3;
+    for (const c of cands.slice(0, candCap)) {
+      let evalSt = c.st;
+      if (searchDepth >= 4) {
+        // Depth-4 3-ply: advance Depth-3 opponent response 6 turns before 48T leaf ensemble
+        const ply3 = rolloutSingleScenarioOneTurn({
+          myRoster,
+          uSpecs,
+          oppRoster,
+          oSpecs,
+          league,
+          startState: c.st,
+          maxTurns: 6,
+          policyMode: 'aggressive_shield',
+          ratingsDb,
+          sampleEveryTurns: 6
+        });
+        evalSt = ply3.endState;
+      }
+      const ev = evalLeafEnsemble(evalSt, oppRoster, oSpecs, followHorizon).mean;
       if (ev > bestV) {
         bestV = ev;
         bestD = c.desc;
@@ -6738,16 +6859,16 @@ export function evaluateCounterfactualWhatIfBranches(params: {
     baseState.uE[uIdx] = minUserThrowEnergy;
   }
 
+  const searchDepth = Math.max(1, Math.min(4, params.searchDepth ?? 3));
+
   const { actualRoster, scenarios } = buildWeightedOppEnsembleScenarios({
     oppActualRoster: rawOppRoster,
     revealedOppCount,
     league: normLeague,
     metaPriors,
     oppObservedMoves: params.oppObservedMoves,
-    maxScenarios: (params.searchDepth ?? 3) >= 3 ? 4 : 3
+    maxScenarios: searchDepth >= 4 ? 6 : searchDepth >= 3 ? 4 : 3
   });
-
-  const searchDepth = Math.max(1, Math.min(3, params.searchDepth ?? 3));
 
   const evalBranchDeep = (st: MidBattleCompactState, allowCounterSwapAtRoot: boolean) =>
     evaluateBranchExpectiminimax({
@@ -6760,7 +6881,9 @@ export function evaluateCounterfactualWhatIfBranches(params: {
       ratingsDb: params.ratingsDb,
       searchDepth,
       allowCounterSwapAtRoot,
-      revealedOppCount
+      revealedOppCount,
+      myTeamSlots: params.myTeamSlots,
+      oppObservedMoves: params.oppObservedMoves
     });
 
   const rawBranches: Array<{
@@ -7922,6 +8045,22 @@ export interface SetLossBreakdownItem {
   jumpTSec?: number | null;
 }
 
+export interface AggregateCoachMetricsSummary {
+  sampleCount: number;
+  avgExecScore: number | null;
+  avgExecGrade: 'S' | 'A' | 'B' | 'C' | 'D' | 'N/A';
+  avgTimingScorePct: number | null;
+  avgTimingGrade: 'S' | 'A' | 'B' | 'C' | 'D' | 'N/A';
+  totalAvoidableTurnsLeaked: number;
+  avgAvoidableTurnsLeaked: number | null;
+  trueOppSwapsCount: number;
+  counterSwapCount: number;
+  chipPivotCount: number;
+  stayedInCount: number;
+  avgSwapPostLockTurns: number | null;
+  swapReactionLabel: string;
+}
+
 export interface SetCoachAuditReport {
   setId: string;
   setNumberInDay: number;
@@ -7933,6 +8072,7 @@ export interface SetCoachAuditReport {
   recordLabel: string;
   setScore?: number;
   setGrade: 'S' | 'A' | 'B' | 'C' | 'D';
+  simDepth?: number;
   timingGrade: 'S' | 'A' | 'B' | 'C' | 'D' | 'N/A';
   eligibleThrows: number;
   optimalOrTacticalThrows: number;
@@ -7954,6 +8094,7 @@ export interface SetCoachAuditReport {
   trueOppSwapsCount?: number;
   counterSwapCount?: number;
   chipPivotCount?: number;
+  stayedInCount?: number;
   avgSwapReactionSec?: number | null;
   avgSwapPostLockTurns?: number | null;
   primaryHabit: SetPrimaryHabitKind;
@@ -8373,6 +8514,8 @@ export function auditFiveBattleSet(params: {
   let trueOppSwapsCount = 0;
   let counterSwapCount = 0;
   let chipPivotCount = 0;
+  let stayedInCount = 0;
+  let minSimDepth = 0;
   let swapReactSum = 0;
   let swapReactCnt = 0;
   let swapLockTurnsSum = 0;
@@ -8389,6 +8532,8 @@ export function auditFiveBattleSet(params: {
 
     const audit = entry.coachAudit;
     if (!audit) continue;
+    const dUsed = Math.max(2, Math.min(4, Math.round(audit.searchDepthUsed ?? 2)));
+    minSimDepth = minSimDepth === 0 ? dUsed : Math.min(minSimDepth, dUsed);
     const mt = audit.moveTiming;
     const infs = audit.inflections || [];
     if (mt.eligibleCount > 0 || infs.length > 0 || (audit.swapReaction?.trueOppSwaps || 0) > 0) anyTelemetry = true;
@@ -8403,6 +8548,7 @@ export function auditFiveBattleSet(params: {
       trueOppSwapsCount += sr.trueOppSwaps;
       counterSwapCount += sr.instantCounterCount;
       chipPivotCount += sr.chipOrChargePivotCount;
+      stayedInCount += sr.stayedInCount || 0;
       for (const se of sr.events || []) {
         if (se.classification === 'INSTANT_COUNTER' && typeof se.reactionSec === 'number') {
           swapReactSum += se.reactionSec;
@@ -8863,6 +9009,7 @@ export function auditFiveBattleSet(params: {
     recordLabel: `${wins}W-${losses}L`,
     setScore,
     setGrade,
+    simDepth: minSimDepth > 0 ? minSimDepth : 2,
     timingGrade,
     eligibleThrows,
     optimalOrTacticalThrows,
@@ -8884,6 +9031,7 @@ export function auditFiveBattleSet(params: {
     trueOppSwapsCount,
     counterSwapCount,
     chipPivotCount,
+    stayedInCount,
     avgSwapReactionSec,
     avgSwapPostLockTurns,
     primaryHabit,
@@ -8895,6 +9043,114 @@ export function auditFiveBattleSet(params: {
     topMoments,
     causalRootCauses,
     lossBreakdowns
+  };
+}
+
+export function computeAggregateCoachMetrics(
+  entries: Array<{
+    result?: string;
+    coachAudit?: BattleCoachAuditSummary | null;
+  }>
+): AggregateCoachMetricsSummary {
+  let sampleCount = 0;
+  let execScoreSum = 0;
+  let eligibleThrows = 0;
+  let optimalOrTactical = 0;
+  let totalAvoidableTurnsLeaked = 0;
+  let trueOppSwapsCount = 0;
+  let counterSwapCount = 0;
+  let chipPivotCount = 0;
+  let stayedInCount = 0;
+  let postLockTurnsSum = 0;
+  let postLockTurnsCnt = 0;
+
+  for (const e of entries || []) {
+    const audit = e.coachAudit;
+    if (!audit) continue;
+    const mt = audit.moveTiming;
+    const sr = audit.swapReaction;
+    const hasTelemetry =
+      (mt?.eligibleCount || 0) > 0 ||
+      (audit.inflections?.length || 0) > 0 ||
+      (sr?.trueOppSwaps || 0) > 0;
+    if (!hasTelemetry) continue;
+
+    sampleCount++;
+    const isWin = String(e.result || '').toUpperCase() === 'WIN';
+    execScoreSum += computeSingleBattleCoachScore(isWin, audit).score;
+
+    if (mt) {
+      eligibleThrows += mt.eligibleCount || 0;
+      optimalOrTactical += (mt.optimalCount || 0) + (mt.tacticalOverrideCount || 0);
+      totalAvoidableTurnsLeaked += mt.avoidableTurnsLeaked || 0;
+    }
+    if (sr && sr.trueOppSwaps > 0) {
+      trueOppSwapsCount += sr.trueOppSwaps;
+      counterSwapCount += sr.instantCounterCount || 0;
+      chipPivotCount += sr.chipOrChargePivotCount || 0;
+      stayedInCount += sr.stayedInCount || 0;
+      for (const se of sr.events || []) {
+        if (se.classification === 'INSTANT_COUNTER' && typeof se.postLockTurns === 'number') {
+          postLockTurnsSum += se.postLockTurns;
+          postLockTurnsCnt++;
+        }
+      }
+    }
+  }
+
+  const avgExecScore = sampleCount > 0 ? Math.round(execScoreSum / sampleCount) : null;
+  const avgExecGrade: AggregateCoachMetricsSummary['avgExecGrade'] =
+    avgExecScore == null
+      ? 'N/A'
+      : avgExecScore >= 91
+      ? 'S'
+      : avgExecScore >= 81
+      ? 'A'
+      : avgExecScore >= 70
+      ? 'B'
+      : avgExecScore >= 58
+      ? 'C'
+      : 'D';
+
+  const avgTimingScorePct =
+    eligibleThrows > 0 ? Math.round((optimalOrTactical * 100) / eligibleThrows) : null;
+  const avgAvoidableTurnsLeaked =
+    sampleCount > 0 ? Number((totalAvoidableTurnsLeaked / sampleCount).toFixed(1)) : null;
+  const avgTimingGrade: AggregateCoachMetricsSummary['avgTimingGrade'] =
+    eligibleThrows === 0 || avgTimingScorePct == null
+      ? 'N/A'
+      : totalAvoidableTurnsLeaked === 0 && avgTimingScorePct >= 95
+      ? 'S'
+      : avgTimingScorePct >= 82 && (avgAvoidableTurnsLeaked ?? 99) <= 0.8
+      ? 'A'
+      : avgTimingScorePct >= 68 && (avgAvoidableTurnsLeaked ?? 99) <= 1.6
+      ? 'B'
+      : avgTimingScorePct >= 50
+      ? 'C'
+      : 'D';
+
+  const avgSwapPostLockTurns =
+    postLockTurnsCnt > 0 ? Number((postLockTurnsSum / postLockTurnsCnt).toFixed(1)) : null;
+  const swapReactionLabel =
+    trueOppSwapsCount > 0
+      ? formatCompactSwapReactionPill(counterSwapCount, avgSwapPostLockTurns, chipPivotCount, stayedInCount) ||
+        `${trueOppSwapsCount} opp swaps`
+      : 'No swaps yet';
+
+  return {
+    sampleCount,
+    avgExecScore,
+    avgExecGrade,
+    avgTimingScorePct,
+    avgTimingGrade,
+    totalAvoidableTurnsLeaked,
+    avgAvoidableTurnsLeaked,
+    trueOppSwapsCount,
+    counterSwapCount,
+    chipPivotCount,
+    stayedInCount,
+    avgSwapPostLockTurns,
+    swapReactionLabel
   };
 }
 

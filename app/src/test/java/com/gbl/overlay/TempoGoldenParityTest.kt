@@ -757,7 +757,7 @@ class TempoGoldenParityTest {
         val altCascadeState = parseCompactState(cw.getAsJsonObject("shieldCascadeStateAlt"))
         val earlyUnrevState = parseCompactState(cw.getAsJsonObject("earlyUnrevealedState"))
 
-        assertEquals(10, COACH_AUDIT_SCHEMA_VER_KT)
+        assertEquals(11, COACH_AUDIT_SCHEMA_VER_KT)
 
         val cwMyPacked = OverlayService.packTeamForCoachSimKt(cwMyTeam, cwLeague)
         val cwOppPacked = OverlayService.packTeamForCoachSimKt(cwOppTeam, cwLeague)
@@ -889,5 +889,55 @@ class TempoGoldenParityTest {
         assertTrue("Set audit must produce causalRootCauses", setRep != null && setRep.causalRootCauses.isNotEmpty())
         assertEquals("SHIELD_CASCADE", setRep!!.causalRootCauses[0].tag)
         assertEquals(3, setRep.causalRootCauses[0].lossCount)
+
+        // 21. Coach Depth Tiers (D2/D3/D4), Swap Reaction Pill & Aggregate Metrics (schemaVer=11)
+        assertEquals(4, OverlayService.resolveEffectiveCoachSearchDepthStatic("vip", 0))
+        assertEquals(2, OverlayService.resolveEffectiveCoachSearchDepthStatic("vip", 2))
+        assertEquals(3, OverlayService.resolveEffectiveCoachSearchDepthStatic("pro", 0))
+        assertEquals(3, OverlayService.resolveEffectiveCoachSearchDepthStatic("pro", 4))
+        assertEquals(2, OverlayService.resolveEffectiveCoachSearchDepthStatic("free", 4))
+
+        assertEquals("⚡ 1Sw(+4T) · 1Ch · 2St", OverlayService.formatCompactSwapReactionPillStatic(1, 4.0, 1, 2))
+        assertEquals("⚡ 6Ch · 2St", OverlayService.formatCompactSwapReactionPillStatic(0, null, 6, 2))
+        assertEquals("", OverlayService.formatCompactSwapReactionPillStatic(0, null, 0, 0))
+
+        for (d in listOf(2, 3, 4)) {
+            val resD = OverlayService.evaluateCounterfactualWhatIfBranchesStatic(
+                myTeam = cwMyTeam,
+                oppTeam = cwOppTeam,
+                league = cwLeague,
+                preState = altCascadeState,
+                revealedOppCount = 2,
+                contextKind = "SHIELD",
+                searchDepth = d
+            )
+            assertTrue("Depth $d must produce >=2 branches", resD.size >= 2)
+            assertEquals(d, resD.first().searchDepth)
+        }
+        val auditD4 = OverlayService.computeBattleCoachAuditStatic(
+            myTeam = listOf("Palkia-Origin", "Dialga-Origin", "Ho-Oh"),
+            oppTeam = listOf("Landorus-Therian", "Kyogre", "Dialga-Origin"),
+            league = "MASTER LEAGUE",
+            result = "WIN",
+            timelineEvents = listOf(
+                OverlayService.BattleTimelineEvent(t = 8.0, type = "SWAP", actor = "opp", pokemonOut = "Landorus-Therian", pokemonIn = "Kyogre", lastOppSwitchWasFaint = false),
+                OverlayService.BattleTimelineEvent(t = 10.5, type = "SWAP", actor = "user", pokemonOut = "Palkia-Origin", pokemonIn = "Dialga-Origin", lastPlayerSwitchWasFaint = false)
+            ),
+            totalDurationSec = 65.0,
+            searchDepth = 4
+        )
+        assertEquals(11, auditD4?.schemaVer)
+        assertEquals(4, auditD4?.searchDepthUsed)
+        assertTrue((auditD4?.swapReaction?.events?.firstOrNull()?.extraFastMoves ?: -1) >= 0)
+
+        val aggSummary = OverlayService.computeAggregateCoachMetricsStatic(
+            listOf(
+                mkSynthSetEntry(99, false),
+                BattleLogEntry(id = "d4_loss", league = "MASTER LEAGUE", result = "LOSS", coachAudit = auditD4)
+            )
+        )
+        assertEquals(2, aggSummary.auditedBattles)
+        assertTrue(aggSummary.avgCoachScore >= 60)
+        assertTrue(aggSummary.swapPill.startsWith("⚡ "))
     }
 }

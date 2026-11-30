@@ -709,9 +709,9 @@ try {
   }
   assert.equal(bq.computeBattleDecisionQualityEq(null).eqAvailable, false, "Missing coachAudit must return eqAvailable=false");
 
-  // 18. Full-Battle Causal What-If & Verbal Coach Parity (v9.60+, schemaVer=10)
+  // 18. Full-Battle Causal What-If & Verbal Coach Parity (v9.60+, schemaVer=11)
   const cw = vectors.causalWhatIfCases;
-  assert.equal(bq.COACH_AUDIT_SCHEMA_VER, 10, "COACH_AUDIT_SCHEMA_VER must equal 10");
+  assert.equal(bq.COACH_AUDIT_SCHEMA_VER, 11, "COACH_AUDIT_SCHEMA_VER must equal 11");
   const packGl = (name) =>
     engine.packCombatantCachedForLeague(
       { id: `cw_${name}`, name, cp: 1500, fastMove: "", chargedMove1: "", chargedMove2: "", isBestBuddy: false },
@@ -1007,7 +1007,60 @@ try {
   });
   assert.ok(cleanFiveZero && cleanFiveZero.setScore >= 91 && cleanFiveZero.setGrade === "S", `Clean 5-0 set must grade S>=91, got ${cleanFiveZero?.setGrade} (${cleanFiveZero?.setScore})`);
 
-  console.log("[PASS] All 20 TypeScript Tempo Golden Parity + Coach v10 vectors passed!");
+  // 21. Coach Depth Tiers (D2/D3/D4), Swap Reaction Compact Pill & Aggregate Metrics (schemaVer=11)
+  assert.equal(bq.resolveEffectiveCoachSearchDepth("vip", 0), 4, "VIP default search depth must be 4");
+  assert.equal(bq.resolveEffectiveCoachSearchDepth("vip", 2), 2, "VIP requested D2 must be allowed");
+  assert.equal(bq.resolveEffectiveCoachSearchDepth("pro", 0), 3, "Pro default search depth must be 3");
+  assert.equal(bq.resolveEffectiveCoachSearchDepth("pro", 4), 3, "Pro must cap requested D4 at 3");
+  assert.equal(bq.resolveEffectiveCoachSearchDepth("free", 4), 2, "Free must cap requested D4 at 2");
+
+  assert.equal(bq.formatCompactSwapReactionPill(1, 4.0, 1, 2), "⚡ 1Sw(+4T) · 1Ch · 2St");
+  assert.equal(bq.formatCompactSwapReactionPill(0, null, 6, 2), "⚡ 6Ch · 2St");
+  assert.equal(bq.formatCompactSwapReactionPill(0, null, 0, 0), "");
+
+  for (const depth of [2, 3, 4]) {
+    const resD = bq.evaluateCounterfactualWhatIfBranches({
+      myTeam: cw.myTeam,
+      oppTeam: cw.oppTeam,
+      league: cw.league,
+      preState: cw.shieldCascadeStateAlt,
+      revealedOppCount: 2,
+      contextKind: "SHIELD",
+      searchDepth: depth
+    });
+    assert.ok(resD.branches.length >= 2, `Depth ${depth} must produce >=2 branches`);
+    assert.equal(resD.branches[0].searchDepth, depth, `Branch must report searchDepth=${depth}`);
+  }
+  const auditD4 = bq.buildBattleCoachAuditSummary({
+    myTeam: ["Palkia-Origin", "Dialga-Origin", "Ho-Oh"],
+    oppTeam: ["Landorus-Therian", "Kyogre", "Dialga-Origin"],
+    league: "MASTER LEAGUE",
+    result: "WIN",
+    timelineEvents: [
+      { t: 8.0, type: "SWAP", actor: "opp", pokemonOut: "Landorus-Therian", pokemonIn: "Kyogre", lastOppSwitchWasFaint: false },
+      { t: 10.5, type: "SWAP", actor: "user", pokemonOut: "Palkia-Origin", pokemonIn: "Dialga-Origin", lastPlayerSwitchWasFaint: false }
+    ],
+    totalDurationSec: 65,
+    searchDepth: 4
+  });
+  assert.equal(auditD4?.schemaVer, 11);
+  assert.equal(auditD4?.searchDepthUsed, 4);
+  assert.ok((auditD4?.swapReaction?.events?.[0]?.extraFastMoves ?? 0) >= 0);
+
+  const aggSummary = bq.computeAggregateCoachMetrics([
+    mkCleanWin(1),
+    {
+      id: "loss_sw",
+      league: "MASTER LEAGUE",
+      result: "LOSS",
+      coachAudit: auditD4
+    }
+  ]);
+  assert.equal(aggSummary.sampleCount, 2);
+  assert.ok(aggSummary.avgExecScore !== null && aggSummary.avgExecScore >= 70);
+  assert.ok(aggSummary.swapReactionLabel.startsWith("⚡ "), `Expected compact swap pill, got ${aggSummary.swapReactionLabel}`);
+
+  console.log("[PASS] All 21 TypeScript Tempo Golden Parity + Coach v11 vectors passed!");
 } finally {
   if (fs.existsSync(outBundle)) fs.unlinkSync(outBundle);
   if (fs.existsSync(outBqBundle)) fs.unlinkSync(outBqBundle);

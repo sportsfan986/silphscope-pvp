@@ -1381,19 +1381,19 @@ internal fun OverlayService.Companion.calculateAggregateWAEStatic(qualities: Lis
 internal data class CoachWinProbWeightsKt(
     val bias: Double = 0.0,
     val activeBr: Double = 0.1,
-    val activeHp: Double = 0.5167,
-    val activeEnergyReady: Double = 0.3957,
-    val shieldLead: Double = 0.1848,
-    val shieldMid: Double = 0.3351,
-    val shieldEnd: Double = 0.6284,
-    val aliveDiff: Double = 0.837,
-    val totalHpDiff: Double = 0.5476,
+    val activeHp: Double = 0.5214,
+    val activeEnergyReady: Double = 0.4355,
+    val shieldLead: Double = 0.2579,
+    val shieldMid: Double = 0.3882,
+    val shieldEnd: Double = 0.6429,
+    val aliveDiff: Double = 0.8847,
+    val totalHpDiff: Double = 0.6613,
     val backlineAlign: Double = 0.15,
-    val swapLock: Double = 0.3388,
-    val buffStageNet: Double = 0.448,
-    val koRace: Double = 0.35,
-    val benchBankedEnergy: Double = 0.2057,
-    val switchAdvantage: Double = 0.1272
+    val swapLock: Double = 0.3391,
+    val buffStageNet: Double = 0.5094,
+    val koRace: Double = 0.3666,
+    val benchBankedEnergy: Double = 0.2038,
+    val switchAdvantage: Double = 0.1427
 )
 
 internal data class CoachLeagueCalibrationEntryKt(
@@ -1403,25 +1403,25 @@ internal data class CoachLeagueCalibrationEntryKt(
 )
 
 internal data class CoachShieldPolicyWeightsKt(
-    val dmgFracOfHp: Double = 0.5509,
-    val rawDmgFrac: Double = 0.3561,
-    val isLethal: Double = 0.7611,
-    val has2Shields: Double = 0.2127,
-    val isBaitMove: Double = -0.4467,
-    val oppEnergyReady: Double = 0.2584
+    val dmgFracOfHp: Double = 0.478,
+    val rawDmgFrac: Double = 0.368,
+    val isLethal: Double = 0.7794,
+    val has2Shields: Double = 0.3036,
+    val isBaitMove: Double = -0.4808,
+    val oppEnergyReady: Double = 0.2567
 )
 
 internal data class CoachShieldPolicyKt(
-    val sampleCount: Int = 924,
-    val shieldRatePct: Double = 38.7,
-    val bias: Double = -1.2273,
+    val sampleCount: Int = 1186,
+    val shieldRatePct: Double = 40.1,
+    val bias: Double = -1.2181,
     val weights: CoachShieldPolicyWeightsKt = CoachShieldPolicyWeightsKt()
 )
 
 internal data class CoachOppStrategyProfileKt(
-    val baitRateWithShields: Double = 0.728,
+    val baitRateWithShields: Double = 0.7,
     val nukeRateNoShields: Double = 0.35,
-    val counterSwapBrDropMedian: Int = 100,
+    val counterSwapBrDropMedian: Int = 111,
     val minimaxRationalityAlpha: Double = 0.65,
     val oppCatchAttemptRate: Double = 0.091,
     val oppOptimalTimingRate: Double = 0.92
@@ -1452,11 +1452,11 @@ data class CoachLeagueBacklinePriorsKt(
 
 internal data class CoachModelPackKt(
     val modelSchemaVersion: Int = 1,
-    val modelId: String = "coach_v1_20261125_202b",
-    val trainedAt: String = "2026-11-25T06:58:55.301Z",
-    val battlesUsed: Int = 202,
-    val backlineBattlesUsed: Int = 574,
-    val samplesUsed: Int = 3693,
+    val modelId: String = "coach_v1_20261130_272b",
+    val trainedAt: String = "2026-11-30T10:12:58.979Z",
+    val battlesUsed: Int = 272,
+    val backlineBattlesUsed: Int = 644,
+    val samplesUsed: Int = 4920,
     val winProbWeights: CoachWinProbWeightsKt = CoachWinProbWeightsKt(),
     val leagueCalibration: Map<String, CoachLeagueCalibrationEntryKt> = emptyMap(),
     val oppShieldPolicy: CoachShieldPolicyKt = CoachShieldPolicyKt(),
@@ -1465,12 +1465,12 @@ internal data class CoachModelPackKt(
     val backlineCoOccurrence: Map<String, CoachLeagueBacklinePriorsKt> = emptyMap()
 )
 
-private const val BUNDLED_COACH_BACKLINE_CO_JSON: String = """{"ULTRA LEAGUE":{"byLead":{"tinkaton":[{"sp":"Skeledirge","w":0.146,"n":6},{"sp":"Feraligatr","w":0.101,"n":4},{"sp":"Shadow Feraligatr","w":0.079,"n":3},{"sp":"Moltres (Galarian)","w":0.079,"n":3},{"sp":"Mewtwo (Armored)","w":0.056,"n":2}],"ampharos":[{"sp":"Florges","w":0.155,"n":5},{"sp":"Skeledirge","w":0.127,"n":4},{"sp":"Shadow Typhlosion","w":0.099,"n":3},{"sp":"Guzzlord","w":0.07,"n":2},{"sp":"Kommo-o","w":0.07,"n":2}],"melmetal":[{"sp":"Florges","w":0.134,"n":4},{"sp":"Shadow Feraligatr","w":0.104,"n":3},{"sp":"Shadow Snorlax","w":0.104,"n":3},{"sp":"Feraligatr","w":0.075,"n":2},{"sp":"Jellicent","w":0.075,"n":2}],"florges":[{"sp":"Skeledirge","w":0.216,"n":5},{"sp":"Empoleon","w":0.098,"n":2},{"sp":"Kommo-o","w":0.098,"n":2},{"sp":"Feraligatr","w":0.098,"n":2}],"corviknight":[{"sp":"Skeledirge","w":0.102,"n":2},{"sp":"Tinkaton","w":0.102,"n":2}],"virizion":[{"sp":"Feraligatr","w":0.2,"n":4},{"sp":"Ampharos","w":0.156,"n":3},{"sp":"Florges","w":0.111,"n":2},{"sp":"Skeledirge","w":0.111,"n":2},{"sp":"Shadow Greninja","w":0.111,"n":2}],"kommo-o":[{"sp":"Empoleon","w":0.179,"n":3},{"sp":"Typhlosion","w":0.128,"n":2},{"sp":"Tinkaton","w":0.128,"n":2},{"sp":"Blastoise","w":0.128,"n":2}],"guzzlord":[{"sp":"Typhlosion","w":0.128,"n":2}],"shadow feraligatr":[{"sp":"Skeledirge","w":0.179,"n":3},{"sp":"Corviknight","w":0.128,"n":2},{"sp":"Regidrago","w":0.128,"n":2},{"sp":"Florges","w":0.128,"n":2}],"giratina (altered)":[{"sp":"Feraligatr","w":0.189,"n":3},{"sp":"Swampert","w":0.135,"n":2},{"sp":"Skeledirge","w":0.135,"n":2}],"skeledirge":[{"sp":"Guzzlord","w":0.212,"n":3}],"jellicent":[{"sp":"Moltres (Galarian)","w":0.152,"n":2}],"seismitoad":[{"sp":"Skeledirge","w":0.152,"n":2}],"empoleon":[{"sp":"Skeledirge","w":0.152,"n":2},{"sp":"Feraligatr","w":0.152,"n":2}],"dusknoir":[{"sp":"Empoleon","w":0.172,"n":2}],"feraligatr":[{"sp":"Tinkaton","w":0.2,"n":2}],"greninja":[{"sp":"Giratina (Altered)","w":0.238,"n":2},{"sp":"Tinkaton","w":0.238,"n":2}],"regidrago":[{"sp":"Skeledirge","w":0.429,"n":4}],"shadow golurk":[{"sp":"Tinkaton","w":0.238,"n":2}],"shadow ampharos":[{"sp":"Charizard","w":0.238,"n":2}],"shadow giratina (altered)":[{"sp":"Empoleon","w":0.294,"n":2}],"primarina":[{"sp":"Giratina (Altered)","w":0.412,"n":3},{"sp":"Florges","w":0.294,"n":2}]},"byPair":{"florges|skeledirge":[{"sp":"Ampharos","w":0.241,"n":1},{"sp":"Kommo-o","w":0.241,"n":1},{"sp":"Shadow Lapras","w":0.241,"n":1}],"virizion|feraligatr":[{"sp":"Skeledirge","w":0.241,"n":1},{"sp":"Typhlosion","w":0.241,"n":1},{"sp":"Ampharos","w":0.241,"n":1}],"tinkaton|skeledirge":[{"sp":"Shadow Greninja","w":0.241,"n":1},{"sp":"Mewtwo (Armored)","w":0.241,"n":1},{"sp":"Goodra","w":0.241,"n":1}],"melmetal|florges":[{"sp":"Feraligatr","w":0.292,"n":1},{"sp":"Shadow Feraligatr","w":0.292,"n":1},{"sp":"Shadow Swampert","w":0.292,"n":1}],"ampharos|skeledirge":[{"sp":"Feraligatr","w":0.292,"n":1},{"sp":"Primarina","w":0.292,"n":1},{"sp":"Shadow Walrein","w":0.292,"n":1}],"ampharos|shadow typhlosion":[{"sp":"Shadow Feraligatr","w":0.292,"n":1},{"sp":"Guzzlord","w":0.292,"n":1},{"sp":"Florges","w":0.292,"n":1}],"kommo-o|typhlosion":[{"sp":"Empoleon","w":0.632,"n":2}],"florges|empoleon":[{"sp":"Greninja","w":0.368,"n":1},{"sp":"Feraligatr","w":0.368,"n":1}],"greninja|giratina (altered)":[{"sp":"Tinkaton","w":0.368,"n":1},{"sp":"Mewtwo (Armored)","w":0.368,"n":1}],"shadow giratina (altered)|empoleon":[{"sp":"Shadow Nidoqueen","w":0.368,"n":1},{"sp":"Florges","w":0.368,"n":1}],"primarina|florges":[{"sp":"Giratina (Altered)","w":0.632,"n":2}],"skeledirge|guzzlord":[{"sp":"Lapras","w":0.368,"n":1},{"sp":"Ampharos","w":0.368,"n":1}],"shadow feraligatr|regidrago":[{"sp":"Skeledirge","w":0.632,"n":2}],"virizion|ampharos":[{"sp":"Shadow Greninja","w":0.368,"n":1},{"sp":"Swampert","w":0.368,"n":1}],"shadow golurk|tinkaton":[{"sp":"Moltres (Galarian)","w":0.368,"n":1},{"sp":"Dondozo","w":0.368,"n":1}],"regidrago|skeledirge":[{"sp":"Primarina","w":0.368,"n":1},{"sp":"Lapras","w":0.368,"n":1}],"kommo-o|blastoise":[{"sp":"Clefable","w":0.368,"n":1},{"sp":"Jirachi","w":0.368,"n":1}],"corviknight|tinkaton":[{"sp":"Swampert","w":0.368,"n":1},{"sp":"Seismitoad","w":0.368,"n":1}],"melmetal|shadow feraligatr":[{"sp":"Shadow Snorlax","w":0.368,"n":1},{"sp":"Florges","w":0.368,"n":1}],"tinkaton|shadow feraligatr":[{"sp":"Skeledirge","w":0.368,"n":1},{"sp":"Moltres (Galarian)","w":0.368,"n":1}],"tinkaton|feraligatr":[{"sp":"Shadow Dusknoir","w":0.368,"n":1},{"sp":"Virizion","w":0.368,"n":1}],"shadow ampharos|charizard":[{"sp":"Cresselia","w":0.368,"n":1},{"sp":"Empoleon","w":0.368,"n":1}],"giratina (altered)|feraligatr":[{"sp":"Skeledirge","w":0.632,"n":2}]},"battles":325},"GREAT LEAGUE":{"byLead":{"charjabug":[{"sp":"Jellicent","w":0.217,"n":2}],"melmetal":[{"sp":"Azumarill","w":0.294,"n":2}],"dunsparce":[{"sp":"Ferrothorn","w":0.273,"n":1},{"sp":"Jumpluff","w":0.273,"n":1},{"sp":"Shadow Blastoise","w":0.273,"n":1}],"dusknoir":[{"sp":"Cradily","w":0.333,"n":1},{"sp":"Lanturn","w":0.333,"n":1}],"abomasnow":[{"sp":"Azumarill","w":0.333,"n":1},{"sp":"Talonflame","w":0.333,"n":1}],"annihilape":[{"sp":"Umbreon","w":0.333,"n":1},{"sp":"Tinkaton","w":0.333,"n":1}],"ninetales (alolan)":[{"sp":"Dubwool","w":0.333,"n":1},{"sp":"Politoed","w":0.333,"n":1}],"solrock":[{"sp":"Morpeko","w":0.333,"n":1},{"sp":"Clodsire","w":0.333,"n":1}],"thievul":[{"sp":"Corviknight","w":0.333,"n":1},{"sp":"Kanto Ninetales","w":0.333,"n":1}],"stunfisk":[{"sp":"Raichu","w":0.333,"n":1},{"sp":"Azumarill","w":0.333,"n":1}],"slowbro":[{"sp":"Magcargo","w":0.333,"n":1},{"sp":"Cloyster","w":0.333,"n":1}],"diggersby":[{"sp":"Muk (Alolan)","w":0.333,"n":1},{"sp":"Castform","w":0.333,"n":1}],"decidueye (hisuian)":[{"sp":"Nidoqueen","w":0.333,"n":1},{"sp":"Shadow Obstagoon","w":0.333,"n":1}],"shadow greninja":[{"sp":"Skeledirge","w":0.333,"n":1},{"sp":"Nidoqueen","w":0.333,"n":1}],"azumarill":[{"sp":"Mimikyu","w":0.333,"n":1},{"sp":"Charjabug","w":0.333,"n":1}],"whiscash":[{"sp":"Oranguru","w":0.333,"n":1},{"sp":"Talonflame","w":0.333,"n":1}],"cradily":[{"sp":"Azumarill","w":0.333,"n":1},{"sp":"Registeel","w":0.333,"n":1}],"talonflame":[{"sp":"Tinkaton","w":0.333,"n":1},{"sp":"Morpeko","w":0.333,"n":1}],"malamar":[{"sp":"Jellicent","w":0.333,"n":1},{"sp":"Wigglytuff","w":0.333,"n":1}],"venusaur":[{"sp":"Swampert","w":0.333,"n":1},{"sp":"Lapras","w":0.333,"n":1}],"shiinotic":[{"sp":"Cramorant","w":0.333,"n":1},{"sp":"Skeledirge","w":0.333,"n":1}],"milotic":[{"sp":"Corviknight","w":0.333,"n":1},{"sp":"Shadow Drifblim","w":0.333,"n":1}],"marowak":[{"sp":"Ferrothorn","w":0.333,"n":1},{"sp":"Greninja","w":0.333,"n":1}]},"byPair":{"melmetal|azumarill":[{"sp":"Altaria","w":0.368,"n":1},{"sp":"Shadow Sableye","w":0.368,"n":1}]},"battles":81},"MASTER LEAGUE":{"byLead":{"zacian (crowned sword)":[{"sp":"Palkia (Origin)","w":0.297,"n":16},{"sp":"Necrozma (Dawn Wings)","w":0.117,"n":6},{"sp":"Kyogre","w":0.099,"n":5},{"sp":"Lunala","w":0.099,"n":5},{"sp":"Kyurem (Black)","w":0.081,"n":4}],"palkia (origin)":[{"sp":"Zacian (Crowned Sword)","w":0.319,"n":7},{"sp":"Ho-Oh","w":0.234,"n":5},{"sp":"Ursaluna","w":0.106,"n":2}],"xerneas":[{"sp":"Reshiram","w":0.268,"n":5},{"sp":"Zekrom","w":0.171,"n":3},{"sp":"Kyogre","w":0.122,"n":2},{"sp":"Keldeo (Resolute)","w":0.122,"n":2},{"sp":"Lunala","w":0.122,"n":2}],"kyurem (white)":[{"sp":"Kyogre","w":0.243,"n":4},{"sp":"Zacian (Crowned Sword)","w":0.243,"n":4},{"sp":"Lugia","w":0.135,"n":2},{"sp":"Palkia (Origin)","w":0.135,"n":2}],"lunala":[{"sp":"Palkia (Origin)","w":0.243,"n":4},{"sp":"Dialga (Origin)","w":0.189,"n":3},{"sp":"Zacian (Crowned Sword)","w":0.135,"n":2},{"sp":"Xerneas","w":0.135,"n":2}],"dialga (origin)":[{"sp":"Palkia (Origin)","w":0.257,"n":4},{"sp":"Kyogre","w":0.143,"n":2},{"sp":"Groudon","w":0.143,"n":2}],"shadow mewtwo":[{"sp":"Kyurem (Black)","w":0.152,"n":2},{"sp":"Ho-Oh","w":0.152,"n":2}],"keldeo (resolute)":[{"sp":"Zacian (Crowned Sword)","w":0.212,"n":3},{"sp":"Xerneas","w":0.152,"n":2},{"sp":"Palkia (Origin)","w":0.152,"n":2},{"sp":"Lugia","w":0.152,"n":2}],"zekrom":[{"sp":"Zacian (Crowned Sword)","w":0.241,"n":3},{"sp":"Kyurem (White)","w":0.172,"n":2}],"metagross":[{"sp":"Palkia (Origin)","w":0.36,"n":4}],"kyogre":[{"sp":"Kyurem (White)","w":0.217,"n":2},{"sp":"Zacian (Crowned Sword)","w":0.217,"n":2}],"shadow garchomp":[{"sp":"Lunala","w":0.238,"n":2}],"ursaluna":[{"sp":"Metagross","w":0.294,"n":2}],"zacian (crowned)":[{"sp":"Kyurem (White)","w":0.333,"n":1},{"sp":"Mewtwo (Mega Y)","w":0.333,"n":1}],"gyarados (mega)":[{"sp":"Landorus (Therian)","w":0.333,"n":1},{"sp":"Togekiss","w":0.333,"n":1}],"tyranitar (mega)":[{"sp":"Zeraora","w":0.333,"n":1},{"sp":"Thundurus (Incarnate)","w":0.333,"n":1}],"shadow metagross":[{"sp":"Necrozma (Dawn Wings)","w":0.333,"n":1},{"sp":"Mewtwo (Mega X)","w":0.333,"n":1}],"dragonite (mega)":[{"sp":"Metagross","w":0.333,"n":1},{"sp":"Groudon","w":0.333,"n":1}],"garchomp (mega)":[{"sp":"Zacian (Crowned)","w":0.333,"n":1},{"sp":"Palkia (Origin)","w":0.333,"n":1}],"shadow ho-oh":[{"sp":"Shadow Metagross","w":0.333,"n":1},{"sp":"Shadow Raikou","w":0.333,"n":1}],"yveltal":[{"sp":"Zygarde","w":0.333,"n":1},{"sp":"Palkia (Origin)","w":0.333,"n":1}],"groudon":[{"sp":"Melmetal","w":0.333,"n":1},{"sp":"Metagross","w":0.333,"n":1}],"shadow giratina (altered)":[{"sp":"Zacian (Crowned Sword)","w":0.333,"n":1},{"sp":"Palkia (Origin)","w":0.333,"n":1}],"reshiram":[{"sp":"Lugia","w":0.333,"n":1},{"sp":"Kyogre","w":0.333,"n":1}],"necrozma (dawn wings)":[{"sp":"Zamazenta (Crowned)","w":0.333,"n":1},{"sp":"Keldeo (Resolute)","w":0.333,"n":1}],"mewtwo":[{"sp":"Zacian (Crowned Sword)","w":0.333,"n":1},{"sp":"Kyurem (White)","w":0.333,"n":1}]},"byPair":{"zacian (crowned sword)|palkia (origin)":[{"sp":"Kyurem (Black)","w":0.245,"n":2},{"sp":"Ho-Oh","w":0.143,"n":1},{"sp":"Metagross","w":0.143,"n":1}],"zacian (crowned sword)|necrozma (dawn wings)":[{"sp":"Palkia (Origin)","w":0.353,"n":2},{"sp":"Kyurem (White)","w":0.353,"n":2},{"sp":"Zygarde","w":0.206,"n":1}],"metagross|palkia (origin)":[{"sp":"Kyurem (White)","w":0.241,"n":1},{"sp":"Reshiram","w":0.241,"n":1},{"sp":"Keldeo (Resolute)","w":0.241,"n":1}],"palkia (origin)|zacian (crowned sword)":[{"sp":"Ho-Oh","w":0.414,"n":2},{"sp":"Kyurem (White)","w":0.241,"n":1},{"sp":"Metagross","w":0.241,"n":1}],"xerneas|reshiram":[{"sp":"Zekrom","w":0.586,"n":3},{"sp":"Palkia (Origin)","w":0.241,"n":1}],"kyurem (white)|kyogre":[{"sp":"Zacian (Crowned Sword)","w":0.5,"n":2},{"sp":"Metagross","w":0.292,"n":1}],"shadow mewtwo|ho-oh":[{"sp":"Kyogre","w":0.368,"n":1},{"sp":"Garchomp","w":0.368,"n":1}],"dialga (origin)|kyogre":[{"sp":"Shadow Rhyperior","w":0.368,"n":1},{"sp":"Lunala","w":0.368,"n":1}],"lunala|zacian (crowned sword)":[{"sp":"Palkia (Origin)","w":0.632,"n":2}],"dialga (origin)|palkia (origin)":[{"sp":"Yveltal","w":0.368,"n":1},{"sp":"Groudon","w":0.368,"n":1}],"zacian (crowned sword)|kyurem (black)":[{"sp":"Palkia (Origin)","w":0.368,"n":1},{"sp":"Shadow Mewtwo","w":0.368,"n":1}],"keldeo (resolute)|zacian (crowned sword)":[{"sp":"Xerneas","w":0.632,"n":2}],"zacian (crowned sword)|ho-oh":[{"sp":"Kyogre","w":0.368,"n":1},{"sp":"Palkia (Origin)","w":0.368,"n":1}],"palkia (origin)|ho-oh":[{"sp":"Zacian (Crowned Sword)","w":0.368,"n":1},{"sp":"Xerneas","w":0.368,"n":1}],"xerneas|kyogre":[{"sp":"Groudon","w":0.368,"n":1},{"sp":"Reshiram","w":0.368,"n":1}],"ursaluna|metagross":[{"sp":"Kyurem (White)","w":0.368,"n":1},{"sp":"Kyogre","w":0.368,"n":1}],"kyurem (white)|palkia (origin)":[{"sp":"Reshiram","w":0.368,"n":1},{"sp":"Lugia","w":0.368,"n":1}],"zekrom|zacian (crowned sword)":[{"sp":"Lunala","w":0.368,"n":1},{"sp":"Kyogre","w":0.368,"n":1}],"zacian (crowned sword)|kyogre":[{"sp":"Palkia (Origin)","w":0.632,"n":2}],"shadow garchomp|lunala":[{"sp":"Keldeo (Resolute)","w":0.368,"n":1},{"sp":"Palkia (Origin)","w":0.368,"n":1}],"lunala|palkia (origin)":[{"sp":"Xerneas","w":0.632,"n":2}],"zacian (crowned sword)|lunala":[{"sp":"Palkia (Origin)","w":0.632,"n":2}]},"battles":143},"LITTLE LEAGUE":{"byLead":{"nidoqueen":[{"sp":"Azumarill","w":0.385,"n":2}],"muk (alolan)":[{"sp":"Shadow Scizor","w":0.333,"n":1},{"sp":"Doublade","w":0.333,"n":1}],"clodsire":[{"sp":"Dedenne","w":0.333,"n":1},{"sp":"Golbat","w":0.333,"n":1}],"shadow sableye":[{"sp":"Nidoqueen","w":0.333,"n":1},{"sp":"Tinkaton","w":0.333,"n":1}],"lokix":[{"sp":"Tinkaton","w":0.333,"n":1},{"sp":"Togekiss","w":0.333,"n":1}],"gardevoir":[{"sp":"Shadow Toxicroak","w":0.333,"n":1},{"sp":"Shadow Cacturne","w":0.333,"n":1}],"shadow forretress":[{"sp":"Shadow Drapion","w":0.333,"n":1},{"sp":"Clodsire","w":0.333,"n":1}],"jellicent":[{"sp":"Shadow Trevenant","w":0.333,"n":1},{"sp":"Thievul","w":0.333,"n":1}],"morpeko":[{"sp":"Shadow Forretress","w":0.333,"n":1},{"sp":"Mimikyu","w":0.333,"n":1}],"shadow dusknoir":[{"sp":"Azumarill","w":0.333,"n":1},{"sp":"Mawile","w":0.333,"n":1}],"haunter":[{"sp":"Wigglytuff","w":0.333,"n":1},{"sp":"Crustle","w":0.333,"n":1}],"persian":[{"sp":"Shadow Forretress","w":0.333,"n":1},{"sp":"Tentacruel","w":0.333,"n":1}],"cramorant":[{"sp":"Shadow Kanto Ninetales","w":0.333,"n":1},{"sp":"Marowak","w":0.333,"n":1}]},"byPair":{},"battles":17}}"""
+private const val BUNDLED_COACH_BACKLINE_CO_JSON: String = """{"ULTRA LEAGUE":{"byLead":{"tinkaton":[{"sp":"Skeledirge","w":0.146,"n":6},{"sp":"Feraligatr","w":0.101,"n":4},{"sp":"Shadow Feraligatr","w":0.079,"n":3},{"sp":"Moltres (Galarian)","w":0.079,"n":3},{"sp":"Mewtwo (Armored)","w":0.056,"n":2}],"ampharos":[{"sp":"Florges","w":0.155,"n":5},{"sp":"Skeledirge","w":0.127,"n":4},{"sp":"Shadow Typhlosion","w":0.099,"n":3},{"sp":"Guzzlord","w":0.07,"n":2},{"sp":"Kommo-o","w":0.07,"n":2}],"melmetal":[{"sp":"Florges","w":0.134,"n":4},{"sp":"Shadow Feraligatr","w":0.104,"n":3},{"sp":"Shadow Snorlax","w":0.104,"n":3},{"sp":"Feraligatr","w":0.075,"n":2},{"sp":"Jellicent","w":0.075,"n":2}],"florges":[{"sp":"Skeledirge","w":0.216,"n":5},{"sp":"Empoleon","w":0.098,"n":2},{"sp":"Kommo-o","w":0.098,"n":2},{"sp":"Feraligatr","w":0.098,"n":2}],"corviknight":[{"sp":"Skeledirge","w":0.102,"n":2},{"sp":"Tinkaton","w":0.102,"n":2}],"virizion":[{"sp":"Feraligatr","w":0.2,"n":4},{"sp":"Ampharos","w":0.156,"n":3},{"sp":"Florges","w":0.111,"n":2},{"sp":"Skeledirge","w":0.111,"n":2},{"sp":"Shadow Greninja","w":0.111,"n":2}],"kommo-o":[{"sp":"Empoleon","w":0.179,"n":3},{"sp":"Typhlosion","w":0.128,"n":2},{"sp":"Tinkaton","w":0.128,"n":2},{"sp":"Blastoise","w":0.128,"n":2}],"guzzlord":[{"sp":"Typhlosion","w":0.128,"n":2}],"shadow feraligatr":[{"sp":"Skeledirge","w":0.179,"n":3},{"sp":"Corviknight","w":0.128,"n":2},{"sp":"Regidrago","w":0.128,"n":2},{"sp":"Florges","w":0.128,"n":2}],"giratina (altered)":[{"sp":"Feraligatr","w":0.189,"n":3},{"sp":"Swampert","w":0.135,"n":2},{"sp":"Skeledirge","w":0.135,"n":2}],"skeledirge":[{"sp":"Guzzlord","w":0.212,"n":3}],"jellicent":[{"sp":"Moltres (Galarian)","w":0.152,"n":2}],"seismitoad":[{"sp":"Skeledirge","w":0.152,"n":2}],"empoleon":[{"sp":"Skeledirge","w":0.152,"n":2},{"sp":"Feraligatr","w":0.152,"n":2}],"dusknoir":[{"sp":"Empoleon","w":0.172,"n":2}],"feraligatr":[{"sp":"Tinkaton","w":0.2,"n":2}],"greninja":[{"sp":"Giratina (Altered)","w":0.238,"n":2},{"sp":"Tinkaton","w":0.238,"n":2}],"regidrago":[{"sp":"Skeledirge","w":0.429,"n":4}],"shadow golurk":[{"sp":"Tinkaton","w":0.238,"n":2}],"shadow ampharos":[{"sp":"Charizard","w":0.238,"n":2}],"shadow giratina (altered)":[{"sp":"Empoleon","w":0.294,"n":2}],"primarina":[{"sp":"Giratina (Altered)","w":0.412,"n":3},{"sp":"Florges","w":0.294,"n":2}]},"byPair":{"florges|skeledirge":[{"sp":"Ampharos","w":0.241,"n":1},{"sp":"Kommo-o","w":0.241,"n":1},{"sp":"Shadow Lapras","w":0.241,"n":1}],"virizion|feraligatr":[{"sp":"Skeledirge","w":0.241,"n":1},{"sp":"Typhlosion","w":0.241,"n":1},{"sp":"Ampharos","w":0.241,"n":1}],"tinkaton|skeledirge":[{"sp":"Shadow Greninja","w":0.241,"n":1},{"sp":"Mewtwo (Armored)","w":0.241,"n":1},{"sp":"Goodra","w":0.241,"n":1}],"melmetal|florges":[{"sp":"Feraligatr","w":0.292,"n":1},{"sp":"Shadow Feraligatr","w":0.292,"n":1},{"sp":"Shadow Swampert","w":0.292,"n":1}],"ampharos|skeledirge":[{"sp":"Feraligatr","w":0.292,"n":1},{"sp":"Primarina","w":0.292,"n":1},{"sp":"Shadow Walrein","w":0.292,"n":1}],"ampharos|shadow typhlosion":[{"sp":"Shadow Feraligatr","w":0.292,"n":1},{"sp":"Guzzlord","w":0.292,"n":1},{"sp":"Florges","w":0.292,"n":1}],"kommo-o|typhlosion":[{"sp":"Empoleon","w":0.632,"n":2}],"florges|empoleon":[{"sp":"Greninja","w":0.368,"n":1},{"sp":"Feraligatr","w":0.368,"n":1}],"greninja|giratina (altered)":[{"sp":"Tinkaton","w":0.368,"n":1},{"sp":"Mewtwo (Armored)","w":0.368,"n":1}],"shadow giratina (altered)|empoleon":[{"sp":"Shadow Nidoqueen","w":0.368,"n":1},{"sp":"Florges","w":0.368,"n":1}],"primarina|florges":[{"sp":"Giratina (Altered)","w":0.632,"n":2}],"skeledirge|guzzlord":[{"sp":"Lapras","w":0.368,"n":1},{"sp":"Ampharos","w":0.368,"n":1}],"shadow feraligatr|regidrago":[{"sp":"Skeledirge","w":0.632,"n":2}],"virizion|ampharos":[{"sp":"Shadow Greninja","w":0.368,"n":1},{"sp":"Swampert","w":0.368,"n":1}],"shadow golurk|tinkaton":[{"sp":"Moltres (Galarian)","w":0.368,"n":1},{"sp":"Dondozo","w":0.368,"n":1}],"regidrago|skeledirge":[{"sp":"Primarina","w":0.368,"n":1},{"sp":"Lapras","w":0.368,"n":1}],"kommo-o|blastoise":[{"sp":"Clefable","w":0.368,"n":1},{"sp":"Jirachi","w":0.368,"n":1}],"corviknight|tinkaton":[{"sp":"Swampert","w":0.368,"n":1},{"sp":"Seismitoad","w":0.368,"n":1}],"melmetal|shadow feraligatr":[{"sp":"Shadow Snorlax","w":0.368,"n":1},{"sp":"Florges","w":0.368,"n":1}],"tinkaton|shadow feraligatr":[{"sp":"Skeledirge","w":0.368,"n":1},{"sp":"Moltres (Galarian)","w":0.368,"n":1}],"tinkaton|feraligatr":[{"sp":"Shadow Dusknoir","w":0.368,"n":1},{"sp":"Virizion","w":0.368,"n":1}],"shadow ampharos|charizard":[{"sp":"Cresselia","w":0.368,"n":1},{"sp":"Empoleon","w":0.368,"n":1}],"giratina (altered)|feraligatr":[{"sp":"Skeledirge","w":0.632,"n":2}]},"battles":325},"GREAT LEAGUE":{"byLead":{"charjabug":[{"sp":"Jellicent","w":0.217,"n":2}],"melmetal":[{"sp":"Azumarill","w":0.294,"n":2}],"dunsparce":[{"sp":"Ferrothorn","w":0.273,"n":1},{"sp":"Jumpluff","w":0.273,"n":1},{"sp":"Shadow Blastoise","w":0.273,"n":1}],"dusknoir":[{"sp":"Cradily","w":0.333,"n":1},{"sp":"Lanturn","w":0.333,"n":1}],"abomasnow":[{"sp":"Azumarill","w":0.333,"n":1},{"sp":"Talonflame","w":0.333,"n":1}],"annihilape":[{"sp":"Umbreon","w":0.333,"n":1},{"sp":"Tinkaton","w":0.333,"n":1}],"ninetales (alolan)":[{"sp":"Dubwool","w":0.333,"n":1},{"sp":"Politoed","w":0.333,"n":1}],"solrock":[{"sp":"Morpeko","w":0.333,"n":1},{"sp":"Clodsire","w":0.333,"n":1}],"thievul":[{"sp":"Corviknight","w":0.333,"n":1},{"sp":"Kanto Ninetales","w":0.333,"n":1}],"stunfisk":[{"sp":"Raichu","w":0.333,"n":1},{"sp":"Azumarill","w":0.333,"n":1}],"slowbro":[{"sp":"Magcargo","w":0.333,"n":1},{"sp":"Cloyster","w":0.333,"n":1}],"diggersby":[{"sp":"Muk (Alolan)","w":0.333,"n":1},{"sp":"Castform","w":0.333,"n":1}],"decidueye (hisuian)":[{"sp":"Nidoqueen","w":0.333,"n":1},{"sp":"Shadow Obstagoon","w":0.333,"n":1}],"shadow greninja":[{"sp":"Skeledirge","w":0.333,"n":1},{"sp":"Nidoqueen","w":0.333,"n":1}],"azumarill":[{"sp":"Mimikyu","w":0.333,"n":1},{"sp":"Charjabug","w":0.333,"n":1}],"whiscash":[{"sp":"Oranguru","w":0.333,"n":1},{"sp":"Talonflame","w":0.333,"n":1}],"cradily":[{"sp":"Azumarill","w":0.333,"n":1},{"sp":"Registeel","w":0.333,"n":1}],"talonflame":[{"sp":"Tinkaton","w":0.333,"n":1},{"sp":"Morpeko","w":0.333,"n":1}],"malamar":[{"sp":"Jellicent","w":0.333,"n":1},{"sp":"Wigglytuff","w":0.333,"n":1}],"venusaur":[{"sp":"Swampert","w":0.333,"n":1},{"sp":"Lapras","w":0.333,"n":1}],"shiinotic":[{"sp":"Cramorant","w":0.333,"n":1},{"sp":"Skeledirge","w":0.333,"n":1}],"milotic":[{"sp":"Corviknight","w":0.333,"n":1},{"sp":"Shadow Drifblim","w":0.333,"n":1}],"marowak":[{"sp":"Ferrothorn","w":0.333,"n":1},{"sp":"Greninja","w":0.333,"n":1}]},"byPair":{"melmetal|azumarill":[{"sp":"Altaria","w":0.368,"n":1},{"sp":"Shadow Sableye","w":0.368,"n":1}]},"battles":81},"MASTER LEAGUE":{"byLead":{"zacian (crowned sword)":[{"sp":"Palkia (Origin)","w":0.29,"n":22},{"sp":"Kyogre","w":0.097,"n":7},{"sp":"Kyurem (White)","w":0.097,"n":7},{"sp":"Necrozma (Dawn Wings)","w":0.084,"n":6},{"sp":"Kyurem (Black)","w":0.084,"n":6}],"palkia (origin)":[{"sp":"Zacian (Crowned Sword)","w":0.241,"n":9},{"sp":"Ho-Oh","w":0.165,"n":6},{"sp":"Metagross","w":0.114,"n":4},{"sp":"Kyurem (White)","w":0.089,"n":3},{"sp":"Ursaluna","w":0.063,"n":2}],"kyurem (white)":[{"sp":"Zacian (Crowned Sword)","w":0.298,"n":8},{"sp":"Kyogre","w":0.228,"n":6},{"sp":"Palkia (Origin)","w":0.158,"n":4},{"sp":"Lugia","w":0.088,"n":2}],"keldeo (resolute)":[{"sp":"Zacian (Crowned Sword)","w":0.2,"n":4},{"sp":"Xerneas","w":0.111,"n":2},{"sp":"Palkia (Origin)","w":0.111,"n":2},{"sp":"Reshiram","w":0.111,"n":2},{"sp":"Lugia","w":0.111,"n":2}],"xerneas":[{"sp":"Reshiram","w":0.244,"n":5},{"sp":"Zekrom","w":0.156,"n":3},{"sp":"Palkia (Origin)","w":0.156,"n":3},{"sp":"Kyogre","w":0.111,"n":2},{"sp":"Keldeo (Resolute)","w":0.111,"n":2}],"dialga (origin)":[{"sp":"Palkia (Origin)","w":0.256,"n":5},{"sp":"Kyogre","w":0.163,"n":3},{"sp":"Groudon","w":0.116,"n":2},{"sp":"Lugia","w":0.116,"n":2}],"shadow mewtwo":[{"sp":"Ho-Oh","w":0.171,"n":3},{"sp":"Kyurem (Black)","w":0.122,"n":2},{"sp":"Kyurem (White)","w":0.122,"n":2}],"lunala":[{"sp":"Palkia (Origin)","w":0.22,"n":4},{"sp":"Dialga (Origin)","w":0.22,"n":4},{"sp":"Zacian (Crowned Sword)","w":0.122,"n":2},{"sp":"Kyogre","w":0.122,"n":2},{"sp":"Xerneas","w":0.122,"n":2}],"zekrom":[{"sp":"Zacian (Crowned Sword)","w":0.189,"n":3},{"sp":"Kyurem (White)","w":0.135,"n":2},{"sp":"Lunala","w":0.135,"n":2},{"sp":"Palkia (Origin)","w":0.135,"n":2},{"sp":"Metagross","w":0.135,"n":2}],"metagross":[{"sp":"Palkia (Origin)","w":0.297,"n":5},{"sp":"Kyurem (White)","w":0.135,"n":2},{"sp":"Keldeo (Resolute)","w":0.135,"n":2},{"sp":"Kyogre","w":0.135,"n":2}],"kyogre":[{"sp":"Zacian (Crowned Sword)","w":0.226,"n":3},{"sp":"Kyurem (White)","w":0.161,"n":2},{"sp":"Xerneas","w":0.161,"n":2},{"sp":"Dialga (Origin)","w":0.161,"n":2}],"shadow garchomp":[{"sp":"Rhyperior","w":0.2,"n":2},{"sp":"Lunala","w":0.2,"n":2},{"sp":"Palkia (Origin)","w":0.2,"n":2}],"ursaluna":[{"sp":"Kyogre","w":0.28,"n":3},{"sp":"Metagross","w":0.2,"n":2},{"sp":"Palkia (Origin)","w":0.2,"n":2}],"groudon":[{"sp":"Zacian (Crowned Sword)","w":0.238,"n":2},{"sp":"Kyogre","w":0.238,"n":2}],"reshiram":[{"sp":"Palkia (Origin)","w":0.238,"n":2}],"mewtwo":[{"sp":"Zacian (Crowned Sword)","w":0.238,"n":2},{"sp":"Kyurem (White)","w":0.238,"n":2}],"kyurem (black)":[{"sp":"Ho-Oh","w":0.263,"n":2}],"landorus (therian)":[{"sp":"Zacian (Crowned Sword)","w":0.294,"n":2}],"zacian (crowned)":[{"sp":"Kyurem (White)","w":0.385,"n":2}],"gyarados (mega)":[{"sp":"Landorus (Therian)","w":0.333,"n":1},{"sp":"Togekiss","w":0.333,"n":1}],"tyranitar (mega)":[{"sp":"Zeraora","w":0.333,"n":1},{"sp":"Thundurus (Incarnate)","w":0.333,"n":1}],"dragonite (mega)":[{"sp":"Metagross","w":0.333,"n":1},{"sp":"Groudon","w":0.333,"n":1}],"garchomp (mega)":[{"sp":"Zacian (Crowned)","w":0.333,"n":1},{"sp":"Palkia (Origin)","w":0.333,"n":1}]},"byPair":{"zacian (crowned sword)|palkia (origin)":[{"sp":"Kyurem (Black)","w":0.187,"n":2},{"sp":"Ho-Oh","w":0.109,"n":1},{"sp":"Metagross","w":0.109,"n":1}],"palkia (origin)|zacian (crowned sword)":[{"sp":"Metagross","w":0.436,"n":3},{"sp":"Ho-Oh","w":0.308,"n":2},{"sp":"Kyurem (White)","w":0.179,"n":1}],"zacian (crowned sword)|necrozma (dawn wings)":[{"sp":"Palkia (Origin)","w":0.353,"n":2},{"sp":"Kyurem (White)","w":0.353,"n":2},{"sp":"Zygarde","w":0.206,"n":1}],"metagross|palkia (origin)":[{"sp":"Keldeo (Resolute)","w":0.353,"n":2},{"sp":"Kyurem (White)","w":0.206,"n":1},{"sp":"Reshiram","w":0.206,"n":1}],"kyurem (white)|kyogre":[{"sp":"Zacian (Crowned Sword)","w":0.586,"n":3},{"sp":"Metagross","w":0.241,"n":1}],"xerneas|reshiram":[{"sp":"Zekrom","w":0.586,"n":3},{"sp":"Palkia (Origin)","w":0.241,"n":1}],"kyurem (white)|zacian (crowned sword)":[{"sp":"Kyogre","w":0.414,"n":2},{"sp":"Palkia (Origin)","w":0.414,"n":2}],"shadow mewtwo|ho-oh":[{"sp":"Kyogre","w":0.292,"n":1},{"sp":"Garchomp","w":0.292,"n":1},{"sp":"Kyurem (White)","w":0.292,"n":1}],"dialga (origin)|kyogre":[{"sp":"Shadow Rhyperior","w":0.292,"n":1},{"sp":"Lunala","w":0.292,"n":1},{"sp":"Palkia (Origin)","w":0.292,"n":1}],"zacian (crowned sword)|kyurem (black)":[{"sp":"Shadow Mewtwo","w":0.5,"n":2},{"sp":"Palkia (Origin)","w":0.292,"n":1}],"zacian (crowned sword)|kyogre":[{"sp":"Palkia (Origin)","w":0.5,"n":2},{"sp":"Kyurem (Black)","w":0.292,"n":1}],"zacian (crowned sword)|lunala":[{"sp":"Palkia (Origin)","w":0.5,"n":2},{"sp":"Keldeo (Resolute)","w":0.292,"n":1}],"zacian (crowned)|kyurem (white)":[{"sp":"Mewtwo (Mega Y)","w":0.368,"n":1},{"sp":"Palkia (Origin)","w":0.368,"n":1}],"lunala|zacian (crowned sword)":[{"sp":"Palkia (Origin)","w":0.632,"n":2}],"dialga (origin)|palkia (origin)":[{"sp":"Yveltal","w":0.368,"n":1},{"sp":"Groudon","w":0.368,"n":1}],"keldeo (resolute)|zacian (crowned sword)":[{"sp":"Xerneas","w":0.632,"n":2}],"kyogre|xerneas":[{"sp":"Reshiram","w":0.368,"n":1},{"sp":"Zacian (Crowned Sword)","w":0.368,"n":1}],"zacian (crowned sword)|ho-oh":[{"sp":"Kyogre","w":0.368,"n":1},{"sp":"Palkia (Origin)","w":0.368,"n":1}],"palkia (origin)|ho-oh":[{"sp":"Zacian (Crowned Sword)","w":0.368,"n":1},{"sp":"Xerneas","w":0.368,"n":1}],"landorus (therian)|zacian (crowned sword)":[{"sp":"Palkia (Origin)","w":0.368,"n":1},{"sp":"Eternatus","w":0.368,"n":1}],"xerneas|kyogre":[{"sp":"Groudon","w":0.368,"n":1},{"sp":"Reshiram","w":0.368,"n":1}],"ursaluna|metagross":[{"sp":"Kyurem (White)","w":0.368,"n":1},{"sp":"Kyogre","w":0.368,"n":1}],"kyurem (white)|palkia (origin)":[{"sp":"Reshiram","w":0.368,"n":1},{"sp":"Lugia","w":0.368,"n":1}],"mewtwo|zacian (crowned sword)":[{"sp":"Kyurem (White)","w":0.632,"n":2}]},"battles":212},"LITTLE LEAGUE":{"byLead":{"nidoqueen":[{"sp":"Azumarill","w":0.385,"n":2}],"muk (alolan)":[{"sp":"Shadow Scizor","w":0.333,"n":1},{"sp":"Doublade","w":0.333,"n":1}],"clodsire":[{"sp":"Dedenne","w":0.333,"n":1},{"sp":"Golbat","w":0.333,"n":1}],"shadow sableye":[{"sp":"Nidoqueen","w":0.333,"n":1},{"sp":"Tinkaton","w":0.333,"n":1}],"lokix":[{"sp":"Tinkaton","w":0.333,"n":1},{"sp":"Togekiss","w":0.333,"n":1}],"gardevoir":[{"sp":"Shadow Toxicroak","w":0.333,"n":1},{"sp":"Shadow Cacturne","w":0.333,"n":1}],"shadow forretress":[{"sp":"Shadow Drapion","w":0.333,"n":1},{"sp":"Clodsire","w":0.333,"n":1}],"jellicent":[{"sp":"Shadow Trevenant","w":0.333,"n":1},{"sp":"Thievul","w":0.333,"n":1}],"morpeko":[{"sp":"Shadow Forretress","w":0.333,"n":1},{"sp":"Mimikyu","w":0.333,"n":1}],"shadow dusknoir":[{"sp":"Azumarill","w":0.333,"n":1},{"sp":"Mawile","w":0.333,"n":1}],"haunter":[{"sp":"Wigglytuff","w":0.333,"n":1},{"sp":"Crustle","w":0.333,"n":1}],"persian":[{"sp":"Shadow Forretress","w":0.333,"n":1},{"sp":"Tentacruel","w":0.333,"n":1}],"cramorant":[{"sp":"Shadow Kanto Ninetales","w":0.333,"n":1},{"sp":"Marowak","w":0.333,"n":1}]},"byPair":{},"battles":17}}"""
 
 private val BUNDLED_LEAGUE_CALIBRATION_KT: Map<String, CoachLeagueCalibrationEntryKt> = mapOf(
-    "GREAT LEAGUE" to CoachLeagueCalibrationEntryKt(scale = 0.807, bias = 0.0, battles = 53),
-    "ULTRA LEAGUE" to CoachLeagueCalibrationEntryKt(scale = 0.992, bias = 0.0, battles = 134),
-    "MASTER LEAGUE" to CoachLeagueCalibrationEntryKt(scale = 1.0, bias = 0.0, battles = 13)
+    "GREAT LEAGUE" to CoachLeagueCalibrationEntryKt(scale = 0.752, bias = 0.0, battles = 53),
+    "ULTRA LEAGUE" to CoachLeagueCalibrationEntryKt(scale = 0.95, bias = 0.0, battles = 134),
+    "MASTER LEAGUE" to CoachLeagueCalibrationEntryKt(scale = 1.048, bias = 0.0, battles = 82)
 )
 
 private fun parseBacklineCoOccurrenceObjKt(coObj: com.google.gson.JsonObject?): Map<String, CoachLeagueBacklinePriorsKt> {
@@ -1942,7 +1942,154 @@ private fun normalizeCoachTimelineEventsKt(
     return out
 }
 
-internal const val COACH_AUDIT_SCHEMA_VER_KT: Int = 10
+internal const val COACH_AUDIT_SCHEMA_VER_KT: Int = 11
+
+internal fun OverlayService.Companion.resolveEffectiveCoachSearchDepthStatic(
+    rawTier: String?,
+    requestedDepth: Int = 0
+): Int {
+    val tier = rawTier?.trim()?.lowercase().orEmpty().ifEmpty { "free" }
+    val maxDepth = when (tier) {
+        "vip" -> 4
+        "pro", "comp" -> 3
+        else -> 2
+    }
+    return if (requestedDepth in 2..4) {
+        requestedDepth.coerceIn(2, maxDepth)
+    } else {
+        maxDepth
+    }
+}
+
+internal fun OverlayService.Companion.formatCompactSwapReactionPillStatic(
+    counterSwaps: Int,
+    avgPostLockTurns: Double?,
+    chipPivots: Int,
+    stayedIn: Int
+): String {
+    val sw = counterSwaps.coerceAtLeast(0)
+    val ch = chipPivots.coerceAtLeast(0)
+    val st = stayedIn.coerceAtLeast(0)
+    val parts: MutableList<String> = mutableListOf()
+    if (sw > 0) {
+        val lagVal = if (avgPostLockTurns != null && avgPostLockTurns.isFinite()) avgPostLockTurns else 0.0
+        val lagStr = if (kotlin.math.abs(lagVal - lagVal.roundToInt()) < 0.05) {
+            lagVal.roundToInt().toString()
+        } else {
+            String.format(java.util.Locale.US, "%.1f", lagVal)
+        }
+        parts.add("${sw}Sw(+${lagStr}T)")
+    }
+    if (ch > 0) parts.add("${ch}Ch")
+    if (st > 0) parts.add("${st}St")
+    return if (parts.isNotEmpty()) "⚡ ${parts.joinToString(" · ")}" else ""
+}
+
+internal fun OverlayService.Companion.compactTimelineEventsForStorageStatic(
+    events: List<OverlayService.BattleTimelineEvent>?
+): List<OverlayService.BattleTimelineEvent> {
+    if (events.isNullOrEmpty()) return emptyList()
+    return events.take(80).map { ev ->
+        ev.copy(
+            recommendedAction = null,
+            recommendedGoal = null,
+            decisionPhase = null,
+            recommendedTargetPokemon = null,
+            moveResolutionSource = null
+        )
+    }
+}
+
+internal fun OverlayService.Companion.computeAggregateCoachMetricsStatic(
+    entries: List<BattleLogEntry>
+): OverlayService.AggregateCoachMetricsSummaryKt {
+    var auditedBattles = 0
+    var execScoreSum = 0
+    var eligibleThrows = 0
+    var optimalOrTactical = 0
+    var totalAvoidableTurnsLeaked = 0
+    var trueOppSwaps = 0
+    var counterSwaps = 0
+    var chipPivots = 0
+    var stayedIn = 0
+    var postLockTurnsSum = 0
+    var postLockTurnsCnt = 0
+
+    for (entry in entries) {
+        val audit = entry.coachAudit ?: continue
+        val mt = audit.moveTiming
+        val sr = audit.swapReaction
+        val hasTelemetry = mt.eligibleCount > 0 || audit.inflections.isNotEmpty() || sr.trueOppSwaps > 0
+        if (!hasTelemetry) continue
+
+        auditedBattles++
+        val isWin = entry.result.equals("WIN", ignoreCase = true)
+        execScoreSum += computeSingleBattleCoachScoreKt(isWin, audit).first
+
+        eligibleThrows += mt.eligibleCount
+        optimalOrTactical += mt.optimalCount + mt.tacticalOverrideCount
+        totalAvoidableTurnsLeaked += mt.avoidableTurnsLeaked
+
+        if (sr.trueOppSwaps > 0) {
+            trueOppSwaps += sr.trueOppSwaps
+            counterSwaps += sr.instantCounterCount
+            chipPivots += sr.chipOrChargePivotCount
+            stayedIn += sr.stayedInCount
+            for (se in sr.events) {
+                if (se.classification == "INSTANT_COUNTER" && se.postLockTurns != null) {
+                    postLockTurnsSum += se.postLockTurns
+                    postLockTurnsCnt++
+                }
+            }
+        }
+    }
+
+    val avgCoachScore = if (auditedBattles > 0) (execScoreSum.toDouble() / auditedBattles).roundToInt() else 0
+    val avgCoachGrade = when {
+        auditedBattles == 0 -> "—"
+        avgCoachScore >= 91 -> "S"
+        avgCoachScore >= 81 -> "A"
+        avgCoachScore >= 70 -> "B"
+        avgCoachScore >= 58 -> "C"
+        else -> "D"
+    }
+    val avgTimingPct = if (eligibleThrows > 0) ((optimalOrTactical * 100.0) / eligibleThrows).roundToInt() else 0
+    val leakedTurnsPerBattle = if (auditedBattles > 0) {
+        ((totalAvoidableTurnsLeaked.toDouble() / auditedBattles) * 10.0).roundToInt() / 10.0
+    } else 0.0
+    val avgTimingGrade = when {
+        eligibleThrows == 0 -> "N/A"
+        totalAvoidableTurnsLeaked == 0 && avgTimingPct >= 95 -> "S"
+        avgTimingPct >= 82 && leakedTurnsPerBattle <= 0.8 -> "A"
+        avgTimingPct >= 68 && leakedTurnsPerBattle <= 1.6 -> "B"
+        avgTimingPct >= 50 -> "C"
+        else -> "D"
+    }
+    val avgPostLockTurns: Double? = if (postLockTurnsCnt > 0) {
+        ((postLockTurnsSum.toDouble() / postLockTurnsCnt) * 10.0).roundToInt() / 10.0
+    } else null
+    val swapPill = if (trueOppSwaps > 0) {
+        formatCompactSwapReactionPillStatic(counterSwaps, avgPostLockTurns, chipPivots, stayedIn)
+            .ifEmpty { "$trueOppSwaps opp swaps" }
+    } else {
+        "No swaps yet"
+    }
+
+    return OverlayService.AggregateCoachMetricsSummaryKt(
+        auditedBattles = auditedBattles,
+        avgCoachScore = avgCoachScore,
+        avgCoachGrade = avgCoachGrade,
+        avgTimingPct = avgTimingPct,
+        avgTimingGrade = avgTimingGrade,
+        leakedTurnsPerBattle = leakedTurnsPerBattle,
+        trueOppSwaps = trueOppSwaps,
+        counterSwaps = counterSwaps,
+        chipPivots = chipPivots,
+        stayedIn = stayedIn,
+        avgPostLockTurns = avgPostLockTurns,
+        swapPill = swapPill
+    )
+}
 
 internal fun shortPokeCoachNameKt(raw: String): String {
     val s = raw.trim()
@@ -3096,8 +3243,10 @@ internal fun OverlayService.Companion.computeWinProbabilityTimelineStatic(
     totalDurationSec: Double? = null,
     moveTimingAudit: MoveTimingAuditSummary? = null,
     myTeamSlots: List<TeamMember>? = null,
-    oppObservedMoves: List<OpponentObservedMoves>? = null
+    oppObservedMoves: List<OpponentObservedMoves>? = null,
+    searchDepth: Int = 2
 ): Pair<List<WinProbPoint>, List<BattleInflectionPoint>> {
+    val effDepth = searchDepth.coerceIn(1, 4)
     val normLeague = normalizeLeagueKeyStatic(league)
     val fallbackMons = getTopMetaPoolForLeagueStatic(normLeague).take(3)
     val myLead = myTeam.getOrNull(0)?.trim().orEmpty().ifBlank { fallbackMons.getOrElse(0) { "Azumarill" } }
@@ -4073,7 +4222,8 @@ internal fun OverlayService.Companion.computeWinProbabilityTimelineStatic(
                 myTeamSlots = myTeamSlots,
                 oppObservedMoves = oppObservedMoves,
                 allowTimingLeakSplit = false,
-                chosenUserMoveName = chUserMvSharp
+                chosenUserMoveName = chUserMvSharp,
+                searchDepth = effDepth
             )
             val allowFarm2Branch = item.typeUpper == "CHARGED_ATTACK" && item.actorLower == "user"
             val altBranches: List<OverlayService.WhatIfBranchOptionKt> = sharpBranches.filter {
@@ -4232,7 +4382,7 @@ internal fun OverlayService.Companion.computeWinProbabilityTimelineStatic(
                 allowTimingLeakSplit = infMeta.hasTimingLeak,
                 chosenUserMoveName = infMeta.chosenUserMoveName,
                 isPostFaintSendIn = infMeta.isPostFaintSendIn,
-                searchDepth = 2
+                searchDepth = effDepth
             )
             val actualBr = deepBranches.firstOrNull { it.isActualChoice }
             val allowFarm2Row = inf.kind == "CHARGED_THROW"
@@ -4605,8 +4755,10 @@ internal fun OverlayService.Companion.auditSwapReactionsStatic(
                 val oppIn = (ev.pokemonIn ?: ev.activePokemon ?: "Opp").trim().ifBlank { "Opp" }
                 if (matchedSwap != null) {
                     val rSec = (max(0.0, matchedSwap.t - item.t) * 10.0).roundToInt() / 10.0
+                    val lockSec = uSp.fastTurns * 0.5
+                    val extraFasts = max(0, kotlin.math.floor((rSec - lockSec) / max(0.5, lockSec)).toInt())
                     if (!sawUserCharge && rSec <= instantWinSec) {
-                        val postLockT = ((rSec - uSp.fastTurns * 0.5) / 0.5).roundToInt().coerceAtLeast(0)
+                        val postLockT = ((rSec - lockSec) / 0.5).roundToInt().coerceAtLeast(0)
                         events.add(
                             OverlayService.SwapReactionEvent(
                                 oppSwapSec = (item.t * 10.0).roundToInt() / 10.0,
@@ -4617,6 +4769,7 @@ internal fun OverlayService.Companion.auditSwapReactionsStatic(
                                 reactionSec = rSec,
                                 userFastTurns = uSp.fastTurns,
                                 postLockTurns = postLockT,
+                                extraFastMoves = extraFasts,
                                 classification = "INSTANT_COUNTER"
                             )
                         )
@@ -4631,6 +4784,7 @@ internal fun OverlayService.Companion.auditSwapReactionsStatic(
                                 reactionSec = rSec,
                                 userFastTurns = uSp.fastTurns,
                                 postLockTurns = null,
+                                extraFastMoves = extraFasts,
                                 classification = "CHIP_OR_CHARGE_PIVOT"
                             )
                         )
@@ -4646,6 +4800,7 @@ internal fun OverlayService.Companion.auditSwapReactionsStatic(
                             reactionSec = null,
                             userFastTurns = uSp.fastTurns,
                             postLockTurns = null,
+                            extraFastMoves = null,
                             classification = "STAYED_IN"
                         )
                     )
@@ -4685,9 +4840,11 @@ internal fun OverlayService.Companion.computeBattleCoachAuditStatic(
     myTeamSlots: List<TeamMember>? = null,
     oppObservedMoves: List<OpponentObservedMoves>? = null,
     gblSetSlotIndex: Int? = null,
-    gblSetGroupKey: String? = null
+    gblSetGroupKey: String? = null,
+    searchDepth: Int = 2
 ): BattleCoachAuditSummary? {
     if (oppTeam.firstOrNull().isNullOrBlank()) return null
+    val effDepth = searchDepth.coerceIn(1, 4)
     val timing = auditFastMoveTimingStatic(
         myTeam = myTeam,
         oppTeam = oppTeam,
@@ -4714,10 +4871,12 @@ internal fun OverlayService.Companion.computeBattleCoachAuditStatic(
         totalDurationSec = totalDurationSec,
         moveTimingAudit = timing,
         myTeamSlots = myTeamSlots,
-        oppObservedMoves = oppObservedMoves
+        oppObservedMoves = oppObservedMoves,
+        searchDepth = effDepth
     )
     return BattleCoachAuditSummary(
         schemaVer = COACH_AUDIT_SCHEMA_VER_KT,
+        searchDepthUsed = effDepth,
         gblSetSlotIndex = gblSetSlotIndex,
         gblSetGroupKey = gblSetGroupKey,
         moveTiming = timing,
@@ -4739,9 +4898,13 @@ internal fun OverlayService.Companion.resolveCoachAnnotationsStatic(
 internal fun OverlayService.Companion.resolveEntryCoachAuditStatic(
     entry: BattleLogEntry,
     myTeamSlots: List<TeamMember>? = null,
-    aiEvents: List<BattleTimelineEvent>? = null
+    aiEvents: List<BattleTimelineEvent>? = null,
+    targetSearchDepth: Int? = null
 ): BattleCoachAuditSummary? {
-    entry.coachAudit?.takeIf { it.schemaVer >= COACH_AUDIT_SCHEMA_VER_KT }?.let { return it }
+    val effTargetDepth = targetSearchDepth?.coerceIn(2, 4)
+    entry.coachAudit?.takeIf {
+        it.schemaVer >= COACH_AUDIT_SCHEMA_VER_KT && (effTargetDepth == null || it.searchDepthUsed == effTargetDepth)
+    }?.let { return it }
     val events: List<BattleTimelineEvent> = entry.timelineEvents.ifEmpty { aiEvents ?: emptyList() }
     if (events.isEmpty() || entry.opponents.isEmpty()) {
         return entry.coachAudit?.takeIf { it.schemaVer >= 1 }
@@ -4758,7 +4921,8 @@ internal fun OverlayService.Companion.resolveEntryCoachAuditStatic(
         myTeamSlots = myTeamSlots,
         oppObservedMoves = entry.oppObservedMoves,
         gblSetSlotIndex = entry.gblSetSlotIndex,
-        gblSetGroupKey = entry.gblSetGroupKey
+        gblSetGroupKey = entry.gblSetGroupKey,
+        searchDepth = effTargetDepth ?: 2
     )
     val manualNotes = entry.coachAudit?.annotations?.filter { it.authorRole != "auto_engine" }.orEmpty()
     return if (manualNotes.isNotEmpty()) rebuilt?.copy(annotations = manualNotes) else rebuilt
@@ -5314,52 +5478,84 @@ private fun OverlayService.Companion.evaluateBranchExpectiminimaxKt(
         val oIdx = if (stAfterOpp.oIdx in oAlive) stAfterOpp.oIdx else oAlive.first()
         val uSp = uSpecs.getOrElse(uIdx) { uSpecs.first() }
         val oSp = oSpecs.getOrElse(oIdx) { oSpecs.first() }
-        val followHorizon = if (searchDepth >= 3) 28 else 16
+        val followHorizon = if (searchDepth >= 4) 48 else if (searchDepth >= 3) 28 else 16
 
         val cands: MutableList<Pair<MidBattleCompactState, String>> = mutableListOf(
             stAfterOpp to "Pace w/ ${uSp.name}"
         )
-        if (stAfterOpp.uE.getOrElse(uIdx) { 0 } >= uSp.cheapestChargedEnergy) {
-            val mv = uSp.meta.chargedMove1.trim()
-            if (mv.isNotEmpty()) {
-                val mCost = resolveChargedMoveStatsStatic(mv, uSp.meta.types.firstOrNull() ?: "normal").energyCost.coerceIn(35, 100)
-                if (stAfterOpp.uE.getOrElse(uIdx) { 0 } >= mCost) {
-                    val dmg = max(4, ((calculateChargedMoveDamagePctStatic(uSp.meta, oSp.meta, mv, uSp.isShadow, oSp.isShadow).toDouble() *
-                        getPvpStageMultiplierStatic(stAfterOpp.uAtkStg.getOrElse(uIdx) { 0 })) /
-                        getPvpStageMultiplierStatic(stAfterOpp.oDefStg.getOrElse(oIdx) { 0 })).roundToInt())
-                    val tUE = stAfterOpp.uE.toMutableList(); tUE[uIdx] = (tUE[uIdx] - mCost).coerceAtLeast(0)
-                    val tOHp = stAfterOpp.oHp.toMutableList()
-                    val tOE = stAfterOpp.oE.toMutableList()
-                    var tOSh = stAfterOpp.oSh
-                    var tOIdx = oIdx
-                    if (tOSh > 0 && dmg >= 38) {
-                        tOSh = (tOSh - 1).coerceIn(0, 2); tOHp[oIdx] = (tOHp[oIdx] - 1).coerceAtLeast(1)
-                    } else {
-                        tOHp[oIdx] = (tOHp[oIdx] - dmg).coerceAtLeast(0)
-                        if (tOHp[oIdx] <= 0) {
-                            tOE[oIdx] = 0
-                            tOIdx = (0 until min(3, oppRoster.size)).firstOrNull { it != oIdx && tOHp[it] > 0 } ?: oIdx
-                        }
+        val uCandidateMoves: List<String> = if (searchDepth >= 3) {
+            listOf(uSp.meta.chargedMove1, uSp.meta.chargedMove2).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        } else {
+            listOf(uSp.meta.chargedMove1).map { it.trim() }.filter { it.isNotEmpty() }
+        }
+        for (mv in uCandidateMoves) {
+            val mCost = resolveChargedMoveStatsStatic(mv, uSp.meta.types.firstOrNull() ?: "normal").energyCost.coerceIn(35, 100)
+            if (stAfterOpp.uE.getOrElse(uIdx) { 0 } >= mCost) {
+                val dmg = max(4, ((calculateChargedMoveDamagePctStatic(uSp.meta, oSp.meta, mv, uSp.isShadow, oSp.isShadow).toDouble() *
+                    getPvpStageMultiplierStatic(stAfterOpp.uAtkStg.getOrElse(uIdx) { 0 })) /
+                    getPvpStageMultiplierStatic(stAfterOpp.oDefStg.getOrElse(oIdx) { 0 })).roundToInt())
+                val tUE = stAfterOpp.uE.toMutableList(); tUE[uIdx] = (tUE[uIdx] - mCost).coerceAtLeast(0)
+                val tOHp = stAfterOpp.oHp.toMutableList()
+                val tOE = stAfterOpp.oE.toMutableList()
+                var tOSh = stAfterOpp.oSh
+                var tOIdx = oIdx
+                if (tOSh > 0 && dmg >= 38) {
+                    tOSh = (tOSh - 1).coerceIn(0, 2); tOHp[oIdx] = (tOHp[oIdx] - 1).coerceAtLeast(1)
+                } else {
+                    tOHp[oIdx] = (tOHp[oIdx] - dmg).coerceAtLeast(0)
+                    if (tOHp[oIdx] <= 0) {
+                        tOE[oIdx] = 0
+                        tOIdx = (0 until min(3, oppRoster.size)).firstOrNull { it != oIdx && tOHp[it] > 0 } ?: oIdx
                     }
-                    cands.add(stAfterOpp.copy(oIdx = tOIdx, oHp = tOHp, uE = tUE, oE = tOE, oSh = tOSh) to "Throw $mv")
                 }
+                cands.add(stAfterOpp.copy(oIdx = tOIdx, oHp = tOHp, uE = tUE, oE = tOE, oSh = tOSh) to "Throw $mv")
             }
         }
         if (stAfterOpp.uSwSec <= 0 && uAlive.size >= 2) {
-            val bestBi = uAlive.filter { it != uIdx }.maxByOrNull {
-                calculateMatchupRatingStatic(myRoster[it], oppRoster[oIdx], stAfterOpp.uSh, stAfterOpp.oSh, league)
-            }
-            if (bestBi != null) {
-                val uA = stAfterOpp.uAtkStg.toMutableList(); val uD = stAfterOpp.uDefStg.toMutableList()
-                if (uIdx < uA.size) uA[uIdx] = 0; if (uIdx < uD.size) uD[uIdx] = 0
-                cands.add(stAfterOpp.copy(uIdx = bestBi, uSwSec = 45, uAtkStg = uA, uDefStg = uD) to "Pivot -> ${myRoster[bestBi]}")
+            if (searchDepth >= 4) {
+                val rankedPivots: List<Int> = uAlive
+                    .filter { it != uIdx }
+                    .sortedByDescending {
+                        calculateMatchupRatingStatic(myRoster[it], oppRoster[oIdx], stAfterOpp.uSh, stAfterOpp.oSh, league)
+                    }
+                    .take(2)
+                for (pBi in rankedPivots) {
+                    val uA = stAfterOpp.uAtkStg.toMutableList(); val uD = stAfterOpp.uDefStg.toMutableList()
+                    if (uIdx < uA.size) uA[uIdx] = 0; if (uIdx < uD.size) uD[uIdx] = 0
+                    cands.add(stAfterOpp.copy(uIdx = pBi, uSwSec = 45, uAtkStg = uA, uDefStg = uD) to "Pivot -> ${myRoster[pBi]}")
+                }
+            } else {
+                val bestBi = uAlive.filter { it != uIdx }.maxByOrNull {
+                    calculateMatchupRatingStatic(myRoster[it], oppRoster[oIdx], stAfterOpp.uSh, stAfterOpp.oSh, league)
+                }
+                if (bestBi != null) {
+                    val uA = stAfterOpp.uAtkStg.toMutableList(); val uD = stAfterOpp.uDefStg.toMutableList()
+                    if (uIdx < uA.size) uA[uIdx] = 0; if (uIdx < uD.size) uD[uIdx] = 0
+                    cands.add(stAfterOpp.copy(uIdx = bestBi, uSwSec = 45, uAtkStg = uA, uDefStg = uD) to "Pivot -> ${myRoster[bestBi]}")
+                }
             }
         }
 
         var bestV = -1.0
         var bestD = cands.first().second
-        for ((cst, cdesc) in cands.take(3)) {
-            val ev = evalLeafEnsemble(cst, oppRoster, oSpecs, followHorizon).first
+        val candCap = if (searchDepth >= 4) 4 else 3
+        for ((cst, cdesc) in cands.take(candCap)) {
+            val evalSt = if (searchDepth >= 4) {
+                rolloutSingleScenarioOneTurnKt(
+                    myRoster = myRoster,
+                    uSpecs = uSpecs,
+                    oppRoster = oppRoster,
+                    oSpecs = oSpecs,
+                    league = league,
+                    startState = cst,
+                    maxTurns = 6,
+                    policyMode = "aggressive_shield",
+                    sampleEveryTurns = 6,
+                    myTeamSlots = myTeamSlots,
+                    oppObservedMoves = oppObservedMoves
+                ).endState
+            } else cst
+            val ev = evalLeafEnsemble(evalSt, oppRoster, oSpecs, followHorizon).first
             if (ev > bestV) { bestV = ev; bestD = cdesc }
         }
         return bestV to bestD
@@ -5556,14 +5752,14 @@ internal fun OverlayService.Companion.evaluateCounterfactualWhatIfBranchesStatic
     fun findOObs(sp: String): OpponentObservedMoves? =
         oppObservedMoves?.find { it.species.equals(sp, ignoreCase = true) || coachCleanSpeciesKeyKt(it.species) == coachCleanSpeciesKeyKt(sp) }
 
-    val effDepth = searchDepth.coerceIn(1, 3)
+    val effDepth = searchDepth.coerceIn(1, 4)
     val (actualRoster, scenarios) = buildWeightedOppEnsembleScenariosKt(
         oppActualRoster = rawOpp,
         revealedOppCount = effRevOpp,
         league = normLeague,
         metaPriors = metaPriors,
         oppObservedMoves = oppObservedMoves,
-        maxScenarios = if (effDepth >= 3) 4 else 3
+        maxScenarios = if (effDepth >= 4) 6 else if (effDepth == 3) 4 else 3
     )
     val oppRoster = actualRoster
     val uIdx = rawBaseSt.uIdx
@@ -6663,7 +6859,7 @@ internal fun OverlayService.Companion.formatSetMomentChipLabelStatic(m: OverlayS
     }
 }
 
-private fun computeSingleBattleCoachScoreKt(
+internal fun computeSingleBattleCoachScoreKt(
     isWin: Boolean,
     audit: OverlayService.BattleCoachAuditSummary
 ): Pair<Int, String> {
@@ -6840,6 +7036,8 @@ internal fun OverlayService.Companion.auditFiveBattleSetStatic(
     var trueOppSwapsCount = 0
     var counterSwapCount = 0
     var chipPivotCount = 0
+    var stayedInCount = 0
+    var minSimDepth = 0
     var swapReactSum = 0.0
     var swapReactCnt = 0
     var swapLockTurnsSum = 0
@@ -6861,6 +7059,8 @@ internal fun OverlayService.Companion.auditFiveBattleSetStatic(
                 )
             } else null)
             ?: continue
+        val dUsed = audit.searchDepthUsed.coerceIn(2, 4)
+        minSimDepth = if (minSimDepth == 0) dUsed else min(minSimDepth, dUsed)
         val mt = audit.moveTiming
         val infs = audit.inflections
         if (mt.eligibleCount > 0 || infs.isNotEmpty() || audit.swapReaction.trueOppSwaps > 0) anyTelemetry = true
@@ -6875,6 +7075,7 @@ internal fun OverlayService.Companion.auditFiveBattleSetStatic(
             trueOppSwapsCount += sr.trueOppSwaps
             counterSwapCount += sr.instantCounterCount
             chipPivotCount += sr.chipOrChargePivotCount
+            stayedInCount += sr.stayedInCount
             for (se in sr.events) {
                 if (se.classification == "INSTANT_COUNTER" && se.reactionSec != null) {
                     swapReactSum += se.reactionSec
@@ -7258,6 +7459,7 @@ internal fun OverlayService.Companion.auditFiveBattleSetStatic(
         recordLabel = "${wins}W-${losses}L",
         setScore = setScore,
         setGrade = setGrade,
+        simDepth = if (minSimDepth > 0) minSimDepth else 2,
         timingGrade = timingGrade,
         eligibleThrows = eligibleThrows,
         optimalOrTacticalThrows = optimalOrTacticalThrows,
@@ -7279,6 +7481,7 @@ internal fun OverlayService.Companion.auditFiveBattleSetStatic(
         trueOppSwapsCount = trueOppSwapsCount,
         counterSwapCount = counterSwapCount,
         chipPivotCount = chipPivotCount,
+        stayedInCount = stayedInCount,
         avgSwapReactionSec = avgSwapReactionSec,
         avgSwapPostLockTurns = avgSwapPostLockTurns,
         primaryHabit = primaryHabit,

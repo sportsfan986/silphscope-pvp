@@ -252,10 +252,27 @@ data class SetFatigueBucketKt(
     val avgBmfPct: Double? = null,
     val avgWaePct: Double? = null,
     val avgEq: Int? = null,
+    val avgSetScore: Int? = null,
+    val avgSetGrade: String = "N/A",
     val timingOptPct: Int? = null,
     val leakedTurnsPerGame: Double? = null,
     val blunderRate: Double? = null,
     val lowSample: Boolean = true
+)
+
+data class SetCoachTrendPointKt(
+    val setId: String = "",
+    val dayKey: String = "",
+    val setNumberInDay: Int = 1,
+    val timestampMs: Long = 0L,
+    val setScore: Int = 85,
+    val setGrade: String = "A",
+    val wins: Int = 0,
+    val losses: Int = 0,
+    val recordLabel: String = "0W-0L",
+    val timingGrade: String = "N/A",
+    val eloAfter: Int? = null,
+    val simDepth: Int = 2
 )
 
 data class TimeOfDayBucketKt(
@@ -315,7 +332,8 @@ data class EloTiltAnalyticsReportKt(
     val luckVsSkillLast25: LuckVsSkillSeriesKt = LuckVsSkillSeriesKt(),
     val leadState: LeadStatePerformanceSummaryKt = LeadStatePerformanceSummaryKt(),
     val teamMatrix: List<TeamAttributionRowKt> = emptyList(),
-    val fatigueAndTilt: FatigueAndTiltDiagnosticsKt = FatigueAndTiltDiagnosticsKt()
+    val fatigueAndTilt: FatigueAndTiltDiagnosticsKt = FatigueAndTiltDiagnosticsKt(),
+    val setGradeSeries: List<SetCoachTrendPointKt> = emptyList()
 )
 
 object EloTiltAnalyticsEngine {
@@ -1625,6 +1643,8 @@ object EloTiltAnalyticsEngine {
             var wSum: Double = 0.0,
             var eqSum: Double = 0.0,
             var eqWSum: Double = 0.0,
+            var setScoreSum: Int = 0,
+            var setScoreCnt: Int = 0,
             var elig: Int = 0,
             var opt: Int = 0,
             var leak: Int = 0,
@@ -1646,7 +1666,8 @@ object EloTiltAnalyticsEngine {
         var holeAudited = 0
 
         for (s in sets) {
-            val dayNum = s.setNumberByDay[s.dayKeys.firstOrNull().orEmpty()] ?: 1
+            val dayKey = s.dayKeys.firstOrNull().orEmpty()
+            val dayNum = s.setNumberByDay[dayKey] ?: 1
             val bk = when {
                 dayNum <= 1 -> "1"
                 dayNum == 2 -> "2"
@@ -1657,6 +1678,17 @@ object EloTiltAnalyticsEngine {
             }
             val acc = setAccMap[bk]!!
             acc.setsCount++
+
+            val setRep = OverlayService.auditFiveBattleSetStatic(
+                setId = s.setId,
+                setNumberInDay = dayNum,
+                entries = s.entries,
+                useCachedAuditOnly = true
+            )
+            if (setRep != null) {
+                acc.setScoreSum += setRep.setScore
+                acc.setScoreCnt++
+            }
 
             var setLossesSoFar = 0
             var setWinsSoFar = 0
@@ -1714,6 +1746,15 @@ object EloTiltAnalyticsEngine {
             .filter { it != "6+" || (setAccMap["6+"]?.battlesCount ?: 0) > 0 }
             .map { k ->
                 val a = setAccMap[k]!!
+                val avgScore = if (a.setScoreCnt > 0) (a.setScoreSum.toDouble() / a.setScoreCnt).roundToInt() else null
+                val avgGrade = when {
+                    avgScore == null -> "N/A"
+                    avgScore >= 91 -> "S"
+                    avgScore >= 81 -> "A"
+                    avgScore >= 70 -> "B"
+                    avgScore >= 58 -> "C"
+                    else -> "D"
+                }
                 SetFatigueBucketKt(
                     bucketKey = k,
                     label = if (k == "6+") "Set #6+" else "Set #$k",
@@ -1725,6 +1766,8 @@ object EloTiltAnalyticsEngine {
                     avgBmfPct = if (a.wSum > 0.0) round1((a.bmfSum / a.wSum) * 100.0) else null,
                     avgWaePct = if (a.wSum > 0.0) round1((a.waeSum / a.wSum) * 100.0) else null,
                     avgEq = if (a.eqWSum > 0.0) (a.eqSum / a.eqWSum).roundToInt() else null,
+                    avgSetScore = avgScore,
+                    avgSetGrade = avgGrade,
                     timingOptPct = if (a.elig > 0) ((a.opt * 100.0) / a.elig).roundToInt() else null,
                     leakedTurnsPerGame = if (a.timingBattles > 0) round1(a.leak.toDouble() / a.timingBattles) else null,
                     blunderRate = if (a.auditedBattles > 0) round2(a.blunders.toDouble() / a.auditedBattles) else null,
@@ -1985,6 +2028,51 @@ object EloTiltAnalyticsEngine {
         )
     }
 
+    fun buildSetCoachGradeTrendSeries(entries: List<BattleLogEntry>): List<SetCoachTrendPointKt> {
+        val ordered: List<BattleLogEntry> = entries.sortedBy { it.timestampMs }
+        if (ordered.size < 2) return emptyList()
+        val sets = OverlayService.groupBattlesIntoCoachSetsAcrossDaysStatic(ordered) { getLocalDayKey(it.timestampMs) }
+        val out: MutableList<SetCoachTrendPointKt> = mutableListOf()
+        for (s in sets) {
+            val dayKey = s.dayKeys.firstOrNull().orEmpty().ifEmpty {
+                getLocalDayKey(s.entries.firstOrNull()?.timestampMs ?: 0L)
+            }
+            val dayNum = s.setNumberByDay[dayKey] ?: 1
+            val rep = OverlayService.auditFiveBattleSetStatic(
+                setId = s.setId,
+                setNumberInDay = dayNum,
+                entries = s.entries,
+                useCachedAuditOnly = true
+            ) ?: continue
+            var eloAfter: Int? = null
+            for (i in s.entries.indices.reversed()) {
+                val eVal = sanitizeTrajectoryElo(s.entries[i].userElo)
+                if (eVal != null) {
+                    eloAfter = eVal
+                    break
+                }
+            }
+            val lastTs = s.entries.lastOrNull()?.timestampMs ?: 0L
+            out.add(
+                SetCoachTrendPointKt(
+                    setId = s.setId,
+                    dayKey = dayKey,
+                    setNumberInDay = dayNum,
+                    timestampMs = lastTs,
+                    setScore = rep.setScore,
+                    setGrade = rep.setGrade,
+                    wins = rep.wins,
+                    losses = rep.losses,
+                    recordLabel = rep.recordLabel,
+                    timingGrade = rep.timingGrade,
+                    eloAfter = eloAfter,
+                    simDepth = rep.simDepth
+                )
+            )
+        }
+        return out
+    }
+
     fun computeReport(
         entries: List<BattleLogEntry>,
         presets: List<TeamPreset> = emptyList(),
@@ -2047,6 +2135,7 @@ object EloTiltAnalyticsEngine {
             qualityResolver = resolver
         )
         val fatigueAndTilt = buildFatigueAndTiltDiagnostics(entries, resolver)
+        val setGradeSeries: List<SetCoachTrendPointKt> = buildSetCoachGradeTrendSeries(entries)
 
         return EloTiltAnalyticsReportKt(
             visibility = visibility,
@@ -2055,7 +2144,8 @@ object EloTiltAnalyticsEngine {
             luckVsSkillLast25 = luck25,
             leadState = leadState,
             teamMatrix = teamMatrix,
-            fatigueAndTilt = fatigueAndTilt
+            fatigueAndTilt = fatigueAndTilt,
+            setGradeSeries = setGradeSeries
         )
     }
 }

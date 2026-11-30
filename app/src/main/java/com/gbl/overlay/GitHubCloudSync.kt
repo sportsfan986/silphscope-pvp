@@ -514,7 +514,8 @@ private val SYNCABLE_INT_PREF_KEYS = listOf(
     OverlayService.PREFS_KEY_SHOW6_META_LOG_WEIGHT_PCT,
     OverlayService.PREFS_KEY_LIMITED_STD_BLEND_PCT_GBL,
     OverlayService.PREFS_KEY_LIMITED_STD_BLEND_PCT_SHOW6,
-    OverlayService.PREFS_KEY_VIP_LOCAL_DVR_LIMIT
+    OverlayService.PREFS_KEY_VIP_LOCAL_DVR_LIMIT,
+    OverlayService.PREFS_KEY_COACH_SEARCH_DEPTH
 )
 
 private val SYNCABLE_FLOAT_PREF_KEYS = listOf(
@@ -643,7 +644,9 @@ internal fun OverlayService.Companion.applySyncedSettingsMapStatic(
                     editor.putBoolean(key, bVal)
                 }
             }
-            "I" -> rawVal.toIntOrNull()?.let { editor.putInt(key, it) }
+            "I" -> rawVal.toIntOrNull()?.let { iVal ->
+                editor.putInt(key, if (key == OverlayService.PREFS_KEY_COACH_SEARCH_DEPTH) iVal.coerceIn(0, 4) else iVal)
+            }
             "F" -> rawVal.toFloatOrNull()?.let { editor.putFloat(key, it) }
         }
     }
