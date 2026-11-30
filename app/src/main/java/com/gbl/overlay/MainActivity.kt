@@ -10721,7 +10721,8 @@ class MainActivity : AppCompatActivity() {
                         }
                         hdrRow.addView(TextView(this).apply {
                             val flipStr = if (rep.estimatedWinsSwungByLeaks > 0) " • 🔥 ${rep.estimatedWinsSwungByLeaks} Flip" else ""
-                            text = "🎓 Set #$setNumForDay (${rep.recordLabel}) • Grade ${rep.setGrade} • ⏱️ ${rep.timingGrade} (${rep.timingAccuracyPct}%)$flipStr$spanTag"
+                            val reactTag = if (rep.trueOppSwapsCount > 0) " • ⚡ ${rep.counterSwapCount}/${rep.trueOppSwapsCount} React" else ""
+                            text = "🎓 Set #$setNumForDay (${rep.recordLabel}) • Grade ${rep.setGrade} (${rep.setScore}) • ⏱️ ${rep.timingGrade} (${rep.timingAccuracyPct}%)$reactTag$flipStr$spanTag"
                             setTextColor(0xFFFDE68A.toInt())
                             textSize = 10.5f
                             setTypeface(typeface, android.graphics.Typeface.BOLD)
@@ -10958,11 +10959,163 @@ class MainActivity : AppCompatActivity() {
                                 }
                                 setCard.addView(momGroup)
                             }
+                            if (rep.trueOppSwapsCount > 0) {
+                                val reactAvgStr = rep.avgSwapReactionSec?.let { r ->
+                                    val l = rep.avgSwapPostLockTurns?.let { lt -> " · +${lt}T post-lock" } ?: ""
+                                    " (avg ${r}s$l)"
+                                } ?: ""
+                                setCard.addView(TextView(this).apply {
+                                    text = "⚡ Swap Reaction: ${rep.counterSwapCount}/${rep.trueOppSwapsCount} Instant Counter$reactAvgStr · ${rep.chipPivotCount} Chip/Charge Pivot"
+                                    textSize = 9.5f
+                                    setTextColor(0xFF7DD3FC.toInt())
+                                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                                    setPadding(0, (4 * density).toInt(), 0, (1 * density).toInt())
+                                })
+                            }
+                            if (rep.lossBreakdowns.isNotEmpty()) {
+                                val lossBox = LinearLayout(this).apply {
+                                    orientation = LinearLayout.VERTICAL
+                                    setPadding((8 * density).toInt(), (5 * density).toInt(), (8 * density).toInt(), (5 * density).toInt())
+                                    background = android.graphics.drawable.GradientDrawable().apply {
+                                        cornerRadius = 6f * density
+                                        setColor(0xFF0F172A.toInt())
+                                        setStroke((1f * density).toInt().coerceAtLeast(1), 0x4DFB7185.toInt())
+                                    }
+                                    layoutParams = LinearLayout.LayoutParams(
+                                        LinearLayout.LayoutParams.MATCH_PARENT,
+                                        LinearLayout.LayoutParams.WRAP_CONTENT
+                                    ).apply {
+                                        topMargin = (4 * density).toInt()
+                                        bottomMargin = (2 * density).toInt()
+                                    }
+                                }
+                                lossBox.addView(TextView(this).apply {
+                                    text = "📉 LOSS BREAKDOWN (BY WINNABILITY)"
+                                    textSize = 9f
+                                    setTextColor(0xFFFDA4AF.toInt())
+                                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                                })
+                                for (lb in rep.lossBreakdowns) {
+                                    val secPart = if (!lb.secondaryNote.isNullOrBlank()) "\n  ${lb.secondaryNote}" else ""
+                                    val jumpTag = lb.jumpTSec?.let { " ▶ @${it.roundToInt()}s" } ?: " ▶ Open"
+                                    lossBox.addView(TextView(this).apply {
+                                        text = "#${lb.battleIndexInSet} vs ${lb.opponentTeamLabel} • ${lb.matchupBadge} (Score ${lb.battleScore})$jumpTag\n  ${lb.primaryMistakeLine}\n  ↳ ${lb.coachPickLine}$secPart"
+                                        textSize = 9.5f
+                                        setTextColor(0xFFE2E8F0.toInt())
+                                        setPadding(0, (3 * density).toInt(), 0, (2 * density).toInt())
+                                        setOnClickListener {
+                                            val targetB = filteredById[lb.battleId] ?: dayEntries.find { it.id == lb.battleId }
+                                            if (targetB != null) {
+                                                showInteractiveBattleReplayDialog(
+                                                    targetB,
+                                                    ((lb.jumpTSec ?: 2.0) - 2.0).coerceAtLeast(0.0)
+                                                )
+                                            }
+                                        }
+                                    })
+                                }
+                                setCard.addView(lossBox)
+                            }
+                            val cachedAiText = OverlayService.getCachedAiSetNarrativeStatic(prefs, rep.setId)
+                            val aiBtnRow = LinearLayout(this).apply {
+                                orientation = LinearLayout.HORIZONTAL
+                                gravity = android.view.Gravity.CENTER_VERTICAL
+                                layoutParams = LinearLayout.LayoutParams(
+                                    LinearLayout.LayoutParams.MATCH_PARENT,
+                                    LinearLayout.LayoutParams.WRAP_CONTENT
+                                ).apply { topMargin = (5 * density).toInt() }
+                            }
+                            fun launchAiDeepDiveWithKey(apiKeyToUse: String, btnView: TextView) {
+                                btnView.isEnabled = false
+                                btnView.text = "⏳ Gemini..."
+                                lifecycleScope.launch(Dispatchers.IO) {
+                                    val (ok, msgOrNarrative) = OverlayService.fetchGeminiSetDeepDiveBlocking(apiKeyToUse, rep)
+                                    withContext(Dispatchers.Main) {
+                                        btnView.isEnabled = true
+                                        if (ok) {
+                                            OverlayService.putCachedAiSetNarrativeStatic(prefs, rep.setId, msgOrNarrative)
+                                            renderBattleLogPage()
+                                        } else {
+                                            btnView.text = if (cachedAiText != null) "🔄 Refresh AI" else "✨ AI Deep-Dive"
+                                            Toast.makeText(this@MainActivity, msgOrNarrative, Toast.LENGTH_LONG).show()
+                                        }
+                                    }
+                                }
+                            }
+                            lateinit var btnAiDiveRef: TextView
+                            btnAiDiveRef = TextView(this).apply {
+                                text = if (cachedAiText != null) "🔄 Refresh AI Deep-Dive" else "✨ AI Deep-Dive (Your Gemini Key)"
+                                textSize = 9.5f
+                                setTextColor(0xFFE9D5FF.toInt())
+                                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                                val bpH = (7 * density).toInt()
+                                val bpV = (4 * density).toInt()
+                                setPadding(bpH, bpV, bpH, bpV)
+                                background = android.graphics.drawable.GradientDrawable().apply {
+                                    cornerRadius = 5f * density
+                                    setColor(0x339333EA)
+                                    setStroke((1f * density).toInt().coerceAtLeast(1), 0x66C084FC)
+                                }
+                                layoutParams = LinearLayout.LayoutParams(
+                                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                                    LinearLayout.LayoutParams.WRAP_CONTENT
+                                ).apply { marginEnd = (6 * density).toInt() }
+                                setOnClickListener {
+                                    val savedKey = OverlayService.getEffectiveGeminiApiKey(prefs)
+                                    if (savedKey.isBlank()) {
+                                        showGeminiApiKeyDialog { enteredKey ->
+                                            launchAiDeepDiveWithKey(enteredKey, btnAiDiveRef)
+                                        }
+                                    } else {
+                                        launchAiDeepDiveWithKey(savedKey, btnAiDiveRef)
+                                    }
+                                }
+                            }
+                            aiBtnRow.addView(btnAiDiveRef)
+                            val hasGemKey = OverlayService.getEffectiveGeminiApiKey(prefs).isNotBlank()
+                            aiBtnRow.addView(TextView(this).apply {
+                                text = if (hasGemKey) "🔑 Key (AIza••••)" else "🔑 Set Key"
+                                textSize = 9.5f
+                                setTextColor(0xFFCBD5E1.toInt())
+                                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                                val bpH = (7 * density).toInt()
+                                val bpV = (4 * density).toInt()
+                                setPadding(bpH, bpV, bpH, bpV)
+                                background = android.graphics.drawable.GradientDrawable().apply {
+                                    cornerRadius = 5f * density
+                                    setColor(0xFF1E293B.toInt())
+                                }
+                                setOnClickListener {
+                                    showGeminiApiKeyDialog { enteredKey ->
+                                        launchAiDeepDiveWithKey(enteredKey, btnAiDiveRef)
+                                    }
+                                }
+                            })
+                            setCard.addView(aiBtnRow)
+                            if (cachedAiText != null) {
+                                setCard.addView(TextView(this).apply {
+                                    text = "✨ Gemini 2.5 Flash Debrief (BYOK)\n$cachedAiText"
+                                    textSize = 9.8f
+                                    setTextColor(0xFFE9D5FF.toInt())
+                                    val apH = (8 * density).toInt()
+                                    val apV = (5 * density).toInt()
+                                    setPadding(apH, apV, apH, apV)
+                                    background = android.graphics.drawable.GradientDrawable().apply {
+                                        cornerRadius = 6f * density
+                                        setColor(0x26581C87)
+                                        setStroke((1f * density).toInt().coerceAtLeast(1), 0x55C084FC.toInt())
+                                    }
+                                    layoutParams = LinearLayout.LayoutParams(
+                                        LinearLayout.LayoutParams.MATCH_PARENT,
+                                        LinearLayout.LayoutParams.WRAP_CONTENT
+                                    ).apply { topMargin = (4 * density).toInt() }
+                                })
+                            }
                         }
                         battleLogContainer.addView(setCard)
                     } else {
                         battleLogContainer.addView(TextView(this).apply {
-                            text = "🔒 Set #$setNumForDay (${rep.recordLabel})$spanTag Coach Audit Ready: Grade ${rep.setGrade} • ${rep.topMoments.size} Key Moments (Unlock VIP / Coach)"
+                            text = "🔒 Set #$setNumForDay (${rep.recordLabel})$spanTag Coach Audit Ready: Grade ${rep.setGrade} (${rep.setScore}) • ${rep.topMoments.size} Key Moments (Unlock VIP / Coach)"
                             setTextColor(0xFFFCD34D.toInt())
                             textSize = 10f
                             setTypeface(typeface, android.graphics.Typeface.BOLD)
@@ -12730,6 +12883,53 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun showGeminiApiKeyDialog(onKeySaved: (String) -> Unit) {
+        val density = resources.displayMetrics.density
+        val existingKey = OverlayService.getEffectiveGeminiApiKey(prefs)
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = (14 * density).toInt()
+            setPadding(pad, (8 * density).toInt(), pad, (4 * density).toInt())
+        }
+        container.addView(TextView(this).apply {
+            val statusStr = if (existingKey.isNotEmpty()) "\nStatus: Keystore-encrypted key saved (AIza••••)." else ""
+            text = "Enter your personal Google AI Studio Gemini API key. It stays Keystore-encrypted on your device, is never synced to SilphScope servers, and uses only your own Gemini quota.$statusStr"
+            textSize = 11.5f
+            setTextColor(0xFFCBD5E1.toInt())
+            setPadding(0, 0, 0, (8 * density).toInt())
+        })
+        val input = android.widget.EditText(this).apply {
+            hint = "Paste AIza... Gemini API key"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setTextColor(0xFFF8FAFC.toInt())
+            setHintTextColor(0xFF64748B.toInt())
+            textSize = 12.5f
+        }
+        container.addView(input)
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("🔑 Google AI Studio Gemini Key")
+            .setView(container)
+            .setPositiveButton("Save & Run") { _, _ ->
+                val clean = input.text.toString().trim()
+                if (clean.isNotEmpty()) {
+                    OverlayService.setEffectiveGeminiApiKey(prefs, clean)
+                    renderBattleLogPage()
+                    onKeySaved(clean)
+                } else if (existingKey.isNotEmpty()) {
+                    onKeySaved(existingKey)
+                }
+            }
+            .setNeutralButton("Clear Key") { _, _ ->
+                OverlayService.setEffectiveGeminiApiKey(prefs, "")
+                Toast.makeText(this, "Gemini API key cleared from device", Toast.LENGTH_SHORT).show()
+                renderBattleLogPage()
+            }
+            .setNegativeButton("Cancel", null)
+            .create()
+        dialog.show()
+        styleThemedAlertDialog(dialog)
+    }
+
     @Suppress("USELESS_ELVIS")
     @android.annotation.SuppressLint("SetJavaScriptEnabled")
     private fun showInteractiveBattleReplayDialog(entry: BattleLogEntry, initialSeekSec: Double = 0.0) {
@@ -13733,6 +13933,23 @@ class MainActivity : AppCompatActivity() {
                             textSize = 10.5f
                             setTypeface(typeface, android.graphics.Typeface.BOLD)
                         })
+                        if (resolvedCoachAudit.swapReaction.trueOppSwaps > 0) {
+                            val sr = resolvedCoachAudit.swapReaction
+                            val evNotes = sr.events.joinToString(" · ") { ev ->
+                                val actLbl = when (ev.classification) {
+                                    "INSTANT_COUNTER" -> "Counter → ${ev.userPokemonIn ?: "Swap"} in ${ev.reactionSec ?: "?"}s" + (ev.postLockTurns?.let { " (+${it}T post-lock)" } ?: "")
+                                    "CHIP_OR_CHARGE_PIVOT" -> "Chip/Charge → ${ev.userPokemonIn ?: "Pivot"} in ${ev.reactionSec ?: "?"}s"
+                                    else -> "Stayed In"
+                                }
+                                "@${ev.oppSwapSec.roundToInt()}s opp → ${ev.oppPokemonIn}: $actLbl"
+                            }
+                            addView(TextView(this@MainActivity).apply {
+                                text = "⚡ Swap React (${sr.trueOppSwaps} Opp Voluntary): $evNotes"
+                                setTextColor(0xFF7DD3FC.toInt())
+                                textSize = 9.8f
+                                setPadding(0, (2 * density).toInt(), 0, (1 * density).toInt())
+                            })
+                        }
 
                         val shownInflections = if (dialogVis.maxInflections > 0) {
                             resolvedCoachAudit.inflections

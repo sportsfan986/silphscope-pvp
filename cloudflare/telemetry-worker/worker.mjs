@@ -231,7 +231,7 @@ const DEFAULT_CSP_HEADER =
   "font-src 'self' data: https://fonts.gstatic.com; " +
   "img-src 'self' data: blob: https:; " +
   "media-src 'self' blob: https:; " +
-  "connect-src 'self' https://api.silphscopepvp.com https://dvr.silphscopepvp.com https://silphscopepvp.com https://www.silphscopepvp.com https://*.silphscopepvp.com https://silphscope-telemetry.silphscope-pvp.workers.dev https://api.github.com https://raw.githubusercontent.com https://docs.google.com https://*.googleusercontent.com; " +
+  "connect-src 'self' https://api.silphscopepvp.com https://dvr.silphscopepvp.com https://silphscopepvp.com https://www.silphscopepvp.com https://*.silphscopepvp.com https://silphscope-telemetry.silphscope-pvp.workers.dev https://api.github.com https://raw.githubusercontent.com https://docs.google.com https://*.googleusercontent.com https://generativelanguage.googleapis.com; " +
   "frame-src 'self' https://*.silphscopepvp.com https://silphscopepvp.com; " +
   "frame-ancestors 'self' https://*.silphscopepvp.com https://silphscopepvp.com; " +
   "object-src 'none'; " +
@@ -6283,11 +6283,18 @@ function renderWatchSetReelPage(origin, setInfo) {
   const battles = Array.isArray(setInfo.battles) ? setInfo.battles : [];
   const recordLabel = escapeHtml(String(rep.recordLabel || (battles.length + ' Battles')));
   const setGrade = escapeHtml(String(rep.setGrade || 'A'));
+  const setScore = typeof rep.setScore === 'number' ? Math.round(rep.setScore) : null;
   const timingGrade = escapeHtml(String(rep.timingGrade || 'N/A'));
   const headline = escapeHtml(String(rep.coachingHeadline || 'Automated 5-Battle Set Coach Audit'));
   const bullets = Array.isArray(rep.coachingBullets) ? rep.coachingBullets.slice(0, 4) : [];
   const topMoments = Array.isArray(rep.topMoments) ? rep.topMoments.slice(0, 5) : [];
   const causalCauses = Array.isArray(rep.causalRootCauses) ? rep.causalRootCauses.slice(0, 4) : [];
+  const lossBreakdowns = Array.isArray(rep.lossBreakdowns) ? rep.lossBreakdowns.slice(0, 5) : [];
+  const trueOppSwapsCount = Number(rep.trueOppSwapsCount || 0);
+  const counterSwapCount = Number(rep.counterSwapCount || 0);
+  const chipPivotCount = Number(rep.chipPivotCount || 0);
+  const avgSwapReact = typeof rep.avgSwapReactionSec === 'number' ? rep.avgSwapReactionSec : null;
+  const avgSwapLock = typeof rep.avgSwapPostLockTurns === 'number' ? rep.avgSwapPostLockTurns : null;
   const shareUrl = `${origin}/watch/set/${encodeURIComponent(setInfo.setShareId || '')}`;
   const pageTitle = `SilphScope Set Coach Reel • ${trainerDisplay} • ${leagueDisplay} (${recordLabel})`;
 
@@ -6474,7 +6481,8 @@ function renderWatchSetReelPage(origin, setInfo) {
         <div class="badges">
           <span class="pill pill-amber">🎓 Set Reel • @${trainerDisplay}</span>
           <span class="pill">${leagueDisplay} (${recordLabel})</span>
-          <span class="pill pill-emerald">Set Grade ${setGrade} • Timing ${timingGrade} (${Math.round(Number(rep.timingAccuracyPct) || 0)}% Opt / -${Math.round(Number(rep.totalAvoidableTurnsLeaked) || 0)}T)</span>
+          <span class="pill pill-emerald">Set Grade ${setGrade}${setScore !== null ? ` (${setScore})` : ''} • Timing ${timingGrade} (${Math.round(Number(rep.timingAccuracyPct) || 0)}% Opt / -${Math.round(Number(rep.totalAvoidableTurnsLeaked) || 0)}T)</span>
+          ${trueOppSwapsCount > 0 ? `<span class="pill">⚡ Swap React: ${counterSwapCount}/${trueOppSwapsCount} Counter${avgSwapReact !== null ? ` (avg ${avgSwapReact}s${avgSwapLock !== null ? ` · +${avgSwapLock}T lock` : ''})` : ''}${chipPivotCount > 0 ? ` · ${chipPivotCount} Chip/Charge` : ''}</span>` : ''}
           ${Number(rep.estimatedWinsSwungByLeaks) > 0 ? `<span class="pill pill-rose">🔥 ${Number(rep.estimatedWinsSwungByLeaks)} Flip-Eligible Loss</span>` : ''}
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap">
@@ -6516,6 +6524,24 @@ function renderWatchSetReelPage(origin, setInfo) {
               ? 'border-color:rgba(244,63,94,0.55);background:rgba(136,19,55,0.45);color:#fecdd3;'
               : 'border-color:rgba(52,211,153,0.55);background:rgba(6,78,59,0.45);color:#a7f3d0;';
           return `<button type="button" class="moment-chip" style="${chipStyle}" data-moment-idx="${idx}">${escapeHtml(chipText)}</button>`;
+        }).join('')}
+      </div>` : ''}
+      ${lossBreakdowns.length > 0 ? `
+      <div style="padding:8px 10px;border-radius:9px;background:rgba(15,23,42,0.85);border:1px solid rgba(251,113,133,0.3);display:flex;flex-direction:column;gap:6px">
+        <div style="font-size:10px;font-weight:900;color:#fda4af;text-transform:uppercase">📉 Loss Breakdown (Ranked by Winnability)</div>
+        ${lossBreakdowns.map((lb) => {
+          const bIdx = Math.max(0, (Number(lb.battleIndexInSet) || 1) - 1);
+          const seekT = lb.jumpTSec != null ? Math.max(0, Number(lb.jumpTSec) - 3) : 0;
+          const jumpLabel = lb.jumpTSec != null ? ('▶ Jump @' + Math.round(Number(lb.jumpTSec)) + 's') : '▶ Open';
+          return `<div style="padding:7px 9px;border-radius:7px;background:rgba(2,6,23,0.8);border:1px solid #1e293b;display:flex;flex-direction:column;gap:3px;font-size:11px">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+              <span style="font-weight:800;color:#f8fafc">#${Number(lb.battleIndexInSet || 1)} vs ${escapeHtml(String(lb.opponentTeamLabel || 'Opponent'))} · <span style="color:#fde68a">${escapeHtml(String(lb.matchupBadge || ''))}</span> · Score ${Math.round(Number(lb.battleScore || 0))}</span>
+              <button type="button" class="moment-chip" data-loss-bidx="${bIdx}" data-loss-seek="${seekT}">${escapeHtml(jumpLabel)}</button>
+            </div>
+            <div style="color:#e2e8f0;font-weight:600">${escapeHtml(String(lb.primaryMistakeLine || ''))}</div>
+            <div style="color:#6ee7b7;font-size:10.5px">↳ ${escapeHtml(String(lb.coachPickLine || ''))}</div>
+            ${lb.secondaryNote ? `<div style="color:#94a3b8;font-size:10px">${escapeHtml(String(lb.secondaryNote))}</div>` : ''}
+          </div>`;
         }).join('')}
       </div>` : ''}
     </div>
@@ -6668,6 +6694,14 @@ function renderWatchSetReelPage(origin, setInfo) {
         let bIdx = SET_BATTLES.findIndex(function(b) { return b.battleId && b.battleId === m.battleId; });
         if (bIdx < 0) bIdx = Math.max(0, (Number(m.battleIndexInSet) || 1) - 1);
         selectBattle(bIdx, Math.max(0, (Number(m.tSec) || 0) - 3.0));
+      });
+    });
+
+    document.querySelectorAll('[data-loss-bidx]').forEach(function(btnEl) {
+      btnEl.addEventListener('click', function() {
+        const bIdx = Math.max(0, Number(btnEl.getAttribute('data-loss-bidx')) || 0);
+        const seekT = Math.max(0, Number(btnEl.getAttribute('data-loss-seek')) || 0);
+        selectBattle(bIdx, seekT);
       });
     });
 
@@ -15156,7 +15190,7 @@ async function computeHmacSha256Hex(secret, payload) {
 }
 
 function renderDownloadLandingPage(origin, releaseInfo, apkDownloadUrl) {
-  const ver = escapeHtml(releaseInfo.versionName || 'v9.81');
+  const ver = escapeHtml(releaseInfo.versionName || 'v9.90');
   const size = escapeHtml(releaseInfo.assetSizeMb || '');
   const directHref = escapeHtml(apkDownloadUrl || '?direct=1');
   const dlWatermarkMap = buildWorkerWatermarkSvgMap();
@@ -15910,7 +15944,7 @@ self.addEventListener('fetch', (e) => {
           : 'https://api.github.com/repos/sportsfan986/silphscope-pvp/releases/latest';
         const ghHeaders = {
           Accept: 'application/vnd.github+json',
-          'User-Agent': 'SilphScope-PvP-Version-Check/9.81',
+          'User-Agent': 'SilphScope-PvP-Version-Check/9.90',
         };
         if (env.GITHUB_PUBLIC_READ_TOKEN) {
           ghHeaders.Authorization = `Bearer ${env.GITHUB_PUBLIC_READ_TOKEN}`;
@@ -16113,8 +16147,8 @@ self.addEventListener('fetch', (e) => {
         ? `https://github.com/sportsfan986/silphscope-pvp/releases/download/${encodeURIComponent(pinnedTag)}/silphscope-pvp-${encodeURIComponent(pinnedTag)}.apk`
         : 'https://github.com/sportsfan986/silphscope-pvp/releases/latest';
       const releaseInfo = {
-        versionName: 'v9.81',
-        releaseTitle: 'SilphScope PvP v9.81',
+        versionName: 'v9.90',
+        releaseTitle: 'SilphScope PvP v9.90',
         publishedAt: '',
         assetSizeMb: '',
       };

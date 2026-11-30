@@ -1942,7 +1942,7 @@ private fun normalizeCoachTimelineEventsKt(
     return out
 }
 
-internal const val COACH_AUDIT_SCHEMA_VER_KT: Int = 9
+internal const val COACH_AUDIT_SCHEMA_VER_KT: Int = 10
 
 internal fun shortPokeCoachNameKt(raw: String): String {
     val s = raw.trim()
@@ -2879,7 +2879,9 @@ private fun classifyCounterfactualCausalDiffKt(
     uMon: String,
     oMon: String,
     isWinLine: Boolean,
-    hindAltRes: TempoTurnSimEngine.MidBattleFullRolloutResult?
+    hindAltRes: TempoTurnSimEngine.MidBattleFullRolloutResult?,
+    preSt: OverlayService.MidBattleCompactState? = null,
+    actHpAfter: Int? = null
 ): CausalDiffClauseKt {
     val actShUse = actRes.milestones.count { it.kind == "SHIELD_USE" && it.actor == "user" }
     val altShUse = altRes.milestones.count { it.kind == "SHIELD_USE" && it.actor == "user" }
@@ -2888,6 +2890,10 @@ private fun classifyCounterfactualCausalDiffKt(
     val actSwapOpp = actRes.milestones.firstOrNull { it.kind == "SWAP_LOCK" && it.actor == "opp" }
     val altSwapOpp = altRes.milestones.firstOrNull { it.kind == "SWAP_LOCK" && it.actor == "opp" }
     val altEndgame = altRes.milestones.firstOrNull { it.kind == "ENDGAME_1V1" }
+    val aliveOppIdx = if (preSt != null) {
+        listOf(2, 1, 0).firstOrNull { oi -> oi != preSt.oIdx && (preSt.oHp.getOrElse(oi) { 0 } > 0) } ?: preSt.oIdx
+    } else 2
+    val aliveOppMon = shortPokeCoachNameKt(altOppTeam.getOrElse(aliveOppIdx) { oMon }.ifBlank { "opp backline" })
 
     var hindsightPrefix = ""
     if (revAtT < 3 && actualOppTeam.getOrNull(2)?.isNotBlank() == true) {
@@ -2909,25 +2915,33 @@ private fun classifyCounterfactualCausalDiffKt(
         }
         val koTarget = shortPokeCoachNameKt(actKoU?.target ?: altKoO?.target ?: uMon)
         if (infKind == "NO_SHIELD") {
+            val hpB = preSt?.uHp?.getOrElse(preSt.uIdx) { 100 } ?: 100
+            val didFaint = actHpAfter?.let { it <= 0 } ?: true
+            val shHeld = preSt?.uSh ?: 1
+            val actualClause = if (didFaint) {
+                "$uMon dropped early holding $shHeld unused shield${if (shHeld == 1) "" else "s"}"
+            } else {
+                "$uMon absorbed heavy chip (${hpB}→${actHpAfter}% HP) holding ${shHeld}S"
+            }
             return CausalDiffClauseKt(
                 causalTag = "SHIELD_CASCADE",
-                actualClause = "$koTarget dropped early holding unused shields (0% endgame leverage)",
-                altClause = "keeps ${shortPokeCoachNameKt(altKoO?.subject ?: uMon)} alive for $altAliveStr win-con",
+                actualClause = actualClause,
+                altClause = "keeps ${shortPokeCoachNameKt(altKoO?.subject ?: koTarget)} alive for $altAliveStr win-con",
                 hindsightPrefix = hindsightPrefix
             )
         }
         if (actShUse > altShUse || altRes.finalUShields > actRes.finalUShields) {
             return CausalDiffClauseKt(
                 causalTag = "SHIELD_CASCADE",
-                actualClause = "left ${shortPokeCoachNameKt(altOppTeam.getOrElse(2) { "closer" })} facing 0S late",
-                altClause = "keeps $altAliveStr vs ${shortPokeCoachNameKt(altOppTeam.getOrElse(2) { "opp backline" })}",
+                actualClause = "left $aliveOppMon facing 0S late",
+                altClause = "keeps $altAliveStr vs $aliveOppMon",
                 hindsightPrefix = hindsightPrefix
             )
         }
     }
 
     if (infKind == "SWAP" || (actSwapOpp != null && altSwapOpp == null)) {
-        val oppSwMon = shortPokeCoachNameKt(actSwapOpp?.subject ?: altOppTeam.getOrElse(1) { "counter" })
+        val oppSwMon = shortPokeCoachNameKt(actSwapOpp?.subject ?: aliveOppMon.ifBlank { "counter" })
         if (actSwapOpp != null) {
             return CausalDiffClauseKt(
                 causalTag = "SWITCH_LOCK",
@@ -2938,7 +2952,7 @@ private fun classifyCounterfactualCausalDiffKt(
         }
         return CausalDiffClauseKt(
             causalTag = "SWITCH_LOCK",
-            actualClause = "conceded alignment vs ${shortPokeCoachNameKt(altOppTeam.getOrElse(2) { oMon })}",
+            actualClause = "conceded alignment vs $aliveOppMon",
             altClause = "flips switch alignment (${altRes.turnCount}T sim ${if (altRes.winnerSide == "user") "win" else "edge"})",
             hindsightPrefix = hindsightPrefix
         )
@@ -3026,7 +3040,9 @@ private fun buildInflectionWhyLinesKt(
         uMon = uMon,
         oMon = oMon,
         isWinLine = rolloutDeltaFog >= 0.0,
-        hindAltRes = hindAltFull
+        hindAltRes = hindAltFull,
+        preSt = preSt,
+        actHpAfter = actSt?.uHp?.getOrElse(preSt.uIdx) { preSt.uHp[preSt.uIdx] }
     )
 
     val core: String = when (inf.kind) {
@@ -3207,10 +3223,10 @@ internal fun OverlayService.Companion.computeWinProbabilityTimelineStatic(
                     coachCleanSpeciesKeyKt(fe.pokemonOut.orEmpty()) == spKey
                 ) return true
             } else if (fut.typeUpper == "FAINT" && fut.actorLower == side) {
+                if (coachCleanSpeciesKeyKt(fe.pokemonIn.orEmpty()) == spKey) return true
                 if (coachCleanSpeciesKeyKt(fe.pokemonFainted.orEmpty()) == spKey ||
-                    coachCleanSpeciesKeyKt(fe.pokemonOut.orEmpty()) == spKey ||
-                    coachCleanSpeciesKeyKt(fe.pokemonIn.orEmpty()) == spKey
-                ) return true
+                    coachCleanSpeciesKeyKt(fe.pokemonOut.orEmpty()) == spKey
+                ) return false
             } else if (fut.typeUpper == "CHARGED_ATTACK") {
                 if (fut.actorLower == side && coachCleanSpeciesKeyKt(fe.activePokemon.orEmpty()) == spKey) return true
                 if (fut.actorLower != side && coachCleanSpeciesKeyKt(fe.defenderPokemon.orEmpty()) == spKey) return true
@@ -3219,12 +3235,29 @@ internal fun OverlayService.Companion.computeWinProbabilityTimelineStatic(
         return false
     }
 
+    var prevEventWasCharged = false
+    var lastVoluntaryOppSwapT = -999.0
+
     for ((idx, item) in normalized.withIndex()) {
         val ev = item.ev
-        val dtSec = (item.t - prevEventT).roundToInt().coerceAtLeast(0)
+        val dtSecRaw = max(0.0, item.t - prevEventT)
+        val dtSec = dtSecRaw.roundToInt().coerceAtLeast(0)
         prevEventT = item.t
         uSwSec = (uSwSec - dtSec).coerceAtLeast(0)
         oSwSec = (oSwSec - dtSec).coerceAtLeast(0)
+
+        if (dtSecRaw > 0.5 && !item.isSyntheticKo && uHp[uIdx] > 0 && oHp[oIdx] > 0) {
+            val activeSec = if (prevEventWasCharged) max(0.0, dtSecRaw - 9.5) else dtSecRaw
+            if (activeSec >= 0.5) {
+                val uSpStep = resolveCoachCombatantSpecStatic(myRoster.getOrElse(uIdx) { myLead }, normLeague, slotOverride = findUSlotTimeline(myRoster.getOrElse(uIdx) { myLead }))
+                val oSpStep = resolveCoachCombatantSpecStatic(oppRoster.getOrElse(oIdx) { oppRoster.first() }, normLeague, oppObserved = findOObsTimeline(oppRoster.getOrElse(oIdx) { oppRoster.first() }))
+                val uAddE = ((activeSec / max(0.5, uSpStep.fastTurns * 0.5)) * uSpStep.fastEnergy).roundToInt()
+                val oAddE = ((activeSec / max(0.5, oSpStep.fastTurns * 0.5)) * oSpStep.fastEnergy).roundToInt()
+                uE[uIdx] = (uE[uIdx] + uAddE).coerceIn(0, 100)
+                oE[oIdx] = (oE[oIdx] + oAddE).coerceIn(0, 100)
+            }
+        }
+
         if (item.typeUpper == "CHARGED_ATTACK") {
             if (item.actorLower == "user") {
                 val uAct = findIdx(myRoster, ev.activePokemon)
@@ -3255,7 +3288,15 @@ internal fun OverlayService.Companion.computeWinProbabilityTimelineStatic(
         val basePreState = snapState()
         val preState: MidBattleCompactState = if (item.typeUpper == "CHARGED_ATTACK") {
             if (item.actorLower == "user") {
-                val preE = (ev.preThrowEnergy ?: ev.requiredMoveEnergy ?: 0).coerceIn(0, 100)
+                val uSpPre = resolveCoachCombatantSpecStatic(myRoster.getOrElse(basePreState.uIdx) { myLead }, normLeague, slotOverride = findUSlotTimeline(myRoster.getOrElse(basePreState.uIdx) { myLead }))
+                val mvPreNm = ev.inferredMoveName?.trim().orEmpty()
+                val inferredCost = if (mvPreNm.isNotEmpty() && !mvPreNm.equals("Charged Attack", true) && !mvPreNm.equals("Charged Move", true)) {
+                    resolveChargedMoveStatsStatic(mvPreNm, uSpPre.meta.types.firstOrNull() ?: "normal").energyCost.coerceIn(35, 100)
+                } else {
+                    (ev.requiredMoveEnergy ?: 45).coerceIn(35, 100)
+                }
+                val postRecE = ev.userEnergy?.let { (it.coerceAtLeast(0) + inferredCost).coerceIn(0, 100) } ?: 0
+                val preE = (ev.preThrowEnergy ?: if (postRecE > 0) postRecE else (ev.requiredMoveEnergy ?: 0)).coerceIn(0, 100)
                 val updUE = basePreState.uE.toMutableList()
                 if (preE > updUE[basePreState.uIdx]) updUE[basePreState.uIdx] = preE
                 val updUHp = basePreState.uHp.toMutableList()
@@ -3266,14 +3307,23 @@ internal fun OverlayService.Companion.computeWinProbabilityTimelineStatic(
                 val updOHp = basePreState.oHp.toMutableList()
                 ev.hpBeforePct?.takeIf { it > 0 }?.let { updOHp[basePreState.oIdx] = it.coerceIn(1, 100) }
                 val updOE = basePreState.oE.toMutableList()
-                ev.oppEnergy?.takeIf { it > updOE[basePreState.oIdx] }?.let {
-                    updOE[basePreState.oIdx] = it.coerceIn(0, 100)
-                }
+                ev.oppEnergy?.let { updOE[basePreState.oIdx] = it.coerceIn(0, 100) }
                 basePreState.copy(uHp = updUHp, oHp = updOHp, uE = updUE, oE = updOE)
             } else {
                 val updUHp = basePreState.uHp.toMutableList()
                 ev.hpBeforePct?.takeIf { it > 0 }?.let { updUHp[basePreState.uIdx] = it.coerceIn(1, 100) }
-                basePreState.copy(uHp = updUHp)
+                val updUE = basePreState.uE.toMutableList()
+                ev.userEnergy?.let { updUE[basePreState.uIdx] = it.coerceIn(0, 100) }
+                val updOE = basePreState.oE.toMutableList()
+                val oSpPre = resolveCoachCombatantSpecStatic(oppRoster.getOrElse(basePreState.oIdx) { oppRoster.first() }, normLeague, oppObserved = findOObsTimeline(oppRoster.getOrElse(basePreState.oIdx) { oppRoster.first() }))
+                val oMvPreNm = ev.inferredMoveName?.trim().orEmpty()
+                val oInfCost = if (oMvPreNm.isNotEmpty() && !oMvPreNm.equals("Charged Attack", true) && !oMvPreNm.equals("Charged Move", true)) {
+                    resolveChargedMoveStatsStatic(oMvPreNm, oSpPre.meta.types.firstOrNull() ?: "normal").energyCost.coerceIn(35, 100)
+                } else 45
+                ev.oppEnergy?.let {
+                    updOE[basePreState.oIdx] = max(updOE[basePreState.oIdx], (it.coerceAtLeast(0) + oInfCost).coerceIn(0, 100))
+                }
+                basePreState.copy(uHp = updUHp, uE = updUE, oE = updOE)
             }
         } else {
             basePreState
@@ -3355,6 +3405,7 @@ internal fun OverlayService.Companion.computeWinProbabilityTimelineStatic(
                     if (inIdx >= 0) uIdx = inIdx
                     if ((ev.playerSwapRemainingSec ?: 0) <= 0) uSwSec = 45
                 } else {
+                    if (ev.lastOppSwitchWasFaint != true) lastVoluntaryOppSwapT = item.t
                     oAtkStg[oIdx] = 0
                     oDefStg[oIdx] = 0
                     if (inIdx >= 0) {
@@ -3535,37 +3586,199 @@ internal fun OverlayService.Companion.computeWinProbabilityTimelineStatic(
                 )
                 userChargeEmitted = true
             }
-            if (!userChargeEmitted && preState.oHp[preState.oIdx] > 0 && preState.uHp[preState.uIdx] > 0) {
+            val oAliveAfter = (0 until min(3, oppRoster.size)).count { curState.oHp.getOrElse(it) { 0 } > 0 }
+            if (!userChargeEmitted && oAliveAfter > 0 && preState.oHp[preState.oIdx] > 0 && preState.uHp[preState.uIdx] > 0) {
                 val mvName = ev.inferredMoveName?.trim().orEmpty().ifBlank { "Charged Move" }
                 val uMonO = myRoster.getOrElse(preState.uIdx) { myLead }
                 val oMonO = oppRoster.getOrElse(preState.oIdx) { oppRoster.first() }
                 val uSpO = resolveCoachCombatantSpecStatic(uMonO, normLeague, slotOverride = findUSlotTimeline(uMonO))
                 val oSpO = resolveCoachCombatantSpecStatic(oMonO, normLeague, oppObserved = findOObsTimeline(oMonO))
+                val mObjU = resolveChargedMoveStatsStatic(mvName, uSpO.meta.types.firstOrNull() ?: "normal")
+                val mCostU = mObjU.energyCost.coerceIn(35, 100)
+                val typeMultU = OverlayService.getTypeEffectivenessStatic(mObjU.type, oSpO.meta.types)
+                val calcDmgU = calculateChargedMoveDamagePctStatic(uSpO.meta, oSpO.meta, mvName, uSpO.isShadow, oSpO.isShadow)
+                val actualUnshieldedDmg = if (ev.shielded != true && ev.hpBeforePct != null && ev.hpAfterPct != null && curState.oHp[curState.oIdx] > 0) {
+                    max(0, ev.hpBeforePct - curState.oHp[curState.oIdx])
+                } else calcDmgU
+                val dtSinceOppSwap = item.t - lastVoluntaryOppSwapT
+
+                if (dtSinceOppSwap in 0.0..2.2) {
+                    var bestHoldProb = evaluateFogAndHindsightWinProbStatic(myRoster, oppRoster, revealedOppCount, preState, normLeague, metaPriors, myTeamSlots)
+                    var bestHoldLbl = "hold energy"
+                    if (preState.uSwSec <= 0 && myRoster.size >= 2) {
+                        for (ui in 0 until min(3, myRoster.size)) {
+                            if (ui == preState.uIdx || preState.uHp.getOrElse(ui) { 0 } <= 0) continue
+                            val pivSt = preState.copy(uIdx = ui, uSwSec = 45)
+                            val pPiv = evaluateFogAndHindsightWinProbStatic(myRoster, oppRoster, revealedOppCount, pivSt, normLeague, metaPriors, myTeamSlots)
+                            if (pPiv.wFog > bestHoldProb.wFog) {
+                                bestHoldProb = pPiv
+                                bestHoldLbl = "pivot to ${myRoster[ui]}"
+                            }
+                        }
+                    }
+                    val holdGain = ((bestHoldProb.wFog - postProb.wFog) * 10000.0).roundToInt() / 10000.0
+                    if (typeMultU <= 0.70 || (ev.shielded != true && actualUnshieldedDmg <= 20 && mCostU >= 45) || holdGain >= 0.08) {
+                        val minPen = if (typeMultU <= 0.45 && ev.shielded != true) 0.17 else 0.10
+                        val catchLoss = ((max(minPen, holdGain) * 10000.0).roundToInt() / 10000.0)
+                        val isBl = catchLoss >= 0.16
+                        val resTag = if (typeMultU <= 0.70) ", resisted" else ""
+                        val dtStr = String.format(java.util.Locale.US, "%.1f", dtSinceOppSwap)
+                        candInflections.add(
+                            BattleInflectionPoint(
+                                id = "inf_ct_${idx}_${(item.t * 10.0).roundToInt()}",
+                                tSec = (item.t * 10.0).roundToInt() / 10.0,
+                                kind = "CHARGED_THROW",
+                                verdict = if (isBl) "BLUNDER" else "INACCURACY",
+                                badge = if (isBl) "??" else "?!",
+                                wBeforeFog = prevProb.wFog,
+                                wAfterFog = postProb.wFog,
+                                deltaFog = -catchLoss,
+                                wBeforeHind = prevProb.wHind,
+                                wAfterHind = postProb.wHind,
+                                deltaHind = ((postProb.wHind - bestHoldProb.wHind) * 10000.0).roundToInt() / 10000.0,
+                                actualSummary = "Threw $mvName into $oMonO swap-in (+${dtStr}s$resTag)",
+                                bestAltSummary = "Hold ${preState.uE[preState.uIdx]}E & $bestHoldLbl (${(bestHoldProb.wFog * 100).roundToInt()}% EV)",
+                                revealedOppCount = revealedOppCount,
+                                stateSnapshot = preState,
+                                chosenUserMoveName = mvName,
+                                causalTag = "ENERGY_WASTE"
+                            )
+                        )
+                        userChargeEmitted = true
+                    }
+                }
+
+                if (!userChargeEmitted && ev.shielded != true && typeMultU <= 0.63 && actualUnshieldedDmg <= 18 && mCostU >= 45 && preState.uHp[preState.uIdx] >= 22) {
+                    val uCandsRes: List<String> = listOf(uSpO.meta.chargedMove1, uSpO.meta.chargedMove2, uSpO.meta.chargedMove3)
+                        .map { it.trim() }.filter { it.isNotEmpty() && !it.equals(mvName, true) }.distinct()
+                    val betterMove = uCandsRes.firstOrNull { cmNm ->
+                        val cSt = resolveChargedMoveStatsStatic(cmNm, uSpO.meta.types.firstOrNull() ?: "normal")
+                        val cCost = cSt.energyCost.coerceIn(35, 100)
+                        val cMult = OverlayService.getTypeEffectivenessStatic(cSt.type, oSpO.meta.types)
+                        cMult >= 0.95 && (cCost - preState.uE[preState.uIdx]) <= 3 * uSpO.fastEnergy
+                    }
+                    if (betterMove != null) {
+                        val rLoss = if (typeMultU <= 0.42) 0.16 else 0.10
+                        candInflections.add(
+                            BattleInflectionPoint(
+                                id = "inf_res_${idx}_${(item.t * 10.0).roundToInt()}",
+                                tSec = (item.t * 10.0).roundToInt() / 10.0,
+                                kind = "CHARGED_THROW",
+                                verdict = if (rLoss >= 0.16) "BLUNDER" else "INACCURACY",
+                                badge = if (rLoss >= 0.16) "??" else "?!",
+                                wBeforeFog = prevProb.wFog,
+                                wAfterFog = postProb.wFog,
+                                deltaFog = -rLoss,
+                                wBeforeHind = prevProb.wHind,
+                                wAfterHind = postProb.wHind,
+                                deltaHind = -rLoss,
+                                actualSummary = "Threw resisted $mvName vs $oMonO (-${actualUnshieldedDmg}% HP)",
+                                bestAltSummary = "Build to $betterMove or bank ${preState.uE[preState.uIdx]}E",
+                                revealedOppCount = revealedOppCount,
+                                stateSnapshot = preState,
+                                chosenUserMoveName = mvName,
+                                causalTag = "ENERGY_WASTE"
+                            )
+                        )
+                        userChargeEmitted = true
+                    }
+                }
+
                 val uFastDmgO = max(1, estimateCoachFastDmgPctStatic(uSpO, oSpO))
                 val oFastDmgO = max(1, estimateCoachFastDmgPctStatic(oSpO, uSpO))
                 val fastsToKoOpp = kotlin.math.ceil(preState.oHp[preState.oIdx].toDouble() / uFastDmgO.toDouble()).toInt()
+
+                if (!userChargeEmitted && ev.shielded != true && preState.oHp[preState.oIdx] in 1..12 && mCostU >= 60 && oAliveAfter >= 1) {
+                    val uCandsOvk: List<String> = listOf(uSpO.meta.chargedMove1, uSpO.meta.chargedMove2, uSpO.meta.chargedMove3)
+                        .map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+                    val cheaperKill = uCandsOvk.firstOrNull { cmNm ->
+                        val cSt = resolveChargedMoveStatsStatic(cmNm, uSpO.meta.types.firstOrNull() ?: "normal")
+                        val cCost = cSt.energyCost.coerceIn(35, 100)
+                        cCost <= mCostU - 15 && calculateChargedMoveDamagePctStatic(uSpO.meta, oSpO.meta, cmNm, uSpO.isShadow, oSpO.isShadow) >= preState.oHp[preState.oIdx]
+                    }
+                    val canSafeFd = fastsToKoOpp <= 2 && preState.oE[preState.oIdx] < oSpO.cheapestChargedEnergy
+                    if (cheaperKill != null || canSafeFd) {
+                        val chCost = cheaperKill?.let { resolveChargedMoveStatsStatic(it, uSpO.meta.types.firstOrNull() ?: "normal").energyCost.coerceIn(35, 100) } ?: 45
+                        candInflections.add(
+                            BattleInflectionPoint(
+                                id = "inf_ovk_${idx}_${(item.t * 10.0).roundToInt()}",
+                                tSec = (item.t * 10.0).roundToInt() / 10.0,
+                                kind = "CHARGED_THROW",
+                                verdict = "INACCURACY",
+                                badge = "?!",
+                                wBeforeFog = prevProb.wFog,
+                                wAfterFog = postProb.wFog,
+                                deltaFog = -0.10,
+                                wBeforeHind = prevProb.wHind,
+                                wAfterHind = postProb.wHind,
+                                deltaHind = -0.10,
+                                actualSummary = "Overkilled ${preState.oHp[preState.oIdx]}% HP $oMonO w/ $mvName (${mCostU}E)",
+                                bestAltSummary = if (canSafeFd) "Farm down (+${fastsToKoOpp}F) & bank ${preState.uE[preState.uIdx]}E" else "Throw $cheaperKill (${chCost}E) to bank energy",
+                                revealedOppCount = revealedOppCount,
+                                stateSnapshot = preState,
+                                chosenUserMoveName = mvName,
+                                causalTag = "ENERGY_WASTE"
+                            )
+                        )
+                        userChargeEmitted = true
+                    }
+                }
+
                 var farmCandSt: MidBattleCompactState? = null
                 var farmLbl = ""
                 var isFarmDownSpot = false
                 val preUEInf = preState.uE[preState.uIdx]
+                val preOEInf = preState.oE[preState.oIdx]
                 val actUHpInf = preState.uHp[preState.uIdx]
                 val isAfkOppInf = ((preUEInf - phaseStartUserEnergyInf) >= 4 * uSpO.fastEnergy && actUHpInf >= phaseStartUserHpInf) ||
                     (ev.shielded != true && ev.oppShieldsRemaining >= 1 &&
                         ((ev.hpAfterPct != null && ev.hpAfterPct <= 0) || (ev.expectedMoveDmgPct ?: 0) >= 45))
-                if (fastsToKoOpp in 1..3 && !isAfkOppInf) {
+                val oMovesFarmCand: List<String> = (findOObsTimeline(oMonO)?.chargedMoves.orEmpty() +
+                    listOf(oSpO.meta.chargedMove1, oSpO.meta.chargedMove2, oSpO.meta.chargedMove3))
+                    .map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+                fun pickOppBestFarmHit(availE: Int): Pair<Int, Int> {
+                    var bestCost = oSpO.cheapestChargedEnergy
+                    var bestDmg = 0
+                    if (availE >= oSpO.cheapestChargedEnergy) {
+                        for (cmNm in oMovesFarmCand) {
+                            val cc = resolveChargedMoveStatsStatic(cmNm, oSpO.meta.types.firstOrNull() ?: "normal").energyCost.coerceIn(35, 100)
+                            if (cc <= availE) {
+                                val cd = calculateChargedMoveDamagePctStatic(oSpO.meta, uSpO.meta, cmNm, oSpO.isShadow, uSpO.isShadow)
+                                if (cd > bestDmg) { bestDmg = cd; bestCost = cc }
+                            }
+                        }
+                    }
+                    return bestCost to bestDmg
+                }
+                if (!userChargeEmitted && fastsToKoOpp in 1..3 && !isAfkOppInf) {
                     val oppFastsDur = (fastsToKoOpp * uSpO.fastTurns) / max(1, oSpO.fastTurns)
-                    val uHpEnd = preState.uHp[preState.uIdx] - oppFastsDur * oFastDmgO
-                    if (uHpEnd > 8) {
+                    val oppEAtFd = (preOEInf + max(0, oppFastsDur - 1) * oSpO.fastEnergy).coerceIn(0, 100)
+                    val (_, fdOppDmg) = pickOppBestFarmHit(oppEAtFd)
+                    var uHpEnd = preState.uHp[preState.uIdx] - oppFastsDur * oFastDmgO
+                    var fdUSh = preState.uSh
+                    var allowFd = uHpEnd > 8
+                    if (allowFd && fdOppDmg > 0) {
+                        if (fdUSh <= 0 && (fdOppDmg >= uHpEnd || fdOppDmg >= 35)) {
+                            allowFd = false
+                        } else if (fdUSh > 0 && (fdOppDmg >= uHpEnd || fdOppDmg >= 42)) {
+                            fdUSh = (fdUSh - 1).coerceIn(0, 2)
+                            uHpEnd = (uHpEnd - 1).coerceAtLeast(1)
+                        } else {
+                            uHpEnd = (uHpEnd - fdOppDmg).coerceAtLeast(0)
+                            if (uHpEnd <= 8) allowFd = false
+                        }
+                    }
+                    if (allowFd) {
                         isFarmDownSpot = true
                         val fuHp = preState.uHp.toMutableList(); fuHp[preState.uIdx] = uHpEnd
                         val fuE = preState.uE.toMutableList(); fuE[preState.uIdx] = (fuE[preState.uIdx] + fastsToKoOpp * uSpO.fastEnergy).coerceIn(0, 100)
                         val foHp = preState.oHp.toMutableList(); foHp[preState.oIdx] = 0
                         val foE = preState.oE.toMutableList(); foE[preState.oIdx] = 0
                         val nxtO = (0 until min(3, oppRoster.size)).firstOrNull { it != preState.oIdx && foHp[it] > 0 } ?: preState.oIdx
-                        farmCandSt = preState.copy(oIdx = nxtO, uHp = fuHp, uE = fuE, oHp = foHp, oE = foE)
+                        farmCandSt = preState.copy(oIdx = nxtO, uHp = fuHp, uE = fuE, oHp = foHp, oE = foE, uSh = fdUSh)
                         farmLbl = "Farm down (+${fastsToKoOpp}F) & bank ${fuE[preState.uIdx]}E"
                     }
-                } else if (!isAfkOppInf &&
+                } else if (!userChargeEmitted && !isAfkOppInf &&
                     preUEInf < 85 &&
                     (preUEInf + 2 * uSpO.fastEnergy) <= 100 &&
                     preState.uHp[preState.uIdx] > 35 &&
@@ -3573,14 +3786,27 @@ internal fun OverlayService.Companion.computeWinProbabilityTimelineStatic(
                     curState.oSh > 0
                 ) {
                     val oppFastsDur = max(1, (2 * uSpO.fastTurns) / max(1, oSpO.fastTurns))
-                    val uHpEnd = (preState.uHp[preState.uIdx] - oppFastsDur * oFastDmgO).coerceAtLeast(0)
+                    var uHpEnd = (preState.uHp[preState.uIdx] - oppFastsDur * oFastDmgO).coerceAtLeast(0)
                     val oHpEnd = (preState.oHp[preState.oIdx] - 2 * uFastDmgO).coerceAtLeast(0)
+                    var ovUSh = preState.uSh
+                    var ovOEn = (preOEInf + oppFastsDur * oSpO.fastEnergy).coerceIn(0, 100)
+                    val oppEAtOv = (preOEInf + max(0, oppFastsDur - 1) * oSpO.fastEnergy).coerceIn(0, 100)
+                    val (ovOppCost, ovOppDmg) = pickOppBestFarmHit(oppEAtOv)
+                    if (ovOppDmg > 0) {
+                        ovOEn = (ovOEn - ovOppCost).coerceAtLeast(0)
+                        if (ovUSh > 0 && (ovOppDmg >= uHpEnd || ovOppDmg >= 45)) {
+                            ovUSh = (ovUSh - 1).coerceIn(0, 2)
+                            uHpEnd = (uHpEnd - 1).coerceAtLeast(1)
+                        } else {
+                            uHpEnd = (uHpEnd - ovOppDmg).coerceAtLeast(0)
+                        }
+                    }
                     if (uHpEnd > 12 && oHpEnd > 0) {
                         val fuHp = preState.uHp.toMutableList(); fuHp[preState.uIdx] = uHpEnd
                         val fuE = preState.uE.toMutableList(); fuE[preState.uIdx] = (fuE[preState.uIdx] + 2 * uSpO.fastEnergy).coerceIn(0, 100)
                         val foHp = preState.oHp.toMutableList(); foHp[preState.oIdx] = oHpEnd
-                        val foE = preState.oE.toMutableList(); foE[preState.oIdx] = (foE[preState.oIdx] + oppFastsDur * oSpO.fastEnergy).coerceIn(0, 100)
-                        farmCandSt = preState.copy(uHp = fuHp, uE = fuE, oHp = foHp, oE = foE)
+                        val foE = preState.oE.toMutableList(); foE[preState.oIdx] = ovOEn
+                        farmCandSt = preState.copy(uHp = fuHp, uE = fuE, oHp = foHp, oE = foE, uSh = ovUSh)
                         farmLbl = "Overfarm +2 ${uSpO.fastMoveName} before throwing"
                     }
                 }
@@ -3806,8 +4032,24 @@ internal fun OverlayService.Companion.computeWinProbabilityTimelineStatic(
         // Universal Sharp-Graph-Inflection Guarantee (iff an alternative choice shifts battle odds >= 6%)
         val curveJump = max(kotlin.math.abs(postProb.wFog - prevProb.wFog), kotlin.math.abs(postProb.wHind - prevProb.wHind))
         val alreadyNear = candInflections.any { kotlin.math.abs(it.tSec - item.t) < 1.2 }
-        if (!item.isSyntheticKo && curveJump >= 0.10 && !alreadyNear && (item.typeUpper == "CHARGED_ATTACK" || item.typeUpper == "SWAP" || item.typeUpper == "FAINT")) {
-            val isOppSwapTurn = item.typeUpper == "SWAP" && item.actorLower == "opp"
+        val isOppSwapTurn = item.typeUpper == "SWAP" && item.actorLower == "opp"
+        var userQuickCounterSwapped = false
+        if (isOppSwapTurn && ev.lastOppSwitchWasFaint != true) {
+            val uSpSw = resolveCoachCombatantSpecStatic(myRoster.getOrElse(curState.uIdx) { myLead }, normLeague, slotOverride = findUSlotTimeline(myRoster.getOrElse(curState.uIdx) { myLead }))
+            val quickWinSec = max(3.5, uSpSw.fastTurns * 0.5 + 1.2)
+            for (j in (idx + 1) until normalized.size) {
+                val fut = normalized[j]
+                if (fut.t - item.t > quickWinSec) break
+                if (fut.typeUpper == "FAINT") break
+                if (fut.typeUpper == "SWAP" && fut.actorLower == "user" && fut.ev.lastPlayerSwitchWasFaint != true) {
+                    userQuickCounterSwapped = true
+                    break
+                }
+            }
+        }
+        val oAliveSharp = (0 until min(3, oppRoster.size)).count { curState.oHp.getOrElse(it) { 0 } > 0 }
+        val isTerminalUserKoSharp = item.typeUpper == "CHARGED_ATTACK" && item.actorLower == "user" && oAliveSharp == 0
+        if (!item.isSyntheticKo && !userQuickCounterSwapped && !isTerminalUserKoSharp && curveJump >= 0.10 && !alreadyNear && (item.typeUpper == "CHARGED_ATTACK" || item.typeUpper == "SWAP" || item.typeUpper == "FAINT")) {
             val decisionState = if (isOppSwapTurn) curState else preState
             val evalCtx = when {
                 item.typeUpper == "SWAP" && (!isOppSwapTurn || decisionState.uSwSec <= 0) -> "SWAP"
@@ -3838,7 +4080,7 @@ internal fun OverlayService.Companion.computeWinProbabilityTimelineStatic(
                 !it.isActualChoice && (allowFarm2Branch || it.actionKind != "FARM_2_FAST")
             }
             val bestAlt = altBranches.firstOrNull()
-            val worstCandidates = sharpBranches.filter { allowFarm2Branch || it.actionKind != "FARM_2_FAST" }
+            val worstCandidates: List<OverlayService.WhatIfBranchOptionKt> = sharpBranches.filter { !it.isActualChoice && (allowFarm2Branch || it.actionKind != "FARM_2_FAST") }
             val worstAlt = worstCandidates.lastOrNull()
             val bestGain = if (bestAlt != null) ((bestAlt.wFog - postProb.wFog) * 10000.0).roundToInt() / 10000.0 else 0.0
             val posEdge = if (worstAlt != null) ((postProb.wFog - worstAlt.wFog) * 10000.0).roundToInt() / 10000.0 else 0.0
@@ -3952,6 +4194,7 @@ internal fun OverlayService.Companion.computeWinProbabilityTimelineStatic(
         }
 
         prevProb = postProb
+        prevEventWasCharged = item.typeUpper == "CHARGED_ATTACK" && !item.isSyntheticKo
         phaseStartUserHpInf = curState.uHp[curState.uIdx]
         phaseStartUserEnergyInf = curState.uE[curState.uIdx]
     }
@@ -3996,6 +4239,9 @@ internal fun OverlayService.Companion.computeWinProbabilityTimelineStatic(
             val altCands: List<OverlayService.WhatIfBranchOptionKt> = deepBranches.filter {
                 !it.isActualChoice && (allowFarm2Row || it.actionKind != "FARM_2_FAST")
             }
+            if (inf.kind == "NO_SHIELD" && snap.uSh == 0 && altCands.isEmpty()) {
+                return@mapNotNull null
+            }
             val bestAltBr = if (inf.deltaFog >= 0.0) {
                 altCands.minByOrNull { it.wFog }
             } else {
@@ -4006,23 +4252,45 @@ internal fun OverlayService.Companion.computeWinProbabilityTimelineStatic(
             }
             val actWFog = actualBr?.wFog ?: inf.wAfterFog
             val actWHind = actualBr?.wHind ?: inf.wAfterHind
-            val rolloutDeltaFog = ((actWFog - bestAltBr.wFog) * 10000.0).roundToInt() / 10000.0
+            val isDomainRule = inf.actualSummary.contains("swap-in") ||
+                inf.actualSummary.startsWith("Threw resisted ") ||
+                inf.actualSummary.startsWith("Overkilled ")
+            val isTimingLeakRule = inf.actualSummary.contains("leaked ")
+            var rolloutDeltaFog = ((actWFog - bestAltBr.wFog) * 10000.0).roundToInt() / 10000.0
             val rolloutDeltaHind = ((actWHind - bestAltBr.wHind) * 10000.0).roundToInt() / 10000.0
+            if (isDomainRule) {
+                rolloutDeltaFog = min(rolloutDeltaFog, min(-0.09, inf.deltaFog))
+            }
             val highConfWin = min(inf.wBeforeFog, actWFog) >= 0.90 || (inf.wBeforeFog >= 0.90 && inf.wAfterFog >= 0.90)
             if (highConfWin && kotlin.math.abs(rolloutDeltaFog) < 0.05 && kotlin.math.abs(rolloutDeltaHind) < 0.05) {
                 return@mapNotNull null
             }
+            val isSoundPunish = rolloutDeltaFog >= -0.04 && rolloutDeltaHind <= -0.16
+            if (!isDomainRule && !isTimingLeakRule && !isSoundPunish && rolloutDeltaFog > -0.065 && rolloutDeltaFog < 0.06) {
+                return@mapNotNull null
+            }
             val (vVerdict, vBadge) = when {
                 rolloutDeltaFog <= -0.16 -> "BLUNDER" to "??"
-                rolloutDeltaFog <= -0.07 -> "INACCURACY" to "?!"
-                rolloutDeltaFog >= -0.04 && rolloutDeltaHind <= -0.16 -> "SOUND_EV_PUNISH" to "🎲"
+                rolloutDeltaFog <= -0.065 -> "INACCURACY" to "?!"
+                isSoundPunish -> "SOUND_EV_PUNISH" to "🎲"
                 rolloutDeltaFog >= 0.14 -> "BRILLIANT" to "!!"
                 rolloutDeltaFog >= 0.06 -> "GOOD_PIVOT" to "!"
-                kotlin.math.abs(rolloutDeltaFog) < 0.06 -> if (rolloutDeltaFog >= 0.0) "GOOD_PIVOT" to "!" else "INACCURACY" to "?!"
                 else -> inf.verdict to inf.badge
             }
+            val syncedActualSummary = inf.actualSummary.replace(Regex("\\(\\d+%\\s*EV\\)$"), "(${(actWFog * 100).roundToInt()}% EV)")
+            val syncedBestAltSummary = if (rolloutDeltaFog < 0.0 && !isDomainRule && !isTimingLeakRule) {
+                "${bestAltBr.label} (${(bestAltBr.wFog * 100).roundToInt()}% EV)"
+            } else {
+                inf.bestAltSummary.replace(Regex("\\(\\d+%\\s*(?:EV|odds)\\)$"), "(${(bestAltBr.wFog * 100).roundToInt()}% EV)")
+            }
+            val syncedInf = inf.copy(
+                wAfterFog = actWFog,
+                wAfterHind = actWHind,
+                actualSummary = syncedActualSummary,
+                bestAltSummary = syncedBestAltSummary
+            )
             val (actualWhy, altWhy, cTag) = buildInflectionWhyLinesKt(
-                inf = inf,
+                inf = syncedInf,
                 myRoster = myRoster,
                 oppRoster = oppRoster,
                 league = normLeague,
@@ -4034,7 +4302,7 @@ internal fun OverlayService.Companion.computeWinProbabilityTimelineStatic(
                 myTeamSlots = myTeamSlots,
                 oppObservedMoves = oppObservedMoves
             )
-            inf.copy(
+            syncedInf.copy(
                 verdict = vVerdict,
                 badge = vBadge,
                 deltaFog = rolloutDeltaFog,
@@ -4044,7 +4312,7 @@ internal fun OverlayService.Companion.computeWinProbabilityTimelineStatic(
                 pvSummary = actualBr?.pvSummary ?: "",
                 actualWhy = actualWhy,
                 altWhy = altWhy,
-                causalTag = cTag,
+                causalTag = inf.causalTag ?: cTag,
                 wAltLow = bestAltBr.wFogLow,
                 wAltHigh = bestAltBr.wFogHigh
             )
@@ -4268,6 +4536,145 @@ internal fun OverlayService.Companion.generateAutoBattleAnnotationsStatic(
     return notes.sortedBy { it.tSec }.take(4)
 }
 
+internal fun OverlayService.Companion.auditSwapReactionsStatic(
+    myTeam: List<String>,
+    oppTeam: List<String>,
+    league: String,
+    timelineEvents: List<OverlayService.BattleTimelineEvent>?,
+    totalDurationSec: Double? = null,
+    myTeamSlots: List<OverlayService.TeamMember>? = null
+): OverlayService.SwapReactionAuditSummary {
+    val myLead = myTeam.getOrNull(0)?.trim().orEmpty().ifBlank { "Azumarill" }
+    val myRoster: List<String> = myTeam.map { it.trim() }.filter { it.isNotEmpty() }.take(3)
+    val normLeague = normalizeLeagueKeyStatic(league)
+    val normalized: List<CoachNormEventKt> = normalizeCoachTimelineEventsKt(timelineEvents, totalDurationSec)
+    if (normalized.isEmpty() || myRoster.size < 2) {
+        return OverlayService.SwapReactionAuditSummary()
+    }
+    var uIdx = 0
+    var uSwSec = 0
+    var prevT = 0.0
+    val uAlive = BooleanArray(3) { it < myRoster.size }
+    fun findUIdx(sp: String?): Int {
+        val k = coachCleanSpeciesKeyKt(sp.orEmpty())
+        if (k.isEmpty()) return -1
+        return myRoster.indexOfFirst { coachCleanSpeciesKeyKt(it) == k }
+    }
+    fun findUSlot(sp: String): OverlayService.TeamMember? {
+        val k = coachCleanSpeciesKeyKt(sp)
+        return myTeamSlots?.find { it.name.equals(sp, ignoreCase = true) || coachCleanSpeciesKeyKt(it.name) == k }
+    }
+
+    val events: MutableList<OverlayService.SwapReactionEvent> = mutableListOf()
+    for ((idx, item) in normalized.withIndex()) {
+        val ev = item.ev
+        val dt = (item.t - prevT).roundToInt().coerceAtLeast(0)
+        prevT = item.t
+        uSwSec = (uSwSec - dt).coerceAtLeast(0)
+        ev.playerSwapRemainingSec?.let { uSwSec = it.coerceAtLeast(0) }
+
+        if (item.typeUpper == "FAINT" && item.actorLower == "user") {
+            val fIdx = findUIdx(ev.pokemonFainted ?: ev.pokemonOut)
+            if (fIdx in 0..2) uAlive[fIdx] = false
+            val inI = findUIdx(ev.pokemonIn)
+            if (inI >= 0) uIdx = inI
+        } else if (item.typeUpper == "SWAP" && item.actorLower == "user") {
+            val inI = findUIdx(ev.pokemonIn)
+            if (inI >= 0) uIdx = inI
+            if ((ev.playerSwapRemainingSec ?: 0) <= 0) uSwSec = 45
+        } else if (item.typeUpper == "SWAP" && item.actorLower == "opp") {
+            val aliveCnt = uAlive.count { it }
+            val isVoluntaryOppSwap = ev.lastOppSwitchWasFaint != true
+            if (isVoluntaryOppSwap && uSwSec <= 0 && aliveCnt >= 2) {
+                val uActiveBefore = myRoster.getOrElse(uIdx) { myLead }
+                val uSp = resolveCoachCombatantSpecStatic(uActiveBefore, normLeague, slotOverride = findUSlot(uActiveBefore))
+                val instantWinSec = max(3.2, uSp.fastTurns * 0.5 + 1.1)
+                var sawUserCharge = false
+                var matchedSwap: CoachNormEventKt? = null
+                for (j in (idx + 1) until normalized.size) {
+                    val fut = normalized[j]
+                    if (fut.t - item.t > 15.0) break
+                    if (fut.typeUpper == "FAINT") break
+                    if (fut.typeUpper == "SWAP" && fut.actorLower == "opp") break
+                    if (fut.typeUpper == "CHARGED_ATTACK" && fut.actorLower == "user") sawUserCharge = true
+                    if (fut.typeUpper == "SWAP" && fut.actorLower == "user" && fut.ev.lastPlayerSwitchWasFaint != true) {
+                        matchedSwap = fut
+                        break
+                    }
+                }
+                val oppIn = (ev.pokemonIn ?: ev.activePokemon ?: "Opp").trim().ifBlank { "Opp" }
+                if (matchedSwap != null) {
+                    val rSec = (max(0.0, matchedSwap.t - item.t) * 10.0).roundToInt() / 10.0
+                    if (!sawUserCharge && rSec <= instantWinSec) {
+                        val postLockT = ((rSec - uSp.fastTurns * 0.5) / 0.5).roundToInt().coerceAtLeast(0)
+                        events.add(
+                            OverlayService.SwapReactionEvent(
+                                oppSwapSec = (item.t * 10.0).roundToInt() / 10.0,
+                                userSwapSec = (matchedSwap.t * 10.0).roundToInt() / 10.0,
+                                oppPokemonIn = oppIn,
+                                userActiveBefore = uActiveBefore,
+                                userPokemonIn = matchedSwap.ev.pokemonIn,
+                                reactionSec = rSec,
+                                userFastTurns = uSp.fastTurns,
+                                postLockTurns = postLockT,
+                                classification = "INSTANT_COUNTER"
+                            )
+                        )
+                    } else {
+                        events.add(
+                            OverlayService.SwapReactionEvent(
+                                oppSwapSec = (item.t * 10.0).roundToInt() / 10.0,
+                                userSwapSec = (matchedSwap.t * 10.0).roundToInt() / 10.0,
+                                oppPokemonIn = oppIn,
+                                userActiveBefore = uActiveBefore,
+                                userPokemonIn = matchedSwap.ev.pokemonIn,
+                                reactionSec = rSec,
+                                userFastTurns = uSp.fastTurns,
+                                postLockTurns = null,
+                                classification = "CHIP_OR_CHARGE_PIVOT"
+                            )
+                        )
+                    }
+                } else {
+                    events.add(
+                        OverlayService.SwapReactionEvent(
+                            oppSwapSec = (item.t * 10.0).roundToInt() / 10.0,
+                            userSwapSec = null,
+                            oppPokemonIn = oppIn,
+                            userActiveBefore = uActiveBefore,
+                            userPokemonIn = null,
+                            reactionSec = null,
+                            userFastTurns = uSp.fastTurns,
+                            postLockTurns = null,
+                            classification = "STAYED_IN"
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    val instantEvs: List<OverlayService.SwapReactionEvent> = events.filter { it.classification == "INSTANT_COUNTER" }
+    val chipEvs: List<OverlayService.SwapReactionEvent> = events.filter { it.classification == "CHIP_OR_CHARGE_PIVOT" }
+    val stayEvs: List<OverlayService.SwapReactionEvent> = events.filter { it.classification == "STAYED_IN" }
+    val avgReact = if (instantEvs.isNotEmpty()) {
+        ((instantEvs.sumOf { it.reactionSec ?: 0.0 } / instantEvs.size) * 10.0).roundToInt() / 10.0
+    } else null
+    val avgPostT = if (instantEvs.isNotEmpty()) {
+        ((instantEvs.sumOf { (it.postLockTurns ?: 0).toDouble() } / instantEvs.size) * 10.0).roundToInt() / 10.0
+    } else null
+
+    return OverlayService.SwapReactionAuditSummary(
+        trueOppSwaps = events.size,
+        instantCounterCount = instantEvs.size,
+        chipOrChargePivotCount = chipEvs.size,
+        stayedInCount = stayEvs.size,
+        avgReactionSec = avgReact,
+        avgPostLockTurns = avgPostT,
+        events = events
+    )
+}
+
 internal fun OverlayService.Companion.computeBattleCoachAuditStatic(
     myTeam: List<String>,
     oppTeam: List<String>,
@@ -4290,6 +4697,14 @@ internal fun OverlayService.Companion.computeBattleCoachAuditStatic(
         myTeamSlots = myTeamSlots,
         oppObservedMoves = oppObservedMoves
     )
+    val swapReaction = auditSwapReactionsStatic(
+        myTeam = myTeam,
+        oppTeam = oppTeam,
+        league = league,
+        timelineEvents = timelineEvents,
+        totalDurationSec = totalDurationSec,
+        myTeamSlots = myTeamSlots
+    )
     val (curve, inflections) = computeWinProbabilityTimelineStatic(
         myTeam = myTeam,
         oppTeam = oppTeam,
@@ -4308,7 +4723,8 @@ internal fun OverlayService.Companion.computeBattleCoachAuditStatic(
         moveTiming = timing,
         winProbCurve = curve,
         inflections = inflections,
-        annotations = emptyList()
+        annotations = emptyList(),
+        swapReaction = swapReaction
     )
 }
 
@@ -4873,9 +5289,15 @@ private fun OverlayService.Companion.evaluateBranchExpectiminimaxKt(
         if (searchDepth <= 1) return Triple(imm, imm, imm)
         val oPacked = getOppPackedKt(oppRoster)
         val rEmp = TempoTurnSimEngine.rollout3v3FromStateZeroGc(uPacked, oPacked, st, "empirical_skilled", priors, false, 0.0)
+        val rSub = TempoTurnSimEngine.rollout3v3FromStateZeroGc(uPacked, oPacked, st, "empirical_suboptimal", priors, false, 0.0)
         val rMinimax = TempoTurnSimEngine.rollout3v3FromStateZeroGc(uPacked, oPacked, st, "strict_minimax", priors, false, 0.0)
-        val mean = 0.85 * rEmp.terminalWinProb + 0.15 * imm
-        return Triple(mean, min(imm, min(rEmp.terminalWinProb, rMinimax.terminalWinProb)), max(imm, max(rEmp.terminalWinProb, rMinimax.terminalWinProb)))
+        val simBlend = 0.50 * rEmp.terminalWinProb + 0.25 * rSub.terminalWinProb + 0.25 * rMinimax.terminalWinProb
+        val mean = 0.72 * simBlend + 0.28 * imm
+        return Triple(
+            mean,
+            min(imm, min(rEmp.terminalWinProb, min(rSub.terminalWinProb, rMinimax.terminalWinProb))),
+            max(imm, max(rEmp.terminalWinProb, max(rSub.terminalWinProb, rMinimax.terminalWinProb)))
+        )
     }
 
     fun evalDepth2UserNode(
@@ -5470,82 +5892,133 @@ internal fun OverlayService.Companion.evaluateCounterfactualWhatIfBranchesStatic
             tIdx++
         }
 
-        val uFDmg = ((estimateCoachFastDmgPctDoubleStatic(uSpec, oSpec) * getPvpStageMultiplierStatic(baseSt.uAtkStg.getOrElse(uIdx) { 0 })) / getPvpStageMultiplierStatic(baseSt.oDefStg.getOrElse(oIdx) { 0 })).coerceAtLeast(0.7)
-        val oFDmg = ((estimateCoachFastDmgPctDoubleStatic(oSpec, uSpec) * getPvpStageMultiplierStatic(baseSt.oAtkStg.getOrElse(oIdx) { 0 })) / getPvpStageMultiplierStatic(baseSt.uDefStg.getOrElse(uIdx) { 0 })).coerceAtLeast(0.7)
-        val fastsToKoOpp = ceil(baseSt.oHp[oIdx].toDouble() / uFDmg).toInt()
-        val fdOppFasts = (fastsToKoOpp * uSpec.fastTurns) / max(1, oSpec.fastTurns)
-        val canCleanFarmDown = fastsToKoOpp in 1..3 && (baseSt.uHp[uIdx] - fdOppFasts * oFDmg) > 5.0
+        val actualThrowBr = raw.firstOrNull { it.isActualChoice }
+        val actualWinsMatch = actualThrowBr != null &&
+            (0 until min(3, oppRoster.size)).all { oi -> actualThrowBr.resultingState.oHp.getOrElse(oi) { 0 } <= 0 }
+        if (!actualWinsMatch) {
+            val uFDmg = ((estimateCoachFastDmgPctDoubleStatic(uSpec, oSpec) * getPvpStageMultiplierStatic(baseSt.uAtkStg.getOrElse(uIdx) { 0 })) / getPvpStageMultiplierStatic(baseSt.oDefStg.getOrElse(oIdx) { 0 })).coerceAtLeast(0.7)
+            val oFDmg = ((estimateCoachFastDmgPctDoubleStatic(oSpec, uSpec) * getPvpStageMultiplierStatic(baseSt.oAtkStg.getOrElse(oIdx) { 0 })) / getPvpStageMultiplierStatic(baseSt.uDefStg.getOrElse(uIdx) { 0 })).coerceAtLeast(0.7)
+            val fastsToKoOpp = ceil(baseSt.oHp[oIdx].toDouble() / uFDmg).toInt()
+            val fdOppFasts = (fastsToKoOpp * uSpec.fastTurns) / max(1, oSpec.fastTurns)
+            val oMovesFarm: List<String> = (oObs?.chargedMoves.orEmpty() + listOf(oSpec.meta.chargedMove1, oSpec.meta.chargedMove2, oSpec.meta.chargedMove3))
+                .map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+            fun pickOppBestFarmHitKt(availE: Int): Pair<Int, Int> {
+                var bestCost = oSpec.cheapestChargedEnergy
+                var bestDmg = 0
+                if (availE >= oSpec.cheapestChargedEnergy) {
+                    for (cmNm in oMovesFarm) {
+                        val cc = resolveChargedMoveStatsStatic(cmNm, oSpec.meta.types.firstOrNull() ?: "normal").energyCost.coerceIn(35, 100)
+                        if (cc <= availE) {
+                            val cd = ((calculateChargedMoveDamagePctStatic(oSpec.meta, uSpec.meta, cmNm, oSpec.isShadow, uSpec.isShadow).toDouble() *
+                                getPvpStageMultiplierStatic(baseSt.oAtkStg.getOrElse(oIdx) { 0 })) /
+                                getPvpStageMultiplierStatic(baseSt.uDefStg.getOrElse(uIdx) { 0 })).roundToInt()
+                            if (cd > bestDmg) { bestDmg = cd; bestCost = cc }
+                        }
+                    }
+                }
+                return bestCost to bestDmg
+            }
+            val oppEAtFd = (baseSt.oE[oIdx] + max(0, fdOppFasts - 1) * oSpec.fastEnergy).coerceIn(0, 100)
+            val (_, fdOppDmg) = pickOppBestFarmHitKt(oppEAtFd)
+            var fdUHpStart = (baseSt.uHp[uIdx] - fdOppFasts * oFDmg).roundToInt()
+            var fdUShStart = baseSt.uSh
+            var canCleanFarmDown = fastsToKoOpp in 1..3 && fdUHpStart > 5
+            if (canCleanFarmDown && fdOppDmg > 0) {
+                if (fdUShStart <= 0 && (fdOppDmg >= fdUHpStart || fdOppDmg >= 35)) {
+                    canCleanFarmDown = false
+                } else if (fdUShStart > 0 && (fdOppDmg >= fdUHpStart || fdOppDmg >= 42)) {
+                    fdUShStart = (fdUShStart - 1).coerceIn(0, 2)
+                    fdUHpStart = (fdUHpStart - 1).coerceAtLeast(1)
+                } else {
+                    fdUHpStart = (fdUHpStart - fdOppDmg).coerceAtLeast(0)
+                    if (fdUHpStart <= 5) canCleanFarmDown = false
+                }
+            }
 
-        if (canCleanFarmDown) {
-            val fdUHp = baseSt.uHp.toMutableList(); val fdUE = baseSt.uE.toMutableList()
-            val fdOHp = baseSt.oHp.toMutableList(); val fdOE = baseSt.oE.toMutableList()
-            val fdOA = baseSt.oAtkStg.toIntArray(); val fdOD = baseSt.oDefStg.toIntArray()
-            fdUHp[uIdx] = (fdUHp[uIdx] - fdOppFasts * oFDmg).roundToInt().coerceAtLeast(1)
-            fdUE[uIdx] = (fdUE[uIdx] + fastsToKoOpp * uSpec.fastEnergy).coerceIn(0, 100)
-            fdOHp[oIdx] = 0; fdOE[oIdx] = 0; fdOA[oIdx] = 0; fdOD[oIdx] = 0
-            val fdOIdx = (0 until min(3, oppRoster.size)).firstOrNull { it != oIdx && fdOHp[it] > 0 } ?: oIdx
-            val fdSt = baseSt.copy(oIdx = fdOIdx, uHp = fdUHp, oHp = fdOHp, uE = fdUE, oE = fdOE, oAtkStg = fdOA.toList(), oDefStg = fdOD.toList())
-            val fdRes = evalDeep(fdSt, false)
-            raw.add(
-                OverlayService.WhatIfBranchOptionKt(
-                    id = "branch_farm_down",
-                    actionKind = "FARM_DOWN",
-                    label = "🔋 Farm Down & Bank ${fdUE[uIdx]}E",
-                    detail = "Save energy (${fastsToKoOpp}x ${uSpec.fastMoveName}) -> ${fdUHp[uIdx]}% HP",
-                    pvSummary = fdRes.pvSummary,
-                    priorRiskSpecies = fdRes.priorRiskSpecies,
-                    priorRiskWeightPct = fdRes.priorRiskWeightPct,
-                    isActualChoice = false,
-                    wFog = fdRes.wFog,
-                    wHind = fdRes.wHind,
-                    wFogLow = fdRes.wFogLow,
-                    wFogHigh = fdRes.wFogHigh,
-                    searchDepth = fdRes.searchDepth,
-                    resultingState = fdSt
+            if (canCleanFarmDown) {
+                val fdUHp = baseSt.uHp.toMutableList(); val fdUE = baseSt.uE.toMutableList()
+                val fdOHp = baseSt.oHp.toMutableList(); val fdOE = baseSt.oE.toMutableList()
+                val fdOA = baseSt.oAtkStg.toIntArray(); val fdOD = baseSt.oDefStg.toIntArray()
+                fdUHp[uIdx] = fdUHpStart.coerceAtLeast(1)
+                fdUE[uIdx] = (fdUE[uIdx] + fastsToKoOpp * uSpec.fastEnergy).coerceIn(0, 100)
+                fdOHp[oIdx] = 0; fdOE[oIdx] = 0; fdOA[oIdx] = 0; fdOD[oIdx] = 0
+                val fdOIdx = (0 until min(3, oppRoster.size)).firstOrNull { it != oIdx && fdOHp[it] > 0 } ?: oIdx
+                val fdSt = baseSt.copy(oIdx = fdOIdx, uSh = fdUShStart, uHp = fdUHp, oHp = fdOHp, uE = fdUE, oE = fdOE, oAtkStg = fdOA.toList(), oDefStg = fdOD.toList())
+                val fdRes = evalDeep(fdSt, false)
+                raw.add(
+                    OverlayService.WhatIfBranchOptionKt(
+                        id = "branch_farm_down",
+                        actionKind = "FARM_DOWN",
+                        label = "🔋 Farm Down & Bank ${fdUE[uIdx]}E",
+                        detail = "Save energy (${fastsToKoOpp}x ${uSpec.fastMoveName}) -> ${fdUHp[uIdx]}% HP",
+                        pvSummary = fdRes.pvSummary,
+                        priorRiskSpecies = fdRes.priorRiskSpecies,
+                        priorRiskWeightPct = fdRes.priorRiskWeightPct,
+                        isActualChoice = false,
+                        wFog = fdRes.wFog,
+                        wHind = fdRes.wHind,
+                        wFogLow = fdRes.wFogLow,
+                        wFogHigh = fdRes.wFogHigh,
+                        searchDepth = fdRes.searchDepth,
+                        resultingState = fdSt
+                    )
                 )
-            )
-        } else if ((baseSt.uE[uIdx] + 2 * uSpec.fastEnergy) <= 100) {
-            val dtTurns = 2 * uSpec.fastTurns
-            val oppFasts = max(1, dtTurns / max(1, oSpec.fastTurns))
-            val fUHp = baseSt.uHp.toMutableList(); val fOHp = baseSt.oHp.toMutableList()
-            val fUE = baseSt.uE.toMutableList(); val fOE = baseSt.oE.toMutableList()
-            val fUA = baseSt.uAtkStg.toIntArray(); val fUD = baseSt.uDefStg.toIntArray()
-            val fOA = baseSt.oAtkStg.toIntArray(); val fOD = baseSt.oDefStg.toIntArray()
-            fUHp[uIdx] = (fUHp[uIdx] - oppFasts * oFDmg).roundToInt().coerceAtLeast(0)
-            fOHp[oIdx] = (fOHp[oIdx] - 2.0 * uFDmg).roundToInt().coerceAtLeast(0)
-            val fUIdx = if (fUHp[uIdx] > 0) {
-                fUE[uIdx] = (fUE[uIdx] + 2 * uSpec.fastEnergy).coerceIn(0, 100); uIdx
-            } else {
-                fUE[uIdx] = 0; fUA[uIdx] = 0; fUD[uIdx] = 0
-                pickBestAliveSlot(fUHp, uIdx, oMon, baseSt.uSh, baseSt.oSh)
-            }
-            val fOIdx = if (fOHp[oIdx] > 0) {
-                fOE[oIdx] = (fOE[oIdx] + oppFasts * oSpec.fastEnergy).coerceIn(0, 100); oIdx
-            } else {
-                fOE[oIdx] = 0; fOA[oIdx] = 0; fOD[oIdx] = 0
-                (0 until min(3, oppRoster.size)).firstOrNull { it != oIdx && fOHp[it] > 0 } ?: oIdx
-            }
-            val fSt = baseSt.copy(uIdx = fUIdx, oIdx = fOIdx, uHp = fUHp, oHp = fOHp, uE = fUE, oE = fOE,
-                uAtkStg = fUA.toList(), uDefStg = fUD.toList(), oAtkStg = fOA.toList(), oDefStg = fOD.toList())
-            val fRes = evalDeep(fSt, false)
-            raw.add(
-                OverlayService.WhatIfBranchOptionKt(
-                    id = "branch_farm2",
-                    actionKind = "FARM_2_FAST",
-                    label = "🔋 Overfarm +2 ${uSpec.fastMoveName}",
-                    detail = "${shortPokeCoachNameKt(uMon)}: ${fUE[uIdx]}E/${fUHp[uIdx]}% HP • ${shortPokeCoachNameKt(oMon)}: ${fOE[oIdx]}E/${fOHp[oIdx]}% HP",
-                    pvSummary = fRes.pvSummary,
-                    priorRiskSpecies = fRes.priorRiskSpecies,
-                    priorRiskWeightPct = fRes.priorRiskWeightPct,
-                    isActualChoice = false,
-                    wFog = fRes.wFog,
-                    wHind = fRes.wHind,
-                    wFogLow = fRes.wFogLow,
-                    wFogHigh = fRes.wFogHigh,
-                    searchDepth = fRes.searchDepth,
-                    resultingState = fSt
+            } else if ((baseSt.uE[uIdx] + 2 * uSpec.fastEnergy) <= 100) {
+                val dtTurns = 2 * uSpec.fastTurns
+                val oppFasts = max(1, dtTurns / max(1, oSpec.fastTurns))
+                val fUHp = baseSt.uHp.toMutableList(); val fOHp = baseSt.oHp.toMutableList()
+                val fUE = baseSt.uE.toMutableList(); val fOE = baseSt.oE.toMutableList()
+                val fUA = baseSt.uAtkStg.toIntArray(); val fUD = baseSt.uDefStg.toIntArray()
+                val fOA = baseSt.oAtkStg.toIntArray(); val fOD = baseSt.oDefStg.toIntArray()
+                fUHp[uIdx] = (fUHp[uIdx] - oppFasts * oFDmg).roundToInt().coerceAtLeast(0)
+                fOHp[oIdx] = (fOHp[oIdx] - 2.0 * uFDmg).roundToInt().coerceAtLeast(0)
+                fOE[oIdx] = (fOE[oIdx] + oppFasts * oSpec.fastEnergy).coerceIn(0, 100)
+                var fUSh = baseSt.uSh
+                val oppEAtOv = (baseSt.oE[oIdx] + max(0, oppFasts - 1) * oSpec.fastEnergy).coerceIn(0, 100)
+                val (ovCost, ovDmg) = pickOppBestFarmHitKt(oppEAtOv)
+                if (ovDmg > 0 && fUHp[uIdx] > 0) {
+                    fOE[oIdx] = (fOE[oIdx] - ovCost).coerceAtLeast(0)
+                    if (fUSh > 0 && (ovDmg >= fUHp[uIdx] || ovDmg >= 45)) {
+                        fUSh = (fUSh - 1).coerceIn(0, 2)
+                        fUHp[uIdx] = (fUHp[uIdx] - 1).coerceAtLeast(1)
+                    } else {
+                        fUHp[uIdx] = (fUHp[uIdx] - ovDmg).coerceAtLeast(0)
+                    }
+                }
+                val fUIdx = if (fUHp[uIdx] > 0) {
+                    fUE[uIdx] = (fUE[uIdx] + 2 * uSpec.fastEnergy).coerceIn(0, 100); uIdx
+                } else {
+                    fUE[uIdx] = 0; fUA[uIdx] = 0; fUD[uIdx] = 0
+                    pickBestAliveSlot(fUHp, uIdx, oMon, fUSh, baseSt.oSh)
+                }
+                val fOIdx = if (fOHp[oIdx] > 0) {
+                    oIdx
+                } else {
+                    fOE[oIdx] = 0; fOA[oIdx] = 0; fOD[oIdx] = 0
+                    (0 until min(3, oppRoster.size)).firstOrNull { it != oIdx && fOHp[it] > 0 } ?: oIdx
+                }
+                val fSt = baseSt.copy(uIdx = fUIdx, oIdx = fOIdx, uSh = fUSh, uHp = fUHp, oHp = fOHp, uE = fUE, oE = fOE,
+                    uAtkStg = fUA.toList(), uDefStg = fUD.toList(), oAtkStg = fOA.toList(), oDefStg = fOD.toList())
+                val fRes = evalDeep(fSt, false)
+                raw.add(
+                    OverlayService.WhatIfBranchOptionKt(
+                        id = "branch_farm2",
+                        actionKind = "FARM_2_FAST",
+                        label = "🔋 Overfarm +2 ${uSpec.fastMoveName}",
+                        detail = "${shortPokeCoachNameKt(uMon)}: ${fUE[uIdx]}E/${fUHp[uIdx]}% HP • ${shortPokeCoachNameKt(oMon)}: ${fOE[oIdx]}E/${fOHp[oIdx]}% HP",
+                        pvSummary = fRes.pvSummary,
+                        priorRiskSpecies = fRes.priorRiskSpecies,
+                        priorRiskWeightPct = fRes.priorRiskWeightPct,
+                        isActualChoice = false,
+                        wFog = fRes.wFog,
+                        wHind = fRes.wHind,
+                        wFogLow = fRes.wFogLow,
+                        wFogHigh = fRes.wFogHigh,
+                        searchDepth = fRes.searchDepth,
+                        resultingState = fSt
+                    )
                 )
-            )
+            }
         }
     }
 
@@ -6190,6 +6663,128 @@ internal fun OverlayService.Companion.formatSetMomentChipLabelStatic(m: OverlayS
     }
 }
 
+private fun computeSingleBattleCoachScoreKt(
+    isWin: Boolean,
+    audit: OverlayService.BattleCoachAuditSummary
+): Pair<Int, String> {
+    val mt = audit.moveTiming
+    val infs = audit.inflections
+    val minCurveFog = audit.winProbCurve.minOfOrNull { it.wFog } ?: 0.5
+    val timingCushion = if (isWin && minCurveFog >= 0.72) 0.6 else 1.0
+    val timingPen = min(12.0, mt.avoidableTurnsLeaked.toDouble() * 2.5) * timingCushion
+
+    var infDeductions = 0.0
+    var rawRewards = 0.0
+    for (inf in infs) {
+        val cushion = if (isWin && inf.wAfterFog >= 0.75) 0.55 else 1.0
+        val lossMag = max(0.0, -inf.deltaFog)
+        when {
+            inf.verdict == "BLUNDER" -> {
+                val magScale = ((lossMag - 0.16) / 0.34).coerceIn(0.0, 1.0)
+                infDeductions += (14.0 + magScale * 10.0) * cushion
+            }
+            inf.verdict == "INACCURACY" -> {
+                val magScale = ((lossMag - 0.065) / 0.095).coerceIn(0.0, 1.0)
+                infDeductions += (6.0 + magScale * 4.0) * cushion
+            }
+            inf.verdict == "BRILLIANT" && inf.deltaFog >= 0.14 -> rawRewards += 6.0
+            inf.verdict == "GOOD_PIVOT" && inf.deltaFog >= 0.07 -> rawRewards += 2.5
+        }
+    }
+    if ((mt.eligibleCount >= 3 && mt.avoidableTurnsLeaked == 0 && mt.optimalOrTacticalPct >= 95) ||
+        mt.freeTurnsDenied >= 2
+    ) {
+        rawRewards += 3.0
+    }
+
+    val cappedDeductions = min(52.0, timingPen + infDeductions)
+    val cappedRewards = min(10.0, rawRewards)
+    val score = (92.0 - cappedDeductions + cappedRewards).roundToInt().coerceIn(25, 100)
+    val grade = when {
+        score >= 91 -> "S"
+        score >= 81 -> "A"
+        score >= 70 -> "B"
+        score >= 58 -> "C"
+        else -> "D"
+    }
+    return score to grade
+}
+
+private fun buildSingleLossBreakdownKt(
+    entry: BattleLogEntry,
+    battleIndexInSet: Int,
+    battleScore: Int,
+    audit: OverlayService.BattleCoachAuditSummary
+): OverlayService.SetLossBreakdownItemKt {
+    val q = OverlayService.Companion.resolveLogEntryQualityStatic(entry, cacheOnly = true) ?: entry.quality
+    val pPre: Double? = q?.pPre ?: entry.bmfScore
+    val bmfPct: Int? = pPre?.let { (it * 100.0).roundToInt() }
+    val matchupTag = when {
+        bmfPct != null && bmfPct >= 56 -> "THROWN_FAVOR"
+        bmfPct != null && bmfPct <= 44 -> "HARD_RPS"
+        else -> "EVEN_SWING"
+    }
+    val matchupBadge = when (matchupTag) {
+        "THROWN_FAVOR" -> "🔥 Winnable Favor (${bmfPct}% BMF)"
+        "HARD_RPS" -> "🎲 Tough RPS (${bmfPct}% BMF)"
+        else -> "⚖️ Even Matchup" + (if (bmfPct != null) " (${bmfPct}% BMF)" else "")
+    }
+
+    val oppTeamLabel = entry.opponents
+        .filter { it.isNotBlank() && !it.equals("unknown", ignoreCase = true) }
+        .take(3)
+        .joinToString(" / ") { shortPokeCoachNameKt(it) }
+        .ifEmpty { "Opponent" }
+
+    val negInfs: List<OverlayService.DecisionInflectionKt> = audit.inflections
+        .filter { it.verdict == "BLUNDER" || it.verdict == "INACCURACY" }
+        .sortedBy { it.deltaFog }
+    val worstLeak = negInfs.getOrNull(0)
+    val secondLeak = negInfs.getOrNull(1)
+    val mt = audit.moveTiming
+
+    val primaryMistakeLine: String
+    val coachPickLine: String
+    var jumpTSec: Double? = null
+    if (worstLeak != null) {
+        primaryMistakeLine = "@${worstLeak.tSec.roundToInt()}s ${worstLeak.actualSummary} (${(worstLeak.deltaFog * 100.0).roundToInt()}% EV)"
+        coachPickLine = "Coach Pick: ${worstLeak.altWhy?.takeIf { it.isNotBlank() } ?: worstLeak.bestAltSummary}"
+        jumpTSec = worstLeak.tSec
+    } else if (mt.avoidableTurnsLeaked >= 2) {
+        primaryMistakeLine = "Fast-move timing leaked -${mt.avoidableTurnsLeaked}T (${mt.optimalOrTacticalPct}% optimal)"
+        coachPickLine = "Coach Pick: Throw off fast-move alignment to deny free opponent energy"
+    } else {
+        primaryMistakeLine = if (matchupTag == "HARD_RPS") {
+            "Solid execution into tough team alignment — no major unforced blunders"
+        } else {
+            "Tight endgame race with no single ≥7% EV blunder"
+        }
+        coachPickLine = "Coach Pick: Stay the course — avoid panic-swapping team over alignment variance"
+    }
+
+    val secondaryNote: String? = when {
+        secondLeak != null ->
+            "Also @${secondLeak.tSec.roundToInt()}s: ${secondLeak.actualSummary} (${(secondLeak.deltaFog * 100.0).roundToInt()}% EV) → ${secondLeak.bestAltSummary}"
+        worstLeak != null && mt.avoidableTurnsLeaked >= 2 ->
+            "Timing leaked -${mt.avoidableTurnsLeaked}T (${mt.optimalOrTacticalPct}% optimal)"
+        else -> null
+    }
+
+    return OverlayService.SetLossBreakdownItemKt(
+        battleId = entry.id,
+        battleIndexInSet = battleIndexInSet,
+        opponentTeamLabel = oppTeamLabel,
+        bmfPct = bmfPct,
+        matchupTag = matchupTag,
+        matchupBadge = matchupBadge,
+        battleScore = battleScore,
+        primaryMistakeLine = primaryMistakeLine,
+        coachPickLine = coachPickLine,
+        secondaryNote = secondaryNote,
+        jumpTSec = jumpTSec
+    )
+}
+
 internal fun OverlayService.Companion.auditFiveBattleSetStatic(
     setId: String,
     setNumberInDay: Int,
@@ -6240,7 +6835,17 @@ internal fun OverlayService.Companion.auditFiveBattleSetStatic(
     val momentCandidates: MutableList<OverlayService.SetHighlightMomentKt> = mutableListOf()
     data class SetCausalBucketKt(var count: Int = 0, var lossCount: Int = 0, var deltaSum: Double = 0.0, var bestImpact: Double = -1.0, var bestLesson: String = "")
     val causalBuckets: MutableMap<String, SetCausalBucketKt> = mutableMapOf()
-    var totalBattlePen = 0
+    var caughtThrowCount = 0
+    var wastedMoveCount = 0
+    var trueOppSwapsCount = 0
+    var counterSwapCount = 0
+    var chipPivotCount = 0
+    var swapReactSum = 0.0
+    var swapReactCnt = 0
+    var swapLockTurnsSum = 0
+    var swapLockTurnsCnt = 0
+    val battleScores: MutableList<Int> = mutableListOf()
+    val lossBreakdowns: MutableList<OverlayService.SetLossBreakdownItemKt> = mutableListOf()
 
     for ((bIdx, entry) in entries.withIndex()) {
         val isWin = entry.result.equals("WIN", ignoreCase = true)
@@ -6258,16 +6863,42 @@ internal fun OverlayService.Companion.auditFiveBattleSetStatic(
             ?: continue
         val mt = audit.moveTiming
         val infs = audit.inflections
-        if (mt.eligibleCount > 0 || infs.isNotEmpty()) anyTelemetry = true
+        if (mt.eligibleCount > 0 || infs.isNotEmpty() || audit.swapReaction.trueOppSwaps > 0) anyTelemetry = true
 
         eligibleThrows += mt.eligibleCount
         optimalOrTacticalThrows += mt.optimalCount + mt.tacticalOverrideCount
         totalAvoidableTurnsLeaked += mt.avoidableTurnsLeaked
         totalFreeTurnsDenied += mt.freeTurnsDenied
 
-        var battlePen = 0.0
-        val minCurveFog = audit.winProbCurve.minOfOrNull { it.wFog } ?: 0.5
-        battlePen += mt.avoidableTurnsLeaked.toDouble() * 4.0 * (if (isWin && minCurveFog >= 0.70) 0.5 else 1.0)
+        val sr = audit.swapReaction
+        if (sr.trueOppSwaps > 0) {
+            trueOppSwapsCount += sr.trueOppSwaps
+            counterSwapCount += sr.instantCounterCount
+            chipPivotCount += sr.chipOrChargePivotCount
+            for (se in sr.events) {
+                if (se.classification == "INSTANT_COUNTER" && se.reactionSec != null) {
+                    swapReactSum += se.reactionSec
+                    swapReactCnt++
+                    if (se.postLockTurns != null) {
+                        swapLockTurnsSum += se.postLockTurns
+                        swapLockTurnsCnt++
+                    }
+                }
+            }
+        }
+
+        val (bScore, _) = computeSingleBattleCoachScoreKt(isWin, audit)
+        battleScores.add(bScore)
+        if (isLoss) {
+            lossBreakdowns.add(
+                buildSingleLossBreakdownKt(
+                    entry = entry,
+                    battleIndexInSet = bIdx + 1,
+                    battleScore = bScore,
+                    audit = audit
+                )
+            )
+        }
 
         for (th in mt.throws) {
             if ((th.verdict == "ALIGNMENT_LEAK" || th.verdict == "SUBOPTIMAL") && th.avoidableTurnsLeaked > 0) {
@@ -6277,13 +6908,14 @@ internal fun OverlayService.Companion.auditFiveBattleSetStatic(
 
         var hasSevereBlunder = false
         for (inf in infs) {
-            val cushionMult = if (isWin && inf.wAfterFog >= 0.70) 0.5 else 1.0
             when (inf.verdict) {
-                "BLUNDER" -> { blunderCount++; hasSevereBlunder = true; battlePen += 22.0 * cushionMult }
-                "INACCURACY" -> { inaccuracyCount++; battlePen += 9.0 * cushionMult }
-                "BRILLIANT" -> { brilliantCount++; battlePen -= 4.0 }
+                "BLUNDER" -> { blunderCount++; hasSevereBlunder = true }
+                "INACCURACY" -> inaccuracyCount++
+                "BRILLIANT" -> brilliantCount++
                 "SOUND_EV_PUNISH" -> soundEvPunishCount++
             }
+            if (inf.actualSummary.contains("swap-in")) caughtThrowCount++
+            else if (inf.actualSummary.startsWith("Threw resisted ") || inf.actualSummary.startsWith("Overkilled ")) wastedMoveCount++
             val snap = inf.stateSnapshot
             val uSlotIdx = snap?.uIdx ?: 0
             val closerName = entry.userPokemon.getOrNull(2)?.trim().orEmpty()
@@ -6360,7 +6992,6 @@ internal fun OverlayService.Companion.auditFiveBattleSetStatic(
         if (isLoss && (hasSevereBlunder || mt.avoidableTurnsLeaked >= 3)) {
             estimatedWinsSwungByLeaks++
         }
-        totalBattlePen += battlePen.roundToInt().coerceIn(-8, 30)
     }
 
     if (!anyTelemetry) return null
@@ -6368,6 +6999,10 @@ internal fun OverlayService.Companion.auditFiveBattleSetStatic(
     missedShieldSpots.sortBy { it.deltaFog }
     swapErrSpots.sortBy { it.deltaFog }
     timingLeakExamples.sortByDescending { it.first }
+    lossBreakdowns.sortWith(
+        compareByDescending<OverlayService.SetLossBreakdownItemKt> { it.bmfPct ?: 50 }
+            .thenBy { it.battleScore }
+    )
 
     val timingAccuracyPct = if (eligibleThrows > 0) ((optimalOrTacticalThrows * 100.0) / eligibleThrows).roundToInt() else 0
     val timingGrade = when {
@@ -6378,14 +7013,22 @@ internal fun OverlayService.Companion.auditFiveBattleSetStatic(
         timingAccuracyPct >= 50 -> "C"
         else -> "D"
     }
-    val setScore = (100 - totalBattlePen).coerceIn(0, 100)
+    val setScore = if (battleScores.isNotEmpty()) {
+        battleScores.average().roundToInt().coerceIn(25, 100)
+    } else 85
     val setGrade = when {
-        setScore >= 92 -> "S"
-        setScore >= 80 -> "A"
-        setScore >= 66 -> "B"
-        setScore >= 50 -> "C"
+        setScore >= 91 -> "S"
+        setScore >= 81 -> "A"
+        setScore >= 70 -> "B"
+        setScore >= 58 -> "C"
         else -> "D"
     }
+    val avgSwapReactionSec: Double? = if (swapReactCnt > 0) {
+        ((swapReactSum / swapReactCnt) * 10.0).roundToInt() / 10.0
+    } else null
+    val avgSwapPostLockTurns: Double? = if (swapLockTurnsCnt > 0) {
+        ((swapLockTurnsSum.toDouble() / swapLockTurnsCnt) * 10.0).roundToInt() / 10.0
+    } else null
 
     val primaryHabit = when {
         shieldBlunders >= 2 || (shieldBlunders >= 1 && shieldBlunders >= swapBlunders && totalAvoidableTurnsLeaked < 4) -> "SHIELD_DISCIPLINE"
@@ -6438,6 +7081,12 @@ internal fun OverlayService.Companion.auditFiveBattleSetStatic(
             "#${s.bNum}$lTag @${s.tSec.roundToInt()}s ${s.headline} (${(s.deltaFog * 100.0).roundToInt()}%) → ${s.bestAltSummary}"
         }
         bullets.add("Costly Swap (${swapBlunders}x): $topStr")
+    }
+    if (caughtThrowCount > 0 || wastedMoveCount > 0) {
+        val partsCw: MutableList<String> = mutableListOf()
+        if (caughtThrowCount > 0) partsCw.add("${caughtThrowCount}× threw into opp swap-in")
+        if (wastedMoveCount > 0) partsCw.add("${wastedMoveCount}× resisted/overkill move")
+        bullets.add("Energy Efficiency: ${partsCw.joinToString(" · ")}.")
     }
     if (eligibleThrows > 0) {
         val exStr = if (timingLeakExamples.isNotEmpty()) {
@@ -6607,6 +7256,7 @@ internal fun OverlayService.Companion.auditFiveBattleSetStatic(
         wins = wins,
         losses = losses,
         recordLabel = "${wins}W-${losses}L",
+        setScore = setScore,
         setGrade = setGrade,
         timingGrade = timingGrade,
         eligibleThrows = eligibleThrows,
@@ -6622,8 +7272,15 @@ internal fun OverlayService.Companion.auditFiveBattleSetStatic(
         overShieldCount = overShieldCount,
         missedShieldCount = missedShieldCount,
         swapBlunders = swapBlunders,
+        caughtThrowCount = caughtThrowCount,
+        wastedMoveCount = wastedMoveCount,
         timingLeakInflections = timingLeakInflections,
         estimatedWinsSwungByLeaks = estimatedWinsSwungByLeaks,
+        trueOppSwapsCount = trueOppSwapsCount,
+        counterSwapCount = counterSwapCount,
+        chipPivotCount = chipPivotCount,
+        avgSwapReactionSec = avgSwapReactionSec,
+        avgSwapPostLockTurns = avgSwapPostLockTurns,
         primaryHabit = primaryHabit,
         coachingHeadline = coachingHeadline,
         coachingBullets = bullets.take(4),
@@ -6631,7 +7288,8 @@ internal fun OverlayService.Companion.auditFiveBattleSetStatic(
         nextSetCue = nextSetCue,
         tiltOrLuckNudge = tiltOrLuckNudge,
         topMoments = topMoments,
-        causalRootCauses = causalRootCauses
+        causalRootCauses = causalRootCauses,
+        lossBreakdowns = lossBreakdowns
     )
 }
 
@@ -12878,24 +13536,7 @@ internal fun OverlayService.Companion.buildPostBattleHudSummaryMapStatic(
     val isWin = entry.result.equals("WIN", ignoreCase = true)
     val isLoss = entry.result.equals("LOSS", ignoreCase = true)
     val mt = coachAudit.moveTiming
-    val minCurveFog = coachAudit.winProbCurve.minOfOrNull { it.wFog } ?: 0.5
-    var battlePen = mt.avoidableTurnsLeaked.toDouble() * 4.0 * (if (isWin && minCurveFog >= 0.70) 0.5 else 1.0)
-    for (inf in coachAudit.inflections) {
-        val cushion = if (isWin && inf.wAfterFog >= 0.70) 0.5 else 1.0
-        when (inf.verdict) {
-            "BLUNDER" -> battlePen += 22.0 * cushion
-            "INACCURACY" -> battlePen += 9.0 * cushion
-            "BRILLIANT" -> battlePen -= 4.0
-        }
-    }
-    val score = (100 - battlePen.roundToInt().coerceIn(-8, 50)).coerceIn(0, 100)
-    val battleGrade = when {
-        score >= 92 -> "S"
-        score >= 80 -> "A"
-        score >= 66 -> "B"
-        score >= 50 -> "C"
-        else -> "D"
-    }
+    val (score, battleGrade) = computeSingleBattleCoachScoreKt(isWin, coachAudit)
 
     val oppSummary = entry.opponents
         .filter { it.isNotBlank() && !it.equals("Unknown", ignoreCase = true) }

@@ -885,6 +885,190 @@ internal fun OverlayService.Companion.setEffectiveReplayUnlockKey(prefs: SharedP
     }
 }
 
+internal const val PREFS_KEY_COACH_GEMINI_API_KEY = "coach_gemini_api_key"
+private const val PREFS_KEY_COACH_AI_NARRATIVE_CACHE = "coach_ai_set_narrative_cache_v1"
+
+internal fun OverlayService.Companion.getEffectiveGeminiApiKey(prefs: SharedPreferences): String {
+    val raw = prefs.getString(PREFS_KEY_COACH_GEMINI_API_KEY, "")?.trim().orEmpty()
+    if (raw.isEmpty()) return ""
+    if (!raw.startsWith(KEYSTORE_SECRET_ENC_PREFIX)) {
+        val encrypted = encryptSecretWithKeystore(raw)
+        if (encrypted.startsWith(KEYSTORE_SECRET_ENC_PREFIX)) {
+            prefs.edit().putString(PREFS_KEY_COACH_GEMINI_API_KEY, encrypted).apply()
+        }
+        return raw
+    }
+    return decryptSecretWithKeystore(raw)
+}
+
+internal fun OverlayService.Companion.setEffectiveGeminiApiKey(prefs: SharedPreferences, key: String) {
+    val clean = key.trim()
+    if (clean.isEmpty()) {
+        prefs.edit().remove(PREFS_KEY_COACH_GEMINI_API_KEY).apply()
+    } else {
+        prefs.edit().putString(PREFS_KEY_COACH_GEMINI_API_KEY, encryptSecretWithKeystore(clean)).apply()
+    }
+}
+
+internal fun OverlayService.Companion.getCachedAiSetNarrativeStatic(
+    prefs: SharedPreferences,
+    setId: String
+): String? {
+    val cleanId = setId.trim()
+    if (cleanId.isEmpty()) return null
+    val raw = prefs.getString(PREFS_KEY_COACH_AI_NARRATIVE_CACHE, "")?.trim().orEmpty()
+    if (raw.isEmpty()) return null
+    return try {
+        val obj = org.json.JSONObject(raw)
+        obj.optString(cleanId, "").trim().takeIf { it.isNotEmpty() }
+    } catch (_: Throwable) {
+        null
+    }
+}
+
+internal fun OverlayService.Companion.putCachedAiSetNarrativeStatic(
+    prefs: SharedPreferences,
+    setId: String,
+    narrative: String
+) {
+    val cleanId = setId.trim()
+    val cleanText = narrative.trim()
+    if (cleanId.isEmpty() || cleanText.isEmpty()) return
+    try {
+        val raw = prefs.getString(PREFS_KEY_COACH_AI_NARRATIVE_CACHE, "")?.trim().orEmpty()
+        val obj = if (raw.isNotEmpty()) org.json.JSONObject(raw) else org.json.JSONObject()
+        obj.put(cleanId, cleanText)
+        val keys: MutableList<String> = mutableListOf()
+        val it = obj.keys()
+        while (it.hasNext()) keys.add(it.next())
+        if (keys.size > 40) {
+            for (k in keys.take(keys.size - 40)) {
+                if (k != cleanId) obj.remove(k)
+            }
+        }
+        prefs.edit().putString(PREFS_KEY_COACH_AI_NARRATIVE_CACHE, obj.toString()).apply()
+    } catch (_: Throwable) {
+    }
+}
+
+internal fun OverlayService.Companion.buildSetCoachAiPromptStatic(
+    rep: OverlayService.SetCoachAuditReportKt
+): String {
+    val sb = StringBuilder()
+    sb.append("You are an elite Pokémon GO PvP coach auditing a trainer's GBL set.\n")
+    sb.append("League: ${rep.league} | Record: ${rep.recordLabel} | Grade: ${rep.setGrade} (${rep.setScore}/100)\n")
+    sb.append("Timing: ${rep.timingGrade} (${rep.timingAccuracyPct}% Opt, -${rep.totalAvoidableTurnsLeaked}T leaked, +${rep.totalFreeTurnsDenied}T denied)\n")
+    sb.append("Flags: caughtThrows=${rep.caughtThrowCount}, wastedResistedOrOverkill=${rep.wastedMoveCount}\n")
+    if (rep.trueOppSwapsCount > 0) {
+        val reactStr = rep.avgSwapReactionSec?.let { "${it}s" } ?: "—"
+        val lockStr = rep.avgSwapPostLockTurns?.let { "+${it}T post-lock" } ?: ""
+        sb.append("Swap Reaction: ${rep.counterSwapCount}/${rep.trueOppSwapsCount} instant counter (avg $reactStr $lockStr), ${rep.chipPivotCount} intentional chip/charge pivots.\n")
+    }
+    if (rep.lossBreakdowns.isNotEmpty()) {
+        sb.append("Loss Breakdowns (ordered by winnability):\n")
+        for (lb in rep.lossBreakdowns.take(5)) {
+            sb.append("- #${lb.battleIndexInSet} vs ${lb.opponentTeamLabel} [${lb.matchupBadge}] (Score ${lb.battleScore}): ${lb.primaryMistakeLine} | ${lb.coachPickLine}")
+            if (!lb.secondaryNote.isNullOrBlank()) sb.append(" | ${lb.secondaryNote}")
+            sb.append("\n")
+        }
+    }
+    if (rep.topMoments.isNotEmpty()) {
+        sb.append("Key Inflections:\n")
+        for (m in rep.topMoments.take(5)) {
+            val pct = kotlin.math.round(m.deltaFog * 100.0).toInt()
+            sb.append("- #${m.battleIndexInSet} (${m.result}) @${kotlin.math.round(m.tSec).toInt()}s [${m.verdict} ${pct}%]: ${m.headline} | Alt: ${m.bestAltSummary}\n")
+        }
+    }
+    sb.append("\nWrite a crisp 3-part coaching debrief (~140-200 words, plain bullets, NO markdown tables):\n")
+    sb.append("1. Real Turning Points in Losses vs Hard-RPS Alignment Variance\n")
+    sb.append("2. Swap Reaction & Energy/Move Discipline (note caught/resisted throws if any)\n")
+    sb.append("3. Concrete Adjustment for Next Set")
+    return sb.toString()
+}
+
+internal fun OverlayService.Companion.fetchGeminiSetDeepDiveBlocking(
+    apiKey: String,
+    rep: OverlayService.SetCoachAuditReportKt
+): Pair<Boolean, String> {
+    val cleanKey = apiKey.trim()
+    if (cleanKey.isEmpty()) return false to "Missing Gemini API key."
+    val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+    var conn: java.net.HttpURLConnection? = null
+    return try {
+        val url = java.net.URL(endpoint)
+        conn = (url.openConnection() as java.net.HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 12000
+            readTimeout = 20000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            setRequestProperty("x-goog-api-key", cleanKey)
+        }
+        val promptText = buildSetCoachAiPromptStatic(rep)
+        val reqJson = org.json.JSONObject().apply {
+            put(
+                "contents",
+                org.json.JSONArray().put(
+                    org.json.JSONObject().put(
+                        "parts",
+                        org.json.JSONArray().put(
+                            org.json.JSONObject().put("text", promptText)
+                        )
+                    )
+                )
+            )
+            put(
+                "generationConfig",
+                org.json.JSONObject().apply {
+                    put("temperature", 0.25)
+                    put("maxOutputTokens", 950)
+                    put("thinkingConfig", org.json.JSONObject().put("thinkingBudget", 0))
+                }
+            )
+        }
+        val payloadBytes = reqJson.toString().toByteArray(Charsets.UTF_8)
+        conn.outputStream.use { os -> os.write(payloadBytes) }
+        val status = conn.responseCode
+        val stream = if (status in 200..299) conn.inputStream else conn.errorStream
+        val bodyStr = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+        if (status !in 200..299) {
+            val errMsg = try {
+                org.json.JSONObject(bodyStr).optJSONObject("error")?.optString("message").orEmpty()
+            } catch (_: Throwable) {
+                ""
+            }.ifBlank { bodyStr.take(180) }
+            return false to "HTTP $status: $errMsg"
+        }
+        val respObj = org.json.JSONObject(bodyStr)
+        val cands = respObj.optJSONArray("candidates")
+        val firstCand = cands?.optJSONObject(0)
+        val parts = firstCand?.optJSONObject("content")?.optJSONArray("parts")
+        val sbText = StringBuilder()
+        if (parts != null) {
+            for (pi in 0 until parts.length()) {
+                val pt = parts.optJSONObject(pi)?.optString("text", "").orEmpty()
+                if (pt.isNotBlank()) {
+                    if (sbText.isNotEmpty()) sbText.append("\n")
+                    sbText.append(pt.trim())
+                }
+            }
+        }
+        val out = sbText.toString().trim()
+        if (out.isEmpty()) {
+            false to "Empty response from Gemini."
+        } else {
+            true to out
+        }
+    } catch (t: Throwable) {
+        false to "Network/Parse error: ${t.message ?: t.javaClass.simpleName}"
+    } finally {
+        try {
+            conn?.disconnect()
+        } catch (_: Throwable) {
+        }
+    }
+}
+
 internal fun OverlayService.Companion.getDeviceIngestTokenStatic(prefs: SharedPreferences): String {
     val raw = prefs.getString(OverlayService.PREFS_KEY_DEVICE_INGEST_TOKEN, "")?.trim().orEmpty()
     if (raw.isEmpty()) return ""

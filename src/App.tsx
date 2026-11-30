@@ -1993,6 +1993,176 @@ export default function App() {
   const [selfNoteCategory, setSelfNoteCategory] = useState<'GENERAL' | 'SHIELD' | 'SWAP' | 'TIMING'>('GENERAL');
   const [selfNoteText, setSelfNoteText] = useState('');
   const [setShareStatusMsg, setSetShareStatusMsg] = useState<Record<string, string>>({});
+  const [coachGeminiKeyInput, setCoachGeminiKeyInput] = useState<string>('');
+  const [showCoachGeminiKeyPromptForSetId, setShowCoachGeminiKeyPromptForSetId] = useState<string | null>(null);
+  const [rememberCoachGeminiKey, setRememberCoachGeminiKey] = useState<boolean>(false);
+  const [hasSavedCoachGeminiKey, setHasSavedCoachGeminiKey] = useState<boolean>(() => {
+    try {
+      return !!(
+        sessionStorage.getItem('gbl_byok_gemini_api_key') ||
+        localStorage.getItem('gbl_byok_gemini_api_key_persist')
+      );
+    } catch {
+      return false;
+    }
+  });
+  const [aiSetDeepDiveMap, setAiSetDeepDiveMap] = useState<Record<string, string>>(() => {
+    try {
+      const raw = localStorage.getItem('gbl_ai_set_deep_dive_cache_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') return parsed as Record<string, string>;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return {};
+  });
+  const [aiSetLoadingMap, setAiSetLoadingMap] = useState<Record<string, boolean>>({});
+  const [aiSetErrorMap, setAiSetErrorMap] = useState<Record<string, string>>({});
+
+  const getStoredWebGeminiApiKey = (): string => {
+    try {
+      return (
+        sessionStorage.getItem('gbl_byok_gemini_api_key') ||
+        localStorage.getItem('gbl_byok_gemini_api_key_persist') ||
+        ''
+      ).trim();
+    } catch {
+      return '';
+    }
+  };
+
+  const saveStoredWebGeminiApiKey = (rawKey: string, remember: boolean) => {
+    const clean = rawKey.trim();
+    try {
+      if (!clean) {
+        sessionStorage.removeItem('gbl_byok_gemini_api_key');
+        localStorage.removeItem('gbl_byok_gemini_api_key_persist');
+        setHasSavedCoachGeminiKey(false);
+        return;
+      }
+      sessionStorage.setItem('gbl_byok_gemini_api_key', clean);
+      if (remember) {
+        localStorage.setItem('gbl_byok_gemini_api_key_persist', clean);
+      } else {
+        localStorage.removeItem('gbl_byok_gemini_api_key_persist');
+      }
+      setHasSavedCoachGeminiKey(true);
+    } catch {
+      setHasSavedCoachGeminiKey(!!clean);
+    }
+  };
+
+  const buildWebSetCoachAiPrompt = (rep: SetCoachAuditReport): string => {
+    const lines: string[] = [
+      'You are an elite Pokémon GO PvP coach auditing a trainer\'s GBL set.',
+      `League: ${rep.league} | Record: ${rep.recordLabel} | Grade: ${rep.setGrade} (${rep.setScore ?? 85}/100)`,
+      `Timing: ${rep.timingGrade} (${rep.timingAccuracyPct}% Opt, -${rep.totalAvoidableTurnsLeaked}T leaked, +${rep.totalFreeTurnsDenied}T denied)`,
+      `Flags: caughtThrows=${rep.caughtThrowCount ?? 0}, wastedResistedOrOverkill=${rep.wastedMoveCount ?? 0}`
+    ];
+    if ((rep.trueOppSwapsCount ?? 0) > 0) {
+      const reactStr = rep.avgSwapReactionSec != null ? `${rep.avgSwapReactionSec}s` : '—';
+      const lockStr = rep.avgSwapPostLockTurns != null ? `+${rep.avgSwapPostLockTurns}T post-lock` : '';
+      lines.push(
+        `Swap Reaction: ${rep.counterSwapCount ?? 0}/${rep.trueOppSwapsCount} instant counter (avg ${reactStr} ${lockStr}), ${rep.chipPivotCount ?? 0} intentional chip/charge pivots.`
+      );
+    }
+    if (rep.lossBreakdowns && rep.lossBreakdowns.length > 0) {
+      lines.push('Loss Breakdowns (ordered by winnability):');
+      for (const lb of rep.lossBreakdowns.slice(0, 5)) {
+        lines.push(
+          `- #${lb.battleIndexInSet} vs ${lb.opponentTeamLabel} [${lb.matchupBadge}] (Score ${lb.battleScore}): ${lb.primaryMistakeLine} | ${lb.coachPickLine}${lb.secondaryNote ? ` | ${lb.secondaryNote}` : ''}`
+        );
+      }
+    }
+    if (rep.topMoments && rep.topMoments.length > 0) {
+      lines.push('Key Inflections:');
+      for (const m of rep.topMoments.slice(0, 5)) {
+        lines.push(
+          `- #${m.battleIndexInSet} (${m.result}) @${Math.round(m.tSec)}s [${m.verdict} ${Math.round(m.deltaFog * 100)}%]: ${m.headline} | Alt: ${m.bestAltSummary}`
+        );
+      }
+    }
+    lines.push(
+      '',
+      'Write a crisp 3-part coaching debrief (~140-200 words, plain bullets, NO markdown tables):',
+      '1. Real Turning Points in Losses vs Hard-RPS Alignment Variance',
+      '2. Swap Reaction & Energy/Move Discipline (note caught/resisted throws if any)',
+      '3. Concrete Adjustment for Next Set'
+    );
+    return lines.join('\n');
+  };
+
+  const runWebSetAiDeepDive = async (rep: SetCoachAuditReport, overrideKey?: string) => {
+    const key = (overrideKey ?? getStoredWebGeminiApiKey()).trim();
+    if (!key) {
+      setShowCoachGeminiKeyPromptForSetId(rep.setId);
+      return;
+    }
+    setAiSetErrorMap((prev) => ({ ...prev, [rep.setId]: '' }));
+    setAiSetLoadingMap((prev) => ({ ...prev, [rep.setId]: true }));
+    try {
+      const resp = await fetch(
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': key
+          },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: buildWebSetCoachAiPrompt(rep) }] }],
+            generationConfig: {
+              temperature: 0.25,
+              maxOutputTokens: 950,
+              thinkingConfig: { thinkingBudget: 0 }
+            }
+          })
+        }
+      );
+      const data = await resp.json().catch(() => null);
+      if (!resp.ok) {
+        const errMsg = data?.error?.message || `HTTP ${resp.status}`;
+        setAiSetErrorMap((prev) => ({ ...prev, [rep.setId]: `⚠️ ${errMsg}` }));
+        return;
+      }
+      const parts: Array<{ text?: string }> = data?.candidates?.[0]?.content?.parts || [];
+      const text = parts
+        .map((p) => (typeof p?.text === 'string' ? p.text.trim() : ''))
+        .filter(Boolean)
+        .join('\n')
+        .trim();
+      if (!text) {
+        setAiSetErrorMap((prev) => ({ ...prev, [rep.setId]: '⚠️ Empty response from Gemini.' }));
+        return;
+      }
+      setAiSetDeepDiveMap((prev) => {
+        const next: Record<string, string> = { ...prev, [rep.setId]: text };
+        const keys = Object.keys(next);
+        if (keys.length > 40) {
+          for (const oldK of keys.slice(0, keys.length - 40)) {
+            if (oldK !== rep.setId) delete next[oldK];
+          }
+        }
+        try {
+          localStorage.setItem('gbl_ai_set_deep_dive_cache_v1', JSON.stringify(next));
+        } catch {
+          // ignore storage quota errors
+        }
+        return next;
+      });
+      setShowCoachGeminiKeyPromptForSetId(null);
+      setCoachGeminiKeyInput('');
+    } catch (err) {
+      setAiSetErrorMap((prev) => ({
+        ...prev,
+        [rep.setId]: `⚠️ ${err instanceof Error ? err.message : 'Network error'}`
+      }));
+    } finally {
+      setAiSetLoadingMap((prev) => ({ ...prev, [rep.setId]: false }));
+    }
+  };
 
   useEffect(() => {
     setActiveWhatIfInflectionId(null);
@@ -12684,7 +12854,7 @@ export default function App() {
                                         <div className="flex items-center justify-between gap-2 flex-wrap">
                                           <div className="flex items-center gap-2 flex-wrap">
                                             <span className="px-2 py-0.5 rounded-md font-extrabold text-[10.5px] bg-amber-500/20 text-amber-200 border border-amber-400/40">
-                                              🎓 Set #{setNumForDay} Audit ({rep.recordLabel}) • Grade {rep.setGrade}
+                                              🎓 Set #{setNumForDay} Audit ({rep.recordLabel}) • Grade {rep.setGrade} ({rep.setScore ?? 85})
                                             </span>
                                             {spanBadgeText && (
                                               <span className="px-2 py-0.5 rounded-md font-bold text-[10px] bg-indigo-500/20 text-indigo-200 border border-indigo-400/40">
@@ -12702,6 +12872,21 @@ export default function App() {
                                             >
                                               ⏱️ Timing {rep.timingGrade} ({rep.timingAccuracyPct}% • -{rep.totalAvoidableTurnsLeaked}T)
                                             </span>
+                                            {(rep.trueOppSwapsCount ?? 0) > 0 && (
+                                              <span className="px-2 py-0.5 rounded-md font-bold text-[10px] bg-sky-500/15 text-sky-200 border border-sky-400/40">
+                                                ⚡ Swap React: {rep.counterSwapCount ?? 0}/{rep.trueOppSwapsCount} Counter
+                                                {rep.avgSwapReactionSec != null
+                                                  ? ` (avg ${rep.avgSwapReactionSec}s${
+                                                      rep.avgSwapPostLockTurns != null
+                                                        ? ` · +${rep.avgSwapPostLockTurns}T post-lock`
+                                                        : ''
+                                                    })`
+                                                  : ''}
+                                                {(rep.chipPivotCount ?? 0) > 0
+                                                  ? ` · ${rep.chipPivotCount} Chip/Charge`
+                                                  : ''}
+                                              </span>
+                                            )}
                                             {rep.estimatedWinsSwungByLeaks > 0 && (
                                               <span className="px-2 py-0.5 rounded-md font-bold text-[10px] bg-rose-500/15 text-rose-200 border border-rose-400/40">
                                                 🔥 {rep.estimatedWinsSwungByLeaks} Flip-Eligible Loss
@@ -12903,6 +13088,166 @@ export default function App() {
                                                 })}
                                               </div>
                                             )}
+
+                                            {rep.lossBreakdowns && rep.lossBreakdowns.length > 0 && (
+                                              <div className="rounded-lg bg-slate-900/80 border border-rose-500/25 px-2.5 py-2 space-y-1.5">
+                                                <div className="text-[10px] font-extrabold text-rose-300 uppercase tracking-wide">
+                                                  📉 Loss Breakdown (Ranked by Winnability)
+                                                </div>
+                                                <div className="space-y-1.5">
+                                                  {rep.lossBreakdowns.map((lb) => (
+                                                    <div
+                                                      key={lb.battleId}
+                                                      className="rounded-md bg-slate-950/80 border border-slate-800 px-2.5 py-1.5 space-y-0.5 text-[10px]"
+                                                    >
+                                                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                                                        <div className="flex items-center gap-1.5 flex-wrap font-bold text-slate-100">
+                                                          <span>
+                                                            #{lb.battleIndexInSet} vs {lb.opponentTeamLabel}
+                                                          </span>
+                                                          <span
+                                                            className={`px-1.5 py-0.5 rounded text-[9px] font-extrabold border ${
+                                                              lb.matchupTag === 'THROWN_FAVOR'
+                                                                ? 'bg-rose-500/15 border-rose-400/40 text-rose-200'
+                                                                : lb.matchupTag === 'HARD_RPS'
+                                                                ? 'bg-amber-500/15 border-amber-400/40 text-amber-200'
+                                                                : 'bg-sky-500/15 border-sky-400/40 text-sky-200'
+                                                            }`}
+                                                          >
+                                                            {lb.matchupBadge}
+                                                          </span>
+                                                          <span className="font-mono text-[9.5px] text-slate-400">
+                                                            Score {lb.battleScore}
+                                                          </span>
+                                                        </div>
+                                                        <button
+                                                          type="button"
+                                                          onClick={() => {
+                                                            const target =
+                                                              filteredLogs.find((e) => e.id === lb.battleId) ||
+                                                              dayGroup.entries.find((e) => e.id === lb.battleId);
+                                                            if (target) {
+                                                              setReplayLogEntry(target);
+                                                              setReplayUserIdx(0);
+                                                              setReplayOppIdx(0);
+                                                              setReplayOppShadow(false);
+                                                            }
+                                                          }}
+                                                          className="px-2 py-0.5 rounded bg-sky-500/15 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 font-bold text-[9.5px] transition shrink-0"
+                                                        >
+                                                          ▶ Jump{lb.jumpTSec != null ? ` @${Math.round(lb.jumpTSec)}s` : ''}
+                                                        </button>
+                                                      </div>
+                                                      <div className="text-slate-200 font-semibold">
+                                                        {lb.primaryMistakeLine}
+                                                      </div>
+                                                      <div className="text-emerald-300/90 text-[9.5px]">
+                                                        ↳ {lb.coachPickLine}
+                                                      </div>
+                                                      {lb.secondaryNote && (
+                                                        <div className="text-slate-400 text-[9px]">
+                                                          {lb.secondaryNote}
+                                                        </div>
+                                                      )}
+                                                    </div>
+                                                  ))}
+                                                </div>
+                                              </div>
+                                            )}
+
+                                            <div className="pt-0.5 space-y-1.5">
+                                              <div className="flex items-center gap-2 flex-wrap">
+                                                <button
+                                                  type="button"
+                                                  disabled={!!aiSetLoadingMap[rep.setId]}
+                                                  onClick={() => runWebSetAiDeepDive(rep)}
+                                                  className="px-2.5 py-1 rounded-lg bg-purple-500/20 hover:bg-purple-500/35 disabled:opacity-50 border border-purple-400/50 text-purple-200 font-extrabold text-[10.5px] transition"
+                                                >
+                                                  {aiSetLoadingMap[rep.setId]
+                                                    ? '⏳ Running Gemini...'
+                                                    : aiSetDeepDiveMap[rep.setId]
+                                                    ? '🔄 Refresh AI Deep-Dive'
+                                                    : '✨ AI Deep-Dive (Your Gemini Key · 0 AGY Quota)'}
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    setShowCoachGeminiKeyPromptForSetId((prev) =>
+                                                      prev === rep.setId ? null : rep.setId
+                                                    )
+                                                  }
+                                                  className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-300 font-bold text-[10px] transition"
+                                                >
+                                                  {hasSavedCoachGeminiKey ? '🔑 Key (AIza••••)' : '🔑 Set Gemini Key'}
+                                                </button>
+                                              </div>
+
+                                              {showCoachGeminiKeyPromptForSetId === rep.setId && (
+                                                <div className="rounded-lg bg-slate-900/90 border border-purple-400/40 p-2.5 space-y-2 text-[10.5px]">
+                                                  <div className="font-bold text-purple-200">
+                                                    Google AI Studio Gemini API Key (stays only in your browser)
+                                                  </div>
+                                                  <div className="flex items-center gap-2 flex-wrap">
+                                                    <input
+                                                      type="password"
+                                                      value={coachGeminiKeyInput}
+                                                      onChange={(e) => setCoachGeminiKeyInput(e.target.value)}
+                                                      placeholder="Paste AIza... key from Google AI Studio"
+                                                      className="flex-1 min-w-[200px] px-2.5 py-1 rounded bg-slate-950 border border-slate-700 text-slate-100 text-[11px]"
+                                                    />
+                                                    <button
+                                                      type="button"
+                                                      onClick={() => {
+                                                        const clean = coachGeminiKeyInput.trim();
+                                                        if (!clean) return;
+                                                        saveStoredWebGeminiApiKey(clean, rememberCoachGeminiKey);
+                                                        runWebSetAiDeepDive(rep, clean);
+                                                      }}
+                                                      className="px-2.5 py-1 rounded bg-purple-600 hover:bg-purple-500 text-white font-bold text-[10.5px]"
+                                                    >
+                                                      Save &amp; Run
+                                                    </button>
+                                                    {hasSavedCoachGeminiKey && (
+                                                      <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                          saveStoredWebGeminiApiKey('', false);
+                                                          setCoachGeminiKeyInput('');
+                                                        }}
+                                                        className="px-2 py-1 rounded bg-rose-950 hover:bg-rose-900 border border-rose-500/40 text-rose-200 font-bold text-[10px]"
+                                                      >
+                                                        Clear Key
+                                                      </button>
+                                                    )}
+                                                  </div>
+                                                  <label className="flex items-center gap-1.5 text-[10px] text-slate-300 cursor-pointer">
+                                                    <input
+                                                      type="checkbox"
+                                                      checked={rememberCoachGeminiKey}
+                                                      onChange={(e) => setRememberCoachGeminiKey(e.target.checked)}
+                                                    />
+                                                    <span>Remember key across browser restarts (localStorage opt-in; otherwise session-only)</span>
+                                                  </label>
+                                                </div>
+                                              )}
+
+                                              {aiSetErrorMap[rep.setId] && (
+                                                <div className="text-[10.5px] font-semibold text-rose-300">
+                                                  {aiSetErrorMap[rep.setId]}
+                                                </div>
+                                              )}
+
+                                              {aiSetDeepDiveMap[rep.setId] && (
+                                                <div className="rounded-lg bg-purple-950/35 border border-purple-400/35 px-2.5 py-2 space-y-1">
+                                                  <div className="text-[10px] font-extrabold text-purple-200 uppercase tracking-wide">
+                                                    ✨ Gemini 2.5 Flash Coach Debrief (BYOK)
+                                                  </div>
+                                                  <div className="text-[10.5px] text-slate-200 whitespace-pre-wrap leading-relaxed">
+                                                    {aiSetDeepDiveMap[rep.setId]}
+                                                  </div>
+                                                </div>
+                                              )}
+                                            </div>
                                           </div>
                                         )}
                                       </div>
@@ -12929,7 +13274,7 @@ export default function App() {
                                       className="w-full text-left px-3 py-2 rounded-xl bg-slate-950/85 border border-amber-400/35 hover:border-amber-400/70 text-[11px] font-bold text-amber-200 flex items-center justify-between gap-2 flex-wrap transition"
                                     >
                                       <span>
-                                        🔒 Set #{setNumForDay} ({rep.recordLabel}) Coach Audit Ready: Grade {rep.setGrade} •{' '}
+                                        🔒 Set #{setNumForDay} ({rep.recordLabel}) Coach Audit Ready: Grade {rep.setGrade} ({rep.setScore ?? 85}) •{' '}
                                         {rep.topMoments.length} Key Moments
                                       </span>
                                       <span className="text-[10px] text-sky-300">
@@ -14018,6 +14363,27 @@ export default function App() {
                                       : th.verdict === 'UNVERIFIED_VISION'
                                       ? `@${Math.round(th.tSec)}s ${th.moveName.slice(0, 14)} (Unverified)`
                                       : `⏱️ ${Math.round(th.tSec)}s Leaked ${th.avoidableTurnsLeaked} Turn${th.avoidableTurnsLeaked === 1 ? '' : 's'}: ${th.moveName}`}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+
+                            {(modalAudit.swapReaction?.trueOppSwaps ?? 0) > 0 && modalAudit.swapReaction && (
+                              <div className="px-2 py-1 rounded bg-sky-500/10 border border-sky-400/30 text-[10px] text-sky-200 flex items-center gap-2 flex-wrap">
+                                <span className="font-bold">
+                                  ⚡ Swap React ({modalAudit.swapReaction.trueOppSwaps} Opp Voluntary Swap
+                                  {modalAudit.swapReaction.trueOppSwaps === 1 ? '' : 's'}):
+                                </span>
+                                {modalAudit.swapReaction.events.map((ev, ei) => (
+                                  <span key={`${ev.oppSwapSec}-${ei}`} className="font-mono text-[9.5px] text-slate-200">
+                                    @{Math.round(ev.oppSwapSec)}s opp → {ev.oppPokemonIn}:{' '}
+                                    {ev.classification === 'INSTANT_COUNTER'
+                                      ? `Counter → ${ev.userPokemonIn || 'Swap'} in ${ev.reactionSec ?? '?'}s${
+                                          ev.postLockTurns != null ? ` (+${ev.postLockTurns}T post-lock)` : ''
+                                        }`
+                                      : ev.classification === 'CHIP_OR_CHARGE_PIVOT'
+                                      ? `Chip/Charge → ${ev.userPokemonIn || 'Pivot'} in ${ev.reactionSec ?? '?'}s`
+                                      : 'Stayed In'}
                                   </span>
                                 ))}
                               </div>
@@ -16084,7 +16450,7 @@ export default function App() {
           color: activeTheme.textSecondaryHex
         }}
       >
-        SilphScope PvP v9.81 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
+        SilphScope PvP v9.90 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
       </footer>
         </>
       )}

@@ -5,6 +5,7 @@ import com.gbl.overlay.OverlayService.TeamMember
 import com.gbl.overlay.TempoSynthesisEngine.EmpiricalCoreDistribution
 import com.gbl.overlay.TempoSynthesisEngine.Stage1ShortlistTrio
 import com.gbl.overlay.TempoSynthesisEngine.TempoSlotKind
+import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
@@ -2924,18 +2925,22 @@ object TempoTurnSimEngine {
         val oppFracEnd = (oppHp0.toDouble() / max(1, oppTeam[0].maxHp) +
             oppHp1.toDouble() / max(1, oppTeam[1].maxHp) +
             oppHp2.toDouble() / max(1, oppTeam[2].maxHp)) / 3.0
+        val myBankedEnFrac = ((if (myHp0 > 0) myEn0 else 0) + (if (myHp1 > 0) myEn1 else 0) + (if (myHp2 > 0) myEn2 else 0)).toDouble() / 300.0
+        val oppBankedEnFrac = ((if (oppHp0 > 0) oppEn0 else 0) + (if (oppHp1 > 0) oppEn1 else 0) + (if (oppHp2 > 0) oppEn2 else 0)).toDouble() / 300.0
 
         var terminalWinProb = 0.5
         var winnerSide = "tie"
         if (oppAliveEnd == 0 && myAliveEnd > 0) {
             winnerSide = "user"
-            terminalWinProb = (0.90 + 0.06 * myFracEnd + 0.015 * myShields).coerceIn(0.90, 0.99)
+            val effMargin = 0.035 + 1.15 * myFracEnd + 0.09 * myShields + 0.08 * myBankedEnFrac + 0.04 * (myAliveEnd - 1)
+            terminalWinProb = (1.0 / (1.0 + exp(-5.2 * effMargin))).coerceIn(0.53, 0.98)
         } else if (myAliveEnd == 0 && oppAliveEnd > 0) {
             winnerSide = "opp"
-            terminalWinProb = (0.10 - 0.06 * oppFracEnd - 0.015 * oppShields).coerceIn(0.01, 0.10)
+            val effMargin = -(0.035 + 1.15 * oppFracEnd + 0.09 * oppShields + 0.08 * oppBankedEnFrac + 0.04 * (oppAliveEnd - 1))
+            terminalWinProb = (1.0 / (1.0 + exp(-5.2 * effMargin))).coerceIn(0.02, 0.47)
         } else {
-            val diff = myFracEnd - oppFracEnd + 0.08 * (myShields - oppShields)
-            terminalWinProb = (0.50 + 0.35 * diff.coerceIn(-1.0, 1.0)).coerceIn(0.04, 0.96)
+            val diff = (myFracEnd - oppFracEnd) + 0.08 * (myShields - oppShields) + 0.04 * (myAliveEnd - oppAliveEnd)
+            terminalWinProb = (1.0 / (1.0 + exp(-4.2 * diff))).coerceIn(0.05, 0.95)
             winnerSide = if (terminalWinProb > 0.52) "user" else if (terminalWinProb < 0.48) "opp" else "tie"
         }
         terminalWinProb = (terminalWinProb * 10000.0).roundToInt() / 10000.0

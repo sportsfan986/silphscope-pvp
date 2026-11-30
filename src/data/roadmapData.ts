@@ -23,9 +23,22 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v9.90',
+    codename: 'Coach Grading v10, Post-Set Loss Breakdowns, Swap Reaction & BYOK AI Deep-Dive',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Overhauls Post-Battle & Set Coach grading (schema v10) with KO liveness fixes, smooth logistic terminal win-probability curves, base-92 per-battle normalized scoring with capped clutch rewards, informational Swap Reaction tracking, 0–3T Caught-Throw & Resisted/Overkill flags, on-device winnability-ranked Loss Breakdowns, and an optional BYOK Gemini 2.5 Flash AI Deep-Dive across Android, Web, and /watch/set Reels.',
+    icon: '🎓',
+    accentColor: '#38BDF8',
+    highlights: [
+      'KO Liveness Fix & Smooth Leaf EV (TeamAndMetaEngine.kt, battleQuality.ts, TempoTurnSimEngine.kt, tempoTurnSimEngine.ts): Resolves false KO blunders on match-winning throws (hpAfterPct = 0 + FAINT), replaces binary terminal rollout cliffs with a continuous logistic margin curve, and adds base-92 per-battle normalized scoring (S >= 91, capped +10 clutch rewards).',
+      'Caught Throws, Wasted Moves & Swap Reaction Telemetry (OverlayService.kt, TeamAndMetaEngine.kt, battleQuality.ts): Flags 0–3T charged throws into voluntary opponent swap-ins and resisted/overkill nukes under ENERGY_WASTE while tracking INSTANT_COUNTER reaction timing (+post-lock turns) vs intentional CHIP_OR_CHARGE_PIVOT without penalty.',
+      'Ranked Loss Breakdowns & Personal Gemini Key AI Deep-Dive (MainActivity.kt, GitHubCloudSync.kt, App.tsx, worker.mjs): Surfaces winnability-sorted loss breakdowns with replay Jump buttons across Android, Web, and /watch/set Reels alongside an optional Keystore-encrypted / browser-local BYOK Gemini 2.5 Flash coaching debrief.'
+    ]
+  },
+  {
     version: 'v9.81',
     codename: 'Day-Aligned GBL Set Grouping, Partial-Set Carryover & Slot-1 Wrap Fix',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Aligns Battle Log Set Audits and ELO & Tilt set buckets to each local calendar day without splitting daytime breaks, restricts cross-midnight set linking to active 12:00–1:00 AM continuations, caps partial prior-day carryover sets to remaining battles, and wraps Battle #1 of Sets #2–#5 cleanly to slot 1.',
     icon: '📅',

@@ -709,9 +709,9 @@ try {
   }
   assert.equal(bq.computeBattleDecisionQualityEq(null).eqAvailable, false, "Missing coachAudit must return eqAvailable=false");
 
-  // 18. Full-Battle Causal What-If & Verbal Coach Parity (v9.60, schemaVer=9)
+  // 18. Full-Battle Causal What-If & Verbal Coach Parity (v9.60+, schemaVer=10)
   const cw = vectors.causalWhatIfCases;
-  assert.equal(bq.COACH_AUDIT_SCHEMA_VER, 9, "COACH_AUDIT_SCHEMA_VER must equal 9");
+  assert.equal(bq.COACH_AUDIT_SCHEMA_VER, 10, "COACH_AUDIT_SCHEMA_VER must equal 10");
   const packGl = (name) =>
     engine.packCombatantCachedForLeague(
       { id: `cw_${name}`, name, cp: 1500, fastMove: "", chargedMove1: "", chargedMove2: "", isBestBuddy: false },
@@ -798,7 +798,7 @@ try {
     opponents: cw.oppTeam,
     coachAudit: isLoss
       ? {
-          schemaVer: 9,
+          schemaVer: 10,
           moveTiming: { grade: "B", eligibleCount: 4, optimalCount: 3, tacticalOverrideCount: 0, avoidableTurnsLeaked: 0, freeTurnsDenied: 0, throws: [] },
           winProbCurve: [],
           inflections: [
@@ -822,7 +822,7 @@ try {
           ]
         }
       : {
-          schemaVer: 9,
+          schemaVer: 10,
           moveTiming: { grade: "A", eligibleCount: 3, optimalCount: 3, tacticalOverrideCount: 0, avoidableTurnsLeaked: 0, freeTurnsDenied: 0, throws: [] },
           winProbCurve: [],
           inflections: []
@@ -888,7 +888,126 @@ try {
   assert.equal(midnightSets[0].spansMultipleDays, true);
   assert.equal(midnightSets[1].spansMultipleDays, false);
 
-  console.log("[PASS] All 19 TypeScript Tempo Golden Parity + Causal What-If vectors passed!");
+  // 20. Coach Audit v10 Parity: Smooth Leaf EV, KO Liveness, Caught/Resisted Throws, Swap Reaction, Base-92 Scoring
+  const closeWinState = {
+    uHp: [4, 0, 0],
+    uE: [0, 0, 0],
+    uSh: 0,
+    uIdx: 0,
+    oHp: [2, 0, 0],
+    oE: [0, 0, 0],
+    oSh: 0,
+    oIdx: 0
+  };
+  const domWinState = {
+    uHp: [85, 90, 0],
+    uE: [45, 0, 0],
+    uSh: 1,
+    uIdx: 0,
+    oHp: [2, 0, 0],
+    oE: [0, 0, 0],
+    oSh: 0,
+    oIdx: 0
+  };
+  const closeRoll = engine.rollout3v3FromStateZeroGc(cwMyP, cwOppP, closeWinState, "empirical_skilled");
+  const domRoll = engine.rollout3v3FromStateZeroGc(cwMyP, cwOppP, domWinState, "empirical_skilled");
+  assert.ok(
+    domRoll.terminalWinProb > closeRoll.terminalWinProb && domRoll.terminalWinProb >= 0.88,
+    `Smooth terminalWinProb must reward dominant margin (${domRoll.terminalWinProb}) over razor-close win (${closeRoll.terminalWinProb})`
+  );
+
+  // 20b. Match-winning KO throw (hpAfterPct=0 + FAINT) must zero defender HP & avoid false KO blunder
+  const mlKoEvents = [
+    { t: 10, type: "CHARGED_ATTACK", actor: "user", pokemon: "Ho-Oh", inferredMoveName: "Sacred Fire", hpAfterPct: 52, userShields: 1, oppShields: 1 },
+    { t: 28, type: "CHARGED_ATTACK", actor: "user", pokemon: "Ho-Oh", inferredMoveName: "Brave Bird", hpAfterPct: 0, userShields: 1, oppShields: 0 },
+    { t: 30, type: "FAINT", actor: "opp", pokemonOut: "Palkia-Origin", pokemonFainted: "Palkia-Origin", userShields: 1, oppShields: 0 }
+  ];
+  const mlKoAudit = bq.buildBattleCoachAuditSummary({
+    myTeam: ["Ho-Oh", "Dialga-Origin", "Zygarde-Complete"],
+    oppTeam: ["Palkia-Origin", "Necrozma-Dusk Mane", "Rhyperior"],
+    league: "MASTER LEAGUE",
+    result: "WIN",
+    timelineEvents: mlKoEvents,
+    totalDurationSec: 32
+  });
+  assert.ok(mlKoAudit, "Match-winning KO audit must build");
+  const koInfLeaks = (mlKoAudit.inflections || []).filter(
+    (inf) => Math.abs(inf.tSec - 28) <= 2 && (inf.verdict === "BLUNDER" || inf.verdict === "INACCURACY")
+  );
+  assert.equal(koInfLeaks.length, 0, `KO throw @28s must not trigger false blunder (got ${JSON.stringify(koInfLeaks)})`);
+
+  // 20c. 0-3T resisted throw into voluntary opp swap-in flags ENERGY_WASTE & caughtThrowCount
+  const caughtEvents = [
+    { t: 12.0, type: "SWAP", actor: "opp", pokemonOut: "Landorus-Therian", pokemonIn: "Kyogre", lastOppSwitchWasFaint: false, userShields: 2, oppShields: 2 },
+    { t: 13.5, type: "CHARGED_ATTACK", actor: "user", pokemon: "Palkia-Origin", inferredMoveName: "Aqua Tail", hpAfterPct: 86, preThrowEnergy: 40, userShields: 2, oppShields: 2 },
+    { t: 18.0, type: "SWAP", actor: "user", pokemonOut: "Palkia-Origin", pokemonIn: "Dialga-Origin", lastPlayerSwitchWasFaint: false, userShields: 2, oppShields: 2 }
+  ];
+  const caughtAudit = bq.buildBattleCoachAuditSummary({
+    myTeam: ["Palkia-Origin", "Dialga-Origin", "Ho-Oh"],
+    oppTeam: ["Landorus-Therian", "Kyogre", "Zacian"],
+    league: "MASTER LEAGUE",
+    result: "LOSS",
+    timelineEvents: caughtEvents,
+    totalDurationSec: 40
+  });
+  assert.ok(caughtAudit, "Caught-throw audit must build");
+  const caughtInfs = (caughtAudit.inflections || []).filter(
+    (inf) => inf.actualSummary.includes("swap-in") && (inf.verdict === "BLUNDER" || inf.verdict === "INACCURACY")
+  );
+  assert.ok(caughtInfs.length >= 1, "Resisted throw 1.5s after opp swap-in must flag swap-in catch inflection");
+
+  // 20d. Swap Reaction classifier (INSTANT_COUNTER vs CHIP_OR_CHARGE_PIVOT)
+  const swapReactSummary = bq.auditSwapReactions({
+    myTeam: ["Palkia-Origin", "Dialga-Origin", "Ho-Oh"],
+    oppTeam: ["Landorus-Therian", "Kyogre", "Dialga-Origin"],
+    league: "MASTER LEAGUE",
+    timelineEvents: [
+      { t: 8.0, type: "SWAP", actor: "opp", pokemonOut: "Landorus-Therian", pokemonIn: "Kyogre", lastOppSwitchWasFaint: false },
+      { t: 9.4, type: "SWAP", actor: "user", pokemonOut: "Palkia-Origin", pokemonIn: "Dialga-Origin", lastPlayerSwitchWasFaint: false },
+      { t: 58.0, type: "SWAP", actor: "opp", pokemonOut: "Kyogre", pokemonIn: "Dialga-Origin", lastOppSwitchWasFaint: false, playerSwapRemainingSec: 0 },
+      { t: 60.5, type: "CHARGED_ATTACK", actor: "user", pokemon: "Dialga-Origin", inferredMoveName: "Iron Head", hpAfterPct: 72 },
+      { t: 62.5, type: "SWAP", actor: "user", pokemonOut: "Dialga-Origin", pokemonIn: "Ho-Oh", lastPlayerSwitchWasFaint: false }
+    ],
+    totalDurationSec: 75
+  });
+  assert.equal(swapReactSummary.trueOppSwaps, 2);
+  assert.equal(swapReactSummary.instantCounterCount, 1);
+  assert.equal(swapReactSummary.chipOrChargePivotCount, 1);
+  assert.ok(typeof swapReactSummary.avgReactionSec === "number" && swapReactSummary.avgReactionSec >= 1.0 && swapReactSummary.avgReactionSec <= 2.5);
+
+  // 20e. Caught-throw surfacing in set & clean 5W-0L set >= 91 Grade S
+  const caughtSet = bq.auditFiveBattleSet({
+    setId: "v10_caught_set",
+    setNumberInDay: 1,
+    entries: [
+      { id: "c1", league: "MASTER LEAGUE", result: "LOSS", opponents: ["Landorus-Therian", "Kyogre", "Zacian"], userPokemon: ["Palkia-Origin", "Dialga-Origin", "Ho-Oh"], coachAudit: caughtAudit },
+      mkSynthSetEntry(2, false)
+    ]
+  });
+  assert.ok(caughtSet && caughtSet.caughtThrowCount >= 1, "auditFiveBattleSet must aggregate caughtThrowCount");
+  assert.ok(caughtSet.lossBreakdowns.length === 1 && caughtSet.lossBreakdowns[0].battleId === "c1", "Loss breakdowns must include c1");
+
+  const mkCleanWin = (idx) => ({
+    id: `clean_w_${idx}`,
+    league: "MASTER LEAGUE",
+    result: "WIN",
+    userPokemon: ["Palkia-Origin", "Dialga-Origin", "Ho-Oh"],
+    opponents: ["Landorus-Therian", "Kyogre", "Zacian"],
+    coachAudit: {
+      schemaVer: 10,
+      moveTiming: { grade: "S", eligibleCount: 5, optimalCount: 5, tacticalOverrideCount: 0, avoidableTurnsLeaked: 0, freeTurnsDenied: 2, throws: [] },
+      winProbCurve: [{ tSec: 0, wFog: 0.55, wHind: 0.55 }, { tSec: 80, wFog: 0.96, wHind: 0.96 }],
+      inflections: []
+    }
+  });
+  const cleanFiveZero = bq.auditFiveBattleSet({
+    setId: "v10_clean_5_0",
+    setNumberInDay: 2,
+    entries: [mkCleanWin(1), mkCleanWin(2), mkCleanWin(3), mkCleanWin(4), mkCleanWin(5)]
+  });
+  assert.ok(cleanFiveZero && cleanFiveZero.setScore >= 91 && cleanFiveZero.setGrade === "S", `Clean 5-0 set must grade S>=91, got ${cleanFiveZero?.setGrade} (${cleanFiveZero?.setScore})`);
+
+  console.log("[PASS] All 20 TypeScript Tempo Golden Parity + Coach v10 vectors passed!");
 } finally {
   if (fs.existsSync(outBundle)) fs.unlinkSync(outBundle);
   if (fs.existsSync(outBqBundle)) fs.unlinkSync(outBqBundle);

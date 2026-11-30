@@ -93,8 +93,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "9.81"
-        const val APP_VERSION_CODE = 1981
+        const val APP_VERSION = "9.90"
+        const val APP_VERSION_CODE = 1990
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -8329,6 +8329,28 @@ class OverlayService : LifecycleService() {
         val createdAtMs: Long? = null
     )
 
+    data class SwapReactionEvent(
+        val oppSwapSec: Double = 0.0,
+        val userSwapSec: Double? = null,
+        val oppPokemonIn: String = "",
+        val userActiveBefore: String = "",
+        val userPokemonIn: String? = null,
+        val reactionSec: Double? = null,
+        val userFastTurns: Int = 2,
+        val postLockTurns: Int? = null,
+        val classification: String = "STAYED_IN" // "INSTANT_COUNTER" | "CHIP_OR_CHARGE_PIVOT" | "STAYED_IN"
+    )
+
+    data class SwapReactionAuditSummary(
+        val trueOppSwaps: Int = 0,
+        val instantCounterCount: Int = 0,
+        val chipOrChargePivotCount: Int = 0,
+        val stayedInCount: Int = 0,
+        val avgReactionSec: Double? = null,
+        val avgPostLockTurns: Double? = null,
+        val events: List<SwapReactionEvent> = emptyList()
+    )
+
     data class BattleCoachAuditSummary(
         val schemaVer: Int = 1,
         val gblSetSlotIndex: Int? = null,
@@ -8336,7 +8358,8 @@ class OverlayService : LifecycleService() {
         val moveTiming: MoveTimingAuditSummary = MoveTimingAuditSummary(),
         val winProbCurve: List<WinProbPoint> = emptyList(),
         val inflections: List<BattleInflectionPoint> = emptyList(),
-        val annotations: List<ReplayAnnotation> = emptyList()
+        val annotations: List<ReplayAnnotation> = emptyList(),
+        val swapReaction: SwapReactionAuditSummary = SwapReactionAuditSummary()
     )
 
     data class CoachVisibilitySpec(
@@ -8400,6 +8423,20 @@ class OverlayService : LifecycleService() {
         val message: String = ""
     )
 
+    data class SetLossBreakdownItemKt(
+        val battleId: String = "",
+        val battleIndexInSet: Int = 1,
+        val opponentTeamLabel: String = "",
+        val bmfPct: Int? = null,
+        val matchupTag: String = "EVEN_SWING", // "THROWN_FAVOR" | "EVEN_SWING" | "HARD_RPS"
+        val matchupBadge: String = "",
+        val battleScore: Int = 75,
+        val primaryMistakeLine: String = "",
+        val coachPickLine: String = "",
+        val secondaryNote: String? = null,
+        val jumpTSec: Double? = null
+    )
+
     data class SetCoachAuditReportKt(
         val setId: String = "",
         val setNumberInDay: Int = 1,
@@ -8409,6 +8446,7 @@ class OverlayService : LifecycleService() {
         val wins: Int = 0,
         val losses: Int = 0,
         val recordLabel: String = "0W-0L",
+        val setScore: Int = 85,
         val setGrade: String = "A",
         val timingGrade: String = "N/A",
         val eligibleThrows: Int = 0,
@@ -8424,8 +8462,15 @@ class OverlayService : LifecycleService() {
         val overShieldCount: Int = 0,
         val missedShieldCount: Int = 0,
         val swapBlunders: Int = 0,
+        val caughtThrowCount: Int = 0,
+        val wastedMoveCount: Int = 0,
         val timingLeakInflections: Int = 0,
         val estimatedWinsSwungByLeaks: Int = 0,
+        val trueOppSwapsCount: Int = 0,
+        val counterSwapCount: Int = 0,
+        val chipPivotCount: Int = 0,
+        val avgSwapReactionSec: Double? = null,
+        val avgSwapPostLockTurns: Double? = null,
         val primaryHabit: String = "CHAMPIONSHIP_EXECUTION",
         val coachingHeadline: String = "",
         val coachingBullets: List<String> = emptyList(),
@@ -8433,7 +8478,8 @@ class OverlayService : LifecycleService() {
         val nextSetCue: String = "",
         val tiltOrLuckNudge: SetTiltOrLuckNudgeKt? = null,
         val topMoments: List<SetHighlightMomentKt> = emptyList(),
-        val causalRootCauses: List<SetCausalRootCauseItemKt> = emptyList()
+        val causalRootCauses: List<SetCausalRootCauseItemKt> = emptyList(),
+        val lossBreakdowns: List<SetLossBreakdownItemKt> = emptyList()
     )
 
     data class SetCausalRootCauseItemKt(

@@ -2,6 +2,15 @@
 
 ---
 
+## v9.90 (2026-11-30) — Coach Grading v10, Post-Set Loss Breakdowns, Swap Reaction Telemetry & BYOK AI Deep-Dive
+
+- **Coach Audit v10 Engine & Normalized Per-Battle Scoring (`TeamAndMetaEngine.kt`, `battleQuality.ts`, `TempoTurnSimEngine.kt`, `tempoTurnSimEngine.ts`, `OverlayService.kt`)**: Fixes `isSlotProvenAliveAfter` false KO liveness (eliminating false KO blunders when `hpAfterPct == 0` precedes `FAINT`), smooths deterministic rollout leaf probabilities with a continuous logistic margin curve, hydrates energy across events, adds opp-charged threat guards for `FARM_DOWN`/`FARM_2_FAST`, flags `0–3T` throws into voluntary opponent swap-ins (`caughtThrowCount`) and resisted/overkill throws (`wastedMoveCount`), and replaces the unnormalized 5-game deduction sum with base-92 per-battle normalized grading (`25–100`, capped `+10`/battle rewards, `S ≥ 91`).
+- **Informational Swap Reaction Telemetry (`TeamAndMetaEngine.kt`, `battleQuality.ts`, `App.tsx`, `MainActivity.kt`, `worker.mjs`)**: Tracks `INSTANT_COUNTER` reaction seconds + post-fast-move lock turns (`+XT post-lock`) vs intentional `CHIP_OR_CHARGE_PIVOT` vs `STAYED_IN` across Set Cards, Replay modals, and `/watch/set/:shareId` reels without penalizing tactical chip/charge pivots.
+- **On-Device Ranked Loss Breakdowns & Optional BYOK Gemini Deep-Dive (`MainActivity.kt`, `GitHubCloudSync.kt`, `App.tsx`, `public/_headers`, `worker.mjs`)**: Renders `📉 Loss Breakdown` cards sorted by BMF winnability (`THROWN_FAVOR` → `EVEN_SWING` → `HARD_RPS`) with Coach Picks and replay Jump triggers across Android, Web, and `/watch/set/:shareId`, plus an optional `"✨ AI Deep-Dive"` calling `gemini-2.5-flash` using the trainer's own Keystore-encrypted / browser-local `GEMINI_API_KEY` (`x-goog-api-key` header, 0 Antigravity quota).
+- **Coach v10 Parity Coverage (`scripts/run-tempo-parity-tests.mjs`, `TempoGoldenParityTest.kt`)**: Bumps `COACH_AUDIT_SCHEMA_VER` to `10` and adds Vector #20 verifying smooth leaf EV continuity, KO throw safety, `0–3T` caught-throw detection, `auditSwapReactions`, and clean `5W-0L` Grade `S` scoring.
+
+---
+
 ## v9.81 (2026-11-29) — Day-Aligned GBL Set Grouping, Partial-Set Carryover & Slot-1 Wrap Fix
 
 - **Day-Aligned Set Grouping & Midnight-to-1:00 AM Continuation (`TeamAndMetaEngine.kt`, `battleQuality.ts`, `EloTiltAnalyticsEngineTest.kt`, `run-tempo-parity-tests.mjs`)**: Removes the 6-hour same-day gap split so morning/evening sessions stay in the same 5-battle set, splits cleanly at midnight except for active `00:00–00:59` continuations, caps partial next-day carryover sets (`maxLen = 6 - firstSlot`), and splits cleanly on `prevSlot == 5` or `entrySlot <= prevSlot` even on legacy `slot = null` Set #2+ openers.

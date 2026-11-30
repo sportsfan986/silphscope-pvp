@@ -3152,18 +3152,27 @@ export function rollout3v3FromStateZeroGc(
       oppHp1 / Math.max(1, oppTeam[1].maxHp) +
       oppHp2 / Math.max(1, oppTeam[2].maxHp)) /
     3;
+  const myBankedEnFrac =
+    ((myHp0 > 0 ? myEn0 : 0) + (myHp1 > 0 ? myEn1 : 0) + (myHp2 > 0 ? myEn2 : 0)) / 300;
+  const oppBankedEnFrac =
+    ((oppHp0 > 0 ? oppEn0 : 0) + (oppHp1 > 0 ? oppEn1 : 0) + (oppHp2 > 0 ? oppEn2 : 0)) / 300;
 
   let terminalWinProb = 0.5;
   let winnerSide: "user" | "opp" | "tie" = "tie";
   if (oppAliveEnd === 0 && myAliveEnd > 0) {
     winnerSide = "user";
-    terminalWinProb = Math.max(0.9, Math.min(0.99, 0.9 + 0.06 * myFracEnd + 0.015 * myShields));
+    const effMargin =
+      0.035 + 1.15 * myFracEnd + 0.09 * myShields + 0.08 * myBankedEnFrac + 0.04 * (myAliveEnd - 1);
+    terminalWinProb = Math.max(0.53, Math.min(0.98, 1 / (1 + Math.exp(-5.2 * effMargin))));
   } else if (myAliveEnd === 0 && oppAliveEnd > 0) {
     winnerSide = "opp";
-    terminalWinProb = Math.max(0.01, Math.min(0.1, 0.1 - 0.06 * oppFracEnd - 0.015 * oppShields));
+    const effMargin = -(
+      0.035 + 1.15 * oppFracEnd + 0.09 * oppShields + 0.08 * oppBankedEnFrac + 0.04 * (oppAliveEnd - 1)
+    );
+    terminalWinProb = Math.max(0.02, Math.min(0.47, 1 / (1 + Math.exp(-5.2 * effMargin))));
   } else {
-    const diff = myFracEnd - oppFracEnd + 0.08 * (myShields - oppShields);
-    terminalWinProb = Math.max(0.04, Math.min(0.96, 0.5 + 0.35 * Math.max(-1, Math.min(1, diff))));
+    const diff = myFracEnd - oppFracEnd + 0.08 * (myShields - oppShields) + 0.04 * (myAliveEnd - oppAliveEnd);
+    terminalWinProb = Math.max(0.05, Math.min(0.95, 1 / (1 + Math.exp(-4.2 * diff))));
     if (terminalWinProb > 0.52) winnerSide = "user";
     else if (terminalWinProb < 0.48) winnerSide = "opp";
   }

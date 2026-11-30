@@ -757,7 +757,7 @@ class TempoGoldenParityTest {
         val altCascadeState = parseCompactState(cw.getAsJsonObject("shieldCascadeStateAlt"))
         val earlyUnrevState = parseCompactState(cw.getAsJsonObject("earlyUnrevealedState"))
 
-        assertEquals(9, COACH_AUDIT_SCHEMA_VER_KT)
+        assertEquals(10, COACH_AUDIT_SCHEMA_VER_KT)
 
         val cwMyPacked = OverlayService.packTeamForCoachSimKt(cwMyTeam, cwLeague)
         val cwOppPacked = OverlayService.packTeamForCoachSimKt(cwOppTeam, cwLeague)
