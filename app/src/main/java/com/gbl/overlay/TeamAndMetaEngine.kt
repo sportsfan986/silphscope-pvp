@@ -6736,7 +6736,7 @@ private fun buildSingleLossBreakdownKt(
         .joinToString(" / ") { shortPokeCoachNameKt(it) }
         .ifEmpty { "Opponent" }
 
-    val negInfs: List<OverlayService.DecisionInflectionKt> = audit.inflections
+    val negInfs: List<OverlayService.BattleInflectionPoint> = audit.inflections
         .filter { it.verdict == "BLUNDER" || it.verdict == "INACCURACY" }
         .sortedBy { it.deltaFog }
     val worstLeak = negInfs.getOrNull(0)
