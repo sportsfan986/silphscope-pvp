@@ -2,6 +2,13 @@
 
 ---
 
+## v9.81 (2026-11-29) — Day-Aligned GBL Set Grouping, Partial-Set Carryover & Slot-1 Wrap Fix
+
+- **Day-Aligned Set Grouping & Midnight-to-1:00 AM Continuation (`TeamAndMetaEngine.kt`, `battleQuality.ts`, `EloTiltAnalyticsEngineTest.kt`, `run-tempo-parity-tests.mjs`)**: Removes the 6-hour same-day gap split so morning/evening sessions stay in the same 5-battle set, splits cleanly at midnight except for active `00:00–00:59` continuations, caps partial next-day carryover sets (`maxLen = 6 - firstSlot`), and splits cleanly on `prevSlot == 5` or `entrySlot <= prevSlot` even on legacy `slot = null` Set #2+ openers.
+- **Fix `gblSetSlotIndex` Wrap-Around & Midnight Continuation Key (`OverlayService.kt`)**: Wraps `prevCount >= 5` back to `gblSetSlotIndex = 1` (instead of `null`) when stamping Battle #1 of Sets #2–#5, and restricts cross-midnight `gblSetGroupKey` inheritance to `00:00–00:59` local hour within 2 hours.
+
+---
+
 ## v9.80 (2026-11-29) — Visual Dual-Form Identification (Layer A 2D Type Badges + Layer B 3D Classifier & Calibration Pipeline)
 
 - **Layer A Plate-Top 2D Type-Badge Scanner & Close-Hue Disambiguation (`PixelScannerEngine.kt`, `PokemonDatabase.kt`, `OverlayFixesUnitTest.kt`)**: Anchors dynamically to the top edge of both Opponent (`R1=0.9053W, R2=0.9580W`) and Player (`L1=0.0440W, L2=0.0958W`) white Nameplates with `plateWhiteLuma` dimming compensation, inner white-glyph contrast checks, legal-candidate-pair HSV + RGB channel tie-breakers (Psychic/Fighting/Fairy, Ghost/Poison, Ice/Steel, Dragon/Water), and 27 new static distinct-type form fallbacks so Shiny & Shadow dual/mono forms (Necrozma, Zacian/Zamazenta, Urshifu, Galarian Birds/Slowbro/Slowking/Weezing/Corsola, Hoopa, Muk, Shaymin, Meloetta Pirouette, Deoxys) lock by Frame 2 — including Player `Untracked Team` matches.

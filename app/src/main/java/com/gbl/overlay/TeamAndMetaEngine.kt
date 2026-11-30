@@ -6031,11 +6031,22 @@ internal fun OverlayService.Companion.groupDayBattlesIntoCoachSetsStatic(
     val chunks: MutableList<List<BattleLogEntry>> = mutableListOf()
     var cur: MutableList<BattleLogEntry> = mutableListOf()
     for (entry in ordered) {
-        val startForLen = cur.size >= 5
-        val startForGroup = !entry.gblSetGroupKey.isNullOrBlank() &&
+        val prev = cur.lastOrNull()
+        val firstSlot = cur.firstOrNull()?.gblSetSlotIndex?.takeIf { it in 1..5 }
+        val maxLen = if (firstSlot != null) (6 - firstSlot) else 5
+        val startForLen = cur.size >= maxLen
+        val startForReset = cur.isNotEmpty() && (
+            entry.gblSetSlotIndex == 1 ||
+                prev?.gblSetSlotIndex == 5 ||
+                (entry.gblSetSlotIndex != null && prev?.gblSetSlotIndex != null && entry.gblSetSlotIndex <= prev.gblSetSlotIndex)
+            )
+        val keysDiffer = !entry.gblSetGroupKey.isNullOrBlank() &&
             !cur.firstOrNull()?.gblSetGroupKey.isNullOrBlank() &&
             entry.gblSetGroupKey != cur.first().gblSetGroupKey
-        val startForReset = entry.gblSetSlotIndex == 1 && cur.isNotEmpty() && cur.last().gblSetSlotIndex != null
+        val isSlotCont = prev?.gblSetSlotIndex != null &&
+            entry.gblSetSlotIndex != null &&
+            entry.gblSetSlotIndex > prev.gblSetSlotIndex
+        val startForGroup = keysDiffer && !isSlotCont
         if (cur.isNotEmpty() && (startForLen || startForGroup || startForReset)) {
             chunks.add(cur.toList())
             cur = mutableListOf(entry)
@@ -6066,22 +6077,40 @@ internal fun OverlayService.Companion.groupBattlesIntoCoachSetsAcrossDaysStatic(
     val ordered: List<BattleLogEntry> = allEntries.sortedBy { it.timestampMs }
     val chunks: MutableList<List<BattleLogEntry>> = mutableListOf()
     var cur: MutableList<BattleLogEntry> = mutableListOf()
+    val localCal = java.util.Calendar.getInstance()
     for (entry in ordered) {
         val prev = cur.lastOrNull()
-        val startForLen = cur.size >= 5
-        val startForReset = entry.gblSetSlotIndex == 1 && cur.isNotEmpty() && prev?.gblSetSlotIndex != null
+        val firstSlot = cur.firstOrNull()?.gblSetSlotIndex?.takeIf { it in 1..5 }
+        val maxLen = if (firstSlot != null) (6 - firstSlot) else 5
+        val startForLen = cur.size >= maxLen
+        val startForReset = cur.isNotEmpty() && (
+            entry.gblSetSlotIndex == 1 ||
+                prev?.gblSetSlotIndex == 5 ||
+                (entry.gblSetSlotIndex != null && prev?.gblSetSlotIndex != null && entry.gblSetSlotIndex <= prev.gblSetSlotIndex)
+            )
         val gapMs = if (prev != null) entry.timestampMs - prev.timestampMs else 0L
-        val startForGap = cur.isNotEmpty() && gapMs > 6L * 3600_000L
+        val firstDayKey = cur.firstOrNull()?.let { getDayKeyFn(it) }.orEmpty()
+        val entryDayKey = getDayKeyFn(entry)
+        val sameDayAsStart = cur.isNotEmpty() && entryDayKey == firstDayKey
+        val entryLocalHour = if (cur.isNotEmpty() && !sameDayAsStart) {
+            localCal.timeInMillis = entry.timestampMs
+            localCal.get(java.util.Calendar.HOUR_OF_DAY)
+        } else -1
+        val isMidnightContinuation = cur.isNotEmpty() && !sameDayAsStart && prev != null &&
+            entryLocalHour == 0 && gapMs >= 0L && (
+            (prev.gblSetSlotIndex != null && entry.gblSetSlotIndex != null && prev.gblSetSlotIndex < 5 && entry.gblSetSlotIndex > prev.gblSetSlotIndex && gapMs <= 2L * 3600_000L) ||
+                (prev.gblSetSlotIndex == null && entry.gblSetSlotIndex == null && gapMs <= 60L * 60_000L)
+            )
+        val startForDayBoundary = cur.isNotEmpty() && !sameDayAsStart && !isMidnightContinuation
         val keysDiffer = !entry.gblSetGroupKey.isNullOrBlank() &&
             !cur.firstOrNull()?.gblSetGroupKey.isNullOrBlank() &&
             entry.gblSetGroupKey != cur.first().gblSetGroupKey
-        val isMidnightContinuation = prev != null &&
+        val isSameDaySlotContinuation = sameDayAsStart &&
+            prev?.gblSetSlotIndex != null &&
             entry.gblSetSlotIndex != null &&
-            prev.gblSetSlotIndex != null &&
-            entry.gblSetSlotIndex > prev.gblSetSlotIndex &&
-            gapMs in 0L..(6L * 3600_000L)
-        val startForGroup = keysDiffer && !isMidnightContinuation
-        if (cur.isNotEmpty() && (startForLen || startForReset || startForGap || startForGroup)) {
+            entry.gblSetSlotIndex > prev.gblSetSlotIndex
+        val startForGroup = keysDiffer && !isMidnightContinuation && !isSameDaySlotContinuation
+        if (cur.isNotEmpty() && (startForLen || startForReset || startForDayBoundary || startForGroup)) {
             chunks.add(cur.toList())
             cur = mutableListOf(entry)
         } else {

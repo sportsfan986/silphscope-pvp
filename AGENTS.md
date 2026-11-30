@@ -1,7 +1,7 @@
 # AGENTS.md — SilphScope PvP Workspace Rules
 
 > **Repository**: `https://github.com/sportsfan986/silphscope-pvp`  
-> **Current Version**: `v9.80` (`versionCode = 1980`)  
+> **Current Version**: `v9.81` (`versionCode = 1981`)  
 > **Domains**: `silphscopepvp.com` (Web/Sim) • `dvr.silphscopepvp.com` (Cloud Vault & `/watch/:shareId`) • `api.silphscopepvp.com` (Worker API) • `dl.silphscopepvp.com` (APK)
 
 ---
@@ -66,6 +66,6 @@
 1. Bump version across all synced targets: `"C:\Program Files\Git\bin\bash.exe" scripts/bump_version.sh` (`+0.01` default for routine fixes/polish; pass the next `vX.Y0` e.g. `v7.70` whenever shipping a roadmap feature).
 2. Prepend `## vX.XX (YYYY-MM-DD) — <Summary Title>` (unbracketed `vX.XX`) + bullet highlights to [CHANGELOG.md](./CHANGELOG.md) (drives GitHub Release notes and `/v1/version/latest`).
 3. Update [src/data/roadmapData.ts](./src/data/roadmapData.ts): prepend `vX.XX` to `VERSION_EVOLUTION_HISTORY` and **remove any newly completed items from `ACTIVE_ROADMAP_ITEMS`**.
-4. Run `npm run release:check && npm run lint && npm run build` (all must exit `0`).
+4. Run `npm run release:check && npm run pages:deploy` (lints, builds Web locally, deploys directly to Cloudflare Pages `silphscopepvp.com`, and runs live smoke checks; must exit `0`).
 5. If `cloudflare/telemetry-worker/` changed, deploy Worker (`npx wrangler deploy`).
-6. Commit and push to `origin main`, then monitor `Build Android APK` (`android.yml`) and `Deploy Web Simulator to GitHub Pages` (`deploy-pages.yml`) until `silphscope-pvp-vX.XX.apk` is published.
+6. Commit and push to `origin main`, then monitor `Build Android APK` (`android.yml`) until `silphscope-pvp-vX.XX.apk` is published.

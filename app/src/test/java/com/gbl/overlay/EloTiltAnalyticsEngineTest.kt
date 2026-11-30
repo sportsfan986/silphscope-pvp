@@ -339,4 +339,71 @@ class EloTiltAnalyticsEngineTest {
         )
         assertEquals(2, favOnly.points.size)
     }
+
+    @Test
+    fun `day-aligned set grouping handles daytime gaps, partial carryover, and midnight-to-1am continuation`() {
+        val dayFmt = java.text.SimpleDateFormat("MMM d, yyyy", java.util.Locale.US)
+        fun calMs(year: Int, month: Int, day: Int, hour: Int, min: Int): Long {
+            return Calendar.getInstance().apply {
+                set(year, month, day, hour, min, 0)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+        }
+
+        // 1) Same-day >6h daytime gap + legacy null slot on Set #2 Game 1
+        val sameDayLogs = listOf(
+            makeLog("sd-1", calMs(2026, Calendar.NOVEMBER, 29, 7, 56), slot = 1, groupKey = "2026-11-29"),
+            makeLog("sd-2", calMs(2026, Calendar.NOVEMBER, 29, 8, 6), slot = 2, groupKey = "2026-11-29"),
+            makeLog("sd-3", calMs(2026, Calendar.NOVEMBER, 29, 15, 40), slot = 3, groupKey = "2026-11-29"),
+            makeLog("sd-4", calMs(2026, Calendar.NOVEMBER, 29, 15, 44), slot = 4, groupKey = "2026-11-29"),
+            makeLog("sd-5", calMs(2026, Calendar.NOVEMBER, 29, 15, 47), slot = 5, groupKey = "2026-11-29"),
+            makeLog("sd-6", calMs(2026, Calendar.NOVEMBER, 29, 15, 59), slot = null, groupKey = "2026-11-29"),
+            makeLog("sd-7", calMs(2026, Calendar.NOVEMBER, 29, 16, 1), slot = 2, groupKey = "2026-11-29"),
+            makeLog("sd-8", calMs(2026, Calendar.NOVEMBER, 29, 16, 10), slot = 3, groupKey = "2026-11-29"),
+            makeLog("sd-9", calMs(2026, Calendar.NOVEMBER, 29, 16, 14), slot = 4, groupKey = "2026-11-29"),
+            makeLog("sd-10", calMs(2026, Calendar.NOVEMBER, 29, 16, 18), slot = 5, groupKey = "2026-11-29")
+        )
+        val sameDaySets = OverlayService.groupBattlesIntoCoachSetsAcrossDaysStatic(sameDayLogs) {
+            dayFmt.format(java.util.Date(it.timestampMs))
+        }
+        assertEquals(listOf(5, 5), sameDaySets.map { it.entries.size })
+        val sameDayStrict = OverlayService.groupDayBattlesIntoCoachSetsStatic(sameDayLogs, "Nov 29, 2026")
+        assertEquals(listOf(5, 5), sameDayStrict.map { it.third.size })
+
+        // 2) Previous day 2/5 + next day remaining 3/5 (slots 3,4,5) + next day Set #2 (slots null,2,3,4,5)
+        val carryoverLogs = listOf(
+            makeLog("co-1", calMs(2026, Calendar.NOVEMBER, 23, 13, 12), slot = 1, groupKey = "2026-11-23"),
+            makeLog("co-2", calMs(2026, Calendar.NOVEMBER, 23, 18, 38), slot = 2, groupKey = "2026-11-23"),
+            makeLog("co-3", calMs(2026, Calendar.NOVEMBER, 24, 14, 2), slot = 3, groupKey = "2026-11-24"),
+            makeLog("co-4", calMs(2026, Calendar.NOVEMBER, 24, 14, 6), slot = 4, groupKey = "2026-11-24"),
+            makeLog("co-5", calMs(2026, Calendar.NOVEMBER, 24, 14, 10), slot = 5, groupKey = "2026-11-24"),
+            makeLog("co-6", calMs(2026, Calendar.NOVEMBER, 24, 17, 28), slot = null, groupKey = "2026-11-24"),
+            makeLog("co-7", calMs(2026, Calendar.NOVEMBER, 24, 17, 32), slot = 2, groupKey = "2026-11-24"),
+            makeLog("co-8", calMs(2026, Calendar.NOVEMBER, 24, 17, 38), slot = 3, groupKey = "2026-11-24"),
+            makeLog("co-9", calMs(2026, Calendar.NOVEMBER, 24, 17, 42), slot = 4, groupKey = "2026-11-24"),
+            makeLog("co-10", calMs(2026, Calendar.NOVEMBER, 24, 17, 45), slot = 5, groupKey = "2026-11-24")
+        )
+        val carryoverSets = OverlayService.groupBattlesIntoCoachSetsAcrossDaysStatic(carryoverLogs) {
+            dayFmt.format(java.util.Date(it.timestampMs))
+        }
+        assertEquals(listOf(2, 3, 5), carryoverSets.map { it.entries.size })
+        assertFalse(carryoverSets.any { it.spansMultipleDays })
+        assertEquals(1, carryoverSets[1].setNumberByDay["Nov 24, 2026"])
+        assertEquals(2, carryoverSets[2].setNumberByDay["Nov 24, 2026"])
+
+        // 3) Midnight-to-1:00 AM continuation stays linked, while 5:56 AM splits into Day 2
+        val midnightLogs = listOf(
+            makeLog("mn-1", calMs(2026, Calendar.NOVEMBER, 21, 23, 50), slot = 1, groupKey = "2026-11-21"),
+            makeLog("mn-2", calMs(2026, Calendar.NOVEMBER, 21, 23, 55), slot = 2, groupKey = "2026-11-21"),
+            makeLog("mn-3", calMs(2026, Calendar.NOVEMBER, 22, 0, 5), slot = 3, groupKey = "2026-11-21"),
+            makeLog("mn-4", calMs(2026, Calendar.NOVEMBER, 22, 0, 12), slot = 4, groupKey = "2026-11-21"),
+            makeLog("mn-5", calMs(2026, Calendar.NOVEMBER, 22, 5, 56), slot = 5, groupKey = "2026-11-22")
+        )
+        val midnightSets = OverlayService.groupBattlesIntoCoachSetsAcrossDaysStatic(midnightLogs) {
+            dayFmt.format(java.util.Date(it.timestampMs))
+        }
+        assertEquals(listOf(4, 1), midnightSets.map { it.entries.size })
+        assertTrue(midnightSets[0].spansMultipleDays)
+        assertFalse(midnightSets[1].spansMultipleDays)
+    }
 }

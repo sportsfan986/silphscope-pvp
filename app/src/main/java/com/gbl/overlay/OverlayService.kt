@@ -93,8 +93,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "9.80"
-        const val APP_VERSION_CODE = 1980
+        const val APP_VERSION = "9.81"
+        const val APP_VERSION_CODE = 1981
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -26458,11 +26458,19 @@ class OverlayService : LifecycleService() {
 
         val currentSetSlotIdx: Int? = if (::prefs.isInitialized && !isShow6CombatMode) {
             val prevCount = prefs.getInt(PREFS_KEY_GBL_BATTLES_SINCE_ELO_CHECK, 0)
-            if (prevCount in 0..4) prevCount + 1 else null
+            if (prevCount >= 5) 1 else (prevCount + 1).coerceIn(1, 5)
         } else null
+        val todayDayKey = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(nowMs))
+        val nowLocalHour = java.util.Calendar.getInstance().apply { timeInMillis = nowMs }.get(java.util.Calendar.HOUR_OF_DAY)
         val prevSetContinuationKey = if (currentSetSlotIdx != null && currentSetSlotIdx > 1) {
             existingLogs.firstOrNull()?.let { prevEntry ->
-                if ((nowMs - prevEntry.timestampMs) in 0L..(6L * 3600_000L) &&
+                val prevDayKey = prevEntry.gblSetGroupKey?.takeIf { it.isNotBlank() }
+                    ?: java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(prevEntry.timestampMs))
+                val sameDay = prevDayKey == todayDayKey
+                val isMidnightCont = !sameDay &&
+                    nowLocalHour == 0 &&
+                    (nowMs - prevEntry.timestampMs) in 0L..(2L * 3600_000L)
+                if ((sameDay || isMidnightCont) &&
                     prevEntry.gblSetSlotIndex != null &&
                     prevEntry.gblSetSlotIndex < currentSetSlotIdx &&
                     !prevEntry.gblSetGroupKey.isNullOrBlank()
@@ -26471,8 +26479,7 @@ class OverlayService : LifecycleService() {
                 } else null
             }
         } else null
-        val gblDayGroupKey: String = prevSetContinuationKey
-            ?: java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(nowMs))
+        val gblDayGroupKey: String = prevSetContinuationKey ?: todayDayKey
         val coachAuditSummary: BattleCoachAuditSummary? = if (formattedOpponents.isNotEmpty() && finalTimelineEvents.isNotEmpty()) {
             try {
                 OverlayService.computeBattleCoachAuditStatic(

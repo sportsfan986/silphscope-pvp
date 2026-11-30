@@ -837,7 +837,58 @@ try {
   assert.equal(setRep.causalRootCauses[0].tag, "SHIELD_CASCADE");
   assert.equal(setRep.causalRootCauses[0].lossCount, 3);
 
-  console.log("[PASS] All 18 TypeScript Tempo Golden Parity + Causal What-If vectors passed!");
+  // 19. Day-Aligned Set Grouping + Partial Carryover + Midnight-to-1AM Continuation Parity
+  const localTs = (y, m, d, h, min) => new Date(y, m - 1, d, h, min, 0, 0).getTime();
+  const fmtDay = (e) =>
+    new Date(e.timestampMs).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  const sameDayLogs = [
+    { id: "sd-1", timestampMs: localTs(2026, 11, 29, 7, 56), gblSetSlotIndex: 1, gblSetGroupKey: "2026-11-29" },
+    { id: "sd-2", timestampMs: localTs(2026, 11, 29, 8, 6), gblSetSlotIndex: 2, gblSetGroupKey: "2026-11-29" },
+    { id: "sd-3", timestampMs: localTs(2026, 11, 29, 15, 40), gblSetSlotIndex: 3, gblSetGroupKey: "2026-11-29" },
+    { id: "sd-4", timestampMs: localTs(2026, 11, 29, 15, 44), gblSetSlotIndex: 4, gblSetGroupKey: "2026-11-29" },
+    { id: "sd-5", timestampMs: localTs(2026, 11, 29, 15, 47), gblSetSlotIndex: 5, gblSetGroupKey: "2026-11-29" },
+    { id: "sd-6", timestampMs: localTs(2026, 11, 29, 15, 59), gblSetSlotIndex: null, gblSetGroupKey: "2026-11-29" },
+    { id: "sd-7", timestampMs: localTs(2026, 11, 29, 16, 1), gblSetSlotIndex: 2, gblSetGroupKey: "2026-11-29" },
+    { id: "sd-8", timestampMs: localTs(2026, 11, 29, 16, 10), gblSetSlotIndex: 3, gblSetGroupKey: "2026-11-29" },
+    { id: "sd-9", timestampMs: localTs(2026, 11, 29, 16, 14), gblSetSlotIndex: 4, gblSetGroupKey: "2026-11-29" },
+    { id: "sd-10", timestampMs: localTs(2026, 11, 29, 16, 18), gblSetSlotIndex: 5, gblSetGroupKey: "2026-11-29" }
+  ];
+  const sameDaySets = bq.groupBattlesIntoCoachSetsAcrossDays(sameDayLogs, fmtDay);
+  assert.deepEqual(sameDaySets.map((s) => s.entries.length), [5, 5], "Same-day >6h gap must stay 5+5");
+  const sameDayStrict = bq.groupDayBattlesIntoCoachSets(sameDayLogs, "Nov 29, 2026");
+  assert.deepEqual(sameDayStrict.map((s) => s.entries.length), [5, 5], "groupDayBattlesIntoCoachSets must stay 5+5");
+
+  const carryoverLogs = [
+    { id: "co-1", timestampMs: localTs(2026, 11, 23, 13, 12), gblSetSlotIndex: 1, gblSetGroupKey: "2026-11-23" },
+    { id: "co-2", timestampMs: localTs(2026, 11, 23, 18, 38), gblSetSlotIndex: 2, gblSetGroupKey: "2026-11-23" },
+    { id: "co-3", timestampMs: localTs(2026, 11, 24, 14, 2), gblSetSlotIndex: 3, gblSetGroupKey: "2026-11-24" },
+    { id: "co-4", timestampMs: localTs(2026, 11, 24, 14, 6), gblSetSlotIndex: 4, gblSetGroupKey: "2026-11-24" },
+    { id: "co-5", timestampMs: localTs(2026, 11, 24, 14, 10), gblSetSlotIndex: 5, gblSetGroupKey: "2026-11-24" },
+    { id: "co-6", timestampMs: localTs(2026, 11, 24, 17, 28), gblSetSlotIndex: null, gblSetGroupKey: "2026-11-24" },
+    { id: "co-7", timestampMs: localTs(2026, 11, 24, 17, 32), gblSetSlotIndex: 2, gblSetGroupKey: "2026-11-24" },
+    { id: "co-8", timestampMs: localTs(2026, 11, 24, 17, 38), gblSetSlotIndex: 3, gblSetGroupKey: "2026-11-24" },
+    { id: "co-9", timestampMs: localTs(2026, 11, 24, 17, 42), gblSetSlotIndex: 4, gblSetGroupKey: "2026-11-24" },
+    { id: "co-10", timestampMs: localTs(2026, 11, 24, 17, 45), gblSetSlotIndex: 5, gblSetGroupKey: "2026-11-24" }
+  ];
+  const carryoverSets = bq.groupBattlesIntoCoachSetsAcrossDays(carryoverLogs, fmtDay);
+  assert.deepEqual(carryoverSets.map((s) => s.entries.length), [2, 3, 5], "Partial prior-day set must leave remaining 3/5 as Day 2 Set #1");
+  assert.equal(carryoverSets.some((s) => s.spansMultipleDays), false, "Afternoon continuation must split across midnight");
+  assert.equal(carryoverSets[1].setNumberByDay["Nov 24, 2026"], 1);
+  assert.equal(carryoverSets[2].setNumberByDay["Nov 24, 2026"], 2);
+
+  const midnightLogs = [
+    { id: "mn-1", timestampMs: localTs(2026, 11, 21, 23, 50), gblSetSlotIndex: 1, gblSetGroupKey: "2026-11-21" },
+    { id: "mn-2", timestampMs: localTs(2026, 11, 21, 23, 55), gblSetSlotIndex: 2, gblSetGroupKey: "2026-11-21" },
+    { id: "mn-3", timestampMs: localTs(2026, 11, 22, 0, 5), gblSetSlotIndex: 3, gblSetGroupKey: "2026-11-21" },
+    { id: "mn-4", timestampMs: localTs(2026, 11, 22, 0, 12), gblSetSlotIndex: 4, gblSetGroupKey: "2026-11-21" },
+    { id: "mn-5", timestampMs: localTs(2026, 11, 22, 5, 56), gblSetSlotIndex: 5, gblSetGroupKey: "2026-11-22" }
+  ];
+  const midnightSets = bq.groupBattlesIntoCoachSetsAcrossDays(midnightLogs, fmtDay);
+  assert.deepEqual(midnightSets.map((s) => s.entries.length), [4, 1], "Midnight-to-1AM continues; 5:56 AM splits");
+  assert.equal(midnightSets[0].spansMultipleDays, true);
+  assert.equal(midnightSets[1].spansMultipleDays, false);
+
+  console.log("[PASS] All 19 TypeScript Tempo Golden Parity + Causal What-If vectors passed!");
 } finally {
   if (fs.existsSync(outBundle)) fs.unlinkSync(outBundle);
   if (fs.existsSync(outBqBundle)) fs.unlinkSync(outBqBundle);

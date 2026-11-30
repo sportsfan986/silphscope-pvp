@@ -1,0 +1,19 @@
+# APK download shortcuts -> dedicated dl.silphscopepvp.com subdomain
+/download https://dl.silphscopepvp.com 302
+/apk https://dl.silphscopepvp.com/direct 302
+
+# Cloud DVR Vault, Share Watch & Stripe Claim shortcuts -> dvr.silphscopepvp.com
+/vault https://dvr.silphscopepvp.com/vault 302
+/vault/* https://dvr.silphscopepvp.com/vault/:splat 302
+/replays https://dvr.silphscopepvp.com/vault 302
+/u/* https://dvr.silphscopepvp.com/u/:splat 302
+/watch/* https://dvr.silphscopepvp.com/watch/:splat 302
+/claim https://dvr.silphscopepvp.com/claim 302
+
+# Legacy API/health path safety net -> api.silphscopepvp.com
+/v1/* https://api.silphscopepvp.com/v1/:splat 307
+/health https://api.silphscopepvp.com/v1/health 302
+
+# Legacy GitHub Pages subpath prefix compatibility
+/silphscope-pvp / 301
+/silphscope-pvp/* /:splat 301

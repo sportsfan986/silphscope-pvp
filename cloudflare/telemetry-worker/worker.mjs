@@ -15156,7 +15156,7 @@ async function computeHmacSha256Hex(secret, payload) {
 }
 
 function renderDownloadLandingPage(origin, releaseInfo, apkDownloadUrl) {
-  const ver = escapeHtml(releaseInfo.versionName || 'v9.80');
+  const ver = escapeHtml(releaseInfo.versionName || 'v9.81');
   const size = escapeHtml(releaseInfo.assetSizeMb || '');
   const directHref = escapeHtml(apkDownloadUrl || '?direct=1');
   const dlWatermarkMap = buildWorkerWatermarkSvgMap();
@@ -15910,7 +15910,7 @@ self.addEventListener('fetch', (e) => {
           : 'https://api.github.com/repos/sportsfan986/silphscope-pvp/releases/latest';
         const ghHeaders = {
           Accept: 'application/vnd.github+json',
-          'User-Agent': 'SilphScope-PvP-Version-Check/9.80',
+          'User-Agent': 'SilphScope-PvP-Version-Check/9.81',
         };
         if (env.GITHUB_PUBLIC_READ_TOKEN) {
           ghHeaders.Authorization = `Bearer ${env.GITHUB_PUBLIC_READ_TOKEN}`;
@@ -15961,16 +15961,13 @@ self.addEventListener('fetch', (e) => {
           }
         } catch (_) {}
 
-        const r2Rel = await loadR2LatestReleaseManifest(env);
-        const r2MatchesPinned = !pinnedTag || (r2Rel && r2Rel.tagName.toLowerCase() === pinnedTag.toLowerCase());
-        const useR2 = Boolean(
-          r2Rel &&
-            r2MatchesPinned &&
-            (!ghPayload || (Number(r2Rel.versionCode) || 0) >= (Number(ghPayload.versionCode) || 0))
-        );
-
-        const outPayload = useR2
-          ? {
+        let outPayload = ghPayload;
+        if (!outPayload) {
+          const r2Rel = await loadR2LatestReleaseManifest(env);
+          const r2MatchesPinned =
+            !pinnedTag || (r2Rel && r2Rel.tagName.toLowerCase() === pinnedTag.toLowerCase());
+          if (r2Rel && r2MatchesPinned) {
+            outPayload = {
               ok: true,
               latestVersion: r2Rel.tagName,
               tagName: r2Rel.tagName,
@@ -15982,8 +15979,9 @@ self.addEventListener('fetch', (e) => {
               releaseNotesUrl: r2Rel.releaseNotesUrl,
               highlights: r2Rel.highlights,
               downloadUrl: 'https://dl.silphscopepvp.com/direct',
-            }
-          : ghPayload;
+            };
+          }
+        }
 
         if (!outPayload) {
           return jsonResponse(
@@ -16115,8 +16113,8 @@ self.addEventListener('fetch', (e) => {
         ? `https://github.com/sportsfan986/silphscope-pvp/releases/download/${encodeURIComponent(pinnedTag)}/silphscope-pvp-${encodeURIComponent(pinnedTag)}.apk`
         : 'https://github.com/sportsfan986/silphscope-pvp/releases/latest';
       const releaseInfo = {
-        versionName: 'v9.80',
-        releaseTitle: 'SilphScope PvP v9.80',
+        versionName: 'v9.81',
+        releaseTitle: 'SilphScope PvP v9.81',
         publishedAt: '',
         assetSizeMb: '',
       };
@@ -16160,20 +16158,20 @@ self.addEventListener('fetch', (e) => {
         }
       } catch (_) {}
 
-      const r2Rel = await loadR2LatestReleaseManifest(env);
-      const r2MatchesPinned = !pinnedTag || (r2Rel && r2Rel.tagName.toLowerCase() === pinnedTag.toLowerCase());
-      const useR2 = Boolean(
-        r2Rel &&
-          r2Rel.r2Key &&
-          r2MatchesPinned &&
-          (!ghOk || (Number(r2Rel.versionCode) || 0) >= ghVersionCode)
-      );
-      if (useR2) {
-        releaseInfo.versionName = r2Rel.tagName || `v${r2Rel.versionName}`;
-        releaseInfo.releaseTitle = r2Rel.releaseTitle || `SilphScope PvP ${releaseInfo.versionName}`;
-        if (r2Rel.publishedAt) releaseInfo.publishedAt = String(r2Rel.publishedAt).split('T')[0];
-        if (r2Rel.apkSize > 0) {
-          releaseInfo.assetSizeMb = (r2Rel.apkSize / (1024 * 1024)).toFixed(1) + ' MB';
+      let r2Rel = null;
+      let useR2 = false;
+      if (!ghOk) {
+        r2Rel = await loadR2LatestReleaseManifest(env);
+        const r2MatchesPinned =
+          !pinnedTag || (r2Rel && r2Rel.tagName.toLowerCase() === pinnedTag.toLowerCase());
+        useR2 = Boolean(r2Rel && r2Rel.r2Key && r2MatchesPinned);
+        if (useR2) {
+          releaseInfo.versionName = r2Rel.tagName || `v${r2Rel.versionName}`;
+          releaseInfo.releaseTitle = r2Rel.releaseTitle || `SilphScope PvP ${releaseInfo.versionName}`;
+          if (r2Rel.publishedAt) releaseInfo.publishedAt = String(r2Rel.publishedAt).split('T')[0];
+          if (r2Rel.apkSize > 0) {
+            releaseInfo.assetSizeMb = (r2Rel.apkSize / (1024 * 1024)).toFixed(1) + ' MB';
+          }
         }
       }
 

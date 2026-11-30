@@ -7442,12 +7442,25 @@ export function groupDayBattlesIntoCoachSets<
   let cur: T[] = [];
 
   for (const entry of ordered) {
-    const startNewForLength = cur.length >= 5;
-    const startNewForGroupKey = Boolean(
+    const prev = cur[cur.length - 1];
+    const firstSlotRaw = cur[0]?.gblSetSlotIndex;
+    const firstSlot = firstSlotRaw != null && firstSlotRaw >= 1 && firstSlotRaw <= 5 ? firstSlotRaw : null;
+    const maxLen = firstSlot != null ? 6 - firstSlot : 5;
+    const startNewForLength = cur.length >= maxLen;
+    const startNewForSlotReset =
+      cur.length > 0 &&
+      (entry.gblSetSlotIndex === 1 ||
+        prev?.gblSetSlotIndex === 5 ||
+        (entry.gblSetSlotIndex != null && prev?.gblSetSlotIndex != null && entry.gblSetSlotIndex <= prev.gblSetSlotIndex));
+    const keysDiffer = Boolean(
       entry.gblSetGroupKey && cur[0]?.gblSetGroupKey && entry.gblSetGroupKey !== cur[0].gblSetGroupKey
     );
-    const startNewForSlotReset =
-      entry.gblSetSlotIndex === 1 && cur.length > 0 && cur[cur.length - 1].gblSetSlotIndex != null;
+    const isSlotCont = Boolean(
+      prev?.gblSetSlotIndex != null &&
+        entry.gblSetSlotIndex != null &&
+        entry.gblSetSlotIndex > prev.gblSetSlotIndex
+    );
+    const startNewForGroupKey = keysDiffer && !isSlotCont;
 
     if (cur.length > 0 && (startNewForLength || startNewForGroupKey || startNewForSlotReset)) {
       chunks.push(cur);
@@ -7490,25 +7503,50 @@ export function groupBattlesIntoCoachSetsAcrossDays<
 
   for (const entry of ordered) {
     const prev = cur[cur.length - 1];
-    const startNewForLength = cur.length >= 5;
+    const firstSlotRaw = cur[0]?.gblSetSlotIndex;
+    const firstSlot = firstSlotRaw != null && firstSlotRaw >= 1 && firstSlotRaw <= 5 ? firstSlotRaw : null;
+    const maxLen = firstSlot != null ? 6 - firstSlot : 5;
+    const startNewForLength = cur.length >= maxLen;
     const startNewForSlotReset =
-      entry.gblSetSlotIndex === 1 && cur.length > 0 && prev?.gblSetSlotIndex != null;
+      cur.length > 0 &&
+      (entry.gblSetSlotIndex === 1 ||
+        prev?.gblSetSlotIndex === 5 ||
+        (entry.gblSetSlotIndex != null && prev?.gblSetSlotIndex != null && entry.gblSetSlotIndex <= prev.gblSetSlotIndex));
     const gapMs = prev ? entry.timestampMs - prev.timestampMs : 0;
-    const startNewForGap = cur.length > 0 && gapMs > 6 * 3600 * 1000;
+    const firstDayKey = cur[0] ? getDayKeyFn(cur[0]) : '';
+    const entryDayKey = getDayKeyFn(entry);
+    const sameDayAsStart = cur.length > 0 && entryDayKey === firstDayKey;
+    const entryLocalHour =
+      cur.length > 0 && !sameDayAsStart ? new Date(entry.timestampMs).getHours() : -1;
+    const isMidnightContinuation = Boolean(
+      cur.length > 0 &&
+        !sameDayAsStart &&
+        prev &&
+        entryLocalHour === 0 &&
+        gapMs >= 0 &&
+        ((prev.gblSetSlotIndex != null &&
+          entry.gblSetSlotIndex != null &&
+          prev.gblSetSlotIndex < 5 &&
+          entry.gblSetSlotIndex > prev.gblSetSlotIndex &&
+          gapMs <= 2 * 3600 * 1000) ||
+          (prev.gblSetSlotIndex == null && entry.gblSetSlotIndex == null && gapMs <= 60 * 60 * 1000))
+    );
+    const startNewForDayBoundary = cur.length > 0 && !sameDayAsStart && !isMidnightContinuation;
     const keysDiffer = Boolean(
       entry.gblSetGroupKey && cur[0]?.gblSetGroupKey && entry.gblSetGroupKey !== cur[0].gblSetGroupKey
     );
-    const isMidnightContinuation = Boolean(
-      prev &&
+    const isSameDaySlotContinuation = Boolean(
+      sameDayAsStart &&
+        prev?.gblSetSlotIndex != null &&
         entry.gblSetSlotIndex != null &&
-        prev.gblSetSlotIndex != null &&
-        entry.gblSetSlotIndex > prev.gblSetSlotIndex &&
-        gapMs >= 0 &&
-        gapMs <= 6 * 3600 * 1000
+        entry.gblSetSlotIndex > prev.gblSetSlotIndex
     );
-    const startNewForGroupKey = keysDiffer && !isMidnightContinuation;
+    const startNewForGroupKey = keysDiffer && !isMidnightContinuation && !isSameDaySlotContinuation;
 
-    if (cur.length > 0 && (startNewForLength || startNewForSlotReset || startNewForGap || startNewForGroupKey)) {
+    if (
+      cur.length > 0 &&
+      (startNewForLength || startNewForSlotReset || startNewForDayBoundary || startNewForGroupKey)
+    ) {
       chunks.push(cur);
       cur = [entry];
     } else {

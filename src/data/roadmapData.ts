@@ -23,9 +23,22 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v9.81',
+    codename: 'Day-Aligned GBL Set Grouping, Partial-Set Carryover & Slot-1 Wrap Fix',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Aligns Battle Log Set Audits and ELO & Tilt set buckets to each local calendar day without splitting daytime breaks, restricts cross-midnight set linking to active 12:00–1:00 AM continuations, caps partial prior-day carryover sets to remaining battles, and wraps Battle #1 of Sets #2–#5 cleanly to slot 1.',
+    icon: '📅',
+    accentColor: '#38BDF8',
+    highlights: [
+      'Day-Aligned Set Grouping & Partial Carryover (TeamAndMetaEngine.kt, battleQuality.ts): Removes same-day >6h gap splits, limits cross-midnight linking to 00:00–00:59 continuations, caps carryover sets via 6 - firstSlot, and splits after slot 5 or slot <= prevSlot.',
+      'Slot-1 Wrap-Around & Midnight Key Fix (OverlayService.kt): Wraps prevCount >= 5 to gblSetSlotIndex = 1 for Battle #1 of Sets #2–#5 and limits cross-day gblSetGroupKey inheritance to midnight–1:00 AM.',
+      'Kotlin & TypeScript Parity Tests (EloTiltAnalyticsEngineTest.kt, run-tempo-parity-tests.mjs): Verifies daytime gap preservation, 2/5 -> 3/5 partial carryover, and midnight-to-1AM vs. 5:56 AM splits across 19/19 parity vectors.'
+    ]
+  },
+  {
     version: 'v9.80',
     codename: 'Visual Dual-Form Identification (2D Type Badges + Shadow-Safe 3D Form Classifier)',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Ships the full two-layer Visual Dual-Form Identification engine: a plate-anchored Frame-1/Frame-2 2D Type-Badge scanner for distinct-type forms (Necrozma, Zacian/Zamazenta, Urshifu, Galarian Birds, Hoopa, Megas, and Player Untracked Teams) paired with a Shadow-masked 12-float 3D Same-Type Classifier for Kyurem, Giratina/Dialga/Palkia, Genies, Zygarde, Deoxys, and Armored/Shadow Mewtwo under 5-tier FormResolver lock precedence and automated DVR weight calibration.',
     icon: '🔀',
