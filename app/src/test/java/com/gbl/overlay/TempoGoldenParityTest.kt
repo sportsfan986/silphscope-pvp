@@ -930,14 +930,38 @@ class TempoGoldenParityTest {
         assertEquals(4, auditD4?.searchDepthUsed)
         assertTrue((auditD4?.swapReaction?.events?.firstOrNull()?.extraFastMoves ?: -1) >= 0)
 
+        val cleanWinEntry = BattleLogEntry(
+            id = "clean_win_agg",
+            league = "MASTER LEAGUE",
+            result = "WIN",
+            userPokemon = listOf("Palkia-Origin", "Dialga-Origin", "Ho-Oh"),
+            opponents = listOf("Landorus-Therian", "Kyogre", "Zacian"),
+            coachAudit = OverlayService.BattleCoachAuditSummary(
+                schemaVer = 11,
+                searchDepthUsed = 4,
+                moveTiming = OverlayService.MoveTimingAuditSummary(
+                    grade = "S",
+                    optimalOrTacticalPct = 100,
+                    optimalCount = 5,
+                    tacticalOverrideCount = 0,
+                    avoidableTurnsLeaked = 0,
+                    eligibleCount = 5,
+                    freeTurnsDenied = 2
+                ),
+                winProbCurve = listOf(
+                    OverlayService.WinProbPoint(tSec = 0.0, wFog = 0.55, wHind = 0.55),
+                    OverlayService.WinProbPoint(tSec = 80.0, wFog = 0.96, wHind = 0.96)
+                )
+            )
+        )
         val aggSummary = OverlayService.computeAggregateCoachMetricsStatic(
             listOf(
-                mkSynthSetEntry(99, false),
+                cleanWinEntry,
                 BattleLogEntry(id = "d4_loss", league = "MASTER LEAGUE", result = "LOSS", coachAudit = auditD4)
             )
         )
         assertEquals(2, aggSummary.auditedBattles)
-        assertTrue(aggSummary.avgCoachScore >= 60)
+        assertTrue(aggSummary.avgCoachScore >= 70)
         assertTrue(aggSummary.swapPill.startsWith("⚡ "))
     }
 }
