@@ -2,6 +2,14 @@
 
 ---
 
+## v9.91 (2026-11-30) — GBL Rank 1–20 Season Ramp Tracker & Pre-Battle Card Requirements
+
+- **1:1 GBL Rank 1–20 Progression Engines (`GblRankRampEngine.kt`, `src/data/gblRankRamp.ts`)**: Models all 19 canonical rank transitions (`1→2` through `19→20`) with strict set-boundary promotion and zero win overflow across seasons, an `R18→19: 20W / 25W` special-season toggle, automatic new-season reset to Rank 1, and automatic Rank 20 / ELO unlock transition.
+- **Minimal 1-Line Pre-Battle Card Strip, Live Idle Pill, Lobby OCR & Zero-IME Dual Keypad (`overlay.html`, `OverlayService.kt`)**: Prints a 1-line live requirement strip (`🏅 R12 → R13 · 4/6 Wins · Need 2W`) inside `#sky-prebattle-lead-card` (100% free across all tiers, even after the Free 5/day Common Leads quota), upgrades the idle HUD `<R20` pill to live rank progress (`🏅 R12 · 4/6W`), syncs `RANK 1–20` via 2-frame GBL Lobby ML Kit OCR, and adds a `🎯 ELO (R20+) | 🏅 Rank 1–19` mode switcher in the overlay keypad.
+- **Cloud Vault Sync & `📈 ELO & Tilt` Rank 1–20 Roadmap Card (`GitHubCloudSync.kt`, `d1VaultSync.ts`, `EloTiltDashboard.tsx`, `MainActivity.kt`, `App.tsx`)**: Syncs `S:gbl_rank_ramp_state_v1` bidirectionally via Cloudflare D1 Vault with last-write-wins merge and displays an interactive Rank 1–20 roadmap card (`R -/+`, `Prog -/+`, `20W/25W`, milestone badges) inside the ELO & Tilt dashboard while `< R20`.
+
+---
+
 ## v9.90 (2026-11-30) — Coach Grading v10, Post-Set Loss Breakdowns, Swap Reaction Telemetry & BYOK AI Deep-Dive
 
 - **Coach Audit v10 Engine & Normalized Per-Battle Scoring (`TeamAndMetaEngine.kt`, `battleQuality.ts`, `TempoTurnSimEngine.kt`, `tempoTurnSimEngine.ts`, `OverlayService.kt`)**: Fixes `isSlotProvenAliveAfter` false KO liveness (eliminating false KO blunders when `hpAfterPct == 0` precedes `FAINT`), smooths deterministic rollout leaf probabilities with a continuous logistic margin curve, hydrates energy across events, adds opp-charged threat guards for `FARM_DOWN`/`FARM_2_FAST`, flags `0–3T` throws into voluntary opponent swap-ins (`caughtThrowCount`) and resisted/overkill throws (`wastedMoveCount`), and replaces the unnormalized 5-game deduction sum with base-92 per-battle normalized grading (`25–100`, capped `+10`/battle rewards, `S ≥ 91`).

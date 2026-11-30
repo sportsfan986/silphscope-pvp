@@ -455,6 +455,7 @@ private val SYNCABLE_STRING_PREF_KEYS: List<String> = listOf(
     OverlayService.PREFS_KEY_SHIELD_CARD_DAMAGE_MODE,
     OverlayService.PREFS_KEY_LEAK_GRAPH_PLACEMENT,
     OverlayService.PREFS_KEY_FREE_DAILY_SPOTLIGHT_MAP,
+    OverlayService.PREFS_KEY_GBL_RANK_RAMP_STATE_JSON,
     "opp_count_mode",
     "app_combat_mode"
 )
@@ -618,6 +619,13 @@ internal fun OverlayService.Companion.applySyncedSettingsMapStatic(
                     editor.putString(key, OverlayService.normalizeShieldCardDamageModeStatic(rawVal))
                 } else if (key == OverlayService.PREFS_KEY_LEAK_GRAPH_PLACEMENT) {
                     editor.putString(key, OverlayService.normalizeLeakGraphPlacementStatic(rawVal))
+                } else if (key == OverlayService.PREFS_KEY_GBL_RANK_RAMP_STATE_JSON) {
+                    val syncGson = Gson()
+                    val pulledAnchor = GblRankRampEngine.parseAnchorJson(rawVal, syncGson)
+                    val localAnchor = GblRankRampEngine.loadAnchor(prefs, syncGson)
+                    if (pulledAnchor != null && (localAnchor == null || pulledAnchor.updatedAt >= localAnchor.updatedAt)) {
+                        editor.putString(key, syncGson.toJson(pulledAnchor))
+                    }
                 } else {
                     editor.putString(key, rawVal)
                 }

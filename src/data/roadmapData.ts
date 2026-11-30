@@ -23,9 +23,22 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v9.91',
+    codename: 'GBL Rank 1–20 Season Ramp Tracker & Pre-Battle Card Requirements',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Tracks GO Battle League progression from Rank 1 to Rank 20 with strict set-completion and zero-win-overflow rules, printing a compact 1-line rank-up requirement strip inside the Pre-Battle Card, upgrading the idle <R20 pill to live rank progress, syncing Rank 1–20 via GBL Lobby OCR and Cloud Vault, and adding an interactive Rank 1–20 roadmap card in ELO & Tilt while unranked.',
+    icon: '🏅',
+    accentColor: '#38BDF8',
+    highlights: [
+      'Pure 1:1 Rank 1–20 Progression Engines (GblRankRampEngine.kt, gblRankRamp.ts): Canonical 19-step requirements with strict set-boundary promotion, no win carry-over, R18→19 20W/25W toggle, automatic new-season reset, and instant ELO-unlock transition.',
+      'Pre-Battle Card 1-Line Strip, Live Idle Chip, Lobby OCR & Dual Keypad (overlay.html, OverlayService.kt): Prints live progress & needed wins/battles right below the Pre-Battle Card header (100% free), syncs Rank via ML Kit Lobby OCR, and adds a 🎯 ELO / 🏅 Rank 1–19 switcher to the zero-IME keypad.',
+      'Cloud Vault Sync & ELO/Tilt Roadmap Card (GitHubCloudSync.kt, d1VaultSync.ts, EloTiltDashboard.tsx, MainActivity.kt): Bidirectionally syncs Rank anchor state across devices and surfaces a themed Rank 1–20 progress card with milestone badges and quick manual steppers while < R20.'
+    ]
+  },
+  {
     version: 'v9.90',
     codename: 'Coach Grading v10, Post-Set Loss Breakdowns, Swap Reaction & BYOK AI Deep-Dive',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Overhauls Post-Battle & Set Coach grading (schema v10) with KO liveness fixes, smooth logistic terminal win-probability curves, base-92 per-battle normalized scoring with capped clutch rewards, informational Swap Reaction tracking, 0–3T Caught-Throw & Resisted/Overkill flags, on-device winnability-ranked Loss Breakdowns, and an optional BYOK Gemini 2.5 Flash AI Deep-Dive across Android, Web, and /watch/set Reels.',
     icon: '🎓',

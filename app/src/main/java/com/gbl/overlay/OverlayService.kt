@@ -93,8 +93,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "9.90"
-        const val APP_VERSION_CODE = 1990
+        const val APP_VERSION = "9.91"
+        const val APP_VERSION_CODE = 1991
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -315,6 +315,7 @@ class OverlayService : LifecycleService() {
         const val PREFS_KEY_GBL_SET_ELO_PROMPT_PENDING = "gbl_set_elo_prompt_pending_v745"
         const val PREFS_KEY_GBL_PROMPT_ACKED_AT_FIVE = "gbl_prompt_acked_at_five_v745"
         const val PREFS_KEY_GBL_LAST_ELO_CONFIRMED_MS = "gbl_last_elo_confirmed_ms_v745"
+        const val PREFS_KEY_GBL_RANK_RAMP_STATE_JSON = "gbl_rank_ramp_state_v1"
         const val PREFS_KEY_AUTO_TEAM_SCAN_ENABLED = "gbl_auto_team_scan_enabled_v760"
         const val PREFS_KEY_V761_MULTI_META_MIGRATED = "gbl_v761_multi_meta_migrated_v1"
         const val PREFS_KEY_V773_MEGA_STD_MIGRATED = "gbl_v773_mega_std_merged_v1"
@@ -1236,6 +1237,48 @@ class OverlayService : LifecycleService() {
             }
             editor.apply()
             return clean
+        }
+
+        internal data class ResolvedGblSeasonWindow(
+            val id: String,
+            val name: String,
+            val startMs: Long,
+            val endMs: Long
+        )
+
+        internal fun resolveCurrentGblSeasonStatic(prefs: SharedPreferences?): ResolvedGblSeasonWindow {
+            val nowMs = System.currentTimeMillis()
+            val raw = prefs?.getString(PREFS_KEY_GBL_SEASONS_JSON, null)
+            val seasons = ArrayList<ResolvedGblSeasonWindow>()
+            if (!raw.isNullOrBlank()) {
+                try {
+                    val arr = com.google.gson.JsonParser.parseString(raw).asJsonArray
+                    for (el in arr) {
+                        val obj = el.asJsonObject
+                        val id = obj.get("id")?.takeIf { !it.isJsonNull }?.asString?.trim().orEmpty()
+                        val name = obj.get("name")?.takeIf { !it.isJsonNull }?.asString?.trim().orEmpty()
+                        val startMs = obj.get("startMs")?.takeIf { !it.isJsonNull }?.asLong ?: 0L
+                        val endMs = obj.get("endMs")?.takeIf { !it.isJsonNull }?.asLong ?: 0L
+                        if (id.isNotEmpty() && startMs > 0L) {
+                            seasons.add(
+                                ResolvedGblSeasonWindow(
+                                    id = id,
+                                    name = name.ifEmpty { "Current Season" },
+                                    startMs = startMs,
+                                    endMs = if (endMs > startMs) endMs else (startMs + 90L * 86_400_000L)
+                                )
+                            )
+                        }
+                    }
+                } catch (_: Exception) {}
+            }
+            if (seasons.isEmpty()) {
+                seasons.add(ResolvedGblSeasonWindow("season-23-summer-2026", "Previous GBL Season", 1780308000000L, 1788861600000L))
+                seasons.add(ResolvedGblSeasonWindow("season-24-twilight-trails", "Twilight Trails", 1788861600000L, 1796119200000L))
+            }
+            seasons.sortBy { it.startMs }
+            val active = seasons.lastOrNull { nowMs in it.startMs..it.endMs } ?: seasons.last()
+            return active
         }
         const val DEFAULT_AUTO_UPLOAD_AI_LOGS = true
         const val CLOUDFLARE_TELEMETRY_WORKER_URL = "https://api.silphscopepvp.com"
@@ -4838,6 +4881,12 @@ class OverlayService : LifecycleService() {
     internal var idleEloLastOcrAttemptMs: Long = 0L
     internal var pendingIdleLobbyElo: Int? = null
     internal var pendingIdleLobbyEloAtMs: Long = 0L
+    @Volatile internal var pendingIdleLobbyRank: Int? = null
+    @Volatile internal var pendingIdleLobbyRankAtMs: Long = 0L
+    internal var lastIdleRankToastMs: Long = 0L
+    internal var cachedRankRampSig: String = ""
+    internal var cachedRankRampStatus: GblRankRampStatusKt? = null
+    internal var cachedRankRampHudMap: Map<String, Any?>? = null
     internal var lastIdleSameEloVerifiedAtMs: Long = 0L
     internal var lastAutoCapturedEloToastMs: Long = 0L
     internal var lastIdleEloScreenSig: Long = Long.MIN_VALUE
@@ -10645,68 +10694,12 @@ class OverlayService : LifecycleService() {
             }
 
             val titleTv = TextView(this).apply {
-                text = "🎯 Set Current GBL ELO"
+                text = "🎯 GBL Rank 1–19 / ELO (R20+)"
                 setTextColor(Color.parseColor("#5EEAD4"))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
                 setTypeface(typeface, Typeface.BOLD)
             }
             card.addView(titleTv)
-
-            val subTv = TextView(this).apply {
-                text = "Tap digits (300–3,800) or adjust with ± steppers. Applied to upcoming battles."
-                setTextColor(Color.parseColor("#94A3B8"))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-                setPadding(0, (4 * density).toInt(), 0, (8 * density).toInt())
-            }
-            card.addView(subTv)
-
-            val readoutTv = TextView(this).apply {
-                gravity = Gravity.CENTER
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
-                setTypeface(typeface, Typeface.BOLD)
-                val inPadV = (8 * density).toInt()
-                val inPadH = (12 * density).toInt()
-                setPadding(inPadH, inPadV, inPadH, inPadV)
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = 9f * density
-                    setColor(Color.parseColor("#1E293B"))
-                    setStroke((1.2f * density).toInt().coerceAtLeast(1), Color.parseColor("#334155"))
-                }
-            }
-            card.addView(
-                readoutTv,
-                LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                )
-            )
-
-            val hintTv = TextView(this).apply {
-                visibility = View.GONE
-                setTextColor(Color.parseColor("#FCA5A5"))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-                setTypeface(typeface, Typeface.BOLD)
-                gravity = Gravity.CENTER
-                setPadding(0, (4 * density).toInt(), 0, 0)
-            }
-            card.addView(hintTv)
-
-            fun refreshDisplay() {
-                hintTv.visibility = View.GONE
-                val nVal = rawDigits.toIntOrNull()
-                if (rawDigits.isEmpty()) {
-                    readoutTv.text = "Enter ELO or < R20"
-                    readoutTv.setTextColor(Color.parseColor("#64748B"))
-                } else if (nVal != null && rawDigits.length == 4 && nVal in 300..3800) {
-                    readoutTv.text = String.format(java.util.Locale.US, "%,d", nVal)
-                    readoutTv.setTextColor(Color.parseColor("#FDE047"))
-                } else {
-                    readoutTv.text = rawDigits
-                    readoutTv.setTextColor(Color.parseColor("#FDE047"))
-                }
-            }
-            refreshDisplay()
 
             fun makeActionBtn(label: String, textHex: String, fillHex: String, strokeHex: String, textSp: Float = 11.5f, vPadDp: Float = 8f): TextView {
                 return TextView(this).apply {
@@ -10726,6 +10719,82 @@ class OverlayService : LifecycleService() {
                     }
                 }
             }
+
+            // Dual-mode switcher: ELO (R20+) vs Rank 1-19
+            var isRankMode = curElo == null
+            val tabRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, (6 * density).toInt(), 0, (6 * density).toInt())
+            }
+            val eloTabBtn = makeActionBtn("🎯 ELO (R20+)", "#F8FAFC", "#0284C7", "#38BDF8", textSp = 11.5f, vPadDp = 6f)
+            val rankTabBtn = makeActionBtn("🏅 Rank 1–19", "#94A3B8", "#1E293B", "#334155", textSp = 11.5f, vPadDp = 6f)
+            val tabGap = (6 * density).toInt()
+            tabRow.addView(eloTabBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = tabGap })
+            tabRow.addView(rankTabBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            card.addView(tabRow)
+
+            // -------------------------
+            // PANEL A: ELO (R20+)
+            // -------------------------
+            val eloPanel = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+            }
+
+            val subTv = TextView(this).apply {
+                text = "Tap digits (300–3,800) or adjust with ± steppers. Applied to upcoming battles."
+                setTextColor(Color.parseColor("#94A3B8"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                setPadding(0, (2 * density).toInt(), 0, (6 * density).toInt())
+            }
+            eloPanel.addView(subTv)
+
+            val readoutTv = TextView(this).apply {
+                gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
+                setTypeface(typeface, Typeface.BOLD)
+                val inPadV = (8 * density).toInt()
+                val inPadH = (12 * density).toInt()
+                setPadding(inPadH, inPadV, inPadH, inPadV)
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = 9f * density
+                    setColor(Color.parseColor("#1E293B"))
+                    setStroke((1.2f * density).toInt().coerceAtLeast(1), Color.parseColor("#334155"))
+                }
+            }
+            eloPanel.addView(
+                readoutTv,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            )
+
+            val hintTv = TextView(this).apply {
+                visibility = View.GONE
+                setTextColor(Color.parseColor("#FCA5A5"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                setTypeface(typeface, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                setPadding(0, (4 * density).toInt(), 0, 0)
+            }
+            eloPanel.addView(hintTv)
+
+            fun refreshDisplay() {
+                hintTv.visibility = View.GONE
+                val nVal = rawDigits.toIntOrNull()
+                if (rawDigits.isEmpty()) {
+                    readoutTv.text = "Enter ELO or switch to Rank 1–19"
+                    readoutTv.setTextColor(Color.parseColor("#64748B"))
+                } else if (nVal != null && rawDigits.length == 4 && nVal in 300..3800) {
+                    readoutTv.text = String.format(java.util.Locale.US, "%,d", nVal)
+                    readoutTv.setTextColor(Color.parseColor("#FDE047"))
+                } else {
+                    readoutTv.text = rawDigits
+                    readoutTv.setTextColor(Color.parseColor("#FDE047"))
+                }
+            }
+            refreshDisplay()
 
             // Quick-delta steppers row (-30, -15, -5, +5, +15, +30)
             val deltaRow = LinearLayout(this).apply {
@@ -10758,7 +10827,7 @@ class OverlayService : LifecycleService() {
                 }
                 deltaRow.addView(btn, lp)
             }
-            card.addView(deltaRow)
+            eloPanel.addView(deltaRow)
 
             // 3x4 Zero-IME Touch Numeric Keypad
             val keypadRows = listOf(
@@ -10812,13 +10881,13 @@ class OverlayService : LifecycleService() {
                     }
                     rowLayout.addView(keyBtn, lp)
                 }
-                card.addView(rowLayout)
+                eloPanel.addView(rowLayout)
             }
 
             val btnRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.END
-                setPadding(0, (6 * density).toInt(), 0, 0)
+                setPadding(0, (4 * density).toInt(), 0, 0)
             }
 
             val cancelBtn = makeActionBtn("Cancel", "#CBD5E1", "#1E293B", "#475569").apply {
@@ -10833,6 +10902,7 @@ class OverlayService : LifecycleService() {
                             .putBoolean(PREFS_KEY_GBL_ELO_UNRANKED_MUTE, true)
                             .putBoolean(PREFS_KEY_GBL_SET_ELO_PROMPT_PENDING, false)
                             .apply()
+                        cachedRankRampSig = ""
                         val activeLg = currentPreset?.league ?: "GREAT LEAGUE"
                         refreshCrowdEloMetaCacheAsync(prefs, activeLg, null, forceRefresh = true)
                         lifecycleScope.launch(Dispatchers.IO) {
@@ -10841,17 +10911,17 @@ class OverlayService : LifecycleService() {
                             } catch (_: Exception) {}
                         }
                     }
-                    lastEloLockBannerText = "🎯 Unranked (< R20) — 5-battle prompts paused"
+                    lastEloLockBannerText = "🎯 Unranked (< R20) — Rank Tracker active"
                     lastEloLockBannerUntilMs = System.currentTimeMillis() + 3500L
                     recalculateAndPushBattleData()
-                    showBattleToast("🎯 Set Unranked (< R20) — prompts paused until ELO set")
+                    showBattleToast("🎯 Switched to Rank 1–19 Tracker (< R20)")
                 }
             }
             val saveBtn = makeActionBtn("💾 Save", "#042F2E", "#2DD4BF", "#5EEAD4").apply {
                 setOnClickListener {
                     val parsed = sanitizeUserEloStatic(rawDigits)
                     if (parsed == null) {
-                        hintTv.text = "Enter an ELO between 300 and 3,800 (or tap < R20)"
+                        hintTv.text = "Enter an ELO between 300 and 3,800 (or use Rank 1–19)"
                         hintTv.visibility = View.VISIBLE
                         return@setOnClickListener
                     }
@@ -10864,7 +10934,188 @@ class OverlayService : LifecycleService() {
             btnRow.addView(cancelBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = marginR })
             btnRow.addView(unrankedBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = marginR })
             btnRow.addView(saveBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-            card.addView(btnRow)
+            eloPanel.addView(btnRow)
+            card.addView(eloPanel)
+
+            // -------------------------
+            // PANEL B: RANK 1-19 RAMP
+            // -------------------------
+            val curRankStatus = if (::prefs.isInitialized) {
+                computeCurrentRankStatusSnapshot(forceRefresh = true)
+            } else null
+            var editRank = (curRankStatus?.currentRank ?: 1).coerceIn(1, 19)
+            var editProg = curRankStatus?.progress ?: 0
+            var editSetB = curRankStatus?.setBattles ?: (if (::prefs.isInitialized) prefs.getInt(PREFS_KEY_GBL_BATTLES_SINCE_ELO_CHECK, 0) else 0).coerceIn(0, 4)
+            var editR19Target = curRankStatus?.rank19WinsTarget ?: 20
+
+            val rankPanel = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+            }
+            val rankReadoutTv = TextView(this).apply {
+                gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f)
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(Color.parseColor("#E0F2FE"))
+                val inPadV = (8 * density).toInt()
+                val inPadH = (10 * density).toInt()
+                setPadding(inPadH, inPadV, inPadH, inPadV)
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = 9f * density
+                    setColor(Color.parseColor("#1E293B"))
+                    setStroke((1.2f * density).toInt().coerceAtLeast(1), Color.parseColor("#38BDF8"))
+                }
+            }
+            rankPanel.addView(rankReadoutTv)
+
+            val rankReqTv = TextView(this).apply {
+                gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(Color.parseColor("#93C5FD"))
+                setPadding(0, (6 * density).toInt(), 0, (8 * density).toInt())
+            }
+            rankPanel.addView(rankReqTv)
+
+            val rBtnRankMinus = makeActionBtn("Rank -", "#F8FAFC", "#1E293B", "#475569", 12f, 8f)
+            val rBtnRankPlus = makeActionBtn("Rank +", "#F8FAFC", "#1E293B", "#475569", 12f, 8f)
+            val rBtnProgMinus = makeActionBtn("Prog -", "#FDE68A", "#1E293B", "#475569", 12f, 8f)
+            val rBtnProgPlus = makeActionBtn("Prog +", "#86EFAC", "#064E3B", "#10B981", 12f, 8f)
+            val rBtnSetCycle = makeActionBtn("Set: 0/5", "#BAE6FD", "#0F172A", "#38BDF8", 11.5f, 7f)
+            val rBtnR19Toggle = makeActionBtn("R18→19: 20W", "#FDE68A", "#1E293B", "#F59E0B", 11.5f, 7f)
+
+            fun refreshRankPanel() {
+                val req = GblRankRampEngine.getRequirementForRank(editRank, editR19Target)
+                val tgt = req?.target ?: 5
+                editProg = editProg.coerceIn(0, tgt)
+                val kindLbl = if (req?.kind == GblRankRampEngine.KIND_PLAY_BATTLES) "Battles Played" else "Wins"
+                val rem = (tgt - editProg).coerceAtLeast(0)
+                val badgeTxt = req?.milestoneBadge?.takeIf { it.isNotEmpty() }?.let { " · 🎁 $it" } ?: ""
+                rankReadoutTv.text = "🏅 Rank $editRank → Rank ${editRank + 1} ($editProg/$tgt $kindLbl)"
+                rankReqTv.text = if (rem == 0) {
+                    "Requirement met! Finish Set ($editSetB/5) to promote$badgeTxt"
+                } else {
+                    "Need $rem more ${if (req?.kind == GblRankRampEngine.KIND_PLAY_BATTLES) "battle(s)" else "win(s)"} · Set $editSetB/5$badgeTxt"
+                }
+                rBtnSetCycle.text = "Set Slot: $editSetB/5"
+                rBtnR19Toggle.text = if (editR19Target == 25) "R18→19: 25W (Spc)" else "R18→19: 20W (Std)"
+            }
+            refreshRankPanel()
+
+            rBtnRankMinus.setOnClickListener {
+                if (editRank > 1) { editRank -= 1; editProg = 0; editSetB = 0; refreshRankPanel() }
+            }
+            rBtnRankPlus.setOnClickListener {
+                if (editRank < 19) { editRank += 1; editProg = 0; editSetB = 0; refreshRankPanel() }
+            }
+            rBtnProgMinus.setOnClickListener {
+                if (editProg > 0) { editProg -= 1; refreshRankPanel() }
+            }
+            rBtnProgPlus.setOnClickListener {
+                val tgt = GblRankRampEngine.getRequirementForRank(editRank, editR19Target)?.target ?: 5
+                if (editProg < tgt) { editProg += 1; refreshRankPanel() }
+            }
+            rBtnSetCycle.setOnClickListener {
+                editSetB = (editSetB + 1) % 5
+                refreshRankPanel()
+            }
+            rBtnR19Toggle.setOnClickListener {
+                editR19Target = if (editR19Target == 25) 20 else 25
+                refreshRankPanel()
+            }
+
+            val rankCtrlRow1 = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, 0, 0, keyGap)
+            }
+            rankCtrlRow1.addView(rBtnRankMinus, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = keyGap })
+            rankCtrlRow1.addView(rBtnRankPlus, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            rankPanel.addView(rankCtrlRow1)
+
+            val rankCtrlRow2 = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, 0, 0, keyGap)
+            }
+            rankCtrlRow2.addView(rBtnProgMinus, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = keyGap })
+            rankCtrlRow2.addView(rBtnProgPlus, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            rankPanel.addView(rankCtrlRow2)
+
+            val rankCtrlRow3 = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, 0, 0, (8 * density).toInt())
+            }
+            rankCtrlRow3.addView(rBtnSetCycle, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = keyGap })
+            rankCtrlRow3.addView(rBtnR19Toggle, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.2f))
+            rankPanel.addView(rankCtrlRow3)
+
+            val rankActionRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.END
+            }
+            val rankCancelBtn = makeActionBtn("Cancel", "#CBD5E1", "#1E293B", "#475569").apply {
+                setOnClickListener { dismissOverlayEloTypeDialog() }
+            }
+            val rankSaveBtn = makeActionBtn("💾 Save Rank", "#042F2E", "#2DD4BF", "#5EEAD4").apply {
+                setOnClickListener {
+                    dismissOverlayEloTypeDialog()
+                    if (::prefs.isInitialized) {
+                        val nowTs = System.currentTimeMillis()
+                        val season = resolveCurrentGblSeasonStatic(prefs)
+                        setCurrentUserEloStatic(prefs, null)
+                        prefs.edit()
+                            .putBoolean(PREFS_KEY_GBL_ELO_UNRANKED_MUTE, true)
+                            .putBoolean(PREFS_KEY_GBL_SET_ELO_PROMPT_PENDING, false)
+                            .putInt(PREFS_KEY_GBL_BATTLES_SINCE_ELO_CHECK, editSetB)
+                            .apply()
+                        GblRankRampEngine.saveAnchor(
+                            prefs = prefs,
+                            gson = gson,
+                            anchor = GblRankRampAnchorKt(
+                                seasonId = season.id,
+                                seasonStartMs = season.startMs,
+                                anchorRank = editRank,
+                                anchorProgress = editProg,
+                                anchorSetBattles = editSetB,
+                                anchorTimeMs = nowTs,
+                                anchorSource = "MANUAL",
+                                rank19WinsTarget = editR19Target,
+                                updatedAt = nowTs
+                            ),
+                            touchSettingsTimestamp = true
+                        )
+                        cachedRankRampSig = ""
+                        val activeLg = currentPreset?.league ?: "GREAT LEAGUE"
+                        refreshCrowdEloMetaCacheAsync(prefs, activeLg, null, forceRefresh = true)
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            try { OverlayService.syncWithCloudflareVaultBlocking(prefs, gson) } catch (_: Exception) {}
+                        }
+                        recalculateAndPushBattleData()
+                        showBattleToast("🏅 Saved Rank $editRank ($editProg/${GblRankRampEngine.getRequirementForRank(editRank, editR19Target)?.target ?: 5})")
+                    }
+                }
+            }
+            rankActionRow.addView(rankCancelBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = marginR })
+            rankActionRow.addView(rankSaveBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            rankPanel.addView(rankActionRow)
+            card.addView(rankPanel)
+
+            fun applyTabVisualState() {
+                eloPanel.visibility = if (isRankMode) View.GONE else View.VISIBLE
+                rankPanel.visibility = if (isRankMode) View.VISIBLE else View.GONE
+                eloTabBtn.setTextColor(Color.parseColor(if (!isRankMode) "#F8FAFC" else "#94A3B8"))
+                (eloTabBtn.background as? GradientDrawable)?.apply {
+                    setColor(Color.parseColor(if (!isRankMode) "#0284C7" else "#1E293B"))
+                    setStroke((1f * density).toInt().coerceAtLeast(1), Color.parseColor(if (!isRankMode) "#38BDF8" else "#334155"))
+                }
+                rankTabBtn.setTextColor(Color.parseColor(if (isRankMode) "#F8FAFC" else "#94A3B8"))
+                (rankTabBtn.background as? GradientDrawable)?.apply {
+                    setColor(Color.parseColor(if (isRankMode) "#0284C7" else "#1E293B"))
+                    setStroke((1f * density).toInt().coerceAtLeast(1), Color.parseColor(if (isRankMode) "#38BDF8" else "#334155"))
+                }
+            }
+            eloTabBtn.setOnClickListener { isRankMode = false; applyTabVisualState() }
+            rankTabBtn.setOnClickListener { isRankMode = true; applyTabVisualState() }
+            applyTabVisualState()
 
             val maxCardWidth = min((screenWidth * 0.92f).toInt(), (360 * density).toInt())
             backdrop.addView(card, LinearLayout.LayoutParams(maxCardWidth, LinearLayout.LayoutParams.WRAP_CONTENT))
@@ -12573,6 +12824,28 @@ class OverlayService : LifecycleService() {
         // Updates CURRENT_USER_ELO, clears SET_ELO_PROMPT_PENDING & preserves live 0..5 set progress
         setCurrentUserEloStatic(prefs, sanitized)
         lastIdleSameEloVerifiedAtMs = nowMs
+        cachedRankRampSig = ""
+        run {
+            val season = resolveCurrentGblSeasonStatic(prefs)
+            val prevAnchor = GblRankRampEngine.loadAnchor(prefs, gson)
+            val r19 = prevAnchor?.rank19WinsTarget ?: 20
+            GblRankRampEngine.saveAnchor(
+                prefs = prefs,
+                gson = gson,
+                anchor = GblRankRampAnchorKt(
+                    seasonId = season.id,
+                    seasonStartMs = season.startMs,
+                    anchorRank = 20,
+                    anchorProgress = 0,
+                    anchorSetBattles = curSetBattles.coerceIn(0, 4),
+                    anchorTimeMs = nowMs,
+                    anchorSource = "ELO_UNLOCK",
+                    rank19WinsTarget = r19,
+                    updatedAt = nowMs
+                ),
+                touchSettingsTimestamp = true
+            )
+        }
 
         // Forward-only for new ELO sets; preserve 120s null backfill ONLY on first Rank-20 reveal (prevElo == null)
         if (prevElo == null) {
@@ -12626,6 +12899,109 @@ class OverlayService : LifecycleService() {
                     OverlayService.triggerSingleHapticPulseStatic(this@OverlayService)
                 }
                 showBattleToast("🎯 ELO Locked: $deltaSummary")
+            }
+        }
+    }
+
+    internal fun computeCurrentRankStatusSnapshot(forceRefresh: Boolean = false): GblRankRampStatusKt? {
+        if (!::prefs.isInitialized) return null
+        if (!forceRefresh && cachedRankRampStatus != null) return cachedRankRampStatus
+        val isShow6 = prefs.getString(PREFS_KEY_APP_COMBAT_MODE, "gbl") == "show6"
+        if (isShow6) return null
+        val curElo = getCurrentUserEloStatic(prefs)
+        val season = resolveCurrentGblSeasonStatic(prefs)
+        val rawAnchor = prefs.getString(PREFS_KEY_GBL_RANK_RAMP_STATE_JSON, "").orEmpty()
+        val logsType = object : TypeToken<List<SyncBattleLogRecord>>() {}.type
+        val parsedLogs: List<SyncBattleLogRecord> = try {
+            gson.fromJson<List<SyncBattleLogRecord>>(prefs.getString(PREFS_KEY_BATTLE_LOGS, "[]"), logsType) ?: emptyList()
+        } catch (_: Exception) {
+            emptyList()
+        }
+        val status = GblRankRampEngine.computeStatusFromSyncLogs(
+            anchor = GblRankRampEngine.parseAnchorJson(rawAnchor, gson),
+            logs = parsedLogs,
+            currentUserElo = curElo,
+            seasonId = season.id,
+            seasonStartMs = season.startMs,
+            seasonEndMs = season.endMs
+        )
+        cachedRankRampStatus = status
+        cachedRankRampHudMap = GblRankRampEngine.toHudMap(status)
+        return status
+    }
+
+    internal fun onIdleGblRankObserved(confirmedRank: Int, observedSetBattles: Int?, obsDoneMs: Long) {
+        if (!::prefs.isInitialized || confirmedRank !in 1..20) return
+        if (getCurrentUserEloStatic(prefs) != null) return
+        val season = resolveCurrentGblSeasonStatic(prefs)
+        val prevAnchor = GblRankRampEngine.loadAnchor(prefs, gson)
+        val normAnchor = GblRankRampEngine.normalizeAnchorForSeason(prevAnchor, season.id, season.startMs)
+        val r19Target = normAnchor.rank19WinsTarget
+        val curComputedRank = cachedRankRampStatus?.currentRank ?: normAnchor.anchorRank
+        val setB = (observedSetBattles ?: prefs.getInt(PREFS_KEY_GBL_BATTLES_SINCE_ELO_CHECK, 0)).coerceIn(0, 4)
+
+        if (confirmedRank == 20) {
+            if (curComputedRank != 20 || normAnchor.anchorRank != 20) {
+                GblRankRampEngine.saveAnchor(
+                    prefs = prefs,
+                    gson = gson,
+                    anchor = GblRankRampAnchorKt(
+                        seasonId = season.id,
+                        seasonStartMs = season.startMs,
+                        anchorRank = 20,
+                        anchorProgress = 0,
+                        anchorSetBattles = setB,
+                        anchorTimeMs = obsDoneMs,
+                        anchorSource = "OCR",
+                        rank19WinsTarget = r19Target,
+                        updatedAt = obsDoneMs
+                    ),
+                    touchSettingsTimestamp = true
+                )
+                prefs.edit().putBoolean(PREFS_KEY_GBL_ELO_UNRANKED_MUTE, false).apply()
+                cachedRankRampSig = ""
+                recalculateAndPushBattleData()
+                lifecycleScope.launch(Dispatchers.IO) {
+                    try { OverlayService.syncWithCloudflareVaultBlocking(prefs, gson) } catch (_: Exception) {}
+                }
+                if ((obsDoneMs - lastIdleRankToastMs) >= 6_000L) {
+                    lastIdleRankToastMs = obsDoneMs
+                    Handler(Looper.getMainLooper()).post {
+                        showBattleToast("🎉 Rank 20 detected! Scroll to CURRENT SEASON to lock your ELO")
+                    }
+                }
+            }
+            return
+        }
+
+        if (confirmedRank != curComputedRank) {
+            GblRankRampEngine.saveAnchor(
+                prefs = prefs,
+                gson = gson,
+                anchor = GblRankRampAnchorKt(
+                    seasonId = season.id,
+                    seasonStartMs = season.startMs,
+                    anchorRank = confirmedRank,
+                    anchorProgress = 0,
+                    anchorSetBattles = setB,
+                    anchorTimeMs = obsDoneMs,
+                    anchorSource = "OCR",
+                    rank19WinsTarget = r19Target,
+                    updatedAt = obsDoneMs
+                ),
+                touchSettingsTimestamp = true
+            )
+            prefs.edit().putBoolean(PREFS_KEY_GBL_ELO_UNRANKED_MUTE, true).apply()
+            cachedRankRampSig = ""
+            recalculateAndPushBattleData()
+            lifecycleScope.launch(Dispatchers.IO) {
+                try { OverlayService.syncWithCloudflareVaultBlocking(prefs, gson) } catch (_: Exception) {}
+            }
+            if ((obsDoneMs - lastIdleRankToastMs) >= 6_000L) {
+                lastIdleRankToastMs = obsDoneMs
+                Handler(Looper.getMainLooper()).post {
+                    showBattleToast("🏅 Synced GBL Rank $confirmedRank")
+                }
             }
         }
     }
@@ -12723,8 +13099,25 @@ class OverlayService : LifecycleService() {
                 if (visionText != null && stillEligible) {
                     val obsDoneMs = System.currentTimeMillis()
                     if (isGblMode) {
-                        parseIdleGblSetBattlesPlayed(visionText, cropTop, scale, h)?.let { played ->
+                        val observedSetPlayed = parseIdleGblSetBattlesPlayed(visionText, cropTop, scale, h)?.also { played ->
                             onIdleGblSetBattlesPlayedObserved(played, obsDoneMs)
+                        }
+                        if (!::prefs.isInitialized || getCurrentUserEloStatic(prefs) == null) {
+                            val rankLines: List<String> = visionText.textBlocks.flatMap { it.lines }.map { it.text }
+                            val obsRank = GblRankRampEngine.parseGblRankFromLobbyTextLines(rankLines)
+                            if (obsRank != null) {
+                                if (pendingIdleLobbyRank == obsRank && (obsDoneMs - pendingIdleLobbyRankAtMs) in 0L..12_000L) {
+                                    pendingIdleLobbyRank = null
+                                    onIdleGblRankObserved(obsRank, observedSetPlayed, obsDoneMs)
+                                } else {
+                                    pendingIdleLobbyRank = obsRank
+                                    pendingIdleLobbyRankAtMs = obsDoneMs
+                                }
+                            } else {
+                                pendingIdleLobbyRank = null
+                            }
+                        } else {
+                            pendingIdleLobbyRank = null
                         }
                         val parsed = parseIdleGblEloFromVisionResult(visionText, cropLeft, cropTop, scale, w, h)
                         if (parsed != null) {
@@ -27463,6 +27856,7 @@ class OverlayService : LifecycleService() {
             val flipped = if (old.result == "WIN") "LOSS" else "WIN"
             existingLogs[idx] = old.copy(result = flipped, updatedAt = System.currentTimeMillis())
             prefs.edit().putString(targetBattleLogsPrefKey, gson.toJson(existingLogs)).apply()
+            cachedRankRampSig = ""
             if (targetId == lastLoggedBattleId) {
                 lastLoggedBattleResult = flipped
                 lastPostBattleHudSummaryMap = lastPostBattleHudSummaryMap?.toMutableMap()?.apply {
@@ -27499,6 +27893,7 @@ class OverlayService : LifecycleService() {
             .putString(targetBattleLogsPrefKey, gson.toJson(existingLogs))
             .putString(PREFS_KEY_PENDING_AI_TELEMETRY_V510, gson.toJson(pendingQueue))
             .apply()
+        cachedRankRampSig = ""
         deleteSavedBattleDvrFilesForId(targetId)
         if (targetId == lastLoggedBattleId) {
             pendingPostBattleDvrUploadJob?.cancel()
@@ -29237,6 +29632,38 @@ class OverlayService : LifecycleService() {
         val megaSlotLabel = megaSlotForHud?.megaFormName.orEmpty()
 
         if (isWaitingForOpponent || activeOpponentName == "Waiting...") {
+            val hasPrefsRank = ::prefs.isInitialized
+            val isShow6Rank = hasPrefsRank && prefs.getString(PREFS_KEY_APP_COMBAT_MODE, "gbl") == "show6"
+            val curEloForRank = getCurrentUserEloStatic(if (hasPrefsRank) prefs else null)
+            val rawRankAnchorStr = if (hasPrefsRank) prefs.getString(PREFS_KEY_GBL_RANK_RAMP_STATE_JSON, "").orEmpty() else ""
+            val logsLenSig = if (hasPrefsRank && !isShow6Rank) (prefs.getString(PREFS_KEY_BATTLE_LOGS, "[]")?.length ?: 0) else 0
+            val curSeasonForRank = if (hasPrefsRank) resolveCurrentGblSeasonStatic(prefs) else ResolvedGblSeasonWindow("season-curr", "Current Season", 0L, Long.MAX_VALUE)
+            val rankSig = "${curSeasonForRank.id}|${curEloForRank ?: -1}|$logsLenSig|$lastLoggedBattleId|$rawRankAnchorStr|$isShow6Rank"
+            if (!isReplayMode && !isShow6Rank && rankSig != cachedRankRampSig && hasPrefsRank) {
+                val logsType = object : TypeToken<List<SyncBattleLogRecord>>() {}.type
+                val parsedLogs: List<SyncBattleLogRecord> = try {
+                    gson.fromJson<List<SyncBattleLogRecord>>(prefs.getString(PREFS_KEY_BATTLE_LOGS, "[]"), logsType) ?: emptyList()
+                } catch (_: Exception) {
+                    emptyList()
+                }
+                val parsedAnchor = GblRankRampEngine.parseAnchorJson(rawRankAnchorStr, gson)
+                val status = GblRankRampEngine.computeStatusFromSyncLogs(
+                    anchor = parsedAnchor,
+                    logs = parsedLogs,
+                    currentUserElo = curEloForRank,
+                    seasonId = curSeasonForRank.id,
+                    seasonStartMs = curSeasonForRank.startMs,
+                    seasonEndMs = curSeasonForRank.endMs
+                )
+                cachedRankRampStatus = status
+                cachedRankRampHudMap = GblRankRampEngine.toHudMap(status)
+                cachedRankRampSig = rankSig
+            } else if (isReplayMode || isShow6Rank) {
+                cachedRankRampStatus = null
+                cachedRankRampHudMap = null
+                cachedRankRampSig = rankSig
+            }
+
             val effectiveWaitingScanMs = if (isBattleActive && lastScanDurationMs > 0L) {
                 lastScanDurationMs
             } else if (lastBattleAvgScanMs > 0L) {
@@ -29399,6 +29826,7 @@ class OverlayService : LifecycleService() {
                     )
                     stateMap
                 },
+                "rankRampState" to cachedRankRampHudMap,
                 "partyScanState" to run {
                     val preview = activePartyPreview
                     val curConfirmText = if (!isReplayMode && nowMs < lastLockedPartyBannerUntilMs) lastLockedPartyBannerText else ""

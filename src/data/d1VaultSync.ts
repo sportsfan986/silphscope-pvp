@@ -97,6 +97,7 @@ export interface UnifiedD1VaultSyncParams {
   energyCursorReplay?: boolean;
   currentUserElo: number | null;
   personalMetaWeightCapPct?: number;
+  gblRankRampStateRaw?: string;
   localSettingsUpdatedAtMs: number;
   forceFullPull?: boolean;
 }
@@ -481,6 +482,9 @@ export async function executeUnifiedD1VaultSync(
           : {}),
         [`S:${CURRENT_USER_ELO_STORAGE_KEY}`]:
           params.currentUserElo !== null ? String(params.currentUserElo) : '',
+        ...(params.gblRankRampStateRaw && params.gblRankRampStateRaw.trim().length > 2
+          ? { 'S:gbl_rank_ramp_state_v1': params.gblRankRampStateRaw.trim() }
+          : {}),
         'I:gbl_meta_log_weight_pct_v600': String(effCapPct),
         'S:gbl_meta_log_weight_cap_pct': String(effCapPct)
       }

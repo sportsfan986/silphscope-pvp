@@ -11774,6 +11774,154 @@ class MainActivity : AppCompatActivity() {
                 setOnClickListener { onClick() }
             }
 
+        val (currSeason, _) = getCurrentAndPreviousSeason()
+        val curElo = OverlayService.getCurrentUserEloStatic(prefs)
+
+        // Rank 1-20 Season Ramp Tracker Card (while < R20 in GBL Blind 3 mode, 100% Free)
+        if (!isShow6CombatMode()) {
+            val allGblLogs = loadBattleLogs()
+            val savedAnchor = GblRankRampEngine.loadAnchor(prefs, gson)
+            val rankStatus = GblRankRampEngine.computeStatusFromBattleLogs(
+                anchor = savedAnchor,
+                logs = allGblLogs,
+                currentUserElo = curElo,
+                seasonId = currSeason.id,
+                seasonStartMs = currSeason.startMs,
+                seasonEndMs = currSeason.endMs
+            )
+            if (!rankStatus.isRank20Unlocked) {
+                val rCard = makeCard(infoCol)
+                val rHeader = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = android.view.Gravity.CENTER_VERTICAL
+                }
+                rHeader.addView(TextView(this).apply {
+                    text = "🏅 GBL Rank 1–20 Ramp · ${currSeason.name}"
+                    setTextColor(theme.primaryTextColor)
+                    textSize = 12.5f
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                rHeader.addView(TextView(this).apply {
+                    text = if (rankStatus.nextRank != null) "R${rankStatus.currentRank} → R${rankStatus.nextRank}" else "Rank ${rankStatus.currentRank}"
+                    setTextColor(infoCol)
+                    textSize = 11.5f
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                })
+                rCard.addView(rHeader)
+
+                rCard.addView(TextView(this).apply {
+                    text = rankStatus.preBattleLine
+                    setTextColor(theme.primaryTextColor)
+                    textSize = 11.5f
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    setPadding(0, (4 * density).toInt(), 0, (4 * density).toInt())
+                })
+
+                val pctInt = if (rankStatus.target > 0) ((rankStatus.progress * 100f) / rankStatus.target).toInt().coerceIn(0, 100) else 0
+                val pTrack = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        cornerRadius = 5f * density
+                        setColor(theme.innerCardColor)
+                        setStroke((1f * density).toInt().coerceAtLeast(1), withAlpha(infoCol, 90))
+                    }
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        (8 * density).toInt()
+                    ).apply { bottomMargin = (5 * density).toInt() }
+                }
+                if (pctInt > 0) {
+                    pTrack.addView(android.view.View(this).apply {
+                        background = android.graphics.drawable.GradientDrawable().apply {
+                            cornerRadius = 5f * density
+                            setColor(if (rankStatus.targetMetAwaitingSetEnd) posCol else infoCol)
+                        }
+                        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, pctInt.toFloat())
+                    })
+                }
+                if (pctInt < 100) {
+                    pTrack.addView(android.view.View(this).apply {
+                        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, (100 - pctInt).toFloat())
+                    })
+                }
+                rCard.addView(pTrack)
+
+                rCard.addView(TextView(this).apply {
+                    text = "Set slot ${rankStatus.setBattles}/5 • Est. min to R20: ${rankStatus.remainingMinWinsToR20}W across ≥${rankStatus.remainingMinSetsToR20} sets (no win overflow)"
+                    setTextColor(theme.secondaryTextColor)
+                    textSize = 10f
+                    setPadding(0, 0, 0, (6 * density).toInt())
+                })
+
+                fun commitManualRankUpdate(nextRank: Int, nextProg: Int, nextSetB: Int, nextR19Target: Int) {
+                    val nowTs = System.currentTimeMillis()
+                    val clampedR = nextRank.coerceIn(1, 19)
+                    val maxP = GblRankRampEngine.getRequirementForRank(clampedR, nextR19Target)?.target ?: 0
+                    val nextAnchor = GblRankRampAnchorKt(
+                        seasonId = currSeason.id,
+                        seasonStartMs = currSeason.startMs,
+                        anchorRank = clampedR,
+                        anchorProgress = nextProg.coerceIn(0, maxP),
+                        anchorSetBattles = nextSetB.coerceIn(0, 4),
+                        anchorTimeMs = nowTs,
+                        anchorSource = "MANUAL",
+                        rank19WinsTarget = nextR19Target,
+                        updatedAt = nowTs
+                    )
+                    GblRankRampEngine.saveAnchor(prefs, gson, nextAnchor, touchSettingsTimestamp = true)
+                    prefs.edit().putBoolean(OverlayService.PREFS_KEY_GBL_ELO_UNRANKED_MUTE, true).apply()
+                    triggerTwoDeviceCloudSync(silent = true)
+                    renderBattleLogPage()
+                }
+
+                val rankBtns = WrapChipGroup(this).apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = (6 * density).toInt() }
+                }
+                rankBtns.addView(makeToggleChip("R -", false) {
+                    if (rankStatus.currentRank > 1) commitManualRankUpdate(rankStatus.currentRank - 1, 0, 0, rankStatus.rank19WinsTarget)
+                })
+                rankBtns.addView(makeToggleChip("R +", false) {
+                    if (rankStatus.currentRank < 19) commitManualRankUpdate(rankStatus.currentRank + 1, 0, 0, rankStatus.rank19WinsTarget)
+                })
+                rankBtns.addView(makeToggleChip("Prog -", false) {
+                    if (rankStatus.progress > 0) commitManualRankUpdate(rankStatus.currentRank, rankStatus.progress - 1, rankStatus.setBattles, rankStatus.rank19WinsTarget)
+                })
+                rankBtns.addView(makeToggleChip("Prog +", false) {
+                    if (rankStatus.progress < rankStatus.target) commitManualRankUpdate(rankStatus.currentRank, rankStatus.progress + 1, rankStatus.setBattles, rankStatus.rank19WinsTarget)
+                })
+                rankBtns.addView(makeToggleChip(
+                    if (rankStatus.rank19WinsTarget == 25) "R19: 25W" else "R19: 20W",
+                    rankStatus.rank19WinsTarget == 25,
+                    warnCol
+                ) {
+                    val toggled = if (rankStatus.rank19WinsTarget == 25) 20 else 25
+                    commitManualRankUpdate(rankStatus.currentRank, rankStatus.progress, rankStatus.setBattles, toggled)
+                })
+                rCard.addView(rankBtns)
+
+                val stepsSummary = rankStatus.allSteps.joinToString(" • ") { st ->
+                    val marker = when {
+                        st.fromRank < rankStatus.currentRank -> "✓"
+                        st.fromRank == rankStatus.currentRank -> "▶"
+                        else -> ""
+                    }
+                    val reqShort = if (st.kind == GblRankRampEngine.KIND_PLAY_BATTLES) "${st.target}P" else "${st.target}W"
+                    val b = if (st.milestoneBadge.isNotEmpty()) "(${st.milestoneBadge})" else ""
+                    "${marker}R${st.fromRank}→${st.toRank}:$reqShort$b"
+                }
+                rCard.addView(TextView(this).apply {
+                    text = stepsSummary
+                    setTextColor(theme.secondaryTextColor)
+                    textSize = 9.5f
+                })
+                container.addView(rCard)
+            }
+        }
+
         if (filtered.isEmpty()) {
             val emptyCard = makeCard()
             emptyCard.addView(TextView(this).apply {
@@ -11796,8 +11944,6 @@ class MainActivity : AppCompatActivity() {
             "DAY", "YESTERDAY", "WEEK", "CURRENT_MONTH", "LAST_30_DAYS", "CURRENT_SEASON"
         )
         val isPastSeasonReq = selectedLogTimeframeFilter in setOf("PREVIOUS_SEASON", "ALL_TIME")
-        val (currSeason, _) = getCurrentAndPreviousSeason()
-        val curElo = OverlayService.getCurrentUserEloStatic(prefs)
         val combatModeStr = if (isShow6CombatMode()) "show6" else "gbl"
         val dashQualityResolver: (BattleLogEntry) -> OverlayService.BattleQualityMetadata? = { entry ->
             if (precomputedQualityById != null) {

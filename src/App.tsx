@@ -147,6 +147,12 @@ import {
   getCachedGblRankedEloSpanForLeagueWeb,
   getStoredGoBattleLogSnapshotsWeb
 } from './data/gblData';
+import {
+  GBL_RANK_RAMP_STORAGE_KEY,
+  type GblRankRampAnchor,
+  normalizeAnchorForSeason,
+  parseGblRankRampAnchor
+} from './data/gblRankRamp';
 import { PokemonSprite } from './components/PokemonSprite';
 import { MegaMetaText } from './components/MegaBadge';
 import {
@@ -638,6 +644,13 @@ export default function App() {
         })(),
         currentUserElo: ctx.currentUserElo ?? null,
         personalMetaWeightCapPct: ctx.gblLogWeightCapPct,
+        gblRankRampStateRaw: (() => {
+          try {
+            return localStorage.getItem(GBL_RANK_RAMP_STORAGE_KEY) || undefined;
+          } catch {
+            return undefined;
+          }
+        })(),
         localSettingsUpdatedAtMs,
         forceFullPull: Boolean(opts?.forceFullPull)
       });
@@ -715,6 +728,34 @@ export default function App() {
           ctx.setCurrentUserElo(syncedElo);
           ctx.setEloHeaderDraft(syncedElo !== null ? String(syncedElo) : '');
           nonThemeSettingApplied = true;
+        }
+        if (
+          Object.prototype.hasOwnProperty.call(
+            result.pulledSettings,
+            `S:${GBL_RANK_RAMP_STORAGE_KEY}`
+          )
+        ) {
+          const pulledAnchor = parseGblRankRampAnchor(
+            result.pulledSettings[`S:${GBL_RANK_RAMP_STORAGE_KEY}`]
+          );
+          if (pulledAnchor) {
+            const localAnchor = parseGblRankRampAnchor(
+              (() => {
+                try {
+                  return localStorage.getItem(GBL_RANK_RAMP_STORAGE_KEY);
+                } catch {
+                  return null;
+                }
+              })()
+            );
+            if (!localAnchor || pulledAnchor.updatedAt >= localAnchor.updatedAt) {
+              try {
+                localStorage.setItem(GBL_RANK_RAMP_STORAGE_KEY, JSON.stringify(pulledAnchor));
+              } catch {}
+              ctx.setGblRankRampAnchor?.(pulledAnchor);
+              nonThemeSettingApplied = true;
+            }
+          }
         }
         if (canApplyPulled) {
           const rawPulledCap =
@@ -1765,6 +1806,27 @@ export default function App() {
     } catch {}
     scheduleDebouncedD1Sync(1200);
     return parsed;
+  };
+
+  const [gblRankRampAnchor, setGblRankRampAnchor] = useState<GblRankRampAnchor | null>(() => {
+    try {
+      return parseGblRankRampAnchor(localStorage.getItem(GBL_RANK_RAMP_STORAGE_KEY));
+    } catch {
+      return null;
+    }
+  });
+
+  const handleUpdateRankRampAnchor = (nextAnchor: GblRankRampAnchor) => {
+    const stamped: GblRankRampAnchor = {
+      ...nextAnchor,
+      updatedAt: nextAnchor.updatedAt > 0 ? nextAnchor.updatedAt : Date.now()
+    };
+    setGblRankRampAnchor(stamped);
+    try {
+      localStorage.setItem(GBL_RANK_RAMP_STORAGE_KEY, JSON.stringify(stamped));
+      localStorage.setItem(USER_SETTINGS_UPDATED_AT_STORAGE_KEY, String(Date.now()));
+    } catch {}
+    scheduleDebouncedD1Sync(1200);
   };
 
   // Independent Battle Logs: Standard GBL ('gbl_battle_logs_v1') vs Show 6 ('gbl_show6_battle_logs_v1')
@@ -5970,6 +6032,7 @@ export default function App() {
     setShow6SelectedPreset3Id,
     setCurrentUserElo,
     setEloHeaderDraft,
+    setGblRankRampAnchor,
     setGblLogWeightCapPct,
     setAntiMetaResult,
     setAntiMetaResultsList,
@@ -12724,6 +12787,14 @@ export default function App() {
                     logFilterTimeframe={logFilterTimeframe}
                     logFilterLeague={logFilterLeague}
                     currentSeasonName={currentSeason.name}
+                    currentSeason={{
+                      id: currentSeason.eventID || 'season-curr',
+                      name: currentSeason.name,
+                      startMs: currentSeason.startMs,
+                      endMs: currentSeason.endMs
+                    }}
+                    rankRampAnchor={gblRankRampAnchor}
+                    onUpdateRankRampAnchor={handleUpdateRankRampAnchor}
                     onJumpToBattle={(battleId) => {
                       const target =
                         filteredLogs.find((e) => e.id === battleId) ||
@@ -16450,7 +16521,7 @@ export default function App() {
           color: activeTheme.textSecondaryHex
         }}
       >
-        SilphScope PvP v9.90 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
+        SilphScope PvP v9.91 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
       </footer>
         </>
       )}

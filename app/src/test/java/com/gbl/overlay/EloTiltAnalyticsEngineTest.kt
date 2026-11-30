@@ -406,4 +406,75 @@ class EloTiltAnalyticsEngineTest {
         assertTrue(midnightSets[0].spansMultipleDays)
         assertFalse(midnightSets[1].spansMultipleDays)
     }
+
+    @Test
+    fun `GBL Rank 1-20 engine enforces strict set boundaries, no win overflow, season reset, and Lobby OCR context`() {
+        val base = baseDayMs()
+        assertEquals(19, GblRankRampEngine.getRequirements(20).size)
+        assertEquals(20, GblRankRampEngine.getRequirementForRank(18, 20)?.target)
+        assertEquals(25, GblRankRampEngine.getRequirementForRank(18, 25)?.target)
+
+        // R11 needing 1 more win: going 4-1 in a set must promote to R12 with 0/6 wins (no overflow)
+        val r11Anchor = GblRankRampAnchorKt(
+            seasonId = "s-curr",
+            seasonStartMs = base,
+            anchorRank = 11,
+            anchorProgress = 4,
+            anchorSetBattles = 0,
+            anchorTimeMs = base + 1000L,
+            anchorSource = "MANUAL",
+            rank19WinsTarget = 20,
+            updatedAt = base + 1000L
+        )
+        val overflowSet = (0 until 5).map { i ->
+            RankLogSampleKt(
+                timestampMs = base + 10_000L + i * 10_000L,
+                result = if (i < 4) "WIN" else "LOSS",
+                gblSetSlotIndex = i + 1,
+                gblSetGroupKey = "d1"
+            )
+        }
+        val midSet = GblRankRampEngine.computeStatus(
+            anchor = r11Anchor,
+            seasonLogs = overflowSet.take(2),
+            currentUserElo = null,
+            seasonId = "s-curr",
+            seasonStartMs = base
+        )
+        assertEquals(11, midSet.currentRank)
+        assertTrue(midSet.targetMetAwaitingSetEnd)
+        assertTrue(midSet.preBattleLine.contains("Finish set (2/5)"))
+
+        val promoted = GblRankRampEngine.computeStatus(
+            anchor = r11Anchor,
+            seasonLogs = overflowSet,
+            currentUserElo = null,
+            seasonId = "s-curr",
+            seasonStartMs = base
+        )
+        assertEquals(12, promoted.currentRank)
+        assertEquals(0, promoted.progress)
+
+        // New season auto-resets to Rank 1; verified ELO unlocks R20
+        val rolledOver = GblRankRampEngine.computeStatus(
+            anchor = r11Anchor,
+            seasonLogs = overflowSet,
+            currentUserElo = null,
+            seasonId = "s-next",
+            seasonStartMs = base + 90L * 86_400_000L
+        )
+        assertEquals(1, rolledOver.currentRank)
+        val unlocked = GblRankRampEngine.computeStatus(
+            anchor = r11Anchor,
+            seasonLogs = emptyList(),
+            currentUserElo = 2150,
+            seasonId = "s-curr",
+            seasonStartMs = base
+        )
+        assertTrue(unlocked.isRank20Unlocked)
+
+        // Lobby OCR Rank parser
+        assertEquals(14, GblRankRampEngine.parseGblRankFromLobbyTextLines(listOf("RANK 14", "3/5 battles played", "CURRENT SEASON")))
+        assertNull(GblRankRampEngine.parseGblRankFromLobbyTextLines(listOf("Azumarill CP 1500", "RANK 1")))
+    }
 }

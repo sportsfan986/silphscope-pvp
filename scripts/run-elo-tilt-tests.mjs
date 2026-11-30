@@ -16,6 +16,7 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."
 const outEloBundle = path.join(repoRoot, ".tmp_elo_tilt_bundle.cjs");
 const outQualityBundle = path.join(repoRoot, ".tmp_battle_quality_bundle.cjs");
 const outPngExportBundle = path.join(repoRoot, ".tmp_elo_png_export_bundle.cjs");
+const outRankRampBundle = path.join(repoRoot, ".tmp_gbl_rank_ramp_bundle.cjs");
 
 await rolldownBuild({
   input: path.join(repoRoot, "src", "data", "eloTiltAnalytics.ts"),
@@ -34,6 +35,12 @@ await rolldownBuild({
   platform: "node",
   logLevel: "silent",
   output: { file: outPngExportBundle, format: "cjs" }
+});
+await rolldownBuild({
+  input: path.join(repoRoot, "src", "data", "gblRankRamp.ts"),
+  platform: "node",
+  logLevel: "silent",
+  output: { file: outRankRampBundle, format: "cjs" }
 });
 
 function makeLog({
@@ -382,7 +389,87 @@ try {
   const favFiltered = elo.buildLuckVsSkillSeries(mixedLeadLogs, [], "full", null, true, "FAVORABLE");
   assert.equal(favFiltered.points.length, 2);
 
-  console.log("✅ ALL 9 ELO & TILT ANALYTICS + METRICS V2 + PNG EXPORT TS TESTS PASSED!");
+  // 10. GBL Rank 1-20 Progression Engine
+  const ramp = require(outRankRampBundle);
+  const seasonCurr = { id: "s-curr", name: "Test Season", startMs: baseDay };
+  const seasonNext = { id: "s-next", name: "Next Season", startMs: baseDay + 90 * 86_400_000 };
+  const reqStd = ramp.getGblRankRequirements(20);
+  const req25 = ramp.getGblRankRequirements(25);
+  assert.equal(reqStd.length, 19);
+  assert.equal(reqStd[17].target, 20);
+  assert.equal(req25[17].target, 25);
+
+  // 10a. Play 5 battles R1->R2 regardless of 0W-5L, strict set promotion
+  const lossesSet = Array.from({ length: 5 }, (_, i) => ({
+    timestampMs: baseDay + 60_000 + i * 60_000,
+    result: "LOSS",
+    gblSetSlotIndex: i + 1,
+    gblSetGroupKey: "d1"
+  }));
+  const r2 = ramp.computeGblRankRampStatus({
+    anchor: null,
+    seasonLogs: lossesSet,
+    currentUserElo: null,
+    currentSeason: seasonCurr
+  });
+  assert.equal(r2.currentRank, 2);
+  assert.equal(r2.progress, 0);
+
+  // 10b. No win overflow: at R11 (needs 5W) with 4W, going 4W-1L in a set promotes to R12 at 0/6W (not 3/6W!)
+  const r11Anchor = {
+    seasonId: "s-curr",
+    seasonStartMs: baseDay,
+    anchorRank: 11,
+    anchorProgress: 4,
+    anchorSetBattles: 0,
+    anchorTimeMs: baseDay + 1000,
+    anchorSource: "MANUAL",
+    rank19WinsTarget: 20,
+    updatedAt: baseDay + 1000
+  };
+  const overflowSet = [0, 1, 2, 3, 4].map((i) => ({
+    timestampMs: baseDay + 10_000 + i * 10_000,
+    result: i < 4 ? "WIN" : "LOSS",
+    gblSetSlotIndex: i + 1,
+    gblSetGroupKey: "d1"
+  }));
+  const r12AfterSet = ramp.computeGblRankRampStatus({
+    anchor: r11Anchor,
+    seasonLogs: overflowSet,
+    currentUserElo: null,
+    currentSeason: seasonCurr
+  });
+  assert.equal(r12AfterSet.currentRank, 12);
+  assert.equal(r12AfterSet.progress, 0, "Excess wins must never overflow into R12");
+
+  // 10c. Mid-set target met shows Finish Set until Battle 5 completes
+  const r11MidSet = ramp.computeGblRankRampStatus({
+    anchor: r11Anchor,
+    seasonLogs: overflowSet.slice(0, 2),
+    currentUserElo: null,
+    currentSeason: seasonCurr
+  });
+  assert.equal(r11MidSet.currentRank, 11);
+  assert.equal(r11MidSet.targetMetAwaitingSetEnd, true);
+  assert.match(r11MidSet.preBattleLine, /Finish set \(2\/5\)/);
+
+  // 10d. Season rollover resets to Rank 1 & ELO unlock hides ramp
+  const rolledOver = ramp.computeGblRankRampStatus({
+    anchor: r11Anchor,
+    seasonLogs: overflowSet,
+    currentUserElo: null,
+    currentSeason: seasonNext
+  });
+  assert.equal(rolledOver.currentRank, 1);
+  const unlocked = ramp.computeGblRankRampStatus({
+    anchor: r11Anchor,
+    seasonLogs: [],
+    currentUserElo: 2150,
+    currentSeason: seasonCurr
+  });
+  assert.equal(unlocked.isRank20Unlocked, true);
+
+  console.log("✅ ALL 10 ELO, TILT, PNG EXPORT & RANK 1-20 RAMP TS TESTS PASSED!");
 } finally {
   try {
     fs.unlinkSync(outEloBundle);
@@ -392,5 +479,8 @@ try {
   } catch {}
   try {
     fs.unlinkSync(outPngExportBundle);
+  } catch {}
+  try {
+    fs.unlinkSync(outRankRampBundle);
   } catch {}
 }

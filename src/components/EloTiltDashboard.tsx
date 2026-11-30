@@ -19,6 +19,11 @@ import {
   buildLuckVsSkillSeries,
   computeEloTiltAnalyticsReport
 } from '../data/eloTiltAnalytics';
+import {
+  type GblRankRampAnchor,
+  computeGblRankRampStatus,
+  createDefaultSeasonAnchor
+} from '../data/gblRankRamp';
 import type { TeamPreset } from '../data/pokemonDb';
 import type { WebAppThemePalette, WebBattleLogEntry } from './AppThemeAndModels';
 import { PokemonSprite } from './PokemonSprite';
@@ -42,6 +47,9 @@ export interface EloTiltDashboardProps {
     | 'ALL';
   logFilterLeague?: string;
   currentSeasonName: string;
+  currentSeason?: { id: string; name: string; startMs: number; endMs: number };
+  rankRampAnchor?: GblRankRampAnchor | null;
+  onUpdateRankRampAnchor?: (next: GblRankRampAnchor) => void;
   onJumpToBattle: (battleId: string) => void;
   onJumpToSet: (setId: string) => void;
   onOpenMembershipModal: (reasonMsg?: string) => void;
@@ -105,6 +113,7 @@ function renderSvgMarker(
 
 export const EloTiltDashboard: React.FC<EloTiltDashboardProps> = ({
   filteredLogs,
+  allModeLogs,
   presets,
   currentUserElo,
   activeTheme,
@@ -113,6 +122,9 @@ export const EloTiltDashboard: React.FC<EloTiltDashboardProps> = ({
   logFilterTimeframe,
   logFilterLeague,
   currentSeasonName,
+  currentSeason,
+  rankRampAnchor,
+  onUpdateRankRampAnchor,
   onJumpToBattle,
   onJumpToSet,
   onOpenMembershipModal
@@ -219,6 +231,233 @@ export const EloTiltDashboard: React.FC<EloTiltDashboardProps> = ({
   const isPastSeasonRequest =
     logFilterTimeframe === 'PREVIOUS_SEASON' || logFilterTimeframe === 'ALL';
 
+  const resolvedSeasonWindow = useMemo(
+    () =>
+      currentSeason || {
+        id: 'season-curr',
+        name: currentSeasonName || 'Current Season',
+        startMs: 0
+      },
+    [currentSeason, currentSeasonName]
+  );
+
+  const rankRampStatus = useMemo(
+    () =>
+      computeGblRankRampStatus({
+        anchor: rankRampAnchor ?? null,
+        seasonLogs: allModeLogs,
+        currentUserElo,
+        currentSeason: resolvedSeasonWindow
+      }),
+    [rankRampAnchor, allModeLogs, currentUserElo, resolvedSeasonWindow]
+  );
+
+  const commitManualRankAnchor = (
+    nextRank: number,
+    nextProg: number,
+    nextSetBattles: number,
+    nextR19Target: 20 | 25
+  ) => {
+    if (!onUpdateRankRampAnchor) return;
+    const nowMs = Date.now();
+    const clampedR = Math.max(1, Math.min(19, Math.round(nextRank)));
+    const nextAnchor: GblRankRampAnchor = {
+      ...createDefaultSeasonAnchor(resolvedSeasonWindow, nextR19Target),
+      anchorRank: clampedR,
+      anchorProgress: Math.max(0, Math.round(nextProg)),
+      anchorSetBattles: Math.max(0, Math.min(4, Math.round(nextSetBattles))),
+      anchorTimeMs: nowMs,
+      anchorSource: 'MANUAL',
+      rank19WinsTarget: nextR19Target,
+      updatedAt: nowMs
+    };
+    onUpdateRankRampAnchor(nextAnchor);
+  };
+
+  const renderRankRampCard = () => {
+    if (appCombatMode !== 'gbl' || rankRampStatus.isRank20Unlocked) return null;
+    const pct =
+      rankRampStatus.target > 0
+        ? Math.min(100, Math.max(0, Math.round((rankRampStatus.progress / rankRampStatus.target) * 100)))
+        : 0;
+    return (
+      <div
+        className="rounded-2xl border p-4 sm:p-5 shadow-xl space-y-3"
+        style={{ backgroundColor: surfaceBg, borderColor: infoHex }}
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h3 className="text-base font-extrabold" style={{ color: textPrimary }}>
+                🏅 GBL Rank 1–20 Season Ramp
+              </h3>
+              <span
+                className="px-2 py-0.5 rounded-lg text-[11px] font-extrabold font-mono border"
+                style={{ backgroundColor: subtlePillBg, borderColor: infoHex, color: infoHex }}
+              >
+                Rank {rankRampStatus.currentRank} → Rank {rankRampStatus.nextRank}
+              </span>
+              {rankRampStatus.milestoneTag && (
+                <span
+                  className="px-2 py-0.5 rounded-lg text-[10.5px] font-bold border"
+                  style={{ backgroundColor: subtlePillBg, borderColor: warnHex, color: warnHex }}
+                >
+                  🎁 {rankRampStatus.milestoneTag}
+                </span>
+              )}
+            </div>
+            <p className="text-xs font-bold mt-1" style={{ color: textPrimary }}>
+              {rankRampStatus.preBattleLine}
+            </p>
+            <p className="text-[11px] mt-0.5" style={{ color: textSecondary }}>
+              {resolvedSeasonWindow.name || currentSeasonName} · Active Set {rankRampStatus.setBattles}/5 · Min remaining to R20:{' '}
+              <strong>{rankRampStatus.remainingMinWinsToR20}W</strong> across ≥{' '}
+              <strong>{rankRampStatus.remainingMinSetsToR20} sets</strong> (strict set promotion, no win overflow)
+            </p>
+          </div>
+
+          {onUpdateRankRampAnchor && (
+            <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+              <button
+                type="button"
+                disabled={rankRampStatus.currentRank <= 1}
+                onClick={() =>
+                  commitManualRankAnchor(
+                    rankRampStatus.currentRank - 1,
+                    0,
+                    0,
+                    rankRampStatus.rank19WinsTarget
+                  )
+                }
+                className="px-2 py-1 rounded-lg border text-[11px] font-bold cursor-pointer disabled:opacity-40"
+                style={{ backgroundColor: innerBg, borderColor: borderCol, color: textPrimary }}
+              >
+                R -
+              </button>
+              <button
+                type="button"
+                disabled={rankRampStatus.currentRank >= 19}
+                onClick={() =>
+                  commitManualRankAnchor(
+                    rankRampStatus.currentRank + 1,
+                    0,
+                    0,
+                    rankRampStatus.rank19WinsTarget
+                  )
+                }
+                className="px-2 py-1 rounded-lg border text-[11px] font-bold cursor-pointer disabled:opacity-40"
+                style={{ backgroundColor: innerBg, borderColor: borderCol, color: textPrimary }}
+              >
+                R +
+              </button>
+              <button
+                type="button"
+                disabled={rankRampStatus.progress <= 0}
+                onClick={() =>
+                  commitManualRankAnchor(
+                    rankRampStatus.currentRank,
+                    rankRampStatus.progress - 1,
+                    rankRampStatus.setBattles,
+                    rankRampStatus.rank19WinsTarget
+                  )
+                }
+                className="px-2 py-1 rounded-lg border text-[11px] font-bold cursor-pointer disabled:opacity-40"
+                style={{ backgroundColor: innerBg, borderColor: borderCol, color: textPrimary }}
+              >
+                Prog -
+              </button>
+              <button
+                type="button"
+                disabled={rankRampStatus.progress >= rankRampStatus.target}
+                onClick={() =>
+                  commitManualRankAnchor(
+                    rankRampStatus.currentRank,
+                    rankRampStatus.progress + 1,
+                    rankRampStatus.setBattles,
+                    rankRampStatus.rank19WinsTarget
+                  )
+                }
+                className="px-2 py-1 rounded-lg border text-[11px] font-bold cursor-pointer disabled:opacity-40"
+                style={{ backgroundColor: innerBg, borderColor: borderCol, color: textPrimary }}
+              >
+                Prog +
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  commitManualRankAnchor(
+                    rankRampStatus.currentRank,
+                    rankRampStatus.progress,
+                    rankRampStatus.setBattles,
+                    rankRampStatus.rank19WinsTarget === 25 ? 20 : 25
+                  )
+                }
+                className="px-2.5 py-1 rounded-lg border text-[11px] font-extrabold cursor-pointer"
+                style={{
+                  backgroundColor: rankRampStatus.rank19WinsTarget === 25 ? warnHex : innerBg,
+                  borderColor: rankRampStatus.rank19WinsTarget === 25 ? warnHex : borderCol,
+                  color: rankRampStatus.rank19WinsTarget === 25 ? activeTheme.ctaSecondaryTextHex : textSecondary
+                }}
+                title="Toggle Rank 18→19 win requirement (20W Standard vs 25W Special Season)"
+              >
+                R19 Req: {rankRampStatus.rank19WinsTarget}W
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Progress Bar */}
+        <div
+          className="h-2.5 rounded-full overflow-hidden border"
+          style={{ backgroundColor: innerBg, borderColor: borderCol }}
+        >
+          <div
+            className="h-full transition-all duration-300"
+            style={{
+              width: `${pct}%`,
+              backgroundColor: rankRampStatus.targetMetAwaitingSetEnd ? positiveHex : infoHex
+            }}
+          />
+        </div>
+
+        {/* Full 19-Step Rank 1–20 Requirements Grid */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-1.5">
+          {rankRampStatus.allSteps.map((st) => {
+            const isDone = st.fromRank < rankRampStatus.currentRank;
+            const isCur = st.fromRank === rankRampStatus.currentRank;
+            const reqTxt =
+              st.kind === 'PLAY_BATTLES'
+                ? `${st.target} Battles`
+                : `${st.target} Win${st.target === 1 ? '' : 's'}`;
+            return (
+              <div
+                key={`step-${st.fromRank}`}
+                className="px-2 py-1.5 rounded-xl border text-[10.5px] leading-tight"
+                style={{
+                  backgroundColor: isCur ? subtlePillBg : innerBg,
+                  borderColor: isCur ? infoHex : isDone ? positiveHex : borderCol,
+                  opacity: isDone ? 0.8 : 1
+                }}
+              >
+                <div className="font-extrabold flex items-center justify-between gap-1" style={{ color: isCur ? infoHex : isDone ? positiveHex : textPrimary }}>
+                  <span>
+                    {isDone ? '✓ ' : isCur ? '▶ ' : ''}R{st.fromRank}→{st.toRank}
+                  </span>
+                  <span className="font-mono">{reqTxt}</span>
+                </div>
+                {st.milestoneBadge && (
+                  <div className="text-[9.5px] font-semibold mt-0.5" style={{ color: warnHex }}>
+                    🎁 {st.milestoneBadge}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
+
   const exportWins = useMemo(
     () => filteredLogs.filter((e) => e.result === 'WIN').length,
     [filteredLogs]
@@ -239,15 +478,18 @@ export const EloTiltDashboard: React.FC<EloTiltDashboardProps> = ({
 
   if (filteredLogs.length === 0) {
     return (
-      <div
-        className="rounded-2xl border p-6 text-center space-y-2 shadow-xl"
-        style={{ backgroundColor: surfaceBg, borderColor: borderCol, color: textPrimary }}
-      >
-        <div className="text-base font-extrabold">📈 No Battles in Selected Filter</div>
-        <p className="text-xs max-w-xl mx-auto" style={{ color: textSecondary }}>
-          Switch the League, Team, or Season Timeframe filter above — or log battles with the floating
-          overlay — to generate your ELO Trajectory, BMF Luck vs. WAE Skill curves, and Tilt diagnostics.
-        </p>
+      <div className="space-y-5">
+        {renderRankRampCard()}
+        <div
+          className="rounded-2xl border p-6 text-center space-y-2 shadow-xl"
+          style={{ backgroundColor: surfaceBg, borderColor: borderCol, color: textPrimary }}
+        >
+          <div className="text-base font-extrabold">📈 No Battles in Selected Filter</div>
+          <p className="text-xs max-w-xl mx-auto" style={{ color: textSecondary }}>
+            Switch the League, Team, or Season Timeframe filter above — or log battles with the floating
+            overlay — to generate your ELO Trajectory, BMF Luck vs. WAE Skill curves, and Tilt diagnostics.
+          </p>
+        </div>
       </div>
     );
   }
@@ -489,6 +731,8 @@ export const EloTiltDashboard: React.FC<EloTiltDashboardProps> = ({
 
   return (
     <div className="space-y-5">
+      {renderRankRampCard()}
+
       {/* Combined 2-in-1 Season Snapshot Export Bar (Free for All Tiers) */}
       <div
         className="rounded-2xl border px-4 py-2.5 shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-2"
