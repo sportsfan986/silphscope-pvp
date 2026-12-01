@@ -1,4 +1,4 @@
-import { type TeamMember, type LeagueType, type TeamArchetype, type LimitedMetaLifecycleStatus, FOUR_WEEKS_MS, type LimitedMetaFormat, DEFAULT_LIMITED_META_CATALOG, LIMITED_META_CATALOG_STORAGE_KEY, LIMITED_META_RANKINGS_CACHE_KEY, isExpiredLimitedMeta, DYNAMIC_LIMITED_META_CATALOG, setDynamicLimitedMetaCatalog, toPvPokeTitleCase, isBattleFrontierCupTitle, isCurrentBattleFrontierCup, getForcedShow6Leagues, getPinnedGblLimitedMetas, getPinnedShow6LimitedMetas, getLimitedMetaCatalog, getEnabledShow6Leagues, getLeagueCpCap, isMegaOrPrimalSpecies, hasMultipleMegas, normalizeLeagueName, type PokemonRankingEntry, PVPOKE_ENDPOINTS, type TeamPreset, getTypeMultiplier, POKEMON_DATABASE, LIVE_RANKINGS_LIST, LIVE_RANKINGS_MAP, isDominatedSameTypeChargedPair, parseRankingsJsonArray, extractBaseSpeciesKey, getPokemonAutocompleteSuggestions, getRecommendedMovesForPokemon, getLeagueTop3Template, registerPokemonDbEngineHooks } from "./pokemonDb";
+import { type TeamMember, type LeagueType, type TeamArchetype, type LimitedMetaLifecycleStatus, FOUR_WEEKS_MS, type LimitedMetaFormat, DEFAULT_LIMITED_META_CATALOG, LIMITED_META_CATALOG_STORAGE_KEY, LIMITED_META_RANKINGS_CACHE_KEY, isExpiredLimitedMeta, DYNAMIC_LIMITED_META_CATALOG, setDynamicLimitedMetaCatalog, toPvPokeTitleCase, isBattleFrontierCupTitle, isCurrentBattleFrontierCup, getForcedShow6Leagues, getPinnedGblLimitedMetas, getPinnedShow6LimitedMetas, getLimitedMetaCatalog, getEnabledShow6Leagues, getLeagueCpCap, isMegaOrPrimalSpecies, hasMultipleMegas, normalizeLeagueName, type PokemonRankingEntry, PVPOKE_ENDPOINTS, type TeamPreset, getTypeMultiplier, POKEMON_DATABASE, LIVE_RANKINGS_LIST, LIVE_RANKINGS_MAP, isDominatedSameTypeChargedPair, buildChargedMovePairs, classifyOrderedTrioStructure, parseRankingsJsonArray, extractBaseSpeciesKey, getPokemonAutocompleteSuggestions, getRecommendedMovesForPokemon, getLeagueTop3Template, registerPokemonDbEngineHooks } from "./pokemonDb";
 import { ALL_18_TYPES, getAvailableMovePoolForPokemon, type PositionWeightedMatchupRatings, evaluatePositionWeightedBr } from "./combatSimulator";
 import { type BattleFrontierCoreEntry, getShow6UsageAndCoreWeightPct, getShow6CoresForLeague, findShow6CommonCoreEntry, getShow6WeightedMetaList, getLeagueTopMetaSpeciesNames, canonicalizeMetaPokemonName, getTop100MetaCandidatesForLeague, getLeagueAbbreviation } from "./teamAndMetaEngine";
 
@@ -224,107 +224,7 @@ export function getTypesAndWeaknessesForSpecies(name: string, _league: string) {
   return { baseSpecies, types, weaknesses, doubleWeaknesses, resistances };
 }
 
-/**
- * Classifies an ordered 3-Pokémon lineup [m0, m1, m2] into ABB, DUO, or ABC and computes structural coherence.
- */
-export function classifyOrderedTrioStructure(
-  t0: { weaknesses: string[]; doubleWeaknesses: string[]; resistances: string[]; leadBr: number; swapBr: number; closerBr: number },
-  t1: { weaknesses: string[]; doubleWeaknesses: string[]; resistances: string[]; leadBr: number; swapBr: number; closerBr: number },
-  t2: { weaknesses: string[]; doubleWeaknesses: string[]; resistances: string[]; leadBr: number; swapBr: number; closerBr: number }
-): {
-  primaryArchetype: "ABB" | "ABC" | "DUO";
-  abbScore: number;
-  duoScore: number;
-  abcScore: number;
-  sharedWeaknesses: string[];
-  structureBonus: number;
-} {
-  const w0 = new Set(t0.weaknesses);
-  const w1 = new Set(t1.weaknesses);
-  const r0 = new Set(t0.resistances);
-  const r1 = new Set(t1.resistances);
-  const r2 = new Set(t2.resistances);
-
-  // Backline shared weaknesses (t1 & t2)
-  const backShared = t2.weaknesses.filter((w) => w1.has(w));
-  const hasSharedDouble = backShared.some(
-    (w) => t1.doubleWeaknesses.includes(w) || t2.doubleWeaknesses.includes(w)
-  );
-  const leadResistsBack = backShared.filter((w) => r0.has(w));
-  const leadNotWeakBack = backShared.every((w) => !w0.has(w));
-
-  const isStrictAbb =
-    (backShared.length >= 2 || (backShared.length >= 1 && hasSharedDouble)) &&
-    leadResistsBack.length >= 1 &&
-    leadNotWeakBack;
-
-  const abbScore =
-    (isStrictAbb ? 75 : backShared.length >= 1 && leadResistsBack.length >= 1 ? 35 : 0) +
-    leadResistsBack.length * 22 +
-    backShared.length * 14 +
-    0.38 * t0.leadBr +
-    0.34 * t1.swapBr +
-    0.28 * t2.closerBr;
-
-  // Duo-Core check: t0 (Core 1) and t2 (Core 2) cover each other's weaknesses; t1 is Safe Swap Pivot
-  const c0Covers2 =
-    t2.weaknesses.length > 0
-      ? t2.weaknesses.filter((w) => r0.has(w)).length / t2.weaknesses.length
-      : 0.4;
-  const c2Covers0 =
-    t0.weaknesses.length > 0
-      ? t0.weaknesses.filter((w) => r2.has(w)).length / t0.weaknesses.length
-      : 0.4;
-  const avgRecip = (c0Covers2 + c2Covers0) / 2;
-  const isStrictDuo = backShared.length <= 1 && c0Covers2 >= 0.4 && c2Covers0 >= 0.4 && avgRecip >= 0.5 && t1.swapBr >= 480;
-
-  const duoScore =
-    (isStrictDuo ? 65 : 0) +
-    avgRecip * 95 +
-    0.42 * t1.swapBr +
-    0.30 * t0.leadBr +
-    0.28 * t2.closerBr;
-
-  // ABC triangular coverage: t1 and t2 cover t0's weaknesses without heavy backline overlap
-  const backCoversLead =
-    t0.weaknesses.length > 0
-      ? t0.weaknesses.filter((w) => r1.has(w) || r2.has(w)).length / t0.weaknesses.length
-      : 0.5;
-  let tripleWeakPenalty = 0;
-  for (const atkT of ALL_18_TYPES) {
-    const wc = [t0, t1, t2].filter((x) => x.weaknesses.includes(atkT)).length;
-    const rc = [t0, t1, t2].filter((x) => x.resistances.includes(atkT)).length;
-    if (wc >= 2 && rc === 0) tripleWeakPenalty += wc === 3 ? 40 : 14;
-  }
-
-  const abcScore =
-    backCoversLead * 65 -
-    tripleWeakPenalty +
-    0.40 * t0.leadBr +
-    0.32 * t1.swapBr +
-    0.28 * t2.closerBr;
-
-  const primaryArchetype: "ABB" | "ABC" | "DUO" = isStrictAbb
-    ? "ABB"
-    : isStrictDuo
-    ? "DUO"
-    : "ABC";
-
-  const structureBonus = Math.max(
-    isStrictAbb ? 28 + leadResistsBack.length * 8 : 0,
-    isStrictDuo ? 24 + Math.round(avgRecip * 20) : 0,
-    Math.round(backCoversLead * 22) - tripleWeakPenalty * 0.5
-  );
-
-  return {
-    primaryArchetype,
-    abbScore,
-    duoScore,
-    abcScore,
-    sharedWeaknesses: backShared,
-    structureBonus
-  };
-}
+export { classifyOrderedTrioStructure } from "./pokemonDb";
 
 /**
  * Evaluates all 120 ordered 3-Pokémon lineups from Your 6 against all 120 ordered 3-Pokémon lineups
@@ -412,19 +312,7 @@ export function evaluateShow6Pick3Matchup(
     if (chargedPool.length === 0) chargedPool.push(stdC1, stdC2);
 
     const typeInfo = getTypesAndWeaknessesForSpecies(baseMember.name, normLeague);
-    const rawPairs: Array<[string, string]> = [];
-    if (chargedPool.length <= 1) {
-      const single = chargedPool[0] || stdC1;
-      rawPairs.push([single, single]);
-    } else {
-      for (let i = 0; i < chargedPool.length; i++) {
-        for (let j = i + 1; j < chargedPool.length; j++) {
-          rawPairs.push([chargedPool[i], chargedPool[j]]);
-        }
-      }
-    }
-    const nonDom = rawPairs.filter(([c1, c2]) => !isDominatedSameTypeChargedPair(c1, c2, typeInfo.types));
-    const chargedPairs = nonDom.length > 0 ? nonDom : rawPairs;
+    const chargedPairs = buildChargedMovePairs(chargedPool, typeInfo.types, stdC1);
 
     const scoreCandidateMoveset = (cand: TeamMember): number => {
       let sum = 0;
@@ -1967,19 +1855,7 @@ export function recommendShow6RosterSlotMovesets(
   }
 
   const typeInfo = getTypesAndWeaknessesForSpecies(member.name, normLeague);
-  const rawPairs: Array<[string, string]> = [];
-  if (chargedPool.length <= 1) {
-    const single = chargedPool[0] || stdC1;
-    rawPairs.push([single, single]);
-  } else {
-    for (let i = 0; i < chargedPool.length; i++) {
-      for (let j = i + 1; j < chargedPool.length; j++) {
-        rawPairs.push([chargedPool[i], chargedPool[j]]);
-      }
-    }
-  }
-  const nonDom = rawPairs.filter(([c1, c2]) => !isDominatedSameTypeChargedPair(c1, c2, typeInfo.types));
-  const chargedPairs = nonDom.length > 0 ? nonDom : rawPairs;
+  const chargedPairs = buildChargedMovePairs(chargedPool, typeInfo.types, stdC1);
 
   const fusedThreats = getShow6WeightedMetaList(normLeague, getShow6UsageAndCoreWeightPct(), 24);
   const evalMoveset = (fMove: string, c1: string, c2: string) => {

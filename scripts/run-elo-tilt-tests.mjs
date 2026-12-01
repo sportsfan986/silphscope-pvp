@@ -496,7 +496,13 @@ try {
   assert.equal(sgReport.fatigueAndTilt.setBuckets[0].avgSetScore, sgReport.setGradeSeries[0].setScore);
   assert.equal(sgReport.fatigueAndTilt.setBuckets[0].avgSetGrade, sgReport.setGradeSeries[0].setGrade);
 
-  console.log("✅ ALL 11 ELO, TILT, PNG EXPORT, SET GRADE TREND & RANK 1-20 RAMP TS TESTS PASSED!");
+  // 12. SVG PNG Export Strips Hover/Selection Crosshairs (data-export-strip="true")
+  const dashSrc = fs.readFileSync(path.join(repoRoot, "src", "components", "EloTiltDashboard.tsx"), "utf8");
+  const canvasUtilsSrc = fs.readFileSync(path.join(repoRoot, "src", "data", "canvasExportUtils.ts"), "utf8");
+  assert.ok(dashSrc.includes('data-export-strip="true"'), "EloTiltDashboard selection crosshair must carry data-export-strip=true");
+  assert.ok(canvasUtilsSrc.includes('[data-export-strip="true"]'), "canvasExportUtils serializeSvgToImage must strip [data-export-strip=true]");
+
+  console.log("✅ ALL 12 ELO, TILT, PNG EXPORT, SET GRADE TREND & RANK 1-20 RAMP TS TESTS PASSED!");
 } finally {
   try {
     fs.unlinkSync(outEloBundle);

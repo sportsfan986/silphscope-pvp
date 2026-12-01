@@ -1,4 +1,4 @@
-import { type BuiltPokemonEntry, type FastMove, type TeamMember, type LeagueType, type OpponentObservedMovesInput, type TeamArchetype, type TempoSlotKind, type LeadPlaybookEntry, getPinnedShow6LimitedMetas, getEnabledShow6Leagues, getLimitedMetaSheetAliases, getLeagueCpCap, isMegaOrPrimalSpecies, hasMultipleMegas, isMegaAllowedInLeague, isBattleFrontierLeague, normalizeLeagueName, stripMegaOrPrimalToBaseName, canonicalizeMegaPrimalDisplayName, resolveZygardeFormForLeague, resolveEffectiveMemberForLeague, resolveLeagueTempoConfig, synthesizeFallbackMegaRankings, type TeamPreset, type MetaPoolBrSnapshot, getTypeMultiplier, POKEMON_DATABASE, findPokemonByName, calculateChargedDamage, computeEffectiveStatsForLeague, LIVE_RANKINGS_MAP, DYNAMIC_SHADOW_ELIGIBLE_KEYS, isSpeciesShadowEligibleWeb, isDominatedSameTypeChargedPair, isPoolDominatedOrIllegalAltChargedMove, simulateTurnByTurnChargedCycle, buildChargedMoveFromName, resolveFastMove, abbrMove5, extractBaseSpeciesKey, getRecommendedMovesForPokemon, getLeagueTop3Template, resolveMegaPlusMove, registerPokemonDbEngineHooks } from "./pokemonDb";
+import { type BuiltPokemonEntry, type FastMove, type TeamMember, type LeagueType, type OpponentObservedMovesInput, type TeamArchetype, type TempoSlotKind, type LeadPlaybookEntry, getPinnedShow6LimitedMetas, getEnabledShow6Leagues, getLimitedMetaSheetAliases, getLeagueCpCap, isMegaOrPrimalSpecies, hasMultipleMegas, isMegaAllowedInLeague, isBattleFrontierLeague, normalizeLeagueName, stripMegaOrPrimalToBaseName, canonicalizeMegaPrimalDisplayName, resolveZygardeFormForLeague, resolveEffectiveMemberForLeague, resolveLeagueTempoConfig, synthesizeFallbackMegaRankings, type TeamPreset, type MetaPoolBrSnapshot, getTypeMultiplier, POKEMON_DATABASE, findPokemonByName, calculateChargedDamage, computeEffectiveStatsForLeague, LIVE_RANKINGS_MAP, DYNAMIC_SHADOW_ELIGIBLE_KEYS, isSpeciesShadowEligibleWeb, isDominatedSameTypeChargedPair, isPoolDominatedOrIllegalAltChargedMove, simulateTurnByTurnChargedCycle, buildChargedMoveFromName, buildChargedMovePairs, resolveFastMove, abbrMove5, extractBaseSpeciesKey, getRecommendedMovesForPokemon, getLeagueTop3Template, resolveMegaPlusMove, registerPokemonDbEngineHooks } from "./pokemonDb";
 import { type MatchupTierThresholds, getStoredMatchupTierThresholds, ALL_18_TYPES, resolveCombatPokemonForEngine, buildCombatantCacheKey, getAvailableMovePoolForPokemon, evaluateDiscreteShieldBattleRating, type PositionWeightedMatchupRatings, evaluatePositionWeightedBr, registerCombatSimulatorMetaHooks } from "./combatSimulator";
 import { getActiveCoachModel } from "./coachModelDefaults";
 import { type MetaTargetWeight, synthesizeStage1Shortlists } from "./tempoSynthesisEngine";
@@ -4048,21 +4048,11 @@ export function recommendTop3AlternateMovesetsForTeam(
 
     const slotPokemonStats = findPokemonByName(currentMember.name);
     const slotTypes = slotPokemonStats?.types || [];
-    const rawChargedPairs: Array<[string, string]> = [];
-    if (chargedNames.length <= 1) {
-      const singleMove = chargedNames[0] || currentMember.chargedMove1 || "Body Slam";
-      rawChargedPairs.push([singleMove, singleMove]);
-    } else {
-      for (let i = 0; i < chargedNames.length; i++) {
-        for (let j = i + 1; j < chargedNames.length; j++) {
-          rawChargedPairs.push([chargedNames[i], chargedNames[j]]);
-        }
-      }
-    }
-    const nonDominatedPairs = rawChargedPairs.filter(
-      ([c1, c2]) => !isDominatedSameTypeChargedPair(c1, c2, slotTypes)
+    const chargedPairs = buildChargedMovePairs(
+      chargedNames,
+      slotTypes,
+      currentMember.chargedMove1 || "Body Slam"
     );
-    const chargedPairs = nonDominatedPairs.length > 0 ? nonDominatedPairs : rawChargedPairs;
     const hasDualTypeOption = chargedPairs.some(([c1, c2]) => {
       const t1 = buildChargedMoveFromName(c1, slotTypes[0] || "normal", []).type;
       const t2 = buildChargedMoveFromName(c2, slotTypes[0] || "normal", []).type;
@@ -4926,8 +4916,16 @@ export function computeRoleWeightedTop100Meta(
     const rankTierBoost = idx < 15 ? 1.35 : idx < 35 ? 1.20 : idx < 55 ? 1.08 : 0.85;
     const baseW = Math.exp(-0.022 * idx) * rankTierBoost;
 
+    const cleanBaseName = monName
+      .replace(/^Shadow\s+/i, "")
+      .replace(/\s*\(Shadow\)/i, "")
+      .trim();
     const rec = getRecommendedMovesForPokemon(monName, normLeague);
-    const dbEntry = POKEMON_DATABASE[monName] || (rec ? POKEMON_DATABASE[rec.name] : undefined);
+    const dbEntry =
+      POKEMON_DATABASE[cleanBaseName] ||
+      POKEMON_DATABASE[monName] ||
+      findPokemonByName(monName, normLeague) ||
+      (rec ? POKEMON_DATABASE[rec.name] : undefined);
     const fastLower = (rec?.fastMove || dbEntry?.defaultFastMove?.name || "").toLowerCase();
     const cMoves = dbEntry?.chargedMoves || [];
     const minEnergy = cMoves.length > 0 ? Math.min(...cMoves.map((c) => c.energyCost || 50)) : 45;
@@ -6255,21 +6253,11 @@ export function generateAntiMetaTeamOptions(
         chargedPool.push(stdEval.member.chargedMove1, stdEval.member.chargedMove2);
       }
 
-      const rawChargedPairs: Array<[string, string]> = [];
-      if (chargedPool.length <= 1) {
-        const single = chargedPool[0] || stdEval.member.chargedMove1;
-        rawChargedPairs.push([single, single]);
-      } else {
-        for (let i = 0; i < chargedPool.length; i++) {
-          for (let j = i + 1; j < chargedPool.length; j++) {
-            rawChargedPairs.push([chargedPool[i], chargedPool[j]]);
-          }
-        }
-      }
-      const nonDomPairs = rawChargedPairs.filter(
-        ([c1, c2]) => !isDominatedSameTypeChargedPair(c1, c2, stdEval.types)
+      const chargedPairs = buildChargedMovePairs(
+        chargedPool,
+        stdEval.types,
+        stdEval.member.chargedMove1
       );
-      const chargedPairs = nonDomPairs.length > 0 ? nonDomPairs : rawChargedPairs;
       const hasDualTypeOption = chargedPairs.some(([c1, c2]) => {
         const t1 = buildChargedMoveFromName(c1, stdEval.types[0] || "normal", []).type;
         const t2 = buildChargedMoveFromName(c2, stdEval.types[0] || "normal", []).type;

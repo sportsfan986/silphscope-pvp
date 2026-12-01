@@ -1230,6 +1230,7 @@ export const EloTiltDashboard: React.FC<EloTiltDashboardProps> = ({
             {/* 6. Active Selection Crosshair */}
             {inspectedPt && resolvePointYVal(inspectedPt) !== null && (
               <line
+                data-export-strip="true"
                 x1={toX(inspectedPt.pointIndex)}
                 y1={padT}
                 x2={toX(inspectedPt.pointIndex)}

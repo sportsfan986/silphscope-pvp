@@ -331,6 +331,15 @@ export function resolveShowdownSpriteSlug(rawNameOrId: string): {
     working = prefixMatch[2].trim();
   }
 
+  // Handle suffix regionals/forms without parentheses: "Dialga Origin", "Ninetales Alolan", "Zacian Crowned"
+  const suffixMatch = working.match(
+    /^(.+?)\s+(Origin|Alolan|Galarian|Hisuian|Paldean|Crowned|Dusk|Dawn|Therian|Incarnate)$/i
+  );
+  if (suffixMatch) {
+    working = suffixMatch[1].trim();
+    formTokens.push(suffixMatch[2].trim());
+  }
+
   // Handle parenthetical forms: "Moltres (Galarian)", "Tauros (Paldean Blaze)", "Nidoran (Female)"
   const parenMatch = working.match(/^(.+?)\s*\(([^)]+)\)\s*$/);
   if (parenMatch) {

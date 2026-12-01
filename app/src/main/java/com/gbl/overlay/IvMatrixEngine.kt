@@ -168,7 +168,8 @@ object IvMatrixEngine {
             when {
                 kotlin.math.abs(y.statProduct - x.statProduct) > 1e-6 -> y.statProduct.compareTo(x.statProduct)
                 y.cp != x.cp -> y.cp.compareTo(x.cp)
-                else -> y.effAtk.compareTo(x.effAtk)
+                y.effHp != x.effHp -> y.effHp.compareTo(x.effHp)
+                else -> y.atkIv.compareTo(x.atkIv)
             }
         }
 
@@ -543,14 +544,40 @@ object IvMatrixEngine {
         defMeta: PokemonMeta,
         moveName: String,
         isAtkShadow: Boolean,
-        isDefShadow: Boolean
+        isDefShadow: Boolean,
+        plusMoveLevel: Int = 4
     ): Int {
         val stats = OverlayService.resolveChargedMoveStatsStatic(moveName, atkMeta.types.firstOrNull() ?: "normal")
-        val stab = if (atkMeta.types.any { it.equals(stats.type, ignoreCase = true) }) 1.2 else 1.0
-        val typeEff = OverlayService.getTypeEffectivenessStatic(stats.type, defMeta.types)
-        val atk = atkMeta.atk * (if (isAtkShadow) 1.2 else 1.0)
-        val def = defMeta.def * (if (isDefShadow) 0.8333333 else 1.0)
-        return floor(0.5 * stats.power * (atk / def) * stab * typeEff * 1.3).toInt() + 1
+        val isMorpeko = atkMeta.baseSpecies.equals("morpeko", ignoreCase = true)
+        val isAuraWheel = isMorpeko && moveName.equals("Aura Wheel", ignoreCase = true)
+        val isAegislash = atkMeta.baseSpecies.equals("aegislash", ignoreCase = true)
+        val isDefAegislash = defMeta.baseSpecies.equals("aegislash", ignoreCase = true)
+        val isAtkCramorant = atkMeta.baseSpecies.equals("cramorant", ignoreCase = true)
+        val isDefCramorant = defMeta.baseSpecies.equals("cramorant", ignoreCase = true)
+
+        val stab = if (isAuraWheel || atkMeta.types.any { it.equals(stats.type, ignoreCase = true) }) 1.2 else 1.0
+        val typeEff = if (isAuraWheel) {
+            val effElectric = OverlayService.getTypeEffectivenessStatic("electric", defMeta.types)
+            val effDark = OverlayService.getTypeEffectivenessStatic("dark", defMeta.types)
+            0.60 * max(effElectric, effDark) + 0.40 * kotlin.math.min(effElectric, effDark)
+        } else {
+            OverlayService.getTypeEffectivenessStatic(stats.type, defMeta.types)
+        }
+        val stanceAtkMult = if (isAegislash && atkMeta.atk < atkMeta.def * 0.65) 1.22 else 1.0
+        val stanceDefMult = if (isDefAegislash && defMeta.def > defMeta.atk * 1.15) 0.82 else 1.0
+        val buffAtkMult = when {
+            isAuraWheel -> 1.20
+            isMorpeko -> 1.12
+            isAtkCramorant -> 1.12
+            else -> 1.0
+        }
+        val defGulpMult = if (isDefCramorant) 1.08 else 1.0
+        val atk = atkMeta.atk * (if (isAtkShadow) 1.2 else 1.0) * stanceAtkMult * buffAtkMult
+        val def = (defMeta.def * (if (isDefShadow) 0.8333333 else 1.0) * stanceDefMult * defGulpMult).coerceAtLeast(1.0)
+        val isPlusMove = moveName.trim().endsWith("+") || moveName.trim().uppercase().endsWith("_PLUS")
+        val effectivePower = OverlayService.resolveEffectiveChargedMovePowerStatic(stats.power.toDouble(), moveName, plusMoveLevel)
+        if (isPlusMove && effectivePower <= 0.0) return 0
+        return floor(0.5 * effectivePower * (atk / def) * stab * typeEff * 1.3).toInt() + 1
     }
 
     private fun classifyFlip(curBr: Int, baseBr: Int): String {

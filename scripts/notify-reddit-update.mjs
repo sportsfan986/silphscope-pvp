@@ -8,26 +8,13 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { DEFAULT_WORKER_URL, loadAdminApiKey } from './lib/admin-env.mjs';
 
-const WORKER_URL = process.env.SILPHSCOPE_TELEMETRY_WORKER_URL || 'https://api.silphscopepvp.com';
+const WORKER_URL = DEFAULT_WORKER_URL;
 const STATE_FILE = path.resolve(process.cwd(), 'scripts', '.reddit_monitor_state.json');
 
 export function loadAdminKey() {
-  const fromEnv = (
-    process.env.SILPHSCOPE_TELEMETRY_ADMIN_KEY ||
-    process.env.SILPHSCOPE_ADMIN_KEY ||
-    process.env.ADMIN_API_KEY ||
-    ''
-  ).trim();
-  if (fromEnv) return fromEnv;
-  const p = path.resolve(process.cwd(), '.env.admin');
-  if (fs.existsSync(p)) {
-    for (const line of fs.readFileSync(p, 'utf8').split(/\r?\n/)) {
-      const m = line.match(/^(?:SILPHSCOPE_TELEMETRY_ADMIN_KEY|SILPHSCOPE_ADMIN_KEY|ADMIN_API_KEY)=(.+)$/);
-      if (m && m[1]) return m[1].trim().replace(/^["']|["']$/g, '');
-    }
-  }
-  return '';
+  return loadAdminApiKey();
 }
 
 export function escapeHtml(str) {

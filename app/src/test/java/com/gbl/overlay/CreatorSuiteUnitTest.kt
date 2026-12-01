@@ -20,6 +20,9 @@ class CreatorSuiteUnitTest {
         assertEquals("S_Drapion", CreatorCardsAnalyticsEngine.formatShadowShortName("Drapion (Shadow)"))
         assertEquals("S_Clodsire", CreatorCardsAnalyticsEngine.formatShadowShortName("Clodsire", true))
         assertEquals("Azumarill", CreatorCardsAnalyticsEngine.formatShadowShortName("Azumarill", false))
+        assertEquals("S_Feraligatr", CreatorCardsAnalyticsEngine.formatShadowShortName("S_Feraligatr"))
+        assertTrue(PokemonSpeciesUtils.isShadowSpeciesName("S_Feraligatr"))
+        assertEquals("Feraligatr", PokemonSpeciesUtils.stripShadowPrefixAndTag("S_Feraligatr"))
     }
 
     @Test

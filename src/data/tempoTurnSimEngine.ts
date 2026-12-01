@@ -102,6 +102,7 @@ export interface PackedCombatant {
   name: string;
   effAtk: number;
   effDef: number;
+  cmpAtk: number;
   maxHp: number;
   fastDmgBase: number;
   fastEnergyGain: number;
@@ -350,6 +351,7 @@ export function packCombatantForLeague(
     name: member.name,
     effAtk,
     effDef,
+    cmpAtk: Math.max(10, scaled.baseStats.atk),
     maxHp,
     fastDmgBase: fm.power * fmStab,
     fastEnergyGain: Math.max(1, fm.energyGain || 4),
@@ -976,8 +978,8 @@ export function rollout3v3ZeroGc(
 
     // CMP handling including deterministic 0.5/0.5 tie when effAtk matches closely
     const bothFire = myReadyMove >= 0 && oppReadyMove >= 0;
-    const myCmpAtk = myCur.effAtk * (STAGE_MULTS[myAtkStg + 4] || 1);
-    const oppCmpAtk = activeOppNow.effAtk * (STAGE_MULTS[oppAtkStg + 4] || 1);
+    const myCmpAtk = myCur.cmpAtk;
+    const oppCmpAtk = activeOppNow.cmpAtk;
     const isCmpTie = Math.abs(myCmpAtk - oppCmpAtk) <= 1e-4;
     if (bothFire && isCmpTie && branchDepth === 0 && cmpOrderOverride === 0) {
       cmpIntScratch[0] = myHp0; cmpIntScratch[1] = myHp1; cmpIntScratch[2] = myHp2;
@@ -997,7 +999,7 @@ export function rollout3v3ZeroGc(
     }
     const myWinsCmp = cmpOrderOverride > 0 ? true : cmpOrderOverride < 0 ? false : isCmpTie ? true : myCmpAtk > oppCmpAtk;
 
-    const executeMyCharged = (): number => {
+    const executeMyCharged = (recomputeDmg = false, allowTurnAdvanceBranch = true): number => {
       const m = myReadyMove;
       const cost = myCur.cMoveCost[m];
       if (myAct === 0) myEn0 = Math.max(0, myEn0 - cost);
@@ -1006,7 +1008,9 @@ export function rollout3v3ZeroGc(
       didHitCharge = 1;
       chargedThrowsTotal++;
 
-      const dmg = myBestDmg;
+      const dmg = recomputeDmg
+        ? chargedDamageScalar(myCur, activeOppNow, m, myAtkStg, oppDefStg, getChargedTypeMultiplier(myCur, activeOppNow, m))
+        : myBestDmg;
       const isMoveStab = (myCur.cMoveTypeMult[m] || 1) > 1.05;
       const willOppShield = shouldShieldLogisticZeroGc(dmg, activeOppHpNow, activeOppNow.maxHp, oppShields, cost, activeOppEnNow, priors, oppSuboptimalBranch, isMoveStab);
       if (willOppShield) {
@@ -1032,7 +1036,7 @@ export function rollout3v3ZeroGc(
             oppAtkStg = Math.max(-4, Math.min(4, oppAtkStg + myCur.cOppAtk[m]));
             oppDefStg = Math.max(-4, Math.min(4, oppDefStg + myCur.cOppDef[m]));
           }
-        } else {
+        } else if (allowTurnAdvanceBranch) {
           branchIntScratch[0] = myHp0; branchIntScratch[1] = myHp1; branchIntScratch[2] = myHp2;
           branchIntScratch[3] = oppHp0; branchIntScratch[4] = oppHp1; branchIntScratch[5] = oppHp2;
           branchIntScratch[6] = myEn0; branchIntScratch[7] = myEn1; branchIntScratch[8] = myEn2;
@@ -1058,14 +1062,16 @@ export function rollout3v3ZeroGc(
       return -1;
     };
 
-    const executeOppCharged = () => {
+    const executeOppCharged = (recomputeDmg = false, allowTurnAdvanceBranch = true): number => {
       const m = oppReadyMove;
       const cost = activeOppNow.cMoveCost[m];
       if (oppAct === 0) oppEn0 = Math.max(0, oppEn0 - cost);
       else if (oppAct === 1) oppEn1 = Math.max(0, oppEn1 - cost);
       else oppEn2 = Math.max(0, oppEn2 - cost);
 
-      const dmg = oppBestDmg;
+      const dmg = recomputeDmg
+        ? chargedDamageScalar(activeOppNow, myCur, m, oppAtkStg, myDefStg, getChargedTypeMultiplier(activeOppNow, myCur, m))
+        : oppBestDmg;
       const willMyShield = shouldShieldLogisticZeroGc(dmg, myHpCur, myCur.maxHp, myShields, cost, myEnCur, priors);
       if (willMyShield) {
         myShields--;
@@ -1078,28 +1084,61 @@ export function rollout3v3ZeroGc(
         else myHp2 = Math.max(0, myHp2 - dmg);
       }
       const bChance = activeOppNow.cBuffChance[m];
-      if (bChance >= 0.99) {
-        oppAtkStg = Math.max(-4, Math.min(4, oppAtkStg + activeOppNow.cSelfAtk[m]));
-        oppDefStg = Math.max(-4, Math.min(4, oppDefStg + activeOppNow.cSelfDef[m]));
-        myAtkStg = Math.max(-4, Math.min(4, myAtkStg + activeOppNow.cOppAtk[m]));
-        myDefStg = Math.max(-4, Math.min(4, myDefStg + activeOppNow.cOppDef[m]));
+      if (bChance > 0) {
+        if (bChance >= 0.99 || branchDepth >= 1) {
+          if (bChance >= 0.99) {
+            oppAtkStg = Math.max(-4, Math.min(4, oppAtkStg + activeOppNow.cSelfAtk[m]));
+            oppDefStg = Math.max(-4, Math.min(4, oppDefStg + activeOppNow.cSelfDef[m]));
+            myAtkStg = Math.max(-4, Math.min(4, myAtkStg + activeOppNow.cOppAtk[m]));
+            myDefStg = Math.max(-4, Math.min(4, myDefStg + activeOppNow.cOppDef[m]));
+          }
+        } else if (allowTurnAdvanceBranch) {
+          branchIntScratch[0] = myHp0; branchIntScratch[1] = myHp1; branchIntScratch[2] = myHp2;
+          branchIntScratch[3] = oppHp0; branchIntScratch[4] = oppHp1; branchIntScratch[5] = oppHp2;
+          branchIntScratch[6] = myEn0; branchIntScratch[7] = myEn1; branchIntScratch[8] = myEn2;
+          branchIntScratch[9] = oppEn0; branchIntScratch[10] = oppEn1; branchIntScratch[11] = oppEn2;
+          branchIntScratch[12] = myAct; branchIntScratch[13] = oppAct;
+          branchIntScratch[14] = myAtkStg; branchIntScratch[15] = myDefStg;
+          branchIntScratch[16] = oppAtkStg; branchIntScratch[17] = oppDefStg;
+          branchIntScratch[18] = myShields; branchIntScratch[19] = oppShields;
+          branchIntScratch[20] = mySwapCd; branchIntScratch[21] = oppSwapCd;
+          branchIntScratch[22] = mySwappedOnce; branchIntScratch[23] = didHitCharge;
+
+          const noProc = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn + 1, 1, branchIntScratch, 0, -1, oppSuboptimalBranch, allowOppLeadBailout);
+          branchIntScratch[16] = Math.max(-4, Math.min(4, oppAtkStg + activeOppNow.cSelfAtk[m]));
+          branchIntScratch[17] = Math.max(-4, Math.min(4, oppDefStg + activeOppNow.cSelfDef[m]));
+          branchIntScratch[14] = Math.max(-4, Math.min(4, myAtkStg + activeOppNow.cOppAtk[m]));
+          branchIntScratch[15] = Math.max(-4, Math.min(4, myDefStg + activeOppNow.cOppDef[m]));
+          const withProc = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn + 1, 1, branchIntScratch, 0, -1, oppSuboptimalBranch, allowOppLeadBailout);
+
+          return Math.round(bChance * withProc.rating + (1 - bChance) * noProc.rating);
+        }
       }
       oppFastCd = 1;
+      return -1;
     };
 
     if (bothFire) {
       if (myWinsCmp) {
-        const earlyRating = executeMyCharged();
+        const earlyRating = executeMyCharged(false, false);
         if (earlyRating >= 0) {
           return finalizeTelemetry(earlyRating / 1000, turn, myTeam, oppTeam, myHp0, myHp1, myHp2, oppHp0, oppHp1, oppHp2, fastDmgTotal, chargedDmgTotal, chargedThrowsTotal, firstShieldStripTurn, earlyRating);
         }
         const remOpp = oppAct === 0 ? oppHp0 : oppAct === 1 ? oppHp1 : oppHp2;
-        if (remOpp > 0) executeOppCharged();
+        if (remOpp > 0) {
+          const oppEarly = executeOppCharged(true, true);
+          if (oppEarly >= 0) {
+            return finalizeTelemetry(oppEarly / 1000, turn, myTeam, oppTeam, myHp0, myHp1, myHp2, oppHp0, oppHp1, oppHp2, fastDmgTotal, chargedDmgTotal, chargedThrowsTotal, firstShieldStripTurn, oppEarly);
+          }
+        }
       } else {
-        executeOppCharged();
+        const oppEarly = executeOppCharged(false, false);
+        if (oppEarly >= 0) {
+          return finalizeTelemetry(oppEarly / 1000, turn, myTeam, oppTeam, myHp0, myHp1, myHp2, oppHp0, oppHp1, oppHp2, fastDmgTotal, chargedDmgTotal, chargedThrowsTotal, firstShieldStripTurn, oppEarly);
+        }
         const remMy = myAct === 0 ? myHp0 : myAct === 1 ? myHp1 : myHp2;
         if (remMy > 0) {
-          const earlyRating = executeMyCharged();
+          const earlyRating = executeMyCharged(true, true);
           if (earlyRating >= 0) {
             return finalizeTelemetry(earlyRating / 1000, turn, myTeam, oppTeam, myHp0, myHp1, myHp2, oppHp0, oppHp1, oppHp2, fastDmgTotal, chargedDmgTotal, chargedThrowsTotal, firstShieldStripTurn, earlyRating);
           }
@@ -1113,7 +1152,10 @@ export function rollout3v3ZeroGc(
       }
       continue;
     } else if (oppReadyMove >= 0) {
-      executeOppCharged();
+      const oppEarly = executeOppCharged();
+      if (oppEarly >= 0) {
+        return finalizeTelemetry(oppEarly / 1000, turn, myTeam, oppTeam, myHp0, myHp1, myHp2, oppHp0, oppHp1, oppHp2, fastDmgTotal, chargedDmgTotal, chargedThrowsTotal, firstShieldStripTurn, oppEarly);
+      }
       continue;
     }
 
@@ -2165,8 +2207,8 @@ function rollout1v1LeadZeroGc(
     }
 
     const bothFire = myReady >= 0 && oppReady >= 0;
-    const myCmpAtk = myLead.effAtk * (STAGE_MULTS[myAtkStg + 4] || 1);
-    const oppCmpAtk = oppLead.effAtk * (STAGE_MULTS[oppAtkStg + 4] || 1);
+    const myCmpAtk = myLead.cmpAtk;
+    const oppCmpAtk = oppLead.cmpAtk;
     const isCmpTie = Math.abs(myCmpAtk - oppCmpAtk) <= 1e-4;
     if (bothFire && isCmpTie && branchDepth === 0 && cmpOrderOverride === 0) {
       leadCmpIntScratch[0] = myHp; leadCmpIntScratch[1] = oppHp;
@@ -2180,17 +2222,20 @@ function rollout1v1LeadZeroGc(
     }
     const myWinsCmp = cmpOrderOverride > 0 ? true : cmpOrderOverride < 0 ? false : isCmpTie ? true : myCmpAtk > oppCmpAtk;
 
-    const execMy = (): number => {
+    const execMy = (recomputeDmg = false, allowTurnAdvanceBranch = true): number => {
       const m = myReady;
       const cost = myLead.cMoveCost[m];
       myEn = Math.max(0, myEn - cost);
+      const effDmg = recomputeDmg
+        ? chargedDamageScalar(myLead, oppLead, m, myAtkStg, oppDefStg, getChargedTypeMultiplier(myLead, oppLead, m))
+        : myDmg;
       const isMoveStab = (myLead.cMoveTypeMult[m] || 1) > 1.05;
-      const willShield = shouldShieldLogisticZeroGc(myDmg, oppHp, oppLead.maxHp, oppSh, cost, oppEn, priors, false, isMoveStab);
+      const willShield = shouldShieldLogisticZeroGc(effDmg, oppHp, oppLead.maxHp, oppSh, cost, oppEn, priors, false, isMoveStab);
       if (willShield) {
         oppSh--;
         oppHp = Math.max(0, oppHp - 1);
       } else {
-        oppHp = Math.max(0, oppHp - myDmg);
+        oppHp = Math.max(0, oppHp - effDmg);
       }
       const bChance = myLead.cBuffChance[m];
       if (bChance > 0) {
@@ -2199,7 +2244,7 @@ function rollout1v1LeadZeroGc(
           myDefStg = Math.max(-4, Math.min(4, myDefStg + myLead.cSelfDef[m]));
           oppAtkStg = Math.max(-4, Math.min(4, oppAtkStg + myLead.cOppAtk[m]));
           oppDefStg = Math.max(-4, Math.min(4, oppDefStg + myLead.cOppDef[m]));
-        } else if (branchDepth === 0) {
+        } else if (branchDepth === 0 && allowTurnAdvanceBranch) {
           leadBranchIntScratch[0] = myHp; leadBranchIntScratch[1] = oppHp;
           leadBranchIntScratch[2] = myEn; leadBranchIntScratch[3] = oppEn;
           leadBranchIntScratch[4] = myAtkStg; leadBranchIntScratch[5] = myDefStg;
@@ -2218,35 +2263,59 @@ function rollout1v1LeadZeroGc(
       return -1;
     };
 
-    const execOpp = () => {
+    const execOpp = (recomputeDmg = false, allowTurnAdvanceBranch = true): number => {
       const m = oppReady;
       const cost = oppLead.cMoveCost[m];
       oppEn = Math.max(0, oppEn - cost);
-      const willShield = shouldShieldLogisticZeroGc(oppDmg, myHp, myLead.maxHp, mySh, cost, myEn, priors);
+      const effDmg = recomputeDmg
+        ? chargedDamageScalar(oppLead, myLead, m, oppAtkStg, myDefStg, getChargedTypeMultiplier(oppLead, myLead, m))
+        : oppDmg;
+      const willShield = shouldShieldLogisticZeroGc(effDmg, myHp, myLead.maxHp, mySh, cost, myEn, priors);
       if (willShield) {
         mySh--;
         myHp = Math.max(0, myHp - 1);
       } else {
-        myHp = Math.max(0, myHp - oppDmg);
+        myHp = Math.max(0, myHp - effDmg);
       }
-      if (oppLead.cBuffChance[m] >= 0.99) {
-        oppAtkStg = Math.max(-4, Math.min(4, oppAtkStg + oppLead.cSelfAtk[m]));
-        oppDefStg = Math.max(-4, Math.min(4, oppDefStg + oppLead.cSelfDef[m]));
-        myAtkStg = Math.max(-4, Math.min(4, myAtkStg + oppLead.cOppAtk[m]));
-        myDefStg = Math.max(-4, Math.min(4, myDefStg + oppLead.cOppDef[m]));
+      const oChance = oppLead.cBuffChance[m];
+      if (oChance > 0) {
+        if (oChance >= 0.99) {
+          oppAtkStg = Math.max(-4, Math.min(4, oppAtkStg + oppLead.cSelfAtk[m]));
+          oppDefStg = Math.max(-4, Math.min(4, oppDefStg + oppLead.cSelfDef[m]));
+          myAtkStg = Math.max(-4, Math.min(4, myAtkStg + oppLead.cOppAtk[m]));
+          myDefStg = Math.max(-4, Math.min(4, myDefStg + oppLead.cOppDef[m]));
+        } else if (branchDepth === 0 && allowTurnAdvanceBranch) {
+          leadBranchIntScratch[0] = myHp; leadBranchIntScratch[1] = oppHp;
+          leadBranchIntScratch[2] = myEn; leadBranchIntScratch[3] = oppEn;
+          leadBranchIntScratch[4] = myAtkStg; leadBranchIntScratch[5] = myDefStg;
+          leadBranchIntScratch[6] = oppAtkStg; leadBranchIntScratch[7] = oppDefStg;
+          leadBranchIntScratch[8] = mySh; leadBranchIntScratch[9] = oppSh;
+          const noProc = rollout1v1LeadZeroGc(myLead, oppLead, shields, priors, turn + 1, 1, leadBranchIntScratch, 0);
+          leadBranchIntScratch[6] = Math.max(-4, Math.min(4, oppAtkStg + oppLead.cSelfAtk[m]));
+          leadBranchIntScratch[7] = Math.max(-4, Math.min(4, oppDefStg + oppLead.cSelfDef[m]));
+          leadBranchIntScratch[4] = Math.max(-4, Math.min(4, myAtkStg + oppLead.cOppAtk[m]));
+          leadBranchIntScratch[5] = Math.max(-4, Math.min(4, myDefStg + oppLead.cOppDef[m]));
+          const withProc = rollout1v1LeadZeroGc(myLead, oppLead, shields, priors, turn + 1, 1, leadBranchIntScratch, 0);
+          return Math.round(oChance * withProc + (1 - oChance) * noProc);
+        }
       }
       oppFastCd = 1;
+      return -1;
     };
 
     if (bothFire) {
       if (myWinsCmp) {
-        const early = execMy();
+        const early = execMy(false, false);
         if (early >= 0) return early;
-        if (oppHp > 0) execOpp();
+        if (oppHp > 0) {
+          const oppEarly = execOpp(true, true);
+          if (oppEarly >= 0) return oppEarly;
+        }
       } else {
-        execOpp();
+        const oppEarly = execOpp(false, false);
+        if (oppEarly >= 0) return oppEarly;
         if (myHp > 0) {
-          const early = execMy();
+          const early = execMy(true, true);
           if (early >= 0) return early;
         }
       }
@@ -2256,7 +2325,8 @@ function rollout1v1LeadZeroGc(
       if (early >= 0) return early;
       continue;
     } else if (oppReady >= 0) {
-      execOpp();
+      const oppEarly = execOpp();
+      if (oppEarly >= 0) return oppEarly;
       continue;
     }
 
@@ -2776,8 +2846,8 @@ export function rollout3v3FromStateZeroGc(
     }
 
     const bothFire = myReadyMove >= 0 && oppReadyMove >= 0;
-    const myCmpAtk = myCur.effAtk * STAGE_MULTS[Math.max(0, Math.min(8, myAtkStg + 4))];
-    const oppCmpAtk = oppCur.effAtk * STAGE_MULTS[Math.max(0, Math.min(8, oppAtkStg + 4))];
+    const myCmpAtk = myCur.cmpAtk;
+    const oppCmpAtk = oppCur.cmpAtk;
     const isCmpTie = bothFire && Math.abs(myCmpAtk - oppCmpAtk) <= 0.15;
 
     if (!captureTrace && branchDepth === 0 && isCmpTie && cmpOrderOverride === 0) {
@@ -2801,7 +2871,7 @@ export function rollout3v3FromStateZeroGc(
 
     const myWinsCmp = cmpOrderOverride > 0 ? true : cmpOrderOverride < 0 ? false : isCmpTie ? true : myCmpAtk > oppCmpAtk;
 
-    const executeMyCharged = (): MidBattleFullRolloutResult | null => {
+    const executeMyCharged = (recomputeDmg = false, allowTurnAdvanceBranch = true): MidBattleFullRolloutResult | null => {
       const m = myReadyMove;
       const cost = myCur.cMoveCost[m];
       if (myAct === 0) myEn0 = Math.max(0, myEn0 - cost);
@@ -2809,7 +2879,9 @@ export function rollout3v3FromStateZeroGc(
       else myEn2 = Math.max(0, myEn2 - cost);
       chargedThrowsTotal++;
 
-      const dmg = myChoice.dmg;
+      const dmg = recomputeDmg
+        ? chargedDamageScalar(myCur, oppCur, m, myAtkStg, oppDefStg, getChargedTypeMultiplier(myCur, oppCur, m))
+        : myChoice.dmg;
       const curOppHp = getOppHp(oppAct);
       const curOppEn = getOppEn(oppAct);
       const isMoveStab = (myCur.cMoveTypeMult[m] || 1) > 1.05;
@@ -2887,7 +2959,7 @@ export function rollout3v3FromStateZeroGc(
           myDefStg = Math.max(-4, Math.min(4, myDefStg + myCur.cSelfDef[m]));
           oppAtkStg = Math.max(-4, Math.min(4, oppAtkStg + myCur.cOppAtk[m]));
           oppDefStg = Math.max(-4, Math.min(4, oppDefStg + myCur.cOppDef[m]));
-        } else if (!captureTrace && branchDepth === 0) {
+        } else if (!captureTrace && branchDepth === 0 && allowTurnAdvanceBranch) {
           midBranchIntScratch[0] = myHp0; midBranchIntScratch[1] = myHp1; midBranchIntScratch[2] = myHp2;
           midBranchIntScratch[3] = oppHp0; midBranchIntScratch[4] = oppHp1; midBranchIntScratch[5] = oppHp2;
           midBranchIntScratch[6] = myEn0; midBranchIntScratch[7] = myEn1; midBranchIntScratch[8] = myEn2;
@@ -2914,7 +2986,7 @@ export function rollout3v3FromStateZeroGc(
       return null;
     };
 
-    const executeOppCharged = () => {
+    const executeOppCharged = (recomputeDmg = false, allowTurnAdvanceBranch = true): MidBattleFullRolloutResult | null => {
       const m = oppReadyMove;
       const cost = oppCur.cMoveCost[m];
       if (oppAct === 0) oppEn0 = Math.max(0, oppEn0 - cost);
@@ -2922,7 +2994,9 @@ export function rollout3v3FromStateZeroGc(
       else oppEn2 = Math.max(0, oppEn2 - cost);
       chargedThrowsTotal++;
 
-      const dmg = oppChoice.dmg;
+      const dmg = recomputeDmg
+        ? chargedDamageScalar(oppCur, myCur, m, oppAtkStg, myDefStg, getChargedTypeMultiplier(oppCur, myCur, m))
+        : oppChoice.dmg;
       const curMyHp = getMyHp(myAct);
       const curMyEn = getMyEn(myAct);
       const willMyShield = shouldShieldStrictMinimaxZeroGc(dmg, curMyHp, myCur.maxHp, myShields, curMyEn, myCur, getOppEn(oppAct) + cost);
@@ -2988,24 +3062,53 @@ export function rollout3v3FromStateZeroGc(
           });
         }
       }
-      if (oppCur.cBuffChance[m] >= 0.99) {
-        oppAtkStg = Math.max(-4, Math.min(4, oppAtkStg + oppCur.cSelfAtk[m]));
-        oppDefStg = Math.max(-4, Math.min(4, oppDefStg + oppCur.cSelfDef[m]));
-        myAtkStg = Math.max(-4, Math.min(4, myAtkStg + oppCur.cOppAtk[m]));
-        myDefStg = Math.max(-4, Math.min(4, myDefStg + oppCur.cOppDef[m]));
+      const oChance = oppCur.cBuffChance[m];
+      if (oChance > 0) {
+        if (oChance >= 0.99) {
+          oppAtkStg = Math.max(-4, Math.min(4, oppAtkStg + oppCur.cSelfAtk[m]));
+          oppDefStg = Math.max(-4, Math.min(4, oppDefStg + oppCur.cSelfDef[m]));
+          myAtkStg = Math.max(-4, Math.min(4, myAtkStg + oppCur.cOppAtk[m]));
+          myDefStg = Math.max(-4, Math.min(4, myDefStg + oppCur.cOppDef[m]));
+        } else if (!captureTrace && branchDepth === 0 && allowTurnAdvanceBranch) {
+          midBranchIntScratch[0] = myHp0; midBranchIntScratch[1] = myHp1; midBranchIntScratch[2] = myHp2;
+          midBranchIntScratch[3] = oppHp0; midBranchIntScratch[4] = oppHp1; midBranchIntScratch[5] = oppHp2;
+          midBranchIntScratch[6] = myEn0; midBranchIntScratch[7] = myEn1; midBranchIntScratch[8] = myEn2;
+          midBranchIntScratch[9] = oppEn0; midBranchIntScratch[10] = oppEn1; midBranchIntScratch[11] = oppEn2;
+          midBranchIntScratch[12] = myAct; midBranchIntScratch[13] = oppAct;
+          midBranchIntScratch[14] = myAtkStg; midBranchIntScratch[15] = myDefStg;
+          midBranchIntScratch[16] = oppAtkStg; midBranchIntScratch[17] = oppDefStg;
+          midBranchIntScratch[18] = myShields; midBranchIntScratch[19] = oppShields;
+          midBranchIntScratch[20] = mySwapCd; midBranchIntScratch[21] = oppSwapCd;
+          midBranchIntScratch[22] = myFastCd; midBranchIntScratch[23] = 1;
+          const noProc = rollout3v3FromStateZeroGc(myTeam, oppTeam, initialState, defenseMode, priors, false, baseStartSec + turn * 0.5, 1, 0, midBranchIntScratch);
+          midBranchIntScratch[16] = Math.max(-4, Math.min(4, oppAtkStg + oppCur.cSelfAtk[m]));
+          midBranchIntScratch[17] = Math.max(-4, Math.min(4, oppDefStg + oppCur.cSelfDef[m]));
+          midBranchIntScratch[14] = Math.max(-4, Math.min(4, myAtkStg + oppCur.cOppAtk[m]));
+          midBranchIntScratch[15] = Math.max(-4, Math.min(4, myDefStg + oppCur.cOppDef[m]));
+          const withProc = rollout3v3FromStateZeroGc(myTeam, oppTeam, initialState, defenseMode, priors, false, baseStartSec + turn * 0.5, 1, 0, midBranchIntScratch);
+          return {
+            ...noProc,
+            terminalWinProb: Number((oChance * withProc.terminalWinProb + (1 - oChance) * noProc.terminalWinProb).toFixed(4))
+          };
+        }
       }
       oppFastCd = 1;
+      return null;
     };
 
     if (bothFire) {
       if (myWinsCmp) {
-        const early = executeMyCharged();
+        const early = executeMyCharged(false, false);
         if (early) return early;
-        if (getOppHp(oppAct) > 0) executeOppCharged();
+        if (getOppHp(oppAct) > 0) {
+          const oppEarly = executeOppCharged(true, true);
+          if (oppEarly) return oppEarly;
+        }
       } else {
-        executeOppCharged();
+        const oppEarly = executeOppCharged(false, false);
+        if (oppEarly) return oppEarly;
         if (getMyHp(myAct) > 0) {
-          const early = executeMyCharged();
+          const early = executeMyCharged(true, true);
           if (early) return early;
         }
       }
@@ -3013,7 +3116,8 @@ export function rollout3v3FromStateZeroGc(
       const early = executeMyCharged();
       if (early) return early;
     } else if (oppReadyMove >= 0) {
-      executeOppCharged();
+      const oppEarly = executeOppCharged();
+      if (oppEarly) return oppEarly;
     } else {
       if (myFastCd === 0) {
         const fDmg = fastDamageScalar(myCur, oppCur, myAtkStg, oppDefStg, getFastTypeMultiplier(myCur, oppCur));

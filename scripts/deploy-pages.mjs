@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { loadEnvAdminMap } from './lib/admin-env.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -17,13 +18,10 @@ const ROOT = path.resolve(__dirname, '..');
 const skipLint = new Set(process.argv.slice(2)).has('--skip-lint');
 
 function loadEnvAdminSecrets(envObj) {
-  const envPath = path.join(ROOT, '.env.admin');
-  if (!fs.existsSync(envPath)) return envObj;
-  const lines = fs.readFileSync(envPath, 'utf8').split(/\r?\n/);
-  for (const line of lines) {
-    const m = line.match(/^\s*(CLOUDFLARE_API_TOKEN|CLOUDFLARE_ACCOUNT_ID)\s*=\s*(.+?)\s*$/);
-    if (m && !envObj[m[1]]) {
-      envObj[m[1]] = m[2];
+  const map = loadEnvAdminMap(path.join(ROOT, '.env.admin'));
+  for (const key of ['CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_ACCOUNT_ID']) {
+    if (map[key] && !envObj[key]) {
+      envObj[key] = map[key];
     }
   }
   return envObj;

@@ -226,105 +226,128 @@ internal object PokemonStaticData {
     )
 
     val BASELINE_MOVE_BUFF_EFFECTS: Map<String, MoveBuffEffect> = mapOf(
-        "bulldoze" to MoveBuffEffect(0, 0, 0, -1, 1.0),
-        "icy wind" to MoveBuffEffect(0, 0, -1, 0, 1.0),
-        "chilling water" to MoveBuffEffect(0, 0, -1, 0, 1.0),
-        "lunge" to MoveBuffEffect(0, 0, -1, 0, 1.0),
-        "breaking swipe" to MoveBuffEffect(0, 0, -1, 0, 0.5),
-        "feather dance" to MoveBuffEffect(0, 0, -2, 0, 1.0),
-        "rock tomb" to MoveBuffEffect(0, 0, -1, 0, 1.0),
-        "sand tomb" to MoveBuffEffect(0, 0, 0, -1, 1.0),
-        "poison fang" to MoveBuffEffect(0, 0, 0, -1, 1.0),
-        "psychic fangs" to MoveBuffEffect(0, 0, 0, -1, 1.0),
-        "acid spray" to MoveBuffEffect(0, 0, 0, -2, 1.0),
-        "obstruct" to MoveBuffEffect(0, 1, 0, -1, 1.0),
-        "parabolic charge" to MoveBuffEffect(0, 1, 0, 0, 1.0),
-        "skull bash" to MoveBuffEffect(0, 1, 0, 0, 1.0),
-        "defense curl" to MoveBuffEffect(0, 1, 0, 0, 1.0),
-        "iron defense" to MoveBuffEffect(0, 2, 0, 0, 1.0),
         "acid armor" to MoveBuffEffect(0, 2, 0, 0, 1.0),
-        "bubble beam" to MoveBuffEffect(0, 0, -1, 0, 1.0),
-        "glaciate" to MoveBuffEffect(0, 0, -1, 0, 1.0),
-        "bleakwind storm" to MoveBuffEffect(0, 0, -1, 0, 1.0),
-        "sandsear storm" to MoveBuffEffect(0, 0, -1, 0, 1.0),
-        "wildbolt storm" to MoveBuffEffect(0, 0, -1, 0, 1.0),
-        "springtide storm" to MoveBuffEffect(0, 0, -1, 0, 1.0),
-        "mystical power" to MoveBuffEffect(1, 1, 0, 0, 1.0),
-        "fleur cannon" to MoveBuffEffect(-2, 0, 0, 0, 1.0),
-        "clanging scales" to MoveBuffEffect(0, -1, 0, 0, 1.0),
-        "make it rain" to MoveBuffEffect(-1, 0, 0, 0, 1.0),
-        "headlong rush" to MoveBuffEffect(0, -1, 0, 0, 1.0),
+        "acid spray" to MoveBuffEffect(0, 0, 0, -2, 1.0),
+        "acid spray+" to MoveBuffEffect(0, 0, 0, -2, 1.0),
+        "aeroblast" to MoveBuffEffect(2, 0, 0, 0, 0.125),
+        "air cutter" to MoveBuffEffect(1, 0, 0, 0, 0.125),
+        "ancient power" to MoveBuffEffect(1, 1, 0, 0, 0.1),
+        "aqua step" to MoveBuffEffect(1, 0, 0, 0, 1.0),
         "armor cannon" to MoveBuffEffect(0, -1, 0, 0, 1.0),
-        "crunch" to MoveBuffEffect(0, 0, 0, -1, 0.3),
+        "aura wheel" to MoveBuffEffect(1, 0, 0, 0, 1.0),
+        "aurora beam" to MoveBuffEffect(0, 0, -1, 0, 0.1),
+        "beak blast" to MoveBuffEffect(0, 0, -1, 0, 1.0),
+        "blaze kick" to MoveBuffEffect(1, 0, 0, 0, 0.125),
+        "bleakwind storm" to MoveBuffEffect(0, 0, -1, 0, 1.0),
+        "brave bird" to MoveBuffEffect(0, -3, 0, 0, 1.0),
+        "brave bird+" to MoveBuffEffect(0, -3, 0, 0, 1.0),
+        "breaking swipe" to MoveBuffEffect(0, 0, -1, 0, 1.0),
+        "brick break" to MoveBuffEffect(0, 0, 0, -1, 1.0),
+        "brick break+" to MoveBuffEffect(0, 0, 0, -1, 1.0),
+        "bubble beam" to MoveBuffEffect(0, 0, -1, 0, 1.0),
+        "bug buzz" to MoveBuffEffect(0, 0, 0, -1, 0.3),
+        "bulldoze" to MoveBuffEffect(0, 0, 0, -1, 1.0),
+        "chilling water" to MoveBuffEffect(0, 0, -1, 0, 1.0),
+        "clanging scales" to MoveBuffEffect(0, -1, 0, 0, 1.0),
+        "close combat" to MoveBuffEffect(0, -2, 0, 0, 1.0),
+        "crabhammer" to MoveBuffEffect(2, 0, 0, 0, 0.125),
+        "cross poison" to MoveBuffEffect(2, 0, 0, 0, 0.125),
+        "crunch" to MoveBuffEffect(0, 0, 0, -1, 0.2),
+        "crush claw" to MoveBuffEffect(0, 0, 0, -1, 0.5),
+        "defense curl" to MoveBuffEffect(0, 1, 0, 0, 1.0),
+        "draco meteor" to MoveBuffEffect(-2, 0, 0, 0, 1.0),
+        "dragon ascent" to MoveBuffEffect(0, -1, 0, 0, 1.0),
+        "drain punch" to MoveBuffEffect(0, 1, 0, 0, 1.0),
+        "draining kiss" to MoveBuffEffect(0, 1, 0, 0, 1.0),
+        "drum beating" to MoveBuffEffect(0, 0, -1, 0, 1.0),
+        "earth power" to MoveBuffEffect(0, 0, 0, -1, 0.1),
+        "energy ball" to MoveBuffEffect(0, 0, 0, -1, 0.1),
+        "feather dance" to MoveBuffEffect(0, 0, -2, 0, 1.0),
+        "fell stinger" to MoveBuffEffect(1, 0, 0, 0, 1.0),
+        "fell stinger+" to MoveBuffEffect(1, 0, 0, 0, 1.0),
+        "flame charge" to MoveBuffEffect(1, 0, 0, 0, 1.0),
+        "flash cannon" to MoveBuffEffect(0, 0, 0, -1, 0.1),
+        "fleur cannon" to MoveBuffEffect(-2, 0, 0, 0, 1.0),
+        "flower trick" to MoveBuffEffect(1, 0, 0, 0, 1.0),
+        "focus blast" to MoveBuffEffect(0, 0, 0, -1, 0.1),
+        "freeze shock" to MoveBuffEffect(0, 0, -1, 0, 0.3),
+        "glaciate" to MoveBuffEffect(0, 0, -1, 0, 1.0),
+        "glaive rush" to MoveBuffEffect(0, -1, 0, 0, 1.0),
+        "headlong rush" to MoveBuffEffect(0, -1, 0, 0, 1.0),
+        "high jump kick" to MoveBuffEffect(0, -4, 0, 0, 0.1),
+        "ice burn" to MoveBuffEffect(0, 0, 0, -1, 0.3),
+        "icy wind" to MoveBuffEffect(0, 0, -1, 0, 1.0),
+        "iron defense" to MoveBuffEffect(0, 2, 0, 0, 1.0),
+        "leaf storm" to MoveBuffEffect(-2, 0, 0, 0, 1.0),
+        "leaf tornado" to MoveBuffEffect(0, 0, -2, 0, 0.5),
         "liquidation" to MoveBuffEffect(0, 0, 0, -1, 0.3),
+        "liquidation+" to MoveBuffEffect(0, 0, 0, -1, 0.3),
+        "lunge" to MoveBuffEffect(0, 0, -1, 0, 1.0),
+        "luster purge" to MoveBuffEffect(0, 0, 0, -1, 0.5),
+        "magma storm" to MoveBuffEffect(0, 0, 0, -1, 0.3),
+        "make it rain" to MoveBuffEffect(-1, 0, 0, 0, 1.0),
+        "memento" to MoveBuffEffect(0, 0, -2, 0, 1.0),
+        "meteor beam" to MoveBuffEffect(1, 0, 0, 0, 1.0),
+        "meteor mash" to MoveBuffEffect(1, 0, 0, 0, 0.2),
+        "mind blown" to MoveBuffEffect(0, -4, 0, 0, 1.0),
+        "mirror shot" to MoveBuffEffect(0, 0, -1, 0, 0.3),
+        "mist ball" to MoveBuffEffect(0, 0, -1, 0, 0.5),
+        "moonblast" to MoveBuffEffect(0, 0, -1, 0, 0.1),
+        "moonblast+" to MoveBuffEffect(0, 0, -1, 0, 0.1),
+        "muddy water" to MoveBuffEffect(0, 0, -1, 0, 0.3),
+        "mystical fire" to MoveBuffEffect(0, 0, -1, 0, 1.0),
+        "mystical fire+" to MoveBuffEffect(0, 0, -1, 0, 1.0),
+        "mystical power" to MoveBuffEffect(1, 1, 0, 0, 1.0),
+        "nature's madness" to MoveBuffEffect(0, 0, 0, -1, 1.0),
+        "night slash" to MoveBuffEffect(1, 0, 0, 0, 0.125),
+        "oblivion wing" to MoveBuffEffect(0, 1, 0, 0, 1.0),
+        "obstruct" to MoveBuffEffect(0, 1, 0, -1, 1.0),
+        "octazooka" to MoveBuffEffect(0, 0, -2, 0, 0.5),
+        "ominous wind" to MoveBuffEffect(1, 1, 0, 0, 0.1),
+        "ominous wind+" to MoveBuffEffect(1, 1, 0, 0, 0.1),
+        "overheat" to MoveBuffEffect(-2, 0, 0, 0, 1.0),
+        "parabolic charge" to MoveBuffEffect(0, 1, 0, 0, 1.0),
+        "play rough" to MoveBuffEffect(0, 0, -1, 0, 0.1),
+        "poison fang" to MoveBuffEffect(0, 0, 0, -1, 1.0),
+        "power-up punch" to MoveBuffEffect(1, 0, 0, 0, 1.0),
+        "psychic" to MoveBuffEffect(0, 0, 0, -1, 0.1),
+        "psychic fangs" to MoveBuffEffect(0, 0, 0, -1, 1.0),
+        "psycho boost" to MoveBuffEffect(-2, 0, 0, 0, 1.0),
+        "rage fist" to MoveBuffEffect(1, 0, 0, 0, 1.0),
+        "razor shell" to MoveBuffEffect(0, 0, 0, -1, 0.5),
+        "rock tomb" to MoveBuffEffect(0, 0, -1, 0, 1.0),
+        "sacred fire" to MoveBuffEffect(0, 0, -1, 0, 0.5),
+        "sacred fire+" to MoveBuffEffect(0, 0, -1, 0, 0.5),
+        "sacred fire++" to MoveBuffEffect(0, 0, -1, 0, 0.5),
+        "sand tomb" to MoveBuffEffect(0, 0, 0, -1, 1.0),
+        "sandsear storm" to MoveBuffEffect(0, 0, -1, 0, 1.0),
+        "scald" to MoveBuffEffect(0, 0, -1, 0, 0.3),
+        "scorching sands" to MoveBuffEffect(0, 0, -1, 0, 0.1),
+        "seed flare" to MoveBuffEffect(0, 0, 0, -2, 0.4),
         "shadow ball" to MoveBuffEffect(0, 0, 0, -1, 0.1),
         "shadow bone" to MoveBuffEffect(0, 0, 0, -1, 0.2),
-        "earth power" to MoveBuffEffect(0, 0, 0, -1, 0.1),
-        "bug buzz" to MoveBuffEffect(0, 0, 0, -1, 0.3),
-        "psychic" to MoveBuffEffect(0, 0, 0, -1, 0.1),
-        "flash cannon" to MoveBuffEffect(0, 0, 0, -1, 0.1),
-        "focus blast" to MoveBuffEffect(0, 0, 0, -1, 0.1),
-        "energy ball" to MoveBuffEffect(0, 0, 0, -1, 0.1),
-        "luster purge" to MoveBuffEffect(0, 0, 0, -1, 0.5),
-        "seed flare" to MoveBuffEffect(0, 0, 0, -2, 0.4),
-        "razor shell" to MoveBuffEffect(0, 0, 0, -1, 0.5),
-        "crush claw" to MoveBuffEffect(0, 0, 0, -1, 0.5),
-        "scald" to MoveBuffEffect(0, 0, -1, 0, 0.5),
-        "scorching sands" to MoveBuffEffect(0, 0, -1, 0, 0.3),
-        "moonblast" to MoveBuffEffect(0, 0, -1, 0, 0.1),
-        "play rough" to MoveBuffEffect(0, 0, -1, 0, 0.1),
-        "mist ball" to MoveBuffEffect(0, 0, -1, 0, 0.5),
-        "mirror shot" to MoveBuffEffect(0, 0, -1, 0, 0.3),
-        "muddy water" to MoveBuffEffect(0, 0, -1, 0, 0.3),
-        "octazooka" to MoveBuffEffect(0, 0, -2, 0, 0.5),
-        "leaf tornado" to MoveBuffEffect(0, 0, -2, 0, 0.5),
-        "aurora beam" to MoveBuffEffect(0, 0, -1, 0, 0.1),
         "signal beam" to MoveBuffEffect(0, 0, -1, -1, 0.2),
-        "zap cannon" to MoveBuffEffect(0, 0, -1, 0, 0.66),
-        "rage fist" to MoveBuffEffect(1, 0, 0, 0, 1.0),
-        "power-up punch" to MoveBuffEffect(1, 0, 0, 0, 1.0),
-        "flame charge" to MoveBuffEffect(1, 0, 0, 0, 1.0),
-        "trailblaze" to MoveBuffEffect(1, 0, 0, 0, 1.0),
-        "triple axel" to MoveBuffEffect(1, 0, 0, 0, 1.0),
-        "torch song" to MoveBuffEffect(1, 0, 0, 0, 1.0),
-        "aura wheel" to MoveBuffEffect(1, 0, 0, 0, 1.0),
-        "night slash" to MoveBuffEffect(2, 0, 0, 0, 0.125),
-        "cross poison" to MoveBuffEffect(2, 0, 0, 0, 0.125),
-        "blaze kick" to MoveBuffEffect(1, 0, 0, 0, 0.125),
-        "crabhammer" to MoveBuffEffect(2, 0, 0, 0, 0.125),
-        "aeroblast" to MoveBuffEffect(2, 0, 0, 0, 0.125),
-        "sacred fire" to MoveBuffEffect(0, 0, -1, 0, 0.5),
-        "magma storm" to MoveBuffEffect(0, 0, 0, -1, 0.3),
-        "air cutter" to MoveBuffEffect(1, 0, 0, 0, 0.3),
-        "meteor mash" to MoveBuffEffect(1, 0, 0, 0, 0.1),
-        "ancient power" to MoveBuffEffect(1, 1, 0, 0, 0.1),
-        "ominous wind" to MoveBuffEffect(1, 1, 0, 0, 0.1),
         "silver wind" to MoveBuffEffect(1, 1, 0, 0, 0.1),
+        "skull bash" to MoveBuffEffect(0, 1, 0, 0, 1.0),
+        "snipe shot" to MoveBuffEffect(2, 0, 0, 0, 0.125),
+        "spirit shackle" to MoveBuffEffect(0, 0, 0, -1, 0.33),
+        "springtide storm" to MoveBuffEffect(0, 0, -1, 0, 1.0),
         "steel wing" to MoveBuffEffect(0, 1, 0, 0, 0.1),
-        "meteor beam" to MoveBuffEffect(1, 0, 0, 0, 1.0),
-        "close combat" to MoveBuffEffect(0, -2, 0, 0, 1.0),
-        "wild charge" to MoveBuffEffect(0, -2, 0, 0, 1.0),
-        "brave bird" to MoveBuffEffect(0, -3, 0, 0, 1.0),
         "superpower" to MoveBuffEffect(-1, -1, 0, 0, 1.0),
-        "overheat" to MoveBuffEffect(-2, 0, 0, 0, 1.0),
-        "draco meteor" to MoveBuffEffect(-2, 0, 0, 0, 1.0),
-        "psycho boost" to MoveBuffEffect(-2, 0, 0, 0, 1.0),
-        "leaf storm" to MoveBuffEffect(-2, 0, 0, 0, 1.0),
+        "thunder cage" to MoveBuffEffect(0, 0, 0, -1, 1.0),
+        "torch song" to MoveBuffEffect(1, 0, 0, 0, 1.0),
+        "trailblaze" to MoveBuffEffect(1, 0, 0, 0, 1.0),
+        "tri attack" to MoveBuffEffect(0, 0, -1, -1, 0.5),
+        "triple axel" to MoveBuffEffect(1, 0, 0, 0, 1.0),
+        "upper hand" to MoveBuffEffect(0, 0, 0, -1, 0.3),
         "v-create" to MoveBuffEffect(0, -3, 0, 0, 1.0),
-        "fell stinger" to MoveBuffEffect(1, 0, 0, 0, 1.0),
         "volt tackle" to MoveBuffEffect(0, -1, 0, 0, 1.0),
-        "drain punch" to MoveBuffEffect(0, 1, 0, 0, 1.0),
-        "brick break" to MoveBuffEffect(0, 0, 0, -1, 1.0),
-        "mystical fire" to MoveBuffEffect(0, 0, -1, 0, 1.0),
-        "fell stinger+" to MoveBuffEffect(1, 0, 0, 0, 1.0),
         "volt tackle+" to MoveBuffEffect(0, -1, 0, 0, 1.0),
-        "zap cannon+" to MoveBuffEffect(0, 0, -1, 0, 1.0),
-        "acid spray+" to MoveBuffEffect(0, 0, 0, -2, 1.0),
-        "liquidation+" to MoveBuffEffect(0, 0, 0, -1, 0.3),
-        "brave bird+" to MoveBuffEffect(0, -3, 0, 0, 1.0),
-        "ominous wind+" to MoveBuffEffect(1, 1, 0, 0, 0.1),
-        "mystical fire+" to MoveBuffEffect(0, 0, -1, 0, 1.0),
-        "brick break+" to MoveBuffEffect(0, 0, 0, -1, 1.0)
+        "wild charge" to MoveBuffEffect(0, -2, 0, 0, 1.0),
+        "wildbolt storm" to MoveBuffEffect(0, 0, -1, 0, 1.0),
+        "wrap" to MoveBuffEffect(0, 0, 0, -1, 1.0),
+        "zap cannon" to MoveBuffEffect(0, 0, -1, 0, 0.33),
+        "zap cannon+" to MoveBuffEffect(0, 0, -1, 0, 1.0)
     )
 
     val SUPER_MEGA_PLUS_MOVES: Map<String, String> = mapOf(
@@ -2660,17 +2683,8 @@ internal fun OverlayService.Companion.resolveRankingsMapForLeagueStatic(league: 
         ?: LIVE_RANKINGS_MAP[normalizeLeagueKeyStatic(stdLeague)]?.takeIf { it.isNotEmpty() }
 }
 
-internal fun OverlayService.Companion.stripShadowAndBattleFormSuffixStatic(idOrName: String): String {
-    return idOrName
-        .trim()
-        .lowercase()
-        .replace(Regex("^shadow\\s+", RegexOption.IGNORE_CASE), "")
-        .replace(Regex("\\s*\\(shadow\\)\\s*$", RegexOption.IGNORE_CASE), "")
-        .removeSuffix("_shadow")
-        .replace(Regex("_(full_belly|hangry|disguised|busted|gulping|gorging|shield|blade)$", RegexOption.IGNORE_CASE), "")
-        .replace(Regex("\\s*\\((full\\s*belly|hangry|disguised|busted|gulping|gorging|shield|blade)\\)\\s*$", RegexOption.IGNORE_CASE), "")
-        .trim()
-}
+internal fun OverlayService.Companion.stripShadowAndBattleFormSuffixStatic(idOrName: String): String =
+    PokemonSpeciesUtils.stripShadowAndBattleFormSuffix(idOrName)
 
 internal val CANONICAL_SPECIES_DEX_MAP: Map<String, Int> = mapOf(
     "blastoise" to 9, "pidgeot" to 18, "ninetales" to 38, "poliwrath" to 62,
@@ -3190,7 +3204,7 @@ internal fun OverlayService.Companion.computeEffectiveCombatStats(
 ): PokemonMeta {
     val cpCap = getLeagueCpCapStatic(league)
     val isLittle = cpCap == 500
-    val isGreat = cpCap <= 1500
+    val isGreat = cpCap == 1500
     val isUltra = cpCap == 2500
     val leagueCap = when {
         isLittle -> 500
@@ -3270,6 +3284,7 @@ internal fun OverlayService.Companion.computeEffectiveCombatStats(
     val ivCpRatio = adjProd / refProd
 
     val defaultLeagueCp = when {
+        isLittle -> min(500, max(100, (statRefCp * 0.33).roundToInt()))
         isGreat -> if (meta.defaultCp <= 1500) meta.defaultCp else 1498
         isUltra -> when {
             meta.defaultCp in 1501..2500 -> meta.defaultCp
@@ -3281,7 +3296,7 @@ internal fun OverlayService.Companion.computeEffectiveCombatStats(
 
     val targetCp = if (customCp != null && customCp in 100..(leagueCap + 100)) {
         customCp
-    } else if (!isGreat && !isUltra) {
+    } else if (!isLittle && !isGreat && !isUltra) {
         (defaultLeagueCp * ivCpRatio).roundToInt().coerceAtLeast(100)
     } else {
         defaultLeagueCp
@@ -3752,7 +3767,7 @@ internal fun OverlayService.Companion.resolveEffectiveChargedMovePowerStatic(
     val plusMult = getPlusMovePowerMultiplierStatic(plusMoveLevel)
     if (plusMult <= 0.0) return 0.0
     if (kotlin.math.abs(plusMult - 1.30) < 1e-6) return rawPower
-    return (rawPower / 1.3) * plusMult
+    return ((rawPower / 1.3) * plusMult).roundToInt().toDouble()
 }
 
 internal fun OverlayService.Companion.calculateChargedMoveDamagePctStatic(
@@ -3767,6 +3782,7 @@ internal fun OverlayService.Companion.calculateChargedMoveDamagePctStatic(
     val isMorpeko = attacker.baseSpecies.equals("morpeko", ignoreCase = true)
     val isAuraWheel = isMorpeko && moveName.equals("Aura Wheel", ignoreCase = true)
     val isAegislash = attacker.baseSpecies.equals("aegislash", ignoreCase = true)
+    val isDefenderAegislash = defender.baseSpecies.equals("aegislash", ignoreCase = true)
     val isAttackerCramorant = attacker.baseSpecies.equals("cramorant", ignoreCase = true)
     val isDefenderCramorant = defender.baseSpecies.equals("cramorant", ignoreCase = true)
 
@@ -3783,6 +3799,7 @@ internal fun OverlayService.Companion.calculateChargedMoveDamagePctStatic(
     // Aegislash Stance Change: Shield Forme (97 Base Atk / 291 Base Def) swaps into fragile Blade Forme (291 Base Atk / 97 Base Def) when attacking.
     // Because Shield Forme's 291 Base Def is already modeled in effectiveDef, use a balanced 1.22x net Stance Change factor (never 2.85x, which would grant 291 Atk and 291 Def simultaneously).
     val stanceAtkMultiplier = if (isAegislash && attacker.atk < attacker.def * 0.65) 1.22 else 1.0
+    val stanceDefMultiplier = if (isDefenderAegislash && defender.def > defender.atk * 1.15) 0.82 else 1.0
     // Morpeko Aura Wheel (+1 Atk stage) & Cramorant Gulp Missile Gulping Form (-1 Opp Def stage after Surf catch)
     val buffAtkMultiplier = when {
         isAuraWheel -> 1.20
@@ -3794,7 +3811,7 @@ internal fun OverlayService.Companion.calculateChargedMoveDamagePctStatic(
     val defenderGulpMultiplier = if (isDefenderCramorant) 1.08 else 1.0
 
     val effectiveAtk = attacker.atk * (if (isAttackerShadow) 1.2 else 1.0) * stanceAtkMultiplier * buffAtkMultiplier
-    val effectiveDef = defender.def * (if (isDefenderShadow) 0.8333333 else 1.0) * defenderGulpMultiplier
+    val effectiveDef = defender.def * (if (isDefenderShadow) 0.8333333 else 1.0) * stanceDefMultiplier * defenderGulpMultiplier
     val isPlusMove = moveName.trim().endsWith("+") || moveName.trim().uppercase().endsWith("_PLUS")
     val effectivePower = resolveEffectiveChargedMovePowerStatic(moveStats.power.toDouble(), moveName, plusMoveLevel)
     if (isPlusMove && effectivePower <= 0.0) return 0
@@ -4380,7 +4397,8 @@ internal fun OverlayService.Companion.calculateAllShieldPermutationsStatic(
     myCharged2: String? = null,
     myCp: Int? = null,
     myIvs: String? = null,
-    myPlusMoveLevel: Int? = 4
+    myPlusMoveLevel: Int? = 4,
+    myIsBestBuddy: Boolean = false
 ): Map<String, Int> {
     return ALL_SHIELD_PERMUTATIONS.associate { (sUser, sOpp, code) ->
         code to calculateMatchupRatingStatic(
@@ -4394,7 +4412,8 @@ internal fun OverlayService.Companion.calculateAllShieldPermutationsStatic(
             myCharged2 = myCharged2,
             myCp = myCp,
             myIvs = myIvs,
-            myPlusMoveLevel = myPlusMoveLevel
+            myPlusMoveLevel = myPlusMoveLevel,
+            myIsBestBuddy = myIsBestBuddy
         )
     }
 }
@@ -4408,13 +4427,14 @@ internal fun OverlayService.Companion.calculate1v1And2v2RatingsStatic(
     myCharged2: String? = null,
     myCp: Int? = null,
     myIvs: String? = null,
-    myPlusMoveLevel: Int? = 4
+    myPlusMoveLevel: Int? = 4,
+    myIsBestBuddy: Boolean = false
 ): Pair<Int, Int> {
     val r1v1 = calculateMatchupRatingStatic(
-        myName, oppName, 1, 1, league, myFastMove, myCharged1, myCharged2, myCp, myIvs, myPlusMoveLevel
+        myName, oppName, 1, 1, league, myFastMove, myCharged1, myCharged2, myCp, myIvs, myPlusMoveLevel, myIsBestBuddy
     )
     val r2v2 = calculateMatchupRatingStatic(
-        myName, oppName, 2, 2, league, myFastMove, myCharged1, myCharged2, myCp, myIvs, myPlusMoveLevel
+        myName, oppName, 2, 2, league, myFastMove, myCharged1, myCharged2, myCp, myIvs, myPlusMoveLevel, myIsBestBuddy
     )
     return r1v1 to r2v2
 }
@@ -4432,7 +4452,8 @@ internal fun OverlayService.Companion.computeMetaAverage1v1RatingStatic(
     myCp: Int? = null,
     myIvs: String? = null,
     metaPool: List<String>? = null,
-    myPlusMoveLevel: Int? = 4
+    myPlusMoveLevel: Int? = 4,
+    myIsBestBuddy: Boolean = false
 ): Double {
     val activeMetaPool = metaPool?.takeIf { it.isNotEmpty() } ?: getTopMetaPoolForLeagueStatic(league)
     if (activeMetaPool.isEmpty()) return 500.0
@@ -4448,7 +4469,8 @@ internal fun OverlayService.Companion.computeMetaAverage1v1RatingStatic(
             myCharged2 = myCharged2,
             myCp = myCp,
             myIvs = myIvs,
-            myPlusMoveLevel = myPlusMoveLevel
+            myPlusMoveLevel = myPlusMoveLevel,
+            myIsBestBuddy = myIsBestBuddy
         ).toDouble()
     }.average()
 }
@@ -4462,7 +4484,8 @@ internal fun OverlayService.Companion.calculateAutoLeadMatchupStatic(
     myCharged2: String? = null,
     myCp: Int? = null,
     myIvs: String? = null,
-    myPlusMoveLevel: Int? = 4
+    myPlusMoveLevel: Int? = 4,
+    myIsBestBuddy: Boolean = false
 ): String {
     if (myLead.isBlank() || oppLead.isBlank()) return "NEUTRAL"
     val rating1s = calculateMatchupRatingStatic(
@@ -4476,7 +4499,8 @@ internal fun OverlayService.Companion.calculateAutoLeadMatchupStatic(
         myCharged2 = myCharged2,
         myCp = myCp,
         myIvs = myIvs,
-        myPlusMoveLevel = myPlusMoveLevel
+        myPlusMoveLevel = myPlusMoveLevel,
+        myIsBestBuddy = myIsBestBuddy
     )
     return when {
         rating1s >= activeTierWMin -> "FAVORABLE"
@@ -4703,9 +4727,7 @@ internal fun OverlayService.Companion.withExclusiveBestBuddySlotStatic(
     val nextPokemon = preset.pokemon.mapIndexed { idx, slot ->
         val shouldBeBb = idx == nextIdx
         val baseMeta = resolveRecommendedMovesForSpecies(slot.name, league, null, slot.ivs, shouldBeBb)
-        val nextCp = if (baseMeta != null && baseMeta.isRawBaseStats) {
-            computeEffectiveCombatStats(baseMeta, league, null, slot.ivs, shouldBeBb).defaultCp.takeIf { it >= 100 } ?: slot.cp
-        } else slot.cp
+        val nextCp = baseMeta?.defaultCp?.takeIf { it >= 100 } ?: slot.cp
         slot.copy(cp = nextCp, isBestBuddy = shouldBeBb)
     }
     return preset.copy(pokemon = nextPokemon, updatedAt = System.currentTimeMillis())

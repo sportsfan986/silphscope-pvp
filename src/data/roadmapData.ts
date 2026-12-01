@@ -23,9 +23,22 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v10.30',
+    codename: 'Cross-Platform Parity, Combat Engine Alignment & Architecture Deduplication',
+    badge: 'CURRENT',
+    date: 'Dec 2026',
+    summary: 'Delivers full Web, Android, and Cloudflare Worker parity across D1 Vault sync, combat & Show-6 simulation math, ~5,000+ lines of UI/engine/Worker code deduplication, cross-platform UI gap closures, stale documentation cleanup, and expanded 30-vector golden & SSR smoke tests.',
+    icon: '🧭',
+    accentColor: '#38BDF8',
+    highlights: [
+      'D1 Vault Sync, Coach Links & Worker Client Pipeline (worker.mjs, watch-client.js, vault-client.js, GitHubCloudSync.kt, App.tsx, MainActivity.kt): Unifies Show-6 Rosters & preferences in D1, removes legacy GitHub OAuth paths, adds VIP 14d Coach Link (?reviewToken=) buttons on Web & Vault cards, and bundles Worker client assets cleanly in Vite builds.',
+      '1:1 Combat, Show-6 & IV Lab Parity (tempoTurnSimEngine.ts/kt, combatSimulator.ts, PokemonDatabase.kt, show6Engine.ts/kt): Aligns SequenceEval, Morpeko/Aegislash/Cramorant/Mimikyu mechanics, cmpAtk-only CMP, Move+ scaling, 122 move buff entries, Lv51 Best Buddy toggles, and Show-6 3-branch playouts.',
+      'Deduplication & High-Value UI Gaps (TeamEditorSlotCard.tsx, item_editor_pokemon_slot.xml, canvasExportUtils.ts, battleLogExport.ts, GoBattleLogImporter.kt, MetaTab.tsx, IvLabTab.tsx): Deduplicates 3-slot editors and PNG/export utilities; adds Web manual + Log Battle, Export AI Dataset JSON, Meta Auto/Flat 0/Ultra/Reset controls, Built delete confirmations, Android Anti-Meta Raid Hundo Mega IV toggle, Cross-Mode target picker, Meta 📦 Built badges, and local JSON/CSV GOBattleLog import.'
+    ]
+  },
+  {
     version: 'v10.20',
     codename: 'Micro-Meta Shift Radar, Season Transition Triage, Nemesis Adapter, Top-10 Core Completer & Archived Teams',
-    badge: 'CURRENT',
     date: 'Dec 2026',
     summary: 'Delivers full Android, Web & Cloudflare Worker parity for live 24h/72h Micro-Meta Shift Radar, Empirical Bayes shrinkage (with strict season-clamping across 1 PM PT boundaries and Days 1–14 Season Transition Triage), Continuous 50%–100% Nemesis Adapter, Pre-Lock 3-Slot Vulnerability Advisor with 0-Dust checks, Pass-2 Top-10 Core Completer (with Owned Only & IV Lab links), Pre-Battle 72h Lead Surge tags, Smart Season Forking, and Archived Teams with HUD unarchive.',
     icon: '🧩',

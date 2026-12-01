@@ -2204,42 +2204,40 @@ internal fun OverlayService.syncRecentUnshieldedChargedAttackOnFaint(faintedActo
     val lastChargeIdx = battleTimelineEvents.indexOfLast {
         it.type == "CHARGED_ATTACK" && it.actor == expectedAttacker
     }
+    fun clearProvisionalShieldForDefender(defActor: String, chargeElapsedSec: Double, autoDec: Boolean) {
+        if (autoDec) {
+            if (defActor == "user") {
+                playerShieldsRemaining = (playerShieldsRemaining + 1).coerceIn(0, 2)
+                lastPlayerShieldDecrementChargeStartMs = 0L
+                lastPlayerShieldDecrementWallMs = 0L
+            } else {
+                oppShieldsRemaining = (oppShieldsRemaining + 1).coerceIn(0, 2)
+                lastOppShieldDecrementChargeStartMs = 0L
+                lastOppShieldDecrementWallMs = 0L
+            }
+            val spShieldIdx = battleTimelineEvents.indexOfLast {
+                it.type.equals("SHIELD", ignoreCase = true) &&
+                    it.actor.equals(defActor, ignoreCase = true) &&
+                    kotlin.math.abs(it.t - chargeElapsedSec) <= 1.5
+            }
+            if (spShieldIdx >= 0) battleTimelineEvents.removeAt(spShieldIdx)
+        }
+        if (defActor == "user") {
+            lastOppChargedWasProvisionalShield = false
+            lastOppChargedAutoDecrementedShield = false
+        } else {
+            lastUserChargedWasProvisionalShield = false
+            lastUserChargedAutoDecrementedShield = false
+        }
+    }
     if (lastChargeIdx >= 0) {
         val ev = battleTimelineEvents[lastChargeIdx]
         val dt = (eventElapsedSec - ev.t).coerceAtLeast(0.0)
         if (dt <= 35.0 && ev.shielded == true) {
             if (faintedActor == "user" && lastOppChargedWasProvisionalShield) {
-                if (lastOppChargedAutoDecrementedShield) {
-                    playerShieldsRemaining = (playerShieldsRemaining + 1).coerceIn(0, 2)
-                    lastPlayerShieldDecrementChargeStartMs = 0L
-                    lastPlayerShieldDecrementWallMs = 0L
-                    val spShieldIdx = battleTimelineEvents.indexOfLast {
-                        it.type.equals("SHIELD", ignoreCase = true) &&
-                            it.actor.equals("user", ignoreCase = true) &&
-                            kotlin.math.abs(it.t - ev.t) <= 1.5
-                    }
-                    if (spShieldIdx >= 0) {
-                        battleTimelineEvents.removeAt(spShieldIdx)
-                    }
-                }
-                lastOppChargedWasProvisionalShield = false
-                lastOppChargedAutoDecrementedShield = false
+                clearProvisionalShieldForDefender("user", ev.t, lastOppChargedAutoDecrementedShield)
             } else if (faintedActor == "opp" && lastUserChargedWasProvisionalShield) {
-                if (lastUserChargedAutoDecrementedShield) {
-                    oppShieldsRemaining = (oppShieldsRemaining + 1).coerceIn(0, 2)
-                    lastOppShieldDecrementChargeStartMs = 0L
-                    lastOppShieldDecrementWallMs = 0L
-                    val spShieldIdx = battleTimelineEvents.indexOfLast {
-                        it.type.equals("SHIELD", ignoreCase = true) &&
-                            it.actor.equals("opp", ignoreCase = true) &&
-                            kotlin.math.abs(it.t - ev.t) <= 1.5
-                    }
-                    if (spShieldIdx >= 0) {
-                        battleTimelineEvents.removeAt(spShieldIdx)
-                    }
-                }
-                lastUserChargedWasProvisionalShield = false
-                lastUserChargedAutoDecrementedShield = false
+                clearProvisionalShieldForDefender("opp", ev.t, lastUserChargedAutoDecrementedShield)
             }
         }
     }

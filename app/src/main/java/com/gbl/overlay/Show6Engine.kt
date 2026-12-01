@@ -698,17 +698,8 @@ internal fun OverlayService.Companion.fetchPvPokeLimitedMetasBlocking(prefs: Sha
     return "✅ PvPoke GitHub Synced: ${sorted.size} Verified Metas (🟢 $curCount Current • 🔜 $upCount Upcoming • 🕒 $recCount Recent ≤4w • $synced Pinned Loaded)"
 }
 
-internal fun OverlayService.Companion.isMegaOrPrimalSpeciesStatic(name: String): Boolean {
-    val lower = name.trim().lowercase()
-    return lower.contains("(mega") ||
-        lower.startsWith("mega ") ||
-        lower.contains(" mega") ||
-        lower.contains("_mega") ||
-        lower.contains("(primal") ||
-        lower.startsWith("primal ") ||
-        lower.contains(" primal") ||
-        lower.contains("_primal")
-}
+internal fun OverlayService.Companion.isMegaOrPrimalSpeciesStatic(name: String): Boolean =
+    PokemonSpeciesUtils.isMegaOrPrimalSpecies(name)
 
 internal fun OverlayService.Companion.countMegaOrPrimalInListStatic(names: List<String>): Int {
     return names.count { isMegaOrPrimalSpeciesStatic(it) }
@@ -869,10 +860,17 @@ internal fun OverlayService.Companion.syncBattleFrontierSheetsBlocking(
                 for ((lgKey, baseCol) in colBlocks) {
                     val rawName = row.getOrNull(baseCol)?.trim()?.trim('"') ?: ""
                     val pctStr = row.getOrNull(baseCol + 1)?.trim()?.trim('"')?.replace("%", "") ?: ""
+                    val shadowStr = row.getOrNull(baseCol + 3)?.trim()?.trim('"')?.replace("%", "") ?: ""
                     val pct = pctStr.toDoubleOrNull()
                     if (rawName.isNotEmpty() && !rawName.equals("Pokemon", ignoreCase = true) && pct != null && pct > 0.0) {
                         val normSpecies = normalizeBfSpeciesAliasStatic(rawName)
-                        parsedUsage[lgKey]?.put(normSpecies, pct)
+                        val shadowSharePct = shadowStr.toDoubleOrNull() ?: 0.0
+                        val finalSpecies = if (shadowSharePct >= 50.0 && !normSpecies.startsWith("Shadow ", ignoreCase = true)) {
+                            "Shadow $normSpecies"
+                        } else {
+                            normSpecies
+                        }
+                        parsedUsage[lgKey]?.put(finalSpecies, pct)
                     }
                 }
             }
@@ -958,28 +956,38 @@ internal fun OverlayService.Companion.syncBattleFrontierSheetsBlocking(
     return getBattleFrontierLeagueCountsSummaryStatic("✅ Synced BF Sheets")
 }
 
+private fun cleanShow6FormSpeciesKeyKt(rawName: String): String {
+    val stripped = rawName.trim()
+        .replace(Regex("^Shadow\\s+", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("\\s*\\(Shadow\\)", RegexOption.IGNORE_CASE), "")
+        .trim()
+    return OverlayService.normalizeBfSpeciesAliasStatic(stripped).lowercase()
+}
+
 internal fun OverlayService.Companion.getShow6UsagePctStatic(league: String, speciesName: String): Double {
     val normLeague = normalizeLeagueKeyStatic(league)
     val usageMap = BATTLE_FRONTIER_USAGE_MAP[normLeague] ?: BATTLE_FRONTIER_USAGE_MAP["GREAT LEAGUE"] ?: return 0.0
-    val clean = speciesName.replace(Regex("^Shadow\\s+", RegexOption.IGNORE_CASE), "").trim()
-    usageMap[clean]?.let { return it }
-    val lower = clean.lowercase()
-    usageMap.entries.firstOrNull { it.key.lowercase() == lower }?.let { return it.value }
-    val base = FormResolver.extractBaseSpecies(clean).lowercase()
-    usageMap.entries.firstOrNull { FormResolver.extractBaseSpecies(it.key).lowercase() == base }?.let { return it.value * 0.85 }
+    val rawTrim = speciesName.trim()
+    usageMap[rawTrim]?.let { return it }
+    val rawLower = rawTrim.lowercase()
+    usageMap.entries.firstOrNull { it.key.lowercase() == rawLower }?.let { return it.value }
+    val targetFormKey = cleanShow6FormSpeciesKeyKt(rawTrim)
+    usageMap.entries.firstOrNull { cleanShow6FormSpeciesKeyKt(it.key) == targetFormKey }?.let { return it.value }
+    val base = FormResolver.extractBaseSpecies(targetFormKey).lowercase()
+    usageMap.entries.firstOrNull { FormResolver.extractBaseSpecies(cleanShow6FormSpeciesKeyKt(it.key)).lowercase() == base }?.let { return it.value * 0.85 }
     return 0.0
 }
 
 internal fun OverlayService.Companion.findShow6CommonCoreEntryStatic(league: String, mon1: String, mon2: String): BattleFrontierCoreEntry? {
     val normLeague = normalizeLeagueKeyStatic(league)
     val cores = BATTLE_FRONTIER_CORES_MAP[normLeague] ?: BATTLE_FRONTIER_CORES_MAP["GREAT LEAGUE"] ?: return null
-    val b1 = FormResolver.extractBaseSpecies(mon1).lowercase()
-    val b2 = FormResolver.extractBaseSpecies(mon2).lowercase()
-    if (b1.isEmpty() || b2.isEmpty() || b1 == b2) return null
+    val k1 = cleanShow6FormSpeciesKeyKt(mon1)
+    val k2 = cleanShow6FormSpeciesKeyKt(mon2)
+    if (k1.isEmpty() || k2.isEmpty() || k1 == k2) return null
     return cores.firstOrNull { c ->
-        val ca = FormResolver.extractBaseSpecies(c.monA).lowercase()
-        val cb = FormResolver.extractBaseSpecies(c.monB).lowercase()
-        (ca == b1 && cb == b2) || (ca == b2 && cb == b1)
+        val ca = cleanShow6FormSpeciesKeyKt(c.monA)
+        val cb = cleanShow6FormSpeciesKeyKt(c.monB)
+        (ca == k1 && cb == k2) || (ca == k2 && cb == k1)
     }
 }
 
@@ -1102,6 +1110,7 @@ internal fun OverlayService.Companion.evaluateShow6Pick3MatchupStatic(
                 chargedMove1 = input?.chargedMove1?.takeIf { it.isNotBlank() } ?: scaled?.chargedMove1 ?: "Earthquake",
                 chargedMove2 = input?.chargedMove2?.takeIf { it.isNotBlank() } ?: scaled?.chargedMove2 ?: "Stone Edge",
                 ivs = input?.ivs ?: defIvs,
+                plusMoveLevel = input?.plusMoveLevel,
                 isBestBuddy = input?.isBestBuddy,
                 builtPokemonId = input?.builtPokemonId
             )
@@ -1121,11 +1130,14 @@ internal fun OverlayService.Companion.evaluateShow6Pick3MatchupStatic(
         opp6Names.add(displayName)
     }
 
+    fun evalRoleTriplet(slot: TeamMember, oppName: String, f: String = slot.fastMove, c1: String = slot.chargedMove1, c2: String = slot.chargedMove2): Triple<Double, Double, Double> =
+        OverlayService.evaluatePositionWeightedBrStatic(slot, oppName, normLeague, f, c1, c2)
+
     // Stage 1: Simulate best movesets for Your 6 Pokémon against the Opponent's 6
     val myOptimized6 = rawMy6.map { slot ->
         val (rawFast, rawCharged) = getAvailableMovePoolForSpeciesStatic(slot.name, normLeague)
         val fastPool = rawFast.filter { it.isNotBlank() && !it.equals("Struggle", ignoreCase = true) }.distinctBy { it.lowercase() }.take(3).ifEmpty { listOf(slot.fastMove) }
-        val chargedPool = rawCharged.filter { it.isNotBlank() && !it.equals("Struggle", ignoreCase = true) && !it.equals("Frustration", ignoreCase = true) }.distinctBy { it.lowercase() }.take(4).ifEmpty { listOf(slot.chargedMove1, slot.chargedMove2).distinct() }
+        val chargedPool = rawCharged.filter { it.isNotBlank() && !it.equals("Struggle", ignoreCase = true) && !it.equals("Frustration", ignoreCase = true) }.distinctBy { it.lowercase() }.take(5).ifEmpty { listOf(slot.chargedMove1, slot.chargedMove2).distinct() }
         val pairs = ArrayList<Pair<String, String>>()
         if (chargedPool.size <= 1) {
             val m = chargedPool.firstOrNull() ?: slot.chargedMove1
@@ -1137,18 +1149,23 @@ internal fun OverlayService.Companion.evaluateShow6Pick3MatchupStatic(
                 }
             }
         }
+        val slotMetaTypes = resolveRecommendedMovesForSpecies(slot.name, normLeague)?.types ?: emptyList()
+        val nonDomPairs = pairs.filterNot { (c1, c2) -> isDominatedSameTypeChargedPairStatic(c1, c2, slotMetaTypes) }
+        val effectivePairs = if (nonDomPairs.isNotEmpty()) nonDomPairs else pairs
         var bestMember = slot
-        var bestAvgBr = -1.0
+        var bestAvgBr = opp6Names.sumOf { oppName ->
+            val (l, s, c) = evalRoleTriplet(slot, oppName)
+            0.38 * l + 0.32 * s + 0.30 * c
+        } / 6.0
         for (fMove in fastPool) {
-            for ((c1, c2) in pairs) {
+            for ((c1, c2) in effectivePairs) {
                 var sumBr = 0.0
                 for (oppName in opp6Names) {
-                    val b11 = calculateMatchupRatingStatic(slot.name, oppName, 1, 1, normLeague, fMove, c1, c2, slot.cp, slot.ivs)
-                    val b00 = calculateMatchupRatingStatic(slot.name, oppName, 0, 0, normLeague, fMove, c1, c2, slot.cp, slot.ivs)
-                    sumBr += 0.65 * b11 + 0.35 * b00
+                    val (l, s, c) = evalRoleTriplet(slot, oppName, fMove, c1, c2)
+                    sumBr += 0.38 * l + 0.32 * s + 0.30 * c
                 }
                 val avg = sumBr / 6.0
-                if (avg > bestAvgBr) {
+                if (avg > bestAvgBr + 1.5) {
                     bestAvgBr = avg
                     bestMember = slot.copy(fastMove = fMove, chargedMove1 = c1, chargedMove2 = c2)
                 }
@@ -1164,15 +1181,10 @@ internal fun OverlayService.Companion.evaluateShow6Pick3MatchupStatic(
     for (u in 0 until 6) {
         val uSlot = myOptimized6[u]
         for (o in 0 until 6) {
-            val oName = opp6Names[o]
-            val b00 = calculateMatchupRatingStatic(uSlot.name, oName, 0, 0, normLeague, uSlot.fastMove, uSlot.chargedMove1, uSlot.chargedMove2, uSlot.cp, uSlot.ivs).toDouble()
-            val b11 = calculateMatchupRatingStatic(uSlot.name, oName, 1, 1, normLeague, uSlot.fastMove, uSlot.chargedMove1, uSlot.chargedMove2, uSlot.cp, uSlot.ivs).toDouble()
-            val b22 = calculateMatchupRatingStatic(uSlot.name, oName, 2, 2, normLeague, uSlot.fastMove, uSlot.chargedMove1, uSlot.chargedMove2, uSlot.cp, uSlot.ivs).toDouble()
-            val b10 = calculateMatchupRatingStatic(uSlot.name, oName, 1, 0, normLeague, uSlot.fastMove, uSlot.chargedMove1, uSlot.chargedMove2, uSlot.cp, uSlot.ivs).toDouble()
-            val b01 = calculateMatchupRatingStatic(uSlot.name, oName, 0, 1, normLeague, uSlot.fastMove, uSlot.chargedMove1, uSlot.chargedMove2, uSlot.cp, uSlot.ivs).toDouble()
-            leadBrMatrix[u][o] = 0.50 * b11 + 0.35 * b22 + 0.15 * b00
-            swapBrMatrix[u][o] = 0.45 * b11 + 0.25 * b10 + 0.20 * b01 + 0.10 * b00
-            closerBrMatrix[u][o] = 0.55 * b00 + 0.25 * b10 + 0.20 * b11
+            val (l, s, c) = evalRoleTriplet(uSlot, opp6Names[o])
+            leadBrMatrix[u][o] = l
+            swapBrMatrix[u][o] = s
+            closerBrMatrix[u][o] = c
         }
     }
 
@@ -1241,6 +1253,10 @@ internal fun OverlayService.Companion.evaluateShow6Pick3MatchupStatic(
     val oppTrios = allOrdered120.mapNotNull { (o0, o1, o2) ->
         val trioNames = listOf(opp6Names[o0], opp6Names[o1], opp6Names[o2])
         if (hasMultipleMegasStatic(trioNames)) return@mapNotNull null
+        val b0 = FormResolver.extractBaseSpecies(trioNames[0]).lowercase()
+        val b1 = FormResolver.extractBaseSpecies(trioNames[1]).lowercase()
+        val b2 = FormResolver.extractBaseSpecies(trioNames[2]).lowercase()
+        if (b0 == b1 || b0 == b2 || b1 == b2) return@mapNotNull null
         val (arch, _) = classifyOrderedTrio(o0, o1, o2, oppProfiles)
         var leadVsMy6 = 0.0
         var swapVsMy6 = 0.0
@@ -1269,6 +1285,7 @@ internal fun OverlayService.Companion.evaluateShow6Pick3MatchupStatic(
     val totalOppExpW = oppTrios.sumOf { it.rawExpWeight }.takeIf { it > 0.0 } ?: 1.0
 
     val sortedOppTrios = oppTrios.sortedByDescending { it.viabilityBr }
+    val top5OppTrios = sortedOppTrios.take(5).ifEmpty { oppTrios }
     val topViableOppLineups = sortedOppTrios.take(8).mapIndexed { idx, ot ->
         Show6OpponentViableLineup(
             rank = idx + 1,
@@ -1305,36 +1322,75 @@ internal fun OverlayService.Companion.evaluateShow6Pick3MatchupStatic(
     val oppTop3Abc = pickTop3OppArchetype("ABC")
     val oppTop3Duo = pickTop3OppArchetype("DUO")
 
-    // Stage 4: Evaluate all 120 Player 3-Pokémon lineups against all 120 viability-weighted Opponent lineups
+    // Stage 4: Evaluate all 120 Player 3-Pokémon lineups against all viability-weighted Opponent lineups
     val abbList = ArrayList<Show6Pick3LineupRec>()
     val abcList = ArrayList<Show6Pick3LineupRec>()
     val duoList = ArrayList<Show6Pick3LineupRec>()
+    val hasValidSpeciesClausePool = allOrdered120.count { (u0, u1, u2) ->
+        val names = listOf(myOptimized6[u0].name, myOptimized6[u1].name, myOptimized6[u2].name)
+        val b0 = FormResolver.extractBaseSpecies(names[0]).lowercase()
+        val b1 = FormResolver.extractBaseSpecies(names[1]).lowercase()
+        val b2 = FormResolver.extractBaseSpecies(names[2]).lowercase()
+        b0 != b1 && b0 != b2 && b1 != b2 && !hasMultipleMegasStatic(names)
+    } >= 3
 
     for ((u0, u1, u2) in allOrdered120) {
         val members = listOf(myOptimized6[u0], myOptimized6[u1], myOptimized6[u2])
         if (hasMultipleMegasStatic(members.map { it.name })) continue
+        val uBase0 = FormResolver.extractBaseSpecies(members[0].name).lowercase()
+        val uBase1 = FormResolver.extractBaseSpecies(members[1].name).lowercase()
+        val uBase2 = FormResolver.extractBaseSpecies(members[2].name).lowercase()
+        if (hasValidSpeciesClausePool && (uBase0 == uBase1 || uBase0 == uBase2 || uBase1 == uBase2)) continue
         val (arch, sharedWeaks) = classifyOrderedTrio(u0, u1, u2, myProfiles)
         var weightedBrSum = 0.0
-        var worstBr = 999.0
-        var worstOppLabel = ""
         var beatenCount = 0
+        val teamBrByOppIndices = HashMap<Triple<Int, Int, Int>, Double>(oppTrios.size)
 
         for (ot in oppTrios) {
             val (o0, o1, o2) = ot.indices
             val normW = ot.rawExpWeight / totalOppExpW
             val lBr = leadBrMatrix[u0][o0]
-            val alignA = (swapBrMatrix[u1][o1] + closerBrMatrix[u2][o2]) * 0.5
-            val alignB = (swapBrMatrix[u1][o2] + closerBrMatrix[u2][o1]) * 0.5
-            val backBr = 0.68 * max(alignA, alignB) + 0.32 * min(alignA, alignB)
-            val teamBr = 0.42 * lBr + 0.58 * backBr
-
+            val teamBr = when {
+                lBr >= 530.0 -> {
+                    val counterSwap1 = max(swapBrMatrix[u1][o1], max(swapBrMatrix[u2][o1], leadBrMatrix[u0][o1]))
+                    val closerAlign = if (swapBrMatrix[u1][o1] >= swapBrMatrix[u2][o1]) {
+                        0.55 * closerBrMatrix[u2][o2] + 0.45 * closerBrMatrix[u0][o2]
+                    } else {
+                        0.55 * closerBrMatrix[u1][o2] + 0.45 * closerBrMatrix[u0][o2]
+                    }
+                    (0.42 * lBr + 0.31 * counterSwap1 + 0.27 * closerAlign).roundToInt().toDouble()
+                }
+                lBr <= 470.0 -> {
+                    val u1VsOppBestAnswer = min(
+                        swapBrMatrix[u1][o0],
+                        0.55 * swapBrMatrix[u1][o1] + 0.45 * swapBrMatrix[u1][o2]
+                    )
+                    val recoveryAndClose =
+                        0.45 * max(closerBrMatrix[u0][o1], closerBrMatrix[u2][o1]) +
+                            0.55 * max(closerBrMatrix[u2][o2], closerBrMatrix[u2][o0])
+                    (0.28 * lBr + 0.36 * u1VsOppBestAnswer + 0.36 * recoveryAndClose).roundToInt().toDouble()
+                }
+                else -> {
+                    val midSwap = 0.5 * swapBrMatrix[u1][o1] + 0.5 * max(swapBrMatrix[u1][o2], swapBrMatrix[u2][o1])
+                    val endCloser = 0.55 * closerBrMatrix[u2][o2] + 0.45 * max(closerBrMatrix[u2][o1], closerBrMatrix[u0][o2])
+                    (0.38 * lBr + 0.32 * midSwap + 0.30 * endCloser).roundToInt().toDouble()
+                }
+            }
+            teamBrByOppIndices[ot.indices] = teamBr
             weightedBrSum += normW * teamBr
             if (teamBr >= 505.0) beatenCount++
-            if (teamBr < worstBr) {
-                worstBr = teamBr
-                worstOppLabel = "${ot.names[0]} / ${ot.names[1]} / ${ot.names[2]} (${teamBr.roundToInt()} BR)"
+        }
+
+        var worstBr = 999.0
+        var worstOppLabel = ""
+        for (ot in top5OppTrios) {
+            val brVal = teamBrByOppIndices[ot.indices] ?: 500.0
+            if (brVal < worstBr) {
+                worstBr = brVal
+                worstOppLabel = "${ot.names[0]} / ${ot.names[1]} / ${ot.names[2]} (${brVal.roundToInt()} BR)"
             }
         }
+        if (worstOppLabel.isEmpty()) worstBr = weightedBrSum
 
         val lAgg = (0 until 6).map { leadBrMatrix[u0][it] }.average().roundToInt().coerceIn(200, 850)
         val sAgg = (0 until 6).map { swapBrMatrix[u1][it] }.average().roundToInt().coerceIn(200, 850)
@@ -1442,27 +1498,55 @@ internal fun OverlayService.Companion.generateBlindShow6RosterStatic(
         }
     }.ifEmpty { baseCandidates.take(30) }
 
-    // Build blended target threat distribution (Fused Battle Frontier Usage + Cores + PvPoke Meta + Expected Historical Pokémon)
-    val wHist = (historicalWeightPct.coerceIn(0, 100) / 100.0)
-    val wMeta = 1.0 - wHist
+    // Build normalized target threat distribution (Fused Battle Frontier Usage + Cores + PvPoke Meta + Expected Historical Pokémon)
     val wUsage = (activeShow6UsageWeightPct.coerceIn(0, 100) / 100.0)
     val maxLeagueUsage = (BATTLE_FRONTIER_USAGE_MAP[normLeague]?.values?.maxOrNull() ?: 50.0).coerceAtLeast(10.0)
     val metaTargets = eligiblePool.take(40).map { it.name }
     val histClean = expectedHistoricalPokemon.map { it.trim() }.filter { it.isNotEmpty() }
-    val targetWeights = LinkedHashMap<String, Double>()
+    val effectiveHistPct = if (histClean.isNotEmpty()) historicalWeightPct.coerceIn(0, 100) else 0
+    val wHist = effectiveHistPct / 100.0
+    val wMeta = 1.0 - wHist
 
+    val rawMetaWeights = LinkedHashMap<String, Double>()
+    var rawMetaSum = 0.0
     metaTargets.forEachIndexed { idx, name ->
         val pvpokeRankW = kotlin.math.exp(-0.045 * idx.toDouble())
         val usagePct = getShow6UsagePctStatic(normLeague, name)
         val usageNormW = if (usagePct > 0.0) (usagePct / maxLeagueUsage).coerceIn(0.08, 1.35) else 0.12
         val fusedW = (1.0 - wUsage) * pvpokeRankW + wUsage * usageNormW
-        targetWeights[name] = (targetWeights[name] ?: 0.0) + wMeta * fusedW
+        rawMetaWeights[name] = (rawMetaWeights[name] ?: 0.0) + fusedW
+        rawMetaSum += fusedW
     }
-    if (histClean.isNotEmpty() && wHist > 0.0) {
-        val perEntry = wHist / histClean.size.toDouble()
+    val metaNormWeights = if (rawMetaSum > 0.0) rawMetaWeights.mapValues { it.value / rawMetaSum } else rawMetaWeights
+
+    val histNormWeights = LinkedHashMap<String, Double>()
+    if (histClean.isNotEmpty()) {
+        var histTotal = 0.0
         for (rawH in histClean) {
             val resolved = resolveRecommendedMovesForSpecies(rawH, normLeague)?.name ?: rawH
-            targetWeights[resolved] = (targetWeights[resolved] ?: 0.0) + perEntry * 12.0
+            histNormWeights[resolved] = (histNormWeights[resolved] ?: 0.0) + 1.0
+            histTotal += 1.0
+        }
+        if (histTotal > 0.0) {
+            for (k in histNormWeights.keys.toList()) {
+                histNormWeights[k] = (histNormWeights[k] ?: 0.0) / histTotal
+            }
+        }
+    }
+
+    val targetWeights = LinkedHashMap<String, Double>()
+    val allThreatKeys = LinkedHashSet<String>(metaNormWeights.keys + histNormWeights.keys)
+    var totalBlended = 0.0
+    for (k in allThreatKeys) {
+        val combined = wMeta * (metaNormWeights[k] ?: 0.0) + wHist * (histNormWeights[k] ?: 0.0)
+        if (combined > 0.0) {
+            targetWeights[k] = combined
+            totalBlended += combined
+        }
+    }
+    if (totalBlended > 0.0) {
+        for (k in targetWeights.keys.toList()) {
+            targetWeights[k] = (targetWeights[k] ?: 0.0) / totalBlended
         }
     }
     val topThreats = targetWeights.entries.sortedByDescending { it.value }.take(30).map { it.key }.ifEmpty { metaTargets.take(25) }
@@ -1474,8 +1558,9 @@ internal fun OverlayService.Companion.generateBlindShow6RosterStatic(
     for (rawLock in lockedCoreNames.take(5)) {
         val clean = rawLock.trim()
         if (clean.isEmpty()) continue
-        val match = eligiblePool.find { it.name.equals(clean, ignoreCase = true) }
-            ?: baseCandidates.find { it.name.equals(clean, ignoreCase = true) }
+        val cleanKey = cleanShow6FormSpeciesKeyKt(clean)
+        val match = eligiblePool.find { it.name.equals(clean, ignoreCase = true) || cleanShow6FormSpeciesKeyKt(it.name) == cleanKey }
+            ?: baseCandidates.find { it.name.equals(clean, ignoreCase = true) || cleanShow6FormSpeciesKeyKt(it.name) == cleanKey }
             ?: eligiblePool.find { FormResolver.extractBaseSpecies(it.name).equals(FormResolver.extractBaseSpecies(clean), ignoreCase = true) }
         if (match != null) {
             val bSp = FormResolver.extractBaseSpecies(match.name).lowercase()
@@ -1493,7 +1578,7 @@ internal fun OverlayService.Companion.generateBlindShow6RosterStatic(
     fun getBr1s(c: TeamMember, opp: String): Int {
         val k = "${c.name.lowercase()}|${opp.lowercase()}"
         return brCache.getOrPut(k) {
-            calculateMatchupRatingStatic(c.name, opp, 1, 1, normLeague, c.fastMove, c.chargedMove1, c.chargedMove2, c.cp, c.ivs)
+            calculateMatchupRatingStatic(c.name, opp, 1, 1, normLeague, c.fastMove, c.chargedMove1, c.chargedMove2, c.cp, c.ivs, c.plusMoveLevel, myIsBestBuddy = c.isBestBuddy == true)
         }
     }
 
@@ -1510,7 +1595,7 @@ internal fun OverlayService.Companion.generateBlindShow6RosterStatic(
             for (t in topThreats) {
                 val existingBest = if (roster.isEmpty()) 420 else roster.maxOf { getBr1s(it, t) }
                 val candBr = getBr1s(cand, t)
-                val w = targetWeights[t] ?: 0.1
+                val w = targetWeights[t] ?: 0.03
                 if (existingBest < 515 && candBr >= 525) {
                     covGain += w * (candBr - existingBest) * 2.2
                 } else {
@@ -1522,11 +1607,18 @@ internal fun OverlayService.Companion.generateBlindShow6RosterStatic(
                 findShow6CommonCoreEntryStatic(normLeague, existing.name, cand.name)?.usagePct ?: 0.0
             } * wUsage * 1.4
             val usageBonus = getShow6UsagePctStatic(normLeague, cand.name) * wUsage * 0.65
-            // Type diversity bonus
+            // Type diversity bonus + 3+ shared unresisted weakness penalty
             val candTypes = resolveRecommendedMovesForSpecies(cand.name, normLeague)?.types?.map { it.lowercase() }.orEmpty()
             val existingTypes = roster.flatMap { resolveRecommendedMovesForSpecies(it.name, normLeague)?.types?.map { t -> t.lowercase() }.orEmpty() }.toSet()
             val newTypeBonus = candTypes.count { it !in existingTypes } * 18.0
-            val total = covGain + newTypeBonus + coreBonus + usageBonus
+            val trialTypes = (roster.map { resolveRecommendedMovesForSpecies(it.name, normLeague)?.types.orEmpty() } + listOf(candTypes))
+            var sharedWeakPenalty = 0.0
+            for (atkT in ALL_18_TYPES) {
+                val wc = trialTypes.count { types -> types.isNotEmpty() && getTypeEffectivenessStatic(atkT, types) > 1.05 }
+                val rc = trialTypes.count { types -> types.isNotEmpty() && getTypeEffectivenessStatic(atkT, types) < 0.95 }
+                if (wc >= 3 && rc == 0) sharedWeakPenalty += 18.0
+            }
+            val total = covGain + newTypeBonus + coreBonus + usageBonus - sharedWeakPenalty
             if (total > bestScore) {
                 bestScore = total
                 bestCand = cand
@@ -1611,9 +1703,9 @@ internal fun OverlayService.Companion.recommendShow6RosterSlotUpgradesStatic(
         metaThreats.forEachIndexed { idx, tName ->
             val uPct = getShow6UsagePctStatic(normLeague, tName)
             val w = (1.0 - wUsage) * kotlin.math.exp(-0.05 * idx) + wUsage * ((uPct / 45.0).coerceIn(0.15, 1.3))
-            val br = calculateMatchupRatingStatic(member.name, tName, 1, 1, normLeague, member.fastMove, member.chargedMove1, member.chargedMove2, member.cp, member.ivs)
+            val br = calculateMatchupRatingStatic(member.name, tName, 1, 1, normLeague, member.fastMove, member.chargedMove1, member.chargedMove2, member.cp, member.ivs, member.plusMoveLevel, myIsBestBuddy = member.isBestBuddy == true)
             val teammateBest = other5.maxOfOrNull { tm ->
-                calculateMatchupRatingStatic(tm.name, tName, 1, 1, normLeague, tm.fastMove, tm.chargedMove1, tm.chargedMove2, tm.cp, tm.ivs)
+                calculateMatchupRatingStatic(tm.name, tName, 1, 1, normLeague, tm.fastMove, tm.chargedMove1, tm.chargedMove2, tm.cp, tm.ivs, tm.plusMoveLevel, myIsBestBuddy = tm.isBestBuddy == true)
             } ?: 450
             val synergyLift = if (teammateBest < 495 && br >= 525) (br - teammateBest) * 0.45 else 0.0
             weightedBr += w * (br + synergyLift)
@@ -1682,8 +1774,8 @@ internal fun OverlayService.Companion.recommendShow6RosterSlotMovesetsStatic(
     fun evalMovesetBr(f: String, c1: String, c2: String): Int {
         if (metaThreats.isEmpty()) return 500
         val avg = metaThreats.map { opp ->
-            val b11 = calculateMatchupRatingStatic(member.name, opp, 1, 1, normLeague, f, c1, c2, member.cp, member.ivs)
-            val b00 = calculateMatchupRatingStatic(member.name, opp, 0, 0, normLeague, f, c1, c2, member.cp, member.ivs)
+            val b11 = calculateMatchupRatingStatic(member.name, opp, 1, 1, normLeague, f, c1, c2, member.cp, member.ivs, member.plusMoveLevel, myIsBestBuddy = member.isBestBuddy == true)
+            val b00 = calculateMatchupRatingStatic(member.name, opp, 0, 0, normLeague, f, c1, c2, member.cp, member.ivs, member.plusMoveLevel, myIsBestBuddy = member.isBestBuddy == true)
             0.68 * b11 + 0.32 * b00
         }.average()
         return avg.roundToInt().coerceIn(250, 820)

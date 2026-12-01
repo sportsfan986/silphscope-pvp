@@ -2144,6 +2144,26 @@
             min-width: 0;
             color: #bae6fd;
         }
+        .pb-rank-ramp-strip {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 4px;
+            padding: 1.5px 4.5px;
+            border-radius: 3px;
+            background: rgba(14, 116, 144, 0.28);
+            border: 1px solid rgba(56, 189, 248, 0.42);
+            font-size: 7.0px;
+            font-weight: 800;
+            color: #e0f2fe;
+            line-height: 1.15;
+        }
+        .pb-rank-set-tag {
+            font-size: 6.4px;
+            font-weight: 900;
+            color: #fde68a;
+            flex-shrink: 0;
+        }
         .pb-collapse-btn {
             background: rgba(148, 163, 184, 0.18);
             border: 1px solid rgba(148, 163, 184, 0.38);
@@ -2815,6 +2835,9 @@
                 <div style="display:flex; gap:2.5px; align-items:center; flex-wrap:wrap;">
                     <button class="menu-btn menu-btn-win" onclick="stopOverlayAndGoToBattleLog()" title="Stop overlay and open Battle Log">
                         📊 Battle Log
+                    </button>
+                    <button id="btn-auto-unarchive-team" class="menu-btn menu-btn-lead-neu hidden" onclick="unarchiveLastUsedTeamFromHud()" title="Move this archived team back to Active Teams">
+                        📤 Unarchive
                     </button>
                     <button class="menu-btn menu-btn-lead-neu" onclick="flipAutoLoggedResult()" title="Flip logged result between WIN and LOSS">
                         🔄 Flip W/L
@@ -5287,6 +5310,20 @@
             }
         }
 
+        function unarchiveLastUsedTeamFromHud() {
+            const ab = battleData && battleData.autoLoggedBanner;
+            const pid = ab && ab.archivedTeamUsedId ? String(ab.archivedTeamUsedId) : "";
+            if (!pid) return;
+            if (battleData.autoLoggedBanner) {
+                battleData.autoLoggedBanner.archivedTeamUsedId = null;
+                battleData.autoLoggedBanner.archivedTeamUsedName = null;
+            }
+            render();
+            if (window.AndroidOverlay && window.AndroidOverlay.unarchivePresetFromHud) {
+                window.AndroidOverlay.unarchivePresetFromHud(pid);
+            }
+        }
+
         function ignoreAutoLoggedTelemetry() {
             const bId = (battleData.autoLoggedBanner && battleData.autoLoggedBanner.battleId) ? battleData.autoLoggedBanner.battleId : "";
             if (battleData.autoLoggedBanner) {
@@ -5857,6 +5894,17 @@
                     autoBannerEl.classList.remove("hidden");
                     const stEl = document.getElementById("auto-logged-status-text");
                     const ignBtn = document.getElementById("btn-auto-ignore-ai");
+                    const unarchBtn = document.getElementById("btn-auto-unarchive-team");
+                    if (unarchBtn) {
+                        if (ab.archivedTeamUsedId) {
+                            unarchBtn.dataset.presetId = ab.archivedTeamUsedId;
+                            unarchBtn.title = `Move "${ab.archivedTeamUsedName || 'Archived Team'}" back to Active Teams`;
+                            unarchBtn.classList.remove("hidden");
+                        } else {
+                            unarchBtn.dataset.presetId = "";
+                            unarchBtn.classList.add("hidden");
+                        }
+                    }
                     const isWinAb = ab.result === "WIN";
                     const prefixAb = ab.isAutoDetected ? "⚡ Auto" : "✓ Logged";
                     const colorAb = isWinAb ? "#4ade80" : "#f87171";
@@ -6349,10 +6397,12 @@
 
             const eloBannerEl = document.getElementById("sky-elo-set-banner");
             const eloState = (!isReplay && battleData && battleData.eloScanState) ? battleData.eloScanState : null;
+            const rankRamp = (!isReplay && battleData && battleData.rankRampState) ? battleData.rankRampState : null;
             const isGblCombatMode = String((battleData && battleData.combatMode) || "gbl").toLowerCase() !== "show6";
             const curEloVal = (eloState && typeof eloState.currentElo === "number" && eloState.currentElo >= 300) ? eloState.currentElo : null;
             const battlesSinceVal = eloState && typeof eloState.battlesSinceCheck === "number" ? Math.max(0, Math.round(eloState.battlesSinceCheck)) : 0;
             const unrankedMutedVal = !!(eloState && eloState.unrankedMuted);
+            const isRankRampActive = !isReplay && isGblCombatMode && curEloVal === null && !!(rankRamp && !rankRamp.isRank20Unlocked && rankRamp.preBattleLine);
             const guidedActiveVal = !!(eloState && eloState.guidedScanActive);
             const guidedRemSec = eloState && typeof eloState.guidedRemainingSec === "number" ? eloState.guidedRemainingSec : 0;
             const confirmTextVal = eloState && eloState.confirmBannerText ? String(eloState.confirmBannerText).trim() : "";
@@ -6378,7 +6428,9 @@
                         : `[${escapeHtml(activeArchStr)}]`;
                     const eloBadgeText = curEloVal !== null
                         ? (battlesSinceVal >= 5 ? `🎯 ${curEloVal.toLocaleString()} • 5/5!` : `🎯 ${curEloVal.toLocaleString()} (${battlesSinceVal}/5)`)
-                        : (unrankedMutedVal ? "🎯 <R20" : `🎯 Scan ELO (${Math.min(5, battlesSinceVal)}/5)`);
+                        : (isRankRampActive && rankRamp.idleChipText
+                            ? rankRamp.idleChipText
+                            : (unrankedMutedVal ? "🎯 <R20" : `🎯 Scan ELO (${Math.min(5, battlesSinceVal)}/5)`));
                     const dueCls = ((battlesSinceVal >= 5 || promptDueVal) && !unrankedMutedVal) ? "due" : "";
                     const eloChipHtml = (!isReplay && isGblCombatMode)
                         ? `<span class="idle-elo-group"><button type="button" class="idle-elo-chip ${dueCls}" onclick="startGuidedEloScanHud(event)" title="Tap to scroll-scan ELO (250ms Live OCR)">${escapeHtml(eloBadgeText)}</button><button type="button" class="idle-elo-edit-btn" onclick="openEloTypeDialogHud(event)" title="Set ELO manually with touch keypad">✏️</button></span>`
@@ -6572,21 +6624,32 @@
                     const isPreCountdownWaiting = !isReplay && !battleData.isBattleIntroCountdownActive && !battleData.preBattleCountdownDismissed;
                     const pbData = battleData.preBattleLeadAdvice;
                     const pbTier = String(pbData?.accessTier || "full").toLowerCase();
-                    const canShowPbCard = isPreCountdownWaiting && !!battleData.partyScannedForUpcomingBattle && !guidedActiveVal && !startBattleMenuOpen && pbData && (pbTier === "free_limit" || (Array.isArray(pbData.rows) && pbData.rows.length > 0));
+                    const hasLeadCard = pbData && (pbTier === "free_limit" || (Array.isArray(pbData.rows) && pbData.rows.length > 0));
+                    const canShowPbCard = isPreCountdownWaiting && !!battleData.partyScannedForUpcomingBattle && !guidedActiveVal && !startBattleMenuOpen && (hasLeadCard || isRankRampActive);
                     if (canShowPbCard) {
                         const wasPbHidden = pbCardEl.classList.contains("hidden");
                         pbCardEl.classList.remove("hidden");
                         const toggleLbl = window.preBattleCardCollapsed ? "▸ Show" : "▾ Hide";
-                        const turnTag = pbData.activeLeadFastTurns ? `${pbData.activeLeadFastTurns}t · ` : "";
-                        const pbUsed = Number(pbData.dailyUsed || 0);
-                        const pbLim = Number(pbData.dailyLimit || 5);
-                        const quotaPillHtml = pbTier === "free_limit"
-                            ? `<span class="pb-quota-pill" style="color:#fde68a;border-color:rgba(251,191,36,0.5);">🔒 ${pbLim}/${pbLim} Free Study</span>`
-                            : (pbTier === "free_ref" ? `<span class="pb-quota-pill">${pbUsed}/${pbLim} Free Study</span>` : "");
-                        const hdrHtml = `<div class="pb-lead-hdr"><span class="pb-lead-title">🧭 COMMON LEADS vs ★ ${escapeHtml(formatShadowDisplayName(pbData.activeLeadName || "Lead"))} (${escapeHtml(turnTag)}${escapeHtml(pbData.leagueShort || "GBL")})</span><div style="display:flex;align-items:center;gap:4px;">${quotaPillHtml}<button type="button" class="pb-collapse-btn" onclick="togglePreBattleLeadCard(event)">${toggleLbl}</button></div></div>`;
+                        const turnTag = (pbData && pbData.activeLeadFastTurns) ? `${pbData.activeLeadFastTurns}t · ` : "";
+                        const pbUsed = Number((pbData && pbData.dailyUsed) || 0);
+                        const pbLim = Number((pbData && pbData.dailyLimit) || 5);
+                        const quotaPillHtml = !hasLeadCard
+                            ? ""
+                            : (pbTier === "free_limit"
+                                ? `<span class="pb-quota-pill" style="color:#fde68a;border-color:rgba(251,191,36,0.5);">🔒 ${pbLim}/${pbLim} Free Study</span>`
+                                : (pbTier === "free_ref" ? `<span class="pb-quota-pill">${pbUsed}/${pbLim} Free Study</span>` : ""));
+                        const leadTitleName = (pbData && pbData.activeLeadName) || activePlayerName || "Lead";
+                        const leadLeagueShort = (pbData && pbData.leagueShort) || "GBL";
+                        const hdrTitlePrefix = hasLeadCard ? "🧭 COMMON LEADS vs ★" : "🏅 RANK TRACKER · ★";
+                        const hdrHtml = `<div class="pb-lead-hdr"><span class="pb-lead-title">${hdrTitlePrefix} ${escapeHtml(formatShadowDisplayName(leadTitleName))} (${escapeHtml(turnTag)}${escapeHtml(leadLeagueShort)})</span><div style="display:flex;align-items:center;gap:4px;">${quotaPillHtml}<button type="button" class="pb-collapse-btn" onclick="togglePreBattleLeadCard(event)">${toggleLbl}</button></div></div>`;
+                        const rankStripHtml = isRankRampActive
+                            ? `<div class="pb-rank-ramp-strip" title="Live GBL Rank 1–20 Progression (Strict Set Boundaries)"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(rankRamp.preBattleLine)}</span><span class="pb-rank-set-tag">${escapeHtml(rankRamp.targetMetAwaitingSetEnd ? "✓ Finish Set" : `Set ${rankRamp.setBattles || 0}/5`)}</span></div>`
+                            : "";
                         let bodyHtml = "";
                         if (!window.preBattleCardCollapsed) {
-                            if (pbTier === "free_limit") {
+                            if (!hasLeadCard) {
+                                bodyHtml = "";
+                            } else if (pbTier === "free_limit") {
                                 bodyHtml = `<div class="pb-locked-banner">🎓 Today's ${pbLim}/${pbLim} Free Learning Set Common Leads complete! Unlock unlimited Common Leads + WIN/NEU/BAD opening plans in <strong>$2 Supporter</strong> (and Strategy Playbooks + Custom Notes in <strong>Legend Pro</strong>).</div>`;
                             } else {
                                 const isFreeRef = (pbTier === "free_ref");
@@ -6617,6 +6680,9 @@
                                     const shareTag = isFreeRef ? String(r.shareLabel || "").trim() : "";
                                     const rowCls = (!isFreeRef && r.isTroubleLead) ? "pb-lead-row is-trouble" : "pb-lead-row";
                                     const spDisp = formatCompactLeadSp(r.species || "");
+                                    const surgeTagHtml = (!isFreeRef && r.surgeTag)
+                                        ? `<span class="pb-meta-tag" style="color:#fb923c;border-color:rgba(251,146,60,0.45);background:rgba(124,45,18,0.4);font-weight:900;">${escapeHtml(r.surgeTag)}</span>`
+                                        : "";
                                     const cadStr = String(r.fastCadenceLabel || "").trim();
                                     const subLeftHtml = (cadStr ? `<span class="pb-cadence">${escapeHtml(cadStr)}</span> · ` : "") + escapeHtml(r.moveCountLabel || "");
                                     const tl = r.timeline0s || null;
@@ -6646,9 +6712,9 @@
                                         const oppRail = `${tl.oppFastAbbr || "Opp"} ${tl.oppFastTurns || 2}t`;
                                         const myRail = `${tl.myFastAbbr || pbData.activeLeadFastAbbr || "My"} ${tl.myFastTurns || pbData.activeLeadFastTurns || 2}t`;
                                         const svgHtml = renderPreBattleLeadTimelineSvg(tl, pbHudDmgMode, false, sharedMaxTurn);
-                                        return `<div class="${rowCls}" title="${escapeHtml(spDisp)}: ${escapeHtml(actStr)} [${escapeHtml(shStr)}] (${escapeHtml(cadStr ? cadStr + " · " : "")}${escapeHtml(r.moveCountLabel || "")})"><div class="pb-lead-top"><div class="pb-lead-left"><span class="pb-verdict-badge ${vCls}">${escapeHtml(vText)}</span><span class="pb-species">${escapeHtml(spDisp)}</span>${cmpPillHtml}${recTag ? `<span class="pb-meta-tag">${escapeHtml(recTag)}</span>` : ""}</div><div style="display:flex;align-items:center;gap:2.5px;flex-shrink:0;"><span class="pb-act-badge ${actCls}">${escapeHtml(actStr)} [${escapeHtml(shStr)}]</span>${koPillHtml}</div></div><div class="pb-tl-body"><div class="pb-tl-rails"><span class="pb-tl-rail-opp">${escapeHtml(oppRail)}</span><span class="pb-tl-rail-my">${escapeHtml(myRail)}</span></div><div class="pb-tl-svg-wrap">${svgHtml}</div></div></div>`;
+                                        return `<div class="${rowCls}" title="${escapeHtml(spDisp)}: ${escapeHtml(actStr)} [${escapeHtml(shStr)}] (${escapeHtml(cadStr ? cadStr + " · " : "")}${escapeHtml(r.moveCountLabel || "")})"><div class="pb-lead-top"><div class="pb-lead-left"><span class="pb-verdict-badge ${vCls}">${escapeHtml(vText)}</span><span class="pb-species">${escapeHtml(spDisp)}</span>${surgeTagHtml}${cmpPillHtml}${recTag ? `<span class="pb-meta-tag">${escapeHtml(recTag)}</span>` : ""}</div><div style="display:flex;align-items:center;gap:2.5px;flex-shrink:0;"><span class="pb-act-badge ${actCls}">${escapeHtml(actStr)} [${escapeHtml(shStr)}]</span>${koPillHtml}</div></div><div class="pb-tl-body"><div class="pb-tl-rails"><span class="pb-tl-rail-opp">${escapeHtml(oppRail)}</span><span class="pb-tl-rail-my">${escapeHtml(myRail)}</span></div><div class="pb-tl-svg-wrap">${svgHtml}</div></div></div>`;
                                     }
-                                    return `<div class="${rowCls}" title="${escapeHtml(spDisp)}: ${escapeHtml(actStr)} [${escapeHtml(shStr)}] (${escapeHtml(cadStr ? cadStr + " · " : "")}${escapeHtml(r.moveCountLabel || "")})"><div class="pb-lead-top"><div class="pb-lead-left"><span class="pb-verdict-badge ${vCls}">${escapeHtml(vText)}</span><span class="pb-species">${escapeHtml(spDisp)}</span>${recTag ? `<span class="pb-meta-tag">${escapeHtml(recTag)}</span>` : ""}</div><span class="pb-act-badge ${actCls}">${escapeHtml(actStr)} [${escapeHtml(shStr)}]</span></div><div class="pb-lead-sub"><span class="pb-move-cnt">${subLeftHtml}</span></div></div>`;
+                                    return `<div class="${rowCls}" title="${escapeHtml(spDisp)}: ${escapeHtml(actStr)} [${escapeHtml(shStr)}] (${escapeHtml(cadStr ? cadStr + " · " : "")}${escapeHtml(r.moveCountLabel || "")})"><div class="pb-lead-top"><div class="pb-lead-left"><span class="pb-verdict-badge ${vCls}">${escapeHtml(vText)}</span><span class="pb-species">${escapeHtml(spDisp)}</span>${surgeTagHtml}${recTag ? `<span class="pb-meta-tag">${escapeHtml(recTag)}</span>` : ""}</div><span class="pb-act-badge ${actCls}">${escapeHtml(actStr)} [${escapeHtml(shStr)}]</span></div><div class="pb-lead-sub"><span class="pb-move-cnt">${subLeftHtml}</span></div></div>`;
                                 }).join("");
                                 const footerHintHtml = isFreeRef
                                     ? `<div style="font-size:6.3px;font-weight:700;color:#94a3b8;padding-top:1px;">🔓 Full 0S Visual Timeline, CMP Winner &amp; STAY/SWAP unlock in $2 Supporter</div>`
@@ -6656,7 +6722,7 @@
                                 bodyHtml = `${cueHtml}${customNoteHtml}${remHtml}${rulerHtml}<div class="pb-lead-rows">${rowsHtml}</div>${footerHintHtml}`;
                             }
                         }
-                        const pbChanged = setHtmlIfChanged(pbCardEl, hdrHtml + bodyHtml);
+                        const pbChanged = setHtmlIfChanged(pbCardEl, hdrHtml + rankStripHtml + bodyHtml);
                         if (wasPbHidden || pbChanged) scheduleNotifyHeight(true);
                     } else {
                         const wasPbShown = !pbCardEl.classList.contains("hidden");
@@ -7784,7 +7850,7 @@
                             overflowSummaryHtml = `<div class="shield-dec-row unfunded" style="color:#94A3B8;font-size:8.4px;padding-top:1px;">… ${parts.join(" • ")} moves in pool</div>`;
                         }
 
-                        let rawHeaderText = String(sd.headerLineText || "🛡️ SHIELD DECISION");
+                        let rawHeaderText = String(sd.headerLineText || "⚡ INCOMING MOVE");
                         if (effShieldMode === "color_coded") {
                             rawHeaderText = rawHeaderText.replace(/\s*\(\d+%\)/g, "");
                         } else if (effShieldMode === "counts_only") {

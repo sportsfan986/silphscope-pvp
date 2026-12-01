@@ -17,50 +17,18 @@ import dns from 'node:dns';
 import crypto from 'node:crypto';
 import { execSync } from 'node:child_process';
 
-const origDnsLookup = dns.lookup.bind(dns);
-dns.lookup = function patchedDnsLookup(hostname, options, callback) {
-  const cb = typeof options === 'function' ? options : callback;
-  const opts = typeof options === 'function' ? {} : options || {};
-  const isWorkerHost =
-    typeof hostname === 'string' &&
-    (hostname.toLowerCase() === 'silphscope-telemetry.silphscope-pvp.workers.dev' ||
-      hostname.toLowerCase().endsWith('silphscopepvp.com'));
-  origDnsLookup(hostname, opts, (err, address, family) => {
-    if (!isWorkerHost) return cb(err, address, family);
-    const isBogusAddr = (a) => !a || a === '::' || a === '0:0:0:0:0:0:0:0' || a === '0.0.0.0' || a.startsWith('127.');
-    if (!err && address) {
-      if (Array.isArray(address)) {
-        const valid = address.filter((e) => !isBogusAddr(e && e.address));
-        if (valid.length > 0 && valid.some((e) => e.family === 4)) return cb(null, valid);
-      } else if (!isBogusAddr(address) && family === 4) {
-        return cb(null, address, family);
-      }
-    }
-    if (opts && opts.all) {
-      return cb(null, [{ address: '104.21.76.162', family: 4 }, { address: '172.67.197.119', family: 4 }]);
-    }
-    return cb(null, '104.21.76.162', 4);
-  });
-};
+import {
+  DEFAULT_WORKER_URL,
+  installWorkerDnsFallback,
+  loadAdminApiKey
+} from './lib/admin-env.mjs';
 
-const WORKER_URL = process.env.SILPHSCOPE_TELEMETRY_WORKER_URL || 'https://api.silphscopepvp.com';
+installWorkerDnsFallback();
+
+const WORKER_URL = DEFAULT_WORKER_URL;
 
 function loadAdminKey() {
-  const fromEnv = (
-    process.env.SILPHSCOPE_TELEMETRY_ADMIN_KEY ||
-    process.env.SILPHSCOPE_ADMIN_KEY ||
-    process.env.ADMIN_API_KEY ||
-    ''
-  ).trim();
-  if (fromEnv) return fromEnv;
-  const p = path.resolve(process.cwd(), '.env.admin');
-  if (fs.existsSync(p)) {
-    for (const line of fs.readFileSync(p, 'utf8').split(/\r?\n/)) {
-      const m = line.match(/^(?:SILPHSCOPE_TELEMETRY_ADMIN_KEY|SILPHSCOPE_ADMIN_KEY|ADMIN_API_KEY)=(.+)$/);
-      if (m && m[1]) return m[1].trim().replace(/^["']|["']$/g, '');
-    }
-  }
-  throw new Error('Missing ADMIN_API_KEY in .env.admin');
+  return loadAdminApiKey({ required: true, errorMessage: 'Missing ADMIN_API_KEY in .env.admin' });
 }
 
 function formatOppSpecies(spec) {

@@ -163,6 +163,11 @@ object CreatorCardsAnalyticsEngine {
         NormalizedRectKt(x = 0.62, y = 0.118, w = 0.36, h = 0.032)
     )
 
+    val INTRO_HIDE_NAMES_IGN_NORMALIZED_RECTS: List<NormalizedRectKt> = listOf(
+        NormalizedRectKt(x = 0.04, y = 0.16, w = 0.42, h = 0.08),
+        NormalizedRectKt(x = 0.54, y = 0.16, w = 0.42, h = 0.08)
+    )
+
     private val ROLE_LABELS: List<String> = listOf("LEAD", "SAFE SWAP", "CLOSER")
 
     private val CP_SUFFIX_REGEX = Regex("""\s*\((?:≤|<=)?\s*(?:500|1500|2500|10000)(?:\s*CP)?\)\s*$""", RegexOption.IGNORE_CASE)
@@ -189,22 +194,11 @@ object CreatorCardsAnalyticsEngine {
         }
     }
 
-    fun isShadowSpeciesName(raw: String?): Boolean {
-        val s = (raw ?: "").trim()
-        return S_PREFIX_REGEX.containsMatchIn(s) ||
-            SHADOW_PREFIX_REGEX.containsMatchIn(s) ||
-            SHADOW_PAREN_REGEX.containsMatchIn(s) ||
-            SHADOW_SUFFIX_REGEX.containsMatchIn(s)
-    }
+    fun isShadowSpeciesName(raw: String?): Boolean =
+        PokemonSpeciesUtils.isShadowSpeciesName(raw)
 
-    fun stripShadowPrefixAndTag(raw: String?): String {
-        return (raw ?: "").trim()
-            .replace(S_PREFIX_REGEX, "")
-            .replace(SHADOW_PREFIX_REGEX, "")
-            .replace(SHADOW_PAREN_REGEX, "")
-            .replace(SHADOW_SUFFIX_REGEX, "")
-            .trim()
-    }
+    fun stripShadowPrefixAndTag(raw: String?): String =
+        PokemonSpeciesUtils.stripShadowPrefixAndTag(raw)
 
     fun formatShadowShortName(raw: String?, explicitShadow: Boolean? = null): String {
         val isShad = explicitShadow == true || isShadowSpeciesName(raw)
@@ -420,11 +414,19 @@ object CreatorCardsAnalyticsEngine {
         filteredLogs: List<BattleLogEntry>,
         eloReport: EloTiltAnalyticsReportKt? = null
     ): TeamCardSummaryKt {
+        val isMegaLg = OverlayService.isMegaAllowedInLeagueStatic(preset.league)
         val slots: List<TeamCardSlotSummaryKt> = (0 until 3).map { idx ->
             val m = preset.pokemon.getOrNull(idx)
             val rawName = m?.name ?: "TBD"
             val sh = isShadowSpeciesName(rawName)
             val rawPlus = m?.plusMoveLevel ?: 0
+            val megaPlusMove = if (isMegaLg) OverlayService.resolveMegaPlusMoveStatic(rawName, preset.league) else null
+            val hasEligiblePlusMove = megaPlusMove != null && (
+                megaPlusMove.equals(m?.chargedMove1, ignoreCase = true) ||
+                    megaPlusMove.equals(m?.chargedMove2, ignoreCase = true) ||
+                    m?.chargedMove1?.endsWith("+") == true ||
+                    m?.chargedMove2?.endsWith("+") == true
+                )
             TeamCardSlotSummaryKt(
                 roleLabel = ROLE_LABELS.getOrElse(idx) { "CLOSER" },
                 rawName = rawName,
@@ -436,7 +438,7 @@ object CreatorCardsAnalyticsEngine {
                 chargedMove1 = m?.chargedMove1 ?: "—",
                 chargedMove2 = m?.chargedMove2 ?: "",
                 isBestBuddy = m?.isBestBuddy == true,
-                plusMoveLevel = if (rawPlus in 1..4) rawPlus else 0
+                plusMoveLevel = if (hasEligiblePlusMove && rawPlus in 1..4) rawPlus else 0
             )
         }
 
@@ -660,7 +662,7 @@ object CreatorCardsAnalyticsEngine {
 
         val sweetParts: MutableList<String> = mutableListOf()
         if (bestTime != null) sweetParts.add(bestTime.label)
-        if (bestSet != null) sweetParts.add("Set ${bestSet.label}")
+        if (bestSet != null) sweetParts.add(bestSet.label)
         val sweetSpotLabel = if (sweetParts.isNotEmpty()) sweetParts.joinToString(" · ") else "All Sets"
         val peakWr = bestTime?.winPct ?: bestSet?.winPct ?: winPct
 

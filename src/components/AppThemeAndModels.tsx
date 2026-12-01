@@ -215,36 +215,49 @@ export function deriveFirstSwapAndSwitchAdvantageWeb(
   result: 'WIN' | 'LOSS',
   opponentsSeenCount: number
 ): { firstSwapActor: string; switchAdvantage: string } {
-  const swapEvents = (events || []).filter((e) => e.type === 'SWAP');
-  const firstSwap = swapEvents[0];
+  const sorted = [...(events || [])].sort((a, b) => (Number(a.t) || 0) - (Number(b.t) || 0));
+  const firstSwap = sorted.find(
+    (e) =>
+      String(e.type || '').toUpperCase() === 'SWAP' &&
+      e.lastPlayerSwitchWasFaint !== true &&
+      e.lastOppSwitchWasFaint !== true
+  );
   const firstSwapActor = firstSwap
-    ? firstSwap.actor === 'user'
+    ? String(firstSwap.actor || '').toLowerCase() === 'user'
       ? 'USER'
-      : firstSwap.actor === 'opp'
-      ? 'OPPONENT'
+      : String(firstSwap.actor || '').toLowerCase() === 'opp'
+      ? 'OPP'
       : 'NONE'
     : opponentsSeenCount >= 2
     ? leadMatchup === 'NEGATIVE'
       ? 'USER'
       : leadMatchup === 'FAVORABLE'
-      ? 'OPPONENT'
+      ? 'OPP'
       : 'NONE'
     : 'NONE';
 
+  const firstFaintAfterSwap = firstSwap
+    ? sorted.find(
+        (e) => (Number(e.t) || 0) >= (Number(firstSwap.t) || 0) && String(e.type || '').toUpperCase() === 'FAINT'
+      )
+    : sorted.find((e) => String(e.type || '').toUpperCase() === 'FAINT');
+
   const switchAdvantage =
-    firstSwapActor === 'NONE'
+    firstFaintAfterSwap && String(firstFaintAfterSwap.actor || '').toLowerCase() === 'opp'
+      ? 'WON'
+      : firstFaintAfterSwap && String(firstFaintAfterSwap.actor || '').toLowerCase() === 'user'
+      ? 'LOST'
+      : firstSwapActor === 'OPP' && result === 'WIN'
+      ? 'WON'
+      : firstSwapActor === 'USER' && result === 'LOSS'
+      ? 'LOST'
+      : firstSwapActor === 'NONE'
       ? leadMatchup === 'FAVORABLE'
-        ? 'MAINTAINED'
+        ? 'WON'
         : leadMatchup === 'NEGATIVE'
         ? 'LOST'
         : 'NEUTRAL'
-      : firstSwapActor === 'USER'
-      ? result === 'WIN'
-        ? 'GAINED'
-        : 'LOST'
-      : result === 'WIN'
-      ? 'MAINTAINED'
-      : 'LOST';
+      : 'NEUTRAL';
 
   return { firstSwapActor, switchAdvantage };
 }
@@ -736,6 +749,94 @@ function renderDuelScopeSvgCore(gradPrefix: string, styleObj: React.CSSPropertie
   );
 }
 
+function renderThemeEmblemShapes(normId: string): React.ReactNode {
+  switch (normId) {
+    case 'dialga_shiny_midnight':
+      return (
+        <>
+          <path fill="none" stroke="#2DD4BF" strokeWidth="8" d="M120,10 L196,42 L228,120 L196,198 L120,230 L44,198 L12,120 L44,42 Z" />
+          <path fill="none" stroke="#FACC15" strokeWidth="9" d="M120,44 L178,76 L178,164 L120,196 L62,164 L62,76 Z" />
+          <path fill="#FACC15" d="M62,76 L22,52 L48,92 Z M178,76 L218,52 L192,92 Z M56,120 L14,120 L56,132 Z M184,120 L226,120 L184,132 Z M62,164 L26,188 L54,148 Z M178,164 L214,188 L186,148 Z" />
+          <path fill="#14B8A6" stroke="#67E8F9" strokeWidth="5" d="M120,14 L138,48 L156,32 L144,76 L186,98 L152,134 L168,188 L142,174 L120,224 L98,174 L72,188 L88,134 L54,98 L96,76 L84,32 L102,48 Z" />
+          <path fill="#081224" stroke="#FACC15" strokeWidth="7" d="M120,84 L152,120 L120,156 L88,120 Z" />
+          <path fill="#67E8F9" d="M120,96 L140,120 L120,144 L100,120 Z" />
+        </>
+      );
+    case 'umbreon_shiny_oled':
+      return (
+        <>
+          <circle cx="120" cy="120" r="88" fill="#05080F" stroke="#38BDF8" strokeWidth="14" />
+          <circle cx="120" cy="120" r="56" fill="none" stroke="#38BDF8" strokeWidth="8" strokeDasharray="32 14" />
+          <path fill="#FB7185" d="M74,116 Q96,102 114,118 Q94,132 74,116 Z M166,116 Q144,102 126,118 Q146,132 166,116 Z" />
+          <circle cx="120" cy="60" r="16" fill="none" stroke="#38BDF8" strokeWidth="7" />
+        </>
+      );
+    case 'giratina_distortion':
+      return (
+        <>
+          <path fill="#160D1C" stroke="#FB7185" strokeWidth="8" d="M120,18 L188,62 L176,164 L120,222 L64,164 L52,62 Z" />
+          <path fill="#FB7185" d="M24,48 L88,92 L72,136 L14,106 Z M216,48 L152,92 L168,136 L226,106 Z" />
+          <path fill="none" stroke="#FBBF24" strokeWidth="10" d="M76,78 Q120,44 164,78 M82,126 Q120,104 158,126 M92,172 Q120,154 148,172" />
+          <polygon points="120,66 138,94 120,122 102,94" fill="#FBBF24" />
+        </>
+      );
+    case 'shadow_mewtwo_violet':
+      return (
+        <>
+          <path fill="none" stroke="#C084FC" strokeWidth="12" d="M46,158 C34,104 68,46 120,34 C172,46 206,104 194,158 C184,196 146,216 120,216 C94,216 56,196 46,158 Z" />
+          <path fill="#A855F7" d="M120,44 L152,86 L136,154 L120,192 L104,154 L88,86 Z" />
+          <circle cx="120" cy="112" r="24" fill="#38BDF8" stroke="#F5F3FF" strokeWidth="6" />
+        </>
+      );
+    case 'rayquaza_emerald_oled':
+      return (
+        <>
+          <polygon points="120,16 218,186 22,186" fill="#0A1A13" stroke="#34D399" strokeWidth="10" strokeLinejoin="round" />
+          <polygon points="120,56 178,160 62,160" fill="none" stroke="#FACC15" strokeWidth="8" strokeLinejoin="round" />
+          <circle cx="120" cy="128" r="22" fill="#34D399" />
+        </>
+      );
+    case 'mimikyu_twilight':
+      return (
+        <>
+          <path fill="#181411" stroke="#FDE047" strokeWidth="8" d="M84,82 L46,26 L98,58 L142,58 L194,26 L156,82 L174,178 L120,206 L66,178 Z" />
+          <path fill="none" stroke="#A78BFA" strokeWidth="10" strokeLinecap="round" d="M86,112 L104,130 M104,112 L86,130 M136,112 L154,130 M154,112 L136,130" />
+          <path fill="none" stroke="#FDE047" strokeWidth="8" strokeLinecap="round" d="M90,156 L105,146 L120,158 L135,146 L150,156" />
+        </>
+      );
+    case 'instinct_dark':
+      return (
+        <>
+          <path fill="#FACC15" d="M120,8 L224,120 L120,232 L16,120 Z M120,28 L36,120 L120,212 L204,120 Z" />
+          <path fill="#F59E0B" d="M120,44 L132,78 L168,52 L152,92 L206,72 L168,114 L218,110 L166,138 L198,162 L148,154 L164,192 L128,166 L120,212 L112,166 L76,192 L92,154 L42,162 L74,138 L22,110 L72,114 L34,72 L88,92 L72,52 L108,78 Z" />
+        </>
+      );
+    case 'valor_dark':
+      return (
+        <>
+          <path fill="#FB7185" d="M120,12 C168,46 212,92 212,144 C212,190 172,226 120,232 C68,226 28,190 28,144 C28,92 72,46 120,12 Z M120,34 C82,62 48,100 48,144 C48,180 78,208 120,214 C162,208 192,180 192,144 C192,100 158,62 120,34 Z" />
+          <path fill="#FBBF24" d="M120,42 L134,68 L156,52 L148,86 L198,64 L172,108 L206,102 L168,136 L192,158 L148,154 L162,188 L128,170 L120,214 L112,170 L78,188 L92,154 L48,158 L72,136 L34,102 L68,108 L42,64 L92,86 L84,52 L106,68 Z" />
+        </>
+      );
+    case 'mystic_light':
+      return (
+        <>
+          <path fill="#0369A1" d="M120,10 L208,58 L208,162 L120,230 L32,162 L32,58 Z M120,28 L48,68 L48,152 L120,210 L192,152 L192,68 Z" />
+          <path fill="#38BDF8" d="M120,56 L134,82 L192,62 L164,112 L202,122 L152,144 L168,176 L132,160 L120,222 L108,160 L72,176 L88,144 L38,122 L76,112 L48,62 L106,82 Z" />
+        </>
+      );
+    default:
+      return (
+        <>
+          <path fill="#0369A1" d="M96,126 C76,154 48,176 26,198 L44,206 C66,186 90,164 108,138 Z M144,126 C164,154 192,176 214,198 L196,206 C174,186 150,164 132,138 Z" />
+          <path fill="#BE185D" d="M112,108 C84,72 42,66 30,92 C18,118 48,148 112,124 Z M128,108 C156,72 198,66 210,92 C222,118 192,148 128,124 Z" />
+          <circle cx="120" cy="118" r="24" fill="#F472B6" />
+          <path fill="#0369A1" d="M120,24 L127,44 L147,51 L127,58 L120,78 L113,58 L93,51 L113,44 Z" />
+        </>
+      );
+  }
+}
+
 export function renderThemeOverlayIcon(themeId: string, sizePx: number = 14) {
   const normId = normalizeAppThemeId(themeId);
   const s = sizePx + 'px';
@@ -743,95 +844,9 @@ export function renderThemeOverlayIcon(themeId: string, sizePx: number = 14) {
   if (normId === 'duel_scope_midnight') {
     return renderDuelScopeSvgCore('ss2bIco', styleObj);
   }
-  if (normId === 'dialga_shiny_midnight') {
-    return (
-      <svg viewBox="0 0 240 240" style={styleObj}>
-        <path fill="none" stroke="#2DD4BF" strokeWidth="10" d="M120,12 L196,44 L228,120 L196,196 L120,228 L44,196 L12,120 L44,44 Z" />
-        <path fill="none" stroke="#FACC15" strokeWidth="11" d="M120,44 L178,76 L178,164 L120,196 L62,164 L62,76 Z" />
-        <path fill="#FACC15" d="M62,76 L18,48 L48,94 Z M178,76 L222,48 L192,94 Z M54,120 L10,120 L54,134 Z M186,120 L230,120 L186,134 Z M62,164 L22,192 L54,146 Z M178,164 L218,192 L186,146 Z" />
-        <path fill="#14B8A6" stroke="#67E8F9" strokeWidth="6" d="M120,16 L138,48 L156,32 L144,76 L186,98 L152,134 L168,188 L142,174 L120,224 L98,174 L72,188 L88,134 L54,98 L96,76 L84,32 L102,48 Z" />
-        <path fill="#081224" stroke="#FACC15" strokeWidth="9" d="M120,84 L152,120 L120,156 L88,120 Z" />
-        <path fill="#67E8F9" d="M120,96 L140,120 L120,144 L100,120 Z" />
-      </svg>
-    );
-  }
-  if (normId === 'umbreon_shiny_oled') {
-    return (
-      <svg viewBox="0 0 240 240" style={styleObj}>
-        <circle cx="120" cy="120" r="88" fill="#05080F" stroke="#38BDF8" strokeWidth="18" />
-        <circle cx="120" cy="120" r="56" fill="none" stroke="#38BDF8" strokeWidth="10" strokeDasharray="36 16" />
-        <path fill="#FB7185" d="M74,116 Q96,102 114,118 Q94,132 74,116 Z M166,116 Q144,102 126,118 Q146,132 166,116 Z" />
-        <circle cx="120" cy="64" r="14" fill="none" stroke="#38BDF8" strokeWidth="8" />
-      </svg>
-    );
-  }
-  if (normId === 'giratina_distortion') {
-    return (
-      <svg viewBox="0 0 240 240" style={styleObj}>
-        <path fill="#160D1C" stroke="#FB7185" strokeWidth="10" d="M120,18 L188,62 L176,164 L120,222 L64,164 L52,62 Z" />
-        <path fill="#FB7185" d="M32,54 L88,92 L72,134 L18,108 Z M208,54 L152,92 L168,134 L222,108 Z" />
-        <path fill="none" stroke="#FBBF24" strokeWidth="12" d="M76,78 Q120,44 164,78 M82,126 Q120,104 158,126 M92,172 Q120,154 148,172" />
-        <polygon points="120,66 138,94 120,122 102,94" fill="#FBBF24" />
-      </svg>
-    );
-  }
-  if (normId === 'shadow_mewtwo_violet') {
-    return (
-      <svg viewBox="0 0 240 240" style={styleObj}>
-        <path fill="none" stroke="#C084FC" strokeWidth="14" d="M46,158 C34,104 68,46 120,34 C172,46 206,104 194,158 C184,196 146,216 120,216 C94,216 56,196 46,158 Z" />
-        <path fill="#A855F7" d="M120,44 L152,86 L136,154 L120,192 L104,154 L88,86 Z" />
-        <circle cx="120" cy="112" r="24" fill="#38BDF8" stroke="#F5F3FF" strokeWidth="6" />
-      </svg>
-    );
-  }
-  if (normId === 'rayquaza_emerald_oled') {
-    return (
-      <svg viewBox="0 0 240 240" style={styleObj}>
-        <polygon points="120,16 218,186 22,186" fill="#0A1A13" stroke="#34D399" strokeWidth="12" strokeLinejoin="round" />
-        <polygon points="120,56 178,160 62,160" fill="none" stroke="#FACC15" strokeWidth="10" strokeLinejoin="round" />
-        <circle cx="120" cy="128" r="20" fill="#34D399" />
-      </svg>
-    );
-  }
-  if (normId === 'mimikyu_twilight') {
-    return (
-      <svg viewBox="0 0 240 240" style={styleObj}>
-        <path fill="#181411" stroke="#FDE047" strokeWidth="10" d="M84,82 L46,26 L98,58 L142,58 L194,26 L156,82 L174,178 L120,206 L66,178 Z" />
-        <path fill="none" stroke="#A78BFA" strokeWidth="11" strokeLinecap="round" d="M86,112 L104,130 M104,112 L86,130 M136,112 L154,130 M154,112 L136,130" />
-        <path fill="none" stroke="#FDE047" strokeWidth="9" strokeLinecap="round" d="M90,156 L105,146 L120,158 L135,146 L150,156" />
-      </svg>
-    );
-  }
-  if (normId === 'instinct_dark') {
-    return (
-      <svg viewBox="0 0 240 240" style={styleObj}>
-        <path fill="#FACC15" d="M120,8 L224,120 L120,232 L16,120 Z M120,28 L36,120 L120,212 L204,120 Z" />
-        <path fill="#F59E0B" d="M120,44 L132,78 L168,52 L152,92 L206,72 L168,114 L218,110 L166,138 L198,162 L148,154 L164,192 L128,166 L120,212 L112,166 L76,192 L92,154 L42,162 L74,138 L22,110 L72,114 L34,72 L88,92 L72,52 L108,78 Z" />
-      </svg>
-    );
-  }
-  if (normId === 'mystic_light') {
-    return (
-      <svg viewBox="0 0 240 240" style={styleObj}>
-        <path fill="#0369A1" d="M120,10 L208,58 L208,162 L120,230 L32,162 L32,58 Z M120,28 L48,68 L48,152 L120,210 L192,152 L192,68 Z" />
-        <path fill="#38BDF8" d="M120,56 L134,82 L192,62 L164,112 L202,122 L152,144 L168,176 L132,160 L120,222 L108,160 L72,176 L88,144 L38,122 L76,112 L48,62 L106,82 Z" />
-      </svg>
-    );
-  }
-  if (normId === 'valor_dark') {
-    return (
-      <svg viewBox="0 0 240 240" style={styleObj}>
-        <path fill="#FB7185" d="M120,12 C168,46 212,92 212,144 C212,190 172,226 120,232 C68,226 28,190 28,144 C28,92 72,46 120,12 Z M120,34 C82,62 48,100 48,144 C48,180 78,208 120,214 C162,208 192,180 192,144 C192,100 158,62 120,34 Z" />
-        <path fill="#FBBF24" d="M120,42 L134,68 L156,52 L148,86 L198,64 L172,108 L206,102 L168,136 L192,158 L148,154 L162,188 L128,170 L120,214 L112,170 L78,188 L92,154 L48,158 L72,136 L34,102 L68,108 L42,64 L92,86 L84,52 L106,68 Z" />
-      </svg>
-    );
-  }
   return (
     <svg viewBox="0 0 240 240" style={styleObj}>
-      <path fill="#0369A1" d="M96,126 C76,154 48,176 26,198 L44,206 C66,186 90,164 108,138 Z M144,126 C164,154 192,176 214,198 L196,206 C174,186 150,164 132,138 Z" />
-      <path fill="#BE185D" d="M112,108 C84,72 42,66 30,92 C18,118 48,148 112,124 Z M128,108 C156,72 198,66 210,92 C222,118 192,148 128,124 Z" />
-      <circle cx="120" cy="118" r="24" fill="#F472B6" />
-      <path fill="#0369A1" d="M120,24 L127,44 L147,51 L127,58 L120,78 L113,58 L93,51 L113,44 Z" />
+      <g>{renderThemeEmblemShapes(normId)}</g>
     </svg>
   );
 }
@@ -965,79 +980,7 @@ export function renderThemeWatermarkSvg(themeId: string, className: string = 'w-
     <svg viewBox="0 0 240 240" className={className}>
       {hudReticleFrame}
       <g transform="translate(30,30) scale(0.75)">
-        {normId === 'dialga_shiny_midnight' && (
-          <>
-            <path fill="none" stroke="#2DD4BF" strokeWidth="8" d="M120,10 L196,42 L228,120 L196,198 L120,230 L44,198 L12,120 L44,42 Z" />
-            <path fill="none" stroke="#FACC15" strokeWidth="9" d="M120,44 L178,76 L178,164 L120,196 L62,164 L62,76 Z" />
-            <path fill="#FACC15" d="M62,76 L22,52 L48,92 Z M178,76 L218,52 L192,92 Z M56,120 L14,120 L56,132 Z M184,120 L226,120 L184,132 Z M62,164 L26,188 L54,148 Z M178,164 L214,188 L186,148 Z" />
-            <path fill="#14B8A6" stroke="#67E8F9" strokeWidth="5" d="M120,14 L138,48 L156,32 L144,76 L186,98 L152,134 L168,188 L142,174 L120,224 L98,174 L72,188 L88,134 L54,98 L96,76 L84,32 L102,48 Z" />
-            <path fill="#081224" stroke="#FACC15" strokeWidth="7" d="M120,84 L152,120 L120,156 L88,120 Z" />
-            <path fill="#67E8F9" d="M120,96 L140,120 L120,144 L100,120 Z" />
-          </>
-        )}
-        {normId === 'umbreon_shiny_oled' && (
-          <>
-            <circle cx="120" cy="120" r="88" fill="#05080F" stroke="#38BDF8" strokeWidth="14" />
-            <circle cx="120" cy="120" r="56" fill="none" stroke="#38BDF8" strokeWidth="8" strokeDasharray="32 14" />
-            <path fill="#FB7185" d="M74,116 Q96,102 114,118 Q94,132 74,116 Z M166,116 Q144,102 126,118 Q146,132 166,116 Z" />
-            <circle cx="120" cy="60" r="16" fill="none" stroke="#38BDF8" strokeWidth="7" />
-          </>
-        )}
-        {normId === 'giratina_distortion' && (
-          <>
-            <path fill="#160D1C" stroke="#FB7185" strokeWidth="8" d="M120,18 L188,62 L176,164 L120,222 L64,164 L52,62 Z" />
-            <path fill="#FB7185" d="M24,48 L88,92 L72,136 L14,106 Z M216,48 L152,92 L168,136 L226,106 Z" />
-            <path fill="none" stroke="#FBBF24" strokeWidth="10" d="M76,78 Q120,44 164,78 M82,126 Q120,104 158,126 M92,172 Q120,154 148,172" />
-            <polygon points="120,66 138,94 120,122 102,94" fill="#FBBF24" />
-          </>
-        )}
-        {normId === 'shadow_mewtwo_violet' && (
-          <>
-            <path fill="none" stroke="#C084FC" strokeWidth="12" d="M46,158 C34,104 68,46 120,34 C172,46 206,104 194,158 C184,196 146,216 120,216 C94,216 56,196 46,158 Z" />
-            <path fill="#A855F7" d="M120,44 L152,86 L136,154 L120,192 L104,154 L88,86 Z" />
-            <circle cx="120" cy="112" r="24" fill="#38BDF8" stroke="#F5F3FF" strokeWidth="6" />
-          </>
-        )}
-        {normId === 'rayquaza_emerald_oled' && (
-          <>
-            <polygon points="120,16 218,186 22,186" fill="#0A1A13" stroke="#34D399" strokeWidth="10" strokeLinejoin="round" />
-            <polygon points="120,56 178,160 62,160" fill="none" stroke="#FACC15" strokeWidth="8" strokeLinejoin="round" />
-            <circle cx="120" cy="128" r="22" fill="#34D399" />
-          </>
-        )}
-        {normId === 'mimikyu_twilight' && (
-          <>
-            <path fill="#181411" stroke="#FDE047" strokeWidth="8" d="M84,82 L46,26 L98,58 L142,58 L194,26 L156,82 L174,178 L120,206 L66,178 Z" />
-            <path fill="none" stroke="#A78BFA" strokeWidth="10" strokeLinecap="round" d="M86,112 L104,130 M104,112 L86,130 M136,112 L154,130 M154,112 L136,130" />
-            <path fill="none" stroke="#FDE047" strokeWidth="8" strokeLinecap="round" d="M90,156 L105,146 L120,158 L135,146 L150,156" />
-          </>
-        )}
-        {normId === 'instinct_dark' && (
-          <>
-            <path fill="#FACC15" d="M120,8 L224,120 L120,232 L16,120 Z M120,28 L36,120 L120,212 L204,120 Z" />
-            <path fill="#F59E0B" d="M120,44 L132,78 L168,52 L152,92 L206,72 L168,114 L218,110 L166,138 L198,162 L148,154 L164,192 L128,166 L120,212 L112,166 L76,192 L92,154 L42,162 L74,138 L22,110 L72,114 L34,72 L88,92 L72,52 L108,78 Z" />
-          </>
-        )}
-        {normId === 'valor_dark' && (
-          <>
-            <path fill="#FB7185" d="M120,12 C168,46 212,92 212,144 C212,190 172,226 120,232 C68,226 28,190 28,144 C28,92 72,46 120,12 Z M120,34 C82,62 48,100 48,144 C48,180 78,208 120,214 C162,208 192,180 192,144 C192,100 158,62 120,34 Z" />
-            <path fill="#FBBF24" d="M120,42 L134,68 L156,52 L148,86 L198,64 L172,108 L206,102 L168,136 L192,158 L148,154 L162,188 L128,170 L120,214 L112,170 L78,188 L92,154 L48,158 L72,136 L34,102 L68,108 L42,64 L92,86 L84,52 L106,68 Z" />
-          </>
-        )}
-        {normId === 'mystic_light' && (
-          <>
-            <path fill="#0369A1" d="M120,10 L208,58 L208,162 L120,230 L32,162 L32,58 Z M120,28 L48,68 L48,152 L120,210 L192,152 L192,68 Z" />
-            <path fill="#38BDF8" d="M120,56 L134,82 L192,62 L164,112 L202,122 L152,144 L168,176 L132,160 L120,222 L108,160 L72,176 L88,144 L38,122 L76,112 L48,62 L106,82 Z" />
-          </>
-        )}
-        {normId === 'sylveon_pink' && (
-          <>
-            <path fill="#0369A1" d="M96,126 C76,154 48,176 26,198 L44,206 C66,186 90,164 108,138 Z M144,126 C164,154 192,176 214,198 L196,206 C174,186 150,164 132,138 Z" />
-            <path fill="#BE185D" d="M112,108 C84,72 42,66 30,92 C18,118 48,148 112,124 Z M128,108 C156,72 198,66 210,92 C222,118 192,148 128,124 Z" />
-            <circle cx="120" cy="118" r="24" fill="#F472B6" />
-            <path fill="#0369A1" d="M120,24 L127,44 L147,51 L127,58 L120,78 L113,58 L93,51 L113,44 Z" />
-          </>
-        )}
+        {renderThemeEmblemShapes(normId)}
       </g>
     </svg>
   );

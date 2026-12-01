@@ -160,7 +160,10 @@ export function computeCanonicalTeamContentSig(team: TeamPreset): string {
     })
     .join('||');
   const baseSig = `${mode}|${name}|${league}|${assigned}|${archetype}|${slots}`;
-  const customNote = String(team.customCoachingAdvice ?? '').trim().slice(0, 500);
+  const customNote = String(team.customCoachingAdvice ?? '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .slice(0, 500);
   const archSuffix = team.isArchived ? '|arch=1' : '';
   const withNote = customNote ? `${baseSig}|${customNote}` : baseSig;
   return archSuffix ? `${withNote}${archSuffix}` : withNote;

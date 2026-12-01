@@ -853,8 +853,8 @@ object TempoTurnSimEngine {
             val activeOppEnNow = when (oppAct) { 0 -> oppEn0; 1 -> oppEn1; else -> oppEn2 }
 
             val bothFire = myReadyMove >= 0 && oppReadyMove >= 0
-            val myCmpAtk = myCur.effAtk * STAGE_MULTS[(myAtkStg + 4).coerceIn(0, 8)]
-            val oppCmpAtk = activeOppNow.effAtk * STAGE_MULTS[(oppAtkStg + 4).coerceIn(0, 8)]
+            val myCmpAtk = myCur.cmpAtk
+            val oppCmpAtk = activeOppNow.cmpAtk
             val isCmpTie = kotlin.math.abs(myCmpAtk - oppCmpAtk) <= 1e-4
             if (bothFire && isCmpTie && branchDepth == 0 && cmpOrderOverride == 0) {
                 val cmpScratch = cmpScratchTl.get() ?: IntArray(24)
@@ -880,7 +880,7 @@ object TempoTurnSimEngine {
                 else -> myCmpAtk > oppCmpAtk
             }
 
-            fun executeMyCharged(): Int {
+            fun executeMyCharged(recomputeDmg: Boolean = false, allowTurnAdvanceBranch: Boolean = true): Int {
                 val m = myReadyMove
                 val cost = myCur.cMoveCost[m]
                 when (myAct) {
@@ -891,7 +891,10 @@ object TempoTurnSimEngine {
                 didHitCharge = 1
                 chargedThrowsTotal++
 
-                val dmg = myBestDmg
+                val dmg = if (recomputeDmg) {
+                    val mEff = OverlayService.getTypeEffectivenessStatic(myCur.cMoveTypes[m], activeOppNow.types)
+                    chargedDamageScalar(myCur, activeOppNow, m, myAtkStg, oppDefStg, mEff)
+                } else myBestDmg
                 val isMoveStab = myCur.cMoveTypeMult[m] > 1.05
                 val willOppShield = shouldShieldLogisticZeroGc(dmg, activeOppHpNow, activeOppNow.maxHp, oppShields, cost, activeOppEnNow, priors, oppSuboptimalBranch, isMoveStab)
                 if (willOppShield) {
@@ -921,7 +924,7 @@ object TempoTurnSimEngine {
                             oppAtkStg = (oppAtkStg + myCur.cOppAtk[m]).coerceIn(-4, 4)
                             oppDefStg = (oppDefStg + myCur.cOppDef[m]).coerceIn(-4, 4)
                         }
-                    } else {
+                    } else if (allowTurnAdvanceBranch) {
                         scratch[0] = myHp0; scratch[1] = myHp1; scratch[2] = myHp2
                         scratch[3] = oppHp0; scratch[4] = oppHp1; scratch[5] = oppHp2
                         scratch[6] = myEn0; scratch[7] = myEn1; scratch[8] = myEn2
@@ -946,7 +949,7 @@ object TempoTurnSimEngine {
                 return -1
             }
 
-            fun executeOppCharged() {
+            fun executeOppCharged(recomputeDmg: Boolean = false, allowTurnAdvanceBranch: Boolean = true): Int {
                 val m = oppReadyMove
                 val cost = activeOppNow.cMoveCost[m]
                 when (oppAct) {
@@ -954,7 +957,10 @@ object TempoTurnSimEngine {
                     1 -> oppEn1 = max(0, oppEn1 - cost)
                     else -> oppEn2 = max(0, oppEn2 - cost)
                 }
-                val dmg = oppBestDmg
+                val dmg = if (recomputeDmg) {
+                    val oEff = OverlayService.getTypeEffectivenessStatic(activeOppNow.cMoveTypes[m], myCur.types)
+                    chargedDamageScalar(activeOppNow, myCur, m, oppAtkStg, myDefStg, oEff)
+                } else oppBestDmg
                 val willMyShield = shouldShieldLogisticZeroGc(dmg, myHpCur, myCur.maxHp, myShields, cost, myEnCur, priors, false, true)
                 if (willMyShield) {
                     myShields--
@@ -970,28 +976,59 @@ object TempoTurnSimEngine {
                         else -> myHp2 = max(0, myHp2 - dmg)
                     }
                 }
-                if (activeOppNow.cBuffChance[m] >= 0.99) {
-                    oppAtkStg = (oppAtkStg + activeOppNow.cSelfAtk[m]).coerceIn(-4, 4)
-                    oppDefStg = (oppDefStg + activeOppNow.cSelfDef[m]).coerceIn(-4, 4)
-                    myAtkStg = (myAtkStg + activeOppNow.cOppAtk[m]).coerceIn(-4, 4)
-                    myDefStg = (myDefStg + activeOppNow.cOppDef[m]).coerceIn(-4, 4)
+                val oChance = activeOppNow.cBuffChance[m]
+                if (oChance > 0.0) {
+                    if (oChance >= 0.99) {
+                        oppAtkStg = (oppAtkStg + activeOppNow.cSelfAtk[m]).coerceIn(-4, 4)
+                        oppDefStg = (oppDefStg + activeOppNow.cSelfDef[m]).coerceIn(-4, 4)
+                        myAtkStg = (myAtkStg + activeOppNow.cOppAtk[m]).coerceIn(-4, 4)
+                        myDefStg = (myDefStg + activeOppNow.cOppDef[m]).coerceIn(-4, 4)
+                    } else if (branchDepth == 0 && allowTurnAdvanceBranch) {
+                        scratch[0] = myHp0; scratch[1] = myHp1; scratch[2] = myHp2
+                        scratch[3] = oppHp0; scratch[4] = oppHp1; scratch[5] = oppHp2
+                        scratch[6] = myEn0; scratch[7] = myEn1; scratch[8] = myEn2
+                        scratch[9] = oppEn0; scratch[10] = oppEn1; scratch[11] = oppEn2
+                        scratch[12] = myAct; scratch[13] = oppAct
+                        scratch[14] = myAtkStg; scratch[15] = myDefStg
+                        scratch[16] = oppAtkStg; scratch[17] = oppDefStg
+                        scratch[18] = myShields; scratch[19] = oppShields
+                        scratch[20] = mySwapCd; scratch[21] = oppSwapCd
+                        scratch[22] = mySwappedOnce; scratch[23] = didHitCharge
+
+                        val noProc = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn + 1, 1, scratch, 0, -1, oppSuboptimalBranch, allowOppLeadBailout)
+                        scratch[16] = (oppAtkStg + activeOppNow.cSelfAtk[m]).coerceIn(-4, 4)
+                        scratch[17] = (oppDefStg + activeOppNow.cSelfDef[m]).coerceIn(-4, 4)
+                        scratch[14] = (myAtkStg + activeOppNow.cOppAtk[m]).coerceIn(-4, 4)
+                        scratch[15] = (myDefStg + activeOppNow.cOppDef[m]).coerceIn(-4, 4)
+                        val withProc = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn + 1, 1, scratch, 0, -1, oppSuboptimalBranch, allowOppLeadBailout)
+                        return (oChance * withProc.rating + (1.0 - oChance) * noProc.rating).roundToInt()
+                    }
                 }
                 oppFastCd = 1
+                return -1
             }
 
             if (bothFire) {
                 if (myWinsCmp) {
-                    val early = executeMyCharged()
+                    val early = executeMyCharged(recomputeDmg = false, allowTurnAdvanceBranch = false)
                     if (early >= 0) {
                         return finalizeTelemetry(turn, myTeam, oppTeam, myHp0, myHp1, myHp2, oppHp0, oppHp1, oppHp2, fastDmgTotal, chargedDmgTotal, chargedThrowsTotal, firstShieldStripTurn, early)
                     }
                     val remOpp = when (oppAct) { 0 -> oppHp0; 1 -> oppHp1; else -> oppHp2 }
-                    if (remOpp > 0) executeOppCharged()
+                    if (remOpp > 0) {
+                        val oppEarly = executeOppCharged(recomputeDmg = true, allowTurnAdvanceBranch = true)
+                        if (oppEarly >= 0) {
+                            return finalizeTelemetry(turn, myTeam, oppTeam, myHp0, myHp1, myHp2, oppHp0, oppHp1, oppHp2, fastDmgTotal, chargedDmgTotal, chargedThrowsTotal, firstShieldStripTurn, oppEarly)
+                        }
+                    }
                 } else {
-                    executeOppCharged()
+                    val oppEarly = executeOppCharged(recomputeDmg = false, allowTurnAdvanceBranch = false)
+                    if (oppEarly >= 0) {
+                        return finalizeTelemetry(turn, myTeam, oppTeam, myHp0, myHp1, myHp2, oppHp0, oppHp1, oppHp2, fastDmgTotal, chargedDmgTotal, chargedThrowsTotal, firstShieldStripTurn, oppEarly)
+                    }
                     val remMy = when (myAct) { 0 -> myHp0; 1 -> myHp1; else -> myHp2 }
                     if (remMy > 0) {
-                        val early = executeMyCharged()
+                        val early = executeMyCharged(recomputeDmg = true, allowTurnAdvanceBranch = true)
                         if (early >= 0) {
                             return finalizeTelemetry(turn, myTeam, oppTeam, myHp0, myHp1, myHp2, oppHp0, oppHp1, oppHp2, fastDmgTotal, chargedDmgTotal, chargedThrowsTotal, firstShieldStripTurn, early)
                         }
@@ -1005,7 +1042,10 @@ object TempoTurnSimEngine {
                 }
                 continue
             } else if (oppReadyMove >= 0) {
-                executeOppCharged()
+                val oppEarly = executeOppCharged()
+                if (oppEarly >= 0) {
+                    return finalizeTelemetry(turn, myTeam, oppTeam, myHp0, myHp1, myHp2, oppHp0, oppHp1, oppHp2, fastDmgTotal, chargedDmgTotal, chargedThrowsTotal, firstShieldStripTurn, oppEarly)
+                }
                 continue
             }
 
@@ -1957,8 +1997,8 @@ object TempoTurnSimEngine {
             }
 
             val bothFire = myReady >= 0 && oppReady >= 0
-            val myCmpAtk = myLead.effAtk * STAGE_MULTS[(myAtkStg + 4).coerceIn(0, 8)]
-            val oppCmpAtk = oppLead.effAtk * STAGE_MULTS[(oppAtkStg + 4).coerceIn(0, 8)]
+            val myCmpAtk = myLead.cmpAtk
+            val oppCmpAtk = oppLead.cmpAtk
             val isCmpTie = kotlin.math.abs(myCmpAtk - oppCmpAtk) <= 1e-4
             if (bothFire && isCmpTie && branchDepth == 0 && cmpOrderOverride == 0) {
                 cmpScratch[0] = myHp; cmpScratch[1] = oppHp
@@ -1977,17 +2017,21 @@ object TempoTurnSimEngine {
                 else -> myCmpAtk > oppCmpAtk
             }
 
-            fun execMy(): Int {
+            fun execMy(recomputeDmg: Boolean = false, allowTurnAdvanceBranch: Boolean = true): Int {
                 val m = myReady
                 val cost = myLead.cMoveCost[m]
                 myEn = max(0, myEn - cost)
+                val effDmg = if (recomputeDmg) {
+                    val mEff = OverlayService.getTypeEffectivenessStatic(myLead.cMoveTypes[m], oppLead.types)
+                    chargedDamageScalar(myLead, oppLead, m, myAtkStg, oppDefStg, mEff)
+                } else myDmg
                 val isMoveStab = myLead.cMoveTypeMult[m] > 1.05
-                val willShield = shouldShieldLogisticZeroGc(myDmg, oppHp, oppLead.maxHp, oppSh, cost, oppEn, priors, false, isMoveStab)
+                val willShield = shouldShieldLogisticZeroGc(effDmg, oppHp, oppLead.maxHp, oppSh, cost, oppEn, priors, false, isMoveStab)
                 if (willShield) {
                     oppSh--
                     oppHp = max(0, oppHp - 1)
                 } else {
-                    oppHp = max(0, oppHp - myDmg)
+                    oppHp = max(0, oppHp - effDmg)
                 }
                 val bChance = myLead.cBuffChance[m]
                 if (bChance > 0.0) {
@@ -1996,7 +2040,7 @@ object TempoTurnSimEngine {
                         myDefStg = (myDefStg + myLead.cSelfDef[m]).coerceIn(-4, 4)
                         oppAtkStg = (oppAtkStg + myLead.cOppAtk[m]).coerceIn(-4, 4)
                         oppDefStg = (oppDefStg + myLead.cOppDef[m]).coerceIn(-4, 4)
-                    } else if (branchDepth == 0) {
+                    } else if (branchDepth == 0 && allowTurnAdvanceBranch) {
                         scratch[0] = myHp; scratch[1] = oppHp
                         scratch[2] = myEn; scratch[3] = oppEn
                         scratch[4] = myAtkStg; scratch[5] = myDefStg
@@ -2015,35 +2059,60 @@ object TempoTurnSimEngine {
                 return -1
             }
 
-            fun execOpp() {
+            fun execOpp(recomputeDmg: Boolean = false, allowTurnAdvanceBranch: Boolean = true): Int {
                 val m = oppReady
                 val cost = oppLead.cMoveCost[m]
                 oppEn = max(0, oppEn - cost)
-                val willShield = shouldShieldLogisticZeroGc(oppDmg, myHp, myLead.maxHp, mySh, cost, myEn, priors, false, true)
+                val effDmg = if (recomputeDmg) {
+                    val oEff = OverlayService.getTypeEffectivenessStatic(oppLead.cMoveTypes[m], myLead.types)
+                    chargedDamageScalar(oppLead, myLead, m, oppAtkStg, myDefStg, oEff)
+                } else oppDmg
+                val willShield = shouldShieldLogisticZeroGc(effDmg, myHp, myLead.maxHp, mySh, cost, myEn, priors, false, true)
                 if (willShield) {
                     mySh--
                     myHp = max(0, myHp - 1)
                 } else {
-                    myHp = max(0, myHp - oppDmg)
+                    myHp = max(0, myHp - effDmg)
                 }
-                if (oppLead.cBuffChance[m] >= 0.99) {
-                    oppAtkStg = (oppAtkStg + oppLead.cSelfAtk[m]).coerceIn(-4, 4)
-                    oppDefStg = (oppDefStg + oppLead.cSelfDef[m]).coerceIn(-4, 4)
-                    myAtkStg = (myAtkStg + oppLead.cOppAtk[m]).coerceIn(-4, 4)
-                    myDefStg = (myDefStg + oppLead.cOppDef[m]).coerceIn(-4, 4)
+                val oChance = oppLead.cBuffChance[m]
+                if (oChance > 0.0) {
+                    if (oChance >= 0.99) {
+                        oppAtkStg = (oppAtkStg + oppLead.cSelfAtk[m]).coerceIn(-4, 4)
+                        oppDefStg = (oppDefStg + oppLead.cSelfDef[m]).coerceIn(-4, 4)
+                        myAtkStg = (myAtkStg + oppLead.cOppAtk[m]).coerceIn(-4, 4)
+                        myDefStg = (myDefStg + oppLead.cOppDef[m]).coerceIn(-4, 4)
+                    } else if (branchDepth == 0 && allowTurnAdvanceBranch) {
+                        scratch[0] = myHp; scratch[1] = oppHp
+                        scratch[2] = myEn; scratch[3] = oppEn
+                        scratch[4] = myAtkStg; scratch[5] = myDefStg
+                        scratch[6] = oppAtkStg; scratch[7] = oppDefStg
+                        scratch[8] = mySh; scratch[9] = oppSh
+                        val noProc = rollout1v1LeadZeroGc(myLead, oppLead, shields, priors, turn + 1, 1, scratch, 0)
+                        scratch[6] = (oppAtkStg + oppLead.cSelfAtk[m]).coerceIn(-4, 4)
+                        scratch[7] = (oppDefStg + oppLead.cSelfDef[m]).coerceIn(-4, 4)
+                        scratch[4] = (myAtkStg + oppLead.cOppAtk[m]).coerceIn(-4, 4)
+                        scratch[5] = (myDefStg + oppLead.cOppDef[m]).coerceIn(-4, 4)
+                        val withProc = rollout1v1LeadZeroGc(myLead, oppLead, shields, priors, turn + 1, 1, scratch, 0)
+                        return (oChance * withProc + (1.0 - oChance) * noProc).roundToInt()
+                    }
                 }
                 oppFastCd = 1
+                return -1
             }
 
             if (bothFire) {
                 if (myWinsCmp) {
-                    val early = execMy()
+                    val early = execMy(recomputeDmg = false, allowTurnAdvanceBranch = false)
                     if (early >= 0) return early
-                    if (oppHp > 0) execOpp()
+                    if (oppHp > 0) {
+                        val oppEarly = execOpp(recomputeDmg = true, allowTurnAdvanceBranch = true)
+                        if (oppEarly >= 0) return oppEarly
+                    }
                 } else {
-                    execOpp()
+                    val oppEarly = execOpp(recomputeDmg = false, allowTurnAdvanceBranch = false)
+                    if (oppEarly >= 0) return oppEarly
                     if (myHp > 0) {
-                        val early = execMy()
+                        val early = execMy(recomputeDmg = true, allowTurnAdvanceBranch = true)
                         if (early >= 0) return early
                     }
                 }
@@ -2053,7 +2122,8 @@ object TempoTurnSimEngine {
                 if (early >= 0) return early
                 continue
             } else if (oppReady >= 0) {
-                execOpp()
+                val oppEarly = execOpp()
+                if (oppEarly >= 0) return oppEarly
                 continue
             }
 
@@ -2536,8 +2606,8 @@ object TempoTurnSimEngine {
             }
 
             val bothFire = myReadyMove >= 0 && oppReadyMove >= 0
-            val myCmpAtk = myCur.effAtk * STAGE_MULTS[(myAtkStg + 4).coerceIn(0, 8)]
-            val oppCmpAtk = oppCur.effAtk * STAGE_MULTS[(oppAtkStg + 4).coerceIn(0, 8)]
+            val myCmpAtk = myCur.cmpAtk
+            val oppCmpAtk = oppCur.cmpAtk
             val isCmpTie = bothFire && kotlin.math.abs(myCmpAtk - oppCmpAtk) <= 0.15
 
             if (!captureTrace && branchDepth == 0 && isCmpTie && cmpOrderOverride == 0) {
@@ -2559,7 +2629,7 @@ object TempoTurnSimEngine {
 
             val myWinsCmp = if (cmpOrderOverride > 0) true else if (cmpOrderOverride < 0) false else if (isCmpTie) true else myCmpAtk > oppCmpAtk
 
-            fun executeMyCharged(): MidBattleFullRolloutResult? {
+            fun executeMyCharged(recomputeDmg: Boolean = false, allowTurnAdvanceBranch: Boolean = true): MidBattleFullRolloutResult? {
                 val m = myReadyMove
                 val cost = myCur.cMoveCost[m]
                 when (myAct) {
@@ -2568,7 +2638,10 @@ object TempoTurnSimEngine {
                     else -> myEn2 = max(0, myEn2 - cost)
                 }
                 chargedThrowsTotal++
-                val dmg = myChoice.second
+                val dmg = if (recomputeDmg) {
+                    val mEff = OverlayService.getTypeEffectivenessStatic(myCur.cMoveTypes[m], oppCur.types)
+                    chargedDamageScalar(myCur, oppCur, m, myAtkStg, oppDefStg, mEff)
+                } else myChoice.second
                 val curOppHp = getOppHp(oppAct)
                 val curOppEn = getOppEn(oppAct)
                 val isMoveStab = myCur.cMoveTypeMult[m] > 1.05
@@ -2656,7 +2729,7 @@ object TempoTurnSimEngine {
                         myDefStg = (myDefStg + myCur.cSelfDef[m]).coerceIn(-4, 4)
                         oppAtkStg = (oppAtkStg + myCur.cOppAtk[m]).coerceIn(-4, 4)
                         oppDefStg = (oppDefStg + myCur.cOppDef[m]).coerceIn(-4, 4)
-                    } else if (!captureTrace && branchDepth == 0) {
+                    } else if (!captureTrace && branchDepth == 0 && allowTurnAdvanceBranch) {
                         midScratch[0] = myHp0; midScratch[1] = myHp1; midScratch[2] = myHp2
                         midScratch[3] = oppHp0; midScratch[4] = oppHp1; midScratch[5] = oppHp2
                         midScratch[6] = myEn0; midScratch[7] = myEn1; midScratch[8] = myEn2
@@ -2681,7 +2754,7 @@ object TempoTurnSimEngine {
                 return null
             }
 
-            fun executeOppCharged() {
+            fun executeOppCharged(recomputeDmg: Boolean = false, allowTurnAdvanceBranch: Boolean = true): MidBattleFullRolloutResult? {
                 val m = oppReadyMove
                 val cost = oppCur.cMoveCost[m]
                 when (oppAct) {
@@ -2690,7 +2763,10 @@ object TempoTurnSimEngine {
                     else -> oppEn2 = max(0, oppEn2 - cost)
                 }
                 chargedThrowsTotal++
-                val dmg = oppChoice.second
+                val dmg = if (recomputeDmg) {
+                    val oEff = OverlayService.getTypeEffectivenessStatic(oppCur.cMoveTypes[m], myCur.types)
+                    chargedDamageScalar(oppCur, myCur, m, oppAtkStg, myDefStg, oEff)
+                } else oppChoice.second
                 val curMyHp = getMyHp(myAct)
                 val curMyEn = getMyEn(myAct)
                 val willMyShield = shouldShieldStrictMinimaxZeroGc(dmg, curMyHp, myCur.maxHp, myShields, curMyEn, myCur, getOppEn(oppAct) + cost)
@@ -2766,27 +2842,50 @@ object TempoTurnSimEngine {
                         )
                     }
                 }
-                if (oppCur.cBuffChance[m] >= 0.99) {
-                    oppAtkStg = (oppAtkStg + oppCur.cSelfAtk[m]).coerceIn(-4, 4)
-                    oppDefStg = (oppDefStg + oppCur.cSelfDef[m]).coerceIn(-4, 4)
-                    myAtkStg = (myAtkStg + oppCur.cOppAtk[m]).coerceIn(-4, 4)
-                    myDefStg = (myDefStg + oppCur.cOppDef[m]).coerceIn(-4, 4)
+                val oChance = oppCur.cBuffChance[m]
+                if (oChance > 0.0) {
+                    if (oChance >= 0.99) {
+                        oppAtkStg = (oppAtkStg + oppCur.cSelfAtk[m]).coerceIn(-4, 4)
+                        oppDefStg = (oppDefStg + oppCur.cSelfDef[m]).coerceIn(-4, 4)
+                        myAtkStg = (myAtkStg + oppCur.cOppAtk[m]).coerceIn(-4, 4)
+                        myDefStg = (myDefStg + oppCur.cOppDef[m]).coerceIn(-4, 4)
+                    } else if (!captureTrace && branchDepth == 0 && allowTurnAdvanceBranch) {
+                        midScratch[0] = myHp0; midScratch[1] = myHp1; midScratch[2] = myHp2
+                        midScratch[3] = oppHp0; midScratch[4] = oppHp1; midScratch[5] = oppHp2
+                        midScratch[6] = myEn0; midScratch[7] = myEn1; midScratch[8] = myEn2
+                        midScratch[9] = oppEn0; midScratch[10] = oppEn1; midScratch[11] = oppEn2
+                        midScratch[12] = myAct; midScratch[13] = oppAct
+                        midScratch[14] = myAtkStg; midScratch[15] = myDefStg
+                        midScratch[16] = oppAtkStg; midScratch[17] = oppDefStg
+                        midScratch[18] = myShields; midScratch[19] = oppShields
+                        midScratch[20] = mySwapCd; midScratch[21] = oppSwapCd
+                        midScratch[22] = myFastCd; midScratch[23] = 1
+                        val noProc = rollout3v3FromStateZeroGc(myTeam, oppTeam, state, defenseMode, priors, false, baseStartSec + turn * 0.5, 1, 0, midScratch)
+                        midScratch[16] = (oppAtkStg + oppCur.cSelfAtk[m]).coerceIn(-4, 4)
+                        midScratch[17] = (oppDefStg + oppCur.cSelfDef[m]).coerceIn(-4, 4)
+                        midScratch[14] = (myAtkStg + oppCur.cOppAtk[m]).coerceIn(-4, 4)
+                        midScratch[15] = (myDefStg + oppCur.cOppDef[m]).coerceIn(-4, 4)
+                        val withProc = rollout3v3FromStateZeroGc(myTeam, oppTeam, state, defenseMode, priors, false, baseStartSec + turn * 0.5, 1, 0, midScratch)
+                        val avgP = ((oChance * withProc.terminalWinProb + (1.0 - oChance) * noProc.terminalWinProb) * 10000.0).roundToInt() / 10000.0
+                        return noProc.copy(terminalWinProb = avgP)
+                    }
                 }
                 oppFastCd = 1
+                return null
             }
 
             if (bothFire) {
                 if (myWinsCmp) {
-                    executeMyCharged()?.let { return it }
-                    if (getOppHp(oppAct) > 0) executeOppCharged()
+                    executeMyCharged(recomputeDmg = false, allowTurnAdvanceBranch = false)?.let { return it }
+                    if (getOppHp(oppAct) > 0) executeOppCharged(recomputeDmg = true, allowTurnAdvanceBranch = true)?.let { return it }
                 } else {
-                    executeOppCharged()
-                    if (getMyHp(myAct) > 0) executeMyCharged()?.let { return it }
+                    executeOppCharged(recomputeDmg = false, allowTurnAdvanceBranch = false)?.let { return it }
+                    if (getMyHp(myAct) > 0) executeMyCharged(recomputeDmg = true, allowTurnAdvanceBranch = true)?.let { return it }
                 }
             } else if (myReadyMove >= 0) {
                 executeMyCharged()?.let { return it }
             } else if (oppReadyMove >= 0) {
-                executeOppCharged()
+                executeOppCharged()?.let { return it }
             } else {
                 if (myFastCd == 0) {
                     val eff = OverlayService.getTypeEffectivenessStatic(myCur.fastType, oppCur.types)

@@ -82,7 +82,7 @@
                 android:id="@+id/tv_app_main_subtitle"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Real-Time PvP Floating Overlay • v7.20"
+                android:text="Real-Time PvP Floating Overlay"
                 android:textSize="11sp"
                 android:textColor="#94a3b8"
                 android:layout_marginTop="1dp" />
@@ -1494,6 +1494,17 @@
                                 android:layout_marginStart="6dp" />
                         </LinearLayout>
 
+                        <CheckBox
+                            android:id="@+id/check_antimeta_raid_hundo_mega_iv"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:layout_marginBottom="4dp"
+                            android:text="💎 Use 15/15/15 Raid Hundo IVs for Mega Evolutions"
+                            android:textColor="#e2e8f0"
+                            android:textSize="11sp"
+                            android:buttonTint="#38bdf8" />
+
                         <Button
                             android:id="@+id/btn_generate_antimeta_teams"
                             android:layout_width="match_parent"
@@ -1751,7 +1762,7 @@
                             android:layout_marginTop="2dp"
                             android:maxLines="2"
                             android:ellipsize="end"
-                            android:text="Trainer ID • Standard GBL • Duel Scope Slate"
+                            android:text="Trainer ID • Standard GBL • Duel Scope Midnight Black"
                             android:textColor="#94a3b8"
                             android:textSize="10sp" />
                     </LinearLayout>
@@ -4067,35 +4078,6 @@
                             android:textStyle="bold"
                             android:backgroundTint="#d97706"
                             android:textColor="#ffffff" />
-
-                        <EditText
-                            android:id="@+id/edit_sync_github_token"
-                            android:layout_width="match_parent"
-                            android:layout_height="38dp"
-                            android:layout_marginTop="6dp"
-                            android:background="#1e293b"
-                            android:paddingHorizontal="8dp"
-                            android:hint="Legacy Sync Token (Retired)"
-                            android:textColor="#f8fafc"
-                            android:textColorHint="#64748b"
-                            android:textSize="11sp"
-                            android:inputType="textPassword"
-                            android:singleLine="true"
-                            android:visibility="gone" />
-
-                        <EditText
-                            android:id="@+id/edit_sync_gist_id"
-                            android:layout_width="match_parent"
-                            android:layout_height="36dp"
-                            android:layout_marginTop="4dp"
-                            android:background="#1e293b"
-                            android:paddingHorizontal="8dp"
-                            android:hint="Legacy Vault ID (Retired)"
-                            android:textColor="#f8fafc"
-                            android:textColorHint="#64748b"
-                            android:textSize="11sp"
-                            android:singleLine="true"
-                            android:visibility="gone" />
 
                         <LinearLayout
                             android:layout_width="match_parent"
@@ -7210,6 +7192,19 @@
                                 android:layout_marginEnd="4dp" />
 
                             <Button
+                                android:id="@+id/btn_gbl_log_import_file"
+                                android:layout_width="0dp"
+                                android:layout_height="30dp"
+                                android:layout_weight="1"
+                                android:minWidth="0dp"
+                                android:paddingHorizontal="4dp"
+                                android:text="Import File"
+                                android:textSize="9.5sp"
+                                android:backgroundTint="#0f766e"
+                                android:textColor="#ccfbf1"
+                                android:layout_marginEnd="4dp" />
+
+                            <Button
                                 android:id="@+id/btn_gbl_log_disconnect"
                                 android:layout_width="0dp"
                                 android:layout_height="30dp"
@@ -7785,7 +7780,7 @@
                     android:lineSpacingExtra="2dp"
                     android:textColor="#e2e8f0"
                     android:textSize="11sp"
-                    android:text="• 2-Device GitHub Cloud Delta Sync: Sign in once per phone under ⚙️ Settings → Multi-Device Cloud Sync. Your Team Presets and Battle Logs automatically reconcile across devices on app open and after every logged battle.\n• Trash Bin &amp; Instant Undo: Deleted teams or battles move to the 🗑️ Trash Bin with an instant '↩ UNDO' toast so nothing is ever lost by accident.\n• Tasker Automation Hooks: Control the overlay from Tasker without switching apps using com.gbl.overlay.ACTION_START_OVERLAY, com.gbl.overlay.ACTION_STOP_OVERLAY, or open straight to 📜 Battle Log with com.gbl.overlay.ACTION_OPEN_BATTLE_LOG (1-tap copy buttons available in ⚙️ Settings)." />
+                    android:text="• Cloudflare D1 Multi-Device Vault Sync: Enter your Trainer ID &amp; Vault Password once under ⚙️ Settings → Multi-Device Cloud Sync. Your Team Presets, Built Roster, and Battle Logs automatically reconcile across devices and Web Companion.\n• Trash Bin &amp; Instant Undo: Deleted teams or battles move to the 🗑️ Trash Bin with an instant '↩ UNDO' toast so nothing is ever lost by accident.\n• Tasker Automation Hooks: Control the overlay from Tasker without switching apps using com.gbl.overlay.ACTION_START_OVERLAY, com.gbl.overlay.ACTION_STOP_OVERLAY, or open straight to 📜 Battle Log with com.gbl.overlay.ACTION_OPEN_BATTLE_LOG (1-tap copy buttons available in ⚙️ Settings)." />
             </LinearLayout>
         </LinearLayout>
     </ScrollView>

@@ -84,3 +84,18 @@ CREATE TABLE IF NOT EXISTS built_pokemon (
 
 CREATE INDEX IF NOT EXISTS idx_built_pokemon_user_sync
   ON built_pokemon (screen_name, server_updated_ms);
+
+CREATE TABLE IF NOT EXISTS show6_rosters (
+  screen_name TEXT NOT NULL COLLATE NOCASE,
+  roster_key TEXT NOT NULL,
+  side TEXT NOT NULL DEFAULT 'my',
+  roster_id TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  server_updated_ms INTEGER NOT NULL,
+  deleted INTEGER NOT NULL DEFAULT 0,
+  payload_json TEXT NOT NULL,
+  PRIMARY KEY (screen_name, roster_key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_show6_rosters_user_sync
+  ON show6_rosters (screen_name, server_updated_ms);

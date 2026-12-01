@@ -34,7 +34,7 @@ class TempoGoldenParityTest {
             val level = obj.get("plusMoveLevel").asInt
             val expected = obj.get("expectedPower").asDouble
             val got = OverlayService.resolveEffectiveChargedMovePowerStatic(rawPower, moveName, level)
-            assertEquals("Move+ power mismatch for $moveName Lv$level", expected, got, 0.6)
+            assertEquals("Move+ power mismatch for $moveName Lv$level", expected, got, 0.001)
         }
     }
 
@@ -1131,5 +1131,119 @@ class TempoGoldenParityTest {
         )
         assertTrue("Owned Only must include matching built entries", ownedComp.options.isNotEmpty())
         assertTrue(ownedComp.options.all { it.isOwned && it.addedMember.name in ownedSpecies })
+    }
+
+    @Test
+    fun testPhase4ParityVectors() {
+        val root = loadGoldenVectorsJson()
+        val p4 = root.getAsJsonObject("phase4ParityCases")
+        val mmVec = root.getAsJsonObject("microMetaParity")
+        val sStart = mmVec.get("seasonStartMs").asLong
+        val sEnd = mmVec.get("seasonEndMs").asLong
+        val midNow = mmVec.get("midSeasonNowMs").asLong
+        val sBounds = MicroMetaCompleterEngine.MicroMetaSeasonBounds(sStart, sEnd)
+
+        // 27. Hybrid Forms (Morpeko, Aegislash, Cramorant, Mimikyu) + Shielded Debuffs + SequenceEval
+        for (el in p4.getAsJsonArray("sequenceAndHybridPairs")) {
+            val obj = el.asJsonObject
+            val myName = obj.get("myName").asString
+            val oppName = obj.get("oppName").asString
+            val league = obj.get("league").asString
+            val label = obj.get("label").asString
+            val r0 = OverlayService.calculateMatchupRatingStatic(myName, oppName, 0, 0, league)
+            val r1 = OverlayService.calculateMatchupRatingStatic(myName, oppName, 1, 1, league)
+            val r2 = OverlayService.calculateMatchupRatingStatic(myName, oppName, 2, 2, league)
+            assertTrue("BR out of bounds for $label: $r0/$r1/$r2", r0 in 100..1000 && r1 in 100..1000 && r2 in 100..1000)
+
+            val myC = TempoTurnSimEngine.packCombatantForLeague(
+                OverlayService.TeamMember(myName, 1500, "", "", "", null), league
+            )
+            val opC = TempoTurnSimEngine.packCombatantForLeague(
+                OverlayService.TeamMember(oppName, 1500, "", "", "", null), league
+            )
+            val ro = TempoTurnSimEngine.rollout3v3ZeroGc(arrayOf(myC, myC, myC), arrayOf(opC, opC, opC), "ABC", 1)
+            assertTrue("Rollout rating out of bounds for $label: ${ro.rating}", ro.rating in 1..1000)
+        }
+
+        // 28. Un-shadowed cmpAtk + Show-6 3-Branch Symmetry
+        val sCmp = p4.getAsJsonObject("shadowCmpPair")
+        val cmpLeague = sCmp.get("league").asString
+        val ivs = sCmp.get("ivs").asString
+        val shC = TempoTurnSimEngine.packCombatantForLeague(
+            OverlayService.TeamMember(sCmp.get("shadowName").asString, 1500, "Shadow Claw", "Hydro Cannon", "Ice Beam", ivs),
+            cmpLeague
+        )
+        val nmC = TempoTurnSimEngine.packCombatantForLeague(
+            OverlayService.TeamMember(sCmp.get("normalName").asString, 1500, "Shadow Claw", "Hydro Cannon", "Ice Beam", ivs),
+            cmpLeague
+        )
+        assertEquals(shC.cmpAtk, nmC.cmpAtk, 1e-4)
+        assertTrue(shC.effAtk > nmC.effAtk * 1.15)
+
+        val s6 = p4.getAsJsonObject("show6SymmetryCase")
+        val rosterA = s6.getAsJsonArray("rosterA").map { it.asString }
+        val show6Res = OverlayService.evaluateShow6Pick3MatchupStatic(s6.get("league").asString, rosterA, rosterA)
+        assertTrue(show6Res.top3AbcTeams.isNotEmpty())
+        assertTrue(kotlin.math.abs(show6Res.top3AbcTeams[0].viabilityWeightedBr - 500) <= 120)
+
+        // 29. Nemesis bmfScore Scaling Parity (0.36 vs 360.0)
+        val nemCase = p4.getAsJsonObject("nemesisBmfScaleCase")
+        val nemLeague = nemCase.get("league").asString
+        val nemSp = nemCase.get("targetSpecies").asString
+        val teamSp = mmVec.getAsJsonArray("teamSpecies").map { it.asString }
+        fun mkNemLogs(bmfVal: Double) = (0..2).map { i ->
+            MicroMetaCompleterEngine.MicroMetaBattleLogInput(
+                id = "nem-$i",
+                timestampMs = midNow - i * 600_000L,
+                league = nemLeague,
+                result = "LOSS",
+                leadMatchup = "NEGATIVE",
+                opponents = listOf(nemSp, "Azumarill", "Clodsire"),
+                userPokemon = teamSp,
+                bmfScore = bmfVal
+            )
+        }
+        val nemUnit = MicroMetaCompleterEngine.detectSeasonNemesisProfile(
+            league = nemLeague,
+            seasonBounds = sBounds,
+            battleLogs = mkNemLogs(nemCase.get("bmfUnit").asDouble),
+            nowMs = midNow
+        )
+        val nemMilli = MicroMetaCompleterEngine.detectSeasonNemesisProfile(
+            league = nemLeague,
+            seasonBounds = sBounds,
+            battleLogs = mkNemLogs(nemCase.get("bmfMilli").asDouble),
+            nowMs = midNow
+        )
+        assertTrue(nemUnit.topNemesisThreats.isNotEmpty() && nemMilli.topNemesisThreats.isNotEmpty())
+        assertEquals(nemUnit.topNemesisThreats[0].severityScore, nemMilli.topNemesisThreats[0].severityScore, 1e-6)
+        assertEquals(nemUnit.topNemesisThreats[0].meanBmf, nemMilli.topNemesisThreats[0].meanBmf)
+
+        // 30. Team Digest Whitespace & Case Normalization Parity
+        val tdNorm = p4.getAsJsonObject("teamDigestNormalization")
+        val slotsRec = teamSp.map { nm ->
+            OverlayService.Companion.SyncTeamSlot(nm, 1500, "Bubble", "Play Rough", "Hydro Pump", "0/15/15")
+        }
+        val recRaw = OverlayService.Companion.SyncTeamPresetRecord(
+            id = tdNorm.get("id").asString,
+            name = tdNorm.get("name").asString,
+            league = tdNorm.get("league").asString,
+            pokemon = slotsRec,
+            archetype = tdNorm.get("archetypeRaw").asString,
+            customCoachingAdvice = tdNorm.get("adviceRaw").asString
+        )
+        val recNorm = recRaw.copy(
+            name = tdNorm.get("name").asString.trim(),
+            archetype = tdNorm.get("archetypeNorm").asString,
+            customCoachingAdvice = tdNorm.get("adviceNorm").asString
+        )
+        assertEquals(
+            TeamSyncReconciler.computeCanonicalTeamContentSig(recRaw),
+            TeamSyncReconciler.computeCanonicalTeamContentSig(recNorm)
+        )
+        assertEquals(
+            TeamSyncReconciler.computeVaultTeamsDigest(listOf(recRaw)),
+            TeamSyncReconciler.computeVaultTeamsDigest(listOf(recNorm))
+        )
     }
 }

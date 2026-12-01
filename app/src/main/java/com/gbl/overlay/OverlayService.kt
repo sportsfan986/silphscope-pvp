@@ -93,8 +93,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "10.20"
-        const val APP_VERSION_CODE = 2020
+        const val APP_VERSION = "10.30"
+        const val APP_VERSION_CODE = 2030
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -744,56 +744,11 @@ class OverlayService : LifecycleService() {
             "black", "white"
         )
 
-        fun stripMegaOrPrimalToBaseNameStatic(name: String): String {
-            var s = name.trim()
-            if (s.isEmpty()) return ""
-            s = s.replace(Regex("\\s*\\((?:Mega(?:\\s+[XY])?|Primal)\\)\\s*$", RegexOption.IGNORE_CASE), "").trim()
-            s = s.replace(Regex("^Mega\\s+(.+?)\\s+([XY])$", RegexOption.IGNORE_CASE), "$1").trim()
-            s = s.replace(Regex("^(?:Mega|Primal)\\s+", RegexOption.IGNORE_CASE), "").trim()
-            return s
-        }
+        fun stripMegaOrPrimalToBaseNameStatic(name: String): String =
+            PokemonSpeciesUtils.stripMegaOrPrimalToBaseName(name)
 
-        fun canonicalizeMegaFormDisplayNameStatic(rawName: String): String {
-            val s = rawName.trim()
-            if (s.isEmpty()) return ""
-            val pMatch = Regex("^(.+?)\\s*\\((Primal|Mega(?:\\s+[XY])?)\\)$", RegexOption.IGNORE_CASE).matchEntire(s)
-            if (pMatch != null) {
-                val base = pMatch.groupValues[1].trim()
-                val formTok = pMatch.groupValues[2].trim().lowercase()
-                val canonForm = when {
-                    formTok == "primal" -> "Primal"
-                    formTok.endsWith("x") -> "Mega X"
-                    formTok.endsWith("y") -> "Mega Y"
-                    else -> "Mega"
-                }
-                return "$base ($canonForm)"
-            }
-            val megaPrefixXY = Regex("^Mega\\s+(.+?)\\s+([XY])$", RegexOption.IGNORE_CASE).matchEntire(s)
-            if (megaPrefixXY != null) {
-                return "${megaPrefixXY.groupValues[1].trim()} (Mega ${megaPrefixXY.groupValues[2].uppercase()})"
-            }
-            val megaPrefix = Regex("^Mega\\s+(.+)$", RegexOption.IGNORE_CASE).matchEntire(s)
-            if (megaPrefix != null) {
-                return "${megaPrefix.groupValues[1].trim()} (Mega)"
-            }
-            val megaSuffixXY = Regex("^(.+?)\\s+Mega\\s+([XY])$", RegexOption.IGNORE_CASE).matchEntire(s)
-            if (megaSuffixXY != null) {
-                return "${megaSuffixXY.groupValues[1].trim()} (Mega ${megaSuffixXY.groupValues[2].uppercase()})"
-            }
-            val megaSuffix = Regex("^(.+?)\\s+Mega$", RegexOption.IGNORE_CASE).matchEntire(s)
-            if (megaSuffix != null) {
-                return "${megaSuffix.groupValues[1].trim()} (Mega)"
-            }
-            val primalPrefix = Regex("^Primal\\s+(.+)$", RegexOption.IGNORE_CASE).matchEntire(s)
-            if (primalPrefix != null) {
-                return "${primalPrefix.groupValues[1].trim()} (Primal)"
-            }
-            val primalSuffix = Regex("^(.+?)\\s+Primal$", RegexOption.IGNORE_CASE).matchEntire(s)
-            if (primalSuffix != null) {
-                return "${primalSuffix.groupValues[1].trim()} (Primal)"
-            }
-            return s
-        }
+        fun canonicalizeMegaFormDisplayNameStatic(rawName: String): String =
+            PokemonSpeciesUtils.canonicalizeMegaFormDisplayName(rawName)
 
         fun formatShortMegaVariantChipLabelStatic(megaFormName: String): String {
             val u = megaFormName.trim().uppercase()
@@ -2497,6 +2452,7 @@ class OverlayService : LifecycleService() {
         const val PREFS_KEY_SHOW6_DELETED_BATTLES_TRASH = "gbl_show6_deleted_battles_trash_v1"
         const val PREFS_KEY_SHOW6_DELETED_TEAMS_TRASH = "gbl_show6_deleted_teams_trash_v1"
         const val PREFS_KEY_SHOW6_DELETED_ROSTERS_TRASH = "gbl_show6_deleted_rosters_trash_v1"
+        const val PREFS_KEY_DELETED_SHOW6_ROSTER_KEYS = "gbl_deleted_show6_roster_keys_v1"
         const val PREFS_KEY_BF_USAGE_SHEET_URL = "gbl_bf_usage_sheet_url_v1"
         const val PREFS_KEY_BF_CORES_SHEET_URL = "gbl_bf_cores_sheet_url_v1"
         const val PREFS_KEY_BF_USAGE_JSON = "gbl_bf_usage_json_v2"
@@ -3003,7 +2959,10 @@ class OverlayService : LifecycleService() {
             val oppObservedMoves: List<OpponentObservedMoves>? = null,
             val gblSetSlotIndex: Int? = null,
             val gblSetGroupKey: String? = null,
-            val coachAudit: BattleCoachAuditSummary? = null
+            val coachAudit: BattleCoachAuditSummary? = null,
+            val combatMode: String = "gbl",
+            val issueFlagged: Boolean? = null,
+            val issueNote: String? = null
         )
 
 
@@ -3055,6 +3014,18 @@ class OverlayService : LifecycleService() {
             val forkedFromPresetId: String? = null
         )
 
+        data class SyncShow6RosterRecord(
+            val rosterKey: String = "",
+            val side: String = "my",
+            val id: String = "",
+            val name: String = "",
+            val league: String = "GREAT LEAGUE",
+            val pokemon: List<String> = emptyList(),
+            val slots: List<PokemonSlot>? = null,
+            val updatedAt: Long = System.currentTimeMillis(),
+            val notes: String? = null
+        )
+
         data class SyncVaultPayload(
             val schemaVersion: Int = 3,
             val updatedAt: Long = System.currentTimeMillis(),
@@ -3064,6 +3035,8 @@ class OverlayService : LifecycleService() {
             val deletedTeamIds: List<String> = emptyList(),
             val builtPokemon: List<BuiltPokemonEntry>? = null,
             val deletedBuiltPokemonIds: List<String>? = null,
+            val show6Rosters: List<SyncShow6RosterRecord>? = null,
+            val deletedShow6RosterKeys: List<String>? = null,
             val userSettings: Map<String, String> = emptyMap(),
             val settingsUpdatedAt: Long = 0L,
             val externalMetaSnapshots: Map<String, GoBattleLogMetaSnapshot>? = null,
@@ -3072,15 +3045,6 @@ class OverlayService : LifecycleService() {
 
 
         const val PREFS_KEY_SYNC_GITHUB_USERNAME = "gbl_sync_github_username"
-        const val GITHUB_OAUTH_CLIENT_ID = "178c6fc778ccc68e1d6a"
-
-        data class GitHubDeviceCodeResponse(
-            val deviceCode: String,
-            val userCode: String,
-            val verificationUri: String,
-            val expiresIn: Int,
-            val interval: Int
-        )
 
 
         // =========================================================================
@@ -4336,7 +4300,8 @@ class OverlayService : LifecycleService() {
             val league: String = "GREAT LEAGUE",
             val pokemon: List<String> = emptyList(),
             val slots: List<PokemonSlot>? = null,
-            val updatedAt: Long = System.currentTimeMillis()
+            val updatedAt: Long = System.currentTimeMillis(),
+            val notes: String? = null
         )
 
         data class Show6Pick3LineupRec(
@@ -5268,8 +5233,6 @@ class OverlayService : LifecycleService() {
     internal val lastMyHeadersRectPx = Rect(0, 0, 0, 0)
     internal var statusToastView: TextView? = null
     internal var statusToastParams: WindowManager.LayoutParams? = null
-    internal var shieldDecisionOverlayView: LinearLayout? = null
-    internal var shieldDecisionOverlayParams: WindowManager.LayoutParams? = null
     internal var shieldDecisionOverlayShownAtMs: Long = 0L
     internal var isShieldDecisionOverlayVisible: Boolean = false
     internal val mainToastHandler = Handler(Looper.getMainLooper())
@@ -9380,22 +9343,15 @@ class OverlayService : LifecycleService() {
         shieldDecisionOverlayShownAtMs = 0L
         shieldHexagonSeenDuringPrompt = false
         mainToastHandler.removeCallbacks(hideShieldDecisionOverlayRunnable)
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            try {
-                shieldDecisionOverlayView?.visibility = View.GONE
-            } catch (_: Exception) {}
+        val refreshBlock = {
             if (wasVisible) {
                 recalculateAndPushBattleData()
             }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            refreshBlock()
         } else {
-            mainToastHandler.post {
-                try {
-                    shieldDecisionOverlayView?.visibility = View.GONE
-                } catch (_: Exception) {}
-                if (wasVisible) {
-                    recalculateAndPushBattleData()
-                }
-            }
+            mainToastHandler.post(refreshBlock)
         }
     }
 
@@ -9801,9 +9757,6 @@ class OverlayService : LifecycleService() {
         // v6.50: Merged Shield Decision Card renders inline at the bottom of the main WebView HUD (#sky-shield-decision-card).
         mainToastHandler.removeCallbacks(hideShieldDecisionOverlayRunnable)
         mainToastHandler.post {
-            try {
-                shieldDecisionOverlayView?.visibility = View.GONE
-            } catch (_: Exception) {}
             if (isShieldDecisionOverlayVisible) {
                 recalculateAndPushBattleData()
             }
@@ -10415,6 +10368,159 @@ class OverlayService : LifecycleService() {
         }
     }
 
+    private fun syncCoreOverlaySettingsFromIntentOrPrefs(intent: Intent?, applyExistingStealthDiff: Boolean): Boolean {
+        if (intent?.hasExtra(EXTRA_OPP_COUNT_MODE) == true) {
+            val newMode = intent.getStringExtra(EXTRA_OPP_COUNT_MODE) ?: "my_fasts"
+            oppCountMode = if (newMode == "opp_fasts") "opp_fasts" else "my_fasts"
+        } else {
+            oppCountMode = prefs.getString("opp_count_mode", oppCountMode) ?: oppCountMode
+        }
+        syncDamageDisplaySettingsFromIntent(intent, pushToWebView = true)
+
+        enable4ChargedMoves = if (intent?.hasExtra(EXTRA_ENABLE_4_CHARGED_MOVES) == true) {
+            intent.getBooleanExtra(EXTRA_ENABLE_4_CHARGED_MOVES, false)
+        } else {
+            prefs.getBoolean(PREFS_KEY_ENABLE_4_CHARGED_MOVES, enable4ChargedMoves)
+        }
+        disableBattleToasts = if (intent?.hasExtra(EXTRA_DISABLE_BATTLE_TOASTS) == true) {
+            intent.getBooleanExtra(EXTRA_DISABLE_BATTLE_TOASTS, false)
+        } else {
+            prefs.getBoolean(PREFS_KEY_DISABLE_BATTLE_TOASTS, disableBattleToasts)
+        }
+        overlayView?.evaluateJavascript("if (window.setDisableBattleToasts) setDisableBattleToasts($disableBattleToasts);", null)
+
+        showTacticalRecommendations = if (intent?.hasExtra(EXTRA_SHOW_TACTICAL_RECOMMENDATIONS) == true) {
+            intent.getBooleanExtra(EXTRA_SHOW_TACTICAL_RECOMMENDATIONS, true)
+        } else {
+            prefs.getBoolean(PREFS_KEY_SHOW_TACTICAL_RECOMMENDATIONS, showTacticalRecommendations)
+        }
+        val effTacticalRec = showTacticalRecommendations && isCompactAiCoachUnlockedByTier()
+        overlayView?.evaluateJavascript("if (window.setShowTacticalRecs) setShowTacticalRecs($effTacticalRec);", null)
+
+        showShieldDecisionOverlay = if (intent?.hasExtra(EXTRA_SHOW_SHIELD_DECISION_OVERLAY) == true) {
+            intent.getBooleanExtra(EXTRA_SHOW_SHIELD_DECISION_OVERLAY, true)
+        } else {
+            prefs.getBoolean(PREFS_KEY_SHOW_SHIELD_DECISION_OVERLAY, showShieldDecisionOverlay)
+        }
+        if (!showShieldDecisionOverlay) {
+            hideShieldDecisionOverlay()
+        }
+
+        enableHpTracking = if (intent?.hasExtra(EXTRA_ENABLE_HP_TRACKING) == true) {
+            intent.getBooleanExtra(EXTRA_ENABLE_HP_TRACKING, DEFAULT_ENABLE_HP_TRACKING)
+        } else {
+            prefs.getBoolean(PREFS_KEY_ENABLE_HP_TRACKING, enableHpTracking)
+        }
+        overlayView?.evaluateJavascript("if (window.setEnableHpTracking) setEnableHpTracking($enableHpTracking);", null)
+
+        enableEnergyTracking = if (intent?.hasExtra(EXTRA_ENABLE_ENERGY_TRACKING) == true) {
+            intent.getBooleanExtra(EXTRA_ENABLE_ENERGY_TRACKING, DEFAULT_ENABLE_ENERGY_TRACKING)
+        } else {
+            prefs.getBoolean(PREFS_KEY_ENABLE_ENERGY_TRACKING, enableEnergyTracking)
+        }
+        overlayView?.evaluateJavascript("if (window.setEnableEnergyTracking) setEnableEnergyTracking($enableEnergyTracking);", null)
+
+        fastDetectTurnOffset = if (intent?.hasExtra(EXTRA_FAST_DETECT_TURN_OFFSET) == true) {
+            intent.getIntExtra(EXTRA_FAST_DETECT_TURN_OFFSET, DEFAULT_FAST_DETECT_TURN_OFFSET).coerceIn(0, 3)
+        } else {
+            prefs.getInt(PREFS_KEY_FAST_DETECT_TURN_OFFSET, fastDetectTurnOffset).coerceIn(0, 3)
+        }
+        overlayView?.evaluateJavascript("if (window.setFastDetectTurnOffset) setFastDetectTurnOffset($fastDetectTurnOffset);", null)
+
+        chargeCirclePriorityMode = if (intent?.hasExtra(EXTRA_CHARGE_CIRCLE_PRIORITY_MODE) == true) {
+            intent.getStringExtra(EXTRA_CHARGE_CIRCLE_PRIORITY_MODE) ?: DEFAULT_CHARGE_CIRCLE_PRIORITY_MODE
+        } else {
+            prefs.getString(PREFS_KEY_CHARGE_CIRCLE_PRIORITY_MODE, chargeCirclePriorityMode) ?: chargeCirclePriorityMode
+        }
+        enableAltFastMoveDetect = if (intent?.hasExtra(EXTRA_ENABLE_ALT_FAST_MOVE_DETECT) == true) {
+            intent.getBooleanExtra(EXTRA_ENABLE_ALT_FAST_MOVE_DETECT, DEFAULT_ENABLE_ALT_FAST_MOVE_DETECT)
+        } else {
+            prefs.getBoolean(PREFS_KEY_ENABLE_ALT_FAST_MOVE_DETECT, enableAltFastMoveDetect)
+        }
+        enableAutoShadowDetect = if (intent?.hasExtra(EXTRA_ENABLE_AUTO_SHADOW_DETECT) == true) {
+            intent.getBooleanExtra(EXTRA_ENABLE_AUTO_SHADOW_DETECT, DEFAULT_ENABLE_AUTO_SHADOW_DETECT)
+        } else {
+            prefs.getBoolean(PREFS_KEY_ENABLE_AUTO_SHADOW_DETECT, enableAutoShadowDetect)
+        }
+        autoTeamScanEnabled = prefs.getBoolean(PREFS_KEY_AUTO_TEAM_SCAN_ENABLED, autoTeamScanEnabled)
+        if (applyExistingStealthDiff) {
+            activeVisionBatterySaver = if (intent?.hasExtra(EXTRA_VISION_BATTERY_SAVER) == true) {
+                intent.getBooleanExtra(EXTRA_VISION_BATTERY_SAVER, DEFAULT_VISION_BATTERY_SAVER)
+            } else {
+                prefs.getBoolean(PREFS_KEY_VISION_BATTERY_SAVER, activeVisionBatterySaver)
+            }
+        }
+        aiAdviceHudPosition = (
+            if (intent?.hasExtra(EXTRA_AI_ADVICE_HUD_POSITION) == true) {
+                intent.getStringExtra(EXTRA_AI_ADVICE_HUD_POSITION) ?: DEFAULT_AI_ADVICE_HUD_POSITION
+            } else {
+                prefs.getString(PREFS_KEY_AI_ADVICE_HUD_POSITION, aiAdviceHudPosition) ?: aiAdviceHudPosition
+            }
+        ).lowercase().let { if (it == "top") "top" else "bottom" }
+        overlayView?.evaluateJavascript("if (window.setAiAdviceHudPosition) setAiAdviceHudPosition('$aiAdviceHudPosition');", null)
+
+        overlayHudMode = (
+            if (intent?.hasExtra(EXTRA_OVERLAY_HUD_MODE) == true) {
+                intent.getStringExtra(EXTRA_OVERLAY_HUD_MODE) ?: DEFAULT_OVERLAY_HUD_MODE
+            } else {
+                prefs.getString(PREFS_KEY_OVERLAY_HUD_MODE, overlayHudMode) ?: overlayHudMode
+            }
+        ).lowercase().let { if (it == "compact") "compact" else "full" }
+
+        syncCompactHudFieldsFromIntentOrPrefs(intent)
+        overlayView?.evaluateJavascript(buildCompactHudEvalJs(), null)
+
+        val nextStealthMode = if (intent?.hasExtra(EXTRA_LOG_ONLY_STEALTH_MODE) == true) {
+            intent.getBooleanExtra(EXTRA_LOG_ONLY_STEALTH_MODE, DEFAULT_LOG_ONLY_STEALTH_MODE)
+        } else {
+            prefs.getBoolean(PREFS_KEY_LOG_ONLY_STEALTH_MODE, if (applyExistingStealthDiff) isLogOnlyStealthMode else DEFAULT_LOG_ONLY_STEALTH_MODE)
+        }
+        syncTierThresholdsFromPrefs(prefs)
+        if (applyExistingStealthDiff && nextStealthMode != isLogOnlyStealthMode) {
+            setLogOnlyStealthMode(nextStealthMode, persist = false)
+        }
+
+        val scaleDefault = if (applyExistingStealthDiff) overlayScalePct else 78
+        val scalePct = intent?.getIntExtra(
+            EXTRA_OVERLAY_SCALE_PCT,
+            prefs.getInt("overlay_scale_pct", scaleDefault)
+        ) ?: prefs.getInt("overlay_scale_pct", scaleDefault)
+        applyOverlayScale(scalePct)
+
+        val transDefault = if (applyExistingStealthDiff) overlayTransparencyPct else 50
+        val transPct = intent?.getIntExtra(
+            EXTRA_OVERLAY_TRANSPARENCY_PCT,
+            prefs.getInt(PREFS_KEY_OVERLAY_TRANSPARENCY_PCT, transDefault)
+        ) ?: prefs.getInt(PREFS_KEY_OVERLAY_TRANSPARENCY_PCT, transDefault)
+        applyOverlayTransparency(transPct)
+
+        val univDefault = if (applyExistingStealthDiff) universalOverlayTransparency else DEFAULT_UNIVERSAL_OVERLAY_TRANSPARENCY
+        val univTrans = if (intent?.hasExtra(EXTRA_UNIVERSAL_OVERLAY_TRANSPARENCY) == true) {
+            intent.getBooleanExtra(EXTRA_UNIVERSAL_OVERLAY_TRANSPARENCY, univDefault)
+        } else if (::prefs.isInitialized) {
+            prefs.getBoolean(PREFS_KEY_UNIVERSAL_OVERLAY_TRANSPARENCY, univDefault)
+        } else {
+            univDefault
+        }
+        applyUniversalOverlayTransparency(univTrans)
+
+        val themeFallback = if (applyExistingStealthDiff) appThemeId else DEFAULT_APP_THEME_ID
+        val themeIdNow = intent?.getStringExtra(EXTRA_APP_THEME_ID)
+            ?: prefs.getString(PREFS_KEY_APP_THEME_ID, themeFallback)
+            ?: themeFallback
+        val wmDefault = if (applyExistingStealthDiff) showThemeWatermark else true
+        val wmNow = if (intent?.hasExtra(EXTRA_SHOW_THEME_WATERMARK) == true) {
+            intent.getBooleanExtra(EXTRA_SHOW_THEME_WATERMARK, wmDefault)
+        } else if (::prefs.isInitialized) {
+            prefs.getBoolean(PREFS_KEY_SHOW_THEME_WATERMARK, wmDefault)
+        } else {
+            wmDefault
+        }
+        applyOverlayTheme(themeIdNow)
+        applyOverlayWatermark(wmNow)
+        return nextStealthMode
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
         val action = intent?.action ?: ACTION_START_OVERLAY
@@ -10435,137 +10541,7 @@ class OverlayService : LifecycleService() {
                 val canUseProjectionFgs = (resultCode != 0 && resultData != null) || mediaProjection != null
                 startForegroundNotification(canUseProjectionFgs)
 
-                intent?.getStringExtra(EXTRA_OPP_COUNT_MODE)?.let { mode ->
-                    if (mode == "opp_fasts" || mode == "my_fasts") {
-                        oppCountMode = mode
-                    }
-                } ?: run {
-                    oppCountMode = prefs.getString("opp_count_mode", "my_fasts") ?: "my_fasts"
-                }
-                syncDamageDisplaySettingsFromIntent(intent, pushToWebView = true)
-                val startScalePct = intent?.getIntExtra(
-                    EXTRA_OVERLAY_SCALE_PCT,
-                    prefs.getInt("overlay_scale_pct", 78)
-                ) ?: prefs.getInt("overlay_scale_pct", 78)
-                applyOverlayScale(startScalePct)
-
-                val startTransparencyPct = intent?.getIntExtra(
-                    EXTRA_OVERLAY_TRANSPARENCY_PCT,
-                    prefs.getInt(PREFS_KEY_OVERLAY_TRANSPARENCY_PCT, 50)
-                ) ?: prefs.getInt(PREFS_KEY_OVERLAY_TRANSPARENCY_PCT, 50)
-                applyOverlayTransparency(startTransparencyPct)
-
-                val startUniversalTransparency = if (intent?.hasExtra(EXTRA_UNIVERSAL_OVERLAY_TRANSPARENCY) == true) {
-                    intent.getBooleanExtra(EXTRA_UNIVERSAL_OVERLAY_TRANSPARENCY, DEFAULT_UNIVERSAL_OVERLAY_TRANSPARENCY)
-                } else if (::prefs.isInitialized) {
-                    prefs.getBoolean(PREFS_KEY_UNIVERSAL_OVERLAY_TRANSPARENCY, DEFAULT_UNIVERSAL_OVERLAY_TRANSPARENCY)
-                } else {
-                    DEFAULT_UNIVERSAL_OVERLAY_TRANSPARENCY
-                }
-                applyUniversalOverlayTransparency(startUniversalTransparency)
-
-                val startThemeId = intent?.getStringExtra(EXTRA_APP_THEME_ID)
-                    ?: prefs.getString(PREFS_KEY_APP_THEME_ID, DEFAULT_APP_THEME_ID)
-                    ?: DEFAULT_APP_THEME_ID
-                val startWatermark = if (intent?.hasExtra(EXTRA_SHOW_THEME_WATERMARK) == true) {
-                    intent.getBooleanExtra(EXTRA_SHOW_THEME_WATERMARK, true)
-                } else if (::prefs.isInitialized) {
-                    prefs.getBoolean(PREFS_KEY_SHOW_THEME_WATERMARK, true)
-                } else {
-                    true
-                }
-                applyOverlayTheme(startThemeId)
-                applyOverlayWatermark(startWatermark)
-
-                enable4ChargedMoves = if (intent?.hasExtra(EXTRA_ENABLE_4_CHARGED_MOVES) == true) {
-                    intent.getBooleanExtra(EXTRA_ENABLE_4_CHARGED_MOVES, false)
-                } else {
-                    prefs.getBoolean(PREFS_KEY_ENABLE_4_CHARGED_MOVES, enable4ChargedMoves)
-                }
-
-                disableBattleToasts = if (intent?.hasExtra(EXTRA_DISABLE_BATTLE_TOASTS) == true) {
-                    intent.getBooleanExtra(EXTRA_DISABLE_BATTLE_TOASTS, false)
-                } else {
-                    prefs.getBoolean(PREFS_KEY_DISABLE_BATTLE_TOASTS, disableBattleToasts)
-                }
-                overlayView?.evaluateJavascript("if (window.setDisableBattleToasts) setDisableBattleToasts($disableBattleToasts);", null)
-
-                showTacticalRecommendations = if (intent?.hasExtra(EXTRA_SHOW_TACTICAL_RECOMMENDATIONS) == true) {
-                    intent.getBooleanExtra(EXTRA_SHOW_TACTICAL_RECOMMENDATIONS, true)
-                } else {
-                    prefs.getBoolean(PREFS_KEY_SHOW_TACTICAL_RECOMMENDATIONS, showTacticalRecommendations)
-                }
-                val effTacticalRec = showTacticalRecommendations && isCompactAiCoachUnlockedByTier()
-                overlayView?.evaluateJavascript("if (window.setShowTacticalRecs) setShowTacticalRecs($effTacticalRec);", null)
-
-                showShieldDecisionOverlay = if (intent?.hasExtra(EXTRA_SHOW_SHIELD_DECISION_OVERLAY) == true) {
-                    intent.getBooleanExtra(EXTRA_SHOW_SHIELD_DECISION_OVERLAY, true)
-                } else {
-                    prefs.getBoolean(PREFS_KEY_SHOW_SHIELD_DECISION_OVERLAY, showShieldDecisionOverlay)
-                }
-                if (!showShieldDecisionOverlay) {
-                    hideShieldDecisionOverlay()
-                }
-
-                enableHpTracking = if (intent?.hasExtra(EXTRA_ENABLE_HP_TRACKING) == true) {
-                    intent.getBooleanExtra(EXTRA_ENABLE_HP_TRACKING, DEFAULT_ENABLE_HP_TRACKING)
-                } else {
-                    prefs.getBoolean(PREFS_KEY_ENABLE_HP_TRACKING, enableHpTracking)
-                }
-                overlayView?.evaluateJavascript("if (window.setEnableHpTracking) setEnableHpTracking($enableHpTracking);", null)
-
-                enableEnergyTracking = if (intent?.hasExtra(EXTRA_ENABLE_ENERGY_TRACKING) == true) {
-                    intent.getBooleanExtra(EXTRA_ENABLE_ENERGY_TRACKING, DEFAULT_ENABLE_ENERGY_TRACKING)
-                } else {
-                    prefs.getBoolean(PREFS_KEY_ENABLE_ENERGY_TRACKING, enableEnergyTracking)
-                }
-                overlayView?.evaluateJavascript("if (window.setEnableEnergyTracking) setEnableEnergyTracking($enableEnergyTracking);", null)
-
-                fastDetectTurnOffset = if (intent?.hasExtra(EXTRA_FAST_DETECT_TURN_OFFSET) == true) {
-                    intent.getIntExtra(EXTRA_FAST_DETECT_TURN_OFFSET, DEFAULT_FAST_DETECT_TURN_OFFSET).coerceIn(0, 3)
-                } else {
-                    prefs.getInt(PREFS_KEY_FAST_DETECT_TURN_OFFSET, DEFAULT_FAST_DETECT_TURN_OFFSET).coerceIn(0, 3)
-                }
-                overlayView?.evaluateJavascript("if (window.setFastDetectTurnOffset) setFastDetectTurnOffset($fastDetectTurnOffset);", null)
-                chargeCirclePriorityMode = if (intent?.hasExtra(EXTRA_CHARGE_CIRCLE_PRIORITY_MODE) == true) {
-                    intent.getStringExtra(EXTRA_CHARGE_CIRCLE_PRIORITY_MODE) ?: DEFAULT_CHARGE_CIRCLE_PRIORITY_MODE
-                } else {
-                    prefs.getString(PREFS_KEY_CHARGE_CIRCLE_PRIORITY_MODE, DEFAULT_CHARGE_CIRCLE_PRIORITY_MODE) ?: DEFAULT_CHARGE_CIRCLE_PRIORITY_MODE
-                }
-                enableAltFastMoveDetect = if (intent?.hasExtra(EXTRA_ENABLE_ALT_FAST_MOVE_DETECT) == true) {
-                    intent.getBooleanExtra(EXTRA_ENABLE_ALT_FAST_MOVE_DETECT, DEFAULT_ENABLE_ALT_FAST_MOVE_DETECT)
-                } else {
-                    prefs.getBoolean(PREFS_KEY_ENABLE_ALT_FAST_MOVE_DETECT, DEFAULT_ENABLE_ALT_FAST_MOVE_DETECT)
-                }
-                enableAutoShadowDetect = if (intent?.hasExtra(EXTRA_ENABLE_AUTO_SHADOW_DETECT) == true) {
-                    intent.getBooleanExtra(EXTRA_ENABLE_AUTO_SHADOW_DETECT, DEFAULT_ENABLE_AUTO_SHADOW_DETECT)
-                } else {
-                    prefs.getBoolean(PREFS_KEY_ENABLE_AUTO_SHADOW_DETECT, DEFAULT_ENABLE_AUTO_SHADOW_DETECT)
-                }
-                autoTeamScanEnabled = prefs.getBoolean(PREFS_KEY_AUTO_TEAM_SCAN_ENABLED, true)
-                aiAdviceHudPosition = if (intent?.hasExtra(EXTRA_AI_ADVICE_HUD_POSITION) == true) {
-                    (intent.getStringExtra(EXTRA_AI_ADVICE_HUD_POSITION) ?: DEFAULT_AI_ADVICE_HUD_POSITION).lowercase()
-                        .let { if (it == "top") "top" else "bottom" }
-                } else {
-                    (prefs.getString(PREFS_KEY_AI_ADVICE_HUD_POSITION, DEFAULT_AI_ADVICE_HUD_POSITION) ?: DEFAULT_AI_ADVICE_HUD_POSITION).lowercase()
-                        .let { if (it == "top") "top" else "bottom" }
-                }
-                overlayView?.evaluateJavascript("if (window.setAiAdviceHudPosition) setAiAdviceHudPosition('$aiAdviceHudPosition');", null)
-                overlayHudMode = if (intent?.hasExtra(EXTRA_OVERLAY_HUD_MODE) == true) {
-                    (intent.getStringExtra(EXTRA_OVERLAY_HUD_MODE) ?: DEFAULT_OVERLAY_HUD_MODE).lowercase()
-                        .let { if (it == "compact") "compact" else "full" }
-                } else {
-                    (prefs.getString(PREFS_KEY_OVERLAY_HUD_MODE, DEFAULT_OVERLAY_HUD_MODE) ?: DEFAULT_OVERLAY_HUD_MODE).lowercase()
-                        .let { if (it == "compact") "compact" else "full" }
-                }
-                syncCompactHudFieldsFromIntentOrPrefs(intent)
-                overlayView?.evaluateJavascript(buildCompactHudEvalJs(), null)
-                val startStealthMode = if (intent?.hasExtra(EXTRA_LOG_ONLY_STEALTH_MODE) == true) {
-                    intent.getBooleanExtra(EXTRA_LOG_ONLY_STEALTH_MODE, DEFAULT_LOG_ONLY_STEALTH_MODE)
-                } else {
-                    prefs.getBoolean(PREFS_KEY_LOG_ONLY_STEALTH_MODE, DEFAULT_LOG_ONLY_STEALTH_MODE)
-                }
-                syncTierThresholdsFromPrefs(prefs)
+                val startStealthMode = syncCoreOverlaySettingsFromIntentOrPrefs(intent, applyExistingStealthDiff = false)
 
                 val requestedTeamName = intent?.getStringExtra(EXTRA_TEAM_NAME)
                     ?: intent?.getStringExtra("preset")
@@ -10636,138 +10612,7 @@ class OverlayService : LifecycleService() {
                 }
             }
             ACTION_UPDATE_SETTINGS -> {
-                if (intent?.hasExtra(EXTRA_OPP_COUNT_MODE) == true) {
-                    val newMode = intent.getStringExtra(EXTRA_OPP_COUNT_MODE) ?: "my_fasts"
-                    oppCountMode = if (newMode == "opp_fasts") "opp_fasts" else "my_fasts"
-                } else {
-                    oppCountMode = prefs.getString("opp_count_mode", oppCountMode) ?: oppCountMode
-                }
-                syncDamageDisplaySettingsFromIntent(intent, pushToWebView = true)
-                if (intent?.hasExtra(EXTRA_ENABLE_4_CHARGED_MOVES) == true) {
-                    enable4ChargedMoves = intent.getBooleanExtra(EXTRA_ENABLE_4_CHARGED_MOVES, false)
-                } else {
-                    enable4ChargedMoves = prefs.getBoolean(PREFS_KEY_ENABLE_4_CHARGED_MOVES, enable4ChargedMoves)
-                }
-                if (intent?.hasExtra(EXTRA_DISABLE_BATTLE_TOASTS) == true) {
-                    disableBattleToasts = intent.getBooleanExtra(EXTRA_DISABLE_BATTLE_TOASTS, false)
-                } else {
-                    disableBattleToasts = prefs.getBoolean(PREFS_KEY_DISABLE_BATTLE_TOASTS, disableBattleToasts)
-                }
-                overlayView?.evaluateJavascript("if (window.setDisableBattleToasts) setDisableBattleToasts($disableBattleToasts);", null)
-                if (intent?.hasExtra(EXTRA_SHOW_TACTICAL_RECOMMENDATIONS) == true) {
-                    showTacticalRecommendations = intent.getBooleanExtra(EXTRA_SHOW_TACTICAL_RECOMMENDATIONS, true)
-                } else {
-                    showTacticalRecommendations = prefs.getBoolean(PREFS_KEY_SHOW_TACTICAL_RECOMMENDATIONS, showTacticalRecommendations)
-                }
-                val effTacticalRecUpd = showTacticalRecommendations && isCompactAiCoachUnlockedByTier()
-                overlayView?.evaluateJavascript("if (window.setShowTacticalRecs) setShowTacticalRecs($effTacticalRecUpd);", null)
-                if (intent?.hasExtra(EXTRA_SHOW_SHIELD_DECISION_OVERLAY) == true) {
-                    showShieldDecisionOverlay = intent.getBooleanExtra(EXTRA_SHOW_SHIELD_DECISION_OVERLAY, true)
-                } else {
-                    showShieldDecisionOverlay = prefs.getBoolean(PREFS_KEY_SHOW_SHIELD_DECISION_OVERLAY, showShieldDecisionOverlay)
-                }
-                if (!showShieldDecisionOverlay) {
-                    hideShieldDecisionOverlay()
-                }
-                if (intent?.hasExtra(EXTRA_ENABLE_HP_TRACKING) == true) {
-                    enableHpTracking = intent.getBooleanExtra(EXTRA_ENABLE_HP_TRACKING, DEFAULT_ENABLE_HP_TRACKING)
-                } else {
-                    enableHpTracking = prefs.getBoolean(PREFS_KEY_ENABLE_HP_TRACKING, enableHpTracking)
-                }
-                overlayView?.evaluateJavascript("if (window.setEnableHpTracking) setEnableHpTracking($enableHpTracking);", null)
-                if (intent?.hasExtra(EXTRA_ENABLE_ENERGY_TRACKING) == true) {
-                    enableEnergyTracking = intent.getBooleanExtra(EXTRA_ENABLE_ENERGY_TRACKING, DEFAULT_ENABLE_ENERGY_TRACKING)
-                } else {
-                    enableEnergyTracking = prefs.getBoolean(PREFS_KEY_ENABLE_ENERGY_TRACKING, enableEnergyTracking)
-                }
-                overlayView?.evaluateJavascript("if (window.setEnableEnergyTracking) setEnableEnergyTracking($enableEnergyTracking);", null)
-                if (intent?.hasExtra(EXTRA_FAST_DETECT_TURN_OFFSET) == true) {
-                    fastDetectTurnOffset = intent.getIntExtra(EXTRA_FAST_DETECT_TURN_OFFSET, DEFAULT_FAST_DETECT_TURN_OFFSET).coerceIn(0, 3)
-                } else {
-                    fastDetectTurnOffset = prefs.getInt(PREFS_KEY_FAST_DETECT_TURN_OFFSET, fastDetectTurnOffset).coerceIn(0, 3)
-                }
-                overlayView?.evaluateJavascript("if (window.setFastDetectTurnOffset) setFastDetectTurnOffset($fastDetectTurnOffset);", null)
-                if (intent?.hasExtra(EXTRA_CHARGE_CIRCLE_PRIORITY_MODE) == true) {
-                    chargeCirclePriorityMode = intent.getStringExtra(EXTRA_CHARGE_CIRCLE_PRIORITY_MODE) ?: DEFAULT_CHARGE_CIRCLE_PRIORITY_MODE
-                } else {
-                    chargeCirclePriorityMode = prefs.getString(PREFS_KEY_CHARGE_CIRCLE_PRIORITY_MODE, chargeCirclePriorityMode) ?: chargeCirclePriorityMode
-                }
-                if (intent?.hasExtra(EXTRA_ENABLE_ALT_FAST_MOVE_DETECT) == true) {
-                    enableAltFastMoveDetect = intent.getBooleanExtra(EXTRA_ENABLE_ALT_FAST_MOVE_DETECT, DEFAULT_ENABLE_ALT_FAST_MOVE_DETECT)
-                } else {
-                    enableAltFastMoveDetect = prefs.getBoolean(PREFS_KEY_ENABLE_ALT_FAST_MOVE_DETECT, enableAltFastMoveDetect)
-                }
-                if (intent?.hasExtra(EXTRA_ENABLE_AUTO_SHADOW_DETECT) == true) {
-                    enableAutoShadowDetect = intent.getBooleanExtra(EXTRA_ENABLE_AUTO_SHADOW_DETECT, DEFAULT_ENABLE_AUTO_SHADOW_DETECT)
-                } else {
-                    enableAutoShadowDetect = prefs.getBoolean(PREFS_KEY_ENABLE_AUTO_SHADOW_DETECT, enableAutoShadowDetect)
-                }
-                autoTeamScanEnabled = prefs.getBoolean(PREFS_KEY_AUTO_TEAM_SCAN_ENABLED, autoTeamScanEnabled)
-                if (intent?.hasExtra(EXTRA_VISION_BATTERY_SAVER) == true) {
-                    activeVisionBatterySaver = intent.getBooleanExtra(EXTRA_VISION_BATTERY_SAVER, DEFAULT_VISION_BATTERY_SAVER)
-                } else {
-                    activeVisionBatterySaver = prefs.getBoolean(PREFS_KEY_VISION_BATTERY_SAVER, activeVisionBatterySaver)
-                }
-                if (intent?.hasExtra(EXTRA_AI_ADVICE_HUD_POSITION) == true) {
-                    aiAdviceHudPosition = (intent.getStringExtra(EXTRA_AI_ADVICE_HUD_POSITION) ?: DEFAULT_AI_ADVICE_HUD_POSITION).lowercase()
-                        .let { if (it == "top") "top" else "bottom" }
-                } else {
-                    aiAdviceHudPosition = (prefs.getString(PREFS_KEY_AI_ADVICE_HUD_POSITION, aiAdviceHudPosition) ?: aiAdviceHudPosition).lowercase()
-                        .let { if (it == "top") "top" else "bottom" }
-                }
-                overlayView?.evaluateJavascript("if (window.setAiAdviceHudPosition) setAiAdviceHudPosition('$aiAdviceHudPosition');", null)
-                if (intent?.hasExtra(EXTRA_OVERLAY_HUD_MODE) == true) {
-                    overlayHudMode = (intent.getStringExtra(EXTRA_OVERLAY_HUD_MODE) ?: DEFAULT_OVERLAY_HUD_MODE).lowercase()
-                        .let { if (it == "compact") "compact" else "full" }
-                } else {
-                    overlayHudMode = (prefs.getString(PREFS_KEY_OVERLAY_HUD_MODE, overlayHudMode) ?: overlayHudMode).lowercase()
-                        .let { if (it == "compact") "compact" else "full" }
-                }
-                syncCompactHudFieldsFromIntentOrPrefs(intent)
-                overlayView?.evaluateJavascript(buildCompactHudEvalJs(), null)
-                val updatedStealthMode = if (intent?.hasExtra(EXTRA_LOG_ONLY_STEALTH_MODE) == true) {
-                    intent.getBooleanExtra(EXTRA_LOG_ONLY_STEALTH_MODE, DEFAULT_LOG_ONLY_STEALTH_MODE)
-                } else {
-                    prefs.getBoolean(PREFS_KEY_LOG_ONLY_STEALTH_MODE, isLogOnlyStealthMode)
-                }
-                syncTierThresholdsFromPrefs(prefs)
-                if (updatedStealthMode != isLogOnlyStealthMode) {
-                    setLogOnlyStealthMode(updatedStealthMode, persist = false)
-                }
-                val updatedScalePct = intent?.getIntExtra(
-                    EXTRA_OVERLAY_SCALE_PCT,
-                    prefs.getInt("overlay_scale_pct", overlayScalePct)
-                ) ?: prefs.getInt("overlay_scale_pct", overlayScalePct)
-                applyOverlayScale(updatedScalePct)
-
-                val updatedTransparencyPct = intent?.getIntExtra(
-                    EXTRA_OVERLAY_TRANSPARENCY_PCT,
-                    prefs.getInt(PREFS_KEY_OVERLAY_TRANSPARENCY_PCT, overlayTransparencyPct)
-                ) ?: prefs.getInt(PREFS_KEY_OVERLAY_TRANSPARENCY_PCT, overlayTransparencyPct)
-                applyOverlayTransparency(updatedTransparencyPct)
-
-                val updatedUniversalTransparency = if (intent?.hasExtra(EXTRA_UNIVERSAL_OVERLAY_TRANSPARENCY) == true) {
-                    intent.getBooleanExtra(EXTRA_UNIVERSAL_OVERLAY_TRANSPARENCY, universalOverlayTransparency)
-                } else if (::prefs.isInitialized) {
-                    prefs.getBoolean(PREFS_KEY_UNIVERSAL_OVERLAY_TRANSPARENCY, universalOverlayTransparency)
-                } else {
-                    universalOverlayTransparency
-                }
-                applyUniversalOverlayTransparency(updatedUniversalTransparency)
-
-                val updatedThemeId = intent?.getStringExtra(EXTRA_APP_THEME_ID)
-                    ?: prefs.getString(PREFS_KEY_APP_THEME_ID, appThemeId)
-                    ?: appThemeId
-                val updatedWatermark = if (intent?.hasExtra(EXTRA_SHOW_THEME_WATERMARK) == true) {
-                    intent.getBooleanExtra(EXTRA_SHOW_THEME_WATERMARK, showThemeWatermark)
-                } else if (::prefs.isInitialized) {
-                    prefs.getBoolean(PREFS_KEY_SHOW_THEME_WATERMARK, showThemeWatermark)
-                } else {
-                    showThemeWatermark
-                }
-                applyOverlayTheme(updatedThemeId)
-                applyOverlayWatermark(updatedWatermark)
-
+                syncCoreOverlaySettingsFromIntentOrPrefs(intent, applyExistingStealthDiff = true)
                 recalculateAndPushBattleData()
             }
             ACTION_START_BATTLE -> startNewBattle()
@@ -15769,7 +15614,7 @@ class OverlayService : LifecycleService() {
                                     val (newFast, newTurns, newEnergy) = chosenFast
                                     detectedOppFastMoveOverride[resolvedOppSlotIdx] = if (revertedToStd) "" else newFast
                                     oppFastMoveConfirmed[resolvedOppSlotIdx] = true
-                                    oppFastMoveStatus[resolvedOppSlotIdx] = if (revertedToStd) "confirmed_standard" else "confirmed"
+                                    oppFastMoveStatus[resolvedOppSlotIdx] = if (revertedToStd) "confirmed_standard" else "confirmed_non_standard"
                                     oppSlotLiveInBpDeltaHp[resolvedOppSlotIdx] = 0
                                     oppSlotBpToastEmitted[resolvedOppSlotIdx] = false
                                     val approxOldMoves = max(1, (prevPreE + retroFastE - 1) / max(1, retroFastE))
@@ -22081,7 +21926,7 @@ class OverlayService : LifecycleService() {
                 val (newFast, newTurns, newEnergy) = bestHigherEptFast
                 detectedOppFastMoveOverride[attackerOppSlotIdx] = if (revertedToStdFast) "" else newFast
                 oppFastMoveConfirmed[attackerOppSlotIdx] = true
-                oppFastMoveStatus[attackerOppSlotIdx] = if (revertedToStdFast) "confirmed_standard" else "confirmed"
+                oppFastMoveStatus[attackerOppSlotIdx] = if (revertedToStdFast) "confirmed_standard" else "confirmed_non_standard"
                 oppSlotLiveInBpDeltaHp[attackerOppSlotIdx] = 0
                 oppSlotBpToastEmitted[attackerOppSlotIdx] = false
                 val approxOldMoves = max(1, (pendingChargedAttackPreOppEnergy + attackerFastEnergy - 1) / max(1, attackerFastEnergy))
@@ -27601,7 +27446,8 @@ class OverlayService : LifecycleService() {
             oppObservedMoves = snapOppObserved.takeIf { it.isNotEmpty() },
             gblSetSlotIndex = currentSetSlotIdx,
             gblSetGroupKey = gblDayGroupKey,
-            coachAudit = coachAuditSummary
+            coachAudit = coachAuditSummary,
+            combatMode = if (isShow6CombatMode) "show6" else "gbl"
         )
         existingLogs.add(0, newEntry)
 
@@ -31667,15 +31513,32 @@ class OverlayService : LifecycleService() {
         val myFastsToKoOpp = if (activeOppHp <= 0) 0 else kotlin.math.ceil(activeOppHp.toDouble() / userFastExactDmgPct).toInt().coerceAtLeast(1)
         val oppFastsToKoMe = if (activeUserHp <= 0) 0 else kotlin.math.ceil(activeUserHp.toDouble() / oppFastExactDmgPct).toInt().coerceAtLeast(1)
 
-        // Player's cheapest / highest-priority next charged move
+        // Player's cheapest / highest-priority next charged move (including unlocked Mega +3rd move)
         val uMove1Cost = (OverlayService.resolveChargedMoveStatsStatic(userMove1Name, userMeta.types.firstOrNull() ?: "normal").energyCost.takeIf { it > 0 } ?: 50).coerceIn(35, 100)
         val uMove2Cost = (OverlayService.resolveChargedMoveStatsStatic(userMove2Name, userMeta.types.firstOrNull() ?: "normal").energyCost.takeIf { it > 0 } ?: 50).coerceIn(35, 100)
-        val (myBestMoveName, myBestMoveCost) = when {
-            myMove1Pct >= activeOppHp && activeUserEnergyNow >= uMove1Cost -> userMove1Name to uMove1Cost
-            myMove2Pct >= activeOppHp && activeUserEnergyNow >= uMove2Cost -> userMove2Name to uMove2Cost
-            uMove1Cost <= uMove2Cost -> userMove1Name to uMove1Cost
-            else -> userMove2Name to uMove2Cost
+        val myBestMoveCandidates = mutableListOf(
+            Triple(userMove1Name, uMove1Cost, myMove1Pct),
+            Triple(userMove2Name, uMove2Cost, myMove2Pct)
+        )
+        if (!activeUserPlusMove.isNullOrBlank() && activeUserPlusLvl > 0) {
+            val uMove3Cost = (OverlayService.resolveChargedMoveStatsStatic(activeUserPlusMove, userMeta.types.firstOrNull() ?: "normal").energyCost.takeIf { it > 0 } ?: 50).coerceIn(35, 100)
+            val myMove3Pct = calculateChargedMoveDamagePercent(
+                attacker = userMeta,
+                defender = oppMeta,
+                moveName = activeUserPlusMove,
+                isAttackerShadow = isUserShadow,
+                isDefenderShadow = isOpponentShadow,
+                attackerAtkStage = activeUserAtkStg,
+                defenderDefStage = activeOppDefStg,
+                plusMoveLevel = activeUserPlusLvl
+            )
+            myBestMoveCandidates.add(Triple(activeUserPlusMove, uMove3Cost, myMove3Pct))
         }
+        val chosenBestMove = myBestMoveCandidates
+            .filter { (_, cost, pct) -> pct >= activeOppHp && activeUserEnergyNow >= cost }
+            .minByOrNull { it.second }
+            ?: myBestMoveCandidates.minBy { it.second }
+        val (myBestMoveName, myBestMoveCost) = chosenBestMove.first to chosenBestMove.second
         val myBestMoveShort = OverlayService.abbrMoveCompactStatic(myBestMoveName)
         val myFastsNeededForNextMove = if (activeUserEnergyNow >= myBestMoveCost) {
             0
@@ -32658,13 +32521,6 @@ class OverlayService : LifecycleService() {
                 windowManager.removeView(statusToastView)
             } catch (_: Exception) {}
             statusToastView = null
-        }
-
-        if (shieldDecisionOverlayView != null) {
-            try {
-                windowManager.removeView(shieldDecisionOverlayView)
-            } catch (_: Exception) {}
-            shieldDecisionOverlayView = null
         }
 
         dismissPostBattleBugReportDialogOverlay()

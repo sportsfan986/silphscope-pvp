@@ -670,69 +670,12 @@ object EloChartPngExporter {
         return bitmap
     }
 
-    fun writePngToShareCache(context: Context, bitmap: Bitmap, fileName: String): Uri {
-        val dir = File(context.cacheDir, "shared_charts")
-        if (!dir.exists()) dir.mkdirs()
+    fun writePngToShareCache(context: Context, bitmap: Bitmap, fileName: String): Uri =
+        MediaExportHelper.writePngToShareCache(context, bitmap, fileName)
 
-        // Keep share cache clean (prune oldest files if > 10)
-        val existing = dir.listFiles()?.sortedBy { it.lastModified() }.orEmpty()
-        if (existing.size > 10) {
-            existing.take(existing.size - 10).forEach { f ->
-                try { f.delete() } catch (_: Exception) {}
-            }
-        }
+    fun savePngToGallery(context: Context, bitmap: Bitmap, fileName: String): Pair<Boolean, String> =
+        MediaExportHelper.savePngToGallery(context, bitmap, fileName)
 
-        val outFile = File(dir, fileName)
-        FileOutputStream(outFile).use { fos ->
-            if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, fos)) {
-                throw IllegalStateException("PNG compression failed.")
-            }
-            fos.flush()
-        }
-        return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
-    }
-
-    fun savePngToGallery(context: Context, bitmap: Bitmap, fileName: String): Pair<Boolean, String> {
-        val resolver = context.contentResolver
-        val values = ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
-            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
-            put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/SilphScope PvP")
-            put(MediaStore.Images.Media.IS_PENDING, 1)
-        }
-        val itemUri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-            ?: return false to "❌ Unable to create MediaStore image entry."
-        return try {
-            val out = resolver.openOutputStream(itemUri)
-                ?: throw IllegalStateException("Failed to open gallery output stream.")
-            out.use { os ->
-                if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, os)) {
-                    throw IllegalStateException("PNG compression failed.")
-                }
-                os.flush()
-            }
-            val doneValues = ContentValues().apply {
-                put(MediaStore.Images.Media.IS_PENDING, 0)
-            }
-            resolver.update(itemUri, doneValues, null, null)
-            true to "💾 Saved $fileName to Pictures/SilphScope PvP!"
-        } catch (e: Exception) {
-            try { resolver.delete(itemUri, null, null) } catch (_: Exception) {}
-            false to "❌ Failed to save PNG: ${e.message ?: "unknown error"}"
-        }
-    }
-
-    fun launchSharePngIntent(context: Context, uri: Uri, chooserTitle: String, caption: String) {
-        val sendIntent = Intent(Intent.ACTION_SEND).apply {
-            type = "image/png"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_TEXT, caption)
-            clipData = ClipData.newRawUri(chooserTitle, uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        val chooser = Intent.createChooser(sendIntent, chooserTitle).apply {
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        context.startActivity(chooser)
-    }
+    fun launchSharePngIntent(context: Context, uri: Uri, chooserTitle: String, caption: String) =
+        MediaExportHelper.launchShareUriIntent(context, uri, "image/png", chooserTitle, caption)
 }

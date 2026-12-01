@@ -2,9 +2,12 @@ import type { WebBattleLogEntry } from '../components/AppThemeAndModels';
 import { compactTimelineEventsForStorage, resolveLogEntryCoachAudit } from './battleQuality';
 import {
   type BuiltPokemonEntry,
+  type LeagueType,
+  type TeamMember,
   type TeamPreset,
   normalizeLeagueName
 } from './pokemonDb';
+import type { Show6RosterOf6Preset } from './show6Engine';
 import {
   CURRENT_USER_ELO_STORAGE_KEY,
   getExternalMetaUpdatedAtWeb,
@@ -72,6 +75,86 @@ function compactBattleLogEntry(
   return base;
 }
 
+export interface SyncShow6RosterRecord {
+  rosterKey: string;
+  side: 'my' | 'opp';
+  id: string;
+  name: string;
+  league: string;
+  pokemon: string[];
+  slots?: Array<Partial<TeamMember>>;
+  updatedAt: number;
+  notes?: string;
+}
+
+function webRosterToSyncWire(
+  r: Show6RosterOf6Preset,
+  side: 'my' | 'opp',
+  fallbackUpdatedAt: number
+): SyncShow6RosterRecord {
+  const cleanId = String(r.id || '').trim();
+  const mons = Array.isArray(r.pokemon) ? r.pokemon : [];
+  return {
+    rosterKey: `${side === 'opp' ? 'OPP_' : 'MY_'}${cleanId}`,
+    side,
+    id: cleanId,
+    name: String(r.name || ''),
+    league: String(r.league || 'BATTLE FRONTIER (SPECTRAL)'),
+    pokemon: mons.map((m) => String(m?.name || '')).filter(Boolean),
+    slots: mons.map((m) => ({
+      id: m?.id,
+      name: String(m?.name || ''),
+      cp: Number(m?.cp) || 0,
+      fastMove: String(m?.fastMove || ''),
+      chargedMove1: String(m?.chargedMove1 || ''),
+      chargedMove2: String(m?.chargedMove2 || ''),
+      ivs: m?.ivs,
+      plusMoveLevel: m?.plusMoveLevel,
+      isBestBuddy: m?.isBestBuddy,
+      builtPokemonId: m?.builtPokemonId,
+      megaFormName: m?.megaFormName
+    })),
+    updatedAt: Number(r.updatedAt) > 0 ? Number(r.updatedAt) : fallbackUpdatedAt,
+    notes: r.notes || undefined
+  };
+}
+
+function syncWireToWebRoster(wire: SyncShow6RosterRecord): { side: 'my' | 'opp'; roster: Show6RosterOf6Preset } {
+  const side: 'my' | 'opp' =
+    wire.side === 'opp' || String(wire.rosterKey || '').startsWith('OPP_') ? 'opp' : 'my';
+  const id = String(wire.id || wire.rosterKey || '')
+    .replace(/^(MY_|OPP_)/, '')
+    .trim();
+  const rawSlots: Array<Partial<TeamMember>> =
+    Array.isArray(wire.slots) && wire.slots.length > 0
+      ? wire.slots
+      : (Array.isArray(wire.pokemon) ? wire.pokemon : []).map((nm) => ({ name: String(nm || '') }));
+  const pokemon: TeamMember[] = rawSlots.map((s, idx) => ({
+    id: String(s?.id || `s6-${idx}-${Date.now()}`),
+    name: String(s?.name || ''),
+    cp: Number(s?.cp) || 0,
+    fastMove: String(s?.fastMove || ''),
+    chargedMove1: String(s?.chargedMove1 || ''),
+    chargedMove2: String(s?.chargedMove2 || ''),
+    ivs: s?.ivs,
+    plusMoveLevel: s?.plusMoveLevel,
+    isBestBuddy: s?.isBestBuddy,
+    builtPokemonId: s?.builtPokemonId,
+    megaFormName: s?.megaFormName
+  }));
+  return {
+    side,
+    roster: {
+      id,
+      name: String(wire.name || 'Show 6 Roster'),
+      league: normalizeLeagueName(wire.league || 'BATTLE FRONTIER (SPECTRAL)'),
+      pokemon,
+      updatedAt: Number(wire.updatedAt) || Date.now(),
+      notes: wire.notes || undefined
+    }
+  };
+}
+
 export interface UnifiedD1VaultSyncParams {
   screenName: string;
   sessionToken: string;
@@ -86,8 +169,12 @@ export interface UnifiedD1VaultSyncParams {
   deletedTeamIds: string[];
   builtPokemonRoster: BuiltPokemonEntry[];
   deletedBuiltPokemonIds: string[];
+  show6Rosters6?: Show6RosterOf6Preset[];
+  show6OpponentRosters6?: Show6RosterOf6Preset[];
+  deletedShow6RosterKeys?: string[];
   appThemeId: string;
   showThemeWatermark: boolean;
+  appCombatMode?: 'gbl' | 'show6';
   hudDamageDisplayMode?: string;
   shieldCardDamageMode?: string;
   enableDynamicKoHighlight?: boolean;
@@ -99,6 +186,11 @@ export interface UnifiedD1VaultSyncParams {
   coachSearchDepthPref?: number;
   currentUserElo: number | null;
   personalMetaWeightCapPct?: number;
+  show6UsageWeightPct?: number;
+  limitedStdBlendPctGbl?: number;
+  limitedStdDecayGbl?: number;
+  gblRecencyDecay?: number;
+  show6RecencyDecay?: number;
   gblRankRampStateRaw?: string;
   localSettingsUpdatedAtMs: number;
   forceFullPull?: boolean;
@@ -112,6 +204,8 @@ export interface UnifiedD1VaultSyncResult {
   sessionToken: string;
   hasPassword: boolean;
   tier?: string;
+  active?: boolean;
+  everPaid?: boolean;
   gblBattleLogs: WebBattleLogEntry[];
   show6BattleLogs: WebBattleLogEntry[];
   deletedLogIds: string[];
@@ -120,6 +214,9 @@ export interface UnifiedD1VaultSyncResult {
   deletedTeamIds: string[];
   builtPokemonRoster: BuiltPokemonEntry[];
   deletedBuiltPokemonIds: string[];
+  show6Rosters6: Show6RosterOf6Preset[];
+  show6OpponentRosters6: Show6RosterOf6Preset[];
+  deletedShow6RosterKeys: string[];
   conflicts: TeamSyncDeltaConflict[];
   pulledSettings: Record<string, string> | null;
   pulledSettingsUpdatedAt: number;
@@ -131,6 +228,7 @@ export interface UnifiedD1VaultSyncResult {
   pushedLogsCount: number;
   pulledTeamsCount: number;
   pulledBuiltCount: number;
+  pulledShow6RostersCount: number;
   statusMessage: string;
 }
 
@@ -152,6 +250,9 @@ export async function executeUnifiedD1VaultSync(
     deletedTeamIds: params.deletedTeamIds,
     builtPokemonRoster: params.builtPokemonRoster,
     deletedBuiltPokemonIds: params.deletedBuiltPokemonIds,
+    show6Rosters6: params.show6Rosters6 || [],
+    show6OpponentRosters6: params.show6OpponentRosters6 || [],
+    deletedShow6RosterKeys: params.deletedShow6RosterKeys || [],
     conflicts: [],
     pulledSettings: null,
     pulledSettingsUpdatedAt: 0,
@@ -161,6 +262,7 @@ export async function executeUnifiedD1VaultSync(
     pushedLogsCount: 0,
     pulledTeamsCount: 0,
     pulledBuiltCount: 0,
+    pulledShow6RostersCount: 0,
     statusMessage: msg,
     ...extra
   });
@@ -237,54 +339,10 @@ export async function executeUnifiedD1VaultSync(
   addLogToMap(params.gblBattleLogs, 'gbl');
   addLogToMap(params.show6BattleLogs, 'show6');
 
-  let mergedAllLogs = Array.from(logMergeMap.values());
-  let mergedGblPresets: TeamPreset[] = params.gblPresets.map((p) => ({ ...p, combatMode: 'gbl' as const }));
-  let mergedShow6Presets: TeamPreset[] = params.show6Presets3.map((p) => ({ ...p, combatMode: 'show6' as const }));
-
-  // One-time read-only legacy GitHub Gist import if present
-  const legacyGhTok = (localStorage.getItem('gbl_sync_github_token') || '').trim();
-  const legacyGistId = (localStorage.getItem('gbl_sync_github_gist_id') || '').trim();
+  const mergedAllLogs = Array.from(logMergeMap.values());
+  const mergedGblPresets: TeamPreset[] = params.gblPresets.map((p) => ({ ...p, combatMode: 'gbl' as const }));
+  const mergedShow6Presets: TeamPreset[] = params.show6Presets3.map((p) => ({ ...p, combatMode: 'show6' as const }));
   const alreadyMigrated = localStorage.getItem('gbl_d1_vault_migrated_v1') === '1';
-  if (!alreadyMigrated && legacyGhTok && legacyGistId) {
-    try {
-      const getRes = await fetch(`https://api.github.com/gists/${legacyGistId}`, {
-        headers: {
-          Authorization: `Bearer ${legacyGhTok}`,
-          Accept: 'application/vnd.github+json'
-        }
-      });
-      if (getRes.ok) {
-        const gistJson = await getRes.json();
-        const content = gistJson?.files?.['gbl_delta_sync_v2.json']?.content;
-        if (content) {
-          const remote = JSON.parse(content);
-          if (Array.isArray(remote.deletedLogIds)) {
-            remote.deletedLogIds.forEach((id: string) => mergedTombstones.add(id));
-          }
-          if (Array.isArray(remote.battleLogs)) {
-            addLogToMap(remote.battleLogs);
-            mergedAllLogs = Array.from(logMergeMap.values()).filter((l) => !mergedTombstones.has(l.id));
-          }
-          if (Array.isArray(remote.teamPresets)) {
-            const gMap = new Map<string, TeamPreset>();
-            const s6Map = new Map<string, TeamPreset>();
-            mergedGblPresets.forEach((p) => gMap.set(p.id, p));
-            mergedShow6Presets.forEach((p) => s6Map.set(p.id, p));
-            remote.teamPresets.forEach((rp: TeamPreset) => {
-              if (!rp?.id) return;
-              if (rp.combatMode === 'show6' || String(rp.id).startsWith('show6-preset3-')) {
-                s6Map.set(rp.id, { ...rp, combatMode: 'show6' });
-              } else {
-                gMap.set(rp.id, { ...rp, combatMode: 'gbl' });
-              }
-            });
-            mergedGblPresets = Array.from(gMap.values());
-            mergedShow6Presets = Array.from(s6Map.values());
-          }
-        }
-      }
-    } catch {}
-  }
 
   // Merge Built Pokemon Roster + tombstones
   const mergedBuiltDelSet = new Set<string>(params.deletedBuiltPokemonIds);
@@ -314,6 +372,42 @@ export async function executeUnifiedD1VaultSync(
   });
   const mergedBuiltList = Array.from(mergedBuiltMap.values());
 
+  // Merge Show-6 Pick-6 Rosters (My 6 & Opp 6) + tombstones
+  const mergedShow6RosterDelSet = new Set<string>(params.deletedShow6RosterKeys || []);
+  try {
+    const rawDelRosters = JSON.parse(localStorage.getItem('gbl_deleted_show6_roster_keys_v1') || '[]');
+    if (Array.isArray(rawDelRosters)) {
+      rawDelRosters.forEach((k) => {
+        if (typeof k === 'string' && k) mergedShow6RosterDelSet.add(k);
+      });
+    }
+  } catch {}
+  const mergedShow6RostersMap = new Map<string, { side: 'my' | 'opp'; roster: Show6RosterOf6Preset }>();
+  const seedShow6RosterSide = (list: Show6RosterOf6Preset[], side: 'my' | 'opp') => {
+    list.forEach((r) => {
+      if (!r?.id) return;
+      const rk = `${side === 'opp' ? 'OPP_' : 'MY_'}${r.id}`;
+      if (mergedShow6RosterDelSet.has(rk)) return;
+      const prev = mergedShow6RostersMap.get(rk);
+      if (!prev || (Number(r.updatedAt) || 0) >= (Number(prev.roster.updatedAt) || 0)) {
+        mergedShow6RostersMap.set(rk, { side, roster: r });
+      }
+    });
+  };
+  try {
+    const rawMy6 = JSON.parse(localStorage.getItem('gbl_show6_rosters_of_6_v1') || '[]');
+    if (Array.isArray(rawMy6)) seedShow6RosterSide(rawMy6, 'my');
+  } catch {}
+  try {
+    const rawOpp6 = JSON.parse(localStorage.getItem('gbl_show6_opp_rosters_of_6_v1') || '[]');
+    if (Array.isArray(rawOpp6)) seedShow6RosterSide(rawOpp6, 'opp');
+  } catch {}
+  if (Array.isArray(params.show6Rosters6)) seedShow6RosterSide(params.show6Rosters6, 'my');
+  if (Array.isArray(params.show6OpponentRosters6)) seedShow6RosterSide(params.show6OpponentRosters6, 'opp');
+  const mergedShow6WireList: SyncShow6RosterRecord[] = Array.from(mergedShow6RostersMap.values()).map((it) =>
+    webRosterToSyncWire(it.roster, it.side, 1)
+  );
+
   const savedUserForCursor = (localStorage.getItem('gbl_d1_sync_cursor_user_v1') || '').trim();
   const isSameCursorUser = savedUserForCursor.toLowerCase() === cleanName.toLowerCase();
   if (!isSameCursorUser) {
@@ -324,11 +418,11 @@ export async function executeUnifiedD1VaultSync(
     ? Number(localStorage.getItem('gbl_d1_sync_cursor_ms_v1') || '0') || 0
     : 0;
 
-  // Self-healing cursor reset: if local logs or built roster are empty while cursor > 0, reset pull cursor to 0
+  // Self-healing cursor reset: if local logs are empty while cursor > 0, reset pull cursor to 0
   const needsRecoveryPull =
     Boolean(params.forceFullPull) ||
     !alreadyMigrated ||
-    (rawCursorMs > 0 && (mergedAllLogs.length === 0 || mergedBuiltList.length === 0));
+    (rawCursorMs > 0 && mergedAllLogs.length === 0);
   const sinceServerMs = needsRecoveryPull ? 0 : rawCursorMs;
 
   const lastPushedMs =
@@ -338,7 +432,8 @@ export async function executeUnifiedD1VaultSync(
   const tombSig = [
     Array.from(mergedTombstones).sort().join(','),
     Array.from(mergedBuiltDelSet).sort().join(','),
-    Array.from(new Set(params.deletedTeamIds)).sort().join(',')
+    Array.from(new Set(params.deletedTeamIds)).sort().join(','),
+    Array.from(mergedShow6RosterDelSet).sort().join(',')
   ].join('|');
   const prevTombSig = isSameCursorUser
     ? localStorage.getItem('gbl_d1_last_pushed_tombstones_sig_v1') || ''
@@ -348,7 +443,8 @@ export async function executeUnifiedD1VaultSync(
     (tombSig !== prevTombSig &&
       (mergedTombstones.size > 0 ||
         mergedBuiltDelSet.size > 0 ||
-        params.deletedTeamIds.length > 0));
+        params.deletedTeamIds.length > 0 ||
+        mergedShow6RosterDelSet.size > 0));
 
   const pushStartedAtMs = Date.now();
   const baselineState = isSameCursorUser
@@ -386,9 +482,19 @@ export async function executeUnifiedD1VaultSync(
       : mergedBuiltList.filter((b) => (Number(b.updatedAt) || 0) > lastPushedMs)
   ).map((b) => ({
     ...b,
-    updatedAt: Math.max(Number(b.updatedAt) || 0, pushStartedAtMs)
+    updatedAt: Number(b.updatedAt) || pushStartedAtMs
   }));
   const delBuiltToPush = tombstonesChanged ? Array.from(mergedBuiltDelSet) : [];
+
+  const show6RostersToPush = (
+    !alreadyMigrated || lastPushedMs === 0
+      ? mergedShow6WireList
+      : mergedShow6WireList.filter((r) => (Number(r.updatedAt) || 0) > lastPushedMs)
+  ).map((r) => ({
+    ...r,
+    updatedAt: Number(r.updatedAt) || pushStartedAtMs
+  }));
+  const delShow6RostersToPush = tombstonesChanged ? Array.from(mergedShow6RosterDelSet) : [];
 
   const show6PresetIdSet = new Set(mergedShow6Presets.map((p) => p.id));
   const logsToPush = (!alreadyMigrated || lastPushedMs === 0
@@ -455,6 +561,7 @@ export async function executeUnifiedD1VaultSync(
     ? {
         'S:gbl_app_theme_id': params.appThemeId,
         'B:gbl_show_theme_watermark': params.showThemeWatermark ? 'true' : 'false',
+        ...(params.appCombatMode ? { 'S:gbl_app_combat_mode_v1': params.appCombatMode } : {}),
         ...(params.hudDamageDisplayMode
           ? {
               'S:gbl_hud_damage_display_mode': params.hudDamageDisplayMode,
@@ -491,7 +598,22 @@ export async function executeUnifiedD1VaultSync(
           ? { 'S:gbl_rank_ramp_state_v1': params.gblRankRampStateRaw.trim() }
           : {}),
         'I:gbl_meta_log_weight_pct_v600': String(effCapPct),
-        'S:gbl_meta_log_weight_cap_pct': String(effCapPct)
+        'S:gbl_meta_log_weight_cap_pct': String(effCapPct),
+        ...(typeof params.show6UsageWeightPct === 'number'
+          ? { 'I:gbl_show6_meta_log_weight_pct_v600': String(Math.min(100, Math.max(0, Math.round(params.show6UsageWeightPct)))) }
+          : {}),
+        ...(typeof params.limitedStdBlendPctGbl === 'number'
+          ? { 'I:gbl_limited_std_blend_pct_gbl_v601': String(Math.min(100, Math.max(0, Math.round(params.limitedStdBlendPctGbl)))) }
+          : {}),
+        ...(typeof params.limitedStdDecayGbl === 'number'
+          ? { 'F:gbl_limited_std_decay_gbl_v601': String(params.limitedStdDecayGbl) }
+          : {}),
+        ...(typeof params.gblRecencyDecay === 'number'
+          ? { 'F:gbl_meta_decay_factor_v600': String(params.gblRecencyDecay) }
+          : {}),
+        ...(typeof params.show6RecencyDecay === 'number'
+          ? { 'F:gbl_show6_meta_decay_factor_v600': String(params.show6RecencyDecay) }
+          : {})
       }
     : undefined;
 
@@ -528,12 +650,14 @@ export async function executeUnifiedD1VaultSync(
               battleLogs: logsToPush,
               teamPresets: teamsToPush,
               builtPokemon: builtToPush,
+              ...(show6RostersToPush.length > 0 ? { show6Rosters: show6RostersToPush } : {}),
               deletedLogIds: delLogsToPush,
               deletedTeamIds: delTeamsToPush,
               ...(Object.keys(delTeamTimestampsToPush).length > 0
                 ? { deletedTeamTimestamps: delTeamTimestampsToPush }
                 : {}),
-              deletedBuiltPokemonIds: delBuiltToPush
+              deletedBuiltPokemonIds: delBuiltToPush,
+              ...(delShow6RostersToPush.length > 0 ? { deletedShow6RosterKeys: delShow6RostersToPush } : {})
             }
           : {})
       })
@@ -562,12 +686,18 @@ export async function executeUnifiedD1VaultSync(
     syncJson.totalActiveBuiltPokemon !== null && syncJson.totalActiveBuiltPokemon !== undefined
       ? Number(syncJson.totalActiveBuiltPokemon) || 0
       : null;
+  const serverTotalShow6 =
+    syncJson.totalActiveShow6Rosters !== null && syncJson.totalActiveShow6Rosters !== undefined
+      ? Number(syncJson.totalActiveShow6Rosters) || 0
+      : null;
   const firstPulledLogsCount = Array.isArray(syncJson.battleLogs) ? syncJson.battleLogs.length : 0;
   const firstPulledBuiltCount = Array.isArray(syncJson.builtPokemon) ? syncJson.builtPokemon.length : 0;
+  const firstPulledShow6Count = Array.isArray(syncJson.show6Rosters) ? syncJson.show6Rosters.length : 0;
   if (
     sinceServerMs > 0 &&
     ((serverTotalLogs > mergedAllLogs.length && firstPulledLogsCount === 0) ||
-      (serverTotalBuilt !== null && serverTotalBuilt > mergedBuiltList.length && firstPulledBuiltCount === 0))
+      (serverTotalBuilt !== null && serverTotalBuilt > mergedBuiltList.length && firstPulledBuiltCount === 0) ||
+      (serverTotalShow6 !== null && serverTotalShow6 > mergedShow6WireList.length && firstPulledShow6Count === 0))
   ) {
     const recovery = await postSync(0, false);
     if (recovery.syncRes.ok && recovery.syncJson?.ok) {
@@ -598,6 +728,12 @@ export async function executeUnifiedD1VaultSync(
     : [];
   const remoteDeletedBuilt: string[] = Array.isArray(syncJson.deletedBuiltPokemonIds)
     ? syncJson.deletedBuiltPokemonIds
+    : [];
+  const remoteUpsertedShow6Rosters: SyncShow6RosterRecord[] = Array.isArray(syncJson.show6Rosters)
+    ? syncJson.show6Rosters
+    : [];
+  const remoteDeletedShow6Rosters: string[] = Array.isArray(syncJson.deletedShow6RosterKeys)
+    ? syncJson.deletedShow6RosterKeys
     : [];
 
   // 1. Reconcile Teams (3-way)
@@ -757,12 +893,19 @@ export async function executeUnifiedD1VaultSync(
     if (l?.id && !mergedTombstones.has(l.id)) finalLogMap.set(l.id, l);
   });
   remoteUpsertedLogs.forEach((r: WebBattleLogEntry) => {
-    if (!r?.id || mergedTombstones.has(r.id)) return;
+    if (!r?.id) return;
+    const rUpd = Math.max(Number(r.updatedAt) || 0, Number(r.timestampMs) || 0);
+    if (mergedTombstones.has(r.id)) {
+      if (sinceServerMs > 0 || rUpd > lastPushedMs) {
+        mergedTombstones.delete(r.id);
+      } else {
+        return;
+      }
+    }
     const existing = finalLogMap.get(r.id);
     if (
       !existing ||
-      Math.max(Number(r.updatedAt) || 0, Number(r.timestampMs) || 0) >
-        Math.max(Number(existing.updatedAt) || 0, Number(existing.timestampMs) || 0)
+      rUpd > Math.max(Number(existing.updatedAt) || 0, Number(existing.timestampMs) || 0)
     ) {
       finalLogMap.set(r.id, r);
       pulledLogsDeltaCount++;
@@ -793,10 +936,16 @@ export async function executeUnifiedD1VaultSync(
   });
   remoteUpsertedBuilt.forEach((rb: BuiltPokemonEntry) => {
     if (!rb?.id) return;
-    if (mergedBuiltDelSet.has(rb.id) && !(Number(rb.updatedAt) > pushStartedAtMs)) return;
-    mergedBuiltDelSet.delete(rb.id);
+    const rbUpd = Number(rb.updatedAt) || 0;
+    if (mergedBuiltDelSet.has(rb.id)) {
+      if (sinceServerMs > 0 || rbUpd > lastPushedMs) {
+        mergedBuiltDelSet.delete(rb.id);
+      } else {
+        return;
+      }
+    }
     const prev = finalBuiltMap.get(rb.id);
-    if (!prev || (Number(rb.updatedAt) || 0) > (Number(prev.updatedAt) || 0)) {
+    if (!prev || rbUpd > (Number(prev.updatedAt) || 0)) {
       finalBuiltMap.set(rb.id, rb);
       pulledBuiltDeltaCount++;
     }
@@ -805,9 +954,46 @@ export async function executeUnifiedD1VaultSync(
     (a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0)
   );
 
-  // 4. Persist all 4 domains atomically before advancing sync cursor
+  // 3b. Reconcile Show-6 Pick-6 Rosters (My 6 & Opp 6)
+  remoteDeletedShow6Rosters.forEach((rk: string) => {
+    if (rk) mergedShow6RosterDelSet.add(rk);
+  });
+  let pulledShow6RostersCount = 0;
+  const finalShow6RosterMap = new Map<string, { side: 'my' | 'opp'; roster: Show6RosterOf6Preset }>();
+  mergedShow6RostersMap.forEach((val, rk) => {
+    if (!mergedShow6RosterDelSet.has(rk)) finalShow6RosterMap.set(rk, val);
+  });
+  remoteUpsertedShow6Rosters.forEach((wire) => {
+    const conv = syncWireToWebRoster(wire);
+    if (!conv.roster.id) return;
+    const rk = `${conv.side === 'opp' ? 'OPP_' : 'MY_'}${conv.roster.id}`;
+    const rUpd = Number(conv.roster.updatedAt) || 0;
+    if (mergedShow6RosterDelSet.has(rk)) {
+      if (sinceServerMs > 0 || rUpd > lastPushedMs) {
+        mergedShow6RosterDelSet.delete(rk);
+      } else {
+        return;
+      }
+    }
+    const prev = finalShow6RosterMap.get(rk);
+    if (!prev || rUpd > (Number(prev.roster.updatedAt) || 0)) {
+      finalShow6RosterMap.set(rk, conv);
+      pulledShow6RostersCount++;
+    }
+  });
+  const finalShow6RostersMy = Array.from(finalShow6RosterMap.values())
+    .filter((v) => v.side === 'my')
+    .map((v) => v.roster)
+    .sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0));
+  const finalShow6RostersOpp = Array.from(finalShow6RosterMap.values())
+    .filter((v) => v.side === 'opp')
+    .map((v) => v.roster)
+    .sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0));
+
+  // 4. Persist all domains atomically before advancing sync cursor
   const tombArr = Array.from(mergedTombstones);
   const builtTombArr = Array.from(mergedBuiltDelSet);
+  const show6RosterTombArr = Array.from(mergedShow6RosterDelSet);
   const hasPwNow = Boolean(syncJson.hasPassword);
 
   saveTeamBaselinesWeb(teamBaselinesNext);
@@ -823,6 +1009,13 @@ export async function executeUnifiedD1VaultSync(
     localStorage.setItem('gbl_deleted_team_ids_v1', JSON.stringify(teamTombArr));
     localStorage.setItem('gbl_built_pokemon_roster_v1', JSON.stringify(finalBuiltRoster));
     localStorage.setItem('gbl_deleted_built_pokemon_ids_v1', JSON.stringify(builtTombArr));
+    if (finalShow6RostersMy.length > 0 || finalShow6RosterMap.size > 0 || pulledShow6RostersCount > 0) {
+      localStorage.setItem('gbl_show6_rosters_of_6_v1', JSON.stringify(finalShow6RostersMy));
+    }
+    if (finalShow6RostersOpp.length > 0 || finalShow6RosterMap.size > 0 || pulledShow6RostersCount > 0) {
+      localStorage.setItem('gbl_show6_opp_rosters_of_6_v1', JSON.stringify(finalShow6RostersOpp));
+    }
+    localStorage.setItem('gbl_deleted_show6_roster_keys_v1', JSON.stringify(show6RosterTombArr));
     localStorage.setItem('gbl_d1_vault_migrated_v1', '1');
     localStorage.setItem('gbl_d1_vault_has_pw_v1', hasPwNow ? '1' : '0');
     localStorage.setItem('gbl_d1_last_pushed_ms_v1', String(pushStartedAtMs));
@@ -831,7 +1024,8 @@ export async function executeUnifiedD1VaultSync(
       [
         tombArr.slice().sort().join(','),
         builtTombArr.slice().sort().join(','),
-        teamTombArr.slice().sort().join(',')
+        teamTombArr.slice().sort().join(','),
+        show6RosterTombArr.slice().sort().join(',')
       ].join('|')
     );
     localStorage.removeItem('gbl_sync_github_token');
@@ -868,7 +1062,7 @@ export async function executeUnifiedD1VaultSync(
   const totalTeamsCount = finalGblPresets.length + finalShow6Presets.length;
   const conflictSuffix =
     detectedConflicts.length > 0 ? ` • ⚠️ ${detectedConflicts.length} team delta(s) need review` : '';
-  const ts = `${new Date().toLocaleTimeString()} • @${cleanName}: ${combinedFinalLogs.length} battles (+${pulledLogsDeltaCount} pulled, ${logsToPush.length} pushed), ${totalTeamsCount} teams (+${pulledTeamsDeltaCount} pulled), ${finalBuiltRoster.length} built (+${pulledBuiltDeltaCount} pulled)${hasPwNow ? ' (🔒 Secured)' : ' (⚠️ Set Vault Password)'}${conflictSuffix}`;
+  const ts = `${new Date().toLocaleTimeString()} • @${cleanName}: ${combinedFinalLogs.length} battles (+${pulledLogsDeltaCount} pulled, ${logsToPush.length} pushed), ${totalTeamsCount} teams (+${pulledTeamsDeltaCount} pulled), ${finalBuiltRoster.length} built (+${pulledBuiltDeltaCount} pulled), ${finalShow6RostersMy.length + finalShow6RostersOpp.length} Show-6 rosters (+${pulledShow6RostersCount} pulled)${hasPwNow ? ' (🔒 Secured)' : ' (⚠️ Set Vault Password)'}${conflictSuffix}`;
 
   const statusMessage = `Delta Synced ${ts}`;
   try {
@@ -881,6 +1075,8 @@ export async function executeUnifiedD1VaultSync(
     sessionToken: syncJson.sessionToken || activeSession,
     hasPassword: hasPwNow,
     tier: syncJson.tier,
+    active: Boolean(syncJson.active),
+    everPaid: Boolean(syncJson.everPaid),
     gblBattleLogs: finalGblLogs,
     show6BattleLogs: finalShow6Logs,
     deletedLogIds: tombArr,
@@ -889,6 +1085,9 @@ export async function executeUnifiedD1VaultSync(
     deletedTeamIds: teamTombArr,
     builtPokemonRoster: finalBuiltRoster,
     deletedBuiltPokemonIds: builtTombArr,
+    show6Rosters6: finalShow6RostersMy,
+    show6OpponentRosters6: finalShow6RostersOpp,
+    deletedShow6RosterKeys: show6RosterTombArr,
     conflicts: detectedConflicts,
     pulledSettings: pulledUserSettings,
     pulledSettingsUpdatedAt: pulledSettingsUpdAt,
@@ -900,6 +1099,7 @@ export async function executeUnifiedD1VaultSync(
     pushedLogsCount: logsToPush.length,
     pulledTeamsCount: pulledTeamsDeltaCount,
     pulledBuiltCount: pulledBuiltDeltaCount,
+    pulledShow6RostersCount,
     statusMessage
   };
 }

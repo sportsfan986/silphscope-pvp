@@ -27,7 +27,7 @@ import kotlin.math.roundToInt
 object CreatorCardsPngExporter {
 
     private fun withAlpha(color: Int, alpha255: Int): Int =
-        Color.argb(alpha255.coerceIn(0, 255), Color.red(color), Color.green(color), Color.blue(color))
+        CanvasThemeDrawUtils.withAlpha(color, alpha255)
 
     private fun posHex(theme: AppThemePalette): Int =
         if (theme.isLight) Color.parseColor("#047857") else Color.parseColor("#34D399")
@@ -70,14 +70,8 @@ object CreatorCardsPngExporter {
         return "silphscope-wrapped-$slug-$fmtSlug-$dateStr.png"
     }
 
-    private fun fitText(text: String, paint: Paint, maxWidth: Float): String {
-        if (paint.measureText(text) <= maxWidth) return text
-        var s = text
-        while (s.length > 3 && paint.measureText("$s…") > maxWidth) {
-            s = s.dropLast(1)
-        }
-        return if (s.length <= 3) text.take(3) else "$s…"
-    }
+    private fun fitText(text: String, paint: Paint, maxWidth: Float): String =
+        CanvasThemeDrawUtils.fitTextWithEllipsis(text, paint, maxWidth)
 
     private fun drawPill(
         canvas: Canvas,
@@ -91,28 +85,7 @@ object CreatorCardsPngExporter {
         strokeW: Float,
         text: String,
         textPaint: Paint
-    ) {
-        val rect = RectF(x, y, x + w, y + h)
-        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            color = fill
-        }
-        canvas.drawRoundRect(rect, r, r, fillPaint)
-        if (stroke != null && strokeW > 0f) {
-            val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeWidth = strokeW
-                color = stroke
-            }
-            canvas.drawRoundRect(rect, r, r, strokePaint)
-        }
-        val oldAlign = textPaint.textAlign
-        textPaint.textAlign = Paint.Align.CENTER
-        val fm = textPaint.fontMetrics
-        val cy = y + h / 2f - (fm.ascent + fm.descent) / 2f
-        canvas.drawText(fitText(text, textPaint, w - r), x + w / 2f, cy, textPaint)
-        textPaint.textAlign = oldAlign
-    }
+    ) = CanvasThemeDrawUtils.drawCenteredPill(canvas, x, y, w, h, r, fill, stroke, strokeW, text, textPaint)
 
     private fun drawShadowAuraAndFlames(canvas: Canvas, cx: Float, cy: Float, radius: Float, scale: Float) {
         val purple = Color.parseColor("#A855F7")
@@ -409,11 +382,17 @@ object CreatorCardsPngExporter {
             val plusLabel = if (slot.plusMoveLevel > 0) "  •  Move+${slot.plusMoveLevel}" else ""
             canvas.drawText("IVs ${slot.ivs}$plusLabel", cx + colW / 2f, cy + 180f * s, ivP)
 
+            val slotPlusMove = if (slot.plusMoveLevel > 0) {
+                OverlayService.resolveMegaPlusMoveStatic(slot.rawName, summary.leagueLabel)
+            } else null
             val moveLabels: List<String> = listOf(slot.fastMove, slot.chargedMove1, slot.chargedMove2)
                 .filter { it.isNotBlank() && it != "—" }
             moveLabels.take(3).forEachIndexed { mIdx, mv ->
                 val my = cy + 196f * s + mIdx * 26f * s
-                val mvColor = if (mIdx == 0) info else if (slot.plusMoveLevel > 0 && mIdx == 1) warn else pos
+                val isEligiblePlusPill = mIdx > 0 && slot.plusMoveLevel > 0 && (
+                    mv.endsWith("+") || (slotPlusMove != null && mv.equals(slotPlusMove, ignoreCase = true))
+                )
+                val mvColor = if (mIdx == 0) info else if (isEligiblePlusPill) warn else pos
                 val mvP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = theme.primaryTextColor
                     typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)

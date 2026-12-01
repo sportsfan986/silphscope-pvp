@@ -493,6 +493,7 @@ export function IvLabTab({
   const [builtC2Move, setBuiltC2Move] = useState<string>("Play Rough");
   const [builtLabel, setBuiltLabel] = useState<string>("");
   const [builtSaveFlash, setBuiltSaveFlash] = useState<boolean>(false);
+  const [confirmDeleteBuiltId, setConfirmDeleteBuiltId] = useState<string | null>(null);
 
   const [rosterSearch, setRosterSearch] = useState<string>("");
   const [rosterLeagueFilter, setRosterLeagueFilter] = useState<string>("ALL");
@@ -2268,14 +2269,38 @@ export function IvLabTab({
                     >
                       <Edit3 className="w-3.5 h-3.5" />
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => onDeleteBuiltPokemon(item.id)}
-                      className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20"
-                      title="Delete from Built Roster"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    {confirmDeleteBuiltId === item.id ? (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setConfirmDeleteBuiltId(null);
+                            onDeleteBuiltPokemon(item.id);
+                          }}
+                          className="rounded-lg border border-rose-500 bg-rose-600/80 px-2 py-1 text-[10px] font-extrabold text-white hover:bg-rose-500"
+                          title="Confirm permanent removal from Built Roster"
+                        >
+                          Confirm?
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteBuiltId(null)}
+                          className="rounded-lg border border-slate-700 bg-slate-900 px-1.5 py-1 text-[10px] font-bold text-slate-300 hover:text-white"
+                          title="Cancel Delete"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteBuiltId(item.id)}
+                        className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20"
+                        title="Delete from Built Roster"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
                 </div>
               ))}

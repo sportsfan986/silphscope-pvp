@@ -276,9 +276,14 @@ object HighlightClipExporter {
             Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         )
 
-        // Smart Frosted IGN Blur (Hides Trainer handles only when !isCutsceneActive; keeps Pokemon names/shields crisp)
+        // Smart Frosted IGN Blur (Hides Trainer handles in battle AND intro VS overlay; keeps Pokemon names/shields crisp)
         val isCutscene = trace?.isCutsceneActive == true
-        if (req.hideNames && !isCutscene) {
+        val elapsedMs = if (trace != null && trace.videoElapsedMs > 0L) trace.videoElapsedMs else (trace?.battleElapsedMs ?: 0L)
+        val isIntroVsCutscene = trace != null && (
+            trace.isIntroCountdownActive ||
+                (isCutscene && elapsedMs <= 6500L && trace.pendingChargeActor.isBlank())
+            )
+        if (req.hideNames && (!isCutscene || isIntroVsCutscene)) {
             val blurFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(232, 12, 19, 34) }
             val blurStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE; strokeWidth = 1.4f; color = Color.argb(170, 56, 189, 248)
@@ -289,7 +294,12 @@ object HighlightClipExporter {
                 textSize = 13f
                 textAlign = Paint.Align.CENTER
             }
-            for (nr in CreatorCardsAnalyticsEngine.HIDE_NAMES_IGN_NORMALIZED_RECTS) {
+            val targetRects = if (isIntroVsCutscene) {
+                CreatorCardsAnalyticsEngine.INTRO_HIDE_NAMES_IGN_NORMALIZED_RECTS
+            } else {
+                CreatorCardsAnalyticsEngine.HIDE_NAMES_IGN_NORMALIZED_RECTS
+            }
+            for (nr in targetRects) {
                 val rx = vx + (nr.x * drawW).toFloat()
                 val ry = vy + (nr.y * drawH).toFloat()
                 val rw = (nr.w * drawW).toFloat()
@@ -605,30 +615,7 @@ object HighlightClipExporter {
         context: Context,
         mp4File: File,
         displayName: String = "silphscope_highlight_${System.currentTimeMillis()}.mp4"
-    ): Pair<Boolean, String> {
-        val resolver = context.contentResolver
-        val values = ContentValues().apply {
-            put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
-            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-            put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/SilphScope PvP")
-            put(MediaStore.Video.Media.IS_PENDING, 1)
-        }
-        val itemUri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
-            ?: return false to "❌ Unable to create MediaStore video entry."
-        return try {
-            val out = resolver.openOutputStream(itemUri)
-                ?: throw IllegalStateException("Failed to open video output stream.")
-            out.use { os ->
-                mp4File.inputStream().use { ins -> ins.copyTo(os) }
-                os.flush()
-            }
-            resolver.update(itemUri, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
-            true to "💾 Saved $displayName to Movies/SilphScope PvP!"
-        } catch (e: Exception) {
-            try { resolver.delete(itemUri, null, null) } catch (_: Exception) {}
-            false to "❌ Failed to save video: ${e.message ?: "unknown error"}"
-        }
-    }
+    ): Pair<Boolean, String> = MediaExportHelper.saveVideoToMovies(context, mp4File, displayName)
 
     fun launchShareClipIntent(
         context: Context,

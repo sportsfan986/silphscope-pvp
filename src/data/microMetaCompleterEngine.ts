@@ -958,8 +958,10 @@ export function detectSeasonNemesisProfile(params: {
     .filter((r) => r.wins + r.losses >= 2 && r.losses >= 1)
     .map((r) => {
       const shrunkLossRate = (r.losses + 1.5) / (r.wins + r.losses + 3.0);
-      const meanBmf = r.bmfCnt > 0 ? r.bmfSum / r.bmfCnt : null;
-      const bmfPenalty = meanBmf !== null ? Math.max(0, (500 - meanBmf) / 100) * 0.12 : 0;
+      const meanBmfRaw = r.bmfCnt > 0 ? r.bmfSum / r.bmfCnt : null;
+      const meanBmfProb = meanBmfRaw !== null ? (meanBmfRaw > 1.5 ? meanBmfRaw / 1000 : meanBmfRaw) : null;
+      const bmfPenalty =
+        meanBmfProb !== null ? Math.min(1, Math.max(0, (0.5 - meanBmfProb) * 5)) * 0.12 : 0;
       const leadLossRate = r.leadSeen > 0 ? r.leadLosses / r.leadSeen : 0;
       const leadBonus = leadLossRate >= 0.65 ? 0.06 : 0;
       const severityScore = Number((shrunkLossRate + bmfPenalty + leadBonus).toFixed(4));
@@ -969,7 +971,7 @@ export function detectSeasonNemesisProfile(params: {
         losses: r.losses,
         leadSeen: r.leadSeen,
         leadLosses: r.leadLosses,
-        meanBmf: meanBmf !== null ? Math.round(meanBmf) : null,
+        meanBmf: meanBmfProb !== null ? Math.min(100, Math.max(0, Math.round(meanBmfProb * 100))) : null,
         shrunkLossRate: Number(shrunkLossRate.toFixed(4)),
         severityScore
       };

@@ -17,7 +17,7 @@ export function HelpTab({ setActiveTab, setShowOverlayQuickHelpModal, setShowHel
               <div>
                 <h2 className="text-lg font-bold text-white flex items-center gap-2">
                   <Info className="w-5 h-5 text-sky-400" />
-                  <span>📖 Complete Help, HUD Instructions, Tips &amp; Tactics Guide (v10.20)</span>
+                  <span>📖 Complete Help, HUD Instructions, Tips &amp; Tactics Guide (v10.30)</span>
                 </h2>
                 <p className="text-xs text-slate-400">
                   Everything you need to master the Android floating PvP overlay, 3x3 matchup &amp; shield matrix, bottom 3-column damage grid, 45s swap clocks, move pacing, Battle Log analytics, and PC Companion tools.
@@ -95,7 +95,7 @@ export function HelpTab({ setActiveTab, setShowOverlayQuickHelpModal, setShowHel
                   <strong className="text-white">Step 1 — Select or Switch Your Active Team (Main App):</strong> On the <strong>⚔️ Teams</strong> page in the main app, tap any team preset to make it active (or create a custom Great, Ultra, Master, or Mega Master League trio with auto-filled PvPoke recommended moves and IV/CP stat scaling). <em>To switch teams between sets, return to the main app and select another preset on the ⚔️ Teams page — it pushes immediately to the running overlay.</em>
                 </li>
                 <li>
-                  <strong className="text-white">Step 2 — Launch the Overlay:</strong> Tap <strong>Start Battle Overlay</strong> in the top status bar. Grant <em>Display over other apps</em> and <em>Screen Capture</em> (used strictly in-memory at 1 Hz for ML Kit OCR — zero screenshots are ever saved to disk).
+                  <strong className="text-white">Step 2 — Launch the Overlay:</strong> Tap <strong>Start Battle Overlay</strong> in the top status bar. Grant <em>Display over other apps</em> and <em>Screen Capture</em> (used strictly in-memory at 15 Hz High-Perf / 10 Hz Battery Saver vision &amp; optional Battle DVR).
                 </li>
                 <li>
                   <strong className="text-white">Step 3 — Reposition or Minimize Anytime (⚔️ Icon):</strong> Drag the overlay header bar to position it anywhere on screen. Between battles or while walking/catching Pokémon, tap the <strong>⚔️</strong> icon in the top-left of the overlay to collapse it into a tiny floating bubble and pause OCR scanning.
@@ -182,9 +182,9 @@ export function HelpTab({ setActiveTab, setShowOverlayQuickHelpModal, setShowHel
                 <li>
                   <strong className="text-white">Dual Independent 45s Swap Timers (&apos;You&apos; &amp; &apos;Opp&apos;):</strong> Automatically starts a 45-second countdown whenever you or the opponent switches Pokémon:
                   <span className="block ml-4 mt-1 text-slate-300">
-                    • <strong className="text-rose-400">Red (45s–16s):</strong> Switch locked on cooldown.<br />
-                    • <strong className="text-amber-300">Orange/Amber (15s–1s):</strong> Switch window opening soon — prepare to throw energy or time a catch.<br />
-                    • <strong className="text-emerald-400">Green (RDY):</strong> Switch available immediately.
+                    • <strong className="text-slate-100">White (45s–10s):</strong> Switch locked on cooldown.<br />
+                    • <strong className="text-yellow-300">Yellow (9s–1s, blinking + haptic ≤5s):</strong> Switch window opening soon — prepare to throw energy or time a catch.<br />
+                    • <strong className="text-emerald-400">Green (0s You)</strong> / <strong className="text-rose-400">Alert Red (0s Opp):</strong> Switch available immediately.
                   </span>
                 </li>
                 <li>

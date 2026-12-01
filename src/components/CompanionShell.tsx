@@ -114,7 +114,7 @@ function getTierBadgeMeta(tier: CompanionShellProps['webMembershipTier']): {
       };
     case 'comp':
       return {
-        label: 'COMPETITOR',
+        label: 'COMP DVR PASS',
         className: 'bg-purple-500/20 text-purple-300 border-purple-400/50'
       };
     default:
@@ -226,7 +226,7 @@ export function CompanionShell({
                   backgroundColor: `${activeTheme.accentHex}1A`
                 }}
               >
-                v10.20
+                v10.30
               </span>
             </div>
             <p

@@ -335,8 +335,15 @@ export function calculateOpponentMoveTimingRows(
         Object.values(POKEMON_DATABASE).find((p) => p.name.toLowerCase() === cleanT.toLowerCase()) ||
         Object.values(POKEMON_DATABASE)[0];
       const slotMember = teamMembers?.[slotIdx];
-      const tStats = computeEffectiveStatsForLeague(rawTStats, league, slotMember?.cp, slotMember?.ivs);
       const isTShadow = tName.toLowerCase().startsWith("shadow ");
+      const tStats = computeEffectiveStatsForLeague(
+        rawTStats,
+        league,
+        slotMember?.cp,
+        slotMember?.ivs,
+        isTShadow,
+        slotMember?.isBestBuddy
+      );
       const tDmg = calculateChargedDamage(oppStats, tStats, cm, isOppShadow, isTShadow);
       const tier: "resist" | "neutral" | "weak" =
         tDmg.percentage <= 35 ? "resist" : tDmg.percentage >= 60 || tDmg.mult >= 1.5 ? "weak" : "neutral";
@@ -612,9 +619,9 @@ export function calculateMyMoveTimingRows(
       const oDmg = calculateChargedDamage(userStats, oStats, existing, isUserShadow, isOShadow, userPlusLvl);
       const tier: "resist" | "neutral" | "weak" =
         oDmg.percentage >= 60 || oDmg.mult >= 1.5
-          ? "resist"
-          : oDmg.percentage <= 35
           ? "weak"
+          : oDmg.percentage <= 35
+          ? "resist"
           : "neutral";
       return {
         name: oName,
@@ -1301,6 +1308,11 @@ export function evaluateDiscreteShieldBattleRating(
 
   const isUserMimikyu = userSpeciesLower.includes("mimikyu");
   const isOppMimikyu = oppSpeciesLower.includes("mimikyu");
+  const isUserAegislash = userSpeciesLower.includes("aegislash");
+  const isOppAegislash = oppSpeciesLower.includes("aegislash");
+
+  const getAegislashFastDmgMult = (shields: number): number =>
+    shields >= 2 ? 0.42 : shields === 1 ? 0.68 : 1.12;
 
   // Standardized fast move factors matching PvPoke mechanics (DPT, STAB, & stat-bulk ratio)
   const computeFastMoveFactors = (
@@ -1329,29 +1341,16 @@ export function evaluateDiscreteShieldBattleRating(
     return { fastEff, energyMult };
   };
 
-  const userFastFactors = computeFastMoveFactors(
+  const rawUserFastFactors = computeFastMoveFactors(
     userResolved.fastMove,
     myStats,
     userResolved.isShadow,
     oppStats,
     oppResolved.isShadow
   );
-
-  const evalChargedMoveAgainst = (
-    attacker: PokemonStats,
-    defender: PokemonStats,
-    cm: ChargedMove,
-    atkShadow: boolean,
-    defShadow: boolean,
-    plusMoveLevel: number = 4
-  ): { pct: number; energy: number } => {
-    const rawPct = calculateChargedDamage(attacker, defender, cm, atkShadow, defShadow, plusMoveLevel).percentage;
-    const energy = Math.max(35, cm.energyCost || 50);
-    const paceFactor = Math.max(0.86, Math.min(1.18, Math.pow(50.0 / energy, 0.26)));
-    return {
-      pct: rawPct * paceFactor,
-      energy
-    };
+  const userFastFactors = {
+    fastEff: isUserAegislash ? rawUserFastFactors.fastEff * getAegislashFastDmgMult(sUser) : rawUserFastFactors.fastEff,
+    energyMult: rawUserFastFactors.energyMult
   };
 
   const userC1Move = userResolved.chargedMoves[0] || {
@@ -1428,17 +1427,21 @@ export function evaluateDiscreteShieldBattleRating(
     userC3RawPct
   );
 
-  const userChargedForEval = userC3Move
-    ? [...userResolved.chargedMoves.slice(0, 2), userC3Move]
-    : userResolved.chargedMoves.slice(0, 2);
-  const userChargedEval = userChargedForEval.map((cm) =>
-    evalChargedMoveAgainst(myStats, oppStats, cm, userResolved.isShadow, oppResolved.isShadow, userPlusLvl)
+  const bestUserCharged = Math.max(userC1RawPct, userC2RawPct, userC3RawPct);
+  const minUserCharged =
+    userC3RawPct > 0
+      ? Math.min(userC1RawPct, userC2RawPct, userC3RawPct)
+      : Math.min(userC1RawPct, userC2RawPct);
+  const userFastestCandidates: Array<{ energy: number; pct: number }> = [
+    { energy: Math.max(35, userC1Move.energyCost || 50), pct: userC1RawPct },
+    { energy: Math.max(35, userC2Move.energyCost || 50), pct: userC2RawPct }
+  ];
+  if (userC3Move && userC3RawPct > 0) {
+    userFastestCandidates.push({ energy: Math.max(35, userC3Move.energyCost || 50), pct: userC3RawPct });
+  }
+  const fastestUserMove = userFastestCandidates.reduce((prev, curr) =>
+    curr.energy < prev.energy ? curr : prev
   );
-  const bestUserCharged = userChargedEval.length ? Math.max(...userChargedEval.map((c) => c.pct)) : 45;
-  const minUserCharged = userChargedEval.length ? Math.min(...userChargedEval.map((c) => c.pct)) : 35;
-  const fastestUserMove = userChargedEval.length
-    ? userChargedEval.reduce((prev, curr) => (curr.energy < prev.energy ? curr : prev), userChargedEval[0])
-    : { pct: minUserCharged, energy: 45 };
 
   const shadowBulkDelta = (userResolved.isShadow ? -12 : 0) + (oppResolved.isShadow ? 12 : 0);
   const avgShields = (sUser + sOpp) * 0.5;
@@ -1451,38 +1454,42 @@ export function evaluateDiscreteShieldBattleRating(
     attackerBestPct: number,
     attackerMinPct: number,
     attackerFastestPct: number,
-    attackerFastestEnergy: number,
-    attackerFastEff: number,
     mimikyuShields: number
   ): { avgIncomingChargedPressure: number; avgMimikyuNetBonus: number } => {
-    const fastestPaceFactor = Math.min(1.25, Math.max(0.95, 48.0 / Math.max(35, attackerFastestEnergy)));
-    const totalBlocks = mimikyuShields + 1;
+    const cheaperBaitRatio = Math.max(0.42, Math.min(1.0, attackerFastestPct / Math.max(1, attackerBestPct)));
+    const baitTempoTax = (1.0 - cheaperBaitRatio) * 18.0;
 
-    const residualUnblockedAfterA =
-      totalBlocks === 1
-        ? (attackerBestPct * 0.65 + attackerFastestPct * 0.35) * 1.12
-        : totalBlocks === 2
-        ? attackerFastestPct * 0.85 * fastestPaceFactor
-        : attackerFastestPct * 0.58 * fastestPaceFactor;
-    const lateBustedDefPenaltyA =
-      (mimikyuShields === 0 ? 14 : mimikyuShields === 1 ? 7 : 3) * (0.85 + 0.3 * attackerFastEff);
-    const disguiseSavedValueA = attackerFastestPct * 0.42 + (mimikyuShields === 0 ? 24 : 16);
-    const netBonusA = disguiseSavedValueA - lateBustedDefPenaltyA;
-
-    const postDisguisePressureB =
+    const pressureAllShieldsFirst =
       mimikyuShields === 0
-        ? attackerBestPct * 1.25
+        ? (attackerFastestPct * 0.30 + attackerBestPct * 0.70) * 1.22 - baitTempoTax
         : mimikyuShields === 1
-        ? ((attackerBestPct + attackerMinPct) * 0.5) * 1.02 * 1.25
-        : attackerMinPct * 0.72 * 1.25;
-    const earlyBustedDefPenaltyB =
-      (mimikyuShields === 0 ? 14 : mimikyuShields === 1 ? 19 : 23) * (0.85 + 0.35 * attackerFastEff);
-    const disguiseSavedValueB = attackerFastestPct * 0.38 + (mimikyuShields === 0 ? 24 : 14);
-    const netBonusB = disguiseSavedValueB - earlyBustedDefPenaltyB;
+        ? (attackerFastestPct * 0.55 + attackerMinPct * 0.45) * 0.90 - baitTempoTax * 1.25
+        : attackerFastestPct * 0.62 - baitTempoTax * 1.45;
+    const bonusAllShieldsFirst =
+      mimikyuShields === 0
+        ? 28.0 + attackerBestPct * 0.20 - 11.0
+        : mimikyuShields === 1
+        ? 26.0 + attackerBestPct * 0.18 - 6.0
+        : 22.0 + attackerBestPct * 0.15 - 3.0;
+
+    const bustedMult = 1.25;
+    const pressureDisguiseFirst =
+      mimikyuShields === 0
+        ? (attackerFastestPct * 0.30 + attackerBestPct * 0.70 * bustedMult) * 1.28 - baitTempoTax * 0.85
+        : mimikyuShields === 1
+        ? (attackerFastestPct * 0.45 + (attackerBestPct + attackerMinPct) * 0.5 * bustedMult * 0.55) * 1.04 -
+          baitTempoTax * 0.90
+        : attackerFastestPct * 0.76 * bustedMult - baitTempoTax * 0.95;
+    const bonusDisguiseFirst =
+      mimikyuShields === 0
+        ? 24.0 + attackerBestPct * 0.18 - 14.0
+        : mimikyuShields === 1
+        ? 19.0 + attackerBestPct * 0.15 - 13.0
+        : 14.0 + attackerBestPct * 0.12 - 12.0;
 
     return {
-      avgIncomingChargedPressure: 0.5 * (residualUnblockedAfterA + postDisguisePressureB),
-      avgMimikyuNetBonus: 0.5 * (netBonusA + netBonusB)
+      avgIncomingChargedPressure: 0.5 * (pressureAllShieldsFirst + pressureDisguiseFirst),
+      avgMimikyuNetBonus: 0.5 * (bonusAllShieldsFirst + bonusDisguiseFirst)
     };
   };
 
@@ -1493,11 +1500,9 @@ export function evaluateDiscreteShieldBattleRating(
       bestUserCharged,
       minUserCharged,
       fastestUserMove.pct,
-      fastestUserMove.energy,
-      userFastFactors.fastEff,
       sOpp
     );
-    userChargedImpact = evalOppMimi.avgIncomingChargedPressure * userFastFactors.energyMult;
+    userChargedImpact = evalOppMimi.avgIncomingChargedPressure;
     oppMimikyuBonus = evalOppMimi.avgMimikyuNetBonus;
   } else {
     userChargedImpact = userCycleSim.effectivePressure * userCycleSim.effectiveFreqMult;
@@ -1505,13 +1510,17 @@ export function evaluateDiscreteShieldBattleRating(
 
   // Evaluate single opponent move combination (oppFast, oppC1, oppC2)
   const evalSingleOpponentMovesetBr = (oppFast: FastMove, oppC1: ChargedMove, oppC2: ChargedMove): number => {
-    const oppFastFactors = computeFastMoveFactors(
+    const rawOppFastFactors = computeFastMoveFactors(
       oppFast,
       oppStats,
       oppResolved.isShadow,
       myStats,
       userResolved.isShadow
     );
+    const oppFastFactors = {
+      fastEff: isOppAegislash ? rawOppFastFactors.fastEff * getAegislashFastDmgMult(sOpp) : rawOppFastFactors.fastEff,
+      energyMult: rawOppFastFactors.energyMult
+    };
     const oppFastTurns = Math.max(1, oppFast.turns || 2);
     const oppFastEnergy = oppFast.energyGain || oppFastTurns * 3.5;
     const oppFastEpt = oppFastEnergy / oppFastTurns;
@@ -1543,11 +1552,21 @@ export function evaluateDiscreteShieldBattleRating(
       oppC3RawPct
     );
 
-    const c1Eval = evalChargedMoveAgainst(oppStats, myStats, oppC1, oppResolved.isShadow, userResolved.isShadow);
-    const c2Eval = evalChargedMoveAgainst(oppStats, myStats, oppC2, oppResolved.isShadow, userResolved.isShadow);
-    const bestOppCharged = Math.max(c1Eval.pct, c2Eval.pct);
-    const minOppCharged = Math.min(c1Eval.pct, c2Eval.pct);
-    const fastestOppMove = c1Eval.energy <= c2Eval.energy ? c1Eval : c2Eval;
+    const bestOppCharged = Math.max(oppC1RawPct, oppC2RawPct, oppC3RawPct);
+    const minOppCharged =
+      oppC3RawPct > 0
+        ? Math.min(oppC1RawPct, oppC2RawPct, oppC3RawPct)
+        : Math.min(oppC1RawPct, oppC2RawPct);
+    const oppFastestCandidates: Array<{ energy: number; pct: number }> = [
+      { energy: Math.max(35, oppC1.energyCost || 50), pct: oppC1RawPct },
+      { energy: Math.max(35, oppC2.energyCost || 50), pct: oppC2RawPct }
+    ];
+    if (oppC3Move && oppC3RawPct > 0) {
+      oppFastestCandidates.push({ energy: Math.max(35, oppC3Move.energyCost || 50), pct: oppC3RawPct });
+    }
+    const fastestOppMove = oppFastestCandidates.reduce((prev, curr) =>
+      curr.energy < prev.energy ? curr : prev
+    );
 
     let oppChargedImpact: number;
     let userMimikyuBonus = 0;
@@ -1556,11 +1575,9 @@ export function evaluateDiscreteShieldBattleRating(
         bestOppCharged,
         minOppCharged,
         fastestOppMove.pct,
-        fastestOppMove.energy,
-        oppFastFactors.fastEff,
         sUser
       );
-      oppChargedImpact = evalUserMimi.avgIncomingChargedPressure * oppFastFactors.energyMult;
+      oppChargedImpact = evalUserMimi.avgIncomingChargedPressure;
       userMimikyuBonus = evalUserMimi.avgMimikyuNetBonus;
     } else {
       oppChargedImpact = oppCycleSim.effectivePressure * oppCycleSim.effectiveFreqMult;
@@ -1571,11 +1588,6 @@ export function evaluateDiscreteShieldBattleRating(
     const shieldAdvantageDelta =
       shieldDiff * (85 + 0.65 * ((bestOppCharged + bestUserCharged) * 0.5));
 
-    // Special mechanics are modeled once in their physical damage/absorption paths:
-    // - Mimikyu Disguise: Path A vs Path B 50/50 shield absorption vs Busted -1 DEF penalty (userMimikyuBonus - oppMimikyuBonus)
-    // - Morpeko Aura Wheel: 1.15x +1 ATK buff + Electric/Dark rotation already applied in calculateChargedDamage (zero flat double-bonus)
-    // - Cramorant Gulp Missile: 1.14x Surf catch debuff/retaliation already applied in calculateChargedDamage (zero flat double-bonus)
-    // - Aegislash Stance Change: True 97 ATK / 291 DEF Shield Forme stats used without +28/+12 flat rating inflation
     const specialMechanicsDelta = userMimikyuBonus - oppMimikyuBonus;
 
     const raw = Math.round(
@@ -1583,6 +1595,22 @@ export function evaluateDiscreteShieldBattleRating(
     );
     return Math.max(150, Math.min(850, raw));
   };
+
+  const hasExplicitOppOverride =
+    typeof oppInput === "object" &&
+    Boolean(
+      oppInput.fastMove?.trim() || oppInput.chargedMove1?.trim() || oppInput.chargedMove2?.trim()
+    );
+  if (hasExplicitOppOverride) {
+    const directRating = evalSingleOpponentMovesetBr(
+      oppResolved.fastMove,
+      oppResolved.chargedMoves[0],
+      oppResolved.chargedMoves[1] || oppResolved.chargedMoves[0]
+    );
+    if (DISCRETE_SHIELD_BR_CACHE.size > 250000) DISCRETE_SHIELD_BR_CACHE.clear();
+    DISCRETE_SHIELD_BR_CACHE.set(cacheKey, directRating);
+    return directRating;
+  }
 
   // Resolve opponent's legal PvPoke move pool: fast1, optional fast2, charge1, optional charge2, charge3, charge4
   const oppMovePool = getAvailableMovePoolForPokemon(oppStats, league);

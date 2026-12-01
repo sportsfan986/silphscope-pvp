@@ -3613,35 +3613,70 @@ export function resolveZygardeFormForLeague(rawClean: string, league?: string): 
   return bySid(["zygarde", "zygarde_50"]) || bySid(["zygarde_complete"]);
 }
 
-export function findPokemonByName(name: string, league?: string): PokemonStats | undefined {
+export const CANONICAL_SPECIES_ALIAS_MAP: Record<string, string> = {
+  "zamazenta (crowned shield)": "Zamazenta (Crowned)",
+  "zamazenta_crowned_shield": "Zamazenta (Crowned)",
+  "zamazenta crowned": "Zamazenta (Crowned)",
+  "zacian (crowned sword)": "Zacian (Crowned)",
+  "zacian_crowned_sword": "Zacian (Crowned)",
+  "zacian crowned": "Zacian (Crowned)",
+  "zygarde complete": "Zygarde (Complete)",
+  "zygarde_complete": "Zygarde (Complete)",
+  "keldeo resolute": "Keldeo (Resolute)",
+  "keldeo": "Keldeo (Resolute)"
+};
+
+let cachedPokemonDbIndexSize = -1;
+let cachedPokemonLookupIndex: Map<string, PokemonStats> = new Map();
+
+function getPokemonLookupIndex(): Map<string, PokemonStats> {
+  const entries = Object.values(POKEMON_DATABASE);
+  if (entries.length !== cachedPokemonDbIndexSize) {
+    const idx = new Map<string, PokemonStats>();
+    for (const p of entries) {
+      const nameLow = p.name.toLowerCase();
+      const sidLow = p.speciesId.toLowerCase();
+      const noParenLow = nameLow.replace(/[()]/g, "").replace(/\s+/g, " ").trim();
+      if (!idx.has(nameLow)) idx.set(nameLow, p);
+      if (!idx.has(sidLow)) idx.set(sidLow, p);
+      if (!idx.has(noParenLow)) idx.set(noParenLow, p);
+    }
+    cachedPokemonLookupIndex = idx;
+    cachedPokemonDbIndexSize = entries.length;
+  }
+  return cachedPokemonLookupIndex;
+}
+
+export function resolveCanonicalSpeciesForLeague(name: string, league?: string): PokemonStats | undefined {
   if (!name) return undefined;
   const trimmed = name.trim();
-  const clean = trimmed.replace(/^Shadow\s+/i, "").replace(/\s*\(Shadow\)$/i, "").trim();
+  const rawClean = trimmed.replace(/^Shadow\s+/i, "").replace(/\s*\(Shadow\)$/i, "").trim();
+  const clean = CANONICAL_SPECIES_ALIAS_MAP[rawClean.toLowerCase()] || rawClean;
   const zMatch = resolveZygardeFormForLeague(clean, league);
   if (zMatch) return zMatch;
   const altForm = buildAlternateMegaPrimalQueryName(clean);
   const canonMega = canonicalizeMegaPrimalDisplayName(clean);
-  const cleanLow = clean.toLowerCase();
-  const altLow = altForm.toLowerCase();
-  const canonMegaLow = canonMega.toLowerCase();
-  const noParenLow = cleanLow.replace(/[()]/g, "").replace(/\s+/g, " ").trim();
-  return (
+  const direct =
     POKEMON_DATABASE[trimmed] ||
     POKEMON_DATABASE[clean] ||
     (canonMega ? POKEMON_DATABASE[canonMega] : undefined) ||
-    (altForm ? POKEMON_DATABASE[altForm] : undefined) ||
-    Object.values(POKEMON_DATABASE).find((p) => {
-      const pLow = p.name.toLowerCase();
-      return (
-        pLow === trimmed.toLowerCase() ||
-        pLow === cleanLow ||
-        (canonMegaLow && pLow === canonMegaLow) ||
-        (altLow && pLow === altLow) ||
-        pLow.replace(/[()]/g, "").replace(/\s+/g, " ").trim() === noParenLow ||
-        p.speciesId.toLowerCase() === cleanLow.replace(/\s+/g, "_")
-      );
-    })
+    (altForm ? POKEMON_DATABASE[altForm] : undefined);
+  if (direct) return direct;
+  const idx = getPokemonLookupIndex();
+  const cleanLow = clean.toLowerCase();
+  const noParenLow = cleanLow.replace(/[()]/g, "").replace(/\s+/g, " ").trim();
+  return (
+    idx.get(trimmed.toLowerCase()) ||
+    idx.get(cleanLow) ||
+    (canonMega ? idx.get(canonMega.toLowerCase()) : undefined) ||
+    (altForm ? idx.get(altForm.toLowerCase()) : undefined) ||
+    idx.get(noParenLow) ||
+    idx.get(cleanLow.replace(/\s+/g, "_"))
   );
+}
+
+export function findPokemonByName(name: string, league?: string): PokemonStats | undefined {
+  return resolveCanonicalSpeciesForLeague(name, league);
 }
 
 function matchesShadowKeySet(
@@ -4765,17 +4800,19 @@ export function calculateChargedDamage(
   const atkSpeciesLower = (attacker.baseSpecies || attacker.speciesId || attacker.name).toLowerCase();
   const defSpeciesLower = (defender.baseSpecies || defender.speciesId || defender.name).toLowerCase();
   const moveLower = (move.name || "").toLowerCase();
-  const isPlusMove = move.name.trim().endsWith("+");
+  const cleanMoveName = move.name.trim();
+  const isPlusMove = cleanMoveName.endsWith("+") || cleanMoveName.toUpperCase().endsWith("_PLUS");
   const effectiveMovePower = resolveEffectiveChargedMovePower(move.power, move.name, plusMoveLevel);
   if (isPlusMove && effectiveMovePower <= 0) {
     return { damage: 0, percentage: 0, isStab: false, mult: 1.0 };
   }
 
-  const isMorpekoAuraWheel =
-    atkSpeciesLower.includes("morpeko") && moveLower.includes("aura wheel");
+  const isMorpeko = atkSpeciesLower.includes("morpeko");
+  const isMorpekoAuraWheel = isMorpeko && moveLower.includes("aura wheel");
   const isAttackerAegislash = atkSpeciesLower.includes("aegislash");
   const isDefenderAegislash = defSpeciesLower.includes("aegislash");
   const isAttackerCramorant = atkSpeciesLower.includes("cramorant");
+  const isDefenderCramorant = defSpeciesLower.includes("cramorant");
 
   const isStab = isMorpekoAuraWheel || attacker.types.includes(move.type);
   const stabMult = isStab ? 1.2 : 1.0;
@@ -4784,7 +4821,7 @@ export function calculateChargedDamage(
   if (isMorpekoAuraWheel) {
     const effElectric = getTypeMultiplier("electric", defender.types);
     const effDark = getTypeMultiplier("dark", defender.types);
-    typeMult = 0.65 * Math.max(effElectric, effDark) + 0.35 * Math.min(effElectric, effDark);
+    typeMult = 0.60 * Math.max(effElectric, effDark) + 0.40 * Math.min(effElectric, effDark);
   } else {
     typeMult = getTypeMultiplier(move.type, defender.types);
   }
@@ -4792,23 +4829,27 @@ export function calculateChargedDamage(
   let atk = attacker.baseStats.atk * (isAttackerShadow ? 1.2 : 1.0);
   if (isMorpekoAuraWheel) {
     // Aura Wheel guaranteed +1 Attack stage self-buff (counted once here, never duplicated in flat BR deltas)
-    atk *= 1.15;
+    atk *= 1.20;
+  } else if (isMorpeko) {
+    atk *= 1.12;
+  } else if (isAttackerCramorant) {
+    // Gulp Missile: Surf loads Arrokuda (-1 Def stage on target) or Pikachu (-1 Atk stage) + retaliation chip (counted once here)
+    atk *= 1.12;
   }
   if (isAttackerAegislash) {
     // Stance Change: Shield Forme (97 Atk / 291 Def) uses authentic base stats with a modest 1.22x charged stance factor
     // so it does not receive 291 Attack AND 291 Defense simultaneously.
-    if (attacker.baseStats.atk < attacker.baseStats.def) {
+    if (attacker.baseStats.atk < attacker.baseStats.def * 0.65) {
       atk *= 1.22;
     }
   }
-  if (isAttackerCramorant) {
-    // Gulp Missile: Surf loads Arrokuda (-1 Def stage on target) or Pikachu (-1 Atk stage) + retaliation chip (counted once here)
-    atk *= moveLower.includes("surf") ? 1.14 : 1.08;
-  }
 
   let def = defender.baseStats.def * (isDefenderShadow ? 0.8333333 : 1.0);
-  if (isDefenderAegislash && defender.baseStats.def > defender.baseStats.atk) {
+  if (isDefenderAegislash && defender.baseStats.def > defender.baseStats.atk * 1.15) {
     def *= 0.82;
+  }
+  if (isDefenderCramorant) {
+    def *= 1.08;
   }
   const maxHp = Math.max(1, defender.baseStats.hp);
 
@@ -5199,8 +5240,8 @@ export function computeEffectiveStatsForLeague(
       resolvedCp: targetCp,
       resolvedLevel,
       baseStats: {
-        atk: Number((uAtk * cpm).toFixed(2)),
-        def: Number((uDef * cpm).toFixed(2)),
+        atk: uAtk * cpm,
+        def: uDef * cpm,
         hp: Math.max(10, Math.floor(uHp * cpm))
       }
     };
@@ -5256,8 +5297,8 @@ export function computeEffectiveStatsForLeague(
     ...withLeagueMoves,
     resolvedCp: targetCp,
     baseStats: {
-      atk: Number((adjAtkAtRef * cpmScale).toFixed(2)),
-      def: Number((adjDefAtRef * cpmScale).toFixed(2)),
+      atk: adjAtkAtRef * cpmScale,
+      def: adjDefAtRef * cpmScale,
       hp: Math.max(10, Math.round(adjHpAtRef * cpmScale))
     }
   };
@@ -5683,102 +5724,128 @@ export interface ChargedCycleSimResult {
 }
 
 export const BASELINE_MOVE_BUFF_EFFECTS: Record<string, MoveBuffEffect> = {
-  // Guaranteed (100% chance) opponent debuff moves
-  "bulldoze": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: -1, chance: 1.0 },
-  "icy wind": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 1.0 },
-  "chilling water": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 1.0 },
-  "lunge": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 1.0 },
-  "feather dance": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -2, oppDefDelta: 0, chance: 1.0 },
-  "rock tomb": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 1.0 },
-  "sand tomb": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: -1, chance: 1.0 },
-  "poison fang": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: -1, chance: 1.0 },
-  "psychic fangs": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: -1, chance: 1.0 },
+  "acid armor": { selfAtkDelta: 0, selfDefDelta: 2, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
   "acid spray": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: -2, chance: 1.0 },
   "acid spray+": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: -2, chance: 1.0 },
-  "glaciate": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 1.0 },
-  "mystical fire": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 1.0 },
-  "mystical fire+": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 1.0 },
+  "aeroblast": { selfAtkDelta: 2, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: 0, chance: 0.125 },
+  "air cutter": { selfAtkDelta: 1, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: 0, chance: 0.125 },
+  "ancient power": { selfAtkDelta: 1, selfDefDelta: 1, oppAtkDelta: 0, oppDefDelta: 0, chance: 0.1 },
+  "aqua step": { selfAtkDelta: 1, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
+  "armor cannon": { selfAtkDelta: 0, selfDefDelta: -1, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
+  "aura wheel": { selfAtkDelta: 1, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
+  "aurora beam": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 0.1 },
+  "beak blast": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 1.0 },
+  "blaze kick": { selfAtkDelta: 1, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: 0, chance: 0.125 },
+  "bleakwind storm": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 1.0 },
+  "brave bird": { selfAtkDelta: 0, selfDefDelta: -3, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
+  "brave bird+": { selfAtkDelta: 0, selfDefDelta: -3, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
+  "breaking swipe": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 1.0 },
   "brick break": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: -1, chance: 1.0 },
   "brick break+": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: -1, chance: 1.0 },
   "bubble beam": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 1.0 },
-  "memento": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -2, oppDefDelta: 0, chance: 1.0 },
-  "obstruct": { selfAtkDelta: 0, selfDefDelta: 1, oppAtkDelta: 0, oppDefDelta: -1, chance: 1.0 },
-  "zap cannon+": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 1.0 },
-  // Guaranteed (100% chance) self-buff moves
-  "rage fist": { selfAtkDelta: 1, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
-  "power-up punch": { selfAtkDelta: 1, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
-  "flame charge": { selfAtkDelta: 1, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
-  "trailblaze": { selfAtkDelta: 1, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
-  "triple axel": { selfAtkDelta: 1, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
-  "torch song": { selfAtkDelta: 1, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
-  "aura wheel": { selfAtkDelta: 1, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
+  "bug buzz": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: -1, chance: 0.3 },
+  "bulldoze": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: -1, chance: 1.0 },
+  "chilling water": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 1.0 },
+  "clanging scales": { selfAtkDelta: 0, selfDefDelta: -1, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
+  "close combat": { selfAtkDelta: 0, selfDefDelta: -2, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
+  "crabhammer": { selfAtkDelta: 2, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: 0, chance: 0.125 },
+  "cross poison": { selfAtkDelta: 2, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: 0, chance: 0.125 },
+  "crunch": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: -1, chance: 0.2 },
+  "crush claw": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: -1, chance: 0.5 },
+  "defense curl": { selfAtkDelta: 0, selfDefDelta: 1, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
+  "draco meteor": { selfAtkDelta: -2, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
+  "dragon ascent": { selfAtkDelta: 0, selfDefDelta: -1, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
+  "drain punch": { selfAtkDelta: 0, selfDefDelta: 1, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
+  "draining kiss": { selfAtkDelta: 0, selfDefDelta: 1, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
+  "drum beating": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 1.0 },
+  "earth power": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: -1, chance: 0.1 },
+  "energy ball": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: -1, chance: 0.1 },
+  "feather dance": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -2, oppDefDelta: 0, chance: 1.0 },
   "fell stinger": { selfAtkDelta: 1, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
   "fell stinger+": { selfAtkDelta: 1, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
-  "drain punch": { selfAtkDelta: 0, selfDefDelta: 1, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
-  "parabolic charge": { selfAtkDelta: 0, selfDefDelta: 1, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
-  "skull bash": { selfAtkDelta: 0, selfDefDelta: 1, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
-  "defense curl": { selfAtkDelta: 0, selfDefDelta: 1, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
+  "flame charge": { selfAtkDelta: 1, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
+  "flash cannon": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: -1, chance: 0.1 },
+  "fleur cannon": { selfAtkDelta: -2, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
+  "flower trick": { selfAtkDelta: 1, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
+  "focus blast": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: -1, chance: 0.1 },
+  "freeze shock": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 0.3 },
+  "glaciate": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 1.0 },
+  "glaive rush": { selfAtkDelta: 0, selfDefDelta: -1, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
+  "headlong rush": { selfAtkDelta: 0, selfDefDelta: -1, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
+  "high jump kick": { selfAtkDelta: 0, selfDefDelta: -4, oppAtkDelta: 0, oppDefDelta: 0, chance: 0.1 },
+  "ice burn": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: -1, chance: 0.3 },
+  "icy wind": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 1.0 },
   "iron defense": { selfAtkDelta: 0, selfDefDelta: 2, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
-  "acid armor": { selfAtkDelta: 0, selfDefDelta: 2, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
-  "geomancy": { selfAtkDelta: 2, selfDefDelta: 2, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
-  // Guaranteed (100% chance) self-debuff moves
-  "close combat": { selfAtkDelta: 0, selfDefDelta: -2, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
-  "wild charge": { selfAtkDelta: 0, selfDefDelta: -2, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
-  "brave bird": { selfAtkDelta: 0, selfDefDelta: -3, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
-  "brave bird+": { selfAtkDelta: 0, selfDefDelta: -3, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
-  "superpower": { selfAtkDelta: -1, selfDefDelta: -1, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
-  "overheat": { selfAtkDelta: -2, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
-  "draco meteor": { selfAtkDelta: -2, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
-  "psycho boost": { selfAtkDelta: -2, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
   "leaf storm": { selfAtkDelta: -2, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
-  "v-create": { selfAtkDelta: 0, selfDefDelta: -3, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
-  "dragon ascent": { selfAtkDelta: -1, selfDefDelta: -1, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
-  "clanging scales": { selfAtkDelta: 0, selfDefDelta: -1, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
-  "volt tackle": { selfAtkDelta: 0, selfDefDelta: -1, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
-  "volt tackle+": { selfAtkDelta: 0, selfDefDelta: -1, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
-  // Probabilistic (chance < 1.0) moves — confirmed in-battle via Spatial ML Kit OCR
-  "breaking swipe": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 0.5 },
-  "crunch": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: -1, chance: 0.3 },
+  "leaf tornado": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -2, oppDefDelta: 0, chance: 0.5 },
   "liquidation": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: -1, chance: 0.3 },
   "liquidation+": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: -1, chance: 0.3 },
-  "shadow ball": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: -1, chance: 0.1 },
-  "shadow bone": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: -1, chance: 0.2 },
-  "earth power": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: -1, chance: 0.1 },
-  "bug buzz": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: -1, chance: 0.3 },
-  "psychic": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: -1, chance: 0.1 },
-  "scald": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 0.5 },
-  "scorching sands": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 0.3 },
-  "moonblast": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 0.1 },
+  "lunge": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 1.0 },
+  "luster purge": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: -1, chance: 0.5 },
+  "magma storm": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: -1, chance: 0.3 },
+  "make it rain": { selfAtkDelta: -1, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
+  "memento": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -2, oppDefDelta: 0, chance: 1.0 },
+  "meteor beam": { selfAtkDelta: 1, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
+  "meteor mash": { selfAtkDelta: 1, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: 0, chance: 0.2 },
+  "mind blown": { selfAtkDelta: 0, selfDefDelta: -4, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
   "mirror shot": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 0.3 },
-  "zap cannon": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 0.66 },
-  "night slash": { selfAtkDelta: 2, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: 0, chance: 0.125 },
-  "air cutter": { selfAtkDelta: 1, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: 0, chance: 0.3 },
-  "ancient power": { selfAtkDelta: 1, selfDefDelta: 1, oppAtkDelta: 0, oppDefDelta: 0, chance: 0.1 },
+  "mist ball": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 0.5 },
+  "moonblast": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 0.1 },
+  "moonblast+": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 0.1 },
+  "muddy water": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 0.3 },
+  "mystical fire": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 1.0 },
+  "mystical fire+": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 1.0 },
+  "mystical power": { selfAtkDelta: 1, selfDefDelta: 1, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
+  "nature's madness": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: -1, chance: 1.0 },
+  "night slash": { selfAtkDelta: 1, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: 0, chance: 0.125 },
+  "oblivion wing": { selfAtkDelta: 0, selfDefDelta: 1, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
+  "obstruct": { selfAtkDelta: 0, selfDefDelta: 1, oppAtkDelta: 0, oppDefDelta: -1, chance: 1.0 },
+  "octazooka": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -2, oppDefDelta: 0, chance: 0.5 },
   "ominous wind": { selfAtkDelta: 1, selfDefDelta: 1, oppAtkDelta: 0, oppDefDelta: 0, chance: 0.1 },
   "ominous wind+": { selfAtkDelta: 1, selfDefDelta: 1, oppAtkDelta: 0, oppDefDelta: 0, chance: 0.1 },
-  "silver wind": { selfAtkDelta: 1, selfDefDelta: 1, oppAtkDelta: 0, oppDefDelta: 0, chance: 0.1 },
-  "meteor mash": { selfAtkDelta: 1, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: 0, chance: 0.2 },
-  "sandsear storm": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 0.2 },
-  "bleakwind storm": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 0.2 },
-  "wildbolt storm": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 0.2 },
-  "muddy water": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 0.3 },
-  "octazooka": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -2, oppDefDelta: 0, chance: 0.5 },
-  "leaf tornado": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -2, oppDefDelta: 0, chance: 0.5 },
-  "seed flare": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: -2, chance: 0.4 },
-  "spirit shackle": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: -1, chance: 0.33 },
-  "razor shell": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: -1, chance: 0.5 },
-  "crush claw": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: -1, chance: 0.5 },
-  "aurora beam": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 0.3 },
-  "signal beam": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: -1, chance: 0.2 },
-  "flash cannon": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: -1, chance: 0.1 },
-  "focus blast": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: -1, chance: 0.1 },
-  "energy ball": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: -1, chance: 0.1 },
-  "luster purge": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: -1, chance: 0.5 },
-  "mist ball": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 0.5 },
+  "overheat": { selfAtkDelta: -2, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
+  "parabolic charge": { selfAtkDelta: 0, selfDefDelta: 1, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
   "play rough": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 0.1 },
+  "poison fang": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: -1, chance: 1.0 },
+  "power-up punch": { selfAtkDelta: 1, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
+  "psychic": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: -1, chance: 0.1 },
+  "psychic fangs": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: -1, chance: 1.0 },
+  "psycho boost": { selfAtkDelta: -2, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
+  "rage fist": { selfAtkDelta: 1, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
+  "razor shell": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: -1, chance: 0.5 },
+  "rock tomb": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 1.0 },
   "sacred fire": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 0.5 },
   "sacred fire+": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 0.5 },
-  "sacred fire++": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 0.5 }
+  "sacred fire++": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 0.5 },
+  "sand tomb": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: -1, chance: 1.0 },
+  "sandsear storm": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 1.0 },
+  "scald": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 0.3 },
+  "scorching sands": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 0.1 },
+  "seed flare": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: -2, chance: 0.4 },
+  "shadow ball": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: -1, chance: 0.1 },
+  "shadow bone": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: -1, chance: 0.2 },
+  "signal beam": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: -1, chance: 0.2 },
+  "silver wind": { selfAtkDelta: 1, selfDefDelta: 1, oppAtkDelta: 0, oppDefDelta: 0, chance: 0.1 },
+  "skull bash": { selfAtkDelta: 0, selfDefDelta: 1, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
+  "snipe shot": { selfAtkDelta: 2, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: 0, chance: 0.125 },
+  "spirit shackle": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: -1, chance: 0.33 },
+  "springtide storm": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 1.0 },
+  "steel wing": { selfAtkDelta: 0, selfDefDelta: 1, oppAtkDelta: 0, oppDefDelta: 0, chance: 0.1 },
+  "superpower": { selfAtkDelta: -1, selfDefDelta: -1, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
+  "thunder cage": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: -1, chance: 1.0 },
+  "torch song": { selfAtkDelta: 1, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
+  "trailblaze": { selfAtkDelta: 1, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
+  "tri attack": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: -1, chance: 0.5 },
+  "triple axel": { selfAtkDelta: 1, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
+  "upper hand": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: -1, chance: 0.3 },
+  "v-create": { selfAtkDelta: 0, selfDefDelta: -3, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
+  "volt tackle": { selfAtkDelta: 0, selfDefDelta: -1, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
+  "volt tackle+": { selfAtkDelta: 0, selfDefDelta: -1, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
+  "wild charge": { selfAtkDelta: 0, selfDefDelta: -2, oppAtkDelta: 0, oppDefDelta: 0, chance: 1.0 },
+  "wildbolt storm": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 1.0 },
+  "wrap": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: 0, oppDefDelta: -1, chance: 1.0 },
+  "zap cannon": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 0.33 },
+  "zap cannon+": { selfAtkDelta: 0, selfDefDelta: 0, oppAtkDelta: -1, oppDefDelta: 0, chance: 1.0 }
 };
 
 export const DYNAMIC_MOVE_BUFF_TABLE: Record<string, MoveBuffEffect> = (() => {
@@ -5864,6 +5931,149 @@ export function isDominatedSameTypeChargedPair(
   return s2DominatedByS1 || s1DominatedByS2;
 }
 
+export const ALL_18_TYPES_CANONICAL: ReadonlyArray<string> = [
+  "bug", "dark", "dragon", "electric", "fairy", "fighting",
+  "fire", "flying", "ghost", "grass", "ground", "ice",
+  "normal", "poison", "psychic", "rock", "steel", "water"
+];
+
+/**
+ * Generates non-dominated [chargedMove1, chargedMove2] pairs from a move pool,
+ * falling back to all combinatorial pairs (or a duplicated single move) when needed.
+ */
+export function buildChargedMovePairs(
+  chargedPool: ReadonlyArray<string>,
+  speciesTypes: ReadonlyArray<string> = [],
+  fallbackMove: string = "Body Slam"
+): Array<[string, string]> {
+  const cleanPool = chargedPool.map((m) => m.trim()).filter(Boolean);
+  const rawPairs: Array<[string, string]> = [];
+  if (cleanPool.length <= 1) {
+    const single = cleanPool[0] || fallbackMove;
+    rawPairs.push([single, single]);
+  } else {
+    for (let i = 0; i < cleanPool.length; i++) {
+      for (let j = i + 1; j < cleanPool.length; j++) {
+        rawPairs.push([cleanPool[i], cleanPool[j]]);
+      }
+    }
+  }
+  const typesArr = Array.from(speciesTypes);
+  const nonDom = rawPairs.filter(
+    ([c1, c2]) => !isDominatedSameTypeChargedPair(c1, c2, typesArr)
+  );
+  return nonDom.length > 0 ? nonDom : rawPairs;
+}
+
+export interface OrderedTrioSlotStruct {
+  weaknesses: string[];
+  doubleWeaknesses: string[];
+  resistances: string[];
+  leadBr: number;
+  swapBr: number;
+  closerBr: number;
+}
+
+/**
+ * Classifies an ordered 3-Pokemon lineup [t0, t1, t2] into ABB, DUO, or ABC and computes structural coherence.
+ */
+export function classifyOrderedTrioStructure(
+  t0: OrderedTrioSlotStruct,
+  t1: OrderedTrioSlotStruct,
+  t2: OrderedTrioSlotStruct
+): {
+  primaryArchetype: "ABB" | "ABC" | "DUO";
+  abbScore: number;
+  duoScore: number;
+  abcScore: number;
+  sharedWeaknesses: string[];
+  structureBonus: number;
+} {
+  const w0 = new Set(t0.weaknesses);
+  const w1 = new Set(t1.weaknesses);
+  const r0 = new Set(t0.resistances);
+  const r1 = new Set(t1.resistances);
+  const r2 = new Set(t2.resistances);
+
+  const backShared = t2.weaknesses.filter((w) => w1.has(w));
+  const hasSharedDouble = backShared.some(
+    (w) => t1.doubleWeaknesses.includes(w) || t2.doubleWeaknesses.includes(w)
+  );
+  const leadResistsBack = backShared.filter((w) => r0.has(w));
+  const leadNotWeakBack = backShared.every((w) => !w0.has(w));
+
+  const isStrictAbb =
+    (backShared.length >= 2 || (backShared.length >= 1 && hasSharedDouble)) &&
+    leadResistsBack.length >= 1 &&
+    leadNotWeakBack;
+
+  const abbScore =
+    (isStrictAbb ? 75 : backShared.length >= 1 && leadResistsBack.length >= 1 ? 35 : 0) +
+    leadResistsBack.length * 22 +
+    backShared.length * 14 +
+    0.38 * t0.leadBr +
+    0.34 * t1.swapBr +
+    0.28 * t2.closerBr;
+
+  const c0Covers2 =
+    t2.weaknesses.length > 0
+      ? t2.weaknesses.filter((w) => r0.has(w)).length / t2.weaknesses.length
+      : 0.4;
+  const c2Covers0 =
+    t0.weaknesses.length > 0
+      ? t0.weaknesses.filter((w) => r2.has(w)).length / t0.weaknesses.length
+      : 0.4;
+  const avgRecip = (c0Covers2 + c2Covers0) / 2;
+  const isStrictDuo =
+    backShared.length <= 1 && c0Covers2 >= 0.4 && c2Covers0 >= 0.4 && avgRecip >= 0.5 && t1.swapBr >= 480;
+
+  const duoScore =
+    (isStrictDuo ? 65 : 0) +
+    avgRecip * 95 +
+    0.42 * t1.swapBr +
+    0.30 * t0.leadBr +
+    0.28 * t2.closerBr;
+
+  const backCoversLead =
+    t0.weaknesses.length > 0
+      ? t0.weaknesses.filter((w) => r1.has(w) || r2.has(w)).length / t0.weaknesses.length
+      : 0.5;
+  let tripleWeakPenalty = 0;
+  for (const atkT of ALL_18_TYPES_CANONICAL) {
+    const wc = [t0, t1, t2].filter((x) => x.weaknesses.includes(atkT)).length;
+    const rc = [t0, t1, t2].filter((x) => x.resistances.includes(atkT)).length;
+    if (wc >= 2 && rc === 0) tripleWeakPenalty += wc === 3 ? 40 : 14;
+  }
+
+  const abcScore =
+    backCoversLead * 65 -
+    tripleWeakPenalty +
+    0.40 * t0.leadBr +
+    0.32 * t1.swapBr +
+    0.28 * t2.closerBr;
+
+  const primaryArchetype: "ABB" | "ABC" | "DUO" = isStrictAbb
+    ? "ABB"
+    : isStrictDuo
+    ? "DUO"
+    : "ABC";
+
+  const structureBonus = Math.max(
+    isStrictAbb ? 28 + leadResistsBack.length * 8 : 0,
+    isStrictDuo ? 24 + Math.round(avgRecip * 20) : 0,
+    Math.round(backCoversLead * 22) - tripleWeakPenalty * 0.5
+  );
+
+  return {
+    primaryArchetype,
+    abbScore,
+    duoScore,
+    abcScore,
+    sharedWeaknesses: backShared,
+    structureBonus
+  };
+}
+
 /**
  * Pool-level move hygiene: rejects Struggle/Frustration, illegal Return (always banned in ML,
  * and blocked unless already part of the species' official recommended GL/UL moveset), and
@@ -5942,176 +6152,58 @@ export function simulateTurnByTurnChargedCycle(
   c3?: ChargedMove | null,
   c3RawPct: number = 0
 ): ChargedCycleSimResult {
-  const e1 = Math.max(35, Math.min(80, c1.energyCost || 50));
-  const e2 = Math.max(35, Math.min(80, c2.energyCost || 50));
-  const b1 = resolveMoveBuffEffect(c1.name);
-  const b2 = resolveMoveBuffEffect(c2.name);
+  interface SimMoveCandidate {
+    name: string;
+    pct: number;
+    energy: number;
+    type: string;
+    atkStage: number;
+    defStage: number;
+    effPace: number;
+    debuffRepeatMult: number;
+  }
 
-  const atkStage1 = (b1.selfAtkDelta - b1.oppDefDelta) * b1.chance;
-  const defStage1 = (b1.selfDefDelta - b1.oppAtkDelta) * b1.chance;
-  const atkStage2 = (b2.selfAtkDelta - b2.oppDefDelta) * b2.chance;
-  const defStage2 = (b2.selfDefDelta - b2.oppAtkDelta) * b2.chance;
-
-  const effPace1 = Math.max(0.84, Math.min(1.22, Math.pow(50.0 / e1, 0.28)));
-  const effPace2 = Math.max(0.84, Math.min(1.22, Math.pow(50.0 / e2, 0.28)));
-
-  const unshieldedCycleVal1 =
-    c1RawPct * effPace1 +
-    Math.max(0, atkStage1) * 5.5 +
-    Math.max(0, defStage1) * 5.0 -
-    Math.max(0, -defStage1) * 3.5 -
-    Math.max(0, -atkStage1) * 3.5;
-
-  const unshieldedCycleVal2 =
-    c2RawPct * effPace2 +
-    Math.max(0, atkStage2) * 5.5 +
-    Math.max(0, defStage2) * 5.0 -
-    Math.max(0, -defStage2) * 3.5 -
-    Math.max(0, -atkStage2) * 3.5;
-
-  const use1AsPrimary = unshieldedCycleVal1 >= unshieldedCycleVal2;
-  const bestPct = use1AsPrimary ? c1RawPct : c2RawPct;
-  const bestEnergy = use1AsPrimary ? e1 : e2;
-  const bestPace = use1AsPrimary ? effPace1 : effPace2;
-  const bestAtkStage = use1AsPrimary ? atkStage1 : atkStage2;
-  const bestDefStage = use1AsPrimary ? defStage1 : defStage2;
-
-  const altPct = use1AsPrimary ? c2RawPct : c1RawPct;
-  const altEnergy = use1AsPrimary ? e2 : e1;
-  const altAtkStage = use1AsPrimary ? atkStage2 : atkStage1;
-  const altDefStage = use1AsPrimary ? defStage2 : defStage1;
-
-  const shieldSetupScore = (pct: number, energy: number, atkStg: number, defStg: number): number => {
-    const energySavedBonus = (60.0 - energy) * 0.58;
-    const buffBonus =
-      Math.max(0, atkStg) * 11.5 +
-      Math.max(0, defStg) * 10.5 -
-      Math.max(0, -defStg) * 12.0 -
-      Math.max(0, -atkStg) * 10.0;
-    const credibilityMult = pct < 18 && atkStg <= 0 && defStg <= 0 ? 0.55 : 1.0;
-    return energySavedBonus * credibilityMult + buffBonus + pct * 0.30;
+  const buildCandidate = (name: string, pct: number, move: ChargedMove): SimMoveCandidate => {
+    const e = Math.max(35, Math.min(80, move.energyCost || 50));
+    const b = resolveMoveBuffEffect(name);
+    const atkStg = (b.selfAtkDelta - b.oppDefDelta) * b.chance;
+    const defStg = (b.selfDefDelta - b.oppAtkDelta) * b.chance;
+    const pace = Math.max(0.84, Math.min(1.22, Math.pow(50.0 / e, 0.28)));
+    return {
+      name: (name || "").trim(),
+      pct: Math.max(5, Math.min(100, pct)),
+      energy: e,
+      type: (move.type || "normal").toLowerCase().trim(),
+      atkStage: atkStg,
+      defStage: defStg,
+      effPace: pace,
+      debuffRepeatMult: 1.0
+    };
   };
 
-  const primaryShieldScore = shieldSetupScore(bestPct, bestEnergy, bestAtkStage, bestDefStage);
-  const altIsValidShieldSetup =
-    (altEnergy <= bestEnergy - 10 && altDefStage >= 0 && altAtkStage >= 0) ||
-    (altEnergy <= bestEnergy + 5 && (altAtkStage > 0.2 || altDefStage > 0.2)) ||
-    (bestDefStage < -0.5 && altDefStage >= 0 && altEnergy <= bestEnergy);
-
-  const altShieldScore = altIsValidShieldSetup
-    ? shieldSetupScore(altPct, altEnergy, altAtkStage, altDefStage)
-    : -999;
-
-  const useAltForShieldBurn = altShieldScore > primaryShieldScore;
-  const burnPct = useAltForShieldBurn ? altPct : bestPct;
-  const burnEnergy = useAltForShieldBurn ? altEnergy : bestEnergy;
-  const burnAtkStage = useAltForShieldBurn ? altAtkStage : bestAtkStage;
-  const burnDefStage = useAltForShieldBurn ? altDefStage : bestDefStage;
-
-  const unshieldedBase = bestPct * bestPace;
-  const energySavingsFromBait = useAltForShieldBurn ? Math.max(0, bestEnergy - burnEnergy) : 0;
-
-  let cyclePressure: number;
-  let activeCycleEnergy: number;
-
-  if (defShields <= 0) {
-    const setupFirstIn0S =
-      useAltForShieldBurn &&
-      (burnAtkStage >= 0.5 || burnDefStage >= 0.5) &&
-      burnEnergy <= bestEnergy - 10 &&
-      burnPct >= Math.floor(bestPct * 0.52);
-    const buffFollowup = setupFirstIn0S
-      ? burnAtkStage * 8.5 + burnDefStage * 7.5
-      : Math.max(0, bestAtkStage) * 8.0 +
-        Math.max(0, bestDefStage) * 7.5 -
-        Math.max(0, -bestDefStage) * 4.5 -
-        Math.max(0, -bestAtkStage) * 4.0;
-    const finisherFlexBonus =
-      altEnergy <= bestEnergy - 10 && altPct >= 26 ? (bestEnergy - altEnergy) * 0.20 : 0;
-    cyclePressure = unshieldedBase * 1.70 + buffFollowup + finisherFlexBonus;
-    activeCycleEnergy = setupFirstIn0S ? (burnEnergy + bestEnergy) * 0.5 : bestEnergy;
-  } else if (defShields === 1) {
-    const postShieldAtkMult = Math.max(0.76, Math.min(1.42, 1.0 + 0.16 * burnAtkStage));
-    const shieldTempoBonus = energySavingsFromBait * 0.45 + (55.0 - burnEnergy) * 0.22;
-    const postShieldStatValue =
-      burnDefStage * 9.5 +
-      Math.max(0, burnAtkStage) * 6.5 +
-      Math.max(0, bestAtkStage) * 4.0 +
-      Math.max(0, bestDefStage) * 3.5 -
-      Math.max(0, -bestDefStage) * 3.5;
-    cyclePressure = unshieldedBase * postShieldAtkMult * 1.24 + shieldTempoBonus + postShieldStatValue;
-    activeCycleEnergy = burnEnergy * 0.55 + bestEnergy * 0.45;
-  } else {
-    const twoShieldAtkMult = Math.max(0.70, Math.min(1.58, 1.0 + 0.26 * burnAtkStage));
-    const cycle3Reach = Math.max(0.68, Math.min(1.34, (fastEpt / 3.5) * (50.0 / burnEnergy)));
-    const twoShieldTempoBonus = energySavingsFromBait * 0.60 + (55.0 - burnEnergy) * 0.34;
-    const compoundedStatValue = burnDefStage * 13.5 + burnAtkStage * 9.5;
-    cyclePressure =
-      unshieldedBase * twoShieldAtkMult * 0.82 * cycle3Reach +
-      twoShieldTempoBonus +
-      compoundedStatValue;
-    activeCycleEnergy = burnEnergy * 0.72 + bestEnergy * 0.28;
+  const moves: SimMoveCandidate[] = [buildCandidate(c1.name, c1RawPct, c1)];
+  if (c2.name.trim() && c2.name.trim().toLowerCase() !== c1.name.trim().toLowerCase()) {
+    moves.push(buildCandidate(c2.name, c2RawPct, c2));
+  } else if (moves.length === 1) {
+    moves.push(buildCandidate(c2.name, c2RawPct, c2));
   }
 
-  const candidates: Array<{
-    name: string;
-    type: string;
-    pct: number;
-    e: number;
-    atkStg: number;
-    defStg: number;
-    pace: number;
-    debuffRepeatMult: number;
-  }> = [
-    {
-      name: c1.name,
-      type: (c1.type || "normal").toLowerCase(),
-      pct: c1RawPct,
-      e: e1,
-      atkStg: atkStage1,
-      defStg: defStage1,
-      pace: effPace1,
-      debuffRepeatMult: 1.0
-    },
-    {
-      name: c2.name,
-      type: (c2.type || "normal").toLowerCase(),
-      pct: c2RawPct,
-      e: e2,
-      atkStg: atkStage2,
-      defStg: defStage2,
-      pace: effPace2,
-      debuffRepeatMult: 1.0
-    }
-  ];
-
-  if (c3 && c3.name && c3RawPct > 0) {
-    const e3 = Math.max(35, Math.min(80, c3.energyCost || 50));
-    const b3 = resolveMoveBuffEffect(c3.name);
-    const atkStage3 = (b3.selfAtkDelta - b3.oppDefDelta) * b3.chance;
-    const defStage3 = (b3.selfDefDelta - b3.oppAtkDelta) * b3.chance;
-    const effPace3 = Math.max(0.84, Math.min(1.22, Math.pow(50.0 / e3, 0.28)));
-    if (!candidates.some((m) => m.name.toLowerCase() === c3.name.toLowerCase())) {
-      candidates.push({
-        name: c3.name,
-        type: (c3.type || "normal").toLowerCase(),
-        pct: c3RawPct,
-        e: e3,
-        atkStg: atkStage3,
-        defStg: defStage3,
-        pace: effPace3,
-        debuffRepeatMult: 1.0
-      });
-    }
+  const hasDistinctThirdMove = Boolean(
+    c3 &&
+      c3.name &&
+      c3.name.trim() &&
+      c3RawPct > 0 &&
+      !moves.some((m) => m.name.toLowerCase() === c3.name.trim().toLowerCase())
+  );
+  if (hasDistinctThirdMove && c3) {
+    moves.push(buildCandidate(c3.name, c3RawPct, c3));
   }
 
-  // Discount repeatable 1S/2S static pressure on heavy self-debuff nukes (<= -2 atk/def)
-  // unless paired with an equal-type non-debuff charged move.
-  for (const m of candidates) {
+  for (const m of moves) {
     const b = resolveMoveBuffEffect(m.name);
     const isHeavySelf = b.chance >= 0.5 && (b.selfAtkDelta <= -2 || b.selfDefDelta <= -2);
     if (!isHeavySelf) continue;
-    const hasEqualTypeNonDebuff = candidates.some((o) => {
+    const hasEqualTypeNonDebuff = moves.some((o) => {
       if (o === m || o.type !== m.type) return false;
       const bO = resolveMoveBuffEffect(o.name);
       return !(bO.chance >= 0.5 && (bO.selfAtkDelta <= -2 || bO.selfDefDelta <= -2));
@@ -6123,126 +6215,185 @@ export function simulateTurnByTurnChargedCycle(
     }
   }
 
-  // Flexible, role-agnostic multi-throw sequence evaluation:
-  // Evaluates single throws, back-to-back spam (e.g. 35E -> 35E vs 75E nuke), and mixed sequences across 0S, 1S, 2S
-  for (const mA of candidates) {
-    if (defShields <= 0) {
-      const singleVal =
-        mA.pct * mA.pace * 1.70 +
-        Math.max(0, mA.atkStg) * 8.0 +
-        Math.max(0, mA.defStg) * 7.5 -
-        Math.max(0, -mA.defStg) * 4.5 -
-        Math.max(0, -mA.atkStg) * 4.0;
-      if (singleVal > cyclePressure) {
-        cyclePressure = singleVal;
-        activeCycleEnergy = mA.e;
-      }
-      for (const mB of candidates) {
-        const totalE = mA.e + mB.e;
-        if (totalE > 110) continue;
-        const postMult = Math.max(0.75, Math.min(1.50, 1.0 + 0.18 * mA.atkStg));
-        const combinedPct = Math.min(135.0, mA.pct + mB.pct * postMult);
-        const seqPace = Math.max(0.76, Math.min(1.26, Math.pow(65.0 / totalE, 0.34)));
-        const spamTempoBonus = totalE <= 75 ? (80.0 - totalE) * 0.42 : 0.0;
-        const netAtk = mA.atkStg + mB.atkStg * 0.6;
-        const netDef = mA.defStg + mB.defStg * 0.6;
-        const seqBuffVal =
-          Math.max(0, netAtk) * 7.0 +
-          Math.max(0, netDef) * 6.5 -
-          Math.max(0, -netDef) * 4.5 -
-          Math.max(0, -netAtk) * 3.5;
-        const pairVal = combinedPct * seqPace * 1.44 + spamTempoBonus + seqBuffVal;
-        if (pairVal > cyclePressure) {
-          cyclePressure = pairVal;
-          activeCycleEnergy = totalE * 0.52;
+  interface SequenceEval {
+    label: string;
+    pressure: number;
+    activeEnergy: number;
+  }
+
+  const sequenceEvals: SequenceEval[] = [];
+
+  const evalUnshieldedPayload = (
+    mA: SimMoveCandidate,
+    mB: SimMoveCandidate | null = null,
+    priorAtkStage: number = 0
+  ): [number, number, number] => {
+    const firstMult = Math.max(0.74, Math.min(1.45, 1.0 + 0.16 * priorAtkStage));
+    if (!mB) {
+      const base = mA.pct * firstMult * mA.effPace;
+      const buffVal =
+        Math.max(0, mA.atkStage) * 8.0 +
+        Math.max(0, mA.defStage) * 7.5 -
+        Math.max(0, -mA.defStage) * 4.5 -
+        Math.max(0, -mA.atkStage) * 4.0;
+      return [base, buffVal, mA.energy];
+    }
+    const totalE = mA.energy + mB.energy;
+    const d1 = mA.pct * firstMult;
+    const secondMult = Math.max(0.72, Math.min(1.48, 1.0 + 0.18 * (priorAtkStage + mA.atkStage)));
+    const d2 = mB.pct * secondMult;
+    const totalDmg = d1 + d2;
+    const seqPace = (50.0 / totalE) * Math.max(0.82, Math.min(1.18, Math.pow(76.0 / totalE, 0.22)));
+    const koReachBonus = totalDmg >= 96.0 && totalE <= 80.0 ? Math.max(3.0, 85.0 - totalE) * 0.24 : 0.0;
+    const earlyReleaseBonus = mA.energy <= 40 && totalE <= 80.0 ? (45 - mA.energy) * 0.18 : 0.0;
+    const base = totalDmg * seqPace + koReachBonus + earlyReleaseBonus;
+    const buffVal =
+      mA.atkStage * 8.5 +
+      mA.defStage * 7.5 +
+      Math.max(0, mB.atkStage) * 4.0 +
+      Math.max(0, mB.defStage) * 3.5 -
+      Math.max(0, -mB.defStage) * 3.2 -
+      Math.max(0, -mB.atkStage) * 2.8;
+    const effEnergy = mA.energy * 0.55 + mB.energy * 0.45;
+    return [base, buffVal, effEnergy];
+  };
+
+  if (defShields <= 0) {
+    for (let i = 0; i < moves.length; i++) {
+      const mA = moves[i];
+      const [singleBase, singleBuff, singleE] = evalUnshieldedPayload(mA, null, 0);
+      sequenceEvals.push({
+        label: `1x:${mA.name}`,
+        pressure: singleBase * 1.70 + singleBuff,
+        activeEnergy: singleE
+      });
+      for (let j = 0; j < moves.length; j++) {
+        const mB = moves[j];
+        if (mA.energy + mB.energy <= 95) {
+          const [pairBase, pairBuff, pairE] = evalUnshieldedPayload(mA, mB, 0);
+          sequenceEvals.push({
+            label: `2x:${mA.name}->${mB.name}`,
+            pressure: pairBase * 1.70 + pairBuff,
+            activeEnergy: pairE
+          });
         }
       }
-    } else if (defShields === 1) {
-      for (const mB of candidates) {
-        const postAtkMult = Math.max(0.76, Math.min(1.45, 1.0 + 0.18 * mA.atkStg));
-        const eSaved = Math.max(0, mB.e - mA.e);
-        const tempoBonus = (eSaved * 0.46 + (55.0 - mA.e) * 0.24) * mA.debuffRepeatMult;
-        const statVal =
-          mA.defStg * 9.5 +
-          Math.max(0, mA.atkStg) * 6.5 -
-          Math.max(0, -mA.atkStg) * 8.5 -
-          Math.max(0, -mA.defStg) * 11.0 +
-          Math.max(0, mB.atkStg) * 4.0 +
-          Math.max(0, mB.defStg) * 3.5 -
-          Math.max(0, -mB.atkStg) * 4.5 -
-          Math.max(0, -mB.defStg) * 4.5;
-        const val1S = mB.pct * mB.pace * postAtkMult * 1.24 * mB.debuffRepeatMult + tempoBonus + statVal;
-        if (val1S > cyclePressure) {
-          cyclePressure = val1S;
-          activeCycleEnergy = mA.e * 0.55 + mB.e * 0.45;
-        }
-        // 3-throw spam sequence through 1 shield (e.g., 35E [shielded] -> 35E -> 35E)
-        if (mA.e <= 40 && mB.e <= 40) {
-          const postAtk2 = Math.max(0.76, Math.min(1.55, 1.0 + 0.18 * (mA.atkStg + mB.atkStg)));
-          const landPct2 = Math.min(130.0, mB.pct * postAtkMult + mB.pct * postAtk2 * 0.72);
-          const spamPace = Math.max(0.84, Math.min(1.22, Math.pow(45.0 / mB.e, 0.28)));
-          const tripleSpamVal = landPct2 * spamPace * 1.12 * mB.debuffRepeatMult + (55.0 - mA.e) * 0.30 + statVal;
-          if (tripleSpamVal > cyclePressure) {
-            cyclePressure = tripleSpamVal;
-            activeCycleEnergy = (mA.e + mB.e) * 0.50;
+    }
+  } else if (defShields === 1) {
+    for (let i = 0; i < moves.length; i++) {
+      const mA = moves[i];
+      const credibilityMult = mA.pct < 18 && mA.atkStage <= 0 && mA.defStage <= 0 ? 0.55 : 1.0;
+      const shieldThrowStatVal =
+        mA.defStage * 9.5 +
+        Math.max(0, mA.atkStage) * 6.5 -
+        Math.max(0, -mA.defStage) * 11.0 -
+        Math.max(0, -mA.atkStage) * 8.5;
+      for (let j = 0; j < moves.length; j++) {
+        const mB = moves[j];
+        const [followBase, followBuff, followE] = evalUnshieldedPayload(mB, null, mA.atkStage);
+        const energySavings = Math.max(0, followE - mA.energy);
+        const tempoBonus =
+          (energySavings * 0.45 + (55.0 - mA.energy) * 0.22) * credibilityMult * mA.debuffRepeatMult;
+        const totalPressure =
+          followBase * 1.24 * mB.debuffRepeatMult + tempoBonus + shieldThrowStatVal + followBuff * 0.50;
+        sequenceEvals.push({
+          label: `1S:${mA.name}->${mB.name}`,
+          pressure: totalPressure,
+          activeEnergy: mA.energy * 0.55 + followE * 0.45
+        });
+        for (let k = 0; k < moves.length; k++) {
+          const mC = moves[k];
+          if (mB.energy + mC.energy <= 80) {
+            const [dblBase, dblBuff, dblE] = evalUnshieldedPayload(mB, mC, mA.atkStage);
+            const dblSavings = Math.max(0, (mB.energy + mC.energy) * 0.55 - mA.energy);
+            const dblTempo =
+              (dblSavings * 0.45 + (55.0 - mA.energy) * 0.22) * credibilityMult * mA.debuffRepeatMult;
+            sequenceEvals.push({
+              label: `1S-3x:${mA.name}->${mB.name}->${mC.name}`,
+              pressure:
+                dblBase * 1.24 * Math.min(mB.debuffRepeatMult, mC.debuffRepeatMult) +
+                dblTempo +
+                shieldThrowStatVal +
+                dblBuff * 0.45,
+              activeEnergy: mA.energy * 0.52 + dblE * 0.48
+            });
           }
         }
       }
-    } else {
-      for (const mB of candidates) {
-        const avgShieldE = (mA.e + mB.e) * 0.5;
-        const combAtkStg = mA.atkStg + mB.atkStg * 0.85;
-        const combDefStg = mA.defStg + mB.defStg * 0.85;
-        const twoShieldAtkMult = Math.max(0.70, Math.min(1.62, 1.0 + 0.22 * combAtkStg));
-        const cycle3Reach = Math.max(0.68, Math.min(1.36, (fastEpt / 3.5) * (50.0 / avgShieldE)));
-        for (const mC of candidates) {
-          const eSaved = Math.max(0, mC.e - avgShieldE);
-          const tempoBonus = (eSaved * 0.60 + (55.0 - avgShieldE) * 0.34) * Math.min(mA.debuffRepeatMult, mB.debuffRepeatMult);
-          const statVal =
-            Math.max(0, combDefStg) * 11.5 +
-            Math.max(0, combAtkStg) * 8.5 -
-            Math.max(0, -combDefStg) * 9.0 -
-            Math.max(0, -combAtkStg) * 7.0 -
-            Math.max(0, -mC.atkStg) * 3.5;
-          const val2S = mC.pct * mC.pace * twoShieldAtkMult * 0.82 * cycle3Reach * mC.debuffRepeatMult + tempoBonus + statVal;
-          if (val2S > cyclePressure) {
-            cyclePressure = val2S;
-            activeCycleEnergy = avgShieldE * 0.72 + mC.e * 0.28;
-          }
+    }
+  } else {
+    for (let i = 0; i < moves.length; i++) {
+      const mA = moves[i];
+      for (let j = 0; j < moves.length; j++) {
+        const mB = moves[j];
+        const burnEnergy = (mA.energy + mB.energy) * 0.5;
+        const avgBurnAtk = (mA.atkStage + mB.atkStage) * 0.5;
+        const avgBurnDef = (mA.defStage + mB.defStage) * 0.5;
+        const cycle3Reach = Math.max(0.68, Math.min(1.34, (fastEpt / 3.5) * (50.0 / burnEnergy)));
+        const compoundedStatValue =
+          avgBurnDef * 13.5 +
+          avgBurnAtk * 9.5 -
+          Math.max(0, -avgBurnDef) * 9.0 -
+          Math.max(0, -avgBurnAtk) * 7.0;
+        for (let k = 0; k < moves.length; k++) {
+          const mC = moves[k];
+          const [followBase, , followE] =
+            mC.energy <= 38
+              ? (() => {
+                  const s = evalUnshieldedPayload(mC, null, avgBurnAtk * 1.55);
+                  const d = evalUnshieldedPayload(mC, mC, avgBurnAtk * 1.55);
+                  return d[0] >= s[0] ? d : s;
+                })()
+              : evalUnshieldedPayload(mC, null, avgBurnAtk * 1.55);
+          const energySavings = Math.max(0, followE - burnEnergy);
+          const twoShieldTempoBonus =
+            (energySavings * 0.60 + (55.0 - burnEnergy) * 0.34) *
+            Math.min(mA.debuffRepeatMult, mB.debuffRepeatMult);
+          const totalPressure =
+            followBase * 0.82 * cycle3Reach * mC.debuffRepeatMult +
+            twoShieldTempoBonus +
+            compoundedStatValue;
+          sequenceEvals.push({
+            label: `2S:${mA.name}->${mB.name}->${mC.name}`,
+            pressure: totalPressure,
+            activeEnergy: burnEnergy * 0.72 + followE * 0.28
+          });
         }
       }
     }
   }
 
-  if (candidates.length >= 3) {
-    const distinctTypes = new Set(
-      [c1.type, c2.type, c3?.type || ""].map((t) => t.toLowerCase()).filter(Boolean)
-    ).size;
-    cyclePressure += distinctTypes >= 3 ? 2.5 : 1.2;
-  }
+  const sortedSeqs = [...sequenceEvals].sort((a, b) => b.pressure - a.pressure);
+  const topSeq = sortedSeqs[0] || { label: "default", pressure: 35.0, activeEnergy: 50.0 };
+  const secondSeq = sortedSeqs.find((s) => s.label !== topSeq.label) || topSeq;
+  const blendedPressure = topSeq.pressure * 0.85 + secondSeq.pressure * 0.15;
+  const activeCycleEnergy = topSeq.activeEnergy * 0.85 + secondSeq.activeEnergy * 0.15;
+
+  const threeMoveVersatilityBonus = hasDistinctThirdMove
+    ? (() => {
+        const distinctTypesCount = new Set(moves.map((m) => m.type)).size;
+        const energies = moves.map((m) => m.energy);
+        const energySpread = Math.max(0, Math.max(...energies) - Math.min(...energies));
+        return Math.max(0, distinctTypesCount - 1) * 2.2 + Math.min(35, energySpread) * 0.06;
+      })()
+    : 0.0;
 
   const dominatedPenalty =
-    candidates.length >= 3
-      ? 0
-      : isDominatedSameTypeChargedPair(c1.name, c2.name, attackerTypes)
-      ? 6.5
-      : 0;
+    !hasDistinctThirdMove && isDominatedSameTypeChargedPair(c1.name, c2.name, attackerTypes) ? 6.5 : 0.0;
   const clampedActiveEnergy = Math.max(35, Math.min(80, activeCycleEnergy));
   const pacingFactor = Math.max(0.78, Math.min(1.26, (fastEpt / 3.5) * (50.0 / clampedActiveEnergy)));
   const freqMult = 0.82 + 0.18 * pacingFactor;
 
-  const fastestCand = candidates.reduce((best, cur) =>
-    cur.e < best.e || (cur.e === best.e && cur.pct > best.pct) ? cur : best
-  );
-  const fastestEnergy = fastestCand.e;
+  const bestMovePct = Math.max(...moves.map((m) => m.pct));
+  const minEnergy = Math.min(...moves.map((m) => m.energy));
+  const fastestPct = Math.min(...moves.filter((m) => m.energy === minEnergy).map((m) => m.pct));
 
   return {
-    effectivePressure: Math.max(10, cyclePressure - dominatedPenalty),
+    effectivePressure: Math.max(10, blendedPressure + threeMoveVersatilityBonus - dominatedPenalty),
     effectiveFreqMult: freqMult,
-    bestMovePct: Math.max(...candidates.map((c) => c.pct)),
-    fastestMovePct: fastestCand.pct,
-
-    fastestMoveEnergy: fastestEnergy
+    bestMovePct,
+    fastestMovePct: fastestPct,
+    fastestMoveEnergy: minEnergy
   };
 }
 

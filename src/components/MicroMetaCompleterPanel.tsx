@@ -461,7 +461,7 @@ export function MicroMetaCompleterPanel(props: MicroMetaCompleterPanelProps) {
                               }
                             }}
                             className="px-2 py-0.5 rounded-full bg-slate-900 hover:bg-rose-950/60 border border-slate-700 text-slate-300 text-[10px] font-semibold flex items-center gap-1 cursor-pointer"
-                            title={`Auto-detected: ${t.wins}W-${t.losses}L${t.meanBmf !== null ? ` • Avg BMF ${t.meanBmf}` : ''}`}
+                            title={`Auto-detected: ${t.wins}W-${t.losses}L${t.meanBmf !== null ? ` • Avg BMF ${t.meanBmf}%` : ''}`}
                           >
                             <span>+ {t.name} ({t.wins}-{t.losses})</span>
                           </button>

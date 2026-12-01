@@ -17,46 +17,15 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import dns from "node:dns";
 import { spawnSync, execFileSync } from "node:child_process";
 import { auditOppChargeMovesAndEnergy } from "./opp-energy-audit.mjs";
+import {
+  DEFAULT_WORKER_URL,
+  installWorkerDnsFallback,
+  loadAdminApiKey
+} from "./lib/admin-env.mjs";
 
-// Resilient DNS lookup override for `silphscope-telemetry.silphscope-pvp.workers.dev` and `*.silphscopepvp.com`
-const origDnsLookup = dns.lookup.bind(dns);
-dns.lookup = function patchedDnsLookup(hostname, options, callback) {
-  const cb = typeof options === "function" ? options : callback;
-  const opts = typeof options === "function" ? {} : options || {};
-  const isWorkerHost =
-    typeof hostname === "string" &&
-    (hostname.toLowerCase() === "silphscope-telemetry.silphscope-pvp.workers.dev" ||
-      hostname.toLowerCase().endsWith("silphscopepvp.com"));
-
-  origDnsLookup(hostname, opts, (err, address, family) => {
-    if (!isWorkerHost) {
-      return cb(err, address, family);
-    }
-    const isBogusAddr = (a) =>
-      !a || a === "::" || a === "0:0:0:0:0:0:0:0" || a === "0.0.0.0" || a.startsWith("127.");
-    if (!err && address) {
-      if (Array.isArray(address)) {
-        const valid = address.filter((entry) => !isBogusAddr(entry && entry.address));
-        valid.sort((a, b) => (a.family === 4 ? -1 : 1) - (b.family === 4 ? -1 : 1));
-        if (valid.length > 0 && valid.some((e) => e.family === 4)) {
-          return cb(null, valid);
-        }
-      } else if (!isBogusAddr(address) && family === 4) {
-        return cb(null, address, family);
-      }
-    }
-    if (opts && opts.all) {
-      return cb(null, [
-        { address: "104.21.76.162", family: 4 },
-        { address: "172.67.197.119", family: 4 },
-      ]);
-    }
-    return cb(null, "104.21.76.162", 4);
-  });
-};
+installWorkerDnsFallback();
 
 const ROOT_DIR = process.cwd();
 const CACHE_DIR = path.resolve(ROOT_DIR, ".aistudio", "telemetry_cache");
@@ -66,31 +35,7 @@ const NIGHTLY_DIGEST_FILE = path.join(CACHE_DIR, "nightly_audit_digest.json");
 const MORNING_BRIEFING_FILE = path.join(CACHE_DIR, "morning_briefing.md");
 const PERSISTENT_THREAD_FILE = path.join(CACHE_DIR, "daily_plan_conversation.json");
 
-const DEFAULT_WORKER_URL =
-  process.env.SILPHSCOPE_TELEMETRY_WORKER_URL || "https://api.silphscopepvp.com";
-
-function loadAdminKey() {
-  const fromEnv = (
-    process.env.SILPHSCOPE_TELEMETRY_ADMIN_KEY ||
-    process.env.SILPHSCOPE_ADMIN_KEY ||
-    process.env.ADMIN_API_KEY ||
-    ""
-  ).trim();
-  if (fromEnv) return fromEnv;
-  try {
-    const envAdminPath = path.resolve(ROOT_DIR, ".env.admin");
-    if (fs.existsSync(envAdminPath)) {
-      const lines = fs.readFileSync(envAdminPath, "utf8").split(/\r?\n/);
-      for (const line of lines) {
-        const m = line.match(/^(?:SILPHSCOPE_TELEMETRY_ADMIN_KEY|SILPHSCOPE_ADMIN_KEY|ADMIN_API_KEY)=(.+)$/);
-        if (m && m[1]) return m[1].trim().replace(/^["']|["']$/g, "");
-      }
-    }
-  } catch {}
-  return "";
-}
-
-const ADMIN_API_KEY = loadAdminKey();
+const ADMIN_API_KEY = loadAdminApiKey({ envPath: path.resolve(ROOT_DIR, ".env.admin") });
 
 function resolveFfmpegBin() {
   const candidates = [

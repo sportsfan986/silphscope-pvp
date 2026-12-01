@@ -1,6 +1,13 @@
 import type { WebAppThemePalette } from '../components/AppThemeAndModels';
 import type { GblWrappedSummary, TeamCardSummary } from './creatorCardsAnalytics';
+import { resolveMegaPlusMove } from './pokemonDb';
 import { resolvePokemonSpriteSpec } from './pokemonSprites';
+import {
+  createHiDpiCanvas,
+  drawBrandFooterBar,
+  encodeCanvasToPngBlob,
+  fillAndStrokeCard
+} from './canvasExportUtils';
 
 // =============================================================================
 // SilphScope PvP — High-DPI PNG Exporter for #8 Team Cards & GBL Wrapped
@@ -76,49 +83,6 @@ export async function loadCorsSafePokemonSprite(
     primaryColor: spec.primaryColor,
     monogram: spec.monogram
   };
-}
-
-function drawRoundedRectPath(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  r: number
-) {
-  const rr = Math.max(0, Math.min(r, w / 2, h / 2));
-  ctx.beginPath();
-  ctx.moveTo(x + rr, y);
-  ctx.lineTo(x + w - rr, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + rr);
-  ctx.lineTo(x + w, y + h - rr);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - rr, y + h);
-  ctx.lineTo(x + rr, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - rr);
-  ctx.lineTo(x, y + rr);
-  ctx.quadraticCurveTo(x, y, x + rr, y);
-  ctx.closePath();
-}
-
-function fillAndStrokeCard(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  r: number,
-  fill: string,
-  stroke?: string,
-  lineWidth: number = 1
-) {
-  drawRoundedRectPath(ctx, x, y, w, h, r);
-  ctx.fillStyle = fill;
-  ctx.fill();
-  if (stroke) {
-    ctx.strokeStyle = stroke;
-    ctx.lineWidth = lineWidth;
-    ctx.stroke();
-  }
 }
 
 function drawShadowAuraAndFlames(ctx: CanvasRenderingContext2D, cx: number, cy: number, radius: number) {
@@ -285,13 +249,7 @@ export async function renderTeamCardVariantAToPngBlob(
   // Variant A: 16:10 (920x575 logical -> 1840x1150 2x Retina)
   const cardW = 920;
   const cardH = 575;
-  const scale = 2;
-  const canvas = document.createElement('canvas');
-  canvas.width = cardW * scale;
-  canvas.height = cardH * scale;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Canvas 2D context unavailable.');
-  ctx.scale(scale, scale);
+  const { canvas, ctx } = createHiDpiCanvas(cardW, cardH, 2);
 
   const pad = 26;
   const innerW = cardW - pad * 2;
@@ -392,7 +350,7 @@ export async function renderTeamCardVariantAToPngBlob(
     ctx.fillStyle = activeTheme.textSecondaryHex;
     ctx.font = `600 11px ${fontMono}`;
     ctx.fillText(
-      `IVs ${slot.ivs}${slot.isShadow ? ' • Shadow' : ''}${slot.isBestBuddy ? ' • Lv51' : ''}`,
+      `IVs ${slot.ivs}${slot.isShadow ? ' • Shadow' : ''}${slot.isBestBuddy ? ' • Lv51' : ''}${slot.plusMoveLevel > 0 ? ` • Move+${slot.plusMoveLevel}` : ''}`,
       x + colW / 2,
       colY + 178,
       colW - 24
@@ -400,13 +358,17 @@ export async function renderTeamCardVariantAToPngBlob(
     ctx.textAlign = 'left';
 
     // Moveset Pills
+    const slotPlusMove = slot.plusMoveLevel > 0 ? resolveMegaPlusMove(slot.rawName, summary.leagueLabel) : null;
+    const isEligiblePlus = (mvLabel: string) =>
+      slot.plusMoveLevel > 0 &&
+      (mvLabel.endsWith('+') || (slotPlusMove !== null && mvLabel.toLowerCase() === slotPlusMove.toLowerCase()));
     const moves: Array<{ label: string; icon: string; isPlus: boolean }> = [
       { label: slot.fastMove, icon: '⚡', isPlus: false },
-      { label: slot.chargedMove1, icon: '💥', isPlus: slot.plusMoveLevel > 0 && slot.chargedMove1.endsWith('+') },
+      { label: slot.chargedMove1, icon: '💥', isPlus: isEligiblePlus(slot.chargedMove1) },
       {
         label: slot.chargedMove2 || '—',
         icon: '💥',
-        isPlus: slot.plusMoveLevel > 0 && (slot.chargedMove2.endsWith('+') || slot.plusMoveLevel >= 4)
+        isPlus: Boolean(slot.chargedMove2) && isEligiblePlus(slot.chargedMove2)
       }
     ];
     moves.forEach((mv, mi) => {
@@ -477,28 +439,20 @@ export async function renderTeamCardVariantAToPngBlob(
     ctx.fillText(tile.sub, tx + 12, stripY + 56, tileW - 24);
   });
 
-  // Footer with ?team= deep-link
-  ctx.strokeStyle = activeTheme.borderHex;
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(pad, cardH - pad - 24);
-  ctx.lineTo(cardW - pad, cardH - pad - 24);
-  ctx.stroke();
+  drawBrandFooterBar(
+    ctx,
+    cardW,
+    cardH,
+    pad,
+    activeTheme.borderHex,
+    activeTheme.textSecondaryHex,
+    activeTheme.accentHex,
+    `🔗 Import: ${summary.teamShareUrl}`,
+    'SilphScope PvP  •  silphscopepvp.com',
+    fontMono
+  );
 
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = activeTheme.textSecondaryHex;
-  ctx.font = `600 10.5px ${fontMono}`;
-  ctx.fillText(`🔗 Import: ${summary.teamShareUrl}`, pad, cardH - pad - 8, cardW - pad * 2 - 180);
-
-  ctx.fillStyle = activeTheme.accentHex;
-  ctx.font = `800 11px ${fontSans}`;
-  ctx.textAlign = 'right';
-  ctx.fillText('SilphScope PvP  •  silphscopepvp.com', cardW - pad, cardH - pad - 8);
-  ctx.textAlign = 'left';
-
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob((r) => resolve(r), 'image/png'));
-  if (!blob) throw new Error('Failed to encode Team Card PNG.');
-  return blob;
+  return encodeCanvasToPngBlob(canvas, 'Failed to encode Team Card PNG.');
 }
 
 export async function renderGblWrappedToPngBlob(
@@ -532,13 +486,7 @@ export async function renderGblWrappedToPngBlob(
   const isStory = format === '9:16';
   const cardW = 540;
   const cardH = isStory ? 960 : 675;
-  const scale = 2;
-  const canvas = document.createElement('canvas');
-  canvas.width = cardW * scale;
-  canvas.height = cardH * scale;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Canvas 2D context unavailable.');
-  ctx.scale(scale, scale);
+  const { canvas, ctx } = createHiDpiCanvas(cardW, cardH, 2);
 
   const pad = 20;
   const innerW = cardW - pad * 2;
@@ -778,26 +726,18 @@ export async function renderGblWrappedToPngBlob(
     }
   });
 
-  // Footer
-  ctx.strokeStyle = activeTheme.borderHex;
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(pad, cardH - pad - 22);
-  ctx.lineTo(cardW - pad, cardH - pad - 22);
-  ctx.stroke();
+  drawBrandFooterBar(
+    ctx,
+    cardW,
+    cardH,
+    pad,
+    activeTheme.borderHex,
+    activeTheme.textSecondaryHex,
+    activeTheme.accentHex,
+    `${isStory ? '9:16 Story' : '4:5 Social'}  •  #GBLWrapped`,
+    'SilphScope PvP  •  silphscopepvp.com',
+    fontSans
+  );
 
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = activeTheme.textSecondaryHex;
-  ctx.font = `600 10.5px ${fontSans}`;
-  ctx.fillText(`${isStory ? '9:16 Story' : '4:5 Social'}  •  #GBLWrapped`, pad, cardH - pad - 6);
-
-  ctx.fillStyle = activeTheme.accentHex;
-  ctx.font = `800 11px ${fontSans}`;
-  ctx.textAlign = 'right';
-  ctx.fillText('SilphScope PvP  •  silphscopepvp.com', cardW - pad, cardH - pad - 6);
-  ctx.textAlign = 'left';
-
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob((r) => resolve(r), 'image/png'));
-  if (!blob) throw new Error('Failed to encode GBL Wrapped PNG.');
-  return blob;
+  return encodeCanvasToPngBlob(canvas, 'Failed to encode GBL Wrapped PNG.');
 }

@@ -789,7 +789,254 @@ object GoBattleLogImporter {
                 }
             }
         }
+        if (active.any { it.leadBackPairs.isNotEmpty() }) {
+            sb.appendLine()
+            sb.appendLine("# LEAD_BACK")
+            sb.appendLine("league,elo_bucket,min_elo,max_elo,sample_size,lead,back,share_pct")
+            for (snap in active) {
+                for (lb in snap.leadBackPairs) {
+                    sb.appendLine(
+                        listOf(
+                            esc(snap.league),
+                            esc(snap.eloBucket),
+                            snap.minElo,
+                            snap.maxElo,
+                            snap.sampleSizeEstimate,
+                            esc(lb.lead),
+                            esc(lb.back),
+                            String.format(Locale.US, "%.2f", lb.share * 100.0)
+                        ).joinToString(",")
+                    )
+                }
+            }
+        }
         return sb.toString()
+    }
+
+    private fun splitCsvLineSimple(line: String): List<String> {
+        val out = mutableListOf<String>()
+        val cur = StringBuilder()
+        var inQuotes = false
+        var i = 0
+        while (i < line.length) {
+            val ch = line[i]
+            if (inQuotes) {
+                if (ch == '"' && i + 1 < line.length && line[i + 1] == '"') {
+                    cur.append('"')
+                    i += 2
+                    continue
+                } else if (ch == '"') {
+                    inQuotes = false
+                } else {
+                    cur.append(ch)
+                }
+            } else {
+                when (ch) {
+                    '"' -> inQuotes = true
+                    ',' -> {
+                        out.add(cur.toString().trim())
+                        cur.setLength(0)
+                    }
+                    else -> cur.append(ch)
+                }
+            }
+            i++
+        }
+        out.add(cur.toString().trim())
+        return out
+    }
+
+    fun parseAndImportSnapshotsContent(
+        rawText: String,
+        filesDir: File,
+        prefs: SharedPreferences
+    ): Pair<Int, String?> {
+        val txt = rawText.trim()
+        if (txt.isEmpty()) return 0 to "Empty file or input."
+        val incoming = LinkedHashMap<String, GoBattleLogMetaSnapshot>()
+
+        fun canonSpecies(raw: String, lg: String): String {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return ""
+            return OverlayService.canonicalizeMetaPokemonNameStatic(trimmed, lg).ifBlank { trimmed }
+        }
+
+        if (txt.startsWith("{") || txt.startsWith("[")) {
+            try {
+                val snapType = object : TypeToken<GoBattleLogMetaSnapshot>() {}.type
+                val parsedEl = JsonParser.parseString(txt)
+                val candidates = mutableListOf<GoBattleLogMetaSnapshot>()
+                if (parsedEl.isJsonArray) {
+                    for (el in parsedEl.asJsonArray) {
+                        if (el.isJsonObject && el.asJsonObject.has("fieldShares")) {
+                            candidates.add(gson.fromJson(el, snapType))
+                        }
+                    }
+                } else if (parsedEl.isJsonObject) {
+                    val obj = parsedEl.asJsonObject
+                    val snapField = obj.get("snapshots")
+                    if (snapField != null && snapField.isJsonArray) {
+                        for (el in snapField.asJsonArray) {
+                            if (el.isJsonObject) candidates.add(gson.fromJson(el, snapType))
+                        }
+                    } else if (snapField != null && snapField.isJsonObject) {
+                        for ((_, el) in snapField.asJsonObject.entrySet()) {
+                            if (el.isJsonObject) candidates.add(gson.fromJson(el, snapType))
+                        }
+                    } else if (obj.has("fieldShares") && obj.has("league")) {
+                        candidates.add(gson.fromJson(obj, snapType))
+                    }
+                }
+                if (candidates.isEmpty()) {
+                    return 0 to "No valid GO Battle Log snapshot objects found in JSON."
+                }
+                for (rawSnap in candidates) {
+                    val normLg = OverlayService.normalizeLeagueKeyStatic(rawSnap.league.ifBlank { "GREAT LEAGUE" })
+                    val eloB = rawSnap.eloBucket.ifBlank { if (rawSnap.maxElo > 0) "${rawSnap.minElo}-${rawSnap.maxElo}" else "unranked" }.lowercase(Locale.ROOT)
+                    val key = buildSnapshotKey(normLg, eloB)
+                    fun normMap(src: Map<String, Double>): Map<String, Double> {
+                        val acc = LinkedHashMap<String, Double>()
+                        for ((k, v) in src) {
+                            val c = canonSpecies(k, normLg)
+                            if (c.isNotEmpty() && v > 0.0) {
+                                val pct = if (v > 1.0) v / 100.0 else v
+                                acc[c] = (acc[c] ?: 0.0) + pct
+                            }
+                        }
+                        return acc
+                    }
+                    incoming[key] = rawSnap.copy(
+                        league = normLg,
+                        cupKey = rawSnap.cupKey.ifBlank { normLg.lowercase(Locale.ROOT) },
+                        eloBucket = eloB,
+                        capturedAtMs = if (rawSnap.capturedAtMs > 0L) rawSnap.capturedAtMs else System.currentTimeMillis(),
+                        sampleSizeEstimate = rawSnap.sampleSizeEstimate.coerceAtLeast(1),
+                        leadShares = normMap(rawSnap.leadShares),
+                        backShares = normMap(rawSnap.backShares),
+                        fieldShares = normMap(rawSnap.fieldShares),
+                        corePairs = rawSnap.corePairs.mapNotNull { c ->
+                            val ca = canonSpecies(c.a, normLg)
+                            val cb = canonSpecies(c.b, normLg)
+                            if (ca.isNotEmpty() && cb.isNotEmpty() && c.share > 0.0) GoBattleLogCorePair(ca, cb, if (c.share > 1.0) c.share / 100.0 else c.share) else null
+                        },
+                        leadBackPairs = rawSnap.leadBackPairs.mapNotNull { lb ->
+                            val cl = canonSpecies(lb.lead, normLg)
+                            val cb = canonSpecies(lb.back, normLg)
+                            if (cl.isNotEmpty() && cb.isNotEmpty() && lb.share > 0.0) GoBattleLogLeadBackPair(cl, cb, if (lb.share > 1.0) lb.share / 100.0 else lb.share) else null
+                        },
+                        sourceMethod = rawSnap.sourceMethod.ifBlank { "json_import" },
+                        deleted = false
+                    )
+                }
+            } catch (e: Exception) {
+                return 0 to "Invalid JSON: ${e.message}"
+            }
+        } else {
+            val isoFmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+            }
+            var section = "species"
+            var headerSeen = false
+            val leadAcc = LinkedHashMap<String, MutableMap<String, Double>>()
+            val backAcc = LinkedHashMap<String, MutableMap<String, Double>>()
+            val fieldAcc = LinkedHashMap<String, MutableMap<String, Double>>()
+            val coresAcc = LinkedHashMap<String, MutableList<GoBattleLogCorePair>>()
+            val lbAcc = LinkedHashMap<String, MutableList<GoBattleLogLeadBackPair>>()
+            val baseSnaps = LinkedHashMap<String, GoBattleLogMetaSnapshot>()
+
+            for (rawLine in txt.lineSequence()) {
+                val ln = rawLine.trim()
+                if (ln.isEmpty()) continue
+                if (ln.startsWith("# CORES")) {
+                    section = "cores"
+                    headerSeen = false
+                    continue
+                }
+                if (ln.startsWith("# LEAD_BACK")) {
+                    section = "lead_back"
+                    headerSeen = false
+                    continue
+                }
+                if (ln.startsWith("#")) continue
+                val cols = splitCsvLineSimple(ln)
+                if (!headerSeen && (cols.firstOrNull() ?: "").contains("league", ignoreCase = true)) {
+                    headerSeen = true
+                    continue
+                }
+                if (cols.size < 7) continue
+                val normLg = OverlayService.normalizeLeagueKeyStatic(cols[0].ifBlank { "GREAT LEAGUE" })
+                val eloB = cols[1].trim().lowercase(Locale.ROOT).ifEmpty { "unranked" }
+                val minE = cols[2].toIntOrNull() ?: 0
+                val maxE = cols[3].toIntOrNull() ?: 0
+                val sampleSz = (cols[4].toIntOrNull() ?: 0).coerceAtLeast(1)
+                val key = buildSnapshotKey(normLg, eloB)
+                if (!baseSnaps.containsKey(key)) {
+                    baseSnaps[key] = GoBattleLogMetaSnapshot(
+                        league = normLg,
+                        cupKey = normLg.lowercase(Locale.ROOT),
+                        eloBucket = eloB,
+                        minElo = minE,
+                        maxElo = maxE,
+                        capturedAtMs = System.currentTimeMillis(),
+                        sampleSizeEstimate = sampleSz,
+                        sourceMethod = "csv_import",
+                        deleted = false
+                    )
+                    leadAcc[key] = LinkedHashMap()
+                    backAcc[key] = LinkedHashMap()
+                    fieldAcc[key] = LinkedHashMap()
+                    coresAcc[key] = mutableListOf()
+                    lbAcc[key] = mutableListOf()
+                }
+                when {
+                    section == "species" && cols.size >= 10 -> {
+                        val parsedDate = try { isoFmt.parse(cols[5])?.time ?: 0L } catch (_: Exception) { 0L }
+                        if (parsedDate > 0L) {
+                            baseSnaps[key] = baseSnaps[key]!!.copy(capturedAtMs = parsedDate)
+                        }
+                        val sp = canonSpecies(cols[6], normLg)
+                        val fPct = cols[7].toDoubleOrNull() ?: 0.0
+                        val lPct = cols[8].toDoubleOrNull() ?: 0.0
+                        val bPct = cols[9].toDoubleOrNull() ?: 0.0
+                        if (sp.isNotEmpty() && fPct > 0.0) {
+                            fieldAcc[key]!![sp] = fPct / 100.0
+                            if (lPct > 0.0) leadAcc[key]!![sp] = lPct / 100.0
+                            if (bPct > 0.0) backAcc[key]!![sp] = bPct / 100.0
+                        }
+                    }
+                    section == "cores" && cols.size >= 8 -> {
+                        val a = canonSpecies(cols[5], normLg)
+                        val b = canonSpecies(cols[6], normLg)
+                        val sh = cols[7].toDoubleOrNull() ?: 0.0
+                        if (a.isNotEmpty() && b.isNotEmpty() && sh > 0.0) {
+                            coresAcc[key]!!.add(GoBattleLogCorePair(a, b, sh / 100.0))
+                        }
+                    }
+                    section == "lead_back" && cols.size >= 8 -> {
+                        val l = canonSpecies(cols[5], normLg)
+                        val b = canonSpecies(cols[6], normLg)
+                        val sh = cols[7].toDoubleOrNull() ?: 0.0
+                        if (l.isNotEmpty() && b.isNotEmpty() && sh > 0.0) {
+                            lbAcc[key]!!.add(GoBattleLogLeadBackPair(l, b, sh / 100.0))
+                        }
+                    }
+                }
+            }
+            for ((key, base) in baseSnaps) {
+                incoming[key] = base.copy(
+                    leadShares = leadAcc[key].orEmpty(),
+                    backShares = backAcc[key].orEmpty(),
+                    fieldShares = fieldAcc[key].orEmpty(),
+                    corePairs = coresAcc[key].orEmpty(),
+                    leadBackPairs = lbAcc[key].orEmpty()
+                )
+            }
+            if (incoming.isEmpty()) {
+                return 0 to "No valid CSV snapshot rows found."
+            }
+        }
+        mergeExternalMetaSnapshots(filesDir, prefs, incoming)
+        return incoming.size to null
     }
 
     private fun buildExtractorScript(targetSlugsJson: String?): String {

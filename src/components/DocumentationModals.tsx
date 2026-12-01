@@ -30,7 +30,7 @@ export function DocumentationModals({
                 <div>
                   <h3 className="font-bold text-base text-white flex items-center gap-2">
                     <Info className="w-4 h-4 text-sky-400" />
-                    <span>Help &amp; Metric Guide (v3.31 Analytics Reference)</span>
+                    <span>Help &amp; Metric Guide (Analytics &amp; Coaching Reference)</span>
                   </h3>
                   <p className="text-xs text-slate-400 mt-0.5">
                     How SilphScope PvP separates micro-execution skill from matchmaking alignment RNG
@@ -285,7 +285,7 @@ export function DocumentationModals({
               <div className="flex items-center justify-between border-b border-slate-800 pb-3 shrink-0">
                 <div>
                   <h3 className="font-bold text-base text-white flex items-center gap-2">
-                    <span>🎯 Overlay HUD &amp; Battle Flow Guide (v3.31)</span>
+                    <span>🎯 Overlay HUD &amp; Battle Flow Guide (Live HUD &amp; Stealth)</span>
                   </h3>
                   <p className="text-xs text-slate-400 mt-0.5">
                     How to interact with the floating overlay, read 3x3 damage % &amp; shield dots, track 45s swap clocks, and log battles
@@ -380,7 +380,7 @@ export function DocumentationModals({
                   </h4>
                   <ul className="list-disc list-inside space-y-1">
                     <li>
-                      <strong>Independent 45s Swap Clocks (&apos;You&apos; &amp; &apos;Opp&apos;):</strong> Tracks both your switch timer and the opponent&apos;s switch timer (<strong className="text-rose-400">Red 45s–16s</strong> locked, <strong className="text-amber-300">Amber 15s–1s</strong> window opening soon, <strong className="text-emerald-400">Green RDY</strong> switch available).
+                      <strong>Independent 45s Swap Clocks (&apos;You&apos; &amp; &apos;Opp&apos;):</strong> Tracks both your switch timer and the opponent&apos;s switch timer (<strong className="text-slate-100">White 45s–10s</strong> locked, <strong className="text-yellow-300">Yellow 9s–1s (blinking ≤5s)</strong> window opening soon, <strong className="text-emerald-400">Green 0s You</strong> / <strong className="text-rose-400">Alert Red 0s Opp</strong> switch ready).
                     </li>
                     <li>
                       <strong>Smart Faint Swap-In Preservation:</strong> Detects Pokéball drops (<code>3→2→1</code>) when a Pokémon faints so a replacement entering after a KO preserves the running swap timer instead of falsely resetting to 45s.

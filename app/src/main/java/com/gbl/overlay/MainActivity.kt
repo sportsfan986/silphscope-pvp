@@ -163,8 +163,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var textOverlayTransparencyValue: TextView
     private lateinit var textOverlayTransparencyDefaultTick: TextView
     private lateinit var btnGithubLoginSettings: Button
-    private lateinit var editSyncGithubToken: EditText
-    private lateinit var editSyncGistId: EditText
     private lateinit var btnSyncDevicesSettings: Button
     private lateinit var btnSyncBundleSettings: Button
     private lateinit var textSyncStatus: TextView
@@ -241,6 +239,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnClearAntiMetaFeat1: Button
     private lateinit var editAntiMetaFeat2: AutoCompleteTextView
     private lateinit var btnClearAntiMetaFeat2: Button
+    private lateinit var checkAntiMetaRaidHundoMegaIv: CheckBox
     private lateinit var btnGenerateAntiMetaTeams: Button
     private lateinit var textAntiMetaStatus: TextView
     private lateinit var layoutAntiMetaResults: LinearLayout
@@ -663,6 +662,13 @@ class MainActivity : AppCompatActivity() {
     ) { uri ->
         if (uri != null) {
             writeGblLogExportToUri(uri, isCsv = true)
+        }
+    }
+    private val gblLogImportFileLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            importGblLogFileFromUri(uri)
         }
     }
 
@@ -1309,9 +1315,7 @@ class MainActivity : AppCompatActivity() {
             view.id == R.id.text_dialog_lead_br_badge ||
             view.id == R.id.text_dialog_mach_br_badge ||
             view.id == R.id.text_dialog_autodetect_banner ||
-            view.id == R.id.text_p1_lead_br ||
-            view.id == R.id.text_p2_swap_br ||
-            view.id == R.id.text_p3_swap_br ||
+            view.id == R.id.text_slot_br ||
             view.id == R.id.btn_mode_auto ||
             view.id == R.id.btn_mode_abb ||
             view.id == R.id.btn_mode_abc ||
@@ -1320,24 +1324,12 @@ class MainActivity : AppCompatActivity() {
             view.id == R.id.btn_dialog_auto_detect_style ||
             view.id == R.id.btn_dialog_adapt_complete_core ||
             view.id == R.id.btn_dialog_suggest_upgrades ||
-            view.id == R.id.text_p1_rec_header ||
-            view.id == R.id.text_p2_rec_header ||
-            view.id == R.id.text_p3_rec_header ||
-            view.id == R.id.btn_p1_rec_1 ||
-            view.id == R.id.btn_p1_rec_2 ||
-            view.id == R.id.btn_p1_rec_3 ||
-            view.id == R.id.btn_p1_rec_4 ||
-            view.id == R.id.btn_p1_rec_5 ||
-            view.id == R.id.btn_p2_rec_1 ||
-            view.id == R.id.btn_p2_rec_2 ||
-            view.id == R.id.btn_p2_rec_3 ||
-            view.id == R.id.btn_p2_rec_4 ||
-            view.id == R.id.btn_p2_rec_5 ||
-            view.id == R.id.btn_p3_rec_1 ||
-            view.id == R.id.btn_p3_rec_2 ||
-            view.id == R.id.btn_p3_rec_3 ||
-            view.id == R.id.btn_p3_rec_4 ||
-            view.id == R.id.btn_p3_rec_5 ||
+            view.id == R.id.text_slot_rec_header ||
+            view.id == R.id.btn_slot_rec_1 ||
+            view.id == R.id.btn_slot_rec_2 ||
+            view.id == R.id.btn_slot_rec_3 ||
+            view.id == R.id.btn_slot_rec_4 ||
+            view.id == R.id.btn_slot_rec_5 ||
             view.id == R.id.text_preset_archetype_badge ||
             view.id == R.id.text_preset_league
         ) {
@@ -1818,8 +1810,6 @@ class MainActivity : AppCompatActivity() {
         textOverlayTransparencyDefaultTick = findViewById(R.id.text_overlay_transparency_default_tick)
         switchUniversalOverlayTransparency = findViewById(R.id.switch_universal_overlay_transparency)
         btnGithubLoginSettings = findViewById(R.id.btn_github_login_settings)
-        editSyncGithubToken = findViewById(R.id.edit_sync_github_token)
-        editSyncGistId = findViewById(R.id.edit_sync_gist_id)
         btnSyncDevicesSettings = findViewById(R.id.btn_sync_devices_settings)
         btnSyncBundleSettings = findViewById(R.id.btn_sync_bundle_settings)
         textSyncStatus = findViewById(R.id.text_sync_status)
@@ -1888,6 +1878,7 @@ class MainActivity : AppCompatActivity() {
         btnClearAntiMetaFeat1 = findViewById(R.id.btn_clear_antimeta_feat1)
         editAntiMetaFeat2 = findViewById(R.id.edit_antimeta_feat2)
         btnClearAntiMetaFeat2 = findViewById(R.id.btn_clear_antimeta_feat2)
+        checkAntiMetaRaidHundoMegaIv = findViewById(R.id.check_antimeta_raid_hundo_mega_iv)
         btnGenerateAntiMetaTeams = findViewById(R.id.btn_generate_antimeta_teams)
         textAntiMetaStatus = findViewById(R.id.text_antimeta_status)
         layoutAntiMetaResults = findViewById(R.id.layout_antimeta_results)
@@ -2284,8 +2275,6 @@ class MainActivity : AppCompatActivity() {
             assignRandomTrainerDebugId()
         }
 
-        editSyncGithubToken.visibility = android.view.View.GONE
-        editSyncGistId.visibility = android.view.View.GONE
         updateSyncStatusUi()
 
         btnGithubLoginSettings.setOnClickListener {
@@ -4727,10 +4716,6 @@ class MainActivity : AppCompatActivity() {
         val lastAt = prefs.getLong(PREFS_KEY_SYNC_LAST_AT, 0L)
         val timeFmt = java.text.SimpleDateFormat("MMM d, h:mm a", java.util.Locale.US)
         val lastStr = if (lastAt > 0L) timeFmt.format(java.util.Date(lastAt)) else "Pending"
-
-        editSyncGithubToken.setText("")
-        editSyncGithubToken.visibility = android.view.View.GONE
-        editSyncGistId.visibility = android.view.View.GONE
 
         val theme = if (::prefs.isInitialized) getActiveAppTheme() else APP_THEME_COLLECTION.first()
         when {
@@ -8429,7 +8414,9 @@ class MainActivity : AppCompatActivity() {
                         myCharged1 = leadSlot?.chargedMove1,
                         myCharged2 = leadSlot?.chargedMove2,
                         myCp = leadSlot?.cp,
-                        myIvs = leadSlot?.ivs
+                        myIvs = leadSlot?.ivs,
+                        myPlusMoveLevel = leadSlot?.plusMoveLevel,
+                        myIsBestBuddy = leadSlot?.isBestBuddy == true
                     )
                 } else {
                     entry.leadMatchup
@@ -10429,9 +10416,9 @@ class MainActivity : AppCompatActivity() {
             accentColor = 0xFFC084FC.toInt(),
             bodyText =
                 "• Independent 45s Swap Clocks ('You' & 'Opp'): Tracks both your switch timer and the opponent's switch timer automatically:\n" +
-                "  - Red (45s–16s): Switch locked on cooldown.\n" +
-                "  - Orange/Amber (15s–1s): Switch window opening soon — prepare to throw energy or time a catch.\n" +
-                "  - Green (RDY): Switch available immediately.\n" +
+                "  - White (45s–10s): Switch locked on cooldown.\n" +
+                "  - Yellow (9s–1s, blinking ≤5s): Switch window opening soon — prepare to throw energy or time a catch.\n" +
+                "  - Green (0s You) / Alert Red (0s Opp): Switch available immediately.\n" +
                 "• Smart Faint Swap-In Preservation: Detects Pokéball drops (3→2→1) when a Pokémon faints so a replacement entering after a KO preserves the running swap timer instead of falsely resetting to 45s.\n" +
                 "• Shield (2→1→0) & Faint Column Dimming: Tracks remaining shields and automatically dims fainted opponent columns in the 3x3 matrix.\n" +
                 "• Top Statusbar / Clock Strip Toasts: Displays non-intrusive alerts for Swaps, Faint Swaps, and Shields Used at the top statusbar so your charged move buttons are never blocked."
@@ -15143,6 +15130,10 @@ class MainActivity : AppCompatActivity() {
                                         it.isNotEmpty() && !it.equals("Charged Attack", ignoreCase = true) && !it.equals("Charged Move", ignoreCase = true)
                                     }
                                 } else null
+                                val replaySearchDepth = OverlayService.resolveEffectiveCoachSearchDepthStatic(
+                                    OverlayService.getEffectiveReplayTierStatic(prefs),
+                                    prefs.getInt(OverlayService.PREFS_KEY_COACH_SEARCH_DEPTH, 0)
+                                )
                                 val branches = OverlayService.evaluateCounterfactualWhatIfBranchesStatic(
                                     myTeam = teamMembers.map { it.name },
                                     oppTeam = replayOpponents,
@@ -15158,7 +15149,7 @@ class MainActivity : AppCompatActivity() {
                                     allowTimingLeakSplit = infMeta.hasTimingLeak,
                                     chosenUserMoveName = infMeta.chosenUserMoveName ?: fallbackUserThrowMv,
                                     isPostFaintSendIn = infMeta.isPostFaintSendIn,
-                                    searchDepth = 2
+                                    searchDepth = replaySearchDepth
                                 )
                                 val actualBr = branches.firstOrNull { it.isActualChoice }
                                 if (inf.actualWhy.isNullOrBlank() && !actualBr?.whyLine.isNullOrBlank()) {
@@ -20160,6 +20151,12 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        checkAntiMetaRaidHundoMegaIv.isChecked = prefs.getBoolean("antimeta_raid_hundo_mega_iv", false)
+        checkAntiMetaRaidHundoMegaIv.setOnCheckedChangeListener { _, isChecked ->
+            prefs.edit().putBoolean("antimeta_raid_hundo_mega_iv", isChecked).apply()
+            OverlayService.clearTeamAndMetaCachesStatic()
+        }
+
         btnGenerateAntiMetaTeams.setOnClickListener {
             setAntiMetaExpanded(true)
             runAntiMetaTeamBuilderGeneration()
@@ -20255,7 +20252,34 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun saveShow6RostersOf6(rosters: List<OverlayService.Companion.Show6RosterPreset>) {
-        prefs.edit().putString(OverlayService.PREFS_KEY_SHOW6_ROSTERS_OF_6, gson.toJson(rosters)).apply()
+        val type = object : TypeToken<List<OverlayService.Companion.Show6RosterPreset>>() {}.type
+        val prevIds: Set<String> = try {
+            gson.fromJson<List<OverlayService.Companion.Show6RosterPreset>>(
+                prefs.getString(OverlayService.PREFS_KEY_SHOW6_ROSTERS_OF_6, "[]") ?: "[]",
+                type
+            )?.map { it.id.trim() }?.filter { it.isNotEmpty() }?.toSet() ?: emptySet()
+        } catch (_: Exception) {
+            emptySet()
+        }
+        val newIds = rosters.map { it.id.trim() }.filter { it.isNotEmpty() }.toSet()
+        val strListType = object : TypeToken<List<String>>() {}.type
+        val delKeys: MutableList<String> = try {
+            gson.fromJson<List<String>>(
+                prefs.getString(OverlayService.PREFS_KEY_DELETED_SHOW6_ROSTER_KEYS, "[]") ?: "[]",
+                strListType
+            )?.toMutableList() ?: mutableListOf()
+        } catch (_: Exception) {
+            mutableListOf()
+        }
+        delKeys.removeAll { it in newIds.map { id -> "MY_$id" } }
+        for (removedId in (prevIds - newIds)) {
+            val k = "MY_$removedId"
+            if (!delKeys.contains(k)) delKeys.add(k)
+        }
+        prefs.edit()
+            .putString(OverlayService.PREFS_KEY_SHOW6_ROSTERS_OF_6, gson.toJson(rosters))
+            .putString(OverlayService.PREFS_KEY_DELETED_SHOW6_ROSTER_KEYS, gson.toJson(delKeys.distinct()))
+            .apply()
     }
 
     private fun loadShow6OpponentRostersOf6(): List<OverlayService.Companion.Show6RosterPreset> {
@@ -20297,7 +20321,34 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun saveShow6OpponentRostersOf6(rosters: List<OverlayService.Companion.Show6RosterPreset>) {
-        prefs.edit().putString(OverlayService.PREFS_KEY_SHOW6_OPPONENT_ROSTERS_OF_6, gson.toJson(rosters)).apply()
+        val type = object : TypeToken<List<OverlayService.Companion.Show6RosterPreset>>() {}.type
+        val prevIds: Set<String> = try {
+            gson.fromJson<List<OverlayService.Companion.Show6RosterPreset>>(
+                prefs.getString(OverlayService.PREFS_KEY_SHOW6_OPPONENT_ROSTERS_OF_6, "[]") ?: "[]",
+                type
+            )?.map { it.id.trim() }?.filter { it.isNotEmpty() }?.toSet() ?: emptySet()
+        } catch (_: Exception) {
+            emptySet()
+        }
+        val newIds = rosters.map { it.id.trim() }.filter { it.isNotEmpty() }.toSet()
+        val strListType = object : TypeToken<List<String>>() {}.type
+        val delKeys: MutableList<String> = try {
+            gson.fromJson<List<String>>(
+                prefs.getString(OverlayService.PREFS_KEY_DELETED_SHOW6_ROSTER_KEYS, "[]") ?: "[]",
+                strListType
+            )?.toMutableList() ?: mutableListOf()
+        } catch (_: Exception) {
+            mutableListOf()
+        }
+        delKeys.removeAll { it in newIds.map { id -> "OPP_$id" } }
+        for (removedId in (prevIds - newIds)) {
+            val k = "OPP_$removedId"
+            if (!delKeys.contains(k)) delKeys.add(k)
+        }
+        prefs.edit()
+            .putString(OverlayService.PREFS_KEY_SHOW6_OPPONENT_ROSTERS_OF_6, gson.toJson(rosters))
+            .putString(OverlayService.PREFS_KEY_DELETED_SHOW6_ROSTER_KEYS, gson.toJson(delKeys.distinct()))
+            .apply()
     }
 
     private fun loadShow6LeagueMap(prefKey: String): MutableMap<String, List<String>> {
@@ -22686,7 +22737,9 @@ class MainActivity : AppCompatActivity() {
                     maxTeamsPerArchetype = 5,
                     allowAltMovesets = allowAlt,
                     seasonSyncLogs = syncLogsForBuilder,
-                    prefsForCrowd = prefs
+                    prefsForCrowd = prefs,
+                    useRaidHundoMegaIv = checkAntiMetaRaidHundoMegaIv.isChecked,
+                    builtRosterOverride = loadBuiltPokemonRoster()
                 )
             }
             val results = rawResults.map { res ->
@@ -23202,7 +23255,11 @@ class MainActivity : AppCompatActivity() {
                 fastMove = it.fastMove,
                 chargedMove1 = it.chargedMove1,
                 chargedMove2 = it.chargedMove2,
-                ivs = it.ivs
+                ivs = it.ivs,
+                plusMoveLevel = it.plusMoveLevel,
+                isBestBuddy = it.isBestBuddy,
+                builtPokemonId = it.builtPokemonId,
+                megaFormName = it.megaFormName
             )
         }
         val rawPreset = TeamPreset(
@@ -23263,26 +23320,50 @@ class MainActivity : AppCompatActivity() {
         val editCustomCoachingAdvice = dialogView.findViewById<EditText>(R.id.edit_preset_custom_coaching_advice)
         val spinnerLeague = dialogView.findViewById<Spinner>(R.id.spinner_league)
 
-        val editP1 = dialogView.findViewById<AutoCompleteTextView>(R.id.edit_p1_name)
-        val editP1Cp = dialogView.findViewById<EditText>(R.id.edit_p1_cp)
-        val layoutP1IvTriplet = dialogView.findViewById<LinearLayout>(R.id.layout_p1_iv_triplet)
-        val editP1Fast = dialogView.findViewById<AutoCompleteTextView>(R.id.edit_p1_fast)
-        val editP1C1 = dialogView.findViewById<AutoCompleteTextView>(R.id.edit_p1_c1)
-        val editP1C2 = dialogView.findViewById<AutoCompleteTextView>(R.id.edit_p1_c2)
+        class SlotEditorUi(cardId: Int, accentColor: Int) {
+            val root: android.view.View = dialogView.findViewById(cardId)
+            val roleTitle: TextView = root.findViewById(R.id.text_slot_role_title)
+            val brBadge: TextView = root.findViewById(R.id.text_slot_br)
+            val btnAutoFillMoves: Button = root.findViewById(R.id.btn_slot_autofill_moves)
+            val nameEdit: AutoCompleteTextView = root.findViewById(R.id.edit_slot_name)
+            val cpEdit: EditText = root.findViewById(R.id.edit_slot_cp)
+            val layoutIvTriplet: LinearLayout = root.findViewById(R.id.layout_slot_iv_triplet)
+            val fastEdit: AutoCompleteTextView = root.findViewById(R.id.edit_slot_fast)
+            val c1Edit: AutoCompleteTextView = root.findViewById(R.id.edit_slot_c1)
+            val c2Edit: AutoCompleteTextView = root.findViewById(R.id.edit_slot_c2)
+            val layoutMegaToggle: LinearLayout = root.findViewById(R.id.layout_slot_mega_toggle)
+            val textMegaLabel: TextView = root.findViewById(R.id.text_slot_mega_label)
+            val containerMegaChips: LinearLayout = root.findViewById(R.id.container_slot_mega_chips)
+            val layoutPlusLevel: LinearLayout = root.findViewById(R.id.layout_slot_plus_level)
+            val textPlusMoveLabel: TextView = root.findViewById(R.id.text_slot_plus_move_label)
+            val plusLvBtns: List<TextView> = listOf(
+                root.findViewById(R.id.btn_slot_plus_lv0),
+                root.findViewById(R.id.btn_slot_plus_lv1),
+                root.findViewById(R.id.btn_slot_plus_lv2),
+                root.findViewById(R.id.btn_slot_plus_lv3),
+                root.findViewById(R.id.btn_slot_plus_lv4)
+            )
+            val layoutRecs: LinearLayout = root.findViewById(R.id.layout_slot_recommendations)
+            val textRecHeader: TextView = root.findViewById(R.id.text_slot_rec_header)
+            val recBtns: List<Button> = listOf(
+                root.findViewById(R.id.btn_slot_rec_1),
+                root.findViewById(R.id.btn_slot_rec_2),
+                root.findViewById(R.id.btn_slot_rec_3),
+                root.findViewById(R.id.btn_slot_rec_4),
+                root.findViewById(R.id.btn_slot_rec_5)
+            )
+            lateinit var ivCtrl: IvTripletController
 
-        val editP2 = dialogView.findViewById<AutoCompleteTextView>(R.id.edit_p2_name)
-        val editP2Cp = dialogView.findViewById<EditText>(R.id.edit_p2_cp)
-        val layoutP2IvTriplet = dialogView.findViewById<LinearLayout>(R.id.layout_p2_iv_triplet)
-        val editP2Fast = dialogView.findViewById<AutoCompleteTextView>(R.id.edit_p2_fast)
-        val editP2C1 = dialogView.findViewById<AutoCompleteTextView>(R.id.edit_p2_c1)
-        val editP2C2 = dialogView.findViewById<AutoCompleteTextView>(R.id.edit_p2_c2)
-
-        val editP3 = dialogView.findViewById<AutoCompleteTextView>(R.id.edit_p3_name)
-        val editP3Cp = dialogView.findViewById<EditText>(R.id.edit_p3_cp)
-        val layoutP3IvTriplet = dialogView.findViewById<LinearLayout>(R.id.layout_p3_iv_triplet)
-        val editP3Fast = dialogView.findViewById<AutoCompleteTextView>(R.id.edit_p3_fast)
-        val editP3C1 = dialogView.findViewById<AutoCompleteTextView>(R.id.edit_p3_c1)
-        val editP3C2 = dialogView.findViewById<AutoCompleteTextView>(R.id.edit_p3_c2)
+            init {
+                roleTitle.setTextColor(accentColor)
+                btnAutoFillMoves.setTextColor(accentColor)
+            }
+        }
+        val slotUis = listOf(
+            SlotEditorUi(R.id.slot_1_card, 0xFF38BDF8.toInt()),
+            SlotEditorUi(R.id.slot_2_card, 0xFFC084FC.toInt()),
+            SlotEditorUi(R.id.slot_3_card, 0xFFFBBF24.toInt())
+        )
 
         val baseLeagues = if (isShow6CombatMode()) {
             OverlayService.getEnabledShow6LeaguesStatic(prefs)
@@ -23354,87 +23435,14 @@ class MainActivity : AppCompatActivity() {
         val btnSwapSlot12 = dialogView.findViewById<Button>(R.id.btn_swap_slot_1_2)
         val btnSwapSlot23 = dialogView.findViewById<Button>(R.id.btn_swap_slot_2_3)
         val btnSwapSlot13 = dialogView.findViewById<Button>(R.id.btn_swap_slot_1_3)
-        val textP1RoleTitle = dialogView.findViewById<TextView>(R.id.text_p1_role_title)
-        val textP2RoleTitle = dialogView.findViewById<TextView>(R.id.text_p2_role_title)
-        val textP3RoleTitle = dialogView.findViewById<TextView>(R.id.text_p3_role_title)
-        val textP1LeadBr = dialogView.findViewById<TextView>(R.id.text_p1_lead_br)
-        val textP2SwapBr = dialogView.findViewById<TextView>(R.id.text_p2_swap_br)
-        val textP3SwapBr = dialogView.findViewById<TextView>(R.id.text_p3_swap_br)
-        val btnP1AutoFillMoves = dialogView.findViewById<Button>(R.id.btn_p1_autofill_moves)
-        val btnP2AutoFillMoves = dialogView.findViewById<Button>(R.id.btn_p2_autofill_moves)
-        val btnP3AutoFillMoves = dialogView.findViewById<Button>(R.id.btn_p3_autofill_moves)
-        val layoutP1Recs = dialogView.findViewById<LinearLayout>(R.id.layout_p1_recommendations)
-        val layoutP2Recs = dialogView.findViewById<LinearLayout>(R.id.layout_p2_recommendations)
-        val layoutP3Recs = dialogView.findViewById<LinearLayout>(R.id.layout_p3_recommendations)
-        val textP1RecHeader = dialogView.findViewById<TextView>(R.id.text_p1_rec_header)
-        val textP2RecHeader = dialogView.findViewById<TextView>(R.id.text_p2_rec_header)
-        val textP3RecHeader = dialogView.findViewById<TextView>(R.id.text_p3_rec_header)
-        val btnP1Recs = listOf(
-            dialogView.findViewById<Button>(R.id.btn_p1_rec_1),
-            dialogView.findViewById<Button>(R.id.btn_p1_rec_2),
-            dialogView.findViewById<Button>(R.id.btn_p1_rec_3),
-            dialogView.findViewById<Button>(R.id.btn_p1_rec_4),
-            dialogView.findViewById<Button>(R.id.btn_p1_rec_5)
-        )
-        val btnP2Recs = listOf(
-            dialogView.findViewById<Button>(R.id.btn_p2_rec_1),
-            dialogView.findViewById<Button>(R.id.btn_p2_rec_2),
-            dialogView.findViewById<Button>(R.id.btn_p2_rec_3),
-            dialogView.findViewById<Button>(R.id.btn_p2_rec_4),
-            dialogView.findViewById<Button>(R.id.btn_p2_rec_5)
-        )
-        val btnP3Recs = listOf(
-            dialogView.findViewById<Button>(R.id.btn_p3_rec_1),
-            dialogView.findViewById<Button>(R.id.btn_p3_rec_2),
-            dialogView.findViewById<Button>(R.id.btn_p3_rec_3),
-            dialogView.findViewById<Button>(R.id.btn_p3_rec_4),
-            dialogView.findViewById<Button>(R.id.btn_p3_rec_5)
-        )
-
-        val layoutP1MegaToggle = dialogView.findViewById<LinearLayout>(R.id.layout_p1_mega_toggle)
-        val textP1MegaLabel = dialogView.findViewById<TextView>(R.id.text_p1_mega_label)
-        val containerP1MegaChips = dialogView.findViewById<LinearLayout>(R.id.container_p1_mega_chips)
-        val layoutP2MegaToggle = dialogView.findViewById<LinearLayout>(R.id.layout_p2_mega_toggle)
-        val textP2MegaLabel = dialogView.findViewById<TextView>(R.id.text_p2_mega_label)
-        val containerP2MegaChips = dialogView.findViewById<LinearLayout>(R.id.container_p2_mega_chips)
-        val layoutP3MegaToggle = dialogView.findViewById<LinearLayout>(R.id.layout_p3_mega_toggle)
-        val textP3MegaLabel = dialogView.findViewById<TextView>(R.id.text_p3_mega_label)
-        val containerP3MegaChips = dialogView.findViewById<LinearLayout>(R.id.container_p3_mega_chips)
-
-        val layoutP1PlusLevel = dialogView.findViewById<LinearLayout>(R.id.layout_p1_plus_level)
-        val textP1PlusMoveLabel = dialogView.findViewById<TextView>(R.id.text_p1_plus_move_label)
-        val btnP1PlusLvBtns = listOf(
-            dialogView.findViewById<TextView>(R.id.btn_p1_plus_lv0),
-            dialogView.findViewById<TextView>(R.id.btn_p1_plus_lv1),
-            dialogView.findViewById<TextView>(R.id.btn_p1_plus_lv2),
-            dialogView.findViewById<TextView>(R.id.btn_p1_plus_lv3),
-            dialogView.findViewById<TextView>(R.id.btn_p1_plus_lv4)
-        )
-        val layoutP2PlusLevel = dialogView.findViewById<LinearLayout>(R.id.layout_p2_plus_level)
-        val textP2PlusMoveLabel = dialogView.findViewById<TextView>(R.id.text_p2_plus_move_label)
-        val btnP2PlusLvBtns = listOf(
-            dialogView.findViewById<TextView>(R.id.btn_p2_plus_lv0),
-            dialogView.findViewById<TextView>(R.id.btn_p2_plus_lv1),
-            dialogView.findViewById<TextView>(R.id.btn_p2_plus_lv2),
-            dialogView.findViewById<TextView>(R.id.btn_p2_plus_lv3),
-            dialogView.findViewById<TextView>(R.id.btn_p2_plus_lv4)
-        )
-        val layoutP3PlusLevel = dialogView.findViewById<LinearLayout>(R.id.layout_p3_plus_level)
-        val textP3PlusMoveLabel = dialogView.findViewById<TextView>(R.id.text_p3_plus_move_label)
-        val btnP3PlusLvBtns = listOf(
-            dialogView.findViewById<TextView>(R.id.btn_p3_plus_lv0),
-            dialogView.findViewById<TextView>(R.id.btn_p3_plus_lv1),
-            dialogView.findViewById<TextView>(R.id.btn_p3_plus_lv2),
-            dialogView.findViewById<TextView>(R.id.btn_p3_plus_lv3),
-            dialogView.findViewById<TextView>(R.id.btn_p3_plus_lv4)
-        )
-
-        var p1PlusLevel = (existingPreset?.pokemon?.getOrNull(0)?.plusMoveLevel ?: 4).coerceIn(0, 4)
-        var p2PlusLevel = (existingPreset?.pokemon?.getOrNull(1)?.plusMoveLevel ?: 4).coerceIn(0, 4)
-        var p3PlusLevel = (existingPreset?.pokemon?.getOrNull(2)?.plusMoveLevel ?: 4).coerceIn(0, 4)
-        var p1MegaForm: String? = existingPreset?.pokemon?.getOrNull(0)?.megaFormName?.takeIf { it.isNotBlank() }
-        var p2MegaForm: String? = existingPreset?.pokemon?.getOrNull(1)?.megaFormName?.takeIf { it.isNotBlank() }
-        var p3MegaForm: String? = existingPreset?.pokemon?.getOrNull(2)?.megaFormName?.takeIf { it.isNotBlank() }
+        val plusLevels = IntArray(3) { idx ->
+            (existingPreset?.pokemon?.getOrNull(idx)?.plusMoveLevel ?: 4).coerceIn(0, 4)
+        }
+        val megaForms = arrayOfNulls<String>(3).apply {
+            for (idx in 0 until 3) {
+                this[idx] = existingPreset?.pokemon?.getOrNull(idx)?.megaFormName?.takeIf { it.isNotBlank() }
+            }
+        }
 
         var dialogManualArchetypeOverride: String? =
             if (existingPreset?.isArchetypeManual == true) existingPreset.archetype else null
@@ -23467,10 +23475,6 @@ class MainActivity : AppCompatActivity() {
 
         var suppressIvChangeCallback = false
         var refreshEvaluationHook: (() -> Unit)? = null
-
-        lateinit var ivCtrlP1: IvTripletController
-        lateinit var ivCtrlP2: IvTripletController
-        lateinit var ivCtrlP3: IvTripletController
 
         fun bindIvTripletIntoSlotContainer(
             container: LinearLayout?,
@@ -23522,9 +23526,17 @@ class MainActivity : AppCompatActivity() {
             return ctrl
         }
 
-        ivCtrlP1 = bindIvTripletIntoSlotContainer(layoutP1IvTriplet, editP1, editP1Cp, editP1Fast, editP1C1, editP1C2, existingPreset?.pokemon?.getOrNull(0))
-        ivCtrlP2 = bindIvTripletIntoSlotContainer(layoutP2IvTriplet, editP2, editP2Cp, editP2Fast, editP2C1, editP2C2, existingPreset?.pokemon?.getOrNull(1))
-        ivCtrlP3 = bindIvTripletIntoSlotContainer(layoutP3IvTriplet, editP3, editP3Cp, editP3Fast, editP3C1, editP3C2, existingPreset?.pokemon?.getOrNull(2))
+        slotUis.forEachIndexed { idx, ui ->
+            ui.ivCtrl = bindIvTripletIntoSlotContainer(
+                ui.layoutIvTriplet,
+                ui.nameEdit,
+                ui.cpEdit,
+                ui.fastEdit,
+                ui.c1Edit,
+                ui.c2Edit,
+                existingPreset?.pokemon?.getOrNull(idx)
+            )
+        }
 
         fun buildResolvedSlot(
             nameEdit: EditText,
@@ -23573,38 +23585,38 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
+        fun resolveCurrentDialogSlots(lg: String): List<PokemonSlot> {
+            val top3Defaults = getLeagueTop3Defaults(lg)
+            return slotUis.mapIndexed { idx, ui ->
+                buildResolvedSlot(
+                    ui.nameEdit,
+                    ui.cpEdit,
+                    ui.ivCtrl,
+                    ui.fastEdit,
+                    ui.c1Edit,
+                    ui.c2Edit,
+                    lg,
+                    top3Defaults[idx],
+                    plusLevels[idx],
+                    megaForms[idx]
+                )
+            }
+        }
+
         fun applySlotsToDialogInputs(slots: List<PokemonSlot>) {
             val lgNow = currentLeagueProvider()
             suppressIvChangeCallback = true
-            slots.getOrNull(0)?.let {
-                editP1.setText(it.name, false)
-                editP1Cp.setText(it.cp.toString())
-                editP1Fast.setText(it.fastMove, false)
-                editP1C1.setText(it.chargedMove1, false)
-                editP1C2.setText(it.chargedMove2, false)
-                p1PlusLevel = (it.plusMoveLevel ?: 4).coerceIn(0, 4)
-                p1MegaForm = it.megaFormName?.takeIf { m -> m.isNotBlank() }
-                ivCtrlP1.applySlotOrDefaults(it, lgNow)
-            }
-            slots.getOrNull(1)?.let {
-                editP2.setText(it.name, false)
-                editP2Cp.setText(it.cp.toString())
-                editP2Fast.setText(it.fastMove, false)
-                editP2C1.setText(it.chargedMove1, false)
-                editP2C2.setText(it.chargedMove2, false)
-                p2PlusLevel = (it.plusMoveLevel ?: 4).coerceIn(0, 4)
-                p2MegaForm = it.megaFormName?.takeIf { m -> m.isNotBlank() }
-                ivCtrlP2.applySlotOrDefaults(it, lgNow)
-            }
-            slots.getOrNull(2)?.let {
-                editP3.setText(it.name, false)
-                editP3Cp.setText(it.cp.toString())
-                editP3Fast.setText(it.fastMove, false)
-                editP3C1.setText(it.chargedMove1, false)
-                editP3C2.setText(it.chargedMove2, false)
-                p3PlusLevel = (it.plusMoveLevel ?: 4).coerceIn(0, 4)
-                p3MegaForm = it.megaFormName?.takeIf { m -> m.isNotBlank() }
-                ivCtrlP3.applySlotOrDefaults(it, lgNow)
+            slotUis.forEachIndexed { idx, ui ->
+                slots.getOrNull(idx)?.let {
+                    ui.nameEdit.setText(it.name, false)
+                    ui.cpEdit.setText(it.cp.toString())
+                    ui.fastEdit.setText(it.fastMove, false)
+                    ui.c1Edit.setText(it.chargedMove1, false)
+                    ui.c2Edit.setText(it.chargedMove2, false)
+                    plusLevels[idx] = (it.plusMoveLevel ?: 4).coerceIn(0, 4)
+                    megaForms[idx] = it.megaFormName?.takeIf { m -> m.isNotBlank() }
+                    ui.ivCtrl.applySlotOrDefaults(it, lgNow)
+                }
             }
             suppressIvChangeCallback = false
         }
@@ -23617,57 +23629,20 @@ class MainActivity : AppCompatActivity() {
             isBestBuddy: Boolean,
             activeLeague: String
         ) {
-            val layoutRow = when (slotIdx) {
-                0 -> layoutP1MegaToggle
-                1 -> layoutP2MegaToggle
-                else -> layoutP3MegaToggle
-            }
-            val labelTv = when (slotIdx) {
-                0 -> textP1MegaLabel
-                1 -> textP2MegaLabel
-                else -> textP3MegaLabel
-            }
-            val chipContainer = when (slotIdx) {
-                0 -> containerP1MegaChips
-                1 -> containerP2MegaChips
-                else -> containerP3MegaChips
-            }
-            val nameEdit = when (slotIdx) {
-                0 -> editP1
-                1 -> editP2
-                else -> editP3
-            }
-            val cpEdit = when (slotIdx) {
-                0 -> editP1Cp
-                1 -> editP2Cp
-                else -> editP3Cp
-            }
+            val ui = slotUis[slotIdx]
             val availMegas = OverlayService.getAvailableMegaFormsForSpeciesStatic(speciesName)
             if (availMegas.isEmpty()) {
-                when (slotIdx) {
-                    0 -> p1MegaForm = null
-                    1 -> p2MegaForm = null
-                    else -> p3MegaForm = null
-                }
-                layoutRow?.visibility = android.view.View.GONE
+                megaForms[slotIdx] = null
+                ui.layoutMegaToggle.visibility = android.view.View.GONE
                 return
             }
 
-            val rawCurMega = when (slotIdx) {
-                0 -> p1MegaForm
-                1 -> p2MegaForm
-                else -> p3MegaForm
-            }
-            val curMega = rawCurMega?.takeIf { it.isNotBlank() }?.let { mf ->
+            val curMega = megaForms[slotIdx]?.takeIf { it.isNotBlank() }?.let { mf ->
                 availMegas.firstOrNull { it.equals(mf, ignoreCase = true) }
             }
-            when (slotIdx) {
-                0 -> p1MegaForm = curMega
-                1 -> p2MegaForm = curMega
-                else -> p3MegaForm = curMega
-            }
+            megaForms[slotIdx] = curMega
 
-            layoutRow?.visibility = android.view.View.VISIBLE
+            ui.layoutMegaToggle.visibility = android.view.View.VISIBLE
             val headerTxt = if (curMega != null) {
                 val estMegaCp = OverlayService.computeMegaFormCpFromBaseSlotStatic(
                     baseName = speciesName,
@@ -23683,10 +23658,10 @@ class MainActivity : AppCompatActivity() {
             } else {
                 "Mega / Primal in Mega Leagues: Off"
             }
-            labelTv?.text = MegaBadgeUi.stylize(this@MainActivity, headerTxt, 10f)
-            labelTv?.setTextColor(if (curMega != null) 0xFFF0ABFC.toInt() else 0xFFC084FC.toInt())
+            ui.textMegaLabel.text = MegaBadgeUi.stylize(this@MainActivity, headerTxt, 10f)
+            ui.textMegaLabel.setTextColor(if (curMega != null) 0xFFF0ABFC.toInt() else 0xFFC084FC.toInt())
 
-            chipContainer?.removeAllViews()
+            ui.containerMegaChips.removeAllViews()
             val density = resources.displayMetrics.density
             val options = mutableListOf<Pair<String, String?>>("Off" to null)
             for (mf in availMegas) {
@@ -23730,42 +23705,25 @@ class MainActivity : AppCompatActivity() {
                         marginEnd = (6 * density).toInt()
                     }
                     setOnClickListener {
-                        when (slotIdx) {
-                            0 -> {
-                                p1MegaForm = megaOpt
-                                if (megaOpt != null) {
-                                    p2MegaForm = null
-                                    p3MegaForm = null
-                                }
-                            }
-                            1 -> {
-                                p2MegaForm = megaOpt
-                                if (megaOpt != null) {
-                                    p1MegaForm = null
-                                    p3MegaForm = null
-                                }
-                            }
-                            else -> {
-                                p3MegaForm = megaOpt
-                                if (megaOpt != null) {
-                                    p1MegaForm = null
-                                    p2MegaForm = null
-                                }
+                        megaForms[slotIdx] = megaOpt
+                        if (megaOpt != null) {
+                            for (otherIdx in 0 until 3) {
+                                if (otherIdx != slotIdx) megaForms[otherIdx] = null
                             }
                         }
-                        val curNameTxt = nameEdit.text?.toString()?.trim().orEmpty()
+                        val curNameTxt = ui.nameEdit.text?.toString()?.trim().orEmpty()
                         if (curNameTxt.isNotEmpty() && OverlayService.isMegaOrPrimalSpeciesStatic(curNameTxt)) {
                             val baseOnly = OverlayService.stripMegaOrPrimalToBaseNameStatic(curNameTxt)
-                            nameEdit.setText(baseOnly, false)
+                            ui.nameEdit.setText(baseOnly, false)
                             val baseRec = OverlayService.resolveRecommendedMovesForSpecies(baseOnly, activeLeague, null, baseIvs, isBestBuddy)
                             if (baseRec != null && baseRec.defaultCp >= 100) {
-                                cpEdit.setText(baseRec.defaultCp.toString())
+                                ui.cpEdit.setText(baseRec.defaultCp.toString())
                             }
                         }
                         refreshEvaluationHook?.invoke()
                     }
                 }
-                chipContainer?.addView(chipBtn)
+                ui.containerMegaChips.addView(chipBtn)
             }
         }
 
@@ -23810,17 +23768,12 @@ class MainActivity : AppCompatActivity() {
 
         fun refreshDialogTeamEvaluation(autoReorder: Boolean): OverlayService.Companion.TeamArchetypeEvaluationResult {
             val lg = currentLeagueProvider()
-            val top3Defaults = getLeagueTop3Defaults(lg)
-            val pre1 = buildResolvedSlot(editP1, editP1Cp, ivCtrlP1, editP1Fast, editP1C1, editP1C2, lg, top3Defaults[0], p1PlusLevel, p1MegaForm)
-            val pre2 = buildResolvedSlot(editP2, editP2Cp, ivCtrlP2, editP2Fast, editP2C1, editP2C2, lg, top3Defaults[1], p2PlusLevel, p2MegaForm)
-            val pre3 = buildResolvedSlot(editP3, editP3Cp, ivCtrlP3, editP3Fast, editP3C1, editP3C2, lg, top3Defaults[2], p3PlusLevel, p3MegaForm)
-            updateSlotMegaPickerUi(0, pre1.name, pre1.cp, pre1.ivs, pre1.isBestBuddy == true, lg)
-            updateSlotMegaPickerUi(1, pre2.name, pre2.cp, pre2.ivs, pre2.isBestBuddy == true, lg)
-            updateSlotMegaPickerUi(2, pre3.name, pre3.cp, pre3.ivs, pre3.isBestBuddy == true, lg)
-            val s1 = pre1.copy(megaFormName = p1MegaForm)
-            val s2 = pre2.copy(megaFormName = p2MegaForm)
-            val s3 = pre3.copy(megaFormName = p3MegaForm)
-            val rawMembers = listOf(s1, s2, s3).map { sl ->
+            val preSlots = resolveCurrentDialogSlots(lg)
+            preSlots.forEachIndexed { idx, sl ->
+                updateSlotMegaPickerUi(idx, sl.name, sl.cp, sl.ivs, sl.isBestBuddy == true, lg)
+            }
+            val currentSlots = preSlots.mapIndexed { idx, sl -> sl.copy(megaFormName = megaForms[idx]) }
+            val rawMembers = currentSlots.map { sl ->
                 OverlayService.TeamMember(
                     sl.name, sl.cp, sl.fastMove, sl.chargedMove1, sl.chargedMove2,
                     sl.ivs, sl.plusMoveLevel, sl.isBestBuddy, sl.builtPokemonId, sl.megaFormName
@@ -23836,7 +23789,7 @@ class MainActivity : AppCompatActivity() {
                 manualArchetypeOverride = dialogManualArchetypeOverride
             )
             if (autoReorder) {
-                val canonicalPool = mutableListOf(s1, s2, s3)
+                val canonicalPool = currentSlots.toMutableList()
                 val orderedSlots = eval.orderedSlots.mapNotNull { ord ->
                     val ordBase = OverlayService.stripMegaOrPrimalToBaseNameStatic(ord.name).lowercase()
                     val matchIdx = canonicalPool.indexOfFirst { cand ->
@@ -23848,16 +23801,23 @@ class MainActivity : AppCompatActivity() {
                 }
                 if (orderedSlots.size == 3) {
                     applySlotsToDialogInputs(orderedSlots)
-                    updateSlotMegaPickerUi(0, orderedSlots[0].name, orderedSlots[0].cp, orderedSlots[0].ivs, orderedSlots[0].isBestBuddy == true, lg)
-                    updateSlotMegaPickerUi(1, orderedSlots[1].name, orderedSlots[1].cp, orderedSlots[1].ivs, orderedSlots[1].isBestBuddy == true, lg)
-                    updateSlotMegaPickerUi(2, orderedSlots[2].name, orderedSlots[2].cp, orderedSlots[2].ivs, orderedSlots[2].isBestBuddy == true, lg)
+                    orderedSlots.forEachIndexed { idx, sl ->
+                        updateSlotMegaPickerUi(idx, sl.name, sl.cp, sl.ivs, sl.isBestBuddy == true, lg)
+                    }
                 }
             }
 
             updateStyleModeButtonsUi()
-            updateSlotPlusLevelRowUi(layoutP1PlusLevel, textP1PlusMoveLabel, btnP1PlusLvBtns, p1MegaForm ?: s1.name, lg, p1PlusLevel)
-            updateSlotPlusLevelRowUi(layoutP2PlusLevel, textP2PlusMoveLabel, btnP2PlusLvBtns, p2MegaForm ?: s2.name, lg, p2PlusLevel)
-            updateSlotPlusLevelRowUi(layoutP3PlusLevel, textP3PlusMoveLabel, btnP3PlusLvBtns, p3MegaForm ?: s3.name, lg, p3PlusLevel)
+            slotUis.forEachIndexed { idx, ui ->
+                updateSlotPlusLevelRowUi(
+                    ui.layoutPlusLevel,
+                    ui.textPlusMoveLabel,
+                    ui.plusLvBtns,
+                    megaForms[idx] ?: currentSlots[idx].name,
+                    lg,
+                    plusLevels[idx]
+                )
+            }
 
             val isAbb = eval.archetype.equals("ABB", ignoreCase = true)
             val isDuo = eval.archetype.equals("DUO", ignoreCase = true)
@@ -23916,36 +23876,37 @@ class MainActivity : AppCompatActivity() {
             textDialogMetaBlendInfo?.text =
                 "Current Season Meta Blend: ${eval.histWeightPct}% Recency-Weighted Logs (${eval.seasonMatchCount} matches) / ${100 - eval.histWeightPct}% PvPoke"
 
-            val alt1Tag = if (eval.altMovesetSlots.getOrNull(0)?.isAltMoveset == true) " ⚡Alt" else ""
-            val alt2Tag = if (eval.altMovesetSlots.getOrNull(1)?.isAltMoveset == true) " ⚡Alt" else ""
-            val alt3Tag = if (eval.altMovesetSlots.getOrNull(2)?.isAltMoveset == true) " ⚡Alt" else ""
-            val plus1Tag = OverlayService.resolveMegaPlusMoveStatic(p1MegaForm ?: s1.name, lg, prefs)?.let { if (p1PlusLevel <= 0) " [+$it Off]" else " [+$it Lv$p1PlusLevel]" } ?: ""
-            val plus2Tag = OverlayService.resolveMegaPlusMoveStatic(p2MegaForm ?: s2.name, lg, prefs)?.let { if (p2PlusLevel <= 0) " [+$it Off]" else " [+$it Lv$p2PlusLevel]" } ?: ""
-            val plus3Tag = OverlayService.resolveMegaPlusMoveStatic(p3MegaForm ?: s3.name, lg, prefs)?.let { if (p3PlusLevel <= 0) " [+$it Off]" else " [+$it Lv$p3PlusLevel]" } ?: ""
-            textP1RoleTitle?.text = when {
-                isAbb -> "⚔️ Slot 1 (Lead A) & Moveset"
-                isDuo -> "☯️ Slot 1 (Core 1 Lead) & Moveset"
-                else -> "⚔️ Slot 1 (Lead) & Moveset"
-            } + alt1Tag + plus1Tag
-            textP2RoleTitle?.text = when {
-                isAbb -> "🔄 Slot 2 (Bait Swap B1) & Moveset"
-                isDuo -> "🔄 Slot 2 (Safe Swap Pivot) & Moveset"
-                else -> "🔄 Slot 2 (Safe Swap) & Moveset"
-            } + alt2Tag + plus2Tag
-            textP3RoleTitle?.text = when {
-                isAbb -> "🛡️ Slot 3 (Sweeper B2) & Moveset"
-                isDuo -> "☯️ Slot 3 (Core 2 Co-Core) & Moveset"
-                else -> "🛡️ Slot 3 (Closer) & Moveset"
-            } + alt3Tag + plus3Tag
-
-            textP1LeadBr?.text = "Lead BR: ${eval.leadAggBr} ($leadTier)"
-            textP1LeadBr?.setTextColor(android.graphics.Color.parseColor(leadHex))
-
-            textP2SwapBr?.text = "Swap BR: ${eval.safeSwapBr} ($swap2Tier)"
-            textP2SwapBr?.setTextColor(android.graphics.Color.parseColor(swap2Hex))
-
-            textP3SwapBr?.text = "Closer BR: ${eval.closerBr} ($closeTier)"
-            textP3SwapBr?.setTextColor(android.graphics.Color.parseColor(closeHex))
+            val roleTitles = listOf(
+                when {
+                    isAbb -> "⚔️ Slot 1 (Lead A) & Moveset"
+                    isDuo -> "☯️ Slot 1 (Core 1 Lead) & Moveset"
+                    else -> "⚔️ Slot 1 (Lead) & Moveset"
+                },
+                when {
+                    isAbb -> "🔄 Slot 2 (Bait Swap B1) & Moveset"
+                    isDuo -> "🔄 Slot 2 (Safe Swap Pivot) & Moveset"
+                    else -> "🔄 Slot 2 (Safe Swap) & Moveset"
+                },
+                when {
+                    isAbb -> "🛡️ Slot 3 (Sweeper B2) & Moveset"
+                    isDuo -> "☯️ Slot 3 (Core 2 Co-Core) & Moveset"
+                    else -> "🛡️ Slot 3 (Closer) & Moveset"
+                }
+            )
+            val brBadges = listOf(
+                "Lead BR: ${eval.leadAggBr} ($leadTier)" to leadHex,
+                "Swap BR: ${eval.safeSwapBr} ($swap2Tier)" to swap2Hex,
+                "Closer BR: ${eval.closerBr} ($closeTier)" to closeHex
+            )
+            slotUis.forEachIndexed { idx, ui ->
+                val altTag = if (eval.altMovesetSlots.getOrNull(idx)?.isAltMoveset == true) " ⚡Alt" else ""
+                val plusTag = OverlayService.resolveMegaPlusMoveStatic(megaForms[idx] ?: currentSlots[idx].name, lg, prefs)?.let {
+                    if (plusLevels[idx] <= 0) " [+$it Off]" else " [+$it Lv${plusLevels[idx]}]"
+                } ?: ""
+                ui.roleTitle.text = roleTitles[idx] + altTag + plusTag
+                ui.brBadge.text = brBadges[idx].first
+                ui.brBadge.setTextColor(android.graphics.Color.parseColor(brBadges[idx].second))
+            }
 
             return eval
         }
@@ -23995,32 +23956,25 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        bindSlotAutocomplete(editP1, editP1Cp, ivCtrlP1, editP1Fast, editP1C1, editP1C2)
-        bindSlotAutocomplete(editP2, editP2Cp, ivCtrlP2, editP2Fast, editP2C1, editP2C2)
-        bindSlotAutocomplete(editP3, editP3Cp, ivCtrlP3, editP3Fast, editP3C1, editP3C2)
-
-        listOf(
-            Triple(editP1, Triple(editP1Fast, editP1C1, editP1C2), 1),
-            Triple(editP2, Triple(editP2Fast, editP2C1, editP2C2), 2),
-            Triple(editP3, Triple(editP3Fast, editP3C1, editP3C2), 3)
-        ).forEach { (nameAuto, movesTriple, _) ->
-            val spProvider = { nameAuto.text?.toString()?.trim().orEmpty() }
-            bindMoveAutocompleteField(movesTriple.first, spProvider, currentLeagueProvider, isFast = true) {
+        slotUis.forEach { ui ->
+            bindSlotAutocomplete(ui.nameEdit, ui.cpEdit, ui.ivCtrl, ui.fastEdit, ui.c1Edit, ui.c2Edit)
+            val spProvider = { ui.nameEdit.text?.toString()?.trim().orEmpty() }
+            bindMoveAutocompleteField(ui.fastEdit, spProvider, currentLeagueProvider, isFast = true) {
                 refreshDialogTeamEvaluation(autoReorder = false)
             }
-            bindMoveAutocompleteField(movesTriple.second, spProvider, currentLeagueProvider, isFast = false) {
+            bindMoveAutocompleteField(ui.c1Edit, spProvider, currentLeagueProvider, isFast = false) {
                 refreshDialogTeamEvaluation(autoReorder = false)
             }
-            bindMoveAutocompleteField(movesTriple.third, spProvider, currentLeagueProvider, isFast = false) {
+            bindMoveAutocompleteField(ui.c2Edit, spProvider, currentLeagueProvider, isFast = false) {
                 refreshDialogTeamEvaluation(autoReorder = false)
             }
         }
 
         fun updateLeagueTemplateHints(selectedLeague: String) {
             val top3 = getLeagueTop3Defaults(selectedLeague)
-            editP1.hint = "Name (e.g. ${top3[0].name})"
-            editP2.hint = "Name (e.g. ${top3[1].name})"
-            editP3.hint = "Name (e.g. ${top3[2].name})"
+            slotUis.forEachIndexed { idx, ui ->
+                ui.nameEdit.hint = "Name (e.g. ${top3[idx].name})"
+            }
         }
 
         fun autoFillMovesForSlot(
@@ -24079,32 +24033,16 @@ class MainActivity : AppCompatActivity() {
             refreshDialogTeamEvaluation(autoReorder = false)
         }
 
-        editP1.setOnFocusChangeListener { _, hasFocus ->
-            if (!hasFocus) autoFillMovesForSlot(editP1, editP1Cp, ivCtrlP1, editP1Fast, editP1C1, editP1C2, false)
-        }
-        editP2.setOnFocusChangeListener { _, hasFocus ->
-            if (!hasFocus) autoFillMovesForSlot(editP2, editP2Cp, ivCtrlP2, editP2Fast, editP2C1, editP2C2, false)
-        }
-        editP3.setOnFocusChangeListener { _, hasFocus ->
-            if (!hasFocus) autoFillMovesForSlot(editP3, editP3Cp, ivCtrlP3, editP3Fast, editP3C1, editP3C2, false)
-        }
-
-        listOf(
-            editP1Cp, editP2Cp, editP3Cp
-        ).forEach { field ->
-            field.setOnFocusChangeListener { _, hasFocus ->
+        slotUis.forEach { ui ->
+            ui.nameEdit.setOnFocusChangeListener { _, hasFocus ->
+                if (!hasFocus) autoFillMovesForSlot(ui.nameEdit, ui.cpEdit, ui.ivCtrl, ui.fastEdit, ui.c1Edit, ui.c2Edit, false)
+            }
+            ui.cpEdit.setOnFocusChangeListener { _, hasFocus ->
                 if (!hasFocus) refreshDialogTeamEvaluation(autoReorder = false)
             }
-        }
-
-        btnP1AutoFillMoves?.setOnClickListener {
-            autoFillMovesForSlot(editP1, editP1Cp, ivCtrlP1, editP1Fast, editP1C1, editP1C2, forceOverwrite = true)
-        }
-        btnP2AutoFillMoves?.setOnClickListener {
-            autoFillMovesForSlot(editP2, editP2Cp, ivCtrlP2, editP2Fast, editP2C1, editP2C2, forceOverwrite = true)
-        }
-        btnP3AutoFillMoves?.setOnClickListener {
-            autoFillMovesForSlot(editP3, editP3Cp, ivCtrlP3, editP3Fast, editP3C1, editP3C2, forceOverwrite = true)
+            ui.btnAutoFillMoves.setOnClickListener {
+                autoFillMovesForSlot(ui.nameEdit, ui.cpEdit, ui.ivCtrl, ui.fastEdit, ui.c1Edit, ui.c2Edit, forceOverwrite = true)
+            }
         }
 
         val hasProEditorInit = OverlayService.getEffectiveReplayTierStatic(prefs) in setOf("pro", "vip", "comp")
@@ -24128,9 +24066,7 @@ class MainActivity : AppCompatActivity() {
             val initLg = leagues.firstOrNull() ?: "GREAT LEAGUE"
             updateLeagueTemplateHints(initLg)
             suppressIvChangeCallback = true
-            ivCtrlP1.refreshFromSpeciesOrLeague(resetToLeagueDefault = true)
-            ivCtrlP2.refreshFromSpeciesOrLeague(resetToLeagueDefault = true)
-            ivCtrlP3.refreshFromSpeciesOrLeague(resetToLeagueDefault = true)
+            slotUis.forEach { it.ivCtrl.refreshFromSpeciesOrLeague(resetToLeagueDefault = true) }
             suppressIvChangeCallback = false
         }
 
@@ -24150,17 +24086,13 @@ class MainActivity : AppCompatActivity() {
                 lastSelectedEditorLeague = nextLg
                 suppressIvChangeCallback = true
                 val builtRosterNow = loadBuiltPokemonRoster()
-                listOf(
-                    listOf(editP1, editP1Cp, ivCtrlP1, editP1Fast, editP1C1, editP1C2),
-                    listOf(editP2, editP2Cp, ivCtrlP2, editP2Fast, editP2C1, editP2C2),
-                    listOf(editP3, editP3Cp, ivCtrlP3, editP3Fast, editP3C1, editP3C2)
-                ).forEach { viewsList ->
-                    val nameEd = viewsList[0] as AutoCompleteTextView
-                    val cpEd = viewsList[1] as EditText
-                    val ivCtrl = viewsList[2] as IvTripletController
-                    val fastEd = viewsList[3] as AutoCompleteTextView
-                    val c1Ed = viewsList[4] as AutoCompleteTextView
-                    val c2Ed = viewsList[5] as AutoCompleteTextView
+                slotUis.forEach { ui ->
+                    val nameEd = ui.nameEdit
+                    val cpEd = ui.cpEdit
+                    val ivCtrl = ui.ivCtrl
+                    val fastEd = ui.fastEdit
+                    val c1Ed = ui.c1Edit
+                    val c2Ed = ui.c2Edit
                     val monName = nameEd.text?.toString()?.trim().orEmpty()
                     if (monName.isNotEmpty()) {
                         val builtM = IvMatrixEngine.findMatchingBuiltPokemon(builtRosterNow, monName, nextLg)
@@ -24392,31 +24324,17 @@ class MainActivity : AppCompatActivity() {
             ).show()
         }
 
-        btnP1PlusLvBtns.forEachIndexed { lvl, btn ->
-            btn?.setOnClickListener {
-                p1PlusLevel = lvl
-                refreshDialogTeamEvaluation(autoReorder = false)
-            }
-        }
-        btnP2PlusLvBtns.forEachIndexed { lvl, btn ->
-            btn?.setOnClickListener {
-                p2PlusLevel = lvl
-                refreshDialogTeamEvaluation(autoReorder = false)
-            }
-        }
-        btnP3PlusLvBtns.forEachIndexed { lvl, btn ->
-            btn?.setOnClickListener {
-                p3PlusLevel = lvl
-                refreshDialogTeamEvaluation(autoReorder = false)
+        slotUis.forEachIndexed { idx, ui ->
+            ui.plusLvBtns.forEachIndexed { lvl, btn ->
+                btn.setOnClickListener {
+                    plusLevels[idx] = lvl
+                    refreshDialogTeamEvaluation(autoReorder = false)
+                }
             }
         }
 
         btnSwapSlot12?.setOnClickListener {
-            val lg = currentLeagueProvider()
-            val top3Defaults = getLeagueTop3Defaults(lg)
-            val s1 = buildResolvedSlot(editP1, editP1Cp, ivCtrlP1, editP1Fast, editP1C1, editP1C2, lg, top3Defaults[0], p1PlusLevel, p1MegaForm)
-            val s2 = buildResolvedSlot(editP2, editP2Cp, ivCtrlP2, editP2Fast, editP2C1, editP2C2, lg, top3Defaults[1], p2PlusLevel, p2MegaForm)
-            val s3 = buildResolvedSlot(editP3, editP3Cp, ivCtrlP3, editP3Fast, editP3C1, editP3C2, lg, top3Defaults[2], p3PlusLevel, p3MegaForm)
+            val (s1, s2, s3) = resolveCurrentDialogSlots(currentLeagueProvider())
             applySlotsToDialogInputs(listOf(s2, s1, s3))
             val eval = refreshDialogTeamEvaluation(autoReorder = false)
             textDialogAutoDetectBanner?.text =
@@ -24425,11 +24343,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnSwapSlot23?.setOnClickListener {
-            val lg = currentLeagueProvider()
-            val top3Defaults = getLeagueTop3Defaults(lg)
-            val s1 = buildResolvedSlot(editP1, editP1Cp, ivCtrlP1, editP1Fast, editP1C1, editP1C2, lg, top3Defaults[0], p1PlusLevel, p1MegaForm)
-            val s2 = buildResolvedSlot(editP2, editP2Cp, ivCtrlP2, editP2Fast, editP2C1, editP2C2, lg, top3Defaults[1], p2PlusLevel, p2MegaForm)
-            val s3 = buildResolvedSlot(editP3, editP3Cp, ivCtrlP3, editP3Fast, editP3C1, editP3C2, lg, top3Defaults[2], p3PlusLevel, p3MegaForm)
+            val (s1, s2, s3) = resolveCurrentDialogSlots(currentLeagueProvider())
             applySlotsToDialogInputs(listOf(s1, s3, s2))
             val eval = refreshDialogTeamEvaluation(autoReorder = false)
             textDialogAutoDetectBanner?.text =
@@ -24438,11 +24352,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnSwapSlot13?.setOnClickListener {
-            val lg = currentLeagueProvider()
-            val top3Defaults = getLeagueTop3Defaults(lg)
-            val s1 = buildResolvedSlot(editP1, editP1Cp, ivCtrlP1, editP1Fast, editP1C1, editP1C2, lg, top3Defaults[0], p1PlusLevel, p1MegaForm)
-            val s2 = buildResolvedSlot(editP2, editP2Cp, ivCtrlP2, editP2Fast, editP2C1, editP2C2, lg, top3Defaults[1], p2PlusLevel, p2MegaForm)
-            val s3 = buildResolvedSlot(editP3, editP3Cp, ivCtrlP3, editP3Fast, editP3C1, editP3C2, lg, top3Defaults[2], p3PlusLevel, p3MegaForm)
+            val (s1, s2, s3) = resolveCurrentDialogSlots(currentLeagueProvider())
             applySlotsToDialogInputs(listOf(s3, s2, s1))
             val eval = refreshDialogTeamEvaluation(autoReorder = false)
             textDialogAutoDetectBanner?.text =
@@ -24453,13 +24363,9 @@ class MainActivity : AppCompatActivity() {
         var roleUpgradeJob: kotlinx.coroutines.Job? = null
         fun runTop100RoleUpgradesSimulation(showBannerOnComplete: Boolean) {
             val lg = currentLeagueProvider()
-            val top3Defaults = getLeagueTop3Defaults(lg)
-            val s1 = buildResolvedSlot(editP1, editP1Cp, ivCtrlP1, editP1Fast, editP1C1, editP1C2, lg, top3Defaults[0], p1PlusLevel, p1MegaForm)
-            val s2 = buildResolvedSlot(editP2, editP2Cp, ivCtrlP2, editP2Fast, editP2C1, editP2C2, lg, top3Defaults[1], p2PlusLevel, p2MegaForm)
-            val s3 = buildResolvedSlot(editP3, editP3Cp, ivCtrlP3, editP3Fast, editP3C1, editP3C2, lg, top3Defaults[2], p3PlusLevel, p3MegaForm)
             val seasonLogs = getCurrentSeasonLogsForLeague(lg, preloadedDialogLogs)
             val manualArch = dialogManualArchetypeOverride
-            val resolvedMembers = listOf(s1, s2, s3).map { sl ->
+            val resolvedMembers = resolveCurrentDialogSlots(lg).map { sl ->
                 OverlayService.resolveEffectiveTeamMemberForLeagueStatic(
                     OverlayService.TeamMember(
                         sl.name, sl.cp, sl.fastMove, sl.chargedMove1, sl.chargedMove2,
@@ -24530,20 +24436,9 @@ class MainActivity : AppCompatActivity() {
                                             plusMoveLevel = 4
                                         )
                                     }
-                                    val curDefs = getLeagueTop3Defaults(curLg)
-                                    val cur1 = buildResolvedSlot(editP1, editP1Cp, ivCtrlP1, editP1Fast, editP1C1, editP1C2, curLg, curDefs[0], p1PlusLevel, p1MegaForm)
-                                    val cur2 = buildResolvedSlot(editP2, editP2Cp, ivCtrlP2, editP2Fast, editP2C1, editP2C2, curLg, curDefs[1], p2PlusLevel, p2MegaForm)
-                                    val cur3 = buildResolvedSlot(editP3, editP3Cp, ivCtrlP3, editP3Fast, editP3C1, editP3C2, curLg, curDefs[2], p3PlusLevel, p3MegaForm)
-                                    val replacedName = when (slotIndex) {
-                                        0 -> cur1.name
-                                        1 -> cur2.name
-                                        else -> cur3.name
-                                    }
-                                    val updatedSlots = listOf(
-                                        if (slotIndex == 0) newSlot else cur1,
-                                        if (slotIndex == 1) newSlot else cur2,
-                                        if (slotIndex == 2) newSlot else cur3
-                                    )
+                                    val curList = resolveCurrentDialogSlots(curLg)
+                                    val replacedName = curList[slotIndex].name
+                                    val updatedSlots = curList.mapIndexed { idx, sl -> if (idx == slotIndex) newSlot else sl }
                                     applySlotsToDialogInputs(updatedSlots)
                                     val evalAfter = refreshDialogTeamEvaluation(autoReorder = false)
                                     textDialogAutoDetectBanner?.text =
@@ -24555,33 +24450,14 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
 
-                    bindRoleUpgradeChips(
-                        slotIndex = 0,
-                        roleLabel = "Lead",
-                        roleMetricName = "Lead BR",
-                        container = layoutP1Recs,
-                        headerView = textP1RecHeader,
-                        buttons = btnP1Recs,
-                        upgrades = recResult.leadUpgrades
-                    )
-                    bindRoleUpgradeChips(
-                        slotIndex = 1,
-                        roleLabel = "Safe Swap",
-                        roleMetricName = "Swap BR",
-                        container = layoutP2Recs,
-                        headerView = textP2RecHeader,
-                        buttons = btnP2Recs,
-                        upgrades = recResult.safeSwapUpgrades
-                    )
-                    bindRoleUpgradeChips(
-                        slotIndex = 2,
-                        roleLabel = "Closer",
-                        roleMetricName = "Closer BR",
-                        container = layoutP3Recs,
-                        headerView = textP3RecHeader,
-                        buttons = btnP3Recs,
-                        upgrades = recResult.closerUpgrades
-                    )
+                    listOf(
+                        Triple("Lead", "Lead BR", recResult.leadUpgrades),
+                        Triple("Safe Swap", "Swap BR", recResult.safeSwapUpgrades),
+                        Triple("Closer", "Closer BR", recResult.closerUpgrades)
+                    ).forEachIndexed { idx, (rLabel, mName, upgrades) ->
+                        val ui = slotUis[idx]
+                        bindRoleUpgradeChips(idx, rLabel, mName, ui.layoutRecs, ui.textRecHeader, ui.recBtns, upgrades)
+                    }
 
                     if (showBannerOnComplete) {
                         val bestLead = recResult.leadUpgrades.firstOrNull()?.candidate?.name ?: "—"
@@ -24603,13 +24479,9 @@ class MainActivity : AppCompatActivity() {
         var movesetOptJob: kotlinx.coroutines.Job? = null
         fun runTeamMovesetOptimizationSimulation(showBannerOnComplete: Boolean) {
             val lg = currentLeagueProvider()
-            val top3Defaults = getLeagueTop3Defaults(lg)
-            val s1 = buildResolvedSlot(editP1, editP1Cp, ivCtrlP1, editP1Fast, editP1C1, editP1C2, lg, top3Defaults[0], p1PlusLevel, p1MegaForm)
-            val s2 = buildResolvedSlot(editP2, editP2Cp, ivCtrlP2, editP2Fast, editP2C1, editP2C2, lg, top3Defaults[1], p2PlusLevel, p2MegaForm)
-            val s3 = buildResolvedSlot(editP3, editP3Cp, ivCtrlP3, editP3Fast, editP3C1, editP3C2, lg, top3Defaults[2], p3PlusLevel, p3MegaForm)
             val seasonLogs = getCurrentSeasonLogsForLeague(lg, preloadedDialogLogs)
             val manualArch = dialogManualArchetypeOverride
-            val resolvedMembers = listOf(s1, s2, s3).map { sl ->
+            val resolvedMembers = resolveCurrentDialogSlots(lg).map { sl ->
                 OverlayService.resolveEffectiveTeamMemberForLeagueStatic(
                     OverlayService.TeamMember(
                         sl.name, sl.cp, sl.fastMove, sl.chargedMove1, sl.chargedMove2,
@@ -24662,32 +24534,16 @@ class MainActivity : AppCompatActivity() {
                                 val roleDeltaStr = formatSignedDelta(sug.roleBrDelta)
                                 val leadDeltaStr = formatSignedDelta(sug.leadBrDelta)
                                 val plusMove = OverlayService.resolveMegaPlusMoveStatic(sug.pokemonName, lg, prefs)
-                                val slotPlusLvl = when (slotIndex) {
-                                    0 -> p1PlusLevel
-                                    1 -> p2PlusLevel
-                                    else -> p3PlusLevel
-                                }
+                                val slotPlusLvl = plusLevels[slotIndex]
                                 val plusTag = if (plusMove != null) {
                                     if (slotPlusLvl <= 0) " + $plusMove [Off]" else " + $plusMove [Lv$slotPlusLvl]"
                                 } else ""
                                 btn?.text = "${idx + 1}. ${sug.proposedFastMove} / ${sug.proposedCharged1} + ${sug.proposedCharged2}$plusTag  •  Team Core ${sug.newMachineAggBr} ($machDeltaStr) • Pos $roleMetricName ${sug.newRoleBr} ($roleDeltaStr)"
                                 btn?.setOnClickListener {
-                                    when (slotIndex) {
-                                        0 -> {
-                                            editP1Fast.setText(sug.proposedFastMove, false)
-                                            editP1C1.setText(sug.proposedCharged1, false)
-                                            editP1C2.setText(sug.proposedCharged2, false)
-                                        }
-                                        1 -> {
-                                            editP2Fast.setText(sug.proposedFastMove, false)
-                                            editP2C1.setText(sug.proposedCharged1, false)
-                                            editP2C2.setText(sug.proposedCharged2, false)
-                                        }
-                                        else -> {
-                                            editP3Fast.setText(sug.proposedFastMove, false)
-                                            editP3C1.setText(sug.proposedCharged1, false)
-                                            editP3C2.setText(sug.proposedCharged2, false)
-                                        }
+                                    slotUis[slotIndex].let { targetUi ->
+                                        targetUi.fastEdit.setText(sug.proposedFastMove, false)
+                                        targetUi.c1Edit.setText(sug.proposedCharged1, false)
+                                        targetUi.c2Edit.setText(sug.proposedCharged2, false)
                                     }
                                     val evalAfter = refreshDialogTeamEvaluation(autoReorder = false)
                                     textDialogAutoDetectBanner?.text =
@@ -24699,33 +24555,14 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
 
-                    bindMovesetChips(
-                        slotIndex = 0,
-                        roleLabel = "Lead",
-                        roleMetricName = "Lead BR",
-                        container = layoutP1Recs,
-                        headerView = textP1RecHeader,
-                        buttons = btnP1Recs,
-                        suggestions = moveResult.slot1Movesets
-                    )
-                    bindMovesetChips(
-                        slotIndex = 1,
-                        roleLabel = "Safe Swap",
-                        roleMetricName = "Swap BR",
-                        container = layoutP2Recs,
-                        headerView = textP2RecHeader,
-                        buttons = btnP2Recs,
-                        suggestions = moveResult.slot2Movesets
-                    )
-                    bindMovesetChips(
-                        slotIndex = 2,
-                        roleLabel = "Closer",
-                        roleMetricName = "Closer BR",
-                        container = layoutP3Recs,
-                        headerView = textP3RecHeader,
-                        buttons = btnP3Recs,
-                        suggestions = moveResult.slot3Movesets
-                    )
+                    listOf(
+                        Triple("Lead", "Lead BR", moveResult.slot1Movesets),
+                        Triple("Safe Swap", "Swap BR", moveResult.slot2Movesets),
+                        Triple("Closer", "Closer BR", moveResult.slot3Movesets)
+                    ).forEachIndexed { idx, (rLabel, mName, sugs) ->
+                        val ui = slotUis[idx]
+                        bindMovesetChips(idx, rLabel, mName, ui.layoutRecs, ui.textRecHeader, ui.recBtns, sugs)
+                    }
 
                     if (showBannerOnComplete) {
                         val topSummary = if (moveResult.top3OverallMovesets.isEmpty()) {
@@ -24759,12 +24596,9 @@ class MainActivity : AppCompatActivity() {
                 val league = activePreviewLeague.takeIf { p ->
                     assignedMetasSet.any { it.equals(p, ignoreCase = true) }
                 } ?: assignedMetasSet.firstOrNull() ?: "GREAT LEAGUE"
-                val top3Defaults = getLeagueTop3Defaults(league)
                 val name = editName.text.toString().trim().ifEmpty { "${league.split(" ").first().lowercase().replaceFirstChar { it.uppercase() }} Team" }
 
-                val p1 = buildResolvedSlot(editP1, editP1Cp, ivCtrlP1, editP1Fast, editP1C1, editP1C2, league, top3Defaults[0], p1PlusLevel, p1MegaForm)
-                val p2 = buildResolvedSlot(editP2, editP2Cp, ivCtrlP2, editP2Fast, editP2C1, editP2C2, league, top3Defaults[1], p2PlusLevel, p2MegaForm)
-                val p3 = buildResolvedSlot(editP3, editP3Cp, ivCtrlP3, editP3Fast, editP3C1, editP3C2, league, top3Defaults[2], p3PlusLevel, p3MegaForm)
+                val (p1, p2, p3) = resolveCurrentDialogSlots(league)
 
                 if (OverlayService.hasMultipleMegaDesignationsStatic(listOf(p1, p2, p3))) {
                     Toast.makeText(this, "⚠️ Max 1 Mega/Primal Pokémon allowed per team!", Toast.LENGTH_LONG).show()
@@ -24848,10 +24682,7 @@ class MainActivity : AppCompatActivity() {
 
         fun collectCurrentDialogSlotsForTargetLeague(targetLg: String): List<PokemonSlot>? {
             val curLgNow = currentLeagueProvider()
-            val top3Defaults = getLeagueTop3Defaults(targetLg)
-            val p1 = buildResolvedSlot(editP1, editP1Cp, ivCtrlP1, editP1Fast, editP1C1, editP1C2, curLgNow, top3Defaults[0], p1PlusLevel, p1MegaForm)
-            val p2 = buildResolvedSlot(editP2, editP2Cp, ivCtrlP2, editP2Fast, editP2C1, editP2C2, curLgNow, top3Defaults[1], p2PlusLevel, p2MegaForm)
-            val p3 = buildResolvedSlot(editP3, editP3Cp, ivCtrlP3, editP3Fast, editP3C1, editP3C2, curLgNow, top3Defaults[2], p3PlusLevel, p3MegaForm)
+            val (p1, p2, p3) = resolveCurrentDialogSlots(curLgNow)
             if (OverlayService.hasMultipleMegaDesignationsStatic(listOf(p1, p2, p3))) {
                 Toast.makeText(this, "⚠️ Max 1 Mega/Primal Pokémon allowed per team!", Toast.LENGTH_LONG).show()
                 return null
@@ -24949,59 +24780,83 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnModalCopyCrossMode?.setOnClickListener {
-            val targetLg = spinnerModalCloneLeague?.selectedItem?.toString() ?: currentLeagueProvider()
-            val slots = collectCurrentDialogSlotsForTargetLeague(targetLg) ?: return@setOnClickListener
-            val baseName = editName.text.toString().trim().ifEmpty { existingPreset?.name ?: "Custom Team" }
-            val hasProEditor = OverlayService.getEffectiveReplayTierStatic(prefs) in setOf("pro", "vip", "comp")
-            val noteForCopy = if (hasProEditor) {
-                editCustomCoachingAdvice?.text?.toString()?.trim()?.replace(Regex("\\s+"), " ")?.take(500)?.ifBlank { null }
+            val fromShow6 = isShow6CombatMode()
+            val oppFormats = if (fromShow6) {
+                OverlayService.getEnabledGblLeaguesStatic(prefs).distinct()
             } else {
-                existingPreset?.customCoachingAdvice
+                OverlayService.getEnabledShow6LeaguesStatic(prefs).distinct()
             }
-            val type = object : TypeToken<List<TeamPreset>>() {}.type
-            if (isShow6CombatMode()) {
-                val copied = TeamPreset(
-                    id = UUID.randomUUID().toString(),
-                    name = "$baseName (from Show 6)",
-                    league = targetLg,
-                    pokemon = slots,
-                    isSelected = true,
-                    updatedAt = System.currentTimeMillis(),
-                    combatMode = "gbl",
-                    customCoachingAdvice = noteForCopy
-                )
-                val rawGbl = prefs.getString(OverlayService.PREFS_KEY_PERSISTENT_TEAMS, null)
-                val gblList = (try { gson.fromJson<List<TeamPreset>>(rawGbl, type) } catch (_: Exception) { null }).orEmpty().toMutableList()
-                gblList.add(0, copied)
-                prefs.edit()
-                    .putString(OverlayService.PREFS_KEY_PERSISTENT_TEAMS, gson.toJson(gblList))
-                    .putString("gbl_selected_preset_id", copied.id)
-                    .apply()
-                TeamSyncReconciler.markLocalTeamOrderChangedStatic(prefs, gson, "gbl", copied.updatedAt)
-                triggerTwoDeviceCloudSync(silent = true)
-                Toast.makeText(this, "🛡️ Copied '${copied.name}' as separate GBL Blind 3 entry ($targetLg)!", Toast.LENGTH_LONG).show()
-            } else {
-                val copied = TeamPreset(
-                    id = UUID.randomUUID().toString(),
-                    name = "$baseName (from GBL)",
-                    league = targetLg,
-                    pokemon = slots,
-                    isSelected = true,
-                    updatedAt = System.currentTimeMillis(),
-                    combatMode = "show6",
-                    customCoachingAdvice = noteForCopy
-                )
-                val rawS6 = prefs.getString(OverlayService.PREFS_KEY_SHOW6_PRESETS_OF_3, null)
-                val s6List = (try { gson.fromJson<List<TeamPreset>>(rawS6, type) } catch (_: Exception) { null }).orEmpty().toMutableList()
-                s6List.add(0, copied)
-                prefs.edit()
-                    .putString(OverlayService.PREFS_KEY_SHOW6_PRESETS_OF_3, gson.toJson(s6List))
-                    .putString(OverlayService.PREFS_KEY_SHOW6_SELECTED_PRESET_ID, copied.id)
-                    .apply()
-                TeamSyncReconciler.markLocalTeamOrderChangedStatic(prefs, gson, "show6", copied.updatedAt)
-                triggerTwoDeviceCloudSync(silent = true)
-                Toast.makeText(this, "🏛️ Copied '${copied.name}' as separate Show 6 Trio entry ($targetLg)!", Toast.LENGTH_LONG).show()
-            }
+            if (oppFormats.isEmpty()) return@setOnClickListener
+            val curCpTier = OverlayService.resolveLeagueCpTierStatic(currentLeagueProvider())
+            val defIdx = oppFormats.indexOfFirst {
+                OverlayService.resolveLeagueCpTierStatic(it) == curCpTier
+            }.takeIf { it >= 0 } ?: 0
+            var selectedIdx = defIdx
+            val labels = oppFormats.map { OverlayService.formatLeagueDisplayLabelStatic(it) }.toTypedArray()
+            val targetTitle = if (fromShow6) "🛡️ Select Target GBL Blind 3 Format" else "🏛️ Select Target Show 6 Format"
+            val pickerDlg = AlertDialog.Builder(this)
+                .setTitle(targetTitle)
+                .setSingleChoiceItems(labels, defIdx) { _, which ->
+                    selectedIdx = which
+                }
+                .setPositiveButton("Copy Team") { _, _ ->
+                    val targetLg = oppFormats.getOrElse(selectedIdx) { oppFormats.first() }
+                    val slots = collectCurrentDialogSlotsForTargetLeague(targetLg) ?: return@setPositiveButton
+                    val baseName = editName.text.toString().trim().ifEmpty { existingPreset?.name ?: "Custom Team" }
+                    val hasProEditor = OverlayService.getEffectiveReplayTierStatic(prefs) in setOf("pro", "vip", "comp")
+                    val noteForCopy = if (hasProEditor) {
+                        editCustomCoachingAdvice?.text?.toString()?.trim()?.replace(Regex("\\s+"), " ")?.take(500)?.ifBlank { null }
+                    } else {
+                        existingPreset?.customCoachingAdvice
+                    }
+                    val type = object : TypeToken<List<TeamPreset>>() {}.type
+                    if (fromShow6) {
+                        val copied = TeamPreset(
+                            id = UUID.randomUUID().toString(),
+                            name = "$baseName (from Show 6)",
+                            league = targetLg,
+                            pokemon = slots,
+                            isSelected = true,
+                            updatedAt = System.currentTimeMillis(),
+                            combatMode = "gbl",
+                            customCoachingAdvice = noteForCopy
+                        )
+                        val rawGbl = prefs.getString(OverlayService.PREFS_KEY_PERSISTENT_TEAMS, null)
+                        val gblList = (try { gson.fromJson<List<TeamPreset>>(rawGbl, type) } catch (_: Exception) { null }).orEmpty().toMutableList()
+                        gblList.add(0, copied)
+                        prefs.edit()
+                            .putString(OverlayService.PREFS_KEY_PERSISTENT_TEAMS, gson.toJson(gblList))
+                            .putString("gbl_selected_preset_id", copied.id)
+                            .apply()
+                        TeamSyncReconciler.markLocalTeamOrderChangedStatic(prefs, gson, "gbl", copied.updatedAt)
+                        triggerTwoDeviceCloudSync(silent = true)
+                        Toast.makeText(this, "🛡️ Copied '${copied.name}' as separate GBL Blind 3 entry ($targetLg)!", Toast.LENGTH_LONG).show()
+                    } else {
+                        val copied = TeamPreset(
+                            id = UUID.randomUUID().toString(),
+                            name = "$baseName (from GBL)",
+                            league = targetLg,
+                            pokemon = slots,
+                            isSelected = true,
+                            updatedAt = System.currentTimeMillis(),
+                            combatMode = "show6",
+                            customCoachingAdvice = noteForCopy
+                        )
+                        val rawS6 = prefs.getString(OverlayService.PREFS_KEY_SHOW6_PRESETS_OF_3, null)
+                        val s6List = (try { gson.fromJson<List<TeamPreset>>(rawS6, type) } catch (_: Exception) { null }).orEmpty().toMutableList()
+                        s6List.add(0, copied)
+                        prefs.edit()
+                            .putString(OverlayService.PREFS_KEY_SHOW6_PRESETS_OF_3, gson.toJson(s6List))
+                            .putString(OverlayService.PREFS_KEY_SHOW6_SELECTED_PRESET_ID, copied.id)
+                            .apply()
+                        TeamSyncReconciler.markLocalTeamOrderChangedStatic(prefs, gson, "show6", copied.updatedAt)
+                        triggerTwoDeviceCloudSync(silent = true)
+                        Toast.makeText(this, "🏛️ Copied '${copied.name}' as separate Show 6 Trio entry ($targetLg)!", Toast.LENGTH_LONG).show()
+                    }
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+            styleThemedAlertDialog(pickerDlg)
         }
 
         btnModalCopyAutoFill6?.setOnClickListener {
@@ -25587,6 +25442,26 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btn_gbl_log_export_csv)?.isEnabled = hasCached
     }
 
+    private fun importGblLogFileFromUri(uri: Uri) {
+        try {
+            val rawText = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            val (importedCount, err) = GoBattleLogImporter.parseAndImportSnapshotsContent(rawText, filesDir, prefs)
+            if (err != null) {
+                Toast.makeText(this, err, Toast.LENGTH_LONG).show()
+                return
+            }
+            OverlayService.simulationCacheEpoch++
+            OverlayService.clearTeamAndMetaCachesStatic()
+            recalculateAllPresetsWithSeasonMetaAsync()
+            if (currentActivePage == "meta") refreshMetaTabDashboard()
+            updateGoBattleLogImporterUi()
+            triggerTwoDeviceCloudSync(silent = true)
+            Toast.makeText(this, "✅ Imported $importedCount GO Battle Log meta snapshot(s) from file!", Toast.LENGTH_LONG).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Import failed: ${e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
     private fun setupGoBattleLogImporterUi() {
         val openAuthDialog = {
             GoBattleLogImporter.showGoBattleLogAuthDialog(this, prefs) { ok, msg ->
@@ -25671,6 +25546,13 @@ class MainActivity : AppCompatActivity() {
 
         findViewById<Button>(R.id.btn_gbl_log_export_json)?.setOnClickListener { launchGblLogExport(isCsv = false) }
         findViewById<Button>(R.id.btn_gbl_log_export_csv)?.setOnClickListener { launchGblLogExport(isCsv = true) }
+        findViewById<Button>(R.id.btn_gbl_log_import_file)?.setOnClickListener {
+            try {
+                gblLogImportFileLauncher.launch(arrayOf("application/json", "text/csv", "text/plain", "*/*"))
+            } catch (e: Exception) {
+                Toast.makeText(this, "Could not open file picker: ${e.message}", Toast.LENGTH_SHORT).show()
+            }
+        }
 
         findViewById<Button>(R.id.btn_gbl_log_disconnect)?.setOnClickListener {
             val dlg = AlertDialog.Builder(this)
@@ -25778,6 +25660,7 @@ class MainActivity : AppCompatActivity() {
                 limit = 30
             )
             val savedPresetsSnapshot = loadPresets()
+            val builtRosterForMeta = loadBuiltPokemonRoster()
             val radarResult = if (!isShow6) {
                 try {
                     MicroMetaCompleterEngine.computeMicroMetaShiftRadar(
@@ -26256,8 +26139,10 @@ class MainActivity : AppCompatActivity() {
                                 marginEnd = (6 * density).toInt()
                             }
                         }
+                        val isOwnedBuilt = IvMatrixEngine.findMatchingBuiltPokemon(builtRosterForMeta, entry.name, selectedLeague).isNotEmpty()
+                        val builtBadgeTag = if (isOwnedBuilt) "  📦 Built" else ""
                         val leftTv = TextView(this@MainActivity).apply {
-                            text = "#${idx + 1}  ${entry.name}  ($rankTag)"
+                            text = "#${idx + 1}  ${entry.name}  ($rankTag)$builtBadgeTag"
                             setTextColor(0xFFF8FAFC.toInt())
                             textSize = 11.5f
                             setTypeface(typeface, android.graphics.Typeface.BOLD)

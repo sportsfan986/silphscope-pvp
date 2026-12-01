@@ -198,7 +198,63 @@ if (errors.length === 0) {
     }
   }
 
-  // 6. AGENTS.md byte cap gate (20,000 bytes < 24,000 byte Antigravity cap)
+  // 6. Overlay & Coach Model Parity Gates (Phase 3 Dedup Invariants)
+  try {
+    const assetOverlay = fs.readFileSync(path.join(ROOT, 'app/src/main/assets/overlay.html'), 'utf8');
+    const publicOverlay = fs.readFileSync(path.join(ROOT, 'public/overlay.html'), 'utf8');
+    if (assetOverlay !== publicOverlay) {
+      errors.push('public/overlay.html is out of sync with app/src/main/assets/overlay.html. Run `node scripts/generate-worker-overlay.mjs`.');
+    }
+    const overlayAssetJs = fs.readFileSync(path.join(ROOT, 'cloudflare/telemetry-worker/overlay-asset.mjs'), 'utf8');
+    const expectedLine = `export const OVERLAY_HTML = ${JSON.stringify(assetOverlay)};`;
+    if (!overlayAssetJs.includes(expectedLine)) {
+      errors.push('cloudflare/telemetry-worker/overlay-asset.mjs OVERLAY_HTML is out of sync with app/src/main/assets/overlay.html. Run `node scripts/generate-worker-overlay.mjs`.');
+    }
+  } catch (err) {
+    errors.push(`Overlay HTML parity check failed: ${err.message}`);
+  }
+
+  try {
+    const coachTs = read('src/data/coachModelDefaults.ts');
+    const ktTeamMeta = read('app/src/main/java/com/gbl/overlay/TeamAndMetaEngine.kt');
+    const tsModelId = coachTs.match(/"modelId":\s*"([^"]+)"/)?.[1];
+    const ktModelId = ktTeamMeta.match(/internal data class CoachModelPackKt\([\s\S]*?val modelId:\s*String\s*=\s*"([^"]+)"/)?.[1];
+    if (!tsModelId || tsModelId !== ktModelId) {
+      errors.push(`Coach modelId mismatch: coachModelDefaults.ts ("${tsModelId}") vs TeamAndMetaEngine.kt ("${ktModelId}").`);
+    }
+    const tsWeightsBlock = coachTs.match(/"winProbWeights":\s*\{([\s\S]*?)\}/)?.[1] || '';
+    const ktWeightsBlock = ktTeamMeta.match(/internal data class CoachWinProbWeightsKt\(([\s\S]*?)\n\)/)?.[1] || '';
+    for (const m of ktWeightsBlock.matchAll(/val\s+(\w+)\s*:\s*Double\s*=\s*([-\d.]+)/g)) {
+      const k = m[1];
+      const ktVal = Number(m[2]);
+      const tsMatch = tsWeightsBlock.match(new RegExp(`"${k}"\\s*:\\s*([-\\d.]+)`));
+      const tsVal = tsMatch ? Number(tsMatch[1]) : NaN;
+      if (!Number.isFinite(tsVal) || Math.abs(ktVal - tsVal) > 1e-6) {
+        errors.push(`Coach weight mismatch on "${k}": coachModelDefaults.ts=${tsVal} vs TeamAndMetaEngine.kt=${ktVal}`);
+      }
+    }
+  } catch (err) {
+    errors.push(`Coach model defaults parity check failed: ${err.message}`);
+  }
+
+  // 6b. Stale copy & obsolete branding guards (Phase 4.2)
+  const checkNotContains = (relPath, needle, label) => {
+    const content = read(relPath);
+    if (content.includes(needle)) {
+      errors.push(`${relPath}: stale copy detected — ${label} ("${needle}")`);
+    }
+  };
+  checkNotContains('src/components/DocumentationModals.tsx', 'v3.31', 'obsolete v3.31 guide version');
+  checkNotContains('src/components/DocumentationModals.tsx', 'Red (45s–16s)', 'obsolete swap clock colors');
+  checkNotContains('src/components/HelpTab.tsx', 'at 1 Hz', 'obsolete 1 Hz OCR copy');
+  checkNotContains('src/components/HelpTab.tsx', 'Red (45s–16s)', 'obsolete swap clock colors');
+  checkNotContains('app/src/main/java/com/gbl/overlay/MainActivity.kt', 'Red (45s–16s)', 'obsolete swap clock colors');
+  checkNotContains('app/src/main/res/layout/activity_main.xml', 'GitHub Cloud Delta Sync', 'obsolete GitHub Delta Sync label');
+  checkNotContains('app/src/main/res/layout/activity_main.xml', 'Duel Scope Slate', 'obsolete theme label');
+  checkNotContains('app/src/main/res/layout/activity_main.xml', '• v7.20', 'hardcoded obsolete XML header version');
+  checkNotContains('cloudflare/telemetry-worker/worker.mjs', '>v7.30<', 'stale /vault header badge');
+
+  // 7. AGENTS.md byte cap gate (20,000 bytes < 24,000 byte Antigravity cap)
   const agentsBytes = fs.readFileSync(path.join(ROOT, 'AGENTS.md')).length;
   if (agentsBytes > 20000) {
     errors.push(

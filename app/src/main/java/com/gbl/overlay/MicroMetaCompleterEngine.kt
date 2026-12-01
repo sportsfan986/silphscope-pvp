@@ -549,33 +549,8 @@ object MicroMetaCompleterEngine {
         )
     }
 
-    private fun evalPosWeightedBr(member: TeamMember, oppName: String, league: String): Triple<Double, Double, Double> {
-        fun br(uS: Int, oS: Int): Double = OverlayService.calculateMatchupRatingStatic(
-            myName = member.name,
-            oppName = oppName,
-            userShields = uS,
-            oppShields = oS,
-            league = league,
-            myFastMove = member.fastMove,
-            myCharged1 = member.chargedMove1,
-            myCharged2 = member.chargedMove2,
-            myCp = member.cp,
-            myIvs = member.ivs,
-            myPlusMoveLevel = member.plusMoveLevel,
-            myIsBestBuddy = member.isBestBuddy == true
-        ).toDouble()
-        val r00 = br(0, 0)
-        val r01 = br(0, 1)
-        val r10 = br(1, 0)
-        val r11 = br(1, 1)
-        val r12 = br(1, 2)
-        val r21 = br(2, 1)
-        val r22 = br(2, 2)
-        val leadBr = 0.45 * r11 + 0.35 * r22 + 0.10 * r00 + 0.05 * r12 + 0.05 * r21
-        val swapBr = 0.40 * r11 + 0.20 * r10 + 0.20 * r01 + 0.10 * r21 + 0.10 * r00
-        val closerBr = 0.50 * r00 + 0.20 * r10 + 0.15 * r01 + 0.15 * r11
-        return Triple(leadBr, swapBr, closerBr)
-    }
+    private fun evalPosWeightedBr(member: TeamMember, oppName: String, league: String): Triple<Double, Double, Double> =
+        OverlayService.evaluatePositionWeightedBrStatic(member, oppName, league)
 
     private fun evaluateTeamCoreAgainstShares(
         members: List<TeamMember>,
@@ -871,8 +846,9 @@ object MicroMetaCompleterEngine {
             .filter { it.wins + it.losses >= 2 && it.losses >= 1 }
             .map { r ->
                 val shrunk = (r.losses + 1.5) / (r.wins + r.losses + 3.0)
-                val meanBmf = if (r.bmfCnt > 0) r.bmfSum / r.bmfCnt else null
-                val bmfPen = if (meanBmf != null) max(0.0, (500.0 - meanBmf) / 100.0) * 0.12 else 0.0
+                val meanBmfRaw = if (r.bmfCnt > 0) r.bmfSum / r.bmfCnt else null
+                val meanBmfProb = meanBmfRaw?.let { if (it > 1.5) it / 1000.0 else it }
+                val bmfPen = if (meanBmfProb != null) ((0.50 - meanBmfProb) * 5.0).coerceIn(0.0, 1.0) * 0.12 else 0.0
                 val leadRate = if (r.leadSeen > 0) r.leadLosses.toDouble() / r.leadSeen.toDouble() else 0.0
                 val leadBonus = if (leadRate >= 0.65) 0.06 else 0.0
                 val sev = ((shrunk + bmfPen + leadBonus) * 10000.0).roundToInt() / 10000.0
@@ -882,7 +858,7 @@ object MicroMetaCompleterEngine {
                     losses = r.losses,
                     leadSeen = r.leadSeen,
                     leadLosses = r.leadLosses,
-                    meanBmf = meanBmf?.roundToInt(),
+                    meanBmf = meanBmfProb?.let { (it * 100.0).roundToInt().coerceIn(0, 100) },
                     shrunkLossRate = (shrunk * 10000.0).roundToInt() / 10000.0,
                     severityScore = sev
                 )

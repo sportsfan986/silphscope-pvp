@@ -23,42 +23,15 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import dns from "node:dns";
 import { spawnSync } from "node:child_process";
 import { COMPACT_PVP_DB } from "../cloudflare/telemetry-worker/overlay-asset.mjs";
+import {
+  DEFAULT_WORKER_URL,
+  installWorkerDnsFallback,
+  loadAdminApiKey
+} from "./lib/admin-env.mjs";
 
-// Resilient DNS lookup override for `*.silphscopepvp.com` / workers.dev (mirrors nightly-telemetry-audit.mjs)
-const origDnsLookup = dns.lookup.bind(dns);
-dns.lookup = function patchedDnsLookup(hostname, options, callback) {
-  const cb = typeof options === "function" ? options : callback;
-  const opts = typeof options === "function" ? {} : options || {};
-  const isWorkerHost =
-    typeof hostname === "string" &&
-    (hostname.toLowerCase() === "silphscope-telemetry.silphscope-pvp.workers.dev" ||
-      hostname.toLowerCase().endsWith("silphscopepvp.com"));
-
-  origDnsLookup(hostname, opts, (err, address, family) => {
-    if (!isWorkerHost) return cb(err, address, family);
-    const isBogus = (a) =>
-      !a || a === "::" || a === "0:0:0:0:0:0:0:0" || a === "0.0.0.0" || a.startsWith("127.");
-    if (!err && address) {
-      if (Array.isArray(address)) {
-        const valid = address.filter((e) => !isBogus(e && e.address));
-        valid.sort((a, b) => (a.family === 4 ? -1 : 1) - (b.family === 4 ? -1 : 1));
-        if (valid.length > 0 && valid.some((e) => e.family === 4)) return cb(null, valid);
-      } else if (!isBogus(address) && family === 4) {
-        return cb(null, address, family);
-      }
-    }
-    if (opts && opts.all) {
-      return cb(null, [
-        { address: "104.21.76.162", family: 4 },
-        { address: "172.67.197.119", family: 4 },
-      ]);
-    }
-    return cb(null, "104.21.76.162", 4);
-  });
-};
+installWorkerDnsFallback();
 
 const ROOT_DIR = process.cwd();
 const CACHE_DIR = path.resolve(ROOT_DIR, ".aistudio", "telemetry_cache");
@@ -69,9 +42,6 @@ const OUT_DIGEST_FILE = path.join(CACHE_DIR, "coach_training_digest.json");
 const OUT_BRIEFING_FILE = path.join(CACHE_DIR, "coach_training_briefing.md");
 const TS_DEFAULTS_FILE = path.resolve(ROOT_DIR, "src", "data", "coachModelDefaults.ts");
 
-const DEFAULT_WORKER_URL =
-  process.env.SILPHSCOPE_TELEMETRY_WORKER_URL || "https://api.silphscopepvp.com";
-
 const args = new Set(process.argv.slice(2));
 const SYNC_META = args.has("--sync-meta");
 const PUBLISH = args.has("--publish") || args.has("--force-publish");
@@ -79,23 +49,7 @@ const FORCE_PUBLISH = args.has("--force-publish");
 const WRITE_DEFAULTS = args.has("--write-defaults");
 
 function loadAdminKey() {
-  const fromEnv = (
-    process.env.SILPHSCOPE_TELEMETRY_ADMIN_KEY ||
-    process.env.SILPHSCOPE_ADMIN_KEY ||
-    process.env.ADMIN_API_KEY ||
-    ""
-  ).trim();
-  if (fromEnv) return fromEnv;
-  try {
-    const envPath = path.resolve(ROOT_DIR, ".env.admin");
-    if (fs.existsSync(envPath)) {
-      for (const line of fs.readFileSync(envPath, "utf8").split(/\r?\n/)) {
-        const m = line.match(/^(?:SILPHSCOPE_TELEMETRY_ADMIN_KEY|SILPHSCOPE_ADMIN_KEY|ADMIN_API_KEY)=(.+)$/);
-        if (m && m[1]) return m[1].trim().replace(/^["']|["']$/g, "");
-      }
-    }
-  } catch {}
-  return "";
+  return loadAdminApiKey({ envPath: path.resolve(ROOT_DIR, ".env.admin") });
 }
 
 const ADMIN_API_KEY = loadAdminKey();
@@ -1518,6 +1472,23 @@ async function main() {
       );
       fs.writeFileSync(TS_DEFAULTS_FILE, updated, "utf8");
       console.error(`[TRAINER] Updated bundled defaults in ${TS_DEFAULTS_FILE}`);
+    }
+    const ktTeamMetaFile = path.resolve(ROOT_DIR, "app", "src", "main", "java", "com", "gbl", "overlay", "TeamAndMetaEngine.kt");
+    if (fs.existsSync(ktTeamMetaFile)) {
+      let ktSrc = fs.readFileSync(ktTeamMetaFile, "utf8");
+      const wFields = Object.entries(winProbWeights)
+        .map(([k, v]) => `    val ${k}: Double = ${Number(v)}`)
+        .join(",\n");
+      ktSrc = ktSrc.replace(
+        /internal data class CoachWinProbWeightsKt\([\s\S]*?\n\)/,
+        `internal data class CoachWinProbWeightsKt(\n${wFields}\n)`
+      );
+      ktSrc = ktSrc.replace(
+        /(internal data class CoachModelPackKt\([\s\S]*?val modelId: String = )"[^"]+"/,
+        `$1"${modelId}"`
+      );
+      fs.writeFileSync(ktTeamMetaFile, ktSrc, "utf8");
+      console.error(`[TRAINER] Synced CoachWinProbWeightsKt & modelId in ${ktTeamMetaFile}`);
     }
   }
 

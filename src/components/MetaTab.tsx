@@ -56,10 +56,10 @@ export interface MetaTabProps {
   activeSeasonBounds: GblSeasonInfo;
   metaTabScope: 'season' | 'last25' | 'last50';
   setMetaTabScope: React.Dispatch<React.SetStateAction<'season' | 'last25' | 'last50'>>;
-  show6RecencyDecay: 0.02 | 0.04 | 0.07;
-  setShow6RecencyDecay: React.Dispatch<React.SetStateAction<0.02 | 0.04 | 0.07>>;
-  gblRecencyDecay: 0.02 | 0.04 | 0.07;
-  setGblRecencyDecay: React.Dispatch<React.SetStateAction<0.02 | 0.04 | 0.07>>;
+  show6RecencyDecay: number;
+  setShow6RecencyDecay: React.Dispatch<React.SetStateAction<number>>;
+  gblRecencyDecay: number;
+  setGblRecencyDecay: React.Dispatch<React.SetStateAction<number>>;
   isMetaSettingsOpen: boolean;
   setIsMetaSettingsOpen: React.Dispatch<React.SetStateAction<boolean>>;
   show6UsageWeightPct: number;
@@ -521,20 +521,82 @@ export function MetaTab(props: MetaTabProps) {
                         Tune how heavily Battle Logs, PvPoke Rankings, GBL Blind 3 Same-CP Standard League Logs, and Show 6 Spreadsheets weight into your Current Season meta.
                       </p>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (appCombatMode === 'show6') {
+                          handleChangeShow6UsageWeightPct(70);
+                          setShow6RecencyDecay(0.04);
+                          try {
+                            localStorage.setItem('gbl_show6_recency_decay_lambda', '0.04');
+                          } catch {}
+                        } else {
+                          if (onUpdateGblLogWeightCapPct) {
+                            onUpdateGblLogWeightCapPct(58);
+                          } else {
+                            setGblLogWeightCapPct(58);
+                            try {
+                              localStorage.setItem('gbl_meta_log_weight_cap_pct', '58');
+                            } catch {}
+                          }
+                          setGblRecencyDecay(0.04);
+                          setLimitedStdBlendPctGbl(50);
+                          setLimitedStdDecayGbl(0.10);
+                          try {
+                            localStorage.setItem('gbl_meta_recency_decay_lambda', '0.04');
+                            localStorage.setItem('gbl_limited_std_blend_pct_gbl_v601', '50');
+                            localStorage.setItem('gbl_limited_std_decay_gbl_v601', '0.10');
+                          } catch {}
+                        }
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-[11px] font-bold shrink-0 transition"
+                      title="Reset Meta weighting and decay presets to defaults"
+                    >
+                      ↺ Reset
+                    </button>
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     {/* Mode-Specific Log Cap & Recency Decay */}
                     <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-extrabold text-white">
                           {appCombatMode === 'show6'
                             ? `🏛️ Show 6 Sheet Weight: ${show6UsageWeightPct}%`
                             : `🛡️ Personal Cap (Weibull S-Curve): ${gblLogWeightCapPct}%`}
                         </span>
-                        <span className="text-[10px] font-mono text-sky-400">
-                          {appCombatMode === 'show6' ? 'Sheet vs PvPoke' : '50–75% Cap • ≥10% PvPoke Floor'}
-                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[10px] font-mono text-sky-400">
+                            {appCombatMode === 'show6' ? 'Sheet vs PvPoke' : '50–75% Cap • ≥10% PvPoke Floor'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (appCombatMode === 'show6') {
+                                handleChangeShow6UsageWeightPct(70);
+                              } else if (onUpdateGblLogWeightCapPct) {
+                                onUpdateGblLogWeightCapPct(58);
+                              } else {
+                                setGblLogWeightCapPct(58);
+                                try {
+                                  localStorage.setItem('gbl_meta_log_weight_cap_pct', '58');
+                                } catch {}
+                              }
+                            }}
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold border transition ${
+                              (appCombatMode === 'show6' ? show6UsageWeightPct === 70 : gblLogWeightCapPct === 58)
+                                ? 'bg-sky-500/25 border-sky-400 text-sky-200'
+                                : 'bg-slate-900 border-slate-700 text-slate-300 hover:text-white'
+                            }`}
+                            title={
+                              appCombatMode === 'show6'
+                                ? 'Reset Show 6 Sheet weight to Auto default (70%)'
+                                : 'Reset Personal Log Cap to Auto default (58%)'
+                            }
+                          >
+                            Auto ({appCombatMode === 'show6' ? '70%' : '58%'})
+                          </button>
+                        </div>
                       </div>
                       {appCombatMode === 'show6' ? (
                         <input
@@ -567,11 +629,22 @@ export function MetaTab(props: MetaTabProps) {
                           className="w-full accent-sky-400 cursor-pointer"
                         />
                       )}
-                      <div className="flex items-center justify-between pt-1">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                         <span className="text-xs font-bold text-slate-300">Recent vs. Old Battle Decay:</span>
-                        <div className="flex items-center gap-1">
-                          {([0.02, 0.04, 0.07] as const).map((lam) => {
+                        <div className="flex flex-wrap items-center gap-1">
+                          {[0, 0.02, 0.04, 0.07, 0.12].map((lam) => {
                             const curLam = appCombatMode === 'show6' ? show6RecencyDecay : gblRecencyDecay;
+                            const isSelected = Math.abs(curLam - lam) < 0.005;
+                            const label =
+                              lam === 0
+                                ? 'Flat 0'
+                                : lam === 0.02
+                                  ? 'Slow (0.02)'
+                                  : lam === 0.04
+                                    ? 'Std (0.04)'
+                                    : lam === 0.07
+                                      ? 'Fast (0.07)'
+                                      : 'Ultra (0.12)';
                             return (
                               <button
                                 key={lam}
@@ -589,13 +662,13 @@ export function MetaTab(props: MetaTabProps) {
                                     } catch {}
                                   }
                                 }}
-                                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition ${
-                                  curLam === lam
+                                className={`px-2 py-1 rounded-lg text-[10.5px] font-bold border transition ${
+                                  isSelected
                                     ? 'bg-sky-500/25 border-sky-400 text-sky-200'
                                     : 'bg-slate-900 border-slate-800 text-slate-400'
                                 }`}
                               >
-                                {lam === 0.02 ? 'Slow (0.02)' : lam === 0.04 ? 'Std (0.04)' : 'Fast (0.07)'}
+                                {label}
                               </button>
                             );
                           })}
@@ -1423,7 +1496,7 @@ export function MetaTab(props: MetaTabProps) {
                               .map((n, i) => {
                                 const tot = n.wins + n.losses;
                                 const lossPct = Math.round((n.losses * 100) / Math.max(1, tot));
-                                const bmfTag = n.meanBmf !== null ? ` • BMF ${n.meanBmf}` : '';
+                                const bmfTag = n.meanBmf !== null ? ` • BMF ${n.meanBmf}%` : '';
                                 return `#${i + 1} ${n.name} (${n.wins}W-${n.losses}L • ${lossPct}% Loss${bmfTag})`;
                               })
                               .join('  •  ')}

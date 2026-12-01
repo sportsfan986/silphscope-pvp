@@ -802,7 +802,8 @@ internal fun OverlayService.Companion.calculateDynamicExecutionWAEStatic(
                         myCharged2 = uSlot?.chargedMove2,
                         myCp = uSlot?.cp,
                         myIvs = uSlot?.ivs,
-                        myPlusMoveLevel = uSlot?.plusMoveLevel
+                        myPlusMoveLevel = uSlot?.plusMoveLevel,
+                        myIsBestBuddy = uSlot?.isBestBuddy == true
                     ).toDouble()
                     rawIntervals.add(
                         ExecutionIntervalSegment(
@@ -881,7 +882,8 @@ internal fun OverlayService.Companion.calculateDynamicExecutionWAEStatic(
                 myCharged2 = uSlot?.chargedMove2,
                 myCp = uSlot?.cp,
                 myIvs = uSlot?.ivs,
-                myPlusMoveLevel = uSlot?.plusMoveLevel
+                myPlusMoveLevel = uSlot?.plusMoveLevel,
+                myIsBestBuddy = uSlot?.isBestBuddy == true
             ).toDouble()
             rawIntervals.add(
                 ExecutionIntervalSegment(
@@ -1873,10 +1875,8 @@ private fun OverlayService.Companion.applyMoveBuffStagesForCoachKt(
     if (eff.chance < 0.99) return
     if (eff.selfAtkDelta != 0) selfAtk[selfIdx] = (selfAtk[selfIdx] + eff.selfAtkDelta).coerceIn(-4, 4)
     if (eff.selfDefDelta != 0) selfDef[selfIdx] = (selfDef[selfIdx] + eff.selfDefDelta).coerceIn(-4, 4)
-    if (!shielded) {
-        if (eff.oppAtkDelta != 0) oppAtk[oppIdx] = (oppAtk[oppIdx] + eff.oppAtkDelta).coerceIn(-4, 4)
-        if (eff.oppDefDelta != 0) oppDef[oppIdx] = (oppDef[oppIdx] + eff.oppDefDelta).coerceIn(-4, 4)
-    }
+    if (eff.oppAtkDelta != 0) oppAtk[oppIdx] = (oppAtk[oppIdx] + eff.oppAtkDelta).coerceIn(-4, 4)
+    if (eff.oppDefDelta != 0) oppDef[oppIdx] = (oppDef[oppIdx] + eff.oppDefDelta).coerceIn(-4, 4)
 }
 
 private fun OverlayService.Companion.estimateOppShieldProbCoachKt(
@@ -2700,8 +2700,11 @@ private fun OverlayService.Companion.evaluateMidBattleStateWinProbStatic(
     val uSlot = myTeamSlots?.find { coachCleanSpeciesKeyKt(it.name) == coachCleanSpeciesKeyKt(uMon) }
     val oObs = oppObservedMoves?.find { coachCleanSpeciesKeyKt(it.species) == coachCleanSpeciesKeyKt(oMon) }
 
-    fun evalRatingKt(uName: String, oName: String, uS: Int, oS: Int, slot: TeamMember?): Double {
+    fun evalRatingKt(uName: String, oName: String, uS: Int, oS: Int, slot: TeamMember?, oObsItem: OpponentObservedMoves? = null): Double {
         if (uName == BLIND_SLOT_SENTINEL_KT || oName == BLIND_SLOT_SENTINEL_KT) return 500.0
+        val oFast = oObsItem?.fastMove?.takeIf { it.isNotBlank() }
+        val oC1 = oObsItem?.chargedMoves?.getOrNull(0)?.takeIf { it.isNotBlank() }
+        val oC2 = oObsItem?.chargedMoves?.getOrNull(1)?.takeIf { it.isNotBlank() }
         return calculateMatchupRatingStatic(
             myName = uName,
             oppName = oName,
@@ -2713,7 +2716,11 @@ private fun OverlayService.Companion.evaluateMidBattleStateWinProbStatic(
             myCharged2 = slot?.chargedMove2,
             myCp = slot?.cp,
             myIvs = slot?.ivs,
-            myPlusMoveLevel = slot?.plusMoveLevel
+            myPlusMoveLevel = slot?.plusMoveLevel,
+            myIsBestBuddy = slot?.isBestBuddy == true,
+            oppFastMove = oFast,
+            oppCharged1 = oC1,
+            oppCharged2 = oC2
         ).toDouble()
     }
 
@@ -2728,7 +2735,7 @@ private fun OverlayService.Companion.evaluateMidBattleStateWinProbStatic(
         (getPvpStageMultiplierStatic(oAtkStg) * getPvpStageMultiplierStatic(oDefStg)).coerceAtLeast(0.1)
     val buffStageNet = kotlin.math.ln(stageRatio.coerceAtLeast(0.15)).coerceIn(-1.8, 1.8)
 
-    val baseActiveBr = evalRatingKt(uMon, oMon, uSh, oSh, uSlot)
+    val baseActiveBr = evalRatingKt(uMon, oMon, uSh, oSh, uSlot, oObs)
     val stageAdjustedActiveBr = (baseActiveBr + buffStageNet * 180.0).coerceIn(150.0, 850.0)
 
     val uHpAct = state.uHp.getOrElse(uActIdx) { 100 }.coerceIn(1, 100)
@@ -2749,8 +2756,8 @@ private fun OverlayService.Companion.evaluateMidBattleStateWinProbStatic(
     if (oHpAct < 15 && oEAct < oCheapE) oReady *= 0.35
     var cmpBoost = 0.0
     if (uSpec != null && oSpec != null && uEAct >= uCheapE && oEAct >= oCheapE) {
-        val uEffAtk = uSpec.meta.atk * getPvpStageMultiplierStatic(uAtkStg)
-        val oEffAtk = oSpec.meta.atk * getPvpStageMultiplierStatic(oAtkStg)
+        val uEffAtk = uSpec.meta.atk
+        val oEffAtk = oSpec.meta.atk
         cmpBoost = if (uEffAtk >= oEffAtk) 0.25 else -0.25
     }
     val activeEnergyReady = (uReady - oReady + cmpBoost).coerceIn(-2.2, 2.2)
@@ -2770,7 +2777,8 @@ private fun OverlayService.Companion.evaluateMidBattleStateWinProbStatic(
     val bOSh = min(1, oSh)
     fun pairScoreKt(ui: Int, oi: Int): Double {
         val us = myTeamSlots?.find { coachCleanSpeciesKeyKt(it.name) == coachCleanSpeciesKeyKt(myRoster[ui]) }
-        val baseR = evalRatingKt(myRoster[ui], oppRoster[oi], bUSh, bOSh, us)
+        val oo = oppObservedMoves?.find { coachCleanSpeciesKeyKt(it.species) == coachCleanSpeciesKeyKt(oppRoster[oi]) }
+        val baseR = evalRatingKt(myRoster[ui], oppRoster[oi], bUSh, bOSh, us, oo)
         val hpScale = (state.uHp.getOrElse(ui) { 100 } / 100.0 * 0.5 + 0.5) -
             (state.oHp.getOrElse(oi) { 100 } / 100.0 * 0.5 + 0.5)
         val eBonus = (state.uE.getOrElse(ui) { 0 } - state.oE.getOrElse(oi) { 0 }) * 0.45
@@ -2876,14 +2884,15 @@ private fun OverlayService.Companion.evaluateFogAndHindsightWinProbStatic(
     state: MidBattleCompactState,
     league: String,
     metaPriors: List<String>,
-    myTeamSlots: List<TeamMember>? = null
+    myTeamSlots: List<TeamMember>? = null,
+    oppObservedMoves: List<OpponentObservedMoves>? = null
 ): TripleWinProbKt {
     val fullOpp: List<String> = if (oppActualRoster.size >= 3) {
         oppActualRoster.take(3)
     } else {
         oppActualRoster + metaPriors.take((3 - oppActualRoster.size).coerceAtLeast(0))
     }
-    val wHind = evaluateMidBattleStateWinProbStatic(myRoster, fullOpp, state, league, myTeamSlots)
+    val wHind = evaluateMidBattleStateWinProbStatic(myRoster, fullOpp, state, league, myTeamSlots, oppObservedMoves)
     if (revealedOppCount >= 3 || oppActualRoster.size < 2) {
         return TripleWinProbKt(wBlind = wHind, wFog = wHind, wHind = wHind)
     }
@@ -2893,7 +2902,7 @@ private fun OverlayService.Companion.evaluateFogAndHindsightWinProbStatic(
     } else {
         listOf(revealedPrefix[0], revealedPrefix[1], BLIND_SLOT_SENTINEL_KT)
     }
-    val wBlind = evaluateMidBattleStateWinProbStatic(myRoster, blindRoster, state, league, myTeamSlots)
+    val wBlind = evaluateMidBattleStateWinProbStatic(myRoster, blindRoster, state, league, myTeamSlots, oppObservedMoves)
 
     val priors: List<String> = selectCorrelatedBacklinePriorsKt(revealedPrefix, metaPriors, league)
     if (priors.isEmpty()) return TripleWinProbKt(wBlind = wBlind, wFog = wHind, wHind = wHind)
@@ -2909,7 +2918,7 @@ private fun OverlayService.Companion.evaluateFogAndHindsightWinProbStatic(
         } else {
             listOf(revealedPrefix[0], revealedPrefix[1], pThird)
         }
-        wSum += wt * evaluateMidBattleStateWinProbStatic(myRoster, assumed, state, league, myTeamSlots)
+        wSum += wt * evaluateMidBattleStateWinProbStatic(myRoster, assumed, state, league, myTeamSlots, oppObservedMoves)
         wTot += wt
     }
     val wFog = ((wSum / wTot.coerceAtLeast(0.01)) * 10000.0).roundToInt() / 10000.0
@@ -3277,7 +3286,8 @@ internal fun OverlayService.Companion.computeWinProbabilityTimelineStatic(
         state = initialStateKt,
         league = normLeague,
         metaPriors = metaPriors,
-        myTeamSlots = myTeamSlots
+        myTeamSlots = myTeamSlots,
+        oppObservedMoves = oppObservedMoves
     )
     val isWin = result.equals("WIN", ignoreCase = true)
 
@@ -3601,7 +3611,7 @@ internal fun OverlayService.Companion.computeWinProbabilityTimelineStatic(
 
         val curState = snapState()
         val postProb = evaluateFogAndHindsightWinProbStatic(
-            myRoster, oppRoster, revealedOppCount, curState, normLeague, metaPriors, myTeamSlots
+            myRoster, oppRoster, revealedOppCount, curState, normLeague, metaPriors, myTeamSlots, oppObservedMoves
         )
         if (item.typeUpper == "CHARGED_ATTACK" || item.typeUpper == "SWAP" || item.typeUpper == "FAINT") {
             curve.add(WinProbPoint((item.t * 10.0).roundToInt() / 10.0, round3Kt(postProb.wFog), round3Kt(postProb.wHind), null, round3Kt(postProb.wBlind)))
@@ -3635,7 +3645,7 @@ internal fun OverlayService.Companion.computeWinProbabilityTimelineStatic(
             }
             val altState = curState.copy(uIdx = altUIdx, uHp = altUHp, uE = altUE, uSh = altUSh)
             val altProb = evaluateFogAndHindsightWinProbStatic(
-                myRoster, oppRoster, revealedOppCount, altState, normLeague, metaPriors, myTeamSlots
+                myRoster, oppRoster, revealedOppCount, altState, normLeague, metaPriors, myTeamSlots, oppObservedMoves
             )
             val dFog = ((postProb.wFog - altProb.wFog) * 10000.0).roundToInt() / 10000.0
             val dHind = ((postProb.wHind - altProb.wHind) * 10000.0).roundToInt() / 10000.0
@@ -3705,7 +3715,7 @@ internal fun OverlayService.Companion.computeWinProbabilityTimelineStatic(
                 val altOE = curState.oE.toMutableList()
                 altOE[curState.oIdx] = (altOE[curState.oIdx] - leakedE).coerceAtLeast(0)
                 val altProb = evaluateFogAndHindsightWinProbStatic(
-                    myRoster, oppRoster, revealedOppCount, curState.copy(oE = altOE), normLeague, metaPriors, myTeamSlots
+                    myRoster, oppRoster, revealedOppCount, curState.copy(oE = altOE), normLeague, metaPriors, myTeamSlots, oppObservedMoves
                 )
                 val effDFog = min(-0.08, ((postProb.wFog - altProb.wFog) * 10000.0).roundToInt() / 10000.0)
                 val effDHind = min(-0.08, ((postProb.wHind - altProb.wHind) * 10000.0).roundToInt() / 10000.0)
@@ -3752,13 +3762,13 @@ internal fun OverlayService.Companion.computeWinProbabilityTimelineStatic(
                 val dtSinceOppSwap = item.t - lastVoluntaryOppSwapT
 
                 if (dtSinceOppSwap in 0.0..2.2) {
-                    var bestHoldProb = evaluateFogAndHindsightWinProbStatic(myRoster, oppRoster, revealedOppCount, preState, normLeague, metaPriors, myTeamSlots)
+                    var bestHoldProb = evaluateFogAndHindsightWinProbStatic(myRoster, oppRoster, revealedOppCount, preState, normLeague, metaPriors, myTeamSlots, oppObservedMoves)
                     var bestHoldLbl = "hold energy"
                     if (preState.uSwSec <= 0 && myRoster.size >= 2) {
                         for (ui in 0 until min(3, myRoster.size)) {
                             if (ui == preState.uIdx || preState.uHp.getOrElse(ui) { 0 } <= 0) continue
                             val pivSt = preState.copy(uIdx = ui, uSwSec = 45)
-                            val pPiv = evaluateFogAndHindsightWinProbStatic(myRoster, oppRoster, revealedOppCount, pivSt, normLeague, metaPriors, myTeamSlots)
+                            val pPiv = evaluateFogAndHindsightWinProbStatic(myRoster, oppRoster, revealedOppCount, pivSt, normLeague, metaPriors, myTeamSlots, oppObservedMoves)
                             if (pPiv.wFog > bestHoldProb.wFog) {
                                 bestHoldProb = pPiv
                                 bestHoldLbl = "pivot to ${myRoster[ui]}"
@@ -3960,7 +3970,7 @@ internal fun OverlayService.Companion.computeWinProbabilityTimelineStatic(
                     }
                 }
                 if (farmCandSt != null) {
-                    val farmProb = evaluateFogAndHindsightWinProbStatic(myRoster, oppRoster, revealedOppCount, farmCandSt, normLeague, metaPriors, myTeamSlots)
+                    val farmProb = evaluateFogAndHindsightWinProbStatic(myRoster, oppRoster, revealedOppCount, farmCandSt, normLeague, metaPriors, myTeamSlots, oppObservedMoves)
                     val farmGain = ((farmProb.wFog - postProb.wFog) * 10000.0).roundToInt() / 10000.0
                     if (farmGain >= (if (isFarmDownSpot) 0.065 else 0.08)) {
                         candInflections.add(
@@ -4045,7 +4055,7 @@ internal fun OverlayService.Companion.computeWinProbabilityTimelineStatic(
                         }
                     }
                     val loseSt = preState.copy(uIdx = loseUIdx, oIdx = loseOIdx, uHp = loseUHp, oHp = loseOHp, uE = loseUE, oE = loseOE, uSh = loseUSh)
-                    val loseProb = evaluateFogAndHindsightWinProbStatic(myRoster, oppRoster, revealedOppCount, loseSt, normLeague, metaPriors, myTeamSlots)
+                    val loseProb = evaluateFogAndHindsightWinProbStatic(myRoster, oppRoster, revealedOppCount, loseSt, normLeague, metaPriors, myTeamSlots, oppObservedMoves)
                     val cmpSwing = ((postProb.wFog - loseProb.wFog) * 10000.0).roundToInt() / 10000.0
                     if (cmpSwing >= 0.12) {
                         candInflections.add(
@@ -4084,7 +4094,7 @@ internal fun OverlayService.Companion.computeWinProbabilityTimelineStatic(
                     val altP = evaluateFogAndHindsightWinProbStatic(
                         myRoster, oppRoster, revealedOppCount,
                         curState.copy(uIdx = altI, uSwSec = if (altI == preState.uIdx) 0 else 45),
-                        normLeague, metaPriors, myTeamSlots
+                        normLeague, metaPriors, myTeamSlots, oppObservedMoves
                     )
                     if (bestAltLbl.isEmpty() || altP.wFog > bestAlt.wFog) {
                         bestAlt = altP
@@ -4135,7 +4145,7 @@ internal fun OverlayService.Companion.computeWinProbabilityTimelineStatic(
                     val altP = evaluateFogAndHindsightWinProbStatic(
                         myRoster, oppRoster, revealedOppCount,
                         curState.copy(uIdx = altI),
-                        normLeague, metaPriors, myTeamSlots
+                        normLeague, metaPriors, myTeamSlots, oppObservedMoves
                     )
                     if (bestAltLbl.isEmpty() || altP.wFog > bestAlt.wFog) {
                         bestAlt = altP
@@ -5394,8 +5404,8 @@ private fun OverlayService.Companion.rolloutSingleScenarioOneTurnKt(
         }
 
         if (uReady && oReady) {
-            val uAtkEff = uAct.meta.atk * getPvpStageMultiplierStatic(uAtkStg[uIdx])
-            val oAtkEff = oAct.meta.atk * getPvpStageMultiplierStatic(oAtkStg[oIdx])
+            val uAtkEff = uAct.meta.atk
+            val oAtkEff = oAct.meta.atk
             if (uAtkEff >= oAtkEff) {
                 resolveStrike(true)
                 if (uHpF[uIdx] > 0.0 && oHpF[oIdx] > 0.0 && oEF[oIdx] >= oSpecs[oIdx].cheapestChargedEnergy) resolveStrike(false)
@@ -6380,7 +6390,8 @@ internal fun OverlayService.Companion.simulateWhatIfForwardCurveRichStatic(
         state = initSt,
         league = normLeague,
         metaPriors = metaPriors,
-        myTeamSlots = myTeamSlots
+        myTeamSlots = myTeamSlots,
+        oppObservedMoves = oppObservedMoves
     )
     fun round3Kt(v: Double): Double = (v * 1000.0).roundToInt() / 1000.0
 
@@ -8992,7 +9003,9 @@ internal fun OverlayService.Companion.computePositionWeightedBrStatic(
         myCharged1 = slot.chargedMove1,
         myCharged2 = slot.chargedMove2,
         myCp = slot.cp,
-        myIvs = slot.ivs
+        myIvs = slot.ivs,
+        myPlusMoveLevel = slot.plusMoveLevel,
+        myIsBestBuddy = slot.isBestBuddy == true
     ).toDouble()
 
     return when (role.uppercase()) {
@@ -9000,6 +9013,40 @@ internal fun OverlayService.Companion.computePositionWeightedBrStatic(
         "SWAP" -> 0.40 * br(1, 1) + 0.20 * br(1, 0) + 0.20 * br(0, 1) + 0.10 * br(2, 1) + 0.10 * br(0, 0)
         else -> 0.50 * br(0, 0) + 0.20 * br(1, 0) + 0.15 * br(0, 1) + 0.15 * br(1, 1)
     }
+}
+
+internal fun OverlayService.Companion.computeWeightedRoleBrTripletStatic(
+    b00: Double,
+    b01: Double,
+    b10: Double,
+    b11: Double,
+    b12: Double,
+    b21: Double,
+    b22: Double
+): Triple<Double, Double, Double> {
+    val leadBr = 0.45 * b11 + 0.35 * b22 + 0.10 * b00 + 0.05 * b12 + 0.05 * b21
+    val swapBr = 0.40 * b11 + 0.20 * b10 + 0.20 * b01 + 0.10 * b21 + 0.10 * b00
+    val closerBr = 0.50 * b00 + 0.20 * b10 + 0.15 * b01 + 0.15 * b11
+    return Triple(leadBr, swapBr, closerBr)
+}
+
+internal fun OverlayService.Companion.evaluatePositionWeightedBrStatic(
+    slot: TeamMember,
+    oppName: String,
+    league: String,
+    fastMove: String = slot.fastMove,
+    charged1: String = slot.chargedMove1,
+    charged2: String = slot.chargedMove2
+): Triple<Double, Double, Double> {
+    val isBb = slot.isBestBuddy == true
+    val b00 = calculateMatchupRatingStatic(slot.name, oppName, 0, 0, league, fastMove, charged1, charged2, slot.cp, slot.ivs, slot.plusMoveLevel, myIsBestBuddy = isBb).toDouble()
+    val b01 = calculateMatchupRatingStatic(slot.name, oppName, 0, 1, league, fastMove, charged1, charged2, slot.cp, slot.ivs, slot.plusMoveLevel, myIsBestBuddy = isBb).toDouble()
+    val b10 = calculateMatchupRatingStatic(slot.name, oppName, 1, 0, league, fastMove, charged1, charged2, slot.cp, slot.ivs, slot.plusMoveLevel, myIsBestBuddy = isBb).toDouble()
+    val b11 = calculateMatchupRatingStatic(slot.name, oppName, 1, 1, league, fastMove, charged1, charged2, slot.cp, slot.ivs, slot.plusMoveLevel, myIsBestBuddy = isBb).toDouble()
+    val b12 = calculateMatchupRatingStatic(slot.name, oppName, 1, 2, league, fastMove, charged1, charged2, slot.cp, slot.ivs, slot.plusMoveLevel, myIsBestBuddy = isBb).toDouble()
+    val b21 = calculateMatchupRatingStatic(slot.name, oppName, 2, 1, league, fastMove, charged1, charged2, slot.cp, slot.ivs, slot.plusMoveLevel, myIsBestBuddy = isBb).toDouble()
+    val b22 = calculateMatchupRatingStatic(slot.name, oppName, 2, 2, league, fastMove, charged1, charged2, slot.cp, slot.ivs, slot.plusMoveLevel, myIsBestBuddy = isBb).toDouble()
+    return computeWeightedRoleBrTripletStatic(b00, b01, b10, b11, b12, b21, b22)
 }
 
 private val CACHED_CROWD_ELO_META_BY_LEAGUE = java.util.concurrent.ConcurrentHashMap<String, CrowdEloMetaSnapshot>()
@@ -11050,17 +11097,10 @@ internal fun OverlayService.Companion.evaluateOrAutoOrderTeamStatic(
     for (i in 0 until 3) {
         val slot = padded[i]
         for (opp in allOpps) {
-            val b00 = calculateMatchupRatingStatic(slot.name, opp, 0, 0, league, slot.fastMove, slot.chargedMove1, slot.chargedMove2, slot.cp, slot.ivs, slot.plusMoveLevel).toDouble()
-            val b01 = calculateMatchupRatingStatic(slot.name, opp, 0, 1, league, slot.fastMove, slot.chargedMove1, slot.chargedMove2, slot.cp, slot.ivs, slot.plusMoveLevel).toDouble()
-            val b10 = calculateMatchupRatingStatic(slot.name, opp, 1, 0, league, slot.fastMove, slot.chargedMove1, slot.chargedMove2, slot.cp, slot.ivs, slot.plusMoveLevel).toDouble()
-            val b11 = calculateMatchupRatingStatic(slot.name, opp, 1, 1, league, slot.fastMove, slot.chargedMove1, slot.chargedMove2, slot.cp, slot.ivs, slot.plusMoveLevel).toDouble()
-            val b12 = calculateMatchupRatingStatic(slot.name, opp, 1, 2, league, slot.fastMove, slot.chargedMove1, slot.chargedMove2, slot.cp, slot.ivs, slot.plusMoveLevel).toDouble()
-            val b21 = calculateMatchupRatingStatic(slot.name, opp, 2, 1, league, slot.fastMove, slot.chargedMove1, slot.chargedMove2, slot.cp, slot.ivs, slot.plusMoveLevel).toDouble()
-            val b22 = calculateMatchupRatingStatic(slot.name, opp, 2, 2, league, slot.fastMove, slot.chargedMove1, slot.chargedMove2, slot.cp, slot.ivs, slot.plusMoveLevel).toDouble()
-
-            slotLeadBrMap[i][opp] = 0.45 * b11 + 0.35 * b22 + 0.10 * b00 + 0.05 * b12 + 0.05 * b21
-            slotSwapBrMap[i][opp] = 0.40 * b11 + 0.20 * b10 + 0.20 * b01 + 0.10 * b21 + 0.10 * b00
-            slotCloserBrMap[i][opp] = 0.50 * b00 + 0.20 * b10 + 0.15 * b01 + 0.15 * b11
+            val (lBr, sBr, cBr) = evaluatePositionWeightedBrStatic(slot, opp, league)
+            slotLeadBrMap[i][opp] = lBr
+            slotSwapBrMap[i][opp] = sBr
+            slotCloserBrMap[i][opp] = cBr
         }
     }
 
@@ -11640,17 +11680,10 @@ internal fun OverlayService.Companion.recommendTop3UpgradesPerRoleStatic(
     for (i in 0 until 3) {
         val s = currentSlots[i]
         for (opp in allOpps) {
-            val b00 = calculateMatchupRatingStatic(s.name, opp, 0, 0, league, s.fastMove, s.chargedMove1, s.chargedMove2, s.cp, s.ivs, s.plusMoveLevel).toDouble()
-            val b01 = calculateMatchupRatingStatic(s.name, opp, 0, 1, league, s.fastMove, s.chargedMove1, s.chargedMove2, s.cp, s.ivs, s.plusMoveLevel).toDouble()
-            val b10 = calculateMatchupRatingStatic(s.name, opp, 1, 0, league, s.fastMove, s.chargedMove1, s.chargedMove2, s.cp, s.ivs, s.plusMoveLevel).toDouble()
-            val b11 = calculateMatchupRatingStatic(s.name, opp, 1, 1, league, s.fastMove, s.chargedMove1, s.chargedMove2, s.cp, s.ivs, s.plusMoveLevel).toDouble()
-            val b12 = calculateMatchupRatingStatic(s.name, opp, 1, 2, league, s.fastMove, s.chargedMove1, s.chargedMove2, s.cp, s.ivs, s.plusMoveLevel).toDouble()
-            val b21 = calculateMatchupRatingStatic(s.name, opp, 2, 1, league, s.fastMove, s.chargedMove1, s.chargedMove2, s.cp, s.ivs, s.plusMoveLevel).toDouble()
-            val b22 = calculateMatchupRatingStatic(s.name, opp, 2, 2, league, s.fastMove, s.chargedMove1, s.chargedMove2, s.cp, s.ivs, s.plusMoveLevel).toDouble()
-
-            curLeadMap[i][opp] = 0.45 * b11 + 0.35 * b22 + 0.10 * b00 + 0.05 * b12 + 0.05 * b21
-            curSwapMap[i][opp] = 0.40 * b11 + 0.20 * b10 + 0.20 * b01 + 0.10 * b21 + 0.10 * b00
-            curCloserMap[i][opp] = 0.50 * b00 + 0.20 * b10 + 0.15 * b01 + 0.15 * b11
+            val (lBr, sBr, cBr) = evaluatePositionWeightedBrStatic(s, opp, league)
+            curLeadMap[i][opp] = lBr
+            curSwapMap[i][opp] = sBr
+            curCloserMap[i][opp] = cBr
         }
     }
 
@@ -11677,17 +11710,10 @@ internal fun OverlayService.Companion.recommendTop3UpgradesPerRoleStatic(
         val cMap = HashMap<String, Double>(allOpps.size)
 
         for (opp in allOpps) {
-            val b00 = calculateMatchupRatingStatic(cand.name, opp, 0, 0, league, cand.fastMove, cand.chargedMove1, cand.chargedMove2, cand.cp, cand.ivs).toDouble()
-            val b01 = calculateMatchupRatingStatic(cand.name, opp, 0, 1, league, cand.fastMove, cand.chargedMove1, cand.chargedMove2, cand.cp, cand.ivs).toDouble()
-            val b10 = calculateMatchupRatingStatic(cand.name, opp, 1, 0, league, cand.fastMove, cand.chargedMove1, cand.chargedMove2, cand.cp, cand.ivs).toDouble()
-            val b11 = calculateMatchupRatingStatic(cand.name, opp, 1, 1, league, cand.fastMove, cand.chargedMove1, cand.chargedMove2, cand.cp, cand.ivs).toDouble()
-            val b12 = calculateMatchupRatingStatic(cand.name, opp, 1, 2, league, cand.fastMove, cand.chargedMove1, cand.chargedMove2, cand.cp, cand.ivs).toDouble()
-            val b21 = calculateMatchupRatingStatic(cand.name, opp, 2, 1, league, cand.fastMove, cand.chargedMove1, cand.chargedMove2, cand.cp, cand.ivs).toDouble()
-            val b22 = calculateMatchupRatingStatic(cand.name, opp, 2, 2, league, cand.fastMove, cand.chargedMove1, cand.chargedMove2, cand.cp, cand.ivs).toDouble()
-
-            lMap[opp] = 0.45 * b11 + 0.35 * b22 + 0.10 * b00 + 0.05 * b12 + 0.05 * b21
-            sMap[opp] = 0.40 * b11 + 0.20 * b10 + 0.20 * b01 + 0.10 * b21 + 0.10 * b00
-            cMap[opp] = 0.50 * b00 + 0.20 * b10 + 0.15 * b01 + 0.15 * b11
+            val (lBr, sBr, cBr) = evaluatePositionWeightedBrStatic(cand, opp, league)
+            lMap[opp] = lBr
+            sMap[opp] = sBr
+            cMap[opp] = cBr
         }
 
         var lMean = 0.0
@@ -11885,17 +11911,10 @@ internal fun OverlayService.Companion.recommendTop3MovesetsForTeamStatic(
     for (i in 0..2) {
         val m = curSlots.getOrNull(i) ?: continue
         for (opp in allOpps) {
-            val b00 = calculateMatchupRatingStatic(m.name, opp, 0, 0, league, m.fastMove, m.chargedMove1, m.chargedMove2, m.cp, m.ivs, m.plusMoveLevel).toDouble()
-            val b01 = calculateMatchupRatingStatic(m.name, opp, 0, 1, league, m.fastMove, m.chargedMove1, m.chargedMove2, m.cp, m.ivs, m.plusMoveLevel).toDouble()
-            val b10 = calculateMatchupRatingStatic(m.name, opp, 1, 0, league, m.fastMove, m.chargedMove1, m.chargedMove2, m.cp, m.ivs, m.plusMoveLevel).toDouble()
-            val b11 = calculateMatchupRatingStatic(m.name, opp, 1, 1, league, m.fastMove, m.chargedMove1, m.chargedMove2, m.cp, m.ivs, m.plusMoveLevel).toDouble()
-            val b12 = calculateMatchupRatingStatic(m.name, opp, 1, 2, league, m.fastMove, m.chargedMove1, m.chargedMove2, m.cp, m.ivs, m.plusMoveLevel).toDouble()
-            val b21 = calculateMatchupRatingStatic(m.name, opp, 2, 1, league, m.fastMove, m.chargedMove1, m.chargedMove2, m.cp, m.ivs, m.plusMoveLevel).toDouble()
-            val b22 = calculateMatchupRatingStatic(m.name, opp, 2, 2, league, m.fastMove, m.chargedMove1, m.chargedMove2, m.cp, m.ivs, m.plusMoveLevel).toDouble()
-
-            curLeadMap[i][opp] = 0.45 * b11 + 0.35 * b22 + 0.10 * b00 + 0.05 * b12 + 0.05 * b21
-            curSwapMap[i][opp] = 0.40 * b11 + 0.20 * b10 + 0.20 * b01 + 0.10 * b21 + 0.10 * b00
-            curCloserMap[i][opp] = 0.50 * b00 + 0.20 * b10 + 0.15 * b01 + 0.15 * b11
+            val (lBr, sBr, cBr) = evaluatePositionWeightedBrStatic(m, opp, league)
+            curLeadMap[i][opp] = lBr
+            curSwapMap[i][opp] = sBr
+            curCloserMap[i][opp] = cBr
         }
     }
 
@@ -11976,17 +11995,10 @@ internal fun OverlayService.Companion.recommendTop3MovesetsForTeamStatic(
                 val candCloserMap = HashMap<String, Double>(allOpps.size)
 
                 for (opp in allOpps) {
-                    val b00 = calculateMatchupRatingStatic(m.name, opp, 0, 0, league, fMove, c1Move, c2Move, m.cp, m.ivs, m.plusMoveLevel).toDouble()
-                    val b01 = calculateMatchupRatingStatic(m.name, opp, 0, 1, league, fMove, c1Move, c2Move, m.cp, m.ivs, m.plusMoveLevel).toDouble()
-                    val b10 = calculateMatchupRatingStatic(m.name, opp, 1, 0, league, fMove, c1Move, c2Move, m.cp, m.ivs, m.plusMoveLevel).toDouble()
-                    val b11 = calculateMatchupRatingStatic(m.name, opp, 1, 1, league, fMove, c1Move, c2Move, m.cp, m.ivs, m.plusMoveLevel).toDouble()
-                    val b12 = calculateMatchupRatingStatic(m.name, opp, 1, 2, league, fMove, c1Move, c2Move, m.cp, m.ivs, m.plusMoveLevel).toDouble()
-                    val b21 = calculateMatchupRatingStatic(m.name, opp, 2, 1, league, fMove, c1Move, c2Move, m.cp, m.ivs, m.plusMoveLevel).toDouble()
-                    val b22 = calculateMatchupRatingStatic(m.name, opp, 2, 2, league, fMove, c1Move, c2Move, m.cp, m.ivs, m.plusMoveLevel).toDouble()
-
-                    candLeadMap[opp] = 0.45 * b11 + 0.35 * b22 + 0.10 * b00 + 0.05 * b12 + 0.05 * b21
-                    candSwapMap[opp] = 0.40 * b11 + 0.20 * b10 + 0.20 * b01 + 0.10 * b21 + 0.10 * b00
-                    candCloserMap[opp] = 0.50 * b00 + 0.20 * b10 + 0.15 * b01 + 0.15 * b11
+                    val (lBr, sBr, cBr) = evaluatePositionWeightedBrStatic(m, opp, league, fMove, c1Move, c2Move)
+                    candLeadMap[opp] = lBr
+                    candSwapMap[opp] = sBr
+                    candCloserMap[opp] = cBr
                 }
 
                 var leadSum = 0.0
@@ -12391,6 +12403,24 @@ internal fun OverlayService.Companion.computeRoleWeightedTop100MetaStatic(
         }
     }
 
+    fun normalizeRoleShareMapInPlace(map: MutableMap<String, Double>) {
+        var sum = 0.0
+        for (v in map.values) if (v > 0.0) sum += v
+        if (sum > 0.0) {
+            for ((k, v) in map.entries) {
+                map[k] = v / sum
+            }
+        }
+    }
+    normalizeRoleShareMapInPlace(crowdField)
+    normalizeRoleShareMapInPlace(crowdLead)
+    normalizeRoleShareMapInPlace(crowdSwap)
+    normalizeRoleShareMapInPlace(crowdCloser)
+    normalizeRoleShareMapInPlace(gblField)
+    normalizeRoleShareMapInPlace(gblLead)
+    normalizeRoleShareMapInPlace(gblSwap)
+    normalizeRoleShareMapInPlace(gblCloser)
+
     val stdBlendMaxW = (activeLimitedStdBlendPctGbl.coerceIn(0, 100)) / 100.0
     val stdDecayBeta = activeLimitedStdDecayGbl.toDouble().coerceIn(0.01, 0.30)
     val rawWStd = if (isLimCup && sumSF > 0.0) {
@@ -12481,7 +12511,8 @@ internal fun OverlayService.Companion.computeRoleWeightedTop100MetaStatic(
             val b11 = calculateMatchupRatingStatic(
                 name, opp, 1, 1, normLeague,
                 cand?.fastMove, cand?.chargedMove1, cand?.chargedMove2,
-                cand?.cp, cand?.ivs
+                cand?.cp, cand?.ivs, cand?.plusMoveLevel,
+                myIsBestBuddy = cand?.isBestBuddy == true
             ).toDouble()
             sumBr += w * b11
             wSum += w
@@ -12727,28 +12758,31 @@ internal fun OverlayService.Companion.generateAntiMetaTeamOptionsStatic(
                 val primary = calculateMatchupRatingStatic(
                     cand.name, opp, sUser, sOpp, normLeague,
                     cand.fastMove, cand.chargedMove1, cand.chargedMove2, cand.cp, cand.ivs,
+                    cand.plusMoveLevel, myIsBestBuddy = cand.isBestBuddy == true,
                     oppFastMove = pFast, oppCharged1 = pC1, oppCharged2 = pC2
                 ).toDouble()
                 if (!hasAltCombo) return primary
                 val alt = calculateMatchupRatingStatic(
                     cand.name, opp, sUser, sOpp, normLeague,
                     cand.fastMove, cand.chargedMove1, cand.chargedMove2, cand.cp, cand.ivs,
+                    cand.plusMoveLevel, myIsBestBuddy = cand.isBestBuddy == true,
                     oppFastMove = aFast, oppCharged1 = aC1, oppCharged2 = aC2
                 ).toDouble()
                 return (1.0 - altShare) * primary + altShare * alt
             }
 
-            val b00 = blendedOppRating(0, 0)
-            val b01 = blendedOppRating(0, 1)
-            val b10 = blendedOppRating(1, 0)
-            val b11 = blendedOppRating(1, 1)
-            val b12 = blendedOppRating(1, 2)
-            val b21 = blendedOppRating(2, 1)
-            val b22 = blendedOppRating(2, 2)
-
-            leadByOpp[opp] = 0.45 * b11 + 0.35 * b22 + 0.10 * b00 + 0.05 * b12 + 0.05 * b21
-            swapByOpp[opp] = 0.40 * b11 + 0.20 * b10 + 0.20 * b01 + 0.10 * b21 + 0.10 * b00
-            closerByOpp[opp] = 0.50 * b00 + 0.20 * b10 + 0.15 * b01 + 0.15 * b11
+            val (lBr, sBr, cBr) = computeWeightedRoleBrTripletStatic(
+                blendedOppRating(0, 0),
+                blendedOppRating(0, 1),
+                blendedOppRating(1, 0),
+                blendedOppRating(1, 1),
+                blendedOppRating(1, 2),
+                blendedOppRating(2, 1),
+                blendedOppRating(2, 2)
+            )
+            leadByOpp[opp] = lBr
+            swapByOpp[opp] = sBr
+            closerByOpp[opp] = cBr
         }
 
         var leadSum = 0.0

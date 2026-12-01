@@ -2,24 +2,88 @@
   "schemaVersion": 1,
   "description": "Shared TypeScript & Kotlin golden parity test vectors for SilphScope PvP v9.22+ Tempo Synthesis, Mega Move+, and Master League Best Buddy Analyzer",
   "plusMovePowerCases": [
-    { "moveName": "Fell Stinger+", "rawPower": 40, "plusMoveLevel": 4, "expectedPower": 40 },
-    { "moveName": "Fell Stinger+", "rawPower": 40, "plusMoveLevel": 3, "expectedPower": 37 },
-    { "moveName": "Fell Stinger+", "rawPower": 40, "plusMoveLevel": 2, "expectedPower": 34 },
-    { "moveName": "Fell Stinger+", "rawPower": 40, "plusMoveLevel": 1, "expectedPower": 31 },
-    { "moveName": "Fell Stinger+", "rawPower": 40, "plusMoveLevel": 0, "expectedPower": 0 },
-    { "moveName": "Spacial Rend", "rawPower": 95, "plusMoveLevel": 0, "expectedPower": 95 }
+    {
+      "moveName": "Fell Stinger+",
+      "rawPower": 40,
+      "plusMoveLevel": 4,
+      "expectedPower": 40
+    },
+    {
+      "moveName": "Fell Stinger+",
+      "rawPower": 40,
+      "plusMoveLevel": 3,
+      "expectedPower": 37
+    },
+    {
+      "moveName": "Fell Stinger+",
+      "rawPower": 40,
+      "plusMoveLevel": 2,
+      "expectedPower": 34
+    },
+    {
+      "moveName": "Fell Stinger+",
+      "rawPower": 40,
+      "plusMoveLevel": 1,
+      "expectedPower": 31
+    },
+    {
+      "moveName": "Fell Stinger+",
+      "rawPower": 40,
+      "plusMoveLevel": 0,
+      "expectedPower": 0
+    },
+    {
+      "moveName": "Spacial Rend",
+      "rawPower": 95,
+      "plusMoveLevel": 0,
+      "expectedPower": 95
+    }
   ],
   "shrinkageCases": [
-    { "nEff": 0.0, "expectedAlpha": 0.0 },
-    { "nEff": 25.0, "expectedAlpha": 0.5 },
-    { "nEff": 75.0, "expectedAlpha": 0.75 }
+    {
+      "nEff": 0,
+      "expectedAlpha": 0
+    },
+    {
+      "nEff": 25,
+      "expectedAlpha": 0.5
+    },
+    {
+      "nEff": 75,
+      "expectedAlpha": 0.75
+    }
   ],
   "leagueTempoConfigs": [
-    { "league": "GREAT LEAGUE", "allowMegas": false, "requireMega": false, "cpCap": 1500 },
-    { "league": "MASTER LEAGUE", "allowMegas": false, "requireMega": false, "cpCap": 10000 },
-    { "league": "Mega Great League", "allowMegas": true, "requireMega": true, "cpCap": 1500 },
-    { "league": "Mega Ultra League", "allowMegas": true, "requireMega": true, "cpCap": 2500 },
-    { "league": "Mega Master League", "allowMegas": true, "requireMega": true, "cpCap": 10000 }
+    {
+      "league": "GREAT LEAGUE",
+      "allowMegas": false,
+      "requireMega": false,
+      "cpCap": 1500
+    },
+    {
+      "league": "MASTER LEAGUE",
+      "allowMegas": false,
+      "requireMega": false,
+      "cpCap": 10000
+    },
+    {
+      "league": "Mega Great League",
+      "allowMegas": true,
+      "requireMega": true,
+      "cpCap": 1500
+    },
+    {
+      "league": "Mega Ultra League",
+      "allowMegas": true,
+      "requireMega": true,
+      "cpCap": 2500
+    },
+    {
+      "league": "Mega Master League",
+      "allowMegas": true,
+      "requireMega": true,
+      "cpCap": 10000
+    }
   ],
   "mirrorCmpVector": {
     "species": "Palkia (Origin)",
@@ -37,9 +101,20 @@
     "maxCp": 1500
   },
   "v931Boundaries": {
-    "abcRejectDoubleSteel": ["Groudon", "Zacian (Crowned)", "Dialga (Origin)"],
-    "abcAcceptZeroSharedWeaknessDark": ["Clodsire", "Drapion", "Mandibuzz"],
-    "nonDebuffLeadsNoHitAndRun": ["Primarina", "Groudon"],
+    "abcRejectDoubleSteel": [
+      "Groudon",
+      "Zacian (Crowned)",
+      "Dialga (Origin)"
+    ],
+    "abcAcceptZeroSharedWeaknessDark": [
+      "Clodsire",
+      "Drapion",
+      "Mandibuzz"
+    ],
+    "nonDebuffLeadsNoHitAndRun": [
+      "Primarina",
+      "Groudon"
+    ],
     "proMaxSlotsPerArch": 5,
     "proTotalTrios": 15,
     "maxOffMetaPerSpiceSlot": 2
@@ -55,27 +130,90 @@
     },
     "glCoreMatchup": {
       "league": "GREAT LEAGUE",
-      "myTeam": ["Azumarill", "Clodsire", "Feraligatr"],
-      "oppTeam": ["Talonflame", "Serperior", "Diggersby"],
-      "metaPool": ["Azumarill", "Clodsire", "Feraligatr", "Talonflame", "Serperior", "Diggersby", "Gastradon", "Lickilicky"]
+      "myTeam": [
+        "Azumarill",
+        "Clodsire",
+        "Feraligatr"
+      ],
+      "oppTeam": [
+        "Talonflame",
+        "Serperior",
+        "Diggersby"
+      ],
+      "metaPool": [
+        "Azumarill",
+        "Clodsire",
+        "Feraligatr",
+        "Talonflame",
+        "Serperior",
+        "Diggersby",
+        "Gastradon",
+        "Lickilicky"
+      ]
     },
     "eqCases": [
-      { "deltas": [0.05, -0.02, 0.14], "expectedMin": 96, "expectedMax": 99 },
-      { "deltas": [-0.25, -0.18], "expectedMin": 50, "expectedMax": 62 },
-      { "deltas": [-1.2, -1.2], "expectedMin": 3, "expectedMax": 7 }
+      {
+        "deltas": [
+          0.05,
+          -0.02,
+          0.14
+        ],
+        "expectedMin": 96,
+        "expectedMax": 99
+      },
+      {
+        "deltas": [
+          -0.25,
+          -0.18
+        ],
+        "expectedMin": 50,
+        "expectedMax": 62
+      },
+      {
+        "deltas": [
+          -1.2,
+          -1.2
+        ],
+        "expectedMin": 3,
+        "expectedMax": 7
+      }
     ]
   },
   "causalWhatIfCases": {
     "league": "GREAT LEAGUE",
-    "myTeam": ["Azumarill", "Clodsire", "Feraligatr"],
-    "oppTeam": ["Talonflame", "Serperior", "Diggersby"],
+    "myTeam": [
+      "Azumarill",
+      "Clodsire",
+      "Feraligatr"
+    ],
+    "oppTeam": [
+      "Talonflame",
+      "Serperior",
+      "Diggersby"
+    ],
     "shieldCascadeStateActual": {
       "uIdx": 2,
       "oIdx": 2,
-      "uHp": [0, 0, 72],
-      "oHp": [0, 0, 78],
-      "uE": [0, 0, 45],
-      "oE": [0, 0, 50],
+      "uHp": [
+        0,
+        0,
+        72
+      ],
+      "oHp": [
+        0,
+        0,
+        78
+      ],
+      "uE": [
+        0,
+        0,
+        45
+      ],
+      "oE": [
+        0,
+        0,
+        50
+      ],
       "uSh": 0,
       "oSh": 1,
       "uSwSec": 0,
@@ -84,10 +222,26 @@
     "shieldCascadeStateAlt": {
       "uIdx": 2,
       "oIdx": 2,
-      "uHp": [0, 0, 72],
-      "oHp": [0, 0, 78],
-      "uE": [0, 0, 45],
-      "oE": [0, 0, 50],
+      "uHp": [
+        0,
+        0,
+        72
+      ],
+      "oHp": [
+        0,
+        0,
+        78
+      ],
+      "uE": [
+        0,
+        0,
+        45
+      ],
+      "oE": [
+        0,
+        0,
+        50
+      ],
       "uSh": 1,
       "oSh": 1,
       "uSwSec": 0,
@@ -96,10 +250,26 @@
     "earlyUnrevealedState": {
       "uIdx": 0,
       "oIdx": 0,
-      "uHp": [84, 100, 100],
-      "oHp": [76, 100, 100],
-      "uE": [40, 0, 0],
-      "oE": [45, 0, 0],
+      "uHp": [
+        84,
+        100,
+        100
+      ],
+      "oHp": [
+        76,
+        100,
+        100
+      ],
+      "uE": [
+        40,
+        0,
+        0
+      ],
+      "oE": [
+        45,
+        0,
+        0
+      ],
       "uSh": 2,
       "oSh": 2,
       "uSwSec": 0,
@@ -113,12 +283,114 @@
     "earlyDay2NowMs": 1796212800000,
     "midSeasonNowMs": 1797768000000,
     "shrinkageCases": [
-      { "n": 0, "k": 15, "expected": 0.0 },
-      { "n": 15, "k": 15, "expected": 0.5 },
-      { "n": 40, "k": 60, "expected": 0.4 }
+      {
+        "n": 0,
+        "k": 15,
+        "expected": 0
+      },
+      {
+        "n": 15,
+        "k": 15,
+        "expected": 0.5
+      },
+      {
+        "n": 40,
+        "k": 60,
+        "expected": 0.4
+      }
     ],
-    "teamSpecies": ["Azumarill", "Clodsire", "Feraligatr"],
-    "nemesisTargets": ["Serperior", "Gastrodon"],
-    "ownedSpecies": ["Talonflame", "Mandibuzz"]
+    "teamSpecies": [
+      "Azumarill",
+      "Clodsire",
+      "Feraligatr"
+    ],
+    "nemesisTargets": [
+      "Serperior",
+      "Gastrodon"
+    ],
+    "ownedSpecies": [
+      "Talonflame",
+      "Mandibuzz"
+    ]
+  },
+  "phase4ParityCases": {
+    "sequenceAndHybridPairs": [
+      {
+        "myName": "Morpeko",
+        "oppName": "Azumarill",
+        "league": "GREAT LEAGUE",
+        "label": "Morpeko Aura Wheel toggle"
+      },
+      {
+        "myName": "Aegislash (Shield)",
+        "oppName": "Mandibuzz",
+        "league": "GREAT LEAGUE",
+        "label": "Aegislash hybrid form swap"
+      },
+      {
+        "myName": "Cramorant",
+        "oppName": "Clodsire",
+        "league": "GREAT LEAGUE",
+        "label": "Cramorant Gulp Missile effect"
+      },
+      {
+        "myName": "Mimikyu",
+        "oppName": "Annihilape",
+        "league": "GREAT LEAGUE",
+        "label": "Mimikyu Disguise absorb"
+      },
+      {
+        "myName": "Primeape",
+        "oppName": "Feraligatr",
+        "league": "GREAT LEAGUE",
+        "label": "Close Combat self-debuff through shield + SequenceEval"
+      },
+      {
+        "myName": "Drapion",
+        "oppName": "Gastrodon",
+        "league": "GREAT LEAGUE",
+        "label": "Aqua Tail / Crunch debuff pacing"
+      }
+    ],
+    "shadowCmpPair": {
+      "league": "GREAT LEAGUE",
+      "shadowName": "Shadow Feraligatr",
+      "normalName": "Feraligatr",
+      "ivs": "0/15/15"
+    },
+    "show6SymmetryCase": {
+      "league": "GREAT LEAGUE",
+      "rosterA": [
+        "Azumarill",
+        "Clodsire",
+        "Feraligatr",
+        "Mandibuzz",
+        "Talonflame",
+        "Annihilape"
+      ],
+      "rosterB": [
+        "Serperior",
+        "Gastrodon",
+        "Drapion",
+        "Wigglytuff",
+        "Dunsparce",
+        "Primeape"
+      ]
+    },
+    "nemesisBmfScaleCase": {
+      "league": "GREAT LEAGUE",
+      "targetSpecies": "Serperior",
+      "bmfUnit": 0.36,
+      "bmfMilli": 360
+    },
+    "teamDigestNormalization": {
+      "id": "digest-norm-1",
+      "name": "  Fera Core  ",
+      "league": "GREAT LEAGUE",
+      "archetypeRaw": "abc",
+      "archetypeNorm": "ABC",
+      "adviceRaw": "  Save   2 shields   for closer  ",
+      "adviceNorm": "Save 2 shields for closer"
+    }
   }
 }

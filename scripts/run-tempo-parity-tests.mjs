@@ -1294,7 +1294,90 @@ try {
     "Owned Only must strictly return Built roster matches"
   );
 
-  console.log("[PASS] All 26 TypeScript Tempo Golden Parity + Micro-Meta Radar + Core Completer vectors passed!");
+  // 27. Phase 4 Hybrid Forms (Morpeko, Aegislash, Cramorant, Mimikyu) + Shielded Debuffs + SequenceEval
+  const p4 = vectors.phase4ParityCases;
+  for (const pair of p4.sequenceAndHybridPairs) {
+    const r0 = engine.evaluateDiscreteShieldBattleRating(pair.myName, pair.oppName, 0, 0, pair.league);
+    const r1 = engine.evaluateDiscreteShieldBattleRating(pair.myName, pair.oppName, 1, 1, pair.league);
+    const r2 = engine.evaluateDiscreteShieldBattleRating(pair.myName, pair.oppName, 2, 2, pair.league);
+    assert.ok(r0 >= 100 && r0 <= 1000 && r1 >= 100 && r1 <= 1000 && r2 >= 100 && r2 <= 1000,
+      `Hybrid/Sequence BR out of bounds for ${pair.label}: ${r0}/${r1}/${r2}`);
+    const myC = engine.packCombatantForLeague(
+      { id: pair.myName, name: pair.myName, cp: 1500, fastMove: "", chargedMove1: "", chargedMove2: "", ivs: "" },
+      pair.league
+    );
+    const opC = engine.packCombatantForLeague(
+      { id: pair.oppName, name: pair.oppName, cp: 1500, fastMove: "", chargedMove1: "", chargedMove2: "", ivs: "" },
+      pair.league
+    );
+    const ro = engine.rollout3v3ZeroGc([myC, myC, myC], [opC, opC, opC], "ABC", 1);
+    assert.ok(Number.isFinite(ro.rating) && ro.rating > 0 && ro.rating <= 1000, `Invalid Sequence rollout rating for ${pair.label}: ${ro.rating}`);
+  }
+
+  // 28. Un-shadowed cmpAtk Tie + Show-6 3-Branch Symmetry
+  const sCmp = p4.shadowCmpPair;
+  const shCombatant = engine.packCombatantForLeague(
+    { id: "sh-c", name: sCmp.shadowName, cp: 1500, fastMove: "Shadow Claw", chargedMove1: "Hydro Cannon", chargedMove2: "Ice Beam", ivs: sCmp.ivs },
+    sCmp.league
+  );
+  const nmCombatant = engine.packCombatantForLeague(
+    { id: "nm-c", name: sCmp.normalName, cp: 1500, fastMove: "Shadow Claw", chargedMove1: "Hydro Cannon", chargedMove2: "Ice Beam", ivs: sCmp.ivs },
+    sCmp.league
+  );
+  assert.ok(Math.abs(shCombatant.cmpAtk - nmCombatant.cmpAtk) <= 1e-4,
+    `Shadow cmpAtk (${shCombatant.cmpAtk}) must equal un-shadowed cmpAtk (${nmCombatant.cmpAtk})`);
+  assert.ok(shCombatant.effAtk > nmCombatant.effAtk * 1.15, "Shadow combat effAtk must still apply +20% boost");
+
+  const s6Sym = p4.show6SymmetryCase;
+  const show6Mirror = engine.evaluateShow6Pick3Matchup(s6Sym.league, s6Sym.rosterA, s6Sym.rosterA);
+  assert.ok(show6Mirror.top3AbcTeams.length >= 1, "Show-6 mirror must return ABC recommendations");
+  const mirrorAbc = show6Mirror.top3AbcTeams[0];
+  assert.ok(Math.abs(mirrorAbc.viabilityWeightedBr - 500) <= 120, `Show-6 mirror BR sanity check got ${mirrorAbc.viabilityWeightedBr}`);
+
+  // 29. Nemesis bmfScore Scaling Parity (0.36 vs 360.0)
+  const nemCase = p4.nemesisBmfScaleCase;
+  const buildNemLogs = (bmfVal) => [0, 1, 2].map((i) => ({
+    id: `nem-${i}`,
+    timestampMs: mmVec.midSeasonNowMs - i * 600_000,
+    league: nemCase.league,
+    result: "LOSS",
+    leadMatchup: "NEGATIVE",
+    opponents: [nemCase.targetSpecies, "Azumarill", "Clodsire"],
+    userPokemon: mmVec.teamSpecies,
+    bmfScore: bmfVal
+  }));
+  const nemUnit = engine.detectSeasonNemesisProfile({
+    league: nemCase.league,
+    seasonBounds: { startMs: mmVec.seasonStartMs, endMs: mmVec.seasonEndMs },
+    battleLogs: buildNemLogs(nemCase.bmfUnit),
+    nowMs: mmVec.midSeasonNowMs
+  });
+  const nemMilli = engine.detectSeasonNemesisProfile({
+    league: nemCase.league,
+    seasonBounds: { startMs: mmVec.seasonStartMs, endMs: mmVec.seasonEndMs },
+    battleLogs: buildNemLogs(nemCase.bmfMilli),
+    nowMs: mmVec.midSeasonNowMs
+  });
+  assert.ok(nemUnit.topNemesisThreats.length > 0 && nemMilli.topNemesisThreats.length > 0);
+  assert.equal(nemUnit.topNemesisThreats[0].severityScore, nemMilli.topNemesisThreats[0].severityScore, "Nemesis severityScore must be invariant to 0..1 vs 0..1000 bmfScore");
+  assert.equal(nemUnit.topNemesisThreats[0].meanBmf, nemMilli.topNemesisThreats[0].meanBmf);
+
+  // 30. Vault Digest Whitespace & Case Normalization Parity
+  const tdNorm = p4.teamDigestNormalization;
+  const mkDigestPreset = (arch, advice, name) => ({
+    id: tdNorm.id,
+    name,
+    league: tdNorm.league,
+    archetype: arch,
+    customCoachingAdvice: advice,
+    pokemon: mmVec.teamSpecies.map((sp) => ({ id: sp, name: sp, cp: 1500, fastMove: "Bubble", chargedMove1: "Play Rough", chargedMove2: "Hydro Pump", ivs: "0/15/15" }))
+  });
+  const pRaw = mkDigestPreset(tdNorm.archetypeRaw, tdNorm.adviceRaw, tdNorm.name);
+  const pNorm = mkDigestPreset(tdNorm.archetypeNorm, tdNorm.adviceNorm, tdNorm.name.trim());
+  assert.equal(syncRec.computeCanonicalTeamContentSig(pRaw), syncRec.computeCanonicalTeamContentSig(pNorm), "Canonical team sig must normalize archetype case & coaching whitespace");
+  assert.equal(syncRec.computeVaultTeamsDigest([pRaw]), syncRec.computeVaultTeamsDigest([pNorm]), "Vault teams digest must match after normalization");
+
+  console.log("[PASS] All 30 TypeScript Tempo Golden Parity + Micro-Meta Radar + Phase 4 vectors passed!");
 } finally {
   if (fs.existsSync(outBundle)) fs.unlinkSync(outBundle);
   if (fs.existsSync(outBqBundle)) fs.unlinkSync(outBqBundle);

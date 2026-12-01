@@ -214,6 +214,8 @@ object MicroMetaCompleterUi {
                 }
             })
             root.addView(proGateCard)
+            dialog.show()
+            return
         }
 
         // League Spinner + Mode Lens Chips
@@ -565,14 +567,15 @@ object MicroMetaCompleterUi {
                             })
                             qfCard.addView(makeChipBtn("Apply 0-Dust", true, 0xFF059669.toInt()) {
                                 dialog.dismiss()
+                                val useFork = sourcePreset != null && hasPriorSeasonLogs
                                 onApplyUpdate(
-                                    "UPDATE_IN_PLACE",
+                                    if (useFork) "FORK_NEW_SEASON" else "UPDATE_IN_PLACE",
                                     sourcePreset,
                                     currentLeague,
                                     qf.proposedMembers,
                                     sourcePreset?.archetype ?: "ABC",
-                                    false,
-                                    null
+                                    if (useFork) archiveSourceOnFork else false,
+                                    if (useFork && sourcePreset != null) "${sourcePreset.name} ($currentSeasonName)" else null
                                 )
                             })
                             dynamicBody.addView(qfCard)

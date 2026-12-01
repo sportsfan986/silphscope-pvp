@@ -38,6 +38,7 @@ try {
   assert.equal(creator.formatShadowShortName("Drapion (Shadow)"), "S_Drapion");
   assert.equal(creator.formatShadowShortName("Clodsire", true), "S_Clodsire");
   assert.equal(creator.formatShadowShortName("Azumarill", false), "Azumarill");
+  assert.equal(creator.formatShadowShortName("S_Feraligatr"), "S_Feraligatr");
 
   // 3. ?team= Deep-Link Codec Round-Trip (preserves Shadow, Best Buddy Lv51, Move+, IVs, CP)
   const samplePreset = {

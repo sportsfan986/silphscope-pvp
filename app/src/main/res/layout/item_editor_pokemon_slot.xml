@@ -1,0 +1,373 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:background="#1e293b"
+    android:padding="10dp"
+    android:layout_marginBottom="8dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:layout_marginBottom="4dp">
+
+        <TextView
+            android:id="@+id/text_slot_role_title"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="⚔️ Slot 1 (Lead) &amp; Moveset"
+            android:textStyle="bold"
+            android:textColor="#38bdf8"
+            android:textSize="11.5sp" />
+
+        <TextView
+            android:id="@+id/text_slot_br"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Lead BR: 500 (N)"
+            android:textStyle="bold"
+            android:textColor="#f59e0b"
+            android:textSize="10sp"
+            android:background="#0f172a"
+            android:paddingHorizontal="6dp"
+            android:paddingVertical="2dp"
+            android:layout_marginEnd="4dp" />
+
+        <Button
+            android:id="@+id/btn_slot_autofill_moves"
+            android:layout_width="wrap_content"
+            android:layout_height="24dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:paddingHorizontal="6dp"
+            android:paddingVertical="0dp"
+            android:text="Auto-Fill Moves"
+            android:textSize="9sp"
+            android:textStyle="bold"
+            android:backgroundTint="#0f172a"
+            android:textColor="#38bdf8" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:layout_marginBottom="6dp">
+
+        <AutoCompleteTextView
+            android:id="@+id/edit_slot_name"
+            android:layout_width="0dp"
+            android:layout_height="36dp"
+            android:layout_weight="1.8"
+            android:background="#0f172a"
+            android:paddingHorizontal="6dp"
+            android:layout_marginEnd="4dp"
+            android:completionThreshold="1"
+            android:dropDownWidth="280dp"
+            android:inputType="textCapWords"
+            android:textColor="#f8fafc"
+            android:textColorHint="#94a3b8"
+            android:textSize="12sp"
+            android:hint="Name (e.g. Clodsire)" />
+
+        <EditText
+            android:id="@+id/edit_slot_cp"
+            android:layout_width="0dp"
+            android:layout_height="36dp"
+            android:layout_weight="0.9"
+            android:background="#0f172a"
+            android:paddingHorizontal="6dp"
+            android:textColor="#f8fafc"
+            android:textColorHint="#94a3b8"
+            android:textSize="11.5sp"
+            android:hint="CP (auto)"
+            android:inputType="number" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/layout_slot_iv_triplet"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:layout_marginBottom="6dp" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal">
+
+        <AutoCompleteTextView
+            android:id="@+id/edit_slot_fast"
+            android:layout_width="0dp"
+            android:layout_height="36dp"
+            android:layout_weight="1"
+            android:background="#0f172a"
+            android:paddingHorizontal="6dp"
+            android:layout_marginEnd="4dp"
+            android:completionThreshold="1"
+            android:dropDownWidth="250dp"
+            android:inputType="textCapWords"
+            android:singleLine="true"
+            android:textColor="#f8fafc"
+            android:textColorHint="#94a3b8"
+            android:textSize="11.5sp"
+            android:hint="Fast (auto)" />
+
+        <AutoCompleteTextView
+            android:id="@+id/edit_slot_c1"
+            android:layout_width="0dp"
+            android:layout_height="36dp"
+            android:layout_weight="1"
+            android:background="#0f172a"
+            android:paddingHorizontal="6dp"
+            android:layout_marginEnd="4dp"
+            android:completionThreshold="1"
+            android:dropDownWidth="250dp"
+            android:inputType="textCapWords"
+            android:singleLine="true"
+            android:textColor="#f8fafc"
+            android:textColorHint="#94a3b8"
+            android:textSize="11.5sp"
+            android:hint="Charged 1" />
+
+        <AutoCompleteTextView
+            android:id="@+id/edit_slot_c2"
+            android:layout_width="0dp"
+            android:layout_height="36dp"
+            android:layout_weight="1"
+            android:background="#0f172a"
+            android:paddingHorizontal="6dp"
+            android:completionThreshold="1"
+            android:dropDownWidth="250dp"
+            android:inputType="textCapWords"
+            android:singleLine="true"
+            android:textColor="#f8fafc"
+            android:textColorHint="#94a3b8"
+            android:textSize="11.5sp"
+            android:hint="Charged 2" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/layout_slot_mega_toggle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:layout_marginTop="5dp"
+        android:background="#2e1065"
+        android:paddingHorizontal="7dp"
+        android:paddingVertical="5dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/text_slot_mega_label"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Mega / Primal in Mega Leagues: Off"
+            android:textColor="#e879f9"
+            android:textStyle="bold"
+            android:textSize="10sp"
+            android:layout_marginBottom="4dp" />
+
+        <LinearLayout
+            android:id="@+id/container_slot_mega_chips"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/layout_slot_plus_level"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:layout_marginTop="5dp"
+        android:background="#1e1b4b"
+        android:paddingHorizontal="7dp"
+        android:paddingVertical="5dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/text_slot_plus_move_label"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="🔥 +3rd Move: Lv4 (1.30x Power)"
+            android:textColor="#c084fc"
+            android:textStyle="bold"
+            android:textSize="10sp"
+            android:layout_marginBottom="4dp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/btn_slot_plus_lv0"
+                android:layout_width="0dp"
+                android:layout_height="26dp"
+                android:layout_weight="1"
+                android:layout_marginEnd="3dp"
+                android:background="#0f172a"
+                android:gravity="center"
+                android:text="Off"
+                android:textColor="#94a3b8"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btn_slot_plus_lv1"
+                android:layout_width="0dp"
+                android:layout_height="26dp"
+                android:layout_weight="1"
+                android:layout_marginEnd="3dp"
+                android:background="#0f172a"
+                android:gravity="center"
+                android:text="Lv1 (1.0x)"
+                android:textColor="#94a3b8"
+                android:textSize="9.5sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btn_slot_plus_lv2"
+                android:layout_width="0dp"
+                android:layout_height="26dp"
+                android:layout_weight="1"
+                android:layout_marginEnd="3dp"
+                android:background="#0f172a"
+                android:gravity="center"
+                android:text="Lv2 (1.1x)"
+                android:textColor="#94a3b8"
+                android:textSize="9.5sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btn_slot_plus_lv3"
+                android:layout_width="0dp"
+                android:layout_height="26dp"
+                android:layout_weight="1"
+                android:layout_marginEnd="3dp"
+                android:background="#0f172a"
+                android:gravity="center"
+                android:text="Lv3 (1.2x)"
+                android:textColor="#94a3b8"
+                android:textSize="9.5sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btn_slot_plus_lv4"
+                android:layout_width="0dp"
+                android:layout_height="26dp"
+                android:layout_weight="1"
+                android:background="#6d28d9"
+                android:gravity="center"
+                android:text="Lv4 (1.3x)"
+                android:textColor="#f5f3ff"
+                android:textSize="9.5sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/layout_slot_recommendations"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:layout_marginTop="7dp"
+        android:background="#0f172a"
+        android:padding="7dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/text_slot_rec_header"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="✨ Top 5 Upgrades (Top-200 Meta • Tap to Replace):"
+            android:textColor="#34d399"
+            android:textStyle="bold"
+            android:textSize="9.5sp"
+            android:layout_marginBottom="4dp" />
+
+        <Button
+            android:id="@+id/btn_slot_rec_1"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="32dp"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="4dp"
+            android:gravity="start|center_vertical"
+            android:textAllCaps="false"
+            android:text="1. Upgrade 1"
+            android:textSize="9.5sp"
+            android:textStyle="bold"
+            android:backgroundTint="#064e3b"
+            android:textColor="#ecfdf5"
+            android:layout_marginBottom="3dp" />
+
+        <Button
+            android:id="@+id/btn_slot_rec_2"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="32dp"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="4dp"
+            android:gravity="start|center_vertical"
+            android:textAllCaps="false"
+            android:text="2. Upgrade 2"
+            android:textSize="9.5sp"
+            android:textStyle="bold"
+            android:backgroundTint="#064e3b"
+            android:textColor="#ecfdf5"
+            android:layout_marginBottom="3dp" />
+
+        <Button
+            android:id="@+id/btn_slot_rec_3"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="32dp"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="4dp"
+            android:gravity="start|center_vertical"
+            android:textAllCaps="false"
+            android:text="3. Upgrade 3"
+            android:textSize="9.5sp"
+            android:textStyle="bold"
+            android:backgroundTint="#064e3b"
+            android:textColor="#ecfdf5"
+            android:layout_marginBottom="3dp" />
+
+        <Button
+            android:id="@+id/btn_slot_rec_4"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="32dp"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="4dp"
+            android:gravity="start|center_vertical"
+            android:textAllCaps="false"
+            android:text="4. Upgrade 4"
+            android:textSize="9.5sp"
+            android:textStyle="bold"
+            android:backgroundTint="#064e3b"
+            android:textColor="#ecfdf5"
+            android:layout_marginBottom="3dp" />
+
+        <Button
+            android:id="@+id/btn_slot_rec_5"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="32dp"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="4dp"
+            android:gravity="start|center_vertical"
+            android:textAllCaps="false"
+            android:text="5. Upgrade 5"
+            android:textSize="9.5sp"
+            android:textStyle="bold"
+            android:backgroundTint="#064e3b"
+            android:textColor="#ecfdf5" />
+    </LinearLayout>
+</LinearLayout>

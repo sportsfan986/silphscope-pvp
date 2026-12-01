@@ -23,6 +23,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { spawnSync } from "node:child_process";
+import { loadEnvAdminMap } from "./lib/admin-env.mjs";
 
 const ROOT_DIR = process.cwd();
 const WORKER_DIR = path.resolve(ROOT_DIR, "cloudflare", "telemetry-worker");
@@ -41,23 +42,7 @@ function getArgValue(flag) {
   return "";
 }
 
-function parseEnvFile(filePath) {
-  const map = {};
-  if (!fs.existsSync(filePath)) return map;
-  const lines = fs.readFileSync(filePath, "utf8").split(/\r?\n/);
-  for (const raw of lines) {
-    const line = raw.trim();
-    if (!line || line.startsWith("#")) continue;
-    const eqIdx = line.indexOf("=");
-    if (eqIdx === -1) continue;
-    const key = line.slice(0, eqIdx).trim();
-    const val = line.slice(eqIdx + 1).trim().replace(/^["']|["']$/g, "");
-    if (key) map[key] = val;
-  }
-  return map;
-}
-
-const existing = parseEnvFile(ENV_ADMIN_PATH);
+const existing = loadEnvAdminMap(ENV_ADMIN_PATH);
 
 const adminApiKey =
   !shouldRotate && (process.env.ADMIN_API_KEY || existing.ADMIN_API_KEY || existing.SILPHSCOPE_ADMIN_KEY)

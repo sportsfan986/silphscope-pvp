@@ -717,7 +717,7 @@ object TempoSynthesisEngine {
                         myCp = memberVar.cp,
                         myIvs = memberVar.ivs,
                         myPlusMoveLevel = memberVar.plusMoveLevel,
-                        myIsBestBuddy = false,
+                        myIsBestBuddy = memberVar.isBestBuddy == true,
                         oppIvs = oppM.ivs,
                         oppCp = oppM.cp,
                         oppIsBestBuddy = false,

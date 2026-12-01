@@ -22,6 +22,7 @@ import {
   TeamArchetype,
   TeamMember,
   TempoSlotKind,
+  computeEffectiveStatsForLeague,
   extractBaseSpeciesKey,
   findPokemonByName,
   getActiveGamemasterRevisionHash,
@@ -338,17 +339,28 @@ function buildSpeciesStatsWithMoves(
   member: TeamMember
 ): PokemonStats {
   const base = findPokemonByName(name, league) || Object.values(POKEMON_DATABASE)[0];
-  const fastName = member.fastMove || base.defaultFastMove.name;
-  const fmStats = FAST_MOVE_STATS[fastName.toLowerCase()] || base.defaultFastMove;
+  const isShadow =
+    name.trim().toLowerCase().startsWith("shadow ") ||
+    name.trim().toLowerCase().includes("(shadow)");
+  const scaled = computeEffectiveStatsForLeague(
+    base,
+    league,
+    member.cp > 0 ? member.cp : undefined,
+    member.ivs,
+    isShadow,
+    Boolean(member.isBestBuddy)
+  );
+  const fastName = member.fastMove || scaled.defaultFastMove.name;
+  const fmStats = FAST_MOVE_STATS[fastName.toLowerCase()] || scaled.defaultFastMove;
   const c1Stats: ChargedMove = member.chargedMove1
-    ? resolveChargedMove(member.chargedMove1, base.types[0])
-    : base.chargedMoves[0] || resolveChargedMove("Body Slam", "normal");
+    ? resolveChargedMove(member.chargedMove1, scaled.types[0])
+    : scaled.chargedMoves[0] || resolveChargedMove("Body Slam", "normal");
   const c2Stats: ChargedMove = member.chargedMove2
-    ? resolveChargedMove(member.chargedMove2, base.types[0])
-    : base.chargedMoves[1] || c1Stats;
+    ? resolveChargedMove(member.chargedMove2, scaled.types[0])
+    : scaled.chargedMoves[1] || c1Stats;
 
   return {
-    ...base,
+    ...scaled,
     name: member.name,
     defaultFastMove: fmStats,
     chargedMoves: [c1Stats, c2Stats]

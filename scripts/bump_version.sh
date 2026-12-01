@@ -60,6 +60,7 @@ sed -i "s/Download APK (v[0-9]\+\.[0-9]\+)/Download APK (${NEW_TAG})/g" src/comp
 # 6. Cloudflare Worker & Roadmap Infographic fallback
 sed -i "s/WORKER_VERSION = \"[^\"]*\"/WORKER_VERSION = \"${NEW_NUM}.0\"/g" cloudflare/telemetry-worker/wrangler.toml
 sed -i "s/SilphScope-PvP-Version-Check\/[0-9]\+\.[0-9]\+/SilphScope-PvP-Version-Check\/${NEW_NUM}/g" cloudflare/telemetry-worker/worker.mjs
+sed -i "s/border-radius:999px\">v[0-9]\+\.[0-9]\+<\/span>/border-radius:999px\">${NEW_TAG}<\/span>/g" cloudflare/telemetry-worker/worker.mjs
 sed -i "s/versionName: 'v[0-9]\+\.[0-9]\+'/versionName: '${NEW_TAG}'/g" cloudflare/telemetry-worker/worker.mjs
 sed -i "s/releaseTitle: 'SilphScope PvP v[0-9]\+\.[0-9]\+'/releaseTitle: 'SilphScope PvP ${NEW_TAG}'/g" cloudflare/telemetry-worker/worker.mjs
 sed -i "s/releaseInfo.versionName || 'v[0-9]\+\.[0-9]\+'/releaseInfo.versionName || '${NEW_TAG}'/g" cloudflare/telemetry-worker/worker.mjs

@@ -18,7 +18,9 @@ import {
   evaluateLead1v1And2v2SimZeroGc,
   evaluateMatchup3v3BmfV2ZeroGc,
   getLeagueTopMetaSpeciesNames,
+  getLeagueCpCap,
   getRecommendedMovesForPokemon,
+  normalizeLeagueName,
   getStoredMatchupTierThresholds,
   getTypeMultiplier,
   packCombatantCachedForLeague,
@@ -281,10 +283,15 @@ export type RatingsLookupDb =
     ) => number);
 
 export function normalizeLeagueKey(league?: string): string {
-  const upper = (league || 'GREAT LEAGUE').toUpperCase();
-  if (upper.includes('MEGA')) return 'MEGA MASTER LEAGUE';
-  if (upper.includes('ULTRA')) return 'ULTRA LEAGUE';
-  if (upper.includes('MASTER')) return 'MASTER LEAGUE';
+  const raw = String(league || 'GREAT LEAGUE').trim();
+  if (!raw) return 'GREAT LEAGUE';
+  return normalizeLeagueName(raw);
+}
+
+function toCoachModelTierBucket(league?: string): 'GREAT LEAGUE' | 'ULTRA LEAGUE' | 'MASTER LEAGUE' {
+  const cap = getLeagueCpCap(league);
+  if (cap >= 10000) return 'MASTER LEAGUE';
+  if (cap >= 2500) return 'ULTRA LEAGUE';
   return 'GREAT LEAGUE';
 }
 
@@ -2652,7 +2659,7 @@ function selectCorrelatedBacklinePriors(
   metaPool: string[],
   league: string
 ): string[] {
-  const normLg = normalizeLeagueKey(league);
+  const normLg = toCoachModelTierBucket(league);
   const model = getActiveCoachModel();
   const lgCo = model.backlineCoOccurrence?.[normLg];
   const revKeys = revealedPrefix.map((r) => cleanSpeciesKey(r)).filter(Boolean);
@@ -2748,6 +2755,8 @@ export function evaluateMidBattleStateWinProb(params: {
   league: string;
   ratingsDb?: RatingsLookupDb;
   metaPool?: string[];
+  myTeamSlots?: TeamMember[];
+  oppObservedMoves?: CoachObservedOppMoveInput[] | null;
 }): number {
   const normLeague = normalizeLeagueKey(params.league);
   const { state, myRoster, oppKnownOrAssumedRoster, ratingsDb } = params;
@@ -2764,16 +2773,52 @@ export function evaluateMidBattleStateWinProb(params: {
   const uMon = myRoster[uActIdx] || myRoster[0];
   const oMon = oppKnownOrAssumedRoster[oActIdx] || oppKnownOrAssumedRoster[0];
 
-  const evalRating = (uSp: string, oSp: string, uS: number, oS: number): number => {
-    if (uSp === BLIND_SLOT_SENTINEL || oSp === BLIND_SLOT_SENTINEL) return 500;
-    return evaluatePvPokeMatchupRating(
-      uSp,
-      oSp,
-      clampShieldCount(uS),
-      clampShieldCount(oS),
-      normLeague,
-      ratingsDb
+  const findUserSlot = (sp: string): TeamMember | undefined => {
+    if (!params.myTeamSlots || params.myTeamSlots.length === 0) return undefined;
+    const k = cleanSpeciesKey(sp);
+    return params.myTeamSlots.find(
+      (m) => m.name.toLowerCase() === sp.toLowerCase() || cleanSpeciesKey(m.name) === k
     );
+  };
+  const findOppObs = (sp: string): CoachObservedOppMoveInput | undefined => {
+    if (!params.oppObservedMoves || params.oppObservedMoves.length === 0) return undefined;
+    const k = cleanSpeciesKey(sp);
+    return params.oppObservedMoves.find(
+      (o) => o.species.toLowerCase() === sp.toLowerCase() || cleanSpeciesKey(o.species) === k
+    );
+  };
+  const uSlot = findUserSlot(uMon);
+  const oObs = findOppObs(oMon);
+
+  const evalRating = (
+    uSp: string,
+    oSp: string,
+    uS: number,
+    oS: number,
+    slot?: TeamMember,
+    obs?: CoachObservedOppMoveInput
+  ): number => {
+    if (uSp === BLIND_SLOT_SENTINEL || oSp === BLIND_SLOT_SENTINEL) return 500;
+    const cUS = clampShieldCount(uS);
+    const cOS = clampShieldCount(oS);
+    const hasOppObs = Boolean(obs && (obs.fastMove || (obs.chargedMoves && obs.chargedMoves.length > 0)));
+    if ((slot || hasOppObs) && !ratingsDb) {
+      const uIn: TeamMember | string = slot ? { ...slot, name: uSp } : uSp;
+      let oIn: TeamMember | string = oSp;
+      if (hasOppObs && obs) {
+        const baseSpec = resolveCombatantSpecForCoach(oSp, normLeague, null, obs);
+        oIn = {
+          id: `obs-${oSp}`,
+          name: oSp,
+          cp: getLeagueCpCap(normLeague),
+          fastMove: baseSpec.fastMoveName,
+          chargedMove1: baseSpec.stats.chargedMoves[0]?.name || 'Body Slam',
+          chargedMove2: baseSpec.stats.chargedMoves[1]?.name || baseSpec.stats.chargedMoves[0]?.name || 'Surf'
+        };
+      }
+      return evaluateDiscreteShieldBattleRating(uIn, oIn, cUS, cOS, normLeague);
+    }
+    return evaluatePvPokeMatchupRating(uSp, oSp, cUS, cOS, normLeague, ratingsDb);
   };
 
   const uSh = clampShieldCount(state.uSh);
@@ -2788,7 +2833,7 @@ export function evaluateMidBattleStateWinProb(params: {
     (stageMultForCoach(oAtkStg) * stageMultForCoach(oDefStg));
   const buffStageNet = Math.max(-1.8, Math.min(1.8, Math.log(Math.max(0.15, stageRatio))));
 
-  const baseActiveBr = evalRating(uMon, oMon, uSh, oSh);
+  const baseActiveBr = evalRating(uMon, oMon, uSh, oSh, uSlot, oObs);
   const stageAdjustedActiveBr = Math.max(150, Math.min(850, baseActiveBr + buffStageNet * 180));
 
   const uHpAct = Math.max(1, Math.min(100, state.uHp[uActIdx] ?? 100));
@@ -2796,8 +2841,8 @@ export function evaluateMidBattleStateWinProb(params: {
   const uHpFrac = Math.max(0.04, Math.min(1, uHpAct / 100));
   const oHpFrac = Math.max(0.04, Math.min(1, oHpAct / 100));
 
-  const uSpec = uMon === BLIND_SLOT_SENTINEL ? null : resolveCombatantSpecForCoach(uMon, normLeague);
-  const oSpec = oMon === BLIND_SLOT_SENTINEL ? null : resolveCombatantSpecForCoach(oMon, normLeague);
+  const uSpec = uMon === BLIND_SLOT_SENTINEL ? null : resolveCombatantSpecForCoach(uMon, normLeague, uSlot || null, null);
+  const oSpec = oMon === BLIND_SLOT_SENTINEL ? null : resolveCombatantSpecForCoach(oMon, normLeague, null, oObs || null);
   const uCheapE = uSpec?.cheapestChargedEnergy ?? 45;
   const oCheapE = oSpec?.cheapestChargedEnergy ?? 45;
   const uEAct = state.uE[uActIdx] ?? 0;
@@ -2809,8 +2854,8 @@ export function evaluateMidBattleStateWinProb(params: {
   if (oHpAct < 15 && oEAct < oCheapE) oReady *= 0.35;
   let cmpBoost = 0;
   if (uSpec && oSpec && uEAct >= uCheapE && oEAct >= oCheapE) {
-    const uEffAtk = (uSpec.stats.baseStats?.atk || 150) * stageMultForCoach(uAtkStg);
-    const oEffAtk = (oSpec.stats.baseStats?.atk || 150) * stageMultForCoach(oAtkStg);
+    const uEffAtk = uSpec.stats.baseStats?.atk || 150;
+    const oEffAtk = oSpec.stats.baseStats?.atk || 150;
     cmpBoost = uEffAtk >= oEffAtk ? 0.25 : -0.25;
   }
   const activeEnergyReady = Math.max(-2.2, Math.min(2.2, uReady - oReady + cmpBoost));
@@ -2830,7 +2875,14 @@ export function evaluateMidBattleStateWinProb(params: {
   const bUSh = Math.min(1, uSh);
   const bOSh = Math.min(1, oSh);
   const pairScore = (ui: number, oi: number): number => {
-    const baseR = evalRating(myRoster[ui], oppKnownOrAssumedRoster[oi], bUSh, bOSh);
+    const baseR = evalRating(
+      myRoster[ui],
+      oppKnownOrAssumedRoster[oi],
+      bUSh,
+      bOSh,
+      findUserSlot(myRoster[ui]),
+      findOppObs(oppKnownOrAssumedRoster[oi])
+    );
     const hpScale =
       ((state.uHp[ui] ?? 100) / 100) * 0.5 + 0.5 - (((state.oHp[oi] ?? 100) / 100) * 0.5 + 0.5);
     const eBonus = ((state.uE[ui] ?? 0) - (state.oE[oi] ?? 0)) * 0.45;
@@ -2939,8 +2991,10 @@ function evaluateFogAndHindsightWinProb(params: {
   metaBacklinePriors: string[];
   ratingsDb?: RatingsLookupDb;
   metaPool?: string[];
+  myTeamSlots?: TeamMember[];
+  oppObservedMoves?: CoachObservedOppMoveInput[] | null;
 }): { wBlind: number; wFog: number; wHind: number } {
-  const { myRoster, oppActualRoster, revealedOppCount, state, league, metaBacklinePriors, ratingsDb, metaPool } =
+  const { myRoster, oppActualRoster, revealedOppCount, state, league, metaBacklinePriors, ratingsDb, metaPool, myTeamSlots, oppObservedMoves } =
     params;
   const fullOppRoster =
     oppActualRoster.length >= 3
@@ -2956,7 +3010,9 @@ function evaluateFogAndHindsightWinProb(params: {
     state,
     league,
     ratingsDb,
-    metaPool
+    metaPool,
+    myTeamSlots,
+    oppObservedMoves
   });
 
   if (revealedOppCount >= 3 || oppActualRoster.length < 2) {
@@ -2974,7 +3030,9 @@ function evaluateFogAndHindsightWinProb(params: {
     state,
     league,
     ratingsDb,
-    metaPool
+    metaPool,
+    myTeamSlots,
+    oppObservedMoves
   });
 
   const priors = selectCorrelatedBacklinePriors(revealedPrefix, metaBacklinePriors, league);
@@ -3000,7 +3058,9 @@ function evaluateFogAndHindsightWinProb(params: {
         state,
         league,
         ratingsDb,
-        metaPool
+        metaPool,
+        myTeamSlots,
+        oppObservedMoves
       });
     wTot += wt;
   }
@@ -3391,7 +3451,9 @@ export function computeWinProbabilityTimeline(params: {
     league: normLeague,
     metaBacklinePriors: metaPriors,
     ratingsDb: params.ratingsDb,
-    metaPool: params.metaPool
+    metaPool: params.metaPool,
+    myTeamSlots: params.myTeamSlots,
+    oppObservedMoves: params.oppObservedMoves
   });
   const isWin = String(params.result || 'WIN').toUpperCase() === 'WIN';
 
@@ -3769,7 +3831,9 @@ export function computeWinProbabilityTimeline(params: {
       league: normLeague,
       metaBacklinePriors: metaPriors,
       ratingsDb: params.ratingsDb,
-      metaPool: params.metaPool
+      metaPool: params.metaPool,
+      myTeamSlots: params.myTeamSlots,
+      oppObservedMoves: params.oppObservedMoves
     });
 
     if (
@@ -3841,7 +3905,9 @@ export function computeWinProbabilityTimeline(params: {
           league: normLeague,
           metaBacklinePriors: metaPriors,
           ratingsDb: params.ratingsDb,
-          metaPool: params.metaPool
+          metaPool: params.metaPool,
+          myTeamSlots: params.myTeamSlots,
+          oppObservedMoves: params.oppObservedMoves
         });
 
         const deltaFog = Number((postProb.wFog - altProb.wFog).toFixed(4));
@@ -3951,7 +4017,9 @@ export function computeWinProbabilityTimeline(params: {
           league: normLeague,
           metaBacklinePriors: metaPriors,
           ratingsDb: params.ratingsDb,
-          metaPool: params.metaPool
+          metaPool: params.metaPool,
+          myTeamSlots: params.myTeamSlots,
+          oppObservedMoves: params.oppObservedMoves
         });
         const deltaFog = Number((postProb.wFog - altProb.wFog).toFixed(4));
         const deltaHind = Number((postProb.wHind - altProb.wHind).toFixed(4));
@@ -4012,7 +4080,9 @@ export function computeWinProbabilityTimeline(params: {
             league: normLeague,
             metaBacklinePriors: metaPriors,
             ratingsDb: params.ratingsDb,
-            metaPool: params.metaPool
+            metaPool: params.metaPool,
+            myTeamSlots: params.myTeamSlots,
+            oppObservedMoves: params.oppObservedMoves
           });
           let bestHoldLbl = 'hold energy';
           if (preState.uSwSec <= 0 && myRoster.length >= 2) {
@@ -4029,7 +4099,9 @@ export function computeWinProbabilityTimeline(params: {
                 league: normLeague,
                 metaBacklinePriors: metaPriors,
                 ratingsDb: params.ratingsDb,
-                metaPool: params.metaPool
+                metaPool: params.metaPool,
+                myTeamSlots: params.myTeamSlots,
+                oppObservedMoves: params.oppObservedMoves
               });
               if (pPiv.wFog > bestHoldProb.wFog) {
                 bestHoldProb = pPiv;
@@ -4247,7 +4319,9 @@ export function computeWinProbabilityTimeline(params: {
             league: normLeague,
             metaBacklinePriors: metaPriors,
             ratingsDb: params.ratingsDb,
-            metaPool: params.metaPool
+            metaPool: params.metaPool,
+            myTeamSlots: params.myTeamSlots,
+            oppObservedMoves: params.oppObservedMoves
           });
           const farmGain = Number((farmProb.wFog - postProb.wFog).toFixed(4));
           if (farmGain >= (isFarmDownSpot ? 0.065 : 0.08)) {
@@ -4343,7 +4417,9 @@ export function computeWinProbabilityTimeline(params: {
             league: normLeague,
             metaBacklinePriors: metaPriors,
             ratingsDb: params.ratingsDb,
-            metaPool: params.metaPool
+            metaPool: params.metaPool,
+            myTeamSlots: params.myTeamSlots,
+            oppObservedMoves: params.oppObservedMoves
           });
           const cmpSwing = Number((postProb.wFog - loseProb.wFog).toFixed(4));
           if (cmpSwing >= 0.12) {
@@ -4400,7 +4476,9 @@ export function computeWinProbabilityTimeline(params: {
             league: normLeague,
             metaBacklinePriors: metaPriors,
             ratingsDb: params.ratingsDb,
-            metaPool: params.metaPool
+            metaPool: params.metaPool,
+            myTeamSlots: params.myTeamSlots,
+            oppObservedMoves: params.oppObservedMoves
           });
           if (!bestAltLabel || altP.wFog > bestAlt.wFog) {
             bestAlt = altP;
@@ -4470,7 +4548,9 @@ export function computeWinProbabilityTimeline(params: {
             league: normLeague,
             metaBacklinePriors: metaPriors,
             ratingsDb: params.ratingsDb,
-            metaPool: params.metaPool
+            metaPool: params.metaPool,
+            myTeamSlots: params.myTeamSlots,
+            oppObservedMoves: params.oppObservedMoves
           });
           if (!bestAltLabel || altP.wFog > bestAlt.wFog) {
             bestAlt = altP;
@@ -5805,13 +5885,11 @@ function applyMoveBuffStagesForCoach(
   if (eff.selfDefDelta !== 0) {
     selfDef[selfIdx] = Math.max(-4, Math.min(4, (selfDef[selfIdx] ?? 0) + eff.selfDefDelta));
   }
-  if (!shielded) {
-    if (eff.oppAtkDelta !== 0) {
-      oppAtk[oppIdx] = Math.max(-4, Math.min(4, (oppAtk[oppIdx] ?? 0) + eff.oppAtkDelta));
-    }
-    if (eff.oppDefDelta !== 0) {
-      oppDef[oppIdx] = Math.max(-4, Math.min(4, (oppDef[oppIdx] ?? 0) + eff.oppDefDelta));
-    }
+  if (eff.oppAtkDelta !== 0) {
+    oppAtk[oppIdx] = Math.max(-4, Math.min(4, (oppAtk[oppIdx] ?? 0) + eff.oppAtkDelta));
+  }
+  if (eff.oppDefDelta !== 0) {
+    oppDef[oppIdx] = Math.max(-4, Math.min(4, (oppDef[oppIdx] ?? 0) + eff.oppDefDelta));
   }
 }
 
@@ -6255,8 +6333,8 @@ function rolloutSingleScenarioOneTurn(params: {
     };
 
     if (uReady && oReady) {
-      const uAtkEff = (uAct.stats.baseStats?.atk || 120) * stageMultForCoach(uAtkStg[uIdx]);
-      const oAtkEff = (oAct.stats.baseStats?.atk || 120) * stageMultForCoach(oAtkStg[oIdx]);
+      const uAtkEff = uAct.stats.baseStats?.atk || 120;
+      const oAtkEff = oAct.stats.baseStats?.atk || 120;
       if (uAtkEff >= oAtkEff) {
         resolveStrike('user');
         if (uHpF[uIdx] > 0 && oHpF[oIdx] > 0 && oEF[oIdx] >= oSpecs[oIdx].cheapestChargedEnergy) resolveStrike('opp');
@@ -7642,7 +7720,9 @@ export function simulateWhatIfForwardCurve(params: {
     league: normLeague,
     metaBacklinePriors: metaPriors,
     ratingsDb: params.ratingsDb,
-    metaPool: params.metaPool
+    metaPool: params.metaPool,
+    myTeamSlots: params.myTeamSlots,
+    oppObservedMoves: params.oppObservedMoves
   });
 
   const priors = resolveCoachOpponentPriorsWeb();

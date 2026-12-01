@@ -23,6 +23,7 @@ import {
   LeagueType,
   isBattleFrontierLeague,
   normalizeLeagueName,
+  findPokemonByName,
   formatLeagueDisplayLabel,
   resolveFastMove,
   calculateShieldMatrix,
@@ -98,7 +99,6 @@ import {
   resolveEffectiveMemberForLeague,
   isMegaAllowedInLeague,
   extractBaseSpeciesKey,
-  findPokemonByName,
   resolveNonStandardObservedMoves,
   type CrowdEloMetaSnapshotWeb,
   CURRENT_USER_ELO_STORAGE_KEY,
@@ -198,7 +198,16 @@ import {
   upsertManualReplayAnnotation
 } from './data/battleQuality';
 import { CompanionShell, type CompanionTabId } from './components/CompanionShell';
-import { CLIENT_INGEST_KEY_PUBLIC, executeUnifiedD1VaultSync } from './data/d1VaultSync';
+import {
+  CLIENT_INGEST_KEY_PUBLIC,
+  executeUnifiedD1VaultSync,
+  type SyncShow6RosterRecord
+} from './data/d1VaultSync';
+import {
+  applyServerMembershipStateWeb,
+  clearWebVaultSessionStorage,
+  writeSharedVaultAuthCookies
+} from './data/vaultAuthSession';
 
 import {
   renderBattleFrontierLogo,
@@ -219,6 +228,7 @@ import {
 } from './components/AppThemeAndModels';
 import { IvTripletInput } from './components/IvTripletInput';
 import { MoveAutocompleteInput } from './components/MoveAutocompleteInput';
+import { TeamEditorSlotCard, type DraftTeamSlot } from './components/TeamEditorSlotCard';
 import { TeamSyncConflictModal } from './components/TeamSyncConflictModal';
 import {
   buildTeamCardSummary,
@@ -236,6 +246,18 @@ import {
   downloadPngBlob,
   sharePngBlob
 } from './data/eloChartPngExport';
+import {
+  type BattleLogTimeframeCode,
+  buildAiTrainingDatasetJson,
+  buildCopyGblText as buildCopyGblTextHelper,
+  buildPlainTextBattleSummary,
+  countUniqueLeads,
+  downloadTextFile,
+  filterBattleLogsByRange,
+  formatExportPokemonName,
+  normalizeDailyLeadKey,
+  resolveUserTeamInfo
+} from './data/battleLogExport';
 import { computeEloTiltAnalyticsReport } from './data/eloTiltAnalytics';
 import {
   applyTeamSyncConflictResolutions,
@@ -528,21 +550,15 @@ export default function App() {
   });
   const [showMembershipModal, setShowMembershipModal] = useState<boolean>(false);
   const [membershipStatusMsg, setMembershipStatusMsg] = useState<string>('');
-  const [webAuthTab, setWebAuthTab] = useState<'token' | 'password' | 'github'>('token');
+  const [webAuthTab, setWebAuthTab] = useState<'token' | 'password'>('token');
+  const [webClaimCode, setWebClaimCode] = useState<string>('');
+  const [claimCodeSending, setClaimCodeSending] = useState<boolean>(false);
   const [webPassword, setWebPassword] = useState<string>('');
   const [webNewPassword, setWebNewPassword] = useState<string>('');
   const [webSessionToken, setWebSessionToken] = useState<string>('');
   const [webVaultVisibility, setWebVaultVisibility] = useState<
     'public_only' | 'starred_only' | 'starred_and_public' | 'all' | 'none'
   >('public_only');
-  const [ghDeviceCodeInfo, setGhDeviceCodeInfo] = useState<{
-    device_code: string;
-    user_code: string;
-    verification_uri: string;
-  } | null>(null);
-  const ghPollTimerRef = useRef<number | null>(null);
-  const lastGhPollMsRef = useRef<number>(0);
-  const pendingGhLinkTokenRef = useRef<string>('');
   const d1SyncCtxRef = useRef<any>(null);
   const d1SyncInFlightRef = useRef<boolean>(false);
   const d1SyncPendingRef = useRef<boolean>(false);
@@ -610,8 +626,11 @@ export default function App() {
         deletedTeamIds: ctx.deletedTeamIds || [],
         builtPokemonRoster: ctx.builtPokemonRoster || [],
         deletedBuiltPokemonIds: ctx.deletedBuiltPokemonIds || [],
+        show6Rosters6: ctx.show6Rosters6 || [],
+        show6OpponentRosters6: ctx.show6OpponentRosters6 || [],
         appThemeId: ctx.appThemeId || DEFAULT_APP_THEME_ID,
         showThemeWatermark: Boolean(ctx.showThemeWatermark),
+        appCombatMode: ctx.appCombatMode === 'show6' ? 'show6' : 'gbl',
         hudDamageDisplayMode: (() => {
           try {
             return localStorage.getItem('gbl_hud_damage_display_mode') || undefined;
@@ -675,6 +694,11 @@ export default function App() {
         coachSearchDepthPref: ctx.coachSearchDepthPref,
         currentUserElo: ctx.currentUserElo ?? null,
         personalMetaWeightCapPct: ctx.gblLogWeightCapPct,
+        show6UsageWeightPct: ctx.show6UsageWeightPct,
+        limitedStdBlendPctGbl: ctx.limitedStdBlendPctGbl,
+        limitedStdDecayGbl: ctx.limitedStdDecayGbl,
+        gblRecencyDecay: ctx.gblRecencyDecay,
+        show6RecencyDecay: ctx.show6RecencyDecay,
         gblRankRampStateRaw: (() => {
           try {
             return localStorage.getItem(GBL_RANK_RAMP_STORAGE_KEY) || undefined;
@@ -699,7 +723,16 @@ export default function App() {
       if (result.sessionToken && result.sessionToken !== ctx.webSessionToken) {
         ctx.setWebSessionToken(result.sessionToken);
       }
-      if (result.screenName && result.screenName !== ctx.webScreenName) {
+      if (result.tier !== undefined) {
+        applyServerMembershipStateWeb({
+          tier: result.tier,
+          active: result.active,
+          everPaid: result.everPaid,
+          screenName: result.screenName,
+          setWebMembershipTier: ctx.setWebMembershipTier,
+          setWebScreenName: ctx.setWebScreenName
+        });
+      } else if (result.screenName && result.screenName !== ctx.webScreenName) {
         ctx.setWebScreenName(result.screenName);
       }
       ctx.setVaultSyncHasPassword(result.hasPassword);
@@ -715,6 +748,12 @@ export default function App() {
       ctx.setDeletedTeamIds(result.deletedTeamIds);
       ctx.setBuiltPokemonRoster(result.builtPokemonRoster);
       ctx.setDeletedBuiltPokemonIds(result.deletedBuiltPokemonIds);
+      if (result.show6Rosters6.length > 0 || result.pulledShow6RostersCount > 0) {
+        ctx.setShow6Rosters6?.(result.show6Rosters6);
+      }
+      if (result.show6OpponentRosters6.length > 0 || result.pulledShow6RostersCount > 0) {
+        ctx.setShow6OpponentRosters6?.(result.show6OpponentRosters6);
+      }
 
       if (ctx.latestGblOrderIdsRef) {
         ctx.latestGblOrderIdsRef.current = result.gblPresets.map((p) => p.id);
@@ -814,6 +853,70 @@ export default function App() {
               ctx.setCoachSearchDepthPref?.(normDepth);
               try {
                 localStorage.setItem('gbl_coach_search_depth_v1', String(normDepth));
+              } catch {}
+              nonThemeSettingApplied = true;
+            }
+          }
+          const rawCombatMode =
+            result.pulledSettings['S:gbl_app_combat_mode_v1'] ??
+            result.pulledSettings['S:app_combat_mode'];
+          if (rawCombatMode !== undefined) {
+            const normMode = String(rawCombatMode).trim().toLowerCase() === 'show6' ? 'show6' : 'gbl';
+            ctx.setAppCombatModeState?.(normMode);
+            try {
+              localStorage.setItem('gbl_app_combat_mode', normMode);
+            } catch {}
+            nonThemeSettingApplied = true;
+          }
+          const rawShow6W =
+            result.pulledSettings['I:gbl_show6_meta_log_weight_pct_v600'] ??
+            result.pulledSettings['I:gbl_show6_usage_weight_pct_v1'];
+          if (rawShow6W !== undefined) {
+            const parsedW = Number(rawShow6W);
+            if (Number.isFinite(parsedW)) {
+              const clampedW = Math.max(0, Math.min(100, Math.round(parsedW)));
+              ctx.setShow6UsageWeightPctState?.(clampedW);
+              setShow6UsageAndCoreWeightPct(clampedW);
+              nonThemeSettingApplied = true;
+            }
+          }
+          if (Object.prototype.hasOwnProperty.call(result.pulledSettings, 'I:gbl_limited_std_blend_pct_gbl_v601')) {
+            const parsedBlend = Number(result.pulledSettings['I:gbl_limited_std_blend_pct_gbl_v601']);
+            if (Number.isFinite(parsedBlend)) {
+              const clampedBlend = Math.max(0, Math.min(100, Math.round(parsedBlend)));
+              ctx.setLimitedStdBlendPctGbl?.(clampedBlend);
+              try {
+                localStorage.setItem('gbl_limited_std_blend_pct_gbl_v601', String(clampedBlend));
+              } catch {}
+              nonThemeSettingApplied = true;
+            }
+          }
+          if (Object.prototype.hasOwnProperty.call(result.pulledSettings, 'F:gbl_limited_std_decay_gbl_v601')) {
+            const parsedLd = Number(result.pulledSettings['F:gbl_limited_std_decay_gbl_v601']);
+            if (parsedLd === 0.03 || parsedLd === 0.06 || parsedLd === 0.1) {
+              ctx.setLimitedStdDecayGbl?.(parsedLd);
+              try {
+                localStorage.setItem('gbl_limited_std_decay_gbl_v601', String(parsedLd));
+              } catch {}
+              nonThemeSettingApplied = true;
+            }
+          }
+          if (Object.prototype.hasOwnProperty.call(result.pulledSettings, 'F:gbl_meta_decay_factor_v600')) {
+            const parsedGd = Number(result.pulledSettings['F:gbl_meta_decay_factor_v600']);
+            if (Number.isFinite(parsedGd) && parsedGd >= 0 && parsedGd <= 0.25) {
+              ctx.setGblRecencyDecay?.(parsedGd);
+              try {
+                localStorage.setItem('gbl_meta_recency_decay_lambda', String(parsedGd));
+              } catch {}
+              nonThemeSettingApplied = true;
+            }
+          }
+          if (Object.prototype.hasOwnProperty.call(result.pulledSettings, 'F:gbl_show6_meta_decay_factor_v600')) {
+            const parsedSd = Number(result.pulledSettings['F:gbl_show6_meta_decay_factor_v600']);
+            if (Number.isFinite(parsedSd) && parsedSd >= 0 && parsedSd <= 0.25) {
+              ctx.setShow6RecencyDecay?.(parsedSd);
+              try {
+                localStorage.setItem('gbl_show6_recency_decay_lambda', String(parsedSd));
               } catch {}
               nonThemeSettingApplied = true;
             }
@@ -963,20 +1066,10 @@ export default function App() {
   const handleLogoutCloudVault = () => {
     setWebSessionToken('');
     setWebUnlockKey('');
+    setWebClaimCode('');
     setVaultSyncPasswordInput('');
-    try {
-      localStorage.removeItem('sspvp_vault_session');
-      localStorage.removeItem('sspvp_vault_key');
-      localStorage.removeItem('gbl_web_unlock_key_v700');
-      localStorage.removeItem('gbl_d1_sync_cursor_ms_v1');
-      localStorage.removeItem('gbl_d1_sync_cursor_user_v1');
-      const dom = window.location.hostname.endsWith('silphscopepvp.com') ? '; domain=.silphscopepvp.com' : '';
-      const sec = window.location.protocol === 'https:' ? '; Secure' : '';
-      ['sspvp_vault_user', 'sspvp_vault_auth', 'sspvp_vault_session'].forEach((ck) => {
-        document.cookie = `${ck}=; path=/; max-age=0; SameSite=Lax${dom}${sec}`;
-        document.cookie = `${ck}=; path=/; max-age=0; SameSite=Lax${sec}`;
-      });
-    } catch {}
+    setWebMembershipTier('free');
+    clearWebVaultSessionStorage();
     clearSharedThemeCookies();
     fetch('https://api.silphscopepvp.com/v1/auth/logout', {
       method: 'POST',
@@ -985,31 +1078,17 @@ export default function App() {
     setLastCloudSyncStatus('🚪 Signed out of Cloudflare D1 session on this browser.');
   };
 
-  const handleVerifyWebMembership = async () => {
-    const cleanName = webScreenName.trim();
-    const cleanKey = webUnlockKey.trim().toUpperCase();
+  const handleSendWebClaimCode = async () => {
     const cleanEmail = webClaimEmail.trim().toLowerCase();
-    const cleanPw = webPassword.trim();
-    const cleanGhTok = (localStorage.getItem('gbl_sync_github_token') || '').trim();
-    if (!cleanName && webAuthTab !== 'github') {
-      setMembershipStatusMsg('⚠️ Enter your Trainer Screen Name first.');
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setMembershipStatusMsg('⚠️ Enter your Checkout Email first to receive a 6-digit claim code.');
       return;
     }
-    if (webAuthTab === 'token' && !cleanKey && !cleanEmail) {
-      setMembershipStatusMsg('⚠️ Enter your SSPVP Unlock Key or Checkout Email.');
-      return;
-    }
-    if (webAuthTab === 'password' && !cleanPw) {
-      setMembershipStatusMsg('⚠️ Enter your Vault Password.');
-      return;
-    }
-    if (webAuthTab === 'github' && !cleanGhTok) {
-      await handleStartWebGitHubLogin();
-      return;
-    }
-    setMembershipStatusMsg('⏳ Authenticating with SilphScope Cloud Vault...');
+    setClaimCodeSending(true);
+    setMembershipStatusMsg('⏳ Sending 6-digit claim code to your email...');
     try {
-      const resp = await fetch('https://api.silphscopepvp.com/v1/auth/login', {
+      const cleanName = webScreenName.trim();
+      const res = await fetch('https://api.silphscopepvp.com/v1/license/claim/start', {
         method: 'POST',
         credentials: 'include',
         headers: {
@@ -1017,39 +1096,103 @@ export default function App() {
           'X-SilphScope-Client-Key': CLIENT_INGEST_KEY_PUBLIC,
           'X-Trainer-Screen-Name': cleanName || 'trainer'
         },
-        body: JSON.stringify({
-          screenName: cleanName,
-          unlockKey: webAuthTab === 'token' ? cleanKey : '',
-          claimEmail: webAuthTab === 'token' ? cleanEmail : '',
-          password: webAuthTab === 'password' ? cleanPw : '',
-          githubToken: webAuthTab === 'github' ? cleanGhTok : '',
-          pendingGhLinkToken: pendingGhLinkTokenRef.current || '',
-          deviceHash: 'web-' + (cleanName || 'browser')
-        })
+        body: JSON.stringify({ email: cleanEmail })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (data && data.ok) {
+        try {
+          localStorage.setItem('gbl_web_claim_email_v700', cleanEmail);
+        } catch {}
+        setMembershipStatusMsg(
+          `📧 ${data.message || 'If a purchase matches that email, a 6-digit claim code was sent.'}`
+        );
+      } else {
+        setMembershipStatusMsg(`❌ ${data?.error || 'Could not send claim code.'}`);
+      }
+    } catch (e: any) {
+      setMembershipStatusMsg(`⚠️ Claim code error: ${e?.message || 'offline'}`);
+    } finally {
+      setClaimCodeSending(false);
+    }
+  };
+
+  const handleVerifyWebMembership = async () => {
+    const cleanName = webScreenName.trim();
+    const cleanKey = webUnlockKey.trim().toUpperCase();
+    const cleanEmail = webClaimEmail.trim().toLowerCase();
+    const cleanCode = webClaimCode.trim();
+    const cleanPw = webPassword.trim();
+    const usingClaimCode = webAuthTab === 'token' && !cleanKey && Boolean(cleanCode);
+    if (!cleanName && !usingClaimCode) {
+      setMembershipStatusMsg('⚠️ Enter your Trainer Screen Name first.');
+      return;
+    }
+    if (webAuthTab === 'token' && !cleanKey && !cleanEmail && !cleanCode) {
+      setMembershipStatusMsg('⚠️ Enter your SSPVP Unlock Key, Checkout Email, or 6-Digit Claim Code.');
+      return;
+    }
+    if (usingClaimCode && (!cleanEmail || !cleanEmail.includes('@'))) {
+      setMembershipStatusMsg('⚠️ Enter your Checkout Email along with your 6-digit claim code.');
+      return;
+    }
+    if (webAuthTab === 'password' && !cleanPw) {
+      setMembershipStatusMsg('⚠️ Enter your Vault Password.');
+      return;
+    }
+    setMembershipStatusMsg('⏳ Authenticating with SilphScope Cloud Vault...');
+    try {
+      const endpoint = usingClaimCode
+        ? 'https://api.silphscopepvp.com/v1/license/claim/confirm'
+        : 'https://api.silphscopepvp.com/v1/auth/login';
+      const bodyPayload = usingClaimCode
+        ? {
+            email: cleanEmail,
+            code: cleanCode,
+            screenName: cleanName,
+            deviceHash: 'web-' + (cleanName || 'browser')
+          }
+        : {
+            screenName: cleanName,
+            unlockKey: webAuthTab === 'token' ? cleanKey : '',
+            claimEmail: webAuthTab === 'token' ? cleanEmail : '',
+            password: webAuthTab === 'password' ? cleanPw : '',
+            deviceHash: 'web-' + (cleanName || 'browser')
+          };
+      const resp = await fetch(endpoint, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-SilphScope-Client-Key': CLIENT_INGEST_KEY_PUBLIC,
+          'X-Trainer-Screen-Name': cleanName || 'trainer'
+        },
+        body: JSON.stringify(bodyPayload)
       });
       const data = await resp.json();
       if (data && data.ok) {
-        pendingGhLinkTokenRef.current = '';
-        const rawT = String(data.tier || 'free').toLowerCase();
-        const t = (rawT === 'base' ? 'supporter' : rawT) as 'free' | 'comp' | 'supporter' | 'pro' | 'vip';
-        setWebMembershipTier(t);
-        if (data.screenName) setWebScreenName(data.screenName);
-        localStorage.setItem('gbl_web_membership_tier_v700', t);
-        localStorage.setItem('gbl_web_screen_name_v700', data.screenName || cleanName);
-        localStorage.setItem('sspvp_vault_user', data.screenName || cleanName);
+        if (cleanEmail) {
+          try {
+            localStorage.setItem('gbl_web_claim_email_v700', cleanEmail);
+          } catch {}
+        }
+        const resolvedName = (data.screenName || cleanName || '').trim();
+        const t = applyServerMembershipStateWeb({
+          tier: data.tier,
+          active: data.active,
+          everPaid: data.everPaid,
+          screenName: resolvedName,
+          setWebMembershipTier,
+          setWebScreenName
+        });
         if (data.sessionToken) {
           setWebSessionToken(data.sessionToken);
         }
-        try {
-          const dom = window.location.hostname.endsWith('silphscopepvp.com') ? '; domain=.silphscopepvp.com' : '';
-          const sec = window.location.protocol === 'https:' ? '; Secure' : '';
-          if (data.screenName || cleanName) {
-            document.cookie = `sspvp_vault_user=${encodeURIComponent(data.screenName || cleanName)}; path=/; max-age=2592000; SameSite=Lax${dom}${sec}`;
-          }
-          document.cookie = `sspvp_vault_auth=1; path=/; max-age=2592000; SameSite=Lax${dom}${sec}`;
-        } catch {}
+        writeSharedVaultAuthCookies(resolvedName, data.sessionToken);
         if (cleanKey) {
           setWebUnlockKey('');
+        }
+        if (cleanCode) {
+          setWebClaimCode('');
         }
         if (data.settings?.publicVisibility) {
           setWebVaultVisibility(data.settings.publicVisibility);
@@ -1057,156 +1200,18 @@ export default function App() {
         await runUnifiedD1VaultSync({
           silent: true,
           forceFullPull: true,
-          trainerOverride: data.screenName || cleanName,
+          trainerOverride: resolvedName,
           sessionOverride: data.sessionToken || '',
           unlockKeyOverride: cleanKey
         });
         setMembershipStatusMsg(
-          `✅ Signed in as @${data.screenName || cleanName} (${t.toUpperCase()} Tier)${data.githubUsername ? ` • GitHub: @${data.githubUsername}` : ''}!`
+          `✅ Signed in as @${resolvedName || cleanName} (${t.toUpperCase()} Tier)!`
         );
       } else {
         setMembershipStatusMsg(`❌ ${data?.error || 'Authentication failed. Check your credentials.'}`);
       }
     } catch (e: any) {
       setMembershipStatusMsg(`⚠️ Network error: ${e?.message || 'offline'}`);
-    }
-  };
-
-  const pollWebGitHubDeviceNow = async (deviceCode: string, isManualClick = false, delayMs = 5600) => {
-    if (!deviceCode) return;
-    const now = Date.now();
-    const elapsed = now - lastGhPollMsRef.current;
-    if (lastGhPollMsRef.current > 0 && elapsed < 5300) {
-      const waitMs = Math.max(400, 5350 - elapsed);
-      if (isManualClick) {
-        setMembershipStatusMsg(`⏳ Verifying with GitHub in ${Math.ceil(waitMs / 1000)}s (auto-completing)...`);
-      }
-      if (ghPollTimerRef.current) window.clearTimeout(ghPollTimerRef.current);
-      ghPollTimerRef.current = window.setTimeout(
-        () => pollWebGitHubDeviceNow(deviceCode, isManualClick, delayMs),
-        waitMs
-      );
-      return;
-    }
-    lastGhPollMsRef.current = now;
-    if (isManualClick) {
-      setMembershipStatusMsg('🔄 Checking GitHub authorization status...');
-    }
-    try {
-      const pollResp = await fetch('https://api.silphscopepvp.com/v1/auth/github/poll', {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json', 'X-SilphScope-Client-Key': CLIENT_INGEST_KEY_PUBLIC },
-        body: JSON.stringify({
-          device_code: deviceCode,
-          screenName: webScreenName.trim(),
-          unlockKey: webUnlockKey.trim().toUpperCase()
-        })
-      });
-      const pollData = await pollResp.json();
-      if (pollData.status === 'pending') {
-        const nextDelay =
-          Number(pollData.cooldownMs) ||
-          (pollData.slowDown || pollData.interval
-            ? (Math.max(5, Number(pollData.interval) || 5) + 0.6) * 1000
-            : delayMs);
-        if (pollData.throttled) {
-          if (isManualClick) {
-            setMembershipStatusMsg(`⏳ Verifying with GitHub in ${Math.ceil(nextDelay / 1000)}s...`);
-          }
-        } else if (isManualClick) {
-          setMembershipStatusMsg(
-            `⏳ GitHub hasn't confirmed the code yet. Paste the code on github.com/login/device & tap Authorize (auto-checking every ${Math.round(nextDelay / 1000)}s).`
-          );
-        }
-        if (ghPollTimerRef.current) window.clearTimeout(ghPollTimerRef.current);
-        ghPollTimerRef.current = window.setTimeout(
-          () => pollWebGitHubDeviceNow(deviceCode, Boolean(pollData.throttled && isManualClick), nextDelay),
-          nextDelay
-        );
-        return;
-      }
-      if (ghPollTimerRef.current) window.clearTimeout(ghPollTimerRef.current);
-      ghPollTimerRef.current = null;
-      setGhDeviceCodeInfo(null);
-      if (pollData.ok && pollData.sessionToken) {
-        pendingGhLinkTokenRef.current = '';
-        const rawT = String(pollData.tier || 'free').toLowerCase();
-        const t = (rawT === 'base' ? 'supporter' : rawT) as 'free' | 'comp' | 'supporter' | 'pro' | 'vip';
-        setWebMembershipTier(t);
-        setWebScreenName(pollData.screenName || webScreenName);
-        setWebSessionToken(pollData.sessionToken);
-        localStorage.setItem('gbl_web_membership_tier_v700', t);
-        localStorage.setItem('gbl_web_screen_name_v700', pollData.screenName || webScreenName);
-        localStorage.setItem('sspvp_vault_user', pollData.screenName || webScreenName);
-        try {
-          const dom = window.location.hostname.endsWith('silphscopepvp.com') ? '; domain=.silphscopepvp.com' : '';
-          const sec = window.location.protocol === 'https:' ? '; Secure' : '';
-          if (pollData.screenName || webScreenName) {
-            document.cookie = `sspvp_vault_user=${encodeURIComponent(pollData.screenName || webScreenName)}; path=/; max-age=2592000; SameSite=Lax${dom}${sec}`;
-          }
-          document.cookie = `sspvp_vault_auth=1; path=/; max-age=2592000; SameSite=Lax${dom}${sec}`;
-        } catch {}
-        await runUnifiedD1VaultSync({
-          silent: true,
-          forceFullPull: true,
-          trainerOverride: pollData.screenName || webScreenName,
-          sessionOverride: pollData.sessionToken
-        });
-        setMembershipStatusMsg(
-          `✅ Signed in via GitHub (@${pollData.githubUsername}) -> Trainer @${pollData.screenName} (${t.toUpperCase()})!`
-        );
-      } else {
-        if (pollData.pendingGhLinkToken) {
-          pendingGhLinkTokenRef.current = String(pollData.pendingGhLinkToken);
-        }
-        setMembershipStatusMsg(`❌ ${pollData.error || 'GitHub login did not match an account.'}`);
-      }
-    } catch {
-      if (ghPollTimerRef.current) window.clearTimeout(ghPollTimerRef.current);
-      ghPollTimerRef.current = window.setTimeout(
-        () => pollWebGitHubDeviceNow(deviceCode, false, delayMs),
-        delayMs
-      );
-    }
-  };
-
-  const handleStartWebGitHubLogin = async () => {
-    setMembershipStatusMsg('⏳ Requesting GitHub OAuth Device Code...');
-    if (ghPollTimerRef.current) window.clearTimeout(ghPollTimerRef.current);
-    try {
-      const resp = await fetch('https://api.silphscopepvp.com/v1/auth/github/device-code', {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json', 'X-SilphScope-Client-Key': CLIENT_INGEST_KEY_PUBLIC }
-      });
-      const data = await resp.json();
-      if (!resp.ok || !data.ok) {
-        setMembershipStatusMsg(`❌ ${data?.error || 'Failed to start GitHub login.'}`);
-        return;
-      }
-      const codeInfo = {
-        device_code: data.device_code,
-        user_code: data.user_code,
-        verification_uri: data.verification_uri
-      };
-      setGhDeviceCodeInfo(codeInfo);
-      try {
-        navigator.clipboard.writeText(data.user_code);
-      } catch {}
-      window.open(data.verification_uri, '_blank', 'noopener');
-      setMembershipStatusMsg(
-        `🐙 Enter code ${data.user_code} on GitHub (copied to clipboard). Auto-unlocks when you return!`
-      );
-
-      const initialDelayMs = (Math.max(5, Number(data.interval) || 5) + 0.6) * 1000;
-      lastGhPollMsRef.current = 0;
-      ghPollTimerRef.current = window.setTimeout(
-        () => pollWebGitHubDeviceNow(data.device_code, false, initialDelayMs),
-        initialDelayMs
-      );
-    } catch (e: any) {
-      setMembershipStatusMsg(`⚠️ Error starting GitHub login: ${e?.message || 'offline'}`);
     }
   };
 
@@ -1318,17 +1323,17 @@ export default function App() {
   });
   const [metaFusionRevision, setMetaFusionRevision] = useState<number>(0);
   const [gblEloJumpNotice, setGblEloJumpNotice] = useState<string | null>(null);
-  const [gblRecencyDecay, setGblRecencyDecay] = useState<0.02 | 0.04 | 0.07>(() => {
+  const [gblRecencyDecay, setGblRecencyDecay] = useState<number>(() => {
     try {
       const saved = Number(localStorage.getItem('gbl_meta_recency_decay_lambda'));
-      if (saved === 0.02 || saved === 0.04 || saved === 0.07) return saved;
+      if (Number.isFinite(saved) && saved >= 0 && saved <= 0.25) return saved;
     } catch {}
     return 0.04;
   });
-  const [show6RecencyDecay, setShow6RecencyDecay] = useState<0.02 | 0.04 | 0.07>(() => {
+  const [show6RecencyDecay, setShow6RecencyDecay] = useState<number>(() => {
     try {
       const saved = Number(localStorage.getItem('gbl_show6_recency_decay_lambda'));
-      if (saved === 0.02 || saved === 0.04 || saved === 0.07) return saved;
+      if (Number.isFinite(saved) && saved >= 0 && saved <= 0.25) return saved;
     } catch {}
     return 0.04;
   });
@@ -1768,6 +1773,7 @@ export default function App() {
     setAppCombatModeState(mode);
     try {
       localStorage.setItem('gbl_app_combat_mode', mode);
+      localStorage.setItem(USER_SETTINGS_UPDATED_AT_STORAGE_KEY, String(Date.now()));
     } catch {}
     setAntiMetaSelectedCpTier('GL');
     setAntiMetaResult(null);
@@ -2126,7 +2132,7 @@ export default function App() {
   const saveShow6DeletedRostersTrashToStorage = (
     list: Array<{ target: 'MY' | 'OPP'; roster: Show6RosterOf6Preset }>
   ) => {
-    const unique = Array.from(new Map(list.map((item) => [item.roster.id, item])).values()).slice(0, 50);
+    const unique = Array.from(new Map(list.map((item) => [`${item.target}_${item.roster.id}`, item])).values()).slice(0, 50);
     setShow6DeletedRostersTrash(unique);
     try {
       localStorage.setItem('gbl_show6_deleted_rosters_trash_v1', JSON.stringify(unique));
@@ -2158,6 +2164,7 @@ export default function App() {
   const [battleLogSubTab, setBattleLogSubTab] = useState<'logs' | 'elo_tilt'>('logs');
   const [exportPromptAction, setExportPromptAction] = useState<'COPY' | 'SHARE' | null>(null);
   const [editingLogEntry, setEditingLogEntry] = useState<WebBattleLogEntry | null>(null);
+  const [isCreatingNewLogEntry, setIsCreatingNewLogEntry] = useState<boolean>(false);
   const [replayLogEntry, setReplayLogEntry] = useState<WebBattleLogEntry | null>(null);
   const [replayUserIdx, setReplayUserIdx] = useState<number>(0);
   const [replayOppIdx, setReplayOppIdx] = useState<number>(0);
@@ -4053,6 +4060,9 @@ export default function App() {
     const clamped = Math.max(0, Math.min(100, Math.round(val)));
     setShow6UsageWeightPctState(clamped);
     setShow6UsageAndCoreWeightPct(clamped);
+    try {
+      localStorage.setItem(USER_SETTINGS_UPDATED_AT_STORAGE_KEY, String(Date.now()));
+    } catch {}
     handleRunShow6Pick3Optimizer(show6Pick3League, show6My6, show6Opponent6);
   };
 
@@ -4438,8 +4448,14 @@ export default function App() {
     }
     saveShow6DeletedRostersTrashToStorage([
       { target, roster },
-      ...show6DeletedRostersTrash.filter((item) => item.roster.id !== roster.id)
+      ...show6DeletedRostersTrash.filter((item) => !(item.target === target && item.roster.id === roster.id))
     ]);
+    try {
+      const delKey = `${target}_${roster.id}`;
+      const prevDelKeys = JSON.parse(localStorage.getItem('gbl_deleted_show6_roster_keys_v1') || '[]');
+      const nextDelKeys = Array.from(new Set([...(Array.isArray(prevDelKeys) ? prevDelKeys : []), delKey]));
+      localStorage.setItem('gbl_deleted_show6_roster_keys_v1', JSON.stringify(nextDelKeys));
+    } catch {}
     if (target === 'MY') {
       const next = show6Rosters6.filter((r) => r.id !== roster.id);
       setShow6Rosters6(next);
@@ -4454,13 +4470,19 @@ export default function App() {
       }
     }
     triggerUndoBanner(`🗑️ ${target === 'MY' ? 'My' : 'Opponent'} Show 6 '${roster.name}' moved to Show 6 Trash`, () => {
+      try {
+        const delKey = `${target}_${roster.id}`;
+        const prevDelKeys = JSON.parse(localStorage.getItem('gbl_deleted_show6_roster_keys_v1') || '[]');
+        const nextDelKeys = (Array.isArray(prevDelKeys) ? prevDelKeys : []).filter((k: string) => k !== delKey);
+        localStorage.setItem('gbl_deleted_show6_roster_keys_v1', JSON.stringify(nextDelKeys));
+      } catch {}
       if (target === 'MY') {
         setShow6Rosters6((prev) => [roster, ...prev.filter((r) => r.id !== roster.id)]);
       } else {
         setShow6OpponentRosters6((prev) => [roster, ...prev.filter((r) => r.id !== roster.id)]);
       }
       saveShow6DeletedRostersTrashToStorage(
-        show6DeletedRostersTrash.filter((item) => item.roster.id !== roster.id)
+        show6DeletedRostersTrash.filter((item) => !(item.target === target && item.roster.id === roster.id))
       );
     });
   };
@@ -4639,8 +4661,9 @@ export default function App() {
       return;
     }
     try {
-      if (battleLogs.length > 0 && localStorage.getItem('silphscope_coach_schema_v4_reparsed') !== '1') {
-        localStorage.setItem('silphscope_coach_schema_v4_reparsed', '1');
+      const doneCoachSchemaVer = Number(localStorage.getItem('silphscope_coach_schema_ver_v1') || '0');
+      if (battleLogs.length > 0 && doneCoachSchemaVer < COACH_AUDIT_SCHEMA_VER) {
+        localStorage.setItem('silphscope_coach_schema_ver_v1', String(COACH_AUDIT_SCHEMA_VER));
         handleReparseAllCompletedBattles(true);
         return;
       }
@@ -4850,120 +4873,108 @@ export default function App() {
   const [newPresetExtraLeagues, setNewPresetExtraLeagues] = useState<LeagueType[]>([]);
   const [manualArchetypeOverride, setManualArchetypeOverride] = useState<TeamArchetype | undefined>(undefined);
   const [modalAutoDetectSummary, setModalAutoDetectSummary] = useState<string | null>(null);
-  const [p1Name, setP1Name] = useState('Clodsire');
-  const [p1Cp, setP1Cp] = useState(1494);
-  const [p1Ivs, setP1Ivs] = useState('');
-  const [p1Fast, setP1Fast] = useState('Poison Sting');
-  const [p1C1, setP1C1] = useState('Earthquake');
-  const [p1C2, setP1C2] = useState('Stone Edge');
-  const [p1PlusLevel, setP1PlusLevel] = useState<number>(4);
-  const [p1BestBuddy, setP1BestBuddy] = useState<boolean>(false);
-  const [p1BuiltId, setP1BuiltId] = useState<string | undefined>(undefined);
-  const [p1MegaForm, setP1MegaForm] = useState<string | undefined>(undefined);
-
-  const [p2Name, setP2Name] = useState('Feraligatr');
-  const [p2Cp, setP2Cp] = useState(1498);
-  const [p2Ivs, setP2Ivs] = useState('');
-  const [p2Fast, setP2Fast] = useState('Shadow Claw');
-  const [p2C1, setP2C1] = useState('Hydro Cannon');
-  const [p2C2, setP2C2] = useState('Ice Beam');
-  const [p2PlusLevel, setP2PlusLevel] = useState<number>(4);
-  const [p2BestBuddy, setP2BestBuddy] = useState<boolean>(false);
-  const [p2BuiltId, setP2BuiltId] = useState<string | undefined>(undefined);
-  const [p2MegaForm, setP2MegaForm] = useState<string | undefined>(undefined);
-
-  const [p3Name, setP3Name] = useState('Mandibuzz');
-  const [p3Cp, setP3Cp] = useState(1496);
-  const [p3Ivs, setP3Ivs] = useState('');
-  const [p3Fast, setP3Fast] = useState('Snarl');
-  const [p3C1, setP3C1] = useState('Dark Pulse');
-  const [p3C2, setP3C2] = useState('Aerial Ace');
-  const [p3PlusLevel, setP3PlusLevel] = useState<number>(4);
-  const [p3BestBuddy, setP3BestBuddy] = useState<boolean>(false);
-  const [p3BuiltId, setP3BuiltId] = useState<string | undefined>(undefined);
-  const [p3MegaForm, setP3MegaForm] = useState<string | undefined>(undefined);
+  const [draftSlots, setDraftSlots] = useState<[DraftTeamSlot, DraftTeamSlot, DraftTeamSlot]>([
+    {
+      name: 'Clodsire',
+      cp: 1494,
+      ivs: '',
+      fastMove: 'Poison Sting',
+      chargedMove1: 'Earthquake',
+      chargedMove2: 'Stone Edge',
+      plusMoveLevel: 4,
+      isBestBuddy: false
+    },
+    {
+      name: 'Feraligatr',
+      cp: 1498,
+      ivs: '',
+      fastMove: 'Shadow Claw',
+      chargedMove1: 'Hydro Cannon',
+      chargedMove2: 'Ice Beam',
+      plusMoveLevel: 4,
+      isBestBuddy: false
+    },
+    {
+      name: 'Mandibuzz',
+      cp: 1496,
+      ivs: '',
+      fastMove: 'Snarl',
+      chargedMove1: 'Dark Pulse',
+      chargedMove2: 'Aerial Ace',
+      plusMoveLevel: 4,
+      isBestBuddy: false
+    }
+  ]);
 
   // Clipboard Copy State
   const [copiedFile, setCopiedFile] = useState(false);
 
+  const memberToDraftSlot = (m: TeamMember): DraftTeamSlot => ({
+    name: m.name,
+    cp: m.cp,
+    ivs: m.ivs || '',
+    fastMove: m.fastMove,
+    chargedMove1: m.chargedMove1,
+    chargedMove2: m.chargedMove2,
+    plusMoveLevel: m.plusMoveLevel ?? 4,
+    isBestBuddy: Boolean(m.isBestBuddy),
+    builtPokemonId: m.builtPokemonId,
+    megaFormName: m.megaFormName || undefined
+  });
+
+  const updateDraftSlot = (
+    slotIdx: 1 | 2 | 3,
+    patch: Partial<DraftTeamSlot>,
+    clearOtherSlotsMega = false
+  ) => {
+    setDraftSlots((prev) =>
+      prev.map((slot, idx) => {
+        if (idx === slotIdx - 1) return { ...slot, ...patch };
+        return clearOtherSlotsMega ? { ...slot, megaFormName: undefined } : slot;
+      }) as [DraftTeamSlot, DraftTeamSlot, DraftTeamSlot]
+    );
+  };
+
   const applyLeagueTop3TemplateToForm = (league: LeagueType) => {
     const top3 = getLeagueTop3Template(league);
-    setP1Name(top3[0].name);
-    setP1Cp(top3[0].cp);
-    setP1Ivs('');
-    setP1Fast(top3[0].fastMove);
-    setP1C1(top3[0].chargedMove1);
-    setP1C2(top3[0].chargedMove2);
-    setP1PlusLevel(top3[0].plusMoveLevel ?? 4);
-    setP1BestBuddy(false);
-    setP1BuiltId(undefined);
-    setP1MegaForm(top3[0].megaFormName || undefined);
-
-    setP2Name(top3[1].name);
-    setP2Cp(top3[1].cp);
-    setP2Ivs('');
-    setP2Fast(top3[1].fastMove);
-    setP2C1(top3[1].chargedMove1);
-    setP2C2(top3[1].chargedMove2);
-    setP2PlusLevel(top3[1].plusMoveLevel ?? 4);
-    setP2BestBuddy(false);
-    setP2BuiltId(undefined);
-    setP2MegaForm(top3[1].megaFormName || undefined);
-
-    setP3Name(top3[2].name);
-    setP3Cp(top3[2].cp);
-    setP3Ivs('');
-    setP3Fast(top3[2].fastMove);
-    setP3C1(top3[2].chargedMove1);
-    setP3C2(top3[2].chargedMove2);
-    setP3PlusLevel(top3[2].plusMoveLevel ?? 4);
-    setP3BestBuddy(false);
-    setP3BuiltId(undefined);
-    setP3MegaForm(top3[2].megaFormName || undefined);
+    setDraftSlots(
+      [0, 1, 2].map((i) => ({
+        name: top3[i].name,
+        cp: top3[i].cp,
+        ivs: '',
+        fastMove: top3[i].fastMove,
+        chargedMove1: top3[i].chargedMove1,
+        chargedMove2: top3[i].chargedMove2,
+        plusMoveLevel: top3[i].plusMoveLevel ?? 4,
+        isBestBuddy: false,
+        builtPokemonId: undefined,
+        megaFormName: top3[i].megaFormName || undefined
+      })) as [DraftTeamSlot, DraftTeamSlot, DraftTeamSlot]
+    );
   };
 
   const applyBuiltSpecimenToModalSlot = (slotIdx: 1 | 2 | 3, entry: BuiltPokemonEntry) => {
     const display = entry.isShadow ? `Shadow ${entry.speciesName}` : entry.speciesName;
-    if (slotIdx === 1) {
-      setP1Name(display);
-      setP1Cp(entry.cp);
-      setP1Ivs(entry.ivs);
-      setP1Fast(entry.fastMove);
-      setP1C1(entry.chargedMove1);
-      setP1C2(entry.chargedMove2);
-      setP1PlusLevel(entry.plusMoveLevel ?? 4);
-      setP1BestBuddy(Boolean(entry.isBestBuddy));
-      setP1BuiltId(entry.id);
-      if (p1MegaForm && !getAvailableMegaFormsForSpecies(display).some((m) => m.toLowerCase() === p1MegaForm.toLowerCase())) {
-        setP1MegaForm(undefined);
-      }
-    } else if (slotIdx === 2) {
-      setP2Name(display);
-      setP2Cp(entry.cp);
-      setP2Ivs(entry.ivs);
-      setP2Fast(entry.fastMove);
-      setP2C1(entry.chargedMove1);
-      setP2C2(entry.chargedMove2);
-      setP2PlusLevel(entry.plusMoveLevel ?? 4);
-      setP2BestBuddy(Boolean(entry.isBestBuddy));
-      setP2BuiltId(entry.id);
-      if (p2MegaForm && !getAvailableMegaFormsForSpecies(display).some((m) => m.toLowerCase() === p2MegaForm.toLowerCase())) {
-        setP2MegaForm(undefined);
-      }
-    } else {
-      setP3Name(display);
-      setP3Cp(entry.cp);
-      setP3Ivs(entry.ivs);
-      setP3Fast(entry.fastMove);
-      setP3C1(entry.chargedMove1);
-      setP3C2(entry.chargedMove2);
-      setP3PlusLevel(entry.plusMoveLevel ?? 4);
-      setP3BestBuddy(Boolean(entry.isBestBuddy));
-      setP3BuiltId(entry.id);
-      if (p3MegaForm && !getAvailableMegaFormsForSpecies(display).some((m) => m.toLowerCase() === p3MegaForm.toLowerCase())) {
-        setP3MegaForm(undefined);
-      }
-    }
+    const prevMega = draftSlots[slotIdx - 1].megaFormName;
+    const keepMega =
+      prevMega &&
+      getAvailableMegaFormsForSpecies(display).some(
+        (m) => m.toLowerCase() === prevMega.toLowerCase()
+      )
+        ? prevMega
+        : undefined;
+    updateDraftSlot(slotIdx, {
+      name: display,
+      cp: entry.cp,
+      ivs: entry.ivs,
+      fastMove: entry.fastMove,
+      chargedMove1: entry.chargedMove1,
+      chargedMove2: entry.chargedMove2,
+      plusMoveLevel: entry.plusMoveLevel ?? 4,
+      isBestBuddy: Boolean(entry.isBestBuddy),
+      builtPokemonId: entry.id,
+      megaFormName: keepMega
+    });
   };
 
   const handleSaveModalSlotToBuilt = (slotIdx: 1 | 2 | 3) => {
@@ -4973,19 +4984,11 @@ export default function App() {
     const entry = teamMemberToBuiltPokemon(target, newPresetLeague);
     if (!entry) return;
     upsertBuiltPokemonEntry(entry, `modal-s${slotIdx}`);
-    if (slotIdx === 1) {
-      setP1Ivs(entry.ivs);
-      setP1Cp(entry.cp);
-      setP1BuiltId(entry.id);
-    } else if (slotIdx === 2) {
-      setP2Ivs(entry.ivs);
-      setP2Cp(entry.cp);
-      setP2BuiltId(entry.id);
-    } else {
-      setP3Ivs(entry.ivs);
-      setP3Cp(entry.cp);
-      setP3BuiltId(entry.id);
-    }
+    updateDraftSlot(slotIdx, {
+      ivs: entry.ivs,
+      cp: entry.cp,
+      builtPokemonId: entry.id
+    });
   };
 
   const handleAutoFillSlotMoves = (
@@ -4994,25 +4997,15 @@ export default function App() {
     league: LeagueType,
     customIvs?: string
   ) => {
-    const isBb = slotIdx === 1 ? p1BestBuddy : slotIdx === 2 ? p2BestBuddy : p3BestBuddy;
-    const rec = getRecommendedMovesForPokemon(rawName, league, customIvs, isBb);
+    const slot = draftSlots[slotIdx - 1];
+    const rec = getRecommendedMovesForPokemon(rawName, league, customIvs, slot.isBestBuddy);
     if (!rec) return;
-    if (slotIdx === 1) {
-      if (!p1Fast.trim()) setP1Fast(rec.fastMove);
-      if (!p1C1.trim()) setP1C1(rec.chargedMove1);
-      if (!p1C2.trim()) setP1C2(rec.chargedMove2);
-      if (!p1Cp || p1Cp <= 0) setP1Cp(rec.cp);
-    } else if (slotIdx === 2) {
-      if (!p2Fast.trim()) setP2Fast(rec.fastMove);
-      if (!p2C1.trim()) setP2C1(rec.chargedMove1);
-      if (!p2C2.trim()) setP2C2(rec.chargedMove2);
-      if (!p2Cp || p2Cp <= 0) setP2Cp(rec.cp);
-    } else {
-      if (!p3Fast.trim()) setP3Fast(rec.fastMove);
-      if (!p3C1.trim()) setP3C1(rec.chargedMove1);
-      if (!p3C2.trim()) setP3C2(rec.chargedMove2);
-      if (!p3Cp || p3Cp <= 0) setP3Cp(rec.cp);
-    }
+    const patch: Partial<DraftTeamSlot> = {};
+    if (!slot.fastMove.trim()) patch.fastMove = rec.fastMove;
+    if (!slot.chargedMove1.trim()) patch.chargedMove1 = rec.chargedMove1;
+    if (!slot.chargedMove2.trim()) patch.chargedMove2 = rec.chargedMove2;
+    if (!slot.cp || slot.cp <= 0) patch.cp = rec.cp;
+    if (Object.keys(patch).length > 0) updateDraftSlot(slotIdx, patch);
   };
 
   const handleSelectAutocompletePokemon = (slotIdx: 1 | 2 | 3, opt: PokemonAutocompleteOption) => {
@@ -5024,60 +5017,38 @@ export default function App() {
       return;
     }
 
-    const customIvs = slotIdx === 1 ? p1Ivs : slotIdx === 2 ? p2Ivs : p3Ivs;
-    const isBb = slotIdx === 1 ? p1BestBuddy : slotIdx === 2 ? p2BestBuddy : p3BestBuddy;
-    const rec = getRecommendedMovesForPokemon(opt.name, newPresetLeague, customIvs, isBb);
-    const fast = rec?.fastMove || opt.fastMove;
-    const c1 = rec?.chargedMove1 || opt.chargedMove1;
-    const c2 = rec?.chargedMove2 || opt.chargedMove2;
-    const cp = rec?.cp || opt.cp;
-
-    if (slotIdx === 1) {
-      setP1Name(opt.name);
-      setP1Fast(fast);
-      setP1C1(c1);
-      setP1C2(c2);
-      setP1Cp(cp);
-      setP1BuiltId(undefined);
-      if (p1MegaForm && !getAvailableMegaFormsForSpecies(opt.name).some((m) => m.toLowerCase() === p1MegaForm.toLowerCase())) {
-        setP1MegaForm(undefined);
-      }
-    } else if (slotIdx === 2) {
-      setP2Name(opt.name);
-      setP2Fast(fast);
-      setP2C1(c1);
-      setP2C2(c2);
-      setP2Cp(cp);
-      setP2BuiltId(undefined);
-      if (p2MegaForm && !getAvailableMegaFormsForSpecies(opt.name).some((m) => m.toLowerCase() === p2MegaForm.toLowerCase())) {
-        setP2MegaForm(undefined);
-      }
-    } else {
-      setP3Name(opt.name);
-      setP3Fast(fast);
-      setP3C1(c1);
-      setP3C2(c2);
-      setP3Cp(cp);
-      setP3BuiltId(undefined);
-      if (p3MegaForm && !getAvailableMegaFormsForSpecies(opt.name).some((m) => m.toLowerCase() === p3MegaForm.toLowerCase())) {
-        setP3MegaForm(undefined);
-      }
-    }
+    const slot = draftSlots[slotIdx - 1];
+    const rec = getRecommendedMovesForPokemon(opt.name, newPresetLeague, slot.ivs, slot.isBestBuddy);
+    const keepMega =
+      slot.megaFormName &&
+      getAvailableMegaFormsForSpecies(opt.name).some(
+        (m) => m.toLowerCase() === slot.megaFormName!.toLowerCase()
+      )
+        ? slot.megaFormName
+        : undefined;
+    updateDraftSlot(slotIdx, {
+      name: opt.name,
+      fastMove: rec?.fastMove || opt.fastMove,
+      chargedMove1: rec?.chargedMove1 || opt.chargedMove1,
+      chargedMove2: rec?.chargedMove2 || opt.chargedMove2,
+      cp: rec?.cp || opt.cp,
+      builtPokemonId: undefined,
+      megaFormName: keepMega
+    });
     setActiveAutocompleteSlot(null);
     setAutocompleteHighlightIdx(0);
   };
 
-  const slot1Suggestions = useMemo(
-    () => (activeAutocompleteSlot === 1 ? getPokemonAutocompleteSuggestions(p1Name, newPresetLeague, 18) : []),
-    [activeAutocompleteSlot, p1Name, newPresetLeague]
-  );
-  const slot2Suggestions = useMemo(
-    () => (activeAutocompleteSlot === 2 ? getPokemonAutocompleteSuggestions(p2Name, newPresetLeague, 18) : []),
-    [activeAutocompleteSlot, p2Name, newPresetLeague]
-  );
-  const slot3Suggestions = useMemo(
-    () => (activeAutocompleteSlot === 3 ? getPokemonAutocompleteSuggestions(p3Name, newPresetLeague, 18) : []),
-    [activeAutocompleteSlot, p3Name, newPresetLeague]
+  const activeSlotSuggestions = useMemo(
+    () =>
+      activeAutocompleteSlot
+        ? getPokemonAutocompleteSuggestions(
+            draftSlots[activeAutocompleteSlot - 1].name,
+            newPresetLeague,
+            18
+          )
+        : [],
+    [activeAutocompleteSlot, draftSlots, newPresetLeague]
   );
 
   const [modalRoleRecommendations, setModalRoleRecommendations] = useState<TeamRoleRecommendationsResult | null>(null);
@@ -5119,133 +5090,50 @@ export default function App() {
     setModalAutoDetectSummary(null);
     setModalRoleRecommendations(null);
     setModalMovesetRecommendations(null);
-    const s1 = preset.pokemon[0];
-    const s2 = preset.pokemon[1];
-    const s3 = preset.pokemon[2];
-    if (s1) {
-      setP1Name(s1.name);
-      setP1Cp(s1.cp);
-      setP1Ivs(s1.ivs || '');
-      setP1Fast(s1.fastMove);
-      setP1C1(s1.chargedMove1);
-      setP1C2(s1.chargedMove2);
-      setP1PlusLevel(s1.plusMoveLevel ?? 4);
-      setP1BestBuddy(Boolean(s1.isBestBuddy));
-      setP1BuiltId(s1.builtPokemonId);
-      setP1MegaForm(s1.megaFormName || undefined);
-    }
-    if (s2) {
-      setP2Name(s2.name);
-      setP2Cp(s2.cp);
-      setP2Ivs(s2.ivs || '');
-      setP2Fast(s2.fastMove);
-      setP2C1(s2.chargedMove1);
-      setP2C2(s2.chargedMove2);
-      setP2PlusLevel(s2.plusMoveLevel ?? 4);
-      setP2BestBuddy(Boolean(s2.isBestBuddy));
-      setP2BuiltId(s2.builtPokemonId);
-      setP2MegaForm(s2.megaFormName || undefined);
-    }
-    if (s3) {
-      setP3Name(s3.name);
-      setP3Cp(s3.cp);
-      setP3Ivs(s3.ivs || '');
-      setP3Fast(s3.fastMove);
-      setP3C1(s3.chargedMove1);
-      setP3C2(s3.chargedMove2);
-      setP3PlusLevel(s3.plusMoveLevel ?? 4);
-      setP3BestBuddy(Boolean(s3.isBestBuddy));
-      setP3BuiltId(s3.builtPokemonId);
-      setP3MegaForm(s3.megaFormName || undefined);
-    }
+    setDraftSlots((prev) =>
+      [0, 1, 2].map((i) =>
+        preset.pokemon[i] ? memberToDraftSlot(preset.pokemon[i]) : prev[i]
+      ) as [DraftTeamSlot, DraftTeamSlot, DraftTeamSlot]
+    );
     setModalCloneTargetLeague(preset.league);
     setIsNewPresetOpen(true);
   };
 
   const buildModalMembersArray = (): TeamMember[] => {
     const top3 = getLeagueTop3Template(newPresetLeague);
-    const resolveSlot = (
-      id: string,
-      rawName: string,
-      rawCp: number,
-      rawFast: string,
-      rawC1: string,
-      rawC2: string,
-      rawIvs: string,
-      plusMoveLevel: number,
-      isBestBuddy: boolean,
-      builtPokemonId: string | undefined,
-      megaFormName: string | undefined,
-      fallback: TeamMember
-    ): TeamMember => {
-      const finalName = rawName.trim() || fallback.name;
-      const cleanIvs = rawIvs.trim() || undefined;
-      const rec = getRecommendedMovesForPokemon(finalName, newPresetLeague, cleanIvs, isBestBuddy);
+    return draftSlots.map((slot, i) => {
+      const fallback = top3[i];
+      const finalName = slot.name.trim() || fallback.name;
+      const cleanIvs = slot.ivs.trim() || undefined;
+      const rec = getRecommendedMovesForPokemon(finalName, newPresetLeague, cleanIvs, slot.isBestBuddy);
       const validMega =
-        megaFormName && megaFormName.trim()
+        slot.megaFormName && slot.megaFormName.trim()
           ? getAvailableMegaFormsForSpecies(finalName).find(
-              (m) => m.toLowerCase() === megaFormName.trim().toLowerCase()
+              (m) => m.toLowerCase() === slot.megaFormName!.trim().toLowerCase()
             )
           : undefined;
       return {
-        id,
+        id: `p${i + 1}`,
         name: finalName,
-        cp: rawCp > 0 ? rawCp : rec?.cp || fallback.cp,
-        fastMove: rawFast.trim() || rec?.fastMove || fallback.fastMove,
-        chargedMove1: rawC1.trim() || rec?.chargedMove1 || fallback.chargedMove1,
-        chargedMove2: rawC2.trim() || rec?.chargedMove2 || fallback.chargedMove2,
+        cp: slot.cp > 0 ? slot.cp : rec?.cp || fallback.cp,
+        fastMove: slot.fastMove.trim() || rec?.fastMove || fallback.fastMove,
+        chargedMove1: slot.chargedMove1.trim() || rec?.chargedMove1 || fallback.chargedMove1,
+        chargedMove2: slot.chargedMove2.trim() || rec?.chargedMove2 || fallback.chargedMove2,
         ivs: cleanIvs,
-        plusMoveLevel: Math.max(0, Math.min(4, plusMoveLevel ?? 4)),
-        isBestBuddy: isBestBuddy || undefined,
-        builtPokemonId,
+        plusMoveLevel: Math.max(0, Math.min(4, slot.plusMoveLevel ?? 4)),
+        isBestBuddy: slot.isBestBuddy || undefined,
+        builtPokemonId: slot.builtPokemonId,
         megaFormName: validMega || undefined
       };
-    };
-    return [
-      resolveSlot('p1', p1Name, p1Cp, p1Fast, p1C1, p1C2, p1Ivs, p1PlusLevel, p1BestBuddy, p1BuiltId, p1MegaForm, top3[0]),
-      resolveSlot('p2', p2Name, p2Cp, p2Fast, p2C1, p2C2, p2Ivs, p2PlusLevel, p2BestBuddy, p2BuiltId, p2MegaForm, top3[1]),
-      resolveSlot('p3', p3Name, p3Cp, p3Fast, p3C1, p3C2, p3Ivs, p3PlusLevel, p3BestBuddy, p3BuiltId, p3MegaForm, top3[2])
-    ];
+    });
   };
 
   const applyOrderedMembersToModalForm = (ordered: TeamMember[]) => {
-    const [m1, m2, m3] = ordered;
-    if (m1) {
-      setP1Name(m1.name);
-      setP1Cp(m1.cp);
-      setP1Ivs(m1.ivs || '');
-      setP1Fast(m1.fastMove);
-      setP1C1(m1.chargedMove1);
-      setP1C2(m1.chargedMove2);
-      setP1PlusLevel(m1.plusMoveLevel ?? 4);
-      setP1BestBuddy(Boolean(m1.isBestBuddy));
-      setP1BuiltId(m1.builtPokemonId);
-      setP1MegaForm(m1.megaFormName || undefined);
-    }
-    if (m2) {
-      setP2Name(m2.name);
-      setP2Cp(m2.cp);
-      setP2Ivs(m2.ivs || '');
-      setP2Fast(m2.fastMove);
-      setP2C1(m2.chargedMove1);
-      setP2C2(m2.chargedMove2);
-      setP2PlusLevel(m2.plusMoveLevel ?? 4);
-      setP2BestBuddy(Boolean(m2.isBestBuddy));
-      setP2BuiltId(m2.builtPokemonId);
-      setP2MegaForm(m2.megaFormName || undefined);
-    }
-    if (m3) {
-      setP3Name(m3.name);
-      setP3Cp(m3.cp);
-      setP3Ivs(m3.ivs || '');
-      setP3Fast(m3.fastMove);
-      setP3C1(m3.chargedMove1);
-      setP3C2(m3.chargedMove2);
-      setP3PlusLevel(m3.plusMoveLevel ?? 4);
-      setP3BestBuddy(Boolean(m3.isBestBuddy));
-      setP3BuiltId(m3.builtPokemonId);
-      setP3MegaForm(m3.megaFormName || undefined);
-    }
+    setDraftSlots((prev) =>
+      [0, 1, 2].map((i) =>
+        ordered[i] ? memberToDraftSlot(ordered[i]) : prev[i]
+      ) as [DraftTeamSlot, DraftTeamSlot, DraftTeamSlot]
+    );
   };
 
   const modalLiveEvaluation = useMemo(() => {
@@ -5288,9 +5176,7 @@ export default function App() {
   }, [
     siteView,
     isNewPresetOpen,
-    p1Name, p1Cp, p1Ivs, p1Fast, p1C1, p1C2, p1PlusLevel, p1BestBuddy, p1MegaForm,
-    p2Name, p2Cp, p2Ivs, p2Fast, p2C1, p2C2, p2PlusLevel, p2BestBuddy, p2MegaForm,
-    p3Name, p3Cp, p3Ivs, p3Fast, p3C1, p3C2, p3PlusLevel, p3BestBuddy, p3MegaForm,
+    draftSlots,
     newPresetLeague,
     manualArchetypeOverride,
     battleLogs,
@@ -6641,11 +6527,19 @@ export default function App() {
     deletedTeamIds,
     builtPokemonRoster,
     deletedBuiltPokemonIds,
+    show6Rosters6,
+    show6OpponentRosters6,
     appThemeId,
     showThemeWatermark,
+    appCombatMode,
     currentUserElo,
     gblLogWeightCapPct,
     coachSearchDepthPref,
+    show6UsageWeightPct,
+    limitedStdBlendPctGbl,
+    limitedStdDecayGbl,
+    gblRecencyDecay,
+    show6RecencyDecay,
     gblSelectedPresetId,
     show6SelectedPreset3Id,
     latestGblOrderIdsRef,
@@ -6653,6 +6547,7 @@ export default function App() {
     setWebScreenName,
     setWebSessionToken,
     setWebUnlockKey,
+    setWebMembershipTier,
     setVaultSyncHasPassword,
     setVaultSyncPasswordInput,
     setLastCloudSyncStatus,
@@ -6665,6 +6560,8 @@ export default function App() {
     setDeletedTeamIds,
     setBuiltPokemonRoster,
     setDeletedBuiltPokemonIds,
+    setShow6Rosters6,
+    setShow6OpponentRosters6,
     setGblSelectedPresetId,
     setShow6SelectedPreset3Id,
     setCurrentUserElo,
@@ -6672,6 +6569,12 @@ export default function App() {
     setGblRankRampAnchor,
     setGblLogWeightCapPct,
     setCoachSearchDepthPref,
+    setAppCombatModeState,
+    setShow6UsageWeightPctState,
+    setLimitedStdBlendPctGbl,
+    setLimitedStdDecayGbl,
+    setGblRecencyDecay,
+    setShow6RecencyDecay,
     setAntiMetaResult,
     setAntiMetaResultsList,
     setMetaFusionRevision,
@@ -7017,20 +6920,64 @@ export default function App() {
         currentUserElo={currentUserElo}
         onChangeCurrentUserElo={handleUpdateCurrentUserElo}
         onCopyDeltaBundle={() => {
+          const allLogs = [
+            ...gblBattleLogs.map((l) => ({ ...l, combatMode: 'gbl' as const })),
+            ...show6BattleLogs.map((l) => ({ ...l, combatMode: 'show6' as const }))
+          ].sort((a, b) => (b.timestampMs || 0) - (a.timestampMs || 0));
+          const allTeams = [
+            ...gblPresets.map((t) => ({ ...t, combatMode: 'gbl' as const })),
+            ...show6Presets3.map((t) => ({ ...t, combatMode: 'show6' as const }))
+          ];
+          const show6Rosters: SyncShow6RosterRecord[] = [
+            ...show6Rosters6.map((r) => ({
+              rosterKey: `MY_${r.id}`,
+              side: 'my' as const,
+              id: r.id,
+              name: r.name,
+              league: r.league,
+              pokemon: (r.pokemon || []).map((m) => m.name),
+              slots: r.pokemon,
+              updatedAt: Number(r.updatedAt) || Date.now(),
+              notes: r.notes
+            })),
+            ...show6OpponentRosters6.map((r) => ({
+              rosterKey: `OPP_${r.id}`,
+              side: 'opp' as const,
+              id: r.id,
+              name: r.name,
+              league: r.league,
+              pokemon: (r.pokemon || []).map((m) => m.name),
+              slots: r.pokemon,
+              updatedAt: Number(r.updatedAt) || Date.now(),
+              notes: r.notes
+            }))
+          ];
+          let delRosterKeys: string[] = [];
+          try {
+            const raw = JSON.parse(localStorage.getItem('gbl_deleted_show6_roster_keys_v1') || '[]');
+            if (Array.isArray(raw)) delRosterKeys = raw;
+          } catch {}
+          const now = Date.now();
           const bundle = JSON.stringify(
             {
-              schemaVersion: 2,
-              exportedAt: Date.now(),
+              schemaVersion: 3,
+              updatedAt: now,
+              exportedAt: now,
               deviceId,
-              teamPresets: presets,
-              battleLogs,
-              deletedLogIds
+              teamPresets: allTeams,
+              battleLogs: allLogs,
+              deletedLogIds,
+              deletedTeamIds,
+              builtPokemon: builtPokemonRoster,
+              deletedBuiltPokemonIds,
+              show6Rosters,
+              deletedShow6RosterKeys: delRosterKeys
             },
             null,
             2
           );
           navigator.clipboard.writeText(bundle);
-          setLastCloudSyncStatus('Delta Sync Bundle copied to clipboard!');
+          setLastCloudSyncStatus('Delta Sync v3 Bundle copied to clipboard!');
         }}
         onOpenImportBundleModal={() => {
           setImportBundleText('');
@@ -11234,1151 +11181,45 @@ export default function App() {
                       );
                     })()}
 
-                    {/* Slot 1 */}
-                    <div className="p-3 bg-slate-950/70 border border-slate-800 rounded-xl space-y-2">
-                      <div className="flex items-center justify-between flex-wrap gap-1">
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-xs font-bold text-sky-400">
-                            Slot 1 ({modalLiveEvaluation.archetype === 'ABB' ? 'Lead A' : modalLiveEvaluation.archetype === 'DUO' ? 'Core 1 Lead' : 'Lead'}, IVs &amp; Moveset)
-                          </span>
-                          <span
-                            className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border ${
-                              getSingleSlotBrTierInfo(modalLiveEvaluation.leadAggBr, tierThresholds).colorClass
-                            }`}
-                          >
-                            Lead BR: {modalLiveEvaluation.leadAggBr}
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const rec = getRecommendedMovesForPokemon(p1Name, newPresetLeague, p1Ivs);
-                            if (rec) {
-                              setP1Name(rec.name);
-                              setP1Fast(rec.fastMove);
-                              setP1C1(rec.chargedMove1);
-                              setP1C2(rec.chargedMove2);
-                              setP1Cp(rec.cp);
-                            }
-                          }}
-                          className="text-[10px] text-sky-400 hover:text-sky-300 font-semibold"
-                        >
-                          Auto-Fill PvPoke Moves
-                        </button>
-                      </div>
-                      <div className="grid grid-cols-4 gap-2">
-                        <div className="col-span-2 relative">
-                          <input
-                            type="text"
-                            value={p1Name}
-                            onFocus={() => {
-                              setActiveAutocompleteSlot(1);
-                              setAutocompleteHighlightIdx(0);
-                            }}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              setP1Name(val);
-                              setActiveAutocompleteSlot(1);
-                              setAutocompleteHighlightIdx(0);
-                              const rec = getRecommendedMovesForPokemon(val, newPresetLeague, p1Ivs);
-                              if (rec) {
-                                if (!p1Fast.trim()) setP1Fast(rec.fastMove);
-                                if (!p1C1.trim()) setP1C1(rec.chargedMove1);
-                                if (!p1C2.trim()) setP1C2(rec.chargedMove2);
-                                if (!p1Cp || p1Cp <= 0) setP1Cp(rec.cp);
-                              }
-                            }}
-                            onKeyDown={(e) => {
-                              if (activeAutocompleteSlot !== 1 || slot1Suggestions.length === 0) return;
-                              if (e.key === 'ArrowDown') {
-                                e.preventDefault();
-                                setAutocompleteHighlightIdx((prev) => (prev + 1) % slot1Suggestions.length);
-                              } else if (e.key === 'ArrowUp') {
-                                e.preventDefault();
-                                setAutocompleteHighlightIdx((prev) => (prev - 1 + slot1Suggestions.length) % slot1Suggestions.length);
-                              } else if (e.key === 'Enter') {
-                                const chosen = slot1Suggestions[autocompleteHighlightIdx] || slot1Suggestions[0];
-                                if (chosen) {
-                                  e.preventDefault();
-                                  handleSelectAutocompletePokemon(1, chosen);
-                                }
-                              } else if (e.key === 'Escape') {
-                                setActiveAutocompleteSlot(null);
-                              }
-                            }}
-                            onBlur={() => {
-                              setTimeout(() => {
-                                setActiveAutocompleteSlot((prev) => (prev === 1 ? null : prev));
-                              }, 180);
-                              handleAutoFillSlotMoves(1, p1Name, newPresetLeague, p1Ivs);
-                            }}
-                            placeholder="Type Pokémon (e.g. Giratina, Ninetales)"
-                            autoComplete="off"
-                            className="w-full bg-slate-900 border border-slate-700 focus:border-sky-400 focus:outline-none rounded-lg px-2.5 py-1.5 text-xs text-white"
-                            required
-                          />
-                          {activeAutocompleteSlot === 1 && slot1Suggestions.length > 0 && (
-                            <div className="absolute left-0 right-0 top-full mt-1 z-50 max-h-56 overflow-y-auto rounded-xl bg-slate-900 border border-sky-500/50 shadow-2xl divide-y divide-slate-800/80">
-                              {slot1Suggestions.map((opt, idx) => (
-                                <button
-                                  key={opt.name}
-                                  type="button"
-                                  onMouseDown={(e) => {
-                                    e.preventDefault();
-                                    handleSelectAutocompletePokemon(1, opt);
-                                  }}
-                                  className={`w-full px-2.5 py-1.5 text-left flex items-center justify-between gap-2 transition ${
-                                    idx === autocompleteHighlightIdx
-                                      ? 'bg-sky-500/25 text-white'
-                                      : 'hover:bg-slate-800/90 text-slate-200'
-                                  }`}
-                                >
-                                  <div className="flex items-center gap-2 min-w-0">
-                                    <PokemonSprite name={opt.name} isShadow={opt.isShadow} size={26} />
-                                    <div className="min-w-0">
-                                      <div className="flex items-center gap-1.5 flex-wrap">
-                                        <span className="font-bold text-xs text-white truncate">{opt.name}</span>
-                                        <span
-                                          className={`text-[9px] font-bold px-1.5 py-0.2 rounded border uppercase ${
-                                            opt.isShadow
-                                              ? 'bg-purple-500/25 text-purple-200 border-purple-400/50'
-                                              : opt.isAlternateForm
-                                              ? 'bg-amber-500/20 text-amber-200 border-amber-400/40'
-                                              : 'bg-slate-800 text-slate-300 border-slate-700'
-                                          }`}
-                                        >
-                                          {opt.formBadge}
-                                        </span>
-                                      </div>
-                                      <div className="text-[10px] text-slate-400 truncate">
-                                        {opt.fastMove} • {opt.chargedMove1} / {opt.chargedMove2}
-                                        {resolveMegaPlusMove(opt.name, newPresetLeague) ? ` [+ ${resolveMegaPlusMove(opt.name, newPresetLeague)}]` : ''}
-                                      </div>
-                                    </div>
-                                  </div>
-                                  <span className="text-[10px] font-mono font-bold text-sky-400 shrink-0">
-                                    CP {opt.cp}
-                                  </span>
-                                </button>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                        <input
-                          type="number"
-                          value={p1Cp || ''}
-                          onChange={(e) => setP1Cp(parseInt(e.target.value) || 0)}
-                          placeholder="CP (Auto)"
-                          className="col-span-2 bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white"
-                        />
-                      </div>
-                      <IvTripletInput
-                        compact
-                        speciesName={p1Name}
+                    {([1, 2, 3] as const).map((slotIdx) => (
+                      <TeamEditorSlotCard
+                        key={`editor-slot-${slotIdx}`}
+                        slotIdx={slotIdx}
+                        slot={draftSlots[slotIdx - 1]}
                         league={newPresetLeague}
-                        ivs={p1Ivs}
-                        isBestBuddy={p1BestBuddy}
-                        showBestBuddyToggle
-                        showPresets
-                        matchingBuilt={findMatchingBuiltPokemon(builtPokemonRoster, p1Name, newPresetLeague)}
-                        onPickBuilt={(entry) => applyBuiltSpecimenToModalSlot(1, entry)}
-                        savedHighlight={builtSaveFlashSlot === 'modal-s1'}
-                        onSaveToBuilt={() => handleSaveModalSlotToBuilt(1)}
-                        onChange={(next) => {
-                          setP1Ivs(next.ivs);
-                          setP1Cp(next.cp);
-                          setP1BestBuddy(next.isBestBuddy);
-                          setP1BuiltId(undefined);
-                        }}
+                        archetype={modalLiveEvaluation.archetype}
+                        slotBr={
+                          slotIdx === 1
+                            ? modalLiveEvaluation.leadAggBr
+                            : slotIdx === 2
+                            ? modalLiveEvaluation.safeSwapBr
+                            : modalLiveEvaluation.closerSwapBr
+                        }
+                        tierThresholds={tierThresholds}
+                        activeAutocompleteSlot={activeAutocompleteSlot}
+                        suggestions={activeAutocompleteSlot === slotIdx ? activeSlotSuggestions : []}
+                        autocompleteHighlightIdx={autocompleteHighlightIdx}
+                        builtPokemonRoster={builtPokemonRoster}
+                        builtSaveFlashSlot={builtSaveFlashSlot}
+                        modalRoleRecommendations={modalRoleRecommendations}
+                        modalMovesetRecommendations={modalMovesetRecommendations}
+                        onUpdateSlot={(patch, clearOtherMegas) =>
+                          updateDraftSlot(slotIdx, patch, Boolean(clearOtherMegas))
+                        }
+                        onSetActiveAutocompleteSlot={setActiveAutocompleteSlot}
+                        onSetAutocompleteHighlightIdx={setAutocompleteHighlightIdx}
+                        onAutoFillBlur={(name, ivs) =>
+                          handleAutoFillSlotMoves(slotIdx, name, newPresetLeague, ivs)
+                        }
+                        onSelectAutocompletePokemon={(opt) =>
+                          handleSelectAutocompletePokemon(slotIdx, opt)
+                        }
+                        onPickBuiltSpecimen={(entry) => applyBuiltSpecimenToModalSlot(slotIdx, entry)}
+                        onSaveToBuilt={() => handleSaveModalSlotToBuilt(slotIdx)}
+                        onApplyRoleUpgradeChip={(sug) => handleApplyRoleUpgradeChip(slotIdx, sug)}
+                        onApplyMovesetUpgradeChip={handleApplyMovesetUpgradeChip}
                       />
-                      <div className="grid grid-cols-3 gap-2">
-                        <MoveAutocompleteInput
-                          kind="fast"
-                          speciesName={p1Name}
-                          league={newPresetLeague}
-                          value={p1Fast}
-                          onChange={setP1Fast}
-                          placeholder="Fast Move (Auto)"
-                          ariaLabel="Slot 1 Fast Move"
-                          className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white focus:border-sky-400 focus:outline-none"
-                        />
-                        <MoveAutocompleteInput
-                          kind="charged"
-                          speciesName={p1Name}
-                          league={newPresetLeague}
-                          value={p1C1}
-                          onChange={setP1C1}
-                          placeholder="Charged 1 (Auto)"
-                          ariaLabel="Slot 1 Charged Move 1"
-                          className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white focus:border-sky-400 focus:outline-none"
-                        />
-                        <MoveAutocompleteInput
-                          kind="charged"
-                          align="right"
-                          speciesName={p1Name}
-                          league={newPresetLeague}
-                          value={p1C2}
-                          onChange={setP1C2}
-                          placeholder="Charged 2 (Auto)"
-                          ariaLabel="Slot 1 Charged Move 2"
-                          className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white focus:border-sky-400 focus:outline-none"
-                        />
-                      </div>
-                      {(() => {
-                        const availMegas = getAvailableMegaFormsForSpecies(p1Name);
-                        if (availMegas.length === 0) return null;
-                        const activeMega = availMegas.find(
-                          (mf) => mf.toLowerCase() === (p1MegaForm || '').toLowerCase()
-                        );
-                        const estMegaCp = activeMega
-                          ? computeMegaFormCpFromBaseSlot(
-                              { name: p1Name, cp: p1Cp, ivs: p1Ivs, isBestBuddy: p1BestBuddy },
-                              activeMega,
-                              newPresetLeague
-                            )
-                          : null;
-                        const handlePickMega = (mf?: string) => {
-                          setP1MegaForm(mf);
-                          if (mf) {
-                            setP2MegaForm(undefined);
-                            setP3MegaForm(undefined);
-                          }
-                          if (isMegaOrPrimalSpecies(p1Name)) {
-                            const baseOnly = stripMegaOrPrimalToBaseName(p1Name);
-                            setP1Name(baseOnly);
-                            const baseRec = getRecommendedMovesForPokemon(baseOnly, newPresetLeague, p1Ivs, p1BestBuddy);
-                            if (baseRec?.cp) setP1Cp(baseRec.cp);
-                          }
-                        };
-                        return (
-                          <div className="px-2.5 py-1.5 rounded-lg bg-fuchsia-950/40 border border-fuchsia-500/40 space-y-1.5">
-                            <div className="flex items-center justify-between gap-2 flex-wrap text-[10.5px] font-mono font-bold">
-                              <span className={activeMega ? 'text-fuchsia-200' : 'text-purple-200'}>
-                                {activeMega
-                                  ? `${activeMega}${estMegaCp ? ` (CP ${estMegaCp} in Mega Pools)` : ''}`
-                                  : 'Mega / Primal in Mega Leagues: Off'}
-                              </span>
-                            </div>
-                            <div className="flex flex-wrap gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => handlePickMega(undefined)}
-                                className={`py-1 px-2 rounded text-[10px] font-mono font-bold border transition ${
-                                  !activeMega
-                                    ? 'bg-slate-700 border-slate-400 text-white'
-                                    : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-slate-200'
-                                }`}
-                              >
-                                Off
-                              </button>
-                              {availMegas.map((mf) => {
-                                const isSel = activeMega?.toLowerCase() === mf.toLowerCase();
-                                const shortLbl = formatShortMegaVariantChipLabel(mf);
-                                const chipText = shortLbl === 'Mega' ? 'Mega Evo' : shortLbl;
-                                return (
-                                  <button
-                                    key={`p1-mega-${mf}`}
-                                    type="button"
-                                    onClick={() => handlePickMega(mf)}
-                                    className={`py-1 px-2 rounded text-[10px] font-mono font-bold border transition ${
-                                      isSel
-                                        ? 'bg-fuchsia-700 border-fuchsia-300 text-white shadow'
-                                        : 'bg-slate-900 border-slate-700 text-slate-300 hover:text-white'
-                                    }`}
-                                  >
-                                    <MegaMetaText text={chipText} iconHeightPx={9.5} />
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        );
-                      })()}
-                      {resolveMegaPlusMove(p1MegaForm || p1Name, newPresetLeague) && (
-                        <div className="px-2.5 py-1.5 rounded-lg bg-purple-950/60 border border-purple-500/50 space-y-1.5">
-                          <div className="flex items-center justify-between gap-2 flex-wrap text-[10.5px] font-mono font-bold">
-                            <span className={p1PlusLevel <= 0 ? 'text-slate-400' : 'text-purple-200'}>
-                              🔥 +3rd Move: {resolveMegaPlusMove(p1MegaForm || p1Name, newPresetLeague)} •{' '}
-                              {p1PlusLevel <= 0
-                                ? 'Off (Not Unlocked)'
-                                : `Lv${p1PlusLevel} (${(1.0 + (p1PlusLevel - 1) * 0.1).toFixed(1)}x Power)`}
-                            </span>
-                            <span className="text-[9.5px] text-amber-300/90">Opp Assumed = Lv4 (1.3x)</span>
-                          </div>
-                          <div className="grid grid-cols-5 gap-1">
-                            {[
-                              { lv: 0, label: 'Off' },
-                              { lv: 1, label: 'Lv1 (1.0x)' },
-                              { lv: 2, label: 'Lv2 (1.1x)' },
-                              { lv: 3, label: 'Lv3 (1.2x)' },
-                              { lv: 4, label: 'Lv4 (1.3x)' }
-                            ].map((opt) => {
-                              const active = p1PlusLevel === opt.lv;
-                              return (
-                                <button
-                                  key={`p1-plus-${opt.lv}`}
-                                  type="button"
-                                  onClick={() => setP1PlusLevel(opt.lv)}
-                                  className={`py-1 px-1 rounded text-[9.5px] font-mono font-bold border transition ${
-                                    active
-                                      ? opt.lv === 0
-                                        ? 'bg-rose-600/80 border-rose-400 text-white'
-                                        : 'bg-purple-600 border-purple-300 text-white shadow'
-                                      : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-slate-200'
-                                  }`}
-                                >
-                                  {opt.label}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      )}
-
-                      {modalRoleRecommendations && (
-                        <div className="pt-1.5 border-t border-slate-800/80 space-y-1.5">
-                          <div className="flex items-center justify-between text-[10px] font-bold text-emerald-300">
-                            <span>✨ Top 5 Recommended Lead Upgrades (Top-200 Meta • One-Tap Replace):</span>
-                            <span className="text-slate-400 font-mono">Current Lead BR: {modalRoleRecommendations.currentLeadBr}</span>
-                          </div>
-                          {modalRoleRecommendations.slot1LeadUpgrades.length === 0 ? (
-                            <div className="text-[10.5px] text-emerald-400 font-semibold">
-                              ✅ Optimal Lead — No higher-scoring Top-200 upgrade found!
-                            </div>
-                          ) : (
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                              {modalRoleRecommendations.slot1LeadUpgrades.map((sug, idx) => (
-                                <button
-                                  key={sug.candidate.name}
-                                  type="button"
-                                  onClick={() => handleApplyRoleUpgradeChip(1, sug)}
-                                  className="px-2 py-1.5 rounded-lg bg-emerald-950/70 hover:bg-emerald-900/80 border border-emerald-500/50 text-left transition flex flex-col justify-between gap-0.5"
-                                  title={`${sug.summaryBadge} • Moves: ${sug.candidate.fastMove} + ${sug.candidate.chargedMove1}/${sug.candidate.chargedMove2}${resolveMegaPlusMove(sug.candidate.name, newPresetLeague) ? ` + ${resolveMegaPlusMove(sug.candidate.name, newPresetLeague)} [Mega4]` : ''}`}
-                                >
-                                  <div className="flex items-center justify-between gap-1">
-                                    <span className="text-[11px] font-extrabold text-emerald-200 truncate">
-                                      #{idx + 1} {sug.candidate.name}
-                                    </span>
-                                    <span className="text-[9.5px] font-mono font-bold text-emerald-300 shrink-0">
-                                      {sug.deltaMachBr >= 0 ? `+${sug.deltaMachBr}` : sug.deltaMachBr} Core BR
-                                    </span>
-                                  </div>
-                                  <div className="text-[9.5px] font-mono text-emerald-300/90 truncate">
-                                    {sug.candidate.fastMove} + {sug.candidate.chargedMove1}/{sug.candidate.chargedMove2}
-                                    {resolveMegaPlusMove(sug.candidate.name, newPresetLeague) ? ` + ${resolveMegaPlusMove(sug.candidate.name, newPresetLeague)} [Mega4]` : ''}
-                                  </div>
-                                  <div className="text-[9.5px] font-mono text-slate-300 truncate">
-                                    Lead BR {sug.newRoleBr} ({sug.deltaRoleBr >= 0 ? `+${sug.deltaRoleBr}` : sug.deltaRoleBr}) • Core {sug.newMachineAggBr} [{sug.newArchetype}]
-                                  </div>
-                                </button>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      )}
-                      {modalMovesetRecommendations && (
-                        <div className="pt-1.5 border-t border-slate-800/80 space-y-1.5">
-                          <div className="flex items-center justify-between text-[10px] font-bold text-indigo-300">
-                            <span>🎯 Best 3 Alternate Movesets for {p1Name || 'Slot 1'} (Team Rating &amp; Lead Positional BR):</span>
-                            <span className="text-slate-400 font-mono">Current Lead BR: {modalMovesetRecommendations.baselineEval.leadAggBr}</span>
-                          </div>
-                          {modalMovesetRecommendations.slot1MovesetUpgrades.length === 0 ? (
-                            <div className="text-[10.5px] text-indigo-300 font-semibold">
-                              No alternate move combinations found for this Pokémon.
-                            </div>
-                          ) : (
-                            <div className="grid grid-cols-1 gap-1.5">
-                              {modalMovesetRecommendations.slot1MovesetUpgrades.map((sug, idx) => (
-                                <button
-                                  key={`s1-move-${idx}-${sug.proposedFastMove}-${sug.proposedChargedMove1}-${sug.proposedChargedMove2}`}
-                                  type="button"
-                                  onClick={() => handleApplyMovesetUpgradeChip(sug)}
-                                  className="px-2 py-1.5 rounded-lg bg-indigo-950/70 hover:bg-indigo-900/80 border border-indigo-500/50 text-left transition flex flex-col justify-between gap-0.5"
-                                  title={sug.summaryBadge}
-                                >
-                                  <div className="flex items-center justify-between gap-1">
-                                    <span className="text-[11px] font-extrabold text-indigo-200 truncate">
-                                      #{idx + 1} {sug.proposedFastMove} + {sug.proposedChargedMove1} / {sug.proposedChargedMove2}
-                                      {resolveMegaPlusMove(sug.pokemonName, newPresetLeague) ? ` + ${resolveMegaPlusMove(sug.pokemonName, newPresetLeague)} [Mega4]` : ''}
-                                    </span>
-                                    <span className="text-[9.5px] font-mono font-bold text-emerald-300 shrink-0">
-                                      Team Core {sug.newMachineBr} ({sug.deltaMachineBr >= 0 ? `+${sug.deltaMachineBr}` : sug.deltaMachineBr})
-                                    </span>
-                                  </div>
-                                  <div className="text-[9.5px] font-mono text-slate-300 truncate">
-                                    Positional Lead BR: {sug.newRoleBr} ({sug.deltaRoleBr >= 0 ? `+${sug.deltaRoleBr}` : sug.deltaRoleBr}) • Team Lead Agg: {sug.newLeadAggBr} ({sug.deltaLeadAggBr >= 0 ? `+${sug.deltaLeadAggBr}` : sug.deltaLeadAggBr})
-                                  </div>
-                                </button>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Slot 2 */}
-                    <div className="p-3 bg-slate-950/70 border border-slate-800 rounded-xl space-y-2">
-                      <div className="flex items-center justify-between flex-wrap gap-1">
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-xs font-bold text-purple-400">
-                            Slot 2 ({modalLiveEvaluation.archetype === 'ABB' ? 'Bait Swap B1' : modalLiveEvaluation.archetype === 'DUO' ? 'Pivot Safe Swap' : 'Safe Swap'}, IVs &amp; Moveset)
-                          </span>
-                          <span
-                            className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border ${
-                              getSingleSlotBrTierInfo(modalLiveEvaluation.safeSwapBr, tierThresholds).colorClass
-                            }`}
-                          >
-                            Swap BR: {modalLiveEvaluation.safeSwapBr}
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const rec = getRecommendedMovesForPokemon(p2Name, newPresetLeague, p2Ivs);
-                            if (rec) {
-                              setP2Name(rec.name);
-                              setP2Fast(rec.fastMove);
-                              setP2C1(rec.chargedMove1);
-                              setP2C2(rec.chargedMove2);
-                              setP2Cp(rec.cp);
-                            }
-                          }}
-                          className="text-[10px] text-purple-400 hover:text-purple-300 font-semibold"
-                        >
-                          Auto-Fill PvPoke Moves
-                        </button>
-                      </div>
-                      <div className="grid grid-cols-4 gap-2">
-                        <div className="col-span-2 relative">
-                          <input
-                            type="text"
-                            value={p2Name}
-                            onFocus={() => {
-                              setActiveAutocompleteSlot(2);
-                              setAutocompleteHighlightIdx(0);
-                            }}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              setP2Name(val);
-                              setActiveAutocompleteSlot(2);
-                              setAutocompleteHighlightIdx(0);
-                              const rec = getRecommendedMovesForPokemon(val, newPresetLeague, p2Ivs);
-                              if (rec) {
-                                if (!p2Fast.trim()) setP2Fast(rec.fastMove);
-                                if (!p2C1.trim()) setP2C1(rec.chargedMove1);
-                                if (!p2C2.trim()) setP2C2(rec.chargedMove2);
-                                if (!p2Cp || p2Cp <= 0) setP2Cp(rec.cp);
-                              }
-                            }}
-                            onKeyDown={(e) => {
-                              if (activeAutocompleteSlot !== 2 || slot2Suggestions.length === 0) return;
-                              if (e.key === 'ArrowDown') {
-                                e.preventDefault();
-                                setAutocompleteHighlightIdx((prev) => (prev + 1) % slot2Suggestions.length);
-                              } else if (e.key === 'ArrowUp') {
-                                e.preventDefault();
-                                setAutocompleteHighlightIdx((prev) => (prev - 1 + slot2Suggestions.length) % slot2Suggestions.length);
-                              } else if (e.key === 'Enter') {
-                                const chosen = slot2Suggestions[autocompleteHighlightIdx] || slot2Suggestions[0];
-                                if (chosen) {
-                                  e.preventDefault();
-                                  handleSelectAutocompletePokemon(2, chosen);
-                                }
-                              } else if (e.key === 'Escape') {
-                                setActiveAutocompleteSlot(null);
-                              }
-                            }}
-                            onBlur={() => {
-                              setTimeout(() => {
-                                setActiveAutocompleteSlot((prev) => (prev === 2 ? null : prev));
-                              }, 180);
-                              handleAutoFillSlotMoves(2, p2Name, newPresetLeague, p2Ivs);
-                            }}
-                            placeholder="Type Pokémon (e.g. Feraligatr, Marowak)"
-                            autoComplete="off"
-                            className="w-full bg-slate-900 border border-slate-700 focus:border-purple-400 focus:outline-none rounded-lg px-2.5 py-1.5 text-xs text-white"
-                            required
-                          />
-                          {activeAutocompleteSlot === 2 && slot2Suggestions.length > 0 && (
-                            <div className="absolute left-0 right-0 top-full mt-1 z-50 max-h-56 overflow-y-auto rounded-xl bg-slate-900 border border-purple-500/50 shadow-2xl divide-y divide-slate-800/80">
-                              {slot2Suggestions.map((opt, idx) => (
-                                <button
-                                  key={opt.name}
-                                  type="button"
-                                  onMouseDown={(e) => {
-                                    e.preventDefault();
-                                    handleSelectAutocompletePokemon(2, opt);
-                                  }}
-                                  className={`w-full px-2.5 py-1.5 text-left flex items-center justify-between gap-2 transition ${
-                                    idx === autocompleteHighlightIdx
-                                      ? 'bg-purple-500/25 text-white'
-                                      : 'hover:bg-slate-800/90 text-slate-200'
-                                  }`}
-                                >
-                                  <div className="flex items-center gap-2 min-w-0">
-                                    <PokemonSprite name={opt.name} isShadow={opt.isShadow} size={26} />
-                                    <div className="min-w-0">
-                                      <div className="flex items-center gap-1.5 flex-wrap">
-                                        <span className="font-bold text-xs text-white truncate">{opt.name}</span>
-                                        <span
-                                          className={`text-[9px] font-bold px-1.5 py-0.2 rounded border uppercase ${
-                                            opt.isShadow
-                                              ? 'bg-purple-500/25 text-purple-200 border-purple-400/50'
-                                              : opt.isAlternateForm
-                                              ? 'bg-amber-500/20 text-amber-200 border-amber-400/40'
-                                              : 'bg-slate-800 text-slate-300 border-slate-700'
-                                          }`}
-                                        >
-                                          {opt.formBadge}
-                                        </span>
-                                      </div>
-                                      <div className="text-[10px] text-slate-400 truncate">
-                                        {opt.fastMove} • {opt.chargedMove1} / {opt.chargedMove2}
-                                        {resolveMegaPlusMove(opt.name, newPresetLeague) ? ` [+ ${resolveMegaPlusMove(opt.name, newPresetLeague)}]` : ''}
-                                      </div>
-                                    </div>
-                                  </div>
-                                  <span className="text-[10px] font-mono font-bold text-purple-300 shrink-0">
-                                    CP {opt.cp}
-                                  </span>
-                                </button>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                        <input
-                          type="number"
-                          value={p2Cp || ''}
-                          onChange={(e) => setP2Cp(parseInt(e.target.value) || 0)}
-                          placeholder="CP (Auto)"
-                          className="col-span-2 bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white"
-                        />
-                      </div>
-                      <IvTripletInput
-                        compact
-                        speciesName={p2Name}
-                        league={newPresetLeague}
-                        ivs={p2Ivs}
-                        isBestBuddy={p2BestBuddy}
-                        showBestBuddyToggle
-                        showPresets
-                        matchingBuilt={findMatchingBuiltPokemon(builtPokemonRoster, p2Name, newPresetLeague)}
-                        onPickBuilt={(entry) => applyBuiltSpecimenToModalSlot(2, entry)}
-                        savedHighlight={builtSaveFlashSlot === 'modal-s2'}
-                        onSaveToBuilt={() => handleSaveModalSlotToBuilt(2)}
-                        onChange={(next) => {
-                          setP2Ivs(next.ivs);
-                          setP2Cp(next.cp);
-                          setP2BestBuddy(next.isBestBuddy);
-                          setP2BuiltId(undefined);
-                        }}
-                      />
-                      <div className="grid grid-cols-3 gap-2">
-                        <MoveAutocompleteInput
-                          kind="fast"
-                          speciesName={p2Name}
-                          league={newPresetLeague}
-                          value={p2Fast}
-                          onChange={setP2Fast}
-                          placeholder="Fast Move (Auto)"
-                          ariaLabel="Slot 2 Fast Move"
-                          className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white focus:border-sky-400 focus:outline-none"
-                        />
-                        <MoveAutocompleteInput
-                          kind="charged"
-                          speciesName={p2Name}
-                          league={newPresetLeague}
-                          value={p2C1}
-                          onChange={setP2C1}
-                          placeholder="Charged 1 (Auto)"
-                          ariaLabel="Slot 2 Charged Move 1"
-                          className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white focus:border-sky-400 focus:outline-none"
-                        />
-                        <MoveAutocompleteInput
-                          kind="charged"
-                          align="right"
-                          speciesName={p2Name}
-                          league={newPresetLeague}
-                          value={p2C2}
-                          onChange={setP2C2}
-                          placeholder="Charged 2 (Auto)"
-                          ariaLabel="Slot 2 Charged Move 2"
-                          className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white focus:border-sky-400 focus:outline-none"
-                        />
-                      </div>
-                      {(() => {
-                        const availMegas = getAvailableMegaFormsForSpecies(p2Name);
-                        if (availMegas.length === 0) return null;
-                        const activeMega = availMegas.find(
-                          (mf) => mf.toLowerCase() === (p2MegaForm || '').toLowerCase()
-                        );
-                        const estMegaCp = activeMega
-                          ? computeMegaFormCpFromBaseSlot(
-                              { name: p2Name, cp: p2Cp, ivs: p2Ivs, isBestBuddy: p2BestBuddy },
-                              activeMega,
-                              newPresetLeague
-                            )
-                          : null;
-                        const handlePickMega = (mf?: string) => {
-                          setP2MegaForm(mf);
-                          if (mf) {
-                            setP1MegaForm(undefined);
-                            setP3MegaForm(undefined);
-                          }
-                          if (isMegaOrPrimalSpecies(p2Name)) {
-                            const baseOnly = stripMegaOrPrimalToBaseName(p2Name);
-                            setP2Name(baseOnly);
-                            const baseRec = getRecommendedMovesForPokemon(baseOnly, newPresetLeague, p2Ivs, p2BestBuddy);
-                            if (baseRec?.cp) setP2Cp(baseRec.cp);
-                          }
-                        };
-                        return (
-                          <div className="px-2.5 py-1.5 rounded-lg bg-fuchsia-950/40 border border-fuchsia-500/40 space-y-1.5">
-                            <div className="flex items-center justify-between gap-2 flex-wrap text-[10.5px] font-mono font-bold">
-                              <span className={activeMega ? 'text-fuchsia-200' : 'text-purple-200'}>
-                                {activeMega
-                                  ? `${activeMega}${estMegaCp ? ` (CP ${estMegaCp} in Mega Pools)` : ''}`
-                                  : 'Mega / Primal in Mega Leagues: Off'}
-                              </span>
-                            </div>
-                            <div className="flex flex-wrap gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => handlePickMega(undefined)}
-                                className={`py-1 px-2 rounded text-[10px] font-mono font-bold border transition ${
-                                  !activeMega
-                                    ? 'bg-slate-700 border-slate-400 text-white'
-                                    : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-slate-200'
-                                }`}
-                              >
-                                Off
-                              </button>
-                              {availMegas.map((mf) => {
-                                const isSel = activeMega?.toLowerCase() === mf.toLowerCase();
-                                const shortLbl = formatShortMegaVariantChipLabel(mf);
-                                const chipText = shortLbl === 'Mega' ? 'Mega Evo' : shortLbl;
-                                return (
-                                  <button
-                                    key={`p2-mega-${mf}`}
-                                    type="button"
-                                    onClick={() => handlePickMega(mf)}
-                                    className={`py-1 px-2 rounded text-[10px] font-mono font-bold border transition ${
-                                      isSel
-                                        ? 'bg-fuchsia-700 border-fuchsia-300 text-white shadow'
-                                        : 'bg-slate-900 border-slate-700 text-slate-300 hover:text-white'
-                                    }`}
-                                  >
-                                    <MegaMetaText text={chipText} iconHeightPx={9.5} />
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        );
-                      })()}
-                      {resolveMegaPlusMove(p2MegaForm || p2Name, newPresetLeague) && (
-                        <div className="px-2.5 py-1.5 rounded-lg bg-purple-950/60 border border-purple-500/50 space-y-1.5">
-                          <div className="flex items-center justify-between gap-2 flex-wrap text-[10.5px] font-mono font-bold">
-                            <span className={p2PlusLevel <= 0 ? 'text-slate-400' : 'text-purple-200'}>
-                              🔥 +3rd Move: {resolveMegaPlusMove(p2MegaForm || p2Name, newPresetLeague)} •{' '}
-                              {p2PlusLevel <= 0
-                                ? 'Off (Not Unlocked)'
-                                : `Lv${p2PlusLevel} (${(1.0 + (p2PlusLevel - 1) * 0.1).toFixed(1)}x Power)`}
-                            </span>
-                            <span className="text-[9.5px] text-amber-300/90">Opp Assumed = Lv4 (1.3x)</span>
-                          </div>
-                          <div className="grid grid-cols-5 gap-1">
-                            {[
-                              { lv: 0, label: 'Off' },
-                              { lv: 1, label: 'Lv1 (1.0x)' },
-                              { lv: 2, label: 'Lv2 (1.1x)' },
-                              { lv: 3, label: 'Lv3 (1.2x)' },
-                              { lv: 4, label: 'Lv4 (1.3x)' }
-                            ].map((opt) => {
-                              const active = p2PlusLevel === opt.lv;
-                              return (
-                                <button
-                                  key={`p2-plus-${opt.lv}`}
-                                  type="button"
-                                  onClick={() => setP2PlusLevel(opt.lv)}
-                                  className={`py-1 px-1 rounded text-[9.5px] font-mono font-bold border transition ${
-                                    active
-                                      ? opt.lv === 0
-                                        ? 'bg-rose-600/80 border-rose-400 text-white'
-                                        : 'bg-purple-600 border-purple-300 text-white shadow'
-                                      : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-slate-200'
-                                  }`}
-                                >
-                                  {opt.label}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      )}
-
-                      {modalRoleRecommendations && (
-                        <div className="pt-1.5 border-t border-slate-800/80 space-y-1.5">
-                          <div className="flex items-center justify-between text-[10px] font-bold text-emerald-300">
-                            <span>✨ Top 5 Recommended Safe Swap Upgrades (Top-200 Meta • One-Tap Replace):</span>
-                            <span className="text-slate-400 font-mono">Current Swap BR: {modalRoleRecommendations.currentSafeSwapBr}</span>
-                          </div>
-                          {modalRoleRecommendations.slot2SafeSwapUpgrades.length === 0 ? (
-                            <div className="text-[10.5px] text-emerald-400 font-semibold">
-                              ✅ Optimal Safe Swap — No higher-scoring Top-200 upgrade found!
-                            </div>
-                          ) : (
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                              {modalRoleRecommendations.slot2SafeSwapUpgrades.map((sug, idx) => (
-                                <button
-                                  key={sug.candidate.name}
-                                  type="button"
-                                  onClick={() => handleApplyRoleUpgradeChip(2, sug)}
-                                  className="px-2 py-1.5 rounded-lg bg-emerald-950/70 hover:bg-emerald-900/80 border border-emerald-500/50 text-left transition flex flex-col justify-between gap-0.5"
-                                  title={`${sug.summaryBadge} • Moves: ${sug.candidate.fastMove} + ${sug.candidate.chargedMove1}/${sug.candidate.chargedMove2}${resolveMegaPlusMove(sug.candidate.name, newPresetLeague) ? ` + ${resolveMegaPlusMove(sug.candidate.name, newPresetLeague)} [Mega4]` : ''}`}
-                                >
-                                  <div className="flex items-center justify-between gap-1">
-                                    <span className="text-[11px] font-extrabold text-emerald-200 truncate">
-                                      #{idx + 1} {sug.candidate.name}
-                                    </span>
-                                    <span className="text-[9.5px] font-mono font-bold text-emerald-300 shrink-0">
-                                      {sug.deltaMachBr >= 0 ? `+${sug.deltaMachBr}` : sug.deltaMachBr} Core BR
-                                    </span>
-                                  </div>
-                                  <div className="text-[9.5px] font-mono text-emerald-300/90 truncate">
-                                    {sug.candidate.fastMove} + {sug.candidate.chargedMove1}/{sug.candidate.chargedMove2}
-                                    {resolveMegaPlusMove(sug.candidate.name, newPresetLeague) ? ` + ${resolveMegaPlusMove(sug.candidate.name, newPresetLeague)} [Mega4]` : ''}
-                                  </div>
-                                  <div className="text-[9.5px] font-mono text-slate-300 truncate">
-                                    Swap BR {sug.newRoleBr} ({sug.deltaRoleBr >= 0 ? `+${sug.deltaRoleBr}` : sug.deltaRoleBr}) • Core {sug.newMachineAggBr} [{sug.newArchetype}]
-                                  </div>
-                                </button>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      )}
-                      {modalMovesetRecommendations && (
-                        <div className="pt-1.5 border-t border-slate-800/80 space-y-1.5">
-                          <div className="flex items-center justify-between text-[10px] font-bold text-indigo-300">
-                            <span>🎯 Best 3 Alternate Movesets for {p2Name || 'Slot 2'} (Team Rating &amp; Swap Positional BR):</span>
-                            <span className="text-slate-400 font-mono">Current Swap BR: {modalMovesetRecommendations.baselineEval.safeSwapBr}</span>
-                          </div>
-                          {modalMovesetRecommendations.slot2MovesetUpgrades.length === 0 ? (
-                            <div className="text-[10.5px] text-indigo-300 font-semibold">
-                              No alternate move combinations found for this Pokémon.
-                            </div>
-                          ) : (
-                            <div className="grid grid-cols-1 gap-1.5">
-                              {modalMovesetRecommendations.slot2MovesetUpgrades.map((sug, idx) => (
-                                <button
-                                  key={`s2-move-${idx}-${sug.proposedFastMove}-${sug.proposedChargedMove1}-${sug.proposedChargedMove2}`}
-                                  type="button"
-                                  onClick={() => handleApplyMovesetUpgradeChip(sug)}
-                                  className="px-2 py-1.5 rounded-lg bg-indigo-950/70 hover:bg-indigo-900/80 border border-indigo-500/50 text-left transition flex flex-col justify-between gap-0.5"
-                                  title={sug.summaryBadge}
-                                >
-                                  <div className="flex items-center justify-between gap-1">
-                                    <span className="text-[11px] font-extrabold text-indigo-200 truncate">
-                                      #{idx + 1} {sug.proposedFastMove} + {sug.proposedChargedMove1} / {sug.proposedChargedMove2}
-                                      {resolveMegaPlusMove(sug.pokemonName, newPresetLeague) ? ` + ${resolveMegaPlusMove(sug.pokemonName, newPresetLeague)} [Mega4]` : ''}
-                                    </span>
-                                    <span className="text-[9.5px] font-mono font-bold text-emerald-300 shrink-0">
-                                      Team Core {sug.newMachineBr} ({sug.deltaMachineBr >= 0 ? `+${sug.deltaMachineBr}` : sug.deltaMachineBr})
-                                    </span>
-                                  </div>
-                                  <div className="text-[9.5px] font-mono text-slate-300 truncate">
-                                    Positional Swap BR: {sug.newRoleBr} ({sug.deltaRoleBr >= 0 ? `+${sug.deltaRoleBr}` : sug.deltaRoleBr}) • Team Lead Agg: {sug.newLeadAggBr} ({sug.deltaLeadAggBr >= 0 ? `+${sug.deltaLeadAggBr}` : sug.deltaLeadAggBr})
-                                  </div>
-                                </button>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Slot 3 */}
-                    <div className="p-3 bg-slate-950/70 border border-slate-800 rounded-xl space-y-2">
-                      <div className="flex items-center justify-between flex-wrap gap-1">
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-xs font-bold text-amber-400">
-                            Slot 3 ({modalLiveEvaluation.archetype === 'ABB' ? 'Sweeper B2' : modalLiveEvaluation.archetype === 'DUO' ? 'Core 2 Co-Core' : 'Closer'}, IVs &amp; Moveset)
-                          </span>
-                          <span
-                            className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border ${
-                              getSingleSlotBrTierInfo(modalLiveEvaluation.closerSwapBr, tierThresholds).colorClass
-                            }`}
-                          >
-                            Swap BR: {modalLiveEvaluation.closerSwapBr}
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const rec = getRecommendedMovesForPokemon(p3Name, newPresetLeague, p3Ivs);
-                            if (rec) {
-                              setP3Name(rec.name);
-                              setP3Fast(rec.fastMove);
-                              setP3C1(rec.chargedMove1);
-                              setP3C2(rec.chargedMove2);
-                              setP3Cp(rec.cp);
-                            }
-                          }}
-                          className="text-[10px] text-amber-400 hover:text-amber-300 font-semibold"
-                        >
-                          Auto-Fill PvPoke Moves
-                        </button>
-                      </div>
-                      <div className="grid grid-cols-4 gap-2">
-                        <div className="col-span-2 relative">
-                          <input
-                            type="text"
-                            value={p3Name}
-                            onFocus={() => {
-                              setActiveAutocompleteSlot(3);
-                              setAutocompleteHighlightIdx(0);
-                            }}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              setP3Name(val);
-                              setActiveAutocompleteSlot(3);
-                              setAutocompleteHighlightIdx(0);
-                              const rec = getRecommendedMovesForPokemon(val, newPresetLeague, p3Ivs);
-                              if (rec) {
-                                if (!p3Fast.trim()) setP3Fast(rec.fastMove);
-                                if (!p3C1.trim()) setP3C1(rec.chargedMove1);
-                                if (!p3C2.trim()) setP3C2(rec.chargedMove2);
-                                if (!p3Cp || p3Cp <= 0) setP3Cp(rec.cp);
-                              }
-                            }}
-                            onKeyDown={(e) => {
-                              if (activeAutocompleteSlot !== 3 || slot3Suggestions.length === 0) return;
-                              if (e.key === 'ArrowDown') {
-                                e.preventDefault();
-                                setAutocompleteHighlightIdx((prev) => (prev + 1) % slot3Suggestions.length);
-                              } else if (e.key === 'ArrowUp') {
-                                e.preventDefault();
-                                setAutocompleteHighlightIdx((prev) => (prev - 1 + slot3Suggestions.length) % slot3Suggestions.length);
-                              } else if (e.key === 'Enter') {
-                                const chosen = slot3Suggestions[autocompleteHighlightIdx] || slot3Suggestions[0];
-                                if (chosen) {
-                                  e.preventDefault();
-                                  handleSelectAutocompletePokemon(3, chosen);
-                                }
-                              } else if (e.key === 'Escape') {
-                                setActiveAutocompleteSlot(null);
-                              }
-                            }}
-                            onBlur={() => {
-                              setTimeout(() => {
-                                setActiveAutocompleteSlot((prev) => (prev === 3 ? null : prev));
-                              }, 180);
-                              handleAutoFillSlotMoves(3, p3Name, newPresetLeague, p3Ivs);
-                            }}
-                            placeholder="Type Pokémon (e.g. Zacian, Weezing)"
-                            autoComplete="off"
-                            className="w-full bg-slate-900 border border-slate-700 focus:border-amber-400 focus:outline-none rounded-lg px-2.5 py-1.5 text-xs text-white"
-                            required
-                          />
-                          {activeAutocompleteSlot === 3 && slot3Suggestions.length > 0 && (
-                            <div className="absolute left-0 right-0 top-full mt-1 z-50 max-h-56 overflow-y-auto rounded-xl bg-slate-900 border border-amber-500/50 shadow-2xl divide-y divide-slate-800/80">
-                              {slot3Suggestions.map((opt, idx) => (
-                                <button
-                                  key={opt.name}
-                                  type="button"
-                                  onMouseDown={(e) => {
-                                    e.preventDefault();
-                                    handleSelectAutocompletePokemon(3, opt);
-                                  }}
-                                  className={`w-full px-2.5 py-1.5 text-left flex items-center justify-between gap-2 transition ${
-                                    idx === autocompleteHighlightIdx
-                                      ? 'bg-amber-500/25 text-white'
-                                      : 'hover:bg-slate-800/90 text-slate-200'
-                                  }`}
-                                >
-                                  <div className="flex items-center gap-2 min-w-0">
-                                    <PokemonSprite name={opt.name} isShadow={opt.isShadow} size={26} />
-                                    <div className="min-w-0">
-                                      <div className="flex items-center gap-1.5 flex-wrap">
-                                        <span className="font-bold text-xs text-white truncate">{opt.name}</span>
-                                        <span
-                                          className={`text-[9px] font-bold px-1.5 py-0.2 rounded border uppercase ${
-                                            opt.isShadow
-                                              ? 'bg-purple-500/25 text-purple-200 border-purple-400/50'
-                                              : opt.isAlternateForm
-                                              ? 'bg-amber-500/20 text-amber-200 border-amber-400/40'
-                                              : 'bg-slate-800 text-slate-300 border-slate-700'
-                                          }`}
-                                        >
-                                          {opt.formBadge}
-                                        </span>
-                                      </div>
-                                      <div className="text-[10px] text-slate-400 truncate">
-                                        {opt.fastMove} • {opt.chargedMove1} / {opt.chargedMove2}
-                                        {resolveMegaPlusMove(opt.name, newPresetLeague) ? ` [+ ${resolveMegaPlusMove(opt.name, newPresetLeague)}]` : ''}
-                                      </div>
-                                    </div>
-                                  </div>
-                                  <span className="text-[10px] font-mono font-bold text-amber-300 shrink-0">
-                                    CP {opt.cp}
-                                  </span>
-                                </button>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                        <input
-                          type="number"
-                          value={p3Cp || ''}
-                          onChange={(e) => setP3Cp(parseInt(e.target.value) || 0)}
-                          placeholder="CP (Auto)"
-                          className="col-span-2 bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white"
-                        />
-                      </div>
-                      <IvTripletInput
-                        compact
-                        speciesName={p3Name}
-                        league={newPresetLeague}
-                        ivs={p3Ivs}
-                        isBestBuddy={p3BestBuddy}
-                        showBestBuddyToggle
-                        showPresets
-                        matchingBuilt={findMatchingBuiltPokemon(builtPokemonRoster, p3Name, newPresetLeague)}
-                        onPickBuilt={(entry) => applyBuiltSpecimenToModalSlot(3, entry)}
-                        savedHighlight={builtSaveFlashSlot === 'modal-s3'}
-                        onSaveToBuilt={() => handleSaveModalSlotToBuilt(3)}
-                        onChange={(next) => {
-                          setP3Ivs(next.ivs);
-                          setP3Cp(next.cp);
-                          setP3BestBuddy(next.isBestBuddy);
-                          setP3BuiltId(undefined);
-                        }}
-                      />
-                      <div className="grid grid-cols-3 gap-2">
-                        <MoveAutocompleteInput
-                          kind="fast"
-                          speciesName={p3Name}
-                          league={newPresetLeague}
-                          value={p3Fast}
-                          onChange={setP3Fast}
-                          placeholder="Fast Move (Auto)"
-                          ariaLabel="Slot 3 Fast Move"
-                          className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white focus:border-sky-400 focus:outline-none"
-                        />
-                        <MoveAutocompleteInput
-                          kind="charged"
-                          speciesName={p3Name}
-                          league={newPresetLeague}
-                          value={p3C1}
-                          onChange={setP3C1}
-                          placeholder="Charged 1 (Auto)"
-                          ariaLabel="Slot 3 Charged Move 1"
-                          className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white focus:border-sky-400 focus:outline-none"
-                        />
-                        <MoveAutocompleteInput
-                          kind="charged"
-                          align="right"
-                          speciesName={p3Name}
-                          league={newPresetLeague}
-                          value={p3C2}
-                          onChange={setP3C2}
-                          placeholder="Charged 2 (Auto)"
-                          ariaLabel="Slot 3 Charged Move 2"
-                          className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white focus:border-sky-400 focus:outline-none"
-                        />
-                      </div>
-                      {(() => {
-                        const availMegas = getAvailableMegaFormsForSpecies(p3Name);
-                        if (availMegas.length === 0) return null;
-                        const activeMega = availMegas.find(
-                          (mf) => mf.toLowerCase() === (p3MegaForm || '').toLowerCase()
-                        );
-                        const estMegaCp = activeMega
-                          ? computeMegaFormCpFromBaseSlot(
-                              { name: p3Name, cp: p3Cp, ivs: p3Ivs, isBestBuddy: p3BestBuddy },
-                              activeMega,
-                              newPresetLeague
-                            )
-                          : null;
-                        const handlePickMega = (mf?: string) => {
-                          setP3MegaForm(mf);
-                          if (mf) {
-                            setP1MegaForm(undefined);
-                            setP2MegaForm(undefined);
-                          }
-                          if (isMegaOrPrimalSpecies(p3Name)) {
-                            const baseOnly = stripMegaOrPrimalToBaseName(p3Name);
-                            setP3Name(baseOnly);
-                            const baseRec = getRecommendedMovesForPokemon(baseOnly, newPresetLeague, p3Ivs, p3BestBuddy);
-                            if (baseRec?.cp) setP3Cp(baseRec.cp);
-                          }
-                        };
-                        return (
-                          <div className="px-2.5 py-1.5 rounded-lg bg-fuchsia-950/40 border border-fuchsia-500/40 space-y-1.5">
-                            <div className="flex items-center justify-between gap-2 flex-wrap text-[10.5px] font-mono font-bold">
-                              <span className={activeMega ? 'text-fuchsia-200' : 'text-purple-200'}>
-                                {activeMega
-                                  ? `${activeMega}${estMegaCp ? ` (CP ${estMegaCp} in Mega Pools)` : ''}`
-                                  : 'Mega / Primal in Mega Leagues: Off'}
-                              </span>
-                            </div>
-                            <div className="flex flex-wrap gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => handlePickMega(undefined)}
-                                className={`py-1 px-2 rounded text-[10px] font-mono font-bold border transition ${
-                                  !activeMega
-                                    ? 'bg-slate-700 border-slate-400 text-white'
-                                    : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-slate-200'
-                                }`}
-                              >
-                                Off
-                              </button>
-                              {availMegas.map((mf) => {
-                                const isSel = activeMega?.toLowerCase() === mf.toLowerCase();
-                                const shortLbl = formatShortMegaVariantChipLabel(mf);
-                                const chipText = shortLbl === 'Mega' ? 'Mega Evo' : shortLbl;
-                                return (
-                                  <button
-                                    key={`p3-mega-${mf}`}
-                                    type="button"
-                                    onClick={() => handlePickMega(mf)}
-                                    className={`py-1 px-2 rounded text-[10px] font-mono font-bold border transition ${
-                                      isSel
-                                        ? 'bg-fuchsia-700 border-fuchsia-300 text-white shadow'
-                                        : 'bg-slate-900 border-slate-700 text-slate-300 hover:text-white'
-                                    }`}
-                                  >
-                                    <MegaMetaText text={chipText} iconHeightPx={9.5} />
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        );
-                      })()}
-                      {resolveMegaPlusMove(p3MegaForm || p3Name, newPresetLeague) && (
-                        <div className="px-2.5 py-1.5 rounded-lg bg-purple-950/60 border border-purple-500/50 space-y-1.5">
-                          <div className="flex items-center justify-between gap-2 flex-wrap text-[10.5px] font-mono font-bold">
-                            <span className={p3PlusLevel <= 0 ? 'text-slate-400' : 'text-purple-200'}>
-                              🔥 +3rd Move: {resolveMegaPlusMove(p3MegaForm || p3Name, newPresetLeague)} •{' '}
-                              {p3PlusLevel <= 0
-                                ? 'Off (Not Unlocked)'
-                                : `Lv${p3PlusLevel} (${(1.0 + (p3PlusLevel - 1) * 0.1).toFixed(1)}x Power)`}
-                            </span>
-                            <span className="text-[9.5px] text-amber-300/90">Opp Assumed = Lv4 (1.3x)</span>
-                          </div>
-                          <div className="grid grid-cols-5 gap-1">
-                            {[
-                              { lv: 0, label: 'Off' },
-                              { lv: 1, label: 'Lv1 (1.0x)' },
-                              { lv: 2, label: 'Lv2 (1.1x)' },
-                              { lv: 3, label: 'Lv3 (1.2x)' },
-                              { lv: 4, label: 'Lv4 (1.3x)' }
-                            ].map((opt) => {
-                              const active = p3PlusLevel === opt.lv;
-                              return (
-                                <button
-                                  key={`p3-plus-${opt.lv}`}
-                                  type="button"
-                                  onClick={() => setP3PlusLevel(opt.lv)}
-                                  className={`py-1 px-1 rounded text-[9.5px] font-mono font-bold border transition ${
-                                    active
-                                      ? opt.lv === 0
-                                        ? 'bg-rose-600/80 border-rose-400 text-white'
-                                        : 'bg-purple-600 border-purple-300 text-white shadow'
-                                      : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-slate-200'
-                                  }`}
-                                >
-                                  {opt.label}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      )}
-
-                      {modalRoleRecommendations && (
-                        <div className="pt-1.5 border-t border-slate-800/80 space-y-1.5">
-                          <div className="flex items-center justify-between text-[10px] font-bold text-emerald-300">
-                            <span>✨ Top 5 Recommended Closer Upgrades (Top-200 Meta • One-Tap Replace):</span>
-                            <span className="text-slate-400 font-mono">Current Closer BR: {modalRoleRecommendations.currentCloserBr}</span>
-                          </div>
-                          {modalRoleRecommendations.slot3CloserUpgrades.length === 0 ? (
-                            <div className="text-[10.5px] text-emerald-400 font-semibold">
-                              ✅ Optimal Closer — No higher-scoring Top-200 upgrade found!
-                            </div>
-                          ) : (
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                              {modalRoleRecommendations.slot3CloserUpgrades.map((sug, idx) => (
-                                <button
-                                  key={sug.candidate.name}
-                                  type="button"
-                                  onClick={() => handleApplyRoleUpgradeChip(3, sug)}
-                                  className="px-2 py-1.5 rounded-lg bg-emerald-950/70 hover:bg-emerald-900/80 border border-emerald-500/50 text-left transition flex flex-col justify-between gap-0.5"
-                                  title={`${sug.summaryBadge} • Moves: ${sug.candidate.fastMove} + ${sug.candidate.chargedMove1}/${sug.candidate.chargedMove2}${resolveMegaPlusMove(sug.candidate.name, newPresetLeague) ? ` + ${resolveMegaPlusMove(sug.candidate.name, newPresetLeague)} [Mega4]` : ''}`}
-                                >
-                                  <div className="flex items-center justify-between gap-1">
-                                    <span className="text-[11px] font-extrabold text-emerald-200 truncate">
-                                      #{idx + 1} {sug.candidate.name}
-                                    </span>
-                                    <span className="text-[9.5px] font-mono font-bold text-emerald-300 shrink-0">
-                                      {sug.deltaMachBr >= 0 ? `+${sug.deltaMachBr}` : sug.deltaMachBr} Core BR
-                                    </span>
-                                  </div>
-                                  <div className="text-[9.5px] font-mono text-emerald-300/90 truncate">
-                                    {sug.candidate.fastMove} + {sug.candidate.chargedMove1}/{sug.candidate.chargedMove2}
-                                    {resolveMegaPlusMove(sug.candidate.name, newPresetLeague) ? ` + ${resolveMegaPlusMove(sug.candidate.name, newPresetLeague)} [Mega4]` : ''}
-                                  </div>
-                                  <div className="text-[9.5px] font-mono text-slate-300 truncate">
-                                    Swap BR {sug.newRoleBr} ({sug.deltaRoleBr >= 0 ? `+${sug.deltaRoleBr}` : sug.deltaRoleBr}) • Core {sug.newMachineAggBr} [{sug.newArchetype}]
-                                  </div>
-                                </button>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      )}
-                      {modalMovesetRecommendations && (
-                        <div className="pt-1.5 border-t border-slate-800/80 space-y-1.5">
-                          <div className="flex items-center justify-between text-[10px] font-bold text-indigo-300">
-                            <span>🎯 Best 3 Alternate Movesets for {p3Name || 'Slot 3'} (Team Rating &amp; Closer Positional BR):</span>
-                            <span className="text-slate-400 font-mono">Current Closer BR: {modalMovesetRecommendations.baselineEval.closerBr}</span>
-                          </div>
-                          {modalMovesetRecommendations.slot3MovesetUpgrades.length === 0 ? (
-                            <div className="text-[10.5px] text-indigo-300 font-semibold">
-                              No alternate move combinations found for this Pokémon.
-                            </div>
-                          ) : (
-                            <div className="grid grid-cols-1 gap-1.5">
-                              {modalMovesetRecommendations.slot3MovesetUpgrades.map((sug, idx) => (
-                                <button
-                                  key={`s3-move-${idx}-${sug.proposedFastMove}-${sug.proposedChargedMove1}-${sug.proposedChargedMove2}`}
-                                  type="button"
-                                  onClick={() => handleApplyMovesetUpgradeChip(sug)}
-                                  className="px-2 py-1.5 rounded-lg bg-indigo-950/70 hover:bg-indigo-900/80 border border-indigo-500/50 text-left transition flex flex-col justify-between gap-0.5"
-                                  title={sug.summaryBadge}
-                                >
-                                  <div className="flex items-center justify-between gap-1">
-                                    <span className="text-[11px] font-extrabold text-indigo-200 truncate">
-                                      #{idx + 1} {sug.proposedFastMove} + {sug.proposedChargedMove1} / {sug.proposedChargedMove2}
-                                      {resolveMegaPlusMove(sug.pokemonName, newPresetLeague) ? ` + ${resolveMegaPlusMove(sug.pokemonName, newPresetLeague)} [Mega4]` : ''}
-                                    </span>
-                                    <span className="text-[9.5px] font-mono font-bold text-emerald-300 shrink-0">
-                                      Team Core {sug.newMachineBr} ({sug.deltaMachineBr >= 0 ? `+${sug.deltaMachineBr}` : sug.deltaMachineBr})
-                                    </span>
-                                  </div>
-                                  <div className="text-[9.5px] font-mono text-slate-300 truncate">
-                                    Positional Closer BR: {sug.newRoleBr} ({sug.deltaRoleBr >= 0 ? `+${sug.deltaRoleBr}` : sug.deltaRoleBr}) • Swap BR: {sug.newSwapBr}
-                                  </div>
-                                </button>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
+                    ))}
 
                     {(() => {
                       const hasProNoteField = ['pro', 'vip', 'comp'].includes(
@@ -12458,49 +11299,21 @@ export default function App() {
 
           const filterByRange = (
             entries: WebBattleLogEntry[],
-            rangeCode: 'DAY' | 'YESTERDAY' | 'WEEK' | 'CURRENT_MONTH' | 'LAST_30_DAYS' | 'CURRENT_SEASON' | 'PREVIOUS_SEASON' | 'ALL'
-          ) => {
-            const startOfToday = new Date();
-            startOfToday.setHours(0, 0, 0, 0);
-            const startOfYesterday = new Date(startOfToday);
-            startOfYesterday.setDate(startOfYesterday.getDate() - 1);
-            const sevenDaysAgo = nowMs - 7 * 24 * 60 * 60 * 1000;
-            const startOfMonthMs = new Date(startOfToday.getFullYear(), startOfToday.getMonth(), 1).getTime();
-            const thirtyDaysAgo = nowMs - 30 * 24 * 60 * 60 * 1000;
-            const isPastGrace = nowMs > currentSeason.startMs + 14 * 24 * 60 * 60 * 1000;
-            return entries.filter((e) => {
-              if ((webMembershipTier === 'free' || webMembershipTier === 'comp') && e.timestampMs < currentSeason.startMs && isPastGrace) {
-                return false;
-              }
-              const leagueOk = matchesTwoTierLeagueFilter(
-                e.league,
-                logFilterCpTier,
-                logFilterLeague,
-                appCombatMode
-              );
-              const teamOk =
-                logFilterTeamId === 'ALL TEAMS' ||
-                e.presetId === logFilterTeamId ||
-                e.userTeamName === presets.find((p) => p.id === logFilterTeamId)?.name;
-              const timeOk =
-                rangeCode === 'DAY'
-                  ? e.timestampMs >= startOfToday.getTime()
-                  : rangeCode === 'YESTERDAY'
-                  ? e.timestampMs >= startOfYesterday.getTime() && e.timestampMs < startOfToday.getTime()
-                  : rangeCode === 'WEEK'
-                  ? e.timestampMs >= sevenDaysAgo
-                  : rangeCode === 'CURRENT_MONTH'
-                  ? e.timestampMs >= startOfMonthMs && e.timestampMs <= nowMs
-                  : rangeCode === 'LAST_30_DAYS'
-                  ? e.timestampMs >= thirtyDaysAgo && e.timestampMs <= nowMs
-                  : rangeCode === 'CURRENT_SEASON'
-                  ? e.timestampMs >= currentSeason.startMs && e.timestampMs < currentSeason.endMs
-                  : rangeCode === 'PREVIOUS_SEASON'
-                  ? e.timestampMs >= prevSeason.startMs && e.timestampMs < currentSeason.startMs
-                  : true;
-              return leagueOk && teamOk && timeOk;
+            rangeCode: BattleLogTimeframeCode
+          ) =>
+            filterBattleLogsByRange({
+              entries,
+              rangeCode,
+              presets,
+              logFilterTeamId,
+              logFilterLeague,
+              logFilterCpTier,
+              appCombatMode,
+              webMembershipTier,
+              currentSeason,
+              prevSeason,
+              nowMs
             });
-          };
 
           const filteredLogs = filterByRange(battleLogs, logFilterTimeframe);
           const wins = filteredLogs.filter((e) => e.result === 'WIN').length;
@@ -12595,348 +11408,23 @@ export default function App() {
             }
           });
 
-          const formatExportPokemonName = (rawName: string): string => {
-            let working = (rawName || '').trim();
-            if (!working) return '';
-            if (/^(unknown|waiting\.\.\.)$/i.test(working)) return working;
-
-            let isShadow = false;
-            let megaPrimalSuffix = '';
-
-            const parenShadowRegex = /\(\s*shadow\s*\)/gi;
-            if (parenShadowRegex.test(working)) {
-              isShadow = true;
-              working = working.replace(parenShadowRegex, ' ').trim();
-            }
-
-            const leadingShadowRegex = /^shadow[\s_-]+(?!rider\b)/i;
-            if (leadingShadowRegex.test(working)) {
-              isShadow = true;
-              working = working.replace(leadingShadowRegex, '').trim();
-            }
-
-            const trailingShadowRegex = /[\s_-]+shadow$/i;
-            if (trailingShadowRegex.test(working)) {
-              isShadow = true;
-              working = working.replace(trailingShadowRegex, '').trim();
-            }
-
-            if (
-              working.length > 1 &&
-              working.endsWith('S') &&
-              /[a-z]/.test(working.slice(0, -1)) &&
-              !/_MEGA_S$/i.test(working)
-            ) {
-              isShadow = true;
-              working = working.slice(0, -1).trim();
-            }
-
-            const parenForms: string[] = [];
-            const parenRegex = /\(([^)]+)\)/g;
-            let match: RegExpExecArray | null;
-            while ((match = parenRegex.exec(working)) !== null) {
-              const inside = match[1].trim();
-              if (!inside || /^(base|shadow)$/i.test(inside)) continue;
-              const megaParenMatch = inside.match(/^mega(?:[\s_-]+([xy]))?$/i);
-              if (megaParenMatch) {
-                megaPrimalSuffix = megaParenMatch[1] ? `_MEGA_${megaParenMatch[1].toUpperCase()}` : '_MEGA';
-              } else if (/^primal$/i.test(inside)) {
-                megaPrimalSuffix = '_PRIMAL';
-              } else if (/^[xy]$/i.test(inside) && /^mega[\s_-]+/i.test(working)) {
-                megaPrimalSuffix = `_MEGA_${inside.toUpperCase()}`;
-              } else {
-                parenForms.push(inside);
-              }
-            }
-            let basePart = working.replace(parenRegex, ' ').replace(/\s+/g, ' ').trim();
-            let formPart = parenForms.join('_');
-
-            const trailingMegaPrimalMatch = basePart.match(/^(.+?)[\s_-]+(mega(?:[\s_-]+[xy])?|primal)$/i);
-            if (trailingMegaPrimalMatch) {
-              basePart = trailingMegaPrimalMatch[1].trim();
-              const mpRaw = trailingMegaPrimalMatch[2].trim();
-              if (/^primal$/i.test(mpRaw)) {
-                megaPrimalSuffix = '_PRIMAL';
-              } else {
-                const xy = mpRaw.match(/([xy])$/i);
-                megaPrimalSuffix = xy ? `_MEGA_${xy[1].toUpperCase()}` : '_MEGA';
-              }
-            }
-
-            const prefixFormRegex =
-              /^(dusk[\s_-]+mane|dawn[\s_-]+wings|single[\s_-]+strike|rapid[\s_-]+strike|crowned[\s_-]+sword|crowned[\s_-]+shield|ice[\s_-]+rider|shadow[\s_-]+rider|galarian[\s_-]+standard|galarian[\s_-]+zen|paldean[\s_-]+combat|paldean[\s_-]+blaze|paldean[\s_-]+aqua|blue[\s_-]+striped|red[\s_-]+striped|white[\s_-]+striped|east[\s_-]+sea|west[\s_-]+sea|full[\s_-]+belly|pom[\s_-]+pom|kanto|kantonian|alolan|alola|galarian|galar|hisuian|hisui|paldean|paldea|unovan|unova|johto|hoenn|sinnoh|kalos|altered|origin|origine|therian|incarnate|crowned|hero|black|white|single|rapid|mega|primal|defense|attack|speed|normal|aria|pirouette|complete|unbound|confined|resolute|ordinary|sky|land|bloodmoon|armored|apex|wash|heat|frost|mow|fan|sunny|rainy|snowy|plant|trash|burn|chill|douse|shock|midnight|midday|dusk|baile|pau|pa'u|sensu|zen|standard|combat|blaze|aqua|hangry)[\s_-]+(.+)$/i;
-            const prefixMatch = basePart.match(prefixFormRegex);
-            if (prefixMatch) {
-              const extractedPrefix = prefixMatch[1].trim();
-              let remainingBase = prefixMatch[2].trim();
-              if (/^mega$/i.test(extractedPrefix)) {
-                const megaXYMatch = remainingBase.match(/^(.+?)[\s_-]+([xy])$/i);
-                if (megaXYMatch) {
-                  remainingBase = megaXYMatch[1].trim();
-                  megaPrimalSuffix = `_MEGA_${megaXYMatch[2].toUpperCase()}`;
-                } else if (!megaPrimalSuffix) {
-                  megaPrimalSuffix = '_MEGA';
-                }
-                basePart = remainingBase;
-              } else if (/^primal$/i.test(extractedPrefix)) {
-                megaPrimalSuffix = '_PRIMAL';
-                basePart = remainingBase;
-              } else {
-                basePart = remainingBase;
-                formPart = formPart ? `${extractedPrefix}_${formPart}` : extractedPrefix;
-              }
-            } else {
-              const sandyMatch = basePart.match(/^(sandy)[\s_-]+(wormadam.*)$/i);
-              if (sandyMatch) {
-                const extractedPrefix = sandyMatch[1].trim();
-                basePart = sandyMatch[2].trim();
-                formPart = formPart ? `${extractedPrefix}_${formPart}` : extractedPrefix;
-              }
-            }
-
-            if (megaPrimalSuffix) {
-              isShadow = false;
-            }
-
-            let normBase = basePart
-              .toLowerCase()
-              .replace(/[\s-]+/g, '_')
-              .replace(/_+/g, '_')
-              .replace(/^_+|_+$/g, '');
-
-            if (normBase === 'giratine') normBase = 'giratina';
-            else if (normBase.startsWith('giratine_')) normBase = 'giratina_' + normBase.slice('giratine_'.length);
-            if (normBase === 'ninetails') normBase = 'ninetales';
-            else if (normBase.startsWith('ninetails_')) normBase = 'ninetales_' + normBase.slice('ninetails_'.length);
-
-            const normForm = formPart
-              .toLowerCase()
-              .replace(/[\s-]+/g, '_')
-              .replace(/_+/g, '_')
-              .replace(/^_+|_+$/g, '');
-
-            const combined =
-              normForm && normForm !== 'base' && !normBase.endsWith(`_${normForm}`)
-                ? `${normBase}_${normForm}`
-                : normBase;
-
-            if (megaPrimalSuffix) {
-              return `${combined}${megaPrimalSuffix}`;
-            }
-            return isShadow ? `${combined}S` : combined;
-          };
-
-          const normalizeDailyLeadKey = (rawLead?: string): string => {
-            const formatted = formatExportPokemonName((rawLead || '').trim()).trim().toLowerCase();
-            if (!formatted || formatted === 'unknown' || formatted === 'waiting...' || formatted === 'none') {
-              return '';
-            }
-            return formatted;
-          };
-
-          const countUniqueLeads = (entries: WebBattleLogEntry[]): number => {
-            const set = new Set<string>();
-            entries.forEach((e) => {
-              const k = normalizeDailyLeadKey(e.opponents?.[0]);
-              if (k) set.add(k);
-            });
-            return set.size;
-          };
-
           const uniqueCount = countUniqueLeads(filteredLogs);
-
-          const resolveUserTeamInfo = (entry: WebBattleLogEntry) => {
-            const matchedPreset = presets.find(
-              (p) =>
-                (entry.presetId && p.id === entry.presetId) ||
-                p.name.toLowerCase() === (entry.userTeamName || '').toLowerCase()
-            );
-            const tName = matchedPreset?.name || (entry.userTeamName || '').trim() || 'My Team';
-            const directMons = (entry.userPokemon || []).map((m) => m.trim()).filter(Boolean);
-            const presetMons = (matchedPreset?.pokemon || []).map((p) => p.name.trim()).filter(Boolean);
-            const rawMons = directMons.length > 0 ? directMons : presetMons.length > 0 ? presetMons : [tName];
-            const mons = rawMons.map((m) => formatExportPokemonName(m));
-            const monsBracket = `[${mons.join(' ')}]`;
-            const groupKey = `${tName.toLowerCase()}||${mons.join(' ').toLowerCase()}`;
-            return { teamName: tName, mons, monsBracket, groupKey };
-          };
-
-          const buildCopyGblText = (
-            rangeCode: 'DAY' | 'YESTERDAY' | 'WEEK' | 'CURRENT_MONTH' | 'LAST_30_DAYS' | 'CURRENT_SEASON' | 'PREVIOUS_SEASON' | 'ALL' = logFilterTimeframe
-          ) => {
-            const list = [...filterByRange(battleLogs, rangeCode)].sort((a, b) => b.timestampMs - a.timestampMs);
-            if (list.length === 0) {
-              const chosenPreset =
-                logFilterTeamId !== 'ALL TEAMS'
-                  ? presets.find((p) => p.id === logFilterTeamId)
-                  : presets.find((p) => p.isSelected) || presets[0];
-              const fallbackMons = (chosenPreset?.pokemon || [])
-                .map((p) => formatExportPokemonName(p.name.trim()))
-                .filter(Boolean);
-              return fallbackMons.length > 0 ? `[${fallbackMons.join(' ')}]` : '[My Team]';
-            }
-
-            const teamGroups = new Map<string, WebBattleLogEntry[]>();
-            list.forEach((b) => {
-              const info = resolveUserTeamInfo(b);
-              const existing = teamGroups.get(info.monsBracket);
-              if (existing) {
-                existing.push(b);
-              } else {
-                teamGroups.set(info.monsBracket, [b]);
-              }
+          const buildCopyGblText = (rangeCode: BattleLogTimeframeCode = logFilterTimeframe) =>
+            buildCopyGblTextHelper({
+              entries: filterByRange(battleLogs, rangeCode),
+              presets,
+              logFilterTeamId
             });
-
-            const sortedBlocks = Array.from(teamGroups.entries()).sort((a, b) => {
-              const maxA = Math.max(...a[1].map((x) => x.timestampMs));
-              const maxB = Math.max(...b[1].map((x) => x.timestampMs));
-              return maxB - maxA;
+          const buildPlainTextSummary = (rangeCode: BattleLogTimeframeCode) =>
+            buildPlainTextBattleSummary({
+              entries: filterByRange(battleLogs, rangeCode),
+              rangeCode,
+              presets,
+              logFilterTeamId,
+              logFilterLeague,
+              currentSeason,
+              prevSeason
             });
-
-            return sortedBlocks
-              .map(([monsBracket, entries]) => {
-                const sortedEntries = [...entries].sort((a, b) => b.timestampMs - a.timestampMs);
-                const rows = sortedEntries.map((entry) => {
-                  const oppList = (entry.opponents || [])
-                    .map((o) => formatExportPokemonName(o.trim()))
-                    .filter(Boolean);
-                  const oppStr = oppList.length > 0 ? oppList.join(' ') : 'Unknown';
-                  const wl = entry.result === 'WIN' ? 'W' : 'L';
-                  return `${oppStr} ${wl}`;
-                });
-                return [monsBracket, ...rows].join('\n');
-              })
-              .join('\n\n');
-          };
-
-          const buildPlainTextSummary = (
-            rangeCode: 'DAY' | 'YESTERDAY' | 'WEEK' | 'CURRENT_MONTH' | 'LAST_30_DAYS' | 'CURRENT_SEASON' | 'PREVIOUS_SEASON' | 'ALL'
-          ) => {
-            const list = [...filterByRange(battleLogs, rangeCode)].sort((a, b) => b.timestampMs - a.timestampMs);
-            const w = list.filter((e) => e.result === 'WIN').length;
-            const l = list.filter((e) => e.result === 'LOSS').length;
-            const tot = w + l;
-            const pct = tot > 0 ? Math.round((w * 100) / tot) : 0;
-            const fv = list.filter((e) => e.leadMatchup === 'FAVORABLE').length;
-            const nu = list.filter((e) => e.leadMatchup === 'NEUTRAL').length;
-            const ng = list.filter((e) => e.leadMatchup === 'NEGATIVE').length;
-            const uq = countUniqueLeads(list);
-            const waeInfo = calculateAggregateWAE(list, presets);
-            const rangeTitle =
-              rangeCode === 'DAY'
-                ? 'Day (Today)'
-                : rangeCode === 'YESTERDAY'
-                ? 'Yesterday'
-                : rangeCode === 'WEEK'
-                ? 'This Week (Last 7 Days)'
-                : rangeCode === 'CURRENT_MONTH'
-                ? 'This Month'
-                : rangeCode === 'LAST_30_DAYS'
-                ? 'Last 30 Days'
-                : rangeCode === 'CURRENT_SEASON'
-                ? `Current Season (${currentSeason.name})`
-                : rangeCode === 'PREVIOUS_SEASON'
-                ? `Previous Season (${prevSeason.name})`
-                : 'All Time';
-            const teamName =
-              logFilterTeamId === 'ALL TEAMS'
-                ? 'All Teams'
-                : presets.find((p) => p.id === logFilterTeamId)?.name || 'Selected Team';
-            const leagueHeader = logFilterLeague === 'ALL LEAGUES' ? 'All Leagues' : logFilterLeague;
-            const lines: string[] = [
-              `SilphScope PvP Battle Log — ${leagueHeader}`,
-              `Team: ${teamName}`,
-              `Range: ${rangeTitle}`,
-              `Overall Record:${w}W-${l}L(${pct}%) • Leads:${fv} Fav/${nu} Neu/${ng} Neg/${uq} Unique • WAE:${waeInfo.formatted} • Luck:${waeInfo.luckFormatted}`
-            ];
-            if (list.length === 0) {
-              lines.push('', 'No battles logged in this timeframe.');
-              return lines.join('\n');
-            }
-            const dayGroups: Array<{ dayStr: string; items: WebBattleLogEntry[] }> = [];
-            const dMap = new Map<string, WebBattleLogEntry[]>();
-            list.forEach((b) => {
-              const dStr = new Date(b.timestampMs).toLocaleDateString('en-US', {
-                month: 'short',
-                day: 'numeric',
-                year: 'numeric'
-              });
-              const existing = dMap.get(dStr);
-              if (existing) {
-                existing.push(b);
-              } else {
-                const arr = [b];
-                dMap.set(dStr, arr);
-                dayGroups.push({ dayStr: dStr, items: arr });
-              }
-            });
-
-            dayGroups.forEach(({ dayStr, items }) => {
-              // Count same-day opponent lead occurrences across all battles on this calendar day
-              const dayLeadCounts = new Map<string, number>();
-              items.forEach((b) => {
-                const leadKey = normalizeDailyLeadKey(b.opponents?.[0]);
-                if (leadKey) {
-                  dayLeadCounts.set(leadKey, (dayLeadCounts.get(leadKey) || 0) + 1);
-                }
-              });
-
-              const dayTeamsMap = new Map<string, WebBattleLogEntry[]>();
-              items.forEach((b) => {
-                const tInfo = resolveUserTeamInfo(b);
-                const existing = dayTeamsMap.get(tInfo.groupKey);
-                if (existing) {
-                  existing.push(b);
-                } else {
-                  dayTeamsMap.set(tInfo.groupKey, [b]);
-                }
-              });
-
-              const sortedDayTeams = Array.from(dayTeamsMap.values()).sort((a, b) => {
-                if (b.length !== a.length) return b.length - a.length;
-                const maxA = Math.max(...a.map((x) => x.timestampMs));
-                const maxB = Math.max(...b.map((x) => x.timestampMs));
-                return maxB - maxA;
-              });
-
-              sortedDayTeams.forEach((teamItems) => {
-                const tInfo = resolveUserTeamInfo(teamItems[0]);
-                const dw = teamItems.filter((e) => e.result === 'WIN').length;
-                const dl = teamItems.filter((e) => e.result === 'LOSS').length;
-                const dtot = dw + dl;
-                const dpct = dtot > 0 ? Math.round((dw * 100) / dtot) : 0;
-                const dfv = teamItems.filter((e) => e.leadMatchup === 'FAVORABLE').length;
-                const dnu = teamItems.filter((e) => e.leadMatchup === 'NEUTRAL').length;
-                const dng = teamItems.filter((e) => e.leadMatchup === 'NEGATIVE').length;
-                const duq = countUniqueLeads(teamItems);
-                const dwae = calculateAggregateWAE(teamItems, presets);
-                lines.push(
-                  '',
-                  `=== ${dayStr} - ${tInfo.teamName} ${tInfo.monsBracket} Daily Record:${dw}W-${dl}L(${dpct}%) [Leads:${dfv} Fav/${dnu} Neu/${dng} Neg/${duq} Unique] • WAE:${dwae.formatted} • Luck:${dwae.luckFormatted} ===`
-                );
-                [...teamItems]
-                  .sort((a, b) => b.timestampMs - a.timestampMs)
-                  .forEach((b) => {
-                    const wl = b.result === 'WIN' ? 'W' : 'L';
-                    const leadTag =
-                      b.leadMatchup === 'FAVORABLE' ? 'F' : b.leadMatchup === 'NEGATIVE' ? 'U' : 'N';
-                    const q = resolveLogEntryQuality(b, presets);
-                    const matchPPre = q ? (typeof q.pPre === 'number' ? q.pPre : q.pWin) : null;
-                    const matchTag =
-                      matchPPre === null ? 'N' : matchPPre > 0.6 ? 'F' : matchPPre < 0.4 ? 'U' : 'N';
-                    const leadKey = normalizeDailyLeadKey(b.opponents?.[0]);
-                    const isRepeatedLeadToday = !!leadKey && (dayLeadCounts.get(leadKey) || 0) >= 2;
-                    const oppList = (b.opponents || [])
-                      .map((o) => formatExportPokemonName(o.trim()))
-                      .filter(Boolean)
-                      .map((formatted, idx) => (idx === 0 && isRepeatedLeadToday ? `**${formatted}**` : formatted));
-                    const oppStr = oppList.length > 0 ? oppList.join(' ') : 'Unknown';
-                    lines.push(`${wl} (L->${leadTag}, M->${matchTag}) ${oppStr}`);
-                  });
-              });
-            });
-            return lines.join('\n');
-          };
 
           return (
             <div className="max-w-5xl mx-auto space-y-5">
@@ -13200,6 +11688,34 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => {
+                        const defaultLg = normalizeLeagueName(
+                          logFilterLeague !== 'ALL LEAGUES' && !logFilterLeague.startsWith('TIER:') && !logFilterLeague.startsWith('OLD_CUPS:')
+                            ? logFilterLeague
+                            : activePreset.league || 'GREAT LEAGUE'
+                        );
+                        setIsCreatingNewLogEntry(true);
+                        setEditingLogEntry({
+                          id: `manual_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+                          timestampMs: Date.now(),
+                          league: defaultLg,
+                          combatMode: appCombatMode,
+                          presetId: activePreset.id,
+                          userTeamName: activePreset.name,
+                          userPokemon: activePreset.pokemon.map((m) => m.name).slice(0, 3),
+                          opponents: ['', '', ''],
+                          result: 'WIN',
+                          leadMatchup: 'NEUTRAL',
+                          userElo: currentUserElo ?? null
+                        });
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-emerald-600/30 hover:bg-emerald-600/50 border border-emerald-400/60 text-emerald-100 text-xs font-extrabold transition"
+                      title="Manually log a completed battle (syncs to Cloudflare D1)"
+                    >
+                      ➕ Log Battle
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
                         const gblText = buildCopyGblText(logFilterTimeframe);
                         navigator.clipboard.writeText(gblText);
                         setCopiedFile(true);
@@ -13217,6 +11733,20 @@ export default function App() {
                       className="px-3 py-1.5 rounded-xl bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-400/50 text-emerald-200 text-xs font-bold transition"
                     >
                       📤 Share Log Summary
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const jsonStr = buildAiTrainingDatasetJson(battleLogs, aiTrainingLogs, appCombatMode);
+                        const dayTag = new Date().toISOString().slice(0, 10);
+                        downloadTextFile(jsonStr, `silphscope-ai-dataset-${dayTag}.json`, 'application/json;charset=utf-8');
+                        setStartBattleToast(`🧠 Exported AI Dataset JSON (${aiTrainingLogs.length} 7d traces + ${battleLogs.length} logs)!`);
+                        window.setTimeout(() => setStartBattleToast(null), 3200);
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-cyan-600/20 hover:bg-cyan-600/35 border border-cyan-400/50 text-cyan-200 text-xs font-bold transition"
+                      title="Download full structured AI telemetry & match history dataset (.json)"
+                    >
+                      🧠 Export AI Dataset JSON
                     </button>
                     <button
                       type="button"
@@ -14717,6 +13247,67 @@ export default function App() {
                                   </button>
                                   <button
                                     type="button"
+                                    onClick={async () => {
+                                      if (webMembershipTier !== 'vip' && webMembershipTier !== 'comp') {
+                                        setShowMembershipModal(true);
+                                        setMembershipStatusMsg('🎓 External 14-Day Coach Review Links (?reviewToken=) require VIP / Coach tier!');
+                                        return;
+                                      }
+                                      const cleanUser = webScreenName.trim();
+                                      if (!cleanUser) {
+                                        setIsAccountDrawerOpen(true);
+                                        return;
+                                      }
+                                      try {
+                                        const listRes = await fetch(
+                                          `https://dvr.silphscopepvp.com/v1/replays?user=${encodeURIComponent(cleanUser)}`,
+                                          {
+                                            headers: {
+                                              ...(webUnlockKey.trim() ? { 'X-SilphScope-Unlock-Key': webUnlockKey.trim().toUpperCase() } : {}),
+                                              ...(webSessionToken ? { Authorization: `Bearer ${webSessionToken}` } : {})
+                                            }
+                                          }
+                                        );
+                                        const listJson = await listRes.json().catch(() => null);
+                                        const items = Array.isArray(listJson?.items) ? listJson.items : [];
+                                        const hit = items.find((it: any) => it && it.battleId === entry.id && it.shareId);
+                                        if (!hit?.shareId) {
+                                          setStartBattleToast('🎓 No Cloud DVR recording linked to this battle yet — opening Vault.');
+                                          window.setTimeout(() => setStartBattleToast(null), 3200);
+                                          window.open(`https://dvr.silphscopepvp.com/vault?user=${encodeURIComponent(cleanUser)}`, '_blank');
+                                          return;
+                                        }
+                                        const tokRes = await fetch('https://dvr.silphscopepvp.com/v1/replays/review-token', {
+                                          method: 'POST',
+                                          headers: { 'Content-Type': 'application/json' },
+                                          body: JSON.stringify({
+                                            shareId: hit.shareId,
+                                            screenName: cleanUser,
+                                            unlockKey: webUnlockKey.trim().toUpperCase(),
+                                            sessionToken: webSessionToken
+                                          })
+                                        });
+                                        const tokData = await tokRes.json().catch(() => null);
+                                        if (tokRes.ok && tokData?.ok && tokData.reviewUrl) {
+                                          await navigator.clipboard?.writeText(tokData.reviewUrl).catch(() => {});
+                                          setStartBattleToast(`🎓 Copied 14d Coach Review Link: ${tokData.reviewUrl}`);
+                                          window.setTimeout(() => setStartBattleToast(null), 3600);
+                                        } else {
+                                          setStartBattleToast(`⚠️ ${tokData?.error || 'Could not mint Coach Link.'}`);
+                                          window.setTimeout(() => setStartBattleToast(null), 3200);
+                                        }
+                                      } catch {
+                                        setStartBattleToast('⚠️ Network error while minting 14d Coach Link.');
+                                        window.setTimeout(() => setStartBattleToast(null), 3000);
+                                      }
+                                    }}
+                                    className="px-2.5 py-1.5 rounded-lg bg-fuchsia-500/20 hover:bg-fuchsia-500/35 border border-fuchsia-400/50 text-fuchsia-200 font-bold text-[11px] transition"
+                                    title="Mint & copy a 14-day External Coach Review Link (?reviewToken=) for this battle's DVR replay (VIP)"
+                                  >
+                                    🎓 Coach Link
+                                  </button>
+                                  <button
+                                    type="button"
                                     onClick={() => handleFlagBattleLogIssue(entry)}
                                     className={`px-2.5 py-1.5 rounded-lg font-bold text-[11px] border transition ${
                                       entry.issueFlagged
@@ -14737,7 +13328,22 @@ export default function App() {
                                   </button>
                                   <button
                                     type="button"
-                                    onClick={() => setEditingLogEntry({ ...entry })}
+                                    onClick={() => {
+                                      setIsCreatingNewLogEntry(false);
+                                      setEditingLogEntry({
+                                        ...entry,
+                                        userPokemon: [
+                                          entry.userPokemon?.[0] || '',
+                                          entry.userPokemon?.[1] || '',
+                                          entry.userPokemon?.[2] || ''
+                                        ],
+                                        opponents: [
+                                          entry.opponents?.[0] || '',
+                                          entry.opponents?.[1] || '',
+                                          entry.opponents?.[2] || ''
+                                        ]
+                                      });
+                                    }}
                                     className="px-2.5 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/50 text-amber-200 font-bold text-[11px] transition"
                                   >
                                     ✏️ Edit
@@ -14824,14 +13430,19 @@ export default function App() {
                 </div>
               )}
 
-              {/* Edit Logged Battle Modal */}
+              {/* Edit / Manual Log Battle Modal */}
               {editingLogEntry && (
                 <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-                  <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-5 shadow-2xl space-y-3">
+                  <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-5 shadow-2xl space-y-3">
                     <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-                      <h3 className="font-bold text-sm text-white">✏️ Edit Logged Battle</h3>
+                      <h3 className="font-bold text-sm text-white">
+                        {isCreatingNewLogEntry ? '➕ Log Battle Manually' : '✏️ Edit Logged Battle'}
+                      </h3>
                       <button
-                        onClick={() => setEditingLogEntry(null)}
+                        onClick={() => {
+                          setEditingLogEntry(null);
+                          setIsCreatingNewLogEntry(false);
+                        }}
                         className="text-slate-400 hover:text-white font-bold"
                       >
                         ✕
@@ -14881,6 +13492,91 @@ export default function App() {
                     </div>
 
                     <div className="space-y-2 text-xs">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-[10px] text-slate-400 mb-0.5">League / Format</label>
+                          <select
+                            value={normalizeLeagueName(editingLogEntry.league || 'GREAT LEAGUE')}
+                            onChange={(e) =>
+                              setEditingLogEntry({
+                                ...editingLogEntry,
+                                league: normalizeLeagueName(e.target.value)
+                              })
+                            }
+                            className="w-full bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs text-white"
+                          >
+                            {Array.from(
+                              new Set([
+                                normalizeLeagueName(editingLogEntry.league || 'GREAT LEAGUE'),
+                                ...(appCombatMode === 'show6' ? enabledShow6Leagues : enabledGblLeagues)
+                              ])
+                            ).map((lgOpt) => (
+                              <option key={lgOpt} value={lgOpt}>
+                                {formatLeagueDisplayLabel(lgOpt)}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-[10px] text-slate-400 mb-0.5">Your Team Preset</label>
+                          <select
+                            value={editingLogEntry.presetId || ''}
+                            onChange={(e) => {
+                              const picked = presets.find((pr) => pr.id === e.target.value);
+                              if (!picked) {
+                                setEditingLogEntry({ ...editingLogEntry, presetId: undefined });
+                                return;
+                              }
+                              setEditingLogEntry({
+                                ...editingLogEntry,
+                                presetId: picked.id,
+                                userTeamName: picked.name,
+                                league: normalizeLeagueName(picked.league || editingLogEntry.league),
+                                userPokemon: [
+                                  picked.pokemon[0]?.name || '',
+                                  picked.pokemon[1]?.name || '',
+                                  picked.pokemon[2]?.name || ''
+                                ]
+                              });
+                            }}
+                            className="w-full bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs text-white"
+                          >
+                            <option value="">(Custom Lineup)</option>
+                            {presets.map((pr) => (
+                              <option key={pr.id} value={pr.id}>
+                                {pr.name} ({formatShortMetaBadge(pr.league)})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {[0, 1, 2].map((uIdx) => (
+                          <div key={`user-${uIdx}`}>
+                            <label className="block text-[10px] text-sky-300 mb-0.5">
+                              Your #{uIdx + 1}
+                            </label>
+                            <input
+                              type="text"
+                              value={editingLogEntry.userPokemon?.[uIdx] || ''}
+                              onChange={(e) => {
+                                const nextMine = [
+                                  editingLogEntry.userPokemon?.[0] || '',
+                                  editingLogEntry.userPokemon?.[1] || '',
+                                  editingLogEntry.userPokemon?.[2] || ''
+                                ];
+                                nextMine[uIdx] = e.target.value;
+                                setEditingLogEntry({
+                                  ...editingLogEntry,
+                                  userPokemon: nextMine
+                                });
+                              }}
+                              placeholder={`You #${uIdx + 1}`}
+                              className="w-full bg-slate-950 border border-slate-700 rounded-xl px-2 py-1 text-[11px] text-white"
+                            />
+                          </div>
+                        ))}
+                      </div>
                       {[0, 1, 2].map((slotIdx) => (
                         <div key={slotIdx}>
                           <label className="block text-[10px] text-slate-400 mb-0.5">
@@ -14890,11 +13586,15 @@ export default function App() {
                             type="text"
                             value={editingLogEntry.opponents[slotIdx] || ''}
                             onChange={(e) => {
-                              const nextOpps = [...editingLogEntry.opponents];
+                              const nextOpps = [
+                                editingLogEntry.opponents[0] || '',
+                                editingLogEntry.opponents[1] || '',
+                                editingLogEntry.opponents[2] || ''
+                              ];
                               nextOpps[slotIdx] = e.target.value;
                               setEditingLogEntry({
                                 ...editingLogEntry,
-                                opponents: nextOpps.filter((x) => x.trim().length > 0)
+                                opponents: nextOpps
                               });
                             }}
                             placeholder={`Opponent #${slotIdx + 1}`}
@@ -14932,7 +13632,10 @@ export default function App() {
                     <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
                       <button
                         type="button"
-                        onClick={() => setEditingLogEntry(null)}
+                        onClick={() => {
+                          setEditingLogEntry(null);
+                          setIsCreatingNewLogEntry(false);
+                        }}
                         className="px-3 py-1.5 rounded-xl bg-slate-800 text-slate-300 text-xs font-bold"
                       >
                         Cancel
@@ -14940,33 +13643,44 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => {
-                          const normalizedEditEntry = {
+                          const cleanOpps = editingLogEntry.opponents.map((x) => x.trim()).filter((x) => x.length > 0);
+                          if (cleanOpps.length === 0) {
+                            setStartBattleToast('⚠️ Enter at least Opponent #1 before saving.');
+                            window.setTimeout(() => setStartBattleToast(null), 2600);
+                            return;
+                          }
+                          const cleanMine = (editingLogEntry.userPokemon || []).map((x) => x.trim()).filter((x) => x.length > 0);
+                          const normalizedEditEntry: WebBattleLogEntry = {
                             ...editingLogEntry,
+                            league: normalizeLeagueName(editingLogEntry.league || 'GREAT LEAGUE'),
+                            userPokemon: cleanMine,
+                            opponents: cleanOpps,
                             userElo: sanitizeUserEloWeb(editingLogEntry.userElo)
                           };
                           const recomputedQuality = resolveLogEntryQuality(
                             { ...normalizedEditEntry, quality: undefined },
                             presets
                           );
-                          const updated = battleLogs.map((b) =>
-                            b.id === normalizedEditEntry.id
-                              ? {
-                                  ...normalizedEditEntry,
-                                  bmfScore: recomputedQuality ? recomputedQuality.pPre : null,
-                                  execWae: recomputedQuality ? recomputedQuality.execWae : null,
-                                  badges: recomputedQuality ? [recomputedQuality.badgeLabel] : [],
-                                  flags: recomputedQuality ? recomputedQuality.contextualFlags : [],
-                                  quality: recomputedQuality,
-                                  updatedAt: Date.now()
-                                }
-                              : b
-                          );
+                          const finalizedEntry: WebBattleLogEntry = {
+                            ...normalizedEditEntry,
+                            bmfScore: recomputedQuality ? recomputedQuality.pPre : null,
+                            execWae: recomputedQuality ? recomputedQuality.execWae : null,
+                            badges: recomputedQuality ? [recomputedQuality.badgeLabel] : [],
+                            flags: recomputedQuality ? recomputedQuality.contextualFlags : [],
+                            quality: recomputedQuality,
+                            updatedAt: Date.now()
+                          };
+                          const existsInLogs = !isCreatingNewLogEntry && battleLogs.some((b) => b.id === finalizedEntry.id);
+                          const updated = existsInLogs
+                            ? battleLogs.map((b) => (b.id === finalizedEntry.id ? finalizedEntry : b))
+                            : [finalizedEntry, ...battleLogs];
                           saveBattleLogsToStorage(updated);
                           setEditingLogEntry(null);
+                          setIsCreatingNewLogEntry(false);
                         }}
                         className="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold"
                       >
-                        Save Changes
+                        {isCreatingNewLogEntry ? 'Log Battle' : 'Save Changes'}
                       </button>
                     </div>
                   </div>
@@ -14975,10 +13689,26 @@ export default function App() {
 
               {/* Interactive Post-Game Overlay Replay Inspector Modal */}
               {replayLogEntry && (() => {
+                const replayLg = normalizeLeagueName(replayLogEntry.league || activePreset.league || 'GREAT LEAGUE');
+                const allReplayPresets = [...gblPresets, ...show6Presets3];
+                const matchedReplayPreset =
+                  allReplayPresets.find((p) => p.id === replayLogEntry.presetId) ||
+                  allReplayPresets.find(
+                    (p) =>
+                      normalizeLeagueName(p.league) === replayLg &&
+                      (replayLogEntry.userPokemon || []).length >= 3 &&
+                      p.pokemon.length >= 3 &&
+                      p.pokemon.slice(0, 3).every((m, idx) => m.name.toLowerCase() === (replayLogEntry.userPokemon?.[idx] || '').toLowerCase())
+                  ) ||
+                  activePreset;
                 const replayTeamNames =
                   replayLogEntry.userPokemon && replayLogEntry.userPokemon.length === 3
                     ? replayLogEntry.userPokemon
-                    : activePreset.pokemon.map((p) => p.name);
+                    : matchedReplayPreset.pokemon.map((p) => p.name);
+                const replayTeamSlots = replayTeamNames.map((nm, idx) => {
+                  const slot = matchedReplayPreset.pokemon.find((m) => m.name.toLowerCase() === nm.toLowerCase()) || matchedReplayPreset.pokemon[idx];
+                  return slot ? { ...slot, name: nm } : undefined;
+                }).filter((s): s is TeamMember => Boolean(s));
                 const replayOpps =
                   replayLogEntry.opponents && replayLogEntry.opponents.length > 0
                     ? replayLogEntry.opponents
@@ -14986,23 +13716,24 @@ export default function App() {
                 const safeUserSlot = Math.max(0, Math.min(replayUserIdx, replayTeamNames.length - 1));
                 const safeOppSlot = Math.max(0, Math.min(replayOppIdx, replayOpps.length - 1));
                 const activeReplayUserMon = replayTeamNames[safeUserSlot] || 'Palkia (Origin)';
+                const activeReplayUserSlot = replayTeamSlots[safeUserSlot];
                 const activeReplayOppMon = replayOpps[safeOppSlot] || replayOpps[0];
-                const rawOpp = POKEMON_DATABASE[activeReplayOppMon] || POKEMON_DATABASE['Zacian (Crowned)'];
+                const rawOpp = findPokemonByName(activeReplayOppMon, replayLg) || POKEMON_DATABASE[activeReplayOppMon] || POKEMON_DATABASE['Zacian (Crowned)'];
                 const effOpp = computeEffectiveStatsForLeague(
                   rawOpp,
-                  (replayLogEntry.league as LeagueType) || 'GREAT LEAGUE',
+                  replayLg,
                   undefined,
                   undefined,
                   replayOppShadow
                 );
-                const recUser = getRecommendedMovesForPokemon(
-                  activeReplayUserMon,
-                  (replayLogEntry.league as LeagueType) || 'GREAT LEAGUE'
-                );
-                const userFast = recUser?.fastMove || 'Dragon Breath';
-                const rawUserStats = POKEMON_DATABASE[activeReplayUserMon] || Object.values(POKEMON_DATABASE).find((p) => p.name.toLowerCase() === activeReplayUserMon.toLowerCase()) || POKEMON_DATABASE['Palkia (Origin)'];
+                const recUser = getRecommendedMovesForPokemon(activeReplayUserMon, replayLg);
+                const userFast = activeReplayUserSlot?.fastMove || recUser?.fastMove || 'Dragon Breath';
+                const rawUserStats = findPokemonByName(activeReplayUserMon, replayLg) || POKEMON_DATABASE[activeReplayUserMon] || POKEMON_DATABASE['Palkia (Origin)'];
                 const userTurns = resolveFastMove(rawUserStats, userFast)?.turns || FAST_MOVE_TURN_LOOKUP[userFast.toLowerCase()] || 2;
-                const userCharged = [recUser?.chargedMove1 || 'Aqua Tail', recUser?.chargedMove2 || 'Spacial Rend'];
+                const userCharged = [
+                  activeReplayUserSlot?.chargedMove1 || recUser?.chargedMove1 || 'Aqua Tail',
+                  activeReplayUserSlot?.chargedMove2 || recUser?.chargedMove2 || 'Spacial Rend'
+                ];
                 const replayOppTiming = calculateOpponentMoveTimingRows(
                   effOpp,
                   activeReplayUserMon,
@@ -15012,8 +13743,8 @@ export default function App() {
                   userFast,
                   userCharged,
                   oppCountMode,
-                  (replayLogEntry.league as LeagueType) || 'GREAT LEAGUE',
-                  undefined,
+                  replayLg,
+                  replayTeamSlots.length >= 3 ? replayTeamSlots : undefined,
                   enable4ChargedMoves
                 );
                 const replayMyTiming = calculateMyMoveTimingRows(
@@ -15026,8 +13757,8 @@ export default function App() {
                   userFast,
                   replayOpps,
                   replayOppTiming.maxHorizonTurns,
-                  (replayLogEntry.league as LeagueType) || 'GREAT LEAGUE',
-                  undefined,
+                  replayLg,
+                  activeReplayUserSlot,
                   enable4ChargedMoves
                 );
 
@@ -16744,11 +15475,37 @@ export default function App() {
                       const remote = JSON.parse(importBundleText);
                       const mergedTombstones = new Set<string>(deletedLogIds);
                       if (Array.isArray(remote.deletedLogIds)) {
-                        remote.deletedLogIds.forEach((id: string) => mergedTombstones.add(id));
+                        remote.deletedLogIds.forEach((id: string) => id && mergedTombstones.add(id));
                       }
+                      const allLocalTeams = [
+                        ...gblPresets.map((p) => ({ ...p, combatMode: 'gbl' as const })),
+                        ...show6Presets3.map((p) => ({ ...p, combatMode: 'show6' as const }))
+                      ];
+                      const pMap = new Map<string, TeamPreset>();
+                      allLocalTeams.forEach((p) => pMap.set(p.id, p));
+                      if (Array.isArray(remote.teamPresets)) {
+                        remote.teamPresets.forEach((rp: TeamPreset) => {
+                          if (!rp?.id) return;
+                          const prev = pMap.get(rp.id);
+                          if (!prev || (Number(rp.updatedAt) || 0) >= (Number(prev.updatedAt) || 0)) {
+                            pMap.set(rp.id, rp);
+                          }
+                        });
+                      }
+                      const mergedAllTeams = Array.from(pMap.values());
+                      const nextGblTeams = mergedAllTeams.filter(
+                        (p) => p.combatMode !== 'show6' && !String(p.id).startsWith('show6-preset3-')
+                      );
+                      const nextShow6Teams = mergedAllTeams.filter(
+                        (p) => p.combatMode === 'show6' || String(p.id).startsWith('show6-preset3-')
+                      );
+                      setGblPresets(nextGblTeams);
+                      setShow6Presets3(nextShow6Teams);
+
+                      const show6Ids = new Set(nextShow6Teams.map((p) => p.id));
                       const logMap = new Map<string, WebBattleLogEntry>();
-                      battleLogs.forEach((l) => {
-                        if (!mergedTombstones.has(l.id)) logMap.set(l.id, l);
+                      [...gblBattleLogs, ...show6BattleLogs].forEach((l) => {
+                        if (l?.id && !mergedTombstones.has(l.id)) logMap.set(l.id, l);
                       });
                       if (Array.isArray(remote.battleLogs)) {
                         remote.battleLogs.forEach((r: WebBattleLogEntry) => {
@@ -16760,20 +15517,70 @@ export default function App() {
                         });
                       }
                       const mergedLogs = Array.from(logMap.values()).sort((a, b) => b.timestampMs - a.timestampMs);
-                      saveBattleLogsToStorage(mergedLogs);
+                      const nextGblLogs = mergedLogs.filter(
+                        (l) => l.combatMode !== 'show6' && !show6Ids.has(l.presetId || '') && !String(l.presetId || '').startsWith('show6-')
+                      );
+                      const nextShow6Logs = mergedLogs.filter(
+                        (l) => l.combatMode === 'show6' || show6Ids.has(l.presetId || '') || String(l.presetId || '').startsWith('show6-')
+                      );
+                      setGblBattleLogs(nextGblLogs);
+                      setShow6BattleLogs(nextShow6Logs);
+                      localStorage.setItem('gbl_battle_logs_v1', JSON.stringify(nextGblLogs));
+                      localStorage.setItem('gbl_show6_battle_logs_v1', JSON.stringify(nextShow6Logs));
 
-                      if (Array.isArray(remote.teamPresets)) {
-                        const pMap = new Map<string, TeamPreset>();
-                        presets.forEach((p) => pMap.set(p.id, p));
-                        remote.teamPresets.forEach((rp: TeamPreset) => {
-                          if (rp?.id) pMap.set(rp.id, rp);
+                      if (Array.isArray(remote.builtPokemon)) {
+                        const bDel = new Set<string>([
+                          ...deletedBuiltPokemonIds,
+                          ...(Array.isArray(remote.deletedBuiltPokemonIds) ? remote.deletedBuiltPokemonIds : [])
+                        ]);
+                        const bMap = new Map<string, BuiltPokemonEntry>();
+                        builtPokemonRoster.forEach((b) => {
+                          if (b?.id && !bDel.has(b.id)) bMap.set(b.id, b);
                         });
-                        setPresets(Array.from(pMap.values()));
+                        remote.builtPokemon.forEach((rb: BuiltPokemonEntry) => {
+                          if (!rb?.id || bDel.has(rb.id)) return;
+                          const prev = bMap.get(rb.id);
+                          if (!prev || (Number(rb.updatedAt) || 0) >= (Number(prev.updatedAt) || 0)) {
+                            bMap.set(rb.id, rb);
+                          }
+                        });
+                        setBuiltPokemonRoster(Array.from(bMap.values()));
+                        setDeletedBuiltPokemonIds(Array.from(bDel));
                       }
+
+                      if (Array.isArray(remote.show6Rosters)) {
+                        const rMap = new Map<string, { side: 'my' | 'opp'; roster: Show6RosterOf6Preset }>();
+                        show6Rosters6.forEach((r) => r?.id && rMap.set(`MY_${r.id}`, { side: 'my', roster: r }));
+                        show6OpponentRosters6.forEach((r) => r?.id && rMap.set(`OPP_${r.id}`, { side: 'opp', roster: r }));
+                        remote.show6Rosters.forEach((rw: any) => {
+                          const side: 'my' | 'opp' = rw?.side === 'opp' || String(rw?.rosterKey || '').startsWith('OPP_') ? 'opp' : 'my';
+                          const rid = String(rw?.id || rw?.rosterKey || '').replace(/^(MY_|OPP_)/, '').trim();
+                          if (!rid) return;
+                          const rk = `${side === 'opp' ? 'OPP_' : 'MY_'}${rid}`;
+                          const mons = Array.isArray(rw?.slots) && rw.slots.length > 0
+                            ? rw.slots
+                            : (Array.isArray(rw?.pokemon) ? rw.pokemon : []).map((nm: string) => ({ name: String(nm || '') }));
+                          const rec: Show6RosterOf6Preset = {
+                            id: rid,
+                            name: String(rw?.name || 'Show 6 Roster'),
+                            league: normalizeLeagueName(rw?.league || 'BATTLE FRONTIER (SPECTRAL)'),
+                            pokemon: mons,
+                            updatedAt: Number(rw?.updatedAt) || Date.now(),
+                            notes: rw?.notes || undefined
+                          };
+                          const prev = rMap.get(rk);
+                          if (!prev || (Number(rec.updatedAt) || 0) >= (Number(prev.roster.updatedAt) || 0)) {
+                            rMap.set(rk, { side, roster: rec });
+                          }
+                        });
+                        setShow6Rosters6(Array.from(rMap.values()).filter((x) => x.side === 'my').map((x) => x.roster));
+                        setShow6OpponentRosters6(Array.from(rMap.values()).filter((x) => x.side === 'opp').map((x) => x.roster));
+                      }
+
                       const tombArr = Array.from(mergedTombstones);
                       setDeletedLogIds(tombArr);
                       localStorage.setItem('gbl_deleted_log_ids_v1', JSON.stringify(tombArr));
-                      setLastCloudSyncStatus(`Reconciled bundle (${mergedLogs.length} battles)`);
+                      setLastCloudSyncStatus(`Reconciled bundle (${mergedLogs.length} battles, ${mergedAllTeams.length} teams)`);
                       setShowImportBundleModal(false);
                     } catch {
                       alert('Invalid Delta Sync JSON bundle.');
@@ -17604,7 +16411,7 @@ export default function App() {
           color: activeTheme.textSecondaryHex
         }}
       >
-        SilphScope PvP v10.20 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
+        SilphScope PvP v10.30 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
       </footer>
         </>
       )}
@@ -17736,14 +16543,14 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Activate / Login via Username+Token, Username+Password, or GitHub OAuth */}
+              {/* Activate / Login via Unlock Key, Email Claim Code, or Vault Password */}
               <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="text-xs font-extrabold text-sky-300">
                     🔐 Sign In / Activate Membership &amp; DVR Vault:
                   </div>
                   <div className="flex items-center gap-1.5">
-                    {(['token', 'password', 'github'] as const).map((tab) => (
+                    {(['token', 'password'] as const).map((tab) => (
                       <button
                         key={tab}
                         type="button"
@@ -17755,38 +16562,57 @@ export default function App() {
                         }`}
                       >
                         {tab === 'token'
-                          ? '🔑 Username + Token'
-                          : tab === 'password'
-                          ? '🔒 Username + Password'
-                          : '🐙 GitHub Login'}
+                          ? '🔑 Key / Email Claim Code'
+                          : '🔒 Username + Password'}
                       </button>
                     ))}
                   </div>
                 </div>
 
                 {webAuthTab === 'token' && (
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                    <input
-                      type="text"
-                      value={webScreenName}
-                      onChange={(e) => setWebScreenName(e.target.value)}
-                      placeholder="Trainer Screen Name (e.g. sportsfan986)"
-                      className="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white font-bold"
-                    />
-                    <input
-                      type="text"
-                      value={webUnlockKey}
-                      onChange={(e) => setWebUnlockKey(e.target.value)}
-                      placeholder="Unlock Key (SSPVP-PRO-...)"
-                      className="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-amber-300 font-mono font-bold"
-                    />
-                    <input
-                      type="email"
-                      value={webClaimEmail}
-                      onChange={(e) => setWebClaimEmail(e.target.value)}
-                      placeholder="Or Checkout Email"
-                      className="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white"
-                    />
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <input
+                        type="text"
+                        value={webScreenName}
+                        onChange={(e) => setWebScreenName(e.target.value)}
+                        placeholder="Trainer Screen Name (e.g. sportsfan986)"
+                        className="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white font-bold"
+                      />
+                      <input
+                        type="text"
+                        value={webUnlockKey}
+                        onChange={(e) => setWebUnlockKey(e.target.value)}
+                        placeholder="Unlock Key (SSPVP-PRO-...)"
+                        className="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-amber-300 font-mono font-bold"
+                      />
+                      <input
+                        type="email"
+                        value={webClaimEmail}
+                        onChange={(e) => setWebClaimEmail(e.target.value)}
+                        placeholder="Or Checkout Email"
+                        className="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={6}
+                        value={webClaimCode}
+                        onChange={(e) => setWebClaimCode(e.target.value.replace(/[^0-9]/g, '').slice(0, 6))}
+                        placeholder="6-Digit Email Claim Code (optional)"
+                        className="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-emerald-300 font-mono font-bold w-64 max-w-full"
+                      />
+                      <button
+                        type="button"
+                        disabled={claimCodeSending}
+                        onClick={handleSendWebClaimCode}
+                        className="px-3 py-2 rounded-xl bg-sky-700 hover:bg-sky-600 disabled:opacity-50 text-white font-bold text-xs transition"
+                      >
+                        {claimCodeSending ? '⏳ Sending...' : '📧 Send 6-Digit Code'}
+                      </button>
+                    </div>
                   </div>
                 )}
 
@@ -17809,65 +16635,15 @@ export default function App() {
                   </div>
                 )}
 
-                {webAuthTab === 'github' && (
-                  <div className="space-y-2">
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      <input
-                        type="text"
-                        value={webScreenName}
-                        onChange={(e) => setWebScreenName(e.target.value)}
-                        placeholder="Trainer Screen Name (optional if matches GitHub)"
-                        className="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white font-bold flex-1 min-w-[200px]"
-                      />
-                      <button
-                        type="button"
-                        onClick={handleStartWebGitHubLogin}
-                        className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white font-extrabold text-xs shadow transition"
-                      >
-                        🐙 1-Click Sign In with GitHub
-                      </button>
-                    </div>
-                    {ghDeviceCodeInfo && (
-                      <div className="p-2.5 rounded-xl bg-slate-900 border border-sky-500/50 flex flex-wrap items-center justify-between gap-2 text-xs">
-                        <span className="text-slate-300">
-                          1. Copy Code:{' '}
-                          <strong className="text-sky-300 font-mono text-sm px-2 py-0.5 bg-slate-950 rounded">
-                            {ghDeviceCodeInfo.user_code}
-                          </strong>
-                        </span>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <a
-                            href={ghDeviceCodeInfo.verification_uri}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="px-3 py-1 rounded-lg bg-emerald-600 text-white font-bold"
-                          >
-                            2. Open GitHub &amp; Authorize ↗
-                          </a>
-                          <button
-                            type="button"
-                            onClick={() => pollWebGitHubDeviceNow(ghDeviceCodeInfo.device_code, true)}
-                            className="px-3 py-1 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold"
-                          >
-                            ✅ 3. I&apos;ve Authorized — Finish Sign-In
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
-
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 flex-wrap">
-                    {webAuthTab !== 'github' && (
-                      <button
-                        type="button"
-                        onClick={handleVerifyWebMembership}
-                        className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs shadow-lg transition"
-                      >
-                        ✅ Sign In &amp; Activate Membership
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={handleVerifyWebMembership}
+                      className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs shadow-lg transition"
+                    >
+                      ✅ Sign In &amp; Activate Membership
+                    </button>
                     <a
                       href={`https://dvr.silphscopepvp.com/vault${webScreenName.trim() ? `?user=${encodeURIComponent(webScreenName.trim())}` : ''}`}
                       target="_blank"

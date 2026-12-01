@@ -111,8 +111,6 @@ import com.gbl.overlay.OverlayService.Companion.DEFAULT_PROACTIVE_ENERGY_LEAD_MS
 import com.gbl.overlay.OverlayService.Companion.DEFAULT_SHIELD_CHIP_TOLERANCE_PCT
 import com.gbl.overlay.OverlayService.Companion.DEFAULT_SWAP_THROW_ROLLBACK_WINDOW_MS
 import com.gbl.overlay.OverlayService.Companion.EnergyLedgerEntry
-import com.gbl.overlay.OverlayService.Companion.GITHUB_OAUTH_CLIENT_ID
-import com.gbl.overlay.OverlayService.Companion.GitHubDeviceCodeResponse
 import com.gbl.overlay.OverlayService.Companion.isAiTelemetryUploadInFlight
 import com.gbl.overlay.OverlayService.Companion.MOVE_ENERGY_COST
 import com.gbl.overlay.OverlayService.Companion.PostCutsceneHpAuditRecord
@@ -123,6 +121,7 @@ import com.gbl.overlay.OverlayService.Companion.PREFS_KEY_AUTO_UPLOAD_AI_LOGS
 import com.gbl.overlay.OverlayService.Companion.PREFS_KEY_BATTLE_LOGS
 import com.gbl.overlay.OverlayService.Companion.PREFS_KEY_DEBOUNCE_TOLERANCE_PCT
 import com.gbl.overlay.OverlayService.Companion.PREFS_KEY_DELETED_LOG_IDS
+import com.gbl.overlay.OverlayService.Companion.PREFS_KEY_DELETED_SHOW6_ROSTER_KEYS
 import com.gbl.overlay.OverlayService.Companion.PREFS_KEY_DELETED_TEAM_IDS
 import com.gbl.overlay.OverlayService.Companion.PREFS_KEY_DEVICE_TELEMETRY_HASH
 import com.gbl.overlay.OverlayService.Companion.PREFS_KEY_ENERGY_DEBOUNCE_SAMPLES
@@ -135,8 +134,12 @@ import com.gbl.overlay.OverlayService.Companion.PREFS_KEY_LAST_DVR_UPLOAD_PATH
 import com.gbl.overlay.OverlayService.Companion.PREFS_KEY_PENDING_AI_TELEMETRY_V510
 import com.gbl.overlay.OverlayService.Companion.PREFS_KEY_PENDING_SETTINGS_CHANGES_V513
 import com.gbl.overlay.OverlayService.Companion.PREFS_KEY_PERSISTENT_TEAMS
+import com.gbl.overlay.OverlayService.Companion.PREFS_KEY_SHOW6_BATTLE_LOGS
+import com.gbl.overlay.OverlayService.Companion.PREFS_KEY_SHOW6_DELETED_LOG_IDS
+import com.gbl.overlay.OverlayService.Companion.PREFS_KEY_SHOW6_OPPONENT_ROSTERS_OF_6
 import com.gbl.overlay.OverlayService.Companion.PREFS_KEY_SHOW6_PRESETS_OF_3
 import com.gbl.overlay.OverlayService.Companion.PREFS_KEY_SHOW6_DELETED_TEAM_IDS
+import com.gbl.overlay.OverlayService.Companion.PREFS_KEY_SHOW6_ROSTERS_OF_6
 import com.gbl.overlay.OverlayService.Companion.PREFS_KEY_SHOW6_SELECTED_PRESET_ID
 import com.gbl.overlay.OverlayService.Companion.PREFS_KEY_PROACTIVE_ENERGY_LEAD_MS
 import com.gbl.overlay.OverlayService.Companion.PREFS_KEY_SETTINGS_CHANGE_HISTORY_V513
@@ -152,6 +155,7 @@ import com.gbl.overlay.OverlayService.Companion.PREFS_KEY_TOTAL_AI_TELEMETRY_UPL
 import com.gbl.overlay.OverlayService.Companion.PREFS_KEY_TOTAL_DVR_UPLOADED_COUNT
 import com.gbl.overlay.OverlayService.Companion.runV602ScannerDefaultsMigrationStatic
 import com.gbl.overlay.OverlayService.Companion.SyncBattleLogRecord
+import com.gbl.overlay.OverlayService.Companion.SyncShow6RosterRecord
 import com.gbl.overlay.OverlayService.Companion.SyncTeamPresetRecord
 import com.gbl.overlay.OverlayService.Companion.SyncVaultPayload
 
@@ -334,6 +338,36 @@ internal fun OverlayService.Companion.reconcileSyncVaultPayloads(
         }
     }
 
+    val localShow6Rosters = local.show6Rosters.orEmpty()
+    val remoteShow6Rosters = remote.show6Rosters.orEmpty()
+    val localRosterMap = localShow6Rosters.filter { it.rosterKey.isNotBlank() }.associateBy { it.rosterKey }
+    val remoteRosterMap = remoteShow6Rosters.filter { it.rosterKey.isNotBlank() }.associateBy { it.rosterKey }
+    val localDeletedRosterSet = local.deletedShow6RosterKeys.orEmpty().toSet()
+    val remoteDeletedRosterSet = remote.deletedShow6RosterKeys.orEmpty().toSet()
+    val allDeletedRosters = (localDeletedRosterSet + remoteDeletedRosterSet).filter { k ->
+        val l = localRosterMap[k]
+        val r = remoteRosterMap[k]
+        val restoredLocally = l != null && k !in localDeletedRosterSet && (l.updatedAt > remote.updatedAt || k !in remoteRosterMap)
+        val restoredRemotely = r != null && k !in remoteDeletedRosterSet && (r.updatedAt > local.updatedAt && k !in localDeletedRosterSet)
+        !(restoredLocally || restoredRemotely)
+    }.toSet()
+    val orderedRosterKeys = mutableListOf<String>()
+    for (sr in localShow6Rosters) {
+        if (sr.rosterKey.isNotBlank() && sr.rosterKey !in allDeletedRosters && !orderedRosterKeys.contains(sr.rosterKey)) orderedRosterKeys.add(sr.rosterKey)
+    }
+    for (sr in remoteShow6Rosters) {
+        if (sr.rosterKey.isNotBlank() && sr.rosterKey !in allDeletedRosters && !orderedRosterKeys.contains(sr.rosterKey)) orderedRosterKeys.add(sr.rosterKey)
+    }
+    val mergedShow6Rosters = orderedRosterKeys.mapNotNull { rk ->
+        val l = localRosterMap[rk]
+        val r = remoteRosterMap[rk]
+        when {
+            l != null && r != null -> if (r.updatedAt > l.updatedAt) r else l
+            r != null -> r
+            else -> l
+        }
+    }.sortedByDescending { it.updatedAt }
+
     val mergedPayload = SyncVaultPayload(
         schemaVersion = 3,
         updatedAt = System.currentTimeMillis(),
@@ -343,96 +377,12 @@ internal fun OverlayService.Companion.reconcileSyncVaultPayloads(
         deletedTeamIds = allDeletedTeams.toList(),
         builtPokemon = mergedBuilt,
         deletedBuiltPokemonIds = allDeletedBuilt.toList(),
+        show6Rosters = mergedShow6Rosters.takeIf { it.isNotEmpty() },
+        deletedShow6RosterKeys = allDeletedRosters.takeIf { it.isNotEmpty() }?.toList(),
         userSettings = mergedSettings,
         settingsUpdatedAt = mergedSettingsUpdatedAt
     )
     return Triple(mergedPayload, newOrUpdatedLogsFromRemote, newOrUpdatedTeamsFromRemote)
-}
-
-private val SENSITIVE_VAULT_STRING_PREF_KEYS = setOf(
-    OverlayService.PREFS_KEY_REPLAY_UNLOCK_KEY,
-    OverlayService.PREFS_KEY_REPLAY_LICENSE_TIER,
-    OverlayService.PREFS_KEY_REPLAY_LICENSE_JSON,
-    OverlayService.PREFS_KEY_REPLAY_VAULT_MAP_JSON
-)
-
-private const val VAULT_SECRET_ENC_PREFIX = "ENC_GCM_V1:"
-private const val VAULT_PBKDF2_SALT_PREFIX = "SilphScopePvP_VaultSalt_v643_"
-
-internal fun OverlayService.Companion.deriveGitHubAccountVaultAesKeyStatic(
-    githubUserId: String,
-    githubUsername: String
-): javax.crypto.SecretKey {
-    val cleanUser = githubUsername.trim().lowercase()
-    val cleanId = githubUserId.trim().ifEmpty { cleanUser }
-    val passChars = "sspvp_gh_vault|$cleanId|$cleanUser|9f8e7d6c5b4a".toCharArray()
-    val saltBytes = "$VAULT_PBKDF2_SALT_PREFIX$cleanId:$cleanUser".toByteArray(Charsets.UTF_8)
-    val factory = javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
-    val spec = javax.crypto.spec.PBEKeySpec(passChars, saltBytes, 12000, 256)
-    val secret = factory.generateSecret(spec)
-    return javax.crypto.spec.SecretKeySpec(secret.encoded, "AES")
-}
-
-internal fun OverlayService.Companion.encryptVaultSecretForGitHubUserStatic(
-    plaintext: String,
-    githubUserId: String,
-    githubUsername: String
-): String {
-    if (plaintext.isBlank() || githubUsername.isBlank()) return ""
-    if (plaintext.startsWith(VAULT_SECRET_ENC_PREFIX)) return plaintext
-    return try {
-        val key = deriveGitHubAccountVaultAesKeyStatic(githubUserId, githubUsername)
-        val iv = ByteArray(12)
-        java.security.SecureRandom().nextBytes(iv)
-        val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, key, javax.crypto.spec.GCMParameterSpec(128, iv))
-        val aad = "SilphScopePvP-UnlockVault-v1|${githubUserId.trim().ifEmpty { githubUsername.trim().lowercase() }}|${githubUsername.trim().lowercase()}"
-        cipher.updateAAD(aad.toByteArray(Charsets.UTF_8))
-        val cipherBytes = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
-        val combined = ByteArray(iv.size + cipherBytes.size)
-        System.arraycopy(iv, 0, combined, 0, iv.size)
-        System.arraycopy(cipherBytes, 0, combined, iv.size, cipherBytes.size)
-        VAULT_SECRET_ENC_PREFIX + android.util.Base64.encodeToString(combined, android.util.Base64.NO_WRAP)
-    } catch (_: Exception) {
-        ""
-    }
-}
-
-internal fun OverlayService.Companion.decryptVaultSecretForGitHubUserStatic(
-    encoded: String,
-    githubUserId: String,
-    githubUsername: String
-): String? {
-    val trimmed = encoded.trim()
-    if (trimmed.isEmpty()) return null
-    if (!trimmed.startsWith(VAULT_SECRET_ENC_PREFIX)) {
-        // Legacy plaintext fallback only if user is authenticated on GitHub
-        return if (githubUsername.isNotBlank()) trimmed else null
-    }
-    if (githubUsername.isBlank()) return null
-    val b64 = trimmed.removePrefix(VAULT_SECRET_ENC_PREFIX)
-    val rawBytes = try {
-        android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
-    } catch (_: Exception) {
-        return null
-    }
-    if (rawBytes.size <= 12) return null
-    val iv = rawBytes.copyOfRange(0, 12)
-    val cipherBytes = rawBytes.copyOfRange(12, rawBytes.size)
-    // Try with exact (githubUserId, githubUsername) first, then fallback to (username, username) if ID was not yet cached when encrypted
-    val candidateIds = listOf(githubUserId.trim(), githubUsername.trim().lowercase()).filter { it.isNotEmpty() }.distinct()
-    for (candId in candidateIds) {
-        try {
-            val key = deriveGitHubAccountVaultAesKeyStatic(candId, githubUsername)
-            val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(javax.crypto.Cipher.DECRYPT_MODE, key, javax.crypto.spec.GCMParameterSpec(128, iv))
-            val aad = "SilphScopePvP-UnlockVault-v1|$candId|${githubUsername.trim().lowercase()}"
-            cipher.updateAAD(aad.toByteArray(Charsets.UTF_8))
-            val plainBytes = cipher.doFinal(cipherBytes)
-            return String(plainBytes, Charsets.UTF_8)
-        } catch (_: Exception) {}
-    }
-    return null
 }
 
 private val SYNCABLE_STRING_PREF_KEYS: List<String> = listOf(
@@ -442,10 +392,6 @@ private val SYNCABLE_STRING_PREF_KEYS: List<String> = listOf(
     OverlayService.PREFS_KEY_AI_ADVICE_HUD_POSITION,
     OverlayService.PREFS_KEY_CHARGE_CIRCLE_PRIORITY_MODE,
     OverlayService.PREFS_KEY_ALT_FAST_DETECT_STRICTNESS,
-    OverlayService.PREFS_KEY_REPLAY_UNLOCK_KEY,
-    OverlayService.PREFS_KEY_REPLAY_LICENSE_TIER,
-    OverlayService.PREFS_KEY_REPLAY_LICENSE_JSON,
-    OverlayService.PREFS_KEY_REPLAY_VAULT_MAP_JSON,
     OverlayService.PREFS_KEY_DVR_RECORDING_MODE,
     OverlayService.PREFS_KEY_HAPTIC_CATCH_SENSITIVITY,
     OverlayService.PREFS_KEY_HAPTIC_INTENSITY,
@@ -457,7 +403,7 @@ private val SYNCABLE_STRING_PREF_KEYS: List<String> = listOf(
     OverlayService.PREFS_KEY_FREE_DAILY_SPOTLIGHT_MAP,
     OverlayService.PREFS_KEY_GBL_RANK_RAMP_STATE_JSON,
     "opp_count_mode",
-    "app_combat_mode"
+    OverlayService.PREFS_KEY_APP_COMBAT_MODE
 )
 
 private val SYNCABLE_BOOLEAN_PREF_KEYS = listOf(
@@ -526,31 +472,10 @@ private val SYNCABLE_FLOAT_PREF_KEYS = listOf(
 )
 
 internal fun OverlayService.Companion.exportSyncableSettingsMapStatic(
-    prefs: SharedPreferences,
-    isGitHubAuthenticatedSync: Boolean = false,
-    githubUserId: String = "",
-    githubUsername: String = ""
+    prefs: SharedPreferences
 ): Map<String, String> {
     val out = LinkedHashMap<String, String>()
-    val canSyncSecrets = isGitHubAuthenticatedSync &&
-        getEffectiveSyncToken(prefs).isNotEmpty() &&
-        githubUsername.isNotBlank()
     for (k in SYNCABLE_STRING_PREF_KEYS) {
-        if (k in SENSITIVE_VAULT_STRING_PREF_KEYS) {
-            if (!canSyncSecrets) continue
-            val rawSecret = if (k == OverlayService.PREFS_KEY_REPLAY_UNLOCK_KEY) {
-                getEffectiveReplayUnlockKey(prefs)
-            } else {
-                prefs.getString(k, null)?.trim().orEmpty()
-            }
-            if (rawSecret.isNotEmpty()) {
-                val enc = encryptVaultSecretForGitHubUserStatic(rawSecret, githubUserId, githubUsername)
-                if (enc.isNotEmpty()) {
-                    out["S:$k"] = enc
-                }
-            }
-            continue
-        }
         if (prefs.contains(k)) {
             prefs.getString(k, null)?.let { out["S:$k"] = it }
         }
@@ -576,12 +501,9 @@ internal fun OverlayService.Companion.exportSyncableSettingsMapStatic(
 internal fun OverlayService.Companion.applySyncedSettingsMapStatic(
     prefs: SharedPreferences,
     settingsMap: Map<String, String>,
-    settingsUpdatedAt: Long,
-    githubUserId: String = "",
-    githubUsername: String = ""
+    settingsUpdatedAt: Long
 ) {
     if (settingsMap.isEmpty()) return
-    val isGitHubLoggedIn = getEffectiveSyncToken(prefs).isNotEmpty() && githubUsername.isNotBlank()
     val hasExplicitHudDmgMode = settingsMap.containsKey("S:${OverlayService.PREFS_KEY_HUD_DAMAGE_DISPLAY_MODE}")
     val editor = prefs.edit()
     for ((typedKey, rawVal) in settingsMap) {
@@ -591,17 +513,7 @@ internal fun OverlayService.Companion.applySyncedSettingsMapStatic(
         val key = typedKey.substring(sepIdx + 1)
         when (prefix) {
             "S" -> {
-                if (key in SENSITIVE_VAULT_STRING_PREF_KEYS) {
-                    if (!isGitHubLoggedIn) continue
-                    val decrypted = decryptVaultSecretForGitHubUserStatic(rawVal, githubUserId, githubUsername)
-                    if (!decrypted.isNullOrBlank()) {
-                        if (key == OverlayService.PREFS_KEY_REPLAY_UNLOCK_KEY) {
-                            editor.putString(key, encryptSecretWithKeystore(decrypted))
-                        } else {
-                            editor.putString(key, decrypted)
-                        }
-                    }
-                } else if (key == PREFS_KEY_USER_SCREEN_NAME) {
+                if (key == PREFS_KEY_USER_SCREEN_NAME) {
                     val clean = OverlayService.sanitizeScreenNameStatic(rawVal)
                     if (clean.isNotEmpty()) editor.putString(key, clean)
                 } else if (key == OverlayService.PREFS_KEY_CURRENT_USER_ELO) {
@@ -627,6 +539,9 @@ internal fun OverlayService.Companion.applySyncedSettingsMapStatic(
                     if (pulledAnchor != null && (localAnchor == null || pulledAnchor.updatedAt >= localAnchor.updatedAt)) {
                         editor.putString(key, syncGson.toJson(pulledAnchor))
                     }
+                } else if (key == "app_combat_mode" || key == OverlayService.PREFS_KEY_APP_COMBAT_MODE) {
+                    val normMode = if (rawVal.trim().equals("show6", ignoreCase = true)) "show6" else "gbl"
+                    editor.putString(OverlayService.PREFS_KEY_APP_COMBAT_MODE, normMode)
                 } else {
                     editor.putString(key, rawVal)
                 }
@@ -657,20 +572,35 @@ internal fun OverlayService.Companion.applySyncedSettingsMapStatic(
     OverlayService.syncTierThresholdsFromPrefs(prefs)
 }
 
+internal fun OverlayService.Companion.resolveSyncBattleLogCombatMode(
+    log: SyncBattleLogRecord,
+    show6PresetIds: Set<String> = emptySet()
+): String {
+    if (log.combatMode.equals("show6", ignoreCase = true)) return "show6"
+    val lgUpper = log.league.trim().uppercase()
+    if (
+        lgUpper.contains("SHOW 6") ||
+        lgUpper.contains("BATTLE FRONTIER") ||
+        lgUpper.startsWith("BF (") ||
+        lgUpper.startsWith("BF-")
+    ) {
+        return "show6"
+    }
+    val pid = log.presetId.trim()
+    if (pid.isNotEmpty() && (pid.startsWith("show6-") || pid in show6PresetIds)) {
+        return "show6"
+    }
+    return "gbl"
+}
+
 internal fun OverlayService.Companion.buildLocalSyncVaultPayload(
     prefs: SharedPreferences,
-    gson: Gson,
-    isGitHubAuthenticatedSync: Boolean = false,
-    githubUserId: String = "",
-    githubUsername: String = ""
+    gson: Gson
 ): SyncVaultPayload {
     val logsType = object : TypeToken<List<SyncBattleLogRecord>>() {}.type
     val teamsType = object : TypeToken<List<SyncTeamPresetRecord>>() {}.type
+    val rostersType = object : TypeToken<List<OverlayService.Companion.Show6RosterPreset>>() {}.type
     val strListType = object : TypeToken<List<String>>() {}.type
-
-    val logs: List<SyncBattleLogRecord> = try {
-        gson.fromJson(prefs.getString(PREFS_KEY_BATTLE_LOGS, "[]"), logsType) ?: emptyList()
-    } catch (_: Exception) { emptyList() }
 
     val gblTeamsRaw: List<SyncTeamPresetRecord> = try {
         gson.fromJson(prefs.getString(PREFS_KEY_PERSISTENT_TEAMS, "[]"), teamsType) ?: emptyList()
@@ -679,24 +609,54 @@ internal fun OverlayService.Companion.buildLocalSyncVaultPayload(
         gson.fromJson(prefs.getString(PREFS_KEY_SHOW6_PRESETS_OF_3, "[]"), teamsType) ?: emptyList()
     } catch (_: Exception) { emptyList() }
     val combinedTeamMap: LinkedHashMap<String, SyncTeamPresetRecord> = LinkedHashMap()
+    val show6PresetIds = HashSet<String>()
     for (t in gblTeamsRaw) {
         val norm = TeamSyncReconciler.normalizeRecordMode(t.copy(combatMode = "gbl"))
         if (norm.id.isNotBlank()) combinedTeamMap[norm.id] = norm
     }
     for (t in show6TeamsRaw) {
         val norm = TeamSyncReconciler.normalizeRecordMode(t.copy(combatMode = "show6"))
-        if (norm.id.isNotBlank()) combinedTeamMap[norm.id] = norm
+        if (norm.id.isNotBlank()) {
+            combinedTeamMap[norm.id] = norm
+            show6PresetIds.add(norm.id)
+        }
     }
     val teams: List<SyncTeamPresetRecord> = combinedTeamMap.values.toList()
+
+    val gblLogsRaw: List<SyncBattleLogRecord> = try {
+        gson.fromJson(prefs.getString(PREFS_KEY_BATTLE_LOGS, "[]"), logsType) ?: emptyList()
+    } catch (_: Exception) { emptyList() }
+    val show6LogsRaw: List<SyncBattleLogRecord> = try {
+        gson.fromJson(prefs.getString(PREFS_KEY_SHOW6_BATTLE_LOGS, "[]"), logsType) ?: emptyList()
+    } catch (_: Exception) { emptyList() }
+    val combinedLogsMap = LinkedHashMap<String, SyncBattleLogRecord>(gblLogsRaw.size + show6LogsRaw.size)
+    for (l in gblLogsRaw) {
+        if (l.id.isBlank()) continue
+        val resolvedMode = resolveSyncBattleLogCombatMode(l, show6PresetIds)
+        combinedLogsMap[l.id] = if (l.combatMode == resolvedMode) l else l.copy(combatMode = resolvedMode)
+    }
+    for (l in show6LogsRaw) {
+        if (l.id.isBlank()) continue
+        val stamped = if (l.combatMode.equals("show6", ignoreCase = true)) l else l.copy(combatMode = "show6")
+        val existing = combinedLogsMap[l.id]
+        if (existing == null || max(stamped.updatedAt, stamped.timestampMs) >= max(existing.updatedAt, existing.timestampMs)) {
+            combinedLogsMap[l.id] = stamped
+        }
+    }
+    val logs: List<SyncBattleLogRecord> = combinedLogsMap.values.sortedByDescending { it.timestampMs }
 
     val builtType = object : TypeToken<List<BuiltPokemonEntry>>() {}.type
     val builtPokemon: List<BuiltPokemonEntry> = try {
         gson.fromJson(prefs.getString(PREFS_KEY_BUILT_POKEMON_ROSTER, "[]"), builtType) ?: emptyList()
     } catch (_: Exception) { emptyList() }
 
-    val delLogs: List<String> = try {
+    val gblDelLogs: List<String> = try {
         gson.fromJson(prefs.getString(PREFS_KEY_DELETED_LOG_IDS, "[]"), strListType) ?: emptyList()
     } catch (_: Exception) { emptyList() }
+    val show6DelLogs: List<String> = try {
+        gson.fromJson(prefs.getString(PREFS_KEY_SHOW6_DELETED_LOG_IDS, "[]"), strListType) ?: emptyList()
+    } catch (_: Exception) { emptyList() }
+    val delLogs: List<String> = (gblDelLogs + show6DelLogs).filter { it.isNotBlank() }.distinct()
 
     val gblDelTeams: List<String> = try {
         gson.fromJson(prefs.getString(PREFS_KEY_DELETED_TEAM_IDS, "[]"), strListType) ?: emptyList()
@@ -710,12 +670,55 @@ internal fun OverlayService.Companion.buildLocalSyncVaultPayload(
         gson.fromJson(prefs.getString(PREFS_KEY_DELETED_BUILT_POKEMON_IDS, "[]"), strListType) ?: emptyList()
     } catch (_: Exception) { emptyList() }
 
-    val settingsMap = exportSyncableSettingsMapStatic(
-        prefs = prefs,
-        isGitHubAuthenticatedSync = isGitHubAuthenticatedSync,
-        githubUserId = githubUserId,
-        githubUsername = githubUsername
-    )
+    val myShow6Raw: List<OverlayService.Companion.Show6RosterPreset> = try {
+        gson.fromJson(prefs.getString(PREFS_KEY_SHOW6_ROSTERS_OF_6, "[]"), rostersType) ?: emptyList()
+    } catch (_: Exception) { emptyList() }
+    val oppShow6Raw: List<OverlayService.Companion.Show6RosterPreset> = try {
+        gson.fromJson(prefs.getString(PREFS_KEY_SHOW6_OPPONENT_ROSTERS_OF_6, "[]"), rostersType) ?: emptyList()
+    } catch (_: Exception) { emptyList() }
+    val delShow6RosterKeys: List<String> = try {
+        gson.fromJson(prefs.getString(PREFS_KEY_DELETED_SHOW6_ROSTER_KEYS, "[]"), strListType) ?: emptyList()
+    } catch (_: Exception) { emptyList() }
+    val delShow6RosterSet = delShow6RosterKeys.toSet()
+    val show6Rosters = mutableListOf<SyncShow6RosterRecord>()
+    for (r in myShow6Raw) {
+        if (r.id.isBlank()) continue
+        val rk = "MY_${r.id.trim()}"
+        if (rk in delShow6RosterSet) continue
+        show6Rosters.add(
+            SyncShow6RosterRecord(
+                rosterKey = rk,
+                side = "my",
+                id = r.id.trim(),
+                name = r.name,
+                league = r.league,
+                pokemon = r.pokemon,
+                slots = r.slots,
+                updatedAt = if (r.updatedAt > 0L) r.updatedAt else 1L,
+                notes = r.notes
+            )
+        )
+    }
+    for (r in oppShow6Raw) {
+        if (r.id.isBlank()) continue
+        val rk = "OPP_${r.id.trim()}"
+        if (rk in delShow6RosterSet) continue
+        show6Rosters.add(
+            SyncShow6RosterRecord(
+                rosterKey = rk,
+                side = "opp",
+                id = r.id.trim(),
+                name = r.name,
+                league = r.league,
+                pokemon = r.pokemon,
+                slots = r.slots,
+                updatedAt = if (r.updatedAt > 0L) r.updatedAt else 1L,
+                notes = r.notes
+            )
+        )
+    }
+
+    val settingsMap = exportSyncableSettingsMapStatic(prefs = prefs)
     val settingsUpdAt = prefs.getLong(PREFS_KEY_USER_SETTINGS_UPDATED_AT, 0L)
     val extMetaMap = GoBattleLogImporter.getAllSnapshotsMapIncludingTombstones()
     val extMetaUpdAt = prefs.getLong(PREFS_KEY_EXTERNAL_META_UPDATED_AT, 0L)
@@ -729,6 +732,8 @@ internal fun OverlayService.Companion.buildLocalSyncVaultPayload(
         deletedTeamIds = delTeams,
         builtPokemon = builtPokemon,
         deletedBuiltPokemonIds = delBuiltPokemon,
+        show6Rosters = show6Rosters.takeIf { it.isNotEmpty() },
+        deletedShow6RosterKeys = delShow6RosterKeys.filter { it.isNotBlank() }.distinct().takeIf { it.isNotEmpty() },
         userSettings = settingsMap,
         settingsUpdatedAt = settingsUpdAt,
         externalMetaSnapshots = extMetaMap.takeIf { it.isNotEmpty() },
@@ -739,17 +744,34 @@ internal fun OverlayService.Companion.buildLocalSyncVaultPayload(
 internal fun OverlayService.Companion.saveReconciledSyncVaultLocally(
     prefs: SharedPreferences,
     gson: Gson,
-    payload: SyncVaultPayload,
-    githubUserId: String = "",
-    githubUsername: String = ""
+    payload: SyncVaultPayload
 ) {
+    val normGblTeams = payload.teamPresets
+        .filter { TeamSyncReconciler.normTeamCombatMode(it.combatMode, it.id, it.league) != "show6" }
+        .map { TeamSyncReconciler.normalizeRecordMode(it.copy(combatMode = "gbl")) }
+    val normShow6Teams = payload.teamPresets
+        .filter { TeamSyncReconciler.normTeamCombatMode(it.combatMode, it.id, it.league) == "show6" }
+        .map { TeamSyncReconciler.normalizeRecordMode(it.copy(combatMode = "show6")) }
+    val show6PresetIds = normShow6Teams.map { it.id }.toSet()
+
+    val gblLogs = mutableListOf<SyncBattleLogRecord>()
+    val show6Logs = mutableListOf<SyncBattleLogRecord>()
+    for (l in payload.battleLogs) {
+        val m = resolveSyncBattleLogCombatMode(l, show6PresetIds)
+        if (m == "show6") show6Logs.add(l.copy(combatMode = "show6")) else gblLogs.add(l.copy(combatMode = "gbl"))
+    }
+
     val editor = prefs.edit()
-        .putString(PREFS_KEY_BATTLE_LOGS, gson.toJson(payload.battleLogs))
+        .putString(PREFS_KEY_BATTLE_LOGS, gson.toJson(gblLogs))
+        .putString(PREFS_KEY_SHOW6_BATTLE_LOGS, gson.toJson(show6Logs))
         .putString(PREFS_KEY_DELETED_LOG_IDS, gson.toJson(payload.deletedLogIds))
-        .putString(PREFS_KEY_DELETED_TEAM_IDS, gson.toJson(payload.deletedTeamIds))
+        .putString(PREFS_KEY_SHOW6_DELETED_LOG_IDS, gson.toJson(payload.deletedLogIds))
+        .putString(PREFS_KEY_DELETED_TEAM_IDS, gson.toJson(payload.deletedTeamIds.filter { !it.startsWith("show6-preset3-") }))
+        .putString(PREFS_KEY_SHOW6_DELETED_TEAM_IDS, gson.toJson(payload.deletedTeamIds.filter { it.startsWith("show6-preset3-") }))
         .putLong(PREFS_KEY_SYNC_LAST_AT, System.currentTimeMillis())
-    if (payload.teamPresets.isNotEmpty()) {
-        editor.putString(PREFS_KEY_PERSISTENT_TEAMS, gson.toJson(payload.teamPresets))
+    if (normGblTeams.isNotEmpty() || payload.teamPresets.isNotEmpty()) {
+        editor.putString(PREFS_KEY_PERSISTENT_TEAMS, gson.toJson(normGblTeams))
+        editor.putString(PREFS_KEY_SHOW6_PRESETS_OF_3, gson.toJson(normShow6Teams))
     }
     if (payload.builtPokemon != null) {
         editor.putString(PREFS_KEY_BUILT_POKEMON_ROSTER, gson.toJson(payload.builtPokemon))
@@ -757,9 +779,42 @@ internal fun OverlayService.Companion.saveReconciledSyncVaultLocally(
     if (payload.deletedBuiltPokemonIds != null) {
         editor.putString(PREFS_KEY_DELETED_BUILT_POKEMON_IDS, gson.toJson(payload.deletedBuiltPokemonIds))
     }
+    if (payload.show6Rosters != null) {
+        val myRosters = payload.show6Rosters
+            .filter { !it.side.equals("opp", ignoreCase = true) && !it.rosterKey.startsWith("OPP_") }
+            .map {
+                OverlayService.Companion.Show6RosterPreset(
+                    id = it.id.ifBlank { it.rosterKey.removePrefix("MY_") },
+                    name = it.name,
+                    league = it.league,
+                    pokemon = it.pokemon,
+                    slots = it.slots,
+                    updatedAt = it.updatedAt,
+                    notes = it.notes
+                )
+            }
+        val oppRosters = payload.show6Rosters
+            .filter { it.side.equals("opp", ignoreCase = true) || it.rosterKey.startsWith("OPP_") }
+            .map {
+                OverlayService.Companion.Show6RosterPreset(
+                    id = it.id.ifBlank { it.rosterKey.removePrefix("OPP_") },
+                    name = it.name,
+                    league = it.league,
+                    pokemon = it.pokemon,
+                    slots = it.slots,
+                    updatedAt = it.updatedAt,
+                    notes = it.notes
+                )
+            }
+        editor.putString(PREFS_KEY_SHOW6_ROSTERS_OF_6, gson.toJson(myRosters))
+        editor.putString(PREFS_KEY_SHOW6_OPPONENT_ROSTERS_OF_6, gson.toJson(oppRosters))
+    }
+    if (payload.deletedShow6RosterKeys != null) {
+        editor.putString(PREFS_KEY_DELETED_SHOW6_ROSTER_KEYS, gson.toJson(payload.deletedShow6RosterKeys))
+    }
     editor.apply()
     if (payload.userSettings.isNotEmpty()) {
-        applySyncedSettingsMapStatic(prefs, payload.userSettings, payload.settingsUpdatedAt, githubUserId, githubUsername)
+        applySyncedSettingsMapStatic(prefs, payload.userSettings, payload.settingsUpdatedAt)
     }
 }
 
@@ -852,74 +907,44 @@ internal fun OverlayService.Companion.decryptSecretWithKeystore(stored: String?)
     }
 }
 
-internal fun OverlayService.Companion.getEffectiveSyncToken(prefs: SharedPreferences): String {
-    val raw = prefs.getString(PREFS_KEY_SYNC_GITHUB_TOKEN, "")?.trim().orEmpty()
+internal fun getSecretPref(prefs: SharedPreferences, key: String, migratePlaintext: Boolean = true): String {
+    val raw = prefs.getString(key, "")?.trim().orEmpty()
     if (raw.isEmpty()) return ""
     if (!raw.startsWith(KEYSTORE_SECRET_ENC_PREFIX)) {
-        val encrypted = encryptSecretWithKeystore(raw)
-        if (encrypted.startsWith(KEYSTORE_SECRET_ENC_PREFIX)) {
-            prefs.edit().putString(PREFS_KEY_SYNC_GITHUB_TOKEN, encrypted).apply()
+        if (migratePlaintext) {
+            val encrypted = OverlayService.encryptSecretWithKeystore(raw)
+            if (encrypted.startsWith(KEYSTORE_SECRET_ENC_PREFIX)) {
+                prefs.edit().putString(key, encrypted).apply()
+            }
         }
         return raw
     }
-    return decryptSecretWithKeystore(raw)
+    return OverlayService.decryptSecretWithKeystore(raw)
 }
 
-internal fun OverlayService.Companion.setEffectiveSyncToken(prefs: SharedPreferences, token: String) {
-    val clean = token.trim()
+internal fun setSecretPref(prefs: SharedPreferences, key: String, value: String, removeOnEmpty: Boolean = true) {
+    val clean = value.trim()
     if (clean.isEmpty()) {
-        prefs.edit().remove(PREFS_KEY_SYNC_GITHUB_TOKEN).apply()
+        if (removeOnEmpty) prefs.edit().remove(key).apply()
     } else {
-        prefs.edit().putString(PREFS_KEY_SYNC_GITHUB_TOKEN, encryptSecretWithKeystore(clean)).apply()
+        prefs.edit().putString(key, OverlayService.encryptSecretWithKeystore(clean)).apply()
     }
 }
 
-internal fun OverlayService.Companion.getEffectiveReplayUnlockKey(prefs: SharedPreferences): String {
-    val raw = prefs.getString(OverlayService.PREFS_KEY_REPLAY_UNLOCK_KEY, "")?.trim().orEmpty()
-    if (raw.isEmpty()) return ""
-    if (!raw.startsWith(KEYSTORE_SECRET_ENC_PREFIX)) {
-        val encrypted = encryptSecretWithKeystore(raw)
-        if (encrypted.startsWith(KEYSTORE_SECRET_ENC_PREFIX)) {
-            prefs.edit().putString(OverlayService.PREFS_KEY_REPLAY_UNLOCK_KEY, encrypted).apply()
-        }
-        return raw
-    }
-    return decryptSecretWithKeystore(raw)
-}
+internal fun OverlayService.Companion.getEffectiveReplayUnlockKey(prefs: SharedPreferences): String =
+    getSecretPref(prefs, OverlayService.PREFS_KEY_REPLAY_UNLOCK_KEY)
 
-internal fun OverlayService.Companion.setEffectiveReplayUnlockKey(prefs: SharedPreferences, key: String) {
-    val clean = key.trim()
-    if (clean.isEmpty()) {
-        prefs.edit().remove(OverlayService.PREFS_KEY_REPLAY_UNLOCK_KEY).apply()
-    } else {
-        prefs.edit().putString(OverlayService.PREFS_KEY_REPLAY_UNLOCK_KEY, encryptSecretWithKeystore(clean)).apply()
-    }
-}
+internal fun OverlayService.Companion.setEffectiveReplayUnlockKey(prefs: SharedPreferences, key: String) =
+    setSecretPref(prefs, OverlayService.PREFS_KEY_REPLAY_UNLOCK_KEY, key)
 
 internal const val PREFS_KEY_COACH_GEMINI_API_KEY = "coach_gemini_api_key"
 private const val PREFS_KEY_COACH_AI_NARRATIVE_CACHE = "coach_ai_set_narrative_cache_v1"
 
-internal fun OverlayService.Companion.getEffectiveGeminiApiKey(prefs: SharedPreferences): String {
-    val raw = prefs.getString(PREFS_KEY_COACH_GEMINI_API_KEY, "")?.trim().orEmpty()
-    if (raw.isEmpty()) return ""
-    if (!raw.startsWith(KEYSTORE_SECRET_ENC_PREFIX)) {
-        val encrypted = encryptSecretWithKeystore(raw)
-        if (encrypted.startsWith(KEYSTORE_SECRET_ENC_PREFIX)) {
-            prefs.edit().putString(PREFS_KEY_COACH_GEMINI_API_KEY, encrypted).apply()
-        }
-        return raw
-    }
-    return decryptSecretWithKeystore(raw)
-}
+internal fun OverlayService.Companion.getEffectiveGeminiApiKey(prefs: SharedPreferences): String =
+    getSecretPref(prefs, PREFS_KEY_COACH_GEMINI_API_KEY)
 
-internal fun OverlayService.Companion.setEffectiveGeminiApiKey(prefs: SharedPreferences, key: String) {
-    val clean = key.trim()
-    if (clean.isEmpty()) {
-        prefs.edit().remove(PREFS_KEY_COACH_GEMINI_API_KEY).apply()
-    } else {
-        prefs.edit().putString(PREFS_KEY_COACH_GEMINI_API_KEY, encryptSecretWithKeystore(clean)).apply()
-    }
-}
+internal fun OverlayService.Companion.setEffectiveGeminiApiKey(prefs: SharedPreferences, key: String) =
+    setSecretPref(prefs, PREFS_KEY_COACH_GEMINI_API_KEY, key)
 
 internal fun OverlayService.Companion.getCachedAiSetNarrativeStatic(
     prefs: SharedPreferences,
@@ -1165,40 +1190,17 @@ internal fun OverlayService.Companion.fetchGeminiSetDeepDiveBlocking(
     return false to lastErr
 }
 
-internal fun OverlayService.Companion.getDeviceIngestTokenStatic(prefs: SharedPreferences): String {
-    val raw = prefs.getString(OverlayService.PREFS_KEY_DEVICE_INGEST_TOKEN, "")?.trim().orEmpty()
-    if (raw.isEmpty()) return ""
-    return decryptSecretWithKeystore(raw)
-}
+internal fun OverlayService.Companion.getDeviceIngestTokenStatic(prefs: SharedPreferences): String =
+    getSecretPref(prefs, OverlayService.PREFS_KEY_DEVICE_INGEST_TOKEN, migratePlaintext = false)
 
-internal fun OverlayService.Companion.setDeviceIngestTokenStatic(prefs: SharedPreferences, token: String) {
-    val clean = token.trim()
-    if (clean.isNotEmpty()) {
-        prefs.edit().putString(OverlayService.PREFS_KEY_DEVICE_INGEST_TOKEN, encryptSecretWithKeystore(clean)).apply()
-    }
-}
+internal fun OverlayService.Companion.setDeviceIngestTokenStatic(prefs: SharedPreferences, token: String) =
+    setSecretPref(prefs, OverlayService.PREFS_KEY_DEVICE_INGEST_TOKEN, token, removeOnEmpty = false)
 
-internal fun OverlayService.Companion.getVaultSessionTokenStatic(prefs: SharedPreferences): String {
-    val raw = prefs.getString(OverlayService.PREFS_KEY_VAULT_SESSION_TOKEN, "")?.trim().orEmpty()
-    if (raw.isEmpty()) return ""
-    if (!raw.startsWith(KEYSTORE_SECRET_ENC_PREFIX)) {
-        val encrypted = encryptSecretWithKeystore(raw)
-        if (encrypted.startsWith(KEYSTORE_SECRET_ENC_PREFIX)) {
-            prefs.edit().putString(OverlayService.PREFS_KEY_VAULT_SESSION_TOKEN, encrypted).apply()
-        }
-        return raw
-    }
-    return decryptSecretWithKeystore(raw)
-}
+internal fun OverlayService.Companion.getVaultSessionTokenStatic(prefs: SharedPreferences): String =
+    getSecretPref(prefs, OverlayService.PREFS_KEY_VAULT_SESSION_TOKEN)
 
-internal fun OverlayService.Companion.setVaultSessionTokenStatic(prefs: SharedPreferences, token: String) {
-    val clean = token.trim()
-    if (clean.isEmpty()) {
-        prefs.edit().remove(OverlayService.PREFS_KEY_VAULT_SESSION_TOKEN).apply()
-    } else {
-        prefs.edit().putString(OverlayService.PREFS_KEY_VAULT_SESSION_TOKEN, encryptSecretWithKeystore(clean)).apply()
-    }
-}
+internal fun OverlayService.Companion.setVaultSessionTokenStatic(prefs: SharedPreferences, token: String) =
+    setSecretPref(prefs, OverlayService.PREFS_KEY_VAULT_SESSION_TOKEN, token)
 
 internal fun OverlayService.Companion.applyWorkerClientAuthHeaders(
     builder: Request.Builder,
@@ -1222,142 +1224,19 @@ internal fun OverlayService.Companion.applyWorkerClientAuthHeaders(
     return builder
 }
 
-/**
- * Strictly read-only one-time helper to pull any un-migrated records from a legacy
- * `<username>/silphscope-private-vault` repo or Secret Gist before permanently retiring GitHub sync.
- * Performs ZERO writes/creates/patches/deletes on GitHub.
- */
-private fun pullLegacyGitHubVaultReadOnlyOnce(
-    prefs: SharedPreferences,
-    gson: Gson,
-    token: String
-) {
-    if (token.isBlank()) return
-    val httpClient = OkHttpClient.Builder()
-        .connectTimeout(15L, java.util.concurrent.TimeUnit.SECONDS)
-        .readTimeout(25L, java.util.concurrent.TimeUnit.SECONDS)
-        .build()
-    val fileName = "battlematrix_gbl_sync_vault.json"
-    val privateRepoName = "silphscope-private-vault"
-
-    var username = prefs.getString(PREFS_KEY_SYNC_GITHUB_USERNAME, "")?.trim().orEmpty()
-    var githubUserId = prefs.getString(OverlayService.PREFS_KEY_SYNC_GITHUB_USER_ID, "")?.trim().orEmpty()
-    if (username.isEmpty() || githubUserId.isEmpty()) {
-        try {
-            val req = Request.Builder()
-                .url("https://api.github.com/user")
-                .header("Authorization", "Bearer $token")
-                .header("Accept", "application/vnd.github+json")
-                .build()
-            httpClient.newCall(req).execute().use { resp ->
-                if (resp.isSuccessful) {
-                    val json = JsonParser.parseString(resp.body?.string().orEmpty()).asJsonObject
-                    username = json.get("login")?.takeIf { !it.isJsonNull }?.asString.orEmpty()
-                    githubUserId = json.get("id")?.takeIf { !it.isJsonNull }?.asLong?.toString().orEmpty()
-                }
-            }
-        } catch (_: Exception) {}
-    }
-    if (username.isEmpty()) return
-
-    var remotePayload: SyncVaultPayload? = null
-    try {
-        val getReq = Request.Builder()
-            .url("https://api.github.com/repos/$username/$privateRepoName/contents/$fileName")
-            .header("Authorization", "Bearer $token")
-            .header("Accept", "application/vnd.github+json")
-            .build()
-        httpClient.newCall(getReq).execute().use { resp ->
-            if (resp.isSuccessful) {
-                val root = JsonParser.parseString(resp.body?.string().orEmpty()).asJsonObject
-                val sha = root.get("sha")?.takeIf { !it.isJsonNull }?.asString.orEmpty()
-                val contentB64 = root.get("content")?.takeIf { !it.isJsonNull }?.asString.orEmpty()
-                if (contentB64.isNotBlank()) {
-                    val decoded = android.util.Base64.decode(contentB64.replace("\n", "").replace("\r", ""), android.util.Base64.DEFAULT)
-                    remotePayload = try { gson.fromJson(String(decoded, Charsets.UTF_8), SyncVaultPayload::class.java) } catch (_: Exception) { null }
-                } else if (sha.isNotBlank()) {
-                    val blobReq = Request.Builder()
-                        .url("https://api.github.com/repos/$username/$privateRepoName/git/blobs/$sha")
-                        .header("Authorization", "Bearer $token")
-                        .header("Accept", "application/vnd.github+json")
-                        .build()
-                    httpClient.newCall(blobReq).execute().use { blobResp ->
-                        if (blobResp.isSuccessful) {
-                            val blobRoot = JsonParser.parseString(blobResp.body?.string().orEmpty()).asJsonObject
-                            val blobB64 = blobRoot.get("content")?.takeIf { !it.isJsonNull }?.asString.orEmpty()
-                            if (blobB64.isNotBlank()) {
-                                val decoded = android.util.Base64.decode(blobB64.replace("\n", "").replace("\r", ""), android.util.Base64.DEFAULT)
-                                remotePayload = try { gson.fromJson(String(decoded, Charsets.UTF_8), SyncVaultPayload::class.java) } catch (_: Exception) { null }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    } catch (_: Exception) {}
-
-    if (remotePayload == null) {
-        val customGistId = prefs.getString(PREFS_KEY_SYNC_GIST_ID, "")?.trim().orEmpty()
-        var gistId = if (customGistId.equals("sync-vault", ignoreCase = true)) "" else customGistId
-        if (gistId.isEmpty()) {
-            try {
-                val listReq = Request.Builder()
-                    .url("https://api.github.com/gists?per_page=100")
-                    .header("Authorization", "Bearer $token")
-                    .header("Accept", "application/vnd.github+json")
-                    .build()
-                httpClient.newCall(listReq).execute().use { resp ->
-                    if (resp.isSuccessful) {
-                        val arr = JsonParser.parseString(resp.body?.string().orEmpty()).asJsonArray
-                        for (el in arr) {
-                            val obj = el.asJsonObject
-                            val filesObj = obj.getAsJsonObject("files")
-                            if (filesObj != null && filesObj.has(fileName)) {
-                                gistId = obj.get("id")?.asString.orEmpty()
-                                break
-                            }
-                        }
-                    }
-                }
-            } catch (_: Exception) {}
-        }
-        if (gistId.isNotEmpty()) {
-            try {
-                val getGistReq = Request.Builder()
-                    .url("https://api.github.com/gists/$gistId")
-                    .header("Authorization", "Bearer $token")
-                    .header("Accept", "application/vnd.github+json")
-                    .build()
-                httpClient.newCall(getGistReq).execute().use { resp ->
-                    if (resp.isSuccessful) {
-                        val root = JsonParser.parseString(resp.body?.string().orEmpty()).asJsonObject
-                        val contentStr = root.getAsJsonObject("files")?.getAsJsonObject(fileName)?.get("content")?.asString
-                        if (!contentStr.isNullOrBlank()) {
-                            remotePayload = try { gson.fromJson(contentStr, SyncVaultPayload::class.java) } catch (_: Exception) { null }
-                        }
-                    }
-                }
-            } catch (_: Exception) {}
-        }
-    }
-
-    if (remotePayload != null) {
-        val curLocal = OverlayService.buildLocalSyncVaultPayload(prefs, gson, true, githubUserId, username)
-        val (merged, _, _) = OverlayService.reconcileSyncVaultPayloads(curLocal, remotePayload!!)
-        OverlayService.saveReconciledSyncVaultLocally(prefs, gson, merged, githubUserId, username)
-    }
-}
-
 private data class AppliedVaultDeltaStats(
     val totalLogs: Int,
     val totalTeams: Int,
     val totalBuiltPokemon: Int,
+    val totalShow6Rosters: Int,
     val newOrUpdatedLogs: Int,
     val newOrUpdatedTeams: Int,
     val newOrUpdatedBuiltPokemon: Int,
+    val newOrUpdatedShow6Rosters: Int,
     val deletedLogIdsList: List<String>,
     val deletedTeamIdsList: List<String>,
     val deletedBuiltPokemonIdsList: List<String>,
+    val deletedShow6RosterKeysList: List<String>,
     val mutatedLocally: Boolean,
     val autoPushLocalTeams: List<SyncTeamPresetRecord> = emptyList(),
     val shouldPushTeamOrderGbl: Boolean = false,
@@ -1391,6 +1270,8 @@ private fun applyCloudflareVaultDeltasLocally(
     teamOrderMismatch: Boolean = false,
     remoteUpsertedBuiltPokemon: List<BuiltPokemonEntry> = emptyList(),
     remoteDeletedBuiltPokemonIds: List<String> = emptyList(),
+    remoteUpsertedShow6Rosters: List<SyncShow6RosterRecord> = emptyList(),
+    remoteDeletedShow6RosterKeys: List<String> = emptyList(),
     remoteSettings: Map<String, String>?,
     remoteSettingsUpdatedAt: Long
 ): AppliedVaultDeltaStats {
@@ -1398,58 +1279,14 @@ private fun applyCloudflareVaultDeltasLocally(
     val localDelTeams = localPayload.deletedTeamIds.toMutableSet()
     val localDelBuilt = localPayload.deletedBuiltPokemonIds.orEmpty().toMutableSet()
     val localBuiltList = localPayload.builtPokemon.orEmpty()
-
-    var newOrUpdatedLogs = 0
-    var logsMutated = false
-    var delLogsMutated = false
-    val finalLogsCount: Int
-
-    if (remoteUpsertedLogs.isEmpty() && remoteDeletedLogIds.isEmpty()) {
-        finalLogsCount = localPayload.battleLogs.count { it.id.isNotBlank() && it.id !in localDelLogs }
-    } else {
-        val logMap = LinkedHashMap<String, SyncBattleLogRecord>(localPayload.battleLogs.size + remoteUpsertedLogs.size)
-        for (l in localPayload.battleLogs) {
-            if (l.id.isNotBlank() && l.id !in localDelLogs) {
-                logMap[l.id] = l
-            }
-        }
-        for (delId in remoteDeletedLogIds) {
-            if (delId.isNotBlank()) {
-                if (localDelLogs.add(delId)) delLogsMutated = true
-                if (logMap.remove(delId) != null) logsMutated = true
-            }
-        }
-        for (r in remoteUpsertedLogs) {
-            if (r.id.isBlank()) continue
-            if (localDelLogs.remove(r.id)) delLogsMutated = true
-            val existing = logMap[r.id]
-            if (existing == null) {
-                logMap[r.id] = r
-                newOrUpdatedLogs++
-                logsMutated = true
-            } else {
-                val lUpd = if (existing.updatedAt > 0L) existing.updatedAt else existing.timestampMs
-                val rUpd = if (r.updatedAt > 0L) r.updatedAt else r.timestampMs
-                if (rUpd > lUpd) {
-                    logMap[r.id] = r
-                    newOrUpdatedLogs++
-                    logsMutated = true
-                }
-            }
-        }
-        if (logsMutated) {
-            val mergedLogs = logMap.values.sortedByDescending { it.timestampMs }
-            finalLogsCount = mergedLogs.size
-            prefs.edit().putString(PREFS_KEY_BATTLE_LOGS, gson.toJson(mergedLogs)).apply()
-        } else {
-            finalLogsCount = logMap.size
-        }
-    }
+    val localDelShow6Rosters = localPayload.deletedShow6RosterKeys.orEmpty().toMutableSet()
+    val localShow6RosterList = localPayload.show6Rosters.orEmpty()
 
     var newOrUpdatedTeams = 0
     var teamsMutated = false
     var delTeamsMutated = false
     val finalTeamsCount: Int
+    val finalShow6PresetIds: Set<String>
     val finalDeletedTeamsCombined: List<String>
     val autoPushLocalTeamsList: List<SyncTeamPresetRecord>
     val shouldPushTeamOrderGblOut: Boolean
@@ -1463,6 +1300,10 @@ private fun applyCloudflareVaultDeltasLocally(
 
     if (!shouldReconcileTeams) {
         finalTeamsCount = localPayload.teamPresets.count { it.id.isNotBlank() && it.id !in localDelTeams }
+        finalShow6PresetIds = localPayload.teamPresets
+            .filter { TeamSyncReconciler.normTeamCombatMode(it.combatMode, it.id, it.league) == "show6" }
+            .map { it.id }
+            .toSet()
         finalDeletedTeamsCombined = localPayload.deletedTeamIds
         autoPushLocalTeamsList = emptyList()
         shouldPushTeamOrderGblOut = false
@@ -1503,6 +1344,7 @@ private fun applyCloudflareVaultDeltasLocally(
         teamsMutated = recRes.mutatedLocally
         delTeamsMutated = recRes.gblDeletedIds != localGblDelIds || recRes.show6DeletedIds != localShow6DelIds
         finalTeamsCount = recRes.gblTeams.size + recRes.show6Teams.size
+        finalShow6PresetIds = recRes.show6Teams.map { it.id }.toSet()
         finalDeletedTeamsCombined = (recRes.gblDeletedIds + recRes.show6DeletedIds).distinct()
         autoPushLocalTeamsList = recRes.autoPushLocalTeams
         shouldPushTeamOrderGblOut = recRes.shouldPushTeamOrderGbl
@@ -1534,6 +1376,67 @@ private fun applyCloudflareVaultDeltasLocally(
         TeamSyncReconciler.saveDeletedTeamMeta(tEd, gson, recRes.updatedDeletedMeta)
         TeamSyncReconciler.saveTeamOrderState(tEd, gson, recRes.updatedOrderState)
         tEd.apply()
+    }
+
+    var newOrUpdatedLogs = 0
+    var logsMutated = false
+    var delLogsMutated = false
+    val finalLogsCount: Int
+
+    if (remoteUpsertedLogs.isEmpty() && remoteDeletedLogIds.isEmpty()) {
+        finalLogsCount = localPayload.battleLogs.count { it.id.isNotBlank() && it.id !in localDelLogs }
+    } else {
+        val logMap = LinkedHashMap<String, SyncBattleLogRecord>(localPayload.battleLogs.size + remoteUpsertedLogs.size)
+        for (l in localPayload.battleLogs) {
+            if (l.id.isNotBlank() && l.id !in localDelLogs) {
+                logMap[l.id] = l
+            }
+        }
+        for (delId in remoteDeletedLogIds) {
+            if (delId.isNotBlank()) {
+                if (localDelLogs.add(delId)) delLogsMutated = true
+                if (logMap.remove(delId) != null) logsMutated = true
+            }
+        }
+        for (r in remoteUpsertedLogs) {
+            if (r.id.isBlank()) continue
+            if (localDelLogs.remove(r.id)) delLogsMutated = true
+            val existing = logMap[r.id]
+            val resolvedMode = OverlayService.resolveSyncBattleLogCombatMode(r, finalShow6PresetIds)
+            val stamped = if (r.combatMode == resolvedMode) r else r.copy(combatMode = resolvedMode)
+            if (existing == null) {
+                logMap[r.id] = stamped
+                newOrUpdatedLogs++
+                logsMutated = true
+            } else {
+                val lUpd = if (existing.updatedAt > 0L) existing.updatedAt else existing.timestampMs
+                val rUpd = if (stamped.updatedAt > 0L) stamped.updatedAt else stamped.timestampMs
+                if (rUpd > lUpd) {
+                    logMap[r.id] = stamped
+                    newOrUpdatedLogs++
+                    logsMutated = true
+                }
+            }
+        }
+        if (logsMutated) {
+            val mergedLogs = logMap.values.sortedByDescending { it.timestampMs }
+            finalLogsCount = mergedLogs.size
+            val gblLogsOut = mutableListOf<SyncBattleLogRecord>()
+            val show6LogsOut = mutableListOf<SyncBattleLogRecord>()
+            for (entry in mergedLogs) {
+                if (OverlayService.resolveSyncBattleLogCombatMode(entry, finalShow6PresetIds) == "show6") {
+                    show6LogsOut.add(entry.copy(combatMode = "show6"))
+                } else {
+                    gblLogsOut.add(entry.copy(combatMode = "gbl"))
+                }
+            }
+            prefs.edit()
+                .putString(PREFS_KEY_BATTLE_LOGS, gson.toJson(gblLogsOut))
+                .putString(PREFS_KEY_SHOW6_BATTLE_LOGS, gson.toJson(show6LogsOut))
+                .apply()
+        } else {
+            finalLogsCount = logMap.size
+        }
     }
 
     var newOrUpdatedBuilt = 0
@@ -1581,14 +1484,93 @@ private fun applyCloudflareVaultDeltasLocally(
         }
     }
 
+    var newOrUpdatedShow6Rosters = 0
+    var show6RostersMutated = false
+    var delShow6RostersMutated = false
+    val finalShow6RostersCount: Int
+
+    if (remoteUpsertedShow6Rosters.isEmpty() && remoteDeletedShow6RosterKeys.isEmpty()) {
+        finalShow6RostersCount = localShow6RosterList.count { it.rosterKey.isNotBlank() && it.rosterKey !in localDelShow6Rosters }
+    } else {
+        val rosterMap = LinkedHashMap<String, SyncShow6RosterRecord>(localShow6RosterList.size + remoteUpsertedShow6Rosters.size)
+        for (sr in localShow6RosterList) {
+            if (sr.rosterKey.isNotBlank() && sr.rosterKey !in localDelShow6Rosters) {
+                rosterMap[sr.rosterKey] = sr
+            }
+        }
+        for (delRk in remoteDeletedShow6RosterKeys) {
+            if (delRk.isNotBlank()) {
+                if (localDelShow6Rosters.add(delRk)) delShow6RostersMutated = true
+                if (rosterMap.remove(delRk) != null) show6RostersMutated = true
+            }
+        }
+        for (rawR in remoteUpsertedShow6Rosters) {
+            val side = if (rawR.side.equals("opp", ignoreCase = true) || rawR.rosterKey.startsWith("OPP_")) "opp" else "my"
+            val rid = rawR.id.ifBlank { rawR.rosterKey.removePrefix("MY_").removePrefix("OPP_") }.trim()
+            if (rid.isBlank()) continue
+            val rk = rawR.rosterKey.ifBlank { "${if (side == "opp") "OPP_" else "MY_"}$rid" }
+            val r = rawR.copy(rosterKey = rk, side = side, id = rid)
+            if (localDelShow6Rosters.remove(rk)) delShow6RostersMutated = true
+            val existing = rosterMap[rk]
+            if (existing == null) {
+                rosterMap[rk] = r
+                newOrUpdatedShow6Rosters++
+                show6RostersMutated = true
+            } else {
+                val lUpd = if (existing.updatedAt > 0L) existing.updatedAt else 1L
+                val rUpd = if (r.updatedAt > 0L) r.updatedAt else 1L
+                if (rUpd > lUpd) {
+                    rosterMap[rk] = r
+                    newOrUpdatedShow6Rosters++
+                    show6RostersMutated = true
+                }
+            }
+        }
+        finalShow6RostersCount = rosterMap.size
+        if (show6RostersMutated) {
+            val allMerged = rosterMap.values.sortedByDescending { it.updatedAt }
+            val myOut = allMerged.filter { it.side == "my" }.map {
+                OverlayService.Companion.Show6RosterPreset(
+                    id = it.id,
+                    name = it.name,
+                    league = it.league,
+                    pokemon = it.pokemon,
+                    slots = it.slots,
+                    updatedAt = it.updatedAt,
+                    notes = it.notes
+                )
+            }
+            val oppOut = allMerged.filter { it.side == "opp" }.map {
+                OverlayService.Companion.Show6RosterPreset(
+                    id = it.id,
+                    name = it.name,
+                    league = it.league,
+                    pokemon = it.pokemon,
+                    slots = it.slots,
+                    updatedAt = it.updatedAt,
+                    notes = it.notes
+                )
+            }
+            prefs.edit()
+                .putString(PREFS_KEY_SHOW6_ROSTERS_OF_6, gson.toJson(myOut))
+                .putString(PREFS_KEY_SHOW6_OPPONENT_ROSTERS_OF_6, gson.toJson(oppOut))
+                .apply()
+        }
+    }
+
     val delLogsList = if (delLogsMutated) localDelLogs.toList() else localPayload.deletedLogIds
     val delTeamsList = finalDeletedTeamsCombined
     val delBuiltList = if (delBuiltMutated) localDelBuilt.toList() else localPayload.deletedBuiltPokemonIds.orEmpty()
+    val delShow6RostersList = if (delShow6RostersMutated) localDelShow6Rosters.toList() else localPayload.deletedShow6RosterKeys.orEmpty()
 
-    if (delLogsMutated || delBuiltMutated) {
+    if (delLogsMutated || delBuiltMutated || delShow6RostersMutated) {
         val tombEditor = prefs.edit()
-        if (delLogsMutated) tombEditor.putString(PREFS_KEY_DELETED_LOG_IDS, gson.toJson(delLogsList))
+        if (delLogsMutated) {
+            tombEditor.putString(PREFS_KEY_DELETED_LOG_IDS, gson.toJson(delLogsList))
+            tombEditor.putString(PREFS_KEY_SHOW6_DELETED_LOG_IDS, gson.toJson(delLogsList))
+        }
         if (delBuiltMutated) tombEditor.putString(PREFS_KEY_DELETED_BUILT_POKEMON_IDS, gson.toJson(delBuiltList))
+        if (delShow6RostersMutated) tombEditor.putString(PREFS_KEY_DELETED_SHOW6_ROSTER_KEYS, gson.toJson(delShow6RostersList))
         tombEditor.apply()
     }
 
@@ -1603,13 +1585,16 @@ private fun applyCloudflareVaultDeltasLocally(
         totalLogs = finalLogsCount,
         totalTeams = finalTeamsCount,
         totalBuiltPokemon = finalBuiltCount,
+        totalShow6Rosters = finalShow6RostersCount,
         newOrUpdatedLogs = newOrUpdatedLogs,
         newOrUpdatedTeams = newOrUpdatedTeams,
         newOrUpdatedBuiltPokemon = newOrUpdatedBuilt,
+        newOrUpdatedShow6Rosters = newOrUpdatedShow6Rosters,
         deletedLogIdsList = delLogsList,
         deletedTeamIdsList = delTeamsList,
         deletedBuiltPokemonIdsList = delBuiltList,
-        mutatedLocally = logsMutated || teamsMutated || builtMutated || settingsMutated,
+        deletedShow6RosterKeysList = delShow6RostersList,
+        mutatedLocally = logsMutated || teamsMutated || builtMutated || show6RostersMutated || settingsMutated,
         autoPushLocalTeams = autoPushLocalTeamsList,
         shouldPushTeamOrderGbl = shouldPushTeamOrderGblOut,
         shouldPushTeamOrderShow6 = shouldPushTeamOrderShow6Out,
@@ -1636,22 +1621,13 @@ internal fun OverlayService.Companion.syncWithCloudflareVaultBlocking(
     }
 
     val alreadyMigrated = prefs.getBoolean(OverlayService.PREFS_KEY_D1_VAULT_MIGRATED_V731, false)
-    val legacyGhToken = getEffectiveSyncToken(prefs)
-
-    // One-time passwordless read-only pull from legacy GitHub vault before permanently retiring GitHub sync
-    if (!alreadyMigrated && legacyGhToken.isNotEmpty()) {
-        try {
-            pullLegacyGitHubVaultReadOnlyOnce(prefs, gson, legacyGhToken)
-        } catch (_: Exception) {}
-    }
-
     val isInitialMigration = !alreadyMigrated
     val hasExplicitResolution = explicitResolvedTeams != null || explicitDeletedTeamIds != null || explicitResolvedTeamOrder != null
     val hasTeamBaseline = prefs.contains(OverlayService.PREFS_KEY_CLOUD_TEAM_BASELINES_V794)
     val teamBaselines = TeamSyncReconciler.loadTeamBaselines(prefs, gson)
     val localDelMetaMap = TeamSyncReconciler.loadDeletedTeamMeta(prefs, gson)
     val localOrderState = TeamSyncReconciler.loadTeamOrderState(prefs, gson)
-    val localPayload = buildLocalSyncVaultPayload(prefs, gson, isGitHubAuthenticatedSync = false)
+    val localPayload = buildLocalSyncVaultPayload(prefs, gson)
     val clientTeamsDigest = TeamSyncReconciler.computeVaultTeamsDigest(localPayload.teamPresets)
     val localGblIds = localPayload.teamPresets
         .filter { TeamSyncReconciler.normTeamCombatMode(it.combatMode, it.id, it.league) != "show6" }
@@ -1674,7 +1650,8 @@ internal fun OverlayService.Companion.syncWithCloudflareVaultBlocking(
     val tombstonesSig = (
         localPayload.deletedLogIds.sorted().joinToString(",") + "|" +
             localPayload.deletedTeamIds.sorted().joinToString(",") + "|" +
-            localPayload.deletedBuiltPokemonIds.orEmpty().sorted().joinToString(",")
+            localPayload.deletedBuiltPokemonIds.orEmpty().sorted().joinToString(",") + "|" +
+            localPayload.deletedShow6RosterKeys.orEmpty().sorted().joinToString(",")
         ).hashCode().toString()
     val prevTombstonesSig = prefs.getString(OverlayService.PREFS_KEY_CLOUD_LAST_PUSHED_TOMBSTONES_SIG, "") ?: ""
     val tombstonesChanged = isInitialMigration || forceFullPush ||
@@ -1682,7 +1659,8 @@ internal fun OverlayService.Companion.syncWithCloudflareVaultBlocking(
             tombstonesSig != prevTombstonesSig && (
                 localPayload.deletedLogIds.isNotEmpty() ||
                     localPayload.deletedTeamIds.isNotEmpty() ||
-                    !localPayload.deletedBuiltPokemonIds.isNullOrEmpty()
+                    !localPayload.deletedBuiltPokemonIds.isNullOrEmpty() ||
+                    !localPayload.deletedShow6RosterKeys.isNullOrEmpty()
                 )
             )
 
@@ -1704,6 +1682,12 @@ internal fun OverlayService.Companion.syncWithCloudflareVaultBlocking(
         builtListLocal
     } else {
         builtListLocal.filter { it.updatedAt > lastPushedMs }
+    }
+    val show6RosterListLocal = localPayload.show6Rosters.orEmpty()
+    val show6RostersToPush = if (isInitialMigration || forceFullPush) {
+        show6RosterListLocal
+    } else {
+        show6RosterListLocal.filter { it.updatedAt > lastPushedMs }
     }
     val delLogsToPush = if (tombstonesChanged) localPayload.deletedLogIds else emptyList()
     val delTeamsToPush: List<String> = when {
@@ -1743,6 +1727,7 @@ internal fun OverlayService.Companion.syncWithCloudflareVaultBlocking(
         }
     }
     val delBuiltToPush = if (tombstonesChanged) localPayload.deletedBuiltPokemonIds.orEmpty() else emptyList()
+    val delShow6RostersToPush = if (tombstonesChanged) localPayload.deletedShow6RosterKeys.orEmpty() else emptyList()
     val shouldPushSettings = isInitialMigration || forceFullPush ||
         (localPayload.settingsUpdatedAt > lastPushedSettingsMs && localPayload.userSettings.isNotEmpty())
     val lastPushedExtMetaMs = if (isInitialMigration || forceFullPush) 0L else prefs.getLong(OverlayService.PREFS_KEY_D1_LAST_PUSHED_EXT_META_MS, 0L)
@@ -1750,6 +1735,11 @@ internal fun OverlayService.Companion.syncWithCloudflareVaultBlocking(
         (isInitialMigration || forceFullPush || localPayload.externalMetaUpdatedAt > lastPushedExtMetaMs)
 
     val pushStartedAtMs = System.currentTimeMillis()
+    val hadLegacyGhCreds = !alreadyMigrated && (
+        prefs.contains(PREFS_KEY_SYNC_GITHUB_TOKEN) ||
+            prefs.contains(PREFS_KEY_SYNC_GIST_ID) ||
+            prefs.contains(PREFS_KEY_SYNC_GITHUB_USERNAME)
+        )
     val devHash = getDeviceTelemetryHashStatic(prefs)
     val unlockKey = getEffectiveReplayUnlockKey(prefs)
     val vaultSession = getVaultSessionTokenStatic(prefs)
@@ -1763,7 +1753,7 @@ internal fun OverlayService.Companion.syncWithCloudflareVaultBlocking(
         if (vaultSession.isNotBlank()) reqMap["sessionToken"] = vaultSession
         reqMap["sinceServerMs"] = cursorMs
         reqMap["isInitialMigration"] = isInitialMigration
-        reqMap["migratedFromGithub"] = isInitialMigration && legacyGhToken.isNotEmpty()
+        reqMap["migratedFromGithub"] = hadLegacyGhCreds
         reqMap["teamsDigest"] = clientTeamsDigest
         reqMap["teamOrderDigest"] = clientTeamOrderDigest
         reqMap["requestFullTeamSnapshot"] = (!hasTeamBaseline || forceFullPull || hasExplicitResolution)
@@ -1773,12 +1763,18 @@ internal fun OverlayService.Companion.syncWithCloudflareVaultBlocking(
             reqMap["teamOrder"] = mainTeamOrderToPush
         }
         reqMap["builtPokemon"] = builtToPush
+        if (show6RostersToPush.isNotEmpty()) {
+            reqMap["show6Rosters"] = show6RostersToPush
+        }
         reqMap["deletedLogIds"] = delLogsToPush
         reqMap["deletedTeamIds"] = delTeamsToPush
         if (delTeamTimestampsToPush.isNotEmpty()) {
             reqMap["deletedTeamTimestamps"] = delTeamTimestampsToPush
         }
         reqMap["deletedBuiltPokemonIds"] = delBuiltToPush
+        if (delShow6RostersToPush.isNotEmpty()) {
+            reqMap["deletedShow6RosterKeys"] = delShow6RostersToPush
+        }
         if (shouldPushSettings) {
             reqMap["userSettings"] = localPayload.userSettings
             reqMap["settingsUpdatedAt"] = max(localPayload.settingsUpdatedAt, 1L)
@@ -1850,6 +1846,7 @@ internal fun OverlayService.Companion.syncWithCloudflareVaultBlocking(
             val logsType = object : TypeToken<List<SyncBattleLogRecord>>() {}.type
             val teamsType = object : TypeToken<List<SyncTeamPresetRecord>>() {}.type
             val builtType = object : TypeToken<List<BuiltPokemonEntry>>() {}.type
+            val show6RosterType = object : TypeToken<List<SyncShow6RosterRecord>>() {}.type
             val strListType = object : TypeToken<List<String>>() {}.type
             val mapType = object : TypeToken<Map<String, String>>() {}.type
 
@@ -1880,6 +1877,12 @@ internal fun OverlayService.Companion.syncWithCloudflareVaultBlocking(
             } catch (_: Exception) { emptyList() }
             val deletedBuilt: List<String> = try {
                 rObj.get("deletedBuiltPokemonIds")?.takeIf { it.isJsonArray }?.let { gson.fromJson(it, strListType) } ?: emptyList()
+            } catch (_: Exception) { emptyList() }
+            val upsertedShow6Rosters: List<SyncShow6RosterRecord> = try {
+                rObj.get("show6Rosters")?.takeIf { it.isJsonArray }?.let { gson.fromJson(it, show6RosterType) } ?: emptyList()
+            } catch (_: Exception) { emptyList() }
+            val deletedShow6Rosters: List<String> = try {
+                rObj.get("deletedShow6RosterKeys")?.takeIf { it.isJsonArray }?.let { gson.fromJson(it, strListType) } ?: emptyList()
             } catch (_: Exception) { emptyList() }
             val pulledSettings: Map<String, String>? = try {
                 rObj.get("userSettings")?.takeIf { it.isJsonObject }?.let { gson.fromJson(it, mapType) }
@@ -1919,6 +1922,8 @@ internal fun OverlayService.Companion.syncWithCloudflareVaultBlocking(
                 teamOrderMismatch = teamOrderMismatch,
                 remoteUpsertedBuiltPokemon = upsertedBuilt,
                 remoteDeletedBuiltPokemonIds = deletedBuilt,
+                remoteUpsertedShow6Rosters = upsertedShow6Rosters,
+                remoteDeletedShow6RosterKeys = deletedShow6Rosters,
                 remoteSettings = pulledSettings,
                 remoteSettingsUpdatedAt = pulledSettingsUpdAt
             )
@@ -1960,7 +1965,7 @@ internal fun OverlayService.Companion.syncWithCloudflareVaultBlocking(
             val needsFollowUpOrder = (applied.shouldPushTeamOrderGbl || applied.shouldPushTeamOrderShow6) && !hasExplicitResolution
             if ((applied.autoPushLocalTeams.isNotEmpty() || needsFollowUpOrder) && !hasExplicitResolution) {
                 try {
-                    val refreshedPayload = buildLocalSyncVaultPayload(prefs, gson, isGitHubAuthenticatedSync = false)
+                    val refreshedPayload = buildLocalSyncVaultPayload(prefs, gson)
                     val refreshedGblIds = refreshedPayload.teamPresets
                         .filter { TeamSyncReconciler.normTeamCombatMode(it.combatMode, it.id, it.league) != "show6" }
                         .map { it.id }
@@ -2040,7 +2045,8 @@ internal fun OverlayService.Companion.syncWithCloudflareVaultBlocking(
             val updatedTombstonesSig = (
                 applied.deletedLogIdsList.sorted().joinToString(",") + "|" +
                     applied.deletedTeamIdsList.sorted().joinToString(",") + "|" +
-                    applied.deletedBuiltPokemonIdsList.sorted().joinToString(",")
+                    applied.deletedBuiltPokemonIdsList.sorted().joinToString(",") + "|" +
+                    applied.deletedShow6RosterKeysList.sorted().joinToString(",")
                 ).hashCode().toString()
 
             val stateEditor = prefs.edit()
@@ -2067,7 +2073,7 @@ internal fun OverlayService.Companion.syncWithCloudflareVaultBlocking(
                 )
             }
             // Permanently retire & purge legacy GitHub sync credentials once migrated to Cloudflare D1
-            if (legacyGhToken.isNotEmpty() || !alreadyMigrated) {
+            if (hadLegacyGhCreds || !alreadyMigrated) {
                 stateEditor
                     .remove(PREFS_KEY_SYNC_GITHUB_TOKEN)
                     .remove(PREFS_KEY_SYNC_GIST_ID)
@@ -2080,18 +2086,11 @@ internal fun OverlayService.Companion.syncWithCloudflareVaultBlocking(
 
             val pwBadge = if (hasPassword) "🔒 Password-Secured" else "⚠️ Set Vault Password in Settings"
             val conflictNote = if (applied.conflicts.isNotEmpty()) " · ⚠️ ${applied.conflicts.size} team delta(s) need review" else ""
-            true to "Delta Synced (@$safeUser)! (${applied.totalLogs} battles, +${applied.newOrUpdatedLogs} from other devices, ${logsToPush.size} pushed · ${applied.totalTeams} teams, +${applied.newOrUpdatedTeams} updated · ${applied.totalBuiltPokemon} built, +${applied.newOrUpdatedBuiltPokemon} updated · $pwBadge$conflictNote)"
+            true to "Delta Synced (@$safeUser)! (${applied.totalLogs} battles, +${applied.newOrUpdatedLogs} from other devices, ${logsToPush.size} pushed · ${applied.totalTeams} teams, +${applied.newOrUpdatedTeams} updated · ${applied.totalBuiltPokemon} built, +${applied.newOrUpdatedBuiltPokemon} updated · ${applied.totalShow6Rosters} Show-6 rosters, +${applied.newOrUpdatedShow6Rosters} updated · $pwBadge$conflictNote)"
         }
     } catch (e: Exception) {
         false to "Cloud sync failed: ${e.localizedMessage ?: "Network error"}"
     }
-}
-
-internal fun OverlayService.Companion.syncWithGitHubGistBlocking(
-    prefs: SharedPreferences,
-    gson: Gson
-): Pair<Boolean, String> {
-    return syncWithCloudflareVaultBlocking(prefs, gson)
 }
 
 internal fun OverlayService.Companion.getDeviceTelemetryHashStatic(prefs: SharedPreferences): String {
@@ -3566,6 +3565,65 @@ internal fun OverlayService.Companion.retryPendingCachedDvrBundlesBlocking(
  * in a single multipart request to the SilphScope Cloudflare Worker (`POST /v1/dvr`), which stores both
  * in Cloudflare Storage (`recordings/<screenName>/<battleId>_video.mp4` & `_deep_trace.jsonl`).
  */
+private fun buildEnrichedDvrSummaryRecord(
+    summaryRecord: AiTelemetryBattleRecordV510,
+    resolvedVer: String,
+    safeUser: String,
+    manuallyFlagged: Boolean,
+    cleanNote: String
+): AiTelemetryBattleRecordV510 {
+    val enrichedAnomalies = if (manuallyFlagged && summaryRecord.anomalies.none { it.type == "USER_MANUAL_ISSUE_REPORT" }) {
+        summaryRecord.anomalies + BattleAnomalyRecord(
+            type = "USER_MANUAL_ISSUE_REPORT",
+            severity = "HIGH",
+            tSec = 0.0,
+            actor = "user",
+            species = summaryRecord.userTeamSpecs.firstOrNull()?.species.orEmpty(),
+            detail = if (cleanNote.isNotEmpty()) "User-flagged DVR issue report: $cleanNote" else "User manually flagged this battle for diagnostic review."
+        )
+    } else {
+        summaryRecord.anomalies
+    }
+    return summaryRecord.copy(
+        appVersion = resolvedVer,
+        schemaVersion = resolvedVer,
+        uploaderHandle = safeUser,
+        anomalies = enrichedAnomalies,
+        anomalyCount = enrichedAnomalies.size,
+        hasHighSeverityAnomaly = summaryRecord.hasHighSeverityAnomaly || manuallyFlagged
+    )
+}
+
+private fun buildBattleDvrSummaryHeaderJsonLine(
+    gson: Gson,
+    appVersion: String,
+    battleId: String,
+    screenName: String,
+    videoRepoPath: String,
+    traceRepoPath: String,
+    manuallyFlagged: Boolean,
+    userIssueNote: String,
+    uploadReason: String?,
+    enrichedSummary: AiTelemetryBattleRecordV510
+): String {
+    val map = linkedMapOf<String, Any>(
+        "recordType" to "BATTLE_DVR_SUMMARY_HEADER",
+        "appVersion" to appVersion,
+        "versionCode" to APP_VERSION_CODE,
+        "battleId" to battleId,
+        "screenName" to screenName,
+        "videoRepoPath" to videoRepoPath,
+        "traceRepoPath" to traceRepoPath,
+        "manuallyFlagged" to manuallyFlagged,
+        "userIssueNote" to userIssueNote,
+        "battleSummary" to enrichedSummary
+    )
+    if (uploadReason != null) {
+        map["uploadReason"] = uploadReason
+    }
+    return gson.toJson(map) + "\n"
+}
+
 internal fun OverlayService.Companion.uploadBattleDvrBundleToGitHubBlocking(
     prefs: SharedPreferences,
     gson: Gson,
@@ -3595,41 +3653,19 @@ internal fun OverlayService.Companion.uploadBattleDvrBundleToGitHubBlocking(
         // Prepend Battle Summary Header Line 0 to deep_trace.jsonl
         val resolvedDvrVer = summaryRecord.appVersion.takeIf { it.isNotBlank() && it != "5.10" } ?: APP_VERSION
         val cleanNote = userIssueNote.trim()
-        val enrichedAnomalies = if (wasExplicitlyFlagged && summaryRecord.anomalies.none { it.type == "USER_MANUAL_ISSUE_REPORT" }) {
-            summaryRecord.anomalies + BattleAnomalyRecord(
-                type = "USER_MANUAL_ISSUE_REPORT",
-                severity = "HIGH",
-                tSec = 0.0,
-                actor = "user",
-                species = summaryRecord.userTeamSpecs.firstOrNull()?.species.orEmpty(),
-                detail = if (cleanNote.isNotEmpty()) "User-flagged DVR issue report: $cleanNote" else "User manually flagged this battle for diagnostic review."
-            )
-        } else {
-            summaryRecord.anomalies
-        }
-        val enrichedSummary = summaryRecord.copy(
+        val enrichedSummary = buildEnrichedDvrSummaryRecord(summaryRecord, resolvedDvrVer, safeUser, wasExplicitlyFlagged, cleanNote)
+        val headerJson = buildBattleDvrSummaryHeaderJsonLine(
+            gson = gson,
             appVersion = resolvedDvrVer,
-            schemaVersion = resolvedDvrVer,
-            uploaderHandle = safeUser,
-            anomalies = enrichedAnomalies,
-            anomalyCount = enrichedAnomalies.size,
-            hasHighSeverityAnomaly = summaryRecord.hasHighSeverityAnomaly || wasExplicitlyFlagged
+            battleId = battleId,
+            screenName = safeUser,
+            videoRepoPath = videoRepoPath,
+            traceRepoPath = traceRepoPath,
+            manuallyFlagged = wasExplicitlyFlagged,
+            userIssueNote = cleanNote,
+            uploadReason = uploadReason,
+            enrichedSummary = enrichedSummary
         )
-        val headerJson = gson.toJson(
-            mapOf(
-                "recordType" to "BATTLE_DVR_SUMMARY_HEADER",
-                "appVersion" to resolvedDvrVer,
-                "versionCode" to APP_VERSION_CODE,
-                "battleId" to battleId,
-                "screenName" to safeUser,
-                "videoRepoPath" to videoRepoPath,
-                "traceRepoPath" to traceRepoPath,
-                "manuallyFlagged" to wasExplicitlyFlagged,
-                "userIssueNote" to cleanNote,
-                "uploadReason" to uploadReason,
-                "battleSummary" to enrichedSummary
-            )
-        ) + "\n"
         val traceBodyText = if (traceFile.exists()) traceFile.readText(Charsets.UTF_8) else ""
         val alreadyHasHeader = traceBodyText.startsWith("{\"recordType\":\"BATTLE_DVR_SUMMARY_HEADER\"")
         val combinedTraceText = if (alreadyHasHeader) {
@@ -3786,39 +3822,19 @@ internal fun OverlayService.Companion.prependDvrSummaryHeaderIfNeededStatic(
             .replace(Regex("[^a-zA-Z0-9_-]"), "").take(24)
         val cleanId = battleId.replace(Regex("[^a-zA-Z0-9_-]"), "")
         val resolvedVer = summaryRecord.appVersion.takeIf { it.isNotBlank() && it != "5.10" } ?: APP_VERSION
-        val enrichedAnomalies = if (manuallyFlagged && summaryRecord.anomalies.none { it.type == "USER_MANUAL_ISSUE_REPORT" }) {
-            summaryRecord.anomalies + BattleAnomalyRecord(
-                type = "USER_MANUAL_ISSUE_REPORT",
-                severity = "HIGH",
-                tSec = 0.0,
-                actor = "user",
-                species = summaryRecord.userTeamSpecs.firstOrNull()?.species.orEmpty(),
-                detail = if (cleanNote.isNotEmpty()) "User-flagged DVR issue report: $cleanNote" else "User manually flagged this battle for diagnostic review."
-            )
-        } else {
-            summaryRecord.anomalies
-        }
-        val headerJson = gson.toJson(
-            mapOf(
-                "recordType" to "BATTLE_DVR_SUMMARY_HEADER",
-                "appVersion" to resolvedVer,
-                "versionCode" to APP_VERSION_CODE,
-                "battleId" to battleId,
-                "screenName" to safeUser,
-                "videoRepoPath" to "recordings/$safeUser/${cleanId}_video.mp4",
-                "traceRepoPath" to "recordings/$safeUser/${cleanId}_deep_trace.jsonl",
-                "manuallyFlagged" to manuallyFlagged,
-                "userIssueNote" to cleanNote,
-                "battleSummary" to summaryRecord.copy(
-                    appVersion = resolvedVer,
-                    schemaVersion = resolvedVer,
-                    uploaderHandle = safeUser,
-                    anomalies = enrichedAnomalies,
-                    anomalyCount = enrichedAnomalies.size,
-                    hasHighSeverityAnomaly = summaryRecord.hasHighSeverityAnomaly || manuallyFlagged
-                )
-            )
-        ) + "\n"
+        val enrichedSummary = buildEnrichedDvrSummaryRecord(summaryRecord, resolvedVer, safeUser, manuallyFlagged, cleanNote)
+        val headerJson = buildBattleDvrSummaryHeaderJsonLine(
+            gson = gson,
+            appVersion = resolvedVer,
+            battleId = battleId,
+            screenName = safeUser,
+            videoRepoPath = "recordings/$safeUser/${cleanId}_video.mp4",
+            traceRepoPath = "recordings/$safeUser/${cleanId}_deep_trace.jsonl",
+            manuallyFlagged = manuallyFlagged,
+            userIssueNote = cleanNote,
+            uploadReason = null,
+            enrichedSummary = enrichedSummary
+        )
         val updatedText = if (alreadyHasHeader) {
             val nlIdx = text.indexOf('\n')
             if (nlIdx >= 0) headerJson + text.substring(nlIdx + 1) else headerJson
@@ -4085,28 +4101,22 @@ internal fun OverlayService.Companion.registerUniqueScreenNameBlocking(
             return false to "⚠️ Enter a valid Trainer ID (3–24 letters/numbers, not 'anonymous')."
         }
         val devHash = getDeviceTelemetryHashStatic(prefs)
-        val ghToken = getEffectiveSyncToken(prefs)
-        val ghId = if (ghToken.isNotEmpty()) prefs.getString(PREFS_KEY_SYNC_GITHUB_USER_ID, "")?.trim().orEmpty() else ""
         val httpClient = buildTelemetryHttpClientStatic(12L, 20L, 15L)
         val reqBody = gson.toJson(
             mapOf(
                 "screenName" to cleanName,
                 "deviceHash" to devHash,
-                "githubToken" to ghToken,
-                "githubUserId" to ghId,
                 "email" to email.trim()
             )
         ).toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull())
-        val reqBuilder = applyWorkerClientAuthHeaders(
+        val req = applyWorkerClientAuthHeaders(
             Request.Builder()
                 .url("$CLOUDFLARE_TELEMETRY_WORKER_URL/v1/users/register-name")
                 .post(reqBody),
             prefs,
             cleanName,
             devHash
-        )
-        if (ghToken.isNotEmpty()) reqBuilder.header("X-GitHub-Token", ghToken)
-        val req = reqBuilder.build()
+        ).build()
 
         httpClient.newCall(req).execute().use { resp ->
             val bodyStr = resp.body?.string().orEmpty()
@@ -4218,9 +4228,6 @@ internal fun OverlayService.Companion.confirmEmailClaimCodeBlocking(
             .take(24)
         val headerUser = customUser.ifBlank { "trainer_$devHash" }
             .replace(Regex("[^a-zA-Z0-9_-]"), "").take(24)
-        val ghToken = getEffectiveSyncToken(prefs)
-        val ghUser = if (ghToken.isNotEmpty()) prefs.getString(PREFS_KEY_SYNC_GITHUB_USERNAME, "")?.trim().orEmpty() else ""
-        val ghId = if (ghToken.isNotEmpty()) prefs.getString(OverlayService.PREFS_KEY_SYNC_GITHUB_USER_ID, "")?.trim().orEmpty() else ""
         val httpClient = buildTelemetryHttpClientStatic(15L, 25L, 20L)
         val reqMap = mutableMapOf<String, Any>(
             "email" to emailToUse,
@@ -4228,23 +4235,16 @@ internal fun OverlayService.Companion.confirmEmailClaimCodeBlocking(
             "deviceHash" to devHash
         )
         if (customUser.isNotEmpty()) reqMap["screenName"] = customUser
-        if (ghToken.isNotEmpty()) reqMap["githubToken"] = ghToken
-        if (ghUser.isNotEmpty()) reqMap["githubUsername"] = ghUser
-        if (ghId.isNotEmpty()) reqMap["githubUserId"] = ghId
         val reqBody = gson.toJson(reqMap)
             .toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull())
-        val reqBuilder = applyWorkerClientAuthHeaders(
+        val req = applyWorkerClientAuthHeaders(
             Request.Builder()
                 .url("$CLOUDFLARE_TELEMETRY_WORKER_URL/v1/license/claim/confirm")
                 .post(reqBody),
             prefs,
             headerUser,
             devHash
-        )
-        if (ghToken.isNotEmpty()) reqBuilder.header("X-GitHub-Token", ghToken)
-        if (ghUser.isNotEmpty()) reqBuilder.header("X-GitHub-Username", ghUser)
-        if (ghId.isNotEmpty()) reqBuilder.header("X-GitHub-User-Id", ghId)
-        val req = reqBuilder.build()
+        ).build()
 
         httpClient.newCall(req).execute().use { resp ->
             val bodyStr = resp.body?.string().orEmpty()
@@ -4324,9 +4324,6 @@ internal fun OverlayService.Companion.verifyReplayUnlockKeyBlocking(
         val keyToUse = inputKey.trim().ifEmpty {
             getEffectiveReplayUnlockKey(prefs)
         }
-        val ghToken = getEffectiveSyncToken(prefs)
-        val ghUser = if (ghToken.isNotEmpty()) prefs.getString(PREFS_KEY_SYNC_GITHUB_USERNAME, "")?.trim().orEmpty() else ""
-        val ghId = if (ghToken.isNotEmpty()) prefs.getString(OverlayService.PREFS_KEY_SYNC_GITHUB_USER_ID, "")?.trim().orEmpty() else ""
         val httpClient = buildTelemetryHttpClientStatic(15L, 25L, 20L)
         val emailToUse = claimEmail.trim().ifEmpty {
             prefs.getString(OverlayService.PREFS_KEY_CLAIM_EMAIL, "")?.trim().orEmpty()
@@ -4336,9 +4333,6 @@ internal fun OverlayService.Companion.verifyReplayUnlockKeyBlocking(
             "deviceHash" to devHash
         )
         if (emailToUse.isNotEmpty()) reqMap["claimEmail"] = emailToUse
-        if (ghToken.isNotEmpty()) reqMap["githubToken"] = ghToken
-        if (ghUser.isNotEmpty()) reqMap["githubUsername"] = ghUser
-        if (ghId.isNotEmpty()) reqMap["githubUserId"] = ghId
         val reqBody = gson.toJson(reqMap)
             .toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull())
         val reqBuilder = applyWorkerClientAuthHeaders(
@@ -4351,9 +4345,6 @@ internal fun OverlayService.Companion.verifyReplayUnlockKeyBlocking(
             devHash
         )
         if (emailToUse.isNotEmpty()) reqBuilder.header("X-Claim-Email", emailToUse)
-        if (ghToken.isNotEmpty()) reqBuilder.header("X-GitHub-Token", ghToken)
-        if (ghUser.isNotEmpty()) reqBuilder.header("X-GitHub-Username", ghUser)
-        if (ghId.isNotEmpty()) reqBuilder.header("X-GitHub-User-Id", ghId)
         val req = reqBuilder.build()
 
         httpClient.newCall(req).execute().use { resp ->
@@ -4396,7 +4387,8 @@ internal fun OverlayService.Companion.verifyReplayUnlockKeyBlocking(
                 if (hasCloudDvrUploadAccessStatic(prefs)) {
                     syncCloudReplayListBlocking(prefs, gson)
                 }
-                val syncNote = if (ghUser.isNotEmpty()) " • 🔒 Synced via @$ghUser" else " • 📴 Offline-Ready"
+                val hasVaultSess = getVaultSessionTokenStatic(prefs).isNotBlank()
+                val syncNote = if (hasVaultSess) " • ☁️ Cloudflare Vault" else " • 📴 Offline-Ready"
                 true to "✅ Active Tier: $label (@$safeUser$syncNote)"
             } else if (err.isNotBlank()) {
                 false to "⚠️ $err"
@@ -4538,14 +4530,12 @@ internal fun OverlayService.Companion.updateVaultVisibilitySettingBlocking(
         val safeUser = getRequiredScreenNameStatic(prefs).ifBlank { "trainer_$devHash" }
             .replace(Regex("[^a-zA-Z0-9_-]"), "").take(24)
         val unlockKey = getEffectiveReplayUnlockKey(prefs)
-        val ghToken = getEffectiveSyncToken(prefs)
         val httpClient = buildTelemetryHttpClientStatic(15L, 25L, 20L)
         val reqMap = mutableMapOf<String, Any>(
             "publicVisibility" to publicVisibility,
             "unlockKey" to unlockKey,
             "deviceHash" to devHash
         )
-        if (ghToken.isNotEmpty()) reqMap["githubToken"] = ghToken
         val reqBody = gson.toJson(reqMap)
             .toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull())
         val req = applyWorkerClientAuthHeaders(
@@ -4583,9 +4573,6 @@ internal fun OverlayService.Companion.syncCloudReplayListBlocking(
         val safeUser = getRequiredScreenNameStatic(prefs).ifBlank { "trainer_$devHash" }
             .replace(Regex("[^a-zA-Z0-9_-]"), "").take(24)
         val unlockKey = getEffectiveReplayUnlockKey(prefs)
-        val ghToken = getEffectiveSyncToken(prefs)
-        val ghUser = if (ghToken.isNotEmpty()) prefs.getString(PREFS_KEY_SYNC_GITHUB_USERNAME, "")?.trim().orEmpty() else ""
-        val ghId = if (ghToken.isNotEmpty()) prefs.getString(OverlayService.PREFS_KEY_SYNC_GITHUB_USER_ID, "")?.trim().orEmpty() else ""
         val existingMap = loadReplayVaultMapStatic(prefs, gson)
         val savedReplayUser = prefs.getString(OverlayService.PREFS_KEY_REPLAY_LIST_SYNC_USER, "") ?: ""
         val savedReplayCursorMs = if (!forceFullPull &&
@@ -4602,7 +4589,7 @@ internal fun OverlayService.Companion.syncCloudReplayListBlocking(
             "$CLOUDFLARE_TELEMETRY_WORKER_URL/v1/replays/list"
         }
         val httpClient = buildTelemetryHttpClientStatic(15L, 25L, 20L)
-        val reqBuilder = applyWorkerClientAuthHeaders(
+        val req = applyWorkerClientAuthHeaders(
             Request.Builder()
                 .url(listUrl)
                 .get()
@@ -4610,11 +4597,7 @@ internal fun OverlayService.Companion.syncCloudReplayListBlocking(
             prefs,
             safeUser,
             devHash
-        )
-        if (ghToken.isNotEmpty()) reqBuilder.header("X-GitHub-Token", ghToken)
-        if (ghUser.isNotEmpty()) reqBuilder.header("X-GitHub-Username", ghUser)
-        if (ghId.isNotEmpty()) reqBuilder.header("X-GitHub-User-Id", ghId)
-        val req = reqBuilder.build()
+        ).build()
 
         httpClient.newCall(req).execute().use { resp ->
             val bodyStr = resp.body?.string().orEmpty()

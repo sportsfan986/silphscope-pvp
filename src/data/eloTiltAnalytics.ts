@@ -524,10 +524,11 @@ function resolveQualityQuick(
 }
 
 function resolveQualityZone(q: BattleQualityMetadata): LeadStateZone {
+  const isV2 = (q.schemaVer ?? 0) >= 2;
   if (q.leadZone === 'FAVORABLE' || q.leadZone === 'NEUTRAL' || q.leadZone === 'UNFAVORABLE') {
-    return q.leadZone;
+    return isV2 ? q.leadZone : classifyLeadZone(q.pPre);
   }
-  const lp = typeof q.leadProb === 'number' ? q.leadProb : q.pPre;
+  const lp = isV2 && typeof q.leadProb === 'number' ? q.leadProb : q.pPre;
   return classifyLeadZone(lp);
 }
 
@@ -540,14 +541,15 @@ function extractQualityV2Components(q: BattleQualityMetadata, isWin: boolean): {
   closeoutWae: number;
   totalWae: number;
 } {
-  const leadProb = typeof q.leadProb === 'number' ? q.leadProb : q.pPre;
+  const isV2 = (q.schemaVer ?? 0) >= 2;
+  const leadProb = isV2 && typeof q.leadProb === 'number' ? q.leadProb : q.pPre;
   const leadZone = resolveQualityZone(q);
-  const leadLuck = typeof q.leadLuck === 'number' ? q.leadLuck : Number((leadProb - 0.5).toFixed(4));
-  const backlineLuck = typeof q.backlineLuck === 'number' ? q.backlineLuck : Number((q.pPre - leadProb).toFixed(4));
+  const leadLuck = isV2 && typeof q.leadLuck === 'number' ? q.leadLuck : Number((leadProb - 0.5).toFixed(4));
+  const backlineLuck = isV2 && typeof q.backlineLuck === 'number' ? q.backlineLuck : Number((q.pPre - leadProb).toFixed(4));
   const numericR = isWin ? 1.0 : 0.0;
-  const totalWae = typeof q.execWae === 'number' ? q.execWae : Number((numericR - q.pPre).toFixed(4));
-  const alignFlipWae = typeof q.alignFlipWae === 'number' ? q.alignFlipWae : Number(((q.pExec ?? q.pPre) - q.pPre).toFixed(4));
-  const closeoutWae = typeof q.closeoutWae === 'number' ? q.closeoutWae : Number((totalWae - alignFlipWae).toFixed(4));
+  const totalWae = isV2 && typeof q.execWae === 'number' ? q.execWae : Number((numericR - q.pPre).toFixed(4));
+  const alignFlipWae = isV2 && typeof q.alignFlipWae === 'number' ? q.alignFlipWae : Number(((q.pExec ?? q.pPre) - q.pPre).toFixed(4));
+  const closeoutWae = isV2 && typeof q.closeoutWae === 'number' ? q.closeoutWae : Number((totalWae - alignFlipWae).toFixed(4));
   return { leadProb, leadZone, leadLuck, backlineLuck, alignFlipWae, closeoutWae, totalWae };
 }
 

@@ -3,6 +3,10 @@ import type { MoveTimingGrade } from './battleQuality';
 import type { EloTiltAnalyticsReport, TeamAttributionRow } from './eloTiltAnalytics';
 import type { GblRankRampStatus } from './gblRankRamp';
 import type { TeamMember, TeamPreset } from './pokemonDb';
+import { isMegaAllowedInLeague, resolveMegaPlusMove } from './pokemonDb';
+import { computeClutchHighlightWindow, type ClutchHighlightWindow } from './clutchHighlight';
+
+export { computeClutchHighlightWindow, type ClutchHighlightWindow };
 
 // =============================================================================
 // SilphScope PvP — Creator & Sharing Suite Analytics & ?team= Deep-Link Codec
@@ -122,14 +126,6 @@ export interface GblWrappedSummary {
   unfavorableExpectedBmfPct: number | null;
   sweetSpotLabel: string;
   sweetSpotDetail: string;
-}
-
-export interface ClutchHighlightWindow {
-  startSec: number;
-  endSec: number;
-  durationSec: number;
-  headline: string;
-  anchorSec: number;
 }
 
 export interface NormalizedRect {
@@ -289,8 +285,10 @@ export function decodeCompactTeamImportString(rawInput?: string | null): Decoded
   }
 
   const pipeIdx = working.indexOf('|');
-  const rawLg = pipeIdx >= 0 ? working.slice(0, pipeIdx) : 'gl';
-  const body = pipeIdx >= 0 ? working.slice(pipeIdx + 1) : working;
+  if (pipeIdx <= 0) return null;
+  const rawLg = working.slice(0, pipeIdx);
+  const body = working.slice(pipeIdx + 1);
+  if (!body.trim()) return null;
   const rawSlots = body
     .split(/[;,]/)
     .map((s) => s.trim())
@@ -321,73 +319,35 @@ export function decodeCompactTeamImportString(rawInput?: string | null): Decoded
 
   if (slots.some((s) => !stripShadowPrefixAndTag(s.name))) return null;
   const league = fromCompactLeagueCode(rawLg);
+  const compactString = encodeCompactTeamImportString({
+    league,
+    pokemon: slots.map((s, idx) => ({
+      id: `decoded-${idx}`,
+      name: s.name,
+      cp: s.cp,
+      fastMove: s.fastMove,
+      chargedMove1: s.chargedMove1,
+      chargedMove2: s.chargedMove2,
+      ivs: s.ivs,
+      isBestBuddy: s.isBestBuddy,
+      plusMoveLevel: s.plusMoveLevel
+    }))
+  });
   return {
     league,
     slots,
-    compactString: `${toCompactLeagueCode(league)}|${rawSlots.join(';')}`
-  };
-}
-
-export function computeClutchHighlightWindow(
-  rawDurationSec: number,
-  inflections?: Array<{
-    timeSec?: number | null;
-    deltaFog?: number | null;
-    headline?: string | null;
-    kind?: string | null;
-    verdict?: string | null;
-  }> | null,
-  fallbackLabel: string = 'Clutch Highlight'
-): ClutchHighlightWindow {
-  const dur = Math.max(5, Math.min(450, Number.isFinite(rawDurationSec) && rawDurationSec > 0 ? rawDurationSec : 90));
-  const list = Array.isArray(inflections) ? inflections : [];
-  let best: (typeof list)[number] | null = null;
-  let bestMag = -1;
-  for (const inf of list) {
-    if (!inf || typeof inf.timeSec !== 'number' || !Number.isFinite(inf.timeSec)) continue;
-    const mag = Math.abs(Number(inf.deltaFog) || 0);
-    if (mag > bestMag || (mag === bestMag && (Number(inf.deltaFog) || 0) > (Number(best?.deltaFog) || 0))) {
-      bestMag = mag;
-      best = inf;
-    }
-  }
-
-  let startSec = Math.max(0, dur - 18);
-  let endSec = dur;
-  let anchorSec = Math.max(0, dur - 8);
-  let headline = fallbackLabel;
-
-  if (best && typeof best.timeSec === 'number') {
-    anchorSec = Math.max(0, Math.min(dur, best.timeSec));
-    startSec = Math.max(0, anchorSec - 6);
-    endSec = Math.min(dur, startSec + 16);
-    if (endSec - startSec < 10 && dur >= 10) {
-      startSec = Math.max(0, endSec - 12);
-    }
-    const evPct = Math.round((Number(best.deltaFog) || 0) * 100);
-    const evStr = evPct >= 0 ? `+${evPct}% EV` : `${evPct}% Swing`;
-    const detail = String(best.headline || best.kind || 'Turning Point').trim();
-    headline = `⚡ ${evStr} · ${detail}`.slice(0, 62);
-  }
-
-  if (endSec - startSec > 25) endSec = startSec + 25;
-  if (endSec - startSec < 5) endSec = Math.min(dur, startSec + 5);
-  const roundedStart = Math.round(startSec * 2) / 2;
-  const roundedEnd = Math.round(endSec * 2) / 2;
-  return {
-    startSec: roundedStart,
-    endSec: roundedEnd,
-    durationSec: Math.max(0, Math.round((roundedEnd - roundedStart) * 2) / 2),
-    headline,
-    anchorSec: Math.round(anchorSec * 10) / 10
+    compactString
   };
 }
 
 function buildTeamSignature(mons: string[]): string {
   return (mons || [])
     .slice(0, 3)
-    .map((m) => stripShadowPrefixAndTag(m).toLowerCase())
-    .sort()
+    .map((raw) => {
+      const sh = isShadowSpeciesName(raw);
+      const base = stripShadowPrefixAndTag(raw).toLowerCase();
+      return sh ? `s_${base}` : base;
+    })
     .join('|');
 }
 
@@ -397,9 +357,18 @@ export function buildTeamCardSummary(
   eloReport?: EloTiltAnalyticsReport | null
 ): TeamCardSummary {
   const roleNames: Array<'LEAD' | 'SAFE SWAP' | 'CLOSER'> = ['LEAD', 'SAFE SWAP', 'CLOSER'];
+  const isMegaLg = isMegaAllowedInLeague(preset.league);
   const slots: TeamCardSlotSummary[] = (preset.pokemon || []).slice(0, 3).map((m, idx) => {
     const isSh = isShadowSpeciesName(m.name);
-    const plusLvl = Math.max(0, Math.min(4, Number(m.plusMoveLevel) || 0));
+    const rawPlus = Math.max(0, Math.min(4, Number(m.plusMoveLevel) || 0));
+    const megaPlusMove = isMegaLg ? resolveMegaPlusMove(m.name, preset.league) : null;
+    const hasEligiblePlusMove =
+      megaPlusMove !== null &&
+      (megaPlusMove.toLowerCase() === (m.chargedMove1 || '').trim().toLowerCase() ||
+        megaPlusMove.toLowerCase() === (m.chargedMove2 || '').trim().toLowerCase() ||
+        (m.chargedMove1 || '').trim().endsWith('+') ||
+        (m.chargedMove2 || '').trim().endsWith('+'));
+    const plusLvl = hasEligiblePlusMove ? rawPlus : 0;
     return {
       roleLabel: roleNames[idx] || 'CLOSER',
       rawName: m.name,
@@ -657,7 +626,7 @@ export function buildGblWrappedSummary(
 
   const sweetSpotParts: string[] = [];
   if (bestTime) sweetSpotParts.push(bestTime.label);
-  if (bestSet) sweetSpotParts.push(`Set ${bestSet.label}`);
+  if (bestSet) sweetSpotParts.push(bestSet.label);
   const sweetSpotLabel = sweetSpotParts.length > 0 ? sweetSpotParts.join(' · ') : 'All Sets';
   const peakWr = bestTime?.winPct ?? bestSet?.winPct ?? winPct;
 

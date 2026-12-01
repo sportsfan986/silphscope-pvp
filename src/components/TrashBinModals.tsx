@@ -68,7 +68,7 @@ export function TrashBinModals(props: TrashBinModalsProps) {
                   {appCombatMode === 'show6' &&
                     show6DeletedRostersTrash.map((item) => (
                       <div
-                        key={item.roster.id}
+                        key={`${item.target}_${item.roster.id}`}
                         className="p-3 rounded-xl bg-slate-950 border border-amber-500/40 flex items-center justify-between gap-2 text-xs"
                       >
                         <div>
@@ -87,6 +87,16 @@ export function TrashBinModals(props: TrashBinModalsProps) {
                           <button
                             type="button"
                             onClick={() => {
+                              try {
+                                const delKey = `${item.target}_${item.roster.id}`;
+                                const prevDelKeys = JSON.parse(
+                                  localStorage.getItem('gbl_deleted_show6_roster_keys_v1') || '[]'
+                                );
+                                const nextDelKeys = (Array.isArray(prevDelKeys) ? prevDelKeys : []).filter(
+                                  (k: string) => k !== delKey
+                                );
+                                localStorage.setItem('gbl_deleted_show6_roster_keys_v1', JSON.stringify(nextDelKeys));
+                              } catch {}
                               if (item.target === 'MY') {
                                 setShow6Rosters6((prev) => [
                                   item.roster,
@@ -99,7 +109,9 @@ export function TrashBinModals(props: TrashBinModalsProps) {
                                 ]);
                               }
                               saveShow6DeletedRostersTrashToStorage(
-                                show6DeletedRostersTrash.filter((x) => x.roster.id !== item.roster.id)
+                                show6DeletedRostersTrash.filter(
+                                  (x) => !(x.target === item.target && x.roster.id === item.roster.id)
+                                )
                               );
                             }}
                             className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px]"
@@ -110,7 +122,9 @@ export function TrashBinModals(props: TrashBinModalsProps) {
                             type="button"
                             onClick={() =>
                               saveShow6DeletedRostersTrashToStorage(
-                                show6DeletedRostersTrash.filter((x) => x.roster.id !== item.roster.id)
+                                show6DeletedRostersTrash.filter(
+                                  (x) => !(x.target === item.target && x.roster.id === item.roster.id)
+                                )
                               )
                             }
                             className="px-2 py-1 rounded-lg bg-rose-950 hover:bg-rose-900 text-rose-300 font-bold text-[11px]"
