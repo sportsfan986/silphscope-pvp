@@ -923,7 +923,143 @@ object TempoSynthesisEngine {
         return Triple(pruned, coreDist, gmHash)
     }
 
-    private fun getPairRating(n: Stage1CandidateNode, oppName: String, sU: Int, sO: Int): Int {
+    internal fun buildStage1NodeForMember(
+        rawMember: TeamMember,
+        league: String,
+        metaTargets: List<MetaTargetWeight>,
+        coreDist: EmpiricalCoreDistribution,
+        useRaidHundoMegaIv: Boolean = false
+    ): Stage1CandidateNode? {
+        val tempoCfg = OverlayService.resolveLeagueTempoConfigStatic(league)
+        val normLeague = tempoCfg.league
+        val rec = OverlayService.resolveRecommendedMovesForSpecies(rawMember.name, normLeague)
+        val speciesName = rec?.name?.takeIf { it.isNotBlank() } ?: rawMember.name
+        val resolved = OverlayService.resolveMegaScaledMemberStatic(
+            rawMember.copy(
+                name = speciesName,
+                fastMove = rawMember.fastMove.ifBlank { rec?.defaultFastMove ?: "Quick Attack" },
+                chargedMove1 = rawMember.chargedMove1.ifBlank { rec?.chargedMove1 ?: "Body Slam" },
+                chargedMove2 = rawMember.chargedMove2.ifBlank { rec?.chargedMove2 ?: "Surf" },
+                ivs = rawMember.ivs ?: if (tempoCfg.isMasterLeague) "15/15/15" else null
+            ),
+            normLeague,
+            useRaidHundoMegaIv = useRaidHundoMegaIv,
+            isBestBuddy = rawMember.isBestBuddy == true
+        )
+        val baseMeta = OverlayService.resolveRecommendedMovesForSpecies(
+            speciesName,
+            normLeague,
+            resolved.cp.takeIf { it > 0 },
+            resolved.ivs,
+            resolved.isBestBuddy == true
+        ) ?: rec ?: return null
+        val statsWithMoves = baseMeta.copy(
+            defaultFastMove = resolved.fastMove,
+            fastTurns = OverlayService.resolveFastTurnsStatic(resolved.fastMove, baseMeta.fastTurns),
+            chargedMove1 = resolved.chargedMove1,
+            chargedMove2 = resolved.chargedMove2
+        )
+        val isMega = OverlayService.isMegaOrPrimalSpeciesStatic(speciesName)
+        val isShadow = speciesName.startsWith("Shadow ", ignoreCase = true)
+        val plusMoveName = if (isMega) OverlayService.resolveMegaPlusMoveStatic(speciesName, normLeague, null) else null
+        val (zBeatRaw, zPaceRaw, zBulkRaw) = computeRawTempoMetrics(statsWithMoves, resolved, plusMoveName)
+        val baseKey = FormResolver.extractBaseSpecies(OverlayService.stripMegaOrPrimalToBaseNameStatic(speciesName)).lowercase()
+        val dex = getCanonicalDex(speciesName, statsWithMoves)
+
+        val ratingsMap = LinkedHashMap<String, MatchupMatrixTriple>()
+        var evWeighted = 0.0
+        var wSum = 0.0
+        for (tgt in metaTargets.take(35)) {
+            val oppRec = OverlayService.resolveRecommendedMovesForSpecies(tgt.name, normLeague)
+            val oppM = OverlayService.resolveMegaScaledMemberStatic(
+                TeamMember(
+                    name = oppRec?.name ?: tgt.name,
+                    cp = oppRec?.defaultCp ?: 1500,
+                    fastMove = oppRec?.defaultFastMove ?: "Quick Attack",
+                    chargedMove1 = oppRec?.chargedMove1 ?: "Body Slam",
+                    chargedMove2 = oppRec?.chargedMove2 ?: "Surf",
+                    ivs = if (tempoCfg.isMasterLeague) "15/15/15" else null,
+                    isBestBuddy = false
+                ),
+                normLeague,
+                useRaidHundoMegaIv = false,
+                isBestBuddy = false
+            )
+            fun evalS(uS: Int, oS: Int): Int = OverlayService.calculateMatchupRatingStatic(
+                myName = resolved.name,
+                oppName = oppM.name,
+                userShields = uS,
+                oppShields = oS,
+                league = normLeague,
+                myFastMove = resolved.fastMove,
+                myCharged1 = resolved.chargedMove1,
+                myCharged2 = resolved.chargedMove2,
+                myCp = resolved.cp,
+                myIvs = resolved.ivs,
+                myPlusMoveLevel = resolved.plusMoveLevel,
+                myIsBestBuddy = resolved.isBestBuddy == true,
+                oppIvs = oppM.ivs,
+                oppCp = oppM.cp,
+                oppIsBestBuddy = false,
+                oppFastMove = oppM.fastMove,
+                oppCharged1 = oppM.chargedMove1,
+                oppCharged2 = oppM.chargedMove2
+            )
+            val r00 = evalS(0, 0)
+            val r11 = evalS(1, 1)
+            val r22 = evalS(2, 2)
+            val r10 = evalS(1, 0)
+            val r01 = evalS(0, 1)
+            ratingsMap[tgt.name] = MatchupMatrixTriple(r00, r11, r22, r10, r01)
+            evWeighted += r11.toDouble() * tgt.weight
+            wSum += tgt.weight
+        }
+        val metaEv1v1 = if (wSum > 0.0) evWeighted / wSum else 500.0
+        var sCb = 0.0
+        for (c in coreDist.top25Cores) {
+            val ra = ratingsMap[c.oppA]?.r11 ?: 500
+            val rb = ratingsMap[c.oppB]?.r11 ?: 500
+            sCb += c.weight * min(ra, rb).toDouble()
+        }
+        return Stage1CandidateNode(
+            id = "$speciesName#${resolved.fastMove}/${resolved.chargedMove1}/${resolved.chargedMove2}#${resolved.ivs ?: "def"}#${if (resolved.isBestBuddy == true) 1 else 0}",
+            name = speciesName,
+            baseKey = baseKey,
+            dex = dex,
+            isMega = isMega,
+            isShadow = isShadow,
+            isAltMoveset = false,
+            isSpiceTechMoveset = false,
+            dropsLegacyMove = false,
+            addsHeavySelfDebuff = false,
+            deltaEvVsStd = 0.0,
+            maxCounterFlipGain = 0,
+            builtPokemonId = resolved.builtPokemonId,
+            isLegacyUpgradeTarget = false,
+            isMlSubCapFiller = false,
+            metaRank = 1,
+            metaTier = SpeciesMetaTier.STAPLE,
+            standardFastMove = rec?.defaultFastMove ?: resolved.fastMove,
+            standardCharged1 = rec?.chargedMove1 ?: resolved.chargedMove1,
+            standardCharged2 = rec?.chargedMove2 ?: resolved.chargedMove2,
+            member = resolved,
+            stats = statsWithMoves,
+            plusMoveName = plusMoveName,
+            zBeatRaw = zBeatRaw,
+            zPaceRaw = zPaceRaw,
+            zBulkRaw = zBulkRaw,
+            zBeat = 0.5,
+            zPace = 0.5,
+            zBulk = 0.5,
+            sCb = sCb,
+            metaEv1v1 = metaEv1v1,
+            ratingsByTarget = ratingsMap,
+            types = statsWithMoves.types,
+            weaknesses = computeTypeWeaknesses(statsWithMoves.types)
+        )
+    }
+
+    internal fun getPairRating(n: Stage1CandidateNode, oppName: String, sU: Int, sO: Int): Int {
         val m = n.ratingsByTarget[oppName] ?: return 500
         return when {
             sU == 0 && sO == 0 -> m.r00

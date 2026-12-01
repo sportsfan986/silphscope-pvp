@@ -563,6 +563,11 @@ class MainActivity : AppCompatActivity() {
     private var isUpdatingLogFilterSpinners = false
     private var selectedPresetsCpTierFilter: String = "ALL"
     private var selectedPresetsLeagueFilter: String = "ALL"
+    private var selectedPresetsArchiveFilter: String = "ACTIVE"
+    private var metaRadarWindowHours: Int = 72
+    private var metaNemesisWindowDays: Int = 14
+    private var metaRadarIncludeArchived: Boolean = false
+    private var metaRadarTransitionOverride: Boolean? = null
 
     private fun isShow6CombatMode(): Boolean {
         return ::prefs.isInitialized && prefs.getString(OverlayService.PREFS_KEY_APP_COMBAT_MODE, "gbl") == "show6"
@@ -1313,6 +1318,7 @@ class MainActivity : AppCompatActivity() {
             view.id == R.id.btn_mode_duo ||
             view.id == R.id.btn_swap_slot_1_3 ||
             view.id == R.id.btn_dialog_auto_detect_style ||
+            view.id == R.id.btn_dialog_adapt_complete_core ||
             view.id == R.id.btn_dialog_suggest_upgrades ||
             view.id == R.id.text_p1_rec_header ||
             view.id == R.id.text_p2_rec_header ||
@@ -2581,6 +2587,14 @@ class MainActivity : AppCompatActivity() {
 
         btnAddPreset.setOnClickListener {
             showPresetEditorDialog(null)
+        }
+        findViewById<Button>(R.id.btn_teams_complete_core)?.setOnClickListener {
+            val selLg = getSelectedPreset()?.league ?: "GREAT LEAGUE"
+            openMicroMetaCompleter(
+                initialLeague = selLg,
+                mode = MicroMetaCompleterEngine.TargetMetaLensMode.MICRO_SHIFT,
+                sourcePreset = null
+            )
         }
         findViewById<Button>(R.id.btn_import_team)?.setOnClickListener {
             showImportSharedTeamDialog(null)
@@ -10742,6 +10756,47 @@ class MainActivity : AppCompatActivity() {
 
         battleLogContainer.removeAllViews()
         val density = resources.displayMetrics.density
+        val archivedUsedPreset = allLogs.maxByOrNull { it.timestampMs }?.let { newest ->
+            presets.find { it.id == newest.presetId && it.isArchived }
+        }
+        if (archivedUsedPreset != null) {
+            val archBanner = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = 8f * density
+                    setColor(0x3378350F)
+                    setStroke((1 * density).toInt().coerceAtLeast(1), 0xFFF59E0B.toInt())
+                }
+                val p = (9 * density).toInt()
+                setPadding(p, p, p, p)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    bottomMargin = (6 * density).toInt()
+                }
+            }
+            archBanner.addView(TextView(this).apply {
+                text = "📦 Last logged battle auto-detected Archived team \"${archivedUsedPreset.name}\""
+                setTextColor(0xFFFDE68A.toInt())
+                textSize = 10.5f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            archBanner.addView(Button(this).apply {
+                text = "📤 Unarchive"
+                textSize = 10f
+                isAllCaps = false
+                backgroundTintList = android.content.res.ColorStateList.valueOf(0xFFD97706.toInt())
+                setTextColor(0xFFFFFFFF.toInt())
+                setOnClickListener {
+                    toggleArchivePreset(archivedUsedPreset.id, false)
+                    renderBattleLogPage()
+                }
+            })
+            battleLogContainer.addView(archBanner)
+        }
         if (metricsV2BackfillPendingCount > 0) {
             val statusBanner = TextView(this).apply {
                 text = "⏳ Upgrading $metricsV2BackfillPendingCount battle(s) to 3v3 Sim BMF v$QUALITY_SCHEMA_VER_KT in background..."
@@ -17857,11 +17912,271 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun toggleArchivePreset(presetId: String, nextArchived: Boolean) {
+        val tierNow = OverlayService.getEffectiveReplayTierStatic(prefs)
+        val isProOrVip = tierNow == "pro" || tierNow == "vip"
+        if (nextArchived && !isProOrVip) {
+            Toast.makeText(
+                this,
+                "📦 Archived Teams unlocks in Legend Pro ($3 Intro / $6 Season)!",
+                Toast.LENGTH_LONG
+            ).show()
+            openCheckoutUrl(OverlayService.STRIPE_URL_PRO_INTRO)
+            return
+        }
+        val list = loadPresets()
+        val target = list.find { it.id == presetId } ?: return
+        if (nextArchived && list.count { !it.isArchived && it.id != presetId } == 0) {
+            Toast.makeText(this, "⚠️ Keep at least 1 Active Team preset.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val (currSeason, _) = getCurrentAndPreviousSeason()
+        val seasonTag = currSeason.name.ifBlank { currSeason.id }
+        val nowMs = System.currentTimeMillis()
+        val updated = list.map { p ->
+            if (p.id == presetId) {
+                p.copy(
+                    isArchived = nextArchived,
+                    archivedSeasonId = if (nextArchived) seasonTag else null,
+                    updatedAt = nowMs
+                )
+            } else p
+        }
+        savePresets(updated)
+        TeamSyncReconciler.markLocalTeamOrderChangedStatic(
+            prefs = prefs,
+            gson = gson,
+            combatMode = if (isShow6CombatMode()) "show6" else "gbl",
+            changedAtMs = nowMs
+        )
+        if (!nextArchived) {
+            setSelectedPreset(presetId)
+        } else {
+            val selectedIdNow = prefs.getString(PREFS_KEY_SELECTED_PRESET, null)
+            if (selectedIdNow == presetId) {
+                updated.firstOrNull { !it.isArchived }?.let { setSelectedPreset(it.id) }
+            }
+            refreshPresetsUi()
+        }
+        triggerTwoDeviceCloudSync(silent = true)
+        Toast.makeText(
+            this,
+            if (nextArchived) "📦 Archived \"${target.name}\" ($seasonTag) — still auto-detected in GBL!" else "📤 Unarchived \"${target.name}\" back to Active Teams!",
+            Toast.LENGTH_LONG
+        ).show()
+    }
+
+    private fun focusSpeciesInIvLab(speciesName: String, league: String) {
+        val normLg = OverlayService.normalizeLeagueKeyStatic(league)
+        ivLabSelectedCpTier = when (OverlayService.resolveLeagueCpTierStatic(normLg, prefs)) {
+            "ULTRA" -> "UL"
+            "MASTER" -> "ML"
+            else -> "GL"
+        }
+        ivLabSelectedLeagues.clear()
+        ivLabSelectedLeagues.add(normLg)
+        ivLabActiveSubTab = "matrix"
+        ivLabCandidates.clear()
+        ensureIvLabDefaultCandidates()
+        updateIvLabCandidatesForNewSpecies(speciesName)
+        switchMainPage("ivs")
+    }
+
+    private fun openMicroMetaCompleter(
+        initialLeague: String,
+        mode: MicroMetaCompleterEngine.TargetMetaLensMode = MicroMetaCompleterEngine.TargetMetaLensMode.MICRO_SHIFT,
+        sourcePreset: TeamPreset? = null,
+        windowHours: MicroMetaCompleterEngine.RadarWindowHours = MicroMetaCompleterEngine.RadarWindowHours.H72,
+        nemesisWindowDays: MicroMetaCompleterEngine.NemesisWindowDays = MicroMetaCompleterEngine.NemesisWindowDays.D14,
+        nemesisNames: List<String> = emptyList(),
+        transitionMode: Boolean? = null
+    ) {
+        val isShow6 = isShow6CombatMode()
+        val enabledLeagues = if (isShow6) {
+            OverlayService.getEnabledShow6LeaguesStatic(prefs)
+        } else {
+            OverlayService.getEnabledGblLeaguesStatic(prefs)
+        }.filterNot { OverlayService.isOldCupForModeStatic(it, isShow6, prefs) }
+        val (currSeason, _) = getCurrentAndPreviousSeason()
+        val tier = OverlayService.getEffectiveReplayTierStatic(prefs)
+        val isProOrVip = tier == "pro" || tier == "vip"
+        val curElo = OverlayService.getCurrentUserEloStatic(prefs)
+        val seasonBounds = MicroMetaCompleterEngine.MicroMetaSeasonBounds(currSeason.startMs, currSeason.endMs)
+        val currentSeasonLabel = currSeason.name.ifBlank { currSeason.id }
+        val allLogs = loadBattleLogs()
+        val builtRoster = loadBuiltPokemonRoster()
+
+        MicroMetaCompleterUi.showCompleterDialog(
+            activity = this,
+            theme = getActiveAppTheme(),
+            prefs = prefs,
+            initialLeague = initialLeague,
+            availableLeagues = enabledLeagues,
+            sourcePreset = sourcePreset,
+            allLogs = allLogs,
+            seasonBounds = seasonBounds,
+            currentSeasonName = currentSeasonLabel,
+            builtRoster = builtRoster,
+            currentUserElo = curElo,
+            isProOrVip = isProOrVip,
+            initialMode = mode,
+            initialWindowHours = windowHours,
+            initialNemesisWindowDays = nemesisWindowDays,
+            initialNemesisNames = nemesisNames,
+            initialTransitionMode = transitionMode,
+            contrastingInk = { bg -> contrastingInkColor(bg) },
+            attachAutocomplete = { acView, lgProv, onPick ->
+                acView.setAdapter(PokemonAutocompleteAdapter(lgProv))
+                acView.setOnItemClickListener { parent, _, pos, _ ->
+                    val chosen = parent.getItemAtPosition(pos) as? OverlayService.Companion.PokemonAutocompleteSuggestion
+                        ?: return@setOnItemClickListener
+                    acView.setText(chosen.name, false)
+                    onPick(chosen.name)
+                }
+            },
+            onOpenMembership = { openCheckoutUrl(OverlayService.STRIPE_URL_PRO_INTRO) },
+            onInspectInIvLab = { sp, lg -> focusSpeciesInIvLab(sp, lg) },
+            onApplyUpdate = { action, srcPreset, newLeague, orderedMembers, archetype, archiveSrc, customName ->
+                val nowMs = System.currentTimeMillis()
+                val slots = orderedMembers.take(3).map { m ->
+                    PokemonSlot(
+                        name = m.name,
+                        cp = m.cp,
+                        fastMove = m.fastMove,
+                        chargedMove1 = m.chargedMove1,
+                        chargedMove2 = m.chargedMove2,
+                        ivs = m.ivs,
+                        plusMoveLevel = m.plusMoveLevel,
+                        isBestBuddy = m.isBestBuddy,
+                        builtPokemonId = m.builtPokemonId,
+                        megaFormName = m.megaFormName
+                    )
+                }
+                val logsSnapshot = loadBattleLogs()
+                val currentList = loadPresets()
+                if (action == "UPDATE_IN_PLACE" && srcPreset != null) {
+                    val base = srcPreset.copy(
+                        league = newLeague,
+                        pokemon = slots,
+                        archetype = archetype,
+                        isArchetypeManual = true,
+                        isArchived = false,
+                        archivedSeasonId = null,
+                        updatedAt = nowMs
+                    )
+                    val evaled = evaluatePresetMetrics(base, autoReorder = false, preloadedLogs = logsSnapshot)
+                    savePresets(currentList.map { if (it.id == srcPreset.id) evaled else it })
+                    setSelectedPreset(evaled.id)
+                    triggerTwoDeviceCloudSync(silent = true)
+                    Toast.makeText(this, "🚀 Updated \"${evaled.name}\"!", Toast.LENGTH_SHORT).show()
+                } else {
+                    val newId = "preset-$nowMs-${UUID.randomUUID().toString().take(4)}"
+                    val fallbackName = slots.joinToString("/") { it.name.split(" ")[0] }
+                    val finalName = customName?.takeIf { it.isNotBlank() }
+                        ?: if (action == "FORK_NEW_SEASON" && srcPreset != null) "${srcPreset.name} ($currentSeasonLabel)" else "$fallbackName ($archetype)"
+                    val created = TeamPreset(
+                        id = newId,
+                        name = finalName,
+                        league = newLeague,
+                        pokemon = slots,
+                        isSelected = true,
+                        updatedAt = nowMs,
+                        archetype = archetype,
+                        isArchetypeManual = true,
+                        combatMode = if (isShow6) "show6" else "gbl",
+                        isArchived = false,
+                        forkedFromPresetId = if (action == "FORK_NEW_SEASON" && srcPreset != null) srcPreset.id else null
+                    )
+                    val evalNew = evaluatePresetMetrics(created, autoReorder = false, preloadedLogs = logsSnapshot)
+                    val shouldArchSrc = action == "FORK_NEW_SEASON" && archiveSrc && srcPreset != null
+                    val nextList = mutableListOf(evalNew)
+                    for (p in currentList) {
+                        if (shouldArchSrc && p.id == srcPreset!!.id) {
+                            nextList.add(p.copy(isSelected = false, isArchived = true, archivedSeasonId = currentSeasonLabel, updatedAt = nowMs))
+                        } else {
+                            nextList.add(p.copy(isSelected = false))
+                        }
+                    }
+                    savePresets(nextList)
+                    TeamSyncReconciler.markLocalTeamOrderChangedStatic(
+                        prefs = prefs,
+                        gson = gson,
+                        combatMode = if (isShow6) "show6" else "gbl",
+                        changedAtMs = nowMs
+                    )
+                    selectedPresetsArchiveFilter = "ACTIVE"
+                    setSelectedPreset(evalNew.id)
+                    triggerTwoDeviceCloudSync(silent = true)
+                    Toast.makeText(
+                        this,
+                        if (shouldArchSrc) "🌱 Forked \"${evalNew.name}\" & Archived prior version!" else "➕ Saved \"${evalNew.name}\"!",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        )
+    }
+
     private fun refreshPresetsUi() {
         updateTrashButtonsUi()
         presetsContainer.removeAllViews()
-        val allPresets = loadPresets()
-        val selectedId = prefs.getString(PREFS_KEY_SELECTED_PRESET, null) ?: allPresets.firstOrNull()?.id
+        val allRawPresets = loadPresets()
+        val selectedId = prefs.getString(PREFS_KEY_SELECTED_PRESET, null) ?: allRawPresets.firstOrNull { !it.isArchived }?.id ?: allRawPresets.firstOrNull()?.id
+
+        val activePresetCount = allRawPresets.count { !it.isArchived }
+        val archivedPresetCount = allRawPresets.count { it.isArchived }
+        val tierForArch = OverlayService.getEffectiveReplayTierStatic(prefs)
+        val isProOrVipArch = tierForArch == "pro" || tierForArch == "vip"
+        val density = resources.displayMetrics.density
+        val activeThemeBar = getActiveAppTheme()
+
+        findViewById<LinearLayout>(R.id.layout_presets_archive_subtabs)?.let { subRow ->
+            subRow.removeAllViews()
+            val tabs: List<Pair<String, String>> = listOf(
+                "ACTIVE" to "🛡️ Active ($activePresetCount)",
+                "ARCHIVED" to "📦 Archived ($archivedPresetCount)${if (!isProOrVipArch && archivedPresetCount == 0) " 🔒" else ""}"
+            )
+            for ((k, lbl) in tabs) {
+                val sel = selectedPresetsArchiveFilter == k
+                subRow.addView(Button(this).apply {
+                    text = lbl
+                    textSize = 9.5f
+                    isAllCaps = false
+                    minHeight = 0
+                    minimumHeight = 0
+                    minWidth = 0
+                    minimumWidth = 0
+                    setPadding((10 * density).toInt(), (4 * density).toInt(), (10 * density).toInt(), (4 * density).toInt())
+                    val bg = if (sel) (if (k == "ARCHIVED") 0xFFF59E0B.toInt() else 0xFF10B981.toInt()) else activeThemeBar.elevatedColor
+                    backgroundTintList = android.content.res.ColorStateList.valueOf(bg)
+                    setTextColor(if (sel) 0xFF0F172A.toInt() else activeThemeBar.secondaryTextColor)
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                        marginEnd = (6 * density).toInt()
+                    }
+                    setOnClickListener {
+                        if (k == "ARCHIVED" && !isProOrVipArch && archivedPresetCount == 0) {
+                            Toast.makeText(this@MainActivity, "📦 Archived Teams unlocks in Legend Pro ($3 Intro / $6 Season)!", Toast.LENGTH_LONG).show()
+                            openCheckoutUrl(OverlayService.STRIPE_URL_PRO_INTRO)
+                            return@setOnClickListener
+                        }
+                        if (selectedPresetsArchiveFilter != k) {
+                            selectedPresetsArchiveFilter = k
+                            refreshPresetsUi()
+                        }
+                    }
+                })
+            }
+            if (selectedPresetsArchiveFilter == "ARCHIVED" && !isProOrVipArch && archivedPresetCount > 0) {
+                subRow.addView(TextView(this).apply {
+                    text = "Grace unarchive"
+                    setTextColor(0xFFFDE68A.toInt())
+                    textSize = 9f
+                })
+            }
+        }
+        val allPresets = allRawPresets.filter {
+            if (selectedPresetsArchiveFilter == "ARCHIVED") it.isArchived else !it.isArchived
+        }
 
         // Render 2-Tier League & Cup filter tabs above My Teams:
         // Tier 1: CP Range (All, Great <=1500, Ultra 2500, Master 10000)
@@ -17893,7 +18208,6 @@ class MainActivity : AppCompatActivity() {
             "🗂️ Filter GBL Blind 3 Teams by League & Cup (${allPresets.size} Total)"
         }
 
-        val density = resources.displayMetrics.density
         filterChipsContainer?.let { chipRow ->
             chipRow.removeAllViews()
             for ((tierKey, tierLabel) in cpTierTabs) {
@@ -18115,6 +18429,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         var hasUncomputedMetrics = false
+        val (currSeasonCards, _) = getCurrentAndPreviousSeason()
 
         presets.forEachIndexed { index, preset ->
             val resolvedLeague = preset.league.ifBlank { "GREAT LEAGUE" }
@@ -18143,12 +18458,22 @@ class MainActivity : AppCompatActivity() {
             val btnDelete = itemView.findViewById<ImageButton>(R.id.btn_delete_preset)
             val btnClone = itemView.findViewById<Button>(R.id.btn_clone_preset)
             val btnShareTeamCard = itemView.findViewById<Button>(R.id.btn_share_team_card)
+            val btnAdaptPreset = itemView.findViewById<Button>(R.id.btn_adapt_preset)
+            val btnArchivePreset = itemView.findViewById<Button>(R.id.btn_archive_preset)
             val btnCopyMode = itemView.findViewById<Button>(R.id.btn_copy_preset_mode)
             val btnSwapOpp6 = itemView.findViewById<Button>(R.id.btn_swap_preset_opp6)
 
             val isCurrent = preset.id == selectedId
             radioSelected.isChecked = isCurrent
-            textName.text = preset.name
+            val titleBadges = buildString {
+                append(preset.name)
+                if (!preset.forkedFromPresetId.isNullOrBlank()) append("  [🌱 Forked]")
+                if (preset.isArchived) {
+                    val archTag = preset.archivedSeasonId?.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
+                    append("  [📦 Archived$archTag]")
+                }
+            }
+            textName.text = titleBadges
 
             val isAbb = preset.archetype.equals("ABB", ignoreCase = true)
             val isDuo = preset.archetype.equals("DUO", ignoreCase = true)
@@ -18243,14 +18568,18 @@ class MainActivity : AppCompatActivity() {
                         }
                     )
             }
-            val wlPrefixHtml = if (pLogs.isNotEmpty()) {
-                val wCount = pLogs.count { it.result.equals("WIN", ignoreCase = true) }
-                val lCount = pLogs.count { it.result.equals("LOSS", ignoreCase = true) }
-                val tCount = (pLogs.size - wCount - lCount).coerceAtLeast(0)
-                val pct = ((wCount * 100.0) / pLogs.size).toInt()
+            val seasonCardLogs = pLogs.filter { b ->
+                b.timestampMs in currSeasonCards.startMs until currSeasonCards.endMs
+            }
+            fun formatWlSubSummary(subLogs: List<BattleLogEntry>, labelPrefix: String): String {
+                if (subLogs.isEmpty()) return ""
+                val wCount = subLogs.count { it.result.equals("WIN", ignoreCase = true) }
+                val lCount = subLogs.count { it.result.equals("LOSS", ignoreCase = true) }
+                val tCount = (subLogs.size - wCount - lCount).coerceAtLeast(0)
+                val pct = ((wCount * 100.0) / subLogs.size).toInt()
                 val recStr = if (tCount > 0) "$wCount-$lCount-$tCount" else "$wCount-$lCount"
                 val byBadge = linkedMapOf<String, IntArray>()
-                for (entry in pLogs) {
+                for (entry in subLogs) {
                     val b = OverlayService.formatShortMetaBadgeStatic(entry.league)
                     val arr = byBadge.getOrPut(b) { intArrayOf(0, 0) }
                     if (entry.result.equals("WIN", ignoreCase = true)) arr[0]++ else if (entry.result.equals("LOSS", ignoreCase = true)) arr[1]++
@@ -18260,11 +18589,24 @@ class MainActivity : AppCompatActivity() {
                     val arr = byBadge[b] ?: return@mapNotNull null
                     "$b ${arr[0]}-${arr[1]}"
                 }.joinToString(" • ")
-                "Record: <font color='#38bdf8'><b>$recStr ($pct%)</b></font>" +
-                    (if (perMetaStr.isNotBlank()) "  •  <font color='#cbd5e1'>$perMetaStr</font>" else "") +
-                    "<br>"
-            } else {
-                ""
+                return "$labelPrefix<font color='#38bdf8'><b>$recStr ($pct%)</b></font>" +
+                    (if (perMetaStr.isNotBlank()) "  •  <font color='#cbd5e1'>$perMetaStr</font>" else "")
+            }
+            val wlPrefixHtml = when {
+                seasonCardLogs.isNotEmpty() -> {
+                    val seasonPart = formatWlSubSummary(seasonCardLogs, "This Season: ")
+                    val allPart = if (seasonCardLogs.size < pLogs.size) {
+                        val aw = pLogs.count { it.result.equals("WIN", ignoreCase = true) }
+                        val al = pLogs.count { it.result.equals("LOSS", ignoreCase = true) }
+                        val ap = ((aw * 100.0) / pLogs.size).toInt()
+                        "  <font color='#94a3b8'>(All-Time $aw-$al $ap%)</font>"
+                    } else ""
+                    "$seasonPart$allPart<br>"
+                }
+                pLogs.isNotEmpty() -> {
+                    "${formatWlSubSummary(pLogs, "All-Time: ")} <font color='#94a3b8'>(0G This Season)</font><br>"
+                }
+                else -> ""
             }
 
             val effectiveCardSlots = preset.pokemon.map { sl ->
@@ -18429,11 +18771,13 @@ class MainActivity : AppCompatActivity() {
                 10.5f
             )
 
+            val isPlaybookSeasonScoped = seasonCardLogs.size >= 3
+            val isCarryoverPlaybook = !isPlaybookSeasonScoped && pLogs.size >= 2
             val teamPlaybook = OverlayService.computeTeamStrategyPlaybookStatic(
                 teamSlots = preset.pokemon.take(3).map { it.name },
                 archetype = preset.archetype,
                 safeSwapBr = preset.safeSwapBr,
-                matchedEntries = pLogs
+                matchedEntries = if (isPlaybookSeasonScoped) seasonCardLogs else pLogs
             )
             val customCoachingNote = preset.customCoachingAdvice.orEmpty().trim()
             val stage2LeadPb = preset.leadPlaybook.orEmpty()
@@ -18498,7 +18842,8 @@ class MainActivity : AppCompatActivity() {
                                 gravity = android.view.Gravity.CENTER_VERTICAL
                             }
                             pbHeaderRow.addView(TextView(this).apply {
-                                text = teamPlaybook.headerSummaryLabel
+                                text = teamPlaybook.headerSummaryLabel +
+                                    if (isCarryoverPlaybook) " • 📋 Carryover Playbook (Prior Season)" else ""
                                 setTextColor(0xFF38BDF8.toInt())
                                 textSize = 10f
                                 setTypeface(typeface, android.graphics.Typeface.BOLD)
@@ -18895,6 +19240,19 @@ class MainActivity : AppCompatActivity() {
 
             btnShareTeamCard?.setOnClickListener {
                 showTeamCardExportDialog(preset)
+            }
+
+            btnAdaptPreset?.setOnClickListener {
+                openMicroMetaCompleter(
+                    initialLeague = resolvedLeague,
+                    mode = MicroMetaCompleterEngine.TargetMetaLensMode.MICRO_SHIFT,
+                    sourcePreset = preset
+                )
+            }
+
+            btnArchivePreset?.text = if (preset.isArchived) "📤 Unarchive" else "📦 Archive"
+            btnArchivePreset?.setOnClickListener {
+                toggleArchivePreset(preset.id, !preset.isArchived)
             }
 
             btnCopyMode?.setOnClickListener {
@@ -22990,6 +23348,7 @@ class MainActivity : AppCompatActivity() {
         val textDialogMetaBlendInfo = dialogView.findViewById<TextView>(R.id.text_dialog_meta_blend_info)
         val textDialogAutoDetectBanner = dialogView.findViewById<TextView>(R.id.text_dialog_autodetect_banner)
         val btnDialogAutoDetect = dialogView.findViewById<Button>(R.id.btn_dialog_auto_detect_style)
+        val btnDialogAdaptCompleteCore = dialogView.findViewById<Button>(R.id.btn_dialog_adapt_complete_core)
         val btnDialogSuggestUpgrades = dialogView.findViewById<Button>(R.id.btn_dialog_suggest_upgrades)
         val btnDialogOptimizeMovesets = dialogView.findViewById<Button>(R.id.btn_dialog_optimize_movesets)
         val btnSwapSlot12 = dialogView.findViewById<Button>(R.id.btn_swap_slot_1_2)
@@ -24519,6 +24878,24 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        btnDialogAdaptCompleteCore?.setOnClickListener {
+            val curLg = currentLeagueProvider()
+            val slots = collectCurrentDialogSlotsForTargetLeague(curLg) ?: return@setOnClickListener
+            val teamTitle = editName.text.toString().trim().ifEmpty { existingPreset?.name ?: "Custom Team" }
+            val previewPreset = (existingPreset ?: TeamPreset(combatMode = if (isShow6CombatMode()) "show6" else "gbl")).copy(
+                name = teamTitle,
+                league = curLg,
+                pokemon = slots,
+                archetype = dialogManualArchetypeOverride ?: existingPreset?.archetype ?: "ABC"
+            )
+            dialog.dismiss()
+            openMicroMetaCompleter(
+                initialLeague = curLg,
+                mode = MicroMetaCompleterEngine.TargetMetaLensMode.MICRO_SHIFT,
+                sourcePreset = previewPreset
+            )
+        }
+
         btnModalShareTeamCard?.setOnClickListener {
             val curLg = currentLeagueProvider()
             val slots = collectCurrentDialogSlotsForTargetLeague(curLg) ?: return@setOnClickListener
@@ -25400,6 +25777,64 @@ class MainActivity : AppCompatActivity() {
                 dist = dist,
                 limit = 30
             )
+            val savedPresetsSnapshot = loadPresets()
+            val radarResult = if (!isShow6) {
+                try {
+                    MicroMetaCompleterEngine.computeMicroMetaShiftRadar(
+                        league = selectedLeague,
+                        seasonBounds = MicroMetaCompleterEngine.MicroMetaSeasonBounds(currSeason.startMs, currSeason.endMs),
+                        battleLogs = allLogs.map {
+                            MicroMetaCompleterEngine.MicroMetaBattleLogInput(
+                                id = it.id,
+                                timestampMs = it.timestampMs,
+                                league = it.league,
+                                result = it.result,
+                                leadMatchup = it.leadMatchup,
+                                opponents = it.opponents,
+                                userPokemon = it.userPokemon,
+                                bmfScore = it.bmfScore,
+                                userElo = it.userElo,
+                                presetId = it.presetId
+                            )
+                        },
+                        savedPresets = savedPresetsSnapshot,
+                        windowHours = if (metaRadarWindowHours == 24) MicroMetaCompleterEngine.RadarWindowHours.H24 else MicroMetaCompleterEngine.RadarWindowHours.H72,
+                        transitionModeOverride = metaRadarTransitionOverride,
+                        includeArchived = metaRadarIncludeArchived,
+                        crowdSnapshot = crowdSnap,
+                        gblSnapshotsMap = GoBattleLogImporter.getActiveSnapshotsMap(),
+                        userElo = curElo,
+                        nowMs = System.currentTimeMillis()
+                    )
+                } catch (_: Exception) {
+                    null
+                }
+            } else null
+            val nemesisProf = if (!isShow6) {
+                try {
+                    MicroMetaCompleterEngine.detectSeasonNemesisProfile(
+                        league = selectedLeague,
+                        seasonBounds = MicroMetaCompleterEngine.MicroMetaSeasonBounds(currSeason.startMs, currSeason.endMs),
+                        battleLogs = allLogs.map {
+                            MicroMetaCompleterEngine.MicroMetaBattleLogInput(
+                                id = it.id,
+                                timestampMs = it.timestampMs,
+                                league = it.league,
+                                result = it.result,
+                                leadMatchup = it.leadMatchup,
+                                opponents = it.opponents,
+                                userPokemon = it.userPokemon,
+                                bmfScore = it.bmfScore,
+                                userElo = it.userElo,
+                                presetId = it.presetId
+                            )
+                        },
+                        windowDays = if (metaNemesisWindowDays == 7) MicroMetaCompleterEngine.NemesisWindowDays.D7 else MicroMetaCompleterEngine.NemesisWindowDays.D14
+                    )
+                } catch (_: Exception) {
+                    null
+                }
+            } else null
 
             withContext(Dispatchers.Main) {
                 updateCurrentEloUiBadges()
@@ -25436,32 +25871,187 @@ class MainActivity : AppCompatActivity() {
 
                 coresContainer.removeAllViews()
 
-                // v7.00 Idea D: Personal Nemesis & Blind-Spot Meta Analyzer Card
-                data class NemesisStat(val name: String, var wins: Int = 0, var losses: Int = 0)
-                val nemesisMap = mutableMapOf<String, NemesisStat>()
-                val currentSeasonEntries = allLogs.filter {
-                    it.timestampMs in currSeason.startMs..currSeason.endMs &&
-                        it.league.equals(selectedLeague, ignoreCase = true)
-                }
-                for (entry in currentSeasonEntries) {
-                    val isWin = entry.result.equals("WIN", ignoreCase = true)
-                    val isLoss = entry.result.equals("LOSS", ignoreCase = true)
-                    if (!isWin && !isLoss) continue
-                    for (opp in entry.opponents.distinct()) {
-                        val clean = opp.trim()
-                        if (clean.isEmpty() || clean.equals("Unknown", ignoreCase = true) || clean.equals("Waiting...", ignoreCase = true)) continue
-                        val st = nemesisMap.getOrPut(clean) { NemesisStat(clean) }
-                        if (isWin) st.wins++ else st.losses++
+                // v10.20: Live 24h / 72h Micro-Meta Shift Radar & Season Transition Triage Card
+                if (!isShow6 && radarResult != null) {
+                    val radarCard = LinearLayout(this@MainActivity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        background = android.graphics.drawable.GradientDrawable().apply {
+                            cornerRadius = 8f * density
+                            setColor(theme.innerCardColor)
+                            setStroke((1 * density).toInt().coerceAtLeast(1), 0x66EA580C)
+                        }
+                        val pad = (10 * density).toInt()
+                        setPadding(pad, pad, pad, pad)
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        ).apply {
+                            bottomMargin = (8 * density).toInt()
+                        }
                     }
-                }
-                val topNemeses: List<NemesisStat> = nemesisMap.values
-                    .filter { (it.wins + it.losses) >= 2 && it.losses >= 1 }
-                    .sortedWith(
-                        compareByDescending<NemesisStat> { it.losses.toDouble() / (it.wins + it.losses).coerceAtLeast(1).toDouble() }
-                            .thenByDescending { it.losses }
-                    )
-                    .take(3)
+                    val confText = when (radarResult.signalConfidence) {
+                        MicroMetaCompleterEngine.RadarSignalConfidence.HIGH_SIGNAL -> "High Signal (N_eff=${radarResult.nEffTotal.roundToInt()})"
+                        MicroMetaCompleterEngine.RadarSignalConfidence.EARLY_ROTATION -> "Early Rotation (N_eff=${radarResult.nEffTotal.roundToInt()})"
+                        MicroMetaCompleterEngine.RadarSignalConfidence.PRIOR_ANCHORED -> "Prior-Anchored (N_eff=${radarResult.nEffTotal.roundToInt()})"
+                    }
+                    radarCard.addView(TextView(this@MainActivity).apply {
+                        text = "🔥 Live ${metaRadarWindowHours}h Micro-Meta Shift Radar • $confText • Season-Clamped (${radarResult.seasonAgeDays.roundToInt()}d)"
+                        setTextColor(0xFFFB923C.toInt())
+                        textSize = 11.2f
+                        setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    })
 
+                    val ctrlRow = LinearLayout(this@MainActivity).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        setPadding(0, (5 * density).toInt(), 0, (5 * density).toInt())
+                    }
+                    fun addRadarChip(label: String, active: Boolean, colorHex: Int, onClick: () -> Unit) {
+                        ctrlRow.addView(Button(this@MainActivity).apply {
+                            text = label
+                            textSize = 9.2f
+                            isAllCaps = false
+                            minHeight = 0
+                            minimumHeight = 0
+                            minWidth = 0
+                            minimumWidth = 0
+                            setPadding((8 * density).toInt(), (4 * density).toInt(), (8 * density).toInt(), (4 * density).toInt())
+                            backgroundTintList = android.content.res.ColorStateList.valueOf(if (active) colorHex else theme.elevatedColor)
+                            setTextColor(if (active) contrastingInkColor(colorHex) else theme.secondaryTextColor)
+                            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                                marginEnd = (5 * density).toInt()
+                            }
+                            setOnClickListener { onClick() }
+                        })
+                    }
+                    addRadarChip("24h", metaRadarWindowHours == 24, 0xFFEA580C.toInt()) {
+                        metaRadarWindowHours = 24
+                        refreshMetaTabDashboard()
+                    }
+                    addRadarChip("72h", metaRadarWindowHours == 72, 0xFFEA580C.toInt()) {
+                        metaRadarWindowHours = 72
+                        refreshMetaTabDashboard()
+                    }
+                    addRadarChip("🌱 Transition", radarResult.transitionModeActive, 0xFF059669.toInt()) {
+                        metaRadarTransitionOverride = !radarResult.transitionModeActive
+                        refreshMetaTabDashboard()
+                    }
+                    addRadarChip("📦 Archived", metaRadarIncludeArchived, 0xFFD97706.toInt()) {
+                        metaRadarIncludeArchived = !metaRadarIncludeArchived
+                        refreshMetaTabDashboard()
+                    }
+                    radarCard.addView(ctrlRow)
+
+                    if (!isProOrVip) {
+                        radarCard.addView(TextView(this@MainActivity).apply {
+                            text = "Detected ${radarResult.risingSpecies.size} rising shifts, ${radarResult.breakoutCores.size} breakout cores & ${radarResult.rankedPresets.size} ranked saved teams. Upgrade to Legend Pro to unlock full Radar & Pre-Lock Completer."
+                            setTextColor(theme.primaryTextColor)
+                            textSize = 10.2f
+                            setPadding(0, 0, 0, (6 * density).toInt())
+                        })
+                        radarCard.addView(Button(this@MainActivity).apply {
+                            text = "🔒 Unlock Micro-Meta Shift Radar & Core Completer (Legend Pro)"
+                            textSize = 10.2f
+                            isAllCaps = false
+                            backgroundTintList = android.content.res.ColorStateList.valueOf(0xFF6366F1.toInt())
+                            setTextColor(0xFFFFFFFF.toInt())
+                            setOnClickListener {
+                                startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(OverlayService.STRIPE_URL_PRO_INTRO)))
+                            }
+                        })
+                    } else {
+                        val riseTxt = radarResult.risingSpecies.take(4).joinToString("  •  ") {
+                            "${it.name} (+${"%.1f".format(it.deltaPct)}%)"
+                        }.ifEmpty { "Waiting for empirical deltas" }
+                        val fallTxt = radarResult.fallingSpecies.take(3).joinToString("  •  ") {
+                            "${it.name} (${"%.1f".format(it.deltaPct)}%)"
+                        }.ifEmpty { "None" }
+                        val coreTxt = radarResult.breakoutCores.take(3).joinToString("  •  ") {
+                            "${it.oppA}/${it.oppB} (+${"%.1f".format(it.deltaPct)}%)"
+                        }.ifEmpty { "Collecting core shifts" }
+                        radarCard.addView(TextView(this@MainActivity).apply {
+                            text = android.text.Html.fromHtml(
+                                "<font color='#6ee7b7'><b>📈 Rising:</b></font> $riseTxt<br>" +
+                                    "<font color='#fda4af'><b>📉 Falling:</b></font> $fallTxt<br>" +
+                                    "<font color='#fcd34d'><b>⚡ Breakout Cores:</b></font> $coreTxt",
+                                android.text.Html.FROM_HTML_MODE_LEGACY
+                            )
+                            setTextColor(theme.primaryTextColor)
+                            textSize = 10.2f
+                            setPadding(0, 0, 0, (6 * density).toInt())
+                        })
+
+                        if (radarResult.rankedPresets.isNotEmpty()) {
+                            radarCard.addView(TextView(this@MainActivity).apply {
+                                text = "🛡️ Saved Teams Ranked for ${if (radarResult.transitionModeActive) "Season Transition" else "${metaRadarWindowHours}h Shift"}:"
+                                setTextColor(0xFF7DD3FC.toInt())
+                                textSize = 10.2f
+                                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                                setPadding(0, 0, 0, (3 * density).toInt())
+                            })
+                            for (rp in radarResult.rankedPresets.take(4)) {
+                                val row = LinearLayout(this@MainActivity).apply {
+                                    orientation = LinearLayout.HORIZONTAL
+                                    gravity = android.view.Gravity.CENTER_VERTICAL
+                                    setPadding(0, (2 * density).toInt(), 0, (2 * density).toInt())
+                                }
+                                val dSign = if (rp.deltaCoreBr >= 0) "+${rp.deltaCoreBr}" else "${rp.deltaCoreBr}"
+                                val triIcon = when (rp.triageStatus) {
+                                    MicroMetaCompleterEngine.CarryoverTriageStatus.READY -> "✅"
+                                    MicroMetaCompleterEngine.CarryoverTriageStatus.TWEAK_SLOT_OR_MOVE -> "⚠️"
+                                    MicroMetaCompleterEngine.CarryoverTriageStatus.REBALANCE_HIT -> "🚨"
+                                }
+                                row.addView(TextView(this@MainActivity).apply {
+                                    text = "$triIcon ${rp.preset.name} • Target BR ${rp.targetCoreBr} ($dSign) · Weakest: ${rp.weakestSlotName}"
+                                    setTextColor(theme.primaryTextColor)
+                                    textSize = 9.8f
+                                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                                })
+                                row.addView(Button(this@MainActivity).apply {
+                                    text = "🧩 Adapt"
+                                    textSize = 9.0f
+                                    isAllCaps = false
+                                    minHeight = 0
+                                    minimumHeight = 0
+                                    minWidth = 0
+                                    minimumWidth = 0
+                                    setPadding((7 * density).toInt(), (3 * density).toInt(), (7 * density).toInt(), (3 * density).toInt())
+                                    backgroundTintList = android.content.res.ColorStateList.valueOf(0xFF6D28D9.toInt())
+                                    setTextColor(0xFFFFFFFF.toInt())
+                                    setOnClickListener {
+                                        openMicroMetaCompleter(
+                                            initialLeague = selectedLeague,
+                                            mode = MicroMetaCompleterEngine.TargetMetaLensMode.MICRO_SHIFT,
+                                            sourcePreset = rp.preset,
+                                            windowHours = if (metaRadarWindowHours == 24) MicroMetaCompleterEngine.RadarWindowHours.H24 else MicroMetaCompleterEngine.RadarWindowHours.H72,
+                                            transitionMode = radarResult.transitionModeActive
+                                        )
+                                    }
+                                })
+                                radarCard.addView(row)
+                            }
+                        }
+
+                        radarCard.addView(Button(this@MainActivity).apply {
+                            text = "🧩 Open Full Core Completer & Pre-Lock Advisor"
+                            textSize = 10.2f
+                            isAllCaps = false
+                            backgroundTintList = android.content.res.ColorStateList.valueOf(0xFF7C3AED.toInt())
+                            setTextColor(0xFFFFFFFF.toInt())
+                            setOnClickListener {
+                                openMicroMetaCompleter(
+                                    initialLeague = selectedLeague,
+                                    mode = MicroMetaCompleterEngine.TargetMetaLensMode.MICRO_SHIFT,
+                                    sourcePreset = null,
+                                    windowHours = if (metaRadarWindowHours == 24) MicroMetaCompleterEngine.RadarWindowHours.H24 else MicroMetaCompleterEngine.RadarWindowHours.H72,
+                                    transitionMode = radarResult.transitionModeActive
+                                )
+                            }
+                        })
+                    }
+                    coresContainer.addView(radarCard)
+                }
+
+                // v10.20: Personal Nemesis & Blind-Spot Meta Analyzer Card (7d / 14d Season-Clamped + BMF)
                 val nemesisCard = LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.VERTICAL
                     setBackgroundColor(0xFF1E1B4B.toInt())
@@ -25474,52 +26064,81 @@ class MainActivity : AppCompatActivity() {
                         bottomMargin = (8 * density).toInt()
                     }
                 }
-                val nemTitle = TextView(this@MainActivity).apply {
-                    text = "🎯 Personal Nemesis & Blind-Spot Analyzer (${if (isProOrVip) "🏆 PRO ACTIVE" else "🔒 PRO FEATURE"})"
-                    setTextColor(0xFFFBBF24.toInt())
-                    textSize = 11.5f
-                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                val nemHeader = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = android.view.Gravity.CENTER_VERTICAL
                 }
-                val nemSummaryText = if (topNemeses.isEmpty()) {
-                    "Log at least 2 battles against repeated opponents in $selectedLeague to automatically detect your highest-loss-rate Nemesis threats & blind spots."
+                val nemTitle = TextView(this@MainActivity).apply {
+                    text = "🎯 Personal Nemesis (${metaNemesisWindowDays}d) (${if (isProOrVip) "🏆 PRO ACTIVE" else "🔒 PRO FEATURE"})"
+                    setTextColor(0xFFFBBF24.toInt())
+                    textSize = 11.2f
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                nemHeader.addView(nemTitle)
+                for (daysOpt in listOf(7, 14)) {
+                    val activeDay = metaNemesisWindowDays == daysOpt
+                    nemHeader.addView(Button(this@MainActivity).apply {
+                        text = "${daysOpt}d"
+                        textSize = 9.0f
+                        isAllCaps = false
+                        minHeight = 0
+                        minimumHeight = 0
+                        minWidth = 0
+                        minimumWidth = 0
+                        setPadding((7 * density).toInt(), (3 * density).toInt(), (7 * density).toInt(), (3 * density).toInt())
+                        backgroundTintList = android.content.res.ColorStateList.valueOf(if (activeDay) 0xFFE11D48.toInt() else theme.elevatedColor)
+                        setTextColor(0xFFFFFFFF.toInt())
+                        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                            marginStart = (4 * density).toInt()
+                        }
+                        setOnClickListener {
+                            metaNemesisWindowDays = daysOpt
+                            refreshMetaTabDashboard()
+                        }
+                    })
+                }
+                val topThreats = nemesisProf?.topNemesisThreats.orEmpty().take(3)
+                val topLosingCores = nemesisProf?.losingCores.orEmpty().take(2)
+                val nemSummaryText = if (topThreats.isEmpty()) {
+                    "Log at least 2 in-season battles against repeated opponents in $selectedLeague (${metaNemesisWindowDays}d) to detect Nemesis threats & losing trios."
                 } else {
-                    topNemeses.mapIndexed { i, n ->
-                        val tot = n.wins + n.losses
-                        val lossPct = Math.round((n.losses.toDouble() / tot.toDouble()) * 100.0).toInt()
-                        "#${i + 1} ${n.name}: ${n.wins}W-${n.losses}L ($lossPct% Loss Rate)"
+                    val tStr = topThreats.mapIndexed { i, n ->
+                        val bmfPart = n.meanBmf?.let { " · BMF $it" }.orEmpty()
+                        "#${i + 1} ${n.name}: ${n.wins}W-${n.losses}L (${(n.shrunkLossRate * 100.0).roundToInt()}% shrunk$bmfPart)"
                     }.joinToString("  •  ")
+                    val cStr = if (topLosingCores.isNotEmpty()) {
+                        "\nLosing Cores: " + topLosingCores.joinToString("  •  ") { "${it.species.joinToString("/")} (${it.wins}-${it.losses})" }
+                    } else ""
+                    "$tStr$cStr"
                 }
                 val nemBody = TextView(this@MainActivity).apply {
                     text = nemSummaryText
                     setTextColor(0xFFE2E8F0.toInt())
-                    textSize = 10.5f
+                    textSize = 10.2f
                     setPadding(0, (4 * density).toInt(), 0, (6 * density).toInt())
                 }
                 val nemBtn = Button(this@MainActivity).apply {
-                    text = if (isProOrVip) "🎯 Build Anti-Nemesis Team in Anti-Meta Generator" else "🔒 Unlock 🎯 Anti-Nemesis Team Builder (Legend Pro)"
+                    text = if (isProOrVip) "😈 Open in Nemesis Adapter & Core Completer" else "🔒 Unlock 😈 Nemesis Adapter & Completer (Legend Pro)"
                     textSize = 10.5f
                     isAllCaps = false
                     backgroundTintList = android.content.res.ColorStateList.valueOf(if (isProOrVip) 0xFF059669.toInt() else 0xFF6366F1.toInt())
                     setTextColor(0xFFFFFFFF.toInt())
                     setOnClickListener {
                         if (!isProOrVip) {
-                            startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(OverlayService.STRIPE_URL_PRO_INTRO_5)))
+                            startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(OverlayService.STRIPE_URL_PRO_INTRO)))
                         } else {
-                            switchMainPage("teams")
-                            val mappedTier = when (OverlayService.resolveLeagueCpTierStatic(selectedLeague, prefs)) {
-                                "ULTRA" -> "UL"
-                                "MASTER" -> "ML"
-                                else -> "GL"
-                            }
-                            antiMetaSelectedCpTier = mappedTier
-                            antiMetaSelectedLeagues.clear()
-                            antiMetaSelectedLeagues.add(selectedLeague)
-                            setupAntiMetaTeamBuilderUi()
-                            runAntiMetaTeamBuilderGeneration()
+                            openMicroMetaCompleter(
+                                initialLeague = selectedLeague,
+                                mode = MicroMetaCompleterEngine.TargetMetaLensMode.NEMESIS,
+                                sourcePreset = null,
+                                nemesisWindowDays = if (metaNemesisWindowDays == 7) MicroMetaCompleterEngine.NemesisWindowDays.D7 else MicroMetaCompleterEngine.NemesisWindowDays.D14,
+                                nemesisNames = topThreats.map { it.name }
+                            )
                         }
                     }
                 }
-                nemesisCard.addView(nemTitle)
+                nemesisCard.addView(nemHeader)
                 nemesisCard.addView(nemBody)
                 nemesisCard.addView(nemBtn)
                 coresContainer.addView(nemesisCard)

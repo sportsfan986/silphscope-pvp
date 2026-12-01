@@ -6,8 +6,14 @@ import {
   type LeagueType,
   type LimitedMetaFormat,
   type CrowdEloMetaSnapshotWeb,
+  type NemesisWindowDays,
+  type RadarWindowHours,
+  type TargetMetaLensMode,
+  type TeamPreset,
   BATTLE_FRONTIER_CORES_MAP,
   BATTLE_FRONTIER_USAGE_MAP,
+  computeMicroMetaShiftRadar,
+  detectSeasonNemesisProfile,
   findMatchingBuiltPokemon,
   normalizeLeagueName,
   formatLeagueDisplayLabel,
@@ -66,6 +72,16 @@ export interface MetaTabProps {
   onDismissGblEloJumpNotice?: () => void;
   onMetaSnapshotsChanged?: () => void;
   webMembershipTier?: 'free' | 'comp' | 'supporter' | 'pro' | 'vip';
+  savedPresets?: TeamPreset[];
+  onOpenMicroMetaCompleter?: (req: {
+    league: LeagueType;
+    mode: TargetMetaLensMode;
+    sourcePreset?: TeamPreset | null;
+    windowHours?: RadarWindowHours;
+    nemesisWindowDays?: NemesisWindowDays;
+    nemesisNames?: string[];
+    transitionMode?: boolean | null;
+  }) => void;
   onBuildAntiNemesisTeam?: (league: LeagueType, nemesisNames: string[]) => void;
   onOpenMembershipModal?: () => void;
   currentUserElo?: number | null;
@@ -136,6 +152,8 @@ export function MetaTab(props: MetaTabProps) {
     onDismissGblEloJumpNotice,
     onMetaSnapshotsChanged,
     webMembershipTier = 'free',
+    savedPresets = [],
+    onOpenMicroMetaCompleter,
     onBuildAntiNemesisTeam,
     onOpenMembershipModal,
     currentUserElo,
@@ -176,6 +194,10 @@ export function MetaTab(props: MetaTabProps) {
   const [eloDraft, setEloDraft] = useState<string>(() => (effectiveUserElo !== null ? String(effectiveUserElo) : ''));
   const [crowdSnapshot, setCrowdSnapshot] = useState<CrowdEloMetaSnapshotWeb | null>(null);
   const [showBuiltOnly, setShowBuiltOnly] = useState(false);
+  const [radarWindowHours, setRadarWindowHours] = useState<RadarWindowHours>(72);
+  const [radarTransitionOverride, setRadarTransitionOverride] = useState<boolean | null>(null);
+  const [radarIncludeArchived, setRadarIncludeArchived] = useState<boolean>(false);
+  const [nemWindowDays, setNemWindowDays] = useState<NemesisWindowDays>(14);
   const gblImportFileInputRef = useRef<HTMLInputElement | null>(null);
   void metaFusionRevision;
 
@@ -1101,53 +1123,316 @@ export function MetaTab(props: MetaTabProps) {
                 </div>
               )}
 
-              {/* v7.00 Idea D: Personal Nemesis & Blind-Spot Meta Analyzer Card */}
-              {(() => {
-                const nemesisMap = new Map<string, { name: string; wins: number; losses: number }>();
-                scopedLogs.forEach((b) => {
-                  const isWin = b.result === 'WIN';
-                  const isLoss = b.result === 'LOSS';
-                  if (!isWin && !isLoss) return;
-                  const distinctOpps = Array.from(new Set((b.opponents || []).map((o) => o.trim()).filter(Boolean)));
-                  distinctOpps.forEach((opp) => {
-                    if (/^(unknown|waiting)/i.test(opp)) return;
-                    const prev = nemesisMap.get(opp) || { name: opp, wins: 0, losses: 0 };
-                    if (isWin) prev.wins += 1;
-                    else prev.losses += 1;
-                    nemesisMap.set(opp, prev);
+              {/* v10.20: Live 24h / 72h Micro-Meta Shift Radar, Signal Confidence, Season Transition & Pocket Team Re-Ranker */}
+              {appCombatMode !== 'show6' &&
+                (() => {
+                  const radar = computeMicroMetaShiftRadar({
+                    league: activeMetaLg,
+                    seasonBounds: activeSeasonBounds,
+                    battleLogs,
+                    savedPresets,
+                    windowHours: radarWindowHours,
+                    transitionModeOverride: radarTransitionOverride,
+                    includeArchived: radarIncludeArchived,
+                    crowdSnapshot,
+                    userElo: effectiveUserElo
                   });
+                  const confBadge =
+                    radar.signalConfidence === 'HIGH_SIGNAL'
+                      ? { label: `🟢 High Signal (N=${radar.nEffTotal})`, cls: 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200' }
+                      : radar.signalConfidence === 'EARLY_ROTATION'
+                      ? { label: `🟡 Early Rotation (N=${radar.nEffTotal})`, cls: 'bg-amber-500/20 border-amber-400/50 text-amber-200' }
+                      : { label: `⚪ Prior-Anchored (N=${radar.nEffTotal})`, cls: 'bg-slate-800 border-slate-600 text-slate-300' };
+
+                  return (
+                    <div className="bg-slate-900/95 border border-purple-500/40 rounded-2xl p-4 shadow-xl space-y-3">
+                      <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5 border-b border-slate-800 pb-2.5">
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-sm font-extrabold text-purple-300">
+                              🔥 Live {radar.windowHours}h Micro-Meta Shift Radar ({formatLeagueDisplayLabel(activeMetaLg)})
+                            </span>
+                            <span className={`px-2 py-0.5 rounded border text-[10px] font-black ${confBadge.cls}`}>
+                              {confBadge.label}
+                            </span>
+                            {radar.isSeasonClampedEarly && (
+                              <span className="px-2 py-0.5 rounded bg-sky-500/20 border border-sky-400/40 text-sky-200 text-[10px] font-bold">
+                                🆕 Season-Clamped (Day {Math.max(1, Math.ceil(radar.seasonAgeDays))})
+                              </span>
+                            )}
+                            <span className="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-amber-200 text-[10px] font-black">
+                              {isProOrVip ? '🏆 PRO ACTIVE' : '🔒 PRO FEATURE'}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-400">
+                            Strictly clamped inside {activeSeasonBounds.name} (Personal K={radar.windowHours === 24 ? 10 : 15} • GBL Log K={radar.windowHours === 24 ? 25 : 40} • Crowd K={radar.windowHours === 24 ? 40 : 60})
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+                          {([24, 72] as const).map((h) => (
+                            <button
+                              key={`rad-win-${h}`}
+                              type="button"
+                              onClick={() => setRadarWindowHours(h)}
+                              className={`px-2 py-1 rounded-lg text-[10.5px] font-bold border transition cursor-pointer ${
+                                radarWindowHours === h
+                                  ? 'bg-amber-500/25 border-amber-400 text-amber-200'
+                                  : 'bg-slate-950 border-slate-700 text-slate-400'
+                              }`}
+                            >
+                              {h}h
+                            </button>
+                          ))}
+                          <button
+                            type="button"
+                            onClick={() => setRadarTransitionOverride((prev) => !(prev ?? radar.isTransitionAutoDefault))}
+                            className={`px-2.5 py-1 rounded-lg text-[10.5px] font-bold border transition cursor-pointer ${
+                              radar.transitionModeActive
+                                ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200'
+                                : 'bg-slate-950 border-slate-700 text-slate-400'
+                            }`}
+                            title="Auto Days 1–14: compares live window vs Day-1 New-Season PvPoke Rebalance Prior"
+                          >
+                            🌱 Season Transition {radar.transitionModeActive ? 'ON' : 'OFF'}
+                          </button>
+                          {isProOrVip && (
+                            <button
+                              type="button"
+                              onClick={() => setRadarIncludeArchived((prev) => !prev)}
+                              className={`px-2.5 py-1 rounded-lg text-[10.5px] font-bold border transition cursor-pointer ${
+                                radarIncludeArchived
+                                  ? 'bg-sky-500/25 border-sky-400 text-sky-200'
+                                  : 'bg-slate-950 border-slate-700 text-slate-400'
+                              }`}
+                              title="Scan 📦 Archived teams for new-season buffs & revival"
+                            >
+                              📦 Include Archived
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {!isProOrVip ? (
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-950/75 border border-slate-800 rounded-xl p-3">
+                          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-200">
+                            <span className="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 font-bold">
+                              ▲ {radar.risingSpecies.length} Rising
+                            </span>
+                            <span className="px-2 py-0.5 rounded bg-rose-500/20 border border-rose-400/40 text-rose-200 font-bold">
+                              ▼ {radar.fallingSpecies.length} Falling
+                            </span>
+                            <span className="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-amber-200 font-bold">
+                              🌶️ {radar.breakoutCores.length} Breakout Cores
+                            </span>
+                            <span className="text-slate-400 text-[11px]">
+                              Upgrade to view live surge deltas, re-ranked saved teams &amp; Top-10 Core Completer.
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => onOpenMembershipModal?.()}
+                            className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold text-xs shrink-0 cursor-pointer"
+                          >
+                            🔒 Unlock Radar &amp; Core Completer (Pro)
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="space-y-3">
+                          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                            <div className="bg-slate-950/80 border border-emerald-500/30 rounded-xl p-2.5 space-y-1.5">
+                              <div className="text-[11px] font-extrabold text-emerald-300">▲ Rising ({radar.windowHours}h)</div>
+                              {radar.risingSpecies.length === 0 ? (
+                                <p className="text-[10.5px] text-slate-500">No strong risers yet in current window.</p>
+                              ) : (
+                                <div className="flex flex-wrap gap-1.5">
+                                  {radar.risingSpecies.slice(0, 6).map((sp) => (
+                                    <span
+                                      key={`rise-${sp.name}`}
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 text-[10px] font-bold"
+                                    >
+                                      <PokemonSprite name={sp.name} size={14} />
+                                      <span>{sp.name}</span>
+                                      <span className="font-mono">+{sp.deltaPct}%</span>
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="bg-slate-950/80 border border-rose-500/30 rounded-xl p-2.5 space-y-1.5">
+                              <div className="text-[11px] font-extrabold text-rose-300">▼ Falling ({radar.windowHours}h)</div>
+                              {radar.fallingSpecies.length === 0 ? (
+                                <p className="text-[10.5px] text-slate-500">No sharp drops yet in current window.</p>
+                              ) : (
+                                <div className="flex flex-wrap gap-1.5">
+                                  {radar.fallingSpecies.slice(0, 6).map((sp) => (
+                                    <span
+                                      key={`fall-${sp.name}`}
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-rose-500/15 border border-rose-400/40 text-rose-200 text-[10px] font-bold"
+                                    >
+                                      <PokemonSprite name={sp.name} size={14} />
+                                      <span>{sp.name}</span>
+                                      <span className="font-mono">{sp.deltaPct}%</span>
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="bg-slate-950/80 border border-amber-500/30 rounded-xl p-2.5 space-y-1.5">
+                              <div className="text-[11px] font-extrabold text-amber-300">🌶️ Breakout Cores</div>
+                              {radar.breakoutCores.length === 0 ? (
+                                <p className="text-[10.5px] text-slate-500">Log battles or sync GBL Log to spot emerging duos.</p>
+                              ) : (
+                                <div className="space-y-1">
+                                  {radar.breakoutCores.slice(0, 4).map((c) => (
+                                    <div key={`bc-${c.oppA}-${c.oppB}`} className="flex items-center justify-between text-[10px] text-slate-200">
+                                      <span className="truncate font-semibold">{c.oppA} + {c.oppB}</span>
+                                      <span className="font-mono text-amber-300 font-bold shrink-0">+{c.deltaPct}%</span>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Saved Team Pocket Re-Ranker */}
+                          {radar.rankedPresets.length > 0 && (
+                            <div className="bg-slate-950/85 border border-slate-800 rounded-xl p-3 space-y-2">
+                              <div className="flex items-center justify-between flex-wrap gap-2">
+                                <span className="text-[11px] font-extrabold text-sky-300">
+                                  🛡️ Saved Teams Ranked for {radar.transitionModeActive ? 'Season Transition' : `Live ${radar.windowHours}h Shift`}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onOpenMicroMetaCompleter?.({
+                                      league: activeMetaLg,
+                                      mode: 'MICRO_SHIFT',
+                                      sourcePreset: null,
+                                      windowHours: radarWindowHours,
+                                      transitionMode: radar.transitionModeActive
+                                    })
+                                  }
+                                  className="px-2.5 py-1 rounded-lg bg-purple-600 hover:bg-purple-500 text-white text-[10.5px] font-extrabold cursor-pointer"
+                                >
+                                  🧩 Complete Any 1–2 Pokémon
+                                </button>
+                              </div>
+                              <div className="space-y-1.5">
+                                {radar.rankedPresets.slice(0, 4).map((rp, idx) => {
+                                  const dStr = rp.deltaCoreBr >= 0 ? `+${rp.deltaCoreBr}` : `${rp.deltaCoreBr}`;
+                                  const triagePill =
+                                    rp.triageStatus === 'READY'
+                                      ? { label: '✅ Ready', cls: 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40' }
+                                      : rp.triageStatus === 'REBALANCE_HIT'
+                                      ? { label: '🚨 Hit', cls: 'bg-rose-500/20 text-rose-200 border-rose-400/40' }
+                                      : { label: '🔧 Tweak', cls: 'bg-amber-500/20 text-amber-200 border-amber-400/40' };
+                                  return (
+                                    <div
+                                      key={`rp-${rp.preset.id}`}
+                                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-[11px]"
+                                    >
+                                      <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                                        <span className="font-mono font-bold text-amber-400">#{idx + 1}</span>
+                                        <span className="font-extrabold text-white truncate">{rp.preset.name}</span>
+                                        {rp.preset.isArchived && (
+                                          <span className="px-1.5 py-0.2 rounded bg-slate-800 text-slate-300 text-[9.5px] font-bold">
+                                            📦 Archived
+                                          </span>
+                                        )}
+                                        <span className={`px-1.5 py-0.2 rounded border text-[9.5px] font-bold ${triagePill.cls}`}>
+                                          {triagePill.label}
+                                        </span>
+                                        <span className="font-mono text-sky-300 font-bold">
+                                          Core {rp.targetCoreBr} ({dStr})
+                                        </span>
+                                        <span className="text-[10px] text-rose-300">
+                                          ⚠️ Weakest: {rp.weakestSlotName}
+                                        </span>
+                                      </div>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          onOpenMicroMetaCompleter?.({
+                                            league: activeMetaLg,
+                                            mode: 'MICRO_SHIFT',
+                                            sourcePreset: rp.preset,
+                                            windowHours: radarWindowHours,
+                                            transitionMode: radar.transitionModeActive
+                                          })
+                                        }
+                                        className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[10.5px] font-extrabold shrink-0 cursor-pointer"
+                                      >
+                                        🧩 Adapt Team
+                                      </button>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
+              {/* v7.00 / v10.20: Personal Nemesis & Blind-Spot Meta Analyzer Card (In-Season 7d / 14d) */}
+              {(() => {
+                const nemProf = detectSeasonNemesisProfile({
+                  league: activeMetaLg,
+                  seasonBounds: activeSeasonBounds,
+                  battleLogs,
+                  windowDays: nemWindowDays
                 });
-                const topNemeses = Array.from(nemesisMap.values())
-                  .filter((n) => n.wins + n.losses >= 2 && n.losses >= 1)
-                  .sort((a, b) => {
-                    const rA = a.losses / Math.max(1, a.wins + a.losses);
-                    const rB = b.losses / Math.max(1, b.wins + b.losses);
-                    return rB !== rA ? rB - rA : b.losses - a.losses;
-                  })
-                  .slice(0, 3);
+                const topNemeses = nemProf.topNemesisThreats.slice(0, 3);
 
                 return (
                   <div className="bg-indigo-950/50 border border-amber-500/40 rounded-2xl p-4 shadow-xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                    <div className="space-y-1">
+                    <div className="space-y-1.5">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-sm font-extrabold text-amber-300">
-                          🎯 Personal Nemesis &amp; Blind-Spot Meta Analyzer ({activeMetaLg})
+                          🎯 Personal Nemesis &amp; Blind-Spot Meta Analyzer ({formatLeagueDisplayLabel(activeMetaLg)})
                         </span>
                         <span className="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-amber-200 text-[10px] font-black">
                           {isProOrVip ? '🏆 PRO ACTIVE' : '🔒 PRO FEATURE'}
                         </span>
+                        <div className="inline-flex items-center gap-1 ml-1">
+                          {([7, 14] as const).map((d) => (
+                            <button
+                              key={`nem-d-${d}`}
+                              type="button"
+                              onClick={() => setNemWindowDays(d)}
+                              className={`px-2 py-0.5 rounded text-[10px] font-bold border transition cursor-pointer ${
+                                nemWindowDays === d
+                                  ? 'bg-rose-500/25 border-rose-400 text-rose-200'
+                                  : 'bg-slate-900 border-slate-700 text-slate-400'
+                              }`}
+                            >
+                              {d}d
+                            </button>
+                          ))}
+                        </div>
                       </div>
                       <p className="text-xs text-slate-200">
                         {topNemeses.length === 0
-                          ? `Log at least 2 battles against repeated opponents in ${activeMetaLg} to automatically isolate your highest-loss-rate Nemesis threats & blind spots.`
+                          ? `Log at least 2 current-season battles against repeated opponents in ${formatLeagueDisplayLabel(activeMetaLg)} (last ${nemWindowDays}d) to isolate Nemesis threats, or open the Nemesis Adapter to pick 1–3 manually.`
                           : topNemeses
                               .map((n, i) => {
                                 const tot = n.wins + n.losses;
                                 const lossPct = Math.round((n.losses * 100) / Math.max(1, tot));
-                                return `#${i + 1} ${n.name} (${n.wins}W-${n.losses}L • ${lossPct}% Loss Rate)`;
+                                const bmfTag = n.meanBmf !== null ? ` • BMF ${n.meanBmf}` : '';
+                                return `#${i + 1} ${n.name} (${n.wins}W-${n.losses}L • ${lossPct}% Loss${bmfTag})`;
                               })
                               .join('  •  ')}
                       </p>
+                      {nemProf.losingCores.length > 0 && (
+                        <p className="text-[10.5px] text-rose-300">
+                          Losing Trios/Cores: {nemProf.losingCores.slice(0, 2).map((c) => `${c.species.join('/')} (${c.wins}-${c.losses})`).join(' • ')}
+                        </p>
+                      )}
                     </div>
                     <button
                       type="button"
@@ -1156,22 +1441,29 @@ export function MetaTab(props: MetaTabProps) {
                           if (onOpenMembershipModal) onOpenMembershipModal();
                           return;
                         }
-                        if (onBuildAntiNemesisTeam) {
+                        if (onOpenMicroMetaCompleter) {
+                          onOpenMicroMetaCompleter({
+                            league: activeMetaLg,
+                            mode: 'NEMESIS',
+                            nemesisWindowDays: nemWindowDays,
+                            nemesisNames: topNemeses.map((n) => n.name)
+                          });
+                        } else if (onBuildAntiNemesisTeam) {
                           onBuildAntiNemesisTeam(
                             activeMetaLg,
                             topNemeses.map((n) => n.name)
                           );
                         }
                       }}
-                      className={`px-4 py-2 rounded-xl font-extrabold text-xs shrink-0 transition shadow-lg ${
+                      className={`px-4 py-2 rounded-xl font-extrabold text-xs shrink-0 transition shadow-lg cursor-pointer ${
                         isProOrVip
                           ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
                           : 'bg-indigo-600 hover:bg-indigo-500 text-white'
                       }`}
                     >
                       {isProOrVip
-                        ? '🎯 Build Anti-Nemesis Team'
-                        : '🔒 Unlock 🎯 Anti-Nemesis Team Builder (Pro)'}
+                        ? '😈 Open in Nemesis Adapter'
+                        : '🔒 Unlock 😈 Nemesis Adapter (Pro)'}
                     </button>
                   </div>
                 );

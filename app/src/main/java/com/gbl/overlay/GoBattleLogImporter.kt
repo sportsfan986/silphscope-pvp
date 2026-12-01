@@ -552,6 +552,99 @@ object GoBattleLogImporter {
                     .map { GoBattleLogLeadBackPair(it.key.first, it.key.second, ((it.value / lbTot) * 10000.0).toInt() / 10000.0) }
             } else emptyList()
 
+            // Build up to 14 UTC daily thin slices (strictly clamped >= seasonStartMs for rollover-day safety)
+            val utcDayFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+            }
+            val dayBuckets = LinkedHashMap<String, MutableList<ParsedRawRecord>>()
+            for (r in bucketRecords) {
+                val rMs = (r.timeSec * 1000.0).toLong()
+                if (seasonStartMs > 0L && rMs < seasonStartMs) continue
+                val dKey = utcDayFmt.format(Date(rMs))
+                dayBuckets.getOrPut(dKey) { ArrayList() }.add(r)
+            }
+            val sliceMap = LinkedHashMap<String, GoBattleLogDailySlice>()
+            val existingKey = buildSnapshotKey(normLeague, eloBucket)
+            val prevSlices = existingSnapshots[existingKey]?.dailyHistory.orEmpty()
+            val cutoff16dMs = nowMs - 16L * 86_400_000L
+            for (ps in prevSlices) {
+                if (ps.dayKey.isBlank() || ps.sampleSize <= 0) continue
+                if (seasonStartMs > 0L && ps.sliceEndMs > 0L && ps.sliceEndMs <= seasonStartMs) continue
+                if (ps.sliceEndMs in 1 until cutoff16dMs) continue
+                sliceMap[ps.dayKey] = ps
+            }
+            for ((dKey, recsInDay) in dayBuckets) {
+                val sLeadW = LinkedHashMap<String, Double>()
+                val sBackW = LinkedHashMap<String, Double>()
+                val sFieldW = LinkedHashMap<String, Double>()
+                val sCoreW = LinkedHashMap<Pair<String, String>, Double>()
+                var sLeadTot = 0.0
+                var sBackTot = 0.0
+                var sFieldTot = 0.0
+                var sCoreTot = 0.0
+                var minSliceMs = Long.MAX_VALUE
+                var maxSliceMs = 0L
+                for (r in recsInDay) {
+                    val rMs = (r.timeSec * 1000.0).toLong()
+                    if (rMs < minSliceMs) minSliceMs = rMs
+                    if (rMs > maxSliceMs) maxSliceMs = rMs
+                    val parts = r.oppTeam.split('/')
+                    val mons = parts.map { part ->
+                        val spId = part.substringBefore(':').trim()
+                        if (spId.isEmpty() || spId == "?") "" else OverlayService.canonicalizeMetaPokemonNameStatic(spId, normLeague)
+                    }
+                    val lead = mons.getOrNull(0).orEmpty()
+                    val b1 = mons.getOrNull(1).orEmpty()
+                    val b2 = mons.getOrNull(2).orEmpty()
+                    if (lead.isNotEmpty()) {
+                        sLeadW[lead] = (sLeadW[lead] ?: 0.0) + 1.0
+                        sLeadTot += 1.0
+                        sFieldW[lead] = (sFieldW[lead] ?: 0.0) + 1.0
+                        sFieldTot += 1.0
+                    }
+                    for (b in listOf(b1, b2)) {
+                        if (b.isNotEmpty()) {
+                            sBackW[b] = (sBackW[b] ?: 0.0) + 1.0
+                            sBackTot += 1.0
+                            sFieldW[b] = (sFieldW[b] ?: 0.0) + 1.0
+                            sFieldTot += 1.0
+                        }
+                    }
+                    val present = listOf(lead, b1, b2).filter { it.isNotEmpty() }.distinct()
+                    for (i in present.indices) {
+                        for (j in (i + 1) until present.size) {
+                            val a = present[i]
+                            val b = present[j]
+                            val pk = if (a.compareTo(b, ignoreCase = true) <= 0) a to b else b to a
+                            sCoreW[pk] = (sCoreW[pk] ?: 0.0) + 1.0
+                            sCoreTot += 1.0
+                        }
+                    }
+                }
+                if (sFieldTot > 0.0) {
+                    val sliceCores = if (sCoreTot > 0.0) {
+                        sCoreW.entries
+                            .sortedByDescending { it.value }
+                            .take(12)
+                            .map { GoBattleLogCorePair(it.key.first, it.key.second, ((it.value / sCoreTot) * 10000.0).toInt() / 10000.0) }
+                    } else emptyList()
+                    sliceMap[dKey] = GoBattleLogDailySlice(
+                        dayKey = dKey,
+                        sliceStartMs = if (minSliceMs == Long.MAX_VALUE) 0L else minSliceMs,
+                        sliceEndMs = maxSliceMs,
+                        seasonStartMs = seasonStartMs,
+                        sampleSize = recsInDay.size,
+                        leadShares = topShares(sLeadW, sLeadTot, 20),
+                        backShares = topShares(sBackW, sBackTot, 20),
+                        fieldShares = topShares(sFieldW, sFieldTot, 35),
+                        corePairs = sliceCores
+                    )
+                }
+            }
+            val finalDailyHistory = sliceMap.values
+                .sortedWith(compareByDescending<GoBattleLogDailySlice> { it.sliceEndMs }.thenByDescending { it.dayKey })
+                .take(14)
+
             return GoBattleLogMetaSnapshot(
                 league = normLeague,
                 cupKey = cupSlug,
@@ -560,12 +653,14 @@ object GoBattleLogImporter {
                 maxElo = maxElo,
                 capturedAtMs = nowMs,
                 newestBattleMs = newestBattleMs,
+                seasonStartMs = seasonStartMs,
                 sampleSizeEstimate = newestFirst.size,
                 leadShares = topShares(leadW, leadTot, 100),
                 backShares = topShares(backW, backTot, 100),
                 fieldShares = topShares(fieldW, fieldTot, 100),
                 corePairs = topCores,
                 leadBackPairs = topLeadBacks,
+                dailyHistory = finalDailyHistory,
                 sourceMethod = "league_history_json_auth",
                 deleted = false
             )

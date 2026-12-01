@@ -964,4 +964,172 @@ class TempoGoldenParityTest {
         assertTrue(aggSummary.avgCoachScore >= 70)
         assertTrue(aggSummary.swapPill.startsWith("⚡ "))
     }
+
+    @Test
+    fun testMicroMetaRadarAndCoreCompleterParity() {
+        val root = loadGoldenVectorsJson()
+        val mmVec = root.getAsJsonObject("microMetaParity")
+        val league = mmVec.get("league").asString
+        val sStart = mmVec.get("seasonStartMs").asLong
+        val sEnd = mmVec.get("seasonEndMs").asLong
+        val earlyNow = mmVec.get("earlyDay2NowMs").asLong
+        val midNow = mmVec.get("midSeasonNowMs").asLong
+        val sBounds = MicroMetaCompleterEngine.MicroMetaSeasonBounds(sStart, sEnd)
+
+        val teamSpecies = mmVec.getAsJsonArray("teamSpecies").map { it.asString }
+        val nemesisTargets = mmVec.getAsJsonArray("nemesisTargets").map { it.asString }
+        val ownedSpecies = mmVec.getAsJsonArray("ownedSpecies").map { it.asString }
+
+        // 23. Season-Boundary Clamp + Days 1-14 Transition + |arch=1 Team Sig
+        val priorLogs = (0 until 4).map { i ->
+            MicroMetaCompleterEngine.MicroMetaBattleLogInput(
+                id = "prior-$i",
+                timestampMs = sStart - (i + 2) * 3_600_000L,
+                league = league,
+                result = "LOSS",
+                leadMatchup = "NEGATIVE",
+                opponents = listOf("Serperior", "Talonflame", "Diggersby"),
+                userPokemon = teamSpecies
+            )
+        }
+        val radarEarly = MicroMetaCompleterEngine.computeMicroMetaShiftRadar(
+            league = league,
+            seasonBounds = sBounds,
+            battleLogs = priorLogs,
+            windowHours = MicroMetaCompleterEngine.RadarWindowHours.H72,
+            gblSnapshotsMap = emptyMap(),
+            nowMs = earlyNow
+        )
+        assertTrue(radarEarly.isTransitionAutoDefault)
+        assertTrue(radarEarly.transitionModeActive)
+        assertTrue(radarEarly.isSeasonClampedEarly)
+        assertEquals(0.0, radarEarly.nPersonalEff, 1e-6)
+        assertEquals(MicroMetaCompleterEngine.RadarSignalConfidence.PRIOR_ANCHORED, radarEarly.signalConfidence)
+
+        val radarMid = MicroMetaCompleterEngine.computeMicroMetaShiftRadar(
+            league = league,
+            seasonBounds = sBounds,
+            battleLogs = priorLogs,
+            windowHours = MicroMetaCompleterEngine.RadarWindowHours.H72,
+            gblSnapshotsMap = emptyMap(),
+            nowMs = midNow
+        )
+        assertTrue(!radarMid.isTransitionAutoDefault)
+
+        val slotsRec = teamSpecies.map { nm ->
+            OverlayService.Companion.SyncTeamSlot(
+                name = nm,
+                cp = 1500,
+                fastMove = "Bubble",
+                chargedMove1 = "Play Rough",
+                chargedMove2 = "Hydro Pump"
+            )
+        }
+        val sigActive = TeamSyncReconciler.computeCanonicalTeamContentSig(
+            OverlayService.Companion.SyncTeamPresetRecord(
+                id = "t1", name = "GL Core", league = league, pokemon = slotsRec, archetype = "ABC", isArchived = false
+            )
+        )
+        val sigArchived = TeamSyncReconciler.computeCanonicalTeamContentSig(
+            OverlayService.Companion.SyncTeamPresetRecord(
+                id = "t1", name = "GL Core", league = league, pokemon = slotsRec, archetype = "ABC", isArchived = true
+            )
+        )
+        assertTrue(!sigActive.contains("|arch=1"))
+        assertTrue(sigArchived.endsWith("|arch=1"))
+
+        // 24. Empirical Bayes Shrinkage & Nemesis Slider (50% vs 100%)
+        for (el in mmVec.getAsJsonArray("shrinkageCases")) {
+            val sc = el.asJsonObject
+            val got = MicroMetaCompleterEngine.computeShrinkageWeight(sc.get("n").asDouble, sc.get("k").asDouble)
+            assertEquals(sc.get("expected").asDouble, got, 1e-6)
+        }
+        val lens50 = MicroMetaCompleterEngine.buildTargetMetaLens(
+            league = league,
+            mode = MicroMetaCompleterEngine.TargetMetaLensMode.NEMESIS,
+            seasonBounds = sBounds,
+            battleLogs = emptyList(),
+            nemesisFocusPct = 50,
+            manualNemesisNames = nemesisTargets,
+            gblSnapshotsMap = emptyMap(),
+            nowMs = midNow
+        )
+        val lens100 = MicroMetaCompleterEngine.buildTargetMetaLens(
+            league = league,
+            mode = MicroMetaCompleterEngine.TargetMetaLensMode.NEMESIS,
+            seasonBounds = sBounds,
+            battleLogs = emptyList(),
+            nemesisFocusPct = 100,
+            manualNemesisNames = nemesisTargets,
+            gblSnapshotsMap = emptyMap(),
+            nowMs = midNow
+        )
+        val serp50 = lens50.fieldShares["Serperior"] ?: 0.0
+        val serp100 = lens100.fieldShares["Serperior"] ?: 0.0
+        assertTrue("Expected 100% Nemesis share ($serp100) > 50% ($serp50)", serp100 > serp50 && serp100 > 0.3)
+
+        // 25. Pre-Lock 3-Slot Impact Advisor
+        fun mkMember(sp: String): OverlayService.TeamMember {
+            val rec = OverlayService.resolveRecommendedMovesForSpecies(sp, league)
+            return OverlayService.TeamMember(
+                name = rec?.name ?: sp,
+                cp = rec?.defaultCp ?: 1500,
+                fastMove = rec?.defaultFastMove ?: "Quick Attack",
+                chargedMove1 = rec?.chargedMove1 ?: "Body Slam",
+                chargedMove2 = rec?.chargedMove2 ?: "Surf",
+                ivs = OverlayService.formatDefaultIvsForLeague(rec, league)
+            )
+        }
+        val baseTeam = teamSpecies.map(::mkMember)
+        val preLockRes = MicroMetaCompleterEngine.evaluatePreLockSlotImpacts(baseTeam, league, lens100)
+        assertEquals(3, preLockRes.slots.size)
+        assertEquals(2, preLockRes.recommendedKeepIndices.size)
+        assertTrue(!preLockRes.recommendedKeepIndices.contains(preLockRes.mostImpactedSlotIndex))
+
+        // 26. Core Completer Top-10 & Owned Only
+        val locked2 = preLockRes.recommendedKeepIndices.map { baseTeam[it] }
+        val fullComp = MicroMetaCompleterEngine.completeCoreTop10(
+            lockedMembers = locked2,
+            league = league,
+            targetLens = lens100,
+            ownedOnly = false,
+            builtRoster = emptyList(),
+            battleLogs = emptyList(),
+            baselineTeam = baseTeam
+        )
+        assertTrue("Expected 1..10 completer options, got ${fullComp.options.size}", fullComp.options.size in 1..10)
+
+        val ownedRoster = ownedSpecies.mapIndexed { idx, sp ->
+            val rec = OverlayService.resolveRecommendedMovesForSpecies(sp, league)
+            BuiltPokemonEntry(
+                id = "built-${idx + 1}",
+                speciesName = rec?.name ?: sp,
+                isShadow = false,
+                atkIv = 0,
+                defIv = 15,
+                staIv = 15,
+                ivs = "0/15/15",
+                league = league,
+                cpCap = 1500,
+                cp = rec?.defaultCp ?: 1498,
+                level = 25.0,
+                isBestBuddy = false,
+                fastMove = rec?.defaultFastMove.orEmpty(),
+                chargedMove1 = rec?.chargedMove1.orEmpty(),
+                chargedMove2 = rec?.chargedMove2.orEmpty(),
+                updatedAt = midNow
+            )
+        }
+        val ownedComp = MicroMetaCompleterEngine.completeCoreTop10(
+            lockedMembers = locked2,
+            league = league,
+            targetLens = lens100,
+            ownedOnly = true,
+            builtRoster = ownedRoster,
+            battleLogs = emptyList(),
+            baselineTeam = baseTeam
+        )
+        assertTrue("Owned Only must include matching built entries", ownedComp.options.isNotEmpty())
+        assertTrue(ownedComp.options.all { it.isOwned && it.addedMember.name in ownedSpecies })
+    }
 }

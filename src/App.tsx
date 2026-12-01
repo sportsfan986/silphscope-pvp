@@ -68,7 +68,10 @@ import {
   buildEmpiricalCoreDistribution,
   getTop100MetaCandidatesForLeague,
   synthesizeStage1Shortlists,
-  type MetaTargetWeight
+  type MetaTargetWeight,
+  type TargetMetaLensMode,
+  type RadarWindowHours,
+  type NemesisWindowDays
 } from './data/gblData';
 import { MasterLeagueBestBuddyBar } from './components/MasterLeagueBestBuddyBar';
 import {
@@ -269,6 +272,9 @@ const TrashBinModals = React.lazy(() =>
 );
 const DocumentationModals = React.lazy(() =>
   import('./components/DocumentationModals').then((m) => ({ default: m.DocumentationModals }))
+);
+const MicroMetaCompleterPanel = React.lazy(() =>
+  import('./components/MicroMetaCompleterPanel').then((m) => ({ default: m.MicroMetaCompleterPanel }))
 );
 export type { WebBattleLogEntry, WebAiTrainingLogRecord, GblSeasonInfo, WebAppThemePalette };
 export { WEB_APP_THEMES, DEFAULT_APP_THEME_ID, normalizeAppThemeId };
@@ -3110,6 +3116,22 @@ export default function App() {
   // ============================================================================
   const [activeTeamsCpTierFilter, setActiveTeamsCpTierFilter] = useState<'ALL' | 'GREAT' | 'ULTRA' | 'MASTER'>('ALL');
   const [activeTeamsLeagueFilter, setActiveTeamsLeagueFilter] = useState<'ALL' | LeagueType>('ALL');
+  const [teamsArchiveFilter, setTeamsArchiveFilter] = useState<'ACTIVE' | 'ARCHIVED'>('ACTIVE');
+  const [completerModalReq, setCompleterModalReq] = useState<{
+    isOpen: boolean;
+    league: LeagueType;
+    mode: TargetMetaLensMode;
+    sourcePreset: TeamPreset | null;
+    windowHours?: RadarWindowHours;
+    nemesisWindowDays?: NemesisWindowDays;
+    nemesisNames?: string[];
+    transitionMode?: boolean | null;
+  }>({
+    isOpen: false,
+    league: 'GREAT LEAGUE',
+    mode: 'MICRO_SHIFT',
+    sourcePreset: null
+  });
   const [limitedMetaCatalog, setLimitedMetaCatalog] = useState<LimitedMetaFormat[]>(() => getLimitedMetaCatalog());
   const [pinnedGblMetas, setPinnedGblMetasState] = useState<string[]>(() => getPinnedGblLimitedMetas());
   const [pinnedShow6Metas, setPinnedShow6MetasState] = useState<string[]>(() => getPinnedShow6LimitedMetas());
@@ -6289,6 +6311,160 @@ export default function App() {
     }
   };
 
+  const handleToggleArchivePreset = (presetId: string, nextArchived: boolean) => {
+    const isProOrVipTier = webMembershipTier === 'pro' || webMembershipTier === 'vip';
+    if (nextArchived && !isProOrVipTier) {
+      setShowMembershipModal(true);
+      setMembershipStatusMsg(
+        '📦 Archived Teams unlocks in Legend Pro ($3 Intro / $6 Season)!'
+      );
+      return;
+    }
+    const target = presets.find((p) => p.id === presetId);
+    if (!target) return;
+    if (nextArchived) {
+      const remainingActive = presets.filter((p) => !p.isArchived && p.id !== presetId);
+      if (remainingActive.length === 0) {
+        setStartBattleToast('⚠️ Keep at least 1 Active Team preset.');
+        setTimeout(() => setStartBattleToast(null), 2400);
+        return;
+      }
+    }
+    const archNow = Date.now();
+    const currentSeasonLabel = activeSeasonBounds.name || activeSeasonBounds.eventID;
+    const updatedPreset: TeamPreset = {
+      ...target,
+      isArchived: nextArchived,
+      archivedSeasonId: nextArchived ? currentSeasonLabel : undefined,
+      updatedAt: archNow
+    };
+    setPresets((prev) => prev.map((p) => (p.id === presetId ? updatedPreset : p)));
+    const activeModeArch: 'gbl' | 'show6' = appCombatMode === 'show6' ? 'show6' : 'gbl';
+    markLocalTeamOrderChangedWeb(activeModeArch, archNow);
+    scheduleD1TeamOrderPush(
+      activeModeArch,
+      presets.map((p) => p.id),
+      archNow
+    );
+    if (nextArchived && selectedPresetId === presetId) {
+      const fallbackActive = presets.find((p) => !p.isArchived && p.id !== presetId) || presets[0];
+      if (fallbackActive) setSelectedPresetId(fallbackActive.id);
+    } else if (!nextArchived) {
+      setSelectedPresetId(presetId);
+    }
+    const archivedLabel = activeSeasonBounds.name || activeSeasonBounds.eventID;
+    setStartBattleToast(
+      nextArchived
+        ? `📦 Archived "${target.name}" (${archivedLabel}) — still auto-detected if used in GBL!`
+        : `📤 Unarchived "${target.name}" back to Active Teams!`
+    );
+    setTimeout(() => setStartBattleToast(null), 2800);
+  };
+
+  const handleApplyCompleterTeamUpdate = (params: {
+    action: 'UPDATE_IN_PLACE' | 'SAVE_COPY' | 'FORK_NEW_SEASON';
+    sourcePreset: TeamPreset | null;
+    newLeague: LeagueType;
+    orderedMembers: [TeamMember, TeamMember, TeamMember];
+    archetype: TeamArchetype;
+    archiveSourcePreset: boolean;
+    customName?: string;
+  }) => {
+    const nowMs = Date.now();
+    const activeModeCm: 'gbl' | 'show6' = appCombatMode === 'show6' ? 'show6' : 'gbl';
+    const membersWithIds = params.orderedMembers.map((m, idx) => ({
+      ...m,
+      id: `p${idx + 1}`
+    }));
+
+    if (params.action === 'UPDATE_IN_PLACE' && params.sourcePreset) {
+      const updatedBase: TeamPreset = {
+        ...params.sourcePreset,
+        league: params.newLeague,
+        pokemon: membersWithIds,
+        archetype: params.archetype,
+        isArchetypeManual: true,
+        isArchived: false,
+        archivedSeasonId: undefined,
+        updatedAt: nowMs
+      };
+      const evaluated = evaluateTeamPresetMetrics(
+        updatedBase,
+        battleLogs,
+        activeSeasonBounds.startMs,
+        activeSeasonBounds.endMs,
+        false
+      );
+      setPresets((prev) => prev.map((p) => (p.id === params.sourcePreset!.id ? evaluated : p)));
+      setSelectedPresetId(evaluated.id);
+      setCompleterModalReq((prev) => ({ ...prev, isOpen: false }));
+      setActiveTab('presets');
+      setStartBattleToast(`🚀 Updated "${evaluated.name}" for ${formatLeagueDisplayLabel(params.newLeague)}!`);
+      setTimeout(() => setStartBattleToast(null), 2800);
+      return;
+    }
+
+    const newId = `preset-${nowMs}-${Math.random().toString(36).slice(2, 6)}`;
+    const fallbackNames = membersWithIds.map((m) => m.name.split(' ')[0]).join('/');
+    const currentSeasonLabel = activeSeasonBounds.name || activeSeasonBounds.eventID;
+    const baseName = params.customName?.trim()
+      ? params.customName.trim()
+      : params.action === 'FORK_NEW_SEASON' && params.sourcePreset
+      ? `${params.sourcePreset.name} (${currentSeasonLabel})`
+      : `${fallbackNames} (${params.archetype})`;
+    const createdBase: TeamPreset = {
+      id: newId,
+      name: baseName,
+      league: params.newLeague,
+      pokemon: membersWithIds,
+      archetype: params.archetype,
+      isArchetypeManual: true,
+      combatMode: appCombatMode,
+      isArchived: false,
+      forkedFromPresetId:
+        params.action === 'FORK_NEW_SEASON' && params.sourcePreset ? params.sourcePreset.id : undefined,
+      updatedAt: nowMs
+    };
+    const evaluatedNew = evaluateTeamPresetMetrics(
+      createdBase,
+      battleLogs,
+      activeSeasonBounds.startMs,
+      activeSeasonBounds.endMs,
+      false
+    );
+    const shouldArchiveSource = Boolean(
+      params.action === 'FORK_NEW_SEASON' && params.archiveSourcePreset && params.sourcePreset
+    );
+    const nextOrderIds = [evaluatedNew.id, ...presets.map((p) => p.id)];
+    if (activeModeCm === 'show6') latestShow6OrderIdsRef.current = nextOrderIds;
+    else latestGblOrderIdsRef.current = nextOrderIds;
+    setPresets((prev) => [
+      evaluatedNew,
+      ...prev.map((p) =>
+        shouldArchiveSource && p.id === params.sourcePreset!.id
+          ? {
+              ...p,
+              isArchived: true,
+              archivedSeasonId: currentSeasonLabel,
+              updatedAt: nowMs
+            }
+          : p
+      )
+    ]);
+    markLocalTeamOrderChangedWeb(activeModeCm, nowMs);
+    scheduleD1TeamOrderPush(activeModeCm, nextOrderIds, nowMs);
+    setSelectedPresetId(evaluatedNew.id);
+    setTeamsArchiveFilter('ACTIVE');
+    setCompleterModalReq((prev) => ({ ...prev, isOpen: false }));
+    setActiveTab('presets');
+    setStartBattleToast(
+      shouldArchiveSource
+        ? `🌱 Forked "${evaluatedNew.name}" & Archived prior version!`
+        : `➕ Saved "${evaluatedNew.name}" to Active Teams!`
+    );
+    setTimeout(() => setStartBattleToast(null), 2800);
+  };
+
   const handleApplyTeamSyncConflictsWeb = async (
     chosenMap: Record<string, TeamDeltaResolutionChoice>
   ) => {
@@ -8350,13 +8526,32 @@ export default function App() {
                 >
                   <span>📥 Import Team</span>
                 </button>
-                <button
-                  onClick={openCreatePresetModal}
-                  className="py-2 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-bold text-xs flex items-center gap-1.5 shadow-lg shadow-emerald-600/25 transition shrink-0 cursor-pointer"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>New Preset</span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const fallbackLg: LeagueType =
+                        activePreset?.league ||
+                        (appCombatMode === 'show6' ? enabledShow6Leagues[0] : enabledGblLeagues[0]) ||
+                        'GREAT LEAGUE';
+                      setCompleterModalReq({
+                        isOpen: true,
+                        league: fallbackLg,
+                        mode: 'MICRO_SHIFT',
+                        sourcePreset: null
+                      });
+                    }}
+                    className="py-2 px-3 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 text-amber-200 font-bold text-xs flex items-center gap-1.5 transition cursor-pointer"
+                    title="Complete a Core (Top-10 Partners) or Adapt to Live 72h Micro-Meta Shift & Nemesis Threats"
+                  >
+                    <span>🧩 Complete Core / Adapt</span>
+                  </button>
+                  <button
+                    onClick={openCreatePresetModal}
+                    className="py-2 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-bold text-xs flex items-center gap-1.5 shadow-lg shadow-emerald-600/25 transition shrink-0 cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>New Preset</span>
+                  </button>
               </div>
             </div>
 
@@ -8409,6 +8604,21 @@ export default function App() {
                           {antiMetaRaidHundoMega ? '🧬 Mega IV: 15/15/15 Raid' : '🧬 Mega IV: Rank-1 PvP'}
                         </button>
                       )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCompleterModalReq({
+                            isOpen: true,
+                            league: antiMetaLeague,
+                            mode: 'MICRO_SHIFT',
+                            sourcePreset: null
+                          })
+                        }
+                        className="py-2 px-3 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 text-amber-200 font-bold text-xs flex items-center gap-1.5 transition cursor-pointer"
+                        title="Open Micro-Meta Shift & Nemesis Core Completer (Top-10 Partners + Owned Only)"
+                      >
+                        <span>🧩 Core Completer</span>
+                      </button>
                       <button
                         type="button"
                         onClick={() => setShowArchetypePlaybook((prev) => !prev)}
@@ -9261,26 +9471,33 @@ export default function App() {
                   return ra !== rb ? ra - rb : a.localeCompare(b);
                 });
 
+              const activePresetsCount = presets.filter((p) => !p.isArchived).length;
+              const archivedPresetsCount = presets.filter((p) => Boolean(p.isArchived)).length;
+              const isProOrVipArchiveTier = webMembershipTier === 'pro' || webMembershipTier === 'vip';
+              const archiveScopedPresets = presets.filter((p) =>
+                teamsArchiveFilter === 'ARCHIVED' ? Boolean(p.isArchived) : !p.isArchived
+              );
+
               const tier1Options: Array<{ key: 'ALL' | 'GREAT' | 'ULTRA' | 'MASTER'; label: string; count: number }> = [
-                { key: 'ALL', label: 'All Leagues', count: presets.length },
+                { key: 'ALL', label: 'All Leagues', count: archiveScopedPresets.length },
                 {
                   key: 'GREAT',
                   label: 'Great',
-                  count: presets.filter((p) =>
+                  count: archiveScopedPresets.filter((p) =>
                     getEffectiveAssignedLeagues(p).some((lg) => resolveLeagueCpTier(lg) === 'GREAT')
                   ).length
                 },
                 {
                   key: 'ULTRA',
                   label: 'Ultra',
-                  count: presets.filter((p) =>
+                  count: archiveScopedPresets.filter((p) =>
                     getEffectiveAssignedLeagues(p).some((lg) => resolveLeagueCpTier(lg) === 'ULTRA')
                   ).length
                 },
                 {
                   key: 'MASTER',
                   label: 'Master',
-                  count: presets.filter((p) =>
+                  count: archiveScopedPresets.filter((p) =>
                     getEffectiveAssignedLeagues(p).some((lg) => resolveLeagueCpTier(lg) === 'MASTER')
                   ).length
                 }
@@ -9288,8 +9505,8 @@ export default function App() {
 
               const tierPresets =
                 activeTeamsCpTierFilter === 'ALL'
-                  ? presets
-                  : presets.filter((p) =>
+                  ? archiveScopedPresets
+                  : archiveScopedPresets.filter((p) =>
                       getEffectiveAssignedLeagues(p).some((lg) => resolveLeagueCpTier(lg) === activeTeamsCpTierFilter)
                     );
               const tierActiveCups =
@@ -9313,6 +9530,49 @@ export default function App() {
 
               return (
                 <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-3.5 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800/80">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => setTeamsArchiveFilter('ACTIVE')}
+                        className={`px-3 py-1 rounded-xl text-xs font-extrabold border transition cursor-pointer flex items-center gap-1.5 ${
+                          teamsArchiveFilter === 'ACTIVE'
+                            ? 'bg-emerald-500 text-slate-950 border-emerald-400 shadow'
+                            : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
+                        }`}
+                      >
+                        <span>🛡️ Active</span>
+                        <span className="px-1.5 rounded-full text-[10px] font-mono bg-black/20">{activePresetsCount}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!isProOrVipArchiveTier && archivedPresetsCount === 0) {
+                            setShowMembershipModal(true);
+                            setMembershipStatusMsg('📦 Archived Teams unlocks in Legend Pro ($3 Intro / $6 Season)!');
+                            return;
+                          }
+                          setTeamsArchiveFilter('ARCHIVED');
+                        }}
+                        className={`px-3 py-1 rounded-xl text-xs font-extrabold border transition cursor-pointer flex items-center gap-1.5 ${
+                          teamsArchiveFilter === 'ARCHIVED'
+                            ? 'bg-amber-400 text-slate-950 border-amber-300 shadow'
+                            : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
+                        }`}
+                      >
+                        <span>📦 Archived</span>
+                        <span className="px-1.5 rounded-full text-[10px] font-mono bg-black/20">{archivedPresetsCount}</span>
+                        {!isProOrVipArchiveTier && archivedPresetsCount === 0 && <span className="text-[10px]">🔒</span>}
+                      </button>
+                    </div>
+                    {teamsArchiveFilter === 'ARCHIVED' && (
+                      <span className="text-[11px] text-amber-200/90 font-semibold">
+                        {isProOrVipArchiveTier
+                          ? 'Archived prior-season teams stay hidden here yet remain auto-detected in GBL!'
+                          : 'Grace read/unarchive mode — restore any team back to Active Teams anytime.'}
+                      </span>
+                    )}
+                  </div>
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 mr-1">
@@ -9443,6 +9703,7 @@ export default function App() {
                 return presets
                   .map((preset, presetIdx) => ({ preset, presetIdx }))
                   .filter(({ preset }) =>
+                    (teamsArchiveFilter === 'ARCHIVED' ? Boolean(preset.isArchived) : !preset.isArchived) &&
                     getEffectiveAssignedLeagues(preset).some((lg) =>
                       matchesTwoTierLeagueFilter(
                         lg,
@@ -9469,13 +9730,24 @@ export default function App() {
                         .slice(0, 3)
                         .every((nm, idx) => nm.toLowerCase() === preset.pokemon[idx].name.toLowerCase()))
                 );
+                const seasonLogs = pLogs.filter(
+                  (b) =>
+                    (b.timestampMs || 0) >= activeSeasonBounds.startMs &&
+                    (b.timestampMs || 0) < activeSeasonBounds.endMs
+                );
+                const isPlaybookSeasonScoped = seasonLogs.length >= 3;
+                const playbookSourceLogs = isPlaybookSeasonScoped ? seasonLogs : pLogs;
+                const isCarryoverPlaybook = !isPlaybookSeasonScoped && pLogs.length >= 2;
+                const forkedParentPreset = preset.forkedFromPresetId
+                  ? presets.find((p) => p.id === preset.forkedFromPresetId) || null
+                  : null;
                 const teamPlaybook: TeamStrategyPlaybook | null =
-                  pLogs.length >= 2
+                  playbookSourceLogs.length >= 2
                     ? computeTeamStrategyPlaybook({
                         teamSlots: preset.pokemon.slice(0, 3).map((m) => m.name),
                         archetype: arch,
                         safeSwapBr: preset.safeSwapBr ?? 500,
-                        entries: [...pLogs]
+                        entries: [...playbookSourceLogs]
                           .sort((a, b) => (b.timestampMs || 0) - (a.timestampMs || 0))
                           .map((b, bIdx) => ({
                             ...b,
@@ -9496,15 +9768,15 @@ export default function App() {
                           }))
                       })
                     : null;
-                const wlSummary = (() => {
-                  if (pLogs.length === 0) return null;
-                  const wins = pLogs.filter((b) => String(b.result || '').toUpperCase() === 'WIN').length;
-                  const losses = pLogs.filter((b) => String(b.result || '').toUpperCase() === 'LOSS').length;
-                  const ties = Math.max(0, pLogs.length - wins - losses);
-                  const pct = Math.round((wins * 100) / pLogs.length);
+                const summarizeWl = (logsSub: WebBattleLogEntry[]) => {
+                  if (logsSub.length === 0) return null;
+                  const wins = logsSub.filter((b) => String(b.result || '').toUpperCase() === 'WIN').length;
+                  const losses = logsSub.filter((b) => String(b.result || '').toUpperCase() === 'LOSS').length;
+                  const ties = Math.max(0, logsSub.length - wins - losses);
+                  const pct = Math.round((wins * 100) / logsSub.length);
                   const rec = ties > 0 ? `${wins}-${losses}-${ties}` : `${wins}-${losses}`;
                   const byBadge = new Map<string, [number, number]>();
-                  pLogs.forEach((b) => {
+                  logsSub.forEach((b) => {
                     const badge = formatShortMetaBadge(b.league);
                     const arr = byBadge.get(badge) || [0, 0];
                     const resU = String(b.result || '').toUpperCase();
@@ -9522,7 +9794,9 @@ export default function App() {
                       return `${k} ${arr[0]}-${arr[1]}`;
                     });
                   return { rec, pct, perMeta };
-                })();
+                };
+                const wlSummary = summarizeWl(pLogs);
+                const seasonWlSummary = summarizeWl(seasonLogs);
                 const leadBr = preset.leadAggBr ?? 500;
                 const machBr = preset.machineAggBr ?? 580;
                 const safeSwapBr = preset.safeSwapBr ?? 500;
@@ -9706,12 +9980,37 @@ export default function App() {
                           <span className="text-[10px] text-emerald-400 font-semibold">
                             Beats {topWinsCount}/{totalMetaDepth}
                           </span>
-                          {wlSummary && (
+                          {seasonWlSummary ? (
                             <span className="text-[10px] font-bold px-2 py-0.5 rounded border bg-sky-500/15 text-sky-300 border-sky-400/30 inline-flex items-center gap-1 flex-wrap">
-                              <span>🏆 {wlSummary.rec} ({wlSummary.pct}%)</span>
+                              <span>
+                                🏆 {seasonWlSummary.rec} ({seasonWlSummary.pct}%)
+                                {wlSummary && seasonLogs.length < pLogs.length
+                                  ? ` This Season · All-Time ${wlSummary.rec} (${wlSummary.pct}%)`
+                                  : ''}
+                              </span>
+                              {seasonWlSummary.perMeta.length > 0 && (
+                                <MegaMetaText text={`• ${seasonWlSummary.perMeta.join(' • ')}`} iconHeightPx={10.5} />
+                              )}
+                            </span>
+                          ) : wlSummary ? (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded border bg-slate-800/80 text-slate-300 border-slate-700 inline-flex items-center gap-1 flex-wrap">
+                              <span>🏆 All-Time {wlSummary.rec} ({wlSummary.pct}%) · 0G This Season</span>
                               {wlSummary.perMeta.length > 0 && (
                                 <MegaMetaText text={`• ${wlSummary.perMeta.join(' • ')}`} iconHeightPx={10.5} />
                               )}
+                            </span>
+                          ) : null}
+                          {forkedParentPreset && (
+                            <span
+                              className="text-[10px] font-bold px-2 py-0.5 rounded border bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+                              title={`Forked from "${forkedParentPreset.name}"`}
+                            >
+                              🌱 Forked from prior season
+                            </span>
+                          )}
+                          {preset.isArchived && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded border bg-amber-500/15 text-amber-200 border-amber-500/35">
+                              📦 Archived{preset.archivedSeasonId ? ` • ${preset.archivedSeasonId}` : ''}
                             </span>
                           )}
                         </div>
@@ -9973,8 +10272,13 @@ export default function App() {
                                       }}
                                       className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
                                     >
-                                      <span className="font-extrabold text-sky-300">
-                                        {teamPlaybook.headerSummaryLabel}
+                                      <span className="font-extrabold text-sky-300 flex items-center gap-1.5 flex-wrap">
+                                        <span>{teamPlaybook.headerSummaryLabel}</span>
+                                        {isCarryoverPlaybook && (
+                                          <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-400/35 text-amber-200 text-[9px] font-bold">
+                                            📋 Carryover Playbook — Prior Season
+                                          </span>
+                                        )}
                                       </span>
                                       <span className="text-[9.5px] font-bold text-slate-300 shrink-0">
                                         {isPbExpanded ? 'Hide ▴' : 'Show ▾'}
@@ -10268,6 +10572,37 @@ export default function App() {
                           title="Export 16:10 Variant A Team Card PNG with Real Sprites, W-L, BMF/WAE/EQ & ?team= Deep Link (100% Free)"
                         >
                           🃏 Card
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setCompleterModalReq({
+                              isOpen: true,
+                              league: preset.league,
+                              mode: 'MICRO_SHIFT',
+                              sourcePreset: preset
+                            });
+                          }}
+                          className="text-[11px] text-purple-200 hover:text-slate-950 font-bold px-2.5 py-1 rounded-lg bg-purple-500/20 hover:bg-purple-400 border border-purple-400/50 transition cursor-pointer"
+                          title="Adapt this team to Live 72h Micro-Meta Shift, Season Transition, or Nemesis Threats & find Top-10 core partners"
+                        >
+                          🧩 Adapt
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleToggleArchivePreset(preset.id, !preset.isArchived);
+                          }}
+                          className="text-[11px] text-amber-200 hover:text-slate-950 font-bold px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-400 border border-amber-400/40 transition cursor-pointer"
+                          title={
+                            preset.isArchived
+                              ? 'Restore this team back to Active Teams'
+                              : 'Archive prior-season team out of main list (stays auto-detectable in GBL)'
+                          }
+                        >
+                          {preset.isArchived ? '📤 Unarchive' : '📦 Archive'}
                         </button>
                         <button
                           type="button"
@@ -10727,6 +11062,40 @@ export default function App() {
                             >
                               <ArrowLeftRight className="w-3 h-3" />
                               <span>☯️ Slot 1 ⇄ 3</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const curEditing = editingPresetId
+                                  ? presets.find((p) => p.id === editingPresetId) || null
+                                  : null;
+                                const membersArr = buildModalMembersArray();
+                                const modalAsPreset: TeamPreset = curEditing
+                                  ? {
+                                      ...curEditing,
+                                      league: newPresetLeague,
+                                      pokemon: membersArr
+                                    }
+                                  : {
+                                      id: editingPresetId || `draft-${Date.now()}`,
+                                      name: newPresetName.trim() || 'Draft Team',
+                                      league: newPresetLeague,
+                                      pokemon: membersArr,
+                                      archetype: manualArchetypeOverride || 'ABC'
+                                    };
+                                setIsNewPresetOpen(false);
+                                setCompleterModalReq({
+                                  isOpen: true,
+                                  league: newPresetLeague,
+                                  mode: 'MICRO_SHIFT',
+                                  sourcePreset: modalAsPreset
+                                });
+                              }}
+                              className="px-3 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-white font-extrabold text-xs flex items-center gap-1.5 shadow-md transition cursor-pointer"
+                              title="Evaluate all 3 slots against Live 72h Shift, Season Transition, or Nemesis Threats & complete core"
+                            >
+                              <Sparkles className="w-3.5 h-3.5" />
+                              <span>🧩 Adapt / Complete Core</span>
                             </button>
                             <button
                               type="button"
@@ -16457,6 +16826,19 @@ export default function App() {
               onDismissGblEloJumpNotice={() => setGblEloJumpNotice(null)}
               onMetaSnapshotsChanged={handleMetaSnapshotsChanged}
               webMembershipTier={webMembershipTier}
+              savedPresets={presets}
+              onOpenMicroMetaCompleter={(req) =>
+                setCompleterModalReq({
+                  isOpen: true,
+                  league: req.league,
+                  mode: req.mode,
+                  sourcePreset: req.sourcePreset ?? null,
+                  windowHours: req.windowHours,
+                  nemesisWindowDays: req.nemesisWindowDays,
+                  nemesisNames: req.nemesisNames,
+                  transitionMode: req.transitionMode
+                })
+              }
               onOpenMembershipModal={() => setShowMembershipModal(true)}
               currentUserElo={currentUserElo}
               onChangeCurrentUserElo={handleUpdateCurrentUserElo}
@@ -16494,15 +16876,15 @@ export default function App() {
                 setStartBattleToast(msg);
                 setTimeout(() => setStartBattleToast(null), 2200);
               }}
-              onBuildAntiNemesisTeam={(lg) => {
-                const cp = resolveLeagueCpTier(lg);
-                const mappedTier: 'GL' | 'UL' | 'ML' = cp === 'ULTRA' ? 'UL' : cp === 'MASTER' ? 'ML' : 'GL';
-                setAntiMetaSelectedCpTier(mappedTier);
-                setAntiMetaSelectedLeagues([lg]);
-                setAntiMetaLeague(lg);
-                setActiveTab('presets');
-                handleGenerateAntiMetaTeams([lg]);
-              }}
+              onBuildAntiNemesisTeam={(lg, nemesisNames) =>
+                setCompleterModalReq({
+                  isOpen: true,
+                  league: lg,
+                  mode: 'NEMESIS',
+                  sourcePreset: null,
+                  nemesisNames
+                })
+              }
             />
           </React.Suspense>
         )}
@@ -17180,6 +17562,38 @@ export default function App() {
             />
           </React.Suspense>
         )}
+
+        {/* Micro-Meta Shift Radar, Season Transition, Nemesis Adapter & Top-10 Core Completer */}
+        {completerModalReq.isOpen && (
+          <React.Suspense fallback={null}>
+            <MicroMetaCompleterPanel
+              isOpen={completerModalReq.isOpen}
+              onClose={() => setCompleterModalReq((prev) => ({ ...prev, isOpen: false }))}
+              initialLeague={completerModalReq.league}
+              availableLeagues={appCombatMode === 'show6' ? enabledShow6Leagues : enabledGblLeagues}
+              sourcePreset={completerModalReq.sourcePreset}
+              allPresets={presets}
+              battleLogs={battleLogs}
+              seasonBounds={{ startMs: activeSeasonBounds.startMs, endMs: activeSeasonBounds.endMs }}
+              currentSeasonId={activeSeasonBounds.name || activeSeasonBounds.eventID}
+              builtRoster={builtPokemonRoster}
+              currentUserElo={currentUserElo}
+              isProOrVip={webMembershipTier === 'pro' || webMembershipTier === 'vip'}
+              initialMode={completerModalReq.mode}
+              initialWindowHours={completerModalReq.windowHours}
+              initialNemesisWindowDays={completerModalReq.nemesisWindowDays}
+              initialNemesisNames={completerModalReq.nemesisNames}
+              initialTransitionMode={completerModalReq.transitionMode}
+              onOpenMembershipModal={() => setShowMembershipModal(true)}
+              onInspectInIvLab={(speciesName, lg) => {
+                setCompleterModalReq((prev) => ({ ...prev, isOpen: false }));
+                setIvLabFocusRequest({ species: speciesName, league: lg, nonce: Date.now() });
+                setActiveTab('iv_lab');
+              }}
+              onApplySavedTeamUpdate={handleApplyCompleterTeamUpdate}
+            />
+          </React.Suspense>
+        )}
       </main>
 
       {/* Footer */}
@@ -17190,7 +17604,7 @@ export default function App() {
           color: activeTheme.textSecondaryHex
         }}
       >
-        SilphScope PvP v10.11 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
+        SilphScope PvP v10.20 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
       </footer>
         </>
       )}

@@ -34,6 +34,18 @@ export interface GoBattleLogLeadBackPairWeb {
   share: number;
 }
 
+export interface GoBattleLogDailySliceWeb {
+  dayKey: string;
+  sliceStartMs: number;
+  sliceEndMs: number;
+  seasonStartMs?: number;
+  sampleSize: number;
+  leadShares: Record<string, number>;
+  backShares: Record<string, number>;
+  fieldShares: Record<string, number>;
+  corePairs?: GoBattleLogCorePairWeb[];
+}
+
 export interface GoBattleLogMetaSnapshotWeb {
   league: string;
   cupKey: string;
@@ -42,14 +54,26 @@ export interface GoBattleLogMetaSnapshotWeb {
   maxElo: number;
   capturedAtMs: number;
   newestBattleMs?: number;
+  seasonStartMs?: number;
   sampleSizeEstimate: number;
   leadShares: Record<string, number>;
   backShares: Record<string, number>;
   fieldShares: Record<string, number>;
   corePairs?: GoBattleLogCorePairWeb[];
   leadBackPairs?: GoBattleLogLeadBackPairWeb[];
+  dailyHistory?: GoBattleLogDailySliceWeb[];
   sourceMethod?: string;
   deleted?: boolean;
+}
+
+export interface CrowdMetaWindowSliceWeb {
+  cutoffMs: number;
+  totalRows: number;
+  effectiveSampleSize: number;
+  leadShares: Record<string, number>;
+  backShares: Record<string, number>;
+  fieldShares: Record<string, number>;
+  corePairs?: GoBattleLogCorePairWeb[];
 }
 
 export interface FourTierMetaWeightsWeb {
@@ -70,6 +94,7 @@ export interface CrowdSpeciesMoveEntry {
 export interface CrowdEloMetaSnapshotWeb {
   league: string;
   seasonId?: string;
+  seasonStartMs?: number;
   combatMode?: string;
   eloBucket?: number | null;
   totalRows: number;
@@ -80,6 +105,11 @@ export interface CrowdEloMetaSnapshotWeb {
   leadShares: Record<string, number>;
   backShares: Record<string, number>;
   fieldShares: Record<string, number>;
+  windows?: {
+    w24h?: CrowdMetaWindowSliceWeb;
+    w72h?: CrowdMetaWindowSliceWeb;
+    w14d?: CrowdMetaWindowSliceWeb;
+  };
   speciesMoves: Record<string, CrowdSpeciesMoveEntry>;
 }
 
@@ -333,6 +363,7 @@ export async function fetchCrowdEloMetaForLeague(
     const snap: CrowdEloMetaSnapshotWeb = {
       league: String(data.league || normLeague),
       seasonId: data.seasonId ? String(data.seasonId) : undefined,
+      seasonStartMs: Number(data.seasonStartMs) > 0 ? Number(data.seasonStartMs) : undefined,
       combatMode: data.combatMode ? String(data.combatMode) : "gbl",
       eloBucket: typeof data.eloBucket === "number" ? data.eloBucket : null,
       totalRows: Number(data.totalRows) || 0,
@@ -343,6 +374,7 @@ export async function fetchCrowdEloMetaForLeague(
       leadShares: (data.leadShares && typeof data.leadShares === "object" ? data.leadShares : {}) as Record<string, number>,
       backShares: (data.backShares && typeof data.backShares === "object" ? data.backShares : {}) as Record<string, number>,
       fieldShares: (data.fieldShares && typeof data.fieldShares === "object" ? data.fieldShares : {}) as Record<string, number>,
+      windows: data.windows && typeof data.windows === "object" ? data.windows : undefined,
       speciesMoves: (data.speciesMoves && typeof data.speciesMoves === "object" ? data.speciesMoves : {}) as Record<string, CrowdSpeciesMoveEntry>
     };
     CROWD_META_MEMORY_CACHE.set(cacheKey, snap);
@@ -6891,6 +6923,7 @@ export interface PreBattleLeadAdviceRow {
   moveCountLabel: string;
   actionLabel: string;
   shieldLabel: string;
+  surgeTag?: string;
 }
 
 export interface PreBattleLeadAdviceCard {
@@ -7110,16 +7143,79 @@ export function computePreBattleLeadAdviceCard(params: {
     )
     .sort((a, b) => (b[1].lossW - b[1].winW * 0.85) - (a[1].lossW - a[1].winW * 0.85))[0];
 
+  const surgeByBaseKey = new Map<string, string>();
+  try {
+    const w72 = crowdSnap?.windows?.w72h;
+    const w14 = crowdSnap?.windows?.w14d;
+    const n72Crowd = w72?.effectiveSampleSize || 0;
+    const n14Crowd = w14?.effectiveSampleSize || 0;
+    if (w72 && w14 && n72Crowd > 0 && n14Crowd > 0) {
+      const kCrowd72 = 60;
+      const alpha = n72Crowd / (n72Crowd + kCrowd72);
+      for (const [sp, sh72] of Object.entries(w72.leadShares || {})) {
+        const bKey = extractBaseSpeciesKey(sp).toLowerCase() || sp.trim().toLowerCase();
+        const sh14 = w14.leadShares?.[sp] ?? dist.leadProbabilities.get(sp) ?? 0;
+        const shrunk72 = alpha * sh72 + (1 - alpha) * sh14;
+        const deltaPct = (shrunk72 - sh14) * 100;
+        if (deltaPct >= 2.5 && !surgeByBaseKey.has(bKey)) {
+          surgeByBaseKey.set(bKey, `🔥 +${Math.round(deltaPct)}% 72h`);
+        }
+      }
+    }
+    // Also check personal 72h vs prior-season/season logs if crowd 72h delta didn't already flag it
+    const logs = params.seasonBattleLogs || [];
+    if (logs.length >= 4) {
+      const latestLogTs = logs.reduce((mx, l) => Math.max(mx, Number(l.timestampMs || 0)), 0);
+      const refNow = latestLogTs > 0 ? latestLogTs : Date.now();
+      const sStart = crowdSnap?.seasonStartMs || 0;
+      const cutoff72 = Math.max(sStart, refNow - 72 * 3600 * 1000);
+      const recCounts = new Map<string, number>();
+      const baseCounts = new Map<string, number>();
+      let recN = 0;
+      let baseN = 0;
+      for (const l of logs) {
+        const ts = Number(l.timestampMs || 0);
+        if (ts < sStart) continue;
+        const rawLead = (l.opponents?.[0] || "").trim();
+        if (!rawLead || rawLead.toLowerCase() === "waiting...") continue;
+        const bKey = extractBaseSpeciesKey(rawLead).toLowerCase() || rawLead.toLowerCase();
+        baseN += 1;
+        baseCounts.set(bKey, (baseCounts.get(bKey) || 0) + 1);
+        if (ts >= cutoff72) {
+          recN += 1;
+          recCounts.set(bKey, (recCounts.get(bKey) || 0) + 1);
+        }
+      }
+      if (recN >= 3 && baseN > recN) {
+        const alphaP = recN / (recN + 15);
+        for (const [bKey, cnt] of recCounts.entries()) {
+          if (surgeByBaseKey.has(bKey)) continue;
+          const pRec = cnt / recN;
+          const pBase = (baseCounts.get(bKey) || 0) / baseN;
+          const shrunkP = alphaP * pRec + (1 - alphaP) * pBase;
+          const deltaPct = (shrunkP - pBase) * 100;
+          if (deltaPct >= 2.5) {
+            surgeByBaseKey.set(bKey, `🔥 +${Math.round(deltaPct)}% 72h`);
+          }
+        }
+      }
+    }
+  } catch {
+    // non-fatal
+  }
+
   const candidates: Array<{
     baseKey: string;
     species: string;
     share: number;
     isTrouble: boolean;
+    surgeTag: string;
   }> = topMetaFamilies.map(([bKey, fam]) => ({
     baseKey: bKey,
     species: fam.bestSpecies,
     share: fam.totalWeight,
-    isTrouble: false
+    isTrouble: false,
+    surgeTag: surgeByBaseKey.get(bKey) || ""
   }));
   if (troubleEntry) {
     const [tBaseKey, tRec] = troubleEntry;
@@ -7127,7 +7223,8 @@ export function computePreBattleLeadAdviceCard(params: {
       baseKey: tBaseKey,
       species: tRec.displayName,
       share: famLeadMap.get(tBaseKey)?.totalWeight || 0,
-      isTrouble: true
+      isTrouble: true,
+      surgeTag: surgeByBaseKey.get(tBaseKey) || ""
     });
   }
 
@@ -7297,7 +7394,8 @@ export function computePreBattleLeadAdviceCard(params: {
       fastCadenceLabel,
       moveCountLabel,
       actionLabel,
-      shieldLabel
+      shieldLabel,
+      ...(cand.surgeTag ? { surgeTag: cand.surgeTag } : {})
     };
   });
 
@@ -7476,6 +7574,7 @@ export function parseGoBattleLogImportContent(rawText: string): {
           maxElo: Number(s.maxElo) || 0,
           capturedAtMs: Number(s.capturedAtMs) || Date.now(),
           newestBattleMs: Number(s.newestBattleMs) || 0,
+          seasonStartMs: Number(s.seasonStartMs) > 0 ? Number(s.seasonStartMs) : undefined,
           sampleSizeEstimate: Math.max(1, Math.round(Number(s.sampleSizeEstimate) || 0)),
           leadShares: normalizeShareRecord(s.leadShares),
           backShares: normalizeShareRecord(s.backShares),
@@ -7498,6 +7597,31 @@ export function parseGoBattleLogImportContent(rawText: string): {
                 }))
                 .filter((p) => p.lead && p.back && p.share > 0)
             : [],
+          dailyHistory: Array.isArray(s.dailyHistory)
+            ? s.dailyHistory
+                .slice(0, 14)
+                .map((sl) => ({
+                  dayKey: String(sl?.dayKey || ""),
+                  sliceStartMs: Number(sl?.sliceStartMs) || 0,
+                  sliceEndMs: Number(sl?.sliceEndMs) || 0,
+                  seasonStartMs: Number(sl?.seasonStartMs) > 0 ? Number(sl.seasonStartMs) : undefined,
+                  sampleSize: Math.max(1, Math.round(Number(sl?.sampleSize) || 0)),
+                  leadShares: normalizeShareRecord(sl?.leadShares),
+                  backShares: normalizeShareRecord(sl?.backShares),
+                  fieldShares: normalizeShareRecord(sl?.fieldShares),
+                  corePairs: Array.isArray(sl?.corePairs)
+                    ? sl.corePairs
+                        .slice(0, 12)
+                        .map((c) => ({
+                          a: canonicalizeMetaPokemonName(c.a) || c.a,
+                          b: canonicalizeMetaPokemonName(c.b) || c.b,
+                          share: Number(c.share) || 0
+                        }))
+                        .filter((c) => c.a && c.b && c.share > 0)
+                    : []
+                }))
+                .filter((sl) => sl.dayKey && Object.keys(sl.fieldShares).length > 0)
+            : undefined,
           sourceMethod: String(s.sourceMethod || "json_import"),
           deleted: false
         };

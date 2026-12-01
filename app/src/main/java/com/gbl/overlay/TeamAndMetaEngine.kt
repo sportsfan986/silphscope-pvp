@@ -8309,14 +8309,54 @@ internal fun OverlayService.Companion.computePreBattleLeadAdviceCardStatic(
         val baseKey: String,
         val species: String,
         val share: Double,
-        val isTrouble: Boolean
+        val isTrouble: Boolean,
+        val surgeTag: String = ""
     )
+    val surgeByBaseKey: Map<String, String> = if (!isShow6) {
+        try {
+            val nowMs = System.currentTimeMillis()
+            val sStart = prefs?.let { loadCurrentSeasonStartMsStatic(it) } ?: 0L
+            val radar = MicroMetaCompleterEngine.computeMicroMetaShiftRadar(
+                league = normLeague,
+                seasonBounds = MicroMetaCompleterEngine.MicroMetaSeasonBounds(sStart, Long.MAX_VALUE),
+                battleLogs = seasonSyncLogs.map {
+                    MicroMetaCompleterEngine.MicroMetaBattleLogInput(
+                        id = it.id,
+                        timestampMs = it.timestampMs,
+                        league = it.league,
+                        result = it.result,
+                        leadMatchup = it.leadMatchup,
+                        opponents = it.opponents,
+                        userPokemon = it.userPokemon,
+                        userElo = it.userElo,
+                        presetId = it.presetId
+                    )
+                },
+                windowHours = MicroMetaCompleterEngine.RadarWindowHours.H72,
+                crowdSnapshot = crowdSnapshot,
+                userElo = userElo,
+                nowMs = nowMs
+            )
+            val m = LinkedHashMap<String, String>()
+            for (r in radar.risingSpecies) {
+                if (r.leadDeltaPct >= 2.5) {
+                    val bK = FormResolver.extractBaseSpecies(r.name).lowercase().ifBlank { r.name.lowercase() }
+                    m.putIfAbsent(bK, "🔥 +${r.leadDeltaPct.roundToInt()}% 72h")
+                }
+            }
+            m
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    } else emptyMap()
+
     val candidates: MutableList<CandidateSpecKt> = topMetaFamilies.map { (bKey, fam) ->
         CandidateSpecKt(
             baseKey = bKey,
             species = fam.bestSpecies,
             share = fam.totalWeight,
-            isTrouble = false
+            isTrouble = false,
+            surgeTag = surgeByBaseKey[bKey].orEmpty()
         )
     }.toMutableList()
     if (troubleEntry != null) {
@@ -8328,9 +8368,26 @@ internal fun OverlayService.Companion.computePreBattleLeadAdviceCardStatic(
                 baseKey = tBaseKey,
                 species = tDisplay,
                 share = famShare,
-                isTrouble = true
+                isTrouble = true,
+                surgeTag = surgeByBaseKey[tBaseKey].orEmpty()
             )
         )
+    } else if (surgeByBaseKey.isNotEmpty()) {
+        val topSurgeOutside = surgeByBaseKey.entries.firstOrNull { it.key !in topMetaKeys }
+        if (topSurgeOutside != null) {
+            val fam = famLeadMap[topSurgeOutside.key]
+            if (fam != null) {
+                candidates.add(
+                    CandidateSpecKt(
+                        baseKey = topSurgeOutside.key,
+                        species = fam.bestSpecies,
+                        share = fam.totalWeight,
+                        isTrouble = false,
+                        surgeTag = topSurgeOutside.value
+                    )
+                )
+            }
+        }
     }
 
     val myLeadMeta = resolveRecommendedMovesForSpecies(myLead.name, normLeague)
@@ -8551,6 +8608,7 @@ internal fun OverlayService.Companion.computePreBattleLeadAdviceCardStatic(
             moveCountLabel = moveCountLabel,
             actionLabel = actionLabel,
             shieldLabel = shieldLabel,
+            surgeTag = cand.surgeTag,
             timeline0s = timeline0s
         )
     }
@@ -8695,6 +8753,7 @@ internal fun OverlayService.Companion.buildPreBattleLeadAdviceMapForHudStatic(
                 "moveCountLabel" to r.moveCountLabel,
                 "actionLabel" to r.actionLabel,
                 "shieldLabel" to r.shieldLabel,
+                "surgeTag" to (if (hasProCoach) r.surgeTag else ""),
                 "timeline0s" to tlFullMap
             )
         }
@@ -9061,6 +9120,7 @@ internal fun parseCrowdEloMetaResponseJson(
         val league = root.get("league")?.asString?.trim().orEmpty()
         if (league.isEmpty()) return null
         val seasonId = root.get("seasonId")?.takeIf { !it.isJsonNull }?.asString?.trim().orEmpty()
+        val seasonStartMs = root.get("seasonStartMs")?.takeIf { !it.isJsonNull }?.asLong ?: 0L
         val combatMode = root.get("combatMode")?.takeIf { !it.isJsonNull }?.asString?.trim()?.ifEmpty { "gbl" } ?: "gbl"
         val eloBucket = root.get("eloBucket")?.takeIf { !it.isJsonNull }?.asInt
         val totalRows = root.get("totalRows")?.takeIf { !it.isJsonNull }?.asInt ?: 0
@@ -9068,15 +9128,53 @@ internal fun parseCrowdEloMetaResponseJson(
         val effectiveSampleSize = root.get("effectiveSampleSize")?.takeIf { !it.isJsonNull }?.asDouble ?: 0.0
         val uniqueTrainers = root.get("uniqueTrainers")?.takeIf { !it.isJsonNull }?.asInt ?: 0
 
-        fun readShareMap(objName: String): Map<String, Double> {
+        fun readShareMapFromObj(parentObj: com.google.gson.JsonObject, objName: String): Map<String, Double> {
             val out = LinkedHashMap<String, Double>()
-            val obj = root.get(objName)?.takeIf { it.isJsonObject }?.asJsonObject ?: return out
+            val obj = parentObj.get(objName)?.takeIf { it.isJsonObject }?.asJsonObject ?: return out
             for ((k, v) in obj.entrySet()) {
                 val d = if (v != null && !v.isJsonNull && v.isJsonPrimitive) v.asDouble else 0.0
                 if (k.isNotBlank() && d > 0.0) out[k] = d
             }
             return out
         }
+
+        fun readShareMap(objName: String): Map<String, Double> = readShareMapFromObj(root, objName)
+
+        fun parseWindowSlice(winObj: com.google.gson.JsonObject?): OverlayService.Companion.CrowdMetaWindowSlice? {
+            if (winObj == null) return null
+            val coresList = ArrayList<GoBattleLogCorePair>()
+            val rawCores = winObj.get("corePairs")?.takeIf { it.isJsonArray }?.asJsonArray
+            if (rawCores != null) {
+                for (ce in rawCores) {
+                    if (!ce.isJsonObject) continue
+                    val co = ce.asJsonObject
+                    val a = co.get("a")?.takeIf { !it.isJsonNull }?.asString?.trim().orEmpty()
+                    val b = co.get("b")?.takeIf { !it.isJsonNull }?.asString?.trim().orEmpty()
+                    val sh = co.get("share")?.takeIf { !it.isJsonNull }?.asDouble ?: 0.0
+                    if (a.isNotEmpty() && b.isNotEmpty() && sh > 0.0) {
+                        coresList.add(GoBattleLogCorePair(a, b, sh))
+                    }
+                }
+            }
+            return OverlayService.Companion.CrowdMetaWindowSlice(
+                cutoffMs = winObj.get("cutoffMs")?.takeIf { !it.isJsonNull }?.asLong ?: 0L,
+                totalRows = winObj.get("totalRows")?.takeIf { !it.isJsonNull }?.asInt ?: 0,
+                effectiveSampleSize = winObj.get("effectiveSampleSize")?.takeIf { !it.isJsonNull }?.asDouble ?: 0.0,
+                leadShares = readShareMapFromObj(winObj, "leadShares"),
+                backShares = readShareMapFromObj(winObj, "backShares"),
+                fieldShares = readShareMapFromObj(winObj, "fieldShares"),
+                corePairs = coresList
+            )
+        }
+
+        val windowsObj = root.get("windows")?.takeIf { it.isJsonObject }?.asJsonObject
+        val windowsBundle = if (windowsObj != null) {
+            OverlayService.Companion.CrowdMetaWindowsBundle(
+                w24h = parseWindowSlice(windowsObj.get("w24h")?.takeIf { it.isJsonObject }?.asJsonObject),
+                w72h = parseWindowSlice(windowsObj.get("w72h")?.takeIf { it.isJsonObject }?.asJsonObject),
+                w14d = parseWindowSlice(windowsObj.get("w14d")?.takeIf { it.isJsonObject }?.asJsonObject)
+            )
+        } else null
 
         val speciesMovesOut = LinkedHashMap<String, CrowdSpeciesMoveEntry>()
         val smObj = root.get("speciesMoves")?.takeIf { it.isJsonObject }?.asJsonObject
@@ -9108,6 +9206,7 @@ internal fun parseCrowdEloMetaResponseJson(
         CrowdEloMetaSnapshot(
             league = league,
             seasonId = seasonId,
+            seasonStartMs = seasonStartMs,
             combatMode = combatMode,
             eloBucket = eloBucket,
             totalRows = totalRows,
@@ -9118,6 +9217,7 @@ internal fun parseCrowdEloMetaResponseJson(
             leadShares = readShareMap("leadShares"),
             backShares = readShareMap("backShares"),
             fieldShares = readShareMap("fieldShares"),
+            windows = windowsBundle,
             speciesMoves = speciesMovesOut
         )
     } catch (_: Exception) {

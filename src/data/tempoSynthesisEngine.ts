@@ -1048,7 +1048,115 @@ export function buildStage1CandidatePool(input: Stage1SynthesisInput): {
   return { nodes: pruned, coreDist, gmHash };
 }
 
-function getPairRating(a: Stage1CandidateNode, oppName: string, sUser: 0 | 1 | 2, sOpp: 0 | 1 | 2): number {
+export function buildStage1NodeForMember(
+  rawMember: TeamMember,
+  league: string,
+  metaTargets: MetaTargetWeight[],
+  coreDist: EmpiricalCoreDistribution,
+  useRaidHundoMegaIv: boolean = false
+): Stage1CandidateNode | null {
+  const tempoCfg = resolveLeagueTempoConfig(league);
+  const normLeague = tempoCfg.league;
+  const rec = getRecommendedMovesForPokemon(rawMember.name, normLeague);
+  const speciesName = rec?.name || rawMember.name;
+  const resolved = resolveMegaScaledMember(
+    {
+      ...rawMember,
+      name: speciesName,
+      fastMove: rawMember.fastMove || rec?.fastMove || "Quick Attack",
+      chargedMove1: rawMember.chargedMove1 || rec?.chargedMove1 || "Body Slam",
+      chargedMove2: rawMember.chargedMove2 || rec?.chargedMove2 || "Surf",
+      ivs: rawMember.ivs || (tempoCfg.isMasterLeague ? "15/15/15" : rec?.defaultIvs)
+    },
+    normLeague,
+    { useRaidHundoMegaIv, isBestBuddy: Boolean(rawMember.isBestBuddy) }
+  );
+  const baseStats = findPokemonByName(speciesName, normLeague) || Object.values(POKEMON_DATABASE)[0];
+  if (!baseStats) return null;
+  const statsWithMoves = buildSpeciesStatsWithMoves(speciesName, normLeague, resolved);
+  const isMega = isMegaOrPrimalSpecies(speciesName);
+  const isShadow = speciesName.toLowerCase().startsWith("shadow ");
+  const plusMoveName = isMega ? resolveMegaPlusMove(speciesName, normLeague) : null;
+  const { zBeatRaw, zPaceRaw, zBulkRaw } = computeRawTempoMetrics(statsWithMoves, resolved, plusMoveName);
+  const baseKey = extractBaseSpeciesKey(speciesName, statsWithMoves.speciesId, statsWithMoves.baseSpecies);
+  const dex = getCanonicalDex(speciesName, statsWithMoves);
+
+  const ratingsMap = new Map<string, { r00: number; r11: number; r22: number; r10: number; r01: number }>();
+  let evWeighted = 0;
+  let wSum = 0;
+  for (const tgt of metaTargets.slice(0, 35)) {
+    const oppRec = getRecommendedMovesForPokemon(tgt.name, normLeague);
+    const oppMember = resolveMegaScaledMember(
+      {
+        id: `opp-${tgt.name}`,
+        name: oppRec?.name || tgt.name,
+        cp: oppRec?.cp || 1500,
+        fastMove: oppRec?.fastMove || "Quick Attack",
+        chargedMove1: oppRec?.chargedMove1 || "Body Slam",
+        chargedMove2: oppRec?.chargedMove2 || "Surf",
+        ivs: tempoCfg.isMasterLeague ? "15/15/15" : oppRec?.defaultIvs
+      },
+      normLeague,
+      { useRaidHundoMegaIv: false, isBestBuddy: false }
+    );
+    const evalS = (uS: number, oS: number) =>
+      evaluateDiscreteShieldBattleRating(resolved, oppMember, uS, oS, normLeague);
+    const r00 = evalS(0, 0);
+    const r11 = evalS(1, 1);
+    const r22 = evalS(2, 2);
+    const r10 = evalS(1, 0);
+    const r01 = evalS(0, 1);
+    ratingsMap.set(tgt.name, { r00, r11, r22, r10, r01 });
+    evWeighted += r11 * tgt.weight;
+    wSum += tgt.weight;
+  }
+  const metaEv1v1 = wSum > 0 ? evWeighted / wSum : 500;
+  let sCb = 0;
+  for (const c of coreDist.top25Cores) {
+    const ra = ratingsMap.get(c.oppA)?.r11 ?? 500;
+    const rb = ratingsMap.get(c.oppB)?.r11 ?? 500;
+    sCb += c.weight * Math.min(ra, rb);
+  }
+  const metaRank = 1;
+  return {
+    id: `${speciesName}#${resolved.fastMove}/${resolved.chargedMove1}/${resolved.chargedMove2}#${resolved.ivs || "def"}#${resolved.isBestBuddy ? 1 : 0}`,
+    name: speciesName,
+    baseKey,
+    dex,
+    isMega,
+    isShadow,
+    isAltMoveset: false,
+    isSpiceTechMoveset: false,
+    dropsLegacyMove: false,
+    addsHeavySelfDebuff: false,
+    deltaEvVsStd: 0,
+    maxCounterFlipGain: 0,
+    builtPokemonId: resolved.builtPokemonId,
+    isLegacyUpgradeTarget: false,
+    isMlSubCapFiller: false,
+    metaRank,
+    metaTier: "STAPLE",
+    standardFastMove: rec?.fastMove || resolved.fastMove,
+    standardCharged1: rec?.chargedMove1 || resolved.chargedMove1,
+    standardCharged2: rec?.chargedMove2 || resolved.chargedMove2,
+    member: resolved,
+    stats: statsWithMoves,
+    plusMoveName,
+    zBeatRaw,
+    zPaceRaw,
+    zBulkRaw,
+    zBeat: 0.5,
+    zPace: 0.5,
+    zBulk: 0.5,
+    sCb,
+    metaEv1v1,
+    ratingsByTarget: ratingsMap,
+    types: statsWithMoves.types,
+    weaknesses: computeTypeWeaknesses(statsWithMoves.types)
+  };
+}
+
+export function getPairRating(a: Stage1CandidateNode, oppName: string, sUser: 0 | 1 | 2, sOpp: 0 | 1 | 2): number {
   const r = a.ratingsByTarget.get(oppName);
   if (!r) return 500;
   if (sUser === 0 && sOpp === 0) return r.r00;

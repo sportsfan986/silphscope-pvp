@@ -93,8 +93,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "10.11"
-        const val APP_VERSION_CODE = 2011
+        const val APP_VERSION = "10.20"
+        const val APP_VERSION_CODE = 2020
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -3049,7 +3049,10 @@ class OverlayService : LifecycleService() {
             val tempoSlot: String? = null,
             val tempoBadge: String? = null,
             val useRaidHundoMegaIv: Boolean? = null,
-            val leadPlaybook: List<LeadPlaybookEntry>? = null
+            val leadPlaybook: List<LeadPlaybookEntry>? = null,
+            val isArchived: Boolean? = null,
+            val archivedSeasonId: String? = null,
+            val forkedFromPresetId: String? = null
         )
 
         data class SyncVaultPayload(
@@ -4042,9 +4045,26 @@ class OverlayService : LifecycleService() {
             val charged: Map<String, Double> = emptyMap()
         )
 
+        data class CrowdMetaWindowSlice(
+            val cutoffMs: Long = 0L,
+            val totalRows: Int = 0,
+            val effectiveSampleSize: Double = 0.0,
+            val leadShares: Map<String, Double> = emptyMap(),
+            val backShares: Map<String, Double> = emptyMap(),
+            val fieldShares: Map<String, Double> = emptyMap(),
+            val corePairs: List<GoBattleLogCorePair> = emptyList()
+        )
+
+        data class CrowdMetaWindowsBundle(
+            val w24h: CrowdMetaWindowSlice? = null,
+            val w72h: CrowdMetaWindowSlice? = null,
+            val w14d: CrowdMetaWindowSlice? = null
+        )
+
         data class CrowdEloMetaSnapshot(
             val league: String = "",
             val seasonId: String = "",
+            val seasonStartMs: Long = 0L,
             val combatMode: String = "gbl",
             val eloBucket: Int? = null,
             val totalRows: Int = 0,
@@ -4055,6 +4075,7 @@ class OverlayService : LifecycleService() {
             val leadShares: Map<String, Double> = emptyMap(),
             val backShares: Map<String, Double> = emptyMap(),
             val fieldShares: Map<String, Double> = emptyMap(),
+            val windows: CrowdMetaWindowsBundle? = null,
             val speciesMoves: Map<String, CrowdSpeciesMoveEntry> = emptyMap()
         )
 
@@ -7085,6 +7106,8 @@ class OverlayService : LifecycleService() {
     internal var lastLoggedBattleOpponents: List<String> = emptyList()
     internal var lastLoggedBattleTelemetryIgnored: Boolean = false
     internal var lastLoggedBattleWasAuto: Boolean = false
+    internal var lastLoggedBattleArchivedPresetId: String = ""
+    internal var lastLoggedBattleArchivedPresetName: String = ""
     internal var lastLoggedBattleTimeMs: Long = 0L
     internal var lastLoggedBattleHasDvr: Boolean = false
     internal var lastLoggedBattleDvrDeleted: Boolean = false
@@ -9075,6 +9098,7 @@ class OverlayService : LifecycleService() {
         val moveCountLabel: String = "",
         val actionLabel: String = "",
         val shieldLabel: String = "0S",
+        val surgeTag: String = "",
         val timeline0s: TempoTurnSimEngine.Lead0sTimelineResult? = null
     )
 
@@ -9133,7 +9157,10 @@ class OverlayService : LifecycleService() {
         val tempoSlot: String? = null,
         val tempoBadge: String? = null,
         val useRaidHundoMegaIv: Boolean? = null,
-        val leadPlaybook: List<LeadPlaybookEntry>? = null
+        val leadPlaybook: List<LeadPlaybookEntry>? = null,
+        val isArchived: Boolean = false,
+        val archivedSeasonId: String? = null,
+        val forkedFromPresetId: String? = null
     )
 
     override fun onCreate() {
@@ -12267,7 +12294,10 @@ class OverlayService : LifecycleService() {
                 tempoBadge = updated.tempoBadge,
                 useRaidHundoMegaIv = updated.useRaidHundoMegaIv,
                 leadPlaybook = updated.leadPlaybook,
-                customCoachingAdvice = updated.customCoachingAdvice
+                customCoachingAdvice = updated.customCoachingAdvice,
+                isArchived = updated.isArchived,
+                archivedSeasonId = updated.archivedSeasonId,
+                forkedFromPresetId = updated.forkedFromPresetId
             )
         } catch (_: Exception) {
             null
@@ -27763,6 +27793,14 @@ class OverlayService : LifecycleService() {
         lastLoggedBattleOpponents = formattedOpponents
         lastLoggedBattleTelemetryIgnored = ignoreAiTelemetry
         lastLoggedBattleWasAuto = isAutoDetected
+        val loggedPreset = rawCurrentPreset ?: currentPreset
+        if (loggedPreset?.isArchived == true && !isShow6CombatMode) {
+            lastLoggedBattleArchivedPresetId = loggedPreset.id
+            lastLoggedBattleArchivedPresetName = loggedPreset.name
+        } else {
+            lastLoggedBattleArchivedPresetId = ""
+            lastLoggedBattleArchivedPresetName = ""
+        }
         lastLoggedBattleTimeMs = nowMs
         lastLoggedBattleHasDvr = wasDvrRecordedThisBattle
         lastLoggedBattleDvrDeleted = stoppedBattleDiscardDvr
@@ -30384,6 +30422,8 @@ class OverlayService : LifecycleService() {
                     "opponents" to lastLoggedBattleOpponents,
                     "telemetryIgnored" to lastLoggedBattleTelemetryIgnored,
                     "isAutoDetected" to lastLoggedBattleWasAuto,
+                    "archivedTeamUsedId" to lastLoggedBattleArchivedPresetId.takeIf { it.isNotBlank() },
+                    "archivedTeamUsedName" to lastLoggedBattleArchivedPresetName.takeIf { it.isNotBlank() },
                     "hasDvr" to lastLoggedBattleHasDvr,
                     "dvrDeleted" to lastLoggedBattleDvrDeleted,
                     "dvrBugReported" to lastLoggedBattleDvrBugReported,
@@ -32279,6 +32319,8 @@ class OverlayService : LifecycleService() {
                 "opponents" to lastLoggedBattleOpponents,
                 "telemetryIgnored" to lastLoggedBattleTelemetryIgnored,
                 "isAutoDetected" to lastLoggedBattleWasAuto,
+                "archivedTeamUsedId" to lastLoggedBattleArchivedPresetId.takeIf { it.isNotBlank() },
+                "archivedTeamUsedName" to lastLoggedBattleArchivedPresetName.takeIf { it.isNotBlank() },
                 "hasDvr" to lastLoggedBattleHasDvr,
                 "dvrDeleted" to lastLoggedBattleDvrDeleted,
                 "dvrBugReported" to lastLoggedBattleDvrBugReported,
@@ -32502,7 +32544,9 @@ class OverlayService : LifecycleService() {
             val type = object : TypeToken<List<TeamPreset>>() {}.type
             val parsed: List<TeamPreset>? = try { gson.fromJson(persistentJson, type) } catch (_: Exception) { null }
             if (!parsed.isNullOrEmpty()) {
-                return parsed.filter { !it.combatMode.equals("show6", ignoreCase = true) }
+                return parsed
+                    .filter { !it.combatMode.equals("show6", ignoreCase = true) }
+                    .sortedBy { if (it.isArchived) 1 else 0 }
             }
         }
         for (legacyKey in LEGACY_PRESET_KEYS) {
@@ -32512,7 +32556,9 @@ class OverlayService : LifecycleService() {
                 val parsed: List<TeamPreset>? = try { gson.fromJson(legacyJson, type) } catch (_: Exception) { null }
                 if (!parsed.isNullOrEmpty()) {
                     prefs.edit().putString(PREFS_KEY_PERSISTENT_TEAMS, legacyJson).apply()
-                    return parsed.filter { !it.combatMode.equals("show6", ignoreCase = true) }
+                    return parsed
+                        .filter { !it.combatMode.equals("show6", ignoreCase = true) }
+                        .sortedBy { if (it.isArchived) 1 else 0 }
                 }
             }
         }
@@ -33185,6 +33231,36 @@ class OverlayService : LifecycleService() {
                 } else {
                     showBattleToast("🧬 ${megaSlot.name} Base Form → $metaTag")
                 }
+            }
+        }
+
+        @JavascriptInterface
+        fun unarchivePresetFromHud(presetId: String) {
+            val targetId = presetId.trim()
+            if (targetId.isEmpty() || !isPrefsInitialized) return
+            Handler(Looper.getMainLooper()).post {
+                try {
+                    val raw = prefs.getString(PREFS_KEY_PERSISTENT_TEAMS, null) ?: return@post
+                    val type = object : TypeToken<List<com.gbl.overlay.TeamPreset>>() {}.type
+                    val list: MutableList<com.gbl.overlay.TeamPreset> =
+                        (gson.fromJson<List<com.gbl.overlay.TeamPreset>>(raw, type) ?: return@post).toMutableList()
+                    val idx = list.indexOfFirst { it.id == targetId }
+                    if (idx < 0) return@post
+                    val old = list[idx]
+                    val nowMs = System.currentTimeMillis()
+                    list[idx] = old.copy(isArchived = false, archivedSeasonId = null, updatedAt = nowMs)
+                    prefs.edit().putString(PREFS_KEY_PERSISTENT_TEAMS, gson.toJson(list)).apply()
+                    if (rawCurrentPreset?.id == targetId) {
+                        rawCurrentPreset = rawCurrentPreset?.copy(isArchived = false, archivedSeasonId = null, updatedAt = nowMs)
+                    }
+                    if (currentPreset?.id == targetId) {
+                        currentPreset = currentPreset?.copy(isArchived = false, archivedSeasonId = null, updatedAt = nowMs)
+                    }
+                    lastLoggedBattleArchivedPresetId = ""
+                    lastLoggedBattleArchivedPresetName = ""
+                    recalculateAndPushBattleData()
+                    showBattleToast("📤 Moved \"${old.name}\" back to Active Teams")
+                } catch (_: Exception) {}
             }
         }
     }

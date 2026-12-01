@@ -161,7 +161,9 @@ export function computeCanonicalTeamContentSig(team: TeamPreset): string {
     .join('||');
   const baseSig = `${mode}|${name}|${league}|${assigned}|${archetype}|${slots}`;
   const customNote = String(team.customCoachingAdvice ?? '').trim().slice(0, 500);
-  return customNote ? `${baseSig}|${customNote}` : baseSig;
+  const archSuffix = team.isArchived ? '|arch=1' : '';
+  const withNote = customNote ? `${baseSig}|${customNote}` : baseSig;
+  return archSuffix ? `${withNote}${archSuffix}` : withNote;
 }
 
 export function computeLineupCpCap(rawLeague?: string | null): number {
@@ -311,6 +313,9 @@ function mergeMetricsPreserveSelected(preferred: TeamPreset, other: TeamPreset, 
     tempoBadge: preferred.tempoBadge ?? other.tempoBadge,
     useRaidHundoMegaIv: preferred.useRaidHundoMegaIv ?? other.useRaidHundoMegaIv,
     leadPlaybook: preferred.leadPlaybook?.length ? preferred.leadPlaybook : other.leadPlaybook,
+    isArchived: preferred.isArchived ?? other.isArchived,
+    archivedSeasonId: preferred.archivedSeasonId ?? other.archivedSeasonId,
+    forkedFromPresetId: preferred.forkedFromPresetId ?? other.forkedFromPresetId,
     leadAggBr: preferred.leadAggBr || other.leadAggBr,
     machineAggBr: preferred.machineAggBr || other.machineAggBr,
     safeSwapBr: preferred.safeSwapBr || other.safeSwapBr,

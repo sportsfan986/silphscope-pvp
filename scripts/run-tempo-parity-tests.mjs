@@ -21,6 +21,7 @@ const outBundle = path.join(repoRoot, ".tmp_tempo_parity_bundle.cjs");
 const outBqBundle = path.join(repoRoot, ".tmp_tempo_bq_bundle.cjs");
 const outEloBundle = path.join(repoRoot, ".tmp_tempo_elo_bundle.cjs");
 const outModelsBundle = path.join(repoRoot, ".tmp_tempo_models_bundle.cjs");
+const outSyncBundle = path.join(repoRoot, ".tmp_tempo_sync_bundle.cjs");
 await rolldownBuild({
   input: path.join(repoRoot, "src", "data", "gblData.ts"),
   platform: "node",
@@ -57,12 +58,22 @@ await rolldownBuild({
     format: "cjs"
   }
 });
+await rolldownBuild({
+  input: path.join(repoRoot, "src", "data", "teamSyncReconciler.ts"),
+  platform: "node",
+  logLevel: "silent",
+  output: {
+    file: outSyncBundle,
+    format: "cjs"
+  }
+});
 
 try {
   const engine = require(outBundle);
   const bq = require(outBqBundle);
   const eloEng = require(outEloBundle);
   const models = require(outModelsBundle);
+  const syncRec = require(outSyncBundle);
 
   // 1. Plus Move Power Resolver parity
   for (const tc of vectors.plusMovePowerCases) {
@@ -1117,10 +1128,177 @@ try {
   assert.equal(vetTraj.peakVerifiedElo, 2509);
   assert.equal(vetTraj.netSeasonEloDelta, 74);
 
-  console.log("[PASS] All 22 TypeScript Tempo Golden Parity + Coach v11 + Season/ELO vectors passed!");
+  // 23. Season-Boundary Clamp + Days 1-14 Transition + |arch=1 Team Sig
+  const mmVec = vectors.microMetaParity;
+  const sBounds = { startMs: mmVec.seasonStartMs, endMs: mmVec.seasonEndMs };
+  const priorSeasonOnlyLogs = [0, 1, 2, 3].map((i) => ({
+    id: `prior-${i}`,
+    timestampMs: mmVec.seasonStartMs - (i + 2) * 3600_000,
+    league: mmVec.league,
+    result: "LOSS",
+    leadMatchup: "NEGATIVE",
+    opponents: ["Serperior", "Talonflame", "Diggersby"],
+    userPokemon: mmVec.teamSpecies
+  }));
+  const radarEarly = engine.computeMicroMetaShiftRadar({
+    league: mmVec.league,
+    seasonBounds: sBounds,
+    battleLogs: priorSeasonOnlyLogs,
+    windowHours: 72,
+    nowMs: mmVec.earlyDay2NowMs
+  });
+  assert.equal(radarEarly.isTransitionAutoDefault, true, "Day 2 must auto-activate Season Transition");
+  assert.equal(radarEarly.transitionModeActive, true);
+  assert.equal(radarEarly.isSeasonClampedEarly, true);
+  assert.equal(radarEarly.nPersonalEff, 0, "Prior-season logs must never bleed into in-season Radar");
+  assert.equal(radarEarly.signalConfidence, "PRIOR_ANCHORED");
+
+  const radarMid = engine.computeMicroMetaShiftRadar({
+    league: mmVec.league,
+    seasonBounds: sBounds,
+    battleLogs: priorSeasonOnlyLogs,
+    windowHours: 72,
+    nowMs: mmVec.midSeasonNowMs
+  });
+  assert.equal(radarMid.isTransitionAutoDefault, false, "Day 19 must default to standard 72h vs 14d");
+
+  const sigActive = syncRec.computeCanonicalTeamContentSig({
+    id: "t1",
+    name: "GL Core",
+    league: "GREAT LEAGUE",
+    pokemon: mmVec.teamSpecies.map((nm, i) => ({
+      id: `p${i + 1}`,
+      name: nm,
+      cp: 1500,
+      fastMove: "Bubble",
+      chargedMove1: "Play Rough",
+      chargedMove2: "Hydro Pump"
+    })),
+    archetype: "ABC",
+    isArchived: false
+  });
+  const sigArchived = syncRec.computeCanonicalTeamContentSig({
+    id: "t1",
+    name: "GL Core",
+    league: "GREAT LEAGUE",
+    pokemon: mmVec.teamSpecies.map((nm, i) => ({
+      id: `p${i + 1}`,
+      name: nm,
+      cp: 1500,
+      fastMove: "Bubble",
+      chargedMove1: "Play Rough",
+      chargedMove2: "Hydro Pump"
+    })),
+    archetype: "ABC",
+    isArchived: true
+  });
+  assert.ok(!sigActive.includes("|arch=1"));
+  assert.ok(sigArchived.endsWith("|arch=1"), `Archived sig must end with |arch=1, got ${sigArchived}`);
+
+  // 24. Empirical Bayes Shrinkage & Nemesis Continuous Slider (50% vs 100%)
+  for (const sc of mmVec.shrinkageCases) {
+    const got = engine.computeShrinkageWeight(sc.n, sc.k);
+    assert.ok(Math.abs(got - sc.expected) < 1e-6, `Shrinkage mismatch for n=${sc.n}, k=${sc.k}: ${got}`);
+  }
+  const lens50 = engine.buildTargetMetaLens({
+    mode: "NEMESIS",
+    league: mmVec.league,
+    seasonBounds: sBounds,
+    battleLogs: [],
+    nemesisFocusPct: 50,
+    manualNemesisNames: mmVec.nemesisTargets,
+    nowMs: mmVec.midSeasonNowMs
+  });
+  const lens100 = engine.buildTargetMetaLens({
+    mode: "NEMESIS",
+    league: mmVec.league,
+    seasonBounds: sBounds,
+    battleLogs: [],
+    nemesisFocusPct: 100,
+    manualNemesisNames: mmVec.nemesisTargets,
+    nowMs: mmVec.midSeasonNowMs
+  });
+  const serp50 = lens50.fieldShares.get("Serperior") || 0;
+  const serp100 = lens100.fieldShares.get("Serperior") || 0;
+  assert.ok(serp100 > serp50 && serp100 > 0.3, `100% Nemesis must increase target share over 50% (${serp50} vs ${serp100})`);
+
+  // 25. Pre-Lock 3-Slot Impact Advisor + 0-Dust Check
+  const mkSlot = (name) => {
+    const r = engine.getRecommendedMovesForPokemon(name, mmVec.league);
+    return {
+      id: name,
+      name: r?.name || name,
+      cp: r?.cp || 1500,
+      fastMove: r?.fastMove || "Quick Attack",
+      chargedMove1: r?.chargedMove1 || "Body Slam",
+      chargedMove2: r?.chargedMove2 || "Surf",
+      ivs: r?.defaultIvs || "0/15/15"
+    };
+  };
+  const baseTeamMembers = mmVec.teamSpecies.map(mkSlot);
+  const preLockRes = engine.evaluatePreLockSlotImpacts({
+    members: baseTeamMembers,
+    league: mmVec.league,
+    targetLens: lens100
+  });
+  assert.equal(preLockRes.slots.length, 3);
+  assert.equal(preLockRes.recommendedKeepIndices.length, 2);
+  assert.ok(!preLockRes.recommendedKeepIndices.includes(preLockRes.mostImpactedSlotIndex));
+
+  // 26. Core Completer Top-10 (8x3 + Level 2B) & Owned Only Filter
+  const locked2 = preLockRes.recommendedKeepIndices.map((idx) => baseTeamMembers[idx]);
+  const fullComp = engine.completeCoreTop10({
+    lockedMembers: locked2,
+    league: mmVec.league,
+    targetLens: lens100,
+    ownedOnly: false,
+    builtRoster: [],
+    battleLogs: [],
+    baselineTeam: baseTeamMembers
+  });
+  assert.ok(fullComp.options.length > 0 && fullComp.options.length <= 10, `Expected 1..10 completer options, got ${fullComp.options.length}`);
+
+  const ownedRoster = mmVec.ownedSpecies.map((sp, i) => {
+    const r = engine.getRecommendedMovesForPokemon(sp, mmVec.league);
+    return {
+      id: `built-${i + 1}`,
+      speciesName: r?.name || sp,
+      isShadow: false,
+      atkIv: 0,
+      defIv: 15,
+      staIv: 15,
+      ivs: "0/15/15",
+      league: mmVec.league,
+      cpCap: 1500,
+      cp: r?.cp || 1498,
+      level: 25.0,
+      isBestBuddy: false,
+      fastMove: r?.fastMove || "",
+      chargedMove1: r?.chargedMove1 || "",
+      chargedMove2: r?.chargedMove2 || "",
+      updatedAt: mmVec.midSeasonNowMs
+    };
+  });
+  const ownedComp = engine.completeCoreTop10({
+    lockedMembers: locked2,
+    league: mmVec.league,
+    targetLens: lens100,
+    ownedOnly: true,
+    builtRoster: ownedRoster,
+    battleLogs: [],
+    baselineTeam: baseTeamMembers
+  });
+  assert.ok(ownedComp.options.length >= 1, "Owned Only must include matching built Pokémon");
+  assert.ok(
+    ownedComp.options.every((o) => o.isOwned && mmVec.ownedSpecies.includes(o.addedMember.name)),
+    "Owned Only must strictly return Built roster matches"
+  );
+
+  console.log("[PASS] All 26 TypeScript Tempo Golden Parity + Micro-Meta Radar + Core Completer vectors passed!");
 } finally {
   if (fs.existsSync(outBundle)) fs.unlinkSync(outBundle);
   if (fs.existsSync(outBqBundle)) fs.unlinkSync(outBqBundle);
   if (fs.existsSync(outEloBundle)) fs.unlinkSync(outEloBundle);
   if (fs.existsSync(outModelsBundle)) fs.unlinkSync(outModelsBundle);
+  if (fs.existsSync(outSyncBundle)) fs.unlinkSync(outSyncBundle);
 }

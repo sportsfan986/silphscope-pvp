@@ -92,7 +92,10 @@ data class TeamPreset(
     val tempoSlot: String? = null,
     val tempoBadge: String? = null,
     val useRaidHundoMegaIv: Boolean? = null,
-    val leadPlaybook: List<LeadPlaybookEntry>? = null
+    val leadPlaybook: List<LeadPlaybookEntry>? = null,
+    val isArchived: Boolean = false,
+    val archivedSeasonId: String? = null,
+    val forkedFromPresetId: String? = null
 )
 
 data class OpponentObservedMoves(
@@ -184,6 +187,18 @@ data class GoBattleLogLeadBackPair(
     val share: Double = 0.0
 )
 
+data class GoBattleLogDailySlice(
+    val dayKey: String = "",
+    val sliceStartMs: Long = 0L,
+    val sliceEndMs: Long = 0L,
+    val seasonStartMs: Long = 0L,
+    val sampleSize: Int = 0,
+    val leadShares: Map<String, Double> = emptyMap(),
+    val backShares: Map<String, Double> = emptyMap(),
+    val fieldShares: Map<String, Double> = emptyMap(),
+    val corePairs: List<GoBattleLogCorePair> = emptyList()
+)
+
 data class GoBattleLogMetaSnapshot(
     val league: String = "",
     val cupKey: String = "",
@@ -192,12 +207,14 @@ data class GoBattleLogMetaSnapshot(
     val maxElo: Int = 0,
     val capturedAtMs: Long = 0L,
     val newestBattleMs: Long = 0L,
+    val seasonStartMs: Long = 0L,
     val sampleSizeEstimate: Int = 0,
     val leadShares: Map<String, Double> = emptyMap(),
     val backShares: Map<String, Double> = emptyMap(),
     val fieldShares: Map<String, Double> = emptyMap(),
     val corePairs: List<GoBattleLogCorePair> = emptyList(),
     val leadBackPairs: List<GoBattleLogLeadBackPair> = emptyList(),
+    val dailyHistory: List<GoBattleLogDailySlice> = emptyList(),
     val sourceMethod: String = "league_history_json_auth",
     val deleted: Boolean = false
 )

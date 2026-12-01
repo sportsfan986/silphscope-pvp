@@ -9,3 +9,4 @@ export * from "./show6Engine";
 export * from "./ivMatrixEngine";
 export * from "./tempoSynthesisEngine";
 export * from "./tempoTurnSimEngine";
+export * from "./microMetaCompleterEngine";

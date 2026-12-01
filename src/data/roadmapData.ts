@@ -23,9 +23,22 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v10.20',
+    codename: 'Micro-Meta Shift Radar, Season Transition Triage, Nemesis Adapter, Top-10 Core Completer & Archived Teams',
+    badge: 'CURRENT',
+    date: 'Dec 2026',
+    summary: 'Delivers full Android, Web & Cloudflare Worker parity for live 24h/72h Micro-Meta Shift Radar, Empirical Bayes shrinkage (with strict season-clamping across 1 PM PT boundaries and Days 1–14 Season Transition Triage), Continuous 50%–100% Nemesis Adapter, Pre-Lock 3-Slot Vulnerability Advisor with 0-Dust checks, Pass-2 Top-10 Core Completer (with Owned Only & IV Lab links), Pre-Battle 72h Lead Surge tags, Smart Season Forking, and Archived Teams with HUD unarchive.',
+    icon: '🧩',
+    accentColor: '#A855F7',
+    highlights: [
+      'Live 24h/72h Micro-Meta Shift Radar & Season Transition (microMetaCompleterEngine.ts, MicroMetaCompleterEngine.kt, worker.mjs, MetaTab.tsx, MainActivity.kt): Season-clamped Empirical Bayes fusion across Personal + 14d GO Battle Log UTC slices (<= 256 KB D1) + Crowd ELO w24h/w72h/w14d, Day 1–14 Transition Triage, Breakout Cores, Saved Team Re-Ranker, and Pre-Battle 🔥 +X% 72h Lead Surge tags.',
+      'Pre-Lock Slot Impact, Nemesis Adapter & Top-10 Core Completer (MicroMetaCompleterPanel.tsx, MicroMetaCompleterUi.kt): Highlights the most vulnerable slot pre-lock, offers 0-Dust Reorder/TM fixes, blends 50%–100% Nemesis targets (default 65%), and runs 8×3 + Level 2B Pass-2 synthesis with 📦 Owned Only filtering and ⚖️ Check in IV Lab shortcuts.',
+      'Archived Teams Sub-Tab, Split W-L & Smart Season Forking (App.tsx, MainActivity.kt, OverlayService.kt, overlay.html): Adds Active | Archived sub-tabs with Split Season/All-Time W-L, Season-Scoped Playbooks, 🌱 Fork for New Season w/ default-checked Archive prior version, and 1-tap post-battle/HUD unarchiving.'
+    ]
+  },
+  {
     version: 'v10.11',
     codename: 'Unified Battles Scroll, Post-Set End-of-Season ELO Anchors & Official 1 PM PT GBL Season Bounds',
-    badge: 'CURRENT',
     date: 'Dec 2026',
     summary: 'Unifies the Android Battles tab into a single scrollable viewport with a 1-tap collapsible summary stats drawer, persists postSetElo on set-closing battles so season-ending peaks and ranks stay plotted across Previous Season and All-Time views, and aligns GBL season boundaries to official 1:00 PM Pacific changeover timestamps.',
     icon: '📈',

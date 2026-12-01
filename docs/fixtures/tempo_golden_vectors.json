@@ -105,5 +105,20 @@
       "uSwSec": 0,
       "oSwSec": 0
     }
+  },
+  "microMetaParity": {
+    "league": "GREAT LEAGUE",
+    "seasonStartMs": 1796158800000,
+    "seasonEndMs": 1803934800000,
+    "earlyDay2NowMs": 1796212800000,
+    "midSeasonNowMs": 1797768000000,
+    "shrinkageCases": [
+      { "n": 0, "k": 15, "expected": 0.0 },
+      { "n": 15, "k": 15, "expected": 0.5 },
+      { "n": 40, "k": 60, "expected": 0.4 }
+    ],
+    "teamSpecies": ["Azumarill", "Clodsire", "Feraligatr"],
+    "nemesisTargets": ["Serperior", "Gastrodon"],
+    "ownedSpecies": ["Talonflame", "Mandibuzz"]
   }
 }

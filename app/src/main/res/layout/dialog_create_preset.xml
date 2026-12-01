@@ -471,6 +471,19 @@
                         android:textColor="#d1fae5" />
                 </LinearLayout>
 
+                <!-- Micro-Meta Shift, Season Transition & Nemesis Core Completer Button -->
+                <Button
+                    android:id="@+id/btn_dialog_adapt_complete_core"
+                    android:layout_width="match_parent"
+                    android:layout_height="36dp"
+                    android:layout_marginBottom="4dp"
+                    android:paddingHorizontal="8dp"
+                    android:text="🧩 Adapt / Complete Core (Shift &amp; Nemesis)"
+                    android:textSize="10.5sp"
+                    android:textStyle="bold"
+                    android:backgroundTint="#7c3aed"
+                    android:textColor="#ffffff" />
+
                 <!-- Top-200 Role Upgrade Recommendations Button (5 Per Role) -->
                 <Button
                     android:id="@+id/btn_dialog_suggest_upgrades"

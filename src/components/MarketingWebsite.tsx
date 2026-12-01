@@ -1479,7 +1479,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                       backgroundColor: `rgba(${mkAccent2Rgb}, 0.12)`
                     }}
                   >
-                    v10.11 • Latest Release
+                    v10.20 • Latest Release
                   </span>
                 </div>
                 <p className="text-[11px] hidden sm:block" style={{ color: activeTheme.textSecondaryHex }}>
@@ -1724,7 +1724,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                         Download Android APK
                       </div>
                       <div className="text-[11px] font-medium text-slate-300">
-                        Instant 1-Click Direct Release (v10.11)
+                        Instant 1-Click Direct Release (v10.20)
                       </div>
                     </div>
                   </div>
@@ -2424,7 +2424,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                   style={{ backgroundColor: 'var(--mk-accent)', color: 'var(--mk-cta-text)' }}
                 >
                   <span>📱</span>
-                  <span>Download APK (v10.11)</span>
+                  <span>Download APK (v10.20)</span>
                 </a>
                 <button
                   type="button"
@@ -2856,6 +2856,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                     <li>🧭 <strong>Next-Set Playbook Cue &amp; Custom Note Synced</strong> onto Pre-Battle Common Leads</li>
                     <li>☁️ <strong>50 Rolling + 10 Starred Cloud DVR Replays (2 GB R2)</strong> + <strong>50 Local DVR (+10 ⭐)</strong> + <strong>🎬 9:16 Highlight Clip Studio</strong></li>
                     <li>🏆 <strong>All Limited, Mega &amp; Show 6 Specialty Cups</strong> + <strong>5 Curated Playstyle Slots / Arch (15 teams: Best + Beatdown + Pace + Bulk + 🌶️ Spice) + Alt Movesets</strong></li>
+                    <li>🔥 <strong>24h/72h Micro-Meta Radar, 🌱 Season Transition Triage, 😈 Nemesis Adapter, 🧩 Top-10 Core Completer &amp; 📦 Archived Teams</strong></li>
                     <li>🏅 <strong>Includes Permanent Supporter Alumni Status</strong> &amp; P2 Priority Queue</li>
                   </ul>
                 </div>
@@ -2912,7 +2913,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                     <li>☁️ <strong>150 Rolling (365d) + 25 Starred Cloud Replays (4 GB R2)</strong></li>
                     <li>📱 <strong>25–200 Local DVR Slider + 25 ⭐ Local Pins</strong></li>
                     <li>🎓 <strong>5-Battle Set Coach Audits &amp; /watch/set Highlight Reels</strong></li>
-                    <li>🔗 <strong>14-Day ?reviewToken= External Coach Review Links</strong> + All Pro Playbooks &amp; What-If</li>
+                    <li>🔗 <strong>14-Day ?reviewToken= External Coach Review Links</strong> + All Pro Micro-Meta Radar, Core Completer, Playbooks &amp; What-If</li>
                     <li>🏅 <strong>Permanent Supporter Alumni Status + P1 Direct Telegram Queue</strong></li>
                   </ul>
                 </div>

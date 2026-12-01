@@ -1379,6 +1379,9 @@ export interface TeamPreset {
   altMovesetSlots?: AntiMetaAltMovesetInfo[];
   synergySummary?: string;
   customCoachingAdvice?: string;
+  isArchived?: boolean;
+  archivedSeasonId?: string;
+  forkedFromPresetId?: string;
   metaPoolMetrics?: Record<string, MetaPoolBrSnapshot>;
   metricsUpdatedAt?: number;
   updatedAt?: number;

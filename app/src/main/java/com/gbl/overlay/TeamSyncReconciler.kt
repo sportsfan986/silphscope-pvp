@@ -181,11 +181,13 @@ internal object TeamSyncReconciler {
             .trim()
             .replace(Regex("\\s+"), " ")
             .take(500)
-        return if (customNote.isNotEmpty()) {
+        val archSuffix: String = if (team.isArchived == true) "|arch=1" else ""
+        val baseWithNote: String = if (customNote.isNotEmpty()) {
             "$mode|$name|$league|$assigned|$archetype|$slots|$customNote"
         } else {
             "$mode|$name|$league|$assigned|$archetype|$slots"
         }
+        return if (archSuffix.isNotEmpty()) "$baseWithNote$archSuffix" else baseWithNote
     }
 
     internal fun computeLineupCpCap(rawLeague: String?): Int {
@@ -351,6 +353,9 @@ internal object TeamSyncReconciler {
             tempoBadge = preferred.tempoBadge ?: other.tempoBadge,
             useRaidHundoMegaIv = preferred.useRaidHundoMegaIv ?: other.useRaidHundoMegaIv,
             leadPlaybook = if (!preferred.leadPlaybook.isNullOrEmpty()) preferred.leadPlaybook else other.leadPlaybook,
+            isArchived = preferred.isArchived ?: other.isArchived,
+            archivedSeasonId = preferred.archivedSeasonId ?: other.archivedSeasonId,
+            forkedFromPresetId = preferred.forkedFromPresetId ?: other.forkedFromPresetId,
             leadAggBr = if (preferred.leadAggBr > 0) preferred.leadAggBr else other.leadAggBr,
             machineAggBr = if (preferred.machineAggBr > 0) preferred.machineAggBr else other.machineAggBr,
             safeSwapBr = if (preferred.safeSwapBr > 0) preferred.safeSwapBr else other.safeSwapBr,

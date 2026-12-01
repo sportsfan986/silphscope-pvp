@@ -2836,6 +2836,9 @@
                     <button class="menu-btn menu-btn-win" onclick="stopOverlayAndGoToBattleLog()" title="Stop overlay and open Battle Log">
                         📊 Battle Log
                     </button>
+                    <button id="btn-auto-unarchive-team" class="menu-btn menu-btn-lead-neu hidden" onclick="unarchiveLastUsedTeamFromHud()" title="Move this archived team back to Active Teams">
+                        📤 Unarchive
+                    </button>
                     <button class="menu-btn menu-btn-lead-neu" onclick="flipAutoLoggedResult()" title="Flip logged result between WIN and LOSS">
                         🔄 Flip W/L
                     </button>
@@ -5307,6 +5310,20 @@
             }
         }
 
+        function unarchiveLastUsedTeamFromHud() {
+            const ab = battleData && battleData.autoLoggedBanner;
+            const pid = ab && ab.archivedTeamUsedId ? String(ab.archivedTeamUsedId) : "";
+            if (!pid) return;
+            if (battleData.autoLoggedBanner) {
+                battleData.autoLoggedBanner.archivedTeamUsedId = null;
+                battleData.autoLoggedBanner.archivedTeamUsedName = null;
+            }
+            render();
+            if (window.AndroidOverlay && window.AndroidOverlay.unarchivePresetFromHud) {
+                window.AndroidOverlay.unarchivePresetFromHud(pid);
+            }
+        }
+
         function ignoreAutoLoggedTelemetry() {
             const bId = (battleData.autoLoggedBanner && battleData.autoLoggedBanner.battleId) ? battleData.autoLoggedBanner.battleId : "";
             if (battleData.autoLoggedBanner) {
@@ -5877,6 +5894,17 @@
                     autoBannerEl.classList.remove("hidden");
                     const stEl = document.getElementById("auto-logged-status-text");
                     const ignBtn = document.getElementById("btn-auto-ignore-ai");
+                    const unarchBtn = document.getElementById("btn-auto-unarchive-team");
+                    if (unarchBtn) {
+                        if (ab.archivedTeamUsedId) {
+                            unarchBtn.dataset.presetId = ab.archivedTeamUsedId;
+                            unarchBtn.title = `Move "${ab.archivedTeamUsedName || 'Archived Team'}" back to Active Teams`;
+                            unarchBtn.classList.remove("hidden");
+                        } else {
+                            unarchBtn.dataset.presetId = "";
+                            unarchBtn.classList.add("hidden");
+                        }
+                    }
                     const isWinAb = ab.result === "WIN";
                     const prefixAb = ab.isAutoDetected ? "⚡ Auto" : "✓ Logged";
                     const colorAb = isWinAb ? "#4ade80" : "#f87171";
@@ -6652,6 +6680,9 @@
                                     const shareTag = isFreeRef ? String(r.shareLabel || "").trim() : "";
                                     const rowCls = (!isFreeRef && r.isTroubleLead) ? "pb-lead-row is-trouble" : "pb-lead-row";
                                     const spDisp = formatCompactLeadSp(r.species || "");
+                                    const surgeTagHtml = (!isFreeRef && r.surgeTag)
+                                        ? `<span class="pb-meta-tag" style="color:#fb923c;border-color:rgba(251,146,60,0.45);background:rgba(124,45,18,0.4);font-weight:900;">${escapeHtml(r.surgeTag)}</span>`
+                                        : "";
                                     const cadStr = String(r.fastCadenceLabel || "").trim();
                                     const subLeftHtml = (cadStr ? `<span class="pb-cadence">${escapeHtml(cadStr)}</span> · ` : "") + escapeHtml(r.moveCountLabel || "");
                                     const tl = r.timeline0s || null;
@@ -6681,9 +6712,9 @@
                                         const oppRail = `${tl.oppFastAbbr || "Opp"} ${tl.oppFastTurns || 2}t`;
                                         const myRail = `${tl.myFastAbbr || pbData.activeLeadFastAbbr || "My"} ${tl.myFastTurns || pbData.activeLeadFastTurns || 2}t`;
                                         const svgHtml = renderPreBattleLeadTimelineSvg(tl, pbHudDmgMode, false, sharedMaxTurn);
-                                        return `<div class="${rowCls}" title="${escapeHtml(spDisp)}: ${escapeHtml(actStr)} [${escapeHtml(shStr)}] (${escapeHtml(cadStr ? cadStr + " · " : "")}${escapeHtml(r.moveCountLabel || "")})"><div class="pb-lead-top"><div class="pb-lead-left"><span class="pb-verdict-badge ${vCls}">${escapeHtml(vText)}</span><span class="pb-species">${escapeHtml(spDisp)}</span>${cmpPillHtml}${recTag ? `<span class="pb-meta-tag">${escapeHtml(recTag)}</span>` : ""}</div><div style="display:flex;align-items:center;gap:2.5px;flex-shrink:0;"><span class="pb-act-badge ${actCls}">${escapeHtml(actStr)} [${escapeHtml(shStr)}]</span>${koPillHtml}</div></div><div class="pb-tl-body"><div class="pb-tl-rails"><span class="pb-tl-rail-opp">${escapeHtml(oppRail)}</span><span class="pb-tl-rail-my">${escapeHtml(myRail)}</span></div><div class="pb-tl-svg-wrap">${svgHtml}</div></div></div>`;
+                                        return `<div class="${rowCls}" title="${escapeHtml(spDisp)}: ${escapeHtml(actStr)} [${escapeHtml(shStr)}] (${escapeHtml(cadStr ? cadStr + " · " : "")}${escapeHtml(r.moveCountLabel || "")})"><div class="pb-lead-top"><div class="pb-lead-left"><span class="pb-verdict-badge ${vCls}">${escapeHtml(vText)}</span><span class="pb-species">${escapeHtml(spDisp)}</span>${surgeTagHtml}${cmpPillHtml}${recTag ? `<span class="pb-meta-tag">${escapeHtml(recTag)}</span>` : ""}</div><div style="display:flex;align-items:center;gap:2.5px;flex-shrink:0;"><span class="pb-act-badge ${actCls}">${escapeHtml(actStr)} [${escapeHtml(shStr)}]</span>${koPillHtml}</div></div><div class="pb-tl-body"><div class="pb-tl-rails"><span class="pb-tl-rail-opp">${escapeHtml(oppRail)}</span><span class="pb-tl-rail-my">${escapeHtml(myRail)}</span></div><div class="pb-tl-svg-wrap">${svgHtml}</div></div></div>`;
                                     }
-                                    return `<div class="${rowCls}" title="${escapeHtml(spDisp)}: ${escapeHtml(actStr)} [${escapeHtml(shStr)}] (${escapeHtml(cadStr ? cadStr + " · " : "")}${escapeHtml(r.moveCountLabel || "")})"><div class="pb-lead-top"><div class="pb-lead-left"><span class="pb-verdict-badge ${vCls}">${escapeHtml(vText)}</span><span class="pb-species">${escapeHtml(spDisp)}</span>${recTag ? `<span class="pb-meta-tag">${escapeHtml(recTag)}</span>` : ""}</div><span class="pb-act-badge ${actCls}">${escapeHtml(actStr)} [${escapeHtml(shStr)}]</span></div><div class="pb-lead-sub"><span class="pb-move-cnt">${subLeftHtml}</span></div></div>`;
+                                    return `<div class="${rowCls}" title="${escapeHtml(spDisp)}: ${escapeHtml(actStr)} [${escapeHtml(shStr)}] (${escapeHtml(cadStr ? cadStr + " · " : "")}${escapeHtml(r.moveCountLabel || "")})"><div class="pb-lead-top"><div class="pb-lead-left"><span class="pb-verdict-badge ${vCls}">${escapeHtml(vText)}</span><span class="pb-species">${escapeHtml(spDisp)}</span>${surgeTagHtml}${recTag ? `<span class="pb-meta-tag">${escapeHtml(recTag)}</span>` : ""}</div><span class="pb-act-badge ${actCls}">${escapeHtml(actStr)} [${escapeHtml(shStr)}]</span></div><div class="pb-lead-sub"><span class="pb-move-cnt">${subLeftHtml}</span></div></div>`;
                                 }).join("");
                                 const footerHintHtml = isFreeRef
                                     ? `<div style="font-size:6.3px;font-weight:700;color:#94a3b8;padding-top:1px;">🔓 Full 0S Visual Timeline, CMP Winner &amp; STAY/SWAP unlock in $2 Supporter</div>`

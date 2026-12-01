@@ -2754,6 +2754,21 @@ function computeGblSeasonId(timestampMs = Date.now()) {
   return `${y}_S0`;
 }
 
+function computeGblSeasonStartMs(seasonId = '', fallbackNowMs = Date.now()) {
+  const cleanId = String(seasonId || computeGblSeasonId(fallbackNowMs)).trim();
+  const m = cleanId.match(/^(\d{4})_S([0-4])$/i);
+  if (!m) {
+    return computeGblSeasonStartMs(computeGblSeasonId(fallbackNowMs), fallbackNowMs);
+  }
+  const y = Number(m[1]);
+  const s = Number(m[2]);
+  if (s === 1) return Date.UTC(y - 1, 11, 1, 21, 0, 0, 0); // Dec 1 21:00 UTC (1 PM PST)
+  if (s === 2) return Date.UTC(y, 2, 1, 21, 0, 0, 0);      // Mar 1 21:00 UTC (1 PM PST)
+  if (s === 3) return Date.UTC(y, 5, 1, 20, 0, 0, 0);      // Jun 1 20:00 UTC (1 PM PDT)
+  if (s === 4) return Date.UTC(y, 8, 1, 20, 0, 0, 0);      // Sep 1 20:00 UTC (1 PM PDT)
+  return Date.UTC(y - 1, 8, 1, 20, 0, 0, 0);
+}
+
 const FORBIDDEN_VAULT_SETTING_SUBSTRINGS = [
   'unlock_key',
   'github_token',
@@ -2990,9 +3005,48 @@ function sanitizeShareMapForD1(rawMap, maxEntries = 100) {
   return out;
 }
 
+function sanitizeExternalMetaSliceForD1(rawSlice, activeSeasonStartMs, cutoff16dMs) {
+  if (!rawSlice || typeof rawSlice !== 'object' || Array.isArray(rawSlice)) return null;
+  const dayKey = String(rawSlice.dayKey || '').trim().slice(0, 16);
+  const sliceStartMs = Math.max(0, Math.trunc(Number(rawSlice.sliceStartMs) || 0));
+  const sliceEndMs = Math.max(sliceStartMs, Math.trunc(Number(rawSlice.sliceEndMs) || 0));
+  const sliceSeasonStartMs = Math.max(0, Math.trunc(Number(rawSlice.seasonStartMs) || 0));
+  const sampleSize = Math.min(100000, Math.max(0, Math.trunc(Number(rawSlice.sampleSize) || 0)));
+  if (!dayKey || sampleSize <= 0) return null;
+  if (activeSeasonStartMs > 0 && sliceEndMs > 0 && sliceEndMs <= activeSeasonStartMs) return null;
+  if (activeSeasonStartMs > 0 && sliceSeasonStartMs > 0 && sliceSeasonStartMs < activeSeasonStartMs - 86400_000) return null;
+  if (cutoff16dMs > 0 && sliceEndMs > 0 && sliceEndMs < cutoff16dMs) return null;
+  const corePairs = Array.isArray(rawSlice.corePairs)
+    ? rawSlice.corePairs
+        .slice(0, 12)
+        .map((c) => ({
+          a: String(c?.a || '').trim().slice(0, 64),
+          b: String(c?.b || '').trim().slice(0, 64),
+          share: Number(Math.min(1, Math.max(0, Number(c?.share) || 0)).toFixed(4)),
+        }))
+        .filter((c) => c.a && c.b && c.share > 0)
+    : [];
+  const fieldShares = sanitizeShareMapForD1(rawSlice.fieldShares, 35);
+  if (Object.keys(fieldShares).length === 0) return null;
+  return {
+    dayKey,
+    sliceStartMs,
+    sliceEndMs,
+    seasonStartMs: sliceSeasonStartMs || activeSeasonStartMs,
+    sampleSize,
+    leadShares: sanitizeShareMapForD1(rawSlice.leadShares, 20),
+    backShares: sanitizeShareMapForD1(rawSlice.backShares, 20),
+    fieldShares,
+    corePairs,
+  };
+}
+
 function sanitizeExternalMetaSnapshotsForD1(raw) {
   const out = {};
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  const nowMs = Date.now();
+  const activeSeasonStartMs = computeGblSeasonStartMs(computeGblSeasonId(nowMs), nowMs);
+  const cutoff16dMs = nowMs - 16 * 86400_000;
   const entries = Object.entries(raw).slice(0, 60);
   const cleaned = [];
   for (const [rawKey, rawSnap] of entries) {
@@ -3040,6 +3094,13 @@ function sanitizeExternalMetaSnapshotsForD1(raw) {
           }))
           .filter((p) => p.lead && p.back && p.share > 0)
       : [];
+    const snapSeasonStartMs = Math.max(0, Math.trunc(Number(rawSnap.seasonStartMs) || 0));
+    const rawDaily = Array.isArray(rawSnap.dailyHistory) ? rawSnap.dailyHistory : [];
+    const dailyHistory = rawDaily
+      .map((sl) => sanitizeExternalMetaSliceForD1(sl, activeSeasonStartMs, cutoff16dMs))
+      .filter(Boolean)
+      .sort((a, b) => (b.sliceEndMs || 0) - (a.sliceEndMs || 0) || b.dayKey.localeCompare(a.dayKey))
+      .slice(0, 14);
     cleaned.push([
       key,
       {
@@ -3050,19 +3111,50 @@ function sanitizeExternalMetaSnapshotsForD1(raw) {
         maxElo,
         capturedAtMs,
         newestBattleMs: Math.max(0, Math.trunc(Number(rawSnap.newestBattleMs) || 0)),
+        seasonStartMs: snapSeasonStartMs || activeSeasonStartMs,
         sampleSizeEstimate: Math.min(100000, Math.max(0, Math.trunc(Number(rawSnap.sampleSizeEstimate) || 0))),
         leadShares: sanitizeShareMapForD1(rawSnap.leadShares, 100),
         backShares: sanitizeShareMapForD1(rawSnap.backShares, 100),
         fieldShares: sanitizeShareMapForD1(rawSnap.fieldShares, 100),
         corePairs,
         leadBackPairs,
+        dailyHistory,
         sourceMethod: String(rawSnap.sourceMethod || 'gobattlelog').trim().slice(0, 64),
         deleted: false,
       },
     ]);
   }
   cleaned.sort((a, b) => (b[1].capturedAtMs || 0) - (a[1].capturedAtMs || 0));
+  const SOFT_SLICE_TRIM_BYTES = 240 * 1024;
   const MAX_BYTES = 256 * 1024;
+  const measureCleanedBytes = () => {
+    let total = 2;
+    for (const [k, snap] of cleaned) {
+      total += JSON.stringify(k).length + JSON.stringify(snap).length + 4;
+    }
+    return total;
+  };
+  // Pass 1: Iteratively prune the oldest dailyHistory slice across buckets before ever dropping an active base snapshot
+  let guard = 0;
+  while (measureCleanedBytes() > SOFT_SLICE_TRIM_BYTES && guard < 800) {
+    guard++;
+    let victimIdx = -1;
+    let oldestEndMs = Infinity;
+    for (let i = 0; i < cleaned.length; i++) {
+      const dh = cleaned[i][1].dailyHistory;
+      if (Array.isArray(dh) && dh.length > 0) {
+        const tail = dh[dh.length - 1];
+        const endMs = Number(tail?.sliceEndMs || tail?.sliceStartMs || 0);
+        if (endMs <= oldestEndMs) {
+          oldestEndMs = endMs;
+          victimIdx = i;
+        }
+      }
+    }
+    if (victimIdx < 0) break;
+    cleaned[victimIdx][1].dailyHistory.pop();
+  }
+  // Pass 2: Strict MAX_BYTES enforcement
   let runningBytes = 2;
   for (const [k, snap] of cleaned) {
     const entryBytes = JSON.stringify(k).length + JSON.stringify(snap).length + 4;
@@ -3270,6 +3362,26 @@ async function buildCrowdEloMetaSummaryFromD1(
   let fieldSum = 0;
   let effectiveSampleSize = 0;
 
+  const nowMs = Date.now();
+  const seasonStartMs = computeGblSeasonStartMs(normSeason, nowMs);
+  const createWindowAcc = (hours) => ({
+    cutoffMs: Math.max(seasonStartMs, nowMs - hours * 3600_000),
+    totalRows: 0,
+    effectiveSampleSize: 0,
+    leadWeights: new Map(),
+    backWeights: new Map(),
+    fieldWeights: new Map(),
+    coreWeights: new Map(),
+    leadSum: 0,
+    backSum: 0,
+    fieldSum: 0,
+    coreSum: 0,
+  });
+  const win24h = createWindowAcc(24);
+  const win72h = createWindowAcc(72);
+  const win14d = createWindowAcc(14 * 24);
+  const windowAccs = [win24h, win72h, win14d];
+
   for (const row of rows) {
     const rElo = sanitizeUserEloValue(row.user_elo);
     let wRow = 1.0;
@@ -3284,6 +3396,7 @@ async function buildCrowdEloMetaSummaryFromD1(
     effectiveSampleSize += wRow;
     if (row.screen_name) trainers.add(String(row.screen_name).toLowerCase());
 
+    const rowTsMs = Number(row.timestamp_ms) || 0;
     const leadSp = cleanPokemonSpeciesName(row.opp_lead);
     const back1Sp = cleanPokemonSpeciesName(row.opp_back1);
     const back2Sp = cleanPokemonSpeciesName(row.opp_back2);
@@ -3300,6 +3413,40 @@ async function buildCrowdEloMetaSummaryFromD1(
       backSum += wRow;
       fieldWeights.set(bSp, (fieldWeights.get(bSp) || 0) + wRow);
       fieldSum += wRow;
+    }
+
+    if (rowTsMs >= seasonStartMs) {
+      const presentSp = [];
+      for (const sp of [leadSp, back1Sp, back2Sp]) {
+        if (sp && !presentSp.includes(sp)) presentSp.push(sp);
+      }
+      for (const acc of windowAccs) {
+        if (rowTsMs < acc.cutoffMs) continue;
+        acc.totalRows += 1;
+        acc.effectiveSampleSize += wRow;
+        if (leadSp) {
+          acc.leadWeights.set(leadSp, (acc.leadWeights.get(leadSp) || 0) + wRow);
+          acc.leadSum += wRow;
+          acc.fieldWeights.set(leadSp, (acc.fieldWeights.get(leadSp) || 0) + wRow);
+          acc.fieldSum += wRow;
+        }
+        for (const bSp of [back1Sp, back2Sp]) {
+          if (!bSp) continue;
+          acc.backWeights.set(bSp, (acc.backWeights.get(bSp) || 0) + wRow);
+          acc.backSum += wRow;
+          acc.fieldWeights.set(bSp, (acc.fieldWeights.get(bSp) || 0) + wRow);
+          acc.fieldSum += wRow;
+        }
+        for (let i = 0; i < presentSp.length; i++) {
+          for (let j = i + 1; j < presentSp.length; j++) {
+            const pA = presentSp[i];
+            const pB = presentSp[j];
+            const pk = pA.localeCompare(pB) <= 0 ? `${pA}||${pB}` : `${pB}||${pA}`;
+            acc.coreWeights.set(pk, (acc.coreWeights.get(pk) || 0) + wRow);
+            acc.coreSum += wRow;
+          }
+        }
+      }
     }
 
     if (row.opp_moves_json && typeof row.opp_moves_json === 'string') {
@@ -3374,11 +3521,30 @@ async function buildCrowdEloMetaSummaryFromD1(
     };
   }
 
+  const serializeWindowAcc = (acc) => ({
+    cutoffMs: acc.cutoffMs,
+    totalRows: acc.totalRows,
+    effectiveSampleSize: Number(acc.effectiveSampleSize.toFixed(2)),
+    leadShares: normalizeShareMap(acc.leadWeights, acc.leadSum, 60),
+    backShares: normalizeShareMap(acc.backWeights, acc.backSum, 60),
+    fieldShares: normalizeShareMap(acc.fieldWeights, acc.fieldSum, 60),
+    corePairs: acc.coreSum > 0
+      ? Array.from(acc.coreWeights.entries())
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 25)
+          .map(([k, v]) => {
+            const [a, b] = k.split('||');
+            return { a, b, share: Number((v / acc.coreSum).toFixed(5)) };
+          })
+      : [],
+  });
+
   return {
     ok: true,
     generatedAt: new Date().toISOString(),
     league: normLeague,
     seasonId: normSeason,
+    seasonStartMs,
     combatMode: normMode,
     eloBucket,
     totalRows: rows.length,
@@ -3388,6 +3554,11 @@ async function buildCrowdEloMetaSummaryFromD1(
     leadShares: normalizeShareMap(leadWeights, leadSum, 120),
     backShares: normalizeShareMap(backWeights, backSum, 120),
     fieldShares: normalizeShareMap(fieldWeights, fieldSum, 120),
+    windows: {
+      w24h: serializeWindowAcc(win24h),
+      w72h: serializeWindowAcc(win72h),
+      w14d: serializeWindowAcc(win14d),
+    },
     speciesMoves: speciesMovesOut,
   };
 }
@@ -4074,9 +4245,11 @@ function computeCanonicalTeamContentSigD1(rawTeam, fallbackLeague = 'GREAT LEAGU
     .trim()
     .replace(/\s+/g, ' ')
     .slice(0, 500);
-  return customNote
+  const archSuffix = rawTeam?.isArchived ? '|arch=1' : '';
+  const baseWithNote = customNote
     ? `${mode}|${name}|${league}|${assigned}|${archetype}|${slots}|${customNote}`
     : `${mode}|${name}|${league}|${assigned}|${archetype}|${slots}`;
+  return archSuffix ? `${baseWithNote}${archSuffix}` : baseWithNote;
 }
 
 function computeVaultTeamsDigestFromListD1(activeTeams) {
@@ -15568,7 +15741,7 @@ async function computeHmacSha256Hex(secret, payload) {
 }
 
 function renderDownloadLandingPage(origin, releaseInfo, apkDownloadUrl) {
-  const ver = escapeHtml(releaseInfo.versionName || 'v10.11');
+  const ver = escapeHtml(releaseInfo.versionName || 'v10.20');
   const size = escapeHtml(releaseInfo.assetSizeMb || '');
   const directHref = escapeHtml(apkDownloadUrl || '?direct=1');
   const dlWatermarkMap = buildWorkerWatermarkSvgMap();
@@ -16323,7 +16496,7 @@ self.addEventListener('fetch', (e) => {
           : 'https://api.github.com/repos/sportsfan986/silphscope-pvp/releases/latest';
         const ghHeaders = {
           Accept: 'application/vnd.github+json',
-          'User-Agent': 'SilphScope-PvP-Version-Check/10.11',
+          'User-Agent': 'SilphScope-PvP-Version-Check/10.20',
         };
         if (env.GITHUB_PUBLIC_READ_TOKEN) {
           ghHeaders.Authorization = `Bearer ${env.GITHUB_PUBLIC_READ_TOKEN}`;
@@ -16594,8 +16767,8 @@ self.addEventListener('fetch', (e) => {
         ? `https://github.com/sportsfan986/silphscope-pvp/releases/download/${encodeURIComponent(pinnedTag)}/silphscope-pvp-${encodeURIComponent(pinnedTag)}.apk`
         : 'https://github.com/sportsfan986/silphscope-pvp/releases/latest';
       const releaseInfo = {
-        versionName: 'v10.11',
-        releaseTitle: 'SilphScope PvP v10.11',
+        versionName: 'v10.20',
+        releaseTitle: 'SilphScope PvP v10.20',
         publishedAt: '',
         assetSizeMb: '',
       };
