@@ -216,6 +216,23 @@ import { IvTripletInput } from './components/IvTripletInput';
 import { MoveAutocompleteInput } from './components/MoveAutocompleteInput';
 import { TeamSyncConflictModal } from './components/TeamSyncConflictModal';
 import {
+  buildTeamCardSummary,
+  buildTeamShareUrl,
+  decodeCompactTeamImportString,
+  encodeCompactTeamImportString,
+  formatShadowShortName
+} from './data/creatorCardsAnalytics';
+import {
+  buildTeamCardFilename,
+  renderTeamCardVariantAToPngBlob
+} from './data/creatorCardsPngExport';
+import {
+  copyPngBlobToClipboard,
+  downloadPngBlob,
+  sharePngBlob
+} from './data/eloChartPngExport';
+import { computeEloTiltAnalyticsReport } from './data/eloTiltAnalytics';
+import {
   applyTeamSyncConflictResolutions,
   computeTeamOrderDigest,
   computeVaultTeamsDigest,
@@ -298,11 +315,12 @@ export default function App() {
       const path = window.location.pathname.toLowerCase();
       const params = new URLSearchParams(window.location.search);
       const view = (params.get('view') || '').toLowerCase();
+      const hasTeamParam = Boolean((params.get('team') || '').trim());
       const isCompanionView =
         view === 'app' || view === 'simulator' || view === 'teams' || view === 'presets' ||
         view === 'logs' || view === 'battle_log' || view === 'meta' || view === 'iv_lab' ||
         view === 'math' || view === 'math_validator' || view === 'help' || view === 'settings';
-      if (path.endsWith('/app') || isCompanionView) {
+      if (path.endsWith('/app') || isCompanionView || hasTeamParam) {
         return 'app';
       }
     } catch {}
@@ -327,7 +345,7 @@ export default function App() {
     try {
       const params = new URLSearchParams(window.location.search);
       const view = (params.get('view') || '').toLowerCase();
-      if (view === 'teams' || view === 'presets') return 'presets';
+      if (view === 'teams' || view === 'presets' || Boolean((params.get('team') || '').trim())) return 'presets';
       if (view === 'meta') return 'meta';
       if (view === 'iv_lab') return 'iv_lab';
       if (view === 'math' || view === 'math_validator') return 'math_validator';
@@ -5732,6 +5750,207 @@ export default function App() {
     setTimeout(() => setStartBattleToast(null), 2400);
   };
 
+  // =========================================================================
+  // #8 Creator & Sharing Suite: 1-Tap Team Cards + ?team= Deep-Link Importer
+  // =========================================================================
+  const [teamCardModalPreset, setTeamCardModalPreset] = useState<TeamPreset | null>(null);
+  const [teamCardPreviewUrl, setTeamCardPreviewUrl] = useState<string | null>(null);
+  const [teamCardBlob, setTeamCardBlob] = useState<Blob | null>(null);
+  const [teamCardBusy, setTeamCardBusy] = useState<boolean>(false);
+  const [teamCardNotice, setTeamCardNotice] = useState<string | null>(null);
+
+  const [teamImportModalOpen, setTeamImportModalOpen] = useState<boolean>(false);
+  const [teamImportDraft, setTeamImportDraft] = useState<string>('');
+  const [teamImportNameDraft, setTeamImportNameDraft] = useState<string>('');
+  const [teamImportNotice, setTeamImportNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const rawTeamParam = (params.get('team') || '').trim();
+      if (rawTeamParam) {
+        setTeamImportDraft(rawTeamParam);
+        setTeamImportModalOpen(true);
+      }
+    } catch {}
+  }, []);
+
+  const decodedImportTeam = useMemo(
+    () => decodeCompactTeamImportString(teamImportDraft),
+    [teamImportDraft]
+  );
+
+  const teamCardSummary = useMemo(() => {
+    if (!teamCardModalPreset) return null;
+    const eloReport = computeEloTiltAnalyticsReport({
+      entries: battleLogs,
+      presets,
+      currentUserElo,
+      membershipTier: webMembershipTier,
+      combatMode: appCombatMode,
+      isCurrentSeasonScope: true,
+      showEstimatedTicks: false,
+      showPreR20BackProjection: false
+    });
+    return buildTeamCardSummary(teamCardModalPreset, battleLogs, eloReport);
+  }, [teamCardModalPreset, battleLogs, presets, currentUserElo, webMembershipTier, appCombatMode]);
+
+  useEffect(() => {
+    if (!teamCardModalPreset || !teamCardSummary) return;
+    let cancelled = false;
+    setTeamCardBusy(true);
+    setTeamCardNotice(null);
+    renderTeamCardVariantAToPngBlob(teamCardSummary, activeTheme)
+      .then((blob) => {
+        if (cancelled) return;
+        const nextUrl = URL.createObjectURL(blob);
+        setTeamCardBlob(blob);
+        setTeamCardPreviewUrl((prev) => {
+          if (prev) URL.revokeObjectURL(prev);
+          return nextUrl;
+        });
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setTeamCardNotice(`❌ Team Card render failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setTeamCardBusy(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [teamCardModalPreset, teamCardSummary, activeTheme]);
+
+  useEffect(() => {
+    return () => {
+      if (teamCardPreviewUrl) URL.revokeObjectURL(teamCardPreviewUrl);
+    };
+  }, [teamCardPreviewUrl]);
+
+  const handleTeamCardAction = async (action: 'download' | 'copy' | 'share' | 'copy_link') => {
+    if (!teamCardModalPreset || !teamCardSummary) return;
+    if (action === 'copy_link') {
+      const shareUrl = buildTeamShareUrl(teamCardModalPreset);
+      try {
+        await navigator.clipboard.writeText(shareUrl);
+        setTeamCardNotice(`🔗 Copied ?team= deep link! Anyone can 1-tap import it.`);
+      } catch {
+        setTeamCardNotice(`🔗 Share Link: ${shareUrl}`);
+      }
+      return;
+    }
+    setTeamCardBusy(true);
+    try {
+      const blob = teamCardBlob || (await renderTeamCardVariantAToPngBlob(teamCardSummary, activeTheme));
+      const filename = buildTeamCardFilename(teamCardSummary.teamName);
+      if (action === 'download') {
+        downloadPngBlob(blob, filename);
+        setTeamCardNotice(`📥 Saved ${filename}`);
+      } else if (action === 'copy') {
+        const res = await copyPngBlobToClipboard(blob);
+        setTeamCardNotice(res.message);
+      } else {
+        const res = await sharePngBlob(
+          blob,
+          filename,
+          `SilphScope PvP — ${teamCardSummary.teamName}`,
+          `${teamCardSummary.leagueLabel} · ${teamCardSummary.wins}W-${teamCardSummary.losses}L (${teamCardSummary.teamShareUrl})`
+        );
+        setTeamCardNotice(res.message);
+      }
+    } catch (err) {
+      setTeamCardNotice(`❌ Export failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
+    } finally {
+      setTeamCardBusy(false);
+    }
+  };
+
+  const handleConfirmImportSharedTeam = () => {
+    if (!decodedImportTeam || decodedImportTeam.slots.length < 3) {
+      setTeamImportNotice('⚠️ Paste a valid SilphScope ?team= link or compact team string (e.g. gl|S_Feraligatr;...).');
+      return;
+    }
+    const targetLeague = normalizeLeagueName(decodedImportTeam.league || 'GREAT LEAGUE');
+    const rawMembers: TeamMember[] = decodedImportTeam.slots.slice(0, 3).map((slot, idx) => {
+      const speciesName = slot.isShadow && !/^shadow\s+/i.test(slot.name) ? `Shadow ${slot.name}` : slot.name;
+      const statsMatch = findPokemonByName(speciesName) || findPokemonByName(slot.name);
+      const canonicalName =
+        slot.isShadow && statsMatch && !/^shadow\s+/i.test(statsMatch.name)
+          ? `Shadow ${statsMatch.name}`
+          : statsMatch?.name || speciesName;
+      const rec = getRecommendedMovesForPokemon(
+        canonicalName,
+        targetLeague,
+        slot.ivs || undefined,
+        slot.isBestBuddy
+      );
+      return {
+        id: `p${idx + 1}`,
+        name: canonicalName,
+        cp:
+          slot.cp > 0
+            ? slot.cp
+            : rec?.cp || (targetLeague.includes('MASTER') ? 4000 : targetLeague.includes('ULTRA') ? 2500 : 1500),
+        fastMove: slot.fastMove || rec?.fastMove || '',
+        chargedMove1: slot.chargedMove1 || rec?.chargedMove1 || '',
+        chargedMove2: slot.chargedMove2 || rec?.chargedMove2 || '',
+        ivs: slot.ivs || rec?.defaultIvs || '0/15/15',
+        isBestBuddy: slot.isBestBuddy,
+        plusMoveLevel: slot.plusMoveLevel > 0 ? slot.plusMoveLevel : undefined
+      };
+    });
+    const rescaled = rawMembers.map((m, idx) => {
+      if (decodedImportTeam.slots[idx]?.cp && decodedImportTeam.slots[idx].cp > 0) return m;
+      return rescaleTeamMembersForLeague([m], targetLeague)[0] || m;
+    });
+    const importNow = Date.now();
+    const defaultTeamTitle =
+      teamImportNameDraft.trim() ||
+      rescaled.map((m) => m.name.replace(/^Shadow\s+/i, 'S_').split(' ')[0]).join(' / ');
+    const newId = `imported-team-${importNow}-${Math.random().toString(36).slice(2, 6)}`;
+    const basePreset: TeamPreset = {
+      id: newId,
+      name: defaultTeamTitle,
+      league: targetLeague,
+      pokemon: rescaled,
+      combatMode: 'gbl',
+      updatedAt: importNow
+    };
+    const evaluated = evaluateTeamPresetMetrics(
+      basePreset,
+      gblBattleLogs,
+      activeSeasonBounds.startMs,
+      activeSeasonBounds.endMs,
+      true
+    );
+    const nextGblIds = [evaluated.id, ...gblPresets.map((p) => p.id)];
+    latestGblOrderIdsRef.current = nextGblIds;
+    setGblPresets((prev) => [evaluated, ...prev]);
+    markLocalTeamOrderChangedWeb('gbl', importNow);
+    scheduleD1TeamOrderPush('gbl', nextGblIds, importNow);
+    setGblSelectedPresetId(newId);
+    setAppCombatModeState('gbl');
+    setSiteView('app');
+    setActiveTab('presets');
+    try {
+      localStorage.setItem('gbl_app_combat_mode', 'gbl');
+      const cleanUrl = new URL(window.location.href);
+      if (cleanUrl.searchParams.has('team')) {
+        cleanUrl.searchParams.delete('team');
+        cleanUrl.searchParams.set('view', 'teams');
+        window.history.replaceState({}, '', `${cleanUrl.pathname}?${cleanUrl.searchParams.toString()}`);
+      }
+    } catch {}
+    setTeamImportModalOpen(false);
+    setTeamImportDraft('');
+    setTeamImportNameDraft('');
+    setTeamImportNotice(null);
+    setStartBattleToast(`📥 Imported shared team "${evaluated.name}" (${targetLeague})!`);
+    setTimeout(() => setStartBattleToast(null), 2800);
+  };
+
   // Anti-Meta Team Builder: Generate Best ABB + ABC + Duo Teams (Tier-Gated in v7.00, Multi-Cup in v7.43) & Select Option to Create + Open Edit Modal
   const handleGenerateAntiMetaTeams = (
     overrideLeagues?: LeagueType | LeagueType[],
@@ -8022,6 +8241,17 @@ export default function App() {
                   <span>{isSyncingPvPoke ? 'Syncing...' : 'Sync PvPoke'}</span>
                 </button>
                 <button
+                  type="button"
+                  onClick={() => {
+                    setTeamImportNotice(null);
+                    setTeamImportModalOpen(true);
+                  }}
+                  className="py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-teal-300 font-bold text-xs flex items-center gap-1.5 transition cursor-pointer"
+                  title="Import a shared SilphScope ?team= link or compact team string"
+                >
+                  <span>📥 Import Team</span>
+                </button>
+                <button
                   onClick={openCreatePresetModal}
                   className="py-2 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-bold text-xs flex items-center gap-1.5 shadow-lg shadow-emerald-600/25 transition shrink-0 cursor-pointer"
                 >
@@ -9929,6 +10159,17 @@ export default function App() {
                             ☯️ Swap 1⇄3
                           </button>
                         )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTeamCardNotice(null);
+                            setTeamCardModalPreset(preset);
+                          }}
+                          className="text-[11px] text-teal-200 hover:text-slate-950 font-bold px-2.5 py-1 rounded-lg bg-teal-500/20 hover:bg-teal-400 border border-teal-400/50 transition cursor-pointer"
+                          title="Export 16:10 Variant A Team Card PNG with Real Sprites, W-L, BMF/WAE/EQ & ?team= Deep Link (100% Free)"
+                        >
+                          🃏 Card
+                        </button>
                         <button
                           type="button"
                           onClick={() => openEditPresetModal(preset)}
@@ -13990,6 +14231,24 @@ export default function App() {
                                   </button>
                                   <button
                                     type="button"
+                                    onClick={() => {
+                                      if (webMembershipTier === 'free') {
+                                        setShowMembershipModal(true);
+                                        setMembershipStatusMsg('🎬 9:16 Highlight Clip Studio requires Lifetime Supporter ($2), Legend Pro, or VIP!');
+                                        return;
+                                      }
+                                      window.open(
+                                        `https://dvr.silphscopepvp.com/vault?user=${encodeURIComponent(webScreenName || 'Featured')}&clipBattleId=${encodeURIComponent(entry.id)}`,
+                                        '_blank'
+                                      );
+                                    }}
+                                    className="px-2.5 py-1.5 rounded-lg bg-purple-500/20 hover:bg-purple-500/35 border border-purple-400/50 text-purple-200 font-bold text-[11px] transition"
+                                    title="Open 720×1280 9:16 Highlight Clip Studio for Shorts/Reels/TikTok (Supporter+ / Pro / VIP)"
+                                  >
+                                    {webMembershipTier === 'free' ? '🔒 🎬 9:16 Clip' : '🎬 9:16 Clip'}
+                                  </button>
+                                  <button
+                                    type="button"
                                     onClick={() => handleFlagBattleLogIssue(entry)}
                                     className={`px-2.5 py-1.5 rounded-lg font-bold text-[11px] border transition ${
                                       entry.issueFlagged
@@ -16832,7 +17091,7 @@ export default function App() {
           color: activeTheme.textSecondaryHex
         }}
       >
-        SilphScope PvP v10.01 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
+        SilphScope PvP v10.10 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
       </footer>
         </>
       )}
@@ -17169,6 +17428,212 @@ export default function App() {
                     </div>
                   </div>
                 )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* #8 Shareable 16:10 Team Card Variant A Modal (Free for All Tiers) */}
+        {teamCardModalPreset && teamCardSummary && (
+          <div
+            className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
+            onClick={() => setTeamCardModalPreset(null)}
+          >
+            <div
+              className="rounded-2xl border max-w-3xl w-full max-h-[92vh] overflow-y-auto shadow-2xl p-4 sm:p-5 space-y-4 bg-slate-900 border-slate-700 text-slate-100"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+                <div>
+                  <h3 className="text-base font-black flex items-center gap-2 flex-wrap">
+                    <span>🃏 1-Tap Shareable Team Card (16:10)</span>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-500/20 text-emerald-300 border border-emerald-400/40">
+                      {teamCardSummary.leagueLabel} · {teamCardSummary.archetype}
+                    </span>
+                  </h3>
+                  <p className="text-[11px] text-slate-400">
+                    2× Retina PNG with real sprites, Shadow aura, Lv51 Best Buddy, BMF/WAE/EQ &amp; 1-tap ?team= import link.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setTeamCardModalPreset(null)}
+                  className="px-2.5 py-1 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-300 cursor-pointer"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div className="flex flex-col items-center justify-center rounded-xl border border-slate-800 bg-slate-950/90 p-3 min-h-[240px]">
+                {teamCardBusy && !teamCardPreviewUrl ? (
+                  <div className="text-xs font-bold text-slate-400 py-14">
+                    🎨 Rendering 2× Retina Team Card PNG...
+                  </div>
+                ) : teamCardPreviewUrl ? (
+                  <img
+                    src={teamCardPreviewUrl}
+                    alt={`${teamCardSummary.teamName} Team Card`}
+                    className="max-h-[55vh] w-auto rounded-xl shadow-2xl border border-slate-800"
+                    style={{ opacity: teamCardBusy ? 0.65 : 1 }}
+                  />
+                ) : (
+                  <div className="text-xs font-bold text-amber-300 py-10">
+                    Unable to render Team Card preview.
+                  </div>
+                )}
+              </div>
+
+              {teamCardNotice && (
+                <div className="rounded-xl border border-sky-400/40 bg-sky-500/10 px-3 py-2 text-xs font-semibold text-sky-200">
+                  {teamCardNotice}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-[11px] text-slate-400 font-mono truncate max-w-xs sm:max-w-sm">
+                  {teamCardSummary.teamShareUrl}
+                </div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => void handleTeamCardAction('copy_link')}
+                    className="px-3 py-1.5 rounded-lg border border-teal-400/50 bg-teal-500/15 hover:bg-teal-500/25 text-teal-200 text-xs font-extrabold cursor-pointer"
+                  >
+                    🔗 Copy Team Link
+                  </button>
+                  <button
+                    type="button"
+                    disabled={teamCardBusy}
+                    onClick={() => void handleTeamCardAction('share')}
+                    className="px-3 py-1.5 rounded-lg border border-sky-400/50 bg-sky-500/15 hover:bg-sky-500/25 text-sky-200 text-xs font-extrabold cursor-pointer disabled:opacity-50"
+                  >
+                    📤 Share
+                  </button>
+                  <button
+                    type="button"
+                    disabled={teamCardBusy}
+                    onClick={() => void handleTeamCardAction('copy')}
+                    className="px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-extrabold cursor-pointer disabled:opacity-50"
+                  >
+                    📋 Copy PNG
+                  </button>
+                  <button
+                    type="button"
+                    disabled={teamCardBusy}
+                    onClick={() => void handleTeamCardAction('download')}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black cursor-pointer disabled:opacity-50"
+                  >
+                    📥 Download PNG
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* #8 ?team= Deep-Link & Compact Team Import Modal */}
+        {teamImportModalOpen && (
+          <div
+            className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
+            onClick={() => setTeamImportModalOpen(false)}
+          >
+            <div
+              className="rounded-2xl border max-w-xl w-full shadow-2xl p-4 sm:p-5 space-y-4 bg-slate-900 border-slate-700 text-slate-100"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-3">
+                <div>
+                  <h3 className="text-base font-black">📥 Import Shared GBL Team</h3>
+                  <p className="text-[11px] text-slate-400">
+                    Paste any SilphScope <code className="text-teal-300">?team=</code> URL or compact team string to save it directly into your Teams roster.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setTeamImportModalOpen(false)}
+                  className="px-2.5 py-1 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-300 cursor-pointer"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div className="space-y-2.5 text-xs">
+                <div>
+                  <label className="font-bold text-slate-300 block mb-1">
+                    Shared Link or Compact Team String:
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={teamImportDraft}
+                    onChange={(e) => {
+                      setTeamImportDraft(e.target.value);
+                      setTeamImportNotice(null);
+                    }}
+                    placeholder="https://silphscopepvp.com/?team=gl|S_Feraligatr~Shadow Claw~Hydro Cannon/Ice Beam~0/15/13~1499;..."
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="font-bold text-slate-300 block mb-1">
+                    Custom Team Name (Optional):
+                  </label>
+                  <input
+                    type="text"
+                    value={teamImportNameDraft}
+                    onChange={(e) => setTeamImportNameDraft(e.target.value)}
+                    placeholder="Leave blank to auto-name from the 3 Pokémon"
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white"
+                  />
+                </div>
+
+                {decodedImportTeam && (
+                  <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-3 space-y-2">
+                    <div className="flex items-center justify-between text-[11px] font-extrabold text-emerald-300">
+                      <span>✓ Decoded {formatLeagueDisplayLabel(decodedImportTeam.league)} Trio</span>
+                      <span>{decodedImportTeam.slots.length} Pokémon</span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      {decodedImportTeam.slots.slice(0, 3).map((s, idx) => (
+                        <div key={`imp-${idx}`} className="rounded-lg bg-slate-950/90 border border-slate-800 p-2 text-[11px]">
+                          <div className="font-extrabold text-white">
+                            {formatShadowShortName(s.name, s.isShadow)}
+                            {s.isBestBuddy ? ' 🏅Lv51' : ''}
+                          </div>
+                          <div className="text-[10px] text-slate-400">
+                            {s.fastMove || 'Auto'} · {[s.chargedMove1, s.chargedMove2].filter(Boolean).join(' / ') || 'Auto'}
+                          </div>
+                          <div className="text-[10px] font-mono text-teal-300">
+                            {s.cp > 0 ? `CP ${s.cp}` : 'Auto CP'} {s.ivs ? `· ${s.ivs}` : ''}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {teamImportNotice && (
+                  <div className="rounded-xl border border-amber-400/50 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-200">
+                    {teamImportNotice}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setTeamImportModalOpen(false)}
+                  className="px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-300 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={!decodedImportTeam || decodedImportTeam.slots.length < 3}
+                  onClick={handleConfirmImportSharedTeam}
+                  className="px-4 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black cursor-pointer disabled:opacity-40"
+                >
+                  📥 1-Tap Import Into My Teams
+                </button>
               </div>
             </div>
           </div>

@@ -1,4 +1,11 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  buildGblWrappedSummary
+} from '../data/creatorCardsAnalytics';
+import {
+  buildGblWrappedFilename,
+  renderGblWrappedToPngBlob
+} from '../data/creatorCardsPngExport';
 import {
   type EloChartExportKind,
   buildEloExportFilename,
@@ -158,6 +165,11 @@ export const EloTiltDashboard: React.FC<EloTiltDashboardProps> = ({
   const leadSvgRef = useRef<SVGSVGElement | null>(null);
   const [exportBusy, setExportBusy] = useState<string | null>(null);
   const [exportNotice, setExportNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [wrappedModalOpen, setWrappedModalOpen] = useState<boolean>(false);
+  const [wrappedFormat, setWrappedFormat] = useState<'9:16' | '4:5'>('9:16');
+  const [wrappedPreviewUrl, setWrappedPreviewUrl] = useState<string | null>(null);
+  const [wrappedBlob, setWrappedBlob] = useState<Blob | null>(null);
+  const [wrappedBusy, setWrappedBusy] = useState<boolean>(false);
 
   const report = useMemo(
     () =>
@@ -485,6 +497,97 @@ export const EloTiltDashboard: React.FC<EloTiltDashboardProps> = ({
     }, 3600);
   };
 
+  const wrappedSummary = useMemo(
+    () =>
+      buildGblWrappedSummary(
+        filteredLogs,
+        allModeLogs,
+        presets,
+        report,
+        rankRampStatus,
+        exportScopeLabel,
+        currentSeasonName || 'GBL Season'
+      ),
+    [filteredLogs, allModeLogs, presets, report, rankRampStatus, exportScopeLabel, currentSeasonName]
+  );
+
+  useEffect(() => {
+    if (!wrappedModalOpen) return;
+    let cancelled = false;
+    setWrappedBusy(true);
+    renderGblWrappedToPngBlob(wrappedSummary, wrappedFormat, activeTheme)
+      .then((blob) => {
+        if (cancelled) return;
+        const nextUrl = URL.createObjectURL(blob);
+        setWrappedBlob(blob);
+        setWrappedPreviewUrl((prev) => {
+          if (prev) URL.revokeObjectURL(prev);
+          return nextUrl;
+        });
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          showTimedExportNotice(
+            false,
+            `❌ Wrapped render failed: ${err instanceof Error ? err.message : 'Unknown error'}`
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setWrappedBusy(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [wrappedModalOpen, wrappedFormat, wrappedSummary, activeTheme]);
+
+  useEffect(() => {
+    return () => {
+      if (wrappedPreviewUrl) URL.revokeObjectURL(wrappedPreviewUrl);
+    };
+  }, [wrappedPreviewUrl]);
+
+  const handleOpenGblWrapped = () => {
+    if (!visibility.canViewPastSeasons && isPastSeasonRequest) {
+      onOpenMembershipModal(
+        '🏆 Past-Season & All-Time GBL Wrapped cards require Lifetime Supporter ($2 one-time) or higher. Current Season Wrapped is 100% Free!'
+      );
+      return;
+    }
+    setWrappedModalOpen(true);
+  };
+
+  const handleWrappedAction = async (action: 'download' | 'copy' | 'share') => {
+    setWrappedBusy(true);
+    try {
+      const blob =
+        wrappedBlob || (await renderGblWrappedToPngBlob(wrappedSummary, wrappedFormat, activeTheme));
+      const filename = buildGblWrappedFilename(exportScopeLabel, wrappedFormat);
+      if (action === 'download') {
+        downloadPngBlob(blob, filename);
+        showTimedExportNotice(true, `📥 Saved ${filename}`);
+      } else if (action === 'copy') {
+        const res = await copyPngBlobToClipboard(blob);
+        showTimedExportNotice(res.ok, res.message);
+      } else {
+        const res = await sharePngBlob(
+          blob,
+          filename,
+          `SilphScope PvP — ${wrappedSummary.seasonTitle} GBL Wrapped (${wrappedFormat})`,
+          `${wrappedSummary.scopeLabel} · ${wrappedSummary.wins}W-${wrappedSummary.losses}L`
+        );
+        showTimedExportNotice(res.ok, res.message);
+      }
+    } catch (err) {
+      showTimedExportNotice(
+        false,
+        `❌ Wrapped export failed: ${err instanceof Error ? err.message : 'Unknown error'}`
+      );
+    } finally {
+      setWrappedBusy(false);
+    }
+  };
+
   if (filteredLogs.length === 0) {
     return (
       <div className="space-y-5">
@@ -753,7 +856,26 @@ export const EloTiltDashboard: React.FC<EloTiltDashboardProps> = ({
             {exportScopeLabel} · {exportWins}W–{exportLosses}L (2× Retina card)
           </span>
         </div>
-        {renderExportButtons('season_snapshot')}
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={handleOpenGblWrapped}
+            className="px-2.5 py-1 rounded-lg border text-[11px] font-extrabold transition cursor-pointer"
+            style={{
+              backgroundColor: isLight ? 'rgba(217,119,6,0.12)' : 'rgba(245,158,11,0.16)',
+              borderColor: warnHex,
+              color: warnHex
+            }}
+            title={
+              !visibility.canViewPastSeasons && isPastSeasonRequest
+                ? 'Past-Season & All-Time GBL Wrapped requires Lifetime Supporter ($2)'
+                : 'Generate 9:16 Story/Shorts or 4:5 Feed End-of-Season GBL Wrapped PNG (Free for Current Season)'
+            }
+          >
+            {!visibility.canViewPastSeasons && isPastSeasonRequest ? '🔒 🏆 GBL Wrapped' : '🏆 GBL Wrapped'}
+          </button>
+          {renderExportButtons('season_snapshot')}
+        </div>
       </div>
 
       {exportNotice && (
@@ -2415,6 +2537,126 @@ export const EloTiltDashboard: React.FC<EloTiltDashboardProps> = ({
           </div>
         )}
       </div>
+
+      {/* End-of-Season GBL Wrapped Dual-Format (9:16 <-> 4:5) Creator Modal */}
+      {wrappedModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
+          onClick={() => setWrappedModalOpen(false)}
+        >
+          <div
+            className="rounded-2xl border max-w-2xl w-full max-h-[92vh] overflow-y-auto shadow-2xl p-4 sm:p-5 space-y-4"
+            style={{ backgroundColor: surfaceBg, borderColor: borderCol, color: textPrimary }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3" style={{ borderColor: borderCol }}>
+              <div>
+                <h3 className="text-base font-black flex items-center gap-2">
+                  <span>🏆 End-of-Season GBL Wrapped</span>
+                  <span
+                    className="px-2 py-0.5 rounded-full text-[10px] font-extrabold"
+                    style={{ backgroundColor: subtlePillBg, color: positiveHex }}
+                  >
+                    {wrappedSummary.scopeLabel}
+                  </span>
+                </h3>
+                <p className="text-[11px]" style={{ color: textSecondary }}>
+                  2× Retina Creator Card with real sprites, ELO trajectory, Top Climber, MVP Safe-Swap &amp; Nemesis Lead.
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setWrappedFormat('9:16')}
+                  className="px-2.5 py-1 rounded-lg border text-[11px] font-extrabold cursor-pointer transition"
+                  style={{
+                    backgroundColor: wrappedFormat === '9:16' ? infoHex : innerBg,
+                    borderColor: wrappedFormat === '9:16' ? infoHex : borderCol,
+                    color: wrappedFormat === '9:16' ? '#04121F' : textPrimary
+                  }}
+                >
+                  📱 9:16 Story / Shorts
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWrappedFormat('4:5')}
+                  className="px-2.5 py-1 rounded-lg border text-[11px] font-extrabold cursor-pointer transition"
+                  style={{
+                    backgroundColor: wrappedFormat === '4:5' ? infoHex : innerBg,
+                    borderColor: wrappedFormat === '4:5' ? infoHex : borderCol,
+                    color: wrappedFormat === '4:5' ? '#04121F' : textPrimary
+                  }}
+                >
+                  🖼️ 4:5 Feed / Discord
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWrappedModalOpen(false)}
+                  className="px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer"
+                  style={{ backgroundColor: innerBg, borderColor: borderCol, color: textSecondary }}
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-col items-center justify-center rounded-xl border p-3 min-h-[300px]" style={{ backgroundColor: innerBg, borderColor: borderCol }}>
+              {wrappedBusy && !wrappedPreviewUrl ? (
+                <div className="text-xs font-bold py-16" style={{ color: textSecondary }}>
+                  🎨 Rendering 2× Retina {wrappedFormat} Wrapped card...
+                </div>
+              ) : wrappedPreviewUrl ? (
+                <img
+                  src={wrappedPreviewUrl}
+                  alt={`SilphScope GBL Wrapped ${wrappedFormat}`}
+                  className="max-h-[58vh] w-auto rounded-xl shadow-2xl border"
+                  style={{ borderColor: borderCol, opacity: wrappedBusy ? 0.65 : 1 }}
+                />
+              ) : (
+                <div className="text-xs font-bold py-12" style={{ color: warnHex }}>
+                  Unable to render Wrapped preview.
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-[11px]" style={{ color: textSecondary }}>
+                {wrappedSummary.wins}W–{wrappedSummary.losses}L ({wrappedSummary.winPct}%) · {wrappedSummary.rankMilestoneLabel}
+                {wrappedSummary.topClimberTeam ? ` · Best: ${wrappedSummary.topClimberTeam.teamName}` : ''}
+              </div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  disabled={wrappedBusy}
+                  onClick={() => void handleWrappedAction('share')}
+                  className="px-3 py-1.5 rounded-lg border text-xs font-extrabold cursor-pointer disabled:opacity-50"
+                  style={{ backgroundColor: innerBg, borderColor: infoHex, color: infoHex }}
+                >
+                  📤 Share
+                </button>
+                <button
+                  type="button"
+                  disabled={wrappedBusy}
+                  onClick={() => void handleWrappedAction('copy')}
+                  className="px-3 py-1.5 rounded-lg border text-xs font-extrabold cursor-pointer disabled:opacity-50"
+                  style={{ backgroundColor: innerBg, borderColor: borderCol, color: textPrimary }}
+                >
+                  📋 Copy PNG
+                </button>
+                <button
+                  type="button"
+                  disabled={wrappedBusy}
+                  onClick={() => void handleWrappedAction('download')}
+                  className="px-3 py-1.5 rounded-lg text-xs font-black cursor-pointer disabled:opacity-50"
+                  style={{ backgroundColor: positiveHex, color: '#03130E' }}
+                >
+                  📥 Download PNG ({wrappedFormat})
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

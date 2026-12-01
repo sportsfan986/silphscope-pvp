@@ -1479,7 +1479,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                       backgroundColor: `rgba(${mkAccent2Rgb}, 0.12)`
                     }}
                   >
-                    v10.01 • Latest Release
+                    v10.10 • Latest Release
                   </span>
                 </div>
                 <p className="text-[11px] hidden sm:block" style={{ color: activeTheme.textSecondaryHex }}>
@@ -1724,7 +1724,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                         Download Android APK
                       </div>
                       <div className="text-[11px] font-medium text-slate-300">
-                        Instant 1-Click Direct Release (v10.01)
+                        Instant 1-Click Direct Release (v10.10)
                       </div>
                     </div>
                   </div>
@@ -2424,7 +2424,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                   style={{ backgroundColor: 'var(--mk-accent)', color: 'var(--mk-cta-text)' }}
                 >
                   <span>📱</span>
-                  <span>Download APK (v10.01)</span>
+                  <span>Download APK (v10.10)</span>
                 </a>
                 <button
                   type="button"
@@ -2771,6 +2771,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                     <li>🎁 <strong>1st Meaningful Battle/Day Deep Dive</strong> (<code>&gt;=12%</code> swing or <code>&gt;=2T</code> leaked unlocks 3-Line Curve + Gold What-If!)</li>
                     <li>🧭 <strong>5/Day Reference Common Leads</strong> + Free <strong>Log-Only Stealth Mode</strong> &amp; 9-Shield Matrix</li>
                     <li>📊 <strong>Current Season Auto-Logs + Free 1-Click GOBattleLog Export</strong></li>
+                    <li>🃏 <strong>1-Tap Shareable Team Cards (?team= Import) &amp; Current-Season GBL Wrapped PNGs</strong></li>
                     <li>🎥 <strong>5 Local DVR Videos + 2 ⭐ Pins</strong> (15 FPS) &amp; <strong>GL + ML Builder + Companion</strong></li>
                   </ul>
                 </div>
@@ -2801,8 +2802,9 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                     <li>💯 <strong>Unlimited Full % Damage + Full-Battle Leak Wave</strong> across switches</li>
                     <li>🎯 <strong>2-Line Pacing &amp; Backline Strip + 🛡️ Shield Call Card</strong> unlocked forever</li>
                     <li>🧭 <strong>Unlimited Common Leads</strong> w/ <code>WIN/BAD</code> &amp; <code>0S/1S</code> plans + Team Reminders</li>
-                    <li>📜 <strong>Unlimited Lifetime Battle Log History</strong> + <strong>Core 3 Open Leagues (GL + UL + ML)</strong></li>
+                    <li>📜 <strong>Unlimited Lifetime Battle Log History</strong> + <strong>Core 3 Open Leagues (GL + UL + ML)</strong> + <strong>Past-Season GBL Wrapped Archive</strong></li>
                     <li>🎥 <strong>25 Local DVR Videos + 5 ⭐ Local Pins</strong> &amp; <strong>S–D Timing + Top-1 Turning Point</strong></li>
+                    <li>🎬 <strong>9:16 Highlight Clip Exporter (720×1280)</strong> w/ Auto Clutch Trim, Synced HUD &amp; Trainer Blur</li>
                     <li>🛠️ <strong>P3 Supporter Diagnostic Priority Badge</strong></li>
                   </ul>
                 </div>
@@ -2852,7 +2854,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                     <li>🔬 <strong>Unlimited 3-Line Win-Prob Curves + Gold What-If Counterfactuals</strong> &amp; Turning Points</li>
                     <li>📋 <strong>Auto Strategy Playbooks</strong> (all-time weighted toward your latest 25 battles) + <strong>📝 Custom Coach Notes</strong></li>
                     <li>🧭 <strong>Next-Set Playbook Cue &amp; Custom Note Synced</strong> onto Pre-Battle Common Leads</li>
-                    <li>☁️ <strong>50 Rolling + 10 Starred Cloud DVR Replays (2 GB R2)</strong> + <strong>50 Local DVR (+10 ⭐)</strong></li>
+                    <li>☁️ <strong>50 Rolling + 10 Starred Cloud DVR Replays (2 GB R2)</strong> + <strong>50 Local DVR (+10 ⭐)</strong> + <strong>🎬 9:16 Highlight Clip Studio</strong></li>
                     <li>🏆 <strong>All Limited, Mega &amp; Show 6 Specialty Cups</strong> + <strong>5 Curated Playstyle Slots / Arch (15 teams: Best + Beatdown + Pace + Bulk + 🌶️ Spice) + Alt Movesets</strong></li>
                     <li>🏅 <strong>Includes Permanent Supporter Alumni Status</strong> &amp; P2 Priority Queue</li>
                   </ul>
@@ -2906,7 +2908,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                     🎉 Day 15+ First-Season Intro: $5 for Remainder of Season!
                   </div>
                   <ul className="text-xs text-slate-300 space-y-1.5">
-                    <li>🎥 <strong>30 FPS Smooth Hardware DVR</strong> (Decoupled 900 kbps CBR)</li>
+                    <li>🎥 <strong>30 FPS Smooth Hardware DVR</strong> (Decoupled 900 kbps CBR) + <strong>🎬 Native 30 FPS 9:16 Highlight Clips</strong></li>
                     <li>☁️ <strong>150 Rolling (365d) + 25 Starred Cloud Replays (4 GB R2)</strong></li>
                     <li>📱 <strong>25–200 Local DVR Slider + 25 ⭐ Local Pins</strong></li>
                     <li>🎓 <strong>5-Battle Set Coach Audits &amp; /watch/set Highlight Reels</strong></li>
@@ -3167,10 +3169,16 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                     '❌ Manual Entry Required'
                   ],
                   [
-                    '1-Click GOBattleLog Format Export ([mon1 mon2 mon3])',
-                    '✅ 100% Free in All Tiers',
-                    '—',
+                    '1-Click GOBattleLog Export & Shareable Team Cards / GBL Wrapped',
+                    '✅ 100% Free Team Cards (?team=) & Current-Season Wrapped + Supporter Archive',
+                    'Text Export Only',
                     'Native Format'
+                  ],
+                  [
+                    '720×1280 9:16 Highlight Clip Exporter (Shorts / Reels / TikTok)',
+                    '✅ Auto Clutch Window + Synced HUD + IGN Blur (Supporter+ / Pro / VIP 30 FPS)',
+                    '❌ None',
+                    '❌ None'
                   ],
                   [
                     'Objective Skill Math (BMF Matchmaking Luck vs. WAE Skill)',

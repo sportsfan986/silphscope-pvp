@@ -1,8 +1,13 @@
 package com.gbl.overlay
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Typeface
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.GradientDrawable
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
@@ -619,5 +624,52 @@ object PokemonSpriteLoader {
         }
 
         loadCandidate(0)
+    }
+
+    /**
+     * Loads a software ARGB_8888 Bitmap suitable for offscreen Canvas PNG rendering (never hardware bitmaps).
+     */
+    suspend fun loadSpriteBitmapOrNull(
+        context: Context,
+        rawName: String,
+        sizePx: Int = 192,
+        isShadowOverride: Boolean? = null
+    ): Bitmap? = withContext(Dispatchers.IO) {
+        val spec = resolveSpriteSpec(rawName, isShadowOverride)
+        val candidates = spec.urls.filter { !FAILED_URLS.contains(it) }
+        if (candidates.isEmpty()) return@withContext null
+        val loader = getImageLoader(context)
+        val safeSize = sizePx.coerceIn(48, 512)
+        for (url in candidates) {
+            try {
+                val req = ImageRequest.Builder(context)
+                    .data(url)
+                    .size(safeSize, safeSize)
+                    .allowHardware(false)
+                    .build()
+                val res = loader.execute(req)
+                if (res is SuccessResult) {
+                    val drawable = res.drawable
+                    if (drawable is BitmapDrawable && drawable.bitmap != null) {
+                        val bmp = drawable.bitmap
+                        return@withContext if (bmp.config == Bitmap.Config.ARGB_8888 && !bmp.isRecycled) {
+                            bmp
+                        } else {
+                            bmp.copy(Bitmap.Config.ARGB_8888, false)
+                        }
+                    }
+                    val outBmp = Bitmap.createBitmap(safeSize, safeSize, Bitmap.Config.ARGB_8888)
+                    val c = Canvas(outBmp)
+                    drawable.setBounds(0, 0, safeSize, safeSize)
+                    drawable.draw(c)
+                    return@withContext outBmp
+                } else if (res is ErrorResult) {
+                    FAILED_URLS.add(url)
+                }
+            } catch (_: Exception) {
+                FAILED_URLS.add(url)
+            }
+        }
+        null
     }
 }

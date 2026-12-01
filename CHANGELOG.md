@@ -2,6 +2,15 @@
 
 ---
 
+## v10.10 (2026-12-01) — Creator & Sharing Suite: 1-Tap Team Cards (?team=), Dual-Format GBL Wrapped & 9:16 Highlight Clip Studio
+
+- **#8 1-Tap Shareable Team Cards & `?team=` Deep-Link Importer (`creatorCardsAnalytics.ts`, `creatorCardsPngExport.ts`, `CreatorCardsAnalyticsEngine.kt`, `CreatorCardsPngExporter.kt`, `App.tsx`, `MainActivity.kt`, `item_team_preset.xml`, `AndroidManifest.xml`, `worker.mjs`)**: Adds Variant A (`16:10` / `1680×1050` 2× Retina) Team Card PNG export across Web and Android with CORS-safe Pokémon HOME/Dex sprites via `/v1/sprites/proxy`, purple Shadow radial aura/flames/emblem & `S_` notation, `🏅Lv51` Best Buddy & `Move+` accents, W-L, `BMF v2`, `Total WAE`, `Exec Grade (S–D)`, Core Coverage %, and CP-suffix-free league labels (100% Free). Also introduces the cross-platform `?view=teams&team=` & `silphscope://team` deep-link codec for 1-tap team sharing and instant roster import.
+- **#8 End-of-Season GBL Wrapped Dual-Format Cards (`EloTiltDashboard.tsx`, `MainActivity.kt`, `creatorCardsPngExport.ts`, `CreatorCardsPngExporter.kt`)**: Adds 1-tap toggle between **📱 9:16 Story / Shorts** (`1080×1920`) and **🖼️ 4:5 Feed / Discord** (`1080×1350`) 2× Retina PNGs featuring Peak/Net ELO or Rank 1–20 progression sparkline, Top Climber squad sprites, MVP Safe-Swap, BMF Luck vs. WAE Skill, Nemesis Lead, Unfavorable Comeback Rate, and Sweet Spot time/set stats (100% Free for Current Season; Past-Season archive unlocked in `Supporter+`).
+- **#6 `720×1280 @ 30fps` 9:16 Highlight Clip Exporter (`worker.mjs`, `HighlightClipExporter.kt`, `App.tsx`, `MainActivity.kt`, `file_paths.xml`)**: Ships the Cloud Browser Clip Studio (`/watch/:shareId`, `/vault?clipBattleId=`) and native background Android `MediaExtractor` + `MediaCodec` + `MediaMuxer` transcoder (`HighlightClipExporter.kt` -> `Movies/SilphScope PvP` & `FileProvider` `video/mp4`) with uncropped centered gameplay stage, synced Duel Scope HUD bar, top ELO/League + Clutch Win-Odds Swing header, automatic max-`|deltaFog|` inflection trim anchoring (`5s–30s`), and smart frosted Trainer IGN blur (`y ∈ [0.118h, 0.150h]`) toggled for `Supporter+` / `Legend Pro` / `VIP` (native 30 FPS sources) + `@Featured` demos.
+- **Parity & Pricing Sync (`MarketingWebsite.tsx`, `pricing-and-checkout/SKILL.md`, `scripts/run-creator-suite-tests.mjs`, `CreatorSuiteUnitTest.kt`)**: Documents Creator Suite entitlements across tier cards and feature comparison tables, backed by TypeScript and Kotlin unit tests.
+
+---
+
 ## v10.01 (2026-11-30) — Multi-Turn Pre-Zoom Energy Restore, Matchup-Anchor Relock, Opening Swap Guard & BYOK Flash Fallback
 
 - **Per-Phase Opponent Energy Overcount Audit (`OverlayService.kt`, `GitHubCloudSync.kt`, `OverlayFixesUnitTest.kt`)**: Tracks `phaseStartOppSlotEnergy` / `BattleTimelineEvent.phaseStartOppEnergy` across swaps and charged attacks and evaluates `ENERGY_OVERCOUNT_OR_UNDEDUCTED` via `evaluateOppEnergyOvercountStatic` against single-phase gain (with an unbroken-phase `phaseResetSeq` fallback), eliminating false overcount alerts on banked re-entering opponents and post-user-throw phases.

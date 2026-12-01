@@ -7646,7 +7646,48 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false, liveCoachModel
             <button onclick="shareCurrentReplayMoment(this)" id="btn-share-moment" title="Share Replay Link with Active HUD Config">📤 Share</button>
             <button id="btn-flag-issue-hdr" onclick="flagOrEditCurrentIssue()" style="border-color:${shareInfo.userIssueNote || shareInfo.manuallyFlagged ? '#f59e0b' : '#b91c1c'};color:${shareInfo.userIssueNote || shareInfo.manuallyFlagged ? '#fbbf24' : '#fca5a5'}">🚩 ${shareInfo.userIssueNote || shareInfo.manuallyFlagged ? 'Flagged ✓' : 'Flag'}</button>
             <button id="btn-unflag-issue-hdr" onclick="unflagCurrentIssue()" style="display:${shareInfo.userIssueNote || shareInfo.manuallyFlagged ? 'inline-flex' : 'none'}">↩️ Unflag</button>
-            <button id="btn-export" onclick="exportWithHud()">💾 Export</button>
+            <button id="btn-export" onclick="toggleClipStudioDrawer()" title="Open 9:16 Creator Highlight Clip Exporter (720×1280 @ 30fps)">🎬 9:16 Clip</button>
+          </div>
+          <div class="watch-whatif-drawer" id="clip-studio-drawer" style="display:none;border-color:rgba(var(--accent-rgb),0.55);margin-top:4px;gap:6px">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
+              <strong style="font-size:11px;color:var(--accent)">🎬 9:16 Highlight Clip Studio (720×1280 · 30fps)</strong>
+              <button type="button" onclick="toggleClipStudioDrawer(false)" style="padding:1px 6px;font-size:10px">✕</button>
+            </div>
+            <div id="clip-entitlement-notice" style="display:none;padding:6px 8px;border-radius:6px;background:rgba(var(--amber-rgb),0.12);border:1px solid rgba(var(--amber-rgb),0.45);color:var(--text);font-size:10.5px"></div>
+            <div id="clip-studio-controls" style="display:flex;flex-direction:column;gap:6px">
+              <div id="clip-anchor-chips" style="display:flex;gap:4px;flex-wrap:wrap"></div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+                <label style="display:flex;flex-direction:column;gap:2px;font-size:10px;color:var(--muted)">
+                  <span>Start: <strong id="clip-start-lbl" style="color:var(--text)">0.0s</strong></span>
+                  <input type="range" id="clip-start-range" min="0" max="120" step="0.5" value="0" oninput="onClipTrimChanged('start')" style="width:100%;accent-color:var(--accent)" />
+                </label>
+                <label style="display:flex;flex-direction:column;gap:2px;font-size:10px;color:var(--muted)">
+                  <span>End: <strong id="clip-end-lbl" style="color:var(--text)">18.0s</strong> (<span id="clip-dur-lbl">18.0s</span>)</span>
+                  <input type="range" id="clip-end-range" min="5" max="120" step="0.5" value="18" oninput="onClipTrimChanged('end')" style="width:100%;accent-color:var(--accent)" />
+                </label>
+              </div>
+              <input type="text" id="clip-headline-input" maxlength="64" placeholder="Clutch headline (auto-filled from turning point)" style="width:100%;padding:4px 7px;border-radius:6px;border:1px solid var(--border);background:var(--card-alt);color:var(--text);font-size:10.5px" />
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+                <label style="display:inline-flex;align-items:center;gap:5px;font-size:10.5px;color:var(--text);cursor:pointer">
+                  <input type="checkbox" id="clip-blur-names" ${hideNamesDefault ? 'checked' : ''} />
+                  <span>🕵️ Blur Trainer Names</span>
+                </label>
+                <div style="display:inline-flex;align-items:center;gap:5px">
+                  <button type="button" id="btn-clip-cancel" onclick="cancelClipExport()" style="display:none;padding:4px 8px;font-size:10.5px;border-color:#f43f5e;color:#fda4af">⏹ Cancel</button>
+                  <button type="button" id="btn-clip-run" onclick="exportWithHud()" style="padding:4px 10px;font-size:10.5px;font-weight:800;background:rgba(var(--accent-rgb),0.2);border-color:var(--accent);color:var(--text)">🎬 Export 9:16 Clip</button>
+                </div>
+              </div>
+              <div id="clip-progress-wrap" style="display:none;flex-direction:column;gap:4px">
+                <div style="height:6px;width:100%;border-radius:999px;background:var(--card-alt);overflow:hidden;border:1px solid var(--border)">
+                  <div id="clip-progress-bar" style="height:100%;width:0%;background:var(--accent);transition:width 0.15s"></div>
+                </div>
+                <div id="clip-progress-txt" style="font-size:10px;color:var(--muted)">Preparing 720×1280 Creator Stage...</div>
+              </div>
+              <div id="clip-result-actions" style="display:none;align-items:center;gap:6px;flex-wrap:wrap">
+                <button type="button" id="btn-clip-download" style="padding:4px 9px;font-size:10.5px;border-color:#10b981;color:#6ee7b7">📥 Download Clip</button>
+                <button type="button" id="btn-clip-share" style="padding:4px 9px;font-size:10.5px;border-color:var(--accent);color:var(--cyan)">📤 Share Clip</button>
+              </div>
+            </div>
           </div>
           <div class="timeline-section" id="timeline-section">
             <div class="chips-header">
@@ -10668,6 +10709,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false, liveCoachModel
         applyInitialUrlSeekIfNeeded();
         buildEventChips();
         syncHudFrame();
+        if (typeof initClipStudioFromAudit === 'function') initClipStudioFromAudit();
       } catch (e) {
         console.error('Trace load error:', e);
       }
@@ -13555,93 +13597,401 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false, liveCoachModel
       }
     }
 
-    async function exportWithHud() {
-      const btn = document.getElementById('btn-export');
-      btn.textContent = '⏳ Recording Export...';
-      btn.disabled = true;
+    let clipExportCancelFlag = false;
+    let activeClipRecorder = null;
+    let latestExportedClipBlob = null;
+    let latestExportedClipName = 'silphscope_clip_${shareId}.mp4';
+    let clipStudioInitialized = false;
+
+    function isClipExportEntitled() {
+      if (IS_FEATURED_SHARE) return true;
+      const allowed = new Set(['supporter', 'base', 'pro', 'vip', 'comp']);
+      return allowed.has(String(VIEWER_OWN_TIER || '').toLowerCase()) || allowed.has(String(EFFECTIVE_SHARER_TIER || '').toLowerCase());
+    }
+
+    function computeDefaultClipAnchor() {
+      const endBound = Math.max(8, Math.min(300, Math.round((getEffectiveBattleEndSec() || SHARE_DURATION_SEC || 90) * 10) / 10));
+      const infs = (watchCoachAudit && Array.isArray(watchCoachAudit.inflections)) ? watchCoachAudit.inflections : [];
+      let bestInf = null;
+      let bestMag = -1;
+      for (const inf of infs) {
+        const mag = Math.abs(Number(inf && inf.deltaFog) || 0);
+        if (mag > bestMag || (mag === bestMag && Number(inf && inf.deltaFog) > Number(bestInf && bestInf.deltaFog))) {
+          bestMag = mag;
+          bestInf = inf;
+        }
+      }
+      let startSec = Math.max(0, endBound - 18);
+      let endSec = endBound;
+      let headline = cleanWatchLg(SHARE_LEAGUE || 'SilphScope PvP') + ' • Highlight Clip';
+      if (bestInf && Number.isFinite(Number(bestInf.timeSec))) {
+        const t = Number(bestInf.timeSec);
+        startSec = Math.max(0, t - 6);
+        endSec = Math.min(endBound, startSec + 16);
+        if (endSec - startSec < 10 && endBound >= 10) {
+          startSec = Math.max(0, endSec - 12);
+        }
+        const df = Math.round((Number(bestInf.deltaFog) || 0) * 100);
+        const dfStr = df >= 0 ? ('+' + df + '% EV') : (df + '% Swing');
+        const shortAct = formatWorkerInflectionShortAction(bestInf.kind, bestInf.verdict, bestInf.actualSummary || bestInf.headline, bestInf.deltaFog);
+        headline = '⚡ ' + dfStr + ' · ' + (shortAct || bestInf.headline || 'Key Turning Point');
+      }
+      if (endSec - startSec > 25) endSec = startSec + 25;
+      if (endSec - startSec < 5) endSec = Math.min(endBound, startSec + 5);
+      return { endBound, startSec: Math.round(startSec * 2) / 2, endSec: Math.round(endSec * 2) / 2, headline: headline.slice(0, 62), inflections: infs };
+    }
+
+    function updateClipTrimLabels() {
+      const sEl = document.getElementById('clip-start-range');
+      const eEl = document.getElementById('clip-end-range');
+      if (!sEl || !eEl) return;
+      const s = Number(sEl.value) || 0;
+      const e = Number(eEl.value) || 18;
+      document.getElementById('clip-start-lbl').textContent = s.toFixed(1) + 's';
+      document.getElementById('clip-end-lbl').textContent = e.toFixed(1) + 's';
+      document.getElementById('clip-dur-lbl').textContent = Math.max(0, e - s).toFixed(1) + 's';
+    }
+
+    function onClipTrimChanged(which) {
+      const sEl = document.getElementById('clip-start-range');
+      const eEl = document.getElementById('clip-end-range');
+      if (!sEl || !eEl) return;
+      const maxDur = Number(eEl.max) || 120;
+      let s = Number(sEl.value) || 0;
+      let e = Number(eEl.value) || 18;
+      if (which === 'start') {
+        if (e - s < 5) e = Math.min(maxDur, s + 5);
+        if (e - s > 30) e = s + 30;
+        if (e - s < 5) s = Math.max(0, e - 5);
+      } else {
+        if (e - s < 5) s = Math.max(0, e - 5);
+        if (e - s > 30) s = e - 30;
+        if (e - s < 5) e = Math.min(maxDur, s + 5);
+      }
+      sEl.value = String(Math.round(s * 2) / 2);
+      eEl.value = String(Math.round(e * 2) / 2);
+      updateClipTrimLabels();
+    }
+
+    function jumpAndAnchorClipAt(tSec, labelText) {
+      const eEl = document.getElementById('clip-end-range');
+      const sEl = document.getElementById('clip-start-range');
+      const hEl = document.getElementById('clip-headline-input');
+      if (!sEl || !eEl) return;
+      const maxDur = Number(eEl.max) || 120;
+      let s = Math.max(0, Math.round((tSec - 6) * 2) / 2);
+      let e = Math.min(maxDur, Math.round((s + 16) * 2) / 2);
+      if (e - s < 10 && maxDur >= 10) s = Math.max(0, e - 12);
+      sEl.value = String(s);
+      eEl.value = String(e);
+      if (hEl && labelText) hEl.value = String(labelText).slice(0, 62);
+      updateClipTrimLabels();
       try {
+        video.currentTime = s / mp4TimeCompressionRatio;
+        syncHudFrame();
+      } catch (_) {}
+    }
+
+    function initClipStudioFromAudit() {
+      const anchor = computeDefaultClipAnchor();
+      const sEl = document.getElementById('clip-start-range');
+      const eEl = document.getElementById('clip-end-range');
+      const hEl = document.getElementById('clip-headline-input');
+      const blurEl = document.getElementById('clip-blur-names');
+      const chipsEl = document.getElementById('clip-anchor-chips');
+      if (sEl && eEl) {
+        sEl.max = String(Math.max(10, anchor.endBound));
+        eEl.max = String(Math.max(10, anchor.endBound));
+        sEl.value = String(anchor.startSec);
+        eEl.value = String(anchor.endSec);
+      }
+      if (hEl && !clipStudioInitialized) hEl.value = anchor.headline;
+      if (blurEl && !clipStudioInitialized) blurEl.checked = Boolean(hideNames);
+      if (chipsEl) {
+        chipsEl.innerHTML = '';
+        anchor.inflections.slice(0, 4).forEach((inf, idx) => {
+          const t = Number(inf && inf.timeSec) || 0;
+          const df = Math.round((Number(inf && inf.deltaFog) || 0) * 100);
+          const dfS = df >= 0 ? ('+' + df + '%') : (df + '%');
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.style.cssText = 'padding:2px 6px;font-size:9.5px;border-radius:5px';
+          b.textContent = (idx === 0 ? '🔥 ' : '🎯 ') + t.toFixed(0) + 's (' + dfS + ')';
+          const lbl = '⚡ ' + dfS + ' EV · ' + (formatWorkerInflectionShortAction(inf.kind, inf.verdict, inf.actualSummary || inf.headline, inf.deltaFog) || 'Key Play');
+          b.onclick = () => jumpAndAnchorClipAt(t, lbl);
+          chipsEl.appendChild(b);
+        });
+      }
+      updateClipTrimLabels();
+      const entNotice = document.getElementById('clip-entitlement-notice');
+      const ctrlBox = document.getElementById('clip-studio-controls');
+      if (entNotice && ctrlBox) {
+        if (!isClipExportEntitled()) {
+          entNotice.style.display = 'block';
+          entNotice.innerHTML = '🔒 <strong>9:16 Highlight Clip Exporter</strong> unlocks in <strong>Lifetime Supporter ($2)</strong>, <strong>Legend Pro</strong> &amp; <strong>VIP / Coach</strong> (30 FPS native). <a href="https://silphscopepvp.com/?view=home#pricing" target="_blank" rel="noopener noreferrer" style="color:var(--accent);font-weight:800;text-decoration:underline">Unlock Now ↗</a>';
+          ctrlBox.style.opacity = '0.55';
+        } else {
+          entNotice.style.display = 'none';
+          ctrlBox.style.opacity = '1';
+        }
+      }
+      clipStudioInitialized = true;
+      if (new URLSearchParams(window.location.search).get('clip') === '1') {
+        toggleClipStudioDrawer(true);
+      }
+    }
+
+    function toggleClipStudioDrawer(forceState) {
+      const drawer = document.getElementById('clip-studio-drawer');
+      if (!drawer) return;
+      const show = typeof forceState === 'boolean' ? forceState : (drawer.style.display === 'none');
+      drawer.style.display = show ? 'flex' : 'none';
+      const btn = document.getElementById('btn-export');
+      if (btn) btn.classList.toggle('active', show);
+      if (show) {
+        if (!clipStudioInitialized) initClipStudioFromAudit();
+        const toolsD = document.getElementById('tools-drawer');
+        if (toolsD && !toolsD.classList.contains('open')) toolsD.classList.add('open');
+        if (!isWatchDesktopSidebar() && typeof drawer.scrollIntoView === 'function') {
+          setTimeout(() => { try { drawer.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch (_) {} }, 40);
+        }
+      }
+    }
+
+    function cancelClipExport() {
+      clipExportCancelFlag = true;
+      try { if (activeClipRecorder && activeClipRecorder.state === 'recording') activeClipRecorder.stop(); } catch (_) {}
+      try { if (!video.paused) video.pause(); } catch (_) {}
+    }
+
+    function drawClipRoundedRect(c, x, y, w, h, r, fill, stroke, lw = 1.5) {
+      const rr = Math.min(r, w / 2, h / 2);
+      c.beginPath();
+      c.moveTo(x + rr, y);
+      c.lineTo(x + w - rr, y);
+      c.quadraticCurveTo(x + w, y, x + w, y + rr);
+      c.lineTo(x + w, y + h - rr);
+      c.quadraticCurveTo(x + w, y + h, x + w - rr, y + h);
+      c.lineTo(x + rr, y + h);
+      c.quadraticCurveTo(x, y + h, x, y + h - rr);
+      c.lineTo(x, y + rr);
+      c.quadraticCurveTo(x, y, x + rr, y);
+      c.closePath();
+      if (fill) { c.fillStyle = fill; c.fill(); }
+      if (stroke) { c.strokeStyle = stroke; c.lineWidth = lw; c.stroke(); }
+    }
+
+    async function exportWithHud() {
+      if (!isClipExportEntitled()) {
+        toggleClipStudioDrawer(true);
+        return;
+      }
+      const runBtn = document.getElementById('btn-clip-run');
+      const cancelBtn = document.getElementById('btn-clip-cancel');
+      const progWrap = document.getElementById('clip-progress-wrap');
+      const progBar = document.getElementById('clip-progress-bar');
+      const progTxt = document.getElementById('clip-progress-txt');
+      const resActions = document.getElementById('clip-result-actions');
+      const startSec = Number(document.getElementById('clip-start-range')?.value) || 0;
+      const endSec = Math.max(startSec + 4, Number(document.getElementById('clip-end-range')?.value) || 18);
+      const blurOn = Boolean(document.getElementById('clip-blur-names')?.checked);
+      const customHeadline = (document.getElementById('clip-headline-input')?.value || '').trim() || (cleanWatchLg(SHARE_LEAGUE) + ' • Highlight Clip');
+
+      clipExportCancelFlag = false;
+      latestExportedClipBlob = null;
+      if (runBtn) { runBtn.disabled = true; runBtn.textContent = '⏳ Rendering 9:16...'; }
+      if (cancelBtn) cancelBtn.style.display = 'inline-flex';
+      if (progWrap) progWrap.style.display = 'flex';
+      if (resActions) resActions.style.display = 'none';
+      if (progBar) progBar.style.width = '2%';
+      if (progTxt) progTxt.textContent = 'Seeking clip start (' + startSec.toFixed(1) + 's)...';
+
+      try {
+        if (typeof MediaRecorder === 'undefined') throw new Error('MediaRecorder is unavailable in this browser.');
+        const mimeCandidates = [
+          'video/mp4;codecs=avc1.42E01E',
+          'video/mp4;codecs=avc1',
+          'video/mp4',
+          'video/webm;codecs=vp9',
+          'video/webm;codecs=vp8',
+          'video/webm'
+        ];
+        const chosenMime = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
+        const ext = chosenMime.includes('mp4') ? 'mp4' : 'webm';
+        latestExportedClipName = 'silphscope_clip_${shareId}_' + Math.round(startSec) + 's.' + ext;
+
         const canvas = document.createElement('canvas');
-        canvas.width = 544;
-        canvas.height = 1184;
+        canvas.width = 720;
+        canvas.height = 1280;
         const ctx = canvas.getContext('2d');
-        const stream = canvas.captureStream(15);
-        const recorder = new MediaRecorder(stream, { mimeType: 'video/webm;codecs=vp9' });
+        if (!ctx) throw new Error('Canvas 2D unavailable.');
+
+        const stream = canvas.captureStream(30);
+        const recOpts = chosenMime ? { mimeType: chosenMime, videoBitsPerSecond: 2600000 } : { videoBitsPerSecond: 2600000 };
+        const recorder = new MediaRecorder(stream, recOpts);
+        activeClipRecorder = recorder;
         const chunks = [];
-        recorder.ondataavailable = e => { if (e.data && e.data.size > 0) chunks.push(e.data); };
+        recorder.ondataavailable = (e) => { if (e.data && e.data.size > 0) chunks.push(e.data); };
         recorder.onstop = () => {
-          const blob = new Blob(chunks, { type: 'video/webm' });
-          const a = document.createElement('a');
-          a.href = URL.createObjectURL(blob);
-          a.download = 'silphscope_replay_${shareId}.webm';
-          a.click();
-          btn.textContent = '💾 Export Video + HUD';
-          btn.disabled = false;
+          activeClipRecorder = null;
+          if (!clipExportCancelFlag && chunks.length > 0) {
+            const blob = new Blob(chunks, { type: chosenMime || ('video/' + ext) });
+            latestExportedClipBlob = blob;
+            const dlBtn = document.getElementById('btn-clip-download');
+            const shBtn = document.getElementById('btn-clip-share');
+            if (dlBtn) {
+              dlBtn.onclick = () => {
+                const a = document.createElement('a');
+                a.href = URL.createObjectURL(blob);
+                a.download = latestExportedClipName;
+                a.click();
+              };
+            }
+            if (shBtn) {
+              shBtn.onclick = async () => {
+                try {
+                  const f = new File([blob], latestExportedClipName, { type: blob.type || ('video/' + ext) });
+                  if (navigator.share && navigator.canShare && navigator.canShare({ files: [f] })) {
+                    await navigator.share({ files: [f], title: customHeadline, text: 'SilphScope PvP 9:16 Highlight Clip' });
+                    return;
+                  }
+                } catch (_) {}
+                if (dlBtn) dlBtn.click();
+              };
+            }
+            if (resActions) resActions.style.display = 'flex';
+            if (progBar) progBar.style.width = '100%';
+            if (progTxt) progTxt.textContent = '✅ 720×1280 Clip Ready (' + (blob.size / (1024 * 1024)).toFixed(1) + ' MB · .' + ext + ')';
+          } else {
+            if (progTxt) progTxt.textContent = 'Export cancelled.';
+          }
+          if (runBtn) { runBtn.disabled = false; runBtn.textContent = '🎬 Export 9:16 Clip'; }
+          if (cancelBtn) cancelBtn.style.display = 'none';
         };
-        video.currentTime = 0;
+
+        const wasPlaying = !video.paused;
+        const prevRate = video.playbackRate;
+        video.pause();
+        video.currentTime = Math.max(0, startSec / mp4TimeCompressionRatio);
+        await new Promise((resolve) => {
+          const onSeeked = () => { video.removeEventListener('seeked', onSeeked); resolve(); };
+          video.addEventListener('seeked', onSeeked, { once: true });
+          setTimeout(resolve, 650);
+        });
+        video.playbackRate = Math.max(0.25, Math.min(2.0, 1.0 / mp4TimeCompressionRatio));
         await video.play();
-        recorder.start();
+        recorder.start(250);
+
+        const expTheme = WATCH_THEME_PRESETS[activeWatchThemeId] || WATCH_THEME_PRESETS[DEFAULT_WATCH_THEME_ID];
+        const stageAccent = expTheme.isLight ? (expTheme.id === 'sylveon_pink' ? '#f472b6' : '#38bdf8') : expTheme.accent;
+        const stageAmber = expTheme.isLight ? (expTheme.id === 'sylveon_pink' ? '#38bdf8' : '#a78bfa') : expTheme.amber;
+        const cardFill = 'rgba(' + (expTheme.cardRgb || '11, 21, 38') + ', 0.94)';
+        const eloVal = summaryHeader && Number(summaryHeader.userElo) > 0 ? ('ELO ' + Math.round(Number(summaryHeader.userElo))) : '';
+        const lgText = cleanWatchLg(SHARE_LEAGUE || 'SilphScope PvP');
+
         const drawTick = () => {
-          if (video.paused || video.ended) {
+          const effectiveSec = (Number(video.currentTime) || 0) * mp4TimeCompressionRatio;
+          if (clipExportCancelFlag || video.paused || video.ended || effectiveSec >= endSec) {
+            try { if (!video.paused) video.pause(); } catch (_) {}
+            video.playbackRate = prevRate || 1.0;
             if (recorder.state === 'recording') recorder.stop();
+            if (!wasPlaying) syncHudFrame();
             return;
           }
-          ctx.drawImage(video, 0, 0, 544, 1184);
-          if (hudMode !== 'off') {
-            const effectiveSec = (video.currentTime || 0) * mp4TimeCompressionRatio;
-            const f = findFrameAtSec(effectiveSec);
-            if (f) {
-              const payload = (typeof buildReplayOverlayPayload === 'function') ? buildReplayOverlayPayload(f) : null;
-              const sd = payload && payload.shieldDecisionOverlay;
-              const hasSd = Boolean(showShieldHud && sd && sd.visible);
-              const y = hudTop ? 36 : (hasSd ? 950 : 1020);
-              const expTheme = WATCH_THEME_PRESETS[activeWatchThemeId] || WATCH_THEME_PRESETS[DEFAULT_WATCH_THEME_ID];
-              const expHudAccent = expTheme.isLight ? (expTheme.id === 'sylveon_pink' ? '#f472b6' : '#38bdf8') : expTheme.accent;
-              const expHudAccent2 = expTheme.isLight ? (expTheme.id === 'sylveon_pink' ? '#38bdf8' : '#a78bfa') : expTheme.amber;
-              ctx.fillStyle = expTheme.id === 'sylveon_pink' ? 'rgba(27, 11, 22, 0.92)' : (expTheme.id === 'mystic_light' ? 'rgba(8, 18, 38, 0.92)' : 'rgba(' + expTheme.cardRgb + ', 0.92)');
-              ctx.fillRect(12, y, 520, 110);
-              ctx.strokeStyle = expHudAccent;
-              ctx.lineWidth = 2;
-              ctx.strokeRect(12, y, 520, 110);
-              ctx.fillStyle = '#f8fafc';
-              ctx.font = 'bold 16px sans-serif';
-              ctx.fillText((f.userActiveSpecies || 'User') + ' ' + (f.userHpPct ?? '--') + '% (' + (f.userEnergy ?? 0) + 'E)  vs  ' + (f.oppActiveSpecies || 'Opp') + ' ' + (f.oppHpPct ?? '--') + '% (' + (f.oppEnergy ?? 0) + 'E)', 24, y + 32);
-              ctx.fillStyle = expHudAccent;
-              ctx.font = 'bold 14px sans-serif';
-              const expLine1 = (useLegacyCoachReplay && hasLegacyCoachTrace && f.recommendedAction)
-                ? f.recommendedAction
-                : ((payload && payload.tacticalRec && payload.tacticalRec.line1Text) || (f.moveBannerText ? ('⚡ ' + f.moveBannerText) : 'SilphScope PvP'));
-              ctx.fillText(String(expLine1).slice(0, 62), 24, y + 66);
-              ctx.fillStyle = expHudAccent2;
-              ctx.font = '12px monospace';
-              ctx.fillText('F#' + String(f.frameIdx || 0).padStart(4, '0') + ' ' + ((f.relTimeMs || 0) / 1000).toFixed(1) + 's • ✨ SilphScope Replay', 24, y + 94);
-              if (hasSd) {
-                const sdRows = Array.isArray(sd.fundedMoves) ? sd.fundedMoves.slice(0, 2) : [];
-                const sdH = 38 + sdRows.length * 18;
-                const sdY = y + 116;
-                ctx.fillStyle = sd.bgColorHex || 'rgba(6, 78, 59, 0.95)';
-                ctx.fillRect(12, sdY, 520, sdH);
-                ctx.strokeStyle = sd.strokeColorHex || '#10B981';
-                ctx.lineWidth = 2;
-                ctx.strokeRect(12, sdY, 520, sdH);
-                ctx.fillStyle = '#FEF08A';
-                ctx.font = 'bold 12px sans-serif';
-                ctx.fillText(String(sd.headerLineText || '⚡ INCOMING MOVE').slice(0, 74), 22, sdY + 20);
-                sdRows.forEach((mr, mrIdx) => {
-                  ctx.fillStyle = mr.isKo ? '#FECDD3' : '#6EE7B7';
-                  ctx.font = 'bold 11px sans-serif';
-                  const rowTxt = '⚡ ' + (mr.shortName || mr.moveName || 'Move') + ' (' + mr.energyCost + 'e) → ' + (mr.isKo ? 'KO! (0%)' : (mr.remHpPct + '% HP left'));
-                  ctx.fillText(rowTxt.slice(0, 72), 22, sdY + 40 + mrIdx * 18);
-                });
-              }
+
+          const pct = Math.max(2, Math.min(99, Math.round(((effectiveSec - startSec) / Math.max(1, endSec - startSec)) * 100)));
+          if (progBar) progBar.style.width = pct + '%';
+          if (progTxt) progTxt.textContent = 'Encoding 720×1280 @ 30fps (' + pct + '%)...';
+
+          // 1. Background
+          ctx.fillStyle = expTheme.bg || '#050810';
+          ctx.fillRect(0, 0, 720, 1280);
+
+          // 2. Top Creator Header Bar (0..152px)
+          drawClipRoundedRect(ctx, 18, 16, 684, 128, 18, cardFill, stageAccent, 2);
+          ctx.fillStyle = stageAmber;
+          ctx.font = '800 20px system-ui, -apple-system, sans-serif';
+          ctx.fillText(lgText + (eloVal ? ('  •  ' + eloVal) : ''), 38, 52);
+          ctx.fillStyle = '#34D399';
+          ctx.font = '900 25px system-ui, -apple-system, sans-serif';
+          ctx.fillText(customHeadline.slice(0, 48), 38, 92);
+          ctx.fillStyle = expTheme.muted || '#94A3B8';
+          ctx.font = '700 16px monospace';
+          ctx.fillText('T+' + effectiveSec.toFixed(1) + 's  •  SilphScope PvP Creator Stage', 38, 124);
+
+          // 3. Center Uncropped Gameplay Stage (y = 156..1076px, height 920px)
+          const vw = Number(video.videoWidth) || 544;
+          const vh = Number(video.videoHeight) || 1184;
+          const stageH = 920;
+          const drawH = stageH;
+          const drawW = Math.min(684, Math.round((vw / Math.max(1, vh)) * drawH));
+          const drawX = Math.round((720 - drawW) / 2);
+          const drawY = 156;
+          drawClipRoundedRect(ctx, drawX - 3, drawY - 3, drawW + 6, drawH + 6, 14, '#020617', stageAccent, 2);
+          ctx.drawImage(video, drawX, drawY, drawW, drawH);
+
+          // 4. Smart hideNames Trainer IGN Privacy Blur (strictly below white Pokemon nameplates & Pokeballs)
+          const f = findFrameAtSec(effectiveSec);
+          if (blurOn) {
+            const isCut = Boolean(f && f.isCutsceneActive);
+            const isIntro = Boolean(f && f.isIntroCountdownActive);
+            const maskRect = (rx, ry, rw, rh) => {
+              const bx = Math.round(drawX + rx * drawW);
+              const by = Math.round(drawY + ry * drawH);
+              const bw = Math.round(rw * drawW);
+              const bh = Math.round(rh * drawH);
+              drawClipRoundedRect(ctx, bx, by, bw, bh, 6, 'rgba(8, 14, 28, 0.92)', 'rgba(148, 163, 184, 0.45)', 1);
+              ctx.fillStyle = '#94A3B8';
+              ctx.font = '700 10px monospace';
+              ctx.fillText('TRAINER', bx + 6, by + Math.round(bh * 0.68));
+            };
+            if (!isCut) {
+              maskRect(0.02, 0.118, 0.36, 0.032);
+              maskRect(0.62, 0.118, 0.36, 0.032);
+            }
+            if (isIntro) {
+              maskRect(0.04, 0.16, 0.42, 0.08);
+              maskRect(0.54, 0.16, 0.42, 0.08);
             }
           }
+
+          // 5. Bottom Synced Duel Scope HUD Bar (1088..1264px)
+          drawClipRoundedRect(ctx, 18, 1088, 684, 176, 18, cardFill, stageAccent, 2);
+          if (f) {
+            const payload = (typeof buildReplayOverlayPayload === 'function') ? buildReplayOverlayPayload(f) : null;
+            const sd = payload && payload.shieldDecisionOverlay;
+            const hasSd = Boolean(showShieldHud && sd && sd.visible);
+            ctx.fillStyle = expTheme.text || '#F8FAFC';
+            ctx.font = '800 21px system-ui, -apple-system, sans-serif';
+            const uTxt = (f.userActiveSpecies || 'User') + ' ' + (f.userHpPct ?? '--') + '% (' + (f.userEnergy ?? 0) + 'E)';
+            const oTxt = (f.oppActiveSpecies || 'Opp') + ' ' + (f.oppHpPct ?? '--') + '% (' + (f.oppEnergy ?? 0) + 'E)';
+            ctx.fillText((uTxt + '  vs  ' + oTxt).slice(0, 56), 36, 1124);
+
+            ctx.fillStyle = hasSd ? '#FBBF24' : stageAccent;
+            ctx.font = '800 19px system-ui, -apple-system, sans-serif';
+            const expLine1 = hasSd
+              ? String(sd.headerLineText || '⚡ INCOMING MOVE')
+              : ((useLegacyCoachReplay && hasLegacyCoachTrace && f.recommendedAction)
+                ? f.recommendedAction
+                : ((payload && payload.tacticalRec && payload.tacticalRec.line1Text) || (f.moveBannerText ? ('⚡ ' + f.moveBannerText) : 'Duel Scope HUD Synced')));
+            ctx.fillText(String(expLine1).slice(0, 54), 36, 1164);
+
+            ctx.fillStyle = stageAmber;
+            ctx.font = '700 16px monospace';
+            const shTxt = '🛡️ ' + (f.userShields ?? 2) + ' vs ' + (f.oppShields ?? 2) + '  •  F#' + String(f.frameIdx || 0).padStart(4, '0');
+            ctx.fillText(shTxt, 36, 1202);
+          }
+          ctx.fillStyle = stageAccent;
+          ctx.font = '800 15px system-ui, -apple-system, sans-serif';
+          ctx.fillText('SilphScope PvP  •  silphscopepvp.com  •  dvr.silphscopepvp.com', 36, 1240);
+
           requestAnimationFrame(drawTick);
         };
-        drawTick();
+        requestAnimationFrame(drawTick);
       } catch (e) {
-        alert('Export requires a desktop/modern browser supporting Canvas MediaRecorder: ' + e.message);
-        btn.textContent = '💾 Export Video + HUD';
-        btn.disabled = false;
+        alert('9:16 Clip Export error: ' + (e && e.message ? e.message : e));
+        if (runBtn) { runBtn.disabled = false; runBtn.textContent = '🎬 Export 9:16 Clip'; }
+        if (cancelBtn) cancelBtn.style.display = 'none';
       }
     }
 
@@ -14295,6 +14645,8 @@ function renderVaultDashboardPage(origin, clientIngestKey) {
       applyVaultTheme(DEFAULT_VAULT_THEME_ID, true, false);
     }
     const savedUser = params.get('user') || pathUser || loggedInUser || '';
+    const clipBattleIdParam = (params.get('clipBattleId') || '').trim();
+    let clipAutoOpened = false;
     const savedKey = '';
     const savedEmail = params.get('email') || localStorage.getItem('sspvp_vault_email') || '';
     let currentVaultData = null;
@@ -14637,6 +14989,13 @@ function renderVaultDashboardPage(origin, clientIngestKey) {
       }
 
       renderReplayGrid();
+      if (clipBattleIdParam && !clipAutoOpened && Array.isArray(data && data.items)) {
+        const hit = data.items.find((it) => it && it.battleId === clipBattleIdParam && it.shareId);
+        if (hit) {
+          clipAutoOpened = true;
+          openFullScreenReplay(hit.shareId, 0, true);
+        }
+      }
     }
 
     async function loadVault() {
@@ -14745,6 +15104,13 @@ function renderVaultDashboardPage(origin, clientIngestKey) {
     function setFilter(f) {
       currentFilter = f;
       renderReplayGrid();
+      if (clipBattleIdParam && !clipAutoOpened && Array.isArray(data && data.items)) {
+        const hit = data.items.find((it) => it && it.battleId === clipBattleIdParam && it.shareId);
+        if (hit) {
+          clipAutoOpened = true;
+          openFullScreenReplay(hit.shareId, 0, true);
+        }
+      }
     }
 
     function renderReplayGrid() {
@@ -15129,7 +15495,7 @@ function renderVaultDashboardPage(origin, clientIngestKey) {
       }
     }
 
-    function openFullScreenReplay(shareId, startSec) {
+    function openFullScreenReplay(shareId, startSec, openClipStudio) {
       if (!shareId) return;
       if (readSharedCookie('sspvp_vault_auth') === '1' || readSharedCookie('sspvp_vault_session')) {
         writeSharedCookies((currentVaultData && currentVaultData.screenName) || loggedInUser || savedUser);
@@ -15146,7 +15512,8 @@ function renderVaultDashboardPage(origin, clientIngestKey) {
       }
       const iframe = document.getElementById('vault-fs-replay-iframe');
       const ecQ = (isVaultOwnerProOrVip(currentVaultData) && getVaultReplayCursorEnabled()) ? '&ec=1' : '';
-      iframe.src = '/watch/' + encodeURIComponent(shareId) + '?embed=1&theme=' + encodeURIComponent(activeVaultThemeId) + '&wm=' + (activeVaultWatermark ? '1' : '0') + (startSec > 0 ? '&t=' + Number(startSec) : '') + ecQ;
+      const clipQ = openClipStudio ? '&clip=1' : '';
+      iframe.src = '/watch/' + encodeURIComponent(shareId) + '?embed=1&theme=' + encodeURIComponent(activeVaultThemeId) + '&wm=' + (activeVaultWatermark ? '1' : '0') + (startSec > 0 ? '&t=' + Number(startSec) : '') + ecQ + clipQ;
       modal.style.display = 'flex';
       document.body.style.overflow = 'hidden';
     }
@@ -15201,7 +15568,7 @@ async function computeHmacSha256Hex(secret, payload) {
 }
 
 function renderDownloadLandingPage(origin, releaseInfo, apkDownloadUrl) {
-  const ver = escapeHtml(releaseInfo.versionName || 'v10.01');
+  const ver = escapeHtml(releaseInfo.versionName || 'v10.10');
   const size = escapeHtml(releaseInfo.assetSizeMb || '');
   const directHref = escapeHtml(apkDownloadUrl || '?direct=1');
   const dlWatermarkMap = buildWorkerWatermarkSvgMap();
@@ -15792,6 +16159,7 @@ export default {
         path === '/v1/meta/crowd-elo' ||
         path === '/v1/coach-model' ||
         path === '/v1/version/latest' ||
+        path === '/v1/sprites/proxy' ||
         path === '/overlay.html';
       const corsOrigin = resolveAllowedCorsOrigin(request, !isPublicStreamOrAsset);
       const optHeaders = {
@@ -15955,7 +16323,7 @@ self.addEventListener('fetch', (e) => {
           : 'https://api.github.com/repos/sportsfan986/silphscope-pvp/releases/latest';
         const ghHeaders = {
           Accept: 'application/vnd.github+json',
-          'User-Agent': 'SilphScope-PvP-Version-Check/10.01',
+          'User-Agent': 'SilphScope-PvP-Version-Check/10.10',
         };
         if (env.GITHUB_PUBLIC_READ_TOKEN) {
           ghHeaders.Authorization = `Bearer ${env.GITHUB_PUBLIC_READ_TOKEN}`;
@@ -16146,6 +16514,74 @@ self.addEventListener('fetch', (e) => {
       }
     }
 
+    if (isGetOrHead && path === '/v1/sprites/proxy') {
+      const slug = (url.searchParams.get('slug') || '').trim().toLowerCase();
+      if (!/^[a-z0-9-]{1,40}$/.test(slug)) {
+        return jsonResponse({ ok: false, error: 'Invalid sprite slug.' }, 400, request, false);
+      }
+      const edgeCache = typeof caches !== 'undefined' && caches.default ? caches.default : null;
+      const cacheKey = new Request(url.toString(), { method: 'GET' });
+      if (edgeCache) {
+        try {
+          const cached = await edgeCache.match(cacheKey);
+          if (cached) {
+            return new Response(request.method === 'HEAD' ? null : cached.body, {
+              status: 200,
+              headers: buildSecurityHeaders({
+                'Content-Type': 'image/png',
+                'Access-Control-Allow-Origin': '*',
+                'Cache-Control': 'public, max-age=604800',
+                'X-SilphScope-Cache': 'HIT',
+              }),
+            });
+          }
+        } catch (_) {}
+      }
+      const candidates = [
+        `https://play.pokemonshowdown.com/sprites/home/${slug}.png`,
+        `https://play.pokemonshowdown.com/sprites/dex/${slug}.png`,
+      ];
+      for (const spriteUrl of candidates) {
+        try {
+          const up = await fetch(spriteUrl, {
+            cf: { cacheTtl: 604800, cacheEverything: true },
+          });
+          if (up.ok) {
+            const buf = await up.arrayBuffer();
+            if (buf.byteLength > 64) {
+              if (edgeCache && request.method === 'GET' && ctx?.waitUntil) {
+                ctx.waitUntil(
+                  edgeCache.put(
+                    cacheKey,
+                    new Response(buf.slice(0), {
+                      status: 200,
+                      headers: {
+                        'Content-Type': 'image/png',
+                        'Cache-Control': 'public, max-age=604800',
+                      },
+                    })
+                  )
+                );
+              }
+              return new Response(request.method === 'HEAD' ? null : buf, {
+                status: 200,
+                headers: buildSecurityHeaders({
+                  'Content-Type': 'image/png',
+                  'Access-Control-Allow-Origin': '*',
+                  'Cache-Control': 'public, max-age=604800',
+                  'X-SilphScope-Cache': 'MISS',
+                }),
+              });
+            }
+          }
+        } catch (_) {}
+      }
+      return new Response('Sprite not found', {
+        status: 404,
+        headers: buildSecurityHeaders({ 'Access-Control-Allow-Origin': '*' }),
+      });
+    }
+
     if (
       isGetOrHead &&
       (url.hostname === 'dl.silphscopepvp.com' || path === '/download' || path === '/apk' || path.endsWith('.apk'))
@@ -16158,8 +16594,8 @@ self.addEventListener('fetch', (e) => {
         ? `https://github.com/sportsfan986/silphscope-pvp/releases/download/${encodeURIComponent(pinnedTag)}/silphscope-pvp-${encodeURIComponent(pinnedTag)}.apk`
         : 'https://github.com/sportsfan986/silphscope-pvp/releases/latest';
       const releaseInfo = {
-        versionName: 'v10.01',
-        releaseTitle: 'SilphScope PvP v10.01',
+        versionName: 'v10.10',
+        releaseTitle: 'SilphScope PvP v10.10',
         publishedAt: '',
         assetSizeMb: '',
       };
@@ -20908,6 +21344,7 @@ self.addEventListener('fetch', (e) => {
                   'Content-Length': String(length),
                   'Cache-Control': 'public, max-age=86400',
                   'Access-Control-Allow-Origin': '*',
+                  'Access-Control-Expose-Headers': 'Content-Range, Accept-Ranges, Content-Length',
                 }),
               });
             }
@@ -20922,6 +21359,7 @@ self.addEventListener('fetch', (e) => {
                   'Content-Length': String(fullObj.size),
                   'Cache-Control': 'public, max-age=86400',
                   'Access-Control-Allow-Origin': '*',
+                  'Access-Control-Expose-Headers': 'Content-Range, Accept-Ranges, Content-Length',
                 }),
               });
             }
@@ -20941,6 +21379,7 @@ self.addEventListener('fetch', (e) => {
                 'Content-Length': String(u8.byteLength),
                 'Cache-Control': 'public, max-age=86400',
                 'Access-Control-Allow-Origin': '*',
+                'Access-Control-Expose-Headers': 'Content-Range, Accept-Ranges, Content-Length',
               }),
             });
           }

@@ -828,6 +828,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+
         }
     }
 
@@ -1008,6 +1009,24 @@ class MainActivity : AppCompatActivity() {
         val openLogBool = incoming.getBooleanExtra("open_battle_log", false) ||
             incoming.getBooleanExtra("battle_log", false)
         val dataUri = incoming.data
+        val rawTeamQuery = try {
+            dataUri?.getQueryParameter("team")?.trim().orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
+        val isTeamDeepLink =
+            (dataUri?.host.equals("team", ignoreCase = true) || rawTeamQuery.isNotEmpty()) &&
+                CreatorCardsAnalyticsEngine.decodeCompactTeamImportString(rawTeamQuery.ifEmpty { dataUri?.toString().orEmpty() }) != null
+
+        if (isTeamDeepLink) {
+            switchMainPage("teams")
+            window.decorView.post {
+                if (!isFinishing && !isDestroyed) {
+                    showImportSharedTeamDialog(rawTeamQuery.ifEmpty { dataUri?.toString().orEmpty() })
+                }
+            }
+            return
+        }
 
         val shouldOpenBattleLog =
             compClass.endsWith("BattleLogActivity", ignoreCase = true) ||
@@ -1401,6 +1420,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+
             if (view is EditText) {
                 view.setHintTextColor(withAlpha(theme.secondaryTextColor, 0xAA))
             }
@@ -2534,6 +2554,9 @@ class MainActivity : AppCompatActivity() {
 
         btnAddPreset.setOnClickListener {
             showPresetEditorDialog(null)
+        }
+        findViewById<Button>(R.id.btn_import_team)?.setOnClickListener {
+            showImportSharedTeamDialog(null)
         }
 
         setupAntiMetaTeamBuilderUi()
@@ -3747,6 +3770,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
+
             stylePreset(btnCompact, isCompactPreset, "📱 Compact (Dots)")
             stylePreset(btnStandard, isStandardPreset, "📊 Standard (Full %)")
             stylePreset(btnMinimalist, isMinimalistPreset, if (canCoach) "🎯 Strip Only" else "🔒 Strip Only ($2)", locked = !canCoach)
@@ -4242,6 +4266,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+
             val ghApkAssetUrl = root.get("assets")?.takeIf { it.isJsonArray }?.asJsonArray
                 ?.firstOrNull { el ->
                     val obj = el?.takeIf { it.isJsonObject }?.asJsonObject
@@ -4396,6 +4421,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+
         }
     }
 
@@ -4951,6 +4977,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
+
             // Stripe & Buy Me a Coffee Checkout Buttons Row
             val payRow1 = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -5140,6 +5167,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+
             val claimCodeInput = EditText(this).apply {
                 hint = "6-Digit Code"
                 setHintTextColor(0xFF64748B.toInt())
@@ -5211,6 +5239,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+
             inputRow.addView(keyInput)
             inputRow.addView(verifyBtn)
 
@@ -5529,7 +5558,8 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                 }
-            } catch (_: Exception) {
+            }
+ catch (_: Exception) {
             } finally {
                 isRefreshingLocalDvrStats = false
             }
@@ -5568,6 +5598,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+
         }
     }
 
@@ -5874,6 +5905,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
+
             if (!isChangingExisting) {
                 dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.setOnClickListener {
                     dialog.dismiss()
@@ -5984,6 +6016,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+
         }
 
         activeVaultPasswordPromptDialog = dialog
@@ -6270,6 +6303,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+
         }
 
         if (silent && !isResumeCheck) {
@@ -6339,7 +6373,8 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                 }
-            },
+            }
+,
             onDecideLater = {
                 activeTeamSyncConflictDialog = null
                 lastTeamConflictSnoozedAtMs = System.currentTimeMillis()
@@ -6540,7 +6575,8 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                 }
-            } catch (_: Exception) {}
+            }
+ catch (_: Exception) {}
         }
     }
 
@@ -6594,6 +6630,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
+
             // 2. Remap Show 6 Trios & remove hardcoded Show 6 Great League default (`show6-preset3-gl-1`)
             prefs.getString(OverlayService.PREFS_KEY_SHOW6_PRESETS_OF_3, null)?.takeIf { it.isNotBlank() }?.let { raw ->
                 val list: List<TeamPreset>? = try { gson.fromJson(raw, presetType) } catch (_: Exception) { null }
@@ -6615,6 +6652,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+
 
             // 3. Remap Show 6 Rosters of 6 & remove hardcoded Show 6 Great League defaults (`show6-gl-bf-default`, `show6-opp-gl-default`)
             for (rKey in listOf(OverlayService.PREFS_KEY_SHOW6_ROSTERS_OF_6, OverlayService.PREFS_KEY_SHOW6_OPPONENT_ROSTERS_OF_6)) {
@@ -6640,6 +6678,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
+
             // 4. Remap GBL & Show 6 Battle Logs
             for ((lKey, isS6) in listOf(OverlayService.PREFS_KEY_BATTLE_LOGS to false, OverlayService.PREFS_KEY_SHOW6_BATTLE_LOGS to true)) {
                 prefs.getString(lKey, null)?.takeIf { it.isNotBlank() }?.let { raw ->
@@ -6659,6 +6698,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+
 
             prefs.edit().putBoolean(OverlayService.PREFS_KEY_V511_LEAGUE_REMAP_DONE, true).apply()
         } catch (_: Exception) {}
@@ -7514,6 +7554,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+
             events
         } catch (_: Exception) {
             emptyList()
@@ -7641,7 +7682,8 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                 }
-            } catch (_: Exception) {}
+            }
+ catch (_: Exception) {}
         }
     }
 
@@ -7755,7 +7797,8 @@ class MainActivity : AppCompatActivity() {
                         renderBattleLogPage()
                     }
                 }
-            } catch (_: Exception) {}
+            }
+ catch (_: Exception) {}
         }
     }
 
@@ -7846,7 +7889,8 @@ class MainActivity : AppCompatActivity() {
                         } catch (_: Exception) {}
                     }
                 }
-            } catch (_: Exception) {
+            }
+ catch (_: Exception) {
             } finally {
                 withContext(Dispatchers.Main) {
                     metricsV2BackfillPendingCount = 0
@@ -7860,6 +7904,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+
         }
     }
 
@@ -8245,7 +8290,8 @@ class MainActivity : AppCompatActivity() {
                         OverlayService.parseRankingsJsonStatic(leagueKey, rFile.readText())
                     }
                 }
-            } catch (_: Exception) {}
+            }
+ catch (_: Exception) {}
 
             val presets = loadPresets()
             val aiTimelineByBattleId = try {
@@ -9215,6 +9261,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+
         }
         var basePart = working.replace(parenRegex, " ").replace(Regex("\\s+"), " ").trim()
         var formPart = parenForms.joinToString("_")
@@ -10030,7 +10077,8 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                 }
-            } finally {
+            }
+ finally {
                 isRecalculatingPresets.set(false)
             }
         }
@@ -11293,6 +11341,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
+
             for (entry in dayEntries) {
                 val isWin = entry.result.equals("WIN", ignoreCase = true)
                 val isSelectedForBatch = isBattleLogMultiSelectMode && entry.id in selectedBattleLogIds
@@ -12259,6 +12308,41 @@ class MainActivity : AppCompatActivity() {
         snapBtns.addView(makeToggleChip("💾 Save PNG", false) {
             exportEloChartPng(EloChartPngExporter.KIND_SEASON_SNAPSHOT, saveToPhotos = true)
         })
+        snapBtns.addView(
+            makeToggleChip(
+                if (!vis.canViewPastSeasons && isPastSeasonReq) "🔒 🏆 GBL Wrapped" else "🏆 GBL Wrapped",
+                false,
+                warnCol
+            ) {
+                if (!vis.canViewPastSeasons && isPastSeasonReq) {
+                    showSupporterFeatureGateDialog(
+                        "🏆 Past-Season GBL Wrapped Archive",
+                        "Current Season GBL Wrapped cards are 100% Free! Past-Season & All-Time GBL Wrapped cards unlock in Lifetime Supporter (\$2 one-time) or higher."
+                    )
+                } else {
+                    val rankForWrap = if (!isShow6CombatMode()) {
+                        GblRankRampEngine.computeStatusFromBattleLogs(
+                            anchor = GblRankRampEngine.loadAnchor(prefs, gson),
+                            logs = loadBattleLogs(),
+                            currentUserElo = curElo,
+                            seasonId = currSeason.id,
+                            seasonStartMs = currSeason.startMs,
+                            seasonEndMs = currSeason.endMs
+                        )
+                    } else null
+                    val wrappedSummary = CreatorCardsAnalyticsEngine.buildGblWrappedSummary(
+                        filteredLogs = filtered,
+                        allModeLogs = loadBattleLogs(),
+                        presets = presets,
+                        eloReport = report,
+                        rankRampStatus = rankForWrap,
+                        scopeLabel = exportScopeLabel,
+                        seasonTitle = currSeason.name
+                    )
+                    showGblWrappedDialog(wrappedSummary, theme)
+                }
+            }
+        )
         snapBar.addView(snapBtns)
         container.addView(snapBar)
 
@@ -12833,7 +12917,8 @@ class MainActivity : AppCompatActivity() {
                         canvas.drawCircle(cx, cy, 4.2f * density, dotPaint)
                     }
                 }
-            }.apply {
+            }
+.apply {
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     (130 * density).toInt()
@@ -13665,6 +13750,12 @@ class MainActivity : AppCompatActivity() {
                 styleMiniBtn(this, 0xFF475569.toInt())
                 visibility = if (hasDvrVideoInitial) android.view.View.VISIBLE else android.view.View.GONE
             }
+            val canExportClip = effTierDialog in setOf("supporter", "pro", "vip", "comp") ||
+                OverlayService.isPaidOrAlumniTierStatic(effTierDialog)
+            val btnExportClip = TextView(this).apply {
+                text = if (canExportClip) "🎬 9:16 Clip" else "🔒 🎬 9:16 Clip"
+                styleMiniBtn(this, 0xFF7E22CE.toInt())
+            }
 
             topToolbarRow1.addView(btnModeToggle, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = (5 * density).toInt() })
             topToolbarRow1.addView(btnPinToggle, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = (5 * density).toInt() })
@@ -13673,6 +13764,7 @@ class MainActivity : AppCompatActivity() {
 
             topToolbarRow2.addView(btnReportIssue, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = (5 * density).toInt() })
             topToolbarRow2.addView(btnUnflagIssue, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = (5 * density).toInt() })
+            topToolbarRow2.addView(btnExportClip, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = (5 * density).toInt() })
             topToolbarRow2.addView(android.view.View(this), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             topToolbarRow2.addView(btnDeleteDvr, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
@@ -14184,6 +14276,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+
             onAsyncTraceLoadedCallback = {
                 if (isVideoMode && traceFrames.isNotEmpty()) {
                     syncFrameAtMs(0L)
@@ -14245,6 +14338,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+
 
             var videoLoadedOnce = false
             fun ensureVideoSourceLoaded() {
@@ -15863,6 +15957,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
+
             btnPublicToggle.setOnClickListener {
                 val nextPub = !(vaultMeta?.isPublic == true)
                 lifecycleScope.launch(Dispatchers.IO) {
@@ -15876,6 +15971,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+
 
             btnShareLink.setOnClickListener {
                 val existingUrl = vaultMeta?.shareUrl.orEmpty()
@@ -15929,6 +16025,59 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+
+            btnExportClip.setOnClickListener {
+                if (!canExportClip) {
+                    showSupporterFeatureGateDialog(
+                        "🎬 9:16 Highlight Clip Exporter",
+                        "Export 720×1280 vertical Shorts/Reels/TikTok clips with auto clutch trim, synced Duel Scope HUD, and smart frosted Trainer IGN blur in Lifetime Supporter (\$2 one-time), Legend Pro, or VIP (30 FPS)!"
+                    )
+                    return@setOnClickListener
+                }
+                val mp4Candidate = localMp4File?.takeIf { it.exists() }
+                    ?: java.io.File(replaysDir, "${cleanBattleId}_video.mp4").takeIf { it.exists() }
+                if (mp4Candidate == null) {
+                    val shareUrlNow = vaultMeta?.shareUrl.orEmpty()
+                    if (shareUrlNow.isNotBlank()) {
+                        val clipUrl = if (shareUrlNow.contains("?")) "$shareUrlNow&clip=1" else "$shareUrlNow?clip=1"
+                        Toast.makeText(this, "🌐 Opening Cloud Clip Studio in browser (local MP4 was rotated)...", Toast.LENGTH_LONG).show()
+                        try {
+                            startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(clipUrl)))
+                        } catch (_: Exception) {}
+                    } else {
+                        Toast.makeText(this, "⚠️ No DVR MP4 file found for this battle yet.", Toast.LENGTH_SHORT).show()
+                    }
+                    return@setOnClickListener
+                }
+                recalcMp4TimeCompression()
+                val auditObj = precomputedIoAudit ?: currentDialogEntry.coachAudit
+                val infList: List<InflectionInputKt> = auditObj?.inflections.orEmpty().map { inf ->
+                    InflectionInputKt(
+                        tSec = inf.tSec,
+                        deltaFog = inf.deltaFog,
+                        headline = inf.actualSummary.ifBlank { null },
+                        title = inf.kind,
+                        grade = inf.verdict
+                    )
+                }
+                val durSec = when {
+                    traceSummaryDurationMs > 1000L -> traceSummaryDurationMs / 1000.0
+                    (currentDialogEntry.battleDurationSec ?: 0.0) > 1.0 -> currentDialogEntry.battleDurationSec!!
+                    else -> 90.0
+                }
+                val eloStr = currentDialogEntry.userElo?.takeIf { it > 0 }?.let { "$it ELO" } ?: ""
+                showNativeHighlightClipStudioDialog(
+                    sourceMp4 = mp4Candidate,
+                    traceFile = localTraceFile?.takeIf { it.exists() } ?: java.io.File(replaysDir, "${cleanBattleId}_deep_trace.jsonl").takeIf { it.exists() },
+                    leagueLabel = currentDialogEntry.league,
+                    eloLabel = eloStr,
+                    inflections = infList,
+                    durationSec = durSec,
+                    theme = getActiveAppTheme(),
+                    mp4Ratio = mp4TimeCompressionRatio.toDouble()
+                )
+            }
+
 
             btnDeleteDvr.setOnClickListener {
                 val delDialog = AlertDialog.Builder(this)
@@ -16257,6 +16406,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+
         } catch (e: Exception) {
             Toast.makeText(this, "Error opening Battle Recap: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
         }
@@ -16466,6 +16616,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+
         }
         updateSettingsAccordionSummaries()
     }
@@ -17417,6 +17568,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+
         }
         return emptyList()
     }
@@ -17875,6 +18027,7 @@ class MainActivity : AppCompatActivity() {
             val btnEdit = itemView.findViewById<ImageButton>(R.id.btn_edit_preset)
             val btnDelete = itemView.findViewById<ImageButton>(R.id.btn_delete_preset)
             val btnClone = itemView.findViewById<Button>(R.id.btn_clone_preset)
+            val btnShareTeamCard = itemView.findViewById<Button>(R.id.btn_share_team_card)
             val btnCopyMode = itemView.findViewById<Button>(R.id.btn_copy_preset_mode)
             val btnSwapOpp6 = itemView.findViewById<Button>(R.id.btn_swap_preset_opp6)
 
@@ -18625,6 +18778,10 @@ class MainActivity : AppCompatActivity() {
                 showPresetEditorDialog(cloned)
             }
 
+            btnShareTeamCard?.setOnClickListener {
+                showTeamCardExportDialog(preset)
+            }
+
             btnCopyMode?.setOnClickListener {
                 if (show6ModeNow) {
                     val targetLg = when {
@@ -18809,6 +18966,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
+
             btnDelete.setOnClickListener {
                 val allUnfiltered = loadPresets()
                 if (allUnfiltered.size <= 1) {
@@ -18853,6 +19011,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+
 
             presetsContainer.addView(itemView)
         }
@@ -19182,6 +19341,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+
         }
 
         field.setOnClickListener {
@@ -19614,7 +19774,8 @@ class MainActivity : AppCompatActivity() {
                         r.copy(league = remappedLg.ifBlank { fallbackLg })
                     }
                 }
-            } catch (_: Exception) {}
+            }
+ catch (_: Exception) {}
         }
         prefs.edit().putString(OverlayService.PREFS_KEY_SHOW6_ROSTERS_OF_6, gson.toJson(defaults)).apply()
         return defaults
@@ -19655,7 +19816,8 @@ class MainActivity : AppCompatActivity() {
                         r.copy(league = OverlayService.remapLegacyLeagueForModeStatic(r.league, isShow6 = true))
                     }
                 }
-            } catch (_: Exception) {}
+            }
+ catch (_: Exception) {}
         }
         prefs.edit().putString(OverlayService.PREFS_KEY_SHOW6_OPPONENT_ROSTERS_OF_6, gson.toJson(defaults)).apply()
         return defaults
@@ -19686,7 +19848,8 @@ class MainActivity : AppCompatActivity() {
                         map[remappedKey] = v.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
                     }
                 }
-            } catch (_: Exception) {}
+            }
+ catch (_: Exception) {}
         }
         return map
     }
@@ -20148,6 +20311,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
+
             btnSuggestMoves.setOnClickListener {
                 suggestBox.visibility = android.view.View.VISIBLE
                 suggestBox.removeAllViews()
@@ -20202,6 +20366,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+
 
             container.addView(card)
         }
@@ -20730,6 +20895,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+
             override fun onStartTrackingTouch(seekBar: SeekBar?) {}
             override fun onStopTrackingTouch(seekBar: SeekBar?) {}
         })
@@ -20884,6 +21050,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+
             val copyTop3Now = System.currentTimeMillis()
             val newGblPreset = TeamPreset(
                 id = UUID.randomUUID().toString(),
@@ -23952,6 +24119,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+
         }
 
         btnDialogSuggestUpgrades?.setOnClickListener {
@@ -24101,6 +24269,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+
         }
 
         btnDialogOptimizeMovesets?.setOnClickListener {
@@ -24543,7 +24712,8 @@ class MainActivity : AppCompatActivity() {
                         Toast.makeText(this@MainActivity, "PvPoke gamemaster & $selectedCount selected league rankings synced!", Toast.LENGTH_SHORT).show()
                     }
                 }
-            } catch (e: Exception) {
+            }
+ catch (e: Exception) {
                 withContext(Dispatchers.Main) {
                     dbStatusText.text = "Database Sync Failed: ${e.localizedMessage}\n${formatDbAndLeagueStatusText()}"
                     btnDownloadDb.isEnabled = true
@@ -24767,6 +24937,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+
             override fun onStartTrackingTouch(seekBar: SeekBar?) {}
             override fun onStopTrackingTouch(seekBar: SeekBar?) {}
         })
@@ -24969,6 +25140,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+
         }
 
         findViewById<Button>(R.id.btn_gbl_log_cadence)?.setOnClickListener {
@@ -25363,6 +25535,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+
         }
     }
 
@@ -25564,6 +25737,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+
             refreshBestBuddyVisual()
             refreshBuiltBadge()
         }
@@ -25916,7 +26090,8 @@ class MainActivity : AppCompatActivity() {
                         nextEdit.selectAll()
                     }
                 }
-            })
+            }
+)
             edit.setOnFocusChangeListener { _, hasFocus ->
                 if (!hasFocus && edit.text?.toString()?.trim().isNullOrEmpty()) {
                     controller.isProgrammaticUpdate = true
@@ -26811,6 +26986,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+
             headRow.addView(editLabel)
             headRow.addView(btnShadow)
             if (ivLabCandidates.size > 1) {
@@ -26925,6 +27101,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+
             movesRow.addView(makeMoveField("Fast", cand.fastMove, true, false) { mv ->
                 val cIdx = ivLabCandidates.indexOfFirst { it.id == cand.id }
                 if (cIdx >= 0) ivLabCandidates[cIdx] = ivLabCandidates[cIdx].copy(fastMove = mv)
@@ -27030,6 +27207,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+
         })
         container.addView(ctaRow)
 
@@ -27810,7 +27988,8 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                 }
-            })
+            }
+)
         }
         val btnAdd = Button(this).apply {
             text = "+ Add Built"
@@ -28318,5 +28497,568 @@ class MainActivity : AppCompatActivity() {
             }
             .setNegativeButton("Cancel", null)
             .show()
+    }
+
+    // =========================================================================
+    // #8 & #6 CREATOR & SHARING SUITE NATIVE DIALOGS
+    // =========================================================================
+
+    private fun showImportSharedTeamDialog(initialRaw: String?) {
+        val theme = getActiveAppTheme()
+        val density = resources.displayMetrics.density
+        val pad = (14 * density).toInt()
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, pad)
+            setBackgroundColor(theme.surfaceColor)
+        }
+        wrap.addView(TextView(this).apply {
+            text = "Paste a SilphScope ?team= link or compact team string to save it directly into your Teams roster."
+            setTextColor(theme.secondaryTextColor)
+            textSize = 11.5f
+        })
+        val inputUrl = EditText(this).apply {
+            hint = "https://silphscopepvp.com/?team=gl|S_Feraligatr~Shadow Claw~..."
+            setText(initialRaw.orEmpty())
+            setTextColor(theme.primaryTextColor)
+            setHintTextColor(theme.secondaryTextColor)
+            textSize = 12f
+        }
+        val inputName = EditText(this).apply {
+            hint = "Custom Team Name (optional)"
+            setTextColor(theme.primaryTextColor)
+            setHintTextColor(theme.secondaryTextColor)
+            textSize = 12f
+        }
+        val previewTv = TextView(this).apply {
+            textSize = 11f
+            setTextColor(theme.accentColor)
+            setPadding(0, (6 * density).toInt(), 0, 0)
+        }
+        fun updatePreview(raw: String) {
+            val dec = CreatorCardsAnalyticsEngine.decodeCompactTeamImportString(raw)
+            if (dec == null || dec.slots.isEmpty()) {
+                previewTv.text = if (raw.isBlank()) "Waiting for team link..." else "⚠️ Invalid or incomplete team string"
+            } else {
+                val lg = CreatorCardsAnalyticsEngine.cleanCreatorLeagueLabel(dec.league)
+                val mons = dec.slots.joinToString(" • ") { s ->
+                    val sh = if (s.isShadow) "S_${s.name}" else s.name
+                    val bb = if (s.isBestBuddy) " Lv51" else ""
+                    "$sh${if (s.cp > 0) " (${s.cp})" else ""}$bb"
+                }
+                previewTv.text = "✓ $lg: $mons"
+            }
+        }
+        updatePreview(initialRaw.orEmpty())
+        inputUrl.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) {
+                updatePreview(s?.toString().orEmpty())
+            }
+        })
+        wrap.addView(inputUrl)
+        wrap.addView(inputName)
+        wrap.addView(previewTv)
+
+        AlertDialog.Builder(this)
+            .setTitle("📥 Import Shared Team")
+            .setView(wrap)
+            .setPositiveButton("📥 Import Team") { _, _ ->
+                val decoded = CreatorCardsAnalyticsEngine.decodeCompactTeamImportString(inputUrl.text?.toString().orEmpty())
+                if (decoded == null || decoded.slots.isEmpty()) {
+                    Toast.makeText(this, "⚠️ Invalid ?team= link or compact string.", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                val targetLg = decoded.league.ifBlank { "GREAT LEAGUE" }
+                val slots: List<PokemonSlot> = decoded.slots.take(3).map { s ->
+                    val spWithShadow = if (s.isShadow) "Shadow ${s.name}" else s.name
+                    val rec = OverlayService.resolveRecommendedMovesForSpecies(
+                        spWithShadow, targetLg, if (s.cp > 0) s.cp else null, s.ivs.ifBlank { null }, s.isBestBuddy
+                    )
+                    PokemonSlot(
+                        name = spWithShadow,
+                        cp = if (s.cp > 0) s.cp else (rec?.defaultCp ?: 1500),
+                        fastMove = s.fastMove.ifBlank { rec?.defaultFastMove.orEmpty() },
+                        chargedMove1 = s.chargedMove1.ifBlank { rec?.chargedMove1.orEmpty() },
+                        chargedMove2 = s.chargedMove2.ifBlank { rec?.chargedMove2.orEmpty() },
+                        ivs = s.ivs.ifBlank { OverlayService.formatDefaultIvsForLeague(rec, targetLg) },
+                        plusMoveLevel = if (s.plusMoveLevel > 0) s.plusMoveLevel else 4,
+                        isBestBuddy = s.isBestBuddy
+                    )
+                }
+                val nowMs = System.currentTimeMillis()
+                val title = inputName.text?.toString()?.trim().orEmpty().ifBlank {
+                    slots.joinToString(" / ") { CreatorCardsAnalyticsEngine.formatShadowShortName(it.name).substringBefore(" ") }
+                }
+                val created = TeamPreset(
+                    id = UUID.randomUUID().toString(),
+                    name = title,
+                    league = targetLg,
+                    pokemon = slots,
+                    isSelected = true,
+                    updatedAt = nowMs,
+                    combatMode = if (isShow6CombatMode()) "show6" else "gbl"
+                )
+                val updated = loadPresets().map { it.copy(isSelected = false) }.toMutableList()
+                updated.add(0, created)
+                savePresets(updated)
+                TeamSyncReconciler.markLocalTeamOrderChangedStatic(
+                    prefs = prefs,
+                    gson = gson,
+                    combatMode = if (isShow6CombatMode()) "show6" else "gbl",
+                    changedAtMs = nowMs
+                )
+                setSelectedPreset(created.id)
+                refreshPresetsUi()
+                triggerTwoDeviceCloudSync(silent = true)
+                Toast.makeText(this, "📥 Imported '${created.name}'!", Toast.LENGTH_LONG).show()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showTeamCardExportDialog(preset: TeamPreset) {
+        val theme = getActiveAppTheme()
+        val density = resources.displayMetrics.density
+        val pad = (12 * density).toInt()
+        val logs = loadBattleLogs()
+        val allPresets = loadPresets()
+        val report = EloTiltAnalyticsEngine.computeReport(
+            entries = logs,
+            presets = allPresets,
+            currentUserElo = OverlayService.getCurrentUserEloStatic(prefs),
+            membershipTier = OverlayService.getEffectiveReplayTierStatic(prefs),
+            combatMode = if (isShow6CombatMode()) "show6" else "gbl",
+            isCurrentSeasonScope = true
+        )
+        val summary = CreatorCardsAnalyticsEngine.buildTeamCardSummary(preset, logs, report)
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, pad)
+            setBackgroundColor(theme.surfaceColor)
+        }
+        val statusTv = TextView(this).apply {
+            text = "🎨 Rendering 2× Retina Team Card with real sprites..."
+            setTextColor(theme.secondaryTextColor)
+            textSize = 11f
+        }
+        val imgView = android.widget.ImageView(this).apply {
+            adjustViewBounds = true
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = (8 * density).toInt() }
+        }
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.END
+            setPadding(0, (10 * density).toInt(), 0, 0)
+        }
+        var renderedBmp: android.graphics.Bitmap? = null
+        val fileName = CreatorCardsPngExporter.buildTeamCardFilename(summary.teamName)
+
+        fun makeDlgBtn(lbl: String, bg: Int, fg: Int = 0xFFFFFFFF.toInt(), onClick: () -> Unit): Button =
+            Button(this).apply {
+                text = lbl
+                textSize = 11f
+                isAllCaps = false
+                setTextColor(fg)
+                backgroundTintList = android.content.res.ColorStateList.valueOf(bg)
+                setOnClickListener { onClick() }
+            }
+
+        val btnCopyLink = makeDlgBtn("🔗 ?team= Link", 0xFF0F766E.toInt()) {
+            val clip = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+            clip?.setPrimaryClip(android.content.ClipData.newPlainText("SilphScope Team Link", summary.teamShareUrl))
+            Toast.makeText(this, "🔗 Copied 1-tap Team Import link!", Toast.LENGTH_SHORT).show()
+        }
+        val btnSave = makeDlgBtn("💾 Save PNG", 0xFF334155.toInt()) {
+            val bmp = renderedBmp ?: return@makeDlgBtn
+            lifecycleScope.launch(Dispatchers.IO) {
+                val (_, msg) = EloChartPngExporter.savePngToGallery(this@MainActivity, bmp, fileName)
+                withContext(Dispatchers.Main) { Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show() }
+            }
+        }
+        val btnShare = makeDlgBtn("📤 Share PNG", theme.accentColor, contrastingInkColor(theme.accentColor)) {
+            val bmp = renderedBmp ?: return@makeDlgBtn
+            lifecycleScope.launch(Dispatchers.IO) {
+                val uri = EloChartPngExporter.writePngToShareCache(this@MainActivity, bmp, fileName)
+                withContext(Dispatchers.Main) {
+                    EloChartPngExporter.launchSharePngIntent(
+                        this@MainActivity, uri, "Share Team Card",
+                        "${summary.teamName} (${summary.leagueLabel}) · Import: ${summary.teamShareUrl}"
+                    )
+                }
+            }
+        }
+        btnRow.addView(btnCopyLink)
+        btnRow.addView(btnSave)
+        btnRow.addView(btnShare)
+        root.addView(statusTv)
+        root.addView(imgView)
+        root.addView(btnRow)
+
+        val dlg = AlertDialog.Builder(this)
+            .setTitle("🃏 ${summary.teamName} (16:10)")
+            .setView(root)
+            .setNegativeButton("Close", null)
+            .create()
+        dlg.setOnDismissListener {
+            val old = renderedBmp
+            renderedBmp = null
+            try { old?.recycle() } catch (_: Exception) {}
+        }
+        dlg.show()
+
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val bmp = CreatorCardsPngExporter.renderTeamCardVariantABitmap(this@MainActivity, summary, theme)
+                withContext(Dispatchers.Main) {
+                    if (!dlg.isShowing) {
+                        try { bmp.recycle() } catch (_: Exception) {}
+                        return@withContext
+                    }
+                    renderedBmp = bmp
+                    imgView.setImageBitmap(bmp)
+                    statusTv.text = "✓ ${summary.leagueLabel} · ${summary.wins}W–${summary.losses}L · ${summary.archetype}"
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    statusTv.text = "❌ Render failed: ${e.message}"
+                }
+            }
+        }
+    }
+
+    private fun showGblWrappedDialog(summary: GblWrappedSummaryKt, theme: AppThemePalette) {
+        val density = resources.displayMetrics.density
+        val pad = (12 * density).toInt()
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, pad)
+            setBackgroundColor(theme.surfaceColor)
+        }
+        val fmtRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        var currentFormat = "9:16"
+        var renderedBmp: android.graphics.Bitmap? = null
+        val statusTv = TextView(this).apply {
+            text = "🎨 Rendering 9:16 Story GBL Wrapped..."
+            setTextColor(theme.secondaryTextColor)
+            textSize = 11f
+            setPadding(0, (6 * density).toInt(), 0, 0)
+        }
+        val imgView = android.widget.ImageView(this).apply {
+            adjustViewBounds = true
+            maxHeight = (resources.displayMetrics.heightPixels * 0.52).toInt()
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = (6 * density).toInt() }
+        }
+
+        val btn916 = Button(this).apply { text = "📱 9:16 Story"; textSize = 11f; isAllCaps = false }
+        val btn45 = Button(this).apply { text = "🖼️ 4:5 Feed"; textSize = 11f; isAllCaps = false }
+
+        fun renderFmt(fmt: String, isDialogShowing: () -> Boolean) {
+            currentFormat = fmt
+            statusTv.text = "🎨 Rendering $fmt GBL Wrapped..."
+            btn916.backgroundTintList = android.content.res.ColorStateList.valueOf(
+                if (fmt == "9:16") theme.accentColor else theme.elevatedColor
+            )
+            btn45.backgroundTintList = android.content.res.ColorStateList.valueOf(
+                if (fmt == "4:5") theme.accentColor else theme.elevatedColor
+            )
+            lifecycleScope.launch(Dispatchers.IO) {
+                try {
+                    val bmp = CreatorCardsPngExporter.renderGblWrappedBitmap(this@MainActivity, summary, fmt, theme)
+                    withContext(Dispatchers.Main) {
+                        if (!isDialogShowing()) {
+                            try { bmp.recycle() } catch (_: Exception) {}
+                            return@withContext
+                        }
+                        val prev = renderedBmp
+                        renderedBmp = bmp
+                        imgView.setImageBitmap(bmp)
+                        if (prev != null && prev !== bmp) try { prev.recycle() } catch (_: Exception) {}
+                        statusTv.text = "✓ ${summary.scopeLabel} · ${summary.wins}W–${summary.losses}L (${summary.winPct}%)"
+                    }
+                } catch (e: Exception) {
+                    withContext(Dispatchers.Main) { statusTv.text = "❌ Failed: ${e.message}" }
+                }
+            }
+        }
+
+        fmtRow.addView(btn916)
+        fmtRow.addView(btn45)
+
+        val actRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.END
+            setPadding(0, (8 * density).toInt(), 0, 0)
+        }
+        val btnSave = Button(this).apply {
+            text = "💾 Save PNG"; textSize = 11f; isAllCaps = false
+            backgroundTintList = android.content.res.ColorStateList.valueOf(0xFF334155.toInt())
+            setTextColor(0xFFFFFFFF.toInt())
+        }
+        val btnShare = Button(this).apply {
+            text = "📤 Share PNG"; textSize = 11f; isAllCaps = false
+            backgroundTintList = android.content.res.ColorStateList.valueOf(theme.accentColor)
+            setTextColor(contrastingInkColor(theme.accentColor))
+        }
+        actRow.addView(btnSave)
+        actRow.addView(btnShare)
+
+        root.addView(fmtRow)
+        root.addView(statusTv)
+        root.addView(imgView)
+        root.addView(actRow)
+
+        val dlg = AlertDialog.Builder(this)
+            .setTitle("🏆 ${summary.seasonTitle} GBL Wrapped")
+            .setView(root)
+            .setNegativeButton("Close", null)
+            .create()
+
+        btn916.setOnClickListener { renderFmt("9:16") { dlg.isShowing } }
+        btn45.setOnClickListener { renderFmt("4:5") { dlg.isShowing } }
+        btnSave.setOnClickListener {
+            val bmp = renderedBmp ?: return@setOnClickListener
+            val fn = CreatorCardsPngExporter.buildGblWrappedFilename(summary.scopeLabel, currentFormat)
+            lifecycleScope.launch(Dispatchers.IO) {
+                val (_, msg) = EloChartPngExporter.savePngToGallery(this@MainActivity, bmp, fn)
+                withContext(Dispatchers.Main) { Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show() }
+            }
+        }
+        btnShare.setOnClickListener {
+            val bmp = renderedBmp ?: return@setOnClickListener
+            val fn = CreatorCardsPngExporter.buildGblWrappedFilename(summary.scopeLabel, currentFormat)
+            lifecycleScope.launch(Dispatchers.IO) {
+                val uri = EloChartPngExporter.writePngToShareCache(this@MainActivity, bmp, fn)
+                withContext(Dispatchers.Main) {
+                    EloChartPngExporter.launchSharePngIntent(
+                        this@MainActivity, uri, "Share GBL Wrapped ($currentFormat)",
+                        "${summary.seasonTitle} · ${summary.wins}W-${summary.losses}L (${summary.winPct}%)"
+                    )
+                }
+            }
+        }
+        dlg.setOnDismissListener {
+            val old = renderedBmp
+            renderedBmp = null
+            try { old?.recycle() } catch (_: Exception) {}
+        }
+        dlg.show()
+        renderFmt("9:16") { dlg.isShowing }
+    }
+
+    private fun showNativeHighlightClipStudioDialog(
+        sourceMp4: java.io.File,
+        traceFile: java.io.File?,
+        leagueLabel: String,
+        eloLabel: String,
+        inflections: List<InflectionInputKt>,
+        durationSec: Double,
+        theme: AppThemePalette,
+        mp4Ratio: Double
+    ) {
+        val density = resources.displayMetrics.density
+        val pad = (14 * density).toInt()
+        val maxSec = kotlin.math.max(10.0, durationSec)
+        val anchor = CreatorCardsAnalyticsEngine.computeClutchHighlightWindow(maxSec, inflections)
+        var startSec = anchor.startSec
+        var endSec = anchor.endSec
+        var swingBanner = anchor.label
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, pad)
+            setBackgroundColor(theme.surfaceColor)
+        }
+        val infoTv = TextView(this).apply {
+            text = "🔥 Auto-Anchored: $swingBanner\nOutput: 720×1280 @ 30fps • Synced HUD + IGN Privacy Blur"
+            setTextColor(theme.primaryTextColor)
+            textSize = 11.5f
+        }
+        root.addView(infoTv)
+
+        val trimTv = TextView(this).apply {
+            setTextColor(theme.accentColor)
+            textSize = 12f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(0, (8 * density).toInt(), 0, (4 * density).toInt())
+        }
+        fun refreshTrimLabel() {
+            val len = kotlin.math.max(5.0, endSec - startSec)
+            trimTv.text = String.format(java.util.Locale.US, "✂️ Clip Window: %.1fs → %.1fs (%.1fs)", startSec, endSec, len)
+        }
+        refreshTrimLabel()
+        root.addView(trimTv)
+
+        val seekMax = (maxSec * 10.0).toInt().coerceAtLeast(100)
+        val seekStart = android.widget.SeekBar(this).apply {
+            max = seekMax
+            progress = (startSec * 10.0).toInt().coerceIn(0, seekMax)
+        }
+        val seekEnd = android.widget.SeekBar(this).apply {
+            max = seekMax
+            progress = (endSec * 10.0).toInt().coerceIn(0, seekMax)
+        }
+        seekStart.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: android.widget.SeekBar?, p: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                startSec = (p / 10.0).coerceIn(0.0, maxSec - 5.0)
+                if (endSec - startSec < 5.0) endSec = kotlin.math.min(maxSec, startSec + 5.0)
+                if (endSec - startSec > 30.0) endSec = kotlin.math.min(maxSec, startSec + 30.0)
+                seekEnd.progress = (endSec * 10.0).toInt().coerceIn(0, seekMax)
+                refreshTrimLabel()
+            }
+            override fun onStartTrackingTouch(sb: android.widget.SeekBar?) {}
+            override fun onStopTrackingTouch(sb: android.widget.SeekBar?) {}
+        })
+        seekEnd.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: android.widget.SeekBar?, p: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                endSec = (p / 10.0).coerceIn(5.0, maxSec)
+                if (endSec - startSec < 5.0) startSec = kotlin.math.max(0.0, endSec - 5.0)
+                if (endSec - startSec > 30.0) startSec = kotlin.math.max(0.0, endSec - 30.0)
+                seekStart.progress = (startSec * 10.0).toInt().coerceIn(0, seekMax)
+                refreshTrimLabel()
+            }
+            override fun onStartTrackingTouch(sb: android.widget.SeekBar?) {}
+            override fun onStopTrackingTouch(sb: android.widget.SeekBar?) {}
+        })
+        root.addView(TextView(this).apply { text = "Start Time:"; textSize = 10.5f; setTextColor(theme.secondaryTextColor) })
+        root.addView(seekStart)
+        root.addView(TextView(this).apply { text = "End Time (5s–30s):"; textSize = 10.5f; setTextColor(theme.secondaryTextColor) })
+        root.addView(seekEnd)
+
+        val blurSwitch = android.widget.Switch(this).apply {
+            text = "🕵️ Blur Trainer IGNs (keep Pokémon & shields crisp)"
+            isChecked = true
+            setTextColor(theme.primaryTextColor)
+            textSize = 11.5f
+            setPadding(0, (8 * density).toInt(), 0, (4 * density).toInt())
+        }
+        root.addView(blurSwitch)
+
+        val progBar = android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+            visibility = android.view.View.GONE
+        }
+        val progStatus = TextView(this).apply {
+            text = ""
+            textSize = 11f
+            setTextColor(theme.secondaryTextColor)
+        }
+        root.addView(progBar)
+        root.addView(progStatus)
+
+        val actionsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.END
+            setPadding(0, (10 * density).toInt(), 0, 0)
+        }
+        val btnRender = Button(this).apply {
+            text = "🎬 Render 9:16 MP4"; textSize = 11f; isAllCaps = false
+            backgroundTintList = android.content.res.ColorStateList.valueOf(0xFF7E22CE.toInt())
+            setTextColor(0xFFFFFFFF.toInt())
+        }
+        val btnSaveVid = Button(this).apply {
+            text = "💾 Save MP4"; textSize = 11f; isAllCaps = false; visibility = android.view.View.GONE
+            backgroundTintList = android.content.res.ColorStateList.valueOf(0xFF334155.toInt())
+            setTextColor(0xFFFFFFFF.toInt())
+        }
+        val btnShareVid = Button(this).apply {
+            text = "📤 Share"; textSize = 11f; isAllCaps = false; visibility = android.view.View.GONE
+            backgroundTintList = android.content.res.ColorStateList.valueOf(theme.accentColor)
+            setTextColor(contrastingInkColor(theme.accentColor))
+        }
+        actionsRow.addView(btnRender)
+        actionsRow.addView(btnSaveVid)
+        actionsRow.addView(btnShareVid)
+        root.addView(actionsRow)
+
+        var cancelled = false
+        var exportJob: kotlinx.coroutines.Job? = null
+        var exportedMp4: java.io.File? = null
+
+        val dlg = AlertDialog.Builder(this)
+            .setTitle("🎬 9:16 Highlight Clip Studio")
+            .setView(root)
+            .setNegativeButton("Close") { _, _ -> cancelled = true; exportJob?.cancel() }
+            .create()
+        dlg.setOnDismissListener { cancelled = true; exportJob?.cancel() }
+
+        btnRender.setOnClickListener {
+            if (exportJob?.isActive == true) {
+                cancelled = true
+                exportJob?.cancel()
+                btnRender.text = "🎬 Render 9:16 MP4"
+                progStatus.text = "Cancelled."
+                return@setOnClickListener
+            }
+            cancelled = false
+            btnSaveVid.visibility = android.view.View.GONE
+            btnShareVid.visibility = android.view.View.GONE
+            progBar.visibility = android.view.View.VISIBLE
+            progBar.progress = 2
+            progStatus.text = "⏳ Transcoding 720×1280 @ 30fps..."
+            btnRender.text = "⏹ Cancel"
+            val req = HighlightClipExporter.ClipExportRequest(
+                sourceMp4 = sourceMp4,
+                traceFile = traceFile,
+                startSec = startSec,
+                endSec = endSec,
+                hideNames = blurSwitch.isChecked,
+                leagueLabel = leagueLabel,
+                eloLabel = eloLabel,
+                swingBanner = swingBanner,
+                theme = theme,
+                mp4TimeCompressionRatio = mp4Ratio
+            )
+            exportJob = lifecycleScope.launch(Dispatchers.IO) {
+                try {
+                    val result = HighlightClipExporter.export9x16HighlightClip(
+                        context = this@MainActivity,
+                        req = req,
+                        onProgress = { f ->
+                            progBar.post { progBar.progress = (f * 100f).toInt().coerceIn(0, 100) }
+                        },
+                        isCancelled = { cancelled }
+                    )
+                    withContext(Dispatchers.Main) {
+                        exportedMp4 = result.outputFile
+                        btnRender.text = "🎬 Re-Render"
+                        progBar.progress = 100
+                        progStatus.text = String.format(java.util.Locale.US, "✅ Ready: %.1fs (%d frames @ 30fps)", result.durationSec, result.frameCount)
+                        btnSaveVid.visibility = android.view.View.VISIBLE
+                        btnShareVid.visibility = android.view.View.VISIBLE
+                    }
+                } catch (e: Exception) {
+                    withContext(Dispatchers.Main) {
+                        btnRender.text = "🎬 Render 9:16 MP4"
+                        progStatus.text = "❌ ${e.message ?: "Export failed"}"
+                    }
+                }
+            }
+        }
+        btnSaveVid.setOnClickListener {
+            val f = exportedMp4 ?: return@setOnClickListener
+            lifecycleScope.launch(Dispatchers.IO) {
+                val (_, msg) = HighlightClipExporter.saveClipToGallery(this@MainActivity, f)
+                withContext(Dispatchers.Main) { Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show() }
+            }
+        }
+        btnShareVid.setOnClickListener {
+            val f = exportedMp4 ?: return@setOnClickListener
+            HighlightClipExporter.launchShareClipIntent(this, f)
+        }
+        dlg.show()
     }
 }

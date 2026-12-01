@@ -23,9 +23,22 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v10.10',
+    codename: 'Creator & Sharing Suite: 1-Tap Team Cards (?team=), Dual-Format GBL Wrapped & 9:16 Highlight Clip Studio',
+    badge: 'CURRENT',
+    date: 'Dec 2026',
+    summary: 'Delivers full Android + Web + Worker parity for the Creator & Sharing Suite (#8 + #6): 1-tap 16:10 Team Card PNGs with real sprites, Shadow aura/flames, Lv51 Best Buddy markers, BMF/WAE/EQ stats, and cross-platform ?team= / silphscope://team 1-tap imports; dual-format 9:16 & 4:5 End-of-Season GBL Wrapped PNGs; and the 720×1280 @ 30fps 9:16 Highlight Clip Exporter with auto clutch inflection anchoring, synced HUD stage, and smart Trainer IGN privacy blur.',
+    icon: '🎬',
+    accentColor: '#38BDF8',
+    highlights: [
+      '#8 1-Tap Shareable Team Cards & ?team= Deep-Link Codec (App.tsx, MainActivity.kt, creatorCardsAnalytics.ts, CreatorCardsAnalyticsEngine.kt, worker.mjs): Renders 2× Retina 16:10 Variant A Team Cards with CORS-safe sprites via /v1/sprites/proxy, Shadow aura/S_ notation, Lv51 Best Buddy badges, and instant cross-platform ?view=teams&team= / silphscope://team sharing (100% Free).',
+      '#8 Dual-Format End-of-Season GBL Wrapped (EloTiltDashboard.tsx, MainActivity.kt, creatorCardsPngExport.ts, CreatorCardsPngExporter.kt): Generates 9:16 Story/Shorts and 4:5 Feed/Discord PNG summaries with sparkline trajectory, Top Climber trio, MVP Safe-Swap, Nemesis Lead, Luck vs. Skill, and Sweet Spot stats (Free Current Season; Archive on Supporter+).',
+      '#6 720×1280 @ 30fps 9:16 Highlight Clip Studio (worker.mjs, HighlightClipExporter.kt, App.tsx, MainActivity.kt): Adds browser Clip Studio on /watch/:shareId and background Android MediaExtractor/MediaCodec/MediaMuxer transcoding with uncropped gameplay framing, synced HUD strip, max-|deltaFog| clutch auto-anchoring, and frosted Trainer IGN privacy blur (Supporter+ / Pro / VIP).'
+    ]
+  },
+  {
     version: 'v10.01',
     codename: 'Multi-Turn Pre-Zoom Energy Restore, Matchup-Anchor Relock, Opening Swap Guard & BYOK Flash Fallback',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Eliminates false energy-overcount alerts on re-entering banked opponents via per-phase phaseStartOppEnergy auditing, extends pre-cutscene rollback snapshot/restore across all 1t–5t fast moves, preserves and rescales prior-matchup banked energy during mid-battle fast-move locks, guards opening "Go," swap banners against false intro resets and battle-clock rewinds, adds bounded 2t–5t post-charge/swap catch-up, updates Stage 0 Coach-before-Audit ordering and move stats, and adds multi-model BYOK Gemini Flash fallback.',
     icon: '⚡',

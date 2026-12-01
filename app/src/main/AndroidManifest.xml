@@ -44,6 +44,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="silphscope" android:host="battle_log" />
+                <data android:scheme="silphscope" android:host="team" />
                 <data android:scheme="gbl" android:host="battle_log" />
             </intent-filter>
         </activity>
