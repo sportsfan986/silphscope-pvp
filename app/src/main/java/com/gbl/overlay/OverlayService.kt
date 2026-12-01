@@ -93,8 +93,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "10.00"
-        const val APP_VERSION_CODE = 2000
+        const val APP_VERSION = "10.01"
+        const val APP_VERSION_CODE = 2001
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -4516,6 +4516,264 @@ class OverlayService : LifecycleService() {
             return 0
         }
 
+        internal data class PreZoomRestoreResult(
+            val restoredOppEnergy: Int,
+            val restoredPhaseOppTurns: Int,
+            val restoredLastCreditMs: Long,
+            val preZoomPlayerTurnsHint: Int
+        )
+
+        /**
+         * Evaluates opponent charge-energy overcount / cap violations on a single combat phase.
+         * Uses per-phase `phaseStartOppEnergy` when available, falling back to `prevThrowResidualAfter`
+         * only across an unbroken single phase (no intervening swap or user charged move).
+         */
+        internal fun evaluateOppEnergyOvercountStatic(
+            preThrowCheckE: Int,
+            residualNow: Int,
+            reqEnergy: Int,
+            effTurns: Int,
+            effFastE: Int,
+            phaseElapsedMs: Long?,
+            phaseStartOppEnergy: Int?,
+            prevThrowResidualAfter: Int?,
+            sameUnbrokenPhaseSincePrevThrow: Boolean
+        ): Pair<Boolean, String?> {
+            val safeTurns = effTurns.coerceIn(1, 5)
+            val safeFastE = effFastE.coerceIn(2, 20)
+            val residualMaxAllowed = (100 - reqEnergy + safeFastE).coerceIn(0, 100)
+            if (residualNow > residualMaxAllowed) {
+                return true to "CAP_CEILING:$residualMaxAllowed"
+            }
+            if (phaseElapsedMs != null && phaseElapsedMs >= 0L) {
+                val baseE: Int? = phaseStartOppEnergy?.takeIf { it in 0..100 }
+                    ?: if (sameUnbrokenPhaseSincePrevThrow) prevThrowResidualAfter?.coerceIn(0, 100) else null
+                if (baseE != null) {
+                    val gainedE = preThrowCheckE.coerceIn(0, 100) - baseE
+                    val maxPhysE = kotlin.math.ceil((phaseElapsedMs.toDouble() + 1000.0) / (safeTurns * 500.0)).toInt().coerceAtLeast(0) * safeFastE + safeFastE * 2
+                    if (gainedE > maxPhysE && gainedE >= safeFastE * 3) {
+                        return true to "PHASE_GAIN:$baseE:$gainedE:$maxPhysE"
+                    }
+                }
+            }
+            return false to null
+        }
+
+        /**
+         * Restores pre-zoom opponent turns/energy across 1t–5t fast moves when a charge circle
+         * shrink/dim rollback preceded `"Get Ready!"`, `"Attack incoming!"`, or a manual user swap.
+         */
+        internal fun computePreZoomOppRestoreStatic(
+            oppFastTurns: Int,
+            oppFastEnergy: Int,
+            oppIdlePaused: Boolean,
+            oppTentativeAfkCarryOver: Boolean,
+            targetSlotIdx: Int,
+            snapSlotIdx: Int,
+            snapMs: Long,
+            nowMs: Long,
+            phaseStartAnchorMs: Long,
+            snapOppEnergy: Int,
+            snapPhaseOppTurns: Int,
+            snapPhasePlayerTurns: Int,
+            snapLastCreditMs: Long,
+            currentOppEnergy: Int,
+            currentPhaseOppTurns: Int,
+            currentLastCreditMs: Long,
+            maxPhysicalOppMovesInPhase: Int
+        ): PreZoomRestoreResult? {
+            if (oppFastTurns !in 1..5 || oppIdlePaused || oppTentativeAfkCarryOver) return null
+            if (targetSlotIdx !in 0..2 || snapSlotIdx != targetSlotIdx) return null
+            if (snapMs <= 0L || (nowMs - snapMs) !in 0L..2800L || snapMs < phaseStartAnchorMs) return null
+            val safeFastE = oppFastEnergy.coerceIn(2, 20)
+            val safeCurE = currentOppEnergy.coerceIn(0, 100)
+            val remPhys = (maxPhysicalOppMovesInPhase - (currentPhaseOppTurns / oppFastTurns)).coerceAtLeast(0)
+            val physCeilE = if (maxPhysicalOppMovesInPhase < 99) {
+                (safeCurE + remPhys * safeFastE).coerceIn(0, 100)
+            } else {
+                100
+            }
+            val restoredE = if (snapOppEnergy > safeCurE) {
+                snapOppEnergy.coerceAtMost(max(safeCurE, physCeilE))
+            } else {
+                safeCurE
+            }
+            val maxPhysTurns = if (maxPhysicalOppMovesInPhase < 99) {
+                maxPhysicalOppMovesInPhase * oppFastTurns
+            } else {
+                snapPhaseOppTurns
+            }
+            val restoredTurns = max(currentPhaseOppTurns, min(snapPhaseOppTurns, maxPhysTurns))
+            return PreZoomRestoreResult(
+                restoredOppEnergy = restoredE,
+                restoredPhaseOppTurns = restoredTurns,
+                restoredLastCreditMs = max(currentLastCreditMs, snapLastCreditMs),
+                preZoomPlayerTurnsHint = snapPhasePlayerTurns.coerceAtLeast(0)
+            )
+        }
+
+        /**
+         * Preserves and rescales prior-matchup banked energy when Type-Eff or ΔHP/Cadence locks an
+         * opponent's non-standard fast move mid-battle.
+         */
+        internal fun computeFastMoveRelockEnergyStatic(
+            anchorTurns: Int,
+            anchorEnergy: Int,
+            hasThrownCharged: Boolean,
+            newCompletedMovesInMatchup: Int,
+            winTurns: Int,
+            winEnergy: Int
+        ): Int {
+            val safeWinTurns = winTurns.coerceIn(1, 5)
+            val safeWinEnergy = winEnergy.coerceIn(2, 20)
+            val priorEnergy = if (!hasThrownCharged && anchorTurns > 0) {
+                (anchorTurns / safeWinTurns) * safeWinEnergy
+            } else {
+                anchorEnergy.coerceIn(0, 100)
+            }
+            return (priorEnergy + newCompletedMovesInMatchup.coerceAtLeast(0) * safeWinEnergy).coerceIn(0, 100)
+        }
+
+        /**
+         * Guards opening 3-2-1 intro countdown detection against undimmed `"Go, <Species>!"` swap banners
+         * once an opponent is detected or the battle intro has already fired.
+         */
+        internal fun evaluateIntroCountdownTriggerStatic(
+            hasDimmedCircles: Boolean,
+            hasExplicitCountdownToken: Boolean,
+            hasGoSpeciesToken: Boolean,
+            hasFullOpeningBalls: Boolean,
+            hasOpeningNameplateCp: Boolean,
+            hasAnyHpBar: Boolean,
+            isBattleActive: Boolean,
+            leadConfirmedByGoBanner: Boolean,
+            hasIntroCountdownFiredInCurrentBattle: Boolean,
+            detectedOpponentsCount: Int,
+            timelineEventsEmpty: Boolean
+        ): Pair<Boolean, Boolean> {
+            val allowGoTokenAsIntro = hasGoSpeciesToken && (hasDimmedCircles || (detectedOpponentsCount == 0 && !hasIntroCountdownFiredInCurrentBattle))
+            val effectiveOcrCountdown = hasExplicitCountdownToken || allowGoTokenAsIntro
+            val suppressReArmAfterLead = hasIntroCountdownFiredInCurrentBattle &&
+                detectedOpponentsCount >= 1 &&
+                !hasDimmedCircles &&
+                !hasExplicitCountdownToken
+            val hasCandidateIntro = !suppressReArmAfterLead && (
+                (hasDimmedCircles && (effectiveOcrCountdown || hasFullOpeningBalls || hasOpeningNameplateCp)) ||
+                    (effectiveOcrCountdown && (hasFullOpeningBalls || hasOpeningNameplateCp || hasAnyHpBar))
+                )
+            val shouldResetFalseActiveStart = hasCandidateIntro &&
+                isBattleActive &&
+                !leadConfirmedByGoBanner &&
+                !hasIntroCountdownFiredInCurrentBattle &&
+                detectedOpponentsCount <= 1 &&
+                hasFullOpeningBalls &&
+                timelineEventsEmpty &&
+                (hasExplicitCountdownToken || (hasDimmedCircles && hasGoSpeciesToken))
+            return hasCandidateIntro to shouldResetFalseActiveStart
+        }
+
+        /**
+         * Prevents delayed first-fast-move circle confirmation after an opening lead swap from
+         * rewinding `battleClockAnchorMs` forward (jumping `battleElapsedMs` backwards).
+         */
+        internal fun resolveOpeningBattleClockAnchorStatic(
+            existingAnchorMs: Long,
+            candidateAnchorMs: Long,
+            hasActiveOpponent: Boolean
+        ): Long {
+            return if (hasActiveOpponent &&
+                existingAnchorMs > 0L &&
+                existingAnchorMs < candidateAnchorMs &&
+                (candidateAnchorMs - existingAnchorMs) <= 20_000L
+            ) {
+                existingAnchorMs
+            } else {
+                candidateAnchorMs
+            }
+        }
+
+        /**
+         * Bounded corroborated wall-clock catch-up for 2t–5t opponents at `"Attack incoming!"`
+         * when post-charge/post-swap `cut=1` or `pT=0` windows hide intermediate fast turns.
+         */
+        internal fun computeCorroboratedMultiTurnAdditionalMovesStatic(
+            oppFastTurns: Int,
+            oppIdlePaused: Boolean,
+            oppTentativeAfkCarryOver: Boolean,
+            nowMs: Long,
+            phaseStartMs: Long,
+            creditedOppMoves: Int,
+            effectivePlayerTurns: Int,
+            lastCreditMs: Long,
+            zoomCutoffMs: Long,
+            isPostChargeOrSwapAnchor: Boolean,
+            oppIdleLastDropMs: Long,
+            oppLastRawPulseMs: Long,
+            oppSlotLastHpStepMs: Long,
+            userSlotLastHpStepMs: Long,
+            lastCirclesVisibleMs: Long
+        ): Int {
+            if (oppFastTurns !in 2..5 || oppIdlePaused || oppTentativeAfkCarryOver) return 0
+            if (phaseStartMs <= 0L || nowMs <= phaseStartMs) return 0
+            val oppMoveMs = oppFastTurns * 500L
+            val phaseElapsedMs = (nowMs - phaseStartMs).coerceAtLeast(0L)
+            val maxPhysicalMovesInPhase = if (phaseElapsedMs <= 12000L) {
+                ((phaseElapsedMs + 450L) / oppMoveMs).toInt().coerceAtLeast(0)
+            } else {
+                99
+            }
+            val maxExtraByPhase = (maxPhysicalMovesInPhase - creditedOppMoves).coerceAtLeast(0)
+            if (maxExtraByPhase <= 0) return 0
+            val latestHpOrPulseMs = maxOf(
+                oppIdleLastDropMs,
+                oppLastRawPulseMs,
+                oppSlotLastHpStepMs,
+                userSlotLastHpStepMs
+            )
+
+            if (creditedOppMoves == 0 && effectivePlayerTurns == 0) {
+                val hasActiveSignal = latestHpOrPulseMs >= phaseStartMs &&
+                    (nowMs - latestHpOrPulseMs) <= (oppMoveMs + 3500L)
+                val hasPostChargeWindow = isPostChargeOrSwapAnchor && phaseElapsedMs <= 7500L
+                if (!hasActiveSignal && !hasPostChargeWindow) return 0
+                if (phaseElapsedMs < oppMoveMs + zoomCutoffMs.coerceAtLeast(0L)) return 0
+                val targetEndMs = (nowMs - zoomCutoffMs.coerceAtLeast(0L)).coerceAtLeast(phaseStartMs)
+                val rawMoves = ((targetEndMs - phaseStartMs + 250L).coerceAtLeast(0L) / oppMoveMs).toInt()
+                val moveCap = if (oppFastTurns >= 4) 2 else 3
+                return minOf(rawMoves, maxExtraByPhase, moveCap).coerceAtLeast(0)
+            }
+
+            if (creditedOppMoves > 0 && lastCreditMs >= phaseStartMs && nowMs > lastCreditMs) {
+                val hasRecentActivity = latestHpOrPulseMs >= phaseStartMs &&
+                    (nowMs - latestHpOrPulseMs) <= (oppMoveMs + 2500L)
+                if (!hasRecentActivity) return 0
+                val targetEndMs = (nowMs - zoomCutoffMs.coerceAtLeast(0L)).coerceAtLeast(lastCreditMs)
+                val corroboratedCapMs = maxOf(
+                    latestHpOrPulseMs + 650L,
+                    if (lastCirclesVisibleMs > lastCreditMs) lastCirclesVisibleMs + 450L else 0L
+                )
+                val effectiveEndMs = min(targetEndMs, corroboratedCapMs)
+                if (effectiveEndMs <= lastCreditMs) return 0
+                val rawMoves = ((effectiveEndMs - lastCreditMs) / oppMoveMs).toInt().coerceIn(0, 2)
+                return min(rawMoves, maxExtraByPhase).coerceAtLeast(0)
+            }
+            return 0
+        }
+
+        /**
+         * Physical player fast-move ceiling in the current phase, adding a +750ms grace buffer when
+         * recovering immediately after a charged-move cutscene exit (`lastChargedAttackLoggedMs`).
+         */
+        internal fun computeMaxPhysicalPlayerMovesInPhaseStatic(
+            elapsedInPhaseMs: Long,
+            userMoveDurationMs: Long,
+            isPostChargeAnchor: Boolean
+        ): Int {
+            if (elapsedInPhaseMs > 6000L) return 99
+            val graceMs = if (isPostChargeAnchor) 750L else 450L
+            return ((elapsedInPhaseMs.coerceAtLeast(0L) + graceMs) / userMoveDurationMs.coerceAtLeast(500L)).toInt().coerceAtLeast(1)
+        }
+
         /**
          * Task 1 Anti-AFK Guard: Allows `oppIdlePaused` to engage on 1-turn fast-move opponents
          * when cumulative expected fast damage reaches >=10% across >=6 readable frames (~3.2s+)
@@ -5684,6 +5942,8 @@ class OverlayService : LifecycleService() {
     internal val oppInZeroStageDropSumPct = IntArray(3) { 0 }
     internal val oppInZeroStageMoveCount = IntArray(3) { 0 }
     internal val oppInMatchupAnchorOppTurns = IntArray(3) { 0 }
+    internal val oppInMatchupAnchorOppEnergy = IntArray(3) { 0 }
+    internal val oppSlotHasThrownChargedMove = BooleanArray(3) { false }
     internal val userOutFastDropSumPct = IntArray(3) { 0 }
     internal val userOutFastMoveCount = IntArray(3) { 0 }
     internal val userOutZeroStageDropSumPct = IntArray(3) { 0 }
@@ -5787,6 +6047,8 @@ class OverlayService : LifecycleService() {
         oppInZeroStageDropSumPct.fill(0)
         oppInZeroStageMoveCount.fill(0)
         oppInMatchupAnchorOppTurns.fill(0)
+        oppInMatchupAnchorOppEnergy.fill(0)
+        oppSlotHasThrownChargedMove.fill(false)
         userOutFastDropSumPct.fill(0)
         userOutFastMoveCount.fill(0)
         userOutZeroStageDropSumPct.fill(0)
@@ -5910,6 +6172,8 @@ class OverlayService : LifecycleService() {
     internal var pendingChargedAttackOppEnergyMeterBefore: Int = -1
     internal var pendingChargedAttackOppEnergyHpBefore: Int = -1
     internal var pendingChargedAttackPhaseElapsedMs: Long = -1L
+    internal val phaseStartOppSlotEnergy = IntArray(3) { 0 }
+    internal var pendingChargedAttackPhaseStartOppEnergy: Int = -1
     internal var pendingChargedAttackPhaseOppTurns: Int = 0
     internal var pendingChargedAttackPhasePlayerTurns: Int = 0
     internal var pendingChargedAttackFloorAddedEnergy: Int = 0
@@ -6058,15 +6322,28 @@ class OverlayService : LifecycleService() {
     internal var confirmedMovePhaseOppTurns: Int = 0
     internal var proactiveRolledBackAnchorMs: Long = 0L
 
-    /** Captures 1-turn opponent sub-turn high-water energy before pre-cutscene flicker/stall rollbacks clear it. */
+    /** Captures 1t–5t opponent high-water energy/turns before pre-cutscene flicker/stall rollbacks clear it. */
     internal fun snapshotPreZoomOppEnergyIfNeeded(oppIdx: Int, oppTurns: Int, nowMs: Long) {
-        if (oppIdx in 0..2 && oppTurns == 1 && (oppSlotEnergy[oppIdx] > confirmedMoveOppEnergy || phaseOppTurns > confirmedMovePhaseOppTurns)) {
+        if (oppIdx in 0..2 &&
+            oppTurns in 1..5 &&
+            !oppIdlePaused[oppIdx] &&
+            !oppTentativeAfkCarryOver &&
+            (oppSlotEnergy[oppIdx] > confirmedMoveOppEnergy ||
+                phaseOppTurns > confirmedMovePhaseOppTurns ||
+                phasePlayerTurns > confirmedPhasePlayerTurns)
+        ) {
             lastPreZoomOppSlotIdx = oppIdx
             lastPreZoomOppEnergy = oppSlotEnergy[oppIdx].coerceIn(0, 100)
             lastPreZoomPhaseOppTurns = phaseOppTurns
             lastPreZoomPhasePlayerTurns = phasePlayerTurns
             lastPreZoomOppLastCreditedMs = oppLastFastCreditedAtMs[oppIdx]
             lastPreZoomSnapshotMs = nowMs
+        }
+    }
+
+    internal fun snapshotPhaseStartOppSlotEnergies() {
+        for (i in 0..2) {
+            phaseStartOppSlotEnergy[i] = oppSlotEnergy[i].coerceIn(0, 100)
         }
     }
 
@@ -6238,35 +6515,47 @@ class OverlayService : LifecycleService() {
 
         // 2. OCR countdown / battle intro banner in central battlefield region (including "3"/"2"/"1"/"Go, <Species>!")
         val allIntroLines = midBannerLines + oppLines + playerTopLines
-        val hasOcrCountdownToken = allIntroLines.any { line ->
+        var hasExplicitCountdownToken = false
+        var hasGoSpeciesToken = false
+        for (line in allIntroLines) {
             val text = line.text.trim().lowercase()
-            text == "3" || text == "2" || text == "1" ||
+            if (text == "3" || text == "2" || text == "1" ||
                 text == "battle!" || text == "battle" || text == "go!" ||
-                text.startsWith("go,") || text.startsWith("go ") ||
                 text.contains("3...") || text.contains("2...") || text.contains("1...") ||
                 text.startsWith("vs") || text.endsWith("vs") || text == "vs" || text == "versus"
+            ) {
+                hasExplicitCountdownToken = true
+            } else if (text.startsWith("go,") || text.startsWith("go ")) {
+                hasGoSpeciesToken = true
+            }
         }
 
         // 3. Opening 3v3 Pokéballs or early top-right nameplate + CP before floating HP bars appear at "1"
         val hasFullOpeningBalls = sampledPlayerBalls == 3 && sampledOppBalls == 3
         val hasOpeningNameplateCp = sampledTopRightNameplateVisible && hasExplicitOppCpInCurrentFrame
+        val hasAnyHpBar = sampledPlayerHpPct in 1..100 || sampledOppHpPct in 1..100
 
-        val hasCandidateIntro = (hasDimmedCircles && (hasOcrCountdownToken || hasFullOpeningBalls || hasOpeningNameplateCp)) ||
-            (hasOcrCountdownToken && (hasFullOpeningBalls || hasOpeningNameplateCp || sampledPlayerHpPct in 1..100 || sampledOppHpPct in 1..100))
+        val (hasCandidateIntro, shouldResetFalseActiveStart) = OverlayService.evaluateIntroCountdownTriggerStatic(
+            hasDimmedCircles = hasDimmedCircles,
+            hasExplicitCountdownToken = hasExplicitCountdownToken,
+            hasGoSpeciesToken = hasGoSpeciesToken,
+            hasFullOpeningBalls = hasFullOpeningBalls,
+            hasOpeningNameplateCp = hasOpeningNameplateCp,
+            hasAnyHpBar = hasAnyHpBar,
+            isBattleActive = isBattleActive,
+            leadConfirmedByGoBanner = leadConfirmedByGoBanner,
+            hasIntroCountdownFiredInCurrentBattle = hasIntroCountdownFiredInCurrentBattle,
+            detectedOpponentsCount = detectedOpponents.size,
+            timelineEventsEmpty = battleTimelineEvents.isEmpty()
+        )
 
         val now = System.currentTimeMillis()
         if (hasCandidateIntro) {
             introCountdownConfirmFrames++
             introCountdownMissingFrames = 0
             // Immediate trigger if both dimmed circles & OCR token match, or 2-frame debounce otherwise
-            val isConfirmed = (hasDimmedCircles && hasOcrCountdownToken) || introCountdownConfirmFrames >= 2
+            val isConfirmed = (hasDimmedCircles && (hasExplicitCountdownToken || hasGoSpeciesToken)) || introCountdownConfirmFrames >= 2
             if (isConfirmed && !isBattleIntroCountdownActive) {
-                val shouldResetFalseActiveStart = isBattleActive &&
-                    !leadConfirmedByGoBanner &&
-                    hasOcrCountdownToken &&
-                    sampledPlayerBalls == 3 &&
-                    sampledOppBalls == 3 &&
-                    battleTimelineEvents.isEmpty()
                 isBattleIntroCountdownActive = true
                 introCountdownStartMs = now
                 if (!isBattleActive || shouldResetFalseActiveStart) {
@@ -8167,6 +8456,7 @@ class OverlayService : LifecycleService() {
         val oppFastTurns: Int? = null,
         val oppFastEnergy: Int? = null,
         val phaseElapsedMs: Long? = null,
+        val phaseStartOppEnergy: Int? = null,
         val floorAddedEnergy: Int? = null
     )
 
@@ -15754,7 +16044,11 @@ class OverlayService : LifecycleService() {
                             val earlyMoves = (measuredEarly.toDouble() / userFastEnergyForStats.toDouble()).roundToInt().coerceIn(1, 4)
                             val earlyTurns = earlyMoves * userFastTurnsForStats
                             hasBattleStarted = true
-                            battleClockAnchorMs = nowMs - (earlyMoves * userMoveDurationEarlyMs)
+                            battleClockAnchorMs = OverlayService.resolveOpeningBattleClockAnchorStatic(
+                                existingAnchorMs = battleClockAnchorMs,
+                                candidateAnchorMs = nowMs - (earlyMoves * userMoveDurationEarlyMs),
+                                hasActiveOpponent = !isWaitingForOpponent && detectedOpponents.isNotEmpty()
+                            )
                             lastTurnTickTimeMs = nowMs
                             turnResidualMs = 0L
                             battleTurnIndex = max(battleTurnIndex, earlyTurns)
@@ -16002,6 +16296,7 @@ class OverlayService : LifecycleService() {
                 if (!oppFastMoveConfirmed[activeOppIdx]) {
                     oppCumulativeFastDmgPct[activeOppIdx] = 0
                     oppInMatchupAnchorOppTurns[activeOppIdx] = oppSlotTurnsOnField[activeOppIdx]
+                    oppInMatchupAnchorOppEnergy[activeOppIdx] = oppSlotEnergy[activeOppIdx].coerceIn(0, 100)
                     oppFastEffCandidateBucket[activeOppIdx] = 0
                     oppFastEffCandidateFrames[activeOppIdx] = 0
                     oppFastEffCandidateUserSpecies[activeOppIdx] = null
@@ -16893,10 +17188,14 @@ class OverlayService : LifecycleService() {
             if (shouldRollbackProactive) {
                 val markAnchor = nowMs > (proactiveStepExpectedConfirmMs + 500L)
                 snapshotPreZoomOppEnergyIfNeeded(activeOppIdx, oppFastTurnsForStats, nowMs)
-                val preserve1TurnOnCut = oppFastTurnsForStats == 1 && !canAccumulateFastEnergy && isExplicitChargeOrPromptInterrupt
+                val preserveOppOnExplicitCut = oppFastTurnsForStats in 1..5 &&
+                    !oppIdlePaused[activeOppIdx] &&
+                    !oppTentativeAfkCarryOver &&
+                    !canAccumulateFastEnergy &&
+                    isExplicitChargeOrPromptInterrupt
                 rollbackPendingProactiveStep(
                     markAnchorRolledBack = markAnchor,
-                    preserveOppSubTurnEnergy = (preserveOppOnPlayerFaint || preserve1TurnOnCut) &&
+                    preserveOppSubTurnEnergy = (preserveOppOnPlayerFaint || preserveOppOnExplicitCut) &&
                         activeUserIdx == proactiveStepSlotIdx &&
                         !awaitingPostUserChargeCircleSync &&
                         !markAnchor
@@ -16913,10 +17212,14 @@ class OverlayService : LifecycleService() {
         ) {
             // Immediately roll back any unconfirmed sub-turn interpolated opponent energy when a charge-scene animation cut starts
             snapshotPreZoomOppEnergyIfNeeded(activeOppIdx, oppFastTurnsForStats, nowMs)
-            val preserve1TurnOnCut = oppFastTurnsForStats == 1 && !canAccumulateFastEnergy && isExplicitChargeOrPromptInterrupt
+            val preserveOppOnExplicitCut = oppFastTurnsForStats in 1..5 &&
+                !oppIdlePaused[activeOppIdx] &&
+                !oppTentativeAfkCarryOver &&
+                !canAccumulateFastEnergy &&
+                isExplicitChargeOrPromptInterrupt
             rollbackPendingProactiveStep(
                 markAnchorRolledBack = false,
-                preserveOppSubTurnEnergy = (preserveOppOnPlayerFaint || preserve1TurnOnCut) && !awaitingPostUserChargeCircleSync
+                preserveOppSubTurnEnergy = (preserveOppOnPlayerFaint || preserveOppOnExplicitCut) && !awaitingPostUserChargeCircleSync
             )
             hpChanged = true
         }
@@ -17689,29 +17992,36 @@ class OverlayService : LifecycleService() {
                 }
                 var effectiveLastOppCreditAtUserThrowMs = oppLastFastCreditedAtMs[activeOppIdx]
                 var preZoomPlayerTurnsAtUserThrow = 0
-                if (oppFastTurnsForStats == 1 &&
-                    lastPreZoomOppSlotIdx == activeOppIdx &&
-                    lastPreZoomSnapshotMs > 0L &&
-                    (nowMs - lastPreZoomSnapshotMs) in 0L..2800L &&
-                    lastPreZoomSnapshotMs >= oppPhaseBoundaryMs
-                ) {
-                    if (lastPreZoomOppEnergy > oppSlotEnergy[activeOppIdx]) {
-                        val remPhys = (maxPhysicalOppMovesAtUserThrow - (phaseOppTurns / oppFastTurnsForStats.coerceIn(1, 5))).coerceAtLeast(0)
-                        val physCeilE = if (maxPhysicalOppMovesAtUserThrow < 99) {
-                            (oppSlotEnergy[activeOppIdx] + remPhys * oppFastEnergyForStats).coerceIn(0, 100)
-                        } else 100
-                        val clampedSnapE = lastPreZoomOppEnergy.coerceAtMost(max(oppSlotEnergy[activeOppIdx], physCeilE))
-                        if (clampedSnapE > oppSlotEnergy[activeOppIdx]) {
-                            oppSlotEnergy[activeOppIdx] = clampedSnapE
-                            oppSlotEnergyMeter[activeOppIdx] = max(oppSlotEnergyMeter[activeOppIdx], clampedSnapE).coerceIn(0, 100)
-                        }
+                val restoredUserThrowZoom = OverlayService.computePreZoomOppRestoreStatic(
+                    oppFastTurns = oppFastTurnsForStats,
+                    oppFastEnergy = oppFastEnergyForStats,
+                    oppIdlePaused = oppIdlePaused[activeOppIdx],
+                    oppTentativeAfkCarryOver = oppTentativeAfkCarryOver,
+                    targetSlotIdx = activeOppIdx,
+                    snapSlotIdx = lastPreZoomOppSlotIdx,
+                    snapMs = lastPreZoomSnapshotMs,
+                    nowMs = nowMs,
+                    phaseStartAnchorMs = oppPhaseBoundaryMs,
+                    snapOppEnergy = lastPreZoomOppEnergy,
+                    snapPhaseOppTurns = lastPreZoomPhaseOppTurns,
+                    snapPhasePlayerTurns = lastPreZoomPhasePlayerTurns,
+                    snapLastCreditMs = lastPreZoomOppLastCreditedMs,
+                    currentOppEnergy = oppSlotEnergy[activeOppIdx],
+                    currentPhaseOppTurns = phaseOppTurns,
+                    currentLastCreditMs = effectiveLastOppCreditAtUserThrowMs,
+                    maxPhysicalOppMovesInPhase = maxPhysicalOppMovesAtUserThrow
+                )
+                if (restoredUserThrowZoom != null) {
+                    if (restoredUserThrowZoom.restoredOppEnergy > oppSlotEnergy[activeOppIdx]) {
+                        oppSlotEnergy[activeOppIdx] = restoredUserThrowZoom.restoredOppEnergy
+                        oppSlotEnergyMeter[activeOppIdx] = max(oppSlotEnergyMeter[activeOppIdx], restoredUserThrowZoom.restoredOppEnergy).coerceIn(0, 100)
                     }
-                    if (lastPreZoomPhaseOppTurns > phaseOppTurns) {
-                        oppSlotTurnsOnField[activeOppIdx] = (oppSlotTurnsOnField[activeOppIdx] + (lastPreZoomPhaseOppTurns - phaseOppTurns)).coerceAtLeast(0)
-                        phaseOppTurns = lastPreZoomPhaseOppTurns
+                    if (restoredUserThrowZoom.restoredPhaseOppTurns > phaseOppTurns) {
+                        oppSlotTurnsOnField[activeOppIdx] = (oppSlotTurnsOnField[activeOppIdx] + (restoredUserThrowZoom.restoredPhaseOppTurns - phaseOppTurns)).coerceAtLeast(0)
+                        phaseOppTurns = restoredUserThrowZoom.restoredPhaseOppTurns
                     }
-                    effectiveLastOppCreditAtUserThrowMs = max(effectiveLastOppCreditAtUserThrowMs, lastPreZoomOppLastCreditedMs)
-                    preZoomPlayerTurnsAtUserThrow = lastPreZoomPhasePlayerTurns
+                    effectiveLastOppCreditAtUserThrowMs = restoredUserThrowZoom.restoredLastCreditMs
+                    preZoomPlayerTurnsAtUserThrow = restoredUserThrowZoom.preZoomPlayerTurnsHint
                     lastPreZoomSnapshotMs = 0L
                 }
                 val effectivePlayerThrowTurns = maxOf(confirmedPhasePlayerTurns, phasePlayerTurns, preZoomPlayerTurnsAtUserThrow)
@@ -19811,7 +20121,11 @@ class OverlayService : LifecycleService() {
                         if (!hasBattleStarted && measuredEnergy > 0) {
                             val earlyMoves = (measuredEnergy.toDouble() / userFastEnergyForStats.toDouble()).roundToInt().coerceIn(1, 4)
                             hasBattleStarted = true
-                            battleClockAnchorMs = nowMs - (earlyMoves * userMoveDurationMs)
+                            battleClockAnchorMs = OverlayService.resolveOpeningBattleClockAnchorStatic(
+                                existingAnchorMs = battleClockAnchorMs,
+                                candidateAnchorMs = nowMs - (earlyMoves * userMoveDurationMs),
+                                hasActiveOpponent = !isWaitingForOpponent && detectedOpponents.isNotEmpty()
+                            )
                             lastTurnTickTimeMs = nowMs
                             turnResidualMs = 0L
                             phaseStartPlayerEnergy = 0
@@ -19839,8 +20153,12 @@ class OverlayService : LifecycleService() {
                                 max(2, 3 / userFastTurnsForStats.coerceIn(1, 5))
                             }
                             val rawCappedMoves = if (curE > 0) rawNewMoves.coerceIn(1, maxMidCatchupMoves) else rawNewMoves.coerceIn(1, maxInitCatchupMoves)
-                            val maxPhysicalTotalPlayerMovesInPhase = if (phaseAnchorMs > 0L && elapsedInPhaseMs <= 6000L) {
-                                ((elapsedInPhaseMs + 450L) / userMoveDurationMs.coerceAtLeast(500L)).toInt().coerceAtLeast(1)
+                            val maxPhysicalTotalPlayerMovesInPhase = if (phaseAnchorMs > 0L) {
+                                OverlayService.computeMaxPhysicalPlayerMovesInPhaseStatic(
+                                    elapsedInPhaseMs = elapsedInPhaseMs,
+                                    userMoveDurationMs = userMoveDurationMs,
+                                    isPostChargeAnchor = lastChargedAttackLoggedMs > 0L && phaseAnchorMs == lastChargedAttackLoggedMs
+                                )
                             } else {
                                 99
                             }
@@ -20301,7 +20619,14 @@ class OverlayService : LifecycleService() {
                         oppSlotBpToastEmitted[activeOppIdx] = false
                         val effectiveTurnsEff = max(elapsedEvalTurnsEarly - fastDetectTurnOffset.coerceIn(0, 3), winTurns)
                         val newCompletedMovesEff = (effectiveTurnsEff / winTurns).coerceAtLeast(1)
-                        oppSlotEnergy[activeOppIdx] = (newCompletedMovesEff * winEnergy).coerceIn(0, 100)
+                        oppSlotEnergy[activeOppIdx] = OverlayService.computeFastMoveRelockEnergyStatic(
+                            anchorTurns = oppInMatchupAnchorOppTurns[activeOppIdx],
+                            anchorEnergy = oppInMatchupAnchorOppEnergy[activeOppIdx],
+                            hasThrownCharged = oppSlotHasThrownChargedMove[activeOppIdx],
+                            newCompletedMovesInMatchup = newCompletedMovesEff,
+                            winTurns = winTurns,
+                            winEnergy = winEnergy
+                        )
                         oppSlotEnergyMeter[activeOppIdx] = oppSlotEnergy[activeOppIdx]
                         oppSlotEnergyHp[activeOppIdx] = oppSlotEnergy[activeOppIdx]
                         oppSlotTurnsOnField[activeOppIdx] = oppInMatchupAnchorOppTurns[activeOppIdx] + newCompletedMovesEff * winTurns
@@ -20637,7 +20962,14 @@ class OverlayService : LifecycleService() {
                         oppSlotLiveInBpDeltaHp[activeOppIdx] = 0
                         oppSlotBpToastEmitted[activeOppIdx] = false
                         val newCompletedMoves = (effectiveTurnsForDamage / winTurns).coerceAtLeast(0)
-                        oppSlotEnergy[activeOppIdx] = (newCompletedMoves * winEnergy).coerceIn(0, 100)
+                        oppSlotEnergy[activeOppIdx] = OverlayService.computeFastMoveRelockEnergyStatic(
+                            anchorTurns = oppInMatchupAnchorOppTurns[activeOppIdx],
+                            anchorEnergy = oppInMatchupAnchorOppEnergy[activeOppIdx],
+                            hasThrownCharged = oppSlotHasThrownChargedMove[activeOppIdx],
+                            newCompletedMovesInMatchup = newCompletedMoves,
+                            winTurns = winTurns,
+                            winEnergy = winEnergy
+                        )
                         oppSlotEnergyMeter[activeOppIdx] = oppSlotEnergy[activeOppIdx]
                         oppSlotEnergyHp[activeOppIdx] = oppSlotEnergy[activeOppIdx]
                         oppSlotTurnsOnField[activeOppIdx] = oppInMatchupAnchorOppTurns[activeOppIdx] + newCompletedMoves * winTurns
@@ -20879,6 +21211,7 @@ class OverlayService : LifecycleService() {
                 pendingChargedAttackPhaseElapsedMs = if (phaseStartAnchorAtThrowMs > 0L) {
                     (nowMs - phaseStartAnchorAtThrowMs).coerceAtLeast(0L)
                 } else -1L
+                pendingChargedAttackPhaseStartOppEnergy = phaseStartOppSlotEnergy[throwerOppIdx].coerceIn(0, 100)
                 val rawPreFloorOppE = oppSlotEnergy[throwerOppIdx].coerceIn(0, 100)
                 pendingChargedAttackRawPreFloorOppEnergy = rawPreFloorOppE
                 lastOppChargeRawPreFloorEnergySnapshot = rawPreFloorOppE
@@ -20890,29 +21223,36 @@ class OverlayService : LifecycleService() {
                 }
                 var effectiveOneTurnLastCreditMs = oppLastFastCreditedAtMs[throwerOppIdx]
                 var preZoomPlayerTurnsHint = 0
-                if (oppFastTurnsForStats == 1 &&
-                    lastPreZoomOppSlotIdx == throwerOppIdx &&
-                    lastPreZoomSnapshotMs > 0L &&
-                    (nowMs - lastPreZoomSnapshotMs) in 0L..2800L &&
-                    lastPreZoomSnapshotMs >= phaseStartAnchorAtThrowMs
-                ) {
-                    if (lastPreZoomOppEnergy > oppSlotEnergy[throwerOppIdx]) {
-                        val remainingPhysicalOppMoves = (maxPhysicalOppMovesInPhaseAtThrow - (phaseOppTurns / oppFastTurnsForStats.coerceIn(1, 5))).coerceAtLeast(0)
-                        val physicalCeilingE = if (maxPhysicalOppMovesInPhaseAtThrow < 99) {
-                            (oppSlotEnergy[throwerOppIdx] + remainingPhysicalOppMoves * oppFastEnergyForStats).coerceIn(0, 100)
-                        } else 100
-                        val clampedPreZoomE = lastPreZoomOppEnergy.coerceAtMost(max(oppSlotEnergy[throwerOppIdx], physicalCeilingE))
-                        if (clampedPreZoomE > oppSlotEnergy[throwerOppIdx]) {
-                            oppSlotEnergy[throwerOppIdx] = clampedPreZoomE
-                            oppSlotEnergyMeter[throwerOppIdx] = max(oppSlotEnergyMeter[throwerOppIdx], clampedPreZoomE).coerceIn(0, 100)
-                        }
+                val restoredOppThrowZoom = OverlayService.computePreZoomOppRestoreStatic(
+                    oppFastTurns = oppFastTurnsForStats,
+                    oppFastEnergy = oppFastEnergyForStats,
+                    oppIdlePaused = oppIdlePaused[throwerOppIdx],
+                    oppTentativeAfkCarryOver = oppTentativeAfkCarryOver,
+                    targetSlotIdx = throwerOppIdx,
+                    snapSlotIdx = lastPreZoomOppSlotIdx,
+                    snapMs = lastPreZoomSnapshotMs,
+                    nowMs = nowMs,
+                    phaseStartAnchorMs = phaseStartAnchorAtThrowMs,
+                    snapOppEnergy = lastPreZoomOppEnergy,
+                    snapPhaseOppTurns = lastPreZoomPhaseOppTurns,
+                    snapPhasePlayerTurns = lastPreZoomPhasePlayerTurns,
+                    snapLastCreditMs = lastPreZoomOppLastCreditedMs,
+                    currentOppEnergy = oppSlotEnergy[throwerOppIdx],
+                    currentPhaseOppTurns = phaseOppTurns,
+                    currentLastCreditMs = effectiveOneTurnLastCreditMs,
+                    maxPhysicalOppMovesInPhase = maxPhysicalOppMovesInPhaseAtThrow
+                )
+                if (restoredOppThrowZoom != null) {
+                    if (restoredOppThrowZoom.restoredOppEnergy > oppSlotEnergy[throwerOppIdx]) {
+                        oppSlotEnergy[throwerOppIdx] = restoredOppThrowZoom.restoredOppEnergy
+                        oppSlotEnergyMeter[throwerOppIdx] = max(oppSlotEnergyMeter[throwerOppIdx], restoredOppThrowZoom.restoredOppEnergy).coerceIn(0, 100)
                     }
-                    if (lastPreZoomPhaseOppTurns > phaseOppTurns) {
-                        oppSlotTurnsOnField[throwerOppIdx] = (oppSlotTurnsOnField[throwerOppIdx] + (lastPreZoomPhaseOppTurns - phaseOppTurns)).coerceAtLeast(0)
-                        phaseOppTurns = lastPreZoomPhaseOppTurns
+                    if (restoredOppThrowZoom.restoredPhaseOppTurns > phaseOppTurns) {
+                        oppSlotTurnsOnField[throwerOppIdx] = (oppSlotTurnsOnField[throwerOppIdx] + (restoredOppThrowZoom.restoredPhaseOppTurns - phaseOppTurns)).coerceAtLeast(0)
+                        phaseOppTurns = restoredOppThrowZoom.restoredPhaseOppTurns
                     }
-                    effectiveOneTurnLastCreditMs = max(effectiveOneTurnLastCreditMs, lastPreZoomOppLastCreditedMs)
-                    preZoomPlayerTurnsHint = lastPreZoomPhasePlayerTurns
+                    effectiveOneTurnLastCreditMs = restoredOppThrowZoom.restoredLastCreditMs
+                    preZoomPlayerTurnsHint = restoredOppThrowZoom.preZoomPlayerTurnsHint
                     lastPreZoomSnapshotMs = 0L
                 }
                 val activeSubTurnWindowMs = (userFastTurnsForStats * 500L + 350L).coerceAtLeast(850L)
@@ -20959,11 +21299,41 @@ class OverlayService : LifecycleService() {
                         oppSlotTurnsOnField[throwerOppIdx] = (oppSlotTurnsOnField[throwerOppIdx] + extraPreZoomOneTurnMoves).coerceAtLeast(0)
                         phaseOppTurns += extraPreZoomOneTurnMoves
                     }
+                } else if (oppFastTurnsForStats in 2..5 && !oppFaintedSlots[throwerOppIdx]) {
+                    val isPostChargeOrSwapAnchor = phaseStartAnchorAtThrowMs > 0L && (
+                        phaseStartAnchorAtThrowMs == lastChargedAttackLoggedMs ||
+                            phaseStartAnchorAtThrowMs == lastOppSwitchTimeMs ||
+                            phaseStartAnchorAtThrowMs == lastPlayerSwitchTimeMs
+                        )
+                    val extraMultiTurnMoves = OverlayService.computeCorroboratedMultiTurnAdditionalMovesStatic(
+                        oppFastTurns = oppFastTurnsForStats,
+                        oppIdlePaused = oppIdlePaused[throwerOppIdx],
+                        oppTentativeAfkCarryOver = oppTentativeAfkCarryOver,
+                        nowMs = nowMs,
+                        phaseStartMs = phaseStartAnchorAtThrowMs,
+                        creditedOppMoves = phaseOppTurns / oppFastTurnsForStats,
+                        effectivePlayerTurns = effectivePlayerTurnsAtOppThrow,
+                        lastCreditMs = effectiveOneTurnLastCreditMs,
+                        zoomCutoffMs = 550L,
+                        isPostChargeOrSwapAnchor = isPostChargeOrSwapAnchor,
+                        oppIdleLastDropMs = oppIdleLastDropMs[throwerOppIdx],
+                        oppLastRawPulseMs = oppLastRawPulseMs[throwerOppIdx],
+                        oppSlotLastHpStepMs = oppSlotLastHpStepMs[throwerOppIdx],
+                        userSlotLastHpStepMs = userSlotLastHpStepMs[activeUserIdx],
+                        lastCirclesVisibleMs = lastCombatCirclesVisibleMs
+                    )
+                    if (extraMultiTurnMoves > 0) {
+                        oppSlotEnergy[throwerOppIdx] = (oppSlotEnergy[throwerOppIdx] + extraMultiTurnMoves * oppFastEnergyForStats).coerceIn(0, 100)
+                        oppSlotTurnsOnField[throwerOppIdx] = (oppSlotTurnsOnField[throwerOppIdx] + extraMultiTurnMoves * oppFastTurnsForStats).coerceAtLeast(0)
+                        phaseOppTurns += extraMultiTurnMoves * oppFastTurnsForStats
+                    }
                 }
                 oppSlotEnergyMeter[throwerOppIdx] = oppSlotEnergy[throwerOppIdx].coerceIn(0, 100)
                 pendingChargedAttackPhaseOppTurns = phaseOppTurns
                 pendingChargedAttackPhasePlayerTurns = maxTurnBeforeNextPlayerSample
                 val beforeFloorOppE = oppSlotEnergy[throwerOppIdx].coerceIn(0, 100)
+                pendingChargedAttackRawPreFloorOppEnergy = beforeFloorOppE
+                lastOppChargeRawPreFloorEnergySnapshot = beforeFloorOppE
                 if (oppSlotEnergy[throwerOppIdx] < cheapestOppEnergy) {
                     val neededOppMoves = ceil((cheapestOppEnergy - oppSlotEnergy[throwerOppIdx]).toDouble() / oppFastEnergyForStats.toDouble()).toInt().coerceIn(1, 4)
                     oppSlotEnergy[throwerOppIdx] = (oppSlotEnergy[throwerOppIdx] + neededOppMoves * oppFastEnergyForStats).coerceIn(0, 100)
@@ -21631,6 +22001,11 @@ class OverlayService : LifecycleService() {
             strictHpMove != null || bestGuessHpMove != null -> "HP_DELTA"
             else -> "DEFAULT_FALLBACK"
         }
+        val effPhaseStartOppE = if (attackerOppSlotIdx == pendingChargedAttackOppSlotIdx && pendingChargedAttackPhaseStartOppEnergy in 0..100) {
+            pendingChargedAttackPhaseStartOppEnergy
+        } else {
+            phaseStartOppSlotEnergy.getOrElse(attackerOppSlotIdx) { -1 }
+        }
         battleTimelineEvents.add(
             BattleTimelineEvent(
                 type = "CHARGED_ATTACK",
@@ -21672,9 +22047,18 @@ class OverlayService : LifecycleService() {
                 oppFastTurns = attackerFastTurns,
                 oppFastEnergy = attackerFastEnergy,
                 phaseElapsedMs = pendingChargedAttackPhaseElapsedMs.takeIf { it >= 0L },
+                phaseStartOppEnergy = effPhaseStartOppE.takeIf { it in 0..100 },
                 floorAddedEnergy = pendingChargedAttackFloorAddedEnergy
             )
         )
+        if (attackerOppSlotIdx in 0..2) {
+            oppSlotHasThrownChargedMove[attackerOppSlotIdx] = true
+            if (!oppFastMoveConfirmed[attackerOppSlotIdx]) {
+                oppInMatchupAnchorOppTurns[attackerOppSlotIdx] = oppSlotTurnsOnField[attackerOppSlotIdx]
+                oppInMatchupAnchorOppEnergy[attackerOppSlotIdx] = oppSlotEnergy[attackerOppSlotIdx].coerceIn(0, 100)
+            }
+        }
+        snapshotPhaseStartOppSlotEnergies()
         pendingChargedAttackHudThumbB64 = null
         lastChargedAttackLoggedMs = nowMs
         lastChargedAttackLoggedActor = "opp"
@@ -21701,6 +22085,7 @@ class OverlayService : LifecycleService() {
         pendingChargedAttackOppEnergyMeterBefore = -1
         pendingChargedAttackOppEnergyHpBefore = -1
         pendingChargedAttackPhaseElapsedMs = -1L
+        pendingChargedAttackPhaseStartOppEnergy = -1
         pendingChargedAttackPhaseOppTurns = 0
         pendingChargedAttackPhasePlayerTurns = 0
         pendingChargedAttackFloorAddedEnergy = 0
@@ -22325,6 +22710,7 @@ class OverlayService : LifecycleService() {
         lastChargedAttackLoggedMs = nowMs
         lastChargedAttackLoggedActor = "user"
         lastUserChargedAttackLoggedMs = nowMs
+        snapshotPhaseStartOppSlotEnergies()
         lastUserChargedPreOppHp = hpBefore
         lastUserChargedDefenderOppSlotIdx = defenderOppIdx
         lastUserChargedWasProvisionalShield = (isOppChipShielded || ambiguousOppMimikyuHold) && !shieldDropped && (!oppBlockedByBanner || ambiguousOppMimikyuHold)
@@ -23136,6 +23522,8 @@ class OverlayService : LifecycleService() {
                         resetOppIdlePauseSlot(i)
                     }
                     oppInMatchupAnchorOppTurns.fill(0)
+                    oppInMatchupAnchorOppEnergy.fill(0)
+                    oppSlotHasThrownChargedMove.fill(false)
                     userOutFastDropSumPct.fill(0)
                     userOutFastMoveCount.fill(0)
                     userOutZeroStageDropSumPct.fill(0)
@@ -23357,6 +23745,7 @@ class OverlayService : LifecycleService() {
                         proactiveRolledBackAnchorMs = 0L
                         val activeUIdx = currentPreset?.pokemon?.indexOfFirst { it.name.equals(activeUserPokemonName, ignoreCase = true) }?.takeIf { it in 0..2 } ?: 0
                         phaseStartPlayerEnergy = playerSlotEnergy[activeUIdx].coerceIn(0, 100)
+                        snapshotPhaseStartOppSlotEnergies()
                         confirmedPhasePlayerTurns = 0
                         lastConfirmedPlayerFastMoveMs = currentFrameTimestampMs
                         phasePlayerTurns = 0
@@ -23531,6 +23920,7 @@ class OverlayService : LifecycleService() {
                         proactiveRolledBackAnchorMs = 0L
                         val activeUIdx = currentPreset?.pokemon?.indexOfFirst { it.name.equals(activeUserPokemonName, ignoreCase = true) }?.takeIf { it in 0..2 } ?: 0
                         phaseStartPlayerEnergy = playerSlotEnergy[activeUIdx].coerceIn(0, 100)
+                        snapshotPhaseStartOppSlotEnergies()
                         confirmedPhasePlayerTurns = 0
                         lastConfirmedPlayerFastMoveMs = currentFrameTimestampMs
                         phasePlayerTurns = 0
@@ -23746,7 +24136,11 @@ class OverlayService : LifecycleService() {
         }
         rollbackPendingProactiveStep(
             markAnchorRolledBack = false,
-            preserveOppSubTurnEnergy = !isFaintReplacement && pendingChargedAttackActor.isEmpty() && oppFastTurnsSw == 1
+            preserveOppSubTurnEnergy = !isFaintReplacement &&
+                pendingChargedAttackActor.isEmpty() &&
+                oppFastTurnsSw in 1..5 &&
+                !oppIdlePaused.getOrElse(activeOppIdxSw) { false } &&
+                !oppTentativeAfkCarryOver
         )
         proactiveRolledBackAnchorMs = 0L
         pendingPlayerLowHpSlot = -1
@@ -23827,6 +24221,7 @@ class OverlayService : LifecycleService() {
                     clearThirdFillLatches = false
                 )
                 phaseStartPlayerEnergy = playerSlotEnergy[newSlotIdx].coerceIn(0, 100)
+                snapshotPhaseStartOppSlotEnergies()
                 lastScannedPlayerSlotHpPct[newSlotIdx] = playerSlotHpPct[newSlotIdx].coerceIn(1, 100)
                 predictedPlayerSlotHpPct[newSlotIdx] = playerSlotHpPct[newSlotIdx].coerceIn(1, 100)
                 oppLastFastCreditedAtMs.fill(0L)
@@ -23901,29 +24296,36 @@ class OverlayService : LifecycleService() {
                 } else 99
                 var effectiveLastOppCreditSwMs = oppLastFastCreditedAtMs[activeOppIdxSw]
                 var preZoomPlayerTurnsSw = 0
-                if (oppFastTurnsSw == 1 &&
-                    lastPreZoomOppSlotIdx == activeOppIdxSw &&
-                    lastPreZoomSnapshotMs > 0L &&
-                    (nowMs - lastPreZoomSnapshotMs) in 0L..2800L &&
-                    lastPreZoomSnapshotMs >= oppPhaseBoundarySwMs
-                ) {
-                    if (lastPreZoomOppEnergy > oppSlotEnergy[activeOppIdxSw]) {
-                        val remPhysSw = (maxPhysicalSwMoves - (phaseOppTurns / oppFastTurnsSw)).coerceAtLeast(0)
-                        val physCeilSwE = if (maxPhysicalSwMoves < 99) {
-                            (oppSlotEnergy[activeOppIdxSw] + remPhysSw * oppFastEnergySw).coerceIn(0, 100)
-                        } else 100
-                        val clampedSwE = lastPreZoomOppEnergy.coerceAtMost(max(oppSlotEnergy[activeOppIdxSw], physCeilSwE))
-                        if (clampedSwE > oppSlotEnergy[activeOppIdxSw]) {
-                            oppSlotEnergy[activeOppIdxSw] = clampedSwE
-                            oppSlotEnergyMeter[activeOppIdxSw] = max(oppSlotEnergyMeter[activeOppIdxSw], clampedSwE).coerceIn(0, 100)
-                        }
+                val restoredSwZoom = OverlayService.computePreZoomOppRestoreStatic(
+                    oppFastTurns = oppFastTurnsSw,
+                    oppFastEnergy = oppFastEnergySw,
+                    oppIdlePaused = oppIdlePaused[activeOppIdxSw],
+                    oppTentativeAfkCarryOver = oppTentativeAfkCarryOver,
+                    targetSlotIdx = activeOppIdxSw,
+                    snapSlotIdx = lastPreZoomOppSlotIdx,
+                    snapMs = lastPreZoomSnapshotMs,
+                    nowMs = nowMs,
+                    phaseStartAnchorMs = oppPhaseBoundarySwMs,
+                    snapOppEnergy = lastPreZoomOppEnergy,
+                    snapPhaseOppTurns = lastPreZoomPhaseOppTurns,
+                    snapPhasePlayerTurns = lastPreZoomPhasePlayerTurns,
+                    snapLastCreditMs = lastPreZoomOppLastCreditedMs,
+                    currentOppEnergy = oppSlotEnergy[activeOppIdxSw],
+                    currentPhaseOppTurns = phaseOppTurns,
+                    currentLastCreditMs = effectiveLastOppCreditSwMs,
+                    maxPhysicalOppMovesInPhase = maxPhysicalSwMoves
+                )
+                if (restoredSwZoom != null) {
+                    if (restoredSwZoom.restoredOppEnergy > oppSlotEnergy[activeOppIdxSw]) {
+                        oppSlotEnergy[activeOppIdxSw] = restoredSwZoom.restoredOppEnergy
+                        oppSlotEnergyMeter[activeOppIdxSw] = max(oppSlotEnergyMeter[activeOppIdxSw], restoredSwZoom.restoredOppEnergy).coerceIn(0, 100)
                     }
-                    if (lastPreZoomPhaseOppTurns > phaseOppTurns) {
-                        oppSlotTurnsOnField[activeOppIdxSw] = (oppSlotTurnsOnField[activeOppIdxSw] + (lastPreZoomPhaseOppTurns - phaseOppTurns)).coerceAtLeast(0)
-                        phaseOppTurns = lastPreZoomPhaseOppTurns
+                    if (restoredSwZoom.restoredPhaseOppTurns > phaseOppTurns) {
+                        oppSlotTurnsOnField[activeOppIdxSw] = (oppSlotTurnsOnField[activeOppIdxSw] + (restoredSwZoom.restoredPhaseOppTurns - phaseOppTurns)).coerceAtLeast(0)
+                        phaseOppTurns = restoredSwZoom.restoredPhaseOppTurns
                     }
-                    effectiveLastOppCreditSwMs = max(effectiveLastOppCreditSwMs, lastPreZoomOppLastCreditedMs)
-                    preZoomPlayerTurnsSw = lastPreZoomPhasePlayerTurns
+                    effectiveLastOppCreditSwMs = restoredSwZoom.restoredLastCreditMs
+                    preZoomPlayerTurnsSw = restoredSwZoom.preZoomPlayerTurnsHint
                     lastPreZoomSnapshotMs = 0L
                 }
                 val effectivePlayerSwTurns = maxOf(confirmedPhasePlayerTurns, phasePlayerTurns, preZoomPlayerTurnsSw)
@@ -24036,6 +24438,7 @@ class OverlayService : LifecycleService() {
                     clearThirdFillLatches = false
                 )
                 phaseStartPlayerEnergy = bankedSwE
+                snapshotPhaseStartOppSlotEnergies()
                 lastStableNormalCombatEnergy = bankedSwE
                 prevStableNormalCombatEnergy = bankedSwE
                 val seededLeftFill = ((bankedSwE * 100.0) / swC1Cost.toDouble()).roundToInt().coerceIn(0, 300)
@@ -26170,6 +26573,7 @@ class OverlayService : LifecycleService() {
         playerSlotEverOnField[1] = false
         playerSlotEverOnField[2] = false
         phaseStartPlayerEnergy = 0
+        phaseStartOppSlotEnergy.fill(0)
         confirmedPhasePlayerTurns = 0
         lastConfirmedPlayerFastMoveMs = 0L
         isPlayerInIdleFallback = false
@@ -26228,6 +26632,7 @@ class OverlayService : LifecycleService() {
         pendingChargedAttackOppEnergyMeterBefore = -1
         pendingChargedAttackOppEnergyHpBefore = -1
         pendingChargedAttackPhaseElapsedMs = -1L
+        pendingChargedAttackPhaseStartOppEnergy = -1
         pendingChargedAttackPhaseOppTurns = 0
         pendingChargedAttackPhasePlayerTurns = 0
         pendingChargedAttackFloorAddedEnergy = 0

@@ -111,6 +111,7 @@ const FFMPEG_BIN = resolveFfmpegBin();
 
 const rawArgs = process.argv.slice(2);
 const SKIP_SYNC = rawArgs.includes("--skip-sync");
+const TRAIN_COACH = rawArgs.includes("--train-coach");
 const SEND_TELEGRAM = rawArgs.includes("--send-telegram");
 const SEND_TELEGRAM_ONLY = rawArgs.includes("--send-telegram-only");
 const deltaIdx = rawArgs.indexOf("--check-delta-since");
@@ -1194,6 +1195,48 @@ function evaluateRetroactiveResolution(anomalyOrBundle, record, state, currentVe
     };
   }
 
+  // v9.71 (2026-11-29 Audit Fix — Corroborated 1-Turn Fast-Move Cadence Reconciliation):
+  if (
+    curVerNum >= 971 &&
+    recVerNum > 0 &&
+    recVerNum <= 970 &&
+    !Boolean(anomalyOrBundle.manuallyFlagged) &&
+    diagCat === "ONE_TURN_FAST_MOVE_UNDERCOUNT"
+  ) {
+    return {
+      status: "RESOLVED_BY_LATEST_RELEASE",
+      resolvedInVersion: "v9.71",
+      verificationMethod: "Corroborated 1-Turn Fast-Move Cadence & Pre-Zoom Snapshot Restore",
+      explanation: `Resolved in v9.71: reconciled corroborated 1-turn fast moves across hidden-circle queues, manual swaps, and pre-cutscene zoom flicker on pre-v9.71 v${recVer}.`,
+    };
+  }
+
+  // v10.01 (2026-11-30 Telemetry Audit Fixes — Issues 1–5):
+  if (curVerNum >= 1001 && recVerNum > 0 && recVerNum <= 1000 && !Boolean(anomalyOrBundle.manuallyFlagged)) {
+    if (code === "ENERGY_OVERCOUNT_OR_UNDEDUCTED" && /since prior throw/i.test(detail)) {
+      return {
+        status: "RESOLVED_BY_LATEST_RELEASE",
+        resolvedInVersion: "v10.01",
+        verificationMethod: "Per-Phase phaseStartOppEnergy & Unbroken-Phase Overcount Audit",
+        explanation:
+          "Resolved in v10.01: evaluates opponent energy gain against phaseStartOppEnergy (and unbroken single-phase fallback) instead of comparing multi-visit or post-user-throw gains against single-phase phaseElapsedMs.",
+      };
+    }
+    if (
+      diagCat === "ENERGY_FLOOR_MASKED_UNDERCOUNT" ||
+      diagCat === "MULTI_TURN_FAST_MOVE_UNDERCOUNT" ||
+      (bidStr === "log-1795991172586-604" && code === "ENERGY_DEFICIT_THROW")
+    ) {
+      return {
+        status: "RESOLVED_BY_LATEST_RELEASE",
+        resolvedInVersion: "v10.01",
+        verificationMethod: "1t-5t Pre-Zoom Restore + Matchup-Anchor Energy Relock + Opening Go-Banner Guard + 2t-5t Catch-Up",
+        explanation:
+          "Resolved in v10.01: extends pre-zoom rollback snapshot/restore to 1t-5t moves, preserves/rescales prior-matchup banked energy on fast-move locks, blocks undimmed 'Go,' swap intro resets & clock rewinds, and adds bounded 2t-5t corroborated catch-up.",
+      };
+    }
+  }
+
   // 4. Historical pre-v7.56 non-manual auto-anomalies verified resolved across v7.56-v7.74
   const isManualAnomaly =
     code === "USER_MANUAL_ISSUE_REPORT" ||
@@ -1402,6 +1445,29 @@ async function main() {
       stdio: "inherit",
       windowsHide: true,
     });
+  }
+
+  if (TRAIN_COACH) {
+    try {
+      console.error("[1b/4] Training & publishing local What-If / Coach model before digest build...");
+      const coachTrainScript = path.resolve(ROOT_DIR, "scripts", "train-coach-engine.mjs");
+      const trainRes = spawnSync(process.execPath, [coachTrainScript, "--publish"], {
+        cwd: ROOT_DIR,
+        encoding: "utf8",
+        windowsHide: true,
+        maxBuffer: 8 * 1024 * 1024,
+      });
+      if (trainRes.status === 0) {
+        const parsed = JSON.parse(String(trainRes.stdout || "{}"));
+        const legB = parsed?.cvMetrics?.legacy?.brierScore ?? "?";
+        const trB = parsed?.cvMetrics?.trained?.brierScore ?? "?";
+        console.error(`[COACH-TRAIN] ${parsed.modelId || "ok"} (${parsed.battlesUsed || 0} battles, CV Brier ${legB} -> ${trB}, promo=${Boolean(parsed?.promotion?.eligible)})`);
+      } else {
+        console.error(`[WARN] train-coach-engine.mjs exited status=${trainRes.status}: ${String(trainRes.stderr || "").slice(0, 200)}`);
+      }
+    } catch (trainErr) {
+      console.error(`[WARN] train-coach-engine.mjs failed (non-fatal): ${trainErr?.message || trainErr}`);
+    }
   }
 
   // 2. Load local state & latest anomaly report

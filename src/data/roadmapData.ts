@@ -23,9 +23,22 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v10.01',
+    codename: 'Multi-Turn Pre-Zoom Energy Restore, Matchup-Anchor Relock, Opening Swap Guard & BYOK Flash Fallback',
+    badge: 'CURRENT',
+    date: 'Nov 2026',
+    summary: 'Eliminates false energy-overcount alerts on re-entering banked opponents via per-phase phaseStartOppEnergy auditing, extends pre-cutscene rollback snapshot/restore across all 1t–5t fast moves, preserves and rescales prior-matchup banked energy during mid-battle fast-move locks, guards opening "Go," swap banners against false intro resets and battle-clock rewinds, adds bounded 2t–5t post-charge/swap catch-up, updates Stage 0 Coach-before-Audit ordering and move stats, and adds multi-model BYOK Gemini Flash fallback.',
+    icon: '⚡',
+    accentColor: '#38BDF8',
+    highlights: [
+      'Per-Phase Overcount Audit & 1t–5t Pre-Zoom Restore (OverlayService.kt, GitHubCloudSync.kt): Audits ENERGY_OVERCOUNT_OR_UNDEDUCTED per combat phase via phaseStartOppEnergy / phaseResetSeq and extends snapshotPreZoomOppEnergyIfNeeded & computePreZoomOppRestoreStatic across all 1t–5t fast moves.',
+      'Matchup-Anchor Relock, Opening Swap Guard & Bounded 2t–5t Catch-Up (OverlayService.kt, OverlayFixesUnitTest.kt): Preserves oppInMatchupAnchorOppEnergy on fast-move locks, blocks undimmed "Go," swap intro resets & clock rewinds, and adds bounded 2t–5t catch-up +750ms post-charge grace.',
+      'Stage 0 Coach-Before-Audit Pipeline & BYOK Flash Fallback (scripts/*.mjs, App.tsx, MainActivity.kt): Trains/publishes Coach before digest creation, updates Waterfall/Dragon Tail/Scratch/Bite/Extrasensory audit stats, and adds automatic Gemini Flash model fallback/discovery for BYOK Coach debriefs.'
+    ]
+  },
+  {
     version: 'v10.00',
     codename: 'Coach Grading v11, Tiered D2/D3/D4 Parity, Compact Swap Pills & ELO Set Grade Trends',
-    badge: 'CURRENT',
     date: 'Nov 2026',
     summary: 'Unifies Android and Web Coach grading (schema v11) with 1:1 D2/D3/D4 Expectiminimax parity and bundled coach_v1_20261130_272b weights, introduces tier-gated Coach Analysis Depth settings (VIP D4 3-ply Championship / Pro D3 Deep / Standard D2), compacts Swap Reaction pills into ⚡ Sw / Ch / St (+post-lock turns & extra fasts), adds a Set Coach Grade Trend chart and Fatigue Coach averages to ELO & Tilt, and surfaces filtered 3-metric Execution/Timing/Swap averages across Battle Logs and Replays.',
     icon: '🧠',

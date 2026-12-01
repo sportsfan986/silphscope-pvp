@@ -268,26 +268,8 @@ async function runStage0Pipeline(todayDate) {
   }
   try {
     const initialStartIso = new Date().toISOString();
-    logLine(`[4:00 AM STAGE 0] Running single-pass 100% local zero-token scan (${initialStartIso})...`);
-    runLocalAudit([]);
-    try {
-      const trainRes = spawnSync(process.execPath, [COACH_TRAIN_SCRIPT, "--publish"], {
-        cwd: ROOT_DIR,
-        encoding: "utf8",
-        windowsHide: true,
-        maxBuffer: 8 * 1024 * 1024,
-      });
-      if (trainRes.status === 0) {
-        const parsed = JSON.parse(String(trainRes.stdout || "{}"));
-        const legB = parsed?.cvMetrics?.legacy?.brierScore ?? "?";
-        const trB = parsed?.cvMetrics?.trained?.brierScore ?? "?";
-        logLine(`[COACH-TRAIN] ${parsed.modelId || "ok"} (${parsed.battlesUsed || 0} battles, CV Brier ${legB} -> ${trB}, promo=${Boolean(parsed?.promotion?.eligible)})`);
-      } else {
-        logLine(`[WARN] train-coach-engine.mjs exited status=${trainRes.status}: ${String(trainRes.stderr || "").slice(0, 200)}`);
-      }
-    } catch (trainErr) {
-      logLine(`[WARN] train-coach-engine.mjs failed (non-fatal): ${trainErr?.message || trainErr}`);
-    }
+    logLine(`[4:00 AM STAGE 0] Running single-pass 100% local zero-token scan + Coach training (${initialStartIso})...`);
+    runLocalAudit(["--train-coach"]);
     logLine(`[OK] 4:00 AM local scan completed for ${todayDate} (0 AI tokens; output ready for 5:15 AM automation & 6:00 AM Telegram).`);
   } finally {
     releaseLock(STAGE0_LOCK_FILE);

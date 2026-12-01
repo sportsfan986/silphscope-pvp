@@ -1003,81 +1003,166 @@ internal fun OverlayService.Companion.fetchGeminiSetDeepDiveBlocking(
 ): Pair<Boolean, String> {
     val cleanKey = apiKey.trim()
     if (cleanKey.isEmpty()) return false to "Missing Gemini API key."
-    val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
-    var conn: java.net.HttpURLConnection? = null
-    return try {
-        val url = java.net.URL(endpoint)
-        conn = (url.openConnection() as java.net.HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = 12000
-            readTimeout = 20000
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-            setRequestProperty("x-goog-api-key", cleanKey)
-        }
-        val promptText = buildSetCoachAiPromptStatic(rep)
-        val reqJson = org.json.JSONObject().apply {
-            put(
-                "contents",
-                org.json.JSONArray().put(
-                    org.json.JSONObject().put(
-                        "parts",
-                        org.json.JSONArray().put(
-                            org.json.JSONObject().put("text", promptText)
-                        )
+
+    val promptText = buildSetCoachAiPromptStatic(rep)
+    val reqJson = org.json.JSONObject().apply {
+        put(
+            "contents",
+            org.json.JSONArray().put(
+                org.json.JSONObject().put(
+                    "parts",
+                    org.json.JSONArray().put(
+                        org.json.JSONObject().put("text", promptText)
                     )
                 )
             )
-            put(
-                "generationConfig",
-                org.json.JSONObject().apply {
-                    put("temperature", 0.25)
-                    put("maxOutputTokens", 950)
-                    put("thinkingConfig", org.json.JSONObject().put("thinkingBudget", 0))
-                }
-            )
-        }
-        val payloadBytes = reqJson.toString().toByteArray(Charsets.UTF_8)
-        conn.outputStream.use { os -> os.write(payloadBytes) }
-        val status = conn.responseCode
-        val stream = if (status in 200..299) conn.inputStream else conn.errorStream
-        val bodyStr = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-        if (status !in 200..299) {
-            val errMsg = try {
-                org.json.JSONObject(bodyStr).optJSONObject("error")?.optString("message").orEmpty()
-            } catch (_: Throwable) {
-                ""
-            }.ifBlank { bodyStr.take(180) }
-            return false to "HTTP $status: $errMsg"
-        }
-        val respObj = org.json.JSONObject(bodyStr)
-        val cands = respObj.optJSONArray("candidates")
-        val firstCand = cands?.optJSONObject(0)
-        val parts = firstCand?.optJSONObject("content")?.optJSONArray("parts")
-        val sbText = StringBuilder()
-        if (parts != null) {
-            for (pi in 0 until parts.length()) {
-                val pt = parts.optJSONObject(pi)?.optString("text", "").orEmpty()
-                if (pt.isNotBlank()) {
-                    if (sbText.isNotEmpty()) sbText.append("\n")
-                    sbText.append(pt.trim())
+        )
+        put(
+            "generationConfig",
+            org.json.JSONObject().apply {
+                put("temperature", 0.25)
+                put("maxOutputTokens", 1024)
+            }
+        )
+    }
+    val payloadBytes = reqJson.toString().toByteArray(Charsets.UTF_8)
+
+    fun isModelUnavailableError(status: Int, errMsg: String): Boolean {
+        val low = errMsg.lowercase()
+        return status == 404 ||
+            (status == 400 && (
+                low.contains("not found") ||
+                    low.contains("no longer available") ||
+                    low.contains("deprecated") ||
+                    low.contains("not supported")
+                ))
+    }
+
+    fun tryGenerateWithModel(modelId: String): Triple<Boolean, Boolean, String> {
+        val cleanModel = modelId.removePrefix("models/").trim()
+        val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$cleanModel:generateContent"
+        var conn: java.net.HttpURLConnection? = null
+        return try {
+            val url = java.net.URL(endpoint)
+            conn = (url.openConnection() as java.net.HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 12000
+                readTimeout = 20000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                setRequestProperty("x-goog-api-key", cleanKey)
+            }
+            conn.outputStream.use { os -> os.write(payloadBytes) }
+            val status = conn.responseCode
+            val stream = if (status in 200..299) conn.inputStream else conn.errorStream
+            val bodyStr = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            if (status !in 200..299) {
+                val errMsg = try {
+                    org.json.JSONObject(bodyStr).optJSONObject("error")?.optString("message").orEmpty()
+                } catch (_: Throwable) {
+                    ""
+                }.ifBlank { bodyStr.take(180) }
+                return Triple(false, isModelUnavailableError(status, errMsg), "HTTP $status: $errMsg")
+            }
+            val respObj = org.json.JSONObject(bodyStr)
+            val cands = respObj.optJSONArray("candidates")
+            val firstCand = cands?.optJSONObject(0)
+            val parts = firstCand?.optJSONObject("content")?.optJSONArray("parts")
+            val sbText = StringBuilder()
+            if (parts != null) {
+                for (pi in 0 until parts.length()) {
+                    val pt = parts.optJSONObject(pi)?.optString("text", "").orEmpty()
+                    if (pt.isNotBlank()) {
+                        if (sbText.isNotEmpty()) sbText.append("\n")
+                        sbText.append(pt.trim())
+                    }
                 }
             }
-        }
-        val out = sbText.toString().trim()
-        if (out.isEmpty()) {
-            false to "Empty response from Gemini."
-        } else {
-            true to out
-        }
-    } catch (t: Throwable) {
-        false to "Network/Parse error: ${t.message ?: t.javaClass.simpleName}"
-    } finally {
-        try {
-            conn?.disconnect()
-        } catch (_: Throwable) {
+            val out = sbText.toString().trim()
+            if (out.isEmpty()) {
+                Triple(false, false, "Empty response from Gemini.")
+            } else {
+                Triple(true, false, out)
+            }
+        } catch (t: Throwable) {
+            Triple(false, false, "Network/Parse error: ${t.message ?: t.javaClass.simpleName}")
+        } finally {
+            try {
+                conn?.disconnect()
+            } catch (_: Throwable) {
+            }
         }
     }
+
+    fun discoverFlashModels(): List<String> {
+        var conn: java.net.HttpURLConnection? = null
+        return try {
+            val url = java.net.URL("https://generativelanguage.googleapis.com/v1beta/models?pageSize=100")
+            conn = (url.openConnection() as java.net.HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 10000
+                readTimeout = 12000
+                setRequestProperty("x-goog-api-key", cleanKey)
+            }
+            if (conn.responseCode !in 200..299) return emptyList()
+            val bodyStr = conn.inputStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            val arr = org.json.JSONObject(bodyStr).optJSONArray("models") ?: return emptyList()
+            val excludedTokens: List<String> = listOf("tts", "image", "audio", "embedding", "robotics", "computer-use", "live")
+            val discovered: MutableList<String> = mutableListOf()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val rawName = obj.optString("name", "").removePrefix("models/").trim()
+                val low = rawName.lowercase()
+                if (!low.contains("flash") || excludedTokens.any { low.contains(it) }) continue
+                val methods = obj.optJSONArray("supportedGenerationMethods") ?: continue
+                var supportsGen = false
+                for (mi in 0 until methods.length()) {
+                    if (methods.optString(mi) == "generateContent") {
+                        supportsGen = true
+                        break
+                    }
+                }
+                if (supportsGen) discovered.add(rawName)
+            }
+            discovered.sortedWith(
+                compareByDescending<String> { it.lowercase().contains("latest") }
+                    .thenByDescending { Regex("(\\d+(?:\\.\\d+)?)").find(it)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0 }
+                    .thenBy { it.lowercase().contains("lite") }
+            ).take(2)
+        } catch (_: Throwable) {
+            emptyList()
+        } finally {
+            try {
+                conn?.disconnect()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    val candidateModels: List<String> = listOf(
+        "gemini-flash-latest",
+        "gemini-3.5-flash-lite",
+        "gemini-3.8-flash",
+        "gemini-3.6-flash",
+        "gemini-2.5-flash-lite"
+    )
+    var lastErr = "Gemini model unavailable."
+    for (mId in candidateModels) {
+        val (ok, unavailable, resultText) = tryGenerateWithModel(mId)
+        if (ok) return true to resultText
+        lastErr = resultText
+        if (!unavailable) return false to lastErr
+    }
+
+    val triedSet = candidateModels.map { it.lowercase() }.toSet()
+    for (mId in discoverFlashModels()) {
+        if (mId.lowercase() in triedSet) continue
+        val (ok, unavailable, resultText) = tryGenerateWithModel(mId)
+        if (ok) return true to resultText
+        lastErr = resultText
+        if (!unavailable) return false to lastErr
+    }
+    return false to lastErr
 }
 
 internal fun OverlayService.Companion.getDeviceIngestTokenStatic(prefs: SharedPreferences): String {
@@ -2415,13 +2500,19 @@ internal fun OverlayService.Companion.detectBattleAnomaliesStatic(
         val rawPreEnergy: Int,
         val residualAfter: Int,
         val fastTurns: Int,
-        val fastEnergy: Int
+        val fastEnergy: Int,
+        val phaseResetSeq: Int
     )
     val lastOppThrowBySpecies = mutableMapOf<String, OppThrowAuditState>()
+    var phaseResetSeq = 0
 
     val sortedEvents = timelineEvents.sortedBy { it.t }
     for (ev in sortedEvents) {
-        if (ev.type.equals("SWAP", ignoreCase = true) || ev.type.equals("FAINT", ignoreCase = true)) {
+        if (ev.type.equals("SWAP", ignoreCase = true) ||
+            ev.type.equals("SWITCH", ignoreCase = true) ||
+            ev.type.equals("FAINT", ignoreCase = true)
+        ) {
+            phaseResetSeq++
             if (ev.actor.equals("user", ignoreCase = true) && !ev.pokemonIn.isNullOrBlank()) {
                 lastActiveUserSpecies = ev.pokemonIn
                 prevActiveUserHp = 100
@@ -2510,6 +2601,9 @@ internal fun OverlayService.Companion.detectBattleAnomaliesStatic(
             }
 
             // A2. ENERGY_OVERCOUNT_OR_UNDEDUCTED: Audit impossible opponent energy gain above physical phase max or un-deducted cap overflow
+            if (isUser) {
+                phaseResetSeq++
+            }
             if (!isUser && attackerSpecies.isNotBlank() && reqEnergy != null) {
                 val speciesKey = attackerSpecies.lowercase()
                 val effTurns = (fastTurns ?: 2).coerceIn(1, 5)
@@ -2517,31 +2611,45 @@ internal fun OverlayService.Companion.detectBattleAnomaliesStatic(
                 val residualNow = (ev.oppEnergy ?: 0).coerceIn(0, 100)
                 val preThrowCheckE = (rawPreEnergy ?: preEnergy ?: 0).coerceIn(0, 100)
                 val prevThrow = lastOppThrowBySpecies[speciesKey]
-                val residualMaxAllowed = (100 - reqEnergy + effFastE).coerceIn(0, 100)
-                if (ev.oppEnergy != null && residualNow > residualMaxAllowed) {
-                    anomalies.add(
-                        BattleAnomalyRecord(
-                            type = "ENERGY_OVERCOUNT_OR_UNDEDUCTED",
-                            severity = if (residualNow - residualMaxAllowed >= effFastE * 2) "HIGH" else "WARN",
-                            tSec = ev.t,
-                            actor = "opp",
-                            species = attackerSpecies,
-                            fastMove = fastMoveName,
-                            moveName = moveName,
-                            moveResolutionSource = ev.moveResolutionSource,
-                            detectedEnergyBefore = preThrowCheckE,
-                            requiredMoveEnergy = reqEnergy,
-                            residualEnergyAfter = residualNow,
-                            rawPreFloorEnergy = ev.rawPreFloorEnergy,
-                            fastTurns = effTurns,
-                            fastEnergy = effFastE,
-                            detail = "OPP $attackerSpecies kept residual ${residualNow}E after $moveName (${reqEnergy}E) exceeding 100E-cap ceiling (${residualMaxAllowed}E)"
+                val sameUnbrokenPhase = prevThrow != null && prevThrow.phaseResetSeq == phaseResetSeq
+                val (isOvercount, overcountTag) = OverlayService.evaluateOppEnergyOvercountStatic(
+                    preThrowCheckE = preThrowCheckE,
+                    residualNow = residualNow,
+                    reqEnergy = reqEnergy,
+                    effTurns = effTurns,
+                    effFastE = effFastE,
+                    phaseElapsedMs = ev.phaseElapsedMs,
+                    phaseStartOppEnergy = ev.phaseStartOppEnergy,
+                    prevThrowResidualAfter = prevThrow?.residualAfter,
+                    sameUnbrokenPhaseSincePrevThrow = sameUnbrokenPhase
+                )
+                if (isOvercount && overcountTag != null) {
+                    if (overcountTag.startsWith("CAP_CEILING:")) {
+                        val residualMaxAllowed = overcountTag.substringAfter(":").toIntOrNull() ?: (100 - reqEnergy + effFastE).coerceIn(0, 100)
+                        anomalies.add(
+                            BattleAnomalyRecord(
+                                type = "ENERGY_OVERCOUNT_OR_UNDEDUCTED",
+                                severity = if (residualNow - residualMaxAllowed >= effFastE * 2) "HIGH" else "WARN",
+                                tSec = ev.t,
+                                actor = "opp",
+                                species = attackerSpecies,
+                                fastMove = fastMoveName,
+                                moveName = moveName,
+                                moveResolutionSource = ev.moveResolutionSource,
+                                detectedEnergyBefore = preThrowCheckE,
+                                requiredMoveEnergy = reqEnergy,
+                                residualEnergyAfter = residualNow,
+                                rawPreFloorEnergy = ev.rawPreFloorEnergy,
+                                fastTurns = effTurns,
+                                fastEnergy = effFastE,
+                                detail = "OPP $attackerSpecies kept residual ${residualNow}E after $moveName (${reqEnergy}E) exceeding 100E-cap ceiling (${residualMaxAllowed}E)"
+                            )
                         )
-                    )
-                } else if (prevThrow != null && ev.phaseElapsedMs != null && ev.phaseElapsedMs >= 0L) {
-                    val gainedE = preThrowCheckE - prevThrow.residualAfter
-                    val maxPhysE = kotlin.math.ceil((ev.phaseElapsedMs.toDouble() + 1000.0) / (effTurns * 500.0)).toInt().coerceAtLeast(0) * effFastE + effFastE * 2
-                    if (gainedE > maxPhysE && gainedE >= effFastE * 3) {
+                    } else if (overcountTag.startsWith("PHASE_GAIN:")) {
+                        val parts = overcountTag.split(":")
+                        val baseE = parts.getOrNull(1)?.toIntOrNull() ?: 0
+                        val gainedE = parts.getOrNull(2)?.toIntOrNull() ?: (preThrowCheckE - baseE)
+                        val maxPhysE = parts.getOrNull(3)?.toIntOrNull() ?: 0
                         anomalies.add(
                             BattleAnomalyRecord(
                                 type = "ENERGY_OVERCOUNT_OR_UNDEDUCTED",
@@ -2558,7 +2666,7 @@ internal fun OverlayService.Companion.detectBattleAnomaliesStatic(
                                 rawPreFloorEnergy = ev.rawPreFloorEnergy,
                                 fastTurns = effTurns,
                                 fastEnergy = effFastE,
-                                detail = "OPP $attackerSpecies gained +${gainedE}E since prior throw (${prevThrow.residualAfter}E -> ${preThrowCheckE}E) in ${ev.phaseElapsedMs}ms phase, exceeding max ${maxPhysE}E (${fastMoveName ?: "?"} ${effTurns}t/${effFastE}e)"
+                                detail = "OPP $attackerSpecies gained +${gainedE}E in phase (${baseE}E -> ${preThrowCheckE}E) in ${ev.phaseElapsedMs}ms, exceeding max ${maxPhysE}E (${fastMoveName ?: "?"} ${effTurns}t/${effFastE}e)"
                             )
                         )
                     }
@@ -2569,7 +2677,8 @@ internal fun OverlayService.Companion.detectBattleAnomaliesStatic(
                     rawPreEnergy = preThrowCheckE,
                     residualAfter = residualNow,
                     fastTurns = effTurns,
-                    fastEnergy = effFastE
+                    fastEnergy = effFastE,
+                    phaseResetSeq = phaseResetSeq
                 )
             }
 

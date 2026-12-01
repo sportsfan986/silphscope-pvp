@@ -11244,7 +11244,7 @@ class MainActivity : AppCompatActivity() {
                             setCard.addView(aiBtnRow)
                             if (cachedAiText != null) {
                                 setCard.addView(TextView(this).apply {
-                                    text = "✨ Gemini 2.5 Flash Debrief (BYOK)\n$cachedAiText"
+                                    text = "✨ Gemini Flash Debrief (BYOK)\n$cachedAiText"
                                     textSize = 9.8f
                                     setTextColor(0xFFE9D5FF.toInt())
                                     val apH = (8 * density).toInt()

@@ -2199,40 +2199,148 @@ export default function App() {
     setAiSetErrorMap((prev) => ({ ...prev, [rep.setId]: '' }));
     setAiSetLoadingMap((prev) => ({ ...prev, [rep.setId]: true }));
     try {
-      const resp = await fetch(
-        'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-goog-api-key': key
-          },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: buildWebSetCoachAiPrompt(rep) }] }],
-            generationConfig: {
-              temperature: 0.25,
-              maxOutputTokens: 950,
-              thinkingConfig: { thinkingBudget: 0 }
-            }
-          })
+      const payload = JSON.stringify({
+        contents: [{ parts: [{ text: buildWebSetCoachAiPrompt(rep) }] }],
+        generationConfig: {
+          temperature: 0.25,
+          maxOutputTokens: 1024
         }
-      );
-      const data = await resp.json().catch(() => null);
-      if (!resp.ok) {
-        const errMsg = data?.error?.message || `HTTP ${resp.status}`;
-        setAiSetErrorMap((prev) => ({ ...prev, [rep.setId]: `⚠️ ${errMsg}` }));
+      });
+
+      const isModelUnavailableError = (status: number, errMsg: string): boolean => {
+        const low = errMsg.toLowerCase();
+        return (
+          status === 404 ||
+          (status === 400 &&
+            (low.includes('not found') ||
+              low.includes('no longer available') ||
+              low.includes('deprecated') ||
+              low.includes('not supported')))
+        );
+      };
+
+      const tryGenerateWithModel = async (
+        modelId: string
+      ): Promise<{ ok: boolean; unavailable: boolean; textOrErr: string }> => {
+        const cleanModel = modelId.replace(/^models\//, '').trim();
+        const resp = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModel)}:generateContent`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': key
+            },
+            body: payload
+          }
+        );
+        const data = await resp.json().catch(() => null);
+        if (!resp.ok) {
+          const errMsg = String(data?.error?.message || `HTTP ${resp.status}`);
+          return {
+            ok: false,
+            unavailable: isModelUnavailableError(resp.status, errMsg),
+            textOrErr: errMsg
+          };
+        }
+        const parts: Array<{ text?: string }> = data?.candidates?.[0]?.content?.parts || [];
+        const text = parts
+          .map((p) => (typeof p?.text === 'string' ? p.text.trim() : ''))
+          .filter(Boolean)
+          .join('\n')
+          .trim();
+        if (!text) {
+          return { ok: false, unavailable: false, textOrErr: 'Empty response from Gemini.' };
+        }
+        return { ok: true, unavailable: false, textOrErr: text };
+      };
+
+      const discoverFlashModels = async (): Promise<string[]> => {
+        try {
+          const resp = await fetch(
+            'https://generativelanguage.googleapis.com/v1beta/models?pageSize=100',
+            { headers: { 'x-goog-api-key': key } }
+          );
+          if (!resp.ok) return [];
+          const data = await resp.json().catch(() => null);
+          const models: Array<{ name?: string; supportedGenerationMethods?: string[] }> =
+            Array.isArray(data?.models) ? data.models : [];
+          const excluded = ['tts', 'image', 'audio', 'embedding', 'robotics', 'computer-use', 'live'];
+          const eligible = models
+            .filter((m) => {
+              const name = String(m?.name || '').replace(/^models\//, '').trim();
+              const low = name.toLowerCase();
+              const methods = Array.isArray(m?.supportedGenerationMethods)
+                ? m.supportedGenerationMethods
+                : [];
+              return (
+                low.includes('flash') &&
+                !excluded.some((ex) => low.includes(ex)) &&
+                methods.includes('generateContent')
+              );
+            })
+            .map((m) => String(m.name || '').replace(/^models\//, '').trim());
+          eligible.sort((a, b) => {
+            const aLat = a.toLowerCase().includes('latest') ? 1 : 0;
+            const bLat = b.toLowerCase().includes('latest') ? 1 : 0;
+            if (bLat !== aLat) return bLat - aLat;
+            const aVer = Number(a.match(/(\d+(?:\.\d+)?)/)?.[1] || 0);
+            const bVer = Number(b.match(/(\d+(?:\.\d+)?)/)?.[1] || 0);
+            if (bVer !== aVer) return bVer - aVer;
+            const aLite = a.toLowerCase().includes('lite') ? 1 : 0;
+            const bLite = b.toLowerCase().includes('lite') ? 1 : 0;
+            return aLite - bLite;
+          });
+          return eligible.slice(0, 2);
+        } catch {
+          return [];
+        }
+      };
+
+      const candidateModels = [
+        'gemini-flash-latest',
+        'gemini-3.5-flash-lite',
+        'gemini-3.8-flash',
+        'gemini-3.6-flash',
+        'gemini-2.5-flash-lite'
+      ];
+      let resolvedText = '';
+      let lastErr = 'Gemini model unavailable.';
+      let stoppedEarly = false;
+
+      for (const mId of candidateModels) {
+        const res = await tryGenerateWithModel(mId);
+        if (res.ok) {
+          resolvedText = res.textOrErr;
+          break;
+        }
+        lastErr = res.textOrErr;
+        if (!res.unavailable) {
+          stoppedEarly = true;
+          break;
+        }
+      }
+
+      if (!resolvedText && !stoppedEarly) {
+        const tried = new Set(candidateModels.map((m) => m.toLowerCase()));
+        const discovered = await discoverFlashModels();
+        for (const mId of discovered) {
+          if (tried.has(mId.toLowerCase())) continue;
+          const res = await tryGenerateWithModel(mId);
+          if (res.ok) {
+            resolvedText = res.textOrErr;
+            break;
+          }
+          lastErr = res.textOrErr;
+          if (!res.unavailable) break;
+        }
+      }
+
+      if (!resolvedText) {
+        setAiSetErrorMap((prev) => ({ ...prev, [rep.setId]: `⚠️ ${lastErr}` }));
         return;
       }
-      const parts: Array<{ text?: string }> = data?.candidates?.[0]?.content?.parts || [];
-      const text = parts
-        .map((p) => (typeof p?.text === 'string' ? p.text.trim() : ''))
-        .filter(Boolean)
-        .join('\n')
-        .trim();
-      if (!text) {
-        setAiSetErrorMap((prev) => ({ ...prev, [rep.setId]: '⚠️ Empty response from Gemini.' }));
-        return;
-      }
+      const text = resolvedText;
       setAiSetDeepDiveMap((prev) => {
         const next: Record<string, string> = { ...prev, [rep.setId]: text };
         const keys = Object.keys(next);
@@ -13445,7 +13553,7 @@ export default function App() {
                                               {aiSetDeepDiveMap[rep.setId] && (
                                                 <div className="rounded-lg bg-purple-950/35 border border-purple-400/35 px-2.5 py-2 space-y-1">
                                                   <div className="text-[10px] font-extrabold text-purple-200 uppercase tracking-wide">
-                                                    ✨ Gemini 2.5 Flash Coach Debrief (BYOK)
+                                                    ✨ Gemini Flash Coach Debrief (BYOK)
                                                   </div>
                                                   <div className="text-[10.5px] text-slate-200 whitespace-pre-wrap leading-relaxed">
                                                     {aiSetDeepDiveMap[rep.setId]}
@@ -16724,7 +16832,7 @@ export default function App() {
           color: activeTheme.textSecondaryHex
         }}
       >
-        SilphScope PvP v10.00 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
+        SilphScope PvP v10.01 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
       </footer>
         </>
       )}

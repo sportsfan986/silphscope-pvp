@@ -2,6 +2,7 @@ package com.gbl.overlay
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -1313,5 +1314,281 @@ class OverlayFixesUnitTest {
         )
         assertTrue(zygComplete.valid)
         assertEquals("Zygarde (Complete)", zygComplete.matchedVariantName)
+    }
+
+    @Test
+    fun testOppEnergyOvercountAuditRespectsPhaseStartAndSwaps() {
+        // 1. Multi-visit Ursaluna (100E banked prior to swap, threw 1759ms into new phase) -> NOT flagged
+        val bankedSwap = OverlayService.evaluateOppEnergyOvercountStatic(
+            preThrowCheckE = 100,
+            residualNow = 40,
+            reqEnergy = 60,
+            effTurns = 1,
+            effFastE = 4,
+            phaseElapsedMs = 1759L,
+            phaseStartOppEnergy = 100,
+            prevThrowResidualAfter = 13,
+            sameUnbrokenPhaseSincePrevThrow = false
+        )
+        assertFalse(bankedSwap.first)
+
+        // 2. Legacy null phaseStartOppEnergy across an intervening swap/user charge -> NOT flagged
+        val legacyAcrossSwap = OverlayService.evaluateOppEnergyOvercountStatic(
+            preThrowCheckE = 92,
+            residualNow = 47,
+            reqEnergy = 45,
+            effTurns = 2,
+            effFastE = 7,
+            phaseElapsedMs = 2618L,
+            phaseStartOppEnergy = null,
+            prevThrowResidualAfter = 15,
+            sameUnbrokenPhaseSincePrevThrow = false
+        )
+        assertFalse(legacyAcrossSwap.first)
+
+        // 3. True same-phase physical overcount (10E -> 80E in 1500ms Waterfall 3t/10e) -> FLAGGED
+        val trueOvercount = OverlayService.evaluateOppEnergyOvercountStatic(
+            preThrowCheckE = 80,
+            residualNow = 35,
+            reqEnergy = 45,
+            effTurns = 3,
+            effFastE = 10,
+            phaseElapsedMs = 1500L,
+            phaseStartOppEnergy = 10,
+            prevThrowResidualAfter = 10,
+            sameUnbrokenPhaseSincePrevThrow = true
+        )
+        assertTrue(trueOvercount.first)
+        assertTrue(trueOvercount.second?.startsWith("PHASE_GAIN:10:70:") == true)
+
+        // 4. Residual exceeding 100E cap ceiling after throw -> FLAGGED
+        val capCeilingViolation = OverlayService.evaluateOppEnergyOvercountStatic(
+            preThrowCheckE = 100,
+            residualNow = 80,
+            reqEnergy = 45,
+            effTurns = 3,
+            effFastE = 10,
+            phaseElapsedMs = 4000L,
+            phaseStartOppEnergy = 0,
+            prevThrowResidualAfter = 0,
+            sameUnbrokenPhaseSincePrevThrow = true
+        )
+        assertTrue(capCeilingViolation.first)
+        assertTrue(capCeilingViolation.second?.startsWith("CAP_CEILING:") == true)
+    }
+
+    @Test
+    fun testPreZoomOppRestoreGeneralizesToMultiTurnWithoutIdleInflation() {
+        // 1. 3-turn Kyogre (Waterfall 3t/10e) rolled back 40E->30E right before cutscene restores to 40E
+        val kyogreRestore = OverlayService.computePreZoomOppRestoreStatic(
+            oppFastTurns = 3,
+            oppFastEnergy = 10,
+            oppIdlePaused = false,
+            oppTentativeAfkCarryOver = false,
+            targetSlotIdx = 0,
+            snapSlotIdx = 0,
+            snapMs = 10_000L,
+            nowMs = 10_800L,
+            phaseStartAnchorMs = 5_000L,
+            snapOppEnergy = 40,
+            snapPhaseOppTurns = 9,
+            snapPhasePlayerTurns = 9,
+            snapLastCreditMs = 9_900L,
+            currentOppEnergy = 30,
+            currentPhaseOppTurns = 6,
+            currentLastCreditMs = 8_400L,
+            maxPhysicalOppMovesInPhase = 4
+        )
+        assertNotNull(kyogreRestore)
+        assertEquals(40, kyogreRestore!!.restoredOppEnergy)
+        assertEquals(9, kyogreRestore.restoredPhaseOppTurns)
+        assertEquals(9, kyogreRestore.preZoomPlayerTurnsHint)
+
+        // 2. 3-turn Xerneas (pT=11->9 rollback) preserves preZoomPlayerTurnsHint=11
+        val xerneasRestore = OverlayService.computePreZoomOppRestoreStatic(
+            oppFastTurns = 3,
+            oppFastEnergy = 13,
+            oppIdlePaused = false,
+            oppTentativeAfkCarryOver = false,
+            targetSlotIdx = 1,
+            snapSlotIdx = 1,
+            snapMs = 15_000L,
+            nowMs = 15_900L,
+            phaseStartAnchorMs = 10_000L,
+            snapOppEnergy = 39,
+            snapPhaseOppTurns = 9,
+            snapPhasePlayerTurns = 11,
+            snapLastCreditMs = 14_800L,
+            currentOppEnergy = 39,
+            currentPhaseOppTurns = 9,
+            currentLastCreditMs = 14_800L,
+            maxPhysicalOppMovesInPhase = 4
+        )
+        assertNotNull(xerneasRestore)
+        assertEquals(11, xerneasRestore!!.preZoomPlayerTurnsHint)
+
+        // 3. Idle-paused or expired (>2800ms) snapshot returns null
+        assertNull(
+            OverlayService.computePreZoomOppRestoreStatic(
+                oppFastTurns = 3, oppFastEnergy = 10, oppIdlePaused = true, oppTentativeAfkCarryOver = false,
+                targetSlotIdx = 0, snapSlotIdx = 0, snapMs = 10_000L, nowMs = 10_500L, phaseStartAnchorMs = 5_000L,
+                snapOppEnergy = 40, snapPhaseOppTurns = 9, snapPhasePlayerTurns = 9, snapLastCreditMs = 9_900L,
+                currentOppEnergy = 30, currentPhaseOppTurns = 6, currentLastCreditMs = 8_400L, maxPhysicalOppMovesInPhase = 4
+            )
+        )
+        assertNull(
+            OverlayService.computePreZoomOppRestoreStatic(
+                oppFastTurns = 2, oppFastEnergy = 8, oppIdlePaused = false, oppTentativeAfkCarryOver = false,
+                targetSlotIdx = 0, snapSlotIdx = 0, snapMs = 10_000L, nowMs = 13_200L, phaseStartAnchorMs = 5_000L,
+                snapOppEnergy = 43, snapPhaseOppTurns = 8, snapPhasePlayerTurns = 9, snapLastCreditMs = 9_900L,
+                currentOppEnergy = 35, currentPhaseOppTurns = 6, currentLastCreditMs = 8_400L, maxPhysicalOppMovesInPhase = 5
+            )
+        )
+
+        // 4. Physical ceiling clamps over-eager snapshot
+        val clamped = OverlayService.computePreZoomOppRestoreStatic(
+            oppFastTurns = 3, oppFastEnergy = 10, oppIdlePaused = false, oppTentativeAfkCarryOver = false,
+            targetSlotIdx = 0, snapSlotIdx = 0, snapMs = 10_000L, nowMs = 10_500L, phaseStartAnchorMs = 7_500L,
+            snapOppEnergy = 40, snapPhaseOppTurns = 12, snapPhasePlayerTurns = 12, snapLastCreditMs = 9_900L,
+            currentOppEnergy = 10, currentPhaseOppTurns = 3, currentLastCreditMs = 8_000L, maxPhysicalOppMovesInPhase = 2
+        )
+        assertNotNull(clamped)
+        assertEquals(20, clamped!!.restoredOppEnergy)
+        assertEquals(6, clamped.restoredPhaseOppTurns)
+    }
+
+    @Test
+    fun testFastMoveRelockPreservesPriorMatchupBankedEnergy() {
+        // Shadow Garchomp farmed 12 turns (48E under Dragon Tail 3t/12e) before user swap, then Mud Shot 2t/9e locks after 2 moves -> 54 + 18 = 72E
+        val garchompRelock = OverlayService.computeFastMoveRelockEnergyStatic(
+            anchorTurns = 12,
+            anchorEnergy = 48,
+            hasThrownCharged = false,
+            newCompletedMovesInMatchup = 2,
+            winTurns = 2,
+            winEnergy = 9
+        )
+        assertEquals(72, garchompRelock)
+
+        // Post-throw relock preserves anchorEnergy residual (25E) rather than rescaling cumulative turns
+        val postThrowRelock = OverlayService.computeFastMoveRelockEnergyStatic(
+            anchorTurns = 18,
+            anchorEnergy = 25,
+            hasThrownCharged = true,
+            newCompletedMovesInMatchup = 2,
+            winTurns = 2,
+            winEnergy = 9
+        )
+        assertEquals(43, postThrowRelock)
+    }
+
+    @Test
+    fun testOpeningSwapGoBannerDoesNotResetBattleOrRewindClock() {
+        // 1. Undimmed "Go, Kyogre!" swap after lead detected must NOT trigger intro or startNewBattle() reset
+        val (candSwap, resetSwap) = OverlayService.evaluateIntroCountdownTriggerStatic(
+            hasDimmedCircles = false,
+            hasExplicitCountdownToken = false,
+            hasGoSpeciesToken = true,
+            hasFullOpeningBalls = true,
+            hasOpeningNameplateCp = true,
+            hasAnyHpBar = true,
+            isBattleActive = true,
+            leadConfirmedByGoBanner = false,
+            hasIntroCountdownFiredInCurrentBattle = true,
+            detectedOpponentsCount = 1,
+            timelineEventsEmpty = true
+        )
+        assertFalse(candSwap)
+        assertFalse(resetSwap)
+
+        // 2. Undimmed "Go, Palkia!" when second opponent appears (even if intro flag missed) must NOT reset battle
+        val (candSecondOpp, resetSecondOpp) = OverlayService.evaluateIntroCountdownTriggerStatic(
+            hasDimmedCircles = false,
+            hasExplicitCountdownToken = false,
+            hasGoSpeciesToken = true,
+            hasFullOpeningBalls = true,
+            hasOpeningNameplateCp = true,
+            hasAnyHpBar = true,
+            isBattleActive = true,
+            leadConfirmedByGoBanner = false,
+            hasIntroCountdownFiredInCurrentBattle = false,
+            detectedOpponentsCount = 2,
+            timelineEventsEmpty = true
+        )
+        assertFalse(candSecondOpp)
+        assertFalse(resetSecondOpp)
+
+        // 3. Genuine dimmed "3" countdown triggers intro & resets false early start
+        val (candRealIntro, resetRealIntro) = OverlayService.evaluateIntroCountdownTriggerStatic(
+            hasDimmedCircles = true,
+            hasExplicitCountdownToken = true,
+            hasGoSpeciesToken = false,
+            hasFullOpeningBalls = true,
+            hasOpeningNameplateCp = false,
+            hasAnyHpBar = false,
+            isBattleActive = true,
+            leadConfirmedByGoBanner = false,
+            hasIntroCountdownFiredInCurrentBattle = false,
+            detectedOpponentsCount = 0,
+            timelineEventsEmpty = true
+        )
+        assertTrue(candRealIntro)
+        assertTrue(resetRealIntro)
+
+        // 4. Clock anchor never jumps forward/rewinds elapsed time once opponent is active
+        assertEquals(
+            1_000L,
+            OverlayService.resolveOpeningBattleClockAnchorStatic(
+                existingAnchorMs = 1_000L,
+                candidateAnchorMs = 5_800L,
+                hasActiveOpponent = true
+            )
+        )
+        assertEquals(
+            5_800L,
+            OverlayService.resolveOpeningBattleClockAnchorStatic(
+                existingAnchorMs = 0L,
+                candidateAnchorMs = 5_800L,
+                hasActiveOpponent = true
+            )
+        )
+    }
+
+    @Test
+    fun testCorroboratedMultiTurnCatchUpAndPostChargePlayerGrace() {
+        // 1. 3-turn Kyogre in post-charge/swap 5.67s window with pT=0 & oT=0 catches up bounded Waterfalls
+        val extraKyogre = OverlayService.computeCorroboratedMultiTurnAdditionalMovesStatic(
+            oppFastTurns = 3,
+            oppIdlePaused = false,
+            oppTentativeAfkCarryOver = false,
+            nowMs = 116_040L,
+            phaseStartMs = 110_370L,
+            creditedOppMoves = 0,
+            effectivePlayerTurns = 0,
+            lastCreditMs = 0L,
+            zoomCutoffMs = 550L,
+            isPostChargeOrSwapAnchor = true,
+            oppIdleLastDropMs = 0L,
+            oppLastRawPulseMs = 0L,
+            oppSlotLastHpStepMs = 0L,
+            userSlotLastHpStepMs = 0L,
+            lastCirclesVisibleMs = 0L
+        )
+        assertEquals(3, extraKyogre)
+
+        // 2. Idle-paused opponent receives 0 catch-up moves
+        assertEquals(
+            0,
+            OverlayService.computeCorroboratedMultiTurnAdditionalMovesStatic(
+                oppFastTurns = 3, oppIdlePaused = true, oppTentativeAfkCarryOver = false,
+                nowMs = 116_040L, phaseStartMs = 110_370L, creditedOppMoves = 0, effectivePlayerTurns = 0,
+                lastCreditMs = 0L, zoomCutoffMs = 550L, isPostChargeOrSwapAnchor = true,
+                oppIdleLastDropMs = 0L, oppLastRawPulseMs = 0L, oppSlotLastHpStepMs = 0L, userSlotLastHpStepMs = 0L, lastCirclesVisibleMs = 0L
+            )
+        )
+
+        // 3. Post-charge grace buffer gives +750ms on lastChargedAttackLoggedMs vs +450ms otherwise
+        assertEquals(2, OverlayService.computeMaxPhysicalPlayerMovesInPhaseStatic(2300L, 1500L, isPostChargeAnchor = true))
+        assertEquals(1, OverlayService.computeMaxPhysicalPlayerMovesInPhaseStatic(2300L, 1500L, isPostChargeAnchor = false))
     }
 }
