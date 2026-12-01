@@ -1479,7 +1479,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                       backgroundColor: `rgba(${mkAccent2Rgb}, 0.12)`
                     }}
                   >
-                    v10.10 • Latest Release
+                    v10.11 • Latest Release
                   </span>
                 </div>
                 <p className="text-[11px] hidden sm:block" style={{ color: activeTheme.textSecondaryHex }}>
@@ -1724,7 +1724,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                         Download Android APK
                       </div>
                       <div className="text-[11px] font-medium text-slate-300">
-                        Instant 1-Click Direct Release (v10.10)
+                        Instant 1-Click Direct Release (v10.11)
                       </div>
                     </div>
                   </div>
@@ -2424,7 +2424,7 @@ export const MarketingWebsite: React.FC<MarketingWebsiteProps> = ({
                   style={{ backgroundColor: 'var(--mk-accent)', color: 'var(--mk-cta-text)' }}
                 >
                   <span>📱</span>
-                  <span>Download APK (v10.10)</span>
+                  <span>Download APK (v10.11)</span>
                 </a>
                 <button
                   type="button"

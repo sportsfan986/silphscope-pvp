@@ -172,6 +172,7 @@ export interface WebBattleLogEntry {
   recommendationsFollowedCount?: number | null;
   deviceId?: string;
   userElo?: number | null;
+  postSetElo?: number | null;
   oppObservedMoves?: {
     species: string;
     fastMove?: string | null;
@@ -257,24 +258,137 @@ export interface GblSeasonInfo {
   rawEnd: string;
 }
 
+export function resolveGblSeasonChangeoverMs(isoStr: string): number {
+  const clean = String(isoStr || '').trim();
+  if (!clean) return NaN;
+  if (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(clean)) {
+    return new Date(clean).getTime();
+  }
+  const m = clean.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return new Date(clean).getTime();
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const dowMar1 = new Date(Date.UTC(year, 2, 1)).getUTCDay();
+  const dstStartDay = 8 + ((7 - dowMar1) % 7);
+  const dowNov1 = new Date(Date.UTC(year, 10, 1)).getUTCDay();
+  const dstEndDay = 1 + ((7 - dowNov1) % 7);
+  const isPdt =
+    (month > 3 && month < 11) ||
+    (month === 3 && day >= dstStartDay) ||
+    (month === 11 && day < dstEndDay);
+  const utcHour = isPdt ? 20 : 21;
+  return Date.UTC(year, month - 1, day, utcHour, 0, 0, 0);
+}
+
 export const DEFAULT_SEASONS_FALLBACK: GblSeasonInfo[] = [
+  {
+    eventID: 'season-25-daydream-destinations',
+    name: 'Daydream Destinations',
+    startMs: Date.UTC(2026, 11, 1, 21, 0, 0, 0),
+    endMs: Date.UTC(2027, 2, 2, 21, 0, 0, 0),
+    rawStart: '2026-12-01T21:00:00.000Z',
+    rawEnd: '2027-03-02T21:00:00.000Z'
+  },
   {
     eventID: 'season-24-twilight-trails',
     name: 'Twilight Trails',
-    startMs: new Date('2026-09-08T10:00:00').getTime(),
-    endMs: new Date('2026-12-01T10:00:00').getTime(),
-    rawStart: '2026-09-08T10:00:00',
-    rawEnd: '2026-12-01T10:00:00'
+    startMs: Date.UTC(2026, 8, 8, 20, 0, 0, 0),
+    endMs: Date.UTC(2026, 11, 1, 21, 0, 0, 0),
+    rawStart: '2026-09-08T20:00:00.000Z',
+    rawEnd: '2026-12-01T21:00:00.000Z'
   },
   {
     eventID: 'season-23-prev',
     name: 'Previous GBL Season',
-    startMs: new Date('2026-06-01T10:00:00').getTime(),
-    endMs: new Date('2026-09-08T10:00:00').getTime(),
-    rawStart: '2026-06-01T10:00:00',
-    rawEnd: '2026-09-08T10:00:00'
+    startMs: Date.UTC(2026, 5, 1, 20, 0, 0, 0),
+    endMs: Date.UTC(2026, 8, 8, 20, 0, 0, 0),
+    rawStart: '2026-06-01T20:00:00.000Z',
+    rawEnd: '2026-09-08T20:00:00.000Z'
   }
 ];
+
+function repairSeasonTimestampMs(ms: number, rawIso?: string): number {
+  const cleanRaw = String(rawIso || '').trim();
+  if (cleanRaw && !/(?:Z|[+-]\d{2}:?\d{2})$/i.test(cleanRaw)) {
+    const resolved = resolveGblSeasonChangeoverMs(cleanRaw);
+    if (Number.isFinite(resolved)) return resolved;
+  }
+  if (!Number.isFinite(ms) || ms <= 0) return ms;
+  const d = new Date(ms);
+  const utcH = d.getUTCHours();
+  const utcM = d.getUTCMinutes();
+  if ((utcH === 20 || utcH === 21) && utcM === 0 && d.getUTCSeconds() === 0) {
+    return ms;
+  }
+  if (d.getHours() === 10 && d.getMinutes() === 0) {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    const resolved = resolveGblSeasonChangeoverMs(`${y}-${m}-${day}`);
+    if (Number.isFinite(resolved)) return resolved;
+  }
+  return ms;
+}
+
+export function normalizeGblSeasonsList(list: GblSeasonInfo[]): GblSeasonInfo[] {
+  const canonicalById: Record<string, { startMs: number; endMs: number; rawStart: string; rawEnd: string }> = {
+    'season-25-daydream-destinations': {
+      startMs: Date.UTC(2026, 11, 1, 21, 0, 0, 0),
+      endMs: Date.UTC(2027, 2, 2, 21, 0, 0, 0),
+      rawStart: '2026-12-01T21:00:00.000Z',
+      rawEnd: '2027-03-02T21:00:00.000Z'
+    },
+    'season-24-twilight-trails': {
+      startMs: Date.UTC(2026, 8, 8, 20, 0, 0, 0),
+      endMs: Date.UTC(2026, 11, 1, 21, 0, 0, 0),
+      rawStart: '2026-09-08T20:00:00.000Z',
+      rawEnd: '2026-12-01T21:00:00.000Z'
+    },
+    'season-23-prev': {
+      startMs: Date.UTC(2026, 5, 1, 20, 0, 0, 0),
+      endMs: Date.UTC(2026, 8, 8, 20, 0, 0, 0),
+      rawStart: '2026-06-01T20:00:00.000Z',
+      rawEnd: '2026-09-08T20:00:00.000Z'
+    }
+  };
+  const mergedMap = new Map<string, GblSeasonInfo>();
+  for (const s of list || []) {
+    if (!s || !s.eventID) continue;
+    let startMs = repairSeasonTimestampMs(Number(s.startMs), s.rawStart);
+    let endMs = repairSeasonTimestampMs(Number(s.endMs), s.rawEnd);
+    let rawStart = s.rawStart || new Date(startMs).toISOString();
+    let rawEnd = s.rawEnd || new Date(endMs).toISOString();
+    const canon = canonicalById[s.eventID.toLowerCase()];
+    if (canon) {
+      if (Math.abs(startMs - canon.startMs) <= 36 * 3600_000) {
+        startMs = canon.startMs;
+        rawStart = canon.rawStart;
+      }
+      if (Math.abs(endMs - canon.endMs) <= 36 * 3600_000) {
+        endMs = canon.endMs;
+        rawEnd = canon.rawEnd;
+      }
+    }
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) continue;
+    mergedMap.set(s.eventID, { ...s, startMs, endMs, rawStart, rawEnd });
+  }
+  for (const def of DEFAULT_SEASONS_FALLBACK) {
+    const hasMatch = Array.from(mergedMap.values()).some(
+      (s) => s.eventID.toLowerCase() === def.eventID.toLowerCase() || Math.abs(s.startMs - def.startMs) < 5 * 86400_000
+    );
+    if (!hasMatch) mergedMap.set(def.eventID, def);
+  }
+  const asc = Array.from(mergedMap.values()).sort((a, b) => a.startMs - b.startMs);
+  for (let i = 0; i < asc.length - 1; i++) {
+    const cur = asc[i];
+    const next = asc[i + 1];
+    if (Math.abs(cur.endMs - next.startMs) <= 3 * 86400_000 && cur.endMs !== next.startMs && next.startMs > cur.startMs) {
+      asc[i] = { ...cur, endMs: next.startMs, rawEnd: new Date(next.startMs).toISOString() };
+    }
+  }
+  return asc.sort((a, b) => b.startMs - a.startMs);
+}
 
 export const DEFAULT_APP_THEME_ID = 'duel_scope_midnight';
 

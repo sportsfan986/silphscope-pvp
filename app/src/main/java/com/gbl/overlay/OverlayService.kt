@@ -93,8 +93,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "10.10"
-        const val APP_VERSION_CODE = 2010
+        const val APP_VERSION = "10.11"
+        const val APP_VERSION_CODE = 2011
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -1247,10 +1247,123 @@ class OverlayService : LifecycleService() {
             val endMs: Long
         )
 
+        private val GBL_PACIFIC_TZ: java.util.TimeZone by lazy {
+            java.util.TimeZone.getTimeZone("America/Los_Angeles")
+        }
+
+        internal fun resolveGblSeasonChangeoverMsStatic(isoStr: String?): Long? {
+            if (isoStr.isNullOrBlank()) return null
+            val clean = isoStr.trim()
+            val hasExplicitZone = clean.endsWith("Z", ignoreCase = true) ||
+                Regex("T.*[+-]\\d{2}:?\\d{2}$").containsMatchIn(clean)
+            if (hasExplicitZone) {
+                val utcPatterns = listOf(
+                    "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+                    "yyyy-MM-dd'T'HH:mm:ss'Z'",
+                    "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
+                    "yyyy-MM-dd'T'HH:mm:ssXXX",
+                    "yyyy-MM-dd'T'HH:mm:ss.SSSZ",
+                    "yyyy-MM-dd'T'HH:mm:ssZ"
+                )
+                for (pat in utcPatterns) {
+                    try {
+                        val sdf = java.text.SimpleDateFormat(pat, java.util.Locale.US)
+                        if (clean.endsWith("Z", ignoreCase = true)) {
+                            sdf.timeZone = java.util.TimeZone.getTimeZone("UTC")
+                        }
+                        val d = sdf.parse(clean)
+                        if (d != null) return d.time
+                    } catch (_: Exception) {}
+                }
+            }
+            val dateMatch = Regex("^(\\d{4})-(\\d{2})-(\\d{2})").find(clean) ?: return null
+            val year = dateMatch.groupValues[1].toIntOrNull() ?: return null
+            val month = dateMatch.groupValues[2].toIntOrNull() ?: return null
+            val day = dateMatch.groupValues[3].toIntOrNull() ?: return null
+            val cal = java.util.Calendar.getInstance(GBL_PACIFIC_TZ, java.util.Locale.US).apply {
+                isLenient = false
+                set(java.util.Calendar.YEAR, year)
+                set(java.util.Calendar.MONTH, (month - 1).coerceIn(0, 11))
+                set(java.util.Calendar.DAY_OF_MONTH, day)
+                set(java.util.Calendar.HOUR_OF_DAY, 13)
+                set(java.util.Calendar.MINUTE, 0)
+                set(java.util.Calendar.SECOND, 0)
+                set(java.util.Calendar.MILLISECOND, 0)
+            }
+            return try {
+                cal.timeInMillis
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        private fun shiftStaleLocalTenAmToGblPacificStatic(ms: Long): Long {
+            if (ms <= 0L) return ms
+            val ptCal = java.util.Calendar.getInstance(GBL_PACIFIC_TZ, java.util.Locale.US).apply {
+                timeInMillis = ms
+            }
+            if (ptCal.get(java.util.Calendar.HOUR_OF_DAY) == 13 &&
+                ptCal.get(java.util.Calendar.MINUTE) == 0 &&
+                ptCal.get(java.util.Calendar.SECOND) == 0
+            ) {
+                return ms
+            }
+            val localCal = java.util.Calendar.getInstance(java.util.Locale.US).apply {
+                timeInMillis = ms
+            }
+            if (localCal.get(java.util.Calendar.HOUR_OF_DAY) == 10 &&
+                localCal.get(java.util.Calendar.MINUTE) == 0
+            ) {
+                val yr = localCal.get(java.util.Calendar.YEAR)
+                val mo = localCal.get(java.util.Calendar.MONTH)
+                val dy = localCal.get(java.util.Calendar.DAY_OF_MONTH)
+                val target = java.util.Calendar.getInstance(GBL_PACIFIC_TZ, java.util.Locale.US).apply {
+                    set(java.util.Calendar.YEAR, yr)
+                    set(java.util.Calendar.MONTH, mo)
+                    set(java.util.Calendar.DAY_OF_MONTH, dy)
+                    set(java.util.Calendar.HOUR_OF_DAY, 13)
+                    set(java.util.Calendar.MINUTE, 0)
+                    set(java.util.Calendar.SECOND, 0)
+                    set(java.util.Calendar.MILLISECOND, 0)
+                }
+                return target.timeInMillis
+            }
+            return ms
+        }
+
+        internal fun normalizeGblSeasonWindowsStatic(seasons: List<GblSeasonInfo>): List<GblSeasonInfo> {
+            if (seasons.isEmpty()) return emptyList()
+            val canonicalById: Map<String, Pair<Long, Long>> = mapOf(
+                "season-23-summer-2026" to (1780344000000L to 1788897600000L),
+                "season-24-twilight-trails" to (1788897600000L to 1796158800000L),
+                "season-25-daydream-destinations" to (1796158800000L to 1804021200000L)
+            )
+            val normalized = seasons.map { s ->
+                val canon = canonicalById[s.id.lowercase(java.util.Locale.US)]
+                var st = shiftStaleLocalTenAmToGblPacificStatic(s.startMs)
+                var en = shiftStaleLocalTenAmToGblPacificStatic(s.endMs)
+                if (canon != null) {
+                    if (kotlin.math.abs(st - canon.first) <= 36L * 3600_000L) st = canon.first
+                    if (kotlin.math.abs(en - canon.second) <= 36L * 3600_000L) en = canon.second
+                }
+                if (en <= st) en = st + 90L * 86_400_000L
+                s.copy(startMs = st, endMs = en)
+            }.sortedBy { it.startMs }.toMutableList()
+
+            for (i in 0 until normalized.size - 1) {
+                val cur = normalized[i]
+                val next = normalized[i + 1]
+                if (kotlin.math.abs(cur.endMs - next.startMs) <= 3L * 86_400_000L && cur.endMs != next.startMs && next.startMs > cur.startMs) {
+                    normalized[i] = cur.copy(endMs = next.startMs)
+                }
+            }
+            return normalized
+        }
+
         internal fun resolveCurrentGblSeasonStatic(prefs: SharedPreferences?): ResolvedGblSeasonWindow {
             val nowMs = System.currentTimeMillis()
             val raw = prefs?.getString(PREFS_KEY_GBL_SEASONS_JSON, null)
-            val seasons = ArrayList<ResolvedGblSeasonWindow>()
+            val loaded = ArrayList<GblSeasonInfo>()
             if (!raw.isNullOrBlank()) {
                 try {
                     val arr = com.google.gson.JsonParser.parseString(raw).asJsonArray
@@ -1261,8 +1374,8 @@ class OverlayService : LifecycleService() {
                         val startMs = obj.get("startMs")?.takeIf { !it.isJsonNull }?.asLong ?: 0L
                         val endMs = obj.get("endMs")?.takeIf { !it.isJsonNull }?.asLong ?: 0L
                         if (id.isNotEmpty() && startMs > 0L) {
-                            seasons.add(
-                                ResolvedGblSeasonWindow(
+                            loaded.add(
+                                GblSeasonInfo(
                                     id = id,
                                     name = name.ifEmpty { "Current Season" },
                                     startMs = startMs,
@@ -1273,13 +1386,66 @@ class OverlayService : LifecycleService() {
                     }
                 } catch (_: Exception) {}
             }
-            if (seasons.isEmpty()) {
-                seasons.add(ResolvedGblSeasonWindow("season-23-summer-2026", "Previous GBL Season", 1780308000000L, 1788861600000L))
-                seasons.add(ResolvedGblSeasonWindow("season-24-twilight-trails", "Twilight Trails", 1788861600000L, 1796119200000L))
+            if (loaded.isEmpty()) {
+                loaded.add(GblSeasonInfo("season-23-summer-2026", "Previous GBL Season", 1780344000000L, 1788897600000L))
+                loaded.add(GblSeasonInfo("season-24-twilight-trails", "Twilight Trails", 1788897600000L, 1796158800000L))
+                loaded.add(GblSeasonInfo("season-25-daydream-destinations", "Daydream Destinations", 1796158800000L, 1804021200000L))
             }
-            seasons.sortBy { it.startMs }
-            val active = seasons.lastOrNull { nowMs in it.startMs..it.endMs } ?: seasons.last()
+            val normalized = normalizeGblSeasonWindowsStatic(loaded)
+            val seasons = normalized.map {
+                ResolvedGblSeasonWindow(it.id, it.name, it.startMs, it.endMs)
+            }
+            val active = seasons.lastOrNull { nowMs >= it.startMs && nowMs < it.endMs } ?: seasons.last()
             return active
+        }
+
+        internal fun stampPostSetEloOnLatestSeasonBattleStatic(
+            prefs: SharedPreferences,
+            gson: Gson,
+            confirmedElo: Int,
+            nowMs: Long = System.currentTimeMillis(),
+            onlyIfUnstamped: Boolean = false
+        ): Boolean {
+            val cleanElo = sanitizeUserEloStatic(confirmedElo) ?: return false
+            val rawJson = prefs.getString(PREFS_KEY_BATTLE_LOGS, null)
+            if (rawJson.isNullOrBlank()) return false
+            val listType = object : TypeToken<MutableList<BattleLogEntry>>() {}.type
+            val parsedList: MutableList<BattleLogEntry> = try {
+                gson.fromJson(rawJson, listType) ?: return false
+            } catch (_: Exception) {
+                return false
+            }
+            if (parsedList.isEmpty()) return false
+            val season = resolveCurrentGblSeasonStatic(prefs)
+            val fourteenDaysMs = 14L * 86_400_000L
+            var bestIdx = -1
+            var bestTs = Long.MIN_VALUE
+            for (i in parsedList.indices) {
+                val entry = parsedList[i]
+                if (entry.league.contains("SHOW 6", ignoreCase = true) || entry.league.contains("BATTLE FRONTIER", ignoreCase = true)) {
+                    continue
+                }
+                val ts = entry.timestampMs
+                if (ts > nowMs + 60_000L) continue
+                val inSeasonOrRecent = (ts >= season.startMs && ts < season.endMs) || ((nowMs - ts) in 0L..fourteenDaysMs)
+                if (!inSeasonOrRecent) continue
+                if (ts > bestTs) {
+                    bestTs = ts
+                    bestIdx = i
+                }
+            }
+            if (bestIdx < 0) return false
+            val target = parsedList[bestIdx]
+            if (onlyIfUnstamped) {
+                if (target.postSetElo != null || target.userElo == null || target.userElo == cleanElo) {
+                    return false
+                }
+            } else if (target.postSetElo == cleanElo) {
+                return false
+            }
+            parsedList[bestIdx] = target.copy(postSetElo = cleanElo, updatedAt = nowMs)
+            prefs.edit().putString(PREFS_KEY_BATTLE_LOGS, gson.toJson(parsedList)).apply()
+            return true
         }
         const val DEFAULT_AUTO_UPLOAD_AI_LOGS = true
         const val CLOUDFLARE_TELEMETRY_WORKER_URL = "https://api.silphscopepvp.com"
@@ -2833,6 +2999,7 @@ class OverlayService : LifecycleService() {
             val firstSwapActor: String? = null, // "USER" | "OPP" | "NONE"
             val switchAdvantage: String? = null, // "WON" | "LOST" | "NEUTRAL"
             val userElo: Int? = null,
+            val postSetElo: Int? = null,
             val oppObservedMoves: List<OpponentObservedMoves>? = null,
             val gblSetSlotIndex: Int? = null,
             val gblSetGroupKey: String? = null,
@@ -13133,6 +13300,9 @@ class OverlayService : LifecycleService() {
 
         // Updates CURRENT_USER_ELO, clears SET_ELO_PROMPT_PENDING & preserves live 0..5 set progress
         setCurrentUserEloStatic(prefs, sanitized)
+        if (stampPostSetEloOnLatestSeasonBattleStatic(prefs, gson, sanitized, nowMs, onlyIfUnstamped = false)) {
+            cachedLiveHudSyncLogsRaw = ""
+        }
         lastIdleSameEloVerifiedAtMs = nowMs
         cachedRankRampSig = ""
         run {

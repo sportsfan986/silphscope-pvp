@@ -125,13 +125,19 @@ function runLocalAudit(extraArgs = []) {
       if (errLine.trim()) logLine(`[AUDIT] ${errLine.trim()}`);
     }
   }
-  if (res.status !== 0) {
-    logLine(`[WARN] nightly-telemetry-audit.mjs exited with status=${res.status} (${res.error?.message || ""})`);
+  const ok = res.status === 0;
+  if (!ok) {
+    logLine(`[ERROR] nightly-telemetry-audit.mjs exited with status=${res.status ?? "null"} (${res.error?.message || "non-zero exit"})`);
   }
-  return readJsonSafe(DIGEST_FILE, null);
+  return {
+    ok,
+    status: res.status ?? -1,
+    error: res.error?.message || stderrText.slice(-300) || "",
+    digest: readJsonSafe(DIGEST_FILE, null),
+  };
 }
 
-function buildDailyNewChatPrompt(digest, todayDate) {
+function buildDailyNewChatPrompt(digest, todayDate, auditFailureNote = "") {
   const modelPolicy = digest?.modelRoutingPolicy || {};
   const stage2Count = modelPolicy.stage2SupporterAndFreeHighTier?.queuedTodayCount ?? 0;
   const stage2Cap = modelPolicy.stage2SupporterAndFreeHighTier?.dailyCapX ?? 3;
@@ -177,9 +183,17 @@ function buildDailyNewChatPrompt(digest, todayDate) {
     ? `COLLECTING (${visCal.loggedDaysCount}/2 days, ${visCal.evaluatedDualFormCount}/25 dual-form battles, ${visCal.agreementRatePct ?? "N/A"}% agreement).`
     : `No visual calibration battles logged yet.`;
 
+  const staleWarningBlock = auditFailureNote
+    ? [
+        `> ⚠️ **STALE DIGEST / STAGE 0 FAILED**: ${auditFailureNote}`,
+        ``,
+      ]
+    : [];
+
   return [
     `# Daily Telemetry Audit & Interactive Action Plan — ${todayDate}`,
     ``,
+    ...staleWarningBlock,
     `## Executive Summary (4:00 AM Stage 0 Pre-Computed Locally — 0 AI Tokens)`,
     `- **Date (America/Chicago)**: \`${todayDate}\``,
     `- **Latest Repo Version**: \`${currentRepoVersion}\``,
@@ -269,7 +283,12 @@ async function runStage0Pipeline(todayDate) {
   try {
     const initialStartIso = new Date().toISOString();
     logLine(`[4:00 AM STAGE 0] Running single-pass 100% local zero-token scan + Coach training (${initialStartIso})...`);
-    runLocalAudit(["--train-coach"]);
+    const auditRes = runLocalAudit(["--train-coach"]);
+    if (!auditRes.ok) {
+      logLine(`[ERROR] 4:00 AM local scan failed for ${todayDate} (status=${auditRes.status}); existing digest on disk may be stale.`);
+      process.exitCode = 1;
+      return;
+    }
     logLine(`[OK] 4:00 AM local scan completed for ${todayDate} (0 AI tokens; output ready for 5:15 AM automation & 6:00 AM Telegram).`);
   } finally {
     releaseLock(STAGE0_LOCK_FILE);
@@ -369,6 +388,7 @@ async function main() {
   try {
     const initialStartIso = new Date().toISOString();
     let digest = null;
+    let auditFailureNote = "";
 
     if (LAUNCH_CHAT_ONLY) {
       digest = readFreshDigestIfRecent();
@@ -376,17 +396,29 @@ async function main() {
         logLine(`[LAUNCH-ONLY] Using fresh local nightly_audit_digest.json for ${todayDate} (<4h old).`);
       } else {
         logLine(`[LAUNCH-ONLY] Local audit digest missing or >4h stale; running Stage 0 audit now (Telegram deferred to 6:00 AM)...`);
-        digest = runLocalAudit([]);
+        const auditRes = runLocalAudit([]);
+        digest = auditRes.digest;
+        if (!auditRes.ok) {
+          auditFailureNote = `Fallback \`nightly-telemetry-audit.mjs\` exited with status=${auditRes.status}; metrics below may reflect an older cached digest (${digest?.generatedAt || "missing"})${auditRes.error ? ` — ${auditRes.error.replace(/\s+/g, " ").trim()}` : ""}.`;
+        }
       }
     } else if (IMMEDIATE_MODE) {
       logLine(`[IMMEDIATE STAGE] Running 100% local zero-token audit (${todayDate})...`);
-      digest = runLocalAudit(NO_TELEGRAM ? [] : ["--send-telegram"]);
+      const auditRes = runLocalAudit(NO_TELEGRAM ? [] : ["--send-telegram"]);
+      digest = auditRes.digest;
+      if (!auditRes.ok) {
+        auditFailureNote = `Immediate \`nightly-telemetry-audit.mjs\` exited with status=${auditRes.status}; metrics below may reflect an older cached digest (${digest?.generatedAt || "missing"}).`;
+      }
     } else {
       logLine(`[STAGE 0] Running single-pass 100% local zero-token audit (${initialStartIso})...`);
-      digest = runLocalAudit([]);
+      const auditRes = runLocalAudit([]);
+      digest = auditRes.digest;
+      if (!auditRes.ok) {
+        auditFailureNote = `Stage 0 \`nightly-telemetry-audit.mjs\` exited with status=${auditRes.status}; metrics below may reflect an older cached digest (${digest?.generatedAt || "missing"}).`;
+      }
     }
 
-    const prompt = buildDailyNewChatPrompt(digest, todayDate);
+    const prompt = buildDailyNewChatPrompt(digest, todayDate, auditFailureNote);
     const launchResult = tryAgentApiNewConversation(dailyTitle, prompt);
 
     if (!launchResult || !launchResult.conversationId) {

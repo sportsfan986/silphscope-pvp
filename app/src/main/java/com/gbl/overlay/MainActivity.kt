@@ -194,8 +194,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var battleLogContainer: LinearLayout
     private var btnBattleSubtabLogs: Button? = null
     private var btnBattleSubtabEloTilt: Button? = null
-    private var scrollBattleLogList: ScrollView? = null
-    private var scrollBattleLogEloTilt: ScrollView? = null
+    private var scrollBattleLogPage: ScrollView? = null
+    private var layoutBattleLogStatsToggle: LinearLayout? = null
+    private var textBattleLogStatsToggleSummary: TextView? = null
+    private var textBattleLogStatsToggleChevron: TextView? = null
+    private var layoutBattleLogStatsCollapsible: LinearLayout? = null
+    private var battleLogStatsExpandedLogs: Boolean = true
+    private var battleLogStatsExpandedElo: Boolean = false
     private var eloTiltContainer: LinearLayout? = null
     private var selectedBattleLogSubTab: String = "logs"
     private var eloChartMode: String = "auto" // "auto" | "elo" | "winrate"
@@ -755,6 +760,14 @@ class MainActivity : AppCompatActivity() {
             findViewById<TextView>(R.id.tv_app_main_subtitle)?.text = "Real-Time PvP Floating Overlay • v$appVer"
             ensureDefaultPresets()
             ensureDefaultSeasons()
+            OverlayService.getCurrentUserEloStatic(prefs)?.let { startupElo ->
+                OverlayService.stampPostSetEloOnLatestSeasonBattleStatic(
+                    prefs = prefs,
+                    gson = gson,
+                    confirmedElo = startupElo,
+                    onlyIfUnstamped = true
+                )
+            }
             refreshPresetsUi()
             setupBattleLogFilters()
             checkGamemasterCache()
@@ -1580,6 +1593,7 @@ class MainActivity : AppCompatActivity() {
             it.backgroundTintList = if (isEloSubtab) primaryBtnTint else surfaceBtnTint
             it.setTextColor(if (isEloSubtab) primaryBtnInk else theme.secondaryTextColor)
         }
+        updateBattleLogStatsCollapseUi(theme)
         if (currentActivePage == "battle_log" && isEloSubtab) {
             renderBattleLogPage()
         }
@@ -1833,8 +1847,11 @@ class MainActivity : AppCompatActivity() {
         battleLogContainer = findViewById(R.id.layout_battle_log_list)
         btnBattleSubtabLogs = findViewById(R.id.btn_battle_subtab_logs)
         btnBattleSubtabEloTilt = findViewById(R.id.btn_battle_subtab_elo_tilt)
-        scrollBattleLogList = findViewById(R.id.scroll_battle_log_list)
-        scrollBattleLogEloTilt = findViewById(R.id.scroll_battle_log_elo_tilt)
+        scrollBattleLogPage = findViewById(R.id.scroll_battle_log_page)
+        layoutBattleLogStatsToggle = findViewById(R.id.layout_battle_log_stats_toggle)
+        textBattleLogStatsToggleSummary = findViewById(R.id.text_battle_log_stats_toggle_summary)
+        textBattleLogStatsToggleChevron = findViewById(R.id.text_battle_log_stats_toggle_chevron)
+        layoutBattleLogStatsCollapsible = findViewById(R.id.layout_battle_log_stats_collapsible)
         eloTiltContainer = findViewById(R.id.layout_elo_tilt_container)
         textBattleLogTotal = findViewById(R.id.text_battle_log_total)
         textBattleLogLeague = findViewById(R.id.text_battle_log_league)
@@ -2138,16 +2155,26 @@ class MainActivity : AppCompatActivity() {
             }
             renderBattleLogPage()
         }
+        layoutBattleLogStatsToggle?.setOnClickListener {
+            if (selectedBattleLogSubTab == "elo_tilt") {
+                battleLogStatsExpandedElo = !battleLogStatsExpandedElo
+            } else {
+                battleLogStatsExpandedLogs = !battleLogStatsExpandedLogs
+            }
+            updateBattleLogStatsCollapseUi(getActiveAppTheme())
+        }
         btnBattleSubtabLogs?.setOnClickListener {
             if (selectedBattleLogSubTab != "logs") {
                 selectedBattleLogSubTab = "logs"
                 renderBattleLogPage()
+                scrollBattleLogPage?.post { scrollBattleLogPage?.scrollTo(0, 0) }
             }
         }
         btnBattleSubtabEloTilt?.setOnClickListener {
             if (selectedBattleLogSubTab != "elo_tilt") {
                 selectedBattleLogSubTab = "elo_tilt"
                 renderBattleLogPage()
+                scrollBattleLogPage?.post { scrollBattleLogPage?.scrollTo(0, 0) }
             }
         }
 
@@ -4122,7 +4149,18 @@ class MainActivity : AppCompatActivity() {
                 }
                 val prevElo = OverlayService.getCurrentUserEloStatic(prefs)
                 OverlayService.setCurrentUserEloStatic(prefs, nextElo)
+                if (nextElo != null) {
+                    OverlayService.stampPostSetEloOnLatestSeasonBattleStatic(
+                        prefs = prefs,
+                        gson = gson,
+                        confirmedElo = nextElo,
+                        onlyIfUnstamped = false
+                    )
+                }
                 updateCurrentEloUiBadges()
+                if (!isFinishing && currentActivePage == "battle_log") {
+                    renderBattleLogPage()
+                }
                 val activeLeague = getSelectedPreset()?.league ?: "GREAT LEAGUE"
                 OverlayService.refreshCrowdEloMetaCacheAsync(
                     prefs = prefs,
@@ -6465,10 +6503,25 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun ensureDefaultSeasons() {
-        val existing = loadSeasons()
+        val existing = loadSeasons().toMutableList()
+        val defaults = getDefaultSeededSeasons()
         if (existing.isEmpty()) {
-            val defaults = getDefaultSeededSeasons()
-            saveSeasons(defaults)
+            saveSeasons(OverlayService.normalizeGblSeasonWindowsStatic(defaults))
+            return
+        }
+        var changed = false
+        for (def in defaults) {
+            val hasMatch = existing.any {
+                it.id.equals(def.id, ignoreCase = true) ||
+                    kotlin.math.abs(it.startMs - def.startMs) < 86_400_000L * 5L
+            }
+            if (!hasMatch) {
+                existing.add(def)
+                changed = true
+            }
+        }
+        if (changed) {
+            saveSeasons(OverlayService.normalizeGblSeasonWindowsStatic(existing))
         }
     }
 
@@ -6477,26 +6530,32 @@ class MainActivity : AppCompatActivity() {
             GblSeasonInfo(
                 id = "season-21-max-out",
                 name = "Max Out",
-                startMs = parseIsoDateMs("2024-09-03T10:00:00.000") ?: 1725357600000L,
-                endMs = parseIsoDateMs("2024-12-03T10:00:00.000") ?: 1733220000000L
+                startMs = parseIsoDateMs("2024-09-03T20:00:00.000Z") ?: 1725393600000L,
+                endMs = parseIsoDateMs("2024-12-03T21:00:00.000Z") ?: 1733259600000L
             ),
             GblSeasonInfo(
                 id = "season-22-dual-destiny",
                 name = "Dual Destiny",
-                startMs = parseIsoDateMs("2024-12-03T10:00:00.000") ?: 1733220000000L,
-                endMs = parseIsoDateMs("2025-03-04T10:00:00.000") ?: 1741082400000L
+                startMs = parseIsoDateMs("2024-12-03T21:00:00.000Z") ?: 1733259600000L,
+                endMs = parseIsoDateMs("2025-03-04T21:00:00.000Z") ?: 1741122000000L
             ),
             GblSeasonInfo(
                 id = "season-23-summer-2026",
                 name = "Previous GBL Season",
-                startMs = parseIsoDateMs("2026-06-01T10:00:00.000") ?: 1780308000000L,
-                endMs = parseIsoDateMs("2026-09-08T10:00:00.000") ?: 1788861600000L
+                startMs = parseIsoDateMs("2026-06-01T20:00:00.000Z") ?: 1780344000000L,
+                endMs = parseIsoDateMs("2026-09-08T20:00:00.000Z") ?: 1788897600000L
             ),
             GblSeasonInfo(
                 id = "season-24-twilight-trails",
                 name = "Twilight Trails",
-                startMs = parseIsoDateMs("2026-09-08T10:00:00.000") ?: 1788861600000L,
-                endMs = parseIsoDateMs("2026-12-01T10:00:00.000") ?: 1796119200000L
+                startMs = parseIsoDateMs("2026-09-08T20:00:00.000Z") ?: 1788897600000L,
+                endMs = parseIsoDateMs("2026-12-01T21:00:00.000Z") ?: 1796158800000L
+            ),
+            GblSeasonInfo(
+                id = "season-25-daydream-destinations",
+                name = "Daydream Destinations",
+                startMs = parseIsoDateMs("2026-12-01T21:00:00.000Z") ?: 1796158800000L,
+                endMs = parseIsoDateMs("2027-03-02T21:00:00.000Z") ?: 1804021200000L
             )
         )
     }
@@ -6507,10 +6566,17 @@ class MainActivity : AppCompatActivity() {
             try {
                 val type = object : TypeToken<List<GblSeasonInfo>>() {}.type
                 val parsed: List<GblSeasonInfo>? = gson.fromJson(raw, type)
-                if (!parsed.isNullOrEmpty()) return parsed.sortedBy { it.startMs }
+                if (!parsed.isNullOrEmpty()) {
+                    val sorted = parsed.sortedBy { it.startMs }
+                    val normalized = OverlayService.normalizeGblSeasonWindowsStatic(sorted)
+                    if (normalized != sorted) {
+                        saveSeasons(normalized)
+                    }
+                    return normalized
+                }
             } catch (_: Exception) {}
         }
-        return getDefaultSeededSeasons().sortedBy { it.startMs }
+        return OverlayService.normalizeGblSeasonWindowsStatic(getDefaultSeededSeasons())
     }
 
     private fun saveSeasons(seasons: List<GblSeasonInfo>) {
@@ -6528,6 +6594,21 @@ class MainActivity : AppCompatActivity() {
                     val currentList = loadSeasons().toMutableList()
                     var didUpdate = false
 
+                    data class GblRotationSpan(val eventId: String, val startMs: Long, val endMs: Long)
+                    val gblEvents = ArrayList<GblRotationSpan>()
+                    for (el in arr) {
+                        val obj = el.asJsonObject
+                        val eventType = obj.get("eventType")?.takeIf { !it.isJsonNull }?.asString.orEmpty()
+                        if (eventType.equals("go-battle-league", ignoreCase = true)) {
+                            val gId = obj.get("eventID")?.takeIf { !it.isJsonNull }?.asString.orEmpty().lowercase(java.util.Locale.US)
+                            val gStart = parseIsoDateMs(obj.get("start")?.takeIf { !it.isJsonNull }?.asString)
+                            val gEnd = parseIsoDateMs(obj.get("end")?.takeIf { !it.isJsonNull }?.asString)
+                            if (gStart != null && gEnd != null && gEnd > gStart) {
+                                gblEvents.add(GblRotationSpan(gId, gStart, gEnd))
+                            }
+                        }
+                    }
+
                     for (el in arr) {
                         val obj = el.asJsonObject
                         val eventType = obj.get("eventType")?.takeIf { !it.isJsonNull }?.asString.orEmpty()
@@ -6537,9 +6618,18 @@ class MainActivity : AppCompatActivity() {
                             val name = obj.get("name")?.takeIf { !it.isJsonNull }?.asString ?: "Current Season"
                             val startStr = obj.get("start")?.takeIf { !it.isJsonNull }?.asString
                             val endStr = obj.get("end")?.takeIf { !it.isJsonNull }?.asString
-                            val startMs = parseIsoDateMs(startStr)
-                            val endMs = parseIsoDateMs(endStr)
-                            if (startMs != null && endMs != null && endMs > startMs) {
+                            val fallbackStartMs = OverlayService.resolveGblSeasonChangeoverMsStatic(startStr) ?: parseIsoDateMs(startStr)
+                            val fallbackEndMs = OverlayService.resolveGblSeasonChangeoverMsStatic(endStr) ?: parseIsoDateMs(endStr)
+                            if (fallbackStartMs != null && fallbackEndMs != null && fallbackEndMs > fallbackStartMs) {
+                                val slug = id.lowercase(java.util.Locale.US).replace(Regex("^season-\\d+-"), "")
+                                val slugMatches = if (slug.isNotEmpty()) {
+                                    gblEvents.filter { it.eventId.startsWith("gbl-$slug") }
+                                } else emptyList()
+                                val windowMatches = if (slugMatches.isNotEmpty()) slugMatches else gblEvents.filter {
+                                    it.startMs in (fallbackStartMs - 5L * 86_400_000L)..(fallbackEndMs - 86_400_000L)
+                                }
+                                val startMs = windowMatches.minOfOrNull { it.startMs } ?: fallbackStartMs
+                                val endMs = windowMatches.maxOfOrNull { it.endMs } ?: fallbackEndMs
                                 val scraped = GblSeasonInfo(id = id, name = name, startMs = startMs, endMs = endMs)
                                 val existingIdx = currentList.indexOfFirst {
                                     it.id.equals(id, ignoreCase = true) || kotlin.math.abs(it.startMs - startMs) < 86400000L * 5
@@ -6568,7 +6658,7 @@ class MainActivity : AppCompatActivity() {
                     }
 
                     if (didUpdate) {
-                        saveSeasons(currentList)
+                        saveSeasons(OverlayService.normalizeGblSeasonWindowsStatic(currentList))
                         withContext(Dispatchers.Main) {
                             setupBattleLogFilters()
                             renderBattleLogPage()
@@ -6583,7 +6673,7 @@ class MainActivity : AppCompatActivity() {
     private fun getCurrentAndPreviousSeason(): Pair<GblSeasonInfo, GblSeasonInfo> {
         val sorted = loadSeasons().sortedBy { it.startMs }
         val now = System.currentTimeMillis()
-        val currentIdx = sorted.indexOfLast { now >= it.startMs && now <= it.endMs }
+        val currentIdx = sorted.indexOfLast { now >= it.startMs && now < it.endMs }
             .takeIf { it >= 0 } ?: sorted.lastIndex.coerceAtLeast(0)
         val current = sorted.getOrElse(currentIdx) {
             GblSeasonInfo("season-curr", "Current Season", now - 45L * 86400000L, now + 45L * 86400000L)
@@ -9152,7 +9242,7 @@ class MainActivity : AppCompatActivity() {
                 "WEEK" -> entry.timestampMs >= sevenDaysAgoMs
                 "CURRENT_MONTH" -> entry.timestampMs in startOfMonthMs..nowMs
                 "LAST_30_DAYS" -> entry.timestampMs in thirtyDaysAgoMs..nowMs
-                "CURRENT_SEASON" -> entry.timestampMs in currSeason.startMs..currSeason.endMs
+                "CURRENT_SEASON" -> entry.timestampMs >= currSeason.startMs && entry.timestampMs < currSeason.endMs
                 "PREVIOUS_SEASON" -> entry.timestampMs >= prevSeason.startMs && entry.timestampMs < currSeason.startMs
                 else -> true
             }
@@ -10428,6 +10518,23 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun updateBattleLogStatsCollapseUi(theme: AppThemePalette) {
+        val isElo = selectedBattleLogSubTab == "elo_tilt"
+        val expanded = if (isElo) battleLogStatsExpandedElo else battleLogStatsExpandedLogs
+        layoutBattleLogStatsCollapsible?.visibility = if (expanded) android.view.View.VISIBLE else android.view.View.GONE
+        textBattleLogStatsToggleChevron?.text = if (expanded) "▲ Hide" else "▼ Show"
+        layoutBattleLogStatsToggle?.let { bar ->
+            val density = resources.displayMetrics.density
+            bar.background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 6f * density
+                setColor(theme.surfaceColor)
+                setStroke((1f * density).toInt().coerceAtLeast(1), withAlpha(theme.secondaryTextColor, 55))
+            }
+        }
+        textBattleLogStatsToggleSummary?.setTextColor(theme.primaryTextColor)
+        textBattleLogStatsToggleChevron?.setTextColor(theme.accentColor)
+    }
+
     private fun renderBattleLogPage() {
         if (currentActivePage != "battle_log") return
         updateTrashButtonsUi()
@@ -10605,6 +10712,12 @@ class MainActivity : AppCompatActivity() {
         val activeTheme = getActiveAppTheme()
         val isEloSubtab = selectedBattleLogSubTab == "elo_tilt"
         val primaryInk = contrastingInkColor(activeTheme.accentColor)
+        textBattleLogStatsToggleSummary?.text = if (total == 0) {
+            "📊 Summary Stats"
+        } else {
+            "📊 Stats · ${wins}W-${losses}L · ${winPct}% · WAE ${aggWae.formatted}"
+        }
+        updateBattleLogStatsCollapseUi(activeTheme)
         btnBattleSubtabLogs?.let {
             it.backgroundTintList = android.content.res.ColorStateList.valueOf(
                 if (!isEloSubtab) activeTheme.accentColor else activeTheme.surfaceColor
@@ -10617,8 +10730,8 @@ class MainActivity : AppCompatActivity() {
             )
             it.setTextColor(if (isEloSubtab) primaryInk else activeTheme.secondaryTextColor)
         }
-        scrollBattleLogList?.visibility = if (isEloSubtab) android.view.View.GONE else android.view.View.VISIBLE
-        scrollBattleLogEloTilt?.visibility = if (isEloSubtab) android.view.View.VISIBLE else android.view.View.GONE
+        battleLogContainer.visibility = if (isEloSubtab) android.view.View.GONE else android.view.View.VISIBLE
+        eloTiltContainer?.visibility = if (isEloSubtab) android.view.View.VISIBLE else android.view.View.GONE
 
         val effReplayTier = OverlayService.getEffectiveReplayTierStatic(prefs)
         if (isEloSubtab) {
@@ -12139,9 +12252,10 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
+        val latestFilteredTs = filtered.maxOfOrNull { it.timestampMs } ?: 0L
         val isCurrentSeasonScope = selectedLogTimeframeFilter in setOf(
             "DAY", "YESTERDAY", "WEEK", "CURRENT_MONTH", "LAST_30_DAYS", "CURRENT_SEASON"
-        )
+        ) || (selectedLogTimeframeFilter == "ALL_TIME" && latestFilteredTs >= currSeason.startMs && latestFilteredTs < currSeason.endMs)
         val isPastSeasonReq = selectedLogTimeframeFilter in setOf("PREVIOUS_SEASON", "ALL_TIME")
         val combatModeStr = if (isShow6CombatMode()) "show6" else "gbl"
         val dashQualityResolver: (BattleLogEntry) -> OverlayService.BattleQualityMetadata? = { entry ->
@@ -13276,6 +13390,7 @@ class MainActivity : AppCompatActivity() {
                     leadMatchup = leadsArr.getOrElse(spinnerLead.selectedItemPosition) { "NEUTRAL" },
                     result = chosenResult,
                     userElo = parsedDialogElo,
+                    postSetElo = existing?.postSetElo,
                     oppObservedMoves = existing?.oppObservedMoves ?: emptyList(),
                     deviceLabel = existing?.deviceLabel ?: (Build.MODEL ?: "Android"),
                     bmfScore = computedQuality?.pPre,
@@ -24363,6 +24478,7 @@ class MainActivity : AppCompatActivity() {
         val btnModalCopyCrossMode = dialogView.findViewById<Button>(R.id.btn_modal_copy_cross_mode)
         val btnModalCopyAutoFill6 = dialogView.findViewById<Button>(R.id.btn_modal_copy_autofill6)
         val btnModalSwapToOpp6 = dialogView.findViewById<Button>(R.id.btn_modal_swap_to_opp6)
+        val btnModalShareTeamCard = dialogView.findViewById<Button>(R.id.btn_modal_share_team_card)
 
         val allTargetFormats = (OverlayService.getEnabledGblLeaguesStatic(prefs) + OverlayService.getEnabledShow6LeaguesStatic(prefs)).distinct()
         spinnerModalCloneLeague?.adapter = createThemedSpinnerAdapter(allTargetFormats)
@@ -24401,6 +24517,18 @@ class MainActivity : AppCompatActivity() {
                     } else s
                 }
             }
+        }
+
+        btnModalShareTeamCard?.setOnClickListener {
+            val curLg = currentLeagueProvider()
+            val slots = collectCurrentDialogSlotsForTargetLeague(curLg) ?: return@setOnClickListener
+            val teamTitle = editName.text.toString().trim().ifEmpty { existingPreset?.name ?: "Custom GBL Team" }
+            val previewPreset = (existingPreset ?: TeamPreset(combatMode = if (isShow6CombatMode()) "show6" else "gbl")).copy(
+                name = teamTitle,
+                league = curLg,
+                pokemon = slots
+            )
+            showTeamCardExportDialog(previewPreset)
         }
 
         btnModalCloneSameMode?.setOnClickListener {

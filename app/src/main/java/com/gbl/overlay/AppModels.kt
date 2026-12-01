@@ -138,6 +138,7 @@ data class BattleLogEntry(
     val recommendationsIssuedCount: Int? = null,
     val recommendationsFollowedCount: Int? = null,
     val userElo: Int? = null,
+    val postSetElo: Int? = null,
     val oppObservedMoves: List<OpponentObservedMoves>? = null,
     val gblSetSlotIndex: Int? = null,
     val gblSetGroupKey: String? = null,

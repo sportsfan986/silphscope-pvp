@@ -251,6 +251,21 @@
                                 android:visibility="gone" />
                         </LinearLayout>
                     </HorizontalScrollView>
+
+                    <Button
+                        android:id="@+id/btn_modal_share_team_card"
+                        android:layout_width="match_parent"
+                        android:layout_height="34dp"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:layout_marginTop="6dp"
+                        android:text="🃏 Share 16:10 Team Card &amp; ?team= Link"
+                        android:textSize="10.5sp"
+                        android:textStyle="bold"
+                        android:backgroundTint="#0f766e"
+                        android:textColor="#ccfbf1" />
                 </LinearLayout>
 
                 <TextView

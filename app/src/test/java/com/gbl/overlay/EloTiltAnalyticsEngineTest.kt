@@ -507,4 +507,51 @@ class EloTiltAnalyticsEngineTest {
         assertEquals(report.setGradeSeries[0].setScore, report.fatigueAndTilt.setBuckets[0].avgSetScore)
         assertEquals(report.setGradeSeries[0].setGrade, report.fatigueAndTilt.setBuckets[0].avgSetGrade)
     }
+
+    @Test
+    fun `postSetElo preserves final season Veteran anchor in Previous Season and All Time`() {
+        val base = baseDayMs()
+        val logs = (0 until 5).map { i ->
+            makeLog(
+                id = "vet-$i",
+                ts = base + i * 240_000L,
+                league = "MASTER LEAGUE",
+                teamName = "ML Vet Core",
+                userPokemon = listOf("Lugia", "Dialga (Origin)", "Keldeo"),
+                result = if (i == 0) "LOSS" else "WIN",
+                userElo = 2435,
+                slot = i + 1,
+                groupKey = "2026-11-30"
+            ).copy(postSetElo = if (i == 4) 2509 else null)
+        }
+        val prevRep = EloTiltAnalyticsEngine.computeReport(
+            entries = logs,
+            currentUserElo = null,
+            isCurrentSeasonScope = false,
+            showEstimatedTicks = false
+        ).trajectory
+        assertTrue(prevRep.hasVerifiedElo)
+        assertEquals(2435, prevRep.firstVerifiedElo)
+        assertEquals(2509, prevRep.latestVerifiedElo)
+        assertEquals(2509, prevRep.peakVerifiedElo)
+        assertEquals(74, prevRep.netSeasonEloDelta)
+    }
+
+    @Test
+    fun `GBL season changeover resolves to 1 PM Pacific and repairs stale 10 AM local bounds`() {
+        val dec1Utc = OverlayService.resolveGblSeasonChangeoverMsStatic("2026-12-01T10:00:00.000")
+        assertEquals(1796158800000L, dec1Utc)
+        val sep8Utc = OverlayService.resolveGblSeasonChangeoverMsStatic("2026-09-08T10:00:00.000")
+        assertEquals(1788897600000L, sep8Utc)
+
+        val stale = listOf(
+            GblSeasonInfo("season-24-twilight-trails", "Twilight Trails", 1788861600000L, 1796119200000L),
+            GblSeasonInfo("season-25-daydream-destinations", "Daydream Destinations", 1796119200000L, 1803916800000L)
+        )
+        val normalized = OverlayService.normalizeGblSeasonWindowsStatic(stale)
+        assertEquals(1788897600000L, normalized[0].startMs)
+        assertEquals(1796158800000L, normalized[0].endMs)
+        assertEquals(1796158800000L, normalized[1].startMs)
+        assertEquals(1804021200000L, normalized[1].endMs)
+    }
 }

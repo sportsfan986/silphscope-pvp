@@ -2,6 +2,14 @@
 
 ---
 
+## v10.11 (2026-12-01) — Unified Battles Scroll, Post-Set End-of-Season ELO Anchors & Official 1 PM PT GBL Season Bounds
+
+- **Unified Android Battles Scroll & 1-Tap Collapsible Stats (`activity_main.xml`, `MainActivity.kt`)**: Replaces the split Battles scrolling layout with a single unified `scroll_battle_log_page` container keeping only the Title/ELO badge and `Logs & Replays` / `ELO & Tilt` sub-tab bar pinned at the top, and wraps the 5-stat Summary Grid, Lead Recovery/Safe-Swap banner, and Coach Averages banner inside a 1-tap collapsible drawer (`layout_battle_log_stats_toggle`, expanded by default on `Logs & Replays` and collapsed by default on `ELO & Tilt`) so battle cards and charts use the full viewport.
+- **Persistent Post-Set & End-of-Season ELO Anchors (`AppModels.kt`, `OverlayService.kt`, `EloTiltAnalyticsEngine.kt`, `MainActivity.kt`, `AppThemeAndModels.tsx`, `eloTiltAnalytics.ts`, `EloTiltDashboard.tsx`, `App.tsx`)**: Adds synced `postSetElo` on battle log records, automatically stamped whenever end-of-set OCR or manual ELO edits update your rating (with an idempotent startup backfill from your live `currentUserElo`), and honors `postSetElo` across `Previous Season`, `All Time`, `GBL Wrapped`, Team Attribution, and PNG exports so your season-ending rank/peak ELO remains plotted after seasonal reset.
+- **Official 1:00 PM Pacific GBL Season Changeover Bounds (`OverlayService.kt`, `MainActivity.kt`, `AppThemeAndModels.tsx`, `App.tsx`, `EloTiltAnalyticsEngineTest.kt`, `scripts/run-tempo-parity-tests.mjs`)**: Snaps ScrapedDuck season windows to matching `go-battle-league` UTC bounds (`2026-12-01T21:00:00Z` / `2026-09-08T20:00:00Z`) with DST-aware `13:00 America/Los_Angeles` resolution and automatic migration of stale cached `10:00` local-time boundaries, verified across Kotlin JVM unit tests and TypeScript parity vectors.
+
+---
+
 ## v10.10 (2026-12-01) — Creator & Sharing Suite: 1-Tap Team Cards (?team=), Dual-Format GBL Wrapped & 9:16 Highlight Clip Studio
 
 - **#8 1-Tap Shareable Team Cards & `?team=` Deep-Link Importer (`creatorCardsAnalytics.ts`, `creatorCardsPngExport.ts`, `CreatorCardsAnalyticsEngine.kt`, `CreatorCardsPngExporter.kt`, `App.tsx`, `MainActivity.kt`, `item_team_preset.xml`, `AndroidManifest.xml`, `worker.mjs`)**: Adds Variant A (`16:10` / `1680×1050` 2× Retina) Team Card PNG export across Web and Android with CORS-safe Pokémon HOME/Dex sprites via `/v1/sprites/proxy`, purple Shadow radial aura/flames/emblem & `S_` notation, `🏅Lv51` Best Buddy & `Move+` accents, W-L, `BMF v2`, `Total WAE`, `Exec Grade (S–D)`, Core Coverage %, and CP-suffix-free league labels (100% Free). Also introduces the cross-platform `?view=teams&team=` & `silphscope://team` deep-link codec for 1-tap team sharing and instant roster import.

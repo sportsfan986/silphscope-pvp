@@ -679,6 +679,13 @@ export function buildEloTrajectorySeries(
     const battleElos = s.entries.map((e) =>
       combatMode === 'show6' ? null : sanitizeTrajectoryElo(e.userElo)
     );
+    const explicitPostSetElo =
+      combatMode === 'show6'
+        ? null
+        : s.entries
+            .map((e) => sanitizeTrajectoryElo(e.postSetElo))
+            .filter((x): x is number => x !== null)
+            .slice(-1)[0] ?? null;
     const firstNonNullElo = battleElos.find((x) => x !== null) ?? null;
     const lastNonNullElo = [...battleElos].reverse().find((x) => x !== null) ?? null;
     const isR20BackfillSet = battleElos[0] === null && lastNonNullElo !== null;
@@ -696,7 +703,7 @@ export function buildEloTrajectorySeries(
       isMixedLeague,
       leagueMixSummary,
       startElo: isR20BackfillSet ? null : firstNonNullElo,
-      endElo: isR20BackfillSet ? lastNonNullElo : null,
+      endElo: explicitPostSetElo ?? (isR20BackfillSet ? lastNonNullElo : null),
       eloDelta: null,
       avgBmfPct: bmfW > 0 ? Number(((bmfSum / bmfW) * 100).toFixed(1)) : null,
       timingGrade: computeTimingGradeFromCounts(elig, opt, leak),
@@ -1165,11 +1172,18 @@ export function computeRollingLuckSkillVerdict(
   const elosInSlice = slice
     .map((e) => sanitizeTrajectoryElo(e.userElo))
     .filter((v): v is number => v !== null);
+  const explicitLastPost =
+    slice
+      .map((e) => sanitizeTrajectoryElo(e.postSetElo))
+      .filter((v): v is number => v !== null)
+      .slice(-1)[0] ?? null;
   const startSliceElo = elosInSlice.length > 0 ? elosInSlice[0] : null;
   const cleanLive = sanitizeTrajectoryElo(currentUserElo);
   const endSliceElo =
     isCurrentSeasonScope && cleanLive !== null
       ? cleanLive
+      : explicitLastPost !== null
+      ? explicitLastPost
       : elosInSlice.length >= 2
       ? elosInSlice[elosInSlice.length - 1]
       : null;
@@ -1647,15 +1661,20 @@ export function buildTeamAttributionMatrix(
     const cleanLive = sanitizeTrajectoryElo(currentUserElo);
     const setStarts = sets.map((s) => {
       const elos = s.entries.map((e) => sanitizeTrajectoryElo(e.userElo));
+      const explicitPost =
+        s.entries
+          .map((e) => sanitizeTrajectoryElo(e.postSetElo))
+          .filter((v): v is number => v !== null)
+          .slice(-1)[0] ?? null;
       const isR20 = elos[0] === null && elos.some((v) => v !== null);
       return {
         start: isR20 ? null : elos.find((v) => v !== null) ?? null,
-        backfillEnd: isR20 ? [...elos].reverse().find((v) => v !== null) ?? null : null
+        backfillEnd: explicitPost ?? (isR20 ? [...elos].reverse().find((v) => v !== null) ?? null : null)
       };
     });
     sets.forEach((s, idx) => {
       const st = setStarts[idx];
-      let endElo = st.backfillEnd;
+      let endElo: number | null = st.backfillEnd;
       if (endElo === null) {
         if (idx + 1 < sets.length) {
           endElo = setStarts[idx + 1].start;

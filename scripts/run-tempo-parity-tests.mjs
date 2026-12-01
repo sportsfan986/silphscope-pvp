@@ -19,6 +19,8 @@ const vectors = JSON.parse(fs.readFileSync(fixturePath, "utf8"));
 
 const outBundle = path.join(repoRoot, ".tmp_tempo_parity_bundle.cjs");
 const outBqBundle = path.join(repoRoot, ".tmp_tempo_bq_bundle.cjs");
+const outEloBundle = path.join(repoRoot, ".tmp_tempo_elo_bundle.cjs");
+const outModelsBundle = path.join(repoRoot, ".tmp_tempo_models_bundle.cjs");
 await rolldownBuild({
   input: path.join(repoRoot, "src", "data", "gblData.ts"),
   platform: "node",
@@ -37,10 +39,30 @@ await rolldownBuild({
     format: "cjs"
   }
 });
+await rolldownBuild({
+  input: path.join(repoRoot, "src", "data", "eloTiltAnalytics.ts"),
+  platform: "node",
+  logLevel: "silent",
+  output: {
+    file: outEloBundle,
+    format: "cjs"
+  }
+});
+await rolldownBuild({
+  input: path.join(repoRoot, "src", "components", "AppThemeAndModels.tsx"),
+  platform: "node",
+  logLevel: "silent",
+  output: {
+    file: outModelsBundle,
+    format: "cjs"
+  }
+});
 
 try {
   const engine = require(outBundle);
   const bq = require(outBqBundle);
+  const eloEng = require(outEloBundle);
+  const models = require(outModelsBundle);
 
   // 1. Plus Move Power Resolver parity
   for (const tc of vectors.plusMovePowerCases) {
@@ -1060,8 +1082,45 @@ try {
   assert.ok(aggSummary.avgExecScore !== null && aggSummary.avgExecScore >= 70);
   assert.ok(aggSummary.swapReactionLabel.startsWith("⚡ "), `Expected compact swap pill, got ${aggSummary.swapReactionLabel}`);
 
-  console.log("[PASS] All 21 TypeScript Tempo Golden Parity + Coach v11 vectors passed!");
+  // 22. Season Changeover (1 PM PT) + postSetElo Previous-Season Trajectory Anchor
+  assert.equal(
+    models.resolveGblSeasonChangeoverMs("2026-12-01T10:00:00.000"),
+    Date.UTC(2026, 11, 1, 21, 0, 0),
+    "Dec 1 changeover must resolve to 21:00:00Z (1 PM PST)"
+  );
+  assert.equal(
+    models.resolveGblSeasonChangeoverMs("2026-09-08T10:00:00.000"),
+    Date.UTC(2026, 8, 8, 20, 0, 0),
+    "Sep 8 changeover must resolve to 20:00:00Z (1 PM PDT)"
+  );
+  const vetBaseTs = Date.UTC(2026, 10, 30, 18, 0, 0);
+  const vetLogs = [0, 1, 2, 3, 4].map((i) => ({
+    id: `vet-${i}`,
+    timestampMs: vetBaseTs + i * 240_000,
+    league: "MASTER LEAGUE",
+    userTeamName: "ML Vet Core",
+    userPokemon: ["Lugia", "Dialga (Origin)", "Keldeo"],
+    opponents: ["Kyogre", "Ho-Oh", "Zacian (Crowned Sword)"],
+    result: i === 0 ? "LOSS" : "WIN",
+    leadMatchup: "NEUTRAL",
+    userElo: 2435,
+    postSetElo: i === 4 ? 2509 : null,
+    gblSetSlotIndex: i + 1,
+    gblSetGroupKey: "2026-11-30"
+  }));
+  const vetTraj = eloEng.buildEloTrajectorySeries(vetLogs, [], null, {
+    isCurrentSeasonScope: false,
+    showEstimatedTicks: false
+  });
+  assert.equal(vetTraj.firstVerifiedElo, 2435);
+  assert.equal(vetTraj.latestVerifiedElo, 2509);
+  assert.equal(vetTraj.peakVerifiedElo, 2509);
+  assert.equal(vetTraj.netSeasonEloDelta, 74);
+
+  console.log("[PASS] All 22 TypeScript Tempo Golden Parity + Coach v11 + Season/ELO vectors passed!");
 } finally {
   if (fs.existsSync(outBundle)) fs.unlinkSync(outBundle);
   if (fs.existsSync(outBqBundle)) fs.unlinkSync(outBqBundle);
+  if (fs.existsSync(outEloBundle)) fs.unlinkSync(outEloBundle);
+  if (fs.existsSync(outModelsBundle)) fs.unlinkSync(outModelsBundle);
 }

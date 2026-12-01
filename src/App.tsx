@@ -206,6 +206,8 @@ import {
   deriveFirstSwapAndSwitchAdvantageWeb,
   type GblSeasonInfo,
   DEFAULT_SEASONS_FALLBACK,
+  resolveGblSeasonChangeoverMs,
+  normalizeGblSeasonsList,
   type WebAppThemePalette,
   WEB_APP_THEMES,
   DEFAULT_APP_THEME_ID,
@@ -1828,11 +1830,66 @@ export default function App() {
     scheduleDebouncedD1Sync(1200);
   };
 
+  const stampPostSetEloOnLatestWebBattle = (
+    logs: WebBattleLogEntry[],
+    confirmedElo: number,
+    onlyIfUnstamped: boolean = false
+  ): { nextLogs: WebBattleLogEntry[]; changed: boolean } => {
+    const cleanElo = sanitizeUserEloWeb(confirmedElo);
+    if (cleanElo === null || !Array.isArray(logs) || logs.length === 0) {
+      return { nextLogs: logs, changed: false };
+    }
+    const nowMs = Date.now();
+    const fourteenDaysMs = 14 * 86_400_000;
+    let bestIdx = -1;
+    let bestTs = -Infinity;
+    for (let i = 0; i < logs.length; i++) {
+      const entry = logs[i];
+      if (!entry) continue;
+      if (entry.combatMode === 'show6') continue;
+      const lgUpper = String(entry.league || '').toUpperCase();
+      if (lgUpper.includes('SHOW 6') || lgUpper.includes('BATTLE FRONTIER')) continue;
+      const ts = Number(entry.timestampMs) || 0;
+      if (ts > nowMs + 60_000) continue;
+      const inSeasonOrRecent =
+        (ts >= activeSeasonBounds.startMs && ts < activeSeasonBounds.endMs) ||
+        (nowMs - ts >= 0 && nowMs - ts <= fourteenDaysMs);
+      if (!inSeasonOrRecent) continue;
+      if (ts > bestTs) {
+        bestTs = ts;
+        bestIdx = i;
+      }
+    }
+    if (bestIdx < 0) return { nextLogs: logs, changed: false };
+    const target = logs[bestIdx];
+    if (onlyIfUnstamped) {
+      if (
+        (typeof target.postSetElo === 'number' && target.postSetElo >= 300) ||
+        target.userElo == null ||
+        target.userElo === cleanElo
+      ) {
+        return { nextLogs: logs, changed: false };
+      }
+    } else if (target.postSetElo === cleanElo) {
+      return { nextLogs: logs, changed: false };
+    }
+    const nextLogs = logs.map((entry, idx) =>
+      idx === bestIdx ? { ...entry, postSetElo: cleanElo, updatedAt: nowMs } : entry
+    );
+    return { nextLogs, changed: true };
+  };
+
   const handleUpdateCurrentUserElo = (nextRaw: number | string | null) => {
     const parsed = sanitizeUserEloWeb(nextRaw);
     setCurrentUserEloWeb(parsed);
     setCurrentUserElo(parsed);
     setEloHeaderDraft(parsed !== null ? String(parsed) : '');
+    if (parsed !== null) {
+      const { nextLogs, changed } = stampPostSetEloOnLatestWebBattle(battleLogs, parsed, false);
+      if (changed) {
+        saveBattleLogsToStorage(nextLogs);
+      }
+    }
     clearAntiMetaResultCacheWeb();
     setAntiMetaResult(null);
     setAntiMetaResultsList([]);
@@ -2075,10 +2132,16 @@ export default function App() {
       const raw = localStorage.getItem('gbl_scraped_seasons_v1');
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          const normalized = normalizeGblSeasonsList(parsed);
+          try {
+            localStorage.setItem('gbl_scraped_seasons_v1', JSON.stringify(normalized));
+          } catch {}
+          return normalized;
+        }
       }
     } catch {}
-    return DEFAULT_SEASONS_FALLBACK;
+    return normalizeGblSeasonsList(DEFAULT_SEASONS_FALLBACK);
   });
 
   // Battle Log Filter & Modal States (v6.05 2-Tier CP Range -> Cup / Format Filter)
@@ -2450,6 +2513,17 @@ export default function App() {
     } catch {}
     scheduleDebouncedD1Sync();
   };
+
+  const didSealStartupPostSetEloRef = useRef<boolean>(false);
+  useEffect(() => {
+    if (didSealStartupPostSetEloRef.current) return;
+    if (currentUserElo === null || battleLogs.length === 0) return;
+    didSealStartupPostSetEloRef.current = true;
+    const { nextLogs, changed } = stampPostSetEloOnLatestWebBattle(battleLogs, currentUserElo, true);
+    if (changed) {
+      saveBattleLogsToStorage(nextLogs);
+    }
+  }, [currentUserElo, battleLogs.length]);
 
   const saveAiTrainingLogsToStorage = (logs: WebAiTrainingLogRecord[]) => {
     const cutoff = Date.now() - AI_LOG_RETENTION_MS;
@@ -4460,7 +4534,7 @@ export default function App() {
   const activeSeasonBounds = useMemo(() => {
     const now = Date.now();
     return (
-      seasonsList.find((s) => now >= s.startMs && now <= s.endMs) ||
+      seasonsList.find((s) => now >= s.startMs && now < s.endMs) ||
       seasonsList[0] ||
       DEFAULT_SEASONS_FALLBACK[0]
     );
@@ -4572,19 +4646,44 @@ export default function App() {
       .then((r) => r.json())
       .then((arr) => {
         if (!Array.isArray(arr)) return;
+        const gblEvents: Array<{ eventID: string; startMs: number; endMs: number }> = [];
+        for (const ev of arr) {
+          if (ev?.eventType === 'go-battle-league') {
+            const gStart = new Date(ev.start).getTime();
+            const gEnd = new Date(ev.end).getTime();
+            if (!Number.isNaN(gStart) && !Number.isNaN(gEnd) && gEnd > gStart) {
+              gblEvents.push({
+                eventID: String(ev.eventID || '').toLowerCase(),
+                startMs: gStart,
+                endMs: gEnd
+              });
+            }
+          }
+        }
         const scraped: GblSeasonInfo[] = [];
         for (const ev of arr) {
           if (ev?.eventType === 'season' || ev?.heading === 'Season') {
-            const sMs = new Date(ev.start).getTime();
-            const eMs = new Date(ev.end).getTime();
-            if (!Number.isNaN(sMs) && !Number.isNaN(eMs)) {
+            const evId = String(ev.eventID || 'season');
+            const fallbackStartMs = resolveGblSeasonChangeoverMs(String(ev.start || ''));
+            const fallbackEndMs = resolveGblSeasonChangeoverMs(String(ev.end || ''));
+            if (!Number.isNaN(fallbackStartMs) && !Number.isNaN(fallbackEndMs) && fallbackEndMs > fallbackStartMs) {
+              const slug = evId.toLowerCase().replace(/^season-\d+-/, '');
+              const slugMatches = slug ? gblEvents.filter((g) => g.eventID.startsWith(`gbl-${slug}`)) : [];
+              const windowMatches =
+                slugMatches.length > 0
+                  ? slugMatches
+                  : gblEvents.filter(
+                      (g) => g.startMs >= fallbackStartMs - 5 * 86400_000 && g.startMs <= fallbackEndMs - 86400_000
+                    );
+              const sMs = windowMatches.length > 0 ? Math.min(...windowMatches.map((g) => g.startMs)) : fallbackStartMs;
+              const eMs = windowMatches.length > 0 ? Math.max(...windowMatches.map((g) => g.endMs)) : fallbackEndMs;
               scraped.push({
-                eventID: ev.eventID || 'season',
+                eventID: evId,
                 name: ev.name || 'GBL Season',
                 startMs: sMs,
                 endMs: eMs,
-                rawStart: ev.start,
-                rawEnd: ev.end
+                rawStart: new Date(sMs).toISOString(),
+                rawEnd: new Date(eMs).toISOString()
               });
             }
           }
@@ -4593,7 +4692,7 @@ export default function App() {
           const mergedMap = new Map<string, GblSeasonInfo>();
           DEFAULT_SEASONS_FALLBACK.forEach((s) => mergedMap.set(s.eventID, s));
           scraped.forEach((s) => mergedMap.set(s.eventID, s));
-          const merged = Array.from(mergedMap.values()).sort((a, b) => b.startMs - a.startMs);
+          const merged = normalizeGblSeasonsList(Array.from(mergedMap.values()));
           setSeasonsList(merged);
           try {
             localStorage.setItem('gbl_scraped_seasons_v1', JSON.stringify(merged));
@@ -11981,7 +12080,7 @@ export default function App() {
         {activeTab === 'battle_log' && (() => {
           const nowMs = Date.now();
           const currentSeason =
-            seasonsList.find((s) => nowMs >= s.startMs && nowMs <= s.endMs) || seasonsList[0] || DEFAULT_SEASONS_FALLBACK[0];
+            seasonsList.find((s) => nowMs >= s.startMs && nowMs < s.endMs) || seasonsList[0] || DEFAULT_SEASONS_FALLBACK[0];
           const currIdx = seasonsList.indexOf(currentSeason);
           const prevSeason =
             currIdx >= 0 && currIdx + 1 < seasonsList.length
@@ -12026,7 +12125,7 @@ export default function App() {
                   : rangeCode === 'LAST_30_DAYS'
                   ? e.timestampMs >= thirtyDaysAgo && e.timestampMs <= nowMs
                   : rangeCode === 'CURRENT_SEASON'
-                  ? e.timestampMs >= currentSeason.startMs && e.timestampMs <= currentSeason.endMs
+                  ? e.timestampMs >= currentSeason.startMs && e.timestampMs < currentSeason.endMs
                   : rangeCode === 'PREVIOUS_SEASON'
                   ? e.timestampMs >= prevSeason.startMs && e.timestampMs < currentSeason.startMs
                   : true;
@@ -17091,7 +17190,7 @@ export default function App() {
           color: activeTheme.textSecondaryHex
         }}
       >
-        SilphScope PvP v10.10 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
+        SilphScope PvP v10.11 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
       </footer>
         </>
       )}

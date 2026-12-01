@@ -23,9 +23,22 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v10.11',
+    codename: 'Unified Battles Scroll, Post-Set End-of-Season ELO Anchors & Official 1 PM PT GBL Season Bounds',
+    badge: 'CURRENT',
+    date: 'Dec 2026',
+    summary: 'Unifies the Android Battles tab into a single scrollable viewport with a 1-tap collapsible summary stats drawer, persists postSetElo on set-closing battles so season-ending peaks and ranks stay plotted across Previous Season and All-Time views, and aligns GBL season boundaries to official 1:00 PM Pacific changeover timestamps.',
+    icon: '📈',
+    accentColor: '#38BDF8',
+    highlights: [
+      'Unified Battles Scroll & 1-Tap Collapsible Stats (activity_main.xml, MainActivity.kt): Keeps only Title/ELO and Sub-tabs pinned while Actions, Filters, and all 3 Stat Banners scroll cleanly inside scroll_battle_log_page with an instant Hide/Show summary drawer.',
+      'Persistent Post-Set End-of-Season ELO Anchors (AppModels.kt, OverlayService.kt, EloTiltAnalyticsEngine.kt, eloTiltAnalytics.ts, App.tsx): Stamps postSetElo on the latest set-ending battle and renders it across Previous Season, All-Time, Team Attribution, GBL Wrapped, and PNG exports.',
+      'Official 1:00 PM Pacific GBL Season Bounds (OverlayService.kt, MainActivity.kt, AppThemeAndModels.tsx, App.tsx): Snaps ScrapedDuck season windows to go-battle-league UTC timestamps (21:00Z PST / 20:00Z PDT) and repairs stale cached 10:00 local-time bounds.'
+    ]
+  },
+  {
     version: 'v10.10',
     codename: 'Creator & Sharing Suite: 1-Tap Team Cards (?team=), Dual-Format GBL Wrapped & 9:16 Highlight Clip Studio',
-    badge: 'CURRENT',
     date: 'Dec 2026',
     summary: 'Delivers full Android + Web + Worker parity for the Creator & Sharing Suite (#8 + #6): 1-tap 16:10 Team Card PNGs with real sprites, Shadow aura/flames, Lv51 Best Buddy markers, BMF/WAE/EQ stats, and cross-platform ?team= / silphscope://team 1-tap imports; dual-format 9:16 & 4:5 End-of-Season GBL Wrapped PNGs; and the 720×1280 @ 30fps 9:16 Highlight Clip Exporter with auto clutch inflection anchoring, synced HUD stage, and smart Trainer IGN privacy blur.',
     icon: '🎬',

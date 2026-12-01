@@ -611,7 +611,7 @@ function classifyAnomalyLocally(anomaly, record) {
   }
 
   if (code === "ENERGY_DEFICIT_THROW" || code === "ENERGY_DEFICIT_AT_THROW") {
-    if (hasRecentOppKo) {
+    if (isOppActor && hasRecentOppKo) {
       return {
         category: "DELAYED_POST_KO_REPLACEMENT_OCR",
         confidence: "MEDIUM",

@@ -137,13 +137,25 @@ export const EloTiltDashboard: React.FC<EloTiltDashboardProps> = ({
   onOpenMembershipModal
 }) => {
   const isLight = activeTheme.isLight;
+  const latestFilteredTs = useMemo(
+    () =>
+      filteredLogs.reduce(
+        (maxTs, b) => (typeof b.timestampMs === 'number' && b.timestampMs > maxTs ? b.timestampMs : maxTs),
+        0
+      ),
+    [filteredLogs]
+  );
   const isCurrentSeasonScope =
     logFilterTimeframe === 'DAY' ||
     logFilterTimeframe === 'YESTERDAY' ||
     logFilterTimeframe === 'WEEK' ||
     logFilterTimeframe === 'CURRENT_MONTH' ||
     logFilterTimeframe === 'LAST_30_DAYS' ||
-    logFilterTimeframe === 'CURRENT_SEASON';
+    logFilterTimeframe === 'CURRENT_SEASON' ||
+    (logFilterTimeframe === 'ALL' &&
+      Boolean(currentSeason) &&
+      latestFilteredTs >= (currentSeason?.startMs ?? 0) &&
+      latestFilteredTs < (currentSeason?.endMs ?? 0));
 
   const [chartModeOverride, setChartModeOverride] = useState<'auto' | 'elo' | 'winrate'>('auto');
   const [showEstimatedTicks, setShowEstimatedTicks] = useState<boolean>(false);

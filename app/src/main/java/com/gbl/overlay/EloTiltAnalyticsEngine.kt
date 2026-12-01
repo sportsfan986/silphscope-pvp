@@ -646,6 +646,9 @@ object EloTiltAnalyticsEngine {
             val battleElos: List<Int?> = s.entries.map {
                 if (combatMode == "show6") null else sanitizeTrajectoryElo(it.userElo)
             }
+            val explicitPostSetElo: Int? = if (combatMode == "show6") null else s.entries.mapNotNull {
+                sanitizeTrajectoryElo(it.postSetElo)
+            }.lastOrNull()
             val firstNonNull = battleElos.firstOrNull { it != null }
             val lastNonNull = battleElos.lastOrNull { it != null }
             val isR20Backfill = battleElos.firstOrNull() == null && lastNonNull != null
@@ -664,7 +667,7 @@ object EloTiltAnalyticsEngine {
                     isMixedLeague = isMixed,
                     leagueMixSummary = mixSummary,
                     startElo = if (isR20Backfill) null else firstNonNull,
-                    endElo = if (isR20Backfill) lastNonNull else null,
+                    endElo = explicitPostSetElo ?: if (isR20Backfill) lastNonNull else null,
                     eloDelta = null,
                     avgBmfPct = if (bmfW > 0.0) round1((bmfSum / bmfW) * 100.0) else null,
                     timingGrade = computeTimingGradeFromCounts(elig, opt, leak)
@@ -1089,10 +1092,11 @@ object EloTiltAnalyticsEngine {
         }
 
         val elosInSlice = slice.mapNotNull { sanitizeTrajectoryElo(it.userElo) }
+        val explicitLastPost = slice.mapNotNull { sanitizeTrajectoryElo(it.postSetElo) }.lastOrNull()
         val startSliceElo = elosInSlice.firstOrNull()
         val cleanLive = sanitizeTrajectoryElo(currentUserElo)
         val endSliceElo = if (isCurrentSeasonScope && cleanLive != null) cleanLive
-        else if (elosInSlice.size >= 2) elosInSlice.last() else null
+        else explicitLastPost ?: if (elosInSlice.size >= 2) elosInSlice.last() else null
         val windowDelta = if (startSliceElo != null && endSliceElo != null &&
             (elosInSlice.size >= 2 || endSliceElo != startSliceElo)
         ) endSliceElo - startSliceElo else null
@@ -1495,9 +1499,10 @@ object EloTiltAnalyticsEngine {
             val cleanLive = sanitizeTrajectoryElo(currentUserElo)
             val setBounds = sets.map { s ->
                 val elos = s.entries.map { sanitizeTrajectoryElo(it.userElo) }
+                val explicitPost = s.entries.mapNotNull { sanitizeTrajectoryElo(it.postSetElo) }.lastOrNull()
                 val isR20 = elos.firstOrNull() == null && elos.any { it != null }
                 val start = if (isR20) null else elos.firstOrNull { it != null }
-                val backfill = if (isR20) elos.lastOrNull { it != null } else null
+                val backfill = explicitPost ?: if (isR20) elos.lastOrNull { it != null } else null
                 start to backfill
             }
             sets.forEachIndexed { idx, s ->

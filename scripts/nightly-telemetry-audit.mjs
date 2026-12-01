@@ -1213,7 +1213,8 @@ function evaluateRetroactiveResolution(anomalyOrBundle, record, state, currentVe
 
   // v10.01 (2026-11-30 Telemetry Audit Fixes — Issues 1–5):
   if (curVerNum >= 1001 && recVerNum > 0 && recVerNum <= 1000 && !Boolean(anomalyOrBundle.manuallyFlagged)) {
-    if (code === "ENERGY_OVERCOUNT_OR_UNDEDUCTED" && /since prior throw/i.test(detail)) {
+    const anomalyDetail = String(anomalyOrBundle.detail || "");
+    if (code === "ENERGY_OVERCOUNT_OR_UNDEDUCTED" && /since prior throw/i.test(anomalyDetail)) {
       return {
         status: "RESOLVED_BY_LATEST_RELEASE",
         resolvedInVersion: "v10.01",
