@@ -23,6 +23,8 @@ import kotlinx.coroutines.launch
 object AntiMetaRunManager {
     private const val PERSIST_FILE_NAME: String = "antimeta_last_run_v1.json"
     private const val PERSIST_TMP_FILE_NAME: String = "antimeta_last_run_v1.json.tmp"
+    private const val PERSIST_META_FILE_NAME: String = "antimeta_last_run_meta_v1.json"
+    private const val PERSIST_META_TMP_FILE_NAME: String = "antimeta_last_run_meta_v1.json.tmp"
 
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val diskLock: Any = Any()
@@ -73,7 +75,7 @@ object AntiMetaRunManager {
         private set
 
     @Volatile
-    var lastCompletedRun: OverlayService.Companion.PersistedAntiMetaRun? = null
+    var lastRunMeta: OverlayService.Companion.AntiMetaRunMetadata? = null
         private set
 
     @Volatile
@@ -153,33 +155,253 @@ object AntiMetaRunManager {
         )
     }
 
-    fun loadLastRun(context: Context, gson: Gson): OverlayService.Companion.PersistedAntiMetaRun? {
-        lastCompletedRun?.let { return it }
-        val appCtx = context.applicationContext
-        return synchronized(diskLock) {
-            lastCompletedRun?.let { return@synchronized it }
-            val file = File(appCtx.filesDir, PERSIST_FILE_NAME)
-            if (!file.exists()) return@synchronized null
+    private fun compactResultsForStorage(
+        results: List<OverlayService.Companion.AntiMetaTeamBuilderResult>
+    ): List<OverlayService.Companion.AntiMetaTeamBuilderResult> {
+        return results.map { res ->
+            val top50 = (res.top50MetaList as? List<*>).orEmpty()
+            if (top50.isNotEmpty()) {
+                res.copy(
+                    top25MetaNames = emptyList(),
+                    top25MetaList = emptyList()
+                )
+            } else {
+                res
+            }
+        }
+    }
+
+    fun extractMetadata(run: OverlayService.Companion.PersistedAntiMetaRun): OverlayService.Companion.AntiMetaRunMetadata {
+        val safeResults = (run.results as? List<*>)
+            .orEmpty()
+            .filterIsInstance<OverlayService.Companion.AntiMetaTeamBuilderResult>()
+        val totalTeams = safeResults.sumOf { r ->
+            (r.top5AbbTeams as? List<*>).orEmpty().size +
+                (r.top5AbcTeams as? List<*>).orEmpty().size +
+                (r.top5DuoTeams as? List<*>).orEmpty().size
+        }
+        return OverlayService.Companion.AntiMetaRunMetadata(
+            version = run.version,
+            combatMode = (run.combatMode as? String)?.ifBlank { "gbl" } ?: "gbl",
+            cpTier = (run.cpTier as? String)?.ifBlank { "GL" } ?: "GL",
+            selectedLeagues = (run.selectedLeagues as? List<*>)
+                .orEmpty()
+                .filterIsInstance<String>()
+                .filter { it.isNotBlank() },
+            feat1 = (run.feat1 as? String).orEmpty(),
+            feat2 = (run.feat2 as? String).orEmpty(),
+            useRaidHundoMegaIv = run.useRaidHundoMegaIv,
+            resultsFilterCup = (run.resultsFilterCup as? String)?.ifBlank { "ALL" } ?: "ALL",
+            statusText = (run.statusText as? String).orEmpty(),
+            tierAtGeneration = (run.tierAtGeneration as? String)?.ifBlank { "free" } ?: "free",
+            generatedAtMs = run.generatedAtMs,
+            cupCount = safeResults.size,
+            totalTeamsCount = totalTeams
+        )
+    }
+
+    private fun sanitizeMetadata(raw: OverlayService.Companion.AntiMetaRunMetadata?): OverlayService.Companion.AntiMetaRunMetadata? {
+        if (raw == null || raw.cupCount <= 0 || raw.generatedAtMs <= 0L) return null
+        val safeLeagues = (raw.selectedLeagues as? List<*>)
+            .orEmpty()
+            .filterIsInstance<String>()
+            .filter { it.isNotBlank() }
+        return raw.copy(
+            combatMode = (raw.combatMode as? String)?.ifBlank { "gbl" } ?: "gbl",
+            cpTier = (raw.cpTier as? String)?.ifBlank { "GL" } ?: "GL",
+            selectedLeagues = safeLeagues,
+            feat1 = (raw.feat1 as? String).orEmpty(),
+            feat2 = (raw.feat2 as? String).orEmpty(),
+            resultsFilterCup = (raw.resultsFilterCup as? String)?.ifBlank { "ALL" } ?: "ALL",
+            statusText = (raw.statusText as? String).orEmpty(),
+            tierAtGeneration = (raw.tierAtGeneration as? String)?.ifBlank { "free" } ?: "free"
+        )
+    }
+
+    private fun atomicWriteText(target: File, tmp: File, content: String) {
+        tmp.writeText(content)
+        if (!tmp.renameTo(target)) {
+            target.writeText(content)
             try {
-                val json = file.readText()
+                tmp.delete()
+            } catch (_: Throwable) {}
+        }
+    }
+
+    fun releaseMemoryCache() {
+        lastRunMeta = null
+    }
+
+    fun loadLastRunMetaFromFilesDir(filesDir: File, gson: Gson): OverlayService.Companion.AntiMetaRunMetadata? {
+        val payloadFile = File(filesDir, PERSIST_FILE_NAME)
+        if (!payloadFile.exists()) {
+            lastRunMeta = null
+            return null
+        }
+        lastRunMeta?.let { return it }
+        return synchronized(diskLock) {
+            lastRunMeta?.let { return@synchronized it }
+            if (!payloadFile.exists()) {
+                lastRunMeta = null
+                return@synchronized null
+            }
+            val metaFile = File(filesDir, PERSIST_META_FILE_NAME)
+            if (metaFile.exists()) {
+                try {
+                    val metaJson = metaFile.readText()
+                    if (metaJson.isNotBlank()) {
+                        val parsedMeta = sanitizeMetadata(
+                            gson.fromJson(metaJson, OverlayService.Companion.AntiMetaRunMetadata::class.java)
+                        )
+                        if (parsedMeta != null) {
+                            lastRunMeta = parsedMeta
+                            return@synchronized parsedMeta
+                        }
+                    }
+                } catch (_: Throwable) {
+                    try {
+                        metaFile.delete()
+                    } catch (_: Throwable) {}
+                }
+            }
+            // One-time upgrade backfill from legacy payload-only file without retaining full payload in RAM.
+            try {
+                val json = payloadFile.readText()
                 if (json.isBlank()) return@synchronized null
                 val parsed = sanitizePersistedRun(
                     gson.fromJson(json, OverlayService.Companion.PersistedAntiMetaRun::class.java)
                 )
                 if (parsed == null) {
                     try {
-                        file.delete()
+                        payloadFile.delete()
                     } catch (_: Throwable) {}
+                    try {
+                        metaFile.delete()
+                    } catch (_: Throwable) {}
+                    lastRunMeta = null
                     return@synchronized null
                 }
-                lastCompletedRun = parsed
-                parsed
+                val extracted = extractMetadata(parsed)
+                try {
+                    atomicWriteText(
+                        target = metaFile,
+                        tmp = File(filesDir, PERSIST_META_TMP_FILE_NAME),
+                        content = gson.toJson(extracted)
+                    )
+                } catch (_: Throwable) {}
+                lastRunMeta = extracted
+                extracted
             } catch (_: Throwable) {
                 try {
-                    file.delete()
+                    payloadFile.delete()
                 } catch (_: Throwable) {}
+                try {
+                    metaFile.delete()
+                } catch (_: Throwable) {}
+                lastRunMeta = null
                 null
             }
+        }
+    }
+
+    fun loadLastRunMeta(context: Context, gson: Gson): OverlayService.Companion.AntiMetaRunMetadata? {
+        return loadLastRunMetaFromFilesDir(context.applicationContext.filesDir, gson)
+    }
+
+    fun hasPersistedRunForMode(context: Context, gson: Gson, combatMode: String): Boolean {
+        val meta = loadLastRunMeta(context, gson) ?: return false
+        return meta.combatMode.equals(combatMode, ignoreCase = true) && meta.cupCount > 0
+    }
+
+    fun loadLastRunFromFilesDir(filesDir: File, gson: Gson): OverlayService.Companion.PersistedAntiMetaRun? {
+        val payloadFile = File(filesDir, PERSIST_FILE_NAME)
+        val metaFile = File(filesDir, PERSIST_META_FILE_NAME)
+        return synchronized(diskLock) {
+            if (!payloadFile.exists()) {
+                lastRunMeta = null
+                return@synchronized null
+            }
+            try {
+                val json = payloadFile.readText()
+                if (json.isBlank()) {
+                    lastRunMeta = null
+                    return@synchronized null
+                }
+                val parsed = sanitizePersistedRun(
+                    gson.fromJson(json, OverlayService.Companion.PersistedAntiMetaRun::class.java)
+                )
+                if (parsed == null) {
+                    try {
+                        payloadFile.delete()
+                    } catch (_: Throwable) {}
+                    try {
+                        metaFile.delete()
+                    } catch (_: Throwable) {}
+                    lastRunMeta = null
+                    return@synchronized null
+                }
+                var currentMeta = lastRunMeta
+                if (currentMeta == null && metaFile.exists()) {
+                    currentMeta = try {
+                        val mJson = metaFile.readText()
+                        if (mJson.isNotBlank()) {
+                            sanitizeMetadata(
+                                gson.fromJson(mJson, OverlayService.Companion.AntiMetaRunMetadata::class.java)
+                            )
+                        } else null
+                    } catch (_: Throwable) {
+                        null
+                    }
+                }
+                val resolvedRun = if (currentMeta != null && currentMeta.generatedAtMs == parsed.generatedAtMs) {
+                    lastRunMeta = currentMeta
+                    val filterFromMeta = currentMeta.resultsFilterCup.ifBlank { "ALL" }
+                    if (filterFromMeta != parsed.resultsFilterCup) parsed.copy(resultsFilterCup = filterFromMeta) else parsed
+                } else {
+                    val freshMeta = extractMetadata(parsed)
+                    lastRunMeta = freshMeta
+                    parsed
+                }
+                resolvedRun
+            } catch (_: Throwable) {
+                try {
+                    payloadFile.delete()
+                } catch (_: Throwable) {}
+                try {
+                    metaFile.delete()
+                } catch (_: Throwable) {}
+                lastRunMeta = null
+                null
+            }
+        }
+    }
+
+    fun loadLastRunFromDisk(context: Context, gson: Gson): OverlayService.Companion.PersistedAntiMetaRun? {
+        return loadLastRunFromFilesDir(context.applicationContext.filesDir, gson)
+    }
+
+    fun saveLastRunToFilesDirBlocking(
+        filesDir: File,
+        gson: Gson,
+        run: OverlayService.Companion.PersistedAntiMetaRun
+    ) {
+        val sanitized = sanitizePersistedRun(run) ?: return
+        val compacted = sanitized.copy(results = compactResultsForStorage(sanitized.results))
+        val meta = extractMetadata(compacted)
+        synchronized(diskLock) {
+            try {
+                atomicWriteText(
+                    target = File(filesDir, PERSIST_FILE_NAME),
+                    tmp = File(filesDir, PERSIST_TMP_FILE_NAME),
+                    content = gson.toJson(compacted)
+                )
+                atomicWriteText(
+                    target = File(filesDir, PERSIST_META_FILE_NAME),
+                    tmp = File(filesDir, PERSIST_META_TMP_FILE_NAME),
+                    content = gson.toJson(meta)
+                )
+                lastRunMeta = meta
+            } catch (_: Throwable) {}
         }
     }
 
@@ -188,32 +410,31 @@ object AntiMetaRunManager {
         gson: Gson,
         run: OverlayService.Companion.PersistedAntiMetaRun
     ) {
-        val sanitized = sanitizePersistedRun(run) ?: return
-        lastCompletedRun = sanitized
-        val appCtx = context.applicationContext
+        saveLastRunToFilesDirBlocking(context.applicationContext.filesDir, gson, run)
+    }
+
+    fun updatePersistedFilterCupInFilesDir(filesDir: File, gson: Gson, filterCup: String) {
+        val safeFilter = filterCup.ifBlank { "ALL" }
         synchronized(diskLock) {
+            val current = loadLastRunMetaFromFilesDir(filesDir, gson) ?: return
+            val updated = current.copy(resultsFilterCup = safeFilter)
+            lastRunMeta = updated
             try {
-                val json = gson.toJson(sanitized)
-                val target = File(appCtx.filesDir, PERSIST_FILE_NAME)
-                val tmp = File(appCtx.filesDir, PERSIST_TMP_FILE_NAME)
-                tmp.writeText(json)
-                if (!tmp.renameTo(target)) {
-                    target.writeText(json)
-                    try {
-                        tmp.delete()
-                    } catch (_: Throwable) {}
-                }
+                atomicWriteText(
+                    target = File(filesDir, PERSIST_META_FILE_NAME),
+                    tmp = File(filesDir, PERSIST_META_TMP_FILE_NAME),
+                    content = gson.toJson(updated)
+                )
             } catch (_: Throwable) {}
         }
     }
 
     fun updatePersistedFilterCup(context: Context, gson: Gson, filterCup: String) {
-        val current = lastCompletedRun ?: return
-        val updated = current.copy(resultsFilterCup = filterCup.ifBlank { "ALL" })
-        lastCompletedRun = updated
+        val safeFilter = filterCup.ifBlank { "ALL" }
+        lastRunMeta = lastRunMeta?.copy(resultsFilterCup = safeFilter)
         val appCtx = context.applicationContext
         scope.launch(Dispatchers.IO) {
-            saveLastRunBlocking(appCtx, gson, updated)
+            updatePersistedFilterCupInFilesDir(appCtx.filesDir, gson, safeFilter)
         }
     }
 
@@ -392,7 +613,7 @@ object AntiMetaRunManager {
                 )
                 saveLastRunBlocking(safeAppCtx, gson, persisted)
             } catch (_: CancellationException) {
-                // Cooperative cancel: leave lastCompletedRun intact
+                // Cooperative cancel: leave previously saved storage run intact
             } catch (t: Throwable) {
                 if (activeRunToken == token) {
                     lastErrorMessage = "⚠️ Anti-Meta generation failed: ${t.message ?: t::class.java.simpleName}"
@@ -402,6 +623,9 @@ object AntiMetaRunManager {
                     isRunning = false
                     activeProgress = null
                     activeJob = null
+                    OverlayService.trimHeavySimCachesForLowMemoryStatic(
+                        isOverlayActive = OverlayService.isInstanceRunning
+                    )
                     notifyListener()
                 }
             }

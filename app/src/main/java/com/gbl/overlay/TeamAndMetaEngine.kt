@@ -123,6 +123,7 @@ import com.gbl.overlay.OverlayService.Companion.PREFS_KEY_CROWD_ELO_META_CACHE_J
 import com.gbl.overlay.OverlayService.Companion.PREFS_KEY_GBL_SEASONS_JSON
 import com.gbl.overlay.OverlayService.Companion.PREFS_KEY_SHOW6_BATTLE_LOGS
 import com.gbl.overlay.OverlayService.Companion.remapLegacyLeagueForModeStatic
+import com.gbl.overlay.OverlayService.Companion.RESOLVED_SPECIES_CACHE
 import com.gbl.overlay.OverlayService.Companion.resolveCachedSameCpStandardLogsForCupStatic
 import com.gbl.overlay.OverlayService.Companion.RoleUpgradeSuggestion
 import com.gbl.overlay.OverlayService.Companion.RoleWeightedTop100MetaDist
@@ -133,6 +134,7 @@ import com.gbl.overlay.OverlayService.Companion.TeamArchetypeEvaluationResult
 import com.gbl.overlay.OverlayService.Companion.TeamMovesetRecommendationsResult
 import com.gbl.overlay.OverlayService.Companion.TeamRoleRecommendationsResult
 import com.gbl.overlay.OverlayService.Companion.TOP_30_RANKED_POOL_CACHE
+import com.gbl.overlay.OverlayService.Companion.TOP_META_POOL_CACHE
 
 // =============================================================================
 // TeamAndMetaEngine.kt - Precomputed 9x9 Matrix, BMF/WAE Battle Quality,
@@ -363,6 +365,23 @@ internal fun OverlayService.Companion.clearTeamAndMetaCachesStatic() {
     }
     synchronized(backlinePredCacheLock) {
         BACKLINE_PREDICTION_CACHE.clear()
+    }
+}
+
+internal fun OverlayService.Companion.trimHeavySimCachesForLowMemoryStatic(isOverlayActive: Boolean) {
+    clearTeamAndMetaCachesStatic()
+    TempoTurnSimEngine.clearTransientSimCaches()
+    RESOLVED_SPECIES_CACHE.clear()
+    TOP_META_POOL_CACHE.clear()
+    TOP_30_RANKED_POOL_CACHE.clear()
+    synchronized(METRICS_V2_ENTRY_LOCK_KT) {
+        METRICS_V2_ENTRY_CACHE_KT.clear()
+    }
+    COACH_SPEC_DEFAULT_CACHE_KT.clear()
+    CANONICAL_META_NAME_CACHE_KT.clear()
+    if (!isOverlayActive) {
+        PRECOMPUTED_TOP200_9X9_CACHE.clear()
+        lastPrecomputedTeamSignature = ""
     }
 }
 
@@ -1995,9 +2014,141 @@ internal fun OverlayService.Companion.compactTimelineEventsForStorageStatic(
             recommendedGoal = null,
             decisionPhase = null,
             recommendedTargetPokemon = null,
-            moveResolutionSource = null
+            moveResolutionSource = null,
+            hudThumbnailWebpBase64 = null
         )
     }
+}
+
+/**
+ * Strips bulky Base64 HUD WebP thumbnails from timeline events while preserving all
+ * analytical/telemetry fields (used after anomaly detection has already extracted up to
+ * 3 HIGH-severity anomaly thumbnails).
+ */
+internal fun OverlayService.Companion.stripHudThumbnailsFromTimelineEventsStatic(
+    events: List<OverlayService.BattleTimelineEvent>?
+): List<OverlayService.BattleTimelineEvent> {
+    if (events.isNullOrEmpty()) return emptyList()
+    return events.map { ev ->
+        if (ev.hudThumbnailWebpBase64 == null) ev else ev.copy(hudThumbnailWebpBase64 = null)
+    }
+}
+
+/**
+ * Retains compacted, thumbnail-free timelineEvents on the newest [maxLogsWithTimeline] logs
+ * and clears timelineEvents on older logs so SharedPreferences & D1 sync stay compact.
+ */
+internal fun OverlayService.Companion.compactSyncBattleLogsForStorageStatic(
+    logs: List<OverlayService.Companion.SyncBattleLogRecord>,
+    maxLogsWithTimeline: Int = 300
+): List<OverlayService.Companion.SyncBattleLogRecord> {
+    if (logs.isEmpty()) return emptyList()
+    return logs
+        .sortedByDescending { it.timestampMs }
+        .mapIndexed { idx, rec ->
+            when {
+                rec.timelineEvents.isEmpty() -> rec
+                idx < maxLogsWithTimeline -> rec.copy(
+                    timelineEvents = compactTimelineEventsForStorageStatic(rec.timelineEvents)
+                )
+                else -> rec.copy(timelineEvents = emptyList())
+            }
+        }
+}
+
+/**
+ * Streaming token-by-token JSON scrubber that removes `"hudThumbnailWebpBase64"` properties
+ * from raw JSON without materializing full Gson object trees in memory.
+ * Preserves `"screenshotWebpBase64"` on anomaly records and preserves exact number literals.
+ */
+internal fun OverlayService.Companion.stripHudThumbnailsFromRawJsonStatic(rawJson: String): String {
+    if (rawJson.isBlank() || !rawJson.contains("\"hudThumbnailWebpBase64\"")) return rawJson
+    return try {
+        val sw = java.io.StringWriter((rawJson.length / 4).coerceIn(1024, 512 * 1024))
+        val reader = com.google.gson.stream.JsonReader(java.io.StringReader(rawJson))
+        reader.setStrictness(com.google.gson.Strictness.LENIENT)
+        val writer = com.google.gson.stream.JsonWriter(sw)
+
+        fun copyValue(r: com.google.gson.stream.JsonReader, w: com.google.gson.stream.JsonWriter) {
+            when (r.peek()) {
+                com.google.gson.stream.JsonToken.BEGIN_ARRAY -> {
+                    r.beginArray()
+                    w.beginArray()
+                    while (r.hasNext()) {
+                        copyValue(r, w)
+                    }
+                    r.endArray()
+                    w.endArray()
+                }
+                com.google.gson.stream.JsonToken.BEGIN_OBJECT -> {
+                    r.beginObject()
+                    w.beginObject()
+                    while (r.hasNext()) {
+                        val name = r.nextName()
+                        if (name == "hudThumbnailWebpBase64") {
+                            r.skipValue()
+                        } else {
+                            w.name(name)
+                            copyValue(r, w)
+                        }
+                    }
+                    r.endObject()
+                    w.endObject()
+                }
+                com.google.gson.stream.JsonToken.STRING -> w.value(r.nextString())
+                com.google.gson.stream.JsonToken.NUMBER -> w.jsonValue(r.nextString())
+                com.google.gson.stream.JsonToken.BOOLEAN -> w.value(r.nextBoolean())
+                com.google.gson.stream.JsonToken.NULL -> {
+                    r.nextNull()
+                    w.nullValue()
+                }
+                else -> r.skipValue()
+            }
+        }
+
+        if (reader.peek() != com.google.gson.stream.JsonToken.END_DOCUMENT) {
+            copyValue(reader, writer)
+        }
+        writer.flush()
+        sw.toString()
+    } catch (_: Throwable) {
+        rawJson
+    }
+}
+
+/**
+ * Self-healing startup scrubber: removes legacy `"hudThumbnailWebpBase64"` Base64 WebP blobs
+ * from persisted battle log and pending telemetry SharedPreferences keys before any Gson
+ * deserialization or battle save can trigger an OOM.
+ */
+internal fun OverlayService.Companion.scrubLegacyHudThumbnailsFromPrefsStatic(prefs: SharedPreferences): Boolean {
+    val keys: List<String> = listOf(
+        OverlayService.PREFS_KEY_BATTLE_LOGS,
+        OverlayService.PREFS_KEY_SHOW6_BATTLE_LOGS,
+        OverlayService.PREFS_KEY_PENDING_AI_TELEMETRY_V510,
+        OverlayService.PREFS_KEY_DELETED_LOGS_TRASH,
+        OverlayService.PREFS_KEY_SHOW6_DELETED_BATTLES_TRASH
+    )
+    var mutated = false
+    val editor = prefs.edit()
+    for (key in keys) {
+        val raw = try {
+            prefs.getString(key, null)
+        } catch (_: Throwable) {
+            null
+        }
+        if (!raw.isNullOrEmpty() && raw.contains("\"hudThumbnailWebpBase64\"")) {
+            val scrubbed = stripHudThumbnailsFromRawJsonStatic(raw)
+            if (scrubbed != raw) {
+                editor.putString(key, scrubbed)
+                mutated = true
+            }
+        }
+    }
+    if (mutated) {
+        editor.apply()
+    }
+    return mutated
 }
 
 internal fun OverlayService.Companion.computeAggregateCoachMetricsStatic(

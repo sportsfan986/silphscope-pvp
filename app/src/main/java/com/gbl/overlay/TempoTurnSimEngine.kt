@@ -197,6 +197,14 @@ object TempoTurnSimEngine {
     private val LEAD_PROB_SIM_CACHE: LinkedHashMap<String, Lead1v1And2v2SimResult> = LinkedHashMap(256, 0.75f, true)
     private val BMF_V2_SIM_CACHE: LinkedHashMap<String, BmfV2Sim3v3Result> = LinkedHashMap(256, 0.75f, true)
 
+    fun clearTransientSimCaches() {
+        synchronized(cacheLock) {
+            PACKED_COMBATANT_CACHE.clear()
+            LEAD_PROB_SIM_CACHE.clear()
+            BMF_V2_SIM_CACHE.clear()
+        }
+    }
+
     fun packCombatantCachedForLeague(
         member: TeamMember,
         league: String,

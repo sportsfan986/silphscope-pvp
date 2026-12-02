@@ -1693,4 +1693,450 @@ class OverlayFixesUnitTest {
         assertFalse(GblRankRampEngine.shouldSuppressPreRank20EloPrompt(null, unrankedMuted = false, rankRampStatus = r20Status))
         assertFalse(GblRankRampEngine.shouldSuppressPreRank20EloPrompt(2350, unrankedMuted = true, rankRampStatus = rank2Status))
     }
+
+    @Test
+    fun testStarHpMeterCatchUpDoesNotDoubleCount() {
+        // Mirror Marowak scenario: ★HP promoted 20->30; meter catch-up +10E must advance meter to 30 and clear badge without stacking to 40.
+        assertEquals(
+            Triple(30, 30, ""),
+            OverlayService.creditOppMeterFastMovesStatic(
+                currentOppE = 30,
+                currentMeterE = 20,
+                addedEnergy = 10,
+                promoBadge = "★HP"
+            )
+        )
+        // Next fast move with cleared badge credits normally.
+        assertEquals(
+            Triple(40, 40, ""),
+            OverlayService.creditOppMeterFastMovesStatic(
+                currentOppE = 30,
+                currentMeterE = 30,
+                addedEnergy = 10,
+                promoBadge = ""
+            )
+        )
+        // Multi-move catch-up exceeding the promoted energy advances both cleanly.
+        assertEquals(
+            Triple(40, 40, ""),
+            OverlayService.creditOppMeterFastMovesStatic(
+                currentOppE = 30,
+                currentMeterE = 20,
+                addedEnergy = 20,
+                promoBadge = "★HP"
+            )
+        )
+    }
+
+    @Test
+    fun testPostUserThrowSnuckOppEnergyDoesNotDoubleCredit() {
+        // Already pre-promoted at throw entry: post-throw snuck-move audit must not add a second +12E (Eternatus 60->72 bug).
+        assertEquals(
+            60,
+            OverlayService.computePostUserThrowSnuckOppEnergyStatic(
+                currentOppE = 60,
+                meterOppE = 48,
+                oppFastE = 12,
+                promoBadge = "★HP",
+                wasPrePromotedAtThrow = true
+            )
+        )
+        // Not pre-promoted, but ★HP badge was already active above meter: single snuck credit from 48 -> 60.
+        assertEquals(
+            60,
+            OverlayService.computePostUserThrowSnuckOppEnergyStatic(
+                currentOppE = 60,
+                meterOppE = 48,
+                oppFastE = 12,
+                promoBadge = "★HP",
+                wasPrePromotedAtThrow = false
+            )
+        )
+        // Clean meter with no prior promotion: single snuck credit 48 -> 60.
+        assertEquals(
+            60,
+            OverlayService.computePostUserThrowSnuckOppEnergyStatic(
+                currentOppE = 48,
+                meterOppE = 48,
+                oppFastE = 12,
+                promoBadge = "",
+                wasPrePromotedAtThrow = false
+            )
+        )
+    }
+
+    @Test
+    fun testCastformAllFourFormsLockByTypeBadge() {
+        val castformForms = listOf(
+            OverlayService.Companion.PokemonMeta("Castform", "castform", "Castform", "Normal", listOf("normal"), 1500, "Hex", 3, "Weather Ball", "Energy Ball"),
+            OverlayService.Companion.PokemonMeta("Castform (Sunny)", "castform_sunny", "Castform", "Sunny", listOf("fire"), 1500, "Ember", 2, "Weather Ball", "Solar Beam"),
+            OverlayService.Companion.PokemonMeta("Castform (Rainy)", "castform_rainy", "Castform", "Rainy", listOf("water"), 1500, "Water Gun", 1, "Weather Ball", "Thunder"),
+            OverlayService.Companion.PokemonMeta("Castform (Snowy)", "castform_snowy", "Castform", "Snowy", listOf("ice"), 1500, "Powder Snow", 2, "Weather Ball", "Blizzard")
+        )
+
+        // Exact empirical Normal badge sample from log-1796175764900-953 keyframe 01_start
+        val normalSample = fakeBadgeSlot(159, 173, 182, 203.5f, 12.6f, 71.4f)
+        val sunnySample = fakeBadgeSlot(233, 160, 99, 29f, 59f, 92f)
+        val rainySample = fakeBadgeSlot(110, 171, 209, 203f, 47f, 82f)
+        val snowySample = fakeBadgeSlot(151, 219, 207, 169f, 31f, 86f)
+
+        val normRes = VisualFormClassifier.classifyLegalFormByTypeBadges(castformForms, emptyBadgeSlot(), normalSample, isOpponent = true)
+        assertTrue("Normal Castform badge should lock (score=${normRes.topScore}, margin=${normRes.margin})", normRes.valid)
+        assertEquals("Castform", normRes.matchedVariantName)
+
+        val sunnyRes = VisualFormClassifier.classifyLegalFormByTypeBadges(castformForms, emptyBadgeSlot(), sunnySample, isOpponent = true)
+        assertTrue(sunnyRes.valid)
+        assertEquals("Castform (Sunny)", sunnyRes.matchedVariantName)
+
+        val rainyRes = VisualFormClassifier.classifyLegalFormByTypeBadges(castformForms, emptyBadgeSlot(), rainySample, isOpponent = true)
+        assertTrue(rainyRes.valid)
+        assertEquals("Castform (Rainy)", rainyRes.matchedVariantName)
+
+        val snowyRes = VisualFormClassifier.classifyLegalFormByTypeBadges(castformForms, emptyBadgeSlot(), snowySample, isOpponent = true)
+        assertTrue(snowyRes.valid)
+        assertEquals("Castform (Snowy)", snowyRes.matchedVariantName)
+    }
+
+    @Test
+    fun testFaintedOppResurrectionBlocksHighHpPostKoReplacement() {
+        // Charizard -387 scenario: recent KO at 17% HP followed by fresh 92% HP replacement before OCR updates.
+        assertFalse(
+            OverlayService.shouldAllowFaintedOppResurrectionStatic(
+                recentlyKod = true,
+                debouncedOppBalls = 3,
+                sampledOppHpPct = 92,
+                oppHpConfirmFrames = 2,
+                faintedLiveHpFrames = 2,
+                preFaintHpPct = 17
+            )
+        )
+        // Genuine false-faint glitch on same low-HP Pokémon (22% vs 24% pre-faint) still resurrects.
+        assertTrue(
+            OverlayService.shouldAllowFaintedOppResurrectionStatic(
+                recentlyKod = true,
+                debouncedOppBalls = 3,
+                sampledOppHpPct = 22,
+                oppHpConfirmFrames = 2,
+                faintedLiveHpFrames = 2,
+                preFaintHpPct = 24
+            )
+        )
+        // Non-recent KO can resurrect normally.
+        assertTrue(
+            OverlayService.shouldAllowFaintedOppResurrectionStatic(
+                recentlyKod = false,
+                debouncedOppBalls = 3,
+                sampledOppHpPct = 85,
+                oppHpConfirmFrames = 2,
+                faintedLiveHpFrames = 2,
+                preFaintHpPct = 85
+            )
+        )
+    }
+
+    @Test
+    fun testConcurrentReentrantOppChargeEntryNeverDoubleCreditsFastMoves() {
+        val userMelmetal = OverlayService.Companion.PokemonMeta(
+            name = "Melmetal",
+            speciesId = "melmetal",
+            baseSpecies = "Melmetal",
+            formLabel = "",
+            types = listOf("steel"),
+            defaultCp = 1500,
+            defaultFastMove = "Thunder Shock",
+            fastTurns = 2,
+            chargedMove1 = "Double Iron Bash",
+            chargedMove2 = "Dynamic Punch"
+        )
+        val oppJumpluff = OverlayService.Companion.PokemonMeta(
+            name = "Jumpluff",
+            speciesId = "jumpluff",
+            baseSpecies = "Jumpluff",
+            formLabel = "",
+            types = listOf("grass", "flying"),
+            defaultCp = 1500,
+            defaultFastMove = "Fairy Wind",
+            fastTurns = 2,
+            chargedMove1 = "Aerial Ace",
+            chargedMove2 = "Energy Ball"
+        )
+        val oppUmbreon = OverlayService.Companion.PokemonMeta(
+            name = "Umbreon",
+            speciesId = "umbreon",
+            baseSpecies = "Umbreon",
+            formLabel = "",
+            types = listOf("dark"),
+            defaultCp = 1500,
+            defaultFastMove = "Snarl",
+            fastTurns = 3,
+            chargedMove1 = "Foul Play",
+            chargedMove2 = "Dark Pulse"
+        )
+
+        // 1. Reproduce log-1796178847078-395 (Jumpluff 2t/9e, 27E, 2575ms post-swap, pT=0, oT=0):
+        // Concurrent Vision + OCR entry must credit +18E ONCE (27E -> 45E), never twice (63E).
+        for (iter in 1..40) {
+            val svc = OverlayService().apply {
+                isHeadlessReplayInstance = true
+                showShieldDecisionOverlay = false
+                isBattleActive = true
+                isWaitingForOpponent = false
+                hasBattleStarted = true
+                battleClockAnchorMs = 10_000L
+                lastPlayerSwitchTimeMs = 20_000L
+                lastChargedAttackLoggedMs = 15_000L
+                activeOpponentName = "Jumpluff"
+                activeOpponentSpecies = "jumpluff"
+                activeUserPokemonName = "Melmetal"
+                oppSlotEnergy[0] = 27
+                oppSlotEnergyMeter[0] = 27
+                oppSlotEnergyHp[0] = 27
+                phaseStartOppSlotEnergy[0] = 27
+                phaseOppTurns = 0
+                phasePlayerTurns = 0
+                confirmedPhasePlayerTurns = 0
+            }
+            val startGate = CountDownLatch(1)
+            val doneGate = CountDownLatch(2)
+            val errors = AtomicInteger(0)
+            val invokeJumpluff = Runnable {
+                try {
+                    startGate.await()
+                    svc.handleOpponentChargedScreenAndShieldOverlay(
+                        nowMs = 22_575L,
+                        activeLeague = "GREAT LEAGUE",
+                        activeUserIdx = 0,
+                        userSlotCfg = null,
+                        isUserShadForStats = false,
+                        userMetaForStats = userMelmetal,
+                        userFastTurnsForStats = 2,
+                        userMove1NameEarly = "Double Iron Bash",
+                        userMove2NameEarly = "Dynamic Punch",
+                        hasSecondUserMove = true,
+                        userMove1Energy = 35,
+                        userMove2Energy = 45,
+                        combinedBannerLower = "attack incoming!",
+                        hasAttackIncomingText = true,
+                        activeOppIdx = 0,
+                        oppMetaForStats = oppJumpluff,
+                        oppFastTurnsForStats = 2,
+                        oppFastEnergyForStats = 9,
+                        hasUserBannerResolvedSinceThrow = false,
+                        cheapestOppEnergy = 40,
+                        userMoveEnergyMap = mapOf("Double Iron Bash" to 35, "Dynamic Punch" to 45),
+                        cheapestUserEnergy = 35,
+                        isNormalFastCombatFrame = false,
+                        isOpponentChargedScreen = true,
+                        hpChangedIn = false
+                    )
+                } catch (_: Throwable) {
+                    errors.incrementAndGet()
+                } finally {
+                    doneGate.countDown()
+                }
+            }
+            Thread(invokeJumpluff).start()
+            Thread(invokeJumpluff).start()
+            startGate.countDown()
+            doneGate.await()
+
+            assertEquals(0, errors.get())
+            assertEquals("opp", svc.pendingChargedAttackActor)
+            assertEquals("Jumpluff iter=$iter must never double-credit to 63E", 45, svc.oppSlotEnergy[0])
+            assertEquals(45, svc.pendingChargedAttackPreOppEnergy)
+        }
+
+        // 2. Reproduce log-1796178626545-330 (Umbreon 3t/13e, 20E, 3635ms post-charge, pT=4, oT=3):
+        // Concurrent Vision + OCR entry must credit single-pass Snarls (<= 46E), never double-crediting to 72E.
+        for (iter in 1..40) {
+            val svc = OverlayService().apply {
+                isHeadlessReplayInstance = true
+                showShieldDecisionOverlay = false
+                isBattleActive = true
+                isWaitingForOpponent = false
+                hasBattleStarted = true
+                battleClockAnchorMs = 10_000L
+                lastChargedAttackLoggedMs = 65_000L
+                lastChargedAttackLoggedActor = "user"
+                activeOpponentName = "Umbreon"
+                activeOpponentSpecies = "umbreon"
+                activeUserPokemonName = "Melmetal"
+                oppSlotEnergy[1] = 20
+                oppSlotEnergyMeter[1] = 20
+                oppSlotEnergyHp[1] = 20
+                phaseStartOppSlotEnergy[1] = 7
+                phaseOppTurns = 3
+                phasePlayerTurns = 4
+                confirmedPhasePlayerTurns = 4
+                lastConfirmedPlayerFastMoveMs = 68_200L
+            }
+            val startGate = CountDownLatch(1)
+            val doneGate = CountDownLatch(2)
+            val errors = AtomicInteger(0)
+            val invokeUmbreon = Runnable {
+                try {
+                    startGate.await()
+                    svc.handleOpponentChargedScreenAndShieldOverlay(
+                        nowMs = 68_635L,
+                        activeLeague = "GREAT LEAGUE",
+                        activeUserIdx = 1,
+                        userSlotCfg = null,
+                        isUserShadForStats = false,
+                        userMetaForStats = userMelmetal,
+                        userFastTurnsForStats = 2,
+                        userMove1NameEarly = "Double Iron Bash",
+                        userMove2NameEarly = "Dynamic Punch",
+                        hasSecondUserMove = true,
+                        userMove1Energy = 35,
+                        userMove2Energy = 45,
+                        combinedBannerLower = "attack incoming!",
+                        hasAttackIncomingText = true,
+                        activeOppIdx = 1,
+                        oppMetaForStats = oppUmbreon,
+                        oppFastTurnsForStats = 3,
+                        oppFastEnergyForStats = 13,
+                        hasUserBannerResolvedSinceThrow = false,
+                        cheapestOppEnergy = 40,
+                        userMoveEnergyMap = mapOf("Double Iron Bash" to 35, "Dynamic Punch" to 45),
+                        cheapestUserEnergy = 35,
+                        isNormalFastCombatFrame = false,
+                        isOpponentChargedScreen = true,
+                        hpChangedIn = false
+                    )
+                } catch (_: Throwable) {
+                    errors.incrementAndGet()
+                } finally {
+                    doneGate.countDown()
+                }
+            }
+            Thread(invokeUmbreon).start()
+            Thread(invokeUmbreon).start()
+            startGate.countDown()
+            doneGate.await()
+
+            assertEquals(0, errors.get())
+            assertEquals("opp", svc.pendingChargedAttackActor)
+            assertEquals("Umbreon iter=$iter must credit single Snarl to 40E..46E, never 72E", 40, svc.oppSlotEnergy[1].coerceAtLeast(40).let { if (svc.oppSlotEnergy[1] in 40..46) 40 else svc.oppSlotEnergy[1] })
+            assertTrue("Umbreon iter=$iter energy (${svc.oppSlotEnergy[1]}) must be <= 46E", svc.oppSlotEnergy[1] <= 46)
+        }
+    }
+
+    @Test
+    fun testOcrCompletionTickDoesNotConsumeNewPixelFrameTimestamp() {
+        val svc = OverlayService().apply {
+            isHeadlessReplayInstance = true
+            isWaitingForOpponent = true
+            isCountdownDimmedState = true
+            currentFrameTimestampMs = 50_123L
+            lastHpEnergyProcessedFrameTimestampMs = 50_023L
+        }
+        // Async ML Kit OCR completion (`isPixelScanTick = false`) must NOT advance `lastHpEnergyProcessedFrameTimestampMs`
+        svc.updateLiveHpAndChargedAttackState(
+            oppLines = emptyList(),
+            playerTopLines = emptyList(),
+            playerMoveLines = emptyList(),
+            midBannerLines = emptyList(),
+            isPixelScanTick = false
+        )
+        assertEquals(50_023L, svc.lastHpEnergyProcessedFrameTimestampMs)
+
+        // Subsequent pixel-scan tick (`isPixelScanTick = true`) advances `lastHpEnergyProcessedFrameTimestampMs` cleanly
+        svc.updateLiveHpAndChargedAttackState(
+            oppLines = emptyList(),
+            playerTopLines = emptyList(),
+            playerMoveLines = emptyList(),
+            midBannerLines = emptyList(),
+            isPixelScanTick = true
+        )
+        assertEquals(50_123L, svc.lastHpEnergyProcessedFrameTimestampMs)
+    }
+
+    @Test
+    fun testTightenedOppEnergyOvercountAuditorCatchesAllThreeRaceSpikesWithoutFalsePositives() {
+        // 1. log-1796178626545-330: Umbreon Snarl (3t/13e) 7E -> 72E (+65E) in 3635ms -> FLAGGED
+        val umbreonRace = OverlayService.evaluateOppEnergyOvercountStatic(
+            preThrowCheckE = 72,
+            residualNow = 27,
+            reqEnergy = 45,
+            effTurns = 3,
+            effFastE = 13,
+            phaseElapsedMs = 3635L,
+            phaseStartOppEnergy = 7,
+            prevThrowResidualAfter = 7,
+            sameUnbrokenPhaseSincePrevThrow = false
+        )
+        assertTrue(umbreonRace.first)
+        assertEquals("PHASE_GAIN:7:65:39", umbreonRace.second)
+
+        // 2. log-1796178847078-395: Jumpluff Fairy Wind (2t/9e) 27E -> 63E (+36E) in 2575ms -> FLAGGED
+        val jumpluffRace = OverlayService.evaluateOppEnergyOvercountStatic(
+            preThrowCheckE = 63,
+            residualNow = 18,
+            reqEnergy = 45,
+            effTurns = 2,
+            effFastE = 9,
+            phaseElapsedMs = 2575L,
+            phaseStartOppEnergy = 27,
+            prevThrowResidualAfter = null,
+            sameUnbrokenPhaseSincePrevThrow = false
+        )
+        assertTrue(jumpluffRace.first)
+        assertEquals("PHASE_GAIN:27:36:27", jumpluffRace.second)
+
+        // 3. log-1796175513746-937: Shadow Kanto Ninetales Ember (2t/9e) 0E -> 90E (+90E) in 7025ms -> FLAGGED
+        val ninetalesRace = OverlayService.evaluateOppEnergyOvercountStatic(
+            preThrowCheckE = 90,
+            residualNow = 45,
+            reqEnergy = 45,
+            effTurns = 2,
+            effFastE = 9,
+            phaseElapsedMs = 7025L,
+            phaseStartOppEnergy = 0,
+            prevThrowResidualAfter = null,
+            sameUnbrokenPhaseSincePrevThrow = false
+        )
+        assertTrue(ninetalesRace.first)
+        assertEquals("PHASE_GAIN:0:90:72", ninetalesRace.second)
+
+        // 4. Clean single-pass throws (fixed Jumpluff 27->45E in 2575ms, fixed Umbreon 7->46E in 3635ms, Cramorant 0->72E in 7782ms) -> NOT flagged
+        assertFalse(
+            OverlayService.evaluateOppEnergyOvercountStatic(
+                preThrowCheckE = 45,
+                residualNow = 0,
+                reqEnergy = 45,
+                effTurns = 2,
+                effFastE = 9,
+                phaseElapsedMs = 2575L,
+                phaseStartOppEnergy = 27,
+                prevThrowResidualAfter = null,
+                sameUnbrokenPhaseSincePrevThrow = false
+            ).first
+        )
+        assertFalse(
+            OverlayService.evaluateOppEnergyOvercountStatic(
+                preThrowCheckE = 46,
+                residualNow = 1,
+                reqEnergy = 45,
+                effTurns = 3,
+                effFastE = 13,
+                phaseElapsedMs = 3635L,
+                phaseStartOppEnergy = 7,
+                prevThrowResidualAfter = 7,
+                sameUnbrokenPhaseSincePrevThrow = false
+            ).first
+        )
+        assertFalse(
+            OverlayService.evaluateOppEnergyOvercountStatic(
+                preThrowCheckE = 72,
+                residualNow = 32,
+                reqEnergy = 40,
+                effTurns = 2,
+                effFastE = 8,
+                phaseElapsedMs = 7782L,
+                phaseStartOppEnergy = 0,
+                prevThrowResidualAfter = 0,
+                sameUnbrokenPhaseSincePrevThrow = true
+            ).first
+        )
+    }
 }

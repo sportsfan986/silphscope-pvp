@@ -93,8 +93,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "10.33"
-        const val APP_VERSION_CODE = 2033
+        const val APP_VERSION = "10.34"
+        const val APP_VERSION_CODE = 2034
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -4320,6 +4320,22 @@ class OverlayService : LifecycleService() {
             val results: List<AntiMetaTeamBuilderResult> = emptyList()
         )
 
+        data class AntiMetaRunMetadata(
+            val version: Int = 1,
+            val combatMode: String = "gbl",
+            val cpTier: String = "GL",
+            val selectedLeagues: List<String> = emptyList(),
+            val feat1: String = "",
+            val feat2: String = "",
+            val useRaidHundoMegaIv: Boolean = false,
+            val resultsFilterCup: String = "ALL",
+            val statusText: String = "",
+            val tierAtGeneration: String = "free",
+            val generatedAtMs: Long = 0L,
+            val cupCount: Int = 0,
+            val totalTeamsCount: Int = 0
+        )
+
 
         internal data class RoleWeightedTop100MetaDist(
             val leadWeights: Map<String, Double>,
@@ -4753,13 +4769,80 @@ class OverlayService : LifecycleService() {
                     ?: if (sameUnbrokenPhaseSincePrevThrow) prevThrowResidualAfter?.coerceIn(0, 100) else null
                 if (baseE != null) {
                     val gainedE = preThrowCheckE.coerceIn(0, 100) - baseE
-                    val maxPhysE = kotlin.math.ceil((phaseElapsedMs.toDouble() + 1000.0) / (safeTurns * 500.0)).toInt().coerceAtLeast(0) * safeFastE + safeFastE * 2
+                    val maxPhysMoves = ((phaseElapsedMs + 250L) / (safeTurns * 500L)).toInt().coerceAtLeast(0) + 1
+                    val maxPhysE = maxPhysMoves * safeFastE
                     if (gainedE > maxPhysE && gainedE >= safeFastE * 3) {
                         return true to "PHASE_GAIN:$baseE:$gainedE:$maxPhysE"
                     }
                 }
             }
             return false to null
+        }
+
+        /**
+         * Credits opponent meter-backed fast moves without stacking on top of an already-promoted
+         * `★HP` fast move; clears `"★HP"` once meter catches up to or exceeds `currentOppE`.
+         */
+        internal fun creditOppMeterFastMovesStatic(
+            currentOppE: Int,
+            currentMeterE: Int,
+            addedEnergy: Int,
+            promoBadge: String
+        ): Triple<Int, Int, String> {
+            val safeCurE = currentOppE.coerceIn(0, 100)
+            val safeMeterE = currentMeterE.coerceIn(0, 100)
+            val safeAdded = addedEnergy.coerceAtLeast(0)
+            val newMeterE = (safeMeterE + safeAdded).coerceIn(0, 100)
+            return if (promoBadge == "★HP") {
+                val newOppE = max(safeCurE, newMeterE).coerceIn(0, 100)
+                val nextBadge = if (newMeterE >= newOppE) "" else promoBadge
+                Triple(newOppE, newMeterE, nextBadge)
+            } else {
+                val newOppE = (safeCurE + safeAdded).coerceIn(0, 100)
+                Triple(newOppE, newMeterE, promoBadge)
+            }
+        }
+
+        /**
+         * Computes opponent energy after a snuck fast move across a user charged throw without
+         * double-crediting when the throw-entry guard already promoted `oppSlotEnergy`.
+         */
+        internal fun computePostUserThrowSnuckOppEnergyStatic(
+            currentOppE: Int,
+            meterOppE: Int,
+            oppFastE: Int,
+            promoBadge: String,
+            wasPrePromotedAtThrow: Boolean
+        ): Int {
+            val safeCur = currentOppE.coerceIn(0, 100)
+            val safeMeter = meterOppE.coerceIn(0, 100)
+            val safeFast = oppFastE.coerceIn(1, 25)
+            if (wasPrePromotedAtThrow) return safeCur
+            val unpromotedBase = if (promoBadge == "★HP") {
+                min(safeMeter, (safeCur - safeFast).coerceAtLeast(0))
+            } else {
+                max(safeMeter, safeCur)
+            }.coerceIn(0, 100)
+            return max(safeCur, (unpromotedBase + safeFast).coerceIn(0, 100))
+        }
+
+        /**
+         * Guards fainted-opponent slot resurrection so a fresh high-HP post-KO replacement whose
+         * nameplate OCR hasn't arrived yet cannot resurrect the fainted slot with stale pre-faint energy.
+         */
+        internal fun shouldAllowFaintedOppResurrectionStatic(
+            recentlyKod: Boolean,
+            debouncedOppBalls: Int,
+            sampledOppHpPct: Int,
+            oppHpConfirmFrames: Int,
+            faintedLiveHpFrames: Int,
+            preFaintHpPct: Int
+        ): Boolean {
+            if (recentlyKod && preFaintHpPct in 1..25 && sampledOppHpPct >= 80) {
+                return false
+            }
+            return (!recentlyKod && (debouncedOppBalls == 3 || (sampledOppHpPct in 1..100 && oppHpConfirmFrames >= 2))) ||
+                (faintedLiveHpFrames >= 2 && (sampledOppHpPct >= 15 || !recentlyKod))
         }
 
         /**
@@ -5965,10 +6048,11 @@ class OverlayService : LifecycleService() {
     internal var sampledOppHpPct: Int = -1
     internal var oppFinalMissingHpFrames: Int = 0
     internal var playerFinalMissingHpFrames: Int = 0
+    internal val battleStateMachineLock = Any()
     internal var isAttackIncomingPromptActive: Boolean = false
     internal var attackIncomingDetectedAtMs: Long = 0L
-    internal var pendingChargedAttackActor: String = "" // "opp" | "user" | ""
-    internal var pendingChargedAttackStartMs: Long = 0L
+    @Volatile internal var pendingChargedAttackActor: String = "" // "opp" | "user" | ""
+    @Volatile internal var pendingChargedAttackStartMs: Long = 0L
     internal var pendingChargedAttackPreUserHp: Int = 100
     internal var pendingChargedAttackPreOppHp: Int = 100
     internal var pendingChargedAttackPreUserShields: Int = 2
@@ -6313,6 +6397,8 @@ class OverlayService : LifecycleService() {
     internal var lastDetectedBannerMoveTimeMs: Long = 0L
     internal var lastDetectedBlockedBannerMs: Long = 0L
     internal var lastDetectedDisguiseBustedBannerMs: Long = 0L
+    internal var lastMissedPromptBannerDeductMs: Long = 0L
+    internal var pendingUserChargePrePromotedOppSlotIdx: Int = -1
     @Volatile internal var lastOppStatStageVisualMs: Long = 0L
     internal var lastRawBlockedOcrSeenMs: Long = 0L
     internal var currentBlockedBurstStartMs: Long = 0L
@@ -6613,6 +6699,11 @@ class OverlayService : LifecycleService() {
     internal var postChargeCirclesReturnedAtMs: Long = 0L
     internal var activeFrameScreenBitmap: Bitmap? = null
     internal var pendingChargedAttackHudThumbB64: String? = null
+    @Volatile internal var hudThumbCaptureSeq: Long = 0L
+    private val hudThumbEncodeLock = Any()
+    private var reusableHudThumbBitmap: Bitmap? = null
+    private var reusableHudThumbCanvas: Canvas? = null
+    private val reusableHudThumbPaint = Paint(Paint.FILTER_BITMAP_FLAG)
 
     /**
      * v5.13: Captures a compact 320x210 composite HUD strip (Top HP/Balls/Countdown + Mid Move Banner + Bottom Charge Circles)
@@ -6657,6 +6748,82 @@ class OverlayService : LifecycleService() {
             android.util.Base64.encodeToString(baos.toByteArray(), android.util.Base64.NO_WRAP)
         } catch (_: Exception) {
             null
+        }
+    }
+
+    /**
+     * v10.34: Captures and WebP-encodes the 320x210 HUD strip strictly off the Main thread (`Dispatchers.Default`),
+     * holding `captureLock` only for the sub-0.15ms band blit from `cachedScreenBitmap` and reusing a single 320x210 buffer.
+     */
+    private fun captureLatestHudStripWebpOffMain(): String? {
+        return try {
+            synchronized(hudThumbEncodeLock) {
+                val outW = 320
+                val outH = 210
+                var composite = reusableHudThumbBitmap
+                if (composite == null || composite.isRecycled || composite.width != outW || composite.height != outH) {
+                    composite?.let { if (!it.isRecycled) it.recycle() }
+                    composite = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+                    reusableHudThumbBitmap = composite
+                    reusableHudThumbCanvas = Canvas(composite)
+                }
+                val canvas = reusableHudThumbCanvas ?: Canvas(composite).also { reusableHudThumbCanvas = it }
+                val copied = synchronized(captureLock) {
+                    val src = cachedScreenBitmap
+                    if (!hasValidCachedFrame || src == null || src.isRecycled || src.width < 100 || src.height < 200) {
+                        false
+                    } else {
+                        val w = src.width
+                        val h = src.height
+                        canvas.drawBitmap(
+                            src,
+                            android.graphics.Rect(0, (h * 0.03f).toInt(), w, (h * 0.17f).toInt()),
+                            android.graphics.Rect(0, 0, outW, 66),
+                            reusableHudThumbPaint
+                        )
+                        canvas.drawBitmap(
+                            src,
+                            android.graphics.Rect(0, (h * 0.36f).toInt(), w, (h * 0.52f).toInt()),
+                            android.graphics.Rect(0, 66, outW, 134),
+                            reusableHudThumbPaint
+                        )
+                        canvas.drawBitmap(
+                            src,
+                            android.graphics.Rect(0, (h * 0.74f).toInt(), w, (h * 0.95f).toInt()),
+                            android.graphics.Rect(0, 134, outW, outH),
+                            reusableHudThumbPaint
+                        )
+                        true
+                    }
+                }
+                if (!copied) return null
+                val baos = java.io.ByteArrayOutputStream(8192)
+                @Suppress("DEPRECATION")
+                composite.compress(Bitmap.CompressFormat.WEBP, 55, baos)
+                android.util.Base64.encodeToString(baos.toByteArray(), android.util.Base64.NO_WRAP)
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    internal fun requestAsyncHudStripWebpCapture() {
+        val seq = ++hudThumbCaptureSeq
+        pendingChargedAttackHudThumbB64 = null
+        if (isHeadlessReplayInstance || !isInstanceRunning) return
+        val capturedEpoch = battleResetEpoch
+        lifecycleScope.launch(Dispatchers.Default) {
+            val b64 = captureLatestHudStripWebpOffMain()
+            if (b64 != null && capturedEpoch == battleResetEpoch) {
+                withContext(Dispatchers.Main) {
+                    if (capturedEpoch == battleResetEpoch &&
+                        seq == hudThumbCaptureSeq &&
+                        pendingChargedAttackActor.isNotEmpty()
+                    ) {
+                        pendingChargedAttackHudThumbB64 = b64
+                    }
+                }
+            }
         }
     }
 
@@ -9183,6 +9350,7 @@ class OverlayService : LifecycleService() {
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         mediaProjectionManager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         prefs = getSharedPreferences("gbl_overlay_prefs", Context.MODE_PRIVATE)
+        scrubLegacyHudThumbnailsFromPrefsStatic(prefs)
         ensureHudDamageModeInitializedStatic(prefs)
         runV602ScannerDefaultsMigrationStatic(prefs)
         runV702OverlayTransparencyMigrationStatic(prefs)
@@ -14309,12 +14477,9 @@ class OverlayService : LifecycleService() {
             }
         }
         val allowOcrThisFrame = !isIdleStandbyWindow || hasIdleCombatOrIntroCue
-        if (!allowOcrThisFrame && introCountdownConfirmFrames == 0 && currentFrameTimestampMs >= idleTransitionWakeUntilMs) {
-            if (cachedOcrOppLines.isNotEmpty()) cachedOcrOppLines = emptyList()
-            if (cachedOcrPlayerTopLines.isNotEmpty()) cachedOcrPlayerTopLines = emptyList()
-            if (cachedOcrPlayerMoveLines.isNotEmpty()) cachedOcrPlayerMoveLines = emptyList()
-            if (cachedOcrMidBannerLines.isNotEmpty()) cachedOcrMidBannerLines = emptyList()
-        }
+        val clearAllCachedOcrOnMain = !allowOcrThisFrame &&
+            introCountdownConfirmFrames == 0 &&
+            currentFrameTimestampMs >= idleTransitionWakeUntilMs
         val shouldStartOcr = allowOcrThisFrame &&
             !isOcrInFlight &&
             (lastOcrStartMs == 0L || (nowMs - lastOcrStartMs) >= targetOcrIntervalMs)
@@ -14325,9 +14490,7 @@ class OverlayService : LifecycleService() {
             hasActiveOrRecentShieldCountdown ||
             isPostFaintSwitchPromptActive
         val includeBottomMovesInOcr = !isBattleActive || isWaitingForOpponent || isCutscenePromptWindowForOcr
-        if (!includeBottomMovesInOcr && cachedOcrPlayerMoveLines.isNotEmpty()) {
-            cachedOcrPlayerMoveLines = emptyList()
-        }
+        val clearBottomMovesOcrOnMain = !includeBottomMovesInOcr
 
         // Pack ONLY the active 1:1 unscaled OCR sub-crops synchronously into a reusable buffer (< 0.3ms, zero allocation),
         // eliminating the 15 MB full-screen Bitmap.copy() per OCR tick while keeping white-text binarization 100% unscaled!
@@ -14405,36 +14568,47 @@ class OverlayService : LifecycleService() {
             }
         }
 
-        // Immediately advance the 100ms Pixel HUD & Sliver Latch-and-Lock + Energy State Machine
-        // using the latest cached OCR lines so 0.5s GBL turns are never delayed by ML Kit OCR!
-        activeFrameScreenBitmap = screen
-        try {
-            runWithCoalescedBattlePush {
-                if (!isBattleMenuScreen(cachedOcrOppLines, cachedOcrPlayerTopLines, cachedOcrPlayerMoveLines)) {
-                    if (!isIdleStandbyWindow || hasIdleCombatOrIntroCue) {
-                        updateSteadyFrameBallAndShieldState()
-                        updateLiveHpAndChargedAttackState(
-                            cachedOcrOppLines,
-                            cachedOcrPlayerTopLines,
-                            cachedOcrPlayerMoveLines,
-                            cachedOcrMidBannerLines
-                        )
+        // v10.34: Serialize all battle state-machine & cachedOcr*Lines mutations onto Dispatchers.Main
+        // (keeping pixel scanning, ImageReader/captureLock, ML Kit OCR, and WebP thumbnail compression off Main).
+        val pixelScanFrameTimestampMs = currentFrameTimestampMs
+        withContext(Dispatchers.Main) {
+            if (frameEpoch == battleResetEpoch && (System.currentTimeMillis() - lastBattleResetTimeMs) >= 600L) {
+                synchronized(battleStateMachineLock) {
+                    if (clearAllCachedOcrOnMain) {
+                        if (cachedOcrOppLines.isNotEmpty()) cachedOcrOppLines = emptyList()
+                        if (cachedOcrPlayerTopLines.isNotEmpty()) cachedOcrPlayerTopLines = emptyList()
+                        if (cachedOcrPlayerMoveLines.isNotEmpty()) cachedOcrPlayerMoveLines = emptyList()
+                        if (cachedOcrMidBannerLines.isNotEmpty()) cachedOcrMidBannerLines = emptyList()
+                    } else if (clearBottomMovesOcrOnMain && cachedOcrPlayerMoveLines.isNotEmpty()) {
+                        cachedOcrPlayerMoveLines = emptyList()
                     }
-                    checkAndTriggerBattleIntroCountdown(
-                        oppLines = cachedOcrOppLines,
-                        playerTopLines = cachedOcrPlayerTopLines,
-                        midBannerLines = cachedOcrMidBannerLines
-                    )
+                    runWithCoalescedBattlePush {
+                        if (!isBattleMenuScreen(cachedOcrOppLines, cachedOcrPlayerTopLines, cachedOcrPlayerMoveLines)) {
+                            if (!isIdleStandbyWindow || hasIdleCombatOrIntroCue) {
+                                updateSteadyFrameBallAndShieldState()
+                                updateLiveHpAndChargedAttackState(
+                                    cachedOcrOppLines,
+                                    cachedOcrPlayerTopLines,
+                                    cachedOcrPlayerMoveLines,
+                                    cachedOcrMidBannerLines,
+                                    isPixelScanTick = true
+                                )
+                            }
+                            checkAndTriggerBattleIntroCountdown(
+                                oppLines = cachedOcrOppLines,
+                                playerTopLines = cachedOcrPlayerTopLines,
+                                midBannerLines = cachedOcrMidBannerLines
+                            )
+                        }
+                    }
+                    if ((activeOneBattleDvrRecording || activeAlwaysOnDvrEnabled || activeOneBattleDvrArmed) &&
+                        ((isBattleActive && !isWaitingForOpponent) || isBattleIntroCountdownActive)
+                    ) {
+                        latestDvrTraceSnapshot = buildDvrTraceSnapshot(pixelScanFrameTimestampMs)
+                        ensureDvrFrameTickerRunning()
+                    }
                 }
             }
-            if ((activeOneBattleDvrRecording || activeAlwaysOnDvrEnabled || activeOneBattleDvrArmed) &&
-                ((isBattleActive && !isWaitingForOpponent) || isBattleIntroCountdownActive)
-            ) {
-                latestDvrTraceSnapshot = buildDvrTraceSnapshot(currentFrameTimestampMs)
-                ensureDvrFrameTickerRunning()
-            }
-        } finally {
-            activeFrameScreenBitmap = null
         }
 
         // Launch asynchronous ML Kit OCR pass in background without blocking the 10Hz pixel loop
@@ -14578,59 +14752,70 @@ class OverlayService : LifecycleService() {
                         }
 
                         withContext(Dispatchers.Main) {
-                            if (capturedEpoch == battleResetEpoch) {
-                                cachedOcrOppLines = oppLines
-                                cachedOcrPlayerTopLines = playerTopLines
-                                cachedOcrPlayerMoveLines = playerMoveLines
-                                cachedOcrMidBannerLines = midBannerLines
+                            if (capturedEpoch == battleResetEpoch && (System.currentTimeMillis() - lastBattleResetTimeMs) >= 600L) {
+                                synchronized(battleStateMachineLock) {
+                                    cachedOcrOppLines = oppLines
+                                    cachedOcrPlayerTopLines = playerTopLines
+                                    cachedOcrPlayerMoveLines = playerMoveLines
+                                    cachedOcrMidBannerLines = midBannerLines
 
-                                runWithCoalescedBattlePush {
-                                    if (!isBattleMenuScreen(oppLines, playerTopLines, playerMoveLines)) {
-                                        lobbyReturnAutoEndFrames = 0
-                                        checkUserTeamLeagueMismatchAndAutoSwitch(playerTopLines, playerMoveLines)
-                                        handleOpponentLines(oppLines)
-                                        handlePlayerSwitchLines(playerTopLines, playerMoveLines)
-                                        handleMidBannerUsedMoveLines(midBannerLines)
-                                        // v4.05: Immediately evaluate "Attack incoming!" OCR trigger on the Main thread upon OCR completion!
-                                        updateLiveHpAndChargedAttackState(
-                                            oppLines,
-                                            playerTopLines,
-                                            playerMoveLines,
-                                            midBannerLines
+                                    runWithCoalescedBattlePush {
+                                        if (!isBattleMenuScreen(oppLines, playerTopLines, playerMoveLines)) {
+                                            lobbyReturnAutoEndFrames = 0
+                                            checkUserTeamLeagueMismatchAndAutoSwitch(playerTopLines, playerMoveLines)
+                                            handleOpponentLines(oppLines)
+                                            handlePlayerSwitchLines(playerTopLines, playerMoveLines)
+                                            handleMidBannerUsedMoveLines(midBannerLines)
+                                            // v4.05: Immediately evaluate "Attack incoming!" OCR trigger on the Main thread upon OCR completion!
+                                            updateLiveHpAndChargedAttackState(
+                                                oppLines,
+                                                playerTopLines,
+                                                playerMoveLines,
+                                                midBannerLines,
+                                                isPixelScanTick = false
+                                            )
+                                            checkAndTriggerBattleIntroCountdown(
+                                                oppLines = oppLines,
+                                                playerTopLines = playerTopLines,
+                                                midBannerLines = midBannerLines
+                                            )
+                                            // v6.40: Spatial ML Kit OCR Buff/Debuff Callout Parser & Mimikyu Swap-In Reminder Guard
+                                            val movesTopYForCallout = ocrOppZoneH + gap + ocrPlayerZoneH + gap
+                                            handleOcrStatStageCalloutLines(
+                                                midBannerLines = midBannerLines,
+                                                playerMoveLines = playerMoveLines,
+                                                midRawTopY = ocrMovesBottomY + gap,
+                                                midBwTopY = ocrMovesBottomY + gap + dstMidH + gap,
+                                                midDstH = dstMidH,
+                                                midDstW = dstMidW,
+                                                movesRawTopY = movesTopYForCallout,
+                                                movesBwTopY = movesTopYForCallout + movesH + gap,
+                                                movesDstH = movesH,
+                                                movesTopNorm = movesTopNorm,
+                                                gap = gap
+                                            )
+                                            handleOcrFastEffectivenessLines(
+                                                midBannerLines = midBannerLines,
+                                                midDstW = dstMidW
+                                            )
+                                            // v6.03: Auto-detect End of Battle (Win / Loss / Tie) & auto-log
+                                            checkAndHandleAutoEndOfBattle(
+                                                oppLines,
+                                                playerTopLines,
+                                                playerMoveLines,
+                                                midBannerLines
+                                            )
+                                        } else {
+                                            checkAndHandleLobbyReturnAutoEndOfBattle()
+                                        }
+                                    }
+                                    if ((activeOneBattleDvrRecording || activeAlwaysOnDvrEnabled || activeOneBattleDvrArmed) &&
+                                        ((isBattleActive && !isWaitingForOpponent) || isBattleIntroCountdownActive)
+                                    ) {
+                                        latestDvrTraceSnapshot = buildDvrTraceSnapshot(
+                                            currentFrameTimestampMs.takeIf { it > 0L } ?: System.currentTimeMillis()
                                         )
-                                        checkAndTriggerBattleIntroCountdown(
-                                            oppLines = oppLines,
-                                            playerTopLines = playerTopLines,
-                                            midBannerLines = midBannerLines
-                                        )
-                                        // v6.40: Spatial ML Kit OCR Buff/Debuff Callout Parser & Mimikyu Swap-In Reminder Guard
-                                        val movesTopYForCallout = ocrOppZoneH + gap + ocrPlayerZoneH + gap
-                                        handleOcrStatStageCalloutLines(
-                                            midBannerLines = midBannerLines,
-                                            playerMoveLines = playerMoveLines,
-                                            midRawTopY = ocrMovesBottomY + gap,
-                                            midBwTopY = ocrMovesBottomY + gap + dstMidH + gap,
-                                            midDstH = dstMidH,
-                                            midDstW = dstMidW,
-                                            movesRawTopY = movesTopYForCallout,
-                                            movesBwTopY = movesTopYForCallout + movesH + gap,
-                                            movesDstH = movesH,
-                                            movesTopNorm = movesTopNorm,
-                                            gap = gap
-                                        )
-                                        handleOcrFastEffectivenessLines(
-                                            midBannerLines = midBannerLines,
-                                            midDstW = dstMidW
-                                        )
-                                        // v6.03: Auto-detect End of Battle (Win / Loss / Tie) & auto-log
-                                        checkAndHandleAutoEndOfBattle(
-                                            oppLines,
-                                            playerTopLines,
-                                            playerMoveLines,
-                                            midBannerLines
-                                        )
-                                    } else {
-                                        checkAndHandleLobbyReturnAutoEndOfBattle()
+                                        ensureDvrFrameTickerRunning()
                                     }
                                 }
                             }
@@ -15620,6 +15805,52 @@ class OverlayService : LifecycleService() {
                         if (isShieldDecisionOverlayVisible) {
                             hideShieldDecisionOverlay()
                         }
+                    } else if (pendingChargedAttackActor.isEmpty() &&
+                        resolvedOppSlotIdx in 0..2 &&
+                        !isMirrorMatch &&
+                        (nowMs - lastOppChargedAttackLoggedMs) > 4500L &&
+                        (nowMs - lastMissedPromptBannerDeductMs) > 4500L
+                    ) {
+                        val safeUserIdx = preChargeUserIdx.coerceIn(0, 2)
+                        val rawPreE = oppSlotEnergy[resolvedOppSlotIdx].coerceIn(0, 100)
+                        val effectivePreE = max(rawPreE, bannerMoveCost).coerceIn(bannerMoveCost, 100)
+                        val remE = (effectivePreE - bannerMoveCost).coerceIn(0, 100)
+                        pendingChargedAttackActor = "opp"
+                        pendingChargedAttackStartMs = (nowMs - 4500L).coerceAtLeast(1L)
+                        hadShieldPromptBeforeCurrentCharge = true
+                        lastChargedPromptActor = "opp"
+                        lastChargedPromptTimeMs = nowMs
+                        pendingChargedAttackOppSlotIdx = resolvedOppSlotIdx
+                        pendingChargedAttackUserSlotIdx = safeUserIdx
+                        pendingChargedAttackOppRawName = detectedOpponents.getOrNull(resolvedOppSlotIdx) ?: oppMeta?.name ?: activeOpponentName
+                        pendingChargedAttackOppShadow = isOpponentShadow
+                        pendingChargedAttackAttackerName = formatOpponentNameWithShadow(pendingChargedAttackOppRawName)
+                        pendingChargedAttackDefenderName = activeUserPokemonName ?: "Player"
+                        pendingChargedAttackRawPreFloorOppEnergy = rawPreE
+                        lastOppChargeRawPreFloorEnergySnapshot = rawPreE
+                        pendingChargedAttackPreOppEnergy = effectivePreE
+                        pendingChargedAttackDeductedEnergy = bannerMoveCost
+                        pendingChargedAttackPreUserHp = confirmedPlayerSlotHpPct[safeUserIdx].takeIf { it in 1..100 } ?: playerSlotHpPct[safeUserIdx].coerceIn(1, 100)
+                        pendingChargedAttackPreOppHp = confirmedOppSlotHpPct[resolvedOppSlotIdx].takeIf { it in 1..100 } ?: oppSlotHpPct[resolvedOppSlotIdx].coerceIn(1, 100)
+                        pendingChargedAttackPreUserShields = playerShieldsRemaining
+                        pendingChargedAttackPreOppShields = oppShieldsRemaining
+                        pendingChargedAttackPreUserBalls = playerPokeballCount
+                        pendingChargedAttackPreOppBalls = oppPokeballCount
+                        oppSlotEnergy[resolvedOppSlotIdx] = remE
+                        oppSlotEnergyMeter[resolvedOppSlotIdx] = remE
+                        oppSlotEnergyHp[resolvedOppSlotIdx] = remE
+                        oppSlotHpPromoBadge[resolvedOppSlotIdx] = ""
+                        lastOppChargedAttackerSlotIdx = resolvedOppSlotIdx
+                        lastOppChargedAttackerRawName = pendingChargedAttackOppRawName
+                        lastMissedPromptBannerDeductMs = nowMs
+                        lastEnergyMutationSource = "OPP_CHARGE_BANNER_MISSED_PROMPT"
+                        isAttackIncomingPromptActive = false
+                        isTopCountdownCircleActive = false
+                        topCountdownCircleConfirmFrames = 0
+                        if (isShieldDecisionOverlayVisible) {
+                            hideShieldDecisionOverlay()
+                        }
+                        recalculateAndPushBattleData()
                     }
                 } else if (actorRole == "user") {
                     lastDetectedBannerMoveUserSlotIdx = resolvedUserSlotIdx
@@ -16131,11 +16362,29 @@ class OverlayService : LifecycleService() {
         oppLines: List<Text.Line>,
         playerTopLines: List<Text.Line>,
         playerMoveLines: List<Text.Line>,
-        midBannerLines: List<Text.Line> = emptyList()
+        midBannerLines: List<Text.Line> = emptyList(),
+        isPixelScanTick: Boolean = true
+    ): Unit = synchronized(battleStateMachineLock) {
+        updateLiveHpAndChargedAttackStateLocked(
+            oppLines = oppLines,
+            playerTopLines = playerTopLines,
+            playerMoveLines = playerMoveLines,
+            midBannerLines = midBannerLines,
+            isPixelScanTick = isPixelScanTick
+        )
+    }
+
+    private fun updateLiveHpAndChargedAttackStateLocked(
+        oppLines: List<Text.Line>,
+        playerTopLines: List<Text.Line>,
+        playerMoveLines: List<Text.Line>,
+        midBannerLines: List<Text.Line>,
+        isPixelScanTick: Boolean
     ) {
         val nowMs = currentFrameTimestampMs.takeIf { it > 0L } ?: System.currentTimeMillis()
-        val isNewPixelFrame = currentFrameTimestampMs <= 0L || currentFrameTimestampMs != lastHpEnergyProcessedFrameTimestampMs
-        if (currentFrameTimestampMs > 0L) {
+        val isNewPixelFrame = isPixelScanTick &&
+            (currentFrameTimestampMs <= 0L || currentFrameTimestampMs != lastHpEnergyProcessedFrameTimestampMs)
+        if (isPixelScanTick && currentFrameTimestampMs > 0L) {
             lastHpEnergyProcessedFrameTimestampMs = currentFrameTimestampMs
         }
         val preset = currentPreset
@@ -17748,8 +17997,15 @@ class OverlayService : LifecycleService() {
                         phaseOppTurns += makeupOppMoves * oppFastTurnsForStats
                         confirmedMovePhaseOppTurns = max(confirmedMovePhaseOppTurns, phaseOppTurns)
                     } else {
-                        oppSlotEnergy[activeOppIdx] = (oppSlotEnergy[activeOppIdx] + makeupOppMoves * oppFastEnergyForStats).coerceIn(0, 100)
-                        oppSlotEnergyMeter[activeOppIdx] = (oppSlotEnergyMeter[activeOppIdx] + makeupOppMoves * oppFastEnergyForStats).coerceIn(0, 100)
+                        val (creditedOppE, creditedMeterE, creditedPromoBadge) = OverlayService.creditOppMeterFastMovesStatic(
+                            currentOppE = oppSlotEnergy[activeOppIdx],
+                            currentMeterE = oppSlotEnergyMeter[activeOppIdx],
+                            addedEnergy = makeupOppMoves * oppFastEnergyForStats,
+                            promoBadge = oppSlotHpPromoBadge[activeOppIdx]
+                        )
+                        oppSlotEnergy[activeOppIdx] = creditedOppE
+                        oppSlotEnergyMeter[activeOppIdx] = creditedMeterE
+                        oppSlotHpPromoBadge[activeOppIdx] = creditedPromoBadge
                         oppSlotTurnsOnField[activeOppIdx] = (oppSlotTurnsOnField[activeOppIdx] + makeupOppMoves * oppFastTurnsForStats).coerceAtLeast(0)
                         phaseOppTurns += makeupOppMoves * oppFastTurnsForStats
                         oppLastFastCreditedAtMs[activeOppIdx] = nowMs
@@ -17816,8 +18072,15 @@ class OverlayService : LifecycleService() {
                     val alreadyCreditedOppMovesInPhase = phaseOppTurns / oppFastTurnsForStats
                     val makeupSwapOppMoves = (maxSwapPhaseOppMoves - alreadyCreditedOppMovesInPhase).coerceAtLeast(0)
                     if (makeupSwapOppMoves > 0) {
-                        oppSlotEnergy[activeOppIdx] = (oppSlotEnergy[activeOppIdx] + makeupSwapOppMoves * oppFastEnergyForStats).coerceIn(0, 100)
-                        oppSlotEnergyMeter[activeOppIdx] = (oppSlotEnergyMeter[activeOppIdx] + makeupSwapOppMoves * oppFastEnergyForStats).coerceIn(0, 100)
+                        val (creditedSwapOppE, creditedSwapMeterE, creditedSwapPromoBadge) = OverlayService.creditOppMeterFastMovesStatic(
+                            currentOppE = oppSlotEnergy[activeOppIdx],
+                            currentMeterE = oppSlotEnergyMeter[activeOppIdx],
+                            addedEnergy = makeupSwapOppMoves * oppFastEnergyForStats,
+                            promoBadge = oppSlotHpPromoBadge[activeOppIdx]
+                        )
+                        oppSlotEnergy[activeOppIdx] = creditedSwapOppE
+                        oppSlotEnergyMeter[activeOppIdx] = creditedSwapMeterE
+                        oppSlotHpPromoBadge[activeOppIdx] = creditedSwapPromoBadge
                         oppSlotTurnsOnField[activeOppIdx] = (oppSlotTurnsOnField[activeOppIdx] + makeupSwapOppMoves * oppFastTurnsForStats).coerceAtLeast(0)
                         phaseOppTurns += makeupSwapOppMoves * oppFastTurnsForStats
                         oppLastFastCreditedAtMs[activeOppIdx] = nowMs
@@ -17849,6 +18112,15 @@ class OverlayService : LifecycleService() {
             }
             if (oppSlotEnergyHp[activeOppIdx] < oppSlotEnergyMeter[activeOppIdx]) {
                 oppSlotEnergyHp[activeOppIdx] = oppSlotEnergyMeter[activeOppIdx]
+            }
+            if (oppSlotHpPromoBadge[activeOppIdx] == "★HP") {
+                val maxAllowedPromoE = max(oppSlotEnergyMeter[activeOppIdx], oppSlotEnergyHp[activeOppIdx]).coerceIn(0, 100)
+                if (oppSlotEnergy[activeOppIdx] > maxAllowedPromoE) {
+                    oppSlotEnergy[activeOppIdx] = maxAllowedPromoE
+                }
+                if (oppSlotEnergyMeter[activeOppIdx] >= oppSlotEnergy[activeOppIdx]) {
+                    oppSlotHpPromoBadge[activeOppIdx] = ""
+                }
             }
             val stallPenalty = if (lastConfirmedPlayerFastMoveMs > 0L && (nowMs - lastConfirmedPlayerFastMoveMs) > (userMoveDurationMs + 250L)) 18 else 0
             oppSlotConfMeter[activeOppIdx] = when {
@@ -18142,11 +18414,15 @@ class OverlayService : LifecycleService() {
             }
             val canStartBackToBackUserAfterOpp = hasUserChargedBannerText && lastChargedAttackLoggedActor == "opp"
             if (pendingChargedAttackActor != "user" && ((nowMs - lastChargedAttackLoggedMs) > 3200L || canStartBackToBackUserAfterOpp || canSplitBackToBackUserThrow)) {
+                pendingChargedAttackActor = "user"
+                pendingChargedAttackStartMs = nowMs
+                lastDetectedBlockedBannerMs = 0L
+                lastDetectedDisguiseBustedBannerMs = 0L
                 hasBattleStarted = true
                 rollbackPendingProactiveStep(markAnchorRolledBack = false, preserveOppSubTurnEnergy = true)
                 proactiveRolledBackAnchorMs = 0L
                 pendingUserChargeConfirmedByOcr = hasUserChargedBannerText
-                pendingChargedAttackHudThumbB64 = captureCompactHudStripWebpBase64()
+                requestAsyncHudStripWebpCapture()
 
                 val bestStableLeftFill = OverlayService.resolveFreshStableChargePeakStatic(
                     lastFill = lastStableLeftChargeFillPct,
@@ -18277,6 +18553,7 @@ class OverlayService : LifecycleService() {
                 }
                 // v7.93: Preserve any HP-confirmed current-phase opponent fast move (`oppSlotEnergyHp > oppSlotEnergy`)
                 // before resetting turn tracking on a user charged move so circle jitter cannot drop an already-landed fast move (e.g. Incinerate).
+                pendingUserChargePrePromotedOppSlotIdx = -1
                 if (extraOneTurnMovesAtUserThrow == 0 &&
                     activeOppIdx in 0..2 &&
                     !oppFaintedSlots[activeOppIdx] &&
@@ -18290,17 +18567,11 @@ class OverlayService : LifecycleService() {
                     )
                     if (promotedPreThrowOppE > oppSlotEnergy[activeOppIdx]) {
                         oppSlotEnergy[activeOppIdx] = promotedPreThrowOppE
-                        oppSlotEnergyMeter[activeOppIdx] = promotedPreThrowOppE
                         oppSlotTurnsOnField[activeOppIdx] = (oppSlotTurnsOnField[activeOppIdx] + oppFastTurnsForStats).coerceAtLeast(0)
                         oppSlotHpPromoBadge[activeOppIdx] = "★HP"
+                        pendingUserChargePrePromotedOppSlotIdx = activeOppIdx
                     }
                 }
-                if (pendingChargedAttackActor != "user") {
-                    lastDetectedBlockedBannerMs = 0L
-                    lastDetectedDisguiseBustedBannerMs = 0L
-                }
-                pendingChargedAttackActor = "user"
-                pendingChargedAttackStartMs = nowMs
                 awaitingCombatReturnAfterLastUserCharge = false
                 postChargeCirclesReturnedAtMs = 0L
                 pendingChargedAttackOppSlotIdx = activeOppIdx.coerceIn(0, 2)
@@ -18403,6 +18674,7 @@ class OverlayService : LifecycleService() {
             pendingChargedAttackActor = ""
             pendingChargedAttackDeductedEnergy = 0
             pendingUserChargeConfirmedByOcr = false
+            pendingUserChargePrePromotedOppSlotIdx = -1
             postChargeCirclesReturnedAtMs = 0L
             hpChanged = true
         }
@@ -18444,7 +18716,10 @@ class OverlayService : LifecycleService() {
 
         val oppShieldDroppedEarly = oppShieldsRemaining < pendingChargedAttackPreOppShields
         val liveOppHpDropEarly = if (sampledOppHpPct in 1..100) (pendingChargedAttackPreOppHp - sampledOppHpPct) else 0
-        val isOppDrainSettledAfterUserCharge = oppShieldDroppedEarly ||
+        val oppBlockedOrDisguiseEarly = oppShieldDroppedEarly ||
+            ((nowMs - lastDetectedBlockedBannerMs) <= 6500L && lastDetectedBlockedBannerMs >= pendingChargedAttackStartMs) ||
+            ((nowMs - lastDetectedDisguiseBustedBannerMs) <= 6500L && lastDetectedDisguiseBustedBannerMs >= pendingChargedAttackStartMs - 1000L)
+        val isOppDrainSettledAfterUserCharge = oppBlockedOrDisguiseEarly ||
             liveOppHpDropEarly >= 4 ||
             (postChargeCirclesReturnedAtMs > 0L && (nowMs - postChargeCirclesReturnedAtMs) >= 950L) ||
             (nowMs - pendingChargedAttackStartMs) >= 7200L
@@ -18464,7 +18739,7 @@ class OverlayService : LifecycleService() {
             (pendingChargedAttackActor == "user" &&
                 !isMorpekoShiftHold &&
                 (hasReturnedCombatCircles || (nowMs - pendingChargedAttackStartMs) >= 7500L) &&
-                ((sampledOppHpPct in 1..100 && oppSlotHpConfirmFrames[activeOppIdx] >= reqHpDebounce && isOppDrainSettledAfterUserCharge && (!sampledOppHasPendingDmg || (nowMs - pendingChargedAttackStartMs) >= 7200L)) ||
+                ((sampledOppHpPct in 1..100 && oppSlotHpConfirmFrames[activeOppIdx] >= reqHpDebounce && isOppDrainSettledAfterUserCharge && (!sampledOppHasPendingDmg || oppBlockedOrDisguiseEarly || (nowMs - pendingChargedAttackStartMs) >= 7200L)) ||
                     (hasReturnedCombatCircles &&
                         (sampledPlayerHpPct in 1..100 || (combatHudStableFrames >= 4 && (nowMs - lastUserChargedMoveBannerResolvedMs) >= 1200L)) &&
                         (postUserChargedMissingOppHpFrames >= 6 || (nowMs - pendingChargedAttackStartMs) >= 7800L) &&
@@ -21226,6 +21501,62 @@ class OverlayService : LifecycleService() {
         isNormalFastCombatFrame: Boolean,
         isOpponentChargedScreen: Boolean,
         hpChangedIn: Boolean
+    ): OppChargedScreenResult = synchronized(battleStateMachineLock) {
+        handleOpponentChargedScreenAndShieldOverlayLocked(
+            nowMs = nowMs,
+            activeLeague = activeLeague,
+            activeUserIdx = activeUserIdx,
+            userSlotCfg = userSlotCfg,
+            isUserShadForStats = isUserShadForStats,
+            userMetaForStats = userMetaForStats,
+            userFastTurnsForStats = userFastTurnsForStats,
+            userMove1NameEarly = userMove1NameEarly,
+            userMove2NameEarly = userMove2NameEarly,
+            hasSecondUserMove = hasSecondUserMove,
+            userMove1Energy = userMove1Energy,
+            userMove2Energy = userMove2Energy,
+            combinedBannerLower = combinedBannerLower,
+            hasAttackIncomingText = hasAttackIncomingText,
+            activeOppIdx = activeOppIdx,
+            oppMetaForStats = oppMetaForStats,
+            oppFastTurnsForStats = oppFastTurnsForStats,
+            oppFastEnergyForStats = oppFastEnergyForStats,
+            hasUserBannerResolvedSinceThrow = hasUserBannerResolvedSinceThrow,
+            cheapestOppEnergy = cheapestOppEnergy,
+            userMoveEnergyMap = userMoveEnergyMap,
+            cheapestUserEnergy = cheapestUserEnergy,
+            isNormalFastCombatFrame = isNormalFastCombatFrame,
+            isOpponentChargedScreen = isOpponentChargedScreen,
+            hpChangedIn = hpChangedIn
+        )
+    }
+
+    private fun handleOpponentChargedScreenAndShieldOverlayLocked(
+        nowMs: Long,
+        activeLeague: String,
+        activeUserIdx: Int,
+        userSlotCfg: TeamMember?,
+        isUserShadForStats: Boolean,
+        userMetaForStats: PokemonMeta,
+        userFastTurnsForStats: Int,
+        userMove1NameEarly: String,
+        userMove2NameEarly: String,
+        hasSecondUserMove: Boolean,
+        userMove1Energy: Int,
+        userMove2Energy: Int,
+        combinedBannerLower: String,
+        hasAttackIncomingText: Boolean,
+        activeOppIdx: Int,
+        oppMetaForStats: PokemonMeta,
+        oppFastTurnsForStats: Int,
+        oppFastEnergyForStats: Int,
+        hasUserBannerResolvedSinceThrow: Boolean,
+        cheapestOppEnergy: Int,
+        userMoveEnergyMap: Map<String, Int>,
+        cheapestUserEnergy: Int,
+        isNormalFastCombatFrame: Boolean,
+        isOpponentChargedScreen: Boolean,
+        hpChangedIn: Boolean
     ): OppChargedScreenResult {
         var hpChanged = hpChangedIn
         if (isOpponentChargedScreen) {
@@ -21401,11 +21732,15 @@ class OverlayService : LifecycleService() {
             predictedPlayerSlotHpPct[activeUserIdx] = playerSlotHpPct[activeUserIdx]
             predictedOppSlotHpPct[activeOppIdx] = oppSlotHpPct[activeOppIdx]
             if (pendingChargedAttackActor != "opp" && ((nowMs - lastChargedAttackLoggedMs) > 2200L || lastChargedAttackLoggedActor == "user")) {
+                pendingChargedAttackActor = "opp"
+                pendingChargedAttackStartMs = nowMs
+                lastDetectedBlockedBannerMs = 0L
+                lastDetectedDisguiseBustedBannerMs = 0L
                 hasBattleStarted = true
                 // v5.13 Fix 3: Preserve opponent sub-turn energy when the opponent throws mid-exchange
                 rollbackPendingProactiveStep(markAnchorRolledBack = false, preserveOppSubTurnEnergy = true)
                 proactiveRolledBackAnchorMs = 0L
-                pendingChargedAttackHudThumbB64 = captureCompactHudStripWebpBase64()
+                requestAsyncHudStripWebpCapture()
                 val throwerOppIdx = activeOppIdx.coerceIn(0, 2)
                 // v7.24: Snapshot raw pre-cutscene opponent slot energy BEFORE applying missingFullOppMoves or cheapestOppEnergy floor,
                 // so if Layer 1/2 Swap-and-Immediate-Throw Rollback reveals a newly switched opponent threw the move,
@@ -21570,12 +21905,6 @@ class OverlayService : LifecycleService() {
                 } else {
                     oppSlotEnergyHp[throwerOppIdx] = oppSlotEnergy[throwerOppIdx]
                 }
-                if (pendingChargedAttackActor != "opp") {
-                    lastDetectedBlockedBannerMs = 0L
-                    lastDetectedDisguiseBustedBannerMs = 0L
-                }
-                pendingChargedAttackActor = "opp"
-                pendingChargedAttackStartMs = nowMs
                 postChargeCirclesReturnedAtMs = 0L
                 resetOppIdlePauseSlot(throwerOppIdx)
                 pendingChargedAttackOppSlotIdx = throwerOppIdx
@@ -22269,6 +22598,7 @@ class OverlayService : LifecycleService() {
             }
         }
         snapshotPhaseStartOppSlotEnergies()
+        hudThumbCaptureSeq++
         pendingChargedAttackHudThumbB64 = null
         lastChargedAttackLoggedMs = nowMs
         lastChargedAttackLoggedActor = "opp"
@@ -22754,18 +23084,20 @@ class OverlayService : LifecycleService() {
         val userHpDropAcrossOwnThrow = if (sameUserSlotAcrossThrow) (preThrowUserHpRef - postThrowUserHpNow).coerceAtLeast(0) else 0
         val minSnuckFastHpDrop = max(2, (oppExactDmgPct * 0.65).roundToInt())
         if (sameUserSlotAcrossThrow && userHpDropAcrossOwnThrow in minSnuckFastHpDrop..22 && activeOppIdx in 0..2 && !oppFaintedSlots[activeOppIdx]) {
-            val unpromotedBaseOppE = if (oppSlotHpPromoBadge[activeOppIdx] == "★HP") {
-                max(oppSlotEnergyMeter[activeOppIdx], oppSlotEnergy[activeOppIdx] - oppFastEnergyForStats)
-            } else {
-                max(oppSlotEnergyMeter[activeOppIdx], oppSlotEnergy[activeOppIdx])
-            }.coerceIn(0, 100)
-            val snuckTargetOppE = max(oppSlotEnergy[activeOppIdx], (unpromotedBaseOppE + oppFastEnergyForStats).coerceIn(0, 100))
+            val wasPrePromotedAtThrow = (pendingUserChargePrePromotedOppSlotIdx == activeOppIdx)
+            val snuckTargetOppE = OverlayService.computePostUserThrowSnuckOppEnergyStatic(
+                currentOppE = oppSlotEnergy[activeOppIdx],
+                meterOppE = oppSlotEnergyMeter[activeOppIdx],
+                oppFastE = oppFastEnergyForStats,
+                promoBadge = oppSlotHpPromoBadge[activeOppIdx],
+                wasPrePromotedAtThrow = wasPrePromotedAtThrow
+            )
             oppSlotEnergyHp[activeOppIdx] = snuckTargetOppE
             oppSlotEnergy[activeOppIdx] = snuckTargetOppE
             oppSlotEnergyMeter[activeOppIdx] = snuckTargetOppE
             oppSlotConfHp[activeOppIdx] = max(oppSlotConfHp[activeOppIdx], 90)
-            oppSlotHpPromoBadge[activeOppIdx] = "★HP"
-            lastEnergyMutationSource = "POST_USER_THROW_HP_SNUCK"
+            oppSlotHpPromoBadge[activeOppIdx] = ""
+            lastEnergyMutationSource = if (wasPrePromotedAtThrow) "POST_USER_THROW_HP_SNUCK_DEDUPED" else "POST_USER_THROW_HP_SNUCK"
         } else if (activeOppIdx in 0..2) {
             if (sameUserSlotAcrossThrow) {
                 oppSlotEnergyHp[activeOppIdx] = oppSlotEnergy[activeOppIdx].coerceIn(0, 100)
@@ -22780,6 +23112,7 @@ class OverlayService : LifecycleService() {
                 oppSlotEnergyMeter[activeOppIdx] = max(oppSlotEnergyMeter[activeOppIdx], oppSlotEnergy[activeOppIdx]).coerceIn(0, 100)
             }
         }
+        pendingUserChargePrePromotedOppSlotIdx = -1
         nearCeilingStepStartMs[attackerUserIdx] = 0L
         playerSlotCeilingLatched100[attackerUserIdx] = false
         lastUserChargePreEnergySnapshot = finalEffectivePreEnergy
@@ -22916,6 +23249,7 @@ class OverlayService : LifecycleService() {
                 phaseOppTurnsAtThrow = preResetOppTurns
             )
         )
+        hudThumbCaptureSeq++
         pendingChargedAttackHudThumbB64 = null
         lastChargedAttackLoggedMs = nowMs
         lastChargedAttackLoggedActor = "user"
@@ -24950,8 +25284,14 @@ class OverlayService : LifecycleService() {
             val recentlyKodOpp = (frameTimeMs - lastSlotKoTimeMs[activeOppIdx]) in 0L..5500L
             // v6.22: Break Catch-22 resurrection deadlock: `oppSlotHpConfirmFrames` is only incremented when `!oppFaintedSlots[activeOppIdx]`.
             // Track `faintedOppLiveHpFrames` directly so any active opponent slot with >=2 frames of visible HP bar is immediately resurrected with its pre-faint energy restored!
-            val canResurrectActiveOpp = (!recentlyKodOpp && (debouncedOppBalls == 3 || (sampledOppHpPct in 1..100 && oppSlotHpConfirmFrames[activeOppIdx] >= 2))) ||
-                (faintedOppLiveHpFrames[activeOppIdx] >= 2 && (sampledOppHpPct >= 15 || !recentlyKodOpp))
+            val canResurrectActiveOpp = OverlayService.shouldAllowFaintedOppResurrectionStatic(
+                recentlyKod = recentlyKodOpp,
+                debouncedOppBalls = debouncedOppBalls,
+                sampledOppHpPct = sampledOppHpPct,
+                oppHpConfirmFrames = oppSlotHpConfirmFrames[activeOppIdx],
+                faintedLiveHpFrames = faintedOppLiveHpFrames[activeOppIdx],
+                preFaintHpPct = oppSlotPreFaintHpPct[activeOppIdx]
+            )
             if (oppFaintedSlots[activeOppIdx] && canResurrectActiveOpp) {
                 oppFaintedSlots[activeOppIdx] = false
                 faintedOppLiveHpFrames[activeOppIdx] = 0
@@ -24962,7 +25302,11 @@ class OverlayService : LifecycleService() {
                     oppSlotPreFaintHpPct[activeOppIdx] = sampledOppHpPct
                 }
                 if (oppSlotEnergy[activeOppIdx] == 0 && oppSlotPreFaintEnergy[activeOppIdx] > 0) {
-                    oppSlotEnergy[activeOppIdx] = oppSlotPreFaintEnergy[activeOppIdx]
+                    val restoredPreFaintE = oppSlotPreFaintEnergy[activeOppIdx].coerceIn(0, 100)
+                    oppSlotEnergy[activeOppIdx] = restoredPreFaintE
+                    oppSlotEnergyMeter[activeOppIdx] = restoredPreFaintE
+                    oppSlotEnergyHp[activeOppIdx] = restoredPreFaintE
+                    oppSlotHpPromoBadge[activeOppIdx] = ""
                 }
                 oppPokeballCount = (3 - oppFaintedSlots.count { it }).coerceIn(1, 3)
                 changed = true
@@ -26917,6 +27261,7 @@ class OverlayService : LifecycleService() {
         pendingChargedAttackActor = ""
         pendingChargedAttackStartMs = 0L
         pendingChargedAttackDeductedEnergy = 0
+        hudThumbCaptureSeq++
         pendingChargedAttackHudThumbB64 = null
         missingBothHpBarsFrames = 0
         missingTopBallsWithHpBarsFrames = 0
@@ -26941,6 +27286,8 @@ class OverlayService : LifecycleService() {
         oppChargeLastSettlingPlayerHp = -1
         lastDetectedBlockedBannerMs = 0L
         lastDetectedDisguiseBustedBannerMs = 0L
+        lastMissedPromptBannerDeductMs = 0L
+        pendingUserChargePrePromotedOppSlotIdx = -1
         lastOppStatStageVisualMs = 0L
         confirmedUserBlockedShieldCount = 0
         confirmedOppBlockedShieldCount = 0
@@ -27524,9 +27871,11 @@ class OverlayService : LifecycleService() {
         val targetBattleLogsPrefKey = if (isShow6CombatMode) PREFS_KEY_SHOW6_BATTLE_LOGS else PREFS_KEY_BATTLE_LOGS
         val logsType = object : TypeToken<List<SyncBattleLogRecord>>() {}.type
         val existingLogs: MutableList<SyncBattleLogRecord> = try {
-            gson.fromJson<List<SyncBattleLogRecord>>(prefs.getString(targetBattleLogsPrefKey, "[]"), logsType)?.toMutableList()
+            val rawLogs = prefs.getString(targetBattleLogsPrefKey, "[]") ?: "[]"
+            val cleanRaw = OverlayService.stripHudThumbnailsFromRawJsonStatic(rawLogs)
+            gson.fromJson<List<SyncBattleLogRecord>>(cleanRaw, logsType)?.toMutableList()
                 ?: mutableListOf()
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             mutableListOf()
         }
 
@@ -27769,7 +28118,7 @@ class OverlayService : LifecycleService() {
             anomalies = detectedAnomalies,
             anomalyCount = detectedAnomalies.size,
             hasHighSeverityAnomaly = detectedAnomalies.any { it.severity == "HIGH" },
-            timelineEvents = finalTimelineEvents,
+            timelineEvents = OverlayService.stripHudThumbnailsFromTimelineEventsStatic(finalTimelineEvents),
             shadowProfileBenchmark = shadowBenchmarkMap,
             postCutsceneHpAudits = postCutsceneAudits,
             energyLedger = energyLedger,
@@ -27791,12 +28140,16 @@ class OverlayService : LifecycleService() {
         } else {
             prefs.getInt(PREFS_KEY_TOTAL_AI_ANOMALIES_DETECTED_COUNT, 0)
         }
+        val compactedLogsToSave: List<SyncBattleLogRecord> = OverlayService.compactSyncBattleLogsForStorageStatic(existingLogs)
+        val compactedLogsJson = gson.toJson(compactedLogsToSave)
+        val (boundedPending, boundedPendingJson) = OverlayService.serializeBoundedPendingAiTelemetryStatic(gson, pendingQueue)
         prefs.edit()
-            .putString(targetBattleLogsPrefKey, gson.toJson(existingLogs))
-            .putString(PREFS_KEY_PENDING_AI_TELEMETRY_V510, gson.toJson(pendingQueue.takeLast(200)))
+            .putString(targetBattleLogsPrefKey, compactedLogsJson)
+            .putString(PREFS_KEY_PENDING_AI_TELEMETRY_V510, boundedPendingJson)
             .putInt(PREFS_KEY_TOTAL_AI_ANOMALIES_DETECTED_COUNT, totalAnomaliesDetected)
             .remove(PREFS_KEY_AI_TRAINING_LOGS)
             .apply()
+        OverlayService.updatePendingAiTelemetryCacheStatic(boundedPendingJson, boundedPending)
 
         lastLoggedBattleId = battleId
         lastLoggedBattleResult = normalizedResult
@@ -28448,7 +28801,7 @@ class OverlayService : LifecycleService() {
         val pendingQueue = OverlayService.loadPendingAiTelemetryLogsStatic(prefs, gson).toMutableList()
         val removed = pendingQueue.removeAll { it.battleId == targetId }
         if (removed) {
-            prefs.edit().putString(PREFS_KEY_PENDING_AI_TELEMETRY_V510, gson.toJson(pendingQueue)).apply()
+            OverlayService.savePendingAiTelemetryLogsStatic(prefs, gson, pendingQueue)
         }
         if (targetId == lastLoggedBattleId) {
             lastLoggedBattleTelemetryIgnored = true
@@ -28479,7 +28832,7 @@ class OverlayService : LifecycleService() {
             mergedFeedback[qKey] = ansVal
             val updatedRec = existingRec.copy(tuningFeedback = mergedFeedback)
             pendingQueue[pIdx] = updatedRec
-            prefs.edit().putString(PREFS_KEY_PENDING_AI_TELEMETRY_V510, gson.toJson(pendingQueue)).apply()
+            OverlayService.savePendingAiTelemetryLogsStatic(prefs, gson, pendingQueue)
             if (targetId == lastLoggedBattleId) {
                 lastLoggedBattleSummaryRecord = updatedRec
             }
@@ -28501,9 +28854,11 @@ class OverlayService : LifecycleService() {
         val targetBattleLogsPrefKey = if (isShow6CombatMode) PREFS_KEY_SHOW6_BATTLE_LOGS else PREFS_KEY_BATTLE_LOGS
         val logsType = object : TypeToken<List<SyncBattleLogRecord>>() {}.type
         val existingLogs: MutableList<SyncBattleLogRecord> = try {
-            gson.fromJson<List<SyncBattleLogRecord>>(prefs.getString(targetBattleLogsPrefKey, "[]"), logsType)?.toMutableList()
+            val rawLogs = prefs.getString(targetBattleLogsPrefKey, "[]") ?: "[]"
+            val cleanRaw = OverlayService.stripHudThumbnailsFromRawJsonStatic(rawLogs)
+            gson.fromJson<List<SyncBattleLogRecord>>(cleanRaw, logsType)?.toMutableList()
                 ?: mutableListOf()
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             mutableListOf()
         }
         val idx = existingLogs.indexOfFirst { it.id == targetId }
@@ -28511,7 +28866,10 @@ class OverlayService : LifecycleService() {
             val old = existingLogs[idx]
             val flipped = if (old.result == "WIN") "LOSS" else "WIN"
             existingLogs[idx] = old.copy(result = flipped, updatedAt = System.currentTimeMillis())
-            prefs.edit().putString(targetBattleLogsPrefKey, gson.toJson(existingLogs)).apply()
+            prefs.edit().putString(
+                targetBattleLogsPrefKey,
+                gson.toJson(OverlayService.compactSyncBattleLogsForStorageStatic(existingLogs))
+            ).apply()
             cachedRankRampSig = ""
             if (targetId == lastLoggedBattleId) {
                 lastLoggedBattleResult = flipped
@@ -28523,7 +28881,7 @@ class OverlayService : LifecycleService() {
             val pIdx = pendingQueue.indexOfFirst { it.battleId == targetId }
             if (pIdx >= 0) {
                 pendingQueue[pIdx] = pendingQueue[pIdx].copy(result = flipped)
-                prefs.edit().putString(PREFS_KEY_PENDING_AI_TELEMETRY_V510, gson.toJson(pendingQueue)).apply()
+                OverlayService.savePendingAiTelemetryLogsStatic(prefs, gson, pendingQueue)
             }
             recalculateAndPushBattleData()
             showBattleToast("🔄 Updated Battle Result to $flipped")
@@ -28537,18 +28895,22 @@ class OverlayService : LifecycleService() {
         val targetBattleLogsPrefKey = if (isShow6CombatMode) PREFS_KEY_SHOW6_BATTLE_LOGS else PREFS_KEY_BATTLE_LOGS
         val logsType = object : TypeToken<List<SyncBattleLogRecord>>() {}.type
         val existingLogs: MutableList<SyncBattleLogRecord> = try {
-            gson.fromJson<List<SyncBattleLogRecord>>(prefs.getString(targetBattleLogsPrefKey, "[]"), logsType)?.toMutableList()
+            val rawLogs = prefs.getString(targetBattleLogsPrefKey, "[]") ?: "[]"
+            val cleanRaw = OverlayService.stripHudThumbnailsFromRawJsonStatic(rawLogs)
+            gson.fromJson<List<SyncBattleLogRecord>>(cleanRaw, logsType)?.toMutableList()
                 ?: mutableListOf()
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             mutableListOf()
         }
         existingLogs.removeAll { it.id == targetId }
         val pendingQueue = OverlayService.loadPendingAiTelemetryLogsStatic(prefs, gson).toMutableList()
         pendingQueue.removeAll { it.battleId == targetId }
+        val (boundedPending, boundedPendingJson) = OverlayService.serializeBoundedPendingAiTelemetryStatic(gson, pendingQueue)
         prefs.edit()
-            .putString(targetBattleLogsPrefKey, gson.toJson(existingLogs))
-            .putString(PREFS_KEY_PENDING_AI_TELEMETRY_V510, gson.toJson(pendingQueue))
+            .putString(targetBattleLogsPrefKey, gson.toJson(OverlayService.compactSyncBattleLogsForStorageStatic(existingLogs)))
+            .putString(PREFS_KEY_PENDING_AI_TELEMETRY_V510, boundedPendingJson)
             .apply()
+        OverlayService.updatePendingAiTelemetryCacheStatic(boundedPendingJson, boundedPending)
         cachedRankRampSig = ""
         deleteSavedBattleDvrFilesForId(targetId)
         if (targetId == lastLoggedBattleId) {
@@ -28594,7 +28956,7 @@ class OverlayService : LifecycleService() {
         val pIdx = pendingQueue.indexOfFirst { it.battleId == targetId }
         if (pIdx >= 0) {
             pendingQueue[pIdx] = pendingQueue[pIdx].copy(dvrVideoPath = null, dvrDeepTracePath = null)
-            prefs.edit().putString(PREFS_KEY_PENDING_AI_TELEMETRY_V510, gson.toJson(pendingQueue)).apply()
+            OverlayService.savePendingAiTelemetryLogsStatic(prefs, gson, pendingQueue)
         }
         if (targetId == lastLoggedBattleId) {
             lastLoggedBattleDvrDeleted = true
@@ -32675,6 +33037,11 @@ class OverlayService : LifecycleService() {
                 reusableVisionCanvas = null
                 reusableVisionScreenBitmap?.let { if (!it.isRecycled) it.recycle() }
                 reusableVisionScreenBitmap = null
+            }
+            synchronized(hudThumbEncodeLock) {
+                reusableHudThumbCanvas = null
+                reusableHudThumbBitmap?.let { if (!it.isRecycled) it.recycle() }
+                reusableHudThumbBitmap = null
             }
             imageReaderThread?.quitSafely()
             imageReaderThread = null

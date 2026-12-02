@@ -1,6 +1,7 @@
 package com.gbl.overlay
 
 import android.app.Application
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.os.Build
 import android.util.Log
@@ -110,6 +111,28 @@ class SilphScopeApp : Application() {
                 recordCrash(applicationContext, "UncaughtException", throwable, thread.name)
             } catch (_: Throwable) {}
             prev?.uncaughtException(thread, throwable)
+        }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            PokemonSpriteLoader.clearMemoryCache()
+            if (!AntiMetaRunManager.isRunning) {
+                OverlayService.trimHeavySimCachesForLowMemoryStatic(
+                    isOverlayActive = OverlayService.isInstanceRunning
+                )
+            }
+        }
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        PokemonSpriteLoader.clearMemoryCache()
+        if (!AntiMetaRunManager.isRunning) {
+            OverlayService.trimHeavySimCachesForLowMemoryStatic(
+                isOverlayActive = OverlayService.isInstanceRunning
+            )
         }
     }
 }

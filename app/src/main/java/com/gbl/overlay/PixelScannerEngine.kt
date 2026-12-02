@@ -3464,7 +3464,7 @@ internal object VisualFormClassifier {
         "grass" to TypeBadgeColorProto("grass", 118f, 53f, 76f, 95, 194, 92),
         "bug" to TypeBadgeColorProto("bug", 84f, 64f, 76f, 146, 194, 70),
         "rock" to TypeBadgeColorProto("rock", 44f, 35f, 78f, 199, 182, 129),
-        "normal" to TypeBadgeColorProto("normal", 60f, 8f, 60f, 153, 153, 141)
+        "normal" to TypeBadgeColorProto("normal", 60f, 10f, 66f, 160, 165, 165)
     )
 
     // 12-feature linear weights: [bboxAspectHW, comY, comXOffset, upperMassRatio, lowerBaseWidthRatio,
@@ -3552,7 +3552,11 @@ internal object VisualFormClassifier {
 
         val rawHueDiff = kotlin.math.abs(sample.hueDeg - proto.hueDeg)
         val hueDiff = min(rawHueDiff, 360f - rawHueDiff)
-        val satWeight = if (proto.satPct < 22f || sample.satPct < 22f) 0.25f else 1.0f
+        val satWeight = when {
+            t == "normal" && sample.satPct <= 22f -> 0.0f
+            proto.satPct < 22f || sample.satPct < 22f -> 0.25f
+            else -> 1.0f
+        }
         val huePenalty = (hueDiff / 42f) * satWeight
         val satPenalty = kotlin.math.abs(sample.satPct - proto.satPct) / 26f
         val valPenalty = kotlin.math.abs(sample.valPct - proto.valPct) / 24f
@@ -3567,6 +3571,7 @@ internal object VisualFormClassifier {
             "ice" -> {
                 if (sample.medG > sample.medB + 3 && sample.valPct >= 75f) tieBreakBonus += 0.45f
                 else if (sample.medB >= sample.medG) tieBreakBonus -= 0.45f
+                if (sample.satPct <= 18f) tieBreakBonus -= 0.40f
             }
             "steel" -> {
                 if (sample.medB >= sample.medG - 2 && sample.valPct <= 78f && sample.satPct in 24f..50f) tieBreakBonus += 0.40f
@@ -3579,6 +3584,14 @@ internal object VisualFormClassifier {
             "water" -> {
                 if (sample.satPct in 36f..62f && sample.medR in 72..145 && sample.medG >= 140) tieBreakBonus += 0.38f
                 else if (sample.satPct >= 66f && sample.medR <= 60) tieBreakBonus -= 0.38f
+                if (sample.satPct <= 18f) tieBreakBonus -= 0.40f
+            }
+            "fire" -> {
+                if (sample.satPct <= 18f) tieBreakBonus -= 0.40f
+            }
+            "normal" -> {
+                if (sample.satPct <= 18f && sample.valPct in 46f..82f) tieBreakBonus += 0.55f
+                else if (sample.satPct >= 28f) tieBreakBonus -= 0.50f
             }
             "ghost" -> {
                 if (sample.hueDeg in 215f..255f && (sample.medB - sample.medR) >= 48) tieBreakBonus += 0.42f

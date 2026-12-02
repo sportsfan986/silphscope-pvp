@@ -572,6 +572,12 @@ try {
     nowMs: daydream.startMs + 10_000_000
   });
   assert.deepEqual(allPrev.map((l) => l.id), ["ff-1", "tt-1"]);
+  const loggedPrevOnly = battleExport.filterPreviousSeasonsWithLogs(normalizedSeasons, daydream, seasonLogs);
+  assert.deepEqual(
+    loggedPrevOnly.seasonsWithLogs.map((s) => s.name),
+    ["Twilight Trails", "Forever Forward"]
+  );
+  assert.equal(loggedPrevOnly.hasOlderUnmatchedLogs, false);
 
   console.log("✅ ALL 13 ELO, TILT, PNG EXPORT, SEASON FILTER, SET GRADE TREND & RANK 1-20 RAMP TS TESTS PASSED!");
 } finally {

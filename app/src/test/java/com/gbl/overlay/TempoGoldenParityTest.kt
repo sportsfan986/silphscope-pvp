@@ -1304,4 +1304,79 @@ class TempoGoldenParityTest {
         assertEquals(1, restored.results.size)
         assertEquals(res.top5AbbTeams.first().id, restored.results.first().top5AbbTeams.first().id)
     }
+
+    @Test
+    fun testAntiMetaStorageOnlyPersistenceAndLowMemoryTrim() {
+        val tempDir = java.nio.file.Files.createTempDirectory("antimeta_storage_test").toFile()
+        try {
+            val gson = com.google.gson.Gson()
+            val res = OverlayService.generateAntiMetaTeamOptionsStatic(
+                league = "GREAT LEAGUE",
+                featuredPokemonNames = emptyList(),
+                maxTeamsPerArchetype = 5,
+                allowAltMovesets = true
+            )
+            val persisted = OverlayService.Companion.PersistedAntiMetaRun(
+                version = 1,
+                combatMode = "gbl",
+                cpTier = "GL",
+                selectedLeagues = listOf("GREAT LEAGUE"),
+                feat1 = "",
+                feat2 = "",
+                useRaidHundoMegaIv = false,
+                resultsFilterCup = "ALL",
+                statusText = "Storage-backed test run",
+                tierAtGeneration = "pro",
+                generatedAtMs = 1700000123456L,
+                results = listOf(res)
+            )
+            AntiMetaRunManager.saveLastRunToFilesDirBlocking(tempDir, gson, persisted)
+
+            val payloadFile = java.io.File(tempDir, "antimeta_last_run_v1.json")
+            val metaFile = java.io.File(tempDir, "antimeta_last_run_meta_v1.json")
+            assertTrue("Payload file must exist on disk", payloadFile.exists())
+            assertTrue("Metadata file must exist on disk", metaFile.exists())
+
+            val cachedMeta = AntiMetaRunManager.lastRunMeta
+            assertTrue("Metadata summary must be populated", cachedMeta != null)
+            assertEquals(persisted.generatedAtMs, cachedMeta!!.generatedAtMs)
+            assertEquals(1, cachedMeta.cupCount)
+            assertTrue("totalTeamsCount must be > 0", cachedMeta.totalTeamsCount > 0)
+
+            val reloaded = AntiMetaRunManager.loadLastRunFromFilesDir(tempDir, gson)
+            assertTrue("Reloaded run from storage must not be null", reloaded != null)
+            assertEquals(res.top5AbbTeams.first().id, reloaded!!.results.first().top5AbbTeams.first().id)
+            if (reloaded.results.first().top50MetaList.isNotEmpty()) {
+                assertTrue(
+                    "Redundant top25MetaList must be compacted when top50MetaList is present",
+                    reloaded.results.first().top25MetaList.isEmpty()
+                )
+            }
+
+            AntiMetaRunManager.updatePersistedFilterCupInFilesDir(tempDir, gson, "GREAT LEAGUE")
+            val filteredReload = AntiMetaRunManager.loadLastRunFromFilesDir(tempDir, gson)
+            assertEquals("GREAT LEAGUE", filteredReload?.resultsFilterCup)
+
+            assertTrue(metaFile.delete())
+            AntiMetaRunManager.releaseMemoryCache()
+            val backfilledMeta = AntiMetaRunManager.loadLastRunMetaFromFilesDir(tempDir, gson)
+            assertTrue("Legacy backfill must recreate metadata", backfilledMeta != null)
+            assertEquals(persisted.generatedAtMs, backfilledMeta!!.generatedAtMs)
+            assertTrue("Legacy backfill must recreate meta file on disk", metaFile.exists())
+
+            OverlayService.trimHeavySimCachesForLowMemoryStatic(isOverlayActive = true)
+            OverlayService.trimHeavySimCachesForLowMemoryStatic(isOverlayActive = false)
+            val rating = OverlayService.getOverlayRealtimeMatchupRatingStatic(
+                myName = "Azumarill",
+                oppName = "Clodsire",
+                userShields = 1,
+                oppShields = 1,
+                league = "GREAT LEAGUE"
+            )
+            assertTrue("Expected valid matchup rating in 1..1000 after trim, got $rating", rating in 1..1000)
+        } finally {
+            AntiMetaRunManager.releaseMemoryCache()
+            tempDir.deleteRecursively()
+        }
+    }
 }

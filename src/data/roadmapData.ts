@@ -23,9 +23,23 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v10.34',
+    codename: 'State-Machine Concurrency Hardening, Energy/Vision Audit Fixes & OOM Prevention',
+    badge: 'CURRENT',
+    date: 'Dec 2026',
+    summary: 'Eliminates the Vision vs. OCR concurrency data race on Attack incoming!, tightens the opponent energy overcount auditor, fixes ★HP meter catch-up stacking, missed-prompt banner deduction, snuck-move double-crediting, Castform Normal-type badge vision, false-faint resurrection, and Mimikyu Disguise release, and bundles Android OutOfMemoryError storage compaction and sprite-cache hardening.',
+    icon: '🛡️',
+    accentColor: '#38BDF8',
+    highlights: [
+      'Vision vs. OCR State-Machine Serialization & Tightened Overcount Auditor (OverlayService.kt, OverlayFixesUnitTest.kt): Serializes state-machine ticks onto Dispatchers.Main with battleResetEpoch + battleStateMachineLock (keeping pixel scanning, OCR, and 320x210 WebP encoding off Main), latches pendingChargedAttackActor immediately on entry, and tightens evaluateOppEnergyOvercountStatic() slack to +250ms + 1 fast move.',
+      '★HP Catch-Up Deduplication, Missed-Prompt Deduction & Snuck-Move Guard (OverlayService.kt, OverlayFixesUnitTest.kt): Deduplicates ★HP meter catch-up via creditOppMeterFastMovesStatic(), deducts opponent charged moves from mid-banner OCR if Attack incoming! was missed, and blocks double-crediting pre-promoted snuck moves.',
+      'Castform Normal-Type Badge Vision, Faint Resurrection Guard & Mimikyu Disguise Release (PixelScannerEngine.kt, OverlayService.kt, OverlayFixesUnitTest.kt): Adds hollow-ring Normal-type badge scoring for all 4 Castform forms, blocks false resurrection onto >=80% post-KO replacements while syncing energy meters, and releases pendingChargedAttackActor after Disguise busts.',
+      'OutOfMemoryError Prevention & Storage Compaction (AndroidManifest.xml, SilphScopeApp.kt, PokemonSpriteLoader.kt, GitHubCloudSync.kt, MainActivity.kt, AntiMetaRunManager.kt, StorageCompactionOomTest.kt, src/App.tsx, src/data/battleLogExport.ts): Strips oversized thumbnails, bounds pending telemetry and battle-log JSON storage, caps sprite/Coil memory, and enables largeHeap.'
+    ]
+  },
+  {
     version: 'v10.33',
     codename: 'Collapsed Anti-Meta Default & Previous Season(s) Picker',
-    badge: 'CURRENT',
     date: 'Dec 2026',
     summary: 'Defaults the Anti-Meta Team Builder to collapsed on Web and Android, defaults the Battles timeframe filter to Current Season, renames Previous Season to Previous Season(s) everywhere, and adds a secondary by-name season selector seeded with all 10 official GBL seasons.',
     icon: '🗓️',

@@ -252,10 +252,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var textAntiMetaStatus: TextView
     private lateinit var layoutAntiMetaResults: LinearLayout
     private var antiMetaProgressTickerJob: kotlinx.coroutines.Job? = null
+    private var antiMetaDiskLoadJob: kotlinx.coroutines.Job? = null
     private var isAntiMetaBodyExpanded: Boolean = false
     private var antiMetaSelectedCpTier: String = "GL"
     private val antiMetaSelectedLeagues: MutableList<String> = mutableListOf("GREAT LEAGUE")
-    private var antiMetaLastResults: List<OverlayService.Companion.AntiMetaTeamBuilderResult> = emptyList()
     private var antiMetaResultsFilterCup: String = "ALL"
     private var antiMetaLastRunStatusText: String = ""
     private var antiMetaLastRunAtMs: Long = 0L
@@ -758,6 +758,7 @@ class MainActivity : AppCompatActivity() {
 
             OverlayService.appContext = applicationContext
             prefs = getSharedPreferences("gbl_overlay_prefs", Context.MODE_PRIVATE)
+            OverlayService.scrubLegacyHudThumbnailsFromPrefsStatic(prefs)
             OverlayService.ensureHudDamageModeInitializedStatic(prefs)
             // v6.02: Run one-time optimal scanner defaults migration (HP=ON, Energy=ON, 2 samples, ±2% tol, 200ms lead, +1t offset, strict alt fast, 8% chip tol, 4.0s swap rollback)
             OverlayService.runV602ScannerDefaultsMigrationStatic(prefs)
@@ -774,6 +775,7 @@ class MainActivity : AppCompatActivity() {
             OverlayService.reloadCoachModelFromPrefsStatic(prefs)
             runV511LeagueRemapAndCleanup()
             projectionManager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
+            isAntiMetaBodyExpanded = savedInstanceState?.getBoolean("is_antimeta_body_expanded", false) ?: false
 
             initViews()
             val appVer = try {
@@ -874,6 +876,30 @@ class MainActivity : AppCompatActivity() {
         super.onPause()
         OverlayService.onRunningStateChanged = null
         detachAntiMetaManagerListener()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean("is_antimeta_body_expanded", isAntiMetaBodyExpanded)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        releaseAntiMetaUiMemory()
+        PokemonSpriteLoader.clearMemoryCache()
+        if (!AntiMetaRunManager.isRunning) {
+            OverlayService.trimHeavySimCachesForLowMemoryStatic(
+                isOverlayActive = OverlayService.isInstanceRunning
+            )
+        }
+    }
+
+    override fun onDestroy() {
+        antiMetaDiskLoadJob?.cancel()
+        antiMetaDiskLoadJob = null
+        antiMetaProgressTickerJob?.cancel()
+        antiMetaProgressTickerJob = null
+        super.onDestroy()
     }
 
     private fun showEmergencyCrashFallbackScreen(report: String) {
@@ -6756,12 +6782,26 @@ class MainActivity : AppCompatActivity() {
         return current to prev
     }
 
-    private fun getPreviousSeasonsList(): List<GblSeasonInfo> {
-        val (currSeason, prevSeason) = getCurrentAndPreviousSeason()
-        val list = loadSeasons()
+    private fun getPreviousSeasonsList(logs: List<BattleLogEntry> = loadBattleLogs()): List<GblSeasonInfo> {
+        val (currSeason, _) = getCurrentAndPreviousSeason()
+        return loadSeasons()
             .filter { it.startMs < currSeason.startMs }
             .sortedByDescending { it.startMs }
-        return if (list.isNotEmpty()) list else listOf(prevSeason)
+            .filter { s ->
+                val endCap = minOf(s.endMs, currSeason.startMs)
+                logs.any { e -> e.timestampMs >= s.startMs && e.timestampMs < endCap }
+            }
+    }
+
+    private fun hasUnmatchedOlderSeasonLogs(
+        logs: List<BattleLogEntry>,
+        currSeason: GblSeasonInfo,
+        loggedPrevSeasons: List<GblSeasonInfo>
+    ): Boolean {
+        return logs.any { e ->
+            e.timestampMs < currSeason.startMs &&
+                loggedPrevSeasons.none { s -> e.timestampMs >= s.startMs && e.timestampMs < minOf(s.endMs, currSeason.startMs) }
+        }
     }
 
     private fun resolveSelectedPrevSeason(prevSeasonId: String = selectedLogPrevSeasonId): GblSeasonInfo? {
@@ -8652,7 +8692,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun saveDeletedBattlesTrash(logs: List<BattleLogEntry>) {
-        val trimmed = logs.distinctBy { it.id }.take(200)
+        val trimmed: List<BattleLogEntry> = logs
+            .distinctBy { it.id }
+            .take(200)
+            .mapIndexed { idx, entry ->
+                when {
+                    entry.timelineEvents.isEmpty() -> entry
+                    idx < 50 -> entry.copy(timelineEvents = OverlayService.compactTimelineEventsForStorageStatic(entry.timelineEvents))
+                    else -> entry.copy(timelineEvents = emptyList())
+                }
+            }
         prefs.edit().putString(PREFS_KEY_DELETED_BATTLES_TRASH, gson.toJson(trimmed)).apply()
         updateTrashButtonsUi()
     }
@@ -9191,7 +9240,8 @@ class MainActivity : AppCompatActivity() {
         spinnerLogFilterTeam.setSelection(tmIdx, false)
 
         val (currSeason, _) = getCurrentAndPreviousSeason()
-        val prevSeasons = getPreviousSeasonsList()
+        val prevSeasons = getPreviousSeasonsList(allLogs)
+        val showAllPrev = prevSeasons.size > 1 || hasUnmatchedOlderSeasonLogs(allLogs, currSeason, prevSeasons)
         val dateFmt = java.text.SimpleDateFormat("MMM d", java.util.Locale.US)
         val shortRangeFmt = java.text.SimpleDateFormat("MMM d ''yy", java.util.Locale.US)
         val timeframeLabels = listOf(
@@ -9218,10 +9268,18 @@ class MainActivity : AppCompatActivity() {
         val tfIdx = timeframeKeys.indexOf(selectedLogTimeframeFilter).takeIf { it >= 0 } ?: 0
         spinnerLogFilterTimeframe.setSelection(tfIdx, false)
 
-        val prevSeasonLabels = prevSeasons.map { s ->
-            "${s.name} (${shortRangeFmt.format(java.util.Date(s.startMs))} – ${shortRangeFmt.format(java.util.Date(s.endMs))})"
-        } + "All Previous Seasons"
-        val prevSeasonKeys = prevSeasons.map { it.id } + "ALL_PREVIOUS"
+        val prevSeasonLabels = if (prevSeasons.isEmpty() && !showAllPrev) {
+            listOf("No previous seasons logged")
+        } else {
+            prevSeasons.map { s ->
+                "${s.name} (${shortRangeFmt.format(java.util.Date(s.startMs))} – ${shortRangeFmt.format(java.util.Date(s.endMs))})"
+            } + if (showAllPrev) listOf("All Previous Seasons") else emptyList()
+        }
+        val prevSeasonKeys = if (prevSeasons.isEmpty() && !showAllPrev) {
+            listOf("ALL_PREVIOUS")
+        } else {
+            prevSeasons.map { it.id } + if (showAllPrev) listOf("ALL_PREVIOUS") else emptyList()
+        }
         if (selectedLogPrevSeasonId.isBlank() || selectedLogPrevSeasonId !in prevSeasonKeys) {
             selectedLogPrevSeasonId = prevSeasonKeys.firstOrNull() ?: "ALL_PREVIOUS"
         }
@@ -10576,7 +10634,8 @@ class MainActivity : AppCompatActivity() {
     private fun showExportTimeframeDialog(isShareIntent: Boolean) {
         val allLogs = loadBattleLogs()
         val (currSeason, _) = getCurrentAndPreviousSeason()
-        val prevSeasons = getPreviousSeasonsList()
+        val prevSeasons = getPreviousSeasonsList(allLogs)
+        val showAllPrev = prevSeasons.size > 1 || hasUnmatchedOlderSeasonLogs(allLogs, currSeason, prevSeasons)
         val dateFmt = java.text.SimpleDateFormat("MMM d, yyyy", java.util.Locale.US)
         val options = arrayOf(
             "Today (Day) — Summary",
@@ -10610,14 +10669,20 @@ class MainActivity : AppCompatActivity() {
             .setItems(options) { _, which ->
                 val timeKey = keys.getOrElse(which) { "ALL_TIME" }
                 if (timeKey == "PREVIOUS_SEASON") {
+                    if (prevSeasons.isEmpty() && !showAllPrev) {
+                        Toast.makeText(this, "No previous-season battles logged yet.", Toast.LENGTH_SHORT).show()
+                        return@setItems
+                    }
                     val prevLabels = (prevSeasons.map { s ->
                         val cnt = filterBattleLogs(allLogs, selectedLogLeagueFilter, selectedLogTeamFilter, "PREVIOUS_SEASON", s.id).size
                         "${s.name} (${dateFmt.format(java.util.Date(s.startMs))} – ${dateFmt.format(java.util.Date(s.endMs))}) • $cnt battles"
-                    } + run {
+                    } + if (showAllPrev) {
                         val allCnt = filterBattleLogs(allLogs, selectedLogLeagueFilter, selectedLogTeamFilter, "PREVIOUS_SEASON", "ALL_PREVIOUS").size
-                        "All Previous Seasons • $allCnt battles"
+                        listOf("All Previous Seasons • $allCnt battles")
+                    } else {
+                        emptyList()
                     }).toTypedArray()
-                    val prevIds = (prevSeasons.map { it.id } + "ALL_PREVIOUS").toTypedArray()
+                    val prevIds = (prevSeasons.map { it.id } + if (showAllPrev) listOf("ALL_PREVIOUS") else emptyList()).toTypedArray()
                     AlertDialog.Builder(this)
                         .setTitle("Select Previous Season")
                         .setItems(prevLabels) { _, pIdx ->
@@ -13376,7 +13441,7 @@ class MainActivity : AppCompatActivity() {
         val pendingQueue = OverlayService.loadPendingAiTelemetryLogsStatic(prefs, gson).toMutableList()
         val removedFromQueue = pendingQueue.removeAll { it.battleId == entry.id }
         if (removedFromQueue) {
-            prefs.edit().putString(OverlayService.PREFS_KEY_PENDING_AI_TELEMETRY_V510, gson.toJson(pendingQueue)).apply()
+            OverlayService.savePendingAiTelemetryLogsStatic(prefs, gson, pendingQueue)
         }
         if (entry.timelineEvents.isNotEmpty()) {
             val updatedLogs = loadBattleLogs().map {
@@ -13408,7 +13473,7 @@ class MainActivity : AppCompatActivity() {
         // Also remove from pending AI telemetry queue when deleting the battle log entry
         val pendingQueue = OverlayService.loadPendingAiTelemetryLogsStatic(prefs, gson).toMutableList()
         if (pendingQueue.removeAll { it.battleId == entry.id }) {
-            prefs.edit().putString(OverlayService.PREFS_KEY_PENDING_AI_TELEMETRY_V510, gson.toJson(pendingQueue)).apply()
+            OverlayService.savePendingAiTelemetryLogsStatic(prefs, gson, pendingQueue)
         }
         renderBattleLogPage()
         updateSyncStatusUi()
@@ -20130,13 +20195,18 @@ class MainActivity : AppCompatActivity() {
             } else {
                 ""
             }
-            if (antiMetaLastResults.isNotEmpty() && antiMetaLastRunAtMs > 0L) {
+            if (antiMetaLastRunAtMs > 0L) {
                 val timeStr = formatAntiMetaSavedTimeLabel(antiMetaLastRunAtMs)
                 val currentSig = computeCurrentAntiMetaInputSig()
                 if (currentSig == antiMetaLastRunInputSig && antiMetaLastRunStatusText.isNotBlank()) {
-                    textAntiMetaStatus.text = "$antiMetaLastRunStatusText\n💾 Saved locally ($timeStr) — persists until you run Generate again."
+                    val suffix = if (!isAntiMetaBodyExpanded) {
+                        "💾 Saved in storage ($timeStr) — tap Open ▼ to view."
+                    } else {
+                        "💾 Saved in storage ($timeStr) — persists until you run Generate again."
+                    }
+                    textAntiMetaStatus.text = "$antiMetaLastRunStatusText\n$suffix"
                 } else {
-                    textAntiMetaStatus.text = "⚙️ Selection updated (${cupsStr}$picksStr) — tap ⚡ Generate to run • Last saved run ($timeStr) shown below."
+                    textAntiMetaStatus.text = "⚙️ Selection updated (${cupsStr}$picksStr) — tap ⚡ Generate to run • Last saved run ($timeStr) in storage."
                 }
             } else {
                 textAntiMetaStatus.text = "${cupsStr}Default Team Name: \"$defaultTeamName\" • $picksStr • Tap Generate to rank Best 5 ABB, 5 ABC & 5 Duo-Core options."
@@ -20292,13 +20362,6 @@ class MainActivity : AppCompatActivity() {
             override fun onNothingSelected(parent: AdapterView<*>?) {}
         }
 
-        fun setAntiMetaExpanded(expanded: Boolean) {
-            isAntiMetaBodyExpanded = expanded
-            cardAntiMetaBuilder.visibility = android.view.View.VISIBLE
-            layoutAntiMetaBody.visibility = if (expanded) android.view.View.VISIBLE else android.view.View.GONE
-            btnCollapseAntiMetaPanel.text = if (expanded) "Hide ▲" else "Open ▼"
-        }
-
         btnCollapseAntiMetaPanel.setOnClickListener {
             setAntiMetaExpanded(!isAntiMetaBodyExpanded)
         }
@@ -20307,12 +20370,14 @@ class MainActivity : AppCompatActivity() {
             if (!isAntiMetaBodyExpanded) {
                 setAntiMetaExpanded(true)
             }
+            val currentMode = if (isShow6CombatMode()) "show6" else "gbl"
             if (AntiMetaRunManager.isRunning) {
                 Toast.makeText(this, "Anti-Meta generation is running — see live pass progress above.", Toast.LENGTH_SHORT).show()
-            } else if (layoutAntiMetaResults.childCount == 0 && antiMetaLastResults.isEmpty()) {
-                runAntiMetaTeamBuilderGeneration()
+            } else if (AntiMetaRunManager.hasPersistedRunForMode(applicationContext, gson, currentMode)) {
+                syncAntiMetaUiFromManager()
+                Toast.makeText(this, "Loaded saved Anti-Meta teams from storage!", Toast.LENGTH_SHORT).show()
             } else {
-                Toast.makeText(this, "Anti-Meta Team Builder (ABB, ABC & Duo-Core) ready above your presets!", Toast.LENGTH_SHORT).show()
+                runAntiMetaTeamBuilderGeneration()
             }
         }
 
@@ -20343,15 +20408,11 @@ class MainActivity : AppCompatActivity() {
         antiMetaSelectedCpTier = "GL"
         antiMetaSelectedLeagues.clear()
         antiMetaSelectedLeagues.add(if (normalized == "show6") "BATTLE FRONTIER (SPECTRAL)" else "GREAT LEAGUE")
-        antiMetaLastResults = emptyList()
         antiMetaResultsFilterCup = "ALL"
         antiMetaLastRunStatusText = ""
         antiMetaLastRunAtMs = 0L
-        antiMetaRenderedRunAtMs = -1L
         antiMetaLastRunInputSig = ""
-        if (::layoutAntiMetaResults.isInitialized) {
-            layoutAntiMetaResults.removeAllViews()
-        }
+        releaseAntiMetaUiMemory()
         ensureDefaultPresets()
         updateSettingsCombatModeButtonsUi()
         updateSettingsAccordionSummaries()
@@ -22874,36 +22935,62 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun releaseAntiMetaUiMemory() {
+        antiMetaDiskLoadJob?.cancel()
+        antiMetaDiskLoadJob = null
+        if (::layoutAntiMetaResults.isInitialized) {
+            layoutAntiMetaResults.removeAllViews()
+        }
+        antiMetaRenderedRunAtMs = -1L
+    }
+
+    private fun setAntiMetaExpanded(expanded: Boolean) {
+        isAntiMetaBodyExpanded = expanded
+        if (::cardAntiMetaBuilder.isInitialized) {
+            cardAntiMetaBuilder.visibility = if (isShow6CombatMode()) android.view.View.GONE else android.view.View.VISIBLE
+        }
+        if (::layoutAntiMetaBody.isInitialized) {
+            layoutAntiMetaBody.visibility = if (expanded) android.view.View.VISIBLE else android.view.View.GONE
+        }
+        if (::btnCollapseAntiMetaPanel.isInitialized) {
+            btnCollapseAntiMetaPanel.text = if (expanded) "Hide ▲" else "Open ▼"
+        }
+        if (!expanded) {
+            releaseAntiMetaUiMemory()
+        } else {
+            syncAntiMetaUiFromManager()
+        }
+    }
+
     private fun hydratePersistedAntiMetaStateIfPresent() {
         val currentMode = if (isShow6CombatMode()) "show6" else "gbl"
-        val saved = AntiMetaRunManager.loadLastRun(applicationContext, gson)
-        if (saved != null && saved.combatMode.equals(currentMode, ignoreCase = true) && saved.results.isNotEmpty()) {
-            antiMetaLastResults = saved.results
-            antiMetaLastRunStatusText = saved.statusText
-            antiMetaLastRunAtMs = saved.generatedAtMs
-            antiMetaResultsFilterCup = saved.resultsFilterCup.ifBlank { "ALL" }
+        val meta = AntiMetaRunManager.loadLastRunMeta(applicationContext, gson)
+        if (meta != null && meta.combatMode.equals(currentMode, ignoreCase = true) && meta.cupCount > 0) {
+            antiMetaLastRunStatusText = meta.statusText
+            antiMetaLastRunAtMs = meta.generatedAtMs
+            antiMetaResultsFilterCup = meta.resultsFilterCup.ifBlank { "ALL" }
             antiMetaLastRunInputSig = AntiMetaRunManager.computeInputSignature(
-                saved.combatMode,
-                saved.selectedLeagues,
-                saved.feat1,
-                saved.feat2,
-                saved.useRaidHundoMegaIv
+                meta.combatMode,
+                meta.selectedLeagues,
+                meta.feat1,
+                meta.feat2,
+                meta.useRaidHundoMegaIv
             )
             if (!AntiMetaRunManager.isRunning) {
-                antiMetaSelectedCpTier = saved.cpTier.ifBlank { "GL" }
-                if (saved.selectedLeagues.isNotEmpty()) {
+                antiMetaSelectedCpTier = meta.cpTier.ifBlank { "GL" }
+                if (meta.selectedLeagues.isNotEmpty()) {
                     antiMetaSelectedLeagues.clear()
-                    antiMetaSelectedLeagues.addAll(saved.selectedLeagues)
+                    antiMetaSelectedLeagues.addAll(meta.selectedLeagues)
                 }
                 if (::editAntiMetaFeat1.isInitialized) {
-                    editAntiMetaFeat1.setText(saved.feat1, false)
+                    editAntiMetaFeat1.setText(meta.feat1, false)
                 }
                 if (::editAntiMetaFeat2.isInitialized) {
-                    editAntiMetaFeat2.setText(saved.feat2, false)
+                    editAntiMetaFeat2.setText(meta.feat2, false)
                 }
                 if (::checkAntiMetaRaidHundoMegaIv.isInitialized) {
-                    prefs.edit().putBoolean("antimeta_raid_hundo_mega_iv", saved.useRaidHundoMegaIv).apply()
-                    checkAntiMetaRaidHundoMegaIv.isChecked = saved.useRaidHundoMegaIv
+                    prefs.edit().putBoolean("antimeta_raid_hundo_mega_iv", meta.useRaidHundoMegaIv).apply()
+                    checkAntiMetaRaidHundoMegaIv.isChecked = meta.useRaidHundoMegaIv
                 }
             }
         }
@@ -22966,6 +23053,48 @@ class MainActivity : AppCompatActivity() {
         btnGenerateAntiMetaTeams.text = "⏳ Generating $pct% · Pass $passIdx/$totalPasses ($elapsedStr)"
     }
 
+    private fun loadAndRenderAntiMetaFromStorageAsync(
+        expectedGeneratedAtMs: Long,
+        currentMode: String
+    ) {
+        antiMetaDiskLoadJob?.cancel()
+        antiMetaDiskLoadJob = lifecycleScope.launch {
+            val loaded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val run = AntiMetaRunManager.loadLastRunFromDisk(applicationContext, gson) ?: return@withContext null
+                if (!run.combatMode.equals(currentMode, ignoreCase = true) || run.results.isEmpty()) {
+                    return@withContext null
+                }
+                val logs = loadBattleLogs()
+                val presets = loadPresets()
+                val pbMap = HashMap<String, PersonalBestTempoSummaryKt?>()
+                for (r in run.results) {
+                    val pbKey = OverlayService.normalizeLeagueKeyStatic(r.league)
+                    if (!pbMap.containsKey(pbKey)) {
+                        pbMap[pbKey] = OverlayService.computePersonalBestTempoSlotStatic(logs, presets, r.league)
+                    }
+                }
+                run to pbMap
+            }
+            if (isFinishing || isDestroyed || !isAntiMetaBodyExpanded) return@launch
+            if (loaded == null) {
+                antiMetaRenderedRunAtMs = -1L
+                return@launch
+            }
+            val (run, pbMap) = loaded
+            if (expectedGeneratedAtMs > 0L && run.generatedAtMs != expectedGeneratedAtMs) {
+                antiMetaLastRunAtMs = run.generatedAtMs
+            }
+            antiMetaResultsFilterCup = run.resultsFilterCup.ifBlank { "ALL" }
+            antiMetaRenderedRunAtMs = run.generatedAtMs
+            renderAntiMetaBuilderResults(
+                results = run.results,
+                precomputedPbByLeague = pbMap,
+                runGeneratedAtMs = run.generatedAtMs,
+                runCombatMode = currentMode
+            )
+        }
+    }
+
     private fun syncAntiMetaUiFromManager() {
         if (!::btnGenerateAntiMetaTeams.isInitialized || !::layoutAntiMetaProgress.isInitialized) return
         val tier = if (::prefs.isInitialized) OverlayService.getEffectiveReplayTierStatic(prefs) else "free"
@@ -22983,8 +23112,8 @@ class MainActivity : AppCompatActivity() {
             val activeNames = AntiMetaRunManager.activeTargetLeagues.joinToString(", ") {
                 OverlayService.formatLeagueDisplayLabelStatic(it)
             }
-            textAntiMetaStatus.text = if (antiMetaLastResults.isNotEmpty()) {
-                "⏳ Running new Anti-Meta scan above ($activeNames)... Last saved run preserved below until complete."
+            textAntiMetaStatus.text = if (antiMetaLastRunAtMs > 0L) {
+                "⏳ Running new Anti-Meta scan above ($activeNames)... Last saved run preserved in storage until complete."
             } else {
                 "⏳ Running Tempo-Curated Anti-Meta scan ($activeNames)..."
             }
@@ -23010,28 +23139,27 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        val saved = AntiMetaRunManager.loadLastRun(applicationContext, gson)
-        if (saved != null && saved.combatMode.equals(currentMode, ignoreCase = true) && saved.results.isNotEmpty()) {
-            val needsRender = antiMetaRenderedRunAtMs != saved.generatedAtMs || layoutAntiMetaResults.childCount == 0
-            if (needsRender) {
-                antiMetaLastResults = saved.results
-                antiMetaResultsFilterCup = saved.resultsFilterCup.ifBlank { "ALL" }
-                antiMetaLastRunStatusText = saved.statusText
-                antiMetaLastRunAtMs = saved.generatedAtMs
-                antiMetaLastRunInputSig = AntiMetaRunManager.computeInputSignature(
-                    saved.combatMode,
-                    saved.selectedLeagues,
-                    saved.feat1,
-                    saved.feat2,
-                    saved.useRaidHundoMegaIv
-                )
-                antiMetaRenderedRunAtMs = saved.generatedAtMs
-                renderAntiMetaBuilderResults(antiMetaLastResults)
-            }
+        val meta = AntiMetaRunManager.loadLastRunMeta(applicationContext, gson)
+        if (meta != null && meta.combatMode.equals(currentMode, ignoreCase = true) && meta.cupCount > 0) {
+            antiMetaResultsFilterCup = meta.resultsFilterCup.ifBlank { "ALL" }
+            antiMetaLastRunStatusText = meta.statusText
+            antiMetaLastRunAtMs = meta.generatedAtMs
+            antiMetaLastRunInputSig = AntiMetaRunManager.computeInputSignature(
+                meta.combatMode,
+                meta.selectedLeagues,
+                meta.feat1,
+                meta.feat2,
+                meta.useRaidHundoMegaIv
+            )
             if (!AntiMetaRunManager.isRunning && !errorShown) {
-                val timeStr = formatAntiMetaSavedTimeLabel(saved.generatedAtMs)
-                if (computeCurrentAntiMetaInputSig() == antiMetaLastRunInputSig && saved.statusText.isNotBlank()) {
-                    textAntiMetaStatus.text = "${saved.statusText}\n💾 Saved locally ($timeStr) — persists until you run Generate again."
+                val timeStr = formatAntiMetaSavedTimeLabel(meta.generatedAtMs)
+                if (computeCurrentAntiMetaInputSig() == antiMetaLastRunInputSig && meta.statusText.isNotBlank()) {
+                    val suffix = if (!isAntiMetaBodyExpanded) {
+                        "💾 Saved in storage ($timeStr) — tap Open ▼ to view."
+                    } else {
+                        "💾 Saved in storage ($timeStr) — persists until you run Generate again."
+                    }
+                    textAntiMetaStatus.text = "${meta.statusText}\n$suffix"
                 } else {
                     val f1 = editAntiMetaFeat1.text.toString().trim()
                     val f2 = editAntiMetaFeat2.text.toString().trim()
@@ -23042,9 +23170,24 @@ class MainActivity : AppCompatActivity() {
                     } else {
                         ""
                     }
-                    textAntiMetaStatus.text = "⚙️ Selection updated (${cupsStr}$picksStr) — tap ⚡ Generate to run • Last saved run ($timeStr) shown below."
+                    textAntiMetaStatus.text = "⚙️ Selection updated (${cupsStr}$picksStr) — tap ⚡ Generate to run • Last saved run ($timeStr) in storage."
                 }
             }
+            if (isAntiMetaBodyExpanded) {
+                if (antiMetaRenderedRunAtMs != meta.generatedAtMs || layoutAntiMetaResults.childCount == 0) {
+                    loadAndRenderAntiMetaFromStorageAsync(
+                        expectedGeneratedAtMs = meta.generatedAtMs,
+                        currentMode = currentMode
+                    )
+                }
+            } else {
+                releaseAntiMetaUiMemory()
+            }
+        } else if (!AntiMetaRunManager.isRunning) {
+            antiMetaLastRunStatusText = ""
+            antiMetaLastRunAtMs = 0L
+            antiMetaLastRunInputSig = ""
+            releaseAntiMetaUiMemory()
         }
     }
 
@@ -23102,11 +23245,12 @@ class MainActivity : AppCompatActivity() {
         syncAntiMetaUiFromManager()
     }
 
-    private fun renderAntiMetaBuilderResults(result: OverlayService.Companion.AntiMetaTeamBuilderResult) {
-        renderAntiMetaBuilderResults(listOf(result))
-    }
-
-    private fun renderAntiMetaBuilderResults(results: List<OverlayService.Companion.AntiMetaTeamBuilderResult>) {
+    private fun renderAntiMetaBuilderResults(
+        results: List<OverlayService.Companion.AntiMetaTeamBuilderResult>,
+        precomputedPbByLeague: Map<String, PersonalBestTempoSummaryKt?>? = null,
+        runGeneratedAtMs: Long = antiMetaLastRunAtMs,
+        runCombatMode: String = if (isShow6CombatMode()) "show6" else "gbl"
+    ) {
         layoutAntiMetaResults.removeAllViews()
         if (results.isEmpty()) return
         val density = resources.displayMetrics.density
@@ -23150,7 +23294,11 @@ class MainActivity : AppCompatActivity() {
                     setOnClickListener {
                         antiMetaResultsFilterCup = fKey
                         AntiMetaRunManager.updatePersistedFilterCup(applicationContext, gson, fKey)
-                        renderAntiMetaBuilderResults(antiMetaLastResults)
+                        antiMetaRenderedRunAtMs = -1L
+                        loadAndRenderAntiMetaFromStorageAsync(
+                            expectedGeneratedAtMs = runGeneratedAtMs,
+                            currentMode = runCombatMode
+                        )
                     }
                 })
             }
@@ -23349,8 +23497,12 @@ class MainActivity : AppCompatActivity() {
                 else -> "🏆 Best Overall"
             }
             val pbKey = OverlayService.normalizeLeagueKeyStatic(cupLeague)
-            val pbSummary = pbByLeagueCache.getOrPut(pbKey) {
-                OverlayService.computePersonalBestTempoSlotStatic(pbLogsCache, pbPresetsCache, cupLeague)
+            val pbSummary = if (precomputedPbByLeague != null) {
+                precomputedPbByLeague[pbKey]
+            } else {
+                pbByLeagueCache.getOrPut(pbKey) {
+                    OverlayService.computePersonalBestTempoSlotStatic(pbLogsCache, pbPresetsCache, cupLeague)
+                }
             }
             val pbBadge = if (pbSummary != null && pbSummary.slot == opt.tempoSlot) {
                 "  •  🎯 Best Personal WR (${pbSummary.winRatePct}% · ${pbSummary.games}g)"

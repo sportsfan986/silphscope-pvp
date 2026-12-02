@@ -253,6 +253,7 @@ import {
   buildAiTrainingDatasetJson,
   buildCopyGblText as buildCopyGblTextHelper,
   buildPlainTextBattleSummary,
+  filterPreviousSeasonsWithLogs,
   countUniqueLeads,
   downloadTextFile,
   filterBattleLogsByRange,
@@ -11633,16 +11634,18 @@ export default function App() {
           const nowMs = Date.now();
           const currentSeason =
             seasonsList.find((s) => nowMs >= s.startMs && nowMs < s.endMs) || seasonsList[0] || DEFAULT_SEASONS_FALLBACK[0];
-          const previousSeasons = [...seasonsList]
-            .filter((s) => s.startMs < currentSeason.startMs)
-            .sort((a, b) => b.startMs - a.startMs);
+          const { seasonsWithLogs: previousSeasons, hasOlderUnmatchedLogs } =
+            filterPreviousSeasonsWithLogs(seasonsList, currentSeason, battleLogs);
+          const showAllPreviousOption = previousSeasons.length > 1 || hasOlderUnmatchedLogs;
           const fallbackPrevSeason = previousSeasons[0] || DEFAULT_SEASONS_FALLBACK[1];
           const effectivePrevSeasonId =
-            logFilterPrevSeasonId === 'ALL_PREVIOUS'
+            previousSeasons.length === 0
+              ? 'ALL_PREVIOUS'
+              : logFilterPrevSeasonId === 'ALL_PREVIOUS' && showAllPreviousOption
               ? 'ALL_PREVIOUS'
               : previousSeasons.some((s) => s.eventID === logFilterPrevSeasonId)
               ? logFilterPrevSeasonId
-              : fallbackPrevSeason.eventID;
+              : previousSeasons[0].eventID;
           const resolvePrevSeasonArg = (overrideId?: string) => {
             const targetId = overrideId || effectivePrevSeasonId;
             if (targetId === 'ALL_PREVIOUS') {
@@ -12074,7 +12077,13 @@ export default function App() {
                               </option>
                             );
                           })}
-                          <option value="ALL_PREVIOUS">All Previous Seasons</option>
+                          {(showAllPreviousOption || previousSeasons.length === 0) && (
+                            <option value="ALL_PREVIOUS">
+                              {previousSeasons.length === 0 && !showAllPreviousOption
+                                ? 'No previous seasons logged'
+                                : 'All Previous Seasons'}
+                            </option>
+                          )}
                         </select>
                       </div>
                     )}
@@ -13772,7 +13781,7 @@ export default function App() {
               {/* Timeframe Summary Export Prompt Modal */}
               {exportPromptAction && (() => {
                 const activeExportPrevId =
-                  exportPrevSeasonId === 'ALL_PREVIOUS' ||
+                  (exportPrevSeasonId === 'ALL_PREVIOUS' && (showAllPreviousOption || previousSeasons.length === 0)) ||
                   previousSeasons.some((s) => s.eventID === exportPrevSeasonId)
                     ? exportPrevSeasonId
                     : effectivePrevSeasonId;
@@ -13878,9 +13887,13 @@ export default function App() {
                                     </option>
                                   );
                                 })}
-                                <option value="ALL_PREVIOUS">
-                                  All Previous Seasons ({filterByRange(battleLogs, 'PREVIOUS_SEASON', 'ALL_PREVIOUS').length} battles)
-                                </option>
+                                {(showAllPreviousOption || previousSeasons.length === 0) && (
+                                  <option value="ALL_PREVIOUS">
+                                    {previousSeasons.length === 0 && !showAllPreviousOption
+                                      ? 'No previous seasons logged'
+                                      : `All Previous Seasons (${filterByRange(battleLogs, 'PREVIOUS_SEASON', 'ALL_PREVIOUS').length} battles)`}
+                                  </option>
+                                )}
                               </select>
                               <button
                                 type="button"
@@ -16880,7 +16893,7 @@ export default function App() {
           color: activeTheme.textSecondaryHex
         }}
       >
-        SilphScope PvP v10.33 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
+        SilphScope PvP v10.34 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
       </footer>
         </>
       )}

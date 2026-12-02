@@ -263,6 +263,12 @@ object PokemonSpriteLoader {
         }
     }
 
+    fun clearMemoryCache() {
+        try {
+            cachedImageLoader?.memoryCache?.clear()
+        } catch (_: Throwable) {}
+    }
+
     private fun sanitizeAlnum(str: String): String {
         val norm = Normalizer.normalize(str, Normalizer.Form.NFD)
         return DIACRITICS_REGEX.replace(norm, "")

@@ -184,6 +184,25 @@ export function resolveUserTeamInfo(
   return { teamName: tName, mons, monsBracket, groupKey };
 }
 
+export function filterPreviousSeasonsWithLogs(
+  seasons: GblSeasonInfo[],
+  currentSeason: GblSeasonInfo,
+  entries: WebBattleLogEntry[]
+): { seasonsWithLogs: GblSeasonInfo[]; hasOlderUnmatchedLogs: boolean } {
+  const candidates = [...seasons]
+    .filter((s) => s.startMs < currentSeason.startMs)
+    .sort((a, b) => b.startMs - a.startMs);
+  const seasonsWithLogs = candidates.filter((s) => {
+    const endCap = Math.min(s.endMs, currentSeason.startMs);
+    return entries.some((e) => e.timestampMs >= s.startMs && e.timestampMs < endCap);
+  });
+  const hasOlderUnmatchedLogs = entries.some((e) => {
+    if (e.timestampMs >= currentSeason.startMs) return false;
+    return !seasonsWithLogs.some((s) => e.timestampMs >= s.startMs && e.timestampMs < Math.min(s.endMs, currentSeason.startMs));
+  });
+  return { seasonsWithLogs, hasOlderUnmatchedLogs };
+}
+
 export function filterBattleLogsByRange(opts: {
   entries: WebBattleLogEntry[];
   rangeCode: BattleLogTimeframeCode;

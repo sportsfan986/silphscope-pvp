@@ -624,11 +624,15 @@ internal fun OverlayService.Companion.buildLocalSyncVaultPayload(
     val teams: List<SyncTeamPresetRecord> = combinedTeamMap.values.toList()
 
     val gblLogsRaw: List<SyncBattleLogRecord> = try {
-        gson.fromJson(prefs.getString(PREFS_KEY_BATTLE_LOGS, "[]"), logsType) ?: emptyList()
-    } catch (_: Exception) { emptyList() }
+        val raw = prefs.getString(PREFS_KEY_BATTLE_LOGS, "[]") ?: "[]"
+        val cleanRaw = OverlayService.stripHudThumbnailsFromRawJsonStatic(raw)
+        gson.fromJson(cleanRaw, logsType) ?: emptyList()
+    } catch (_: Throwable) { emptyList() }
     val show6LogsRaw: List<SyncBattleLogRecord> = try {
-        gson.fromJson(prefs.getString(PREFS_KEY_SHOW6_BATTLE_LOGS, "[]"), logsType) ?: emptyList()
-    } catch (_: Exception) { emptyList() }
+        val raw = prefs.getString(PREFS_KEY_SHOW6_BATTLE_LOGS, "[]") ?: "[]"
+        val cleanRaw = OverlayService.stripHudThumbnailsFromRawJsonStatic(raw)
+        gson.fromJson(cleanRaw, logsType) ?: emptyList()
+    } catch (_: Throwable) { emptyList() }
     val combinedLogsMap = LinkedHashMap<String, SyncBattleLogRecord>(gblLogsRaw.size + show6LogsRaw.size)
     for (l in gblLogsRaw) {
         if (l.id.isBlank()) continue
@@ -761,9 +765,11 @@ internal fun OverlayService.Companion.saveReconciledSyncVaultLocally(
         if (m == "show6") show6Logs.add(l.copy(combatMode = "show6")) else gblLogs.add(l.copy(combatMode = "gbl"))
     }
 
+    val compactedGblLogs: List<SyncBattleLogRecord> = OverlayService.compactSyncBattleLogsForStorageStatic(gblLogs)
+    val compactedShow6Logs: List<SyncBattleLogRecord> = OverlayService.compactSyncBattleLogsForStorageStatic(show6Logs)
     val editor = prefs.edit()
-        .putString(PREFS_KEY_BATTLE_LOGS, gson.toJson(gblLogs))
-        .putString(PREFS_KEY_SHOW6_BATTLE_LOGS, gson.toJson(show6Logs))
+        .putString(PREFS_KEY_BATTLE_LOGS, gson.toJson(compactedGblLogs))
+        .putString(PREFS_KEY_SHOW6_BATTLE_LOGS, gson.toJson(compactedShow6Logs))
         .putString(PREFS_KEY_DELETED_LOG_IDS, gson.toJson(payload.deletedLogIds))
         .putString(PREFS_KEY_SHOW6_DELETED_LOG_IDS, gson.toJson(payload.deletedLogIds))
         .putString(PREFS_KEY_DELETED_TEAM_IDS, gson.toJson(payload.deletedTeamIds.filter { !it.startsWith("show6-preset3-") }))
@@ -1430,9 +1436,11 @@ private fun applyCloudflareVaultDeltasLocally(
                     gblLogsOut.add(entry.copy(combatMode = "gbl"))
                 }
             }
+            val compactedGblOut: List<SyncBattleLogRecord> = OverlayService.compactSyncBattleLogsForStorageStatic(gblLogsOut)
+            val compactedShow6Out: List<SyncBattleLogRecord> = OverlayService.compactSyncBattleLogsForStorageStatic(show6LogsOut)
             prefs.edit()
-                .putString(PREFS_KEY_BATTLE_LOGS, gson.toJson(gblLogsOut))
-                .putString(PREFS_KEY_SHOW6_BATTLE_LOGS, gson.toJson(show6LogsOut))
+                .putString(PREFS_KEY_BATTLE_LOGS, gson.toJson(compactedGblOut))
+                .putString(PREFS_KEY_SHOW6_BATTLE_LOGS, gson.toJson(compactedShow6Out))
                 .apply()
         } else {
             finalLogsCount = logMap.size
@@ -2408,15 +2416,96 @@ internal fun OverlayService.Companion.getPendingAiTelemetryCountsFastStatic(
 internal fun OverlayService.Companion.loadPendingAiTelemetryLogsStatic(prefs: SharedPreferences, gson: Gson): List<AiTelemetryBattleRecordV510> {
     val raw = prefs.getString(PREFS_KEY_PENDING_AI_TELEMETRY_V510, null) ?: return emptyList()
     return try {
+        val cleanRaw = if (raw.contains("\"hudThumbnailWebpBase64\"")) {
+            OverlayService.stripHudThumbnailsFromRawJsonStatic(raw)
+        } else {
+            raw
+        }
         val type = object : TypeToken<List<AiTelemetryBattleRecordV510>>() {}.type
-        val parsed: List<AiTelemetryBattleRecordV510> = gson.fromJson(raw, type) ?: emptyList()
+        val parsed: List<AiTelemetryBattleRecordV510> = gson.fromJson(cleanRaw, type) ?: emptyList()
         val deduped = parsed.distinctBy { it.battleId }.sortedBy { it.timestampMs }
         cachedPendingAiRawRef = raw
         cachedPendingAiBattlesCount = deduped.size
         cachedPendingAiAnomaliesCount = deduped.sumOf { it.anomalies.size }
         deduped
-    } catch (_: Exception) {
+    } catch (_: Throwable) {
         emptyList()
+    }
+}
+
+internal fun OverlayService.Companion.updatePendingAiTelemetryCacheStatic(
+    jsonStr: String,
+    records: List<AiTelemetryBattleRecordV510>
+) {
+    cachedPendingAiRawRef = jsonStr
+    cachedPendingAiBattlesCount = records.size
+    cachedPendingAiAnomaliesCount = records.sumOf { it.anomalies.size }
+}
+
+internal fun OverlayService.Companion.serializeBoundedPendingAiTelemetryStatic(
+    gson: Gson,
+    logs: List<AiTelemetryBattleRecordV510>,
+    maxRecords: Int = 60,
+    maxChars: Int = 4_000_000
+): Pair<List<AiTelemetryBattleRecordV510>, String> {
+    val normalized: List<AiTelemetryBattleRecordV510> = logs
+        .distinctBy { it.battleId }
+        .sortedBy { it.timestampMs }
+        .takeLast(maxRecords)
+        .map { rec ->
+            val strippedEvents = OverlayService.stripHudThumbnailsFromTimelineEventsStatic(rec.timelineEvents)
+            if (strippedEvents === rec.timelineEvents) rec else rec.copy(timelineEvents = strippedEvents)
+        }
+    if (normalized.isEmpty()) {
+        return emptyList<AiTelemetryBattleRecordV510>() to "[]"
+    }
+    return try {
+        val keptRecordsDesc = mutableListOf<AiTelemetryBattleRecordV510>()
+        val keptJsonsDesc = mutableListOf<String>()
+        var totalChars = 2 // '[' + ']'
+        for (i in normalized.lastIndex downTo 0) {
+            val rec = normalized[i]
+            var itemJson = gson.toJson(rec)
+            var effectiveRec = rec
+            if (keptRecordsDesc.isEmpty() && itemJson.length + 2 > maxChars) {
+                val strippedAnoms = rec.anomalies.map { a ->
+                    if (a.screenshotWebpBase64 == null) a else a.copy(screenshotWebpBase64 = null)
+                }
+                effectiveRec = rec.copy(anomalies = strippedAnoms)
+                itemJson = gson.toJson(effectiveRec)
+            }
+            val addedChars = itemJson.length + (if (keptJsonsDesc.isEmpty()) 0 else 1)
+            if (totalChars + addedChars > maxChars) {
+                if (keptRecordsDesc.isEmpty()) {
+                    keptRecordsDesc.add(effectiveRec)
+                    keptJsonsDesc.add(itemJson)
+                }
+                break
+            }
+            keptRecordsDesc.add(effectiveRec)
+            keptJsonsDesc.add(itemJson)
+            totalChars += addedChars
+        }
+        val keptAsc = keptRecordsDesc.asReversed().toList()
+        val jsonStr = "[" + keptJsonsDesc.asReversed().joinToString(",") + "]"
+        keptAsc to jsonStr
+    } catch (_: OutOfMemoryError) {
+        try {
+            val minimal: List<AiTelemetryBattleRecordV510> = normalized.takeLast(10).map { rec ->
+                rec.copy(
+                    timelineEvents = OverlayService.stripHudThumbnailsFromTimelineEventsStatic(rec.timelineEvents),
+                    anomalies = rec.anomalies.map { a ->
+                        if (a.screenshotWebpBase64 == null) a else a.copy(screenshotWebpBase64 = null)
+                    }
+                )
+            }
+            val fallbackJson = gson.toJson(minimal)
+            minimal to fallbackJson
+        } catch (_: Throwable) {
+            emptyList<AiTelemetryBattleRecordV510>() to "[]"
+        }
+    } catch (_: Throwable) {
+        emptyList<AiTelemetryBattleRecordV510>() to "[]"
     }
 }
 
@@ -2425,11 +2514,8 @@ internal fun OverlayService.Companion.savePendingAiTelemetryLogsStatic(
     gson: Gson,
     logs: List<AiTelemetryBattleRecordV510>
 ) {
-    val capped = logs.distinctBy { it.battleId }.sortedBy { it.timestampMs }.takeLast(200)
-    val jsonStr = gson.toJson(capped)
-    cachedPendingAiRawRef = jsonStr
-    cachedPendingAiBattlesCount = capped.size
-    cachedPendingAiAnomaliesCount = capped.sumOf { it.anomalies.size }
+    val (kept, jsonStr) = serializeBoundedPendingAiTelemetryStatic(gson, logs)
+    updatePendingAiTelemetryCacheStatic(jsonStr, kept)
     prefs.edit().putString(PREFS_KEY_PENDING_AI_TELEMETRY_V510, jsonStr).apply()
 }
 
@@ -5012,7 +5098,7 @@ internal fun OverlayService.Companion.deleteBattleDvrRecordingStatic(
         val pIdx = pendingQueue.indexOfFirst { it.battleId == cleanId }
         if (pIdx >= 0) {
             pendingQueue[pIdx] = pendingQueue[pIdx].copy(dvrVideoPath = null, dvrDeepTracePath = null)
-            prefs.edit().putString(OverlayService.PREFS_KEY_PENDING_AI_TELEMETRY_V510, gson.toJson(pendingQueue)).apply()
+            savePendingAiTelemetryLogsStatic(prefs, gson, pendingQueue)
         }
     } catch (_: Exception) {}
 }
@@ -5201,9 +5287,7 @@ internal fun OverlayService.Companion.unflagDvrIssueReportBlocking(
             }
         }
         if (changed) {
-            prefs.edit()
-                .putString(OverlayService.PREFS_KEY_PENDING_AI_TELEMETRY_V510, gson.toJson(pendingQueue.takeLast(200)))
-                .apply()
+            savePendingAiTelemetryLogsStatic(prefs, gson, pendingQueue)
         }
     } catch (_: Exception) {}
 
@@ -5293,13 +5377,15 @@ internal fun OverlayService.Companion.uploadPendingAiTelemetryBatchBlocking(
 
         val currentProfileSig = computeDebounceSettingsProfileSignatureStatic(prefs)
         val allRecentChanges = loadSettingsChangeHistoryStatic(prefs, gson).takeLast(20)
-        val enrichedPending = pending.mapIndexed { idx, rec ->
+        val enrichedPending: List<AiTelemetryBattleRecordV510> = pending.mapIndexed { idx, rec ->
             val recordedVer = rec.appVersion.takeIf { it.isNotBlank() && it != "5.10" } ?: APP_VERSION
+            val strippedTimeline = OverlayService.stripHudThumbnailsFromTimelineEventsStatic(rec.timelineEvents)
             val baseRec = rec.copy(
                 uploaderHandle = safeUser,
                 deviceHash = devHash,
                 appVersion = recordedVer,
-                schemaVersion = recordedVer
+                schemaVersion = recordedVer,
+                timelineEvents = strippedTimeline
             )
             val withSig = if (baseRec.settingsProfileSignature.isBlank()) {
                 baseRec.copy(settingsProfileSignature = currentProfileSig)
@@ -5309,93 +5395,148 @@ internal fun OverlayService.Companion.uploadPendingAiTelemetryBatchBlocking(
             } else withSig
         }
 
-        val batchId = "batch_${nowMs}_${safeUser}_${devHash}"
-        val jsonlContent = enrichedPending.joinToString("\n") { gson.toJson(it) } + "\n"
-        val totalAnomalies = enrichedPending.sumOf { it.anomalyCount }
-        val highSevCount = enrichedPending.count { it.hasHighSeverityAnomaly }
-        val anomalySummary = if (totalAnomalies > 0) {
-            "$totalAnomalies anomalies ($highSevCount HIGH) across ${enrichedPending.size} battles"
-        } else ""
+        val maxChunkRecords = 25
+        val maxChunkJsonlChars = 8 * 1024 * 1024
+        val chunks = mutableListOf<Pair<List<AiTelemetryBattleRecordV510>, List<String>>>()
+        var currentChunkRecs = mutableListOf<AiTelemetryBattleRecordV510>()
+        var currentChunkLines = mutableListOf<String>()
+        var currentChunkChars = 0
 
-        val payloadJson = gson.toJson(
-            mapOf(
-                "batchId" to batchId,
-                "recordCount" to enrichedPending.size,
-                "appVersion" to APP_VERSION,
-                "versionCode" to APP_VERSION_CODE,
-                "deviceId" to devHash,
-                "anomalySummary" to anomalySummary,
-                "jsonl" to jsonlContent
-            )
-        )
+        for (rec in enrichedPending) {
+            var effectiveRec = rec
+            var line = gson.toJson(effectiveRec)
+            if (line.length > maxChunkJsonlChars) {
+                effectiveRec = effectiveRec.copy(
+                    anomalies = effectiveRec.anomalies.map { a ->
+                        if (a.screenshotWebpBase64 == null) a else a.copy(screenshotWebpBase64 = null)
+                    }
+                )
+                line = gson.toJson(effectiveRec)
+            }
+            val projectedChars = currentChunkChars + line.length + 1
+            if (currentChunkRecs.isNotEmpty() &&
+                (currentChunkRecs.size >= maxChunkRecords || projectedChars > maxChunkJsonlChars)
+            ) {
+                chunks.add(currentChunkRecs to currentChunkLines)
+                currentChunkRecs = mutableListOf()
+                currentChunkLines = mutableListOf()
+                currentChunkChars = 0
+            }
+            currentChunkRecs.add(effectiveRec)
+            currentChunkLines.add(line)
+            currentChunkChars += line.length + 1
+        }
+        if (currentChunkRecs.isNotEmpty()) {
+            chunks.add(currentChunkRecs to currentChunkLines)
+        }
 
         val httpClient = buildTelemetryHttpClientStatic(25L, 60L, 45L)
+        var totalUploadedThisRun = 0
+        var totalAnomaliesThisRun = 0
+        var settingsUploaded = false
+        var lastStatusMsg = ""
 
-        var uploadedOk = false
-        var httpCode = 0
-        var lastErr = ""
-        for (attempt in 1..3) {
-            val baseUrl = CLOUDFLARE_INGEST_BASE_URLS.getOrElse(attempt - 1) { CLOUDFLARE_TELEMETRY_WORKER_URL }
-            try {
-                val req = applyWorkerClientAuthHeaders(
-                    Request.Builder()
-                        .url("$baseUrl/v1/telemetry")
-                        .post(payloadJson.toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull())),
-                    prefs,
-                    safeUser,
-                    devHash
-                ).build()
-
-                httpClient.newCall(req).execute().use { resp ->
-                    httpCode = resp.code
-                    uploadedOk = resp.isSuccessful
-                    val respBodyStr = try { resp.body?.string().orEmpty() } catch (_: Exception) { "" }
-                    if (uploadedOk && respBodyStr.isNotBlank()) {
-                        applyRemoteDailyTuningConfigStatic(prefs, gson, respBodyStr)
-                    } else if (!uploadedOk && respBodyStr.isNotBlank()) {
-                        val parsedErr = try { JsonParser.parseString(respBodyStr).asJsonObject.get("error")?.asString.orEmpty() } catch (_: Exception) { "" }
-                        if (parsedErr.isNotBlank()) lastErr = parsedErr
-                    }
-                }
-                if (uploadedOk || (httpCode in 400..499 && httpCode != 404 && httpCode != 429)) {
-                    break
-                }
-            } catch (e: Exception) {
-                lastErr = e.localizedMessage ?: e.javaClass.simpleName
-            }
-            if (attempt < 3) {
-                try { Thread.sleep(1500L * attempt) } catch (_: Exception) {}
-            }
-        }
-
-        if (!uploadedOk) {
-            val detail = if (httpCode > 0) {
-                if (lastErr.isNotBlank()) "HTTP $httpCode: $lastErr" else "HTTP $httpCode"
+        for ((chunkIdx, chunkPair) in chunks.withIndex()) {
+            val chunkRecords = chunkPair.first
+            val chunkLines = chunkPair.second
+            val batchId = if (chunks.size == 1) {
+                "batch_${nowMs}_${safeUser}_${devHash}"
             } else {
-                lastErr.ifBlank { "Network error" }
+                "batch_${nowMs}_${chunkIdx + 1}_${safeUser}_${devHash}"
             }
-            return false to "Telemetry upload failed ($detail). Queued for automatic retry."
+            val jsonlContent = chunkLines.joinToString("\n") + "\n"
+            val totalAnomalies = chunkRecords.sumOf { it.anomalyCount }
+            val highSevCount = chunkRecords.count { it.hasHighSeverityAnomaly }
+            val anomalySummary = if (totalAnomalies > 0) {
+                "$totalAnomalies anomalies ($highSevCount HIGH) across ${chunkRecords.size} battles"
+            } else ""
+
+            val payloadJson = gson.toJson(
+                mapOf(
+                    "batchId" to batchId,
+                    "recordCount" to chunkRecords.size,
+                    "appVersion" to APP_VERSION,
+                    "versionCode" to APP_VERSION_CODE,
+                    "deviceId" to devHash,
+                    "anomalySummary" to anomalySummary,
+                    "jsonl" to jsonlContent
+                )
+            )
+
+            var uploadedOk = false
+            var httpCode = 0
+            var lastErr = ""
+            for (attempt in 1..3) {
+                val baseUrl = CLOUDFLARE_INGEST_BASE_URLS.getOrElse(attempt - 1) { CLOUDFLARE_TELEMETRY_WORKER_URL }
+                try {
+                    val req = applyWorkerClientAuthHeaders(
+                        Request.Builder()
+                            .url("$baseUrl/v1/telemetry")
+                            .post(payloadJson.toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull())),
+                        prefs,
+                        safeUser,
+                        devHash
+                    ).build()
+
+                    httpClient.newCall(req).execute().use { resp ->
+                        httpCode = resp.code
+                        uploadedOk = resp.isSuccessful
+                        val respBodyStr = try { resp.body?.string().orEmpty() } catch (_: Exception) { "" }
+                        if (uploadedOk && respBodyStr.isNotBlank()) {
+                            applyRemoteDailyTuningConfigStatic(prefs, gson, respBodyStr)
+                        } else if (!uploadedOk && respBodyStr.isNotBlank()) {
+                            val parsedErr = try { JsonParser.parseString(respBodyStr).asJsonObject.get("error")?.asString.orEmpty() } catch (_: Exception) { "" }
+                            if (parsedErr.isNotBlank()) lastErr = parsedErr
+                        }
+                    }
+                    if (uploadedOk || (httpCode in 400..499 && httpCode != 404 && httpCode != 429)) {
+                        break
+                    }
+                } catch (e: Exception) {
+                    lastErr = e.localizedMessage ?: e.javaClass.simpleName
+                }
+                if (attempt < 3) {
+                    try { Thread.sleep(1500L * attempt) } catch (_: Exception) {}
+                }
+            }
+
+            if (!uploadedOk) {
+                val detail = if (httpCode > 0) {
+                    if (lastErr.isNotBlank()) "HTTP $httpCode: $lastErr" else "HTTP $httpCode"
+                } else {
+                    lastErr.ifBlank { "Network error" }
+                }
+                if (totalUploadedThisRun > 0) {
+                    return false to "Uploaded $totalUploadedThisRun battles, then paused ($detail). Remaining queued for retry."
+                }
+                return false to "Telemetry upload failed ($detail). Queued for automatic retry."
+            }
+
+            if (!settingsUploaded) {
+                try {
+                    uploadSettingsChangeHistoryBlocking(prefs, gson)
+                } catch (_: Exception) {}
+                settingsUploaded = true
+            }
+
+            val uploadedIds = chunkRecords.map { it.battleId }.toSet()
+            val uploadedCount = chunkRecords.size
+            totalUploadedThisRun += uploadedCount
+            totalAnomaliesThisRun += totalAnomalies
+            val remaining = loadPendingAiTelemetryLogsStatic(prefs, gson).filter { it.battleId !in uploadedIds }
+            val totalUploadedSoFar = prefs.getInt(PREFS_KEY_TOTAL_AI_TELEMETRY_UPLOADED_COUNT, 0) + uploadedCount
+            lastStatusMsg = "Uploaded $totalUploadedThisRun battle${if (totalUploadedThisRun == 1) "" else "s"} ($totalAnomaliesThisRun anomal${if (totalAnomaliesThisRun == 1) "y" else "ies"}) as @$safeUser to Cloudflare" +
+                if (remaining.isNotEmpty()) " — ${remaining.size} still queued" else ""
+            savePendingAiTelemetryLogsStatic(prefs, gson, remaining)
+            prefs.edit()
+                .remove(PREFS_KEY_PENDING_SETTINGS_CHANGES_V513)
+                .putLong(PREFS_KEY_LAST_AI_TELEMETRY_UPLOAD_MS, nowMs)
+                .putInt(PREFS_KEY_TOTAL_AI_TELEMETRY_UPLOADED_COUNT, totalUploadedSoFar)
+                .putString(PREFS_KEY_LAST_AI_TELEMETRY_UPLOAD_STATUS, lastStatusMsg)
+                .apply()
         }
 
-        try {
-            uploadSettingsChangeHistoryBlocking(prefs, gson)
-        } catch (_: Exception) {}
-
-        val uploadedIds = enrichedPending.map { it.battleId }.toSet()
-        val uploadedCount = enrichedPending.size
-        val remaining = loadPendingAiTelemetryLogsStatic(prefs, gson).filter { it.battleId !in uploadedIds }
-        val totalUploadedSoFar = prefs.getInt(PREFS_KEY_TOTAL_AI_TELEMETRY_UPLOADED_COUNT, 0) + uploadedCount
-        val statusMsg = "Uploaded $uploadedCount battle${if (uploadedCount == 1) "" else "s"} ($totalAnomalies anomal${if (totalAnomalies == 1) "y" else "ies"}) as @$safeUser to Cloudflare" +
-            if (remaining.isNotEmpty()) " — ${remaining.size} still queued" else ""
-        prefs.edit()
-            .putString(PREFS_KEY_PENDING_AI_TELEMETRY_V510, gson.toJson(remaining))
-            .remove(PREFS_KEY_PENDING_SETTINGS_CHANGES_V513)
-            .putLong(PREFS_KEY_LAST_AI_TELEMETRY_UPLOAD_MS, nowMs)
-            .putInt(PREFS_KEY_TOTAL_AI_TELEMETRY_UPLOADED_COUNT, totalUploadedSoFar)
-            .putString(PREFS_KEY_LAST_AI_TELEMETRY_UPLOAD_STATUS, statusMsg)
-            .apply()
-
-        return true to statusMsg
+        return true to lastStatusMsg
     } catch (e: Exception) {
         return false to "Telemetry upload error: ${e.localizedMessage ?: "Network error"}"
     } finally {
