@@ -23,9 +23,21 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v10.33',
+    codename: 'Collapsed Anti-Meta Default & Previous Season(s) Picker',
+    badge: 'CURRENT',
+    date: 'Dec 2026',
+    summary: 'Defaults the Anti-Meta Team Builder to collapsed on Web and Android, defaults the Battles timeframe filter to Current Season, renames Previous Season to Previous Season(s) everywhere, and adds a secondary by-name season selector seeded with all 10 official GBL seasons.',
+    icon: '🗓️',
+    accentColor: '#38BDF8',
+    highlights: [
+      'Collapsed Anti-Meta Builder Default (App.tsx, MainActivity.kt, activity_main.xml): Opens the Teams page with the Anti-Meta Generator collapsed by default and adds a Hide ▲ collapse button inside the Web builder header.',
+      'Current Season Default & Previous Season(s) By-Name Selector (App.tsx, AppThemeAndModels.tsx, battleLogExport.ts, eloChartPngExport.ts, EloTiltDashboard.tsx, MainActivity.kt, OverlayService.kt, EloChartPngExporter.kt, activity_main.xml): Defaults Battles to Current Season, renames Previous Season to Previous Season(s) in filter & export pickers, and shows a secondary selector covering Max Out through Twilight Trails plus All Previous Seasons.'
+    ]
+  },
+  {
     version: 'v10.32',
     codename: 'Pre-Rank 20 Badge OCR, LAST SEASON Isolation & ELO Prompt Suppression',
-    badge: 'CURRENT',
     date: 'Dec 2026',
     summary: 'Enables pre-Rank 20 bare rank numeral OCR on the CURRENT SEASON shield badge with a 2x upscaled badge-crop fallback, isolates CURRENT SEASON scans from LAST SEASON ratings, and suppresses false ELO scan prompts until Rank 20 is unlocked.',
     icon: '🏅',

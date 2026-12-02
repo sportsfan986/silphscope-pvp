@@ -54,6 +54,7 @@ export interface EloTiltDashboardProps {
     | 'ALL';
   logFilterLeague?: string;
   currentSeasonName: string;
+  previousSeasonName?: string;
   currentSeason?: { id: string; name: string; startMs: number; endMs: number };
   rankRampAnchor?: GblRankRampAnchor | null;
   onUpdateRankRampAnchor?: (next: GblRankRampAnchor) => void;
@@ -129,6 +130,7 @@ export const EloTiltDashboard: React.FC<EloTiltDashboardProps> = ({
   logFilterTimeframe,
   logFilterLeague,
   currentSeasonName,
+  previousSeasonName,
   currentSeason,
   rankRampAnchor,
   onUpdateRankRampAnchor,
@@ -499,7 +501,8 @@ export const EloTiltDashboard: React.FC<EloTiltDashboardProps> = ({
   const exportScopeLabel = formatEloExportScopeLabel(
     logFilterTimeframe,
     currentSeasonName,
-    logFilterLeague
+    logFilterLeague,
+    previousSeasonName
   );
 
   const showTimedExportNotice = (ok: boolean, text: string) => {
@@ -518,9 +521,21 @@ export const EloTiltDashboard: React.FC<EloTiltDashboardProps> = ({
         report,
         rankRampStatus,
         exportScopeLabel,
-        currentSeasonName || 'GBL Season'
+        logFilterTimeframe === 'PREVIOUS_SEASON'
+          ? previousSeasonName || 'Previous Seasons'
+          : currentSeasonName || 'GBL Season'
       ),
-    [filteredLogs, allModeLogs, presets, report, rankRampStatus, exportScopeLabel, currentSeasonName]
+    [
+      filteredLogs,
+      allModeLogs,
+      presets,
+      report,
+      rankRampStatus,
+      exportScopeLabel,
+      logFilterTimeframe,
+      previousSeasonName,
+      currentSeasonName
+    ]
   );
 
   useEffect(() => {

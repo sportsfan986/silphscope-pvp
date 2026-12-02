@@ -195,6 +195,7 @@ export function filterBattleLogsByRange(opts: {
   webMembershipTier: string;
   currentSeason: GblSeasonInfo;
   prevSeason?: GblSeasonInfo;
+  prevSeasonAll?: boolean;
   nowMs?: number;
 }): WebBattleLogEntry[] {
   const {
@@ -208,6 +209,7 @@ export function filterBattleLogsByRange(opts: {
     webMembershipTier,
     currentSeason,
     prevSeason = DEFAULT_SEASONS_FALLBACK[1],
+    prevSeasonAll = false,
     nowMs = Date.now()
   } = opts;
   const startOfToday = new Date(nowMs);
@@ -247,7 +249,9 @@ export function filterBattleLogsByRange(opts: {
         : rangeCode === 'CURRENT_SEASON'
         ? e.timestampMs >= currentSeason.startMs && e.timestampMs < currentSeason.endMs
         : rangeCode === 'PREVIOUS_SEASON'
-        ? e.timestampMs >= prevSeason.startMs && e.timestampMs < currentSeason.startMs
+        ? prevSeasonAll
+          ? e.timestampMs < currentSeason.startMs
+          : e.timestampMs >= prevSeason.startMs && e.timestampMs < Math.min(prevSeason.endMs, currentSeason.startMs)
         : true;
     return leagueOk && teamOk && timeOk;
   });
@@ -312,6 +316,7 @@ export function buildPlainTextBattleSummary(opts: {
   logFilterLeague: string;
   currentSeason?: GblSeasonInfo;
   prevSeason?: GblSeasonInfo;
+  prevSeasonAll?: boolean;
 }): string {
   const {
     entries,
@@ -320,7 +325,8 @@ export function buildPlainTextBattleSummary(opts: {
     logFilterTeamId,
     logFilterLeague,
     currentSeason = DEFAULT_SEASONS_FALLBACK[0],
-    prevSeason = DEFAULT_SEASONS_FALLBACK[1]
+    prevSeason = DEFAULT_SEASONS_FALLBACK[1],
+    prevSeasonAll = false
   } = opts;
   const list = [...entries].sort((a, b) => b.timestampMs - a.timestampMs);
   const w = list.filter((e) => e.result === 'WIN').length;
@@ -346,7 +352,9 @@ export function buildPlainTextBattleSummary(opts: {
       : rangeCode === 'CURRENT_SEASON'
       ? `Current Season (${currentSeason.name})`
       : rangeCode === 'PREVIOUS_SEASON'
-      ? `Previous Season (${prevSeason.name})`
+      ? prevSeasonAll
+        ? 'Previous Seasons (All Prior)'
+        : `Previous Season (${prevSeason.name})`
       : 'All Time';
   const teamName =
     logFilterTeamId === 'ALL TEAMS'

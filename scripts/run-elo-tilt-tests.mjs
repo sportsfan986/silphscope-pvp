@@ -17,6 +17,8 @@ const outEloBundle = path.join(repoRoot, ".tmp_elo_tilt_bundle.cjs");
 const outQualityBundle = path.join(repoRoot, ".tmp_battle_quality_bundle.cjs");
 const outPngExportBundle = path.join(repoRoot, ".tmp_elo_png_export_bundle.cjs");
 const outRankRampBundle = path.join(repoRoot, ".tmp_gbl_rank_ramp_bundle.cjs");
+const outBattleLogExportBundle = path.join(repoRoot, ".tmp_battle_log_export_bundle.cjs");
+const outThemeModelsBundle = path.join(repoRoot, ".tmp_app_theme_models_bundle.cjs");
 
 await rolldownBuild({
   input: path.join(repoRoot, "src", "data", "eloTiltAnalytics.ts"),
@@ -41,6 +43,18 @@ await rolldownBuild({
   platform: "node",
   logLevel: "silent",
   output: { file: outRankRampBundle, format: "cjs" }
+});
+await rolldownBuild({
+  input: path.join(repoRoot, "src", "data", "battleLogExport.ts"),
+  platform: "node",
+  logLevel: "silent",
+  output: { file: outBattleLogExportBundle, format: "cjs" }
+});
+await rolldownBuild({
+  input: path.join(repoRoot, "src", "components", "AppThemeAndModels.tsx"),
+  platform: "node",
+  logLevel: "silent",
+  output: { file: outThemeModelsBundle, format: "cjs" }
 });
 
 function makeLog({
@@ -502,7 +516,64 @@ try {
   assert.ok(dashSrc.includes('data-export-strip="true"'), "EloTiltDashboard selection crosshair must carry data-export-strip=true");
   assert.ok(canvasUtilsSrc.includes('[data-export-strip="true"]'), "canvasExportUtils serializeSvgToImage must strip [data-export-strip=true]");
 
-  console.log("✅ ALL 12 ELO, TILT, PNG EXPORT, SET GRADE TREND & RANK 1-20 RAMP TS TESTS PASSED!");
+  // 13. Named Previous Season(s) Normalization, Range Isolation & Scope Label
+  const pngExport = require(outPngExportBundle);
+  const battleExport = require(outBattleLogExportBundle);
+  const themeModels = require(outThemeModelsBundle);
+  assert.equal(
+    pngExport.formatEloExportScopeLabel("PREVIOUS_SEASON", "Daydream Destinations", "ALL LEAGUES", "Twilight Trails"),
+    "Twilight Trails"
+  );
+  const normalizedSeasons = themeModels.normalizeGblSeasonsList([
+    {
+      eventID: "season-23-prev",
+      name: "Previous GBL Season",
+      startMs: Date.UTC(2026, 5, 1, 20, 0, 0, 0),
+      endMs: Date.UTC(2026, 8, 8, 20, 0, 0, 0)
+    }
+  ]);
+  const foreverForward = normalizedSeasons.find((s) => s.eventID === "season-23-forever-forward" || s.name === "Forever Forward");
+  assert.ok(foreverForward && foreverForward.name === "Forever Forward", "Legacy Previous GBL Season must upgrade to Forever Forward");
+  const twilight = normalizedSeasons.find((s) => s.eventID === "season-24-twilight-trails");
+  const daydream = normalizedSeasons.find((s) => s.eventID === "season-25-daydream-destinations");
+  assert.ok(twilight && daydream);
+  const seasonLogs = [
+    makeLog({ id: "ff-1", ts: foreverForward.startMs + 86_400_000 }),
+    makeLog({ id: "tt-1", ts: twilight.startMs + 86_400_000 }),
+    makeLog({ id: "dd-1", ts: daydream.startMs + 3_600_000 })
+  ];
+  const ffOnly = battleExport.filterBattleLogsByRange({
+    entries: seasonLogs,
+    rangeCode: "PREVIOUS_SEASON",
+    presets: [],
+    logFilterTeamId: "ALL TEAMS",
+    logFilterLeague: "ALL LEAGUES",
+    logFilterCpTier: "ALL",
+    appCombatMode: "gbl",
+    webMembershipTier: "vip",
+    currentSeason: daydream,
+    prevSeason: foreverForward,
+    prevSeasonAll: false,
+    nowMs: daydream.startMs + 10_000_000
+  });
+  assert.deepEqual(ffOnly.map((l) => l.id), ["ff-1"]);
+  const allPrev = battleExport.filterBattleLogsByRange({
+    entries: seasonLogs,
+    rangeCode: "PREVIOUS_SEASON",
+    presets: [],
+    logFilterTeamId: "ALL TEAMS",
+    logFilterLeague: "ALL LEAGUES",
+    logFilterCpTier: "ALL",
+    appCombatMode: "gbl",
+    webMembershipTier: "vip",
+    currentSeason: daydream,
+    prevSeason: twilight,
+    prevSeasonAll: true,
+    nowMs: daydream.startMs + 10_000_000
+  });
+  assert.deepEqual(allPrev.map((l) => l.id), ["ff-1", "tt-1"]);
+
+  console.log("✅ ALL 13 ELO, TILT, PNG EXPORT, SEASON FILTER, SET GRADE TREND & RANK 1-20 RAMP TS TESTS PASSED!");
 } finally {
   try {
     fs.unlinkSync(outEloBundle);
@@ -515,5 +586,11 @@ try {
   } catch {}
   try {
     fs.unlinkSync(outRankRampBundle);
+  } catch {}
+  try {
+    fs.unlinkSync(outBattleLogExportBundle);
+  } catch {}
+  try {
+    fs.unlinkSync(outThemeModelsBundle);
   } catch {}
 }

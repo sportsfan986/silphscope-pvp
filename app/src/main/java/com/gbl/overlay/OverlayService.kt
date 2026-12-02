@@ -93,8 +93,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "10.32"
-        const val APP_VERSION_CODE = 2032
+        const val APP_VERSION = "10.33"
+        const val APP_VERSION_CODE = 2033
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -1289,12 +1289,27 @@ class OverlayService : LifecycleService() {
         internal fun normalizeGblSeasonWindowsStatic(seasons: List<GblSeasonInfo>): List<GblSeasonInfo> {
             if (seasons.isEmpty()) return emptyList()
             val canonicalById: Map<String, Pair<Long, Long>> = mapOf(
-                "season-23-summer-2026" to (1780344000000L to 1788897600000L),
+                "season-16-max-out" to (1725393600000L to 1733259600000L),
+                "season-21-max-out" to (1725393600000L to 1733259600000L),
+                "season-17-dual-destiny" to (1733259600000L to 1741122000000L),
+                "season-22-dual-destiny" to (1733259600000L to 1741122000000L),
+                "season-18-might-and-mastery" to (1741122000000L to 1748980800000L),
+                "season-19-delightful-days" to (1748980800000L to 1756843200000L),
+                "season-20-tales-of-transformation" to (1756843200000L to 1764709200000L),
+                "season-21-precious-paths" to (1764709200000L to 1772571600000L),
+                "season-22-memories-in-motion" to (1772571600000L to 1780430400000L),
+                "season-23-forever-forward" to (1780430400000L to 1788897600000L),
+                "season-23-summer-2026" to (1780430400000L to 1788897600000L),
                 "season-24-twilight-trails" to (1788897600000L to 1796158800000L),
                 "season-25-daydream-destinations" to (1796158800000L to 1804021200000L)
             )
+            val canonicalNamesById: Map<String, String> = mapOf(
+                "season-23-summer-2026" to "Forever Forward",
+                "season-23-forever-forward" to "Forever Forward"
+            )
             val normalized = seasons.map { s ->
-                val canon = canonicalById[s.id.lowercase(java.util.Locale.US)]
+                val lowerId = s.id.lowercase(java.util.Locale.US)
+                val canon = canonicalById[lowerId]
                 var st = shiftStaleLocalTenAmToGblPacificStatic(s.startMs)
                 var en = shiftStaleLocalTenAmToGblPacificStatic(s.endMs)
                 if (canon != null) {
@@ -1302,7 +1317,16 @@ class OverlayService : LifecycleService() {
                     if (kotlin.math.abs(en - canon.second) <= 36L * 3600_000L) en = canon.second
                 }
                 if (en <= st) en = st + 90L * 86_400_000L
-                s.copy(startMs = st, endMs = en)
+                val cleanName = if (
+                    s.name.equals("Previous GBL Season", ignoreCase = true) ||
+                    s.name.equals("Previous Season", ignoreCase = true) ||
+                    s.name.isBlank()
+                ) {
+                    canonicalNamesById[lowerId] ?: s.name
+                } else {
+                    s.name
+                }
+                s.copy(name = cleanName, startMs = st, endMs = en)
             }.sortedBy { it.startMs }.toMutableList()
 
             for (i in 0 until normalized.size - 1) {
@@ -1342,7 +1366,7 @@ class OverlayService : LifecycleService() {
                 } catch (_: Exception) {}
             }
             if (loaded.isEmpty()) {
-                loaded.add(GblSeasonInfo("season-23-summer-2026", "Previous GBL Season", 1780344000000L, 1788897600000L))
+                loaded.add(GblSeasonInfo("season-23-forever-forward", "Forever Forward", 1780430400000L, 1788897600000L))
                 loaded.add(GblSeasonInfo("season-24-twilight-trails", "Twilight Trails", 1788897600000L, 1796158800000L))
                 loaded.add(GblSeasonInfo("season-25-daydream-destinations", "Daydream Destinations", 1796158800000L, 1804021200000L))
             }

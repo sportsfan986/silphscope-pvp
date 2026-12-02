@@ -1455,7 +1455,7 @@ export default function App() {
     return loadPersistedAntiMetaRunWeb(mode);
   }, []);
   const hasLoadedPersistedAntiMetaRef = useRef<boolean>(Boolean(initialPersistedAntiMetaRun?.results?.length));
-  const [showAntiMetaBuilder, setShowAntiMetaBuilder] = useState<boolean>(true);
+  const [showAntiMetaBuilder, setShowAntiMetaBuilder] = useState<boolean>(false);
   const [antiMetaLeague, setAntiMetaLeague] = useState<LeagueType>(
     () => initialPersistedAntiMetaRun?.selectedLeagues?.[0] || 'GREAT LEAGUE'
   );
@@ -2330,7 +2330,10 @@ export default function App() {
   const [logFilterCpTier, setLogFilterCpTier] = useState<'ALL' | 'GREAT' | 'ULTRA' | 'MASTER'>('ALL');
   const [logFilterLeague, setLogFilterLeague] = useState<string>('ALL LEAGUES');
   const [logFilterTeamId, setLogFilterTeamId] = useState<string>('ALL TEAMS');
-  const [logFilterTimeframe, setLogFilterTimeframe] = useState<'DAY' | 'YESTERDAY' | 'WEEK' | 'CURRENT_MONTH' | 'LAST_30_DAYS' | 'CURRENT_SEASON' | 'PREVIOUS_SEASON' | 'ALL'>('ALL');
+  const [logFilterTimeframe, setLogFilterTimeframe] = useState<'DAY' | 'YESTERDAY' | 'WEEK' | 'CURRENT_MONTH' | 'LAST_30_DAYS' | 'CURRENT_SEASON' | 'PREVIOUS_SEASON' | 'ALL'>('CURRENT_SEASON');
+  const [logFilterPrevSeasonId, setLogFilterPrevSeasonId] = useState<string>('');
+  const [exportPrevSeasonExpanded, setExportPrevSeasonExpanded] = useState<boolean>(false);
+  const [exportPrevSeasonId, setExportPrevSeasonId] = useState<string>('');
   const [battleLogSubTab, setBattleLogSubTab] = useState<'logs' | 'elo_tilt'>('logs');
   const [exportPromptAction, setExportPromptAction] = useState<'COPY' | 'SHARE' | null>(null);
   const [editingLogEntry, setEditingLogEntry] = useState<WebBattleLogEntry | null>(null);
@@ -8595,7 +8598,8 @@ export default function App() {
                   onClick={() => {
                     const nextOpen = !showAntiMetaBuilder;
                     setShowAntiMetaBuilder(nextOpen);
-                    if (nextOpen && !antiMetaResult) {
+                    if (nextOpen && !antiMetaResult && !isGeneratingAntiMeta) {
+                      hasLoadedPersistedAntiMetaRef.current = true;
                       handleGenerateAntiMetaTeams();
                     }
                   }}
@@ -8784,6 +8788,14 @@ export default function App() {
                             </span>
                           </>
                         )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowAntiMetaBuilder(false)}
+                        className="py-2 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 font-bold text-xs transition cursor-pointer"
+                        title="Collapse Anti-Meta Builder"
+                      >
+                        Hide ▲
                       </button>
                     </div>
                   </div>
@@ -11621,17 +11633,42 @@ export default function App() {
           const nowMs = Date.now();
           const currentSeason =
             seasonsList.find((s) => nowMs >= s.startMs && nowMs < s.endMs) || seasonsList[0] || DEFAULT_SEASONS_FALLBACK[0];
-          const currIdx = seasonsList.indexOf(currentSeason);
-          const prevSeason =
-            currIdx >= 0 && currIdx + 1 < seasonsList.length
-              ? seasonsList[currIdx + 1]
-              : DEFAULT_SEASONS_FALLBACK[1];
+          const previousSeasons = [...seasonsList]
+            .filter((s) => s.startMs < currentSeason.startMs)
+            .sort((a, b) => b.startMs - a.startMs);
+          const fallbackPrevSeason = previousSeasons[0] || DEFAULT_SEASONS_FALLBACK[1];
+          const effectivePrevSeasonId =
+            logFilterPrevSeasonId === 'ALL_PREVIOUS'
+              ? 'ALL_PREVIOUS'
+              : previousSeasons.some((s) => s.eventID === logFilterPrevSeasonId)
+              ? logFilterPrevSeasonId
+              : fallbackPrevSeason.eventID;
+          const resolvePrevSeasonArg = (overrideId?: string) => {
+            const targetId = overrideId || effectivePrevSeasonId;
+            if (targetId === 'ALL_PREVIOUS') {
+              return {
+                prevSeason: fallbackPrevSeason,
+                prevSeasonAll: true,
+                label: 'Previous Seasons'
+              };
+            }
+            const found =
+              previousSeasons.find((s) => s.eventID === targetId) || fallbackPrevSeason;
+            return {
+              prevSeason: found,
+              prevSeasonAll: false,
+              label: found.name
+            };
+          };
+          const selectedPrevInfo = resolvePrevSeasonArg();
 
           const filterByRange = (
             entries: WebBattleLogEntry[],
-            rangeCode: BattleLogTimeframeCode
-          ) =>
-            filterBattleLogsByRange({
+            rangeCode: BattleLogTimeframeCode,
+            prevSeasonOverrideId?: string
+          ) => {
+            const prevArg = resolvePrevSeasonArg(prevSeasonOverrideId);
+            return filterBattleLogsByRange({
               entries,
               rangeCode,
               presets,
@@ -11641,9 +11678,11 @@ export default function App() {
               appCombatMode,
               webMembershipTier,
               currentSeason,
-              prevSeason,
+              prevSeason: prevArg.prevSeason,
+              prevSeasonAll: prevArg.prevSeasonAll,
               nowMs
             });
+          };
 
           const filteredLogs = filterByRange(battleLogs, logFilterTimeframe);
           const wins = filteredLogs.filter((e) => e.result === 'WIN').length;
@@ -11745,16 +11784,22 @@ export default function App() {
               presets,
               logFilterTeamId
             });
-          const buildPlainTextSummary = (rangeCode: BattleLogTimeframeCode) =>
-            buildPlainTextBattleSummary({
-              entries: filterByRange(battleLogs, rangeCode),
+          const buildPlainTextSummary = (
+            rangeCode: BattleLogTimeframeCode,
+            prevSeasonOverrideId?: string
+          ) => {
+            const prevArg = resolvePrevSeasonArg(prevSeasonOverrideId);
+            return buildPlainTextBattleSummary({
+              entries: filterByRange(battleLogs, rangeCode, prevSeasonOverrideId),
               rangeCode,
               presets,
               logFilterTeamId,
               logFilterLeague,
               currentSeason,
-              prevSeason
+              prevSeason: prevArg.prevSeason,
+              prevSeasonAll: prevArg.prevSeasonAll
             });
+          };
 
           return (
             <div className="max-w-5xl mx-auto space-y-5">
@@ -12007,9 +12052,32 @@ export default function App() {
                       <option value="CURRENT_MONTH">This Month</option>
                       <option value="LAST_30_DAYS">Last 30 Days</option>
                       <option value="CURRENT_SEASON">Current Season ({currentSeason.name})</option>
-                      <option value="PREVIOUS_SEASON">Previous Season ({prevSeason.name})</option>
+                      <option value="PREVIOUS_SEASON">Previous Season(s)</option>
                       <option value="ALL">All Time</option>
                     </select>
+                    {logFilterTimeframe === 'PREVIOUS_SEASON' && (
+                      <div className="mt-2">
+                        <label className="block text-[10px] font-bold uppercase text-amber-300 mb-1">
+                          Select Previous Season
+                        </label>
+                        <select
+                          value={effectivePrevSeasonId}
+                          onChange={(e) => setLogFilterPrevSeasonId(e.target.value)}
+                          className="w-full bg-slate-950 border border-amber-500/40 rounded-xl px-3 py-2 text-xs text-white font-semibold"
+                        >
+                          {previousSeasons.map((s) => {
+                            const fmt = (ms: number) =>
+                              new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: '2-digit' });
+                            return (
+                              <option key={s.eventID} value={s.eventID}>
+                                {s.name} ({fmt(s.startMs)} – {fmt(s.endMs)})
+                              </option>
+                            );
+                          })}
+                          <option value="ALL_PREVIOUS">All Previous Seasons</option>
+                        </select>
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -12058,6 +12126,8 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => {
+                        setExportPrevSeasonExpanded(false);
+                        setExportPrevSeasonId(effectivePrevSeasonId);
                         setExportPromptAction('SHARE');
                       }}
                       className="px-3 py-1.5 rounded-xl bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-400/50 text-emerald-200 text-xs font-bold transition"
@@ -12579,6 +12649,7 @@ export default function App() {
                     logFilterTimeframe={logFilterTimeframe}
                     logFilterLeague={logFilterLeague}
                     currentSeasonName={currentSeason.name}
+                    previousSeasonName={selectedPrevInfo.label}
                     currentSeason={{
                       id: currentSeason.eventID || 'season-curr',
                       name: currentSeason.name,
@@ -13699,15 +13770,45 @@ export default function App() {
               )}
 
               {/* Timeframe Summary Export Prompt Modal */}
-              {exportPromptAction && (
+              {exportPromptAction && (() => {
+                const activeExportPrevId =
+                  exportPrevSeasonId === 'ALL_PREVIOUS' ||
+                  previousSeasons.some((s) => s.eventID === exportPrevSeasonId)
+                    ? exportPrevSeasonId
+                    : effectivePrevSeasonId;
+                const activeExportPrevInfo = resolvePrevSeasonArg(activeExportPrevId);
+                const activeExportPrevCount = filterByRange(
+                  battleLogs,
+                  'PREVIOUS_SEASON',
+                  activeExportPrevId
+                ).length;
+                const runExportFor = async (
+                  code: BattleLogTimeframeCode,
+                  prevOverrideId?: string
+                ) => {
+                  const text = buildPlainTextSummary(code, prevOverrideId);
+                  navigator.clipboard.writeText(text);
+                  if (exportPromptAction === 'SHARE' && navigator.share) {
+                    try {
+                      await navigator.share({ title: 'SilphScope PvP Battle Log', text });
+                    } catch {}
+                  }
+                  setExportPrevSeasonExpanded(false);
+                  setExportPromptAction(null);
+                };
+
+                return (
                 <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-                  <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-5 shadow-2xl space-y-3">
+                  <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-5 shadow-2xl space-y-3">
                     <div className="flex items-center justify-between border-b border-slate-800 pb-2">
                       <h3 className="font-bold text-sm text-white">
                         {exportPromptAction === 'COPY' ? '📋 Copy Battle Log Summary' : '📤 Share Battle Log Summary'}
                       </h3>
                       <button
-                        onClick={() => setExportPromptAction(null)}
+                        onClick={() => {
+                          setExportPrevSeasonExpanded(false);
+                          setExportPromptAction(null);
+                        }}
                         className="text-slate-400 hover:text-white font-bold"
                       >
                         ✕
@@ -13715,7 +13816,9 @@ export default function App() {
                     </div>
 
                     <div className="p-2.5 rounded-lg bg-slate-950 border border-slate-800 font-mono text-[10.5px] text-slate-300 whitespace-pre-wrap max-h-36 overflow-y-auto">
-                      {buildPlainTextSummary(logFilterTimeframe)}
+                      {exportPrevSeasonExpanded
+                        ? buildPlainTextSummary('PREVIOUS_SEASON', activeExportPrevId)
+                        : buildPlainTextSummary(logFilterTimeframe)}
                     </div>
 
                     <p className="text-xs text-slate-300">
@@ -13730,35 +13833,71 @@ export default function App() {
                           { code: 'CURRENT_MONTH', label: 'This Month' },
                           { code: 'LAST_30_DAYS', label: 'Last 30 Days' },
                           { code: 'CURRENT_SEASON', label: `Current Season (${currentSeason.name})` },
-                          { code: 'PREVIOUS_SEASON', label: `Previous Season (${prevSeason.name})` },
+                          { code: 'PREVIOUS_SEASON', label: 'Previous Season(s)' },
                           { code: 'ALL', label: 'All Time' }
                         ] as const
                       ).map((opt) => (
-                        <button
-                          key={opt.code}
-                          type="button"
-                          onClick={async () => {
-                            const text = buildPlainTextSummary(opt.code);
-                            navigator.clipboard.writeText(text);
-                            if (exportPromptAction === 'SHARE' && navigator.share) {
-                              try {
-                                await navigator.share({ title: 'SilphScope PvP Battle Log', text });
-                              } catch {}
-                            }
-                            setExportPromptAction(null);
-                          }}
-                          className="w-full py-2.5 px-3 rounded-xl bg-slate-950 hover:bg-sky-500/20 border border-slate-800 hover:border-sky-400 text-left text-xs font-bold text-white flex items-center justify-between transition"
-                        >
-                          <span>{opt.label}</span>
-                          <span className="text-[10px] font-mono text-sky-400">
-                            {filterByRange(battleLogs, opt.code).length} battles →
-                          </span>
-                        </button>
+                        <div key={opt.code} className="space-y-1.5">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (opt.code === 'PREVIOUS_SEASON') {
+                                setExportPrevSeasonExpanded((prev) => !prev);
+                                return;
+                              }
+                              await runExportFor(opt.code);
+                            }}
+                            className={`w-full py-2.5 px-3 rounded-xl bg-slate-950 hover:bg-sky-500/20 border text-left text-xs font-bold text-white flex items-center justify-between transition ${
+                              opt.code === 'PREVIOUS_SEASON' && exportPrevSeasonExpanded
+                                ? 'border-amber-400/70 bg-amber-500/10'
+                                : 'border-slate-800 hover:border-sky-400'
+                            }`}
+                          >
+                            <span>{opt.label}</span>
+                            <span className="text-[10px] font-mono text-sky-400">
+                              {opt.code === 'PREVIOUS_SEASON'
+                                ? `${exportPrevSeasonExpanded ? 'Pick season ▲' : 'Pick season ▼'}`
+                                : `${filterByRange(battleLogs, opt.code).length} battles →`}
+                            </span>
+                          </button>
+                          {opt.code === 'PREVIOUS_SEASON' && exportPrevSeasonExpanded && (
+                            <div className="p-2.5 rounded-xl bg-slate-950/90 border border-amber-500/30 space-y-2">
+                              <label className="block text-[10px] font-bold uppercase text-amber-300">
+                                Select Previous Season
+                              </label>
+                              <select
+                                value={activeExportPrevId}
+                                onChange={(e) => setExportPrevSeasonId(e.target.value)}
+                                className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white font-semibold"
+                              >
+                                {previousSeasons.map((s) => {
+                                  const cnt = filterByRange(battleLogs, 'PREVIOUS_SEASON', s.eventID).length;
+                                  return (
+                                    <option key={s.eventID} value={s.eventID}>
+                                      {s.name} ({cnt} battles)
+                                    </option>
+                                  );
+                                })}
+                                <option value="ALL_PREVIOUS">
+                                  All Previous Seasons ({filterByRange(battleLogs, 'PREVIOUS_SEASON', 'ALL_PREVIOUS').length} battles)
+                                </option>
+                              </select>
+                              <button
+                                type="button"
+                                onClick={() => runExportFor('PREVIOUS_SEASON', activeExportPrevId)}
+                                className="w-full py-2 px-3 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold transition"
+                              >
+                                {exportPromptAction === 'COPY' ? '📋 Copy' : '📤 Share'} {activeExportPrevInfo.label} ({activeExportPrevCount} battles) →
+                              </button>
+                            </div>
+                          )}
+                        </div>
                       ))}
                     </div>
                   </div>
                 </div>
-              )}
+                );
+              })()}
 
               {/* Edit / Manual Log Battle Modal */}
               {editingLogEntry && (
@@ -16741,7 +16880,7 @@ export default function App() {
           color: activeTheme.textSecondaryHex
         }}
       >
-        SilphScope PvP v10.32 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
+        SilphScope PvP v10.33 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
       </footer>
         </>
       )}

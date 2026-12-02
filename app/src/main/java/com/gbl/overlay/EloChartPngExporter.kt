@@ -54,7 +54,8 @@ object EloChartPngExporter {
     fun formatScopeLabel(
         timeframeFilter: String,
         currentSeasonName: String,
-        leagueFilter: String
+        leagueFilter: String,
+        previousSeasonName: String = ""
     ): String {
         val tf = timeframeFilter.trim().uppercase(Locale.US)
         val baseLabel = when (tf) {
@@ -64,7 +65,7 @@ object EloChartPngExporter {
             "CURRENT_MONTH" -> "This Month"
             "LAST_30_DAYS" -> "Last 30 Days"
             "CURRENT_SEASON" -> currentSeasonName.ifBlank { "Current Season" }.trim()
-            "PREVIOUS_SEASON" -> "Previous Season"
+            "PREVIOUS_SEASON" -> previousSeasonName.ifBlank { "Previous Seasons" }.trim()
             else -> "All-Time"
         }
         val rawLg = leagueFilter.trim()

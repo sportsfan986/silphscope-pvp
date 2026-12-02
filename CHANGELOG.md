@@ -2,6 +2,13 @@
 
 ---
 
+## v10.33 (2026-12-01) — Collapsed Anti-Meta Default & Previous Season(s) Picker
+
+- **Collapsed Anti-Meta Generator Default (`App.tsx`, `MainActivity.kt`, `activity_main.xml`)**: Defaults the Anti-Meta Team Builder panel to collapsed (`false` / `Open ▼` / `visibility="gone"`) on both Web and Android so Saved Team Presets stay front-and-center on load, with a `Hide ▲` button in the Web panel header and synced startup toggle state on Android.
+- **Battles `Current Season` Default & `Previous Season(s)` By-Name Picker (`App.tsx`, `AppThemeAndModels.tsx`, `battleLogExport.ts`, `eloChartPngExport.ts`, `EloTiltDashboard.tsx`, `MainActivity.kt`, `OverlayService.kt`, `EloChartPngExporter.kt`, `activity_main.xml`)**: Defaults the Battles page timeframe filter to `Current Season`, renames `Previous Season` to `Previous Season(s)` across filter dropdowns and Share/Copy Summary modals/dialogs, reveals a secondary season-by-name selector (seeded with all 10 official named GBL seasons from `Max Out` through `Daydream Destinations` plus `All Previous Seasons`) when `Previous Season(s)` is chosen, and passes the selected season name through Battle Log exports, PNG chart scopes, and GBL Wrapped cards.
+
+---
+
 ## v10.32 (2026-12-01) — Pre-Rank 20 Badge OCR, LAST SEASON Isolation & ELO Prompt Suppression
 
 - **Pre-Rank 20 Shield Badge OCR & Focused 2× Fallback (`GblRankRampEngine.kt`, `OverlayService.kt`, `OverlayFixesUnitTest.kt`)**: Scans bare `1–20` rank numerals directly from Pokémon GO's `CURRENT SEASON` left shield badge (without requiring the literal word `"RANK"`), adds an automatic `2×` upscaled badge-crop ML Kit OCR fallback when full-screen OCR misses stylized badge numerals, accelerates 2-frame rank confirmation (`pendingIdleLobbyRank`), and confirms/verifies pre-Rank 20 Guided Scans cleanly with haptic + banner feedback (`✅ Rank X Verified (< R20 — No ELO yet)` / `🏅 Synced Rank X`).

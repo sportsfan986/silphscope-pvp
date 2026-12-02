@@ -26,7 +26,7 @@ database_name = "silphscope-sync-db"
 database_id = "6588eb30-92b3-41d8-bc42-107b7ccfa305"
 
 [vars]
-WORKER_VERSION = "10.32.0"
+WORKER_VERSION = "10.33.0"
 PINNED_RELEASE_TAG = ""
 WEB_ORIGIN = "https://silphscope-pvp.pages.dev"
 TELEGRAM_NOTIFY_TELEMETRY_BATCHES = "false"

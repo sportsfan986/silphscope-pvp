@@ -45,7 +45,8 @@ export interface EloChartPngExportOptions {
 export function formatEloExportScopeLabel(
   timeframe: string,
   currentSeasonName: string,
-  leagueFilter?: string
+  leagueFilter?: string,
+  previousSeasonName?: string
 ): string {
   const tf = (timeframe || 'ALL').trim().toUpperCase();
   const baseLabel =
@@ -62,7 +63,7 @@ export function formatEloExportScopeLabel(
       : tf === 'CURRENT_SEASON'
       ? (currentSeasonName || 'Current Season').trim()
       : tf === 'PREVIOUS_SEASON'
-      ? 'Previous Season'
+      ? (previousSeasonName || 'Previous Seasons').trim()
       : 'All-Time';
 
   const rawLg = (leagueFilter || '').trim();

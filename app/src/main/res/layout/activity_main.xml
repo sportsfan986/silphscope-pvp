@@ -1360,7 +1360,7 @@
                             android:minWidth="0dp"
                             android:paddingHorizontal="8dp"
                             android:singleLine="true"
-                            android:text="Hide ▲"
+                            android:text="Open ▼"
                             android:textSize="10.5sp"
                             android:backgroundTint="#334155"
                             android:textColor="#cbd5e1"
@@ -1372,6 +1372,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:orientation="vertical"
+                        android:visibility="gone"
                         android:layout_marginTop="8dp">
 
                         <TextView
@@ -6040,6 +6041,35 @@
                 android:textSize="10.5sp"
                 android:backgroundTint="#0284c7"
                 android:textColor="#ffffff" />
+        </LinearLayout>
+
+        <!-- Secondary Selector Row: Specific Named Previous Season when Previous Season(s) is chosen -->
+        <LinearLayout
+            android:id="@+id/layout_log_filter_prev_season"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:layout_marginBottom="6dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/label_log_filter_prev_season"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Season:"
+                android:textSize="11sp"
+                android:textStyle="bold"
+                android:textColor="#94a3b8"
+                android:layout_marginEnd="6dp" />
+
+            <Spinner
+                android:id="@+id/spinner_log_filter_prev_season"
+                android:layout_width="0dp"
+                android:layout_height="36dp"
+                android:layout_weight="1"
+                android:background="#1e293b"
+                android:paddingHorizontal="6dp" />
         </LinearLayout>
 
         <!-- Compact Collapsible Summary Stats Bar -->

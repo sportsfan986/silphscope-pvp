@@ -223,6 +223,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var spinnerLogFilterLeague: Spinner
     private lateinit var spinnerLogFilterTeam: Spinner
     private lateinit var spinnerLogFilterTimeframe: Spinner
+    private lateinit var layoutLogFilterPrevSeason: LinearLayout
+    private lateinit var spinnerLogFilterPrevSeason: Spinner
     private lateinit var btnCopyBattleLog: Button
     private lateinit var btnShareBattleLog: Button
     private lateinit var layoutUndoBanner: LinearLayout
@@ -250,7 +252,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var textAntiMetaStatus: TextView
     private lateinit var layoutAntiMetaResults: LinearLayout
     private var antiMetaProgressTickerJob: kotlinx.coroutines.Job? = null
-    private var isAntiMetaBodyExpanded: Boolean = true
+    private var isAntiMetaBodyExpanded: Boolean = false
     private var antiMetaSelectedCpTier: String = "GL"
     private val antiMetaSelectedLeagues: MutableList<String> = mutableListOf("GREAT LEAGUE")
     private var antiMetaLastResults: List<OverlayService.Companion.AntiMetaTeamBuilderResult> = emptyList()
@@ -568,7 +570,8 @@ class MainActivity : AppCompatActivity() {
     private var selectedLogCpTierFilter: String = "ALL"
     private var selectedLogLeagueFilter: String = "ALL"
     private var selectedLogTeamFilter: String = "ALL"
-    private var selectedLogTimeframeFilter: String = "ALL_TIME"
+    private var selectedLogTimeframeFilter: String = "CURRENT_SEASON"
+    private var selectedLogPrevSeasonId: String = ""
     private var isUpdatingLogFilterSpinners = false
     private var selectedPresetsCpTierFilter: String = "ALL"
     private var selectedPresetsLeagueFilter: String = "ALL"
@@ -1874,6 +1877,8 @@ class MainActivity : AppCompatActivity() {
         spinnerLogFilterLeague = findViewById(R.id.spinner_log_filter_league)
         spinnerLogFilterTeam = findViewById(R.id.spinner_log_filter_team)
         spinnerLogFilterTimeframe = findViewById(R.id.spinner_log_filter_timeframe)
+        layoutLogFilterPrevSeason = findViewById(R.id.layout_log_filter_prev_season)
+        spinnerLogFilterPrevSeason = findViewById(R.id.spinner_log_filter_prev_season)
         btnCopyBattleLog = findViewById(R.id.btn_copy_battle_log)
         btnShareBattleLog = findViewById(R.id.btn_share_battle_log)
         layoutUndoBanner = findViewById(R.id.layout_undo_banner)
@@ -6525,6 +6530,14 @@ class MainActivity : AppCompatActivity() {
         return null
     }
 
+    private fun isGenericSeasonPlaceholderName(name: String?): Boolean {
+        val clean = name?.trim()?.lowercase(java.util.Locale.US).orEmpty()
+        return clean.isEmpty() ||
+            clean == "previous gbl season" ||
+            clean == "previous season" ||
+            clean == "gbl season"
+    }
+
     private fun ensureDefaultSeasons() {
         val existing = loadSeasons().toMutableList()
         val defaults = getDefaultSeededSeasons()
@@ -6534,12 +6547,15 @@ class MainActivity : AppCompatActivity() {
         }
         var changed = false
         for (def in defaults) {
-            val hasMatch = existing.any {
+            val matchIdx = existing.indexOfFirst {
                 it.id.equals(def.id, ignoreCase = true) ||
                     kotlin.math.abs(it.startMs - def.startMs) < 86_400_000L * 5L
             }
-            if (!hasMatch) {
+            if (matchIdx < 0) {
                 existing.add(def)
+                changed = true
+            } else if (isGenericSeasonPlaceholderName(existing[matchIdx].name)) {
+                existing[matchIdx] = def
                 changed = true
             }
         }
@@ -6551,21 +6567,51 @@ class MainActivity : AppCompatActivity() {
     private fun getDefaultSeededSeasons(): List<GblSeasonInfo> {
         return listOf(
             GblSeasonInfo(
-                id = "season-21-max-out",
+                id = "season-16-max-out",
                 name = "Max Out",
                 startMs = parseIsoDateMs("2024-09-03T20:00:00.000Z") ?: 1725393600000L,
                 endMs = parseIsoDateMs("2024-12-03T21:00:00.000Z") ?: 1733259600000L
             ),
             GblSeasonInfo(
-                id = "season-22-dual-destiny",
+                id = "season-17-dual-destiny",
                 name = "Dual Destiny",
                 startMs = parseIsoDateMs("2024-12-03T21:00:00.000Z") ?: 1733259600000L,
                 endMs = parseIsoDateMs("2025-03-04T21:00:00.000Z") ?: 1741122000000L
             ),
             GblSeasonInfo(
-                id = "season-23-summer-2026",
-                name = "Previous GBL Season",
-                startMs = parseIsoDateMs("2026-06-01T20:00:00.000Z") ?: 1780344000000L,
+                id = "season-18-might-and-mastery",
+                name = "Might and Mastery",
+                startMs = parseIsoDateMs("2025-03-04T21:00:00.000Z") ?: 1741122000000L,
+                endMs = parseIsoDateMs("2025-06-03T20:00:00.000Z") ?: 1748980800000L
+            ),
+            GblSeasonInfo(
+                id = "season-19-delightful-days",
+                name = "Delightful Days",
+                startMs = parseIsoDateMs("2025-06-03T20:00:00.000Z") ?: 1748980800000L,
+                endMs = parseIsoDateMs("2025-09-02T20:00:00.000Z") ?: 1756843200000L
+            ),
+            GblSeasonInfo(
+                id = "season-20-tales-of-transformation",
+                name = "Tales of Transformation",
+                startMs = parseIsoDateMs("2025-09-02T20:00:00.000Z") ?: 1756843200000L,
+                endMs = parseIsoDateMs("2025-12-02T21:00:00.000Z") ?: 1764709200000L
+            ),
+            GblSeasonInfo(
+                id = "season-21-precious-paths",
+                name = "Precious Paths",
+                startMs = parseIsoDateMs("2025-12-02T21:00:00.000Z") ?: 1764709200000L,
+                endMs = parseIsoDateMs("2026-03-03T21:00:00.000Z") ?: 1772571600000L
+            ),
+            GblSeasonInfo(
+                id = "season-22-memories-in-motion",
+                name = "Memories in Motion",
+                startMs = parseIsoDateMs("2026-03-03T21:00:00.000Z") ?: 1772571600000L,
+                endMs = parseIsoDateMs("2026-06-02T20:00:00.000Z") ?: 1780430400000L
+            ),
+            GblSeasonInfo(
+                id = "season-23-forever-forward",
+                name = "Forever Forward",
+                startMs = parseIsoDateMs("2026-06-02T20:00:00.000Z") ?: 1780430400000L,
                 endMs = parseIsoDateMs("2026-09-08T20:00:00.000Z") ?: 1788897600000L
             ),
             GblSeasonInfo(
@@ -6708,6 +6754,20 @@ class MainActivity : AppCompatActivity() {
             GblSeasonInfo("season-prev", "Previous Season", current.startMs - ninetyDaysMs, current.startMs)
         }
         return current to prev
+    }
+
+    private fun getPreviousSeasonsList(): List<GblSeasonInfo> {
+        val (currSeason, prevSeason) = getCurrentAndPreviousSeason()
+        val list = loadSeasons()
+            .filter { it.startMs < currSeason.startMs }
+            .sortedByDescending { it.startMs }
+        return if (list.isNotEmpty()) list else listOf(prevSeason)
+    }
+
+    private fun resolveSelectedPrevSeason(prevSeasonId: String = selectedLogPrevSeasonId): GblSeasonInfo? {
+        if (prevSeasonId == "ALL_PREVIOUS") return null
+        val prevList = getPreviousSeasonsList()
+        return prevList.find { it.id == prevSeasonId } ?: prevList.firstOrNull()
     }
 
     /**
@@ -9131,7 +9191,9 @@ class MainActivity : AppCompatActivity() {
         spinnerLogFilterTeam.setSelection(tmIdx, false)
 
         val (currSeason, _) = getCurrentAndPreviousSeason()
+        val prevSeasons = getPreviousSeasonsList()
         val dateFmt = java.text.SimpleDateFormat("MMM d", java.util.Locale.US)
+        val shortRangeFmt = java.text.SimpleDateFormat("MMM d ''yy", java.util.Locale.US)
         val timeframeLabels = listOf(
             "All Time",
             "Today (Day)",
@@ -9140,7 +9202,7 @@ class MainActivity : AppCompatActivity() {
             "This Month",
             "Last 30 Days",
             "Current Season (${currSeason.name} • ${dateFmt.format(java.util.Date(currSeason.startMs))})",
-            "Previous Season"
+            "Previous Season(s)"
         )
         val timeframeKeys = listOf(
             "ALL_TIME",
@@ -9155,6 +9217,23 @@ class MainActivity : AppCompatActivity() {
         spinnerLogFilterTimeframe.adapter = createThemedSpinnerAdapter(timeframeLabels)
         val tfIdx = timeframeKeys.indexOf(selectedLogTimeframeFilter).takeIf { it >= 0 } ?: 0
         spinnerLogFilterTimeframe.setSelection(tfIdx, false)
+
+        val prevSeasonLabels = prevSeasons.map { s ->
+            "${s.name} (${shortRangeFmt.format(java.util.Date(s.startMs))} – ${shortRangeFmt.format(java.util.Date(s.endMs))})"
+        } + "All Previous Seasons"
+        val prevSeasonKeys = prevSeasons.map { it.id } + "ALL_PREVIOUS"
+        if (selectedLogPrevSeasonId.isBlank() || selectedLogPrevSeasonId !in prevSeasonKeys) {
+            selectedLogPrevSeasonId = prevSeasonKeys.firstOrNull() ?: "ALL_PREVIOUS"
+        }
+        if (::spinnerLogFilterPrevSeason.isInitialized) {
+            spinnerLogFilterPrevSeason.adapter = createThemedSpinnerAdapter(prevSeasonLabels)
+            val prevIdx = prevSeasonKeys.indexOf(selectedLogPrevSeasonId).takeIf { it >= 0 } ?: 0
+            spinnerLogFilterPrevSeason.setSelection(prevIdx, false)
+        }
+        if (::layoutLogFilterPrevSeason.isInitialized) {
+            layoutLogFilterPrevSeason.visibility =
+                if (selectedLogTimeframeFilter == "PREVIOUS_SEASON") android.view.View.VISIBLE else android.view.View.GONE
+        }
 
         spinnerLogFilterCpTier.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
@@ -9203,14 +9282,33 @@ class MainActivity : AppCompatActivity() {
         spinnerLogFilterTimeframe.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
                 if (isUpdatingLogFilterSpinners) return
-                val nextTf = timeframeKeys.getOrElse(position) { "ALL_TIME" }
+                val nextTf = timeframeKeys.getOrElse(position) { "CURRENT_SEASON" }
                 if (nextTf != selectedLogTimeframeFilter) {
                     selectedLogTimeframeFilter = nextTf
+                    if (::layoutLogFilterPrevSeason.isInitialized) {
+                        layoutLogFilterPrevSeason.visibility =
+                            if (nextTf == "PREVIOUS_SEASON") android.view.View.VISIBLE else android.view.View.GONE
+                    }
                     battleLogVisibleLimit = 60
                     renderBattleLogPage()
                 }
             }
             override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+
+        if (::spinnerLogFilterPrevSeason.isInitialized) {
+            spinnerLogFilterPrevSeason.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
+                    if (isUpdatingLogFilterSpinners) return
+                    val nextPrevId = prevSeasonKeys.getOrElse(position) { "ALL_PREVIOUS" }
+                    if (nextPrevId != selectedLogPrevSeasonId) {
+                        selectedLogPrevSeasonId = nextPrevId
+                        battleLogVisibleLimit = 60
+                        renderBattleLogPage()
+                    }
+                }
+                override fun onNothingSelected(parent: AdapterView<*>?) {}
+            }
         }
 
         isUpdatingLogFilterSpinners = false
@@ -9220,10 +9318,12 @@ class MainActivity : AppCompatActivity() {
         logs: List<BattleLogEntry>,
         leagueFilter: String,
         teamFilter: String,
-        timeframeKey: String
+        timeframeKey: String,
+        prevSeasonId: String = selectedLogPrevSeasonId
     ): List<BattleLogEntry> {
         val isShow6 = isShow6CombatMode()
-        val (currSeason, prevSeason) = getCurrentAndPreviousSeason()
+        val (currSeason, _) = getCurrentAndPreviousSeason()
+        val targetPrevSeason = resolveSelectedPrevSeason(prevSeasonId)
         val nowMs = System.currentTimeMillis()
         val tier = if (::prefs.isInitialized) OverlayService.getEffectiveReplayTierStatic(prefs) else "free"
         val isPastGracePeriod = nowMs > (currSeason.startMs + 14L * 86_400_000L)
@@ -9268,7 +9368,12 @@ class MainActivity : AppCompatActivity() {
                 "CURRENT_MONTH" -> entry.timestampMs in startOfMonthMs..nowMs
                 "LAST_30_DAYS" -> entry.timestampMs in thirtyDaysAgoMs..nowMs
                 "CURRENT_SEASON" -> entry.timestampMs >= currSeason.startMs && entry.timestampMs < currSeason.endMs
-                "PREVIOUS_SEASON" -> entry.timestampMs >= prevSeason.startMs && entry.timestampMs < currSeason.startMs
+                "PREVIOUS_SEASON" -> if (prevSeasonId == "ALL_PREVIOUS" || targetPrevSeason == null) {
+                    entry.timestampMs < currSeason.startMs
+                } else {
+                    entry.timestampMs >= targetPrevSeason.startMs &&
+                        entry.timestampMs < minOf(targetPrevSeason.endMs, currSeason.startMs)
+                }
                 else -> true
             }
             leagueOk && teamOk && timeOk
@@ -9537,11 +9642,13 @@ class MainActivity : AppCompatActivity() {
         logs: List<BattleLogEntry>,
         leagueFilter: String,
         teamFilter: String,
-        timeframeKey: String
+        timeframeKey: String,
+        prevSeasonId: String = selectedLogPrevSeasonId
     ): String {
-        val filtered = filterBattleLogs(logs, leagueFilter, teamFilter, timeframeKey)
+        val filtered = filterBattleLogs(logs, leagueFilter, teamFilter, timeframeKey, prevSeasonId)
             .sortedByDescending { it.timestampMs }
-        val (currSeason, prevSeason) = getCurrentAndPreviousSeason()
+        val (currSeason, _) = getCurrentAndPreviousSeason()
+        val targetPrevSeason = resolveSelectedPrevSeason(prevSeasonId)
         val dateFmt = java.text.SimpleDateFormat("MMM d, yyyy", java.util.Locale.US)
 
         val yesterdayCal = java.util.Calendar.getInstance().apply {
@@ -9554,7 +9661,11 @@ class MainActivity : AppCompatActivity() {
             "CURRENT_MONTH" -> "This Month"
             "LAST_30_DAYS" -> "Last 30 Days"
             "CURRENT_SEASON" -> "Current Season (${currSeason.name} • Since ${dateFmt.format(java.util.Date(currSeason.startMs))})"
-            "PREVIOUS_SEASON" -> "Previous Season (${dateFmt.format(java.util.Date(prevSeason.startMs))} – ${dateFmt.format(java.util.Date(prevSeason.endMs))})"
+            "PREVIOUS_SEASON" -> if (prevSeasonId == "ALL_PREVIOUS" || targetPrevSeason == null) {
+                "Previous Seasons (All Prior)"
+            } else {
+                "Previous Season (${targetPrevSeason.name} • ${dateFmt.format(java.util.Date(targetPrevSeason.startMs))} – ${dateFmt.format(java.util.Date(targetPrevSeason.endMs))})"
+            }
             else -> "All Time"
         }
 
@@ -10464,7 +10575,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun showExportTimeframeDialog(isShareIntent: Boolean) {
         val allLogs = loadBattleLogs()
-        val (currSeason, prevSeason) = getCurrentAndPreviousSeason()
+        val (currSeason, _) = getCurrentAndPreviousSeason()
+        val prevSeasons = getPreviousSeasonsList()
         val dateFmt = java.text.SimpleDateFormat("MMM d, yyyy", java.util.Locale.US)
         val options = arrayOf(
             "Today (Day) — Summary",
@@ -10473,32 +10585,62 @@ class MainActivity : AppCompatActivity() {
             "This Month — Summary",
             "Last 30 Days — Summary",
             "Current Season (${currSeason.name} • Since ${dateFmt.format(java.util.Date(currSeason.startMs))}) — Summary",
-            "Previous Season (${dateFmt.format(java.util.Date(prevSeason.startMs))} – ${dateFmt.format(java.util.Date(prevSeason.endMs))}) — Summary",
+            "Previous Season(s) — Pick Season...",
             "All Time — Summary"
         )
         val keys = arrayOf("DAY", "YESTERDAY", "WEEK", "CURRENT_MONTH", "LAST_30_DAYS", "CURRENT_SEASON", "PREVIOUS_SEASON", "ALL_TIME")
+
+        fun deliverExport(exportText: String, label: String) {
+            if (isShareIntent) {
+                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, "SilphScope PvP Battle Log")
+                    putExtra(Intent.EXTRA_TEXT, exportText)
+                }
+                startActivity(Intent.createChooser(sendIntent, "Share SilphScope PvP Battle Log"))
+            } else {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("SilphScope PvP Export", exportText))
+                Toast.makeText(this, "Copied $label to clipboard!", Toast.LENGTH_SHORT).show()
+            }
+        }
 
         AlertDialog.Builder(this)
             .setTitle(if (isShareIntent) "📤 Share Battle Log Summary" else "📋 Copy Battle Log Summary")
             .setItems(options) { _, which ->
                 val timeKey = keys.getOrElse(which) { "ALL_TIME" }
-                val exportText = buildPlainTextExport(
-                    allLogs,
-                    selectedLogLeagueFilter,
-                    selectedLogTeamFilter,
-                    timeKey
-                )
-                if (isShareIntent) {
-                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                        type = "text/plain"
-                        putExtra(Intent.EXTRA_SUBJECT, "SilphScope PvP Battle Log")
-                        putExtra(Intent.EXTRA_TEXT, exportText)
-                    }
-                    startActivity(Intent.createChooser(sendIntent, "Share SilphScope PvP Battle Log"))
+                if (timeKey == "PREVIOUS_SEASON") {
+                    val prevLabels = (prevSeasons.map { s ->
+                        val cnt = filterBattleLogs(allLogs, selectedLogLeagueFilter, selectedLogTeamFilter, "PREVIOUS_SEASON", s.id).size
+                        "${s.name} (${dateFmt.format(java.util.Date(s.startMs))} – ${dateFmt.format(java.util.Date(s.endMs))}) • $cnt battles"
+                    } + run {
+                        val allCnt = filterBattleLogs(allLogs, selectedLogLeagueFilter, selectedLogTeamFilter, "PREVIOUS_SEASON", "ALL_PREVIOUS").size
+                        "All Previous Seasons • $allCnt battles"
+                    }).toTypedArray()
+                    val prevIds = (prevSeasons.map { it.id } + "ALL_PREVIOUS").toTypedArray()
+                    AlertDialog.Builder(this)
+                        .setTitle("Select Previous Season")
+                        .setItems(prevLabels) { _, pIdx ->
+                            val pickedId = prevIds.getOrElse(pIdx) { "ALL_PREVIOUS" }
+                            val exportText = buildPlainTextExport(
+                                allLogs,
+                                selectedLogLeagueFilter,
+                                selectedLogTeamFilter,
+                                "PREVIOUS_SEASON",
+                                pickedId
+                            )
+                            deliverExport(exportText, prevLabels.getOrElse(pIdx) { "Previous Season(s)" })
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
                 } else {
-                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                    cm.setPrimaryClip(android.content.ClipData.newPlainText("SilphScope PvP Export", exportText))
-                    Toast.makeText(this, "Copied ${options[which]} to clipboard!", Toast.LENGTH_SHORT).show()
+                    val exportText = buildPlainTextExport(
+                        allLogs,
+                        selectedLogLeagueFilter,
+                        selectedLogTeamFilter,
+                        timeKey
+                    )
+                    deliverExport(exportText, options[which])
                 }
             }
             .setNegativeButton("Cancel", null)
@@ -12374,10 +12516,12 @@ class MainActivity : AppCompatActivity() {
         } else {
             if (luckWindowLast25) report.luckVsSkillLast25 else report.luckVsSkillFull
         }
+        val selectedPrevLabel = resolveSelectedPrevSeason(selectedLogPrevSeasonId)?.name ?: "Previous Seasons"
         val exportScopeLabel = EloChartPngExporter.formatScopeLabel(
             timeframeFilter = selectedLogTimeframeFilter,
             currentSeasonName = currSeason.name,
-            leagueFilter = selectedLogLeagueFilter
+            leagueFilter = selectedLogLeagueFilter,
+            previousSeasonName = selectedPrevLabel
         )
         val exportWins = filtered.count { it.result.equals("WIN", ignoreCase = true) }
         val exportLosses = (filtered.size - exportWins).coerceAtLeast(0)
@@ -12517,7 +12661,7 @@ class MainActivity : AppCompatActivity() {
                         eloReport = report,
                         rankRampStatus = rankForWrap,
                         scopeLabel = exportScopeLabel,
-                        seasonTitle = currSeason.name
+                        seasonTitle = if (selectedLogTimeframeFilter == "PREVIOUS_SEASON") selectedPrevLabel else currSeason.name
                     )
                     showGblWrappedDialog(wrappedSummary, theme)
                 }
@@ -20189,6 +20333,7 @@ class MainActivity : AppCompatActivity() {
             runAntiMetaTeamBuilderGeneration()
         }
 
+        setAntiMetaExpanded(isAntiMetaBodyExpanded)
         updateAntiMetaStatusDefaultName()
     }
 

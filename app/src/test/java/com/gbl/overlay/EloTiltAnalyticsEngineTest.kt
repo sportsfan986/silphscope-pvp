@@ -553,5 +553,10 @@ class EloTiltAnalyticsEngineTest {
         assertEquals(1796158800000L, normalized[0].endMs)
         assertEquals(1796158800000L, normalized[1].startMs)
         assertEquals(1804021200000L, normalized[1].endMs)
+
+        assertEquals(
+            "Forever Forward",
+            EloChartPngExporter.formatScopeLabel("PREVIOUS_SEASON", "Daydream Destinations", "ALL", "Forever Forward")
+        )
     }
 }

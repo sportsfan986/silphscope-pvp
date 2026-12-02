@@ -312,12 +312,68 @@ export const DEFAULT_SEASONS_FALLBACK: GblSeasonInfo[] = [
     rawEnd: '2026-12-01T21:00:00.000Z'
   },
   {
-    eventID: 'season-23-prev',
-    name: 'Previous GBL Season',
-    startMs: Date.UTC(2026, 5, 1, 20, 0, 0, 0),
+    eventID: 'season-23-forever-forward',
+    name: 'Forever Forward',
+    startMs: Date.UTC(2026, 5, 2, 20, 0, 0, 0),
     endMs: Date.UTC(2026, 8, 8, 20, 0, 0, 0),
-    rawStart: '2026-06-01T20:00:00.000Z',
+    rawStart: '2026-06-02T20:00:00.000Z',
     rawEnd: '2026-09-08T20:00:00.000Z'
+  },
+  {
+    eventID: 'season-22-memories-in-motion',
+    name: 'Memories in Motion',
+    startMs: Date.UTC(2026, 2, 3, 21, 0, 0, 0),
+    endMs: Date.UTC(2026, 5, 2, 20, 0, 0, 0),
+    rawStart: '2026-03-03T21:00:00.000Z',
+    rawEnd: '2026-06-02T20:00:00.000Z'
+  },
+  {
+    eventID: 'season-21-precious-paths',
+    name: 'Precious Paths',
+    startMs: Date.UTC(2025, 11, 2, 21, 0, 0, 0),
+    endMs: Date.UTC(2026, 2, 3, 21, 0, 0, 0),
+    rawStart: '2025-12-02T21:00:00.000Z',
+    rawEnd: '2026-03-03T21:00:00.000Z'
+  },
+  {
+    eventID: 'season-20-tales-of-transformation',
+    name: 'Tales of Transformation',
+    startMs: Date.UTC(2025, 8, 2, 20, 0, 0, 0),
+    endMs: Date.UTC(2025, 11, 2, 21, 0, 0, 0),
+    rawStart: '2025-09-02T20:00:00.000Z',
+    rawEnd: '2025-12-02T21:00:00.000Z'
+  },
+  {
+    eventID: 'season-19-delightful-days',
+    name: 'Delightful Days',
+    startMs: Date.UTC(2025, 5, 3, 20, 0, 0, 0),
+    endMs: Date.UTC(2025, 8, 2, 20, 0, 0, 0),
+    rawStart: '2025-06-03T20:00:00.000Z',
+    rawEnd: '2025-09-02T20:00:00.000Z'
+  },
+  {
+    eventID: 'season-18-might-and-mastery',
+    name: 'Might and Mastery',
+    startMs: Date.UTC(2025, 2, 4, 21, 0, 0, 0),
+    endMs: Date.UTC(2025, 5, 3, 20, 0, 0, 0),
+    rawStart: '2025-03-04T21:00:00.000Z',
+    rawEnd: '2025-06-03T20:00:00.000Z'
+  },
+  {
+    eventID: 'season-17-dual-destiny',
+    name: 'Dual Destiny',
+    startMs: Date.UTC(2024, 11, 3, 21, 0, 0, 0),
+    endMs: Date.UTC(2025, 2, 4, 21, 0, 0, 0),
+    rawStart: '2024-12-03T21:00:00.000Z',
+    rawEnd: '2025-03-04T21:00:00.000Z'
+  },
+  {
+    eventID: 'season-16-max-out',
+    name: 'Max Out',
+    startMs: Date.UTC(2024, 8, 3, 20, 0, 0, 0),
+    endMs: Date.UTC(2024, 11, 3, 21, 0, 0, 0),
+    rawStart: '2024-09-03T20:00:00.000Z',
+    rawEnd: '2024-12-03T21:00:00.000Z'
   }
 ];
 
@@ -344,8 +400,13 @@ function repairSeasonTimestampMs(ms: number, rawIso?: string): number {
   return ms;
 }
 
+function isGenericSeasonPlaceholderName(name?: string): boolean {
+  const clean = String(name || '').trim().toLowerCase();
+  return !clean || clean === 'previous gbl season' || clean === 'previous season' || clean === 'gbl season';
+}
+
 export function normalizeGblSeasonsList(list: GblSeasonInfo[]): GblSeasonInfo[] {
-  const canonicalById: Record<string, { startMs: number; endMs: number; rawStart: string; rawEnd: string }> = {
+  const canonicalById: Record<string, { startMs: number; endMs: number; rawStart: string; rawEnd: string; name?: string }> = {
     'season-25-daydream-destinations': {
       startMs: Date.UTC(2026, 11, 1, 21, 0, 0, 0),
       endMs: Date.UTC(2027, 2, 2, 21, 0, 0, 0),
@@ -358,11 +419,67 @@ export function normalizeGblSeasonsList(list: GblSeasonInfo[]): GblSeasonInfo[] 
       rawStart: '2026-09-08T20:00:00.000Z',
       rawEnd: '2026-12-01T21:00:00.000Z'
     },
-    'season-23-prev': {
-      startMs: Date.UTC(2026, 5, 1, 20, 0, 0, 0),
+    'season-23-forever-forward': {
+      startMs: Date.UTC(2026, 5, 2, 20, 0, 0, 0),
       endMs: Date.UTC(2026, 8, 8, 20, 0, 0, 0),
-      rawStart: '2026-06-01T20:00:00.000Z',
+      rawStart: '2026-06-02T20:00:00.000Z',
       rawEnd: '2026-09-08T20:00:00.000Z'
+    },
+    'season-23-prev': {
+      name: 'Forever Forward',
+      startMs: Date.UTC(2026, 5, 2, 20, 0, 0, 0),
+      endMs: Date.UTC(2026, 8, 8, 20, 0, 0, 0),
+      rawStart: '2026-06-02T20:00:00.000Z',
+      rawEnd: '2026-09-08T20:00:00.000Z'
+    },
+    'season-23-summer-2026': {
+      name: 'Forever Forward',
+      startMs: Date.UTC(2026, 5, 2, 20, 0, 0, 0),
+      endMs: Date.UTC(2026, 8, 8, 20, 0, 0, 0),
+      rawStart: '2026-06-02T20:00:00.000Z',
+      rawEnd: '2026-09-08T20:00:00.000Z'
+    },
+    'season-22-memories-in-motion': {
+      startMs: Date.UTC(2026, 2, 3, 21, 0, 0, 0),
+      endMs: Date.UTC(2026, 5, 2, 20, 0, 0, 0),
+      rawStart: '2026-03-03T21:00:00.000Z',
+      rawEnd: '2026-06-02T20:00:00.000Z'
+    },
+    'season-21-precious-paths': {
+      startMs: Date.UTC(2025, 11, 2, 21, 0, 0, 0),
+      endMs: Date.UTC(2026, 2, 3, 21, 0, 0, 0),
+      rawStart: '2025-12-02T21:00:00.000Z',
+      rawEnd: '2026-03-03T21:00:00.000Z'
+    },
+    'season-20-tales-of-transformation': {
+      startMs: Date.UTC(2025, 8, 2, 20, 0, 0, 0),
+      endMs: Date.UTC(2025, 11, 2, 21, 0, 0, 0),
+      rawStart: '2025-09-02T20:00:00.000Z',
+      rawEnd: '2025-12-02T21:00:00.000Z'
+    },
+    'season-19-delightful-days': {
+      startMs: Date.UTC(2025, 5, 3, 20, 0, 0, 0),
+      endMs: Date.UTC(2025, 8, 2, 20, 0, 0, 0),
+      rawStart: '2025-06-03T20:00:00.000Z',
+      rawEnd: '2025-09-02T20:00:00.000Z'
+    },
+    'season-18-might-and-mastery': {
+      startMs: Date.UTC(2025, 2, 4, 21, 0, 0, 0),
+      endMs: Date.UTC(2025, 5, 3, 20, 0, 0, 0),
+      rawStart: '2025-03-04T21:00:00.000Z',
+      rawEnd: '2025-06-03T20:00:00.000Z'
+    },
+    'season-17-dual-destiny': {
+      startMs: Date.UTC(2024, 11, 3, 21, 0, 0, 0),
+      endMs: Date.UTC(2025, 2, 4, 21, 0, 0, 0),
+      rawStart: '2024-12-03T21:00:00.000Z',
+      rawEnd: '2025-03-04T21:00:00.000Z'
+    },
+    'season-16-max-out': {
+      startMs: Date.UTC(2024, 8, 3, 20, 0, 0, 0),
+      endMs: Date.UTC(2024, 11, 3, 21, 0, 0, 0),
+      rawStart: '2024-09-03T20:00:00.000Z',
+      rawEnd: '2024-12-03T21:00:00.000Z'
     }
   };
   const mergedMap = new Map<string, GblSeasonInfo>();
@@ -372,8 +489,12 @@ export function normalizeGblSeasonsList(list: GblSeasonInfo[]): GblSeasonInfo[] 
     let endMs = repairSeasonTimestampMs(Number(s.endMs), s.rawEnd);
     let rawStart = s.rawStart || new Date(startMs).toISOString();
     let rawEnd = s.rawEnd || new Date(endMs).toISOString();
+    let name = s.name;
     const canon = canonicalById[s.eventID.toLowerCase()];
     if (canon) {
+      if (canon.name && isGenericSeasonPlaceholderName(name)) {
+        name = canon.name;
+      }
       if (Math.abs(startMs - canon.startMs) <= 36 * 3600_000) {
         startMs = canon.startMs;
         rawStart = canon.rawStart;
@@ -384,15 +505,29 @@ export function normalizeGblSeasonsList(list: GblSeasonInfo[]): GblSeasonInfo[] 
       }
     }
     if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) continue;
-    mergedMap.set(s.eventID, { ...s, startMs, endMs, rawStart, rawEnd });
+    mergedMap.set(s.eventID, { ...s, name, startMs, endMs, rawStart, rawEnd });
   }
   for (const def of DEFAULT_SEASONS_FALLBACK) {
-    const hasMatch = Array.from(mergedMap.values()).some(
-      (s) => s.eventID.toLowerCase() === def.eventID.toLowerCase() || Math.abs(s.startMs - def.startMs) < 5 * 86400_000
+    const matchEntry = Array.from(mergedMap.entries()).find(
+      ([, s]) => s.eventID.toLowerCase() === def.eventID.toLowerCase() || Math.abs(s.startMs - def.startMs) < 5 * 86400_000
     );
-    if (!hasMatch) mergedMap.set(def.eventID, def);
+    if (!matchEntry) {
+      mergedMap.set(def.eventID, def);
+    } else if (isGenericSeasonPlaceholderName(matchEntry[1].name)) {
+      mergedMap.delete(matchEntry[0]);
+      mergedMap.set(def.eventID, def);
+    }
   }
-  const asc = Array.from(mergedMap.values()).sort((a, b) => a.startMs - b.startMs);
+  const deduped: GblSeasonInfo[] = [];
+  for (const cand of mergedMap.values()) {
+    const dupIdx = deduped.findIndex((d) => Math.abs(d.startMs - cand.startMs) < 5 * 86400_000);
+    if (dupIdx < 0) {
+      deduped.push(cand);
+    } else if (isGenericSeasonPlaceholderName(deduped[dupIdx].name) && !isGenericSeasonPlaceholderName(cand.name)) {
+      deduped[dupIdx] = cand;
+    }
+  }
+  const asc = deduped.sort((a, b) => a.startMs - b.startMs);
   for (let i = 0; i < asc.length - 1; i++) {
     const cur = asc[i];
     const next = asc[i + 1];
