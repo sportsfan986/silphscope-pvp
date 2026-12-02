@@ -3460,7 +3460,7 @@ internal object VisualFormClassifier {
         "ice" to TypeBadgeColorProto("ice", 169f, 31f, 86f, 151, 219, 207),
         "fire" to TypeBadgeColorProto("fire", 29f, 59f, 92f, 233, 160, 99),
         "ground" to TypeBadgeColorProto("ground", 16f, 38f, 75f, 192, 139, 120),
-        "electric" to TypeBadgeColorProto("electric", 47f, 67f, 95f, 242, 206, 80),
+        "electric" to TypeBadgeColorProto("electric", 54f, 58f, 96f, 244, 224, 98),
         "grass" to TypeBadgeColorProto("grass", 118f, 53f, 76f, 95, 194, 92),
         "bug" to TypeBadgeColorProto("bug", 84f, 64f, 76f, 146, 194, 70),
         "rock" to TypeBadgeColorProto("rock", 44f, 35f, 78f, 199, 182, 129),
@@ -3540,6 +3540,28 @@ internal object VisualFormClassifier {
         return Triple(hueDeg, satPct, valPct)
     }
 
+    internal fun isBadgeWhiteGlyphPixel(
+        r: Int,
+        g: Int,
+        b: Int,
+        annulusLuma: Float,
+        annulusSatPct: Float
+    ): Boolean {
+        val maxCh = max(r, max(g, b))
+        val minCh = min(r, min(g, b))
+        val l = 0.299f * r + 0.587f * g + 0.114f * b
+        if (maxCh >= 200 && (maxCh - minCh) <= 48 && l >= annulusLuma + 20f) {
+            return true
+        }
+        // Bright saturated badges (especially Electric yellow, annulusLuma ~220-240) cannot exceed annulusLuma + 20 <= 255;
+        // identify their white inner lightning-bolt glyph via low chroma + bright luminance above the yellow ring.
+        return annulusLuma >= 210f &&
+            annulusSatPct >= 38f &&
+            maxCh >= 220 &&
+            (maxCh - minCh) <= 38 &&
+            l >= min(244f, annulusLuma + 8f)
+    }
+
     /**
      * Scores how well an empirical 2D badge ring sample matches a given Pokémon type,
      * combining circular Hue, S/V distance, RGB distance, and calibrated RGB channel sign tie-breakers.
@@ -3613,6 +3635,13 @@ internal object VisualFormClassifier {
             }
             "dark" -> {
                 if (sample.satPct <= 30f && sample.valPct in 32f..62f) tieBreakBonus += 0.38f
+            }
+            "electric" -> {
+                if (sample.hueDeg in 42f..66f && sample.satPct >= 42f && sample.valPct >= 86f && sample.medR >= 220 && sample.medG >= 195 && sample.medB <= 145) {
+                    tieBreakBonus += 0.45f
+                } else if (sample.hueDeg !in 30f..75f || sample.valPct < 75f) {
+                    tieBreakBonus -= 0.40f
+                }
             }
         }
 
@@ -3910,9 +3939,8 @@ private fun OverlayService.sampleSingleBadgeCircle(
                         val b = ((px and 0xFF) * lumaScale).roundToInt().coerceIn(0, 255)
                         val maxCh = max(r, max(g, b))
                         val minCh = min(r, min(g, b))
-                        val l = 0.299f * r + 0.587f * g + 0.114f * b
                         totalCenter++
-                        if (maxCh >= 200 && (maxCh - minCh) <= 48 && l >= annulusLuma + 20f) {
+                        if (VisualFormClassifier.isBadgeWhiteGlyphPixel(r, g, b, annulusLuma, satPct)) {
                             whiteGlyphPx++
                         }
                     }

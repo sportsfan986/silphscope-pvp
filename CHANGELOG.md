@@ -2,6 +2,15 @@
 
 ---
 
+## v10.35 (2026-12-02) — Electric Badge Vision, Charged Defender/KO Attribution, Raw-Pre-Floor Fast-Move Revert & Coach Model Sync
+
+- **Electric-Type Badge Glyph & Color Prototype (`PixelScannerEngine.kt`, `OverlayFixesUnitTest.kt`)**: Adds `VisualFormClassifier.isBadgeWhiteGlyphPixel()` for bright saturated rings (Unovan Stunfisk, Alolan Raichu) whose inner lightning-bolt glyph cannot exceed `annulusLuma + 20 <= 255` and calibrates the `electric` type badge prototype + HSV/RGB tie-breaker so `[ground, electric]` locks cleanly on Frame 1.
+- **Charged-Attack Defender, Catch-Swap & Lethal-KO Attribution (`OverlayService.kt`, `OverlayFixesUnitTest.kt`)**: Adds `shouldTreatPlayerSwapAsOppChargeCatchStatic()` so rapid post-hit player swaps after absorbing damage or after `"<Opp> used <Move>!"` never overwrite the true target's HP, adds `shouldTreatOppSwapAsUserChargeCatchStatic()` for same-frame opponent catch-swaps, and adds `shouldMarkLethalDisappearingOppKoStatic()` to detect 0-shield unshielded lethal KOs even while combat circles stay hidden during post-faint switch pauses.
+- **Raw Pre-Floor Fast-Move Contradiction Revert (`OverlayService.kt`, `OverlayFixesUnitTest.kt`)**: Updates `shouldAttemptHigherEptFastMoveRevertStatic()` to check `pendingChargedAttackRawPreFloorOppEnergy` and the physical phase ceiling before floor padding masks a deficit, automatically reverting physically impossible non-standard fast-move locks (e.g., Annihilape `Counter` → `Low Kick`).
+- **Coach Model `coach_v1_20261202_295b` Sync & Retroactive Audit Rules (`coachModelDefaults.ts`, `TeamAndMetaEngine.kt`, `shared-ts-helpers.mjs`, `nightly-telemetry-audit.mjs`)**: Syncs bundled TS/Kotlin Coach defaults to `coach_v1_20261202_295b` (`295` battles, CV Brier `0.2086`, ECE `0.0365`, keeping `ENABLE_VISUAL_FORM_CALIBRATION_LOGGING = true` to verify live Castform/Stunfisk locks) and adds `v10.01`/`v10.34` auto-item retroactive resolution rules.
+
+---
+
 ## v10.34 (2026-12-02) — State-Machine Concurrency Hardening, Energy/Vision Audit Fixes & OOM Prevention
 
 - **Vision vs. OCR State-Machine Serialization, Immediate Charge Latch & Tightened Overcount Auditor (`OverlayService.kt`, `OverlayFixesUnitTest.kt`)**: Serializes `captureAndProcessBattleRegions()` state-machine ticks (`updateSteadyFrameBallAndShieldState`, `updateLiveHpAndChargedAttackState`, `checkAndTriggerBattleIntroCountdown`, `cachedOcr*Lines`, `buildDvrTraceSnapshot`) onto `Dispatchers.Main` with `battleResetEpoch` + `battleStateMachineLock` guards (keeping `ImageReader`/`captureLock`, pixel scanning, ML Kit OCR, and reusable `320x210` WebP thumbnail encoding strictly off `Main`), latches `@Volatile pendingChargedAttackActor` immediately on entry to eliminate double-credited fast moves on `"Attack incoming!"`, prevents OCR completion ticks (`isPixelScanTick = false`) from stealing `isNewPixelFrame`, and tightens `evaluateOppEnergyOvercountStatic()` slack to `+250ms` jitter + `+1` fast move.

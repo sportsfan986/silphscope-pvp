@@ -96,69 +96,93 @@ export interface CoachModelPack {
 /* TRAINER_MODEL_START */
 export const BUNDLED_COACH_MODEL_DEFAULTS: CoachModelPack = {
   "modelSchemaVersion": 1,
-  "modelId": "coach_v1_20261130_272b",
-  "trainedAt": "2026-11-30T10:12:58.979Z",
-  "battlesUsed": 272,
-  "backlineBattlesUsed": 644,
-  "samplesUsed": 4920,
+  "modelId": "coach_v1_20261202_295b",
+  "trainedAt": "2026-12-02T12:14:05.344Z",
+  "battlesUsed": 295,
+  "backlineBattlesUsed": 667,
+  "samplesUsed": 5289,
+  "promotion": {
+    "eligible": true,
+    "brierImprovement": 0.0108,
+    "eceImprovement": 0.0342,
+    "reason": "CV Brier improved by +0.0108 (0.2194 -> 0.2086)"
+  },
+  "cvMetrics": {
+    "legacy": {
+      "brierScore": 0.2194,
+      "logLoss": 0.6293,
+      "ece": 0.0707,
+      "accuracyPct": 64.8
+    },
+    "trained": {
+      "brierScore": 0.2086,
+      "logLoss": 0.6046,
+      "ece": 0.0365,
+      "accuracyPct": 66.8
+    }
+  },
   "winProbWeights": {
     "bias": 0,
     "activeBr": 0.1,
-    "activeHp": 0.5214,
-    "activeEnergyReady": 0.4355,
-    "shieldLead": 0.2579,
-    "shieldMid": 0.3882,
-    "shieldEnd": 0.6429,
-    "aliveDiff": 0.8847,
-    "totalHpDiff": 0.6613,
-    "backlineAlign": 0.15,
-    "swapLock": 0.3391,
-    "buffStageNet": 0.5094,
-    "koRace": 0.3666,
-    "benchBankedEnergy": 0.2038,
-    "switchAdvantage": 0.1427
+    "activeHp": 0.5347,
+    "activeEnergyReady": 0.4451,
+    "shieldLead": 0.2518,
+    "shieldMid": 0.4024,
+    "shieldEnd": 0.6375,
+    "aliveDiff": 0.9127,
+    "totalHpDiff": 0.6852,
+    "backlineAlign": 0.1665,
+    "swapLock": 0.3582,
+    "buffStageNet": 0.5073,
+    "koRace": 0.3849,
+    "benchBankedEnergy": 0.2637,
+    "switchAdvantage": 0.1412
   },
   "leagueCalibration": {
     "GREAT LEAGUE": {
-      "scale": 0.752,
+      "scale": 0.886,
       "bias": 0,
-      "battles": 53
+      "battles": 71
     },
     "ULTRA LEAGUE": {
-      "scale": 0.95,
+      "scale": 0.933,
       "bias": 0,
-      "battles": 134
+      "battles": 139
     },
     "MASTER LEAGUE": {
-      "scale": 1.048,
+      "scale": 1.031,
       "bias": 0,
       "battles": 82
     }
   },
   "oppShieldPolicy": {
-    "sampleCount": 1186,
-    "shieldRatePct": 40.1,
-    "bias": -1.2181,
+    "sampleCount": 1269,
+    "shieldRatePct": 40.7,
+    "bias": -1.1851,
     "weights": {
-      "dmgFracOfHp": 0.478,
-      "rawDmgFrac": 0.368,
-      "isLethal": 0.7794,
-      "has2Shields": 0.3036,
-      "isBaitMove": -0.4808,
-      "oppEnergyReady": 0.2567
+      "dmgFracOfHp": 0.4539,
+      "rawDmgFrac": 0.3774,
+      "isLethal": 0.7853,
+      "has2Shields": 0.301,
+      "isBaitMove": -0.4752,
+      "oppEnergyReady": 0.2665
     }
   },
   "oppStrategyProfile": {
-    "baitRateWithShields": 0.7,
+    "baitRateWithShields": 0.706,
     "nukeRateNoShields": 0.35,
-    "counterSwapBrDropMedian": 111,
-    "minimaxRationalityAlpha": 0.65
+    "counterSwapBrDropMedian": 114,
+    "minimaxRationalityAlpha": 0.65,
+    "oppCatchAttemptRate": 0.095,
+    "oppOptimalTimingRate": 0.92
   },
   "tacticalCoach": {
     "abbLeadStayMinBr": 560,
     "abbBaitMinBr": 465,
     "abcLeadStayMinBr": 550,
     "abcSoftLoseMinBr": 475,
+    "duoLeadStayMinBr": 540,
+    "duoSoftLoseMinBr": 480,
     "shieldLethalMarginPct": 5,
     "counterSwapGainThreshold": 45
   },
@@ -246,6 +270,18 @@ export const BUNDLED_COACH_MODEL_DEFAULTS: CoachModelPack = {
             "n": 2
           }
         ],
+        "corviknight": [
+          {
+            "sp": "Skeledirge",
+            "w": 0.094,
+            "n": 2
+          },
+          {
+            "sp": "Tinkaton",
+            "w": 0.094,
+            "n": 2
+          }
+        ],
         "florges": [
           {
             "sp": "Skeledirge",
@@ -265,18 +301,6 @@ export const BUNDLED_COACH_MODEL_DEFAULTS: CoachModelPack = {
           {
             "sp": "Feraligatr",
             "w": 0.098,
-            "n": 2
-          }
-        ],
-        "corviknight": [
-          {
-            "sp": "Skeledirge",
-            "w": 0.102,
-            "n": 2
-          },
-          {
-            "sp": "Tinkaton",
-            "w": 0.102,
             "n": 2
           }
         ],
@@ -763,21 +787,26 @@ export const BUNDLED_COACH_MODEL_DEFAULTS: CoachModelPack = {
           }
         ]
       },
-      "battles": 325
+      "battles": 330
     },
     "GREAT LEAGUE": {
       "byLead": {
+        "melmetal": [
+          {
+            "sp": "Azumarill",
+            "w": 0.2,
+            "n": 2
+          },
+          {
+            "sp": "Shadow Kanto Ninetales",
+            "w": 0.2,
+            "n": 2
+          }
+        ],
         "charjabug": [
           {
             "sp": "Jellicent",
             "w": 0.217,
-            "n": 2
-          }
-        ],
-        "melmetal": [
-          {
-            "sp": "Azumarill",
-            "w": 0.294,
             "n": 2
           }
         ],
@@ -794,6 +823,23 @@ export const BUNDLED_COACH_MODEL_DEFAULTS: CoachModelPack = {
           },
           {
             "sp": "Shadow Blastoise",
+            "w": 0.273,
+            "n": 1
+          }
+        ],
+        "shadow gallade": [
+          {
+            "sp": "Pelipper",
+            "w": 0.273,
+            "n": 1
+          },
+          {
+            "sp": "Masquerain",
+            "w": 0.273,
+            "n": 1
+          },
+          {
+            "sp": "Lucario",
             "w": 0.273,
             "n": 1
           }
@@ -818,18 +864,6 @@ export const BUNDLED_COACH_MODEL_DEFAULTS: CoachModelPack = {
           },
           {
             "sp": "Talonflame",
-            "w": 0.333,
-            "n": 1
-          }
-        ],
-        "annihilape": [
-          {
-            "sp": "Umbreon",
-            "w": 0.333,
-            "n": 1
-          },
-          {
-            "sp": "Tinkaton",
             "w": 0.333,
             "n": 1
           }
@@ -866,18 +900,6 @@ export const BUNDLED_COACH_MODEL_DEFAULTS: CoachModelPack = {
           },
           {
             "sp": "Kanto Ninetales",
-            "w": 0.333,
-            "n": 1
-          }
-        ],
-        "stunfisk": [
-          {
-            "sp": "Raichu",
-            "w": 0.333,
-            "n": 1
-          },
-          {
-            "sp": "Azumarill",
             "w": 0.333,
             "n": 1
           }
@@ -989,54 +1011,6 @@ export const BUNDLED_COACH_MODEL_DEFAULTS: CoachModelPack = {
             "w": 0.333,
             "n": 1
           }
-        ],
-        "venusaur": [
-          {
-            "sp": "Swampert",
-            "w": 0.333,
-            "n": 1
-          },
-          {
-            "sp": "Lapras",
-            "w": 0.333,
-            "n": 1
-          }
-        ],
-        "shiinotic": [
-          {
-            "sp": "Cramorant",
-            "w": 0.333,
-            "n": 1
-          },
-          {
-            "sp": "Skeledirge",
-            "w": 0.333,
-            "n": 1
-          }
-        ],
-        "milotic": [
-          {
-            "sp": "Corviknight",
-            "w": 0.333,
-            "n": 1
-          },
-          {
-            "sp": "Shadow Drifblim",
-            "w": 0.333,
-            "n": 1
-          }
-        ],
-        "marowak": [
-          {
-            "sp": "Ferrothorn",
-            "w": 0.333,
-            "n": 1
-          },
-          {
-            "sp": "Greninja",
-            "w": 0.333,
-            "n": 1
-          }
         ]
       },
       "byPair": {
@@ -1053,7 +1027,7 @@ export const BUNDLED_COACH_MODEL_DEFAULTS: CoachModelPack = {
           }
         ]
       },
-      "battles": 81
+      "battles": 98
     },
     "MASTER LEAGUE": {
       "byLead": {

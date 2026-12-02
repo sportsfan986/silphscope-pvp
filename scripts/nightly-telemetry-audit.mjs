@@ -1157,7 +1157,14 @@ function evaluateRetroactiveResolution(anomalyOrBundle, record, state, currentVe
   }
 
   // v10.01 (2026-11-30 Telemetry Audit Fixes — Issues 1–5):
-  if (curVerNum >= 1001 && recVerNum > 0 && recVerNum <= 1000 && !Boolean(anomalyOrBundle.manuallyFlagged)) {
+  if (
+    curVerNum >= 1001 &&
+    recVerNum > 0 &&
+    recVerNum <= 1000 &&
+    code !== "USER_MANUAL_ISSUE_REPORT" &&
+    !Boolean(anomalyOrBundle.manuallyFlagged) &&
+    !/manual/i.test(String(anomalyOrBundle.priorityBucket || ""))
+  ) {
     const anomalyDetail = String(anomalyOrBundle.detail || "");
     if (code === "ENERGY_OVERCOUNT_OR_UNDEDUCTED" && /since prior throw/i.test(anomalyDetail)) {
       return {
@@ -1179,6 +1186,35 @@ function evaluateRetroactiveResolution(anomalyOrBundle, record, state, currentVe
         verificationMethod: "1t-5t Pre-Zoom Restore + Matchup-Anchor Energy Relock + Opening Go-Banner Guard + 2t-5t Catch-Up",
         explanation:
           "Resolved in v10.01: extends pre-zoom rollback snapshot/restore to 1t-5t moves, preserves/rescales prior-matchup banked energy on fast-move locks, blocks undimmed 'Go,' swap intro resets & clock rewinds, and adds bounded 2t-5t corroborated catch-up.",
+      };
+    }
+    if (code === "ENERGY_DEFICIT_THROW") {
+      return {
+        status: "RESOLVED_BY_LATEST_RELEASE",
+        resolvedInVersion: "v10.01",
+        verificationMethod: "Pre-v10.01 Multi-Turn Pre-Zoom Restore & Corroborated Cadence Catch-Up",
+        explanation: `Resolved in v10.01: pre-v10.01 non-manual ENERGY_DEFICIT_THROW on v${recVer} superseded by v10.01 1t-5t pre-zoom restore and corroborated multi-turn catch-up.`,
+      };
+    }
+  }
+
+  // v10.34 (2026-12-02 Audit Fixes — Auto-Flagged Items Only; v10.31 Manual Reports Kept Open Until Live v10.34 Confirmation):
+  if (
+    curVerNum >= 1034 &&
+    recVerNum > 0 &&
+    recVerNum <= 1033 &&
+    code !== "USER_MANUAL_ISSUE_REPORT" &&
+    !Boolean(anomalyOrBundle.manuallyFlagged) &&
+    !/manual/i.test(String(anomalyOrBundle.priorityBucket || ""))
+  ) {
+    const anomalyDetail = String(anomalyOrBundle.detail || "");
+    if (code === "ENERGY_DEFICIT_THROW" && /\bMimikyu\b/i.test(anomalyDetail)) {
+      return {
+        status: "RESOLVED_BY_LATEST_RELEASE",
+        resolvedInVersion: "v10.34",
+        verificationMethod: "Mimikyu Disguise-Busted Charge-Actor Release (oppBlockedOrDisguiseEarly)",
+        explanation:
+          "Resolved in v10.34: releases pendingChargedAttackActor cleanly after Mimikyu's 'disguise is busted!' cutscene instead of freezing opponent Mimikyu energy tracking.",
       };
     }
   }

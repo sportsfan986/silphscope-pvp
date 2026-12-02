@@ -93,8 +93,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "10.34"
-        const val APP_VERSION_CODE = 2034
+        const val APP_VERSION = "10.35"
+        const val APP_VERSION_CODE = 2035
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -4843,6 +4843,120 @@ class OverlayService : LifecycleService() {
             }
             return (!recentlyKod && (debouncedOppBalls == 3 || (sampledOppHpPct in 1..100 && oppHpConfirmFrames >= 2))) ||
                 (faintedLiveHpFrames >= 2 && (sampledOppHpPct >= 15 || !recentlyKod))
+        }
+
+        internal fun shouldTreatPlayerSwapAsOppChargeCatchStatic(
+            activeUserIdx: Int,
+            preChargeUserSlot: Int,
+            preChargeUserAlreadyFainted: Boolean,
+            postOppChargedMissingPlayerHpFrames: Int,
+            preChargeUserHpBefore: Int,
+            preChargeUserHpNow: Int,
+            activeUserHpBefore: Int,
+            activeUserHpNow: Int,
+            lastPlayerSwitchTimeMs: Long,
+            lastDetectedBannerMoveActor: String,
+            lastDetectedBannerMoveTimeMs: Long,
+            pendingChargedAttackStartMs: Long
+        ): Boolean {
+            if (activeUserIdx !in 0..2 || preChargeUserSlot !in 0..2 || activeUserIdx == preChargeUserSlot) return false
+            if (preChargeUserAlreadyFainted || postOppChargedMissingPlayerHpFrames >= 6) return false
+            val preSlotDropped = (preChargeUserHpBefore - preChargeUserHpNow).coerceAtLeast(0)
+            val activeSlotDropped = (activeUserHpBefore - activeUserHpNow).coerceAtLeast(0)
+            // Immediate post-hit player swap (e.g. Corsola 40%->15% then swap to Melmetal 17% before opp charge clears):
+            if (preSlotDropped >= 4 && activeSlotDropped <= 2) return false
+            if (lastDetectedBannerMoveActor == "opp" &&
+                lastDetectedBannerMoveTimeMs > 0L &&
+                lastDetectedBannerMoveTimeMs >= pendingChargedAttackStartMs - 1000L &&
+                lastPlayerSwitchTimeMs > lastDetectedBannerMoveTimeMs &&
+                activeSlotDropped <= 2
+            ) {
+                return false
+            }
+            return true
+        }
+
+        internal fun shouldTreatOppSwapAsUserChargeCatchStatic(
+            oppSwappedDuringPlayerCharge: Boolean,
+            preChargeOppAlreadyFainted: Boolean,
+            postUserChargedMissingOppHpFrames: Int,
+            sampledOppHpPct: Int,
+            sampledOppBalls: Int,
+            pendingChargedAttackPreOppBalls: Int,
+            ballsProveNoNewOppFaint: Boolean,
+            oppSwapEndTimeMs: Long,
+            pendingChargedAttackStartMs: Long,
+            lastOppSwitchWasFaint: Boolean,
+            oppShieldedOrBlockedEarly: Boolean,
+            catchSlotHpDrop: Int
+        ): Boolean {
+            if (!oppSwappedDuringPlayerCharge || preChargeOppAlreadyFainted) return false
+            if (sampledOppBalls in 1 until pendingChargedAttackPreOppBalls) return false
+            val survivingCatchHpReturned = sampledOppHpPct in 1..100 && (ballsProveNoNewOppFaint || catchSlotHpDrop >= 4)
+            if (postUserChargedMissingOppHpFrames >= 6 && !survivingCatchHpReturned) return false
+            return oppSwapEndTimeMs <= pendingChargedAttackStartMs ||
+                !lastOppSwitchWasFaint ||
+                oppShieldedOrBlockedEarly ||
+                catchSlotHpDrop >= 4
+        }
+
+        internal fun shouldMarkLethalDisappearingOppKoStatic(
+            oppShieldedOrBlockedEarly: Boolean,
+            ballsProveNoNewOppFaint: Boolean,
+            sampledOppHpPct: Int,
+            hasReturnedCombatCircles: Boolean,
+            postUserChargedMissingOppHpFrames: Int,
+            sampledOppBalls: Int,
+            pendingChargedAttackPreOppBalls: Int,
+            pendingChargedAttackPreOppShields: Int,
+            hasConfirmedUserMoveBanner: Boolean,
+            maxUserCandExpectedDmgPct: Int,
+            hpBefore: Int
+        ): Boolean {
+            if (oppShieldedOrBlockedEarly || sampledOppHpPct != -1) return false
+            val lethalThreshold = (hpBefore * 0.80).toInt().coerceAtLeast(20)
+            if (hasReturnedCombatCircles &&
+                !ballsProveNoNewOppFaint &&
+                (postUserChargedMissingOppHpFrames >= 6 || (postUserChargedMissingOppHpFrames >= 4 && sampledOppBalls in 1 until pendingChargedAttackPreOppBalls)) &&
+                maxUserCandExpectedDmgPct >= lethalThreshold
+            ) {
+                return true
+            }
+            // Timeout/post-faint pause fallback: opponent's 3rd Pokéball hasn't dimmed yet and combat circles stay hidden
+            // during the opponent's post-faint switch pause, while an unshielded 0-shield overkill (e.g. 44% into 15% HP)
+            // keeps sampledOppHpPct == -1 for >=6 frames after "<User> used <Move>!".
+            val clearOverkillThreshold = max(hpBefore + 12, (hpBefore * 1.25).toInt())
+            return pendingChargedAttackPreOppShields == 0 &&
+                hasConfirmedUserMoveBanner &&
+                postUserChargedMissingOppHpFrames >= 6 &&
+                hpBefore in 1..35 &&
+                maxUserCandExpectedDmgPct >= clearOverkillThreshold
+        }
+
+        internal fun shouldAttemptHigherEptFastMoveRevertStatic(
+            totalTargetEnergy: Int,
+            preOppEnergy: Int,
+            rawPreFloorOppEnergy: Int,
+            attackerFastEnergy: Int,
+            attackerFastTurns: Int,
+            phaseElapsedMs: Long,
+            phaseStartOppEnergy: Int,
+            isNonStandardOverride: Boolean
+        ): Boolean {
+            if ((totalTargetEnergy - preOppEnergy) > attackerFastEnergy) return true
+            if (rawPreFloorOppEnergy in 0 until totalTargetEnergy &&
+                (totalTargetEnergy - rawPreFloorOppEnergy) > attackerFastEnergy
+            ) {
+                if (isNonStandardOverride) return true
+                if (phaseElapsedMs in 500L..15000L && phaseStartOppEnergy in 0..100) {
+                    val safeTurns = attackerFastTurns.coerceIn(1, 5)
+                    val maxPhysMoves = ((phaseElapsedMs + 250L) / (safeTurns * 500L)).toInt().coerceAtLeast(0)
+                    if (phaseStartOppEnergy + maxPhysMoves * attackerFastEnergy < totalTargetEnergy) {
+                        return true
+                    }
+                }
+            }
+            return false
         }
 
         /**
@@ -22158,15 +22272,25 @@ class OverlayService : LifecycleService() {
                 sampledPlayerBalls in 1 until pendingChargedAttackPreUserBalls ||
                 debouncedPlayerBalls in 1 until pendingChargedAttackPreUserBalls
         )
-        val playerCaughtMove = activeUserIdx in 0..2 &&
-            preChargeUserSlot in 0..2 &&
-            activeUserIdx != preChargeUserSlot &&
-            !preChargeUserAlreadyFainted &&
-            postOppChargedMissingPlayerHpFrames < 6
-        val defenderUserIdx = if (activeUserIdx != preChargeUserSlot &&
-            (preChargeUserAlreadyFainted || (postOppChargedMissingPlayerHpFrames >= 6 && (nowMs - lastPlayerSwitchTimeMs) > 3000L))
-        ) {
-            // Replacement player Pokémon entered after pre-charge Pokémon fainted
+        val preChargeUserHpBefore = pendingChargedAttackPreUserSlotHp[preChargeUserSlot].coerceIn(1, 100)
+        val preChargeUserHpNow = playerSlotHpPct[preChargeUserSlot].coerceIn(0, 100)
+        val activeUserHpBefore = pendingChargedAttackPreUserSlotHp[activeUserIdx.coerceIn(0, 2)].coerceIn(1, 100)
+        val activeUserHpNow = playerSlotHpPct[activeUserIdx.coerceIn(0, 2)].coerceIn(0, 100)
+        val playerCaughtMove = OverlayService.shouldTreatPlayerSwapAsOppChargeCatchStatic(
+            activeUserIdx = activeUserIdx,
+            preChargeUserSlot = preChargeUserSlot,
+            preChargeUserAlreadyFainted = preChargeUserAlreadyFainted,
+            postOppChargedMissingPlayerHpFrames = postOppChargedMissingPlayerHpFrames,
+            preChargeUserHpBefore = preChargeUserHpBefore,
+            preChargeUserHpNow = preChargeUserHpNow,
+            activeUserHpBefore = activeUserHpBefore,
+            activeUserHpNow = activeUserHpNow,
+            lastPlayerSwitchTimeMs = lastPlayerSwitchTimeMs,
+            lastDetectedBannerMoveActor = lastDetectedBannerMoveActor,
+            lastDetectedBannerMoveTimeMs = lastDetectedBannerMoveTimeMs,
+            pendingChargedAttackStartMs = pendingChargedAttackStartMs
+        )
+        val defenderUserIdx = if (activeUserIdx != preChargeUserSlot && !playerCaughtMove) {
             preChargeUserSlot
         } else {
             activeUserIdx.coerceIn(0, 2)
@@ -22386,7 +22510,21 @@ class OverlayService : LifecycleService() {
             ?: attackerOppMeta.defaultFastMove
         var attackerFastTurns = OverlayService.resolveFastTurnsStatic(attackerFastName, attackerOppMeta.fastTurns).coerceIn(1, 5)
         var attackerFastEnergy = OverlayService.resolveFastEnergyStatic(attackerFastName, attackerFastTurns).coerceIn(2, 20)
-        if (resolvedOppMove != null && (totalTargetEnergy - pendingChargedAttackPreOppEnergy) > attackerFastEnergy && attackerOppSlotIdx in 0..2) {
+        val isNonStdOverride = !detectedOppFastMoveOverride[attackerOppSlotIdx].isNullOrBlank()
+        val rawPreForRevert = pendingChargedAttackRawPreFloorOppEnergy.takeIf { it in 0..100 } ?: pendingChargedAttackPreOppEnergy
+        if (resolvedOppMove != null &&
+            attackerOppSlotIdx in 0..2 &&
+            OverlayService.shouldAttemptHigherEptFastMoveRevertStatic(
+                totalTargetEnergy = totalTargetEnergy,
+                preOppEnergy = pendingChargedAttackPreOppEnergy,
+                rawPreFloorOppEnergy = rawPreForRevert,
+                attackerFastEnergy = attackerFastEnergy,
+                attackerFastTurns = attackerFastTurns,
+                phaseElapsedMs = pendingChargedAttackPhaseElapsedMs,
+                phaseStartOppEnergy = pendingChargedAttackPhaseStartOppEnergy,
+                isNonStandardOverride = isNonStdOverride
+            )
+        ) {
             val curEpt = attackerFastEnergy.toDouble() / attackerFastTurns.toDouble()
             val slotTurns = oppSlotTurnsOnField[attackerOppSlotIdx].coerceAtLeast(attackerFastTurns)
             var bestHigherEptFast: Triple<String, Int, Int>? = null
@@ -22423,7 +22561,7 @@ class OverlayService : LifecycleService() {
                 oppFastMoveStatus[attackerOppSlotIdx] = if (revertedToStdFast) "confirmed_standard" else "confirmed_non_standard"
                 oppSlotLiveInBpDeltaHp[attackerOppSlotIdx] = 0
                 oppSlotBpToastEmitted[attackerOppSlotIdx] = false
-                val approxOldMoves = max(1, (pendingChargedAttackPreOppEnergy + attackerFastEnergy - 1) / max(1, attackerFastEnergy))
+                val approxOldMoves = max(1, (rawPreForRevert + attackerFastEnergy - 1) / max(1, attackerFastEnergy))
                 val approxElapsedTurns = if (slotTurns > 0) min(slotTurns, approxOldMoves * attackerFastTurns + newTurns) else (approxOldMoves * attackerFastTurns)
                 val approxNewMoves = max(1, (approxElapsedTurns + newTurns / 2) / max(1, newTurns))
                 val recalcPreEnergy = max(totalTargetEnergy, (approxNewMoves * newEnergy).coerceIn(0, min(100, totalTargetEnergy + newEnergy)))
@@ -22676,22 +22814,29 @@ class OverlayService : LifecycleService() {
                 debouncedOppBalls in 1 until pendingChargedAttackPreOppBalls
         )
 
-        // v3.92 / v7.42: Detect if the Opponent Caught the Player's Charged Move on `effectiveCatchDefenderSlot` (never when pre-charge defender already fainted)!
-        val isOppCatchDuringThrow = oppSwappedDuringPlayerCharge &&
-            !preChargeOppAlreadyFainted &&
-            postUserChargedMissingOppHpFrames < 6 &&
-            (sampledOppBalls !in 1 until pendingChargedAttackPreOppBalls) &&
-            (oppSwapEndTimeMs <= pendingChargedAttackStartMs ||
-                !lastOppSwitchWasFaint ||
-                oppShieldedOrBlockedEarly ||
-                (pendingChargedAttackPreOppSlotHp[effectiveCatchDefenderSlot] - oppSlotHpPct[effectiveCatchDefenderSlot]) >= 4)
-
         // v3.93/v3.94/v6.22: Never mark an additional opponent slot fainted if visible Pokéballs, shield usage, or BLOCKED!/disguise banner prove no new faint occurred!
         val ballsProveNoNewOppFaint = sampledOppBalls == 3 ||
             debouncedOppBalls == 3 ||
             oppShieldedOrBlockedEarly ||
             (sampledOppBalls >= pendingChargedAttackPreOppBalls && debouncedOppBalls >= pendingChargedAttackPreOppBalls) ||
             (debouncedOppBalls == 2 && pendingChargedAttackPreOppBalls <= 2 && oppFaintedSlots.count { it } >= 1)
+
+        // v3.92 / v7.42: Detect if the Opponent Caught the Player's Charged Move on `effectiveCatchDefenderSlot` (never when pre-charge defender already fainted)!
+        val catchSlotHpDrop = (pendingChargedAttackPreOppSlotHp[effectiveCatchDefenderSlot] - oppSlotHpPct[effectiveCatchDefenderSlot]).coerceAtLeast(0)
+        val isOppCatchDuringThrow = OverlayService.shouldTreatOppSwapAsUserChargeCatchStatic(
+            oppSwappedDuringPlayerCharge = oppSwappedDuringPlayerCharge,
+            preChargeOppAlreadyFainted = preChargeOppAlreadyFainted,
+            postUserChargedMissingOppHpFrames = postUserChargedMissingOppHpFrames,
+            sampledOppHpPct = sampledOppHpPct,
+            sampledOppBalls = sampledOppBalls,
+            pendingChargedAttackPreOppBalls = pendingChargedAttackPreOppBalls,
+            ballsProveNoNewOppFaint = ballsProveNoNewOppFaint,
+            oppSwapEndTimeMs = oppSwapEndTimeMs,
+            pendingChargedAttackStartMs = pendingChargedAttackStartMs,
+            lastOppSwitchWasFaint = lastOppSwitchWasFaint,
+            oppShieldedOrBlockedEarly = oppShieldedOrBlockedEarly,
+            catchSlotHpDrop = catchSlotHpDrop
+        )
         if (postUserChargedMissingOppHpFrames >= 6 && !ballsProveNoNewOppFaint && sampledOppHpPct == -1) {
             // Lock faint attribution to pre-KO active (or catch-swap) opponent slot and cross-check with lowest HP history
             val preferredFaintSlot = if (pendingChargedAttackWasOppCatch && catchSwapTargetSlot != null) {
@@ -22846,13 +22991,24 @@ class OverlayService : LifecycleService() {
         } else {
             pendingChargedAttackPreOppHp.coerceIn(1, 100)
         }
-        // v6.04 / v6.22: Lethal Disappearing Opponent HP Bar KO detection gated on sampledOppHpPct == -1 + !oppShieldedOrBlockedEarly + combat HUD return
-        val isLethalDisappearingOppHpBar = !oppShieldedOrBlockedEarly &&
-            !ballsProveNoNewOppFaint &&
-            sampledOppHpPct == -1 &&
-            hasReturnedCombatCircles &&
-            (postUserChargedMissingOppHpFrames >= 6 || (postUserChargedMissingOppHpFrames >= 4 && sampledOppBalls in 1 until pendingChargedAttackPreOppBalls)) &&
-            maxUserCandExpectedDmgPct >= (hpBefore * 0.80).toInt().coerceAtLeast(20)
+        val hasConfirmedUserBannerForKo = (lastDetectedBannerMoveActor == "user" &&
+            (nowMs - lastDetectedBannerMoveTimeMs) <= 7500L &&
+            lastDetectedBannerMoveName.isNotBlank()) ||
+            (pendingUserChargeConfirmedByOcr && lastUserChargeResolvedMoveName.isNotBlank())
+        // v6.04 / v6.22: Lethal Disappearing Opponent HP Bar KO detection gated on sampledOppHpPct == -1 + !oppShieldedOrBlockedEarly
+        val isLethalDisappearingOppHpBar = OverlayService.shouldMarkLethalDisappearingOppKoStatic(
+            oppShieldedOrBlockedEarly = oppShieldedOrBlockedEarly,
+            ballsProveNoNewOppFaint = ballsProveNoNewOppFaint,
+            sampledOppHpPct = sampledOppHpPct,
+            hasReturnedCombatCircles = hasReturnedCombatCircles,
+            postUserChargedMissingOppHpFrames = postUserChargedMissingOppHpFrames,
+            sampledOppBalls = sampledOppBalls,
+            pendingChargedAttackPreOppBalls = pendingChargedAttackPreOppBalls,
+            pendingChargedAttackPreOppShields = pendingChargedAttackPreOppShields,
+            hasConfirmedUserMoveBanner = hasConfirmedUserBannerForKo,
+            maxUserCandExpectedDmgPct = maxUserCandExpectedDmgPct,
+            hpBefore = hpBefore
+        )
         if (isLethalDisappearingOppHpBar && !oppFaintedSlots[defenderOppIdx]) {
             if (oppSlotEnergy[defenderOppIdx] > 0) {
                 oppSlotPreFaintEnergy[defenderOppIdx] = oppSlotEnergy[defenderOppIdx]

@@ -23,9 +23,23 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v10.35',
+    codename: 'Electric Badge Vision, Charged Defender/KO Attribution, Raw-Pre-Floor Fast-Move Revert & Coach Sync',
+    badge: 'CURRENT',
+    date: 'Dec 2026',
+    summary: 'Fixes bright-yellow Electric type badge glyph detection (Unovan Stunfisk), hardens charged-attack defender, catch-swap, and lethal-KO attribution, evaluates raw pre-floor energy in the higher-EPT fast-move revert guard (Annihilape Counter -> Low Kick), syncs bundled Coach defaults to coach_v1_20261202_295b, and adds v10.34 auto-item retroactive audit rules.',
+    icon: '⚡',
+    accentColor: '#38BDF8',
+    highlights: [
+      'Electric-Type Badge Glyph & Color Prototype (PixelScannerEngine.kt, OverlayFixesUnitTest.kt): Adds adaptive white-glyph contrast for bright saturated Electric rings and updates the Electric badge prototype + tie-breaker.',
+      'Charged Defender, Catch-Swap & Lethal-KO Attribution (OverlayService.kt, OverlayFixesUnitTest.kt): Prevents post-hit player swaps from overwriting pre-charge HP drops, catches same-frame opponent catch-swaps, and detects 0-shield lethal KOs during post-faint switch pauses.',
+      'Raw Pre-Floor Fast-Move Revert (OverlayService.kt, OverlayFixesUnitTest.kt): Evaluates pendingChargedAttackRawPreFloorOppEnergy + physical phase ceiling so floor padding never hides impossible non-standard fast-move locks.',
+      'Coach Model coach_v1_20261202_295b Sync & Retroactive Audit Rules (coachModelDefaults.ts, TeamAndMetaEngine.kt, nightly-telemetry-audit.mjs): Syncs bundled TS/Kotlin Coach defaults to coach_v1_20261202_295b while keeping visual form calibration logging active for live Castform/Stunfisk verification.'
+    ]
+  },
+  {
     version: 'v10.34',
     codename: 'State-Machine Concurrency Hardening, Energy/Vision Audit Fixes & OOM Prevention',
-    badge: 'CURRENT',
     date: 'Dec 2026',
     summary: 'Eliminates the Vision vs. OCR concurrency data race on Attack incoming!, tightens the opponent energy overcount auditor, fixes ★HP meter catch-up stacking, missed-prompt banner deduction, snuck-move double-crediting, Castform Normal-type badge vision, false-faint resurrection, and Mimikyu Disguise release, and bundles Android OutOfMemoryError storage compaction and sprite-cache hardening.',
     icon: '🛡️',

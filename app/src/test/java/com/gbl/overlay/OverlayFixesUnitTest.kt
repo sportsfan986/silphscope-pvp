@@ -2139,4 +2139,164 @@ class OverlayFixesUnitTest {
             ).first
         )
     }
+
+    @Test
+    fun testElectricAndNormalTypeBadgeVisualClassification() {
+        // 1. Bright yellow Electric badge lightning-bolt glyph passes while yellow ring pixels do not (log-1796178847078-395)
+        assertTrue(VisualFormClassifier.isBadgeWhiteGlyphPixel(248, 248, 244, 234.7f, 55.7f))
+        assertFalse(VisualFormClassifier.isBadgeWhiteGlyphPixel(255, 248, 113, 234.7f, 55.7f))
+
+        // 2. Unovan Stunfisk ([ground, electric]) locks cleanly over Galarian Stunfisk ([ground, steel])
+        val stunfiskForms = OverlayService.Companion.FormResolver.getEligibleAutoDisambiguationVariants("stunfisk", "GREAT LEAGUE", -1)
+        val groundSample = fakeBadgeSlot(204, 136, 120, 11.4f, 41.2f, 80.0f)
+        val electricSample = fakeBadgeSlot(238, 237, 117, 59.5f, 50.8f, 93.3f)
+        val stunfiskRes = VisualFormClassifier.classifyLegalFormByTypeBadges(stunfiskForms, groundSample, electricSample, isOpponent = true)
+        assertTrue(stunfiskRes.valid)
+        assertEquals("Stunfisk", stunfiskRes.matchedVariantName)
+
+        // 3. Normal Castform ([normal]) locks cleanly over Sunny/Rainy/Snowy (log-1796175764900-953; loaded via gamemaster at runtime)
+        val castformForms: List<OverlayService.Companion.PokemonMeta> = listOf(
+            OverlayService.Companion.PokemonMeta("Castform", "castform", "castform", "Base", listOf("normal"), 1500, "Hex", 3, "Weather Ball (Normal)", "Energy Ball"),
+            OverlayService.Companion.PokemonMeta("Castform (Sunny)", "castform_sunny", "castform", "Sunny", listOf("fire"), 1500, "Ember", 2, "Weather Ball (Fire)", "Solar Beam"),
+            OverlayService.Companion.PokemonMeta("Castform (Rainy)", "castform_rainy", "castform", "Rainy", listOf("water"), 1500, "Water Gun", 1, "Weather Ball (Water)", "Thunder"),
+            OverlayService.Companion.PokemonMeta("Castform (Snowy)", "castform_snowy", "castform", "Snowy", listOf("ice"), 1500, "Powder Snow", 2, "Weather Ball (Ice)", "Blizzard")
+        )
+        val normalSample = fakeBadgeSlot(163, 178, 184, 197.1f, 11.4f, 72.2f)
+        val castformRes = VisualFormClassifier.classifyLegalFormByTypeBadges(castformForms, emptyBadgeSlot(), normalSample, isOpponent = true)
+        assertTrue(castformRes.valid)
+        assertEquals("Castform", castformRes.matchedVariantName)
+    }
+
+    @Test
+    fun testChargedAttackDefenderAndLethalKoAttribution() {
+        // A1: Lethal 0-shield overkill KO on Shadow Cacturne even while combat circles remain hidden during post-faint pause
+        assertTrue(
+            OverlayService.shouldMarkLethalDisappearingOppKoStatic(
+                oppShieldedOrBlockedEarly = false,
+                ballsProveNoNewOppFaint = true,
+                sampledOppHpPct = -1,
+                hasReturnedCombatCircles = false,
+                postUserChargedMissingOppHpFrames = 8,
+                sampledOppBalls = 3,
+                pendingChargedAttackPreOppBalls = 3,
+                pendingChargedAttackPreOppShields = 0,
+                hasConfirmedUserMoveBanner = true,
+                maxUserCandExpectedDmgPct = 44,
+                hpBefore = 15
+            )
+        )
+        assertFalse(
+            OverlayService.shouldMarkLethalDisappearingOppKoStatic(
+                oppShieldedOrBlockedEarly = true,
+                ballsProveNoNewOppFaint = true,
+                sampledOppHpPct = -1,
+                hasReturnedCombatCircles = false,
+                postUserChargedMissingOppHpFrames = 8,
+                sampledOppBalls = 3,
+                pendingChargedAttackPreOppBalls = 3,
+                pendingChargedAttackPreOppShields = 0,
+                hasConfirmedUserMoveBanner = true,
+                maxUserCandExpectedDmgPct = 44,
+                hpBefore = 15
+            )
+        )
+        assertFalse(
+            OverlayService.shouldMarkLethalDisappearingOppKoStatic(
+                oppShieldedOrBlockedEarly = false,
+                ballsProveNoNewOppFaint = true,
+                sampledOppHpPct = -1,
+                hasReturnedCombatCircles = false,
+                postUserChargedMissingOppHpFrames = 8,
+                sampledOppBalls = 3,
+                pendingChargedAttackPreOppBalls = 3,
+                pendingChargedAttackPreOppShields = 0,
+                hasConfirmedUserMoveBanner = true,
+                maxUserCandExpectedDmgPct = 18,
+                hpBefore = 15
+            )
+        )
+
+        // A2: Corsola 40%->15% then immediate swap to Melmetal 17%->17% after Bulldoze banner must NOT be treated as a catch-swap
+        assertFalse(
+            OverlayService.shouldTreatPlayerSwapAsOppChargeCatchStatic(
+                activeUserIdx = 1,
+                preChargeUserSlot = 2,
+                preChargeUserAlreadyFainted = false,
+                postOppChargedMissingPlayerHpFrames = 0,
+                preChargeUserHpBefore = 40,
+                preChargeUserHpNow = 15,
+                activeUserHpBefore = 17,
+                activeUserHpNow = 17,
+                lastPlayerSwitchTimeMs = 176_650L,
+                lastDetectedBannerMoveActor = "opp",
+                lastDetectedBannerMoveTimeMs = 174_290L,
+                pendingChargedAttackStartMs = 168_440L
+            )
+        )
+        // Genuine pre-impact player catch-swap remains true
+        assertTrue(
+            OverlayService.shouldTreatPlayerSwapAsOppChargeCatchStatic(
+                activeUserIdx = 1,
+                preChargeUserSlot = 2,
+                preChargeUserAlreadyFainted = false,
+                postOppChargedMissingPlayerHpFrames = 0,
+                preChargeUserHpBefore = 40,
+                preChargeUserHpNow = 40,
+                activeUserHpBefore = 100,
+                activeUserHpNow = 75,
+                lastPlayerSwitchTimeMs = 169_000L,
+                lastDetectedBannerMoveActor = "",
+                lastDetectedBannerMoveTimeMs = 0L,
+                pendingChargedAttackStartMs = 168_440L
+            )
+        )
+
+        // A3: Same-frame Rillaboom catch-swap (81% -> 54%) remains catch-swap even if opp HP blinked during swap
+        assertTrue(
+            OverlayService.shouldTreatOppSwapAsUserChargeCatchStatic(
+                oppSwappedDuringPlayerCharge = true,
+                preChargeOppAlreadyFainted = false,
+                postUserChargedMissingOppHpFrames = 8,
+                sampledOppHpPct = 54,
+                sampledOppBalls = 3,
+                pendingChargedAttackPreOppBalls = 3,
+                ballsProveNoNewOppFaint = true,
+                oppSwapEndTimeMs = 166_400L,
+                pendingChargedAttackStartMs = 122_420L,
+                lastOppSwitchWasFaint = false,
+                oppShieldedOrBlockedEarly = false,
+                catchSlotHpDrop = 27
+            )
+        )
+    }
+
+    @Test
+    fun testHigherEptFastMoveRevertChecksRawPreFloorEnergy() {
+        // Issue 4: Annihilape Low Kick (8E) falsely locked Counter (6E); floor padded 24E -> 42E must NOT hide the -16E deficit
+        assertTrue(
+            OverlayService.shouldAttemptHigherEptFastMoveRevertStatic(
+                totalTargetEnergy = 40,
+                preOppEnergy = 42,
+                rawPreFloorOppEnergy = 24,
+                attackerFastEnergy = 6,
+                attackerFastTurns = 2,
+                phaseElapsedMs = 6737L,
+                phaseStartOppEnergy = 0,
+                isNonStandardOverride = true
+            )
+        )
+        // Clean Counter throw within 1-move boundary (36E vs 40E) must NOT trigger revert
+        assertFalse(
+            OverlayService.shouldAttemptHigherEptFastMoveRevertStatic(
+                totalTargetEnergy = 40,
+                preOppEnergy = 42,
+                rawPreFloorOppEnergy = 36,
+                attackerFastEnergy = 6,
+                attackerFastTurns = 2,
+                phaseElapsedMs = 6737L,
+                phaseStartOppEnergy = 0,
+                isNonStandardOverride = true
+            )
+        )
+    }
 }

@@ -95,69 +95,93 @@ function computeClutchHighlightWindow(rawDurationSec, inflections, fallbackLabel
 // src/data/coachModelDefaults.ts
 const BUNDLED_COACH_MODEL_DEFAULTS = {
 	"modelSchemaVersion": 1,
-	"modelId": "coach_v1_20261130_272b",
-	"trainedAt": "2026-11-30T10:12:58.979Z",
-	"battlesUsed": 272,
-	"backlineBattlesUsed": 644,
-	"samplesUsed": 4920,
+	"modelId": "coach_v1_20261202_295b",
+	"trainedAt": "2026-12-02T12:14:05.344Z",
+	"battlesUsed": 295,
+	"backlineBattlesUsed": 667,
+	"samplesUsed": 5289,
+	"promotion": {
+		"eligible": true,
+		"brierImprovement": .0108,
+		"eceImprovement": .0342,
+		"reason": "CV Brier improved by +0.0108 (0.2194 -> 0.2086)"
+	},
+	"cvMetrics": {
+		"legacy": {
+			"brierScore": .2194,
+			"logLoss": .6293,
+			"ece": .0707,
+			"accuracyPct": 64.8
+		},
+		"trained": {
+			"brierScore": .2086,
+			"logLoss": .6046,
+			"ece": .0365,
+			"accuracyPct": 66.8
+		}
+	},
 	"winProbWeights": {
 		"bias": 0,
 		"activeBr": .1,
-		"activeHp": .5214,
-		"activeEnergyReady": .4355,
-		"shieldLead": .2579,
-		"shieldMid": .3882,
-		"shieldEnd": .6429,
-		"aliveDiff": .8847,
-		"totalHpDiff": .6613,
-		"backlineAlign": .15,
-		"swapLock": .3391,
-		"buffStageNet": .5094,
-		"koRace": .3666,
-		"benchBankedEnergy": .2038,
-		"switchAdvantage": .1427
+		"activeHp": .5347,
+		"activeEnergyReady": .4451,
+		"shieldLead": .2518,
+		"shieldMid": .4024,
+		"shieldEnd": .6375,
+		"aliveDiff": .9127,
+		"totalHpDiff": .6852,
+		"backlineAlign": .1665,
+		"swapLock": .3582,
+		"buffStageNet": .5073,
+		"koRace": .3849,
+		"benchBankedEnergy": .2637,
+		"switchAdvantage": .1412
 	},
 	"leagueCalibration": {
 		"GREAT LEAGUE": {
-			"scale": .752,
+			"scale": .886,
 			"bias": 0,
-			"battles": 53
+			"battles": 71
 		},
 		"ULTRA LEAGUE": {
-			"scale": .95,
+			"scale": .933,
 			"bias": 0,
-			"battles": 134
+			"battles": 139
 		},
 		"MASTER LEAGUE": {
-			"scale": 1.048,
+			"scale": 1.031,
 			"bias": 0,
 			"battles": 82
 		}
 	},
 	"oppShieldPolicy": {
-		"sampleCount": 1186,
-		"shieldRatePct": 40.1,
-		"bias": -1.2181,
+		"sampleCount": 1269,
+		"shieldRatePct": 40.7,
+		"bias": -1.1851,
 		"weights": {
-			"dmgFracOfHp": .478,
-			"rawDmgFrac": .368,
-			"isLethal": .7794,
-			"has2Shields": .3036,
-			"isBaitMove": -.4808,
-			"oppEnergyReady": .2567
+			"dmgFracOfHp": .4539,
+			"rawDmgFrac": .3774,
+			"isLethal": .7853,
+			"has2Shields": .301,
+			"isBaitMove": -.4752,
+			"oppEnergyReady": .2665
 		}
 	},
 	"oppStrategyProfile": {
-		"baitRateWithShields": .7,
+		"baitRateWithShields": .706,
 		"nukeRateNoShields": .35,
-		"counterSwapBrDropMedian": 111,
-		"minimaxRationalityAlpha": .65
+		"counterSwapBrDropMedian": 114,
+		"minimaxRationalityAlpha": .65,
+		"oppCatchAttemptRate": .095,
+		"oppOptimalTimingRate": .92
 	},
 	"tacticalCoach": {
 		"abbLeadStayMinBr": 560,
 		"abbBaitMinBr": 465,
 		"abcLeadStayMinBr": 550,
 		"abcSoftLoseMinBr": 475,
+		"duoLeadStayMinBr": 540,
+		"duoSoftLoseMinBr": 480,
 		"shieldLethalMarginPct": 5,
 		"counterSwapGainThreshold": 45
 	},
@@ -245,6 +269,15 @@ const BUNDLED_COACH_MODEL_DEFAULTS = {
 						"n": 2
 					}
 				],
+				"corviknight": [{
+					"sp": "Skeledirge",
+					"w": .094,
+					"n": 2
+				}, {
+					"sp": "Tinkaton",
+					"w": .094,
+					"n": 2
+				}],
 				"florges": [
 					{
 						"sp": "Skeledirge",
@@ -267,15 +300,6 @@ const BUNDLED_COACH_MODEL_DEFAULTS = {
 						"n": 2
 					}
 				],
-				"corviknight": [{
-					"sp": "Skeledirge",
-					"w": .102,
-					"n": 2
-				}, {
-					"sp": "Tinkaton",
-					"w": .102,
-					"n": 2
-				}],
 				"virizion": [
 					{
 						"sp": "Feraligatr",
@@ -683,18 +707,22 @@ const BUNDLED_COACH_MODEL_DEFAULTS = {
 					"n": 2
 				}]
 			},
-			"battles": 325
+			"battles": 330
 		},
 		"GREAT LEAGUE": {
 			"byLead": {
+				"melmetal": [{
+					"sp": "Azumarill",
+					"w": .2,
+					"n": 2
+				}, {
+					"sp": "Shadow Kanto Ninetales",
+					"w": .2,
+					"n": 2
+				}],
 				"charjabug": [{
 					"sp": "Jellicent",
 					"w": .217,
-					"n": 2
-				}],
-				"melmetal": [{
-					"sp": "Azumarill",
-					"w": .294,
 					"n": 2
 				}],
 				"dunsparce": [
@@ -714,6 +742,23 @@ const BUNDLED_COACH_MODEL_DEFAULTS = {
 						"n": 1
 					}
 				],
+				"shadow gallade": [
+					{
+						"sp": "Pelipper",
+						"w": .273,
+						"n": 1
+					},
+					{
+						"sp": "Masquerain",
+						"w": .273,
+						"n": 1
+					},
+					{
+						"sp": "Lucario",
+						"w": .273,
+						"n": 1
+					}
+				],
 				"dusknoir": [{
 					"sp": "Cradily",
 					"w": .333,
@@ -729,15 +774,6 @@ const BUNDLED_COACH_MODEL_DEFAULTS = {
 					"n": 1
 				}, {
 					"sp": "Talonflame",
-					"w": .333,
-					"n": 1
-				}],
-				"annihilape": [{
-					"sp": "Umbreon",
-					"w": .333,
-					"n": 1
-				}, {
-					"sp": "Tinkaton",
 					"w": .333,
 					"n": 1
 				}],
@@ -765,15 +801,6 @@ const BUNDLED_COACH_MODEL_DEFAULTS = {
 					"n": 1
 				}, {
 					"sp": "Kanto Ninetales",
-					"w": .333,
-					"n": 1
-				}],
-				"stunfisk": [{
-					"sp": "Raichu",
-					"w": .333,
-					"n": 1
-				}, {
-					"sp": "Azumarill",
 					"w": .333,
 					"n": 1
 				}],
@@ -857,42 +884,6 @@ const BUNDLED_COACH_MODEL_DEFAULTS = {
 					"sp": "Wigglytuff",
 					"w": .333,
 					"n": 1
-				}],
-				"venusaur": [{
-					"sp": "Swampert",
-					"w": .333,
-					"n": 1
-				}, {
-					"sp": "Lapras",
-					"w": .333,
-					"n": 1
-				}],
-				"shiinotic": [{
-					"sp": "Cramorant",
-					"w": .333,
-					"n": 1
-				}, {
-					"sp": "Skeledirge",
-					"w": .333,
-					"n": 1
-				}],
-				"milotic": [{
-					"sp": "Corviknight",
-					"w": .333,
-					"n": 1
-				}, {
-					"sp": "Shadow Drifblim",
-					"w": .333,
-					"n": 1
-				}],
-				"marowak": [{
-					"sp": "Ferrothorn",
-					"w": .333,
-					"n": 1
-				}, {
-					"sp": "Greninja",
-					"w": .333,
-					"n": 1
 				}]
 			},
 			"byPair": { "melmetal|azumarill": [{
@@ -904,7 +895,7 @@ const BUNDLED_COACH_MODEL_DEFAULTS = {
 				"w": .368,
 				"n": 1
 			}] },
-			"battles": 81
+			"battles": 98
 		},
 		"MASTER LEAGUE": {
 			"byLead": {
