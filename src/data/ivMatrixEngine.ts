@@ -380,9 +380,15 @@ function buildLeagueOpponentPool(
 
     const resolved = resolveCombatPokemonForEngine(oppMember, normLeague);
     const primaryCharged =
-      resolved.chargedMoves.reduce((best, cur) =>
-        (cur.power || 0) >= (best.power || 0) ? cur : best
-      , resolved.chargedMoves[0]) || {
+      resolved.chargedMoves.reduce((best, cur) => {
+        const bp = best.power || 0;
+        const cp = cur.power || 0;
+        if (cp !== bp) return cp > bp ? cur : best;
+        const be = best.energyCost || 50;
+        const ce = cur.energyCost || 50;
+        if (ce !== be) return ce < be ? cur : best;
+        return cur.name.toLowerCase() < best.name.toLowerCase() ? cur : best;
+      }, resolved.chargedMoves[0]) || {
         name: "Body Slam",
         code: "BS",
         type: "normal",

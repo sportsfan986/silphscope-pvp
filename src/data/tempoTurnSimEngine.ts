@@ -410,6 +410,8 @@ function getChargedTypeMultiplier(atk: PackedCombatant, def: PackedCombatant, mo
 function findSelfDebuffMoveIdx(mon: PackedCombatant): number {
   let bestIdx = -1;
   let bestPwr = -1;
+  let bestCost = 999;
+  let bestName = "";
   for (let m = 0; m < 3; m++) {
     if (
       mon.cMovePower[m] > 0 &&
@@ -417,8 +419,16 @@ function findSelfDebuffMoveIdx(mon: PackedCombatant): number {
       mon.cBuffChance[m] >= 0.5
     ) {
       const pwr = mon.cMovePower[m] * mon.cMoveTypeMult[m];
-      if (pwr > bestPwr) {
+      const cost = mon.cMoveCost[m];
+      const mName = (mon.cMoveNames?.[m] || "").toLowerCase();
+      if (
+        pwr > bestPwr ||
+        (pwr === bestPwr &&
+          (cost < bestCost || (cost === bestCost && mName < bestName)))
+      ) {
         bestPwr = pwr;
+        bestCost = cost;
+        bestName = mName;
         bestIdx = m;
       }
     }
@@ -543,30 +553,77 @@ function selectMoveZeroGc(
   let bestIdx = -1;
   let bestDmg = -1;
   let bestCost = 999;
+  let bestBuff = -999;
+  let bestStab = 0;
+  let bestName = "";
   let cheapestIdx = -1;
   let cheapestCost = 999;
   let cheapestDmg = 0;
+  let cheapestBuff = -999;
+  let cheapestStab = 0;
+  let cheapestName = "";
   let nukeIdx = -1;
   let nukeCost = 999;
   let nukeDmg = -1;
+  let nukeBuff = -999;
+  let nukeStab = 0;
+  let nukeName = "";
 
   for (let m = 0; m < 3; m++) {
     if (atk.cMovePower[m] <= 0) continue;
     const cost = atk.cMoveCost[m];
     const d = chargedDamageScalar(atk, def, m, atkStg, defStg, getChargedTypeMultiplier(atk, def, m));
-    if (d > nukeDmg || (d === nukeDmg && cost < nukeCost)) {
+    const netBuff = (atk.cSelfAtk[m] + atk.cSelfDef[m] - atk.cOppAtk[m] - atk.cOppDef[m]) * atk.cBuffChance[m];
+    const stab = atk.cMoveTypeMult[m];
+    const mName = (atk.cMoveNames?.[m] || "").toLowerCase();
+
+    if (
+      d > nukeDmg ||
+      (d === nukeDmg &&
+        (cost < nukeCost ||
+          (cost === nukeCost &&
+            (netBuff > nukeBuff ||
+              (netBuff === nukeBuff &&
+                (stab > nukeStab || (stab === nukeStab && mName < nukeName)))))))
+    ) {
       nukeDmg = d;
       nukeCost = cost;
+      nukeBuff = netBuff;
+      nukeStab = stab;
+      nukeName = mName;
       nukeIdx = m;
     }
-    if (cost < cheapestCost || (cost === cheapestCost && d > cheapestDmg)) {
+    if (
+      cost < cheapestCost ||
+      (cost === cheapestCost &&
+        (d > cheapestDmg ||
+          (d === cheapestDmg &&
+            (netBuff > cheapestBuff ||
+              (netBuff === cheapestBuff &&
+                (stab > cheapestStab || (stab === cheapestStab && mName < cheapestName)))))))
+    ) {
       cheapestCost = cost;
       cheapestIdx = m;
       cheapestDmg = d;
+      cheapestBuff = netBuff;
+      cheapestStab = stab;
+      cheapestName = mName;
     }
-    if (atkEn >= cost && (d > bestDmg || (d === bestDmg && cost < bestCost))) {
+    if (
+      atkEn >= cost &&
+      (d > bestDmg ||
+        (d === bestDmg &&
+          (cost < bestCost ||
+            (cost === bestCost &&
+              (netBuff > bestBuff ||
+                (netBuff === bestBuff &&
+                  (stab > bestStab || (stab === bestStab && mName < bestName))))))))
+    ) {
       bestDmg = d;
       bestCost = cost;
+      bestBuff = netBuff;
+      bestStab = stab;
+      bestName = mName;
       bestIdx = m;
     }
   }

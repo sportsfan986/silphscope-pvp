@@ -785,9 +785,13 @@ object IvMatrixEngine {
                     oppIvs,
                     false
                 )
-                val c1Power = OverlayService.resolveChargedMoveStatsStatic(oppMeta.chargedMove1).power
-                val c2Power = OverlayService.resolveChargedMoveStatsStatic(oppMeta.chargedMove2).power
-                val primaryC = if (c1Power >= c2Power) oppMeta.chargedMove1 else oppMeta.chargedMove2
+                val c1Stats = OverlayService.resolveChargedMoveStatsStatic(oppMeta.chargedMove1)
+                val c2Stats = OverlayService.resolveChargedMoveStatsStatic(oppMeta.chargedMove2)
+                val primaryC = when {
+                    c1Stats.power != c2Stats.power -> if (c1Stats.power > c2Stats.power) oppMeta.chargedMove1 else oppMeta.chargedMove2
+                    c1Stats.energyCost != c2Stats.energyCost -> if (c1Stats.energyCost < c2Stats.energyCost) oppMeta.chargedMove1 else oppMeta.chargedMove2
+                    else -> if (oppMeta.chargedMove1.lowercase() <= oppMeta.chargedMove2.lowercase()) oppMeta.chargedMove1 else oppMeta.chargedMove2
+                }
                 val wRaw = if (oppMetaPool == OppMetaPoolMode.BLENDED_ELO_META) {
                     (blendedWeights[oppSlot.name]
                         ?: blendedWeights.entries.firstOrNull { it.key.equals(oppSlot.name, ignoreCase = true) || it.key.equals(oppClean, ignoreCase = true) }?.value

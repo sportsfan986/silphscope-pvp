@@ -18,10 +18,12 @@ import {
   type PokemonAutocompleteOption,
   type TeamMember,
   cleanSpeciesNameWithoutShadow,
+  enforceReturnInSlot1,
   evaluateIvSpreadDetails,
   findPokemonByName,
   formatFlipCode,
   formatLeagueDisplayLabel,
+  formatMoveNameWithLegacyMark,
   formatSpeciesDisplayName,
   getLeagueCpCap,
   getOpponentShieldFlips,
@@ -31,6 +33,7 @@ import {
   getRecommendedMovesForPokemon,
   getSpeciesCupRankInfo,
   getStoredMatchupTierThresholds,
+  isReturnMove,
   normalizeLeagueName,
   resolveLeagueCpTier,
   PINNED_RANK1_CANDIDATE_ID,
@@ -1001,39 +1004,76 @@ export function IvLabTab({
                       />
 
                       {/* Candidate Moveset */}
-                      <div className="grid grid-cols-3 gap-1.5">
-                        <MoveAutocompleteInput
-                          kind="fast"
-                          speciesName={formatSpeciesDisplayName(committedSpecies, cand.isShadow)}
-                          league={primaryLeague}
-                          value={cand.fastMove || ""}
-                          onChange={(mv) => updateCand({ fastMove: mv })}
-                          placeholder="Fast Move"
-                          ariaLabel="Fast Move"
-                          className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-semibold text-slate-200 focus:border-sky-400 focus:outline-none"
-                        />
-                        <MoveAutocompleteInput
-                          kind="charged"
-                          speciesName={formatSpeciesDisplayName(committedSpecies, cand.isShadow)}
-                          league={primaryLeague}
-                          value={cand.chargedMove1 || ""}
-                          onChange={(mv) => updateCand({ chargedMove1: mv })}
-                          placeholder="Charged 1"
-                          ariaLabel="Charged Move 1"
-                          className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-semibold text-slate-200 focus:border-sky-400 focus:outline-none"
-                        />
-                        <MoveAutocompleteInput
-                          kind="charged"
-                          align="right"
-                          speciesName={formatSpeciesDisplayName(committedSpecies, cand.isShadow)}
-                          league={primaryLeague}
-                          value={cand.chargedMove2 || ""}
-                          onChange={(mv) => updateCand({ chargedMove2: mv })}
-                          placeholder="Charged 2"
-                          ariaLabel="Charged Move 2"
-                          className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-semibold text-slate-200 focus:border-sky-400 focus:outline-none"
-                        />
-                      </div>
+                      {(() => {
+                        const candReturnLocked =
+                          isReturnMove(cand.chargedMove1) || isReturnMove(cand.chargedMove2);
+                        const spDisp = formatSpeciesDisplayName(committedSpecies, cand.isShadow);
+                        return (
+                          <div className="grid grid-cols-[1fr_1fr_auto_1fr] gap-1.5 items-center">
+                            <MoveAutocompleteInput
+                              kind="fast"
+                              speciesName={spDisp}
+                              league={primaryLeague}
+                              value={cand.fastMove || ""}
+                              onChange={(mv) => updateCand({ fastMove: mv })}
+                              placeholder="Fast Move"
+                              ariaLabel="Fast Move"
+                              className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-semibold text-slate-200 focus:border-sky-400 focus:outline-none"
+                            />
+                            <MoveAutocompleteInput
+                              kind="charged"
+                              speciesName={spDisp}
+                              league={primaryLeague}
+                              value={cand.chargedMove1 || ""}
+                              onChange={(mv) => {
+                                const [c1, c2] = enforceReturnInSlot1(mv, cand.chargedMove2 || "");
+                                updateCand({ chargedMove1: c1, chargedMove2: c2 });
+                              }}
+                              placeholder="Charged 1"
+                              ariaLabel="Charged Move 1"
+                              className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-semibold text-slate-200 focus:border-sky-400 focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              disabled={candReturnLocked}
+                              onClick={() => {
+                                if (candReturnLocked) return;
+                                updateCand({
+                                  chargedMove1: cand.chargedMove2 || "",
+                                  chargedMove2: cand.chargedMove1 || ""
+                                });
+                              }}
+                              title={
+                                candReturnLocked
+                                  ? "Return is always fixed in Charged Slot 1 in Pokémon GO"
+                                  : "Swap Charged Move 1 ↔ Charged Move 2"
+                              }
+                              aria-label="Swap Candidate Charged Moves"
+                              className={`px-1.5 py-1 rounded-lg border text-[11px] font-bold transition shrink-0 ${
+                                candReturnLocked
+                                  ? "border-slate-800 bg-slate-900/50 text-slate-600 cursor-not-allowed"
+                                  : "border-slate-700 bg-slate-900 text-sky-300 hover:text-white hover:border-sky-400"
+                              }`}
+                            >
+                              ⇄
+                            </button>
+                            <MoveAutocompleteInput
+                              kind="charged"
+                              align="right"
+                              speciesName={spDisp}
+                              league={primaryLeague}
+                              value={cand.chargedMove2 || ""}
+                              onChange={(mv) => {
+                                const [c1, c2] = enforceReturnInSlot1(cand.chargedMove1 || "", mv);
+                                updateCand({ chargedMove1: c1, chargedMove2: c2 });
+                              }}
+                              placeholder="Charged 2"
+                              ariaLabel="Charged Move 2"
+                              className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-semibold text-slate-200 focus:border-sky-400 focus:outline-none"
+                            />
+                          </div>
+                        );
+                      })()}
                     </div>
                   );
                 })}
@@ -2097,59 +2137,97 @@ export function IvLabTab({
               }}
             />
 
-            <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 items-center">
-              <MoveAutocompleteInput
-                kind="fast"
-                speciesName={formatSpeciesDisplayName(builtSpeciesInput, builtIsShadow)}
-                league={builtLeague}
-                value={builtFastMove}
-                onChange={setBuiltFastMove}
-                placeholder="Fast Move"
-                ariaLabel="Built Fast Move"
-                className="rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-semibold text-white focus:border-indigo-400 focus:outline-none"
-              />
-              <MoveAutocompleteInput
-                kind="charged"
-                speciesName={formatSpeciesDisplayName(builtSpeciesInput, builtIsShadow)}
-                league={builtLeague}
-                value={builtC1Move}
-                onChange={setBuiltC1Move}
-                placeholder="Charged Move 1"
-                ariaLabel="Built Charged Move 1"
-                className="rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-semibold text-white focus:border-indigo-400 focus:outline-none"
-              />
-              <MoveAutocompleteInput
-                kind="charged"
-                speciesName={formatSpeciesDisplayName(builtSpeciesInput, builtIsShadow)}
-                league={builtLeague}
-                value={builtC2Move}
-                onChange={setBuiltC2Move}
-                placeholder="Charged Move 2"
-                ariaLabel="Built Charged Move 2"
-                className="rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-semibold text-white focus:border-indigo-400 focus:outline-none"
-              />
-
-              <div className="flex items-center gap-2">
-                <button
-                  type="submit"
-                  className="flex-1 rounded-xl bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 text-xs font-bold text-white"
-                >
-                  {builtEditingId ? "💾 Update Built Pokémon" : "📦 Save to Roster"}
-                </button>
-                {builtEditingId && (
+            {(() => {
+              const builtReturnLocked = isReturnMove(builtC1Move) || isReturnMove(builtC2Move);
+              const builtSpDisp = formatSpeciesDisplayName(builtSpeciesInput, builtIsShadow);
+              return (
+                <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto_1fr_1fr] gap-2 items-center">
+                  <MoveAutocompleteInput
+                    kind="fast"
+                    speciesName={builtSpDisp}
+                    league={builtLeague}
+                    value={builtFastMove}
+                    onChange={setBuiltFastMove}
+                    placeholder="Fast Move"
+                    ariaLabel="Built Fast Move"
+                    className="rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-semibold text-white focus:border-indigo-400 focus:outline-none"
+                  />
+                  <MoveAutocompleteInput
+                    kind="charged"
+                    speciesName={builtSpDisp}
+                    league={builtLeague}
+                    value={builtC1Move}
+                    onChange={(mv) => {
+                      const [c1, c2] = enforceReturnInSlot1(mv, builtC2Move);
+                      setBuiltC1Move(c1);
+                      setBuiltC2Move(c2);
+                    }}
+                    placeholder="Charged Move 1"
+                    ariaLabel="Built Charged Move 1"
+                    className="rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-semibold text-white focus:border-indigo-400 focus:outline-none"
+                  />
                   <button
                     type="button"
+                    disabled={builtReturnLocked}
                     onClick={() => {
-                      setBuiltEditingId(null);
-                      setBuiltLabel("");
+                      if (builtReturnLocked) return;
+                      const prev1 = builtC1Move;
+                      setBuiltC1Move(builtC2Move);
+                      setBuiltC2Move(prev1);
                     }}
-                    className="rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-bold text-slate-300"
+                    title={
+                      builtReturnLocked
+                        ? "Return is always fixed in Charged Slot 1 in Pokémon GO"
+                        : "Swap Built Charged Move 1 ↔ Charged Move 2"
+                    }
+                    aria-label="Swap Built Charged Moves"
+                    className={`px-2 py-1.5 rounded-xl border text-xs font-bold transition shrink-0 ${
+                      builtReturnLocked
+                        ? "border-slate-800 bg-slate-950/50 text-slate-600 cursor-not-allowed"
+                        : "border-slate-700 bg-slate-950 text-sky-300 hover:text-white hover:border-sky-400"
+                    }`}
                   >
-                    Cancel
+                    ⇄
                   </button>
-                )}
-              </div>
-            </div>
+                  <MoveAutocompleteInput
+                    kind="charged"
+                    align="right"
+                    speciesName={builtSpDisp}
+                    league={builtLeague}
+                    value={builtC2Move}
+                    onChange={(mv) => {
+                      const [c1, c2] = enforceReturnInSlot1(builtC1Move, mv);
+                      setBuiltC1Move(c1);
+                      setBuiltC2Move(c2);
+                    }}
+                    placeholder="Charged Move 2"
+                    ariaLabel="Built Charged Move 2"
+                    className="rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-semibold text-white focus:border-indigo-400 focus:outline-none"
+                  />
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="submit"
+                      className="flex-1 rounded-xl bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 text-xs font-bold text-white"
+                    >
+                      {builtEditingId ? "💾 Update Built Pokémon" : "📦 Save to Roster"}
+                    </button>
+                    {builtEditingId && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBuiltEditingId(null);
+                          setBuiltLabel("");
+                        }}
+                        className="rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-bold text-slate-300"
+                      >
+                        Cancel
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
           </form>
 
           {/* Filter Bar */}
@@ -2249,8 +2327,18 @@ export function IvLabTab({
                   </div>
 
                   <div className="text-[10.5px] text-slate-400 font-mono truncate">
-                    {item.fastMove} • {item.chargedMove1}
-                    {item.chargedMove2 ? ` / ${item.chargedMove2}` : ""}
+                    {(() => {
+                      const itemSp = formatSpeciesDisplayName(item.speciesName, item.isShadow);
+                      return (
+                        <>
+                          {formatMoveNameWithLegacyMark(itemSp, item.fastMove)} •{" "}
+                          {formatMoveNameWithLegacyMark(itemSp, item.chargedMove1)}
+                          {item.chargedMove2
+                            ? ` / ${formatMoveNameWithLegacyMark(itemSp, item.chargedMove2)}`
+                            : ""}
+                        </>
+                      );
+                    })()}
                   </div>
 
                   <div className="flex items-center gap-1.5 pt-1 border-t border-slate-800">

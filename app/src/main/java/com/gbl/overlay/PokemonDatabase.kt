@@ -1999,6 +1999,13 @@ internal fun OverlayService.Companion.simulateTurnByTurnChargedCycleStatic(
     } else if (moves.size == 1) {
         moves.add(buildCandidate(c2Name, c2Pct, c2Stats))
     }
+    if (moves.size == 2) {
+        moves.sortWith(
+            compareBy<SimMoveCandidate> { it.energy }
+                .thenByDescending { it.pct }
+                .thenBy { it.name.lowercase() }
+        )
+    }
     val hasDistinctThirdMove = !c3Name.isNullOrBlank() && c3Pct > 0 && c3Stats != null &&
         moves.none { it.name.equals(c3Name.trim(), ignoreCase = true) }
     if (hasDistinctThirdMove) {
@@ -2167,7 +2174,11 @@ internal fun OverlayService.Companion.simulateTurnByTurnChargedCycleStatic(
         }
     }
 
-    val sortedSeqs = sequenceEvals.sortedByDescending { it.pressure }
+    val sortedSeqs = sequenceEvals.sortedWith(
+        compareByDescending<SequenceEval> { it.pressure }
+            .thenBy { it.activeEnergy }
+            .thenBy { it.label }
+    )
     val topSeq = sortedSeqs.firstOrNull() ?: SequenceEval("default", 35.0, 50.0)
     val secondSeq = sortedSeqs.firstOrNull { it.label != topSeq.label } ?: topSeq
     val blendedPressure = topSeq.pressure * 0.85 + secondSeq.pressure * 0.15
@@ -2236,17 +2247,27 @@ internal fun OverlayService.Companion.applyRecommendedMoves(meta: PokemonMeta): 
                 validOrdered.add(legalMove)
             }
         }
+        val (orderedC1, orderedC2) = orderDefaultChargedMovesStatic(
+            meta.speciesId.ifBlank { meta.name },
+            validOrdered.getOrNull(0) ?: meta.chargedMove1,
+            validOrdered.getOrNull(1) ?: validOrdered.getOrNull(0) ?: meta.chargedMove2
+        )
         return meta.copy(
-            chargedMove1 = validOrdered.getOrNull(0) ?: meta.chargedMove1,
-            chargedMove2 = validOrdered.getOrNull(1) ?: validOrdered.getOrNull(0) ?: meta.chargedMove2,
+            chargedMove1 = orderedC1,
+            chargedMove2 = orderedC2,
             chargedMove3 = validOrdered.getOrNull(2) ?: "",
             chargedMove4 = validOrdered.getOrNull(3) ?: ""
         )
     }
 
+    val (orderedRecC1, orderedRecC2) = orderDefaultChargedMovesStatic(
+        meta.speciesId.ifBlank { meta.name },
+        rec.first,
+        rec.second
+    )
     return meta.copy(
-        chargedMove1 = rec.first,
-        chargedMove2 = rec.second,
+        chargedMove1 = orderedRecC1,
+        chargedMove2 = orderedRecC2,
         chargedMove3 = rec.third
     )
 }
@@ -2339,6 +2360,57 @@ internal fun OverlayService.Companion.isSpeciesLegacyOrSpecialMoveStatic(species
         ?: FALLBACK_SPECIES_LEGACY_SPECIAL_MOVES[baseId]
         ?: FALLBACK_SPECIES_LEGACY_SPECIAL_MOVES[cleanName.replace(Regex("[()]"), "").replace(Regex("\\s+"), "_")]
     return fbList != null && fbList.any { it == mLow }
+}
+
+internal fun OverlayService.Companion.stripLegacyMoveMarkStatic(moveName: String?): String {
+    return (moveName ?: "").replace("*", "").trim()
+}
+
+internal fun OverlayService.Companion.isReturnMoveStatic(moveName: String?): Boolean {
+    return stripLegacyMoveMarkStatic(moveName).equals("return", ignoreCase = true)
+}
+
+internal fun OverlayService.Companion.isLegacyOrReturnMoveStatic(speciesNameOrId: String, moveName: String?): Boolean {
+    val clean = stripLegacyMoveMarkStatic(moveName)
+    if (clean.isEmpty()) return false
+    return isReturnMoveStatic(clean) || isSpeciesLegacyOrSpecialMoveStatic(speciesNameOrId, clean)
+}
+
+internal fun OverlayService.Companion.formatMoveNameWithLegacyMarkStatic(speciesNameOrId: String, moveName: String?): String {
+    val clean = stripLegacyMoveMarkStatic(moveName)
+    if (clean.isEmpty()) return ""
+    return if (isLegacyOrReturnMoveStatic(speciesNameOrId, clean)) "${clean}*" else clean
+}
+
+internal fun OverlayService.Companion.orderDefaultChargedMovesStatic(
+    speciesNameOrId: String,
+    c1: String,
+    c2: String
+): Pair<String, String> {
+    val clean1 = stripLegacyMoveMarkStatic(c1)
+    val clean2 = stripLegacyMoveMarkStatic(c2)
+    if (clean1.isEmpty() || clean2.isEmpty()) return clean1 to clean2
+    if (isReturnMoveStatic(clean2) && !isReturnMoveStatic(clean1)) {
+        return clean2 to clean1
+    }
+    if (!isReturnMoveStatic(clean1) &&
+        !isReturnMoveStatic(clean2) &&
+        isSpeciesLegacyOrSpecialMoveStatic(speciesNameOrId, clean2) &&
+        !isSpeciesLegacyOrSpecialMoveStatic(speciesNameOrId, clean1)
+    ) {
+        return clean2 to clean1
+    }
+    return clean1 to clean2
+}
+
+internal fun OverlayService.Companion.enforceReturnInSlot1Static(c1: String, c2: String): Pair<String, String> {
+    val clean1 = stripLegacyMoveMarkStatic(c1)
+    val clean2 = stripLegacyMoveMarkStatic(c2)
+    return if (isReturnMoveStatic(clean2) && !isReturnMoveStatic(clean1)) {
+        clean2 to clean1
+    } else {
+        clean1 to clean2
+    }
 }
 
 internal fun OverlayService.Companion.resolveChargedMoveStatsStatic(moveName: String, fallbackType: String = "normal"): MoveStats {
@@ -2867,8 +2939,9 @@ internal fun OverlayService.Companion.applyRankingMovesForLeague(meta: PokemonMe
     addCandidate(meta.chargedMove4)
     effectiveChargedPool?.forEach { addCandidate(it) }
 
-    val c1Name = orderedChargedNames.getOrNull(0) ?: meta.chargedMove1
-    val c2Name = orderedChargedNames.getOrNull(1) ?: orderedChargedNames.getOrNull(0) ?: meta.chargedMove2
+    val rawC1Name = orderedChargedNames.getOrNull(0) ?: meta.chargedMove1
+    val rawC2Name = orderedChargedNames.getOrNull(1) ?: orderedChargedNames.getOrNull(0) ?: meta.chargedMove2
+    val (c1Name, c2Name) = orderDefaultChargedMovesStatic(meta.speciesId.ifBlank { meta.name }, rawC1Name, rawC2Name)
     val c3Name = orderedChargedNames.getOrNull(2) ?: ""
     val c4Name = orderedChargedNames.getOrNull(3) ?: ""
 
@@ -3930,7 +4003,8 @@ internal data class MoveAutocompleteSuggestion(
     val moveType: String,
     val isRecommended: Boolean,
     val isLegalForSpecies: Boolean,
-    val summaryText: String
+    val summaryText: String,
+    val isLegacyOrReturn: Boolean = false
 )
 
 private fun titleCaseMoveDisplayNameStatic(rawKey: String): String {
@@ -3961,6 +4035,7 @@ internal fun OverlayService.Companion.getMoveAutocompleteSuggestionsStatic(
     }
 
     fun buildSuggestion(moveName: String, rec: Boolean, legal: Boolean): MoveAutocompleteSuggestion {
+        val isLegacyMark = cleanSp.isNotEmpty() && isLegacyOrReturnMoveStatic(cleanSp, moveName)
         return if (isFast) {
             val t: Int = resolveFastTurnsStatic(moveName).coerceAtLeast(1)
             val p: Int = resolveFastPowerStatic(moveName, t)
@@ -3974,7 +4049,8 @@ internal fun OverlayService.Companion.getMoveAutocompleteSuggestionsStatic(
                 moveType = tp.lowercase(java.util.Locale.US),
                 isRecommended = rec,
                 isLegalForSpecies = legal,
-                summaryText = "${tp.uppercase(java.util.Locale.US)} • ${t}t • $dptStr DPT • $eptStr EPT"
+                summaryText = "${tp.uppercase(java.util.Locale.US)} • ${t}t • $dptStr DPT • $eptStr EPT",
+                isLegacyOrReturn = isLegacyMark
             )
         } else {
             val st: MoveStats = resolveChargedMoveStatsStatic(moveName, "normal")
@@ -3987,7 +4063,8 @@ internal fun OverlayService.Companion.getMoveAutocompleteSuggestionsStatic(
                 moveType = tp.lowercase(java.util.Locale.US),
                 isRecommended = rec,
                 isLegalForSpecies = legal,
-                summaryText = "${tp.uppercase(java.util.Locale.US)} • ${st.energyCost}E • ${st.power}D ($dpeStr DPE)"
+                summaryText = "${tp.uppercase(java.util.Locale.US)} • ${st.energyCost}E • ${st.power}D ($dpeStr DPE)",
+                isLegacyOrReturn = isLegacyMark
             )
         }
     }

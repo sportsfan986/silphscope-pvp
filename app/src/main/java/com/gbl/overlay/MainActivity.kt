@@ -4680,6 +4680,7 @@ class MainActivity : AppCompatActivity() {
                 ).show()
             }
         }
+        dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         dialog.show()
     }
 
@@ -4758,6 +4759,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         activeScreenNamePromptDialog = dialog
+        dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         dialog.show()
     }
 
@@ -6007,6 +6009,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         activeVaultPasswordPromptDialog = dialog
+        dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         dialog.show()
     }
 
@@ -6112,6 +6115,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         activeVaultPasswordPromptDialog = dialog
+        dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         dialog.show()
     }
 
@@ -10507,6 +10511,7 @@ class MainActivity : AppCompatActivity() {
             }
             .setPositiveButton("Got It", null)
             .create()
+        dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         dialog.show()
 
         if (initialTopic == "luck") {
@@ -13811,6 +13816,7 @@ class MainActivity : AppCompatActivity() {
             }
             .setNegativeButton("Cancel", null)
             .create()
+        dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         dialog.show()
         styleThemedAlertDialog(dialog)
     }
@@ -18975,7 +18981,10 @@ class MainActivity : AppCompatActivity() {
                     val colHex = if (isMegaPoolActive) "#f0abfc" else "#c084fc"
                     " <font color='$colHex'><b>[$megaTagTxt]</b></font>"
                 } else ""
-                val movesSummary = "${slot.fastMove} + ${slot.chargedMove1}/${slot.chargedMove2}"
+                val fmtFast = OverlayService.formatMoveNameWithLegacyMarkStatic(slot.name, slot.fastMove)
+                val fmtC1 = OverlayService.formatMoveNameWithLegacyMarkStatic(slot.name, slot.chargedMove1)
+                val fmtC2 = OverlayService.formatMoveNameWithLegacyMarkStatic(slot.name, slot.chargedMove2)
+                val movesSummary = "$fmtFast + $fmtC1/$fmtC2"
                 "• <b>[$rTag · $brTag]</b> ${slot.name}$megaTagHtml$plusBadge <font color='#cbd5e1'>($movesSummary)</font> <font color='#94a3b8'>($ivText · CP ${slot.cp})</font>"
             }.joinToString("<br>")
 
@@ -19798,8 +19807,11 @@ class MainActivity : AppCompatActivity() {
 
             val plusMove = OverlayService.resolveMegaPlusMoveStatic(item.name, leagueProvider(), prefs)
             val plusSuffix = if (plusMove != null) " + $plusMove [Mega4]" else ""
+            val fmtFast = OverlayService.formatMoveNameWithLegacyMarkStatic(item.name, item.fastMove)
+            val fmtC1 = OverlayService.formatMoveNameWithLegacyMarkStatic(item.name, item.chargedMove1)
+            val fmtC2 = OverlayService.formatMoveNameWithLegacyMarkStatic(item.name, item.chargedMove2)
             val movesTv = TextView(this@MainActivity).apply {
-                text = "${item.fastMove}  •  ${item.chargedMove1} / ${item.chargedMove2}$plusSuffix"
+                text = "$fmtFast  •  $fmtC1 / $fmtC2$plusSuffix"
                 textSize = 11f
                 setTextColor(0xFF94A3B8.toInt())
             }
@@ -19938,6 +19950,7 @@ class MainActivity : AppCompatActivity() {
             val titlePrefix = buildString {
                 if (item.isRecommended) append("★ ")
                 append(item.name)
+                if (item.isLegacyOrReturn) append("*")
                 if (!item.isLegalForSpecies) append(" (Other)")
                 if (isSelectedNow) append(" ✓")
             }
@@ -19974,7 +19987,7 @@ class MainActivity : AppCompatActivity() {
                 override fun performFiltering(constraint: CharSequence?): FilterResults {
                     val showAll = forceShowAllOnce
                     forceShowAllOnce = false
-                    val query = if (showAll) "" else constraint?.toString().orEmpty()
+                    val query = if (showAll) "" else OverlayService.stripLegacyMoveMarkStatic(constraint?.toString())
                     val suggestions = OverlayService.getMoveAutocompleteSuggestionsStatic(
                         speciesDisplay = speciesProvider(),
                         league = leagueProvider(),
@@ -20017,7 +20030,7 @@ class MainActivity : AppCompatActivity() {
             speciesProvider = speciesProvider,
             leagueProvider = leagueProvider,
             isFast = isFast,
-            currentValueProvider = { field.text?.toString().orEmpty() }
+            currentValueProvider = { OverlayService.stripLegacyMoveMarkStatic(field.text?.toString()) }
         )
         field.setAdapter(adapter)
         field.threshold = 1
@@ -20026,39 +20039,176 @@ class MainActivity : AppCompatActivity() {
         field.compoundDrawablePadding = (4 * density).toInt()
         field.setCompoundDrawablesWithIntrinsicBounds(null, null, createMoveChevronDrawable(), null)
 
-        fun triggerPopDownAll() {
-            field.post {
-                if (!field.isAttachedToWindow || field.windowToken == null) return@post
-                adapter.forceShowAllOnce = true
-                adapter.filter.filter(field.text ?: "") {
-                    if (field.isAttachedToWindow && field.windowToken != null && adapter.count > 0) {
-                        try {
-                            field.showDropDown()
-                        } catch (_: Exception) {}
+        var layoutListener: android.view.ViewTreeObserver.OnGlobalLayoutListener? = null
+        var lastVisibleBottom = -1
+
+        fun positionAndShowDropDown(showIfHidden: Boolean = true) {
+            if (!field.isAttachedToWindow || field.windowToken == null || adapter.count <= 0) return
+            if (!showIfHidden && !field.isPopupShowing) return
+            val visibleRect = android.graphics.Rect()
+            field.getWindowVisibleDisplayFrame(visibleRect)
+            val loc = IntArray(2)
+            field.getLocationOnScreen(loc)
+            val screenH = resources.displayMetrics.heightPixels
+            val padPx = (8 * density).toInt()
+            val spaceBelow = visibleRect.bottom - (loc[1] + field.height) - padPx
+            val spaceAbove = loc[1] - visibleRect.top - padPx
+            val effectiveSpaceBelow = if (
+                visibleRect.bottom >= (screenH * 0.85f).toInt() &&
+                loc[1] >= (screenH * 0.45f).toInt()
+            ) {
+                minOf(spaceBelow, (screenH * 0.62f).toInt() - (loc[1] + field.height) - padPx)
+            } else {
+                spaceBelow
+            }
+            val desiredH = (adapter.count.coerceIn(1, 5) * 46 * density).toInt()
+                .coerceAtMost((220 * density).toInt())
+            val minPopH = (96 * density).toInt()
+            val flipThreshold = minOf(desiredH, (150 * density).toInt())
+            if (effectiveSpaceBelow < flipThreshold && spaceAbove > effectiveSpaceBelow) {
+                val h = desiredH.coerceAtMost(spaceAbove.coerceAtLeast(minPopH))
+                field.dropDownHeight = h
+                field.dropDownVerticalOffset = -(field.height + h)
+            } else {
+                val h = desiredH.coerceAtMost(effectiveSpaceBelow.coerceAtLeast(minPopH))
+                field.dropDownHeight = h
+                field.dropDownVerticalOffset = 0
+            }
+            try {
+                field.showDropDown()
+            } catch (_: Exception) {}
+        }
+
+        fun detachLayoutListener() {
+            val existing = layoutListener ?: return
+            layoutListener = null
+            try {
+                val vto = field.rootView?.viewTreeObserver
+                if (vto != null && vto.isAlive) {
+                    vto.removeOnGlobalLayoutListener(existing)
+                }
+            } catch (_: Exception) {}
+        }
+
+        fun attachLayoutListener() {
+            if (layoutListener != null) return
+            val vto = field.rootView?.viewTreeObserver ?: return
+            if (!vto.isAlive) return
+            val listener = android.view.ViewTreeObserver.OnGlobalLayoutListener {
+                if (!field.isAttachedToWindow || !field.hasFocus()) {
+                    detachLayoutListener()
+                    return@OnGlobalLayoutListener
+                }
+                val rect = android.graphics.Rect()
+                field.getWindowVisibleDisplayFrame(rect)
+                if (rect.bottom != lastVisibleBottom) {
+                    lastVisibleBottom = rect.bottom
+                    if (adapter.count > 0 && (field.isPopupShowing || field.hasFocus())) {
+                        positionAndShowDropDown(showIfHidden = field.isPopupShowing)
                     }
                 }
             }
-
+            layoutListener = listener
+            vto.addOnGlobalLayoutListener(listener)
         }
+
+        fun triggerPopDownAll() {
+            field.post {
+                if (!field.isAttachedToWindow || field.windowToken == null) return@post
+                attachLayoutListener()
+                adapter.forceShowAllOnce = true
+                adapter.filter.filter(field.text ?: "") {
+                    if (field.isAttachedToWindow && field.windowToken != null && adapter.count > 0) {
+                        positionAndShowDropDown(showIfHidden = true)
+                    }
+                }
+            }
+        }
+
+        field.addOnAttachStateChangeListener(object : android.view.View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: android.view.View) {}
+            override fun onViewDetachedFromWindow(v: android.view.View) {
+                detachLayoutListener()
+            }
+        })
+
+        field.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) {
+                if (field.hasFocus()) {
+                    field.post { positionAndShowDropDown(showIfHidden = false) }
+                }
+            }
+        })
 
         field.setOnClickListener {
             triggerPopDownAll()
         }
         field.setOnFocusChangeListener { _, hasFocus ->
             if (hasFocus) {
+                attachLayoutListener()
                 triggerPopDownAll()
             } else {
-                onMoveCommitted(field.text?.toString()?.trim().orEmpty())
+                detachLayoutListener()
+                val clean = OverlayService.stripLegacyMoveMarkStatic(field.text?.toString())
+                if (clean != field.text?.toString().orEmpty()) {
+                    field.setText(clean, false)
+                }
+                onMoveCommitted(clean)
             }
         }
         field.setOnItemClickListener { parent, _, position, _ ->
             val chosen = parent.getItemAtPosition(position) as? MoveAutocompleteSuggestion
                 ?: return@setOnItemClickListener
-            field.setText(chosen.name, false)
-            field.setSelection(chosen.name.length)
+            val clean = OverlayService.stripLegacyMoveMarkStatic(chosen.name)
+            field.setText(clean, false)
+            field.setSelection(clean.length)
             try { field.dismissDropDown() } catch (_: Exception) {}
-            onMoveCommitted(chosen.name)
+            onMoveCommitted(clean)
         }
+    }
+
+    private fun bindChargedMoveSwapButton(
+        swapBtn: android.view.View,
+        c1Edit: AutoCompleteTextView,
+        c2Edit: AutoCompleteTextView,
+        onSwapped: () -> Unit
+    ): () -> Unit {
+        val refreshLockState: () -> Unit = {
+            val raw1 = OverlayService.stripLegacyMoveMarkStatic(c1Edit.text?.toString())
+            val raw2 = OverlayService.stripLegacyMoveMarkStatic(c2Edit.text?.toString())
+            val (fixed1, fixed2) = OverlayService.enforceReturnInSlot1Static(raw1, raw2)
+            if (fixed1 != raw1 || fixed2 != raw2) {
+                c1Edit.setText(fixed1, false)
+                c2Edit.setText(fixed2, false)
+            }
+            val locked = OverlayService.isReturnMoveStatic(fixed1) || OverlayService.isReturnMoveStatic(fixed2)
+            swapBtn.alpha = if (locked) 0.35f else 1.0f
+            swapBtn.contentDescription = if (locked) {
+                "Return is always fixed in Charged Slot 1 in Pokémon GO"
+            } else {
+                "Swap Charged Move 1 ↔ Charged Move 2"
+            }
+        }
+        refreshLockState()
+        swapBtn.setOnClickListener {
+            val raw1 = OverlayService.stripLegacyMoveMarkStatic(c1Edit.text?.toString())
+            val raw2 = OverlayService.stripLegacyMoveMarkStatic(c2Edit.text?.toString())
+            val (fixed1, fixed2) = OverlayService.enforceReturnInSlot1Static(raw1, raw2)
+            if (OverlayService.isReturnMoveStatic(fixed1) || OverlayService.isReturnMoveStatic(fixed2)) {
+                c1Edit.setText(fixed1, false)
+                c2Edit.setText(fixed2, false)
+                refreshLockState()
+                Toast.makeText(this, "Return is always fixed in Charged Slot 1 in Pokémon GO", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            c1Edit.setText(fixed2, false)
+            c2Edit.setText(fixed1, false)
+            refreshLockState()
+            onSwapped()
+        }
+        return refreshLockState
     }
 
     private fun isAntiMetaLeagueUnlockedForTier(lg: String, tier: String): Boolean {
@@ -20938,11 +21088,30 @@ class MainActivity : AppCompatActivity() {
                 setPadding(iPad, iPad, iPad, iPad)
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             }
+            val swapChargedBtn = TextView(this).apply {
+                text = "⇄"
+                textSize = 12f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setTextColor(0xFF38BDF8.toInt())
+                setBackgroundColor(0xFF0F172A.toInt())
+                gravity = android.view.Gravity.CENTER
+                isClickable = true
+                isFocusable = true
+                layoutParams = LinearLayout.LayoutParams((24 * density).toInt(), LinearLayout.LayoutParams.MATCH_PARENT).apply {
+                    marginEnd = (4 * density).toInt()
+                }
+            }
+            val refreshS6SwapLock = bindChargedMoveSwapButton(swapChargedBtn, c1Edit, c2Edit) {}
             bindMoveAutocompleteField(fastEdit, { nameEdit.text?.toString()?.trim().orEmpty() }, currentLeagueProvider, isFast = true) {}
-            bindMoveAutocompleteField(c1Edit, { nameEdit.text?.toString()?.trim().orEmpty() }, currentLeagueProvider, isFast = false) {}
-            bindMoveAutocompleteField(c2Edit, { nameEdit.text?.toString()?.trim().orEmpty() }, currentLeagueProvider, isFast = false) {}
+            bindMoveAutocompleteField(c1Edit, { nameEdit.text?.toString()?.trim().orEmpty() }, currentLeagueProvider, isFast = false) {
+                refreshS6SwapLock()
+            }
+            bindMoveAutocompleteField(c2Edit, { nameEdit.text?.toString()?.trim().orEmpty() }, currentLeagueProvider, isFast = false) {
+                refreshS6SwapLock()
+            }
             movesRow.addView(fastEdit)
             movesRow.addView(c1Edit)
+            movesRow.addView(swapChargedBtn)
             movesRow.addView(c2Edit)
             card.addView(movesRow)
 
@@ -20966,6 +21135,7 @@ class MainActivity : AppCompatActivity() {
                     if (f.isNotBlank()) fastEdit.setText(f, false)
                     if (c1.isNotBlank()) c1Edit.setText(c1, false)
                     if (c2.isNotBlank()) c2Edit.setText(c2, false)
+                    refreshS6SwapLock()
                 },
                 enableBuiltControls = !currentIsOpponent,
                 showPresetChips = true
@@ -20993,6 +21163,7 @@ class MainActivity : AppCompatActivity() {
                     c2Edit.setText(chosen.chargedMove2, false)
                     ivCtrl.applySlotOrDefaults(null, lg)
                 }
+                refreshS6SwapLock()
             }
 
             val suggestBox = LinearLayout(this).apply {
@@ -21105,8 +21276,11 @@ class MainActivity : AppCompatActivity() {
                             val deltaStr = if (m.deltaBr >= 0) "+${m.deltaBr}" else "${m.deltaBr}"
                             val plusMove = OverlayService.resolveMegaPlusMoveStatic(member.name, lg, prefs)
                             val plusTag = if (plusMove != null) " + $plusMove [Mega4]" else ""
+                            val fmtF = OverlayService.formatMoveNameWithLegacyMarkStatic(member.name, m.fastMove)
+                            val fmtC1 = OverlayService.formatMoveNameWithLegacyMarkStatic(member.name, m.chargedMove1)
+                            val fmtC2 = OverlayService.formatMoveNameWithLegacyMarkStatic(member.name, m.chargedMove2)
                             val infoTv = TextView(this@MainActivity).apply {
-                                text = "🎯 ${m.fastMove} + ${m.chargedMove1} / ${m.chargedMove2}$plusTag (Meta BR ${m.avgBrVsMeta} • $deltaStr BR)"
+                                text = "🎯 $fmtF + $fmtC1 / $fmtC2$plusTag (Meta BR ${m.avgBrVsMeta} • $deltaStr BR)"
                                 setTextColor(if (m.isCurrent) 0xFF34D399.toInt() else 0xFFE2E8F0.toInt())
                                 textSize = 9.5f
                                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -21119,9 +21293,11 @@ class MainActivity : AppCompatActivity() {
                                 backgroundTintList = android.content.res.ColorStateList.valueOf(0xFFD97706.toInt())
                                 setTextColor(0xFF0F172A.toInt())
                                 setOnClickListener {
+                                    val (fixedC1, fixedC2) = OverlayService.enforceReturnInSlot1Static(m.chargedMove1, m.chargedMove2)
                                     fastEdit.setText(m.fastMove, false)
-                                    c1Edit.setText(m.chargedMove1, false)
-                                    c2Edit.setText(m.chargedMove2, false)
+                                    c1Edit.setText(fixedC1, false)
+                                    c2Edit.setText(fixedC2, false)
+                                    refreshS6SwapLock()
                                     suggestBox.visibility = android.view.View.GONE
                                 }
                             }
@@ -21364,6 +21540,7 @@ class MainActivity : AppCompatActivity() {
         clonePanel.addView(cloneBtnsRow)
         container.addView(clonePanel)
 
+        dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         dialog.show()
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             val lg = currentLeagueProvider()
@@ -23787,7 +23964,9 @@ class MainActivity : AppCompatActivity() {
             val layoutIvTriplet: LinearLayout = root.findViewById(R.id.layout_slot_iv_triplet)
             val fastEdit: AutoCompleteTextView = root.findViewById(R.id.edit_slot_fast)
             val c1Edit: AutoCompleteTextView = root.findViewById(R.id.edit_slot_c1)
+            val btnSwapCharged: TextView = root.findViewById(R.id.btn_slot_swap_charged)
             val c2Edit: AutoCompleteTextView = root.findViewById(R.id.edit_slot_c2)
+            var refreshChargedSwapLock: () -> Unit = {}
             val layoutMegaToggle: LinearLayout = root.findViewById(R.id.layout_slot_mega_toggle)
             val textMegaLabel: TextView = root.findViewById(R.id.text_slot_mega_label)
             val containerMegaChips: LinearLayout = root.findViewById(R.id.container_slot_mega_chips)
@@ -24014,15 +24193,16 @@ class MainActivity : AppCompatActivity() {
             val scaledMeta = OverlayService.resolveRecommendedMovesForSpecies(finalName, league, enteredCp, enteredIvs, isBb)
 
             val finalCp = enteredCp ?: scaledMeta?.defaultCp ?: fallbackSlot.cp
-            val finalFast = fastEdit.text.toString().trim().ifEmpty {
+            val finalFast = OverlayService.stripLegacyMoveMarkStatic(fastEdit.text.toString()).ifEmpty {
                 scaledMeta?.defaultFastMove ?: fallbackSlot.fastMove
             }
-            val finalC1 = c1Edit.text.toString().trim().ifEmpty {
+            val rawC1 = OverlayService.stripLegacyMoveMarkStatic(c1Edit.text.toString()).ifEmpty {
                 scaledMeta?.chargedMove1 ?: fallbackSlot.chargedMove1
             }
-            val finalC2 = c2Edit.text.toString().trim().ifEmpty {
+            val rawC2 = OverlayService.stripLegacyMoveMarkStatic(c2Edit.text.toString()).ifEmpty {
                 scaledMeta?.chargedMove2 ?: fallbackSlot.chargedMove2
             }
+            val (finalC1, finalC2) = OverlayService.enforceReturnInSlot1Static(rawC1, rawC2)
             val validMega = megaFormName?.takeIf { it.isNotBlank() }?.let { mf ->
                 OverlayService.getAvailableMegaFormsForSpeciesStatic(finalName)
                     .firstOrNull { it.equals(mf, ignoreCase = true) }
@@ -24356,6 +24536,7 @@ class MainActivity : AppCompatActivity() {
                 "Closer BR: ${eval.closerBr} ($closeTier)" to closeHex
             )
             slotUis.forEachIndexed { idx, ui ->
+                ui.refreshChargedSwapLock()
                 val altTag = if (eval.altMovesetSlots.getOrNull(idx)?.isAltMoveset == true) " ⚡Alt" else ""
                 val plusTag = OverlayService.resolveMegaPlusMoveStatic(megaForms[idx] ?: currentSlots[idx].name, lg, prefs)?.let {
                     if (plusLevels[idx] <= 0) " [+$it Off]" else " [+$it Lv${plusLevels[idx]}]"
@@ -24416,13 +24597,18 @@ class MainActivity : AppCompatActivity() {
         slotUis.forEach { ui ->
             bindSlotAutocomplete(ui.nameEdit, ui.cpEdit, ui.ivCtrl, ui.fastEdit, ui.c1Edit, ui.c2Edit)
             val spProvider = { ui.nameEdit.text?.toString()?.trim().orEmpty() }
+            ui.refreshChargedSwapLock = bindChargedMoveSwapButton(ui.btnSwapCharged, ui.c1Edit, ui.c2Edit) {
+                refreshDialogTeamEvaluation(autoReorder = false)
+            }
             bindMoveAutocompleteField(ui.fastEdit, spProvider, currentLeagueProvider, isFast = true) {
                 refreshDialogTeamEvaluation(autoReorder = false)
             }
             bindMoveAutocompleteField(ui.c1Edit, spProvider, currentLeagueProvider, isFast = false) {
+                ui.refreshChargedSwapLock()
                 refreshDialogTeamEvaluation(autoReorder = false)
             }
             bindMoveAutocompleteField(ui.c2Edit, spProvider, currentLeagueProvider, isFast = false) {
+                ui.refreshChargedSwapLock()
                 refreshDialogTeamEvaluation(autoReorder = false)
             }
         }
@@ -24876,7 +25062,10 @@ class MainActivity : AppCompatActivity() {
                                 val roleDeltaStr = formatSignedDelta(upg.roleBrDelta)
                                 val plusMove = OverlayService.resolveMegaPlusMoveStatic(cand.name, lg, prefs)
                                 val plusTag = if (plusMove != null) " + $plusMove [Mega4]" else ""
-                                btn?.text = "${idx + 1}. ${cand.name} (${cand.fastMove} / ${cand.chargedMove1} + ${cand.chargedMove2}$plusTag)  •  Core ${upg.newMachineAggBr} ($machDeltaStr) • $roleMetricName ${upg.newRoleBr} ($roleDeltaStr)"
+                                val fmtFast = OverlayService.formatMoveNameWithLegacyMarkStatic(cand.name, cand.fastMove)
+                                val fmtC1 = OverlayService.formatMoveNameWithLegacyMarkStatic(cand.name, cand.chargedMove1)
+                                val fmtC2 = OverlayService.formatMoveNameWithLegacyMarkStatic(cand.name, cand.chargedMove2)
+                                btn?.text = "${idx + 1}. ${cand.name} ($fmtFast / $fmtC1 + $fmtC2$plusTag)  •  Core ${upg.newMachineAggBr} ($machDeltaStr) • $roleMetricName ${upg.newRoleBr} ($roleDeltaStr)"
                                 btn?.setOnClickListener {
                                     val curLg = currentLeagueProvider()
                                     val builtMatchesUpg = IvMatrixEngine.findMatchingBuiltPokemon(loadBuiltPokemonRoster(), cand.name, curLg)
@@ -24995,12 +25184,16 @@ class MainActivity : AppCompatActivity() {
                                 val plusTag = if (plusMove != null) {
                                     if (slotPlusLvl <= 0) " + $plusMove [Off]" else " + $plusMove [Lv$slotPlusLvl]"
                                 } else ""
-                                btn?.text = "${idx + 1}. ${sug.proposedFastMove} / ${sug.proposedCharged1} + ${sug.proposedCharged2}$plusTag  •  Team Core ${sug.newMachineAggBr} ($machDeltaStr) • Pos $roleMetricName ${sug.newRoleBr} ($roleDeltaStr)"
+                                val fmtFast = OverlayService.formatMoveNameWithLegacyMarkStatic(sug.pokemonName, sug.proposedFastMove)
+                                val fmtC1 = OverlayService.formatMoveNameWithLegacyMarkStatic(sug.pokemonName, sug.proposedCharged1)
+                                val fmtC2 = OverlayService.formatMoveNameWithLegacyMarkStatic(sug.pokemonName, sug.proposedCharged2)
+                                btn?.text = "${idx + 1}. $fmtFast / $fmtC1 + $fmtC2$plusTag  •  Team Core ${sug.newMachineAggBr} ($machDeltaStr) • Pos $roleMetricName ${sug.newRoleBr} ($roleDeltaStr)"
                                 btn?.setOnClickListener {
+                                    val (fixedC1, fixedC2) = OverlayService.enforceReturnInSlot1Static(sug.proposedCharged1, sug.proposedCharged2)
                                     slotUis[slotIndex].let { targetUi ->
                                         targetUi.fastEdit.setText(sug.proposedFastMove, false)
-                                        targetUi.c1Edit.setText(sug.proposedCharged1, false)
-                                        targetUi.c2Edit.setText(sug.proposedCharged2, false)
+                                        targetUi.c1Edit.setText(fixedC1, false)
+                                        targetUi.c2Edit.setText(fixedC2, false)
                                     }
                                     val evalAfter = refreshDialogTeamEvaluation(autoReorder = false)
                                     textDialogAutoDetectBanner?.text =
@@ -25392,6 +25585,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         dialog.show()
         styleThemedAlertDialog(dialog)
     }
@@ -27235,7 +27429,9 @@ class MainActivity : AppCompatActivity() {
                     val lbl = e.label?.takeIf { it.isNotBlank() }?.let { " [$it]" } ?: ""
                     val bb = if (e.isBestBuddy) " 🎀BB" else ""
                     val rStr = e.statProductRank?.let { " • R#$it" } ?: ""
-                    val mv = listOf(e.fastMove, e.chargedMove1, e.chargedMove2).filter { it.isNotBlank() }.joinToString(" / ")
+                    val mv = listOf(e.fastMove, e.chargedMove1, e.chargedMove2)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" / ") { OverlayService.formatMoveNameWithLegacyMarkStatic(nameStr, it) }
                     "$nameStr$lbl — ${e.atkIv}/${e.defIv}/${e.staIv} (CP ${e.cp}$bb$rStr)\n   $mv"
                 }.toTypedArray()
                 AlertDialog.Builder(this@MainActivity)
@@ -28191,18 +28387,57 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            movesRow.addView(makeMoveField("Fast", cand.fastMove, true, false) { mv ->
+            val fastField = makeMoveField("Fast", cand.fastMove, true, false) { mv ->
                 val cIdx = ivLabCandidates.indexOfFirst { it.id == cand.id }
                 if (cIdx >= 0) ivLabCandidates[cIdx] = ivLabCandidates[cIdx].copy(fastMove = mv)
-            })
-            movesRow.addView(makeMoveField("C1", cand.chargedMove1, false, false) { mv ->
+            }
+            var refreshCandSwapLock: () -> Unit = {}
+            val c1Field = makeMoveField("C1", cand.chargedMove1, false, false) { mv ->
                 val cIdx = ivLabCandidates.indexOfFirst { it.id == cand.id }
-                if (cIdx >= 0) ivLabCandidates[cIdx] = ivLabCandidates[cIdx].copy(chargedMove1 = mv)
-            })
-            movesRow.addView(makeMoveField("C2", cand.chargedMove2, false, true) { mv ->
+                if (cIdx >= 0) {
+                    val (fixed1, fixed2) = OverlayService.enforceReturnInSlot1Static(mv, ivLabCandidates[cIdx].chargedMove2)
+                    ivLabCandidates[cIdx] = ivLabCandidates[cIdx].copy(chargedMove1 = fixed1, chargedMove2 = fixed2)
+                }
+                refreshCandSwapLock()
+            }
+            val c2Field = makeMoveField("C2", cand.chargedMove2, false, true) { mv ->
                 val cIdx = ivLabCandidates.indexOfFirst { it.id == cand.id }
-                if (cIdx >= 0) ivLabCandidates[cIdx] = ivLabCandidates[cIdx].copy(chargedMove2 = mv)
-            })
+                if (cIdx >= 0) {
+                    val (fixed1, fixed2) = OverlayService.enforceReturnInSlot1Static(ivLabCandidates[cIdx].chargedMove1, mv)
+                    ivLabCandidates[cIdx] = ivLabCandidates[cIdx].copy(chargedMove1 = fixed1, chargedMove2 = fixed2)
+                }
+                refreshCandSwapLock()
+            }
+            val swapCandBtn = TextView(this).apply {
+                text = "⇄"
+                textSize = 11.5f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setTextColor(theme.accentColor)
+                background = makeIvCardBg(theme.bgColor, theme.overlayBorderColor, radiusDp = 6)
+                gravity = android.view.Gravity.CENTER
+                minHeight = ivDp(30)
+                isClickable = true
+                isFocusable = true
+                layoutParams = LinearLayout.LayoutParams(ivDp(24), LinearLayout.LayoutParams.MATCH_PARENT).apply {
+                    setMargins(0, 0, ivDp(4), 0)
+                }
+            }
+            refreshCandSwapLock = bindChargedMoveSwapButton(swapCandBtn, c1Field, c2Field) {
+                val cIdx = ivLabCandidates.indexOfFirst { it.id == cand.id }
+                if (cIdx >= 0) {
+                    ivLabCandidates[cIdx] = ivLabCandidates[cIdx].copy(
+                        chargedMove1 = c1Field.text?.toString()?.trim().orEmpty(),
+                        chargedMove2 = c2Field.text?.toString()?.trim().orEmpty()
+                    )
+                }
+                val hadResult = ivLabLastResult != null
+                ivLabLastResult = null
+                if (hadResult) refreshIvLabPageUi()
+            }
+            movesRow.addView(fastField)
+            movesRow.addView(c1Field)
+            movesRow.addView(swapCandBtn)
+            movesRow.addView(c2Field)
             candCard.addView(movesRow)
             container.addView(candCard)
         }
@@ -29224,7 +29459,10 @@ class MainActivity : AppCompatActivity() {
                 setTextColor(theme.accentColor)
                 setPadding(0, ivDp(2), 0, ivDp(2))
             })
-            val movesText = listOf(entry.fastMove, entry.chargedMove1, entry.chargedMove2).filter { it.isNotBlank() }.joinToString(" / ")
+            val entrySpDisp = IvMatrixEngine.formatSpeciesDisplayName(entry.speciesName, entry.isShadow)
+            val movesText = listOf(entry.fastMove, entry.chargedMove1, entry.chargedMove2)
+                .filter { it.isNotBlank() }
+                .joinToString(" / ") { OverlayService.formatMoveNameWithLegacyMarkStatic(entrySpDisp, it) }
             if (movesText.isNotBlank()) {
                 infoCol.addView(TextView(this).apply {
                     text = "Moves: $movesText"
@@ -29476,20 +29714,44 @@ class MainActivity : AppCompatActivity() {
             minHeight = ivDp(34)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
+        val swapBuiltBtn = TextView(this).apply {
+            text = "⇄"
+            textSize = 12f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setTextColor(theme.accentColor)
+            background = makeIvCardBg(theme.bgColor, theme.overlayBorderColor, radiusDp = 6)
+            gravity = android.view.Gravity.CENTER
+            minHeight = ivDp(34)
+            isClickable = true
+            isFocusable = true
+            layoutParams = LinearLayout.LayoutParams(ivDp(24), LinearLayout.LayoutParams.MATCH_PARENT).apply { setMargins(0, 0, ivDp(4), 0) }
+        }
         val builtSpeciesProvider = {
             IvMatrixEngine.formatSpeciesDisplayName(spEdit.text?.toString()?.trim().orEmpty(), isShadow)
         }
+        var refreshBuiltSwapLock: () -> Unit = {}
         bindMoveAutocompleteField(editFast, builtSpeciesProvider, { selectedLeague }, isFast = true) { mv ->
             fastMove = mv
         }
         bindMoveAutocompleteField(editC1, builtSpeciesProvider, { selectedLeague }, isFast = false) { mv ->
-            c1Move = mv
+            val (fixed1, fixed2) = OverlayService.enforceReturnInSlot1Static(mv, c2Move)
+            c1Move = fixed1
+            c2Move = fixed2
+            refreshBuiltSwapLock()
         }
         bindMoveAutocompleteField(editC2, builtSpeciesProvider, { selectedLeague }, isFast = false) { mv ->
-            c2Move = mv
+            val (fixed1, fixed2) = OverlayService.enforceReturnInSlot1Static(c1Move, mv)
+            c1Move = fixed1
+            c2Move = fixed2
+            refreshBuiltSwapLock()
+        }
+        refreshBuiltSwapLock = bindChargedMoveSwapButton(swapBuiltBtn, editC1, editC2) {
+            c1Move = editC1.text?.toString()?.trim().orEmpty()
+            c2Move = editC2.text?.toString()?.trim().orEmpty()
         }
         moveRow.addView(editFast)
         moveRow.addView(editC1)
+        moveRow.addView(swapBuiltBtn)
         moveRow.addView(editC2)
         root.addView(moveRow)
 
@@ -29497,6 +29759,7 @@ class MainActivity : AppCompatActivity() {
             editFast.setText(fastMove, false)
             editC1.setText(c1Move, false)
             editC2.setText(c2Move, false)
+            refreshBuiltSwapLock()
         }
 
         spEdit.setOnItemClickListener { parent, _, pos, _ ->
@@ -29537,7 +29800,7 @@ class MainActivity : AppCompatActivity() {
             ivCtrl.refreshFromSpeciesOrLeague(resetToLeagueDefault = false)
         }
 
-        AlertDialog.Builder(this)
+        val builtDialog = AlertDialog.Builder(this)
             .setTitle(if (existing == null) "📦 Add Built Pokémon" else "✏️ Edit Built Pokémon")
             .setView(scroll)
             .setPositiveButton("Save Specimen") { _, _ ->
@@ -29554,9 +29817,13 @@ class MainActivity : AppCompatActivity() {
                     IvMatrixEngine.formatSpeciesDisplayName(cleanSp, finalSh),
                     selectedLeague
                 )
-                val typedFast = editFast.text?.toString()?.trim().orEmpty().ifBlank { fastMove }
-                val typedC1 = editC1.text?.toString()?.trim().orEmpty().ifBlank { c1Move }
-                val typedC2 = editC2.text?.toString()?.trim().orEmpty().ifBlank { c2Move }
+                val typedFast = OverlayService.stripLegacyMoveMarkStatic(editFast.text?.toString()).ifBlank { fastMove }
+                val typedC1 = OverlayService.stripLegacyMoveMarkStatic(editC1.text?.toString()).ifBlank { c1Move }
+                val typedC2 = OverlayService.stripLegacyMoveMarkStatic(editC2.text?.toString()).ifBlank { c2Move }
+                val (finalC1, finalC2) = OverlayService.enforceReturnInSlot1Static(
+                    typedC1.ifBlank { meta?.chargedMove1.orEmpty() },
+                    typedC2.ifBlank { meta?.chargedMove2.orEmpty() }
+                )
                 upsertBuiltPokemonEntry(
                     BuiltPokemonEntry(
                         id = existing?.id ?: UUID.randomUUID().toString(),
@@ -29572,8 +29839,8 @@ class MainActivity : AppCompatActivity() {
                         level = details?.level ?: existing?.level ?: 25.0,
                         isBestBuddy = ivCtrl.isBestBuddy,
                         fastMove = typedFast.ifBlank { meta?.defaultFastMove.orEmpty() },
-                        chargedMove1 = typedC1.ifBlank { meta?.chargedMove1.orEmpty() },
-                        chargedMove2 = typedC2.ifBlank { meta?.chargedMove2.orEmpty() },
+                        chargedMove1 = finalC1,
+                        chargedMove2 = finalC2,
                         plusMoveLevel = existing?.plusMoveLevel ?: 4,
                         label = lblEdit.text?.toString()?.trim()?.takeIf { it.isNotEmpty() },
                         statProductRank = details?.rank,
@@ -29585,7 +29852,9 @@ class MainActivity : AppCompatActivity() {
                 onSaved()
             }
             .setNegativeButton("Cancel", null)
-            .show()
+            .create()
+        builtDialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        builtDialog.show()
     }
 
     // =========================================================================

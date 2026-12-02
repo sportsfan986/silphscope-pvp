@@ -2,6 +2,15 @@
 
 ---
 
+## v10.36 (2026-12-02) — Charged Move Swap, C1/C2 Sim Symmetry, Keyboard-Safe Move Pop-Down & Legacy `*` Markers
+
+- **One-Tap Charged Move Swap (`⇄`) & `Return` Slot-1 Lock (`TeamEditorSlotCard.tsx`, `IvLabTab.tsx`, `App.tsx`, `item_editor_pokemon_slot.xml`, `MainActivity.kt`)**: Adds a compact `⇄` swap button between Charged Move 1 and Charged Move 2 across Team Builder, Show 6 Roster Editor, IV Lab Candidates, and Built Pokémon Editors so moves can be aligned to in-game left/right order without manual retyping or TMs; locks `Return` in Charged Slot 1 (auto-promoting if selected in Slot 2 and disabling swap when `Return` is equipped).
+- **Charged Slot 1 vs. 2 Simulator Symmetry (`pokemonDb.ts`, `combatSimulator.ts`, `tempoTurnSimEngine.ts`, `ivMatrixEngine.ts`, `PokemonDatabase.kt`, `TempoTurnSimEngine.kt`, `TeamAndMetaEngine.kt`, `IvMatrixEngine.kt`, `run-tempo-parity-tests.mjs`)**: Canonically orders charged candidates and adds deterministic tie-breakers (pressure, active energy, net buff, STAB, move name) in `simulateTurnByTurnChargedCycle`, `evaluateDiscreteShieldBattleRating`, `selectMoveZeroGc`, `findSelfDebuffMoveIdx`, and `primaryCharged` resolution, removes `searchDepth < 3` `chargedMove1`-only bias in mid-battle rollout, and adds 32-vector parity assertions verifying exact C1 ↔ C2 symmetry.
+- **Keyboard-Safe Flip-Up Move Selector Pop-Down (`MoveAutocompleteInput.tsx`, `MainActivity.kt`)**: Uses `window.visualViewport` (Web) and `getWindowVisibleDisplayFrame` + `OnGlobalLayoutListener` + `SOFT_INPUT_ADJUST_RESIZE` (Android) to clamp dropdown height and automatically flip move selector pop-downs above the input when soft keyboards cover bottom-row fields.
+- **Legacy & `Return` `*` Markers + Slot-1 Defaulting (`pokemonDb.ts`, `teamAndMetaEngine.ts`, `PokemonDatabase.kt`, `TeamAndMetaEngine.kt`, Web & Android UI)**: Marks Elite/Legacy TM moves and Purified `Return` with `*` across move dropdowns, Team Builder cards, upgrade chips, and Built Pokémon views while keeping stored move strings clean (`*` stripped on save/sim), and defaults `Return` > Legacy moves to Charged Slot 1.
+
+---
+
 ## v10.35 (2026-12-02) — Electric Badge Vision, Charged Defender/KO Attribution, Raw-Pre-Floor Fast-Move Revert & Coach Model Sync
 
 - **Electric-Type Badge Glyph & Color Prototype (`PixelScannerEngine.kt`, `OverlayFixesUnitTest.kt`)**: Adds `VisualFormClassifier.isBadgeWhiteGlyphPixel()` for bright saturated rings (Unovan Stunfisk, Alolan Raichu) whose inner lightning-bolt glyph cannot exceed `annulusLuma + 20 <= 255` and calibrates the `electric` type badge prototype + HSV/RGB tie-breaker so `[ground, electric]` locks cleanly on Frame 1.

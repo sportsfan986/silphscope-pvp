@@ -146,6 +146,9 @@ import {
   BuiltPokemonEntry,
   findMatchingBuiltPokemon,
   teamMemberToBuiltPokemon,
+  enforceReturnInSlot1,
+  formatMoveNameWithLegacyMark,
+  isReturnMove,
   getResolvedPersonalMetaCapPctWeb,
   saveGoBattleLogSnapshotsWeb,
   clearAntiMetaResultCacheWeb,
@@ -5286,13 +5289,16 @@ export default function App() {
               (m) => m.toLowerCase() === slot.megaFormName!.trim().toLowerCase()
             )
           : undefined;
+      const rawC1 = slot.chargedMove1.trim() || rec?.chargedMove1 || fallback.chargedMove1;
+      const rawC2 = slot.chargedMove2.trim() || rec?.chargedMove2 || fallback.chargedMove2;
+      const [finalC1, finalC2] = enforceReturnInSlot1(rawC1, rawC2);
       return {
         id: `p${i + 1}`,
         name: finalName,
         cp: slot.cp > 0 ? slot.cp : rec?.cp || fallback.cp,
         fastMove: slot.fastMove.trim() || rec?.fastMove || fallback.fastMove,
-        chargedMove1: slot.chargedMove1.trim() || rec?.chargedMove1 || fallback.chargedMove1,
-        chargedMove2: slot.chargedMove2.trim() || rec?.chargedMove2 || fallback.chargedMove2,
+        chargedMove1: finalC1,
+        chargedMove2: finalC2,
         ivs: cleanIvs,
         plusMoveLevel: Math.max(0, Math.min(4, slot.plusMoveLevel ?? 4)),
         isBestBuddy: slot.isBestBuddy || undefined,
@@ -5527,11 +5533,15 @@ export default function App() {
     const next = [...members];
     const idx = sug.slotIndex;
     if (next[idx]) {
+      const [finalC1, finalC2] = enforceReturnInSlot1(
+        sug.proposedChargedMove1,
+        sug.proposedChargedMove2
+      );
       next[idx] = {
         ...next[idx],
         fastMove: sug.proposedFastMove,
-        chargedMove1: sug.proposedChargedMove1,
-        chargedMove2: sug.proposedChargedMove2
+        chargedMove1: finalC1,
+        chargedMove2: finalC2
       };
     }
     applyOrderedMembersToModalForm(next);
@@ -7332,7 +7342,9 @@ export default function App() {
                                   #{idx + 1} {m.name}
                                 </span>
                                 <span className="text-[9.5px] text-slate-400 font-mono block truncate">
-                                  {m.fastMove} • {m.chargedMove1}/{m.chargedMove2}
+                                  {formatMoveNameWithLegacyMark(m.name, m.fastMove)} •{' '}
+                                  {formatMoveNameWithLegacyMark(m.name, m.chargedMove1)}/
+                                  {formatMoveNameWithLegacyMark(m.name, m.chargedMove2)}
                                 </span>
                               </div>
                             ))}
@@ -7447,7 +7459,9 @@ export default function App() {
                                     #{idx + 1} {m.name}
                                   </span>
                                   <span className="text-[9.5px] text-slate-400 font-mono block truncate">
-                                    {m.fastMove} • {m.chargedMove1}/{m.chargedMove2}
+                                    {formatMoveNameWithLegacyMark(m.name, m.fastMove)} •{' '}
+                                    {formatMoveNameWithLegacyMark(m.name, m.chargedMove1)}/
+                                    {formatMoveNameWithLegacyMark(m.name, m.chargedMove2)}
                                   </span>
                                 </div>
                               ))}
@@ -7712,7 +7726,9 @@ export default function App() {
                                   />
                                   {simMember && (
                                     <div className="text-[9.5px] font-mono text-emerald-300 truncate">
-                                      ✨ {simMember.fastMove} + {simMember.chargedMove1}/{simMember.chargedMove2}
+                                      ✨ {formatMoveNameWithLegacyMark(simMember.name, simMember.fastMove)} +{' '}
+                                      {formatMoveNameWithLegacyMark(simMember.name, simMember.chargedMove1)}/
+                                      {formatMoveNameWithLegacyMark(simMember.name, simMember.chargedMove2)}
                                       {resolveMegaPlusMove(simMember.name, show6Pick3League) ? ` [+ ${resolveMegaPlusMove(simMember.name, show6Pick3League)}]` : ''}
                                     </div>
                                   )}
@@ -8072,7 +8088,9 @@ export default function App() {
                                               {mIdx === 0 ? '1. Lead:' : mIdx === 1 ? '2. Swap:' : '3. Closer:'} {m.name}
                                             </span>
                                             <span className="text-[9.5px] font-mono text-sky-300 truncate shrink-0">
-                                              {m.fastMove} + {m.chargedMove1}/{m.chargedMove2}
+                                              {formatMoveNameWithLegacyMark(m.name, m.fastMove)} +{' '}
+                                              {formatMoveNameWithLegacyMark(m.name, m.chargedMove1)}/
+                                              {formatMoveNameWithLegacyMark(m.name, m.chargedMove2)}
                                               {resolveMegaPlusMove(m.name, show6Pick3League) ? ` [+ ${resolveMegaPlusMove(m.name, show6Pick3League)}]` : ''}
                                             </span>
                                           </div>
@@ -8546,7 +8564,9 @@ export default function App() {
                                   {slot.roleBadge}
                                 </div>
                                 <div className="text-[10px] font-mono text-slate-300 truncate">
-                                  {slot.member.fastMove} + {slot.member.chargedMove1}/{slot.member.chargedMove2}
+                                  {formatMoveNameWithLegacyMark(slot.member.name, slot.member.fastMove)} +{' '}
+                                  {formatMoveNameWithLegacyMark(slot.member.name, slot.member.chargedMove1)}/
+                                  {formatMoveNameWithLegacyMark(slot.member.name, slot.member.chargedMove2)}
                                   {resolveMegaPlusMove(slot.member.name, blindShow6Result.league) ? ` [+ ${resolveMegaPlusMove(slot.member.name, blindShow6Result.league)}]` : ''}
                                 </div>
                                 <div className="text-[9.5px] font-mono text-slate-400 flex items-center justify-between pt-1 border-t border-slate-800">
@@ -9451,8 +9471,8 @@ export default function App() {
                                     }`}
                                   >
                                     {isAltMove && !isProOrVipTier && altInfo
-                                      ? `${altInfo.standardFastMove} • ${altInfo.standardCharged1}/${altInfo.standardCharged2}`
-                                      : `${mon.fastMove} • ${mon.chargedMove1}/${mon.chargedMove2}`}
+                                      ? `${formatMoveNameWithLegacyMark(mon.name, altInfo.standardFastMove)} • ${formatMoveNameWithLegacyMark(mon.name, altInfo.standardCharged1)}/${formatMoveNameWithLegacyMark(mon.name, altInfo.standardCharged2)}`
+                                      : `${formatMoveNameWithLegacyMark(mon.name, mon.fastMove)} • ${formatMoveNameWithLegacyMark(mon.name, mon.chargedMove1)}/${formatMoveNameWithLegacyMark(mon.name, mon.chargedMove2)}`}
                                     {resolveMegaPlusMove(mon.name, opt.league) ? ` [+ ${resolveMegaPlusMove(mon.name, opt.league)}]` : ''}
                                   </div>
                                 </div>
@@ -11440,7 +11460,9 @@ export default function App() {
                                         #{idx + 1} Slot {sug.slotIndex + 1} ({sug.roleLabel}) {sug.pokemonName}:{' '}
                                       </span>
                                       <span className="text-[11px] font-mono font-bold text-white">
-                                        {sug.proposedFastMove} + {sug.proposedChargedMove1} / {sug.proposedChargedMove2}
+                                        {formatMoveNameWithLegacyMark(sug.pokemonName, sug.proposedFastMove)} +{' '}
+                                        {formatMoveNameWithLegacyMark(sug.pokemonName, sug.proposedChargedMove1)} /{' '}
+                                        {formatMoveNameWithLegacyMark(sug.pokemonName, sug.proposedChargedMove2)}
                                       </span>
                                     </div>
                                     <div className="text-[10px] font-mono font-bold text-indigo-200 shrink-0 flex items-center gap-2">
@@ -16620,29 +16642,68 @@ export default function App() {
                           ariaLabel={`Slot ${sIdx + 1} Fast Move`}
                           className="w-full bg-slate-900 border border-slate-800 rounded px-2 py-1 text-slate-200 font-mono text-[11px]"
                         />
-                        <div className="grid grid-cols-2 gap-1">
-                          <MoveAutocompleteInput
-                            kind="charged"
-                            speciesName={member.name}
-                            league={editingShow6RosterModal.roster.league}
-                            value={member.chargedMove1 || ''}
-                            onChange={(mv) => updateSlotMember({ chargedMove1: mv }, true)}
-                            placeholder="Charged 1"
-                            ariaLabel={`Slot ${sIdx + 1} Charged Move 1`}
-                            className="w-full bg-slate-900 border border-slate-800 rounded px-1.5 py-1 text-slate-200 font-mono text-[10px]"
-                          />
-                          <MoveAutocompleteInput
-                            kind="charged"
-                            align="right"
-                            speciesName={member.name}
-                            league={editingShow6RosterModal.roster.league}
-                            value={member.chargedMove2 || ''}
-                            onChange={(mv) => updateSlotMember({ chargedMove2: mv }, true)}
-                            placeholder="Charged 2"
-                            ariaLabel={`Slot ${sIdx + 1} Charged Move 2`}
-                            className="w-full bg-slate-900 border border-slate-800 rounded px-1.5 py-1 text-slate-200 font-mono text-[10px]"
-                          />
-                        </div>
+                        {(() => {
+                          const s6ReturnLocked =
+                            isReturnMove(member.chargedMove1) || isReturnMove(member.chargedMove2);
+                          return (
+                            <div className="grid grid-cols-[1fr_auto_1fr] gap-1 items-center">
+                              <MoveAutocompleteInput
+                                kind="charged"
+                                speciesName={member.name}
+                                league={editingShow6RosterModal.roster.league}
+                                value={member.chargedMove1 || ''}
+                                onChange={(mv) => {
+                                  const [c1, c2] = enforceReturnInSlot1(mv, member.chargedMove2 || '');
+                                  updateSlotMember({ chargedMove1: c1, chargedMove2: c2 }, true);
+                                }}
+                                placeholder="Charged 1"
+                                ariaLabel={`Slot ${sIdx + 1} Charged Move 1`}
+                                className="w-full bg-slate-900 border border-slate-800 rounded px-1.5 py-1 text-slate-200 font-mono text-[10px]"
+                              />
+                              <button
+                                type="button"
+                                disabled={s6ReturnLocked}
+                                onClick={() => {
+                                  if (s6ReturnLocked) return;
+                                  updateSlotMember(
+                                    {
+                                      chargedMove1: member.chargedMove2 || '',
+                                      chargedMove2: member.chargedMove1 || ''
+                                    },
+                                    true
+                                  );
+                                }}
+                                title={
+                                  s6ReturnLocked
+                                    ? 'Return is always fixed in Charged Slot 1 in Pokémon GO'
+                                    : 'Swap Charged Move 1 ↔ Charged Move 2'
+                                }
+                                aria-label={`Slot ${sIdx + 1} Swap Charged Moves`}
+                                className={`px-1 py-1 rounded border text-[10px] font-bold transition shrink-0 ${
+                                  s6ReturnLocked
+                                    ? 'bg-slate-900/50 border-slate-800/60 text-slate-600 cursor-not-allowed'
+                                    : 'bg-slate-900 border-slate-700 text-sky-300 hover:text-white hover:border-sky-400'
+                                }`}
+                              >
+                                ⇄
+                              </button>
+                              <MoveAutocompleteInput
+                                kind="charged"
+                                align="right"
+                                speciesName={member.name}
+                                league={editingShow6RosterModal.roster.league}
+                                value={member.chargedMove2 || ''}
+                                onChange={(mv) => {
+                                  const [c1, c2] = enforceReturnInSlot1(member.chargedMove1 || '', mv);
+                                  updateSlotMember({ chargedMove1: c1, chargedMove2: c2 }, true);
+                                }}
+                                placeholder="Charged 2"
+                                ariaLabel={`Slot ${sIdx + 1} Charged Move 2`}
+                                className="w-full bg-slate-900 border border-slate-800 rounded px-1.5 py-1 text-slate-200 font-mono text-[10px]"
+                              />
+                            </div>
+                          );
+                        })()}
                       </div>
                     </div>
                   );
@@ -16692,7 +16753,9 @@ export default function App() {
                               )}
                             </div>
                             <div className="text-[10px] text-slate-400 font-mono truncate">
-                              {sug.replacement.fastMove} + {sug.replacement.chargedMove1}/{sug.replacement.chargedMove2}
+                              {formatMoveNameWithLegacyMark(sug.replacement.name, sug.replacement.fastMove)} +{' '}
+                              {formatMoveNameWithLegacyMark(sug.replacement.name, sug.replacement.chargedMove1)}/
+                              {formatMoveNameWithLegacyMark(sug.replacement.name, sug.replacement.chargedMove2)}
                               {resolveMegaPlusMove(sug.replacement.name, editingShow6RosterModal.roster.league) ? ` [+ ${resolveMegaPlusMove(sug.replacement.name, editingShow6RosterModal.roster.league)}]` : ''}
                             </div>
                             <div className="text-[10px] text-sky-300">{sug.synergyReason}</div>
@@ -16740,7 +16803,17 @@ export default function App() {
                         >
                           <div className="min-w-0">
                             <div className="font-bold text-white font-mono truncate">
-                              {ms.fastMove} + {ms.chargedMove1} / {ms.chargedMove2}
+                              {(() => {
+                                const activeSp =
+                                  editingShow6RosterModal.roster.pokemon[activeShow6EditorSlotIdx]?.name || '';
+                                return (
+                                  <>
+                                    {formatMoveNameWithLegacyMark(activeSp, ms.fastMove)} +{' '}
+                                    {formatMoveNameWithLegacyMark(activeSp, ms.chargedMove1)} /{' '}
+                                    {formatMoveNameWithLegacyMark(activeSp, ms.chargedMove2)}
+                                  </>
+                                );
+                              })()}
                               {resolveMegaPlusMove(editingShow6RosterModal.roster.pokemon[activeShow6EditorSlotIdx]?.name, editingShow6RosterModal.roster.league) ? ` [+ ${resolveMegaPlusMove(editingShow6RosterModal.roster.pokemon[activeShow6EditorSlotIdx]?.name, editingShow6RosterModal.roster.league)}]` : ''}
                             </div>
                             <div className="text-[10px] text-slate-400 flex items-center gap-2">
@@ -16754,11 +16827,12 @@ export default function App() {
                             type="button"
                             onClick={() => {
                               const nextPokemon = [...editingShow6RosterModal.roster.pokemon];
+                              const [c1, c2] = enforceReturnInSlot1(ms.chargedMove1, ms.chargedMove2);
                               nextPokemon[activeShow6EditorSlotIdx] = {
                                 ...nextPokemon[activeShow6EditorSlotIdx],
                                 fastMove: ms.fastMove,
-                                chargedMove1: ms.chargedMove1,
-                                chargedMove2: ms.chargedMove2
+                                chargedMove1: c1,
+                                chargedMove2: c2
                               };
                               const nextRoster = { ...editingShow6RosterModal.roster, pokemon: nextPokemon };
                               setEditingShow6RosterModal({ ...editingShow6RosterModal, roster: nextRoster });
@@ -16893,7 +16967,7 @@ export default function App() {
           color: activeTheme.textSecondaryHex
         }}
       >
-        SilphScope PvP v10.35 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
+        SilphScope PvP v10.36 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
       </footer>
         </>
       )}
@@ -17371,7 +17445,11 @@ export default function App() {
                             {s.isBestBuddy ? ' 🏅Lv51' : ''}
                           </div>
                           <div className="text-[10px] text-slate-400">
-                            {s.fastMove || 'Auto'} · {[s.chargedMove1, s.chargedMove2].filter(Boolean).join(' / ') || 'Auto'}
+                            {(s.fastMove ? formatMoveNameWithLegacyMark(s.name, s.fastMove) : 'Auto')} ·{' '}
+                            {[s.chargedMove1, s.chargedMove2]
+                              .filter(Boolean)
+                              .map((mv) => formatMoveNameWithLegacyMark(s.name, mv))
+                              .join(' / ') || 'Auto'}
                           </div>
                           <div className="text-[10px] font-mono text-teal-300">
                             {s.cp > 0 ? `CP ${s.cp}` : 'Auto CP'} {s.ivs ? `· ${s.ivs}` : ''}

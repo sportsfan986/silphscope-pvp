@@ -1430,7 +1430,72 @@ try {
   }
   assert.ok(abortedCleanly, "AbortController must reject generateAntiMetaTeamOptionsAsync with AbortError");
 
-  console.log("[PASS] All 31 TypeScript Tempo Golden Parity + Micro-Meta Radar + Phase 4 + Async Progress vectors passed!");
+  // 32. Charged Move Slot 1 <-> Slot 2 Symmetry + Legacy & Return Helpers
+  const cIce = engine.buildChargedMoveFromName("Ice Punch", "ice", []);
+  const cThunder = engine.buildChargedMoveFromName("Thunder Punch", "electric", []);
+  const cCrunch = engine.buildChargedMoveFromName("Crunch", "dark", []);
+  const cCloseCombat = engine.buildChargedMoveFromName("Close Combat", "fighting", []);
+  for (const s of [0, 1, 2]) {
+    const eqFwd = engine.simulateTurnByTurnChargedCycle(cIce, 28, cThunder, 34, 4.0, s, ["fighting", "psychic"]);
+    const eqRev = engine.simulateTurnByTurnChargedCycle(cThunder, 34, cIce, 28, 4.0, s, ["fighting", "psychic"]);
+    assert.deepEqual(eqFwd, eqRev, `simulateTurnByTurnChargedCycle must be C1<->C2 symmetric on equal-energy pair (${s}S)`);
+
+    const asymFwd = engine.simulateTurnByTurnChargedCycle(cCrunch, 26, cCloseCombat, 44, 4.0, s, ["steel", "fighting"]);
+    const asymRev = engine.simulateTurnByTurnChargedCycle(cCloseCombat, 44, cCrunch, 26, 4.0, s, ["steel", "fighting"]);
+    assert.deepEqual(asymFwd, asymRev, `simulateTurnByTurnChargedCycle must be C1<->C2 symmetric on debuff pair (${s}S)`);
+  }
+
+  const mkSymSlot = (c1, c2) => ({
+    id: "sym1",
+    name: "Medicham",
+    cp: 1499,
+    ivs: "5/15/15",
+    fastMove: "Counter",
+    chargedMove1: c1,
+    chargedMove2: c2
+  });
+  for (const oppName of ["Azumarill", "Mimikyu"]) {
+    for (let uS = 0; uS <= 2; uS++) {
+      for (let oS = 0; oS <= 2; oS++) {
+        const brA = engine.evaluateDiscreteShieldBattleRating(mkSymSlot("Ice Punch", "Thunder Punch"), oppName, uS, oS, "GREAT LEAGUE");
+        const brB = engine.evaluateDiscreteShieldBattleRating(mkSymSlot("Thunder Punch", "Ice Punch"), oppName, uS, oS, "GREAT LEAGUE");
+        assert.equal(brA, brB, `evaluateDiscreteShieldBattleRating vs ${oppName} (${uS}v${oS}) must be C1<->C2 symmetric`);
+      }
+    }
+  }
+
+  const symTeamA = [
+    engine.packCombatantForLeague({ id: "t1", name: "Poliwrath", cp: 1498, fastMove: "Counter", chargedMove1: "Icy Wind", chargedMove2: "Scald", ivs: "0/14/14" }, "GREAT LEAGUE"),
+    engine.packCombatantForLeague({ id: "t2", name: "Medicham", cp: 1499, fastMove: "Counter", chargedMove1: "Ice Punch", chargedMove2: "Thunder Punch", ivs: "5/15/15" }, "GREAT LEAGUE"),
+    engine.packCombatantForLeague({ id: "t3", name: "Feraligatr", cp: 1499, fastMove: "Shadow Claw", chargedMove1: "Hydro Cannon", chargedMove2: "Ice Beam", ivs: "0/11/13" }, "GREAT LEAGUE")
+  ];
+  const symTeamB = [
+    engine.packCombatantForLeague({ id: "t1", name: "Poliwrath", cp: 1498, fastMove: "Counter", chargedMove1: "Scald", chargedMove2: "Icy Wind", ivs: "0/14/14" }, "GREAT LEAGUE"),
+    engine.packCombatantForLeague({ id: "t2", name: "Medicham", cp: 1499, fastMove: "Counter", chargedMove1: "Thunder Punch", chargedMove2: "Ice Punch", ivs: "5/15/15" }, "GREAT LEAGUE"),
+    engine.packCombatantForLeague({ id: "t3", name: "Feraligatr", cp: 1499, fastMove: "Shadow Claw", chargedMove1: "Ice Beam", chargedMove2: "Hydro Cannon", ivs: "0/11/13" }, "GREAT LEAGUE")
+  ];
+  const symOpp = [
+    engine.packCombatantForLeague({ id: "o1", name: "Azumarill", cp: 1499, fastMove: "Bubble", chargedMove1: "Play Rough", chargedMove2: "Ice Beam", ivs: "0/15/15" }, "GREAT LEAGUE"),
+    engine.packCombatantForLeague({ id: "o2", name: "Clodsire", cp: 1499, fastMove: "Poison Sting", chargedMove1: "Earthquake", chargedMove2: "Stone Edge", ivs: "0/14/13" }, "GREAT LEAGUE"),
+    engine.packCombatantForLeague({ id: "o3", name: "Mandibuzz", cp: 1498, fastMove: "Snarl", chargedMove1: "Dark Pulse", chargedMove2: "Aerial Ace", ivs: "0/13/15" }, "GREAT LEAGUE")
+  ];
+  for (const act of ["STAY", "PIVOT", "HIT_AND_RUN"]) {
+    const rA = engine.rollout3v3ZeroGc(symTeamA, symOpp, act, 1);
+    const rB = engine.rollout3v3ZeroGc(symTeamB, symOpp, act, 1);
+    assert.equal(rA.win, rB.win, `rollout3v3ZeroGc win must be C1<->C2 symmetric for ${act}`);
+    assert.equal(rA.margin, rB.margin, `rollout3v3ZeroGc margin must be C1<->C2 symmetric for ${act}`);
+  }
+
+  assert.equal(engine.isLegacyOrReturnMove("Feraligatr", "Hydro Cannon"), true, "Hydro Cannon must be flagged legacy for Feraligatr");
+  assert.equal(engine.isLegacyOrReturnMove("Feraligatr", "Ice Beam"), false, "Ice Beam is non-legacy for Feraligatr");
+  assert.equal(engine.isLegacyOrReturnMove("Sableye", "Return"), true, "Return must be flagged legacy/purified");
+  assert.equal(engine.formatMoveNameWithLegacyMark("Feraligatr", "Hydro Cannon*"), "Hydro Cannon*", "Must not double-asterisk");
+  assert.equal(engine.formatMoveNameWithLegacyMark("Sableye", "Return"), "Return*", "Return must render with *");
+  assert.deepEqual(engine.orderDefaultChargedMoves("Feraligatr", "Ice Beam", "Hydro Cannon"), ["Hydro Cannon", "Ice Beam"], "Legacy move defaults to slot 1");
+  assert.deepEqual(engine.orderDefaultChargedMoves("Dusclops", "Shadow Punch", "Return"), ["Return", "Shadow Punch"], "Return takes priority over legacy in slot 1");
+  assert.deepEqual(engine.enforceReturnInSlot1("Foul Play", "Return"), ["Return", "Foul Play"], "Return must stay fixed in slot 1");
+
+  console.log("[PASS] All 32 TypeScript Tempo Golden Parity + Micro-Meta Radar + Phase 4 + Async Progress + C1/C2 Symmetry vectors passed!");
 } finally {
   if (fs.existsSync(outBundle)) fs.unlinkSync(outBundle);
   if (fs.existsSync(outBqBundle)) fs.unlinkSync(outBqBundle);

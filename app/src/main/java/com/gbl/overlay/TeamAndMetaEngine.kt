@@ -5644,11 +5644,10 @@ private fun OverlayService.Companion.evaluateBranchExpectiminimaxKt(
         val cands: MutableList<Pair<MidBattleCompactState, String>> = mutableListOf(
             stAfterOpp to "Pace w/ ${uSp.name}"
         )
-        val uCandidateMoves: List<String> = if (searchDepth >= 3) {
-            listOf(uSp.meta.chargedMove1, uSp.meta.chargedMove2).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
-        } else {
-            listOf(uSp.meta.chargedMove1).map { it.trim() }.filter { it.isNotEmpty() }
-        }
+        val uCandidateMoves: List<String> = listOf(uSp.meta.chargedMove1, uSp.meta.chargedMove2)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
         for (mv in uCandidateMoves) {
             val mCost = resolveChargedMoveStatsStatic(mv, uSp.meta.types.firstOrNull() ?: "normal").energyCost.coerceIn(35, 100)
             if (stAfterOpp.uE.getOrElse(uIdx) { 0 } >= mCost) {
@@ -12133,7 +12132,8 @@ internal fun OverlayService.Companion.recommendTop3MovesetsForTeamStatic(
         val scored = mutableListOf<MovesetUpgradeSuggestion>()
 
         for (fMove in fastPool) {
-            for ((c1Move, c2Move) in cPairs) {
+            for ((rawC1Move, rawC2Move) in cPairs) {
+                val (c1Move, c2Move) = OverlayService.orderDefaultChargedMovesStatic(m.name, rawC1Move, rawC2Move)
                 val propFastNorm = fMove.trim().lowercase()
                 val propChargedSet = setOf(c1Move.trim().lowercase(), c2Move.trim().lowercase())
                 if (propFastNorm == curFastNorm && propChargedSet == curChargedSet) {

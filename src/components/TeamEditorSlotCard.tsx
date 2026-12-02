@@ -17,7 +17,10 @@ import {
   RoleUpgradeSuggestion,
   TeamRoleRecommendationsResult,
   AlternateMovesetSuggestion,
-  TeamMovesetOptimizationResult
+  TeamMovesetOptimizationResult,
+  enforceReturnInSlot1,
+  formatMoveNameWithLegacyMark,
+  isReturnMove
 } from '../data/gblData';
 import { PokemonSprite } from './PokemonSprite';
 import { MegaMetaText } from './MegaBadge';
@@ -348,7 +351,9 @@ export const TeamEditorSlotCard: React.FC<TeamEditorSlotCardProps> = ({
                         </span>
                       </div>
                       <div className="text-[10px] text-slate-400 truncate">
-                        {opt.fastMove} • {opt.chargedMove1} / {opt.chargedMove2}
+                        {formatMoveNameWithLegacyMark(opt.name, opt.fastMove)} •{' '}
+                        {formatMoveNameWithLegacyMark(opt.name, opt.chargedMove1)} /{' '}
+                        {formatMoveNameWithLegacyMark(opt.name, opt.chargedMove2)}
                         {resolveMegaPlusMove(opt.name, league)
                           ? ` [+ ${resolveMegaPlusMove(opt.name, league)}]`
                           : ''}
@@ -392,39 +397,74 @@ export const TeamEditorSlotCard: React.FC<TeamEditorSlotCardProps> = ({
           });
         }}
       />
-      <div className="grid grid-cols-3 gap-2">
-        <MoveAutocompleteInput
-          kind="fast"
-          speciesName={slot.name}
-          league={league}
-          value={slot.fastMove}
-          onChange={(val) => onUpdateSlot({ fastMove: val })}
-          placeholder="Fast Move (Auto)"
-          ariaLabel={`Slot ${slotIdx} Fast Move`}
-          className={`w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white ${accent.focusBorder} focus:outline-none`}
-        />
-        <MoveAutocompleteInput
-          kind="charged"
-          speciesName={slot.name}
-          league={league}
-          value={slot.chargedMove1}
-          onChange={(val) => onUpdateSlot({ chargedMove1: val })}
-          placeholder="Charged 1 (Auto)"
-          ariaLabel={`Slot ${slotIdx} Charged Move 1`}
-          className={`w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white ${accent.focusBorder} focus:outline-none`}
-        />
-        <MoveAutocompleteInput
-          kind="charged"
-          align="right"
-          speciesName={slot.name}
-          league={league}
-          value={slot.chargedMove2}
-          onChange={(val) => onUpdateSlot({ chargedMove2: val })}
-          placeholder="Charged 2 (Auto)"
-          ariaLabel={`Slot ${slotIdx} Charged Move 2`}
-          className={`w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white ${accent.focusBorder} focus:outline-none`}
-        />
-      </div>
+      {(() => {
+        const isReturnLocked = isReturnMove(slot.chargedMove1) || isReturnMove(slot.chargedMove2);
+        return (
+          <div className="grid grid-cols-[1fr_1fr_auto_1fr] gap-1.5 items-center">
+            <MoveAutocompleteInput
+              kind="fast"
+              speciesName={slot.name}
+              league={league}
+              value={slot.fastMove}
+              onChange={(val) => onUpdateSlot({ fastMove: val })}
+              placeholder="Fast Move (Auto)"
+              ariaLabel={`Slot ${slotIdx} Fast Move`}
+              className={`w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white ${accent.focusBorder} focus:outline-none`}
+            />
+            <MoveAutocompleteInput
+              kind="charged"
+              speciesName={slot.name}
+              league={league}
+              value={slot.chargedMove1}
+              onChange={(val) => {
+                const [nextC1, nextC2] = enforceReturnInSlot1(val, slot.chargedMove2);
+                onUpdateSlot({ chargedMove1: nextC1, chargedMove2: nextC2 });
+              }}
+              placeholder="Charged 1 (Auto)"
+              ariaLabel={`Slot ${slotIdx} Charged Move 1`}
+              className={`w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white ${accent.focusBorder} focus:outline-none`}
+            />
+            <button
+              type="button"
+              disabled={isReturnLocked}
+              onClick={() => {
+                if (isReturnLocked) return;
+                onUpdateSlot({
+                  chargedMove1: slot.chargedMove2,
+                  chargedMove2: slot.chargedMove1
+                });
+              }}
+              title={
+                isReturnLocked
+                  ? 'Return is always fixed in Charged Slot 1 in Pokémon GO'
+                  : 'Swap Charged Move 1 ↔ Charged Move 2'
+              }
+              aria-label={`Slot ${slotIdx} Swap Charged Moves`}
+              className={`px-1.5 py-1 rounded-lg border text-[11px] font-bold transition shrink-0 ${
+                isReturnLocked
+                  ? 'bg-slate-900/50 border-slate-800 text-slate-600 cursor-not-allowed'
+                  : 'bg-slate-900 border-slate-700 text-sky-300 hover:text-white hover:border-sky-400'
+              }`}
+            >
+              ⇄
+            </button>
+            <MoveAutocompleteInput
+              kind="charged"
+              align="right"
+              speciesName={slot.name}
+              league={league}
+              value={slot.chargedMove2}
+              onChange={(val) => {
+                const [nextC1, nextC2] = enforceReturnInSlot1(slot.chargedMove1, val);
+                onUpdateSlot({ chargedMove1: nextC1, chargedMove2: nextC2 });
+              }}
+              placeholder="Charged 2 (Auto)"
+              ariaLabel={`Slot ${slotIdx} Charged Move 2`}
+              className={`w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white ${accent.focusBorder} focus:outline-none`}
+            />
+          </div>
+        );
+      })()}
       {availMegas.length > 0 && (
         <div className="px-2.5 py-1.5 rounded-lg bg-fuchsia-950/40 border border-fuchsia-500/40 space-y-1.5">
           <div className="flex items-center justify-between gap-2 flex-wrap text-[10.5px] font-mono font-bold">
@@ -527,7 +567,7 @@ export const TeamEditorSlotCard: React.FC<TeamEditorSlotCardProps> = ({
                   type="button"
                   onClick={() => onApplyRoleUpgradeChip(sug)}
                   className="px-2 py-1.5 rounded-lg bg-emerald-950/70 hover:bg-emerald-900/80 border border-emerald-500/50 text-left transition flex flex-col justify-between gap-0.5"
-                  title={`${sug.summaryBadge} • Moves: ${sug.candidate.fastMove} + ${sug.candidate.chargedMove1}/${sug.candidate.chargedMove2}${resolveMegaPlusMove(sug.candidate.name, league) ? ` + ${resolveMegaPlusMove(sug.candidate.name, league)} [Mega4]` : ''}`}
+                  title={`${sug.summaryBadge} • Moves: ${formatMoveNameWithLegacyMark(sug.candidate.name, sug.candidate.fastMove)} + ${formatMoveNameWithLegacyMark(sug.candidate.name, sug.candidate.chargedMove1)}/${formatMoveNameWithLegacyMark(sug.candidate.name, sug.candidate.chargedMove2)}${resolveMegaPlusMove(sug.candidate.name, league) ? ` + ${resolveMegaPlusMove(sug.candidate.name, league)} [Mega4]` : ''}`}
                 >
                   <div className="flex items-center justify-between gap-1">
                     <span className="text-[11px] font-extrabold text-emerald-200 truncate">
@@ -538,7 +578,9 @@ export const TeamEditorSlotCard: React.FC<TeamEditorSlotCardProps> = ({
                     </span>
                   </div>
                   <div className="text-[9.5px] font-mono text-emerald-300/90 truncate">
-                    {sug.candidate.fastMove} + {sug.candidate.chargedMove1}/{sug.candidate.chargedMove2}
+                    {formatMoveNameWithLegacyMark(sug.candidate.name, sug.candidate.fastMove)} +{' '}
+                    {formatMoveNameWithLegacyMark(sug.candidate.name, sug.candidate.chargedMove1)}/
+                    {formatMoveNameWithLegacyMark(sug.candidate.name, sug.candidate.chargedMove2)}
                     {resolveMegaPlusMove(sug.candidate.name, league)
                       ? ` + ${resolveMegaPlusMove(sug.candidate.name, league)} [Mega4]`
                       : ''}
@@ -576,8 +618,9 @@ export const TeamEditorSlotCard: React.FC<TeamEditorSlotCardProps> = ({
                 >
                   <div className="flex items-center justify-between gap-1">
                     <span className="text-[11px] font-extrabold text-indigo-200 truncate">
-                      #{idx + 1} {sug.proposedFastMove} + {sug.proposedChargedMove1} /{' '}
-                      {sug.proposedChargedMove2}
+                      #{idx + 1} {formatMoveNameWithLegacyMark(sug.pokemonName, sug.proposedFastMove)} +{' '}
+                      {formatMoveNameWithLegacyMark(sug.pokemonName, sug.proposedChargedMove1)} /{' '}
+                      {formatMoveNameWithLegacyMark(sug.pokemonName, sug.proposedChargedMove2)}
                       {resolveMegaPlusMove(sug.pokemonName, league)
                         ? ` + ${resolveMegaPlusMove(sug.pokemonName, league)} [Mega4]`
                         : ''}

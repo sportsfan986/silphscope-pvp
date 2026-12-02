@@ -134,6 +134,21 @@
             android:textSize="11.5sp"
             android:hint="Charged 1" />
 
+        <TextView
+            android:id="@+id/btn_slot_swap_charged"
+            android:layout_width="26dp"
+            android:layout_height="36dp"
+            android:layout_marginEnd="4dp"
+            android:background="#0f172a"
+            android:gravity="center"
+            android:text="⇄"
+            android:textColor="#38bdf8"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            android:clickable="true"
+            android:focusable="true"
+            android:contentDescription="Swap Charged Moves" />
+
         <AutoCompleteTextView
             android:id="@+id/edit_slot_c2"
             android:layout_width="0dp"

@@ -23,9 +23,23 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v10.36',
+    codename: 'Charged Move Swap, C1/C2 Sim Symmetry, Keyboard-Safe Move Pop-Down & Legacy * Markers',
+    badge: 'CURRENT',
+    date: 'Dec 2026',
+    summary: 'Adds one-tap Charged Move 1 <-> 2 swap buttons across Web and Android editors with Pokémon GO Return Slot-1 enforcement, eliminates all Charged Slot 1 vs 2 simulator tie-break biases across TS and Kotlin engines, flips bottom-row move selector dropdowns above mobile soft keyboards, and marks Legacy/Elite moves and Return with * while defaulting them to Slot 1.',
+    icon: '⇄',
+    accentColor: '#38BDF8',
+    highlights: [
+      'One-Tap Charged Move Swap & Return Slot-1 Lock (TeamEditorSlotCard.tsx, IvLabTab.tsx, App.tsx, item_editor_pokemon_slot.xml, MainActivity.kt): Adds ⇄ buttons between C1 and C2 in Team Builder, Show 6, IV Lab, and Built Pokémon editors and enforces Return in Charged Slot 1.',
+      'Charged Slot 1 vs. 2 Simulator Symmetry (pokemonDb.ts, combatSimulator.ts, tempoTurnSimEngine.ts, ivMatrixEngine.ts, PokemonDatabase.kt, TempoTurnSimEngine.kt, TeamAndMetaEngine.kt, IvMatrixEngine.kt): Eliminates insertion-order & depth bias in turn-by-turn cycle sim, shield matrix, 3v3 rollout, and IV matrix, verified by new symmetry parity tests.',
+      'Keyboard-Safe Flip-Up Move Selector (MoveAutocompleteInput.tsx, MainActivity.kt): Dynamically measures visualViewport / IME visible display frame to clamp height and flip move pop-downs above bottom-row inputs.',
+      'Legacy & Return * Markers + Slot-1 Defaulting (pokemonDb.ts, PokemonDatabase.kt, Web & Android UI): Displays * on Legacy/Elite moves and Return across dropdowns and cards while keeping stored move names clean, and defaults Return > Legacy to Slot 1.'
+    ]
+  },
+  {
     version: 'v10.35',
     codename: 'Electric Badge Vision, Charged Defender/KO Attribution, Raw-Pre-Floor Fast-Move Revert & Coach Sync',
-    badge: 'CURRENT',
     date: 'Dec 2026',
     summary: 'Fixes bright-yellow Electric type badge glyph detection (Unovan Stunfisk), hardens charged-attack defender, catch-swap, and lethal-KO attribution, evaluates raw pre-floor energy in the higher-EPT fast-move revert guard (Annihilape Counter -> Low Kick), syncs bundled Coach defaults to coach_v1_20261202_295b, and adds v10.34 auto-item retroactive audit rules.',
     icon: '⚡',

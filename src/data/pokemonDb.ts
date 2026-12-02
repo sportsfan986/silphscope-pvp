@@ -6187,6 +6187,14 @@ export function simulateTurnByTurnChargedCycle(
   } else if (moves.length === 1) {
     moves.push(buildCandidate(c2.name, c2RawPct, c2));
   }
+  if (moves.length === 2) {
+    moves.sort(
+      (a, b) =>
+        a.energy - b.energy ||
+        b.pct - a.pct ||
+        a.name.toLowerCase().localeCompare(b.name.toLowerCase())
+    );
+  }
 
   const hasDistinctThirdMove = Boolean(
     c3 &&
@@ -6363,7 +6371,12 @@ export function simulateTurnByTurnChargedCycle(
     }
   }
 
-  const sortedSeqs = [...sequenceEvals].sort((a, b) => b.pressure - a.pressure);
+  const sortedSeqs = [...sequenceEvals].sort(
+    (a, b) =>
+      b.pressure - a.pressure ||
+      a.activeEnergy - b.activeEnergy ||
+      a.label.localeCompare(b.label)
+  );
   const topSeq = sortedSeqs[0] || { label: "default", pressure: 35.0, activeEnergy: 50.0 };
   const secondSeq = sortedSeqs.find((s) => s.label !== topSeq.label) || topSeq;
   const blendedPressure = topSeq.pressure * 0.85 + secondSeq.pressure * 0.15;
@@ -6647,6 +6660,57 @@ export function isSpeciesLegacyOrSpecialMove(speciesNameOrId: string, moveName: 
   return Boolean(fbList && fbList.includes(mLow));
 }
 
+export function stripLegacyMoveMark(moveName?: string): string {
+  return (moveName || "").replace(/\*/g, "").trim();
+}
+
+export function isReturnMove(moveName?: string): boolean {
+  return stripLegacyMoveMark(moveName).toLowerCase() === "return";
+}
+
+export function isLegacyOrReturnMove(speciesNameOrId: string, moveName?: string): boolean {
+  const clean = stripLegacyMoveMark(moveName);
+  if (!clean) return false;
+  return isReturnMove(clean) || isSpeciesLegacyOrSpecialMove(speciesNameOrId, clean);
+}
+
+export function formatMoveNameWithLegacyMark(speciesNameOrId: string, moveName?: string): string {
+  const clean = stripLegacyMoveMark(moveName);
+  if (!clean) return "";
+  return isLegacyOrReturnMove(speciesNameOrId, clean) ? `${clean}*` : clean;
+}
+
+export function orderDefaultChargedMoves(
+  speciesNameOrId: string,
+  c1: string,
+  c2: string
+): [string, string] {
+  const clean1 = stripLegacyMoveMark(c1);
+  const clean2 = stripLegacyMoveMark(c2);
+  if (!clean1 || !clean2) return [clean1, clean2];
+  if (isReturnMove(clean2) && !isReturnMove(clean1)) {
+    return [clean2, clean1];
+  }
+  if (
+    !isReturnMove(clean1) &&
+    !isReturnMove(clean2) &&
+    isSpeciesLegacyOrSpecialMove(speciesNameOrId, clean2) &&
+    !isSpeciesLegacyOrSpecialMove(speciesNameOrId, clean1)
+  ) {
+    return [clean2, clean1];
+  }
+  return [clean1, clean2];
+}
+
+export function enforceReturnInSlot1(c1: string, c2: string): [string, string] {
+  const clean1 = stripLegacyMoveMark(c1);
+  const clean2 = stripLegacyMoveMark(c2);
+  if (isReturnMove(clean2) && !isReturnMove(clean1)) {
+    return [clean2, clean1];
+  }
+  return [clean1, clean2];
+}
+
 export function formatMoveIdToDisplayName(moveId: string): string {
   if (!moveId) return "";
   const upper = moveId.trim().toUpperCase();
@@ -6839,12 +6903,23 @@ export function applyRankingMovesToPokemonStats(
     addCandidate(cm);
   }
 
-  const finalChargedMoves =
+  let finalChargedMoves =
     orderedChargedNames.length > 0
       ? orderedChargedNames
           .slice(0, 4)
           .map((mName) => buildChargedMoveFromName(mName, pokemon.types[0], pokemon.chargedMoves))
       : pokemon.chargedMoves;
+
+  if (finalChargedMoves.length >= 2) {
+    const [slot1Name] = orderDefaultChargedMoves(
+      pokemon.speciesId || pokemon.name,
+      finalChargedMoves[0].name,
+      finalChargedMoves[1].name
+    );
+    if (slot1Name.toLowerCase() === finalChargedMoves[1].name.toLowerCase()) {
+      finalChargedMoves = [finalChargedMoves[1], finalChargedMoves[0], ...finalChargedMoves.slice(2)];
+    }
+  }
 
   return {
     ...pokemon,
@@ -8063,16 +8138,21 @@ export function getRecommendedMovesForPokemon(
   const resolvedFast = topFastId
     ? formatMoveIdToDisplayName(topFastId)
     : scaled.defaultFastMove?.name || partial.defaultFastMove?.name || "Fast Move";
-  const resolvedC1 = isSkeledirge
+  const rawC1 = isSkeledirge
     ? "Torch Song"
     : orderedChargedNames[0] || scaled.chargedMoves[0]?.name || partial.chargedMoves[0]?.name || "Charged 1";
-  const resolvedC2 = isSkeledirge
+  const rawC2 = isSkeledirge
     ? "Shadow Ball"
     : orderedChargedNames[1] ||
       scaled.chargedMoves[1]?.name ||
       partial.chargedMoves[1]?.name ||
       partial.chargedMoves[0]?.name ||
       "Charged 2";
+  const [resolvedC1, resolvedC2] = orderDefaultChargedMoves(
+    partial.speciesId || partial.name,
+    rawC1,
+    rawC2
+  );
 
   const finalDisplayName =
     isShadowInput && !partial.name.toLowerCase().startsWith("shadow ")

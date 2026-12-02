@@ -351,11 +351,17 @@ object TempoTurnSimEngine {
     private fun findSelfDebuffMoveIdx(mon: PackedCombatant): Int {
         var bestIdx = -1
         var bestPwr = -1.0
+        var bestCost = 999
+        var bestName = ""
         for (m in 0..2) {
             if (mon.cMovePower[m] > 0.0 && (mon.cSelfAtk[m] <= -1 || mon.cSelfDef[m] <= -1) && mon.cBuffChance[m] >= 0.5) {
                 val pwr = mon.cMovePower[m] * mon.cMoveTypeMult[m]
-                if (pwr > bestPwr) {
+                val cost = mon.cMoveCost[m]
+                val mName = mon.cMoveNames[m].lowercase()
+                if (pwr > bestPwr || (pwr == bestPwr && (cost < bestCost || (cost == bestCost && mName < bestName)))) {
                     bestPwr = pwr
+                    bestCost = cost
+                    bestName = mName
                     bestIdx = m
                 }
             }
@@ -470,30 +476,74 @@ object TempoTurnSimEngine {
         var bestIdx = -1
         var bestDmg = -1
         var bestCost = 999
+        var bestBuff = -999.0
+        var bestStab = 0.0
+        var bestName = ""
         var cheapestIdx = -1
         var cheapestCost = 999
         var cheapestDmg = 0
+        var cheapestBuff = -999.0
+        var cheapestStab = 0.0
+        var cheapestName = ""
         var nukeIdx = -1
         var nukeCost = 999
         var nukeDmg = -1
+        var nukeBuff = -999.0
+        var nukeStab = 0.0
+        var nukeName = ""
 
         for (m in 0..2) {
             if (atk.cMovePower[m] <= 0.0) continue
             val cost = atk.cMoveCost[m]
             val d = chargedDamageScalar(atk, def, m, atkStg, defStg, OverlayService.getTypeEffectivenessStatic(atk.cMoveTypes[m], def.types))
-            if (d > nukeDmg || (d == nukeDmg && cost < nukeCost)) {
+            val netBuff = (atk.cSelfAtk[m] + atk.cSelfDef[m] - atk.cOppAtk[m] - atk.cOppDef[m]).toDouble() * atk.cBuffChance[m]
+            val stab = atk.cMoveTypeMult[m]
+            val mName = atk.cMoveNames[m].lowercase()
+
+            if (d > nukeDmg ||
+                (d == nukeDmg &&
+                    (cost < nukeCost ||
+                        (cost == nukeCost &&
+                            (netBuff > nukeBuff ||
+                                (netBuff == nukeBuff &&
+                                    (stab > nukeStab || (stab == nukeStab && mName < nukeName)))))))
+            ) {
                 nukeDmg = d
                 nukeCost = cost
+                nukeBuff = netBuff
+                nukeStab = stab
+                nukeName = mName
                 nukeIdx = m
             }
-            if (cost < cheapestCost || (cost == cheapestCost && d > cheapestDmg)) {
+            if (cost < cheapestCost ||
+                (cost == cheapestCost &&
+                    (d > cheapestDmg ||
+                        (d == cheapestDmg &&
+                            (netBuff > cheapestBuff ||
+                                (netBuff == cheapestBuff &&
+                                    (stab > cheapestStab || (stab == cheapestStab && mName < cheapestName)))))))
+            ) {
                 cheapestCost = cost
                 cheapestIdx = m
                 cheapestDmg = d
+                cheapestBuff = netBuff
+                cheapestStab = stab
+                cheapestName = mName
             }
-            if (atkEn >= cost && (d > bestDmg || (d == bestDmg && cost < bestCost))) {
+            if (atkEn >= cost &&
+                (d > bestDmg ||
+                    (d == bestDmg &&
+                        (cost < bestCost ||
+                            (cost == bestCost &&
+                                (netBuff > bestBuff ||
+                                    (netBuff == bestBuff &&
+                                        (stab > bestStab || (stab == bestStab && mName < bestName))))))))
+            ) {
                 bestDmg = d
                 bestCost = cost
+                bestBuff = netBuff
+                bestStab = stab
+                bestName = mName
                 bestIdx = m
             }
         }

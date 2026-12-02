@@ -1440,7 +1440,7 @@ export function evaluateDiscreteShieldBattleRating(
     userFastestCandidates.push({ energy: Math.max(35, userC3Move.energyCost || 50), pct: userC3RawPct });
   }
   const fastestUserMove = userFastestCandidates.reduce((prev, curr) =>
-    curr.energy < prev.energy ? curr : prev
+    curr.energy < prev.energy || (curr.energy === prev.energy && curr.pct > prev.pct) ? curr : prev
   );
 
   const shadowBulkDelta = (userResolved.isShadow ? -12 : 0) + (oppResolved.isShadow ? 12 : 0);
@@ -1565,7 +1565,7 @@ export function evaluateDiscreteShieldBattleRating(
       oppFastestCandidates.push({ energy: Math.max(35, oppC3Move.energyCost || 50), pct: oppC3RawPct });
     }
     const fastestOppMove = oppFastestCandidates.reduce((prev, curr) =>
-      curr.energy < prev.energy ? curr : prev
+      curr.energy < prev.energy || (curr.energy === prev.energy && curr.pct > prev.pct) ? curr : prev
     );
 
     let oppChargedImpact: number;

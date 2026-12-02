@@ -1,9 +1,11 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CHARGED_MOVE_FALLBACK_STATS,
   DYNAMIC_CHARGED_MOVE_MAP,
   FAST_MOVE_STATS,
   getAvailableMovePoolForPokemon,
+  isLegacyOrReturnMove,
+  stripLegacyMoveMark,
   type ChargedMove,
   type FastMove
 } from '../data/gblData';
@@ -27,6 +29,7 @@ interface MoveOptionItem {
   moveType: string;
   isRecommended: boolean;
   isLegal: boolean;
+  isLegacyOrReturn: boolean;
   summary: string;
 }
 
@@ -97,8 +100,44 @@ export const MoveAutocompleteInput: React.FC<MoveAutocompleteInputProps> = ({
   const [isOpen, setIsOpen] = useState(false);
   const [isTypingFilter, setIsTypingFilter] = useState(false);
   const [highlightIdx, setHighlightIdx] = useState(0);
+  const [openUpward, setOpenUpward] = useState(false);
+  const [dropdownMaxHeight, setDropdownMaxHeight] = useState(240);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const closeTimerRef = useRef<number | null>(null);
+
+  const recomputePlacement = () => {
+    const el = inputRef.current;
+    if (!el || typeof window === 'undefined') return;
+    const rect = el.getBoundingClientRect();
+    const vv = window.visualViewport;
+    const vpTop = vv ? vv.offsetTop : 0;
+    const vpHeight = vv ? vv.height : window.innerHeight;
+    const spaceBelow = vpTop + vpHeight - rect.bottom - 8;
+    const spaceAbove = rect.top - vpTop - 8;
+    const shouldFlipUp = spaceBelow < 220 && spaceAbove > spaceBelow;
+    const availSpace = shouldFlipUp ? spaceAbove : spaceBelow;
+    setOpenUpward(shouldFlipUp);
+    setDropdownMaxHeight(Math.min(240, Math.max(110, Math.floor(availSpace))));
+  };
+
+  useEffect(() => {
+    if (!isOpen) return;
+    recomputePlacement();
+    const raf = window.requestAnimationFrame(recomputePlacement);
+    const onViewportChange = () => recomputePlacement();
+    const vv = window.visualViewport;
+    vv?.addEventListener('resize', onViewportChange);
+    vv?.addEventListener('scroll', onViewportChange);
+    window.addEventListener('resize', onViewportChange);
+    window.addEventListener('scroll', onViewportChange, true);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      vv?.removeEventListener('resize', onViewportChange);
+      vv?.removeEventListener('scroll', onViewportChange);
+      window.removeEventListener('resize', onViewportChange);
+      window.removeEventListener('scroll', onViewportChange, true);
+    };
+  }, [isOpen]);
 
   const legalOptions = useMemo<MoveOptionItem[]>(() => {
     const cleanSp = (speciesName || '').trim();
@@ -110,6 +149,7 @@ export const MoveAutocompleteInput: React.FC<MoveAutocompleteInputProps> = ({
         moveType: fm.type || 'normal',
         isRecommended: idx === 0,
         isLegal: true,
+        isLegacyOrReturn: isLegacyOrReturnMove(cleanSp, fm.name),
         summary: formatFastSummary(fm)
       }));
     }
@@ -118,12 +158,19 @@ export const MoveAutocompleteInput: React.FC<MoveAutocompleteInputProps> = ({
       moveType: cm.type || 'normal',
       isRecommended: idx < 2,
       isLegal: true,
+      isLegacyOrReturn: isLegacyOrReturnMove(cleanSp, cm.name),
       summary: formatChargedSummary(cm)
     }));
   }, [speciesName, league, kind]);
 
+  const isCurrentValueLegacy = useMemo(
+    () => Boolean(value.trim() && isLegacyOrReturnMove(speciesName || '', value)),
+    [speciesName, value]
+  );
+
   const options = useMemo<MoveOptionItem[]>(() => {
-    const query = isTypingFilter ? value.trim().toLowerCase() : '';
+    const query = isTypingFilter ? stripLegacyMoveMark(value).toLowerCase() : '';
+    const cleanSp = (speciesName || '').trim();
     if (!query) {
       if (legalOptions.length > 0) return legalOptions;
       if (kind === 'fast') {
@@ -138,6 +185,7 @@ export const MoveAutocompleteInput: React.FC<MoveAutocompleteInputProps> = ({
             moveType: fm.type || 'normal',
             isRecommended: false,
             isLegal: false,
+            isLegacyOrReturn: isLegacyOrReturnMove(cleanSp, fm.name),
             summary: formatFastSummary(fm)
           });
           if (list.length >= 25) break;
@@ -147,11 +195,13 @@ export const MoveAutocompleteInput: React.FC<MoveAutocompleteInputProps> = ({
       const list: MoveOptionItem[] = [];
       for (const [key, stats] of Object.entries(CHARGED_MOVE_FALLBACK_STATS)) {
         if (key.endsWith('+') || key === 'struggle' || key === 'frustration') continue;
+        const disp = titleCaseMoveName(key);
         list.push({
-          name: titleCaseMoveName(key),
+          name: disp,
           moveType: stats.type || 'normal',
           isRecommended: false,
           isLegal: false,
+          isLegacyOrReturn: isLegacyOrReturnMove(cleanSp, disp),
           summary: formatChargedSummary(stats)
         });
         if (list.length >= 25) break;
@@ -188,6 +238,7 @@ export const MoveAutocompleteInput: React.FC<MoveAutocompleteInputProps> = ({
           moveType: fm.type || 'normal',
           isRecommended: false,
           isLegal: false,
+          isLegacyOrReturn: isLegacyOrReturnMove(cleanSp, fm.name),
           summary: formatFastSummary(fm)
         };
         if (lk.startsWith(query)) prefixOther.push(item);
@@ -205,6 +256,7 @@ export const MoveAutocompleteInput: React.FC<MoveAutocompleteInputProps> = ({
           moveType: cm.type || 'normal',
           isRecommended: false,
           isLegal: false,
+          isLegacyOrReturn: isLegacyOrReturnMove(cleanSp, cm.name),
           summary: formatChargedSummary(cm)
         };
         if (lk.startsWith(query)) prefixOther.push(item);
@@ -223,6 +275,7 @@ export const MoveAutocompleteInput: React.FC<MoveAutocompleteInputProps> = ({
           moveType: stats.type || 'normal',
           isRecommended: false,
           isLegal: false,
+          isLegacyOrReturn: isLegacyOrReturnMove(cleanSp, dispName),
           summary: formatChargedSummary(stats)
         };
         if (lk.startsWith(query)) prefixOther.push(item);
@@ -231,14 +284,14 @@ export const MoveAutocompleteInput: React.FC<MoveAutocompleteInputProps> = ({
     }
 
     return [...matchedLegal, ...prefixOther, ...subOther].slice(0, 25);
-  }, [legalOptions, isTypingFilter, value, kind]);
+  }, [legalOptions, isTypingFilter, value, kind, speciesName]);
 
   const selectOption = (opt: MoveOptionItem) => {
     if (closeTimerRef.current) {
       window.clearTimeout(closeTimerRef.current);
       closeTimerRef.current = null;
     }
-    onChange(opt.name);
+    onChange(stripLegacyMoveMark(opt.name));
     setIsOpen(false);
     setIsTypingFilter(false);
   };
@@ -257,16 +310,19 @@ export const MoveAutocompleteInput: React.FC<MoveAutocompleteInputProps> = ({
             window.clearTimeout(closeTimerRef.current);
             closeTimerRef.current = null;
           }
+          recomputePlacement();
           setIsOpen(true);
           setIsTypingFilter(false);
           setHighlightIdx(0);
         }}
         onClick={() => {
+          recomputePlacement();
           setIsOpen(true);
           setIsTypingFilter(false);
         }}
         onChange={(e) => {
-          onChange(e.target.value);
+          onChange(e.target.value.replace(/\*/g, ''));
+          recomputePlacement();
           setIsOpen(true);
           setIsTypingFilter(true);
           setHighlightIdx(0);
@@ -274,6 +330,7 @@ export const MoveAutocompleteInput: React.FC<MoveAutocompleteInputProps> = ({
         onKeyDown={(e) => {
           if (!isOpen && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
             e.preventDefault();
+            recomputePlacement();
             setIsOpen(true);
             setIsTypingFilter(false);
             setHighlightIdx(0);
@@ -304,8 +361,16 @@ export const MoveAutocompleteInput: React.FC<MoveAutocompleteInputProps> = ({
             setIsTypingFilter(false);
           }, 160);
         }}
-        className={`w-full pr-6 ${className || 'bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white focus:border-sky-400 focus:outline-none'}`}
+        className={`w-full ${isCurrentValueLegacy ? 'pr-8' : 'pr-6'} ${className || 'bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white focus:border-sky-400 focus:outline-none'}`}
       />
+      {isCurrentValueLegacy && (
+        <span
+          className="pointer-events-none absolute right-5 top-1/2 -translate-y-1/2 text-[11px] font-extrabold text-amber-300"
+          title="Legacy / Elite TM or Purified Return move"
+        >
+          *
+        </span>
+      )}
       <button
         type="button"
         tabIndex={-1}
@@ -315,6 +380,7 @@ export const MoveAutocompleteInput: React.FC<MoveAutocompleteInputProps> = ({
           if (isOpen && !isTypingFilter) {
             setIsOpen(false);
           } else {
+            recomputePlacement();
             setIsOpen(true);
             setIsTypingFilter(false);
             setHighlightIdx(0);
@@ -328,10 +394,11 @@ export const MoveAutocompleteInput: React.FC<MoveAutocompleteInputProps> = ({
 
       {isOpen && options.length > 0 && (
         <div
-          className={`absolute ${align === 'right' ? 'right-0' : 'left-0'} top-full mt-1 z-[70] min-w-[235px] w-max max-w-[300px] max-h-60 overflow-y-auto rounded-xl bg-slate-900 border border-sky-500/50 shadow-2xl divide-y divide-slate-800/80 ${dropdownClassName}`}
+          style={{ maxHeight: `${dropdownMaxHeight}px` }}
+          className={`absolute ${align === 'right' ? 'right-0' : 'left-0'} ${openUpward ? 'bottom-full mb-1' : 'top-full mt-1'} z-[70] min-w-[235px] w-max max-w-[300px] overflow-y-auto rounded-xl bg-slate-900 border border-sky-500/50 shadow-2xl divide-y divide-slate-800/80 ${dropdownClassName}`}
         >
           {options.map((opt, idx) => {
-            const isSelected = opt.name.toLowerCase() === value.trim().toLowerCase();
+            const isSelected = opt.name.toLowerCase() === stripLegacyMoveMark(value).toLowerCase();
             const isHighlighted = idx === highlightIdx;
             const typeClass =
               TYPE_PILL_COLORS[(opt.moveType || 'normal').toLowerCase()] ||
@@ -359,7 +426,17 @@ export const MoveAutocompleteInput: React.FC<MoveAutocompleteInputProps> = ({
                         ★
                       </span>
                     )}
-                    <span className="font-bold text-[11px] truncate">{opt.name}</span>
+                    <span className="font-bold text-[11px] truncate">
+                      {opt.name}
+                      {opt.isLegacyOrReturn && (
+                        <span
+                          className="text-amber-300 font-extrabold ml-0.5"
+                          title="Legacy / Elite TM or Purified Return move"
+                        >
+                          *
+                        </span>
+                      )}
+                    </span>
                     {!opt.isLegal && (
                       <span className="text-[9px] px-1 py-0.2 rounded bg-slate-800 text-slate-400 border border-slate-700 shrink-0">
                         Other
