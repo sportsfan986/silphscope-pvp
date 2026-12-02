@@ -23,6 +23,7 @@ import {
   normalizeLeagueName,
   getStoredMatchupTierThresholds,
   getTypeMultiplier,
+  isMorpekoSpecies,
   packCombatantCachedForLeague,
   resolveEffectiveChargedMovePower,
   resolveFastMove,
@@ -1792,6 +1793,8 @@ export interface MidBattleCompactState {
   oDefStg?: number[];
   uCd?: number;
   oCd?: number;
+  uMorpekoHangry?: boolean;
+  oMorpekoHangry?: boolean;
 }
 
 export interface BattleInflectionPoint {
@@ -3722,12 +3725,18 @@ export function computeWinProbabilityTimeline(params: {
         state.uE[fSlot] = 0;
         if (state.uAtkStg) state.uAtkStg[fSlot] = 0;
         if (state.uDefStg) state.uDefStg[fSlot] = 0;
+        if (fSlot === state.uIdx) state.uMorpekoHangry = false;
         if (!isSlotProvenAliveAfter(idx, fSlot, true)) faintedUserSlots[fSlot] = true;
         const inIdx = findIndexByName(myRoster, ev.pokemonIn);
-        if (inIdx >= 0) state.uIdx = inIdx;
-        else {
+        if (inIdx >= 0) {
+          if (inIdx !== state.uIdx) state.uMorpekoHangry = false;
+          state.uIdx = inIdx;
+        } else {
           const fallbackAlive = state.uHp.findIndex((h) => h > 0);
-          if (fallbackAlive >= 0) state.uIdx = fallbackAlive;
+          if (fallbackAlive >= 0) {
+            if (fallbackAlive !== state.uIdx) state.uMorpekoHangry = false;
+            state.uIdx = fallbackAlive;
+          }
         }
       } else {
         const faintedIdx = findIndexByName(oppRoster, ev.pokemonFainted || ev.pokemonOut);
@@ -3736,20 +3745,26 @@ export function computeWinProbabilityTimeline(params: {
         state.oE[fSlot] = 0;
         if (state.oAtkStg) state.oAtkStg[fSlot] = 0;
         if (state.oDefStg) state.oDefStg[fSlot] = 0;
+        if (fSlot === state.oIdx) state.oMorpekoHangry = false;
         if (!isSlotProvenAliveAfter(idx, fSlot, false)) faintedOppSlots[fSlot] = true;
         const inIdx = findIndexByName(oppRoster, ev.pokemonIn);
         if (inIdx >= 0) {
+          if (inIdx !== state.oIdx) state.oMorpekoHangry = false;
           state.oIdx = inIdx;
           revealedOppCount = Math.max(revealedOppCount, inIdx + 1);
         } else {
           const fallbackAlive = state.oHp.findIndex((h) => h > 0);
-          if (fallbackAlive >= 0) state.oIdx = fallbackAlive;
+          if (fallbackAlive >= 0) {
+            if (fallbackAlive !== state.oIdx) state.oMorpekoHangry = false;
+            state.oIdx = fallbackAlive;
+          }
         }
       }
     } else if (item.typeUpper === 'SWAP') {
       if (item.actorLower === 'user') {
         if (state.uAtkStg) state.uAtkStg[state.uIdx] = 0;
         if (state.uDefStg) state.uDefStg[state.uIdx] = 0;
+        state.uMorpekoHangry = false;
         const inIdx = findIndexByName(myRoster, ev.pokemonIn);
         if (inIdx >= 0) state.uIdx = inIdx;
         if (typeof ev.playerSwapRemainingSec !== 'number' || ev.playerSwapRemainingSec <= 0) {
@@ -3759,6 +3774,7 @@ export function computeWinProbabilityTimeline(params: {
         if (!ev.lastOppSwitchWasFaint) lastVoluntaryOppSwapT = item.t;
         if (state.oAtkStg) state.oAtkStg[state.oIdx] = 0;
         if (state.oDefStg) state.oDefStg[state.oIdx] = 0;
+        state.oMorpekoHangry = false;
         const inIdx = findIndexByName(oppRoster, ev.pokemonIn);
         if (inIdx >= 0) {
           state.oIdx = inIdx;
@@ -3782,6 +3798,9 @@ export function computeWinProbabilityTimeline(params: {
             state.oDefStg,
             state.oIdx
           );
+        }
+        if (!item.isSyntheticKo && isMorpekoSpecies(myRoster[state.uIdx])) {
+          state.uMorpekoHangry = !state.uMorpekoHangry;
         }
         if (typeof ev.userEnergy === 'number') state.uE[state.uIdx] = Math.max(0, Math.min(100, ev.userEnergy));
         if (typeof ev.oppEnergy === 'number') state.oE[state.oIdx] = Math.max(0, Math.min(100, ev.oppEnergy));
@@ -3807,6 +3826,9 @@ export function computeWinProbabilityTimeline(params: {
             state.uDefStg,
             state.uIdx
           );
+        }
+        if (!item.isSyntheticKo && isMorpekoSpecies(oppRoster[state.oIdx])) {
+          state.oMorpekoHangry = !state.oMorpekoHangry;
         }
         if (typeof ev.userEnergy === 'number') state.uE[state.uIdx] = Math.max(0, Math.min(100, ev.userEnergy));
         if (typeof ev.oppEnergy === 'number') state.oE[state.oIdx] = Math.max(0, Math.min(100, ev.oppEnergy));
@@ -5842,7 +5864,9 @@ function normalizeCompactStateForWhatIf(raw: MidBattleCompactState): MidBattleCo
     oAtkStg: clampArr(raw.oAtkStg, 0, -4, 4),
     oDefStg: clampArr(raw.oDefStg, 0, -4, 4),
     uCd: Math.max(0, Math.min(5, Math.round(Number(raw.uCd) || 0))),
-    oCd: Math.max(0, Math.min(5, Math.round(Number(raw.oCd) || 0)))
+    oCd: Math.max(0, Math.min(5, Math.round(Number(raw.oCd) || 0))),
+    uMorpekoHangry: Boolean(raw.uMorpekoHangry),
+    oMorpekoHangry: Boolean(raw.oMorpekoHangry)
   };
 }
 
@@ -5863,7 +5887,9 @@ function cloneCompactState(st: MidBattleCompactState): MidBattleCompactState {
     oAtkStg: st.oAtkStg ? [...st.oAtkStg] : [0, 0, 0],
     oDefStg: st.oDefStg ? [...st.oDefStg] : [0, 0, 0],
     uCd: st.uCd ?? 0,
-    oCd: st.oCd ?? 0
+    oCd: st.oCd ?? 0,
+    uMorpekoHangry: Boolean(st.uMorpekoHangry),
+    oMorpekoHangry: Boolean(st.oMorpekoHangry)
   };
 }
 
@@ -6120,7 +6146,9 @@ function rolloutSingleScenarioOneTurn(params: {
     oAtkStg: [...oAtkStg],
     oDefStg: [...oDefStg],
     uCd,
-    oCd
+    oCd,
+    uMorpekoHangry: Boolean(st.uMorpekoHangry),
+    oMorpekoHangry: Boolean(st.oMorpekoHangry)
   });
 
   if (uHpF[uIdx] <= 0) {

@@ -1379,4 +1379,141 @@ class TempoGoldenParityTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun testMorpekoAuraWheelDynamicTypeParityAndLiveStateMachine() {
+        val svc = OverlayService().apply {
+            isHeadlessReplayInstance = true
+            isBattleActive = true
+            isWaitingForOpponent = false
+            hasBattleStarted = true
+            activeUserPokemonName = "Morpeko"
+            activeOpponentName = "Clodsire"
+            activeOpponentSpecies = "clodsire"
+            detectedOpponents.clear()
+            detectedOpponents.addAll(listOf("Clodsire", "Azumarill", "Stunfisk (Galarian)"))
+            currentPreset = OverlayService.TeamPreset(
+                id = "mrp-test-preset",
+                name = "Morpeko GL",
+                league = "GREAT LEAGUE",
+                pokemon = listOf(
+                    OverlayService.TeamMember("Morpeko", 1499, "Thunder Shock", "Psychic Fangs", "Aura Wheel", "0/15/15"),
+                    OverlayService.TeamMember("Azumarill", 1499, "Bubble", "Ice Beam", "Play Rough", "0/15/15"),
+                    OverlayService.TeamMember("Stunfisk (Galarian)", 1498, "Mud Shot", "Rock Slide", "Earthquake", "0/12/15")
+                )
+            )
+        }
+
+        // 1. Static type resolution helpers
+        assertTrue(OverlayService.isMorpekoSpeciesStatic("Morpeko"))
+        assertTrue(OverlayService.isMorpekoSpeciesStatic("Morpeko (Full Belly)"))
+        assertTrue(OverlayService.isAuraWheelMoveStatic("Aura Wheel"))
+        assertEquals("electric", OverlayService.resolveEffectiveChargedMoveTypeStatic("Morpeko", "Aura Wheel", "electric", false))
+        assertEquals("dark", OverlayService.resolveEffectiveChargedMoveTypeStatic("Morpeko", "Aura Wheel", "electric", true))
+
+        // 2. Single-hit Electric vs Dark damage (Clodsire resists Electric 0.39x vs Dark 1.0x; Azumarill is weak to Electric 1.6x vs Dark 0.625x)
+        val mrpMeta = OverlayService.computeEffectiveCombatStats(svc.getPokemonMeta("Morpeko", "GREAT LEAGUE", false), "GREAT LEAGUE", 1499, "0/15/15")
+        val clodMeta = OverlayService.computeEffectiveCombatStats(svc.getPokemonMeta("Clodsire", "GREAT LEAGUE", false), "GREAT LEAGUE", 1499, "0/14/13")
+        val azuMeta = OverlayService.computeEffectiveCombatStats(svc.getPokemonMeta("Azumarill", "GREAT LEAGUE", false), "GREAT LEAGUE", 1499, "0/15/15")
+
+        val elecVsClod = svc.calculateChargedMoveDamagePercent(mrpMeta, clodMeta, "Aura Wheel", false, false, attackerMorpekoHangry = false)
+        val darkVsClod = svc.calculateChargedMoveDamagePercent(mrpMeta, clodMeta, "Aura Wheel", false, false, attackerMorpekoHangry = true)
+        assertTrue("Hangry Dark AW ($darkVsClod%) must exceed Full Belly Electric AW ($elecVsClod%) vs Clodsire", darkVsClod > elecVsClod + 15)
+
+        val elecVsAzu = svc.calculateChargedMoveDamagePercent(mrpMeta, azuMeta, "Aura Wheel", false, false, attackerMorpekoHangry = false)
+        val darkVsAzu = svc.calculateChargedMoveDamagePercent(mrpMeta, azuMeta, "Aura Wheel", false, false, attackerMorpekoHangry = true)
+        assertTrue("Full Belly Electric AW ($elecVsAzu%) must exceed Hangry Dark AW ($darkVsAzu%) vs Azumarill", elecVsAzu > darkVsAzu + 15)
+
+        // 3. 1v1 Stateful Cycle & Deep Sim Policy Parity (selectMoveZeroGc + rollout3v3FromStateZeroGc)
+        val morpekoPacked = TempoTurnSimEngine.packCombatantForLeague(
+            OverlayService.TeamMember("Morpeko", 1499, "Thunder Shock", "Psychic Fangs", "Aura Wheel", "0/15/15"),
+            "GREAT LEAGUE"
+        )
+        val clodsirePacked = TempoTurnSimEngine.packCombatantForLeague(
+            OverlayService.TeamMember("Clodsire", 1499, "Poison Sting", "Earthquake", "Stone Edge", "0/14/13"),
+            "GREAT LEAGUE"
+        )
+        val azumarillPacked = TempoTurnSimEngine.packCombatantForLeague(
+            OverlayService.TeamMember("Azumarill", 1499, "Bubble", "Ice Beam", "Play Rough", "0/15/15"),
+            "GREAT LEAGUE"
+        )
+        val stunfiskPacked = TempoTurnSimEngine.packCombatantForLeague(
+            OverlayService.TeamMember("Stunfisk (Galarian)", 1498, "Mud Shot", "Rock Slide", "Earthquake", "0/12/15"),
+            "GREAT LEAGUE"
+        )
+
+        val setupPick = TempoTurnSimEngine.selectMoveZeroGc(
+            atk = morpekoPacked,
+            def = clodsirePacked,
+            atkEn = 80,
+            atkHpCur = morpekoPacked.maxHp,
+            atkStg = 0,
+            defStg = 0,
+            defHpCur = clodsirePacked.maxHp,
+            defShields = 0,
+            priors = TempoTurnSimEngine.DEFAULT_COACH_OPPONENT_PRIORS,
+            greedyFirstMove = false,
+            atkHangry = 0
+        )
+        assertEquals("Full Belly Morpeko @80E vs 0S Clodsire should throw Psychic Fangs (0) first to flip AW to Dark", 0, setupPick.first)
+
+        val directPick = TempoTurnSimEngine.selectMoveZeroGc(
+            atk = morpekoPacked,
+            def = azumarillPacked,
+            atkEn = 50,
+            atkHpCur = morpekoPacked.maxHp,
+            atkStg = 0,
+            defStg = 0,
+            defHpCur = azumarillPacked.maxHp,
+            defShields = 0,
+            priors = TempoTurnSimEngine.DEFAULT_COACH_OPPONENT_PRIORS,
+            greedyFirstMove = false,
+            atkHangry = 0
+        )
+        assertEquals("Full Belly Morpeko @50E vs 0S Azumarill should throw Electric Aura Wheel +1 Atk (1) directly", 1, directPick.first)
+
+        val mrpTeam = arrayOf(morpekoPacked, azumarillPacked, stunfiskPacked)
+        val oppTeamClod = arrayOf(clodsirePacked, azumarillPacked, stunfiskPacked)
+        val baseState = OverlayService.MidBattleCompactState(
+            uIdx = 0,
+            oIdx = 0,
+            uHp = listOf(100, 0, 0),
+            oHp = listOf(60, 0, 0),
+            uE = listOf(50, 0, 0),
+            oE = listOf(40, 0, 0),
+            uSh = 0,
+            oSh = 0,
+            uSwSec = 60,
+            oSwSec = 60,
+            uMorpekoHangry = false,
+            oMorpekoHangry = false
+        )
+        val roFull = TempoTurnSimEngine.rollout3v3FromStateZeroGc(mrpTeam, oppTeamClod, baseState, "empirical_skilled")
+        val roHang = TempoTurnSimEngine.rollout3v3FromStateZeroGc(mrpTeam, oppTeamClod, baseState.copy(uMorpekoHangry = true), "empirical_skilled")
+        assertTrue("Hangry start (${roHang.terminalWinProb}) vs 60% Clodsire must beat Full Belly (${roFull.terminalWinProb})", roHang.terminalWinProb > roFull.terminalWinProb)
+
+        // 4. Live Android State Machine: Layer 1 toggle, epoch idempotency, +1 Atk, Layer 2 OCR anti-double-flip, Switch-Out reset
+        org.junit.Assert.assertFalse(svc.playerSlotMorpekoHangry[0])
+        svc.applyDeterministicMoveBuffsAndDisguise("user", "Psychic Fangs", 0, 0, "Morpeko", "Clodsire", false, false, 1000L)
+        assertTrue("Psychic Fangs must flip Morpeko into Hangry Mode", svc.playerSlotMorpekoHangry[0])
+        svc.applyDeterministicMoveBuffsAndDisguise("user", "Psychic Fangs", 0, 0, "Morpeko", "Clodsire", false, false, 1000L)
+        assertTrue("Same chargeEpochMs must be idempotent (no double-flip)", svc.playerSlotMorpekoHangry[0])
+
+        svc.applyDeterministicMoveBuffsAndDisguise("user", "Aura Wheel", 0, 0, "Morpeko", "Clodsire", false, false, 9000L)
+        org.junit.Assert.assertFalse("Second charged move (Aura Wheel) must flip Morpeko back to Full Belly Mode", svc.playerSlotMorpekoHangry[0])
+        assertEquals("Aura Wheel must grant +1 Attack stage", 1, svc.playerSlotAtkStage[0])
+
+        // Layer 2 OCR banner sync during active cutscene followed by Layer 1 post-cutscene completion must stay Hangry (no double-flip)
+        svc.pendingChargedAttackActor = "user"
+        svc.pendingChargedAttackStartMs = 12_000L
+        svc.applyMorpekoFormShiftBannerSync("morpekochangedtohangrymode", 12_500L)
+        assertTrue("Layer 2 OCR must sync Morpeko to Hangry Mode", svc.playerSlotMorpekoHangry[0])
+        svc.applyDeterministicMoveBuffsAndDisguise("user", "Psychic Fangs", 0, 0, "Morpeko", "Clodsire", false, false, 12_900L)
+        assertTrue("Layer 1 completing the same cutscene must not double-flip back to Full Belly", svc.playerSlotMorpekoHangry[0])
+
+        // Switching Morpeko out resets form to Full Belly (false) and clears stat stages
+        svc.clearSlotStagesOnSwitchOut(isUser = true, slotIdx = 0, isFainted = false, speciesNameHint = "Morpeko")
+        org.junit.Assert.assertFalse("Switching out must reset Morpeko back to Full Belly Mode", svc.playerSlotMorpekoHangry[0])
+        assertEquals(0, svc.playerSlotAtkStage[0])
+    }
 }

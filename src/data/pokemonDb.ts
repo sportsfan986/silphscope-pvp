@@ -4789,13 +4789,36 @@ export function resolveEffectiveChargedMovePower(
  * Floor(0.5 * Power * (EffectiveAtk / EffectiveDef) * STAB * TypeMultiplier * 1.3) + 1
  * Accounts for Shadow 1.2x Attack and 0.8333333x Defense modifiers.
  */
+export function isMorpekoSpecies(nameOrSpeciesId: string | undefined | null): boolean {
+  if (!nameOrSpeciesId) return false;
+  return nameOrSpeciesId.toLowerCase().includes("morpeko");
+}
+
+export function isAuraWheelMove(moveName: string | undefined | null): boolean {
+  if (!moveName) return false;
+  return moveName.trim().toLowerCase() === "aura wheel";
+}
+
+export function resolveEffectiveChargedMoveType(
+  attackerSpecies: string | undefined | null,
+  moveName: string | undefined | null,
+  baseMoveType: string,
+  isMorpekoHangry: boolean
+): string {
+  if (isMorpekoSpecies(attackerSpecies) && isAuraWheelMove(moveName)) {
+    return isMorpekoHangry ? "dark" : "electric";
+  }
+  return baseMoveType;
+}
+
 export function calculateChargedDamage(
   attacker: PokemonStats,
   defender: PokemonStats,
   move: ChargedMove,
   isAttackerShadow: boolean = false,
   isDefenderShadow: boolean = false,
-  plusMoveLevel: number = 4
+  plusMoveLevel: number = 4,
+  isMorpekoHangry: boolean = false
 ): { damage: number; percentage: number; isStab: boolean; mult: number } {
   const atkSpeciesLower = (attacker.baseSpecies || attacker.speciesId || attacker.name).toLowerCase();
   const defSpeciesLower = (defender.baseSpecies || defender.speciesId || defender.name).toLowerCase();
@@ -4807,24 +4830,18 @@ export function calculateChargedDamage(
     return { damage: 0, percentage: 0, isStab: false, mult: 1.0 };
   }
 
-  const isMorpeko = atkSpeciesLower.includes("morpeko");
-  const isMorpekoAuraWheel = isMorpeko && moveLower.includes("aura wheel");
+  const isMorpeko = isMorpekoSpecies(atkSpeciesLower);
+  const isMorpekoAuraWheel = isMorpeko && isAuraWheelMove(moveLower);
   const isAttackerAegislash = atkSpeciesLower.includes("aegislash");
   const isDefenderAegislash = defSpeciesLower.includes("aegislash");
   const isAttackerCramorant = atkSpeciesLower.includes("cramorant");
   const isDefenderCramorant = defSpeciesLower.includes("cramorant");
 
-  const isStab = isMorpekoAuraWheel || attacker.types.includes(move.type);
+  const effectiveType = resolveEffectiveChargedMoveType(atkSpeciesLower, move.name, move.type, isMorpekoHangry);
+  const isStab = isMorpekoAuraWheel || attacker.types.includes(effectiveType);
   const stabMult = isStab ? 1.2 : 1.0;
 
-  let typeMult: number;
-  if (isMorpekoAuraWheel) {
-    const effElectric = getTypeMultiplier("electric", defender.types);
-    const effDark = getTypeMultiplier("dark", defender.types);
-    typeMult = 0.60 * Math.max(effElectric, effDark) + 0.40 * Math.min(effElectric, effDark);
-  } else {
-    typeMult = getTypeMultiplier(move.type, defender.types);
-  }
+  const typeMult = getTypeMultiplier(effectiveType, defender.types);
 
   let atk = attacker.baseStats.atk * (isAttackerShadow ? 1.2 : 1.0);
   if (isMorpekoAuraWheel) {
@@ -6150,7 +6167,10 @@ export function simulateTurnByTurnChargedCycle(
   defShields: number,
   attackerTypes: string[],
   c3?: ChargedMove | null,
-  c3RawPct: number = 0
+  c3RawPct: number = 0,
+  isMorpeko: boolean = false,
+  auraWheelElectricPct: number = 0,
+  auraWheelDarkPct: number = 0
 ): ChargedCycleSimResult {
   interface SimMoveCandidate {
     name: string;
@@ -6162,6 +6182,13 @@ export function simulateTurnByTurnChargedCycle(
     effPace: number;
     debuffRepeatMult: number;
   }
+
+  const pctForThrow = (m: SimMoveCandidate, isHangry: boolean): number => {
+    if (isMorpeko && isAuraWheelMove(m.name) && auraWheelElectricPct > 0 && auraWheelDarkPct > 0) {
+      return isHangry ? auraWheelDarkPct : auraWheelElectricPct;
+    }
+    return m.pct;
+  };
 
   const buildCandidate = (name: string, pct: number, move: ChargedMove): SimMoveCandidate => {
     const e = Math.max(35, Math.min(80, move.energyCost || 50));
@@ -6234,11 +6261,13 @@ export function simulateTurnByTurnChargedCycle(
   const evalUnshieldedPayload = (
     mA: SimMoveCandidate,
     mB: SimMoveCandidate | null = null,
-    priorAtkStage: number = 0
+    priorAtkStage: number = 0,
+    startHangry: boolean = false
   ): [number, number, number] => {
     const firstMult = Math.max(0.74, Math.min(1.45, 1.0 + 0.16 * priorAtkStage));
+    const aPct = pctForThrow(mA, startHangry);
     if (!mB) {
-      const base = mA.pct * firstMult * mA.effPace;
+      const base = aPct * firstMult * mA.effPace;
       const buffVal =
         Math.max(0, mA.atkStage) * 8.0 +
         Math.max(0, mA.defStage) * 7.5 -
@@ -6247,9 +6276,10 @@ export function simulateTurnByTurnChargedCycle(
       return [base, buffVal, mA.energy];
     }
     const totalE = mA.energy + mB.energy;
-    const d1 = mA.pct * firstMult;
+    const d1 = aPct * firstMult;
     const secondMult = Math.max(0.72, Math.min(1.48, 1.0 + 0.18 * (priorAtkStage + mA.atkStage)));
-    const d2 = mB.pct * secondMult;
+    const bPct = pctForThrow(mB, !startHangry);
+    const d2 = bPct * secondMult;
     const totalDmg = d1 + d2;
     const seqPace = (50.0 / totalE) * Math.max(0.82, Math.min(1.18, Math.pow(76.0 / totalE, 0.22)));
     const koReachBonus = totalDmg >= 96.0 && totalE <= 80.0 ? Math.max(3.0, 85.0 - totalE) * 0.24 : 0.0;
@@ -6269,7 +6299,7 @@ export function simulateTurnByTurnChargedCycle(
   if (defShields <= 0) {
     for (let i = 0; i < moves.length; i++) {
       const mA = moves[i];
-      const [singleBase, singleBuff, singleE] = evalUnshieldedPayload(mA, null, 0);
+      const [singleBase, singleBuff, singleE] = evalUnshieldedPayload(mA, null, 0, false);
       sequenceEvals.push({
         label: `1x:${mA.name}`,
         pressure: singleBase * 1.70 + singleBuff,
@@ -6278,7 +6308,7 @@ export function simulateTurnByTurnChargedCycle(
       for (let j = 0; j < moves.length; j++) {
         const mB = moves[j];
         if (mA.energy + mB.energy <= 95) {
-          const [pairBase, pairBuff, pairE] = evalUnshieldedPayload(mA, mB, 0);
+          const [pairBase, pairBuff, pairE] = evalUnshieldedPayload(mA, mB, 0, false);
           sequenceEvals.push({
             label: `2x:${mA.name}->${mB.name}`,
             pressure: pairBase * 1.70 + pairBuff,
@@ -6290,7 +6320,8 @@ export function simulateTurnByTurnChargedCycle(
   } else if (defShields === 1) {
     for (let i = 0; i < moves.length; i++) {
       const mA = moves[i];
-      const credibilityMult = mA.pct < 18 && mA.atkStage <= 0 && mA.defStage <= 0 ? 0.55 : 1.0;
+      const mAPct0 = pctForThrow(mA, false);
+      const credibilityMult = mAPct0 < 18 && mA.atkStage <= 0 && mA.defStage <= 0 ? 0.55 : 1.0;
       const shieldThrowStatVal =
         mA.defStage * 9.5 +
         Math.max(0, mA.atkStage) * 6.5 -
@@ -6298,7 +6329,7 @@ export function simulateTurnByTurnChargedCycle(
         Math.max(0, -mA.atkStage) * 8.5;
       for (let j = 0; j < moves.length; j++) {
         const mB = moves[j];
-        const [followBase, followBuff, followE] = evalUnshieldedPayload(mB, null, mA.atkStage);
+        const [followBase, followBuff, followE] = evalUnshieldedPayload(mB, null, mA.atkStage, true);
         const energySavings = Math.max(0, followE - mA.energy);
         const tempoBonus =
           (energySavings * 0.45 + (55.0 - mA.energy) * 0.22) * credibilityMult * mA.debuffRepeatMult;
@@ -6312,7 +6343,7 @@ export function simulateTurnByTurnChargedCycle(
         for (let k = 0; k < moves.length; k++) {
           const mC = moves[k];
           if (mB.energy + mC.energy <= 80) {
-            const [dblBase, dblBuff, dblE] = evalUnshieldedPayload(mB, mC, mA.atkStage);
+            const [dblBase, dblBuff, dblE] = evalUnshieldedPayload(mB, mC, mA.atkStage, true);
             const dblSavings = Math.max(0, (mB.energy + mC.energy) * 0.55 - mA.energy);
             const dblTempo =
               (dblSavings * 0.45 + (55.0 - mA.energy) * 0.22) * credibilityMult * mA.debuffRepeatMult;
@@ -6348,11 +6379,11 @@ export function simulateTurnByTurnChargedCycle(
           const [followBase, , followE] =
             mC.energy <= 38
               ? (() => {
-                  const s = evalUnshieldedPayload(mC, null, avgBurnAtk * 1.55);
-                  const d = evalUnshieldedPayload(mC, mC, avgBurnAtk * 1.55);
+                  const s = evalUnshieldedPayload(mC, null, avgBurnAtk * 1.55, false);
+                  const d = evalUnshieldedPayload(mC, mC, avgBurnAtk * 1.55, false);
                   return d[0] >= s[0] ? d : s;
                 })()
-              : evalUnshieldedPayload(mC, null, avgBurnAtk * 1.55);
+              : evalUnshieldedPayload(mC, null, avgBurnAtk * 1.55, false);
           const energySavings = Math.max(0, followE - burnEnergy);
           const twoShieldTempoBonus =
             (energySavings * 0.60 + (55.0 - burnEnergy) * 0.34) *

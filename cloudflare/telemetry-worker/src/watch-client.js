@@ -1415,21 +1415,40 @@ const BOOT = __BOOT__;
       return Math.max(1, Math.min(40, pct));
     }
 
-    function calcChargedDmgPct(atkMeta, defMeta, moveName, isAtkShadow, isDefShadow, atkStg, defStg, plusMoveLevel = 4) {
+    function isMorpekoSpecies(name) {
+      const k = String(name || '').replace(/^Shadow\s+/i, '').replace(/\s*\(Shadow\)/i, '').split('(')[0].trim().toLowerCase();
+      return k === 'morpeko' || k.startsWith('morpeko ');
+    }
+
+    function isAuraWheelMove(moveName) {
+      return String(moveName || '').toLowerCase().replace(/[^a-z]/g, '').startsWith('aurawheel');
+    }
+
+    function resolveEffectiveChargedMoveType(attackerName, moveName, fallbackType, isMorpekoHangry) {
+      if (isMorpekoSpecies(attackerName) && isAuraWheelMove(moveName)) {
+        return isMorpekoHangry ? 'dark' : 'electric';
+      }
+      return String(fallbackType || 'normal').toLowerCase();
+    }
+
+    function calcChargedDmgPct(atkMeta, defMeta, moveName, isAtkShadow, isDefShadow, atkStg, defStg, plusMoveLevel = 4, attackerMorpekoHangry = false) {
       const mStats = lookupChargedStats(moveName, atkMeta.types[0]);
       const cleanMv = String(moveName || '').trim();
       const isPlus = cleanMv.endsWith('+') || cleanMv.toUpperCase().endsWith('_PLUS');
       const pLvl = Number.isFinite(Number(plusMoveLevel)) ? Number(plusMoveLevel) : 4;
       const pMult = pLvl <= 0 ? 0 : pLvl === 1 ? 1.0 : pLvl === 2 ? 1.1 : pLvl === 3 ? 1.2 : 1.3;
-      if (isPlus && pMult <= 0) return { pct: 0, eff: 1.0, mStats };
+      const atkName = (atkMeta && (atkMeta.baseSpecies || atkMeta.name)) || '';
+      const effectiveType = resolveEffectiveChargedMoveType(atkName, moveName, mStats.type, attackerMorpekoHangry);
+      if (isPlus && pMult <= 0) return { pct: 0, eff: 1.0, mStats, effectiveType };
       const effPwr = isPlus && Math.abs(pMult - 1.3) > 1e-6 ? Math.round((mStats.power / 1.3) * pMult) : mStats.power;
-      const stab = atkMeta.types.includes(mStats.type) ? 1.2 : 1.0;
-      const eff = getTypeEff(mStats.type, defMeta.types);
+      const isMorpekoAuw = isMorpekoSpecies(atkName) && isAuraWheelMove(moveName);
+      const stab = (isMorpekoAuw || atkMeta.types.includes(effectiveType)) ? 1.2 : 1.0;
+      const eff = getTypeEff(effectiveType, defMeta.types);
       const eAtk = atkMeta.effAtk * (isAtkShadow ? 1.2 : 1.0) * stageMult(atkStg || 0);
       const eDef = defMeta.effDef * (isDefShadow ? 0.8333333 : 1.0) * stageMult(defStg || 0);
       const raw = Math.floor(0.5 * effPwr * (eAtk / Math.max(10, eDef)) * stab * eff * 1.3) + 1;
       const pct = Math.round((raw / Math.max(20, defMeta.effHp)) * 100);
-      return { pct: Math.max(5, Math.min(100, pct)), eff, mStats };
+      return { pct: Math.max(5, Math.min(100, pct)), eff, mStats, effectiveType };
     }
 
     function calc3DotMatrixString(uSpec, oSpec) {
@@ -1667,6 +1686,75 @@ const BOOT = __BOOT__;
       return ever;
     }
 
+    function getMorpekoHangryAtFrame(f, uSpecs, oSpecs) {
+      const pH = [false, false, false];
+      const oH = [false, false, false];
+      const hasExplicitUser = f && Array.isArray(f.userSlotMorpekoHangry) && f.userSlotMorpekoHangry.length >= 3;
+      const hasExplicitOpp = f && Array.isArray(f.oppSlotMorpekoHangry) && f.oppSlotMorpekoHangry.length >= 3;
+      if (hasExplicitUser) {
+        for (let i = 0; i < 3; i++) pH[i] = Boolean(f.userSlotMorpekoHangry[i]);
+      }
+      if (hasExplicitOpp) {
+        for (let i = 0; i < 3; i++) oH[i] = Boolean(f.oppSlotMorpekoHangry[i]);
+      }
+      if (hasExplicitUser && hasExplicitOpp) return { pH, oH };
+
+      const rawEvs = (summaryHeader && Array.isArray(summaryHeader.timelineEvents)) ? summaryHeader.timelineEvents : [];
+      if (!rawEvs.length) return { pH, oH };
+      const curSec = (f && typeof f.relTimeMs === 'number')
+        ? (f.relTimeMs / 1000)
+        : ((Number(video && video.currentTime) || 0) * (mp4TimeCompressionRatio || 1));
+      let uA = 0, oA = 0;
+      const findSlot = (list, sp) => {
+        const k = cleanBaseSpeciesKey(sp || '');
+        if (!k) return -1;
+        return list.findIndex(s => cleanBaseSpeciesKey(s && s.name) === k);
+      };
+      const evSorted = rawEvs
+        .map(ev => ({ ev, t: Number(ev && ev.t) || 0 }))
+        .filter(x => x.t <= curSec + 0.05)
+        .sort((a, b) => a.t - b.t);
+      for (const item of evSorted) {
+        const ev = item.ev || {};
+        const typ = String(ev.type || '').toUpperCase();
+        const act = String(ev.actor || '').toLowerCase() === 'opp' ? 'opp' : 'user';
+        if (typ === 'SWAP' || typ === 'FAINT') {
+          if (act === 'user') {
+            const prevIdx = findSlot(uSpecs, ev.pokemonOut || ev.pokemonFainted);
+            if (!hasExplicitUser) pH[prevIdx >= 0 ? prevIdx : uA] = false;
+            const nx = findSlot(uSpecs, ev.pokemonIn);
+            if (nx >= 0) {
+              uA = nx;
+              if (!hasExplicitUser) pH[uA] = false;
+            }
+          } else {
+            const prevIdx = findSlot(oSpecs, ev.pokemonOut || ev.pokemonFainted);
+            if (!hasExplicitOpp) oH[prevIdx >= 0 ? prevIdx : oA] = false;
+            const nx = findSlot(oSpecs, ev.pokemonIn);
+            if (nx >= 0) {
+              oA = nx;
+              if (!hasExplicitOpp) oH[oA] = false;
+            }
+          }
+        } else if (typ === 'CHARGED_ATTACK') {
+          if (act === 'user') {
+            const ui = findSlot(uSpecs, ev.activePokemon);
+            if (ui >= 0) uA = ui;
+            if (!hasExplicitUser && isMorpekoSpecies(ev.activePokemon || (uSpecs[uA] && uSpecs[uA].name))) {
+              pH[uA] = !pH[uA];
+            }
+          } else {
+            const oi = findSlot(oSpecs, ev.activePokemon);
+            if (oi >= 0) oA = oi;
+            if (!hasExplicitOpp && isMorpekoSpecies(ev.activePokemon || (oSpecs[oA] && oSpecs[oA].name))) {
+              oH[oA] = !oH[oA];
+            }
+          }
+        }
+      }
+      return { pH, oH };
+    }
+
     function buildReplayOverlayPayload(f) {
       const lg = cleanWatchLg((summaryHeader && summaryHeader.league) || SHARE_LEAGUE);
       const uSpecs = getResolvedUserSpecs();
@@ -1709,6 +1797,11 @@ const BOOT = __BOOT__;
       const pDefStg = f.userSlotDefStage || [0, 0, 0];
       const oAtkStg = f.oppSlotAtkStage || [0, 0, 0];
       const oDefStg = f.oppSlotDefStage || [0, 0, 0];
+      const hangryAtFrame = getMorpekoHangryAtFrame(f, uSpecs, oSpecs);
+      const pMorpekoHangry = hangryAtFrame.pH;
+      const oMorpekoHangry = hangryAtFrame.oH;
+      const activeUserMorpekoHangry = Boolean(pMorpekoHangry[uIdx]);
+      const activeOppMorpekoHangry = Boolean(oMorpekoHangry[oIdx]);
 
       // If no opponent has been revealed yet at this frame, emit Waiting state matching live gameplay
       if (oSpecs.length === 0) {
@@ -1777,6 +1870,10 @@ const BOOT = __BOOT__;
           activeOppHpPct: 100,
           activeUserEnergy: pSlotE[uIdx] || 0,
           activeOppEnergy: 0,
+          activeUserMorpekoHangry,
+          activeOppMorpekoHangry: false,
+          playerSlotMorpekoHangry: pMorpekoHangry,
+          oppSlotMorpekoHangry: oMorpekoHangry,
           teamArchetype: 'ABC',
           activeLeague: lg,
           showTacticalRec: true,
@@ -1824,7 +1921,8 @@ const BOOT = __BOOT__;
               hpPct: pSlotHp[idx],
               energy: pSlotE[idx],
               hasEnteredField: hasEnt,
-              bankedEnergyLabel: eLbl
+              bankedEnergyLabel: eLbl,
+              morpekoHangry: Boolean(pMorpekoHangry[idx])
             };
           }),
           scannedOpponents: [],
@@ -1918,7 +2016,7 @@ const BOOT = __BOOT__;
           let bestScore = -1;
           for (const candMove of nextThree) {
             const { pct: dmgPct, mStats } = calcChargedDmgPct(
-              slotSpec.meta, actUser.meta, candMove, slotSpec.isShadow, actUser.isShadow, oAtkStg[sIdx] || 0, pDefStg[uIdx] || 0
+              slotSpec.meta, actUser.meta, candMove, slotSpec.isShadow, actUser.isShadow, oAtkStg[sIdx] || 0, pDefStg[uIdx] || 0, 4, Boolean(oMorpekoHangry[sIdx])
             );
             const cost = Math.max(35, Math.min(100, mStats.energy || 50));
             const canKoNow = dmgPct >= uHpNow;
@@ -2116,9 +2214,10 @@ const BOOT = __BOOT__;
         const m1Name = disp[0] || o.c1;
         const m2Name = disp[1] || o.c2;
         const m3Name = disp[2] || '';
-        const d1 = m1Name ? calcChargedDmgPct(o.meta, actUser.meta, m1Name, o.isShadow, actUser.isShadow, oAtkStg[idx] || 0, pDefStg[uIdx] || 0).pct : 0;
-        const d2 = m2Name ? calcChargedDmgPct(o.meta, actUser.meta, m2Name, o.isShadow, actUser.isShadow, oAtkStg[idx] || 0, pDefStg[uIdx] || 0).pct : 0;
-        const d3 = m3Name ? calcChargedDmgPct(o.meta, actUser.meta, m3Name, o.isShadow, actUser.isShadow, oAtkStg[idx] || 0, pDefStg[uIdx] || 0).pct : 0;
+        const thisOppHangry = Boolean(oMorpekoHangry[idx]);
+        const d1 = m1Name ? calcChargedDmgPct(o.meta, actUser.meta, m1Name, o.isShadow, actUser.isShadow, oAtkStg[idx] || 0, pDefStg[uIdx] || 0, 4, thisOppHangry).pct : 0;
+        const d2 = m2Name ? calcChargedDmgPct(o.meta, actUser.meta, m2Name, o.isShadow, actUser.isShadow, oAtkStg[idx] || 0, pDefStg[uIdx] || 0, 4, thisOppHangry).pct : 0;
+        const d3 = m3Name ? calcChargedDmgPct(o.meta, actUser.meta, m3Name, o.isShadow, actUser.isShadow, oAtkStg[idx] || 0, pDefStg[uIdx] || 0, 4, thisOppHangry).pct : 0;
         const allSlotMoves = sel.allPossibleMoves.length > 0 ? sel.allPossibleMoves : disp;
         const cheapestE = allSlotMoves.reduce((minE, mn) => {
           const st = lookupChargedStats(mn, o.meta.types[0]);
@@ -2150,6 +2249,7 @@ const BOOT = __BOOT__;
           atkStage: oAtkStg[idx] || 0,
           defStage: oDefStg[idx] || 0,
           disguiseBusted: Boolean(idx === oIdx && f.oppDisguiseBusted),
+          morpekoHangry: thisOppHangry,
           matrix: {
             p1: calc3DotMatrixString(uSpecs[0], o).str,
             p2: calc3DotMatrixString(uSpecs[1], o).str,
@@ -2185,9 +2285,10 @@ const BOOT = __BOOT__;
 
       // Build oppMoveTimingRows
       const oppMoveTimingRows = oppMoveNames.map(mName => {
-        const { pct: activeDmgPct, eff: activeEff, mStats } = calcChargedDmgPct(
-          actOpp.meta, actUser.meta, mName, actOpp.isShadow, actUser.isShadow, oAtkStg[oIdx] || 0, pDefStg[uIdx] || 0
+        const { pct: activeDmgPct, eff: activeEff, mStats, effectiveType } = calcChargedDmgPct(
+          actOpp.meta, actUser.meta, mName, actOpp.isShadow, actUser.isShadow, oAtkStg[oIdx] || 0, pDefStg[uIdx] || 0, 4, activeOppMorpekoHangry
         );
+        const isOppAuw = isMorpekoSpecies(actOpp.name) && isAuraWheelMove(mName);
         const mEnergy = mStats.energy;
         const oppFasts = Math.max(1, Math.ceil(mEnergy / actOpp.fastEnergy));
         const oppReadyTurn = oppFasts * actOpp.fastTurns;
@@ -2228,7 +2329,7 @@ const BOOT = __BOOT__;
 
         const teamDamages = uSpecs.map((u, tIdx) => {
           const { pct: tDmg, eff: tEff } = calcChargedDmgPct(
-            actOpp.meta, u.meta, mName, actOpp.isShadow, u.isShadow, oAtkStg[oIdx] || 0, pDefStg[tIdx] || 0
+            actOpp.meta, u.meta, mName, actOpp.isShadow, u.isShadow, oAtkStg[oIdx] || 0, pDefStg[tIdx] || 0, 4, activeOppMorpekoHangry
           );
           const tier = tDmg <= 35 ? 'resist' : (tDmg >= 65 || tEff >= 1.5 ? 'weak' : 'neutral');
           return {
@@ -2248,6 +2349,9 @@ const BOOT = __BOOT__;
         return {
           name: mName,
           shortName: abbrMove5(mName),
+          moveType: effectiveType,
+          isAuraWheel: isOppAuw,
+          auraWheelMode: isOppAuw ? (activeOppMorpekoHangry ? 'hangry' : 'full_belly') : null,
           energy: mEnergy,
           oppFasts,
           oppReadyTurn,
@@ -2270,9 +2374,10 @@ const BOOT = __BOOT__;
 
       // Build myMoveTimingRows
       const myMoveTimingRows = myMoveNames.map(mName => {
-        const { pct: dmgPct, eff, mStats } = calcChargedDmgPct(
-          actUser.meta, actOpp.meta, mName, actUser.isShadow, actOpp.isShadow, pAtkStg[uIdx] || 0, oDefStg[oIdx] || 0, actUser.plusMoveLevel
+        const { pct: dmgPct, eff, mStats, effectiveType } = calcChargedDmgPct(
+          actUser.meta, actOpp.meta, mName, actUser.isShadow, actOpp.isShadow, pAtkStg[uIdx] || 0, oDefStg[oIdx] || 0, actUser.plusMoveLevel, activeUserMorpekoHangry
         );
+        const isMyAuw = isMorpekoSpecies(actUser.name) && isAuraWheelMove(mName);
         const mEnergy = mStats.energy;
         const myTapsNeeded = Math.max(1, Math.ceil(mEnergy / actUser.fastEnergy));
         const myReadyTurn = myTapsNeeded * actUser.fastTurns;
@@ -2320,7 +2425,7 @@ const BOOT = __BOOT__;
           const o = oSpecs[sIdx];
           if (!o) return { name: '—', code: '—', dmgPct: null, eff: 1.0, tier: 'empty', isActive: false };
           const { pct: oDmg, eff: oEff } = calcChargedDmgPct(
-            actUser.meta, o.meta, mName, actUser.isShadow, o.isShadow, pAtkStg[uIdx] || 0, oDefStg[sIdx] || 0, actUser.plusMoveLevel
+            actUser.meta, o.meta, mName, actUser.isShadow, o.isShadow, pAtkStg[uIdx] || 0, oDefStg[sIdx] || 0, actUser.plusMoveLevel, activeUserMorpekoHangry
           );
           const tier = (oDmg >= 65 || oEff >= 1.5) ? 'high' : (oDmg <= 35 || oEff <= 0.65 ? 'low' : 'neutral');
           return {
@@ -2337,6 +2442,9 @@ const BOOT = __BOOT__;
         return {
           name: mName,
           shortName: abbrMove5(mName),
+          moveType: effectiveType,
+          isAuraWheel: isMyAuw,
+          auraWheelMode: isMyAuw ? (activeUserMorpekoHangry ? 'hangry' : 'full_belly') : null,
           energy: mEnergy,
           myTapsNeeded,
           myReadyTurn,
@@ -2478,7 +2586,8 @@ const BOOT = __BOOT__;
       const twoMovesLocked = Boolean(activeOppSelection.isTwoMovesLocked);
 
       const rawShieldRows = candMoveNames.map(mName => {
-        const res = calcChargedDmgPct(actOpp.meta, actUser.meta, mName, actOpp.isShadow, actUser.isShadow, oAtkStg[oIdx] || 0, pDefStg[uIdx] || 0);
+        const res = calcChargedDmgPct(actOpp.meta, actUser.meta, mName, actOpp.isShadow, actUser.isShadow, oAtkStg[oIdx] || 0, pDefStg[uIdx] || 0, 4, activeOppMorpekoHangry);
+        const isShAuw = isMorpekoSpecies(actOpp.name) && isAuraWheelMove(mName);
         const cost = Math.max(35, Math.min(100, res.mStats.energy || 50));
         const dmg = res.pct;
         const remHp = Math.max(0, uHpNow - dmg);
@@ -2491,6 +2600,9 @@ const BOOT = __BOOT__;
         return {
           moveName: mName,
           shortName: abbrMove5(mName),
+          moveType: res.effectiveType,
+          isAuraWheel: isShAuw,
+          auraWheelMode: isShAuw ? (activeOppMorpekoHangry ? 'hangry' : 'full_belly') : null,
           energyCost: cost,
           dmgPct: dmg,
           remHpPct: remHp,
@@ -2683,6 +2795,10 @@ const BOOT = __BOOT__;
         oppSlotAtkStage: oAtkStg,
         oppSlotDefStage: oDefStg,
         oppSlotDisguiseBusted: [false, false, false],
+        activeUserMorpekoHangry,
+        activeOppMorpekoHangry,
+        playerSlotMorpekoHangry: pMorpekoHangry,
+        oppSlotMorpekoHangry: oMorpekoHangry,
         activeUserEnergy: pSlotE[uIdx] || 0,
         activeOppEnergy: oSlotE[oIdx] || 0,
         activeOppMoveReady: Boolean(scannedOpponents[oIdx] && scannedOpponents[oIdx].isMoveReady),
@@ -2758,7 +2874,8 @@ const BOOT = __BOOT__;
             hpPct: pSlotHp[idx],
             energy: pSlotE[idx],
             hasEnteredField: hasEnt,
-            bankedEnergyLabel: eLbl
+            bankedEnergyLabel: eLbl,
+            morpekoHangry: Boolean(pMorpekoHangry[idx])
           };
         }),
         scannedOpponents,
@@ -3260,8 +3377,10 @@ const BOOT = __BOOT__;
       if (!isBlind) {
         const uFD = Math.max(0.7, (calcFastDmgPct(uSp.meta, oSp.meta, uSp.fastMove, uSp.isShadow, oSp.isShadow) * stageMult(uAtkStg)) / stageMult(oDefStg));
         const oFD = Math.max(0.7, (calcFastDmgPct(oSp.meta, uSp.meta, oSp.fastMove, oSp.isShadow, uSp.isShadow) * stageMult(oAtkStg)) / stageMult(uDefStg));
-        const uBest = Math.max(40, calcChargedDmgPct(uSp.meta, oSp.meta, uSp.c1, uSp.isShadow, oSp.isShadow, uAtkStg, oDefStg).pct, uSp.c2 ? calcChargedDmgPct(uSp.meta, oSp.meta, uSp.c2, uSp.isShadow, oSp.isShadow, uAtkStg, oDefStg).pct : 0);
-        const oBest = Math.max(40, calcChargedDmgPct(oSp.meta, uSp.meta, oSp.c1, oSp.isShadow, uSp.isShadow, oAtkStg, uDefStg).pct, oSp.c2 ? calcChargedDmgPct(oSp.meta, uSp.meta, oSp.c2, oSp.isShadow, uSp.isShadow, oAtkStg, uDefStg).pct : 0);
+        const uHang = Boolean(st.uMorpekoHangry && st.uMorpekoHangry[uIdx]);
+        const oHang = Boolean(st.oMorpekoHangry && st.oMorpekoHangry[oIdx]);
+        const uBest = Math.max(40, calcChargedDmgPct(uSp.meta, oSp.meta, uSp.c1, uSp.isShadow, oSp.isShadow, uAtkStg, oDefStg, 4, uHang).pct, uSp.c2 ? calcChargedDmgPct(uSp.meta, oSp.meta, uSp.c2, uSp.isShadow, oSp.isShadow, uAtkStg, oDefStg, 4, uHang).pct : 0);
+        const oBest = Math.max(40, calcChargedDmgPct(oSp.meta, uSp.meta, oSp.c1, oSp.isShadow, uSp.isShadow, oAtkStg, uDefStg, 4, oHang).pct, oSp.c2 ? calcChargedDmgPct(oSp.meta, uSp.meta, oSp.c2, oSp.isShadow, uSp.isShadow, oAtkStg, uDefStg, 4, oHang).pct : 0);
         const uTK = estWatchTurnsToKo(oHpAct, uFD, uSp.fastTurns || 2, uSp.fastEnergy || 7, uEAct, uCheapE, uBest, oSh);
         const oTK = estWatchTurnsToKo(uHpAct, oFD, oSp.fastTurns || 2, oSp.fastEnergy || 7, oEAct, oCheapE, oBest, uSh);
         koRace = (oTK - uTK) / Math.max(1, oTK + uTK);
@@ -3323,6 +3442,8 @@ const BOOT = __BOOT__;
       const uDefStg = [0, 1, 2].map(i => (startSt.uDefStg && startSt.uDefStg[i]) || 0);
       const oAtkStg = [0, 1, 2].map(i => (startSt.oAtkStg && startSt.oAtkStg[i]) || 0);
       const oDefStg = [0, 1, 2].map(i => (startSt.oDefStg && startSt.oDefStg[i]) || 0);
+      const uHangry = [0, 1, 2].map(i => Boolean(startSt.uMorpekoHangry && startSt.uMorpekoHangry[i]));
+      const oHangry = [0, 1, 2].map(i => Boolean(startSt.oMorpekoHangry && startSt.oMorpekoHangry[i]));
       let uSh = Math.max(0, Math.min(2, Number(startSt.uSh ?? 2)));
       let oSh = Math.max(0, Math.min(2, Number(startSt.oSh ?? 2)));
       let uSwT = Math.round((Number(startSt.uSwSec) || 0) * 2);
@@ -3331,7 +3452,7 @@ const BOOT = __BOOT__;
       const cntA = (arr, ln) => { let c = 0; for (let i = 0; i < ln; i++) if (arr[i] > 0) c++; return c; };
       const pickReplU = (exc) => { const al = [0, 1, 2].filter(i => i !== exc && i < uSpecs.length && uHpF[i] > 0); if (!al.length) return exc; let b = al[0], br = -1; for (const i of al) { const r = calcWatchMatchupBr(uSpecs[i], oppPool[oIdx], uSh, oSh); if (r > br) { br = r; b = i; } } return b; };
       const pickReplO = (exc) => { const al = [0, 1, 2].filter(i => i !== exc && i < oppPool.length && oHpF[i] > 0); if (!al.length) return exc; let b = al[0], lr = 9999; for (const i of al) { const r = calcWatchMatchupBr(uSpecs[uIdx], oppPool[i], uSh, oSh); if (r < lr) { lr = r; b = i; } } return b; };
-      const snap = () => ({ uIdx, oIdx, uHp: uHpF.map(x => Math.round(x)), oHp: oHpF.map(x => Math.round(x)), uE: uEF.map(x => Math.round(x)), oE: oEF.map(x => Math.round(x)), uSh, oSh, uSwSec: Math.max(0, Math.round(uSwT / 2)), oSwSec: Math.max(0, Math.round(oSwT / 2)), uAtkStg: [...uAtkStg], uDefStg: [...uDefStg], oAtkStg: [...oAtkStg], oDefStg: [...oDefStg], uCd, oCd });
+      const snap = () => ({ uIdx, oIdx, uHp: uHpF.map(x => Math.round(x)), oHp: oHpF.map(x => Math.round(x)), uE: uEF.map(x => Math.round(x)), oE: oEF.map(x => Math.round(x)), uSh, oSh, uSwSec: Math.max(0, Math.round(uSwT / 2)), oSwSec: Math.max(0, Math.round(oSwT / 2)), uAtkStg: [...uAtkStg], uDefStg: [...uDefStg], oAtkStg: [...oAtkStg], oDefStg: [...oDefStg], uMorpekoHangry: [...uHangry], oMorpekoHangry: [...oHangry], uCd, oCd });
       if (uHpF[uIdx] <= 0) uIdx = pickReplU(uIdx);
       if (oHpF[oIdx] <= 0) oIdx = ([0, 1, 2].find(i => i < oppPool.length && oHpF[i] > 0) ?? oIdx);
       const samples = [];
@@ -3378,9 +3499,9 @@ const BOOT = __BOOT__;
           if (uHpF[uIdx] <= 0) pushMs({ turnOffset: turn, estSec: estSecAt(turn), kind: 'KO_EVENT', actor: 'opp', subject: oS.name, target: uS.name, moveName: 'Fast Move', subjectHpPct: Math.round(oHpF[oIdx]), targetHpPct: 0, uShieldsLeft: uSh, oShieldsLeft: oSh, energyStat: Math.round(oEF[oIdx]) });
         }
         let evStep = false;
-        if (uHpF[uIdx] <= 0 && oHpF[oIdx] > 0) { uEF[uIdx] = 0; uAtkStg[uIdx] = 0; uDefStg[uIdx] = 0; uCd = 0; uIdx = pickReplU(uIdx); evStep = true; }
-        else if (oHpF[oIdx] <= 0 && uHpF[uIdx] > 0) { oEF[oIdx] = 0; oAtkStg[oIdx] = 0; oDefStg[oIdx] = 0; oCd = 0; oIdx = pickReplO(oIdx); evStep = true; }
-        else if (uHpF[uIdx] <= 0 && oHpF[oIdx] <= 0) { uEF[uIdx] = 0; oEF[oIdx] = 0; uAtkStg[uIdx] = 0; uDefStg[uIdx] = 0; oAtkStg[oIdx] = 0; oDefStg[oIdx] = 0; uCd = 0; oCd = 0; uIdx = pickReplU(uIdx); oIdx = pickReplO(oIdx); evStep = true; }
+        if (uHpF[uIdx] <= 0 && oHpF[oIdx] > 0) { uEF[uIdx] = 0; uAtkStg[uIdx] = 0; uDefStg[uIdx] = 0; uHangry[uIdx] = false; uCd = 0; uIdx = pickReplU(uIdx); evStep = true; }
+        else if (oHpF[oIdx] <= 0 && uHpF[uIdx] > 0) { oEF[oIdx] = 0; oAtkStg[oIdx] = 0; oDefStg[oIdx] = 0; oHangry[oIdx] = false; oCd = 0; oIdx = pickReplO(oIdx); evStep = true; }
+        else if (uHpF[uIdx] <= 0 && oHpF[oIdx] <= 0) { uEF[uIdx] = 0; oEF[oIdx] = 0; uAtkStg[uIdx] = 0; uDefStg[uIdx] = 0; uHangry[uIdx] = false; oAtkStg[oIdx] = 0; oDefStg[oIdx] = 0; oHangry[oIdx] = false; uCd = 0; oCd = 0; uIdx = pickReplU(uIdx); oIdx = pickReplO(oIdx); evStep = true; }
         if (cntA(uHpF, uSpecs.length) === 0 || cntA(oHpF, oppPool.length) === 0) {
           const isW = cntA(oHpF, oppPool.length) === 0;
           const wp = isW ? 0.99 : 0.01;
@@ -3391,13 +3512,13 @@ const BOOT = __BOOT__;
         if (uSwT <= 0 && curB < 385 && cntA(uHpF, uSpecs.length) > 1 && uCd === 0) {
           const bu = pickReplU(uIdx);
           if (bu !== uIdx && calcWatchMatchupBr(uSpecs[bu], oppPool[oIdx], uSh, oSh) >= curB + 95) {
-            uAtkStg[uIdx] = 0; uDefStg[uIdx] = 0; uIdx = bu; uSwT = 90; uCd = 0; evStep = true;
+            uAtkStg[uIdx] = 0; uDefStg[uIdx] = 0; uHangry[uIdx] = false; uIdx = bu; uSwT = 90; uCd = 0; evStep = true;
             pushMs({ turnOffset: turn, estSec: estSecAt(turn), kind: 'SWAP_LOCK', actor: 'user', subject: uSpecs[uIdx].name, target: oppPool[oIdx].name, moveName: '', subjectHpPct: Math.round(uHpF[uIdx]), targetHpPct: Math.round(oHpF[oIdx]), uShieldsLeft: uSh, oShieldsLeft: oSh, energyStat: Math.round(uEF[uIdx]) });
           }
         } else if (oSwT <= 0 && curB > 615 && cntA(oHpF, oppPool.length) > 1 && oCd === 0) {
           const bo = pickReplO(oIdx);
           if (bo !== oIdx && calcWatchMatchupBr(uSpecs[uIdx], oppPool[bo], uSh, oSh) <= curB - (oppProf.counterSwapBrDropMedian || 96)) {
-            oAtkStg[oIdx] = 0; oDefStg[oIdx] = 0; oIdx = bo; oSwT = 90; oCd = 0; evStep = true;
+            oAtkStg[oIdx] = 0; oDefStg[oIdx] = 0; oHangry[oIdx] = false; oIdx = bo; oSwT = 90; oCd = 0; evStep = true;
             pushMs({ turnOffset: turn, estSec: estSecAt(turn), kind: 'SWAP_LOCK', actor: 'opp', subject: oppPool[oIdx].name, target: uSpecs[uIdx].name, moveName: '', subjectHpPct: Math.round(oHpF[oIdx]), targetHpPct: Math.round(uHpF[uIdx]), uShieldsLeft: uSh, oShieldsLeft: oSh, energyStat: Math.round(oEF[oIdx]) });
           }
         }
@@ -3410,8 +3531,9 @@ const BOOT = __BOOT__;
         const fireChg = (isUsr) => {
           const aS = isUsr ? uSpecs[uIdx] : oppPool[oIdx], dS = isUsr ? oppPool[oIdx] : uSpecs[uIdx];
           const aE = isUsr ? uEF[uIdx] : oEF[oIdx], aAtk = isUsr ? uAtkStg[uIdx] : oAtkStg[oIdx], dDef = isUsr ? oDefStg[oIdx] : uDefStg[uIdx];
+          const aHang = isUsr ? uHangry[uIdx] : oHangry[oIdx];
           const defSh = isUsr ? oSh : uSh, defHp = isUsr ? oHpF[oIdx] : uHpF[uIdx];
-          const aff = [aS.c1, aS.c2, aS.c3].filter(Boolean).map(mv => ({ mv, c: Math.max(35, Math.min(100, lookupChargedStats(mv, aS.meta.types[0]).energy || 45)), d: calcChargedDmgPct(aS.meta, dS.meta, mv, aS.isShadow, dS.isShadow, aAtk, dDef).pct })).filter(x => x.c <= aE + 0.01).sort((a, b) => b.d - a.d);
+          const aff = [aS.c1, aS.c2, aS.c3].filter(Boolean).map(mv => ({ mv, c: Math.max(35, Math.min(100, lookupChargedStats(mv, aS.meta.types[0]).energy || 45)), d: calcChargedDmgPct(aS.meta, dS.meta, mv, aS.isShadow, dS.isShadow, aAtk, dDef, 4, aHang).pct })).filter(x => x.c <= aE + 0.01).sort((a, b) => b.d - a.d);
           if (!aff.length) return;
           chargedThrowsTotal++;
           let picked = aff[0];
@@ -3424,6 +3546,7 @@ const BOOT = __BOOT__;
             uEF[uIdx] = Math.max(0, uEF[uIdx] - picked.c);
             const didSh = oSh > 0 && (policyMode === 'strict_minimax' ? (picked.d >= oHpF[oIdx] || picked.d >= 44) : (estWatchOppShieldProb(picked.d, oHpF[oIdx], oSh, isBait, oEF[oIdx] >= oCh) >= shThresh || picked.d >= oHpF[oIdx] * 0.85));
             applyWatchMoveBuffStages(picked.mv, didSh, uAtkStg, uDefStg, uIdx, oAtkStg, oDefStg, oIdx);
+            if (isMorpekoSpecies(aS.name)) uHangry[uIdx] = !uHangry[uIdx];
             if (didSh) {
               oSh = Math.max(0, oSh - 1); oHpF[oIdx] = Math.max(1, oHpF[oIdx] - 1);
               pushMs({ turnOffset: turn, estSec: estSecAt(turn), kind: 'SHIELD_USE', actor: 'opp', subject: dS.name, target: aS.name, moveName: picked.mv, subjectHpPct: Math.round(oHpF[oIdx]), targetHpPct: Math.round(uHpF[uIdx]), uShieldsLeft: uSh, oShieldsLeft: oSh, energyStat: picked.c });
@@ -3432,7 +3555,7 @@ const BOOT = __BOOT__;
               oHpF[oIdx] = Math.max(0, oHpF[oIdx] - picked.d);
               if (oHpF[oIdx] <= 0) {
                 pushMs({ turnOffset: turn, estSec: estSecAt(turn), kind: 'KO_EVENT', actor: 'user', subject: aS.name, target: dS.name, moveName: picked.mv, subjectHpPct: Math.round(uHpF[uIdx]), targetHpPct: 0, uShieldsLeft: uSh, oShieldsLeft: oSh, energyStat: Math.round(uEF[uIdx]) });
-                oEF[oIdx] = 0; oAtkStg[oIdx] = 0; oDefStg[oIdx] = 0; oCd = 0; oIdx = pickReplO(oIdx);
+                oEF[oIdx] = 0; oAtkStg[oIdx] = 0; oDefStg[oIdx] = 0; oHangry[oIdx] = false; oCd = 0; oIdx = pickReplO(oIdx);
               } else if (hadSh && picked.d >= 25) {
                 pushMs({ turnOffset: turn, estSec: estSecAt(turn), kind: 'SHIELD_SAVE', actor: 'opp', subject: dS.name, target: aS.name, moveName: picked.mv, subjectHpPct: Math.round(oHpF[oIdx]), targetHpPct: Math.round(uHpF[uIdx]), uShieldsLeft: uSh, oShieldsLeft: oSh, energyStat: picked.c });
               }
@@ -3441,6 +3564,7 @@ const BOOT = __BOOT__;
             oEF[oIdx] = Math.max(0, oEF[oIdx] - picked.c);
             const didSh = uSh > 0 && (picked.d >= uHpF[uIdx] || picked.d >= 44 || estWatchOppShieldProb(picked.d, uHpF[uIdx], uSh, isBait, uEF[uIdx] >= uCh) >= shThresh);
             applyWatchMoveBuffStages(picked.mv, didSh, oAtkStg, oDefStg, oIdx, uAtkStg, uDefStg, uIdx);
+            if (isMorpekoSpecies(aS.name)) oHangry[oIdx] = !oHangry[oIdx];
             if (didSh) {
               uSh = Math.max(0, uSh - 1); uHpF[uIdx] = Math.max(1, uHpF[uIdx] - 1);
               pushMs({ turnOffset: turn, estSec: estSecAt(turn), kind: 'SHIELD_USE', actor: 'user', subject: dS.name, target: aS.name, moveName: picked.mv, subjectHpPct: Math.round(uHpF[uIdx]), targetHpPct: Math.round(oHpF[oIdx]), uShieldsLeft: uSh, oShieldsLeft: oSh, energyStat: picked.c });
@@ -3449,7 +3573,7 @@ const BOOT = __BOOT__;
               uHpF[uIdx] = Math.max(0, uHpF[uIdx] - picked.d);
               if (uHpF[uIdx] <= 0) {
                 pushMs({ turnOffset: turn, estSec: estSecAt(turn), kind: 'KO_EVENT', actor: 'opp', subject: aS.name, target: dS.name, moveName: picked.mv, subjectHpPct: Math.round(oHpF[oIdx]), targetHpPct: 0, uShieldsLeft: uSh, oShieldsLeft: oSh, energyStat: Math.round(oEF[oIdx]) });
-                uEF[uIdx] = 0; uAtkStg[uIdx] = 0; uDefStg[uIdx] = 0; uCd = 0; uIdx = pickReplU(uIdx);
+                uEF[uIdx] = 0; uAtkStg[uIdx] = 0; uDefStg[uIdx] = 0; uHangry[uIdx] = false; uCd = 0; uIdx = pickReplU(uIdx);
               } else if (hadSh && picked.d >= 25) {
                 pushMs({ turnOffset: turn, estSec: estSecAt(turn), kind: 'SHIELD_SAVE', actor: 'user', subject: dS.name, target: aS.name, moveName: picked.mv, subjectHpPct: Math.round(uHpF[uIdx]), targetHpPct: Math.round(oHpF[oIdx]), uShieldsLeft: uSh, oShieldsLeft: oSh, energyStat: picked.c });
               }
@@ -3478,7 +3602,7 @@ const BOOT = __BOOT__;
       const depth = Math.max(1, Math.min(3, searchDepth || 3));
       const effRevOpp = Math.max(1, Math.min(3, Number(revOppOpt) || 3));
       const alpha = ((LIVE_COACH_MODEL && LIVE_COACH_MODEL.oppStrategyProfile && LIVE_COACH_MODEL.oppStrategyProfile.minimaxRationalityAlpha) || 0.65);
-      const cloneSt = (s) => ({ ...s, uHp: [...s.uHp], oHp: [...s.oHp], uE: [...s.uE], oE: [...s.oE], uAtkStg: [...(s.uAtkStg || [0,0,0])], uDefStg: [...(s.uDefStg || [0,0,0])], oAtkStg: [...(s.oAtkStg || [0,0,0])], oDefStg: [...(s.oDefStg || [0,0,0])], uCd: s.uCd || 0, oCd: s.oCd || 0 });
+      const cloneSt = (s) => ({ ...s, uHp: [...s.uHp], oHp: [...s.oHp], uE: [...s.uE], oE: [...s.oE], uAtkStg: [...(s.uAtkStg || [0,0,0])], uDefStg: [...(s.uDefStg || [0,0,0])], oAtkStg: [...(s.oAtkStg || [0,0,0])], oDefStg: [...(s.oDefStg || [0,0,0])], uMorpekoHangry: [...(s.uMorpekoHangry || [false,false,false])], oMorpekoHangry: [...(s.oMorpekoHangry || [false,false,false])], uCd: s.uCd || 0, oCd: s.oCd || 0 });
       const evalLeaf = (stN, oppPool, tHor) => {
         const imm = evalWatchStateWinProb(uSpecs, oppPool, stN);
         if (depth <= 1) return { mean: imm, lo: imm, hi: imm };
@@ -3499,16 +3623,18 @@ const BOOT = __BOOT__;
           const mc = Math.max(35, Math.min(100, lookupChargedStats(c1, uSp.meta.types[0]).energy || 45));
           if ((stAfter.uE[ui] || 0) >= mc) {
             const tS = cloneSt(stAfter); tS.uE[ui] = Math.max(0, tS.uE[ui] - mc);
-            const d = calcChargedDmgPct(uSp.meta, oSp.meta, c1, uSp.isShadow, oSp.isShadow, tS.uAtkStg[ui], tS.oDefStg[oi]).pct;
+            const uHNow = Boolean(tS.uMorpekoHangry && tS.uMorpekoHangry[ui]);
+            const d = calcChargedDmgPct(uSp.meta, oSp.meta, c1, uSp.isShadow, oSp.isShadow, tS.uAtkStg[ui], tS.oDefStg[oi], 4, uHNow).pct;
+            if (isMorpekoSpecies(uSp.name)) tS.uMorpekoHangry[ui] = !tS.uMorpekoHangry[ui];
             if (tS.oSh > 0 && d >= 38) { tS.oSh = Math.max(0, tS.oSh - 1); tS.oHp[oi] = Math.max(1, tS.oHp[oi] - 1); }
-            else { tS.oHp[oi] = Math.max(0, tS.oHp[oi] - d); if (tS.oHp[oi] <= 0) { tS.oE[oi] = 0; const nx = oAl.find(x => x !== oi && tS.oHp[x] > 0); if (nx !== undefined) tS.oIdx = nx; } }
+            else { tS.oHp[oi] = Math.max(0, tS.oHp[oi] - d); if (tS.oHp[oi] <= 0) { tS.oE[oi] = 0; tS.oMorpekoHangry[oi] = false; const nx = oAl.find(x => x !== oi && tS.oHp[x] > 0); if (nx !== undefined) tS.oIdx = nx; } }
             cands.push({ st: tS, desc: 'Throw ' + c1 });
           }
         }
         if (stAfter.uSwSec <= 0 && uAl.length >= 2) {
           let bestB = ui, bestBr = -1;
           for (const bi of uAl) { if (bi === ui) continue; const br = calcWatchMatchupBr(uSpecs[bi], oppPool[oi], stAfter.uSh, stAfter.oSh); if (br > bestBr) { bestBr = br; bestB = bi; } }
-          if (bestB !== ui) { const sw = cloneSt(stAfter); sw.uIdx = bestB; sw.uSwSec = 45; sw.uAtkStg[ui] = 0; sw.uDefStg[ui] = 0; cands.push({ st: sw, desc: 'Pivot -> ' + shortWorkerPoke(uSpecs[bestB].name) }); }
+          if (bestB !== ui) { const sw = cloneSt(stAfter); sw.uIdx = bestB; sw.uSwSec = 45; sw.uAtkStg[ui] = 0; sw.uDefStg[ui] = 0; sw.uMorpekoHangry[ui] = false; cands.push({ st: sw, desc: 'Pivot -> ' + shortWorkerPoke(uSpecs[bestB].name) }); }
         }
         let bV = -1, bD = cands[0].desc;
         for (const c of cands.slice(0, 3)) { const v = evalLeaf(c.st, oppPool, folHor).mean; if (v > bV) { bV = v; bD = c.desc; } }
@@ -3534,7 +3660,7 @@ const BOOT = __BOOT__;
           let bOi = -1, wBr = curBr;
           for (const oi of oAl) { if (oi === baseN.oIdx) continue; const cb = calcWatchMatchupBr(uSpecs[baseN.uIdx] || uSpecs[0], oppPool[oi], baseN.uSh, baseN.oSh); if (cb <= curBr - 65 && cb < wBr) { wBr = cb; bOi = oi; } }
           if (bOi >= 0) {
-            const cSw = cloneSt(baseN); cSw.oAtkStg[cSw.oIdx] = 0; cSw.oDefStg[cSw.oIdx] = 0; cSw.oIdx = bOi; cSw.oSwSec = 45;
+            const cSw = cloneSt(baseN); cSw.oAtkStg[cSw.oIdx] = 0; cSw.oDefStg[cSw.oIdx] = 0; cSw.oMorpekoHangry[cSw.oIdx] = false; cSw.oIdx = bOi; cSw.oSwSec = 45;
             const swAdv = rolloutWatchScenarioOneTurn(uSpecs, oppPool, cSw, 8, 'aggressive_shield', 8);
             const d2Sw = depth >= 2 ? evalD2User(swAdv.endState, oppPool) : { val: swAdv.endProb, bestDesc: '' };
             const isUnrevCtr = isPriorScen && bOi >= effRevOpp;
@@ -3899,7 +4025,7 @@ const BOOT = __BOOT__;
 
       // #3a Win-Prob Curve & Inflection Points
       const metaPriors = getWatchLeagueMetaPriors(lg);
-      const st = { uIdx: 0, oIdx: 0, uHp: [100, 100, 100], oHp: [100, 100, 100], uE: [0, 0, 0], oE: [0, 0, 0], uSh: 2, oSh: 2, uSwSec: 0, oSwSec: 0, uAtkStg: [0, 0, 0], uDefStg: [0, 0, 0], oAtkStg: [0, 0, 0], oDefStg: [0, 0, 0], uCd: 0, oCd: 0 };
+      const st = { uIdx: 0, oIdx: 0, uHp: [100, 100, 100], oHp: [100, 100, 100], uE: [0, 0, 0], oE: [0, 0, 0], uSh: 2, oSh: 2, uSwSec: 0, oSwSec: 0, uAtkStg: [0, 0, 0], uDefStg: [0, 0, 0], oAtkStg: [0, 0, 0], oDefStg: [0, 0, 0], uMorpekoHangry: [false, false, false], oMorpekoHangry: [false, false, false], uCd: 0, oCd: 0 };
       const seenOppKeys = new Set();
       const markOppSeen = (raw) => {
         const k = cleanBaseSpeciesKey(raw || '');
@@ -3938,7 +4064,7 @@ const BOOT = __BOOT__;
       let infPhaseStartUE = 0;
       const timingByT = new Map(throws.map(th => [Math.round(th.tSec * 10), th]));
 
-      const cloneWatchSt = (s, ro) => ({ uIdx: s.uIdx, oIdx: s.oIdx, uHp: [...s.uHp], oHp: [...s.oHp], uE: [...s.uE], oE: [...s.oE], uSh: s.uSh, oSh: s.oSh, uSwSec: s.uSwSec, oSwSec: s.oSwSec, uAtkStg: [...(s.uAtkStg || [0,0,0])], uDefStg: [...(s.uDefStg || [0,0,0])], oAtkStg: [...(s.oAtkStg || [0,0,0])], oDefStg: [...(s.oDefStg || [0,0,0])], uCd: s.uCd || 0, oCd: s.oCd || 0, revOpp: ro });
+      const cloneWatchSt = (s, ro) => ({ uIdx: s.uIdx, oIdx: s.oIdx, uHp: [...s.uHp], oHp: [...s.oHp], uE: [...s.uE], oE: [...s.oE], uSh: s.uSh, oSh: s.oSh, uSwSec: s.uSwSec, oSwSec: s.oSwSec, uAtkStg: [...(s.uAtkStg || [0,0,0])], uDefStg: [...(s.uDefStg || [0,0,0])], oAtkStg: [...(s.oAtkStg || [0,0,0])], oDefStg: [...(s.oDefStg || [0,0,0])], uMorpekoHangry: [...(s.uMorpekoHangry || [false,false,false])], oMorpekoHangry: [...(s.oMorpekoHangry || [false,false,false])], uCd: s.uCd || 0, oCd: s.oCd || 0, revOpp: ro });
       let bestSubUnsh = null;
       let infCounter = 0;
 
@@ -4058,17 +4184,17 @@ const BOOT = __BOOT__;
         if (typeof ev.playerSwapRemainingSec === 'number') st.uSwSec = Math.max(0, ev.playerSwapRemainingSec);
         if (typeof ev.oppSwapRemainingSec === 'number') st.oSwSec = Math.max(0, ev.oppSwapRemainingSec);
         if (it.tU === 'FAINT') {
-          if (it.aL === 'user') { const fi = findIdx(uSpecs, ev.pokemonFainted || ev.pokemonOut); const fSlot = fi >= 0 ? fi : st.uIdx; st.uHp[fSlot] = 0; st.uE[fSlot] = 0; st.uAtkStg[fSlot] = 0; st.uDefStg[fSlot] = 0; if (!isWatchSlotAliveAfter(i, fSlot, true)) faintedU[fSlot] = true; const ini = findIdx(uSpecs, ev.pokemonIn); st.uIdx = ini >= 0 ? ini : Math.max(0, st.uHp.findIndex(h => h > 0)); }
-          else { const fi = findIdx(oSpecs, ev.pokemonFainted || ev.pokemonOut); const fSlot = fi >= 0 ? fi : st.oIdx; st.oHp[fSlot] = 0; st.oE[fSlot] = 0; st.oAtkStg[fSlot] = 0; st.oDefStg[fSlot] = 0; if (!isWatchSlotAliveAfter(i, fSlot, false)) faintedO[fSlot] = true; const ini = findIdx(oSpecs, ev.pokemonIn); if (ini >= 0) { st.oIdx = ini; markOppSeen(ev.pokemonIn); } else { const nx = st.oHp.findIndex(h => h > 0); if (nx >= 0) st.oIdx = nx; } revOpp = Math.max(1, Math.min(3, seenOppKeys.size)); st.revOpp = revOpp; }
+          if (it.aL === 'user') { const fi = findIdx(uSpecs, ev.pokemonFainted || ev.pokemonOut); const fSlot = fi >= 0 ? fi : st.uIdx; st.uHp[fSlot] = 0; st.uE[fSlot] = 0; st.uAtkStg[fSlot] = 0; st.uDefStg[fSlot] = 0; st.uMorpekoHangry[fSlot] = false; if (!isWatchSlotAliveAfter(i, fSlot, true)) faintedU[fSlot] = true; const ini = findIdx(uSpecs, ev.pokemonIn); st.uIdx = ini >= 0 ? ini : Math.max(0, st.uHp.findIndex(h => h > 0)); st.uMorpekoHangry[st.uIdx] = false; }
+          else { const fi = findIdx(oSpecs, ev.pokemonFainted || ev.pokemonOut); const fSlot = fi >= 0 ? fi : st.oIdx; st.oHp[fSlot] = 0; st.oE[fSlot] = 0; st.oAtkStg[fSlot] = 0; st.oDefStg[fSlot] = 0; st.oMorpekoHangry[fSlot] = false; if (!isWatchSlotAliveAfter(i, fSlot, false)) faintedO[fSlot] = true; const ini = findIdx(oSpecs, ev.pokemonIn); if (ini >= 0) { st.oIdx = ini; markOppSeen(ev.pokemonIn); } else { const nx = st.oHp.findIndex(h => h > 0); if (nx >= 0) st.oIdx = nx; } st.oMorpekoHangry[st.oIdx] = false; revOpp = Math.max(1, Math.min(3, seenOppKeys.size)); st.revOpp = revOpp; }
         } else if (it.tU === 'SWAP') {
           const ini = findIdx(it.aL === 'user' ? uSpecs : oSpecs, ev.pokemonIn);
           if (it.aL === 'user') {
-            st.uAtkStg[st.uIdx] = 0; st.uDefStg[st.uIdx] = 0;
-            if (ini >= 0) st.uIdx = ini;
+            st.uAtkStg[st.uIdx] = 0; st.uDefStg[st.uIdx] = 0; st.uMorpekoHangry[st.uIdx] = false;
+            if (ini >= 0) { st.uIdx = ini; st.uMorpekoHangry[st.uIdx] = false; }
             if (typeof ev.playerSwapRemainingSec !== 'number' || ev.playerSwapRemainingSec <= 0) st.uSwSec = 45;
           } else {
-            st.oAtkStg[st.oIdx] = 0; st.oDefStg[st.oIdx] = 0;
-            if (ini >= 0) { st.oIdx = ini; markOppSeen(ev.pokemonIn); }
+            st.oAtkStg[st.oIdx] = 0; st.oDefStg[st.oIdx] = 0; st.oMorpekoHangry[st.oIdx] = false;
+            if (ini >= 0) { st.oIdx = ini; st.oMorpekoHangry[st.oIdx] = false; markOppSeen(ev.pokemonIn); }
             revOpp = Math.max(1, Math.min(3, seenOppKeys.size));
             st.revOpp = revOpp;
             if (typeof ev.oppSwapRemainingSec !== 'number' || ev.oppSwapRemainingSec <= 0) st.oSwSec = 45;
@@ -4079,6 +4205,11 @@ const BOOT = __BOOT__;
             if (cMv) {
               if (it.aL === 'user') applyWatchMoveBuffStages(cMv, Boolean(ev.shielded), st.uAtkStg, st.uDefStg, st.uIdx, st.oAtkStg, st.oDefStg, st.oIdx);
               else applyWatchMoveBuffStages(cMv, Boolean(ev.shielded), st.oAtkStg, st.oDefStg, st.oIdx, st.uAtkStg, st.uDefStg, st.uIdx);
+            }
+            if (it.aL === 'user' && isMorpekoSpecies(ev.activePokemon || (uSpecs[st.uIdx] && uSpecs[st.uIdx].name))) {
+              st.uMorpekoHangry[st.uIdx] = !st.uMorpekoHangry[st.uIdx];
+            } else if (it.aL === 'opp' && isMorpekoSpecies(ev.activePokemon || (oSpecs[st.oIdx] && oSpecs[st.oIdx].name))) {
+              st.oMorpekoHangry[st.oIdx] = !st.oMorpekoHangry[st.oIdx];
             }
           }
           if (typeof ev.userEnergy === 'number') st.uE[st.uIdx] = ev.userEnergy;
@@ -4107,7 +4238,8 @@ const BOOT = __BOOT__;
           const altSt = cloneWatchSt(st, revOpp);
           const hpB = typeof ev.hpBeforePct === 'number' ? ev.hpBeforePct : preSt.uHp[preSt.uIdx];
           if (didSh) {
-            const dPct = (typeof ev.expectedMoveDmgPct === 'number' && ev.expectedMoveDmgPct > 0) ? ev.expectedMoveDmgPct : calcChargedDmgPct(oSpecs[preSt.oIdx].meta, uSpecs[preSt.uIdx].meta, mvNm, oSpecs[preSt.oIdx].isShadow, uSpecs[preSt.uIdx].isShadow, (preSt.oAtkStg && preSt.oAtkStg[preSt.oIdx]) || 0, (preSt.uDefStg && preSt.uDefStg[preSt.uIdx]) || 0).pct;
+            const preOHang = Boolean(preSt.oMorpekoHangry && preSt.oMorpekoHangry[preSt.oIdx]);
+            const dPct = (typeof ev.expectedMoveDmgPct === 'number' && ev.expectedMoveDmgPct > 0) ? ev.expectedMoveDmgPct : calcChargedDmgPct(oSpecs[preSt.oIdx].meta, uSpecs[preSt.uIdx].meta, mvNm, oSpecs[preSt.oIdx].isShadow, uSpecs[preSt.uIdx].isShadow, (preSt.oAtkStg && preSt.oAtkStg[preSt.oIdx]) || 0, (preSt.uDefStg && preSt.uDefStg[preSt.uIdx]) || 0, 4, preOHang).pct;
             altSt.uSh = preSt.uSh;
             altSt.uHp[preSt.uIdx] = Math.max(0, hpB - dPct);
             if (altSt.uHp[preSt.uIdx] <= 0) { const nx = altSt.uHp.findIndex((h, k) => k !== preSt.uIdx && h > 0); if (nx >= 0) altSt.uIdx = nx; }
@@ -4173,17 +4305,20 @@ const BOOT = __BOOT__;
             const oCheapC = Math.min(lookupChargedStats(oSpC.c1, oSpC.meta.types[0]).energy || 45, lookupChargedStats(oSpC.c2, oSpC.meta.types[0]).energy || 55);
             if (oppFundedEW >= oCheapC) {
               let oBestMv = '', oBestCost = oCheapC, oBestDmg = -1;
+              const preOHangC = Boolean(preSt.oMorpekoHangry && preSt.oMorpekoHangry[preSt.oIdx]);
+              const preUHangC = Boolean(preSt.uMorpekoHangry && preSt.uMorpekoHangry[preSt.uIdx]);
               for (const cm of [oSpC.c1, oSpC.c2, oSpC.c3].filter(Boolean)) {
                 const cSt = lookupChargedStats(cm, oSpC.meta.types[0]);
                 const cCost = Math.max(35, Math.min(100, cSt.energy || 50));
                 if (cCost <= oppFundedEW) {
-                  const cd = calcChargedDmgPct(oSpC.meta, uSpC.meta, cm, oSpC.isShadow, uSpC.isShadow, (preSt.oAtkStg && preSt.oAtkStg[preSt.oIdx]) || 0, (preSt.uDefStg && preSt.uDefStg[preSt.uIdx]) || 0).pct;
+                  const cd = calcChargedDmgPct(oSpC.meta, uSpC.meta, cm, oSpC.isShadow, uSpC.isShadow, (preSt.oAtkStg && preSt.oAtkStg[preSt.oIdx]) || 0, (preSt.uDefStg && preSt.uDefStg[preSt.uIdx]) || 0, 4, preOHangC).pct;
                   if (cd > oBestDmg) { oBestDmg = cd; oBestMv = cm; oBestCost = cCost; }
                 }
               }
               if (oBestMv && oBestDmg > 0) {
                 const lSt = cloneWatchSt(preSt, revOpp);
                 lSt.oE[preSt.oIdx] = Math.max(0, (lSt.oE[preSt.oIdx] || 0) - oBestCost);
+                if (isMorpekoSpecies(oSpC.name)) lSt.oMorpekoHangry[preSt.oIdx] = !lSt.oMorpekoHangry[preSt.oIdx];
                 if (lSt.uSh > 0 && (oBestDmg >= (lSt.uHp[preSt.uIdx] || 100) || oBestDmg >= 42)) {
                   lSt.uSh = Math.max(0, lSt.uSh - 1);
                   lSt.uHp[preSt.uIdx] = Math.max(1, (lSt.uHp[preSt.uIdx] || 100) - 1);
@@ -4193,16 +4328,19 @@ const BOOT = __BOOT__;
                 if ((lSt.uHp[preSt.uIdx] || 0) <= 0) {
                   lSt.uE[preSt.uIdx] = 0;
                   lSt.uAtkStg[preSt.uIdx] = 0; lSt.uDefStg[preSt.uIdx] = 0;
+                  lSt.uMorpekoHangry[preSt.uIdx] = false;
                   const nxU = [0, 1, 2].find(ui => ui !== preSt.uIdx && ui < uSpecs.length && (lSt.uHp[ui] || 0) > 0);
                   if (nxU !== undefined) lSt.uIdx = nxU;
                 } else {
                   const uMc = Math.max(35, Math.min(100, lookupChargedStats(mvNmU, uSpC.meta.types[0]).energy || 45));
                   lSt.uE[preSt.uIdx] = Math.max(0, (lSt.uE[preSt.uIdx] || 0) - uMc);
-                  const uTd = (typeof ev.expectedMoveDmgPct === 'number' && ev.expectedMoveDmgPct > 0) ? ev.expectedMoveDmgPct : calcChargedDmgPct(uSpC.meta, oSpC.meta, mvNmU, uSpC.isShadow, oSpC.isShadow, (preSt.uAtkStg && preSt.uAtkStg[preSt.uIdx]) || 0, (preSt.oDefStg && preSt.oDefStg[preSt.oIdx]) || 0).pct;
+                  const uTd = (typeof ev.expectedMoveDmgPct === 'number' && ev.expectedMoveDmgPct > 0) ? ev.expectedMoveDmgPct : calcChargedDmgPct(uSpC.meta, oSpC.meta, mvNmU, uSpC.isShadow, oSpC.isShadow, (preSt.uAtkStg && preSt.uAtkStg[preSt.uIdx]) || 0, (preSt.oDefStg && preSt.oDefStg[preSt.oIdx]) || 0, uSpC.plusMoveLevel || 4, preUHangC).pct;
+                  if (isMorpekoSpecies(uSpC.name)) lSt.uMorpekoHangry[preSt.uIdx] = !lSt.uMorpekoHangry[preSt.uIdx];
                   lSt.oHp[preSt.oIdx] = Math.max(0, (lSt.oHp[preSt.oIdx] || 100) - uTd);
                   if ((lSt.oHp[preSt.oIdx] || 0) <= 0) {
                     lSt.oE[preSt.oIdx] = 0;
                     lSt.oAtkStg[preSt.oIdx] = 0; lSt.oDefStg[preSt.oIdx] = 0;
+                    lSt.oMorpekoHangry[preSt.oIdx] = false;
                     const nxO = [0, 1, 2].find(oi => oi !== preSt.oIdx && oi < oSpecs.length && (lSt.oHp[oi] || 0) > 0);
                     if (nxO !== undefined) lSt.oIdx = nxO;
                   }
@@ -4722,6 +4860,8 @@ const BOOT = __BOOT__;
         uDefStg: [...(s.uDefStg || [0, 0, 0])],
         oAtkStg: [...(s.oAtkStg || [0, 0, 0])],
         oDefStg: [...(s.oDefStg || [0, 0, 0])],
+        uMorpekoHangry: [...(s.uMorpekoHangry || [false, false, false])],
+        oMorpekoHangry: [...(s.oMorpekoHangry || [false, false, false])],
         uCd: s.uCd || 0,
         oCd: s.oCd || 0
       });
@@ -4757,6 +4897,7 @@ const BOOT = __BOOT__;
       const oCheap = Math.min(lookupChargedStats(oMon.c1, oMon.meta.types[0]).energy || 45, lookupChargedStats(oMon.c2, oMon.meta.types[0]).energy || 55);
       const hasIncomingW = !isFaintSendInW && (isIncomingLock || Boolean(snap && snap.incomingOppMoveName) || (ctxKind === 'CUSTOM' && (st.oE[oIdx] || 0) >= oCheap));
       if (hasIncomingW && st.uHp[uIdx] > 0 && st.oHp[oIdx] > 0) {
+        const stOHang = Boolean(st.oMorpekoHangry && st.oMorpekoHangry[oIdx]);
         let oMv = (snap && snap.incomingOppMoveName) || '';
         if (!oMv) {
           const allOMvs = [oMon.c1, oMon.c2, oMon.c3].filter(Boolean);
@@ -4765,25 +4906,27 @@ const BOOT = __BOOT__;
           const candPoolMvs = affOMvs.length ? affOMvs : allOMvs;
           let bOppD = -1;
           for (const cm of candPoolMvs) {
-            const dm = calcChargedDmgPct(oMon.meta, uMon.meta, cm, oMon.isShadow, uMon.isShadow, st.oAtkStg[oIdx] || 0, st.uDefStg[uIdx] || 0).pct;
+            const dm = calcChargedDmgPct(oMon.meta, uMon.meta, cm, oMon.isShadow, uMon.isShadow, st.oAtkStg[oIdx] || 0, st.uDefStg[uIdx] || 0, 4, stOHang).pct;
             if (dm > bOppD) { bOppD = dm; oMv = cm; }
           }
           if (!oMv) oMv = oMon.c1 || 'Charged Attack';
         }
         const cSt = lookupChargedStats(oMv, oMon.meta.types[0]);
         const cCost = Math.max(35, Math.min(100, cSt.energy || 45));
-        const dPct = calcChargedDmgPct(oMon.meta, uMon.meta, oMv, oMon.isShadow, uMon.isShadow, st.oAtkStg[oIdx] || 0, st.uDefStg[uIdx] || 0).pct;
+        const dPct = calcChargedDmgPct(oMon.meta, uMon.meta, oMv, oMon.isShadow, uMon.isShadow, st.oAtkStg[oIdx] || 0, st.uDefStg[uIdx] || 0, 4, stOHang).pct;
         let shieldWFogW = null;
         if (st.uSh > 0) {
           const sSt = cloneSt(st); sSt.uSh = Math.max(0, st.uSh - 1); sSt.uHp[uIdx] = Math.max(1, sSt.uHp[uIdx] - 1); sSt.oE[oIdx] = Math.max(0, sSt.oE[oIdx] - cCost);
           applyWatchMoveBuffStages(oMv, true, sSt.oAtkStg, sSt.oDefStg, oIdx, sSt.uAtkStg, sSt.uDefStg, uIdx);
+          if (isMorpekoSpecies(oMon.name)) sSt.oMorpekoHangry[oIdx] = !sSt.oMorpekoHangry[oIdx];
           const p = evalDeep(sSt, false);
           shieldWFogW = p.wFog;
           out.push({ actionKind: 'SHIELD', isActual: ctxKind === 'SHIELD', label: '🛡️ Shield ' + oMv, detail: shortWorkerPoke(uMon.name) + ' (' + sSt.uHp[uIdx] + '% HP, ' + sSt.uSh + 'S left)', pvSummary: p.pvSummary, priorRiskSpecies: p.priorRiskSpecies || null, priorRiskWeightPct: p.priorRiskWeightPct || null, wFog: p.wFog, wFogLow: p.wFogLow, wFogHigh: p.wFogHigh, wHind: p.wHind, searchDepth: p.searchDepth, st: sSt });
         }
         const nSt = cloneSt(st); nSt.oE[oIdx] = Math.max(0, nSt.oE[oIdx] - cCost); nSt.uHp[uIdx] = Math.max(0, nSt.uHp[uIdx] - dPct);
         applyWatchMoveBuffStages(oMv, false, nSt.oAtkStg, nSt.oDefStg, oIdx, nSt.uAtkStg, nSt.uDefStg, uIdx);
-        if (nSt.uHp[uIdx] <= 0) { nSt.uE[uIdx] = 0; nSt.uAtkStg[uIdx] = 0; nSt.uDefStg[uIdx] = 0; nSt.uIdx = pickAlive(nSt.uHp, uIdx); }
+        if (isMorpekoSpecies(oMon.name)) nSt.oMorpekoHangry[oIdx] = !nSt.oMorpekoHangry[oIdx];
+        if (nSt.uHp[uIdx] <= 0) { nSt.uE[uIdx] = 0; nSt.uAtkStg[uIdx] = 0; nSt.uDefStg[uIdx] = 0; nSt.uMorpekoHangry[uIdx] = false; nSt.uIdx = pickAlive(nSt.uHp, uIdx); }
         const np = evalDeep(nSt, false);
         out.push({ actionKind: 'NO_SHIELD', isActual: ctxKind === 'NO_SHIELD', label: '💥 Tank ' + oMv + ' (' + st.uSh + 'S saved)', detail: nSt.uHp[uIdx] <= 0 ? (shortWorkerPoke(uMon.name) + ' faints') : (shortWorkerPoke(uMon.name) + ' drops to ' + nSt.uHp[uIdx] + '% HP'), pvSummary: np.pvSummary, priorRiskSpecies: np.priorRiskSpecies || null, priorRiskWeightPct: np.priorRiskWeightPct || null, wFog: np.wFog, wFogLow: np.wFogLow, wFogHigh: np.wFogHigh, wHind: np.wHind, searchDepth: np.searchDepth, st: nSt });
         const bestNonCatchWFogW = Math.max(shieldWFogW !== null ? shieldWFogW : 0, np.wFog);
@@ -4791,13 +4934,14 @@ const BOOT = __BOOT__;
           for (let ci = 0; ci < Math.min(3, uSpecs.length); ci++) {
             if (ci === uIdx || (st.uHp[ci] || 0) <= 0 || cleanBaseSpeciesKey(uSpecs[ci].name) === cleanBaseSpeciesKey(uMon.name)) continue;
             const cSpec = uSpecs[ci];
-            const cDmg = calcChargedDmgPct(oMon.meta, cSpec.meta, oMv, oMon.isShadow, cSpec.isShadow, st.oAtkStg[oIdx] || 0, st.uDefStg[ci] || 0).pct;
+            const cDmg = calcChargedDmgPct(oMon.meta, cSpec.meta, oMv, oMon.isShadow, cSpec.isShadow, st.oAtkStg[oIdx] || 0, st.uDefStg[ci] || 0, 4, stOHang).pct;
             const caSt = cloneSt(st); caSt.oE[oIdx] = Math.max(0, (caSt.oE[oIdx] || 0) - cCost);
-            caSt.uAtkStg[uIdx] = 0; caSt.uDefStg[uIdx] = 0;
+            caSt.uAtkStg[uIdx] = 0; caSt.uDefStg[uIdx] = 0; caSt.uMorpekoHangry[uIdx] = false;
             caSt.uHp[ci] = Math.max(0, (caSt.uHp[ci] || 100) - cDmg);
             caSt.uSwSec = 45;
             applyWatchMoveBuffStages(oMv, false, caSt.oAtkStg, caSt.oDefStg, oIdx, caSt.uAtkStg, caSt.uDefStg, ci);
-            if (caSt.uHp[ci] > 0) caSt.uIdx = ci; else { caSt.uE[ci] = 0; caSt.uAtkStg[ci] = 0; caSt.uDefStg[ci] = 0; caSt.uIdx = pickAlive(caSt.uHp, ci); }
+            if (isMorpekoSpecies(oMon.name)) caSt.oMorpekoHangry[oIdx] = !caSt.oMorpekoHangry[oIdx];
+            if (caSt.uHp[ci] > 0) caSt.uIdx = ci; else { caSt.uE[ci] = 0; caSt.uAtkStg[ci] = 0; caSt.uDefStg[ci] = 0; caSt.uMorpekoHangry[ci] = false; caSt.uIdx = pickAlive(caSt.uHp, ci); }
             const cap = evalDeep(caSt, true);
             if ((cap.wFog - bestNonCatchWFogW) < 0.05) continue;
             out.push({ actionKind: 'CATCH_ON_SLOT', isActual: false, label: '🪤 Catch ' + oMv + ' on ' + cSpec.name, detail: caSt.uHp[ci] > 0 ? (shortWorkerPoke(cSpec.name) + ' (' + caSt.uHp[ci] + '% HP)') : ('Sac-catch on ' + shortWorkerPoke(cSpec.name)), pvSummary: cap.pvSummary, priorRiskSpecies: cap.priorRiskSpecies || null, priorRiskWeightPct: cap.priorRiskWeightPct || null, wFog: cap.wFog, wFogLow: cap.wFogLow, wFogHigh: cap.wFogHigh, wHind: cap.wHind, searchDepth: cap.searchDepth, st: caSt });
@@ -4824,17 +4968,19 @@ const BOOT = __BOOT__;
           ? Math.max(0, uMvList.findIndex(mv => mv.trim().toLowerCase() === validChUserMv))
           : 0;
         let wtIdx = 0;
+        const stUHang = Boolean(st.uMorpekoHangry && st.uMorpekoHangry[uIdx]);
         for (const mv of uMvList) {
           const ms = lookupChargedStats(mv, uMon.meta.types[0]);
           const mc = Math.max(35, Math.min(100, ms.energy || 45));
-          const d = calcChargedDmgPct(uMon.meta, oMon.meta, mv, uMon.isShadow, oMon.isShadow, st.uAtkStg[uIdx] || 0, st.oDefStg[oIdx] || 0, uMon.plusMoveLevel).pct;
+          const d = calcChargedDmgPct(uMon.meta, oMon.meta, mv, uMon.isShadow, oMon.isShadow, st.uAtkStg[uIdx] || 0, st.oDefStg[oIdx] || 0, uMon.plusMoveLevel, stUHang).pct;
           const baseT = cloneSt(st); baseT.uE[uIdx] = Math.max(0, baseT.uE[uIdx] - mc);
+          if (isMorpekoSpecies(uMon.name)) baseT.uMorpekoHangry[uIdx] = !baseT.uMorpekoHangry[uIdx];
           let chSt = baseT, chP, desc;
           if (baseT.oSh <= 0) {
             baseT.oHp[oIdx] = Math.max(0, baseT.oHp[oIdx] - d);
             applyWatchMoveBuffStages(mv, false, baseT.uAtkStg, baseT.uDefStg, uIdx, baseT.oAtkStg, baseT.oDefStg, oIdx);
             if (baseT.oHp[oIdx] <= 0) {
-              baseT.oE[oIdx] = 0; baseT.oAtkStg[oIdx] = 0; baseT.oDefStg[oIdx] = 0;
+              baseT.oE[oIdx] = 0; baseT.oAtkStg[oIdx] = 0; baseT.oDefStg[oIdx] = 0; baseT.oMorpekoHangry[oIdx] = false;
               const nxO = [0, 1, 2].find(oi => oi !== oIdx && oi < fullPool.length && (baseT.oHp[oi] || 0) > 0);
               if (nxO !== undefined) baseT.oIdx = nxO;
             }
@@ -4846,7 +4992,7 @@ const BOOT = __BOOT__;
             const tS = cloneSt(baseT); tS.oHp[oIdx] = Math.max(0, tS.oHp[oIdx] - d);
             applyWatchMoveBuffStages(mv, false, tS.uAtkStg, tS.uDefStg, uIdx, tS.oAtkStg, tS.oDefStg, oIdx);
             if (tS.oHp[oIdx] <= 0) {
-              tS.oE[oIdx] = 0; tS.oAtkStg[oIdx] = 0; tS.oDefStg[oIdx] = 0;
+              tS.oE[oIdx] = 0; tS.oAtkStg[oIdx] = 0; tS.oDefStg[oIdx] = 0; tS.oMorpekoHangry[oIdx] = false;
               const nxOT = [0, 1, 2].find(oi => oi !== oIdx && oi < fullPool.length && (tS.oHp[oi] || 0) > 0);
               if (nxOT !== undefined) tS.oIdx = nxOT;
             }
@@ -4869,7 +5015,7 @@ const BOOT = __BOOT__;
           const fdSt = cloneSt(st);
           fdSt.oHp[oIdx] = 0;
           fdSt.oE[oIdx] = 0;
-          fdSt.oAtkStg[oIdx] = 0; fdSt.oDefStg[oIdx] = 0;
+          fdSt.oAtkStg[oIdx] = 0; fdSt.oDefStg[oIdx] = 0; fdSt.oMorpekoHangry[oIdx] = false;
           const nxO = fdSt.oHp.findIndex((h, oi) => oi !== oIdx && oi < fullPool.length && h > 0);
           if (nxO >= 0) fdSt.oIdx = nxO;
           fdSt.uE[uIdx] = Math.min(100, (fdSt.uE[uIdx] || 0) + 2 * (uMon.fastEnergy || 7));
@@ -4884,7 +5030,8 @@ const BOOT = __BOOT__;
             const optSt = cloneSt(st);
             optSt.uE[uIdx] = Math.max(0, (optSt.uE[uIdx] || 0) - optCost);
             optSt.oE[oIdx] = Math.max(0, (optSt.oE[oIdx] || 0) - (oMon.fastEnergy || 7));
-            const optD = calcChargedDmgPct(uMon.meta, oMon.meta, optMv, uMon.isShadow, oMon.isShadow, optSt.uAtkStg[uIdx] || 0, optSt.oDefStg[oIdx] || 0, uMon.plusMoveLevel).pct;
+            const optD = calcChargedDmgPct(uMon.meta, oMon.meta, optMv, uMon.isShadow, oMon.isShadow, optSt.uAtkStg[uIdx] || 0, optSt.oDefStg[oIdx] || 0, uMon.plusMoveLevel, stUHang).pct;
+            if (isMorpekoSpecies(uMon.name)) optSt.uMorpekoHangry[uIdx] = !optSt.uMorpekoHangry[uIdx];
             if (optSt.oSh <= 0) {
               optSt.oHp[oIdx] = Math.max(0, optSt.oHp[oIdx] - optD);
               applyWatchMoveBuffStages(optMv, false, optSt.uAtkStg, optSt.uDefStg, uIdx, optSt.oAtkStg, optSt.oDefStg, oIdx);
@@ -4977,6 +5124,8 @@ const BOOT = __BOOT__;
         uDefStg: [...(st.uDefStg || [0, 0, 0])],
         oAtkStg: [...(st.oAtkStg || [0, 0, 0])],
         oDefStg: [...(st.oDefStg || [0, 0, 0])],
+        uMorpekoHangry: [...(st.uMorpekoHangry || [false, false, false])],
+        oMorpekoHangry: [...(st.oMorpekoHangry || [false, false, false])],
         uCd: Number(st.uCd) || 0,
         oCd: Number(st.oCd) || 0
       };

@@ -25,6 +25,8 @@ import {
   resolveMoveBuffEffect,
   getRecommendedMovesForPokemon,
   getTypeMultiplier,
+  isAuraWheelMove,
+  isMorpekoSpecies,
   resolveChargedMove,
   resolveEffectiveChargedMovePower,
   resolveMegaPlusMove,
@@ -120,6 +122,8 @@ export interface PackedCombatant {
   cMoveNames?: [string, string, string];
   types: string[];
   isShadow: boolean;
+  isMorpeko?: boolean;
+  auraWheelMoveIdx?: number;
 }
 
 export interface Sim3v3Telemetry {
@@ -185,11 +189,11 @@ const STAGE_MULTS = new Float32Array([
  * GUARDRAIL #4: Pre-allocated reusable flat scratch buffer for depth-1 fractional buff splits.
  * Zero heap allocations inside the 0..480 turn simulation loop.
  */
-const SCRATCH_INT_SLOTS = 24;
+const SCRATCH_INT_SLOTS = 26;
 const branchIntScratch = new Int16Array(SCRATCH_INT_SLOTS);
 const cmpIntScratch = new Int16Array(SCRATCH_INT_SLOTS);
-const leadBranchIntScratch = new Int16Array(12);
-const leadCmpIntScratch = new Int16Array(12);
+const leadBranchIntScratch = new Int16Array(14);
+const leadCmpIntScratch = new Int16Array(14);
 const midBranchIntScratch = new Int16Array(SCRATCH_INT_SLOTS);
 const midCmpIntScratch = new Int16Array(SCRATCH_INT_SLOTS);
 
@@ -220,6 +224,8 @@ export interface MidBattleCompactSimState {
   oDefStg?: number[];
   uCd?: number;
   oCd?: number;
+  uMorpekoHangry?: boolean;
+  oMorpekoHangry?: boolean;
 }
 
 export interface SimMilestone {
@@ -347,6 +353,18 @@ export function packCombatantForLeague(
     }
   }
 
+  const isMorpeko = isMorpekoSpecies(member.name) || isMorpekoSpecies(scaled.baseSpecies || scaled.speciesId || scaled.name);
+  let awIdx = -1;
+  if (isMorpeko) {
+    for (let i = 0; i < 3; i++) {
+      if (cPower[i] > 0 && isAuraWheelMove(cNames[i])) {
+        awIdx = i;
+        cStab[i] = 1.2;
+        break;
+      }
+    }
+  }
+
   return {
     name: member.name,
     effAtk,
@@ -368,8 +386,17 @@ export function packCombatantForLeague(
     cBuffChance: cChance,
     cMoveNames: cNames,
     types: base.types,
-    isShadow
+    isShadow,
+    isMorpeko,
+    auraWheelMoveIdx: awIdx
   };
+}
+
+function effectiveChargedMoveType(atk: PackedCombatant, moveIdx: number, isHangry: number): string {
+  if (atk.isMorpeko && moveIdx === (atk.auraWheelMoveIdx ?? -1) && isHangry !== 0) {
+    return "dark";
+  }
+  return atk.cMoveTypes[moveIdx] || atk.types[0] || "normal";
 }
 
 function fastDamageScalar(
@@ -403,8 +430,8 @@ function getFastTypeMultiplier(atk: PackedCombatant, def: PackedCombatant): numb
   return getTypeMultiplier(atk.fastType || atk.types[0] || "normal", def.types);
 }
 
-function getChargedTypeMultiplier(atk: PackedCombatant, def: PackedCombatant, moveIdx: number): number {
-  return getTypeMultiplier(atk.cMoveTypes[moveIdx] || atk.types[0] || "normal", def.types);
+function getChargedTypeMultiplier(atk: PackedCombatant, def: PackedCombatant, moveIdx: number, isHangry: number = 0): number {
+  return getTypeMultiplier(effectiveChargedMoveType(atk, moveIdx, isHangry), def.types);
 }
 
 function findSelfDebuffMoveIdx(mon: PackedCombatant): number {
@@ -538,7 +565,7 @@ function shouldShieldLogisticZeroGc(
   return p >= 0.48;
 }
 
-function selectMoveZeroGc(
+export function selectMoveZeroGc(
   atk: PackedCombatant,
   def: PackedCombatant,
   atkEn: number,
@@ -548,7 +575,8 @@ function selectMoveZeroGc(
   defHpCur: number,
   defShields: number,
   priors: CoachOpponentPriors,
-  greedyFirstMove: boolean = false
+  greedyFirstMove: boolean = false,
+  atkHangry: number = 0
 ): { moveIdx: number; dmg: number } {
   let bestIdx = -1;
   let bestDmg = -1;
@@ -572,7 +600,7 @@ function selectMoveZeroGc(
   for (let m = 0; m < 3; m++) {
     if (atk.cMovePower[m] <= 0) continue;
     const cost = atk.cMoveCost[m];
-    const d = chargedDamageScalar(atk, def, m, atkStg, defStg, getChargedTypeMultiplier(atk, def, m));
+    const d = chargedDamageScalar(atk, def, m, atkStg, defStg, getChargedTypeMultiplier(atk, def, m, atkHangry));
     const netBuff = (atk.cSelfAtk[m] + atk.cSelfDef[m] - atk.cOppAtk[m] - atk.cOppDef[m]) * atk.cBuffChance[m];
     const stab = atk.cMoveTypeMult[m];
     const mName = (atk.cMoveNames?.[m] || "").toLowerCase();
@@ -629,6 +657,83 @@ function selectMoveZeroGc(
   }
 
   if (greedyFirstMove) return { moveIdx: bestIdx, dmg: bestDmg };
+
+  // Morpeko Hunger Switch Policy: evaluate 2-throw type-flip setup (alt -> flipped AW) vs AW -> AW (+1 Atk buff)
+  const awIdx = atk.auraWheelMoveIdx ?? -1;
+  if (atk.isMorpeko && awIdx >= 0) {
+    if (defShields <= 0 && bestIdx >= 0 && bestDmg >= defHpCur) {
+      if (cheapestIdx >= 0 && atkEn >= cheapestCost && cheapestDmg >= defHpCur) {
+        return { moveIdx: cheapestIdx, dmg: cheapestDmg };
+      }
+      return { moveIdx: bestIdx, dmg: bestDmg };
+    }
+    const awCost = atk.cMoveCost[awIdx];
+    const curAwType = atkHangry !== 0 ? "dark" : "electric";
+    const flipAwType = atkHangry !== 0 ? "electric" : "dark";
+    const curAwEff = getTypeMultiplier(curAwType, def.types);
+    const flipAwEff = getTypeMultiplier(flipAwType, def.types);
+    const awDmgNow = chargedDamageScalar(atk, def, awIdx, atkStg, defStg, curAwEff);
+
+    if (flipAwEff > curAwEff + 0.05) {
+      const awAtkAfterAw = Math.max(-4, Math.min(4, atkStg + atk.cSelfAtk[awIdx]));
+      const awDmgAfterAw = chargedDamageScalar(atk, def, awIdx, awAtkAfterAw, defStg, flipAwEff);
+      const awBuffFastBonus = atkStg < 4 ? Math.max(4.0, def.maxHp * 0.06) : 0.0;
+      const awLineDmg = (defShields > 0 ? 1 : awDmgNow) + awDmgAfterAw;
+      const awLineVal = (awLineDmg + awBuffFastBonus) / (awCost * 2);
+      const awLineKOs = defShields <= 0 && awDmgNow + awDmgAfterAw >= defHpCur;
+
+      let bestFlipAltIdx = -1;
+      let bestFlipAltDmg = -1;
+      let bestFlipAltCost = 999;
+      let bestFlipAltVal = -1;
+      for (let altIdx = 0; altIdx < 3; altIdx++) {
+        if (altIdx === awIdx || atk.cMovePower[altIdx] <= 0) continue;
+        const altCost = atk.cMoveCost[altIdx];
+        const altDmg = chargedDamageScalar(
+          atk,
+          def,
+          altIdx,
+          atkStg,
+          defStg,
+          getTypeMultiplier(atk.cMoveTypes[altIdx] || atk.types[0] || "normal", def.types)
+        );
+        const altAtkAfter =
+          atk.cBuffChance[altIdx] >= 0.99 ? Math.max(-4, Math.min(4, atkStg + atk.cSelfAtk[altIdx])) : atkStg;
+        const altDefAfter =
+          atk.cBuffChance[altIdx] >= 0.99 ? Math.max(-4, Math.min(4, defStg + atk.cOppDef[altIdx])) : defStg;
+        const awDmgAfterAlt = chargedDamageScalar(atk, def, awIdx, altAtkAfter, altDefAfter, flipAwEff);
+        const altDebuffFastBonus =
+          atk.cBuffChance[altIdx] >= 0.99 && atk.cOppDef[altIdx] < 0 && defStg > -4
+            ? Math.max(3.0, def.maxHp * 0.045)
+            : 0.0;
+        const altLineDmg = (defShields > 0 ? 1 : altDmg) + awDmgAfterAlt;
+        const altLineVal = (altLineDmg + altDebuffFastBonus) / (altCost + awCost);
+        const altLineKOs = defShields <= 0 && altDmg + awDmgAfterAlt >= defHpCur;
+        const altBeatsAw =
+          (altLineKOs && !awLineKOs) ||
+          (altLineKOs && awLineKOs && altCost < awCost) ||
+          altLineVal > awLineVal * 1.02;
+        if (altBeatsAw && (altLineVal > bestFlipAltVal || (altLineVal === bestFlipAltVal && altCost < bestFlipAltCost))) {
+          bestFlipAltIdx = altIdx;
+          bestFlipAltDmg = altDmg;
+          bestFlipAltCost = altCost;
+          bestFlipAltVal = altLineVal;
+        }
+      }
+      if (bestFlipAltIdx >= 0) {
+        if (atkEn >= bestFlipAltCost) return { moveIdx: bestFlipAltIdx, dmg: bestFlipAltDmg };
+        if (atkHpCur * 100 <= atk.maxHp * 22 && bestIdx >= 0) return { moveIdx: bestIdx, dmg: bestDmg };
+        return { moveIdx: -1, dmg: -1 };
+      }
+      if (atkEn >= awCost) return { moveIdx: awIdx, dmg: awDmgNow };
+      if (atkHpCur * 100 > atk.maxHp * 25) return { moveIdx: -1, dmg: -1 };
+      return { moveIdx: bestIdx, dmg: bestDmg };
+    } else {
+      if (atkEn >= awCost) return { moveIdx: awIdx, dmg: awDmgNow };
+      if (atkHpCur * 100 > atk.maxHp * 30) return { moveIdx: -1, dmg: -1 };
+      return { moveIdx: bestIdx, dmg: bestDmg };
+    }
+  }
 
   let chosenIdx = bestIdx;
   let chosenDmg = bestDmg;
@@ -763,6 +868,8 @@ export function rollout3v3ZeroGc(
 
   let mySwappedOnce = initialOverride ? initialOverride[22] : 0;
   let didHitCharge = initialOverride ? initialOverride[23] : 0;
+  let myHangry = initialOverride && initialOverride.length > 24 ? initialOverride[24] : 0;
+  let oppHangry = initialOverride && initialOverride.length > 25 ? initialOverride[25] : 0;
   let oppPendingSwapTurn = -1;
   let oppSwappedOnce = initialOverride && oppSwapCd > 0 ? 1 : 0;
   let myPendingSwapTurn = -1;
@@ -809,7 +916,7 @@ export function rollout3v3ZeroGc(
         return finalizeTelemetry(0, turn, myTeam, oppTeam, myHp0, myHp1, myHp2, oppHp0, oppHp1, oppHp2, fastDmgTotal, chargedDmgTotal, chargedThrowsTotal, firstShieldStripTurn);
       }
       myAct = nextMy;
-      myAtkStg = 0; myDefStg = 0; myFastCd = 0;
+      myAtkStg = 0; myDefStg = 0; myFastCd = 0; myHangry = 0;
       continue;
     }
     if (oppHpCur <= 0) {
@@ -831,7 +938,7 @@ export function rollout3v3ZeroGc(
         return finalizeTelemetry(1, turn, myTeam, oppTeam, myHp0, myHp1, myHp2, oppHp0, oppHp1, oppHp2, fastDmgTotal, chargedDmgTotal, chargedThrowsTotal, firstShieldStripTurn);
       }
       oppAct = nextOpp;
-      oppAtkStg = 0; oppDefStg = 0; oppFastCd = 0;
+      oppAtkStg = 0; oppDefStg = 0; oppFastCd = 0; oppHangry = 0;
       continue;
     }
 
@@ -843,7 +950,7 @@ export function rollout3v3ZeroGc(
       const pivotAlive = pivotSlotIdx === 1 ? myHp1 > 0 : myHp2 > 0;
       if (pivotAlive && ((leadAction === "PIVOT" && turn >= 2) || (leadAction === "HIT_AND_RUN" && didHitCharge === 1))) {
         myAct = pivotSlotIdx;
-        myAtkStg = 0; myDefStg = 0; myFastCd = 0;
+        myAtkStg = 0; myDefStg = 0; myFastCd = 0; myHangry = 0;
         mySwapCd = SWAP_LOCK_TURNS;
         mySwappedOnce = 1;
         oppPendingSwapTurn = oppSuboptimalBranch ? turn + 8 : turn + 2;
@@ -872,7 +979,7 @@ export function rollout3v3ZeroGc(
         const reqDrop = Math.max(priors.counterSwapGainThreshold ?? 45, (priors.counterSwapBrDropMedian ?? 100) * 0.55);
         if (bestBench >= 0 && bestBenchScore - curOppScore >= reqDrop) {
           oppAct = bestBench;
-          oppAtkStg = 0; oppDefStg = 0; oppFastCd = 0;
+          oppAtkStg = 0; oppDefStg = 0; oppFastCd = 0; oppHangry = 0;
           oppSwapCd = SWAP_LOCK_TURNS;
           continue;
         }
@@ -893,7 +1000,7 @@ export function rollout3v3ZeroGc(
       const oppLeadScore = scoreHeadToHeadZeroGc(oppCur, myCur, oppHpCur, myHpCur);
       if (oppLeadScore < 465) {
         oppAct = 1;
-        oppAtkStg = 0; oppDefStg = 0; oppFastCd = 0;
+        oppAtkStg = 0; oppDefStg = 0; oppFastCd = 0; oppHangry = 0;
         oppSwapCd = SWAP_LOCK_TURNS;
         oppSwappedOnce = 1;
         myPendingSwapTurn = turn + 2;
@@ -920,7 +1027,7 @@ export function rollout3v3ZeroGc(
         const reqDrop = Math.max(priors.counterSwapGainThreshold ?? 45, (priors.counterSwapBrDropMedian ?? 100) * 0.55);
         if (bestBench >= 0 && bestBenchScore - curMyScore >= reqDrop) {
           myAct = bestBench;
-          myAtkStg = 0; myDefStg = 0; myFastCd = 0;
+          myAtkStg = 0; myDefStg = 0; myFastCd = 0; myHangry = 0;
           mySwapCd = SWAP_LOCK_TURNS;
           mySwappedOnce = 1;
           continue;
@@ -947,7 +1054,7 @@ export function rollout3v3ZeroGc(
       }
       if (bestBench >= 0 && bestBenchScore >= debuffedStayScore + 25) {
         oppAct = bestBench;
-        oppAtkStg = 0; oppDefStg = 0; oppFastCd = 0;
+        oppAtkStg = 0; oppDefStg = 0; oppFastCd = 0; oppHangry = 0;
         oppSwapCd = SWAP_LOCK_TURNS;
         continue;
       }
@@ -962,10 +1069,10 @@ export function rollout3v3ZeroGc(
       if (leadAction === "HIT_AND_RUN" && myAct === 0 && mySwappedOnce === 0 && didHitCharge === 0 && debuffMoveIdx >= 0) {
         if (myEnCur >= myCur.cMoveCost[debuffMoveIdx]) {
           myReadyMove = debuffMoveIdx;
-          myBestDmg = chargedDamageScalar(myCur, oppCur, debuffMoveIdx, myAtkStg, oppDefStg, getChargedTypeMultiplier(myCur, oppCur, debuffMoveIdx));
+          myBestDmg = chargedDamageScalar(myCur, oppCur, debuffMoveIdx, myAtkStg, oppDefStg, getChargedTypeMultiplier(myCur, oppCur, debuffMoveIdx, myHangry));
         }
       } else {
-        const picked = selectMoveZeroGc(myCur, oppCur, myEnCur, myHpCur, myAtkStg, oppDefStg, oppHpCur, oppShields, priors);
+        const picked = selectMoveZeroGc(myCur, oppCur, myEnCur, myHpCur, myAtkStg, oppDefStg, oppHpCur, oppShields, priors, false, myHangry);
         myReadyMove = picked.moveIdx;
         myBestDmg = picked.dmg;
       }
@@ -974,7 +1081,7 @@ export function rollout3v3ZeroGc(
     let oppReadyMove = -1;
     let oppBestDmg = -1;
     if (oppFastCd === 0) {
-      const picked = selectMoveZeroGc(oppCur, myCur, oppEnCur, oppHpCur, oppAtkStg, myDefStg, myHpCur, myShields, priors, oppSuboptimalBranch);
+      const picked = selectMoveZeroGc(oppCur, myCur, oppEnCur, oppHpCur, oppAtkStg, myDefStg, myHpCur, myShields, priors, oppSuboptimalBranch, oppHangry);
       oppReadyMove = picked.moveIdx;
       oppBestDmg = picked.dmg;
     }
@@ -1020,12 +1127,12 @@ export function rollout3v3ZeroGc(
       catchAttemptResistorSlot !== oppAct
     ) {
       const catchHp = catchAttemptResistorSlot === 1 ? oppHp1 : oppHp2;
-      if (catchHp > 0 && getChargedTypeMultiplier(myCur, oppTeam[catchAttemptResistorSlot], myReadyMove) <= 0.65) {
+      if (catchHp > 0 && getChargedTypeMultiplier(myCur, oppTeam[catchAttemptResistorSlot], myReadyMove, myHangry) <= 0.65) {
         oppCatchUsed = 1;
         oppAct = catchAttemptResistorSlot;
-        oppAtkStg = 0; oppDefStg = 0; oppFastCd = 0;
+        oppAtkStg = 0; oppDefStg = 0; oppFastCd = 0; oppHangry = 0;
         oppSwapCd = SWAP_LOCK_TURNS;
-        myBestDmg = chargedDamageScalar(myCur, oppTeam[oppAct], myReadyMove, myAtkStg, 0, getChargedTypeMultiplier(myCur, oppTeam[oppAct], myReadyMove));
+        myBestDmg = chargedDamageScalar(myCur, oppTeam[oppAct], myReadyMove, myAtkStg, 0, getChargedTypeMultiplier(myCur, oppTeam[oppAct], myReadyMove, myHangry));
       }
     }
 
@@ -1049,6 +1156,7 @@ export function rollout3v3ZeroGc(
       cmpIntScratch[18] = myShields; cmpIntScratch[19] = oppShields;
       cmpIntScratch[20] = mySwapCd; cmpIntScratch[21] = oppSwapCd;
       cmpIntScratch[22] = mySwappedOnce; cmpIntScratch[23] = didHitCharge;
+      cmpIntScratch[24] = myHangry; cmpIntScratch[25] = oppHangry;
       const meFirst = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn, 1, cmpIntScratch, 1, -1, oppSuboptimalBranch, allowOppLeadBailout);
       const oppFirst = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn, 1, cmpIntScratch, -1, -1, oppSuboptimalBranch, allowOppLeadBailout);
       const avgRating = Math.round(0.5 * meFirst.rating + 0.5 * oppFirst.rating);
@@ -1066,7 +1174,7 @@ export function rollout3v3ZeroGc(
       chargedThrowsTotal++;
 
       const dmg = recomputeDmg
-        ? chargedDamageScalar(myCur, activeOppNow, m, myAtkStg, oppDefStg, getChargedTypeMultiplier(myCur, activeOppNow, m))
+        ? chargedDamageScalar(myCur, activeOppNow, m, myAtkStg, oppDefStg, getChargedTypeMultiplier(myCur, activeOppNow, m, myHangry))
         : myBestDmg;
       const isMoveStab = (myCur.cMoveTypeMult[m] || 1) > 1.05;
       const willOppShield = shouldShieldLogisticZeroGc(dmg, activeOppHpNow, activeOppNow.maxHp, oppShields, cost, activeOppEnNow, priors, oppSuboptimalBranch, isMoveStab);
@@ -1083,6 +1191,7 @@ export function rollout3v3ZeroGc(
         else if (oppAct === 1) oppHp1 = Math.max(0, oppHp1 - dmg);
         else oppHp2 = Math.max(0, oppHp2 - dmg);
       }
+      if (myCur.isMorpeko) myHangry ^= 1;
 
       const bChance = myCur.cBuffChance[m];
       if (bChance > 0) {
@@ -1104,6 +1213,7 @@ export function rollout3v3ZeroGc(
           branchIntScratch[18] = myShields; branchIntScratch[19] = oppShields;
           branchIntScratch[20] = mySwapCd; branchIntScratch[21] = oppSwapCd;
           branchIntScratch[22] = mySwappedOnce; branchIntScratch[23] = didHitCharge;
+          branchIntScratch[24] = myHangry; branchIntScratch[25] = oppHangry;
 
           const noProc = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn + 1, 1, branchIntScratch, 0, -1, oppSuboptimalBranch, allowOppLeadBailout);
           branchIntScratch[14] = Math.max(-4, Math.min(4, myAtkStg + myCur.cSelfAtk[m]));
@@ -1127,7 +1237,7 @@ export function rollout3v3ZeroGc(
       else oppEn2 = Math.max(0, oppEn2 - cost);
 
       const dmg = recomputeDmg
-        ? chargedDamageScalar(activeOppNow, myCur, m, oppAtkStg, myDefStg, getChargedTypeMultiplier(activeOppNow, myCur, m))
+        ? chargedDamageScalar(activeOppNow, myCur, m, oppAtkStg, myDefStg, getChargedTypeMultiplier(activeOppNow, myCur, m, oppHangry))
         : oppBestDmg;
       const willMyShield = shouldShieldLogisticZeroGc(dmg, myHpCur, myCur.maxHp, myShields, cost, myEnCur, priors);
       if (willMyShield) {
@@ -1140,6 +1250,7 @@ export function rollout3v3ZeroGc(
         else if (myAct === 1) myHp1 = Math.max(0, myHp1 - dmg);
         else myHp2 = Math.max(0, myHp2 - dmg);
       }
+      if (activeOppNow.isMorpeko) oppHangry ^= 1;
       const bChance = activeOppNow.cBuffChance[m];
       if (bChance > 0) {
         if (bChance >= 0.99 || branchDepth >= 1) {
@@ -1160,6 +1271,7 @@ export function rollout3v3ZeroGc(
           branchIntScratch[18] = myShields; branchIntScratch[19] = oppShields;
           branchIntScratch[20] = mySwapCd; branchIntScratch[21] = oppSwapCd;
           branchIntScratch[22] = mySwappedOnce; branchIntScratch[23] = didHitCharge;
+          branchIntScratch[24] = myHangry; branchIntScratch[25] = oppHangry;
 
           const noProc = rollout3v3ZeroGc(myTeam, oppTeam, leadAction, pivotSlotIdx, priors, turn + 1, 1, branchIntScratch, 0, -1, oppSuboptimalBranch, allowOppLeadBailout);
           branchIntScratch[16] = Math.max(-4, Math.min(4, oppAtkStg + activeOppNow.cSelfAtk[m]));
@@ -2284,6 +2396,8 @@ function rollout1v1LeadZeroGc(
   let oppDefStg = initialOverride ? initialOverride[7] : 0;
   let mySh = initialOverride ? initialOverride[8] : shields;
   let oppSh = initialOverride ? initialOverride[9] : shields;
+  let myHangry = initialOverride && initialOverride.length > 12 ? initialOverride[12] : 0;
+  let oppHangry = initialOverride && initialOverride.length > 13 ? initialOverride[13] : 0;
   let myFastCd = 0;
   let oppFastCd = 0;
 
@@ -2301,7 +2415,7 @@ function rollout1v1LeadZeroGc(
     let myReady = -1;
     let myDmg = -1;
     if (myFastCd === 0) {
-      const p = selectMoveZeroGc(myLead, oppLead, myEn, myHp, myAtkStg, oppDefStg, oppHp, oppSh, priors);
+      const p = selectMoveZeroGc(myLead, oppLead, myEn, myHp, myAtkStg, oppDefStg, oppHp, oppSh, priors, false, myHangry);
       myReady = p.moveIdx;
       myDmg = p.dmg;
     }
@@ -2309,7 +2423,7 @@ function rollout1v1LeadZeroGc(
     let oppReady = -1;
     let oppDmg = -1;
     if (oppFastCd === 0) {
-      const p = selectMoveZeroGc(oppLead, myLead, oppEn, oppHp, oppAtkStg, myDefStg, myHp, mySh, priors);
+      const p = selectMoveZeroGc(oppLead, myLead, oppEn, oppHp, oppAtkStg, myDefStg, myHp, mySh, priors, false, oppHangry);
       oppReady = p.moveIdx;
       oppDmg = p.dmg;
     }
@@ -2351,6 +2465,7 @@ function rollout1v1LeadZeroGc(
       leadCmpIntScratch[4] = myAtkStg; leadCmpIntScratch[5] = myDefStg;
       leadCmpIntScratch[6] = oppAtkStg; leadCmpIntScratch[7] = oppDefStg;
       leadCmpIntScratch[8] = mySh; leadCmpIntScratch[9] = oppSh;
+      leadCmpIntScratch[12] = myHangry; leadCmpIntScratch[13] = oppHangry;
       const r1 = rollout1v1LeadZeroGc(myLead, oppLead, shields, priors, turn, 1, leadCmpIntScratch, 1);
       const r2 = rollout1v1LeadZeroGc(myLead, oppLead, shields, priors, turn, 1, leadCmpIntScratch, -1);
       return Math.round(0.5 * r1 + 0.5 * r2);
@@ -2362,7 +2477,7 @@ function rollout1v1LeadZeroGc(
       const cost = myLead.cMoveCost[m];
       myEn = Math.max(0, myEn - cost);
       const effDmg = recomputeDmg
-        ? chargedDamageScalar(myLead, oppLead, m, myAtkStg, oppDefStg, getChargedTypeMultiplier(myLead, oppLead, m))
+        ? chargedDamageScalar(myLead, oppLead, m, myAtkStg, oppDefStg, getChargedTypeMultiplier(myLead, oppLead, m, myHangry))
         : myDmg;
       const isMoveStab = (myLead.cMoveTypeMult[m] || 1) > 1.05;
       const willShield = shouldShieldLogisticZeroGc(effDmg, oppHp, oppLead.maxHp, oppSh, cost, oppEn, priors, false, isMoveStab);
@@ -2372,6 +2487,7 @@ function rollout1v1LeadZeroGc(
       } else {
         oppHp = Math.max(0, oppHp - effDmg);
       }
+      if (myLead.isMorpeko) myHangry ^= 1;
       const bChance = myLead.cBuffChance[m];
       if (bChance > 0) {
         if (bChance >= 0.99) {
@@ -2385,6 +2501,7 @@ function rollout1v1LeadZeroGc(
           leadBranchIntScratch[4] = myAtkStg; leadBranchIntScratch[5] = myDefStg;
           leadBranchIntScratch[6] = oppAtkStg; leadBranchIntScratch[7] = oppDefStg;
           leadBranchIntScratch[8] = mySh; leadBranchIntScratch[9] = oppSh;
+          leadBranchIntScratch[12] = myHangry; leadBranchIntScratch[13] = oppHangry;
           const noProc = rollout1v1LeadZeroGc(myLead, oppLead, shields, priors, turn + 1, 1, leadBranchIntScratch, 0);
           leadBranchIntScratch[4] = Math.max(-4, Math.min(4, myAtkStg + myLead.cSelfAtk[m]));
           leadBranchIntScratch[5] = Math.max(-4, Math.min(4, myDefStg + myLead.cSelfDef[m]));
@@ -2403,7 +2520,7 @@ function rollout1v1LeadZeroGc(
       const cost = oppLead.cMoveCost[m];
       oppEn = Math.max(0, oppEn - cost);
       const effDmg = recomputeDmg
-        ? chargedDamageScalar(oppLead, myLead, m, oppAtkStg, myDefStg, getChargedTypeMultiplier(oppLead, myLead, m))
+        ? chargedDamageScalar(oppLead, myLead, m, oppAtkStg, myDefStg, getChargedTypeMultiplier(oppLead, myLead, m, oppHangry))
         : oppDmg;
       const willShield = shouldShieldLogisticZeroGc(effDmg, myHp, myLead.maxHp, mySh, cost, myEn, priors);
       if (willShield) {
@@ -2412,6 +2529,7 @@ function rollout1v1LeadZeroGc(
       } else {
         myHp = Math.max(0, myHp - effDmg);
       }
+      if (oppLead.isMorpeko) oppHangry ^= 1;
       const oChance = oppLead.cBuffChance[m];
       if (oChance > 0) {
         if (oChance >= 0.99) {
@@ -2425,6 +2543,7 @@ function rollout1v1LeadZeroGc(
           leadBranchIntScratch[4] = myAtkStg; leadBranchIntScratch[5] = myDefStg;
           leadBranchIntScratch[6] = oppAtkStg; leadBranchIntScratch[7] = oppDefStg;
           leadBranchIntScratch[8] = mySh; leadBranchIntScratch[9] = oppSh;
+          leadBranchIntScratch[12] = myHangry; leadBranchIntScratch[13] = oppHangry;
           const noProc = rollout1v1LeadZeroGc(myLead, oppLead, shields, priors, turn + 1, 1, leadBranchIntScratch, 0);
           leadBranchIntScratch[6] = Math.max(-4, Math.min(4, oppAtkStg + oppLead.cSelfAtk[m]));
           leadBranchIntScratch[7] = Math.max(-4, Math.min(4, oppDefStg + oppLead.cSelfDef[m]));
@@ -2718,6 +2837,8 @@ export function rollout3v3FromStateZeroGc(
   let oppSwapCd = arr ? arr[21] : Math.max(0, Math.min(SWAP_LOCK_TURNS, Math.round((initialState.oSwSec ?? 0) * 2)));
   let myFastCd = arr ? arr[22] : Math.max(0, Math.min(4, initialState.uCd ?? 0));
   let oppFastCd = arr ? arr[23] : Math.max(0, Math.min(4, initialState.oCd ?? 0));
+  let myHangry = arr && arr.length > 24 ? arr[24] : (initialState.uMorpekoHangry ? 1 : 0);
+  let oppHangry = arr && arr.length > 25 ? arr[25] : (initialState.oMorpekoHangry ? 1 : 0);
 
   const getMyHp = (i: number) => (i === 0 ? myHp0 : i === 1 ? myHp1 : myHp2);
   const getOppHp = (i: number) => (i === 0 ? oppHp0 : i === 1 ? oppHp1 : oppHp2);
@@ -2728,6 +2849,7 @@ export function rollout3v3FromStateZeroGc(
     for (let i = 0; i < 3; i++) {
       if (getMyHp(i) > 0) {
         myAct = i;
+        myHangry = 0;
         break;
       }
     }
@@ -2736,6 +2858,7 @@ export function rollout3v3FromStateZeroGc(
     for (let i = 0; i < 3; i++) {
       if (getOppHp(i) > 0) {
         oppAct = i;
+        oppHangry = 0;
         break;
       }
     }
@@ -2819,6 +2942,7 @@ export function rollout3v3FromStateZeroGc(
       myAtkStg = 0;
       myDefStg = 0;
       myFastCd = 0;
+      myHangry = 0;
     }
 
     // Post-KO replacement for opponent
@@ -2842,6 +2966,7 @@ export function rollout3v3FromStateZeroGc(
       oppAtkStg = 0;
       oppDefStg = 0;
       oppFastCd = 0;
+      oppHangry = 0;
     }
 
     const myAliveNow = (myHp0 > 0 ? 1 : 0) + (myHp1 > 0 ? 1 : 0) + (myHp2 > 0 ? 1 : 0);
@@ -2891,6 +3016,7 @@ export function rollout3v3FromStateZeroGc(
         oppAtkStg = 0;
         oppDefStg = 0;
         oppFastCd = 0;
+        oppHangry = 0;
         pushMilestone({
           turnOffset: turn,
           estSec: buildMidMilestoneEstSec(turn, baseStartSec, chargedThrowsTotal),
@@ -2934,6 +3060,7 @@ export function rollout3v3FromStateZeroGc(
         myAtkStg = 0;
         myDefStg = 0;
         myFastCd = 0;
+        myHangry = 0;
         pushMilestone({
           turnOffset: turn,
           estSec: buildMidMilestoneEstSec(turn, baseStartSec, chargedThrowsTotal),
@@ -2962,11 +3089,11 @@ export function rollout3v3FromStateZeroGc(
 
     const myChoice =
       myFastCd === 0
-        ? selectMoveZeroGc(myCur, oppCur, myEnCur, myHpCur, myAtkStg, oppDefStg, oppHpCur, oppShields, priors, oppAliveNow === 1)
+        ? selectMoveZeroGc(myCur, oppCur, myEnCur, myHpCur, myAtkStg, oppDefStg, oppHpCur, oppShields, priors, oppAliveNow === 1, myHangry)
         : { moveIdx: -1, dmg: -1 };
     const oppChoice =
       oppFastCd === 0
-        ? selectMoveZeroGc(oppCur, myCur, oppEnCur, oppHpCur, oppAtkStg, myDefStg, myHpCur, myShields, priors, myAliveNow === 1)
+        ? selectMoveZeroGc(oppCur, myCur, oppEnCur, oppHpCur, oppAtkStg, myDefStg, myHpCur, myShields, priors, myAliveNow === 1, oppHangry)
         : { moveIdx: -1, dmg: -1 };
 
     let myReadyMove = myChoice.moveIdx;
@@ -2996,6 +3123,7 @@ export function rollout3v3FromStateZeroGc(
       midCmpIntScratch[18] = myShields; midCmpIntScratch[19] = oppShields;
       midCmpIntScratch[20] = mySwapCd; midCmpIntScratch[21] = oppSwapCd;
       midCmpIntScratch[22] = myFastCd; midCmpIntScratch[23] = oppFastCd;
+      midCmpIntScratch[24] = myHangry; midCmpIntScratch[25] = oppHangry;
       const aRes = rollout3v3FromStateZeroGc(myTeam, oppTeam, initialState, defenseMode, priors, false, baseStartSec + turn * 0.5, 1, 1, midCmpIntScratch);
       const bRes = rollout3v3FromStateZeroGc(myTeam, oppTeam, initialState, defenseMode, priors, false, baseStartSec + turn * 0.5, 1, -1, midCmpIntScratch);
       return {
@@ -3015,7 +3143,7 @@ export function rollout3v3FromStateZeroGc(
       chargedThrowsTotal++;
 
       const dmg = recomputeDmg
-        ? chargedDamageScalar(myCur, oppCur, m, myAtkStg, oppDefStg, getChargedTypeMultiplier(myCur, oppCur, m))
+        ? chargedDamageScalar(myCur, oppCur, m, myAtkStg, oppDefStg, getChargedTypeMultiplier(myCur, oppCur, m, myHangry))
         : myChoice.dmg;
       const curOppHp = getOppHp(oppAct);
       const curOppEn = getOppEn(oppAct);
@@ -3087,6 +3215,8 @@ export function rollout3v3FromStateZeroGc(
         }
       }
 
+      if (myCur.isMorpeko) myHangry ^= 1;
+
       const bChance = myCur.cBuffChance[m];
       if (bChance > 0) {
         if (bChance >= 0.99) {
@@ -3105,6 +3235,7 @@ export function rollout3v3FromStateZeroGc(
           midBranchIntScratch[18] = myShields; midBranchIntScratch[19] = oppShields;
           midBranchIntScratch[20] = mySwapCd; midBranchIntScratch[21] = oppSwapCd;
           midBranchIntScratch[22] = 1; midBranchIntScratch[23] = oppFastCd;
+          midBranchIntScratch[24] = myHangry; midBranchIntScratch[25] = oppHangry;
           const noProc = rollout3v3FromStateZeroGc(myTeam, oppTeam, initialState, defenseMode, priors, false, baseStartSec + turn * 0.5, 1, 0, midBranchIntScratch);
           midBranchIntScratch[14] = Math.max(-4, Math.min(4, myAtkStg + myCur.cSelfAtk[m]));
           midBranchIntScratch[15] = Math.max(-4, Math.min(4, myDefStg + myCur.cSelfDef[m]));
@@ -3130,7 +3261,7 @@ export function rollout3v3FromStateZeroGc(
       chargedThrowsTotal++;
 
       const dmg = recomputeDmg
-        ? chargedDamageScalar(oppCur, myCur, m, oppAtkStg, myDefStg, getChargedTypeMultiplier(oppCur, myCur, m))
+        ? chargedDamageScalar(oppCur, myCur, m, oppAtkStg, myDefStg, getChargedTypeMultiplier(oppCur, myCur, m, oppHangry))
         : oppChoice.dmg;
       const curMyHp = getMyHp(myAct);
       const curMyEn = getMyEn(myAct);
@@ -3197,6 +3328,7 @@ export function rollout3v3FromStateZeroGc(
           });
         }
       }
+      if (oppCur.isMorpeko) oppHangry ^= 1;
       const oChance = oppCur.cBuffChance[m];
       if (oChance > 0) {
         if (oChance >= 0.99) {
@@ -3215,6 +3347,7 @@ export function rollout3v3FromStateZeroGc(
           midBranchIntScratch[18] = myShields; midBranchIntScratch[19] = oppShields;
           midBranchIntScratch[20] = mySwapCd; midBranchIntScratch[21] = oppSwapCd;
           midBranchIntScratch[22] = myFastCd; midBranchIntScratch[23] = 1;
+          midBranchIntScratch[24] = myHangry; midBranchIntScratch[25] = oppHangry;
           const noProc = rollout3v3FromStateZeroGc(myTeam, oppTeam, initialState, defenseMode, priors, false, baseStartSec + turn * 0.5, 1, 0, midBranchIntScratch);
           midBranchIntScratch[16] = Math.max(-4, Math.min(4, oppAtkStg + oppCur.cSelfAtk[m]));
           midBranchIntScratch[17] = Math.max(-4, Math.min(4, oppDefStg + oppCur.cSelfDef[m]));

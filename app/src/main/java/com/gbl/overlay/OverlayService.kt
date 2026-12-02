@@ -94,8 +94,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "10.40"
-        const val APP_VERSION_CODE = 2040
+        const val APP_VERSION = "10.41"
+        const val APP_VERSION_CODE = 2041
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -3297,6 +3297,8 @@ class OverlayService : LifecycleService() {
             val userSlotDefStage: List<Int> = emptyList(),
             val oppSlotAtkStage: List<Int> = emptyList(),
             val oppSlotDefStage: List<Int> = emptyList(),
+            val userSlotMorpekoHangry: List<Boolean> = emptyList(),
+            val oppSlotMorpekoHangry: List<Boolean> = emptyList(),
             val oppSlotConfirmedChargedMoves: List<List<String>> = emptyList(),
             val revealedOppSpecies: List<String> = emptyList(),
             val userSlotEverOnField: List<Boolean> = emptyList(),
@@ -7424,6 +7426,20 @@ class OverlayService : LifecycleService() {
     internal val oppSlotAtkStage = IntArray(3) { 0 }
     internal val oppSlotDefStage = IntArray(3) { 0 }
     internal val oppSlotDisguiseBusted = BooleanArray(3) { false }
+    internal val playerSlotMorpekoHangry = BooleanArray(3) { false }
+    internal val oppSlotMorpekoHangry = BooleanArray(3) { false }
+    internal var provisionalUserPrevMorpekoHangry: Boolean = false
+    internal var provisionalOppPrevMorpekoHangry: Boolean = false
+    internal var pendingChargedAttackPreUserMorpekoHangry: Boolean = false
+    internal var pendingChargedAttackPreOppMorpekoHangry: Boolean = false
+    internal var lastUserChargePreMorpekoHangrySnapshot: Boolean = false
+    internal var lastOppChargePreMorpekoHangrySnapshot: Boolean = false
+    internal var lastAppliedMorpekoFlipEpochMs: Long = 0L
+    internal var lastAppliedMorpekoFlipActor: String = ""
+    internal var lastAppliedMorpekoFlipSlotIdx: Int = -1
+    internal var lastAppliedMorpekoFlipChargeStartMs: Long = 0L
+    internal var lastMorpekoFlipWallMs: Long = 0L
+    internal var lastMorpekoFlipWasBannerOcr: Boolean = false
     internal var lastUserSwitchInWallMs: Long = 0L
     internal var lastOppSwitchInWallMs: Long = 0L
     internal var provisionalUserPrevSlotIdx: Int = -1
@@ -7506,6 +7522,7 @@ class OverlayService : LifecycleService() {
                 ?: activeUserPokemonName
                 ?: ""
             playerSlotAtkStage[slotIdx] = 0
+            playerSlotMorpekoHangry[slotIdx] = false
             playerSlotDefStage[slotIdx] = if (!isFainted &&
                 OverlayService.isMimikyuSpeciesStatic(speciesName) &&
                 playerSlotDisguiseBusted[slotIdx]
@@ -7519,6 +7536,7 @@ class OverlayService : LifecycleService() {
                 ?: detectedOpponents.getOrNull(slotIdx)
                 ?: activeOpponentName
             oppSlotAtkStage[slotIdx] = 0
+            oppSlotMorpekoHangry[slotIdx] = false
             oppSlotDefStage[slotIdx] = if (!isFainted &&
                 OverlayService.isMimikyuSpeciesStatic(speciesName) &&
                 oppSlotDisguiseBusted[slotIdx]
@@ -7664,6 +7682,38 @@ class OverlayService : LifecycleService() {
             lastAppliedChargeBuffOppAtk = 0
             lastAppliedChargeBuffOppDef = 0
         }
+
+        // Layer 1 Hunger Switch: ANY Morpeko charged move flips Full Belly <-> Hangry at end of charge cycle
+        if (OverlayService.isMorpekoSpeciesStatic(attackerSpecies)) {
+            val alreadyFlippedSameEpoch = chargeEpochMs > 0L &&
+                chargeEpochMs == lastAppliedMorpekoFlipEpochMs &&
+                lastAppliedMorpekoFlipActor == actor &&
+                lastAppliedMorpekoFlipSlotIdx == aIdx
+            val alreadySyncedByBannerThisCharge = lastMorpekoFlipWasBannerOcr &&
+                actor == lastAppliedMorpekoFlipActor &&
+                aIdx == lastAppliedMorpekoFlipSlotIdx &&
+                lastMorpekoFlipWallMs > 0L &&
+                (
+                    (pendingChargedAttackStartMs > 0L && lastAppliedMorpekoFlipChargeStartMs == pendingChargedAttackStartMs) ||
+                        (nowMs - lastMorpekoFlipWallMs) <= 2800L
+                )
+            if (!alreadyFlippedSameEpoch && !alreadySyncedByBannerThisCharge) {
+                if (actor == "user") {
+                    playerSlotMorpekoHangry[aIdx] = !playerSlotMorpekoHangry[aIdx]
+                } else {
+                    oppSlotMorpekoHangry[aIdx] = !oppSlotMorpekoHangry[aIdx]
+                }
+                lastAppliedMorpekoFlipEpochMs = chargeEpochMs
+                lastAppliedMorpekoFlipActor = actor
+                lastAppliedMorpekoFlipSlotIdx = aIdx
+                lastAppliedMorpekoFlipChargeStartMs = if (pendingChargedAttackActor == actor) pendingChargedAttackStartMs else 0L
+                lastMorpekoFlipWallMs = nowMs
+                lastMorpekoFlipWasBannerOcr = false
+            } else if (alreadySyncedByBannerThisCharge && chargeEpochMs > 0L) {
+                lastAppliedMorpekoFlipEpochMs = chargeEpochMs
+                lastMorpekoFlipWasBannerOcr = false
+            }
+        }
     }
 
     internal fun resetMimikyuAndMorpekoChargeState() {
@@ -7676,6 +7726,63 @@ class OverlayService : LifecycleService() {
         lastDisguiseBustUserChargeMs = 0L
         lastDisguiseBustOppChargeMs = 0L
         lastMorpekoFormShiftBannerMs = 0L
+        pendingChargedAttackPreUserMorpekoHangry = false
+        pendingChargedAttackPreOppMorpekoHangry = false
+    }
+
+    /**
+     * Layer 2 OCR Ground-Truth Sync for Morpeko Hunger Switch banner lines
+     * ("Entering Hangry Mode!" / "Entering Full Belly Mode!").
+     */
+    internal fun applyMorpekoFormShiftBannerSync(
+        normBannerLine: String,
+        nowMs: Long
+    ) {
+        val targetHangry: Boolean = when {
+            normBannerLine.contains("hangrymode") -> true
+            normBannerLine.contains("fullbelly") -> false
+            else -> return
+        }
+        val uIdx = (currentPreset?.pokemon?.indexOfFirst { it.name.equals(activeUserPokemonName, ignoreCase = true) } ?: 0).coerceIn(0, 2)
+        val oppBaseNow = FormResolver.extractBaseSpecies(activeOpponentName).lowercase()
+        val oIdx = if (detectedOpponents.isNotEmpty()) {
+            detectedOpponents.indexOfFirst { FormResolver.extractBaseSpecies(it).equals(oppBaseNow, ignoreCase = true) }.coerceIn(0, 2)
+        } else 0
+        val uSpecies = activeUserPokemonName ?: currentPreset?.pokemon?.getOrNull(uIdx)?.name.orEmpty()
+        val oSpecies = detectedOpponents.getOrNull(oIdx) ?: activeOpponentName
+        val uIsMorpeko = OverlayService.isMorpekoSpeciesStatic(uSpecies)
+        val oIsMorpeko = OverlayService.isMorpekoSpeciesStatic(oSpecies)
+        if (!uIsMorpeko && !oIsMorpeko) return
+
+        val recentActor = pendingChargedAttackActor.ifEmpty {
+            if (lastChargedAttackLoggedMs > 0L && (nowMs - lastChargedAttackLoggedMs) <= 6500L) lastChargedAttackLoggedActor else ""
+        }
+        val actorToSync = when {
+            uIsMorpeko && oIsMorpeko -> if (recentActor == "user" || recentActor == "opp") recentActor else ""
+            uIsMorpeko -> "user"
+            else -> "opp"
+        }
+        if (actorToSync.isEmpty()) return
+
+        val slotToSync = if (actorToSync == "user") uIdx else oIdx
+        val targetArr = if (actorToSync == "user") playerSlotMorpekoHangry else oppSlotMorpekoHangry
+        val prevState = targetArr[slotToSync]
+        targetArr[slotToSync] = targetHangry
+        val epochToStamp = when {
+            pendingChargedAttackActor == actorToSync && pendingChargedAttackStartMs > 0L -> pendingChargedAttackStartMs
+            lastAppliedChargeBuffActor == actorToSync && lastAppliedChargeBuffEpochMs > 0L && (nowMs - lastAppliedChargeBuffEpochMs) <= 6500L -> lastAppliedChargeBuffEpochMs
+            lastChargedAttackLoggedActor == actorToSync && lastChargedAttackLoggedMs > 0L && (nowMs - lastChargedAttackLoggedMs) <= 6500L -> lastChargedAttackLoggedMs
+            else -> nowMs
+        }
+        lastAppliedMorpekoFlipEpochMs = epochToStamp
+        lastAppliedMorpekoFlipActor = actorToSync
+        lastAppliedMorpekoFlipSlotIdx = slotToSync
+        lastAppliedMorpekoFlipChargeStartMs = if (pendingChargedAttackActor == actorToSync) pendingChargedAttackStartMs else 0L
+        lastMorpekoFlipWallMs = nowMs
+        lastMorpekoFlipWasBannerOcr = true
+        if (prevState != targetHangry) {
+            recalculateAndPushBattleData()
+        }
     }
 
     /**
@@ -8209,8 +8316,14 @@ class OverlayService : LifecycleService() {
             FormResolver.extractBaseSpecies(it).equals(baseKey, ignoreCase = true)
         }
         val obsCpForBase = if (oppSlotForBase in 0..2) oppSlotObservedCp.getOrElse(oppSlotForBase) { -1 } else -1
+        var oppMorpekoHangryTrack = false
+        var userMorpekoHangryTrack = false
         for (idx in battleTimelineEvents.indices) {
             val ev = battleTimelineEvents[idx]
+            if (ev.type == "SWAP" || ev.type == "FAINT") {
+                if (ev.actor == "opp") oppMorpekoHangryTrack = false
+                else if (ev.actor == "user") userMorpekoHangryTrack = false
+            }
             val newIn = rewriteMatch(ev.pokemonIn)
             val newOut = rewriteMatch(ev.pokemonOut)
             val newFaint = rewriteMatch(ev.pokemonFainted)
@@ -8235,7 +8348,8 @@ class OverlayService : LifecycleService() {
                             defender = uMeta,
                             moveName = moveName,
                             isAttackerShadow = isShadow,
-                            isDefenderShadow = uShad
+                            isDefenderShadow = uShad,
+                            attackerMorpekoHangry = oppMorpekoHangryTrack
                         )
                     }
                 } else if (ev.actor == "user") {
@@ -8267,11 +8381,16 @@ class OverlayService : LifecycleService() {
                                 moveName = moveName,
                                 isAttackerShadow = uShad,
                                 isDefenderShadow = isShadow,
-                                plusMoveLevel = uCfg?.plusMoveLevel ?: 4
+                                plusMoveLevel = uCfg?.plusMoveLevel ?: 4,
+                                attackerMorpekoHangry = userMorpekoHangryTrack
                             )
                         }
                     }
                 }
+            }
+            if (ev.type == "CHARGED_ATTACK" && OverlayService.isMorpekoSpeciesStatic(ev.activePokemon.orEmpty())) {
+                if (ev.actor == "opp") oppMorpekoHangryTrack = !oppMorpekoHangryTrack
+                else if (ev.actor == "user") userMorpekoHangryTrack = !userMorpekoHangryTrack
             }
 
             if (newIn != ev.pokemonIn ||
@@ -9183,7 +9302,9 @@ class OverlayService : LifecycleService() {
         val oAtkStg: List<Int> = emptyList(),
         val oDefStg: List<Int> = emptyList(),
         val uCd: Int = 0,
-        val oCd: Int = 0
+        val oCd: Int = 0,
+        val uMorpekoHangry: Boolean = false,
+        val oMorpekoHangry: Boolean = false
     )
 
     data class BattleInflectionPoint(
@@ -9741,7 +9862,10 @@ class OverlayService : LifecycleService() {
         val fastsToNextMoveIfTanked: Int = 0,
         val fastsShortIfTanked: Int = 0,
         val userTargetMoveShort: String = "",
-        val usagePct: Int = 0
+        val usagePct: Int = 0,
+        val moveType: String = "",
+        val isAuraWheel: Boolean = false,
+        val auraWheelMode: String? = null
     )
 
     internal fun hideShieldDecisionOverlay() {
@@ -10052,8 +10176,11 @@ class OverlayService : LifecycleService() {
             rawOppFastExactDmgPct
         }
 
+        val oppHangryNow = oppSlotMorpekoHangry.getOrElse(clampedOppIdx) { false }
         val allMoveRows = candidateMoveNames.map { mName ->
             val mStats = OverlayService.resolveChargedMoveStatsStatic(mName, oppMeta.types.firstOrNull() ?: "normal")
+            val mEffType = OverlayService.resolveEffectiveChargedMoveTypeStatic(oppMeta.baseSpecies, mName, mStats.type, oppHangryNow)
+            val mIsAuw = OverlayService.isMorpekoSpeciesStatic(oppMeta.baseSpecies) && OverlayService.isAuraWheelMoveStatic(mName)
             val cost = (mStats.energyCost.takeIf { it > 0 } ?: MOVE_ENERGY_COST[mName] ?: 50).coerceIn(35, 100)
             val dmg = calculateChargedMoveDamagePercent(
                 attacker = oppMeta,
@@ -10062,7 +10189,8 @@ class OverlayService : LifecycleService() {
                 isAttackerShadow = isOppShad,
                 isDefenderShadow = isUserShad,
                 attackerAtkStage = oppSlotAtkStage[clampedOppIdx],
-                defenderDefStage = playerSlotDefStage[clampedUserIdx]
+                defenderDefStage = playerSlotDefStage[clampedUserIdx],
+                attackerMorpekoHangry = oppHangryNow
             )
             val remHp = (userHpPct - dmg).coerceAtLeast(0)
             val isKo = dmg >= userHpPct
@@ -10092,7 +10220,10 @@ class OverlayService : LifecycleService() {
                 fastsToNextMoveIfTanked = myFastsNeededForNextMove,
                 fastsShortIfTanked = fastsShort,
                 userTargetMoveShort = targetUserMoveShort,
-                usagePct = pctUsage
+                usagePct = pctUsage,
+                moveType = mEffType,
+                isAuraWheel = mIsAuw,
+                auraWheelMode = if (mIsAuw) (if (oppHangryNow) "hangry" else "full_belly") else null
             )
         }
 
@@ -15526,6 +15657,7 @@ class OverlayService : LifecycleService() {
                 (normBannerLine.contains("entering") && normBannerLine.contains("mode"))
             if (isMorpekoFormShiftLine) {
                 lastMorpekoFormShiftBannerMs = nowMs
+                applyMorpekoFormShiftBannerSync(normBannerLine, nowMs)
             }
             val isDisguiseBustedLine = normBannerLine.contains("disguise") || normBannerLine.contains("busted")
             val isBlockedBannerLine = normBannerLine.contains("blocked") ||
@@ -16199,6 +16331,8 @@ class OverlayService : LifecycleService() {
                         val remE = (effectivePreE - bannerMoveCost).coerceIn(0, 100)
                         pendingChargedAttackActor = "opp"
                         pendingChargedAttackStartMs = (nowMs - 4500L).coerceAtLeast(1L)
+                        pendingChargedAttackPreUserMorpekoHangry = playerSlotMorpekoHangry[safeUserIdx]
+                        pendingChargedAttackPreOppMorpekoHangry = oppSlotMorpekoHangry[resolvedOppSlotIdx]
                         hadShieldPromptBeforeCurrentCharge = true
                         lastChargedPromptActor = "opp"
                         lastChargedPromptTimeMs = nowMs
@@ -16315,7 +16449,8 @@ class OverlayService : LifecycleService() {
                             isAttackerShadow = retroAttackerShad,
                             isDefenderShadow = retroDefShad,
                             attackerAtkStage = oppSlotAtkStage[resolvedOppSlotIdx],
-                            defenderDefStage = playerSlotDefStage[retroDefUserIdx]
+                            defenderDefStage = playerSlotDefStage[retroDefUserIdx],
+                            attackerMorpekoHangry = lastOppChargePreMorpekoHangrySnapshot
                         )
                         // v6.02: If late banner OCR also reveals a different opponent slot threw the move than lastOppChargedAttackerSlotIdx,
                         // refund the old slot and deduct from resolvedOppSlotIdx!
@@ -16532,7 +16667,8 @@ class OverlayService : LifecycleService() {
                                 isAttackerShadow = targetUserShad,
                                 isDefenderShadow = retroDefShad,
                                 attackerAtkStage = playerSlotAtkStage[targetUserIdx.coerceIn(0, 2)],
-                                defenderDefStage = oppSlotDefStage[retroDefOppIdx.coerceIn(0, 2)]
+                                defenderDefStage = oppSlotDefStage[retroDefOppIdx.coerceIn(0, 2)],
+                                attackerMorpekoHangry = lastUserChargePreMorpekoHangrySnapshot
                             )
                             val preThrowE = prevEv.preThrowEnergy ?: lastUserChargePreEnergySnapshot.takeIf { it > 0 } ?: trueCost
                             battleTimelineEvents[lastUserEvIdx] = prevEv.copy(
@@ -18798,6 +18934,8 @@ class OverlayService : LifecycleService() {
             if (pendingChargedAttackActor != "user" && ((nowMs - lastChargedAttackLoggedMs) > 3200L || canStartBackToBackUserAfterOpp || canSplitBackToBackUserThrow)) {
                 pendingChargedAttackActor = "user"
                 pendingChargedAttackStartMs = nowMs
+                pendingChargedAttackPreUserMorpekoHangry = playerSlotMorpekoHangry[activeUserIdx.coerceIn(0, 2)]
+                pendingChargedAttackPreOppMorpekoHangry = oppSlotMorpekoHangry[activeOppIdx.coerceIn(0, 2)]
                 lastDetectedBlockedBannerMs = 0L
                 lastDetectedDisguiseBustedBannerMs = 0L
                 hasBattleStarted = true
@@ -19478,7 +19616,8 @@ class OverlayService : LifecycleService() {
                                 isAttackerShadow = isOpponentShadow,
                                 isDefenderShadow = uShad,
                                 attackerAtkStage = oppSlotAtkStage[curOppIdx],
-                                defenderDefStage = playerSlotDefStage[curUserIdx]
+                                defenderDefStage = playerSlotDefStage[curUserIdx],
+                                attackerMorpekoHangry = pendingChargedAttackPreOppMorpekoHangry
                             )
                             kotlin.math.abs((preUserHpRef - sampledPlayerHpPct) - expDmg) > max(16, (expDmg * 0.55).roundToInt())
                         }
@@ -19989,7 +20128,8 @@ class OverlayService : LifecycleService() {
                                 isAttackerShadow = retroOppShad,
                                 isDefenderShadow = isUserShadForStats,
                                 attackerAtkStage = oppSlotAtkStage[retroOppIdx.coerceIn(0, 2)],
-                                defenderDefStage = playerSlotDefStage[activeUserIdx.coerceIn(0, 2)]
+                                defenderDefStage = playerSlotDefStage[activeUserIdx.coerceIn(0, 2)],
+                                attackerMorpekoHangry = lastOppChargePreMorpekoHangrySnapshot
                             )
                         }
                         val retroPreThrowE = existingEv?.preThrowEnergy ?: lastOppChargeDeductedEnergySnapshot.takeIf { it > 0 } ?: 100
@@ -20084,7 +20224,8 @@ class OverlayService : LifecycleService() {
                                         isAttackerShadow = false,
                                         isDefenderShadow = isUserShadForStats,
                                         attackerAtkStage = oppSlotAtkStage[chgSlot],
-                                        defenderDefStage = playerSlotDefStage[activeUserIdx]
+                                        defenderDefStage = playerSlotDefStage[activeUserIdx],
+                                        attackerMorpekoHangry = lastOppChargePreMorpekoHangrySnapshot
                                     )
                                     val dmgShad = calculateChargedMoveDamagePercent(
                                         attacker = chgStdShadMeta,
@@ -20093,7 +20234,8 @@ class OverlayService : LifecycleService() {
                                         isAttackerShadow = true,
                                         isDefenderShadow = isUserShadForStats,
                                         attackerAtkStage = oppSlotAtkStage[chgSlot],
-                                        defenderDefStage = playerSlotDefStage[activeUserIdx]
+                                        defenderDefStage = playerSlotDefStage[activeUserIdx],
+                                        attackerMorpekoHangry = lastOppChargePreMorpekoHangrySnapshot
                                     )
                                     if (kotlin.math.abs(dmgShad - dmgNorm) >= 6) {
                                         val errNorm = kotlin.math.abs(postChargeDropFromPre - dmgNorm)
@@ -20552,7 +20694,8 @@ class OverlayService : LifecycleService() {
                                             isDefenderShadow = false,
                                             attackerAtkStage = playerSlotAtkStage[activeUserIdx],
                                             defenderDefStage = oppSlotDefStage[activeOppIdx],
-                                            plusMoveLevel = uPlusLvl
+                                            plusMoveLevel = uPlusLvl,
+                                            attackerMorpekoHangry = lastUserChargePreMorpekoHangrySnapshot
                                         )
                                         val outDmgShad = calculateChargedMoveDamagePercent(
                                             attacker = userMetaForStats,
@@ -20562,7 +20705,8 @@ class OverlayService : LifecycleService() {
                                             isDefenderShadow = true,
                                             attackerAtkStage = playerSlotAtkStage[activeUserIdx],
                                             defenderDefStage = oppSlotDefStage[activeOppIdx],
-                                            plusMoveLevel = uPlusLvl
+                                            plusMoveLevel = uPlusLvl,
+                                            attackerMorpekoHangry = lastUserChargePreMorpekoHangrySnapshot
                                         )
                                         if (kotlin.math.abs(outDmgShad - outDmgNorm) >= 6) {
                                             val errNorm = kotlin.math.abs(postUserChargeDropFromPre - outDmgNorm)
@@ -20602,7 +20746,8 @@ class OverlayService : LifecycleService() {
                                     isDefenderShadow = isOpponentShadow,
                                     attackerAtkStage = playerSlotAtkStage[activeUserIdx],
                                     defenderDefStage = oppSlotDefStage[activeOppIdx],
-                                    plusMoveLevel = uPlusLvl
+                                    plusMoveLevel = uPlusLvl,
+                                    attackerMorpekoHangry = lastUserChargePreMorpekoHangrySnapshot
                                 )
                                 val latestUserIdx = battleTimelineEvents.indexOfLast { it.type == "CHARGED_ATTACK" && it.actor == "user" }
                                 if (latestUserIdx >= 0) {
@@ -22002,7 +22147,8 @@ class OverlayService : LifecycleService() {
                         isAttackerShadow = isUserShadForStats,
                         isDefenderShadow = isOpponentShadow,
                         attackerAtkStage = playerSlotAtkStage[activeUserIdx.coerceIn(0, 2)],
-                        defenderDefStage = oppSlotDefStage[cmpDefenderOppIdx.coerceIn(0, 2)]
+                        defenderDefStage = oppSlotDefStage[cmpDefenderOppIdx.coerceIn(0, 2)],
+                        attackerMorpekoHangry = pendingChargedAttackPreUserMorpekoHangry
                     )
                     val cmpShieldChipLimit = if (cmpExpectedDmgPct >= 18) 5 else 3
                     val cmpShielded = cmpShieldDropped || cmpOppBlockedByBanner || (cmpHpDelta <= cmpShieldChipLimit && pendingChargedAttackPreOppShields > 0 && !oppFaintedSlots[cmpDefenderOppIdx])
@@ -22030,6 +22176,7 @@ class OverlayService : LifecycleService() {
                     lastUserChargePreEnergySnapshot = cmpEffectivePreEnergy
                     lastUserChargeDeductedEnergySnapshot = cmpUserCost
                     lastUserChargeResolvedMoveName = cmpResolvedUserMove
+                    lastUserChargePreMorpekoHangrySnapshot = pendingChargedAttackPreUserMorpekoHangry
                     awaitingPostUserChargeCircleSync = true
                     resetSlotEnergyTracking(
                         slotIdx = activeUserIdx,
@@ -22044,6 +22191,17 @@ class OverlayService : LifecycleService() {
                     }
                     val cmpDefenderOppRawName = detectedOpponents.getOrNull(cmpDefenderOppIdx)
                         ?: pendingChargedAttackOppRawName.ifBlank { activeOpponentName }
+                    applyDeterministicMoveBuffsAndDisguise(
+                        actor = "user",
+                        moveName = cmpResolvedUserMove,
+                        attackerSlotIdx = activeUserIdx,
+                        defenderSlotIdx = cmpDefenderOppIdx,
+                        attackerSpecies = pendingChargedAttackAttackerName,
+                        defenderSpecies = cmpDefenderOppRawName,
+                        wasShielded = cmpShielded,
+                        wasDisguiseBusted = false,
+                        chargeEpochMs = nowMs
+                    )
                     val cmpFormattedDefenderOppName = formatOpponentNameWithShadow(cmpDefenderOppRawName)
                     val cmpEventT = getElapsedBattleSeconds(pendingChargedAttackStartMs.takeIf { it > 0L } ?: nowMs)
                     val cmpPlayerRemSec = if (playerSwapEndTimeMs > nowMs) ceil((playerSwapEndTimeMs - nowMs) / 1000.0).toInt() else 0
@@ -22116,6 +22274,8 @@ class OverlayService : LifecycleService() {
             if (pendingChargedAttackActor != "opp" && ((nowMs - lastChargedAttackLoggedMs) > 2200L || lastChargedAttackLoggedActor == "user")) {
                 pendingChargedAttackActor = "opp"
                 pendingChargedAttackStartMs = nowMs
+                pendingChargedAttackPreUserMorpekoHangry = playerSlotMorpekoHangry[activeUserIdx.coerceIn(0, 2)]
+                pendingChargedAttackPreOppMorpekoHangry = oppSlotMorpekoHangry[activeOppIdx.coerceIn(0, 2)]
                 lastDetectedBlockedBannerMs = 0L
                 lastDetectedDisguiseBustedBannerMs = 0L
                 hasBattleStarted = true
@@ -22597,6 +22757,12 @@ class OverlayService : LifecycleService() {
             userMetaForStats
         }
 
+        val preOppHangry = if (attackerOppSlotIdx == pendingChargedAttackOppSlotIdx) {
+            pendingChargedAttackPreOppMorpekoHangry
+        } else {
+            oppSlotMorpekoHangry[attackerOppSlotIdx.coerceIn(0, 2)]
+        }
+        lastOppChargePreMorpekoHangrySnapshot = preOppHangry
         val candPairs = attackerOppMoveNames.map { mName ->
             mName to calculateChargedMoveDamagePercent(
                 attacker = attackerOppMeta,
@@ -22605,7 +22771,8 @@ class OverlayService : LifecycleService() {
                 isAttackerShadow = attackerOppShadow,
                 isDefenderShadow = defenderUserShadow,
                 attackerAtkStage = oppSlotAtkStage[attackerOppSlotIdx.coerceIn(0, 2)],
-                defenderDefStage = playerSlotDefStage[defenderUserIdx.coerceIn(0, 2)]
+                defenderDefStage = playerSlotDefStage[defenderUserIdx.coerceIn(0, 2)],
+                attackerMorpekoHangry = preOppHangry
             )
         }
         val maxCandidateExpectedDmgPct = candPairs.maxOfOrNull { it.second } ?: 0
@@ -22926,7 +23093,8 @@ class OverlayService : LifecycleService() {
                     isAttackerShadow = attackerOppShadow,
                     isDefenderShadow = defenderUserShadow,
                     attackerAtkStage = oppSlotAtkStage[attackerOppSlotIdx.coerceIn(0, 2)],
-                    defenderDefStage = playerSlotDefStage[defenderUserIdx.coerceIn(0, 2)]
+                    defenderDefStage = playerSlotDefStage[defenderUserIdx.coerceIn(0, 2)],
+                    attackerMorpekoHangry = preOppHangry
                 )
         }
         // v6.40: Apply Layer 1 Deterministic 100%-chance move buffs/debuffs & Mimikyu Disguise bust
@@ -23241,6 +23409,12 @@ class OverlayService : LifecycleService() {
         }
         val attackerCheapestUserEnergy = min(attackerMove1Cost, attackerMove2Cost).coerceIn(35, 100)
 
+        val preUserHangry = if (attackerUserIdx == pendingChargedAttackUserSlotIdx) {
+            pendingChargedAttackPreUserMorpekoHangry
+        } else {
+            playerSlotMorpekoHangry[attackerUserIdx.coerceIn(0, 2)]
+        }
+        lastUserChargePreMorpekoHangrySnapshot = preUserHangry
         val candPairs = attackerMoveNames.map { mName ->
             mName to calculateChargedMoveDamagePercent(
                 attacker = attackerUserMeta,
@@ -23249,7 +23423,8 @@ class OverlayService : LifecycleService() {
                 isAttackerShadow = attackerUserShad,
                 isDefenderShadow = defenderOppShadow,
                 attackerAtkStage = playerSlotAtkStage[attackerUserIdx.coerceIn(0, 2)],
-                defenderDefStage = oppSlotDefStage[defenderOppIdx.coerceIn(0, 2)]
+                defenderDefStage = oppSlotDefStage[defenderOppIdx.coerceIn(0, 2)],
+                attackerMorpekoHangry = preUserHangry
             )
         }
         val maxUserCandExpectedDmgPct = candPairs.maxOfOrNull { it.second } ?: 0
@@ -24270,6 +24445,7 @@ class OverlayService : LifecycleService() {
                 if (provisionalOppPrevSlotIdx in 0..2) {
                     oppSlotAtkStage[provisionalOppPrevSlotIdx] = provisionalOppPrevAtkStage
                     oppSlotDefStage[provisionalOppPrevSlotIdx] = provisionalOppPrevDefStage
+                    oppSlotMorpekoHangry[provisionalOppPrevSlotIdx] = provisionalOppPrevMorpekoHangry
                 }
                 activeOpponentName = provisionalOppPrevName
                 activeOpponentSpecies = provisionalOppPrevSpecies
@@ -24446,9 +24622,11 @@ class OverlayService : LifecycleService() {
                     oppSlotAtkStage.fill(0)
                     oppSlotDefStage.fill(0)
                     oppSlotDisguiseBusted.fill(false)
+                    oppSlotMorpekoHangry.fill(false)
                     playerSlotAtkStage.fill(0)
                     playerSlotDefStage.fill(0)
                     playerSlotDisguiseBusted.fill(false)
+                    playerSlotMorpekoHangry.fill(false)
                     oppSlotAuraPosFrames.fill(0)
                     oppSlotAuraClearFrames.fill(0)
                     oppSlotAuraFirstCleanMs.fill(0L)
@@ -24605,6 +24783,7 @@ class OverlayService : LifecycleService() {
                     provisionalOppPrevOverwroteSlotIdx = willOverwriteExistingSlotIdx
                     provisionalOppPrevAtkStage = if (prevOppSlotIdx in 0..2) oppSlotAtkStage[prevOppSlotIdx] else 0
                     provisionalOppPrevDefStage = if (prevOppSlotIdx in 0..2) oppSlotDefStage[prevOppSlotIdx] else 0
+                    provisionalOppPrevMorpekoHangry = if (prevOppSlotIdx in 0..2) oppSlotMorpekoHangry[prevOppSlotIdx] else false
                     oppSwitchValidityLatched = false
                     lastOppSwitchInWallMs = System.currentTimeMillis()
 
@@ -25029,6 +25208,7 @@ class OverlayService : LifecycleService() {
             if (provisionalUserPrevSlotIdx in 0..2) {
                 playerSlotAtkStage[provisionalUserPrevSlotIdx] = provisionalUserPrevAtkStage
                 playerSlotDefStage[provisionalUserPrevSlotIdx] = provisionalUserPrevDefStage
+                playerSlotMorpekoHangry[provisionalUserPrevSlotIdx] = provisionalUserPrevMorpekoHangry
             }
             activeUserPokemonName = provisionalPlayerPrevName
             playerSwapEndTimeMs = playerSwapEndTimeBeforeSwitch
@@ -25122,6 +25302,7 @@ class OverlayService : LifecycleService() {
         provisionalUserPrevSlotIdx = prevSlotIdx
         provisionalUserPrevAtkStage = if (prevSlotIdx in 0..2) playerSlotAtkStage[prevSlotIdx] else 0
         provisionalUserPrevDefStage = if (prevSlotIdx in 0..2) playerSlotDefStage[prevSlotIdx] else 0
+        provisionalUserPrevMorpekoHangry = if (prevSlotIdx in 0..2) playerSlotMorpekoHangry[prevSlotIdx] else false
         val effectiveValidityLatched = !fromOcrFrame || confirmedByGoBanner
         playerSwitchValidityLatched = effectiveValidityLatched
         isPostFaintSwitchPromptActive = false
@@ -27454,9 +27635,23 @@ class OverlayService : LifecycleService() {
         playerSlotAtkStage.fill(0)
         playerSlotDefStage.fill(0)
         playerSlotDisguiseBusted.fill(false)
+        playerSlotMorpekoHangry.fill(false)
         oppSlotAtkStage.fill(0)
         oppSlotDefStage.fill(0)
         oppSlotDisguiseBusted.fill(false)
+        oppSlotMorpekoHangry.fill(false)
+        provisionalUserPrevMorpekoHangry = false
+        provisionalOppPrevMorpekoHangry = false
+        pendingChargedAttackPreUserMorpekoHangry = false
+        pendingChargedAttackPreOppMorpekoHangry = false
+        lastUserChargePreMorpekoHangrySnapshot = false
+        lastOppChargePreMorpekoHangrySnapshot = false
+        lastAppliedMorpekoFlipEpochMs = 0L
+        lastAppliedMorpekoFlipActor = ""
+        lastAppliedMorpekoFlipSlotIdx = -1
+        lastAppliedMorpekoFlipChargeStartMs = 0L
+        lastMorpekoFlipWallMs = 0L
+        lastMorpekoFlipWasBannerOcr = false
         lastUserSwitchInWallMs = 0L
         lastOppSwitchInWallMs = 0L
         provisionalUserPrevSlotIdx = -1
@@ -29995,6 +30190,7 @@ class OverlayService : LifecycleService() {
             oppSlotAtkStage.fill(0)
             oppSlotDefStage.fill(0)
             oppSlotDisguiseBusted.fill(false)
+            oppSlotMorpekoHangry.fill(false)
             lastOppSwitchInWallMs = System.currentTimeMillis()
         } else if (!newBaseSpecies.equals(prevBase, ignoreCase = true)) {
             val nowMs = System.currentTimeMillis()
@@ -30811,11 +31007,20 @@ class OverlayService : LifecycleService() {
         isDefenderShadow: Boolean,
         attackerAtkStage: Int = 0,
         defenderDefStage: Int = 0,
-        plusMoveLevel: Int = 4
+        plusMoveLevel: Int = 4,
+        attackerMorpekoHangry: Boolean = false
     ): Int {
         val moveStats = OverlayService.resolveChargedMoveStatsStatic(moveName, attacker.types.firstOrNull() ?: "normal")
-        val stab = if (attacker.types.any { it.equals(moveStats.type, ignoreCase = true) }) 1.2 else 1.0
-        val typeEff = getTypeEffectiveness(moveStats.type, defender.types)
+        val effectiveType = OverlayService.resolveEffectiveChargedMoveTypeStatic(
+            attacker.baseSpecies,
+            moveName,
+            moveStats.type,
+            attackerMorpekoHangry
+        )
+        val isMorpekoAuw = OverlayService.isMorpekoSpeciesStatic(attacker.baseSpecies) &&
+            OverlayService.isAuraWheelMoveStatic(moveName)
+        val stab = if (isMorpekoAuw || attacker.types.any { it.equals(effectiveType, ignoreCase = true) }) 1.2 else 1.0
+        val typeEff = getTypeEffectiveness(effectiveType, defender.types)
 
         val effectiveAtk = attacker.atk * (if (isAttackerShadow) 1.2 else 1.0) * OverlayService.getPvpStageMultiplierStatic(attackerAtkStage)
         val effectiveDef = defender.def * (if (isDefenderShadow) 0.8333333 else 1.0) * OverlayService.getPvpStageMultiplierStatic(defenderDefStage)
@@ -31065,7 +31270,8 @@ class OverlayService : LifecycleService() {
                 "bankedEnergyLabel" to bankedEnergyLabel,
                 "atkStage" to playerSlotAtkStage[i],
                 "defStage" to playerSlotDefStage[i],
-                "disguiseBusted" to playerSlotDisguiseBusted[i]
+                "disguiseBusted" to playerSlotDisguiseBusted[i],
+                "morpekoHangry" to playerSlotMorpekoHangry[i]
             )
         }
 
@@ -31226,6 +31432,10 @@ class OverlayService : LifecycleService() {
                 "oppSlotAtkStage" to oppSlotAtkStage.toList(),
                 "oppSlotDefStage" to oppSlotDefStage.toList(),
                 "oppSlotDisguiseBusted" to oppSlotDisguiseBusted.toList(),
+                "activeUserMorpekoHangry" to playerSlotMorpekoHangry.getOrElse(activeUserSlotIndex.coerceIn(0, 2)) { false },
+                "activeOppMorpekoHangry" to false,
+                "playerSlotMorpekoHangry" to playerSlotMorpekoHangry.toList(),
+                "oppSlotMorpekoHangry" to oppSlotMorpekoHangry.toList(),
                 "autoLoggedBanner" to if (!isBattleActive && lastLoggedBattleId.isNotBlank() && (nowMs - lastLoggedBattleTimeMs) <= 120000L) mapOf(
                     "battleId" to lastLoggedBattleId,
                     "result" to lastLoggedBattleResult,
@@ -31423,6 +31633,8 @@ class OverlayService : LifecycleService() {
         val activeUserDefStg = playerSlotDefStage.getOrElse(activeUserSlotIndex.coerceIn(0, 2)) { 0 }
         val activeOppAtkStg = oppSlotAtkStage.getOrElse(activeOpponentSlotIndex.coerceIn(0, 2)) { 0 }
         val activeOppDefStg = oppSlotDefStage.getOrElse(activeOpponentSlotIndex.coerceIn(0, 2)) { 0 }
+        val activeUserMorpekoHangry = playerSlotMorpekoHangry.getOrElse(activeUserSlotIndex.coerceIn(0, 2)) { false }
+        val activeOppMorpekoHangry = oppSlotMorpekoHangry.getOrElse(activeOpponentSlotIndex.coerceIn(0, 2)) { false }
 
         val myMove1Pct = calculateChargedMoveDamagePercent(
             attacker = userMeta,
@@ -31431,7 +31643,8 @@ class OverlayService : LifecycleService() {
             isAttackerShadow = isUserShadow,
             isDefenderShadow = isOpponentShadow,
             attackerAtkStage = activeUserAtkStg,
-            defenderDefStage = activeOppDefStg
+            defenderDefStage = activeOppDefStg,
+            attackerMorpekoHangry = activeUserMorpekoHangry
         )
         val myMove2Pct = calculateChargedMoveDamagePercent(
             attacker = userMeta,
@@ -31440,7 +31653,8 @@ class OverlayService : LifecycleService() {
             isAttackerShadow = isUserShadow,
             isDefenderShadow = isOpponentShadow,
             attackerAtkStage = activeUserAtkStg,
-            defenderDefStage = activeOppDefStg
+            defenderDefStage = activeOppDefStg,
+            attackerMorpekoHangry = activeUserMorpekoHangry
         )
 
         val myMove1Summary = "${abbrMove5(userMove1Name)} ($myMove1Pct%)"
@@ -31542,7 +31756,8 @@ class OverlayService : LifecycleService() {
             meta: PokemonMeta,
             isOppShad: Boolean,
             oppAtkStage: Int,
-            confirmedSet: Set<String>
+            confirmedSet: Set<String>,
+            oppMorpekoHangry: Boolean = false
         ): OpponentChargedMoveSelection {
             val oppBlendedProfile = getCachedBlendedSpeciesMovesetForLiveHud(meta.name, activeLeague)
             val plusMove = OverlayService.resolveMegaPlusMoveStatic(meta.name, activeLeague)
@@ -31634,7 +31849,8 @@ class OverlayService : LifecycleService() {
                             isAttackerShadow = isOppShad,
                             isDefenderShadow = isUserShadow,
                             attackerAtkStage = oppAtkStage,
-                            defenderDefStage = activeUserDefStg
+                            defenderDefStage = activeUserDefStg,
+                            attackerMorpekoHangry = oppMorpekoHangry
                         )
                         val canKoNow = dmgPct >= uHpForRisk
                         val dpeScore = (dmgPct.toDouble() * 50.0) / cost.toDouble()
@@ -31680,13 +31896,15 @@ class OverlayService : LifecycleService() {
             val thisOppBestIvs = slotIvProfile?.takeIf { it.sourceTag != "PRIOR" }?.bestGuessIvs.orEmpty()
             val thisOppIvSrcTag = slotIvProfile?.sourceTag ?: "PRIOR"
             val thisOppAtkStg = oppSlotAtkStage.getOrElse(idx.coerceIn(0, 2)) { 0 }
+            val thisOppMorpekoHangry = oppSlotMorpekoHangry.getOrElse(idx.coerceIn(0, 2)) { false }
             val slotConfirmedSet = confirmedOppChargedMoves.getOrNull(idx) ?: emptySet()
             val slotMoveSelection = selectOpponentThreeDisplayedMoves(
                 oppNameRaw = opp,
                 meta = meta,
                 isOppShad = isThisOppShadow,
                 oppAtkStage = thisOppAtkStg,
-                confirmedSet = slotConfirmedSet
+                confirmedSet = slotConfirmedSet,
+                oppMorpekoHangry = thisOppMorpekoHangry
             )
             val slotDispMoves = slotMoveSelection.displayedMoves
             val c1Move = slotDispMoves.getOrNull(0) ?: meta.chargedMove1
@@ -31699,7 +31917,8 @@ class OverlayService : LifecycleService() {
                 isAttackerShadow = isThisOppShadow,
                 isDefenderShadow = isUserShadow,
                 attackerAtkStage = thisOppAtkStg,
-                defenderDefStage = activeUserDefStg
+                defenderDefStage = activeUserDefStg,
+                attackerMorpekoHangry = thisOppMorpekoHangry
             )
             val oppC2Pct = if (c2Move.isNotBlank()) {
                 calculateChargedMoveDamagePercent(
@@ -31709,7 +31928,8 @@ class OverlayService : LifecycleService() {
                     isAttackerShadow = isThisOppShadow,
                     isDefenderShadow = isUserShadow,
                     attackerAtkStage = thisOppAtkStg,
-                    defenderDefStage = activeUserDefStg
+                    defenderDefStage = activeUserDefStg,
+                    attackerMorpekoHangry = thisOppMorpekoHangry
                 )
             } else 0
             val oppC3Pct = if (thirdMoveName.isNotBlank()) {
@@ -31720,7 +31940,8 @@ class OverlayService : LifecycleService() {
                     isAttackerShadow = isThisOppShadow,
                     isDefenderShadow = isUserShadow,
                     attackerAtkStage = thisOppAtkStg,
-                    defenderDefStage = activeUserDefStg
+                    defenderDefStage = activeUserDefStg,
+                    attackerMorpekoHangry = thisOppMorpekoHangry
                 )
             } else 0
             val matrix = calculate3v3Matrix(meta, isThisOppShadow, p1, p2, p3, idx)
@@ -31767,6 +31988,7 @@ class OverlayService : LifecycleService() {
                 "atkStage" to oppSlotAtkStage.getOrElse(idx.coerceIn(0, 2)) { 0 },
                 "defStage" to oppSlotDefStage.getOrElse(idx.coerceIn(0, 2)) { 0 },
                 "disguiseBusted" to oppSlotDisguiseBusted.getOrElse(idx.coerceIn(0, 2)) { false },
+                "morpekoHangry" to thisOppMorpekoHangry,
                 "matrix" to matrix
             )
         }
@@ -31795,7 +32017,8 @@ class OverlayService : LifecycleService() {
             meta = oppMeta,
             isOppShad = isOpponentShadow,
             oppAtkStage = activeOppAtkStg,
-            confirmedSet = activeOppConfirmedSet
+            confirmedSet = activeOppConfirmedSet,
+            oppMorpekoHangry = activeOppMorpekoHangry
         )
         val oppChargedMoveNames = activeOppMoveSelection.displayedMoves
         val activeOppThirdMove = oppChargedMoveNames.getOrNull(2) ?: ""
@@ -31846,6 +32069,14 @@ class OverlayService : LifecycleService() {
         // Build per-move timing, catch/CMP, multi-cycle turn-aligned segments & 3-column team threat rows
         val oppMoveTimingRows = oppChargedMoveNames.map { moveName ->
             val mStats = OverlayService.resolveChargedMoveStatsStatic(moveName, oppMeta.types.firstOrNull() ?: "normal")
+            val effectiveMoveType = OverlayService.resolveEffectiveChargedMoveTypeStatic(
+                oppMeta.baseSpecies,
+                moveName,
+                mStats.type,
+                activeOppMorpekoHangry
+            )
+            val isOppAuraWheel = OverlayService.isMorpekoSpeciesStatic(oppMeta.baseSpecies) &&
+                OverlayService.isAuraWheelMoveStatic(moveName)
             val mEnergy = mStats.energyCost.takeIf { it > 0 } ?: MOVE_ENERGY_COST[moveName] ?: 50
             val oppFasts = kotlin.math.ceil(mEnergy.toDouble() / oppFastEnergy.toDouble()).toInt().coerceAtLeast(1)
             val oppReadyTurn = oppFasts * oppFastTurns
@@ -31916,7 +32147,8 @@ class OverlayService : LifecycleService() {
                 isAttackerShadow = isOpponentShadow,
                 isDefenderShadow = isUserShadow,
                 attackerAtkStage = activeOppAtkStg,
-                defenderDefStage = activeUserDefStg
+                defenderDefStage = activeUserDefStg,
+                attackerMorpekoHangry = activeOppMorpekoHangry
             )
             val stdActiveDmgPct = calculateChargedMoveDamagePercent(
                 attacker = stdActiveOppMeta,
@@ -31925,9 +32157,10 @@ class OverlayService : LifecycleService() {
                 isAttackerShadow = isOpponentShadow,
                 isDefenderShadow = isUserShadow,
                 attackerAtkStage = activeOppAtkStg,
-                defenderDefStage = activeUserDefStg
+                defenderDefStage = activeUserDefStg,
+                attackerMorpekoHangry = activeOppMorpekoHangry
             )
-            val activeEff = getTypeEffectiveness(mStats.type, userMeta.types)
+            val activeEff = getTypeEffectiveness(effectiveMoveType, userMeta.types)
 
             // All 3 team Pokémon damage percentages in fixed team slot order [0, 1, 2]
             val teamSlots = listOf(p1, p2, p3)
@@ -31950,7 +32183,8 @@ class OverlayService : LifecycleService() {
                     isAttackerShadow = isOpponentShadow,
                     isDefenderShadow = tName.contains("Shadow", ignoreCase = true),
                     attackerAtkStage = activeOppAtkStg,
-                    defenderDefStage = tDefStage
+                    defenderDefStage = tDefStage,
+                    attackerMorpekoHangry = activeOppMorpekoHangry
                 )
                 val stdTDmgPct = calculateChargedMoveDamagePercent(
                     attacker = stdActiveOppMeta,
@@ -31959,9 +32193,10 @@ class OverlayService : LifecycleService() {
                     isAttackerShadow = isOpponentShadow,
                     isDefenderShadow = tName.contains("Shadow", ignoreCase = true),
                     attackerAtkStage = activeOppAtkStg,
-                    defenderDefStage = tDefStage
+                    defenderDefStage = tDefStage,
+                    attackerMorpekoHangry = activeOppMorpekoHangry
                 )
-                val tEff = getTypeEffectiveness(mStats.type, tMeta.types)
+                val tEff = getTypeEffectiveness(effectiveMoveType, tMeta.types)
                 val tier = when {
                     tDmgPct <= 35 -> "resist"
                     tDmgPct >= 65 || tEff >= 1.5 -> "weak"
@@ -31987,6 +32222,9 @@ class OverlayService : LifecycleService() {
             mapOf(
                 "name" to moveName,
                 "shortName" to abbrMove5(moveName),
+                "moveType" to effectiveMoveType,
+                "isAuraWheel" to isOppAuraWheel,
+                "auraWheelMode" to if (isOppAuraWheel) (if (activeOppMorpekoHangry) "hangry" else "full_belly") else null,
                 "energy" to mEnergy,
                 "oppFasts" to oppFasts,
                 "oppReadyTurn" to oppReadyTurn,
@@ -32013,6 +32251,14 @@ class OverlayService : LifecycleService() {
 
         val myMoveTimingRows = myChargedMoveNames.map { mName ->
             val mStats = OverlayService.resolveChargedMoveStatsStatic(mName, userMeta.types.firstOrNull() ?: "normal")
+            val effectiveUserMoveType = OverlayService.resolveEffectiveChargedMoveTypeStatic(
+                userMeta.baseSpecies,
+                mName,
+                mStats.type,
+                activeUserMorpekoHangry
+            )
+            val isUserAuraWheel = OverlayService.isMorpekoSpeciesStatic(userMeta.baseSpecies) &&
+                OverlayService.isAuraWheelMoveStatic(mName)
             val mEnergy = mStats.energyCost.takeIf { it > 0 } ?: MOVE_ENERGY_COST[mName] ?: 50
             val myTapsNeeded = kotlin.math.ceil(mEnergy.toDouble() / userFastEnergy.toDouble()).toInt().coerceAtLeast(1)
             val myReadyTurn = myTapsNeeded * userFastTurns
@@ -32025,7 +32271,8 @@ class OverlayService : LifecycleService() {
                 isDefenderShadow = isOpponentShadow,
                 attackerAtkStage = activeUserAtkStg,
                 defenderDefStage = activeOppDefStg,
-                plusMoveLevel = activeUserPlusLvl
+                plusMoveLevel = activeUserPlusLvl,
+                attackerMorpekoHangry = activeUserMorpekoHangry
             )
             val stdMyDmgPct = calculateChargedMoveDamagePercent(
                 attacker = userMeta,
@@ -32035,9 +32282,10 @@ class OverlayService : LifecycleService() {
                 isDefenderShadow = isOpponentShadow,
                 attackerAtkStage = activeUserAtkStg,
                 defenderDefStage = activeOppDefStg,
-                plusMoveLevel = activeUserPlusLvl
+                plusMoveLevel = activeUserPlusLvl,
+                attackerMorpekoHangry = activeUserMorpekoHangry
             )
-            val eff = getTypeEffectiveness(mStats.type, oppMeta.types)
+            val eff = getTypeEffectiveness(effectiveUserMoveType, oppMeta.types)
 
             // Multi-cycle calculation using true PvPoke residual energy up to maxHorizonTurns
             val cycles = mutableListOf<Map<String, Any>>()
@@ -32134,7 +32382,8 @@ class OverlayService : LifecycleService() {
                         isDefenderShadow = isSlotShadow,
                         attackerAtkStage = activeUserAtkStg,
                         defenderDefStage = oDefStage,
-                        plusMoveLevel = activeUserPlusLvl
+                        plusMoveLevel = activeUserPlusLvl,
+                        attackerMorpekoHangry = activeUserMorpekoHangry
                     )
                     val stdODmgPct = calculateChargedMoveDamagePercent(
                         attacker = userMeta,
@@ -32144,9 +32393,10 @@ class OverlayService : LifecycleService() {
                         isDefenderShadow = isSlotShadow,
                         attackerAtkStage = activeUserAtkStg,
                         defenderDefStage = oDefStage,
-                        plusMoveLevel = activeUserPlusLvl
+                        plusMoveLevel = activeUserPlusLvl,
+                        attackerMorpekoHangry = activeUserMorpekoHangry
                     )
-                    val oEff = getTypeEffectiveness(mStats.type, oppMetaSlot.types)
+                    val oEff = getTypeEffectiveness(effectiveUserMoveType, oppMetaSlot.types)
                     val tier = when {
                         oDmgPct >= 65 || oEff >= 1.5 -> "high"
                         oDmgPct <= 35 || oEff <= 0.65 -> "low"
@@ -32177,6 +32427,9 @@ class OverlayService : LifecycleService() {
             mapOf(
                 "name" to mName,
                 "shortName" to abbrMove5(mName),
+                "moveType" to effectiveUserMoveType,
+                "isAuraWheel" to isUserAuraWheel,
+                "auraWheelMode" to if (isUserAuraWheel) (if (activeUserMorpekoHangry) "hangry" else "full_belly") else null,
                 "energy" to mEnergy,
                 "myTapsNeeded" to myTapsNeeded,
                 "myReadyTurn" to myReadyTurn,
@@ -32270,7 +32523,8 @@ class OverlayService : LifecycleService() {
                 isAttackerShadow = isOpponentShadow,
                 isDefenderShadow = isUserShadow,
                 attackerAtkStage = activeOppAtkStg,
-                defenderDefStage = activeUserDefStg
+                defenderDefStage = activeUserDefStg,
+                attackerMorpekoHangry = activeOppMorpekoHangry
             )
         } else 0
         val oppMove4DmgPct = if (activeOppConfirmedSet.size < 2 && activeOppFourthMove.isNotBlank()) {
@@ -32281,7 +32535,8 @@ class OverlayService : LifecycleService() {
                 isAttackerShadow = isOpponentShadow,
                 isDefenderShadow = isUserShadow,
                 attackerAtkStage = activeOppAtkStg,
-                defenderDefStage = activeUserDefStg
+                defenderDefStage = activeUserDefStg,
+                attackerMorpekoHangry = activeOppMorpekoHangry
             )
         } else 0
 
@@ -32501,7 +32756,8 @@ class OverlayService : LifecycleService() {
                 isDefenderShadow = isOpponentShadow,
                 attackerAtkStage = activeUserAtkStg,
                 defenderDefStage = activeOppDefStg,
-                plusMoveLevel = activeUserPlusLvl
+                plusMoveLevel = activeUserPlusLvl,
+                attackerMorpekoHangry = activeUserMorpekoHangry
             )
             myBestMoveCandidates.add(Triple(activeUserPlusMove, uMove3Cost, myMove3Pct))
         }
@@ -32870,6 +33126,8 @@ class OverlayService : LifecycleService() {
             val uHp = activeUserHp.coerceIn(1, 100)
             val rawRows = candMoves.map { mName ->
                 val mStats = OverlayService.resolveChargedMoveStatsStatic(mName, oppMeta.types.firstOrNull() ?: "normal")
+                val mEffType = OverlayService.resolveEffectiveChargedMoveTypeStatic(oppMeta.baseSpecies, mName, mStats.type, activeOppMorpekoHangry)
+                val mIsAuw = OverlayService.isMorpekoSpeciesStatic(oppMeta.baseSpecies) && OverlayService.isAuraWheelMoveStatic(mName)
                 val cost = (mStats.energyCost.takeIf { it > 0 } ?: MOVE_ENERGY_COST[mName] ?: 50).coerceIn(35, 100)
                 val dmg = calculateChargedMoveDamagePercent(
                     attacker = oppMeta,
@@ -32878,7 +33136,8 @@ class OverlayService : LifecycleService() {
                     isAttackerShadow = isOpponentShadow,
                     isDefenderShadow = isUserShadow,
                     attackerAtkStage = activeOppAtkStg,
-                    defenderDefStage = activeUserDefStg
+                    defenderDefStage = activeUserDefStg,
+                    attackerMorpekoHangry = activeOppMorpekoHangry
                 )
                 val remHp = (uHp - dmg).coerceAtLeast(0)
                 val isKo = dmg >= uHp
@@ -32907,7 +33166,10 @@ class OverlayService : LifecycleService() {
                     fastsToNextMoveIfTanked = myFastsNeededForNextMove,
                     fastsShortIfTanked = fastsShort,
                     userTargetMoveShort = myBestMoveShort,
-                    usagePct = pctUsage
+                    usagePct = pctUsage,
+                    moveType = mEffType,
+                    isAuraWheel = mIsAuw,
+                    auraWheelMode = if (mIsAuw) (if (activeOppMorpekoHangry) "hangry" else "full_belly") else null
                 )
             }
             val minCost = rawRows.minOfOrNull { it.energyCost } ?: 35
@@ -32996,7 +33258,10 @@ class OverlayService : LifecycleService() {
                         "fastsToNextMoveIfTanked" to m.fastsToNextMoveIfTanked,
                         "fastsShortIfTanked" to m.fastsShortIfTanked,
                         "userTargetMoveShort" to m.userTargetMoveShort,
-                        "usagePct" to m.usagePct
+                        "usagePct" to m.usagePct,
+                        "moveType" to m.moveType,
+                        "isAuraWheel" to m.isAuraWheel,
+                        "auraWheelMode" to m.auraWheelMode
                     )
                 },
                 "unfundedMoves" to unfunded.map { m ->
@@ -33008,7 +33273,10 @@ class OverlayService : LifecycleService() {
                         "remHpPct" to m.remHpPct,
                         "isKo" to m.isKo,
                         "isFunded" to false,
-                        "usagePct" to m.usagePct
+                        "usagePct" to m.usagePct,
+                        "moveType" to m.moveType,
+                        "isAuraWheel" to m.isAuraWheel,
+                        "auraWheelMode" to m.auraWheelMode
                     )
                 }
             )
@@ -33149,6 +33417,10 @@ class OverlayService : LifecycleService() {
             "oppSlotAtkStage" to oppSlotAtkStage.toList(),
             "oppSlotDefStage" to oppSlotDefStage.toList(),
             "oppSlotDisguiseBusted" to oppSlotDisguiseBusted.toList(),
+            "activeUserMorpekoHangry" to activeUserMorpekoHangry,
+            "activeOppMorpekoHangry" to activeOppMorpekoHangry,
+            "playerSlotMorpekoHangry" to playerSlotMorpekoHangry.toList(),
+            "oppSlotMorpekoHangry" to oppSlotMorpekoHangry.toList(),
             "autoLoggedBanner" to if (!isBattleActive && lastLoggedBattleId.isNotBlank() && (nowMs - lastLoggedBattleTimeMs) <= 120000L) mapOf(
                 "battleId" to lastLoggedBattleId,
                 "result" to lastLoggedBattleResult,

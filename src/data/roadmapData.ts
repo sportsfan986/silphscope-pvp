@@ -23,9 +23,23 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v10.41',
+    codename: 'Dynamic Morpeko Aura Wheel Type Tracking',
+    badge: 'CURRENT',
+    date: 'Dec 2026',
+    summary: 'Tracks Morpeko’s Hunger Switch dynamically across Android live HUD, Shield Decision Card, 1v1/IV Lab evaluators, 3v3/mid-battle turn simulators, and Cloudflare DVR replay — flipping Aura Wheel between Full Belly Electric (⚡) and Hangry Dark (🌙) on every charged attack and resetting to Full Belly Mode on switch-out or faint.',
+    icon: '⚡',
+    accentColor: '#A855F7',
+    highlights: [
+      'Live Android HUD, Shield Card & DVR Frame State (OverlayService.kt, BattleDvrEngine.kt, overlay.html): Adds Layer 1 idempotent charged-move flipping + Layer 2 OCR banner sync, pre-throw Hangry damage snapshots, switch-out/faint resets, DVR frame persistence, and automatic ⚡ / 🌙 badges.',
+      '3v3 & Mid-Battle Turn Simulators (TempoTurnSimEngine.kt, tempoTurnSimEngine.ts, TeamAndMetaEngine.kt, battleQuality.ts): Tracks per-side Morpeko Hangry state with switch-out resets and evaluates 2-throw type-flip setups vs direct +1 Atk Aura Wheel in selectMoveZeroGc.',
+      '1v1, Meta & IV Lab Evaluators (PokemonDatabase.kt, pokemonDb.ts, IvMatrixEngine.kt, combatSimulator.ts, teamAndMetaEngine.ts): Replaces the static 60/40 blend with stateful Electric <-> Dark throw alternation while preserving Aura Wheel STAB.',
+      'Cloudflare DVR Replay & Parity Tests (watch-client.js, TempoGoldenParityTest.kt, run-tempo-parity-tests.mjs): Syncs /watch/:shareId replay and coach audit to frame/timeline Hangry state and adds full Kotlin/TS parity + Android state-machine tests.'
+    ]
+  },
+  {
     version: 'v10.40',
     codename: '7-Pillar CPU & 120 Hz Outer-Display Efficiency Overhaul',
-    badge: 'CURRENT',
     date: 'Dec 2026',
     summary: 'Cuts CPU, memory-bandwidth, ML Kit OCR, and 120 Hz WebView compositor overhead across folded 1080p outer displays and older Android devices via 1080p short-edge capture capping, a 3-slot lock-safe bitmap pool, pre-match lobby/standby pacing gates, zero-allocation HP scanning, trimmed OCR composites, Main-thread metadata caching, GPU-composited WebView animations, and zero-reflection 30 FPS DVR trace serialization.',
     icon: '⚡',

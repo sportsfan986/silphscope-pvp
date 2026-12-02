@@ -235,6 +235,13 @@ internal fun OverlayService.Companion.calculateFastRoughMatchupRatingStatic(
     val userFastEff = getTypeEffectivenessStatic(userFastType, oppMeta.types)
     val oppFastEff = getTypeEffectivenessStatic(oppFastType, myMeta.types)
 
+    val myIsMorpeko = isMorpekoSpeciesStatic(myMeta.baseSpecies)
+    val oppIsMorpeko = isMorpekoSpeciesStatic(oppMeta.baseSpecies)
+    val userAwElecPct = if (myIsMorpeko) calculateChargedMoveDamagePctStatic(myMeta, oppMeta, "Aura Wheel", myShadow, oppShadow, isMorpekoHangry = false) else 0
+    val userAwDarkPct = if (myIsMorpeko) calculateChargedMoveDamagePctStatic(myMeta, oppMeta, "Aura Wheel", myShadow, oppShadow, isMorpekoHangry = true) else 0
+    val oppAwElecPct = if (oppIsMorpeko) calculateChargedMoveDamagePctStatic(oppMeta, myMeta, "Aura Wheel", oppShadow, myShadow, isMorpekoHangry = false) else 0
+    val oppAwDarkPct = if (oppIsMorpeko) calculateChargedMoveDamagePctStatic(oppMeta, myMeta, "Aura Wheel", oppShadow, myShadow, isMorpekoHangry = true) else 0
+
     val userSim = simulateTurnByTurnChargedCycleStatic(
         c1Name = uC1,
         c1Pct = userC1Pct,
@@ -247,7 +254,10 @@ internal fun OverlayService.Companion.calculateFastRoughMatchupRatingStatic(
         attackerTypes = myMeta.types,
         c3Name = userPlusMove,
         c3Pct = userC3Pct,
-        c3Stats = userC3Stats
+        c3Stats = userC3Stats,
+        isMorpeko = myIsMorpeko,
+        auraWheelElectricPct = userAwElecPct,
+        auraWheelDarkPct = userAwDarkPct
     )
     val oppSim = simulateTurnByTurnChargedCycleStatic(
         c1Name = oppMeta.chargedMove1,
@@ -261,7 +271,10 @@ internal fun OverlayService.Companion.calculateFastRoughMatchupRatingStatic(
         attackerTypes = oppMeta.types,
         c3Name = oppPlusMove,
         c3Pct = oppC3Pct,
-        c3Stats = oppC3Stats
+        c3Stats = oppC3Stats,
+        isMorpeko = oppIsMorpeko,
+        auraWheelElectricPct = oppAwElecPct,
+        auraWheelDarkPct = oppAwDarkPct
     )
     val userRawPressure = userSim.effectivePressure * userSim.effectiveFreqMult
     val oppRawPressure = oppSim.effectivePressure * oppSim.effectiveFreqMult
@@ -3473,6 +3486,8 @@ internal fun OverlayService.Companion.computeWinProbabilityTimelineStatic(
     var oSh = 2
     var uSwSec = 0
     var oSwSec = 0
+    var uMorpekoHangry = false
+    var oMorpekoHangry = false
     var revealedOppCount = 1
 
     val curve: MutableList<WinProbPoint> = mutableListOf(
@@ -3513,7 +3528,9 @@ internal fun OverlayService.Companion.computeWinProbabilityTimelineStatic(
         uAtkStg = uAtkStg.toList(),
         uDefStg = uDefStg.toList(),
         oAtkStg = oAtkStg.toList(),
-        oDefStg = oDefStg.toList()
+        oDefStg = oDefStg.toList(),
+        uMorpekoHangry = uMorpekoHangry,
+        oMorpekoHangry = oMorpekoHangry
     )
 
     fun isSlotProvenAliveAfter(curIdx: Int, slotIdx: Int, isUser: Boolean): Boolean {
@@ -3688,22 +3705,30 @@ internal fun OverlayService.Companion.computeWinProbabilityTimelineStatic(
                     uE[fIdx] = 0
                     uAtkStg[fIdx] = 0
                     uDefStg[fIdx] = 0
+                    if (fIdx == uIdx) uMorpekoHangry = false
                     if (!isSlotProvenAliveAfter(idx, fIdx, isUser = true)) faintedUserSlots[fIdx] = true
                     val inIdx = findIdx(myRoster, ev.pokemonIn)
-                    uIdx = if (inIdx >= 0) inIdx else (uHp.indexOfFirst { it > 0 }.takeIf { it >= 0 } ?: uIdx)
+                    val nextUIdx = if (inIdx >= 0) inIdx else (uHp.indexOfFirst { it > 0 }.takeIf { it >= 0 } ?: uIdx)
+                    if (nextUIdx != uIdx) uMorpekoHangry = false
+                    uIdx = nextUIdx
                 } else {
                     val fIdx = findIdx(oppRoster, ev.pokemonFainted ?: ev.pokemonOut).takeIf { it >= 0 } ?: oIdx
                     oHp[fIdx] = 0
                     oE[fIdx] = 0
                     oAtkStg[fIdx] = 0
                     oDefStg[fIdx] = 0
+                    if (fIdx == oIdx) oMorpekoHangry = false
                     if (!isSlotProvenAliveAfter(idx, fIdx, isUser = false)) faintedOppSlots[fIdx] = true
                     val inIdx = findIdx(oppRoster, ev.pokemonIn)
                     if (inIdx >= 0) {
+                        if (inIdx != oIdx) oMorpekoHangry = false
                         oIdx = inIdx
                         revealedOppCount = max(revealedOppCount, inIdx + 1)
                     } else {
-                        oHp.indexOfFirst { it > 0 }.takeIf { it >= 0 }?.let { oIdx = it }
+                        oHp.indexOfFirst { it > 0 }.takeIf { it >= 0 }?.let {
+                            if (it != oIdx) oMorpekoHangry = false
+                            oIdx = it
+                        }
                     }
                 }
             }
@@ -3712,12 +3737,14 @@ internal fun OverlayService.Companion.computeWinProbabilityTimelineStatic(
                 if (item.actorLower == "user") {
                     uAtkStg[uIdx] = 0
                     uDefStg[uIdx] = 0
+                    uMorpekoHangry = false
                     if (inIdx >= 0) uIdx = inIdx
                     if ((ev.playerSwapRemainingSec ?: 0) <= 0) uSwSec = 45
                 } else {
                     if (ev.lastOppSwitchWasFaint != true) lastVoluntaryOppSwapT = item.t
                     oAtkStg[oIdx] = 0
                     oDefStg[oIdx] = 0
+                    oMorpekoHangry = false
                     if (inIdx >= 0) {
                         oIdx = inIdx
                         revealedOppCount = max(revealedOppCount, inIdx + 1)
@@ -3732,6 +3759,13 @@ internal fun OverlayService.Companion.computeWinProbabilityTimelineStatic(
                         applyMoveBuffStagesForCoachKt(mvStageName, ev.shielded == true, uAtkStg, uDefStg, uIdx, oAtkStg, oDefStg, oIdx)
                     } else {
                         applyMoveBuffStagesForCoachKt(mvStageName, ev.shielded == true, oAtkStg, oDefStg, oIdx, uAtkStg, uDefStg, uIdx)
+                    }
+                }
+                if (!item.isSyntheticKo) {
+                    if (item.actorLower == "user" && isMorpekoSpeciesStatic(myRoster.getOrNull(uIdx))) {
+                        uMorpekoHangry = !uMorpekoHangry
+                    } else if (item.actorLower == "opp" && isMorpekoSpeciesStatic(oppRoster.getOrNull(oIdx))) {
+                        oMorpekoHangry = !oMorpekoHangry
                     }
                 }
                 ev.userEnergy?.let { uE[uIdx] = it.coerceIn(0, 100) }
@@ -5293,7 +5327,9 @@ private fun OverlayService.Companion.normalizeCompactStateForWhatIfKt(raw: MidBa
         oAtkStg = List(3) { i -> raw.oAtkStg.getOrElse(i) { 0 }.coerceIn(-4, 4) },
         oDefStg = List(3) { i -> raw.oDefStg.getOrElse(i) { 0 }.coerceIn(-4, 4) },
         uCd = raw.uCd.coerceIn(0, 5),
-        oCd = raw.oCd.coerceIn(0, 5)
+        oCd = raw.oCd.coerceIn(0, 5),
+        uMorpekoHangry = raw.uMorpekoHangry,
+        oMorpekoHangry = raw.oMorpekoHangry
     )
 }
 
@@ -5409,7 +5445,9 @@ private fun OverlayService.Companion.rolloutSingleScenarioOneTurnKt(
         oAtkStg = oAtkStg.toList(),
         oDefStg = oDefStg.toList(),
         uCd = uCd,
-        oCd = oCd
+        oCd = oCd,
+        uMorpekoHangry = st.uMorpekoHangry,
+        oMorpekoHangry = st.oMorpekoHangry
     )
 
     if (uHpF[uIdx] <= 0.0) uIdx = pickReplU(uIdx, oppRoster[oIdx])

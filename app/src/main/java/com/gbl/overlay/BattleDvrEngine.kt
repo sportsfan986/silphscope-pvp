@@ -237,6 +237,8 @@ internal fun appendBattleDeepTraceFrameJson(sb: StringBuilder, f: BattleDeepTrac
     sb.append(",\"userSlotDefStage\":"); appendJsonIntList(sb, f.userSlotDefStage)
     sb.append(",\"oppSlotAtkStage\":"); appendJsonIntList(sb, f.oppSlotAtkStage)
     sb.append(",\"oppSlotDefStage\":"); appendJsonIntList(sb, f.oppSlotDefStage)
+    sb.append(",\"userSlotMorpekoHangry\":"); appendJsonBooleanList(sb, f.userSlotMorpekoHangry)
+    sb.append(",\"oppSlotMorpekoHangry\":"); appendJsonBooleanList(sb, f.oppSlotMorpekoHangry)
     sb.append(",\"oppSlotConfirmedChargedMoves\":[")
     for (i in f.oppSlotConfirmedChargedMoves.indices) {
         if (i > 0) sb.append(',')
@@ -442,6 +444,8 @@ internal fun OverlayService.buildDvrTraceSnapshot(nowMs: Long): BattleDeepTraceF
         userSlotDefStage = playerSlotDefStage.toList(),
         oppSlotAtkStage = oppSlotAtkStage.toList(),
         oppSlotDefStage = oppSlotDefStage.toList(),
+        userSlotMorpekoHangry = playerSlotMorpekoHangry.toList(),
+        oppSlotMorpekoHangry = oppSlotMorpekoHangry.toList(),
         oppSlotConfirmedChargedMoves = (0..2).map { idx ->
             confirmedOppChargedMoves.getOrNull(idx)?.toList() ?: emptyList()
         },
@@ -1145,6 +1149,8 @@ internal fun OverlayService.applyDeepTraceFrameForReplay(
         oppSlotDefStage[i] = frame.oppSlotDefStage.getOrElse(i) {
             if (i == oIdx) frame.oppDefStage.coerceIn(-4, 4) else oppSlotDefStage[i]
         }
+        playerSlotMorpekoHangry[i] = frame.userSlotMorpekoHangry.getOrElse(i) { false }
+        oppSlotMorpekoHangry[i] = frame.oppSlotMorpekoHangry.getOrElse(i) { false }
         if (frame.oppSlotConfirmedChargedMoves.isNotEmpty()) {
             val slotMoves = frame.oppSlotConfirmedChargedMoves.getOrNull(i).orEmpty()
             confirmedOppChargedMoves.getOrNull(i)?.apply {

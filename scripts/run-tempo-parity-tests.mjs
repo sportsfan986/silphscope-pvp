@@ -1495,7 +1495,70 @@ try {
   assert.deepEqual(engine.orderDefaultChargedMoves("Dusclops", "Shadow Punch", "Return"), ["Return", "Shadow Punch"], "Return takes priority over legacy in slot 1");
   assert.deepEqual(engine.enforceReturnInSlot1("Foul Play", "Return"), ["Return", "Foul Play"], "Return must stay fixed in slot 1");
 
-  console.log("[PASS] All 32 TypeScript Tempo Golden Parity + Micro-Meta Radar + Phase 4 + Async Progress + C1/C2 Symmetry vectors passed!");
+  // 33. Morpeko Aura Wheel Dynamic Type Alternation (1v1, Cycle, Deep Sim & Switch-Out Reset)
+  assert.equal(engine.isMorpekoSpecies("Morpeko"), true, "Morpeko must match isMorpekoSpecies");
+  assert.equal(engine.isMorpekoSpecies("Morpeko (Full Belly)"), true, "Morpeko Full Belly must match isMorpekoSpecies");
+  assert.equal(engine.isAuraWheelMove("Aura Wheel"), true, "Aura Wheel must match isAuraWheelMove");
+  assert.equal(engine.resolveEffectiveChargedMoveType("Morpeko", "Aura Wheel", "electric", false), "electric", "Full Belly Aura Wheel must resolve to electric");
+  assert.equal(engine.resolveEffectiveChargedMoveType("Morpeko", "Aura Wheel", "electric", true), "dark", "Hangry Aura Wheel must resolve to dark");
+
+  const morpekoBase = engine.findPokemonByName("Morpeko", "GREAT LEAGUE");
+  const clodsireBase = engine.findPokemonByName("Clodsire", "GREAT LEAGUE");
+  const azumarillBase = engine.findPokemonByName("Azumarill", "GREAT LEAGUE");
+  assert.ok(morpekoBase && clodsireBase && azumarillBase, "Morpeko, Clodsire, and Azumarill must exist in pokemonDb");
+
+  const morpekoEff = engine.computeEffectiveStatsForLeague(morpekoBase, "GREAT LEAGUE", 1499, "0/15/15");
+  const clodsireEff = engine.computeEffectiveStatsForLeague(clodsireBase, "GREAT LEAGUE", 1499, "0/14/13");
+  const azumarillEff = engine.computeEffectiveStatsForLeague(azumarillBase, "GREAT LEAGUE", 1499, "0/15/15");
+  const awMove = engine.buildChargedMoveFromName("Aura Wheel", "electric", morpekoEff.chargedMoves || []);
+  const pfMove = engine.buildChargedMoveFromName("Psychic Fangs", "psychic", morpekoEff.chargedMoves || []);
+
+  const awElecClod = engine.calculateChargedDamage(morpekoEff, clodsireEff, awMove, false, false, 4, false).percentage;
+  const awDarkClod = engine.calculateChargedDamage(morpekoEff, clodsireEff, awMove, false, false, 4, true).percentage;
+  assert.ok(awDarkClod > awElecClod + 15, `Hangry Dark AW (${awDarkClod}%) must deal strictly more than Electric AW (${awElecClod}%) vs Clodsire`);
+
+  const awElecAzu = engine.calculateChargedDamage(morpekoEff, azumarillEff, awMove, false, false, 4, false).percentage;
+  const awDarkAzu = engine.calculateChargedDamage(morpekoEff, azumarillEff, awMove, false, false, 4, true).percentage;
+  assert.ok(awElecAzu > awDarkAzu + 15, `Full Belly Electric AW (${awElecAzu}%) must deal strictly more than Hangry Dark AW (${awDarkAzu}%) vs Azumarill`);
+
+  for (const s of [0, 1, 2]) {
+    const pfClodPct = engine.calculateChargedDamage(morpekoEff, clodsireEff, pfMove).percentage;
+    const cycClodStateful = engine.simulateTurnByTurnChargedCycle(pfMove, pfClodPct, awMove, awElecClod, 4.0, s, morpekoEff.types, null, 0, true, awElecClod, awDarkClod);
+    const cycClodStaticElec = engine.simulateTurnByTurnChargedCycle(pfMove, pfClodPct, awMove, awElecClod, 4.0, s, morpekoEff.types, null, 0, false, 0, 0);
+    if (s < 2) {
+      assert.ok(cycClodStateful.effectivePressure > cycClodStaticElec.effectivePressure, `Morpeko vs Clodsire (${s}S) stateful alternation (${cycClodStateful.effectivePressure}) must exceed static Electric AW (${cycClodStaticElec.effectivePressure})`);
+    } else {
+      assert.ok(cycClodStateful.effectivePressure >= cycClodStaticElec.effectivePressure, `Morpeko vs Clodsire (2S) stateful alternation (${cycClodStateful.effectivePressure}) must be >= static Electric AW (${cycClodStaticElec.effectivePressure})`);
+    }
+    const brClod = engine.evaluateDiscreteShieldBattleRating({ id: "mrp", name: "Morpeko", cp: 1499, ivs: "0/15/15", fastMove: "Thunder Shock", chargedMove1: "Psychic Fangs", chargedMove2: "Aura Wheel" }, "Clodsire", s, s, "GREAT LEAGUE");
+    const brAzu = engine.evaluateDiscreteShieldBattleRating({ id: "mrp", name: "Morpeko", cp: 1499, ivs: "0/15/15", fastMove: "Thunder Shock", chargedMove1: "Psychic Fangs", chargedMove2: "Aura Wheel" }, "Azumarill", s, s, "GREAT LEAGUE");
+    assert.ok(brClod >= 1 && brClod <= 1000 && brAzu >= 1 && brAzu <= 1000, `Morpeko 1v1 ratings (${brClod}, ${brAzu}) must stay in valid 1..1000 range`);
+  }
+
+  const morpekoPacked = engine.packCombatantForLeague({ id: "m1", name: "Morpeko", cp: 1499, fastMove: "Thunder Shock", chargedMove1: "Psychic Fangs", chargedMove2: "Aura Wheel", ivs: "0/15/15" }, "GREAT LEAGUE");
+  const clodsirePacked = engine.packCombatantForLeague({ id: "c1", name: "Clodsire", cp: 1499, fastMove: "Poison Sting", chargedMove1: "Earthquake", chargedMove2: "Stone Edge", ivs: "0/14/13" }, "GREAT LEAGUE");
+  const azumarillPacked = engine.packCombatantForLeague({ id: "a1", name: "Azumarill", cp: 1499, fastMove: "Bubble", chargedMove1: "Ice Beam", chargedMove2: "Play Rough", ivs: "0/15/15" }, "GREAT LEAGUE");
+  const stunfiskPacked = engine.packCombatantForLeague({ id: "g1", name: "Stunfisk (Galarian)", cp: 1498, fastMove: "Mud Shot", chargedMove1: "Rock Slide", chargedMove2: "Earthquake", ivs: "0/12/15" }, "GREAT LEAGUE");
+
+  const vsClodSetup = engine.selectMoveZeroGc(morpekoPacked, clodsirePacked, 80, morpekoPacked.maxHp, 0, 0, clodsirePacked.maxHp, 0, engine.DEFAULT_COACH_OPPONENT_PRIORS, false, 0);
+  assert.equal(vsClodSetup.moveIdx, 0, `Full Belly Morpeko @80E vs 0S Clodsire must choose Psychic Fangs (0) to flip AW to Dark, got ${vsClodSetup.moveIdx}`);
+
+  const vsAzuDirect = engine.selectMoveZeroGc(morpekoPacked, azumarillPacked, 50, morpekoPacked.maxHp, 0, 0, azumarillPacked.maxHp, 0, engine.DEFAULT_COACH_OPPONENT_PRIORS, false, 0);
+  assert.equal(vsAzuDirect.moveIdx, 1, `Full Belly Morpeko @50E vs 0S Azumarill must throw Electric Aura Wheel +1 Atk (1), got ${vsAzuDirect.moveIdx}`);
+
+  const mrpTeam = [morpekoPacked, azumarillPacked, stunfiskPacked];
+  const oppTeamClod = [clodsirePacked, azumarillPacked, stunfiskPacked];
+  const baseMidState = {
+    uIdx: 0, oIdx: 0, uHp: [100, 0, 0], oHp: [60, 0, 0],
+    uE: [50, 0, 0], oE: [40, 0, 0], uSh: 0, oSh: 0,
+    uSwSec: 60, oSwSec: 60, uAtkStg: [0, 0, 0], uDefStg: [0, 0, 0], oAtkStg: [0, 0, 0], oDefStg: [0, 0, 0],
+    uMorpekoHangry: false, oMorpekoHangry: false
+  };
+  const roFull = engine.rollout3v3FromStateZeroGc(mrpTeam, oppTeamClod, baseMidState, "empirical_skilled");
+  const roHang = engine.rollout3v3FromStateZeroGc(mrpTeam, oppTeamClod, { ...baseMidState, uMorpekoHangry: true }, "empirical_skilled");
+  assert.ok(roHang.terminalWinProb > roFull.terminalWinProb, `Hangry start (${roHang.terminalWinProb}) vs 60% Clodsire must beat Full Belly (${roFull.terminalWinProb})`);
+
+  console.log(`[PASS] All 33 TypeScript Tempo Golden Parity + Morpeko Aura Wheel (Elec ${awElecClod}%->Dark ${awDarkClod}% vs Clod; Elec ${awElecAzu}%->Dark ${awDarkAzu}% vs Azu) vectors passed!`);
 } finally {
   if (fs.existsSync(outBundle)) fs.unlinkSync(outBundle);
   if (fs.existsSync(outBqBundle)) fs.unlinkSync(outBqBundle);

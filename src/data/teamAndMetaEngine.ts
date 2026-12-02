@@ -1,4 +1,4 @@
-import { type BuiltPokemonEntry, type FastMove, type TeamMember, type LeagueType, type OpponentObservedMovesInput, type TeamArchetype, type TempoSlotKind, type LeadPlaybookEntry, getPinnedShow6LimitedMetas, getEnabledShow6Leagues, getLimitedMetaSheetAliases, getLeagueCpCap, isMegaOrPrimalSpecies, hasMultipleMegas, isMegaAllowedInLeague, isBattleFrontierLeague, normalizeLeagueName, formatLeagueDisplayLabel, stripMegaOrPrimalToBaseName, canonicalizeMegaPrimalDisplayName, resolveZygardeFormForLeague, resolveEffectiveMemberForLeague, resolveLeagueTempoConfig, synthesizeFallbackMegaRankings, type TeamPreset, type MetaPoolBrSnapshot, getTypeMultiplier, POKEMON_DATABASE, findPokemonByName, calculateChargedDamage, computeEffectiveStatsForLeague, LIVE_RANKINGS_MAP, DYNAMIC_SHADOW_ELIGIBLE_KEYS, isSpeciesShadowEligibleWeb, isDominatedSameTypeChargedPair, isPoolDominatedOrIllegalAltChargedMove, simulateTurnByTurnChargedCycle, buildChargedMoveFromName, buildChargedMovePairs, orderDefaultChargedMoves, resolveFastMove, abbrMove5, extractBaseSpeciesKey, getRecommendedMovesForPokemon, getLeagueTop3Template, resolveMegaPlusMove, registerPokemonDbEngineHooks } from "./pokemonDb";
+import { type BuiltPokemonEntry, type FastMove, type TeamMember, type LeagueType, type OpponentObservedMovesInput, type TeamArchetype, type TempoSlotKind, type LeadPlaybookEntry, getPinnedShow6LimitedMetas, getEnabledShow6Leagues, getLimitedMetaSheetAliases, getLeagueCpCap, isMegaOrPrimalSpecies, hasMultipleMegas, isMegaAllowedInLeague, isBattleFrontierLeague, normalizeLeagueName, formatLeagueDisplayLabel, stripMegaOrPrimalToBaseName, canonicalizeMegaPrimalDisplayName, resolveZygardeFormForLeague, resolveEffectiveMemberForLeague, resolveLeagueTempoConfig, synthesizeFallbackMegaRankings, type TeamPreset, type MetaPoolBrSnapshot, getTypeMultiplier, POKEMON_DATABASE, findPokemonByName, calculateChargedDamage, computeEffectiveStatsForLeague, LIVE_RANKINGS_MAP, DYNAMIC_SHADOW_ELIGIBLE_KEYS, isSpeciesShadowEligibleWeb, isDominatedSameTypeChargedPair, isPoolDominatedOrIllegalAltChargedMove, simulateTurnByTurnChargedCycle, buildChargedMoveFromName, buildChargedMovePairs, orderDefaultChargedMoves, resolveFastMove, abbrMove5, extractBaseSpeciesKey, getRecommendedMovesForPokemon, getLeagueTop3Template, resolveMegaPlusMove, registerPokemonDbEngineHooks, isMorpekoSpecies } from "./pokemonDb";
 import { type MatchupTierThresholds, getStoredMatchupTierThresholds, ALL_18_TYPES, resolveCombatPokemonForEngine, buildCombatantCacheKey, getAvailableMovePoolForPokemon, evaluateDiscreteShieldBattleRating, type PositionWeightedMatchupRatings, evaluatePositionWeightedBr, registerCombatSimulatorMetaHooks } from "./combatSimulator";
 import { getActiveCoachModel } from "./coachModelDefaults";
 import { type MetaTargetWeight, synthesizeStage1Shortlists, synthesizeStage1ShortlistsGen } from "./tempoSynthesisEngine";
@@ -4455,6 +4455,15 @@ export function evaluateFastRoughShieldBattleRating(
   const oFastEnergy = oppResolved.fastMove.energyGain || oFastTurns * 3.5;
   const oFastEpt = oFastEnergy / oFastTurns;
 
+  const uIsMorpeko = isMorpekoSpecies(myStats.baseSpecies || myStats.speciesId || myStats.name);
+  const oIsMorpeko = isMorpekoSpecies(oppStats.baseSpecies || oppStats.speciesId || oppStats.name);
+  const uAwMove = uIsMorpeko ? buildChargedMoveFromName("Aura Wheel", "electric", myStats.chargedMoves) : null;
+  const uAwElecPct = uAwMove ? calculateChargedDamage(myStats, oppStats, uAwMove, userResolved.isShadow, oppResolved.isShadow, 4, false).percentage : 0;
+  const uAwDarkPct = uAwMove ? calculateChargedDamage(myStats, oppStats, uAwMove, userResolved.isShadow, oppResolved.isShadow, 4, true).percentage : 0;
+  const oAwMove = oIsMorpeko ? buildChargedMoveFromName("Aura Wheel", "electric", oppStats.chargedMoves) : null;
+  const oAwElecPct = oAwMove ? calculateChargedDamage(oppStats, myStats, oAwMove, oppResolved.isShadow, userResolved.isShadow, 4, false).percentage : 0;
+  const oAwDarkPct = oAwMove ? calculateChargedDamage(oppStats, myStats, oAwMove, oppResolved.isShadow, userResolved.isShadow, 4, true).percentage : 0;
+
   const uSim = simulateTurnByTurnChargedCycle(
     uC1Move,
     uC1,
@@ -4464,7 +4473,10 @@ export function evaluateFastRoughShieldBattleRating(
     sOpp,
     myStats.types,
     uC3Move,
-    uC3
+    uC3,
+    uIsMorpeko,
+    uAwElecPct,
+    uAwDarkPct
   );
   const oSim = simulateTurnByTurnChargedCycle(
     oC1Move,
@@ -4475,7 +4487,10 @@ export function evaluateFastRoughShieldBattleRating(
     sUser,
     oppStats.types,
     oC3Move,
-    oC3
+    oC3,
+    oIsMorpeko,
+    oAwElecPct,
+    oAwDarkPct
   );
 
   const uImpact = uSim.effectivePressure * uSim.effectiveFreqMult;

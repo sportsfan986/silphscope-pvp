@@ -1839,6 +1839,29 @@ internal fun OverlayService.Companion.isMimikyuSpeciesStatic(name: String?): Boo
     return name.lowercase().contains("mimikyu")
 }
 
+internal fun OverlayService.Companion.isMorpekoSpeciesStatic(name: String?): Boolean {
+    if (name.isNullOrBlank()) return false
+    return FormResolver.extractBaseSpecies(name).equals("morpeko", ignoreCase = true) ||
+        name.lowercase().contains("morpeko")
+}
+
+internal fun OverlayService.Companion.isAuraWheelMoveStatic(moveName: String?): Boolean {
+    if (moveName.isNullOrBlank()) return false
+    return moveName.trim().equals("Aura Wheel", ignoreCase = true)
+}
+
+internal fun OverlayService.Companion.resolveEffectiveChargedMoveTypeStatic(
+    attackerSpecies: String?,
+    moveName: String?,
+    baseMoveType: String,
+    isAttackerMorpekoHangry: Boolean
+): String {
+    if (isMorpekoSpeciesStatic(attackerSpecies) && isAuraWheelMoveStatic(moveName)) {
+        return if (isAttackerMorpekoHangry) "dark" else "electric"
+    }
+    return baseMoveType
+}
+
 internal fun OverlayService.Companion.resolveMoveBuffEffectStatic(moveName: String): MoveBuffEffect {
     val clean = moveName.replace("*", "").trim().lowercase()
     if (clean.isEmpty()) return MoveBuffEffect()
@@ -1961,7 +1984,10 @@ internal fun OverlayService.Companion.simulateTurnByTurnChargedCycleStatic(
     attackerTypes: List<String>,
     c3Name: String? = null,
     c3Pct: Int = 0,
-    c3Stats: MoveStats? = null
+    c3Stats: MoveStats? = null,
+    isMorpeko: Boolean = false,
+    auraWheelElectricPct: Int = 0,
+    auraWheelDarkPct: Int = 0
 ): ChargedCycleSimResult {
     data class SimMoveCandidate(
         val name: String,
@@ -1973,6 +1999,13 @@ internal fun OverlayService.Companion.simulateTurnByTurnChargedCycleStatic(
         val effPace: Double,
         var debuffRepeatMult: Double = 1.0
     )
+
+    fun pctForThrow(m: SimMoveCandidate, isHangry: Boolean): Int {
+        if (isMorpeko && isAuraWheelMoveStatic(m.name) && auraWheelElectricPct > 0 && auraWheelDarkPct > 0) {
+            return if (isHangry) auraWheelDarkPct else auraWheelElectricPct
+        }
+        return m.pct
+    }
 
     fun buildCandidate(name: String, pct: Int, stats: MoveStats): SimMoveCandidate {
         val e = stats.energyCost.coerceIn(35, 80)
@@ -2040,19 +2073,22 @@ internal fun OverlayService.Companion.simulateTurnByTurnChargedCycleStatic(
     fun evalUnshieldedPayload(
         mA: SimMoveCandidate,
         mB: SimMoveCandidate? = null,
-        priorAtkStage: Double = 0.0
+        priorAtkStage: Double = 0.0,
+        startHangry: Boolean = false
     ): Triple<Double, Double, Double> {
         val firstMult = (1.0 + 0.16 * priorAtkStage).coerceIn(0.74, 1.45)
+        val aPct = pctForThrow(mA, startHangry).toDouble()
         if (mB == null) {
-            val base = (mA.pct.toDouble() * firstMult) * mA.effPace
+            val base = (aPct * firstMult) * mA.effPace
             val buffVal = max(0.0, mA.atkStage) * 8.0 + max(0.0, mA.defStage) * 7.5 -
                 max(0.0, -mA.defStage) * 4.5 - max(0.0, -mA.atkStage) * 4.0
             return Triple(base, buffVal, mA.energy.toDouble())
         }
         val totalE = (mA.energy + mB.energy).toDouble()
-        val d1 = mA.pct.toDouble() * firstMult
+        val d1 = aPct * firstMult
         val secondMult = (1.0 + 0.18 * (priorAtkStage + mA.atkStage)).coerceIn(0.72, 1.48)
-        val d2 = mB.pct.toDouble() * secondMult
+        val bPct = pctForThrow(mB, !startHangry).toDouble()
+        val d2 = bPct * secondMult
         val totalDmg = d1 + d2
         // Normalize 2-throw cumulative damage to a 50E cycle while rewarding low total energy (e.g. 35E+35E=70E vs 75E-80E nuke)
         val seqPace = (50.0 / totalE) * Math.pow(76.0 / totalE, 0.22).coerceIn(0.82, 1.18)
@@ -2075,7 +2111,7 @@ internal fun OverlayService.Companion.simulateTurnByTurnChargedCycleStatic(
             // 0 Shields: flexibly compare single throws AND all ordered 2-throw sequences (including 35E -> 35E back-to-back)
             for (i in moves.indices) {
                 val mA = moves[i]
-                val (singleBase, singleBuff, singleE) = evalUnshieldedPayload(mA, null, 0.0)
+                val (singleBase, singleBuff, singleE) = evalUnshieldedPayload(mA, null, 0.0, false)
                 sequenceEvals.add(
                     SequenceEval(
                         label = "1x:${mA.name}",
@@ -2086,7 +2122,7 @@ internal fun OverlayService.Companion.simulateTurnByTurnChargedCycleStatic(
                 for (j in moves.indices) {
                     val mB = moves[j]
                     if (mA.energy + mB.energy <= 95) {
-                        val (pairBase, pairBuff, pairE) = evalUnshieldedPayload(mA, mB, 0.0)
+                        val (pairBase, pairBuff, pairE) = evalUnshieldedPayload(mA, mB, 0.0, false)
                         sequenceEvals.add(
                             SequenceEval(
                                 label = "2x:${mA.name}->${mB.name}",
@@ -2102,12 +2138,13 @@ internal fun OverlayService.Companion.simulateTurnByTurnChargedCycleStatic(
             // 1 Shield: evaluate all ordered (mA [shielded] -> mB) AND rapid 3-throw (mA [shielded] -> mB -> mC) sequences
             for (i in moves.indices) {
                 val mA = moves[i]
-                val credibilityMult = if (mA.pct < 18 && mA.atkStage <= 0.0 && mA.defStage <= 0.0) 0.55 else 1.0
+                val mAPct0 = pctForThrow(mA, false)
+                val credibilityMult = if (mAPct0 < 18 && mA.atkStage <= 0.0 && mA.defStage <= 0.0) 0.55 else 1.0
                 val shieldThrowStatVal = mA.defStage * 9.5 + max(0.0, mA.atkStage) * 6.5 -
                     max(0.0, -mA.defStage) * 11.0 - max(0.0, -mA.atkStage) * 8.5
                 for (j in moves.indices) {
                     val mB = moves[j]
-                    val (followBase, followBuff, followE) = evalUnshieldedPayload(mB, null, mA.atkStage)
+                    val (followBase, followBuff, followE) = evalUnshieldedPayload(mB, null, mA.atkStage, true)
                     val energySavings = max(0.0, followE - mA.energy.toDouble())
                     val tempoBonus = (energySavings * 0.45 + (55.0 - mA.energy.toDouble()) * 0.22) * credibilityMult * mA.debuffRepeatMult
                     val totalPressure = (followBase * 1.24 * mB.debuffRepeatMult) + tempoBonus + shieldThrowStatVal + followBuff * 0.50
@@ -2122,7 +2159,7 @@ internal fun OverlayService.Companion.simulateTurnByTurnChargedCycleStatic(
                     for (k in moves.indices) {
                         val mC = moves[k]
                         if (mB.energy + mC.energy <= 80) {
-                            val (dblBase, dblBuff, dblE) = evalUnshieldedPayload(mB, mC, mA.atkStage)
+                            val (dblBase, dblBuff, dblE) = evalUnshieldedPayload(mB, mC, mA.atkStage, true)
                             val dblSavings = max(0.0, (mB.energy + mC.energy) * 0.55 - mA.energy.toDouble())
                             val dblTempo = (dblSavings * 0.45 + (55.0 - mA.energy.toDouble()) * 0.22) * credibilityMult * mA.debuffRepeatMult
                             sequenceEvals.add(
@@ -2152,11 +2189,11 @@ internal fun OverlayService.Companion.simulateTurnByTurnChargedCycleStatic(
                     for (k in moves.indices) {
                         val mC = moves[k]
                         val (followBase, _, followE) = if (mC.energy <= 38) {
-                            val (sBase, sBuff, sE) = evalUnshieldedPayload(mC, null, avgBurnAtk * 1.55)
-                            val (dBase, dBuff, dE) = evalUnshieldedPayload(mC, mC, avgBurnAtk * 1.55)
+                            val (sBase, sBuff, sE) = evalUnshieldedPayload(mC, null, avgBurnAtk * 1.55, false)
+                            val (dBase, dBuff, dE) = evalUnshieldedPayload(mC, mC, avgBurnAtk * 1.55, false)
                             if (dBase >= sBase) Triple(dBase, dBuff, dE) else Triple(sBase, sBuff, sE)
                         } else {
-                            evalUnshieldedPayload(mC, null, avgBurnAtk * 1.55)
+                            evalUnshieldedPayload(mC, null, avgBurnAtk * 1.55, false)
                         }
                         val energySavings = max(0.0, followE - burnEnergy)
                         val twoShieldTempoBonus = (energySavings * 0.60 + (55.0 - burnEnergy) * 0.34) * min(mA.debuffRepeatMult, mB.debuffRepeatMult)
@@ -3849,25 +3886,25 @@ internal fun OverlayService.Companion.calculateChargedMoveDamagePctStatic(
     moveName: String,
     isAttackerShadow: Boolean,
     isDefenderShadow: Boolean,
-    plusMoveLevel: Int = 4
+    plusMoveLevel: Int = 4,
+    isMorpekoHangry: Boolean = false
 ): Int {
     val moveStats = resolveChargedMoveStatsStatic(moveName, attacker.types.firstOrNull() ?: "normal")
-    val isMorpeko = attacker.baseSpecies.equals("morpeko", ignoreCase = true)
-    val isAuraWheel = isMorpeko && moveName.equals("Aura Wheel", ignoreCase = true)
+    val isMorpeko = isMorpekoSpeciesStatic(attacker.baseSpecies)
+    val isAuraWheel = isMorpeko && isAuraWheelMoveStatic(moveName)
     val isAegislash = attacker.baseSpecies.equals("aegislash", ignoreCase = true)
     val isDefenderAegislash = defender.baseSpecies.equals("aegislash", ignoreCase = true)
     val isAttackerCramorant = attacker.baseSpecies.equals("cramorant", ignoreCase = true)
     val isDefenderCramorant = defender.baseSpecies.equals("cramorant", ignoreCase = true)
 
-    val stab = if (isAuraWheel || attacker.types.any { it.equals(moveStats.type, ignoreCase = true) }) 1.2 else 1.0
-    val typeEff = if (isAuraWheel) {
-        // Hunger Switch alternates Aura Wheel between Electric (Full Belly) and Dark (Hangry) every Charged Attack
-        val effElectric = getTypeEffectivenessStatic("electric", defender.types)
-        val effDark = getTypeEffectivenessStatic("dark", defender.types)
-        0.60 * max(effElectric, effDark) + 0.40 * min(effElectric, effDark)
-    } else {
-        getTypeEffectivenessStatic(moveStats.type, defender.types)
-    }
+    val effectiveType = resolveEffectiveChargedMoveTypeStatic(
+        attackerSpecies = attacker.baseSpecies,
+        moveName = moveName,
+        baseMoveType = moveStats.type,
+        isAttackerMorpekoHangry = isMorpekoHangry
+    )
+    val stab = if (isAuraWheel || attacker.types.any { it.equals(effectiveType, ignoreCase = true) }) 1.2 else 1.0
+    val typeEff = getTypeEffectivenessStatic(effectiveType, defender.types)
 
     // Aegislash Stance Change: Shield Forme (97 Base Atk / 291 Base Def) swaps into fragile Blade Forme (291 Base Atk / 97 Base Def) when attacking.
     // Because Shield Forme's 291 Base Def is already modeled in effectiveDef, use a balanced 1.22x net Stance Change factor (never 2.85x, which would grant 291 Atk and 291 Def simultaneously).
@@ -4210,6 +4247,8 @@ internal fun OverlayService.Companion.calculateMatchupRatingStatic(
     val oppIsMimikyu = oppMeta.baseSpecies.equals("mimikyu", ignoreCase = true)
     val myIsAegislash = myMeta.baseSpecies.equals("aegislash", ignoreCase = true)
     val oppIsAegislash = oppMeta.baseSpecies.equals("aegislash", ignoreCase = true)
+    val myIsMorpeko = isMorpekoSpeciesStatic(myMeta.baseSpecies)
+    val oppIsMorpeko = isMorpekoSpeciesStatic(oppMeta.baseSpecies)
 
     val uFast = myFastMove?.takeIf { it.isNotBlank() } ?: myMeta.defaultFastMove
     val uC1 = myCharged1?.takeIf { it.isNotBlank() } ?: myMeta.chargedMove1
@@ -4224,7 +4263,14 @@ internal fun OverlayService.Companion.calculateMatchupRatingStatic(
     val userC1Pct = calculateChargedMoveDamagePctStatic(myMeta, oppMeta, uC1, myShadow, oppShadow)
     val userC2Pct = calculateChargedMoveDamagePctStatic(myMeta, oppMeta, uC2, myShadow, oppShadow)
     val userC3Pct = userPlusMove?.let { calculateChargedMoveDamagePctStatic(myMeta, oppMeta, it, myShadow, oppShadow, effectiveUserPlusLvl) } ?: 0
-    val bestUserCharged = max(max(userC1Pct, userC2Pct), userC3Pct)
+    val userAwElecPct = if (myIsMorpeko) calculateChargedMoveDamagePctStatic(myMeta, oppMeta, "Aura Wheel", myShadow, oppShadow, isMorpekoHangry = false) else 0
+    val userAwDarkPct = if (myIsMorpeko) calculateChargedMoveDamagePctStatic(myMeta, oppMeta, "Aura Wheel", myShadow, oppShadow, isMorpekoHangry = true) else 0
+    val userHasAw = myIsMorpeko && (isAuraWheelMoveStatic(uC1) || isAuraWheelMoveStatic(uC2))
+    val bestUserCharged = if (userHasAw && sOpp >= 1) {
+        max(max(max(userC1Pct, userC2Pct), userC3Pct), max(userAwElecPct, userAwDarkPct))
+    } else {
+        max(max(userC1Pct, userC2Pct), userC3Pct)
+    }
     val minUserCharged = if (userC3Pct > 0) min(min(userC1Pct, userC2Pct), userC3Pct) else min(userC1Pct, userC2Pct)
     val fastestUserChargedPct = listOfNotNull(
         userC1Stats.energyCost to userC1Pct,
@@ -4321,7 +4367,10 @@ internal fun OverlayService.Companion.calculateMatchupRatingStatic(
         attackerTypes = myMeta.types,
         c3Name = userPlusMove,
         c3Pct = userC3Pct,
-        c3Stats = userC3Stats
+        c3Stats = userC3Stats,
+        isMorpeko = myIsMorpeko,
+        auraWheelElectricPct = userAwElecPct,
+        auraWheelDarkPct = userAwDarkPct
     )
     val userChargedFreqMult = userSim.effectiveFreqMult
 
@@ -4349,12 +4398,20 @@ internal fun OverlayService.Companion.calculateMatchupRatingStatic(
     val oppC3Stats = oppPlusMove?.let { resolveChargedMoveStatsStatic(it, oppMeta.types.firstOrNull() ?: "normal") }
     val oppC3Pct = oppPlusMove?.let { calculateChargedMoveDamagePctStatic(oppMeta, myMeta, it, oppShadow, myShadow) } ?: 0
 
+    val oppAwElecPct = if (oppIsMorpeko) calculateChargedMoveDamagePctStatic(oppMeta, myMeta, "Aura Wheel", oppShadow, myShadow, isMorpekoHangry = false) else 0
+    val oppAwDarkPct = if (oppIsMorpeko) calculateChargedMoveDamagePctStatic(oppMeta, myMeta, "Aura Wheel", oppShadow, myShadow, isMorpekoHangry = true) else 0
+
     fun evaluateAgainstOppMoveset(oFastName: String, oC1Name: String, oC2Name: String): Double {
         val oppC1Stats = resolveChargedMoveStatsStatic(oC1Name, oppMeta.types.firstOrNull() ?: "normal")
         val oppC2Stats = resolveChargedMoveStatsStatic(oC2Name, oppMeta.types.firstOrNull() ?: "normal")
         val oppC1Pct = calculateChargedMoveDamagePctStatic(oppMeta, myMeta, oC1Name, oppShadow, myShadow)
         val oppC2Pct = calculateChargedMoveDamagePctStatic(oppMeta, myMeta, oC2Name, oppShadow, myShadow)
-        val bestOppCharged = max(max(oppC1Pct, oppC2Pct), oppC3Pct)
+        val oppHasAw = oppIsMorpeko && (isAuraWheelMoveStatic(oC1Name) || isAuraWheelMoveStatic(oC2Name))
+        val bestOppCharged = if (oppHasAw && sUser >= 1) {
+            max(max(max(oppC1Pct, oppC2Pct), oppC3Pct), max(oppAwElecPct, oppAwDarkPct))
+        } else {
+            max(max(oppC1Pct, oppC2Pct), oppC3Pct)
+        }
         val minOppCharged = if (oppC3Pct > 0) min(min(oppC1Pct, oppC2Pct), oppC3Pct) else min(oppC1Pct, oppC2Pct)
         val fastestOppChargedPct = listOfNotNull(
             oppC1Stats.energyCost to oppC1Pct,
@@ -4382,7 +4439,10 @@ internal fun OverlayService.Companion.calculateMatchupRatingStatic(
             attackerTypes = oppMeta.types,
             c3Name = oppPlusMove,
             c3Pct = oppC3Pct,
-            c3Stats = oppC3Stats
+            c3Stats = oppC3Stats,
+            isMorpeko = oppIsMorpeko,
+            auraWheelElectricPct = oppAwElecPct,
+            auraWheelDarkPct = oppAwDarkPct
         )
         val oppChargedFreqMult = oppSim.effectiveFreqMult
 

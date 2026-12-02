@@ -1,4 +1,4 @@
-import { type FastMove, type ChargedMove, type PokemonStats, type TeamMember, normalizeLeagueName, getLeagueCpCap, getTypeMultiplier, POKEMON_DATABASE, abbrMove5, resolveFastMove, calculateChargedDamage, computeEffectiveStatsForLeague, LIVE_RANKINGS_MAP, simulateTurnByTurnChargedCycle, SPECIES_FAST_MOVES_POOL, SPECIES_CHARGED_MOVES_POOL, formatMoveIdToDisplayName, buildChargedMoveFromName, applyRankingMovesToPokemonStats, resolveMegaPlusMove, stripShadowAndBattleFormSuffix } from "./pokemonDb";
+import { type FastMove, type ChargedMove, type PokemonStats, type TeamMember, normalizeLeagueName, getLeagueCpCap, getTypeMultiplier, POKEMON_DATABASE, abbrMove5, resolveFastMove, calculateChargedDamage, computeEffectiveStatsForLeague, LIVE_RANKINGS_MAP, simulateTurnByTurnChargedCycle, SPECIES_FAST_MOVES_POOL, SPECIES_CHARGED_MOVES_POOL, formatMoveIdToDisplayName, buildChargedMoveFromName, applyRankingMovesToPokemonStats, resolveMegaPlusMove, stripShadowAndBattleFormSuffix, isMorpekoSpecies, isAuraWheelMove } from "./pokemonDb";
 import type { PrecomputedTeam9x9State } from "./teamAndMetaEngine";
 
 let _canonicalizeMetaPokemonNameHook: ((rawName: string) => string) | null = null;
@@ -1310,6 +1310,8 @@ export function evaluateDiscreteShieldBattleRating(
   const isOppMimikyu = oppSpeciesLower.includes("mimikyu");
   const isUserAegislash = userSpeciesLower.includes("aegislash");
   const isOppAegislash = oppSpeciesLower.includes("aegislash");
+  const isUserMorpeko = isMorpekoSpecies(userSpeciesLower);
+  const isOppMorpeko = isMorpekoSpecies(oppSpeciesLower);
 
   const getAegislashFastDmgMult = (shields: number): number =>
     shields >= 2 ? 0.42 : shields === 1 ? 0.68 : 1.12;
@@ -1415,6 +1417,16 @@ export function evaluateDiscreteShieldBattleRating(
       ).percentage
     : 0;
 
+  const userAwMove = isUserMorpeko
+    ? buildChargedMoveFromName("Aura Wheel", "electric", myStats.chargedMoves)
+    : null;
+  const userAwElecPct = userAwMove
+    ? calculateChargedDamage(myStats, oppStats, userAwMove, userResolved.isShadow, oppResolved.isShadow, 4, false).percentage
+    : 0;
+  const userAwDarkPct = userAwMove
+    ? calculateChargedDamage(myStats, oppStats, userAwMove, userResolved.isShadow, oppResolved.isShadow, 4, true).percentage
+    : 0;
+
   const userCycleSim = simulateTurnByTurnChargedCycle(
     userC1Move,
     userC1RawPct,
@@ -1424,10 +1436,17 @@ export function evaluateDiscreteShieldBattleRating(
     sOpp,
     myStats.types,
     userC3Move,
-    userC3RawPct
+    userC3RawPct,
+    isUserMorpeko,
+    userAwElecPct,
+    userAwDarkPct
   );
 
-  const bestUserCharged = Math.max(userC1RawPct, userC2RawPct, userC3RawPct);
+  const userHasAw = isUserMorpeko && (isAuraWheelMove(userC1Move.name) || isAuraWheelMove(userC2Move.name));
+  const bestUserCharged =
+    userHasAw && sOpp >= 1
+      ? Math.max(userC1RawPct, userC2RawPct, userC3RawPct, userAwElecPct, userAwDarkPct)
+      : Math.max(userC1RawPct, userC2RawPct, userC3RawPct);
   const minUserCharged =
     userC3RawPct > 0
       ? Math.min(userC1RawPct, userC2RawPct, userC3RawPct)
@@ -1508,6 +1527,16 @@ export function evaluateDiscreteShieldBattleRating(
     userChargedImpact = userCycleSim.effectivePressure * userCycleSim.effectiveFreqMult;
   }
 
+  const oppAwMove = isOppMorpeko
+    ? buildChargedMoveFromName("Aura Wheel", "electric", oppStats.chargedMoves)
+    : null;
+  const oppAwElecPct = oppAwMove
+    ? calculateChargedDamage(oppStats, myStats, oppAwMove, oppResolved.isShadow, userResolved.isShadow, 4, false).percentage
+    : 0;
+  const oppAwDarkPct = oppAwMove
+    ? calculateChargedDamage(oppStats, myStats, oppAwMove, oppResolved.isShadow, userResolved.isShadow, 4, true).percentage
+    : 0;
+
   // Evaluate single opponent move combination (oppFast, oppC1, oppC2)
   const evalSingleOpponentMovesetBr = (oppFast: FastMove, oppC1: ChargedMove, oppC2: ChargedMove): number => {
     const rawOppFastFactors = computeFastMoveFactors(
@@ -1549,10 +1578,17 @@ export function evaluateDiscreteShieldBattleRating(
       sUser,
       oppStats.types,
       oppC3Move,
-      oppC3RawPct
+      oppC3RawPct,
+      isOppMorpeko,
+      oppAwElecPct,
+      oppAwDarkPct
     );
 
-    const bestOppCharged = Math.max(oppC1RawPct, oppC2RawPct, oppC3RawPct);
+    const oppHasAw = isOppMorpeko && (isAuraWheelMove(oppC1.name) || isAuraWheelMove(oppC2.name));
+    const bestOppCharged =
+      oppHasAw && sUser >= 1
+        ? Math.max(oppC1RawPct, oppC2RawPct, oppC3RawPct, oppAwElecPct, oppAwDarkPct)
+        : Math.max(oppC1RawPct, oppC2RawPct, oppC3RawPct);
     const minOppCharged =
       oppC3RawPct > 0
         ? Math.min(oppC1RawPct, oppC2RawPct, oppC3RawPct)

@@ -997,6 +997,29 @@
             padding: 0 2.5px;
         }
 
+        /* Aura Wheel dynamic mode badge (Full Belly ⚡ vs Hangry 🌙) */
+        .auw-type-badge {
+            display: inline-flex;
+            align-items: center;
+            font-size: 6.8px;
+            font-weight: 800;
+            line-height: 1;
+            padding: 1px 2.5px;
+            border-radius: 3px;
+            margin-left: 2px;
+            vertical-align: middle;
+        }
+        .auw-elec {
+            background: rgba(250, 204, 21, 0.22);
+            border: 1px solid rgba(250, 204, 21, 0.72);
+            color: #fef08a;
+        }
+        .auw-dark {
+            background: rgba(139, 92, 246, 0.24);
+            border: 1px solid rgba(167, 139, 250, 0.78);
+            color: #e9d5ff;
+        }
+
         /* v3.80 3-State Opponent Fast Move Typography (Theme-Aware) */
         .opp-fast-unconfirmed {
             font-style: italic;
@@ -3278,6 +3301,26 @@
             const rawMove = match[1].trim();
             const pctPart = match[2];
             return `${abbrMove5(rawMove)} ${pctPart}`;
+        }
+
+        function isAuraWheelMoveName(rawName) {
+            return String(rawName || "").toLowerCase().replace(/[^a-z]/g, "").startsWith("aurawheel");
+        }
+
+        function renderAuraWheelTypeTagHtml(moveObjOrName, fallbackHangry) {
+            if (!moveObjOrName) return "";
+            const isObj = typeof moveObjOrName === "object";
+            const rawName = isObj ? (moveObjOrName.moveName || moveObjOrName.name || "") : String(moveObjOrName);
+            const isAuw = isObj
+                ? (!!moveObjOrName.isAuraWheel || isAuraWheelMoveName(rawName))
+                : isAuraWheelMoveName(rawName);
+            if (!isAuw) return "";
+            const modeStr = isObj ? String(moveObjOrName.auraWheelMode || "").toLowerCase() : "";
+            const mType = isObj ? String(moveObjOrName.moveType || "").toLowerCase() : "";
+            const isHangry = modeStr === "hangry" || mType === "dark" || (modeStr !== "full_belly" && mType !== "electric" && !!fallbackHangry);
+            return isHangry
+                ? `<span class="auw-type-badge auw-dark" title="Aura Wheel: Dark (Hangry Mode)">🌙</span>`
+                : `<span class="auw-type-badge auw-elec" title="Aura Wheel: Electric (Full Belly Mode)">⚡</span>`;
         }
 
         let battleData = {
@@ -7192,10 +7235,11 @@
                                 ? " (Confirmed Used in Battle)"
                                 : (isHighRiskThird ? " (Highest-Risk 3rd Coverage Move)" : "");
                             const riskIconHtml = isHighRiskThird ? `<span style="font-size:6.8px;margin-right:1px;opacity:0.92;">⚠️</span>` : "";
+                            const auwTagHtml = renderAuraWheelTypeTagHtml(row, battleData.activeOppMorpekoHangry);
                             return `
                                 <div class="move-timing-row">
                                     <div class="move-col-left">
-                                        <div class="move-title-line threat-${threatClass}${confirmedBadgeCls}" title="${escapeHtml(row.name || '')}${confirmedTitleSuffix}">${riskIconHtml}${escapeHtml(shortMove)}</div>
+                                        <div class="move-title-line threat-${threatClass}${confirmedBadgeCls}" title="${escapeHtml(row.name || '')}${confirmedTitleSuffix}">${riskIconHtml}${escapeHtml(shortMove)}${auwTagHtml}</div>
                                         <div class="move-sub-line">${row.energy || 50}e/${displayReadyCount}f</div>
                                     </div>
                                     <div class="move-col-center">${centerHtml}</div>
@@ -7713,10 +7757,11 @@
                                 return `<div class="dmg-cell ${tierCls} ${isAct && !isFainted ? 'active-col' : ''} ${fadeCls} ${faintCls}" title="${escapeHtml(od.code || '')}: ${dmgVal}% dmg vs ${targetHp}% HP${ivTitleNote}${dynKoTitle}">${shapeHtml}</div>`;
                             }).join("");
 
+                            const myAuwTagHtml = renderAuraWheelTypeTagHtml(row, battleData.activeUserMorpekoHangry);
                             return `
                                 <div class="move-timing-row">
                                     <div class="move-col-left">
-                                        <div class="move-title-line threat-${threatClass}" title="${escapeHtml(row.name || '')}">${escapeHtml(shortMove)}</div>
+                                        <div class="move-title-line threat-${threatClass}" title="${escapeHtml(row.name || '')}">${escapeHtml(shortMove)}${myAuwTagHtml}</div>
                                         <div class="move-sub-line">${row.energy || 50}e/${myTaps}f</div>
                                     </div>
                                     <div class="move-col-center">${centerHtml}</div>
@@ -7814,6 +7859,7 @@
                         const activeUserHpForSd = typeof sd.userHpPct === "number" ? sd.userHpPct : activeUserHpVal;
                         const fundedRowsHtml = (Array.isArray(sd.fundedMoves) ? sd.fundedMoves : []).map(m => {
                             const shortName = escapeHtml(m.shortName || abbrMove5(m.moveName || "Move"));
+                            const auwTagHtml = renderAuraWheelTypeTagHtml(m, battleData.activeOppMorpekoHangry);
                             const cost = typeof m.energyCost === "number" ? m.energyCost : 50;
                             const dmg = typeof m.dmgPct === "number" ? m.dmgPct : 50;
                             const isKo = !!m.isKo;
@@ -7836,7 +7882,7 @@
                                     }
                                 }
                                 return `<div class="shield-dec-row">` +
-                                    `<span style="color:${prefixColor};font-size:9.8px;font-weight:800;">⚡ ${shortName} (${cost}e)</span>` +
+                                    `<span style="color:${prefixColor};font-size:9.8px;font-weight:800;">⚡ ${shortName}${auwTagHtml} (${cost}e)</span>` +
                                     `<span style="color:${verdictColor};font-size:9.2px;font-weight:800;">${verdictOnlyTag}</span>` +
                                     `</div>`;
                             }
@@ -7860,7 +7906,7 @@
                                 }
                             }
                             return `<div class="shield-dec-row">` +
-                                `<span style="color:${prefixColor};font-size:9.8px;font-weight:800;">⚡ ${shortName} (${cost}e)</span>` +
+                                `<span style="color:${prefixColor};font-size:9.8px;font-weight:800;">⚡ ${shortName}${auwTagHtml} (${cost}e)</span>` +
                                 inlineShapeHtml +
                                 pillHtml +
                                 (reachTag ? `<span style="color:${reachColor};font-size:9.2px;font-weight:800;">${reachTag}</span>` : "") +
@@ -7869,6 +7915,7 @@
 
                         const unfundedRowsHtml = (Array.isArray(sd.unfundedMoves) ? sd.unfundedMoves : []).map(m => {
                             const mName = escapeHtml(m.moveName || m.shortName || "Move");
+                            const auwTagHtml = renderAuraWheelTypeTagHtml(m, battleData.activeOppMorpekoHangry);
                             const cost = typeof m.energyCost === "number" ? m.energyCost : 60;
                             const dmg = typeof m.dmgPct === "number" ? m.dmgPct : 50;
                             const isKo = !!m.isKo;
@@ -7877,7 +7924,7 @@
 
                             if (effShieldMode === "counts_only") {
                                 return `<div class="shield-dec-row unfunded">` +
-                                    `<span style="color:${txtColor};font-size:9.2px;">• ${mName} (${effE}e/${cost}e) — ${isKo ? "Unfunded KO" : "Unfunded"}</span>` +
+                                    `<span style="color:${txtColor};font-size:9.2px;">• ${mName}${auwTagHtml} (${effE}e/${cost}e) — ${isKo ? "Unfunded KO" : "Unfunded"}</span>` +
                                     `</div>`;
                             }
 
@@ -7885,7 +7932,7 @@
                             const pillHtml = buildShieldHpPillHtml(m.remHpPct, isKo, false, effShieldMode);
                             const dmgTail = effShieldMode === "color_coded" ? "" : `<span style="color:${txtColor};font-size:9px;"> (-${dmg}%)</span>`;
                             return `<div class="shield-dec-row unfunded">` +
-                                `<span style="color:${txtColor};font-size:9.2px;">• ${mName} (${effE}e/${cost}e)</span>` +
+                                `<span style="color:${txtColor};font-size:9.2px;">• ${mName}${auwTagHtml} (${effE}e/${cost}e)</span>` +
                                 inlineShapeHtml +
                                 pillHtml +
                                 dmgTail +

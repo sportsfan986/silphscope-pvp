@@ -545,24 +545,25 @@ object IvMatrixEngine {
         moveName: String,
         isAtkShadow: Boolean,
         isDefShadow: Boolean,
-        plusMoveLevel: Int = 4
+        plusMoveLevel: Int = 4,
+        isMorpekoHangry: Boolean = false
     ): Int {
         val stats = OverlayService.resolveChargedMoveStatsStatic(moveName, atkMeta.types.firstOrNull() ?: "normal")
-        val isMorpeko = atkMeta.baseSpecies.equals("morpeko", ignoreCase = true)
-        val isAuraWheel = isMorpeko && moveName.equals("Aura Wheel", ignoreCase = true)
+        val isMorpeko = OverlayService.isMorpekoSpeciesStatic(atkMeta.baseSpecies)
+        val isAuraWheel = isMorpeko && OverlayService.isAuraWheelMoveStatic(moveName)
         val isAegislash = atkMeta.baseSpecies.equals("aegislash", ignoreCase = true)
         val isDefAegislash = defMeta.baseSpecies.equals("aegislash", ignoreCase = true)
         val isAtkCramorant = atkMeta.baseSpecies.equals("cramorant", ignoreCase = true)
         val isDefCramorant = defMeta.baseSpecies.equals("cramorant", ignoreCase = true)
 
-        val stab = if (isAuraWheel || atkMeta.types.any { it.equals(stats.type, ignoreCase = true) }) 1.2 else 1.0
-        val typeEff = if (isAuraWheel) {
-            val effElectric = OverlayService.getTypeEffectivenessStatic("electric", defMeta.types)
-            val effDark = OverlayService.getTypeEffectivenessStatic("dark", defMeta.types)
-            0.60 * max(effElectric, effDark) + 0.40 * kotlin.math.min(effElectric, effDark)
-        } else {
-            OverlayService.getTypeEffectivenessStatic(stats.type, defMeta.types)
-        }
+        val effectiveType = OverlayService.resolveEffectiveChargedMoveTypeStatic(
+            attackerSpecies = atkMeta.baseSpecies,
+            moveName = moveName,
+            baseMoveType = stats.type,
+            isAttackerMorpekoHangry = isMorpekoHangry
+        )
+        val stab = if (isAuraWheel || atkMeta.types.any { it.equals(effectiveType, ignoreCase = true) }) 1.2 else 1.0
+        val typeEff = OverlayService.getTypeEffectivenessStatic(effectiveType, defMeta.types)
         val stanceAtkMult = if (isAegislash && atkMeta.atk < atkMeta.def * 0.65) 1.22 else 1.0
         val stanceDefMult = if (isDefAegislash && defMeta.def > defMeta.atk * 1.15) 0.82 else 1.0
         val buffAtkMult = when {

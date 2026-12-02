@@ -2,6 +2,15 @@
 
 ---
 
+## v10.41 (2026-12-02) — Dynamic Morpeko Aura Wheel Type Tracking (Full Belly Electric ↔ Hangry Dark)
+
+- **Live Android HUD, Shield Decision Card & DVR Frame State (`OverlayService.kt`, `BattleDvrEngine.kt`, `overlay.html`)**: Tracks per-slot Morpeko form state across Layer 1 idempotent charged-move flipping and Layer 2 banner OCR ground-truth sync (`Entering Hangry Mode!` / `Entering Full Belly Mode!`) without double-flipping, snapshots pre-throw Hangry state for post-charge HP/OCR/CMP attribution and Shield Decision verdicts, resets to Full Belly Mode on switch-out or faint, persists `userSlotMorpekoHangry` / `oppSlotMorpekoHangry` in `DvrFrame`, and renders automatic `⚡` (Electric) / `🌙` (Dark) badges on Aura Wheel rows.
+- **3v3 & Mid-Battle Simulators (`TempoTurnSimEngine.kt`, `tempoTurnSimEngine.ts`, `TeamAndMetaEngine.kt`, `battleQuality.ts`)**: Propagates stateful Morpeko Hangry flags across `rollout3v3ZeroGc`, `rollout1v1LeadZeroGc`, `rollout3v3FromStateZeroGc`, and timeline/coach snapshots, resetting on switch-out/faint and evaluating 2-throw type-flip setup sequences (e.g., Psychic Fangs → Dark Aura Wheel into Ground targets) vs. direct `+1 Atk` Aura Wheel in `selectMoveZeroGc`.
+- **1v1, Meta & IV Lab Evaluators (`PokemonDatabase.kt`, `pokemonDb.ts`, `IvMatrixEngine.kt`, `combatSimulator.ts`, `teamAndMetaEngine.ts`)**: Replaces the static `60/40` Aura Wheel blend with explicit Full Belly Electric vs. Hangry Dark damage calculation and stateful throw-by-throw cycle alternation across `0-0`, `1-1`, and `2-2` shield scenarios while preserving STAB across both forms.
+- **Cloudflare DVR Replay & Parity Tests (`watch-client.js`, `TempoGoldenParityTest.kt`, `run-tempo-parity-tests.mjs`)**: Syncs `/watch/:shareId` replay HUD and coach audit with frame-level or timeline-reconstructed Hangry state, regenerates Worker assets, and adds synchronized Kotlin/TS parity and Android live state-machine unit tests.
+
+---
+
 ## v10.40 (2026-12-02) — 7-Pillar CPU & 120 Hz Outer-Display Efficiency Overhaul
 
 - **Short-Edge `1080p` Capture Cap & 3-Slot Lock-Safe Bitmap Pool (`OverlayService.kt`, `CpuOptimizationParityTest.kt`)**: Caps `VirtualDisplay` + `ImageReader` capture by short edge (`1080px` High-Perf / `960px` Battery Saver via `resolveCaptureDimensionsStatic`) so Pixel 11 Fold outer displays (`1080×2424`) stay `1:1` native width while QHD+ devices hardware-scale to `1080p`, adds a lightweight `onConfigurationChanged` + in-place `virtualDisplay.resize(...)` guard, scales bitmap-space HP/badge coordinates against `captureHeight`, and eliminates triple full-frame bitmap copying with a 3-slot lock-safe ring pool (`acquirePinnedVisionBitmap` / `releasePinnedVisionBitmap`).
