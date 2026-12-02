@@ -102,6 +102,174 @@ import com.gbl.overlay.OverlayService.Companion.PREFS_KEY_ARM_ONE_BATTLE_DVR
 // v6.07: 1-BATTLE HARDWARE H.264 DVR & FRAME-SYNCED DEEP TRACE ENGINE
 // =========================================================================
 
+private val dvrBannerRectReusable = RectF(4f, 2f, 46f, 16f)
+private val dvrStampCharsReusable = charArrayOf('#', '0', '0', '0', '0')
+private val dvrTraceLineBuilderTl: ThreadLocal<StringBuilder> = ThreadLocal.withInitial { StringBuilder(2048) }
+
+private fun appendJsonEscapedString(sb: StringBuilder, value: String) {
+    sb.append('"')
+    for (i in 0 until value.length) {
+        when (val ch = value[i]) {
+            '"' -> sb.append("\\\"")
+            '\\' -> sb.append("\\\\")
+            '\b' -> sb.append("\\b")
+            '\u000C' -> sb.append("\\f")
+            '\n' -> sb.append("\\n")
+            '\r' -> sb.append("\\r")
+            '\t' -> sb.append("\\t")
+            else -> {
+                if (ch.code < 0x20) {
+                    sb.append("\\u00")
+                    val hi = (ch.code ushr 4) and 0xF
+                    val lo = ch.code and 0xF
+                    sb.append(if (hi < 10) ('0' + hi) else ('a' + hi - 10))
+                    sb.append(if (lo < 10) ('0' + lo) else ('a' + lo - 10))
+                } else {
+                    sb.append(ch)
+                }
+            }
+        }
+    }
+    sb.append('"')
+}
+
+private fun appendJsonFiniteFloat(sb: StringBuilder, value: Float) {
+    if (value.isNaN() || value.isInfinite()) {
+        sb.append("0.0")
+    } else {
+        sb.append(value)
+    }
+}
+
+private fun appendJsonIntList(sb: StringBuilder, list: List<Int>) {
+    sb.append('[')
+    for (i in list.indices) {
+        if (i > 0) sb.append(',')
+        sb.append(list[i])
+    }
+    sb.append(']')
+}
+
+private fun appendJsonBooleanList(sb: StringBuilder, list: List<Boolean>) {
+    sb.append('[')
+    for (i in list.indices) {
+        if (i > 0) sb.append(',')
+        sb.append(list[i])
+    }
+    sb.append(']')
+}
+
+private fun appendJsonStringList(sb: StringBuilder, list: List<String>) {
+    sb.append('[')
+    for (i in list.indices) {
+        if (i > 0) sb.append(',')
+        appendJsonEscapedString(sb, list[i])
+    }
+    sb.append(']')
+}
+
+private fun appendJsonFloatList(sb: StringBuilder, list: List<Float>) {
+    sb.append('[')
+    for (i in list.indices) {
+        if (i > 0) sb.append(',')
+        appendJsonFiniteFloat(sb, list[i])
+    }
+    sb.append(']')
+}
+
+internal fun appendBattleDeepTraceFrameJson(sb: StringBuilder, f: BattleDeepTraceFrame) {
+    sb.append("{\"frameIdx\":").append(f.frameIdx)
+    sb.append(",\"timestampMs\":").append(f.timestampMs)
+    sb.append(",\"videoElapsedMs\":").append(f.videoElapsedMs)
+    sb.append(",\"battleElapsedMs\":").append(f.battleElapsedMs)
+    sb.append(",\"rawUserHpPct\":").append(f.rawUserHpPct)
+    sb.append(",\"committedUserHpPct\":").append(f.committedUserHpPct)
+    sb.append(",\"userHpRowY\":").append(f.userHpRowY)
+    sb.append(",\"rawOppHpPct\":").append(f.rawOppHpPct)
+    sb.append(",\"committedOppHpPct\":").append(f.committedOppHpPct)
+    sb.append(",\"oppHpRowY\":").append(f.oppHpRowY)
+    sb.append(",\"leftCircleFillPct\":").append(f.leftCircleFillPct)
+    sb.append(",\"rightCircleFillPct\":").append(f.rightCircleFillPct)
+    sb.append(",\"userEnergy\":").append(f.userEnergy)
+    sb.append(",\"oppEnergy\":").append(f.oppEnergy)
+    sb.append(",\"energySource\":"); appendJsonEscapedString(sb, f.energySource)
+    sb.append(",\"userEnergyMeter\":").append(f.userEnergyMeter)
+    sb.append(",\"userEnergyHp\":").append(f.userEnergyHp)
+    sb.append(",\"userConfMeter\":").append(f.userConfMeter)
+    sb.append(",\"userConfHp\":").append(f.userConfHp)
+    sb.append(",\"oppEnergyMeter\":").append(f.oppEnergyMeter)
+    sb.append(",\"oppEnergyHp\":").append(f.oppEnergyHp)
+    sb.append(",\"oppConfMeter\":").append(f.oppConfMeter)
+    sb.append(",\"oppConfHp\":").append(f.oppConfHp)
+    sb.append(",\"oppHpPromoTag\":"); appendJsonEscapedString(sb, f.oppHpPromoTag)
+    sb.append(",\"userShields\":").append(f.userShields)
+    sb.append(",\"oppShields\":").append(f.oppShields)
+    sb.append(",\"userBalls\":").append(f.userBalls)
+    sb.append(",\"oppBalls\":").append(f.oppBalls)
+    sb.append(",\"activeUserIdx\":").append(f.activeUserIdx)
+    sb.append(",\"activeOppIdx\":").append(f.activeOppIdx)
+    sb.append(",\"activeUserSpecies\":"); appendJsonEscapedString(sb, f.activeUserSpecies)
+    sb.append(",\"activeOppSpecies\":"); appendJsonEscapedString(sb, f.activeOppSpecies)
+    sb.append(",\"isCutsceneActive\":").append(f.isCutsceneActive)
+    sb.append(",\"pendingChargeActor\":"); appendJsonEscapedString(sb, f.pendingChargeActor)
+    sb.append(",\"isTopCountdownActive\":").append(f.isTopCountdownActive)
+    sb.append(",\"isIntroCountdownActive\":").append(f.isIntroCountdownActive)
+    sb.append(",\"playerSwapRemainingSec\":").append(f.playerSwapRemainingSec)
+    sb.append(",\"oppSwapRemainingSec\":").append(f.oppSwapRemainingSec)
+    sb.append(",\"ocrOppTopText\":"); appendJsonEscapedString(sb, f.ocrOppTopText)
+    sb.append(",\"ocrUserTopText\":"); appendJsonEscapedString(sb, f.ocrUserTopText)
+    sb.append(",\"ocrMidBannerText\":"); appendJsonEscapedString(sb, f.ocrMidBannerText)
+    sb.append(",\"ocrBottomMovesText\":"); appendJsonEscapedString(sb, f.ocrBottomMovesText)
+    sb.append(",\"recommendedPhase\":"); appendJsonEscapedString(sb, f.recommendedPhase)
+    sb.append(",\"recommendedAction\":"); appendJsonEscapedString(sb, f.recommendedAction)
+    sb.append(",\"recommendedGoal\":"); appendJsonEscapedString(sb, f.recommendedGoal)
+    sb.append(",\"userAtkStage\":").append(f.userAtkStage)
+    sb.append(",\"userDefStage\":").append(f.userDefStage)
+    sb.append(",\"userDisguiseBusted\":").append(f.userDisguiseBusted)
+    sb.append(",\"oppAtkStage\":").append(f.oppAtkStage)
+    sb.append(",\"oppDefStage\":").append(f.oppDefStage)
+    sb.append(",\"oppDisguiseBusted\":").append(f.oppDisguiseBusted)
+    sb.append(",\"userSlotHpPct\":"); appendJsonIntList(sb, f.userSlotHpPct)
+    sb.append(",\"oppSlotHpPct\":"); appendJsonIntList(sb, f.oppSlotHpPct)
+    sb.append(",\"userSlotEnergy\":"); appendJsonIntList(sb, f.userSlotEnergy)
+    sb.append(",\"oppSlotEnergy\":"); appendJsonIntList(sb, f.oppSlotEnergy)
+    sb.append(",\"userSlotAtkStage\":"); appendJsonIntList(sb, f.userSlotAtkStage)
+    sb.append(",\"userSlotDefStage\":"); appendJsonIntList(sb, f.userSlotDefStage)
+    sb.append(",\"oppSlotAtkStage\":"); appendJsonIntList(sb, f.oppSlotAtkStage)
+    sb.append(",\"oppSlotDefStage\":"); appendJsonIntList(sb, f.oppSlotDefStage)
+    sb.append(",\"oppSlotConfirmedChargedMoves\":[")
+    for (i in f.oppSlotConfirmedChargedMoves.indices) {
+        if (i > 0) sb.append(',')
+        appendJsonStringList(sb, f.oppSlotConfirmedChargedMoves[i])
+    }
+    sb.append(']')
+    sb.append(",\"revealedOppSpecies\":"); appendJsonStringList(sb, f.revealedOppSpecies)
+    sb.append(",\"userSlotEverOnField\":"); appendJsonBooleanList(sb, f.userSlotEverOnField)
+    sb.append(",\"oppShadowEligible\":").append(f.oppShadowEligible)
+    sb.append(",\"oppShadowVerified\":").append(f.oppShadowVerified)
+    sb.append(",\"oppShadowLocked\":").append(f.oppShadowLocked)
+    sb.append(",\"oppShadowSource\":"); appendJsonEscapedString(sb, f.oppShadowSource)
+    sb.append(",\"oppFormVerified\":").append(f.oppFormVerified)
+    sb.append(",\"oppFormLocked\":").append(f.oppFormLocked)
+    sb.append(",\"oppFormSource\":"); appendJsonEscapedString(sb, f.oppFormSource)
+    f.oppFormLockTier?.let { sb.append(",\"oppFormLockTier\":").append(it) }
+    f.oppVisualBadgeTypes?.let { sb.append(",\"oppVisualBadgeTypes\":"); appendJsonStringList(sb, it) }
+    f.oppVisual3dForm?.let { sb.append(",\"oppVisual3dForm\":"); appendJsonEscapedString(sb, it) }
+    f.oppVisual3dConf?.let { sb.append(",\"oppVisual3dConf\":"); appendJsonFiniteFloat(sb, it) }
+    f.oppVisual3dFeatures?.let { sb.append(",\"oppVisual3dFeatures\":"); appendJsonFloatList(sb, it) }
+    sb.append(",\"oppAuraDensity\":"); appendJsonFiniteFloat(sb, f.oppAuraDensity)
+    sb.append(",\"oppAuraFlicker\":"); appendJsonFiniteFloat(sb, f.oppAuraFlicker)
+    sb.append(",\"oppObservedCp\":").append(f.oppObservedCp)
+    sb.append(",\"oppBestGuessIvs\":"); appendJsonEscapedString(sb, f.oppBestGuessIvs)
+    sb.append(",\"oppFastMoveResolved\":"); appendJsonEscapedString(sb, f.oppFastMoveResolved)
+    sb.append(",\"oppFastMoveStatus\":"); appendJsonEscapedString(sb, f.oppFastMoveStatus)
+    sb.append(",\"liveMyBpDeltaHp\":").append(f.liveMyBpDeltaHp)
+    sb.append(",\"liveOppBpDeltaHp\":").append(f.liveOppBpDeltaHp)
+    sb.append(",\"phasePlayerTurns\":").append(f.phasePlayerTurns)
+    sb.append(",\"phaseOppTurns\":").append(f.phaseOppTurns)
+    sb.append('}')
+}
+
 internal fun OverlayService.toggleArmOneBattleDvrFromOverlay() {
     if (!OverlayService.hasCustomScreenNameForVideoLoggingStatic(prefs)) {
         activeOneBattleDvrArmed = false
@@ -375,15 +543,18 @@ internal fun OverlayService.runDvrFrameTickOnHandler() {
                     frameNowMs = System.currentTimeMillis()
                     // v6.41: Minimal top-left corner frame-index pill (`#0042`) for clean Telegram playback;
                     // full telemetry HUD banner is burned back into diagnostic keyframes/contact sheets locally via FFmpeg.
-                    val stamp = String.format(
-                        java.util.Locale.US,
-                        "#%04d",
-                        dvrFrameCount + 1
-                    )
-                    val bannerRect = RectF(4f, 2f, 46f, 16f)
-                    canvas.drawRoundRect(bannerRect, 3.5f, 3.5f, dvrBannerBgPaint)
-                    canvas.drawRoundRect(bannerRect, 3.5f, 3.5f, dvrBannerBorderPaint)
-                    canvas.drawText(stamp, 7.5f, 12.5f, dvrBannerTextPaint)
+                    val nextNum = dvrFrameCount + 1
+                    canvas.drawRoundRect(dvrBannerRectReusable, 3.5f, 3.5f, dvrBannerBgPaint)
+                    canvas.drawRoundRect(dvrBannerRectReusable, 3.5f, 3.5f, dvrBannerBorderPaint)
+                    if (nextNum < 10000) {
+                        dvrStampCharsReusable[1] = ('0'.code + (nextNum / 1000) % 10).toChar()
+                        dvrStampCharsReusable[2] = ('0'.code + (nextNum / 100) % 10).toChar()
+                        dvrStampCharsReusable[3] = ('0'.code + (nextNum / 10) % 10).toChar()
+                        dvrStampCharsReusable[4] = ('0'.code + (nextNum % 10)).toChar()
+                        canvas.drawText(dvrStampCharsReusable, 0, 5, 7.5f, 12.5f, dvrBannerTextPaint)
+                    } else {
+                        canvas.drawText("#$nextNum", 7.5f, 12.5f, dvrBannerTextPaint)
+                    }
                 }
             } finally {
                 surf.unlockCanvasAndPost(canvas)
@@ -409,7 +580,11 @@ internal fun OverlayService.runDvrFrameTickOnHandler() {
                 videoElapsedMs = vidElapsed,
                 battleElapsedMs = liveBattleElapsed
             )
-            dvrTraceWriter?.write(gson.toJson(finalTrace) + "\n")
+            val sb = dvrTraceLineBuilderTl.get() ?: StringBuilder(2048).also { dvrTraceLineBuilderTl.set(it) }
+            sb.setLength(0)
+            appendBattleDeepTraceFrameJson(sb, finalTrace)
+            sb.append('\n')
+            dvrTraceWriter?.append(sb)
             val flushEvery = dvrActiveTargetFps.coerceIn(15, 30)
             if (dvrFrameCount % flushEvery == 0) {
                 dvrTraceWriter?.flush()

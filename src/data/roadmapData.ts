@@ -23,9 +23,23 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v10.40',
+    codename: '7-Pillar CPU & 120 Hz Outer-Display Efficiency Overhaul',
+    badge: 'CURRENT',
+    date: 'Dec 2026',
+    summary: 'Cuts CPU, memory-bandwidth, ML Kit OCR, and 120 Hz WebView compositor overhead across folded 1080p outer displays and older Android devices via 1080p short-edge capture capping, a 3-slot lock-safe bitmap pool, pre-match lobby/standby pacing gates, zero-allocation HP scanning, trimmed OCR composites, Main-thread metadata caching, GPU-composited WebView animations, and zero-reflection 30 FPS DVR trace serialization.',
+    icon: '⚡',
+    accentColor: '#10B981',
+    highlights: [
+      'Short-Edge 1080p Capture Cap & 3-Slot Bitmap Pool (OverlayService.kt, CpuOptimizationParityTest.kt): Keeps 1080×2424 outer displays 1:1 while downscaling QHD+ devices, adds 960p Battery Saver scaling, eliminates triple full-frame memcpy, and resizes VirtualDisplay in-place.',
+      'Pre-Match Lobby Gate & Standby Pacing (OverlayService.kt): Skips idle corridor HP scans and throttles pure lobby OCR to 650/900ms behind hasLobbyCombatOrEntryCue while keeping 15Hz battle-entry wakeups instant, and skips empty Dispatchers.Main hops.',
+      'Sparse 3D Sampling, Zero-Alloc HP Scanner & OCR Diet (PixelScannerEngine.kt, OverlayService.kt): Reads only sampled 3D rows, adds classifyHpFillBand1To3 + 2px X-step + primitive scratch arrays, pre-scales OCR binarization crops, and omits empty dstMidBannerBw strips.',
+      'Payload Caching, 120 Hz WebView Compositing & Zero-Reflection DVR Trace (TeamAndMetaEngine.kt, OverlayService.kt, overlay.html, BattleDvrEngine.kt): Adds Crowd-ELO negative cache, Stealth/hidden-shield short-circuits, opacity/transform halos, demand-driven swap timers, and appendBattleDeepTraceFrameJson.'
+    ]
+  },
+  {
     version: 'v10.36',
     codename: 'Charged Move Swap, C1/C2 Sim Symmetry, Keyboard-Safe Move Pop-Down & Legacy * Markers',
-    badge: 'CURRENT',
     date: 'Dec 2026',
     summary: 'Adds one-tap Charged Move 1 <-> 2 swap buttons across Web and Android editors with Pokémon GO Return Slot-1 enforcement, eliminates all Charged Slot 1 vs 2 simulator tie-break biases across TS and Kotlin engines, flips bottom-row move selector dropdowns above mobile soft keyboards, and marks Legacy/Elite moves and Return with * while defaulting them to Slot 1.',
     icon: '⇄',

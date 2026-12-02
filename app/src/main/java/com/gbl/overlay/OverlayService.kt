@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.ServiceInfo
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -93,8 +94,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "10.36"
-        const val APP_VERSION_CODE = 2036
+        const val APP_VERSION = "10.40"
+        const val APP_VERSION_CODE = 2040
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -1337,6 +1338,40 @@ class OverlayService : LifecycleService() {
                 }
             }
             return normalized
+        }
+
+        internal val IDLE_GBL_CARD_XS: FloatArray = floatArrayOf(
+            0.25f, 0.50f, 0.72f, 0.25f,
+            0.50f, 0.72f, 0.16f, 0.30f,
+            0.46f, 0.16f, 0.30f, 0.46f
+        )
+        internal val IDLE_GBL_CARD_YS: FloatArray = floatArrayOf(
+            0.46f, 0.46f, 0.56f, 0.56f,
+            0.66f, 0.66f, 0.74f, 0.74f,
+            0.74f, 0.84f, 0.84f, 0.84f
+        )
+        internal val IDLE_GBL_HASH_YS: FloatArray = floatArrayOf(0.34f, 0.48f, 0.60f, 0.72f, 0.82f, 0.90f)
+
+        internal fun resolveCaptureDimensionsStatic(
+            screenW: Int,
+            screenH: Int,
+            screenDpi: Int,
+            maxShortEdge: Int = 1080
+        ): Triple<Int, Int, Int> {
+            val safeW = screenW.coerceAtLeast(2)
+            val safeH = screenH.coerceAtLeast(2)
+            val safeDpi = screenDpi.coerceAtLeast(120)
+            val shortEdge = min(safeW, safeH)
+            if (maxShortEdge <= 0 || shortEdge <= maxShortEdge) {
+                val evenW = (safeW and 1.inv()).coerceAtLeast(2)
+                val evenH = (safeH and 1.inv()).coerceAtLeast(2)
+                return Triple(evenW, evenH, safeDpi)
+            }
+            val scale = maxShortEdge.toFloat() / shortEdge.toFloat()
+            val scaledW = (((safeW * scale).roundToInt()) and 1.inv()).coerceAtLeast(2)
+            val scaledH = (((safeH * scale).roundToInt()) and 1.inv()).coerceAtLeast(2)
+            val scaledDpi = (safeDpi * scale).roundToInt().coerceAtLeast(120)
+            return Triple(scaledW, scaledH, scaledDpi)
         }
 
         internal fun resolveCurrentGblSeasonStatic(prefs: SharedPreferences?): ResolvedGblSeasonWindow {
@@ -5504,6 +5539,9 @@ class OverlayService : LifecycleService() {
     internal var screenWidth = 1080
     internal var screenHeight = 2400
     internal var screenDensity = 2
+    internal var captureWidth = 1080
+    internal var captureHeight = 2400
+    internal var captureDensity = 2
 
     internal val textRecognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
     internal var battleLoopJob: Job? = null
@@ -5617,6 +5655,7 @@ class OverlayService : LifecycleService() {
     @Volatile internal var lockedPartyLeadOverridePresetId: String? = null
     internal var cachedLiveHudSyncLogsRaw: String = ""
     internal var cachedLiveHudSyncLogsKey: String = ""
+    internal var cachedLiveHudSyncLogsLeague: String = ""
     internal var cachedLiveHudSyncLogsParsed: List<SyncBattleLogRecord> = emptyList()
     internal val liveMovesetProfileCache = HashMap<String, BlendedSpeciesMovesetProfile>()
     @Volatile internal var battleResetEpoch: Long = 0L
@@ -5872,10 +5911,10 @@ class OverlayService : LifecycleService() {
     internal var lastMinimizeTimestampMs: Long = 0L
     internal var cachedScreenBitmap: Bitmap? = null
     internal var reusableStrideBitmap: Bitmap? = null
-    internal var reusableCleanCanvas: Canvas? = null
-    internal var reusableVisionScreenBitmap: Bitmap? = null
-    internal var reusableVisionCanvas: Canvas? = null
-    internal var lastVisionCopiedFrameSeq: Long = -1L
+    internal val capturePoolBitmaps: Array<Bitmap?> = arrayOfNulls(3)
+    internal val capturePoolCanvases: Array<Canvas?> = arrayOfNulls(3)
+    internal val capturePoolPinCounts: IntArray = IntArray(3)
+    internal var latestCapturePoolIdx: Int = -1
     internal val reusableSrcCopyPaint = Paint().apply {
         xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.SRC)
     }
@@ -5939,15 +5978,48 @@ class OverlayService : LifecycleService() {
     internal var lastValidPlayerHpRowTimeMs: Long = 0L
     internal var lastValidPlayerHpRowSpecies: String = ""
 
+    // Zero-allocation primitive scratch buffers for detectFloatingHpBarPct
+    internal var hpCandRy: IntArray = IntArray(64)
+    internal var hpCandLb: IntArray = IntArray(64)
+    internal var hpCandRb: IntArray = IntArray(64)
+    internal var hpCandXs: IntArray = IntArray(64)
+    internal var hpCandXe: IntArray = IntArray(64)
+    internal var hpCandWf: IntArray = IntArray(64)
+    internal var hpCandFiw: IntArray = IntArray(64)
+    internal var hpCandBand: IntArray = IntArray(64)
+    internal var hpCandBl: IntArray = IntArray(64)
+    internal var hpCandPw: IntArray = IntArray(64)
+    internal var hpClusterIndices: IntArray = IntArray(64)
+    internal var hpBestClusterIndices: IntArray = IntArray(64)
+    internal var hpSortScratch: IntArray = IntArray(64)
+    internal val hpTopBordersScratch: IntArray = IntArray(32)
+    internal val hpBotBordersScratch: IntArray = IntArray(32)
+    internal fun ensureHpCandidateCapacity(minSize: Int) {
+        if (hpCandRy.size >= minSize) return
+        val newCap = max(minSize, hpCandRy.size * 2)
+        hpCandRy = hpCandRy.copyOf(newCap)
+        hpCandLb = hpCandLb.copyOf(newCap)
+        hpCandRb = hpCandRb.copyOf(newCap)
+        hpCandXs = hpCandXs.copyOf(newCap)
+        hpCandXe = hpCandXe.copyOf(newCap)
+        hpCandWf = hpCandWf.copyOf(newCap)
+        hpCandFiw = hpCandFiw.copyOf(newCap)
+        hpCandBand = hpCandBand.copyOf(newCap)
+        hpCandBl = hpCandBl.copyOf(newCap)
+        hpCandPw = hpCandPw.copyOf(newCap)
+        hpClusterIndices = IntArray(newCap)
+        hpBestClusterIndices = IntArray(newCap)
+        hpSortScratch = IntArray(newCap)
+    }
+
     // Reusable ML Kit OCR sub-crop packing & binarization buffers (serialized by isOcrInFlight)
     internal var reusableOcrRawPackBitmap: Bitmap? = null
     internal var reusableOcrRawPackCanvas: Canvas? = null
     internal var reusableOcrBwBitmap: Bitmap? = null
+    internal var reusableOcrBwCanvas: Canvas? = null
     internal val reusableOcrBwSrcRect = Rect()
-    internal var reusableOcrCompositeFullBitmap: Bitmap? = null
-    internal var reusableOcrCompositeFullCanvas: Canvas? = null
-    internal var reusableOcrCompositeCompactBitmap: Bitmap? = null
-    internal var reusableOcrCompositeCompactCanvas: Canvas? = null
+    internal val reusableOcrCompositeBitmaps: Array<Bitmap?> = arrayOfNulls(4)
+    internal val reusableOcrCompositeCanvases: Array<Canvas?> = arrayOfNulls(4)
     internal val ocrFilterPaint = Paint(Paint.FILTER_BITMAP_FLAG)
     internal var ocrScratchPixels: IntArray = IntArray(0)
     internal fun ensureOcrScratchPixels(minSize: Int): IntArray {
@@ -5964,8 +6036,10 @@ class OverlayService : LifecycleService() {
         val nextW = max(minW, cur?.width ?: 0).coerceAtLeast(64)
         val nextH = max(minH, cur?.height ?: 0).coerceAtLeast(64)
         cur?.let { if (!it.isRecycled) it.recycle() }
+        reusableOcrBwCanvas = null
         return Bitmap.createBitmap(nextW, nextH, Bitmap.Config.ARGB_8888).also {
             reusableOcrBwBitmap = it
+            reusableOcrBwCanvas = Canvas(it)
         }
     }
 
@@ -9504,6 +9578,7 @@ class OverlayService : LifecycleService() {
         screenWidth = metrics.widthPixels
         screenHeight = metrics.heightPixels
         screenDensity = metrics.densityDpi
+        refreshCaptureDimensionsFromConfig(updateActiveVirtualDisplay = false)
 
         imageReaderThread = HandlerThread("GBLImageReaderThread").apply { start() }
         imageReaderHandler = Handler(imageReaderThread!!.looper)
@@ -10776,10 +10851,14 @@ class OverlayService : LifecycleService() {
         }
         autoTeamScanEnabled = prefs.getBoolean(PREFS_KEY_AUTO_TEAM_SCAN_ENABLED, autoTeamScanEnabled)
         if (applyExistingStealthDiff) {
-            activeVisionBatterySaver = if (intent?.hasExtra(EXTRA_VISION_BATTERY_SAVER) == true) {
+            val nextBatterySaver = if (intent?.hasExtra(EXTRA_VISION_BATTERY_SAVER) == true) {
                 intent.getBooleanExtra(EXTRA_VISION_BATTERY_SAVER, DEFAULT_VISION_BATTERY_SAVER)
             } else {
                 prefs.getBoolean(PREFS_KEY_VISION_BATTERY_SAVER, activeVisionBatterySaver)
+            }
+            if (nextBatterySaver != activeVisionBatterySaver) {
+                activeVisionBatterySaver = nextBatterySaver
+                refreshCaptureDimensionsFromConfig(updateActiveVirtualDisplay = true)
             }
         }
         aiAdviceHudPosition = (
@@ -11113,6 +11192,59 @@ class OverlayService : LifecycleService() {
         applyLayoutMode(nextMode)
     }
 
+    internal fun refreshCaptureDimensionsFromConfig(updateActiveVirtualDisplay: Boolean = false) {
+        val nextMaxShortEdge = if (activeVisionBatterySaver) 960 else 1080
+        val (nextW, nextH, nextDpi) = OverlayService.resolveCaptureDimensionsStatic(
+            screenWidth,
+            screenHeight,
+            screenDensity,
+            nextMaxShortEdge
+        )
+        val changed = nextW != captureWidth || nextH != captureHeight || nextDpi != captureDensity
+        captureWidth = nextW
+        captureHeight = nextH
+        captureDensity = nextDpi
+        if (updateActiveVirtualDisplay && changed && virtualDisplay != null && mediaProjection != null) {
+            try {
+                synchronized(captureLock) {
+                    val oldReader = imageReader
+                    val newReader = ImageReader.newInstance(captureWidth, captureHeight, PixelFormat.RGBA_8888, 3)
+                    virtualDisplay?.resize(captureWidth, captureHeight, captureDensity)
+                    virtualDisplay?.surface = newReader.surface
+                    imageReader = newReader
+                    oldReader?.close()
+                    lastScreenRefreshUptimeMs = 0L
+                    hasValidCachedFrame = false
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val (newW, newH, newDpi) = try {
+            if (::windowManager.isInitialized) {
+                val b = windowManager.currentWindowMetrics.bounds
+                Triple(b.width(), b.height(), newConfig.densityDpi.takeIf { it > 0 } ?: screenDensity)
+            } else {
+                val m = resources.displayMetrics
+                Triple(m.widthPixels, m.heightPixels, m.densityDpi)
+            }
+        } catch (_: Exception) {
+            val m = resources.displayMetrics
+            Triple(m.widthPixels, m.heightPixels, m.densityDpi)
+        }
+        if (newW == screenWidth && newH == screenHeight && newDpi == screenDensity) {
+            return
+        }
+        screenWidth = newW
+        screenHeight = newH
+        screenDensity = newDpi
+        refreshCaptureDimensionsFromConfig(updateActiveVirtualDisplay = true)
+    }
+
     @SuppressLint("WrongConstant")
     internal fun initMediaProjection(resultCode: Int, data: Intent) {
         try {
@@ -11134,13 +11266,14 @@ class OverlayService : LifecycleService() {
                 }
             }, Handler(Looper.getMainLooper()))
 
+            refreshCaptureDimensionsFromConfig(updateActiveVirtualDisplay = false)
             lastScreenRefreshUptimeMs = 0L
-            imageReader = ImageReader.newInstance(screenWidth, screenHeight, PixelFormat.RGBA_8888, 3)
+            imageReader = ImageReader.newInstance(captureWidth, captureHeight, PixelFormat.RGBA_8888, 3)
             virtualDisplay = mediaProjection?.createVirtualDisplay(
                 "GBLScreenCapture",
-                screenWidth,
-                screenHeight,
-                screenDensity,
+                captureWidth,
+                captureHeight,
+                captureDensity,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                 imageReader?.surface,
                 null,
@@ -11156,12 +11289,16 @@ class OverlayService : LifecycleService() {
 
     internal fun refreshCapturedScreenLocked(): Bitmap? {
         val reader = imageReader ?: return null
+        val capW = captureWidth.coerceAtLeast(2)
+        val capH = captureHeight.coerceAtLeast(2)
         val nowUp = android.os.SystemClock.uptimeMillis()
         val minRefreshIntervalMs = if (activeOneBattleDvrRecording && dvrActiveTargetFps >= 30) 26L else 50L
         val existingClean = cachedScreenBitmap
         if (hasValidCachedFrame &&
             existingClean != null &&
             !existingClean.isRecycled &&
+            existingClean.width == capW &&
+            existingClean.height == capH &&
             lastScreenRefreshUptimeMs > 0L &&
             (nowUp - lastScreenRefreshUptimeMs) in 0L until minRefreshIntervalMs
         ) {
@@ -11176,35 +11313,59 @@ class OverlayService : LifecycleService() {
                     buffer.rewind()
                     val pixelStride = plane.pixelStride
                     val rowStride = plane.rowStride
-                    val rowPadding = rowStride - pixelStride * screenWidth
+                    val rowPadding = rowStride - pixelStride * capW
 
-                    var clean = cachedScreenBitmap
-                    if (clean == null || clean.isRecycled || clean.width != screenWidth || clean.height != screenHeight) {
-                        clean = Bitmap.createBitmap(screenWidth, screenHeight, Bitmap.Config.ARGB_8888)
-                        cachedScreenBitmap = clean
-                        reusableCleanCanvas = Canvas(clean)
+                    var targetIdx = -1
+                    for (slot in 0..2) {
+                        if (slot != latestCapturePoolIdx && capturePoolPinCounts[slot] == 0) {
+                            targetIdx = slot
+                            break
+                        }
+                    }
+                    if (targetIdx !in 0..2) {
+                        for (slot in 0..2) {
+                            if (capturePoolPinCounts[slot] == 0) {
+                                targetIdx = slot
+                                break
+                            }
+                        }
+                    }
+                    if (targetIdx !in 0..2) {
+                        val fallback = cachedScreenBitmap
+                        return if (hasValidCachedFrame && fallback != null && !fallback.isRecycled) fallback else null
+                    }
+
+                    var slotBmp = capturePoolBitmaps[targetIdx]
+                    if (slotBmp == null || slotBmp.isRecycled || slotBmp.width != capW || slotBmp.height != capH) {
+                        slotBmp?.let { if (!it.isRecycled) it.recycle() }
+                        slotBmp = Bitmap.createBitmap(capW, capH, Bitmap.Config.ARGB_8888)
+                        capturePoolBitmaps[targetIdx] = slotBmp
+                        capturePoolCanvases[targetIdx] = Canvas(slotBmp)
                     }
 
                     if (rowPadding == 0) {
-                        clean.copyPixelsFromBuffer(buffer)
+                        slotBmp.copyPixelsFromBuffer(buffer)
                     } else {
-                        val strideW = screenWidth + rowPadding / pixelStride
+                        val strideW = capW + rowPadding / pixelStride
                         var strideBmp = reusableStrideBitmap
-                        if (strideBmp == null || strideBmp.isRecycled || strideBmp.width != strideW || strideBmp.height != screenHeight) {
-                            strideBmp = Bitmap.createBitmap(strideW, screenHeight, Bitmap.Config.ARGB_8888)
+                        if (strideBmp == null || strideBmp.isRecycled || strideBmp.width != strideW || strideBmp.height != capH) {
+                            strideBmp?.let { if (!it.isRecycled) it.recycle() }
+                            strideBmp = Bitmap.createBitmap(strideW, capH, Bitmap.Config.ARGB_8888)
                             reusableStrideBitmap = strideBmp
                         }
                         strideBmp.copyPixelsFromBuffer(buffer)
-                        val cCanvas = reusableCleanCanvas ?: Canvas(clean).also { reusableCleanCanvas = it }
-                        reusableCaptureSrcRect.set(0, 0, screenWidth, screenHeight)
-                        reusableCaptureDstRect.set(0, 0, screenWidth, screenHeight)
+                        val cCanvas = capturePoolCanvases[targetIdx] ?: Canvas(slotBmp).also { capturePoolCanvases[targetIdx] = it }
+                        reusableCaptureSrcRect.set(0, 0, capW, capH)
+                        reusableCaptureDstRect.set(0, 0, capW, capH)
                         cCanvas.drawBitmap(strideBmp, reusableCaptureSrcRect, reusableCaptureDstRect, reusableSrcCopyPaint)
                     }
 
+                    latestCapturePoolIdx = targetIdx
+                    cachedScreenBitmap = slotBmp
                     lastScreenRefreshUptimeMs = nowUp
                     capturedFrameSeq++
                     hasValidCachedFrame = true
-                    clean
+                    slotBmp
                 } finally {
                     image.close()
                 }
@@ -11218,30 +11379,35 @@ class OverlayService : LifecycleService() {
         }
     }
 
-    internal fun captureVisionScreenBitmap(): Pair<Bitmap, Long>? {
+    internal fun acquirePinnedVisionBitmap(): Triple<Bitmap, Long, Int>? {
         synchronized(captureLock) {
-            val clean = refreshCapturedScreenLocked() ?: return null
-            val w = clean.width
-            val h = clean.height
-            var visBmp = reusableVisionScreenBitmap
-            if (visBmp == null || visBmp.isRecycled || visBmp.width != w || visBmp.height != h) {
-                visBmp?.let { if (!it.isRecycled) it.recycle() }
-                visBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                reusableVisionScreenBitmap = visBmp
-                reusableVisionCanvas = Canvas(visBmp)
-                lastVisionCopiedFrameSeq = -1L
+            refreshCapturedScreenLocked() ?: return null
+            val idx = latestCapturePoolIdx
+            val bmp = if (idx in 0..2) capturePoolBitmaps[idx] else cachedScreenBitmap
+            if (!hasValidCachedFrame || bmp == null || bmp.isRecycled) return null
+            if (idx in 0..2) {
+                capturePoolPinCounts[idx]++
             }
-            if (capturedFrameSeq != lastVisionCopiedFrameSeq) {
-                val vCanvas = reusableVisionCanvas ?: Canvas(visBmp).also { reusableVisionCanvas = it }
-                vCanvas.drawBitmap(clean, 0f, 0f, reusableSrcCopyPaint)
-                lastVisionCopiedFrameSeq = capturedFrameSeq
-            }
-            return visBmp to capturedFrameSeq
+            return Triple(bmp, capturedFrameSeq, idx)
         }
     }
 
+    internal fun releasePinnedVisionBitmap(slotIdx: Int) {
+        if (slotIdx !in 0..2) return
+        synchronized(captureLock) {
+            capturePoolPinCounts[slotIdx] = (capturePoolPinCounts[slotIdx] - 1).coerceAtLeast(0)
+        }
+    }
+
+    internal fun captureVisionScreenBitmap(): Pair<Bitmap, Long>? {
+        val pinned = acquirePinnedVisionBitmap() ?: return null
+        return pinned.first to pinned.second
+    }
+
     internal fun captureCleanScreenBitmap(): Bitmap? {
-        return captureVisionScreenBitmap()?.first
+        synchronized(captureLock) {
+            return refreshCapturedScreenLocked()
+        }
     }
 
     internal fun resolveDvrTargetDimensions(targetW: Int = 544): Pair<Int, Int>? {
@@ -11884,13 +12050,20 @@ class OverlayService : LifecycleService() {
                     }
                     break
                 }
-                val bmp = try {
-                    captureCleanScreenBitmap()
+                val pinned = try {
+                    acquirePinnedVisionBitmap()
                 } catch (_: Exception) {
                     null
                 }
-                if (bmp != null && !bmp.isRecycled) {
-                    maybeTriggerIdleGblEloOcr(bmp, bmp.width, bmp.height, nowMs, forceGuided = true)
+                if (pinned != null) {
+                    val (bmp, _, slotIdx) = pinned
+                    try {
+                        if (!bmp.isRecycled) {
+                            maybeTriggerIdleGblEloOcr(bmp, bmp.width, bmp.height, nowMs, forceGuided = true)
+                        }
+                    } finally {
+                        releasePinnedVisionBitmap(slotIdx)
+                    }
                 }
                 tickCount++
                 if (tickCount % 4 == 0) {
@@ -13144,13 +13317,20 @@ class OverlayService : LifecycleService() {
                     introCountdownConfirmFrames == 0 &&
                     !isCountdownDimmedState
                 if (idleEligible && !isIdleEloOcrInFlight && nowMs >= guidedEloScanUntilMs) {
-                    val bmp = try {
-                        captureCleanScreenBitmap()
+                    val pinned = try {
+                        acquirePinnedVisionBitmap()
                     } catch (_: Exception) {
                         null
                     }
-                    if (bmp != null && !bmp.isRecycled) {
-                        maybeTriggerIdleGblEloOcr(bmp, bmp.width, bmp.height, nowMs, forceGuided = false)
+                    if (pinned != null) {
+                        val (bmp, _, slotIdx) = pinned
+                        try {
+                            if (!bmp.isRecycled) {
+                                maybeTriggerIdleGblEloOcr(bmp, bmp.width, bmp.height, nowMs, forceGuided = false)
+                            }
+                        } finally {
+                            releasePinnedVisionBitmap(slotIdx)
+                        }
                     }
                 }
                 val loopDelayMs = if (lastFrameWasChoosePartyScreen || System.currentTimeMillis() < forcePartyScanUntilMs) 420L else 1400L
@@ -13166,16 +13346,8 @@ class OverlayService : LifecycleService() {
      */
     internal fun evaluateIdleGblCardPixelGate(screen: Bitmap, w: Int, h: Int): Pair<Boolean, Long> {
         if (w <= 40 || h <= 80 || screen.isRecycled) return false to Long.MIN_VALUE
-        val xs = floatArrayOf(
-            0.25f, 0.50f, 0.72f, 0.25f,
-            0.50f, 0.72f, 0.16f, 0.30f,
-            0.46f, 0.16f, 0.30f, 0.46f
-        )
-        val ys = floatArrayOf(
-            0.46f, 0.46f, 0.56f, 0.56f,
-            0.66f, 0.66f, 0.74f, 0.74f,
-            0.74f, 0.84f, 0.84f, 0.84f
-        )
+        val xs = IDLE_GBL_CARD_XS
+        val ys = IDLE_GBL_CARD_YS
         var cardLikePoints = 0
         var sig = 17L
         for (i in xs.indices) {
@@ -13197,8 +13369,7 @@ class OverlayService : LifecycleService() {
         }
         val passesGate = cardLikePoints >= 3
         if (passesGate) {
-            val ysHash = floatArrayOf(0.34f, 0.48f, 0.60f, 0.72f, 0.82f, 0.90f)
-            for (yf in ysHash) {
+            for (yf in IDLE_GBL_HASH_YS) {
                 val py = (h * yf).toInt().coerceIn(0, h - 1)
                 for (col in 0 until 12) {
                     val xf = 0.08f + col * (0.82f / 11f)
@@ -14015,8 +14186,27 @@ class OverlayService : LifecycleService() {
                     lastBattleAvgHpScanMs = (currentBattleHpScanDurationSumMs / currentBattleHpScanCount).coerceAtLeast(1L)
                 }
 
-                val visionLoopIntervalMs = if (activeVisionBatterySaver) 100L else 66L
-                val visionHzTag = if (activeVisionBatterySaver) "10HZ" else "15HZ"
+                val inPureOverworldStandby = !isBattleActive &&
+                    !isBattleIntroCountdownActive &&
+                    introCountdownConfirmFrames == 0 &&
+                    !isCountdownDimmedState &&
+                    nowAfterVision >= idleTransitionWakeUntilMs &&
+                    sampledPlayerBalls !in 1..3 &&
+                    sampledOppBalls !in 1..3 &&
+                    !sampledTopRightNameplateVisible &&
+                    !lastFrameWasChoosePartyScreen &&
+                    nowAfterVision >= forcePartyScanUntilMs
+                val visionLoopIntervalMs = when {
+                    inPureOverworldStandby -> if (activeVisionBatterySaver) 165L else 125L
+                    activeVisionBatterySaver -> 100L
+                    else -> 66L
+                }
+                val visionHzTag = when {
+                    inPureOverworldStandby && activeVisionBatterySaver -> "6HZ_IDLE"
+                    inPureOverworldStandby -> "8HZ_IDLE"
+                    activeVisionBatterySaver -> "10HZ"
+                    else -> "15HZ"
+                }
                 val sleepMs = (visionLoopIntervalMs - visionWorkMs).coerceAtLeast(5L)
                 currentScanHzMode = when {
                     isDvrRecordingWindow && dvrTargetFps >= 30 -> "${visionHzTag}_VIS+30FPS_DVR"
@@ -14028,15 +14218,18 @@ class OverlayService : LifecycleService() {
         }
     }
 
+    @Volatile internal var hasAnyCachedOcrLinesOnMain: Boolean = false
+
     private suspend fun captureAndProcessBattleRegions(cycleStartMs: Long, actualCadenceMs: Long) {
         val frameEpoch = battleResetEpoch
         if (System.currentTimeMillis() - lastBattleResetTimeMs < 600L) return
 
-        val (screen, visionFrameSeq) = captureVisionScreenBitmap() ?: return
-        if (screen.isRecycled) return
-        if (frameEpoch != battleResetEpoch) {
-            return
-        }
+        val (screen, visionFrameSeq, pinnedSlotIdx) = acquirePinnedVisionBitmap() ?: return
+        try {
+            if (screen.isRecycled) return
+            if (frameEpoch != battleResetEpoch) {
+                return
+            }
 
         val partySettlePending = lastFrameWasChoosePartyScreen && (pendingPartySettleObs?.count ?: 0) == 1
         val forcePartyBurstActive = System.currentTimeMillis() < forcePartyScanUntilMs
@@ -14148,6 +14341,8 @@ class OverlayService : LifecycleService() {
         shieldHexagonConfirmFrames = 0
         sampledTopRightNameplateVisible = detectTopRightOpponentNameplate(screen, w, h)
 
+        var hasLobbyCombatOrEntryCue = true
+        var isWaitingLobbyBeforeCombat = false
         var hasIdleCombatOrIntroCue = true
         if (isIdleStandbyWindow) {
             sampledTopCountdownCircleVisible = false
@@ -14208,11 +14403,29 @@ class OverlayService : LifecycleService() {
                 maybeTriggerIdleGblEloOcr(screen, w, h, currentFrameTimestampMs, forceGuided = false)
             }
         } else {
-            val isWaitingLobbyBeforeCombat = isWaitingForOpponent &&
+            isWaitingLobbyBeforeCombat = isWaitingForOpponent &&
                 !hasBattleStarted &&
                 !isBattleIntroCountdownActive &&
                 introCountdownConfirmFrames == 0 &&
                 !isCountdownDimmedState
+            val isLobbyEntryTransition = if (isWaitingLobbyBeforeCombat) {
+                detectIdleBattleEntryTransition(screen, w, h, currentFrameTimestampMs)
+            } else {
+                false
+            }
+            if (isWaitingLobbyBeforeCombat) {
+                detectChargedMoveButtonFillLevels(screen, w, h)
+            }
+            hasLobbyCombatOrEntryCue = !isWaitingLobbyBeforeCombat ||
+                isLobbyEntryTransition ||
+                currentFrameTimestampMs < idleTransitionWakeUntilMs ||
+                sampledTopRightNameplateVisible ||
+                sampledPlayerBalls in 1..3 ||
+                sampledOppBalls in 1..3 ||
+                sampledLeftChargeBtnFillPct in 0..300 ||
+                sampledRightChargeBtnFillPct in 0..300 ||
+                sampledCenterChargeBtnFillPct in 0..300
+
             if (isWaitingLobbyBeforeCombat) {
                 if ((sampledPlayerBalls in 1..3 && sampledOppBalls in 1..3) || sampledTopRightNameplateVisible) {
                     if (guidedEloScanUntilMs > 0L) cancelGuidedEloScanInternal(pushUpdate = true)
@@ -14227,31 +14440,69 @@ class OverlayService : LifecycleService() {
                     dismissOverlayEloTypeDialog()
                 }
             }
-            sampledPlayerShields = detectActiveShieldCount(screen, playerShieldRect)
-            sampledOppShields = detectActiveShieldCount(screen, oppShieldRect)
-            if (enableHpTracking || enableEnergyTracking || showShieldDecisionOverlay) {
-                sampledOppHpPct = detectFloatingHpBarPct(
-                    screen = screen,
-                    searchRect = oppHpCorridorRect,
-                    fullScreenWidth = w,
-                    isOpponent = true,
-                    postCutsceneDefenderZoom = isPostUserChargeOppZoomScan
-                )
-                sampledPlayerHpPct = detectFloatingHpBarPct(
-                    screen = screen,
-                    searchRect = playerHpCorridorRect,
-                    fullScreenWidth = w,
-                    isOpponent = false,
-                    postCutsceneDefenderZoom = isPostOppChargePlayerZoomScan
-                )
-                arbitratePostCutsceneZoomHpOwnership(
-                    w = w,
-                    h = h,
-                    nowMs = scanNowMs,
-                    isPostOppChargePlayerZoom = isPostOppChargePlayerZoomScan,
-                    isPostUserChargeOppZoom = isPostUserChargeOppZoomScan
-                )
+
+            if (hasLobbyCombatOrEntryCue) {
+                sampledPlayerShields = detectActiveShieldCount(screen, playerShieldRect)
+                sampledOppShields = detectActiveShieldCount(screen, oppShieldRect)
+                if (enableHpTracking || enableEnergyTracking || showShieldDecisionOverlay) {
+                    sampledOppHpPct = detectFloatingHpBarPct(
+                        screen = screen,
+                        searchRect = oppHpCorridorRect,
+                        fullScreenWidth = w,
+                        isOpponent = true,
+                        postCutsceneDefenderZoom = isPostUserChargeOppZoomScan
+                    )
+                    sampledPlayerHpPct = detectFloatingHpBarPct(
+                        screen = screen,
+                        searchRect = playerHpCorridorRect,
+                        fullScreenWidth = w,
+                        isOpponent = false,
+                        postCutsceneDefenderZoom = isPostOppChargePlayerZoomScan
+                    )
+                    arbitratePostCutsceneZoomHpOwnership(
+                        w = w,
+                        h = h,
+                        nowMs = scanNowMs,
+                        isPostOppChargePlayerZoom = isPostOppChargePlayerZoomScan,
+                        isPostUserChargeOppZoom = isPostUserChargeOppZoomScan
+                    )
+                } else {
+                    sampledOppHpPct = -1
+                    sampledPlayerHpPct = -1
+                    sampledOppHpLeftX = -1
+                    sampledOppHpRightX = -1
+                    sampledPlayerHpLeftX = -1
+                    sampledPlayerHpRightX = -1
+                    sampledOppHasPendingDmg = false
+                    sampledPlayerHasPendingDmg = false
+                    sampledOppPendingDmgPct = 0
+                    sampledPlayerPendingDmgPct = 0
+                }
+                // v4.06: 100ms (10 Hz) Top-Center 5-Second Countdown Circle & Top-Right Opponent Nameplate Box Detector:
+                // Run BEFORE detectChargedMoveButtonFillLevels so an active 5s countdown circle immediately suppresses
+                // false 0% charge circle matches on the bottom "NOT NOW" text (`(0.50w, 0.8932h)`).
+                // v5.13 Fix 1: Never treat the 10-second post-faint switch countdown circle as a 5-second opponent charged attack circle
+                sampledTopCountdownCircleVisible = if (isPostFaintSwitchPromptActive) false else detectTopCountdownCircle(screen, w, h)
+                if (sampledTopCountdownCircleVisible) {
+                    topCountdownCircleConfirmFrames = (topCountdownCircleConfirmFrames + 1).coerceAtMost(30)
+                    topCountdownCircleMissingFrames = 0
+                    // v4.07: 2-frame confirmation debounce before activating the top countdown state to eliminate 1-frame startup flicker
+                    if (topCountdownCircleConfirmFrames >= 2) {
+                        isTopCountdownCircleActive = true
+                    }
+                } else {
+                    topCountdownCircleMissingFrames = (topCountdownCircleMissingFrames + 1).coerceAtMost(30)
+                    if (topCountdownCircleMissingFrames >= 3 || isPostFaintSwitchPromptActive) {
+                        topCountdownCircleConfirmFrames = 0
+                        isTopCountdownCircleActive = false
+                    }
+                }
+                if (!isWaitingLobbyBeforeCombat) {
+                    detectChargedMoveButtonFillLevels(screen, w, h)
+                }
             } else {
+                sampledPlayerShields = 2
+                sampledOppShields = 2
                 sampledOppHpPct = -1
                 sampledPlayerHpPct = -1
                 sampledOppHpLeftX = -1
@@ -14262,27 +14513,12 @@ class OverlayService : LifecycleService() {
                 sampledPlayerHasPendingDmg = false
                 sampledOppPendingDmgPct = 0
                 sampledPlayerPendingDmgPct = 0
+                sampledOppHpRowY = -1
+                sampledPlayerHpRowY = -1
+                sampledTopCountdownCircleVisible = false
+                topCountdownCircleConfirmFrames = 0
+                isTopCountdownCircleActive = false
             }
-            // v4.06: 100ms (10 Hz) Top-Center 5-Second Countdown Circle & Top-Right Opponent Nameplate Box Detector:
-            // Run BEFORE detectChargedMoveButtonFillLevels so an active 5s countdown circle immediately suppresses
-            // false 0% charge circle matches on the bottom "NOT NOW" text (`(0.50w, 0.8932h)`).
-            // v5.13 Fix 1: Never treat the 10-second post-faint switch countdown circle as a 5-second opponent charged attack circle
-            sampledTopCountdownCircleVisible = if (isPostFaintSwitchPromptActive) false else detectTopCountdownCircle(screen, w, h)
-            if (sampledTopCountdownCircleVisible) {
-                topCountdownCircleConfirmFrames = (topCountdownCircleConfirmFrames + 1).coerceAtMost(30)
-                topCountdownCircleMissingFrames = 0
-                // v4.07: 2-frame confirmation debounce before activating the top countdown state to eliminate 1-frame startup flicker
-                if (topCountdownCircleConfirmFrames >= 2) {
-                    isTopCountdownCircleActive = true
-                }
-            } else {
-                topCountdownCircleMissingFrames = (topCountdownCircleMissingFrames + 1).coerceAtMost(30)
-                if (topCountdownCircleMissingFrames >= 3 || isPostFaintSwitchPromptActive) {
-                    topCountdownCircleConfirmFrames = 0
-                    isTopCountdownCircleActive = false
-                }
-            }
-            detectChargedMoveButtonFillLevels(screen, w, h)
             val activeBaseLowerForAura = activeOpponentSpecies.trim().lowercase()
             val uMonRawForAura = activeUserPokemonName.orEmpty()
             val auraLeague = currentPreset?.league ?: "MASTER LEAGUE"
@@ -14342,7 +14578,11 @@ class OverlayService : LifecycleService() {
                 }
                 sampledShadowAura = ShadowAuraScanSample(valid = false)
             }
-            val hudTopForBadge = if (currentLayoutMode == "option2") Int.MAX_VALUE else layoutParams.y
+            val hudTopForBadge = if (currentLayoutMode == "option2") {
+                Int.MAX_VALUE
+            } else {
+                (layoutParams.y.toFloat() * h.toFloat() / screenHeight.coerceAtLeast(1).toFloat()).roundToInt()
+            }
             val activeOppFormTierForVision = getCurrentOpponentFormLockTier(activeBaseLowerForAura)
             val obsCpForFormVision = if (activeOppSlotForAura in 0..2) oppSlotObservedCp.getOrElse(activeOppSlotForAura) { -1 } else -1
             val allowMegasForBadge = OverlayService.isMegaAllowedInLeagueStatic(auraLeague)
@@ -14579,14 +14819,16 @@ class OverlayService : LifecycleService() {
             when {
                 isChargedWindowForFastOcr -> 250L
                 isBattleIntroCountdownActive || (isIdleStandbyWindow && currentFrameTimestampMs < idleTransitionWakeUntilMs) -> 300L
+                isWaitingLobbyBeforeCombat && !hasLobbyCombatOrEntryCue && !lastFrameWasChoosePartyScreen && nowMs >= forcePartyScanUntilMs -> 900L
                 else -> 750L
             }
         } else {
             when {
-                isChargedWindowForFastOcr || isBattleIntroCountdownActive || isWaitingForOpponent || isSwapOrHpBurstActive ||
+                isChargedWindowForFastOcr || isBattleIntroCountdownActive || (isWaitingForOpponent && hasLobbyCombatOrEntryCue) || isSwapOrHpBurstActive ||
                     (isIdleStandbyWindow && (currentFrameTimestampMs < idleTransitionWakeUntilMs ||
                         (sampledPlayerBalls == 3 && sampledOppBalls == 3) ||
                         sampledTopRightNameplateVisible)) -> 150L
+                isWaitingLobbyBeforeCombat && !hasLobbyCombatOrEntryCue && !lastFrameWasChoosePartyScreen && nowMs >= forcePartyScanUntilMs -> 650L
                 else -> 500L
             }
         }
@@ -14685,41 +14927,54 @@ class OverlayService : LifecycleService() {
         // v10.34: Serialize all battle state-machine & cachedOcr*Lines mutations onto Dispatchers.Main
         // (keeping pixel scanning, ImageReader/captureLock, ML Kit OCR, and WebP thumbnail compression off Main).
         val pixelScanFrameTimestampMs = currentFrameTimestampMs
-        withContext(Dispatchers.Main) {
-            if (frameEpoch == battleResetEpoch && (System.currentTimeMillis() - lastBattleResetTimeMs) >= 600L) {
-                synchronized(battleStateMachineLock) {
-                    if (clearAllCachedOcrOnMain) {
-                        if (cachedOcrOppLines.isNotEmpty()) cachedOcrOppLines = emptyList()
-                        if (cachedOcrPlayerTopLines.isNotEmpty()) cachedOcrPlayerTopLines = emptyList()
-                        if (cachedOcrPlayerMoveLines.isNotEmpty()) cachedOcrPlayerMoveLines = emptyList()
-                        if (cachedOcrMidBannerLines.isNotEmpty()) cachedOcrMidBannerLines = emptyList()
-                    } else if (clearBottomMovesOcrOnMain && cachedOcrPlayerMoveLines.isNotEmpty()) {
-                        cachedOcrPlayerMoveLines = emptyList()
-                    }
-                    runWithCoalescedBattlePush {
-                        if (!isBattleMenuScreen(cachedOcrOppLines, cachedOcrPlayerTopLines, cachedOcrPlayerMoveLines)) {
-                            if (!isIdleStandbyWindow || hasIdleCombatOrIntroCue) {
-                                updateSteadyFrameBallAndShieldState()
-                                updateLiveHpAndChargedAttackState(
-                                    cachedOcrOppLines,
-                                    cachedOcrPlayerTopLines,
-                                    cachedOcrPlayerMoveLines,
-                                    cachedOcrMidBannerLines,
-                                    isPixelScanTick = true
+        val isPureIdleMainNoOp = isIdleStandbyWindow &&
+            !hasIdleCombatOrIntroCue &&
+            !clearAllCachedOcrOnMain &&
+            !hasAnyCachedOcrLinesOnMain &&
+            introCountdownConfirmFrames == 0 &&
+            !isCountdownDimmedState &&
+            !(activeOneBattleDvrRecording || activeAlwaysOnDvrEnabled || activeOneBattleDvrArmed)
+        if (!isPureIdleMainNoOp) {
+            withContext(Dispatchers.Main) {
+                if (frameEpoch == battleResetEpoch && (System.currentTimeMillis() - lastBattleResetTimeMs) >= 600L) {
+                    synchronized(battleStateMachineLock) {
+                        if (clearAllCachedOcrOnMain) {
+                            if (cachedOcrOppLines.isNotEmpty()) cachedOcrOppLines = emptyList()
+                            if (cachedOcrPlayerTopLines.isNotEmpty()) cachedOcrPlayerTopLines = emptyList()
+                            if (cachedOcrPlayerMoveLines.isNotEmpty()) cachedOcrPlayerMoveLines = emptyList()
+                            if (cachedOcrMidBannerLines.isNotEmpty()) cachedOcrMidBannerLines = emptyList()
+                            hasAnyCachedOcrLinesOnMain = false
+                        } else if (clearBottomMovesOcrOnMain && cachedOcrPlayerMoveLines.isNotEmpty()) {
+                            cachedOcrPlayerMoveLines = emptyList()
+                            hasAnyCachedOcrLinesOnMain = cachedOcrOppLines.isNotEmpty() ||
+                                cachedOcrPlayerTopLines.isNotEmpty() ||
+                                cachedOcrMidBannerLines.isNotEmpty()
+                        }
+                        runWithCoalescedBattlePush {
+                            if (!isBattleMenuScreen(cachedOcrOppLines, cachedOcrPlayerTopLines, cachedOcrPlayerMoveLines)) {
+                                if (!isIdleStandbyWindow || hasIdleCombatOrIntroCue) {
+                                    updateSteadyFrameBallAndShieldState()
+                                    updateLiveHpAndChargedAttackState(
+                                        cachedOcrOppLines,
+                                        cachedOcrPlayerTopLines,
+                                        cachedOcrPlayerMoveLines,
+                                        cachedOcrMidBannerLines,
+                                        isPixelScanTick = true
+                                    )
+                                }
+                                checkAndTriggerBattleIntroCountdown(
+                                    oppLines = cachedOcrOppLines,
+                                    playerTopLines = cachedOcrPlayerTopLines,
+                                    midBannerLines = cachedOcrMidBannerLines
                                 )
                             }
-                            checkAndTriggerBattleIntroCountdown(
-                                oppLines = cachedOcrOppLines,
-                                playerTopLines = cachedOcrPlayerTopLines,
-                                midBannerLines = cachedOcrMidBannerLines
-                            )
                         }
-                    }
-                    if ((activeOneBattleDvrRecording || activeAlwaysOnDvrEnabled || activeOneBattleDvrArmed) &&
-                        ((isBattleActive && !isWaitingForOpponent) || isBattleIntroCountdownActive)
-                    ) {
-                        latestDvrTraceSnapshot = buildDvrTraceSnapshot(pixelScanFrameTimestampMs)
-                        ensureDvrFrameTickerRunning()
+                        if ((activeOneBattleDvrRecording || activeAlwaysOnDvrEnabled || activeOneBattleDvrArmed) &&
+                            ((isBattleActive && !isWaitingForOpponent) || isBattleIntroCountdownActive)
+                        ) {
+                            latestDvrTraceSnapshot = buildDvrTraceSnapshot(pixelScanFrameTimestampMs)
+                            ensureDvrFrameTickerRunning()
+                        }
                     }
                 }
             }
@@ -14740,10 +14995,15 @@ class OverlayService : LifecycleService() {
             lifecycleScope.launch(Dispatchers.Default) {
                 try {
                     val gap = 16
-                    // v4.05: Compact scaling (~1.3 MP total instead of 5.5 MP) so ML Kit inference finishes in <75ms!
-                    val topScale = if (isFastCutsceneOcrMode) 1.0f else 1.35f
-                    val movesScale = if (isFastCutsceneOcrMode) 0.85f else 0.90f
-                    val midScale = 0.85f
+                    // Tall-screen 1080p OCR diet: cap top upscaling at 1.10x on wide opp crops, tighten moves/mid downscales,
+                    // and elide empty black-on-white mid-banner strip unless >=16 white glyph pixels appear.
+                    val topScale = when {
+                        isFastCutsceneOcrMode -> 1.0f
+                        capturedOppRect.width() >= 520 -> 1.10f
+                        else -> 1.30f
+                    }
+                    val movesScale = if (isFastCutsceneOcrMode) 0.72f else 0.78f
+                    val midScale = 0.65f
 
                     val dstOppW = (capturedOppRect.width() * topScale).toInt().coerceAtLeast(1)
                     val dstOppH = (capturedOppRect.height() * topScale).toInt().coerceAtLeast(1)
@@ -14754,7 +15014,19 @@ class OverlayService : LifecycleService() {
                     val ocrMovesZoneH = if (capturedMovesRect != null) (movesH + gap + movesH) else 0
                     val dstMidW = (capturedMidRect.width() * midScale).toInt().coerceAtLeast(1)
                     val dstMidH = (capturedMidRect.height() * midScale).toInt().coerceAtLeast(1)
-                    val ocrMidZoneH = dstMidH + gap + dstMidH
+
+                    val probeMidRect = Rect(0, 0, dstMidW, dstMidH)
+                    val midWhiteGlyphCount = drawBinarizedWhiteTextCropOnto(
+                        rawPackForAsync,
+                        capturedMidRect,
+                        null,
+                        probeMidRect,
+                        ocrFilterPaint,
+                        dstMidW,
+                        dstMidH
+                    )
+                    val includeMidBw = midWhiteGlyphCount >= 16
+                    val ocrMidZoneH = if (includeMidBw) (dstMidH + gap + dstMidH) else dstMidH
 
                     val compW = max(max(max(dstOppW, dstPlayerW), movesW), dstMidW).coerceAtLeast(100)
                     val ocrOppZoneH = dstOppH + gap + dstOppH
@@ -14765,37 +15037,24 @@ class OverlayService : LifecycleService() {
                         ocrOppZoneH + gap + ocrPlayerZoneH
                     }
                     val compH = ocrMovesBottomY + gap + ocrMidZoneH
+                    val compSlot = (if (capturedMovesRect != null) 2 else 0) or (if (includeMidBw) 1 else 0)
 
                     val compositeForOcr: Bitmap? = try {
-                        if (capturedMovesRect != null) {
-                            var cur = reusableOcrCompositeFullBitmap
-                            if (cur == null || cur.isRecycled || cur.width != compW || cur.height != compH) {
-                                cur?.let { if (!it.isRecycled) it.recycle() }
-                                cur = Bitmap.createBitmap(compW, compH, Bitmap.Config.ARGB_8888)
-                                reusableOcrCompositeFullBitmap = cur
-                                reusableOcrCompositeFullCanvas = Canvas(cur)
-                            }
-                            cur
-                        } else {
-                            var cur = reusableOcrCompositeCompactBitmap
-                            if (cur == null || cur.isRecycled || cur.width != compW || cur.height != compH) {
-                                cur?.let { if (!it.isRecycled) it.recycle() }
-                                cur = Bitmap.createBitmap(compW, compH, Bitmap.Config.ARGB_8888)
-                                reusableOcrCompositeCompactBitmap = cur
-                                reusableOcrCompositeCompactCanvas = Canvas(cur)
-                            }
-                            cur
+                        var cur = reusableOcrCompositeBitmaps[compSlot]
+                        if (cur == null || cur.isRecycled || cur.width != compW || cur.height != compH) {
+                            cur?.let { if (!it.isRecycled) it.recycle() }
+                            cur = Bitmap.createBitmap(compW, compH, Bitmap.Config.ARGB_8888)
+                            reusableOcrCompositeBitmaps[compSlot] = cur
+                            reusableOcrCompositeCanvases[compSlot] = Canvas(cur)
                         }
+                        cur
                     } catch (_: Exception) {
                         null
                     }
 
                     val ocrBmp = compositeForOcr ?: return@launch
-                    val canvas = if (capturedMovesRect != null) {
-                        reusableOcrCompositeFullCanvas ?: Canvas(ocrBmp).also { reusableOcrCompositeFullCanvas = it }
-                    } else {
-                        reusableOcrCompositeCompactCanvas ?: Canvas(ocrBmp).also { reusableOcrCompositeCompactCanvas = it }
-                    }
+                    val canvas = reusableOcrCompositeCanvases[compSlot]
+                        ?: Canvas(ocrBmp).also { reusableOcrCompositeCanvases[compSlot] = it }
                     canvas.drawColor(Color.BLACK)
 
                     val dstOppRaw = Rect(0, 0, dstOppW, dstOppH)
@@ -14803,21 +15062,23 @@ class OverlayService : LifecycleService() {
                     val dstPlayerRaw = Rect(0, ocrOppZoneH + gap, dstPlayerW, ocrOppZoneH + gap + dstPlayerH)
                     val dstPlayerBw = Rect(0, ocrOppZoneH + gap + dstPlayerH + gap, dstPlayerW, ocrOppZoneH + gap + ocrPlayerZoneH)
                     val dstMidBannerRaw = Rect(0, ocrMovesBottomY + gap, dstMidW, ocrMovesBottomY + gap + dstMidH)
-                    val dstMidBannerBw = Rect(0, ocrMovesBottomY + gap + dstMidH + gap, dstMidW, compH)
 
                     canvas.drawBitmap(rawPackForAsync, capturedOppRect, dstOppRaw, ocrFilterPaint)
-                    drawBinarizedWhiteTextCropOnto(rawPackForAsync, capturedOppRect, canvas, dstOppBw, ocrFilterPaint)
+                    drawBinarizedWhiteTextCropOnto(rawPackForAsync, capturedOppRect, canvas, dstOppBw, ocrFilterPaint, dstOppW, dstOppH)
                     canvas.drawBitmap(rawPackForAsync, capturedPlayerRect, dstPlayerRaw, ocrFilterPaint)
-                    drawBinarizedWhiteTextCropOnto(rawPackForAsync, capturedPlayerRect, canvas, dstPlayerBw, ocrFilterPaint)
+                    drawBinarizedWhiteTextCropOnto(rawPackForAsync, capturedPlayerRect, canvas, dstPlayerBw, ocrFilterPaint, dstPlayerW, dstPlayerH)
                     if (capturedMovesRect != null && movesW > 0 && movesH > 0) {
                         val movesTopY = ocrOppZoneH + gap + ocrPlayerZoneH + gap
                         val dstMovesRaw = Rect(0, movesTopY, movesW, movesTopY + movesH)
                         val dstMovesBw = Rect(0, movesTopY + movesH + gap, movesW, ocrMovesBottomY)
                         canvas.drawBitmap(rawPackForAsync, capturedMovesRect, dstMovesRaw, ocrFilterPaint)
-                        drawBinarizedWhiteTextCropOnto(rawPackForAsync, capturedMovesRect, canvas, dstMovesBw, ocrFilterPaint)
+                        drawBinarizedWhiteTextCropOnto(rawPackForAsync, capturedMovesRect, canvas, dstMovesBw, ocrFilterPaint, movesW, movesH)
                     }
                     canvas.drawBitmap(rawPackForAsync, capturedMidRect, dstMidBannerRaw, ocrFilterPaint)
-                    drawBinarizedWhiteTextCropOnto(rawPackForAsync, capturedMidRect, canvas, dstMidBannerBw, ocrFilterPaint)
+                    if (includeMidBw) {
+                        val dstMidBannerBw = Rect(0, ocrMovesBottomY + gap + dstMidH + gap, dstMidW, compH)
+                        drawBinarizedWhiteTextCropOnto(rawPackForAsync, capturedMidRect, canvas, dstMidBannerBw, ocrFilterPaint, dstMidW, dstMidH)
+                    }
 
                     val ocrLaunchMs = System.currentTimeMillis()
                     val yDivider1 = ocrOppZoneH + gap / 2
@@ -14872,6 +15133,10 @@ class OverlayService : LifecycleService() {
                                     cachedOcrPlayerTopLines = playerTopLines
                                     cachedOcrPlayerMoveLines = playerMoveLines
                                     cachedOcrMidBannerLines = midBannerLines
+                                    hasAnyCachedOcrLinesOnMain = oppLines.isNotEmpty() ||
+                                        playerTopLines.isNotEmpty() ||
+                                        playerMoveLines.isNotEmpty() ||
+                                        midBannerLines.isNotEmpty()
 
                                     runWithCoalescedBattlePush {
                                         if (!isBattleMenuScreen(oppLines, playerTopLines, playerMoveLines)) {
@@ -14899,7 +15164,7 @@ class OverlayService : LifecycleService() {
                                                 midBannerLines = midBannerLines,
                                                 playerMoveLines = playerMoveLines,
                                                 midRawTopY = ocrMovesBottomY + gap,
-                                                midBwTopY = ocrMovesBottomY + gap + dstMidH + gap,
+                                                midBwTopY = if (includeMidBw) (ocrMovesBottomY + gap + dstMidH + gap) else (compH + gap),
                                                 midDstH = dstMidH,
                                                 midDstW = dstMidW,
                                                 movesRawTopY = movesTopYForCallout,
@@ -14940,6 +15205,9 @@ class OverlayService : LifecycleService() {
                     isOcrInFlight = false
                 }
             }
+        }
+        } finally {
+            releasePinnedVisionBitmap(pinnedSlotIdx)
         }
     }
 
@@ -16422,7 +16690,7 @@ class OverlayService : LifecycleService() {
         canAdaptBaseline: Boolean
     ): Boolean {
         if (slotIdx !in 0..2 || sampledRowY <= 0) return false
-        val emaTolPx = (screenHeight * 0.025f).toInt().coerceAtLeast(12)
+        val emaTolPx = (captureHeight * 0.025f).toInt().coerceAtLeast(12)
         if (canAdaptBaseline && sampledRowY >= minValidRowY) {
             val prevBaseY = baselineArr[slotIdx]
             if (prevBaseY <= 0) {
@@ -17128,7 +17396,7 @@ class OverlayService : LifecycleService() {
             oppPreSwapCorroboratedTimestampMs = 0L
         }
         if (isNewPixelFrame && canSampleOppHpBars && !isWaitingForOpponent && activeOppIdx in 0..2 && !oppFaintedSlots[activeOppIdx]) {
-            val minSwapRowY = (screenHeight * 0.22f).toInt()
+            val minSwapRowY = (captureHeight * 0.22f).toInt()
             val curCommittedOppHp = oppSlotHpPct[activeOppIdx].coerceIn(1, 100)
             if (sampledOppHpPct in 65..98 && sampledOppHpRowY >= minSwapRowY && sampledOppHpPct >= curCommittedOppHp + 22) {
                 if (oppPreSwapRawHpPct in 65..98 &&
@@ -19280,7 +19548,7 @@ class OverlayService : LifecycleService() {
                 slotIdx = activeUserIdx,
                 sampledRowY = sampledPlayerHpRowY,
                 minValidRowY = 0,
-                zoomThresholdPx = (screenHeight * 0.035f).toInt(),
+                zoomThresholdPx = (captureHeight * 0.035f).toInt(),
                 canAdaptBaseline = canAdaptPlayerHpBaseline
             )
 
@@ -19909,7 +20177,7 @@ class OverlayService : LifecycleService() {
             val lastScannedOppHp = lastScannedOppSlotHpPct[activeOppIdx].coerceIn(1, 100)
             val currentOppHp = oppSlotHpPct[activeOppIdx].coerceIn(1, 100)
 
-            val minValidOppHpRowY = (screenHeight * 0.22f).toInt()
+            val minValidOppHpRowY = (captureHeight * 0.22f).toInt()
             val canAdaptOppHpBaseline = areChargeCirclesVisibleNow &&
                 pendingChargedAttackActor.isEmpty() &&
                 combatHudStableFrames >= 3 &&
@@ -19921,7 +20189,7 @@ class OverlayService : LifecycleService() {
                 slotIdx = activeOppIdx,
                 sampledRowY = sampledOppHpRowY,
                 minValidRowY = minValidOppHpRowY,
-                zoomThresholdPx = (screenHeight * 0.038f).toInt(),
+                zoomThresholdPx = (captureHeight * 0.038f).toInt(),
                 canAdaptBaseline = canAdaptOppHpBaseline
             )
 
@@ -27560,12 +27828,14 @@ class OverlayService : LifecycleService() {
         val isShow6 = prefs.getString(PREFS_KEY_APP_COMBAT_MODE, "gbl") == "show6"
         val key = if (isShow6) PREFS_KEY_SHOW6_BATTLE_LOGS else PREFS_KEY_BATTLE_LOGS
         val raw = prefs.getString(key, "[]") ?: "[]"
-        if (raw == cachedLiveHudSyncLogsRaw && key == cachedLiveHudSyncLogsKey) {
+        val normLeague = normalizeLeagueKeyStatic(league)
+        if (raw == cachedLiveHudSyncLogsRaw && key == cachedLiveHudSyncLogsKey && normLeague == cachedLiveHudSyncLogsLeague) {
             return cachedLiveHudSyncLogsParsed
         }
         val loaded = OverlayService.loadSeasonSyncLogsForLeagueStatic(prefs, gson, league, isShow6 = isShow6, empiricalLimit = null)
         cachedLiveHudSyncLogsRaw = raw
         cachedLiveHudSyncLogsKey = key
+        cachedLiveHudSyncLogsLeague = normLeague
         cachedLiveHudSyncLogsParsed = loaded
         liveMovesetProfileCache.clear()
         return loaded
@@ -30562,14 +30832,17 @@ class OverlayService : LifecycleService() {
      * BATTLE CALCULATIONS:
      * Calculates turn alignment, opponent incoming damage, and player outgoing damage ("My Dmg to [Opponent]")
      */
+    private fun quantizeScanMs5(ms: Long): Long = if (ms <= 0L) 0L else ((ms + 2L) / 5L) * 5L
+
     internal fun recalculateAndPushBattleData() {
-        if (isHeadlessReplayInstance) return
+        if (isHeadlessReplayInstance || isLogOnlyStealthMode) return
         if ((coalescePushDepthTl.get() ?: 0) > 0) {
             coalescePushDirtyTl.set(true)
             return
         }
         if (Looper.myLooper() == Looper.getMainLooper()) {
             battlePushPendingOnMain.set(false)
+            if (isLogOnlyStealthMode) return
             val jsonStr = buildBattlePayloadJson(isReplayMode = false)
             if (!isLogOnlyStealthMode && jsonStr != lastPushedBattlePayloadJson) {
                 lastPushedBattlePayloadJson = jsonStr
@@ -30580,6 +30853,7 @@ class OverlayService : LifecycleService() {
         if (battlePushPendingOnMain.compareAndSet(false, true)) {
             Handler(Looper.getMainLooper()).post {
                 battlePushPendingOnMain.set(false)
+                if (isLogOnlyStealthMode) return@post
                 val jsonStr = buildBattlePayloadJson(isReplayMode = false)
                 if (!isLogOnlyStealthMode && jsonStr != lastPushedBattlePayloadJson) {
                     lastPushedBattlePayloadJson = jsonStr
@@ -30874,10 +31148,10 @@ class OverlayService : LifecycleService() {
                 "isLogOnlyStealthMode" to isLogOnlyStealthMode,
                 "isOverlayMinimized" to false,
                 "scanHzMode" to currentScanHzMode,
-                "lastScanDurationMs" to effectiveWaitingScanMs,
-                "lastBattleAvgScanMs" to lastBattleAvgScanMs,
-                "lastHpScanDurationMs" to effectiveWaitingHpScanMs,
-                "lastBattleAvgHpScanMs" to lastBattleAvgHpScanMs,
+                "lastScanDurationMs" to quantizeScanMs5(effectiveWaitingScanMs),
+                "lastBattleAvgScanMs" to quantizeScanMs5(lastBattleAvgScanMs),
+                "lastHpScanDurationMs" to quantizeScanMs5(effectiveWaitingHpScanMs),
+                "lastBattleAvgHpScanMs" to quantizeScanMs5(lastBattleAvgHpScanMs),
                 "enableHpTracking" to enableHpTracking,
                 "enableEnergyTracking" to enableEnergyTracking,
                 "hideDamagePercents" to hideDamagePercents,
@@ -32585,6 +32859,9 @@ class OverlayService : LifecycleService() {
                 isShieldDecisionOverlayUnlockedByTier() &&
                 (isAttackIncomingPromptActive || isShieldDecisionOverlayVisible) &&
                 !isWaitingForOpponent
+            if (!isReplayMode && !isVisible) {
+                return@run mapOf("visible" to false)
+            }
             val oppPlusMove = activeOppMoveSelection.plusMove
             val twoRegLocked = activeOppMoveSelection.isTwoMovesLocked
             val candMoves: List<String> = activeOppMoveSelection.allPossibleMoves.ifEmpty {
@@ -32907,10 +33184,10 @@ class OverlayService : LifecycleService() {
             "activeOppMoveReady" to ((scannedOpponentsData.getOrNull(activeOppSlotSafe)?.get("isMoveReady") as? Boolean) ?: false),
             "activeOppEnergyLabel" to ((scannedOpponentsData.getOrNull(activeOppSlotSafe)?.get("energyLabel") as? String) ?: "0E"),
             "scanHzMode" to currentScanHzMode,
-            "lastScanDurationMs" to (if (isBattleActive && lastScanDurationMs > 0L) lastScanDurationMs else if (lastBattleAvgScanMs > 0L) lastBattleAvgScanMs else lastScanDurationMs),
-            "lastBattleAvgScanMs" to lastBattleAvgScanMs,
-            "lastHpScanDurationMs" to (if (isBattleActive && lastHpScanDurationMs > 0L) lastHpScanDurationMs else if (lastBattleAvgHpScanMs > 0L) lastBattleAvgHpScanMs else lastHpScanDurationMs),
-            "lastBattleAvgHpScanMs" to lastBattleAvgHpScanMs,
+            "lastScanDurationMs" to quantizeScanMs5(if (isBattleActive && lastScanDurationMs > 0L) lastScanDurationMs else if (lastBattleAvgScanMs > 0L) lastBattleAvgScanMs else lastScanDurationMs),
+            "lastBattleAvgScanMs" to quantizeScanMs5(lastBattleAvgScanMs),
+            "lastHpScanDurationMs" to quantizeScanMs5(if (isBattleActive && lastHpScanDurationMs > 0L) lastHpScanDurationMs else if (lastBattleAvgHpScanMs > 0L) lastBattleAvgHpScanMs else lastHpScanDurationMs),
+            "lastBattleAvgHpScanMs" to quantizeScanMs5(lastBattleAvgHpScanMs),
             "scanTurnOffsetMs" to scanTurnOffsetMs,
             "battleTurnIndex" to battleTurnIndex,
             "teamArchetype" to teamArchetype,
@@ -33185,14 +33462,16 @@ class OverlayService : LifecycleService() {
                 imageReader = null
                 lastScreenRefreshUptimeMs = 0L
                 hasValidCachedFrame = false
-                reusableCleanCanvas = null
-                cachedScreenBitmap?.let { if (!it.isRecycled) it.recycle() }
                 cachedScreenBitmap = null
+                latestCapturePoolIdx = -1
+                capturePoolPinCounts.fill(0)
+                for (slot in 0..2) {
+                    capturePoolCanvases[slot] = null
+                    capturePoolBitmaps[slot]?.let { if (!it.isRecycled) it.recycle() }
+                    capturePoolBitmaps[slot] = null
+                }
                 reusableStrideBitmap?.let { if (!it.isRecycled) it.recycle() }
                 reusableStrideBitmap = null
-                reusableVisionCanvas = null
-                reusableVisionScreenBitmap?.let { if (!it.isRecycled) it.recycle() }
-                reusableVisionScreenBitmap = null
             }
             synchronized(hudThumbEncodeLock) {
                 reusableHudThumbCanvas = null
@@ -33205,14 +33484,14 @@ class OverlayService : LifecycleService() {
                 reusableOcrRawPackCanvas = null
                 reusableOcrRawPackBitmap?.let { if (!it.isRecycled) it.recycle() }
                 reusableOcrRawPackBitmap = null
+                reusableOcrBwCanvas = null
                 reusableOcrBwBitmap?.let { if (!it.isRecycled) it.recycle() }
                 reusableOcrBwBitmap = null
-                reusableOcrCompositeFullCanvas = null
-                reusableOcrCompositeFullBitmap?.let { if (!it.isRecycled) it.recycle() }
-                reusableOcrCompositeFullBitmap = null
-                reusableOcrCompositeCompactCanvas = null
-                reusableOcrCompositeCompactBitmap?.let { if (!it.isRecycled) it.recycle() }
-                reusableOcrCompositeCompactBitmap = null
+                for (slot in 0 until reusableOcrCompositeBitmaps.size) {
+                    reusableOcrCompositeCanvases[slot] = null
+                    reusableOcrCompositeBitmaps[slot]?.let { if (!it.isRecycled) it.recycle() }
+                    reusableOcrCompositeBitmaps[slot] = null
+                }
             }
         } catch (_: Exception) {}
 

@@ -309,30 +309,18 @@
         /* v6.00: Condensed 2-Line 4-Pillar AI Tactical Coach + Throw/Catch Timing Blink Alerts */
         @keyframes throwBlink {
             0%, 100% {
-                background: rgba(220, 38, 38, 0.94);
-                border-color: #fef08a;
-                color: #ffffff;
                 opacity: 1;
             }
             50% {
-                background: rgba(217, 119, 6, 0.94);
-                border-color: #ffffff;
-                color: #fef9c3;
-                opacity: 0.92;
+                opacity: 0.62;
             }
         }
         @keyframes throwImmediateBlink {
             0%, 100% {
-                background: rgba(185, 28, 28, 0.96);
-                border-color: #fde047;
-                color: #ffffff;
                 opacity: 1;
             }
             50% {
-                background: rgba(127, 29, 29, 0.96);
-                border-color: #fca5a5;
-                color: #fef08a;
-                opacity: 0.86;
+                opacity: 0.56;
             }
         }
         .tactical-rec-row {
@@ -386,33 +374,39 @@
             box-shadow: 0 0 6px rgba(251, 191, 36, 0.65);
         }
         .tactical-rec-row.timing-blink-1 {
+            background: rgba(220, 38, 38, 0.94) !important;
+            border-color: #fef08a !important;
+            color: #ffffff !important;
             animation: throwBlink 0.35s infinite !important;
             border-width: 1.5px !important;
             box-shadow: 0 0 8px rgba(239, 68, 68, 0.85);
+            will-change: opacity;
         }
         .tactical-rec-row.timing-immediate-0 {
+            background: rgba(185, 28, 28, 0.96) !important;
+            border-color: #fde047 !important;
+            color: #ffffff !important;
             animation: throwImmediateBlink 0.22s infinite !important;
             border-width: 1.5px !important;
             box-shadow: 0 0 9px rgba(248, 113, 113, 0.9);
+            will-change: opacity;
         }
         @keyframes oppSwapWarnBlink {
             0%, 100% {
-                background-color: rgba(244, 63, 94, 0.88);
-                border-color: #fda4af;
-                color: #ffffff;
                 opacity: 1;
             }
             50% {
-                background-color: rgba(245, 158, 11, 0.38);
-                border-color: #fde047;
-                color: #fef08a;
-                opacity: 0.88;
+                opacity: 0.58;
             }
         }
         .opp-swap-blink-warning {
+            background-color: rgba(244, 63, 94, 0.88) !important;
+            border-color: #fda4af !important;
+            color: #ffffff !important;
             animation: oppSwapWarnBlink 0.42s infinite !important;
             font-weight: 900 !important;
             box-shadow: 0 0 6px rgba(244, 63, 94, 0.8) !important;
+            will-change: opacity;
         }
         .tactical-rec-line1 {
             display: flex;
@@ -1379,17 +1373,30 @@
             pointer-events: none;
         }
         @keyframes koHaloPulse {
-            0%, 100% { box-shadow: 0 0 0 1.4px #fef08a, 0 0 7px rgba(254, 240, 138, 0.85); }
-            50%      { box-shadow: 0 0 0 2.2px #ffffff, 0 0 10px rgba(244, 63, 94, 0.95); }
+            0%, 100% { opacity: 0.18; transform: scale(0.96); }
+            50%      { opacity: 1; transform: scale(1.06); }
         }
         @keyframes koDiamondPulse {
-            0%, 100% { filter: drop-shadow(0 0 2.5px #fef08a) drop-shadow(0 0 4px rgba(254, 240, 138, 0.85)); }
-            50%      { filter: drop-shadow(0 0 3px #ffffff) drop-shadow(0 0 6px rgba(244, 63, 94, 0.95)); }
+            0%, 100% { opacity: 0.72; transform: scale(0.97); }
+            50%      { opacity: 1; transform: scale(1.06); }
         }
         .dmg-orb.dyn-ko-halo {
+            position: relative;
+            box-shadow: 0 0 0 1.4px #fef08a, 0 0 6px rgba(254, 240, 138, 0.8);
+        }
+        .dmg-orb.dyn-ko-halo::after {
+            content: "";
+            position: absolute;
+            inset: -1.5px;
+            border-radius: inherit;
+            pointer-events: none;
+            box-shadow: 0 0 0 1.8px #ffffff, 0 0 9px rgba(244, 63, 94, 0.95);
+            will-change: opacity, transform;
             animation: koHaloPulse 1.15s ease-in-out infinite;
         }
         .dmg-diamond-wrap.dyn-ko-halo .dmg-diamond-svg {
+            filter: drop-shadow(0 0 2.5px #fef08a) drop-shadow(0 0 4px rgba(244, 63, 94, 0.85));
+            will-change: opacity, transform;
             animation: koDiamondPulse 1.15s ease-in-out infinite;
         }
         .fast-hybrid-badge {
@@ -2698,10 +2705,12 @@
             overflow: visible;
         }
         @keyframes pbKoHaloPulse {
-            0%, 100% { filter: drop-shadow(0 0 1.8px #fef08a); }
-            50% { filter: drop-shadow(0 0 4px #fb7185); }
+            0%, 100% { opacity: 0.72; transform: scale(0.96); }
+            50% { opacity: 1; transform: scale(1.06); }
         }
         .pb-ko-halo {
+            filter: drop-shadow(0 0 2.5px #fb7185);
+            will-change: opacity, transform;
             animation: pbKoHaloPulse 1.2s ease-in-out infinite;
         }
     </style>
@@ -4561,6 +4570,9 @@
                 horizEl.classList.add("hidden");
                 skyEl.classList.remove("hidden");
             }
+            if (typeof render === "function") {
+                render();
+            }
             applyProportionalScale();
             notifyHeight(true);
         }
@@ -4621,21 +4633,24 @@
         }
 
         let lastSentInteractiveRegionsKey = "";
+        let lastLayoutStructureKey = "";
         let notifyHeightRafPending = false;
+        let pendingNotifyHeightForce = false;
 
-        function scheduleNotifyHeight() {
+        function scheduleNotifyHeight(forcePush) {
+            if (forcePush) pendingNotifyHeightForce = true;
             if (notifyHeightRafPending) return;
             notifyHeightRafPending = true;
+            const runFlush = function() {
+                notifyHeightRafPending = false;
+                const fp = pendingNotifyHeightForce;
+                pendingNotifyHeightForce = false;
+                notifyHeight(fp);
+            };
             if (window.requestAnimationFrame) {
-                window.requestAnimationFrame(function() {
-                    notifyHeightRafPending = false;
-                    notifyHeight(false);
-                });
+                window.requestAnimationFrame(runFlush);
             } else {
-                setTimeout(function() {
-                    notifyHeightRafPending = false;
-                    notifyHeight(false);
-                }, 16);
+                setTimeout(runFlush, 16);
             }
         }
 
@@ -4812,6 +4827,25 @@
         }
 
         let lastSwapStateKey = "";
+        let swapClockIntervalId = null;
+
+        function syncSwapClockTimer() {
+            const now = Date.now();
+            const hasActiveTimer = !!battleData && (
+                (battleData.playerSwapEndTimeMs && battleData.playerSwapEndTimeMs > now - 500) ||
+                (battleData.oppSwapEndTimeMs && battleData.oppSwapEndTimeMs > now - 500) ||
+                (typeof battleData.playerSwapRemainingSec === "number" && battleData.playerSwapRemainingSec > 0) ||
+                (typeof battleData.oppSwapRemainingSec === "number" && battleData.oppSwapRemainingSec > 0)
+            );
+            if (hasActiveTimer) {
+                if (!swapClockIntervalId) {
+                    swapClockIntervalId = setInterval(refreshSwapClocks, 250);
+                }
+            } else if (swapClockIntervalId) {
+                clearInterval(swapClockIntervalId);
+                swapClockIntervalId = null;
+            }
+        }
 
         function refreshSwapClocks() {
             const now = Date.now();
@@ -4828,6 +4862,8 @@
             } else if (typeof battleData.oppSwapRemainingSec === "number") {
                 oppSec = Math.max(0, battleData.oppSwapRemainingSec);
             }
+
+            syncSwapClockTimer();
 
             const oppLatched = battleData.oppSwitchValidityLatched !== false;
             const playerLatched = battleData.playerSwitchValidityLatched !== false;
@@ -4849,8 +4885,6 @@
             updateSwapClockBadge(compactOppClockEl, "Swap", oppSec, true, oppLatched);
             updateSwapClockBadge(compactPlayerClockEl, "Swap", playerSec, false, playerLatched);
         }
-
-        setInterval(refreshSwapClocks, 250);
 
         function cyclePlayerShields(e) {
             if (e) e.stopPropagation();
@@ -7230,6 +7264,7 @@
                             let changed = false;
                             [leakBetweenEl, leakBelowEl].forEach(el => {
                                 if (!el) return;
+                                el.__lastLeakMemoKey = "";
                                 if (!el.classList.contains("hidden")) changed = true;
                                 el.classList.add("hidden");
                                 setHtmlIfChanged(el, "");
@@ -7247,6 +7282,7 @@
                             const wasTargetHidden = targetSlotEl ? targetSlotEl.classList.contains("hidden") : false;
                             let otherChanged = false;
                             if (otherSlotEl) {
+                                otherSlotEl.__lastLeakMemoKey = "";
                                 if (!otherSlotEl.classList.contains("hidden")) otherChanged = true;
                                 otherSlotEl.classList.add("hidden");
                                 setHtmlIfChanged(otherSlotEl, "");
@@ -7272,6 +7308,15 @@
                             const isOneTurnOpp = (!isMirrorTurn && oT <= 1);
                             const isFlatNeutral = isMirrorTurn || isOneTurnOpp;
                             const winsCmp = battleData.cmpStatus === "WIN";
+                            const oppRowsSig = oppRowsSrcGlobal.map(r => `${r.shortName || r.name || ""}:${r.energy || 0}`).join(",");
+                            const myRowsSig = myRowsSrcGlobal.map(r => `${r.shortName || r.name || ""}:${r.energy || 0}`).join(",");
+                            const leakMemoKey = `${uT}|${oT}|${maxH}|${trackW}|${barW}|${hideDmgPcts ? 1 : 0}|${winsCmp ? 1 : 0}|${leakLeadOnly ? 1 : 0}|${cursorEnabledGlobal ? 1 : 0}|${winStart}|${oppFastEGlobal}|${myFastEGlobal}|${cursorEnabledGlobal ? Math.round(cadenceNow.oppAnchorEnergy) : 0}|${cursorEnabledGlobal ? Math.round(cadenceNow.myAnchorEnergy) : 0}|${Number(battleData.activeUserEnergy) || 0}|${Number(battleData.activeOppEnergy) || 0}|${oppRowsSig}|${myRowsSig}`;
+                            if (targetSlotEl && !wasTargetHidden && targetSlotEl.__lastLeakMemoKey === leakMemoKey) {
+                                if (otherChanged && typeof scheduleNotifyHeight === "function") {
+                                    scheduleNotifyHeight(true);
+                                }
+                            } else {
+                            if (targetSlotEl) targetSlotEl.__lastLeakMemoKey = leakMemoKey;
 
                             let minFree = oT - 1;
                             if (!isFlatNeutral) {
@@ -7565,6 +7610,7 @@
                                     scheduleNotifyHeight(true);
                                 }
                             }
+                            }
                         }
                     }
 
@@ -7684,7 +7730,8 @@
                 }
             }
 
-            // Render Option 2 (Horizon Belt)
+            // Render Option 2 (Horizon Belt) only when active
+            if (currentMode === "option2") {
             try {
                 const horizonTitle = document.getElementById("horizon-opp-title");
                 const horizonDots = document.getElementById("horizon-matrix-dots");
@@ -7716,6 +7763,7 @@
                 }
             } catch (e) {
                 console.error("Horizon render error", e);
+            }
             }
 
             // v6.42 / v6.50: Render Merged Shield Decision Overlay Card at Bottom of Main Overlay (Live + Replay)
@@ -7876,8 +7924,32 @@
                 console.error("Shield decision card render error", e);
             }
 
+            refreshSwapClocks();
             applyActiveHudModeVisibility(isWaitingState, isReplay);
-            scheduleNotifyHeight();
+            const effHudModeKey = isReplay ? (window.replayHudMode || "live") : (window.liveHudMode || "full");
+            const layoutStructureKey = [
+                currentMode,
+                effHudModeKey,
+                isWaitingState ? 1 : 0,
+                isReplay ? 1 : 0,
+                hudDmgMode,
+                battleData.isLogOnlyStealthMode ? 1 : 0,
+                battleData.isOverlayMinimized ? 1 : 0,
+                (battleData.scannedOpponents || []).length,
+                (battleData.oppMoveTimingRows || []).length,
+                (battleData.myMoveTimingRows || []).length,
+                battleData.showTacticalRec ? 1 : 0,
+                battleData.tacticalRec ? 1 : 0,
+                (battleData.shieldDecisionOverlay && battleData.shieldDecisionOverlay.visible) ? 1 : 0,
+                battleData.postBattleSummary ? 1 : 0,
+                (battleData.eloScanState && battleData.eloScanState.guidedScanActive) ? 1 : 0,
+                battleData.leakGraphPlacement || "",
+                battleData.leakGraphLeadOnly ? 1 : 0
+            ].join("|");
+            if (layoutStructureKey !== lastLayoutStructureKey) {
+                lastLayoutStructureKey = layoutStructureKey;
+                scheduleNotifyHeight(false);
+            }
         }
 
         window.addEventListener("resize", function() {

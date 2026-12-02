@@ -8955,11 +8955,20 @@ internal fun OverlayService.Companion.getSameCpStandardLeagueKeyStatic(league: S
     }
 }
 
+private val seasonStartCacheLock = Any()
+private var cachedSeasonStartRawJson: String? = null
+private var cachedSeasonStartMsValue: Long = 1772571600000L
+
 internal fun OverlayService.Companion.loadCurrentSeasonStartMsStatic(prefs: SharedPreferences?): Long {
     val defaultStartMs = 1772571600000L // GBL Season 26 start fallback
     if (prefs == null) return defaultStartMs
     val raw = prefs.getString(PREFS_KEY_GBL_SEASONS_JSON, null) ?: return defaultStartMs
-    return try {
+    synchronized(seasonStartCacheLock) {
+        if (raw == cachedSeasonStartRawJson) {
+            return cachedSeasonStartMsValue
+        }
+    }
+    val resolved = try {
         val arr = JsonParser.parseString(raw).asJsonArray
         val nowMs = System.currentTimeMillis()
         var latestStart = defaultStartMs
@@ -8974,6 +8983,11 @@ internal fun OverlayService.Companion.loadCurrentSeasonStartMsStatic(prefs: Shar
     } catch (_: Exception) {
         defaultStartMs
     }
+    synchronized(seasonStartCacheLock) {
+        cachedSeasonStartRawJson = raw
+        cachedSeasonStartMsValue = resolved
+    }
+    return resolved
 }
 
 private val seasonLogsParseCacheLock = Any()
@@ -9200,6 +9214,10 @@ internal fun OverlayService.Companion.evaluatePositionWeightedBrStatic(
 }
 
 private val CACHED_CROWD_ELO_META_BY_LEAGUE = java.util.concurrent.ConcurrentHashMap<String, CrowdEloMetaSnapshot>()
+private val CACHED_CROWD_ELO_MISS_KEYS: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
+private val crowdEloJsonParseLock = Any()
+private var cachedCrowdEloRawPrefsJson: String? = null
+private var cachedCrowdEloParsedRoot: com.google.gson.JsonObject? = null
 private val CACHED_CROWD_META_LAST_FETCH_MS = java.util.concurrent.ConcurrentHashMap<String, Long>()
 private val CROWD_META_HTTP_CLIENT: OkHttpClient by lazy {
     OkHttpClient.Builder()
@@ -9435,8 +9453,19 @@ internal fun OverlayService.Companion.loadCrowdEloMetaForLeagueStatic(
     if (prefs != null) {
         try {
             val rawMapJson = prefs.getString(PREFS_KEY_CROWD_ELO_META_CACHE_JSON, null)
-            if (!rawMapJson.isNullOrBlank()) {
-                val rootObj = JsonParser.parseString(rawMapJson).asJsonObject
+            val rootObj: com.google.gson.JsonObject? = synchronized(crowdEloJsonParseLock) {
+                if (rawMapJson != cachedCrowdEloRawPrefsJson) {
+                    CACHED_CROWD_ELO_MISS_KEYS.clear()
+                    cachedCrowdEloRawPrefsJson = rawMapJson
+                    cachedCrowdEloParsedRoot = if (!rawMapJson.isNullOrBlank()) {
+                        try { JsonParser.parseString(rawMapJson).asJsonObject } catch (_: Exception) { null }
+                    } else {
+                        null
+                    }
+                }
+                cachedCrowdEloParsedRoot
+            }
+            if (rootObj != null && exactKey !in CACHED_CROWD_ELO_MISS_KEYS) {
                 val bestEl = rootObj.get(exactKey) ?: rootObj.get("$normLeague|all")
                 if (bestEl != null && bestEl.isJsonObject) {
                     val obj = bestEl.asJsonObject
@@ -9446,6 +9475,7 @@ internal fun OverlayService.Companion.loadCrowdEloMetaForLeagueStatic(
                         return snap
                     }
                 }
+                CACHED_CROWD_ELO_MISS_KEYS.add(exactKey)
             }
         } catch (_: Exception) {}
     }
@@ -9487,6 +9517,11 @@ internal fun OverlayService.Companion.refreshCrowdEloMetaCacheAsync(
                 val parsed = parseCrowdEloMetaResponseJson(body, System.currentTimeMillis()) ?: return@Thread
                 CACHED_CROWD_ELO_META_BY_LEAGUE[cacheKey] = parsed
                 CACHED_CROWD_ELO_META_BY_LEAGUE["$normLeague|latest"] = parsed
+                CACHED_CROWD_ELO_MISS_KEYS.clear()
+                synchronized(crowdEloJsonParseLock) {
+                    cachedCrowdEloRawPrefsJson = null
+                    cachedCrowdEloParsedRoot = null
+                }
                 try {
                     val existingRaw = prefs.getString(PREFS_KEY_CROWD_ELO_META_CACHE_JSON, null)
                     val rootObj = if (!existingRaw.isNullOrBlank()) {

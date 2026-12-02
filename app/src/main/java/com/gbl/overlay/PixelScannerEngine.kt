@@ -87,24 +87,90 @@ import com.gbl.overlay.OverlayService.Companion.PokemonMeta
 // (Pokeballs, Shields, Charge Circles, Prescan Calibration, Floating HP Bars)
 // =============================================================================
 
-private val COUNTDOWN_COS_16 = DoubleArray(16) { i -> kotlin.math.cos((i * 22.5) * Math.PI / 180.0) }
-private val COUNTDOWN_SIN_16 = DoubleArray(16) { i -> kotlin.math.sin((i * 22.5) * Math.PI / 180.0) }
+private val BADGE_RING_RADIAL_MULTS: FloatArray = floatArrayOf(0.58f, 0.78f)
+private val PLATE_X_FRACS_OPP: FloatArray = floatArrayOf(0.840f, 0.870f, 0.900f, 0.930f, 0.955f)
+private val PLATE_X_FRACS_USER: FloatArray = floatArrayOf(0.045f, 0.075f, 0.105f, 0.135f, 0.165f)
+
+internal fun classifyHpFillBand1To3(pixel: Int, borderLuma: Int = 255): Int {
+    val r = (pixel shr 16) and 0xFF
+    val g = (pixel shr 8) and 0xFF
+    val b = pixel and 0xFF
+    // 1. Bright unobstructed HP fill across all 3 zones:
+    if (g >= 175 && r <= 120 && b in 105..242 && (g - r) >= 70 && g >= b - 20) return 1
+    if (r >= 205 && g in 160..255 && b <= 148 && r >= g - 15 && (r - g) <= 75 && (r - b) >= 82 && (g - b) >= 62) return 2
+    if (r >= 185 && g in 40..138 && b in 40..142 && (r - g) >= 68 && (r - b) >= 58 && kotlin.math.abs(g - b) <= 40) return 3
+    // 2. Overlay-dimmed HP fill (only when capsule border is dimmed: borderLuma in 125..184):
+    if (borderLuma in 125..184) {
+        if (g in 52..210 && r <= 95 && b in 42..205 && (g - r) >= 18 && (b - r) >= 10 && kotlin.math.abs(g - b) <= 72) return 1
+        if (r in 75..215 && g in 62..200 && b <= 88 && r >= g - 14 && (r - g) <= 55 && (r - b) >= 28 && (g - b) >= 22) return 2
+        if (r in 78..210 && g in 20..125 && b in 20..130 && (r - g) >= 28 && (r - b) >= 24 && kotlin.math.abs(g - b) <= 38) return 3
+    }
+    return 0
+}
+
+private fun insertionSortIntSlice(arr: IntArray, size: Int) {
+    var i = 1
+    while (i < size) {
+        val v = arr[i]
+        var j = i - 1
+        while (j >= 0 && arr[j] > v) {
+            arr[j + 1] = arr[j]
+            j--
+        }
+        arr[j + 1] = v
+        i++
+    }
+}
+
+private fun medianFromClusterField(
+    clusterIndices: IntArray,
+    clusterSize: Int,
+    fieldArr: IntArray,
+    scratch: IntArray
+): Int {
+    for (k in 0 until clusterSize) {
+        scratch[k] = fieldArr[clusterIndices[k]]
+    }
+    insertionSortIntSlice(scratch, clusterSize)
+    return scratch[clusterSize / 2]
+}
+
+private val COUNTDOWN_COS_16: DoubleArray = DoubleArray(16) { i -> kotlin.math.cos((i * 22.5) * Math.PI / 180.0) }
+private val COUNTDOWN_SIN_16: DoubleArray = DoubleArray(16) { i -> kotlin.math.sin((i * 22.5) * Math.PI / 180.0) }
 
 internal fun OverlayService.drawBinarizedWhiteTextCropOnto(
     source: Bitmap,
     crop: Rect,
-    dstCanvas: Canvas,
+    dstCanvas: Canvas?,
     dstRect: Rect,
-    filterPaint: Paint
-): Boolean {
+    filterPaint: Paint,
+    preScaleW: Int = dstRect.width(),
+    preScaleH: Int = dstRect.height()
+): Int {
     return try {
         val left = crop.left.coerceIn(0, source.width - 1)
         val top = crop.top.coerceIn(0, source.height - 1)
         val cw = crop.width().coerceIn(1, source.width - left)
         val ch = crop.height().coerceIn(1, source.height - top)
-        val totalPx = cw * ch
+        val usePreScale = preScaleW in 1 until (cw * 0.92f).toInt().coerceAtLeast(1) &&
+            preScaleH in 1 until ch
+        val bwW = if (usePreScale) preScaleW else cw
+        val bwH = if (usePreScale) preScaleH else ch
+        val totalPx = bwW * bwH
+        val bwBmp = ensureReusableOcrBwBitmap(bwW, bwH)
+        if (usePreScale) {
+            val bwCanvas = reusableOcrBwCanvas ?: Canvas(bwBmp).also { reusableOcrBwCanvas = it }
+            reusableOcrBwSrcRect.set(0, 0, bwW, bwH)
+            bwCanvas.drawBitmap(source, crop, reusableOcrBwSrcRect, filterPaint)
+        }
         val pixels = ensureOcrScratchPixels(totalPx)
-        source.getPixels(pixels, 0, cw, left, top, cw, ch)
+        if (usePreScale) {
+            bwBmp.getPixels(pixels, 0, bwW, 0, 0, bwW, bwH)
+        } else {
+            source.getPixels(pixels, 0, bwW, left, top, bwW, bwH)
+        }
+        val minRgb = if (usePreScale) 178 else 188
+        var whiteGlyphCount = 0
         for (i in 0 until totalPx) {
             val c = pixels[i]
             val r = (c shr 16) and 0xFF
@@ -112,16 +178,22 @@ internal fun OverlayService.drawBinarizedWhiteTextCropOnto(
             val b = c and 0xFF
             val maxCh = max(r, max(g, b))
             val minCh = min(r, min(g, b))
-            val isWhiteGlyph = r >= 188 && g >= 188 && b >= 188 && (maxCh - minCh) <= 42
-            pixels[i] = if (isWhiteGlyph) Color.BLACK else Color.WHITE
+            val isWhiteGlyph = r >= minRgb && g >= minRgb && b >= minRgb && (maxCh - minCh) <= 44
+            if (isWhiteGlyph) {
+                whiteGlyphCount++
+                pixels[i] = Color.BLACK
+            } else {
+                pixels[i] = Color.WHITE
+            }
         }
-        val bwBmp = ensureReusableOcrBwBitmap(cw, ch)
-        bwBmp.setPixels(pixels, 0, cw, 0, 0, cw, ch)
-        reusableOcrBwSrcRect.set(0, 0, cw, ch)
-        dstCanvas.drawBitmap(bwBmp, reusableOcrBwSrcRect, dstRect, filterPaint)
-        true
+        if (dstCanvas != null) {
+            bwBmp.setPixels(pixels, 0, bwW, 0, 0, bwW, bwH)
+            reusableOcrBwSrcRect.set(0, 0, bwW, bwH)
+            dstCanvas.drawBitmap(bwBmp, reusableOcrBwSrcRect, dstRect, filterPaint)
+        }
+        whiteGlyphCount
     } catch (_: Exception) {
-        false
+        0
     }
 }
 
@@ -2445,19 +2517,11 @@ internal fun OverlayService.detectFloatingHpBarPct(
         //   pink hair bow behind her semi-transparent Yellow HP bar (B = 131..144) is never rejected.
         // - Overlay-dimmed HP fill (under #0B111E) is ONLY enabled when borderLuma in 125..184.
         fun classifyHpPixel(pixel: Int, borderLuma: Int = 255): Int {
+            val band13 = classifyHpFillBand1To3(pixel, borderLuma)
+            if (band13 != 0) return band13
             val r = (pixel shr 16) and 0xFF
             val g = (pixel shr 8) and 0xFF
             val b = pixel and 0xFF
-            // 1. Bright unobstructed HP fill across all 3 zones:
-            if (g >= 175 && r <= 120 && b in 105..242 && (g - r) >= 70 && g >= b - 20) return 1
-            if (r >= 205 && g in 160..255 && b <= 148 && r >= g - 15 && (r - g) <= 75 && (r - b) >= 82 && (g - b) >= 62) return 2
-            if (r >= 185 && g in 40..138 && b in 40..142 && (r - g) >= 68 && (r - b) >= 58 && kotlin.math.abs(g - b) <= 40) return 3
-            // 2. Overlay-dimmed HP fill (only when capsule border is dimmed: borderLuma in 125..184):
-            if (borderLuma in 125..184) {
-                if (g in 52..210 && r <= 95 && b in 42..205 && (g - r) >= 18 && (b - r) >= 10 && kotlin.math.abs(g - b) <= 72) return 1
-                if (r in 75..215 && g in 62..200 && b <= 88 && r >= g - 14 && (r - g) <= 55 && (r - b) >= 28 && (g - b) >= 22) return 2
-                if (r in 78..210 && g in 20..125 && b in 20..130 && (r - g) >= 28 && (r - b) >= 24 && kotlin.math.abs(g - b) <= 38) return 3
-            }
             // 3. Orange Pending-Damage Sliver (r >> g >> b) & Depleted Dark Translucent Track:
             if (r >= 130 && g in 60..172 && b <= 68 && (r - g) >= 55 && (g - b) >= 38) return 4
             val maxCh = max(r, max(g, b))
@@ -2467,27 +2531,29 @@ internal fun OverlayService.detectFloatingHpBarPct(
             return 0
         }
 
-        data class ScanlineBarCandidate(
-            val ry: Int,
-            val leftBorderX: Int,
-            val rightBorderX: Int,
-            val xStart: Int,
-            val xEnd: Int,
-            val wFill: Int,
-            val fullInteriorW: Int,
-            val leftBand: Int,
-            val borderLuma: Int,
-            val pendingW: Int
-        )
-        val candidates = mutableListOf<ScanlineBarCandidate>()
+        var candCount = 0
 
         var ry = max(0, minAllowedAbsFillY - top)
         while (ry < ch) {
             val rowOffset = ry * cw
             var rx = relAnchorMinX
+            var jumpedTwo = false
             while (rx <= relAnchorMaxX) {
-                val looseBand = classifyHpPixel(pixels[rowOffset + rx], 140)
-                if (looseBand in 1..3) {
+                var looseBand = classifyHpFillBand1To3(pixels[rowOffset + rx], 140)
+                if (looseBand == 0) {
+                    rx += 2
+                    jumpedTwo = true
+                    continue
+                }
+                if (jumpedTwo && rx > relAnchorMinX) {
+                    val prevBand = classifyHpFillBand1To3(pixels[rowOffset + rx - 1], 140)
+                    if (prevBand != 0) {
+                        rx--
+                        looseBand = prevBand
+                    }
+                }
+                jumpedTwo = false
+                if (true) {
                     // 1. Verify Left Outer Border (1..10px left of rx) and peak-align to brightest stroke pixel
                     var leftBorderX = -1
                     var innerPadLuma = 90
@@ -2729,20 +2795,18 @@ internal fun OverlayService.detectFloatingHpBarPct(
                                     }
 
                                     if (isValidDarkTrack) {
-                                        candidates.add(
-                                            ScanlineBarCandidate(
-                                                ry = ry,
-                                                leftBorderX = leftBorderX,
-                                                rightBorderX = rightBorderX,
-                                                xStart = xStart,
-                                                xEnd = xEnd + capAdjust,
-                                                wFill = effectiveWFill,
-                                                fullInteriorW = fullInteriorW,
-                                                leftBand = leftBand,
-                                                borderLuma = borderLuma,
-                                                pendingW = pendingW
-                                            )
-                                        )
+                                        ensureHpCandidateCapacity(candCount + 1)
+                                        hpCandRy[candCount] = ry
+                                        hpCandLb[candCount] = leftBorderX
+                                        hpCandRb[candCount] = rightBorderX
+                                        hpCandXs[candCount] = xStart
+                                        hpCandXe[candCount] = xEnd + capAdjust
+                                        hpCandWf[candCount] = effectiveWFill
+                                        hpCandFiw[candCount] = fullInteriorW
+                                        hpCandBand[candCount] = leftBand
+                                        hpCandBl[candCount] = borderLuma
+                                        hpCandPw[candCount] = pendingW
+                                        candCount++
                                         break
                                     }
                                 }
@@ -2757,7 +2821,7 @@ internal fun OverlayService.detectFloatingHpBarPct(
             ry += 2
         }
 
-        if (candidates.size < 2) return -1
+        if (candCount < 2) return -1
 
         // v3.90: Previous stable HP% lookup for multi-candidate proximity prioritization
         val prevStableHp = if (isOpponent) {
@@ -2774,39 +2838,45 @@ internal fun OverlayService.detectFloatingHpBarPct(
         }
 
         // v3.83/v3.90/v6.26: Fixed-Height Enclosed Rectangle Verification, Exterior Color-Bleed Rejection & Bright-Border Prioritization:
-        var bestCluster: List<ScanlineBarCandidate>? = null
-        var bestDeltaHp = Int.MAX_VALUE
         var bestClusterSize = 0
+        var bestDeltaHp = Int.MAX_VALUE
         var bestIsBrightCluster = false
-        for (i in candidates.indices) {
-            val anchor = candidates[i]
-            val cluster = candidates.filter { c ->
-                kotlin.math.abs(c.ry - anchor.ry) <= 34 &&
-                    kotlin.math.abs(c.leftBorderX - anchor.leftBorderX) <= 5 &&
-                    kotlin.math.abs(c.rightBorderX - anchor.rightBorderX) <= 5 &&
-                    kotlin.math.abs(c.wFill - anchor.wFill) <= 8 &&
-                    c.leftBand == anchor.leftBand
+        for (i in 0 until candCount) {
+            val aRy = hpCandRy[i]
+            val aLb = hpCandLb[i]
+            val aRb = hpCandRb[i]
+            val aWf = hpCandWf[i]
+            val aBand = hpCandBand[i]
+            var cSize = 0
+            var yMinC = Int.MAX_VALUE
+            var yMaxC = Int.MIN_VALUE
+            for (j in 0 until candCount) {
+                val cRy = hpCandRy[j]
+                if (kotlin.math.abs(cRy - aRy) <= 34 &&
+                    kotlin.math.abs(hpCandLb[j] - aLb) <= 5 &&
+                    kotlin.math.abs(hpCandRb[j] - aRb) <= 5 &&
+                    kotlin.math.abs(hpCandWf[j] - aWf) <= 8 &&
+                    hpCandBand[j] == aBand
+                ) {
+                    hpClusterIndices[cSize++] = j
+                    if (cRy < yMinC) yMinC = cRy
+                    if (cRy > yMaxC) yMaxC = cRy
+                    if (cSize > 18) break
+                }
             }
-            if (cluster.size in 2..18) {
-                val yMinC = cluster.minOf { it.ry }
-                val yMaxC = cluster.maxOf { it.ry }
+            if (cSize in 2..18) {
                 val fillH = yMaxC - yMinC
                 if (fillH in minFillH..maxFillH) {
-                    val sortedLb = cluster.map { it.leftBorderX }.sorted()
-                    val sortedRb = cluster.map { it.rightBorderX }.sorted()
-                    val sortedXs = cluster.map { it.xStart }.sorted()
-                    val sortedXe = cluster.map { it.xEnd }.sorted()
-                    val sortedBl = cluster.map { it.borderLuma }.sorted()
-                    val lb = sortedLb[sortedLb.size / 2]
-                    val rb = sortedRb[sortedRb.size / 2]
-                    val xs = sortedXs[sortedXs.size / 2]
-                    val xe = sortedXe[sortedXe.size / 2]
-                    val medBorderLuma = sortedBl[sortedBl.size / 2]
+                    val lb = medianFromClusterField(hpClusterIndices, cSize, hpCandLb, hpSortScratch)
+                    val rb = medianFromClusterField(hpClusterIndices, cSize, hpCandRb, hpSortScratch)
+                    val xs = medianFromClusterField(hpClusterIndices, cSize, hpCandXs, hpSortScratch)
+                    val xe = medianFromClusterField(hpClusterIndices, cSize, hpCandXe, hpSortScratch)
+                    val medBorderLuma = medianFromClusterField(hpClusterIndices, cSize, hpCandBl, hpSortScratch)
                     val spanSamples = max(1, (rb - lb - 12) / 3)
                     val midSpanX = (lb + rb) / 2
                     val midY = (yMinC + yMaxC) / 2
 
-                    val topBorders = mutableListOf<Int>()
+                    var topBorderCount = 0
                     var by = max(0, yMinC - 22)
                     while (by < yMinC) {
                         val bRowOffset = by * cw
@@ -2837,12 +2907,14 @@ internal fun OverlayService.detectFloatingHpBarPct(
                             leftHalfBCnt >= max(1, (leftHalfSamples * 0.40f).toInt()) &&
                             rightHalfBCnt >= max(1, (rightHalfSamples * 0.40f).toInt())
                         ) {
-                            topBorders.add(by)
+                            if (topBorderCount < hpTopBordersScratch.size) {
+                                hpTopBordersScratch[topBorderCount++] = by
+                            }
                         }
                         by++
                     }
 
-                    val botBorders = mutableListOf<Int>()
+                    var botBorderCount = 0
                     by = yMaxC + 1
                     val maxBy = min(ch - 1, yMaxC + 22)
                     while (by <= maxBy) {
@@ -2874,15 +2946,19 @@ internal fun OverlayService.detectFloatingHpBarPct(
                             leftHalfBCnt >= max(1, (leftHalfSamples * 0.40f).toInt()) &&
                             rightHalfBCnt >= max(1, (rightHalfSamples * 0.40f).toInt())
                         ) {
-                            botBorders.add(by)
+                            if (botBorderCount < hpBotBordersScratch.size) {
+                                hpBotBordersScratch[botBorderCount++] = by
+                            }
                         }
                         by++
                     }
 
                     var matchedTopY = -1
                     var matchedBotY = -1
-                    for (ty in topBorders) {
-                        for (botY in botBorders) {
+                    for (tIdx in 0 until topBorderCount) {
+                        val ty = hpTopBordersScratch[tIdx]
+                        for (bIdx in 0 until botBorderCount) {
+                            val botY = hpBotBordersScratch[bIdx]
                             val outerH = botY - ty
                             if (outerH in minOuterH..maxOuterH) {
                                 matchedTopY = ty
@@ -2906,13 +2982,13 @@ internal fun OverlayService.detectFloatingHpBarPct(
                         while (sx <= xe) {
                             if (matchedTopY >= 4) {
                                 aboveSamples++
-                                if (classifyHpPixel(pixels[aboveY * cw + sx], medBorderLuma) == anchor.leftBand) {
+                                if (classifyHpPixel(pixels[aboveY * cw + sx], medBorderLuma) == aBand) {
                                     aboveSameColor++
                                 }
                             }
                             if (matchedBotY + 4 < ch) {
                                 belowSamples++
-                                if (classifyHpPixel(pixels[belowY * cw + sx], medBorderLuma) == anchor.leftBand) {
+                                if (classifyHpPixel(pixels[belowY * cw + sx], medBorderLuma) == aBand) {
                                     belowSameColor++
                                 }
                             }
@@ -2926,7 +3002,7 @@ internal fun OverlayService.detectFloatingHpBarPct(
                             var sy = yMinC
                             while (sy <= yMaxC) {
                                 leftSamples++
-                                if (classifyHpPixel(pixels[sy * cw + leftOutX], medBorderLuma) == anchor.leftBand) {
+                                if (classifyHpPixel(pixels[sy * cw + leftOutX], medBorderLuma) == aBand) {
                                     leftSameColor++
                                 }
                                 sy += 2
@@ -2938,27 +3014,25 @@ internal fun OverlayService.detectFloatingHpBarPct(
                         val bleedsLeft = leftSamples > 0 && (leftSameColor.toFloat() / leftSamples.toFloat()) > 0.45f
 
                         if (!bleedsVertically && !bleedsLeft) {
-                            val clusterSortedWidths = cluster.map { it.wFill }.sorted()
-                            val clusterSortedFullWidths = cluster.map { it.fullInteriorW }.sorted()
-                            val clusterMedWFill = clusterSortedWidths[clusterSortedWidths.size / 2]
-                            val clusterMedFullW = clusterSortedFullWidths[clusterSortedFullWidths.size / 2].coerceAtLeast(1)
+                            val clusterMedWFill = medianFromClusterField(hpClusterIndices, cSize, hpCandWf, hpSortScratch)
+                            val clusterMedFullW = medianFromClusterField(hpClusterIndices, cSize, hpCandFiw, hpSortScratch).coerceAtLeast(1)
                             val candClusterHp = ((clusterMedWFill.toFloat() / clusterMedFullW.toFloat()) * 100f).roundToInt().coerceIn(1, 100)
                             val deltaHp = kotlin.math.abs(candClusterHp - prevStableHp)
-                            val isBrightCluster = medBorderLuma >= 180 && cluster.size >= 3
+                            val isBrightCluster = medBorderLuma >= 180 && cSize >= 3
 
                             val isBetter = when {
-                                bestCluster == null -> true
+                                bestClusterSize == 0 -> true
                                 isBrightCluster && !bestIsBrightCluster -> true
                                 !isBrightCluster && bestIsBrightCluster -> false
                                 deltaHp < bestDeltaHp -> true
-                                deltaHp == bestDeltaHp && cluster.size > bestClusterSize -> true
+                                deltaHp == bestDeltaHp && cSize > bestClusterSize -> true
                                 else -> false
                             }
 
                             if (isBetter) {
-                                bestCluster = cluster
+                                for (k in 0 until cSize) hpBestClusterIndices[k] = hpClusterIndices[k]
                                 bestDeltaHp = deltaHp
-                                bestClusterSize = cluster.size
+                                bestClusterSize = cSize
                                 bestIsBrightCluster = isBrightCluster
                             }
                         }
@@ -2967,23 +3041,18 @@ internal fun OverlayService.detectFloatingHpBarPct(
             }
         }
 
-        val validCluster = bestCluster ?: return -1
-        val sortedWidths = validCluster.map { it.wFill }.sorted()
-        val sortedFullWidths = validCluster.map { it.fullInteriorW }.sorted()
-        val sortedPendingWidths = validCluster.map { it.pendingW }.sorted()
-        val medianWFill = sortedWidths[sortedWidths.size / 2]
-        val medianFullInteriorW = sortedFullWidths[sortedFullWidths.size / 2].coerceAtLeast(1)
-        val medianPendingW = sortedPendingWidths[sortedPendingWidths.size / 2]
+        if (bestClusterSize <= 0) return -1
+        val medianWFill = medianFromClusterField(hpBestClusterIndices, bestClusterSize, hpCandWf, hpSortScratch)
+        val medianFullInteriorW = medianFromClusterField(hpBestClusterIndices, bestClusterSize, hpCandFiw, hpSortScratch).coerceAtLeast(1)
+        val medianPendingW = medianFromClusterField(hpBestClusterIndices, bestClusterSize, hpCandPw, hpSortScratch)
         val minValidPendingPx = max(2, (medianFullInteriorW * 0.008f).roundToInt())
         val hasPendingDmg = medianPendingW >= minValidPendingPx
         val pendingPct = if (hasPendingDmg) {
             ((medianPendingW.toFloat() / medianFullInteriorW.toFloat()) * 100f).roundToInt().coerceIn(1, 35)
         } else 0
-        val medianRowY = top + validCluster[validCluster.size / 2].ry
-        val sortedValidLb: List<Int> = validCluster.map { it.leftBorderX }.sorted()
-        val sortedValidRb: List<Int> = validCluster.map { it.rightBorderX }.sorted()
-        val medianAbsLeftX = left + sortedValidLb[sortedValidLb.size / 2]
-        val medianAbsRightX = left + sortedValidRb[sortedValidRb.size / 2]
+        val medianRowY = top + hpCandRy[hpBestClusterIndices[bestClusterSize / 2]]
+        val medianAbsLeftX = left + medianFromClusterField(hpBestClusterIndices, bestClusterSize, hpCandLb, hpSortScratch)
+        val medianAbsRightX = left + medianFromClusterField(hpBestClusterIndices, bestClusterSize, hpCandRb, hpSortScratch)
         if (isOpponent) {
             sampledOppHasPendingDmg = hasPendingDmg
             sampledOppPendingDmgPct = pendingPct
@@ -3224,16 +3293,15 @@ internal fun OverlayService.scanOpponent3dShadowAura(
         val fgY1 = (h * 0.62f).toInt().coerceIn(fgY0 + 1, h - 1)
         val fgCw = fgX1 - fgX0 + 1
         val fgCh = fgY1 - fgY0 + 1
-        val fgPixels = ensureVisionScratchPixels(fgCw * fgCh)
-        screen.getPixels(fgPixels, 0, fgCw, fgX0, fgY0, fgCw, fgCh)
-
         val fgGridW = 12
         val fgGridH = 8
+        val fgPixels = ensureVisionScratchPixels(fgCw * fgGridH)
         var fgSmokeCount = 0
         var fgMovingSmokeCount = 0
         for (gy in 0 until fgGridH) {
             val ry = (((gy + 0.5f) * fgCh.toFloat()) / fgGridH.toFloat()).toInt().coerceIn(0, fgCh - 1)
-            val rowOff = ry * fgCw
+            val rowOff = gy * fgCw
+            screen.getPixels(fgPixels, rowOff, fgCw, fgX0, fgY0 + ry, fgCw, 1)
             for (gx in 0 until fgGridW) {
                 val rx = (((gx + 0.5f) * fgCw.toFloat()) / fgGridW.toFloat()).toInt().coerceIn(0, fgCw - 1)
                 val px = fgPixels[rowOff + rx]
@@ -3267,11 +3335,9 @@ internal fun OverlayService.scanOpponent3dShadowAura(
             return ShadowAuraScanSample(valid = false, isPurpleConfounderSpecies = isPurpleConf)
         }
 
-        val pixels = ensureVisionScratchPixels(cw * ch)
-        screen.getPixels(pixels, 0, cw, x0, y0, cw, ch)
-
         val gridW = 24
         val gridH = 16
+        val pixels = ensureVisionScratchPixels(cw * gridH)
         val totalSamples = gridW * gridH
         var smokeHits = 0
         var movingSmokeHits = 0
@@ -3279,7 +3345,8 @@ internal fun OverlayService.scanOpponent3dShadowAura(
         for (gy in 0 until gridH) {
             val ry = (((gy + 0.5f) * ch.toFloat()) / gridH.toFloat()).toInt().coerceIn(0, ch - 1)
             val absY = y0 + ry
-            val rowOff = ry * cw
+            val rowOff = gy * cw
+            screen.getPixels(pixels, rowOff, cw, x0, absY, cw, 1)
             for (rx in 0 until gridW) {
                 val rxPos = (((rx + 0.5f) * cw.toFloat()) / gridW.toFloat()).toInt().coerceIn(0, cw - 1)
                 val px = pixels[rowOff + rxPos]
@@ -3890,7 +3957,7 @@ private fun OverlayService.sampleSingleBadgeCircle(
     for (spoke in 0 until 12) {
         val ux = BADGE_COS_12[spoke]
         val uy = BADGE_SIN_12[spoke]
-        for (rMult in floatArrayOf(0.58f, 0.78f)) {
+        for (rMult in BADGE_RING_RADIAL_MULTS) {
             val rx = (bestCx + ux * radiusPx * rMult).roundToInt() - cropLeft
             val ry = (bestCy + uy * radiusPx * rMult).roundToInt() - cropTop
             if (rx in 0 until cw && ry in 0 until ch) {
@@ -4002,11 +4069,7 @@ internal fun OverlayService.scanNameplateTypeBadges(
         val pixels = ensureVisionScratchPixels(cw * ch)
         screen.getPixels(pixels, 0, cw, cropLeft, cropTop, cw, ch)
 
-        val plateXFracs = if (isOpponent) {
-            floatArrayOf(0.840f, 0.870f, 0.900f, 0.930f, 0.955f)
-        } else {
-            floatArrayOf(0.045f, 0.075f, 0.105f, 0.135f, 0.165f)
-        }
+        val plateXFracs = if (isOpponent) PLATE_X_FRACS_OPP else PLATE_X_FRACS_USER
         val plateRelXs = IntArray(plateXFracs.size) { i ->
             ((w * plateXFracs[i]).roundToInt() - cropLeft).coerceIn(0, cw - 1)
         }
@@ -4158,11 +4221,9 @@ internal fun OverlayService.scanOpponent3dSameTypeForm(
         val ch = y1 - y0 + 1
         if (cw < 24 || ch < 24) return SameType3dScanSample(valid = false)
 
-        val pixels = ensureVisionScratchPixels(cw * ch)
-        screen.getPixels(pixels, 0, cw, x0, y0, cw, ch)
-
         val gridW = 32
         val gridH = 28
+        val pixels = ensureVisionScratchPixels(cw * gridH)
         val total = gridW * gridH
         val gridRgb = oppSameType3dGridRgb
         val gridAuraFlags = oppSameType3dGridFlags
@@ -4174,7 +4235,8 @@ internal fun OverlayService.scanOpponent3dSameTypeForm(
         for (gy in 0 until gridH) {
             val ry = (((gy + 0.5f) * ch.toFloat()) / gridH.toFloat()).toInt().coerceIn(0, ch - 1)
             val absY = y0 + ry
-            val rowOff = ry * cw
+            val rowOff = gy * cw
+            screen.getPixels(pixels, rowOff, cw, x0, absY, cw, 1)
             val isTopHalf = gy < (gridH / 2)
             for (gx in 0 until gridW) {
                 val rxPos = (((gx + 0.5f) * cw.toFloat()) / gridW.toFloat()).toInt().coerceIn(0, cw - 1)
