@@ -93,8 +93,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "10.31"
-        const val APP_VERSION_CODE = 2031
+        const val APP_VERSION = "10.32"
+        const val APP_VERSION_CODE = 2032
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -11011,6 +11011,7 @@ class OverlayService : LifecycleService() {
     internal fun cancelGuidedEloScanInternal(pushUpdate: Boolean = false) {
         guidedEloScanUntilMs = 0L
         pendingIdleLobbyElo = null
+        pendingIdleLobbyRank = null
         guidedEloScanHintText = ""
         guidedEloScanJob?.cancel()
         guidedEloScanJob = null
@@ -11526,9 +11527,20 @@ class OverlayService : LifecycleService() {
         }
         dismissOverlayEloTypeDialog()
         val nowStart = System.currentTimeMillis()
+        val hasPrefsScan = ::prefs.isInitialized
+        val isPreRank20Scan = GblRankRampEngine.shouldSuppressPreRank20EloPrompt(
+            currentUserElo = getCurrentUserEloStatic(if (hasPrefsScan) prefs else null),
+            unrankedMuted = hasPrefsScan && prefs.getBoolean(PREFS_KEY_GBL_ELO_UNRANKED_MUTE, false),
+            rankRampStatus = cachedRankRampStatus ?: computeCurrentRankStatusSnapshot(forceRefresh = false)
+        )
         guidedEloScanUntilMs = nowStart + 15_000L
-        guidedEloScanHintText = "Scroll down to CURRENT SEASON"
+        guidedEloScanHintText = if (isPreRank20Scan) {
+            "Scroll down to CURRENT SEASON (Rank / ELO)"
+        } else {
+            "Scroll down to CURRENT SEASON"
+        }
         pendingIdleLobbyElo = null
+        pendingIdleLobbyRank = null
         idleEloLastOcrAttemptMs = 0L
         lastEloLockBannerUntilMs = 0L
         lastEloLockBannerText = ""
@@ -11546,6 +11558,7 @@ class OverlayService : LifecycleService() {
                     guidedEloScanUntilMs = 0L
                     guidedEloScanHintText = ""
                     pendingIdleLobbyElo = null
+                    pendingIdleLobbyRank = null
                     recalculateAndPushBattleData()
                     break
                 }
@@ -11553,9 +11566,15 @@ class OverlayService : LifecycleService() {
                     guidedEloScanUntilMs = 0L
                     guidedEloScanHintText = ""
                     pendingIdleLobbyElo = null
+                    pendingIdleLobbyRank = null
                     recalculateAndPushBattleData()
                     Handler(Looper.getMainLooper()).post {
-                        showBattleToast("⏱️ ELO Scan ended — scroll to CURRENT SEASON & tap 📷 Scan, or tap ✏️ Keypad")
+                        val timeoutMsg = if (isPreRank20Scan) {
+                            "⏱️ Rank/ELO Scan ended — scroll to CURRENT SEASON & tap 📷 Scan, or tap ✏️ Keypad"
+                        } else {
+                            "⏱️ ELO Scan ended — scroll to CURRENT SEASON & tap 📷 Scan, or tap ✏️ Keypad"
+                        }
+                        showBattleToast(timeoutMsg)
                     }
                     break
                 }
@@ -12944,7 +12963,13 @@ class OverlayService : LifecycleService() {
         val lastConfirmedMs = prefs.getLong(PREFS_KEY_GBL_LAST_ELO_CONFIRMED_MS, 0L)
 
         val nextAckedAtFive = if (observedPlayed < 5) false else ackedAtFive
+        val suppressEloPrompt = GblRankRampEngine.shouldSuppressPreRank20EloPrompt(
+            currentUserElo = getCurrentUserEloStatic(prefs),
+            unrankedMuted = prefs.getBoolean(PREFS_KEY_GBL_ELO_UNRANKED_MUTE, false),
+            rankRampStatus = cachedRankRampStatus
+        )
         val nextPromptPending = when {
+            suppressEloPrompt -> false
             observedPlayed == 5 && !ackedAtFive -> true
             observedPlayed == 0 && prevCount in 3..5 && (nowMs - lastConfirmedMs) > 180_000L -> true
             else -> wasPromptPending
@@ -12958,6 +12983,31 @@ class OverlayService : LifecycleService() {
                 .apply()
             recalculateAndPushBattleData()
         }
+    }
+
+    private fun toNormalizedOcrLines(
+        allLines: List<Text.Line>,
+        cropLeft: Int,
+        cropTop: Int,
+        scale: Float,
+        fullW: Int,
+        fullH: Int
+    ): List<GblOcrNormLineKt> {
+        if (allLines.isEmpty() || fullW <= 0 || fullH <= 0 || scale <= 0f) return emptyList()
+        val out = ArrayList<GblOcrNormLineKt>(allLines.size)
+        for (line in allLines) {
+            val box = line.boundingBox ?: continue
+            out.add(
+                GblOcrNormLineKt(
+                    text = line.text,
+                    normLeft = (cropLeft + box.left / scale) / fullW.toFloat(),
+                    normTop = (cropTop + box.top / scale) / fullH.toFloat(),
+                    normRight = (cropLeft + box.right / scale) / fullW.toFloat(),
+                    normBottom = (cropTop + box.bottom / scale) / fullH.toFloat()
+                )
+            )
+        }
+        return out
     }
 
     internal fun parseIdleGblEloFromVisionResult(
@@ -13027,44 +13077,9 @@ class OverlayService : LifecycleService() {
         }
 
         // 2. Scrolled Pre-Battle GBL Lobby ("CURRENT SEASON" left column, e.g., 2,307 + ACE)
-        var currentSeasonTopNorm = -1f
-        var currentSeasonBottomNorm = -1f
-        for (line in allLines) {
-            val lTxt = line.text.lowercase()
-            if (lTxt.contains("current season")) {
-                val box = line.boundingBox ?: continue
-                currentSeasonTopNorm = ((cropTop + box.top / scale) / fullH.toFloat()).coerceIn(0.14f, 0.92f)
-                currentSeasonBottomNorm = ((cropTop + box.bottom / scale) / fullH.toFloat()).coerceIn(0.14f, 0.94f)
-                break
-            }
-        }
-        if (currentSeasonTopNorm < 0f) {
-            // Check split "CURRENT" + "SEASON" lines/elements on the same Y row
-            for (line in allLines) {
-                val lTxt = line.text.lowercase()
-                if (!lTxt.contains("current")) continue
-                val box = line.boundingBox ?: continue
-                val cTop = (cropTop + box.top / scale) / fullH.toFloat()
-                val cBot = (cropTop + box.bottom / scale) / fullH.toFloat()
-                val cCy = (cTop + cBot) * 0.5f
-                val mate = allLines.firstOrNull { other ->
-                    other !== line && other.boundingBox != null && other.text.lowercase().contains("season") && run {
-                        val oBox = other.boundingBox!!
-                        val oCy = (cropTop + (oBox.top + oBox.bottom) * 0.5f / scale) / fullH.toFloat()
-                        kotlin.math.abs(oCy - cCy) <= 0.022f
-                    }
-                }
-                if (mate != null) {
-                    val mBox = mate.boundingBox!!
-                    val mTop = (cropTop + mBox.top / scale) / fullH.toFloat()
-                    val mBot = (cropTop + mBox.bottom / scale) / fullH.toFloat()
-                    currentSeasonTopNorm = minOf(cTop, mTop).coerceIn(0.14f, 0.92f)
-                    currentSeasonBottomNorm = maxOf(cBot, mBot).coerceIn(0.14f, 0.94f)
-                    break
-                }
-            }
-        }
-        if (currentSeasonTopNorm < 0f) return null
+        val normLines: List<GblOcrNormLineKt> = toNormalizedOcrLines(allLines, cropLeft, cropTop, scale, fullW, fullH)
+        val csBounds = GblRankRampEngine.findCurrentSeasonBounds(normLines) ?: return null
+        val maxAllowedCenterY = minOf(csBounds.bottomNorm + 0.24f, csBounds.sectionEndNorm - 0.008f)
 
         val allElements: List<Text.Element> = allLines.flatMap { it.elements }
         val forbiddenTokens = listOf("win", "battle", "streak", "stardust", "/5", "cp", "hp", "lvl", "rank", "ma", "%")
@@ -13148,8 +13163,8 @@ class OverlayService : LifecycleService() {
                 if (!hasStatWordSameRow &&
                     normLeft >= 0.11f && normRight <= 0.46f &&
                     normBottom < 0.966f && normH >= 0.011f &&
-                    normCenterY > (currentSeasonTopNorm + 0.015f) &&
-                    normCenterY <= (currentSeasonBottomNorm + 0.25f)
+                    normCenterY > (csBounds.topNorm + 0.015f) &&
+                    normCenterY <= maxAllowedCenterY
                 ) {
                     return IdleEloParseResult(elo = parsed, isEndOfSetModal = false)
                 }
@@ -13311,7 +13326,12 @@ class OverlayService : LifecycleService() {
         return status
     }
 
-    internal fun onIdleGblRankObserved(confirmedRank: Int, observedSetBattles: Int?, obsDoneMs: Long) {
+    internal fun onIdleGblRankObserved(
+        confirmedRank: Int,
+        observedSetBattles: Int?,
+        obsDoneMs: Long,
+        source: String = "AUTO"
+    ) {
         if (!::prefs.isInitialized || confirmedRank !in 1..20) return
         if (getCurrentUserEloStatic(prefs) != null) return
         val season = resolveCurrentGblSeasonStatic(prefs)
@@ -13341,6 +13361,9 @@ class OverlayService : LifecycleService() {
                 )
                 prefs.edit().putBoolean(PREFS_KEY_GBL_ELO_UNRANKED_MUTE, false).apply()
                 cachedRankRampSig = ""
+                if (source == "GUIDED_SCAN") {
+                    guidedEloScanHintText = "Rank 20 — waiting for ELO..."
+                }
                 recalculateAndPushBattleData()
                 lifecycleScope.launch(Dispatchers.IO) {
                     try { OverlayService.syncWithCloudflareVaultBlocking(prefs, gson) } catch (_: Exception) {}
@@ -13351,11 +13374,24 @@ class OverlayService : LifecycleService() {
                         showBattleToast("🎉 Rank 20 detected! Scroll to CURRENT SEASON to lock your ELO")
                     }
                 }
+            } else if (source == "GUIDED_SCAN" && guidedEloScanHintText != "Rank 20 — waiting for ELO...") {
+                guidedEloScanHintText = "Rank 20 — waiting for ELO..."
+                recalculateAndPushBattleData()
             }
             return
         }
 
-        if (confirmedRank != curComputedRank) {
+        val wasMuted = prefs.getBoolean(PREFS_KEY_GBL_ELO_UNRANKED_MUTE, false)
+        val wasPromptPending = prefs.getBoolean(PREFS_KEY_GBL_SET_ELO_PROMPT_PENDING, false)
+        if (!wasMuted || wasPromptPending) {
+            prefs.edit()
+                .putBoolean(PREFS_KEY_GBL_ELO_UNRANKED_MUTE, true)
+                .putBoolean(PREFS_KEY_GBL_SET_ELO_PROMPT_PENDING, false)
+                .apply()
+        }
+
+        val rankChanged = confirmedRank != curComputedRank
+        if (rankChanged) {
             GblRankRampEngine.saveAnchor(
                 prefs = prefs,
                 gson = gson,
@@ -13372,13 +13408,33 @@ class OverlayService : LifecycleService() {
                 ),
                 touchSettingsTimestamp = true
             )
-            prefs.edit().putBoolean(PREFS_KEY_GBL_ELO_UNRANKED_MUTE, true).apply()
             cachedRankRampSig = ""
-            recalculateAndPushBattleData()
             lifecycleScope.launch(Dispatchers.IO) {
                 try { OverlayService.syncWithCloudflareVaultBlocking(prefs, gson) } catch (_: Exception) {}
             }
-            if ((obsDoneMs - lastIdleRankToastMs) >= 6_000L) {
+        }
+
+        if (source == "GUIDED_SCAN") {
+            cancelGuidedEloScanInternal(pushUpdate = false)
+            val bannerTxt = if (rankChanged) {
+                "🏅 Synced Rank $confirmedRank (< R20 — No ELO yet)"
+            } else {
+                "✅ Rank $confirmedRank Verified (< R20 — No ELO yet)"
+            }
+            lastEloLockBannerText = bannerTxt
+            lastEloLockBannerUntilMs = obsDoneMs + 5500L
+            recalculateAndPushBattleData()
+            Handler(Looper.getMainLooper()).post {
+                if (activeHapticMasterEnabled) {
+                    OverlayService.triggerSingleHapticPulseStatic(this@OverlayService)
+                }
+                showBattleToast(bannerTxt)
+            }
+        } else {
+            if (rankChanged || !wasMuted || wasPromptPending) {
+                recalculateAndPushBattleData()
+            }
+            if (rankChanged && (obsDoneMs - lastIdleRankToastMs) >= 6_000L) {
                 lastIdleRankToastMs = obsDoneMs
                 Handler(Looper.getMainLooper()).post {
                     showBattleToast("🏅 Synced GBL Rank $confirmedRank")
@@ -13414,7 +13470,7 @@ class OverlayService : LifecycleService() {
         val minIntervalMs = when {
             isGuided || isForcePartyScan -> 220L
             lastFrameWasChoosePartyScreen && autoTeamScanEnabled -> 420L
-            pendingIdleLobbyElo != null || activePartyPreview != null -> 550L
+            pendingIdleLobbyElo != null || pendingIdleLobbyRank != null || activePartyPreview != null -> 550L
             else -> 950L
         }
         if ((nowMs - idleEloLastOcrAttemptMs) < minIntervalMs) return
@@ -13425,7 +13481,7 @@ class OverlayService : LifecycleService() {
             if (!passesGate && activePartyPreview == null) return
             screenSig = sig
             val needSecondSettleFrame = lastFrameWasChoosePartyScreen && (pendingPartySettleObs?.count ?: 0) == 1
-            if (pendingIdleLobbyElo == null && !needSecondSettleFrame && screenSig == lastIdleEloScreenSig && (nowMs - idleEloLastOcrAttemptMs) < 1800L) {
+            if (pendingIdleLobbyElo == null && pendingIdleLobbyRank == null && !needSecondSettleFrame && screenSig == lastIdleEloScreenSig && (nowMs - idleEloLastOcrAttemptMs) < 1800L) {
                 return
             }
         } else {
@@ -13483,25 +13539,12 @@ class OverlayService : LifecycleService() {
                         val observedSetPlayed = parseIdleGblSetBattlesPlayed(visionText, cropTop, scale, h)?.also { played ->
                             onIdleGblSetBattlesPlayedObserved(played, obsDoneMs)
                         }
-                        if (!::prefs.isInitialized || getCurrentUserEloStatic(prefs) == null) {
-                            val rankLines: List<String> = visionText.textBlocks.flatMap { it.lines }.map { it.text }
-                            val obsRank = GblRankRampEngine.parseGblRankFromLobbyTextLines(rankLines)
-                            if (obsRank != null) {
-                                if (pendingIdleLobbyRank == obsRank && (obsDoneMs - pendingIdleLobbyRankAtMs) in 0L..12_000L) {
-                                    pendingIdleLobbyRank = null
-                                    onIdleGblRankObserved(obsRank, observedSetPlayed, obsDoneMs)
-                                } else {
-                                    pendingIdleLobbyRank = obsRank
-                                    pendingIdleLobbyRankAtMs = obsDoneMs
-                                }
-                            } else {
-                                pendingIdleLobbyRank = null
-                            }
-                        } else {
-                            pendingIdleLobbyRank = null
-                        }
+                        val allVisionLines: List<Text.Line> = visionText.textBlocks.flatMap { it.lines }
+                        val normLines: List<GblOcrNormLineKt> = toNormalizedOcrLines(allVisionLines, cropLeft, cropTop, scale, w, h)
+                        val csBounds = GblRankRampEngine.findCurrentSeasonBounds(normLines)
                         val parsed = parseIdleGblEloFromVisionResult(visionText, cropLeft, cropTop, scale, w, h)
                         if (parsed != null) {
+                            pendingIdleLobbyRank = null
                             if (parsed.isEndOfSetModal) {
                                 pendingIdleLobbyElo = null
                                 onIdleGblEloConfirmed(parsed.elo, source = scanSource)
@@ -13521,16 +13564,88 @@ class OverlayService : LifecycleService() {
                             }
                         } else {
                             pendingIdleLobbyElo = null
-                            if (isGuided) {
-                                val rawLower = visionText.text.lowercase()
-                                val nextHint = if (rawLower.contains("battles played") && !rawLower.contains("current season")) {
-                                    "Scroll down to CURRENT SEASON"
-                                } else {
-                                    "Scroll down to CURRENT SEASON"
+                            if (!::prefs.isInitialized || getCurrentUserEloStatic(prefs) == null) {
+                                val rankLines: List<String> = allVisionLines.map { it.text }
+                                var obsRank: Int? = GblRankRampEngine.parseGblRankFromLobbyTextLines(rankLines)
+                                if (obsRank == null && csBounds != null) {
+                                    obsRank = GblRankRampEngine.parseCurrentSeasonRankBadge(normLines, csBounds)
                                 }
-                                if (guidedEloScanHintText != nextHint) {
-                                    guidedEloScanHintText = nextHint
-                                    recalculateAndPushBattleData()
+                                if (obsRank == null && csBounds != null && csBounds.hasRightColumnStats && !cropBmp.isRecycled) {
+                                    val cropW = cropBmp.width
+                                    val cropH = cropBmp.height
+                                    val bLeft = (((w * 0.10f) - cropLeft) * scale).toInt().coerceIn(0, max(0, cropW - 1))
+                                    val bRight = (((w * 0.37f) - cropLeft) * scale).toInt().coerceIn(bLeft + 1, cropW)
+                                    val bTop = ((((csBounds.bottomNorm + 0.005f) * h) - cropTop) * scale).toInt().coerceIn(0, max(0, cropH - 1))
+                                    val bBot = (((minOf(csBounds.sectionEndNorm - 0.004f, csBounds.bottomNorm + 0.16f) * h) - cropTop) * scale).toInt().coerceIn(bTop + 1, cropH)
+                                    val bw = bRight - bLeft
+                                    val bh = bBot - bTop
+                                    if (bw >= 18 && bh >= 18) {
+                                        var badgeBmp: Bitmap? = null
+                                        try {
+                                            badgeBmp = Bitmap.createBitmap((bw * 2.0f).toInt().coerceAtLeast(36), (bh * 2.0f).toInt().coerceAtLeast(36), Bitmap.Config.ARGB_8888)
+                                            val c = Canvas(badgeBmp)
+                                            c.drawBitmap(cropBmp, Rect(bLeft, bTop, bRight, bBot), Rect(0, 0, badgeBmp.width, badgeBmp.height), ocrFilterPaint)
+                                            val badgeInput = InputImage.fromBitmap(badgeBmp, 0)
+                                            val badgeVision = suspendCancellableCoroutine<Text?> { cont ->
+                                                textRecognizer.process(badgeInput)
+                                                    .addOnSuccessListener { res -> if (cont.isActive) cont.resume(res) }
+                                                    .addOnFailureListener { if (cont.isActive) cont.resume(null) }
+                                                    .addOnCanceledListener { if (cont.isActive) cont.resume(null) }
+                                            }
+                                            if (badgeVision != null) {
+                                                val badgeLines: List<String> = badgeVision.textBlocks.flatMap { it.lines }.map { it.text }
+                                                obsRank = GblRankRampEngine.parseFocusedBadgeRankText(badgeLines)
+                                            }
+                                        } catch (_: Exception) {
+                                        } finally {
+                                            try {
+                                                if (badgeBmp != null && !badgeBmp.isRecycled) badgeBmp.recycle()
+                                            } catch (_: Exception) {}
+                                        }
+                                    }
+                                }
+                                if (obsRank != null) {
+                                    if (pendingIdleLobbyRank == obsRank && (obsDoneMs - pendingIdleLobbyRankAtMs) in 0L..12_000L) {
+                                        pendingIdleLobbyRank = null
+                                        onIdleGblRankObserved(obsRank, observedSetPlayed, obsDoneMs, source = scanSource)
+                                    } else {
+                                        pendingIdleLobbyRank = obsRank
+                                        pendingIdleLobbyRankAtMs = obsDoneMs
+                                        if (isGuided) {
+                                            val nextHint = "Locking Rank $obsRank..."
+                                            if (guidedEloScanHintText != nextHint) {
+                                                guidedEloScanHintText = nextHint
+                                                recalculateAndPushBattleData()
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    pendingIdleLobbyRank = null
+                                    if (isGuided) {
+                                        val nextHint = if (csBounds != null) {
+                                            "Reading CURRENT SEASON… (or tap ✏️)"
+                                        } else {
+                                            "Scroll down to CURRENT SEASON"
+                                        }
+                                        if (guidedEloScanHintText != nextHint) {
+                                            guidedEloScanHintText = nextHint
+                                            recalculateAndPushBattleData()
+                                        }
+                                    }
+                                }
+                            } else {
+                                pendingIdleLobbyRank = null
+                                if (isGuided) {
+                                    val rawLower = visionText.text.lowercase()
+                                    val nextHint = if (rawLower.contains("battles played") && !rawLower.contains("current season")) {
+                                        "Scroll down to CURRENT SEASON"
+                                    } else {
+                                        "Scroll down to CURRENT SEASON"
+                                    }
+                                    if (guidedEloScanHintText != nextHint) {
+                                        guidedEloScanHintText = nextHint
+                                        recalculateAndPushBattleData()
+                                    }
                                 }
                             }
                         }
@@ -27804,12 +27919,20 @@ class OverlayService : LifecycleService() {
             if (prefs.getString(PREFS_KEY_APP_COMBAT_MODE, "gbl") != "show6") {
                 val prevCount = prefs.getInt(PREFS_KEY_GBL_BATTLES_SINCE_ELO_CHECK, 0)
                 val nextSetCount = if (prevCount >= 5) 1 else (prevCount + 1).coerceIn(1, 5)
+                val suppressEloPrompt = GblRankRampEngine.shouldSuppressPreRank20EloPrompt(
+                    currentUserElo = getCurrentUserEloStatic(prefs),
+                    unrankedMuted = prefs.getBoolean(PREFS_KEY_GBL_ELO_UNRANKED_MUTE, false),
+                    rankRampStatus = cachedRankRampStatus
+                )
                 val editor = prefs.edit().putInt(PREFS_KEY_GBL_BATTLES_SINCE_ELO_CHECK, nextSetCount)
-                if (nextSetCount >= 5) {
+                if (nextSetCount >= 5 && !suppressEloPrompt) {
                     editor.putBoolean(PREFS_KEY_GBL_SET_ELO_PROMPT_PENDING, true)
                         .putBoolean(PREFS_KEY_GBL_PROMPT_ACKED_AT_FIVE, false)
                 } else {
                     editor.putBoolean(PREFS_KEY_GBL_PROMPT_ACKED_AT_FIVE, false)
+                    if (suppressEloPrompt) {
+                        editor.putBoolean(PREFS_KEY_GBL_SET_ELO_PROMPT_PENDING, false)
+                    }
                 }
                 editor.apply()
             }
@@ -30317,18 +30440,24 @@ class OverlayService : LifecycleService() {
                     val curElo = getCurrentUserEloStatic(if (hasPrefs) prefs else null)
                     val setBattles = (if (hasPrefs) prefs.getInt(PREFS_KEY_GBL_BATTLES_SINCE_ELO_CHECK, 0) else 0).coerceIn(0, 5)
                     val unrankedMuted = if (hasPrefs) prefs.getBoolean(PREFS_KEY_GBL_ELO_UNRANKED_MUTE, false) else false
+                    val isPreRank20 = GblRankRampEngine.shouldSuppressPreRank20EloPrompt(
+                        currentUserElo = curElo,
+                        unrankedMuted = unrankedMuted,
+                        rankRampStatus = cachedRankRampStatus
+                    )
                     val isGbl = !hasPrefs || prefs.getString(PREFS_KEY_APP_COMBAT_MODE, "gbl") != "show6"
                     val guidedActive = !isReplayMode && isGbl && nowMs < guidedEloScanUntilMs
                     val guidedSec = if (guidedActive) ((guidedEloScanUntilMs - nowMs + 999L) / 1000L).toInt().coerceAtLeast(1) else 0
                     val promptPendingPref = hasPrefs && prefs.getBoolean(PREFS_KEY_GBL_SET_ELO_PROMPT_PENDING, false)
                     val ackedAtFive = hasPrefs && prefs.getBoolean(PREFS_KEY_GBL_PROMPT_ACKED_AT_FIVE, false)
-                    val promptDue = !isReplayMode && isGbl && !unrankedMuted && !guidedActive &&
+                    val promptDue = !isReplayMode && isGbl && !isPreRank20 && !guidedActive &&
                         (promptPendingPref || (setBattles >= 5 && !ackedAtFive))
                     val confirmText = if (!isReplayMode && isGbl && nowMs < lastEloLockBannerUntilMs) lastEloLockBannerText else ""
                     val stateMap: Map<String, Any?> = mapOf(
                         "currentElo" to curElo,
                         "battlesSinceCheck" to setBattles,
                         "unrankedMuted" to unrankedMuted,
+                        "isPreRank20" to isPreRank20,
                         "guidedScanActive" to guidedActive,
                         "guidedRemainingSec" to guidedSec,
                         "guidedHintText" to (if (guidedActive) guidedEloScanHintText else ""),

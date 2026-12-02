@@ -2,6 +2,13 @@
 
 ---
 
+## v10.32 (2026-12-01) — Pre-Rank 20 Badge OCR, LAST SEASON Isolation & ELO Prompt Suppression
+
+- **Pre-Rank 20 Shield Badge OCR & Focused 2× Fallback (`GblRankRampEngine.kt`, `OverlayService.kt`, `OverlayFixesUnitTest.kt`)**: Scans bare `1–20` rank numerals directly from Pokémon GO's `CURRENT SEASON` left shield badge (without requiring the literal word `"RANK"`), adds an automatic `2×` upscaled badge-crop ML Kit OCR fallback when full-screen OCR misses stylized badge numerals, accelerates 2-frame rank confirmation (`pendingIdleLobbyRank`), and confirms/verifies pre-Rank 20 Guided Scans cleanly with haptic + banner feedback (`✅ Rank X Verified (< R20 — No ELO yet)` / `🏅 Synced Rank X`).
+- **`LAST SEASON` Isolation & Pre-Rank 20 ELO Prompt Suppression (`GblRankRampEngine.kt`, `OverlayService.kt`, `MainActivity.kt`, `overlay.html`)**: Caps `CURRENT SEASON` OCR scanning strictly above `Ends in` / `SEE SCHEDULE` / `LAST SEASON` so prior-season ratings (e.g., `2,509 VETERAN`) can never leak into current-season ELO; suppresses `"5/5 Set Complete! Scan updated ELO?"` prompts and `.due` badge highlights while `curElo == null && !isRank20Unlocked` (including when clearing ELO in Settings), automatically re-enabling once Rank 20 unlocks.
+
+---
+
 ## v10.31 (2026-12-01) — Anti-Meta Pass-by-Pass Progress Status & Local Run Persistence
 
 - **6-Pass Anti-Meta Progress Indicator & Cancellation (`TempoSynthesisEngine.kt`, `TempoTurnSimEngine.kt`, `TeamAndMetaEngine.kt`, `activity_main.xml`, `tempoSynthesisEngine.ts`, `tempoTurnSimEngine.ts`, `teamAndMetaEngine.ts`, `App.tsx`)**: Replaces static `"Generating..."` text with live cup-by-cup (`Cup X/Y`), pass-by-pass (`Pass 1/6` Meta Matrix → `2/6` Trio Screening → `3/6` Tempo Pool & Alt Movesets → `4/6` Shortlists → `5/6` Deep 3v3 Fog-of-War Turn Sim → `6/6` Card Parity Audit, plus 3-pass Rank-Range fallback), determinate `0%–100%` progress bar, live `⏱ M:SS` elapsed timer, sub-step counters, and cooperative `✕ Cancel` support (preserving prior results if cancelled) across both Android and Web (using throttled `setTimeout(0)` event-loop slices so background tabs continue progressing).

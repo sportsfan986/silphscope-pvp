@@ -6403,10 +6403,11 @@
             const battlesSinceVal = eloState && typeof eloState.battlesSinceCheck === "number" ? Math.max(0, Math.round(eloState.battlesSinceCheck)) : 0;
             const unrankedMutedVal = !!(eloState && eloState.unrankedMuted);
             const isRankRampActive = !isReplay && isGblCombatMode && curEloVal === null && !!(rankRamp && !rankRamp.isRank20Unlocked && rankRamp.preBattleLine);
+            const isPreRank20Val = !!(eloState && eloState.isPreRank20) || isRankRampActive;
             const guidedActiveVal = !!(eloState && eloState.guidedScanActive);
             const guidedRemSec = eloState && typeof eloState.guidedRemainingSec === "number" ? eloState.guidedRemainingSec : 0;
             const confirmTextVal = eloState && eloState.confirmBannerText ? String(eloState.confirmBannerText).trim() : "";
-            const promptDueVal = !!(eloState && eloState.promptDue) && !startBattleMenuOpen;
+            const promptDueVal = !!(eloState && eloState.promptDue) && !isPreRank20Val && !startBattleMenuOpen;
             const partyState = (!isReplay && battleData && battleData.partyScanState) ? battleData.partyScanState : null;
 
             if (isWaitingState) {
@@ -6431,9 +6432,12 @@
                         : (isRankRampActive && rankRamp.idleChipText
                             ? rankRamp.idleChipText
                             : (unrankedMutedVal ? "🎯 <R20" : `🎯 Scan ELO (${Math.min(5, battlesSinceVal)}/5)`));
-                    const dueCls = ((battlesSinceVal >= 5 || promptDueVal) && !unrankedMutedVal) ? "due" : "";
+                    const dueCls = (!isPreRank20Val && !unrankedMutedVal && (battlesSinceVal >= 5 || promptDueVal)) ? "due" : "";
+                    const eloChipTitle = isRankRampActive
+                        ? "Tap to scan GBL Rank / ELO on CURRENT SEASON (250ms Live OCR)"
+                        : "Tap to scroll-scan ELO (250ms Live OCR)";
                     const eloChipHtml = (!isReplay && isGblCombatMode)
-                        ? `<span class="idle-elo-group"><button type="button" class="idle-elo-chip ${dueCls}" onclick="startGuidedEloScanHud(event)" title="Tap to scroll-scan ELO (250ms Live OCR)">${escapeHtml(eloBadgeText)}</button><button type="button" class="idle-elo-edit-btn" onclick="openEloTypeDialogHud(event)" title="Set ELO manually with touch keypad">✏️</button></span>`
+                        ? `<span class="idle-elo-group"><button type="button" class="idle-elo-chip ${dueCls}" onclick="startGuidedEloScanHud(event)" title="${eloChipTitle}">${escapeHtml(eloBadgeText)}</button><button type="button" class="idle-elo-edit-btn" onclick="openEloTypeDialogHud(event)" title="Set ELO manually with touch keypad">✏️</button></span>`
                         : "";
                     const pokePillsHtml = teamList.slice(0, 3).map((member, mIdx) => {
                         const fullName = member.name || "Pokemon";

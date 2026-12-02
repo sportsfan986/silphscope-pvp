@@ -23,9 +23,21 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v10.32',
+    codename: 'Pre-Rank 20 Badge OCR, LAST SEASON Isolation & ELO Prompt Suppression',
+    badge: 'CURRENT',
+    date: 'Dec 2026',
+    summary: 'Enables pre-Rank 20 bare rank numeral OCR on the CURRENT SEASON shield badge with a 2x upscaled badge-crop fallback, isolates CURRENT SEASON scans from LAST SEASON ratings, and suppresses false ELO scan prompts until Rank 20 is unlocked.',
+    icon: '🏅',
+    accentColor: '#10B981',
+    highlights: [
+      'Pre-Rank 20 Shield Badge OCR & Focused 2x Fallback (GblRankRampEngine.kt, OverlayService.kt, OverlayFixesUnitTest.kt): Scans bare 1–20 rank numerals directly from the CURRENT SEASON left shield badge, adds an automatic 2x upscaled badge-crop ML Kit OCR fallback, accelerates 2-frame rank confirmation, and confirms pre-Rank 20 Guided Scans with haptic and banner feedback.',
+      'LAST SEASON Isolation & Pre-Rank 20 ELO Prompt Suppression (GblRankRampEngine.kt, OverlayService.kt, MainActivity.kt, overlay.html): Caps CURRENT SEASON OCR strictly above Ends in / SEE SCHEDULE / LAST SEASON so prior-season ratings never leak into current ELO, and suppresses 5/5 Scan ELO prompts and .due highlights while curElo == null && !isRank20Unlocked.'
+    ]
+  },
+  {
     version: 'v10.31',
     codename: 'Anti-Meta Pass-by-Pass Progress Status & Local Run Persistence',
-    badge: 'CURRENT',
     date: 'Dec 2026',
     summary: 'Adds live 6-pass (and 3-pass rank-range) progress reporting with determinate 0%–100% progress bar, cup/step counters, live elapsed timer, and cooperative Cancel across Android and Web, plus process-scoped background execution and local persistence so generated teams survive app switches until the next run.',
     icon: '🧪',

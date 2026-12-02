@@ -1591,4 +1591,106 @@ class OverlayFixesUnitTest {
         assertEquals(2, OverlayService.computeMaxPhysicalPlayerMovesInPhaseStatic(2300L, 1500L, isPostChargeAnchor = true))
         assertEquals(1, OverlayService.computeMaxPhysicalPlayerMovesInPhaseStatic(2300L, 1500L, isPostChargeAnchor = false))
     }
+
+    @Test
+    fun testPreRank20CurrentSeasonBadgeParsingAndLastSeasonIsolation() {
+        // 1. Exact Season 25 Rank 2 screenshot layout
+        val rank2Lines: List<GblOcrNormLineKt> = listOf(
+            GblOcrNormLineKt("CURRENT SEASON", 0.35f, 0.660f, 0.65f, 0.678f),
+            GblOcrNormLineKt("2", 0.21f, 0.708f, 0.26f, 0.740f),
+            GblOcrNormLineKt("Wins: 3", 0.38f, 0.703f, 0.51f, 0.720f),
+            GblOcrNormLineKt("Battles: 5", 0.38f, 0.727f, 0.54f, 0.744f),
+            GblOcrNormLineKt("Longest Streak: 3", 0.38f, 0.750f, 0.68f, 0.768f),
+            GblOcrNormLineKt("Stardust Earned: 2,409", 0.38f, 0.774f, 0.76f, 0.793f),
+            GblOcrNormLineKt("Ends in 90D 19H", 0.40f, 0.818f, 0.60f, 0.833f),
+            GblOcrNormLineKt("SEE SCHEDULE", 0.39f, 0.865f, 0.63f, 0.885f),
+            GblOcrNormLineKt("LAST SEASON", 0.38f, 0.935f, 0.62f, 0.952f),
+            GblOcrNormLineKt("2,509", 0.19f, 0.962f, 0.29f, 0.978f),
+            GblOcrNormLineKt("VETERAN", 0.17f, 0.980f, 0.31f, 0.996f),
+            GblOcrNormLineKt("Wins: 483", 0.38f, 0.980f, 0.54f, 0.996f)
+        )
+        val bounds1 = GblRankRampEngine.findCurrentSeasonBounds(rank2Lines)
+        assertNotNull(bounds1)
+        assertTrue(bounds1!!.hasRightColumnStats)
+        assertTrue(bounds1.sectionEndNorm <= 0.818f + 0.001f)
+        assertEquals(2, GblRankRampEngine.parseCurrentSeasonRankBadge(rank2Lines, bounds1))
+
+        // 2. Scrolled higher so LAST SEASON (2,509) sits within +0.22f of CURRENT SEASON
+        val scrolledUpLines: List<GblOcrNormLineKt> = listOf(
+            GblOcrNormLineKt("CURRENT SEASON", 0.35f, 0.460f, 0.65f, 0.478f),
+            GblOcrNormLineKt("2", 0.21f, 0.508f, 0.26f, 0.540f),
+            GblOcrNormLineKt("Wins: 3", 0.38f, 0.503f, 0.51f, 0.520f),
+            GblOcrNormLineKt("Battles: 5", 0.38f, 0.527f, 0.54f, 0.544f),
+            GblOcrNormLineKt("LAST SEASON", 0.38f, 0.630f, 0.62f, 0.647f),
+            GblOcrNormLineKt("2,509", 0.19f, 0.660f, 0.29f, 0.676f),
+            GblOcrNormLineKt("VETERAN", 0.17f, 0.678f, 0.31f, 0.694f)
+        )
+        val bounds2 = GblRankRampEngine.findCurrentSeasonBounds(scrolledUpLines)
+        assertNotNull(bounds2)
+        assertEquals(0.630f, bounds2!!.sectionEndNorm, 0.0001f)
+        assertEquals(2, GblRankRampEngine.parseCurrentSeasonRankBadge(scrolledUpLines, bounds2))
+
+        // 3. Rank 20+ card (CURRENT SEASON left column contains 2,307 + ACE) -> null
+        val r20EloLines: List<GblOcrNormLineKt> = listOf(
+            GblOcrNormLineKt("CURRENT SEASON", 0.35f, 0.660f, 0.65f, 0.678f),
+            GblOcrNormLineKt("2,307", 0.19f, 0.710f, 0.29f, 0.728f),
+            GblOcrNormLineKt("ACE", 0.19f, 0.735f, 0.29f, 0.752f),
+            GblOcrNormLineKt("Wins: 85", 0.38f, 0.703f, 0.52f, 0.720f)
+        )
+        val bounds3 = GblRankRampEngine.findCurrentSeasonBounds(r20EloLines)
+        assertNotNull(bounds3)
+        assertNull(GblRankRampEngine.parseCurrentSeasonRankBadge(r20EloLines, bounds3!!))
+
+        // 4. Split ELO row ("2" + ",509" on same Y row in left column) -> null
+        val splitEloLines: List<GblOcrNormLineKt> = listOf(
+            GblOcrNormLineKt("CURRENT SEASON", 0.35f, 0.660f, 0.65f, 0.678f),
+            GblOcrNormLineKt("2", 0.19f, 0.710f, 0.21f, 0.728f),
+            GblOcrNormLineKt(",509", 0.215f, 0.710f, 0.29f, 0.728f),
+            GblOcrNormLineKt("Wins: 85", 0.38f, 0.703f, 0.52f, 0.720f)
+        )
+        val bounds4 = GblRankRampEngine.findCurrentSeasonBounds(splitEloLines)
+        assertNotNull(bounds4)
+        assertNull(GblRankRampEngine.parseCurrentSeasonRankBadge(splitEloLines, bounds4!!))
+
+        // 5. parseFocusedBadgeRankText parses 2, 19, 20 and rejects 2,509, VETERAN, 0, 25
+        assertEquals(2, GblRankRampEngine.parseFocusedBadgeRankText(listOf("2")))
+        assertEquals(19, GblRankRampEngine.parseFocusedBadgeRankText(listOf("19")))
+        assertEquals(20, GblRankRampEngine.parseFocusedBadgeRankText(listOf("20")))
+        assertNull(GblRankRampEngine.parseFocusedBadgeRankText(listOf("2,509")))
+        assertNull(GblRankRampEngine.parseFocusedBadgeRankText(listOf("VETERAN")))
+        assertNull(GblRankRampEngine.parseFocusedBadgeRankText(listOf("0")))
+        assertNull(GblRankRampEngine.parseFocusedBadgeRankText(listOf("25")))
+
+        // 6. shouldSuppressPreRank20EloPrompt suppresses when curElo==null & !isRank20Unlocked even if unrankedMuted==false
+        val rank2Status = GblRankRampEngine.computeStatus(
+            anchor = GblRankRampAnchorKt(
+                seasonId = "season-25",
+                seasonStartMs = 1_000L,
+                anchorRank = 2,
+                anchorTimeMs = 1_000L
+            ),
+            seasonLogs = emptyList(),
+            currentUserElo = null,
+            seasonId = "season-25",
+            seasonStartMs = 1_000L
+        )
+        assertFalse(rank2Status.isRank20Unlocked)
+        assertTrue(GblRankRampEngine.shouldSuppressPreRank20EloPrompt(null, unrankedMuted = false, rankRampStatus = rank2Status))
+
+        val r20Status = GblRankRampEngine.computeStatus(
+            anchor = GblRankRampAnchorKt(
+                seasonId = "season-25",
+                seasonStartMs = 1_000L,
+                anchorRank = 20,
+                anchorTimeMs = 1_000L
+            ),
+            seasonLogs = emptyList(),
+            currentUserElo = null,
+            seasonId = "season-25",
+            seasonStartMs = 1_000L
+        )
+        assertTrue(r20Status.isRank20Unlocked)
+        assertFalse(GblRankRampEngine.shouldSuppressPreRank20EloPrompt(null, unrankedMuted = false, rankRampStatus = r20Status))
+        assertFalse(GblRankRampEngine.shouldSuppressPreRank20EloPrompt(2350, unrankedMuted = true, rankRampStatus = rank2Status))
+    }
 }

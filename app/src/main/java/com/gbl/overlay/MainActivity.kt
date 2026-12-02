@@ -2253,6 +2253,10 @@ class MainActivity : AppCompatActivity() {
         }
         btnSettingsClearElo.setOnClickListener {
             OverlayService.setCurrentUserEloStatic(prefs, null)
+            prefs.edit()
+                .putBoolean(OverlayService.PREFS_KEY_GBL_ELO_UNRANKED_MUTE, true)
+                .putBoolean(OverlayService.PREFS_KEY_GBL_SET_ELO_PROMPT_PENDING, false)
+                .apply()
             updateCurrentEloUiBadges()
             OverlayService.refreshCrowdEloMetaCacheAsync(
                 prefs = prefs,

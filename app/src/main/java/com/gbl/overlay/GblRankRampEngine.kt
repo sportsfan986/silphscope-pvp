@@ -60,6 +60,25 @@ data class GblRankRampStatusKt(
     val allSteps: List<GblRankRequirementKt>
 )
 
+data class GblOcrNormLineKt(
+    val text: String,
+    val normLeft: Float,
+    val normTop: Float,
+    val normRight: Float,
+    val normBottom: Float
+) {
+    val normCenterX: Float get() = (normLeft + normRight) * 0.5f
+    val normCenterY: Float get() = (normTop + normBottom) * 0.5f
+    val normHeight: Float get() = (normBottom - normTop).coerceAtLeast(0f)
+}
+
+data class CurrentSeasonBoundsKt(
+    val topNorm: Float,
+    val bottomNorm: Float,
+    val sectionEndNorm: Float,
+    val hasRightColumnStats: Boolean
+)
+
 object GblRankRampEngine {
 
     const val KIND_PLAY_BATTLES = "PLAY_BATTLES"
@@ -101,6 +120,26 @@ object GblRankRampEngine {
         """\brank\s*(?:#|:)?\s*(20|1[0-9]|[1-9])\b(?!\s*(?:/\s*5|%|cp\b|hp\b|,\d|0{2,}))""",
         RegexOption.IGNORE_CASE
     )
+
+    private val RIGHT_COL_STAT_TOKENS: List<String> = listOf(
+        "win",
+        "battle",
+        "streak",
+        "stardust"
+    )
+
+    private val CURRENT_SEASON_ELO_LIKE_REGEX = Regex(
+        """(?<!\d)([1-3][.,\s]?[0-9]{3}|[3-9][0-9]{2})(?!\d)"""
+    )
+
+    private val THREE_PLUS_DIGITS_REGEX = Regex("""\d{3,}""")
+
+    private val RANK_TIER_WORD_REGEX = Regex(
+        """\b(ace|veteran|expert|legend)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val BARE_RANK_NUM_REGEX = Regex("""^(20|1[0-9]|[1-9])$""")
 
     fun getRequirements(rank19WinsTarget: Int = 20): List<GblRankRequirementKt> {
         val r19 = if (rank19WinsTarget == 25) 25 else 20
@@ -454,6 +493,169 @@ object GblRankRampEngine {
             }
         }
         return null
+    }
+
+    /**
+     * Locates the `CURRENT SEASON` section header and its lower boundary (`Ends in`, `SEE SCHEDULE`, or `LAST SEASON`)
+     * so pre-Rank 20 badge OCR and Rank 20+ ELO OCR never leak into `LAST SEASON` cards below.
+     */
+    fun findCurrentSeasonBounds(lines: List<GblOcrNormLineKt>): CurrentSeasonBoundsKt? {
+        if (lines.isEmpty()) return null
+        var topNorm = -1f
+        var bottomNorm = -1f
+        for (line in lines) {
+            val lTxt = line.text.lowercase(Locale.US)
+            if (lTxt.contains("current season")) {
+                topNorm = line.normTop.coerceIn(0.14f, 0.92f)
+                bottomNorm = line.normBottom.coerceIn(0.14f, 0.94f)
+                break
+            }
+        }
+        if (topNorm < 0f) {
+            for (line in lines) {
+                val lTxt = line.text.lowercase(Locale.US)
+                if (!lTxt.contains("current")) continue
+                val cCy = line.normCenterY
+                val mate = lines.firstOrNull { other ->
+                    other !== line &&
+                        other.text.lowercase(Locale.US).contains("season") &&
+                        abs(other.normCenterY - cCy) <= 0.022f
+                }
+                if (mate != null) {
+                    topNorm = minOf(line.normTop, mate.normTop).coerceIn(0.14f, 0.92f)
+                    bottomNorm = maxOf(line.normBottom, mate.normBottom).coerceIn(0.14f, 0.94f)
+                    break
+                }
+            }
+        }
+        if (topNorm < 0f) return null
+
+        var sectionEndNorm = 1.0f
+        for (line in lines) {
+            if (line.normTop <= bottomNorm + 0.01f) continue
+            val lTxt = line.text.lowercase(Locale.US)
+            if (lTxt.contains("last season") || lTxt.contains("see schedule") || lTxt.contains("ends in")) {
+                if (line.normTop < sectionEndNorm) {
+                    sectionEndNorm = line.normTop
+                }
+            } else if (lTxt.contains("last")) {
+                val lCy = line.normCenterY
+                val mate = lines.firstOrNull { other ->
+                    other !== line &&
+                        other.normTop > bottomNorm + 0.01f &&
+                        other.text.lowercase(Locale.US).contains("season") &&
+                        abs(other.normCenterY - lCy) <= 0.022f
+                }
+                if (mate != null) {
+                    val splitTop = minOf(line.normTop, mate.normTop)
+                    if (splitTop < sectionEndNorm) {
+                        sectionEndNorm = splitTop
+                    }
+                }
+            }
+        }
+
+        val statsMaxY = minOf(bottomNorm + 0.24f, sectionEndNorm)
+        val hasRightColumnStats = lines.any { line ->
+            line.normLeft >= 0.30f &&
+                line.normCenterY >= (bottomNorm - 0.005f) &&
+                line.normCenterY <= statsMaxY &&
+                RIGHT_COL_STAT_TOKENS.any { tok -> line.text.lowercase(Locale.US).contains(tok) }
+        }
+
+        return CurrentSeasonBoundsKt(
+            topNorm = topNorm,
+            bottomNorm = bottomNorm,
+            sectionEndNorm = sectionEndNorm,
+            hasRightColumnStats = hasRightColumnStats
+        )
+    }
+
+    /**
+     * Parses the bare Rank `1..20` numeral inside the left shield badge of `CURRENT SEASON`
+     * when no Rank 20+ ELO or tier word (`ACE`, `VETERAN`, etc.) is present in the left column.
+     */
+    fun parseCurrentSeasonRankBadge(
+        lines: List<GblOcrNormLineKt>,
+        bounds: CurrentSeasonBoundsKt
+    ): Int? {
+        if (!bounds.hasRightColumnStats) return null
+        val maxY = minOf(bounds.bottomNorm + 0.22f, bounds.sectionEndNorm - 0.004f)
+        if (maxY <= bounds.bottomNorm) return null
+
+        val leftColumnLines: List<GblOcrNormLineKt> = lines.filter { line ->
+            line.normLeft >= 0.06f &&
+                line.normRight <= 0.44f &&
+                line.normCenterY > bounds.bottomNorm &&
+                line.normCenterY <= maxY
+        }
+        if (leftColumnLines.any { line ->
+                CURRENT_SEASON_ELO_LIKE_REGEX.containsMatchIn(line.text) ||
+                    RANK_TIER_WORD_REGEX.containsMatchIn(line.text)
+            }
+        ) {
+            return null
+        }
+
+        for (line in leftColumnLines) {
+            if (line.normLeft < 0.08f ||
+                line.normRight > 0.38f ||
+                line.normCenterX !in 0.12f..0.34f ||
+                line.normCenterY <= (bounds.bottomNorm + 0.005f) ||
+                line.normHeight < 0.011f
+            ) {
+                continue
+            }
+            val trimmed = line.text.trim()
+            if (!BARE_RANK_NUM_REGEX.matches(trimmed)) continue
+            val hasSameRowLeftSibling = leftColumnLines.any { other ->
+                other !== line &&
+                    abs(other.normCenterY - line.normCenterY) <= 0.018f &&
+                    other.text.any { ch -> ch.isDigit() || ch == ',' || ch == '+' || ch == '-' }
+            }
+            if (hasSameRowLeftSibling) continue
+            val parsed = trimmed.toIntOrNull()
+            if (parsed != null && parsed in 1..20) {
+                return parsed
+            }
+        }
+        return null
+    }
+
+    /**
+     * Parses a focused 2x-upscaled badge crop's OCR lines for a bare Rank `1..20` numeral.
+     */
+    fun parseFocusedBadgeRankText(lines: List<String>): Int? {
+        if (lines.isEmpty()) return null
+        val joined = lines.joinToString(" ")
+        if (THREE_PLUS_DIGITS_REGEX.containsMatchIn(joined) ||
+            CURRENT_SEASON_ELO_LIKE_REGEX.containsMatchIn(joined) ||
+            RANK_TIER_WORD_REGEX.containsMatchIn(joined)
+        ) {
+            return null
+        }
+        for (line in lines) {
+            val trimmed = line.trim()
+            if (!BARE_RANK_NUM_REGEX.matches(trimmed)) continue
+            val parsed = trimmed.toIntOrNull()
+            if (parsed != null && parsed in 1..20) {
+                return parsed
+            }
+        }
+        return null
+    }
+
+    /**
+     * Suppresses Rank 20+ ELO prompts/alerts while the trainer is pre-Rank 20 (`!isRank20Unlocked`)
+     * or has explicitly muted ELO prompts as unranked, as long as no ELO is currently locked.
+     */
+    fun shouldSuppressPreRank20EloPrompt(
+        currentUserElo: Int?,
+        unrankedMuted: Boolean,
+        rankRampStatus: GblRankRampStatusKt?
+    ): Boolean {
+        return currentUserElo == null &&
+            (unrankedMuted || (rankRampStatus != null && !rankRampStatus.isRank20Unlocked))
     }
 
     fun toHudMap(status: GblRankRampStatusKt): Map<String, Any?> {
