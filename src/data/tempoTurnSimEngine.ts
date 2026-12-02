@@ -1492,6 +1492,16 @@ export function evaluateTrioDeepFogOfWar(
   };
 }
 
+export interface Stage2ProgressEvent {
+  subPhase: "stage2_sim" | "stage2_apex" | "stage2_select";
+  arch: TeamArchetype;
+  archIndex: number;
+  archTotal: number;
+  current: number;
+  total: number;
+  detail: string;
+}
+
 /**
  * Multi-Archetype Coordinator (`ABC -> ABB -> DUO`) enforcing:
  * - Cross-archetype `globalUsedUnorderedTrios` disjointness
@@ -1499,7 +1509,7 @@ export function evaluateTrioDeepFogOfWar(
  * - Two-stage intra-archetype overlap (`maxShared <= 1` primary, `<= 2 && diff Lead` fallback)
  * - 5 Curated Playstyle Slots (`BEST_OVERALL`, `BEATDOWN`, `PACE`, `BULK`, `SPICE`) w/ calibrated `sFinal`
  */
-export function selectCuratedSlotsAcrossArchetypes(
+export function* selectCuratedSlotsAcrossArchetypesGen(
   shortlistsByArchAndSlot: Record<TeamArchetype, Record<TempoSlotKind, Stage1ShortlistTrio[]>>,
   coreDist: EmpiricalCoreDistribution,
   priors: CoachOpponentPriors = DEFAULT_COACH_OPPONENT_PRIORS,
@@ -1511,7 +1521,11 @@ export function selectCuratedSlotsAcrossArchetypes(
     metaTargets?: MetaTargetWeight[];
     isMonotypeCup?: boolean;
   }
-): Record<TeamArchetype, Record<TempoSlotKind, CuratedStage2Result | null>> {
+): Generator<
+  Stage2ProgressEvent,
+  Record<TeamArchetype, Record<TempoSlotKind, CuratedStage2Result | null>>,
+  void
+> {
   const archOrder: TeamArchetype[] = ["ABC", "ABB", "DUO"];
   const featSet = new Set((opts?.featuredPokemon || []).map((f) => f.trim().toLowerCase()).filter(Boolean));
   const globalUsedUnorderedTrios = new Set<string>();
@@ -1627,7 +1641,8 @@ export function selectCuratedSlotsAcrossArchetypes(
     DUO: { BEST_OVERALL: null, BEATDOWN: null, PACE: null, BULK: null, SPICE: null }
   };
 
-  for (const arch of archOrder) {
+  for (let archIdx = 0; archIdx < archOrder.length; archIdx++) {
+    const arch = archOrder[archIdx];
     const shortlistsBySlot = shortlistsByArchAndSlot[arch];
     const evaluatedPool: CuratedStage2Result[] = [];
     const seenPoolKeys = new Set<string>();
@@ -1639,11 +1654,35 @@ export function selectCuratedSlotsAcrossArchetypes(
       ...(shortlistsBySlot?.BULK || []),
       ...(shortlistsBySlot?.SPICE || [])
     ];
-
+    const uniqueCands: Stage1ShortlistTrio[] = [];
     for (const trio of allCands) {
       const k = trio.slots.map((s) => `${s.dex}:${s.member.fastMove}:${s.member.chargedMove1}:${s.member.chargedMove2}`).sort().join("|");
       if (seenInputKeys.has(k)) continue;
       seenInputKeys.add(k);
+      uniqueCands.push(trio);
+    }
+    const uniqueTotal = uniqueCands.length;
+    yield {
+      subPhase: "stage2_sim",
+      arch,
+      archIndex: archIdx,
+      archTotal: archOrder.length,
+      current: 0,
+      total: uniqueTotal,
+      detail: `Deep 3v3 Turn Sim [${arch}] (0/${uniqueTotal} trios)...`
+    };
+
+    for (let candIdx = 0; candIdx < uniqueTotal; candIdx++) {
+      const trio = uniqueCands[candIdx];
+      yield {
+        subPhase: "stage2_sim",
+        arch,
+        archIndex: archIdx,
+        archTotal: archOrder.length,
+        current: candIdx + 1,
+        total: uniqueTotal,
+        detail: `Deep 3v3 Turn Sim [${arch}] (${candIdx + 1}/${uniqueTotal} trios)`
+      };
       let candRes = evalCached(trio);
       // Mandatory Stage 2 Head-to-Head Alt-Moveset Gate
       if (trio.slots.some((s) => s.isAltMoveset)) {
@@ -1669,7 +1708,17 @@ export function selectCuratedSlotsAcrossArchetypes(
     // Apex Form Sibling Priority Check
     const apexLosingKeys = new Set<string>();
     const basePoolSnapshot = [...evaluatedPool];
-    for (const curRes of basePoolSnapshot) {
+    for (let apexIdx = 0; apexIdx < basePoolSnapshot.length; apexIdx++) {
+      const curRes = basePoolSnapshot[apexIdx];
+      yield {
+        subPhase: "stage2_apex",
+        arch,
+        archIndex: archIdx,
+        archTotal: archOrder.length,
+        current: apexIdx + 1,
+        total: basePoolSnapshot.length,
+        detail: `Deep 3v3 Turn Sim [${arch} · Apex Check] (${apexIdx + 1}/${basePoolSnapshot.length})`
+      };
       const sl = curRes.trio.slots;
       for (let sIdx = 0; sIdx < 3; sIdx++) {
         const s = sl[sIdx];
@@ -1713,6 +1762,16 @@ export function selectCuratedSlotsAcrossArchetypes(
       results[arch] = out;
       continue;
     }
+
+    yield {
+      subPhase: "stage2_select",
+      arch,
+      archIndex: archIdx,
+      archTotal: archOrder.length,
+      current: 1,
+      total: 1,
+      detail: `Locking 5 ${arch} Playstyle Slots...`
+    };
 
     const lockedInArch: CuratedStage2Result[] = [];
     const usedArchTrios = new Set<string>();
@@ -1966,6 +2025,25 @@ export function selectCuratedSlotsAcrossArchetypes(
   }
 
   return results;
+}
+
+export function selectCuratedSlotsAcrossArchetypes(
+  shortlistsByArchAndSlot: Record<TeamArchetype, Record<TempoSlotKind, Stage1ShortlistTrio[]>>,
+  coreDist: EmpiricalCoreDistribution,
+  priors: CoachOpponentPriors = DEFAULT_COACH_OPPONENT_PRIORS,
+  opts?: {
+    featuredPokemon?: string[];
+    isMasterLeague?: boolean;
+    computeStaticCoreBr?: (trio: Stage1ShortlistTrio) => number;
+    poolNodes?: Stage1CandidateNode[];
+    metaTargets?: MetaTargetWeight[];
+    isMonotypeCup?: boolean;
+  }
+): Record<TeamArchetype, Record<TempoSlotKind, CuratedStage2Result | null>> {
+  const gen = selectCuratedSlotsAcrossArchetypesGen(shortlistsByArchAndSlot, coreDist, priors, opts);
+  let step = gen.next();
+  while (!step.done) step = gen.next();
+  return step.value;
 }
 
 /**

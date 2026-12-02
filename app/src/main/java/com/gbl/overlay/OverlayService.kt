@@ -93,8 +93,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "10.30"
-        const val APP_VERSION_CODE = 2030
+        const val APP_VERSION = "10.31"
+        const val APP_VERSION_CODE = 2031
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -4268,6 +4268,32 @@ class OverlayService : LifecycleService() {
             val top50MetaList: List<SilphScopeTopMetaEntry> = emptyList(),
             val metaSummaryLabel: String = "",
             val elapsedMs: Long
+        )
+
+        data class AntiMetaProgressUpdate(
+            val cupIndex: Int = 0,
+            val totalCups: Int = 1,
+            val league: String = "",
+            val passIndex: Int = 1,
+            val totalPasses: Int = 6,
+            val passTitle: String = "",
+            val detail: String = "",
+            val overallPct: Int = 0
+        )
+
+        data class PersistedAntiMetaRun(
+            val version: Int = 1,
+            val combatMode: String = "gbl",
+            val cpTier: String = "GL",
+            val selectedLeagues: List<String> = emptyList(),
+            val feat1: String = "",
+            val feat2: String = "",
+            val useRaidHundoMegaIv: Boolean = false,
+            val resultsFilterCup: String = "ALL",
+            val statusText: String = "",
+            val tierAtGeneration: String = "free",
+            val generatedAtMs: Long = 0L,
+            val results: List<AntiMetaTeamBuilderResult> = emptyList()
         )
 
 

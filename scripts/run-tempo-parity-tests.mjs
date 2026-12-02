@@ -1377,7 +1377,60 @@ try {
   assert.equal(syncRec.computeCanonicalTeamContentSig(pRaw), syncRec.computeCanonicalTeamContentSig(pNorm), "Canonical team sig must normalize archetype case & coaching whitespace");
   assert.equal(syncRec.computeVaultTeamsDigest([pRaw]), syncRec.computeVaultTeamsDigest([pNorm]), "Vault teams digest must match after normalization");
 
-  console.log("[PASS] All 30 TypeScript Tempo Golden Parity + Micro-Meta Radar + Phase 4 vectors passed!");
+  // 31. Async Anti-Meta Generator Pass Progress, Parity & AbortController
+  engine.clearAntiMetaResultCacheWeb();
+  const progressEvents = [];
+  const asyncGl = await engine.generateAntiMetaTeamOptionsAsync(
+    "GREAT LEAGUE",
+    [],
+    [],
+    undefined,
+    null,
+    2200,
+    { isProOrVip: true },
+    (u) => progressEvents.push(u),
+    undefined,
+    { cupIndex: 0, totalCups: 1 }
+  );
+  assert.ok(progressEvents.length >= 6, `Expected >=6 progress events, got ${progressEvents.length}`);
+  const seenPasses = new Set(progressEvents.map((p) => p.passIndex));
+  for (let p = 1; p <= 6; p++) {
+    assert.ok(seenPasses.has(p), `Missing pass ${p} in async progress events`);
+  }
+  assert.equal(progressEvents[progressEvents.length - 1].overallPct, 100, "Final async progress must reach 100%");
+  assert.deepEqual(
+    asyncGl.top5AbbTeams.map((t) => t.id),
+    glPro.top5AbbTeams.map((t) => t.id),
+    "Async Anti-Meta ABB output must match sync output"
+  );
+  assert.deepEqual(
+    asyncGl.top5AbcTeams.map((t) => t.id),
+    glPro.top5AbcTeams.map((t) => t.id),
+    "Async Anti-Meta ABC output must match sync output"
+  );
+  const abortCtrl = new AbortController();
+  let abortedCleanly = false;
+  try {
+    await engine.generateAntiMetaTeamOptionsAsync(
+      "ULTRA LEAGUE",
+      ["Azumarill"],
+      [],
+      undefined,
+      null,
+      2200,
+      { isProOrVip: true },
+      () => {
+        abortCtrl.abort();
+      },
+      abortCtrl.signal,
+      { cupIndex: 0, totalCups: 1 }
+    );
+  } catch (err) {
+    if (err && err.name === "AbortError") abortedCleanly = true;
+  }
+  assert.ok(abortedCleanly, "AbortController must reject generateAntiMetaTeamOptionsAsync with AbortError");
+
+  console.log("[PASS] All 31 TypeScript Tempo Golden Parity + Micro-Meta Radar + Phase 4 + Async Progress vectors passed!");
 } finally {
   if (fs.existsSync(outBundle)) fs.unlinkSync(outBundle);
   if (fs.existsSync(outBqBundle)) fs.unlinkSync(outBqBundle);

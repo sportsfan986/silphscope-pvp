@@ -135,7 +135,9 @@ object TempoSynthesisEngine {
         val shortlistPerSlot: Int = 4,
         val prefs: SharedPreferences? = null,
         val builtRoster: List<BuiltPokemonEntry> = emptyList(),
-        val coachBacklinePriors: CoachLeagueBacklinePriorsKt? = null
+        val coachBacklinePriors: CoachLeagueBacklinePriorsKt? = null,
+        val onProgress: ((subPhase: String, current: Int, total: Int, detail: String) -> Unit)? = null,
+        val isCancelled: (() -> Boolean)? = null
     )
 
     data class Stage1SynthesisOutput(
@@ -479,7 +481,29 @@ object TempoSynthesisEngine {
         }
 
         val expanded = ArrayList<Stage1CandidateNode>()
-        for (speciesName in baseSpeciesNames) {
+        val baseSpeciesList = baseSpeciesNames.toList()
+        val totalBaseSpecies = baseSpeciesList.size
+        var lastPoolProgressMs = 0L
+        input.onProgress?.invoke(
+            "pool",
+            0,
+            totalBaseSpecies,
+            "Evaluating Moveset Variants (0/$totalBaseSpecies species)..."
+        )
+        for ((spIdx, speciesName) in baseSpeciesList.withIndex()) {
+            if (input.isCancelled?.invoke() == true) {
+                throw kotlinx.coroutines.CancellationException("Anti-Meta generation cancelled")
+            }
+            val nowMs = System.currentTimeMillis()
+            if (spIdx == 0 || spIdx == totalBaseSpecies - 1 || nowMs - lastPoolProgressMs >= 120L) {
+                lastPoolProgressMs = nowMs
+                input.onProgress?.invoke(
+                    "pool",
+                    spIdx + 1,
+                    totalBaseSpecies,
+                    "Evaluating Moveset Variants (${spIdx + 1}/$totalBaseSpecies species · ${expanded.size} variants)"
+                )
+            }
             val rec = OverlayService.resolveRecommendedMovesForSpecies(speciesName, normLeague) ?: continue
             val isMega = OverlayService.isMegaOrPrimalSpeciesStatic(rec.name)
             val isShadow = rec.name.startsWith("Shadow ", ignoreCase = true)
@@ -1340,13 +1364,38 @@ object TempoSynthesisEngine {
             buckets[arch] = m
         }
 
+        var combosChecked = 0
+        var lastShortlistProgressMs = 0L
+        input.onProgress?.invoke(
+            "shortlist",
+            0,
+            topNodes.size,
+            "Shortlisting Playstyle Trios (0/${topNodes.size} seeds)..."
+        )
         for (i in topNodes.indices) {
+            if (input.isCancelled?.invoke() == true) {
+                throw kotlinx.coroutines.CancellationException("Anti-Meta generation cancelled")
+            }
+            val nowSlMs = System.currentTimeMillis()
+            if (i == 0 || i == topNodes.lastIndex || nowSlMs - lastShortlistProgressMs >= 120L) {
+                lastShortlistProgressMs = nowSlMs
+                input.onProgress?.invoke(
+                    "shortlist",
+                    i + 1,
+                    topNodes.size,
+                    "Shortlisting Playstyle Trios (${i + 1}/${topNodes.size} seeds · $combosChecked trios)"
+                )
+            }
             val a = topNodes[i]
             for (j in i + 1 until topNodes.size) {
                 val b = topNodes[j]
                 if (a.dex == b.dex || a.baseKey == b.baseKey) continue
                 if (a.isMega && b.isMega) continue
                 for (k in j + 1 until topNodes.size) {
+                    combosChecked++
+                    if ((combosChecked and 511) == 0 && input.isCancelled?.invoke() == true) {
+                        throw kotlinx.coroutines.CancellationException("Anti-Meta generation cancelled")
+                    }
                     val c = topNodes[k]
                     if (a.dex == c.dex || b.dex == c.dex || a.baseKey == c.baseKey || b.baseKey == c.baseKey) continue
                     val megaCount = (if (a.isMega) 1 else 0) + (if (b.isMega) 1 else 0) + (if (c.isMega) 1 else 0)

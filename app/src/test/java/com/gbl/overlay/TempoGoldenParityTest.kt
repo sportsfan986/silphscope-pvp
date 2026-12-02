@@ -1246,4 +1246,62 @@ class TempoGoldenParityTest {
             TeamSyncReconciler.computeVaultTeamsDigest(listOf(recNorm))
         )
     }
+
+    @Test
+    fun testAntiMetaPassProgressCancellationAndPersistedRunRoundTrip() {
+        val progressEvents = ArrayList<OverlayService.Companion.AntiMetaProgressUpdate>()
+        val res = OverlayService.generateAntiMetaTeamOptionsStatic(
+            league = "GREAT LEAGUE",
+            featuredPokemonNames = emptyList(),
+            maxTeamsPerArchetype = 5,
+            allowAltMovesets = true,
+            onProgress = { upd -> progressEvents.add(upd) },
+            cupIndex = 0,
+            totalCups = 1
+        )
+        assertTrue("Expected progress events across passes", progressEvents.size >= 6)
+        val seenPasses = progressEvents.map { it.passIndex }.toSet()
+        assertTrue("Expected passes 1..6 to be observed (got $seenPasses)", (1..6).all { it in seenPasses })
+        assertEquals("Final progress event must reach 100%", 100, progressEvents.last().overallPct)
+
+        var cancelCalls = 0
+        var caughtCancel = false
+        try {
+            OverlayService.generateAntiMetaTeamOptionsStatic(
+                league = "GREAT LEAGUE",
+                featuredPokemonNames = emptyList(),
+                maxTeamsPerArchetype = 5,
+                allowAltMovesets = true,
+                isCancelled = {
+                    cancelCalls++
+                    cancelCalls >= 15
+                }
+            )
+        } catch (_: kotlinx.coroutines.CancellationException) {
+            caughtCancel = true
+        }
+        assertTrue("Cooperative cancellation must throw CancellationException without being swallowed", caughtCancel)
+
+        val gson = com.google.gson.Gson()
+        val persisted = OverlayService.Companion.PersistedAntiMetaRun(
+            version = 1,
+            combatMode = "gbl",
+            cpTier = "GL",
+            selectedLeagues = listOf("GREAT LEAGUE"),
+            feat1 = "",
+            feat2 = "",
+            useRaidHundoMegaIv = false,
+            resultsFilterCup = "ALL",
+            statusText = "Saved test run",
+            tierAtGeneration = "pro",
+            generatedAtMs = 1700000000000L,
+            results = listOf(res)
+        )
+        val json = gson.toJson(persisted)
+        val restored = gson.fromJson(json, OverlayService.Companion.PersistedAntiMetaRun::class.java)
+        assertEquals(persisted.combatMode, restored.combatMode)
+        assertEquals(persisted.generatedAtMs, restored.generatedAtMs)
+        assertEquals(1, restored.results.size)
+        assertEquals(res.top5AbbTeams.first().id, restored.results.first().top5AbbTeams.first().id)
+    }
 }

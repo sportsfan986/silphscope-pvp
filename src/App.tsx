@@ -53,6 +53,8 @@ import {
   TeamMovesetOptimizationResult,
   recommendTop3AlternateMovesetsForTeam,
   generateAntiMetaTeamOptions,
+  generateAntiMetaTeamOptionsAsync,
+  type AntiMetaProgressUpdate,
   computePersonalBestTempoSlot,
   formatAntiMetaDefaultTeamName,
   parseFeaturedRankRangeQuery,
@@ -300,6 +302,95 @@ const MicroMetaCompleterPanel = React.lazy(() =>
 );
 export type { WebBattleLogEntry, WebAiTrainingLogRecord, GblSeasonInfo, WebAppThemePalette };
 export { WEB_APP_THEMES, DEFAULT_APP_THEME_ID, normalizeAppThemeId };
+
+const ANTI_META_LAST_RUN_STORAGE_KEY = 'silphscope_antimeta_last_run_v1';
+
+interface PersistedAntiMetaRunWeb {
+  version: number;
+  combatMode: AppCombatMode;
+  cpTier: 'GL' | 'UL' | 'ML' | 'ALL';
+  selectedLeagues: LeagueType[];
+  feat1: string;
+  feat2: string;
+  useRaidHundoMegaIv: boolean;
+  resultsFilterCup: string;
+  generatedAtMs: number;
+  results: AntiMetaTeamBuilderResult[];
+}
+
+function computeAntiMetaInputSigWeb(
+  combatMode: AppCombatMode,
+  leagues: string[],
+  feat1: string,
+  feat2: string,
+  useRaidHundoMegaIv: boolean
+): string {
+  const normLeagues = leagues.map((lg) => normalizeLeagueName(lg)).filter(Boolean).sort().join(',');
+  return `${combatMode}|${normLeagues}|${feat1.trim().toLowerCase()}|${feat2.trim().toLowerCase()}|${Boolean(useRaidHundoMegaIv)}`;
+}
+
+function loadPersistedAntiMetaRunWeb(expectedMode?: AppCombatMode): PersistedAntiMetaRunWeb | null {
+  try {
+    const raw = localStorage.getItem(ANTI_META_LAST_RUN_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PersistedAntiMetaRunWeb> | null;
+    if (!parsed || !Array.isArray(parsed.results) || parsed.results.length === 0) return null;
+    const mode: AppCombatMode = parsed.combatMode === 'show6' ? 'show6' : 'gbl';
+    if (expectedMode && mode !== expectedMode) return null;
+    const validResults = parsed.results.filter(
+      (r) => r && typeof r.league === 'string' && (Array.isArray(r.top5AbbTeams) || Array.isArray(r.top5AbcTeams))
+    );
+    if (validResults.length === 0) return null;
+    const cpTier: 'GL' | 'UL' | 'ML' | 'ALL' =
+      parsed.cpTier === 'UL' || parsed.cpTier === 'ML' || parsed.cpTier === 'ALL' ? parsed.cpTier : 'GL';
+    const selectedLeagues =
+      Array.isArray(parsed.selectedLeagues) && parsed.selectedLeagues.length > 0
+        ? (parsed.selectedLeagues as LeagueType[])
+        : ([validResults[0].league] as LeagueType[]);
+    return {
+      version: 1,
+      combatMode: mode,
+      cpTier,
+      selectedLeagues,
+      feat1: typeof parsed.feat1 === 'string' ? parsed.feat1 : '',
+      feat2: typeof parsed.feat2 === 'string' ? parsed.feat2 : '',
+      useRaidHundoMegaIv: Boolean(parsed.useRaidHundoMegaIv),
+      resultsFilterCup: typeof parsed.resultsFilterCup === 'string' && parsed.resultsFilterCup ? parsed.resultsFilterCup : 'ALL',
+      generatedAtMs: Number(parsed.generatedAtMs) || Date.now(),
+      results: validResults
+    };
+  } catch {
+    return null;
+  }
+}
+
+function savePersistedAntiMetaRunWeb(run: PersistedAntiMetaRunWeb): void {
+  try {
+    localStorage.setItem(ANTI_META_LAST_RUN_STORAGE_KEY, JSON.stringify(run));
+  } catch {
+    try {
+      const compact: PersistedAntiMetaRunWeb = {
+        ...run,
+        results: run.results.map((r) => ({ ...r, top25MetaList: [] }))
+      };
+      localStorage.setItem(ANTI_META_LAST_RUN_STORAGE_KEY, JSON.stringify(compact));
+    } catch {}
+  }
+}
+
+function formatAntiMetaSavedTimeWeb(tsMs: number): string {
+  if (!tsMs) return 'just now';
+  try {
+    const ageMs = Math.max(0, Date.now() - tsMs);
+    const d = new Date(tsMs);
+    if (ageMs > 12 * 3600_000) {
+      return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    }
+    return d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  } catch {
+    return 'saved';
+  }
+}
 // Shared Fast Move Turn Lookup (respecting live PvPoke GameMaster FAST_MOVE_STATS)
 const FAST_MOVE_TURN_LOOKUP: Record<string, number> = {
   'dragon breath': 1,
@@ -1356,18 +1447,69 @@ export default function App() {
     return 0.10;
   });
   // Anti-Meta Team Builder State (Team Presets Page: 0, 1, or 2 Featured Pokémon + Multi-Cup -> 5 ABB, 5 ABC & 5 Duo-Core Teams)
+  const initialPersistedAntiMetaRun = React.useMemo(() => {
+    let mode: AppCombatMode = 'gbl';
+    try {
+      mode = localStorage.getItem('gbl_app_combat_mode') === 'show6' ? 'show6' : 'gbl';
+    } catch {}
+    return loadPersistedAntiMetaRunWeb(mode);
+  }, []);
+  const hasLoadedPersistedAntiMetaRef = useRef<boolean>(Boolean(initialPersistedAntiMetaRun?.results?.length));
   const [showAntiMetaBuilder, setShowAntiMetaBuilder] = useState<boolean>(true);
-  const [antiMetaLeague, setAntiMetaLeague] = useState<LeagueType>('GREAT LEAGUE');
-  const [antiMetaSelectedCpTier, setAntiMetaSelectedCpTier] = useState<'GL' | 'UL' | 'ML' | 'ALL'>('GL');
-  const [antiMetaSelectedLeagues, setAntiMetaSelectedLeagues] = useState<LeagueType[]>(['GREAT LEAGUE']);
-  const [antiMetaFeat1, setAntiMetaFeat1] = useState<string>('');
-  const [antiMetaFeat2, setAntiMetaFeat2] = useState<string>('');
+  const [antiMetaLeague, setAntiMetaLeague] = useState<LeagueType>(
+    () => initialPersistedAntiMetaRun?.selectedLeagues?.[0] || 'GREAT LEAGUE'
+  );
+  const [antiMetaSelectedCpTier, setAntiMetaSelectedCpTier] = useState<'GL' | 'UL' | 'ML' | 'ALL'>(
+    () => initialPersistedAntiMetaRun?.cpTier || 'GL'
+  );
+  const [antiMetaSelectedLeagues, setAntiMetaSelectedLeagues] = useState<LeagueType[]>(
+    () =>
+      initialPersistedAntiMetaRun?.selectedLeagues?.length
+        ? initialPersistedAntiMetaRun.selectedLeagues
+        : ['GREAT LEAGUE']
+  );
+  const [antiMetaFeat1, setAntiMetaFeat1] = useState<string>(() => initialPersistedAntiMetaRun?.feat1 || '');
+  const [antiMetaFeat2, setAntiMetaFeat2] = useState<string>(() => initialPersistedAntiMetaRun?.feat2 || '');
   const [antiMetaDropdownSlot, setAntiMetaDropdownSlot] = useState<1 | 2 | null>(null);
-  const [antiMetaResult, setAntiMetaResult] = useState<AntiMetaTeamBuilderResult | null>(null);
-  const [antiMetaResultsList, setAntiMetaResultsList] = useState<AntiMetaTeamBuilderResult[]>([]);
-  const [antiMetaResultCupFilter, setAntiMetaResultCupFilter] = useState<string>('ALL');
+  const [antiMetaResult, setAntiMetaResult] = useState<AntiMetaTeamBuilderResult | null>(
+    () => initialPersistedAntiMetaRun?.results?.[0] || null
+  );
+  const [antiMetaResultsList, setAntiMetaResultsList] = useState<AntiMetaTeamBuilderResult[]>(
+    () => initialPersistedAntiMetaRun?.results || []
+  );
+  const [antiMetaResultCupFilter, setAntiMetaResultCupFilter] = useState<string>(
+    () => initialPersistedAntiMetaRun?.resultsFilterCup || 'ALL'
+  );
   const [isGeneratingAntiMeta, setIsGeneratingAntiMeta] = useState<boolean>(false);
-  const [antiMetaRaidHundoMega, setAntiMetaRaidHundoMega] = useState<boolean>(false);
+  const [antiMetaProgress, setAntiMetaProgress] = useState<AntiMetaProgressUpdate | null>(null);
+  const [antiMetaElapsedSec, setAntiMetaElapsedSec] = useState<number>(0);
+  const [antiMetaLastRunAtMs, setAntiMetaLastRunAtMs] = useState<number>(
+    () => initialPersistedAntiMetaRun?.generatedAtMs || 0
+  );
+  const [antiMetaLastRunInputSig, setAntiMetaLastRunInputSig] = useState<string>(() =>
+    initialPersistedAntiMetaRun
+      ? computeAntiMetaInputSigWeb(
+          initialPersistedAntiMetaRun.combatMode,
+          initialPersistedAntiMetaRun.selectedLeagues,
+          initialPersistedAntiMetaRun.feat1,
+          initialPersistedAntiMetaRun.feat2,
+          initialPersistedAntiMetaRun.useRaidHundoMegaIv
+        )
+      : ''
+  );
+  const antiMetaAbortRef = useRef<AbortController | null>(null);
+  const [antiMetaRaidHundoMega, setAntiMetaRaidHundoMega] = useState<boolean>(
+    () => Boolean(initialPersistedAntiMetaRun?.useRaidHundoMegaIv)
+  );
+  useEffect(() => {
+    if (!isGeneratingAntiMeta) return;
+    const tStart = Date.now();
+    setAntiMetaElapsedSec(0);
+    const id = setInterval(() => {
+      setAntiMetaElapsedSec(Math.floor((Date.now() - tStart) / 1000));
+    }, 1000);
+    return () => clearInterval(id);
+  }, [isGeneratingAntiMeta]);
   const [bestBuddyReportsByPreset, setBestBuddyReportsByPreset] = useState<Record<string, MasterLeagueBestBuddyReport>>({});
   const [analyzingBbPresetId, setAnalyzingBbPresetId] = useState<string | null>(null);
 
@@ -1770,22 +1912,50 @@ export default function App() {
   });
 
   const handleSetAppCombatMode = (mode: AppCombatMode) => {
+    antiMetaAbortRef.current?.abort();
     setAppCombatModeState(mode);
     try {
       localStorage.setItem('gbl_app_combat_mode', mode);
       localStorage.setItem(USER_SETTINGS_UPDATED_AT_STORAGE_KEY, String(Date.now()));
     } catch {}
-    setAntiMetaSelectedCpTier('GL');
-    setAntiMetaResult(null);
-    setAntiMetaResultsList([]);
-    setAntiMetaResultCupFilter('ALL');
-    if (mode === 'show6') {
-      const defShow6: LeagueType = 'Battle Frontier (Spectral)';
-      setAntiMetaSelectedLeagues([defShow6]);
-      setAntiMetaLeague(defShow6);
+    const persistedForMode = loadPersistedAntiMetaRunWeb(mode);
+    if (persistedForMode) {
+      hasLoadedPersistedAntiMetaRef.current = true;
+      setAntiMetaSelectedCpTier(persistedForMode.cpTier);
+      setAntiMetaSelectedLeagues(persistedForMode.selectedLeagues);
+      setAntiMetaLeague(persistedForMode.selectedLeagues[0] || (mode === 'show6' ? 'Battle Frontier (Spectral)' : 'GREAT LEAGUE'));
+      setAntiMetaFeat1(persistedForMode.feat1);
+      setAntiMetaFeat2(persistedForMode.feat2);
+      setAntiMetaRaidHundoMega(persistedForMode.useRaidHundoMegaIv);
+      setAntiMetaResultsList(persistedForMode.results);
+      setAntiMetaResult(persistedForMode.results[0] || null);
+      setAntiMetaResultCupFilter(persistedForMode.resultsFilterCup);
+      setAntiMetaLastRunAtMs(persistedForMode.generatedAtMs);
+      setAntiMetaLastRunInputSig(
+        computeAntiMetaInputSigWeb(
+          persistedForMode.combatMode,
+          persistedForMode.selectedLeagues,
+          persistedForMode.feat1,
+          persistedForMode.feat2,
+          persistedForMode.useRaidHundoMegaIv
+        )
+      );
     } else {
-      setAntiMetaSelectedLeagues(['GREAT LEAGUE']);
-      setAntiMetaLeague('GREAT LEAGUE');
+      hasLoadedPersistedAntiMetaRef.current = false;
+      setAntiMetaSelectedCpTier('GL');
+      setAntiMetaResult(null);
+      setAntiMetaResultsList([]);
+      setAntiMetaResultCupFilter('ALL');
+      setAntiMetaLastRunAtMs(0);
+      setAntiMetaLastRunInputSig('');
+      if (mode === 'show6') {
+        const defShow6: LeagueType = 'Battle Frontier (Spectral)';
+        setAntiMetaSelectedLeagues([defShow6]);
+        setAntiMetaLeague(defShow6);
+      } else {
+        setAntiMetaSelectedLeagues(['GREAT LEAGUE']);
+        setAntiMetaLeague('GREAT LEAGUE');
+      }
     }
     setActiveTeamsCpTierFilter('ALL');
     setActiveTeamsLeagueFilter('ALL');
@@ -5959,7 +6129,7 @@ export default function App() {
   };
 
   // Anti-Meta Team Builder: Generate Best ABB + ABC + Duo Teams (Tier-Gated in v7.00, Multi-Cup in v7.43) & Select Option to Create + Open Edit Modal
-  const handleGenerateAntiMetaTeams = (
+  const handleGenerateAntiMetaTeams = async (
     overrideLeagues?: LeagueType | LeagueType[],
     overrideFeat1?: string,
     overrideFeat2?: string
@@ -5984,41 +6154,98 @@ export default function App() {
       );
       return;
     }
+
+    antiMetaAbortRef.current?.abort();
+    const controller = new AbortController();
+    antiMetaAbortRef.current = controller;
+
     const f1 = (overrideFeat1 !== undefined ? overrideFeat1 : antiMetaFeat1).trim();
     const f2 = (overrideFeat2 !== undefined ? overrideFeat2 : antiMetaFeat2).trim();
     const featuredList = [f1, f2].filter((s) => s.length > 0);
     setIsGeneratingAntiMeta(true);
-    setTimeout(() => {
-      try {
-        const isProOrVip = webMembershipTier === 'pro' || webMembershipTier === 'vip';
-        const results: AntiMetaTeamBuilderResult[] = targetLeagues.map((targetLg) => {
-          const effCrowd =
-            antiMetaCrowdSnap && normalizeLeagueName(antiMetaCrowdSnap.league) === normalizeLeagueName(targetLg)
-              ? antiMetaCrowdSnap
-              : getCachedCrowdEloMetaForLeague(targetLg, currentUserElo);
-          const res = generateAntiMetaTeamOptions(
-            targetLg,
-            featuredList,
-            battleLogs,
-            activeSeasonBounds,
-            effCrowd,
-            currentUserElo,
-            { isProOrVip, useRaidHundoMegaIv: antiMetaRaidHundoMega, builtRoster: builtPokemonRoster }
-          );
-          return {
-            ...res,
-            top5AbbTeams: sliceTempoTeamsForTier(res.top5AbbTeams, webMembershipTier),
-            top5AbcTeams: sliceTempoTeamsForTier(res.top5AbcTeams, webMembershipTier),
-            top5DuoTeams: sliceTempoTeamsForTier(res.top5DuoTeams || [], webMembershipTier)
-          };
+    setAntiMetaElapsedSec(0);
+    setAntiMetaProgress({
+      cupIndex: 0,
+      totalCups: targetLeagues.length,
+      league: targetLeagues[0] || 'GREAT LEAGUE',
+      passIndex: 1,
+      totalPasses: 6,
+      passTitle: 'Meta Matrix & Opponent Profiles',
+      detail: `Preparing ${targetLeagues.map(formatLeagueDisplayLabel).join(', ')}...`,
+      overallPct: 0
+    });
+
+    try {
+      const isProOrVip = webMembershipTier === 'pro' || webMembershipTier === 'vip';
+      const results: AntiMetaTeamBuilderResult[] = [];
+      for (let i = 0; i < targetLeagues.length; i++) {
+        if (controller.signal.aborted) break;
+        const targetLg = targetLeagues[i];
+        const effCrowd =
+          antiMetaCrowdSnap && normalizeLeagueName(antiMetaCrowdSnap.league) === normalizeLeagueName(targetLg)
+            ? antiMetaCrowdSnap
+            : getCachedCrowdEloMetaForLeague(targetLg, currentUserElo);
+        const res = await generateAntiMetaTeamOptionsAsync(
+          targetLg,
+          featuredList,
+          battleLogs,
+          activeSeasonBounds,
+          effCrowd,
+          currentUserElo,
+          { isProOrVip, useRaidHundoMegaIv: antiMetaRaidHundoMega, builtRoster: builtPokemonRoster },
+          (upd) => {
+            if (antiMetaAbortRef.current === controller) {
+              setAntiMetaProgress(upd);
+            }
+          },
+          controller.signal,
+          { cupIndex: i, totalCups: targetLeagues.length }
+        );
+        results.push({
+          ...res,
+          top5AbbTeams: sliceTempoTeamsForTier(res.top5AbbTeams, webMembershipTier),
+          top5AbcTeams: sliceTempoTeamsForTier(res.top5AbcTeams, webMembershipTier),
+          top5DuoTeams: sliceTempoTeamsForTier(res.top5DuoTeams || [], webMembershipTier)
         });
-        setAntiMetaResultsList(results);
-        setAntiMetaResult(results[0] || null);
-        setAntiMetaResultCupFilter('ALL');
-      } finally {
-        setIsGeneratingAntiMeta(false);
       }
-    }, 20);
+      if (controller.signal.aborted || antiMetaAbortRef.current !== controller) return;
+      const nowMs = Date.now();
+      const inputSig = computeAntiMetaInputSigWeb(
+        appCombatMode,
+        targetLeagues,
+        f1,
+        f2,
+        antiMetaRaidHundoMega
+      );
+      setAntiMetaResultsList(results);
+      setAntiMetaResult(results[0] || null);
+      setAntiMetaResultCupFilter('ALL');
+      setAntiMetaLastRunAtMs(nowMs);
+      setAntiMetaLastRunInputSig(inputSig);
+      hasLoadedPersistedAntiMetaRef.current = true;
+      savePersistedAntiMetaRunWeb({
+        version: 1,
+        combatMode: appCombatMode,
+        cpTier: antiMetaSelectedCpTier,
+        selectedLeagues: targetLeagues,
+        feat1: f1,
+        feat2: f2,
+        useRaidHundoMegaIv: antiMetaRaidHundoMega,
+        resultsFilterCup: 'ALL',
+        generatedAtMs: nowMs,
+        results
+      });
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        return;
+      }
+      throw err;
+    } finally {
+      if (antiMetaAbortRef.current === controller) {
+        setIsGeneratingAntiMeta(false);
+        setAntiMetaProgress(null);
+      }
+    }
   };
 
   useEffect(() => {
@@ -6033,18 +6260,7 @@ export default function App() {
     fetchCrowdEloMetaForLeague(antiMetaLeague, currentUserElo)
       .then((freshSnap) => {
         if (cancelled || !freshSnap) return;
-        setAntiMetaCrowdSnap((prev) => {
-          const same =
-            prev &&
-            normalizeLeagueName(prev.league) === normalizeLeagueName(freshSnap.league) &&
-            prev.totalRows === freshSnap.totalRows &&
-            (prev.eloBucket ?? null) === (freshSnap.eloBucket ?? null);
-          if (!same) {
-            setAntiMetaResult(null);
-            setAntiMetaResultsList([]);
-          }
-          return freshSnap;
-        });
+        setAntiMetaCrowdSnap(freshSnap);
       })
       .catch(() => {});
     return () => {
@@ -6054,69 +6270,23 @@ export default function App() {
 
   useEffect(() => {
     if (siteView !== 'app' || activeTab !== 'presets' || !showAntiMetaBuilder) return;
+    if (hasLoadedPersistedAntiMetaRef.current) return;
+    if (antiMetaResultsList.length > 0 || antiMetaResult || isGeneratingAntiMeta) return;
     const unlockedTargets = antiMetaSelectedLeagues.filter((lg) =>
       isAntiMetaLeagueUnlocked(lg, webMembershipTier)
     );
     if (unlockedTargets.length === 0) return;
-    const alreadySynced =
-      antiMetaResultsList.length === unlockedTargets.length &&
-      unlockedTargets.every(
-        (lg, i) => normalizeLeagueName(antiMetaResultsList[i]?.league) === normalizeLeagueName(lg)
-      );
-    if (alreadySynced) return;
-    let cancelled = false;
-    setIsGeneratingAntiMeta(true);
-    const timer = setTimeout(() => {
-      if (cancelled) return;
-      try {
-        const featuredList = [antiMetaFeat1.trim(), antiMetaFeat2.trim()].filter((s) => s.length > 0);
-        const isProOrVip = webMembershipTier === 'pro' || webMembershipTier === 'vip';
-        const results: AntiMetaTeamBuilderResult[] = unlockedTargets.map((targetLg) => {
-          const normTarget = normalizeLeagueName(targetLg);
-          const effCrowd =
-            antiMetaCrowdSnap && normalizeLeagueName(antiMetaCrowdSnap.league) === normTarget
-              ? antiMetaCrowdSnap
-              : getCachedCrowdEloMetaForLeague(targetLg, currentUserElo);
-          const res = generateAntiMetaTeamOptions(
-            targetLg,
-            featuredList,
-            battleLogs,
-            activeSeasonBounds,
-            effCrowd,
-            currentUserElo,
-            { isProOrVip, useRaidHundoMegaIv: antiMetaRaidHundoMega, builtRoster: builtPokemonRoster }
-          );
-          return {
-            ...res,
-            top5AbbTeams: sliceTempoTeamsForTier(res.top5AbbTeams, webMembershipTier),
-            top5AbcTeams: sliceTempoTeamsForTier(res.top5AbcTeams, webMembershipTier),
-            top5DuoTeams: sliceTempoTeamsForTier(res.top5DuoTeams || [], webMembershipTier)
-          };
-        });
-        if (cancelled) return;
-        setAntiMetaResultsList(results);
-        setAntiMetaResult(results[0] || null);
-        setAntiMetaResultCupFilter('ALL');
-      } finally {
-        if (!cancelled) setIsGeneratingAntiMeta(false);
-      }
-    }, 25);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
+    hasLoadedPersistedAntiMetaRef.current = true;
+    handleGenerateAntiMetaTeams(unlockedTargets);
   }, [
     siteView,
     activeTab,
     showAntiMetaBuilder,
-    antiMetaLeague,
     antiMetaSelectedLeagues,
     webMembershipTier,
-    antiMetaCrowdSnap,
-    currentUserElo,
-    metaFusionRevision,
-    gblLogWeightCapPct,
-    antiMetaRaidHundoMega
+    antiMetaResultsList.length,
+    antiMetaResult,
+    isGeneratingAntiMeta
   ]);
 
   const handleSelectAntiMetaTeamOption = (option: AntiMetaTeamOption) => {
@@ -8514,6 +8684,18 @@ export default function App() {
               const feat2Suggestions = feat2RankRange
                 ? []
                 : getPokemonAutocompleteSuggestions(antiMetaFeat2, antiMetaLeague, 12);
+              const currentAntiMetaSig = computeAntiMetaInputSigWeb(
+                appCombatMode,
+                antiMetaSelectedLeagues,
+                antiMetaFeat1,
+                antiMetaFeat2,
+                antiMetaRaidHundoMega
+              );
+              const hasSelectionChangedSinceRun =
+                antiMetaResultsList.length > 0 &&
+                Boolean(antiMetaLastRunInputSig) &&
+                currentAntiMetaSig !== antiMetaLastRunInputSig;
+              const elapsedFormatted = `${Math.floor(antiMetaElapsedSec / 60)}:${String(antiMetaElapsedSec % 60).padStart(2, '0')}`;
 
               return (
                 <div className="bg-slate-900 border border-purple-500/40 rounded-2xl p-6 shadow-2xl space-y-5">
@@ -8576,14 +8758,32 @@ export default function App() {
                       </button>
                       <button
                         type="button"
+                        disabled={isGeneratingAntiMeta}
                         onClick={() => handleGenerateAntiMetaTeams(antiMetaSelectedLeagues)}
-                        className="py-2.5 px-4 rounded-xl bg-purple-600 hover:bg-purple-500 active:scale-95 text-white font-bold text-xs flex items-center gap-2 shadow-lg shadow-purple-600/25 transition"
+                        className={`py-2.5 px-4 rounded-xl font-bold text-xs flex items-center gap-2 shadow-lg transition ${
+                          isGeneratingAntiMeta
+                            ? 'bg-purple-800/70 text-purple-200 cursor-not-allowed shadow-purple-900/20'
+                            : hasSelectionChangedSinceRun
+                            ? 'bg-purple-500 hover:bg-purple-400 active:scale-95 text-white ring-2 ring-amber-400/80 shadow-purple-500/35'
+                            : 'bg-purple-600 hover:bg-purple-500 active:scale-95 text-white shadow-purple-600/25'
+                        }`}
                       >
-                        <Sparkles className="w-4 h-4" />
-                        <span>
-                          Generate {webMembershipTier === 'pro' || webMembershipTier === 'vip' ? 5 : webMembershipTier === 'supporter' ? 2 : 1} Playstyle Slots × 3 Arch
-                          {antiMetaSelectedLeagues.length > 1 ? ` (${antiMetaSelectedLeagues.length} Cups)` : ''}
-                        </span>
+                        {isGeneratingAntiMeta ? (
+                          <>
+                            <RefreshCw className="w-4 h-4 animate-spin" />
+                            <span>
+                              Generating {antiMetaProgress?.overallPct ?? 0}% ({elapsedFormatted})...
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <Sparkles className="w-4 h-4" />
+                            <span>
+                              Generate {webMembershipTier === 'pro' || webMembershipTier === 'vip' ? 5 : webMembershipTier === 'supporter' ? 2 : 1} Playstyle Slots × 3 Arch
+                              {antiMetaSelectedLeagues.length > 1 ? ` (${antiMetaSelectedLeagues.length} Cups)` : ''}
+                            </span>
+                          </>
+                        )}
                       </button>
                     </div>
                   </div>
@@ -8664,7 +8864,12 @@ export default function App() {
                                     : ['GREAT LEAGUE'];
                                 setAntiMetaSelectedLeagues(nextSelected);
                                 setAntiMetaLeague(nextSelected[0]);
-                                if (nextSelected.every((lg) => isAntiMetaLeagueUnlocked(lg, webMembershipTier))) {
+                                if (
+                                  antiMetaResultsList.length === 0 &&
+                                  !antiMetaResult &&
+                                  !isGeneratingAntiMeta &&
+                                  nextSelected.every((lg) => isAntiMetaLeagueUnlocked(lg, webMembershipTier))
+                                ) {
                                   handleGenerateAntiMetaTeams(nextSelected, antiMetaFeat1, antiMetaFeat2);
                                 }
                               }}
@@ -8737,7 +8942,9 @@ export default function App() {
                                 }
                                 setAntiMetaSelectedLeagues(nextSelected);
                                 setAntiMetaLeague(nextSelected[0]);
-                                handleGenerateAntiMetaTeams(nextSelected, antiMetaFeat1, antiMetaFeat2);
+                                if (antiMetaResultsList.length === 0 && !antiMetaResult && !isGeneratingAntiMeta) {
+                                  handleGenerateAntiMetaTeams(nextSelected, antiMetaFeat1, antiMetaFeat2);
+                                }
                               }}
                               className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition border ${
                                 isSelected
@@ -8769,7 +8976,9 @@ export default function App() {
                             type="button"
                             onClick={() => {
                               setAntiMetaFeat1('');
-                              handleGenerateAntiMetaTeams(antiMetaSelectedLeagues, '', antiMetaFeat2);
+                              if (antiMetaResultsList.length === 0 && !antiMetaResult && !isGeneratingAntiMeta) {
+                                handleGenerateAntiMetaTeams(antiMetaSelectedLeagues, '', antiMetaFeat2);
+                              }
                             }}
                             className="text-[10px] text-rose-400 hover:text-rose-300 font-bold"
                           >
@@ -8798,7 +9007,9 @@ export default function App() {
                             onClick={() => {
                               setAntiMetaFeat1(rr);
                               setAntiMetaDropdownSlot(null);
-                              handleGenerateAntiMetaTeams(antiMetaSelectedLeagues, rr, antiMetaFeat2);
+                              if (antiMetaResultsList.length === 0 && !antiMetaResult && !isGeneratingAntiMeta) {
+                                handleGenerateAntiMetaTeams(antiMetaSelectedLeagues, rr, antiMetaFeat2);
+                              }
                             }}
                             className={`px-1.5 py-0.5 rounded text-[9.5px] font-mono font-bold border transition ${
                               antiMetaFeat1.trim() === rr
@@ -8820,7 +9031,9 @@ export default function App() {
                                 e.preventDefault();
                                 setAntiMetaFeat1(opt.name);
                                 setAntiMetaDropdownSlot(null);
-                                handleGenerateAntiMetaTeams(antiMetaSelectedLeagues, opt.name, antiMetaFeat2);
+                                if (antiMetaResultsList.length === 0 && !antiMetaResult && !isGeneratingAntiMeta) {
+                                  handleGenerateAntiMetaTeams(antiMetaSelectedLeagues, opt.name, antiMetaFeat2);
+                                }
                               }}
                               className="w-full px-3 py-2 text-left text-xs hover:bg-slate-800 flex items-center justify-between gap-2"
                             >
@@ -8855,7 +9068,9 @@ export default function App() {
                             type="button"
                             onClick={() => {
                               setAntiMetaFeat2('');
-                              handleGenerateAntiMetaTeams(antiMetaSelectedLeagues, antiMetaFeat1, '');
+                              if (antiMetaResultsList.length === 0 && !antiMetaResult && !isGeneratingAntiMeta) {
+                                handleGenerateAntiMetaTeams(antiMetaSelectedLeagues, antiMetaFeat1, '');
+                              }
                             }}
                             className="text-[10px] text-rose-400 hover:text-rose-300 font-bold"
                           >
@@ -8884,7 +9099,9 @@ export default function App() {
                             onClick={() => {
                               setAntiMetaFeat2(rr);
                               setAntiMetaDropdownSlot(null);
-                              handleGenerateAntiMetaTeams(antiMetaSelectedLeagues, antiMetaFeat1, rr);
+                              if (antiMetaResultsList.length === 0 && !antiMetaResult && !isGeneratingAntiMeta) {
+                                handleGenerateAntiMetaTeams(antiMetaSelectedLeagues, antiMetaFeat1, rr);
+                              }
                             }}
                             className={`px-1.5 py-0.5 rounded text-[9.5px] font-mono font-bold border transition ${
                               antiMetaFeat2.trim() === rr
@@ -8906,7 +9123,9 @@ export default function App() {
                                 e.preventDefault();
                                 setAntiMetaFeat2(opt.name);
                                 setAntiMetaDropdownSlot(null);
-                                handleGenerateAntiMetaTeams(antiMetaSelectedLeagues, antiMetaFeat1, opt.name);
+                                if (antiMetaResultsList.length === 0 && !antiMetaResult && !isGeneratingAntiMeta) {
+                                  handleGenerateAntiMetaTeams(antiMetaSelectedLeagues, antiMetaFeat1, opt.name);
+                                }
                               }}
                               className="w-full px-3 py-2 text-left text-xs hover:bg-slate-800 flex items-center justify-between gap-2"
                             >
@@ -8946,15 +9165,96 @@ export default function App() {
                         : antiMetaResult
                         ? [antiMetaResult]
                         : [];
-                    if (effectiveResults.length === 0 || isGeneratingAntiMeta) {
+
+                    const prog = antiMetaProgress;
+                    const progPct = Math.max(0, Math.min(100, prog?.overallPct ?? 0));
+                    const progPass = prog?.passIndex ?? 1;
+                    const progTotalPasses = prog?.totalPasses ?? 6;
+                    const progCupTitle = prog
+                      ? `${prog.totalCups > 1 ? `Cup ${prog.cupIndex + 1}/${prog.totalCups} · ` : ''}${formatLeagueDisplayLabel(prog.league)}`
+                      : antiMetaSelectedLeagues.map(formatLeagueDisplayLabel).join(', ');
+                    const stepPillLabels =
+                      progTotalPasses === 3
+                        ? ['1. Matrix', '2. Trios', '3. Movesets']
+                        : ['1. Matrix', '2. Trios', '3. Pool', '4. Shortlists', '5. 3v3 Sim', '6. Audit'];
+
+                    const progressBannerNode = isGeneratingAntiMeta ? (
+                      <div className="bg-slate-950/95 border border-purple-500/50 rounded-xl p-4 space-y-3 shadow-lg shadow-purple-950/30">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <RefreshCw className="w-4 h-4 text-purple-400 animate-spin shrink-0" />
+                            <span className="text-xs sm:text-sm font-extrabold text-purple-200 truncate">
+                              {progCupTitle} — Pass {progPass}/{progTotalPasses}: {prog?.passTitle || 'Meta Matrix & Opponent Profiles'}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="px-2 py-0.5 rounded-md bg-purple-500/20 border border-purple-400/40 text-purple-200 text-[11px] font-mono font-bold">
+                              {progPct}%
+                            </span>
+                            <span className="text-[11px] font-mono text-slate-300">
+                              ⏱ {elapsedFormatted}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => antiMetaAbortRef.current?.abort()}
+                              className="px-2.5 py-1 rounded-lg bg-rose-950/80 hover:bg-rose-900 border border-rose-500/50 text-rose-200 text-[11px] font-bold transition cursor-pointer"
+                            >
+                              ✕ Cancel
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="w-full h-2.5 rounded-full bg-slate-800 overflow-hidden">
+                          <div
+                            className="h-full bg-gradient-to-r from-sky-500 via-purple-500 to-emerald-400 transition-all duration-150"
+                            style={{ width: `${Math.max(2, progPct)}%` }}
+                          />
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {stepPillLabels.map((lbl, idx) => {
+                            const stepNum = idx + 1;
+                            const isDone = stepNum < progPass || progPct === 100;
+                            const isCur = stepNum === progPass && progPct < 100;
+                            return (
+                              <span
+                                key={`am-step-${stepNum}`}
+                                className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
+                                  isDone
+                                    ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                                    : isCur
+                                    ? 'bg-sky-500/20 border-sky-400/60 text-sky-200'
+                                    : 'bg-slate-900 border-slate-800 text-slate-500'
+                                }`}
+                              >
+                                {isDone ? '✓ ' : ''}
+                                {lbl}
+                              </span>
+                            );
+                          })}
+                        </div>
+
+                        <div className="text-xs text-amber-300 font-medium">
+                          {prog?.detail || 'Evaluating ABB, ABC, and Symmetric Duo-Core lineups...'}
+                        </div>
+                        {effectiveResults.length > 0 && (
+                          <div className="text-[11px] text-slate-400 border-t border-slate-800/80 pt-2">
+                            💾 Previous saved run preserved below until this scan completes.
+                          </div>
+                        )}
+                      </div>
+                    ) : null;
+
+                    if (effectiveResults.length === 0) {
+                      if (progressBannerNode) return progressBannerNode;
                       const simCupsStr = antiMetaSelectedLeagues.map(formatLeagueDisplayLabel).join(', ');
                       return (
-                        <div className="bg-slate-950/90 border border-purple-500/40 rounded-xl p-6 text-center space-y-2 animate-pulse">
+                        <div className="bg-slate-950/90 border border-slate-800 rounded-xl p-6 text-center space-y-2">
                           <div className="text-sm font-extrabold text-purple-300">
-                            ⚡ Simulating {simCupsStr} Top-100 Role-Weighted Meta &amp; Alternate Movesets...
+                            ⚡ Ready to generate {simCupsStr} Anti-Meta Lineups
                           </div>
                           <div className="text-xs text-slate-400">
-                            Evaluating ABB, ABC, and Symmetric Duo-Core lineups against Top 50 Meta Threats &amp; Core Breakers
+                            Click Generate above to evaluate ABB, ABC, and Symmetric Duo-Core teams against Top 50 Meta Threats.
                           </div>
                         </div>
                       );
@@ -9216,6 +9516,21 @@ export default function App() {
 
                     return (
                       <div className="space-y-5">
+                        {progressBannerNode}
+                        {hasSelectionChangedSinceRun && !isGeneratingAntiMeta && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 bg-amber-950/35 border border-amber-500/45 rounded-xl px-3.5 py-2 text-xs text-amber-200">
+                            <span>
+                              ⚙️ Cup or featured selection updated — click <strong className="text-white">Generate</strong> to run a new scan. Last saved run remains displayed below.
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleGenerateAntiMetaTeams(antiMetaSelectedLeagues)}
+                              className="px-2.5 py-1 rounded-lg bg-purple-600 hover:bg-purple-500 text-white font-bold text-[11px] transition cursor-pointer"
+                            >
+                              ⚡ Run New Scan
+                            </button>
+                          </div>
+                        )}
                         {effectiveResults.length > 1 && (
                           <div className="flex items-center gap-1.5 flex-wrap bg-slate-950/75 px-3 py-2 rounded-xl border border-slate-800">
                             <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mr-1">
@@ -9223,7 +9538,11 @@ export default function App() {
                             </span>
                             <button
                               type="button"
-                              onClick={() => setAntiMetaResultCupFilter('ALL')}
+                              onClick={() => {
+                                setAntiMetaResultCupFilter('ALL');
+                                const existing = loadPersistedAntiMetaRunWeb(appCombatMode);
+                                if (existing) savePersistedAntiMetaRunWeb({ ...existing, resultsFilterCup: 'ALL' });
+                              }}
                               className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition ${
                                 antiMetaResultCupFilter === 'ALL'
                                   ? 'bg-purple-600 text-white border-purple-400'
@@ -9240,7 +9559,11 @@ export default function App() {
                                 <button
                                   key={`am-res-pill-${resItem.league}`}
                                   type="button"
-                                  onClick={() => setAntiMetaResultCupFilter(resItem.league)}
+                                  onClick={() => {
+                                    setAntiMetaResultCupFilter(resItem.league);
+                                    const existing = loadPersistedAntiMetaRunWeb(appCombatMode);
+                                    if (existing) savePersistedAntiMetaRunWeb({ ...existing, resultsFilterCup: resItem.league });
+                                  }}
                                   className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition ${
                                     activeFilter
                                       ? 'bg-purple-600 text-white border-purple-400'
@@ -9282,9 +9605,16 @@ export default function App() {
                                     {cupResult.candidatesEvaluated} trios + {cupResult.movesetCombosSimulated || 0} alt movesets simmed
                                   </span>
                                 </span>
-                                <span className="text-[11px] text-emerald-400 font-mono">
-                                  Default Team Name on Select: &quot;{cupDefaultName}&quot;
-                                </span>
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  {antiMetaLastRunAtMs > 0 && (
+                                    <span className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-[10px] font-semibold">
+                                      💾 Saved locally • {formatAntiMetaSavedTimeWeb(antiMetaLastRunAtMs)}
+                                    </span>
+                                  )}
+                                  <span className="text-[11px] text-emerald-400 font-mono">
+                                    Default Team Name on Select: &quot;{cupDefaultName}&quot;
+                                  </span>
+                                </div>
                               </div>
 
                               <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
@@ -16411,7 +16741,7 @@ export default function App() {
           color: activeTheme.textSecondaryHex
         }}
       >
-        SilphScope PvP v10.30 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
+        SilphScope PvP v10.31 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
       </footer>
         </>
       )}

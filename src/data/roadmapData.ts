@@ -23,9 +23,21 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v10.31',
+    codename: 'Anti-Meta Pass-by-Pass Progress Status & Local Run Persistence',
+    badge: 'CURRENT',
+    date: 'Dec 2026',
+    summary: 'Adds live 6-pass (and 3-pass rank-range) progress reporting with determinate 0%–100% progress bar, cup/step counters, live elapsed timer, and cooperative Cancel across Android and Web, plus process-scoped background execution and local persistence so generated teams survive app switches until the next run.',
+    icon: '🧪',
+    accentColor: '#A855F7',
+    highlights: [
+      'Live Pass-by-Pass Anti-Meta Progress & Cancel (TeamAndMetaEngine.kt, TempoSynthesisEngine.kt, TempoTurnSimEngine.kt, teamAndMetaEngine.ts, App.tsx, MainActivity.kt): Surfaces Pass 1/6–6/6 titles, species/trio/3v3 simulation counters, determinate progress bar, live M:SS timer, and Cancel button across single and multi-cup runs.',
+      'Background Survival & Local Run Persistence (AntiMetaRunManager.kt, MainActivity.kt, App.tsx): Moves Android generation to a process-scoped manager and persists completed runs in filesDir/antimeta_last_run_v1.json (Android) and localStorage (Web) so teams never vanish when switching apps and remain displayed until the user runs Generate again.'
+    ]
+  },
+  {
     version: 'v10.30',
     codename: 'Cross-Platform Parity, Combat Engine Alignment & Architecture Deduplication',
-    badge: 'CURRENT',
     date: 'Dec 2026',
     summary: 'Delivers full Web, Android, and Cloudflare Worker parity across D1 Vault sync, combat & Show-6 simulation math, ~5,000+ lines of UI/engine/Worker code deduplication, cross-platform UI gap closures, stale documentation cleanup, and expanded 30-vector golden & SSR smoke tests.',
     icon: '🧭',

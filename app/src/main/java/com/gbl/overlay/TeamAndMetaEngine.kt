@@ -12569,14 +12569,69 @@ internal fun OverlayService.Companion.generateAntiMetaTeamOptionsStatic(
     crowdSnapshot: CrowdEloMetaSnapshot? = null,
     prefsForCrowd: SharedPreferences? = null,
     useRaidHundoMegaIv: Boolean = false,
-    builtRosterOverride: List<BuiltPokemonEntry>? = null
+    builtRosterOverride: List<BuiltPokemonEntry>? = null,
+    onProgress: ((OverlayService.Companion.AntiMetaProgressUpdate) -> Unit)? = null,
+    isCancelled: (() -> Boolean)? = null,
+    cupIndex: Int = 0,
+    totalCups: Int = 1
 ): AntiMetaTeamBuilderResult {
     val t0 = System.currentTimeMillis()
     val normLeague = normalizeLeagueKeyStatic(league)
+    val safeTotalCups = max(1, totalCups)
+    val safeCupIndex = cupIndex.coerceIn(0, safeTotalCups - 1)
+    fun checkCancelled() {
+        if (isCancelled?.invoke() == true) {
+            throw kotlinx.coroutines.CancellationException("Anti-Meta generation cancelled")
+        }
+    }
+    var lastProgressEmitMs = 0L
+    var lastEmittedPassIdx = -1
+    fun emitProgress(
+        passIndex: Int,
+        totalPasses: Int,
+        passTitle: String,
+        detail: String,
+        cupFraction: Double,
+        force: Boolean = false
+    ) {
+        val cb = onProgress ?: return
+        val now = System.currentTimeMillis()
+        if (!force && passIndex == lastEmittedPassIdx && now - lastProgressEmitMs < 120L) {
+            return
+        }
+        lastProgressEmitMs = now
+        lastEmittedPassIdx = passIndex
+        val clampedFrac = cupFraction.coerceIn(0.0, 1.0)
+        val overallPct = (((safeCupIndex + clampedFrac) / safeTotalCups.toDouble()) * 100.0)
+            .roundToInt()
+            .coerceIn(0, 100)
+        cb(
+            OverlayService.Companion.AntiMetaProgressUpdate(
+                cupIndex = safeCupIndex,
+                totalCups = safeTotalCups,
+                league = normLeague,
+                passIndex = passIndex,
+                totalPasses = totalPasses,
+                passTitle = passTitle,
+                detail = detail,
+                overallPct = overallPct
+            )
+        )
+    }
+    checkCancelled()
     val allowMega = isMegaAllowedInLeagueStatic(normLeague)
     val cpCap = getLeagueCpCapStatic(normLeague)
     val isGreat = cpCap <= 1500
     val isUltra = cpCap == 2500
+
+    emitProgress(
+        passIndex = 1,
+        totalPasses = 6,
+        passTitle = "Meta Matrix & Opponent Profiles",
+        detail = "Loading 4-tier role-weighted meta & opponent move profiles...",
+        cupFraction = 0.01,
+        force = true
+    )
 
     val effCrowd = crowdSnapshot ?: loadCrowdEloMetaForLeagueStatic(prefsForCrowd, normLeague, activeCurrentUserElo)
     val effSyncLogs = if (seasonSyncLogs.isNotEmpty()) {
@@ -12689,6 +12744,10 @@ internal fun OverlayService.Companion.generateAntiMetaTeamOptionsStatic(
 
     val resolvedFeatured = slotConstraints.mapNotNull { it.fixedMember }
     val rangeCandidates = slotConstraints.flatMap { it.rangePool }
+    val usesTempoPipeline = slotConstraints.none { it.isRange }
+    val totalPassesForRun = if (usesTempoPipeline) 6 else 3
+    val pass1EndFrac = if (usesTempoPipeline) 0.18 else 0.45
+    val pass2EndFrac = if (usesTempoPipeline) 0.24 else 0.70
 
     val candidatePool = ArrayList<TeamMember>(84)
     val seenNames = HashSet<String>()
@@ -12702,6 +12761,7 @@ internal fun OverlayService.Companion.generateAntiMetaTeamOptionsStatic(
     val allOpps = (roleMeta.leadWeights.keys + roleMeta.fieldWeights.keys + top50MetaThreats).distinct()
     val oppMovesetProfiles = HashMap<String, BlendedSpeciesMovesetProfile>(allOpps.size)
     for (opp in allOpps) {
+        checkCancelled()
         oppMovesetProfiles[opp] = resolveBlendedSpeciesMovesetStatic(
             oppName = opp,
             league = normLeague,
@@ -12825,8 +12885,18 @@ internal fun OverlayService.Companion.generateAntiMetaTeamOptionsStatic(
     }
 
     val slotEvalCache = HashMap<String, CandidateSlotEval>(candidatePool.size)
+    val totalCandPool = max(1, candidatePool.size)
+    emitProgress(
+        passIndex = 1,
+        totalPasses = totalPassesForRun,
+        passTitle = "Meta Matrix & Opponent Profiles",
+        detail = "Evaluating 0/$totalCandPool candidates vs ${allOpps.size} meta threats...",
+        cupFraction = 0.02,
+        force = true
+    )
 
-    for (cand in candidatePool) {
+    for ((candIdx, cand) in candidatePool.withIndex()) {
+        checkCancelled()
         val key = cand.name.lowercase()
         val baseSpecies = FormResolver.extractBaseSpecies(cand.name).lowercase()
         val meta = resolveRecommendedMovesForSpecies(cand.name, normLeague)
@@ -12854,6 +12924,15 @@ internal fun OverlayService.Companion.generateAntiMetaTeamOptionsStatic(
             weaknesses = weaknesses,
             doubleWeaknesses = doubleWeaknesses,
             resistances = resistances
+        )
+        val frac = 0.02 + (pass1EndFrac - 0.02) * ((candIdx + 1).toDouble() / totalCandPool.toDouble())
+        emitProgress(
+            passIndex = 1,
+            totalPasses = totalPassesForRun,
+            passTitle = "Meta Matrix & Opponent Profiles",
+            detail = "Evaluating ${candIdx + 1}/$totalCandPool candidates vs ${allOpps.size} meta threats",
+            cupFraction = frac,
+            force = (candIdx == candidatePool.lastIndex)
         )
     }
 
@@ -13096,7 +13175,28 @@ internal fun OverlayService.Companion.generateAntiMetaTeamOptionsStatic(
         Triple(2, 1, 0)
     )
 
-    for (trio in triosToEvaluate) {
+    val totalTriosToEval = max(1, triosToEvaluate.size)
+    emitProgress(
+        passIndex = 2,
+        totalPasses = totalPassesForRun,
+        passTitle = "Archetype Trio Screening",
+        detail = "Screening 0/${triosToEvaluate.size} trios for ABB / ABC / Duo...",
+        cupFraction = pass1EndFrac,
+        force = true
+    )
+
+    for ((trioIdx, trio) in triosToEvaluate.withIndex()) {
+        if ((trioIdx and 255) == 0) {
+            checkCancelled()
+            val frac = pass1EndFrac + (pass2EndFrac - pass1EndFrac) * ((trioIdx + 1).toDouble() / totalTriosToEval.toDouble())
+            emitProgress(
+                passIndex = 2,
+                totalPasses = totalPassesForRun,
+                passTitle = "Archetype Trio Screening",
+                detail = "Screening ${trioIdx + 1}/${triosToEvaluate.size} trios ($candidatesEvaluated unique)",
+                cupFraction = frac
+            )
+        }
         val list3 = listOf(trio.first, trio.second, trio.third)
         val sig = list3.map { it.name.lowercase() }.sorted().joinToString("||")
         if (!seenTrios.add(sig)) continue
@@ -13606,6 +13706,14 @@ internal fun OverlayService.Companion.generateAntiMetaTeamOptionsStatic(
             )
             val fixedNames = slotConstraints.mapNotNull { it.fixedMember?.name }
             val effBuiltRoster = builtRosterOverride ?: loadBuiltPokemonRosterStatic(prefsForCrowd)
+            emitProgress(
+                passIndex = 3,
+                totalPasses = 6,
+                passTitle = "Tempo Candidate Pool & Alt Movesets",
+                detail = "Building tempo-weighted candidate pool & alt movesets...",
+                cupFraction = 0.24,
+                force = true
+            )
             val s1 = TempoSynthesisEngine.synthesizeStage1Shortlists(
                 TempoSynthesisEngine.Stage1SynthesisInput(
                     league = normLeague,
@@ -13620,7 +13728,31 @@ internal fun OverlayService.Companion.generateAntiMetaTeamOptionsStatic(
                     shortlistPerSlot = 12,
                     prefs = prefsForCrowd,
                     builtRoster = effBuiltRoster,
-                    coachBacklinePriors = coachBackPriors
+                    coachBacklinePriors = coachBackPriors,
+                    onProgress = { subPhase, cur, tot, detail ->
+                        val denom = max(1, tot).toDouble()
+                        val ratio = (cur.toDouble() / denom).coerceIn(0.0, 1.0)
+                        if (subPhase == "pool") {
+                            emitProgress(
+                                passIndex = 3,
+                                totalPasses = 6,
+                                passTitle = "Tempo Candidate Pool & Alt Movesets",
+                                detail = detail,
+                                cupFraction = 0.24 + (0.56 - 0.24) * ratio,
+                                force = (cur == 0 || cur >= tot)
+                            )
+                        } else {
+                            emitProgress(
+                                passIndex = 4,
+                                totalPasses = 6,
+                                passTitle = "Playstyle Shortlist Synthesis",
+                                detail = detail,
+                                cupFraction = 0.56 + (0.66 - 0.56) * ratio,
+                                force = (cur == 0 || cur >= tot)
+                            )
+                        }
+                    },
+                    isCancelled = isCancelled
                 )
             )
             val nodeSlotEvalCache = HashMap<String, CandidateSlotEval>()
@@ -13668,6 +13800,14 @@ internal fun OverlayService.Companion.generateAntiMetaTeamOptionsStatic(
                 return getOrComputeMovesetVariantEval(baseEv, n.member.fastMove, n.member.chargedMove1, n.member.chargedMove2)
             }
             val isMlCup = OverlayService.resolveLeagueTempoConfigStatic(normLeague, prefsForCrowd).cpCap >= 10000
+            emitProgress(
+                passIndex = 5,
+                totalPasses = 6,
+                passTitle = "Deep 3v3 Fog-of-War Turn Sim",
+                detail = "Simulating curated 3v3 matchups across ABC / ABB / Duo...",
+                cupFraction = 0.66,
+                force = true
+            )
             val crossSelected = TempoTurnSimEngine.selectCuratedSlotsAcrossArchetypes(
                 shortlistsByArchAndSlot = s1.shortlistsByArchAndSlot,
                 coreDist = s1.coreDist,
@@ -13685,7 +13825,31 @@ internal fun OverlayService.Companion.generateAntiMetaTeamOptionsStatic(
                     } else {
                         (600.0 + (trio.stage1Score - 500.0) * 1.1).roundToInt()
                     }
-                }
+                },
+                onProgress = { subPhase, arch, cur, tot, detail ->
+                    val archIdx = when (arch) {
+                        "ABC" -> 0
+                        "ABB" -> 1
+                        else -> 2
+                    }
+                    val archStart = 0.66 + (0.28 / 3.0) * archIdx
+                    val archSpan = 0.28 / 3.0
+                    val ratio = (cur.toDouble() / max(1, tot).toDouble()).coerceIn(0.0, 1.0)
+                    val subFrac = when (subPhase) {
+                        "stage2_sim" -> 0.72 * ratio
+                        "stage2_apex" -> 0.72 + 0.22 * ratio
+                        else -> 0.96
+                    }
+                    emitProgress(
+                        passIndex = 5,
+                        totalPasses = 6,
+                        passTitle = "Deep 3v3 Fog-of-War Turn Sim",
+                        detail = detail,
+                        cupFraction = archStart + archSpan * subFrac,
+                        force = (cur == 0 || subPhase == "stage2_select")
+                    )
+                },
+                isCancelled = isCancelled
             )
             val slotOrder = listOf(
                 TempoSynthesisEngine.TempoSlotKind.BEST_OVERALL,
@@ -13695,6 +13859,16 @@ internal fun OverlayService.Companion.generateAntiMetaTeamOptionsStatic(
                 TempoSynthesisEngine.TempoSlotKind.SPICE
             )
             val renderedTrioSigs = HashSet<String>()
+            var pass6TeamsDone = 0
+            val pass6TeamsTotal = 15
+            emitProgress(
+                passIndex = 6,
+                totalPasses = 6,
+                passTitle = "Finalizing Cards & Preset Parity Audit",
+                detail = "Auditing curated ABB / ABC / Duo cards...",
+                cupFraction = 0.94,
+                force = true
+            )
             fun unorderedSigForTeam(members: List<TeamMember>): String =
                 members.map { FormResolver.extractBaseSpecies(stripMegaOrPrimalToBaseNameStatic(it.name)).lowercase() }.sorted().joinToString("|")
             fun mapArch(arch: String, fallbackList: List<AntiMetaTeamOption>): List<AntiMetaTeamOption> {
@@ -13722,6 +13896,7 @@ internal fun OverlayService.Companion.generateAntiMetaTeamOptionsStatic(
                 }
 
                 for ((idx, entryPair) in orderedEntries.withIndex()) {
+                    checkCancelled()
                     val slotKind = entryPair.first
                     val cur = entryPair.second
                     val e0 = toEval(cur.trio.slots[0]) ?: continue
@@ -13765,6 +13940,14 @@ internal fun OverlayService.Companion.generateAntiMetaTeamOptionsStatic(
                         autoReorder = false,
                         manualArchetypeOverride = arch
                     )
+                    pass6TeamsDone++
+                    emitProgress(
+                        passIndex = 6,
+                        totalPasses = 6,
+                        passTitle = "Finalizing Cards & Preset Parity Audit",
+                        detail = "Auditing $arch card ${idx + 1}/${orderedEntries.size} ($pass6TeamsDone/$pass6TeamsTotal)",
+                        cupFraction = 0.94 + 0.06 * (pass6TeamsDone.toDouble() / pass6TeamsTotal.toDouble()).coerceIn(0.0, 1.0)
+                    )
                     renderedTrioSigs.add(unorderedSigForTeam(builtMembers))
                     val badgePrefix = if (!cur.tempoBadge.isNullOrBlank()) "[${cur.tempoBadge}] " else ""
                     mapped.add(
@@ -13806,6 +13989,8 @@ internal fun OverlayService.Companion.generateAntiMetaTeamOptionsStatic(
             val rawAbc = pickTopDiverseFinalists(abcCandidates, 5)
             val rawDuo = pickTopDiverseFinalists(duoCandidates, 5)
             Triple(mapArch("ABB", rawAbb), mapArch("ABC", rawAbc), mapArch("DUO", rawDuo))
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
         } catch (_: Exception) {
             null
         }
@@ -13814,23 +13999,44 @@ internal fun OverlayService.Companion.generateAntiMetaTeamOptionsStatic(
     val capCount = maxTeamsPerArchetype.coerceIn(1, 5)
     val curatedResult = buildCuratedTempoTeamsKt()
     val slotNamesOrder = listOf("BEST_OVERALL", "BEATDOWN", "PACE", "BULK", "SPICE")
-    val abbFinalists = curatedResult?.first ?: pickTopDiverseFinalists(abbCandidates, 5)
-        .map { optimizeTeamOptionMovesets(it) }
-        .sortedByDescending { it.compositeAntiMetaScore }
-        .mapIndexed { i, t -> t.copy(tempoSlot = slotNamesOrder.getOrElse(i) { "BEST_OVERALL" }) }
-    val abcFinalists = curatedResult?.second ?: pickTopDiverseFinalists(abcCandidates, 5)
-        .map { optimizeTeamOptionMovesets(it) }
-        .sortedByDescending { it.compositeAntiMetaScore }
-        .mapIndexed { i, t -> t.copy(tempoSlot = slotNamesOrder.getOrElse(i) { "BEST_OVERALL" }) }
-    val duoFinalists = curatedResult?.third ?: pickTopDiverseFinalists(duoCandidates, 5)
-        .map { optimizeTeamOptionMovesets(it) }
-        .sortedByDescending { it.compositeAntiMetaScore }
-        .mapIndexed { i, t -> t.copy(tempoSlot = slotNamesOrder.getOrElse(i) { "BEST_OVERALL" }) }
+    val abbPicked = if (curatedResult == null) pickTopDiverseFinalists(abbCandidates, 5) else emptyList()
+    val abcPicked = if (curatedResult == null) pickTopDiverseFinalists(abcCandidates, 5) else emptyList()
+    val duoPicked = if (curatedResult == null) pickTopDiverseFinalists(duoCandidates, 5) else emptyList()
+    val fallbackTotal = max(1, abbPicked.size + abcPicked.size + duoPicked.size)
+    var fallbackDone = 0
+    fun optimizeFallbackArch(archLabel: String, picked: List<AntiMetaTeamOption>): List<AntiMetaTeamOption> {
+        return picked.map { opt ->
+            checkCancelled()
+            fallbackDone++
+            emitProgress(
+                passIndex = totalPassesForRun,
+                totalPasses = totalPassesForRun,
+                passTitle = "Optimizing Alternate Movesets",
+                detail = "Optimizing $archLabel movesets ($fallbackDone/$fallbackTotal finalists)",
+                cupFraction = 0.70 + 0.30 * (fallbackDone.toDouble() / fallbackTotal.toDouble()),
+                force = (fallbackDone == 1 || fallbackDone == fallbackTotal)
+            )
+            optimizeTeamOptionMovesets(opt)
+        }
+            .sortedByDescending { it.compositeAntiMetaScore }
+            .mapIndexed { i, t -> t.copy(tempoSlot = slotNamesOrder.getOrElse(i) { "BEST_OVERALL" }) }
+    }
+    val abbFinalists = curatedResult?.first ?: optimizeFallbackArch("ABB", abbPicked)
+    val abcFinalists = curatedResult?.second ?: optimizeFallbackArch("ABC", abcPicked)
+    val duoFinalists = curatedResult?.third ?: optimizeFallbackArch("DUO", duoPicked)
 
     val top5Abb = abbFinalists.take(capCount).mapIndexed { idx, item -> item.copy(rank = idx + 1) }
     val top5Abc = abcFinalists.take(capCount).mapIndexed { idx, item -> item.copy(rank = idx + 1) }
     val top5Duo = duoFinalists.take(capCount).mapIndexed { idx, item -> item.copy(rank = idx + 1) }
     val elapsed = max(1L, System.currentTimeMillis() - t0)
+    emitProgress(
+        passIndex = totalPassesForRun,
+        totalPasses = totalPassesForRun,
+        passTitle = if (usesTempoPipeline) "Finalizing Cards & Preset Parity Audit" else "Optimizing Alternate Movesets",
+        detail = "Completed ${OverlayService.formatLeagueDisplayLabelStatic(normLeague)} in ${elapsed}ms",
+        cupFraction = 1.0,
+        force = true
+    )
 
     return AntiMetaTeamBuilderResult(
         league = normLeague,

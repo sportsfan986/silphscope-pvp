@@ -456,14 +456,25 @@ function winsorizedNormalizePool(values: number[]): number[] {
   return values.map((v) => Math.max(0, Math.min(1, (v - p05) / span)));
 }
 
+export interface Stage1ProgressEvent {
+  subPhase: "pool" | "shortlist";
+  current: number;
+  total: number;
+  detail: string;
+}
+
 /**
  * Generates candidate pool (Stage 1) with Guardrail #2 (`allowAltMovesets = isProOrVip` strictly enforced here).
  */
-export function buildStage1CandidatePool(input: Stage1SynthesisInput): {
-  nodes: Stage1CandidateNode[];
-  coreDist: EmpiricalCoreDistribution;
-  gmHash: string;
-} {
+export function* buildStage1CandidatePoolGen(input: Stage1SynthesisInput): Generator<
+  Stage1ProgressEvent,
+  {
+    nodes: Stage1CandidateNode[];
+    coreDist: EmpiricalCoreDistribution;
+    gmHash: string;
+  },
+  void
+> {
   const tempoCfg = resolveLeagueTempoConfig(input.league);
   const normLeague = tempoCfg.league;
   const allowAltMovesets = Boolean(input.isProOrVip);
@@ -560,7 +571,22 @@ export function buildStage1CandidatePool(input: Stage1SynthesisInput): {
   }
 
   const expandedNodes: Stage1CandidateNode[] = [];
-  for (const speciesName of baseSpeciesNames) {
+  const baseSpeciesList = Array.from(baseSpeciesNames);
+  const totalBaseSpecies = baseSpeciesList.length;
+  yield {
+    subPhase: "pool",
+    current: 0,
+    total: totalBaseSpecies,
+    detail: `Evaluating Moveset Variants (0/${totalBaseSpecies} species)...`
+  };
+  for (let spIdx = 0; spIdx < totalBaseSpecies; spIdx++) {
+    const speciesName = baseSpeciesList[spIdx];
+    yield {
+      subPhase: "pool",
+      current: spIdx + 1,
+      total: totalBaseSpecies,
+      detail: `Evaluating Moveset Variants (${spIdx + 1}/${totalBaseSpecies} species · ${expandedNodes.length} variants)`
+    };
     const rec = getRecommendedMovesForPokemon(speciesName, normLeague);
     if (!rec) continue;
     const rawEntry = findPokemonByName(rec.name);
@@ -1060,6 +1086,17 @@ export function buildStage1CandidatePool(input: Stage1SynthesisInput): {
   return { nodes: pruned, coreDist, gmHash };
 }
 
+export function buildStage1CandidatePool(input: Stage1SynthesisInput): {
+  nodes: Stage1CandidateNode[];
+  coreDist: EmpiricalCoreDistribution;
+  gmHash: string;
+} {
+  const gen = buildStage1CandidatePoolGen(input);
+  let step = gen.next();
+  while (!step.done) step = gen.next();
+  return step.value;
+}
+
 export function buildStage1NodeForMember(
   rawMember: TeamMember,
   league: string,
@@ -1396,15 +1433,19 @@ function computeDuoSafeSwapNeutralityBonus(
 /**
  * Generates Stage 1 shortlists (top K = 14 trios per (archetype, tempoSlot in BEST_OVERALL..SPICE)).
  */
-export function synthesizeStage1Shortlists(
+export function* synthesizeStage1ShortlistsGen(
   input: Stage1SynthesisInput
-): {
-  shortlistsByArchAndSlot: Record<TeamArchetype, Record<TempoSlotKind, Stage1ShortlistTrio[]>>;
-  pool: Stage1CandidateNode[];
-  coreDist: EmpiricalCoreDistribution;
-  gmHash: string;
-} {
-  const { nodes, coreDist, gmHash } = buildStage1CandidatePool(input);
+): Generator<
+  Stage1ProgressEvent,
+  {
+    shortlistsByArchAndSlot: Record<TeamArchetype, Record<TempoSlotKind, Stage1ShortlistTrio[]>>;
+    pool: Stage1CandidateNode[];
+    coreDist: EmpiricalCoreDistribution;
+    gmHash: string;
+  },
+  void
+> {
+  const { nodes, coreDist, gmHash } = yield* buildStage1CandidatePoolGen(input);
   const tempoCfg = resolveLeagueTempoConfig(input.league);
   const normLeague = tempoCfg.league;
   const archetypes: TeamArchetype[] = input.archetypes?.length ? input.archetypes : ["ABC", "ABB", "DUO"];
@@ -1474,7 +1515,20 @@ export function synthesizeStage1Shortlists(
     DUO: { BEST_OVERALL: [], BEATDOWN: [], PACE: [], BULK: [], SPICE: [] }
   };
 
+  let combosChecked = 0;
+  yield {
+    subPhase: "shortlist",
+    current: 0,
+    total: topNodes.length,
+    detail: `Shortlisting Playstyle Trios (0/${topNodes.length} seeds)...`
+  };
   for (let i = 0; i < topNodes.length; i++) {
+    yield {
+      subPhase: "shortlist",
+      current: i + 1,
+      total: topNodes.length,
+      detail: `Shortlisting Playstyle Trios (${i + 1}/${topNodes.length} seeds · ${combosChecked} trios)`
+    };
     const a = topNodes[i];
     for (let j = i + 1; j < topNodes.length; j++) {
       const b = topNodes[j];
@@ -1482,6 +1536,7 @@ export function synthesizeStage1Shortlists(
       if (a.isMega && b.isMega) continue;
 
       for (let k = j + 1; k < topNodes.length; k++) {
+        combosChecked++;
         const c = topNodes[k];
         if (a.dex === c.dex || b.dex === c.dex || a.baseKey === c.baseKey || b.baseKey === c.baseKey) continue;
         const megaCount = (a.isMega ? 1 : 0) + (b.isMega ? 1 : 0) + (c.isMega ? 1 : 0);
@@ -1671,4 +1726,18 @@ export function synthesizeStage1Shortlists(
     coreDist,
     gmHash
   };
+}
+
+export function synthesizeStage1Shortlists(
+  input: Stage1SynthesisInput
+): {
+  shortlistsByArchAndSlot: Record<TeamArchetype, Record<TempoSlotKind, Stage1ShortlistTrio[]>>;
+  pool: Stage1CandidateNode[];
+  coreDist: EmpiricalCoreDistribution;
+  gmHash: string;
+} {
+  const gen = synthesizeStage1ShortlistsGen(input);
+  let step = gen.next();
+  while (!step.done) step = gen.next();
+  return step.value;
 }

@@ -2,6 +2,13 @@
 
 ---
 
+## v10.31 (2026-12-01) — Anti-Meta Pass-by-Pass Progress Status & Local Run Persistence
+
+- **6-Pass Anti-Meta Progress Indicator & Cancellation (`TempoSynthesisEngine.kt`, `TempoTurnSimEngine.kt`, `TeamAndMetaEngine.kt`, `activity_main.xml`, `tempoSynthesisEngine.ts`, `tempoTurnSimEngine.ts`, `teamAndMetaEngine.ts`, `App.tsx`)**: Replaces static `"Generating..."` text with live cup-by-cup (`Cup X/Y`), pass-by-pass (`Pass 1/6` Meta Matrix → `2/6` Trio Screening → `3/6` Tempo Pool & Alt Movesets → `4/6` Shortlists → `5/6` Deep 3v3 Fog-of-War Turn Sim → `6/6` Card Parity Audit, plus 3-pass Rank-Range fallback), determinate `0%–100%` progress bar, live `⏱ M:SS` elapsed timer, sub-step counters, and cooperative `✕ Cancel` support (preserving prior results if cancelled) across both Android and Web (using throttled `setTimeout(0)` event-loop slices so background tabs continue progressing).
+- **App-Switch Survival & Local Run Persistence (`AntiMetaRunManager.kt`, `OverlayService.kt`, `MainActivity.kt`, `App.tsx`)**: Moves Android Anti-Meta generation into a process-scoped `AntiMetaRunManager` so switching apps mid-scan keeps the simulation running and atomically persists completed runs to `filesDir/antimeta_last_run_v1.json`; persists Web runs in `localStorage` (`silphscope_antimeta_last_run_v1`) including cup filter selection, prevents background crowd-meta refreshes or cup/featured edits from wiping saved teams, and preserves the last generated teams until the user explicitly runs Generate again.
+
+---
+
 ## v10.30 (2026-12-01) — Cross-Platform Parity, Combat Engine Alignment & Architecture Deduplication
 
 - **Cloudflare D1 Vault Sync & Auth Hardening (`worker.mjs`, `App.tsx`, `MainActivity.kt`, `GitHubCloudSync.kt`, `vault-client.js`)**: Unifies Show-6 Rosters (`show6Rosters6`, `show6OpponentRosters6`) and Preferences (`gblRankRampAnchor`, `gblLogWeightCapPct`, `coachSearchDepth`) inside D1 `/v1/sync/vault`, removes all legacy GitHub OAuth / Gist backup paths, exposes `14d Coach Link (?reviewToken=)` minting on both Web Battle Log cards and `/vault` replay cards, fixes `/watch` SSR double-escaped regexes & CSP headers, and refreshes PWA `/sw.js` cache versioning (`v1030`).

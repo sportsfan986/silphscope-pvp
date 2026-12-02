@@ -241,14 +241,24 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnClearAntiMetaFeat2: Button
     private lateinit var checkAntiMetaRaidHundoMegaIv: CheckBox
     private lateinit var btnGenerateAntiMetaTeams: Button
+    private lateinit var layoutAntiMetaProgress: LinearLayout
+    private lateinit var textAntiMetaProgressTitle: TextView
+    private lateinit var textAntiMetaProgressTimer: TextView
+    private lateinit var progressAntiMetaBar: ProgressBar
+    private lateinit var textAntiMetaProgressDetail: TextView
+    private lateinit var btnCancelAntiMetaGen: Button
     private lateinit var textAntiMetaStatus: TextView
     private lateinit var layoutAntiMetaResults: LinearLayout
-    private var antiMetaJob: kotlinx.coroutines.Job? = null
+    private var antiMetaProgressTickerJob: kotlinx.coroutines.Job? = null
     private var isAntiMetaBodyExpanded: Boolean = true
     private var antiMetaSelectedCpTier: String = "GL"
     private val antiMetaSelectedLeagues: MutableList<String> = mutableListOf("GREAT LEAGUE")
     private var antiMetaLastResults: List<OverlayService.Companion.AntiMetaTeamBuilderResult> = emptyList()
     private var antiMetaResultsFilterCup: String = "ALL"
+    private var antiMetaLastRunStatusText: String = ""
+    private var antiMetaLastRunAtMs: Long = 0L
+    private var antiMetaRenderedRunAtMs: Long = -1L
+    private var antiMetaLastRunInputSig: String = ""
     private lateinit var btnTrashBattleLog: Button
     private lateinit var spinnerAppTheme: Spinner
     private lateinit var ivThemePreviewEmblem: ImageView
@@ -832,6 +842,7 @@ class MainActivity : AppCompatActivity() {
             if (!isColdLaunchResume) {
                 refreshPresetsAndBattleLogsIfVisible()
             }
+            attachAntiMetaManagerListener()
             updateTrainerScreenNameUi()
             updateCurrentEloUiBadges()
             updateSyncStatusUi()
@@ -859,6 +870,7 @@ class MainActivity : AppCompatActivity() {
     override fun onPause() {
         super.onPause()
         OverlayService.onRunningStateChanged = null
+        detachAntiMetaManagerListener()
     }
 
     private fun showEmergencyCrashFallbackScreen(report: String) {
@@ -1880,6 +1892,12 @@ class MainActivity : AppCompatActivity() {
         btnClearAntiMetaFeat2 = findViewById(R.id.btn_clear_antimeta_feat2)
         checkAntiMetaRaidHundoMegaIv = findViewById(R.id.check_antimeta_raid_hundo_mega_iv)
         btnGenerateAntiMetaTeams = findViewById(R.id.btn_generate_antimeta_teams)
+        layoutAntiMetaProgress = findViewById(R.id.layout_antimeta_progress)
+        textAntiMetaProgressTitle = findViewById(R.id.text_antimeta_progress_title)
+        textAntiMetaProgressTimer = findViewById(R.id.text_antimeta_progress_timer)
+        progressAntiMetaBar = findViewById(R.id.progress_antimeta_bar)
+        textAntiMetaProgressDetail = findViewById(R.id.text_antimeta_progress_detail)
+        btnCancelAntiMetaGen = findViewById(R.id.btn_cancel_antimeta_gen)
         textAntiMetaStatus = findViewById(R.id.text_antimeta_status)
         layoutAntiMetaResults = findViewById(R.id.layout_antimeta_results)
         btnTrashBattleLog = findViewById(R.id.btn_trash_battle_log)
@@ -2589,7 +2607,9 @@ class MainActivity : AppCompatActivity() {
             showImportSharedTeamDialog(null)
         }
 
+        hydratePersistedAntiMetaStateIfPresent()
         setupAntiMetaTeamBuilderUi()
+        attachAntiMetaManagerListener()
         setupShow6ModeHubUi()
         setupMetaTabUi()
 
@@ -19950,6 +19970,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         fun updateAntiMetaStatusDefaultName() {
+            if (AntiMetaRunManager.isRunning) return
             val lg = antiMetaLeagueProvider()
             val defaultTeamName = OverlayService.formatAntiMetaDefaultTeamNameStatic(lg)
             val f1 = editAntiMetaFeat1.text.toString().trim()
@@ -19961,7 +19982,17 @@ class MainActivity : AppCompatActivity() {
             } else {
                 ""
             }
-            textAntiMetaStatus.text = "${cupsStr}Default Team Name: \"$defaultTeamName\" • $picksStr • Tap Generate to rank Best 5 ABB, 5 ABC & 5 Duo-Core options."
+            if (antiMetaLastResults.isNotEmpty() && antiMetaLastRunAtMs > 0L) {
+                val timeStr = formatAntiMetaSavedTimeLabel(antiMetaLastRunAtMs)
+                val currentSig = computeCurrentAntiMetaInputSig()
+                if (currentSig == antiMetaLastRunInputSig && antiMetaLastRunStatusText.isNotBlank()) {
+                    textAntiMetaStatus.text = "$antiMetaLastRunStatusText\n💾 Saved locally ($timeStr) — persists until you run Generate again."
+                } else {
+                    textAntiMetaStatus.text = "⚙️ Selection updated (${cupsStr}$picksStr) — tap ⚡ Generate to run • Last saved run ($timeStr) shown below."
+                }
+            } else {
+                textAntiMetaStatus.text = "${cupsStr}Default Team Name: \"$defaultTeamName\" • $picksStr • Tap Generate to rank Best 5 ABB, 5 ABC & 5 Duo-Core options."
+            }
             val top3 = getLeagueTop3Defaults(lg)
             editAntiMetaFeat1.hint = "Featured #1 or Rank Range (e.g. ${top3[0].name}, -10, 100-200, 200-)"
             editAntiMetaFeat2.hint = "Featured #2 or Rank Range (e.g. ${top3[1].name}, -10, 100-200, 200-)"
@@ -20010,11 +20041,6 @@ class MainActivity : AppCompatActivity() {
                             antiMetaSelectedLeagues.add(firstUnlocked)
                         }
                         setupAntiMetaTeamBuilderUi()
-                        if (layoutAntiMetaResults.childCount > 0 &&
-                            antiMetaSelectedLeagues.all { isAntiMetaLeagueUnlockedForTier(it, tier) }
-                        ) {
-                            runAntiMetaTeamBuilderGeneration()
-                        }
                     }
                 })
             }
@@ -20078,9 +20104,6 @@ class MainActivity : AppCompatActivity() {
                             antiMetaSelectedLeagues.add(cupLg)
                         }
                         setupAntiMetaTeamBuilderUi()
-                        if (layoutAntiMetaResults.childCount > 0) {
-                            runAntiMetaTeamBuilderGeneration()
-                        }
                     }
                 })
             }
@@ -20093,7 +20116,6 @@ class MainActivity : AppCompatActivity() {
             val chosen = parent.getItemAtPosition(position) as? OverlayService.Companion.PokemonAutocompleteSuggestion ?: return@setOnItemClickListener
             editAntiMetaFeat1.setText(chosen.name, false)
             updateAntiMetaStatusDefaultName()
-            runAntiMetaTeamBuilderGeneration()
         }
 
         val feat2Adapter = PokemonAutocompleteAdapter(antiMetaLeagueProvider)
@@ -20103,23 +20125,16 @@ class MainActivity : AppCompatActivity() {
             val chosen = parent.getItemAtPosition(position) as? OverlayService.Companion.PokemonAutocompleteSuggestion ?: return@setOnItemClickListener
             editAntiMetaFeat2.setText(chosen.name, false)
             updateAntiMetaStatusDefaultName()
-            runAntiMetaTeamBuilderGeneration()
         }
 
         btnClearAntiMetaFeat1.setOnClickListener {
             editAntiMetaFeat1.setText("", false)
             updateAntiMetaStatusDefaultName()
-            if (layoutAntiMetaResults.childCount > 0) {
-                runAntiMetaTeamBuilderGeneration()
-            }
         }
 
         btnClearAntiMetaFeat2.setOnClickListener {
             editAntiMetaFeat2.setText("", false)
             updateAntiMetaStatusDefaultName()
-            if (layoutAntiMetaResults.childCount > 0) {
-                runAntiMetaTeamBuilderGeneration()
-            }
         }
 
         spinnerAntiMetaLeague.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
@@ -20144,7 +20159,9 @@ class MainActivity : AppCompatActivity() {
             if (!isAntiMetaBodyExpanded) {
                 setAntiMetaExpanded(true)
             }
-            if (layoutAntiMetaResults.childCount == 0) {
+            if (AntiMetaRunManager.isRunning) {
+                Toast.makeText(this, "Anti-Meta generation is running — see live pass progress above.", Toast.LENGTH_SHORT).show()
+            } else if (layoutAntiMetaResults.childCount == 0 && antiMetaLastResults.isEmpty()) {
                 runAntiMetaTeamBuilderGeneration()
             } else {
                 Toast.makeText(this, "Anti-Meta Team Builder (ABB, ABC & Duo-Core) ready above your presets!", Toast.LENGTH_SHORT).show()
@@ -20155,6 +20172,12 @@ class MainActivity : AppCompatActivity() {
         checkAntiMetaRaidHundoMegaIv.setOnCheckedChangeListener { _, isChecked ->
             prefs.edit().putBoolean("antimeta_raid_hundo_mega_iv", isChecked).apply()
             OverlayService.clearTeamAndMetaCachesStatic()
+            updateAntiMetaStatusDefaultName()
+        }
+
+        btnCancelAntiMetaGen.setOnClickListener {
+            AntiMetaRunManager.cancelActiveRun()
+            Toast.makeText(this, "Cancelled Anti-Meta generation (previous run preserved).", Toast.LENGTH_SHORT).show()
         }
 
         btnGenerateAntiMetaTeams.setOnClickListener {
@@ -20173,11 +20196,20 @@ class MainActivity : AppCompatActivity() {
         antiMetaSelectedLeagues.add(if (normalized == "show6") "BATTLE FRONTIER (SPECTRAL)" else "GREAT LEAGUE")
         antiMetaLastResults = emptyList()
         antiMetaResultsFilterCup = "ALL"
+        antiMetaLastRunStatusText = ""
+        antiMetaLastRunAtMs = 0L
+        antiMetaRenderedRunAtMs = -1L
+        antiMetaLastRunInputSig = ""
+        if (::layoutAntiMetaResults.isInitialized) {
+            layoutAntiMetaResults.removeAllViews()
+        }
         ensureDefaultPresets()
         updateSettingsCombatModeButtonsUi()
         updateSettingsAccordionSummaries()
         syncOverlayRunningUiState()
+        hydratePersistedAntiMetaStateIfPresent()
         setupAntiMetaTeamBuilderUi()
+        syncAntiMetaUiFromManager()
         refreshPresetsUi()
         setupBattleLogFilters()
         renderBattleLogPage()
@@ -22675,6 +22707,198 @@ class MainActivity : AppCompatActivity() {
         refreshBlindFilterUi()
     }
 
+    private fun computeCurrentAntiMetaInputSig(): String {
+        val mode = if (isShow6CombatMode()) "show6" else "gbl"
+        val f1 = if (::editAntiMetaFeat1.isInitialized) editAntiMetaFeat1.text.toString().trim() else ""
+        val f2 = if (::editAntiMetaFeat2.isInitialized) editAntiMetaFeat2.text.toString().trim() else ""
+        val hundo = if (::checkAntiMetaRaidHundoMegaIv.isInitialized) checkAntiMetaRaidHundoMegaIv.isChecked else false
+        return AntiMetaRunManager.computeInputSignature(mode, antiMetaSelectedLeagues, f1, f2, hundo)
+    }
+
+    private fun formatAntiMetaSavedTimeLabel(tsMs: Long): String {
+        if (tsMs <= 0L) return "just now"
+        val ageMs = (System.currentTimeMillis() - tsMs).coerceAtLeast(0L)
+        return if (ageMs > 12L * 3600_000L) {
+            java.text.SimpleDateFormat("MMM d, h:mm a", java.util.Locale.getDefault()).format(java.util.Date(tsMs))
+        } else {
+            java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault()).format(java.util.Date(tsMs))
+        }
+    }
+
+    private fun hydratePersistedAntiMetaStateIfPresent() {
+        val currentMode = if (isShow6CombatMode()) "show6" else "gbl"
+        val saved = AntiMetaRunManager.loadLastRun(applicationContext, gson)
+        if (saved != null && saved.combatMode.equals(currentMode, ignoreCase = true) && saved.results.isNotEmpty()) {
+            antiMetaLastResults = saved.results
+            antiMetaLastRunStatusText = saved.statusText
+            antiMetaLastRunAtMs = saved.generatedAtMs
+            antiMetaResultsFilterCup = saved.resultsFilterCup.ifBlank { "ALL" }
+            antiMetaLastRunInputSig = AntiMetaRunManager.computeInputSignature(
+                saved.combatMode,
+                saved.selectedLeagues,
+                saved.feat1,
+                saved.feat2,
+                saved.useRaidHundoMegaIv
+            )
+            if (!AntiMetaRunManager.isRunning) {
+                antiMetaSelectedCpTier = saved.cpTier.ifBlank { "GL" }
+                if (saved.selectedLeagues.isNotEmpty()) {
+                    antiMetaSelectedLeagues.clear()
+                    antiMetaSelectedLeagues.addAll(saved.selectedLeagues)
+                }
+                if (::editAntiMetaFeat1.isInitialized) {
+                    editAntiMetaFeat1.setText(saved.feat1, false)
+                }
+                if (::editAntiMetaFeat2.isInitialized) {
+                    editAntiMetaFeat2.setText(saved.feat2, false)
+                }
+                if (::checkAntiMetaRaidHundoMegaIv.isInitialized) {
+                    prefs.edit().putBoolean("antimeta_raid_hundo_mega_iv", saved.useRaidHundoMegaIv).apply()
+                    checkAntiMetaRaidHundoMegaIv.isChecked = saved.useRaidHundoMegaIv
+                }
+            }
+        }
+        if (AntiMetaRunManager.isRunning && AntiMetaRunManager.activeCombatMode.equals(currentMode, ignoreCase = true)) {
+            antiMetaSelectedCpTier = AntiMetaRunManager.activeCpTier.ifBlank { "GL" }
+            if (AntiMetaRunManager.activeTargetLeagues.isNotEmpty()) {
+                antiMetaSelectedLeagues.clear()
+                antiMetaSelectedLeagues.addAll(AntiMetaRunManager.activeTargetLeagues)
+            }
+            if (::editAntiMetaFeat1.isInitialized) {
+                editAntiMetaFeat1.setText(AntiMetaRunManager.activeFeat1, false)
+            }
+            if (::editAntiMetaFeat2.isInitialized) {
+                editAntiMetaFeat2.setText(AntiMetaRunManager.activeFeat2, false)
+            }
+            if (::checkAntiMetaRaidHundoMegaIv.isInitialized) {
+                checkAntiMetaRaidHundoMegaIv.isChecked = AntiMetaRunManager.activeUseRaidHundoMegaIv
+            }
+        }
+    }
+
+    private fun attachAntiMetaManagerListener() {
+        AntiMetaRunManager.setListener {
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) {
+                    syncAntiMetaUiFromManager()
+                }
+            }
+        }
+        syncAntiMetaUiFromManager()
+    }
+
+    private fun detachAntiMetaManagerListener() {
+        AntiMetaRunManager.setListener(null)
+        antiMetaProgressTickerJob?.cancel()
+        antiMetaProgressTickerJob = null
+    }
+
+    private fun updateAntiMetaProgressViews() {
+        if (!::layoutAntiMetaProgress.isInitialized) return
+        val prog = AntiMetaRunManager.activeProgress
+        val elapsedSec = ((System.currentTimeMillis() - AntiMetaRunManager.startedAtMs).coerceAtLeast(0L) / 1000L).toInt()
+        val elapsedStr = String.format(java.util.Locale.US, "%d:%02d", elapsedSec / 60, elapsedSec % 60)
+        val pct = (prog?.overallPct ?: 0).coerceIn(0, 100)
+        val passIdx = prog?.passIndex ?: 1
+        val totalPasses = prog?.totalPasses ?: 6
+        val cupName = OverlayService.formatLeagueDisplayLabelStatic(
+            prog?.league?.ifBlank { null } ?: antiMetaSelectedLeagues.firstOrNull() ?: "GREAT LEAGUE"
+        )
+        val cupPrefix = if ((prog?.totalCups ?: 1) > 1) {
+            "Cup ${(prog?.cupIndex ?: 0) + 1}/${prog?.totalCups ?: 1} · $cupName"
+        } else {
+            cupName
+        }
+        textAntiMetaProgressTitle.text = "$cupPrefix — Pass $passIdx/$totalPasses ($pct%)"
+        textAntiMetaProgressTimer.text = "⏱ $elapsedStr"
+        progressAntiMetaBar.progress = pct
+        textAntiMetaProgressDetail.text = prog?.detail?.ifBlank { prog.passTitle } ?: "Simulating..."
+        btnGenerateAntiMetaTeams.isEnabled = false
+        btnGenerateAntiMetaTeams.text = "⏳ Generating $pct% · Pass $passIdx/$totalPasses ($elapsedStr)"
+    }
+
+    private fun syncAntiMetaUiFromManager() {
+        if (!::btnGenerateAntiMetaTeams.isInitialized || !::layoutAntiMetaProgress.isInitialized) return
+        val tier = if (::prefs.isInitialized) OverlayService.getEffectiveReplayTierStatic(prefs) else "free"
+        val maxPerArch = when (tier) {
+            "pro", "vip" -> 5
+            "supporter" -> 2
+            else -> 1
+        }
+        val currentMode = if (isShow6CombatMode()) "show6" else "gbl"
+
+        var errorShown = false
+        if (AntiMetaRunManager.isRunning) {
+            layoutAntiMetaProgress.visibility = android.view.View.VISIBLE
+            updateAntiMetaProgressViews()
+            val activeNames = AntiMetaRunManager.activeTargetLeagues.joinToString(", ") {
+                OverlayService.formatLeagueDisplayLabelStatic(it)
+            }
+            textAntiMetaStatus.text = if (antiMetaLastResults.isNotEmpty()) {
+                "⏳ Running new Anti-Meta scan above ($activeNames)... Last saved run preserved below until complete."
+            } else {
+                "⏳ Running Tempo-Curated Anti-Meta scan ($activeNames)..."
+            }
+            if (antiMetaProgressTickerJob == null || antiMetaProgressTickerJob?.isActive != true) {
+                antiMetaProgressTickerJob = lifecycleScope.launch {
+                    while (AntiMetaRunManager.isRunning) {
+                        updateAntiMetaProgressViews()
+                        kotlinx.coroutines.delay(1000L)
+                    }
+                }
+            }
+        } else {
+            layoutAntiMetaProgress.visibility = android.view.View.GONE
+            antiMetaProgressTickerJob?.cancel()
+            antiMetaProgressTickerJob = null
+            btnGenerateAntiMetaTeams.isEnabled = true
+            btnGenerateAntiMetaTeams.text = "⚡ Generate $maxPerArch Curated Playstyle Slots (ABB · ABC · Duo)"
+            val err = AntiMetaRunManager.lastErrorMessage
+            if (!err.isNullOrBlank()) {
+                textAntiMetaStatus.text = err
+                AntiMetaRunManager.lastErrorMessage = null
+                errorShown = true
+            }
+        }
+
+        val saved = AntiMetaRunManager.loadLastRun(applicationContext, gson)
+        if (saved != null && saved.combatMode.equals(currentMode, ignoreCase = true) && saved.results.isNotEmpty()) {
+            val needsRender = antiMetaRenderedRunAtMs != saved.generatedAtMs || layoutAntiMetaResults.childCount == 0
+            if (needsRender) {
+                antiMetaLastResults = saved.results
+                antiMetaResultsFilterCup = saved.resultsFilterCup.ifBlank { "ALL" }
+                antiMetaLastRunStatusText = saved.statusText
+                antiMetaLastRunAtMs = saved.generatedAtMs
+                antiMetaLastRunInputSig = AntiMetaRunManager.computeInputSignature(
+                    saved.combatMode,
+                    saved.selectedLeagues,
+                    saved.feat1,
+                    saved.feat2,
+                    saved.useRaidHundoMegaIv
+                )
+                antiMetaRenderedRunAtMs = saved.generatedAtMs
+                renderAntiMetaBuilderResults(antiMetaLastResults)
+            }
+            if (!AntiMetaRunManager.isRunning && !errorShown) {
+                val timeStr = formatAntiMetaSavedTimeLabel(saved.generatedAtMs)
+                if (computeCurrentAntiMetaInputSig() == antiMetaLastRunInputSig && saved.statusText.isNotBlank()) {
+                    textAntiMetaStatus.text = "${saved.statusText}\n💾 Saved locally ($timeStr) — persists until you run Generate again."
+                } else {
+                    val f1 = editAntiMetaFeat1.text.toString().trim()
+                    val f2 = editAntiMetaFeat2.text.toString().trim()
+                    val picks = listOf(f1, f2).filter { it.isNotEmpty() }
+                    val picksStr = if (picks.isEmpty()) "0 Featured Picks (Full Meta)" else "Featuring: ${picks.joinToString(" + ")}"
+                    val cupsStr = if (antiMetaSelectedLeagues.size > 1) {
+                        "${antiMetaSelectedLeagues.size} Cups (${antiMetaSelectedLeagues.joinToString(", ") { OverlayService.formatLeagueDisplayLabelStatic(it) }}) • "
+                    } else {
+                        ""
+                    }
+                    textAntiMetaStatus.text = "⚙️ Selection updated (${cupsStr}$picksStr) — tap ⚡ Generate to run • Last saved run ($timeStr) shown below."
+                }
+            }
+        }
+    }
+
     private fun runAntiMetaTeamBuilderGeneration() {
         val visibleCups = getVisibleAntiMetaCups(antiMetaSelectedCpTier)
         val rawSelected = antiMetaSelectedLeagues.ifEmpty {
@@ -22705,97 +22929,28 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        val featuredList = listOf(f1, f2).filter { it.isNotEmpty() }
         val preloadedLogs = loadBattleLogs()
-
-        val maxPerArch = when (tier) {
-            "pro", "vip" -> 5
-            "supporter" -> 2
-            else -> 1
+        val seasonLogsByLeague = targetLeagues.associate { lg ->
+            OverlayService.normalizeLeagueKeyStatic(lg) to getCurrentSeasonLogsForLeague(lg, preloadedLogs)
         }
-        val allowAlt = tier == "pro" || tier == "vip"
-        val cupNamesPreview = targetLeagues.joinToString(", ") { OverlayService.formatLeagueDisplayLabelStatic(it) }
-        btnGenerateAntiMetaTeams.isEnabled = false
-        btnGenerateAntiMetaTeams.text = "⏳ Generating $maxPerArch Playstyle Slots × 3 Arch..."
-        textAntiMetaStatus.text = "Simulating $cupNamesPreview Tempo-Curated Anti-Meta lineups (${if (featuredList.isEmpty()) "0 Featured" else featuredList.joinToString(" + ")})..."
+        val builtRoster = loadBuiltPokemonRoster()
+        val currentMode = if (isShow6CombatMode()) "show6" else "gbl"
 
-        antiMetaJob?.cancel()
-        antiMetaJob = lifecycleScope.launch(Dispatchers.Default) {
-            val rawResults: List<OverlayService.Companion.AntiMetaTeamBuilderResult> = targetLeagues.map { lg ->
-                val seasonLogs = getCurrentSeasonLogsForLeague(lg, preloadedLogs)
-                val syncLogsForBuilder = OverlayService.loadSeasonSyncLogsForLeagueStatic(
-                    prefs = prefs,
-                    gson = gson,
-                    league = lg,
-                    isShow6 = false,
-                    empiricalLimit = null
-                )
-                OverlayService.generateAntiMetaTeamOptionsStatic(
-                    league = lg,
-                    featuredPokemonNames = featuredList,
-                    seasonLogs = seasonLogs,
-                    maxTeamsPerArchetype = 5,
-                    allowAltMovesets = allowAlt,
-                    seasonSyncLogs = syncLogsForBuilder,
-                    prefsForCrowd = prefs,
-                    useRaidHundoMegaIv = checkAntiMetaRaidHundoMegaIv.isChecked,
-                    builtRosterOverride = loadBuiltPokemonRoster()
-                )
-            }
-            val results = rawResults.map { res ->
-                fun sliceForTier(list: List<OverlayService.Companion.AntiMetaTeamOption>): List<OverlayService.Companion.AntiMetaTeamOption> {
-                    return when (tier) {
-                        "pro", "vip" -> list.take(5)
-                        "supporter" -> {
-                            val picked = list.filter { it.tempoSlot == "BEST_OVERALL" || it.tempoSlot == "BULK" }
-                            if (picked.isNotEmpty()) picked.take(2) else list.take(2)
-                        }
-                        else -> {
-                            val picked = list.filter { it.tempoSlot == "BEST_OVERALL" }
-                            if (picked.isNotEmpty()) picked.take(1) else list.take(1)
-                        }
-                    }
-                }
-                res.copy(
-                    top5AbbTeams = sliceForTier(res.top5AbbTeams),
-                    top5AbcTeams = sliceForTier(res.top5AbcTeams),
-                    top5DuoTeams = sliceForTier(res.top5DuoTeams)
-                )
-            }
-            withContext(Dispatchers.Main) {
-                btnGenerateAntiMetaTeams.isEnabled = true
-                btnGenerateAntiMetaTeams.text = "⚡ Generate $maxPerArch Curated Playstyle Slots (ABB · ABC · Duo)"
-                antiMetaLastResults = results
-                antiMetaResultsFilterCup = "ALL"
-                val firstRes = results.firstOrNull()
-                if (firstRes != null) {
-                    val featLabel = if (firstRes.featuredPokemon.isEmpty()) {
-                        "0 Featured Picks (Full Meta)"
-                    } else {
-                        "Featuring ${firstRes.featuredPokemon.joinToString(" + ")}"
-                    }
-                    val tierTag = when (tier) {
-                        "vip" -> "👑 VIP (5 Slots/Arch · 15 Teams)"
-                        "pro" -> "🏆 PRO (5 Slots/Arch · 15 Teams)"
-                        "supporter" -> "🏅 SUPPORTER (Best + Bulk/Arch • Std Moves)"
-                        "comp" -> "🎁 COMP (Best Overall/Arch • All Metas • Std Moves)"
-                        else -> "🆓 FREE (Best Overall/Arch • GL/ML • Std Moves)"
-                    }
-                    val totalTrios = results.sumOf { it.candidatesEvaluated }
-                    val totalAltCombos = results.sumOf { it.movesetCombosSimulated }
-                    val totalMs = results.sumOf { it.elapsedMs }
-                    if (results.size > 1) {
-                        textAntiMetaStatus.text =
-                            "✅ [$tierTag] Generated across ${results.size} Cups ($cupNamesPreview) • $featLabel • $totalTrios trios + $totalAltCombos alt moveset sims in ${totalMs}ms"
-                    } else {
-                        val defaultNamePreview = OverlayService.formatAntiMetaDefaultTeamNameStatic(firstRes.league)
-                        textAntiMetaStatus.text =
-                            "✅ [$tierTag] Generated Top ${firstRes.top5AbbTeams.size} ABB, Top ${firstRes.top5AbcTeams.size} ABC & Top ${firstRes.top5DuoTeams.size} Duo-Core Teams ($featLabel • ${firstRes.candidatesEvaluated} trios + ${firstRes.movesetCombosSimulated} alt moveset sims in ${firstRes.elapsedMs}ms)\n• ${firstRes.metaSummaryLabel} • Default Name: \"$defaultNamePreview\""
-                    }
-                }
-                renderAntiMetaBuilderResults(results)
-            }
-        }
+        AntiMetaRunManager.startRun(
+            appContext = applicationContext,
+            prefs = prefs,
+            gson = gson,
+            combatMode = currentMode,
+            cpTier = antiMetaSelectedCpTier,
+            targetLeagues = targetLeagues,
+            feat1 = f1,
+            feat2 = f2,
+            tier = tier,
+            useRaidHundoMegaIv = checkAntiMetaRaidHundoMegaIv.isChecked,
+            seasonLogsByLeague = seasonLogsByLeague,
+            builtRoster = builtRoster
+        )
+        syncAntiMetaUiFromManager()
     }
 
     private fun renderAntiMetaBuilderResults(result: OverlayService.Companion.AntiMetaTeamBuilderResult) {
@@ -22845,6 +23000,7 @@ class MainActivity : AppCompatActivity() {
                     ).apply { marginEnd = (6 * density).toInt() }
                     setOnClickListener {
                         antiMetaResultsFilterCup = fKey
+                        AntiMetaRunManager.updatePersistedFilterCup(applicationContext, gson, fKey)
                         renderAntiMetaBuilderResults(antiMetaLastResults)
                     }
                 })

@@ -1515,6 +1515,85 @@
                             android:backgroundTint="#0284c7"
                             android:textColor="#ffffff" />
 
+                        <LinearLayout
+                            android:id="@+id/layout_antimeta_progress"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="vertical"
+                            android:background="#0f172a"
+                            android:padding="8dp"
+                            android:layout_marginTop="6dp"
+                            android:visibility="gone">
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:orientation="horizontal"
+                                android:gravity="center_vertical">
+
+                                <ProgressBar
+                                    android:id="@+id/spinner_antimeta_active"
+                                    android:layout_width="16dp"
+                                    android:layout_height="16dp"
+                                    android:indeterminate="true"
+                                    android:layout_marginEnd="6dp" />
+
+                                <TextView
+                                    android:id="@+id/text_antimeta_progress_title"
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_weight="1"
+                                    android:text="Pass 1/6 (0%)"
+                                    android:textSize="11sp"
+                                    android:textStyle="bold"
+                                    android:textColor="#38bdf8" />
+
+                                <TextView
+                                    android:id="@+id/text_antimeta_progress_timer"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="⏱ 0:00"
+                                    android:textSize="10.5sp"
+                                    android:fontFamily="monospace"
+                                    android:textColor="#cbd5e1"
+                                    android:layout_marginHorizontal="6dp" />
+
+                                <Button
+                                    android:id="@+id/btn_cancel_antimeta_gen"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="26dp"
+                                    android:minWidth="0dp"
+                                    android:minHeight="0dp"
+                                    android:paddingHorizontal="8dp"
+                                    android:paddingVertical="0dp"
+                                    android:text="✕ Cancel"
+                                    android:textAllCaps="false"
+                                    android:textSize="10sp"
+                                    android:backgroundTint="#7f1d1d"
+                                    android:textColor="#fecaca" />
+                            </LinearLayout>
+
+                            <ProgressBar
+                                android:id="@+id/progress_antimeta_bar"
+                                style="?android:attr/progressBarStyleHorizontal"
+                                android:layout_width="match_parent"
+                                android:layout_height="6dp"
+                                android:max="100"
+                                android:progress="0"
+                                android:progressTint="#38bdf8"
+                                android:progressBackgroundTint="#334155"
+                                android:layout_marginTop="6dp" />
+
+                            <TextView
+                                android:id="@+id/text_antimeta_progress_detail"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="Preparing simulation..."
+                                android:textSize="10.5sp"
+                                android:textColor="#fbbf24"
+                                android:layout_marginTop="4dp" />
+                        </LinearLayout>
+
                         <TextView
                             android:id="@+id/text_antimeta_status"
                             android:layout_width="match_parent"

@@ -1379,7 +1379,9 @@ object TempoTurnSimEngine {
         computeStaticCoreBr: ((Stage1ShortlistTrio) -> Int)? = null,
         poolNodes: List<TempoSynthesisEngine.Stage1CandidateNode> = emptyList(),
         metaTargets: List<TempoSynthesisEngine.MetaTargetWeight> = emptyList(),
-        isMonotypeCup: Boolean = false
+        isMonotypeCup: Boolean = false,
+        onProgress: ((subPhase: String, arch: String, current: Int, total: Int, detail: String) -> Unit)? = null,
+        isCancelled: (() -> Boolean)? = null
     ): Map<String, Map<TempoSlotKind, CuratedStage2Result?>> {
         val archOrder: List<String> = listOf("ABC", "ABB", "DUO")
         val featSet: Set<String> = featuredPokemon.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
@@ -1468,7 +1470,11 @@ object TempoTurnSimEngine {
 
         val results = LinkedHashMap<String, Map<TempoSlotKind, CuratedStage2Result?>>()
 
+        var lastStage2ProgMs = 0L
         for (arch in archOrder) {
+            if (isCancelled?.invoke() == true) {
+                throw kotlinx.coroutines.CancellationException("Anti-Meta generation cancelled")
+            }
             val shortlistsBySlot = shortlistsByArchAndSlot[arch].orEmpty()
             val evaluatedPool = ArrayList<CuratedStage2Result>()
             val seenPoolKeys = HashSet<String>()
@@ -1477,9 +1483,36 @@ object TempoTurnSimEngine {
             for (slot in TempoSlotKind.values()) {
                 allCands.addAll(shortlistsBySlot[slot].orEmpty())
             }
+            val uniqueCands = ArrayList<Stage1ShortlistTrio>(allCands.size)
             for (trio in allCands) {
                 val inputKey = trio.slots.map { "${it.dex}:${it.member.fastMove}:${it.member.chargedMove1}:${it.member.chargedMove2}" }.sorted().joinToString("|")
-                if (!seenInputKeys.add(inputKey)) continue
+                if (seenInputKeys.add(inputKey)) {
+                    uniqueCands.add(trio)
+                }
+            }
+            val uniqueTotal = uniqueCands.size
+            onProgress?.invoke(
+                "stage2_sim",
+                arch,
+                0,
+                uniqueTotal,
+                "Deep 3v3 Turn Sim [$arch] (0/$uniqueTotal trios)..."
+            )
+            for ((candIdx, trio) in uniqueCands.withIndex()) {
+                if (isCancelled?.invoke() == true) {
+                    throw kotlinx.coroutines.CancellationException("Anti-Meta generation cancelled")
+                }
+                val nowMs = System.currentTimeMillis()
+                if (candIdx == 0 || candIdx == uniqueTotal - 1 || nowMs - lastStage2ProgMs >= 120L) {
+                    lastStage2ProgMs = nowMs
+                    onProgress?.invoke(
+                        "stage2_sim",
+                        arch,
+                        candIdx + 1,
+                        uniqueTotal,
+                        "Deep 3v3 Turn Sim [$arch] (${candIdx + 1}/$uniqueTotal trios)"
+                    )
+                }
                 var candRes = evalCached(trio)
                 if (trio.slots.any { it.isAltMoveset }) {
                     val stdSlots = trio.slots.map { if (it.isAltMoveset) toStdNode(it) else it }
@@ -1499,7 +1532,21 @@ object TempoTurnSimEngine {
 
             val apexLosingKeys = HashSet<String>()
             val basePoolSnapshot = evaluatedPool.toList()
-            for (curRes in basePoolSnapshot) {
+            for ((apexIdx, curRes) in basePoolSnapshot.withIndex()) {
+                if (isCancelled?.invoke() == true) {
+                    throw kotlinx.coroutines.CancellationException("Anti-Meta generation cancelled")
+                }
+                val nowMs = System.currentTimeMillis()
+                if (apexIdx == 0 || apexIdx == basePoolSnapshot.lastIndex || nowMs - lastStage2ProgMs >= 120L) {
+                    lastStage2ProgMs = nowMs
+                    onProgress?.invoke(
+                        "stage2_apex",
+                        arch,
+                        apexIdx + 1,
+                        basePoolSnapshot.size,
+                        "Deep 3v3 Turn Sim [$arch · Apex Check] (${apexIdx + 1}/${basePoolSnapshot.size})"
+                    )
+                }
                 val slotsList = curRes.trio.slots
                 for (sIdx in slotsList.indices) {
                     val s = slotsList[sIdx]
@@ -1532,6 +1579,13 @@ object TempoTurnSimEngine {
                 continue
             }
 
+            onProgress?.invoke(
+                "stage2_select",
+                arch,
+                1,
+                1,
+                "Locking 5 $arch Playstyle Slots..."
+            )
             val lockedInArch = ArrayList<CuratedStage2Result>(5)
             val usedArchTrios = HashSet<String>()
             val archPairCounts = HashMap<String, Int>()
