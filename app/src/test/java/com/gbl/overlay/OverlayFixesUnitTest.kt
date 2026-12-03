@@ -2299,4 +2299,198 @@ class OverlayFixesUnitTest {
             )
         )
     }
+
+    @Test
+    fun testOpeningLeadImmediateSwapCloseCpAndExactMatchGuard() {
+        // 1. Morpeko CP 1482 -> Nidoqueen CP 1478 at T+0.76s (|diff|=4 >= 2) must be treated as swap, NOT lead overwrite
+        assertFalse(
+            OverlayService.shouldTreatOpeningSpeciesChangeAsLeadSelfCorrectionStatic(
+                isWaitingForOpponent = false,
+                leadConfirmedByGoBanner = false,
+                confirmedByGoBanner = false,
+                confirmedCutsceneNameplateSwap = false,
+                openingLeadCp = 1482,
+                hasExplicitOppCpInCurrentFrame = true,
+                lastObservedOppNameplateCp = 1478,
+                openingLeadMatchTier = 0,
+                incomingMatchTier = 0,
+                leadConfirmFrames = 1,
+                detectedOpponentsSize = 1,
+                elapsedBattleSeconds = 0.76,
+                timelineEventsEmpty = true,
+                leadHpPct = 100
+            )
+        )
+        // 2. Identical-CP exact-match swap (CP 1500 -> CP 1500, both matchTier == 0) must NOT overwrite lead
+        assertFalse(
+            OverlayService.shouldTreatOpeningSpeciesChangeAsLeadSelfCorrectionStatic(
+                isWaitingForOpponent = false,
+                leadConfirmedByGoBanner = false,
+                confirmedByGoBanner = false,
+                confirmedCutsceneNameplateSwap = false,
+                openingLeadCp = 1500,
+                hasExplicitOppCpInCurrentFrame = true,
+                lastObservedOppNameplateCp = 1500,
+                openingLeadMatchTier = 0,
+                incomingMatchTier = 0,
+                leadConfirmFrames = 1,
+                detectedOpponentsSize = 1,
+                elapsedBattleSeconds = 0.50,
+                timelineEventsEmpty = true,
+                leadHpPct = 100
+            )
+        )
+        // 3. Genuine 1-frame fuzzy/partial sliding misread (openingLeadMatchTier = 2, same CP, <1.2s) still self-corrects
+        assertTrue(
+            OverlayService.shouldTreatOpeningSpeciesChangeAsLeadSelfCorrectionStatic(
+                isWaitingForOpponent = false,
+                leadConfirmedByGoBanner = false,
+                confirmedByGoBanner = false,
+                confirmedCutsceneNameplateSwap = false,
+                openingLeadCp = 1482,
+                hasExplicitOppCpInCurrentFrame = true,
+                lastObservedOppNameplateCp = 1482,
+                openingLeadMatchTier = 2,
+                incomingMatchTier = 0,
+                leadConfirmFrames = 1,
+                detectedOpponentsSize = 1,
+                elapsedBattleSeconds = 0.40,
+                timelineEventsEmpty = true,
+                leadHpPct = 100
+            )
+        )
+    }
+
+    @Test
+    fun testEarlySecondFillCalibrationAndProactiveRollbackHpPreservation() {
+        // Early 2nd-fill white-ring bottom compression compensation
+        assertEquals(16, OverlayService.adjustSecondFillOverPctStatic(9))   // Dig 45E -> 52E (snaps to 54E)
+        assertEquals(19, OverlayService.adjustSecondFillOverPctStatic(12))  // Play Rough 60E -> 71E (snaps to 72E)
+        assertEquals(0, OverlayService.adjustSecondFillOverPctStatic(0))
+        assertEquals(4, OverlayService.adjustSecondFillOverPctStatic(4))
+        assertEquals(35, OverlayService.adjustSecondFillOverPctStatic(35))
+
+        // Proactive rollback must preserve ★HP-verified opponent energy (Clefable 36E & Azumarill 33E)
+        assertEquals(
+            36,
+            OverlayService.computeProactiveRollbackOppEnergyStatic(
+                rollbackBaselineOppEnergy = 18,
+                currentOppEnergy = 36,
+                oppEnergyHp = 36,
+                oppHpPromoBadge = "★HP"
+            )
+        )
+        assertEquals(
+            33,
+            OverlayService.computeProactiveRollbackOppEnergyStatic(
+                rollbackBaselineOppEnergy = 22,
+                currentOppEnergy = 33,
+                oppEnergyHp = 33,
+                oppHpPromoBadge = "★HP"
+            )
+        )
+        // Non-★HP meter-only step still rolls back to baseline
+        assertEquals(
+            45,
+            OverlayService.computeProactiveRollbackOppEnergyStatic(
+                rollbackBaselineOppEnergy = 45,
+                currentOppEnergy = 54,
+                oppEnergyHp = 45,
+                oppHpPromoBadge = ""
+            )
+        )
+    }
+
+    @Test
+    fun testLethalDisappearingUserKoAttribution() {
+        // 1. Turtonator Brutal Swing (36% expected) into 0-shield busted Mimikyu (37% HP) with delayed ball dim
+        assertTrue(
+            OverlayService.shouldMarkLethalDisappearingUserKoStatic(
+                playerShieldedThisCharge = false,
+                ballsProveNoNewUserFaint = true,
+                sampledPlayerHpPct = -1,
+                hasReturnedCombatCircles = false,
+                isPostFaintSwitchPromptActive = false,
+                postOppChargedMissingPlayerHpFrames = 8,
+                sampledPlayerBalls = 2,
+                pendingChargedAttackPreUserBalls = 2,
+                pendingChargedAttackPreUserShields = 0,
+                hasConfirmedOppMoveBanner = true,
+                isUnbustedUserMimikyu = false,
+                maxOppCandExpectedDmgPct = 36,
+                hpBefore = 37
+            )
+        )
+        // 2. Tinkaton Bulldoze (57% expected) into 0-shield Melmetal (17% HP)
+        assertTrue(
+            OverlayService.shouldMarkLethalDisappearingUserKoStatic(
+                playerShieldedThisCharge = false,
+                ballsProveNoNewUserFaint = true,
+                sampledPlayerHpPct = -1,
+                hasReturnedCombatCircles = false,
+                isPostFaintSwitchPromptActive = false,
+                postOppChargedMissingPlayerHpFrames = 8,
+                sampledPlayerBalls = 2,
+                pendingChargedAttackPreUserBalls = 2,
+                pendingChargedAttackPreUserShields = 0,
+                hasConfirmedOppMoveBanner = true,
+                isUnbustedUserMimikyu = false,
+                maxOppCandExpectedDmgPct = 57,
+                hpBefore = 17
+            )
+        )
+        // 3. Unbusted Mimikyu Disguise absorbs hit -> must NOT mark KO
+        assertFalse(
+            OverlayService.shouldMarkLethalDisappearingUserKoStatic(
+                playerShieldedThisCharge = false,
+                ballsProveNoNewUserFaint = true,
+                sampledPlayerHpPct = -1,
+                hasReturnedCombatCircles = false,
+                isPostFaintSwitchPromptActive = false,
+                postOppChargedMissingPlayerHpFrames = 8,
+                sampledPlayerBalls = 2,
+                pendingChargedAttackPreUserBalls = 2,
+                pendingChargedAttackPreUserShields = 0,
+                hasConfirmedOppMoveBanner = true,
+                isUnbustedUserMimikyu = true,
+                maxOppCandExpectedDmgPct = 36,
+                hpBefore = 37
+            )
+        )
+        // 4. Shielded or 1 shield remaining -> must NOT mark KO via 0-shield fallback
+        assertFalse(
+            OverlayService.shouldMarkLethalDisappearingUserKoStatic(
+                playerShieldedThisCharge = true,
+                ballsProveNoNewUserFaint = true,
+                sampledPlayerHpPct = -1,
+                hasReturnedCombatCircles = false,
+                isPostFaintSwitchPromptActive = false,
+                postOppChargedMissingPlayerHpFrames = 8,
+                sampledPlayerBalls = 2,
+                pendingChargedAttackPreUserBalls = 2,
+                pendingChargedAttackPreUserShields = 0,
+                hasConfirmedOppMoveBanner = true,
+                isUnbustedUserMimikyu = false,
+                maxOppCandExpectedDmgPct = 57,
+                hpBefore = 17
+            )
+        )
+        assertFalse(
+            OverlayService.shouldMarkLethalDisappearingUserKoStatic(
+                playerShieldedThisCharge = false,
+                ballsProveNoNewUserFaint = true,
+                sampledPlayerHpPct = -1,
+                hasReturnedCombatCircles = false,
+                isPostFaintSwitchPromptActive = false,
+                postOppChargedMissingPlayerHpFrames = 8,
+                sampledPlayerBalls = 2,
+                pendingChargedAttackPreUserBalls = 2,
+                pendingChargedAttackPreUserShields = 1,
+                hasConfirmedOppMoveBanner = true,
+                isUnbustedUserMimikyu = false,
+                maxOppCandExpectedDmgPct = 57,
+                hpBefore = 17
+            )
+        )
+    }
 }

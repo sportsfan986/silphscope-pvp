@@ -2,6 +2,15 @@
 
 ---
 
+## v10.51 (2026-12-03) — Close-CP Opening Swap Guard, 2nd-Ring Energy Calibration, Lethal User KO & Coach 316b Sync
+
+- **Immediate Close-CP Opening Lead Swap Guard (`OverlayService.kt`, `OverlayFixesUnitTest.kt`)**: Adds `shouldTreatOpeningSpeciesChangeAsLeadSelfCorrectionStatic`, tracks `openingLeadMatchTier` across battle resets, increments `leadConfirmFrames` on every subsequent confirming lead frame while `detectedOpponents.size == 1`, lowers `hasChangedCpFromOpeningLead` to `>= 2` CP difference, and blocks lead self-correction overwrites between distinct exact-match (`matchTier == 0`) species with explicit CP or `"Go, <Species>!"` evidence so immediate Turn-0 swaps (e.g., `Morpeko CP 1482 -> Nidoqueen CP 1478`) preserve Slot 0 and start the 45s swap timer.
+- **Early 2nd-Ring Overcharge Calibration, `★HP` Rollback Preservation & `Dig = 45E` Sync (`PixelScannerEngine.kt`, `OverlayService.kt`, `PokemonDatabase.kt`, `pokemonDb.ts`, `OverlayFixesUnitTest.kt`)**: Adds `adjustSecondFillOverPctStatic` in `resolveSub50AndMultiRoundEnergy` to compensate early white-ring 2nd-fill compression (`overPct` `7..28`, fixing `Dig 45E` at `109%` and `Play Rough 60E` at `112%`), adds `computeProactiveRollbackOppEnergyStatic` in `rollbackPendingProactiveStep` so proactive timeout rollbacks never wipe independent `★HP`-verified opponent energy (`Clefable 36E`, `Azumarill 33E`), and syncs offline `Dig` energy cost to `45E`.
+- **Lethal Disappearing User KO Attribution (`OverlayService.kt`, `OverlayFixesUnitTest.kt`)**: Adds `shouldMarkLethalDisappearingUserKoStatic` in `resolvePostChargedOpponentAttack` (symmetric to `v10.35`'s opponent lethal-KO guard) so unshielded 0-shield lethal opponent charged moves register `0%` KO even when Pokémon GO delays dimming the player's Pokéball until after replacement spawn (while keeping unbusted Mimikyu Disguise protected).
+- **Coach Model `coach_v1_20261203_316b` Sync & Nightly Audit Hygiene (`coachModelDefaults.ts`, `TeamAndMetaEngine.kt`, `shared-ts-helpers.mjs`, `nightly-telemetry-audit.mjs`)**: Syncs bundled Web & Android Coach defaults to `coach_v1_20261203_316b` (`316` battles / `5,647` states, CV Brier `0.2039`, ECE `0.0311`), updates `usesFullGsonToJsonFinalTrace` to accept `v10.40`'s `appendBattleDeepTraceFrameJson(`, and marks verified `v10.34`/`v10.35`/`v10.41` audit items resolved.
+
+---
+
 ## v10.50 (2026-12-02) — Shadow Pokémon Debiasing, Synergy Engine & 100% Free Shadow What-If Analyzer
 
 - **Shadow Heuristic Debiasing & Legality (`combatSimulator.ts`, `pokemonDb.ts`, `PokemonDatabase.kt`, `TeamAndMetaEngine.kt`)**: Removes hardcoded `shadowBulkDelta` penalties across discrete/rough evaluators, raises Shadow fast-move scaling cap to `[0.55, 1.85]` with symmetric DPT-gated pressure, enriches offline GL/UL rankings and curated seeds, normalizes `(Shadow)` / `_shadow` / ` shadow` + trailing regional forms, fixes `pushChargedOpt` display move casing, and enforces automatic `Return` replacement when toggling Purified → Shadow.

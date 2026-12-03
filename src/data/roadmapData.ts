@@ -23,9 +23,23 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v10.51',
+    codename: 'Close-CP Opening Swap Guard, 2nd-Ring Energy Calibration, Lethal User KO & Coach 316b Sync',
+    badge: 'CURRENT',
+    date: 'Dec 2026',
+    summary: 'Preserves immediate close-CP Turn-0 opponent lead swaps, calibrates early 2nd-ring charge overcharge fills while protecting ★HP-verified opponent energy on proactive rollbacks, adds symmetric 0-shield lethal user KO detection, and syncs Coach model coach_v1_20261203_316b.',
+    icon: '🎯',
+    accentColor: '#38BDF8',
+    highlights: [
+      'Immediate Close-CP Opening Lead Swap Guard (OverlayService.kt, OverlayFixesUnitTest.kt): Adds shouldTreatOpeningSpeciesChangeAsLeadSelfCorrectionStatic, tracks openingLeadMatchTier across battle resets, increments leadConfirmFrames while detectedOpponents.size == 1, lowers hasChangedCpFromOpeningLead to >= 2 CP difference, and blocks lead self-correction overwrites between distinct exact-match species (e.g., Morpeko CP 1482 -> Nidoqueen CP 1478).',
+      'Early 2nd-Ring Overcharge Calibration, ★HP Rollback Preservation & Dig = 45E Sync (PixelScannerEngine.kt, OverlayService.kt, PokemonDatabase.kt, pokemonDb.ts, OverlayFixesUnitTest.kt): Adds adjustSecondFillOverPctStatic in resolveSub50AndMultiRoundEnergy for early white-ring 2nd-fill compression (overPct 7..28), adds computeProactiveRollbackOppEnergyStatic in rollbackPendingProactiveStep so proactive rollbacks never wipe independent ★HP-verified opponent energy, and syncs offline Dig to 45E.',
+      'Lethal Disappearing User KO Attribution (OverlayService.kt, OverlayFixesUnitTest.kt): Adds shouldMarkLethalDisappearingUserKoStatic in resolvePostChargedOpponentAttack so unshielded 0-shield lethal opponent charged moves register 0% KO even when Pokéball dimming lags until after replacement spawn (while keeping unbusted Mimikyu Disguise protected).',
+      'Coach Model coach_v1_20261203_316b Sync & Nightly Audit Hygiene (coachModelDefaults.ts, TeamAndMetaEngine.kt, shared-ts-helpers.mjs, nightly-telemetry-audit.mjs): Syncs bundled Web & Android Coach defaults to coach_v1_20261203_316b (316 battles / 5,647 states, CV Brier 0.2039, ECE 0.0311), updates usesFullGsonToJsonFinalTrace for appendBattleDeepTraceFrameJson(, and marks verified v10.34/v10.35/v10.41 audit items resolved.'
+    ]
+  },
+  {
     version: 'v10.50',
     codename: 'Shadow Debiasing, Optimal Synergy & 100% Free Shadow What-If Analyzer',
-    badge: 'CURRENT',
     date: 'Dec 2026',
     summary: 'Eliminates Shadow suppression across heuristic evaluators, Stage 1/2 Team Builder synthesis, and Core Completer while launching a 100% Free Shadow vs. Non-Shadow What-If Substitution Analyzer across all leagues on Web and Android.',
     icon: '🌑',

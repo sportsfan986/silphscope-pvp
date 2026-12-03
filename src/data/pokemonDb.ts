@@ -2319,7 +2319,7 @@ export const POKEMON_DATABASE: Record<string, PokemonStats> = {
     chargedMoves: [
       { name: "Rock Slide", code: "RS", type: "rock", power: 75, energyCost: 45 },
       { name: "Drill Run", code: "DR", type: "ground", power: 70, energyCost: 40 },
-      { name: "Dig", code: "Dg", type: "ground", power: 70, energyCost: 50 }
+      { name: "Dig", code: "Dg", type: "ground", power: 70, energyCost: 45 }
     ],
     color: "#eab308"
   },

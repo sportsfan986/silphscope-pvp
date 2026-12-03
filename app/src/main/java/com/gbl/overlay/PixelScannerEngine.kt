@@ -2058,7 +2058,8 @@ internal fun OverlayService.resolveSub50AndMultiRoundEnergy(
                     peakFastestSecondFillPct[slotIdx] = debouncedFasterPct
                 }
                 val f2Max = min(100, 2 * fastCost)
-                val f2Raw = (fastCost + (((debouncedFasterPct - 100) * fastCost) / 100.0).roundToInt()).coerceIn(fastCost, f2Max)
+                val adjFasterOverPct = OverlayService.adjustSecondFillOverPctStatic(debouncedFasterPct - 100)
+                val f2Raw = (fastCost + ((adjFasterOverPct * fastCost) / 100.0).roundToInt()).coerceIn(fastCost, f2Max)
                 snapPlayerEnergyToValidStep(
                     slotIdx = slotIdx,
                     rawEnergy = f2Raw,
@@ -2164,7 +2165,8 @@ internal fun OverlayService.resolveSub50AndMultiRoundEnergy(
         // Enforce physicalMaxFromSecondary (e.g. Xerneas Moonblast 50E in 2nd Fill capped at <= 79E when Giga Impact 80E has no white ring!)
         val r2Max = min(min(100, 2 * slowCost), physicalMaxFromSecondary).coerceAtLeast(slowCost)
         val r2Min = max(slowCost, physicalMinFromSecondary).coerceAtMost(r2Max)
-        val r2RawE = (slowCost + (((debouncedSlowestPct - 100) * slowCost) / 100.0).roundToInt()).coerceIn(r2Min, r2Max)
+        val adjSlowestOverPct = OverlayService.adjustSecondFillOverPctStatic(debouncedSlowestPct - 100)
+        val r2RawE = (slowCost + ((adjSlowestOverPct * slowCost) / 100.0).roundToInt()).coerceIn(r2Min, r2Max)
         val r2SnappedE = snapPlayerEnergyToValidStep(
             slotIdx = slotIdx,
             rawEnergy = r2RawE,

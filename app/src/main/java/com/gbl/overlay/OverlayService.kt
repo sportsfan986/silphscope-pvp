@@ -94,8 +94,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "10.50"
-        const val APP_VERSION_CODE = 2050
+        const val APP_VERSION = "10.51"
+        const val APP_VERSION_CODE = 2051
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -4970,6 +4970,113 @@ class OverlayService : LifecycleService() {
                 maxUserCandExpectedDmgPct >= clearOverkillThreshold
         }
 
+        internal fun shouldMarkLethalDisappearingUserKoStatic(
+            playerShieldedThisCharge: Boolean,
+            ballsProveNoNewUserFaint: Boolean,
+            sampledPlayerHpPct: Int,
+            hasReturnedCombatCircles: Boolean,
+            isPostFaintSwitchPromptActive: Boolean,
+            postOppChargedMissingPlayerHpFrames: Int,
+            sampledPlayerBalls: Int,
+            pendingChargedAttackPreUserBalls: Int,
+            pendingChargedAttackPreUserShields: Int,
+            hasConfirmedOppMoveBanner: Boolean,
+            isUnbustedUserMimikyu: Boolean,
+            maxOppCandExpectedDmgPct: Int,
+            hpBefore: Int
+        ): Boolean {
+            if (playerShieldedThisCharge || sampledPlayerHpPct != -1 || isUnbustedUserMimikyu) return false
+            val lethalThreshold = (hpBefore * 0.80).toInt().coerceAtLeast(20)
+            if ((hasReturnedCombatCircles || isPostFaintSwitchPromptActive) &&
+                !ballsProveNoNewUserFaint &&
+                (postOppChargedMissingPlayerHpFrames >= 6 ||
+                    isPostFaintSwitchPromptActive ||
+                    (postOppChargedMissingPlayerHpFrames >= 4 && sampledPlayerBalls in 1 until pendingChargedAttackPreUserBalls)) &&
+                maxOppCandExpectedDmgPct >= lethalThreshold
+            ) {
+                return true
+            }
+            val nearLethalThreshold = (hpBefore * 0.90).toInt().coerceAtLeast(18)
+            return pendingChargedAttackPreUserShields == 0 &&
+                hasConfirmedOppMoveBanner &&
+                postOppChargedMissingPlayerHpFrames >= 6 &&
+                hpBefore in 1..40 &&
+                maxOppCandExpectedDmgPct >= nearLethalThreshold
+        }
+
+        internal fun shouldTreatOpeningSpeciesChangeAsLeadSelfCorrectionStatic(
+            isWaitingForOpponent: Boolean,
+            leadConfirmedByGoBanner: Boolean,
+            confirmedByGoBanner: Boolean,
+            confirmedCutsceneNameplateSwap: Boolean,
+            openingLeadCp: Int,
+            hasExplicitOppCpInCurrentFrame: Boolean,
+            lastObservedOppNameplateCp: Int,
+            openingLeadMatchTier: Int,
+            incomingMatchTier: Int,
+            leadConfirmFrames: Int,
+            detectedOpponentsSize: Int,
+            elapsedBattleSeconds: Double,
+            timelineEventsEmpty: Boolean,
+            leadHpPct: Int
+        ): Boolean {
+            if (isWaitingForOpponent || leadConfirmedByGoBanner || confirmedByGoBanner || confirmedCutsceneNameplateSwap) {
+                return false
+            }
+            if (detectedOpponentsSize != 1 || elapsedBattleSeconds > 1.2 || !timelineEventsEmpty || leadHpPct < 98) {
+                return false
+            }
+            val hasChangedCpFromOpeningLead = openingLeadCp > 0 &&
+                hasExplicitOppCpInCurrentFrame &&
+                lastObservedOppNameplateCp > 0 &&
+                kotlin.math.abs(lastObservedOppNameplateCp - openingLeadCp) >= 2
+            if (hasChangedCpFromOpeningLead) return false
+            if (leadConfirmFrames >= 2) return false
+            if (openingLeadMatchTier == 0 &&
+                incomingMatchTier == 0 &&
+                openingLeadCp > 0 &&
+                hasExplicitOppCpInCurrentFrame &&
+                lastObservedOppNameplateCp > 0
+            ) {
+                return false
+            }
+            return true
+        }
+
+        /**
+         * Compensates white-ring bottom-edge compression on early 2nd-fill readings (`107..128%`, e.g., Dig 45E at 54E
+         * scanning 109% or Play Rough 60E at 72E scanning 112%) so real overcharge fast moves confirm cleanly.
+         */
+        internal fun adjustSecondFillOverPctStatic(rawOverPct: Int): Int {
+            val clamped = rawOverPct.coerceIn(0, 99)
+            val compensated = when (clamped) {
+                in 7..22 -> clamped + 7
+                in 23..28 -> clamped + 4
+                else -> clamped
+            }
+            return compensated.coerceIn(0, 99)
+        }
+
+        /**
+         * Prevents proactive-step timeout rollbacks from wiping independent ★HP damage-verified opponent fast moves
+         * (e.g. Clefable 36E -> 18E or Azumarill 33E -> 22E).
+         */
+        internal fun computeProactiveRollbackOppEnergyStatic(
+            rollbackBaselineOppEnergy: Int,
+            currentOppEnergy: Int,
+            oppEnergyHp: Int,
+            oppHpPromoBadge: String
+        ): Int {
+            val base = rollbackBaselineOppEnergy.coerceIn(0, 100)
+            val cur = currentOppEnergy.coerceIn(0, 100)
+            val hpE = oppEnergyHp.coerceIn(0, 100)
+            return if (oppHpPromoBadge == "★HP" && hpE > base) {
+                min(cur, hpE).coerceAtLeast(base)
+            } else {
+                base
+            }
+        }
+
         internal fun shouldAttemptHigherEptFastMoveRevertStatic(
             totalTargetEnergy: Int,
             preOppEnergy: Int,
@@ -6614,6 +6721,7 @@ class OverlayService : LifecycleService() {
     internal var lastObservedOppNameplateCp: Int = -1
     internal var hasExplicitOppCpInCurrentFrame: Boolean = false
     internal var openingLeadCp: Int = -1
+    internal var openingLeadMatchTier: Int = 99
     internal var leadConfirmFrames: Int = 0
     internal var leadConfirmedByGoBanner: Boolean = false
     internal var cutsceneOppSwapCandidateSpecies: String = ""
@@ -6851,7 +6959,14 @@ class OverlayService : LifecycleService() {
             if (!preserveOppSubTurnEnergy) {
                 val oIdx = if (confirmedMoveOppSlotIdx in 0..2) confirmedMoveOppSlotIdx else proactiveStepPreOppSlotIdx
                 if (oIdx in 0..2) {
-                    oppSlotEnergy[oIdx] = (if (confirmedMoveOppSlotIdx in 0..2) confirmedMoveOppEnergy else proactiveStepPreOppEnergy).coerceIn(0, 100)
+                    val rollbackBaseE = (if (confirmedMoveOppSlotIdx in 0..2) confirmedMoveOppEnergy else proactiveStepPreOppEnergy).coerceIn(0, 100)
+                    oppSlotEnergy[oIdx] = OverlayService.computeProactiveRollbackOppEnergyStatic(
+                        rollbackBaselineOppEnergy = rollbackBaseE,
+                        currentOppEnergy = oppSlotEnergy[oIdx],
+                        oppEnergyHp = oppSlotEnergyHp[oIdx],
+                        oppHpPromoBadge = oppSlotHpPromoBadge[oIdx]
+                    )
+                    oppSlotEnergyMeter[oIdx] = min(oppSlotEnergyMeter[oIdx], rollbackBaseE).coerceIn(0, 100)
                     oppSlotTurnsOnField[oIdx] = (if (confirmedMoveOppSlotIdx in 0..2) confirmedMoveOppTurnsOnField else proactiveStepPreOppTurnsOnField).coerceAtLeast(0)
                 }
                 phaseOppTurns = (if (confirmedMoveOppSlotIdx in 0..2) confirmedMovePhaseOppTurns else proactiveStepPrePhaseOppTurns).coerceAtLeast(0)
@@ -6860,7 +6975,14 @@ class OverlayService : LifecycleService() {
         } else if (phasePlayerTurns > confirmedPhasePlayerTurns && !preserveOppSubTurnEnergy) {
             val oIdx = confirmedMoveOppSlotIdx
             if (oIdx in 0..2) {
-                oppSlotEnergy[oIdx] = confirmedMoveOppEnergy.coerceIn(0, 100)
+                val rollbackBaseE = confirmedMoveOppEnergy.coerceIn(0, 100)
+                oppSlotEnergy[oIdx] = OverlayService.computeProactiveRollbackOppEnergyStatic(
+                    rollbackBaselineOppEnergy = rollbackBaseE,
+                    currentOppEnergy = oppSlotEnergy[oIdx],
+                    oppEnergyHp = oppSlotEnergyHp[oIdx],
+                    oppHpPromoBadge = oppSlotHpPromoBadge[oIdx]
+                )
+                oppSlotEnergyMeter[oIdx] = min(oppSlotEnergyMeter[oIdx], rollbackBaseE).coerceIn(0, 100)
                 oppSlotTurnsOnField[oIdx] = confirmedMoveOppTurnsOnField.coerceAtLeast(0)
             }
             phaseOppTurns = confirmedMovePhaseOppTurns.coerceAtLeast(0)
@@ -15646,7 +15768,8 @@ class OverlayService : LifecycleService() {
                             anyLineHasShadow = raw.contains("shadow", ignoreCase = true),
                             defaultResolvedShadow = defaultShadow,
                             requireCombatEvidenceForLead = false,
-                            confirmedByGoBanner = true
+                            confirmedByGoBanner = true,
+                            incomingMatchTier = 0
                         )
                     }
                 }
@@ -22793,13 +22916,33 @@ class OverlayService : LifecycleService() {
         } else {
             pendingChargedAttackPreUserHp.coerceIn(1, 100)
         }
-        val isLethalDisappearingPlayerHpBar = !playerShieldedThisCharge &&
-            !ballsProveNoNewUserFaint &&
-            sampledPlayerHpPct == -1 &&
-            (hasReturnedCombatCircles || isPostFaintSwitchPromptActive) &&
-            (postOppChargedMissingPlayerHpFrames >= 6 || isPostFaintSwitchPromptActive || (postOppChargedMissingPlayerHpFrames >= 4 && sampledPlayerBalls in 1 until pendingChargedAttackPreUserBalls)) &&
-            maxCandidateExpectedDmgPct >= (hpBefore * 0.80).toInt().coerceAtLeast(20)
-        if ((postOppChargedMissingPlayerHpFrames >= 6 || isLethalDisappearingPlayerHpBar) && !ballsProveNoNewUserFaint && sampledPlayerHpPct == -1 && (hasReturnedCombatCircles || isPostFaintSwitchPromptActive)) {
+        val hasConfirmedOppBannerForKo = lastDetectedBannerMoveActor == "opp" &&
+            (nowMs - lastDetectedBannerMoveTimeMs) <= 7500L &&
+            lastDetectedBannerMoveName.isNotBlank()
+        val isUnbustedUserMimikyu = OverlayService.isMimikyuSpeciesStatic(defenderUserName) &&
+            !playerSlotDisguiseBusted[defenderUserIdx]
+        val isLethalDisappearingPlayerHpBar = OverlayService.shouldMarkLethalDisappearingUserKoStatic(
+            playerShieldedThisCharge = playerShieldedThisCharge,
+            ballsProveNoNewUserFaint = ballsProveNoNewUserFaint,
+            sampledPlayerHpPct = sampledPlayerHpPct,
+            hasReturnedCombatCircles = hasReturnedCombatCircles,
+            isPostFaintSwitchPromptActive = isPostFaintSwitchPromptActive,
+            postOppChargedMissingPlayerHpFrames = postOppChargedMissingPlayerHpFrames,
+            sampledPlayerBalls = sampledPlayerBalls,
+            pendingChargedAttackPreUserBalls = pendingChargedAttackPreUserBalls,
+            pendingChargedAttackPreUserShields = pendingChargedAttackPreUserShields,
+            hasConfirmedOppMoveBanner = hasConfirmedOppBannerForKo,
+            isUnbustedUserMimikyu = isUnbustedUserMimikyu,
+            maxOppCandExpectedDmgPct = maxCandidateExpectedDmgPct,
+            hpBefore = hpBefore
+        )
+        if ((isLethalDisappearingPlayerHpBar ||
+                (postOppChargedMissingPlayerHpFrames >= 6 &&
+                    !ballsProveNoNewUserFaint &&
+                    sampledPlayerHpPct == -1 &&
+                    (hasReturnedCombatCircles || isPostFaintSwitchPromptActive))) &&
+            !playerFaintedSlots[defenderUserIdx]
+        ) {
             if (playerSlotEnergy[defenderUserIdx] > 0) {
                 playerSlotPreFaintEnergy[defenderUserIdx] = playerSlotEnergy[defenderUserIdx]
             }
@@ -24368,7 +24511,7 @@ class OverlayService : LifecycleService() {
             isTopCountdownCircleActive ||
             sampledTopCountdownCircleVisible ||
             isAllCombatHudGone
-        if (isWaitingForOpponent) {
+        if (isWaitingForOpponent || (detectedOpponents.size == 1 && candBaseLower.equals(activeOpponentSpecies, ignoreCase = true))) {
             leadConfirmFrames = (leadConfirmFrames + 1).coerceAtMost(10)
         }
         val confirmedCutsceneSwap = if (!isWaitingForOpponent && inCutsceneNow && !candBaseLower.equals(activeOpponentSpecies, ignoreCase = true)) {
@@ -24391,7 +24534,8 @@ class OverlayService : LifecycleService() {
             defaultResolvedShadow = defaultResolvedShadow,
             requireCombatEvidenceForLead = true,
             confirmedByGoBanner = false,
-            confirmedCutsceneNameplateSwap = confirmedCutsceneSwap
+            confirmedCutsceneNameplateSwap = confirmedCutsceneSwap,
+            incomingMatchTier = chosenCand?.matchTier ?: 1
         )
     }
 
@@ -24401,7 +24545,8 @@ class OverlayService : LifecycleService() {
         defaultResolvedShadow: Boolean,
         requireCombatEvidenceForLead: Boolean = true,
         confirmedByGoBanner: Boolean = false,
-        confirmedCutsceneNameplateSwap: Boolean = false
+        confirmedCutsceneNameplateSwap: Boolean = false,
+        incomingMatchTier: Int = 99
     ) {
         val activeLeague = currentPreset?.league ?: "MASTER LEAGUE"
             val newBaseSpecies = matched.baseSpecies.lowercase()
@@ -24497,22 +24642,27 @@ class OverlayService : LifecycleService() {
                 } else -1
 
                 // v6.24 / v7.40: Opening Lead Self-Correction — preserve real Turn-0 swaps (`"Go!"` confirmed, changed CP,
-                // >=2 lead confirm frames, or elapsed > 1.2s); only overwrite slot 0 on immediate <1.2s sliding misreads.
-                val hasChangedCpFromOpeningLead = openingLeadCp > 0 &&
-                    hasExplicitOppCpInCurrentFrame &&
-                    lastObservedOppNameplateCp > 0 &&
-                    kotlin.math.abs(lastObservedOppNameplateCp - openingLeadCp) > 5
-                val isOpeningLeadSelfCorrection = !isWaitingForOpponent &&
-                    !leadConfirmedByGoBanner &&
-                    !confirmedByGoBanner &&
-                    !confirmedCutsceneNameplateSwap &&
-                    !hasChangedCpFromOpeningLead &&
-                    leadConfirmFrames < 2 &&
-                    detectedOpponents.size == 1 &&
-                    getElapsedBattleSeconds() <= 1.2 &&
-                    battleTimelineEvents.isEmpty() &&
-                    oppSlotHpPct[0] >= 98
+                // >=2 lead confirm frames, exact-match distinct species, or elapsed > 1.2s); only overwrite slot 0 on immediate <1.2s sliding misreads.
+                val isOpeningLeadSelfCorrection = OverlayService.shouldTreatOpeningSpeciesChangeAsLeadSelfCorrectionStatic(
+                    isWaitingForOpponent = isWaitingForOpponent,
+                    leadConfirmedByGoBanner = leadConfirmedByGoBanner,
+                    confirmedByGoBanner = confirmedByGoBanner,
+                    confirmedCutsceneNameplateSwap = confirmedCutsceneNameplateSwap,
+                    openingLeadCp = openingLeadCp,
+                    hasExplicitOppCpInCurrentFrame = hasExplicitOppCpInCurrentFrame,
+                    lastObservedOppNameplateCp = lastObservedOppNameplateCp,
+                    openingLeadMatchTier = openingLeadMatchTier,
+                    incomingMatchTier = incomingMatchTier,
+                    leadConfirmFrames = leadConfirmFrames,
+                    detectedOpponentsSize = detectedOpponents.size,
+                    elapsedBattleSeconds = getElapsedBattleSeconds(),
+                    timelineEventsEmpty = battleTimelineEvents.isEmpty(),
+                    leadHpPct = oppSlotHpPct[0]
+                )
                 val wasWaitingForOpponent = isWaitingForOpponent || isOpeningLeadSelfCorrection
+                if (wasWaitingForOpponent) {
+                    openingLeadMatchTier = if (confirmedByGoBanner) 0 else incomingMatchTier
+                }
                 if (wasWaitingForOpponent && hasExplicitOppCpInCurrentFrame && lastObservedOppNameplateCp > 0) {
                     openingLeadCp = lastObservedOppNameplateCp
                 }
@@ -27921,6 +28071,7 @@ class OverlayService : LifecycleService() {
         lastObservedOppNameplateCp = -1
         hasExplicitOppCpInCurrentFrame = false
         openingLeadCp = -1
+        openingLeadMatchTier = 99
         leadConfirmFrames = 0
         leadConfirmedByGoBanner = false
         cutsceneOppSwapCandidateSpecies = ""
@@ -28179,6 +28330,7 @@ class OverlayService : LifecycleService() {
         lastObservedOppNameplateCp = -1
         hasExplicitOppCpInCurrentFrame = false
         openingLeadCp = -1
+        openingLeadMatchTier = 99
         leadConfirmFrames = 0
         leadConfirmedByGoBanner = false
         cutsceneOppSwapCandidateSpecies = ""
