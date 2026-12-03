@@ -20,7 +20,10 @@ import {
   TeamMovesetOptimizationResult,
   enforceReturnInSlot1,
   formatMoveNameWithLegacyMark,
-  isReturnMove
+  isReturnMove,
+  buildShadowToggledMember,
+  getShadowEligibilityForMember,
+  isShadowPokemonName
 } from '../data/gblData';
 import { PokemonSprite } from './PokemonSprite';
 import { MegaMetaText } from './MegaBadge';
@@ -242,24 +245,58 @@ export const TeamEditorSlotCard: React.FC<TeamEditorSlotCardProps> = ({
             {brBadgePrefix}: {slotBr}
           </span>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            const rec = getRecommendedMovesForPokemon(slot.name, league, slot.ivs, slot.isBestBuddy);
-            if (rec) {
-              onUpdateSlot({
-                name: rec.name,
-                fastMove: rec.fastMove,
-                chargedMove1: rec.chargedMove1,
-                chargedMove2: rec.chargedMove2,
-                cp: rec.cp
-              });
-            }
-          }}
-          className={`text-[10px] ${accent.autoFillBtn} font-semibold`}
-        >
-          Auto-Fill PvPoke Moves
-        </button>
+        <div className="flex items-center gap-1.5">
+          {getShadowEligibilityForMember({ ...slot, id: `draft-s${slotIdx}` }).eligible && (
+            <button
+              type="button"
+              onClick={() => {
+                const wantShadow = !isShadowPokemonName(slot.name);
+                const res = buildShadowToggledMember(
+                  { ...slot, id: `draft-s${slotIdx}` },
+                  wantShadow,
+                  league,
+                  builtPokemonRoster
+                );
+                onUpdateSlot({
+                  name: res.member.name,
+                  cp: res.member.cp,
+                  fastMove: res.member.fastMove,
+                  chargedMove1: res.member.chargedMove1,
+                  chargedMove2: res.member.chargedMove2,
+                  ivs: res.member.ivs,
+                  isBestBuddy: res.member.isBestBuddy,
+                  builtPokemonId: res.matchedBuiltEntry?.id
+                });
+              }}
+              className={`px-2 py-0.5 rounded border text-[10px] font-bold transition cursor-pointer ${
+                isShadowPokemonName(slot.name)
+                  ? 'bg-purple-600/35 border-purple-400/70 text-purple-100 hover:bg-purple-600/50'
+                  : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-purple-400/60 hover:text-white'
+              }`}
+              title={`1-Tap Toggle ${isShadowPokemonName(slot.name) ? 'Shadow → Normal' : 'Normal → Shadow'} (auto-checks Return legality & Owned Built Roster)`}
+            >
+              {isShadowPokemonName(slot.name) ? '🌑 Shadow' : '☀️ Normal'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              const rec = getRecommendedMovesForPokemon(slot.name, league, slot.ivs, slot.isBestBuddy);
+              if (rec) {
+                onUpdateSlot({
+                  name: rec.name,
+                  fastMove: rec.fastMove,
+                  chargedMove1: rec.chargedMove1,
+                  chargedMove2: rec.chargedMove2,
+                  cp: rec.cp
+                });
+              }
+            }}
+            className={`text-[10px] ${accent.autoFillBtn} font-semibold`}
+          >
+            Auto-Fill PvPoke Moves
+          </button>
+        </div>
       </div>
       <div className="grid grid-cols-4 gap-2">
         <div className="col-span-2 relative">

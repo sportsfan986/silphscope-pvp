@@ -1310,12 +1310,12 @@ object MicroMetaCompleterEngine {
                         }
                         if (!allOwned) continue
                     }
-                    val key = t.slots.map { it.dex }.sorted().joinToString(",")
+                    val key = t.slots.map { "${it.dex}:${if (it.isShadow) 1 else 0}" }.sorted().joinToString(",")
                     if (seenKeys.add(key)) combined.add(t)
                 }
             }
             combined.sortByDescending { it.stage1Score }
-            for (t in combined.take(18)) {
+            for (t in combined.take(24)) {
                 val added = t.slots.firstOrNull { it.baseKey != lockedBase } ?: t.slots[2]
                 shortlisted.add(t to added)
             }
@@ -1459,9 +1459,10 @@ object MicroMetaCompleterEngine {
             rawTrios.sortByDescending { it.first.stage1Score }
             val seenAdded = HashSet<String>()
             for (item in rawTrios) {
-                if (seenAdded.add(item.second.baseKey)) {
+                val formKey = "${item.second.baseKey}|${if (item.second.isShadow) "S" else "N"}"
+                if (seenAdded.add(formKey)) {
                     shortlisted.add(item)
-                    if (shortlisted.size >= 18) break
+                    if (shortlisted.size >= 24) break
                 }
             }
         }
@@ -1498,8 +1499,23 @@ object MicroMetaCompleterEngine {
             )
         }.sortedWith(compareByDescending<CoreCompleterOption> { it.coreBr }.thenByDescending { it.simEv })
 
-        val bestOwnedSimEv = evaluated.firstOrNull { it.isOwned }?.simEv
-        val finalOptions = evaluated.take(10).map { opt ->
+        val collapsedEvaluated = ArrayList<CoreCompleterOption>(evaluated.size)
+        val seenCollapseKeys = HashSet<String>()
+        for (opt in evaluated) {
+            val collapseKey = if (locked.size >= 2) {
+                FormResolver.extractBaseSpecies(OverlayService.stripMegaOrPrimalToBaseNameStatic(opt.addedMember.name)).lowercase()
+            } else {
+                opt.orderedMembers.map {
+                    FormResolver.extractBaseSpecies(OverlayService.stripMegaOrPrimalToBaseNameStatic(it.name)).lowercase()
+                }.sorted().joinToString(",")
+            }
+            if (seenCollapseKeys.add(collapseKey)) {
+                collapsedEvaluated.add(opt)
+            }
+        }
+
+        val bestOwnedSimEv = collapsedEvaluated.firstOrNull { it.isOwned }?.simEv
+        val finalOptions = collapsedEvaluated.take(10).map { opt ->
             opt.copy(deltaVsBestOwnedEv = bestOwnedSimEv?.let { opt.simEv - it })
         }
 

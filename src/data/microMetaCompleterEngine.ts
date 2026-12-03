@@ -1501,7 +1501,7 @@ export function completeCoreTop10(params: {
           );
           if (!nonLockedOwned) continue;
         }
-        const key = [...t.slots.map((s) => s.dex)].sort((a, b) => a - b).join(",");
+        const key = [...t.slots.map((s) => `${s.dex}:${s.isShadow ? 1 : 0}`)].sort().join(",");
         if (!seenKeys.has(key)) {
           seenKeys.add(key);
           combined.push(t);
@@ -1510,7 +1510,7 @@ export function completeCoreTop10(params: {
     }
     combined.sort((a, b) => b.stage1Score - a.stage1Score);
     const lBase = extractBaseSpeciesKey(locked[0].name);
-    for (const t of combined.slice(0, 18)) {
+    for (const t of combined.slice(0, 24)) {
       const added = t.slots.find((s) => s.baseKey !== lBase) || t.slots[2];
       shortlistedTrios.push({ trio: t, addedNode: added });
     }
@@ -1681,10 +1681,11 @@ export function completeCoreTop10(params: {
     rawTrios.sort((a, b) => b.trio.stage1Score - a.trio.stage1Score);
     const seenBaseAdded = new Set<string>();
     for (const item of rawTrios) {
-      if (seenBaseAdded.has(item.addedNode.baseKey)) continue;
-      seenBaseAdded.add(item.addedNode.baseKey);
+      const formKey = `${item.addedNode.baseKey}|${item.addedNode.isShadow ? "S" : "N"}`;
+      if (seenBaseAdded.has(formKey)) continue;
+      seenBaseAdded.add(formKey);
       shortlistedTrios.push(item);
-      if (shortlistedTrios.length >= 18) break;
+      if (shortlistedTrios.length >= 24) break;
     }
   }
 
@@ -1720,10 +1721,21 @@ export function completeCoreTop10(params: {
   });
 
   evaluated.sort((a, b) => b.coreBr - a.coreBr || b.simEv - a.simEv);
-  const bestOwnedOpt = evaluated.find((e) => e.isOwned);
+  const collapsedEvaluated: CoreCompleterOption[] = [];
+  const seenCollapseKeys = new Set<string>();
+  for (const e of evaluated) {
+    const ck =
+      locked.length >= 2
+        ? extractBaseSpeciesKey(e.addedMember.name)
+        : [...e.orderedMembers.map((m) => extractBaseSpeciesKey(m.name))].sort().join(",");
+    if (seenCollapseKeys.has(ck)) continue;
+    seenCollapseKeys.add(ck);
+    collapsedEvaluated.push(e);
+  }
+  const bestOwnedOpt = collapsedEvaluated.find((e) => e.isOwned);
   const bestOwnedSimEv = bestOwnedOpt ? bestOwnedOpt.simEv : null;
   if (bestOwnedSimEv !== null) {
-    for (const opt of evaluated) {
+    for (const opt of collapsedEvaluated) {
       opt.deltaVsBestOwnedEv = opt.simEv - bestOwnedSimEv;
     }
   }
@@ -1737,6 +1749,6 @@ export function completeCoreTop10(params: {
     baselineSimEv,
     bestOwnedSimEv,
     elapsedMs,
-    options: evaluated.slice(0, 10)
+    options: collapsedEvaluated.slice(0, 10)
   };
 }

@@ -74,9 +74,14 @@ import {
   type MetaTargetWeight,
   type TargetMetaLensMode,
   type RadarWindowHours,
-  type NemesisWindowDays
+  type NemesisWindowDays,
+  type TeamShadowWhatIfReport,
+  runTeamShadowWhatIfAnalysis,
+  withToggledShadowMask,
+  isShadowPokemonName
 } from './data/gblData';
 import { MasterLeagueBestBuddyBar } from './components/MasterLeagueBestBuddyBar';
+import { ShadowWhatIfBar } from './components/ShadowWhatIfBar';
 import {
   Show6RosterOf6Preset,
   Show6Pick3MatchupResult,
@@ -1516,6 +1521,8 @@ export default function App() {
   }, [isGeneratingAntiMeta]);
   const [bestBuddyReportsByPreset, setBestBuddyReportsByPreset] = useState<Record<string, MasterLeagueBestBuddyReport>>({});
   const [analyzingBbPresetId, setAnalyzingBbPresetId] = useState<string | null>(null);
+  const [shadowWhatIfReportsById, setShadowWhatIfReportsById] = useState<Record<string, TeamShadowWhatIfReport>>({});
+  const [analyzingShadowId, setAnalyzingShadowId] = useState<string | null>(null);
 
   const sliceTempoTeamsForTier = (list: AntiMetaTeamOption[], tier: string): AntiMetaTeamOption[] => {
     if (tier === 'pro' || tier === 'vip') return list.slice(0, 5);
@@ -9543,6 +9550,40 @@ export default function App() {
                               </div>
                             </div>
                           </div>
+
+                          <ShadowWhatIfBar
+                            members={opt.pokemon}
+                            league={opt.league}
+                            mode="builder"
+                            report={shadowWhatIfReportsById[opt.id] || null}
+                            analyzing={analyzingShadowId === opt.id}
+                            onRunCheck={() => {
+                              setAnalyzingShadowId(opt.id);
+                              setTimeout(() => {
+                                try {
+                                  const rep = runTeamShadowWhatIfAnalysis(opt.pokemon, opt.league, {
+                                    battleLogs,
+                                    userElo: currentUserElo ?? 2200,
+                                    archetype: opt.archetype,
+                                    builtRoster: builtPokemonRoster
+                                  });
+                                  setShadowWhatIfReportsById((prev) => ({ ...prev, [opt.id]: rep }));
+                                } finally {
+                                  setAnalyzingShadowId(null);
+                                }
+                              }, 15);
+                            }}
+                            onUseBuilderMix={(mems) =>
+                              handleSelectAntiMetaTeamOption({
+                                ...opt,
+                                pokemon: [
+                                  mems[0] || opt.pokemon[0],
+                                  mems[1] || opt.pokemon[1],
+                                  mems[2] || opt.pokemon[2]
+                                ]
+                              })
+                            }
+                          />
                         </div>
                       );
                     };
@@ -10802,6 +10843,102 @@ export default function App() {
                                       setAnalyzingBbPresetId(null);
                                     }
                                   }, 15);
+                                }}
+                              />
+
+                              <ShadowWhatIfBar
+                                members={preset.pokemon}
+                                league={preset.league}
+                                mode="saved"
+                                report={shadowWhatIfReportsById[preset.id] || null}
+                                analyzing={analyzingShadowId === preset.id}
+                                onRunCheck={() => {
+                                  setAnalyzingShadowId(preset.id);
+                                  setTimeout(() => {
+                                    try {
+                                      const rep = runTeamShadowWhatIfAnalysis(preset.pokemon, preset.league, {
+                                        battleLogs,
+                                        userElo: currentUserElo ?? 2200,
+                                        archetype: preset.archetype,
+                                        builtRoster: builtPokemonRoster
+                                      });
+                                      setShadowWhatIfReportsById((prev) => ({ ...prev, [preset.id]: rep }));
+                                    } finally {
+                                      setAnalyzingShadowId(null);
+                                    }
+                                  }, 15);
+                                }}
+                                onQuickToggleSlot={(slotIdx) => {
+                                  const mask = preset.pokemon.slice(0, 3).reduce((acc, m, idx) => {
+                                    const cur = isShadowPokemonName(m.name);
+                                    const nextSh = idx === slotIdx ? !cur : cur;
+                                    return nextSh ? acc | (1 << idx) : acc;
+                                  }, 0);
+                                  const toggledPreset = withToggledShadowMask(
+                                    preset,
+                                    mask,
+                                    preset.league,
+                                    builtPokemonRoster
+                                  );
+                                  const reevaluated = evaluateTeamPresetMetrics(
+                                    {
+                                      ...toggledPreset,
+                                      id: preset.id,
+                                      updatedAt: Date.now()
+                                    },
+                                    battleLogs,
+                                    activeSeasonBounds.startMs,
+                                    activeSeasonBounds.endMs,
+                                    false
+                                  );
+                                  setGblPresets((prev) => prev.map((p) => (p.id === preset.id ? reevaluated : p)));
+                                  setShow6Presets3((prev) => prev.map((p) => (p.id === preset.id ? reevaluated : p)));
+                                  setShadowWhatIfReportsById((prev) => {
+                                    const next = { ...prev };
+                                    delete next[preset.id];
+                                    return next;
+                                  });
+                                  scheduleDebouncedD1Sync(900);
+                                }}
+                                onApplyMembers={(members) => {
+                                  const updated = evaluateTeamPresetMetrics(
+                                    {
+                                      ...preset,
+                                      pokemon: members.map((m, idx) => ({
+                                        ...m,
+                                        id: preset.pokemon[idx]?.id || m.id || `p${idx + 1}`
+                                      })),
+                                      updatedAt: Date.now()
+                                    },
+                                    battleLogs,
+                                    activeSeasonBounds.startMs,
+                                    activeSeasonBounds.endMs,
+                                    false
+                                  );
+                                  setGblPresets((prev) => prev.map((p) => (p.id === preset.id ? updated : p)));
+                                  setShow6Presets3((prev) => prev.map((p) => (p.id === preset.id ? updated : p)));
+                                  scheduleDebouncedD1Sync(900);
+                                }}
+                                onSaveAsCopy={(members, suffixLabel) => {
+                                  const copyNow = Date.now();
+                                  const copyId = `preset-shadow-${copyNow}`;
+                                  const copied = evaluateTeamPresetMetrics(
+                                    {
+                                      ...preset,
+                                      id: copyId,
+                                      name: `${preset.name} (${suffixLabel})`,
+                                      pokemon: members.map((m, idx) => ({ ...m, id: `p${idx + 1}` })),
+                                      combatMode: preset.combatMode || appCombatMode,
+                                      updatedAt: copyNow
+                                    },
+                                    battleLogs,
+                                    activeSeasonBounds.startMs,
+                                    activeSeasonBounds.endMs,
+                                    false
+                                  );
+                                  setPresets((prev) => [copied, ...prev]);
+                                  setSelectedPresetId(copyId);
+                                  scheduleDebouncedD1Sync(900);
                                 }}
                               />
                             </div>
@@ -16967,7 +17104,7 @@ export default function App() {
           color: activeTheme.textSecondaryHex
         }}
       >
-        SilphScope PvP v10.41 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
+        SilphScope PvP v10.50 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
       </footer>
         </>
       )}

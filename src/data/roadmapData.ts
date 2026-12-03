@@ -23,9 +23,23 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v10.50',
+    codename: 'Shadow Debiasing, Optimal Synergy & 100% Free Shadow What-If Analyzer',
+    badge: 'CURRENT',
+    date: 'Dec 2026',
+    summary: 'Eliminates Shadow suppression across heuristic evaluators, Stage 1/2 Team Builder synthesis, and Core Completer while launching a 100% Free Shadow vs. Non-Shadow What-If Substitution Analyzer across all leagues on Web and Android.',
+    icon: '🌑',
+    accentColor: '#A855F7',
+    highlights: [
+      'Shadow Heuristic Debiasing & Legality (combatSimulator.ts, pokemonDb.ts, PokemonDatabase.kt, TeamAndMetaEngine.kt): Removes hardcoded shadowBulkDelta penalties, widens Shadow fast-move scaling to [0.55, 1.85] with symmetric DPT-gated pressure, enriches offline GL/UL rankings and seeds, fixes move display casing, and auto-swaps illegal Return when switching Purified -> Shadow.',
+      'Stage 1/2 Shadow Synergy & Core Completer (tempoSynthesisEngine.ts, TempoSynthesisEngine.kt, tempoTurnSimEngine.ts, TempoTurnSimEngine.kt, microMetaCompleterEngine.ts, MicroMetaCompleterEngine.kt): Adds Top-25 dual-form seeding, Stage 2 Shadow Sibling pass, 75/25 lead action blend, selection-only bulkStabilityAdj (zero arbitrary Shadow-count cap), and Core Completer Stage 2 Shadow competition.',
+      '100% Free Shadow What-If Analyzer (ShadowWhatIfBar.tsx, App.tsx, TeamEditorSlotCard.tsx, MainActivity.kt, item_editor_pokemon_slot.xml): Evaluates up to 2^3 = 8 mixes on Saved Teams & Anti-Meta cards with Δ Sim EV, Δ Core BR, Shield Synergy, Fast BP/Bulkpoints, Top-20 flips, Return legality & Owned Built Roster matching, plus 1-tap Team Editor Shadow toggles.',
+      'Golden Parity & Unit Tests (tempo_golden_vectors.json, run-tempo-parity-tests.mjs, TempoGoldenParityTest.kt): Adds synchronized TS & Kotlin shadowParityVectors covering normalization, Return legality, heuristic debiasing, and What-If determinism.'
+    ]
+  },
+  {
     version: 'v10.41',
     codename: 'Dynamic Morpeko Aura Wheel Type Tracking',
-    badge: 'CURRENT',
     date: 'Dec 2026',
     summary: 'Tracks Morpeko’s Hunger Switch dynamically across Android live HUD, Shield Decision Card, 1v1/IV Lab evaluators, 3v3/mid-battle turn simulators, and Cloudflare DVR replay — flipping Aura Wheel between Full Belly Electric (⚡) and Hangry Dark (🌙) on every charged attack and resetting to Full Belly Mode on switch-out or faint.',
     icon: '⚡',

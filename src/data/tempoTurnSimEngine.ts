@@ -11,6 +11,7 @@
  */
 
 import {
+  BuiltPokemonEntry,
   ChargedMove,
   FAST_MOVE_STATS,
   LeadPlaybookAction,
@@ -22,21 +23,28 @@ import {
   TempoSlotKind,
   computeEffectiveStatsForLeague,
   findPokemonByName,
+  resolveLeagueTempoConfig,
   resolveMoveBuffEffect,
   getRecommendedMovesForPokemon,
+  getShadowEligibilityForMember,
   getTypeMultiplier,
   isAuraWheelMove,
   isMorpekoSpecies,
+  isShadowPokemonName,
   resolveChargedMove,
   resolveEffectiveChargedMovePower,
   resolveMegaPlusMove,
-  resolveMegaScaledMember
+  resolveMegaScaledMember,
+  stripShadowPrefix,
+  toShadowVariantName
 } from "./pokemonDb";
 import {
   EmpiricalCoreDistribution,
   MetaTargetWeight,
   Stage1CandidateNode,
   Stage1ShortlistTrio,
+  buildShadowToggledMember,
+  buildStage1NodeForMember,
   isValidAbbStructure,
   isValidAbcStructure,
   isValidDuoStructure,
@@ -164,6 +172,73 @@ export interface MasterLeagueBestBuddyReport {
   recommendedSlotIndex: number;
   recommendedDeltaEv: number;
   slots: BestBuddySlotReport[];
+}
+
+export interface TeamBulkSynergyProfile {
+  shadowCount: number;
+  bulkAnchorCount: number;
+  glassSlotCount: number;
+  avgBulkRatio: number;
+  shieldPressureLabel: "Balanced Shields" | "Moderate Shield Demand" | "High Shield Demand (Glass-Heavy)";
+  synergyHeadline: string;
+}
+
+export interface ShadowMatchupFlip {
+  opponent: string;
+  baseRating: number;
+  altRating: number;
+  delta: number;
+  roleIndex: number;
+  kind: "GAIN" | "DROP";
+}
+
+export interface ShadowSlotDiagnostic {
+  slotIndex: number;
+  baseName: string;
+  altName: string;
+  currentlyShadow: boolean;
+  canToggle: boolean;
+  ineligibleReason?: string;
+  moveAdjustedNote?: string;
+  usedBuiltSpecimen: boolean;
+  builtPokemonId?: string;
+  soloDeltaEv: number;
+  fastBreakpoints: string[];
+  fastBulkpoints: string[];
+}
+
+export interface ShadowComboEvaluation {
+  mask: number;
+  label: string;
+  members: TeamMember[];
+  simEv: number;
+  deltaEv: number;
+  simWinPct: number;
+  deltaWinPct: number;
+  coreBr: number;
+  deltaCoreBr: number;
+  bulkProfile: TeamBulkSynergyProfile;
+  moveAdjustedNotes: string[];
+  ownedBuiltSlots: number[];
+}
+
+export interface TeamShadowWhatIfReport {
+  league: string;
+  baselineMask: number;
+  recommendedMask: number;
+  baselineEv: number;
+  recommendedEv: number;
+  recommendedDeltaEv: number;
+  baselineCoreBr: number;
+  recommendedCoreBr: number;
+  baselineWinPct: number;
+  recommendedWinPct: number;
+  currentCombo: ShadowComboEvaluation;
+  recommendedCombo: ShadowComboEvaluation;
+  combos: ShadowComboEvaluation[];
+  slotDiagnostics: ShadowSlotDiagnostic[];
+  keyGains: ShadowMatchupFlip[];
+  keyDrops: ShadowMatchupFlip[];
 }
 
 export interface Lead1v1And2v2SimResult {
@@ -1509,7 +1584,7 @@ export function evaluateTrioDeepFogOfWar(
 
     const simLead1v1 = Math.round(scoreHeadToHeadZeroGc(myTeam[0], pM1, myTeam[0].maxHp, pM1.maxHp));
     const matrixLead1v1 = trio.slots[0].ratingsByTarget.get(m1Target.name)?.r11 ?? simLead1v1;
-    const lead1v1 = Math.min(matrixLead1v1, simLead1v1);
+    const lead1v1 = Math.round(0.75 * simLead1v1 + 0.25 * matrixLead1v1);
     const stayLockBr =
       trio.archetype === "ABB"
         ? priors.abbLeadStayMinBr ?? 560
@@ -1706,11 +1781,12 @@ export function* selectCuratedSlotsAcrossArchetypesGen(
   const isMonotypeCup = Boolean(opts?.isMonotypeCup);
 
   const nodeById = new Map<string, Stage1CandidateNode>();
-  const stdNodeByBaseKey = new Map<string, Stage1CandidateNode>();
+  const stdNodeByNameLower = new Map<string, Stage1CandidateNode>();
   for (const n of opts?.poolNodes || []) {
     nodeById.set(n.id, n);
-    if (!n.isAltMoveset && !n.isLegacyUpgradeTarget && !stdNodeByBaseKey.has(n.baseKey)) {
-      stdNodeByBaseKey.set(n.baseKey, n);
+    const nKey = n.member.name.trim().toLowerCase();
+    if (!n.isAltMoveset && !n.isLegacyUpgradeTarget && !stdNodeByNameLower.has(nKey)) {
+      stdNodeByNameLower.set(nKey, n);
     }
   }
   for (const archKey of Object.keys(shortlistsByArchAndSlot) as TeamArchetype[]) {
@@ -1720,8 +1796,9 @@ export function* selectCuratedSlotsAcrossArchetypesGen(
       for (const t of slotMap[sk] || []) {
         for (const n of t.slots) {
           if (!nodeById.has(n.id)) nodeById.set(n.id, n);
-          if (!n.isAltMoveset && !n.isLegacyUpgradeTarget && !stdNodeByBaseKey.has(n.baseKey)) {
-            stdNodeByBaseKey.set(n.baseKey, n);
+          const nKey = n.member.name.trim().toLowerCase();
+          if (!n.isAltMoveset && !n.isLegacyUpgradeTarget && !stdNodeByNameLower.has(nKey)) {
+            stdNodeByNameLower.set(nKey, n);
           }
         }
       }
@@ -1744,7 +1821,7 @@ export function* selectCuratedSlotsAcrossArchetypesGen(
     ];
   };
   const toStdNode = (s: Stage1CandidateNode): Stage1CandidateNode => {
-    const match = stdNodeByBaseKey.get(s.baseKey);
+    const match = stdNodeByNameLower.get(s.member.name.trim().toLowerCase());
     if (match && match.dex === s.dex && match.member.cp === s.member.cp) {
       return match;
     }
@@ -1825,7 +1902,10 @@ export function* selectCuratedSlotsAcrossArchetypesGen(
     ];
     const uniqueCands: Stage1ShortlistTrio[] = [];
     for (const trio of allCands) {
-      const k = trio.slots.map((s) => `${s.dex}:${s.member.fastMove}:${s.member.chargedMove1}:${s.member.chargedMove2}`).sort().join("|");
+      const k = trio.slots
+        .map((s) => `${s.dex}:${isShadowPokemonName(s.name) ? "S" : "N"}:${s.member.fastMove}:${s.member.chargedMove1}:${s.member.chargedMove2}`)
+        .sort()
+        .join("|");
       if (seenInputKeys.has(k)) continue;
       seenInputKeys.add(k);
       uniqueCands.push(trio);
@@ -1917,6 +1997,57 @@ export function* selectCuratedSlotsAcrossArchetypesGen(
             }
           }
         }
+      }
+    }
+
+    // Stage 2 Shadow Sibling Optimization Pass (evaluates Shadow <-> Non-Shadow on Top-14 trios per slot)
+    const siblingByFormKey = new Map<string, Stage1CandidateNode>();
+    for (const n of nodeById.values()) {
+      const fk = `${n.dex}|${n.isShadow ? 1 : 0}`;
+      const prev = siblingByFormKey.get(fk);
+      if (!prev || ((prev.isAltMoveset || prev.isLegacyUpgradeTarget) && !n.isAltMoveset && !n.isLegacyUpgradeTarget)) {
+        siblingByFormKey.set(fk, n);
+      }
+    }
+    const shadowSeedSnapshot = [...evaluatedPool].sort((a, b) => b.sFinal - a.sFinal).slice(0, 14);
+    for (let shIdx = 0; shIdx < shadowSeedSnapshot.length; shIdx++) {
+      const curRes = shadowSeedSnapshot[shIdx];
+      const sl = curRes.trio.slots;
+      for (let sIdx = 0; sIdx < 3; sIdx++) {
+        const s = sl[sIdx];
+        if (isFeatSlot(s)) continue;
+        if (!getShadowEligibilityForMember(s.member).eligible) continue;
+        const targetShadow = !isShadowPokemonName(s.name);
+        const formKey = `${s.dex}|${targetShadow ? 1 : 0}`;
+        let sibNode = siblingByFormKey.get(formKey);
+        if (!sibNode) {
+          const toggledMember = buildShadowToggledMember(s.member, targetShadow, curRes.trio.league).member;
+          const built = buildStage1NodeForMember(toggledMember, curRes.trio.league, effTargets, coreDist, false);
+          if (built) {
+            sibNode = built;
+            siblingByFormKey.set(formKey, built);
+          }
+        }
+        if (!sibNode) continue;
+        if (sl.some((other, idx) => idx !== sIdx && other.dex === sibNode!.dex)) continue;
+        const sibSlots: [Stage1CandidateNode, Stage1CandidateNode, Stage1CandidateNode] = [
+          sIdx === 0 ? sibNode : sl[0],
+          sIdx === 1 ? sibNode : sl[1],
+          sIdx === 2 ? sibNode : sl[2]
+        ];
+        const sibValid =
+          arch === "ABB"
+            ? isValidAbbStructure(sibSlots[0], sibSlots[1], sibSlots[2], effTargets)
+            : arch === "DUO"
+            ? isValidDuoStructure(sibSlots[0], sibSlots[1], sibSlots[2], effTargets, isMonotypeCup)
+            : isValidAbcStructure(sibSlots[0], sibSlots[1], sibSlots[2]);
+        if (!sibValid) continue;
+        const sibTrio = rebuildTrioWithSlots(curRes.trio, sibSlots, "shad");
+        const rk = resSlotKey(sibTrio);
+        if (seenPoolKeys.has(rk)) continue;
+        const sibRes = evalCached(sibTrio);
+        seenPoolKeys.add(rk);
+        evaluatedPool.push(sibRes);
       }
     }
 
@@ -2061,7 +2192,19 @@ export function* selectCuratedSlotsAcrossArchetypesGen(
       return compPace === topTempoVal ? "⚡ Pace" : compBeat === topTempoVal ? "⚔️ Beatdown" : "🛡️ Bulk";
     };
 
-    const byBestDesc = (a: CuratedStage2Result, b: CuratedStage2Result) => b.sFinal - a.sFinal || b.simWinPct - a.simWinPct;
+    const bulkStabilityAdj = (c: CuratedStage2Result, slot: TempoSlotKind): number => {
+      if (slot !== "BEST_OVERALL" && slot !== "PACE") return 0;
+      const prof = computeTeamBulkSynergyProfile(c.trio.slots, c.trio.league);
+      if (prof.bulkAnchorCount > 0 || prof.glassSlotCount < 2) return 0;
+      if (slot === "BEST_OVERALL") {
+        return prof.glassSlotCount >= 3 ? -14 : -10;
+      }
+      return -5;
+    };
+
+    const byBestDesc = (a: CuratedStage2Result, b: CuratedStage2Result) =>
+      (b.sFinal + bulkStabilityAdj(b, "BEST_OVERALL")) - (a.sFinal + bulkStabilityAdj(a, "BEST_OVERALL")) ||
+      b.simWinPct - a.simWinPct;
     const bestCands =
       evaluatedPool.filter((c) => c.simWinPct >= minViableWinPct && withinExposureCaps(c, "BEST_OVERALL", true) && passesPairAndStyleOverlap(c, true, true)).sort(byBestDesc)[0] ||
       evaluatedPool.filter((c) => c.simWinPct >= minViableWinPct && withinExposureCaps(c, "BEST_OVERALL", false) && passesPairAndStyleOverlap(c, true, false)).sort(byBestDesc)[0] ||
@@ -2080,7 +2223,7 @@ export function* selectCuratedSlotsAcrossArchetypesGen(
       scoreFn: (e: CuratedStage2Result) => number,
       floorEv: number
     ): CuratedStage2Result | null => {
-      const rankScore = (e: CuratedStage2Result): number => scoreFn(e) - overlapPenaltyFn(e);
+      const rankScore = (e: CuratedStage2Result): number => scoreFn(e) - overlapPenaltyFn(e) + bulkStabilityAdj(e, slot);
       const search = (
         requireViable: boolean,
         strictCaps: boolean,
@@ -2369,6 +2512,394 @@ export function analyzeMasterLeagueBestBuddy(
     recommendedSlotIndex: bestSlotIndex,
     recommendedDeltaEv: Number(bestDelta.toFixed(2)),
     slots: slotReports
+  };
+}
+
+/**
+ * Computes PvP shield-demand & bulk-anchor balance across a 3-Pokémon trio.
+ * Zero Shadow-count penalty: evaluates physical effective Def*HP ratio vs league median.
+ */
+export function computeTeamBulkSynergyProfile(
+  slots: Array<{ name: string; bulkRatio?: number; cp?: number; ivs?: string; isBestBuddy?: boolean }>,
+  league: string = "GREAT LEAGUE"
+): TeamBulkSynergyProfile {
+  const tempoCfg = resolveLeagueTempoConfig(league);
+  const fallbackBulkMedian =
+    tempoCfg.cpCap >= 10000 ? 46000 : tempoCfg.cpCap === 2500 ? 32500 : tempoCfg.cpCap <= 500 ? 6500 : 18500;
+  let shadowCount = 0;
+  let bulkAnchorCount = 0;
+  let glassSlotCount = 0;
+  let ratioSum = 0;
+  let count = 0;
+
+  for (const sl of slots.slice(0, 3)) {
+    const isSh = isShadowPokemonName(sl.name);
+    if (isSh) shadowCount++;
+    let br = typeof sl.bulkRatio === "number" && Number.isFinite(sl.bulkRatio) && sl.bulkRatio > 0 ? sl.bulkRatio : 0;
+    if (br <= 0) {
+      const stats = findPokemonByName(stripShadowPrefix(sl.name)) || findPokemonByName(sl.name);
+      if (stats) {
+        const eff = computeEffectiveStatsForLeague(
+          stats,
+          tempoCfg.league,
+          sl.cp && sl.cp > 0 ? sl.cp : undefined,
+          sl.ivs,
+          isSh,
+          sl.isBestBuddy
+        );
+        const effBulkProd = eff.baseStats.def * (isSh ? 0.8333333 : 1.0) * eff.baseStats.hp;
+        br = effBulkProd / Math.max(1, fallbackBulkMedian);
+      } else {
+        br = isSh ? 0.82 : 1.0;
+      }
+    }
+    if (br >= 1.0) bulkAnchorCount++;
+    if (br < 0.72) glassSlotCount++;
+    ratioSum += br;
+    count++;
+  }
+
+  const avgBulkRatio = Number((count > 0 ? ratioSum / count : 1.0).toFixed(2));
+  let shieldPressureLabel: TeamBulkSynergyProfile["shieldPressureLabel"] = "Balanced Shields";
+  let synergyHeadline = "";
+  if (glassSlotCount >= 2 && bulkAnchorCount === 0) {
+    shieldPressureLabel = "High Shield Demand (Glass-Heavy)";
+    synergyHeadline = `Glass-heavy (${glassSlotCount} fragile slots, 0 Bulk Anchors) · Aggressive shield/swap tempo needed`;
+  } else if (glassSlotCount >= 2 || (shadowCount >= 2 && bulkAnchorCount === 0)) {
+    shieldPressureLabel = "Moderate Shield Demand";
+    synergyHeadline =
+      bulkAnchorCount > 0
+        ? `${bulkAnchorCount} Bulk Anchor${bulkAnchorCount > 1 ? "s" : ""} · Manage shields carefully for glass threats`
+        : `${shadowCount} Shadow / fast-pressure trio (0 Bulk Anchors) · Play ahead on energy`;
+  } else {
+    synergyHeadline =
+      shadowCount > 0
+        ? `${bulkAnchorCount} Bulk Anchor${bulkAnchorCount > 1 ? "s" : ""} · Shields free to invest on Shadow pressure`
+        : `${bulkAnchorCount} Bulk Anchor${bulkAnchorCount > 1 ? "s" : ""} · Solid tankiness & shield flexibility`;
+  }
+
+  return {
+    shadowCount,
+    bulkAnchorCount,
+    glassSlotCount,
+    avgBulkRatio,
+    shieldPressureLabel,
+    synergyHeadline
+  };
+}
+
+/**
+ * 100% Free "What If Shadow / Non-Shadow" Substitutions Analyzer (all leagues & cups).
+ * Evaluates up to 2^3 = 8 combinations on Stage 2 Fog-of-War 3v3 Turn Sim, detects Shadow legality swaps
+ * (`Return`), Owned Built Roster specimens, Fast Breakpoints/Bulkpoints, Shield Synergy, and Top-20 matchup flips.
+ */
+export function analyzeTeamShadowSubstitutions(
+  teamMembers: TeamMember[],
+  league: string,
+  coreDist: EmpiricalCoreDistribution,
+  opts?: {
+    archetype?: TeamArchetype;
+    priors?: CoachOpponentPriors;
+    builtRoster?: BuiltPokemonEntry[];
+    computeStaticCoreBr?: (members: TeamMember[]) => number;
+  }
+): TeamShadowWhatIfReport {
+  const tempoCfg = resolveLeagueTempoConfig(league);
+  const normLeague = tempoCfg.league;
+  const priors = opts?.priors || DEFAULT_COACH_OPPONENT_PRIORS;
+  const rawMembers = teamMembers.filter(Boolean).slice(0, 3);
+  while (rawMembers.length < 3 && rawMembers.length > 0) {
+    rawMembers.push({ ...rawMembers[0] });
+  }
+  const members: [TeamMember, TeamMember, TeamMember] = [
+    rawMembers[0] || { id: "s0", name: "Clodsire", cp: 1500, fastMove: "Poison Sting", chargedMove1: "Earthquake", chargedMove2: "Stone Edge", ivs: "0/14/13" },
+    rawMembers[1] || { id: "s1", name: "Feraligatr", cp: 1500, fastMove: "Shadow Claw", chargedMove1: "Hydro Cannon", chargedMove2: "Ice Beam", ivs: "0/11/13" },
+    rawMembers[2] || { id: "s2", name: "Mandibuzz", cp: 1500, fastMove: "Snarl", chargedMove1: "Dark Pulse", chargedMove2: "Aerial Ace", ivs: "0/13/15" }
+  ];
+
+  const eligibilities = members.map((m) => getShadowEligibilityForMember(m));
+  let baselineMask = 0;
+  for (let i = 0; i < 3; i++) {
+    if (isShadowPokemonName(members[i].name)) baselineMask |= 1 << i;
+  }
+
+  const reachableMasks: number[] = [];
+  for (let mask = 0; mask < 8; mask++) {
+    let valid = true;
+    for (let i = 0; i < 3; i++) {
+      const bitOn = ((mask >> i) & 1) === 1;
+      const baseOn = ((baselineMask >> i) & 1) === 1;
+      if (bitOn !== baseOn && !eligibilities[i].eligible) {
+        valid = false;
+        break;
+      }
+    }
+    if (valid) reachableMasks.push(mask);
+  }
+  if (!reachableMasks.includes(baselineMask)) reachableMasks.unshift(baselineMask);
+
+  const effTargets = coreDist.metaTargets.slice(0, 30);
+  const oppPacked = coreDist.metaTargets.slice(0, 20).map((tgt) => {
+    const rec = getRecommendedMovesForPokemon(tgt.name, normLeague);
+    return packCombatantForLeague(
+      resolveMegaScaledMember(
+        {
+          id: `shad-opp-${tgt.name}`,
+          name: rec?.name || tgt.name,
+          cp: rec?.cp || tempoCfg.cpCap,
+          fastMove: rec?.fastMove || "Tackle",
+          chargedMove1: rec?.chargedMove1 || "Body Slam",
+          chargedMove2: rec?.chargedMove2 || "Crunch",
+          ivs: rec?.defaultIvs || "0/15/15"
+        },
+        normLeague,
+        { isBestBuddy: false }
+      ),
+      normLeague
+    );
+  });
+
+  const evalMask = (mask: number): {
+    combo: ShadowComboEvaluation;
+    packed: [PackedCombatant, PackedCombatant, PackedCombatant];
+    slotNotes: Array<string | undefined>;
+    builtIds: Array<string | undefined>;
+  } => {
+    const toggledResults = members.map((m, idx) => {
+      const wantShadow = ((mask >> idx) & 1) === 1;
+      if (!eligibilities[idx].eligible) return { member: m };
+      return buildShadowToggledMember(m, wantShadow, normLeague, opts?.builtRoster);
+    });
+    const nextMembers: [TeamMember, TeamMember, TeamMember] = [
+      toggledResults[0].member,
+      toggledResults[1].member,
+      toggledResults[2].member
+    ];
+    const packed: [PackedCombatant, PackedCombatant, PackedCombatant] = [
+      packCombatantForLeague(nextMembers[0], normLeague),
+      packCombatantForLeague(nextMembers[1], normLeague),
+      packCombatantForLeague(nextMembers[2], normLeague)
+    ];
+
+    const nodes = nextMembers.map((m) => buildStage1NodeForMember(m, normLeague, effTargets, coreDist, false));
+    const staticCoreBr = opts?.computeStaticCoreBr ? opts.computeStaticCoreBr(nextMembers) : undefined;
+    let simEv = 500;
+    let coreBr = staticCoreBr ?? 500;
+    let simWinPct = 50.0;
+
+    if (nodes[0] && nodes[1] && nodes[2]) {
+      const arch: TeamArchetype = opts?.archetype || "ABC";
+      const trio: Stage1ShortlistTrio = {
+        id: `shad-whatif-${mask}`,
+        archetype: arch,
+        tempoSlot: "BEST_OVERALL",
+        league: normLeague,
+        slots: [nodes[0], nodes[1], nodes[2]],
+        stage1Score: 500,
+        zBeat: (nodes[0].zBeat + nodes[1].zBeat + nodes[2].zBeat) / 3,
+        zPace: (nodes[0].zPace + nodes[1].zPace + nodes[2].zPace) / 3,
+        zBulk: (nodes[0].zBulk + nodes[1].zBulk + nodes[2].zBulk) / 3,
+        leadEv: nodes[0].metaEv1v1,
+        swapEv: nodes[1].metaEv1v1,
+        closerEv: nodes[2].metaEv1v1
+      };
+      const res = evaluateTrioDeepFogOfWar(trio, coreDist, priors, false, staticCoreBr);
+      simEv = Number(res.evDeep.toFixed(1));
+      coreBr = res.sFinal;
+      simWinPct = Number(res.simWinPct.toFixed(1));
+    } else if (oppPacked.length > 0) {
+      let evSum = 0;
+      let wins = 0;
+      let wSum = 0;
+      const leads = Math.min(8, oppPacked.length);
+      for (let i = 0; i < leads; i++) {
+        const opp = oppPacked[i];
+        const w = Math.max(0.01, coreDist.metaTargets[i]?.weight || 0.1);
+        const sim = rollout3v3ZeroGc(packed, [opp, opp, opp], "STAY", 1, priors);
+        evSum += sim.rating * w;
+        if (sim.rating > 500) wins += w;
+        else if (sim.rating === 500) wins += 0.5 * w;
+        wSum += w;
+      }
+      simEv = Number((wSum > 0 ? evSum / wSum : 500).toFixed(1));
+      coreBr = Math.round(staticCoreBr ?? simEv);
+      simWinPct = Number((wSum > 0 ? (wins / wSum) * 100 : 50).toFixed(1));
+    }
+
+    const bulkProfile = computeTeamBulkSynergyProfile(
+      nextMembers.map((m, idx) => ({
+        name: m.name,
+        bulkRatio: nodes[idx]?.bulkRatio,
+        cp: m.cp,
+        ivs: m.ivs,
+        isBestBuddy: m.isBestBuddy
+      })),
+      normLeague
+    );
+
+    const moveAdjustedNotes: string[] = [];
+    const ownedBuiltSlots: number[] = [];
+    const slotNotes: Array<string | undefined> = [];
+    const builtIds: Array<string | undefined> = [];
+    toggledResults.forEach((tr, idx) => {
+      slotNotes.push(tr.moveAdjustedNote);
+      builtIds.push(tr.matchedBuiltEntry?.id);
+      if (tr.moveAdjustedNote) moveAdjustedNotes.push(`Slot ${idx + 1}: ${tr.moveAdjustedNote}`);
+      if (tr.matchedBuiltEntry) ownedBuiltSlots.push(idx);
+    });
+
+    const label = nextMembers
+      .map((m) => {
+        const clean = stripShadowPrefix(m.name);
+        const shortNm = clean.length > 10 ? clean.slice(0, 9) + "…" : clean;
+        return isShadowPokemonName(m.name) ? `Sh.${shortNm}` : shortNm;
+      })
+      .join(" / ");
+
+    return {
+      combo: {
+        mask,
+        label,
+        members: nextMembers,
+        simEv,
+        deltaEv: 0,
+        simWinPct,
+        deltaWinPct: 0,
+        coreBr,
+        deltaCoreBr: 0,
+        bulkProfile,
+        moveAdjustedNotes,
+        ownedBuiltSlots
+      },
+      packed,
+      slotNotes,
+      builtIds
+    };
+  };
+
+  const passByMask = new Map<number, ReturnType<typeof evalMask>>();
+  for (const mask of reachableMasks) {
+    passByMask.set(mask, evalMask(mask));
+  }
+  const basePass = passByMask.get(baselineMask) || passByMask.values().next().value!;
+
+  const combos: ShadowComboEvaluation[] = reachableMasks
+    .map((m) => {
+      const c = passByMask.get(m)!.combo;
+      return {
+        ...c,
+        deltaEv: Number((c.simEv - basePass.combo.simEv).toFixed(1)),
+        deltaWinPct: Number((c.simWinPct - basePass.combo.simWinPct).toFixed(1)),
+        deltaCoreBr: Math.round(c.coreBr - basePass.combo.coreBr)
+      };
+    })
+    .sort((a, b) => b.simEv - a.simEv || b.coreBr - a.coreBr || b.simWinPct - a.simWinPct);
+
+  const currentCombo = combos.find((c) => c.mask === baselineMask) || combos[0];
+  const topCand = combos[0];
+  const recommendedCombo =
+    topCand.mask !== currentCombo.mask && topCand.simEv - currentCombo.simEv < 0.5 && topCand.coreBr <= currentCombo.coreBr
+      ? currentCombo
+      : topCand;
+
+  const slotDiagnostics: ShadowSlotDiagnostic[] = [];
+  for (let sIdx = 0; sIdx < 3; sIdx++) {
+    const curShadow = ((baselineMask >> sIdx) & 1) === 1;
+    const altMask = baselineMask ^ (1 << sIdx);
+    const canToggle = eligibilities[sIdx].eligible && passByMask.has(altMask);
+    const altPass = canToggle ? passByMask.get(altMask)! : basePass;
+    const soloDeltaEv = canToggle ? Number((altPass.combo.simEv - basePass.combo.simEv).toFixed(1)) : 0;
+
+    const fastBreakpoints: string[] = [];
+    const fastBulkpoints: string[] = [];
+    if (canToggle) {
+      const baseSpec = basePass.packed[sIdx];
+      const altSpec = altPass.packed[sIdx];
+      for (const opp of oppPacked.slice(0, 12)) {
+        const fmEff = getFastTypeMultiplier(altSpec, opp);
+        const oFmEff = getFastTypeMultiplier(opp, altSpec);
+        const dmgAlt = fastDamageScalar(altSpec, opp, 0, 0, fmEff);
+        const dmgBase = fastDamageScalar(baseSpec, opp, 0, 0, fmEff);
+        if (dmgAlt > dmgBase && fastBreakpoints.length < 4) {
+          fastBreakpoints.push(`+${dmgAlt - dmgBase} fast vs ${opp.name}`);
+        }
+        const takenAlt = fastDamageScalar(opp, altSpec, 0, 0, oFmEff);
+        const takenBase = fastDamageScalar(opp, baseSpec, 0, 0, oFmEff);
+        if (takenAlt > takenBase && fastBulkpoints.length < 4) {
+          fastBulkpoints.push(`+${takenAlt - takenBase} taken vs ${opp.name}`);
+        } else if (takenAlt < takenBase && fastBulkpoints.length < 4) {
+          fastBulkpoints.push(`-${takenBase - takenAlt} taken vs ${opp.name}`);
+        }
+      }
+    }
+
+    const altName = toShadowVariantName(members[sIdx].name, !curShadow);
+    slotDiagnostics.push({
+      slotIndex: sIdx,
+      baseName: members[sIdx].name,
+      altName,
+      currentlyShadow: curShadow,
+      canToggle,
+      ineligibleReason: eligibilities[sIdx].reason,
+      moveAdjustedNote: canToggle ? altPass.slotNotes[sIdx] : undefined,
+      usedBuiltSpecimen: Boolean(altPass.builtIds[sIdx]),
+      builtPokemonId: altPass.builtIds[sIdx],
+      soloDeltaEv,
+      fastBreakpoints,
+      fastBulkpoints
+    });
+  }
+
+  // Compare Top-20 1v1 flips between Current Mix and Recommended Mix (or top alternative if already optimal)
+  const compareTarget =
+    recommendedCombo.mask !== currentCombo.mask
+      ? recommendedCombo
+      : combos.find((c) => c.mask !== currentCombo.mask) || recommendedCombo;
+  const comparePass = passByMask.get(compareTarget.mask) || basePass;
+  const allFlips: ShadowMatchupFlip[] = [];
+  if (compareTarget.mask !== currentCombo.mask) {
+    for (let sIdx = 0; sIdx < 3; sIdx++) {
+      if ((((baselineMask ^ compareTarget.mask) >> sIdx) & 1) === 0) continue;
+      const baseSlot = basePass.packed[sIdx];
+      const altSlot = comparePass.packed[sIdx];
+      for (const opp of oppPacked) {
+        const rBase = Math.round(rollout1v1LeadZeroGc(baseSlot, opp, 1, priors));
+        const rAlt = Math.round(rollout1v1LeadZeroGc(altSlot, opp, 1, priors));
+        const delta = rAlt - rBase;
+        const crossedWin = (rBase < 500 && rAlt >= 500) || (rBase >= 500 && rAlt < 500);
+        if (crossedWin || Math.abs(delta) >= 35) {
+          allFlips.push({
+            opponent: opp.name,
+            baseRating: rBase,
+            altRating: rAlt,
+            delta,
+            roleIndex: sIdx,
+            kind: delta >= 0 ? "GAIN" : "DROP"
+          });
+        }
+      }
+    }
+  }
+  const keyGains = allFlips.filter((f) => f.kind === "GAIN").sort((a, b) => b.delta - a.delta).slice(0, 4);
+  const keyDrops = allFlips.filter((f) => f.kind === "DROP").sort((a, b) => a.delta - b.delta).slice(0, 4);
+
+  return {
+    league: normLeague,
+    baselineMask,
+    recommendedMask: recommendedCombo.mask,
+    baselineEv: currentCombo.simEv,
+    recommendedEv: recommendedCombo.simEv,
+    recommendedDeltaEv: Number((recommendedCombo.simEv - currentCombo.simEv).toFixed(1)),
+    baselineCoreBr: currentCombo.coreBr,
+    recommendedCoreBr: recommendedCombo.coreBr,
+    baselineWinPct: currentCombo.simWinPct,
+    recommendedWinPct: recommendedCombo.simWinPct,
+    currentCombo,
+    recommendedCombo,
+    combos,
+    slotDiagnostics,
+    keyGains,
+    keyDrops
   };
 }
 

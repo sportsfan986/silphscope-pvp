@@ -1,8 +1,8 @@
 import { type BuiltPokemonEntry, type FastMove, type TeamMember, type LeagueType, type OpponentObservedMovesInput, type TeamArchetype, type TempoSlotKind, type LeadPlaybookEntry, getPinnedShow6LimitedMetas, getEnabledShow6Leagues, getLimitedMetaSheetAliases, getLeagueCpCap, isMegaOrPrimalSpecies, hasMultipleMegas, isMegaAllowedInLeague, isBattleFrontierLeague, normalizeLeagueName, formatLeagueDisplayLabel, stripMegaOrPrimalToBaseName, canonicalizeMegaPrimalDisplayName, resolveZygardeFormForLeague, resolveEffectiveMemberForLeague, resolveLeagueTempoConfig, synthesizeFallbackMegaRankings, type TeamPreset, type MetaPoolBrSnapshot, getTypeMultiplier, POKEMON_DATABASE, findPokemonByName, calculateChargedDamage, computeEffectiveStatsForLeague, LIVE_RANKINGS_MAP, DYNAMIC_SHADOW_ELIGIBLE_KEYS, isSpeciesShadowEligibleWeb, isDominatedSameTypeChargedPair, isPoolDominatedOrIllegalAltChargedMove, simulateTurnByTurnChargedCycle, buildChargedMoveFromName, buildChargedMovePairs, orderDefaultChargedMoves, resolveFastMove, abbrMove5, extractBaseSpeciesKey, getRecommendedMovesForPokemon, getLeagueTop3Template, resolveMegaPlusMove, registerPokemonDbEngineHooks, isMorpekoSpecies } from "./pokemonDb";
 import { type MatchupTierThresholds, getStoredMatchupTierThresholds, ALL_18_TYPES, resolveCombatPokemonForEngine, buildCombatantCacheKey, getAvailableMovePoolForPokemon, evaluateDiscreteShieldBattleRating, type PositionWeightedMatchupRatings, evaluatePositionWeightedBr, registerCombatSimulatorMetaHooks } from "./combatSimulator";
 import { getActiveCoachModel } from "./coachModelDefaults";
-import { type MetaTargetWeight, synthesizeStage1Shortlists, synthesizeStage1ShortlistsGen } from "./tempoSynthesisEngine";
-import { type CoachOpponentPriors, selectCuratedSlotsAcrossArchetypes, selectCuratedSlotsAcrossArchetypesGen } from "./tempoTurnSimEngine";
+import { type MetaTargetWeight, type TempoBattleLogEntry, buildEmpiricalCoreDistribution, synthesizeStage1Shortlists, synthesizeStage1ShortlistsGen } from "./tempoSynthesisEngine";
+import { type CoachOpponentPriors, type TeamShadowWhatIfReport, analyzeTeamShadowSubstitutions, selectCuratedSlotsAcrossArchetypes, selectCuratedSlotsAcrossArchetypesGen } from "./tempoTurnSimEngine";
 
 export interface BlendedSeasonMetaDistribution {
   league: string;
@@ -1755,33 +1755,33 @@ export function getLeagueTopMetaSpeciesNames(
         ]
       : normLeague === "GREAT LEAGUE"
       ? [
-          "Clodsire", "Feraligatr", "Mandibuzz", "Azumarill", "Annihilape",
-          "Gastrodon", "Shadow Feraligatr", "Jumpluff", "Dunsparce", "Drapion",
+          "Clodsire", "Shadow Feraligatr", "Feraligatr", "Mandibuzz", "Shadow Sableye", "Azumarill", "Shadow Quagsire", "Annihilape",
+          "Gastrodon", "Shadow Drapion", "Jumpluff", "Dunsparce", "Drapion", "Shadow Annihilape",
           "Talonflame", "Wigglytuff", "Lickilicky", "Toxapex", "Malamar",
-          "Corsola (Galarian)", "Primeape", "Serperior", "Dewgong", "Morpeko",
+          "Corsola (Galarian)", "Primeape", "Shadow Primeape", "Serperior", "Dewgong", "Morpeko",
           "Mimikyu", "Aegislash", "Cramorant", "Corviknight", "Sableye",
           "Medicham", "Bastiodon", "Carbink", "Skarmory", "Lanturn",
-          "Whiscash", "Swampert", "Quagsire", "Gligar", "Altaria",
-          "Guzzlord", "Goodra", "Dragonair", "Cresselia", "Registeel",
+          "Whiscash", "Swampert", "Shadow Swampert", "Quagsire", "Gligar", "Shadow Gligar", "Altaria",
+          "Guzzlord", "Goodra", "Dragonair", "Shadow Dragonair", "Cresselia", "Registeel",
           "Umbreon", "Pelipper", "Mantine", "Jellicent", "Trevenant",
           "Skeledirge", "Charjabug", "Galvantula", "Togedemaru", "Magnezone",
           "Venusaur", "Shadow Venusaur", "Victreebel", "Shadow Victreebel", "Abomasnow",
-          "Sandslash (Alolan)", "Ninetales (Alolan)", "Froslass", "Walrein", "Lapras",
+          "Sandslash (Alolan)", "Ninetales (Alolan)", "Shadow Ninetales (Alolan)", "Froslass", "Walrein", "Lapras",
           "Poliwrath", "Machamp", "Shadow Machamp", "Scrafty", "Obstagoon",
           "Vigoroth", "Dubwool", "Greedent", "Diggersby", "Pidgeot",
           "Noctowl", "Golbat", "Crobat", "Nidoqueen", "Toxicroak",
           "Ariados", "Forretress", "Wormadam (Trash)", "Escavalier", "Ferrothorn",
-          "Stunfisk (Galarian)", "Stunfisk", "Steelix", "Marowak (Alolan)", "Drifblim",
+          "Stunfisk (Galarian)", "Stunfisk", "Steelix", "Shadow Steelix", "Marowak (Alolan)", "Drifblim",
           "Haunter", "Gengar", "Sneasler", "Granbull", "Clefable",
           "Sylveon", "Florges", "Aromatisse", "Slurpuff", "Tinkaton",
           "Zweilous", "Hakamo-o", "Kommo-o", "Arctibax", "Baxcalibur"
         ]
       : normLeague === "ULTRA LEAGUE"
       ? [
-          "Zygarde (Complete)", "Feraligatr", "Giratina (Altered)", "Cresselia", "Talonflame",
-          "Clefable", "Drapion", "Tentacruel", "Poliwrath", "Skeledirge",
-          "Annihilape", "Lickilicky", "Virizion", "Cobalion", "Registeel",
-          "Tapu Fini", "Swampert", "Mandibuzz", "Shadow Feraligatr", "Greedent",
+          "Zygarde (Complete)", "Shadow Feraligatr", "Feraligatr", "Giratina (Altered)", "Cresselia", "Talonflame",
+          "Clefable", "Shadow Drapion", "Drapion", "Tentacruel", "Poliwrath", "Skeledirge",
+          "Annihilape", "Shadow Annihilape", "Lickilicky", "Virizion", "Cobalion", "Registeel",
+          "Tapu Fini", "Swampert", "Shadow Swampert", "Mandibuzz", "Greedent",
           "Pidgeot", "Jellicent", "Trevenant", "Walrein", "Ninetales (Alolan)",
           "Sandslash (Alolan)", "Obstagoon", "Scrafty", "Umbreon", "Guzzlord",
           "Dragonite", "Shadow Dragonite", "Goodra", "Kommo-o", "Baxcalibur",
@@ -7982,5 +7982,42 @@ export function parseGoBattleLogImportContent(rawText: string): {
   return cnt > 0
     ? { snapshots: out, importedCount: cnt }
     : { snapshots: {}, importedCount: 0, error: "Could not parse any valid rows from CSV." };
+}
+
+export function runTeamShadowWhatIfAnalysis(
+  members: TeamMember[],
+  league: string,
+  opts?: {
+    battleLogs?: TempoBattleLogEntry[];
+    userElo?: number;
+    archetype?: TeamArchetype;
+    builtRoster?: BuiltPokemonEntry[];
+  }
+): TeamShadowWhatIfReport {
+  const normLeague = normalizeLeagueName(league);
+  const cands = getTop100MetaCandidatesForLeague(normLeague).slice(0, 40);
+  const metaTargets: MetaTargetWeight[] = cands.map((c, idx) => {
+    const w = Math.max(0.005, 1 / (idx + 3));
+    return {
+      name: c.name,
+      weight: w,
+      roleLeadWeight: w,
+      roleSwapWeight: w,
+      roleCloserWeight: w,
+      rank: idx + 1
+    };
+  });
+  const coreDist = buildEmpiricalCoreDistribution(
+    normLeague,
+    metaTargets,
+    opts?.battleLogs || [],
+    opts?.userElo ?? 2200
+  );
+  return analyzeTeamShadowSubstitutions(members, normLeague, coreDist, {
+    archetype: opts?.archetype || "ABC",
+    builtRoster: opts?.builtRoster,
+    computeStaticCoreBr: (mems) =>
+      evaluateOrAutoOrderTeam(mems, normLeague, { reorderSlots: false }).machineAggBr
+  });
 }
 

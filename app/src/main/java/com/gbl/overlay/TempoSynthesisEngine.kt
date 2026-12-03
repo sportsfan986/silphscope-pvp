@@ -93,6 +93,8 @@ object TempoSynthesisEngine {
         var zBeat: Double,
         var zPace: Double,
         var zBulk: Double,
+        val effBulkProd: Double = 18500.0,
+        var bulkRatio: Double = 1.0,
         val sCb: Double,
         val metaEv1v1: Double,
         val ratingsByTarget: Map<String, MatchupMatrixTriple>,
@@ -426,24 +428,61 @@ object TempoSynthesisEngine {
         }
 
         val hasZygCompleteRank = rankingsEntries.any { it.speciesId.equals("zygarde_complete", ignoreCase = true) }
+        val liveMapNorm = LIVE_RANKINGS_MAP[normLeague] ?: LIVE_RANKINGS_MAP[normLeague.uppercase()]
         rankingsEntries.take(95).forEachIndexed { idx, r ->
-            val baseSid = r.speciesId.lowercase().removeSuffix("_shadow")
+            val sid = r.speciesId.lowercase()
+            val isShad = sid.endsWith("_shadow")
+            val baseSid = sid.removeSuffix("_shadow")
             if (tempoCfg.cpCap > 1500 && (baseSid == "zygarde" || baseSid == "zygarde_50" || baseSid == "zygarde_10")) {
                 if (baseSid == "zygarde" && !hasZygCompleteRank) {
                     addSpeciesCandidate("Zygarde (Complete)", idx + 1)
                 }
                 return@forEachIndexed
             }
-            val matched = speciesById[r.speciesId.lowercase()]
+            val matched = speciesById[sid] ?: speciesById[baseSid]
             if (matched != null) {
-                addSpeciesCandidate(matched.name, idx + 1)
+                val canonName = if (isShad && !matched.name.startsWith("Shadow ", ignoreCase = true)) {
+                    "Shadow ${matched.name}"
+                } else {
+                    matched.name
+                }
+                addSpeciesCandidate(canonName, idx + 1)
             } else {
-                addSpeciesCandidate(r.speciesId.replace('_', ' '), idx + 1)
+                val fbName = if (isShad) "Shadow ${baseSid.replace('_', ' ')}" else baseSid.replace('_', ' ')
+                addSpeciesCandidate(fbName, idx + 1)
             }
         }
         input.metaTargets.take(85).forEachIndexed { idx, t ->
             val targetName = OverlayService.canonicalizeMetaPokemonNameStatic(t.name, normLeague).ifBlank { t.name }
             addSpeciesCandidate(targetName, min(t.rank.coerceAtLeast(1), idx + 1))
+        }
+        var dualSeeded = 0
+        for (existingName in baseSpeciesNames.toList()) {
+            if (dualSeeded >= 25) break
+            val isShad = OverlayService.isShadowPokemonNameStatic(existingName)
+            val siblingName = OverlayService.toShadowVariantNameStatic(existingName, !isShad)
+            if (baseSpeciesNames.contains(siblingName)) continue
+            val (elig, _) = OverlayService.getShadowEligibilityForMemberStatic(
+                TeamMember(name = existingName, cp = 1500, fastMove = "", chargedMove1 = "", chargedMove2 = "")
+            )
+            if (!elig) continue
+            val cleanSib = OverlayService.stripShadowPrefixStatic(siblingName)
+            val dbSib = allMeta.firstOrNull {
+                it.name.equals(cleanSib, ignoreCase = true) ||
+                    it.speciesId.equals(cleanSib.replace(" ", "_"), ignoreCase = true)
+            }
+            val sibId = dbSib?.let {
+                val baseId = it.speciesId.lowercase().removeSuffix("_shadow")
+                if (!isShad) "${baseId}_shadow" else baseId
+            }
+            val sibEntry = if (sibId != null) liveMapNorm?.get(sibId) else null
+            val ownedSib = if (input.builtRoster.isNotEmpty()) {
+                IvMatrixEngine.findMatchingBuiltPokemon(input.builtRoster, siblingName, normLeague, preferredShadow = !isShad).isNotEmpty()
+            } else false
+            if ((sibEntry != null && sibEntry.rank in 1..200) || ownedSib) {
+                addSpeciesCandidate(siblingName, sibEntry?.rank)
+                dualSeeded++
+            }
         }
         for (f in input.featuredPokemon) addSpeciesCandidate(f)
         if (tempoCfg.allowMegas) {
@@ -789,6 +828,7 @@ object TempoSynthesisEngine {
                 val dropsLegacy = !v.isLegacyUpgrade && baseLegacySet.any { !vLowSet.contains(it) }
                 val addsDebuff = !baseHadHeavyDebuff && hasHeavyDebuff(c1, c2)
 
+                val effBulkProd = statsWithMoves.def * (if (isShadow) 0.8333333 else 1.0) * statsWithMoves.hp.toDouble()
                 speciesVarNodes.add(
                     Stage1CandidateNode(
                         id = "${rec.name}#$fMove/$c1/$c2",
@@ -820,6 +860,8 @@ object TempoSynthesisEngine {
                         zBeat = 0.5,
                         zPace = 0.5,
                         zBulk = 0.5,
+                        effBulkProd = effBulkProd,
+                        bulkRatio = 1.0,
                         sCb = sCb,
                         metaEv1v1 = metaEv1v1,
                         ratingsByTarget = ratingsMap,
@@ -856,13 +898,14 @@ object TempoSynthesisEngine {
             if (featSet.contains(n.name.lowercase()) && !n.isAltMoveset && !n.isLegacyUpgradeTarget) keepMap[n.id] = n
         }
 
-        val stapleBudget = min(poolCap, if (isMl) 28 else 45)
+        val stapleBudget = min(poolCap, if (isMl) 32 else 54)
         val byEvAll = expanded.sortedByDescending { it.metaEv1v1 }
         var stapleRetained = 0
-        val seenStapleBase = HashSet<String>()
+        val seenStapleForm = HashSet<String>()
         for (n in byEvAll) {
             if (n.metaTier != SpeciesMetaTier.STAPLE || n.isAltMoveset || n.isLegacyUpgradeTarget) continue
-            if (seenStapleBase.add(n.baseKey)) {
+            val formKey = "${n.baseKey}|${if (n.isShadow) "shadow" else "normal"}"
+            if (seenStapleForm.add(formKey)) {
                 keepMap[n.id] = n
                 stapleRetained++
                 if (stapleRetained >= stapleBudget) break
@@ -928,13 +971,29 @@ object TempoSynthesisEngine {
         for (n in pruned) {
             if (n.isAltMoveset || n.isLegacyUpgradeTarget) continue
             val apex = bestStdByDex[n.dex]
-            if (apex != null && !apex.name.equals(n.name, ignoreCase = true) && apex.metaRank + 10 <= n.metaRank) {
+            if (apex != null &&
+                !apex.name.equals(n.name, ignoreCase = true) &&
+                !OverlayService.stripShadowPrefixStatic(apex.name).equals(OverlayService.stripShadowPrefixStatic(n.name), ignoreCase = true) &&
+                apex.metaRank + 10 <= n.metaRank
+            ) {
                 apexByName[n.name.lowercase()] = apex.id
             }
         }
         for (n in pruned) {
             apexByName[n.name.lowercase()]?.let { n.apexSiblingStdNodeId = it }
         }
+        val stdBulks = pruned
+            .filter { !it.isAltMoveset && !it.isLegacyUpgradeTarget && it.effBulkProd > 0.0 }
+            .map { it.effBulkProd }
+            .sorted()
+        val fallbackBulkMedian = when {
+            tempoCfg.cpCap >= 10000 -> 46000.0
+            tempoCfg.cpCap == 2500 -> 32500.0
+            tempoCfg.cpCap <= 500 -> 6500.0
+            else -> 18500.0
+        }
+        val leagueMedianBulkProd = if (stdBulks.isNotEmpty()) stdBulks[stdBulks.size / 2] else fallbackBulkMedian
+
         val normBeat = winsorizedNormalizePool(pruned.map { it.zBeatRaw })
         val normPace = winsorizedNormalizePool(pruned.map { it.zPaceRaw })
         val normBulk = winsorizedNormalizePool(pruned.map { it.zBulkRaw })
@@ -942,6 +1001,7 @@ object TempoSynthesisEngine {
             pruned[idx].zBeat = normBeat[idx]
             pruned[idx].zPace = normPace[idx]
             pruned[idx].zBulk = normBulk[idx]
+            pruned[idx].bulkRatio = pruned[idx].effBulkProd / max(1.0, leagueMedianBulkProd)
         }
 
         return Triple(pruned, coreDist, gmHash)
@@ -1045,6 +1105,13 @@ object TempoSynthesisEngine {
             val rb = ratingsMap[c.oppB]?.r11 ?: 500
             sCb += c.weight * min(ra, rb).toDouble()
         }
+        val effBulkProd = statsWithMoves.def * (if (isShadow) 0.8333333 else 1.0) * statsWithMoves.hp.toDouble()
+        val fallbackBulkMedian = when {
+            tempoCfg.cpCap >= 10000 -> 46000.0
+            tempoCfg.cpCap == 2500 -> 32500.0
+            tempoCfg.cpCap <= 500 -> 6500.0
+            else -> 18500.0
+        }
         return Stage1CandidateNode(
             id = "$speciesName#${resolved.fastMove}/${resolved.chargedMove1}/${resolved.chargedMove2}#${resolved.ivs ?: "def"}#${if (resolved.isBestBuddy == true) 1 else 0}",
             name = speciesName,
@@ -1075,6 +1142,8 @@ object TempoSynthesisEngine {
             zBeat = 0.5,
             zPace = 0.5,
             zBulk = 0.5,
+            effBulkProd = effBulkProd,
+            bulkRatio = effBulkProd / max(1.0, fallbackBulkMedian),
             sCb = sCb,
             metaEv1v1 = metaEv1v1,
             ratingsByTarget = ratingsMap,
@@ -1283,7 +1352,8 @@ object TempoSynthesisEngine {
         pivotRatings.sort()
         val p15 = pivotRatings[(pivotRatings.size * 0.15).toInt().coerceIn(0, pivotRatings.lastIndex)]
         val weakAvg = if (weakPts.isNotEmpty()) weakPts.average() else pivot.metaEv1v1
-        return (p15 - 400) * 0.12 + (weakAvg - 500.0) * 0.08 + pivot.zPace * 14.0
+        val pivotBulkStability = (min(1.15, pivot.bulkRatio) - 0.85) * 10.0
+        return (p15 - 400) * 0.12 + (weakAvg - 500.0) * 0.08 + pivot.zPace * 14.0 + pivotBulkStability
     }
 
     fun synthesizeStage1Shortlists(input: Stage1SynthesisInput): Stage1SynthesisOutput {
@@ -1303,58 +1373,74 @@ object TempoSynthesisEngine {
         fun isFeatNode(n: Stage1CandidateNode): Boolean =
             featuredLower.any { f -> n.name.lowercase() == f || n.baseKey == f }
 
-        val chosenSpeciesNodes = ArrayList<Stage1CandidateNode>(68)
-        val addedBaseKeys = HashSet<String>()
+        val chosenSpeciesNodes = ArrayList<Stage1CandidateNode>(78)
+        val addedFormKeys = HashSet<String>()
+        val uniqueBaseSpecies = HashSet<String>()
+        fun formKeyOf(n: Stage1CandidateNode): String = "${n.baseKey}|${if (n.isShadow) "shadow" else "normal"}"
         fun addSpeciesGroup(stdNode: Stage1CandidateNode) {
-            addedBaseKeys.add(stdNode.baseKey)
+            val fk = formKeyOf(stdNode)
+            if (!addedFormKeys.add(fk)) return
+            uniqueBaseSpecies.add(stdNode.baseKey)
             chosenSpeciesNodes.add(stdNode)
             val spVars = nodes.filter { it.name.equals(stdNode.name, ignoreCase = true) && it !== stdNode }
             val bestUpg = spVars.firstOrNull { it.isLegacyUpgradeTarget && it.deltaEvVsStd >= 25.0 }
-            if (bestUpg != null && chosenSpeciesNodes.size < 68) {
+            if (bestUpg != null && chosenSpeciesNodes.size < 78) {
                 chosenSpeciesNodes.add(bestUpg)
             }
             val bestStyleAlt = spVars
                 .filter { it.isAltMoveset && !it.isSpiceTechMoveset && isVariantEligibleForSlot(it, TempoSlotKind.PACE) }
                 .maxByOrNull { it.deltaEvVsStd }
-            if (bestStyleAlt != null && chosenSpeciesNodes.size < 68) {
+            if (bestStyleAlt != null && chosenSpeciesNodes.size < 78) {
                 chosenSpeciesNodes.add(bestStyleAlt)
             }
             val bestSpiceAlt = spVars
                 .filter { it !== bestStyleAlt && isVariantEligibleForSlot(it, TempoSlotKind.SPICE) }
                 .maxWithOrNull(compareBy<Stage1CandidateNode> { it.maxCounterFlipGain }.thenBy { it.deltaEvVsStd })
-            if (bestSpiceAlt != null && chosenSpeciesNodes.size < 68) {
+            if (bestSpiceAlt != null && chosenSpeciesNodes.size < 78) {
                 chosenSpeciesNodes.add(bestSpiceAlt)
             }
         }
         for (n in nodes.filter { !it.isAltMoveset && !it.isLegacyUpgradeTarget && isFeatNode(it) }) {
-            if (!addedBaseKeys.contains(n.baseKey)) addSpeciesGroup(n)
+            addSpeciesGroup(n)
         }
+        val stapleSorted = nodes
+            .filter { !it.isAltMoveset && !it.isLegacyUpgradeTarget && it.metaTier == SpeciesMetaTier.STAPLE }
+            .sortedWith(compareBy<Stage1CandidateNode> { it.metaRank }.thenByDescending { it.metaEv1v1 })
         var stapleAdded = 0
-        for (n in nodes.filter { !it.isAltMoveset && !it.isLegacyUpgradeTarget && it.metaTier == SpeciesMetaTier.STAPLE }
-            .sortedWith(compareBy<Stage1CandidateNode> { it.metaRank }.thenByDescending { it.metaEv1v1 })) {
+        for (n in stapleSorted) {
             if (stapleAdded >= 28) break
-            if (!addedBaseKeys.contains(n.baseKey)) {
+            if (!uniqueBaseSpecies.contains(n.baseKey)) {
                 addSpeciesGroup(n)
                 stapleAdded++
+            }
+        }
+        var dualSibsAdded = 0
+        for (n in stapleSorted) {
+            if (dualSibsAdded >= 10 || chosenSpeciesNodes.size >= 74) break
+            val fk = formKeyOf(n)
+            if (uniqueBaseSpecies.contains(n.baseKey) && !addedFormKeys.contains(fk)) {
+                addSpeciesGroup(n)
+                dualSibsAdded++
             }
         }
         var offMetaAdded = 0
         for (n in nodes.filter { !it.isAltMoveset && !it.isLegacyUpgradeTarget && it.metaTier != SpeciesMetaTier.STAPLE }
             .sortedByDescending { it.sCb }) {
-            if (offMetaAdded >= 10 || addedBaseKeys.size >= 38) break
-            if (!addedBaseKeys.contains(n.baseKey)) {
+            if (offMetaAdded >= 10 || uniqueBaseSpecies.size >= 38) break
+            if (!uniqueBaseSpecies.contains(n.baseKey)) {
                 addSpeciesGroup(n)
                 offMetaAdded++
             }
         }
-        val topNodes = chosenSpeciesNodes.take(68)
+        val topNodes = chosenSpeciesNodes.take(78)
         val allTargets = input.metaTargets.take(25)
         val typeDom = HashMap<String, Int>()
+        val seenTypeBase = HashSet<String>()
         for (n in topNodes) {
-            if (n.isAltMoveset || n.isLegacyUpgradeTarget) continue
+            if (n.isAltMoveset || n.isLegacyUpgradeTarget || !seenTypeBase.add(n.baseKey)) continue
             for (tp in n.types) typeDom[tp] = (typeDom[tp] ?: 0) + 1
         }
-        val uniqueSpeciesCnt = max(1, addedBaseKeys.size)
+        val uniqueSpeciesCnt = max(1, uniqueBaseSpecies.size)
         val isMonotypeCup = typeDom.values.any { it.toDouble() / uniqueSpeciesCnt > 0.70 }
 
         val buckets = LinkedHashMap<String, MutableMap<TempoSlotKind, MutableList<Stage1ShortlistTrio>>>()

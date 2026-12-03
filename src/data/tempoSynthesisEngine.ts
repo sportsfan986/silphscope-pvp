@@ -21,16 +21,20 @@ import {
   PokemonStats,
   TeamArchetype,
   TeamMember,
+  TeamPreset,
   TempoSlotKind,
   computeEffectiveStatsForLeague,
   extractBaseSpeciesKey,
   findPokemonByName,
   getActiveGamemasterRevisionHash,
+  getShadowEligibilityForMember,
   resolveMoveBuffEffect,
   getRecommendedMovesForPokemon,
   getTypeMultiplier,
   isMegaOrPrimalSpecies,
   isPoolDominatedOrIllegalAltChargedMove,
+  isReturnMove,
+  isShadowPokemonName,
   isSpeciesLegacyOrSpecialMove,
   lookupPokemonDex,
   normalizeLeagueName,
@@ -39,9 +43,121 @@ import {
   resolveLeagueTempoConfig,
   resolveMegaPlusMove,
   resolveMegaScaledMember,
-  synthesizeFallbackMegaRankings
+  stripShadowPrefix,
+  synthesizeFallbackMegaRankings,
+  toShadowVariantName
 } from "./pokemonDb";
 import { findMatchingBuiltPokemon } from "./ivMatrixEngine";
+
+export interface ShadowToggleMemberResult {
+  member: TeamMember;
+  moveAdjustedNote?: string;
+  matchedBuiltEntry?: BuiltPokemonEntry;
+}
+
+export function buildShadowToggledMember(
+  member: TeamMember,
+  targetShadow: boolean,
+  league: string,
+  builtRoster?: BuiltPokemonEntry[]
+): ShadowToggleMemberResult {
+  const curShadow = isShadowPokemonName(member.name);
+  if (
+    curShadow === targetShadow &&
+    !(targetShadow && (isReturnMove(member.chargedMove1) || isReturnMove(member.chargedMove2)))
+  ) {
+    return { member };
+  }
+  const elig = getShadowEligibilityForMember(member);
+  if (!elig.eligible) {
+    return { member };
+  }
+  const normLeague = normalizeLeagueName(league);
+  const targetName = toShadowVariantName(member.name, targetShadow);
+  const rec = getRecommendedMovesForPokemon(targetName, normLeague, member.ivs, Boolean(member.isBestBuddy));
+  const cleanName = stripShadowPrefix(rec?.name || targetName);
+
+  const ownedMatches = builtRoster?.length
+    ? findMatchingBuiltPokemon(builtRoster, cleanName, normLeague, targetShadow)
+    : [];
+  const bestOwned =
+    ownedMatches.length > 0
+      ? [...ownedMatches].sort((a, b) => (b.cp || 0) - (a.cp || 0) || (b.updatedAt || 0) - (a.updatedAt || 0))[0]
+      : undefined;
+
+  const fast = bestOwned?.fastMove?.trim() || member.fastMove || rec?.fastMove || "Quick Attack";
+  let c1 = bestOwned?.chargedMove1?.trim() || member.chargedMove1 || rec?.chargedMove1 || "Body Slam";
+  let c2 = bestOwned?.chargedMove2?.trim() || member.chargedMove2 || rec?.chargedMove2 || "Surf";
+  let moveAdjustedNote: string | undefined;
+
+  if (targetShadow) {
+    const dbEntry = findPokemonByName(cleanName, normLeague);
+    const fallbackPool: string[] = [
+      rec?.chargedMove1 || "",
+      rec?.chargedMove2 || "",
+      ...(dbEntry?.chargedMoves?.map((m) => m.name) || [])
+    ].filter((nm) => Boolean(nm) && !isReturnMove(nm));
+    if (isReturnMove(c1)) {
+      const rep = fallbackPool.find((m) => m.toLowerCase() !== c2.toLowerCase()) || fallbackPool[0] || c2;
+      moveAdjustedNote = `Return → ${rep} (Shadows cannot learn Return)`;
+      c1 = rep;
+    }
+    if (isReturnMove(c2)) {
+      const rep = fallbackPool.find((m) => m.toLowerCase() !== c1.toLowerCase()) || fallbackPool[0] || c1;
+      moveAdjustedNote = moveAdjustedNote
+        ? `${moveAdjustedNote}; Return → ${rep}`
+        : `Return → ${rep} (Shadows cannot learn Return)`;
+      c2 = rep;
+    }
+  }
+
+  const ivsToUse = bestOwned?.ivs?.trim() || member.ivs;
+  const bbToUse = bestOwned !== undefined ? Boolean(bestOwned.isBestBuddy) : Boolean(member.isBestBuddy);
+  const displayName = targetShadow ? `Shadow ${cleanName}` : cleanName;
+  const scaled = resolveMegaScaledMember(
+    {
+      ...member,
+      name: displayName,
+      cp: bestOwned && bestOwned.cp >= 100 ? bestOwned.cp : member.cp,
+      fastMove: fast,
+      chargedMove1: c1,
+      chargedMove2: c2,
+      ivs: ivsToUse,
+      isBestBuddy: bbToUse,
+      builtPokemonId: bestOwned?.id
+    },
+    normLeague,
+    { useRaidHundoMegaIv: false, isBestBuddy: bbToUse }
+  );
+  return {
+    member: {
+      ...scaled,
+      name: displayName,
+      builtPokemonId: bestOwned?.id
+    },
+    moveAdjustedNote,
+    matchedBuiltEntry: bestOwned
+  };
+}
+
+export function withToggledShadowMask(
+  team: TeamPreset,
+  mask: number,
+  leagueOverride?: string,
+  builtRoster?: BuiltPokemonEntry[]
+): TeamPreset {
+  const league = (leagueOverride || team.league || "GREAT LEAGUE").trim() || "GREAT LEAGUE";
+  const nextPokemon = team.pokemon.map((slot, idx) => {
+    if (idx >= 3) return slot;
+    const wantShadow = ((mask >> idx) & 1) === 1;
+    return buildShadowToggledMember(slot, wantShadow, league, builtRoster).member;
+  });
+  return {
+    ...team,
+    pokemon: nextPokemon,
+    updatedAt: Date.now()
+  };
+}
 
 export interface TempoBattleLogEntry {
   league?: string;
@@ -102,6 +218,8 @@ export interface Stage1CandidateNode {
   zBeat: number;
   zPace: number;
   zBulk: number;
+  effBulkProd: number;
+  bulkRatio: number;
   sCb: number;
   metaEv1v1: number;
   ratingsByTarget: Map<string, { r00: number; r11: number; r22: number; r10: number; r01: number }>;
@@ -504,22 +622,32 @@ export function* buildStage1CandidatePoolGen(input: Stage1SynthesisInput): Gener
     if (rankHint !== undefined) recordRank(rec.name, rankHint);
   };
 
+  const speciesById = new Map<string, PokemonStats>();
+  for (const p of Object.values(POKEMON_DATABASE)) {
+    speciesById.set(p.speciesId.toLowerCase(), p);
+  }
   const hasZygCompleteRank = rankingList.some((x) => x.speciesId.toLowerCase() === "zygarde_complete");
+  const liveMapNorm = LIVE_RANKINGS_MAP[normLeague] || LIVE_RANKINGS_MAP[normLeague.toUpperCase()];
   rankingList.slice(0, 95).forEach((r, idx) => {
-    const baseSid = r.speciesId.toLowerCase().replace(/_shadow$/, "");
+    const sid = r.speciesId.toLowerCase();
+    const isShad = sid.endsWith("_shadow");
+    const baseSid = sid.replace(/_shadow$/, "");
     if (tempoCfg.cpCap > 1500 && (baseSid === "zygarde" || baseSid === "zygarde_50" || baseSid === "zygarde_10")) {
       if (baseSid === "zygarde" && !hasZygCompleteRank) {
         addSpeciesCandidate("Zygarde (Complete)", idx + 1);
       }
       return;
     }
-    const dbMatch = Object.values(POKEMON_DATABASE).find(
-      (p) => p.speciesId.toLowerCase() === r.speciesId.toLowerCase()
-    );
+    const dbMatch = speciesById.get(sid) || speciesById.get(baseSid);
     if (dbMatch) {
-      addSpeciesCandidate(dbMatch.name, idx + 1);
+      const canonName =
+        isShad && !dbMatch.name.toLowerCase().startsWith("shadow ")
+          ? `Shadow ${dbMatch.name}`
+          : dbMatch.name;
+      addSpeciesCandidate(canonName, idx + 1);
     } else {
-      addSpeciesCandidate(r.speciesId.replace(/_/g, " "), idx + 1);
+      const fallbackName = isShad ? `Shadow ${baseSid.replace(/_/g, " ")}` : baseSid.replace(/_/g, " ");
+      addSpeciesCandidate(fallbackName, idx + 1);
     }
   });
   input.metaTargets.slice(0, 85).forEach((t, idx) => {
@@ -527,6 +655,37 @@ export function* buildStage1CandidatePoolGen(input: Stage1SynthesisInput): Gener
     const targetName = tempoCfg.cpCap > 1500 && /^zygarde(?:\s|\(|_|$)/i.test(cleanT) ? "Zygarde (Complete)" : t.name;
     addSpeciesCandidate(targetName, Math.min(t.rank || idx + 1, idx + 1));
   });
+  // Dual-form Shadow/Normal sibling seeding for top Shadow-eligible species
+  let dualSeeded = 0;
+  for (const existingName of Array.from(baseSpeciesNames)) {
+    if (dualSeeded >= 25) break;
+    const isShad = isShadowPokemonName(existingName);
+    const siblingName = toShadowVariantName(existingName, !isShad);
+    if (baseSpeciesNames.has(siblingName)) continue;
+    const elig = getShadowEligibilityForMember({
+      id: "seed-check",
+      name: existingName,
+      cp: 1500,
+      fastMove: "",
+      chargedMove1: "",
+      chargedMove2: ""
+    });
+    if (!elig.eligible) continue;
+    const dbSib = findPokemonByName(stripShadowPrefix(siblingName), normLeague);
+    const sibId = dbSib
+      ? !isShad
+        ? `${dbSib.speciesId.toLowerCase().replace(/_shadow$/, "")}_shadow`
+        : dbSib.speciesId.toLowerCase().replace(/_shadow$/, "")
+      : "";
+    const sibEntry = sibId ? liveMapNorm?.get(sibId) : undefined;
+    const ownedSib = input.builtRoster?.length
+      ? findMatchingBuiltPokemon(input.builtRoster, siblingName, normLeague, !isShad).length > 0
+      : false;
+    if ((sibEntry && (sibEntry.rank ?? 999) <= 200) || ownedSib) {
+      addSpeciesCandidate(siblingName, sibEntry?.rank);
+      dualSeeded++;
+    }
+  }
   if (Array.isArray(input.featuredPokemon)) {
     for (const f of input.featuredPokemon) addSpeciesCandidate(f);
   }
@@ -912,6 +1071,7 @@ export function* buildStage1CandidatePoolGen(input: Stage1SynthesisInput): Gener
       const dropsLegacyMove = !v.isLegacyUpgrade && baseLegacyList.some((lm) => !vLowSet.has(lm));
       const addsHeavySelfDebuff = !baseHadHeavyDebuff && hasHeavyDebuffInMoves(v.c1, v.c2);
 
+      const effBulkProd = stats.baseStats.def * (isShadow ? 0.8333333 : 1.0) * stats.baseStats.hp;
       speciesVariantNodes.push({
         id: `${rec.name}#${v.fast}/${v.c1}/${v.c2}`,
         name: rec.name,
@@ -942,6 +1102,8 @@ export function* buildStage1CandidatePoolGen(input: Stage1SynthesisInput): Gener
         zBeat: 0.5,
         zPace: 0.5,
         zBulk: 0.5,
+        effBulkProd,
+        bulkRatio: 1.0,
         sCb,
         metaEv1v1,
         ratingsByTarget,
@@ -980,15 +1142,16 @@ export function* buildStage1CandidatePoolGen(input: Stage1SynthesisInput): Gener
     if (featSet.has(n.name.toLowerCase()) && !n.isAltMoveset && !n.isLegacyUpgradeTarget) keepMap.set(n.id, n);
   }
 
-  // Always retain Top-25 ML / Top-45 GL+UL ranked staples first
-  const stapleBudget = Math.min(poolCap, isMl ? 28 : 45);
+  // Always retain Top-28 ML / Top-50 GL+UL form-aware staples first (keeping Shadow + Normal siblings distinct)
+  const stapleBudget = Math.min(poolCap, isMl ? 32 : 54);
   const byEvAll = [...expandedNodes].sort((a, b) => b.metaEv1v1 - a.metaEv1v1);
   let stapleSpeciesRetained = 0;
-  const seenStapleBase = new Set<string>();
+  const seenStapleForm = new Set<string>();
   for (const n of byEvAll) {
     if (n.metaTier !== "STAPLE" || n.isAltMoveset || n.isLegacyUpgradeTarget) continue;
-    if (!seenStapleBase.has(n.baseKey)) {
-      seenStapleBase.add(n.baseKey);
+    const formKey = `${n.baseKey}|${n.isShadow ? "shadow" : "normal"}`;
+    if (!seenStapleForm.has(formKey)) {
+      seenStapleForm.add(formKey);
       keepMap.set(n.id, n);
       stapleSpeciesRetained++;
       if (stapleSpeciesRetained >= stapleBudget) break;
@@ -1064,7 +1227,12 @@ export function* buildStage1CandidatePoolGen(input: Stage1SynthesisInput): Gener
   for (const n of pruned) {
     if (n.isAltMoveset || n.isLegacyUpgradeTarget) continue;
     const apex = bestStdByDex.get(n.dex);
-    if (apex && apex.name.toLowerCase() !== n.name.toLowerCase() && apex.metaRank + 10 <= n.metaRank) {
+    if (
+      apex &&
+      apex.name.toLowerCase() !== n.name.toLowerCase() &&
+      stripShadowPrefix(apex.name).toLowerCase() !== stripShadowPrefix(n.name).toLowerCase() &&
+      apex.metaRank + 10 <= n.metaRank
+    ) {
       apexByName.set(n.name.toLowerCase(), apex.id);
     }
   }
@@ -1072,6 +1240,13 @@ export function* buildStage1CandidatePoolGen(input: Stage1SynthesisInput): Gener
     const apexId = apexByName.get(n.name.toLowerCase());
     if (apexId) n.apexSiblingStdNodeId = apexId;
   }
+
+  const stdBulks = pruned
+    .filter((n) => !n.isAltMoveset && !n.isLegacyUpgradeTarget && n.effBulkProd > 0)
+    .map((n) => n.effBulkProd)
+    .sort((a, b) => a - b);
+  const fallbackBulkMedian = tempoCfg.cpCap >= 10000 ? 46000 : tempoCfg.cpCap === 2500 ? 32500 : tempoCfg.cpCap <= 500 ? 6500 : 18500;
+  const leagueMedianBulkProd = stdBulks.length > 0 ? stdBulks[Math.floor(stdBulks.length / 2)] : fallbackBulkMedian;
 
   const normBeat = winsorizedNormalizePool(pruned.map((n) => n.zBeatRaw));
   const normPace = winsorizedNormalizePool(pruned.map((n) => n.zPaceRaw));
@@ -1081,6 +1256,7 @@ export function* buildStage1CandidatePoolGen(input: Stage1SynthesisInput): Gener
     n.zBeat = normBeat[idx] ?? 0.5;
     n.zPace = normPace[idx] ?? 0.5;
     n.zBulk = normBulk[idx] ?? 0.5;
+    n.bulkRatio = n.effBulkProd / Math.max(1, leagueMedianBulkProd);
   });
 
   return { nodes: pruned, coreDist, gmHash };
@@ -1167,6 +1343,8 @@ export function buildStage1NodeForMember(
     sCb += c.weight * Math.min(ra, rb);
   }
   const metaRank = 1;
+  const effBulkProd = statsWithMoves.baseStats.def * (isShadow ? 0.8333333 : 1.0) * statsWithMoves.baseStats.hp;
+  const fallbackBulkMedian = tempoCfg.cpCap >= 10000 ? 46000 : tempoCfg.cpCap === 2500 ? 32500 : tempoCfg.cpCap <= 500 ? 6500 : 18500;
   return {
     id: `${speciesName}#${resolved.fastMove}/${resolved.chargedMove1}/${resolved.chargedMove2}#${resolved.ivs || "def"}#${resolved.isBestBuddy ? 1 : 0}`,
     name: speciesName,
@@ -1197,6 +1375,8 @@ export function buildStage1NodeForMember(
     zBeat: 0.5,
     zPace: 0.5,
     zBulk: 0.5,
+    effBulkProd,
+    bulkRatio: effBulkProd / Math.max(1, fallbackBulkMedian),
     sCb,
     metaEv1v1,
     ratingsByTarget: ratingsMap,
@@ -1427,7 +1607,8 @@ function computeDuoSafeSwapNeutralityBonus(
   pivotRatings.sort((a, b) => a - b);
   const p15 = pivotRatings[Math.floor(pivotRatings.length * 0.15)] ?? 400;
   const weakAvg = weakPts.length > 0 ? weakPts.reduce((s, v) => s + v, 0) / weakPts.length : pivot.metaEv1v1;
-  return (p15 - 400) * 0.12 + (weakAvg - 500) * 0.08 + pivot.zPace * 14.0;
+  const pivotBulkStability = (Math.min(1.15, pivot.bulkRatio || 1.0) - 0.85) * 10.0;
+  return (p15 - 400) * 0.12 + (weakAvg - 500) * 0.08 + pivot.zPace * 14.0 + pivotBulkStability;
 }
 
 /**
@@ -1455,58 +1636,77 @@ export function* synthesizeStage1ShortlistsGen(
   const isFeaturedNode = (n: Stage1CandidateNode): boolean =>
     featuredLower.some((f) => n.name.toLowerCase() === f || n.baseKey === f);
 
-  // Retain Featured + top 28 STAPLE + top 10 BREAKER/SPICE along with eligible Style / Spice alt variants
+  // Retain Featured + top 28 STAPLE + up to 10 dual-form Shadow/Normal siblings + top 10 BREAKER/SPICE
   const chosenSpeciesNodes: Stage1CandidateNode[] = [];
-  const addedBaseKeys = new Set<string>();
+  const addedFormKeys = new Set<string>();
+  const uniqueBaseSpecies = new Set<string>();
+  const formKeyOf = (n: Stage1CandidateNode): string => `${n.baseKey}|${n.isShadow ? "shadow" : "normal"}`;
   const addSpeciesGroup = (stdNode: Stage1CandidateNode) => {
-    addedBaseKeys.add(stdNode.baseKey);
+    const fk = formKeyOf(stdNode);
+    if (addedFormKeys.has(fk)) return;
+    addedFormKeys.add(fk);
+    uniqueBaseSpecies.add(stdNode.baseKey);
     chosenSpeciesNodes.push(stdNode);
     const spVars = nodes.filter((x) => x.name.toLowerCase() === stdNode.name.toLowerCase() && x !== stdNode);
     const bestUpgrade = spVars.find((x) => x.isLegacyUpgradeTarget && x.deltaEvVsStd >= 25.0);
-    if (bestUpgrade && chosenSpeciesNodes.length < 68) {
+    if (bestUpgrade && chosenSpeciesNodes.length < 78) {
       chosenSpeciesNodes.push(bestUpgrade);
     }
     const bestStyleAlt = spVars
       .filter((x) => x.isAltMoveset && !x.isSpiceTechMoveset && isVariantEligibleForSlot(x, "PACE"))
       .sort((a, b) => b.deltaEvVsStd - a.deltaEvVsStd)[0];
-    if (bestStyleAlt && chosenSpeciesNodes.length < 68) {
+    if (bestStyleAlt && chosenSpeciesNodes.length < 78) {
       chosenSpeciesNodes.push(bestStyleAlt);
     }
     const bestSpiceAlt = spVars
       .filter((x) => x !== bestStyleAlt && isVariantEligibleForSlot(x, "SPICE"))
       .sort((a, b) => b.maxCounterFlipGain - a.maxCounterFlipGain || b.deltaEvVsStd - a.deltaEvVsStd)[0];
-    if (bestSpiceAlt && chosenSpeciesNodes.length < 68) {
+    if (bestSpiceAlt && chosenSpeciesNodes.length < 78) {
       chosenSpeciesNodes.push(bestSpiceAlt);
     }
   };
 
   for (const n of nodes.filter((x) => !x.isAltMoveset && !x.isLegacyUpgradeTarget && isFeaturedNode(x))) {
-    if (!addedBaseKeys.has(n.baseKey)) addSpeciesGroup(n);
+    addSpeciesGroup(n);
   }
+  const stapleSorted = nodes
+    .filter((x) => !x.isAltMoveset && !x.isLegacyUpgradeTarget && x.metaTier === "STAPLE")
+    .sort((a, b) => a.metaRank - b.metaRank || b.metaEv1v1 - a.metaEv1v1);
   let stapleAdded = 0;
-  for (const n of nodes.filter((x) => !x.isAltMoveset && !x.isLegacyUpgradeTarget && x.metaTier === "STAPLE").sort((a, b) => a.metaRank - b.metaRank || b.metaEv1v1 - a.metaEv1v1)) {
+  for (const n of stapleSorted) {
     if (stapleAdded >= 28) break;
-    if (!addedBaseKeys.has(n.baseKey)) {
+    if (!uniqueBaseSpecies.has(n.baseKey)) {
       addSpeciesGroup(n);
       stapleAdded++;
     }
   }
+  let dualSibsAdded = 0;
+  for (const n of stapleSorted) {
+    if (dualSibsAdded >= 10 || chosenSpeciesNodes.length >= 74) break;
+    const fk = formKeyOf(n);
+    if (uniqueBaseSpecies.has(n.baseKey) && !addedFormKeys.has(fk)) {
+      addSpeciesGroup(n);
+      dualSibsAdded++;
+    }
+  }
   let offMetaAdded = 0;
   for (const n of nodes.filter((x) => !x.isAltMoveset && !x.isLegacyUpgradeTarget && x.metaTier !== "STAPLE").sort((a, b) => b.sCb - a.sCb)) {
-    if (offMetaAdded >= 10 || addedBaseKeys.size >= 38) break;
-    if (!addedBaseKeys.has(n.baseKey)) {
+    if (offMetaAdded >= 10 || uniqueBaseSpecies.size >= 38) break;
+    if (!uniqueBaseSpecies.has(n.baseKey)) {
       addSpeciesGroup(n);
       offMetaAdded++;
     }
   }
-  const topNodes = chosenSpeciesNodes.slice(0, 68);
+  const topNodes = chosenSpeciesNodes.slice(0, 78);
   const allTargets = input.metaTargets.slice(0, 25);
   const typeDominance = new Map<string, number>();
+  const seenTypeBase = new Set<string>();
   for (const n of topNodes) {
-    if (n.isAltMoveset || n.isLegacyUpgradeTarget) continue;
+    if (n.isAltMoveset || n.isLegacyUpgradeTarget || seenTypeBase.has(n.baseKey)) continue;
+    seenTypeBase.add(n.baseKey);
     for (const tp of n.types) typeDominance.set(tp, (typeDominance.get(tp) || 0) + 1);
   }
-  const uniqueSpeciesInPool = Math.max(1, addedBaseKeys.size);
+  const uniqueSpeciesInPool = Math.max(1, uniqueBaseSpecies.size);
   const isMonotypeCup = Array.from(typeDominance.values()).some((cnt) => cnt / uniqueSpeciesInPool > 0.7);
 
   const shortlistsByArchAndSlot: Record<TeamArchetype, Record<TempoSlotKind, Stage1ShortlistTrio[]>> = {

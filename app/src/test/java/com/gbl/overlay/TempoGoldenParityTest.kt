@@ -1516,4 +1516,103 @@ class TempoGoldenParityTest {
         org.junit.Assert.assertFalse("Switching out must reset Morpeko back to Full Belly Mode", svc.playerSlotMorpekoHangry[0])
         assertEquals(0, svc.playerSlotAtkStage[0])
     }
+
+    @Test
+    fun testShadowParityAndWhatIfAnalyzer() {
+        val root = loadGoldenVectorsJson()
+        val spv = root.getAsJsonObject("shadowParityVectors")
+        assertTrue("shadowParityVectors must exist", spv != null)
+
+        // 1. Shadow name normalization
+        for (el in spv.getAsJsonArray("shadowNameNormalizationCases")) {
+            val obj = el.asJsonObject
+            val input = obj.get("input").asString
+            val expected = obj.get("expected").asString
+            val rec = OverlayService.resolveRecommendedMovesForSpecies(input, "GREAT LEAGUE")
+            assertTrue("Expected resolved species for $input", rec != null)
+            assertEquals("Shadow normalization mismatch for $input", expected, rec!!.name)
+            assertTrue("$input must be detected as Shadow", OverlayService.isShadowPokemonNameStatic(input))
+        }
+
+        // 2. Return legality swap when toggling Sableye -> Shadow Sableye
+        val rl = spv.getAsJsonObject("returnLegalityCase")
+        val toggledSableye = OverlayService.buildShadowToggledMemberStatic(
+            OverlayService.TeamMember(
+                name = rl.get("species").asString,
+                cp = 1499,
+                fastMove = rl.get("fastMove").asString,
+                chargedMove1 = rl.get("chargedMove1").asString,
+                chargedMove2 = rl.get("chargedMove2").asString,
+                ivs = rl.get("ivs").asString
+            ),
+            targetShadow = true,
+            league = rl.get("league").asString
+        )
+        assertEquals("Shadow Sableye", toggledSableye.member.name)
+        assertTrue(
+            "Shadow Sableye must replace illegal Return",
+            !toggledSableye.member.chargedMove1.equals("Return", ignoreCase = true) &&
+                !toggledSableye.member.chargedMove2.equals("Return", ignoreCase = true)
+        )
+        assertTrue(
+            "Replacement charged moves must not duplicate",
+            !toggledSableye.member.chargedMove1.equals(toggledSableye.member.chargedMove2, ignoreCase = true)
+        )
+        assertTrue("Return replacement must emit moveAdjustedNote", !toggledSableye.moveAdjustedNote.isNullOrBlank())
+
+        // 3. Heuristic debiasing parity check
+        val biasObj = spv.getAsJsonObject("shadowBiasParitySpecies")
+        val biasLg = biasObj.get("league").asString
+        var biasDiffSum = 0.0
+        var biasCnt = 0
+        for (spEl in biasObj.getAsJsonArray("species")) {
+            val sp = spEl.asString
+            val nRec = OverlayService.resolveRecommendedMovesForSpecies(sp, biasLg)!!
+            val sRec = OverlayService.resolveRecommendedMovesForSpecies("Shadow $sp", biasLg)!!
+            for (oppEl in biasObj.getAsJsonArray("opponents")) {
+                val opp = oppEl.asString
+                val rNorm = OverlayService.calculateMatchupRatingStatic(
+                    nRec.name, opp, 1, 1, biasLg, nRec.defaultFastMove, nRec.chargedMove1, nRec.chargedMove2
+                )
+                val rShad = OverlayService.calculateMatchupRatingStatic(
+                    sRec.name, opp, 1, 1, biasLg, sRec.defaultFastMove, sRec.chargedMove1, sRec.chargedMove2
+                )
+                assertTrue("Ratings must stay in 1..1000", rNorm in 1..1000 && rShad in 1..1000)
+                biasDiffSum += (rShad - rNorm).toDouble()
+                biasCnt++
+            }
+        }
+        val meanDelta = biasDiffSum / kotlin.math.max(1, biasCnt).toDouble()
+        assertTrue("Shadow heuristic mean delta ($meanDelta) must not suffer systemic penalty", meanDelta >= -15.0)
+
+        // 4. Shadow What-If analyzer determinism & contract
+        val wiObj = spv.getAsJsonObject("shadowWhatIfVector")
+        val wiLg = wiObj.get("league").asString
+        val wiMembers = wiObj.getAsJsonArray("team").map { el ->
+            val r = OverlayService.resolveRecommendedMovesForSpecies(el.asString, wiLg)!!
+            OverlayService.TeamMember(
+                name = r.name,
+                cp = r.defaultCp,
+                fastMove = r.defaultFastMove,
+                chargedMove1 = r.chargedMove1,
+                chargedMove2 = r.chargedMove2,
+                ivs = OverlayService.formatDefaultIvsForLeague(r, wiLg)
+            )
+        }
+        val wi1 = OverlayService.runTeamShadowWhatIfAnalysisStatic(wiMembers, wiLg)
+        val wi2 = OverlayService.runTeamShadowWhatIfAnalysisStatic(wiMembers, wiLg)
+        assertTrue("combos size (${wi1.combos.size}) must be in 1..8", wi1.combos.size in 1..8)
+        assertEquals("All-Normal starting team must have baselineMask 0", 0, wi1.baselineMask)
+        assertTrue("recommendedEv (${wi1.recommendedEv}) must be >= baselineEv (${wi1.baselineEv})", wi1.recommendedEv >= wi1.baselineEv)
+        assertTrue(
+            "Valid shieldPressureLabel required",
+            wi1.recommendedCombo.bulkProfile.shieldPressureLabel in setOf(
+                "Balanced Shields",
+                "Moderate Shield Demand",
+                "High Shield Demand (Glass-Heavy)"
+            )
+        )
+        assertEquals("Shadow What-If recommendation must be deterministic", wi1.recommendedMask, wi2.recommendedMask)
+        assertEquals(wi1.recommendedEv, wi2.recommendedEv, 0.001)
+    }
 }

@@ -392,5 +392,31 @@
       "adviceRaw": "  Save   2 shields   for closer  ",
       "adviceNorm": "Save 2 shields for closer"
     }
+  },
+  "shadowParityVectors": {
+    "shadowNameNormalizationCases": [
+      { "input": "Shadow Feraligatr", "expected": "Shadow Feraligatr" },
+      { "input": "Feraligatr (Shadow)", "expected": "Shadow Feraligatr" },
+      { "input": "feraligatr_shadow", "expected": "Shadow Feraligatr" },
+      { "input": "Shadow Marowak (Alolan)", "expected": "Shadow Marowak (Alolan)" },
+      { "input": "Shadow Ninetales (Alolan)", "expected": "Shadow Ninetales (Alolan)" }
+    ],
+    "returnLegalityCase": {
+      "species": "Sableye",
+      "league": "GREAT LEAGUE",
+      "fastMove": "Shadow Claw",
+      "chargedMove1": "Return",
+      "chargedMove2": "Foul Play",
+      "ivs": "0/15/15"
+    },
+    "shadowBiasParitySpecies": {
+      "league": "GREAT LEAGUE",
+      "species": ["Feraligatr", "Quagsire", "Drapion", "Sableye"],
+      "opponents": ["Clodsire", "Azumarill", "Mandibuzz", "Dunsparce", "Gastrodon"]
+    },
+    "shadowWhatIfVector": {
+      "league": "GREAT LEAGUE",
+      "team": ["Clodsire", "Feraligatr", "Mandibuzz"]
+    }
   }
 }

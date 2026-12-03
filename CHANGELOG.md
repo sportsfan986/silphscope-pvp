@@ -2,6 +2,15 @@
 
 ---
 
+## v10.50 (2026-12-02) — Shadow Pokémon Debiasing, Synergy Engine & 100% Free Shadow What-If Analyzer
+
+- **Shadow Heuristic Debiasing & Legality (`combatSimulator.ts`, `pokemonDb.ts`, `PokemonDatabase.kt`, `TeamAndMetaEngine.kt`)**: Removes hardcoded `shadowBulkDelta` penalties across discrete/rough evaluators, raises Shadow fast-move scaling cap to `[0.55, 1.85]` with symmetric DPT-gated pressure, enriches offline GL/UL rankings and curated seeds, normalizes `(Shadow)` / `_shadow` / ` shadow` + trailing regional forms, fixes `pushChargedOpt` display move casing, and enforces automatic `Return` replacement when toggling Purified → Shadow.
+- **Stage 1/2 Shadow Synergy & Core Completer Competition (`tempoSynthesisEngine.ts`, `TempoSynthesisEngine.kt`, `tempoTurnSimEngine.ts`, `TempoTurnSimEngine.kt`, `microMetaCompleterEngine.ts`, `MicroMetaCompleterEngine.kt`)**: Adds Top-25 dual-form sibling seeding, `effBulkProd` / `bulkRatio`, DUO pivot bulk stability, `stdNodeByNameLower`, `seenInputKeys` Shadow bit, Stage 2 Shadow Sibling Optimization Pass (`siblingByFormKey` on Top-14 trios), `0.75 * simLead1v1 + 0.25 * matrixLead1v1` lead action blend, selection-only `bulkStabilityAdj` (zero arbitrary Shadow-count penalty), and Core Completer Stage 2 Shadow vs. Normal competition (raising GL curated Shadow representation from `0/45` to `10/45`, UL `3/45` to `10/45`, ML `0/45` to `4/45`).
+- **100% Free "What If Shadow / Non-Shadow" Analyzer (`ShadowWhatIfBar.tsx`, `App.tsx`, `TeamEditorSlotCard.tsx`, `MainActivity.kt`, `item_editor_pokemon_slot.xml`)**: Evaluates up to `2^3 = 8` mixes via Stage 2 Fog-of-War 3v3 Turn Sim across all leagues on Saved Teams and Anti-Meta Team Builder cards (`Δ Sim EV`, `Δ Core BR`, `Δ Win %`, Shield Synergy, Fast Breakpoints/Bulkpoints, Top-20 matchup flips, `Return` swap notes, Owned Built Roster matches, `Apply to Team` preserving `preset.id`, `Save as Copy`, `Use & Edit This Mix`) plus 1-tap `🌑 Shadow` / `☀️ Normal` toggles in Web & Android Team Editors.
+- **Golden Parity & Unit Tests (`tempo_golden_vectors.json`, `run-tempo-parity-tests.mjs`, `TempoGoldenParityTest.kt`)**: Adds synchronized TS & Kotlin `shadowParityVectors` covering name normalization, `Return` legality swap, heuristic debiasing, and deterministic What-If evaluation.
+
+---
+
 ## v10.41 (2026-12-02) — Dynamic Morpeko Aura Wheel Type Tracking (Full Belly Electric ↔ Hangry Dark)
 
 - **Live Android HUD, Shield Decision Card & DVR Frame State (`OverlayService.kt`, `BattleDvrEngine.kt`, `overlay.html`)**: Tracks per-slot Morpeko form state across Layer 1 idempotent charged-move flipping and Layer 2 banner OCR ground-truth sync (`Entering Hangry Mode!` / `Entering Full Belly Mode!`) without double-flipping, snapshots pre-throw Hangry state for post-charge HP/OCR/CMP attribution and Shield Decision verdicts, resets to Full Belly Mode on switch-out or faint, persists `userSlotMorpekoHangry` / `oppSlotMorpekoHangry` in `DvrFrame`, and renders automatic `⚡` (Electric) / `🌙` (Dark) badges on Aura Wheel rows.

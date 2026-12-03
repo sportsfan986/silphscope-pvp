@@ -2962,6 +2962,7 @@ internal fun OverlayService.Companion.applyRankingMovesForLeague(meta: PokemonMe
         if (raw != null && raw.trim().uppercase().endsWith("_PLUS")) return
         val formatted = raw?.let { formatMoveIdDisplay(it) }?.trim().orEmpty()
         if (formatted.isBlank() || formatted.endsWith("+") || formatted.equals("Struggle", ignoreCase = true) || formatted.equals("Frustration", ignoreCase = true)) return
+        if (effectiveShadow && isReturnMoveStatic(formatted)) return
         if (!effectiveChargedPool.isNullOrEmpty() && effectiveChargedPool.none { it.equals(formatted, ignoreCase = true) }) return
         if (orderedChargedNames.none { it.equals(formatted, ignoreCase = true) }) {
             orderedChargedNames.add(formatted)
@@ -3148,12 +3149,26 @@ internal fun OverlayService.Companion.resolveRecommendedMovesForSpecies(
     val cacheKey = "${trimmed.lowercase()}|$normLeague|${customCp ?: -1}|${customIvs?.trim()?.lowercase().orEmpty()}|${if (isBestBuddy) 1 else 0}"
     RESOLVED_SPECIES_CACHE[cacheKey]?.let { return it }
 
-    val isShadowInput = trimmed.startsWith("Shadow ", ignoreCase = true) || trimmed.contains("(Shadow)", ignoreCase = true)
-    val cleanNoShadow = trimmed
-        .replace(Regex("^Shadow\\s+", RegexOption.IGNORE_CASE), "")
-        .replace(Regex("\\s*\\(Shadow\\)", RegexOption.IGNORE_CASE), "")
-        .trim()
+    val isShadowInput = isShadowPokemonNameStatic(trimmed)
+    val rawCleanNoShadow = stripShadowPrefixStatic(trimmed)
+    val cleanNoShadow = Regex("^(.+?)\\s+(alolan|galarian|hisuian|paldean)$", RegexOption.IGNORE_CASE)
+        .replace(rawCleanNoShadow) { m ->
+            val reg = m.groupValues[2].lowercase().replaceFirstChar { it.uppercase() }
+            "${m.groupValues[1].trim()} ($reg)"
+        }
     val allMeta = getAllPokemonMeta()
+    val cleanUnderscoreId = cleanNoShadow.lowercase().replace("(", "").replace(")", "").replace(Regex("\\s+"), "_")
+
+    fun finalizeShadowResolved(resolved: PokemonMeta): PokemonMeta {
+        val withRankMoves = applyRankingMovesForLeague(applyRecommendedMoves(resolved), normLeague, isShadowInput)
+        val scaled = computeEffectiveCombatStats(withRankMoves, normLeague, customCp, customIvs, isBestBuddy)
+        val displayName = if (isShadowInput && !scaled.name.startsWith("Shadow ", ignoreCase = true)) {
+            "Shadow ${scaled.name}"
+        } else {
+            scaled.name
+        }
+        return if (displayName != scaled.name) scaled.copy(name = displayName) else scaled
+    }
 
     fun cacheAndReturn(resolved: PokemonMeta?): PokemonMeta? {
         if (resolved != null) {
@@ -3204,8 +3219,7 @@ internal fun OverlayService.Companion.resolveRecommendedMovesForSpecies(
                     ?: allMeta.firstOrNull { it.speciesId.equals("zygarde_complete", ignoreCase = true) }
         }
         if (zChosen != null) {
-            val withRankMoves = applyRankingMovesForLeague(applyRecommendedMoves(zChosen), normLeague, isShadowInput)
-            return cacheAndReturn(computeEffectiveCombatStats(withRankMoves, normLeague, customCp, customIvs, isBestBuddy))
+            return cacheAndReturn(finalizeShadowResolved(zChosen))
         }
     }
 
@@ -3213,27 +3227,25 @@ internal fun OverlayService.Companion.resolveRecommendedMovesForSpecies(
         it.name.equals(trimmed, ignoreCase = true) ||
             it.name.equals(cleanNoShadow, ignoreCase = true) ||
             (altFormQuery.isNotEmpty() && it.name.equals(altFormQuery, ignoreCase = true)) ||
+            it.speciesId.equals(cleanUnderscoreId, ignoreCase = true) ||
             (cleanNoShadow.contains("zygarde", ignoreCase = true) && cleanNoShadow.contains("complete", ignoreCase = true) && it.speciesId.equals("zygarde_complete", ignoreCase = true))
     }
     if (exactByName != null) {
-        val withRankMoves = applyRankingMovesForLeague(applyRecommendedMoves(exactByName), normLeague, isShadowInput)
-        return cacheAndReturn(computeEffectiveCombatStats(withRankMoves, normLeague, customCp, customIvs, isBestBuddy))
+        return cacheAndReturn(finalizeShadowResolved(exactByName))
     }
 
     val base = FormResolver.extractBaseSpecies(cleanNoShadow)
     val variants = FormResolver.getVariantsForSpecies(base, normLeague)
     if (variants.isNotEmpty()) {
         val chosen = FormResolver.resolveBestDefaultVariant(variants.first(), cleanNoShadow, normLeague)
-        val withRankMoves = applyRankingMovesForLeague(applyRecommendedMoves(chosen), normLeague, isShadowInput)
-        return cacheAndReturn(computeEffectiveCombatStats(withRankMoves, normLeague, customCp, customIvs, isBestBuddy))
+        return cacheAndReturn(finalizeShadowResolved(chosen))
     }
 
     val exactById = allMeta.find {
         it.speciesId.equals(cleanNoShadow.replace(" ", "_"), ignoreCase = true)
     }
     if (exactById != null) {
-        val withRankMoves = applyRankingMovesForLeague(applyRecommendedMoves(exactById), normLeague, isShadowInput)
-        return cacheAndReturn(computeEffectiveCombatStats(withRankMoves, normLeague, customCp, customIvs, isBestBuddy))
+        return cacheAndReturn(finalizeShadowResolved(exactById))
     }
 
     val partial = if (cleanNoShadow.length >= 4) {
@@ -3258,10 +3270,7 @@ internal fun OverlayService.Companion.resolveRecommendedMovesForSpecies(
                     (it.baseSpecies.length >= 4 && cleanNoShadow.lowercase().contains(it.baseSpecies.lowercase()))
             }
     } else null
-    return cacheAndReturn(partial?.let {
-        val withRankMoves = applyRankingMovesForLeague(applyRecommendedMoves(it), normLeague, isShadowInput)
-        computeEffectiveCombatStats(withRankMoves, normLeague, customCp, customIvs, isBestBuddy)
-    })
+    return cacheAndReturn(partial?.let { finalizeShadowResolved(it) })
 }
 
 /**
@@ -4293,9 +4302,16 @@ internal fun OverlayService.Companion.calculateMatchupRatingStatic(
         val atkEff = atkMeta.atk * (if (atkShadow) 1.2 else 1.0)
         val defBulk = defMeta.def * (if (defShadow) 0.8333333 else 1.0) *
             kotlin.math.sqrt((defMeta.hp.toDouble() / 160.0).coerceIn(0.65, 1.85))
-        val statRatio = (atkEff / defBulk.coerceAtLeast(40.0)).coerceIn(0.65, 1.55)
+        val statRatioRaw = atkEff / defBulk.coerceAtLeast(40.0)
+        val statRatio = if (atkShadow || defShadow) {
+            statRatioRaw.coerceIn(0.55, 1.85)
+        } else {
+            statRatioRaw.coerceIn(0.65, 1.55)
+        }
         val typeEff = getTypeEffectivenessStatic(fastType, defMeta.types)
-        return typeEff * (0.65 + 0.35 * dptNorm) * (0.78 + 0.22 * statRatio)
+        val shadowFastBoost = if (atkShadow) 1.0 + 0.08 * max(0.0, dptNorm - 0.85) else 1.0
+        val shadowFastVuln = if (defShadow) 1.0 + 0.06 * max(0.0, dptNorm - 0.85) else 1.0
+        return typeEff * (0.65 + 0.35 * dptNorm) * (0.78 + 0.22 * statRatio) * shadowFastBoost * shadowFastVuln
     }
 
     val uFastKey = uFast.lowercase().trim()
@@ -4312,7 +4328,6 @@ internal fun OverlayService.Companion.calculateMatchupRatingStatic(
     }
 
     val userFastEff = if (myIsAegislash) rawUserFastEff * getAegislashFastDmgMult(sUser) else rawUserFastEff
-    val shadowBulkDelta = (if (myShadow) -12 else 0) + (if (oppShadow) 12 else 0)
 
     fun chargedPressureAgainstShields(bestPct: Int, minPct: Int, defShields: Int): Double = when (defShields) {
         0 -> bestPct * 1.7
@@ -4391,8 +4406,6 @@ internal fun OverlayService.Companion.calculateMatchupRatingStatic(
     } else {
         120.0 + (avgShields - 1.0) * 35.0
     }
-    val shadowMultiplier = if (avgShields <= 1.0) 1.0 else avgShields
-    val effectiveShadowDelta = shadowBulkDelta * shadowMultiplier
     val shieldDiff = (sUser - sOpp).toDouble()
 
     val oppC3Stats = oppPlusMove?.let { resolveChargedMoveStatsStatic(it, oppMeta.types.firstOrNull() ?: "normal") }
@@ -4468,7 +4481,7 @@ internal fun OverlayService.Companion.calculateMatchupRatingStatic(
         // Do not add flat rating double-bonuses here.
         val uniqueMechanicsDelta = (myMimikyuDelta - oppMimikyuDelta)
 
-        val totalDelta = chargedDelta + fastDelta + effectiveShadowDelta + shieldAdvantageDelta + uniqueMechanicsDelta
+        val totalDelta = chargedDelta + fastDelta + shieldAdvantageDelta + uniqueMechanicsDelta
         return (500.0 + totalDelta).coerceIn(150.0, 850.0)
     }
 
@@ -4866,6 +4879,178 @@ internal fun OverlayService.Companion.withExclusiveBestBuddySlotStatic(
         val baseMeta = resolveRecommendedMovesForSpecies(slot.name, league, null, slot.ivs, shouldBeBb)
         val nextCp = baseMeta?.defaultCp?.takeIf { it >= 100 } ?: slot.cp
         slot.copy(cp = nextCp, isBestBuddy = shouldBeBb)
+    }
+    return preset.copy(pokemon = nextPokemon, updatedAt = System.currentTimeMillis())
+}
+
+internal data class ShadowToggleMemberResultKt(
+    val member: OverlayService.TeamMember,
+    val moveAdjustedNote: String? = null,
+    val matchedBuiltEntry: BuiltPokemonEntry? = null
+)
+
+internal fun OverlayService.Companion.isShadowPokemonNameStatic(name: String?): Boolean {
+    val trimmed = name?.trim().orEmpty()
+    if (trimmed.isEmpty()) return false
+    return trimmed.startsWith("Shadow ", ignoreCase = true) ||
+        trimmed.contains("(Shadow)", ignoreCase = true) ||
+        trimmed.endsWith("_shadow", ignoreCase = true) ||
+        Regex("\\s+shadow$", RegexOption.IGNORE_CASE).containsMatchIn(trimmed)
+}
+
+internal fun OverlayService.Companion.stripShadowPrefixStatic(name: String?): String {
+    return name?.trim().orEmpty()
+        .replace(Regex("^Shadow\\s+", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("\\s*\\(Shadow\\)", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("_shadow$", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("\\s+shadow$", RegexOption.IGNORE_CASE), "")
+        .trim()
+}
+
+internal fun OverlayService.Companion.toShadowVariantNameStatic(name: String, targetShadow: Boolean): String {
+    val base = stripShadowPrefixStatic(name)
+    if (base.isEmpty()) return name
+    return if (targetShadow) "Shadow $base" else base
+}
+
+internal fun OverlayService.Companion.getShadowEligibilityForMemberStatic(
+    member: OverlayService.TeamMember
+): Pair<Boolean, String?> {
+    val rawName = member.name.trim()
+    if (rawName.isEmpty()) return false to "Empty slot"
+    if (isMegaOrPrimalSpeciesStatic(rawName) || !member.megaFormName.isNullOrBlank()) {
+        return false to "Mega/Primal forms cannot be Shadow"
+    }
+    if (isShadowPokemonNameStatic(rawName)) return true to null
+    val clean = stripShadowPrefixStatic(rawName)
+    val meta = getAllPokemonMeta().find {
+        it.name.equals(clean, ignoreCase = true) ||
+            it.speciesId.equals(clean.replace(" ", "_"), ignoreCase = true)
+    } ?: resolveRecommendedMovesForSpecies(clean)
+    val ok = meta != null && FormResolver.isShadowEligibleVariant(meta)
+    return if (ok) true to null else false to "Shadow form unreleased in Pokémon GO"
+}
+
+internal fun OverlayService.Companion.getShadowEligibilityForSlotStatic(
+    slot: PokemonSlot
+): Pair<Boolean, String?> = getShadowEligibilityForMemberStatic(
+    OverlayService.TeamMember(
+        name = slot.name,
+        cp = slot.cp,
+        fastMove = slot.fastMove,
+        chargedMove1 = slot.chargedMove1,
+        chargedMove2 = slot.chargedMove2,
+        ivs = slot.ivs,
+        plusMoveLevel = slot.plusMoveLevel,
+        isBestBuddy = slot.isBestBuddy,
+        builtPokemonId = slot.builtPokemonId,
+        megaFormName = slot.megaFormName
+    )
+)
+
+internal fun OverlayService.Companion.buildShadowToggledMemberStatic(
+    member: OverlayService.TeamMember,
+    targetShadow: Boolean,
+    league: String,
+    builtRoster: List<BuiltPokemonEntry> = emptyList()
+): ShadowToggleMemberResultKt {
+    val curShadow = isShadowPokemonNameStatic(member.name)
+    if (curShadow == targetShadow && !(targetShadow && (isReturnMoveStatic(member.chargedMove1) || isReturnMoveStatic(member.chargedMove2)))) {
+        return ShadowToggleMemberResultKt(member = member)
+    }
+    val (eligible, _) = getShadowEligibilityForMemberStatic(member)
+    if (!eligible) return ShadowToggleMemberResultKt(member = member)
+
+    val normLeague = normalizeLeagueKeyStatic(league)
+    val targetName = toShadowVariantNameStatic(member.name, targetShadow)
+    val rec = resolveRecommendedMovesForSpecies(targetName, normLeague, null, member.ivs, member.isBestBuddy == true)
+    val cleanName = stripShadowPrefixStatic(rec?.name ?: targetName)
+
+    val ownedMatches: List<BuiltPokemonEntry> = if (builtRoster.isNotEmpty()) {
+        IvMatrixEngine.findMatchingBuiltPokemon(builtRoster, cleanName, normLeague, preferredShadow = targetShadow)
+    } else emptyList()
+    val bestOwned = ownedMatches.maxWithOrNull(compareBy<BuiltPokemonEntry> { it.cp }.thenBy { it.updatedAt })
+
+    val fast = bestOwned?.fastMove?.takeIf { it.isNotBlank() } ?: member.fastMove.ifBlank { rec?.defaultFastMove ?: "Quick Attack" }
+    var c1 = bestOwned?.chargedMove1?.takeIf { it.isNotBlank() } ?: member.chargedMove1.ifBlank { rec?.chargedMove1 ?: "Body Slam" }
+    var c2 = bestOwned?.chargedMove2?.takeIf { it.isNotBlank() } ?: member.chargedMove2.ifBlank { rec?.chargedMove2 ?: "Surf" }
+    var moveNote: String? = null
+
+    if (targetShadow) {
+        val fallbackPool: List<String> = listOfNotNull(
+            rec?.chargedMove1?.takeIf { !isReturnMoveStatic(it) },
+            rec?.chargedMove2?.takeIf { !isReturnMoveStatic(it) },
+            rec?.chargedMove3?.takeIf { !isReturnMoveStatic(it) },
+            rec?.chargedMove4?.takeIf { !isReturnMoveStatic(it) }
+        )
+        if (isReturnMoveStatic(c1)) {
+            val rep = fallbackPool.firstOrNull { !it.equals(c2, ignoreCase = true) } ?: fallbackPool.firstOrNull() ?: c2
+            moveNote = "Return → $rep (Shadows cannot learn Return)"
+            c1 = rep
+        }
+        if (isReturnMoveStatic(c2)) {
+            val rep = fallbackPool.firstOrNull { !it.equals(c1, ignoreCase = true) } ?: fallbackPool.firstOrNull() ?: c1
+            moveNote = if (moveNote != null) "$moveNote; Return → $rep" else "Return → $rep (Shadows cannot learn Return)"
+            c2 = rep
+        }
+    }
+
+    val ivsToUse = bestOwned?.ivs?.takeIf { it.isNotBlank() } ?: member.ivs
+    val bbToUse = bestOwned?.isBestBuddy ?: (member.isBestBuddy == true)
+    val rawNext = member.copy(
+        name = if (targetShadow) "Shadow $cleanName" else cleanName,
+        cp = bestOwned?.cp?.takeIf { it >= 100 } ?: member.cp,
+        fastMove = fast,
+        chargedMove1 = c1,
+        chargedMove2 = c2,
+        ivs = ivsToUse,
+        isBestBuddy = bbToUse,
+        builtPokemonId = bestOwned?.id
+    )
+    val scaled = resolveMegaScaledMemberStatic(rawNext, normLeague, useRaidHundoMegaIv = false, isBestBuddy = bbToUse)
+    return ShadowToggleMemberResultKt(
+        member = scaled.copy(
+            name = if (targetShadow) "Shadow $cleanName" else cleanName,
+            builtPokemonId = bestOwned?.id
+        ),
+        moveAdjustedNote = moveNote,
+        matchedBuiltEntry = bestOwned
+    )
+}
+
+internal fun OverlayService.Companion.withToggledShadowMaskStatic(
+    preset: TeamPreset,
+    mask: Int,
+    leagueOverride: String? = null,
+    builtRoster: List<BuiltPokemonEntry> = emptyList()
+): TeamPreset {
+    val league = leagueOverride?.takeIf { it.isNotBlank() } ?: preset.league.ifBlank { "GREAT LEAGUE" }
+    val nextPokemon = preset.pokemon.mapIndexed { idx, slot ->
+        if (idx >= 3) return@mapIndexed slot
+        val wantShadow = ((mask shr idx) and 1) == 1
+        val asMember = OverlayService.TeamMember(
+            name = slot.name,
+            cp = slot.cp,
+            fastMove = slot.fastMove,
+            chargedMove1 = slot.chargedMove1,
+            chargedMove2 = slot.chargedMove2,
+            ivs = slot.ivs,
+            plusMoveLevel = slot.plusMoveLevel,
+            isBestBuddy = slot.isBestBuddy,
+            builtPokemonId = slot.builtPokemonId,
+            megaFormName = slot.megaFormName
+        )
+        val toggled = buildShadowToggledMemberStatic(asMember, wantShadow, league, builtRoster).member
+        slot.copy(
+            name = toggled.name,
+            cp = toggled.cp,
+            fastMove = toggled.fastMove,
+            chargedMove1 = toggled.chargedMove1,
+            chargedMove2 = toggled.chargedMove2,
+            ivs = toggled.ivs,
+            isBestBuddy = toggled.isBestBuddy,
+            builtPokemonId = toggled.builtPokemonId
+        )
     }
     return preset.copy(pokemon = nextPokemon, updatedAt = System.currentTimeMillis())
 }

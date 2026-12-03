@@ -1334,11 +1334,21 @@ export function evaluateDiscreteShieldBattleRating(
       defender.baseStats.def *
       (defShadow ? 0.8333333 : 1.0) *
       Math.sqrt(Math.max(0.65, Math.min(1.85, defender.baseStats.hp / 160.0)));
-    const statRatio = Math.max(0.65, Math.min(1.55, atkEff / Math.max(40.0, defBulk)));
+    const statRatioRaw = atkEff / Math.max(40.0, defBulk);
+    const statRatio =
+      atkShadow || defShadow
+        ? Math.max(0.55, Math.min(1.85, statRatioRaw))
+        : Math.max(0.65, Math.min(1.55, statRatioRaw));
     const ept = energyGain / turns;
     const eptFactor = Math.max(0.80, Math.min(1.24, 0.84 + 0.16 * (ept / 3.5)));
+    const shadowFastBoost = atkShadow ? 1.0 + 0.08 * Math.max(0, dptNorm - 0.85) : 1.0;
+    const shadowFastVuln = defShadow ? 1.0 + 0.06 * Math.max(0, dptNorm - 0.85) : 1.0;
     const fastEff =
-      getTypeMultiplier(fm.type, defender.types) * (0.65 + 0.35 * dptNorm) * (0.78 + 0.22 * statRatio);
+      getTypeMultiplier(fm.type, defender.types) *
+      (0.65 + 0.35 * dptNorm) *
+      (0.78 + 0.22 * statRatio) *
+      shadowFastBoost *
+      shadowFastVuln;
     const energyMult = 1.0 * eptFactor;
     return { fastEff, energyMult };
   };
@@ -1462,11 +1472,8 @@ export function evaluateDiscreteShieldBattleRating(
     curr.energy < prev.energy || (curr.energy === prev.energy && curr.pct > prev.pct) ? curr : prev
   );
 
-  const shadowBulkDelta = (userResolved.isShadow ? -12 : 0) + (oppResolved.isShadow ? 12 : 0);
   const avgShields = (sUser + sOpp) * 0.5;
   const fastWeight = avgShields <= 1 ? 95 + avgShields * 25 : 120 + (avgShields - 1) * 35;
-  const shadowMultiplier = avgShields <= 1 ? 1 : avgShields;
-  const effectiveShadowDelta = shadowBulkDelta * shadowMultiplier;
   const shieldDiff = sUser - sOpp;
 
   const computeMimikyuIncomingEvaluation = (
@@ -1627,7 +1634,7 @@ export function evaluateDiscreteShieldBattleRating(
     const specialMechanicsDelta = userMimikyuBonus - oppMimikyuBonus;
 
     const raw = Math.round(
-      500 + chargedDelta + fastDelta + effectiveShadowDelta + shieldAdvantageDelta + specialMechanicsDelta
+      500 + chargedDelta + fastDelta + shieldAdvantageDelta + specialMechanicsDelta
     );
     return Math.max(150, Math.min(850, raw));
   };

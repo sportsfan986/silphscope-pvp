@@ -5328,26 +5328,34 @@ export function computeEffectiveStatsForLeague(
 export const LIVE_RANKINGS_LIST: Record<string, PokemonRankingEntry[]> = {
   "GREAT LEAGUE": [
     { speciesId: "clodsire", score: 95.1, moves: { fastMoves: [{ moveId: "POISON_STING", uses: 2200 }], chargedMoves: [{ moveId: "EARTHQUAKE", uses: 2000 }, { moveId: "STONE_EDGE", uses: 1500 }] }, moveset: ["POISON_STING", "EARTHQUAKE", "STONE_EDGE"] },
+    { speciesId: "feraligatr_shadow", score: 94.7, moves: { fastMoves: [{ moveId: "SHADOW_CLAW", uses: 2350 }], chargedMoves: [{ moveId: "HYDRO_CANNON", uses: 2400 }, { moveId: "ICE_BEAM", uses: 1300 }] }, moveset: ["SHADOW_CLAW", "HYDRO_CANNON", "ICE_BEAM"] },
     { speciesId: "feraligatr", score: 94.3, moves: { fastMoves: [{ moveId: "SHADOW_CLAW", uses: 2300 }], chargedMoves: [{ moveId: "HYDRO_CANNON", uses: 2400 }, { moveId: "ICE_BEAM", uses: 1200 }] }, moveset: ["SHADOW_CLAW", "HYDRO_CANNON", "ICE_BEAM"] },
     { speciesId: "mandibuzz", score: 93.6, moves: { fastMoves: [{ moveId: "SNARL", uses: 2100 }], chargedMoves: [{ moveId: "DARK_PULSE", uses: 2200 }, { moveId: "AERIAL_ACE", uses: 1300 }] }, moveset: ["SNARL", "DARK_PULSE", "AERIAL_ACE"] },
+    { speciesId: "sableye_shadow", score: 93.2, moves: { fastMoves: [{ moveId: "SHADOW_CLAW", uses: 2200 }], chargedMoves: [{ moveId: "FOUL_PLAY", uses: 2100 }, { moveId: "POWER_GEM", uses: 1800 }] }, moveset: ["SHADOW_CLAW", "FOUL_PLAY", "POWER_GEM"] },
     { speciesId: "azumarill", score: 92.9, moves: { fastMoves: [{ moveId: "BUBBLE", uses: 2000 }], chargedMoves: [{ moveId: "ICE_BEAM", uses: 1900 }, { moveId: "PLAY_ROUGH", uses: 1600 }] }, moveset: ["BUBBLE", "ICE_BEAM", "PLAY_ROUGH"] },
+    { speciesId: "quagsire_shadow", score: 92.6, moves: { fastMoves: [{ moveId: "MUD_SHOT", uses: 2200 }], chargedMoves: [{ moveId: "AQUA_TAIL", uses: 2100 }, { moveId: "STONE_EDGE", uses: 1800 }] }, moveset: ["MUD_SHOT", "AQUA_TAIL", "STONE_EDGE"] },
     { speciesId: "gastrodon", score: 92.2, moves: { fastMoves: [{ moveId: "MUD_SLAP", uses: 2250 }], chargedMoves: [{ moveId: "BODY_SLAM", uses: 2100 }, { moveId: "EARTH_POWER", uses: 1400 }] }, moveset: ["MUD_SLAP", "BODY_SLAM", "EARTH_POWER"] },
+    { speciesId: "drapion_shadow", score: 91.9, moves: { fastMoves: [{ moveId: "POISON_STING", uses: 2200 }], chargedMoves: [{ moveId: "AQUA_TAIL", uses: 2100 }, { moveId: "CRUNCH", uses: 1900 }] }, moveset: ["POISON_STING", "AQUA_TAIL", "CRUNCH"] },
     { speciesId: "malamar", score: 91.5, moves: { fastMoves: [{ moveId: "PSYWAVE", uses: 2200 }], chargedMoves: [{ moveId: "FOUL_PLAY", uses: 2100 }, { moveId: "SUPER_POWER", uses: 1800 }] }, moveset: ["PSYWAVE", "FOUL_PLAY", "SUPER_POWER"] },
     { speciesId: "dunsparce", score: 90.9, moves: { fastMoves: [{ moveId: "ROLLOUT", uses: 2100 }], chargedMoves: [{ moveId: "ROCK_SLIDE", uses: 1900 }, { moveId: "DRILL_RUN", uses: 1700 }] }, moveset: ["ROLLOUT", "ROCK_SLIDE", "DRILL_RUN"] },
     { speciesId: "annihilape", score: 90.4, moves: { fastMoves: [{ moveId: "COUNTER", uses: 2400 }], chargedMoves: [{ moveId: "RAGE_FIST", uses: 2300 }, { moveId: "ICE_PUNCH", uses: 1400 }] }, moveset: ["COUNTER", "RAGE_FIST", "ICE_PUNCH"] },
+    { speciesId: "annihilape_shadow", score: 90.1, moves: { fastMoves: [{ moveId: "COUNTER", uses: 2200 }], chargedMoves: [{ moveId: "RAGE_FIST", uses: 2100 }, { moveId: "ICE_PUNCH", uses: 1800 }] }, moveset: ["COUNTER", "RAGE_FIST", "ICE_PUNCH"] },
     { speciesId: "sandslash_alolan", score: 89.9, moves: { fastMoves: [{ moveId: "POWDER_SNOW", uses: 2200 }], chargedMoves: [{ moveId: "ICE_PUNCH", uses: 2100 }, { moveId: "DRILL_RUN", uses: 1800 }] }, moveset: ["POWDER_SNOW", "ICE_PUNCH", "DRILL_RUN"] },
     { speciesId: "primeape", score: 89.3, moves: { fastMoves: [{ moveId: "KARATE_CHOP", uses: 2200 }], chargedMoves: [{ moveId: "RAGE_FIST", uses: 2100 }, { moveId: "CLOSE_COMBAT", uses: 1800 }] }, moveset: ["KARATE_CHOP", "RAGE_FIST", "CLOSE_COMBAT"] }
   ],
   "ULTRA LEAGUE": [
     { speciesId: "zygarde_complete", score: 94.6, moves: { fastMoves: [{ moveId: "DRAGON_TAIL", uses: 2300 }], chargedMoves: [{ moveId: "CRUNCH", uses: 2100 }, { moveId: "EARTHQUAKE", uses: 1800 }] }, moveset: ["DRAGON_TAIL", "CRUNCH", "EARTHQUAKE"] },
+    { speciesId: "feraligatr_shadow", score: 94.1, moves: { fastMoves: [{ moveId: "SHADOW_CLAW", uses: 2400 }], chargedMoves: [{ moveId: "HYDRO_CANNON", uses: 2500 }, { moveId: "ICE_BEAM", uses: 1300 }] }, moveset: ["SHADOW_CLAW", "HYDRO_CANNON", "ICE_BEAM"] },
     { speciesId: "feraligatr", score: 93.8, moves: { fastMoves: [{ moveId: "SHADOW_CLAW", uses: 2400 }], chargedMoves: [{ moveId: "HYDRO_CANNON", uses: 2500 }, { moveId: "ICE_BEAM", uses: 1300 }] }, moveset: ["SHADOW_CLAW", "HYDRO_CANNON", "ICE_BEAM"] },
     { speciesId: "giratina_altered", score: 93.1, moves: { fastMoves: [{ moveId: "SHADOW_CLAW", uses: 2300 }], chargedMoves: [{ moveId: "DRAGON_CLAW", uses: 2400 }, { moveId: "ANCIENT_POWER", uses: 1100 }] }, moveset: ["SHADOW_CLAW", "DRAGON_CLAW", "ANCIENT_POWER"] },
     { speciesId: "cresselia", score: 92.4, moves: { fastMoves: [{ moveId: "PSYCHO_CUT", uses: 2200 }], chargedMoves: [{ moveId: "GRASS_KNOT", uses: 2000 }, { moveId: "MOONBLAST", uses: 1800 }] }, moveset: ["PSYCHO_CUT", "GRASS_KNOT", "MOONBLAST"] },
     { speciesId: "registeel", score: 91.9, moves: { fastMoves: [{ moveId: "LOCK_ON", uses: 2500 }], chargedMoves: [{ moveId: "FOCUS_BLAST", uses: 2100 }, { moveId: "ZAP_CANNON", uses: 1800 }] }, moveset: ["LOCK_ON", "FOCUS_BLAST", "ZAP_CANNON"] },
+    { speciesId: "drapion_shadow", score: 91.5, moves: { fastMoves: [{ moveId: "POISON_STING", uses: 2200 }], chargedMoves: [{ moveId: "AQUA_TAIL", uses: 2100 }, { moveId: "CRUNCH", uses: 1900 }] }, moveset: ["POISON_STING", "AQUA_TAIL", "CRUNCH"] },
     { speciesId: "cobalion", score: 91.2, moves: { fastMoves: [{ moveId: "DOUBLE_KICK", uses: 2200 }], chargedMoves: [{ moveId: "SACRED_SWORD", uses: 2300 }, { moveId: "STONE_EDGE", uses: 1400 }] }, moveset: ["DOUBLE_KICK", "SACRED_SWORD", "STONE_EDGE"] },
     { speciesId: "corviknight", score: 90.8, moves: { fastMoves: [{ moveId: "SAND_ATTACK", uses: 2000 }], chargedMoves: [{ moveId: "AIR_CUTTER", uses: 1800 }, { moveId: "IRON_HEAD", uses: 1700 }] }, moveset: ["SAND_ATTACK", "AIR_CUTTER", "IRON_HEAD"] },
     { speciesId: "lickilicky", score: 90.3, moves: { fastMoves: [{ moveId: "ROLLOUT", uses: 2100 }], chargedMoves: [{ moveId: "BODY_SLAM", uses: 2200 }, { moveId: "SHADOW_BALL", uses: 1700 }] }, moveset: ["ROLLOUT", "BODY_SLAM", "SHADOW_BALL"] },
     { speciesId: "annihilape", score: 89.8, moves: { fastMoves: [{ moveId: "COUNTER", uses: 2400 }], chargedMoves: [{ moveId: "RAGE_FIST", uses: 2300 }, { moveId: "ICE_PUNCH", uses: 1400 }] }, moveset: ["COUNTER", "RAGE_FIST", "ICE_PUNCH"] },
+    { speciesId: "dragonite_shadow", score: 89.5, moves: { fastMoves: [{ moveId: "DRAGON_BREATH", uses: 2300 }], chargedMoves: [{ moveId: "DRAGON_CLAW", uses: 2200 }, { moveId: "SUPER_POWER", uses: 1800 }] }, moveset: ["DRAGON_BREATH", "DRAGON_CLAW", "SUPER_POWER"] },
     { speciesId: "talonflame", score: 89.1, moves: { fastMoves: [{ moveId: "INCINERATE", uses: 2300 }], chargedMoves: [{ moveId: "FLY", uses: 2200 }, { moveId: "FLAME_CHARGE", uses: 1600 }] }, moveset: ["INCINERATE", "FLY", "FLAME_CHARGE"] }
   ],
   "MASTER LEAGUE": [
@@ -6913,6 +6921,7 @@ export function applyRankingMovesToPokemonStats(
     const formatted = formatMoveIdToDisplayName(raw).trim();
 
     if (!formatted || formatted.endsWith("+") || formatted.toLowerCase() === "struggle" || formatted.toLowerCase() === "frustration") return;
+    if (isShadow && isReturnMove(formatted)) return;
     if (poolCharged.length > 0 && !poolCharged.some((p) => p.toLowerCase() === formatted.toLowerCase())) return;
     if (!orderedChargedNames.some((n) => n.toLowerCase() === formatted.toLowerCase())) {
       orderedChargedNames.push(formatted);
@@ -8040,7 +8049,22 @@ export function getRecommendedMovesForPokemon(
 } | null {
   const trimmed = (rawName || "").trim();
   if (!trimmed) return null;
-  const rawClean = trimmed.replace(/^Shadow\s+/i, "").replace(/\s*\(Shadow\)/i, "").trim();
+  const isShadowInput =
+    /^Shadow\s+/i.test(trimmed) ||
+    /\(Shadow\)/i.test(trimmed) ||
+    /_shadow$/i.test(trimmed) ||
+    /\s+shadow$/i.test(trimmed);
+  let rawClean = trimmed
+    .replace(/^Shadow\s+/i, "")
+    .replace(/\s*\(Shadow\)/i, "")
+    .replace(/_shadow$/i, "")
+    .replace(/\s+shadow$/i, "")
+    .trim();
+  // Normalize trailing regional words (e.g. "muk alolan" -> "Muk (Alolan)") for _shadow speciesId fallbacks
+  rawClean = rawClean.replace(
+    /^(.+?)\s+(alolan|galarian|hisuian|paldean)$/i,
+    (_, base, reg) => `${base.trim()} (${reg.charAt(0).toUpperCase()}${reg.slice(1).toLowerCase()})`
+  );
   const aliasMap: Record<string, string> = {
     "zamazenta (crowned shield)": "Zamazenta (Crowned)",
     "zacian (crowned sword)": "Zacian (Crowned)",
@@ -8051,6 +8075,10 @@ export function getRecommendedMovesForPokemon(
   const megaAlt = buildAlternateMegaPrimalQueryName(cleanName);
   const canonMega = canonicalizeMegaPrimalDisplayName(cleanName);
   const entries = Object.values(POKEMON_DATABASE);
+  const cleanUnderscoreId = cleanName
+    .toLowerCase()
+    .replace(/[()]/g, "")
+    .replace(/\s+/g, "_");
 
   const exact =
     zExact ||
@@ -8064,7 +8092,7 @@ export function getRecommendedMovesForPokemon(
         p.name.toLowerCase() === cleanName.toLowerCase() ||
         (canonMega && p.name.toLowerCase() === canonMega.toLowerCase()) ||
         (megaAlt && p.name.toLowerCase() === megaAlt.toLowerCase()) ||
-        p.speciesId.toLowerCase() === cleanName.toLowerCase().replace(/\s+/g, "_")
+        p.speciesId.toLowerCase() === cleanUnderscoreId
     );
 
   if (!exact) {
@@ -8083,7 +8111,7 @@ export function getRecommendedMovesForPokemon(
           ? 2492
           : 3450;
       return {
-        name: trimmed.toLowerCase().startsWith("shadow ") ? `Shadow ${builtinAlt.name}` : builtinAlt.name,
+        name: isShadowInput ? `Shadow ${builtinAlt.name}` : builtinAlt.name,
         cp: defaultCp,
         fastMove: builtinAlt.fastMove,
         chargedMove1: builtinAlt.chargedMove1,
@@ -8126,14 +8154,13 @@ export function getRecommendedMovesForPokemon(
   if (!partial) return null;
 
   const normLeague = normalizeLeagueName(league);
-  const scaled = computeEffectiveStatsForLeague(partial, normLeague, undefined, customIvs, undefined, isBestBuddy);
+  const scaled = computeEffectiveStatsForLeague(partial, normLeague, undefined, customIvs, isShadowInput, isBestBuddy);
   const ivTuple = parseIvTriplet(customIvs, normLeague, partial);
 
   const cpCap = getLeagueCpCap(normLeague);
   const parentLeagueKey = cpCap >= 10000 ? "MASTER LEAGUE" : cpCap === 2500 ? "ULTRA LEAGUE" : "GREAT LEAGUE";
   const leagueMap = LIVE_RANKINGS_MAP[normLeague] || LIVE_RANKINGS_MAP[league.toUpperCase()];
   const parentMap = LIVE_RANKINGS_MAP[parentLeagueKey];
-  const isShadowInput = trimmed.toLowerCase().startsWith("shadow ");
   const sidLow = partial.speciesId.toLowerCase();
   const stanceSid = stripShadowAndBattleFormSuffix(sidLow);
   const findInMap = (m?: Map<string, PokemonRankingEntry>) =>
@@ -8149,22 +8176,29 @@ export function getRecommendedMovesForPokemon(
 
   const topFastId = rankingEntry?.moveset?.[0] || rankingEntry?.moves.fastMoves[0]?.moveId;
   const orderedChargedNames: string[] = [];
+  const pushChargedOpt = (rawMove?: string, alreadyDisplay: boolean = false) => {
+    if (!rawMove) return;
+    const formatted = (alreadyDisplay ? rawMove : formatMoveIdToDisplayName(rawMove)).trim();
+    if (!formatted || formatted.endsWith("+") || formatted.toLowerCase() === "struggle" || formatted.toLowerCase() === "frustration") {
+      return;
+    }
+    if (isShadowInput && isReturnMove(formatted)) return;
+    if (!orderedChargedNames.some((n) => n.toLowerCase() === formatted.toLowerCase())) {
+      orderedChargedNames.push(formatted);
+    }
+  };
   if (rankingEntry?.moveset && rankingEntry.moveset.length > 1) {
     for (const mId of rankingEntry.moveset.slice(1)) {
-      const formatted = formatMoveIdToDisplayName(mId);
-      if (formatted && !formatted.endsWith("+") && !orderedChargedNames.some((n) => n.toLowerCase() === formatted.toLowerCase())) {
-        orderedChargedNames.push(formatted);
-      }
+      pushChargedOpt(mId);
     }
   }
   if (rankingEntry?.moves.chargedMoves) {
     for (const cm of rankingEntry.moves.chargedMoves) {
-      const formatted = formatMoveIdToDisplayName(cm.moveId);
-      if (formatted && !formatted.endsWith("+") && !orderedChargedNames.some((n) => n.toLowerCase() === formatted.toLowerCase())) {
-        orderedChargedNames.push(formatted);
-      }
+      pushChargedOpt(cm.moveId);
     }
   }
+  for (const cm of scaled.chargedMoves) pushChargedOpt(cm.name, true);
+  for (const cm of partial.chargedMoves) pushChargedOpt(cm.name, true);
 
   const resolvedFast = topFastId
     ? formatMoveIdToDisplayName(topFastId)
@@ -8717,4 +8751,69 @@ export function withExclusiveBestBuddySlot(team: TeamPreset, targetIdx: number):
     updatedAt: Date.now()
   };
 }
+
+/**
+ * Returns true if the given Pokémon display name represents a Shadow variant.
+ */
+export function isShadowPokemonName(name?: string | null): boolean {
+  const trimmed = (name || "").trim();
+  if (!trimmed) return false;
+  return (
+    /^Shadow\s+/i.test(trimmed) ||
+    /\(Shadow\)/i.test(trimmed) ||
+    /_shadow$/i.test(trimmed) ||
+    /\s+shadow$/i.test(trimmed)
+  );
+}
+
+/**
+ * Strips any Shadow prefix/suffix from a Pokémon display name.
+ */
+export function stripShadowPrefix(name?: string | null): string {
+  return (name || "")
+    .trim()
+    .replace(/^Shadow\s+/i, "")
+    .replace(/\s*\(Shadow\)/i, "")
+    .replace(/_shadow$/i, "")
+    .replace(/\s+shadow$/i, "")
+    .trim();
+}
+
+/**
+ * Converts a Pokémon name to its Shadow or Non-Shadow canonical display name.
+ */
+export function toShadowVariantName(name: string, targetShadow: boolean): string {
+  const base = stripShadowPrefix(name);
+  if (!base) return name;
+  return targetShadow ? `Shadow ${base}` : base;
+}
+
+/**
+ * Checks whether a TeamMember can legally be toggled between Shadow and Non-Shadow in Pokémon GO.
+ */
+export function getShadowEligibilityForMember(member: TeamMember): {
+  eligible: boolean;
+  reason?: string;
+} {
+  const rawName = (member?.name || "").trim();
+  if (!rawName) return { eligible: false, reason: "Empty slot" };
+  if (isMegaOrPrimalSpecies(rawName) || Boolean(member.megaFormName?.trim())) {
+    return { eligible: false, reason: "Mega/Primal forms cannot be Shadow" };
+  }
+  if (isShadowPokemonName(rawName)) {
+    return { eligible: true };
+  }
+  const dbMatch = findPokemonByName(rawName);
+  const ok = isSpeciesShadowEligibleWeb(
+    dbMatch?.name || rawName,
+    dbMatch?.baseSpecies,
+    dbMatch?.speciesId,
+    dbMatch?.formLabel
+  );
+  if (!ok) {
+    return { eligible: false, reason: "Shadow form unreleased in Pokémon GO" };
+  }
+  return { eligible: true };
+}
+
 

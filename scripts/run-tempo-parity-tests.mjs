@@ -1558,7 +1558,81 @@ try {
   const roHang = engine.rollout3v3FromStateZeroGc(mrpTeam, oppTeamClod, { ...baseMidState, uMorpekoHangry: true }, "empirical_skilled");
   assert.ok(roHang.terminalWinProb > roFull.terminalWinProb, `Hangry start (${roHang.terminalWinProb}) vs 60% Clodsire must beat Full Belly (${roFull.terminalWinProb})`);
 
-  console.log(`[PASS] All 33 TypeScript Tempo Golden Parity + Morpeko Aura Wheel (Elec ${awElecClod}%->Dark ${awDarkClod}% vs Clod; Elec ${awElecAzu}%->Dark ${awDarkAzu}% vs Azu) vectors passed!`);
+  // Shadow Parity Vectors: name normalization, Return legality, heuristic debiasing, What-If analyzer
+  const spv = vectors.shadowParityVectors;
+  assert.ok(spv, "shadowParityVectors must exist in tempo_golden_vectors.json");
+  for (const nc of spv.shadowNameNormalizationCases) {
+    const rec = engine.getRecommendedMovesForPokemon(nc.input, "GREAT LEAGUE");
+    assert.ok(rec && rec.name === nc.expected, `Shadow normalization ${nc.input} -> expected ${nc.expected}, got ${rec?.name}`);
+    assert.ok(engine.isShadowPokemonName(nc.input), `${nc.input} must be detected as Shadow`);
+  }
+  const rl = spv.returnLegalityCase;
+  const toggledSableye = engine.buildShadowToggledMember(
+    { id: "ret-1", name: rl.species, cp: 1499, fastMove: rl.fastMove, chargedMove1: rl.chargedMove1, chargedMove2: rl.chargedMove2, ivs: rl.ivs },
+    true,
+    rl.league
+  );
+  assert.equal(toggledSableye.member.name, "Shadow Sableye", "Sableye must toggle to Shadow Sableye");
+  assert.ok(
+    toggledSableye.member.chargedMove1.toLowerCase() !== "return" && toggledSableye.member.chargedMove2.toLowerCase() !== "return",
+    "Shadow Sableye must replace illegal Return"
+  );
+  assert.notEqual(
+    toggledSableye.member.chargedMove1.toLowerCase(),
+    toggledSableye.member.chargedMove2.toLowerCase(),
+    "Shadow Sableye replacement charged moves must not duplicate"
+  );
+  assert.ok(Boolean(toggledSableye.moveAdjustedNote), "Shadow Return replacement must emit moveAdjustedNote");
+
+  const biasLg = spv.shadowBiasParitySpecies.league;
+  let biasDiffSum = 0;
+  let biasCnt = 0;
+  for (const sp of spv.shadowBiasParitySpecies.species) {
+    const nRec = engine.getRecommendedMovesForPokemon(sp, biasLg);
+    const sRec = engine.getRecommendedMovesForPokemon(`Shadow ${sp}`, biasLg);
+    assert.ok(nRec && sRec, `Recommendations must exist for ${sp} and Shadow ${sp}`);
+    for (const opp of spv.shadowBiasParitySpecies.opponents) {
+      const rNorm = engine.evaluateDiscreteShieldBattleRating(
+        { id: `bn-${sp}`, name: nRec.name, cp: nRec.cp, fastMove: nRec.fastMove, chargedMove1: nRec.chargedMove1, chargedMove2: nRec.chargedMove2, ivs: nRec.defaultIvs },
+        opp, 1, 1, biasLg
+      );
+      const rShad = engine.evaluateDiscreteShieldBattleRating(
+        { id: `bs-${sp}`, name: sRec.name, cp: sRec.cp, fastMove: sRec.fastMove, chargedMove1: sRec.chargedMove1, chargedMove2: sRec.chargedMove2, ivs: sRec.defaultIvs },
+        opp, 1, 1, biasLg
+      );
+      assert.ok(rShad >= 1 && rShad <= 1000 && rNorm >= 1 && rNorm <= 1000, "Heuristic Shadow/Normal ratings must stay in 1..1000");
+      biasDiffSum += rShad - rNorm;
+      biasCnt++;
+    }
+  }
+  const meanShadowHeurDelta = biasDiffSum / Math.max(1, biasCnt);
+  assert.ok(
+    meanShadowHeurDelta >= -15,
+    `Shadow heuristic mean delta vs Normal (${meanShadowHeurDelta.toFixed(1)}) must not suffer systemic penalty`
+  );
+
+  const whatIfMembers = spv.shadowWhatIfVector.team.map((sp, i) => {
+    const r = engine.getRecommendedMovesForPokemon(sp, spv.shadowWhatIfVector.league);
+    return {
+      id: `wi-${i}`,
+      name: r.name,
+      cp: r.cp,
+      fastMove: r.fastMove,
+      chargedMove1: r.chargedMove1,
+      chargedMove2: r.chargedMove2,
+      ivs: r.defaultIvs
+    };
+  });
+  const wiReport1 = engine.runTeamShadowWhatIfAnalysis(whatIfMembers, spv.shadowWhatIfVector.league);
+  const wiReport2 = engine.runTeamShadowWhatIfAnalysis(whatIfMembers, spv.shadowWhatIfVector.league);
+  assert.ok(wiReport1.combos.length >= 1 && wiReport1.combos.length <= 8, `combos length (${wiReport1.combos.length}) must be in 1..8`);
+  assert.equal(wiReport1.baselineMask, 0, "All-Normal starting team must have baselineMask 0");
+  assert.ok(wiReport1.recommendedEv >= wiReport1.baselineEv, `recommendedEv (${wiReport1.recommendedEv}) must be >= baselineEv (${wiReport1.baselineEv})`);
+  assert.ok(["Balanced Shields", "Moderate Shield Demand", "High Shield Demand (Glass-Heavy)"].includes(wiReport1.recommendedCombo.bulkProfile.shieldPressureLabel));
+  assert.equal(wiReport1.recommendedMask, wiReport2.recommendedMask, "Shadow What-If recommendation must be deterministic");
+  assert.equal(wiReport1.recommendedEv, wiReport2.recommendedEv, "Shadow What-If EV must be deterministic");
+
+  console.log(`[PASS] All 33 TypeScript Tempo Golden Parity + Shadow Parity + Morpeko Aura Wheel (Elec ${awElecClod}%->Dark ${awDarkClod}% vs Clod; Elec ${awElecAzu}%->Dark ${awDarkAzu}% vs Azu) vectors passed!`);
 } finally {
   if (fs.existsSync(outBundle)) fs.unlinkSync(outBundle);
   if (fs.existsSync(outBqBundle)) fs.unlinkSync(outBqBundle);

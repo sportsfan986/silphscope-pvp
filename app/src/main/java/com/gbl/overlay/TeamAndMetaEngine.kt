@@ -281,11 +281,10 @@ internal fun OverlayService.Companion.calculateFastRoughMatchupRatingStatic(
 
     val avgShields = (sUser + sOpp) * 0.5
     val fastWeight = if (avgShields <= 1.0) 95.0 + avgShields * 25.0 else 120.0 + (avgShields - 1.0) * 35.0
-    val shadowBulkDelta = ((if (myShadow) -12 else 0) + (if (oppShadow) 12 else 0)) * (if (avgShields <= 1.0) 1.0 else avgShields)
     val shieldDiff = (sUser - sOpp).toDouble()
     val shieldAdvantageDelta = shieldDiff * (85.0 + 0.65 * ((bestOppCharged + bestUserCharged) * 0.5))
 
-    val totalDelta = 2.0 * (userRawPressure - oppRawPressure) + (userFastEff - oppFastEff) * fastWeight + shadowBulkDelta + shieldAdvantageDelta
+    val totalDelta = 2.0 * (userRawPressure - oppRawPressure) + (userFastEff - oppFastEff) * fastWeight + shieldAdvantageDelta
     return (500.0 + totalDelta).roundToInt().coerceIn(150, 850)
 }
 
@@ -14831,4 +14830,43 @@ internal fun OverlayService.Companion.computePersonalBestTempoSlotStatic(
     return bestSlot?.let {
         PersonalBestTempoSummaryKt(slot = it, winRatePct = (bestWr * 100.0).roundToInt(), games = bestGames)
     }
+}
+
+internal fun OverlayService.Companion.runTeamShadowWhatIfAnalysisStatic(
+    members: List<TeamMember>,
+    league: String,
+    syncLogs: List<SyncBattleLogRecord> = emptyList(),
+    userElo: Int = 2200,
+    archetype: String = "ABC",
+    builtRoster: List<BuiltPokemonEntry> = emptyList()
+): TempoTurnSimEngine.TeamShadowWhatIfReport {
+    val normLeague = normalizeLeagueKeyStatic(league)
+    val metaCands = getTop100MetaCandidatesForLeagueStatic(normLeague, 40)
+    val metaTargets: List<TempoSynthesisEngine.MetaTargetWeight> = metaCands.mapIndexed { mIdx, c ->
+        val w = kotlin.math.max(0.005, 1.0 / (mIdx + 3.0))
+        TempoSynthesisEngine.MetaTargetWeight(
+            name = c.name,
+            weight = w,
+            roleLeadWeight = w,
+            roleSwapWeight = w,
+            roleCloserWeight = w,
+            rank = mIdx + 1
+        )
+    }
+    val coreDist = TempoSynthesisEngine.buildEmpiricalCoreDistribution(
+        normLeague,
+        metaTargets,
+        syncLogs,
+        userElo
+    )
+    return TempoTurnSimEngine.analyzeTeamShadowSubstitutions(
+        teamMembers = members,
+        league = normLeague,
+        coreDist = coreDist,
+        archetype = archetype,
+        builtRoster = builtRoster,
+        computeStaticCoreBr = { mems ->
+            evaluateOrAutoOrderTeamStatic(mems, normLeague, emptyList(), autoReorder = false).machineAggBr
+        }
+    )
 }

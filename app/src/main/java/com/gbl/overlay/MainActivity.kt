@@ -19016,10 +19016,13 @@ class MainActivity : AppCompatActivity() {
             val stage2LeadPb = preset.leadPlaybook.orEmpty()
             val isMasterLeaguePreset = OverlayService.resolveLeagueTempoConfigStatic(resolvedLeague).isMasterLeague ||
                 resolvedLeague.contains("MASTER", ignoreCase = true)
+            val hasAnyShadowEligibleSlot = preset.pokemon.take(3).any {
+                OverlayService.getShadowEligibilityForSlotStatic(it).first
+            }
             val hasProCoachCard = OverlayService.getEffectiveReplayTierStatic(prefs) in setOf("pro", "vip", "comp")
             if (containerPlaybook != null) {
                 containerPlaybook.removeAllViews()
-                if (teamPlaybook != null || customCoachingNote.isNotEmpty() || stage2LeadPb.isNotEmpty() || isMasterLeaguePreset) {
+                if (teamPlaybook != null || customCoachingNote.isNotEmpty() || stage2LeadPb.isNotEmpty() || isMasterLeaguePreset || hasAnyShadowEligibleSlot) {
                     containerPlaybook.visibility = android.view.View.VISIBLE
                     if (teamPlaybook != null) {
                         if (!hasProCoachCard) {
@@ -19362,6 +19365,170 @@ class MainActivity : AppCompatActivity() {
                         }
                         bbCard.addView(slotToggleRow)
                         containerPlaybook.addView(bbCard)
+                    }
+                    if (hasAnyShadowEligibleSlot && preset.pokemon.isNotEmpty()) {
+                        val shadowCard = LinearLayout(this).apply {
+                            orientation = LinearLayout.VERTICAL
+                            background = android.graphics.drawable.GradientDrawable().apply {
+                                cornerRadius = 7f * density
+                                setColor(0xFF140F24.toInt())
+                                setStroke((1f * density).toInt().coerceAtLeast(1), 0x55A855F7)
+                            }
+                            val spH = (8 * density).toInt()
+                            val spV = (6 * density).toInt()
+                            setPadding(spH, spV, spH, spV)
+                            layoutParams = LinearLayout.LayoutParams(
+                                LinearLayout.LayoutParams.MATCH_PARENT,
+                                LinearLayout.LayoutParams.WRAP_CONTENT
+                            ).apply {
+                                topMargin = (5 * density).toInt()
+                            }
+                        }
+                        val shHeader = LinearLayout(this).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = android.view.Gravity.CENTER_VERTICAL
+                        }
+                        shHeader.addView(TextView(this).apply {
+                            text = "🌑 Shadow What-If (FREE)"
+                            setTextColor(0xFFD8B4FE.toInt())
+                            textSize = 9.8f
+                            setTypeface(typeface, android.graphics.Typeface.BOLD)
+                            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                        })
+                        val btnCheckSh = TextView(this).apply {
+                            text = "🔮 Shadow Check"
+                            setTextColor(0xFFF3E8FF.toInt())
+                            textSize = 9.5f
+                            setTypeface(typeface, android.graphics.Typeface.BOLD)
+                            setPadding((7 * density).toInt(), (3 * density).toInt(), (7 * density).toInt(), (3 * density).toInt())
+                            background = android.graphics.drawable.GradientDrawable().apply {
+                                cornerRadius = 5f * density
+                                setColor(0x33A855F7)
+                                setStroke((1 * density).toInt().coerceAtLeast(1), 0x88C084FC.toInt())
+                            }
+                        }
+                        btnCheckSh.setOnClickListener {
+                            btnCheckSh.text = "Scanning Mixes..."
+                            btnCheckSh.isEnabled = false
+                            lifecycleScope.launch(Dispatchers.Default) {
+                                val builtRoster = loadBuiltPokemonRoster()
+                                val report = try {
+                                    val syncLogs = OverlayService.loadSeasonSyncLogsForLeagueStatic(prefs, gson, resolvedLeague, isShow6 = false, empiricalLimit = null)
+                                    val members = preset.pokemon.take(3).map { s ->
+                                        OverlayService.TeamMember(
+                                            name = s.name,
+                                            cp = s.cp,
+                                            fastMove = s.fastMove,
+                                            chargedMove1 = s.chargedMove1,
+                                            chargedMove2 = s.chargedMove2,
+                                            ivs = s.ivs,
+                                            plusMoveLevel = s.plusMoveLevel,
+                                            isBestBuddy = s.isBestBuddy,
+                                            builtPokemonId = s.builtPokemonId,
+                                            megaFormName = s.megaFormName
+                                        )
+                                    }
+                                    OverlayService.runTeamShadowWhatIfAnalysisStatic(
+                                        members = members,
+                                        league = resolvedLeague,
+                                        syncLogs = syncLogs,
+                                        userElo = OverlayService.activeCurrentUserElo ?: 2200,
+                                        archetype = preset.archetype ?: "ABC",
+                                        builtRoster = builtRoster
+                                    )
+                                } catch (_: Exception) {
+                                    null
+                                }
+                                runOnUiThread {
+                                    btnCheckSh.text = "🔮 Shadow Check"
+                                    btnCheckSh.isEnabled = true
+                                    if (report == null) {
+                                        Toast.makeText(this@MainActivity, "Shadow What-If unavailable for this team.", Toast.LENGTH_SHORT).show()
+                                        return@runOnUiThread
+                                    }
+                                    showShadowWhatIfComparisonDialog(
+                                        title = "🌑 Shadow What-If (${preset.name})",
+                                        report = report,
+                                        primaryLabel = "Apply Optimal Mix",
+                                        onApplyOptimal = { _ ->
+                                            val updatedPreset = OverlayService.withToggledShadowMaskStatic(preset, report.recommendedMask, resolvedLeague, builtRoster)
+                                            val updatedList = loadPresets().map { if (it.id == preset.id) updatedPreset else it }
+                                            savePresets(updatedList)
+                                            refreshPresetsUi()
+                                            triggerTwoDeviceCloudSync(silent = true)
+                                            Toast.makeText(this@MainActivity, "🌑 Applied Shadow Mix (${report.recommendedCombo.label})", Toast.LENGTH_SHORT).show()
+                                        },
+                                        copyLabel = "Save as Copy",
+                                        onSaveAsCopy = { _ ->
+                                            val toggled = OverlayService.withToggledShadowMaskStatic(preset, report.recommendedMask, resolvedLeague, builtRoster)
+                                            val copied = toggled.copy(
+                                                id = "preset-shadow-${System.currentTimeMillis()}",
+                                                name = "${preset.name} (Shadow Mix)",
+                                                updatedAt = System.currentTimeMillis()
+                                            )
+                                            savePresets(listOf(copied) + loadPresets())
+                                            refreshPresetsUi()
+                                            triggerTwoDeviceCloudSync(silent = true)
+                                            Toast.makeText(this@MainActivity, "📋 Saved copy: ${copied.name}", Toast.LENGTH_SHORT).show()
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                        shHeader.addView(btnCheckSh)
+                        shadowCard.addView(shHeader)
+
+                        val shSlotRow = LinearLayout(this).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            setPadding(0, (4 * density).toInt(), 0, 0)
+                        }
+                        val baseMaskNow = preset.pokemon.take(3).foldIndexed(0) { idx, acc, s ->
+                            if (OverlayService.isShadowPokemonNameStatic(s.name)) acc or (1 shl idx) else acc
+                        }
+                        preset.pokemon.take(3).forEachIndexed { sIdx, slot ->
+                            val isShActive = OverlayService.isShadowPokemonNameStatic(slot.name)
+                            val elig = OverlayService.getShadowEligibilityForSlotStatic(slot)
+                            shSlotRow.addView(TextView(this).apply {
+                                val shortNm = OverlayService.abbrPokeCompactStatic(OverlayService.stripShadowPrefixStatic(slot.name))
+                                text = when {
+                                    !elig.first -> "🚫 $shortNm"
+                                    isShActive -> "🌑 Sh.$shortNm"
+                                    else -> "☀️ $shortNm"
+                                }
+                                textSize = 9.0f
+                                setTextColor(
+                                    when {
+                                        !elig.first -> 0xFF64748B.toInt()
+                                        isShActive -> 0xFFF3E8FF.toInt()
+                                        else -> 0xFFCBD5E1.toInt()
+                                    }
+                                )
+                                setTypeface(typeface, if (isShActive) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+                                alpha = if (elig.first) 1.0f else 0.55f
+                                setPadding((5 * density).toInt(), (3 * density).toInt(), (5 * density).toInt(), (3 * density).toInt())
+                                background = android.graphics.drawable.GradientDrawable().apply {
+                                    cornerRadius = 5f * density
+                                    setColor(if (isShActive) 0x44A855F7 else 0xFF0F172A.toInt())
+                                    setStroke((1 * density).toInt().coerceAtLeast(1), if (isShActive) 0xFFC084FC.toInt() else 0xFF334155.toInt())
+                                }
+                                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                                    if (sIdx < 2) marginEnd = (4 * density).toInt()
+                                }
+                                gravity = android.view.Gravity.CENTER
+                                if (elig.first) {
+                                    setOnClickListener {
+                                        val nextMask = baseMaskNow xor (1 shl sIdx)
+                                        val updatedPreset = OverlayService.withToggledShadowMaskStatic(preset, nextMask, resolvedLeague, loadBuiltPokemonRoster())
+                                        val updatedList = loadPresets().map { if (it.id == preset.id) updatedPreset else it }
+                                        savePresets(updatedList)
+                                        refreshPresetsUi()
+                                        triggerTwoDeviceCloudSync(silent = true)
+                                    }
+                                }
+                            })
+                        }
+                        shadowCard.addView(shSlotRow)
+                        containerPlaybook.addView(shadowCard)
                     }
                 } else {
                     containerPlaybook.visibility = android.view.View.GONE
@@ -23591,6 +23758,61 @@ class MainActivity : AppCompatActivity() {
             }
 
             topRow.addView(badgeTv)
+            if (opt.pokemon.any { OverlayService.getShadowEligibilityForMemberStatic(it).first }) {
+                val shadowBtn = Button(this).apply {
+                    text = "🔮 Shadow"
+                    textSize = 10.0f
+                    minWidth = 0
+                    minimumWidth = 0
+                    val padH = (8 * density).toInt()
+                    setPadding(padH, 0, padH, 0)
+                    backgroundTintList = android.content.res.ColorStateList.valueOf(0xFF6B21A8.toInt())
+                    setTextColor(0xFFF3E8FF.toInt())
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        (32 * density).toInt()
+                    ).apply {
+                        marginEnd = (4 * density).toInt()
+                    }
+                    setOnClickListener {
+                        text = "Scanning..."
+                        isEnabled = false
+                        lifecycleScope.launch(Dispatchers.Default) {
+                            val builtRoster = loadBuiltPokemonRoster()
+                            val report = try {
+                                val syncLogs = OverlayService.loadSeasonSyncLogsForLeagueStatic(prefs, gson, cupLeague, isShow6 = false, empiricalLimit = null)
+                                OverlayService.runTeamShadowWhatIfAnalysisStatic(
+                                    members = opt.pokemon,
+                                    league = cupLeague,
+                                    syncLogs = syncLogs,
+                                    userElo = OverlayService.activeCurrentUserElo ?: 2200,
+                                    archetype = opt.archetype,
+                                    builtRoster = builtRoster
+                                )
+                            } catch (_: Exception) {
+                                null
+                            }
+                            runOnUiThread {
+                                text = "🔮 Shadow"
+                                isEnabled = true
+                                if (report == null) {
+                                    Toast.makeText(this@MainActivity, "Shadow What-If unavailable for this lineup.", Toast.LENGTH_SHORT).show()
+                                    return@runOnUiThread
+                                }
+                                showShadowWhatIfComparisonDialog(
+                                    title = "🌑 Shadow What-If (#${opt.rank} ${opt.archetype})",
+                                    report = report,
+                                    primaryLabel = "Use & Edit Optimal Mix",
+                                    onApplyOptimal = { mems ->
+                                        selectAntiMetaTeamOptionAndOpenEditor(opt.copy(pokemon = mems))
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+                topRow.addView(shadowBtn)
+            }
             topRow.addView(selectBtn)
             card.addView(topRow)
 
@@ -23880,6 +24102,76 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun showShadowWhatIfComparisonDialog(
+        title: String,
+        report: TempoTurnSimEngine.TeamShadowWhatIfReport,
+        primaryLabel: String,
+        onApplyOptimal: (List<OverlayService.TeamMember>) -> Unit,
+        copyLabel: String? = null,
+        onSaveAsCopy: ((List<OverlayService.TeamMember>) -> Unit)? = null
+    ) {
+        val sb = StringBuilder()
+        val rec = report.recommendedCombo
+        val evSign = if (report.recommendedDeltaEv >= 0) "+" else ""
+        val brSign = if (rec.deltaCoreBr >= 0) "+" else ""
+        val winSign = if (rec.deltaWinPct >= 0) "+" else ""
+        sb.append("Current Mix: ${report.currentCombo.label}\n")
+        sb.append("  EV ${"%.1f".format(report.baselineEv)} | Core BR ${report.baselineCoreBr} | Win ${"%.1f".format(report.baselineWinPct)}%\n\n")
+        sb.append("★ Optimal Mix: ${rec.label}\n")
+        sb.append("  EV ${"%.1f".format(report.recommendedEv)} ($evSign${"%.1f".format(report.recommendedDeltaEv)}) | Core BR ${report.recommendedCoreBr} ($brSign${rec.deltaCoreBr}) | Win ${"%.1f".format(report.recommendedWinPct)}% ($winSign${"%.1f".format(rec.deltaWinPct)}%)\n")
+        sb.append("🛡️ ${rec.bulkProfile.shieldPressureLabel}: ${rec.bulkProfile.synergyHeadline}\n")
+        if (rec.moveAdjustedNotes.isNotEmpty()) {
+            sb.append("🔄 ${rec.moveAdjustedNotes.joinToString(" · ")}\n")
+        }
+        sb.append("\nEvaluated Combinations:\n")
+        for (c in report.combos.take(6)) {
+            val mark = when (c.mask) {
+                report.recommendedMask -> "★ "
+                report.baselineMask -> "• "
+                else -> "  "
+            }
+            val dSign = if (c.deltaEv >= 0) "+" else ""
+            val curTag = if (c.mask == report.baselineMask) " [Current]" else ""
+            val ownTag = if (c.ownedBuiltSlots.isNotEmpty()) " [📦 Owned]" else ""
+            sb.append("${mark}${c.label}: EV ${"%.1f".format(c.simEv)} ($dSign${"%.1f".format(c.deltaEv)})$curTag$ownTag\n")
+        }
+        sb.append("\nPer-Slot Breakdown:\n")
+        for (sd in report.slotDiagnostics) {
+            val sDelta = if (sd.canToggle) {
+                val sSign = if (sd.soloDeltaEv >= 0) "+" else ""
+                val arrow = if (sd.currentlyShadow) "→Normal" else "→Shadow"
+                "$arrow $sSign${"%.1f".format(sd.soloDeltaEv)} EV"
+            } else {
+                sd.ineligibleReason ?: "Fixed"
+            }
+            sb.append("• Slot ${sd.slotIndex + 1} (${sd.baseName}): $sDelta")
+            if (sd.usedBuiltSpecimen) sb.append(" · 📦 Owned")
+            if (sd.fastBreakpoints.isNotEmpty()) sb.append("\n    ⚔️ ${sd.fastBreakpoints.take(2).joinToString(", ")}")
+            if (sd.fastBulkpoints.isNotEmpty()) sb.append("\n    🛡️ ${sd.fastBulkpoints.take(2).joinToString(", ")}")
+            sb.append("\n")
+        }
+        if (report.keyGains.isNotEmpty()) {
+            sb.append("\n✅ Key Gains: ${report.keyGains.joinToString(", ") { "${it.opponent} (+${it.delta})" }}")
+        }
+        if (report.keyDrops.isNotEmpty()) {
+            sb.append("\n⚠️ Key Drops: ${report.keyDrops.joinToString(", ") { "${it.opponent} (${it.delta})" }}")
+        }
+
+        val builder = AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMessage(sb.toString().trim())
+            .setPositiveButton(primaryLabel) { _, _ ->
+                onApplyOptimal(report.recommendedCombo.members)
+            }
+            .setNegativeButton("Close", null)
+        if (!copyLabel.isNullOrBlank() && onSaveAsCopy != null) {
+            builder.setNeutralButton(copyLabel) { _, _ ->
+                onSaveAsCopy(report.recommendedCombo.members)
+            }
+        }
+        builder.show()
+    }
+
     private fun selectAntiMetaTeamOptionAndOpenEditor(option: OverlayService.Companion.AntiMetaTeamOption) {
         val defaultName = OverlayService.formatAntiMetaDefaultTeamNameStatic(option.league)
         val slots = option.pokemon.map {
@@ -23958,6 +24250,7 @@ class MainActivity : AppCompatActivity() {
             val root: android.view.View = dialogView.findViewById(cardId)
             val roleTitle: TextView = root.findViewById(R.id.text_slot_role_title)
             val brBadge: TextView = root.findViewById(R.id.text_slot_br)
+            val btnShadowToggle: Button = root.findViewById(R.id.btn_slot_shadow_toggle)
             val btnAutoFillMoves: Button = root.findViewById(R.id.btn_slot_autofill_moves)
             val nameEdit: AutoCompleteTextView = root.findViewById(R.id.edit_slot_name)
             val cpEdit: EditText = root.findViewById(R.id.edit_slot_cp)
@@ -24544,6 +24837,19 @@ class MainActivity : AppCompatActivity() {
                 ui.roleTitle.text = roleTitles[idx] + altTag + plusTag
                 ui.brBadge.text = brBadges[idx].first
                 ui.brBadge.setTextColor(android.graphics.Color.parseColor(brBadges[idx].second))
+                val curMember = rawMembers.getOrNull(idx)
+                val isShadowElig = curMember != null && OverlayService.getShadowEligibilityForMemberStatic(curMember).first
+                if (isShadowElig && curMember != null) {
+                    val isSh = OverlayService.isShadowPokemonNameStatic(curMember.name)
+                    ui.btnShadowToggle.visibility = android.view.View.VISIBLE
+                    ui.btnShadowToggle.text = if (isSh) "🌑 Shadow" else "☀️ Normal"
+                    ui.btnShadowToggle.backgroundTintList = android.content.res.ColorStateList.valueOf(
+                        if (isSh) 0xFF581C87.toInt() else 0xFF0F172A.toInt()
+                    )
+                    ui.btnShadowToggle.setTextColor(if (isSh) 0xFFF3E8FF.toInt() else 0xFFCBD5E1.toInt())
+                } else {
+                    ui.btnShadowToggle.visibility = android.view.View.GONE
+                }
             }
 
             return eval
@@ -24685,6 +24991,57 @@ class MainActivity : AppCompatActivity() {
             }
             ui.btnAutoFillMoves.setOnClickListener {
                 autoFillMovesForSlot(ui.nameEdit, ui.cpEdit, ui.ivCtrl, ui.fastEdit, ui.c1Edit, ui.c2Edit, forceOverwrite = true)
+            }
+            ui.btnShadowToggle.setOnClickListener {
+                val slotIdx = slotUis.indexOf(ui).coerceAtLeast(0)
+                val curLg = currentLeagueProvider()
+                val sl = resolveCurrentDialogSlots(curLg).getOrNull(slotIdx) ?: return@setOnClickListener
+                val curMember = OverlayService.TeamMember(
+                    name = sl.name,
+                    cp = sl.cp,
+                    fastMove = sl.fastMove,
+                    chargedMove1 = sl.chargedMove1,
+                    chargedMove2 = sl.chargedMove2,
+                    ivs = sl.ivs,
+                    plusMoveLevel = sl.plusMoveLevel,
+                    isBestBuddy = sl.isBestBuddy,
+                    builtPokemonId = sl.builtPokemonId,
+                    megaFormName = megaForms.getOrNull(slotIdx)
+                )
+                val wantShadow = !OverlayService.isShadowPokemonNameStatic(curMember.name)
+                val res = OverlayService.buildShadowToggledMemberStatic(curMember, wantShadow, curLg, loadBuiltPokemonRoster())
+                val toggled = res.member
+                val ivParts = toggled.ivs.orEmpty().split("/").mapNotNull { it.trim().toIntOrNull() }
+                val recMeta = OverlayService.resolveRecommendedMovesForSpecies(toggled.name, curLg)
+                val ivTriple = if (ivParts.size >= 3) {
+                    Triple(ivParts[0], ivParts[1], ivParts[2])
+                } else if (recMeta != null) {
+                    OverlayService.parseIvTriplet(toggled.ivs, curLg, recMeta)
+                } else {
+                    Triple(0, 15, 15)
+                }
+                suppressIvChangeCallback = true
+                ui.nameEdit.setText(toggled.name, false)
+                ui.cpEdit.setText(toggled.cp.toString())
+                ui.fastEdit.setText(toggled.fastMove, false)
+                ui.c1Edit.setText(toggled.chargedMove1, false)
+                ui.c2Edit.setText(toggled.chargedMove2, false)
+                ui.ivCtrl.setValues(
+                    ivTriple.first,
+                    ivTriple.second,
+                    ivTriple.third,
+                    toggled.isBestBuddy == true,
+                    res.matchedBuiltEntry?.id ?: toggled.builtPokemonId,
+                    notify = false
+                )
+                suppressIvChangeCallback = false
+                ui.refreshChargedSwapLock()
+                if (!res.moveAdjustedNote.isNullOrBlank()) {
+                    Toast.makeText(this@MainActivity, "🔄 ${res.moveAdjustedNote}", Toast.LENGTH_SHORT).show()
+                } else if (res.matchedBuiltEntry != null) {
+                    Toast.makeText(this@MainActivity, "📦 Matched Built ${res.matchedBuiltEntry.speciesName} (${toggled.ivs})", Toast.LENGTH_SHORT).show()
+                }
+                refreshDialogTeamEvaluation(autoReorder = false)
             }
         }
 

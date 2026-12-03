@@ -122,6 +122,73 @@ object TempoTurnSimEngine {
         val slots: List<BestBuddySlotReport>
     )
 
+    data class TeamBulkSynergyProfile(
+        val shadowCount: Int,
+        val bulkAnchorCount: Int,
+        val glassSlotCount: Int,
+        val avgBulkRatio: Double,
+        val shieldPressureLabel: String,
+        val synergyHeadline: String
+    )
+
+    data class ShadowMatchupFlip(
+        val opponent: String,
+        val baseRating: Int,
+        val altRating: Int,
+        val delta: Int,
+        val roleIndex: Int,
+        val kind: String
+    )
+
+    data class ShadowSlotDiagnostic(
+        val slotIndex: Int,
+        val baseName: String,
+        val altName: String,
+        val currentlyShadow: Boolean,
+        val canToggle: Boolean,
+        val ineligibleReason: String?,
+        val moveAdjustedNote: String?,
+        val usedBuiltSpecimen: Boolean,
+        val builtPokemonId: String?,
+        val soloDeltaEv: Double,
+        val fastBreakpoints: List<String>,
+        val fastBulkpoints: List<String>
+    )
+
+    data class ShadowComboEvaluation(
+        val mask: Int,
+        val label: String,
+        val members: List<TeamMember>,
+        val simEv: Double,
+        val deltaEv: Double,
+        val simWinPct: Double,
+        val deltaWinPct: Double,
+        val coreBr: Int,
+        val deltaCoreBr: Int,
+        val bulkProfile: TeamBulkSynergyProfile,
+        val moveAdjustedNotes: List<String>,
+        val ownedBuiltSlots: List<Int>
+    )
+
+    data class TeamShadowWhatIfReport(
+        val league: String,
+        val baselineMask: Int,
+        val recommendedMask: Int,
+        val baselineEv: Double,
+        val recommendedEv: Double,
+        val recommendedDeltaEv: Double,
+        val baselineCoreBr: Int,
+        val recommendedCoreBr: Int,
+        val baselineWinPct: Double,
+        val recommendedWinPct: Double,
+        val currentCombo: ShadowComboEvaluation,
+        val recommendedCombo: ShadowComboEvaluation,
+        val combos: List<ShadowComboEvaluation>,
+        val slotDiagnostics: List<ShadowSlotDiagnostic>,
+        val keyGains: List<ShadowMatchupFlip>,
+        val keyDrops: List<ShadowMatchupFlip>
+    )
+
     data class Lead1v1And2v2SimResult(
         val r1v1: Int,
         val r2v2: Int,
@@ -1383,7 +1450,7 @@ object TempoTurnSimEngine {
 
             val simLead1v1 = scoreHeadToHeadZeroGc(myTeam[0], pM1, myTeam[0].maxHp, pM1.maxHp).roundToInt()
             val matrixLead1v1 = trio.slots[0].ratingsByTarget[m1.name]?.r11 ?: simLead1v1
-            val lead1v1 = min(matrixLead1v1, simLead1v1)
+            val lead1v1 = (0.75 * simLead1v1 + 0.25 * matrixLead1v1).roundToInt()
             val stayLockBr = when (trio.archetype) {
                 "ABB" -> priors.abbLeadStayMinBr
                 "DUO" -> min(545, priors.duoLeadStayMinBr)
@@ -1552,11 +1619,11 @@ object TempoTurnSimEngine {
         val effTargets = if (metaTargets.isNotEmpty()) metaTargets else coreDist.metaTargets
 
         val nodeById = HashMap<String, TempoSynthesisEngine.Stage1CandidateNode>()
-        val stdNodeByBaseKey = HashMap<String, TempoSynthesisEngine.Stage1CandidateNode>()
+        val stdNodeByNameLower = HashMap<String, TempoSynthesisEngine.Stage1CandidateNode>()
         for (n in poolNodes) {
             nodeById[n.id] = n
             if (!n.isAltMoveset && !n.isLegacyUpgradeTarget) {
-                stdNodeByBaseKey.putIfAbsent(n.baseKey, n)
+                stdNodeByNameLower.putIfAbsent(n.member.name.trim().lowercase(), n)
             }
         }
         for (slotMap in shortlistsByArchAndSlot.values) {
@@ -1565,7 +1632,7 @@ object TempoTurnSimEngine {
                     for (n in t.slots) {
                         nodeById.putIfAbsent(n.id, n)
                         if (!n.isAltMoveset && !n.isLegacyUpgradeTarget) {
-                            stdNodeByBaseKey.putIfAbsent(n.baseKey, n)
+                            stdNodeByNameLower.putIfAbsent(n.member.name.trim().lowercase(), n)
                         }
                     }
                 }
@@ -1586,7 +1653,7 @@ object TempoTurnSimEngine {
             )
         }
         fun toStdNode(s: TempoSynthesisEngine.Stage1CandidateNode): TempoSynthesisEngine.Stage1CandidateNode {
-            val match = stdNodeByBaseKey[s.baseKey]
+            val match = stdNodeByNameLower[s.member.name.trim().lowercase()]
             if (match != null && match.dex == s.dex && match.member.cp == s.member.cp) {
                 return match
             }
@@ -1644,7 +1711,9 @@ object TempoTurnSimEngine {
             }
             val uniqueCands = ArrayList<Stage1ShortlistTrio>(allCands.size)
             for (trio in allCands) {
-                val inputKey = trio.slots.map { "${it.dex}:${it.member.fastMove}:${it.member.chargedMove1}:${it.member.chargedMove2}" }.sorted().joinToString("|")
+                val inputKey = trio.slots.map {
+                    "${it.dex}:${if (OverlayService.isShadowPokemonNameStatic(it.name)) "S" else "N"}:${it.member.fastMove}:${it.member.chargedMove1}:${it.member.chargedMove2}"
+                }.sorted().joinToString("|")
                 if (seenInputKeys.add(inputKey)) {
                     uniqueCands.add(trio)
                 }
@@ -1729,6 +1798,54 @@ object TempoTurnSimEngine {
                                 evaluatedPool.add(apexRes)
                             }
                         }
+                    }
+                }
+            }
+
+            // Stage 2 Shadow Sibling Optimization Pass (evaluates Shadow <-> Non-Shadow on Top-14 trios per slot)
+            val siblingByFormKey = HashMap<String, TempoSynthesisEngine.Stage1CandidateNode>()
+            for (n in nodeById.values) {
+                val fk = "${n.dex}|${if (n.isShadow) 1 else 0}"
+                val prev = siblingByFormKey[fk]
+                if (prev == null || ((prev.isAltMoveset || prev.isLegacyUpgradeTarget) && !n.isAltMoveset && !n.isLegacyUpgradeTarget)) {
+                    siblingByFormKey[fk] = n
+                }
+            }
+            val shadowSeedSnapshot = evaluatedPool.sortedByDescending { it.sFinal }.take(14)
+            for (curRes in shadowSeedSnapshot) {
+                if (isCancelled?.invoke() == true) {
+                    throw kotlinx.coroutines.CancellationException("Anti-Meta generation cancelled")
+                }
+                val slotsList = curRes.trio.slots
+                for (sIdx in slotsList.indices) {
+                    val s = slotsList[sIdx]
+                    if (isFeatSlot(s)) continue
+                    val canToggle = OverlayService.getShadowEligibilityForMemberStatic(s.member).first
+                    if (!canToggle) continue
+                    val targetShadow = !OverlayService.isShadowPokemonNameStatic(s.name)
+                    val formKey = "${s.dex}|${if (targetShadow) 1 else 0}"
+                    var sibNode = siblingByFormKey[formKey]
+                    if (sibNode == null) {
+                        val toggledMember = OverlayService.buildShadowToggledMemberStatic(s.member, targetShadow, curRes.trio.league).member
+                        val built = TempoSynthesisEngine.buildStage1NodeForMember(toggledMember, curRes.trio.league, effTargets, coreDist, false)
+                        if (built != null) {
+                            sibNode = built
+                            siblingByFormKey[formKey] = built
+                        }
+                    }
+                    if (sibNode == null) continue
+                    if (slotsList.indices.any { idx -> idx != sIdx && slotsList[idx].dex == sibNode.dex }) continue
+                    val sibSlots = slotsList.toMutableList().apply { this[sIdx] = sibNode }
+                    val sibValid = when (arch) {
+                        "ABB" -> TempoSynthesisEngine.isValidAbbStructure(sibSlots[0], sibSlots[1], sibSlots[2], effTargets)
+                        "DUO" -> TempoSynthesisEngine.isValidDuoStructure(sibSlots[0], sibSlots[1], sibSlots[2], effTargets, isMonotypeCup)
+                        else -> TempoSynthesisEngine.isValidAbcStructure(sibSlots[0], sibSlots[1], sibSlots[2])
+                    }
+                    if (!sibValid) continue
+                    val sibTrio = rebuildTrioWithSlots(curRes.trio, sibSlots, "shad")
+                    val rk = resSlotKey(sibTrio)
+                    if (seenPoolKeys.add(rk)) {
+                        evaluatedPool.add(evalCached(sibTrio))
                     }
                 }
             }
@@ -1866,7 +1983,17 @@ object TempoTurnSimEngine {
                 } else null
             }
 
-            val bestCmp = compareByDescending<CuratedStage2Result> { it.sFinal }.thenByDescending { it.simWinPct }
+            fun bulkStabilityAdj(c: CuratedStage2Result, slot: TempoSlotKind): Double {
+                if (slot != TempoSlotKind.BEST_OVERALL && slot != TempoSlotKind.PACE) return 0.0
+                val prof = computeTeamBulkSynergyProfileFromNodes(c.trio.slots, c.trio.league)
+                if (prof.bulkAnchorCount > 0 || prof.glassSlotCount < 2) return 0.0
+                return if (slot == TempoSlotKind.BEST_OVERALL) {
+                    if (prof.glassSlotCount >= 3) -14.0 else -10.0
+                } else -5.0
+            }
+
+            val bestCmp = compareByDescending<CuratedStage2Result> { it.sFinal.toDouble() + bulkStabilityAdj(it, TempoSlotKind.BEST_OVERALL) }
+                .thenByDescending { it.simWinPct }
             val bestCands =
                 evaluatedPool.filter { it.simWinPct >= minViableWinPct && withinExposureCaps(it, TempoSlotKind.BEST_OVERALL, true) && passesPairAndStyleOverlap(it, true, true) }.sortedWith(bestCmp).firstOrNull()
                     ?: evaluatedPool.filter { it.simWinPct >= minViableWinPct && withinExposureCaps(it, TempoSlotKind.BEST_OVERALL, false) && passesPairAndStyleOverlap(it, true, false) }.sortedWith(bestCmp).firstOrNull()
@@ -1884,7 +2011,7 @@ object TempoTurnSimEngine {
                 floorEv: Int,
                 scoreFn: (CuratedStage2Result) -> Double
             ): CuratedStage2Result? {
-                fun rankScore(e: CuratedStage2Result): Double = scoreFn(e) - overlapPenaltyFn(e)
+                fun rankScore(e: CuratedStage2Result): Double = scoreFn(e) - overlapPenaltyFn(e) + bulkStabilityAdj(e, slot)
                 val slotCmp = compareByDescending<CuratedStage2Result> { rankScore(it) }.thenByDescending { it.simWinPct }
                 fun search(
                     requireViable: Boolean,
@@ -2136,6 +2263,410 @@ object TempoTurnSimEngine {
             recommendedSlotIndex = bestSlot,
             recommendedDeltaEv = (bestDelta * 100.0).roundToInt() / 100.0,
             slots = reports
+        )
+    }
+
+    private fun computeTeamBulkSynergyProfileFromNodes(
+        nodes: List<TempoSynthesisEngine.Stage1CandidateNode>,
+        league: String
+    ): TeamBulkSynergyProfile {
+        return computeTeamBulkSynergyProfile(
+            members = nodes.map { it.member },
+            league = league,
+            knownBulkRatios = nodes.map { it.bulkRatio }
+        )
+    }
+
+    fun computeTeamBulkSynergyProfile(
+        members: List<TeamMember>,
+        league: String = "GREAT LEAGUE",
+        knownBulkRatios: List<Double>? = null
+    ): TeamBulkSynergyProfile {
+        val tempoCfg = OverlayService.resolveLeagueTempoConfigStatic(league)
+        val fallbackBulkMedian = when {
+            tempoCfg.cpCap >= 10000 -> 46000.0
+            tempoCfg.cpCap == 2500 -> 32500.0
+            tempoCfg.cpCap <= 500 -> 6500.0
+            else -> 18500.0
+        }
+        var shadowCount = 0
+        var bulkAnchorCount = 0
+        var glassSlotCount = 0
+        var ratioSum = 0.0
+        var count = 0
+
+        for ((idx, m) in members.take(3).withIndex()) {
+            val isSh = OverlayService.isShadowPokemonNameStatic(m.name)
+            if (isSh) shadowCount++
+            val knownBr = knownBulkRatios?.getOrNull(idx)
+            var br = if (knownBr != null && !knownBr.isNaN() && knownBr > 0.0) knownBr else 0.0
+            if (br <= 0.0) {
+                val stats = OverlayService.resolveRecommendedMovesForSpecies(
+                    OverlayService.stripShadowPrefixStatic(m.name),
+                    tempoCfg.league,
+                    if (m.cp > 0) m.cp else null,
+                    m.ivs,
+                    m.isBestBuddy == true
+                )
+                if (stats != null) {
+                    val effBulkProd = stats.def * (if (isSh) 0.8333333 else 1.0) * stats.hp.toDouble()
+                    br = effBulkProd / max(1.0, fallbackBulkMedian)
+                } else {
+                    br = if (isSh) 0.82 else 1.0
+                }
+            }
+            if (br >= 1.0) bulkAnchorCount++
+            if (br < 0.72) glassSlotCount++
+            ratioSum += br
+            count++
+        }
+
+        val avgBulkRatio = ((if (count > 0) ratioSum / count else 1.0) * 100.0).roundToInt() / 100.0
+        val shieldPressureLabel: String
+        val synergyHeadline: String
+        if (glassSlotCount >= 2 && bulkAnchorCount == 0) {
+            shieldPressureLabel = "High Shield Demand (Glass-Heavy)"
+            synergyHeadline = "Glass-heavy ($glassSlotCount fragile slots, 0 Bulk Anchors) · Aggressive shield/swap tempo needed"
+        } else if (glassSlotCount >= 2 || (shadowCount >= 2 && bulkAnchorCount == 0)) {
+            shieldPressureLabel = "Moderate Shield Demand"
+            synergyHeadline = if (bulkAnchorCount > 0) {
+                "$bulkAnchorCount Bulk Anchor${if (bulkAnchorCount > 1) "s" else ""} · Manage shields carefully for glass threats"
+            } else {
+                "$shadowCount Shadow / fast-pressure trio (0 Bulk Anchors) · Play ahead on energy"
+            }
+        } else {
+            shieldPressureLabel = "Balanced Shields"
+            synergyHeadline = if (shadowCount > 0) {
+                "$bulkAnchorCount Bulk Anchor${if (bulkAnchorCount > 1) "s" else ""} · Shields free to invest on Shadow pressure"
+            } else {
+                "$bulkAnchorCount Bulk Anchor${if (bulkAnchorCount > 1) "s" else ""} · Solid tankiness & shield flexibility"
+            }
+        }
+
+        return TeamBulkSynergyProfile(
+            shadowCount = shadowCount,
+            bulkAnchorCount = bulkAnchorCount,
+            glassSlotCount = glassSlotCount,
+            avgBulkRatio = avgBulkRatio,
+            shieldPressureLabel = shieldPressureLabel,
+            synergyHeadline = synergyHeadline
+        )
+    }
+
+    private data class ShadowEvalMaskPass(
+        val combo: ShadowComboEvaluation,
+        val packed: List<PackedCombatant>,
+        val slotNotes: List<String?>,
+        val builtIds: List<String?>
+    )
+
+    fun analyzeTeamShadowSubstitutions(
+        teamMembers: List<TeamMember>,
+        league: String,
+        coreDist: EmpiricalCoreDistribution,
+        archetype: String = "ABC",
+        priors: CoachOpponentPriors = DEFAULT_COACH_OPPONENT_PRIORS,
+        builtRoster: List<BuiltPokemonEntry> = emptyList(),
+        computeStaticCoreBr: ((List<TeamMember>) -> Int)? = null
+    ): TeamShadowWhatIfReport {
+        val tempoCfg = OverlayService.resolveLeagueTempoConfigStatic(league)
+        val normLeague = tempoCfg.league
+        val rawMembers = teamMembers.take(3).toMutableList()
+        while (rawMembers.size < 3 && rawMembers.isNotEmpty()) {
+            rawMembers.add(rawMembers[0].copy())
+        }
+        val members: List<TeamMember> = if (rawMembers.size >= 3) {
+            rawMembers.take(3)
+        } else {
+            listOf(
+                TeamMember("Clodsire", 1500, "Poison Sting", "Earthquake", "Stone Edge", "0/14/13"),
+                TeamMember("Feraligatr", 1500, "Shadow Claw", "Hydro Cannon", "Ice Beam", "0/11/13"),
+                TeamMember("Mandibuzz", 1500, "Snarl", "Dark Pulse", "Aerial Ace", "0/13/15")
+            )
+        }
+
+        val eligibilities: List<Pair<Boolean, String?>> = members.map {
+            OverlayService.getShadowEligibilityForMemberStatic(it)
+        }
+        var baselineMask = 0
+        for (i in 0..2) {
+            if (OverlayService.isShadowPokemonNameStatic(members[i].name)) {
+                baselineMask = baselineMask or (1 shl i)
+            }
+        }
+
+        val reachableMasks = ArrayList<Int>(8)
+        for (mask in 0..7) {
+            var valid = true
+            for (i in 0..2) {
+                val bitOn = ((mask shr i) and 1) == 1
+                val baseOn = ((baselineMask shr i) and 1) == 1
+                if (bitOn != baseOn && !eligibilities[i].first) {
+                    valid = false
+                    break
+                }
+            }
+            if (valid) reachableMasks.add(mask)
+        }
+        if (!reachableMasks.contains(baselineMask)) reachableMasks.add(0, baselineMask)
+
+        val effTargets: List<TempoSynthesisEngine.MetaTargetWeight> = coreDist.metaTargets.take(30)
+        val oppPacked: List<PackedCombatant> = coreDist.metaTargets.take(20).map { tgt ->
+            val rec = OverlayService.resolveRecommendedMovesForSpecies(tgt.name, normLeague)
+            packCombatantForLeague(
+                OverlayService.resolveMegaScaledMemberStatic(
+                    TeamMember(
+                        name = rec?.name ?: tgt.name,
+                        cp = rec?.defaultCp ?: tempoCfg.cpCap,
+                        fastMove = rec?.defaultFastMove ?: "Tackle",
+                        chargedMove1 = rec?.chargedMove1 ?: "Body Slam",
+                        chargedMove2 = rec?.chargedMove2 ?: "Crunch",
+                        ivs = rec?.let { OverlayService.formatDefaultIvsForLeague(it, normLeague) } ?: "0/15/15"
+                    ),
+                    normLeague,
+                    useRaidHundoMegaIv = false,
+                    isBestBuddy = false
+                ),
+                normLeague
+            )
+        }
+
+        fun evalMask(mask: Int): ShadowEvalMaskPass {
+            val toggledResults: List<ShadowToggleMemberResultKt> = members.mapIndexed { idx, m ->
+                val wantShadow = ((mask shr idx) and 1) == 1
+                if (!eligibilities[idx].first) {
+                    ShadowToggleMemberResultKt(member = m)
+                } else {
+                    OverlayService.buildShadowToggledMemberStatic(m, wantShadow, normLeague, builtRoster)
+                }
+            }
+            val nextMembers: List<TeamMember> = toggledResults.map { it.member }
+            val packed: List<PackedCombatant> = nextMembers.map { packCombatantForLeague(it, normLeague) }
+            val nodes: List<TempoSynthesisEngine.Stage1CandidateNode?> = nextMembers.map { m ->
+                TempoSynthesisEngine.buildStage1NodeForMember(m, normLeague, effTargets, coreDist, false)
+            }
+            val staticCoreBr: Int? = computeStaticCoreBr?.invoke(nextMembers)
+            var simEv = 500.0
+            var coreBr = staticCoreBr ?: 500
+            var simWinPct = 50.0
+
+            val n0 = nodes[0]
+            val n1 = nodes[1]
+            val n2 = nodes[2]
+            if (n0 != null && n1 != null && n2 != null) {
+                val trio = Stage1ShortlistTrio(
+                    id = "shad-whatif-$mask",
+                    archetype = archetype,
+                    tempoSlot = TempoSlotKind.BEST_OVERALL,
+                    league = normLeague,
+                    slots = listOf(n0, n1, n2),
+                    stage1Score = 500.0,
+                    zBeat = (n0.zBeat + n1.zBeat + n2.zBeat) / 3.0,
+                    zPace = (n0.zPace + n1.zPace + n2.zPace) / 3.0,
+                    zBulk = (n0.zBulk + n1.zBulk + n2.zBulk) / 3.0,
+                    leadEv = n0.metaEv1v1,
+                    swapEv = n1.metaEv1v1,
+                    closerEv = n2.metaEv1v1
+                )
+                val res = evaluateTrioDeepFogOfWar(trio, coreDist, priors, runAdversarialPass2B = false, staticCoreBrOverride = staticCoreBr)
+                simEv = (res.evDeep * 10.0).roundToInt() / 10.0
+                coreBr = res.sFinal
+                simWinPct = (res.simWinPct * 10.0).roundToInt() / 10.0
+            } else if (oppPacked.isNotEmpty()) {
+                var evSum = 0.0
+                var wins = 0.0
+                var wSum = 0.0
+                val pArr = arrayOf(packed[0], packed[1], packed[2])
+                val leads = min(8, oppPacked.size)
+                for (i in 0 until leads) {
+                    val opp = oppPacked[i]
+                    val w = max(0.01, coreDist.metaTargets.getOrNull(i)?.weight ?: 0.1)
+                    val sim = rollout3v3ZeroGc(pArr, arrayOf(opp, opp, opp), "STAY", 1, priors)
+                    evSum += sim.rating * w
+                    if (sim.rating > 500) wins += w else if (sim.rating == 500) wins += 0.5 * w
+                    wSum += w
+                }
+                simEv = (((if (wSum > 0.0) evSum / wSum else 500.0)) * 10.0).roundToInt() / 10.0
+                coreBr = staticCoreBr ?: simEv.roundToInt()
+                simWinPct = (((if (wSum > 0.0) (wins / wSum) * 100.0 else 50.0)) * 10.0).roundToInt() / 10.0
+            }
+
+            val bulkProfile = computeTeamBulkSynergyProfile(
+                members = nextMembers,
+                league = normLeague,
+                knownBulkRatios = nodes.map { it?.bulkRatio ?: -1.0 }
+            )
+
+            val moveAdjustedNotes = ArrayList<String>()
+            val ownedBuiltSlots = ArrayList<Int>()
+            val slotNotes = ArrayList<String?>(3)
+            val builtIds = ArrayList<String?>(3)
+            toggledResults.forEachIndexed { idx, tr ->
+                slotNotes.add(tr.moveAdjustedNote)
+                builtIds.add(tr.matchedBuiltEntry?.id)
+                if (!tr.moveAdjustedNote.isNullOrBlank()) {
+                    moveAdjustedNotes.add("Slot ${idx + 1}: ${tr.moveAdjustedNote}")
+                }
+                if (tr.matchedBuiltEntry != null) {
+                    ownedBuiltSlots.add(idx)
+                }
+            }
+
+            val label = nextMembers.joinToString(" / ") { m ->
+                val clean = OverlayService.stripShadowPrefixStatic(m.name)
+                val shortNm = if (clean.length > 10) clean.take(9) + "…" else clean
+                if (OverlayService.isShadowPokemonNameStatic(m.name)) "Sh.$shortNm" else shortNm
+            }
+
+            return ShadowEvalMaskPass(
+                combo = ShadowComboEvaluation(
+                    mask = mask,
+                    label = label,
+                    members = nextMembers,
+                    simEv = simEv,
+                    deltaEv = 0.0,
+                    simWinPct = simWinPct,
+                    deltaWinPct = 0.0,
+                    coreBr = coreBr,
+                    deltaCoreBr = 0,
+                    bulkProfile = bulkProfile,
+                    moveAdjustedNotes = moveAdjustedNotes,
+                    ownedBuiltSlots = ownedBuiltSlots
+                ),
+                packed = packed,
+                slotNotes = slotNotes,
+                builtIds = builtIds
+            )
+        }
+
+        val passByMask = LinkedHashMap<Int, ShadowEvalMaskPass>(reachableMasks.size)
+        for (mask in reachableMasks) {
+            passByMask[mask] = evalMask(mask)
+        }
+        val basePass = passByMask[baselineMask] ?: passByMask.values.first()
+
+        val combos: List<ShadowComboEvaluation> = reachableMasks.mapNotNull { m ->
+            val c = passByMask[m]?.combo ?: return@mapNotNull null
+            c.copy(
+                deltaEv = ((c.simEv - basePass.combo.simEv) * 10.0).roundToInt() / 10.0,
+                deltaWinPct = ((c.simWinPct - basePass.combo.simWinPct) * 10.0).roundToInt() / 10.0,
+                deltaCoreBr = c.coreBr - basePass.combo.coreBr
+            )
+        }.sortedWith(
+            compareByDescending<ShadowComboEvaluation> { it.simEv }
+                .thenByDescending { it.coreBr }
+                .thenByDescending { it.simWinPct }
+        )
+
+        val currentCombo = combos.firstOrNull { it.mask == baselineMask } ?: combos.first()
+        val topCand = combos.first()
+        val recommendedCombo = if (topCand.mask != currentCombo.mask && topCand.simEv - currentCombo.simEv < 0.5 && topCand.coreBr <= currentCombo.coreBr) {
+            currentCombo
+        } else {
+            topCand
+        }
+
+        val slotDiagnostics = ArrayList<ShadowSlotDiagnostic>(3)
+        for (sIdx in 0..2) {
+            val curShadow = ((baselineMask shr sIdx) and 1) == 1
+            val altMask = baselineMask xor (1 shl sIdx)
+            val canToggle = eligibilities[sIdx].first && passByMask.containsKey(altMask)
+            val altPass = if (canToggle) passByMask[altMask]!! else basePass
+            val soloDeltaEv = if (canToggle) ((altPass.combo.simEv - basePass.combo.simEv) * 10.0).roundToInt() / 10.0 else 0.0
+
+            val fastBreakpoints = ArrayList<String>()
+            val fastBulkpoints = ArrayList<String>()
+            if (canToggle) {
+                val baseSpec = basePass.packed[sIdx]
+                val altSpec = altPass.packed[sIdx]
+                for (opp in oppPacked.take(12)) {
+                    val fmEff = OverlayService.getTypeEffectivenessStatic(altSpec.fastType, opp.types)
+                    val oFmEff = OverlayService.getTypeEffectivenessStatic(opp.fastType, altSpec.types)
+                    val dmgAlt = fastDamageScalar(altSpec, opp, 0, 0, fmEff)
+                    val dmgBase = fastDamageScalar(baseSpec, opp, 0, 0, fmEff)
+                    if (dmgAlt > dmgBase && fastBreakpoints.size < 4) {
+                        fastBreakpoints.add("+${dmgAlt - dmgBase} fast vs ${opp.name}")
+                    }
+                    val takenAlt = fastDamageScalar(opp, altSpec, 0, 0, oFmEff)
+                    val takenBase = fastDamageScalar(opp, baseSpec, 0, 0, oFmEff)
+                    if (takenAlt > takenBase && fastBulkpoints.size < 4) {
+                        fastBulkpoints.add("+${takenAlt - takenBase} taken vs ${opp.name}")
+                    } else if (takenAlt < takenBase && fastBulkpoints.size < 4) {
+                        fastBulkpoints.add("-${takenBase - takenAlt} taken vs ${opp.name}")
+                    }
+                }
+            }
+
+            slotDiagnostics.add(
+                ShadowSlotDiagnostic(
+                    slotIndex = sIdx,
+                    baseName = members[sIdx].name,
+                    altName = OverlayService.toShadowVariantNameStatic(members[sIdx].name, !curShadow),
+                    currentlyShadow = curShadow,
+                    canToggle = canToggle,
+                    ineligibleReason = eligibilities[sIdx].second,
+                    moveAdjustedNote = if (canToggle) altPass.slotNotes.getOrNull(sIdx) else null,
+                    usedBuiltSpecimen = !altPass.builtIds.getOrNull(sIdx).isNullOrBlank(),
+                    builtPokemonId = altPass.builtIds.getOrNull(sIdx),
+                    soloDeltaEv = soloDeltaEv,
+                    fastBreakpoints = fastBreakpoints,
+                    fastBulkpoints = fastBulkpoints
+                )
+            )
+        }
+
+        val compareTarget = if (recommendedCombo.mask != currentCombo.mask) {
+            recommendedCombo
+        } else {
+            combos.firstOrNull { it.mask != currentCombo.mask } ?: recommendedCombo
+        }
+        val comparePass = passByMask[compareTarget.mask] ?: basePass
+        val allFlips = ArrayList<ShadowMatchupFlip>()
+        if (compareTarget.mask != currentCombo.mask) {
+            for (sIdx in 0..2) {
+                if ((((baselineMask xor compareTarget.mask) shr sIdx) and 1) == 0) continue
+                val baseSlot = basePass.packed[sIdx]
+                val altSlot = comparePass.packed[sIdx]
+                for (opp in oppPacked) {
+                    val rBase = rollout1v1LeadZeroGc(baseSlot, opp, 1, priors)
+                    val rAlt = rollout1v1LeadZeroGc(altSlot, opp, 1, priors)
+                    val delta = rAlt - rBase
+                    val crossedWin = (rBase < 500 && rAlt >= 500) || (rBase >= 500 && rAlt < 500)
+                    if (crossedWin || kotlin.math.abs(delta) >= 35) {
+                        allFlips.add(
+                            ShadowMatchupFlip(
+                                opponent = opp.name,
+                                baseRating = rBase,
+                                altRating = rAlt,
+                                delta = delta,
+                                roleIndex = sIdx,
+                                kind = if (delta >= 0) "GAIN" else "DROP"
+                            )
+                        )
+                    }
+                }
+            }
+        }
+        val keyGains: List<ShadowMatchupFlip> = allFlips.filter { it.kind == "GAIN" }.sortedByDescending { it.delta }.take(4)
+        val keyDrops: List<ShadowMatchupFlip> = allFlips.filter { it.kind == "DROP" }.sortedBy { it.delta }.take(4)
+
+        return TeamShadowWhatIfReport(
+            league = normLeague,
+            baselineMask = baselineMask,
+            recommendedMask = recommendedCombo.mask,
+            baselineEv = currentCombo.simEv,
+            recommendedEv = recommendedCombo.simEv,
+            recommendedDeltaEv = ((recommendedCombo.simEv - currentCombo.simEv) * 10.0).roundToInt() / 10.0,
+            baselineCoreBr = currentCombo.coreBr,
+            recommendedCoreBr = recommendedCombo.coreBr,
+            baselineWinPct = currentCombo.simWinPct,
+            recommendedWinPct = recommendedCombo.simWinPct,
+            currentCombo = currentCombo,
+            recommendedCombo = recommendedCombo,
+            combos = combos,
+            slotDiagnostics = slotDiagnostics,
+            keyGains = keyGains,
+            keyDrops = keyDrops
         )
     }
 
