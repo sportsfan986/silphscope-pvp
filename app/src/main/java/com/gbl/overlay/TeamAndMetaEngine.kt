@@ -1412,21 +1412,21 @@ internal fun OverlayService.Companion.calculateAggregateWAEStatic(qualities: Lis
 // =============================================================================
 
 internal data class CoachWinProbWeightsKt(
-    val bias: Double = 0,
+    val bias: Double = 0.0,
     val activeBr: Double = 0.1,
-    val activeHp: Double = 0.5336,
-    val activeEnergyReady: Double = 0.4511,
-    val shieldLead: Double = 0.2745,
-    val shieldMid: Double = 0.4011,
-    val shieldEnd: Double = 0.6295,
+    val activeHp: Double = 0.5291,
+    val activeEnergyReady: Double = 0.437,
+    val shieldLead: Double = 0.2534,
+    val shieldMid: Double = 0.4143,
+    val shieldEnd: Double = 0.6404,
     val aliveDiff: Double = 0.9592,
-    val totalHpDiff: Double = 0.7029,
-    val backlineAlign: Double = 0.1925,
-    val swapLock: Double = 0.3519,
-    val buffStageNet: Double = 0.5069,
-    val koRace: Double = 0.3473,
-    val benchBankedEnergy: Double = 0.2535,
-    val switchAdvantage: Double = 0.151
+    val totalHpDiff: Double = 0.7163,
+    val backlineAlign: Double = 0.1963,
+    val swapLock: Double = 0.3607,
+    val buffStageNet: Double = 0.5107,
+    val koRace: Double = 0.3709,
+    val benchBankedEnergy: Double = 0.2435,
+    val switchAdvantage: Double = 0.1521
 )
 
 internal data class CoachLeagueCalibrationEntryKt(
@@ -1485,7 +1485,7 @@ data class CoachLeagueBacklinePriorsKt(
 
 internal data class CoachModelPackKt(
     val modelSchemaVersion: Int = 1,
-    val modelId: String = "coach_v1_20261204_330b",
+    val modelId: String = "coach_v1_20261203_316b",
     val trainedAt: String = "2026-12-03T10:06:55.305Z",
     val battlesUsed: Int = 316,
     val backlineBattlesUsed: Int = 688,

@@ -284,31 +284,12 @@ function inspectSingleDeepTrace(tracePath, battleMeta = {}) {
     }
 
     // 2. Mid-phase Pre-Cutscene Rollback Wipe (oppEnergy drops >= 4E while no charged attack finalized)
-    // Exclude legitimate fast-move relock rescales (e.g. Mud Shot -> Counter) and brief <=600ms proactive timeout recoveries.
-    const prevFastResolved = String(p.oppFastMoveResolved || "").trim();
-    const curFastResolved = String(c.oppFastMoveResolved || "").trim();
-    const isFastMoveRelockRescale = prevFastResolved !== curFastResolved && curFastResolved.length > 0;
-    let recoveredQuickly = false;
-    if (sameOpp && prevOE - oE >= 4 && prevOE < 100 && !prevPAct && !pAct && !isFastMoveRelockRescale) {
-      for (let k = i + 1; k < frames.length; k++) {
-        const nf = frames[k];
-        const nEms = Number(nf.battleElapsedMs ?? 0);
-        if (nEms - cEms > 600) break;
-        if (String(nf.activeOppSpecies || "").trim() !== oppSp) break;
-        if (Number(nf.oppEnergy ?? 0) >= prevOE) {
-          recoveredQuickly = true;
-          break;
-        }
-      }
-    }
     if (
       sameOpp &&
       prevOE - oE >= 4 &&
       prevOE < 100 &&
       !prevPAct &&
       !pAct &&
-      !isFastMoveRelockRescale &&
-      !recoveredQuickly &&
       cEms - lastRollbackMs > 2000 &&
       !/used\s+/i.test(String(c.ocrMidBannerText || ""))
     ) {
