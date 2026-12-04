@@ -2493,4 +2493,147 @@ class OverlayFixesUnitTest {
             )
         )
     }
+
+    @Test
+    fun testPostChargeSpecialAnimLockoutAndNonOcrUserChargeGuard() {
+        // Active proactive hold or recent Disguise Bust / Morpeko Form Shift banner locks out fallback ticks
+        assertTrue(
+            OverlayService.isPostChargeSpecialAnimActiveStatic(
+                nowMs = 12_000L,
+                postChargeSpecialAnimUntilMs = 14_000L,
+                lastMorpekoFormShiftBannerMs = 0L,
+                lastDetectedDisguiseBustedBannerMs = 0L
+            )
+        )
+        assertTrue(
+            OverlayService.isPostChargeSpecialAnimActiveStatic(
+                nowMs = 12_000L,
+                postChargeSpecialAnimUntilMs = 0L,
+                lastMorpekoFormShiftBannerMs = 10_500L,
+                lastDetectedDisguiseBustedBannerMs = 0L
+            )
+        )
+        assertTrue(
+            OverlayService.isPostChargeSpecialAnimActiveStatic(
+                nowMs = 12_000L,
+                postChargeSpecialAnimUntilMs = 0L,
+                lastMorpekoFormShiftBannerMs = 0L,
+                lastDetectedDisguiseBustedBannerMs = 10_200L
+            )
+        )
+        assertFalse(
+            OverlayService.isPostChargeSpecialAnimActiveStatic(
+                nowMs = 15_000L,
+                postChargeSpecialAnimUntilMs = 14_000L,
+                lastMorpekoFormShiftBannerMs = 10_500L,
+                lastDetectedDisguiseBustedBannerMs = 10_200L
+            )
+        )
+
+        // Non-OCR user charge entry blocked during special anim or when userEnergy=1E < 35E-9E (log-577)
+        assertFalse(
+            OverlayService.shouldAllowNonOcrUserChargeEntryStatic(
+                isPostChargeSpecialAnimActive = true,
+                playerSlotEnergy = 45,
+                cheapestUserEnergy = 35,
+                userFastEnergy = 9
+            )
+        )
+        assertFalse(
+            OverlayService.shouldAllowNonOcrUserChargeEntryStatic(
+                isPostChargeSpecialAnimActive = false,
+                playerSlotEnergy = 1,
+                cheapestUserEnergy = 35,
+                userFastEnergy = 9
+            )
+        )
+        assertTrue(
+            OverlayService.shouldAllowNonOcrUserChargeEntryStatic(
+                isPostChargeSpecialAnimActive = false,
+                playerSlotEnergy = 35,
+                cheapestUserEnergy = 35,
+                userFastEnergy = 9
+            )
+        )
+
+        // Multi-turn corroborated catch-up must return 0 during special anim with no HP/pulse signal (log-379)
+        assertEquals(
+            0,
+            OverlayService.computeCorroboratedMultiTurnAdditionalMovesStatic(
+                oppFastTurns = 2,
+                oppIdlePaused = false,
+                oppTentativeAfkCarryOver = false,
+                nowMs = 156_130L,
+                phaseStartMs = 153_640L,
+                creditedOppMoves = 0,
+                effectivePlayerTurns = 0,
+                lastCreditMs = 0L,
+                zoomCutoffMs = 550L,
+                isPostChargeOrSwapAnchor = true,
+                oppIdleLastDropMs = 0L,
+                oppLastRawPulseMs = 0L,
+                oppSlotLastHpStepMs = 0L,
+                userSlotLastHpStepMs = 0L,
+                lastCirclesVisibleMs = 0L,
+                isPostChargeSpecialAnimActive = true
+            )
+        )
+    }
+
+    @Test
+    fun testSymmetricProactiveRollbackAndActorScopedBlockedBanner() {
+        // User charge / transient circle flicker without opp prompt or ★HP must NOT preserve speculative opp step
+        assertFalse(
+            OverlayService.shouldPreserveOppOnProactiveRollbackStatic(
+                isAttackIncomingPromptActive = false,
+                hasAttackIncomingText = false,
+                isTopCountdownCircleActive = false,
+                isPostFaintSwitchPromptActive = false,
+                pendingChargedAttackActor = "",
+                isOppAliveUserFaint = false,
+                hasVerifiedOppHpEnergy = false
+            )
+        )
+        // Explicit "Attack incoming!" or ★HP damage DOES preserve opp step
+        assertTrue(
+            OverlayService.shouldPreserveOppOnProactiveRollbackStatic(
+                isAttackIncomingPromptActive = true,
+                hasAttackIncomingText = false,
+                isTopCountdownCircleActive = false,
+                isPostFaintSwitchPromptActive = false,
+                pendingChargedAttackActor = "",
+                isOppAliveUserFaint = false,
+                hasVerifiedOppHpEnergy = false
+            )
+        )
+        assertTrue(
+            OverlayService.shouldPreserveOppOnProactiveRollbackStatic(
+                isAttackIncomingPromptActive = false,
+                hasAttackIncomingText = false,
+                isTopCountdownCircleActive = false,
+                isPostFaintSwitchPromptActive = false,
+                pendingChargedAttackActor = "",
+                isOppAliveUserFaint = false,
+                hasVerifiedOppHpEnergy = true
+            )
+        )
+
+        // Actor-scoped "BLOCKED!" banner (log-482): opp shielding user's move must NOT unlock player shield drop
+        assertFalse(
+            OverlayService.isBlockedBannerRecentForDefenderActorStatic(
+                nowMs = 126_100L,
+                lastDetectedBlockedBannerMs = 124_750L,
+                lastDetectedBlockedBannerActor = "opp",
+                expectedDefenderActor = "user"
+            )
+        )
+        assertTrue(
+            OverlayService.isBlockedBannerRecentForDefenderActorStatic(
+                nowMs = 126_100L,
+                lastDetectedBlockedBannerMs = 124_750L,
+                lastDetectedBlockedBannerActor = "opp",
+                expectedDefenderActor = "opp"
+            )
+        )
+    }
 }

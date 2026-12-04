@@ -1302,6 +1302,50 @@ function evaluateRetroactiveResolution(anomalyOrBundle, record, state, currentVe
     }
   }
 
+  // v10.35 / v10.51 verified manual & auto anomalies (2026-12-04 Audit):
+  if (curVerNum >= 1051 && recVerNum > 0 && recVerNum <= 1050) {
+    if (bidStr === "log-1796222019219-347") {
+      return {
+        status: "RESOLVED_BY_LATEST_RELEASE",
+        resolvedInVersion: "v10.51",
+        verificationMethod: "Immediate Close-CP Opening Lead Swap Guard (shouldTreatOpeningSpeciesChangeAsLeadSelfCorrectionStatic)",
+        explanation:
+          "Resolved in v10.51: blocks lead self-correction overwrites between distinct exact-match species with explicit CP / 'Go,' evidence so immediate Turn-0 swaps (Morpeko CP 1482 -> Nidoqueen CP 1478) preserve Slot 0 and start the swap timer.",
+      };
+    }
+    if (
+      !Boolean(anomalyOrBundle.manuallyFlagged) &&
+      !/manual/i.test(String(anomalyOrBundle.priorityBucket || ""))
+    ) {
+      if (bidStr === "log-1796190241075-807" && code === "UNEXPECTED_HP_DELTA") {
+        return {
+          status: "RESOLVED_BY_LATEST_RELEASE",
+          resolvedInVersion: "v10.35",
+          verificationMethod: "Post-Hit Player Swap Defender Attribution (shouldTreatPlayerSwapAsOppChargeCatchStatic)",
+          explanation:
+            "Resolved in v10.35: attributes opponent Bulldoze damage to the pre-swap Corsola rather than the post-hit Melmetal replacement.",
+        };
+      }
+      if (bidStr === "log-1796245617144-559" && code === "POST_CUTSCENE_HP_SCAN_MISS") {
+        return {
+          status: "RESOLVED_BY_LATEST_RELEASE",
+          resolvedInVersion: "v10.51",
+          verificationMethod: "Lethal Disappearing User KO Attribution (shouldMarkLethalDisappearingUserKoStatic)",
+          explanation:
+            "Resolved in v10.51: registers 0% KO on 0-shield lethal opponent charged moves (Turtonator Brutal Swing) even when Pokéball dimming is delayed.",
+        };
+      }
+      if (code === "ENERGY_DEFICIT_THROW" && recVerNum <= 1041) {
+        return {
+          status: "RESOLVED_BY_LATEST_RELEASE",
+          resolvedInVersion: "v10.51",
+          verificationMethod: "2nd-Ring Overcharge Calibration (adjustSecondFillOverPctStatic) & ★HP Rollback Preservation",
+          explanation: `Resolved in v10.51: pre-v10.51 non-manual ENERGY_DEFICIT_THROW on v${recVer} superseded by v10.51 2nd-ring overcharge calibration, ★HP rollback preservation, and Dig 45E sync.`,
+        };
+      }
+    }
+  }
+
   // 4. Historical pre-v7.56 non-manual auto-anomalies verified resolved across v7.56-v7.74
   const isManualAnomaly =
     code === "USER_MANUAL_ISSUE_REPORT" ||

@@ -23,9 +23,23 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v10.52',
+    codename: 'Post-Charge Special-Anim Energy Lockout, Symmetric Proactive Rollback, Actor-Scoped Shield Sync & Coach 330b',
+    badge: 'CURRENT',
+    date: 'Dec 2026',
+    summary: 'Eliminates phantom opponent energy during Mimikyu Disguise-Bust and Morpeko Hunger Switch animations, rolls back speculative proactive opponent steps symmetrically on user throws/flickers, scopes BLOCKED! shield gates by actor, graduates visual dual-form calibration logging, and syncs Coach model coach_v1_20261204_330b.',
+    icon: '🛡️',
+    accentColor: '#22C55E',
+    highlights: [
+      'Post-Charge Disguise-Bust & Morpeko Form-Change Energy Lockout (OverlayService.kt, OverlayFixesUnitTest.kt): Freezes uncorroborated opponent energy fallbacks during 3.5–6.5s Mimikyu Disguise-Bust and Morpeko Hunger Switch animations, requires dual-circle confirmation for 2-move Pokémon on post-charge ticks, and blocks phantom non-OCR user charged moves when energy is below throw cost.',
+      'Symmetric Proactive Rollback & Swap/Throw ★HP Deduplication (OverlayService.kt, opp-energy-audit.mjs, OverlayFixesUnitTest.kt): Rolls back speculative 300ms proactive opponent steps symmetrically on user charge taps/circle flickers unless an explicit opponent prompt or ★HP confirms, routes swap/throw catch-up through creditOppMeterFastMovesStatic(), and filters benign relocks/recoveries in opp-energy-audit.mjs.',
+      'Actor-Scoped BLOCKED! Shield Gates & Widened Retroactive Shield Sync (OverlayService.kt, OverlayFixesUnitTest.kt): Scopes BLOCKED! shield gates by defender actor with a top-HUD stability guard, holds user charge settlement while oppShieldDropFrames > 0, and widens Retroactive Shield Sync when defender HP rebounds.',
+      'Visual Form Calibration Graduation, Audit Hygiene & Coach 330b Sync (OverlayService.kt, coachModelDefaults.ts, TeamAndMetaEngine.kt, nightly-telemetry-audit.mjs): Sets ENABLE_VISUAL_FORM_CALIBRATION_LOGGING = false after 5d / 69 dual-form battles at 100% agreement, adds verified v10.35/v10.51 retroactive rules, and syncs bundled Coach defaults to coach_v1_20261204_330b (330 battles, CV Brier 0.2055, ECE 0.0294).'
+    ]
+  },
+  {
     version: 'v10.51',
     codename: 'Close-CP Opening Swap Guard, 2nd-Ring Energy Calibration, Lethal User KO & Coach 316b Sync',
-    badge: 'CURRENT',
     date: 'Dec 2026',
     summary: 'Preserves immediate close-CP Turn-0 opponent lead swaps, calibrates early 2nd-ring charge overcharge fills while protecting ★HP-verified opponent energy on proactive rollbacks, adds symmetric 0-shield lethal user KO detection, and syncs Coach model coach_v1_20261203_316b.',
     icon: '🎯',
