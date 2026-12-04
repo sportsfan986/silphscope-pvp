@@ -23,9 +23,23 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v10.52',
+    codename: 'Post-Charge Special-Anim Lockout, Symmetric Rollbacks, Scoped Shield Gates & Coach 330b Sync',
+    badge: 'CURRENT',
+    date: 'Dec 2026',
+    summary: 'Locks out Mimikyu Disguise-Bust and Morpeko Hunger-Switch cutscenes without mutating lastChargedAttackLoggedMs, rolls back speculative proactive opponent energy symmetrically while rescaling form-corrected pre-throw banks, scopes BLOCKED! banners by defending actor, disables 100%-calibrated dual-form logging, and syncs Coach coach_v1_20261204_330b.',
+    icon: '🛡️',
+    accentColor: '#38BDF8',
+    highlights: [
+      'Mimikyu Disguise-Bust & Morpeko Hunger-Switch Post-Charge Lockout (OverlayService.kt, OverlayFixesUnitTest.kt): Advances all 6 phase-boundary anchors past postChargeSpecialAnimUntilMs / lastPostChargeSpecialAnimEndMs while keeping lastChargedAttackLoggedMs immutable, gates fallback circle crediting with hasDualOrSingleCirclesClean, blocks uncorroborated special-anim fast-move catch-ups, and blocks non-OCR 1E phantom user charges via shouldAllowNonOcrUserChargeEntryStatic.',
+      'Symmetric Proactive Opp Rollback, Pre-Zoom Snapshot Guard & Form-Flip Rescaling (OverlayService.kt, scripts/opp-energy-audit.mjs): Adds shouldPreserveOppOnProactiveRollbackStatic, excludes unelapsed proactive steps from snapshotPreZoomOppEnergyIfNeeded, rescales pre-throw opp energy on dual-form locks via computeFormFlipRescaledOppStateStatic, deduplicates throw/swap catch-ups via creditOppMeterFastMovesStatic, and filters relock/proactive-timeout noise in opp-energy-audit.',
+      'Actor-Scoped BLOCKED! Shield Gates, Pending Shield-Drop Hold & Rebound Shield Sync (OverlayService.kt): Adds isBlockedBannerRecentForDefenderActorStatic and hasStableTopHudForPlayerShield so opponent shields cannot trigger false player shield drops on HUD fade-out, holds user charge settlement during active 1..3-frame opp shield debounce, and widens Retroactive Shield Sync on <= 12% HP rebounds.',
+      'Dual-Form Calibration Sunset & Coach coach_v1_20261204_330b Sync (OverlayService.kt, scripts/train-coach-engine.mjs, TeamAndMetaEngine.kt, coachModelDefaults.ts, scripts/nightly-telemetry-audit.mjs): Sets ENABLE_VISUAL_FORM_CALIBRATION_LOGGING = false, fixes Kotlin Double formatting across all 7 synced blocks in TeamAndMetaEngine.kt for coach_v1_20261204_330b (330 battles, CV Brier 0.2055, ECE 0.0294), and adds v10.35/v10.51 retroactive resolution rules.'
+    ]
+  },
+  {
     version: 'v10.51',
     codename: 'Close-CP Opening Swap Guard, 2nd-Ring Energy Calibration, Lethal User KO & Coach 316b Sync',
-    badge: 'CURRENT',
     date: 'Dec 2026',
     summary: 'Preserves immediate close-CP Turn-0 opponent lead swaps, calibrates early 2nd-ring charge overcharge fills while protecting ★HP-verified opponent energy on proactive rollbacks, adds symmetric 0-shield lethal user KO detection, and syncs Coach model coach_v1_20261203_316b.',
     icon: '🎯',

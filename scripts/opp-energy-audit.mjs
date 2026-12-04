@@ -284,12 +284,26 @@ function inspectSingleDeepTrace(tracePath, battleMeta = {}) {
     }
 
     // 2. Mid-phase Pre-Cutscene Rollback Wipe (oppEnergy drops >= 4E while no charged attack finalized)
+    const prevFastStr = String(prev?.oppFastMoveResolved || "").trim();
+    const curFastStr = String(c?.oppFastMoveResolved || "").trim();
+    const isFastMoveRelockRescale = Boolean(
+      prevFastStr && curFastStr && prevFastStr.toLowerCase() !== curFastStr.toLowerCase()
+    );
+    const curFastStats = resolveFastMoveStats(fastName, 0, 0);
+    const isSingleStepProactiveTimeout = Boolean(
+      dtFrameMs <= 600 &&
+        prevOE - oE <= Math.max(4, curFastStats.energy || 10) &&
+        Boolean(prev?.proactivePending) &&
+        !Boolean(c?.proactivePending)
+    );
     if (
       sameOpp &&
       prevOE - oE >= 4 &&
       prevOE < 100 &&
       !prevPAct &&
       !pAct &&
+      !isFastMoveRelockRescale &&
+      !isSingleStepProactiveTimeout &&
       cEms - lastRollbackMs > 2000 &&
       !/used\s+/i.test(String(c.ocrMidBannerText || ""))
     ) {

@@ -1475,20 +1475,91 @@ async function main() {
     }
     const ktTeamMetaFile = path.resolve(ROOT_DIR, "app", "src", "main", "java", "com", "gbl", "overlay", "TeamAndMetaEngine.kt");
     if (fs.existsSync(ktTeamMetaFile)) {
+      const fmtKtDouble = (v) => {
+        const n = Number(v);
+        if (!Number.isFinite(n)) return "0.0";
+        const s = String(n);
+        return /^[+-]?\d+$/.test(s) ? `${s}.0` : s;
+      };
       let ktSrc = fs.readFileSync(ktTeamMetaFile, "utf8");
       const wFields = Object.entries(winProbWeights)
-        .map(([k, v]) => `    val ${k}: Double = ${Number(v)}`)
+        .map(([k, v]) => `    val ${k}: Double = ${fmtKtDouble(v)}`)
         .join(",\n");
       ktSrc = ktSrc.replace(
         /internal data class CoachWinProbWeightsKt\([\s\S]*?\n\)/,
         `internal data class CoachWinProbWeightsKt(\n${wFields}\n)`
       );
+      if (oppShieldPolicy && oppShieldPolicy.weights) {
+        const spFields = Object.entries(oppShieldPolicy.weights)
+          .map(([k, v]) => `    val ${k}: Double = ${fmtKtDouble(v)}`)
+          .join(",\n");
+        ktSrc = ktSrc.replace(
+          /internal data class CoachShieldPolicyWeightsKt\([\s\S]*?\n\)/,
+          `internal data class CoachShieldPolicyWeightsKt(\n${spFields}\n)`
+        );
+      }
       ktSrc = ktSrc.replace(
-        /(internal data class CoachModelPackKt\([\s\S]*?val modelId: String = )"[^"]+"/,
-        `$1"${modelId}"`
+        /internal data class CoachShieldPolicyKt\([\s\S]*?\n\)/,
+        [
+          `internal data class CoachShieldPolicyKt(`,
+          `    val sampleCount: Int = ${Math.round(Number(oppShieldPolicy?.sampleCount) || 0)},`,
+          `    val shieldRatePct: Double = ${fmtKtDouble(oppShieldPolicy?.shieldRatePct ?? 41.0)},`,
+          `    val bias: Double = ${fmtKtDouble(oppShieldPolicy?.bias ?? -1.1)},`,
+          `    val weights: CoachShieldPolicyWeightsKt = CoachShieldPolicyWeightsKt()`,
+          `)`,
+        ].join("\n")
       );
+      ktSrc = ktSrc.replace(
+        /internal data class CoachOppStrategyProfileKt\([\s\S]*?\n\)/,
+        [
+          `internal data class CoachOppStrategyProfileKt(`,
+          `    val baitRateWithShields: Double = ${fmtKtDouble(oppStrategyProfile?.baitRateWithShields ?? 0.5)},`,
+          `    val nukeRateNoShields: Double = ${fmtKtDouble(oppStrategyProfile?.nukeRateNoShields ?? 0.35)},`,
+          `    val counterSwapBrDropMedian: Int = ${Math.round(Number(oppStrategyProfile?.counterSwapBrDropMedian) || 100)},`,
+          `    val minimaxRationalityAlpha: Double = ${fmtKtDouble(oppStrategyProfile?.minimaxRationalityAlpha ?? 0.65)},`,
+          `    val oppCatchAttemptRate: Double = ${fmtKtDouble(oppStrategyProfile?.oppCatchAttemptRate ?? 0.1)},`,
+          `    val oppOptimalTimingRate: Double = ${fmtKtDouble(oppStrategyProfile?.oppOptimalTimingRate ?? 0.85)}`,
+          `)`,
+        ].join("\n")
+      );
+      if (tacticalCoach) {
+        ktSrc = ktSrc.replace(
+          /internal data class CoachTacticalThresholdsKt\([\s\S]*?\n\)/,
+          [
+            `internal data class CoachTacticalThresholdsKt(`,
+            `    val abbLeadStayMinBr: Int = ${Math.round(Number(tacticalCoach.abbLeadStayMinBr) || 560)},`,
+            `    val abbBaitMinBr: Int = ${Math.round(Number(tacticalCoach.abbBaitMinBr) || 465)},`,
+            `    val abcLeadStayMinBr: Int = ${Math.round(Number(tacticalCoach.abcLeadStayMinBr) || 550)},`,
+            `    val abcSoftLoseMinBr: Int = ${Math.round(Number(tacticalCoach.abcSoftLoseMinBr) || 475)},`,
+            `    val duoLeadStayMinBr: Int = ${Math.round(Number(tacticalCoach.duoLeadStayMinBr) || 540)},`,
+            `    val duoSoftLoseMinBr: Int = ${Math.round(Number(tacticalCoach.duoSoftLoseMinBr) || 480)},`,
+            `    val shieldLethalMarginPct: Int = ${Math.round(Number(tacticalCoach.shieldLethalMarginPct) || 5)},`,
+            `    val counterSwapGainThreshold: Int = ${Math.round(Number(tacticalCoach.counterSwapGainThreshold) || 45)}`,
+            `)`,
+          ].join("\n")
+        );
+      }
+      ktSrc = ktSrc.replace(
+        /(internal data class CoachModelPackKt\([\s\S]*?val modelId: String = )"[^"]+"([\s\S]*?val trainedAt: String = )"[^"]+"([\s\S]*?val battlesUsed: Int = )\d+([\s\S]*?val backlineBattlesUsed: Int = )\d+([\s\S]*?val samplesUsed: Int = )\d+/,
+        `$1"${modelId}"$2"${nowIso}"$3${Math.round(Number(coachModelPack.battlesUsed) || 0)}$4${Math.round(Number(coachModelPack.backlineBattlesUsed) || 0)}$5${Math.round(Number(coachModelPack.samplesUsed) || 0)}`
+      );
+      const backlineJsonSafe = JSON.stringify(backlineCoOccurrence || {}).replace(/\$/g, "${'$'}");
+      ktSrc = ktSrc.replace(
+        /private const val BUNDLED_COACH_BACKLINE_CO_JSON: String = """[\s\S]*?"""/,
+        `private const val BUNDLED_COACH_BACKLINE_CO_JSON: String = """${backlineJsonSafe}"""`
+      );
+      const lcEntries = Object.entries(leagueCalibration || {}).map(
+        ([lg, cfg]) =>
+          `    "${String(lg).replace(/"/g, '\\"')}" to CoachLeagueCalibrationEntryKt(scale = ${fmtKtDouble(cfg?.scale ?? 1.0)}, bias = ${fmtKtDouble(cfg?.bias ?? 0.0)}, battles = ${Math.round(Number(cfg?.battles) || 0)})`
+      );
+      if (lcEntries.length > 0) {
+        ktSrc = ktSrc.replace(
+          /private val BUNDLED_LEAGUE_CALIBRATION_KT: Map<String, CoachLeagueCalibrationEntryKt> = mapOf\([\s\S]*?\n\)/,
+          `private val BUNDLED_LEAGUE_CALIBRATION_KT: Map<String, CoachLeagueCalibrationEntryKt> = mapOf(\n${lcEntries.join(",\n")}\n)`
+        );
+      }
       fs.writeFileSync(ktTeamMetaFile, ktSrc, "utf8");
-      console.error(`[TRAINER] Synced CoachWinProbWeightsKt & modelId in ${ktTeamMetaFile}`);
+      console.error(`[TRAINER] Synced all 7 Coach model blocks & metadata in ${ktTeamMetaFile}`);
     }
   }
 

@@ -2493,4 +2493,229 @@ class OverlayFixesUnitTest {
             )
         )
     }
+
+    @Test
+    fun testPostChargeSpecialAnimLockoutBlocksPhantomMovesAndNonOcrUserChargeEntry() {
+        assertTrue(
+            OverlayService.isPostChargeSpecialAnimActiveStatic(
+                nowMs = 10_500L,
+                postChargeSpecialAnimUntilMs = 13_000L,
+                lastMorpekoFormShiftBannerMs = 0L,
+                lastDetectedDisguiseBustedBannerMs = 0L
+            )
+        )
+        assertTrue(
+            OverlayService.isPostChargeSpecialAnimActiveStatic(
+                nowMs = 10_500L,
+                postChargeSpecialAnimUntilMs = 0L,
+                lastMorpekoFormShiftBannerMs = 9_000L,
+                lastDetectedDisguiseBustedBannerMs = 0L
+            )
+        )
+        assertFalse(
+            OverlayService.isPostChargeSpecialAnimActiveStatic(
+                nowMs = 15_000L,
+                postChargeSpecialAnimUntilMs = 13_000L,
+                lastMorpekoFormShiftBannerMs = 9_000L,
+                lastDetectedDisguiseBustedBannerMs = 10_000L
+            )
+        )
+
+        // Mimikyu/Morpeko special animation must suppress 1t and 2t-5t corroborated catch-up moves
+        assertEquals(
+            0,
+            OverlayService.computeCorroboratedOneTurnAdditionalMovesStatic(
+                oppFastTurns = 1,
+                oppIdlePaused = false,
+                oppTentativeAfkCarryOver = false,
+                nowMs = 12_000L,
+                phaseStartMs = 8_000L,
+                creditedOppMoves = 1,
+                lastCreditMs = 9_500L,
+                userFastTurns = 2,
+                zoomCutoffMs = 550L,
+                oppIdleLastDropMs = 11_000L,
+                oppLastRawPulseMs = 11_000L,
+                oppSlotLastHpStepMs = 0L,
+                userSlotLastHpStepMs = 11_000L,
+                lastCirclesVisibleMs = 11_500L,
+                isPostChargeSpecialAnimActive = true
+            )
+        )
+        assertEquals(
+            0,
+            OverlayService.computeCorroboratedMultiTurnAdditionalMovesStatic(
+                oppFastTurns = 2,
+                oppIdlePaused = false,
+                oppTentativeAfkCarryOver = false,
+                nowMs = 12_000L,
+                phaseStartMs = 8_000L,
+                creditedOppMoves = 0,
+                effectivePlayerTurns = 0,
+                lastCreditMs = 0L,
+                zoomCutoffMs = 550L,
+                isPostChargeOrSwapAnchor = true,
+                oppIdleLastDropMs = 11_000L,
+                oppLastRawPulseMs = 11_000L,
+                oppSlotLastHpStepMs = 0L,
+                userSlotLastHpStepMs = 11_000L,
+                lastCirclesVisibleMs = 11_500L,
+                isPostChargeSpecialAnimActive = true
+            )
+        )
+        // Multi-turn window with zero HP/pulse and no post-charge/swap anchor must return 0
+        assertEquals(
+            0,
+            OverlayService.computeCorroboratedMultiTurnAdditionalMovesStatic(
+                oppFastTurns = 2,
+                oppIdlePaused = false,
+                oppTentativeAfkCarryOver = false,
+                nowMs = 12_000L,
+                phaseStartMs = 9_000L,
+                creditedOppMoves = 0,
+                effectivePlayerTurns = 0,
+                lastCreditMs = 0L,
+                zoomCutoffMs = 550L,
+                isPostChargeOrSwapAnchor = false,
+                oppIdleLastDropMs = 0L,
+                oppLastRawPulseMs = 0L,
+                oppSlotLastHpStepMs = 0L,
+                userSlotLastHpStepMs = 0L,
+                lastCirclesVisibleMs = 8_500L,
+                isPostChargeSpecialAnimActive = false
+            )
+        )
+
+        // Non-OCR user charge entry must block 1E phantom Psychic Fangs (log-577) and special anim windows
+        assertFalse(
+            OverlayService.shouldAllowNonOcrUserChargeEntryStatic(
+                bankedUserEnergy = 1,
+                cheapestUserEnergy = 35,
+                preLeftFillPct = 0,
+                preRightFillPct = 3,
+                hasSecondUserMove = true,
+                isPostChargeSpecialAnimActive = false
+            )
+        )
+        assertFalse(
+            OverlayService.shouldAllowNonOcrUserChargeEntryStatic(
+                bankedUserEnergy = 55,
+                cheapestUserEnergy = 35,
+                preLeftFillPct = 100,
+                preRightFillPct = 95,
+                hasSecondUserMove = true,
+                isPostChargeSpecialAnimActive = true
+            )
+        )
+        assertTrue(
+            OverlayService.shouldAllowNonOcrUserChargeEntryStatic(
+                bankedUserEnergy = 35,
+                cheapestUserEnergy = 35,
+                preLeftFillPct = 40,
+                preRightFillPct = 40,
+                hasSecondUserMove = true,
+                isPostChargeSpecialAnimActive = false
+            )
+        )
+    }
+
+    @Test
+    fun testSymmetricProactiveRollbackFormRescaleAndHpPromoDeduplication() {
+        // Circle hide / zoom flicker without opp prompt or ★HP must NOT preserve unconfirmed opp energy (log-809 / log-379)
+        assertFalse(
+            OverlayService.shouldPreserveOppOnProactiveRollbackStatic(
+                isAttackIncomingPromptActive = false,
+                hasAttackIncomingText = false,
+                isTopCountdownCircleActive = false,
+                isPostFaintSwitchPromptActive = false,
+                pendingChargedAttackActor = "",
+                isOppAliveUserFaint = false,
+                oppEnergyHp = 0,
+                oppEnergy = 24,
+                oppConfHp = 0
+            )
+        )
+        // Explicit opp prompt or corroborated ★HP must preserve opponent energy
+        assertTrue(
+            OverlayService.shouldPreserveOppOnProactiveRollbackStatic(
+                isAttackIncomingPromptActive = true,
+                hasAttackIncomingText = false,
+                isTopCountdownCircleActive = false,
+                isPostFaintSwitchPromptActive = false,
+                pendingChargedAttackActor = "opp",
+                isOppAliveUserFaint = false,
+                oppEnergyHp = 0,
+                oppEnergy = 24,
+                oppConfHp = 0
+            )
+        )
+        assertTrue(
+            OverlayService.shouldPreserveOppOnProactiveRollbackStatic(
+                isAttackIncomingPromptActive = false,
+                hasAttackIncomingText = false,
+                isTopCountdownCircleActive = false,
+                isPostFaintSwitchPromptActive = false,
+                pendingChargedAttackActor = "",
+                isOppAliveUserFaint = false,
+                oppEnergyHp = 36,
+                oppEnergy = 36,
+                oppConfHp = 75
+            )
+        )
+
+        // Form flip (Kanto Ninetales Ember 9T/10E -> Alolan Ninetales Powder Snow 8T/16E) rescales pre-throw banked energy
+        val rescaled = OverlayService.computeFormFlipRescaledOppStateStatic(
+            hasThrownChargedMove = false,
+            turnsOnField = 9,
+            currentPhaseOppTurns = 9,
+            newFastTurns = 2,
+            newFastEnergy = 4
+        )
+        assertNotNull(rescaled)
+        assertEquals(16, rescaled!!.rescaledEnergy)
+        assertEquals(8, rescaled.rescaledTurnsOnField)
+        assertEquals(8, rescaled.rescaledPhaseOppTurns)
+        assertNull(
+            OverlayService.computeFormFlipRescaledOppStateStatic(
+                hasThrownChargedMove = true,
+                turnsOnField = 9,
+                currentPhaseOppTurns = 9,
+                newFastTurns = 2,
+                newFastEnergy = 4
+            )
+        )
+
+        // ★HP fast-move catch-up deduplication (e.g. log-964 Slowbro / log-533 Mienshao)
+        val (oppEAfter, meterEAfter, badgeAfter) = OverlayService.creditOppMeterFastMovesStatic(
+            currentOppE = 24,
+            currentMeterE = 12,
+            addedEnergy = 12,
+            promoBadge = "★HP"
+        )
+        assertEquals(24, oppEAfter)
+        assertEquals(24, meterEAfter)
+        assertEquals("", badgeAfter)
+    }
+
+    @Test
+    fun testActorScopedBlockedBannerAndCalibrationCoachSync() {
+        assertTrue(
+            OverlayService.isBlockedBannerRecentForDefenderActorStatic(
+                defenderActor = "opp",
+                lastBlockedMs = 20_000L,
+                lastBlockedDefenderActor = "opp",
+                frameTimeMs = 21_500L
+            )
+        )
+        assertFalse(
+            OverlayService.isBlockedBannerRecentForDefenderActorStatic(
+                defenderActor = "user",
+                lastBlockedMs = 20_000L,
+                lastBlockedDefenderActor = "opp",
+                frameTimeMs = 21_500L
+            )
+        )
+        assertFalse(OverlayService.ENABLE_VISUAL_FORM_CALIBRATION_LOGGING)
+        assertTrue(CoachModelPackKt().modelId.startsWith("coach_v1_20261204_"))
+    }
 }
