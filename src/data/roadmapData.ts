@@ -23,9 +23,21 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v10.53',
+    codename: 'Pre-Battle Lead Card Readability & Non-Blocking Touch Pass-Through',
+    badge: 'CURRENT',
+    date: 'Dec 2026',
+    summary: 'Promotes opponent Pokémon names to top visual priority on the Pre-Battle Common Leads card and makes the entire card touch pass-through to Pokémon GO except for its Hide/Show toggle button.',
+    icon: '🧭',
+    accentColor: '#38BDF8',
+    highlights: [
+      'Opponent Lead Name Visual Priority (overlay.html): Separates each Common Leads row into a clean 2-tier layout with only the compact verdict badge, prominent bold opponent species name (8.8px, white with dark text-shadow, flex: 1), and primary action badge on the top line, moving secondary pills (CMP, personal record / share %, 72h surge tag, and KO readout) to a quieter .pb-lead-meta sub-row and strengthening Universal Transparency row scrims (0.42 / 0.38).',
+      'Non-Blocking Lead Card Touch Pass-Through Except Hide/Show (overlay.html): Stops topTouchZoneView right above #sky-prebattle-lead-card in notifyHeight() and routes only .pb-collapse-btn (▾ Hide / ▸ Show) through the interactive sub-zone so the entire Lead Card passes taps straight through to Pokémon GO while keeping top HUD controls interactive.'
+    ]
+  },
+  {
     version: 'v10.52',
     codename: 'Post-Charge Special-Anim Lockout, Symmetric Rollbacks, Scoped Shield Gates & Coach 330b Sync',
-    badge: 'CURRENT',
     date: 'Dec 2026',
     summary: 'Locks out Mimikyu Disguise-Bust and Morpeko Hunger-Switch cutscenes without mutating lastChargedAttackLoggedMs, rolls back speculative proactive opponent energy symmetrically while rescaling form-corrected pre-throw banks, scopes BLOCKED! banners by defending actor, disables 100%-calibrated dual-form logging, and syncs Coach coach_v1_20261204_330b.',
     icon: '🛡️',

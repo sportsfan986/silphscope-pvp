@@ -2,6 +2,13 @@
 
 ---
 
+## v10.53 (2026-12-04) — Pre-Battle Lead Card Readability & Non-Blocking Touch Pass-Through
+
+- **Opponent Lead Name Visual Priority (`app/src/main/assets/overlay.html`)**: Separates each Common Leads row into a clean 2-tier layout with only the compact verdict badge, prominent bold opponent species name (`8.8px`, white with dark text-shadow, `flex: 1`), and primary action badge on the top line, moving secondary pills (`CMP`, personal record / share `%`, 72h surge tag, and `KO` readout) to a quieter `.pb-lead-meta` sub-row and strengthening Universal Transparency row scrims (`0.42` / `0.38`) for crisp readability over Pokémon GO's party-selection screen.
+- **Non-Blocking Lead Card Touch Pass-Through Except `Hide`/`Show` (`app/src/main/assets/overlay.html`)**: Stops `topTouchZoneView` right above `#sky-prebattle-lead-card` (`Math.floor(pbRect.top)`) in `notifyHeight()` and routes only `.pb-collapse-btn` (`▾ Hide` / `▸ Show`, with improved tap padding and `pointer-events: auto`) through the interactive sub-zone so the entire Lead Card passes taps straight through to Pokémon GO underneath while keeping the top HUD controls interactive.
+
+---
+
 ## v10.52 (2026-12-04) — Post-Charge Special-Anim Lockout, Symmetric Proactive Rollbacks, Scoped Shield Gates & Coach 330b Sync
 
 - **Mimikyu Disguise-Bust & Morpeko Hunger-Switch Post-Charge Lockout (`OverlayService.kt`, `OverlayFixesUnitTest.kt`)**: Tracks `postChargeSpecialAnimUntilMs` / `lastPostChargeSpecialAnimEndMs` (with real-combat HP-resume early release) while keeping `lastChargedAttackLoggedMs` strictly immutable, advances all 6 combat phase-boundary anchors past special-animation cutscenes, requires clean circle confirmation (`hasDualOrSingleCirclesClean`) before fallback crediting, blocks uncorroborated `computeCorroboratedOneTurnAdditionalMovesStatic` / `computeCorroboratedMultiTurnAdditionalMovesStatic` moves during special animations, and adds `shouldAllowNonOcrUserChargeEntryStatic` to block phantom `1E` non-OCR user charged-move entries (`log-577`, `log-809`, `log-379`).

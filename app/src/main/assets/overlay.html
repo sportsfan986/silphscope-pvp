@@ -2133,8 +2133,14 @@
         body.universal-transparency .tactical-rec-row:not(.timing-warn-2):not(.timing-blink-1):not(.timing-immediate-0) {
             background: transparent;
         }
+        body.universal-transparency .prebattle-lead-card {
+            text-shadow: 0 1px 2px rgba(0, 0, 0, 0.92);
+        }
         body.universal-transparency .pb-lead-row {
-            background: rgba(2, 6, 23, 0.22);
+            background: rgba(2, 6, 23, 0.42);
+        }
+        body.universal-transparency .pb-lead-row.is-trouble {
+            background: rgba(136, 19, 55, 0.38);
         }
 
         body.universal-transparency .col-fainted {
@@ -2156,6 +2162,7 @@
             border-radius: 4px;
             background: rgba(15, 23, 42, var(--subpanel-bg-alpha, 0.58));
             border: 1px solid rgba(var(--panel-border-rgb, 56, 189, 248), 0.34);
+            pointer-events: none;
         }
         .pb-lead-hdr {
             display: flex;
@@ -2195,15 +2202,17 @@
             flex-shrink: 0;
         }
         .pb-collapse-btn {
-            background: rgba(148, 163, 184, 0.18);
-            border: 1px solid rgba(148, 163, 184, 0.38);
-            color: #cbd5e1;
+            background: rgba(30, 41, 59, 0.72);
+            border: 1px solid rgba(148, 163, 184, 0.52);
+            color: #f1f5f9;
             border-radius: 3px;
-            padding: 0.5px 4px;
-            font-size: 6.9px;
+            padding: 2px 6px;
+            font-size: 7.0px;
             font-weight: 800;
+            line-height: 1.15;
             cursor: pointer;
             flex-shrink: 0;
+            pointer-events: auto;
         }
         .pb-lead-cue {
             font-size: 7.0px;
@@ -2551,17 +2560,19 @@
         .pb-lead-left {
             display: flex;
             align-items: center;
-            gap: 3px;
+            gap: 3.5px;
             flex: 1 1 auto;
             min-width: 0;
             overflow: hidden;
         }
         .pb-verdict-badge {
-            font-size: 6.4px;
+            font-size: 5.8px;
             font-weight: 900;
             font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-            padding: 0.5px 3px;
+            padding: 0.5px 2.5px;
             border-radius: 2.5px;
+            line-height: 1.1;
+            opacity: 0.92;
             flex-shrink: 0;
             text-transform: uppercase;
             text-shadow: none;
@@ -2587,14 +2598,47 @@
             color: #fed7aa;
         }
         .pb-species {
-            font-weight: 800;
-            color: #f8fafc;
-            font-size: 7.3px;
+            font-weight: 900;
+            color: #ffffff;
+            font-size: 8.8px;
+            letter-spacing: 0.1px;
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
             line-height: 1.15;
+            flex: 1 1 auto;
             min-width: 0;
+            text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95), 0 0 4px rgba(0, 0, 0, 0.75);
+        }
+        .pb-lead-meta {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 4px;
+            width: 100%;
+            padding-left: 1px;
+            margin-top: -0.5px;
+        }
+        .pb-meta-left {
+            display: flex;
+            align-items: center;
+            gap: 4px;
+            flex: 1 1 auto;
+            min-width: 0;
+            overflow: hidden;
+        }
+        .pb-surge-tag {
+            font-size: 5.6px;
+            font-weight: 800;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            color: #fdba74;
+            background: rgba(124, 45, 18, 0.28);
+            border: 1px solid rgba(251, 146, 60, 0.30);
+            border-radius: 2px;
+            padding: 0 2.5px;
+            line-height: 1.15;
+            white-space: nowrap;
+            flex-shrink: 0;
         }
         .pb-lead-sub {
             display: flex;
@@ -2609,10 +2653,11 @@
             font-weight: 800;
         }
         .pb-meta-tag {
-            font-size: 6.3px;
-            font-weight: 800;
+            font-size: 5.7px;
+            font-weight: 700;
             color: #94a3b8;
             font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            line-height: 1.15;
             white-space: nowrap;
             flex-shrink: 0;
         }
@@ -2627,11 +2672,12 @@
             min-width: 0;
         }
         .pb-act-badge {
-            font-size: 6.4px;
+            font-size: 6.2px;
             font-weight: 900;
             font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
             padding: 0.5px 3.5px;
             border-radius: 2.5px;
+            line-height: 1.15;
             white-space: nowrap;
             flex-shrink: 0;
             text-shadow: none;
@@ -2652,34 +2698,34 @@
             color: #dbeafe;
         }
         .pb-cmp-pill {
-            font-size: 6.1px;
-            font-weight: 900;
+            font-size: 5.6px;
+            font-weight: 800;
             font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-            padding: 0.4px 2.5px;
-            border-radius: 2.5px;
+            padding: 0 2.5px;
+            border-radius: 2px;
             line-height: 1.15;
             white-space: nowrap;
             flex-shrink: 0;
             text-shadow: none;
         }
-        .pb-cmp-pill.win { background: rgba(6, 78, 59, 0.78); border: 1px solid rgba(52, 211, 153, 0.72); color: #6ee7b7; }
-        .pb-cmp-pill.loss { background: rgba(136, 19, 55, 0.78); border: 1px solid rgba(251, 113, 133, 0.72); color: #fda4af; }
-        .pb-cmp-pill.tie { background: rgba(120, 53, 15, 0.78); border: 1px solid rgba(250, 204, 21, 0.72); color: #fde68a; }
+        .pb-cmp-pill.win { background: rgba(6, 78, 59, 0.34); border: 1px solid rgba(52, 211, 153, 0.42); color: #6ee7b7; }
+        .pb-cmp-pill.loss { background: rgba(136, 19, 55, 0.34); border: 1px solid rgba(251, 113, 133, 0.42); color: #fda4af; }
+        .pb-cmp-pill.tie { background: rgba(120, 53, 15, 0.34); border: 1px solid rgba(250, 204, 21, 0.42); color: #fde68a; }
         .pb-ko-pill {
-            font-size: 6.3px;
-            font-weight: 900;
+            font-size: 5.7px;
+            font-weight: 800;
             font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-            padding: 0.5px 2.8px;
-            border-radius: 2.5px;
+            padding: 0 2.5px;
+            border-radius: 2px;
             line-height: 1.15;
             white-space: nowrap;
             flex-shrink: 0;
             text-shadow: none;
         }
-        .pb-ko-pill.me { background: rgba(6, 78, 59, 0.74); border: 1px solid rgba(52, 211, 153, 0.55); color: #6ee7b7; }
-        .pb-ko-pill.opp { background: rgba(136, 19, 55, 0.74); border: 1px solid rgba(251, 113, 133, 0.58); color: #fda4af; }
-        .pb-ko-pill.tie { background: rgba(120, 53, 15, 0.74); border: 1px solid rgba(250, 204, 21, 0.62); color: #fde68a; }
-        .pb-ko-pill.neutral { background: rgba(30, 41, 59, 0.78); border: 1px solid rgba(148, 163, 184, 0.45); color: #cbd5e1; }
+        .pb-ko-pill.me { background: rgba(6, 78, 59, 0.34); border: 1px solid rgba(52, 211, 153, 0.38); color: #6ee7b7; }
+        .pb-ko-pill.opp { background: rgba(136, 19, 55, 0.34); border: 1px solid rgba(251, 113, 133, 0.40); color: #fda4af; }
+        .pb-ko-pill.tie { background: rgba(120, 53, 15, 0.34); border: 1px solid rgba(250, 204, 21, 0.42); color: #fde68a; }
+        .pb-ko-pill.neutral { background: rgba(30, 41, 59, 0.42); border: 1px solid rgba(148, 163, 184, 0.32); color: #cbd5e1; }
         .pb-ruler-row {
             display: flex;
             align-items: center;
@@ -4716,11 +4762,19 @@
                             topZoneHeightDp = Math.max(36, Math.ceil(tcRect.top));
                         }
                     } else {
-                        const shieldCardEl = document.getElementById("sky-shield-decision-card");
-                        if (shieldCardEl && !shieldCardEl.classList.contains("hidden") && shieldCardEl.offsetParent !== null) {
-                            const sdRect = shieldCardEl.getBoundingClientRect();
-                            if (sdRect.height > 4 && sdRect.top > 24) {
-                                topZoneHeightDp = Math.max(36, Math.ceil(sdRect.top));
+                        const pbCardEl = document.getElementById("sky-prebattle-lead-card");
+                        if (pbCardEl && !pbCardEl.classList.contains("hidden") && pbCardEl.offsetParent !== null) {
+                            const pbRect = pbCardEl.getBoundingClientRect();
+                            if (pbRect.height > 4 && pbRect.top > 12) {
+                                topZoneHeightDp = Math.max(12, Math.floor(pbRect.top));
+                            }
+                        } else {
+                            const shieldCardEl = document.getElementById("sky-shield-decision-card");
+                            if (shieldCardEl && !shieldCardEl.classList.contains("hidden") && shieldCardEl.offsetParent !== null) {
+                                const sdRect = shieldCardEl.getBoundingClientRect();
+                                if (sdRect.height > 4 && sdRect.top > 24) {
+                                    topZoneHeightDp = Math.max(36, Math.ceil(sdRect.top));
+                                }
                             }
                         }
                     }
@@ -4732,6 +4786,20 @@
                             oppY = Math.max(0, Math.floor(r1.top));
                             oppW = Math.ceil(r1.width);
                             oppH = Math.ceil(r1.height);
+                        }
+                    } else {
+                        const pbCardEl = document.getElementById("sky-prebattle-lead-card");
+                        if (pbCardEl && !pbCardEl.classList.contains("hidden") && pbCardEl.offsetParent !== null) {
+                            const pbBtn = pbCardEl.querySelector(".pb-collapse-btn");
+                            if (pbBtn && pbBtn.offsetParent !== null) {
+                                const rb = pbBtn.getBoundingClientRect();
+                                if (rb.width > 4 && rb.height > 4) {
+                                    oppX = Math.max(0, Math.floor(rb.left));
+                                    oppY = Math.max(0, Math.floor(rb.top));
+                                    oppW = Math.ceil(rb.width);
+                                    oppH = Math.ceil(rb.height);
+                                }
+                            }
                         }
                     }
                     const myHdrEl = document.getElementById("sky-my-dmg-headers");
@@ -6762,20 +6830,24 @@
                                     const rowCls = (!isFreeRef && r.isTroubleLead) ? "pb-lead-row is-trouble" : "pb-lead-row";
                                     const spDisp = formatCompactLeadSp(r.species || "");
                                     const surgeTagHtml = (!isFreeRef && r.surgeTag)
-                                        ? `<span class="pb-meta-tag" style="color:#fb923c;border-color:rgba(251,146,60,0.45);background:rgba(124,45,18,0.4);font-weight:900;">${escapeHtml(r.surgeTag)}</span>`
+                                        ? `<span class="pb-surge-tag">${escapeHtml(r.surgeTag)}</span>`
                                         : "";
                                     const cadStr = String(r.fastCadenceLabel || "").trim();
                                     const subLeftHtml = (cadStr ? `<span class="pb-cadence">${escapeHtml(cadStr)}</span> · ` : "") + escapeHtml(r.moveCountLabel || "");
                                     const tl = r.timeline0s || null;
                                     if (isFreeRef) {
+                                        const freeMetaLeftHtml = `${shareTag ? `<span class="pb-meta-tag">${escapeHtml(shareTag)}</span>` : ""}${recTag ? `<span class="pb-meta-tag">${escapeHtml(recTag)}</span>` : ""}`;
+                                        const freeMetaRowHtml = freeMetaLeftHtml
+                                            ? `<div class="pb-lead-meta"><div class="pb-meta-left">${freeMetaLeftHtml}</div></div>`
+                                            : "";
                                         if (tl) {
                                             const raceLbl = String(tl.raceBadgeLabel || "").trim();
                                             const oppRail = `${tl.oppFastAbbr || "Opp"} ${tl.oppFastTurns || 2}t`;
                                             const myRail = `${tl.myFastAbbr || pbData.activeLeadFastAbbr || "My"} ${tl.myFastTurns || pbData.activeLeadFastTurns || 2}t`;
                                             const svgHtml = renderPreBattleLeadTimelineSvg(tl, "counts_only", true, freeSharedMaxTurn);
-                                            return `<div class="pb-lead-row" title="${escapeHtml(spDisp)}: ${escapeHtml(cadStr ? cadStr + " · " : "")}${escapeHtml(r.moveCountLabel || "")}"><div class="pb-lead-top"><div class="pb-lead-left"><span class="pb-species">${escapeHtml(spDisp)}</span>${shareTag ? `<span class="pb-meta-tag">${escapeHtml(shareTag)}</span>` : ""}${recTag ? `<span class="pb-meta-tag">${escapeHtml(recTag)}</span>` : ""}</div>${raceLbl ? `<span class="pb-ko-pill neutral">${escapeHtml(raceLbl)}</span>` : ""}</div><div class="pb-tl-body"><div class="pb-tl-rails"><span class="pb-tl-rail-opp">${escapeHtml(oppRail)}</span><span class="pb-tl-rail-my">${escapeHtml(myRail)}</span></div><div class="pb-tl-svg-wrap">${svgHtml}</div></div></div>`;
+                                            return `<div class="pb-lead-row" title="${escapeHtml(spDisp)}: ${escapeHtml(cadStr ? cadStr + " · " : "")}${escapeHtml(r.moveCountLabel || "")}"><div class="pb-lead-top"><div class="pb-lead-left"><span class="pb-species">${escapeHtml(spDisp)}</span></div>${raceLbl ? `<span class="pb-ko-pill neutral">${escapeHtml(raceLbl)}</span>` : ""}</div>${freeMetaRowHtml}<div class="pb-tl-body"><div class="pb-tl-rails"><span class="pb-tl-rail-opp">${escapeHtml(oppRail)}</span><span class="pb-tl-rail-my">${escapeHtml(myRail)}</span></div><div class="pb-tl-svg-wrap">${svgHtml}</div></div></div>`;
                                         }
-                                        return `<div class="pb-lead-row" title="${escapeHtml(spDisp)}: ${escapeHtml(cadStr ? cadStr + " · " : "")}${escapeHtml(r.moveCountLabel || "")}"><div class="pb-lead-top"><div class="pb-lead-left"><span class="pb-species">${escapeHtml(spDisp)}</span>${shareTag ? `<span class="pb-meta-tag">${escapeHtml(shareTag)}</span>` : ""}${recTag ? `<span class="pb-meta-tag">${escapeHtml(recTag)}</span>` : ""}</div></div><div class="pb-lead-sub"><span class="pb-move-cnt">${subLeftHtml}</span></div></div>`;
+                                        return `<div class="pb-lead-row" title="${escapeHtml(spDisp)}: ${escapeHtml(cadStr ? cadStr + " · " : "")}${escapeHtml(r.moveCountLabel || "")}"><div class="pb-lead-top"><div class="pb-lead-left"><span class="pb-species">${escapeHtml(spDisp)}</span></div></div>${freeMetaRowHtml}<div class="pb-lead-sub"><span class="pb-move-cnt">${subLeftHtml}</span></div></div>`;
                                     }
                                     const vStr = String(r.verdict || "NEU").toUpperCase();
                                     const vCls = r.isTroubleLead ? "trouble" : (vStr === "WIN" ? "win" : (vStr === "BAD" ? "bad" : "neu"));
@@ -6793,9 +6865,17 @@
                                         const oppRail = `${tl.oppFastAbbr || "Opp"} ${tl.oppFastTurns || 2}t`;
                                         const myRail = `${tl.myFastAbbr || pbData.activeLeadFastAbbr || "My"} ${tl.myFastTurns || pbData.activeLeadFastTurns || 2}t`;
                                         const svgHtml = renderPreBattleLeadTimelineSvg(tl, pbHudDmgMode, false, sharedMaxTurn);
-                                        return `<div class="${rowCls}" title="${escapeHtml(spDisp)}: ${escapeHtml(actStr)} [${escapeHtml(shStr)}] (${escapeHtml(cadStr ? cadStr + " · " : "")}${escapeHtml(r.moveCountLabel || "")})"><div class="pb-lead-top"><div class="pb-lead-left"><span class="pb-verdict-badge ${vCls}">${escapeHtml(vText)}</span><span class="pb-species">${escapeHtml(spDisp)}</span>${surgeTagHtml}${cmpPillHtml}${recTag ? `<span class="pb-meta-tag">${escapeHtml(recTag)}</span>` : ""}</div><div style="display:flex;align-items:center;gap:2.5px;flex-shrink:0;"><span class="pb-act-badge ${actCls}">${escapeHtml(actStr)} [${escapeHtml(shStr)}]</span>${koPillHtml}</div></div><div class="pb-tl-body"><div class="pb-tl-rails"><span class="pb-tl-rail-opp">${escapeHtml(oppRail)}</span><span class="pb-tl-rail-my">${escapeHtml(myRail)}</span></div><div class="pb-tl-svg-wrap">${svgHtml}</div></div></div>`;
+                                        const metaLeftHtml = `${cmpPillHtml}${recTag ? `<span class="pb-meta-tag">${escapeHtml(recTag)}</span>` : ""}${surgeTagHtml}`;
+                                        const metaRowHtml = (metaLeftHtml || koPillHtml)
+                                            ? `<div class="pb-lead-meta"><div class="pb-meta-left">${metaLeftHtml}</div>${koPillHtml}</div>`
+                                            : "";
+                                        return `<div class="${rowCls}" title="${escapeHtml(spDisp)}: ${escapeHtml(actStr)} [${escapeHtml(shStr)}] (${escapeHtml(cadStr ? cadStr + " · " : "")}${escapeHtml(r.moveCountLabel || "")})"><div class="pb-lead-top"><div class="pb-lead-left"><span class="pb-verdict-badge ${vCls}">${escapeHtml(vText)}</span><span class="pb-species">${escapeHtml(spDisp)}</span></div><span class="pb-act-badge ${actCls}">${escapeHtml(actStr)} [${escapeHtml(shStr)}]</span></div>${metaRowHtml}<div class="pb-tl-body"><div class="pb-tl-rails"><span class="pb-tl-rail-opp">${escapeHtml(oppRail)}</span><span class="pb-tl-rail-my">${escapeHtml(myRail)}</span></div><div class="pb-tl-svg-wrap">${svgHtml}</div></div></div>`;
                                     }
-                                    return `<div class="${rowCls}" title="${escapeHtml(spDisp)}: ${escapeHtml(actStr)} [${escapeHtml(shStr)}] (${escapeHtml(cadStr ? cadStr + " · " : "")}${escapeHtml(r.moveCountLabel || "")})"><div class="pb-lead-top"><div class="pb-lead-left"><span class="pb-verdict-badge ${vCls}">${escapeHtml(vText)}</span><span class="pb-species">${escapeHtml(spDisp)}</span>${surgeTagHtml}${recTag ? `<span class="pb-meta-tag">${escapeHtml(recTag)}</span>` : ""}</div><span class="pb-act-badge ${actCls}">${escapeHtml(actStr)} [${escapeHtml(shStr)}]</span></div><div class="pb-lead-sub"><span class="pb-move-cnt">${subLeftHtml}</span></div></div>`;
+                                    const subMetaLeftHtml = `${surgeTagHtml}${recTag ? `<span class="pb-meta-tag">${escapeHtml(recTag)}</span>` : ""}`;
+                                    const subMetaRowHtml = subMetaLeftHtml
+                                        ? `<div class="pb-lead-meta"><div class="pb-meta-left">${subMetaLeftHtml}</div></div>`
+                                        : "";
+                                    return `<div class="${rowCls}" title="${escapeHtml(spDisp)}: ${escapeHtml(actStr)} [${escapeHtml(shStr)}] (${escapeHtml(cadStr ? cadStr + " · " : "")}${escapeHtml(r.moveCountLabel || "")})"><div class="pb-lead-top"><div class="pb-lead-left"><span class="pb-verdict-badge ${vCls}">${escapeHtml(vText)}</span><span class="pb-species">${escapeHtml(spDisp)}</span></div><span class="pb-act-badge ${actCls}">${escapeHtml(actStr)} [${escapeHtml(shStr)}]</span></div>${subMetaRowHtml}<div class="pb-lead-sub"><span class="pb-move-cnt">${subLeftHtml}</span></div></div>`;
                                 }).join("");
                                 const footerHintHtml = isFreeRef
                                     ? `<div style="font-size:6.3px;font-weight:700;color:#94a3b8;padding-top:1px;">🔓 Full 0S Visual Timeline, CMP Winner &amp; STAY/SWAP unlock in $2 Supporter</div>`
