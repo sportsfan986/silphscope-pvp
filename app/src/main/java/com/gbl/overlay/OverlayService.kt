@@ -32562,7 +32562,7 @@ class OverlayService : LifecycleService() {
         }
 
         // Build per-move timing, catch/CMP, multi-cycle turn-aligned segments & 3-column team threat rows
-        val oppMoveTimingRows: List<Map<String, Any>> = oppChargedMoveNames.map { moveName ->
+        val oppMoveTimingRows: List<Map<String, Any?>> = oppChargedMoveNames.map { moveName ->
             val mStats = OverlayService.resolveChargedMoveStatsStatic(moveName, oppMeta.types.firstOrNull() ?: "normal")
             val effectiveMoveType = OverlayService.resolveEffectiveChargedMoveTypeStatic(
                 oppMeta.baseSpecies,
@@ -32783,7 +32783,7 @@ class OverlayService : LifecycleService() {
         // Build player's charged move timing rows (My Attacks) with turn-aligned multi-cycle segments, leak-free range label & 3 scanned opponent columns
         val oppFirstReadyTaps = oppMoveTimingRows.mapNotNull { it["myTapAtReady"] as? Int }.toSet()
 
-        val myMoveTimingRows: List<Map<String, Any>> = myChargedMoveNames.map { mName ->
+        val myMoveTimingRows: List<Map<String, Any?>> = myChargedMoveNames.map { mName ->
             val mStats = OverlayService.resolveChargedMoveStatsStatic(mName, userMeta.types.firstOrNull() ?: "normal")
             val effectiveUserMoveType = OverlayService.resolveEffectiveChargedMoveTypeStatic(
                 userMeta.baseSpecies,
