@@ -1605,15 +1605,26 @@ export default function App() {
   const [activeAutocompleteSlot, setActiveAutocompleteSlot] = useState<1 | 2 | 3 | null>(null);
   const [autocompleteHighlightIdx, setAutocompleteHighlightIdx] = useState<number>(0);
 
-  // App Setting (Not in Overlay): Opponent Fast Move Count Basis ("my_fasts" default vs "opp_fasts")
-  const [oppCountMode] = useState<OppCountMode>(() => {
+  // App Setting (Not in Overlay): Move Count Basis ("my_fasts" default vs "opp_fasts" vs "turns")
+  const [oppCountMode, setOppCountMode] = useState<OppCountMode>(() => {
     try {
       const saved = localStorage.getItem('gbl_opp_count_mode');
-      return saved === 'opp_fasts' ? 'opp_fasts' : 'my_fasts';
+      return saved === 'opp_fasts' ? 'opp_fasts' : saved === 'turns' ? 'turns' : 'my_fasts';
     } catch {
       return 'my_fasts';
     }
   });
+  const cycleWebOppCountMode = () => {
+    setOppCountMode((prev) => {
+      const next: OppCountMode = prev === 'my_fasts' ? 'opp_fasts' : prev === 'opp_fasts' ? 'turns' : 'my_fasts';
+      try {
+        localStorage.setItem('gbl_opp_count_mode', next);
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
 
 
   // App Setting: Enable 4 Charged Moves in Overlay (Default: false -> 3 moves)
@@ -14400,7 +14411,8 @@ export default function App() {
                   replayOppTiming.maxHorizonTurns,
                   replayLg,
                   activeReplayUserSlot,
-                  enable4ChargedMoves
+                  enable4ChargedMoves,
+                  oppCountMode
                 );
 
                 return (
@@ -14441,6 +14453,20 @@ export default function App() {
                           </p>
                         </div>
                         <div className="flex items-center gap-1.5 flex-wrap">
+                          <button
+                            type="button"
+                            onClick={cycleWebOppCountMode}
+                            className={`px-2 py-1 rounded-lg text-xs font-bold border transition ${
+                              oppCountMode === 'turns'
+                                ? 'bg-teal-500/20 border-teal-400/60 text-teal-200'
+                                : oppCountMode === 'opp_fasts'
+                                ? 'bg-sky-500/20 border-sky-400/60 text-sky-200'
+                                : 'bg-slate-800 border-slate-600 text-slate-300'
+                            }`}
+                            title="Cycle Move Count Basis (My Fasts / Their Fasts / Turns)"
+                          >
+                            🔢 Count: {oppCountMode === 'turns' ? 'Turns' : oppCountMode === 'opp_fasts' ? 'Their F' : 'My F'}
+                          </button>
                           <button
                             type="button"
                             onClick={() => setReplayUniversalTrans((v) => !v)}
@@ -16020,7 +16046,9 @@ export default function App() {
                             >
                               <div>
                                 <strong className="text-amber-300">{r.name}</strong>{' '}
-                                <span className="text-slate-400 font-mono">({r.energy}e / {r.displayReadyCount}f)</span>
+                                <span className="text-slate-400 font-mono">
+                                  ({r.energy}e / {r.displayReadyCount}{r.displayReadyUnit ?? (oppCountMode === 'turns' ? 't' : 'f')})
+                                </span>
                               </div>
                               <div className="flex items-center gap-2 font-mono">
                                 {r.teamDamages.map((td, cIdx) => (
@@ -16053,7 +16081,9 @@ export default function App() {
                             >
                               <div>
                                 <strong className="text-sky-300">{r.name}</strong>{' '}
-                                <span className="text-slate-400 font-mono">({r.energy}e / {r.myTapsNeeded}f)</span>
+                                <span className="text-slate-400 font-mono">
+                                  ({r.energy}e / {r.displayReadyCount ?? r.myTapsNeeded}{r.displayReadyUnit ?? (oppCountMode === 'turns' ? 't' : 'f')})
+                                </span>
                               </div>
                               <div className="flex items-center gap-2 font-mono">
                                 {r.oppDamages.map((od, cIdx) => (
@@ -17104,7 +17134,7 @@ export default function App() {
           color: activeTheme.textSecondaryHex
         }}
       >
-        SilphScope PvP v10.53 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
+        SilphScope PvP v10.54 Overlay • <a href="https://silphscopepvp.com" className="underline">silphscopepvp.com</a> • <a href="https://dvr.silphscopepvp.com" className="underline">dvr.silphscopepvp.com</a> • <a href="https://dl.silphscopepvp.com" className="underline">dl.silphscopepvp.com</a>
       </footer>
         </>
       )}

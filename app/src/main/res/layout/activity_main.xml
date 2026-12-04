@@ -2962,45 +2962,74 @@
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:orientation="horizontal"
-                        android:gravity="center_vertical"
+                        android:orientation="vertical"
                         android:layout_marginTop="8dp"
                         android:paddingTop="8dp"
                         android:background="#0f172a"
                         android:paddingHorizontal="10dp"
-                        android:paddingBottom="8dp">
+                        android:paddingBottom="10dp">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Move Count Basis"
+                            android:textColor="#e2e8f0"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/text_opp_count_basis_desc"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="Default: Counts &amp; 50e/Xf relative to My Fast Moves"
+                            android:textColor="#94a3b8"
+                            android:textSize="10sp" />
 
                         <LinearLayout
-                            android:layout_width="0dp"
+                            android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:orientation="vertical">
+                            android:orientation="horizontal"
+                            android:layout_marginTop="6dp">
 
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="Opponent Move Count Basis"
-                                android:textColor="#e2e8f0"
-                                android:textSize="12sp"
-                                android:textStyle="bold" />
+                            <Button
+                                android:id="@+id/btn_opp_count_my_fasts"
+                                android:layout_width="0dp"
+                                android:layout_height="34dp"
+                                android:layout_weight="1"
+                                android:layout_marginEnd="4dp"
+                                android:text="My Fasts"
+                                android:textSize="10.5sp"
+                                android:textStyle="bold"
+                                android:singleLine="true"
+                                android:backgroundTint="#0284c7"
+                                android:textColor="#ffffff" />
 
-                            <TextView
-                                android:id="@+id/text_opp_count_basis_desc"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="Default: Counts shown in My Fast Moves"
-                                android:textColor="#94a3b8"
-                                android:textSize="10sp" />
+                            <Button
+                                android:id="@+id/btn_opp_count_opp_fasts"
+                                android:layout_width="0dp"
+                                android:layout_height="34dp"
+                                android:layout_weight="1"
+                                android:layout_marginEnd="4dp"
+                                android:text="Their Fasts"
+                                android:textSize="10.5sp"
+                                android:textStyle="bold"
+                                android:singleLine="true"
+                                android:backgroundTint="#334155"
+                                android:textColor="#cbd5e1" />
+
+                            <Button
+                                android:id="@+id/btn_opp_count_turns"
+                                android:layout_width="0dp"
+                                android:layout_height="34dp"
+                                android:layout_weight="1"
+                                android:text="Turns"
+                                android:textSize="10.5sp"
+                                android:textStyle="bold"
+                                android:singleLine="true"
+                                android:backgroundTint="#334155"
+                                android:textColor="#cbd5e1" />
                         </LinearLayout>
-
-                        <Button
-                            android:id="@+id/btn_toggle_opp_count_basis"
-                            android:layout_width="wrap_content"
-                            android:layout_height="36dp"
-                            android:text="My Fasts"
-                            android:textSize="11sp"
-                            android:backgroundTint="#0284c7"
-                            android:textColor="#ffffff" />
                     </LinearLayout>
 
                     <LinearLayout
@@ -7836,7 +7865,7 @@
                     android:lineSpacingExtra="2dp"
                     android:textColor="#e2e8f0"
                     android:textSize="11sp"
-                    android:text="• Multi-Cycle Segmented Bars (Cycles 1, 2 &amp; 3): The center track of each move row shows exact fast moves required to reach each Charged Move across 3 consecutive cycles (e.g. 1–4 [#5]), automatically accounting for leftover residual energy.\n• Opponent Ready Blocks (Catch vs. CMP): In Opponent Attacks, the ready block (#N) is colored Red when the opponent can throw (catch window) or Green when your active Pokémon wins CMP on that turn.\n• My Attacks Zero-Sneak Throw Timing: In Pokémon GO, throwing a charged move on the exact turn an opponent's fast move finishes gives them a free 'sneak' turn. When fast move durations differ (e.g. 2t vs 3t), My Attacks highlights leak-free tap ranges in sky-blue so you throw on an optimal alignment turn.\n• CMP Tie Indicator ('CMP WIN ✓' / 'CMP LOSS'): Shown in the Opponent Attacks header to indicate whether your active Pokémon has higher Attack stat to win Charged Move Priority ties.\n• Count Basis ('My Fasts' vs. 'Their Fasts') &amp; 4 Charged Moves Mode: Configurable anytime in ⚙️ Settings." />
+                    android:text="• Multi-Cycle Segmented Bars (Cycles 1, 2 &amp; 3): The center track of each move row shows exact pacing across 3 consecutive cycles (accounting for leftover residual energy). Each charge-move throw block starts on the exact ready turn and spans 1 fast move width for that user; if they hold the move during that window, Cycle 2's charging bar shortens by 1 fast move automatically.\n• Opponent Ready Blocks (Catch vs. CMP): In Opponent Attacks, the ready/throw block (#N or Xt) is colored Red when the opponent can throw (catch window) or Green when your active Pokémon wins CMP on that turn.\n• My Attacks Zero-Sneak Throw Timing: In Pokémon GO, throwing a charged move on the exact turn an opponent's fast move finishes gives them a free 'sneak' turn. When fast move durations differ (e.g. 2t vs 3t), My Attacks highlights leak-free tap/turn ranges in sky-blue so you throw on an optimal alignment turn.\n• CMP Tie Indicator ('CMP WIN ✓' / 'CMP LOSS'): Shown in the Opponent Attacks header to indicate whether your active Pokémon has higher Attack stat to win Charged Move Priority ties.\n• Move Count Basis ('My Fasts' vs. 'Their Fasts' vs. 'Turns') &amp; 4 Charged Moves Mode: Configurable anytime in ⚙️ Settings (and quick-cycled in Replay &amp; Watch)." />
             </LinearLayout>
 
             <!-- 6. Battle Logs, Interactive Replay, WAE / BMF & Exports -->

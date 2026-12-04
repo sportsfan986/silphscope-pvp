@@ -1632,7 +1632,102 @@ try {
   assert.equal(wiReport1.recommendedMask, wiReport2.recommendedMask, "Shadow What-If recommendation must be deterministic");
   assert.equal(wiReport1.recommendedEv, wiReport2.recommendedEv, "Shadow What-If EV must be deterministic");
 
-  console.log(`[PASS] All 33 TypeScript Tempo Golden Parity + Shadow Parity + Morpeko Aura Wheel (Elec ${awElecClod}%->Dark ${awDarkClod}% vs Clod; Elec ${awElecAzu}%->Dark ${awDarkAzu}% vs Azu) vectors passed!`);
+  // Move Timing Option B (1-fast throw width + shortened Cycle 2+) & Turn-Based Basis ("turns") tests
+  const findMon = (nm, lg) => engine.findPokemonByName ? engine.findPokemonByName(nm, lg) : engine.POKEMON_DATABASE[nm];
+  const clodsire = findMon("Clodsire", "GREAT LEAGUE");
+  const talonflame = findMon("Talonflame", "GREAT LEAGUE");
+  assert.ok(clodsire && talonflame, "Clodsire and Talonflame must exist in POKEMON_DATABASE");
+  const stOpp = engine.calculateOpponentMoveTimingRows(
+    talonflame, "Clodsire", ["Clodsire", "Skarmory", "Sableye"], false, 2, "Poison Sting",
+    ["Body Slam", "Earthquake"], "turns", "GREAT LEAGUE"
+  );
+  const stMy = engine.calculateMyMoveTimingRows(
+    "Clodsire", talonflame, ["Body Slam", "Earthquake"],
+    stOpp.rows.map((r) => r.myTapAtReady), false, 2, "Poison Sting",
+    ["Talonflame"], stOpp.maxHorizonTurns, "GREAT LEAGUE", undefined, false, "turns"
+  );
+  // Talonflame Incinerate 5t/+20e -> Fly (45e) 3f=15t (+5t=20t), Flame Charge (50e) 3f=15t (+5t=20t), Brave Bird (55e) 3f=15t (+5t=20t)
+  // Clodsire Poison Sting 2t/+9e -> Body Slam (40e) 5f=10t (+2t=12t, 5e left -> C2 4f=8t -> ready=18t, +2t=20t)
+  assert.equal(stOpp.maxHorizonTurns, 20, "Clodsire vs Talonflame maxHorizonTurns must be 20 (15t + 5t throw)");
+  const stBs = stMy.find((r) => r.name.toLowerCase().includes("body slam"));
+  assert.ok(stBs && stBs.cycles.length >= 2, "Body Slam must fit 2 cycles in 20t horizon");
+  assert.equal(stBs.cycles[0].visualStartTurn, 0);
+  assert.equal(stBs.cycles[0].chargeTurns, 10);
+  assert.equal(stBs.cycles[0].throwTurns, 2);
+  assert.equal(stBs.cycles[0].readyTurn, 10);
+  assert.equal(stBs.cycles[0].visualEndTurn, 12);
+  assert.equal(stBs.cycles[1].visualStartTurn, 12);
+  assert.equal(stBs.cycles[1].chargeTurns, 6, "Body Slam Cycle 2 charging must be shortened by 1 fast move (2t) from 8t to 6t");
+  assert.equal(stBs.cycles[1].throwTurns, 2);
+  assert.equal(stBs.cycles[1].readyTurn, 18);
+  assert.equal(stBs.cycles[1].visualEndTurn, 20);
+  assert.equal(stBs.displayReadyCount, 10);
+  assert.equal(stBs.displayReadyUnit, "t");
+  assert.equal(stBs.cycles[0].readyLabel, "10t");
+  assert.equal(stBs.cycles[1].readyLabel, "18t");
+  const stFly = stOpp.rows.find((r) => r.name.toLowerCase().includes("fly"));
+  assert.ok(stFly && stFly.cycles.length >= 1);
+  assert.equal(stFly.cycles[0].chargeTurns, 15);
+  assert.equal(stFly.cycles[0].throwTurns, 5);
+  assert.equal(stFly.cycles[0].readyTurn, 15);
+  assert.equal(stFly.cycles[0].visualEndTurn, 20);
+  assert.equal(stFly.displayReadyCount, 15);
+  assert.equal(stFly.displayReadyUnit, "t");
+  assert.equal(stFly.cycles[0].readyLabel, "15t");
+
+  // Feraligatr (Shadow Claw 2t/+8e, Hydro Cannon 40e) vs Azumarill (Bubble 3t/+11e, Hydro Pump 75e) -> 7f=21t + 3t = 24t
+  const azu = findMon("Azumarill", "GREAT LEAGUE");
+  assert.ok(azu, "Azumarill must exist in POKEMON_DATABASE");
+  const faOpp = engine.calculateOpponentMoveTimingRows(
+    azu, "Feraligatr", ["Feraligatr", "Clodsire", "Mandibuzz"], false, 2, "Shadow Claw",
+    ["Hydro Cannon", "Ice Beam"], "my_fasts", "GREAT LEAGUE"
+  );
+  const faMy = engine.calculateMyMoveTimingRows(
+    "Feraligatr", azu, ["Hydro Cannon", "Ice Beam"],
+    faOpp.rows.map((r) => r.myTapAtReady), false, 2, "Shadow Claw",
+    ["Azumarill"], faOpp.maxHorizonTurns, "GREAT LEAGUE", undefined, false, "my_fasts"
+  );
+  assert.equal(faOpp.maxHorizonTurns, 24, "Feraligatr vs Azumarill (Hydro Pump 21t + 3t throw) must be 24t");
+  const faHc = faMy.find((r) => r.name.toLowerCase().includes("hydro cannon"));
+  assert.ok(faHc && faHc.cycles.length >= 2);
+  assert.equal(faHc.cycles[0].chargeTurns, 10);
+  assert.equal(faHc.cycles[0].throwTurns, 2);
+  assert.equal(faHc.cycles[1].visualStartTurn, 12);
+  assert.equal(faHc.cycles[1].chargeTurns, 8, "Feraligatr HC C2 charging must shorten from 10t to 8t");
+  assert.equal(faHc.cycles[1].readyTurn, 20);
+  assert.equal(faHc.cycles[1].visualEndTurn, 22);
+
+  // 1t fast move width check: Palkia (Origin) Dragon Breath (1t) vs Ho-Oh Incinerate (5t)
+  const hooh = findMon("Ho-Oh", "MASTER LEAGUE");
+  assert.ok(hooh, "Ho-Oh must exist in POKEMON_DATABASE");
+  for (const mode of ["my_fasts", "opp_fasts", "turns"]) {
+    const phOpp = engine.calculateOpponentMoveTimingRows(
+      hooh, "Palkia (Origin)", ["Palkia (Origin)", "Dialga (Origin)", "Landorus (Therian)"], false, 1, "Dragon Breath",
+      ["Aqua Tail", "Spacial Rend"], mode, "MASTER LEAGUE"
+    );
+    const phMy = engine.calculateMyMoveTimingRows(
+      "Palkia (Origin)", hooh, ["Aqua Tail", "Spacial Rend"],
+      phOpp.rows.map((r) => r.myTapAtReady), false, 1, "Dragon Breath",
+      ["Ho-Oh"], phOpp.maxHorizonTurns, "MASTER LEAGUE", undefined, false, mode
+    );
+    for (const r of phOpp.rows) {
+      for (const cy of r.cycles) {
+        assert.equal(cy.throwTurns, 5, `Ho-Oh throwTurns must be 5 in mode=${mode}`);
+        assert.equal(cy.visualStartTurn + cy.chargeTurns, cy.readyTurn, `Telescoping sum must equal readyTurn in mode=${mode}`);
+      }
+      assert.equal(r.displayReadyUnit, mode === "turns" ? "t" : "f");
+    }
+    for (const r of phMy) {
+      for (const cy of r.cycles) {
+        assert.equal(cy.throwTurns, 1, `Palkia-O throwTurns must be 1 in mode=${mode}`);
+        assert.equal(cy.visualStartTurn + cy.chargeTurns, cy.readyTurn, `Player telescoping sum must equal readyTurn in mode=${mode}`);
+        if (mode === "turns") assert.ok(cy.readyLabel.endsWith("t"), "Turns mode My readyLabel must end with t");
+      }
+      assert.equal(r.displayReadyUnit, mode === "turns" ? "t" : "f");
+    }
+  }
+
+  console.log(`[PASS] All 33 TypeScript Tempo Golden Parity + Shadow Parity + Morpeko Aura Wheel + Move Timing 1-Fast-Throw & Turns Parity (Elec ${awElecClod}%->Dark ${awDarkClod}% vs Clod; Elec ${awElecAzu}%->Dark ${awDarkAzu}% vs Azu) vectors passed!`);
 } finally {
   if (fs.existsSync(outBundle)) fs.unlinkSync(outBundle);
   if (fs.existsSync(outBqBundle)) fs.unlinkSync(outBqBundle);

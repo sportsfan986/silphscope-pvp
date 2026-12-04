@@ -94,8 +94,8 @@ import kotlin.math.roundToInt
 class OverlayService : LifecycleService() {
 
     companion object {
-        const val APP_VERSION = "10.53"
-        const val APP_VERSION_CODE = 2053
+        const val APP_VERSION = "10.54"
+        const val APP_VERSION_CODE = 2054
         const val GBL_SWITCH_COOLDOWN_MS = 45_000L
         const val ACTION_START_OVERLAY = "com.gbl.overlay.ACTION_START_OVERLAY"
         const val ACTION_STOP_OVERLAY = "com.gbl.overlay.ACTION_STOP_OVERLAY"
@@ -133,6 +133,12 @@ class OverlayService : LifecycleService() {
         const val EXTRA_PRESET_JSON = "extra_preset_json"
         const val EXTRA_TEAM_NAME = "team"
         const val EXTRA_OPP_COUNT_MODE = "extra_opp_count_mode"
+
+        fun normalizeOppCountModeStatic(raw: String?): String = when (raw?.trim()?.lowercase()) {
+            "opp_fasts" -> "opp_fasts"
+            "turns" -> "turns"
+            else -> "my_fasts"
+        }
         const val EXTRA_OVERLAY_SCALE_PCT = "extra_overlay_scale_pct"
         const val EXTRA_OVERLAY_TRANSPARENCY_PCT = "extra_overlay_transparency_pct"
         const val EXTRA_UNIVERSAL_OVERLAY_TRANSPARENCY = "extra_universal_overlay_transparency"
@@ -9951,7 +9957,7 @@ class OverlayService : LifecycleService() {
             runV761MultiMetaTeamMergeMigrationStatic(prefs, gson)
             runV773MegaStandardTeamMergeMigrationStatic(prefs, gson)
         }
-        oppCountMode = prefs.getString("opp_count_mode", "my_fasts") ?: "my_fasts"
+        oppCountMode = normalizeOppCountModeStatic(prefs.getString("opp_count_mode", "my_fasts"))
         syncDamageDisplaySettingsFromIntent(null, pushToWebView = false)
         enable4ChargedMoves = prefs.getBoolean(PREFS_KEY_ENABLE_4_CHARGED_MOVES, false)
         disableBattleToasts = prefs.getBoolean(PREFS_KEY_DISABLE_BATTLE_TOASTS, false)
@@ -11191,11 +11197,10 @@ class OverlayService : LifecycleService() {
     }
 
     private fun syncCoreOverlaySettingsFromIntentOrPrefs(intent: Intent?, applyExistingStealthDiff: Boolean): Boolean {
-        if (intent?.hasExtra(EXTRA_OPP_COUNT_MODE) == true) {
-            val newMode = intent.getStringExtra(EXTRA_OPP_COUNT_MODE) ?: "my_fasts"
-            oppCountMode = if (newMode == "opp_fasts") "opp_fasts" else "my_fasts"
+        oppCountMode = if (intent?.hasExtra(EXTRA_OPP_COUNT_MODE) == true) {
+            normalizeOppCountModeStatic(intent.getStringExtra(EXTRA_OPP_COUNT_MODE))
         } else {
-            oppCountMode = prefs.getString("opp_count_mode", oppCountMode) ?: oppCountMode
+            normalizeOppCountModeStatic(prefs.getString("opp_count_mode", oppCountMode))
         }
         syncDamageDisplaySettingsFromIntent(intent, pushToWebView = true)
 
@@ -30822,7 +30827,7 @@ class OverlayService : LifecycleService() {
         currentPreset = preset.copy(
             pokemon = preset.pokemon.map { resolveEffectiveTeamMemberForLeagueStatic(it, preset.league) }
         )
-        oppCountMode = oppCountModeVal
+        oppCountMode = normalizeOppCountModeStatic(oppCountModeVal)
         enable4ChargedMoves = enable4ChargedVal
         manualShadowOverrides.clear()
         resetAutoShadowAndBidirectionalFastState()
@@ -32523,20 +32528,22 @@ class OverlayService : LifecycleService() {
         }
         val myChargedMoveNames = listOfNotNull(userMove1Name, userMove2Name, activeUserPlusMove).filter { it.isNotBlank() }.distinct()
 
-        // Compute shared 1st-throw maximum turn horizon across all 5 moves (Opponent's 3 + Player's 2)
+        // Compute shared 1st-throw + 1-fast-move visual turn horizon across all moves (Opponent's 3 + Player's 2)
         val oppFirstTurns = oppChargedMoveNames.map { moveName ->
             val mStats = OverlayService.resolveChargedMoveStatsStatic(moveName, oppMeta.types.firstOrNull() ?: "normal")
             val mEnergy = mStats.energyCost.takeIf { it > 0 } ?: MOVE_ENERGY_COST[moveName] ?: 50
             val fasts = kotlin.math.ceil(mEnergy.toDouble() / oppFastEnergy.toDouble()).toInt().coerceAtLeast(1)
-            fasts * oppFastTurns
+            (fasts + 1) * oppFastTurns
         }
         val myFirstTurns = myChargedMoveNames.map { mName ->
             val mStats = OverlayService.resolveChargedMoveStatsStatic(mName, userMeta.types.firstOrNull() ?: "normal")
             val mEnergy = mStats.energyCost.takeIf { it > 0 } ?: MOVE_ENERGY_COST[mName] ?: 50
             val fasts = kotlin.math.ceil(mEnergy.toDouble() / userFastEnergy.toDouble()).toInt().coerceAtLeast(1)
-            fasts * userFastTurns
+            (fasts + 1) * userFastTurns
         }
-        val maxHorizonTurns = ((oppFirstTurns + myFirstTurns).maxOrNull() ?: 12).coerceAtLeast(4)
+        val maxHorizonTurns = ((oppFirstTurns + myFirstTurns).maxOrNull() ?: 14).coerceAtLeast(4)
+        val normalizedOppCountMode = OverlayService.normalizeOppCountModeStatic(oppCountMode)
+        val isTurnsMode = (normalizedOppCountMode == "turns")
 
         // Precompute opponent ready turns across up to 3 cycles for CMP tie evaluation
         val oppReadyTurnsSet = mutableSetOf<Int>()
@@ -32555,7 +32562,7 @@ class OverlayService : LifecycleService() {
         }
 
         // Build per-move timing, catch/CMP, multi-cycle turn-aligned segments & 3-column team threat rows
-        val oppMoveTimingRows = oppChargedMoveNames.map { moveName ->
+        val oppMoveTimingRows: List<Map<String, Any>> = oppChargedMoveNames.map { moveName ->
             val mStats = OverlayService.resolveChargedMoveStatsStatic(moveName, oppMeta.types.firstOrNull() ?: "normal")
             val effectiveMoveType = OverlayService.resolveEffectiveChargedMoveTypeStatic(
                 oppMeta.baseSpecies,
@@ -32570,16 +32577,22 @@ class OverlayService : LifecycleService() {
             val oppReadyTurn = oppFasts * oppFastTurns
 
             val myTapAtReady = kotlin.math.ceil(oppReadyTurn.toDouble() / userFastTurns.toDouble()).toInt().coerceAtLeast(1)
-            val displayReadyCount = if (oppCountMode == "opp_fasts") oppFasts else myTapAtReady
+            val displayReadyCount = when (normalizedOppCountMode) {
+                "opp_fasts" -> oppFasts
+                "turns" -> oppReadyTurn
+                else -> myTapAtReady
+            }
+            val displayReadyUnit = if (isTurnsMode) "t" else "f"
             val myCapTap = kotlin.math.ceil((oppReadyTurn * 2).toDouble() / userFastTurns.toDouble()).toInt().coerceAtLeast(myTapAtReady + 1)
             val coAligned = (oppReadyTurn % userFastTurns == 0)
 
-            // Multi-cycle calculation using true PvPoke residual energy up to maxHorizonTurns
+            // Multi-cycle calculation using true PvPoke residual energy + Option B 1-fast throw block
             val cycles = mutableListOf<Map<String, Any>>()
             var leftoverEnergy = 0
             var cumOppFasts = 0
             var prevTurn = 0
             var prevDisplayTap = 0
+            var visualCursorTurn = 0
 
             for (cycleIdx in 1..3) {
                 val energyNeeded = max(1, mEnergy - leftoverEnergy)
@@ -32587,25 +32600,46 @@ class OverlayService : LifecycleService() {
                 leftoverEnergy = leftoverEnergy + fastsInCycle * oppFastEnergy - mEnergy
                 cumOppFasts += fastsInCycle
                 val readyTurn = cumOppFasts * oppFastTurns
+                val visualEndTurn = readyTurn + oppFastTurns
 
-                if (cycleIdx > 1 && readyTurn > maxHorizonTurns) {
+                if (cycleIdx > 1 && visualEndTurn > maxHorizonTurns) {
                     break
                 }
 
+                val visualStartTurn = visualCursorTurn
+                val chargeTurns = max(0, readyTurn - visualStartTurn)
+                val throwTurns = oppFastTurns
+                val visualSpan = max(1, chargeTurns + throwTurns)
                 val turnSpan = max(1, readyTurn - prevTurn)
-                val widthPct = ((turnSpan.toDouble() / maxHorizonTurns.toDouble()) * 100.0).coerceIn(8.0, 100.0)
+                val widthPct = ((visualSpan.toDouble() / maxHorizonTurns.toDouble()) * 100.0).coerceIn(1.0, 100.0)
 
-                val readyTap = if (oppCountMode == "opp_fasts") {
-                    cumOppFasts
+                val readyTap: Int
+                val startTap: Int
+                val rangeLabel: String
+                val readyLabel: String
+                if (isTurnsMode) {
+                    readyTap = readyTurn
+                    startTap = visualStartTurn + 1
+                    rangeLabel = when {
+                        chargeTurns <= 0 -> ""
+                        visualStartTurn + 1 == readyTurn -> "${readyTurn}t"
+                        else -> "${visualStartTurn + 1}–$readyTurn"
+                    }
+                    readyLabel = "${readyTurn}t"
                 } else {
-                    max(prevDisplayTap + 1, kotlin.math.ceil(readyTurn.toDouble() / userFastTurns.toDouble()).toInt())
-                }
-                val startTap = prevDisplayTap + 1
-                val rangeEnd = readyTap - 1
-                val rangeLabel = when {
-                    readyTap <= startTap -> ""
-                    rangeEnd == startTap -> "$startTap"
-                    else -> "$startTap–$rangeEnd"
+                    readyTap = if (normalizedOppCountMode == "opp_fasts") {
+                        cumOppFasts
+                    } else {
+                        max(prevDisplayTap + 1, kotlin.math.ceil(readyTurn.toDouble() / userFastTurns.toDouble()).toInt())
+                    }
+                    startTap = prevDisplayTap + 1
+                    val rangeEnd = readyTap - 1
+                    rangeLabel = when {
+                        chargeTurns <= 0 || readyTap <= startTap -> ""
+                        rangeEnd == startTap -> "$startTap"
+                        else -> "$startTap–$rangeEnd"
+                    }
+                    readyLabel = "#$readyTap"
                 }
 
                 cycles.add(
@@ -32614,11 +32648,16 @@ class OverlayService : LifecycleService() {
                         "startTurn" to prevTurn,
                         "readyTurn" to readyTurn,
                         "turnSpan" to turnSpan,
+                        "visualStartTurn" to visualStartTurn,
+                        "visualEndTurn" to visualEndTurn,
+                        "chargeTurns" to chargeTurns,
+                        "throwTurns" to throwTurns,
+                        "visualSpan" to visualSpan,
                         "widthPct" to widthPct,
                         "startTap" to startTap,
                         "readyTap" to readyTap,
                         "rangeLabel" to rangeLabel,
-                        "readyLabel" to "#$readyTap",
+                        "readyLabel" to readyLabel,
                         "hasZeroSneak" to false,
                         "readyState" to if (winsCmp) "cmp" else "catch"
                     )
@@ -32626,6 +32665,7 @@ class OverlayService : LifecycleService() {
 
                 prevTurn = readyTurn
                 prevDisplayTap = readyTap
+                visualCursorTurn = visualEndTurn
             }
 
             val activeDmgPct = calculateChargedMoveDamagePercent(
@@ -32701,8 +32741,13 @@ class OverlayService : LifecycleService() {
                 )
             }
 
+            val firstOppCycleRange = (cycles.firstOrNull()?.get("rangeLabel") as? String)?.takeIf { it.isNotEmpty() }
             val safeEnd = max(1, displayReadyCount - 1)
-            val safeRangeLabel = if (safeEnd <= 1) "1" else "1–$safeEnd"
+            val safeRangeLabel = firstOppCycleRange ?: if (isTurnsMode) {
+                if (oppReadyTurn <= 1) "1t" else "1–$oppReadyTurn"
+            } else {
+                if (safeEnd <= 1) "1" else "1–$safeEnd"
+            }
             val isConfirmedMove = activeOppConfirmedSet.any { it.equals(moveName, ignoreCase = true) }
             val isHighRiskThirdMove = activeOppMoveSelection.highRiskThirdMove != null &&
                 moveName.equals(activeOppMoveSelection.highRiskThirdMove, ignoreCase = true)
@@ -32718,6 +32763,7 @@ class OverlayService : LifecycleService() {
                 "oppReadyTurn" to oppReadyTurn,
                 "myTapAtReady" to myTapAtReady,
                 "displayReadyCount" to displayReadyCount,
+                "displayReadyUnit" to displayReadyUnit,
                 "myCapTap" to myCapTap,
                 "coAligned" to coAligned,
                 "winsCmp" to winsCmp,
@@ -32737,7 +32783,7 @@ class OverlayService : LifecycleService() {
         // Build player's charged move timing rows (My Attacks) with turn-aligned multi-cycle segments, leak-free range label & 3 scanned opponent columns
         val oppFirstReadyTaps = oppMoveTimingRows.mapNotNull { it["myTapAtReady"] as? Int }.toSet()
 
-        val myMoveTimingRows = myChargedMoveNames.map { mName ->
+        val myMoveTimingRows: List<Map<String, Any>> = myChargedMoveNames.map { mName ->
             val mStats = OverlayService.resolveChargedMoveStatsStatic(mName, userMeta.types.firstOrNull() ?: "normal")
             val effectiveUserMoveType = OverlayService.resolveEffectiveChargedMoveTypeStatic(
                 userMeta.baseSpecies,
@@ -32750,6 +32796,8 @@ class OverlayService : LifecycleService() {
             val mEnergy = mStats.energyCost.takeIf { it > 0 } ?: MOVE_ENERGY_COST[mName] ?: 50
             val myTapsNeeded = kotlin.math.ceil(mEnergy.toDouble() / userFastEnergy.toDouble()).toInt().coerceAtLeast(1)
             val myReadyTurn = myTapsNeeded * userFastTurns
+            val myDisplayReadyCount = if (isTurnsMode) myReadyTurn else myTapsNeeded
+            val myDisplayReadyUnit = if (isTurnsMode) "t" else "f"
 
             val dmgPct = calculateChargedMoveDamagePercent(
                 attacker = userMeta,
@@ -32775,12 +32823,13 @@ class OverlayService : LifecycleService() {
             )
             val eff = getTypeEffectiveness(effectiveUserMoveType, oppMeta.types)
 
-            // Multi-cycle calculation using true PvPoke residual energy up to maxHorizonTurns
+            // Multi-cycle calculation using true PvPoke residual energy + Option B 1-fast throw block
             val cycles = mutableListOf<Map<String, Any>>()
             var leftoverEnergy = 0
             var cumMyFasts = 0
             var prevTurn = 0
             var prevDisplayTap = 0
+            var visualCursorTurn = 0
 
             for (cycleIdx in 1..3) {
                 val energyNeeded = max(1, mEnergy - leftoverEnergy)
@@ -32788,31 +32837,50 @@ class OverlayService : LifecycleService() {
                 leftoverEnergy = leftoverEnergy + fastsInCycle * userFastEnergy - mEnergy
                 cumMyFasts += fastsInCycle
                 val readyTurn = cumMyFasts * userFastTurns
+                val visualEndTurn = readyTurn + userFastTurns
 
-                if (cycleIdx > 1 && readyTurn > maxHorizonTurns) {
+                if (cycleIdx > 1 && visualEndTurn > maxHorizonTurns) {
                     break
                 }
 
+                val visualStartTurn = visualCursorTurn
+                val chargeTurns = max(0, readyTurn - visualStartTurn)
+                val throwTurns = userFastTurns
+                val visualSpan = max(1, chargeTurns + throwTurns)
                 val turnSpan = max(1, readyTurn - prevTurn)
-                val widthPct = ((turnSpan.toDouble() / maxHorizonTurns.toDouble()) * 100.0).coerceIn(8.0, 100.0)
+                val widthPct = ((visualSpan.toDouble() / maxHorizonTurns.toDouble()) * 100.0).coerceIn(1.0, 100.0)
 
                 val readyTap = cumMyFasts
                 val startTap = prevDisplayTap + 1
                 val rangeEnd = readyTap - 1
 
                 val cycleSafeTaps = mutableListOf<Int>()
-                for (k in startTap..rangeEnd) {
-                    if ((k * userFastTurns) % oppFastTurns != 0) {
+                val cycleSafeTurns = mutableListOf<Int>()
+                val firstFastInCharging = (visualStartTurn / userFastTurns) + 1
+                for (k in firstFastInCharging until cumMyFasts) {
+                    val t = k * userFastTurns
+                    if (t > visualStartTurn && t < readyTurn && t % oppFastTurns != 0) {
                         cycleSafeTaps.add(k)
+                        cycleSafeTurns.add(t)
                     }
                 }
-                val cycleHasZeroSneak = cycleSafeTaps.isNotEmpty()
-                val rangeLabel = when {
-                    readyTap <= startTap -> ""
-                    cycleHasZeroSneak -> "Safe ${cycleSafeTaps.take(3).joinToString(",")}"
-                    rangeEnd == startTap -> "$startTap"
-                    else -> "$startTap–$rangeEnd"
+                val cycleHasZeroSneak = if (isTurnsMode) cycleSafeTurns.isNotEmpty() else cycleSafeTaps.isNotEmpty()
+                val rangeLabel = if (isTurnsMode) {
+                    when {
+                        chargeTurns <= 0 -> ""
+                        cycleHasZeroSneak -> "Safe ${cycleSafeTurns.take(3).joinToString(",")}t"
+                        visualStartTurn + 1 == readyTurn -> "${readyTurn}t"
+                        else -> "${visualStartTurn + 1}–$readyTurn"
+                    }
+                } else {
+                    when {
+                        chargeTurns <= 0 || readyTap <= startTap -> ""
+                        cycleHasZeroSneak -> "Safe ${cycleSafeTaps.take(3).joinToString(",")}"
+                        rangeEnd == startTap -> "$startTap"
+                        else -> "$startTap–$rangeEnd"
+                    }
                 }
+                val readyLabel = if (isTurnsMode) "${readyTurn}t" else "#$readyTap"
 
                 val isCmpTurn = oppReadyTurnsSet.contains(readyTurn) || oppFirstReadyTaps.contains(readyTap)
                 val cycleReadyState = when {
@@ -32826,11 +32894,16 @@ class OverlayService : LifecycleService() {
                         "startTurn" to prevTurn,
                         "readyTurn" to readyTurn,
                         "turnSpan" to turnSpan,
+                        "visualStartTurn" to visualStartTurn,
+                        "visualEndTurn" to visualEndTurn,
+                        "chargeTurns" to chargeTurns,
+                        "throwTurns" to throwTurns,
+                        "visualSpan" to visualSpan,
                         "widthPct" to widthPct,
-                        "startTap" to startTap,
-                        "readyTap" to readyTap,
+                        "startTap" to if (isTurnsMode) (visualStartTurn + 1) else startTap,
+                        "readyTap" to if (isTurnsMode) readyTurn else readyTap,
                         "rangeLabel" to rangeLabel,
-                        "readyLabel" to "#$readyTap",
+                        "readyLabel" to readyLabel,
                         "hasZeroSneak" to cycleHasZeroSneak,
                         "readyState" to cycleReadyState
                     )
@@ -32838,12 +32911,17 @@ class OverlayService : LifecycleService() {
 
                 prevTurn = readyTurn
                 prevDisplayTap = readyTap
+                visualCursorTurn = visualEndTurn
             }
 
             val firstCycle = cycles.firstOrNull()
             val hasZeroSneak = (firstCycle?.get("hasZeroSneak") as? Boolean) ?: false
             val safeThrowLabel = (firstCycle?.get("rangeLabel") as? String)?.takeIf { it.isNotEmpty() }
-                ?: if (myTapsNeeded <= 1) "1" else "1–${myTapsNeeded - 1}"
+                ?: if (isTurnsMode) {
+                    if (myReadyTurn <= 1) "1t" else "1–$myReadyTurn"
+                } else {
+                    if (myTapsNeeded <= 1) "1" else "1–${myTapsNeeded - 1}"
+                }
             val readyState = (firstCycle?.get("readyState") as? String) ?: "safe"
 
             val oppDamages = (0..2).map { slotIdx ->
@@ -32921,6 +32999,8 @@ class OverlayService : LifecycleService() {
                 "energy" to mEnergy,
                 "myTapsNeeded" to myTapsNeeded,
                 "myReadyTurn" to myReadyTurn,
+                "displayReadyCount" to myDisplayReadyCount,
+                "displayReadyUnit" to myDisplayReadyUnit,
                 "dmgPct" to dmgPct,
                 "activeIvDeltaPct" to (dmgPct - stdMyDmgPct),
                 "eff" to eff,
@@ -33786,7 +33866,7 @@ class OverlayService : LifecycleService() {
             "userFastExactDmgPct" to (kotlin.math.round(userFastExactWithBp * 10.0) / 10.0),
             "isCutsceneActive" to (pendingChargedAttackActor.isNotEmpty() || isAttackIncomingPromptActive),
             "hpDynamicKoReady" to (enableHpTracking && !isWaitingForOpponent && pendingChargedAttackActor.isEmpty()),
-            "oppCountMode" to oppCountMode,
+            "oppCountMode" to normalizedOppCountMode,
             "hideDamagePercents" to hideDamagePercents,
             "hudDamageDisplayMode" to hudDamageDisplayMode,
             "shieldCardDamageMode" to shieldCardDamageMode,

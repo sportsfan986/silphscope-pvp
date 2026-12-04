@@ -34,7 +34,7 @@ export function registerCombatSimulatorMetaHooks(hooks: {
   _evaluateFastRoughShieldBattleRatingHook = hooks.evaluateFastRoughShieldBattleRating;
 }
 
-export type OppCountMode = "my_fasts" | "opp_fasts";
+export type OppCountMode = "my_fasts" | "opp_fasts" | "turns";
 
 export interface TapNodeInfo {
   tap: number;
@@ -65,6 +65,11 @@ export interface MoveCycleSegment {
   startTurn: number;
   readyTurn: number;
   turnSpan: number;
+  visualStartTurn?: number;
+  visualEndTurn?: number;
+  chargeTurns?: number;
+  throwTurns?: number;
+  visualSpan?: number;
   widthPct: number;
   startTap: number;
   readyTap: number;
@@ -83,6 +88,7 @@ export interface OpponentMoveTimingRow {
   oppReadyTurn: number;
   myTapAtReady: number;
   displayReadyCount: number;
+  displayReadyUnit?: "f" | "t";
   myCapTap: number;
   coAligned: boolean;
   winsCmp: boolean;
@@ -103,6 +109,8 @@ export interface MyMoveTimingRow {
   energy: number;
   myTapsNeeded: number;
   myReadyTurn: number;
+  displayReadyCount?: number;
+  displayReadyUnit?: "f" | "t";
   dmgPct: number;
   eff: number;
   state: "safe" | "cmp" | "cmp-loss" | "catch";
@@ -147,7 +155,7 @@ export function computeSharedHorizonTurns(
   const oppFirstReadyTurns = oppStats.chargedMoves.slice(0, 3).map((cm) => {
     const mEnergy = cm.energyCost || 50;
     const fasts = Math.max(1, Math.ceil(mEnergy / oppFastEnergy));
-    return fasts * oppFastTurns;
+    return (fasts + 1) * oppFastTurns;
   });
 
   const userMovesList =
@@ -161,7 +169,7 @@ export function computeSharedHorizonTurns(
       userStats.chargedMoves[idx];
     const mEnergy = existing?.energyCost || 50;
     const fasts = Math.max(1, Math.ceil(mEnergy / userFastEnergy));
-    return fasts * userFastTurns;
+    return (fasts + 1) * userFastTurns;
   });
 
   return Math.max(4, ...oppFirstReadyTurns, ...userFirstReadyTurns);
@@ -249,22 +257,25 @@ export function calculateOpponentMoveTimingRows(
     oppPlusMoveName && !baseOppCharged.some((m) => m.name.toLowerCase() === oppPlusMoveName.toLowerCase())
       ? [...baseOppCharged, buildChargedMoveFromName(oppPlusMoveName, oppStats.types[0], oppStats.chargedMoves)]
       : baseOppCharged;
+  const isTurnsMode = oppCountMode === "turns";
   const rows: OpponentMoveTimingRow[] = oppChargedList.map((cm) => {
     const mEnergy = cm.energyCost || 50;
     const oppFasts = Math.max(1, Math.ceil(mEnergy / oppFastEnergy));
     const oppReadyTurn = oppFasts * oppFastTurns;
 
     const myTapAtReady = Math.max(1, Math.ceil(oppReadyTurn / userFastTurns));
-    const displayReadyCount = oppCountMode === "opp_fasts" ? oppFasts : myTapAtReady;
+    const displayReadyCount = oppCountMode === "opp_fasts" ? oppFasts : isTurnsMode ? oppReadyTurn : myTapAtReady;
+    const displayReadyUnit: "f" | "t" = isTurnsMode ? "t" : "f";
     const myCapTap = Math.max(myTapAtReady + 1, Math.ceil((oppReadyTurn * 2) / userFastTurns));
     const coAligned = oppReadyTurn % userFastTurns === 0;
 
-    // Multi-cycle calculation using true PvPoke residual energy up to maxHorizonTurns
+    // Multi-cycle calculation using true PvPoke residual energy + Option B 1-fast throw block
     const cycles: MoveCycleSegment[] = [];
     let leftoverEnergy = 0;
     let cumOppFasts = 0;
     let prevTurn = 0;
     let prevDisplayTap = 0;
+    let visualCursorTurn = 0;
 
     for (let cycleIdx = 1; cycleIdx <= 3; cycleIdx++) {
       const energyNeeded = Math.max(1, mEnergy - leftoverEnergy);
@@ -272,24 +283,41 @@ export function calculateOpponentMoveTimingRows(
       leftoverEnergy = leftoverEnergy + fastsInCycle * oppFastEnergy - mEnergy;
       cumOppFasts += fastsInCycle;
       const readyTurn = cumOppFasts * oppFastTurns;
+      const visualEndTurn = readyTurn + oppFastTurns;
 
-      if (cycleIdx > 1 && readyTurn > maxHorizonTurns) {
+      if (cycleIdx > 1 && visualEndTurn > maxHorizonTurns) {
         break;
       }
 
+      const visualStartTurn = visualCursorTurn;
+      const chargeTurns = Math.max(0, readyTurn - visualStartTurn);
+      const throwTurns = oppFastTurns;
+      const visualSpan = Math.max(1, chargeTurns + throwTurns);
       const turnSpan = Math.max(1, readyTurn - prevTurn);
-      const widthPct = Math.min(100, Math.max(8, Number(((turnSpan / maxHorizonTurns) * 100).toFixed(2))));
+      const widthPct = Math.min(100, Math.max(1, Number(((visualSpan / maxHorizonTurns) * 100).toFixed(2))));
 
-      const readyTap =
-        oppCountMode === "opp_fasts"
-          ? cumOppFasts
-          : Math.max(prevDisplayTap + 1, Math.ceil(readyTurn / userFastTurns));
-      const startTap = prevDisplayTap + 1;
-      const rangeEnd = readyTap - 1;
-
+      let readyTap: number;
+      let startTap: number;
       let rangeLabel = "";
-      if (readyTap > startTap) {
-        rangeLabel = rangeEnd === startTap ? `${startTap}` : `${startTap}–${rangeEnd}`;
+      let readyLabel: string;
+      if (isTurnsMode) {
+        startTap = visualStartTurn + 1;
+        readyTap = readyTurn;
+        if (chargeTurns > 0) {
+          rangeLabel = startTap === readyTurn ? `${readyTurn}t` : `${startTap}–${readyTurn}`;
+        }
+        readyLabel = `${readyTurn}t`;
+      } else {
+        readyTap =
+          oppCountMode === "opp_fasts"
+            ? cumOppFasts
+            : Math.max(prevDisplayTap + 1, Math.ceil(readyTurn / userFastTurns));
+        startTap = prevDisplayTap + 1;
+        const rangeEnd = readyTap - 1;
+        if (chargeTurns > 0 && readyTap > startTap) {
+          rangeLabel = rangeEnd === startTap ? `${startTap}` : `${startTap}–${rangeEnd}`;
+        }
+        readyLabel = `#${readyTap}`;
       }
 
       cycles.push({
@@ -297,17 +325,23 @@ export function calculateOpponentMoveTimingRows(
         startTurn: prevTurn,
         readyTurn,
         turnSpan,
+        visualStartTurn,
+        visualEndTurn,
+        chargeTurns,
+        throwTurns,
+        visualSpan,
         widthPct,
         startTap,
         readyTap,
         rangeLabel,
-        readyLabel: `#${readyTap}`,
+        readyLabel,
         hasZeroSneak: false,
         readyState: winsCmp ? "cmp" : "catch"
       });
 
       prevTurn = readyTurn;
       prevDisplayTap = readyTap;
+      visualCursorTurn = visualEndTurn;
     }
 
     const actvDmg = calculateChargedDamage(oppStats, userStats, cm, isOppShadow, isUserShadow);
@@ -406,7 +440,9 @@ export function calculateOpponentMoveTimingRows(
     }
 
     const safeEnd = Math.max(1, displayReadyCount - 1);
-    const safeRangeLabel = safeEnd <= 1 ? "1" : `1–${safeEnd}`;
+    const safeRangeLabel =
+      (cycles[0] && cycles[0].rangeLabel) ||
+      (isTurnsMode ? (oppReadyTurn <= 1 ? "1t" : `1–${oppReadyTurn}`) : safeEnd <= 1 ? "1" : `1–${safeEnd}`);
 
     return {
       name: cm.name,
@@ -417,6 +453,7 @@ export function calculateOpponentMoveTimingRows(
       oppReadyTurn,
       myTapAtReady,
       displayReadyCount,
+      displayReadyUnit,
       myCapTap,
       coAligned,
       winsCmp,
@@ -451,7 +488,8 @@ export function calculateMyMoveTimingRows(
   sharedHorizonTurnsOverride?: number,
   league: string = "MASTER LEAGUE",
   activeUserMember?: TeamMember,
-  enable4ChargedMoves: boolean = false
+  enable4ChargedMoves: boolean = false,
+  oppCountMode: OppCountMode = "my_fasts"
 ): MyMoveTimingRow[] {
   const oppStats = computeEffectiveStatsForLeague(oppStatsRaw, league);
   const cleanUserName = userLeadName.replace(/^Shadow\s+/i, "").trim();
@@ -520,20 +558,24 @@ export function calculateMyMoveTimingRows(
       ? [...customMoves, userPlusMoveName]
       : customMoves;
 
+  const isTurnsMode = oppCountMode === "turns";
   return effectiveCustomMoves.map((mName) => {
     const existing = buildChargedMoveFromName(mName, userStats.types[0], userStats.chargedMoves);
 
     const mEnergy = existing.energyCost || 50;
     const myTapsNeeded = Math.max(1, Math.ceil(mEnergy / userFastEnergy));
     const myReadyTurn = myTapsNeeded * userFastTurns;
+    const displayReadyCount = isTurnsMode ? myReadyTurn : myTapsNeeded;
+    const displayReadyUnit: "f" | "t" = isTurnsMode ? "t" : "f";
     const actvDmg = calculateChargedDamage(userStats, oppStats, existing, isUserShadow, isOppShadow, userPlusLvl);
 
-    // Multi-cycle calculation using true PvPoke residual energy up to maxHorizonTurns
+    // Multi-cycle calculation using true PvPoke residual energy + Option B 1-fast throw block
     const cycles: MoveCycleSegment[] = [];
     let leftoverEnergy = 0;
     let cumMyFasts = 0;
     let prevTurn = 0;
     let prevDisplayTap = 0;
+    let visualCursorTurn = 0;
 
     for (let cycleIdx = 1; cycleIdx <= 3; cycleIdx++) {
       const energyNeeded = Math.max(1, mEnergy - leftoverEnergy);
@@ -541,34 +583,52 @@ export function calculateMyMoveTimingRows(
       leftoverEnergy = leftoverEnergy + fastsInCycle * userFastEnergy - mEnergy;
       cumMyFasts += fastsInCycle;
       const readyTurn = cumMyFasts * userFastTurns;
+      const visualEndTurn = readyTurn + userFastTurns;
 
-      if (cycleIdx > 1 && readyTurn > maxHorizonTurns) {
+      if (cycleIdx > 1 && visualEndTurn > maxHorizonTurns) {
         break;
       }
 
+      const visualStartTurn = visualCursorTurn;
+      const chargeTurns = Math.max(0, readyTurn - visualStartTurn);
+      const throwTurns = userFastTurns;
+      const visualSpan = Math.max(1, chargeTurns + throwTurns);
       const turnSpan = Math.max(1, readyTurn - prevTurn);
-      const widthPct = Math.min(100, Math.max(8, Number(((turnSpan / maxHorizonTurns) * 100).toFixed(2))));
+      const widthPct = Math.min(100, Math.max(1, Number(((visualSpan / maxHorizonTurns) * 100).toFixed(2))));
 
       const readyTap = cumMyFasts;
       const startTap = prevDisplayTap + 1;
       const rangeEnd = readyTap - 1;
 
       const cycleSafeTaps: number[] = [];
-      for (let k = startTap; k <= rangeEnd; k++) {
-        if ((k * userFastTurns) % oppFastTurns !== 0) {
+      const cycleSafeTurns: number[] = [];
+      const firstFastInCharge = Math.floor(visualStartTurn / userFastTurns) + 1;
+      for (let k = firstFastInCharge; k < cumMyFasts; k++) {
+        const t = k * userFastTurns;
+        if (t > visualStartTurn && t < readyTurn && t % oppFastTurns !== 0) {
           cycleSafeTaps.push(k);
+          cycleSafeTurns.push(t);
         }
       }
-      const cycleHasZeroSneak = cycleSafeTaps.length > 0;
+      const cycleHasZeroSneak = isTurnsMode ? cycleSafeTurns.length > 0 : cycleSafeTaps.length > 0;
 
       let rangeLabel = "";
-      if (readyTap > startTap) {
+      if (isTurnsMode) {
+        if (chargeTurns > 0) {
+          if (cycleHasZeroSneak) {
+            rangeLabel = `Safe ${cycleSafeTurns.slice(0, 3).join(",")}t`;
+          } else {
+            rangeLabel = visualStartTurn + 1 === readyTurn ? `${readyTurn}t` : `${visualStartTurn + 1}–${readyTurn}`;
+          }
+        }
+      } else if (chargeTurns > 0 && readyTap > startTap) {
         if (cycleHasZeroSneak) {
           rangeLabel = `Safe ${cycleSafeTaps.slice(0, 3).join(",")}`;
         } else {
           rangeLabel = rangeEnd === startTap ? `${startTap}` : `${startTap}–${rangeEnd}`;
         }
       }
+      const readyLabel = isTurnsMode ? `${readyTurn}t` : `#${readyTap}`;
 
       const isCmpTurn = oppReadyTurnsSet.has(readyTurn) || oppReadyTaps.includes(readyTap);
       const cycleReadyState: "safe" | "cmp" | "cmp-loss" = isCmpTurn
@@ -582,17 +642,23 @@ export function calculateMyMoveTimingRows(
         startTurn: prevTurn,
         readyTurn,
         turnSpan,
+        visualStartTurn,
+        visualEndTurn,
+        chargeTurns,
+        throwTurns,
+        visualSpan,
         widthPct,
-        startTap,
-        readyTap,
+        startTap: isTurnsMode ? visualStartTurn + 1 : startTap,
+        readyTap: isTurnsMode ? readyTurn : readyTap,
         rangeLabel,
-        readyLabel: `#${readyTap}`,
+        readyLabel,
         hasZeroSneak: cycleHasZeroSneak,
         readyState: cycleReadyState
       });
 
       prevTurn = readyTurn;
       prevDisplayTap = readyTap;
+      visualCursorTurn = visualEndTurn;
     }
 
     const oppDamages: TeamDamageCell[] = [0, 1, 2].map((slotIdx) => {
@@ -655,7 +721,9 @@ export function calculateMyMoveTimingRows(
     const firstCycle = cycles[0];
     const readyState = firstCycle ? firstCycle.readyState : "safe";
     const hasZeroSneak = firstCycle ? firstCycle.hasZeroSneak : false;
-    const safeThrowLabel = firstCycle ? firstCycle.rangeLabel : myTapsNeeded <= 1 ? "1" : `1–${myTapsNeeded - 1}`;
+    const safeThrowLabel =
+      (firstCycle && firstCycle.rangeLabel) ||
+      (isTurnsMode ? (myReadyTurn <= 1 ? "1t" : `1–${myReadyTurn}`) : myTapsNeeded <= 1 ? "1" : `1–${myTapsNeeded - 1}`);
 
     return {
       name: mName,
@@ -663,6 +731,8 @@ export function calculateMyMoveTimingRows(
       energy: mEnergy,
       myTapsNeeded,
       myReadyTurn,
+      displayReadyCount,
+      displayReadyUnit,
       dmgPct: actvDmg.percentage,
       eff: actvDmg.mult,
       state: readyState,

@@ -2,6 +2,13 @@
 
 ---
 
+## v10.54 (2026-12-04) — Turn-Based Move Counts & Proportional 1-Fast-Move Charge Throw Width
+
+- **Pure Turn-Based Move Count Basis (`OverlayService.kt`, `MainActivity.kt`, `activity_main.xml`, `overlay.html`, `watch-client.js`, `combatSimulator.ts`, `App.tsx`)**: Upgrades **Move Count Basis** from a 2-state toggle to a 3-way segmented selector (**My Fasts** / **Their Fasts** / **Turns**), synced via `opp_count_mode` and quick-cycled in Android Video/Matrix Replay, Cloud DVR Watch Replay (`?cnt=` + `ss_watch_count_mode`), and Web Replay. In **Turns** mode, both Opponent Attacks and My Attacks switch sub-lines (`50e/10t`), charging bars (`1–15`, `Safe 2,4,6t`), and ready pills (`15t`) to pure turn counts while keeping Leak-Wave dots as fast-move tap counts (`1, 2, 3...`).
+- **Proportional 1-Fast-Move Throw Width & Shortened Cycle 2+ (`OverlayService.kt`, `overlay.html`, `watch-client.js`, `combatSimulator.ts`, `run-tempo-parity-tests.mjs`)**: Renders every charge-move throw block across all 3 count modes starting at its exact `readyTurn` and spanning 1 fast move width for that user (`oppFastTurns` / `userFastTurns`) with a compact `.seg-ready-tight` legibility guard for 1-turn fast moves. Because holding a move through its throw window charges 1 fast move of energy, Cycle 2+ charging segments automatically shorten by 1 fast move so every cycle's ready edge, the Leak-Wave, and the 2px Live Energy Cursor (`renderEnergyCursorHtml`) stay vertically aligned with zero drift.
+
+---
+
 ## v10.53 (2026-12-04) — Pre-Battle Lead Card Readability & Non-Blocking Touch Pass-Through
 
 - **Opponent Lead Name Visual Priority (`app/src/main/assets/overlay.html`)**: Separates each Common Leads row into a clean 2-tier layout with only the compact verdict badge, prominent bold opponent species name (`8.8px`, white with dark text-shadow, `flex: 1`), and primary action badge on the top line, moving secondary pills (`CMP`, personal record / share `%`, 72h surge tag, and `KO` readout) to a quieter `.pb-lead-meta` sub-row and strengthening Universal Transparency row scrims (`0.42` / `0.38`) for crisp readability over Pokémon GO's party-selection screen.

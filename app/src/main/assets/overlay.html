@@ -1104,7 +1104,7 @@
             position: relative;
             display: flex;
             align-items: center;
-            gap: 1.5px;
+            gap: 0;
             width: 100%;
             justify-content: flex-start;
         }
@@ -1137,6 +1137,9 @@
             gap: 1px;
             min-width: 0;
             overflow: hidden;
+            box-sizing: border-box;
+            padding-right: 1px;
+            flex-shrink: 0;
         }
 
         .seg-block {
@@ -1147,10 +1150,12 @@
             white-space: nowrap;
             line-height: 1.15;
             text-align: center;
+            box-sizing: border-box;
+            font-variant-numeric: tabular-nums;
         }
 
         .seg-block.seg-range {
-            flex: 1;
+            flex: 1 1 0%;
             min-width: 0;
             overflow: hidden;
             text-overflow: ellipsis;
@@ -1158,7 +1163,17 @@
         }
 
         .seg-block.seg-ready {
-            flex-shrink: 0;
+            flex: 0 0 auto;
+            min-width: 0;
+            overflow: hidden;
+            padding: 1.5px 2px;
+        }
+
+        .seg-block.seg-ready.seg-ready-tight {
+            padding: 1.5px 1px;
+            font-size: 6.5px;
+            letter-spacing: -0.04em;
+            min-width: 14px;
         }
 
         .seg-safe {
@@ -4115,7 +4130,9 @@
                 endsT.push(Number.isFinite(rt) && rt > prevT ? rt : (prevT + fasts1 * fastT));
             }
             barSpanPct = Math.max(4, Math.min(100, barSpanPct));
-            const totalBarT = Math.max(1, endsT[K]);
+            const lastCyc = rawCycles[K - 1] || {};
+            const rawVisEnd = Number(lastCyc.visualEndTurn);
+            const totalBarT = Number.isFinite(rawVisEnd) && rawVisEnd > 0 ? rawVisEnd : Math.max(1, endsT[K]);
             const visibleCapE = K * mCost;
             const isWrappedPass = clampedE >= visibleCapE;
             const passBaseE = isWrappedPass ? (Math.floor(clampedE / visibleCapE) * visibleCapE) : 0;
@@ -7221,6 +7238,7 @@
 
                     if (timingRowsEl) {
                         const rows = battleData.oppMoveTimingRows || [];
+                        const isTurnsMode = String(battleData.oppCountMode || "").toLowerCase() === "turns";
                         setHtmlIfChanged(timingRowsEl, rows.map(row => {
                             const shortMove = row.shortName || abbrMove5(row.name || "Move");
                             const actvPct = row.activeDmgPct || 35;
@@ -7228,34 +7246,45 @@
                             const threatClass = (actvPct >= 60 || actvEff >= 1.5) ? "high" : ((actvPct <= 30 || (actvEff <= 0.65 && actvPct < 45)) ? "low" : "mid");
                             const myTapReady = row.myTapAtReady || 4;
                             const displayReadyCount = row.displayReadyCount || myTapReady;
+                            const countUnit = row.displayReadyUnit || (isTurnsMode ? "t" : "f");
+                            const oppRowMaxH = Math.max(4, Number(row.maxHorizonTurns || battleData.maxHorizonTurns) || 14);
                             const rowWinsCmp = row.winsCmp !== undefined ? !!row.winsCmp : winsCmp;
 
                             let cyclesHtml = "";
                             if (row.cycles && row.cycles.length > 0) {
                                 cyclesHtml = row.cycles.map(cycle => {
                                     const wPct = typeof cycle.widthPct === "number" ? cycle.widthPct.toFixed(2) : "100";
-                                    const rangePart = cycle.rangeLabel
-                                        ? `<span class="seg-block seg-range seg-safe" title="Turns ${cycle.startTurn + 1}–${cycle.readyTurn}">${escapeHtml(cycle.rangeLabel)}</span>`
+                                    const throwT = Math.max(1, Number(cycle.throwTurns) || oTGlobal);
+                                    const hasChargeField = Number.isFinite(Number(cycle.chargeTurns));
+                                    const chargeT = hasChargeField ? Math.max(0, Number(cycle.chargeTurns)) : Math.max(0, Number(cycle.turnSpan) || 0);
+                                    const chargeStartDisplay = (Number(cycle.visualStartTurn) || 0) + 1;
+                                    const rangePart = (chargeT > 0 && cycle.rangeLabel)
+                                        ? `<span class="seg-block seg-range seg-safe" style="flex:${chargeT} 1 0%;" title="Turns ${chargeStartDisplay}–${cycle.readyTurn}">${escapeHtml(cycle.rangeLabel)}</span>`
                                         : "";
                                     const readyCls = cycle.readyState === "cmp" ? "seg-cmp" : "seg-catch";
+                                    const tightCls = (throwT <= 1 && (throwT / oppRowMaxH) < 0.09) ? " seg-ready-tight" : "";
+                                    const readyEndT = Number(cycle.visualEndTurn) || (Number(cycle.readyTurn || 0) + throwT);
                                     const readyTitle = cycle.readyState === "cmp"
-                                        ? `Cycle ${cycle.cycleIndex}: Ready at Turn ${cycle.readyTurn} (CMP Win)`
-                                        : `Cycle ${cycle.cycleIndex}: Opponent can throw at Turn ${cycle.readyTurn} (Catch)`;
+                                        ? `Cycle ${cycle.cycleIndex}: Ready at Turn ${cycle.readyTurn} • Throw window Turns ${cycle.readyTurn}–${readyEndT} (${throwT}t fast, CMP Win)`
+                                        : `Cycle ${cycle.cycleIndex}: Opponent can throw at Turn ${cycle.readyTurn} • Throw window Turns ${cycle.readyTurn}–${readyEndT} (${throwT}t fast, Catch)`;
                                     return `
                                         <div class="seg-cycle-group" style="width:${wPct}%;">
                                             ${rangePart}
-                                            <span class="seg-block seg-ready ${readyCls}" title="${readyTitle}">${escapeHtml(cycle.readyLabel)}</span>
+                                            <span class="seg-block seg-ready ${readyCls}${tightCls}" style="flex:${throwT} 0 0%;" title="${readyTitle}">${escapeHtml(cycle.readyLabel)}</span>
                                         </div>
                                     `;
                                 }).join("");
                             } else {
-                                const safeLabel = row.safeRangeLabel || (displayReadyCount <= 1 ? "1" : `1–${displayReadyCount - 1}`);
+                                const safeLabel = row.safeRangeLabel || (isTurnsMode ? `1–${displayReadyCount}` : (displayReadyCount <= 1 ? "1" : `1–${displayReadyCount - 1}`));
+                                const readyTxt = isTurnsMode ? `${displayReadyCount}t` : `#${displayReadyCount}`;
+                                const fallbackCharge = Math.max(1, Number(row.oppReadyTurn) || (oTGlobal * 4));
+                                const tightCls = (oTGlobal <= 1 && (oTGlobal / oppRowMaxH) < 0.09) ? " seg-ready-tight" : "";
                                 const actionBlock = rowWinsCmp
-                                    ? `<span class="seg-block seg-ready seg-cmp" title="CMP Win on #${displayReadyCount}">#${displayReadyCount}</span>`
-                                    : `<span class="seg-block seg-ready seg-catch" title="Opponent can throw on #${displayReadyCount} (Catch)">#${displayReadyCount}</span>`;
+                                    ? `<span class="seg-block seg-ready seg-cmp${tightCls}" style="flex:${oTGlobal} 0 0%;" title="CMP Win at ${readyTxt}">${readyTxt}</span>`
+                                    : `<span class="seg-block seg-ready seg-catch${tightCls}" style="flex:${oTGlobal} 0 0%;" title="Opponent can throw at ${readyTxt} (Catch)">${readyTxt}</span>`;
                                 cyclesHtml = `
                                     <div class="seg-cycle-group" style="width:100%;">
-                                        <span class="seg-block seg-range seg-safe">${escapeHtml(safeLabel)}</span>
+                                        <span class="seg-block seg-range seg-safe" style="flex:${fallbackCharge} 1 0%;">${escapeHtml(safeLabel)}</span>
                                         ${actionBlock}
                                     </div>
                                 `;
@@ -7320,7 +7349,7 @@
                                 <div class="move-timing-row">
                                     <div class="move-col-left">
                                         <div class="move-title-line threat-${threatClass}${confirmedBadgeCls}" title="${escapeHtml(row.name || '')}${confirmedTitleSuffix}">${riskIconHtml}${escapeHtml(shortMove)}${auwTagHtml}</div>
-                                        <div class="move-sub-line">${row.energy || 50}e/${displayReadyCount}f</div>
+                                        <div class="move-sub-line">${row.energy || 50}e/${displayReadyCount}${countUnit}</div>
                                     </div>
                                     <div class="move-col-center">${centerHtml}</div>
                                     <div class="move-col-right-grid">${rightGridHtml}</div>
@@ -7740,52 +7769,64 @@
 
                     if (myTimingRowsEl) {
                         const myRows = battleData.myMoveTimingRows || [];
+                        const isTurnsMode = String(battleData.oppCountMode || "").toLowerCase() === "turns";
                         setHtmlIfChanged(myTimingRowsEl, myRows.map(row => {
                             const shortMove = row.shortName || abbrMove5(row.name || "Move");
                             const dmgPct = row.dmgPct || 40;
                             const eff = row.eff || 1.0;
                             const myTaps = row.myTapsNeeded || 4;
+                            const myDispCount = row.displayReadyCount || (isTurnsMode ? (row.myReadyTurn || myTaps * uTGlobal) : myTaps);
+                            const myDispUnit = row.displayReadyUnit || (isTurnsMode ? "t" : "f");
+                            const myRowMaxH = Math.max(4, Number(row.maxHorizonTurns || battleData.maxHorizonTurns) || 14);
                             const threatClass = (dmgPct >= 65 || eff >= 1.5) ? "low" : ((dmgPct <= 30 || eff <= 0.65) ? "high" : "mid");
 
                             let cyclesHtml = "";
                             if (row.cycles && row.cycles.length > 0) {
                                 cyclesHtml = row.cycles.map(cycle => {
                                     const wPct = typeof cycle.widthPct === "number" ? cycle.widthPct.toFixed(2) : "100";
+                                    const throwT = Math.max(1, Number(cycle.throwTurns) || uTGlobal);
+                                    const hasChargeField = Number.isFinite(Number(cycle.chargeTurns));
+                                    const chargeT = hasChargeField ? Math.max(0, Number(cycle.chargeTurns)) : Math.max(0, Number(cycle.turnSpan) || 0);
                                     const rangeCls = cycle.hasZeroSneak ? "seg-safe" : "seg-uncharged";
                                     const rangeTitle = cycle.hasZeroSneak
-                                        ? `Zero-sneak leak-free taps: ${cycle.rangeLabel}`
-                                        : `Charging taps: ${cycle.rangeLabel}`;
-                                    const rangePart = cycle.rangeLabel
-                                        ? `<span class="seg-block seg-range ${rangeCls}" title="${escapeHtml(rangeTitle)}">${escapeHtml(cycle.rangeLabel)}</span>`
+                                        ? `Zero-sneak leak-free ${isTurnsMode ? "turns" : "taps"}: ${cycle.rangeLabel}`
+                                        : `Charging ${isTurnsMode ? "turns" : "taps"}: ${cycle.rangeLabel}`;
+                                    const rangePart = (chargeT > 0 && cycle.rangeLabel)
+                                        ? `<span class="seg-block seg-range ${rangeCls}" style="flex:${chargeT} 1 0%;" title="${escapeHtml(rangeTitle)}">${escapeHtml(cycle.rangeLabel)}</span>`
                                         : "";
                                     const readyCls = cycle.readyState === "cmp"
                                         ? "seg-cmp"
                                         : cycle.readyState === "cmp-loss"
                                         ? "seg-catch"
                                         : "seg-safe";
+                                    const tightCls = (throwT <= 1 && (throwT / myRowMaxH) < 0.09) ? " seg-ready-tight" : "";
+                                    const readyEndT = Number(cycle.visualEndTurn) || (Number(cycle.readyTurn || 0) + throwT);
                                     const readyTitle = cycle.readyState === "cmp"
-                                        ? `Cycle ${cycle.cycleIndex}: Ready on #${cycle.readyTap} at Turn ${cycle.readyTurn} (CMP Win)`
+                                        ? `Cycle ${cycle.cycleIndex}: Ready at Turn ${cycle.readyTurn} • Throw window Turns ${cycle.readyTurn}–${readyEndT} (${throwT}t fast, CMP Win)`
                                         : cycle.readyState === "cmp-loss"
-                                        ? `Cycle ${cycle.cycleIndex}: Ready on #${cycle.readyTap} at Turn ${cycle.readyTurn} (CMP Loss)`
-                                        : `Cycle ${cycle.cycleIndex}: Ready on #${cycle.readyTap} at Turn ${cycle.readyTurn}`;
+                                        ? `Cycle ${cycle.cycleIndex}: Ready at Turn ${cycle.readyTurn} • Throw window Turns ${cycle.readyTurn}–${readyEndT} (${throwT}t fast, CMP Loss)`
+                                        : `Cycle ${cycle.cycleIndex}: Ready at Turn ${cycle.readyTurn} • Throw window Turns ${cycle.readyTurn}–${readyEndT} (${throwT}t fast)`;
                                     return `
                                         <div class="seg-cycle-group" style="width:${wPct}%;">
                                             ${rangePart}
-                                            <span class="seg-block seg-ready ${readyCls}" title="${readyTitle}">${escapeHtml(cycle.readyLabel)}</span>
+                                            <span class="seg-block seg-ready ${readyCls}${tightCls}" style="flex:${throwT} 0 0%;" title="${readyTitle}">${escapeHtml(cycle.readyLabel)}</span>
                                         </div>
                                     `;
                                 }).join("");
                             } else {
-                                const rangeLabel = row.safeThrowLabel || (myTaps <= 1 ? "1" : `1–${myTaps - 1}`);
+                                const rangeLabel = row.safeThrowLabel || (isTurnsMode ? `1–${myDispCount}` : (myTaps <= 1 ? "1" : `1–${myTaps - 1}`));
+                                const readyTxt = isTurnsMode ? `${myDispCount}t` : `#${myTaps}`;
+                                const fallbackCharge = Math.max(1, Number(row.myReadyTurn) || (uTGlobal * 4));
                                 const rangeCls = row.hasZeroSneak ? "seg-safe" : "seg-uncharged";
+                                const tightCls = (uTGlobal <= 1 && (uTGlobal / myRowMaxH) < 0.09) ? " seg-ready-tight" : "";
                                 const readyBlock = row.state === "cmp"
-                                    ? `<span class="seg-block seg-ready seg-cmp" title="Ready on #${myTaps} (CMP Win)">#${myTaps}</span>`
+                                    ? `<span class="seg-block seg-ready seg-cmp${tightCls}" style="flex:${uTGlobal} 0 0%;" title="Ready at ${readyTxt} (CMP Win)">${readyTxt}</span>`
                                     : row.state === "cmp-loss"
-                                    ? `<span class="seg-block seg-ready seg-catch" title="Ready on #${myTaps} (CMP Loss)">#${myTaps}</span>`
-                                    : `<span class="seg-block seg-ready seg-safe" title="Ready on #${myTaps}">#${myTaps}</span>`;
+                                    ? `<span class="seg-block seg-ready seg-catch${tightCls}" style="flex:${uTGlobal} 0 0%;" title="Ready at ${readyTxt} (CMP Loss)">${readyTxt}</span>`
+                                    : `<span class="seg-block seg-ready seg-safe${tightCls}" style="flex:${uTGlobal} 0 0%;" title="Ready at ${readyTxt}">${readyTxt}</span>`;
                                 cyclesHtml = `
                                     <div class="seg-cycle-group" style="width:100%;">
-                                        <span class="seg-block seg-range ${rangeCls}">${escapeHtml(rangeLabel)}</span>
+                                        <span class="seg-block seg-range ${rangeCls}" style="flex:${fallbackCharge} 1 0%;">${escapeHtml(rangeLabel)}</span>
                                         ${readyBlock}
                                     </div>
                                 `;
@@ -7842,7 +7883,7 @@
                                 <div class="move-timing-row">
                                     <div class="move-col-left">
                                         <div class="move-title-line threat-${threatClass}" title="${escapeHtml(row.name || '')}">${escapeHtml(shortMove)}${myAuwTagHtml}</div>
-                                        <div class="move-sub-line">${row.energy || 50}e/${myTaps}f</div>
+                                        <div class="move-sub-line">${row.energy || 50}e/${myDispCount}${myDispUnit}</div>
                                     </div>
                                     <div class="move-col-center">${centerHtml}</div>
                                     <div class="move-col-right-grid">${rightGridHtml}</div>

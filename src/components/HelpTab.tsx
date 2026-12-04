@@ -17,7 +17,7 @@ export function HelpTab({ setActiveTab, setShowOverlayQuickHelpModal, setShowHel
               <div>
                 <h2 className="text-lg font-bold text-white flex items-center gap-2">
                   <Info className="w-5 h-5 text-sky-400" />
-                  <span>📖 Complete Help, HUD Instructions, Tips &amp; Tactics Guide (v10.53)</span>
+                  <span>📖 Complete Help, HUD Instructions, Tips &amp; Tactics Guide (v10.54)</span>
                 </h2>
                 <p className="text-xs text-slate-400">
                   Everything you need to master the Android floating PvP overlay, 3x3 matchup &amp; shield matrix, bottom 3-column damage grid, 45s swap clocks, move pacing, Battle Log analytics, and PC Companion tools.
@@ -209,7 +209,7 @@ export function HelpTab({ setActiveTab, setShowOverlayQuickHelpModal, setShowHel
                   <strong className="text-white">Multi-Cycle Move Counts (C1-C2-C3):</strong> Each charged move row in the bottom damage grid shows the exact fast moves required across 3 consecutive cycles, automatically accounting for leftover residual energy (e.g., <code>7-6-7</code>).
                 </li>
                 <li>
-                  <strong className="text-white">Count Basis (&apos;My Fasts&apos; vs. &apos;Their Fasts&apos;):</strong> In <strong>Android App Settings</strong>, choose whether opponent move counts are displayed in units of your own fast move taps (<strong>My Fasts</strong>) or the opponent&apos;s fast move animations (<strong>Their Fasts</strong>).
+                  <strong className="text-white">Count Basis (&apos;My Fasts&apos; vs. &apos;Their Fasts&apos; vs. &apos;Turns&apos;):</strong> In <strong>Android App Settings</strong> (or quick-cycled in Replay &amp; Watch), choose whether move counts are displayed in units of your own fast move taps (<strong>My Fasts</strong>), the opponent&apos;s fast move animations (<strong>Their Fasts</strong>), or pure <strong>Turns</strong> across both Opponent &amp; My Attacks. Each charge-move throw block starts on its exact ready turn and spans 1 fast move width for that user (shortening Cycle 2 charging by 1 fast move if held).
                 </li>
                 <li>
                   <strong className="text-white">Optimal Throw Timing (Sneak Prevention):</strong> At the bottom of each opponent&apos;s attack column, the HUD shows <code>Throw on: 1, 4, 7</code> (or <code>Aligned (Any)</code> when fast move durations match) so you can throw your charged move without giving the opponent a free fast move sneak.

@@ -221,6 +221,23 @@ const BOOT = __BOOT__;
       return 'between_lead';
     }
     let watchLeakGraphMode = resolveInitialWatchLeakMode();
+    function normalizeWatchCountMode(raw) {
+      const s = String(raw || '').trim().toLowerCase();
+      if (s === 'opp_fasts' || s === 'opp' || s === 'their_fasts') return 'opp_fasts';
+      if (s === 'turns' || s === 'turn' || s === 't') return 'turns';
+      if (s === 'my_fasts' || s === 'my' || s === 'default') return 'my_fasts';
+      return null;
+    }
+    function resolveInitialWatchCountMode() {
+      const qpCnt = normalizeWatchCountMode(initParams.get('cnt') || '');
+      if (qpCnt) return qpCnt;
+      try {
+        const saved = normalizeWatchCountMode(localStorage.getItem('ss_watch_count_mode') || '');
+        if (saved) return saved;
+      } catch (_) {}
+      return 'my_fasts';
+    }
+    let watchCountMode = resolveInitialWatchCountMode();
     function getWatchLeakPlacement() {
       if (watchLeakGraphMode === 'off') return 'off';
       if (watchLeakGraphMode === 'below_all' || watchLeakGraphMode === 'below_lead') return 'below';
@@ -649,6 +666,11 @@ const BOOT = __BOOT__;
         qs.set('dko', '1');
       }
       qs.set('lg', watchLeakGraphMode || 'between_lead');
+      if (watchCountMode && watchCountMode !== 'my_fasts') {
+        qs.set('cnt', watchCountMode);
+      } else if (initParams.has('cnt')) {
+        qs.set('cnt', 'my_fasts');
+      }
       if (IS_VIEWER_PRO_OR_VIP) {
         if (watchEnergyCursor) {
           qs.set('ec', '1');
@@ -764,6 +786,28 @@ const BOOT = __BOOT__;
           win.setLeakGraphLeadOnly(isWatchLeakLeadOnly());
         }
       } catch (_) {}
+      syncUrlStateToAddressBar();
+      syncHudFrame();
+    }
+    function refreshWatchCountButtonsUi() {
+      const label = watchCountMode === 'turns'
+        ? '🔢 Count: Turns'
+        : (watchCountMode === 'opp_fasts' ? '🔢 Count: Their F' : '🔢 Count: My F');
+      const isAct = watchCountMode !== 'my_fasts';
+      ['btn-watch-count-mode', 'cmp-chip-count'].forEach(id => {
+        const b = document.getElementById(id);
+        if (b) {
+          b.textContent = label;
+          b.classList.toggle('active', isAct);
+        }
+      });
+    }
+    function cycleWatchCountMode() {
+      const order = ['my_fasts', 'opp_fasts', 'turns'];
+      const nextIdx = (order.indexOf(watchCountMode) + 1) % order.length;
+      watchCountMode = order[nextIdx];
+      try { localStorage.setItem('ss_watch_count_mode', watchCountMode); } catch (_) {}
+      refreshWatchCountButtonsUi();
       syncUrlStateToAddressBar();
       syncHudFrame();
     }
@@ -1104,6 +1148,7 @@ const BOOT = __BOOT__;
       if (layoutBtn) layoutBtn.textContent = sideBySide ? '📐 Side-by-Side: ON' : '📐 Side-by-Side: OFF';
       refreshWatchDmgButtonsUi();
       refreshWatchLeakButtonsUi();
+      refreshWatchCountButtonsUi();
       refreshWatchCursorButtonsUi();
       refreshCompactCustomizerUi();
       syncTurningPointsCollapseUi();
@@ -2262,11 +2307,12 @@ const BOOT = __BOOT__;
       const oppMoveNames = activeOppSelection.displayedMoves;
       const myMoveNames = [actUser.c1, actUser.c2, actUser.c3].filter((v, i, a) => v && a.findIndex(x => x.toLowerCase() === v.toLowerCase()) === i);
 
-      let maxHorizonTurns = 12;
+      let maxHorizonTurns = 14;
       const oppReadyTurnsSet = new Set();
       for (const mName of oppMoveNames) {
         const mStats = lookupChargedStats(mName, actOpp.meta.types[0]);
-        const t1 = Math.max(1, Math.ceil(mStats.energy / actOpp.fastEnergy)) * actOpp.fastTurns;
+        const f1 = Math.max(1, Math.ceil(mStats.energy / actOpp.fastEnergy));
+        const t1 = (f1 + 1) * actOpp.fastTurns;
         if (t1 > maxHorizonTurns) maxHorizonTurns = t1;
         let leftE = 0, cumF = 0;
         for (let c = 1; c <= 3; c++) {
@@ -2279,9 +2325,13 @@ const BOOT = __BOOT__;
       }
       for (const mName of myMoveNames) {
         const mStats = lookupChargedStats(mName, actUser.meta.types[0]);
-        const t1 = Math.max(1, Math.ceil(mStats.energy / actUser.fastEnergy)) * actUser.fastTurns;
+        const f1 = Math.max(1, Math.ceil(mStats.energy / actUser.fastEnergy));
+        const t1 = (f1 + 1) * actUser.fastTurns;
         if (t1 > maxHorizonTurns) maxHorizonTurns = t1;
       }
+
+      const normCountMode = normalizeWatchCountMode(watchCountMode) || 'my_fasts';
+      const isTurnsMode = normCountMode === 'turns';
 
       // Build oppMoveTimingRows
       const oppMoveTimingRows = oppMoveNames.map(mName => {
@@ -2293,38 +2343,64 @@ const BOOT = __BOOT__;
         const oppFasts = Math.max(1, Math.ceil(mEnergy / actOpp.fastEnergy));
         const oppReadyTurn = oppFasts * actOpp.fastTurns;
         const myTapAtReady = Math.max(1, Math.ceil(oppReadyTurn / actUser.fastTurns));
-        const displayReadyCount = myTapAtReady;
+        const displayReadyCount = normCountMode === 'opp_fasts'
+          ? oppFasts
+          : (isTurnsMode ? oppReadyTurn : myTapAtReady);
+        const displayReadyUnit = isTurnsMode ? 't' : 'f';
 
         const cycles = [];
-        let leftE = 0, cumOppFasts = 0, prevTurn = 0, prevTap = 0;
+        let leftE = 0, cumOppFasts = 0, prevTurn = 0, prevTap = 0, visualCursorTurn = 0;
         for (let cIdx = 1; cIdx <= 3; cIdx++) {
           const needE = Math.max(1, mEnergy - leftE);
           const fInCycle = Math.max(1, Math.ceil(needE / actOpp.fastEnergy));
           leftE = leftE + fInCycle * actOpp.fastEnergy - mEnergy;
           cumOppFasts += fInCycle;
           const rTurn = cumOppFasts * actOpp.fastTurns;
-          if (cIdx > 1 && rTurn > maxHorizonTurns) break;
+          const vEndTurn = rTurn + actOpp.fastTurns;
+          if (cIdx > 1 && vEndTurn > maxHorizonTurns) break;
+          const vStartTurn = visualCursorTurn;
+          const chargeTurns = Math.max(0, rTurn - vStartTurn);
+          const throwTurns = actOpp.fastTurns;
+          const visualSpan = Math.max(1, chargeTurns + throwTurns);
           const tSpan = Math.max(1, rTurn - prevTurn);
-          const wPct = Math.max(8, Math.min(100, (tSpan / maxHorizonTurns) * 100));
-          const rTap = Math.max(prevTap + 1, Math.ceil(rTurn / actUser.fastTurns));
-          const sTap = prevTap + 1;
-          const rEnd = rTap - 1;
-          const rangeLabel = rTap <= sTap ? '' : (rEnd === sTap ? String(sTap) : (sTap + '–' + rEnd));
+          const wPct = Math.max(1, Math.min(100, (visualSpan / maxHorizonTurns) * 100));
+
+          let sTap, rTap, rangeLabel, readyLabel;
+          if (isTurnsMode) {
+            sTap = vStartTurn + 1;
+            rTap = rTurn;
+            rangeLabel = chargeTurns <= 0 ? '' : (sTap === rTurn ? (rTurn + 't') : (sTap + '–' + rTurn));
+            readyLabel = rTurn + 't';
+          } else {
+            rTap = normCountMode === 'opp_fasts'
+              ? cumOppFasts
+              : Math.max(prevTap + 1, Math.ceil(rTurn / actUser.fastTurns));
+            sTap = prevTap + 1;
+            const rEnd = rTap - 1;
+            rangeLabel = (chargeTurns <= 0 || rTap <= sTap) ? '' : (rEnd === sTap ? String(sTap) : (sTap + '–' + rEnd));
+            readyLabel = '#' + rTap;
+          }
           cycles.push({
             cycleIndex: cIdx,
             startTurn: prevTurn,
             readyTurn: rTurn,
             turnSpan: tSpan,
+            visualStartTurn: vStartTurn,
+            visualEndTurn: vEndTurn,
+            chargeTurns,
+            throwTurns,
+            visualSpan,
             widthPct: wPct,
             startTap: sTap,
             readyTap: rTap,
             rangeLabel,
-            readyLabel: '#' + rTap,
+            readyLabel,
             hasZeroSneak: false,
             readyState: winsCmp ? 'cmp' : 'catch'
           });
           prevTurn = rTurn;
           prevTap = rTap;
+          visualCursorTurn = vEndTurn;
         }
 
         const teamDamages = uSpecs.map((u, tIdx) => {
@@ -2346,6 +2422,7 @@ const BOOT = __BOOT__;
         const isHighRiskThirdMove = !isConfirmed &&
           activeOppSelection.highRiskThirdMove &&
           activeOppSelection.highRiskThirdMove.toLowerCase() === mName.toLowerCase();
+        const firstOppRange = cycles[0] && cycles[0].rangeLabel ? cycles[0].rangeLabel : '';
         return {
           name: mName,
           shortName: abbrMove5(mName),
@@ -2357,13 +2434,14 @@ const BOOT = __BOOT__;
           oppReadyTurn,
           myTapAtReady,
           displayReadyCount,
+          displayReadyUnit,
           winsCmp,
           isConfirmedMove: isConfirmed,
           isHighRiskThirdMove: Boolean(isHighRiskThirdMove),
           activeName: actUser.name,
           activeDmgPct,
           activeEff,
-          safeRangeLabel: displayReadyCount <= 1 ? '1' : ('1–' + (displayReadyCount - 1)),
+          safeRangeLabel: firstOppRange || (isTurnsMode ? (oppReadyTurn <= 1 ? '1t' : ('1–' + oppReadyTurn)) : (displayReadyCount <= 1 ? '1' : ('1–' + (displayReadyCount - 1)))),
           maxHorizonTurns,
           cycles,
           teamDamages
@@ -2381,27 +2459,43 @@ const BOOT = __BOOT__;
         const mEnergy = mStats.energy;
         const myTapsNeeded = Math.max(1, Math.ceil(mEnergy / actUser.fastEnergy));
         const myReadyTurn = myTapsNeeded * actUser.fastTurns;
+        const myDisplayReadyCount = isTurnsMode ? myReadyTurn : myTapsNeeded;
+        const myDisplayReadyUnit = isTurnsMode ? 't' : 'f';
 
         const cycles = [];
-        let leftE = 0, cumMyFasts = 0, prevTurn = 0, prevTap = 0;
+        let leftE = 0, cumMyFasts = 0, prevTurn = 0, prevTap = 0, visualCursorTurn = 0;
         for (let cIdx = 1; cIdx <= 3; cIdx++) {
           const needE = Math.max(1, mEnergy - leftE);
           const fInCycle = Math.max(1, Math.ceil(needE / actUser.fastEnergy));
           leftE = leftE + fInCycle * actUser.fastEnergy - mEnergy;
           cumMyFasts += fInCycle;
           const rTurn = cumMyFasts * actUser.fastTurns;
-          if (cIdx > 1 && rTurn > maxHorizonTurns) break;
+          const vEndTurn = rTurn + actUser.fastTurns;
+          if (cIdx > 1 && vEndTurn > maxHorizonTurns) break;
+          const vStartTurn = visualCursorTurn;
+          const chargeTurns = Math.max(0, rTurn - vStartTurn);
+          const throwTurns = actUser.fastTurns;
+          const visualSpan = Math.max(1, chargeTurns + throwTurns);
           const tSpan = Math.max(1, rTurn - prevTurn);
-          const wPct = Math.max(8, Math.min(100, (tSpan / maxHorizonTurns) * 100));
+          const wPct = Math.max(1, Math.min(100, (visualSpan / maxHorizonTurns) * 100));
           const rTap = cumMyFasts;
           const sTap = prevTap + 1;
           const rEnd = rTap - 1;
           const safeTaps = [];
-          for (let k = sTap; k <= rEnd; k++) {
-            if ((k * actUser.fastTurns) % actOpp.fastTurns !== 0) safeTaps.push(k);
+          const safeTurns = [];
+          const firstFastInCharge = Math.floor(vStartTurn / actUser.fastTurns) + 1;
+          for (let k = firstFastInCharge; k < cumMyFasts; k++) {
+            const t = k * actUser.fastTurns;
+            if (t > vStartTurn && t < rTurn && t % actOpp.fastTurns !== 0) {
+              safeTaps.push(k);
+              safeTurns.push(t);
+            }
           }
-          const hasZeroSneak = safeTaps.length > 0;
-          const rangeLabel = rTap <= sTap ? '' : (hasZeroSneak ? ('Safe ' + safeTaps.slice(0, 3).join(',')) : (rEnd === sTap ? String(sTap) : (sTap + '–' + rEnd)));
+          const hasZeroSneak = isTurnsMode ? safeTurns.length > 0 : safeTaps.length > 0;
+          const rangeLabel = isTurnsMode
+            ? (chargeTurns <= 0 ? '' : (hasZeroSneak ? ('Safe ' + safeTurns.slice(0, 3).join(',') + 't') : (vStartTurn + 1 === rTurn ? (rTurn + 't') : ((vStartTurn + 1) + '–' + rTurn))))
+            : ((chargeTurns <= 0 || rTap <= sTap) ? '' : (hasZeroSneak ? ('Safe ' + safeTaps.slice(0, 3).join(',')) : (rEnd === sTap ? String(sTap) : (sTap + '–' + rEnd))));
+          const readyLabel = isTurnsMode ? (rTurn + 't') : ('#' + rTap);
           const isCmp = oppReadyTurnsSet.has(rTurn) || oppFirstReadyTaps.has(rTap);
           const readyState = isCmp ? (winsCmp ? 'cmp' : 'cmp-loss') : 'safe';
           cycles.push({
@@ -2409,16 +2503,22 @@ const BOOT = __BOOT__;
             startTurn: prevTurn,
             readyTurn: rTurn,
             turnSpan: tSpan,
+            visualStartTurn: vStartTurn,
+            visualEndTurn: vEndTurn,
+            chargeTurns,
+            throwTurns,
+            visualSpan,
             widthPct: wPct,
-            startTap: sTap,
-            readyTap: rTap,
+            startTap: isTurnsMode ? (vStartTurn + 1) : sTap,
+            readyTap: isTurnsMode ? rTurn : rTap,
             rangeLabel,
-            readyLabel: '#' + rTap,
+            readyLabel,
             hasZeroSneak,
             readyState
           });
           prevTurn = rTurn;
           prevTap = rTap;
+          visualCursorTurn = vEndTurn;
         }
 
         const oppDamages = [0, 1, 2].map(sIdx => {
@@ -2448,10 +2548,12 @@ const BOOT = __BOOT__;
           energy: mEnergy,
           myTapsNeeded,
           myReadyTurn,
+          displayReadyCount: myDisplayReadyCount,
+          displayReadyUnit: myDisplayReadyUnit,
           dmgPct,
           eff,
           state: firstCycle.readyState || 'safe',
-          safeThrowLabel: firstCycle.rangeLabel || (myTapsNeeded <= 1 ? '1' : ('1–' + (myTapsNeeded - 1))),
+          safeThrowLabel: firstCycle.rangeLabel || (isTurnsMode ? (myReadyTurn <= 1 ? '1t' : ('1–' + myReadyTurn)) : (myTapsNeeded <= 1 ? '1' : ('1–' + (myTapsNeeded - 1)))),
           hasZeroSneak: Boolean(firstCycle.hasZeroSneak),
           maxHorizonTurns,
           cycles,
@@ -2718,7 +2820,7 @@ const BOOT = __BOOT__;
         energyCursorReplay: Boolean(IS_VIEWER_PRO_OR_VIP && watchEnergyCursor),
         replayElapsedMs: Math.max(0, Math.round(((Number(video.currentTime) || 0) * mp4TimeCompressionRatio) * 1000)),
         isLeadMatchup: (uIdx === 0 && oIdx === 0 && scannedOpponents.length <= 1 && !pFainted.some(Boolean) && !oFainted.some(Boolean) && !(Array.isArray(pEverOnField) && pEverOnField.slice(1).some(Boolean))),
-        oppCountMode: 'my_fasts',
+        oppCountMode: normCountMode,
         enable4ChargedMoves: false,
         fastDetectTurnOffset: 0,
         overlayTransparencyPct: currentHudTransparencyPct,
@@ -6463,7 +6565,7 @@ const BOOT = __BOOT__;
 if (typeof window !== 'undefined') {
   Object.assign(window, {
     applyReplayCompactPreset, cancelClipExport, closeReplayTheater, copyWatchCoachInviteLink,
-    cycleReplayCompactToolbar, cycleWatchDmgMode, cycleWatchLeakGraph, exportWithHud,
+    cycleReplayCompactToolbar, cycleWatchCountMode, cycleWatchDmgMode, cycleWatchLeakGraph, exportWithHud,
     flagOrEditCurrentIssue, onClipTrimChanged, scrubVideo, setHudMode, setSpeed,
     shareCurrentReplayMoment, stepFrame, toggleClipStudioDrawer, toggleHudPos,
     toggleLayout, toggleLegacyCoachReplay, togglePlay, togglePrivacy,

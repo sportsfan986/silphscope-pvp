@@ -23,9 +23,21 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v10.54',
+    codename: 'Turn-Based Move Counts & Proportional 1-Fast-Move Charge Throw Width',
+    badge: 'CURRENT',
+    date: 'Dec 2026',
+    summary: 'Adds a 3-way Move Count Basis selector (My Fasts / Their Fasts / Turns) across Android, Cloud Watch Replay, and Web Replay, and renders every charge-move throw block starting at its exact ready turn with a proportional 1-fast-move width and shortened Cycle 2+ charging segments.',
+    icon: '⏱️',
+    accentColor: '#38BDF8',
+    highlights: [
+      'Pure Turn-Based Move Count Basis (OverlayService.kt, MainActivity.kt, activity_main.xml, overlay.html, watch-client.js, combatSimulator.ts, App.tsx): Upgrades Move Count Basis to a 3-way segmented control (My Fasts / Their Fasts / Turns) with quick-cycle toggles in Android Replay, Cloud Watch Replay (?cnt=), and Web Replay; Turns mode switches both Opponent Attacks and My Attacks sub-lines and bars to pure turn counts while keeping Leak-Wave dots as tap numbers.',
+      'Proportional 1-Fast-Move Throw Width & Shortened Cycle 2+ (OverlayService.kt, overlay.html, watch-client.js, combatSimulator.ts, run-tempo-parity-tests.mjs): Renders every throw block starting at readyTurn with 1 fast move width for that user (including .seg-ready-tight legibility for 1t moves), shortening Cycle 2+ charging by 1 fast move so ready edges, Leak-Wave, and the 2px Live Energy Cursor stay vertically aligned.'
+    ]
+  },
+  {
     version: 'v10.53',
     codename: 'Pre-Battle Lead Card Readability & Non-Blocking Touch Pass-Through',
-    badge: 'CURRENT',
     date: 'Dec 2026',
     summary: 'Promotes opponent Pokémon names to top visual priority on the Pre-Battle Common Leads card and makes the entire card touch pass-through to Pokémon GO except for its Hide/Show toggle button.',
     icon: '🧭',

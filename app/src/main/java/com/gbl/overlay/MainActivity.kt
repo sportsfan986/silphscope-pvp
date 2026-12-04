@@ -65,7 +65,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var pageMeta: android.view.View
     private lateinit var pageIvLab: android.view.View
     private lateinit var pageHelp: android.view.View
-    private lateinit var btnToggleOppCountBasis: Button
+    private lateinit var btnOppCountMyFasts: Button
+    private lateinit var btnOppCountOppFasts: Button
+    private lateinit var btnOppCountTurns: Button
     private lateinit var textOppCountBasisDesc: TextView
     private lateinit var btnDmgTierFull: Button
     private lateinit var btnDmgTierDots: Button
@@ -1682,7 +1684,7 @@ class MainActivity : AppCompatActivity() {
                 it.setTextColor(secondaryBtnInk)
             }
 
-            if (::btnToggleOppCountBasis.isInitialized) updateOppCountBasisUi()
+            if (::btnOppCountMyFasts.isInitialized) updateOppCountBasisUi()
             if (::btnDmgTierDots.isInitialized) updateHudDamageDisplayUi()
             if (::btnToggleOppChargedMoves.isInitialized) updateOppChargedMovesUi()
             if (::btnToggleBattleToasts.isInitialized) updateBattleToastsUi()
@@ -1752,7 +1754,9 @@ class MainActivity : AppCompatActivity() {
         pageMeta = findViewById(R.id.page_meta)
         pageIvLab = findViewById(R.id.page_iv_lab)
         pageHelp = findViewById(R.id.page_help)
-        btnToggleOppCountBasis = findViewById(R.id.btn_toggle_opp_count_basis)
+        btnOppCountMyFasts = findViewById(R.id.btn_opp_count_my_fasts)
+        btnOppCountOppFasts = findViewById(R.id.btn_opp_count_opp_fasts)
+        btnOppCountTurns = findViewById(R.id.btn_opp_count_turns)
         textOppCountBasisDesc = findViewById(R.id.text_opp_count_basis_desc)
         btnDmgTierFull = findViewById(R.id.btn_dmg_tier_full)
         btnDmgTierDots = findViewById(R.id.btn_dmg_tier_dots)
@@ -2718,10 +2722,12 @@ class MainActivity : AppCompatActivity() {
                 .show()
         }
 
-        btnToggleOppCountBasis.setOnClickListener {
-            val currentMode = prefs.getString(PREFS_KEY_OPP_COUNT_MODE, "my_fasts") ?: "my_fasts"
-            val nextMode = if (currentMode == "my_fasts") "opp_fasts" else "my_fasts"
-            prefs.edit().putString(PREFS_KEY_OPP_COUNT_MODE, nextMode).apply()
+        fun applyOppCountBasisSelection(nextModeRaw: String) {
+            val nextMode = OverlayService.normalizeOppCountModeStatic(nextModeRaw)
+            prefs.edit()
+                .putString(PREFS_KEY_OPP_COUNT_MODE, nextMode)
+                .putLong(OverlayService.PREFS_KEY_USER_SETTINGS_UPDATED_AT, System.currentTimeMillis())
+                .apply()
             OverlayService.recordDebounceSettingsChangeIfNeededStatic(
                 prefs = prefs,
                 gson = gson,
@@ -2730,6 +2736,7 @@ class MainActivity : AppCompatActivity() {
             )
             updateOppCountBasisUi()
             updateAiTelemetryStatusUi()
+            triggerTwoDeviceCloudSync(silent = true)
 
             if (isOverlayRunning) {
                 val updateIntent = Intent(this, OverlayService::class.java).apply {
@@ -2739,6 +2746,9 @@ class MainActivity : AppCompatActivity() {
                 startService(updateIntent)
             }
         }
+        btnOppCountMyFasts.setOnClickListener { applyOppCountBasisSelection("my_fasts") }
+        btnOppCountOppFasts.setOnClickListener { applyOppCountBasisSelection("opp_fasts") }
+        btnOppCountTurns.setOnClickListener { applyOppCountBasisSelection("turns") }
 
         fun applyHudDamageTierSelection(nextMode: String) {
             val ed = prefs.edit()
@@ -13879,7 +13889,7 @@ class MainActivity : AppCompatActivity() {
                 getLeagueTop3Defaults(safeLeague).map { it.name }
             }
 
-            val oppCountModeVal = prefs.getString(PREFS_KEY_OPP_COUNT_MODE, "my_fasts") ?: "my_fasts"
+            var currentOppCountMode = OverlayService.normalizeOppCountModeStatic(prefs.getString(PREFS_KEY_OPP_COUNT_MODE, "my_fasts"))
             val enable4Val = prefs.getBoolean(PREFS_KEY_ENABLE_4_CHARGED_MOVES, false)
 
             val replayEngine = OverlayService()
@@ -13888,7 +13898,7 @@ class MainActivity : AppCompatActivity() {
                 opponentsList = replayOpponents,
                 activeOppIdx = 0,
                 activeUserIdx = 0,
-                oppCountModeVal = oppCountModeVal,
+                oppCountModeVal = currentOppCountMode,
                 enable4ChargedVal = enable4Val,
                 sharedPrefs = prefs
             )
@@ -14288,6 +14298,16 @@ class MainActivity : AppCompatActivity() {
                 "between_all", "below_all" -> 0xFF0284C7.toInt()
                 else -> 0xFF0F766E.toInt()
             }
+            fun formatReplayCountBtnText(mode: String): String = when (mode) {
+                "opp_fasts" -> "🔢 Count: Their F"
+                "turns" -> "🔢 Count: Turns"
+                else -> "🔢 Count: My F"
+            }
+            fun formatReplayCountBtnBg(mode: String): Int = when (mode) {
+                "turns" -> 0xFF0F766E.toInt()
+                "opp_fasts" -> 0xFF0284C7.toInt()
+                else -> 0xFF1E293B.toInt()
+            }
             val btnHudMode = TextView(this).apply { text = "👁️ HUD: LIVE"; styleMiniBtn(this, 0xFF0F766E.toInt()) }
             val btnDmgMode = TextView(this).apply {
                 text = formatReplayDmgBtnText(currentDmgMode)
@@ -14296,6 +14316,10 @@ class MainActivity : AppCompatActivity() {
             val btnLeakGraph = TextView(this).apply {
                 text = formatReplayLeakBtnText(currentLeakGraphMode)
                 styleMiniBtn(this, formatReplayLeakBtnBg(currentLeakGraphMode))
+            }
+            val btnCountMode = TextView(this).apply {
+                text = formatReplayCountBtnText(currentOppCountMode)
+                styleMiniBtn(this, formatReplayCountBtnBg(currentOppCountMode))
             }
             val btnEnergyCursor = TextView(this).apply {
                 text = if (isEnergyCursorReplayOn) "⏱️ Cursor: ON" else "⏱️ Cursor: OFF"
@@ -14324,6 +14348,7 @@ class MainActivity : AppCompatActivity() {
             hudControlsRow.addView(btnHudMode)
             hudControlsRow.addView(btnDmgMode)
             hudControlsRow.addView(btnLeakGraph)
+            hudControlsRow.addView(btnCountMode)
             hudControlsRow.addView(btnEnergyCursor)
             hudControlsRow.addView(btnShieldHud)
             hudControlsRow.addView(btnHudPos)
@@ -14497,7 +14522,7 @@ class MainActivity : AppCompatActivity() {
                     opponentsList = replayOpponents,
                     activeOppIdx = 0,
                     activeUserIdx = 0,
-                    oppCountModeVal = oppCountModeVal,
+                    oppCountModeVal = currentOppCountMode,
                     enable4ChargedVal = enable4Val,
                     sharedPrefs = prefs
                 )
@@ -16198,6 +16223,19 @@ class MainActivity : AppCompatActivity() {
                 )
                 pushReplayStateToWeb()
             }
+            val countModes = listOf("my_fasts", "opp_fasts", "turns")
+            btnCountMode.setOnClickListener {
+                val nextIdx = (countModes.indexOf(currentOppCountMode).takeIf { it >= 0 } ?: 0).plus(1) % countModes.size
+                currentOppCountMode = countModes[nextIdx]
+                replayEngine.oppCountMode = currentOppCountMode
+                btnCountMode.text = formatReplayCountBtnText(currentOppCountMode)
+                styleMiniBtn(btnCountMode, formatReplayCountBtnBg(currentOppCountMode))
+                if (isVideoMode) {
+                    syncFrameAtMs((videoView.currentPosition.toFloat() * mp4TimeCompressionRatio).toLong().coerceAtLeast(0L))
+                } else {
+                    pushReplayStateToWeb()
+                }
+            }
             btnEnergyCursor.setOnClickListener {
                 if (!isProOrVipReplay) return@setOnClickListener
                 isEnergyCursorReplayOn = !isEnergyCursorReplayOn
@@ -16640,7 +16678,7 @@ class MainActivity : AppCompatActivity() {
                     opponentsList = leadOnly,
                     activeOppIdx = 0,
                     activeUserIdx = 0,
-                    oppCountModeVal = oppCountModeVal,
+                    oppCountModeVal = currentOppCountMode,
                     enable4ChargedVal = enable4Val,
                     sharedPrefs = prefs
                 )
@@ -16813,18 +16851,25 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateOppCountBasisUi() {
-        val mode = prefs.getString(PREFS_KEY_OPP_COUNT_MODE, "my_fasts") ?: "my_fasts"
-        if (mode == "opp_fasts") {
-            btnToggleOppCountBasis.text = "Their Fasts"
-            textOppCountBasisDesc.text = "Counts & 50e/Xf relative to Opponent Fast Moves"
-        } else {
-            btnToggleOppCountBasis.text = "My Fasts"
-            textOppCountBasisDesc.text = "Default: Counts & 50e/Xf relative to My Fast Moves"
+        if (!::btnOppCountMyFasts.isInitialized || !::prefs.isInitialized) return
+        val mode = OverlayService.normalizeOppCountModeStatic(prefs.getString(PREFS_KEY_OPP_COUNT_MODE, "my_fasts"))
+        val theme = getActiveAppTheme()
+
+        fun styleBasisBtn(btn: Button, active: Boolean) {
+            val bg = if (active) theme.buttonAccentColor else theme.elevatedColor
+            val fg = if (active) contrastingInkColor(theme.buttonAccentColor) else theme.secondaryTextColor
+            btn.backgroundTintList = android.content.res.ColorStateList.valueOf(bg)
+            btn.setTextColor(fg)
         }
-        if (::prefs.isInitialized) {
-            val activeBtnBg = getActiveAppTheme().buttonAccentColor
-            btnToggleOppCountBasis.backgroundTintList = android.content.res.ColorStateList.valueOf(activeBtnBg)
-            btnToggleOppCountBasis.setTextColor(contrastingInkColor(activeBtnBg))
+
+        styleBasisBtn(btnOppCountMyFasts, mode == "my_fasts")
+        styleBasisBtn(btnOppCountOppFasts, mode == "opp_fasts")
+        styleBasisBtn(btnOppCountTurns, mode == "turns")
+
+        textOppCountBasisDesc.text = when (mode) {
+            "opp_fasts" -> "Opponent counts & 50e/Xf relative to Opponent Fast Moves"
+            "turns" -> "Pure Turn-Based for BOTH Opponent & My Attacks (e.g. 50e/10t)"
+            else -> "Default: Counts & 50e/Xf relative to My Fast Moves"
         }
     }
 

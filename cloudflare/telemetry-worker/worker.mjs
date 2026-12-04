@@ -7187,6 +7187,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false, liveCoachModel
           <button type="button" id="cmp-chip-toolbar" onclick="cycleReplayCompactToolbar()" title="Cycle Action Toolbar Mode (Auto / Always / Hidden)">🎥 Bar: Auto</button>
           <button type="button" id="cmp-chip-dmg" onclick="cycleWatchDmgMode()" class="active" title="Cycle 3-Tier HUD Damage Display (● Colored Dots / Full % / Counts Only)">🎨 Dmg: ● Dots</button>
           <button type="button" id="cmp-chip-leak" onclick="cycleWatchLeakGraph()" class="active" title="Cycle Leak-Turn Mini-Wave Graph (Lead Only / All Matchups / Below / Off)">📈 Leak: Lead</button>
+          <button type="button" id="cmp-chip-count" onclick="cycleWatchCountMode()" title="Cycle Move Count Basis (My Fasts / Their Fasts / Turns)">🔢 Count: My F</button>
           <span id="cmp-cursor-slot" style="display:contents">${isViewerProOrVip ? '<button type="button" id="cmp-chip-cursor" onclick="toggleWatchEnergyCursor()" title="Toggle 2px Energy-Bar Playhead Cursor &amp; Live Leak-Wave Scroll">⏱️ Cursor: OFF</button>' : ''}</span>
           <button type="button" id="cmp-chip-shield" onclick="toggleShieldHud()" class="${(shareInfo.userTier || 'pro') !== 'free' && (shareInfo.userTier || 'pro') !== 'comp' ? 'active' : ''}" title="Toggle Attack Incoming! Shield Decision Card">${(shareInfo.userTier || 'pro') !== 'free' && (shareInfo.userTier || 'pro') !== 'comp' ? '🛡️ Shield' : '🔒 Shield'}</button>
           <button type="button" id="cmp-chip-legacy" onclick="toggleLegacyCoachReplay()" style="display:none" title="Toggle original recorded AI Tactical Coach calls from this legacy replay">🕰️ Legacy AI</button>
@@ -7210,6 +7211,7 @@ function renderWatchSharePage(origin, shareInfo, isEmbed = false, liveCoachModel
             <button onclick="setHudMode('off')" id="mode-off">HUD OFF</button>
             <button type="button" onclick="cycleWatchDmgMode()" id="btn-watch-dmg-mode" class="active" title="Cycle 3-Tier HUD Damage Display (● Colored Dots / Full % / Counts Only)">🎨 Dmg: ● Dots</button>
             <button type="button" onclick="cycleWatchLeakGraph()" id="btn-watch-leak-graph" class="active" title="Cycle Leak-Turn Mini-Wave Graph (Lead Only / All Matchups / Below / Off)">📈 Leak: Lead</button>
+            <button type="button" onclick="cycleWatchCountMode()" id="btn-watch-count-mode" title="Cycle Move Count Basis (My Fasts / Their Fasts / Turns)">🔢 Count: My F</button>
             <span id="tools-cursor-slot" style="display:contents">${isViewerProOrVip ? '<button type="button" onclick="toggleWatchEnergyCursor()" id="btn-watch-cursor" title="Toggle 2px Energy-Bar Playhead Cursor &amp; Live Leak-Wave Scroll">⏱️ Cursor: OFF</button>' : ''}</span>
             <button onclick="toggleHudPos()" id="btn-pos" title="Move HUD Top/Bottom">⬆️ Top</button>
             <button onclick="setSpeed(0.25)" id="spd-025">0.25x</button>
@@ -7743,7 +7745,7 @@ function renderVaultDashboardPage(origin, clientIngestKey) {
           <div>
             <div style="display:flex;align-items:center;gap:8px">
               <span style="font-weight:900;letter-spacing:-0.4px;font-size:17px;color:var(--text)">SilphScope <span style="color:var(--accent)">DVR</span></span>
-              <span style="font-size:10px;font-family:'JetBrains Mono',monospace;font-weight:800;text-transform:uppercase;color:var(--amber);border:1px solid rgba(var(--amber-rgb),0.45);background:rgba(var(--amber-rgb),0.12);padding:2px 8px;border-radius:999px">v10.53</span>
+              <span style="font-size:10px;font-family:'JetBrains Mono',monospace;font-weight:800;text-transform:uppercase;color:var(--amber);border:1px solid rgba(var(--amber-rgb),0.45);background:rgba(var(--amber-rgb),0.12);padding:2px 8px;border-radius:999px">v10.54</span>
             </div>
             <p style="margin:2px 0 0;font-size:11px;color:var(--muted);font-weight:500">Cloud Replay Vault</p>
           </div>
@@ -7842,7 +7844,7 @@ async function computeHmacSha256Hex(secret, payload) {
 }
 
 function renderDownloadLandingPage(origin, releaseInfo, apkDownloadUrl) {
-  const ver = escapeHtml(releaseInfo.versionName || 'v10.53');
+  const ver = escapeHtml(releaseInfo.versionName || 'v10.54');
   const size = escapeHtml(releaseInfo.assetSizeMb || '');
   const directHref = escapeHtml(apkDownloadUrl || '?direct=1');
   const dlWatermarkMap = buildWorkerWatermarkSvgMap();
@@ -8597,7 +8599,7 @@ self.addEventListener('fetch', (e) => {
           : 'https://api.github.com/repos/sportsfan986/silphscope-pvp/releases/latest';
         const ghHeaders = {
           Accept: 'application/vnd.github+json',
-          'User-Agent': 'SilphScope-PvP-Version-Check/10.53',
+          'User-Agent': 'SilphScope-PvP-Version-Check/10.54',
         };
         if (env.GITHUB_PUBLIC_READ_TOKEN) {
           ghHeaders.Authorization = `Bearer ${env.GITHUB_PUBLIC_READ_TOKEN}`;
@@ -8868,8 +8870,8 @@ self.addEventListener('fetch', (e) => {
         ? `https://github.com/sportsfan986/silphscope-pvp/releases/download/${encodeURIComponent(pinnedTag)}/silphscope-pvp-${encodeURIComponent(pinnedTag)}.apk`
         : 'https://github.com/sportsfan986/silphscope-pvp/releases/latest';
       const releaseInfo = {
-        versionName: 'v10.53',
-        releaseTitle: 'SilphScope PvP v10.53',
+        versionName: 'v10.54',
+        releaseTitle: 'SilphScope PvP v10.54',
         publishedAt: '',
         assetSizeMb: '',
       };
