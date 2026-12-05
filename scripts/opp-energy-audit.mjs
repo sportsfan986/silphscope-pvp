@@ -32,7 +32,7 @@ export const KNOWN_FAST_MOVE_STATS = {
   scratch: { turns: 1, energy: 4 },
   cut: { turns: 1, energy: 2 },
   // 2-Turn (1000ms)
-  counter: { turns: 2, energy: 7 },
+  counter: { turns: 2, energy: 6 },
   "shadow claw": { turns: 2, energy: 8 },
   "mud shot": { turns: 2, energy: 9 },
   "psycho cut": { turns: 2, energy: 9 },
@@ -49,17 +49,17 @@ export const KNOWN_FAST_MOVE_STATS = {
   "poison jab": { turns: 2, energy: 7 },
   spark: { turns: 2, energy: 7 },
   "sucker punch": { turns: 2, energy: 7 },
-  leafage: { turns: 2, energy: 7 },
-  "ice fang": { turns: 2, energy: 5 },
-  "fire fang": { turns: 2, energy: 5 },
-  "thunder fang": { turns: 2, energy: 5 },
-  "steel wing": { turns: 2, energy: 6 },
-  "quick attack": { turns: 2, energy: 7 },
-  ember: { turns: 2, energy: 7 },
+  leafage: { turns: 2, energy: 8 },
+  "ice fang": { turns: 2, energy: 6 },
+  "fire fang": { turns: 2, energy: 6 },
+  "thunder fang": { turns: 2, energy: 6 },
+  "steel wing": { turns: 2, energy: 5 },
+  "quick attack": { turns: 2, energy: 8 },
+  ember: { turns: 2, energy: 9 },
   "razor leaf": { turns: 2, energy: 4 },
-  acid: { turns: 2, energy: 5 },
+  acid: { turns: 2, energy: 8 },
   "rock throw": { turns: 2, energy: 5 },
-  peck: { turns: 2, energy: 5 },
+  peck: { turns: 2, energy: 8 },
   // 3-Turn (1500ms)
   "force palm": { turns: 3, energy: 10 },
   "dragon tail": { turns: 3, energy: 12 },
@@ -71,7 +71,7 @@ export const KNOWN_FAST_MOVE_STATS = {
   hex: { turns: 3, energy: 13 },
   geomancy: { turns: 3, energy: 13 },
   astonish: { turns: 3, energy: 10 },
-  charm: { turns: 3, energy: 6 },
+  charm: { turns: 3, energy: 8 },
   waterfall: { turns: 3, energy: 10 },
   extrasensory: { turns: 3, energy: 10 },
   "fire spin": { turns: 3, energy: 10 },
@@ -84,8 +84,8 @@ export const KNOWN_FAST_MOVE_STATS = {
   "water shuriken": { turns: 3, energy: 14 },
   // 4-Turn & 5-Turn (2000ms - 2500ms)
   "volt switch": { turns: 4, energy: 16 },
-  confusion: { turns: 4, energy: 12 },
-  gust: { turns: 4, energy: 12 },
+  confusion: { turns: 4, energy: 14 },
+  gust: { turns: 4, energy: 14 },
   incinerate: { turns: 5, energy: 20 },
 };
 
@@ -286,15 +286,33 @@ function inspectSingleDeepTrace(tracePath, battleMeta = {}) {
     // 2. Mid-phase Pre-Cutscene Rollback Wipe (oppEnergy drops >= 4E while no charged attack finalized)
     const prevFastStr = String(prev?.oppFastMoveResolved || "").trim();
     const curFastStr = String(c?.oppFastMoveResolved || "").trim();
+    const prevFastStatus = String(prev?.oppFastMoveStatus || "").trim().toLowerCase();
+    const curFastStatus = String(c?.oppFastMoveStatus || "").trim().toLowerCase();
     const isFastMoveRelockRescale = Boolean(
-      prevFastStr && curFastStr && prevFastStr.toLowerCase() !== curFastStr.toLowerCase()
+      (curFastStr && prevFastStr.toLowerCase() !== curFastStr.toLowerCase()) ||
+        (prevFastStatus && curFastStatus && prevFastStatus !== curFastStatus && curFastStatus.includes("confirmed_non_standard"))
     );
     const curFastStats = resolveFastMoveStats(fastName, 0, 0);
+    const prevPT = Number(prev?.phasePlayerTurns ?? 0);
+    const curPT = Number(c?.phasePlayerTurns ?? 0);
+    const prevOT = Number(prev?.phaseOppTurns ?? 0);
+    const curOT = Number(c?.phaseOppTurns ?? 0);
+    const prevUE = Number(prev?.userEnergy ?? 0);
+    const curUE = Number(c?.userEnergy ?? 0);
+    const isSymmetricProactiveTimeout = Boolean(
+      dtFrameMs <= 1000 &&
+        prevOE - oE <= Math.max(4, curFastStats.energy || 10) &&
+        prevUE - curUE >= 1 &&
+        prevPT > curPT &&
+        prevOT > curOT &&
+        Number(c?.committedOppHpPct ?? c?.rawOppHpPct ?? 0) > 0
+    );
     const isSingleStepProactiveTimeout = Boolean(
-      dtFrameMs <= 600 &&
+      (dtFrameMs <= 600 &&
         prevOE - oE <= Math.max(4, curFastStats.energy || 10) &&
         Boolean(prev?.proactivePending) &&
-        !Boolean(c?.proactivePending)
+        !Boolean(c?.proactivePending)) ||
+        isSymmetricProactiveTimeout
     );
     if (
       sameOpp &&

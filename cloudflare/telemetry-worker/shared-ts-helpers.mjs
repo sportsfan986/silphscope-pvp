@@ -95,84 +95,84 @@ function computeClutchHighlightWindow(rawDurationSec, inflections, fallbackLabel
 // src/data/coachModelDefaults.ts
 const BUNDLED_COACH_MODEL_DEFAULTS = {
 	"modelSchemaVersion": 1,
-	"modelId": "coach_v1_20261204_330b",
-	"trainedAt": "2026-12-04T13:02:24.502Z",
-	"battlesUsed": 330,
-	"backlineBattlesUsed": 702,
-	"samplesUsed": 5899,
+	"modelId": "coach_v1_20261205_334b",
+	"trainedAt": "2026-12-05T12:22:47.877Z",
+	"battlesUsed": 334,
+	"backlineBattlesUsed": 706,
+	"samplesUsed": 5982,
 	"promotion": {
 		"eligible": true,
-		"brierImprovement": .0098,
-		"eceImprovement": .0354,
-		"reason": "CV Brier improved by +0.0098 (0.2153 -> 0.2055)"
+		"brierImprovement": .0099,
+		"eceImprovement": .0357,
+		"reason": "CV Brier improved by +0.0099 (0.2152 -> 0.2053)"
 	},
 	"cvMetrics": {
 		"legacy": {
-			"brierScore": .2153,
-			"logLoss": .6197,
+			"brierScore": .2152,
+			"logLoss": .6195,
 			"ece": .0648,
-			"accuracyPct": 65.7
+			"accuracyPct": 65.8
 		},
 		"trained": {
-			"brierScore": .2055,
-			"logLoss": .597,
-			"ece": .0294,
-			"accuracyPct": 67.6
+			"brierScore": .2053,
+			"logLoss": .5965,
+			"ece": .0291,
+			"accuracyPct": 67.7
 		}
 	},
 	"winProbWeights": {
 		"bias": 0,
 		"activeBr": .1,
-		"activeHp": .5336,
-		"activeEnergyReady": .4511,
-		"shieldLead": .2745,
-		"shieldMid": .4011,
-		"shieldEnd": .6295,
-		"aliveDiff": .9592,
-		"totalHpDiff": .7029,
-		"backlineAlign": .1925,
-		"swapLock": .3519,
-		"buffStageNet": .5069,
-		"koRace": .3473,
-		"benchBankedEnergy": .2535,
-		"switchAdvantage": .151
+		"activeHp": .5326,
+		"activeEnergyReady": .4495,
+		"shieldLead": .2716,
+		"shieldMid": .3947,
+		"shieldEnd": .6306,
+		"aliveDiff": .9658,
+		"totalHpDiff": .7036,
+		"backlineAlign": .1943,
+		"swapLock": .356,
+		"buffStageNet": .5124,
+		"koRace": .3397,
+		"benchBankedEnergy": .2458,
+		"switchAdvantage": .1557
 	},
 	"leagueCalibration": {
 		"GREAT LEAGUE": {
-			"scale": .952,
+			"scale": .965,
 			"bias": 0,
-			"battles": 106
+			"battles": 108
 		},
 		"ULTRA LEAGUE": {
-			"scale": .913,
+			"scale": .906,
 			"bias": 0,
-			"battles": 139
+			"battles": 141
 		},
 		"MASTER LEAGUE": {
-			"scale": 1.014,
+			"scale": 1.013,
 			"bias": 0,
 			"battles": 82
 		}
 	},
 	"oppShieldPolicy": {
-		"sampleCount": 1416,
-		"shieldRatePct": 41.7,
-		"bias": -1.1377,
+		"sampleCount": 1431,
+		"shieldRatePct": 41.8,
+		"bias": -1.1344,
 		"weights": {
-			"dmgFracOfHp": .4207,
-			"rawDmgFrac": .3732,
-			"isLethal": .76,
-			"has2Shields": .2992,
-			"isBaitMove": -.4126,
-			"oppEnergyReady": .2551
+			"dmgFracOfHp": .4287,
+			"rawDmgFrac": .3796,
+			"isLethal": .757,
+			"has2Shields": .2931,
+			"isBaitMove": -.424,
+			"oppEnergyReady": .2572
 		}
 	},
 	"oppStrategyProfile": {
-		"baitRateWithShields": .716,
+		"baitRateWithShields": .72,
 		"nukeRateNoShields": .35,
-		"counterSwapBrDropMedian": 108,
+		"counterSwapBrDropMedian": 107,
 		"minimaxRationalityAlpha": .65,
-		"oppCatchAttemptRate": .103,
+		"oppCatchAttemptRate": .102,
 		"oppOptimalTimingRate": .92
 	},
 	"tacticalCoach": {
@@ -707,7 +707,7 @@ const BUNDLED_COACH_MODEL_DEFAULTS = {
 					"n": 2
 				}]
 			},
-			"battles": 330
+			"battles": 332
 		},
 		"GREAT LEAGUE": {
 			"byLead": {
@@ -831,15 +831,6 @@ const BUNDLED_COACH_MODEL_DEFAULTS = {
 					"sp": "Shadow Obstagoon",
 					"w": .333,
 					"n": 1
-				}],
-				"shadow greninja": [{
-					"sp": "Skeledirge",
-					"w": .333,
-					"n": 1
-				}, {
-					"sp": "Nidoqueen",
-					"w": .333,
-					"n": 1
 				}]
 			},
 			"byPair": { "melmetal|azumarill": [
@@ -859,7 +850,7 @@ const BUNDLED_COACH_MODEL_DEFAULTS = {
 					"n": 1
 				}
 			] },
-			"battles": 133
+			"battles": 135
 		},
 		"MASTER LEAGUE": {
 			"byLead": {

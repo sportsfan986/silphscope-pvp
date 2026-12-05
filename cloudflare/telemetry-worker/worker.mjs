@@ -7745,7 +7745,7 @@ function renderVaultDashboardPage(origin, clientIngestKey) {
           <div>
             <div style="display:flex;align-items:center;gap:8px">
               <span style="font-weight:900;letter-spacing:-0.4px;font-size:17px;color:var(--text)">SilphScope <span style="color:var(--accent)">DVR</span></span>
-              <span style="font-size:10px;font-family:'JetBrains Mono',monospace;font-weight:800;text-transform:uppercase;color:var(--amber);border:1px solid rgba(var(--amber-rgb),0.45);background:rgba(var(--amber-rgb),0.12);padding:2px 8px;border-radius:999px">v10.54</span>
+              <span style="font-size:10px;font-family:'JetBrains Mono',monospace;font-weight:800;text-transform:uppercase;color:var(--amber);border:1px solid rgba(var(--amber-rgb),0.45);background:rgba(var(--amber-rgb),0.12);padding:2px 8px;border-radius:999px">v10.55</span>
             </div>
             <p style="margin:2px 0 0;font-size:11px;color:var(--muted);font-weight:500">Cloud Replay Vault</p>
           </div>
@@ -7844,7 +7844,7 @@ async function computeHmacSha256Hex(secret, payload) {
 }
 
 function renderDownloadLandingPage(origin, releaseInfo, apkDownloadUrl) {
-  const ver = escapeHtml(releaseInfo.versionName || 'v10.54');
+  const ver = escapeHtml(releaseInfo.versionName || 'v10.55');
   const size = escapeHtml(releaseInfo.assetSizeMb || '');
   const directHref = escapeHtml(apkDownloadUrl || '?direct=1');
   const dlWatermarkMap = buildWorkerWatermarkSvgMap();
@@ -8599,7 +8599,7 @@ self.addEventListener('fetch', (e) => {
           : 'https://api.github.com/repos/sportsfan986/silphscope-pvp/releases/latest';
         const ghHeaders = {
           Accept: 'application/vnd.github+json',
-          'User-Agent': 'SilphScope-PvP-Version-Check/10.54',
+          'User-Agent': 'SilphScope-PvP-Version-Check/10.55',
         };
         if (env.GITHUB_PUBLIC_READ_TOKEN) {
           ghHeaders.Authorization = `Bearer ${env.GITHUB_PUBLIC_READ_TOKEN}`;
@@ -8870,8 +8870,8 @@ self.addEventListener('fetch', (e) => {
         ? `https://github.com/sportsfan986/silphscope-pvp/releases/download/${encodeURIComponent(pinnedTag)}/silphscope-pvp-${encodeURIComponent(pinnedTag)}.apk`
         : 'https://github.com/sportsfan986/silphscope-pvp/releases/latest';
       const releaseInfo = {
-        versionName: 'v10.54',
-        releaseTitle: 'SilphScope PvP v10.54',
+        versionName: 'v10.55',
+        releaseTitle: 'SilphScope PvP v10.55',
         publishedAt: '',
         assetSizeMb: '',
       };

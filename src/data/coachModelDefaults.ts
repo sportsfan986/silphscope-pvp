@@ -96,84 +96,84 @@ export interface CoachModelPack {
 /* TRAINER_MODEL_START */
 export const BUNDLED_COACH_MODEL_DEFAULTS: CoachModelPack = {
   "modelSchemaVersion": 1,
-  "modelId": "coach_v1_20261204_330b",
-  "trainedAt": "2026-12-04T13:02:24.502Z",
-  "battlesUsed": 330,
-  "backlineBattlesUsed": 702,
-  "samplesUsed": 5899,
+  "modelId": "coach_v1_20261205_334b",
+  "trainedAt": "2026-12-05T12:22:47.877Z",
+  "battlesUsed": 334,
+  "backlineBattlesUsed": 706,
+  "samplesUsed": 5982,
   "promotion": {
     "eligible": true,
-    "brierImprovement": 0.0098,
-    "eceImprovement": 0.0354,
-    "reason": "CV Brier improved by +0.0098 (0.2153 -> 0.2055)"
+    "brierImprovement": 0.0099,
+    "eceImprovement": 0.0357,
+    "reason": "CV Brier improved by +0.0099 (0.2152 -> 0.2053)"
   },
   "cvMetrics": {
     "legacy": {
-      "brierScore": 0.2153,
-      "logLoss": 0.6197,
+      "brierScore": 0.2152,
+      "logLoss": 0.6195,
       "ece": 0.0648,
-      "accuracyPct": 65.7
+      "accuracyPct": 65.8
     },
     "trained": {
-      "brierScore": 0.2055,
-      "logLoss": 0.597,
-      "ece": 0.0294,
-      "accuracyPct": 67.6
+      "brierScore": 0.2053,
+      "logLoss": 0.5965,
+      "ece": 0.0291,
+      "accuracyPct": 67.7
     }
   },
   "winProbWeights": {
     "bias": 0,
     "activeBr": 0.1,
-    "activeHp": 0.5336,
-    "activeEnergyReady": 0.4511,
-    "shieldLead": 0.2745,
-    "shieldMid": 0.4011,
-    "shieldEnd": 0.6295,
-    "aliveDiff": 0.9592,
-    "totalHpDiff": 0.7029,
-    "backlineAlign": 0.1925,
-    "swapLock": 0.3519,
-    "buffStageNet": 0.5069,
-    "koRace": 0.3473,
-    "benchBankedEnergy": 0.2535,
-    "switchAdvantage": 0.151
+    "activeHp": 0.5326,
+    "activeEnergyReady": 0.4495,
+    "shieldLead": 0.2716,
+    "shieldMid": 0.3947,
+    "shieldEnd": 0.6306,
+    "aliveDiff": 0.9658,
+    "totalHpDiff": 0.7036,
+    "backlineAlign": 0.1943,
+    "swapLock": 0.356,
+    "buffStageNet": 0.5124,
+    "koRace": 0.3397,
+    "benchBankedEnergy": 0.2458,
+    "switchAdvantage": 0.1557
   },
   "leagueCalibration": {
     "GREAT LEAGUE": {
-      "scale": 0.952,
+      "scale": 0.965,
       "bias": 0,
-      "battles": 106
+      "battles": 108
     },
     "ULTRA LEAGUE": {
-      "scale": 0.913,
+      "scale": 0.906,
       "bias": 0,
-      "battles": 139
+      "battles": 141
     },
     "MASTER LEAGUE": {
-      "scale": 1.014,
+      "scale": 1.013,
       "bias": 0,
       "battles": 82
     }
   },
   "oppShieldPolicy": {
-    "sampleCount": 1416,
-    "shieldRatePct": 41.7,
-    "bias": -1.1377,
+    "sampleCount": 1431,
+    "shieldRatePct": 41.8,
+    "bias": -1.1344,
     "weights": {
-      "dmgFracOfHp": 0.4207,
-      "rawDmgFrac": 0.3732,
-      "isLethal": 0.76,
-      "has2Shields": 0.2992,
-      "isBaitMove": -0.4126,
-      "oppEnergyReady": 0.2551
+      "dmgFracOfHp": 0.4287,
+      "rawDmgFrac": 0.3796,
+      "isLethal": 0.757,
+      "has2Shields": 0.2931,
+      "isBaitMove": -0.424,
+      "oppEnergyReady": 0.2572
     }
   },
   "oppStrategyProfile": {
-    "baitRateWithShields": 0.716,
+    "baitRateWithShields": 0.72,
     "nukeRateNoShields": 0.35,
-    "counterSwapBrDropMedian": 108,
+    "counterSwapBrDropMedian": 107,
     "minimaxRationalityAlpha": 0.65,
-    "oppCatchAttemptRate": 0.103,
+    "oppCatchAttemptRate": 0.102,
     "oppOptimalTimingRate": 0.92
   },
   "tacticalCoach": {
@@ -787,7 +787,7 @@ export const BUNDLED_COACH_MODEL_DEFAULTS: CoachModelPack = {
           }
         ]
       },
-      "battles": 330
+      "battles": 332
     },
     "GREAT LEAGUE": {
       "byLead": {
@@ -941,18 +941,6 @@ export const BUNDLED_COACH_MODEL_DEFAULTS: CoachModelPack = {
             "w": 0.333,
             "n": 1
           }
-        ],
-        "shadow greninja": [
-          {
-            "sp": "Skeledirge",
-            "w": 0.333,
-            "n": 1
-          },
-          {
-            "sp": "Nidoqueen",
-            "w": 0.333,
-            "n": 1
-          }
         ]
       },
       "byPair": {
@@ -974,7 +962,7 @@ export const BUNDLED_COACH_MODEL_DEFAULTS: CoachModelPack = {
           }
         ]
       },
-      "battles": 133
+      "battles": 135
     },
     "MASTER LEAGUE": {
       "byLead": {

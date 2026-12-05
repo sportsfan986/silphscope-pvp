@@ -23,9 +23,23 @@ export interface RoadmapItem {
 
 export const VERSION_EVOLUTION_HISTORY: VersionRelease[] = [
   {
+    version: 'v10.55',
+    codename: 'Special-Anim Tail Release, Post-Swap Turn Catch-Up, Audit Filters & Coach 334b Sync',
+    badge: 'CURRENT',
+    date: 'Dec 2026',
+    summary: 'Clears residual Mimikyu/Morpeko special-animation banner lockouts on real combat or switches, prevents corroborated throw-entry double-crediting and unconfirmed proactive locks, adds a bounded +1 post-manual-swap opponent turn allowance, refines energy/nightly audit filters, and syncs Coach coach_v1_20261205_334b.',
+    icon: '⚡',
+    accentColor: '#38BDF8',
+    highlights: [
+      'Special-Anim Tail Release, Same-Tick Phase Anchor & Corroborated Timestamp Sync (OverlayService.kt, OverlayFixesUnitTest.kt): Stamps specialAnimLockoutClearedAtMs on real HP resume or swaps to clear the 2600ms banner tail immediately, preserves same-tick lastPostChargeSpecialAnimEndMs anchors via resolveOppThrowPhaseAnchorMsStatic, advances corroborated credit timestamps after throw-entry crediting so Greninja/Water Shuriken spans are never double-counted, and excludes unconfirmed proactiveStepPending turns from 100E sub-turn locks and pre-zoom snapshots.',
+      'Post-Manual-Swap +1 Opponent Turn Catch-Up (OverlayService.kt, OverlayFixesUnitTest.kt): Adds computeImmediatePostUserSwapOppAllowanceStatic at Attack incoming! so opponents throwing right after a manual player switch receive the +1 fast move completed across the switch transition.',
+      'Energy Audit Filters & Nightly Telemetry Hygiene (scripts/opp-energy-audit.mjs, scripts/nightly-telemetry-audit.mjs): Expands fast-move relock and symmetric proactive timeout filters, syncs 13 KNOWN_FAST_MOVE_STATS move energies with COMPACT_PVP_DB, auto-refreshes stale latest_anomaly_report.json, suppresses retired dual-form calibration alerts, and records verified v10.52 retroactive resolution rules.',
+      'Coach Model coach_v1_20261205_334b Sync (coachModelDefaults.ts, TeamAndMetaEngine.kt, shared-ts-helpers.mjs): Updates bundled Web, Android, and Cloudflare Worker What-If/Coach defaults to coach_v1_20261205_334b (334 battles / 5,982 states).'
+    ]
+  },
+  {
     version: 'v10.54',
     codename: 'Turn-Based Move Counts & Proportional 1-Fast-Move Charge Throw Width',
-    badge: 'CURRENT',
     date: 'Dec 2026',
     summary: 'Adds a 3-way Move Count Basis selector (My Fasts / Their Fasts / Turns) across Android, Cloud Watch Replay, and Web Replay, and renders every charge-move throw block starting at its exact ready turn with a proportional 1-fast-move width and shortened Cycle 2+ charging segments.',
     icon: '⏱️',

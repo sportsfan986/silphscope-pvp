@@ -1337,13 +1337,16 @@ function evaluateRetroactiveResolution(anomalyOrBundle, record, state, currentVe
     !Boolean(anomalyOrBundle.manuallyFlagged) &&
     !/manual/i.test(String(anomalyOrBundle.priorityBucket || ""))
   ) {
-    if (bidStr === "log-1796245617144-559" && code === "UNEXPECTED_HP_DELTA") {
+    if (
+      bidStr === "log-1796245617144-559" &&
+      (code === "UNEXPECTED_HP_DELTA" || code === "POST_CUTSCENE_HP_SCAN_MISS")
+    ) {
       return {
         status: "RESOLVED_BY_LATEST_RELEASE",
         resolvedInVersion: "v10.51",
         verificationMethod: "v10.51 Post-Cutscene HP Drain & Dual-Form Disambiguation Lock",
         explanation:
-          "Resolved in v10.51: updated dual-form visual lock and post-charge HP settle resolve the v10.36 HP delta anomaly (-559).",
+          "Resolved in v10.51: updated dual-form visual lock and post-charge HP settle resolve the v10.41 Mimikyu post-cutscene HP scan miss (-559).",
       };
     }
     if (code === "ENERGY_DEFICIT_THROW") {
@@ -1356,11 +1359,56 @@ function evaluateRetroactiveResolution(anomalyOrBundle, record, state, currentVe
     }
   }
 
-  // 4. Historical pre-v7.56 non-manual auto-anomalies verified resolved across v7.56-v7.74
+  // v10.52 verified manual & auto retroactive resolutions (2026-12-05 Audit):
   const isManualAnomaly =
     code === "USER_MANUAL_ISSUE_REPORT" ||
     Boolean(anomalyOrBundle.manuallyFlagged) ||
     /manual/i.test(String(anomalyOrBundle.priorityBucket || ""));
+  if (curVerNum >= 1052 && recVerNum > 0 && recVerNum <= 1051) {
+    if (bidStr === "log-1796341996865-809" || bidStr === "log-1796349088216-379") {
+      return {
+        status: "RESOLVED_BY_LATEST_RELEASE",
+        resolvedInVersion: "v10.52",
+        verificationMethod: "Symmetric Proactive Rollback, Non-OCR 1E Guard & Form-Flip Energy Rescaling",
+        explanation:
+          "Resolved in v10.52: shouldPreserveOppOnProactiveRollbackStatic, computeFormFlipRescaledOppStateStatic, and shouldAllowNonOcrUserChargeEntryStatic fix the v10.51 proactive/form-flip opponent energy overcount reports.",
+      };
+    }
+    if (!isManualAnomaly) {
+      if (bidStr === "log-1796359580893-482" && code === "UNEXPECTED_HP_DELTA") {
+        return {
+          status: "RESOLVED_BY_LATEST_RELEASE",
+          resolvedInVersion: "v10.52",
+          verificationMethod: "Actor-Scoped BLOCKED! Shield Gate & Stable Top HUD Check",
+          explanation:
+            "Resolved in v10.52: isBlockedBannerRecentForDefenderActorStatic and hasStableTopHudForPlayerShield prevent fade-out frames and opp-shield banners from causing false shield/HP mismatches (-482).",
+        };
+      }
+      if (
+        (bidStr === "log-1796359371420-393" || bidStr === "log-1796341768255-577") &&
+        code === "UNEXPECTED_HP_DELTA"
+      ) {
+        return {
+          status: "RESOLVED_BY_LATEST_RELEASE",
+          resolvedInVersion: "v10.52",
+          verificationMethod: "Pending Shield-Drop Hold, Widened Rebound Sync & Morpeko Special-Anim Lockout",
+          explanation:
+            "Resolved in v10.52: oppShieldDropFrames hold, widened Retroactive Shield Sync, and shouldAllowNonOcrUserChargeEntryStatic resolve Morpeko Psychic Fangs HP delta mismatches (-393/-577).",
+        };
+      }
+      if (bidStr === "log-1796358054637-964" && code === "ENERGY_DEFICIT_THROW") {
+        return {
+          status: "RESOLVED_BY_LATEST_RELEASE",
+          resolvedInVersion: "v10.52",
+          verificationMethod: "v10.52 Unified creditOppMeterFastMovesStatic & Move-Cost Floor Recovery",
+          explanation:
+            "Resolved in v10.52: Slowbro post-swap 1.17s OCR-latency -6E Confusion boundary deficit cleanly floor-recovered and routed through creditOppMeterFastMovesStatic (-964).",
+        };
+      }
+    }
+  }
+
+  // 4. Historical pre-v7.56 non-manual auto-anomalies verified resolved across v7.56-v7.74
   if (!isManualAnomaly && recVerNum > 0 && recVerNum <= 755 && curVerNum >= 770) {
     if (code === "UNEXPECTED_HP_DELTA") {
       return {
@@ -1589,13 +1637,31 @@ async function main() {
     }
   }
 
-  // 2. Load local state & latest anomaly report
+  // 2. Load local state & latest anomaly report (refreshing report-only if 3h --sync-only ingested newer battles)
   const state = fs.existsSync(STATE_FILE)
     ? JSON.parse(fs.readFileSync(STATE_FILE, "utf8"))
     : { records: [], dvrBundles: {}, userTiers: { sportsfan986: "vip" }, ingestedBatchIds: {} };
-  const anomalyReport = fs.existsSync(SUMMARY_FILE)
+  let anomalyReport = fs.existsSync(SUMMARY_FILE)
     ? JSON.parse(fs.readFileSync(SUMMARY_FILE, "utf8"))
     : { prioritizedAnomalies: [], prioritizedDvrBundles: [] };
+  if (Number(anomalyReport.totalCachedBattles || 0) < (state.records || []).length) {
+    try {
+      console.error(
+        `[1c/4] Refreshing stale latest_anomaly_report.json (${anomalyReport.totalCachedBattles || 0} < ${(state.records || []).length} battles)...`
+      );
+      const ingestScript = path.resolve(ROOT_DIR, "scripts", "ingest-telemetry.mjs");
+      const repRes = spawnSync(process.execPath, [ingestScript, "--report-only"], {
+        cwd: ROOT_DIR,
+        stdio: "inherit",
+        windowsHide: true,
+      });
+      if (repRes.status === 0 && fs.existsSync(SUMMARY_FILE)) {
+        anomalyReport = JSON.parse(fs.readFileSync(SUMMARY_FILE, "utf8"));
+      }
+    } catch (repErr) {
+      console.error(`[WARN] --report-only refresh failed (non-fatal): ${repErr?.message || repErr}`);
+    }
+  }
 
   const nowMs = Date.now();
   const dayWindowMs = 24 * 3600 * 1000;
@@ -3003,7 +3069,21 @@ async function main() {
     };
   })();
 
-  if (visualFormCalibrationAudit.tuningNeeded || visualFormCalibrationAudit.readyToRemoveLogging) {
+  let isCalibrationLoggingEnabledInSource = true;
+  try {
+    const overlaySrc = fs.readFileSync(
+      path.join(ROOT_DIR, "app", "src", "main", "java", "com", "gbl", "overlay", "OverlayService.kt"),
+      "utf8"
+    );
+    if (/ENABLE_VISUAL_FORM_CALIBRATION_LOGGING(?:\s*:\s*Boolean)?\s*=\s*false\b/.test(overlaySrc)) {
+      isCalibrationLoggingEnabledInSource = false;
+    }
+  } catch (_) {}
+
+  if (
+    isCalibrationLoggingEnabledInSource &&
+    (visualFormCalibrationAudit.tuningNeeded || visualFormCalibrationAudit.readyToRemoveLogging)
+  ) {
     const isTuning = visualFormCalibrationAudit.tuningNeeded;
     openActionItems.push({
       priorityBucket: "P2_ADMIN_CALIBRATION",

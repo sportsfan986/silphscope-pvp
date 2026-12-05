@@ -1,7 +1,7 @@
 # AGENTS.md — SilphScope PvP Workspace Rules
 
 > **Repository**: `https://github.com/sportsfan986/silphscope-pvp`  
-> **Current Version**: `v10.54` (`versionCode = 2054`)  
+> **Current Version**: `v10.55` (`versionCode = 2055`)  
 > **Domains**: `silphscopepvp.com` (Web/Sim) • `dvr.silphscopepvp.com` (Cloud Vault & `/watch/:shareId`) • `api.silphscopepvp.com` (Worker API) • `dl.silphscopepvp.com` (APK)
 
 ---
@@ -11,7 +11,8 @@
 1. **Stop-and-Confirm Versioning Gate (NEVER Overwrite Published Releases)**:
    - Pushing to `main` triggers `.github/workflows/android.yml`, which reads `versionName` from `app/build.gradle.kts` and uploads `silphscope-pvp-v<versionName>.apk` to that GitHub Release with `overwrite_files: true` and `gh release upload --clobber`.
    - **NEVER run `git commit` or `git push` on `main` if `VERSION` / `app/build.gradle.kts` still matches an already-published git tag/release.**
-   - Even if the user explicitly says `"commit and push"`, **STOP and invoke `ask_question`** (never plain text) asking whether to bump to the next `vX.XX` version first (`bash scripts/bump_version.sh` + `CHANGELOG.md` + `src/data/roadmapData.ts` + `npm run release:check`) or hold changes uncommitted for the next/daily build.
+   - **Daily Audit `+0.01` Rule**: Daily telemetry audit releases **always bump version by `+0.01`** (e.g., `v10.54` → `v10.55`) unless a major/roadmap feature is coupled into the release, which bumps to the next `vX.Y0` (`x.#0`) version.
+   - Even if the user explicitly says `"commit and push"`, **STOP and invoke `ask_question`** (`is_multi_select: false`, never plain text) with the exact `+0.01` bump (or `vX.Y0` only when shipping a coupled major feature) as `(Recommended)` first, asking whether to run the full release checklist (`bash scripts/bump_version.sh` + `CHANGELOG.md` + `src/data/roadmapData.ts` + `npm run release:check`) or hold changes uncommitted.
 2. **No Debug Builds & No Local APK Packaging**:
    - **NEVER** run `./gradlew assembleDebug` or `./gradlew assembleRelease` locally unless the user explicitly asks for a local APK artifact. Verify Web locally (`npm run lint && npm run build`) and leave signed APK builds to GitHub Actions (`.github/workflows/android.yml`).
 3. **Interactive `ask_question` Mandate, Approval & New-Chat Model Gate**:
@@ -63,7 +64,7 @@
 
 ## 5. Release Checklist (`vX.XX`)
 
-1. Bump version across all synced targets: `"C:\Program Files\Git\bin\bash.exe" scripts/bump_version.sh` (`+0.01` default for routine fixes/polish; pass the next `vX.Y0` e.g. `v7.70` whenever shipping a roadmap feature).
+1. Bump version across all synced targets: `"C:\Program Files\Git\bin\bash.exe" scripts/bump_version.sh` (**always `+0.01`** for daily telemetry audit releases and routine fixes/polish; pass the next `vX.Y0` e.g. `v10.60` **only** when a major/roadmap feature is coupled into the release).
 2. Prepend `## vX.XX (YYYY-MM-DD) — <Summary Title>` (unbracketed `vX.XX`) + bullet highlights to [CHANGELOG.md](./CHANGELOG.md) (drives GitHub Release notes and `/v1/version/latest`).
 3. Update [src/data/roadmapData.ts](./src/data/roadmapData.ts): prepend `vX.XX` to `VERSION_EVOLUTION_HISTORY` and **remove any newly completed items from `ACTIVE_ROADMAP_ITEMS`**.
 4. Run `npm run release:check && npm run pages:deploy` (lints, builds Web locally, deploys directly to Cloudflare Pages `silphscopepvp.com`, and runs live smoke checks; must exit `0`).

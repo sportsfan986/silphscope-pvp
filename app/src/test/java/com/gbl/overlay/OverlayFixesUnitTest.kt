@@ -2716,6 +2716,77 @@ class OverlayFixesUnitTest {
             )
         )
         assertFalse(OverlayService.ENABLE_VISUAL_FORM_CALIBRATION_LOGGING)
-        assertTrue(CoachModelPackKt().modelId.startsWith("coach_v1_20261204_"))
+        assertTrue(CoachModelPackKt().modelId.startsWith("coach_v1_20261205_"))
+    }
+
+    @Test
+    fun testSpecialAnimTailReleaseSameTickAnchorAndSwapTurnAllowance() {
+        // Special-anim banner tail (log-183 Disguise Bust / log-793 Morpeko Full Belly) must release immediately once real combat/swap clears it
+        assertTrue(
+            OverlayService.isPostChargeSpecialAnimActiveStatic(
+                nowMs = 169_500L,
+                postChargeSpecialAnimUntilMs = 0L,
+                lastMorpekoFormShiftBannerMs = 0L,
+                lastDetectedDisguiseBustedBannerMs = 169_000L,
+                specialAnimLockoutClearedAtMs = 0L
+            )
+        )
+        assertFalse(
+            OverlayService.isPostChargeSpecialAnimActiveStatic(
+                nowMs = 169_600L,
+                postChargeSpecialAnimUntilMs = 0L,
+                lastMorpekoFormShiftBannerMs = 0L,
+                lastDetectedDisguiseBustedBannerMs = 169_000L,
+                specialAnimLockoutClearedAtMs = 169_590L
+            )
+        )
+
+        // Same-tick special-anim exit (`lastPostChargeSpecialAnimEndMs == nowMs`) must NOT collapse phase anchor back to prior charge (log-183)
+        val anchor = OverlayService.resolveOppThrowPhaseAnchorMsStatic(
+            nowMs = 171_630L,
+            lastChargedAttackLoggedMs = 165_060L,
+            lastPostChargeSpecialAnimEndMs = 171_630L,
+            lastOppSwitchTimeMs = 150_220L,
+            lastPlayerSwitchTimeMs = 135_810L,
+            battleClockAnchorMs = 1_000L
+        )
+        assertEquals(171_630L, anchor)
+
+        // Bounded +1 swap-turn opp fast-move allowance when Attack incoming! arrives right after manual user swap (log-502 Cradily)
+        assertEquals(
+            1,
+            OverlayService.computeImmediatePostUserSwapOppAllowanceStatic(
+                oppFastTurns = 2,
+                oppIdlePaused = false,
+                oppTentativeAfkCarryOver = false,
+                isSpecialAnimAtOppThrow = false,
+                phaseStartAnchorMs = 63_350L,
+                lastPlayerSwitchTimeMs = 63_350L,
+                lastPlayerSwitchWasFaint = false,
+                creditedOppMoves = 0,
+                effectivePlayerTurns = 0,
+                lastOppFastCreditMs = 0L,
+                nowMs = 64_300L,
+                latestHpOrPulseMs = 63_300L
+            )
+        )
+        // Must NOT fire after faint swap or if special anim active or opp already credited in phase
+        assertEquals(
+            0,
+            OverlayService.computeImmediatePostUserSwapOppAllowanceStatic(
+                oppFastTurns = 2,
+                oppIdlePaused = false,
+                oppTentativeAfkCarryOver = false,
+                isSpecialAnimAtOppThrow = false,
+                phaseStartAnchorMs = 63_350L,
+                lastPlayerSwitchTimeMs = 63_350L,
+                lastPlayerSwitchWasFaint = true,
+                creditedOppMoves = 0,
+                effectivePlayerTurns = 0,
+                lastOppFastCreditMs = 0L,
+                nowMs = 64_300L,
+                latestHpOrPulseMs = 63_300L
+            )
+        )
     }
 }
